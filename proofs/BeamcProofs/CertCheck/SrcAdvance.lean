@@ -32,7 +32,7 @@ theorem blk_next {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt} {b :
   cases takes with
   | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
   | false =>
-    have hp := (BeamcProofs.SsaSym.Ext.src_row_pair hrow).imp And.left And.left
+    have hp := (BeamcProofs.SsaSym.Ext.src_row_pair hrow).2.imp And.left And.left
     exact ⟨fun e => (by simpa using htk.mpr e), hp⟩
 
 /-- An iteration followed by more of the row loop left nothing over. -/

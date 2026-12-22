@@ -30,9 +30,9 @@ local macro "bad_ifp " c:term " as " hc:ident " in " h:ident : tactic =>
              · exact absurd (iteP_t $hc:ident $h:ident) (fun e => by have e' := Result.ok_injective e; simp at e')
              replace $h:ident := iteP_f $hc:ident $h:ident))
 
-/-- The two pairing cursors are kept. -/
+/-- The two pairing cursors and the barriers are kept. -/
 abbrev Kept (p q : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Prop :=
-  (q.next_pair, q.next_bar) = (p.next_pair, p.next_bar)
+  (q.next_pair, q.next_bar, q.bars) = (p.next_pair, p.next_bar, p.bars)
 
 theorem srcTail_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
@@ -300,7 +300,7 @@ theorem join_loop0_pair {f : ssa.SsaFunction} {t : Usize} {ar ar' : ssa_sym.sym.
 theorem join_loop1_pair {saved : alloc.vec.Vec (Usize × U32)} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {j : Usize}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1 ps saved j = ok ps') : Kept ps ps' := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1 at h
-  exact loop_keeps_field _ (fun p => (p.next_pair, p.next_bar)) (fun st rr hs => by
+  exact loop_keeps_field _ (fun p => (p.next_pair, p.next_bar, p.bars)) (fun st rr hs => by
     rcases st with ⟨p1, d1⟩
     change BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1.body saved p1 d1 = ok rr at hs
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1.body at hs
@@ -544,7 +544,7 @@ theorem src_term_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (o, ar', ps', w'))
     (hb : f.blocks.val[b.val]? = some blk) (nb : ∀ x, o ≠ .Bad x) :
     Kept ps ps' ∨
-      (ps'.next_pair.val = ps.next_pair.val + 1 ∧ ps'.next_bar.val = ps.next_bar.val + 1 ∧ (∃ ts, o = .Exit ts) ∧
+      (ps'.next_pair.val = ps.next_pair.val + 1 ∧ ps'.next_bar.val = ps.next_bar.val + 1 ∧ ps'.bars = ps.bars ∧ (∃ ts, o = .Exit ts) ∧
         ∃ m fn args, blk.term = .TailCallBif m fn args) := by
   cases o with
   | Bad x => exact absurd rfl (nb x)
@@ -556,7 +556,8 @@ theorem src_term_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     by_cases hbif : ∃ m fn args, blk.term = .TailCallBif m fn args
     · obtain ⟨m, fn, args, hbif⟩ := hbif
       obtain ⟨ar1, imm, res, r, hpb, -, -⟩ := src_term_bif h hb hbif
-      exact .inr ⟨pair_barrier_next hpb, pair_barrier_next_bar hpb, ⟨ts, rfl⟩, m, fn, args, hbif⟩
+      exact .inr ⟨pair_barrier_next hpb, (pair_barrier_next_bar hpb).1,
+        (pair_barrier_next_bar hpb).2, ⟨ts, rfl⟩, m, fn, args, hbif⟩
     · obtain ⟨-, -, -, -, -, -, -, rfl, -⟩ := src_term_exit h hb (fun m fn a e => hbif ⟨m, fn, a, e⟩)
       exact .inl rfl
 

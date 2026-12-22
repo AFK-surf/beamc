@@ -150,7 +150,7 @@ theorem rows_to_pair {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BStat
       | false =>
         simp only [certcheck_mach.path_check.row_left, Result.ok.injEq] at hleft
         subst hleft
-        rcases src_row_pair hrow with ⟨np, -⟩ | ⟨np, -⟩
+        rcases (src_row_pair hrow).2 with ⟨np, -⟩ | ⟨np, -⟩
         · have ok1 : ArOK ar1 := arOK_down (rows_fr gR rest) fin
           have step : ∀ {k' : Nat} {st' : BeamcProofs.RouteB.Cut.Word.SSt},
               Sil f px b.val k1.val (ar1, { ps1 with step := st1 }, w1) b.val k' st' →
@@ -523,7 +523,7 @@ theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
         omega
       rcases tl with ⟨hl, -⟩ | ⟨-, hnf', ps3, st3, ⟨i2, hi2, hterm⟩, hst, rfl⟩
       · cases hl
-      rcases src_term_pair hterm hsb nb1 with hq | ⟨hq, -, ⟨ts, ho⟩, m, fn, args, hbif⟩
+      rcases src_term_pair hterm hsb nb1 with hq | ⟨hq, -, -, ⟨ts, ho⟩, m, fn, args, hbif⟩
       · replace hq := (Prod.mk.inj hq).1
         cases hm : more with
         | false => exact (over hm (hq.trans hp)).elim
@@ -578,33 +578,50 @@ theorem bind_params_bar {p q : certcheck_mach.path_check.P} {t : Std.U32} {a : S
   obtain ⟨-, -, -, -, -, hq, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec h
   exact (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj hq).2).2).2
 
-theorem cursors_step {p q : certcheck_mach.path_check.P} (h : BeamcProofs.SsaSym.Ext.Cursors p q)
-    (e : p.next_bar.val = p.next_pair.val) : q.next_bar.val = q.next_pair.val := by
-  rcases h with ⟨h1, h2⟩ | ⟨h1, h2⟩
+theorem bind_params_bars {p q : certcheck_mach.path_check.P} {t : Std.U32} {a : Slice Std.U32}
+    (h : certcheck_mach.path_check.bind_params f p t a = ok (true, q)) : q.bars = p.bars := by
+  obtain ⟨-, -, -, -, -, hq, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec h
+  exact (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj hq).2).2).1
+
+/-- The barriers are kept and the two pairing cursors stay equal. -/
+def Sync2 (p q : certcheck_mach.path_check.P) : Prop :=
+  q.bars = p.bars ∧ (p.next_bar.val = p.next_pair.val → q.next_bar.val = q.next_pair.val)
+
+theorem Sync2.trans {p q r : certcheck_mach.path_check.P} (h : Sync2 p q) (h' : Sync2 q r) : Sync2 p r :=
+  ⟨h'.1.trans h.1, fun e => h'.2 (h.2 e)⟩
+
+theorem cursors_step {p q : certcheck_mach.path_check.P} (h : BeamcProofs.SsaSym.Ext.Cursors p q) :
+    Sync2 p q := by
+  refine ⟨h.1, fun e => ?_⟩
+  rcases h.2 with ⟨h1, h2⟩ | ⟨h1, h2⟩
   · rw [h1, h2]; exact e
   · omega
+
+theorem kept_step {p q : certcheck_mach.path_check.P} (h : BeamcProofs.SsaSym.Ext.Kept p q) :
+    Sync2 p q := by
+  obtain ⟨h1, h2⟩ := Prod.mk.inj h
+  obtain ⟨h2, h3⟩ := Prod.mk.inj h2
+  exact cursors_step ⟨h3, .inl ⟨h1, h2⟩⟩
 
 /-- Along a block's rows (none of them failed) the cursors stay equal. -/
 theorem rows_cursors {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BState}
     (ch : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) x y)
-    (nb : ∀ e, y.2.2.2.2 ≠ some (.Bad e)) (h : x.2.1.next_bar.val = x.2.1.next_pair.val) :
-    y.2.1.next_bar.val = y.2.1.next_pair.val := by
+    (nb : ∀ e, y.2.2.2.2 ≠ some (.Bad e)) : Sync2 x.2.1 y.2.1 := by
   induction ch using Relation.ReflTransGen.head_induction_on with
-  | refl => exact h
+  | refl => exact ⟨rfl, id⟩
   | @head x c hs rest ih =>
-    apply ih
+    refine Sync2.trans ?_ ih
     obtain ⟨ar, ps, w, k, left⟩ := x
     obtain ⟨-, -, takes, r, ar1, ps1, w1, left1, st1, k1, -, hrow, hleft, -, -, rfl⟩ := blk_cont hs
-    simp only at h ⊢
     cases r with
     | Next =>
       cases takes with
       | true => exact absurd hrow src_row_taken_ne_next
-      | false => exact cursors_step (src_row_pair hrow) h
+      | false => exact cursors_step (src_row_pair hrow)
     | Left t a =>
       cases takes with
       | false => exact absurd hrow src_row_not_left
-      | true => exact cursors_step (.inl (Prod.mk.inj (src_taken_keep hrow))) h
+      | true => exact kept_step (src_taken_keep hrow)
     | Bad e =>
       simp only [certcheck_mach.path_check.row_left, Result.ok.injEq] at hleft
       subst hleft
@@ -612,37 +629,38 @@ theorem rows_cursors {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BStat
       · subst e2; exact absurd rfl (nb _)
       · exact absurd (blk_cont h2).2.1 (by simp)
 
-/-- **The two cursors stay equal along the src walk.** -/
+/-- **The two cursors stay equal along the src walk**, and it keeps the barriers. -/
 theorem walk_cursors {x xe : WSt} (ch : Relation.ReflTransGen (ContStep (walkBody f px pc)) x xe)
-    (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e) (h : x.2.1.next_bar.val = x.2.1.next_pair.val) :
-    xe.2.1.next_bar.val = xe.2.1.next_pair.val := by
+    (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e) : Sync2 x.2.1 xe.2.1 := by
   induction ch using Relation.ReflTransGen.head_induction_on with
-  | refl => exact h
+  | refl => exact ⟨rfl, id⟩
   | @head x x1 hs rest ih =>
     have nb1 := step_nb hs rest nb
-    apply ih
+    refine Sync2.trans ?_ ih
     obtain ⟨ar, ps, w, out, bi, going⟩ := x
     obtain ⟨-, -, o, more, ar1, ps1, w1, bi1, hblk, -, rfl⟩ := walk_cont hs
     obtain ⟨bu, ps2, ⟨hbi, arm, sb, fr, nfail, arR, psR, wR, left, k1, -, -, hsb, -, -, chR, -, tl⟩,
       after⟩ := src_block_spec hblk nb1
-    have hR : psR.next_bar.val = psR.next_pair.val := by
-      refine rows_cursors chR ?_ h
+    have hR : Sync2 ps psR := by
+      refine rows_cursors chR ?_
       intro e he
       simp only at he
       rcases tl with ⟨hl, -⟩ | ⟨hl, -⟩
       · rw [he] at hl; exact nb1 e (Option.some.inj hl).symm
       · rw [he] at hl; cases hl
-    have h2 : ps2.next_bar.val = ps2.next_pair.val := by
+    have h2 : Sync2 ps ps2 := by
+      refine hR.trans ?_
       rcases tl with ⟨-, -, rfl, -⟩ | ⟨-, -, ps3, st3, ⟨i2, -, ht⟩, -, rfl⟩
-      · exact hR
-      · rcases src_term_pair ht hsb nb1 with hq | ⟨h1, h2, -⟩
-        · exact cursors_step (q := ps3) (.inl (Prod.mk.inj hq)) hR
-        · show ps3.next_bar.val = ps3.next_pair.val
-          omega
+      · exact ⟨rfl, id⟩
+      · rcases src_term_pair ht hsb nb1 with hq | ⟨h1, h2, h3, -⟩
+        · exact kept_step (q := ps3) hq
+        · exact cursors_step (q := ps3) ⟨h3, .inr ⟨h1, h2⟩⟩
+    refine h2.trans ?_
     rcases after with ⟨t, a, -, ⟨-, -, -, hbp⟩ | ⟨-, -, rfl⟩⟩ | ⟨-, -, rfl⟩
-    · show ps1.next_bar.val = ps1.next_pair.val
-      rw [bind_params_bar hbp, bind_params_pair hbp]; exact h2
-    · exact h2
-    · exact h2
+    · exact ⟨bind_params_bars hbp, fun e => by
+        show ps1.next_bar.val = ps1.next_pair.val
+        rw [bind_params_bar hbp, bind_params_pair hbp]; exact e⟩
+    · exact ⟨rfl, id⟩
+    · exact ⟨rfl, id⟩
 
 end BeamcProofs.CertCheck.CutWalk

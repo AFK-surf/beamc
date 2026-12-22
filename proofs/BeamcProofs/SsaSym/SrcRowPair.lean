@@ -28,17 +28,18 @@ local macro "bad_ifp " c:term " as " hc:ident " in " h:ident : tactic =>
              · exact absurd (iteP_t $hc:ident $h:ident) (fun e => by have e' := Result.ok_injective e; simp at e')
              replace $h:ident := iteP_f $hc:ident $h:ident))
 
-/-- **The two pairing cursors** (`next_pair`, `next_bar`) stay, or both advance by one. -/
+/-- **The barriers are kept, and the two pairing cursors** (`next_pair`, `next_bar`) stay, or both
+advance by one. -/
 def Cursors (p q : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Prop :=
-  (q.next_pair = p.next_pair ∧ q.next_bar = p.next_bar) ∨
-    (q.next_pair.val = p.next_pair.val + 1 ∧ q.next_bar.val = p.next_bar.val + 1)
+  q.bars = p.bars ∧ ((q.next_pair = p.next_pair ∧ q.next_bar = p.next_bar) ∨
+    (q.next_pair.val = p.next_pair.val + 1 ∧ q.next_bar.val = p.next_bar.val + 1))
 
-/-- A paired barrier advances `next_bar` too. -/
+/-- A paired barrier advances `next_bar` too, and keeps the barriers. -/
 theorem pair_barrier_next_bar {ar ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P} {key} {w w1 : U64}
     {r : alloc.vec.Vec U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar f px ps key w = ok (some r, ar1, ps1, w1)) :
-    ps1.next_bar.val = ps.next_bar.val + 1 := by
+    ps1.next_bar.val = ps.next_bar.val + 1 ∧ ps1.bars = ps.bars := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier at h
   bad_ifp ps.next_pair >= alloc.vec.Vec.len px.pairs as c1 in h
   bad_ifp ps.next_bar >= alloc.vec.Vec.len ps.bars as c2 in h
@@ -65,6 +66,7 @@ theorem pair_barrier_next_bar {ar ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   have := UScalar.add_equiv ps.next_bar 1#usize
   rw [hi5] at this
   simp at this
+  refine ⟨?_, rfl⟩
   simp only
   omega
 
@@ -99,7 +101,7 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as i2 with hi2
     bindv h as ⟨z, back⟩ with hm
     obtain ⟨-, rfl, -⟩ := ok_next h
-    exact Or.inl ⟨rfl, rfl⟩
+    exact ⟨rfl, Or.inl ⟨rfl, rfl⟩⟩
   · -- Fallible
     bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hlen in h
     bad_ifp s3.fails = BeamcCore.CertCheck.ssa_sym.sym.NONE as hfn in h
@@ -118,7 +120,7 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as ⟨z, back⟩ with hm
     obtain ⟨-, rfl, -⟩ := ok_next h
     obtain ⟨n, rfl⟩ := next_dec_shape hnd
-    exact Or.inl ⟨rfl, rfl⟩
+    exact ⟨rfl, Or.inl ⟨rfl, rfl⟩⟩
   · -- Raising
     replace h := iteB_f (c := false) rfl h
     bindv h as o with ho
@@ -131,7 +133,7 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as ps2 with hl
     obtain ⟨-, rfl, -⟩ := ok_next h
-    have h2 := loop_keeps_field _ (fun p => (p.next_pair, p.next_bar)) (fun st rr hs => by
+    have h2 := loop_keeps_field _ (fun p => (p.next_pair, p.next_bar, p.bars)) (fun st rr hs => by
       rcases st with ⟨p1, d1⟩
       change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0.body s3.defs r p1 d1 = ok rr at hs
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0.body at hs
@@ -148,7 +150,9 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         cases Result.ok_injective hs
         rfl) _ _ hl
     obtain ⟨h2a, h2b⟩ := Prod.mk.inj h2
-    exact Or.inr ⟨by rw [h2a]; exact pair_barrier_next hp, by rw [h2b]; exact pair_barrier_next_bar hp⟩
+    obtain ⟨h2b, h2c⟩ := Prod.mk.inj h2b
+    obtain ⟨h3a, h3b⟩ := pair_barrier_next_bar hp
+    exact ⟨h2c.trans h3b, Or.inr ⟨by rw [h2a]; exact pair_barrier_next hp, by rw [h2b]; exact h3a⟩⟩
   · -- Effect
     replace h := iteB_f (c := false) rfl h
     bindv h as o with ho
@@ -161,7 +165,7 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as ps2 with hl
     obtain ⟨-, rfl, -⟩ := ok_next h
-    have h2 := loop_keeps_field _ (fun p => (p.next_pair, p.next_bar)) (fun st rr hs => by
+    have h2 := loop_keeps_field _ (fun p => (p.next_pair, p.next_bar, p.bars)) (fun st rr hs => by
       rcases st with ⟨p1, d1⟩
       change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1.body s3.defs r p1 d1 = ok rr at hs
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1.body at hs
@@ -178,11 +182,13 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         cases Result.ok_injective hs
         rfl) _ _ hl
     obtain ⟨h2a, h2b⟩ := Prod.mk.inj h2
-    exact Or.inr ⟨by rw [h2a]; exact pair_barrier_next hp, by rw [h2b]; exact pair_barrier_next_bar hp⟩
+    obtain ⟨h2b, h2c⟩ := Prod.mk.inj h2b
+    obtain ⟨h3a, h3b⟩ := pair_barrier_next_bar hp
+    exact ⟨h2c.trans h3b, Or.inr ⟨by rw [h2a]; exact pair_barrier_next hp, by rw [h2b]; exact h3a⟩⟩
   · -- Marker
     replace h := iteB_f (c := false) rfl h
     obtain ⟨-, rfl, -⟩ := ok_next h
-    exact Or.inl ⟨rfl, rfl⟩
+    exact ⟨rfl, Or.inl ⟨rfl, rfl⟩⟩
   · exact absurd h bad_ne
 
 theorem srcTail_taken_ne_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
@@ -238,7 +244,7 @@ theorem srcTailSend_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as i2 with hi2
     bindv h as ⟨z, back⟩ with hm
     obtain ⟨-, rfl, -⟩ := ok_next h
-    exact Or.inl ⟨rfl, rfl⟩
+    exact ⟨rfl, Or.inl ⟨rfl, rfl⟩⟩
   · -- Fallible
     bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hlen in h
     bad_ifp s3.fails = BeamcCore.CertCheck.ssa_sym.sym.NONE as hfn in h
@@ -257,7 +263,7 @@ theorem srcTailSend_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as ⟨z, back⟩ with hm
     obtain ⟨-, rfl, -⟩ := ok_next h
     obtain ⟨n, rfl⟩ := next_dec_shape hnd
-    exact Or.inl ⟨rfl, rfl⟩
+    exact ⟨rfl, Or.inl ⟨rfl, rfl⟩⟩
   · -- Raising
     replace h := iteB_f (c := false) rfl h
     bindv h as o with ho
@@ -275,8 +281,8 @@ theorem srcTailSend_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as ⟨z, back⟩ with hm
     obtain ⟨-, rfl, -⟩ := ok_next h
     have h1 := pair_barrier_next hp
-    have h2 := pair_barrier_next_bar hp
-    exact Or.inr ⟨h1, h2⟩
+    obtain ⟨h2, h3⟩ := pair_barrier_next_bar hp
+    exact ⟨h3, Or.inr ⟨h1, h2⟩⟩
   · -- Effect
     replace h := iteB_f (c := false) rfl h
     bindv h as o with ho
@@ -294,12 +300,12 @@ theorem srcTailSend_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as ⟨z, back⟩ with hm
     obtain ⟨-, rfl, -⟩ := ok_next h
     have h1 := pair_barrier_next hp
-    have h2 := pair_barrier_next_bar hp
-    exact Or.inr ⟨h1, h2⟩
+    obtain ⟨h2, h3⟩ := pair_barrier_next_bar hp
+    exact ⟨h3, Or.inr ⟨h1, h2⟩⟩
   · -- Marker
     replace h := iteB_f (c := false) rfl h
     obtain ⟨-, rfl, -⟩ := ok_next h
-    exact Or.inl ⟨rfl, rfl⟩
+    exact ⟨rfl, Or.inl ⟨rfl, rfl⟩⟩
   · exact absurd h bad_ne
 
 theorem srcTailSend_taken_ne_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
