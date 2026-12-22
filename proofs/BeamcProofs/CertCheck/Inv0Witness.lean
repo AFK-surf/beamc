@@ -180,13 +180,32 @@ def accR (pi : Std.Usize) : Result (Std.U8 × Bool × Bool × Bool × Bool) := d
   let b ← certcheck_mach.arena_facts_ok a
   ok (c, b, a.overflow, typedB maxFn (BeamcProofs.SsaSym.Ext.absArena a), valsB a.nodes.val [])
 
-theorem accR0 : accR 0#usize = ok (0#u8, true, false, true, true) := by
+-- One declaration per host width, so that each evaluation has its own heartbeat budget.
+theorem accR032 (h : System.Platform.numBits = 32) : accR 0#usize = ok (0#u8, true, false, true, true) := by
   unfold accR pre
-  certcheck_eval
+  conv_lhs => cbv
+  rfl
 
-theorem accR1 : accR 1#usize = ok (0#u8, true, false, true, true) := by
+theorem accR064 (h : System.Platform.numBits = 64) : accR 0#usize = ok (0#u8, true, false, true, true) := by
   unfold accR pre
-  certcheck_eval
+  conv_lhs => cbv
+  rfl
+
+theorem accR132 (h : System.Platform.numBits = 32) : accR 1#usize = ok (0#u8, true, false, true, true) := by
+  unfold accR pre
+  conv_lhs => cbv
+  rfl
+
+theorem accR164 (h : System.Platform.numBits = 64) : accR 1#usize = ok (0#u8, true, false, true, true) := by
+  unfold accR pre
+  conv_lhs => cbv
+  rfl
+
+theorem accR0 : accR 0#usize = ok (0#u8, true, false, true, true) :=
+  System.Platform.numBits_eq.elim accR032 accR064
+
+theorem accR1 : accR 1#usize = ok (0#u8, true, false, true, true) :=
+  System.Platform.numBits_eq.elim accR132 accR164
 
 theorem valid_eq : opt_verify.VALID = 0#u8 := by simp [opt_verify.VALID]
 

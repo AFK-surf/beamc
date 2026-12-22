@@ -49,9 +49,19 @@ def listedR : Result Std.U8 := do
     BeamcProofs.CertCheck.Inv0Witness.segsMax maxCert BeamcProofs.CertCheck.Witness.abi
   ok c
 
-theorem listedR_valid : listedR = ok 0#u8 := by
+-- One declaration per host width, so that each evaluation has its own heartbeat budget.
+theorem listedR_valid32 (h : System.Platform.numBits = 32) : listedR = ok 0#u8 := by
   unfold listedR BeamcProofs.CertCheck.Inv0Witness.pre
-  certcheck_eval
+  conv_lhs => cbv
+  rfl
+
+theorem listedR_valid64 (h : System.Platform.numBits = 64) : listedR = ok 0#u8 := by
+  unfold listedR BeamcProofs.CertCheck.Inv0Witness.pre
+  conv_lhs => cbv
+  rfl
+
+theorem listedR_valid : listedR = ok 0#u8 :=
+  System.Platform.numBits_eq.elim listedR_valid32 listedR_valid64
 
 /-- **`check_mach_listed` accepts `max`'s certificate.** -/
 theorem listed_valid : ∃ ar ar', certcheck_mach.path_check.check_mach_listed ar maxFn anyVals
