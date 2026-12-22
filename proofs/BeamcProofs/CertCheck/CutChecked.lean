@@ -194,10 +194,10 @@ def ArmTaken (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
       BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms E →
       (∀ cond th el, stp.kind = .Branch cond th el →
         evalC (wArena y.1) E ρ (BeamcProofs.SsaSym.W.Reads.ofState σt.m) cond.val =
-          BeamcProofs.SsaSym.W.boolWord (decide (ch.val = 0))) ∧
+          BeamcProofs.Sim.boolWord (decide (ch.val = 0))) ∧
       (stp.kind = .Float → stp.fails ≠ ssa_sym.sym.NONE →
         evalC (wArena y.1) E ρ (BeamcProofs.SsaSym.W.Reads.ofState σt.m) stp.fails.val =
-          BeamcProofs.SsaSym.W.boolWord (decide (ch.val = 1)))
+          BeamcProofs.Sim.boolWord (decide (ch.val = 1)))
 
 /-- **Path `p` takes the machine's arm at `i`**: every accepted run with the choices `π` up to `i` and
 `p`'s at `i` is, at walk step `i`, on the machine's arm (`ArmTaken`). `StepHop` gives it for the path it
