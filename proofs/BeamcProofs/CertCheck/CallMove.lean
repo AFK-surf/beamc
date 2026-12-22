@@ -48,17 +48,15 @@ abbrev restart (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (st2 : certcheck_mach.MSt
     WState :=
   (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
 
-/-- **`PendFree` at the barrier's stop**: the step only resolves the barrier's operands. -/
-theorem pendFree_stop (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {y : WState}
+/-- **At the barrier's stop** the state moved by the resolution of the barrier's operands only. -/
+theorem stop_sstep (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {y : WState}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor}
-    {step op imm args} (hi : Iter s choices y (ar, st, cur, .Barrier step op imm args, false))
-    {ps : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
-    (ba : BeamcProofs.CertCheck.SubstState.Below (y.1, y.2.1)) (pf : PendFree ps lits (y.1, y.2.1)) :
-    PendFree ps lits (ar, st) := by
+    {step op imm args} (hi : Iter s choices y (ar, st, cur, .Barrier step op imm args, false)) :
+    BeamcProofs.CertCheck.SubstState.SStep (y.1, y.2.1) (ar, st) := by
   have hb := (iter_barrier_iff hi (fun _ k h => by cases h)).mpr ⟨rfl, _, _, _, _, rfl⟩
   have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   obtain ⟨ar0, st0, cur0, ev0, run0⟩ := y
-  simp only at hr hb ba pf ⊢
+  simp only at hr hb ⊢
   subst hr
   unfold barrierAt at hb
   split at hb
@@ -66,11 +64,20 @@ theorem pendFree_stop (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice 
     split at hb
     · rename_i op0 imm0 xs ro hk
       have hres := (BeamcProofs.CertCheck.SameArgs.stop_args hi hs hk).1
-      have ss := BeamcProofs.CertCheck.CovIter.sstep_resolveAll R hres
-      refine ⟨BeamcProofs.CertCheck.LiveWalk.cov_sstep (fun _ => ba) ss pf.1, fun p hp => ?_⟩
-      exact (pf.2 p hp).mono ⟨ss.1.1.1, ss.1.1.2⟩
+      exact BeamcProofs.CertCheck.CovIter.sstep_resolveAll R hres
     · cases hb
   · cases hb
+
+/-- **`PendFree` at the barrier's stop**: the step only resolves the barrier's operands. -/
+theorem pendFree_stop (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {y : WState}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor}
+    {step op imm args} (hi : Iter s choices y (ar, st, cur, .Barrier step op imm args, false))
+    {ps : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    (ba : BeamcProofs.CertCheck.SubstState.Below (y.1, y.2.1)) (pf : PendFree ps lits (y.1, y.2.1)) :
+    PendFree ps lits (ar, st) := by
+  have ss := stop_sstep R hi
+  exact ⟨BeamcProofs.CertCheck.LiveWalk.cov_sstep (fun _ => ba) ss pf.1,
+    fun p hp => (pf.2 p hp).mono ⟨ss.1.1.1, ss.1.1.2⟩⟩
 
 /-- **One leaf per value in the arena an event leaves**, before the path's last step. -/
 theorem valUniq_next {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
