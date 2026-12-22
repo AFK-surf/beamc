@@ -93,8 +93,9 @@ theorem tail_barrier {steps : List SymStep} {ar : XA} {C : Nat → Option (Call 
   obtain ⟨_, _, m, f, n, _, _, _, _, _, _, _, _, _, args, imm, roots, ws, _, _, r0, _, _, _, _, _,
     ar1, ar2, _, _, hx, himm, hr0, hws, _, _, _, _, _, _, _, _, _, s0, _⟩ :=
     BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail hf heq
+  have hlt := I.lt hc
   have ha : steps[c.pB.steps.val.length]? = some steps[c.pB.steps.val.length] :=
-    List.getElem?_eq_getElem (I.lt hc)
+    List.getElem?_eq_getElem hlt
   obtain ⟨c', hc', o, -⟩ := I.get _ _ ha
   rw [hc] at hc'
   cases hc'

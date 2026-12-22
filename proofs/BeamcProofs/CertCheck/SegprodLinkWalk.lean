@@ -1553,7 +1553,9 @@ theorem walk_body_link {tp : Pt} {C0 : Nat → Option (Call mf sigs atoms)} {sta
               · rw [if_pos hf1]
                 refine ⟨c, hC2i, hent ▸ (fnone (f1none hf1) hg).2, ?_⟩
                 rcases gokS with ⟨h', -, -⟩ | ⟨-, -, h'⟩
-                · rw [hpB]; omega
+                · rw [hpB]
+                  show i.val = p.steps.val.length
+                  omega
                 · exact absurd hf1 h'
               · rw [if_neg hf1]
                 obtain ⟨c0, h0, a⟩ := first1 hf1
