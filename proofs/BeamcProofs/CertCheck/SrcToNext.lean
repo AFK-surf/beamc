@@ -207,6 +207,8 @@ theorem src_walk_of_acceptedE {X : CutCtx World} {pi ci : Std.Usize}
     have j3 := @PathGrows.gt_raise_ok
     have j4 := @PathGrows.gt_path_loop3
     have j5 := @PathGrows.gt_path_loop5
+    generalize X.cert.paths.val[pi.val] = px at h
+    generalize X.cert.cut.paths.val[pi.val] = pc at h
     refine PathGrows.gt_apply (f := fun x => x.2.1) h ?_
     clear * - j1 j2 j3 j4 j5
     kcrawl

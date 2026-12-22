@@ -79,7 +79,7 @@ theorem pathCode_acc (gcG : GcGrows) {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f :
     rw [if_pos rfl] at h
     split at h
     · ok_inj h; exact absurd h.1 (by unfold certcheck.CC_WORK opt_verify.VALID; decide)
-    · ok_inj h; exact h.1.symm
+    · ok_inj h; exact h.2.1.symm
   subst ha
   refine ⟨⟨ar, work1, ar1, Fr.refl _, fun ci' hpoc hlt => ⟨work2, ?_⟩⟩,
     BeamcProofs.CertCheck.PathGrows.path_fr gcG hp⟩
