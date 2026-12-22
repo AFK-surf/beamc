@@ -6,6 +6,10 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 
 mod f0_trace;
+#[cfg(feature = "stages")]
+mod mutants;
+#[cfg(feature = "stages")]
+mod stage_trace;
 
 struct Rng(u64);
 impl Rng {
@@ -1016,7 +1020,7 @@ fn orch_trace(paths: &[String]) {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("usage: beamc-fuzz-helper <emit-x86|emit-a64> <count> <seed> | decode-beam | f0-trace [path] | orch-trace <module.beam>...");
+        eprintln!("usage: beamc-fuzz-helper <emit-x86|emit-a64> <count> <seed> | decode-beam | f0-trace [path] | orch-trace <module.beam>... | stage-trace [--cut] <module.beam>... (feature `stages`)");
         std::process::exit(2);
     }
     match args[1].as_str() {
@@ -1036,6 +1040,13 @@ fn main() {
         }
         // one case per program and change, for scripts/orch-diff.py
         "orch-trace" => orch_trace(&args[2..]),
+        // every extracted stage of one program, for scripts/stage-diff.py
+        #[cfg(feature = "stages")]
+        "stage-trace" => stage_trace::stage_trace(&args[2..]),
+        #[cfg(feature = "stages")]
+        "stage-cover" => stage_trace::stage_cover(&args[2..]),
+        #[cfg(all(feature = "stages", coverage_run))]
+        "stage-fuzz" => stage_trace::stage_fuzz(&args[2..]),
         other => {
             eprintln!("unknown subcommand: {}", other);
             std::process::exit(2);
