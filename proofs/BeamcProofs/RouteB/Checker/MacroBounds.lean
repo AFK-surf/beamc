@@ -1,0 +1,126 @@
+import BeamcProofs.RouteB.Checker.CutUnwind
+
+/-!
+# The walk boundaries and the cut points of a run (MACRO-FACTS, COMPOSE-CUT-TRACE; LV)
+
+`CutWhole.WRun` takes the boundaries `B` and the cut points `Cut` of a run as given. This file
+defines them from the run's states and the producer's calls (`WProg.W`), as checked with P4 against
+`segprod.rs` (12-21 / 12-22):
+
+* **a producer call** (`Produced`): the op is one the producer pushed a step for. The ops it absorbs
+  (`Label`, a plain `Jmp`, a folded `Jcc`, a resolver's `CallInd`) are not; a cut `Label` is a call
+  where another segment runs into it, and is left out (`Cut` covers it);
+* **a cold stub** (`InStub`, T6): a `Jcc` to a yield / allocation / stack-growth stub is one `Gc`
+  step; when it is taken the machine runs the stub (saves, one runtime call, restores, `Jmp back`)
+  before it is at the walk's next position, the `Label` it jumps back to;
+* **propagation code** (`InProp`): entered by an unwinding jump (the folded check's `Jcc` taken, or
+  the `Jmp` after `CallRt Raise`), every op is one step of the unwinding relation. A walk can run
+  into the same code by another jump; then its ops are steps of that walk, so what counts is how the
+  run got there.
+
+`Cut` holds at a state at a cut point of its function, and `B` after a producer call, at a cut point,
+where a stub jumps back, and in propagation code. Proved here: `Cut ⊆ B` (`cut_sub`), and both hold at
+position 0 of a run that starts at a cut contract (`cut_zero`). What is owed of them (a macro step is
+finite, an emitting step ends at a boundary, an end inside a macro step is matched) is stated in the
+rows of MACRO-FACTS.
+-/
+
+namespace BeamcProofs.RouteB.Checker.MacroBounds
+
+open beamc_core Aeneas Aeneas.Std Result
+open BeamcProofs.RouteB.Checker.CutWhole
+open BeamcProofs.RouteB.Checker.CutUnwind
+open BeamcProofs.CertCheck.CutWalk
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim
+
+variable {World : Type}
+
+/-- The op the state `s` is at. -/
+abbrev opOf (P : WProg World) (s : MachEv.State World) : Option mach.MachOp :=
+  P.prog.opAt s.func s.m.pc
+
+/-- **The state is at a producer call**: some step of some segment of its function was pushed by a
+call at its op, and the op is no `Label`. -/
+def Produced (P : WProg World) (s : MachEv.State World) : Prop :=
+  s.func < P.nfun ∧ ∃ (ci : Usize) (hs : ci.val < (P.X s.func).segs.val.length) (st : Nat) (c : _),
+    st < (P.X s.func).segs.val[ci.val].steps.val.length ∧
+    (P.W s.func).C ci st = some c ∧ c.pos.val = s.m.pc ∧ ∀ l, c.op ≠ .Label l
+
+/-- **The state is at a cut point of its function.** -/
+def AtCut (P : WProg World) (s : MachEv.State World) : Prop :=
+  s.func < P.nfun ∧ ∃ c, c < (P.X s.func).cert.cut.cuts.val.length ∧
+    s.m.pc = cutPc (P.X s.func) c
+
+/-- **The state takes a `Jcc` into the cold stub `sb`** (`segprod.rs` `stub_at`, T6). -/
+def TakesStub (P : WProg World) (s : MachEv.State World) (sb : _) : Prop :=
+  ∃ c l, opOf P s = some (.Jcc c l) ∧ s.m.condition c = some true ∧
+    BeamcCore.CertCheck.mach_verify.segprod.stub_at (P.W s.func).p0 (P.W s.func).mf l = ok (some sb)
+
+/-- The state is at the label the stub `sb` jumps back to. -/
+def AtBack (P : WProg World) (s : MachEv.State World)
+    (sb : BeamcCore.CertCheck.mach_verify.segprod.Stub) : Prop :=
+  opOf P s = some (.Label sb.back)
+
+/-- **Position `j` is inside a cold stub** the run entered at `i`, not yet back. -/
+def InStubAt (P : WProg World) (st : Nat → MachEv.State World) (i j : Nat)
+    (sb : BeamcCore.CertCheck.mach_verify.segprod.Stub) : Prop :=
+  i < j ∧ TakesStub P (st i) sb ∧ ∀ m, i < m → m ≤ j → ¬ AtBack P (st m) sb
+
+def InStub (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
+  ∃ i sb, InStubAt P st i j sb
+
+/-- **The run is back from a cold stub at `j`.** -/
+def StubBack (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
+  ∃ i sb, i < j ∧ TakesStub P (st i) sb ∧ AtBack P (st j) sb ∧
+    ∀ m, i < m → m < j → ¬ AtBack P (st m) sb
+
+/-- **An unwinding jump**: the folded check's `Jcc Eq` (no producer call), taken, or the `Jmp` after
+`CallRt Raise`. -/
+def UnwindJump (P : WProg World) (s : MachEv.State World) : Prop :=
+  (∃ l, opOf P s = some (.Jcc .Eq l) ∧ ¬ Produced P s ∧ s.m.condition .Eq = some true) ∨
+  ∃ l p safepoint, opOf P s = some (.Jmp l) ∧ s.m.pc = p + 1 ∧
+    P.prog.opAt s.func p = some (.CallRt .Raise safepoint)
+
+/-- **Position `j` is in propagation code the run entered by an unwinding jump**, or just after its
+`Ret`: from the jump's landing on, every step is a propagation op, the last one possibly the `Ret`. -/
+def InProp (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
+  ∃ i, i < j ∧ UnwindJump P (st i) ∧ ∀ m, i < m → m < j →
+    (∃ ops, P.prog.funcs[(st m).func]? = some ops ∧ (st (m + 1)).func = (st m).func ∧
+      PropOp P.arch P.prog (st m).func ops (st m).m.pc (st (m + 1)).m.pc) ∨
+    (opOf P (st m) = some .Ret ∧ m + 1 = j)
+
+/-- **The cut points of a run.** -/
+def Cut (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
+  AtCut P (st j) ∧ ¬ InStub P st j
+
+/-- **The walk boundaries of a run.** -/
+def B (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
+  Cut P st j ∨ StubBack P st j ∨ InProp P st j ∨
+    ∃ i, j = i + 1 ∧ Produced P (st i) ∧ ¬ InStub P st j
+
+theorem cut_sub {P : WProg World} {st : Nat → MachEv.State World} {j : Nat} (h : Cut P st j) :
+    B P st j := .inl h
+
+theorem not_inStub_zero (P : WProg World) (st : Nat → MachEv.State World) : ¬ InStub P st 0 := by
+  rintro ⟨i, sb, hi, -⟩
+  exact Nat.not_lt_zero i hi
+
+/-- **Position 0 is a cut point** of a run that starts at a cut contract (the boot's,
+`CutWholeBoot.BootX`). -/
+theorem cut_zero {P : WProg World} {st : Nat → MachEv.State World} {g e : Nat}
+    {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World} (hg : g < P.nfun)
+    (hX : (P.X g).func = g) (hc : CutContract (P.X g) eC pin e σs (st 0)) : Cut P st 0 := by
+  obtain ⟨hlt, -, -, hf, hpc, -⟩ := hc
+  rw [hX] at hf
+  refine ⟨?_, not_inStub_zero P st⟩
+  unfold AtCut
+  rw [hf]
+  exact ⟨hg, e, hlt, hpc⟩
+
+/-- Just after a producer call, outside a stub, is a boundary. -/
+theorem b_of_produced {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}
+    (h : Produced P (st i)) (hs : ¬ InStub P st (i + 1)) : B P st (i + 1) :=
+  .inr (.inr (.inr ⟨i, rfl, h, hs⟩))
+
+end BeamcProofs.RouteB.Checker.MacroBounds
