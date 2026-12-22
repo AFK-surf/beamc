@@ -3818,7 +3818,7 @@ macro_rules! compiled_thunks {
                 ssp = const abi::CTX_OFF_SAVED_SP,
                 os_sp = const abi::CTX_OFF_SCHED_OS_SP,
                 frame = const beamc_core::abi_names::native_thunk::X86_GROW_FRAME,
-                grow = sym crate::exports::beamrt_grow_stack,
+                grow = sym grow_helper,
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
@@ -3847,12 +3847,39 @@ macro_rules! compiled_thunks {
                 os_sp = const abi::CTX_OFF_SCHED_OS_SP,
                 frame = const beamc_core::abi_names::native_thunk::A64_GROW_FRAME,
                 link = const beamc_core::abi_names::native_thunk::A64_GROW_LINK,
-                grow = sym crate::exports::beamrt_grow_stack,
+                grow = sym grow_helper,
             );
         }
     };
 }
 beamc_core::native_thunks!(compiled_thunks);
+
+#[cfg(not(test))]
+use crate::exports::beamrt_grow_stack as grow_helper;
+
+/// `beamrt_grow_stack`, then garbage in every register a C function may change: the grow thunk has to
+/// keep its arguments itself, whatever registers this build of the Rust function happens to use.
+#[cfg(test)]
+#[unsafe(naked)]
+unsafe extern "C" fn grow_helper(ctx: *mut ProcessCtx, need: u64) -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    core::arch::naked_asm!(
+        "sub rsp, 8", "call {grow}", "add rsp, 8",
+        "mov rax, -1", "mov rcx, rax", "mov rdx, rax", "mov rsi, rax", "mov rdi, rax",
+        "mov r8, rax", "mov r9, rax", "mov r10, rax", "mov r11, rax",
+        "ret",
+        grow = sym crate::exports::beamrt_grow_stack,
+    );
+    #[cfg(target_arch = "aarch64")]
+    core::arch::naked_asm!(
+        "stp x29, x30, [sp, #-16]!", "bl {grow}", "ldp x29, x30, [sp], #16",
+        "mov x0, #-1", "mov x1, x0", "mov x2, x0", "mov x3, x0", "mov x4, x0", "mov x5, x0",
+        "mov x6, x0", "mov x7, x0", "mov x8, x0", "mov x9, x0", "mov x10, x0", "mov x11, x0",
+        "mov x12, x0", "mov x13, x0", "mov x14, x0", "mov x15, x0", "mov x16, x0", "mov x17, x0",
+        "ret",
+        grow = sym crate::exports::beamrt_grow_stack,
+    );
+}
 
 /// Suspends the beamc-code process whose helper is running on the OS stack (`rdi`/`x0` =
 /// ctx; `Process::yield_reason`, `resume_fn` and `resume_args` already set). Never returns
@@ -5679,6 +5706,8 @@ mod tests {
         before: [u64; 32],
         after: [u64; 32],
         host_sp: u64,
+        /// The return address given to the thunk, and 1 once it has returned there.
+        link: u64,
         returned: u64,
     }
 
@@ -5700,6 +5729,7 @@ mod tests {
             "mov [rsp + 8], rdi",
             "lea rax, [rip + 2f]",
             "mov [rsp], rax",
+            "mov [rdi + {link}], rax",
             "mov rax, [rdi + 8*0]", "mov rcx, [rdi + 8*1]", "mov rdx, [rdi + 8*2]", "mov rbx, [rdi + 8*3]",
             "mov rbp, [rdi + 8*5]", "mov rsi, [rdi + 8*6]",
             "mov r8, [rdi + 8*8]", "mov r9, [rdi + 8*9]", "mov r10, [rdi + 8*10]", "mov r11, [rdi + 8*11]",
@@ -5722,6 +5752,7 @@ mod tests {
             thunk = sym beamrt_grow_stack_thunk,
             after = const core::mem::offset_of!(GrowRegs, after),
             host = const core::mem::offset_of!(GrowRegs, host_sp),
+            link = const core::mem::offset_of!(GrowRegs, link),
             returned = const core::mem::offset_of!(GrowRegs, returned),
         )
     }
@@ -5744,6 +5775,7 @@ mod tests {
             "ldp x19, x20, [x16, #8*19]", "ldp x21, x22, [x16, #8*21]", "ldp x23, x24, [x16, #8*23]",
             "ldp x25, x26, [x16, #8*25]", "ldp x27, x28, [x16, #8*27]", "ldr x29, [x16, #8*29]",
             "adr x30, 2f",
+            "str x30, [x16, #{link}]",
             "b {thunk}",
             // Elsewhere is not here: only the link leads to the store.
             "brk #1",
@@ -5765,13 +5797,14 @@ mod tests {
             thunk = sym beamrt_grow_stack_thunk,
             after = const core::mem::offset_of!(GrowRegs, after),
             host = const core::mem::offset_of!(GrowRegs, host_sp),
+            link = const core::mem::offset_of!(GrowRegs, link),
             returned = const core::mem::offset_of!(GrowRegs, returned),
         )
     }
 
     /// The list `def <name> : List Nat := [..]` of a Lean file of the contract.
     fn lean_list(file: &str, name: &str) -> Vec<usize> {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../proofs/BeamcProofs/Sim/MachToIsa").join(file);
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(file);
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let line = format!("def {name} : List Nat := [");
         let (_, rest) = text.split_once(&line).unwrap_or_else(|| panic!("{file} has no `{line}`"));
@@ -5828,9 +5861,9 @@ mod tests {
     #[test]
     fn grow_thunk_meets_the_lean_contract() {
         #[cfg(target_arch = "x86_64")]
-        let kept = lean_list("X86GrowSite.lean", "x86GrowKept");
+        let kept = lean_list("proofs/BeamcProofs/Sim/MachToIsa/X86GrowSite.lean", "x86GrowKept");
         #[cfg(target_arch = "aarch64")]
-        let kept = lean_list("A64GrowMachEv.lean", "a64GrowKept");
+        let kept = lean_list("proofs/BeamcProofs/Sim/MachToIsa/A64GrowMachEv.lean", "a64GrowKept");
         assert!(kept.len() >= 12);
         let mut os_stack = vec![0u128; 4096];
         let os_top = unsafe { os_stack.as_mut_ptr().add(os_stack.len()) as *mut u8 };
@@ -5870,7 +5903,7 @@ mod tests {
             for frame in frames.filter(|f| f % 64 < 24 || f + 64 >= room) {
                 // A leaf's frame below the limit, a caller's above it: the thunk is entered with either.
                 let sp = if frame % 32 == 0 { limit + 64 } else { limit - 64 };
-                let mut regs = GrowRegs { before: [0; 32], after: [0; 32], host_sp: 0, returned: 0 };
+                let mut regs = GrowRegs { before: [0; 32], after: [0; 32], host_sp: 0, link: 0, returned: 0 };
                 for r in &mut regs.before {
                     seed = seed.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
                     *r = seed;
@@ -5887,16 +5920,19 @@ mod tests {
                     regs.before[28] = ctx as u64;
                 }
                 unsafe { (*ctx).set_stack_limit(limit as *mut u64) };
-                // The two words `call_grow_thunk` itself puts on the stack, the same on every call.
                 let at = &mut regs as *mut GrowRegs;
-                let slots = sp..sp + 16;
                 let mut before = memory();
                 unsafe { call_grow_thunk(at) };
                 let after = memory();
-                for slot in slots.step_by(8) {
-                    let i = (slot - lo) / 8;
-                    before[1].2[i] = after[1].2[i];
-                    unsafe { *(slot as *mut u64) = 0x5aa5_0000_0000_0000 | i as u64 };
+                // What `call_grow_thunk` itself puts on the stack before it enters the thunk.
+                #[cfg(target_arch = "x86_64")]
+                let put = [regs.link, at as u64];
+                #[cfg(target_arch = "aarch64")]
+                let put = [at as u64];
+                for (k, word) in put.into_iter().enumerate() {
+                    let i = (sp - lo) / 8 + k;
+                    before[1].2[i] = word;
+                    unsafe { *((sp + 8 * k) as *mut u64) = 0x5aa5_0000_0000_0000 | i as u64 };
                 }
                 let call = GrowCall { regs: regs.clone(), frame: frame as u64, lowest: lowest as u64, before, after };
                 assert_eq!(grow_violations(&call, &kept), [""; 0], "frame {frame}, limit {limit:#x} of {lo:#x}..{hi:#x}");
