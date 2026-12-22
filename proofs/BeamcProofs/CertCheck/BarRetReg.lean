@@ -287,7 +287,7 @@ theorem newResult_ret (R : Reads) {vals res : List U32}
     ⟨ba.1, fun r x hr => lt_of_lt_of_le (ba.2.1 r x hr) l1.1.length_le,
       ba.2.2.imp id fun hf => lt_of_lt_of_le hf l1.1.length_le⟩
   refine result_ret R run onlyR no' ba1 sm (fun h => ?_) new.2 hr
-  have := ba.2.1 r t.val h
+  have : t.val < ar.nodes.val.length := ba.2.1 r t.val h
   have := new.1
   omega
 
