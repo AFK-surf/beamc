@@ -305,11 +305,10 @@ theorem moveSel_of {W : SegCalls} {ci : Std.Usize} {s : opt_verify.seg.Segment}
   obtain rfl := Option.some.inj hc0
   rcases hf with e | ⟨e, hx, ha⟩
   · exact absurd e.symm (diff _ _ hc hc')
-  · refine ⟨c', e, hc', hx, ha, fun ht => ?_⟩
-    -- the producer links another call's step to a tail resolver call's first step only
+  · refine ⟨c', e, hc', hx, ha, fun _ => ?_⟩
+    -- the producer links another call's step to a call's first step only
     obtain ⟨stp, hs, hn⟩ := iter_silent_next hi hr
     have h := (I.ent _ stp c hs hc).1 (hn ▸ hnx) c' (by rw [← hn]; exact hc') (diff _ _ hc hc')
-      (tailCall_of_tailRes ht)
     rw [hn]
     exact h
 
