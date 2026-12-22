@@ -92,3 +92,4 @@
 ["MACHEV aarch64 TailJmpInd", [null, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:1036"]]
 ["MACHEV aarch64 CallRt", [null, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1397 -> crates/beamc-core/src/encode/aarch64.rs:1399 -> crates/beamc-core/src/encode/aarch64.rs:903"]]
 ["FIELD orchestration", [null, "crates/beamc-core/src/lib.rs:157"]]
+["FIELD liftProject", [null, "crates/beamc-core/src/ssa/program.rs:2875"]]

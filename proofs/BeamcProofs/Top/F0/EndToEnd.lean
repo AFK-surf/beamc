@@ -112,7 +112,6 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
     -- CLOSED: inputLinks LinkAny.f0_inputLinks_at
     -- CLOSED: lowLinks LinkAny.f0_lowLinks_at
     -- CLOSED: liftLinks LinkAny.f0_liftLinks_at
-    -- CLOSED: liftProject LinkAny.f0_liftProject_at
     -- CLOSED: literalsTotal LiteralsWitness.f0_literalsTotal
     -- CLOSED: sourceProjects SourceWitness.f0_sourceProjects
     (bootExported : ∀ source, SourceProgramOf model.link stF0.beam source →
@@ -183,7 +182,6 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
       liftHop := liftHop
       input := LinkAny.f0InputAt model.link
       inputLinks := (LinkAny.f0_inputLinks_at model.link).symm.trans (programExt_funIndex_run (LowHopWitness.f0_funIndex_empty trace)).symm |>.symm
-      liftProject := LinkAny.f0_liftProject_at model.link
       entries := entries
       optimizer := fun h => (by simp [certified_certifiedMode] at h)
       backend := parts
