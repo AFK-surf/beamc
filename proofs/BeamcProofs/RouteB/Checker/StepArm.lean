@@ -154,7 +154,8 @@ theorem return_arm {row : MachEv.AbiRow} (nr : ∀ c, (P.tbl.row c).resumes ≠ 
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X K.g).segs.val.length), SegFwd (P.X K.g).segs.val[ci.val])
     (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc) {kr : Nat} (ret : R.Returns K.kc kr)
     (np : ¬ InProp P R.T.st kr) {rest : List Continuation} {ts : List BeamcCore.Opt.ssa.ValType}
-    {vs : List FullVal} {σs' : State World} (hs : SrcBack K rest vs σs') (tys : ResTys P K ts) (ht : TgtBack P mabi row K (R.T.st kr))
+    {vs : List FullVal} {σs' : State World} (hs : SrcBack K rest vs σs') (tys : ResTys P K ts)
+    (ht : TgtBack P mabi row K (R.T.st kr))
     (hv : RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs)
     {ks : List (Kont World)} (st : Stack ks σs' (R.T.st kr)) :
     (wholeChecked P mabi R Stack).Contract (wc (.resume K.g K.c K.ch)) σs' (kr, 0) := by

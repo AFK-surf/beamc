@@ -229,7 +229,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     rcases src_term_pair hst hsb (fun e h => by cases h) with h | ⟨a, b, c, -⟩
     · have := congrArg UScalar.val (kept_pair h)
       omega
-    · exact ⟨a, b, c, trivial, trivial⟩
+    · exact ⟨a, b, congrArg (·.1) c, trivial, trivial⟩
   -- the walk ends here
   obtain ⟨_, _, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, hall⟩ := src_walk_of_accepted hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'

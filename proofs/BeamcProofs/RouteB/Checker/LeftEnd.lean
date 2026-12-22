@@ -125,7 +125,7 @@ theorem left_end {c n : Nat} (hA : Accepted X pi ci ar0 w0) (L : LeftAt X c pi c
       ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → psS0.next_bar.val = psS0.next_pair.val →
         psS0.bars.val.length = n := by
   obtain ⟨arS0, psS0, wS0, hs', b2, sb2, arZ, psZ, hb2, ⟨m, fn, args, hbif⟩, sy2, hn, hne⟩ := L
-  obtain ⟨hpc, hpx, _, _, _, fo, arE, psE, wE, e, hs, hwalk, hte, hep⟩ := src_walk_end hA
+  obtain ⟨hpc, hpx, _, _, _, fo, arE, psE, wE, e, hs, hwalk, hte, hep, -⟩ := src_walk_end hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs' hs
   obtain ⟨_, _, _, _, _, fo', arE', psE', wE', hs2, hwalk', hbad, hall⟩ := src_walk_of_accepted hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs' hs2
@@ -151,7 +151,7 @@ theorem left_end {c n : Nat} (hA : Accepted X pi ci ar0 w0) (L : LeftAt X c pi c
   · obtain ⟨rs, rfl⟩ : ∃ rs, ts = .Return rs := by
       cases ts <;> simp only [absTermSym, reduceCtorEq, BeamcProofs.SsaSym.TermSym.ret.injEq] at hts
       exact ⟨_, rfl⟩
-    obtain ⟨_, _, hex⟩ := hep
+    obtain ⟨_, _, hex, -⟩ := hep
     obtain ⟨vs, rfl⟩ := exit_ok_return hex
     exact ⟨vs, hte⟩
   · obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs' hsS
@@ -160,7 +160,7 @@ theorem left_end {c n : Nat} (hA : Accepted X pi ci ar0 w0) (L : LeftAt X c pi c
       rcases src_term_pair hst hsb (fun e h => by cases h) with h | ⟨-, b, c, -⟩
       · have := congrArg UScalar.val (kept_pair h)
         omega
-      · exact ⟨b, c⟩
+      · exact ⟨b, congrArg (·.1) c⟩
     have hb : psE.bars = psS.bars := e3.trans (congrArg (·.1) (lg.trans logZ))
     have h1 : psE.next_bar.val = psE.bars.val.length := by rw [hbarE]; rfl
     rw [e2] at h1

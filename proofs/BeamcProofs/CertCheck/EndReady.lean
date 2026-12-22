@@ -59,12 +59,12 @@ macro_rules
 
 /-! ## The two walks' ends go together -/
 
-/-- **The segment end the target walk of path `pi` stops at.** -/
-def TgtEnd (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
-    (e : opt_verify.seg.SegEnd) : Prop :=
+/-- **The target walk of path `pi` stops at the segment end `e`**, in the arena `arE` and machine state `stE`. -/
+def TgtEndAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
+    (e : opt_verify.seg.SegEnd) (arE : BeamcCore.Opt.ssa_sym.sym.Arena) (stE : certcheck_mach.MState) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hs : ci.val < X.segs.val.length),
-  ∃ w1 ar3 st env rd lits ar4 br bf tr al n arE stE curE stp psE,
+  ∃ w1 ar3 st env rd lits ar4 br bf tr al n curE stp psE,
     StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st env rd lits ∧
     AliveRun X.f X.cert X.abi ci.val ar0 al ∧
     certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
@@ -77,12 +77,44 @@ def TgtEnd (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.s
       (startP env rd lits bf br tr al) n
       (arE, stE, curE, .End stp e, false) psE
 
-/-- **`path`'s last check**: what the src walk returned, against the segment end. -/
-def EndPairs (arE : BeamcCore.Opt.ssa_sym.sym.Arena) (psE : certcheck_mach.path_check.P) (wE : Std.U64)
-    (e : opt_verify.seg.SegEnd) : certcheck_mach.path_check.SrcOut → Prop
+/-- **The segment end the target walk of path `pi` stops at.** -/
+def TgtEnd (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
+    (e : opt_verify.seg.SegEnd) : Prop :=
+  ∃ arE stE, TgtEndAt X pi ci ar0 w0 e arE stE
+
+/-- **The state the end checks read**: the target walk's last `(arE, stE)` once `path` has read the heap register and
+the bump's words, as `SrcStart` does. -/
+def EndSt (X : CutCtx World) (arE : BeamcCore.Opt.ssa_sym.sym.Arena) (stE : certcheck_mach.MState)
+    (ar6 : BeamcCore.Opt.ssa_sym.sym.Arena) (st6 : certcheck_mach.MState) : Prop :=
+  ∃ st4 heap st5 heap0 room,
+    (if X.abi.heap_reg = ssa_sym.sym.NONE then Result.ok (arE, stE, ssa_sym.sym.NONE)
+      else do
+        let (i8, ar8, st5) ← certcheck_mach.reg_get arE stE X.abi.heap_reg
+        Result.ok (ar8, st5, i8)) = Result.ok (ar6, st4, heap) ∧
+    (if X.abi.heap_reg = ssa_sym.sym.NONE then Result.ok (st4, ssa_sym.sym.NONE)
+      else do
+        let i7 ← if st4.room <= 0#i64 then Result.ok ssa_sym.sym.NONE else Result.ok st4.heap0
+        Result.ok (st4, i7)) = Result.ok (st5, heap0) ∧
+    (if heap0 = ssa_sym.sym.NONE then Result.ok (st5, 0#i64) else Result.ok (st5, st5.room)) =
+      Result.ok (st6, (room : Std.I64))
+
+/-- **An exit's callee-saved registers**: the check that each holds its entry leaf (`csr_exit_ok`), at the target
+walk's last state. For the callee's contract at its return (`CalleeKept`'s `csrBack`). -/
+def ExitCsr (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
+    (e : opt_verify.seg.SegEnd) (ts : ssa_sym.ssa.TermSym) : Prop :=
+  ∃ arT stT ar6 st6 arC ar7 st7, TgtEndAt X pi ci ar0 w0 e arT stT ∧ EndSt X arT stT ar6 st6 ∧ Fr ar6 arC ∧
+    certcheck_mach.path_check.csr_exit_ok arC st6 ts = ok (opt_verify.VALID, ar7, st7) ∧ EndFacts X.f ar7
+
+/-- **`path`'s last check**: what the src walk returned, against the segment end. The arena an exit's words were
+compared in has the facts of the path's last one (`EndFacts`). -/
+def EndPairs (f : BeamcCore.Opt.ssa.SsaFunction) (arE : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (psE : certcheck_mach.path_check.P) (wE : Std.U64) (e : opt_verify.seg.SegEnd) :
+    certcheck_mach.path_check.SrcOut → Prop
   | .Edge _ _ => ∃ b a, e = .Edge b a
-  | .Exit t => ∃ ar w, certcheck_mach.path_check.exit_ok arE psE t e wE = ok (opt_verify.VALID, ar, w)
-  | .Raise c r => ∃ ar w, certcheck_mach.path_check.raise_ok arE psE c r e wE = ok (opt_verify.VALID, ar, w)
+  | .Exit t => ∃ ar w, certcheck_mach.path_check.exit_ok arE psE t e wE = ok (opt_verify.VALID, ar, w) ∧
+      EndFacts f ar
+  | .Raise c r => ∃ ar w, certcheck_mach.path_check.raise_ok arE psE c r e wE = ok (opt_verify.VALID, ar, w) ∧
+      EndFacts f ar
   | .Bad _ => True
 
 set_option maxHeartbeats 2000000 in
@@ -96,8 +128,9 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
       SrcStart X pi ci ar0 w0 arS0 psS0 wS0 ∧
       certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) ∧
-      TgtEnd X pi ci ar0 w0 e ∧ EndPairs arE psE wE e fo := by
-  obtain ⟨a, w, h, -⟩ := hA
+      TgtEnd X pi ci ar0 w0 e ∧ EndPairs X.f arE psE wE e fo ∧
+      ∀ ts, fo = .Exit ts → ExitCsr X pi ci ar0 w0 e ts := by
+  obtain ⟨a, w, h, hE⟩ := hA
   have h0 := h
   obtain ⟨hpcl, hpxl, hsegl, hkl, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
     tend, mem, -, -, -, -, -, -, -, -, trs, al, hsr, hal, hloop, -, -, -, hbf, hpr, htr, hmem, -⟩ :=
@@ -162,12 +195,14 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
       ⟨alive0, ar1a, hal0, h1⟩, hheap, hv11, rfl, hl, hv12, hv13, hv14, hv15, hsf⟩
   have halive : AliveRun X.f X.cert X.abi ci.val ar0 al' := ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal'⟩
   obtain ⟨n, stp, e, rfl, hw⟩ := path_loop1_walk hloop'
+  have hte : TgtEndAt X pi ci ar0 w0 e ar5' st3' :=
+    ⟨hpcl, hpxl, hsegl, work1, ar40, _, v13, v15, l1, ar4', br', v12, tr', al', n, cur', stp, ps',
+      hstart, halive, hpr', htr', hv12, hw⟩
   refine ⟨hpcl, hpxl, ar7, _, work2, fo, ar8, ps1, work3, e,
     ⟨hpcl, hpxl, hsegl, work1, ar40, _, v13, v15, l1, ar4', br', v12, tr', ar5', st3', ps', cur', some e,
       v16, ar7, stH, hpv, stH2, hp0, st0, stH3, rm, al', hstart, halive, hpr', htr', hv12, hloop', hv16, hh1,
       hst0, hh2, hh3, rfl, rfl⟩, hsrc,
-    ⟨hpcl, hpxl, hsegl, work1, ar40, _, v13, v15, l1, ar4', br', v12, tr', al', n, ar5', st3', cur', stp, ps',
-      hstart, halive, hpr', htr', hv12, hw⟩, ?_⟩
+    ⟨ar5', st3', hte⟩, ?_⟩
   have key : ∀ {c1 : Std.U8} {k1 : Result (Std.U8 × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)},
       c1 = certcheck.CC_SYNC →
       (if (ps1.next_bar != alloc.vec.Vec.len ps1.bars) = true then ok (c1, ar8, work3) else
@@ -187,11 +222,11 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
     exact h
   have ne : certcheck.CC_END ≠ opt_verify.VALID := BeamcProofs.CertCheck.PathRank.valid_ne_end.symm
   cases fo with
-  | Bad _ => trivial
+  | Bad _ => exact ⟨trivial, fun _ h => by cases h⟩
   | Edge t a' =>
     have h2 := key rfl h
     cases e with
-    | Edge b args => exact ⟨b, args, rfl⟩
+    | Edge b args => exact ⟨⟨b, args, rfl⟩, fun _ h => by cases h⟩
     | _ => (change ok _ = _ at h2; ok_inj h2; exact absurd h2.1 ne)
   | Exit t =>
     have h2 := key rfl h
@@ -199,23 +234,34 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
     obtain ⟨⟨c, ar10, w4⟩, hex, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
     change (ite _ _ _) = _ at h2
     rw [ite_eq_iff] at h2
-    rcases h2 with ⟨hc, -⟩ | ⟨hc, h2⟩
-    · subst hc; exact ⟨ar10, w4, hex⟩
+    rcases h2 with ⟨hc, h2⟩ | ⟨hc, h2⟩
+    · subst hc
+      change (Std.bind _ _) = _ at h2
+      obtain ⟨⟨c1, ar11, st7⟩, hcs, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
+      change ok _ = _ at h2
+      ok_inj h2
+      obtain ⟨rfl, rfl, -⟩ := h2
+      refine ⟨⟨ar10, w4, hex, PathGrows.endFacts_down (PathGrows.gt_csr_exit_ok _ hcs) hE⟩, fun ts hts => ?_⟩
+      cases hts
+      exact ⟨ar5', st3', ar7, stH3, ar10, _, st7, hte, ⟨stH, hpv, stH2, hp0, rm, hh1, hh2, hh3⟩,
+        (PathGrows.gt_src_walk _ hsrc).trans (PathGrows.gt_exit_ok _ hex), hcs, hE⟩
     · ok_inj h2; exact absurd h2.1 hc
-  | Raise c r => exact ⟨a, w, key rfl h⟩
+  | Raise c r => exact ⟨⟨a, w, key rfl h, hE⟩, fun _ h => by cases h⟩
 
-/-- The target walk stops at one end: the `End` event a walk state's next iteration raises is the path's. -/
-theorem TgtEnd.of_iter {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {w0 : Std.U64} {e e' : opt_verify.seg.SegEnd} (h : TgtEnd X pi ci ar0 w0 e) {i : Nat}
+/-- The target walk stops at one end: the `End` event a walk state's next iteration raises is the path's, with the
+arena and machine state it raises it in. -/
+theorem TgtEndAt.of_iter {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {w0 : Std.U64} {e e' : opt_verify.seg.SegEnd} {arE : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {stE : certcheck_mach.MState} (h : TgtEndAt X pi ci ar0 w0 e arE stE) {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor} {stp}
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .End stp e', false)) :
-    e' = e := by
+    e' = e ∧ ar = arE ∧ st = stE := by
   obtain ⟨_, _, _, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
-  obtain ⟨_, _, _, w1', ar3', st0', env', rd', lits', ar4', br', bf', tr', al', n, arE, stE, curE, stpE, psE, hsr',
+  obtain ⟨_, _, _, w1', ar3', st0', env', rd', lits', ar4', br', bf', tr', al', n, curE, stpE, psE, hsr',
     hal', hpr', htr', hbf', hw'⟩ := h
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
@@ -227,8 +273,20 @@ theorem TgtEnd.of_iter {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
   have rest := rtg_rest ((rtg_of_walkRun hw).tail (.iter hi)) (rtg_of_walkRun hw') end_stuck
   rcases Relation.ReflTransGen.cases_head rest with h | ⟨d, h, -⟩
   · simp only [Prod.mk.injEq, certcheck_mach.Ev.End.injEq] at h
-    exact h.1.2.2.2.1.2
+    exact ⟨h.1.2.2.2.1.2, h.1.1, h.1.2.1⟩
   · exact absurd h (end_stuck d)
+
+theorem TgtEnd.of_iter {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {w0 : Std.U64} {e e' : opt_verify.seg.SegEnd} (h : TgtEnd X pi ci ar0 w0 e) {i : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
+    {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor} {stp}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .End stp e', false)) :
+    e' = e :=
+  let ⟨_, _, h⟩ := h
+  (h.of_iter ht hpc hsg hi).1
 
 /-! ## The src walk's pair counter only grows -/
 
@@ -753,7 +811,7 @@ theorem end_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
   have hsyn := walk_cursors chE nb
   have hend : psS.next_pair.val = psE.next_pair.val := by
     have h1 := hsyn.2 hnb
-    have h2 : psE.bars = psS0'.bars := congrArg (·.1) hsyn.1
+    have h2 : psE.bars = psS0'.bars := congrArg (·.1) hsyn.log
     have h3 : psE.next_bar.val = psS0'.bars.val.length := by rw [hbar, h2]; rfl
     have h4 : psS0'.bars = psT.bars := congrArg (·.1) hlog
     simp only at h1
@@ -846,7 +904,7 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) .Term w v →
       valLane v = .Term)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es) : False := by
-  obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e, hs, hwalk, hte, hp⟩ := src_walk_end hA
+  obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e, hs, hwalk, hte, hp, -⟩ := src_walk_end hA
   obtain rfl := hte.of_iter ht hpc hsg hi
   -- the src walk exits with `Unreachable`
   obtain rfl : fo = .Exit .Unreachable := by
@@ -862,8 +920,8 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
       subst this
       exact src_walk_nv hwalk rfl
     | Edge t a => obtain ⟨b, a', h⟩ := hp; cases h
-    | Exit t => obtain ⟨_, _, h⟩ := hp; rw [exit_ok_unreachable h]
-    | Raise c r => obtain ⟨_, _, h⟩ := hp; exact (raise_ok_unreachable h).elim
+    | Exit t => obtain ⟨_, _, h, -⟩ := hp; rw [exit_ok_unreachable h]
+    | Raise c r => obtain ⟨_, _, h, -⟩ := hp; exact (raise_ok_unreachable h).elim
   obtain ⟨Zn, vn, npin, coh, -, -, -, ⟨-, al⟩, src, -⟩ := hb
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
     ⟨link, -⟩, -, eps, reach, safe⟩ |

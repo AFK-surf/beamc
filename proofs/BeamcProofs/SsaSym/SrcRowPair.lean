@@ -33,18 +33,23 @@ epochs', the alive tables. The src walk only reads it. -/
 abbrev Log (p : BeamcCore.CertCheck.certcheck_mach.path_check.P) :=
   (p.bars, p.lits, p.lit_at, p.lits_ep, p.alive)
 
-/-- **The target's log is kept, and the two pairing cursors** (`next_pair`, `next_bar`) stay, or both
-advance by one. -/
+/-- What the src walk only reads of the record: the target's log, and what `path` handed over from the target walk's
+last state (its epoch, memory, heap words and room). -/
+abbrev Held (p : BeamcCore.CertCheck.certcheck_mach.path_check.P) :=
+  (Log p, p.epoch, p.mem, p.heap, p.heap0, p.room)
+
+/-- **The target's part of the record is kept (`Held`), and the two pairing cursors** (`next_pair`, `next_bar`) stay,
+or both advance by one. -/
 def Cursors (p q : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Prop :=
-  Log q = Log p ∧ ((q.next_pair = p.next_pair ∧ q.next_bar = p.next_bar) ∨
+  Held q = Held p ∧ ((q.next_pair = p.next_pair ∧ q.next_bar = p.next_bar) ∨
     (q.next_pair.val = p.next_pair.val + 1 ∧ q.next_bar.val = p.next_bar.val + 1))
 
-/-- A paired barrier advances `next_bar` too, and keeps the log. -/
+/-- A paired barrier advances `next_bar` too, and keeps the target's part. -/
 theorem pair_barrier_next_bar {ar ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P} {key} {w w1 : U64}
     {r : alloc.vec.Vec U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar f px ps key w = ok (some r, ar1, ps1, w1)) :
-    ps1.next_bar.val = ps.next_bar.val + 1 ∧ Log ps1 = Log ps := by
+    ps1.next_bar.val = ps.next_bar.val + 1 ∧ Held ps1 = Held ps := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier at h
   bad_ifp ps.next_pair >= alloc.vec.Vec.len px.pairs as c1 in h
   bad_ifp ps.next_bar >= alloc.vec.Vec.len ps.bars as c2 in h
@@ -138,7 +143,7 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as ps2 with hl
     obtain ⟨-, rfl, -⟩ := ok_next h
-    have h2 := loop_keeps_field _ (fun p => (p.next_pair, p.next_bar, Log p)) (fun st rr hs => by
+    have h2 := loop_keeps_field _ (fun p => (p.next_pair, p.next_bar, Held p)) (fun st rr hs => by
       rcases st with ⟨p1, d1⟩
       change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0.body s3.defs r p1 d1 = ok rr at hs
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0.body at hs
@@ -170,7 +175,7 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as ps2 with hl
     obtain ⟨-, rfl, -⟩ := ok_next h
-    have h2 := loop_keeps_field _ (fun p => (p.next_pair, p.next_bar, Log p)) (fun st rr hs => by
+    have h2 := loop_keeps_field _ (fun p => (p.next_pair, p.next_bar, Held p)) (fun st rr hs => by
       rcases st with ⟨p1, d1⟩
       change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1.body s3.defs r p1 d1 = ok rr at hs
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1.body at hs
