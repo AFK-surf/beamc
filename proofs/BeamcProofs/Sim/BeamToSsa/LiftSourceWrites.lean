@@ -229,6 +229,12 @@ theorem jump_of_fail {b : BeamArg} {f : Option Nat} {t : Nat} (goes : ctx.failTa
 
 theorem branches_none : ∀ t, (none : Option Nat) = some t → BranchListed ctx op args t := fun _ same => by cases same
 
+/-- `no_fail` and `resume` leave no failure target. -/
+theorem branches_absent {f : Option Nat} (absent : (some none : Option (Option Nat)) = some f) :
+    ∀ t, f = some t → BranchListed ctx op args t := fun _ real => by
+  rw [← Option.some.inj absent] at real
+  cases real
+
 theorem branches_fail {b : BeamArg} {f : Option Nat} (found : args[0]? = some b) (goes : ctx.failTarget b = some f)
     (listed : 0 ∈ (effectTable op args.length).2.2 ∨ op = 158 ∨ op = 188 ∨ op = 182) :
     ∀ t, f = some t → BranchListed ctx op args t := fun _ real => ⟨b, found, jump_of_fail goes real, listed⟩
@@ -289,6 +295,7 @@ macro "writes_listed" : tactic => `(tactic| first
 
 macro "branches_listed" : tactic => `(tactic| first
   | exact branches_none
+  | exact branches_absent (by assumption)
   | exact branches_fail rfl (by assumption) (by in_table)
   | exact branches_jump rfl (by assumption) (by in_table)
   | exact branches_real rfl (by assumption) (by in_table))
@@ -307,14 +314,8 @@ macro "lies" : tactic => `(tactic| (
     | (refine lies_plain rfl rfl ?_
        writes_listed)
     | (refine lies_exec ?_ ?_
-       · first
-           | (refine writes_one 3 rfl (slot_register ?_) (by simp [effectTable])
-              assumption)
-           | writes_listed
-       · first
-           | (refine branches_fail rfl ?_ (.inl (by simp [effectTable]))
-              assumption)
-           | branches_listed)))
+       · writes_listed
+       · branches_listed)))
 
 /-! ## The helpers of the front end -/
 
