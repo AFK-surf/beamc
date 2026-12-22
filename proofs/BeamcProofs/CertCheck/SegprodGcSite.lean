@@ -115,10 +115,12 @@ theorem FullRepr.imm {h h' : HeapView} :
 
 /-! ## The site -/
 
-/-- The zone clause of `GcSite.move` for a relocation `g` (HEAP-ZONE's conclusion). -/
-def HeapZone (Zn' : Zones) (ar1 : Arena) (st' : Coh.MState) (E : WEnv) (ρ : Nat → BitVec 64)
+/-- The zone clause of `GcSite.move` for a relocation `g` (HEAP-ZONE's conclusion), for the nodes the base
+state `st1` names: a barrier's new result is none of them (BAR-RES-NEW). -/
+def HeapZone (Zn' : Zones) (ar1 : Arena) (st1 st' : Coh.MState) (E : WEnv) (ρ : Nat → BitVec 64)
     (g : BitVec 64 → BitVec 64) : Prop :=
-  ∀ b k w, 0 < w.val → TermWord b k w st' → ((wArena ar1)[b.val]?.any isValueNode) = true →
+  ∀ b k w, 0 < w.val → TermWord b k w st' → BeamcProofs.CertCheck.Live.StateNode st1 b.val →
+    ((wArena ar1)[b.val]?.any isValueNode) = true →
     (relocW (wArena ar1) E g ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
     Zn'.heap (relocW (wArena ar1) E g ρ b.val + k.bv).toNat w.val
 
@@ -209,7 +211,7 @@ theorem gcSite_collect_at {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Run
       (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
         (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) (s.read l) v) →
           s'.read l = g (s.read l)) →
-      HeapZone Zn' ar1 st' E ρ g)
+      HeapZone Zn' ar1 st1 st' E ρ g)
     (keptReg : SavedKeep R R' roots saved ar1 st1)
     (csr : CsrSite Zn R R' csrW en saved ar1 st1 st' PE)
     (frame : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → PE E → E.valNode = vn →
@@ -262,7 +264,7 @@ theorem gcSite_collect_mem {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Ru
       (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
         (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) (s.read l) v) →
           s'.read l = g (s.read l)) →
-      HeapZone Zn' ar1 st' E ρ g)
+      HeapZone Zn' ar1 st1 st' E ρ g)
     (keptReg : SavedKeep (Reads.ofState s.m) (Reads.ofState s'.m) roots saved ar1 st1)
     (csr : CsrSite Zn (Reads.ofState s.m) (Reads.ofState s'.m) csrW en saved ar1 st1 st' PE)
     (frame : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
@@ -302,7 +304,7 @@ theorem gcSite_collect {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtim
       (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
         (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) (s.read l) v) →
           s'.read l = g (s.read l)) →
-      HeapZone Zn' ar1 st' E ρ g)
+      HeapZone Zn' ar1 st1 st' E ρ g)
     (keptReg : SavedKeep (Reads.ofState s.m) (Reads.ofState s'.m) roots saved ar1 st1)
     (csr : CsrSite Zn (Reads.ofState s.m) (Reads.ofState s'.m) csrW en saved ar1 st1 st' PE)
     (frame : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
@@ -332,7 +334,7 @@ theorem gcSite_keep {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProofs.
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {PE PE' : WEnv → Prop}
     {csrW : Nat → BitVec 64} {en : Bool}
     (heapZone : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
-      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → HeapZone Zn' ar1 st' E ρ id)
+      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → HeapZone Zn' ar1 st1 st' E ρ id)
     (keptReg : SavedKeep (Reads.ofState s.m) (Reads.ofState s'.m) roots saved ar1 st1)
     (csr : CsrSite Zn (Reads.ofState s.m) (Reads.ofState s'.m) csrW en saved ar1 st1 st' PE)
     (frame : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →

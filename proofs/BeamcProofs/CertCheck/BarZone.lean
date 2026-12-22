@@ -106,7 +106,7 @@ theorem zone_of_heapZone {Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Lit
     (newT : ∀ t ∈ terms.val, (∃ k, ar.nodes.val[t.val]? = some (.Val k)) ∨ ar0.nodes.val.length ≤ t.val)
     {E : WEnv} {ρ : Nat → BitVec 64} {g : BitVec 64 → BitVec 64}
     (resNew : ∀ y ∈ results.val, TermNode (wArena arB) E y.val → ¬ StateNode stB y.val)
-    (hz : SegprodGcSite.HeapZone Zn' arB st' E ρ g) :
+    (hz : SegprodGcSite.HeapZone Zn' arB stB st' E ρ g) :
     ∀ b k w, 0 < w.val → TermWord b k w st' → b.val < arB.nodes.val.length →
       (barW (wArena arB) E g ρ R' results st' b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
       Zn'.heap (barW (wArena arB) E g ρ R' results st' b.val + k.bv).toNat w.val := by
@@ -141,6 +141,6 @@ theorem zone_of_heapZone {Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Lit
     exact resNew y hy (hye ▸ tn) (hye ▸ sn)
   have hbw : barW (wArena arB) E g ρ R' results st' e.1.val = relocW (wArena arB) E g ρ e.1.val := if_neg notRes
   rw [hbw]
-  exact hz e.1 k w hw tw val
+  exact hz e.1 k w hw tw sn val
 
 end BeamcProofs.CertCheck.BarZone
