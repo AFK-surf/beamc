@@ -202,8 +202,8 @@ abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usi
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs
 
 /-- **`Inv`'s conclusion at one walk state** `y` (record `psT`) of path `pi`, with the literals the
-record holds (`psT.lits`: the start contract's and the branches' taken since, less those a collection
-dropped, which nothing makes true after it):
+record holds (`psT.lits`: those the branches taken so far gave, less the ones a collection dropped; the
+start contract's own are empty on an accepted certificate, `check_mach_listed` refuses facts):
 P1's `CohAtW` (the full `CohAt` of #1806 at the activation's frame and the run's constants `X.syms`, with the run's prophecies `cm pi` / `ma pi` of path `pi`
 as parameters, lead ruling (b) 12-19 14:03; the value meaning `vn` and the node pins `npin` per
 hop), the pending paired results pinned to the run's prophecy words `pw pi` (`PendPinned`,

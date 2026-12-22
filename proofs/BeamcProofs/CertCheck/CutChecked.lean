@@ -14,10 +14,10 @@ the activation's entry CSRs and pin existentially bound (they are the same along
 a named premise with its owner:
 
 * **`StepHop`** (segprod / E2, V2 / L1): a target step from a state satisfying `Inv` at
-  `(c, π, i)` takes the arm of some listed path `p` extending `(c, π, i)`, and realizes walk step
-  `i` of every accepted run of a path extending `(c, π, i)` with `p`'s choice at `i`
+  `(c, π, i)` takes the arm of some listed path `p` extending `(c, π, i)` (`OnArm`), and realizes walk
+  step `i` of every accepted run of a path extending `(c, π, i)` with `p`'s choice at `i`
   (`inv_step`'s `hop`);
-* **`StepSrc`** (rule 8 P2, rule 6 P1, rule 9 B3; the composition LV): with `p`, the src moves as
+* **`StepSrc`** (rule 8 P2, rule 6 P1, rule 9 B3; the composition LV): with such a `p`, the src moves as
   `p.shape.src i` says, its events erase to the target's, a silent walk step leaves the src in
   place and an event restart lands in `InvBody` (`inv_step`'s `silent` / `event`);
 * **`StepEnd`** (rule 11 `EndLoc`, rule 10 `ExitWords`; LV): at the path's last index the end
@@ -34,6 +34,8 @@ open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Checker
 open BeamcProofs.RouteB.CutRank
 open BeamcProofs.CertCheck.CutWalk
+open BeamcProofs.CertCheck.EvalStable (evalC)
+open BeamcProofs.RouteB.Checker.MachInv (wArena)
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
@@ -191,10 +193,10 @@ def ArmTaken (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
     ∀ Zn E ρ φ, BeamcProofs.CertCheck.Coh.Coh Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m) y.1 y.2.1 E ρ φ →
       BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms E →
       (∀ cond th el, stp.kind = .Branch cond th el →
-        evalW (wArena y.1) E ρ (BeamcProofs.SsaSym.W.Reads.ofState σt.m) (cond.val + 1) cond.val =
+        evalC (wArena y.1) E ρ (BeamcProofs.SsaSym.W.Reads.ofState σt.m) cond.val =
           BeamcProofs.SsaSym.W.boolWord (decide (ch.val = 0))) ∧
       (stp.kind = .Float → stp.fails ≠ ssa_sym.sym.NONE →
-        evalW (wArena y.1) E ρ (BeamcProofs.SsaSym.W.Reads.ofState σt.m) (stp.fails.val + 1) stp.fails.val =
+        evalC (wArena y.1) E ρ (BeamcProofs.SsaSym.W.Reads.ofState σt.m) stp.fails.val =
           BeamcProofs.SsaSym.W.boolWord (decide (ch.val = 1)))
 
 /-- **Path `p` takes the machine's arm at `i`**: every accepted run with the choices `π` up to `i` and
