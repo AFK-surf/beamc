@@ -64,7 +64,7 @@ theorem leaSym_instX86 {World : Type} {st : Stages} {img : Image} {out : encode.
       ∀ (k : Nat) d n, f.ops.val[k]? = some (.LeaSym d (.Literal n)) →
         ∃ a, dataAddr (symRefName st.mach (.Literal n)) = some a)
     (quiet : CodeQuietX86 out.text.val abi) (pcOf : ∀ s, redsB.pc s = s.pc)
-    (P : PinnedSafe pinnedX86 (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog)
+    (P : PinnedSafe pinnedX86Cut (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog)
     (D : FrameDepth (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog dep)
     (zone : ∀ f k d x,
       (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some (.LeaSym d x) →
@@ -86,6 +86,7 @@ theorem leaSym_instX86 {World : Type} {st : Stages} {img : Image} {out : encode.
       TopFacts dep (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog ms →
       Guard Arch.x86 Sim.F0.AbiWitness.abiReal (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog
         ((instX86 st img out w addrs bootRet literals bifOfKey dataAddr).tbl World) ms →
+      HeapRegOk Sim.F0.AbiWitness.abiReal (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog ms →
       (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt ms.func ms.m.pc =
         some (.LeaSym d sym) →
       ∃ n u, Lane (X86Edge out.text.val out.relocs.val dataAddr abi runtime redsB (siteCost reds))
@@ -94,7 +95,7 @@ theorem leaSym_instX86 {World : Type} {st : Stages} {img : Image} {out : encode.
           (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog
           ((instX86 st img out w addrs bootRet literals bifOfKey dataAddr).tbl World)
           bootRet.toNat dep (fun _ _ => true) ms u := by
-  intro t ms d sym running pending hw rel top facts guard hop
+  intro t ms d sym running pending hw rel top facts guard hb hop
   obtain ⟨hlt, hopF⟩ := opAt_mach (P := (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog)
     (mp := st.mach) rfl hop
   have hf : st.mach.functions.val[ms.func]? = some st.mach.functions.val[ms.func] :=
@@ -124,7 +125,7 @@ theorem leaSym_instX86 {World : Type} {st : Stages} {img : Image} {out : encode.
     exact leaSymLit_plan (tbl := (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).tbl World)
       (ret := bootRet.toNat) (start := fun _ _ => true) (runtime := runtime)
       quiet pcOf running pending hw rel top facts guard fn envL0 ha
-      (by simp [instX86, x86ConstsOf, x86SymAddrD, ha]) P (fun _ _ => rfl) hopF hd
+      (by simp [instX86, x86ConstsOf, x86SymAddrD, ha]) P hb (fun _ _ => rfl) hopF hd
       mstep depth (litZone _ _ _ _ hop)
   have hx : ∀ n, sym ≠ .Literal n := fun n hn => hlit ⟨n, hn⟩
   -- no reduction site on the `lea`'s bytes
@@ -142,7 +143,7 @@ theorem leaSym_instX86 {World : Type} {st : Stages} {img : Image} {out : encode.
       split at he <;> simp at he
   exact leaSymX_plan (tbl := (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).tbl World)
     (ret := bootRet.toNat) (start := fun _ _ => true) (runtime := runtime)
-    quiet pcOf running pending hw rel top facts guard fn envL0 (by cases sym <;> first | rfl | exact absurd rfl (hx _)) P (fun _ _ => rfl) hopF hx hd
+    quiet pcOf running pending hw rel top facts guard fn envL0 (by cases sym <;> first | rfl | exact absurd rfl (hx _)) P hb (fun _ _ => rfl) hopF hx hd
     mstep depth (zone _ _ _ _ hop hx nosite).body
 
 end BeamcProofs.Top.LeaSymInstX86

@@ -61,7 +61,7 @@ theorem leaSymLit_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     (envL : X86EnvLayout ops code relocs (opAddrOf prog ms.func) envOk symName xsym)
     (linked : dataAddr (symName (.Literal n)) = some a)
     (hsyms : (prog.consts ms.func).syms (.Literal n) = a)
-    (P : PinnedSafe pinnedX86 prog) (allStart : ∀ f k, start f k = true)
+    (P : PinnedSafe pinnedX86Cut prog) (hb : HeapRegOk mabi prog ms) (allStart : ∀ f k, start f k = true)
     (hop : ops[ms.m.pc]? = some (.LeaSym d (.Literal n))) (hd : d.val < 16)
     (mstep : MachStep ops ms.m m') (depth : dep ms.func m'.pc = dep ms.func ms.m.pc)
     (zone : X86DataLeaZone relocs costs (symName (.Literal n)) (opAddrOf prog ms.func ms.m.pc)) :
@@ -69,9 +69,10 @@ theorem leaSymLit_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
       X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨x, world⟩ := t
   simp only at hw rel
-  have keepAll : ∀ r ∈ pinnedX86, m'.regs r = ms.m.regs r := P ms.func ops ms.m m' fn mstep
-  have keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r := by
-    rintro r (rfl | rfl | rfl) <;> exact keepAll _ (by simp [pinnedX86])
+  have keepAll : ∀ r ∈ pinnedX86Cut, m'.regs r = ms.m.regs r := P ms.func ops ms.m m' fn mstep
+  have keep : ∀ r, r = 4 ∨ r = 15 → m'.regs r = ms.m.regs r := by
+    rintro r (rfl | rfl) <;> exact keepAll _ (by simp [pinnedX86Cut])
+  have heap : HeapStep mabi ms m' := hb ops m' fn mstep
   have top' : TopRet mabi dep prog { ms with m := m' } := top.keepSp (keep 4 (.inl rfl)) depth
   have facts' : TopFacts dep prog { ms with m := m' } :=
     facts.keep mstep.env_eq (keep 4 (.inl rfl)) depth
@@ -100,7 +101,7 @@ theorem leaSymLit_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     .localOp running fn mstep heapLimit
   have block : X86Block code relocs costs mabi prog ret dep start
       ⟨(x.write (d.bv.setWidth 4) a).adv 7, world⟩ { ms with m := m' } [] :=
-    ⟨rfl, Or.inl ⟨running, pending, rel.keep matched keep heapLimit, top', facts', allStart _ _, hw⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel.keepH matched keep heap heapLimit, top', facts', allStart _ _, hw⟩⟩
   exact ⟨0, ⟨x, world⟩, .zero _,
     single_exit quiet pcOf inText (by rw [hpc]; exact zone.1) det step (k := 1) (by omega)
       (RelSeg.cons edge (.nil _)) block⟩
