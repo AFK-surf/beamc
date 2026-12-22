@@ -128,20 +128,23 @@ theorem resume_arm {g c k0 i : Nat} {π : Nat → Nat} {p : CPath} {k k' : Nat �
       EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k')
     {eC : Nat → BitVec 64} {pin : EntryPin} {ks : List (Kont World)} {σs' : State World}
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
-      (push π i (p.choice i)) (i + 1) σs' (R.T.st k'.1)) (hs : Stack ks σs' (R.T.st k'.1)) :
+      (push π i (p.choice i)) (i + 1) σs' (R.T.st k'.1)) (hs : Stack ks σs' (R.T.st k'.1))
+    (no : BeamcProofs.CertCheck.CutWalk.LeftNone (P.X g) c (push π i (p.choice i)) (i + 1)) :
     (wholeChecked P mabi R Stack).Contract (wc (.resume g c (chOf p (i + 1)))) σs' k' := by
   obtain ⟨h1, h2, h3⟩ := rtcall_next hg hp hx hk trav hop nx
   show WContract P R Stack (wc (.resume g c (chOf p (i + 1)))) σs' k'
   simp only [WContract, dec_wc]
-  refine ⟨h1, k0, eC, pin, ks, h2, h3, ?_, hs⟩
-  rw [chOf_length]
-  refine inv_congr hI fun j hj => ?_
-  obtain ⟨-, -, hch⟩ := hx
-  rw [shiftCh_chOf hj]
-  unfold push
-  split
-  · next h => rw [h]
-  · exact hch j (by omega)
+  have same : ∀ j < i + 1, shiftCh (chOf p (i + 1)) (fun _ => 0) j = push π i (p.choice i) j := by
+    intro j hj
+    obtain ⟨-, -, hch⟩ := hx
+    rw [shiftCh_chOf hj]
+    unfold push
+    split
+    · next h => rw [h]
+    · exact hch j (by omega)
+  refine ⟨h1, k0, eC, pin, ks, h2, h3, ?_, hs, ?_⟩ <;> rw [chOf_length]
+  · exact inv_congr hI same
+  · exact BeamcProofs.CertCheck.CutWalk.leftNone_congr no same
 
 /-- **`StepW`'s `.ret` clause where the callee returned into the caller `K`** (CALLPOST): the caller's `resume`
 contract, from its pending activation (`ResumeOk`), its traversal to the call and the return. -/
@@ -158,6 +161,6 @@ theorem return_arm {row : MachEv.AbiRow} (nr : ∀ c, (P.tbl.row c).resumes ≠ 
   obtain ⟨h1, h2⟩ := resume_pos nr tr hC hr.1 segs T sf trav ret np
   show WContract P R Stack (wc (.resume K.g K.c K.ch)) σs' (kr, 0)
   simp only [WContract, dec_wc]
-  exact ⟨hr.1, K.k0, K.entryCsr, K.pin, ks, h1, h2, hr.2 rest v σs' _ hs ht hv, st⟩
+  exact ⟨hr.1, K.k0, K.entryCsr, K.pin, ks, h1, h2, hr.2.2 rest v σs' _ hs ht hv, st, hr.2.1⟩
 
 end BeamcProofs.RouteB.Checker.StepArm

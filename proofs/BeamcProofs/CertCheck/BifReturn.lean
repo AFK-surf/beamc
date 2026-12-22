@@ -11,7 +11,7 @@ some signal fetches behind (`Ahead`), makes the same request, so it gets the sam
 
 * at a `CallBif` row it lands at the next row with the answer in the destination, which the machine's word
   represents (`callBif_both`: `SrcRet`, and `RetWord.pwVal_at`'s `row` for this value);
-* at a `TailCallBif` it leaves the function with the answer (`tailBif_both`: `SrcGone`).
+* at a `TailCallBif` its next step returns from the function with the answer (`tailBif_both`: `SrcGone`).
 
 Named premises: `same` (the machine's argument words represent the source's arguments, SAME-REQUEST: the paired
 barrier's key and `bar_args_ok`), `builtin` (the export table has the builtin the checker admitted) and `notApply`
@@ -199,8 +199,8 @@ theorem callBif_lands {σ : State World} (rows : RowsAt X.names X.code X.m X.f X
   · exact safeFrom_next safe (BeamcProofs.Top.resumeStep_next hs')
   · simp [State.withRegs, RegFile.write]
 
-/-- **`TailCallBif`, the source's side of a returned call**: it leaves the function with the answer. In the
-outermost function its step ends the run and the source waits at it. -/
+/-- **`TailCallBif`, the source's side of a returned call**: its step returns from the function with the answer, to
+the caller or as the end of the run. `pr` is the source's process after the call, in both cases. -/
 theorem tailBif_leaves {σ : State World} (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
     (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
     (pc : σ.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length)
@@ -210,9 +210,9 @@ theorem tailBif_leaves {σ : State World} (rows : RowsAt X.names X.code X.m X.f 
     (notApply : X.runtime.isApply m.val fn.val vs.length = false)
     (builtin : X.code.exports m.val fn.val vs.length = .builtin)
     (ret : (X.runtime.bifStep σ.process.world σ.currentModule m.val fn.val vs).1 = .returned v) :
-    ∃ σ', SrcGone X σ' v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
-      ((∃ tr, FullSsa.step X.runtime X.code σ = .next tr σ' ∧ Called X.runtime σ σ' m.val fn.val vs) ∨
-        (σ' = σ ∧ σ.stack = [])) := by
+    SrcGone X σ v ∧ ∃ pr, Called X.runtime σ { σ with process := pr } m.val fn.val vs ∧
+      ((∃ tr σ', FullSsa.step X.runtime X.code σ = .next tr σ' ∧ σ'.process = pr) ∨
+        (σ.stack = [] ∧ ∃ evs, FullSsa.step X.runtime X.code σ = .done evs (.returned v))) := by
   obtain ⟨process, tr, tr', w1, w2, w3, ex⟩ := callImport_ret (p := X.code) .tail reads notApply builtin ret
   have hs := (step_tailBif rows hb md pc hbif).trans ex
   have hs' : FullSsa.step X.runtime X.code σ =
@@ -229,8 +229,7 @@ theorem tailBif_leaves {σ : State World} (rows : RowsAt X.names X.code X.m X.f 
         · cases hr; exact ⟨rfl, rfl⟩
         · cases hr
     obtain ⟨rfl, hp⟩ := shape
-    exact ⟨σ', .inl ⟨_, hr⟩, safeFrom_next safe (BeamcProofs.Top.resumeStep_next hn),
-      .inl ⟨_, hn, ⟨by rw [hp]; exact w1, by rw [hp]; exact w2, by rw [hp]; exact w3⟩⟩⟩
+    exact ⟨.inl ⟨_, { σ with process }, σ', hn, rfl, hr⟩, process, ⟨w1, w2, w3⟩, .inl ⟨_, σ', hn, hp⟩⟩
   | done t o =>
     rw [hr] at hs'
     have hd : FullSsa.step X.runtime X.code σ = .done (tr' ++ (tr ++ t)) o := hs'
@@ -241,7 +240,7 @@ theorem tailBif_leaves {σ : State World} (rows : RowsAt X.names X.code X.m X.f 
         cases hr; exact ⟨rfl, hst⟩
       · split at hr <;> cases hr
     obtain ⟨rfl, hst⟩ := shape
-    exact ⟨σ, .inr ⟨_, hd⟩, safe, .inr ⟨rfl, hst⟩⟩
+    exact ⟨.inr ⟨_, hd⟩, process, ⟨w1, w2, w3⟩, .inr ⟨hst, _, hd⟩⟩
   | stuck =>
     rw [hr] at hs'
     exact absurd hs' (BeamcProofs.SsaSym.Ext.safeFrom_now safe)
@@ -280,8 +279,8 @@ theorem callBif_both {σ : State World} {σt σt' : MachEv.State World}
   obtain ⟨tr', σ', h1, h2, h3, h4⟩ := callBif_lands rows hb md pc safe hk reads notApply builtin ans
   exact ⟨tr', σ', h1, h2, h3, v, h4, back.word⟩
 
-/-- **A paired `TailCallBif` that returned**: the source has left with a value (`SrcTail.srcLeft_of_row`'s
-`gone`), which the machine's result word represents. -/
+/-- **A paired `TailCallBif` that returned**: the source's next step returns a value
+(`SrcTail.srcLeft_of_row`'s `gone`), which the machine's result word represents. -/
 theorem tailBif_both {σ : State World} {σt σt' : MachEv.State World}
     (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
     (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
@@ -296,14 +295,15 @@ theorem tailBif_both {σ : State World} {σt σt' : MachEv.State World}
     {admitted : Nat → Nat → Nat → Prop} (fl : X.runtime.FetchLocal admitted) (adm : admitted m.val fn.val arity)
     (ahead : Ahead X.runtime X.arch X.prog σ σt) (hmod : X.prog.modAtom σt.func = X.m)
     (same : ArgsRepr (heapView X.arch X.prog σt) ((List.range arity).map argWord) vs) :
-    ∃ σ', (∃ v, SrcGone X σ' v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
+    ∃ pr, (∃ v, SrcGone X σ v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ ∧
         LaneRepr (heapView X.arch X.prog σt') .Term ret v) ∧
-      ((∃ tr, FullSsa.step X.runtime X.code σ = .next tr σ' ∧ Called X.runtime σ σ' m.val fn.val vs) ∨
-        (σ' = σ ∧ σ.stack = [])) := by
+      Called X.runtime σ { σ with process := pr } m.val fn.val vs ∧
+      ((∃ tr σ', FullSsa.step X.runtime X.code σ = .next tr σ' ∧ σ'.process = pr) ∨
+        (σ.stack = [] ∧ ∃ evs v, FullSsa.step X.runtime X.code σ = .done evs (.returned v))) := by
   obtain ⟨-, pending, f, -⟩ := ahead
   obtain ⟨-, ans⟩ := back.answer fl adm f (hmod.trans md.symm) same
-  obtain ⟨σ', h1, h2, h3⟩ := tailBif_leaves rows hb md pc safe hbif reads notApply builtin ans
-  exact ⟨σ', ⟨v, h1, h2, back.word⟩, h3⟩
+  obtain ⟨h1, pr, h2, h3⟩ := tailBif_leaves rows hb md pc safe hbif reads notApply builtin ans
+  exact ⟨pr, ⟨v, h1, safe, back.word⟩, h2, h3.imp_right fun ⟨a, evs, h⟩ => ⟨a, evs, v, h⟩⟩
 
 end
 

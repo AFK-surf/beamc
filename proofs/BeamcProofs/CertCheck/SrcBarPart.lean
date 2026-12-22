@@ -8,8 +8,8 @@ import BeamcProofs.CertCheck.GcClose
 (`barrier_ready`), the call returns there (`land`, `SrcRet`), and `SrcPart` holds at the next row
 (`srcPart_barrier_row`). The target's valuation before the step is `InvBody`'s.
 
-A barrier paired with a `TailCallBif` leaves the source out of the function (`SrcLeft`): `SrcTail.srcLeft_of_row`
-(SRC-TAIL-LEFT).
+A barrier paired with a `TailCallBif` leaves the source at that row, about to return from the function (`SrcLeft`):
+`SrcTail.srcLeft_of_row` (SRC-TAIL-LEFT).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow

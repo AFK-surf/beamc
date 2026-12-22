@@ -147,6 +147,26 @@ def OnWalk (R : WRun P mabi) (g : Nat) (pin : EntryPin) (ci : Std.Usize)
     TgtAt (P.X g) pi ci ar0 w0 i y psT lits ∧ y.2.2.2.2 = true ∧ Facts y.1 ∧
     InvBody (P.X g) eC pin ci.val (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs (R.T.st x.1) pi ci ar0 w0 y psT
 
+/-- **`Inv` along a listed path** puts the machine at a walk position. -/
+theorem onWalk_of {R : WRun P mabi} (fn : ∀ g, g < P.nfun → FnFacts P g) {g : Nat} (hg : g < P.nfun) {p : CPath}
+    (hp : p ∈ P.paths g) {m : Nat} (hm : m < p.shape.len) {π : Nat → Nat} (hch : ∀ j < m, p.choice j = π j)
+    {σs : State World} {x : Nat × Nat} {k0 : Nat} {eC : Nat → BitVec 64} {pin : EntryPin}
+    (trav : R.Trav g p.shape.startCut k0 m x)
+    (hinv : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g)
+      p.shape.startCut π m σs (R.T.st x.1)) : ∃ g pin ci y, OnWalk R g pin ci y x := by
+  obtain ⟨xp, c, hxp, hsg, tr, hpo, harm, hpe⟩ := ((fn g hg).paths p).mp hp
+  have lenp : p.shape.len = tr.length := by rw [hpe]; rfl
+  have chp : ∀ j, p.choice j = BeamcProofs.CertCheck.CutShape.choiceAt tr j := fun j => by rw [hpe]; rfl
+  have cst : p.shape.startCut = c := by rw [hpe]; rfl
+  obtain ⟨pi, ci, ar0, w0, hpi, hci, hA⟩ := (fn g hg).acc xp c hsg hpo
+  subst hpi hci
+  have ht : PathTrace (P.X g) pi ci tr := ⟨hxp, hsg, harm⟩
+  have hlt : m < tr.length := by omega
+  obtain ⟨y, psT, lits, hT, hr, fa, vu⟩ := tgtAt_facts hA ht _ hlt
+  rw [cst] at hinv trav
+  exact ⟨g, pin, ci, y, hg, k0, eC, pi, ar0, w0, tr, m, psT, lits, σs, trav, hA, ht, hlt, hT, hr, fa,
+    hinv pi ci ar0 w0 tr rfl hA ht hlt (fun j hj => (chp j).symm.trans (hch j hj)) y psT lits hT fa vu hr⟩
+
 /-- **Where the whole program's `Inv` holds on a listed piece** the machine is at a walk position, or in a
 propagation code. -/
 theorem onWalk_or_prop {R : WRun P mabi} {Stack : List (Kont World) → State World → MachEv.State World → Prop}
@@ -160,8 +180,32 @@ theorem onWalk_or_prop {R : WRun P mabi} {Stack : List (Kont World) → State Wo
     (∃ g pin ci y, OnWalk R g pin ci y x) ∨
       ∃ L j σ, j < L ∧ P.unw L j σ (R.T.st x.1) ∧ R.UnwPos L j x.1 := by
   obtain ⟨q, hq, hqc, hqi, hqπ⟩ := hex
+  have hch : ∀ {p : CPath} {s : Nat} (qch : ∀ j < i, q.choice j = p.choice (s + j)) (hqπ : ∀ j < i, q.choice j = π j),
+      ∀ j < s + i, p.choice j = splice p s π j := by
+    intro p s qch hqπ j hj
+    unfold splice
+    split
+    · rfl
+    · have h1 := qch (j - s) (by omega)
+      have h2 := hqπ (j - s) (by omega)
+      rw [← h2, h1]
+      congr 1
+      omega
   rcases List.mem_append.mp hq with hq | hq
   rotate_left
+  rcases List.mem_append.mp hq with hq | hq
+  swap
+  · -- the source waits at a tail BIF
+    obtain ⟨g, hg, p, hp, s, hs, -, -, b, k, -, rfl⟩ := mem_leftPaths.mp hq
+    have hn : n = wc (.left g p.shape.startCut (chOf p s) b) := hqc.symm
+    subst hn
+    have slt := start_lt P hs (len g p hp) (lastNoCall g p hp)
+    have hse : nextEnd P g p s < p.shape.len := by
+      rcases nextEnd_cases P g p (s := s) (by omega) with ⟨-, a, -⟩ | h <;> omega
+    have hqi' : i < nextEnd P g p s + 1 - s := hqi
+    obtain ⟨k0, eC, pin, ks, trav, -, hinv, -, -⟩ := (left_inv_iff P mabi R Stack g p s b π i σs x).mp hI
+    exact .inl (onWalk_of fn hg hp (by omega)
+      (hch (fun j hj => if_neg (by omega)) fun j hj => hqπ j hj) trav hinv)
   · obtain ⟨L, hL, hq⟩ := List.mem_flatMap.mp hq
     obtain ⟨k0, -, rfl⟩ := List.mem_map.mp hq
     have hn : n = wc (.unwind L) := hqc.symm
@@ -175,30 +219,8 @@ theorem onWalk_or_prop {R : WRun P mabi} {Stack : List (Kont World) → State Wo
   have slt := start_lt P hs (len g p hp) (lastNoCall g p hp)
   obtain ⟨ql, qse, qel, qst, -, qch⟩ := piece_spec P hq slt
   obtain rfl : n = startOf g p s := hqc.symm.trans qst
-  obtain ⟨k0, eC, pin, ks, trav, -, hinv, -⟩ := (whole_inv_iff P mabi R Stack g p s π i σs x).mp hI
-  obtain ⟨xp, c, hxp, hsg, tr, hpo, harm, hpe⟩ := ((fn g hg).paths p).mp hp
-  have lenp : p.shape.len = tr.length := by rw [hpe]; rfl
-  have chp : ∀ j, p.choice j = BeamcProofs.CertCheck.CutShape.choiceAt tr j := fun j => by rw [hpe]; rfl
-  have cst : p.shape.startCut = c := by rw [hpe]; rfl
-  obtain ⟨pi, ci, ar0, w0, hpi, hci, hA⟩ := (fn g hg).acc xp c hsg hpo
-  subst hpi hci
-  have ht : PathTrace (P.X g) pi ci tr := ⟨hxp, hsg, harm⟩
-  have hlt : s + i < tr.length := by omega
-  have hch : ∀ j < s + i, BeamcProofs.CertCheck.CutShape.choiceAt tr j = splice p s π j := by
-    intro j hj
-    rw [← chp]
-    unfold splice
-    split
-    · rfl
-    · have h1 := qch (j - s) (by omega)
-      have h2 := hqπ (j - s) (by omega)
-      rw [← h2, h1]
-      congr 1
-      omega
-  obtain ⟨y, psT, lits, hT, hr, fa, vu⟩ := tgtAt_facts hA ht _ hlt
-  rw [cst] at hinv trav
-  exact ⟨g, pin, ci, y, hg, k0, eC, pi, ar0, w0, tr, s + i, psT, lits, σs, trav, hA, ht, hlt, hT, hr, fa,
-    hinv pi ci ar0 w0 tr rfl hA ht hlt hch y psT lits hT fa vu hr⟩
+  obtain ⟨k0, eC, pin, ks, trav, -, hinv, -, -⟩ := (whole_inv_iff P mabi R Stack g p s π i σs x).mp hI
+  exact onWalk_of fn hg hp (by omega) (hch (fun j hj => qch j (by omega)) fun j hj => hqπ j (by omega)) trav hinv
 
 /-- **Past the empty steps of a boundary** of a running state the relation still holds. -/
 theorem rel_full {R : WRun P mabi} {C : Checked (semW P mabi R)}

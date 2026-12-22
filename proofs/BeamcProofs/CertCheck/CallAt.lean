@@ -1,12 +1,13 @@
 import BeamcProofs.CertCheck.PendFreeIter
-import BeamcProofs.CertCheck.SrcMoveOf
+import BeamcProofs.CertCheck.LeftStep
 
 /-!
 # The invariant after a paired call that returned (SRC-MOVE; LV)
 
 `inv_call` is `inv_step` at one position of a run where the source moves before the path's last step, for the whole
 program's `StepW` (its `.rtcall` clause where the call returned): the source runs silently to the call's row, makes the
-call (`CallMove.call_move`), and `Inv` holds at the next index. Its premise is per accepted run of the step
+call (`Q := Moved`) or, at a tail BIF, waits there (`Q σ1 σ'` with `σ' = σ1`), and `Inv` holds at the next index, with
+`LeftNone` or `LeftAll`, the same side for every path. Its premise is per accepted run of the step
 (`CallRuns`: the target half and the call's row). No silent step is asked about: every accepted run sees the `Barrier`.
 -/
 
@@ -40,14 +41,14 @@ theorem inv_call (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCt
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
-    {σt σt' : BeamcProofs.Sim.MachEv.State World} {ev : BeamcProofs.Spec.Trace}
+    {σt σt' : BeamcProofs.Sim.MachEv.State World} {Q : State World → State World → Prop}
     (hI : Inv X entryCsr pin cm ma pw W c π i σs σt)
-    (runs : CallRuns X entryCsr pin c cm ma pw W (push π i (p.choice i)) i σs σt σt' ev) :
-    ∃ σ1 tr1 e σ', ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧
-      BeamcProofs.Top.resumeStep (FullSsa.step X.runtime X.code) σ1 = .next e σ' ∧
-      eraseInternalEvents (tr1 ++ e) = eraseInternalEvents ev ∧ AheadX X σ' σt' ∧
+    (runs : CallRuns X entryCsr pin c cm ma pw W (push π i (p.choice i)) i σs σt σt' Q) :
+    ∃ σ1 tr1 σ', ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧ eraseInternalEvents tr1 = [] ∧
+      ProcKeep σs σ1 ∧ Q σ1 σ' ∧ (AtTail X σ1 → LeftAll X c (push π i (p.choice i)) (i + 1)) ∧
+      (¬ AtTail X σ1 → LeftNone X c (push π i (p.choice i)) (i + 1)) ∧
       Inv X entryCsr pin cm ma pw W c (push π i (p.choice i)) (i + 1) σ' σt' := by
-  obtain ⟨σ1, tr1, e, σ', run, hres, her, hA', evt⟩ := call_at R0 gcG S hP acc hp hext hlt hsrc hI runs
+  obtain ⟨σ1, tr1, σ', run, er1, pk, hQ, evt⟩ := call_at R0 gcG S hP acc hp hext hlt hsrc hI runs
   have no : ∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
       TgtAt X pi ci ar0 w0 i y psT lits → Iter X.segs.val[ci.val]
@@ -57,7 +58,13 @@ theorem inv_call (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCt
     simp only at hy'
     subst hy'
     cases (barrier_of_move hP hp hext hsrc hr hs ht hi (fun h => by cases h)).1
-  refine ⟨σ1, tr1, e, σ', run, hres, her, hA', ?_⟩
+  obtain ⟨la, ln⟩ := left_call (σ1 := σ1) hP hp hext hsrc
+    fun pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hy fa vu hi hte fa2 =>
+      (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht
+        (hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
+          (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hy)
+        hi hte fa2).1
+  refine ⟨σ1, tr1, σ', run, er1, pk, hQ, la, ln, ?_⟩
   refine inv_step (inv_congr hI fun j hj => by unfold push; rw [if_neg (by omega)]) gcG
     (BeamcProofs.CertCheck.PendFreeIter.pendFree_iter X)
     (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi _ hy' =>
@@ -65,7 +72,7 @@ theorem inv_call (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCt
     (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy' =>
       absurd hy' (no pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi)) ?_
   · intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa
-    have e := evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa
+    have e := (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa).2
     exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail lk lf
       BeamcProofs.CertCheck.BootShape.termLane e.br e.op e.gc e.bar
 

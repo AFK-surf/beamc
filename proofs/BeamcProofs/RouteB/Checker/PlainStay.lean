@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.LeftStep
 import BeamcProofs.CertCheck.StayAt
 import BeamcProofs.RouteB.Checker.AheadStay
 import BeamcProofs.RouteB.Checker.CutStepGlue
@@ -13,6 +14,7 @@ At a plain step of a listed path that goes on, at no paired call, the source sta
 * the step shows no event and the machine stays some fetches ahead (`kept_next`, by the walk's step, `walk_step`:
   `AheadStay`'s cases; the op of a silent step's call falls through or moves the frame, P4's `SilentOp.silent_op`);
 * the invariant holds at the next index (`StayAt.inv_stay`);
+* the source waits at no tail BIF there either (`LeftStep.leftNone_stay`);
 * the next position is no cut point, `EmptyPos` there (`EmptyWire.plain_next`);
 * the stack relation is kept (`CalleeRun.stackK_keep`).
 
@@ -291,7 +293,7 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
     (stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1) (trav : R.Trav g c k0 i k) {π : Nat → Nat}
     (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k) {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
-      (R.T.st k.1))
+      (R.T.st k.1)) (hno : BeamcProofs.CertCheck.CutWalk.LeftNone (P.X g) c π i)
     (pre : ∀ pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
       (P.W g).arF.nodes.val <+: y.1.nodes.val)
     {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hl : i + 1 < p.shape.len) (hsrc : p.shape.src i = false)
@@ -312,6 +314,7 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
       (if i + 1 < p.shape.len then
         (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length) ∧
         EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k' ∧
+        BeamcProofs.CertCheck.CutWalk.LeftNone (P.X g) c (push π i (p.choice i)) (i + 1) ∧
         ∃ eC' pin', BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
             (push π i (p.choice i)) (i + 1) σs' (R.T.st k'.1) ∧
           StackR P mabi row ks σs' (R.T.st k'.1)
@@ -354,7 +357,7 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
     unfold wdepthT wdepth
     rw [K.frames, K.outcome]
   · rw [if_pos hl]
-    exact ⟨n1, n2, eC, pin,
+    exact ⟨n1, n2, BeamcProofs.CertCheck.CallMove.leftNone_stay (fn g hg).paths hp hx hsrc hno, eC, pin,
       inv_stay reads0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 lk lf (fn g hg).paths hp hx hsrc hI runs,
       ⟨⟨K.outcome.trans run, K.alive⟩, CalleeRun.stackK_keep sk rfl K.frames own', K.ahead⟩⟩
 

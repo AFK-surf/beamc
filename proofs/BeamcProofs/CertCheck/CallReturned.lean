@@ -44,7 +44,8 @@ variable {World : Type}
 
 /-- **A paired call has returned**: the source stepped from the row at `σ1` to `σ'`, and a register that holds a
 result `r` of the barrier (`res`) after it represents, in the machine's heap view `hv'`, the source's value of it.
-`row`: a call with a next row; `tail`: a `TailCallBif`, which leaves the function.
+`row`: a call with a next row; `tail`: a `TailCallBif`, where the source waits (`σ' = σ1`: its step is owed until
+the target's `Return`).
 Only for a call that **returned normally**: a call that raised has no such `σ'` (TAIL-BIF-RAISE, CC_COVER). -/
 structure CallBack (X : CutCtx World) (hv' : HeapView) (R' : Reads) (st2 : certcheck_mach.MState)
     (res : List Std.U32) (σ1 σ' : State World) : Prop where

@@ -4,14 +4,14 @@ import BeamcProofs.CertCheck.EndReady
 /-!
 # The source after a tail BIF (SRC-TAIL-LEFT; LV)
 
-A barrier paired with a `TailCallBif`: the source is at the block's terminator (`barrier_ready`), and the call's
-return leaves the function. `srcLeft_of_row` is the src side of the walk's invariant after it (`CutInv.SrcLeft`):
-the accepted src walk ends at that terminator (`walk_exit_tail`), so its arena is the path's last one, in bounds
-and typed, and every barrier pair is consumed.
+A barrier paired with a `TailCallBif`: the source is at the block's terminator (`barrier_ready`), and the call's step
+returns from the function, owed until the target's own `Return`. `srcLeft_of_row` is the src side of the walk's
+invariant after it (`CutInv.SrcLeft`): the accepted src walk ends at that terminator (`walk_exit_tail`), so its arena
+is the path's last one, in bounds and typed, and every barrier pair is consumed.
 
 Named premises: `fresh` (**SRC-ROW-AT-DST**: the call's result is a `Fresh` node, since the pairing names the
-terminator, which defines no value) and `gone` (the call's return: the source has returned `v`, and the pinned
-result word represents it).
+terminator, which defines no value) and `gone` (the call's return: the source's next step returns `v`, and the
+pinned result word represents it).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -222,7 +222,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
   refine ⟨hpx, bu, sb, z.1, arE, z.2.1, ps1, arm, z.2.2.1, w', rs, r, Es, v, hsb, ?_, hst, hrs, by omega, ?_,
     by omega, finE, preZ.trans n01, lg.trans logZ, typed1, fresh _ r hbar' hr, ⟨st2.epoch.val, le_rfl, fun _ =>
       hrv _ r hbar' hr⟩, hgone, envT, hlit, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, safe⟩
-  · rw [h2.hbu, ← hk]; exact syZ
+  · exact ⟨by rw [h2.hbu, ← hk]; exact syZ, ⟨m, fn, cargs, hbif⟩, fun _ => hne⟩
   · have e4 : ps1.next_bar.val = ps1.bars.val.length := by
       rw [← e2, hbarE, ← e3]; rfl
     omega
