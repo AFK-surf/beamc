@@ -12,6 +12,7 @@ import BeamcProofs.Top.LiftBitCreateSite
 import BeamcProofs.Top.LiftBitPositionSites
 import BeamcProofs.Top.LiftBitAllSite
 import BeamcProofs.Top.LiftBitSizeSite
+import BeamcProofs.Top.LiftTotalSize
 
 /-! # The family `arith`, and what is left of `binary` (G4)
 
@@ -19,7 +20,10 @@ The float instructions (F3), `set_tuple_element` (F4) and the bit instructions (
 two families from the opcodes:
 
 * `arith_family`: `FamilySites .arith`;
-* `binary_from_totals`: `FamilySites .binary` from one premise, `LiftBitSizeSite.TotalSizeReturns`.
+* `binary_from_totals`: `FamilySites .binary` from one premise, `LiftBitSizeSite.TotalSizeReturns`;
+* `binary_of_rest`: the same from what that premise is left with, `LiftMarkedBif.CallReturns` for the BIF names of
+  `LiftMarkedBif.openNames`. The type analysis can mark a call of each of them, and its facts are only right where a
+  marked call returns.
 -/
 
 namespace BeamcProofs.Top.LiftFamilyWiring
@@ -180,5 +184,10 @@ theorem binary_from_totals (totals : ∀ gc, LiftBitSizeSite.TotalSizeReturns gc
     by_cases startMatch4 : op = 170
     · exact startMatch4 ▸ LiftBitPositionSites.start_match4_opcode
     exact bit_opcodes (by omega)
+
+/-- **`FamilySites .binary`**, given that a marked call of each name of `openNames` returns. -/
+theorem binary_of_rest (rest : ∀ {World : Type} (runtime : Runtime World), ∀ name ∈ LiftMarkedBif.openNames,
+    LiftMarkedBif.CallReturns runtime name) : FamilySites .binary :=
+  binary_from_totals (LiftTotalSize.total_size_returns rest)
 
 end BeamcProofs.Top.LiftFamilyWiring

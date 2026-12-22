@@ -1,14 +1,15 @@
 import BeamcProofs.Top.LiftArithmeticEdge
 
-/-! # `erlang:byte_size/1` and `bit_size/1` (G4 `binary`, opcodes 10 and 124)
+/-! # `erlang:tuple_size/1`, `byte_size/1` and `bit_size/1` (G4 `binary`, opcodes 10 and 124)
 
-The decoder reads the call as `.callBitstringSize`, the lifter emits the call of the BIF. The two run alike: the
-call itself reads a match context as its remaining bits (`Prim.eval_callBitstringSize_eq_callBif`). So the sites
-are those of a BIF call: the label's trampoline for a nonzero label, the caught call for label 0 under a handler,
-the edge-free call for label 0 without one.
+The decoder reads the call as `.callSizeBif`, the lifter emits the call of the BIF. The two run alike on every object
+an address space holds (`Prim.eval_callSizeBif_eq_callBif`); on a larger one the source is stuck. So the sites are
+those of a BIF call: the label's trampoline for a nonzero label, the caught call for label 0 under a handler, the
+edge-free call for label 0 without one.
 
-The fourth case is a call whose operand the lifter's type analysis knows to be a bit string (`bif_total`): the
-lifter drops the edge. The call must then return, and that is the premise `TotalSizeReturns`, not proved here.
+The fourth case is a call whose operand the lifter's type analysis knows to be a tuple or a bit string
+(`bif_total`): the lifter drops the edge. The call must then return, and that is the premise `TotalSizeReturns`, which
+`LiftTotalSize` reduces to the BIFs whose calls are not yet shown to return.
 -/
 
 namespace BeamcProofs.Top.LiftBitSizeSite
@@ -35,16 +36,23 @@ set_option maxHeartbeats 2000000
 
 /-! ## The front end -/
 
-/-- The name of the size BIF. -/
-def sizeName (bytes : Bool) : String := if bytes then "byte_size" else "bit_size"
+/-- The size BIFs. -/
+inductive SizeBif where
+  | tuple | bytes | bits
 
-/-- A one-argument BIF of the family `binary` is `erlang`'s `byte_size` or `bit_size`. -/
+/-- The name of the size BIF. -/
+def sizeName : SizeBif → String
+  | .tuple => "tuple_size"
+  | .bytes => "byte_size"
+  | .bits => "bit_size"
+
+/-- A one-argument BIF of the family `binary` is `erlang`'s `tuple_size`, `byte_size` or `bit_size`. -/
 theorem size_decoded {ctx : Frontend.Context} {f : Option Nat} {index : U64} {a c : beam.BeamArg}
     {i : FullBeam.Instr} (low : Frontend.lowerBif ctx f index [a] c = some i)
     (family : instrFamily (.reference i) = .binary) :
-    ∃ bytes m n sa d, ctx.import index.val = some (m, n, 1) ∧ ctx.link.names[m]? = some "erlang" ∧
-      ctx.link.names[n]? = some (sizeName bytes) ∧ ctx.src a = some sa ∧
-      Frontend.register c = some d ∧ i = .exec (.callBitstringSize m n) [sa] [d] f := by
+    ∃ size m n sa d, ctx.import index.val = some (m, n, 1) ∧ ctx.link.names[m]? = some "erlang" ∧
+      ctx.link.names[n]? = some (sizeName size) ∧ ctx.src a = some sa ∧
+      Frontend.register c = some d ∧ i = .exec (.callSizeBif m n) [sa] [d] f := by
   unfold Frontend.lowerBif at low
   obtain ⟨⟨m, n, arity⟩, imp, low⟩ := Option.bind_eq_some_iff.mp low
   dsimp only at low
@@ -56,8 +64,8 @@ theorem size_decoded {ctx : Frontend.Context} {f : Option Nat} {index : U64} {a 
   obtain ⟨funName, hn, low⟩ := Option.bind_eq_some_iff.mp low
   have low : ([a].mapM ctx.src).bind (fun srcs => (Frontend.register c).bind fun d =>
       some (FullBeam.Instr.exec (if (decide ((1 : Nat) = 1) && modName == "erlang" &&
-        (funName == "bit_size" || funName == "byte_size")) = true then .callBitstringSize m n else .callBif m n)
-        srcs [d] f)) = some i := low
+        (funName == "bit_size" || funName == "byte_size" || funName == "tuple_size")) = true then .callSizeBif m n
+        else .callBif m n) srcs [d] f)) = some i := low
   obtain ⟨srcs, hs, low⟩ := Option.bind_eq_some_iff.mp low
   obtain ⟨d, hd, low⟩ := Option.bind_eq_some_iff.mp low
   obtain rfl := Option.some.inj low
@@ -68,12 +76,13 @@ theorem size_decoded {ctx : Frontend.Context} {f : Option Nat} {index : U64} {a 
       simp [ha] at hs
       exact ⟨sa, rfl, hs.symm⟩
   by_cases named : (decide ((1 : Nat) = 1) && modName == "erlang" &&
-      (funName == "bit_size" || funName == "byte_size")) = true
+      (funName == "bit_size" || funName == "byte_size" || funName == "tuple_size")) = true
   · rw [if_pos named] at family ⊢
     simp only [eq_self, decide_true, Bool.true_and, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at named
-    obtain ⟨rfl, bits | bytes⟩ := named
-    · exact ⟨false, m, n, sa, d, imp, hm, by rw [hn, bits]; rfl, ha, hd, rfl⟩
-    · exact ⟨true, m, n, sa, d, imp, hm, by rw [hn, bytes]; rfl, ha, hd, rfl⟩
+    obtain ⟨rfl, bits | bytes | tuple⟩ := named
+    · exact ⟨.bits, m, n, sa, d, imp, hm, by rw [hn, bits]; rfl, ha, hd, rfl⟩
+    · exact ⟨.bytes, m, n, sa, d, imp, hm, by rw [hn, bytes]; rfl, ha, hd, rfl⟩
+    · exact ⟨.tuple, m, n, sa, d, imp, hm, by rw [hn, tuple]; rfl, ha, hd, rfl⟩
   · rw [if_neg named] at family
     exact Family.noConfusion (show Family.bif = .binary from family)
 
@@ -180,43 +189,45 @@ theorem select_one {state ready : FnLift} {input : LiftInput} {m f : U32} {args 
 
 /-! ## The call -/
 
-/-- The decoded primitive runs as the call of the BIF. -/
-theorem runs_as_call {World : Type} {runtime : Runtime World} {caller m n : Nat} {process : Process World}
-    {bytes : Bool} (x : FullVal) (modName : runtime.atomNames[m]? = some "erlang")
-    (funName : runtime.atomNames[n]? = some (sizeName bytes)) :
-    (Prim.callBitstringSize m n).eval runtime caller process [x] =
-      (Prim.callBif m n).eval runtime caller process [x] := by
-  refine Prim.eval_callBitstringSize_eq_callBif ?_ caller process
-  unfold pureBif
-  rw [modName, funName]
-  cases bytes
-  · exact .inr (by simp [pureBifByName, pureUnaryByName, sizeName])
-  · exact .inl (by simp [pureBifByName, pureUnaryByName, sizeName])
+/-- The decoded primitive runs as the call of the BIF where the source is not stuck. -/
+theorem runs_as_call {World : Type} {runtime : Runtime World} {folded : LiftGuard.SourceProgram} {s : State World}
+    {m n : Nat} {src : FullBeam.Src} {dsts : List Nat} {fail : Option Nat} {x : FullVal}
+    (fetched : folded.fetch s.frame.point = some (.reference (.exec (.callSizeBif m n) [src] dsts fail)))
+    (read : src.read s.frame.regs = some x) (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck) :
+    (Prim.callSizeBif m n).eval runtime s.currentModule s.process [x] =
+      (Prim.callBif m n).eval runtime s.currentModule s.process [x] := by
+  refine Prim.eval_callSizeBif_eq_callBif ?_ _ m n
+  by_contra large
+  refine notStuck ?_
+  have malformed : (Prim.callSizeBif m n).eval runtime s.currentModule s.process [x] = .malformed := by
+    rw [Prim.eval_callSizeBif, if_pos (by simpa using large)]
+  have srcs : [src].mapM (FullBeam.Src.read s.frame.regs) = some [x] := by simp [read]
+  rw [LiftGuard.source_fetch_reference runtime folded s fetched]
+  simp only [FullBeam.exec, srcs, malformed]
 
-private theorem row_found (bytes : Bool) : LiftBifSearch.rowFound ("erlang", sizeName bytes, 1) = true := by
-  cases bytes <;> decide +kernel
+private theorem row_found (size : SizeBif) : LiftBifSearch.rowFound ("erlang", sizeName size, 1) = true := by
+  cases size <;> decide +kernel
 
-theorem sizeName_ne (bytes : Bool) : sizeName bytes ≠ "apply" := by
-  cases bytes <;> simp [sizeName]
+theorem sizeName_ne (size : SizeBif) : sizeName size ≠ "apply" := by
+  cases size <;> simp [sizeName]
 
 /-- The linked program calls the size BIFs as builtins. -/
 theorem call_builtin {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded)
-    (bifs : LiftVisibleExports.OtpBifTableN real.link real.link.names) {m n : Nat} {bytes : Bool}
-    (modName : real.link.names[m]? = some "erlang") (funName : real.link.names[n]? = some (sizeName bytes)) :
+    (bifs : LiftVisibleExports.OtpBifTableN real.link real.link.names) {m n : Nat} {size : SizeBif}
+    (modName : real.link.names[m]? = some "erlang") (funName : real.link.names[n]? = some (sizeName size)) :
     lifted.tables.exports m n 1 = .builtin := by
-  obtain ⟨-, -, -, _, _, arity, modBytes, funBytes, arityIs, isBif⟩ := LiftBifSearch.rowFound_spec (row_found bytes)
+  obtain ⟨-, -, -, _, _, arity, modBytes, funBytes, arityIs, isBif⟩ := LiftBifSearch.rowFound_spec (row_found size)
   have builtin := LiftBifTable.exports_builtin setting bifs modName funName modBytes funBytes isBif
-    (fun both => sizeName_ne bytes both.2)
+    (fun both => sizeName_ne size both.2)
   rw [arityIs] at builtin
   exact builtin
 
 /-! ## The opcodes -/
 
-/-- **A size call the lifter emits without an edge because its type analysis marks it total returns.** Two facts
-make it true: the operand is a bit string or a live match context (the analysis is sound), and its size is a
-fixnum (`sizeOutcome` raises `system_limit` for a larger one, which no 64-bit address space holds). -/
+/-- **A size call the lifter emits without an edge because its type analysis marks it total returns.** The
+analysis is sound, so the operand is a tuple or a bit string, and the source is stuck on one larger than a fixnum. -/
 def TotalSizeReturns (gc : Bool) : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry s t : State World)
@@ -224,12 +235,12 @@ def TotalSizeReturns (gc : Bool) : Prop :=
     (p : PlacedAt runtime core real lifted folded entry s t (if gc then 124 else 10) instruction)
     (m n : Nat) (src : FullBeam.Src) (dsts : List Nat) (fail : Option Nat) (x : FullVal)
     (effect : ssa.lift.Eff),
-    instruction = .reference (.exec (.callBitstringSize m n) [src] dsts fail) → src.read s.frame.regs = some x →
+    instruction = .reference (.exec (.callSizeBif m n) [src] dsts fail) → src.read s.frame.regs = some x →
     FnLift.eff p.site.state p.site.bytecode = ok effect → effect.bif_total = true →
     ∀ exc, (runtime.bifCall s.process s.currentModule m n [x]).1 ≠ .raised exc
 
-/-- **Opcodes 10 and 124 in the family `binary`**: `byte_size` and `bit_size` with any failure operand, under any
-handler, on a bit string or a match context. -/
+/-- **Opcodes 10 and 124 in the family `binary`**: `tuple_size`, `byte_size` and `bit_size` with any failure operand,
+under any handler. -/
 theorem size_opcode (gc : Bool) (totals : TotalSizeReturns gc) :
     OpcodeSites .binary (if gc then 124 else 10) := by
   intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
@@ -241,7 +252,7 @@ theorem size_opcode (gc : Bool) (totals : TotalSizeReturns gc) :
   have single : p.rest = [] := restEq
   rw [p.opcode] at at_
   obtain ⟨fail, live, index, a, c, f, shape, failDec, low⟩ := bif1_decoded gc at_
-  obtain ⟨bytes, m, n, sa, d, imported, modName, funName, aDec, dstDec, rfl⟩ :=
+  obtain ⟨size, m, n, sa, d, imported, modName, funName, aDec, dstDec, rfl⟩ :=
     size_decoded low (by rw [← same]; exact family)
   obtain ⟨label, rfl⟩ : ∃ label, fail = .Label label := by
     cases fail with
@@ -289,15 +300,15 @@ theorem size_opcode (gc : Bool) (totals : TotalSizeReturns gc) :
   -- the call
   have contextNames : p.site.context.link.names = real.link.names := p.linkNames.trans real.linkNames.symm
   rw [contextNames] at modName funName
-  have runs : (Prim.callBitstringSize m n).eval runtime s.currentModule s.process [x] =
+  have runs : (Prim.callSizeBif m n).eval runtime s.currentModule s.process [x] =
       (Prim.callBif m n).eval runtime s.currentModule s.process [x] :=
-    runs_as_call x (by rw [p.setting.atoms.names]; exact modName) (by rw [p.setting.atoms.names]; exact funName)
+    runs_as_call fetched hx notStuck
   have mfa : ∀ mg fg, FnLift.bif_mfa p.site.state p.site.lifted.input (.Unsigned index) p.site.bytecode =
       ok (.Ok (mg, fg)) → mg.val = m ∧ fg.val = n := fun _ _ run => mfa_import p.setting p.site run imported
   have builtin : lifted.tables.exports m n [x].length = .builtin := call_builtin p.setting p.bifs modName funName
   have notApply : runtime.isApply m n [x].length = false :=
     Runtime.isApply_false_of_names p.setting.atoms.names (fun ⟨_, app, _⟩ =>
-      sizeName_ne bytes (Option.some.inj (funName.symm.trans app)))
+      sizeName_ne size (Option.some.inj (funName.symm.trans app)))
   have plain : ∀ st ready chosen (args : alloc.vec.Vec ssa.ValId) (edge : Option ssa.BlockId) (mg fg : U32),
       args.val.length = operands.val.length → mg.val = m → fg.val = n →
       select_bif_arithmetic st p.site.lifted.input mg fg args edge = ok (ready, chosen) → chosen = none :=
