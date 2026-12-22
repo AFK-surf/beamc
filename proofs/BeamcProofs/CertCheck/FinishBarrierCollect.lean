@@ -76,6 +76,11 @@ theorem barrierGc_c {ar ar1 : Arena} {st st1 : MState} {kind : opt_verify.seg.St
     rw [col op imm args roots rfl] at hb
     cases Result.ok_injective hb
     simp only [↓reduceIte] at h
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
+    swap
+    · have e := Result.ok_injective h
+      simp at e
     obtain ⟨sv, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     exact ⟨op, imm, args, roots, sv, rfl, h⟩
   | _ =>
