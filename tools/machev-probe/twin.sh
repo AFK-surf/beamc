@@ -22,7 +22,7 @@
 #        ld.lld, gdb, erl / erlc, nm, readelf)
 # Also C30 (U-RT-SEPARATED-LITERALS): probe.py on the twin image keeps the literal areas apart from
 # the process's regions and proc.off at the first beamrt_call_xentry and at every probed return.
-# exit: 0 both rows measured, all agree; 3 a disagreement (or a C30 failure); 4 unreached (the certified build
+# exit: 0 both rows measured, all agree; 3 a disagreement (or a gate clause of check.py failed); 4 unreached (the certified build
 #       refuses the program, or the image has no literal symbol / an empty area); 1 the gate
 #       failed; 2 the probe could not run.
 set -uo pipefail
@@ -150,7 +150,15 @@ case "${PIPESTATUS[0]}" in 0) ;; 3) exit 3;; *) die "linkrest.py did not compare
 grep -q c30entry "$out/c30-events.jsonl" 2>/dev/null || { cat "$out/c30-probe.err" 2>/dev/null; die "C30: the probe recorded no beamrt_call_xentry"; }
 python3 "$here/globals.py" "$out/cap/symfile" "$out/c30-globals.json" "$out/c30-atoms.bin" || die "the image's atom table was not read"
 python3 "$here/check.py" "$here/rows.json" "$out/c30-events.jsonl" --litareas --atoms "$out/c30-atoms.bin" --certified-image "$entry" > "$out/c30-check.txt" 2>&1
-grep -E '^- C3[05]|C3[05] not observed|C3[05] GATE' "$out/c30-check.txt" | sed 's/^/#TWIN /'
-grep -q "C3[05] not observed" "$out/c30-check.txt" && exit 2
+st=$?
+grep -E '^- C3[05]|^- exit clause A1|(C3[05]|A1) not observed|C3[05] GATE' "$out/c30-check.txt" | sed 's/^/#TWIN /'
+grep -qE "(C3[05]|A1) not observed|exit clause A1 not checked" "$out/c30-check.txt" && exit 2
 grep -q "C3[05] GATE" "$out/c30-check.txt" && exit 3
+# 3: a clause failed that is only reported; 4: a gate clause, C30 / C35 or another; else check.py itself failed
+case "$st" in
+  0) ;;
+  3) echo "#TWIN $(grep -c '^## ' "$out/c30-check.txt") clauses failed that are only reported:"; grep '^## ' "$out/c30-check.txt";;
+  4) grep '^## ' "$out/c30-check.txt"; echo "#TWIN a gate clause failed, see $out/c30-check.txt"; exit 3;;
+  *) tail -5 "$out/c30-check.txt"; die "check.py failed on the certified image ($st)";;
+esac
 exit $status
