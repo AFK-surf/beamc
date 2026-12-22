@@ -33,8 +33,8 @@ theorem push_val {α : Type} {v w : alloc.vec.Vec α} {x : α} (h : alloc.vec.Ve
   unfold alloc.vec.Vec.push at h
   dsimp only at h
   split at h
-  · rw [← Result.ok_injective h]
-  · cases h
+  · rw [← Result.ok_injective h]; simp
+  · simp at h
 
 /-! ## The walk as one relation -/
 
@@ -464,7 +464,7 @@ theorem lastOf_none {ep : Std.U32} {d} {l : List (Std.U32 × alloc.vec.Vec (Std.
   | nil => rfl
   | cons x t ih =>
     unfold lastOf
-    rw [List.foldl_cons, if_neg (h x (by simp))]
+    rw [List.foldl_cons, ite_eq_right (h x (by simp))]
     exact ih fun y hy => h y (List.mem_cons_of_mem _ hy)
 
 theorem lastOf_append {ep : Std.U32} {d} {a b : List (Std.U32 × alloc.vec.Vec (Std.U32 × Bool))} :
@@ -492,8 +492,8 @@ theorem lits_at_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {now : cert
       unfold lastOf
       rw [List.foldl_cons, List.foldl_cons]
       by_cases hx : x.1 = ep
-      · rw [if_pos hx, if_pos hx]
-      · rw [if_neg hx, if_neg hx]; exact ih d d' h
+      · rw [ite_eq_left hx, ite_eq_left hx]
+      · rw [ite_eq_right hx, ite_eq_right hx]; exact ih d d' h
   rw [← key q.lits_ep.val v q.lits.v hv']
   unfold certcheck_mach.path_check.lits_at_loop at hl
   refine BeamcProofs.Opt.Escape.loop_success _
@@ -522,9 +522,9 @@ theorem lits_at_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {now : cert
       rw [List.foldl_cons, List.foldl_nil, ← hget]
       simp only
       by_cases hh : i2 = ep
-      · rw [if_pos hh] at h3 ⊢
+      · rw [ite_eq_left hh] at h3 ⊢
         exact BeamcProofs.CertCheck.ApplyGcSpec.clone_val h3
-      · rw [if_neg hh] at h3 ⊢
+      · rw [ite_eq_right hh] at h3 ⊢
         rw [← Result.ok_injective h3]
         exact hI
     · simp at hb
@@ -570,12 +570,12 @@ theorem lit_ep_mem {q : certcheck_mach.path_check.P} {step : Std.U32} {lit : Std
       intro r hr
       simp only at hr
       by_cases hh : i2 = step
-      · rw [if_pos hh] at h3
+      · rw [ite_eq_left hh] at h3
         rw [← Result.ok_injective h3] at hr
         cases hr
         rw [← hh, hget]
         exact List.getElem_mem hlt
-      · rw [if_neg hh] at h3
+      · rw [ite_eq_right hh] at h3
         rw [← Result.ok_injective h3] at hr
         exact hI r hr
     · simp at hb
@@ -603,7 +603,7 @@ theorem litsAt_closed {e : Nat} {ps ps1 q : certcheck_mach.path_check.P} {ep : S
   obtain ⟨-, ⟨B, hB, lB⟩, -⟩ := later
   rw [lits_at_val h, hB, hc, lastOf_append, lastOf_none, lastOf_append]
   · unfold lastOf
-    rw [List.foldl_cons, List.foldl_nil, if_pos rfl, hL]
+    rw [List.foldl_cons, List.foldl_nil, ite_eq_left rfl, hL]
   · intro x hx hh
     have := lB x hx
     rw [hh] at this
