@@ -61,7 +61,7 @@ def metadataOps : List Nat := [149, 179]
 /-- `S1` `test_heap` 16 with an allocation list (reference: `[Unsigned, Unsigned]` only). -/
 def testHeapOps : List Nat := [16]
 /-- `S2` `bs_start_match4` 170 whose fail operand is an atom other than `no_fail`; `resume`
-is modelled as the move the 64-bit loader makes of it. -/
+is modelled as a start without a failure label (OTP's validator requires a match context there). -/
 def startMatchOps : List Nat := [170]
 /-- `S3` bit-syntax flags: `native` (16) is modelled as the host's little-endian order; flag
 bits outside {2, 4, 16} and improper flag lists are not: `bs_get_integer2` 117,
