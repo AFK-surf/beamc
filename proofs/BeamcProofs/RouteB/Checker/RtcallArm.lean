@@ -1,0 +1,123 @@
+import BeamcProofs.RouteB.Checker.LeftArm
+
+/-!
+# `StepW`'s runtime-call clause where the call returned (SRC-MOVE; LV)
+
+`rtcall_arm`: at a paired runtime call before a listed path's end the source runs silently to the call's row
+(`CallAt.inv_call`) and either makes its step, both sides then at the caller's `resume` point (`StepArm.resume_arm`),
+or, at a `TailCallBif`, waits there (`LeftArm.left_arm`, TAIL-BIF-LAST). Which of the two is the row's own; every accepted
+path agrees with it (`left_call`).
+
+Named premises: `runs` (`CallRuns`, per accepted run: BAR-TGT and the call's row, `BifReturn.callBif_both` /
+`tailBif_both`; its `Q` is `Answered`), `nx` (the next position, `EmptyWire.plain_next`) and `S` (`CallStat`, the static
+facts of the walk). The call that raised is `UnwindArm.bif_arm` / `resolver_arm`.
+-/
+
+namespace BeamcProofs.RouteB.Checker.RtcallArm
+
+open Aeneas Aeneas.Std Result ControlFlow
+open BeamcCore.CertCheck
+open BeamcProofs.CertCheck.CallMove (CallRuns CallStat inv_call)
+open BeamcProofs.CertCheck.CutChecked (EmptyPos)
+open BeamcProofs.CertCheck.CutWalk
+open BeamcProofs.RouteB.Checker.AbsorbedOf
+open BeamcProofs.RouteB.Checker.CutWhole
+open BeamcProofs.RouteB.Checker.EmptyCall
+open BeamcProofs.RouteB.Checker.LeftArm
+open BeamcProofs.RouteB.Checker.LeftEnd (kind_at)
+open BeamcProofs.RouteB.Checker.WalkPos (FnFacts)
+open BeamcProofs.SsaSym.W (Reads)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim
+
+variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
+  {Stack : List (Kont World) → State World → MachEv.State World → Prop}
+
+/-- **A runtime call's step is a paired barrier.** -/
+theorem barrierAt_rtcall {s : opt_verify.seg.Segment} {n : Nat} (h : kindOfStep s n = .rtcall) :
+    BeamcProofs.CertCheck.CutShape.barrierAt s n = true := by
+  unfold kindOfStep at h
+  unfold BeamcProofs.CertCheck.CutShape.barrierAt
+  cases hs : s.steps.val[n]? with
+  | none => rw [hs] at h; cases h
+  | some stp =>
+    rw [hs] at h
+    simp only at h ⊢
+    cases hk : stp.kind with
+    | Barrier b r1 r2 v =>
+      simp only [hk] at h ⊢
+      split at h
+      · cases h
+      · split at h
+        · cases h
+        · next h2 => simpa using h2
+    | End =>
+      simp only [hk] at h
+      split at h <;> cases h
+    | _ => simp only [hk] at h; cases h
+
+/-- **At a runtime call of a listed path the source moves.** -/
+theorem src_rtcall {g : Nat} (F : FnFacts P g) (tr : P.TraceOk) (segs : SegsOk P g) {p : CPath} (hp : p ∈ P.paths g)
+    {i : Nat} (hl : i < p.shape.len) (hk : P.kind g p i = .rtcall) : p.shape.src i = true := by
+  obtain ⟨xp, c', hxp, hsg, t, hpo, harm, hpe⟩ := (F.paths p).mp hp
+  have lenp : p.shape.len = t.length := by rw [hpe]; rfl
+  have hit : i < t.length := by omega
+  have k := kind_at tr segs hp hsg (by rw [hpe]; rfl) harm (fun j => by rw [hpe]; rfl) hl hit
+  have e : p.shape.src i = BeamcProofs.CertCheck.CutShape.srcAt (P.X g).segs.val[c'] t
+      (CutPathsOf.movesOf (P.X g).cert.cut.paths.val[xp]) i := by rw [hpe]; rfl
+  rw [e]
+  unfold BeamcProofs.CertCheck.CutShape.srcAt
+  rw [List.getElem?_eq_getElem hit]
+  simp only [Option.map_some, Option.getD_some, barrierAt_rtcall (k.symm.trans hk), Bool.true_or]
+
+/-- **Where the source is when a runtime call has returned** with the events `ev`, the machine at `σt'`: past the
+call's row, or still at it, a tail BIF's, its step owed. -/
+def Answered (X : CutCtx World) (Stack : List (Kont World) → State World → MachEv.State World → Prop)
+    (ks : List (Kont World)) (σt' : MachEv.State World) (ev : Trace) (σ1 σ' : State World) : Prop :=
+  (¬ AtTail X σ1 ∧ (∃ e, FullSsa.step X.runtime X.code σ1 = .next e σ' ∧
+      eraseInternalEvents e = eraseInternalEvents ev) ∧ Stack ks σ' σt') ∨
+    (AtTail X σ1 ∧ σ' = σ1 ∧ ∃ pr trc, TailStep X σ1 pr trc ∧ eraseInternalEvents ev = eraseInternalEvents trc ∧
+      Stack ks { σ1 with process := pr } σt')
+
+/-- A run and one step more. -/
+theorem srcPlus_snoc {S : Sem} {s s1 s2 : S.Src} {tr e : List S.Ev} (h : S.SrcSteps s tr s1) (h1 : S.srcStep s1 e s2) :
+    S.SrcPlus s (tr ++ e) s2 := by
+  induction h with
+  | refl s => exact ⟨s2, e, [], h1, .refl _, by rw [List.nil_append, List.append_nil]⟩
+  | step h0 _ ih =>
+    obtain ⟨s', a, b, ha, hb, eq⟩ := ih h1
+    exact ⟨_, _, _, h0, .step ha hb, by rw [List.append_assoc, eq]⟩
+
+/-- **`StepW`'s `.rtcall` clause at a call that returned.** -/
+theorem rtcall_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat} (hg : g < P.nfun) (F : FnFacts P g)
+    (T : TableOf P g) (tr : P.TraceOk) (segs : SegsOk P g) (S : CallStat (P.X g)) (lk : (P.X g).LinkOk)
+    (lf : (P.X g).LitFacts) {π : Nat → Nat} {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
+    (hl : i + 1 < p.shape.len) (hk : P.kind g p i = .rtcall) {k k' : Nat × Nat} {ev : List (semM P mabi).Ev}
+    (trav : R.Trav g c k0 i k) (hop : R.T.hop R.B R.E k ev k')
+    (nx : (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length) ∧
+      EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k')
+    (running : (R.T.st k.1).outcome = .running) {eC : Nat → BitVec 64} {pin : EntryPin} {ks : List (Kont World)}
+    {σs : State World}
+    (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
+      (R.T.st k.1))
+    (runs : CallRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
+      (R.T.st k.1) (R.T.st k'.1) (Answered (P.X g) Stack ks (R.T.st k'.1) ev)) :
+    (∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
+      (wholeChecked P mabi R Stack).Contract (wc (.resume g c (chOf p (i + 1)))) σs' k') ∨
+    ∃ b σs' evs, ((b = true ∧ (semW P mabi R).SrcPlus σs evs σs') ∨
+        (b = false ∧ σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k)) ∧
+      eraseInternalEvents (ev : Trace) = eraseInternalEvents (List.append evs (oweL P σs')) ∧
+      (wholeChecked P mabi R Stack).Contract (wc (.left g c (chOf p (i + 1)) b)) σs' k' := by
+  obtain ⟨σ1, tr1, σ', run, er, -, hQ, la, ln, hI'⟩ := inv_call R0 gcG gcG.2 S lk lf F.paths F.acc hp hx hl
+    (src_rtcall F tr segs hp (by omega) hk) hI runs
+  obtain ⟨-, -, -, e1, e2, -⟩ := id (Sh g hg)
+  have run' := run
+  rw [e1, e2] at run'
+  rcases hQ with ⟨nt, ⟨e, hs, he⟩, st⟩ | ⟨at_, rfl, pr, trc, step, he, st⟩
+  · refine .inl ⟨σ', tr1 ++ e, ?_, srcPlus_snoc (srcSteps_of run') (low_next Sh hg hs),
+      StepArm.resume_arm hg hp hx hk trav hop nx hI' st (ln nt)⟩
+    exact (eraseInternalEvents_append tr1 e).trans (by rw [er, List.nil_append]; exact he)
+  · exact .inr (left_arm R0 gcG Sh hg F T tr segs hp hx hl hk trav hop nx running run' er hI' (la at_) step he st)
+
+end BeamcProofs.RouteB.Checker.RtcallArm
