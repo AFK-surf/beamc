@@ -73,7 +73,7 @@ theorem local_plan_run (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     (facts' : TopFacts dep prog { ms with m := m' }) (start' : start ms.func m'.pc = true)
     (zone : X86PlainBody code relocs costs (opAddrOf prog ms.func ms.m.pc)
       (localEnd (opAddrOf prog ms.func) ms.m.pc))
-    (keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
+    (keep : ∀ r, r = 4 ∨ r = 15 → m'.regs r = ms.m.regs r) (heap : HeapStep mabi ms m')
     (heapLimit : HeapLimitKept mabi ms m')
     (moves : opAddrOf prog ms.func m'.pc ≠ opAddrOf prog ms.func ms.m.pc) :
     ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
@@ -82,7 +82,7 @@ theorem local_plan_run (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
   have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := m' } :=
     .localOp running fn mstep heapLimit
   have block : X86Block code relocs costs mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
-    ⟨rfl, Or.inl ⟨running, pending, rel.keep matched keep heapLimit, top', facts', start', hw⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel.keepH matched keep heap heapLimit, top', facts', start', hw⟩⟩
   rcases quiet_of_runWithin quiet pcOf zone run with rfl | ⟨n, u, qrun, here, last⟩
   · exact absurd (matched.1.symm.trans rel.match_.1) moves
   · exact ⟨n, ⟨u, world⟩, exit_of_quiet (runtime := runtime)
@@ -104,7 +104,7 @@ theorem envOp_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     (fn : prog.funcs[ms.func]? = some ops)
     (envL : X86EnvLayout ops code relocs (opAddrOf prog ms.func) envOk symName xsym)
     (ok : envOk (prog.consts ms.func))
-    (P : PinnedSafe pinnedX86 prog) (allStart : ∀ f k, start f k = true)
+    (P : PinnedSafe pinnedX86Cut prog) (hb : HeapRegOk mabi prog ms) (allStart : ∀ f k, start f k = true)
     (hop : ops[ms.m.pc]? = some op) (env : EnvEffectOp op) (notLea : ∀ d sym, op ≠ .LeaSym d sym)
     (nl : ∀ l, op ≠ .Label l)
     (mstep : MachStep ops ms.m m') (depth : dep ms.func m'.pc = dep ms.func ms.m.pc)
@@ -114,15 +114,16 @@ theorem envOp_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨x, world⟩ := t
-  have keepAll : ∀ r ∈ pinnedX86, m'.regs r = ms.m.regs r := P ms.func ops ms.m m' fn mstep
-  have keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r := by
-    rintro r (rfl | rfl | rfl) <;> exact keepAll _ (by simp [pinnedX86])
+  have keepAll : ∀ r ∈ pinnedX86Cut, m'.regs r = ms.m.regs r := P ms.func ops ms.m m' fn mstep
+  have keep : ∀ r, r = 4 ∨ r = 15 → m'.regs r = ms.m.regs r := by
+    rintro r (rfl | rfl) <;> exact keepAll _ (by simp [pinnedX86Cut])
+  have heap : HeapStep mabi ms m' := hb ops m' fn mstep
   have top' : TopRet mabi dep prog { ms with m := m' } := top.keepSp (keep 4 (.inl rfl)) depth
   have facts' : TopFacts dep prog { ms with m := m' } :=
     facts.keep mstep.env_eq (keep 4 (.inl rfl)) depth
   have ok' : envOk ms.m.env := by rw [facts.1]; exact ok
   exact local_plan_run (tbl := tbl) quiet pcOf running pending hw rel fn
     (x86_env_step envL hop env notLea ok' rel.match_ mstep) mstep top' facts' (allStart _ _) zone
-    keep (heapLimit_of_guard guard fn hop nl mstep) moves
+    keep heap (heapLimit_of_guard guard fn hop nl mstep) moves
 
 end BeamcProofs.Top
