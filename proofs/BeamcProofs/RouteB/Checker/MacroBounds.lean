@@ -30,8 +30,8 @@ defines them from the run's states and the producer's calls (`WProg.W`), as chec
   the resolver), and again past it, at the `TailJmpInd`; the result is still in `x[0]` at both, which is
   where the walk's relation reads it (P4's `seen`; Fable, 12-22). A resolver
   that raised (`0` in the return register) leaves the frame at its failure check, whose ops are
-  to be steps of the unwinding relation (owed: RAISE-RESOLVER, `RULES.md`; the state after its `CmpRI` is
-  no boundary of the `B` below yet);
+  steps of the unwinding relation, each state from its `CmpRI` on a boundary (`InProp`'s second case;
+  RAISE-RESOLVER, `RULES.md`);
 * **the end of an activation** (`EndOp`: `Ret`, a tail jump): the state after it, in the caller or at
   the callee's entry, is a boundary.
 

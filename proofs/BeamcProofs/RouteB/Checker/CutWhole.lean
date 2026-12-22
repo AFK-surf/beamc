@@ -288,18 +288,21 @@ def WRun.Returns {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (x : Na
     (∀ j, j < kr → ∀ n, R.T.len = some n → j < n)
 
 /-- **The positions of a propagation code's steps** (UNW-BOUNDARY): from position `k`, step `j` of an `L`-step code,
-up to the code's end no position has an empty step, and after each step the run makes there is a boundary. It stands
+position `k` has no empty step, and each step the run makes there ends at a boundary, with no empty step where the
+code goes on (nothing is asked past the run's length: a trace leaves those states free; reviewer B 12-22). It stands
 beside the unwinding relation: the state alone does not tell a propagation code from a walk that passes one of its ops
 holding the non-value. -/
 def WRun.UnwPos {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (L j k : Nat) : Prop :=
-  ∀ m, m < L - j → R.E (k + m) = 0 ∧ ((∀ n, R.T.len = some n → k + m < n) → R.B (k + m + 1))
+  (j < L → R.E k = 0) ∧ ∀ m, m < L - j → (∀ n, R.T.len = some n → k + m < n) →
+    R.B (k + m + 1) ∧ (m + 1 < L - j → R.E (k + m + 1) = 0)
 
-/-- After a step of the code. -/
+/-- After a step of the code the run makes. -/
 theorem WRun.UnwPos.next {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} {L j k : Nat}
-    (h : R.UnwPos L j k) : R.UnwPos L (j + 1) (k + 1) := by
-  intro m hm
-  have h1 := h (m + 1) (by omega)
-  rwa [show k + (m + 1) = k + 1 + m by omega] at h1
+    (h : R.UnwPos L j k) (hk : ∀ n, R.T.len = some n → k < n) : R.UnwPos L (j + 1) (k + 1) := by
+  refine ⟨fun hj => (h.2 0 (by omega) hk).2 (by omega), fun m hm hlen => ?_⟩
+  have h1 := h.2 (m + 1) (by omega) (fun n hn => by have := hlen n hn; omega)
+  rw [show k + (m + 1) = k + 1 + m by omega] at h1
+  exact ⟨h1.1, fun hm' => h1.2 (by omega)⟩
 
 /-- **An activation's traversal** (`MTrace.ATrav` for the whole program; reviewer B P1 on #2100): the
 boundary `k` is `i` walk steps of the activation from the cut point `k0`: a hop in the frame that
@@ -1398,8 +1401,8 @@ theorem unwStep_of_M (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     UnwStep P mabi R Stack := by
   intro L j σs k ev k' hL hj hu hp hs
   have hs' : R.T.hop R.B R.E k ev k' := hs
-  obtain ⟨hE, hB1⟩ := hp 0 (by omega)
-  rw [Nat.add_zero] at hE hB1
+  have hE := hp.1 hj
+  have hB1 : (∀ n, R.T.len = some n → k.1 < n) → R.B (k.1 + 1) := fun hl => (hp.2 0 (by omega) hl).1
   unfold WTrace.hop at hs'
   rcases hs' with ⟨hlt, -⟩ | ⟨-, -, hlt, -, hnoB, hlen, hev⟩
   · omega
@@ -1415,7 +1418,7 @@ theorem unwStep_of_M (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
   rw [← hk1, ← hev'] at hmid hlast
   refine ⟨fun h => ?_, fun h => ?_⟩
   · obtain ⟨a, b, c⟩ := hmid h
-    exact ⟨a, ⟨b, by rw [hk1]; exact hp.next⟩, c⟩
+    exact ⟨a, ⟨b, by rw [hk1]; exact hp.next (hlen k.1 hlt)⟩, c⟩
   · obtain ⟨σs', evs, hmv, hend⟩ := hlast h
     refine ⟨σs', evs, hmv.imp (srcPlus_W R) id, ?_⟩
     rcases hend with ⟨hx, heq⟩ | ⟨L', ⟨hL', hu'⟩, heq⟩

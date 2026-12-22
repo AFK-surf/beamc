@@ -270,7 +270,7 @@ theorem atB_run {R : WRun P mabi} {Stack : List (Kont World) → State World →
     rcases onWalk_or_prop fn len lastNoCall hI hex with ⟨g, pin, ci, y, h⟩ | ⟨L, j, σ1, hj, hu, hp⟩
     · exact .inl (atWalk_of fn absorbed h (moved k hk hb g pin ci y h) (notEdge k hk hb g pin ci y h)
         (fun c d hc ht hlt => tail k hlt hb g pin ci y h c d hc ht))
-    · refine .inr ⟨?_, fun hlt => hRB _ ((hp 0 (by omega)).2 fun m e => Nat.lt_of_lt_of_le hlt (hin m e))⟩
+    · refine .inr ⟨?_, fun hlt => hRB _ ((hp.2 0 (by omega) fun m e => Nat.lt_of_lt_of_le hlt (hin m e)).1)⟩
       obtain ⟨_, ops, pcs, hj, -, -, hf, hcode, hp, -⟩ := unw _ _ _ _ hu
       exact ⟨ops, pcs, _, hj, hf, hcode, hp⟩
   cases x' with
