@@ -214,7 +214,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
       rw [kenv]
       exact hnone
     exact BeamcProofs.CertCheck.PendFreeStart.envDenote_ret rfl hpr hov4 hq
-      (by rw [krd]; rfl) (envDenote_unbound e0 hq)
+      (by rw [krd]; simp [startP, alloc.vec.Vec.deref]) (envDenote_unbound e0 hq)
   · -- the link: a value node of the walk's start is a preamble node (`hvn`), whose meaning the
     -- contract gives on `ar3` (`hlink`), or a pending result
     refine BeamcProofs.CertCheck.PendFreeStart.valLink_ret rfl hpr hov4 pre
