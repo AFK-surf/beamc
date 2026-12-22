@@ -104,7 +104,7 @@ theorem ProgStruct.noWait (h : ProgStruct low mach) (hin : ProgIn mach P) :
 theorem ProgStruct.jumpLabel (h : ProgStruct low mach) (hin : ProgIn mach P) :
     ∀ (g : Nat) (ops : List beamc_core.mach.MachOp) (k : Nat) (l : U32), P.funcs[g]? = some ops →
       (ops[k]? = some (.Jmp l) ∨ ∃ c, ops[k]? = some (.Jcc c l)) →
-      ∃ j, ops[j]? = some (.Label l) := by
+      ∃ j : Nat, ops[j]? = some (.Label l) := by
   intro g ops k l hf hk
   obtain ⟨x, r⟩ := h.recOf hin hf
   obtain rfl := r.ops

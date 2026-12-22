@@ -247,7 +247,7 @@ theorem ShapeAcc.jump_label {target : Target} {nfuncs : Usize} {x : RFx}
     (a : ShapeAcc target nfuncs x) (hl : LabelsOf x.mf.ops.val (x.label_at.val.map (·.val)))
     {k : Nat} {l : U32}
     (hk : x.mf.ops.val[k]? = some (.Jmp l) ∨ ∃ c, x.mf.ops.val[k]? = some (.Jcc c l)) :
-    ∃ j, x.mf.ops.val[j]? = some (.Label l) := by
+    ∃ j : Nat, x.mf.ops.val[j]? = some (.Label l) := by
   have h : BeamcCore.CertCheck.mach_verify.cert.label_bound (alloc.vec.Vec.deref x.label_at) l = ok true := by
     rcases hk with hk | ⟨c, hk⟩
     · exact scan_ops

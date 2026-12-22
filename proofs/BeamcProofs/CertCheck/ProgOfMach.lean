@@ -83,6 +83,11 @@ theorem frameDepth_congr {P Q : Prog} (e : P.funcs = Q.funcs) {dep : Nat → Nat
   next f k op h := D.next f k op ((opAt_congr e f k).trans h)
   jmp f k l j ops h := D.jmp f k l j ops (by rw [e]; exact h)
   jcc f k c l j ops h := D.jcc f k c l j ops (by rw [e]; exact h)
+  ret f k h := D.ret f k ((opAt_congr e f k).trans h)
+  tailFunc f k g h := D.tailFunc f k g ((opAt_congr e f k).trans h)
+  tailInd f k r h := D.tailInd f k r ((opAt_congr e f k).trans h)
+  callFunc f k g n h := D.callFunc f k g n ((opAt_congr e f k).trans h)
+  callInd f k r n h := D.callInd f k r n ((opAt_congr e f k).trans h)
 
 section
 
