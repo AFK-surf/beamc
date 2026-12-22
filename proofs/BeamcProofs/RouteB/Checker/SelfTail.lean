@@ -15,8 +15,9 @@ fresh frame of `f` at its first row. This file proves that the two agree.
   callee is `f`, `t` is block 0, the source takes that step, and the symbol `a[q]` denotes the
   register of block 0's `q`-th parameter in the new state. Argument and parameter have the same
   declared type (`WfTyped`, from `opt::wf::check_function`; the walk itself compares the count only).
-* `selfTail_envDenote`: a walk state that binds only block 0's parameters, to those symbols, denotes
-  the new state's registers at `(0, 0)` (`EnvDenote`).
+* `selfTail_start`: the next path, from block 0's label cut, starts with an environment that denotes
+  the new state's registers at `(0, 0)` (`EnvDenote`), is typed, and gives each parameter the value
+  of its symbol `a[q]`.
 
 **Premises about the program**: `link.callee f.id = some (f, base)` (the link table's entry for `f`),
 and `sigs.params f.id = some f.param_types` (`sigsOf` of the program that holds `f`). The new frame
@@ -344,31 +345,61 @@ theorem src_term_selfTail (runtime : Runtime World) (code : Program) (names : Ex
     rw [l, show valType f vs.val[q] = some f.param_types.val[q] from tv]
     rfl
 
-/-- **The edge's end, with only block 0's parameters bound**: a walk state whose bindings are the
-edge's symbols for block 0's parameters, and that reads no other value, denotes the entered state's
-registers at `(0, 0)`. Constants need nothing: none is defined before block 0's first row. -/
-theorem selfTail_envDenote (runtime : Runtime World) {f : ssa.SsaFunction} {base : Nat}
-    {entry : List ssa.ValId} {A : Arena} {E : Env} {s : State World} {blk0 : ssa.SsaBlock}
-    {a : alloc.vec.Vec U32} {values : List FullVal} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P}
-    (uniq : UniqueDefs f)
-    (params : ∀ (q : Nat) (x : U32) (p : ssa.ValId), a.val[q]? = some x →
-      blk0.params.val[q]? = some p →
-      x.val < A.length ∧
+theorem valTypeCode_inj {t u : ssa.ValType} (h : valTypeCode t = valTypeCode u) : t = u := by
+  cases t <;> cases u <;> first | rfl | (simp [valTypeCode] at h)
+
+/-- **The next path's start** at block 0's label cut. That path's walk state binds nothing and reads
+values from its own environment (`boot_src`'s shape), so its environment is the entered registers
+(`bootEs`). It denotes them at `(0, 0)`, is typed, and gives block 0's `q`-th parameter the value of
+the edge's symbol `a[q]` in the ending path's environment `E`. Suppliers: `hlen`, `hden` and
+`params` are conclusions of `src_term_selfTail`; `hnone` is the start state's shape (`resize … NONE`);
+`envT` is the ending path's start contract (`CutContract`'s `EnvTyped`); `typedA` is the walk's
+arena typing, kept by every row (`OkStepSrc`, `SrcLanes.typedOps_grow`). -/
+theorem selfTail_start (runtime : Runtime World) {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {A ar1 : Arena} {E : Env} {s : State World}
+    {a : alloc.vec.Vec U32} {values : List FullVal}
+    {ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    (uniq : UniqueDefs f) (envT : EnvTyped f E) (typedA : TypedOps f A)
+    (hnone : ∀ i ∈ ps1.env.val, i = BeamcCore.CertCheck.ssa_sym.sym.NONE)
+    (hlen : a.val.length = entry.length)
+    (hden : denoteAll A E (a.val.map (·.val)) = some values)
+    (params : ∀ (q : Nat) (x : U32) (p : ssa.ValId), a.val[q]? = some x → entry[q]? = some p →
       denote A E x.val = (selfEntry runtime s base values).frame.regs (slot entry p) ∧
-      ∃ ty, TyIs f p ty ∧ (laneOf f A x.val).map valTypeCode = some (valTypeCode ty))
-    (bound : ∀ (v : ssa.ValId) (i : Nat), (envOf ps)[v.val]? = some i → i ≠ NONE →
-      ∃ (q : Nat) (x : U32), a.val[q]? = some x ∧ blk0.params.val[q]? = some v ∧ i = x.val)
-    (unread : ∀ v : ssa.ValId, (envOf ps)[v.val]? = some NONE →
-      ps.readable.val[v.val]? ≠ some true) :
-    EnvDenote A E f entry ps (selfEntry runtime s base values).frame.regs (0, 0) := by
-  refine ⟨fun v i hv ne => ?_, fun v hv hr => absurd hr (unread v hv),
-    CutBoot.constRegs_entry uniq E entry _, fun v i hv ne => ?_⟩
-  · obtain ⟨q, x, hx, hp, rfl⟩ := bound v i hv ne
-    obtain ⟨h1, h2, -⟩ := params q x v hx hp
-    exact ⟨h1, h2⟩
-  · obtain ⟨q, x, hx, hp, rfl⟩ := bound v i hv ne
-    obtain ⟨-, -, ty, h1, h2⟩ := params q x v hx hp
-    rw [h2, show valType f v = some ty from h1]
-    rfl
+      ∃ ty, TyIs f p ty ∧ (laneOf f A x.val).map valTypeCode = some (valTypeCode ty)) :
+    let regs := (selfEntry runtime s base values).frame.regs
+    let Es := BeamcProofs.CertCheck.BootSrc.bootEs regs entry E.literal E.names
+    EnvDenote ar1 Es f entry ps1 regs (0, 0) ∧ EnvTyped f Es ∧ Es.literal = E.literal ∧
+      Es.names = E.names ∧
+      ∀ (q : Nat) (x : U32) (p : ssa.ValId), a.val[q]? = some x → entry[q]? = some p →
+        Es.val p.val = denote A E x.val := by
+  intro regs Es
+  have vl : values.length = entry.length := by
+    have h := (mapM_get (show (a.val.map (·.val)).mapM (denote A E) = some values from hden)).1
+    rw [h, List.length_map, hlen]
+  have hty : ∀ (v : ssa.ValId) t x, f.val_types.val[v.val]? = some t →
+      regs (slot entry v) = some x → LaneValue t x := by
+    intro v t x ht hx
+    by_cases hm : v ∈ entry
+    · obtain ⟨q, hq, hv⟩ := List.getElem_of_mem hm
+      have hp : entry[q]? = some v := by rw [List.getElem?_eq_getElem hq, hv]
+      have hqa : q < a.val.length := by omega
+      obtain ⟨hd, ty, hvt, hl⟩ := params q _ v (List.getElem?_eq_getElem hqa) hp
+      obtain rfl : t = ty := Option.some.inj (ht.symm.trans hvt)
+      obtain ⟨l, hl1, hl2⟩ := Option.map_eq_some_iff.mp hl
+      obtain rfl := valTypeCode_inj hl2
+      exact denote_laneValue envT typedA _ _ _ hl1 (hd.trans hx)
+    · exfalso
+      have hs : slot entry v = entry.length + v.val := by
+        simp [slot, List.idxOf?_eq_none_iff.mpr hm]
+      have hn : regs (slot entry v) = none := by
+        rw [hs]
+        exact List.getElem?_eq_none (by omega)
+      rw [hn] at hx
+      cases hx
+  obtain ⟨h1, h2, h3, h4⟩ := BeamcProofs.CertCheck.BootSrc.boot_src (ar := ar1) (names := E.names)
+    hnone (CutBoot.constRegs_entry uniq _ entry regs) hty envT.2
+  refine ⟨h1, h2, h3, h4, fun q x p hx hp => ?_⟩
+  rw [(params q x p hx hp).1]
+  exact BeamcProofs.CertCheck.BootSrc.bootEs_val p
 
 end BeamcProofs.RouteB.Checker.SelfTail
