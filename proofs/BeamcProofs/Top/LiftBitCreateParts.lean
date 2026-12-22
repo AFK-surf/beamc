@@ -388,13 +388,14 @@ theorem flags_high {ctx : Frontend.Context} {input : LiftInput} {st : FnLift} {f
     simp only [FnLift.bs_flags] at run
     obtain ⟨root, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨⟨word, closed⟩, looped, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [uncurry_apply_pair] at run
     split at run
     · obtain rfl := core.result.Result.Ok.inj (Result.ok_injective run)
       unfold FnLift.bs_flags_loop at looped
       refine BeamcProofs.Opt.Escape.loop_success _ (fun x => x.1.val.testBit 8 = false)
-        (fun y => y.1.val.testBit 8 = false) ?_ ?_ _ _ (by decide) looped
+        (fun y => y.1.val.testBit 8 = false) ?_ ?_ _ _ (by first | rfl | decide | simp) looped
       · rintro ⟨fw, cur, guard, cl⟩ ⟨fw', cur', guard', cl'⟩ held step
-        simp only [FnLift.bs_flags_loop.body] at step
+        simp only [uncurry_apply_pair, FnLift.bs_flags_loop.body] at step
         split at step
         · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
           obtain ⟨o, _, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -405,6 +406,7 @@ theorem flags_high {ctx : Frontend.Context} {input : LiftInput} {st : FnLift} {f
             exact held
           | some p =>
             obtain ⟨head, tail⟩ := p
+            simp only [uncurry_apply_pair] at step
             obtain ⟨o1, flagRun, step⟩ := (bind_eq_ok _ _ _).mp step
             cases o1 with
             | none =>
@@ -418,7 +420,7 @@ theorem flags_high {ctx : Frontend.Context} {input : LiftInput} {st : FnLift} {f
               rw [UScalar.val_or, Nat.testBit_or, literal_flag_high flagRun, kept, Bool.or_false]
         · cases Result.ok_injective step
       · rintro ⟨fw, cur, guard, cl⟩ ⟨fw', cl'⟩ held step
-        simp only [FnLift.bs_flags_loop.body] at step
+        simp only [uncurry_apply_pair, FnLift.bs_flags_loop.body] at step
         split at step
         · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
           obtain ⟨o, _, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -428,6 +430,7 @@ theorem flags_high {ctx : Frontend.Context} {input : LiftInput} {st : FnLift} {f
             cases Result.ok_injective step
           | some p =>
             obtain ⟨head, tail⟩ := p
+            simp only [uncurry_apply_pair] at step
             obtain ⟨o1, _, step⟩ := (bind_eq_ok _ _ _).mp step
             cases o1 <;> cases Result.ok_injective step
         · obtain ⟨rfl, _⟩ := Prod.mk.inj (ControlFlow.done.inj (Result.ok_injective step))
