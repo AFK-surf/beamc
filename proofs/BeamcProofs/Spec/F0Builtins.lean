@@ -143,14 +143,33 @@ The differences from OTP 29.1.2 are beamrt's own, older than these rows
 (`docs/OTP29_CONFORMANCE.md`, "ETS and BIFs without side effects at the edges of their
 arguments"); the theorem is about
 beamrt's answers.
-Not admitted in this batch: `maps:remove/2`, `ets:insert/2`, `ets:member/2`,
-`persistent_term:put/2` (+6 in hello88): they read a map's structure (the map argument, or a map
-inside the key, hashed and compared). That was held back until `FullRepr` said how beamrt lays a map
-out (`flatMap` / `hamtMap`, #2148); it does now, so a later batch can admit them with its own evidence.
-`persistent_term:get/1,2`, `ets:lookup/2`, `ets:lookup_element/3` (+5): they return terms
-read from the world store, which R-RT-BIF-APPLYFREE (stated for every world) does not cover; their
-follow-up states a world invariant first (WorldStoreApplyFree, lead 12-21 17:53). `ets:delete/2`
-(rt-rows suspends trap).
+Tail-called BIFs, third batch (lead 12-22; +6 in hello88: `persistent_term:put/2` 3, `maps:remove/2`,
+`ets:insert/2`, `ets:member/2` 1 each). They read a map's structure (the map argument, or a map inside
+a key, hashed and compared), which waited for `FullRepr` to say how beamrt lays a map out (`HEAPWF`,
+#2148). None puts a signal on its caller's own inbound queue nor changes how a queued one is handled
+(`fetch_commutes`, SF's audit 12-24, on #2294). That is for certified programs: they cannot call a NIF
+(`NifStart` is not admitted), so no stored term holds a resource with a destructor. Dropping the last
+reference to one, as `ets:insert/2` and `persistent_term:put/2` may, runs the destructor in the caller,
+and it may send to it: whoever admits `NifStart` looks at the two again (RC on #2294).
+Probe evidence: `sfrows.erl` `bif_direct_rows3/0`, with flat and
+hashed maps, as argument and in keys; answers against OTP 29.1.2: `oracle_world`, no difference.
+* `maps:remove/2` (`b_maps_remove`, `map::remove`): the map without the key, the same map if it is not
+  there, `{badmap, M}` on a non-map. A map beamrt builds, with beamrt's layout: at 32 keys left a
+  hashed one becomes flat. rt-rows: collects 0, suspends no, may_exit 0, footprint none.
+* `ets:insert/2` (`ets_insert`): writes the table, one tuple or a list of them (none of a list with a
+  bad one), returns `true`; `badarg` on a bad table, object or access. The caller keeps nothing of the
+  copy. rt-rows: collects 0, suspends no, may_exit 0, footprint world.
+* `ets:member/2` (`ets_member`): reads the table, a boolean or `badarg`. rt-rows: collects 0, suspends
+  no, may_exit 0, a world read.
+* `persistent_term:put/2` (`pt_put`, `ets/pterm.rs` `put_term`): replaces the global snapshot with a
+  copy, returns `ok`. If it replaces a value in shared storage, every **other** process that borrowed
+  one gets `Signal::LiteralSweep`, the caller itself only a flag (#2200); only `persistent_term:get`
+  borrows, which is not admitted, so a certified image sends none. rt-rows: collects 0, suspends no,
+  may_exit 0, footprint world.
+What they store is what `R-RT-BIF-APPLYFREE` says of the caller's arguments (`StartsApplyFree`).
+Not admitted: `ets:lookup/2`, `ets:lookup_element/3` (they return copies of what is stored; next, with
+the clause `StartsApplyFree`), `persistent_term:get/1,2` (it returns the stored words themselves:
+`MachEv`'s `proc.off` does not list them yet; Fable 12-22), `ets:delete/2` (rt-rows suspends trap).
 -/
 namespace BeamcProofs.Spec
 
@@ -160,7 +179,8 @@ def f0Builtins : List (String × String × Nat) :=
     ("erlang", "halt", 2), ("erlang", "load_nif", 2), ("erlang", "nif_error", 1),
     ("erlang", "exit", 1), ("erlang", "monotonic_time", 1),
     ("ets", "whereis", 1), ("ets", "safe_fixtable", 2), ("erlang", "alias", 1),
-    ("os", "system_time", 1)]
+    ("os", "system_time", 1),
+    ("maps", "remove", 2), ("ets", "insert", 2), ("ets", "member", 2), ("persistent_term", "put", 2)]
 
 /-- The builtin `m:f/n` is in the F0 fragment. -/
 def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins
