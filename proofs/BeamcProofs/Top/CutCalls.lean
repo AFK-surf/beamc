@@ -15,7 +15,8 @@ import BeamcProofs.Top.CutCtxOf
 * `cutLabel`: a call at a `Label` is at a cut's position (CUT-POS);
 * `edgeCut` / `edgePc`: a label the producer has a cut for is bound at that cut, and the producer's position of it is
   the position of its `Label` (EDGE-AT-PC);
-* `cutAt`: a cut not at op 0 is at a `Label` the producer has a cut for (CUT-LABELS).
+* `cutAt`: a cut not at op 0 is at a `Label` the producer has a cut for (CUT-LABELS);
+* `noErr`: no call of it was refused.
 
 Premises: `ops`, the machine program's code of the function is the producer's; `below` / `uniq`, its labels are
 below its label count and bound once (E2-SEGSOUND-PREMISES (1) and (2)); `small` / `smallL`, fewer than
@@ -54,6 +55,7 @@ structure CallsOf (X : CutCtx World) (target : BeamcCore.Opt.Target) (W : SegCal
       W.mf.ops.val[k]? = some (.Label l) → labelAt c.pB l = k
   cutAt : ∀ e, e < X.cert.cut.cuts.val.length → cutPc X e ≠ 0 →
     ∃ l, W.mf.ops.val[cutPc X e]? = some (.Label l) ∧ IsCut W.p0 l
+  noErr : ∀ (ci : Usize), ci.val < X.segs.val.length → NoErr (W.C ci)
 
 /-- **An accepted function has the producer's call table.** -/
 theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
@@ -94,7 +96,7 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
       starts.val[ci.val]? = some a ∧ sps.val[ci.val]? = some b ∧
       Inv d.mf sigs (alloc.vec.Vec.deref low.atom_table) p0 d.segs.val[ci.val].steps.val ar1 (C ci) ∧
       (∃ c0, C ci 0 = some c0 ∧ Absorb d.mf sigs (alloc.vec.Vec.deref low.atom_table) p0 (a.val, b) c0.entry ∧ c0.start.val = a.val) ∧
-      EndsInv (C ci) d.segs.val[ci.val].steps.val d.segs.val[ci.val].ends.val := by
+      EndsInv (C ci) d.segs.val[ci.val].steps.val d.segs.val[ci.val].ends.val ∧ NoErr (C ci) := by
     intro ci h
     have hs := (at' ci.val _ (List.getElem?_eq_getElem h)).choose_spec.choose_spec
     have e : C ci = hs.2.2.choose := dif_pos h
@@ -105,10 +107,11 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
   refine ⟨hri, fun ci h => ?_, fun ci h => ?_, ⟨fr, hfr, fun ci h => ?_⟩, fun ci h j c l hc hop => ?_,
     fun ci h j c l cc hc hcc hn => ?_, fun ci h j c l cc k hc hcc hn hk => ?_,
     fun e he h0 => BeamcProofs.CertCheck.CutPos.cut_label_at (X := cutCtxOf E p t g d) hopsX below uniq tab hnl labels
-      he h0⟩
+      he h0,
+    fun ci h => ?_⟩
   · obtain ⟨_, _, -, -, I, -, -⟩ := hC ci h
     exact I
-  · obtain ⟨_, _, -, -, -, -, en⟩ := hC ci h
+  · obtain ⟨_, _, -, -, -, -, en, -⟩ := hC ci h
     exact en
   · obtain ⟨a, b, ha, hb, I0, ⟨c0, h0, habs, hs0⟩, -⟩ := hC ci h
     have hk : ci.val < d.cert.cut.cuts.val.length := by
@@ -133,5 +136,7 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
       (I.ok _ _ hc).pb.2 hcc hn
   · obtain ⟨_, _, -, -, I, -, -⟩ := hC ci h
     exact BeamcProofs.CertCheck.CutPos.edge_labelAt below uniq tab (I.ok _ _ hc).pb.2 hcc hn hk
+  · obtain ⟨_, _, -, -, -, -, -, ne⟩ := hC ci h
+    exact ne
 
 end BeamcProofs.Top.CutCalls

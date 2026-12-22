@@ -1,4 +1,4 @@
-import BeamcProofs.CertCheck.SegprodEvent
+import BeamcProofs.CertCheck.SegprodErr
 import BeamcProofs.RouteB.Checker.ResolverTgt
 
 /-!
@@ -14,8 +14,10 @@ step's call (`SegprodEvent.event_op`):
 A compiled function's call is no macro step but a `Returns`: `OpenTgtOf.tgtPc_returns`, whose step the call hands back
 (`callee_step`).
 
-Named premises: `okr`, the event's call was not refused (true: the function was accepted, and a refused call refuses
-it); `uniq`, only the packed resolver's id has its row; what `ResolverTgt` and `StubEdge` ask (`ret`, `stub`).
+The event's call was not refused: the function was accepted (`TableOf.noErr`, `SegprodErr`).
+
+Named premises: `uniq`, only the packed resolver's id has its row; what `ResolverTgt` and `StubEdge` ask (`ret`,
+`stub`).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -65,13 +67,20 @@ theorem next_call (sf : SegFwd s) : ∃ c', W.C ci y'.2.2.1.step.val = some c' �
 
 /-- **A runtime call or a compiled function's call with an event step** hands the step back, or is a tail call's
 resolver. -/
-theorem rt_step (okr : ∀ e, c.r ≠ .Err e)
+theorem rt_step (ne : NoErr (W.C ci))
     (ops : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
       ∃ f n, c.op = .CallFunc f n) :
     (∃ kind ws, c.r = .Ok (.Step kind ws)) ∨
       c.r = .Ok .Done ∧ ∃ f n, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f ∧ c.op = .CallFunc f n := by
   cases hr : c.r with
-  | Err e => exact absurd hr (okr e)
+  | Err e =>
+    exfalso
+    have e0 := ne _ _ _ S.call hr
+    have h := c.eq
+    rcases ops with ⟨sym, k, hop, hs⟩ | ⟨n, hop⟩ | ⟨f, n, hop⟩ <;> rw [hop] at h
+    · exact one_op_nz_CallRt hs h _ hr e0
+    · exact one_op_nz_GrowStack h _ hr e0
+    · exact one_op_nz_CallFunc h _ hr e0
   | Ok o =>
     cases o with
     | Step kind ws => exact .inl ⟨kind, ws, rfl⟩
@@ -302,7 +311,7 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
     (ht : TgtPc (P.X g) (P.W g) pin ci (τ.st k) y) {a : SymStep} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
     (S : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y y' a c) (sf : SegFwd (P.X g).segs.val[ci.val])
     (spR : c.pB.ri.sp.val = (P.X g).arch.spReg) (ctxR : c.pB.ri.ctx.val = (P.X g).arch.ctxReg)
-    (okr : ∀ e, c.r ≠ .Err e) (nc : ∀ f n, c.op = .CallFunc f n → P.tbl.thunkOf f.val ≠ none)
+    (nc : ∀ f n, c.op = .CallFunc f n → P.tbl.thunkOf f.val ≠ none)
     (next : ∀ cal, P.tbl.calleeAt P.prog g c.pos.val = some cal → (P.tbl.row cal).resumes = .next)
     (ret : ∀ i, k ≤ i → i < k' → (τ.st i).m.pc = c.pos.val → AtResolver P (τ.st i) →
       (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0)
@@ -314,7 +323,7 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
   have rt : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
       (∃ f n, c.op = .CallFunc f n) → TgtPc (P.X g) (P.W g) pin ci (τ.st k') y' := by
     intro ops
-    rcases rt_step S I okr ops with ⟨kind, ws, hr⟩ | ⟨hr, f, n, htt, hop⟩
+    rcases rt_step S I (T.noErr ci hs) ops with ⟨kind, ws, hr⟩ | ⟨hr, f, n, htt, hop⟩
     · obtain ⟨cal, hcal, hth⟩ := callee_of T ops nc
       by_cases nres : cal = .thunk .applyMfaPacked
       · obtain ⟨f, n, hop, hf⟩ := hth _ nres
@@ -346,11 +355,11 @@ end Run
 theorem callee_step {g : Nat} {ci : Usize} {s : opt_verify.seg.Segment} {y y' : WState} {a : SymStep}
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (S : StepTo (P.W g) ci s y y' a c)
     (I : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 s.steps.val (P.W g).arF ((P.W g).C ci))
-    (okr : ∀ e, c.r ≠ .Err e)
+    (ne : NoErr ((P.W g).C ci))
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     {f n : U32} (hop : c.op = .CallFunc f n) (hth : P.tbl.thunkOf f.val = none) :
     ∃ kind ws, c.r = .Ok (.Step kind ws) := by
-  rcases rt_step S I okr (.inr (.inr ⟨f, n, hop⟩)) with h | ⟨-, f', n', htt, hop'⟩
+  rcases rt_step S I ne (.inr (.inr ⟨f, n, hop⟩)) with h | ⟨-, f', n', htt, hop'⟩
   · exact h
   · cases hop.symm.trans hop'
     rw [thunk _ htt] at hth
