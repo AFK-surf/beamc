@@ -80,11 +80,11 @@ theorem pinned_step {x : RFx} {arch : Arch} (ar : ArchRel x.a arch)
           exact .inl hp'.symm
       · refine ⟨Result.ok_injective hb, hc.symm, fun d' hd' => ?_⟩
         rw [hs] at hd'; cases hd'
-        have e : d = x.a.heap := by simpa using hh
+        have e : d = x.a.heap := UScalar.eq_of_val_eq (by simpa using hh)
         exact .inr (by rw [e]; exact ar.heap)
     · cases Result.ok_injective h
       refine ⟨rfl, fun ht => ⟨ht, hc.symm, fun d' hd' => ?_⟩⟩
-      have e : d = mach_verify.cert.NO_REG := by simpa using heq
+      have e : d = mach_verify.cert.NO_REG := UScalar.eq_of_val_eq (by simpa using heq)
       rcases hdd with ⟨-, hn⟩ | hs
       · rw [hn] at hd'; cases hd'
       · rw [hs, e, no_reg_val] at hd'; cases hd'
@@ -190,7 +190,7 @@ theorem ProgStruct.acc_some (h : ProgStruct low mach) {g : Nat}
 /-! ### `SelFactsX86`'s fields -/
 
 theorem ProgStruct.classes (h : ProgStruct low mach) :
-    ∀ (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction) (k : Nat) (op : mach.MachOp),
+    ∀ (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction) (k : Nat) (op : beamc_core.mach.MachOp),
       mach.functions.val[g]? = some f → f.ops.val[k]? = some op → opClassB op = true := by
   intro g f k op hf hk
   obtain ⟨x, a⟩ := h.acc_some hf
@@ -223,7 +223,7 @@ theorem ProgStruct.hfr (h : ProgStruct low mach) :
   exact (a.frameOp hop).2.1
 
 theorem ProgStruct.hreg (h : ProgStruct low mach) :
-    ∀ (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction) (k : Nat) (op : mach.MachOp),
+    ∀ (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction) (k : Nat) (op : beamc_core.mach.MachOp),
       mach.functions.val[g]? = some f → f.ops.val[k]? = some op → EffectOp op → EncodedX86 op :=
   fun _ _ _ _ hf hk he => encodedX86_of_opClass (h.classes _ _ _ _ hf hk) he
 
@@ -233,13 +233,13 @@ theorem ProgStruct.hpreg (h : ProgStruct low mach) :
   fun _ _ _ _ _ hf hk => primDesc_of_opClass (h.classes _ _ _ _ hf hk)
 
 theorem ProgStruct.hleaSym (h : ProgStruct low mach) :
-    ∀ (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction) (k : Nat) (d : U8) (sym : mach.SymRef),
+    ∀ (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction) (k : Nat) (d : U8) (sym : beamc_core.mach.SymRef),
       mach.functions.val[g]? = some f → f.ops.val[k]? = some (.LeaSym d sym) → d.val < 16 :=
   fun _ _ _ _ _ hf hk => leaSym_of_opClass (h.classes _ _ _ _ hf hk)
 
 /-- 62 at every op of every function. -/
 theorem ProgStruct.pinOk (h : ProgStruct low mach) :
-    ∀ (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction) (k : Nat) (op : mach.MachOp),
+    ∀ (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction) (k : Nat) (op : beamc_core.mach.MachOp),
       mach.functions.val[g]? = some f → f.ops.val[k]? = some op → PinOk Arch.x86 op := by
   intro g f k op hf hk
   obtain ⟨x, a⟩ := h.acc_some hf
@@ -308,7 +308,7 @@ theorem ProgStruct.frameOk (h : ProgStruct low mach) (hin : ProgIn mach P) {g k 
   exact ⟨h1, h2, by omega, by rw [mi.frame, h4], h5⟩
 
 theorem ProgStruct.movesJump (h : ProgStruct low mach) (hin : ProgIn mach P) {g : Nat}
-    {ops : List mach.MachOp} {k j : Nat} {l : U32} (hf : P.funcs[g]? = some ops)
+    {ops : List beamc_core.mach.MachOp} {k j : Nat} {l : U32} (hf : P.funcs[g]? = some ops)
     (hk : ops[k]? = some (.Jmp l) ∨ ∃ c, ops[k]? = some (.Jcc c l))
     (hj : ops[j]? = some (.Label l)) (hjk : j < k) :
     ∃ i op', j < i ∧ i < k ∧ ops[i]? = some op' ∧ isLabel op' = false := by
@@ -323,7 +323,7 @@ theorem ProgStruct.movesJump (h : ProgStruct low mach) (hin : ProgIn mach P) {g 
 
 /-- 66 on the program. -/
 theorem ProgStruct.opClasses (h : ProgStruct low mach) (hin : ProgIn mach P) :
-    ∀ (g : Nat) (ops : List mach.MachOp) (k : Nat) (op : mach.MachOp),
+    ∀ (g : Nat) (ops : List beamc_core.mach.MachOp) (k : Nat) (op : beamc_core.mach.MachOp),
       P.funcs[g]? = some ops → ops[k]? = some op → opClassB op = true := by
   intro g ops k op hf hk
   have hg := hin.funcs g ops hf
