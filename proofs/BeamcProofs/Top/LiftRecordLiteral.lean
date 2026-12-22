@@ -108,8 +108,8 @@ theorem record_ref_literal
     obtain ⟨node1, run1, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨in0, val0⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ at0
     obtain ⟨in1, val1⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ at1
-    obtain rfl : c0 = a := by rw [← val0]; simp [two]
-    obtain rfl : c1 = b := by rw [← val1]; simp [two]
+    obtain rfl : c0 = a := by rw [val0]; simp [two]
+    obtain rfl : c1 = b := by rw [val1]; simp [two]
     obtain ⟨g, rfl, rfl⟩ := atom_node
       (LiftFloatFamilySites.placed_node setting site (by omega) run0) valueA
     obtain ⟨h, rfl, rfl⟩ := atom_node
@@ -129,30 +129,43 @@ private theorem none_right (x : Option FullBeam.Instr) : (x <|> none) = x := by 
 
 private theorem none_left (x : Option FullBeam.Instr) : (none <|> x) = x := rfl
 
-/-- 189 reaches only the structured group. -/
-theorem lower_189 {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} {l : List FullBeam.Instr}
-    (op : ins.opcode.val = 189) (low : Frontend.lowerInstruction ctx pc ins = some l) :
-    ∃ i, lowerStructured ctx 189 ins.args.val = some i ∧ l = [i] := by
+/-- 181, 188 and 189 reach only the structured group. -/
+theorem lower_structured {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} {l : List FullBeam.Instr}
+    (range : ins.opcode.val = 181 ∨ ins.opcode.val = 188 ∨ ins.opcode.val = 189)
+    (low : Frontend.lowerInstruction ctx pc ins = some l) :
+    ∃ i, lowerStructured ctx ins.opcode.val ins.args.val = some i ∧ l = [i] := by
+  generalize hop : ins.opcode.val = op at range low ⊢
   generalize hargs : ins.args.val = args at low ⊢
-  have single : Frontend.lowerInstruction ctx pc ins = (lowerStructured ctx 189 args).map fun i => [i] := by
-    have cmp : lowerComparison ctx 189 args = none := by unfold lowerComparison; split <;> first | rfl | simp_all
-    have bits : lowerBits ctx 189 args = none := by unfold lowerBits; split <;> first | rfl | omega | simp_all
-    have float : lowerFloat ctx 189 args = none := by unfold lowerFloat; split <;> first | rfl | omega | simp_all
-    have extra : lowerBitsExtra ctx 189 args = none := by
-      unfold lowerBitsExtra; dsimp only; split <;> first | rfl | omega | simp_all
-    have records : lowerRecords ctx 189 args = none := by
-      unfold lowerRecords; split <;> first | rfl | omega | simp_all
-    have frame : lowerFrameAndTypes ctx 189 args = none := by
-      unfold lowerFrameAndTypes; split <;> first | rfl | omega | simp_all
-    have chain : lowerSingle ctx pc 189 args = lowerStructured ctx 189 args := by
-      have groups : lowerSingle ctx pc 189 args = (lowerComparison ctx 189 args <|> lowerBits ctx 189 args <|>
-          lowerStructured ctx 189 args <|> lowerFloat ctx 189 args <|> lowerBitsExtra ctx 189 args <|>
-          lowerRecords ctx 189 args <|> lowerFrameAndTypes ctx 189 args) := rfl
-      rw [groups, cmp, bits, float, extra, records, frame, none_left, none_left, none_left, none_left,
-        none_left, none_right]
+  have single : Frontend.lowerInstruction ctx pc ins = (lowerStructured ctx op args).map fun i => [i] := by
+    have cmp : lowerComparison ctx op args = none := by
+      unfold lowerComparison
+      rcases range with rfl | rfl | rfl <;> split <;> first | rfl | simp_all
+    have bits : lowerBits ctx op args = none := by
+      unfold lowerBits
+      rcases range with rfl | rfl | rfl <;> split <;> first | rfl | omega | simp_all
+    have float : lowerFloat ctx op args = none := by
+      unfold lowerFloat
+      rcases range with rfl | rfl | rfl <;> split <;> first | rfl | omega | simp_all
+    have extra : lowerBitsExtra ctx op args = none := by
+      unfold lowerBitsExtra
+      dsimp only
+      rcases range with rfl | rfl | rfl <;> split <;> first | rfl | omega | simp_all
+    have records : lowerRecords ctx op args = none := by
+      unfold lowerRecords
+      rcases range with rfl | rfl | rfl <;> split <;> first | rfl | omega | simp_all
+    have frame : lowerFrameAndTypes ctx op args = none := by
+      unfold lowerFrameAndTypes
+      rcases range with rfl | rfl | rfl <;> split <;> first | rfl | omega | simp_all
+    have chain : lowerSingle ctx pc op args = lowerStructured ctx op args := by
+      have groups : lowerSingle ctx pc op args = (lowerComparison ctx op args <|> lowerBits ctx op args <|>
+          lowerStructured ctx op args <|> lowerFloat ctx op args <|> lowerBitsExtra ctx op args <|>
+          lowerRecords ctx op args <|> lowerFrameAndTypes ctx op args) := by
+        rcases range with rfl | rfl | rfl <;> rfl
+      rw [groups, cmp, bits, float, extra, records, frame, none_left, none_left, none_right, none_right, none_right,
+        none_right]
     unfold Frontend.lowerInstruction
-    rw [op, hargs]
-    split <;> first | omega | (rw [← chain])
+    rw [hop, hargs]
+    rcases range with rfl | rfl | rfl <;> split <;> first | omega | (rw [← chain])
   rw [single] at low
   obtain ⟨i, at_, rfl⟩ := Option.map_eq_some_iff.mp low
   exact ⟨i, at_, rfl⟩
@@ -195,8 +208,8 @@ theorem lower_put_record_external {ctx : Frontend.Context} {pc : Nat} {ins : bea
       ps.mapM (ctx.src ∘ Prod.snd) = some values ∧ Frontend.register dst = some d ∧
       ctx.failTarget fail = some fl ∧ ctx.literals[i.val]?.join = some (.tuple [.atom m, .atom n]) ∧
       l = [.exec (ctx.createExternal m n keys) values [d] fl] := by
-  obtain ⟨instr, group, rfl⟩ := lower_189 op low
-  rw [args] at group
+  obtain ⟨instr, group, rfl⟩ := lower_structured (.inr (.inr op)) low
+  rw [op, args] at group
   have run : (do
       let ps ← pairs fields.val
       let keys ← ps.mapM (ctx.atom ∘ Prod.fst)
@@ -228,26 +241,22 @@ theorem lower_get_record_field_external {ctx : Frontend.Context} {pc : Nat} {ins
   obtain ⟨instr, group, rfl⟩ := lower_191 op low
   rw [args] at group
   have run : (do
-      let ref ← (do
-        let .tuple [.atom m, .atom n] ← ctx.literals[i.val]?.join | none
-        some (RecordRef.external m n) : Option RecordRef)
+      let .tuple [.atom m, .atom n] ← ctx.literals[i.val]?.join | none
       let f ← ctx.atom field
       let s ← ctx.src src
       let d ← Frontend.register dst
       let fl ← ctx.failTarget fail
-      pure (.exec (.getRecordField ref f) [s] [d] fl) : Option FullBeam.Instr) = some instr := group
-  obtain ⟨ref, href, run⟩ := Option.bind_eq_some_iff.mp run
-  obtain ⟨f, hf, run⟩ := Option.bind_eq_some_iff.mp run
-  obtain ⟨s, hs, run⟩ := Option.bind_eq_some_iff.mp run
-  obtain ⟨d, hd, run⟩ := Option.bind_eq_some_iff.mp run
-  obtain ⟨fl, hfl, run⟩ := Option.bind_eq_some_iff.mp run
-  obtain rfl := Option.some.inj run
-  obtain ⟨id, hid, href⟩ := Option.bind_eq_some_iff.mp href
-  split at href
+      pure (.exec (.getRecordField (.external m n) f) [s] [d] fl) : Option FullBeam.Instr) = some instr := group
+  obtain ⟨id, hid, run⟩ := Option.bind_eq_some_iff.mp run
+  split at run
   · rename_i m n
-    obtain rfl := Option.some.inj href
+    obtain ⟨f, hf, run⟩ := Option.bind_eq_some_iff.mp run
+    obtain ⟨s, hs, run⟩ := Option.bind_eq_some_iff.mp run
+    obtain ⟨d, hd, run⟩ := Option.bind_eq_some_iff.mp run
+    obtain ⟨fl, hfl, run⟩ := Option.bind_eq_some_iff.mp run
+    obtain rfl := Option.some.inj run
     exact ⟨m, n, f, s, d, fl, hid, hf, hs, hd, hfl, rfl⟩
-  · cases href
+  · cases run
 
 /-! ## The sites -/
 

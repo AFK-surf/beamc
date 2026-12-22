@@ -4,9 +4,9 @@ import BeamcProofs.Top.LiftHopGeneric
 /-! # Which opcodes start with a primitive of a G4 group
 
 `lowered_origin`: in the reference front end, a lowering that starts with a float primitive comes from
-96–102, with a `record` primitive from 181, 188, 189 or 191, and with a UTF or float bit read from 118 or
-138–143 (`Origin`). So a condition on those opcodes' operands is a condition on the bytecode, not on
-placements. One walk over the front end serves the three groups.
+96–102, with a `record` primitive from 181, 188, 189 or 191, with a UTF or float bit read from 118 or
+138–143, and with `tupleSet` from 67 (`Origin`). So a condition on those opcodes' operands is a condition on the bytecode, not on
+placements. One walk over the front end serves them all.
 -/
 
 namespace BeamcProofs.Top.LiftOpcodeOrigin
@@ -23,6 +23,7 @@ def Origin (op : Nat) : Prim → Prop
   | .putRecord .. | .updateRecord .. | .getRecordElements .. | .getRecordField .. | .updateNativeRecord ..
   | .createRecord .. | .createRecordPending .. => op = 181 ∨ op = 188 ∨ op = 189 ∨ op = 191
   | .bsGetUtf .. | .bsGetFloat .. => op = 118 ∨ (138 ≤ op ∧ op ≤ 143)
+  | .tupleSet .. => op = 67
   | _ => True
 
 /-- `Origin` of a reference instruction. -/
