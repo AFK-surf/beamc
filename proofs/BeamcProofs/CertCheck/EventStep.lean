@@ -29,6 +29,7 @@ open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.SsaSym.W
 open BeamcProofs.SsaSym (valLane)
 open BeamcProofs.SsaSym.Ext (absArena)
+open BeamcProofs.RouteB.Cut.Word (ArOK)
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
