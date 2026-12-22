@@ -194,11 +194,25 @@ theorem CutCtx.LinkOk.literal {X : CutCtx World} (h : X.LinkOk) {E : WEnv} (hE :
 argument). -/
 def CutCtx.linked (X : CutCtx World) (n : Nat) : Prop := (X.litAddr n).isSome = true
 
-/-- The src block of cut `c` (`cuts[c].1` is its tgt position). -/
+/-- The src block of cut `c` (`cuts[c].1` is its label in the machine code, `CutCert.cuts`' g block). -/
 def cutBlock (X : CutCtx World) (c : Nat) : Nat := ((X.cert.cut.cuts.val[c]?).map (·.2.val)).getD 0
 
-/-- The tgt position of cut `c`. -/
-def cutPc (X : CutCtx World) (c : Nat) : Nat := ((X.cert.cut.cuts.val[c]?).map (·.1.val)).getD 0
+/-- The position of label `l` in `ops`: its last `Label` op's (`segprod.rs` `produce`'s `label_pos`). -/
+def labelIx (ops : List beamc_core.mach.MachOp) (l : Nat) : Option Nat :=
+  (List.range ops.length).reverse.find? fun i =>
+    match ops[i]? with
+    | some (.Label x) => decide (x.val = l)
+    | _ => false
+
+/-- **The op a cut label `l` starts at** (`produce`'s `starts`; P4, 12-22: a cut's first component is a label, not
+a position): op 0 for the entry (`0`), else the label's op; the id past every label is block 0's own label, after
+the prologue. -/
+def labelStart (ops : List beamc_core.mach.MachOp) (l : Nat) : Nat :=
+  if l = 0 then 0 else ((labelIx ops l).orElse fun _ => labelIx ops 0).getD 0
+
+/-- The tgt position of cut `c` in the function's compiled code. -/
+def cutPc (X : CutCtx World) (c : Nat) : Nat :=
+  labelStart ((X.prog.funcs[X.func]?).getD []) (((X.cert.cut.cuts.val[c]?).map (·.1.val)).getD 0)
 
 /-- **The activation's entry pins** (P3 12-16 00:45): the entry stack pointer, the `ctx` word and
 the heap view the walk's valuation fixes at the cut, as `entryCsr` for the CSRs. Downstream: E2's

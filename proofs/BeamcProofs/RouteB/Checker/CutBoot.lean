@@ -164,7 +164,7 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   have hcb : cutBlock X e = 0 := by
     simp [cutBlock, List.getElem?_eq_getElem he, hb0e]
   have hcp : cutPc X e = 0 := by
-    simp [cutPc, List.getElem?_eq_getElem he, hpc0]
+    simp [cutPc, labelStart, List.getElem?_eq_getElem he, hpc0]
   obtain ⟨hfn, hent, hmod, hbase⟩ := link
   have nd : (fc.entry.map (fun e : U32 => e.val)).Nodup := by
     rw [hent]; exact ea.nodup
@@ -359,7 +359,7 @@ theorem bootContract_ctx {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   have hcb : cutBlock X e = 0 := by
     simp [cutBlock, List.getElem?_eq_getElem he, hb0e]
   have hcp : cutPc X e = 0 := by
-    simp [cutPc, List.getElem?_eq_getElem he, hpc0]
+    simp [cutPc, labelStart, List.getElem?_eq_getElem he, hpc0]
   obtain ⟨hfn, hent, hmod, hbase⟩ := link
   let cw : Nat → BitVec 64 := fun k => BeamcProofs.Sim.MachEv.ctxWord mabi s0 (.xReg k)
   let w := paramWc X.entry X.arch.cArgs s0.m.regs cw

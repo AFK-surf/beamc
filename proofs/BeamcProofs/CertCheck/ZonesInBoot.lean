@@ -26,6 +26,7 @@ theorem entry_regionFacts_zonesIn {arch : Arch} {prog : Prog} {fn : Nat} {s : St
     ∃ Zn : Zones, RegionFacts Zn E ρ st ∧
       ZonesAt arch BeamcProofs.Sim.F0.AbiWitness.abiReal prog s Zn :=
   ⟨_, BeamcProofs.CertCheck.BootRegion.entry_regionFacts_zonesOf init htop htop2 hsp hctx hroom
-    htags hlo0 hhi hra, ⟨zonesIn_zonesOf, fun _ _ h => heapView_heapZ hreg h⟩⟩
+    htags hlo0 hhi hra, ⟨zonesIn_zonesOf, fun _ _ h =>
+      heapView_heapZ (abi := BeamcProofs.Sim.F0.AbiWitness.abiReal) hreg h⟩⟩
 
 end BeamcProofs.CertCheck.ZonesIn

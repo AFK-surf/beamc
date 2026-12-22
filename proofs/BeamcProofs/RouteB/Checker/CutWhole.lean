@@ -292,14 +292,14 @@ def WRun.Returns {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (x : Na
 
 /-- **An activation's traversal** (`MTrace.Trav` across calls; reviewer B P1 on #2100): the
 boundary `k` is `i` walk steps of the activation from the cut point `k0`: a hop in the frame that
-passes no cut point, or a call step that skips the callee's run and lands where the callee
+stays within it (`CutChecked.Within`: past no cut point), or a call step that skips the callee's run and lands where the callee
 returns (`Returns`). It binds the traversal `k0` of the prophecies to the trajectory on every
 piece, including a piece from a resume point. -/
 inductive WRun.ATrav {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (k0 : Nat) :
     Nat → Nat × Nat → Prop
   | start {x : Nat × Nat} : x.1 = k0 → R.Cut k0 → R.B k0 → R.ATrav k0 0 x
   | hop {i : Nat} {x x' : Nat × Nat} {evs : List (semM P mabi).Ev} : R.ATrav k0 i x →
-      R.T.hop R.B R.E x evs x' → (x.1 < x'.1 → ¬ R.Cut x'.1) → R.ATrav k0 (i + 1) x'
+      R.T.hop R.B R.E x evs x' → BeamcProofs.CertCheck.CutChecked.Within R.Cut R.E k0 x' → R.ATrav k0 (i + 1) x'
   | call {i : Nat} {x : Nat × Nat} {kr : Nat} : R.ATrav k0 i x → R.Returns x kr →
       R.ATrav k0 (i + 1) (kr, 0)
 
@@ -1226,7 +1226,7 @@ def StepW (P : WProg World) (mabi : MachEv.Abi)
         (if p.shape.src i then (semW P mabi R).SrcPlus σs evs σs'
          else σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k) ∧
         (if i + 1 < p.shape.len then
-          (k.1 < k'.1 → ¬ R.Cut k'.1) ∧
+          BeamcProofs.CertCheck.CutChecked.Within R.Cut R.E k0 k' ∧
           ∃ eC' pin', Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
               (push π i (p.choice i)) (i + 1) σs' (R.T.st k'.1) ∧
             Stack ks σs' (R.T.st k'.1)
@@ -1618,7 +1618,7 @@ theorem stepOb_whole (P : WProg World) (mabi : MachEv.Abi)
   have nextInv : ∀ σs' b eC' pin', b = p.choice (s + i) →
       Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) p0.shape.startCut
         (push (splice p0 s π) (s + i) (p.choice (s + i))) (s + i + 1) σs' (R.T.st σt'.1) →
-      Stack ks σs' (R.T.st σt'.1) → (σt.1 < σt'.1 → ¬ R.Cut σt'.1) →
+      Stack ks σs' (R.T.st σt'.1) → BeamcProofs.CertCheck.CutChecked.Within R.Cut R.E k0 σt' →
       (wholeChecked P mabi R Stack).Inv (startOf g p0 s) (push π i b) (i + 1) σs' σt' := by
     intro σs' b eC' pin' hb hI' hks' hnc
     refine (whole_inv_iff P mabi R Stack g p0 s _ (i + 1) σs' σt').mpr

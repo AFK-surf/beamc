@@ -120,15 +120,22 @@ def MTrace.astep {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} (T : MTr
     Prop :=
   T.hop B E x evs x' ∨ ∃ kr, T.Returns B E x kr ∧ x' = (kr, 0) ∧ evs = T.evs x.1 (kr - x.1)
 
+/-- **A hop lands inside the traversal from `k0`** (P4 / LV 12-22): it is at no later cut point, or at one whose
+own walk steps are still to come (`x'.2 < E x'.1`): a fall-through into a cut `Label`, or a `Jcc` to one, leaves
+the machine at the cut while the path has its `End Edge` step to go, an empty step there. Once those are done the
+path is over, and the traversal from this cut point begins. So `k0` stays the last cut point whose steps are done. -/
+def Within (Cut : Nat → Prop) (E : Nat → Nat) (k0 : Nat) (x' : Nat × Nat) : Prop :=
+  Cut x'.1 → x'.1 = k0 ∨ x'.2 < E x'.1
+
 /-- **The activation's traversal from the cut point `k0`** (LV / P4 12-21, replaces `Trav` for
-`cutChecked`; lead ruling 15:35 on #2100): `i` steps of the activation from `k0`, a macro hop
-passing no cut point, or a call with its return (`Returns`: the callee's run lies in between;
+`cutChecked`; lead ruling 15:35 on #2100): `i` steps of the activation from `k0`, a hop
+that stays within it (`Within`: past no cut point), or a call with its return (`Returns`: the callee's run lies in between;
 `B` / `Cut` are this activation's boundaries and cut points, and no callee state is either). The prophecies `cm k0` / `ma k0` stay the caller's across the call. -/
 inductive MTrace.ATrav {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} (T : MTrace X mabi)
     (B Cut : Nat → Prop) (E : Nat → Nat) (k0 : Nat) : Nat → Nat × Nat → Prop
   | start {x : Nat × Nat} : x.1 = k0 → Cut k0 → B k0 → MTrace.ATrav T B Cut E k0 0 x
   | hop {i : Nat} {x x' : Nat × Nat} {evs : List (semOf X mabi).Ev} :
-      MTrace.ATrav T B Cut E k0 i x → T.hop B E x evs x' → (x.1 < x'.1 → ¬ Cut x'.1) →
+      MTrace.ATrav T B Cut E k0 i x → T.hop B E x evs x' → Within Cut E k0 x' →
       MTrace.ATrav T B Cut E k0 (i + 1) x'
   | call {i kr : Nat} {x : Nat × Nat} :
       MTrace.ATrav T B Cut E k0 i x → T.Returns B E x kr → MTrace.ATrav T B Cut E k0 (i + 1) (kr, 0)
@@ -231,7 +238,7 @@ def StepHop (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
     (semOfTrace X mabi T B E).tgtStep k ev k' →
     ∃ p ∈ paths, Extends p c π i ∧
       -- no cut point is passed before the path's end (SEGPROD: a cut label ends a segment)
-      (i + 1 < p.shape.len → k.1 < k'.1 → ¬ Cut k'.1) ∧
+      (i + 1 < p.shape.len → Within Cut E k0 k') ∧
       OnArm X entryCsr pin c π i p (T.st k.1) ∧
       ∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
         ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
