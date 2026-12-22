@@ -54,10 +54,13 @@ theorem sp_bounds {abi : MachEv.Abi} {s : MachEv.State W} {Zn : Zones} {E : WEnv
       ((s.m.regs Arch.x86.spReg).toNat : Int) = E.spEntry.toNat + d.val := by
   obtain ⟨-, z⟩ := rf.stack 0#i64 8#u8 (by decide) entry
   obtain ⟨-, lo, hi⟩ := zi.stack_in z
-  have z0 : E.spEntry + (0#i64 : I64).bv = E.spEntry := by simp
-  rw [z0] at lo hi
-  have hi' : E.spEntry.toNat + 8 ≤ s.stackTop.toNat := hi
   have ht := s.stackTop.isLt
+  have v0 : (0#i64 : I64).val = 0 := by decide
+  have v8 : (8#u8 : U8).val = 8 := rfl
+  have hx := E.spEntry.isLt
+  have e0 := BootRegion.toNat_add_int (x := E.spEntry) (k := 0#i64) (by omega) (by omega)
+  have lo' : s.stackLo.toNat ≤ E.spEntry.toNat := by omega
+  have hi' : E.spEntry.toNat + 8 ≤ s.stackTop.toNat := by omega
   have e := BootRegion.toNat_add_int (x := E.spEntry) (k := d) (by omega) (by omega)
   rw [hsp]
   constructor

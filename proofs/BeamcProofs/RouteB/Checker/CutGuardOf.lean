@@ -235,15 +235,17 @@ theorem guardRuns_of_opFacts (ff : FrameFacts prog) (ro : RowsOf prog rows)
     · exact store reach run
     · obtain ⟨k, tr, seg⟩ := reach
       obtain ⟨u, ru, hu, e⟩ := stopped_pred seg ⟨0, [], .nil s0⟩ init.2.2.2.1 run
+      have h := store (t := u) ru hu
       rw [e]
-      exact store ru hu
+      exact h
   · -- `RetKept`
     by_cases run : t.outcome = .running
     · exact back reach run
     · obtain ⟨k, tr, seg⟩ := reach
       obtain ⟨u, ru, hu, e⟩ := stopped_pred seg ⟨0, [], .nil s0⟩ init.2.2.2.1 run
+      have h := back (t := u) ru hu
       rw [e]
-      exact back ru hu
+      exact h
   · -- `ChainHere`
     intro run ops hops c hc hcol
     obtain ⟨a, ks, chain, body, -⟩ := (facts _ (past reach hops run)).frames run
