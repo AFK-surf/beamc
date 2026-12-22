@@ -422,7 +422,7 @@ theorem regs1_of_roles {Q : Nat → Prop} {R R' : Reads} {ar A0 A : Arena} {st S
   have ks := BeamcProofs.CertCheck.RegsIn.ks_trans
     (BeamcProofs.CertCheck.RegsIn.ks_resolveAll Q R hr)
     (BeamcProofs.CertCheck.RegsIn.ks_applyWrites Q R hW hw)
-  exact fun r x hx hn => keep r ((ks.2 hL hin).1 r x hx) hn
+  exact fun r x hx hn => keep r ((ks.2.1 hL hin).1 r x hx) hn
 
 /-! ## The premises hold together -/
 
