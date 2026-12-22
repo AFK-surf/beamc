@@ -121,11 +121,11 @@ theorem heapRead2_prefix {heapReg : Std.U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym
 is: at the walk state `y` of an accepted path of cut `c` at index 0 (`TgtAt`: the preamble's
 `StartRun`, then `paired_results`), with its arena's `Facts` and `PendFree`. The start's walk record
 `psT` has every paired result pending; each is pinned to its prophecy word
-`(pw pi).word`. The entry view is kept: the start's epoch opens in it (`StartSide.sees`). -/
+`(pw pi ar0 w0).word`. The entry view is kept: the start's epoch opens in it (`StartSide.sees`). -/
 def StartLiftOb (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
     (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
-    (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets) (σt : BeamcProofs.Sim.MachEv.State World) : Prop :=
+    (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (σt : BeamcProofs.Sim.MachEv.State World) : Prop :=
   ∀ (pi ci : Std.Usize) ar0 w0 (y : BeamcProofs.RouteB.Checker.Walk.WState) psT lits,
     ci.val = c → Accepted X pi ci ar0 w0 → TgtAt X pi ci ar0 w0 0 y psT lits → Facts y.1 →
     BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) →
@@ -137,7 +137,7 @@ def StartLiftOb (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
           BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms E' ∧ E'.view = E.view)
           Zn (Reads.ofState σt.m) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi)
           E.valNode npin lits (y.1, y.2.1) ∧
-        BeamcProofs.CertCheck.PendPin.PendPinned (pw pi).word y.1 psT npin
+        BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin
 
 /-- **What the start's epoch is** (START-SIDE): the entry view reads the constant area, the machine's
 memory holds the off-heap words, and the run's memory of the start's epoch is the machine's. From `sorted`
@@ -158,7 +158,7 @@ structure StartSide (X : CutCtx World) (c : Nat) (pin : EntryPin)
 theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat} {π : Nat → Nat}
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {W : SegCalls}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
     {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
     (hC : CutContract X entryCsr pin c σs σt) (R : Reads) (gcG : GcGrows)
     (srcStartBlock : ∀ (pi ci : Std.Usize) ar0 w0 (hpc : pi.val < X.cert.cut.paths.val.length),
@@ -174,7 +174,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
     -- the start's state and literals name only values the start contract names (START-NODES)
     (sr : BeamcProofs.CertCheck.PendFreeStart.StartReads X c)
     -- the returned values of the run are of their SSA values' types
-    (pwT : ∀ pi, BeamcProofs.CertCheck.PendFreeStart.RetsTyped X.f (pw pi)):
+    (pwT : ∀ pi ar0 w0, BeamcProofs.CertCheck.PendFreeStart.RetsTyped X.f (pw pi ar0 w0)):
     Inv X entryCsr pin cm ma pw W c π 0 σs σt := by
   intro pi ci ar0 w0 tr hci hacc _ _ _ y psT lits ht fa huq _
   have htpc := tpc pi ci ar0 w0 y psT lits hci hacc ht
@@ -213,7 +213,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   obtain ⟨scov, slrl⟩ := sr ar0 w0 w1 ar3 st env rd lits hsr
   have hcoR := BeamcProofs.CertCheck.Walk.CohAtP.revalue
     (D := fun i => ¬ BeamcProofs.CertCheck.PendFreeStart.StartRead (alloc.vec.Vec.deref rd) ar3 i)
-    (vn' := BeamcProofs.CertCheck.PendFreeStart.retVn (pw pi) (startP env rd lits bf br tr al) ar3 ar4
+    (vn' := BeamcProofs.CertCheck.PendFreeStart.retVn (pw pi ar0 w0) (startP env rd lits bf br tr al) ar3 ar4
       (alloc.vec.Vec.deref rd) E'.valNode) hcoF (fun _ h => h)
     ((scov.mono g).monoL fun i h hn => hn h) (fun p hp => ((slrl p hp).mono g).monoL fun i h hn => hn h)
     (fun i hi => BeamcProofs.CertCheck.PendFreeStart.retVn_start rfl hpr hov4 (Classical.not_not.mp hi))
@@ -245,9 +245,9 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   have hnone : ∀ i ∈ env.val, i = ssa_sym.sym.NONE := resize_none henvr
   refine .inl ⟨cutBlock X ci.val, 0, arS0,
     { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room },
-    BeamcProofs.CertCheck.PendFreeStart.retEnv (pw pi) (startP env rd lits bf br tr al') ar4 Es,
+    BeamcProofs.CertCheck.PendFreeStart.retEnv (pw pi ar0 w0) (startP env rd lits bf br tr al') ar4 Es,
     ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_,
-    BeamcProofs.CertCheck.PendFreeStart.retEnv_typed (pwT pi) htyped, hlit, hnames, ?_, ?_, ?_, hreach,
+    BeamcProofs.CertCheck.PendFreeStart.retEnv_typed (pwT pi ar0 w0) htyped, hlit, hnames, ?_, ?_, ?_, hreach,
     hsafe⟩
   · rcases hfb : X.cert.cut.paths.val[pi.val].f_blocks.val with _ | ⟨b, rest⟩
     · exact .inl ⟨rfl, rfl, rfl, rfl, rfl⟩

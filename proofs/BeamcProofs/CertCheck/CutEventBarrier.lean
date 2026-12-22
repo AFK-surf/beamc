@@ -44,7 +44,7 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets}
     {W : SegCalls}
     {σs' : State World} {σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
@@ -67,11 +67,11 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
       seg st psT cur step ar2 st2 cur2 P
       (CutEnvV X entryCsr pin (ma pi) Zn' npin'
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps'))
-    (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi).word ar psT npin)
+    (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word ar psT npin)
     (keepP : ∀ x, BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = (npin x).or (fz x))
     (forced : ∀ x w, ¬ BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = some w →
       Forced Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) (ar2, st2) x w)
-    (src : SrcPart X c σs' pi ci ar0 w0 ps' vn (pw pi) st2.epoch.val
+    (src : SrcPart X c σs' pi ci ar0 w0 ps' vn (pw pi ar0 w0) st2.epoch.val
       (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') npin'))
     (pf : BeamcProofs.CertCheck.PendPin.PendFree ps' ps'.lits (ar2, st2))
     (al : AliveIn ar2 ps' st2.epoch)

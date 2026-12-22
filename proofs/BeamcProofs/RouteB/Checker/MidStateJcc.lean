@@ -103,7 +103,7 @@ current call, at an absorbed `Jcc` whose condition is false (the call before did
 step emits nothing and moves the pc to `pos + 1`. -/
 theorem invBody_foldJcc {mabi : MachEv.Abi} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → Nat → Nat → Option Memory} {ma : Std.Usize → Nat → Option Memory}
-    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {σs : State World} {σt σt' : MachEv.State World}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {σs : State World} {σt σt' : MachEv.State World}
     {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {tr : Trace}

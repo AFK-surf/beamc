@@ -50,7 +50,7 @@ structure StartsAt {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi)
 def withProph (P : WProg World)
     (cm : Nat → Nat → Aeneas.Std.Usize → Nat → Nat → Option Memory)
     (ma : Nat → Nat → Aeneas.Std.Usize → Nat → Option Memory)
-    (pw : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.Rets) : WProg World :=
+    (pw : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) : WProg World :=
   { P with cm := cm, ma := ma, pw := pw }
 
 /-- **A run of `P` as a run of `P` with other prophecies**: the same trajectory, boundaries, cut

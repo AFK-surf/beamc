@@ -41,7 +41,7 @@ theorem stepGlue_cut {X : CutCtx World}
     {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     {cm : Nat → Aeneas.Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.Rets}
+    {pw : Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (hCB : ∀ x, Cut x → B x.1 ∧ x.2 ≤ E x.1)
     (hop : StepHop X mabi T B Cut E W cm ma pw paths) (src : StepSrc X mabi T B Cut E W cm ma pw paths Exit) :
@@ -72,7 +72,7 @@ theorem exitFinal_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     {cm : Nat → Aeneas.Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.Rets}
+    {pw : Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (stopped : ∀ σs σt, Exit σs σt → σt.outcome ≠ .running) :
     ExitFinalOb (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw Exit) := by

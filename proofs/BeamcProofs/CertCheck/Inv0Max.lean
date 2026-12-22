@@ -57,13 +57,13 @@ theorem inv0_max (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) 
     (gcG : GcGrows)
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     (lift : StartLiftOb (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k) ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ 0 cm ma pw σt)
     (sd : StartSide (XmaxW runtime arch prog tbl) 0 ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ma σt)
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
       TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits → TgtPc (XmaxW runtime arch prog tbl) W ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ci σt y)
     (sr : BeamcProofs.CertCheck.PendFreeStart.StartReads (XmaxW runtime arch prog tbl) 0)
-    (pwT : ∀ pi, BeamcProofs.CertCheck.PendFreeStart.RetsTyped (XmaxW runtime arch prog tbl).f (pw pi)) :
+    (pwT : ∀ pi ar0 w0, BeamcProofs.CertCheck.PendFreeStart.RetsTyped (XmaxW runtime arch prog tbl).f (pw pi ar0 w0)) :
     Inv (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k) ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ cm ma pw W 0 π 0 (s0 process (argOf σt 0) (argOf σt 1)) σt :=
   inv0 (boot_maxW runtime arch prog tbl process σt init hyh hra) R gcG
     (Inv0Witness.srcStartBlock (xmaxW_isMax runtime arch prog tbl)) sd lift tpc sr pwT
@@ -76,13 +76,13 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
     (hyh : σt.proc.youngLo.toNat ≤ (σt.m.regs arch.heapReg).toNat) (hra : arch.raPush ≤ 8) (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows)
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     (lift : StartLiftOb (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k) ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ 0 cm ma pw σt)
     (sd : StartSide (XmaxW runtime arch prog tbl) 0 ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ma σt)
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
       TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits → TgtPc (XmaxW runtime arch prog tbl) W ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ci σt y)
     (sr : BeamcProofs.CertCheck.PendFreeStart.StartReads (XmaxW runtime arch prog tbl) 0)
-    (pwT : ∀ pi, BeamcProofs.CertCheck.PendFreeStart.RetsTyped (XmaxW runtime arch prog tbl).f (pw pi)) :
+    (pwT : ∀ pi ar0 w0, BeamcProofs.CertCheck.PendFreeStart.RetsTyped (XmaxW runtime arch prog tbl).f (pw pi ar0 w0)) :
     ∃ ar0 tr y psT lits, Accepted (XmaxW runtime arch prog tbl) 0#usize 0#usize ar0 0#u64 ∧
       PathTrace (XmaxW runtime arch prog tbl) 0#usize 0#usize tr ∧ 0 < tr.length ∧
       TgtAt (XmaxW runtime arch prog tbl) 0#usize 0#usize ar0 0#u64 0 y psT lits ∧

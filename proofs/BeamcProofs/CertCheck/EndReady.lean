@@ -839,7 +839,7 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     {entryCsr : Nat → BitVec 64} {pin : EntryPin}
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {W : SegCalls}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
     {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT) (fa : Facts y.1)
     (lk : X.LinkOk) (lf : X.LitFacts)

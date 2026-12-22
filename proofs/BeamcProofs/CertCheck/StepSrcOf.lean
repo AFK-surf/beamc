@@ -33,7 +33,7 @@ walks, and the premises of the event that happened. -/
 structure EventPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
     (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
-    (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets) (W : SegCalls)
+    (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls)
     (σs σs' : State World) (σt σt' : BeamcProofs.Sim.MachEv.State World) (pi ci : Std.Usize)
     (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64) (s : opt_verify.seg.Segment)
     (choices : Slice Std.U32) (y : BeamcProofs.RouteB.Checker.Walk.WState)
@@ -43,26 +43,26 @@ structure EventPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Ent
     (cur2 : certcheck_mach.Cursor) : Prop where
   nobad : ∀ k, ev ≠ .Bad k
   nofail : ∀ a b d, ev ≠ .Fails a b d
-  br : ∀ a cc t, ev = .Branch a cc t → BranchPrem X entryCsr pin c (cm pi) (ma pi) (pw pi) W pi ci ar0 w0
+  br : ∀ a cc t, ev = .Branch a cc t → BranchPrem X entryCsr pin c (cm pi) (ma pi) (pw pi ar0 w0) W pi ci ar0 w0
     σs σs' σt σt' s choices y (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) psT cc t
   op : (∀ a cc t, ev ≠ .Branch a cc t) → OpenPrem X W pin ci σt σt'
     (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps'
-  gc : ∀ k, ev = .Gc k → σs' = σs ∧ GcTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi) y psT)
+  gc : ∀ k, ev = .Gc k → σs' = σs ∧ GcTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
     X entryCsr pin W ci (cm pi) (ma pi) σt σt' y
     (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) psT ps'
   bar : ∀ step o imm args, ev = .Barrier step o imm args →
     BeamcProofs.CertCheck.Walk.InArena (ar2, st2) ∧
     BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar) ∧
     BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2) ∧
-    BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi) y psT)
+    BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
       X entryCsr pin W ci (cm pi) (ma pi) σt σt' s y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ar st cur step psT ps' ∧
     ∀ Zn vn npin fz, CohAtP (CutEnvV X entryCsr pin (ma pi) Zn npin y psT) Zn (Reads.ofState (seen X W ci σt y).m)
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin psT.lits (y.1, y.2.1) →
       AliveIn y.1 psT y.2.1.epoch →
-      SrcPart X c σs pi ci ar0 w0 psT vn (pw pi) y.2.1.epoch.val
+      SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) y.2.1.epoch.val
         (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) →
-      SrcPart X c σs' pi ci ar0 w0 ps' vn (pw pi) st2.epoch.val
+      SrcPart X c σs' pi ci ar0 w0 ps' vn (pw pi ar0 w0) st2.epoch.val
         (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
           (barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)))
 
@@ -73,7 +73,7 @@ def SrcMove (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
     (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (W : SegCalls)
     (cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
     (ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
-    (pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets) (paths : List CPath)
+    (pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (paths : List CPath)
     (Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop) : Prop :=
   ∀ k0 entryCsr pin c π i σs k ev k' (p : CPath), T.ATrav B Cut E k0 i k →
     Inv X entryCsr pin (cm k0) (ma k0) (pw k0) W c π i σs (T.st k.1) → p ∈ paths →
@@ -112,7 +112,7 @@ theorem stepSrc_of (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World} (l
     {mabi : BeamcProofs.Sim.MachEv.Abi} {T : MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : SegCalls}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {paths : List CPath}
+    {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {paths : List CPath}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (mv : SrcMove X mabi T B Cut E W cm ma pw paths Exit) : StepSrc X mabi T B Cut E W cm ma pw paths Exit := by
   intro k0 entryCsr pin c π i σs k ev k' p htv hI hp hext harm hA hstep

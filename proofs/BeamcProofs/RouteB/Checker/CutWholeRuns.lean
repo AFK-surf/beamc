@@ -130,7 +130,7 @@ structure Followed (P : WProg World) (mabi : MachEv.Abi) {s0 : MachEv.State Worl
     (σ0 : State World) (τ : Traj (edgeW P mabi) s0) where
   cm : Nat → Nat → Aeneas.Std.Usize → Nat → Nat → Option Memory
   ma : Nat → Nat → Aeneas.Std.Usize → Nat → Option Memory
-  pw : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.Rets
+  pw : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets
   B : Nat → Prop
   Cut : Nat × Nat → Prop
   E : Nat → Nat

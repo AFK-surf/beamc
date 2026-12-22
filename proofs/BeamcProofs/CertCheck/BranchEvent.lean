@@ -315,7 +315,7 @@ the machine took. -/
 theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {W : SegCalls}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
     {σs : State World} {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT ps' : certcheck_mach.path_check.P}
@@ -330,7 +330,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     (cnd : ∀ stp cond th el, s.steps.val[y.2.2.1.step.val]? = some stp → stp.kind = .Branch cond th el →
       MachTree (wArena y.1) cond.val ∧ isFlagsLeaf ((wArena y.1)[cond.val]?) = false)
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar2))
-    (facts : BranchFactsAt X entryCsr pin c W (cm pi) (ma pi) (pw pi) pi ci ar0 w0 σs σt y psT cc taken st2)
+    (facts : BranchFactsAt X entryCsr pin c W (cm pi) (ma pi) (pw pi ar0 w0) pi ci ar0 w0 σs σt y psT cc taken st2)
     (hop : BranchHop X W pin ci σt σt' y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) :
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0

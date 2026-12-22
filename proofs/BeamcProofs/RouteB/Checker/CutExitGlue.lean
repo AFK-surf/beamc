@@ -55,7 +55,7 @@ theorem exitFinal_exitRel {X : CutCtx World} {mabi : MachEv.Abi} {paths : List C
     {cutRank : Nat → Nat} {T : MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : SegCalls}
     {cm : Nat → Aeneas.Std.Usize → Nat → Nat → Option Memory}
     {ma : Nat → Aeneas.Std.Usize → Nat → Option Memory}
-    {pw : Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} :
+    {pw : Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} :
     ExitFinalOb (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw (ExitRel X mabi)) :=
   BeamcProofs.RouteB.Checker.CutStepGlue.exitFinal_cut (fun _ _ h => h.1)
 
@@ -72,7 +72,7 @@ def EndsAtRunning (X : CutCtx World) (mabi : MachEv.Abi) (paths : List CPath) (M
     (cutRank : Nat → Nat) (T : MTrace X mabi) (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (W : SegCalls)
     (cm : Nat → Aeneas.Std.Usize → Nat → Nat → Option Memory)
     (ma : Nat → Aeneas.Std.Usize → Nat → Option Memory)
-    (pw : Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.Rets) : Prop :=
+    (pw : Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) : Prop :=
   ∀ x σs (k : Nat × Nat), RelI (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw (ExitRel X mabi)) x σs k →
     x ≠ .exit → EndsMatched X mabi σs (T.st k.1)
 
@@ -81,7 +81,7 @@ theorem endsOb_exitRel {X : CutCtx World} {mabi : MachEv.Abi} {paths : List CPat
     {cutRank : Nat → Nat} {T : MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : SegCalls}
     {cm : Nat → Aeneas.Std.Usize → Nat → Nat → Option Memory}
     {ma : Nat → Aeneas.Std.Usize → Nat → Option Memory}
-    {pw : Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.Rets}
+    {pw : Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets}
     (h : EndsAtRunning X mabi paths M cutRank T B Cut E W cm ma pw) :
     EndsObT (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw (ExitRel X mabi)) := by
   intro x σs k hx

@@ -143,7 +143,7 @@ theorem hop_mem {X : CutCtx World} {W : SegCalls} {ci : Std.Usize}
 theorem next_mem (R : Reads) {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {W : SegCalls} {σs : State World}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hs : ci.val < X.segs.val.length)
     {choices : Slice Std.U32} {y z : WState} {psT ps1 : certcheck_mach.path_check.P}
@@ -195,7 +195,7 @@ asked at each point before `i` as the step proof has them there. -/
 theorem slotMemSame_run (R : Reads) {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {W : SegCalls} {pi ci : Std.Usize}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hs : ci.val < X.segs.val.length)
     {choices : Slice Std.U32} {x0 : WState} {ps0 : certcheck_mach.path_check.P} {i : Nat}
     {ys : Nat → WState} {pss : Nat → certcheck_mach.path_check.P}

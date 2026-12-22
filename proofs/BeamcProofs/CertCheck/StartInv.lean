@@ -25,17 +25,17 @@ variable {World : Type}
 
 /-- The call prophecy `pw`, keyed by the source value, has a word for the value of every paired result
 of every path of cut `c`. -/
-def PairedWords (X : CutCtx World) (c : Nat) (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets) : Prop :=
+def PairedWords (X : CutCtx World) (c : Nat) (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) : Prop :=
   ∀ (pi ci : Std.Usize) ar0 w0 (y : BeamcProofs.RouteB.Checker.Walk.WState) psT lits, ci.val = c →
     Accepted X pi ci ar0 w0 → TgtAt X pi ci ar0 w0 0 y psT lits →
     ∀ v (k : Std.U32), BeamcProofs.CertCheck.PendPin.Pend psT v → y.1.nodes.val[v]? = some (.Val k) →
-      ∃ w, (pw pi).word k.val = some w
+      ∃ w, (pw pi ar0 w0).word k.val = some w
 
 /-- **`inv0`'s `lift`**, from the run's prophecies. -/
 theorem startLift_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {σt : BeamcProofs.Sim.MachEv.State World}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {σt : BeamcProofs.Sim.MachEv.State World}
     -- the run's memory of the start's epoch is the machine's (`StartSide.mem`)
     (hma : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
       TgtAt X pi ci ar0 w0 0 y psT lits → ma pi y.2.1.epoch.val = some σt.m.mem)
@@ -56,7 +56,7 @@ theorem startLift_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : En
   exact BeamcProofs.CertCheck.StartLift.cohAtP_start
     (P := fun E' => WalkEnv entryCsr pin.sp pin.ctx X.syms E' ∧ E'.view = E.view)
     (fun E1 E2 a h => ⟨frameStable_walkEnv entryCsr pin.sp pin.ctx X.syms E1 E2 a h.1, a.2.1.trans h.2⟩)
-    (cm pi) (ma pi) _ (pw pi).word hco fa sh pf
+    (cm pi) (ma pi) _ (pw pi ar0 w0).word hco fa sh pf
     (fun v ⟨e, he, _, u, hu, hv⟩ => hv ▸ vals e he u hu) words hm
     (fun k wa wb _ => by rw [hsy.2.1]; rfl) hvw ⟨⟨⟨hcsr, hsp, hctx⟩, hsy⟩, rfl⟩
 
@@ -117,11 +117,11 @@ position (`tpc`), the preamble's reads (`StartReads`) and the run's prophecies. 
 theorem inv0_start {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {π : Nat → Nat} {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {W : SegCalls}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
     {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
     (hC : CutContract X entryCsr pin c σs σt) (R : Reads) (gcG : GcGrows)
     (sd : StartSide X c pin ma σt) (pwAll : PairedWords X c pw)
-    (pwT : ∀ pi, BeamcProofs.CertCheck.PendFreeStart.RetsTyped X.f (pw pi))
+    (pwT : ∀ pi ar0 w0, BeamcProofs.CertCheck.PendFreeStart.RetsTyped X.f (pw pi ar0 w0))
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
       TgtAt X pi ci ar0 w0 0 y psT lits → TgtPc X W pin ci σt y)
     (reads : BeamcProofs.CertCheck.PendFreeStart.StartReads X c) :

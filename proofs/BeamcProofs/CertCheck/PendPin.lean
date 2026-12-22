@@ -45,6 +45,10 @@ theorem ValAt.mono {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
 run): the word, and the value it represents (`none` for a call the run does not come back from). -/
 abbrev Rets : Type := Nat → Option (BitVec 64 × Option BeamcProofs.Spec.FullVal)
 
+/-- The returns of one path, for each of its runs' start arena and work (`TgtAt`'s `ar0`, `w0`): the run says
+which register the call of a paired value left its word in. -/
+abbrev PathRets : Type := BeamcCore.Opt.ssa_sym.sym.Arena → Std.U64 → Rets
+
 /-- The returned words. -/
 def Rets.word (pw : Rets) (k : Nat) : Option (BitVec 64) := (pw k).map (·.1)
 
