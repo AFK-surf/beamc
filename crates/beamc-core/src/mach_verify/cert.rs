@@ -2362,7 +2362,7 @@ pub fn check_func_struct(
         return Err(CertReject { why: 54, row: 0 });
     }
     let frame = mf.frame_size as u64;
-    if !(frame == 0 || (frame + a.ra_push as u64) % 16 == 0) {
+    if !frame_parity_ok(frame, a.ra_push as u64) {
         return Err(CertReject { why: 55, row: 0 });
     }
     // The structural predicates read no certificate row: an empty certificate.
@@ -2379,9 +2379,7 @@ pub fn check_func_struct(
     if !frame_fits(fx.frame, fx.save) {
         return Err(CertReject { why: 57, row: 0 });
     }
-    if (fx.mf.saved_csr_mask as u32) >> (fx.a.csrs.len() as u32) != 0
-        || (fx.frame == 0 && fx.mf.saved_csr_mask != 0)
-    {
+    if !csr_mask_ok(&fx) {
         return Err(CertReject { why: 65, row: 0 });
     }
     if !roots_in_frame(&fx) {
@@ -2402,49 +2400,81 @@ pub fn check_func_struct(
     if !jump_distance_ok(&fx.mf.ops, &fx.label_at) {
         return Err(CertReject { why: 63, row: 0 });
     }
-    if !register_class_ok(&fx) || (!fx.a.lr && !float_neg_xmm(&fx.mf.ops)) {
+    if !classes_ok_cut(&fx) {
         return Err(CertReject { why: 66, row: 0 });
     }
-    if !call_frames_ok(target, &fx) {
-        return Err(CertReject { why: 102, row: 0 });
-    }
-    if !call_rows_ok(&fx.mf) {
-        return Err(CertReject { why: 103, row: 0 });
-    }
-    if !ind_jumps_ok(&fx) {
-        return Err(CertReject { why: 105, row: 0 });
-    }
-    if !jumps_bound(&fx.mf.ops, &fx.label_at) {
-        return Err(CertReject { why: 106, row: 0 });
-    }
-    if !callees_ok(&fx.mf.ops, prog.functions.len()) {
-        return Err(CertReject { why: 107, row: 0 });
-    }
-    if !ops_supported(&fx.mf.ops) {
-        return Err(CertReject { why: 108, row: 0 });
-    }
-    if !load_sizes_ok(&fx.mf.ops) {
-        return Err(CertReject { why: 109, row: 0 });
-    }
-    if !flags_defined(&fx.mf.ops, &fx.label_at, fx.a.lr) {
-        return Err(CertReject { why: 110, row: 0 });
-    }
-    if !ends_ok(&fx.mf.ops) {
-        return Err(CertReject { why: 111, row: 0 });
-    }
-    if !sp_stores_ok(&fx) {
-        return Err(CertReject { why: 112, row: 0 });
-    }
-    if fx.frame > STACK_GUARD + 8 {
-        return Err(CertReject { why: 113, row: 0 });
-    }
-    if !stack_checked(&fx) {
-        return Err(CertReject { why: 114, row: 0 });
-    }
-    if !reg_roots_saved(&fx.mf) {
-        return Err(CertReject { why: 115, row: 0 });
+    let why = cut_shape_why(target, prog.functions.len(), &fx);
+    if why != 0 {
+        return Err(CertReject { why, row: 0 });
     }
     Ok(())
+}
+
+// The conditions of `check_func_struct` that join two tests, each its own function: inline, Aeneas
+// copies the rest of the body into every branch of them.
+fn frame_parity_ok(frame: u64, ra_push: u64) -> bool {
+    frame == 0 || (frame + ra_push) % 16 == 0
+}
+
+/// Reason 65: the mask names only registers of the target, and a function without a frame saves none.
+fn csr_mask_ok(fx: &Fx) -> bool {
+    if (fx.mf.saved_csr_mask as u32) >> (fx.a.csrs.len() as u32) != 0 {
+        return false;
+    }
+    fx.frame != 0 || fx.mf.saved_csr_mask == 0
+}
+
+/// Reason 66, the cut form.
+fn classes_ok_cut(fx: &Fx) -> bool {
+    if !register_class_ok(fx) {
+        return false;
+    }
+    fx.a.lr || float_neg_xmm(&fx.mf.ops)
+}
+
+/// The checks only the cut route makes (102, 103, 105 to 115): the reason code of the first that
+/// fails, 0 when all pass. `nfuncs`: the program's functions.
+fn cut_shape_why(target: Target, nfuncs: usize, fx: &Fx) -> u16 {
+    if !call_frames_ok(target, fx) {
+        return 102;
+    }
+    if !call_rows_ok(&fx.mf) {
+        return 103;
+    }
+    if !ind_jumps_ok(fx) {
+        return 105;
+    }
+    if !jumps_bound(&fx.mf.ops, &fx.label_at) {
+        return 106;
+    }
+    if !callees_ok(&fx.mf.ops, nfuncs) {
+        return 107;
+    }
+    if !ops_supported(&fx.mf.ops) {
+        return 108;
+    }
+    if !load_sizes_ok(&fx.mf.ops) {
+        return 109;
+    }
+    if !flags_defined(&fx.mf.ops, &fx.label_at, fx.a.lr) {
+        return 110;
+    }
+    if !ends_ok(&fx.mf.ops) {
+        return 111;
+    }
+    if !sp_stores_ok(fx) {
+        return 112;
+    }
+    if fx.frame > STACK_GUARD + 8 {
+        return 113;
+    }
+    if !stack_checked(fx) {
+        return 114;
+    }
+    if !reg_roots_saved(&fx.mf) {
+        return 115;
+    }
+    0
 }
 
 /// Op `op` is a runtime call.
