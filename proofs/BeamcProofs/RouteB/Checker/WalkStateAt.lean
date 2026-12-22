@@ -117,7 +117,7 @@ theorem tgtAt_exists {X : CutCtx World} {pi ci : Std.Usize}
         Grow (y.1, y.2.1) e := by
   obtain ⟨a, w, h⟩ := hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
-    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, hsr, hloop, -, -, -, hbf, hpr, htr, -⟩ :=
+    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, hsr, hal, hloop, -, -, -, hbf, hpr, htr, -⟩ :=
     path_valid_start h
   obtain ⟨hpc', hs', r⟩ := ht
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
@@ -129,7 +129,7 @@ theorem tgtAt_exists {X : CutCtx World} {pi ci : Std.Usize}
   have hlen := walk_length hw rfl c0
   refine ⟨(ar5, st3), fun i hi => ?_⟩
   obtain ⟨y, psi, w1', hr, g⟩ := walk_at hw (fun _ k hk => by cases hk) i (by omega)
-  exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, env, rd, ar4, br, bf, trs, hsr, hpr, htr, hbf,
+  exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, htr, hbf,
     w1'⟩, hr, g⟩
 
 end BeamcProofs.RouteB.Checker.WalkStateAt

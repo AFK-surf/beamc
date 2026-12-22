@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.CutInv
 import BeamcProofs.RouteB.Checker.SrcSilent
+import BeamcProofs.RouteB.Checker.SrcFrame
 
 /-!
 # The src walk comes to the next barrier (EVENT-STEP's src side; LV)
@@ -59,6 +60,12 @@ def RowFr (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt) : Prop :=
 def TermFr (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt) : Prop :=
   ∀ ar ps b arm w o ar' ps' w', certcheck_mach.path_check.src_term ar f px ps b arm w =
     ok (o, ar', ps', w') → Fr ar ar'
+
+theorem rowFr (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt) : RowFr f px :=
+  fun _ _ _ _ _ _ _ _ _ _ h => BeamcProofs.RouteB.Checker.SrcFrame.gt_src_row _ h
+
+theorem termFr (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt) : TermFr f px :=
+  fun _ _ _ _ _ _ _ _ _ h => BeamcProofs.RouteB.Checker.SrcFrame.gt_src_term _ h
 
 variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
 
