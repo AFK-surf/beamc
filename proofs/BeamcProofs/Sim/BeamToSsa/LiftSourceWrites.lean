@@ -17,7 +17,8 @@ set_option linter.unreachableTactic false
 namespace BeamcProofs.Sim.BeamToSsa.LiftSourceWrites
 
 open Aeneas Aeneas.Std beamc_core beam
-open BeamcProofs.Frontend BeamcProofs.Spec BeamcProofs.Spec.FullMachine
+open BeamcProofs.Frontend BeamcProofs.Spec
+open BeamcProofs.Spec.FullMachine hiding callLocal callExt
 open BeamcProofs.Sim.BeamToSsa.LiftTypeWrites (effectTable)
 open BeamcProofs.Sim.BeamToSsa.LiftGuard (SourceInstruction SourceSelect lowerSource decodeTypeGuard decodeData
   decodeSelect decodeRaise decodeTrim)
@@ -304,7 +305,16 @@ macro "lies" : tactic => `(tactic| (
     | (refine lies_callLocal ?_ (by assumption)
        writes_listed)
     | (refine lies_plain rfl rfl ?_
-       writes_listed)))
+       writes_listed)
+    | (refine lies_exec ?_ ?_
+       · first
+           | (refine writes_one 3 rfl (slot_register ?_) (by simp [effectTable])
+              assumption)
+           | writes_listed
+       · first
+           | (refine branches_fail rfl ?_ (.inl (by simp [effectTable]))
+              assumption)
+           | branches_listed)))
 
 /-! ## The helpers of the front end -/
 
@@ -465,7 +475,7 @@ theorem instruction_lies {ctx : Context} {pc : Nat} {ins : BeamInstr} {row : Lis
     match i, found with
     | 0, found =>
       obtain rfl := Option.some.inj found
-      exact single_lies x one
+      exact single_lies y one
     | i + 1, found => simp at found
 
 /-! ## The extended decoders -/
@@ -532,21 +542,19 @@ theorem selectCases_odd : ∀ (l : List BeamArg) {cases : List (FullBeam.Src × 
 theorem select_lies : Gives (decodeSelect ctx ins) (SelectListed ctx ins.opcode.val ins.args.val) := by
   intro x run
   unfold decodeSelect at run
-  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at run
-  obtain ⟨kind, kindIs, run⟩ := run
-  have opcode : ins.opcode.val = 59 ∨ ins.opcode.val = 60 := by
-    generalize ins.opcode.val = op at kindIs ⊢
-    split at kindIs
-    · exact .inl (by first | rfl | assumption)
-    · exact .inr (by first | rfl | assumption)
-    · cases kindIs
+  simp only [Option.bind_eq_bind, Option.pure_def] at run
   split at run
-  · rename_i value fail entries more args
-    simp only [Option.bind_eq_some_iff, Option.some.injEq] at run
-    obtain ⟨src, -, cases, caseRun, t, goes, rfl⟩ := run
-    refine ⟨opcode, ⟨fail, by rw [args]; rfl, goes⟩, entries, by rw [args]; rfl, ?_⟩
-    exact selectCases_odd _ caseRun
-  · cases run
+  all_goals first
+    | (simp at run; done)
+    | (have opcode : ins.opcode.val = 59 ∨ ins.opcode.val = 60 := by
+         first | exact .inl (by assumption) | exact .inr (by assumption)
+       simp only [Option.bind_some] at run
+       split at run
+       · rename_i value fail entries more args
+         simp only [Option.bind_eq_some_iff, Option.some.injEq] at run
+         obtain ⟨src, -, cases, caseRun, t, goes, rfl⟩ := run
+         exact ⟨opcode, ⟨fail, by rw [args]; rfl, goes⟩, entries, by rw [args]; rfl, selectCases_odd _ caseRun⟩
+       · cases run)
 
 end
 
