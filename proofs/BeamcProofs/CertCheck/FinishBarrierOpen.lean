@@ -56,7 +56,12 @@ theorem barrierGc_epoch (R : Reads) (lits : certcheck_word.Lits) {ar ar1 : Arena
     dsimp only at h
     obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h
-    · obtain ⟨sv, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
+      swap
+      · have e := Result.ok_injective h
+        simp at e
+      obtain ⟨sv, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨arB, stB, out⟩ := gcBoundary_some (lits := lits) R h
       obtain ⟨v, T, G, Z, est, -, -, hep, -⟩ := out
       rw [est]; exact hep
