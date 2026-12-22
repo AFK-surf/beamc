@@ -26,8 +26,7 @@ theorem loop_relates {α β : Type} (body : α → Result (ControlFlow α β)) (
 theorem usize_sub_val {x y z : Usize} (run : x - y = ok z) : x.val = z.val + y.val := by
   have spec := UScalar.sub_equiv x y
   rw [run] at spec
-  simp only at spec
-  omega
+  exact spec.2.1
 
 /-! ## Rows up to the mark -/
 
@@ -70,7 +69,7 @@ inductive Rest (base : FnLift) (input : LiftInput) (unknown : List U16) (rows : 
 variable {base : FnLift} {input : LiftInput} {unknown : List U16}
 
 /-- A visit holds over later entries and over rows that keep its own. -/
-theorem Visit.later {rows rows' : List GuardEffect} {entries entries' : Entries} {i : Usize}
+def Visit.later {rows rows' : List GuardEffect} {entries entries' : Entries} {i : Usize}
     {types types' : Slice U16} {falls : Bool}
     (visit : Visit base input unknown rows entries i types types' falls)
     (kept : ∀ slot, i - base.fi.start = ok slot → rows'[slot.val]? = rows[slot.val]?)
@@ -225,7 +224,10 @@ theorem block_loop {b : Usize} {facts : Slice U16} {limit : Usize}
           obtain ⟨grows, enters⟩ := merge_grows merged atEntry
           rw [← written] at grows enters
           refine ⟨frame, grows, rfl, fun _ _ _ _ => rfl, fun _ => .exit past fun _ => ?_⟩
-          rw [next] at enters
+          have derefIs : (alloc.vec.Vec.deref types).val = types.slice.val := by
+            change _ = types.val
+            simp [alloc.vec.Vec.deref]
+          rw [next, derefIs] at enters
           exact enters
         · rename_i outside
           obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
@@ -272,13 +274,13 @@ theorem block_visit {state after : FnLift} {b : Usize} {facts : Slice U16} {entr
     apply alloc.vec.Vec.ext
     change (Slice.from _ _).val = t.slice.val
     simp [listIs]
-  subst copyIs
+  rw [copyIs] at run
   have firstAt := vec_read readFirst
   have stateIs : state = { base with effs := state.effs } := frame
   rw [stateIs] at firstAt
   unfold FnLift.propagate_types_loop at run
-  change loop (blockTypesBody input b facts) (state, entries, work, copy, first, true) = _ at run
-  exact ⟨copy, first, by rw [slice_read readEntry, entryIs], firstAt, block_loop limitAt run frame rfl⟩
+  change loop (blockTypesBody input b facts) (state, entries, work, t, first, true) = _ at run
+  exact ⟨t, first, by rw [slice_read readEntry, entryIs], firstAt, block_loop limitAt run frame rfl⟩
 
 /-! ## The worklist -/
 
@@ -531,8 +533,8 @@ theorem guard_scan {state : FnLift} {out} (run : FnLift.prune_guard_failures_loo
       split at step
       · rename_i isNone
         obtain ⟨g', succ, step⟩ := (bind_eq_ok _ _ _).mp step
+        have grown : g'.val = g.val + 1 := LiftF0Rows.usize_add_val succ
         obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
-        have next : g'.val = g.val + 1 := LiftF0Rows.usize_add_val succ
         intro j other before at'
         by_cases here : j = g.val
         · subst here
