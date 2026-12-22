@@ -2491,6 +2491,14 @@ fn collecting_safepoint(op: &MachOp) -> Option<u32> {
     }
 }
 
+/// Reason 103 at one op, `rows` the function's StackMap rows.
+fn call_row_ok(op: &MachOp, rows: usize) -> bool {
+    match collecting_safepoint(op) {
+        Some(sp) => sp != crate::mach::NO_SAFEPOINT && (sp as usize) < rows,
+        None => true,
+    }
+}
+
 /// Reason 103: every call that may collect names a StackMap row, which the collector's walk finds by
 /// the return address: without one it stops there and misses the roots of every frame above. The
 /// strict route checks it in its call rows (`call_cert`'s `roots_after`).
@@ -2498,10 +2506,8 @@ fn call_rows_ok(mf: &PhysMachFunction) -> bool {
     let mut k = 0;
     let mut ok = true;
     while k < mf.ops.len() {
-        if let Some(sp) = collecting_safepoint(&mf.ops[k]) {
-            if sp == crate::mach::NO_SAFEPOINT || sp as usize >= mf.safepoints.len() {
-                ok = false;
-            }
+        if !call_row_ok(&mf.ops[k], mf.safepoints.len()) {
+            ok = false;
         }
         k += 1;
     }
@@ -2512,25 +2518,42 @@ fn is_frame_exit(op: &MachOp) -> bool {
     matches!(op, MachOp::FrameExit { .. })
 }
 
+// One-op tests, each its own function: Aeneas joins no `let` over a `match` with calls or `&&` in it.
+fn is_packed_call(op: &MachOp) -> bool {
+    match op {
+        MachOp::CallFunc { func, .. } => *func == NativeThunk::ApplyMfaPacked.func_id(),
+        _ => false,
+    }
+}
+
+fn is_cmp_zero(op: &MachOp, r: u8) -> bool {
+    match op {
+        MachOp::CmpRI { a, imm } => *a == r && *imm == 0,
+        _ => false,
+    }
+}
+
+fn is_cmp_regs(op: &MachOp, x: u8, y: u8) -> bool {
+    match op {
+        MachOp::CmpRR { a, b } => *a == x && *b == y,
+        _ => false,
+    }
+}
+
+fn is_jcc_eq(op: &MachOp) -> bool {
+    match op {
+        MachOp::Jcc { cond, .. } => *cond == Cond::Eq,
+        _ => false,
+    }
+}
+
 /// Ops `k`, `k + 1`, `k + 2` are the packed-MFA resolver's call, the test of its answer in `cret` and
 /// the branch on a raise: `CallFunc ApplyMfaPacked; CmpRI cret, 0; Jcc Eq _`.
 fn resolver_head(ops: &[MachOp], cret: u8, k: usize) -> bool {
     if k + 2 >= ops.len() {
         return false;
     }
-    let call = match &ops[k] {
-        MachOp::CallFunc { func, .. } => *func == NativeThunk::ApplyMfaPacked.func_id(),
-        _ => false,
-    };
-    let cmp = match &ops[k + 1] {
-        MachOp::CmpRI { a, imm } => *a == cret && *imm == 0,
-        _ => false,
-    };
-    let jcc = match &ops[k + 2] {
-        MachOp::Jcc { cond, .. } => *cond == Cond::Eq,
-        _ => false,
-    };
-    call && cmp && jcc
+    is_packed_call(&ops[k]) && is_cmp_zero(&ops[k + 1], cret) && is_jcc_eq(&ops[k + 2])
 }
 
 /// Reason 105 at op `k`: an indirect call or jump goes through `cret` at the end of a packed
@@ -2959,10 +2982,6 @@ fn stack_check_at(fx: &Fx, q: usize) -> bool {
         }
         _ => return false,
     };
-    let cmp = match &fx.mf.ops[q - 3] {
-        MachOp::CmpRR { a, b } => *a == s0 && *b == s1,
-        _ => false,
-    };
     let lg = match &fx.mf.ops[q - 2] {
         MachOp::Jcc { cond, label } => {
             if *cond == Cond::Ult {
@@ -2975,7 +2994,8 @@ fn stack_check_at(fx: &Fx, q: usize) -> bool {
     };
     let lb = label_of(&fx.mf.ops[q - 1]);
     let nn = -(off as i64);
-    cmp && lb != NONE
+    is_cmp_regs(&fx.mf.ops[q - 3], s0, s1)
+        && lb != NONE
         && nn >= 0
         && (nn as u64) >= fx.frame + 8
         && s0 != s1
