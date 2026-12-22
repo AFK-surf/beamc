@@ -3459,7 +3459,7 @@ pub fn send_with(
     let sent = send_untraced(from, dest, msg, priority, connect);
     #[cfg(all(test, not(target_arch = "wasm32")))]
     let sent = sent.inspect(|_| {
-        let event = || crate::rt_calls::Event::Sent(crate::rt_calls::show(msg));
+        let event = || crate::rt_calls::Event::Sent(crate::rt_calls::show(dest), crate::rt_calls::show(msg));
         pid.map(|pid| crate::rt_calls::happened(pid, event)).unwrap_or(())
     });
     #[allow(clippy::let_and_return)] // tests record it in between
@@ -4040,37 +4040,39 @@ fn handle_signal(p: &mut Process, s: Signal) {
         Signal::SystemTask(task) => p.system_tasks.push(task),
         Signal::LiteralSweep => p.literal_sweep_requested = true,
         Signal::RequestComplete => {}
-        Signal::Msg(m) => {
-            if p.pending_exit.is_none() {
-                p.enqueue_msg(m, false)
-            }
-        }
+        // The process has ended for whoever sent a signal after the one that ends it, though it may still
+        // look at the messages it has: no message, and no change that the message would have told of.
+        Signal::Msg(_)
+        | Signal::InlineMsg(_)
+        | Signal::MsgBatch { .. }
+        | Signal::AliasMsg { .. }
+        | Signal::PrioMsg { .. }
+        | Signal::MonitorDown { .. }
+        | Signal::Exit { .. }
+            if p.pending_exit.is_some() => {}
+        Signal::Msg(m) => p.enqueue_msg(m, false),
         Signal::InlineMsg(msg) => {
-            if p.pending_exit.is_none() {
-                let avail = (p.ctx.heap_limit() as usize).saturating_sub(p.ctx.heap_top() as usize);
-                let words = msg.words();
-                let owned = if p.mbox.data() == MessageQueueData::OnHeap
-                    && p.max_heap.size() == 0
-                    && words * size_of::<u64>() <= avail
-                {
-                    OwnedTerm::on_receiver_heap(msg.materialize(p))
-                } else {
-                    OwnedTerm::build_with_capacity(words, |frag| msg.materialize(frag))
-                };
-                p.enqueue_msg(owned, false);
-            }
+            let avail = (p.ctx.heap_limit() as usize).saturating_sub(p.ctx.heap_top() as usize);
+            let words = msg.words();
+            let owned = if p.mbox.data() == MessageQueueData::OnHeap
+                && p.max_heap.size() == 0
+                && words * size_of::<u64>() <= avail
+            {
+                OwnedTerm::on_receiver_heap(msg.materialize(p))
+            } else {
+                OwnedTerm::build_with_capacity(words, |frag| msg.materialize(frag))
+            };
+            p.enqueue_msg(owned, false);
         }
         Signal::MsgBatch { frag, terms } => {
-            if p.pending_exit.is_none() {
-                if p.mbox.data() == crate::mailbox::MessageQueueData::OnHeap {
-                    p.attach_frag(frag);
-                    for term in terms {
-                        p.enqueue_msg(OwnedTerm::on_receiver_heap(term), false);
-                    }
-                } else {
-                    for term in terms {
-                        p.enqueue_msg(OwnedTerm::copy_of(term), false);
-                    }
+            if p.mbox.data() == crate::mailbox::MessageQueueData::OnHeap {
+                p.attach_frag(frag);
+                for term in terms {
+                    p.enqueue_msg(OwnedTerm::on_receiver_heap(term), false);
+                }
+            } else {
+                for term in terms {
+                    p.enqueue_msg(OwnedTerm::copy_of(term), false);
                 }
             }
         }
@@ -4093,10 +4095,13 @@ fn handle_signal(p: &mut Process, s: Signal) {
             p.shared().inbound.push(signal);
         }
         Signal::Remote(signal)
-            if p.pending_exit.is_some() && matches!(*signal, RemoteSignal::Link { .. }) =>
+            if p.pending_exit.is_some()
+                && matches!(*signal, RemoteSignal::Link { .. } | RemoteSignal::SpawnReply { .. }) =>
         {
             p.shared().inbound.push(Signal::Remote(signal));
         }
+        Signal::Remote(signal)
+            if p.pending_exit.is_some() && matches!(*signal, RemoteSignal::Exit { .. }) => {}
         Signal::Link { from } => {
             if from.is_local_port() && !p.ports.contains(&from.port_id()) {
                 p.ports.push(from.port_id());
@@ -7374,7 +7379,8 @@ mod tests {
             })),
             Signal::Remote(Box::new(RemoteSignal::SpawnReply {
                 ref_id: 73,
-                result: OwnedTerm::immediate(pid(5)),
+                // (Of another node, as every spawn that is answered by a signal.)
+                result: OwnedTerm::build(|f| crate::term::make_ext_pid(f, crate::atom::atom("other@nohost"), 5, 0, 1)),
                 link: true,
                 monitor: true,
                 monitor_requested: true,
@@ -7448,8 +7454,9 @@ mod tests {
     /// variant on its inbound queue (`fetch_local_signals`): the call leaves the process as it
     /// was (nothing fetched: the queue, mailbox, group leader, flags, suspensions, system tasks,
     /// links, monitors and pending exit unchanged), `fetch_signals` then changes it, and a second
-    /// call answers the same. Each signal takes effect, but for the remote link when an earlier
-    /// signal kills the process (no `trap_exit`): that one waits for the exit.
+    /// call answers the same. Each signal takes effect, but for those after one that kills the
+    /// process (no `trap_exit`): the remote link and the spawn reply wait for its exit, the other
+    /// exit signals are dropped.
     fn fetch_local_differential(idx: usize, args: &[Eterm], trap_exit: bool) -> Result<(), String> {
         fetch_local_differential_by(idx, args, trap_exit, same_answer)
     }
@@ -7491,9 +7498,9 @@ mod tests {
         }
         fetch_signals(p);
         let drained_state = fetch_local_state(p);
-        // The remote link comes after the exit signal: a process it kills leaves the link queued,
-        // for its exit to answer `noproc`.
-        assert_eq!(drained_state.inbound, usize::from(!trap_exit));
+        // The remote link and the spawn reply come after the exit signal: a process it kills leaves
+        // them queued, for its exit to answer (`noproc`; the spawned process's link and monitor).
+        assert_eq!(drained_state.inbound, 2 * usize::from(!trap_exit));
         assert!(drained_state.mailbox > 0);
         assert_eq!(drained_state.group_leader, Some(990_102));
         assert_eq!(drained_state.save_calls, Some(4));
