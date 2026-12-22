@@ -408,7 +408,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       · rw [denote.eq_def, hA1]
         show Es.val d.val = some v
         rw [hEs, pwVal d r.val l3 l3n l3v, hregs]
-        simp [BeamcProofs.Spec.RegFile.write]
+        simp [BeamcProofs.Spec.FullMachine.RegFile.write]
       · unfold laneOf
         rw [hA1]
         rfl
