@@ -1493,8 +1493,8 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], ro
 ///   word must read, or the boundary is refused. A root slot is carried when it holds a
 ///   `Term`-lane value node (the collector relocates the root and the value's representation moves with it). Every
 ///   other memory word is dropped with the epoch: `saved` is read for registers only (no producer
-///   emits a saved slot: `segprod`'s `Gc` steps have no `kept`, a barrier's saved set is its
-///   unwritten registers), so a memory location in `saved` carries nothing.
+///   emits a saved slot: the `kept` of `segprod`'s `Gc` steps names registers only, a barrier's
+///   saved set is its unwritten registers), so a memory location in `saved` carries nothing.
 /// * **Registers**: a root keeps its node when it is a `Term`-lane value node (`is_term_value`)
 ///   or an immediate word (the
 ///   collector rewrites a root's word as a term, so a GC-stable word that may be a heap pointer,
