@@ -18,13 +18,19 @@ defines them from the run's states and the producer's calls (`WProg.W`), as chec
   into the same code by another jump; then its ops are steps of that walk, so what counts is how the
   run got there.
 
+* **the call through an `ApplyMfa` resolver** (`InWindow`, E2-APPLYMFA-RESTATE): the resolver runs the
+  builtin and hands back `beamc_xret`; the result stays in `x[0]` until the `CallInd` / `TailJmpInd`
+  moves it to the return register. The walk's barrier step already has the result there, so its
+  position corresponds to no machine state before the call's fourth op is done: the three states
+  after a resolver that returned are no boundaries, the one after them is (`AfterWindow`: past the
+  `CallInd`, or at the `TailJmpInd` of a tail call, whose `FrameExit` is the fourth op). A resolver
+  that raised (`0` in the return register) leaves the frame at its failure check, whose ops are
+  steps of the unwinding relation;
 * **the end of an activation** (`EndOp`: `Ret`, a tail jump): the state after it, in the caller or at
-  the callee's entry, is a boundary. An ordinary one is a producer call; the `TailJmpInd` of a tail
-  `ApplyMfa` is not (one call pushes its three steps: the barrier at the resolver, the `FrameExit`,
-  the return), and the state after its `FrameExit` is a boundary too (`AfterTailExit`).
+  the callee's entry, is a boundary.
 
 `Cut` holds at a state at a cut point of its function, and `B` after a producer call, at a cut point,
-where a stub jumps back, and in propagation code. Proved here: `Cut ⊆ B` (`cut_sub`), and both hold at
+where a stub jumps back, where a resolver's call is done, and in propagation code. Proved here: `Cut ⊆ B` (`cut_sub`), and both hold at
 position 0 of a run that starts at a cut contract (`cut_zero`). What is owed of them is stated in
 `RouteB/Checker/MacroFacts.lean`.
 -/
@@ -95,11 +101,26 @@ def InProp (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop 
       PropOp P.arch P.prog (st m).func ops (st m).m.pc (st (m + 1)).m.pc) ∨
     (opOf P (st m) = some .Ret ∧ m + 1 = j)
 
-/-- **The state is at the `FrameExit` of a tail `ApplyMfa`** (`segprod.rs` `tail_mfa_at`: the resolver,
-`CmpRI`, `Jcc Eq`, `FrameExit`, `TailJmpInd`; always framed). -/
-def AtTailExit (P : WProg World) (s : MachEv.State World) : Prop :=
-  ∃ q : Usize, s.m.pc = q.val + 3 ∧
-    BeamcCore.CertCheck.mach_verify.segprod.tail_mfa_at (P.W s.func).p0 (P.W s.func).mf q = ok true
+/-- **The state is at an `ApplyMfa` resolver** whose call is the four ops (`segprod.rs`
+`resolver_call_at`; `CmpRI`, `Jcc Eq`, `CallInd`) or the start of a tail call (`tail_mfa_at`;
+`CmpRI`, `Jcc Eq`, `FrameExit`, then `TailJmpInd`). -/
+def AtResolver (P : WProg World) (s : MachEv.State World) : Prop :=
+  P.tbl.calleeAt P.prog s.func s.m.pc = some (.thunk .applyMfaPacked) ∧
+  ∃ q : Usize, s.m.pc = q.val ∧
+    (BeamcCore.CertCheck.mach_verify.segprod.resolver_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∨
+      BeamcCore.CertCheck.mach_verify.segprod.tail_mfa_at (P.W s.func).p0 (P.W s.func).mf q = ok true)
+
+/-- The resolver at position `i` returned (`beamc_xret` in the return register, not `0`). -/
+def Resolved (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Prop :=
+  AtResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg ≠ 0
+
+/-- **Position `j` is inside a resolver's call**, its result not yet in the return register. -/
+def InWindow (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
+  ∃ i, i < j ∧ j < i + 4 ∧ Resolved P st i
+
+/-- **A resolver's call is done at `j`.** -/
+def AfterWindow (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
+  ∃ i, j = i + 4 ∧ Resolved P st i
 
 /-- **The state is at an op that ends its activation.** -/
 def AtEnd (P : WProg World) (s : MachEv.State World) : Prop :=
@@ -111,9 +132,9 @@ def Cut (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
 
 /-- **The walk boundaries of a run.** -/
 def B (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
-  Cut P st j ∨ StubBack P st j ∨ InProp P st j ∨
+  Cut P st j ∨ StubBack P st j ∨ AfterWindow P st j ∨ InProp P st j ∨
     ∃ i, j = i + 1 ∧
-      ((Produced P (st i) ∧ ¬ InStub P st j) ∨ AtEnd P (st i) ∨ AtTailExit P (st i))
+      ((Produced P (st i) ∧ ¬ InStub P st j ∧ ¬ InWindow P st j) ∨ AtEnd P (st i))
 
 theorem cut_sub {P : WProg World} {st : Nat → MachEv.State World} {j : Nat} (h : Cut P st j) :
     B P st j := .inl h
@@ -134,14 +155,15 @@ theorem cut_zero {P : WProg World} {st : Nat → MachEv.State World} {g e : Nat}
   rw [hf]
   exact ⟨hg, e, hlt, hpc⟩
 
-/-- Just after a producer call, outside a stub, is a boundary. -/
+/-- Just after a producer call, outside a stub and a resolver's call, is a boundary. -/
 theorem b_of_produced {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}
-    (h : Produced P (st i)) (hs : ¬ InStub P st (i + 1)) : B P st (i + 1) :=
-  .inr (.inr (.inr ⟨i, rfl, .inl ⟨h, hs⟩⟩))
+    (h : Produced P (st i)) (hs : ¬ InStub P st (i + 1))
+    (hw : ¬ InWindow P st (i + 1)) : B P st (i + 1) :=
+  .inr (.inr (.inr (.inr ⟨i, rfl, .inl ⟨h, hs, hw⟩⟩)))
 
 /-- Where an activation ended is a boundary (the caller's resume point, `WRun.Returns`' `B kr`). -/
 theorem b_of_end {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}
     (h : AtEnd P (st i)) : B P st (i + 1) :=
-  .inr (.inr (.inr ⟨i, rfl, .inr (.inl h)⟩))
+  .inr (.inr (.inr (.inr ⟨i, rfl, .inr h⟩)))
 
 end BeamcProofs.RouteB.Checker.MacroBounds

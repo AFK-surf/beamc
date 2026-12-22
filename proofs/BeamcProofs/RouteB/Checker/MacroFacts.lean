@@ -6,18 +6,21 @@ import BeamcProofs.RouteB.Checker.MacroBounds
 
 G7's `CutWholeRuns.runFacts_whole` takes, beside the whole-program obligations of each run
 (`Followed`), what they do not say of the states between two boundaries: `MacroSteps` and
-`Resettles`. With the boundaries of `MacroBounds` (`FollowedAt`) these follow from three facts of
-each run (`MacroFacts`), stated here and not proved yet (proofs due 12-24 18:00 UTC):
+`Resettles`. With the boundaries of `MacroBounds` these follow from the facts stated here
+(`MacroFacts`, `Settles`), not proved yet (proofs due 12-24 18:00 UTC):
 
 1. `later`: an infinite run has a boundary after every position (a macro step is finite);
-2. `emit`: the state after a step that emits an external event is a boundary. Only a runtime call
-   emits; one outside a cold stub is a producer call (`MacroBounds.b_of_produced`), and a stub's
-   (yield, allocation, stack growth) emits nothing external;
-3. `endsIn`: an `Ends` at a state between boundaries is matched from the source at the boundary
-   before it. Only `Ends.exited` can occur there: a pending exit at a runtime call behind absorbed
-   `Label` / `Jmp` ops, or inside a cold stub.
+2. `emit`: a step that emits an external event ends at a boundary, or is an `ApplyMfa` resolver's.
+   Only a runtime call emits; one outside a cold stub is a producer call, and a stub's (yield,
+   allocation, stack growth) emits nothing external;
+3. `endsIn`: an `Ends` at a state between boundaries, nothing emitted since the last one, is matched
+   from the source at that boundary. Only `Ends.exited` can occur there: a pending exit at a runtime
+   call behind absorbed `Label` / `Jmp` ops, or inside a cold stub;
+4. `windowEnds`: no `Ends` inside a resolver's call (its three ops are no runtime call and do not stop
+   the machine);
+5. `Settles`: from inside a resolver's call some run reaches its end, emitting nothing more.
 
-`macroSteps_of` and `resettles_of` give G7's two premises from them.
+`quiet_or_window`: between boundaries a run has emitted nothing, or is inside a resolver's call.
 -/
 
 namespace BeamcProofs.RouteB.Checker.MacroFacts
@@ -28,7 +31,7 @@ open BeamcProofs.RouteB.Checker.CutCompose
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 open BeamcProofs.Top
-open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World}
   {σ0 : State World}
@@ -40,28 +43,71 @@ structure FollowedAt {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) 
 
 /-- **MACRO-FACTS of one followed run.** -/
 structure MacroFacts {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) : Prop where
-  at_ : FollowedAt F
+  followed : FollowedAt F
   /-- 1. A macro step is finite. -/
   later : τ.len = none → ∀ k, ∃ k', k < k' ∧ F.B k'
-  /-- 2. An emitting step ends at a boundary. -/
-  emit : ∀ i, InLen τ.len (i + 1) → eraseInternalEvents (τ.ev i) ≠ [] → F.B (i + 1)
-  /-- 3. An end inside a macro step is matched from the boundary before it. -/
-  endsIn : ∀ {k j σ o w output final}, F.boundaries.Last k j → k < j → InLen τ.len j →
+  /-- 2. An emitting step ends at a boundary, or inside a resolver's call. -/
+  emit : ∀ i, InLen τ.len (i + 1) → eraseInternalEvents (τ.ev i) ≠ [] →
+    F.B (i + 1) ∨ MacroBounds.Resolved P τ.st i
+  /-- 3. An end inside a macro step that has not emitted is matched from the boundary before it. -/
+  endsIn : ∀ {k j σ o w output final}, F.boundaries.Last k j → k < j → InLen τ.len j → Quiet τ k j →
     F.boundaries.rel k σ o w → MachEv.Ends P.arch mabi P.prog P.tbl (τ.st j) output final →
     ∃ K before σ' last, RelSeg (stepEdge (low P.runtime P.code)) σ K before σ' ∧
       EndsUpTo (stepEnds (low P.runtime P.code)) σ' last final ∧
       eraseInternalEvents (before ++ last) = eraseInternalEvents (o ++ output)
+  /-- 4. No end inside a resolver's call. -/
+  windowEnds : ∀ {j output final}, InLen τ.len j → MacroBounds.InWindow P τ.st j →
+    ¬ MachEv.Ends P.arch mabi P.prog P.tbl (τ.st j) output final
 
-/-- **G7's `MacroSteps`**: no state between boundaries has emitted (`quiet_of_emit`). -/
+/-- **5. A resolver's call can finish**, emitting nothing more, on some run. -/
+def Settles (F : ∀ τ : Traj (edgeW P mabi) s0, Followed P mabi σ0 τ) : Prop :=
+  ∀ (τ : Traj (edgeW P mabi) s0) {j}, InLen τ.len j → MacroBounds.InWindow P τ.st j →
+    ∃ (τ' : Traj (edgeW P mabi) s0) (k' : Nat), InLen τ'.len k' ∧ (F τ').B k' ∧
+      eraseInternalEvents (runEvents τ'.ev k') = eraseInternalEvents (runEvents τ.ev j)
+
+/-- A position a resolver's call ends at is a boundary. -/
+theorem b_of_afterWindow {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 τ} (h : FollowedAt F)
+    {i : Nat} (hr : MacroBounds.Resolved P τ.st i) : F.B (i + 4) := by
+  rw [h.bounds]
+  exact .inr (.inr (.inl ⟨i, rfl, hr⟩))
+
+/-- **Between boundaries a run has emitted nothing, or is inside a resolver's call.** -/
+theorem quiet_or_window {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 τ} (h : MacroFacts F)
+    {k j : Nat} (hl : F.boundaries.Last k j) (hin : InLen τ.len j) :
+    Quiet τ k j ∨ MacroBounds.InWindow P τ.st j := by
+  by_cases hw : MacroBounds.InWindow P τ.st j
+  · exact .inr hw
+  left
+  have go : ∀ d, k + d ≤ j → Quiet τ k (k + d) := by
+    intro d
+    induction d with
+    | zero => intro _; rfl
+    | succ d ih =>
+      intro hd
+      have hs : eraseInternalEvents (τ.ev (k + d)) = [] := by
+        by_contra hne
+        rcases h.emit (k + d) (hin.le (by omega)) hne with hB | hr
+        · exact hl.2.2 (k + d + 1) (by omega) (by omega) hB
+        · by_cases hlt : j < k + d + 4
+          · exact hw ⟨k + d, by omega, hlt, hr⟩
+          · exact hl.2.2 (k + d + 4) (by omega) (by omega) (b_of_afterWindow h.followed hr)
+      have h1 := ih (by omega)
+      unfold Quiet at h1 ⊢
+      rw [← Nat.add_assoc, runEvents_succ, eraseInternalEvents_append, hs, List.append_nil]
+      exact h1
+  have := go (j - k) (by have := hl.1; omega)
+  rwa [show k + (j - k) = j by have := hl.1; omega] at this
+
+/-- **G7's `MacroSteps`.** -/
 theorem macroSteps_of {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 τ} (h : MacroFacts F) :
     MacroSteps F.boundaries where
   later := h.later
-  endsIn := fun hl hk hin _ hr he => h.endsIn hl hk hin hr he
-  noEnds := fun hl hin hq _ => hq (F.boundaries.quiet_of_emit h.emit hl hin)
+  endsIn := h.endsIn
+  noEnds := fun hl hin hq he => (quiet_or_window h hl hin).elim hq fun hw => h.windowEnds hin hw he
 
-/-- **G7's `Resettles`**, vacuous for the same reason. -/
+/-- **G7's `Resettles`.** -/
 theorem resettles_of {F : ∀ τ : Traj (edgeW P mabi) s0, Followed P mabi σ0 τ}
-    (h : ∀ τ, MacroFacts (F τ)) : Resettles fun τ => (F τ).boundaries :=
-  fun τ _ _ hl hin hq => absurd ((F τ).boundaries.quiet_of_emit (h τ).emit hl hin) hq
+    (h : ∀ τ, MacroFacts (F τ)) (hs : Settles F) : Resettles fun τ => (F τ).boundaries :=
+  fun τ _ _ hl hin hq => (quiet_or_window (h τ) hl hin).elim (fun q => absurd q hq) (hs τ hin)
 
 end BeamcProofs.RouteB.Checker.MacroFacts
