@@ -7,6 +7,7 @@ import BeamcProofs.Top.LiftBitTests
 import BeamcProofs.Top.LiftBitGetSites
 import BeamcProofs.Top.LiftBitSkipSite
 import BeamcProofs.Top.LiftBitStringSite
+import BeamcProofs.Top.LiftBitPieceSites
 
 /-! # What is left of the families `arith` and `binary` (G4)
 
@@ -14,7 +15,7 @@ The float instructions (F3), `set_tuple_element` (F4) and the bit instructions (
 two families from the opcodes that have no such theorem yet:
 
 * `arith_from_open`: `FamilySites .arith` from the opcodes `arithOpen`;
-* `binary_from_open`: `FamilySites .binary` from the opcodes `binaryOpen` and the pieces of `bs_match`.
+* `binary_from_open`: `FamilySites .binary` from the opcodes `binaryOpen`.
 
 An opcode leaves its list when its `OpcodeSites` is proved. Neither family is proved here.
 -/
@@ -154,10 +155,9 @@ theorem arith_from_open (left : ∀ op ∈ arithOpen, OpcodeSites .arith op) : F
     · exact LiftTestOpcodes.native_record_opcode
     · exact LiftTestOpcodes.record_accessible_opcode
 
-/-- **`FamilySites .binary` from the opcodes left and the pieces of `bs_match`.** -/
-theorem binary_from_open (left : ∀ op ∈ binaryOpen, OpcodeSites .binary op) (pieces : PieceSites) :
-    FamilySites .binary := by
-  refine binary_of_opcodes (fun op inside => ?_) pieces
+/-- **`FamilySites .binary` from the opcodes left.** -/
+theorem binary_from_open (left : ∀ op ∈ binaryOpen, OpcodeSites .binary op) : FamilySites .binary := by
+  refine binary_of_opcodes (fun op inside => ?_) LiftBitPieceSites.match_pieces
   by_cases isOpen : op ∈ binaryOpen
   · exact left op isOpen
   · simp only [binaryOpcodes, binaryOpen, List.mem_cons, List.not_mem_nil, or_false] at inside isOpen
