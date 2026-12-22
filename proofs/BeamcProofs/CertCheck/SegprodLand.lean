@@ -2,7 +2,10 @@ import BeamcProofs.CertCheck.CutHopTgt
 import BeamcProofs.CertCheck.SegprodLabelPos
 import BeamcProofs.CertCheck.SegprodCont
 import BeamcProofs.CertCheck.SegprodRi
+import BeamcProofs.CertCheck.CovIter
+import BeamcProofs.CertCheck.TailFirst
 import BeamcProofs.Sim.F0.CertPinned
+import BeamcProofs.Sim.F0.Frame
 import BeamcProofs.Sim.MachToIsa.Effects
 
 /-!
@@ -800,7 +803,8 @@ theorem land_call {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiT
 /-- **What `CallLand` needs of a silent step's call** (named premises, P4): its result is a `Step`
 at a falling-through local op or a frame op (a silent walk step's kinds, `Float` / `Stutter` /
 `Join`: every call op pushes a walk event), and its register roles are the target's with `ctx`
-neither SP, the link register, a saved CSR, nor written (`P`: cert why 62). -/
+neither SP, the link register nor a saved CSR (`landPrem_ri` / `landPrem_sv`, from `produce`), and
+in `P`, the registers the function never writes (`pinned`: cert why 62). -/
 structure LandPrem {World : Type} (X : CutWalk.CutCtx World) (P : List Nat)
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
     (c : SegprodTrace.Call mf sigs atoms) : Prop where
@@ -833,7 +837,8 @@ theorem landPrem_not_landsZero {World : Type} {X : CutWalk.CutCtx World} {P : Li
 
 /-- **The register conjuncts of `LandPrem` from `produce`** (`SegprodRi.ri_of_produce`): on
 x86-64, every call of the producer's table (its state `c.pB` with `p0`'s roles, `Rest`) reads SP
-as `rsp` and `ctx` as `r15`, which is not SP and there is no link register. -/
+as `rsp` and `ctx` as `r15`, which is not SP and there is no link register (`produce` accepts no
+other target, `SegprodRi.produce_target`). -/
 theorem landPrem_ri {World : Type} {X : CutWalk.CutCtx World} (harch : X.arch = Arch.x86)
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
     {ar arF : BeamcCore.Opt.ssa_sym.sym.Arena} {target : BeamcCore.Opt.Target} {nb : Usize}
@@ -849,6 +854,24 @@ theorem landPrem_ri {World : Type} {X : CutWalk.CutCtx World} (harch : X.arch = 
   refine ⟨hs, ?_, fun lr slot hl => ?_⟩
   · rw [hc]; simp [Arch.x86]
   · simp [Arch.x86] at hl
+
+/-- **`LandPrem.sv` from `produce`**: on x86-64 (the only target `produce` accepts,
+`SegprodRi.produce_target`) no function saves `ctx`: the saved CSRs are chosen from the target's
+`csrs` (`rbx`, `rbp`, `r12`), and `ctx` is `r15`. -/
+theorem landPrem_sv {World : Type} {X : CutWalk.CutCtx World} (harch : X.arch = Arch.x86)
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    {ar arF : BeamcCore.Opt.ssa_sym.sym.Arena} {target : BeamcCore.Opt.Target} {nb : Usize}
+    {out : mach_verify.segprod.SegOut} {p0 : mach_verify.segprod.Prod}
+    (h : mach_verify.segprod.produce ar mf target nb sigs atoms = Result.ok (.Ok out, arF))
+    (hri : ∃ ri, BeamcCore.CertCheck.mach.reg_info target = Result.ok ri ∧
+      mach_verify.segprod.regs_of ri = Result.ok p0.ri)
+    {c : SegprodTrace.Call mf sigs atoms} (hrest : SegprodTrace.Rest p0 c.pB) :
+    c.pB.ri.ctx.val ∉ X.prog.saved X.arch X.func := by
+  obtain ⟨-, hc⟩ := SegprodRi.ri_of_produce h hri
+  rw [harch, hrest.ri, hc]
+  intro hm
+  have hx := (BeamcProofs.Sim.F0.savedCsrs_sublist _ _).subset hm
+  simp [Arch.x86] at hx
 
 /-- **`sil` from the inversion (7)** (`AbsorbLJ`: the absorbed calls of a silent step are `Label` /
 `Jmp` only) and (1) / (2) (`LabelsBelow`, `LabelsUnique`, `produce_labels_below_unique` on #2071):
@@ -896,7 +919,7 @@ theorem callLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
   have he : e = (c.pos.val + 1, c.sp') := by
     have := hx; simp only [SegprodTrace.Call.exit, hr] at this; exact (Option.some.inj this).symm
   subst he
-  obtain ⟨c2, e2, hc2, hx2, ha2⟩ := sel c hc
+  obtain ⟨c2, e2, hc2, hx2, ha2, -⟩ := sel c hc
   rw [hc'] at hc2
   obtain rfl := Option.some.inj hc2
   rw [hx] at hx2
@@ -920,6 +943,34 @@ theorem callLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
       T.st T.ev k n hstep hfun hsv aN ha2 hctx hsp hen un cont
   refine ⟨by rw [h2, hfx], h3, h4, h5, h6, ?_⟩
   rw [← hfx]; exact h7
+
+/-- **A silent step is no `Jcc`'s cut edge**: the edge is an `End`, a walk event. -/
+theorem not_edgeStep {W : CutWalk.SegCalls} {ci : Usize} {s : opt_verify.seg.Segment}
+    {choices : Slice U32} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
+    (I : SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 s.steps.val W.arF (W.C ci))
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y y') (hr : y'.2.2.2.2 = true)
+    {c : SegprodTrace.Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some c) :
+    ¬ CutWalk.EdgeStep W c y.2.2.1.step.val := by
+  rintro ⟨hd, -, b, hb, hbk⟩
+  obtain ⟨stp, hstp, -⟩ := CutWalk.iter_silent_next hi hr
+  have hk : stp.kind = .Float ∨ stp.kind = .Stutter ∨ stp.kind = .Join := by
+    have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+    rcases y with ⟨ar, st, cur, ev, run⟩
+    rcases y' with ⟨ar', st', cur', ev', run'⟩
+    simp only at hy hr
+    subst hy hr
+    exact CovIter.iter_run_kind s choices stp hi hstp
+  obtain ⟨c', hc', o, -⟩ := I.get _ _ hstp
+  rw [hc] at hc'
+  cases hc'
+  cases o with
+  | stepped hs _ _ _ => rw [hd] at hs; cases hs
+  | inCall _ hb' same _ =>
+    rw [hb] at hb'
+    cases hb'
+    have e := SegprodTrace.kind_of_skel same.1 (fun _ _ _ h => by rw [hbk] at h; cases h)
+    rw [e, hbk] at hk
+    simp at hk
 
 /-- **P4's selection `TgtSel` from the producer's table**: below `E k` the walk's next step is
 one more of the current call's (`staySel_of`), at `E k` it is another call's, reached from where
@@ -959,15 +1010,15 @@ theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
       (∀ j, k.1 < j → j ≤ k.1 + n → ¬ B j) ∧ B (k.1 + n + 1))
     (notail : k.2 < E k.1 → ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ CutWalk.TailRes W c)
     (pin : CutWalk.EntryPin)
-    (diff : k.2 = E k.1 → (∀ c c', W.C ci y.2.2.1.step.val = some c →
+    (diff : y'.2.2.2.2 = true → k.2 = E k.1 → (∀ c c', W.C ci y.2.2.1.step.val = some c →
         W.C ci y'.2.2.1.step.val = some c' → c' ≠ c) ∨
       ((∃ c, W.C ci y.2.2.1.step.val = some c ∧ CutWalk.TailRes W c) ∧
         CutWalk.TailLand X W pin ci y y' (T.st k.1) (T.st k'.1))) :
     CutWalk.TgtSel X W T E pin ci k k' y y' := by
   intro hr
-  refine ⟨fun hlt => ⟨CutWalk.staySel_of I hi hr (hnx hr) (same hlt), notail hlt⟩,
-    fun heq => ?_⟩
-  rcases diff heq with dne | tl
+  refine ⟨fun hlt => ⟨CutWalk.staySel_of I hi hr (hnx hr) (same hlt),
+    fun c hc => ⟨notail hlt c hc, not_edgeStep I hi hr hc⟩⟩, fun heq => ?_⟩
+  rcases diff hr heq with dne | tl
   swap
   · exact .inr tl
   have ms := CutWalk.moveSel_of I hi hr (hnx hr) dne
