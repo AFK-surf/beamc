@@ -12,8 +12,9 @@ resume at the next op), and the op at each state follows from the ops before it 
 
 From a `Jcc` to a cold stub, on both sides of the branch:
 
-* `stub_inside`: every state before the run is at the stub's `back` label is in the same function,
-  and a runtime call there is a yield, an allocation or a stack growth (LV's `stubQuiet`);
+* `stub_inside`: every state before the run is at the stub's `back` label is in the same function, at
+  one of the stub's ops: no branch, and a runtime call there is a yield, an allocation or a stack
+  growth (LV's `stubQuiet`);
 * `stub_back`: a run that goes on for ever is at `Label back` after finitely many steps (LV's `back`).
 
 Premises: the producer's label positions are the program's (`LabelsAgree`, `NoLabelNone`), and the
@@ -266,7 +267,8 @@ theorem stub_around (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops
         exact ⟨_, h1', .inr (.inr (.inr (.inr ⟨_, rfl⟩)))⟩
 
 /-- **Between the branch and `back`** (`stubQuiet`): a state the run comes to before `Label back` is
-in the function, and a runtime call there is a yield, an allocation or a stack growth. -/
+in the function, at one of the stub's ops; so it is at no `Jcc` (`StubOp.not_jcc`), and a runtime call
+there is a yield, an allocation or a stack growth (`callee_of_stubOp`). -/
 theorem stub_inside (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.val)
     {l : Std.U32} {stub : mach_verify.segprod.Stub}
     (hst : mach_verify.segprod.stub_at p mf l = ok (some stub)) {f : Nat}
@@ -277,8 +279,7 @@ theorem stub_inside (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops
     (hs : Steps arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime st J)
     (hJ : 0 < J)
     (out : ∀ m, 0 < m → m ≤ J → prog.opAt (st m).func (st m).m.pc ≠ some (.Label stub.back)) :
-    (st J).func = f ∧ ∀ {tbl : AbiTable W} {cal}, tbl.calleeAt prog (st J).func (st J).m.pc = some cal →
-      StubCallee cal := by
+    (st J).func = f ∧ ∃ op, prog.opAt (st J).func (st J).m.pc = some op ∧ StubOp p op := by
   obtain ⟨N, HN⟩ := stub_around (arch := arch) (abi := abi) (runtime := runtime) (W := W)
     (thunkOf := thunkOf) (unpack := unpack) (exportOf := exportOf) hla hnone hst hops
   obtain ⟨n, hn, -, hf, hso, hb⟩ := HN st J c hf0 h0 hgo hs
@@ -288,7 +289,7 @@ theorem stub_inside (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops
       ((opAt_of hops (hf n (by omega) (Nat.le_refl n))).trans (hb (by omega)))
   have hfJ := hf J (Nat.le_refl J) (by omega)
   obtain ⟨op, hop, hsop⟩ := hso J hJ (Nat.le_refl J) hlt
-  exact ⟨hfJ, fun hc => callee_of_stubOp ((opAt_of hops hfJ).trans hop) hsop hc⟩
+  exact ⟨hfJ, op, (opAt_of hops hfJ).trans hop, hsop⟩
 
 /-- **A run that goes on comes back** (`back`). -/
 theorem stub_back (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.val)
