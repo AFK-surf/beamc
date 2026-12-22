@@ -53,23 +53,29 @@ def LeavesIn (P : Nat → Prop) (ar : Arena) : Prop :=
   ∀ (i : Nat) (n : BeamcCore.Opt.ssa_sym.sym.Node) (r : U32), ar.nodes.val[i]? = some n →
     certcheck_mach.leaf n = ok (some (.Reg r)) → P r.val
 
+/-- The fields no step of the walk changes after the start (beside the regions): the heap register's
+name and the unboxed lanes. -/
+abbrev fixedF (st : MState) : U32 × alloc.vec.Vec Bool := (st.heap_reg, st.unboxed)
+
 /-- `RegsIn`, and the state's heap register (read by a collection) is `NONE` or satisfies `P`. -/
 def SIn (P : Nat → Prop) (st : MState) : Prop :=
   RegsIn P st ∧ (st.heap_reg = ssa_sym.sym.NONE ∨ P st.heap_reg.val)
 
-/-- The arena grows; with the later arena's leaves allowed, `SIn` passes along. -/
+/-- The arena grows; with the later arena's leaves allowed, `SIn` passes along; the fixed fields stay. -/
 def KS (P : Nat → Prop) (a b : Arena × MState) : Prop :=
-  Grow a b ∧ (LeavesIn P b.1 → SIn P a.2 → SIn P b.2)
+  Grow a b ∧ (LeavesIn P b.1 → SIn P a.2 → SIn P b.2) ∧ fixedF b.2 = fixedF a.2
 
 theorem LeavesIn.of_prefix {P : Nat → Prop} {ar ar' : Arena} (pre : ar.nodes.val <+: ar'.nodes.val)
     (h : LeavesIn P ar') : LeavesIn P ar :=
   fun i n r hn hl => h i n r (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hn) hl
 
-theorem ks_refl (P : Nat → Prop) (a : Arena × MState) : KS P a a := ⟨⟨List.prefix_refl _, id⟩, fun _ h => h⟩
+theorem ks_refl (P : Nat → Prop) (a : Arena × MState) : KS P a a :=
+  ⟨⟨List.prefix_refl _, id⟩, fun _ h => h, rfl⟩
 
 theorem ks_trans {P : Nat → Prop} {a b c : Arena × MState} (h1 : KS P a b) (h2 : KS P b c) :
     KS P a c :=
-  ⟨grow_trans h1.1 h2.1, fun lc sa => h2.2 lc (h1.2 (lc.of_prefix h2.1.1) sa)⟩
+  ⟨grow_trans h1.1 h2.1, fun lc sa => h2.2.1 lc (h1.2.1 (lc.of_prefix h2.1.1) sa),
+    h2.2.2.trans h1.2.2⟩
 
 /-- `SIn` passes to a state whose registers are old ones or allowed, with the same heap register. -/
 theorem sIn_of {P : Nat → Prop} {st st' : MState} (hh : st'.heap_reg = st.heap_reg)
@@ -85,8 +91,8 @@ theorem sIn_same {P : Nat → Prop} {st st' : MState} (hr : st'.regs = st.regs)
   sIn_of hh (fun q y hq => .inr ⟨y, by unfold RegHolds at hq ⊢; rw [hr] at hq; exact hq⟩) h
 
 theorem ks_same {P : Nat → Prop} {a b : Arena × MState} (g : Grow a b) (hr : b.2.regs = a.2.regs)
-    (hh : b.2.heap_reg = a.2.heap_reg) : KS P a b :=
-  ⟨g, fun _ s => sIn_same hr hh s⟩
+    (hh : fixedF b.2 = fixedF a.2) : KS P a b :=
+  ⟨g, fun _ s => sIn_same hr (congrArg Prod.fst hh) s, hh⟩
 
 /-! ## The register table's primitives -/
 
@@ -94,13 +100,13 @@ theorem ks_same {P : Nat → Prop} {a b : Arena × MState} (g : Grow a b) (hr : 
 theorem reg_get_keys {ar ar' : Arena} {st st' : MState} {r x : U32}
     (h : certcheck_mach.reg_get ar st r = ok (x, ar', st')) :
     (ar.nodes.val <+: ar'.nodes.val ∧ (ar.overflow = true → ar'.overflow = true)) ∧
-    st'.heap_reg = st.heap_reg ∧ ∀ q y, RegHolds st' q y → q = r.val ∨ ∃ y', RegHolds st q y' := by
+    fixedF st' = fixedF st ∧ ∀ q y, RegHolds st' q y → q = r.val ∨ ∃ y', RegHolds st q y' := by
   have ins : ∀ (i : Usize), (do
         let (x, ar1) ← ssa_sym.sym.Arena.impl.fresh ar
         let v ← certcheck_word.insert_pair st.regs i (r, x)
         ok (x, ar1, { st with regs := v })) = ok (x, ar', st') →
       (ar.nodes.val <+: ar'.nodes.val ∧ (ar.overflow = true → ar'.overflow = true)) ∧
-      st'.heap_reg = st.heap_reg ∧ ∀ q y, RegHolds st' q y → q = r.val ∨ ∃ y', RegHolds st q y' := by
+      fixedF st' = fixedF st ∧ ∀ q y, RegHolds st' q y → q = r.val ∨ ∃ y', RegHolds st q y' := by
     intro i h
     obtain ⟨⟨x1, ar1⟩, hf, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨pre, ovf, -⟩ := BeamcProofs.CertCheck.Rebuild.fresh_grow hf
@@ -134,11 +140,11 @@ theorem reg_get_keys {ar ar' : Arena} {st st' : MState} {r x : U32}
 
 /-- **`reg_set` adds at most register `r`.** -/
 theorem reg_set_keys {st st' : MState} {r x : U32} (h : certcheck_mach.reg_set st r x = ok st') :
-    st'.heap_reg = st.heap_reg ∧ ∀ q y, RegHolds st' q y → q = r.val ∨ ∃ y', RegHolds st q y' := by
+    fixedF st' = fixedF st ∧ ∀ q y, RegHolds st' q y → q = r.val ∨ ∃ y', RegHolds st q y' := by
   have ins : ∀ (i : Usize), (do
         let v ← certcheck_word.insert_pair st.regs i (r, x)
         ok { st with regs := v }) = ok st' →
-      st'.heap_reg = st.heap_reg ∧ ∀ q y, RegHolds st' q y → q = r.val ∨ ∃ y', RegHolds st q y' := by
+      fixedF st' = fixedF st ∧ ∀ q y, RegHolds st' q y → q = r.val ∨ ∃ y', RegHolds st q y' := by
     intro i h
     obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h
@@ -284,13 +290,18 @@ theorem ks_rebuild (P : Nat → Prop) (R : Reads) {ar ar' : Arena} {st st' : MSt
     (h : certcheck_mach.rebuild ar st memo x = ok (r, ar', st')) : KS P (ar, st) (ar', st') := by
   have g : Grow (ar, st) (ar', st') :=
     grow_of_step (BeamcProofs.CertCheck.MemLeaf.rebuildSound R ar st memo x r ar' st' h).1
-  refine ⟨g, fun lv s => ?_⟩
+  refine ⟨g, fun lv s => ?_, ?_⟩
+  swap
+  · rcases rebuild_keys h with e | ⟨n, rg, -, -, hg⟩ | ⟨-, -, e⟩
+    · subst e; rfl
+    · exact (reg_get_keys hg).2.1
+    · subst e; rfl
   rcases rebuild_keys h with e | ⟨n, rg, hn, hl, hg⟩ | ⟨-, -, e⟩
   · subst e; exact s
   · obtain ⟨-, hh, hk⟩ := reg_get_keys hg
     have prg : P rg.val :=
       lv x.val n rg (BeamcProofs.CertCheck.AddSound.prefix_getElem? g.1 hn) hl
-    exact sIn_of hh (fun q y hq => by
+    exact sIn_of (congrArg Prod.fst hh) (fun q y hq => by
       rcases hk q y hq with rfl | o
       · exact .inl prg
       · exact .inr o) s
@@ -472,15 +483,15 @@ theorem ks_loop0 (P : Nat → Prop) (R : Reads) {ar : Arena} {st : MState} {ws :
 /-- **Loop 1 of `apply_writes` adds only the registers the writes name.** -/
 theorem loop1_keys {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc.vec.Vec U32}
     {ok1 : Bool} (h : certcheck_mach.apply_writes_loop1 st1 ws vals addrs ok1 0#usize = ok st2) :
-    st2.heap_reg = st1.heap_reg ∧ ∀ q y, RegHolds st2 q y →
+    fixedF st2 = fixedF st1 ∧ ∀ q y, RegHolds st2 q y →
       (∃ k, ∃ hk : k < ws.val.length, ∃ rr, ws.val[k].loc = .Reg rr ∧ rr.val = q) ∨
         ∃ y', RegHolds st1 q y' := by
   unfold certcheck_mach.apply_writes_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun x : MState × Usize => x.1.heap_reg = st1.heap_reg ∧ ∀ q y, RegHolds x.1 q y →
+    (fun x : MState × Usize => fixedF x.1 = fixedF st1 ∧ ∀ q y, RegHolds x.1 q y →
       (∃ k, ∃ hk : k < ws.val.length, ∃ rr, ws.val[k].loc = .Reg rr ∧ rr.val = q) ∨
         ∃ y', RegHolds st1 q y')
-    (fun st => st.heap_reg = st1.heap_reg ∧ ∀ q y, RegHolds st q y →
+    (fun st => fixedF st = fixedF st1 ∧ ∀ q y, RegHolds st q y →
       (∃ k, ∃ hk : k < ws.val.length, ∃ rr, ws.val[k].loc = .Reg rr ∧ rr.val = q) ∨
         ∃ y', RegHolds st1 q y') ?cont ?done _ _ ?init h
   case init => exact ⟨rfl, fun q y hq => .inr ⟨y, hq⟩⟩
@@ -549,7 +560,8 @@ theorem ks_applyWrites (P : Nat → Prop) (R : Reads) {ar ar' : Arena} {st st' :
   obtain ⟨-, rfl, rfl⟩ := e
   have k0 := ks_loop0 P R h0
   obtain ⟨hh, hk⟩ := loop1_keys h1
-  refine ks_trans k0 ⟨⟨List.prefix_refl _, id⟩, fun _ s => sIn_of hh (fun q y hq => ?_) s⟩
+  refine ks_trans k0 ⟨⟨List.prefix_refl _, id⟩,
+    fun _ s => sIn_of (congrArg Prod.fst hh) (fun q y hq => ?_) s, hh⟩
   rcases hk q y hq with ⟨k, hk', rr, hl, rfl⟩ | o
   · exact .inl (hw k hk' rr hl)
   · exact .inr o
@@ -663,7 +675,7 @@ theorem ks_resolveEnd (P : Nat → Prop) (R : Reads) {ar ar' : Arena} {st st' : 
 /-! ## Collections, epochs, barriers -/
 
 theorem newEpoch_keys {s s' : MState} (h : certcheck_mach.new_epoch s = ok s') :
-    s'.regs = s.regs ∧ s'.heap_reg = s.heap_reg := by
+    s'.regs = s.regs ∧ fixedF s' = fixedF s := by
   unfold certcheck_mach.new_epoch at h
   obtain ⟨ep, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨er, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -776,7 +788,7 @@ theorem ks_gcBoundary (P : Nat → Prop) (R : Reads) {ar ar2 : Arena} {st st2 : 
     have e1 := (hreg j hj1 hj).1
     exact ⟨_, st1.regs.val[j], List.getElem_mem hj1, by rw [← e1]; exact h1, rfl⟩
   exact ks_trans k0 ⟨⟨g1.1.trans fg.1, fun hh => fg.2.1 (g1.2 hh)⟩,
-    fun _ s => sIn_of (st := st1) rfl (fun q y hq => .inr (keys q y hq)) s⟩
+    fun _ s => sIn_of (st := st1) rfl (fun q y hq => .inr (keys q y hq)) s, rfl⟩
 
 set_option maxHeartbeats 3000000 in
 /-- **`apply_gc` moves along `KS`**: the boundary, a new epoch, and a read of the state's heap
@@ -820,7 +832,7 @@ theorem ks_applyGc (P : Nat → Prop) (R : Reads) {ar arF : Arena} {st stF : MSt
         simp only [Prod.mk.injEq] at e
         obtain ⟨-, rfl, rfl⟩ := e
         obtain ⟨gg, hh, hk⟩ := reg_get_keys hrg
-        refine ks_trans (k1 c (alloc.vec.Vec.len c)) ⟨⟨gg.1, gg.2⟩, fun _ s => ?_⟩
+        refine ks_trans (k1 c (alloc.vec.Vec.len c)) ⟨⟨gg.1, gg.2⟩, fun _ s => ?_, hh⟩
         have hP : P st4.heap_reg.val :=
           s.2.resolve_left (fun e => by
             have e' : st4.heap_reg = ssa_sym.sym.NONE := e
@@ -830,7 +842,7 @@ theorem ks_applyGc (P : Nat → Prop) (R : Reads) {ar arF : Arena} {st stF : MSt
           · exact hP
           · exact s.1 q y' h'
         · show P st5.heap_reg.val
-          rw [hh]; exact hP
+          rw [show st5.heap_reg = st4.heap_reg from congrArg Prod.fst hh]; exact hP
       · have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨-, rfl, rfl⟩ := e
@@ -915,13 +927,13 @@ set_option maxHeartbeats 3000000 in
 theorem fbLoop2_keys {ws : alloc.vec.Vec opt_verify.seg.Write} {ar ar' : Arena} {st st' : MState}
     {ok1 ok2 : Bool} {j : Usize}
     (h : certcheck_mach.finish_barrier_loop2 ar st ws ok1 j = ok (ar', st', ok2)) :
-    st'.heap_reg = st.heap_reg ∧ ∀ q y, RegHolds st' q y →
+    fixedF st' = fixedF st ∧ ∀ q y, RegHolds st' q y →
       (∃ w ∈ ws.val, ∃ rr, w.loc = .Reg rr ∧ rr.val = q) ∨ ∃ y', RegHolds st q y' := by
   unfold certcheck_mach.finish_barrier_loop2 at h
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun x : Arena × MState × Bool × Usize => x.2.1.heap_reg = st.heap_reg ∧ ∀ q y, RegHolds x.2.1 q y →
+    (fun x : Arena × MState × Bool × Usize => fixedF x.2.1 = fixedF st ∧ ∀ q y, RegHolds x.2.1 q y →
       (∃ w ∈ ws.val, ∃ rr, w.loc = .Reg rr ∧ rr.val = q) ∨ ∃ y', RegHolds st q y')
-    (fun y : Arena × MState × Bool => y.2.1.heap_reg = st.heap_reg ∧ ∀ q y', RegHolds y.2.1 q y' →
+    (fun y : Arena × MState × Bool => fixedF y.2.1 = fixedF st ∧ ∀ q y', RegHolds y.2.1 q y' →
       (∃ w ∈ ws.val, ∃ rr, w.loc = .Reg rr ∧ rr.val = q) ∨ ∃ y'', RegHolds st q y'')
     ?cont ?done _ _ ⟨rfl, fun q y hq => .inr ⟨y, hq⟩⟩ h
   case done =>
@@ -1067,7 +1079,9 @@ theorem ks_finishBarrier (P : Nat → Prop) (R : Reads) {ar ar' : Arena}
         obtain ⟨hr2, hh2⟩ := newEpoch_keys hn
         have g := BeamcProofs.CertCheck.CutWalk.finishBarrier_loop2_grow hl
         obtain ⟨hh3, hk3⟩ := fbLoop2_keys hl
-        refine ks_trans k1 ⟨⟨g.1, g.2⟩, fun _ s => sIn_of (hh3.trans hh2) (fun q y hq => ?_) s⟩
+        refine ks_trans k1 ⟨⟨g.1, g.2⟩, fun _ s =>
+          sIn_of (congrArg Prod.fst (hh3.trans hh2)) (fun q y hq => ?_) s,
+          hh3.trans hh2⟩
         rcases hk3 q y hq with ⟨w, hw, rr, hl', rfl⟩ | ⟨y', e', he', h1', h2'⟩
         · exact .inl (hWs w hw rr hl')
         · exact .inr ⟨y', e', by rw [← hr2]; exact he', h1', h2'⟩
@@ -1380,6 +1394,15 @@ theorem regsIn_run (P : Nat → Prop) (R : Reads) {s : opt_verify.seg.Segment}
     {ps : certcheck_mach.path_check.P} (h : BeamcProofs.CertCheck.CutWalk.WalkRun s choices x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID)
     (hW : SegWritesIn P s) (hL : LeavesIn P y.1) (h0 : SIn P x0.2.1) : SIn P y.2.1 :=
-  (walkRun_ks P R h hy hW).2 hL h0
+  (walkRun_ks P R h hy hW).2.1 hL h0
+
+/-- **The walk keeps the unboxed lanes** (`MState.unboxed`, set once at its start). -/
+theorem unboxed_run (R : Reads) {s : opt_verify.seg.Segment}
+    {choices : Slice U32} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ps : certcheck_mach.path_check.P} (h : BeamcProofs.CertCheck.CutWalk.WalkRun s choices x0 ps0 n y ps)
+    (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
+    y.2.1.unboxed = x0.2.1.unboxed :=
+  congrArg Prod.snd (walkRun_ks (fun _ => True) R h hy (fun _ _ _ _ _ _ _ => trivial)).2.2
 
 end BeamcProofs.CertCheck.RegsIn
