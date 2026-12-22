@@ -535,9 +535,8 @@ theorem callInd_goto {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (
     simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Goto.injEq,
       reduceCtorEq, false_and] at e)
   obtain ⟨rfl, -⟩ := e
-  rename_i hq
   have := UScalar.add_equiv c.pos 1#usize
-  rw [hq] at this
+  rw [‹c.pos + 1#usize = ok _›] at this
   simp at this
   omega
 
