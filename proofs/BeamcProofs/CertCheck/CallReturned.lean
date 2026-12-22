@@ -230,7 +230,7 @@ theorem onlyRet_bifDirect {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
     {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
     (h : mach_verify.segprod.call_bif_direct p mf atoms ar pos s = ok (.Ok (.Step kind ws), ar')) :
     BarRetReg.OnlyRets [UScalar.cast .U32 p.ri.cret] ws.val := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, ws', -, -, -, hcc, -, -, e⟩ :=
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ws', _, _, _, hcc, _, _, e⟩ :=
     BeamcProofs.RouteB.E2.call_bif_direct_ok h
   cases e
   exact BarRetReg.callClobbers_onlyRets hcc
@@ -242,7 +242,7 @@ theorem onlyRet_primQuery {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
     {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
     (h : mach_verify.segprod.prim_query_call p mf ar pos s row key n = ok (.Ok (.Step kind ws), ar')) :
     BarRetReg.OnlyRets [UScalar.cast .U32 p.ri.cret] ws.val := by
-  obtain ⟨-, -, -, -, ws', -, -, hcc, -, e⟩ := BeamcProofs.RouteB.E2.prim_query_call_ok h
+  obtain ⟨_, _, _, _, ws', _, _, hcc, _, e⟩ := BeamcProofs.RouteB.E2.prim_query_call_ok h
   cases e
   exact BarRetReg.callClobbers_onlyRets hcc
 
