@@ -244,13 +244,13 @@ variable {s : opt_verify.seg.Segment} {ar ar1 ar' arA : Arena} {st st' stA st2 s
 
 /-- A write with a value is of a return register. -/
 theorem written_ret (run : FinishRun s ar1 st step results terms ar' st' stp ws c arA stA st2 v st3)
-    (only : OnlyRets rets stp.writes.val) {j r : Nat} (hj : j < ws.val.length) (hw : WritesReg ws.val j r)
+    (onlyR : OnlyRets rets stp.writes.val) {j r : Nat} (hj : j < ws.val.length) (hw : WritesReg ws.val j r)
     (hv : ws.val[j].val ≠ ssa_sym.sym.NONE) : ∃ q ∈ rets, q.val = r := by
   obtain ⟨-, -, -, -, -, -, hlen, hall, -, -, -⟩ := run
   have hj' : j < stp.writes.val.length := hlen ▸ hj
   obtain ⟨hloc, hnone, -⟩ := hall j hj hj'
   obtain ⟨_, r', hl, rfl⟩ := hw
-  obtain ⟨q, hq, hql⟩ := only _ (List.getElem_mem hj') (fun e => hv (hnone
+  obtain ⟨q, hq, hql⟩ := onlyR _ (List.getElem_mem hj') (fun e => hv (hnone
     (e.trans BeamcProofs.CertCheck.SegCheckSound.seg_none_eq)))
   rw [← hloc, hl] at hql
   cases hql
@@ -258,11 +258,11 @@ theorem written_ret (run : FinishRun s ar1 st step results terms ar' st' stp ws 
 
 /-- **A register that holds a result after the barrier, and not before, is a return register.** -/
 theorem result_ret (R : Reads) (run : FinishRun s ar1 st step results terms ar' st' stp ws c arA stA st2 v st3)
-    (only : OnlyRets rets stp.writes.val) (no' : ar'.overflow = false) (ba : Below (ar1, st))
+    (onlyR : OnlyRets rets stp.writes.val) (no' : ar'.overflow = false) (ba : Below (ar1, st))
     (sm : ar1.nodes.val.length ≤ 4294967295) {r : Nat} {y : U32} (hold : ¬ RegHolds st r y.val)
     (hy1 : y.val < ar1.nodes.val.length) (hr : RegHolds st' r y.val) : ∃ q ∈ rets, q.val = r := by
   obtain ⟨j, hj, hw, hv⟩ := BeamcProofs.CertCheck.RetWord.written_old R run no' ba hold hy1 hr
-  refine written_ret run only hj hw fun hn => ?_
+  refine written_ret run onlyR hj hw fun hn => ?_
   rw [hv] at hn
   have : y.val = 4294967295 := by rw [hn]; exact BeamcProofs.CertCheck.Coh.none_val
   omega
@@ -270,7 +270,7 @@ theorem result_ret (R : Reads) (run : FinishRun s ar1 st step results terms ar' 
 /-- A new `Fresh` result (`BarParts`: a paired result is a value node, `valsVal`) is held by a return register. -/
 theorem newResult_ret (R : Reads) {vals res : List U32}
     (run : FinishRun s ar1 st step results terms ar' st' stp ws c arA stA st2 v st3)
-    (only : OnlyRets rets stp.writes.val) (l1 : TgtBarrier.L1Inv ar vals ar1 res)
+    (onlyR : OnlyRets rets stp.writes.val) (l1 : TgtBarrier.L1Inv ar vals ar1 res)
     (valsVal : ∀ t ∈ vals, ∃ k, ar.nodes.val[t.val]? = some (.Val k)) (ba : Below (ar, st))
     (no' : ar'.overflow = false) (no1 : ar1.overflow = false) (sm : ar1.nodes.val.length ≤ 4294967295)
     {r : Nat} {t : U32} (ht : t ∈ res) (hf : ∃ k, ar1.nodes.val[t.val]? = some (.Fresh k))
@@ -286,7 +286,7 @@ theorem newResult_ret (R : Reads) {vals res : List U32}
   have ba1 : Below (ar1, st) :=
     ⟨ba.1, fun r x hr => lt_of_lt_of_le (ba.2.1 r x hr) l1.1.length_le,
       ba.2.2.imp id fun hf => lt_of_lt_of_le hf l1.1.length_le⟩
-  refine result_ret R run only no' ba1 sm (fun h => ?_) new.2 hr
+  refine result_ret R run onlyR no' ba1 sm (fun h => ?_) new.2 hr
   have := ba.2.1 r t.val h
   have := new.1
   omega
@@ -295,7 +295,7 @@ theorem newResult_ret (R : Reads) {vals res : List U32}
 a term in the view after the call. -/
 theorem retTerm_of (R R' : Reads) {vals res : List U32} {tm : List U32} {view' : BeamcProofs.Sim.HeapView}
     (run : FinishRun s ar1 st step results terms ar' st' stp ws c arA stA st2 v st3)
-    (only : OnlyRets rets stp.writes.val) (l1 : TgtBarrier.L1Inv ar vals ar1 res)
+    (onlyR : OnlyRets rets stp.writes.val) (l1 : TgtBarrier.L1Inv ar vals ar1 res)
     (valsVal : ∀ t ∈ vals, ∃ k, ar.nodes.val[t.val]? = some (.Val k)) (ba : Below (ar, st))
     (no' : ar'.overflow = false) (no1 : ar1.overflow = false) (sm : ar1.nodes.val.length ≤ 4294967295)
     (tsub : ∀ t ∈ tm, t ∈ res)
@@ -303,7 +303,7 @@ theorem retTerm_of (R R' : Reads) {vals res : List U32} {tm : List U32} {view' :
     ∀ (r : Nat) (t : U32), t ∈ tm → (∃ k, ar1.nodes.val[t.val]? = some (.Fresh k)) → RegHolds st' r t.val →
       ∃ x, BeamcProofs.Sim.LaneRepr view' .Term (R'.reg r) x := by
   intro r t ht hf hr
-  obtain ⟨q, hq, rfl⟩ := newResult_ret R run only l1 valsVal ba no' no1 sm (tsub t ht) hf hr
+  obtain ⟨q, hq, rfl⟩ := newResult_ret R run onlyR l1 valsVal ba no' no1 sm (tsub t ht) hf hr
   exact row q hq
 
 end

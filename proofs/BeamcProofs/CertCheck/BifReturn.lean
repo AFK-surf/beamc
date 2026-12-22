@@ -266,8 +266,8 @@ theorem callBif_both {σ : State World} {σt σt' : MachEv.State World}
     (reads : (args.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some vs)
     (notApply : X.runtime.isApply m.val fn.val vs.length = false)
     (builtin : X.code.exports m.val fn.val vs.length = .builtin) {tr : Trace} {w₁ : World}
-    {argWord : Nat → BitVec 64} {ret : BitVec 64} {arity : Nat} {as : List FullVal} {v : FullVal}
-    (back : BifBack X.arch X.prog X.runtime σt σt' tr w₁ argWord ret m.val fn.val arity as v)
+    {argWord : Nat → BitVec 64} {ret : BitVec 64} {arity : Nat} {us : List FullVal} {v : FullVal}
+    (back : BifBack X.arch X.prog X.runtime σt σt' tr w₁ argWord ret m.val fn.val arity us v)
     {admitted : Nat → Nat → Nat → Prop} (fl : X.runtime.FetchLocal admitted) (adm : admitted m.val fn.val arity)
     (ahead : Ahead X.runtime X.arch X.prog σ σt) (hmod : X.prog.modAtom σt.func = X.m)
     (same : ArgsRepr (heapView X.arch X.prog σt) ((List.range arity).map argWord) vs) :
@@ -291,8 +291,8 @@ theorem tailBif_both {σ : State World} {σt σt' : MachEv.State World}
     (reads : (args.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some vs)
     (notApply : X.runtime.isApply m.val fn.val vs.length = false)
     (builtin : X.code.exports m.val fn.val vs.length = .builtin) {tr : Trace} {w₁ : World}
-    {argWord : Nat → BitVec 64} {ret : BitVec 64} {arity : Nat} {as : List FullVal} {v : FullVal}
-    (back : BifBack X.arch X.prog X.runtime σt σt' tr w₁ argWord ret m.val fn.val arity as v)
+    {argWord : Nat → BitVec 64} {ret : BitVec 64} {arity : Nat} {us : List FullVal} {v : FullVal}
+    (back : BifBack X.arch X.prog X.runtime σt σt' tr w₁ argWord ret m.val fn.val arity us v)
     {admitted : Nat → Nat → Nat → Prop} (fl : X.runtime.FetchLocal admitted) (adm : admitted m.val fn.val arity)
     (ahead : Ahead X.runtime X.arch X.prog σ σt) (hmod : X.prog.modAtom σt.func = X.m)
     (same : ArgsRepr (heapView X.arch X.prog σt) ((List.range arity).map argWord) vs) :
