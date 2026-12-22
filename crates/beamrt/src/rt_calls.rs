@@ -29,7 +29,7 @@
 //! `Shared`, `Runtime` and `Scheduler` apart without `..`, as `port::world` and `ets::world` do theirs, so a new field does not compile until it has a place, and
 //! `every_static_is_classified` fails on a `static` or `thread_local!` that [`STATICS`] does not name.
 
-use crate::process::{Process, Shared};
+use crate::process::{MonEntry, Process, Shared};
 use crate::scheduler::{self, SpawnOpts};
 use crate::term::Eterm;
 use crate::ProcessCtx;
@@ -102,12 +102,20 @@ pub(crate) fn own_half(p: &Process) -> Items {
     } = p;
     let unfinished = [apply_resume.is_some(), trap.is_some(), dirty.is_some(), nif_call.is_some()];
     let links: Vec<_> = links.iter().map(|l| (show(l.peer), l.priority)).collect();
+    // The process at the other end as text: one of another node is a term on the heap.
+    let monitors: Vec<_> = monitors
+        .iter()
+        .map(|m| match *m {
+            MonEntry::Out { ref_id, target, registered_name, priority } => ("out", ref_id, show(target), registered_name, priority),
+            MonEntry::In { ref_id, watcher, priority } => ("in", ref_id, show(watcher), None, priority),
+        })
+        .collect();
     let messages: Vec<_> = mbox.terms().map(show).collect();
     let dictionary: Vec<_> = dict.sorted_entries().into_iter().map(|(k, v)| (show(k), show(v))).collect();
     vec![
         ("identity", format!("{id} {started} {hibernating} {spawned_by:?} {initial_call:?}")),
         ("links", format!("{links:?}")),
-        ("monitors", format!("{:?}", monitors.iter().collect::<Vec<_>>())),
+        ("monitors", format!("{monitors:?}")),
         ("late_downs", format!("{late_downs:?}")),
         ("aliases", format!("{aliases:?} {monitor_aliases:?}")),
         ("suspensions", format!("{suspensions:?} {suspended_by:?}")),

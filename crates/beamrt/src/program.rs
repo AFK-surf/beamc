@@ -758,6 +758,35 @@ pub(crate) fn modules() -> Vec<u32> {
         .map_or_else(Vec::new, |program| program.modules.to_vec())
 }
 
+/// A program of one module, for a test: its attributes are `[{vsn, [1]}]`.
+#[cfg(test)]
+pub(crate) fn install_module(module: u32) {
+    const ATTRIBUTES: &[u8] = &[131, 108, 0, 0, 0, 1, 104, 2, 119, 3, b'v', b's', b'n', 107, 0, 1, 1, 106];
+    let entry = ModuleReflectionEntry {
+        mod_atom: module,
+        offset: 0,
+        attributes_len: ATTRIBUTES.len() as u32,
+        compile_len: 0,
+        md5: [5; 16],
+    };
+    let reflection = ReflectionTable {
+        entries: Vec::leak(vec![entry]),
+        data: ReflectionData::Flat(ATTRIBUTES),
+        local_funs: &[],
+    };
+    // SAFETY: numbers, all of which may be 0; nothing here reads what they would point to.
+    let desc = unsafe { std::mem::zeroed() };
+    *PROGRAM.write().unwrap_or_else(|e| e.into_inner()) = Some(Program {
+        desc,
+        on_load: Vec::new(),
+        otp_boot: false,
+        modules: Cow::Owned(vec![module]),
+        code_exports: None,
+        absolute_exports: &[],
+        reflection: Some(reflection),
+    });
+}
+
 /// Open a module's metadata. ETF bytes are decoded on demand for this query.
 pub(crate) fn module_reflection(module: u32) -> Option<ModuleReflection> {
     let table = PROGRAM
