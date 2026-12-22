@@ -432,7 +432,11 @@ theorem flags_high {ctx : Frontend.Context} {input : LiftInput} {st : FnLift} {f
             obtain ⟨head, tail⟩ := p
             simp only [uncurry_apply_pair] at step
             obtain ⟨o1, _, step⟩ := (bind_eq_ok _ _ _).mp step
-            cases o1 <;> cases Result.ok_injective step
+            cases o1 with
+            | none => cases Result.ok_injective step
+            | some flag =>
+              simp only [lift, bind_ok] at step
+              cases Result.ok_injective step
         · obtain ⟨rfl, _⟩ := Prod.mk.inj (ControlFlow.done.inj (Result.ok_injective step))
           exact held
     · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run

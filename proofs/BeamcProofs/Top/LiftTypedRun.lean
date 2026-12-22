@@ -109,10 +109,8 @@ theorem row_single {ctx : Frontend.Context} {pieces : List (List LiftGuard.Sourc
   rw [LiftHopGeneric.lowerSource_width placed.lowered]
   unfold Frontend.instructionWidth
   split
-  · rename_i op _
-    exact absurd op loop
-  · rename_i op _
-    exact absurd op match'
+  · exact absurd (by assumption) loop
+  · exact absurd (by assumption) match'
   · rfl
 
 theorem typed_bare {lay : ssa.lift.Layout} {types : List U16} (bare : Bare types) (regs : RegFile) :
