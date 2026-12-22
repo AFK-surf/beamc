@@ -514,6 +514,23 @@ static BODY: Mutex<Option<fn(&mut Process)>> = Mutex::new(None);
 /// Runs `body` in a compiled process of a runtime with one scheduler, in an operating-system process of
 /// its own: nothing else runs, so whatever changes, the call changed. `test` is the calling test's name.
 pub(crate) fn in_a_process_alone(test: &str, body: fn(&mut Process)) {
+    in_the_child(test, || assert_eq!(exit_reason_of(body).term, Eterm::NORMAL));
+}
+
+pub(crate) type Body = fn(&mut Process);
+
+/// Runs each body as [`in_a_process_alone`] does, one after the other: the process has to be killed in it.
+pub(crate) fn in_processes_that_are_killed(test: &str, cases: &[(&str, Body)]) {
+    in_the_child(test, || {
+        for (name, body) in cases {
+            assert_eq!(show(exit_reason_of(*body).term), "killed", "{name}");
+            println!("{name}: ended");
+        }
+    });
+}
+
+/// Runs `run` in an operating-system process of its own, the same test executable with this test alone.
+fn in_the_child(test: &str, run: impl FnOnce()) {
     const CHILD: &str = "BEAMRT_RT_CALLS_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let out = std::process::Command::new(std::env::current_exe().unwrap())
@@ -526,6 +543,18 @@ pub(crate) fn in_a_process_alone(test: &str, body: fn(&mut Process)) {
         print!("{text}");
         return;
     }
+    // `observe` takes descriptor 2 away.
+    let stderr = unsafe { libc::dup(2) };
+    std::panic::set_hook(Box::new(move |why| {
+        let why = format!("{why}\n");
+        unsafe { libc::write(stderr, why.as_ptr().cast(), why.len()) };
+    }));
+    run();
+    println!("body done");
+}
+
+/// The exit reason of a compiled process that runs `body`: `normal` if the body returns.
+fn exit_reason_of(body: fn(&mut Process)) -> crate::heap::OwnedTerm {
     extern "C" fn entry(ctx: *mut ProcessCtx) -> u64 {
         let body = BODY.lock().unwrap().take().unwrap();
         let frame: [AtomicU64; 512] = core::array::from_fn(|i| AtomicU64::new(0x5aa5_0000 | i as u64));
@@ -536,19 +565,11 @@ pub(crate) fn in_a_process_alone(test: &str, body: fn(&mut Process)) {
         let p = unsafe { crate::process::from_ctx(ctx) };
         scheduler::fetch_signals(p);
         p.pending_exit.take();
-        println!("body done");
         Eterm::OK.0
     }
-    // `observe` takes descriptor 2 away.
-    let stderr = unsafe { libc::dup(2) };
-    std::panic::set_hook(Box::new(move |why| {
-        let why = format!("{why}\n");
-        unsafe { libc::write(stderr, why.as_ptr().cast(), why.len()) };
-    }));
     *BODY.lock().unwrap() = Some(body);
     let opts = SpawnOpts { stack_reserve: 8 << 20, ..Default::default() };
-    let reason = scheduler::spawn_compiled_and_wait(entry as *const () as usize, &[], opts);
-    assert_eq!(reason.term, Eterm::NORMAL);
+    scheduler::spawn_compiled_and_wait(entry as *const () as usize, &[], opts)
 }
 
 /// A process that waits for ever.

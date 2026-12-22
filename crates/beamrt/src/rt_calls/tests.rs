@@ -929,16 +929,22 @@ fn send_sends_and_does_nothing_else() {
     });
 }
 
+/// The first argument of `beamrt_call_bif_direct` for `erlang:name/arity`, if compiled code may call it so.
+fn direct_key(name: &str, arity: usize) -> Option<u64> {
+    use beamc_core::abi_names::direct_bif::{split_key, MFAS};
+    let bits = (0..32).find(|bit| split_key(1 << bit).1 == 1).unwrap();
+    let id = MFAS.iter().position(|&(m, f, a)| (m, f, usize::from(a)) == ("erlang", name, arity))?;
+    Some((id as u64) << bits | u64::from(crate::atom!("erlang").atom_id()))
+}
+
 /// `bifDirect.6` and `resolveMfa.3.then`: the thunks put a builtin's answer into the return register, or
 /// `x0` with `beamc_xret` returned, and its exception into `ctx`; the event is the builtin's.
 #[test]
 fn builtins_answer_through_the_thunks() {
     in_a_process_alone("rt_calls::tests::builtins_answer_through_the_thunks", |p| {
-        use beamc_core::abi_names::direct_bif::{split_key, MFAS};
         bif::link_all_bif_families();
         let other = furnish(p);
         signals_waiting(p, other);
-        let bits = (0..32).find(|bit| split_key(1 << bit).1 == 1).unwrap();
         let (error, exit) = (abi::EXC_ERROR, abi::EXC_EXIT);
         let improper = heap::make_cons(p, Eterm::small(97), Eterm::OK);
         type Case<'a> = (&'a str, Vec<Eterm>, Option<(u64, &'a str)>);
@@ -961,13 +967,12 @@ fn builtins_answer_through_the_thunks() {
         for (name, args, raises) in cases {
             let arity = args.len();
             // Compiled code reaches the others by name alone.
-            let id = MFAS.iter().position(|&(m, f, a)| (m, f, usize::from(a)) == ("erlang", name, arity));
-            assert_eq!(id.is_some(), ["exit", "monotonic_time"].contains(&name));
+            let key = direct_key(name, arity);
+            assert_eq!(key.is_some(), ["exit", "monotonic_time"].contains(&name));
             let word = |i: usize| args.get(i).map_or(0, |arg| arg.0);
             let event = [Event::Builtin(format!("erlang:{name}/{arity}"))];
             let changed: &[&str] = if name == "display" { &["output"] } else { &[] };
-            let direct = id.map(|id| {
-                let key = (id as u64) << bits | u64::from(crate::atom!("erlang").atom_id());
+            let direct = key.map(|key| {
                 let args = [key, word(0), word(1)];
                 let answer = quiet(p, "bifDirect", beamrt_call_bif_direct as *const (), args, &event, changed);
                 (Eterm(answer), raised(p))
@@ -1058,9 +1063,118 @@ fn a_pending_exit_stays() {
             }
             quiet(p, key, thunk, args, events, changed);
         }
+        raised(p);
+        // So do the others, where they have no reason to collect (`mayExit` says that they may end it).
+        bif::link_all_bif_families();
+        let (m, f, second) = (crate::atom!("lists"), crate::atom!("map"), crate::atom!("second").0);
+        exports::register_export(m, f, 2, 0x1000);
+        let fun = closure(p, 0x1000, 2, 3);
+        assert!(!p.gc_wanted());
+        quiet(p, "GcAlloc", beamrt_gc_alloc_thunk as *const (), [1, 0, 0], &[], &[]);
+        quiet(p, "MakeFun", beamrt_make_fun_thunk as *const (), [0x1000, 2, 0], &[], &[]);
+        assert_eq!(quiet(p, "ApplyFun", beamrt_apply_fun_thunk as *const (), [fun.0, 2, 0], &[], &[]), 0x1000);
+        assert_eq!(quiet(p, "ApplyMfa", beamrt_apply_mfa_thunk as *const (), [m.0, f.0, 2], &[], &[]), 0x1000);
+        let key = m.atom_id() as u64 | (f.atom_id() as u64) << 16 | 2 << 32;
+        assert_eq!(quiet(p, "applyMfaPacked", beamrt_apply_mfa_packed_thunk as *const (), [key, 0, 0], &[], &[]), 0x1000);
+        let event = [Event::Builtin("erlang:monotonic_time/1".into())];
+        let key = direct_key("monotonic_time", 1).unwrap();
+        let index = bif::lookup(crate::atom!("erlang"), crate::atom!("monotonic_time"), 1).unwrap();
+        let _ = bif::call(p, index, &[Eterm::OK]); // its own words: `observe_naming`
+        quiet(p, "bifDirect", beamrt_call_bif_direct as *const (), [key, second, 0], &event, &[]);
+        assert!(p.mbox.peek().is_some());
+        quiet(p, "RecvPeek", beamrt_recv_peek_thunk as *const (), [0; 3], &[], &[]);
         assert_eq!(p.pending_exit.take().unwrap().term, crate::atom!("killed"));
         raised(p);
     });
+}
+
+/// The per-row exit clause of `RowSat.17`, where a call takes the exit itself: it does not return with it, the
+/// process ends inside. (MakeFun and ApplyFun neither fetch nor collect before they return: `quiet` has a
+/// killing signal wait in every call and finds no exit pending afterwards. `RecvPeek` with a message to look at does
+/// return with one: `an_arrival_is_all_that_looking_and_waiting_bring`.)
+#[test]
+fn an_exit_taken_in_a_call_ends_the_process_there() {
+    fn kill(p: &mut Process) {
+        let me = scheduler::lookup(p.id).unwrap();
+        scheduler::push_signal(&me, killing(Eterm::from_pid(990_003)), false);
+    }
+    /// A heap that is over its limit and has to be collected, and a stack map for the place `call_thunk` calls
+    /// from, without which no collection is tried. (The limit ends the process before the stack is walked.)
+    fn too_large(p: &mut Process) {
+        call(p, beamrt_gc_alloc_thunk as *const (), [1, 0, 0]);
+        crate::gc::register_code_module(crate::gc::CodeModule {
+            name: Eterm::NIL,
+            base: p.ctx.saved_pc() - 8,
+            len: 16,
+            stack_maps: vec![abi::StackMapEntry { pc_offset: 8, frame_size: 16, roots: Vec::new() }],
+            pcln: Vec::new(),
+        });
+        let limit = [("size", Eterm::small(1000)), ("kill", Eterm::TRUE), ("error_logger", Eterm::FALSE)];
+        let limit = crate::map::from_pairs(p, &limit.map(|(key, value)| (crate::atom::atom(key), value)));
+        assert!(crate::max_heap::process_flag(p, limit).is_ok());
+        let list = heap::make_list(p, &[Eterm::NIL; 5000]);
+        p.dict.put(Eterm::OK, list);
+        assert!(p.gc_wanted() && p.pending_exit.is_none());
+    }
+    let cases: [(&str, Body); 10] = [
+        ("Yield", |p| {
+            kill(p);
+            call(p, beamrt_yield_thunk as *const (), [0; 3]);
+        }),
+        ("RecvPeek", |p| {
+            kill(p);
+            call(p, beamrt_recv_peek_thunk as *const (), [0; 3]);
+        }),
+        ("RecvWait", |p| {
+            kill(p);
+            call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(600_000).0, 0, 0]);
+        }),
+        ("RecvWait, over at once", |p| {
+            kill(p);
+            call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(0).0, 0, 0]);
+        }),
+        ("RecvWait, while it waits", |p| {
+            let me = scheduler::lookup(p.id).unwrap();
+            scheduler::spawn_rust(move |by| scheduler::push_signal(&me, killing(by.pid()), false), SpawnOpts::default(), None);
+            call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(600_000).0, 0, 0]);
+        }),
+        ("GcAlloc, heap", |p| {
+            too_large(p);
+            call(p, beamrt_gc_alloc_thunk as *const (), [50_000, 0, 0]);
+        }),
+        ("ApplyMfa, heap", |p| {
+            let (m, f) = (crate::atom!("lists"), crate::atom!("map"));
+            exports::register_export(m, f, 2, 0x1000);
+            too_large(p);
+            call(p, beamrt_apply_mfa_thunk as *const (), [m.0, f.0, 2]);
+        }),
+        ("applyMfaPacked, heap", |p| {
+            let (m, f) = (crate::atom!("lists"), crate::atom!("map"));
+            exports::register_export(m, f, 2, 0x1000);
+            too_large(p);
+            let key = m.atom_id() as u64 | (f.atom_id() as u64) << 16 | 2 << 32;
+            call(p, beamrt_apply_mfa_packed_thunk as *const (), [key, 0, 0]);
+        }),
+        ("bifDirect, heap", |p| {
+            bif::link_all_bif_families();
+            too_large(p);
+            let key = direct_key("monotonic_time", 1).unwrap();
+            call(p, beamrt_call_bif_direct as *const (), [key, crate::atom!("second").0, 0]);
+        }),
+        ("Yield, heap", |p| {
+            too_large(p);
+            call(p, beamrt_yield_thunk as *const (), [0; 3]);
+        }),
+    ];
+    // The rows that may end the process: these, and those that end it nowhere themselves.
+    let mut rows: Vec<_> = cases.iter().map(|(name, _)| name.split(',').next().unwrap()).collect();
+    rows.extend(["MakeFun", "ApplyFun"]);
+    rows.sort();
+    rows.dedup();
+    let mut may_exit: Vec<_> = lean_rows().into_iter().filter(|row| row.may_exit).map(|row| row.key).collect();
+    may_exit.sort();
+    assert_eq!(rows, may_exit);
+    in_processes_that_are_killed("rt_calls::tests::an_exit_taken_in_a_call_ends_the_process_there", &cases);
 }
 
 /// `ArrivalsOk.exitFetched`: an exit signal that ends the process is what the next fetch makes pending, with its
