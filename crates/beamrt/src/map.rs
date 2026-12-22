@@ -33,8 +33,10 @@ fn meta(m: Eterm) -> (i64, i64) {
     (v & MAP_KIND_MASK, v >> MAP_KIND_SHIFT)
 }
 
+/// The hash whose digits place a key in a HAMT map. Public for `examples/map_wf.rs` only.
+#[doc(hidden)]
 #[inline]
-fn key_hash(k: Eterm) -> u64 {
+pub fn key_hash(k: Eterm) -> u64 {
     term::hash_term(k, 0x4D41_5053)
 }
 

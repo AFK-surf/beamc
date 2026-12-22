@@ -436,13 +436,13 @@ theorem registers_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa
   obtain ⟨_, _, _, _, _, w, hw, wge, -⟩ := Narrow.check_narrow_ok' h
   exact first_wide_register_module_ok hw wge
 
-/-- A prepared function's arity is at most 1024 when its `func_info` is `RegistersNarrow`: the arity
+/-- A prepared function's arity is at most 1024 when every implicit X count of its module is: the arity
 is the `func_info`'s third operand, which is `implicit_x` of that instruction. -/
-theorem arity_le_of_registers {m : beamc_core.beam.BeamModule} {info : ssa.program.FuncInfo}
+theorem arity_le_of_implicit {m : beamc_core.beam.BeamModule} {info : ssa.program.FuncInfo}
     {localName : U32}
     (operands : BeamcCore.Lift.ssa.program.func_info_operands m info.info_idx = ok (.Ok (localName, info.arity)))
     (opcode : ∃ ins, m.code.val[info.info_idx.val]? = some ins ∧ ins.opcode = beamc_core.beam.opcodes.OP_FUNC_INFO)
-    (narrow : ∀ ins ∈ m.code.val, RegistersNarrow ins) :
+    (implicitX : ∀ ins ∈ m.code.val, ∀ ix, BeamcCore.Lift.ssa.lift.implicit_x ins = ok ix → ix.val ≤ 1024) :
     info.arity.val ≤ 1024 := by
   obtain ⟨ins, w, atIns, arg1, arg2, arityEq⟩ := PrepareExports.func_info_operands_ok operands
   obtain ⟨ins', atIns', op⟩ := opcode
@@ -472,7 +472,16 @@ theorem arity_le_of_registers {m : beamc_core.beam.BeamModule} {info : ssa.progr
         | decide
         | (split <;> first | rfl | (rename_i heq; simp at heq) | (simp_all))
   rw [arityEq]
-  exact (narrow ins (List.mem_of_getElem? atIns)).2.1 _ implicit
+  exact implicitX ins (List.mem_of_getElem? atIns) _ implicit
+
+/-- `arity_le_of_implicit` in a module whose instructions are all `RegistersNarrow`. -/
+theorem arity_le_of_registers {m : beamc_core.beam.BeamModule} {info : ssa.program.FuncInfo}
+    {localName : U32}
+    (operands : BeamcCore.Lift.ssa.program.func_info_operands m info.info_idx = ok (.Ok (localName, info.arity)))
+    (opcode : ∃ ins, m.code.val[info.info_idx.val]? = some ins ∧ ins.opcode = beamc_core.beam.opcodes.OP_FUNC_INFO)
+    (narrow : ∀ ins ∈ m.code.val, RegistersNarrow ins) :
+    info.arity.val ≤ 1024 :=
+  arity_le_of_implicit operands opcode fun ins member => (narrow ins member).2.1
 
 /-- **`xNarrow` from the certified build** (`check_narrow`, `first_wide_register_module`): at every
 frame placement of the real program the X area is at most `MAX_REG` (`LiftB0Frame`'s premise
