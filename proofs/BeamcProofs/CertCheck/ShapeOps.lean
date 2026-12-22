@@ -55,7 +55,7 @@ theorem gate {b ok1 ok2 : Bool} (h : (if b = true then ok ok1 else ok false : Re
   · intro ht; subst ht; exact ⟨rfl, by simpa using h⟩
 
 theorem slice_len_eq {α : Type} (xs : Slice α) : (Slice.len xs).val = xs.val.length := by
-  rw [Slice.len_val]; rfl
+  rw [Slice.len_val]
 
 /-- One test per element of a slice. -/
 theorem scan_slice {α : Type} {xs : Slice α} {f : α → Result Bool}
@@ -334,7 +334,6 @@ theorem ShapeAcc.callFunc {target : Target} {nfuncs : Usize} {x : RFx} (a : Shap
   have h := scan_ops
     (f := fun mo => BeamcCore.CertCheck.mach_verify.cert.callee_ok mo nfuncs) (fun _ _ => rfl)
     a.callees hk
-  dsimp only at h
   unfold BeamcCore.CertCheck.mach_verify.cert.callee_ok at h
   simp only [lift, bind_ok] at h
   have hc : (UScalar.cast .Usize f).val = f.val :=
@@ -350,7 +349,6 @@ theorem ShapeAcc.tailFunc {target : Target} {nfuncs : Usize} {x : RFx} (a : Shap
   have h := scan_ops
     (f := fun mo => BeamcCore.CertCheck.mach_verify.cert.callee_ok mo nfuncs) (fun _ _ => rfl)
     a.callees hk
-  dsimp only at h
   unfold BeamcCore.CertCheck.mach_verify.cert.callee_ok at h
   simp only [lift, bind_ok] at h
   have hc : (UScalar.cast .Usize f).val = f.val :=
