@@ -55,15 +55,26 @@ theorem cmp_zero_ok {op : mach.MachOp} {r : U8}
     · simp at h
   | _ => cases Result.ok_injective h
 
+theorem cond_eq_true {c : beamc_core.mach.Cond}
+    (h : BeamcCore.CertCheck.mach.Cond.Insts.CoreCmpPartialEqCond.eq c .Eq = ok true) : c = .Eq := by
+  unfold BeamcCore.CertCheck.mach.Cond.Insts.CoreCmpPartialEqCond.eq at h
+  have e := of_decide_eq_true (Result.ok_injective h)
+  cases c
+  all_goals first
+    | rfl
+    | (exfalso
+       have e' := congrArg IScalar.val e
+       simp [read_discriminant, beamc_core.mach.Cond.read_discriminant] at e')
+    | (exfalso
+       have e' := congrArg IScalar.val e
+       simp [read_discriminant, beamc_core.mach.Cond.read_discriminant] at e'
+       omega)
+
 theorem jcc_eq_ok {op : mach.MachOp}
     (h : BeamcCore.CertCheck.mach_verify.cert.is_jcc_eq op = ok true) : ∃ l, op = .Jcc .Eq l := by
   cases op with
   | Jcc c l =>
-    refine ⟨l, ?_⟩
-    replace h : BeamcCore.CertCheck.mach.Cond.Insts.CoreCmpPartialEqCond.eq c .Eq = ok true := h
-    unfold BeamcCore.CertCheck.mach.Cond.Insts.CoreCmpPartialEqCond.eq at h
-    cases c <;> first | rfl | (exfalso; revert h; simp [read_discriminant]; done) |
-      (exfalso; revert h; simp [read_discriminant]; decide)
+    rw [cond_eq_true h]; exact ⟨l, rfl⟩
   | _ => cases Result.ok_injective h
 
 theorem frame_exit_ok {op : mach.MachOp}
