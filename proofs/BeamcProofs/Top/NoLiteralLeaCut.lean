@@ -254,8 +254,16 @@ theorem noLiteralLea_of_cut {low : lower_rt.LowProgram} {target : Target}
         rw [hv] at hne
         simp at hne
       · have hg : g < mach.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
+        -- the per-function loop, then `cut_calls` (CALL-PROP-CHECK)
+        obtain ⟨⟨fj, c⟩, hl1, h⟩ := (bind_eq_ok _ _ _).mp h
+        change (if (c != BeamcCore.CertCheck.opt_verify.VALID) = true then _ else _) = _ at h
+        have ec : c = BeamcCore.CertCheck.opt_verify.VALID := by
+          split at h
+          · exact (congrArg Prod.snd (Result.ok_injective h)).trans hv
+          · rename_i hne
+            simpa using hne
         obtain ⟨jj, hjj, hc⟩ := loop1_valid (low := low) (target := target) (mach := mach)
-          (certs := certs) (r := (fi, code)) h hv g (by simpa [alloc.vec.Vec.len] using hg)
+          (certs := certs) (r := (fj, c)) hl1 ec g (by simpa [alloc.vec.Vec.len] using hg)
         subst hjj
         exact check_function_cut_noLit hc f hf
 
