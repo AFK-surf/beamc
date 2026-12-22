@@ -36,11 +36,11 @@
 //! stdout: one JSON object per target.
 
 use beamc_bench::headline::selected_program;
-use beamc_core::abi::{GcLocKind, GcRootKind, CTX_OFF_X_EXTRA};
+use beamc_core::abi::{GcLocKind, GcRootKind, CTX_OFF_X_EXTRA, CTX_OFF_X_REGS};
 use beamc_core::abi_names::direct_bif;
 use beamc_core::abi_names::native_thunk::native_thunk_symbol;
 use beamc_core::lower_rt::LowProgram;
-use beamc_core::mach::{self, negate_cond, MachOp, PhysMachFunction, SwitchTableKind};
+use beamc_core::mach::{self, negate_cond, MachOp, PhysMachFunction, SwitchTableKind, SymRef};
 use beamc_core::mach_verify::linear::{linear_check, LinearVerdict};
 use beamc_core::Target;
 use std::collections::{BTreeMap, BTreeSet};
@@ -345,6 +345,8 @@ fn g_is_moves(kind: &str) -> bool {
 struct Interner {
     ids: BTreeMap<(String, Vec<u32>), u32>,
     imms: BTreeMap<u32, u64>,
+    /// The nodes computed from terms alone (`mark_if_terms`).
+    terms: BTreeSet<u32>,
 }
 
 impl Interner {
@@ -363,6 +365,18 @@ impl Interner {
     /// The immediate node `v` stands for, if it is one.
     fn imm_of(&self, v: u32) -> Option<u64> {
         self.imms.get(&v).copied()
+    }
+
+    /// Records that `v` is computed from terms alone when every one of `from` is (immediates left
+    /// out, at least one term). The terms: a parameter in a register, a literal's address, a word of
+    /// `ctx.x`, of the `x_extra` buffer or of a heap object, and any of them after a runtime call
+    /// moved it. Everything else is left out, so `sp`, `ctx`, `x_extra`, an outer frame's `sp`, a
+    /// frame word the function did not write, a call's result, and what is computed from one.
+    fn mark_if_terms(&mut self, v: u32, from: &[u32]) {
+        let ok = |n: &u32| self.terms.contains(n) || self.imms.contains_key(n);
+        if from.iter().all(ok) && from.iter().any(|n| self.terms.contains(n)) {
+            self.terms.insert(v);
+        }
     }
 }
 
@@ -463,15 +477,18 @@ impl PathState {
         self.calls += 1;
         let n = self.calls;
         for r in (0..mach::REG_LIMIT).filter(|&r| r != ri.sp && r != ri.ctx) {
-            let kids = if csr.contains(&r) { vec![c, self.get(it, r)] } else { vec![c] };
-            let v = it.node(format!("reg{r}@{n}"), kids);
+            let old = csr.contains(&r).then(|| self.get(it, r));
+            let v = it.node(format!("reg{r}@{n}"), [c].into_iter().chain(old).collect());
+            it.mark_if_terms(v, old.as_slice());
             self.regs.insert(r, v);
         }
         for (&(b, o), v) in &mut self.mem {
+            let old = *v;
             *v = match root_words.get(&o) {
-                Some((kind, w)) if b == sp => it.node(format!("{kind:?}{w}@{n}"), vec![c, *v]),
-                _ => it.node(format!("word{o}@{n}"), vec![c, b, *v]),
+                Some((kind, w)) if b == sp => it.node(format!("{kind:?}{w}@{n}"), vec![c, old]),
+                _ => it.node(format!("word{o}@{n}"), vec![c, b, old]),
             };
+            it.mark_if_terms(*v, &[old]);
         }
         self.flags = None;
         Ok(())
@@ -514,6 +531,10 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
     let mut frames: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
     let mut out = BTreeMap::new();
     let mut work = vec![St { pc: 0, regs: BTreeMap::new(), mem: BTreeMap::new(), flags: None, trace: vec![], calls: 0, dec: vec![], loaded: BTreeSet::new() }];
+    for &r in ri.args.iter().take(f.nparams as usize) {
+        let v = it.node(format!("init{r}"), vec![]);
+        it.terms.insert(v);
+    }
     let mut steps = 0usize;
     let pinned = [ri.sp, ri.ctx, ri.reds, ri.heap];
     while let Some(mut st) = work.pop() {
@@ -538,19 +559,30 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                 // Writes `dst` only: no flags, no memory.
                 MachOp::LeaSym { dst, sym } => {
                     let v = it.node(format!("sym{sym:?}"), vec![]);
+                    if matches!(sym, SymRef::Literal(_)) {
+                        it.terms.insert(v);
+                    }
                     st.regs.insert(dst, v);
                 }
                 MachOp::Load { dst, base, off } | MachOp::Store { src: dst, base, off } => {
                     let b = get(it, &st, base);
-                    // The current frame, the process context and its x_extra buffer are three
-                    // memories (R-RT-SEPARATED: the buffer is the lowest words of the stack
-                    // reservation, under the stack guard). Any other pair of bases, and an overlap
-                    // inside one: aliasing is not modelled.
+                    // The current frame, the process context, its x_extra buffer and the heap with
+                    // the literal area are four memories (R-RT-SEPARATED: the buffer is the lowest
+                    // words of the stack reservation, under the stack guard). Any other pair of
+                    // bases, and an overlap inside one: aliasing is not modelled.
+                    //
+                    // A load is in the heap when its base is computed from terms alone
+                    // (`Interner::mark_if_terms`): the original's loads are of live objects, and a
+                    // load only the mutant makes is refused by `loaded`. A store is never taken to
+                    // be in the heap: with a word already written it stops the run; as the first one
+                    // it is recorded, and a later load or store stops the run unless it has the same
+                    // base, or is a load and the two bases are in different memories.
                     let (sp, ctx) = (get(it, &st, ri.sp), get(it, &st, ri.ctx));
                     let region = |n: u32| match n {
                         n if n == sp => Some(0),
                         n if n == ctx => Some(1),
                         n if x_extra.contains(&n) => Some(2),
+                        n if matches!(op, MachOp::Load { .. }) && it.terms.contains(&n) => Some(3),
                         _ => None,
                     };
                     let apart = |kb: u32| matches!((region(kb), region(b)), (Some(x), Some(y)) if x != y);
@@ -565,7 +597,7 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                         }
                     }
                     if matches!(op, MachOp::Load { .. }) {
-                        if region(b).is_none() {
+                        if !matches!(region(b), Some(0..=2)) {
                             st.loaded.insert((b, off));
                         }
                         let v = match st.mem.get(&(b, off)) {
@@ -574,6 +606,10 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                                 let v = it.node(format!("mem{off}@{}", st.calls), vec![b]);
                                 if b == ctx && off == CTX_OFF_X_EXTRA {
                                     x_extra.insert(v);
+                                }
+                                let x_reg = b == ctx && (CTX_OFF_X_REGS..CTX_OFF_X_EXTRA).contains(&off);
+                                if x_reg || x_extra.contains(&b) || it.terms.contains(&b) {
+                                    it.terms.insert(v);
                                 }
                                 v
                             }
@@ -587,11 +623,13 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                 MachOp::Lea { dst, base, off } => {
                     let b = get(it, &st, base);
                     let v = it.node(format!("lea{off}"), vec![b]);
+                    it.mark_if_terms(v, &[b]);
                     st.regs.insert(dst, v);
                 }
                 MachOp::AluRR { op, dst, src } => {
                     let (a, b) = (get(it, &st, dst), get(it, &st, src));
                     let v = it.node(format!("{op:?}"), vec![a, b]);
+                    it.mark_if_terms(v, &[a, b]);
                     st.regs.insert(dst, v);
                     match alu_flags(op) {
                         Some(true) => st.flags = Some(v),
@@ -602,6 +640,7 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                 MachOp::AluRI { op, dst, imm } => {
                     let a = get(it, &st, dst);
                     let v = it.node(format!("{op:?}{imm}"), vec![a]);
+                    it.mark_if_terms(v, &[a]);
                     st.regs.insert(dst, v);
                     match alu_flags(op) {
                         Some(true) => st.flags = Some(v),
@@ -1305,8 +1344,9 @@ mod tests {
         assert_eq!(equivalent(&f, &deleted(&f, 0), 0, "delete.Load", T, &[]), PATHS);
     }
 
-    /// The frame, the context and the x_extra buffer do not alias; any other two bases may. A
-    /// frame's words are dead once it is left. `Raise` reads its class and reason.
+    /// The frame, the context, the x_extra buffer and a heap object loaded from do not alias; any
+    /// other two bases may (`a_load_is_in_the_heap_only_through_a_term`). A frame's words are dead
+    /// once it is left. `Raise` reads its class and reason.
     #[test]
     fn regions_frame_exit_and_raise() {
         use beamc_core::mach::RtSym;
@@ -1340,6 +1380,74 @@ mod tests {
             assert_eq!(equivalent(&f, &deleted(&f, j), j, "delete.MovRR", T, &[]), None, "op {j}");
         }
         assert_eq!(equivalent(&f, &deleted(&f, 3), 3, "delete.MovRR", T, &[]), PATHS);
+    }
+
+    /// A load through a term commutes with a store to the context or the frame. Through an address
+    /// computed from `sp`, `ctx` or `x_extra`, or of unknown origin, it does not: it may be the word
+    /// stored.
+    #[test]
+    fn a_load_is_in_the_heap_only_through_a_term() {
+        use beamc_core::mach::{AluOp, RtSym};
+        for t in [T, Target::LinuxAArch64] {
+            let ri = mach::reg_info(t);
+            let (sp, ctx, a, b, r) = (ri.sp, ri.ctx, ri.args[0], ri.args[1], ri.args[3]);
+            let st = |src: u8, base: u8, off: i32| MachOp::Store { src, base, off };
+            let ld = |dst: u8, base: u8, off: i32| MachOp::Load { dst, base, off };
+            let lea = |base: u8, off: i32| MachOp::Lea { dst: r, base, off };
+            // Two parameters; `pre`, a frame, `inner`, then the load through `r` into the
+            // callee's argument and the store, in this order and swapped. The labels keep each
+            // out of a longer straight-line segment.
+            let run = |pre: Vec<MachOp>, inner: Vec<MachOp>, load: MachOp, store: MachOp| {
+                let mut ops = pre;
+                ops.push(MachOp::FrameEnter { frame: 32 });
+                ops.extend(inner);
+                ops.push(MachOp::Label(1));
+                let j = ops.len();
+                ops.extend([load, store, MachOp::Label(2), ld(b, sp, 8), MachOp::FrameExit { frame: 32 }]);
+                ops.extend([MachOp::TailJmpFunc { func: 1 }, MachOp::Trap]);
+                let f = PhysMachFunction { nparams: 2, ..func_at(ops, 1, vec![slot(GcRootKind::TaggedTerm, 8)]) };
+                let mut g = f.clone();
+                g.ops.swap(j, j + 1);
+                let both = [
+                    equivalent(&f, &g, j, "swap.Load.Store", t, &[0, 2]),
+                    equivalent(&g, &f, j, "swap.Store.Load", t, &[0, 2]),
+                ];
+                assert_eq!(both[0], both[1]);
+                both[0]
+            };
+            let (frame, x0) = (st(b, sp, 8), st(b, ctx, CTX_OFF_X_REGS));
+            // the same word: through the frame, the context, a copy of the outer sp, x_extra
+            let add = |imm: i32| vec![mv(r, sp), MachOp::AluRI { op: AluOp::Add, dst: r, imm }];
+            assert_eq!(run(vec![], vec![lea(sp, 8)], ld(a, r, 0), frame.clone()), None);
+            assert_eq!(run(vec![], add(8), ld(a, r, 0), frame.clone()), None);
+            assert_eq!(run(vec![], vec![lea(ctx, CTX_OFF_X_REGS)], ld(a, r, 0), x0.clone()), None);
+            assert_eq!(run(vec![mv(r, sp)], vec![], ld(a, r, -24), frame.clone()), None);
+            let extra = vec![ld(ri.args[2], ctx, CTX_OFF_X_EXTRA), MachOp::Lea { dst: r, base: ri.args[2], off: 8 }];
+            assert_eq!(run(vec![], extra, ld(a, r, 0), st(b, ri.args[2], 8)), None);
+            // `sp` added to a term, `sp` saved and reloaded across a call, a register that is no
+            // parameter, a context word that is no x register
+            let mixed = vec![mv(r, a), MachOp::AluRR { op: AluOp::Add, dst: r, src: sp }];
+            assert_eq!(run(vec![], mixed, ld(a, r, 0), frame.clone()), None);
+            let yld = MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 };
+            let saved = vec![st(sp, sp, 0), yld.clone(), ld(r, sp, 0)];
+            assert_eq!(run(vec![], saved, ld(a, r, 8), frame.clone()), None);
+            assert_eq!(run(vec![], vec![], ld(a, r, 0), frame.clone()), None);
+            assert_eq!(run(vec![], vec![ld(r, ctx, 0)], ld(a, r, 0), frame.clone()), None);
+            // a parameter, a word of the object it points to, a parameter moved by a collection
+            let root = vec![st(a, sp, 8), yld, ld(r, sp, 8)];
+            for inner in [vec![mv(r, a)], vec![ld(r, a, -1)], root] {
+                for store in [&x0, &frame] {
+                    assert_eq!(run(vec![], inner.clone(), ld(a, r, 7), store.clone()), PATHS);
+                }
+            }
+            // a load the original does not make can fault, through a term too
+            let f = PhysMachFunction {
+                nparams: 2,
+                ..func(vec![ld(r, a, -1), MachOp::Label(1), MachOp::MovRI { dst: r, imm: 0 }, MachOp::Ret], 1)
+            };
+            assert_eq!(equivalent(&f, &replaced(&f, 0, ld(r, a, 7)), 0, "Load.off", t, &[]), None);
+            assert_eq!(equivalent(&deleted(&f, 0), &f, 0, "delete.Load", t, &[]), None);
+        }
     }
 
     /// The words at the top of the frame hold the caller's callee-saved registers (on AArch64 the
