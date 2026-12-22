@@ -125,6 +125,99 @@ theorem lanes_of_types {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaS
     obtain rfl : t = .Term := by cases t <;> simp [valTypeCode] at lane ⊢
     exact (BeamcProofs.SsaSym.denote_laneValue envT tA n _ _ hln den).1
 
+section
+open BeamcProofs.RouteB.Checker.Rule6Args (ArgRun bar_args_ok_runs fr_down gt_arg_word)
+open BeamcProofs.RouteB.Checker.ArenaFrame (Fr gt_wexpand)
+open BeamcProofs.SsaSym (NONE TypedOps denote laneOf valType valTypeCode denote_prefix)
+open BeamcProofs.SsaSym.Ext (absArena EnvDenote DefDominates DstSafe src_val_sound src_val_lane envDenote_prefix laneOf_prefix
+  const_recipe)
+
+/-- **An accepted pair's operand runs**, one `arg_word` per operand. -/
+theorem pair_barrier_runs {f : BeamcCore.Opt.ssa.SsaFunction} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : certcheck_mach.path_check.P}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {work work' : Std.U64} {res : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.pair_barrier ar f px ps key work = ok (some res, ar', ps', work')) :
+    ∃ bar, ps.bars.val[ps.next_bar.val]? = some bar ∧ ∀ j < key.2.2.val.length,
+      ArgRun f ps key.2.2.val bar.args.val bar.epoch ar ar' j := by
+  obtain ⟨kop, kimm, kvs⟩ := key
+  unfold certcheck_mach.path_check.pair_barrier at h
+  simp only [uncurry_apply_pair] at h
+  split at h
+  · cases Result.ok_injective h
+  split at h
+  · cases Result.ok_injective h
+  obtain ⟨⟨ts, ss⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨bar, hbarIdx, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨blt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbarIdx
+  split at h
+  · cases Result.ok_injective h
+  split at h
+  · cases Result.ok_injective h
+  split at h
+  · cases Result.ok_injective h
+  obtain ⟨bimm, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  split at h
+  · cases Result.ok_injective h
+  split at h
+  · cases Result.ok_injective h
+  rename_i lenNe
+  obtain ⟨⟨b1, ar1, work1⟩, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  simp only [uncurry_apply_pair] at h
+  split at h
+  · rename_i b1t
+    obtain ⟨res', -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i5, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i6, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, Option.some.injEq] at e
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+    have hbar : ps.bars.val[ps.next_bar.val]? = some ps.bars.val[ps.next_bar.val] :=
+      List.getElem?_eq_getElem blt
+    have lenEq : (alloc.vec.Vec.deref kvs).val.length = (ps.bars.val[ps.next_bar.val]).args.val.length := by
+      have : ¬ ((alloc.vec.Vec.len (ps.bars.val[ps.next_bar.val]).args != alloc.vec.Vec.len kvs) = true) := lenNe
+      simp only [bne_iff_ne, ne_eq, Decidable.not_not] at this
+      have := congrArg (·.val) this
+      simp [alloc.vec.Vec.len] at this
+      simpa [alloc.vec.Vec.deref] using this.symm
+    exact ⟨_, hbar, fun j hj => by
+      simpa [alloc.vec.Vec.deref] using (bar_args_ok_runs hbar lenEq (b1t ▸ hb)).2 j
+        (by simpa [alloc.vec.Vec.deref] using hj)⟩
+  · cases Result.ok_injective h
+
+/-- **`lanes_of_types`' `node`, from an operand's run**: at the end arena `a` the operand has a node of its type's
+lane that denotes its register's value. -/
+theorem argRun_node {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+    {ps : certcheck_mach.path_check.P} {us : List BeamcCore.Opt.ssa.ValId} {args : List Std.U32} {ep : Std.U32}
+    {ar a : BeamcCore.Opt.ssa_sym.sym.Arena} {j : Nat} (run : ArgRun f ps us args ep ar a j)
+    (nov : a.overflow = false) (bd : (absArena a).length < NONE)
+    {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
+    (env : EnvDenote (absArena ar) V f entry ps regs pos) (dsafe : DstSafe f) (hj : j < us.length)
+    (dom : DefDominates f us[j] pos) :
+    ∃ i, denote (absArena a) V i = regs (slot entry us[j]) ∧
+      (laneOf f (absArena a) i).map valTypeCode = (valType f us[j]).map valTypeCode := by
+  obtain ⟨-, -, a0, a1, w0, w1, f0, h, ne, f1⟩ := run
+  obtain ⟨nov0, pre0⟩ := fr_down ((gt_arg_word _ h).trans f1) nov bd
+  have bd0 : (absArena a0).length < NONE := Nat.lt_of_le_of_lt pre0.length_le bd
+  have env0 := envDenote_prefix env (fr_down f0 nov0 bd0).2
+  unfold certcheck_mach.path_check.arg_word at h
+  obtain ⟨⟨vn, arA⟩, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  simp only [uncurry_apply_pair] at h
+  split at h
+  · cases Result.ok_injective h; exact absurd rfl ne
+  · rename_i vne
+    obtain ⟨al, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨now, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨novA, preA⟩ := fr_down ((gt_wexpand _ h).trans f1) nov bd
+    have bdA : (absArena arA).length < NONE := Nat.lt_of_le_of_lt preA.length_le bd
+    have vne' : vn.val ≠ NONE := fun e => vne (UScalar.eq_of_val_eq (by rw [e, BeamcProofs.SsaSym.Ext.none_val]))
+    obtain ⟨-, inA, den⟩ := src_val_sound hv novA bdA env0 dom vne'
+    obtain ⟨-, lane⟩ := src_val_lane hv novA bdA (fun w i hw hn => (env0.1 w i hw hn).1) env0.2.2.2
+      (fun ins' d n hr => dsafe ins' [] d _ (.inl (const_recipe hr []))) vne'
+    exact ⟨vn.val, by rw [denote_prefix V preA vn.val inA, den], by rw [laneOf_prefix preA inA]; exact lane⟩
+
+end
+
 /-! ## `words` -/
 
 open ControlFlow
@@ -297,7 +390,10 @@ theorem stop_args {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {ar ar'
   obtain ⟨rfl, rfl, -, ⟨-, -, -, rfl⟩, -⟩ := e
   have hbf' : b = false := by simpa using hbf
   subst hbf'
-  exact ⟨hr, fun j hj => anyNone_false hb j hj⟩
+  refine ⟨hr, fun j hj => ?_⟩
+  have e : ∀ v : alloc.vec.Vec Std.U32, (alloc.vec.Vec.deref v).val = v.val := fun v => by simp [alloc.vec.Vec.deref]
+  have hn := anyNone_false hb j (by rw [e]; exact hj)
+  simpa only [e] using hn
 
 /-- **`words`**: the barrier's resolved argument nodes hold the words `argWord` that the producer's argument nodes
 are written with at the machine. -/
