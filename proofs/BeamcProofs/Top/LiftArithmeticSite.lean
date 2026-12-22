@@ -254,11 +254,13 @@ theorem select_arithmetic {state ready : FnLift} {input : LiftInput} {m f : U32}
   | Sub =>
     rw [show decide (arithmeticName .Sub = "+") = false from rfl,
       show decide (arithmeticName .Sub = "-") = true from rfl] at run
+    simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at run
     exact (Prod.mk.inj (Result.ok_injective run)).2.symm
   | Mul =>
     rw [show decide (arithmeticName .Mul = "+") = false from rfl,
       show decide (arithmeticName .Mul = "-") = false from rfl,
       show decide (arithmeticName .Mul = "*") = true from rfl] at run
+    simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at run
     exact (Prod.mk.inj (Result.ok_injective run)).2.symm
 
 variable {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}

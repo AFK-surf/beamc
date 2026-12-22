@@ -60,15 +60,27 @@ def TestBit (op k : Nat) : Prop :=
 theorem bits_within {w : BitVec 16} {P : Nat → Prop} (all : ∀ k, k < 16 → w.getLsbD k = true → P k) {k : Nat}
     (on : w.getLsbD k = true) : P k := all k (BitVec.lt_of_getLsbD on) on
 
+private theorem or_run {r s : Result U16} {a b c : U16} (left : r = ok a) (right : s = ok b) (same : a ||| b = c) :
+    (do
+      let i ← r
+      let i1 ← s
+      ok (i ||| i1)) = ok c := by
+  subst left right same
+  rfl
+
 theorem ty_map : ssa.lift.TY_MAP = 1#u16 := by unfold ssa.lift.TY_MAP; rfl
 theorem ty_tuple : ssa.lift.TY_TUPLE = ok 2#u16 := by unfold ssa.lift.TY_TUPLE; rfl
 theorem ty_list : ssa.lift.TY_LIST = ok 4#u16 := by unfold ssa.lift.TY_LIST; rfl
-theorem ty_cons : ssa.lift.TY_CONS = ok 12#u16 := by unfold ssa.lift.TY_CONS; rw [ty_list]; rfl
+theorem ty_cons : ssa.lift.TY_CONS = ok 12#u16 := by
+  unfold ssa.lift.TY_CONS; exact or_run (a := 8#u16) rfl ty_list rfl
 theorem ty_bitstr : ssa.lift.TY_BITSTR = ok 16#u16 := by unfold ssa.lift.TY_BITSTR; rfl
-theorem ty_binary : ssa.lift.TY_BINARY = ok 48#u16 := by unfold ssa.lift.TY_BINARY; rw [ty_bitstr]; rfl
+theorem ty_binary : ssa.lift.TY_BINARY = ok 48#u16 := by
+  unfold ssa.lift.TY_BINARY; exact or_run (a := 32#u16) rfl ty_bitstr rfl
 theorem ty_number : ssa.lift.TY_NUMBER = ok 64#u16 := by unfold ssa.lift.TY_NUMBER; rfl
-theorem ty_int : ssa.lift.TY_INT = ok 192#u16 := by unfold ssa.lift.TY_INT; rw [ty_number]; rfl
-theorem ty_float : ssa.lift.TY_FLOAT = ok 320#u16 := by unfold ssa.lift.TY_FLOAT; rw [ty_number]; rfl
+theorem ty_int : ssa.lift.TY_INT = ok 192#u16 := by
+  unfold ssa.lift.TY_INT; exact or_run (a := 128#u16) rfl ty_number rfl
+theorem ty_float : ssa.lift.TY_FLOAT = ok 320#u16 := by
+  unfold ssa.lift.TY_FLOAT; exact or_run (a := 256#u16) rfl ty_number rfl
 theorem ty_atom : ssa.lift.TY_ATOM = ok 512#u16 := by unfold ssa.lift.TY_ATOM; rfl
 
 /-- Every bit of the tested type is one of `TestBit`. -/
@@ -314,10 +326,7 @@ theorem low_small {op len n : Nat} (member : n ∈ (effectTable op len).2.1) : n
   unfold effectTable at member
   split at member
   all_goals
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-    first
-      | exact member.elim
-      | omega
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at member <;> omega
 
 /-- **Every written slot is in the row.** -/
 theorem listed_written {s : FnLift} (small : Small s.lay) {input : LiftInput} {j : Usize} {ins : beam.BeamInstr}
@@ -708,7 +717,7 @@ theorem lowered_tests {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr}
           · exact absurd (.inr (.inl op)) guards
           · exact absurd (.inr (.inr op)) guards
           · exact op
-        obtain ⟨i, low, rfl⟩ := LiftTestDecode.lower_type_group tests low
+        obtain ⟨i, single, rfl⟩ := LiftTestDecode.lower_type_group tests low
         have recorded : ∃ T, (ins.opcode.val = 45 ∧ T = TypeTest.integer) ∨ (ins.opcode.val = 46 ∧ T = .float) ∨
             (ins.opcode.val = 47 ∧ T = .number) ∨ (ins.opcode.val = 53 ∧ T = .binary) ∨
             (ins.opcode.val = 55 ∧ T = .list) ∨ (ins.opcode.val = 129 ∧ T = .bitstring) := by
@@ -724,7 +733,7 @@ theorem lowered_tests {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr}
           · exact ⟨_, .inr (.inr (.inr (.inr (.inl ⟨op, rfl⟩))))⟩
           · exact ⟨_, .inr (.inr (.inr (.inr (.inr ⟨op, rfl⟩))))⟩
         obtain ⟨T, recorded⟩ := recorded
-        obtain ⟨fail, src, sv, pc, args, source, rfl⟩ := lower_recorded_test recorded low
+        obtain ⟨fail, src, sv, pc, args, source, rfl⟩ := lower_recorded_test recorded single
         refine ⟨_, rfl, src, sv, by rw [args]; rfl, source, .inl ⟨_, _, rfl, .inl ⟨T, rfl⟩, ?_⟩⟩
         intro World runtime m process process' v results trace ran k bit
         refine check_kind ?_ (typeTest_checked ran) bit
