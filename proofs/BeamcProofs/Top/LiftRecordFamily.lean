@@ -88,8 +88,8 @@ theorem handler_prim_site
     (growsRead : LiftEmissionGrowth.Grows site.state readState)
     (labelsR : readState.label_block = site.state.label_block)
     {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
-    {operands : Slice beam.BeamArg} {destIndex : Usize} {dst : LiftFrame.Register}
-    (argD : Slice.index_usize operands destIndex = ok dst.operand)
+    {operands : Slice beam.BeamArg} {destIndex : Usize} {dstArg : beam.BeamArg}
+    {dst : LiftFrame.Register} (argD : Slice.index_usize operands destIndex = ok dstArg) (names : LiftDstNames.Names dstArg dst)
     (body : LiftLiteral.continueLift (FnLift.fail_edge readState site.lifted.input (.Label 0#u32) site.bytecode)
       (fun edge ready => LiftLiteral.primitiveWrite ready site.lifted.input operands destIndex op args edge
         site.bytecode) = ok (.Ok (), after))
@@ -136,6 +136,7 @@ theorem handler_prim_site
   simp only [argD, bind_ok] at rest
   unfold LiftLiteral.writeOperand at rest
   obtain ⟨⟨⟩, final, writeRun, finished⟩ := LiftLiteral.lift_continue_success rest
+  rw [names.write] at writeRun
   obtain ⟨_, finalEq⟩ := Prod.mk.inj (Result.ok_injective finished)
   subst final
   -- the primitive, as `new_val` then one row
@@ -454,8 +455,8 @@ theorem label_prim_site_process (argsRead : EdgeArgsRead)
     (labelsR : readState.label_block = site.state.label_block)
     (tables : LiftEmissionEffects.effectTable readState = LiftEmissionEffects.effectTable site.state)
     {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
-    {operands : Slice beam.BeamArg} {destIndex : Usize} {dst : LiftFrame.Register}
-    (argD : Slice.index_usize operands destIndex = ok dst.operand)
+    {operands : Slice beam.BeamArg} {destIndex : Usize} {dstArg : beam.BeamArg}
+    {dst : LiftFrame.Register} (argD : Slice.index_usize operands destIndex = ok dstArg) (names : LiftDstNames.Names dstArg dst)
     (body : LiftLiteral.continueLift (FnLift.fail_edge readState site.lifted.input (.Label label) site.bytecode)
       (fun edge ready => LiftLiteral.primitiveWrite ready site.lifted.input operands destIndex op args edge
         site.bytecode) = ok (.Ok (), after))
@@ -502,6 +503,7 @@ theorem label_prim_site_process (argsRead : EdgeArgsRead)
   simp only [argD, bind_ok] at rest
   unfold LiftLiteral.writeOperand at rest
   obtain ⟨⟨⟩, final, writeRun, finished⟩ := LiftLiteral.lift_continue_success rest
+  rw [names.write] at writeRun
   obtain ⟨_, finalEq⟩ := Prod.mk.inj (Result.ok_injective finished)
   subst final
   unfold FnLift.prim1 at primRun
@@ -734,8 +736,8 @@ theorem label_prim_site (argsRead : EdgeArgsRead)
     (labelsR : readState.label_block = site.state.label_block)
     (tables : LiftEmissionEffects.effectTable readState = LiftEmissionEffects.effectTable site.state)
     {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
-    {operands : Slice beam.BeamArg} {destIndex : Usize} {dst : LiftFrame.Register}
-    (argD : Slice.index_usize operands destIndex = ok dst.operand)
+    {operands : Slice beam.BeamArg} {destIndex : Usize} {dstArg : beam.BeamArg}
+    {dst : LiftFrame.Register} (argD : Slice.index_usize operands destIndex = ok dstArg) (names : LiftDstNames.Names dstArg dst)
     (body : LiftLiteral.continueLift (FnLift.fail_edge readState site.lifted.input (.Label label) site.bytecode)
       (fun edge ready => LiftLiteral.primitiveWrite ready site.lifted.input operands destIndex op args edge
         site.bytecode) = ok (.Ok (), after))
@@ -774,7 +776,7 @@ theorem label_prim_site (argsRead : EdgeArgsRead)
     (safe : sop.eval runtime s.currentModule s.process values ≠ .malformed) :
     ExecOutcome runtime source program core s t :=
   label_prim_site_process argsRead setting codeFits site stopAt within found siteOther siteBif dispatch skipZero
-    nonzero listed notTry mono growsRead labelsR tables argD body dstRange aliasFree lowerLabel failPc fetched
+    nonzero listed notTry mono growsRead labelsR tables argD names body dstRange aliasFree lowerLabel failPc fetched
     srcsRead (OutcomeAgree.of_reprocess (eval := fun p => sop.eval runtime s.currentModule p values) reproc outcomes)
     reads nextPc process safe
 
@@ -910,7 +912,7 @@ theorem record_field_raise_site
     {srcArg : beam.BeamArg} {dst : LiftFrame.Register}
     (argF : Slice.index_usize ins.args.deref 0#usize = ok (.Label 0#u32))
     (argS : Slice.index_usize ins.args.deref 1#usize = ok srcArg)
-    (argD : Slice.index_usize ins.args.deref 4#usize = ok dst.operand)
+    {dstArg : beam.BeamArg} (argD : Slice.index_usize ins.args.deref 4#usize = ok dstArg) (names : LiftDstNames.Names dstArg dst)
     (linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
     (inRange : LiftReadPrefix.ArgInRange site.state srcArg)
     {src : FullBeam.Src} {x : FullVal}
@@ -950,7 +952,7 @@ theorem record_field_raise_site
   have argsVal : (LiftGuard.singletonArgument v).val = [v] := by
     simp [LiftGuard.singletonArgument, alloc.slice.Slice.into_vec, alloc.vec.Vec.val]
   exact handler_prim_site setting codeFits site uncaught stopAt within dispatch skipZero
-    (LiftReadPrefix.read_mono readRun site.active) growsRead labelsR argD body dstRange aliasFree
+    (LiftReadPrefix.read_mono readRun site.active) growsRead labelsR argD names body dstRange aliasFree
     lower_get_record_field_of fetched srcsRead
     (fun p q => record_field_reprocess runtime _ _ [x] _ p q)
     (record_field_shape runtime _ _ [x] _ _)
@@ -1032,7 +1034,7 @@ theorem record_field_jump_site (argsRead : EdgeArgsRead)
     {srcArg : beam.BeamArg} {dst : LiftFrame.Register}
     (argF : Slice.index_usize ins.args.deref 0#usize = ok (.Label label))
     (argS : Slice.index_usize ins.args.deref 1#usize = ok srcArg)
-    (argD : Slice.index_usize ins.args.deref 4#usize = ok dst.operand)
+    {dstArg : beam.BeamArg} (argD : Slice.index_usize ins.args.deref 4#usize = ok dstArg) (names : LiftDstNames.Names dstArg dst)
     (linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
     (inRange : LiftReadPrefix.ArgInRange site.state srcArg)
     {src : FullBeam.Src} {x : FullVal}
@@ -1082,7 +1084,7 @@ theorem record_field_jump_site (argsRead : EdgeArgsRead)
   exact label_prim_site argsRead setting codeFits site stopAt within found (by rw [opcode]; decide)
     (by rw [opcode]; decide) dispatch skipZero nonzero
     (fun st e0 run => record_field_edges found opcode run failArg0 nonzero) notTry
-    readMono growsRead labelsR tables argD body dstRange aliasFree
+    readMono growsRead labelsR tables argD names body dstRange aliasFree
     lower_get_record_field_label failPc fetched srcsRead
     (fun p q => record_field_reprocess runtime _ _ [x] _ p q)
     (record_field_shape runtime _ _ [x] _ _)
@@ -1131,8 +1133,8 @@ theorem fail_prim_site (argsRead : EdgeArgsRead)
     (labelsR : readState.label_block = site.state.label_block)
     (tables : LiftEmissionEffects.effectTable readState = LiftEmissionEffects.effectTable site.state)
     {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
-    {operands : Slice beam.BeamArg} {destIndex : Usize} {dst : LiftFrame.Register}
-    (argD : Slice.index_usize operands destIndex = ok dst.operand)
+    {operands : Slice beam.BeamArg} {destIndex : Usize} {dstArg : beam.BeamArg}
+    {dst : LiftFrame.Register} (argD : Slice.index_usize operands destIndex = ok dstArg) (names : LiftDstNames.Names dstArg dst)
     (body : LiftLiteral.continueLift (FnLift.fail_edge readState site.lifted.input (.Label label) site.bytecode)
       (fun edge ready => LiftLiteral.primitiveWrite ready site.lifted.input operands destIndex op args edge
         site.bytecode) = ok (.Ok (), after))
@@ -1184,13 +1186,13 @@ theorem fail_prim_site (argsRead : EdgeArgsRead)
   have safe := not_malformed_of_step_at fetched srcsRead moves
   rcases failOf with ⟨rfl, rfl⟩ | ⟨nonzero, pc, rfl, failPc⟩
   · exact handler_prim_site setting codeFits site uncaught stopAt within dispatch skipZero mono growsRead
-      labelsR argD body dstRange aliasFree lowerOf fetched srcsRead reproc outcomes
+      labelsR argD names body dstRange aliasFree lowerOf fetched srcsRead reproc outcomes
       (fun readRow h1 h2 h3 h4 => by
         obtain ⟨ready, events, a, b, c, _⟩ := reads readRow h1 h2 h3 h4
         exact ⟨ready, events, a, b, c⟩)
       nextPc process safe
   · exact label_prim_site argsRead setting codeFits site stopAt within found siteOther siteBif dispatch skipZero
-      nonzero (listed nonzero) (notTry nonzero) mono growsRead labelsR tables argD body dstRange aliasFree
+      nonzero (listed nonzero) (notTry nonzero) mono growsRead labelsR tables argD names body dstRange aliasFree
       lowerLabel failPc fetched srcsRead reproc outcomes reads nextPc process safe
 
 /-! ### `put_record` (189) -/
@@ -1595,7 +1597,7 @@ theorem put_record_update_site (argsRead : EdgeArgsRead)
     {containerArg : beam.BeamArg} {dst : LiftFrame.Register} {updates : alloc.vec.Vec beam.BeamArg}
     (argF : Slice.index_usize ins.args.deref 0#usize = ok (.Label label))
     (argC : Slice.index_usize ins.args.deref 2#usize = ok containerArg) (notNil : containerArg ≠ .Nil)
-    (argD : Slice.index_usize ins.args.deref 3#usize = ok dst.operand)
+    {dstArg : beam.BeamArg} (argD : Slice.index_usize ins.args.deref 3#usize = ok dstArg) (names : LiftDstNames.Names dstArg dst)
     (argL : Slice.index_usize ins.args.deref 5#usize = ok (.List updates))
     {xs : List FullVal} {idxs : List Nat}
     (sources : ∀ (j : Nat) (arg : beam.BeamArg), updates.val[2 * j + 1]? = some arg →
@@ -1664,7 +1666,7 @@ theorem put_record_update_site (argsRead : EdgeArgsRead)
   exact fail_prim_site argsRead setting codeFits site uncaught stopAt within found (by rw [opcode]; decide)
     (by rw [opcode]; decide) dispatch skipZero
     (fun nz st e0 run => put_record_edges found opcode run failArg0 nz) notTry
-    (monoR.trans monoF) growsRead labelsR tables argD body dstRange aliasFree
+    (monoR.trans monoF) growsRead labelsR tables argD names body dstRange aliasFree
     (lower_put_record_of ext) (lower_put_record_label ext) failOf fetched srcsRead'
     (fun p q => update_native_reprocess runtime _ _ _ p q) (update_native_shape runtime _ _ _ _)
     (fun readRow rowAt later typesP litsP => by
@@ -1716,7 +1718,7 @@ theorem put_record_create_prim_site (argsRead : EdgeArgsRead)
     (argF : Slice.index_usize ins.args.deref 0#usize = ok (.Label label))
     (argR : Slice.index_usize ins.args.deref 1#usize = ok recordArg)
     (argC : Slice.index_usize ins.args.deref 2#usize = ok .Nil)
-    (argD : Slice.index_usize ins.args.deref 3#usize = ok dst.operand)
+    {dstArg : beam.BeamArg} (argD : Slice.index_usize ins.args.deref 3#usize = ok dstArg) (names : LiftDstNames.Names dstArg dst)
     (argL : Slice.index_usize ins.args.deref 5#usize = ok (.List updates))
     {xs : List FullVal} {idxs : List Nat}
     (sources : ∀ (j : Nat) (arg : beam.BeamArg), updates.val[2 * j + 1]? = some arg →
@@ -1783,7 +1785,7 @@ theorem put_record_create_prim_site (argsRead : EdgeArgsRead)
   exact fail_prim_site argsRead setting codeFits site uncaught stopAt within found (by rw [opcode]; decide)
     (by rw [opcode]; decide) dispatch skipZero
     (fun nz st e0 run => put_record_edges found opcode run failArg0 nz) notTry
-    monoF growsRead labelsR tables argD body dstRange aliasFree
+    monoF growsRead labelsR tables argD names body dstRange aliasFree
     (lower_put_record_of ext) (lower_put_record_label ext) failOf fetched srcsRead
     reproc outcomes
     (fun readRow rowAt later typesP litsP => by
@@ -1820,7 +1822,7 @@ theorem put_record_create_site (argsRead : EdgeArgsRead)
     (argF : Slice.index_usize ins.args.deref 0#usize = ok (.Label label))
     (argR : Slice.index_usize ins.args.deref 1#usize = ok recordArg)
     (argC : Slice.index_usize ins.args.deref 2#usize = ok .Nil)
-    (argD : Slice.index_usize ins.args.deref 3#usize = ok dst.operand)
+    {dstArg : beam.BeamArg} (argD : Slice.index_usize ins.args.deref 3#usize = ok dstArg) (names : LiftDstNames.Names dstArg dst)
     (argL : Slice.index_usize ins.args.deref 5#usize = ok (.List updates))
     {xs : List FullVal} {idxs : List Nat}
     (sources : ∀ (j : Nat) (arg : beam.BeamArg), updates.val[2 * j + 1]? = some arg →
@@ -1846,7 +1848,7 @@ theorem put_record_create_site (argsRead : EdgeArgsRead)
     (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
     ExecOutcome runtime source program core s t :=
   put_record_create_prim_site argsRead setting codeFits site uncaught stopAt within found opcode notTry argF argR
-    argC argD argL sources keyOf evenLen idxsLen inRange linked srcsRead dstRange aliasFree layoutOf failOf fetched
+    argC argD names argL sources keyOf evenLen idxsLen inRange linked srcsRead dstRange aliasFree layoutOf failOf fetched
     (fun p q => put_record_reprocess runtime _ _ _ _ _ p q) (put_record_shape runtime _ _ _ _ _ _) nextPc process
     moves
 
@@ -2205,7 +2207,8 @@ theorem get_record_elements_site (argsRead : EdgeArgsRead)
     (keyOf : ∀ (j : Nat) (key : beam.BeamArg), fields.val[2 * j]? = some key → ∀ st : FnLift,
       ∃ kv : U32, FnLift.global_atom st site.lifted.input key site.bytecode = ok (.Ok kv) ∧ idxs[j]? = some kv.val)
     (evenLen : fields.val.length = 2 * idxs.length)
-    (destsAt : ∀ (j : Nat) (r : LiftFrame.Register), destRegs[j]? = some r → fields.val[2 * j + 1]? = some r.operand)
+    (destsAt : ∀ (j : Nat) (r : LiftFrame.Register), destRegs[j]? = some r →
+      ∃ b, fields.val[2 * j + 1]? = some b ∧ LiftDstNames.Names b r)
     (destWidth : destRegs.length = idxs.length)
     (destRanges : ∀ r ∈ destRegs, r.inRange site.state ∧ r.unaliased site.state)
     (recRange : LiftReadPrefix.ArgInRange site.state recArg)

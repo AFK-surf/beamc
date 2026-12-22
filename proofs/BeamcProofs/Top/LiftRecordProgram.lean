@@ -101,22 +101,11 @@ theorem record_shape {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} 
         simp [Frontend.Context.recordLayout] at group
     · exact .update hop hargs created
 
-/-- The destination operands of a record instruction (for 188, its whole field list). -/
-def recordDsts (ins : beam.BeamInstr) : List beam.BeamArg :=
-  match ins.opcode.val, ins.args.val with
-  | 191, [_, _, _, _, dst] => [dst]
-  | 189, [_, _, _, dst, _, _] => [dst]
-  | 181, [_, _, _, dst, _] => [dst]
-  | 188, [_, _, .List fields] => fields.val
-  | _, _ => []
-
 /-- What the record sites need of the program, beyond the bytecode conditions every family shares
 (`LiftCleanEntry.PlainBytecode`). The clauses are about this program, not about every program: a
 program that breaks one is outside the theorem and does not make it vacuous. -/
 structure RecordProgram {core : ssa.SsaProgram} [ProgOf core] (real : RealLift core) : Prop
     extends LiftCleanEntry.PlainBytecode real.beam where
-  /-- `DST-PLAIN`: the destinations are plain X / Y registers. -/
-  plain : ∀ m ∈ real.beam.modules.val, ∀ ins ∈ m.code.val, ∀ r isY ty, .TypedReg r isY ty ∉ recordDsts ins
   /-- `RECORD-LAYOUT` at this program's placements. -/
   layouts : ∀ {s t : Frame} (site : FramePlacement core s t), RecordLayoutLinked site
   /-- `RECORD-LAYOUT` for `{M, N}` creations: the program's record table is the source's. -/
@@ -190,7 +179,7 @@ theorem record_family_outcomes : RecordOutcomes := by
       placementInsideAll runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
     have below := registersBelow runtime core real lifted folded s t ins setting site stop stopAt within found
     have linked := LiftCleanEntry.placed_immediates setting fits.recordFree site
-    obtain ⟨inModule, xNarrow, -⟩ := LiftCleanEntry.placed_layout setting fits.toPlainBytecode site
+    obtain ⟨-, xNarrow, -⟩ := LiftCleanEntry.placed_layout setting fits.toPlainBytecode site
     have codeFits : F0CodeFits real := fits.codeFits
     have covered := placement_atoms_covered setting site
     have process := agree.process
@@ -206,49 +195,41 @@ theorem record_family_outcomes : RecordOutcomes := by
           (by subst single; simpa using lowered)
       have shape : RecordShape ins := record_shape low
         (LiftRecordOpcode.record_opcode low rfl (LiftRecordOpcode.image_record image family))
-      have plain := fits.plain _ inModule ins (List.mem_of_getElem? found)
       have notTry := fits.notTry site ins found shape
       rcases shape with ⟨op, args⟩ | ⟨op, args⟩ | ⟨op, args⟩ | ⟨op, args⟩ | ⟨op, args⟩ | ⟨op, args, notNil⟩ | ⟨op, args⟩
       · obtain ⟨_, _, _, _, _, e, -⟩ := LiftRecordDecode.lower_get_record_field op args low
         exact get_record_field_decoded setting codeFits site uncaught linked stopAt within
           found op args below xNarrow
-          (fun r isY ty e' => plain r isY ty (by simp [recordDsts, op, args, e']))
           (fun label e' nz => notTry label (by simp [args, e']) nz) low head image fetched
           (nextOf (List.cons.inj e).2) process moves
       · obtain ⟨_, _, _, _, _, _, -, -, -, -, -, e⟩ := LiftRecordLiteral.lower_get_record_field_external op args low
         exact LiftRecordLiteral.get_record_field_external_decoded setting codeFits site uncaught linked stopAt within
           found op args below xNarrow
-          (fun r isY ty e' => plain r isY ty (by simp [recordDsts, op, args, e']))
           (fun label e' nz => notTry label (by simp [args, e']) nz) low head image fetched
           (nextOf (List.cons.inj e).2) process moves
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, e⟩ := LiftRecordDecode.lower_get_record_elements op args low
         exact get_record_elements_decoded setting codeFits site linked covered stopAt within found op args
           below xNarrow
-          (fun r isY ty mem => plain r isY ty (by simp only [recordDsts, op, args]; exact mem))
           (fun label e' nz => notTry label (by simp [args, e']) nz)
           low head image fetched (nextOf (List.cons.inj e).2) process moves
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, e⟩ := LiftRecordDecode.lower_put_record_create op args low
         exact put_record_create_decoded setting codeFits site uncaught linked covered
           (fits.layouts site) stopAt within found op args below xNarrow
-          (fun r isY ty e' => plain r isY ty (by simp [recordDsts, op, args, e']))
           (fun label e' nz => notTry label (by simp [args, e']) nz) low head image fetched
           (nextOf (List.cons.inj e).2) process moves
       · obtain ⟨_, _, _, _, _, _, _, -, -, -, -, -, -, e⟩ := LiftRecordLiteral.lower_put_record_external op args low
         exact LiftRecordLiteral.put_record_external_decoded setting codeFits site uncaught linked covered
           (fits.external site) stopAt within found op args below xNarrow
-          (fun r isY ty e' => plain r isY ty (by simp [recordDsts, op, args, e']))
           (fun label e' nz => notTry label (by simp [args, e']) nz) low head image fetched
           (nextOf (List.cons.inj e).2) process moves
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, e⟩ := LiftRecordDecode.lower_put_record_update op args notNil low
         exact put_record_update_decoded setting codeFits site uncaught linked covered
           stopAt within found op args notNil below xNarrow
-          (fun r isY ty e' => plain r isY ty (by simp [recordDsts, op, args, e']))
           (fun label e' nz => notTry label (by simp [args, e']) nz) low head image fetched
           (nextOf (List.cons.inj e).2) process moves
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, e⟩ := LiftRecordDecode.lower_update_record op args low
         exact update_record_decoded setting codeFits site uncaught linked stopAt within found
           op args below xNarrow
-          (fun r isY ty e' => plain r isY ty (by simp [recordDsts, op, args, e'])) low head image fetched
           (nextOf (List.cons.inj e).2) process moves
   · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
     rw [family] at jumpFamily

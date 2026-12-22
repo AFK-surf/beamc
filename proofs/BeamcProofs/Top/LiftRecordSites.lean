@@ -404,7 +404,8 @@ theorem update_record_site
     (argH : Slice.index_usize ins.args.deref 0#usize = ok hint)
     (argSz : Slice.index_usize ins.args.deref 1#usize = ok (.Unsigned sizeV))
     (argR : Slice.index_usize ins.args.deref 2#usize = ok recordArg)
-    (argD : Slice.index_usize ins.args.deref 3#usize = ok dst.operand)
+    {dstArg : beam.BeamArg} (argD : Slice.index_usize ins.args.deref 3#usize = ok dstArg)
+    (names : LiftDstNames.Names dstArg dst)
     (argL : Slice.index_usize ins.args.deref 4#usize = ok (.List updates))
     {xs : List FullVal} {idxs : List Nat}
     (sources : ∀ (j : Nat) (arg : beam.BeamArg), updates.val[2 * j + 1]? = some arg →
@@ -500,6 +501,7 @@ theorem update_record_site
   obtain ⟨st4, emitRun, lifted⟩ := (bind_eq_ok _ _ _).mp lifted
   rw [argD, bind_ok] at lifted
   obtain ⟨⟨r3, st5⟩, writeRun, lifted⟩ := (bind_eq_ok _ _ _).mp lifted
+  rw [names.write] at writeRun
   obtain ⟨cf3, cf3Run, lifted⟩ := (bind_eq_ok _ _ _).mp lifted
   cases r3 with
   | Err e =>

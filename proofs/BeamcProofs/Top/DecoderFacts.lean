@@ -1,6 +1,8 @@
 import BeamcProofs.Top.LiftHopSharedFacts
 import BeamcProofs.Top.LayoutNarrowY
 import BeamcProofs.Top.NarrowStackY
+import BeamcProofs.Top.LiftB0Tuple
+import BeamcProofs.Top.DecodeProj
 
 /-! # Program conditions the decoder gives (`FLOAT-BYTECODE` / `BIT-BYTECODE`)
 
@@ -8,8 +10,10 @@ The site theorems of the F3, F4 and F5 instructions put conditions on the progra
 real lifter output was accepted by `decode_module` (`RealLift.decoded`), whose validator checks most of
 them (`beam/validate.rs`):
 
-* `max_reg_in_checked`: an operand `check_arg_ranges` accepted keeps the X and Y counts of the layout pass
-  at most `MAX_REG`, at any nesting (the validator admits operand lists nested up to three deep);
+* `decoded_keeps`: every operand keeps the X and Y counts of the layout pass at most `MAX_REG`, at any
+  nesting (the validator admits operand lists nested up to three deep);
+* `decoded_implicit`: so does every implicit X count (call arities and `func_info`'s, at most 255);
+* `decoded_alloc`: an `allocate*` asks for at most `MAX_REG` Y slots;
 * `checked_fits`: the operands the lifter keeps 32 bits of fit in them (`check_narrowed`); `decoded_unit`
   is the unit of `bs_get_float2`, `decoded_index` the index of `set_tuple_element`.
 
@@ -22,7 +26,8 @@ namespace BeamcProofs.Top.DecoderFacts
 open Aeneas Aeneas.Std Result
 open BeamcProofs.Top.LiftHopGeneric
 open BeamcProofs.Ssa (bind_eq_ok)
-open BeamcProofs.Top.LayoutNarrow (XFlat YFlat max_reg_in_flat max_reg_in_flat_y)
+open BeamcProofs.Top.LayoutNarrow (XFlat YFlat KeepsX KeepsY max_reg_in_flat max_reg_in_flat_y)
+open BeamcProofs.Sim.BeamToSsa
 open beamc_core.beam (BeamInstr BeamModule BeamArg)
 
 set_option maxHeartbeats 2000000
@@ -38,40 +43,43 @@ theorem decoded_checked {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift c
 
 /-! ## The layout counts -/
 
-/-- `max_reg_in` keeps both counts at most `MAX_REG` on this operand. -/
+/-- `max_reg_in` keeps each count at most `MAX_REG` on this operand. -/
 def Keeps (a : BeamArg) : Prop :=
-  ∀ (mx my mf : U32) (r : U32 × U32 × U32), mx.val ≤ 1024 → my.val ≤ 1024 →
-    BeamcCore.Lift.ssa.lift.max_reg_in a mx my mf = ok r → r.1.val ≤ 1024 ∧ r.2.1.val ≤ 1024
+  ∀ (mx my mf : U32) (r : U32 × U32 × U32), BeamcCore.Lift.ssa.lift.max_reg_in a mx my mf = ok r →
+    (mx.val ≤ 1024 → r.1.val ≤ 1024) ∧ (my.val ≤ 1024 → r.2.1.val ≤ 1024)
 
 /-- The loop over a list operand keeps the counts when each item does. -/
 theorem max_reg_in_loop_keeps {items : alloc.vec.Vec BeamArg} (each : ∀ b ∈ items.val, Keeps b) :
-    ∀ (n : Nat) (i : Usize) (mx my mf : U32) (r : U32 × U32 × U32),
-      items.val.length - i.val = n → mx.val ≤ 1024 → my.val ≤ 1024 →
-      BeamcCore.Lift.ssa.lift.max_reg_in_loop items mx my mf i = ok r → r.1.val ≤ 1024 ∧ r.2.1.val ≤ 1024 := by
+    ∀ (n : Nat) (i : Usize) (mx my mf : U32) (r : U32 × U32 × U32), items.val.length - i.val = n →
+      BeamcCore.Lift.ssa.lift.max_reg_in_loop items mx my mf i = ok r →
+      (mx.val ≤ 1024 → r.1.val ≤ 1024) ∧ (my.val ≤ 1024 → r.2.1.val ≤ 1024) := by
   intro n
   induction n with
   | zero =>
-    intro i mx my mf r hn hmx hmy run
+    intro i mx my mf r hn run
     rw [BeamcCore.Lift.ssa.lift.max_reg_in_loop] at run
     split at run
     · rename_i inside
       have : i.val < items.val.length := by simpa using inside
       omega
-    · obtain rfl := (Result.ok_injective run).symm; exact ⟨hmx, hmy⟩
+    · obtain rfl := (Result.ok_injective run).symm; exact ⟨id, id⟩
   | succ n ih =>
-    intro i mx my mf r hn hmx hmy run
+    intro i mx my mf r hn run
     rw [BeamcCore.Lift.ssa.lift.max_reg_in_loop] at run
     split at run
     · obtain ⟨ba, hba, run⟩ := (bind_eq_ok _ _ _).mp run
+      have member : ba ∈ items.val := by
+        obtain ⟨inside, equal⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hba
+        exact equal ▸ List.getElem_mem inside
       obtain ⟨⟨mx1, my1, mf1⟩, hr, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨i2, hi2, run⟩ := (bind_eq_ok _ _ _).mp run
-      obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hba
-      obtain ⟨stepX, stepY⟩ := each _ (List.getElem_mem inside) _ _ _ _ hmx hmy hr
+      obtain ⟨stepX, stepY⟩ := each _ member _ _ _ _ hr
       have e := UScalar.add_equiv i 1#usize
       rw [hi2] at e
       have i2v : i2.val = i.val + 1 := by simp at e; omega
-      exact ih i2 mx1 my1 mf1 r (by omega) stepX stepY run
-    · obtain rfl := (Result.ok_injective run).symm; exact ⟨hmx, hmy⟩
+      obtain ⟨restX, restY⟩ := ih i2 mx1 my1 mf1 r (by omega) run
+      exact ⟨fun h => restX (stepX h), fun h => restY (stepY h)⟩
+    · obtain rfl := (Result.ok_injective run).symm; exact ⟨id, id⟩
 
 /-- **An operand the validator accepted keeps the layout counts at most `MAX_REG`**, whatever lists it
 nests: `check_arg_ranges` walks the same nesting as `max_reg_in`, and refuses it past depth 2. -/
@@ -81,7 +89,7 @@ theorem max_reg_in_checked {m : BeamModule} {dv : Slice Bool} :
   intro fuel
   induction fuel with
   | zero =>
-    intro a depth low accepted mx my mf r hmx hmy run
+    intro a depth low accepted mx my mf r run
     cases a with
     | List items =>
       exfalso
@@ -95,11 +103,11 @@ theorem max_reg_in_checked {m : BeamModule} {dv : Slice Bool} :
         simp
         omega
     | _ =>
-      have inRange := BeamcProofs.Frontend.check_arg_ranges_ok accepted
-      exact ⟨max_reg_in_flat (by first | trivial | exact inRange | exact fun _ => inRange) hmx run,
-        max_reg_in_flat_y (by first | trivial | exact inRange | exact fun _ => inRange) hmy run⟩
+      have inRange := BeamcProofs.Frontend.check_arg_ranges_in_range accepted
+      exact ⟨fun hmx => max_reg_in_flat (by first | trivial | exact inRange | exact fun _ => inRange) hmx run,
+        fun hmy => max_reg_in_flat_y (by first | trivial | exact inRange | exact fun _ => inRange) hmy run⟩
   | succ fuel ih =>
-    intro a depth low accepted mx my mf r hmx hmy run
+    intro a depth low accepted mx my mf r run
     cases a with
     | List items =>
       unfold beamc_core.beam.validate.check_arg_ranges at accepted
@@ -127,11 +135,153 @@ theorem max_reg_in_checked {m : BeamModule} {dv : Slice Bool} :
             exact ih _ deeper (by omega)
               (BeamcProofs.Frontend.check_args_ranges_loop_none _ none 0#usize rfl loopRun j hj (by simp))
           rw [BeamcCore.Lift.ssa.lift.max_reg_in] at run
-          exact max_reg_in_loop_keeps each _ 0#usize mx my mf r rfl hmx hmy run
+          exact max_reg_in_loop_keeps each _ 0#usize mx my mf r rfl run
     | _ =>
-      have inRange := BeamcProofs.Frontend.check_arg_ranges_ok accepted
-      exact ⟨max_reg_in_flat (by first | trivial | exact inRange | exact fun _ => inRange) hmx run,
-        max_reg_in_flat_y (by first | trivial | exact inRange | exact fun _ => inRange) hmy run⟩
+      have inRange := BeamcProofs.Frontend.check_arg_ranges_in_range accepted
+      exact ⟨fun hmx => max_reg_in_flat (by first | trivial | exact inRange | exact fun _ => inRange) hmx run,
+        fun hmy => max_reg_in_flat_y (by first | trivial | exact inRange | exact fun _ => inRange) hmy run⟩
+
+/-- **Every operand of a decoded instruction keeps the layout counts at most `MAX_REG`.** -/
+theorem decoded_keeps {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) {m : BeamModule}
+    (member : m ∈ real.beam.modules.val) {ins : BeamInstr} (inCode : ins ∈ m.code.val) :
+    ∀ a ∈ ins.args.val, KeepsX a ∧ KeepsY a := by
+  intro a argMember
+  obtain ⟨decoded, dv, checked⟩ := decoded_checked real member inCode
+  obtain ⟨⟨r, ranges⟩, _⟩ := BeamcProofs.Frontend.check_instr_operands_parts checked
+  have keeps : Keeps a := by
+    unfold beamc_core.beam.validate.check_args_ranges at ranges
+    obtain ⟨err, run, ranges⟩ := (BeamcProofs.Frontend.bind_tc_ok_iff _ _ _).mp ranges
+    cases err with
+    | some ce => simp at ranges
+    | none =>
+      rw [← LiftB0Tuple.deref_val] at argMember
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem argMember
+      exact max_reg_in_checked 3 _ 0#u32 (by omega)
+        (BeamcProofs.Frontend.check_args_ranges_loop_none _ none 0#usize rfl run j hj (by simp))
+  exact ⟨fun mx my mf r small run => (keeps mx my mf r run).1 small,
+    fun mx my mf r small run => (keeps mx my mf r run).2 small⟩
+
+/-- **A decoded `allocate*` asks for at most `MAX_REG` Y slots.** -/
+theorem decoded_alloc {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) {m : BeamModule}
+    (member : m ∈ real.beam.modules.val) {ins : BeamInstr} (inCode : ins ∈ m.code.val) :
+    LayoutNarrow.AllocBelow ins := by
+  intro op a found u value
+  obtain ⟨decoded, dv, checked⟩ := decoded_checked real member inCode
+  obtain ⟨w, at0, small⟩ :=
+    NarrowStackY.check_bounds_alloc (NarrowStackY.check_instr_operands_bounds checked) op
+  obtain rfl := Option.some.inj (at0.symm.trans found)
+  have same : w = u := by
+    simp only [BeamcCore.Lift.ssa.lift.uval] at value
+    exact Result.ok_injective value
+  subst same
+  rw [UScalar.cast_val_eq]
+  exact le_trans (Nat.mod_le _ _) small
+
+/-! ## The implicit X count -/
+
+/-- `check_bounds` at a concrete opcode: follow the `if` chain to its branch, whose operand is an
+unsigned at most the bound. -/
+local macro "bounded_operand" h:ident : tactic => `(tactic|
+  (unfold beamc_core.beam.validate.check_bounds at $h:ident
+   repeat (split at $h:ident <;> first
+     | (rename_i no; exact absurd no (by with_unfolding_all decide))
+     | (rename_i no; exact absurd (by with_unfolding_all decide) no)
+     | skip)
+   obtain ⟨ba, hba, $h:ident⟩ := (bind_eq_ok _ _ _).mp $h:ident
+   obtain ⟨inside, equal⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hba
+   cases ba
+   case Unsigned v =>
+     dsimp only at $h:ident
+     split at $h:ident
+     · rename_i small
+       exact ⟨v, by rw [← equal]; exact List.getElem?_eq_getElem inside, small⟩
+     · obtain ⟨_, -, $h:ident⟩ := (bind_eq_ok _ _ _).mp $h:ident
+       obtain ⟨_, -, $h:ident⟩ := (bind_eq_ok _ _ _).mp $h:ident
+       cases Result.ok_injective $h:ident
+   all_goals
+     obtain ⟨_, -, $h:ident⟩ := (bind_eq_ok _ _ _).mp $h:ident
+     obtain ⟨_, -, $h:ident⟩ := (bind_eq_ok _ _ _).mp $h:ident
+     cases Result.ok_injective $h:ident))
+
+/-- The arity operand of a call is an unsigned at most 255. -/
+theorem check_bounds_arity {ins : BeamInstr}
+    (h : beamc_core.beam.validate.check_bounds ins = ok (.Ok ()))
+    (op : ins.opcode = 4#u16 ∨ ins.opcode = 5#u16 ∨ ins.opcode = 6#u16 ∨ ins.opcode = 7#u16 ∨
+      ins.opcode = 8#u16 ∨ ins.opcode = 78#u16 ∨ ins.opcode = 112#u16 ∨ ins.opcode = 113#u16 ∨
+      ins.opcode = 75#u16) :
+    ∃ v : U64, ins.args.val[(0#usize : Usize).val]? = some (.Unsigned v) ∧ v ≤ 255#u64 := by
+  obtain ⟨opcode, args⟩ := ins
+  dsimp only at op ⊢
+  rcases op with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  all_goals bounded_operand h
+
+/-- `call_fun2`'s arity is its second operand. -/
+theorem check_bounds_arity2 {ins : BeamInstr}
+    (h : beamc_core.beam.validate.check_bounds ins = ok (.Ok ())) (op : ins.opcode = 178#u16) :
+    ∃ v : U64, ins.args.val[(1#usize : Usize).val]? = some (.Unsigned v) ∧ v ≤ 255#u64 := by
+  obtain ⟨opcode, args⟩ := ins
+  dsimp only at op ⊢
+  subst op
+  bounded_operand h
+
+/-- **The implicit X count of a decoded instruction is at most `MAX_REG`.** -/
+theorem decoded_implicit {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) {m : BeamModule}
+    (member : m ∈ real.beam.modules.val) {ins : BeamInstr} (inCode : ins ∈ m.code.val) :
+    ∀ ix, BeamcCore.Lift.ssa.lift.implicit_x ins = ok ix → ix.val ≤ 1024 := by
+  intro ix run
+  obtain ⟨_, _, checked⟩ := decoded_checked real member inCode
+  have bounds := NarrowStackY.check_instr_operands_bounds checked
+  have funcInfo : ins.opcode = 2#u16 → ∃ v : U64, ins.args.val[(2#usize : Usize).val]? = some (.Unsigned v) ∧
+      v ≤ 255#u64 := by
+    intro op
+    obtain ⟨bytes, decoded, decodes, rfl⟩ := real.decoded m member
+    obtain ⟨k, atK⟩ := List.mem_iff_getElem?.mp inCode
+    obtain ⟨a, b, n, args, small, -⟩ := DecodeProj.decoded_func_info decodes atK (by rw [op]; rfl)
+    exact ⟨n, by simp [args], small⟩
+  unfold BeamcCore.Lift.ssa.lift.implicit_x at run
+  obtain ⟨empty, -, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨a0, first, run⟩ := (bind_eq_ok _ _ _).mp run
+  have firstSmall : ∀ v : U64, ins.args.val[(0#usize : Usize).val]? = some (.Unsigned v) → v ≤ 255#u64 →
+      a0.val ≤ 255 := by
+    intro v at0 small
+    split at first
+    · rw [← Result.ok_injective first]; simp
+    · rw [LiftRegisters.indexed_of_getElem? ins.args 0#usize _ at0, bind_ok] at first
+      simp only [BeamcCore.Lift.ssa.lift.uval, bind_ok] at first
+      rw [← Result.ok_injective first, UScalar.cast_val_eq]
+      exact le_trans (Nat.mod_le _ _) small
+  have later : ∀ (k : Usize) (v : U64), ins.args.val[k.val]? = some (.Unsigned v) → v ≤ 255#u64 →
+      (do
+        let ba ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamArg) ins.args k
+        let i ← BeamcCore.Lift.ssa.lift.uval ba
+        ok (UScalar.cast .U32 i) : Result U32) = ok ix → ix.val ≤ 1024 := by
+    intro k v atK small h
+    rw [LiftRegisters.indexed_of_getElem? ins.args k _ atK, bind_ok] at h
+    simp only [BeamcCore.Lift.ssa.lift.uval, bind_ok] at h
+    rw [← Result.ok_injective h, UScalar.cast_val_eq]
+    have : v.val ≤ 255 := small
+    exact le_trans (Nat.mod_le _ _) (by omega)
+  have plus : ∀ k : U32, k.val ≤ 2 → a0.val ≤ 255 → a0 + k = ok ix → ix.val ≤ 1024 := by
+    intro k two small h
+    have e := UScalar.add_equiv a0 k
+    rw [h] at e
+    simp at e
+    omega
+  split at run
+  all_goals first
+    | (rename_i op
+       obtain ⟨v, at0, small⟩ := check_bounds_arity bounds (by simp [op])
+       have := firstSmall v at0 small
+       first
+         | (rw [← Result.ok_injective run]; omega)
+         | exact plus _ (by simp) this run)
+    | (rename_i op
+       obtain ⟨v, at1, small⟩ := check_bounds_arity2 bounds op
+       exact later _ v at1 small run)
+    | (rename_i op
+       obtain ⟨v, at2, small⟩ := funcInfo op
+       exact later _ v at2 small run)
+    | (rw [← Result.ok_injective run]; simp; done)
 
 /-! ## The operands kept in 32 bits -/
 

@@ -14,8 +14,8 @@ test_heap {alloc,[{words,0},{floats,1},{funs,0}]} 0; fmove fr0 x0; return
 
 It has a conversion, a float literal into a float register, an arithmetic row and a store (no
 `fnegate`, and `fdiv` stands for the four binary opcodes). Its instructions
-meet the conditions, so `FloatBytecode` holds of a program made of it (`altitude_bytecode`). This says
-that the bytecode conditions are satisfiable by real float code; it does not build a `RealLift`.
+are what `float_family_sites` is about, and `PlainBytecode` holds of a program made of it
+(`altitude_bytecode`). It does not build a `RealLift`.
 -/
 
 namespace BeamcProofs.Top.LiftFloatWitness
@@ -24,7 +24,6 @@ open Aeneas Aeneas.Std Result
 open beamc_core.beam (BeamArg BeamInstr)
 open BeamcProofs.Top.LiftFloatFamilySites
 open BeamcProofs.Top.LiftCleanEntry
-open BeamcProofs.Top.LayoutNarrow
 
 set_option maxHeartbeats 3000000
 set_option maxRecDepth 8192
@@ -52,42 +51,14 @@ def altitudeCode : List BeamInstr := [
     ⟨96#u16, vec [.FReg 0#u32, .XReg 0#u32]⟩,
     ⟨19#u16, vec []⟩]
 
-/-- **R10**: every instruction of a real float function meets the bytecode conditions. -/
-theorem altitude_ok : ∀ ins ∈ altitudeCode, InstrInFiles ins ∧
-    (ins.opcode.val = 96 → ∀ src x isY ty, ins.args.val ≠ [src, .TypedReg x isY ty]) := by
-  intro ins mem
-  simp only [altitudeCode, List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  all_goals
-    refine ⟨⟨by simp [XBelow], ?_, by simp [YBelow], ?_⟩, ?_⟩
-    · intro ix run
-      simp [BeamcCore.Lift.ssa.lift.implicit_x, BeamcCore.Lift.ssa.lift.uval, alloc.vec.Vec.is_empty,
-        alloc.vec.Vec.index_usize, alloc.vec.Vec.index_slice_index] at run
-      first
-        | (rw [← Result.ok_injective (show (ok 0#u32 : Result U32) = ok ix from run)]; decide)
-        | (rw [← Result.ok_injective (show (ok 1#u32 : Result U32) = ok ix from run)]; decide)
-        | (rw [← Result.ok_injective (show (ok (UScalar.cast .U32 1#u64) : Result U32) = ok ix from run)]; decide)
-        | (split at run <;> first
-            | (exfalso; rename_i h; revert h; decide)
-            | (rw [← Result.ok_injective run]; decide)
-            | (rw [← Result.ok_injective run]; simp; done)
-            | (cases run; done)
-            | (exfalso; simp_all; done))
-    · intro op
-      simp [beamc_core.beam.opcodes.OP_ALLOCATE, beamc_core.beam.opcodes.OP_ALLOCATE_ZERO,
-        beamc_core.beam.opcodes.OP_ALLOCATE_HEAP, beamc_core.beam.opcodes.OP_ALLOCATE_HEAP_ZERO] at op
-    · simp
-
-/-- **`FloatBytecode` is satisfiable by real float code**: a program whose modules carry only this
-function's instructions, and no native record literal, meets it. -/
+/-- **R10**: a program whose modules carry this real float function, and no native record literal, meets
+`PlainBytecode`. -/
 theorem altitude_bytecode {prog : BeamcCore.Lift.beam.BeamProgram} (few : prog.modules.val.length ≤ 2 ^ 32 - 1)
     (code : ∀ m ∈ prog.modules.val, m.code.val = altitudeCode)
-    (recordFree : BeamcProofs.Sim.BeamToSsa.LiftLiteralValue.RecordFreeLiterals prog) : FloatBytecode prog where
+    (recordFree : BeamcProofs.Sim.BeamToSsa.LiftLiteralValue.RecordFreeLiterals prog) : PlainBytecode prog where
   modulesFit := few
   codeFits := fun m member => by rw [code m member]; simp only [altitudeCode, List.length_cons, List.length_nil]; scalar_tac
   recordFree := recordFree
-  registers := fun m member ins found => (altitude_ok ins (by rw [← code m member]; exact found)).1
-  plainStores := fun m member ins found => (altitude_ok ins (by rw [← code m member]; exact found)).2
 
 /-- The witness has a float instruction of each kind it names. -/
 theorem altitude_float :

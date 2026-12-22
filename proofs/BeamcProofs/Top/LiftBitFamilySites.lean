@@ -115,20 +115,10 @@ theorem bit_opcode {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} {f
     · exact ⟨true, .utf32, h⟩
     · exact ⟨false, .utf32, h⟩
 
-/-- One bit-read instruction the sites cover. -/
-structure BitShape (ins : beam.BeamInstr) : Prop where
-  /-- `bs_get_utf*` stores into a plain X or Y register, not a typed one. -/
-  plainUtf : (∃ kind, ins.opcode.val = utfOpcode true kind) →
-    ∀ dst, ins.args.val[4]? = some dst → ∀ r isY ty, dst ≠ .TypedReg r isY ty
-  /-- `bs_get_float2` too. -/
-  plainFloat : ins.opcode.val = 118 → ∀ dst, ins.args.val[6]? = some dst → ∀ r isY ty, dst ≠ .TypedReg r isY ty
-  /-- The unit of `bs_get_float2` fits in 32 bits (`beam/validate.rs` `narrowed_positions`). -/
-  unitFits : ins.opcode.val = 118 → ∀ unit : U64, ins.args.val[4]? = some (.Unsigned unit) → unit.val ≤ U32.max
-
-/-- What `bit_family_sites` needs of the program. All but `notTry` are conditions on its bytecode. -/
+/-- What `bit_family_sites` needs of the program. Its size and literals
+(`PlainBytecode`), and `LABEL-NOT-TRY`. -/
 structure BitProgram {core : ssa.SsaProgram} [ProgOf core] (real : RealLift core) : Prop
     extends PlainBytecode real.beam where
-  shapes : ∀ m ∈ real.beam.modules.val, ∀ ins ∈ m.code.val, BitShape ins
   /-- `LABEL-NOT-TRY` for the failure labels of this program's bit reads. -/
   notTry : ∀ {s t : Frame} (site : FramePlacement core s t) (ins : beam.BeamInstr),
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
@@ -176,7 +166,6 @@ theorem bit_family_outcomes : BitOutcomes := by
       placementInsideAll runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
     have below := registersBelow runtime core real lifted folded s t ins setting site stop stopAt within found
     obtain ⟨inModule, xNarrow, -⟩ := placed_layout setting fits.toPlainBytecode site
-    have shape := fits.shapes _ inModule ins (List.mem_of_getElem? found)
     have linked := placed_immediates setting fits.recordFree site
     obtain ⟨f, rfl, bitF, same⟩ := image_bit image bit
     obtain rfl := LiftGuard.SourceInstruction.reference.inj same
@@ -188,11 +177,11 @@ theorem bit_family_outcomes : BitOutcomes := by
     have notTry := fits.notTry site ins found opcode
     rcases opcode with is118 | ⟨get, kind, isUtf⟩
     · exact LiftBitFloatSite.get_float_decoded setting fits.codeFits site linked stopAt within found is118 below
-        xNarrow (shape.plainFloat is118) (shape.unitFits is118) notTry low fetched nextOf agree.process moves
+        xNarrow (DecoderFacts.decoded_unit real inModule (List.mem_of_getElem? found) is118) notTry low fetched nextOf agree.process moves
     · cases get with
       | true =>
         exact LiftBitReadSites.get_utf_decoded setting fits.codeFits site linked stopAt within found kind isUtf below
-          xNarrow (shape.plainUtf ⟨kind, isUtf⟩) notTry low fetched nextOf agree.process moves
+          xNarrow notTry low fetched nextOf agree.process moves
       | false =>
         exact LiftBitReadSites.skip_utf_decoded setting fits.codeFits site linked stopAt within found kind isUtf below
           notTry low fetched nextOf agree.process moves
