@@ -11,8 +11,10 @@ defines them from the run's states and the producer's calls (`WProg.W`), as chec
   (`Label`, a plain `Jmp`, a folded `Jcc`, a resolver's `CallInd`) are not; a cut `Label` is a call
   where another segment runs into it, and is left out (`Cut` covers it);
 * **a cold stub** (`InStub`, T6): a `Jcc` to a yield / allocation / stack-growth stub is one `Gc`
-  step; when it is taken the machine runs the stub (saves, one runtime call, restores, `Jmp back`)
-  before it is at the walk's next position, the `Label` it jumps back to;
+  step, whose next position is the `Label` the stub jumps back to. Taken, the machine runs the stub
+  (saves, one runtime call, restores, `Jmp back`) before it is there; not taken, it falls through to
+  that `Label`, or to a `Jmp` to it (`segprod.rs` `goes_on_at`, G7's #2076), which is no absorbed op
+  where the `Label` is a cut. Either way the next boundary is the `Label`;
 * **propagation code** (`InProp`): entered by an unwinding jump (the folded check's `Jcc` taken, or
   the `Jmp` after `CallRt Raise`), every op is one step of the unwinding relation. A walk can run
   into the same code by another jump; then its ops are steps of that walk, so what counts is how the
@@ -62,10 +64,11 @@ def AtCut (P : WProg World) (s : MachEv.State World) : Prop :=
   s.func < P.nfun ∧ ∃ c, c < (P.X s.func).cert.cut.cuts.val.length ∧
     s.m.pc = cutPc (P.X s.func) c
 
-/-- **The state takes a `Jcc` into the cold stub `sb`** (`segprod.rs` `stub_at`, T6). -/
-def TakesStub (P : WProg World) (s : MachEv.State World)
+/-- **The state is at a `Jcc` to the cold stub `sb`** (`segprod.rs` `stub_at`, T6), taken or not: on
+both sides the run comes to `sb.back` before the walk goes on. -/
+def AtStub (P : WProg World) (s : MachEv.State World)
     (sb : BeamcCore.CertCheck.mach_verify.segprod.Stub) : Prop :=
-  ∃ c l, opOf P s = some (.Jcc c l) ∧ s.m.condition c = some true ∧
+  ∃ c l, opOf P s = some (.Jcc c l) ∧
     BeamcCore.CertCheck.mach_verify.segprod.stub_at (P.W s.func).p0 (P.W s.func).mf l = ok (some sb)
 
 /-- The state is at the label the stub `sb` jumps back to. -/
@@ -73,17 +76,17 @@ def AtBack (P : WProg World) (s : MachEv.State World)
     (sb : BeamcCore.CertCheck.mach_verify.segprod.Stub) : Prop :=
   opOf P s = some (.Label sb.back)
 
-/-- **Position `j` is inside a cold stub** the run entered at `i`, not yet back. -/
+/-- **Position `j` is between the stub's `Jcc` at `i` and the label it comes back to.** -/
 def InStubAt (P : WProg World) (st : Nat → MachEv.State World) (i j : Nat)
     (sb : BeamcCore.CertCheck.mach_verify.segprod.Stub) : Prop :=
-  i < j ∧ TakesStub P (st i) sb ∧ ∀ m, i < m → m ≤ j → ¬ AtBack P (st m) sb
+  i < j ∧ AtStub P (st i) sb ∧ ∀ m, i < m → m ≤ j → ¬ AtBack P (st m) sb
 
 def InStub (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
   ∃ i sb, InStubAt P st i j sb
 
 /-- **The run is back from a cold stub at `j`.** -/
 def StubBack (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
-  ∃ i sb, i < j ∧ TakesStub P (st i) sb ∧ AtBack P (st j) sb ∧
+  ∃ i sb, i < j ∧ AtStub P (st i) sb ∧ AtBack P (st j) sb ∧
     ∀ m, i < m → m < j → ¬ AtBack P (st m) sb
 
 /-- **An unwinding jump**: the folded check's `Jcc Eq` (no producer call), taken, or the `Jmp` after
