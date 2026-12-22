@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.CutTrace
 import BeamcProofs.CertCheck.CutWalk
+import BeamcProofs.CertCheck.BarrierRow
 
 /-! # The tgt walk's cursor at events (LV, `cut_sound` rank: the end cut from `find_cut`)
 
@@ -237,6 +238,9 @@ theorem body_end {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     split at h <;> (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
   · -- Barrier
     rename_i op imm args hk
+    -- BIFCMP-ROW-TRUSTED (a): the boundary is read from the runtime row (`BarrierRow`)
+    rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+    simp only [decide_eq_true_eq] at h
     split at h
     · -- `B_BIFCMP` (main): every outcome is `Ev.Bad CM_ALIAS` or `Ev.Gc`
       peel_bind h as ⟨a0, ar0, st0⟩
@@ -355,6 +359,9 @@ theorem body_bad {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     split at h <;> (ok_inj h <;> (try simp only [reduceCtorEq, and_false, false_and, Bool.true_eq_false, certcheck_mach.Ev.Bad.injEq] at h) <;> (obtain ⟨-, -, -, rfl, -⟩ := h; first | (unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide) | (unfold certcheck_mach.CM_CHOICE opt_verify.VALID; decide) | (unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)))
   · -- Barrier
     rename_i op imm args hk
+    -- BIFCMP-ROW-TRUSTED (a): the boundary is read from the runtime row (`BarrierRow`)
+    rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+    simp only [decide_eq_true_eq] at h
     split at h
     · -- `B_BIFCMP` (main): every outcome is `Ev.Bad CM_ALIAS` or `Ev.Gc`
       peel_bind h as ⟨a0, ar0, st0⟩
@@ -472,6 +479,9 @@ theorem body_barrier {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     split at h <;> (ok_inj h <;> simp only [reduceCtorEq, and_false, false_and, and_self, Bool.true_eq_false] at h)
   · -- Barrier
     rename_i op imm args hk
+    -- BIFCMP-ROW-TRUSTED (a): the boundary is read from the runtime row (`BarrierRow`)
+    rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+    simp only [decide_eq_true_eq] at h
     split at h
     · -- `B_BIFCMP` (main): every outcome is `Ev.Bad CM_ALIAS` or `Ev.Gc`
       peel_bind h as ⟨a0, ar0, st0⟩
