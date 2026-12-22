@@ -49,8 +49,8 @@ theorem cmp_zero_ok {op : mach.MachOp} {r : U8}
   | CmpRI a imm =>
     unfold BeamcCore.CertCheck.mach_verify.cert.is_cmp_zero at h
     dsimp only at h
-    rcases ite_eq_iff.mp h with ⟨rfl, h⟩ | ⟨_, h⟩
-    · have e : imm = 0#i32 := of_decide_eq_true (Result.ok_injective h)
+    rcases ite_eq_iff.mp h with ⟨rfl, h'⟩ | ⟨_, h⟩
+    · have e : imm = 0#i32 := of_decide_eq_true (Result.ok_injective h')
       rw [e]
     · simp at h
   | _ => cases Result.ok_injective h
@@ -114,9 +114,9 @@ theorem resolver_head_ok {ops : Slice mach.MachOp} {cret : U8} {k : Usize}
   have a0 := at_of_sidx (BeamcProofs.Ssa.sidx_ok _ _ _ hmo) rfl
   have a1 := at_of_sidx (BeamcProofs.Ssa.sidx_ok _ _ _ hmo1) hi2v
   have a2 := at_of_sidx (BeamcProofs.Ssa.sidx_ok _ _ _ hmo2) hiv
+  obtain ⟨l, rfl⟩ := jcc_eq_ok h
   obtain ⟨f, n, rfl, hf⟩ := packed_ok hb
   obtain rfl := cmp_zero_ok hb1
-  obtain ⟨l, rfl⟩ := jcc_eq_ok h
   exact ⟨⟨f, n, a0, hf⟩, a1, ⟨l, a2⟩⟩
 
 theorem usub_eq {k i c : Usize} (h : k - c = ok i) : i.val + c.val = k.val := by
@@ -211,8 +211,8 @@ theorem ShapeAcc.tailInd {target : Target} {nfuncs : Usize} {x : RFx} (a : Shape
   rw [if_pos rfl] at h
   obtain ⟨i1, hi1, h⟩ := bind_ok_iff.mp h
   have hi1v : i1.val + 4 = k.val := by simpa using usub_eq hi1
-  obtain ⟨fr, rfl⟩ := frame_exit_ok hb
   have rv := resolver_head_ok h
+  obtain ⟨fr, rfl⟩ := frame_exit_ok hb
   have fe := at_of_sidx (n := i1.val + 3) (BeamcProofs.Ssa.sidx_ok _ _ _ hmo1) (by omega)
   rw [BeamcProofs.Ssa.deref_val] at rv fe
   exact ⟨hr, i1.val, hi1v.symm, ⟨fr, fe⟩, rv⟩
