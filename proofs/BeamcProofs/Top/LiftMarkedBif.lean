@@ -244,7 +244,7 @@ def operandsOf (op : Nat) (args : List beam.BeamArg) : List beam.BeamArg :=
   (args.drop (startOf op)).take (args.length - 1 - startOf op)
 
 /-- The rows of the six BIF opcodes differ in the loop that reads the operands. -/
-private theorem row_parts {self : FnLift} {input : LiftInput} {args : alloc.vec.Vec beam.BeamArg} {start : Usize}
+private theorem row_parts {Error : Type} {self : FnLift} {input : LiftInput} {args : alloc.vec.Vec beam.BeamArg} {start : Usize}
     {first : Eff} {loop : Eff → Usize → Result Eff} {e0 : Eff} (one : 1 ≤ start.val)
     (keeps : ∀ e k e', loop e k = ok e' → LiftBifFields.fieldsOf e' = LiftBifFields.fieldsOf e)
     (run : (do
@@ -263,7 +263,7 @@ private theorem row_parts {self : FnLift} {input : LiftInput} {args : alloc.vec.
       let i4 ← i3 - 1#usize
       let ba2 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) args i4
       let e3 ← FnLift.def_arg self e2 ba2
-      ok (core.result.Result.Ok e3 : core.result.Result Eff CompileError)) = ok (.Ok e0)) :
+      ok (core.result.Result.Ok e3 : core.result.Result Eff Error)) = ok (.Ok e0)) :
     ∃ (imported : beam.BeamArg) (operands : Slice beam.BeamArg), args.val[start.val - 1]? = some imported ∧
       operands.val = (args.val.drop start.val).take (args.val.length - 1 - start.val) ∧
       FnLift.bif_operand_type self input imported operands = ok e0.bif_type := by
