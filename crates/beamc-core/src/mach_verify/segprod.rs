@@ -1237,8 +1237,10 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
             // `RowSat`'s stack clause, are per aligned word).
             let in_frame = (off as i64) >= 0 && (off as i64) + 8 <= frame && (off as i64) % 8 == 0;
             // A save after an argument move would save the argument, not the value it restores;
-            // `sp` and `ctx` are pinned across the collection, so a stub saves neither.
-            if sc.called || sc.moved || base != p.ri.sp || !in_frame || src == p.ri.sp || src == p.ri.ctx || is_x86_csr(src) {
+            // `sp` and `ctx` are pinned across the collection, so a stub saves neither. Nor `heap`
+            // and `reds`, which the runtime call sets: a restore would put the old heap top back,
+            // while the `Gc` step takes the register's word after it as the new one.
+            if sc.called || sc.moved || base != p.ri.sp || !in_frame || src == p.ri.sp || src == p.ri.ctx || src == p.ri.heap || src == p.ri.reds || is_x86_csr(src) {
                 sc.ok = false;
             } else {
                 sc.saves.push((src as u32, off));
@@ -3017,6 +3019,21 @@ mod tests {
             alloc::vec![MachOp::Load { dst: 3, base: 4, off: 0 }],
         );
         assert!(kinds(&run(&stub_fn(saves_csr, csr.clone())).unwrap().segs[0]).contains(&4));
+        // `heap` (r13) or `reds` (r14) saved: no stub, at a `GcAlloc` as at a `Yield`.
+        for pinned in [13u8, 14] {
+            for sym in [RtSym::GcAlloc, RtSym::Yield] {
+                let mut saves = shape(
+                    alloc::vec![MachOp::Store { src: pinned, base: 4, off: 0 }],
+                    alloc::vec![MachOp::Load { dst: pinned, base: 4, off: 0 }],
+                );
+                for op in saves.iter_mut() {
+                    if let MachOp::CallRt { sym: s, .. } = op {
+                        *s = sym;
+                    }
+                }
+                assert!(kinds(&run(&stub_fn(saves, csr.clone())).unwrap().segs[0]).contains(&4));
+            }
+        }
         // A save slot off the 8-byte grid: no stub.
         let unaligned = shape(
             alloc::vec![MachOp::Store { src: 7, base: 4, off: 4 }],

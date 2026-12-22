@@ -8,7 +8,7 @@ import BeamcProofs.CertCheck.SegprodTrace
 `segprod::jcc` on a `Jcc cond L` whose target `L` is an out-of-line runtime stub (`stub_at` finds
 one, `segprod.rs` `stub_at` / `jcc`): one Float clobber step (`push_rt_clobbers`, keeping the
 stub's saved registers, or the argument registers for a stack growth), then one
-`Gc{stub.sp, roots, [], room}` step with no writes, then the segment end at `stub.back` or the walk
+`Gc{stub.sp, roots, kept, room}` step with no writes, then the segment end at `stub.back` or the walk
 going on at `stub.back`'s position. This file states what that arm produces:
 
 * `jcc_stub_gc`: the `Gc` step's kind exactly, its `room` the one `heap_room` computes on the
@@ -16,7 +16,9 @@ going on at `stub.back`'s position. This file states what that arm produces:
   - a stack growth (`stub.sp = NONE`): `gc_roots NONE` (`SegprodGcInline.gc_roots_args` at
     offset 0);
   - a safepoint: every root is a stub-saved register `Reg r` (`r ∈ stub.regs`) or one of the roots
-    `gc_roots stub.sp` builds (`SegprodGcInline.gc_roots_row`); every stub-saved register is a root.
+    `gc_roots stub.sp` builds (`SegprodGcInline.gc_roots_row`), without the row's slots at a save slot's offset; a
+    stub-saved register is a root exactly when its save slot is a stack-slot root of the row, else
+    it is in `kept` (`RegSplit`).
 
 The machine side (the stub's saves → runtime call → restores as one `GcSite`, `e2_gcStubProd`,
 GCSITE-COLLECT-HOMEKEEP) is T6b.
@@ -1337,8 +1339,9 @@ structure ScanKeep (sc sc' : mach_verify.segprod.StubScan) : Prop where
 /-- **What one accepted op of the stub scan is** (`segprod.rs` `stub_scan_op`), `sc → sc'`: before the
 runtime call (`called = false`) a non-cut `Label`, a move into an argument register (`MovRI` into
 the second one records the words a `GcAlloc` asks for; either sets `moved`), or a save
-`Store r, [sp + off]` with the slot inside the frame, no argument move before it (`moved = false`)
-and `r` neither `sp` nor `ctx`; the call itself, `CallRt Yield | GcAlloc` (its safepoint) or `GrowStack`
+`Store r, [sp + off]` with the slot 8-aligned and inside the frame, no argument move before it
+(`moved = false`) and `r` none of `sp`, `ctx`, `heap`, `reds` and the x86 callee-saved registers
+(`is_x86_csr`); the call itself, `CallRt Yield | GcAlloc` (its safepoint) or `GrowStack`
 (`NONE`); after it a non-cut `Label`, a restore `Load r, [sp + off]`, or `Jmp`: into another stub's
 shared restore tail once (no restore yet, a non-cut label with a position: the scan goes on after
 that label) or back to `label` (`back`). Every other op is refused. -/
@@ -1363,6 +1366,7 @@ def ScanOp (p : mach_verify.segprod.Prod) (frame : Std.I64) (op : beamc_core.mac
       sc'.collects = sc.collects ∧ sc'.has_words = sc.has_words ∧ sc'.words = sc.words ∧
       sc'.sp = sc.sp ∧ sc'.back = sc.back ∧ sc'.loads = sc.loads ∧ sc'.i.val = sc.i.val + 1 ∧
       sc.moved = false ∧ sc'.moved = sc.moved ∧ src ≠ p.ri.sp ∧ src ≠ p.ri.ctx ∧ off.val % 8 = 0 ∧
+      src ≠ p.ri.heap ∧ src ≠ p.ri.reds ∧
       mach_verify.segprod.is_x86_csr src = ok false
   | .Load dst base off => sc.called = true ∧ base = p.ri.sp ∧
       sc'.loads.val = sc.loads.val ++ [(UScalar.cast .U32 dst, off)] ∧
@@ -1529,6 +1533,12 @@ theorem stub_scan_op_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
                 split at hb6
                 · simp at hb6
                 · rename_i hctx
+                  split at hb6
+                  · simp at hb6
+                  rename_i hheap
+                  split at hb6
+                  · simp at hb6
+                  rename_i hreds
                   obtain ⟨b8, hb8, hb6⟩ := (bind_eq_ok _ _ _).mp hb6
                   split at hb6
                   · simp at hb6
@@ -1575,7 +1585,7 @@ theorem stub_scan_op_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
                     refine ⟨by simpa using hc, UScalar.eq_of_val_eq (by simpa [bne_iff_ne] using hb), ?_, ?_,
                       push_ok _ _ _ hv3,
                       rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, e1, by simpa using hmv, rfl, hsp, hctx,
-                      by rw [← cast_i64_val' off]; exact hmod8, hcsr'⟩
+                      by rw [← cast_i64_val' off]; exact hmod8, hheap, hreds, hcsr'⟩
                     · have : (0 : Int) ≤ (IScalar.cast .I64 off).val := by scalar_tac
                       omega
                     · have : i9.val = (IScalar.cast .I64 off).val + 8 := by

@@ -59646,14 +59646,20 @@ def mach_verify.segprod.stub_scan_op
                   if src = p.ri.ctx
                   then ok (false, sc.saves)
                   else
-                    do
-                    let b8 ← mach_verify.segprod.is_x86_csr src
-                    if b8
+                    if src = p.ri.heap
                     then ok (false, sc.saves)
                     else
-                      let i6 ← lift (UScalar.cast .U32 src)
-                      let v3 ← alloc.vec.Vec.push sc.saves (i6, off)
-                      ok (sc.ok, v3)
+                      if src = p.ri.reds
+                      then ok (false, sc.saves)
+                      else
+                        do
+                        let b8 ← mach_verify.segprod.is_x86_csr src
+                        if b8
+                        then ok (false, sc.saves)
+                        else
+                          let i6 ← lift (UScalar.cast .U32 src)
+                          let v3 ← alloc.vec.Vec.push sc.saves (i6, off)
+                          ok (sc.ok, v3)
               else ok (false, sc.saves)
       ok (sc.i, sc.hopped, b7, sc.called, sc.moved, sc.gc_alloc, sc.collects,
         sc.has_words, sc.words, sc.sp, sc.back, v2, sc.loads)
