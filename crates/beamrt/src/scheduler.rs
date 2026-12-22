@@ -4375,6 +4375,10 @@ pub fn monitor_tagged(
     let resolved = registered_name.map_or(target, |name| {
         whereis(name).filter(|id| id.is_local_pid()).unwrap_or(name)
     });
+    // OTP's next monitor of a local process brings the `'DOWN'`s waiting for the switch forward.
+    if resolved.is_local_pid() && resolved != p.pid() {
+        send_late_downs(p);
+    }
     p.monitors.push(MonEntry::Out {
         ref_id: rid,
         target: resolved,
@@ -4418,10 +4422,10 @@ pub fn monitor_tagged(
     mref
 }
 
-/// Sends `p`, just scheduled out, the `noproc` `'DOWN'`s of its monitors on pids that were already
-/// gone. As in OTP 29.1.2 they come no earlier: what the process sent itself before that is ahead
-/// of them, and `receive ... after 0` does not see them.
-fn send_late_downs(p: &mut Process) {
+/// Sends `p` the `noproc` `'DOWN'`s of its monitors on pids that were already gone. As in OTP
+/// 29.1.2 they come once it is scheduled out, yields or monitors another local process: what the
+/// process sent itself before that is ahead of them, and `receive ... after 0` does not see them.
+pub(crate) fn send_late_downs(p: &mut Process) {
     for (ref_id, priority) in std::mem::take(&mut p.late_downs) {
         send_monitor_down(p.pid(), ref_id, crate::atom!("noproc"), priority);
     }
@@ -6039,6 +6043,36 @@ mod tests {
                 fetch_signals(proc.process());
                 assert!(!has_monitor(proc.process(), mref));
                 assert_eq!(proc.process().mbox.len(), 2);
+
+                // What brings a waiting `'DOWN'` forward, and what does not (OTP 29.1.2).
+                let other = proc.spawn(|c| {
+                    let _ = c.receive(|_| true, Some(std::time::Duration::from_secs(30)));
+                });
+                let me = proc.pid();
+                let released_by = |proc: &mut Proc, call: &dyn Fn(&mut Process)| {
+                    let mref = monitor(proc.process(), gone).word(0);
+                    call(proc.process());
+                    fetch_signals(proc.process());
+                    let released = !has_monitor(proc.process(), mref);
+                    demonitor_id(proc.process(), mref);
+                    released
+                };
+                let bif = |p: &mut Process, name: &str, args: &[Eterm]| {
+                    let idx = crate::bif::lookup(crate::atom!("erlang"), crate::atom::atom(name), args.len());
+                    crate::bif::call(p, idx.expect("a builtin"), args).expect("the call succeeds");
+                };
+                let process = crate::atom!("process");
+                assert!(released_by(proc, &|p| bif(p, "yield", &[])));
+                assert!(released_by(proc, &|p| bif(p, "monitor", &[process, other])));
+                assert!(released_by(proc, &|p| bif(p, "monitor", &[process, gone])));
+                assert!(!released_by(proc, &|_| {}));
+                assert!(!released_by(proc, &|p| bif(p, "monitor", &[process, me])));
+                assert!(!released_by(proc, &|p| bif(p, "monitor", &[process, crate::atom!("a_name_nobody_has")])));
+                assert!(!released_by(proc, &|p| {
+                    bif(p, "monitor", &[crate::atom!("time_offset"), crate::atom!("clock_service")]);
+                }));
+                assert!(!released_by(proc, &|p| bif(p, "send", &[other, Eterm::OK])));
+                assert!(!released_by(proc, &|p| bif(p, "link", &[other])));
             },
             SpawnOpts::default(),
         );
@@ -7258,6 +7292,7 @@ mod tests {
         literal_sweep: bool,
         links: Vec<u64>,
         monitors: Vec<(u64, bool)>,
+        late_downs: usize,
         pending_exit: bool,
     }
 
@@ -7285,6 +7320,7 @@ mod tests {
             literal_sweep: p.literal_sweep_requested,
             links,
             monitors,
+            late_downs: p.late_downs.len(),
             pending_exit: p.pending_exit.is_some(),
         }
     }

@@ -2951,6 +2951,8 @@ fn request_gc(p: &mut Process, major: bool) -> BifResult {
     Ok(Eterm::TRUE)
 }
 fn b_yield(p: &mut Process, _: &[Eterm]) -> BifResult {
+    // The switch comes at the next reduction check, after a message `p` may send itself first.
+    scheduler::send_late_downs(p);
     p.ctx.reds_left = 0;
     Ok(Eterm::TRUE)
 }
