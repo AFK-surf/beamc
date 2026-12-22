@@ -896,7 +896,7 @@ theorem callLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
   have he : e = (c.pos.val + 1, c.sp') := by
     have := hx; simp only [SegprodTrace.Call.exit, hr] at this; exact (Option.some.inj this).symm
   subst he
-  obtain ⟨c2, e2, hc2, hx2, ha2⟩ := sel c hc
+  obtain ⟨c2, e2, hc2, hx2, ha2, -⟩ := sel c hc
   rw [hc'] at hc2
   obtain rfl := Option.some.inj hc2
   rw [hx] at hx2
