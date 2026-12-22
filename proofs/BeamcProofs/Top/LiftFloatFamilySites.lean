@@ -89,14 +89,16 @@ theorem read_f_literal_term {st : FnLift} {input : LiftInput} {index : Usize} {i
       obtain rfl := core.result.Result.Ok.inj h1
       exact ⟨v, mid, readRun, primRun⟩
 
-/-- The float node the lifter reads for a module literal is the program's node at the literal's root. -/
-theorem placed_literal_node
+/-- **The lifter's literal pool at a placement**: a module literal's root is inside the pool, and the pool
+is a prefix of the program's. -/
+theorem placed_pool
     {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
-    (setting : Setting runtime core real lifted folded) {s t : Frame} (site : FramePlacement core s t)
-    {i root : U32} {node : ssa.LitNode} (rootRun : FnLift.lit_root site.state site.lifted.input i = ok root)
-    (nodeRun : FnLift.lit site.state site.lifted.input root = ok node) :
-    site.lifted.input.mc.lit_map.val[i.val]? = some root ∧ core.literals.val[root.val]? = some node := by
+    (setting : Setting runtime core real lifted folded) {s t : Frame} (site : FramePlacement core s t) :
+    (∀ {st : FnLift} {i root : U32}, FnLift.lit_root st site.lifted.input i = ok root →
+      root.val < site.lifted.input.lits.val.length) ∧
+    ∀ {k : Nat} {node : ssa.LitNode}, site.lifted.input.lits.val[k]? = some node →
+      core.literals.val[k]? = some node := by
   obtain ⟨plan, prepared, -, begun, inCore⟩ := site.lifted.pool _ setting.prog
   have samePlan : plan = real.plan := by
     have h := prepared.symm.trans real.prepares
@@ -114,15 +116,34 @@ theorem placed_literal_node
     have h := real.prepares
     unfold BeamcCore.Lift.ssa.program.lift_prepare at h
     exact h
-  have rootInside : root.val < site.lifted.input.lits.val.length :=
-    Nat.lt_of_lt_of_le (LiftProgram.prepared_lit_root preparedWith (List.mem_of_getElem? atCtx) rootRun)
-      begun.length_le
-  have found : site.lifted.input.lits.val[root.val]? = some site.lifted.input.lits.val[root.val] :=
-    List.getElem?_eq_getElem rootInside
-  have same : site.lifted.input.lits.val[root.val] = node :=
-    Result.ok_injective ((lit_at found).symm.trans nodeRun)
+  exact ⟨fun rootRun => Nat.lt_of_lt_of_le
+      (LiftProgram.prepared_lit_root preparedWith (List.mem_of_getElem? atCtx) rootRun) begun.length_le,
+    fun found => LiftLiteralArena.prefix_getElem? inCore found⟩
+
+/-- A pool node read inside the pool is the program's node. -/
+theorem placed_node
+    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) {s t : Frame} (site : FramePlacement core s t)
+    {st : FnLift} {k : U32} {node : ssa.LitNode} (inside : k.val < site.lifted.input.lits.val.length)
+    (nodeRun : FnLift.lit st site.lifted.input k = ok node) : core.literals.val[k.val]? = some node := by
+  have found : site.lifted.input.lits.val[k.val]? = some site.lifted.input.lits.val[k.val] :=
+    List.getElem?_eq_getElem inside
+  have same : site.lifted.input.lits.val[k.val] = node := Result.ok_injective ((lit_at found).symm.trans nodeRun)
   rw [same] at found
-  refine ⟨?_, LiftLiteralArena.prefix_getElem? inCore found⟩
+  exact (placed_pool setting site).2 found
+
+/-- The node the lifter reads for a module literal, at any of its states, is the program's node at the
+literal's root. -/
+theorem placed_literal_node
+    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) {s t : Frame} (site : FramePlacement core s t)
+    {st : FnLift} {i root : U32} {node : ssa.LitNode}
+    (rootRun : FnLift.lit_root st site.lifted.input i = ok root)
+    (nodeRun : FnLift.lit st site.lifted.input root = ok node) :
+    site.lifted.input.mc.lit_map.val[i.val]? = some root ∧ core.literals.val[root.val]? = some node := by
+  refine ⟨?_, placed_node setting site ((placed_pool setting site).1 rootRun) nodeRun⟩
   simp only [FnLift.lit_root, lift, bind_ok] at rootRun
   obtain ⟨inside, rootAt⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ rootRun
   rw [← BeamcProofs.Ssa.cast_usize i, List.getElem?_eq_getElem inside, rootAt]
