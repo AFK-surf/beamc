@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.BootShape
 import BeamcProofs.CertCheck.EventStep
 
 /-!
@@ -42,8 +43,6 @@ structure EventPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Ent
     (cur2 : certcheck_mach.Cursor) : Prop where
   nobad : ∀ k, ev ≠ .Bad k
   nofail : ∀ a b d, ev ≠ .Fails a b d
-  termL : ∀ w v, BeamcProofs.Sim.LaneRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) .Term w v →
-    valLane v = .Term
   fin : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
     ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
@@ -127,7 +126,7 @@ theorem stepSrc_of (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World} (l
   refine ⟨σs', evs, her, hsrc, fun hlt => ⟨(hnext hlt).1, (hnext hlt).2.1, ?_⟩, hend⟩
   intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 ht hb hi hte fa
   have e := (hnext hlt).2.2 pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 ht hb hi hte fa
-  exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail lk lf e.termL e.fin e.typed e.br
+  exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail lk lf BeamcProofs.CertCheck.BootShape.termLane e.fin e.typed e.br
     e.op e.gc e.bar
 
 end BeamcProofs.CertCheck.CutChecked

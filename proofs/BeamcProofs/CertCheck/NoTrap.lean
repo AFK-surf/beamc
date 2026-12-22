@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.BootShape
 import BeamcProofs.CertCheck.EndReady
 import BeamcProofs.CertCheck.SegprodGoto
 import BeamcProofs.CertCheck.SegEnds
@@ -201,7 +202,6 @@ theorem no_trap_call (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     (ends : ∀ hs : ci.val < X.segs.val.length, BeamcProofs.CertCheck.SegprodTrace.EndsInv (W.C ci)
       X.segs.val[ci.val].steps.val X.segs.val[ci.val].ends.val)
     (lk : X.LinkOk) (lf : X.LitFacts)
-    (termL : ∀ w v, BeamcProofs.Sim.LaneRepr (MachEv.heapView X.arch X.prog σt) .Term w v → valLane v = .Term)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es)
     (fin : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
@@ -249,7 +249,8 @@ theorem no_trap_call (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     · obtain ⟨ar', st', cur', ev', run'⟩ := z
       simp only at hz hev
       subst hz hev
-      exact no_unreachable R gcG hA ht hpc hsg hi hb fa lk lf termL stat fin typed
+      exact no_unreachable R gcG hA ht hpc hsg hi hb fa lk lf
+        BeamcProofs.CertCheck.BootShape.termLane stat fin typed
 
 /-- **DEAD-NO-TRAP where the walk's invariant holds**: the machine is at no `Trap`. -/
 theorem no_trap_here (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci : Std.Usize}
@@ -265,7 +266,6 @@ theorem no_trap_here (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     (ends : ∀ hs : ci.val < X.segs.val.length, BeamcProofs.CertCheck.SegprodTrace.EndsInv (W.C ci)
       X.segs.val[ci.val].steps.val X.segs.val[ci.val].ends.val)
     (lk : X.LinkOk) (lf : X.LitFacts)
-    (termL : ∀ w v, BeamcProofs.Sim.LaneRepr (MachEv.heapView X.arch X.prog σt) .Term w v → valLane v = .Term)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es)
     (fin : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
@@ -280,6 +280,6 @@ theorem no_trap_here (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hb
     exact h
   obtain ⟨cl, hc, hct⟩ := trap_current hpcT hop
-  exact no_trap_call R gcG hA ht hy hb fa ends lk lf termL stat fin typed cl hc hct
+  exact no_trap_call R gcG hA ht hy hb fa ends lk lf stat fin typed cl hc hct
 
 end BeamcProofs.CertCheck.CutWalk
