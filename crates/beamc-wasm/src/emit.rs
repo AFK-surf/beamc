@@ -4,7 +4,6 @@ use core::mem::{offset_of, size_of};
 use beamc_core::{
     abi::*,
     lower_rt::{self, LowFunction, LowProgram, BS_WEB_NONE},
-    module_reflection::reflected_fun_ids_for_low,
     ssa::{self, BlockId, FuncId, SsaFunction, SsaInstr, SsaTerm, ValId},
     CompileError,
 };
@@ -1106,8 +1105,8 @@ pub(super) fn compile(
     modules: Vec<ModuleReflection>,
     options: &CompileOptions<'_>,
 ) -> Result<Vec<u8>, CompileError> {
-    let (core_reflection, reflection) = ModuleReflection::split(modules);
-    let reflected = reflected_fun_ids_for_low(low, &core_reflection);
+    let reflection = ModuleReflection::split(modules);
+    let reflected = tables::reflected_fun_ids(low, &reflection);
     let mut object = Object::default();
     let literals = Literals::new(&mut object, &low.literals)?;
     let xentry = object.signature(&[I32, I32], &[I32]);
