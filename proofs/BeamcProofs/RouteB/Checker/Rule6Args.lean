@@ -1,4 +1,5 @@
 import BeamcProofs.RouteB.Checker.ArenaFrame
+import BeamcProofs.RouteB.Checker.WexpandAlive
 import BeamcProofs.SsaSym.SrcGrow
 import BeamcProofs.SsaSym.SrcWalk
 
@@ -18,7 +19,9 @@ own), not the whole path's, some of which are learnt only after the barrier.
 * **`BarArgsDenote`**: each operand has its src node, denoting the operand's register, and wherever
   `wexpand` is sound at the end arena with the barrier's literals and alive nodes (`WexpandSound`,
   from `Wexpand.wexpandSoundThm`: a coherent valuation of the barrier's epoch at which those literals
-  are true, `LitsTrue ρ ls`), the barrier's argument word represents the operand's value.
+  are true, `LitsTrue ρ ls`) and the epoch's alive nodes are live, the barrier's argument word
+  represents the operand's value. The expanded node's own liveness (`LiveVals`) is proved here, from
+  its accepted run (`WexpandAlive.lean`).
 
 `Ok` carrying over is not stated here: rule 6's `Ok` part is `ok_pair_exc` (lead 12-16 06:08).
 -/
@@ -39,9 +42,8 @@ open BeamcProofs.RouteB.Checker.ArenaFrame (Fr GT gt_wexpand)
 
 /-- **The argument words represent the src operands** at the end arena `ar`: operand `i` has a src
 node `n` denoting its register's value, and at every environment and valuation where `wexpand` is
-sound with the literals `ls` and alive nodes `alive` of epoch `ep` (`WexpandSound`), with `n`'s values
-live (the composition layer's, from the barrier's argument liveness), argument word `i` represents
-that value. -/
+sound with the literals `ls` and alive nodes `alive` of epoch `ep` (`WexpandSound`) and the alive
+nodes are live (`AliveLive` at that epoch, ALIVE-LIVE), argument word `i` represents that value. -/
 def BarArgsDenote (V : BeamcProofs.SsaSym.Env) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
     (ls : certcheck_word.Lits) (alive : Slice Std.U32) (ep : Std.U32)
     (entry : List BeamcCore.Opt.ssa.ValId) (regs : RegFile)
@@ -49,7 +51,8 @@ def BarArgsDenote (V : BeamcProofs.SsaSym.Env) (ar : BeamcCore.Opt.ssa_sym.sym.A
   vs.length = args.length ∧
   ∀ i (hv : i < vs.length) (ha : i < args.length), ∃ n : Std.U32,
     denote (absArena ar) V n.val = regs (slot entry vs[i]) ∧
-    ∀ (Ew : WEnv) (ρ : Nat → BitVec 64), WexpandSound V Ew ρ ar ls alive ep → LiveVals Ew ar n →
+    ∀ (Ew : WEnv) (ρ : Nat → BitVec 64), WexpandSound V Ew ρ ar ls alive ep →
+      (∀ u ∈ alive.val, Ew.live u.val) →
       ∀ v, regs (slot entry vs[i]) = some v → LaneRepr Ew.view (valLane v) (ρ args[i].val) v
 
 /-! ## Proof -/
@@ -94,7 +97,8 @@ theorem arg_word_sound {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaS
     (env : EnvDenote (absArena ar) V f entry ps regs pos) (dom : DefDominates f u pos) :
     ∃ n : Std.U32, denote (absArena ar') V n.val = regs (slot entry u) ∧
       ∀ {Ew : WEnv} {ρ : Nat → BitVec 64},
-        WexpandSound V Ew ρ ar' ls (alloc.vec.Vec.deref alive) ep → LiveVals Ew ar' n →
+        WexpandSound V Ew ρ ar' ls (alloc.vec.Vec.deref alive) ep →
+        (∀ u ∈ (alloc.vec.Vec.deref alive).val, Ew.live u.val) →
         ∀ x, regs (slot entry u) = some x → LaneRepr Ew.view (valLane x) (ρ w.val) x := by
   unfold certcheck_mach.path_check.arg_word at h
   obtain ⟨⟨vn, arA⟩, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -114,8 +118,12 @@ theorem arg_word_sound {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaS
     obtain ⟨-, inA, den⟩ := src_val_sound hv novA bdA env dom vne'
     have hd : denote (absArena ar') V vn.val = regs (slot entry u) := by
       rw [denote_prefix V preA vn.val inA, den]
+    have small : ar'.nodes.val.length ≤ 4294967295 := by
+      have := bd; simp only [absArena, List.length_map] at this; exact Nat.le_of_lt this
     exact ⟨vn, hd, fun ws live x hx =>
-      ws _ _ _ _ _ _ h ne (ext_prefix pre1) nov1 live x (by rw [hd, hx])⟩
+      ws _ _ _ _ _ _ h ne (ext_prefix pre1) nov1
+        (BeamcProofs.RouteB.Cut.Wexpand.liveVals_of_alive small h ne
+          ⟨ext_prefix pre1, fun e => by rw [nov1] at e; cases e⟩ live) x (by rw [hd, hx])⟩
 
 /-- What one accepted argument of `bar_args_ok`'s loop leaves: the `arg_word` run that produced
 argument `j`'s word, framed between the start arena and the current one. -/
