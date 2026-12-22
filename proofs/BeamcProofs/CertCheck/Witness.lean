@@ -138,10 +138,20 @@ def run : Result Std.U8 := do
     (Slice.from [maxSeg r0 r1 cmp cond] (by scalar_tac)) maxCert abi
   ok code
 
-/-- **The witness**: `check_mach` accepts `max`'s certificate (`VALID = 0`). -/
-theorem run_valid : run = ok 0#u8 := by
+-- One declaration per host width, so that each evaluation has its own heartbeat budget.
+theorem run_valid32 (h : System.Platform.numBits = 32) : run = ok 0#u8 := by
   unfold run
-  certcheck_eval
+  conv_lhs => cbv
+  rfl
+
+theorem run_valid64 (h : System.Platform.numBits = 64) : run = ok 0#u8 := by
+  unfold run
+  conv_lhs => cbv
+  rfl
+
+/-- **The witness**: `check_mach` accepts `max`'s certificate (`VALID = 0`). -/
+theorem run_valid : run = ok 0#u8 :=
+  System.Platform.numBits_eq.elim run_valid32 run_valid64
 
 /-- The test's rejected twin: the returns swapped (`ret r1` on the `a < b` arm's partner). -/
 def runSwapped : Result Std.U8 := do
@@ -154,11 +164,21 @@ def runSwapped : Result Std.U8 := do
     (Slice.from [maxSeg r1 r0 cmp cond] (by scalar_tac)) maxCert abi
   ok code
 
+-- One declaration per host width, so that each evaluation has its own heartbeat budget.
+theorem runSwapped_rejected32 (h : System.Platform.numBits = 32) : runSwapped = ok 44#u8 := by
+  unfold runSwapped
+  conv_lhs => cbv
+  rfl
+
+theorem runSwapped_rejected64 (h : System.Platform.numBits = 64) : runSwapped = ok 44#u8 := by
+  unfold runSwapped
+  conv_lhs => cbv
+  rfl
+
 /-- **The witness discriminates**: the swapped-return segment is rejected with `CC_END` (44),
 as the Rust test asserts. -/
-theorem runSwapped_rejected : runSwapped = ok 44#u8 := by
-  unfold runSwapped
-  certcheck_eval
+theorem runSwapped_rejected : runSwapped = ok 44#u8 :=
+  System.Platform.numBits_eq.elim runSwapped_rejected32 runSwapped_rejected64
 
 
 end BeamcProofs.CertCheck.Witness

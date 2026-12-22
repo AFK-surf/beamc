@@ -60,13 +60,33 @@ def accR (pi : Std.Usize) : Result Std.U8 := do
     Witness.abi 0#u64
   ok c
 
-theorem accR0 : accR 0#usize = ok 0#u8 := by
+-- One declaration per host width, so that each evaluation has its own heartbeat budget.
+theorem accR032 (h : System.Platform.numBits = 32) : accR 0#usize = ok 0#u8 := by
   unfold accR pre
-  certcheck_eval
+  conv_lhs => cbv
+  rfl
 
-theorem accR1 : accR 1#usize = ok 0#u8 := by
+theorem accR064 (h : System.Platform.numBits = 64) : accR 0#usize = ok 0#u8 := by
   unfold accR pre
-  certcheck_eval
+  conv_lhs => cbv
+  rfl
+
+theorem accR0 : accR 0#usize = ok 0#u8 :=
+  System.Platform.numBits_eq.elim accR032 accR064
+
+-- One declaration per host width, so that each evaluation has its own heartbeat budget.
+theorem accR132 (h : System.Platform.numBits = 32) : accR 1#usize = ok 0#u8 := by
+  unfold accR pre
+  conv_lhs => cbv
+  rfl
+
+theorem accR164 (h : System.Platform.numBits = 64) : accR 1#usize = ok 0#u8 := by
+  unfold accR pre
+  conv_lhs => cbv
+  rfl
+
+theorem accR1 : accR 1#usize = ok 0#u8 :=
+  System.Platform.numBits_eq.elim accR132 accR164
 
 theorem valid_eq : opt_verify.VALID = 0#u8 := by simp [opt_verify.VALID]
 
