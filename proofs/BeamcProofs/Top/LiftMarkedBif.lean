@@ -99,9 +99,13 @@ private theorem register_operand {self : FnLift} {args : Slice beam.BeamArg} {po
   have at' : args.val[pos.val]? = some arg := by rw [argIs]; exact List.getElem?_eq_getElem inside
   cases named with
   | none =>
+    rw [show core.option.Option.Insts.CoreOpsTry_traitTry.branch (none : Option U32) = ok (.Break none) from rfl,
+      bind_ok] at run
     have run : ok (none : Option (U32 × U16)) = ok (some (r, ty)) := run
     cases Result.ok_injective run
   | some value =>
+    rw [show core.option.Option.Insts.CoreOpsTry_traitTry.branch (some value) = ok (.Continue value) from rfl,
+      bind_ok] at run
     have run : ok (some (value, c)) = ok (some (r, ty)) := run
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective run))
     exact ⟨arg, at', ridRun, rfl⟩
@@ -121,11 +125,14 @@ theorem operand_type {self : FnLift} {input : LiftInput} {imported : beam.BeamAr
     BeamcProofs.Ssa.deref_val] at got
   cases o with
   | none =>
+    rw [show core.option.Option.Insts.CoreOpsTry_traitTry.branch (none : Option beam.ImportEntry) =
+      ok (.Break none) from rfl, bind_ok] at run
     have run : ok (none : Option (U32 × U16)) = ok (some (r, ty)) := run
     cases Result.ok_injective run
   | some e =>
     have entryAt : input.m.imports.val[(UScalar.cast .Usize i).val]? = some e := Result.ok_injective got
-    simp only [core.option.Option.Insts.CoreOpsTry_traitTry.branch, bind_ok] at run
+    rw [show core.option.Option.Insts.CoreOpsTry_traitTry.branch (some e) = ok (.Continue e) from rfl,
+      bind_ok] at run
     obtain ⟨modText, modAt, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨other, compared, run⟩ := (bind_eq_ok _ _ _).mp run
     have atomAt : ∀ {a : U32} {text : String},
@@ -513,7 +520,8 @@ theorem marked_call {point : Point} {P : Place} {F : Analyses} {u : Usize} {e0 :
   -- the lifter's operands
   obtain ⟨imported, operands, importAt, operandsIs, typed⟩ := effect_type atIndex isBif run
   rw [typeIs] at typed
-  obtain ⟨index', e, called, pos, arg, value, entryAt, modText, funText, operand, argAt, named⟩ := operand_type typed
+  obtain ⟨index', e, called, pos, arg, value, entryAt, modText, funText, operand, argAt, named⟩ :=
+    operand_type typed
   rw [operandsIs] at operand argAt
   rcases bif_decoded isBif at_ with three | ⟨index, c, f, indexAt, call⟩
   · have := operand.narrow

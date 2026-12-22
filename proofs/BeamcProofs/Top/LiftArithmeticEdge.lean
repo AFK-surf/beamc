@@ -52,12 +52,17 @@ theorem operand_type_none {self : FnLift} {input : LiftInput} {index : U64} {arg
     simp only [core.slice.Slice.get, core.slice.index.Usize.get, Slice.getElem?_Usize_eq, BeamcProofs.Ssa.deref_val]
     rw [entryAt]
   obtain rfl : o' = some e := Result.ok_injective (got.symm.trans look)
-  simp only [core.option.Option.Insts.CoreOpsTry_traitTry.branch, bind_ok] at run
+  rw [show core.option.Option.Insts.CoreOpsTry_traitTry.branch (some e) = ok (.Continue e) from rfl,
+    bind_ok] at run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  split at run
-  · exact (Result.ok_injective run).symm
-  · obtain ⟨found, foundAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨foreign, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases foreign with
+  | true =>
+    rw [if_pos rfl] at run
+    exact (Result.ok_injective run).symm
+  | false =>
+    rw [if_neg Bool.false_ne_true] at run
+    obtain ⟨found, foundAt, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨view, viewOf, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨inside, foundIs⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ foundAt
     have foundEq : found = text := by
@@ -71,8 +76,8 @@ theorem operand_type_none {self : FnLift} {input : LiftInput} {index : U64} {arg
       · rw [← Result.ok_injective viewOf, Slice.from_val]
       · simp at viewOf
     have len : Slice.len args = 2#usize := UScalar.eq_of_val_eq (by simp [two])
-    have notOne : ¬ ((2#usize : Usize) = 1#usize) := by scalar_tac
-    simp only [len, notOne, ↓reduceIte] at run
+    have notOne : ¬ Slice.len args = 1#usize := by rw [len]; scalar_tac
+    rw [if_neg notOne, if_pos len] at run
     rw [str_test viewVal bytes_is_map_key, bind_ok, decide_eq_false other] at run
     simp only [Bool.false_eq_true, ↓reduceIte] at run
     exact (Result.ok_injective run).symm
@@ -217,7 +222,6 @@ theorem runs_as_call {World : Type} {runtime : Runtime World} {caller m n : Nat}
   have call := Runtime.callBif_arith (process := process) (callerMod := caller) named
   rw [show arithmeticPrim kind = (operation kind).boxedPrim by cases kind <;> rfl, Prim.eval_boxedPrim_eq_arithBif]
   simp only [Prim.eval, call]
-  cases arithBifOutcome (operation kind) [x, y] <;> rfl
 
 private theorem row_found (kind : ssa.lift.ArithmeticOp) :
     LiftBifSearch.rowFound ("erlang", arithmeticName kind, 2) = true := by

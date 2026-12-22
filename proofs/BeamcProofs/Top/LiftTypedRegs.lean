@@ -66,7 +66,7 @@ private theorem or_run {r s : Result U16} {a b c : U16} (left : r = ok a) (right
       let i1 ← s
       ok (i ||| i1)) = ok c := by
   subst left right same
-  rfl
+  simp only [bind_ok]
 
 theorem ty_map : ssa.lift.TY_MAP = 1#u16 := by unfold ssa.lift.TY_MAP; rfl
 theorem ty_tuple : ssa.lift.TY_TUPLE = ok 2#u16 := by unfold ssa.lift.TY_TUPLE; rfl
