@@ -8,7 +8,8 @@ defines them from the run's states and the producer's calls (`WProg.W`), as chec
 `segprod.rs` (12-21 / 12-22):
 
 * **a producer call** (`Produced`): the op is one the producer pushed a step for. The ops it absorbs
-  (`Label`, a plain `Jmp`, a folded `Jcc`, a resolver's `CallInd`) are not; a cut `Label` is a call
+  (`Label`, a plain `Jmp`, a folded `Jcc`, a packed resolver's `CmpRI` (#2108) and
+  `CallInd`) are not; a cut `Label` is a call
   where another segment runs into it, and is left out (`Cut` covers it);
 * **a cold stub** (`InStub`, T6): a `Jcc` to a yield / allocation / stack-growth stub is one `Gc`
   step, whose next position is the `Label` the stub jumps back to. Taken, the machine runs the stub
@@ -29,7 +30,8 @@ defines them from the run's states and the producer's calls (`WProg.W`), as chec
   the resolver), and again past it, at the `TailJmpInd`; the result is still in `x[0]` at both, which is
   where the walk's relation reads it (P4's `seen`; Fable, 12-22). A resolver
   that raised (`0` in the return register) leaves the frame at its failure check, whose ops are
-  steps of the unwinding relation;
+  to be steps of the unwinding relation (owed: RAISE-RESOLVER, `RULES.md`; the state after its `CmpRI` is
+  no boundary of the `B` below yet);
 * **the end of an activation** (`EndOp`: `Ret`, a tail jump): the state after it, in the caller or at
   the callee's entry, is a boundary.
 

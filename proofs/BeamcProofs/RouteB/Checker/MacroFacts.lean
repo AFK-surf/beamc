@@ -7,7 +7,7 @@ import BeamcProofs.RouteB.Checker.MacroBounds
 G7's `CutWholeRuns.runFacts_whole` takes, beside the whole-program obligations of each run
 (`Followed`), what they do not say of the states between two boundaries: `MacroSteps` and
 `Resettles`. With the boundaries of `MacroBounds` these follow from the facts stated here
-(`MacroFacts`, `Settles`), not proved yet (proofs due 12-24 18:00 UTC):
+(`MacroFacts`, `Settles`), not proved yet (proofs due 12-25 18:00 UTC, with UNW-BOUNDARY):
 
 1. `later`: an infinite run has a boundary after every position (a macro step is finite);
 2. `emit`: a step that emits an external event ends at a boundary, or is an `ApplyMfa` resolver's.
