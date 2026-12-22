@@ -212,15 +212,14 @@ theorem litWordRepr_of_agrees {prog : mach.PhysMachProgram} {out final : encode.
 
 /-! ## `litSees_of_run` -/
 
-/-- **`litSees_of_run`**: on every certified linux-x86_64 run whose loaded object agrees with the
-image (`DriverAgrees`) and is linked as `LoadsImage.linkData` says, every literal `LeaSym` of the
-selected program whose literal kinds are covered names a linked address, and every heap view that
-reads the loaded constant area (`LitAreaLoaded` on the object's literal view) represents the
-literal's value there. -/
-theorem litSees_of_run {prod : Production} {raw : List (Slice Std.U8)}
+/-- **`litSees_of_run` in any certified build mode** (the strict checker's or Route B's, CUT-SWITCH:
+nothing here reads which one accepted the selection). -/
+theorem litSees_of_spec {mode : Std.U64} (hmode : certified mode = true) {prod : Production} {raw : List (Slice Std.U8)}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img obj : Image}
     {St World : Type} {model : NativeModel St World} {literals : Mem}
-    (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
+    {extra : Slice BeamcCore.Opt.ssa.FuncId} {eR e1 : prod.Ends}
+    (spec : CompileSpec mode raw .LinuxX86_64 witness extra st)
+    (finished : prod.Finished mode eR st.beam st.mach .LinuxX86_64 img e1)
     (agrees : DriverAgrees obj img)
     (linkData : model.LinkData obj)
     (loaded : ∀ v, obj.litProg = some v → LitAreaLoaded model.link v literals) :
@@ -231,8 +230,8 @@ theorem litSees_of_run {prod : Production} {raw : List (Slice Std.U8)}
         ∀ h : HeapView, (∀ x v, literals x = some v → h.stable x = some v) →
           LitWordRepr h (loweredProgram st.optimized st.low) n.val a := by
   intro g f hf k d n hop kinds
-  obtain ⟨_, _, _, spec, -, final, hfin, rfl, -⟩ := run
-  rw [certified_certifiedMode] at hfin
+  obtain ⟨final, hfin, rfl, -⟩ := finished
+  rw [hmode] at hfin
   obtain ⟨out, w, ⟨reds, addrs, rets⟩, hv, checked, hsym, hrel, hbss, htgt, hdecF⟩ :=
     LitSnap.finish_checked_lits _ _ _ _ _ _ hfin
   obtain ⟨_, _, _, _, _, -, hft, -, -, -, -, -, -, -, -, -, ht0⟩ := finish_checked_ok _ _ _ _ _ _ _ hfin
@@ -242,9 +241,9 @@ theorem litSees_of_run {prod : Production} {raw : List (Slice Std.U8)}
   -- literals the certified build does not optimise (`OptimizeStep`: the optimized program is it)
   have mk : MapKeysDistinct (loweredProgram st.optimized st.low) := by
     have narrow : BeamcCore.Lift.ssa.program.check_narrow st.beam st.core true = ok (.Ok ()) := by
-      have h := spec.narrow; rw [certified_certifiedMode] at h; exact h
+      have h := spec.narrow; rw [hmode] at h; exact h
     have hopt : st.optimized = st.core := by
-      have h := spec.optimized; unfold OptimizeStep at h; rw [certified_certifiedMode] at h
+      have h := spec.optimized; unfold OptimizeStep at h; rw [hmode] at h
       exact h.2
     have lt : BeamcProofs.Opt.Extracted.CoreToFullSsa.literalTable (loweredProgram st.optimized st.low) =
         BeamcProofs.Opt.Extracted.CoreToFullSsa.literalTable st.core := by
@@ -275,5 +274,26 @@ theorem litSees_of_run {prod : Production} {raw : List (Slice Std.U8)}
   rw [ha] at ha'
   cases ha'
   exact hrep
+
+/-- **`litSees_of_run`**: on every certified linux-x86_64 run whose loaded object agrees with the
+image (`DriverAgrees`) and is linked as `LoadsImage.linkData` says, every literal `LeaSym` of the
+selected program whose literal kinds are covered names a linked address, and every heap view that
+reads the loaded constant area (`LitAreaLoaded` on the object's literal view) represents the
+literal's value there. -/
+theorem litSees_of_run {prod : Production} {raw : List (Slice Std.U8)}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img obj : Image}
+    {St World : Type} {model : NativeModel St World} {literals : Mem}
+    (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
+    (agrees : DriverAgrees obj img)
+    (linkData : model.LinkData obj)
+    (loaded : ∀ v, obj.litProg = some v → LitAreaLoaded model.link v literals) :
+    ∀ (g : Nat) (f : mach.PhysMachFunction), st.mach.functions.val[g]? = some f →
+    ∀ (k : Nat) (d : Std.U8) (n : Std.U32), f.ops.val[k]? = some (.LeaSym d (.Literal n)) →
+      LitKindsCovered (loweredProgram st.optimized st.low) n.val →
+      ∃ a, model.link.dataAddr (symRefName st.mach (.Literal n)) = some a ∧
+        ∀ h : HeapView, (∀ x v, literals x = some v → h.stable x = some v) →
+          LitWordRepr h (loweredProgram st.optimized st.low) n.val a := by
+  obtain ⟨_, _, _, spec, -, finished⟩ := run
+  exact litSees_of_spec certified_certifiedMode spec finished agrees linkData loaded
 
 end BeamcProofs.Top.LitSees
