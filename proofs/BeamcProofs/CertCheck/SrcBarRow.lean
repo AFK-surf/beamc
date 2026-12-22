@@ -44,7 +44,7 @@ theorem vidx_get {α : Type} (v : alloc.vec.Vec α) (i : Std.Usize) (h : i.val <
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = ok v.val[i.val] := by
   rw [alloc.vec.Vec.index_slice_index]
   unfold alloc.vec.Vec.index_usize
-  have e : v[i]? = v.val[i.val]? := rfl
+  have e : v[i.val]? = v.val[i.val]? := rfl
   rw [e, List.getElem?_eq_getElem h]
 
 /-- **A consumed pair**: its barrier, the results handed over, and the environment kept. -/
@@ -164,7 +164,7 @@ theorem tgt_bar_pend (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
   · rcases hv with h0 | ⟨e, he, hes, rfl⟩
     · rw [h0] at hin; cases hin
     · unfold TgtAt at ht
-      obtain ⟨-, -, -, w1, ar3, st0', env, rd, ar4, br, bf, trs, al, -, -, -, -, -, hw⟩ := ht
+      obtain ⟨_, _, _, w1, ar3, st0', env, rd, ar4, br, bf, trs, al, -, -, -, -, -, hw⟩ := ht
       obtain ⟨_, _, crun⟩ := ct
       have c0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
           { step := 0#u32, choice := 0#u32 } tr := by
@@ -201,7 +201,7 @@ theorem srcSync_row {hpc : pi.val < X.cert.cut.paths.val.length} {hpx : pi.val <
 
 /-- **How the source lands after the call of row `ins`** (CALLPOST's src half): at the next row, with the
 returned value on the row's destination: the value the run's prophecy `pw` names, a `Send`'s message. -/
-structure SrcRet (runtime : Runtime World) (code : Program) (entry : List BeamcCore.Opt.ssa.ValId)
+structure SrcRet (runtime : Runtime World) (code : FullSsa.Program) (entry : List BeamcCore.Opt.ssa.ValId)
     (pw : Rets) (ins : BeamcCore.Opt.ssa.SsaInstr) (σ σ' : State World) : Prop where
   md : σ'.currentModule = σ.currentModule
   pc : σ'.frame.point.pc = σ.frame.point.pc + 1
@@ -300,7 +300,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     have := h2.blk
     rw [he] at this; simp at this
   obtain ⟨-, hep, ⟨-, pre2⟩, hnb0, -, -⟩ := barrier_epochs R gcG ht (iter_running hi) hs hpc hsg hi hte
-  obtain ⟨okZ, preZ, logZ, curZ⟩ := src_sync_facts_of hA hs syZ hnb0 (fun _ he => absurd he hne) fin
+  obtain ⟨okZ, preZ, logZ, curZ, -⟩ := src_sync_facts_of hA hs syZ hnb0 (fun _ he => absurd he hne) fin
   obtain ⟨okZ', preZ', logZ', -⟩ := src_sync_facts_of hA hs syZ' hnb0 (fun _ he => absurd he hne) fin
   obtain ⟨hlen', res, hbar, pendR⟩ := tgt_bar_pend R gcG ht hs hpc hsg sf ct hi hte no2 pre2
   have hkn : z.2.2.2.1.val < sb.instrs.val.length := by
@@ -349,7 +349,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     cases hbind with
     | results _ _ e => subst e; exact ⟨by omega, List.prefix_refl _⟩
     | send _ hv _ _ _ _ =>
-      have p := (gt_src_val _ hv).2 nov1 (by omega)
+      have p := (BeamcProofs.RouteB.Checker.Rule6Args.gt_src_val _ hv).2 nov1 (by omega)
       exact ⟨by have := p.length_le; omega, p⟩
   have pbc := Fc.2 novc bdc.1
   have bdb : (absArena arb).length < NONE := by have := pbc.length_le; omega
@@ -357,7 +357,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   have p01 : absArena arz <+: absArena ar1 := pc3.trans bdc.2
   have n01 : arz.nodes.val <+: ar1.nodes.val := BeamcProofs.SsaSym.Ext.ext_prefix p01
   obtain ⟨d1, d2, -, d4⟩ := BeamcProofs.SsaSym.Ext.bar_row_dests hsym novb bdb hkind hkey
-  have dlen : (verifierDestinations ins).length = res.val.length := by
+  have dlen : (verifierDestinations ins).length = rr.val.length := by
     rw [← d1, List.length_map]; exact hlen
   -- the environment at the next row
   have envN : EnvDenote (absArena ar1) Es X.f X.entry ps1 σ'.frame.regs (b', k.val + 1) := by
@@ -391,7 +391,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       obtain ⟨x, hregs, -, hx⟩ := retI.val dst rfl
       rw [hregs]
       have dom := BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach hsb hins huses msg
-        (by simp [BeamcProofs.SsaSym.symOperands])
+        (by simp [BeamcProofs.SsaSym.Ext.symOperands])
       exact BeamcProofs.SsaSym.Ext.envDenote_send at1.env pc3 hsb hins S.uniq S.dsafe dom ⟨henv, hread⟩ hv
         nov1 (by omega) ne upd hps
         (sendT b' sb dst dest msg reds hsb (List.mem_of_getElem? hins)) (hx dst dest msg reds rfl)
