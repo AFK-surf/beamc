@@ -14,6 +14,7 @@ cd proofs && lake build BeamcProofs     # default target: import closure of Beam
 cd proofs && lake build BeamcProofsExtra   # every proof module (glob; station health check)
 bash proofs/scripts/audit.sh          # static scan + full build + `#print axioms` of every constant
 bash proofs/scripts/audit.sh --static # static scan with a 3M heartbeat ceiling across BeamcProofs
+cd proofs && python3 scripts/kernel-recheck.py --dir D   # the headline's whole proof through two kernels that are not Lean's C++ one
 ```
 
 ## Import preflight

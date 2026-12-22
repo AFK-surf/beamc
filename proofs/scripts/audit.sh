@@ -87,7 +87,10 @@ def strip(src: str) -> str:
     return ''.join(out)
 
 banned = (r'(?<![\w.])(sorry|admit|axiom|native_decide|bv_decide|unsafe|implemented_by|extern)(?![\w])'
-          r'|(?<![\w])(ofReduceBool|sorryAx|trustCompiler)(?![\w])|decide\s*\+native')
+          r'|(?<![\w])(ofReduceBool|sorryAx|trustCompiler)(?![\w])|decide\s*\+native'
+          # a theorem the kernel did not check: `#print axioms` shows nothing of it. This finds the names as
+          # written, not one put together from strings; `kernel-recheck.py` checks the headline's proof itself
+          r'|skipKernelTC|addDeclWithoutChecking|addDeclCore')
 proof_bad = re.compile(banned + r'|#eval')
 model_bad = re.compile(banned)
 mach_model = root / 'BeamcCore/Mach/FunsExternal.lean'
@@ -128,6 +131,10 @@ for group, pat in ((files + runners, proof_bad), (models, model_bad)):
             if m:
                 print(f'audit: {f.relative_to(root.parent)}:{ln}: forbidden `{m.group(0)}`')
                 bad += 1
+for ln, line in enumerate((root / 'lakefile.toml').read_text().splitlines(), 1):
+    if 'skipKernelTC' in line.split('#')[0]:
+        print(f'audit: proofs/lakefile.toml:{ln}: forbidden `skipKernelTC`')
+        bad += 1
 for module, dependencies in imports.items():
     for dep in sorted(dependencies - imports.keys()):
         if dep.startswith(('BeamcProofs', 'BeamcCore', 'DiffFuzzMain', 'SpecFuzz')):
