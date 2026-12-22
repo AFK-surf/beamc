@@ -53,13 +53,15 @@ structure EventPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Ent
     (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) cc t
   op : (∀ a cc t, ev ≠ .Branch a cc t) → OpenPrem X W pin ci σt σt'
     (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps'
-  gc : ∀ k, ev = .Gc k → σs' = σs ∧ GcTgt X entryCsr pin (cm pi) (ma pi) σt σt' y
+  gc : ∀ k, ev = .Gc k → σs' = σs ∧ GcTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi) y psT)
+    X entryCsr pin (cm pi) (ma pi) σt σt' y
     (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) psT ps'
   bar : ∀ step o imm args, ev = .Barrier step o imm args →
     BeamcProofs.CertCheck.Walk.InArena (ar2, st2) ∧
     BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar) ∧
     BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2) ∧
-    BarTgt X entryCsr pin (cm pi) (ma pi) σt σt' s y
+    BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi) y psT)
+      X entryCsr pin (cm pi) (ma pi) σt σt' s y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ar st cur step psT ps' ∧
     ∀ Zn vn npin fz, CohAtP (CutEnv X entryCsr pin (ma pi) y psT) Zn (Reads.ofState σt.m)
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin psT.lits (y.1, y.2.1) →

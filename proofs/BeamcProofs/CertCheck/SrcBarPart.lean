@@ -89,7 +89,8 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 →
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = [] →
       SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es bu.val z.2.2.2.1.val z.1 z.2.1 σ1 →
-      ValLinkV z.1 z.1 vn Es → PendVal pw z.1 psT vn Es →
+      EnvTyped X.f Es → Es.literal = X.link.literal →
+      ValLinkV z.1 z.1 vn Es → VnIn z.1 vn → PendVal pw z.1 psT vn Es →
       SrcLeft X c σ' pi arS0 psS0 wS0 ps' vn pw st2.epoch.val rv')
     (land : ∀ (Es : Env) (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (z : BState) (σ1 : State World)
       (tr1 : BeamcProofs.Spec.Trace), ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 →
@@ -141,7 +142,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, ar', ps1, w', m, fn, args, hterm, hst, hnp1⟩
   swap
   · exact .inr (tail arS0 psS0 wS0 hs hpx sb bu z Es σ1 tr1 arm ts ar' ps1 w' m fn args
-      (by rw [h2.hbu]; exact syZ) hsb hidx hterm hst hnp1 hn st1 er1 (by rw [h2.hbu]; exact at1) link'
+      (by rw [h2.hbu]; exact syZ) hsb hidx hterm hst hnp1 hn st1 er1 (by rw [h2.hbu]; exact at1) envT hlit link' vin'
       (pend.of_push gz rfl fun _ hb => hb))
   exact .inl (srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 hs (fin arS0 psS0 wS0 hs)
     (typed arS0 psS0 wS0 hs) sendT S h1 h2 hstep hl hq hn at1 link' vin'
