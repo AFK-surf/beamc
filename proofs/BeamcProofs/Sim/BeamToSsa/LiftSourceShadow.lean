@@ -74,7 +74,7 @@ theorem bifShadowed_false {link : Frontend.Linkage} {m f a : Nat} {sm sf : Strin
     rw [notOverride, bind_ok] at hx
     simp only [Bool.false_eq_true, ↓reduceIte] at hx
     rw [LiftBifSearch.resolves_false_of_search h1 h2, bind_ok] at hx
-    simp only [Bool.false_eq_true, ↓reduceIte, notCertified] at hx
+    simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok, notCertified, ite_self] at hx
     exact (Result.ok_injective hx).symm
   · rfl
 

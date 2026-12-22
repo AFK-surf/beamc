@@ -3688,7 +3688,8 @@ def ssa.bifs.export_shadowed_mode
   if b
   then ok true
   else
-    if mode = build_mode.CERTIFIED_BUILD
+    let i ← lift (mode &&& build_mode.CERTIFIED_BUILD)
+    if i = build_mode.CERTIFIED_BUILD
     then abi_names.is_certified_shadowed m f a
     else ok false
 

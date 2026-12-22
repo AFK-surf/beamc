@@ -725,12 +725,13 @@ pub fn export_shadowed(m: &str, f: &str, a: u32) -> bool {
 /// whose export beamrt never enters in a certified image: the builtin is not admitted, so the gate
 /// stops it before its `Exc::fallback()` (`R-RT-BIF-GATE`), and the export-first branch of
 /// `ensure_loaded` needs a module with a pending `on_load`, which the certified build refuses
-/// (`certified_no_on_load`). The lifter (`program::visible_exports`) and the reference semantics
-/// (`LiftSourceNames.bifShadowed`) read this one function.
+/// (`certified_no_on_load`). The certified build with CUT-SWITCH (`build_mode::CUT_SWITCH`) is a
+/// certified build too: only its selection check differs. The lifter (`program::visible_exports`)
+/// and the reference semantics (`LiftSourceNames.bifShadowed`) read this one function.
 pub fn export_shadowed_mode(mode: u64, m: &str, f: &str, a: u32) -> bool {
     if export_shadowed(m, f, a) {
         true
-    } else if mode == crate::build_mode::CERTIFIED_BUILD {
+    } else if mode & crate::build_mode::CERTIFIED_BUILD == crate::build_mode::CERTIFIED_BUILD {
         crate::abi_names::is_certified_shadowed(m, f, a)
     } else {
         false
@@ -777,9 +778,10 @@ mod tests {
         assert!(!is_direct_fast_bif("lists", "sort", 1));
     }
 
-    /// Only the exact mode `CERTIFIED_BUILD` is the certified build (`compile_program_with` is
-    /// called with `0` or `CERTIFIED_BUILD`): a mode with the `CERTIFIED` bit and no `OPT_VERIFY`
-    /// keeps the certified-only shadows' exports, as the production build does.
+    /// A mode with every bit of `CERTIFIED_BUILD` is the certified build, with or without
+    /// `CUT_SWITCH` (the CUT mode is asserted in `lib.rs`'s `cut_switch_is_test_only_and_fails_closed`):
+    /// a mode with the `CERTIFIED` bit and no `OPT_VERIFY` keeps the certified-only shadows'
+    /// exports, as the production build does.
     #[test]
     fn only_the_certified_build_shadows_the_certified_names() {
         use crate::build_mode::{CERTIFIED, CERTIFIED_BUILD};
