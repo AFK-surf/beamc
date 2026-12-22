@@ -269,7 +269,7 @@ theorem bif_trampoline_site (argsRead : EdgeArgsRead)
       select_bif_arithmetic st site.lifted.input mg fg args edge = ok (ready, chosen) → chosen = none)
     (partialCall : ∀ e, FnLift.eff site.state site.bytecode = ok e → e.bif_total = false)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
-    (notTry : LabelNotTry site destLabel) -- `LABEL-NOT-TRY` (LIFTHOP_OPEN, switch-gate)
+    (notTry : LabelNotTry site destLabel) -- `LABEL-NOT-TRY`: `site_label_not_try`
     (process : { s.process with reds := 0 } = { t.process with reds := 0 }) :
     LocalStepSite runtime source program s t site := by
   have projected := setting.links

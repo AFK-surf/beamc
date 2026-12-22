@@ -211,7 +211,6 @@ theorem get_float_decoded
     (op : ins.opcode.val = 118)
     (below : ∀ arg ∈ ins.args.val, RegisterBelow site.state.lay arg)
     (xNarrow : site.state.lay.nx.val ≤ 1024)
-    (plain : ∀ dst, ins.args.val[6]? = some dst → ∀ r isY ty, dst ≠ .TypedReg r isY ty)
     (unitFits : ∀ unit : U64, ins.args.val[4]? = some (.Unsigned unit) → unit.val ≤ U32.max)
     (notTry : ∀ label : U32, ins.args.val[0]? = some (.Label label) → label ≠ 0#u32 → LabelNotTry site label)
     {f : FullBeam.Instr} {l : List FullBeam.Instr}
@@ -225,8 +224,8 @@ theorem get_float_decoded
     failPc, msDec, sizeDec, dDec, flagsDec, e⟩ := lower_get_float op low
   obtain ⟨rfl, rfl⟩ := List.cons.inj e
   have opcode : ins.opcode = bitstringOpcode (.getFixed .float) := UScalar.eq_of_val_eq (by rw [op]; rfl)
-  obtain ⟨dst, rfl, rfl, dstRange, aliasFree⟩ :=
-    dst_of_register dDec (plain dstArg (by simp [args])) xNarrow (below dstArg (by simp [args]))
+  obtain ⟨dst, names, rfl, dstRange, aliasFree⟩ :=
+    dst_of_register dDec xNarrow (below dstArg (by simp [args]))
   obtain ⟨xs, srcsRead⟩ := exec_reads_run fetched moves
   obtain ⟨x, y, value, sizeValue, rfl⟩ : ∃ x y, (FullBeam.Src.reg n).read s.frame.regs = some x ∧
       sizeSrc.read s.frame.regs = some y ∧ xs = [x, y] := by
@@ -272,7 +271,7 @@ theorem get_float_decoded
     ((congrArg (fun x => x.2.2.1) (LiftBoundsFields.Worker.read _ _ _ _ _ sizeRun)).trans
       (congrArg (fun x => x.2.2.1) (LiftBoundsFields.Worker.read _ _ _ _ _ readRun)))
     ((LiftEmissionEffects.Worker.read _ _ _ _ _ sizeRun).trans (LiftEmissionEffects.Worker.read _ _ _ _ _ readRun))
-    (arg_at (ins := ins) (k := 6#usize) (x := dst.operand) (by simp [args])) body dstRange aliasFree
+    (arg_at (ins := ins) (k := 6#usize) (x := dstArg) (by simp [args])) names body dstRange aliasFree
     lower_get_float_label failPc fetched srcsRead
     (fun q same => LiftBitReadPrims.get_float_agree runtime _ _ _ x y same)
     (two_reads setting site linked readRun sizeRun inRange sizeRangeMid (src_of_register msDec) value sizeDec sizeValue)

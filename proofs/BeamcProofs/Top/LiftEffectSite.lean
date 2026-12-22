@@ -52,7 +52,7 @@ theorem label_effect_site (argsRead : EdgeArgsRead)
     {label : U32} (nonzero : label ≠ 0#u32)
     (listed : ∀ (st : FnLift) (e0 : BeamcCore.Lift.ssa.lift.Eff),
       FnLift.effect_of st site.lifted.input site.bytecode = ok (.Ok e0) → label ∈ e0.edges.val)
-    (notTry : LabelNotTry site label) -- `LABEL-NOT-TRY` (LIFTHOP_OPEN, switch-gate)
+    (notTry : LabelNotTry site label) -- `LABEL-NOT-TRY`: `site_label_not_try`
     {readState : FnLift} (mono : LiftReadPrefix.Mono site.current site.state readState)
     (growsRead : LiftEmissionGrowth.Grows site.state readState)
     (labelsR : readState.label_block = site.state.label_block)

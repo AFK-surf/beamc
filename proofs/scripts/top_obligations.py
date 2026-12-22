@@ -1066,8 +1066,6 @@ def main(obligations_file):
         ("lower_rt: stages the certified build rejects or skips (L1, L4, L6b and their lowLinks forms), and lower-side proofs only the default build owes",
          len(LOWER_DEFAULT_ONLY), "non-mechanical, rows with the certified-build basis"),
         (LIFT_BRIDGE.split(":")[0] + ": caughtCall encoding bridge (next to liftHop)", 1, "non-mechanical"),
-        (LIFT_COVER_NEW.split(":")[0] + ": lift sites for newly modelled source instructions (next to liftHop)", 1, "non-mechanical"),
-        (LIFT_L4B.split(" (")[0] + ": lift refines the landed F groups (split from liftHop L4)", 1, "non-mechanical"),
         ("DRIVER", len(DRIVER_ITEMS), "non-mechanical"),
         ("SCOPE-VERIFY: validators the conclusion relies on that are off by default", len(SCOPE_VERIFY), "non-mechanical"),
         ("SCOPE-FRAGMENT: InFragment fields the certified build does not decide (reference semantics fragment)", len(fragment), "mechanical (fields of InFragmentRest, Top/FragmentDecide.lean)"),
@@ -1233,8 +1231,6 @@ def main(obligations_file):
     for name, kind, where in OPT_EXT_ITEMS:
         print("    %-46s [%s] %s" % (name, kind, where))
     print("  " + LIFT_BRIDGE)
-    print("  " + LIFT_COVER_NEW)
-    print("  " + LIFT_L4B)
     print("  DRIVER items:")
     for p in DRIVER_ITEMS:
         print("    " + p)

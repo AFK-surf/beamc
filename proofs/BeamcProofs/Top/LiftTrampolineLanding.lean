@@ -411,12 +411,13 @@ private theorem u32_le_usize : U32.max ≤ Usize.max := by scalar_tac
 
 /-- **The fail label's block is not a try landing**: its compacted row does not start, after the
 reduction header, with `GetException`. (A fail label of a test or of a BIF never names a `try_case`
-label in validated code; the linked lowering of a fail edge to an empty row jumping to a
+label in validated code, `LabelNotTryBlock.label_not_try`; the linked lowering of a fail edge to an empty row jumping to a
 `GetException` row is a try trampoline, `handlerAt`.) -/
 def LabelNotTry {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame} (site : LiftMixed.FramePlacement core s t)
     (destLabel : U32) : Prop :=
   ∀ (dest : Usize) (id : U32) (dense : U32) (row : ssa.SsaBlock),
     LiftHandlerAnalysis.LabelBlock site.state destLabel dest → site.state.ssa_of.val[dest.val]? = some id →
+    id ≠ BeamcCore.Lift.ssa.program.NONE → LiftReachability.Reachable site.lifted.emitted.blocks id.val →
     dense.val = LiftNumbering.reachableRank site.visited.val id.val → site.fn.blocks.val[dense.val]? = some row →
     ∀ (d a : alloc.vec.Vec ssa.ValId) (rest : List ssa.SsaInstr),
       LiftSsaExt.afterReductionHeader row.instrs.val ≠ .Prim d .GetException a none :: rest
@@ -560,7 +561,7 @@ theorem trampoline_landing (argsRead : EdgeArgsRead)
     have headerEmpty : LiftSsaExt.afterReductionHeader finalT.instrs.val = [] := by
       rw [instrsT, movedEmpty]
       cases headerT <;> rfl
-    have labelRow := notTry dest id dense final named numbered rankEq finalRow
+    have labelRow := notTry dest id dense final named numbered present reachedL rankEq finalRow
     simp only [LiftSsaExt.exceptionTarget, LiftSsaExt.handlerAt, Option.bind_eq_bind, Option.pure_def, rowT,
       Option.bind_some, headerEmpty, termT, destDEq, finalRow]
     first

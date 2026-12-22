@@ -285,8 +285,7 @@ theorem tuple_set_returns (runtime : Runtime World) (index : Nat) (x y : FullVal
   all_goals exact absurd (by simp [Prim.eval, evalIndependent]) safe
 
 /-- **`set_tuple_element` (67) at a frame placement.** `indexFits`: the lifter keeps the index's low 32
-bits; the decoder refuses a wider one (`beam/validate.rs` `narrowed_positions`, position 2). `plain`: the
-tuple register is not a typed one (`DST-PLAIN`). -/
+bits; the decoder refuses a wider one (`beam/validate.rs` `narrowed_positions`, position 2). -/
 theorem set_tuple_element_decoded
     {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core]
@@ -300,7 +299,6 @@ theorem set_tuple_element_decoded
     (op : ins.opcode.val = 67)
     (below : ∀ arg ∈ ins.args.val, RegisterBelow site.state.lay arg)
     (xNarrow : site.state.lay.nx.val ≤ 1024)
-    (plain : ∀ dst, ins.args.val[1]? = some dst → ∀ r isY ty, dst ≠ .TypedReg r isY ty)
     (indexFits : ∀ index : U64, ins.args.val[2]? = some (.Unsigned index) → index.val ≤ U32.max)
     {f : FullBeam.Instr} {l : List FullBeam.Instr}
     (low : Frontend.lowerInstruction site.context s.frame.point.pc ins = some (f :: l))
@@ -312,8 +310,8 @@ theorem set_tuple_element_decoded
   obtain ⟨valueArg, tupleArg, index, slot, valueSrc, args, slotDec, valueDec, e⟩ := lower_set_tuple_element op low
   obtain ⟨rfl, rfl⟩ := List.cons.inj e
   have opcode : ins.opcode = LiftLiteral.miscOpcode .tupleSet := UScalar.eq_of_val_eq (by rw [op]; rfl)
-  obtain ⟨dst, rfl, rfl, dstRange, aliasFree⟩ :=
-    dst_of_register slotDec (plain tupleArg (by simp [args])) xNarrow (below tupleArg (by simp [args]))
+  obtain ⟨dst, names, rfl, dstRange, aliasFree⟩ :=
+    dst_of_register slotDec xNarrow (below tupleArg (by simp [args]))
   obtain ⟨xs, srcsRead⟩ := exec_reads_run fetched moves
   obtain ⟨x, y, tupleValue, value, rfl⟩ : ∃ x y, (FullBeam.Src.reg dst.beamSlot).read s.frame.regs = some x ∧
       valueSrc.read s.frame.regs = some y ∧ xs = [x, y] := by
@@ -324,7 +322,7 @@ theorem set_tuple_element_decoded
       | none => simp [hx, hy] at srcsRead
       | some y => exact ⟨x, y, rfl, rfl, by simpa [hx, hy, eq_comm] using srcsRead⟩
   have valueRange := argInRange_of_registerBelow (below valueArg (by simp [args]))
-  have tupleRange := argInRange_of_registerBelow (below dst.operand (by simp [args]))
+  have tupleRange := argInRange_of_registerBelow (below tupleArg (by simp [args]))
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   have run := dispatch
   rw [misc_dispatch_eq .tupleSet site.state site.lifted.input found opcode (fun h => by cases h)] at run
@@ -344,7 +342,7 @@ theorem set_tuple_element_decoded
   obtain rfl := Result.ok_injective
     ((arg_at (ins := ins) (k := 0#usize) (x := valueArg) (by simp [args])).symm.trans valueAt)
   obtain rfl := Result.ok_injective
-    ((arg_at (ins := ins) (k := 1#usize) (x := dst.operand) (by simp [args])).symm.trans tupleAt)
+    ((arg_at (ins := ins) (k := 1#usize) (x := tupleArg) (by simp [args])).symm.trans tupleAt)
   obtain rfl := Result.ok_injective
     ((arg_at (ins := ins) (k := 2#usize) (x := .Unsigned index) (by simp [args])).symm.trans indexAt)
   have sameIndex : (UScalar.cast .U32 number : U32).val = index.val := by
@@ -360,6 +358,7 @@ theorem set_tuple_element_decoded
   obtain ⟨⟨⟩, written, writeRun, wrote⟩ := LiftLiteral.lift_continue_success writeRun
   obtain ⟨_, writtenEq⟩ := Prod.mk.inj (Result.ok_injective wrote)
   subst written
+  rw [names.write] at writeRun
   have firstMono := read_mono valueRun site.active
   have secondMono := read_mono tupleRun (firstMono.fields.2.2.1.trans site.active)
   have safe := LiftRecordFamily.not_malformed_of_step_at fetched srcsRead moves

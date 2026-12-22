@@ -3,9 +3,9 @@ import BeamcProofs.Top.LiftOpcodeOrigin
 import BeamcProofs.Top.LiftFloatFamilySites
 import BeamcProofs.Top.LiftHopF0Stops
 
-/-! # `set_tuple_element` is a continuing site (`LIFT-COVER-NEW` / `LIFT-L4B`, F4: 67)
+/-! # `set_tuple_element` is a continuing site (F4: 67)
 
-`tuple_set_sites`: from a clean entry of a `TupleSetProgram`, every state whose fetched source instruction
+`tuple_set_sites`: from a clean entry of a `PlainBytecode` program, every state whose fetched source instruction
 is a `tupleSet` and takes a continuing step is a continuing site. `tupleSet` is part of the family `arith`,
 so this is not `FamilySites .arith`. `tuple_set_stops` is the stop case.
 -/
@@ -60,19 +60,10 @@ theorem image_tuple_set {core : ssa.SsaProgram} [ProgOf core] {real : RealLift c
     | _ => cases image
   | _ => cases image
 
-/-- What `tuple_set_sites` needs of the program: conditions on its bytecode alone. -/
-structure TupleSetProgram (prog : BeamcCore.Lift.beam.BeamProgram) : Prop extends PlainBytecode prog where
-  /-- `DST-PLAIN`: the tuple register is a plain X or Y register, not a typed one. -/
-  plain : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, ins.opcode.val = 67 →
-    ∀ dst, ins.args.val[1]? = some dst → ∀ r isY ty, dst ≠ .TypedReg r isY ty
-  /-- The index fits in 32 bits (`beam/validate.rs` `narrowed_positions`, position 2). -/
-  indexFits : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, ins.opcode.val = 67 →
-    ∀ index : U64, ins.args.val[2]? = some (.Unsigned index) → index.val ≤ U32.max
-
 /-- `set_tuple_element` that is not stuck continues. -/
 theorem tuple_set_outcome {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World)
-    (setting : Setting runtime core real lifted folded) (fits : TupleSetProgram real.beam)
+    (setting : Setting runtime core real lifted folded) (fits : PlainBytecode real.beam)
     (clean : CleanEntry entry) (s t : State World) {index : Nat} {a : List FullBeam.Src}
     {w : List Nat} {fl : Option Nat}
     (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
@@ -90,15 +81,15 @@ theorem tuple_set_outcome {World : Type} (runtime : Runtime World) (core : ssa.S
       placementInsideAll runtime core real lifted folded s t _ setting site fetched
         (by simp [instrFamily, primFamily])
     have below := registersBelow runtime core real lifted folded s t ins setting site stop stopAt within found
-    obtain ⟨inModule, xNarrow, -⟩ := placed_layout setting fits.toPlainBytecode site
+    obtain ⟨inModule, xNarrow, -⟩ := placed_layout setting fits site
     obtain rfl := image_tuple_set image
     obtain ⟨l, low, rfl⟩ := float_lowered lowered
     have op : ins.opcode.val = 67 := LiftOpcodeOrigin.lowered_origin low
       (first := .exec (.tupleSet index) a w fl) rfl
     have member := List.mem_of_getElem? found
     exact LiftTupleSetSite.set_tuple_element_decoded setting site (placed_immediates setting fits.recordFree site)
-      stopAt within found op below xNarrow (fits.plain _ inModule ins member op)
-      (fits.indexFits _ inModule ins member op) low fetched
+      stopAt within found op below xNarrow
+      (DecoderFacts.decoded_index real inModule member op) low fetched
       (fun single => inBlock runtime core real lifted folded s t ins (.reference (.exec (.tupleSet index) a w fl))
         setting site found (by subst single; simpa using lowered)) agree.process moves
   · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
@@ -107,7 +98,7 @@ theorem tuple_set_outcome {World : Type} (runtime : Runtime World) (core : ssa.S
 /-- **`set_tuple_element` is a continuing site** (C3). -/
 theorem tuple_set_sites {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World)
-    (setting : Setting runtime core real lifted folded) (fits : TupleSetProgram real.beam)
+    (setting : Setting runtime core real lifted folded) (fits : PlainBytecode real.beam)
     (clean : CleanEntry entry) (s t s' : State World) (events : Trace) {index : Nat} {a : List FullBeam.Src}
     {w : List Nat} {fl : Option Nat}
     (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
@@ -121,7 +112,7 @@ theorem tuple_set_sites {World : Type} (runtime : Runtime World) (core : ssa.Ssa
 /-- The `stops` clause of `LiftReverse.Coverage` at `set_tuple_element` (G5). -/
 theorem tuple_set_stops {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World)
-    (setting : Setting runtime core real lifted folded) (fits : TupleSetProgram real.beam)
+    (setting : Setting runtime core real lifted folded) (fits : PlainBytecode real.beam)
     (clean : CleanEntry entry) (s t : State World) {index : Nat} {a : List FullBeam.Src}
     {w : List Nat} {fl : Option Nat}
     (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
