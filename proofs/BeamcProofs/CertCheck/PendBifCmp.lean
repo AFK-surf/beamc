@@ -21,7 +21,7 @@ open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.SubstState
 open BeamcProofs.CertCheck.EvalStable (MachTree)
 open BeamcProofs.CertCheck.LiveWalk
-open BeamcProofs.CertCheck.SegStep
+open BeamcProofs.CertCheck.SegStep BeamcProofs.CertCheck.Walk
 open BeamcProofs.CertCheck.CovIter
 
 /-- Closes a leaf of `next_event`'s body that ends in a `Bad` event. -/

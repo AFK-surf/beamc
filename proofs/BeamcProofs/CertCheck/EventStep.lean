@@ -162,7 +162,7 @@ theorem pend_bifcmp_step (R : Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment
     (hstp : s.steps.val[y.2.2.1.step.val]? = some stp)
     (hk : stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro)
     (ba : BeamcProofs.CertCheck.SubstState.Below (y.1, y.2.1))
-    (swf : BeamcProofs.CertCheck.SegStep.SegWF (wArena y.1) (alloc.vec.Vec.deref stp.writes))
+    (swf : BeamcProofs.CertCheck.Walk.SegWF (wArena y.1) (alloc.vec.Vec.deref stp.writes))
     (pf : PendFree psT psT.lits (y.1, y.2.1)) : PendFree ps' ps'.lits (ar2, st2) := by
   obtain ⟨rfl, rfl, sub⟩ := gc_event_same R hte
   have hbars : ps'.bars = psT.bars := by
