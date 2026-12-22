@@ -112,4 +112,84 @@ theorem kept_of_edge {s t : State W} (hfr : t.frames = frameOf arch s :: s.frame
   · rw [← regs r (.inl hr)]
     simp [homeCsr, frameLoc, youngerFrames, ten, State.read]
 
+/-- Two words apart are far. -/
+theorem far_of_apart {a b : BitVec 64} (h : b.toNat + 8 ≤ a.toNat ∨ a.toNat + 8 ≤ b.toNat) :
+    Far b a := by
+  unfold Far
+  rw [BitVec.toNat_sub]
+  have := a.isLt
+  have := b.isLt
+  constructor <;> omega
+
+/-- **`CallFunc` keeps the caller.** The return address goes to the word below SP, apart from the
+young generation, the `ctx` words (`sep`) and the caller's live stack; `slotsIn`: every slot root of
+the caller's levels lies in that stack (the certificate's frame layout). `regsOk`: the registers
+the caller needs back are none the call changes. -/
+theorem kept_callFunc {s : State W} {f : Nat} {m' : MState} (sen : s.entered = true)
+    (sep : Separated arch abi s)
+    (push : arch.raReg = none → arch.raPush = 8)
+    (room : s.stackLo.toNat + arch.raPush ≤ (s.m.regs arch.spReg).toNat)
+    (top : (s.m.regs arch.spReg).toNat ≤ s.stackTop.toNat)
+    (post : CallPost arch (prog.retAddr s.func (s.m.pc + 1)) s.m (prog.consts f) m')
+    (regsOk : ∀ r, (r ∈ arch.csrs ∨ r = arch.ctxReg ∨ r = arch.heapReg ∨
+        ∃ i, FLoc.reg r ∈ rowAt prog s i) →
+      r ∉ arch.havoc ∧ r ≠ arch.spReg ∧ arch.raReg ≠ some r)
+    (slotsIn : ∀ i x b, i ≤ s.frames.length → x ∈ rowAt prog s i →
+      lvlLoc arch prog s 0 i x = .slot b → InStack arch s b.toNat) :
+    Kept arch abi prog s { s with
+      m := m', func := f, entered := false,
+      frames := ⟨s.func, s.m.pc + 1, m'.regs arch.spReg⟩ :: s.frames } := by
+  obtain ⟨hsp, hmem, hregs, -⟩ := post
+  have hreg : ∀ r, (r ∈ arch.csrs ∨ r = arch.ctxReg ∨ r = arch.heapReg ∨
+      ∃ i, FLoc.reg r ∈ rowAt prog s i) → m'.regs r = s.m.regs r := fun r h =>
+    let ⟨a, b, c⟩ := regsOk r h; hregs r a b c
+  obtain ⟨hh, hy, hc, -⟩ := sep
+  -- a word apart from `[SP - 8, SP)` is kept
+  have keep : ∀ b : BitVec 64, (b.toNat + 8 ≤ s.stackLo.toNat ∨
+      (s.m.regs arch.spReg).toNat ≤ b.toNat) → m'.mem.read64 b = s.m.mem.read64 b := by
+    intro b hb
+    cases hr : arch.raReg with
+    | some r => rw [hr] at hmem; rw [hmem.2]
+    | none =>
+      rw [hr] at hmem
+      have h8 := push hr
+      simp only at hmem
+      rw [hmem]
+      refine read64_write64_far _ _ _ _ (far_of_apart ?_)
+      rw [BitVec.toNat_sub, h8, BitVec.toNat_ofNat]
+      have := (s.m.regs arch.spReg).isLt
+      omega
+  have hlim : ctxWord abi { s with
+      m := m', func := f, entered := false,
+      frames := ⟨s.func, s.m.pc + 1, m'.regs arch.spReg⟩ :: s.frames } .stackLimit =
+      ctxWord abi s .stackLimit := by
+    refine keep _ ?_
+    rcases (hc .stackLimit trivial).2.2 with h | h
+    · exact .inl h
+    · exact .inr (by omega)
+  refine kept_of_edge (by simp [frameOf, hsp]) rfl hsp sen rfl
+    (fun r h => hreg r (h.elim .inl fun h => .inr (h.elim .inl fun h => .inr (.inr h)))) ?_
+    (fun a ha _ => ?_) (fun i x b hi hx hl => ?_) (fun h => ?_)
+  · cases hr : arch.raReg with
+    | some r =>
+      rw [hr] at hmem
+      exact heapView_congr hmem.2 rfl (hreg _ (.inr (.inr (.inl rfl))))
+    | none =>
+      rw [hr] at hmem
+      have h8 := push hr
+      have hsub : (s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush).toNat + 8 =
+          (s.m.regs arch.spReg).toNat := by
+        rw [BitVec.toNat_sub, h8, BitVec.toNat_ofNat]
+        have := (s.m.regs arch.spReg).isLt
+        omega
+      have := (s.m.regs arch.spReg).isLt
+      refine heapView_write_outside hmem rfl (hreg _ (.inr (.inr (.inl rfl)))) (by omega) ?_
+      rcases hy with h | h
+      · exact .inl (by omega)
+      · exact .inr (by omega)
+  · have hlt : a < 2 ^ 64 := by have := s.stackTop.isLt; have := ha.2; omega
+    exact keep _ (.inr (by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact ha.1))
+  · exact keep _ (.inr (slotsIn i x b hi hx hl).1)
+  · exact ⟨rfl, by rw [hlim]; exact h, by rw [hlim]⟩
+
 end BeamcProofs.RouteB.Checker.CalleeEntry
