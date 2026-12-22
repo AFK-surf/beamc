@@ -53,6 +53,18 @@ def main():
         check.pid_check({"callee": "t", "pre": {"pid": pre}, "post": {"pid": post}}, stats, lambda cl, msg: fails.append(cl))
         if fails != red or dict(stats) != {("t", key): 1} or not all(map(check.is_gate, fails)):
             bad.append("C27 %s %s: %s %s" % (pre, post, fails, dict(stats)))
+    # the exit clause: A1
+    no, yes = "00ff", "03ff"
+    for row, pre, post, key, red in (("rt.Send", no, no, "checked", []), ("rt.Send", no, yes, "failed", ["A1 exit pending at the return"]),
+                                     ("rt.Yield", no, "", "ended-in-call", []), ("rt.Send", yes, yes, "entered-pending", []),
+                                     ("rt.Send", None, no, "unread", []), ("rt.Send", no, None, "unread", []),
+                                     ("rt.RecvPeek", no, yes, "returned-pending", [])):
+        xc, fails = collections.Counter(), []
+        check.exit_check({"callee": row, "pre": {"pe": pre}, "post": None if post == "" else {"pe": post}}, xc, lambda cl, msg: fails.append(cl))
+        if fails != red or dict(xc) != {(row, key): 1} or not all(map(check.is_gate, fails)):
+            bad.append("A1 %s %s %s: %s %s" % (row, pre, post, fails, dict(xc)))
+        if bool(check.exit_blind(xc, {row} - {"rt.RecvPeek"})) != (key in ("ended-in-call", "entered-pending", "unread")):
+            bad.append("A1 %s %s: observed %s" % (row, key, check.exit_blind(xc, {row})))
     # a direct call's arguments: C9
     small, fun = {"kinds": [["small", False]]}, {"kinds": [["fun", False]]}
     for mfa, args, red, undecided in (("erlang:put/2", [small, small, None], [], 0), ("erlang:put/2", [small, fun, small], ["C9 args FullRepr"], 0),

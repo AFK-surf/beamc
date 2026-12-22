@@ -355,6 +355,36 @@ def pid_check(e, stats, add_fail):
     if a != b:
         add_fail("C27 RowSat pid", "Process id %#x at the entry, %#x at the return" % (a, b))
 
+def pending(h):
+    """Whether `Process.pending_exit` holds one, by its bytes in hex (None: not read). `PendingExit` is
+    #[repr(u8)] with None = NO_PENDING_EXIT = 0 (process.rs): the first byte decides; the payload bytes of
+    None are whatever the field last held."""
+    return None if h is None else h[:2] != "00"
+
+def exit_check(e, xc, add_fail):
+    """A1 (RowSat's per-row exit clause): a call of any row but RecvPeek that was entered with no pending
+    exit and returns to compiled code returns with none. RecvPeek, which the clause leaves out, is counted (A2)."""
+    c, pre, post = e["callee"], pending(e["pre"].get("pe")), e["post"]
+    if c == "rt.RecvPeek":
+        if post is not None and pending(post.get("pe")):
+            xc[(c, "returned-pending")] += 1
+    elif pre:
+        xc[(c, "entered-pending")] += 1
+    elif pre is None or (post is not None and pending(post.get("pe")) is None):
+        xc[(c, "unread")] += 1
+    elif post is None:
+        xc[(c, "ended-in-call")] += 1
+    elif pending(post["pe"]):
+        xc[(c, "failed")] += 1
+        add_fail("A1 exit pending at the return", "%s: no pending exit at the entry, %s at the return" % (c, post["pe"]))
+    else:
+        xc[(c, "checked")] += 1
+
+def exit_blind(xc, want):
+    """What keeps A1 from being observed: a row of `want` with no return compared, or a call not read."""
+    return (["no return of %s" % c for c in sorted(want) if not xc[(c, "checked")] + xc[(c, "failed")]] +
+            ["%s unread %d" % (c, n) for (c, k), n in sorted(xc.items()) if k == "unread" and n])
+
 def stack_check(e, stats, add_fail):
     """C33 (RowSat's `s'.stackTop = s.stackTop` and `s'.stackLo = s.stackLo`, U-RT-CALLS): the
     bounds of the process's stack, Process.stack_hi and Process.stack_lo + 8 * CTX_X_EXTRA_COUNT
@@ -1518,12 +1548,12 @@ def c24_check(callee, pre, post, stats, fail):
 # The clauses a `probe:` verdict of hv_probe.py cites, and B1 and C34: a failure of one is red in
 # report mode too (`hv_probe.py --check` refuses a verdict that cites another clause). A class marked v2 is a change its row
 # allows and the probe does not follow (C5: an x register of a collecting row), never red.
-GATED = frozenset("B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C27 C28 C29 C30 C31 C33 C34 F1".split())
+GATED = frozenset("A1 B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C27 C28 C29 C30 C31 C33 C34 F1".split())
 
 # What a clause of GATED counts when it compared a call, and when it could not: on a run that is there to
 # measure it (sfrows, `--entity-rows`) the first must not be 0 and the second must be. The others a verdict
 # may cite say "not observed" themselves (SELF); C2 / C4 / C5 are counted by FRAME, C25's calls by xxrun.sh.
-SELF = frozenset("B1 C2 C4 C5 C25 C29 C30 C31 C33 C34 F1".split())
+SELF = frozenset("A1 B1 C2 C4 C5 C25 C29 C30 C31 C33 C34 F1".split())
 OBSERVED = {
     "C6": (("c6",), ()),
     "C9": (("c9-args", "c9-checked"), ("c9-args-undecided", "c9-undecided")),
@@ -2560,35 +2590,13 @@ def main():
     # `suspend_process`) and can return to compiled code with an exit pending; the probe checks
     # every call, so a corpus that reaches it turns A1 red, as it should. A2, observed only:
     # RecvPeek's fast path may return with an exit pending (`asm_ctx.rs`; not a certified row).
-    # `PendingExit` is #[repr(u8)] with None = NO_PENDING_EXIT = 0 (process.rs): the first byte
-    # decides; the payload bytes of None are whatever the field last held
-    def pending(h):
-        return None if h is None else h[:2] != "00"
-    # and (RowSat.17 holds for every row) the other rows the probe sees: bifDirect (the admitted
-    # builtins fetch nothing; a trapping one goes through the scheduler as above), GcAlloc and
-    # MakeFun (allocate / collect, fetch nothing), ApplyFun (a local closure's entry or an export
-    # resolved through the ApplyMfa helper)
-    EXIT_ROWS = ("rt.Yield", "rt.Raise", "thunk.applyMfaPacked", "thunk.bifDirect", "rt.GcAlloc", "rt.MakeFun", "rt.ApplyFun")
+    # bifDirect: the admitted builtins fetch nothing; a trapping one goes through the scheduler as above.
+    # GcAlloc and MakeFun allocate / collect and fetch nothing; ApplyFun enters a local closure or an
+    # export resolved through the ApplyMfa helper; the other rows: `exit_check`.
+    EXIT_ROWS = sorted((set(R) | set(others)) - {"rt.RecvPeek"})
     xc = collections.Counter()
     for e in evs:
-        c = e["callee"]
-        pre = pending(e["pre"].get("pe"))
-        if c in EXIT_ROWS:
-            if pre is None:
-                xc[(c, "unread")] += 1
-            elif pre:
-                xc[(c, "entered-pending")] += 1
-            elif e["post"] is None:
-                xc[(c, "ended-in-call")] += 1
-            elif pending(e["post"].get("pe")) is None:
-                xc[(c, "unread")] += 1
-            elif pending(e["post"]["pe"]):
-                fails[("exit", "A1 exit pending at the return")].append(
-                    (e["id"], e.get("site", ""), "%s: no pending exit at the entry, %s at the return" % (c, e["post"]["pe"])))
-            else:
-                xc[(c, "checked")] += 1
-        elif "RecvPeek" in c and e["post"] is not None and pending(e["post"].get("pe")):
-            xc[(c, "returned-pending")] += 1
+        exit_check(e, xc, lambda cl, msg: fails[("exit", cl)].append((e["id"], e.get("site", ""), msg)))
     # the kill samples A1 relies on: an exit fetch_signals set during a call of the row (C12's
     # record: the process's last runtime entry is the row's thunk) and the process's last call
     # event is of that row and did not return (the process ended inside it)
@@ -2603,7 +2611,7 @@ def main():
             last_ev[pid] = e
     for cs in c12_sets:
         e = last_ev.get(cs.get("pid"))
-        if e is not None and e["callee"] in EXIT_ROWS and cs.get("last_entry") in ROW_KEY[e["callee"]] and e["post"] is None:
+        if e is not None and e["callee"] in EXIT_ROWS and cs.get("last_entry") in ROW_KEY.get(e["callee"], ()) and e["post"] is None:
             xc[(e["callee"], "killed-in-call")] += 1
     # the counter is live: the run's fetch_signals calls (the largest per-process count seen)
     fmax = collections.Counter()
@@ -2627,6 +2635,10 @@ def main():
               ("; ".join("%s checked %d, ended in the call %d (of them an exit fetch_signals set inside that call %d), entered with an exit pending %d, unread %d" %
                          (c, xc[(c, "checked")], xc[(c, "ended-in-call")], xc[(c, "killed-in-call")], xc[(c, "entered-pending")], xc[(c, "unread")]) for c in EXIT_ROWS),
                sum(v for (c, k), v in xc.items() if k == "returned-pending")))
+    # sfrows (`--entity-rows`) returns from every row but RecvNext, sfrecv (`--recv-rows`) from the receive rows
+    blind = exit_blind(xc, want - {"rt.RecvPeek"}) if want else []
+    if blind:
+        print("A1 not observed: probe error (%s)" % "; ".join(blind))
     for k in sorted(k for k in fails if k[0] == "exit"):
         print("## exit / %s: %d" % (k[1], len(fails[k])))
         for eid, site, msg in fails[k][:maxp]:
