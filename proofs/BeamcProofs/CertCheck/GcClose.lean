@@ -301,6 +301,22 @@ theorem rtg_grow (R : Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment} {ch : 
       simp only [Prod.mk.injEq] at e
       exact e.1.1
 
+/-- A `Gc` event leaves the walk one epoch later. -/
+theorem tgt_gc_epoch (R : Reads) {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} (hy : y.2.2.2.2 = true)
+    {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
+    {cur cur2 : certcheck_mach.Cursor} {psT ps' : certcheck_mach.path_check.P} {k}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter s ch y (ar, st, cur, .Gc k, false))
+    (hte : certcheck_mach.path_check.tgt_event ar s st psT cur (.Gc k) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) :
+    st2.epoch.val = y.2.1.epoch.val + 1 := by
+  obtain ⟨-, -, -, -, h2, -⟩ := gc_alive hte
+  rw [h2]
+  rcases iter_evEp R hi (.inr (fun k hk => by cases hk)) (.inr ⟨.inl hy, rfl⟩) with ⟨-, h⟩ | ⟨h | h, -⟩
+  · exact h
+  · cases h
+  · exact absurd rfl (h k)
+
 /-- **The src part of the invariant across a `Gc` event** (a collection step, `B_BIFCMP`): the source
 stays, and the epoch it closes joins the completed ones. `cenv`: what the walk's environment says of the
 epoch (`CutEnvSide.cutEnv_side`). -/
