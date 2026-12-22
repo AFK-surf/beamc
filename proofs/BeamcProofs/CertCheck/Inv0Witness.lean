@@ -26,7 +26,7 @@ open scoped BeamcProofs.CertCheck.Eval
 open BeamcProofs.CertCheck.Witness
 open BeamcProofs.CertCheck.CutWalk
 
-set_option maxRecDepth 16384
+set_option maxRecDepth 131072
 set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 20000000
 

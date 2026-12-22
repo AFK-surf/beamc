@@ -643,13 +643,10 @@ theorem ok_at_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
       ∀ u ∈ alv.val, u.val < y.1.nodes.val.length)
     (envT : EnvTyped X.f Es) (link : ValLinkV arS arS vn Es)
     (eps : EpsOk X.linked X.f Es arS psS y.2.1.epoch.val)
-    (fin : ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-      fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
-        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE)
     (typed : BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) :
     Ok X.linked X.f Es arS psS := by
   obtain ⟨hlog, pre0, rk, hnb⟩ := end_epochs R ht hs hpc hsg hi
-  obtain ⟨okS, preS, hlS, -, -⟩ := src_sync_facts_of hA hs sy hnb (fun _ he => absurd he hne) fin
+  obtain ⟨okS, preS, hlS, -, -⟩ := src_sync_facts_of hA hs sy hnb (fun _ he => absurd he hne)
   have prey : y.1.nodes.val <+: ar.nodes.val :=
     rtg_grow R gcG (b := ((ar, st, cur, certcheck_mach.Ev.End stp e, false), psT))
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
@@ -729,9 +726,6 @@ theorem end_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
     (eps : EpsOk X.linked X.f Es arS psS y.2.1.epoch.val)
     (reach : BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k))
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs)
-    (fin : ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-      fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
-        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE)
     (typed : BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) :
     ∃ (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (bu : Std.Usize) (z : BState) (σ1 : State World)
       (tr : BeamcProofs.Spec.Trace),
@@ -745,8 +739,8 @@ theorem end_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
   have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
     intro he
     rcases BeamcProofs.RouteB.Checker.CutPathsOf.src_walk_empty hwalk he with ⟨_, _, h, -⟩ | ⟨_, h, -⟩ <;> cases h
-  have ok0 := ok_at_end R gcG hA ht hs hpc hsg hi coh fa termL sy hne side aliveLt S.envT link eps fin typed
-  have finE := fin hpc hpx _ _ _ _ hwalk
+  have ok0 := ok_at_end R gcG hA ht hs hpc hsg hi coh fa termL sy hne side aliveLt S.envT link eps typed
+  have finE := fin_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
   -- every barrier was paired when the walk ended
   obtain ⟨_, _, arS0', psS0', wS0', fo, arE', psE', wE', hs', hwalk', -, hall⟩ := src_walk_of_accepted hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
@@ -852,10 +846,6 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) .Term w v →
       valLane v = .Term)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es)
-    (fin : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
-      ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-      fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
-        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE)
     (typed : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ b k arS psS,
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS →
       BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) : False := by
@@ -887,7 +877,7 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
       (Vw := ViewFacts X.f Zn npin y.1 y.2.1) rfl al (List.prefix_refl _) hlit
     obtain ⟨b', sb, bu, z, σ1, tr, hbu, hsb, ⟨hk, nbif, arm, ar', ps', w', hterm, -⟩, -, -, -, at1, -⟩ :=
       end_ready R gcG hA ht hs hpc hpx hwalk hsg hi coh fa termL side aliveLt sy hnp hmod hpcσ env S link eps
-        reach safe (fin arS0 psS0 wS0 hs) (typed arS0 psS0 wS0 hs b k arS psS sy)
+        reach safe (typed arS0 psS0 wS0 hs b k arS psS sy)
     subst hbu
     obtain ⟨uses, ops, -, -, -, -, hts, -, hsh⟩ := src_term_exit hterm hsb nbif
     have hrt : sb.term = .Unreachable := by

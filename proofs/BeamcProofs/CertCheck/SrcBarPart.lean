@@ -61,10 +61,6 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar))
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es)
-    (fin : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
-      ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-      fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
-        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE)
     (typed : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ b k arS psS,
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS →
       BeamcProofs.SsaSym.TypedOps X.f (absArena arS))
@@ -127,7 +123,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, h1, h2, h5, hn, st1, er1, at1, -, g, -⟩ :=
     barrier_ready R gcG hA ht hy hpc hsg hi hte
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt nnv termL hs sy hnp
-      hmod hpcσ env S link eps reach safe (fin arS0 psS0 wS0 hs) (typed arS0 psS0 wS0 hs b k arS psS sy)
+      hmod hpcσ env S link eps reach safe (typed arS0 psS0 wS0 hs b k arS psS sy)
   have hsb : X.f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
   -- the arena at the row
   have syZ : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 :=
@@ -136,7 +132,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
     intro he
     have := h2.blk
     rw [he] at this; simp at this
-  obtain ⟨⟨nov, bd, -⟩, -⟩ := src_sync_facts_of hA hs syZ hnb0 (fun _ he => absurd he hne) (fin arS0 psS0 wS0 hs)
+  obtain ⟨⟨nov, bd, -⟩, -⟩ := src_sync_facts_of hA hs syZ hnb0 (fun _ he => absurd he hne)
   have gz : arS.nodes.val <+: z.1.nodes.val := BeamcProofs.SsaSym.Ext.ext_prefix (g.2 nov (by omega))
   obtain ⟨link', vin'⟩ := ValLinkV.grow gz vin link
   rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, ar', ps1, w', m, fn, args, hterm, hst, hnp1⟩
@@ -144,7 +140,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   · exact .inr (tail arS0 psS0 wS0 hs hpx sb bu z Es σ1 tr1 arm ts ar' ps1 w' m fn args
       (by rw [h2.hbu]; exact syZ) hsb hidx hterm hst hnp1 hn st1 er1 (by rw [h2.hbu]; exact at1) envT hlit link' vin'
       (pend.of_push gz rfl fun _ hb => hb))
-  exact .inl (srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 hs (fin arS0 psS0 wS0 hs)
+  exact .inl (srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 hs
     (typed arS0 psS0 wS0 hs) sendT S h1 h2 hstep hl hq hn at1 link' vin'
     (pend.of_push gz rfl fun _ hb => hb) (own hpx sb bu fr z z' hstep hsb)
     (land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn))

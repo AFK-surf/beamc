@@ -208,8 +208,8 @@ theorem sil_fr {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.P
 invariant before the step: the source runs, with no observable event, to the row or the `TailCallBif`
 that pairs the barrier, where the walk's position and `Ok` hold.
 Premises besides the invariant's parts (`side` / `aliveLt`: what the walk's environment predicate says of
-the epoch): `S`, the source function's static facts; `fin`, the walk's last
-source arena is in bounds and well formed; `typed` (**SRC-TYPED**), it is typed; `termL`
+the epoch): `S`, the source function's static facts; `typed` (**SRC-TYPED**), the
+source arena at the sync point is typed; `termL`
 (**TERM-LANE**); `nnv` (NO-NEW-VALUE). -/
 theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
@@ -251,9 +251,6 @@ theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
     (eps : EpsOk X.linked X.f Es arS psS y.2.1.epoch.val)
     (reach : BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k))
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs)
-    (fin : ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-      fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
-        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE)
     (typed : BeamcProofs.SsaSym.TypedOps X.f (BeamcProofs.SsaSym.Ext.absArena arS)) :
     ∃ (hpx : pi.val < X.cert.paths.val.length) (x' : WSt) (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock)
       (bu : Std.Usize) (fr : Std.U32) (z : BState) (σ1 : State World) (tr : BeamcProofs.Spec.Trace),
@@ -272,8 +269,8 @@ theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
   have more : psS.next_pair.val < psS0.bars.val.length := by
     rw [hnp]; exact (List.getElem?_eq_some_iff.mp hbar).1
   obtain ⟨ok0, -⟩ := ok_at_barrier R gcG hA ht hy hs hpc hsg hi hte coh' fa termL sy hnp side aliveLt S.envT link eps
-    fin typed
-  obtain ⟨_, hpx, wS, x', b', sb, bu, fr, z, h1, h2, h3, h4, h5⟩ := src_to_next hA hs sy hnb more fin
+    typed
+  obtain ⟨_, hpx, wS, x', b', sb, bu, fr, z, h1, h2, h3, h4, h5⟩ := src_to_next hA hs sy hnb more
   obtain ⟨σ1, tr, st1, er1, at1, pk1⟩ := sil_quiet S h3 σs ⟨hmod, hpcσ, env, reach, ok0, safe⟩
   exact ⟨hpx, x', b', sb, bu, fr, z, σ1, tr, h1, h2, h5, by rw [h4]; exact hnp, st1, er1, at1, coh', sil_fr h3, pk1⟩
 

@@ -122,7 +122,7 @@ theorem stepSrc_of (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World} (l
   refine ⟨σs', evs, her, hsrc, fun hlt => ⟨(hnext hlt).1, (hnext hlt).2.1, ?_⟩, hend⟩
   intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 ht hb hi hte fa
   have e := (hnext hlt).2.2 pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 ht hb hi hte fa
-  exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail lk lf BeamcProofs.CertCheck.BootShape.termLane (fin_of_accepted hr.2.1) e.typed e.br
+  exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail lk lf BeamcProofs.CertCheck.BootShape.termLane e.typed e.br
     e.op e.gc e.bar
 
 end BeamcProofs.CertCheck.CutChecked

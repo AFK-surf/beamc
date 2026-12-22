@@ -461,16 +461,13 @@ theorem src_walk_empty_ps {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
 
 /-- **From a sync point to the next pairing** (EVENT-STEP's src side): the src walk's sync point has
 fewer pairs than the path has tgt barriers, so the accepted walk goes on, silently, to the row or the
-`TailCallBif` that consumes the next pair. `fin`: the last src arena is in bounds and well formed. -/
+`TailCallBif` that consumes the next pair. -/
 theorem src_to_next {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {w0 : Std.U64} {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 psS : certcheck_mach.path_check.P}
     {wS0 : Std.U64} {b0 b k : Nat} (hA : Accepted X pi ci ar0 w0)
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS)
     (h0 : psS0.next_bar.val = psS0.next_pair.val)
-    (more : psS.next_pair.val < psS0.bars.val.length)
-    (fin : ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-      fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
-        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE) :
+    (more : psS.next_pair.val < psS0.bars.val.length) :
     ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
       (wS : Std.U64) (x' : WSt) (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (bu : Std.Usize)
       (fr : Std.U32) (z : BState),
@@ -487,7 +484,7 @@ theorem src_to_next {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.
     subst this
     exact src_walk_nv hwalk he
   obtain ⟨hbar, -⟩ := hall nb
-  have finE := fin hpc hpx _ _ _ _ hwalk
+  have finE := fin_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
   refine ⟨hpc, hpx, ?_⟩
   obtain ⟨_, _, ⟨he, -, -, -, rfl⟩ | ⟨arB, psB, wB, out, bi, chB, hbk, hpos⟩⟩ := sy
   · -- no src block: every barrier was consumed at the start

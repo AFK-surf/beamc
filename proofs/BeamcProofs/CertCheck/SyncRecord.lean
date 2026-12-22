@@ -99,10 +99,7 @@ theorem src_sync_facts_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS)
     (h0 : psS0.next_bar.val = psS0.next_pair.val)
     (more : ∀ hpc : pi.val < X.cert.cut.paths.val.length, (X.cert.cut.paths.val[pi.val]).f_blocks.val = [] →
-      psS.next_pair.val < psS0.bars.val.length)
-    (fin : ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-      fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
-        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE) :
+      psS.next_pair.val < psS0.bars.val.length) :
     ArOK arS ∧ arS0.nodes.val <+: arS.nodes.val ∧ Log psS = Log psS0 ∧
       psS.next_bar.val = psS.next_pair.val ∧ arS0.overflow = false := by
   obtain ⟨hpc, hpx, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, hall⟩ := src_walk_of_accepted hA
@@ -113,7 +110,7 @@ theorem src_sync_facts_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
     subst this
     exact src_walk_nv hwalk he
   obtain ⟨hbar, -⟩ := hall nb
-  have finE := fin hpc hpx _ _ _ _ hwalk
+  have finE := fin_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
   obtain ⟨_, _, ⟨he, -, -, -, rfl⟩ | ⟨arB, psB, wB, out, bi, chB, hbk, hpos⟩⟩ := sy
   · exfalso
     have hp := src_walk_empty_ps hwalk he
@@ -157,13 +154,10 @@ theorem src_sync_facts {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
     {wS0 : Std.U64} {b0 b k : Nat} (hA : Accepted X pi ci ar0 w0)
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS)
     (h0 : psS0.next_bar.val = psS0.next_pair.val)
-    (more : psS.next_pair.val < psS0.bars.val.length)
-    (fin : ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-      fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
-        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE) :
+    (more : psS.next_pair.val < psS0.bars.val.length) :
     ArOK arS ∧ arS0.nodes.val <+: arS.nodes.val ∧ Log psS = Log psS0 ∧
       psS.next_bar.val = psS.next_pair.val :=
-  let ⟨h1, h2, h3, h4, _⟩ := src_sync_facts_of hA hs sy h0 (fun _ _ => more) fin
+  let ⟨h1, h2, h3, h4, _⟩ := src_sync_facts_of hA hs sy h0 (fun _ _ => more)
   ⟨h1, h2, h3, h4⟩
 
 /-! ## The target walk's side -/
@@ -410,7 +404,7 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
 
 /-- **`Ok` at a barrier**: the src walk's run invariant holds at the sync point before the pair, from
 the completed epochs the cut walk's invariant carries and the target's valuation where its walk stopped.
-`fin` / `typed`: the walk's last src arena is well formed and typed. `side`: what the walk's environment
+`typed`: the src arena at the sync point is typed. `side`: what the walk's environment
 predicate `P` gives of the epoch (its number, `EnvSide`, its alive value nodes live), and `aliveLt`, that they
 are nodes of the arena. -/
 theorem ok_at_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize}
@@ -444,15 +438,12 @@ theorem ok_at_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
       ∀ u ∈ alv.val, u.val < ar.nodes.val.length)
     (envT : EnvTyped X.f Es) (link : ValLinkV arS arS vn Es)
     (eps : EpsOk X.linked X.f Es arS psS y.2.1.epoch.val)
-    (fin : ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-      fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
-        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE)
     (typed : BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) :
     Ok X.linked X.f Es arS psS ∧ EpochOk X.linked X.f Es arS psS st.epoch := by
   obtain ⟨hep, -, pre0, hnb, ⟨res, hbar⟩, hrec⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have more : psS.next_pair.val < psS0.bars.val.length := by
     rw [hnp]; exact (List.getElem?_eq_some_iff.mp hbar).1
-  obtain ⟨okS, preS, hlog, hcur⟩ := src_sync_facts hA hs sy hnb more fin
+  obtain ⟨okS, preS, hlog, hcur⟩ := src_sync_facts hA hs sy hnb more
   obtain ⟨hnow, hat, hal⟩ := hrec psS hlog
   have pre := (pre0.1.trans pre0.2).trans preS
   obtain ⟨nov, bd, fu⟩ := okS

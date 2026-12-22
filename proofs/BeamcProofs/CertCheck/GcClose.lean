@@ -263,20 +263,17 @@ theorem src_sync_arena {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
     {w0 : Std.U64} {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 psS : certcheck_mach.path_check.P}
     {wS0 : Std.U64} {b0 b k : Nat} (hA : Accepted X pi ci ar0 w0)
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS)
-    (h0 : psS0.next_bar.val = psS0.next_pair.val)
-    (fin : ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-      fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
-        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE) :
+    (h0 : psS0.next_bar.val = psS0.next_pair.val) :
     ArOK arS ∧ arS0.nodes.val <+: arS.nodes.val ∧ Log psS = Log psS0 := by
   by_cases he : ∀ hpc : pi.val < X.cert.cut.paths.val.length,
       (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ []
-  · obtain ⟨h1, h2, h3, -⟩ := src_sync_facts_of hA hs sy h0 (fun hpc e => absurd e (he hpc)) fin
+  · obtain ⟨h1, h2, h3, -⟩ := src_sync_facts_of hA hs sy h0 (fun hpc e => absurd e (he hpc))
     exact ⟨h1, h2, h3⟩
   · push_neg at he
     obtain ⟨hpc, he⟩ := he
     obtain ⟨hpc', hpx, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, -, -⟩ := src_walk_of_accepted hA
     obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
-    have ok0 := arOK_down (src_walk_empty_fr hwalk he) (fin hpc hpx _ _ _ _ hwalk)
+    have ok0 := arOK_down (src_walk_empty_fr hwalk he) (fin_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk)
     obtain ⟨_, _, ⟨-, -, -, rfl, rfl⟩ | ⟨arB, psB, wB, out, bi, -, hbk, -⟩⟩ := sy
     · exact ⟨ok0, List.prefix_refl _, rfl⟩
     · rw [he] at hbk; simp at hbk
@@ -342,10 +339,6 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
       psT.lits (y.1, y.2.1)) (fa : Facts y.1)
     (al : BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
-    (fin : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
-      ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-      fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
-        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE)
     (typed : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ b k arS psS,
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS →
       BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) :
@@ -379,7 +372,7 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
     | gc _ _ _ _ _ _ _ _ h _ _ => exact h
   intro arS0 psS0 wS0 hs b k' arS psS Es sy _ envT hlit link eps
   obtain ⟨_, _, _, _, _, _, _, _, _, -, _, -, hnb⟩ := tgt_rest R ht hy hs
-  obtain ⟨okS, preS, logS⟩ := src_sync_arena hA hs sy hnb (fin arS0 psS0 wS0 hs)
+  obtain ⟨okS, preS, logS⟩ := src_sync_arena hA hs sy hnb
   exact close arS0 psS0 wS0 hs arS psS Es okS preS logS (typed arS0 psS0 wS0 hs b k' arS psS sy) envT hlit link
     eps
 

@@ -87,7 +87,7 @@ theorem gt_alloc_word_loop1 {ar : Arena} {v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5
 
 /-- `alloc_word` at depth `d` only grows the arena, from every arena. -/
 def AllocAt (d : Nat) : Prop :=
-  ∀ {ar : Arena} {ps : certcheck_mach.path_check.P} {v depth : Std.U32} {work : Std.U64}, depth.val = d →
+  ∀ (ar : Arena) (ps : certcheck_mach.path_check.P) (v depth : Std.U32) (work : Std.U64), depth.val = d →
     GT ar (certcheck_mach.path_check.alloc_word ar ps v depth work) (fun x => x.2.1)
 
 theorem gt_field_word {depth : Std.U32} (ih : AllocAt (depth.val + 1)) {ar : Arena}
@@ -98,10 +98,10 @@ theorem gt_field_word {depth : Std.U32} (ih : AllocAt (depth.val + 1)) {ar : Are
   dsimp only
   refine gt_bind gt_wexpand ?_
   rintro ⟨w, ar1, work1⟩ -
-  dsimp only
+  simp only [uncurry_apply_pair]
   split
   · exact gt_ok (Fr.refl _)
-  · refine gt_bind_pure (fun i hi => ih ?_)
+  · refine gt_bind_pure (fun i hi => ih _ _ _ _ _ ?_)
     have := UScalar.add_equiv depth 1#u32
     rw [hi] at this
     simp at this
@@ -117,7 +117,7 @@ theorem gt_field_words {depth : Std.U32} (ih : AllocAt (depth.val + 1)) {ps : ce
     intro ar i work want hm
     unfold certcheck_mach.path_check.field_words
     dsimp only
-    rw [if_pos (by simp only [ge_iff_le, UScalar.le_equiv, Slice.len_val]; omega)]
+    rw [if_pos (by scalar_tac)]
     exact gt_ok (Fr.refl _)
   | succ m ihm =>
     intro ar i work want hm
@@ -128,7 +128,7 @@ theorem gt_field_words {depth : Std.U32} (ih : AllocAt (depth.val + 1)) {ps : ce
     · refine gt_bind_pure (fun i2 _ => ?_)
       refine gt_bind (gt_field_word ih) ?_
       rintro ⟨w, ar1, work1⟩ -
-      dsimp only
+      simp only [uncurry_apply_pair]
       split
       · exact gt_ok (Fr.refl _)
       · refine gt_bind_pure (fun want1 _ => ?_)
@@ -171,6 +171,6 @@ theorem allocAt (d : Nat) : AllocAt d := by
 
 /-- **The fresh-allocation word check only grows the arena.** -/
 theorem gt_alloc_word {ar : Arena} {ps : certcheck_mach.path_check.P} {v depth : Std.U32} {work : Std.U64} :
-    GT ar (certcheck_mach.path_check.alloc_word ar ps v depth work) (fun x => x.2.1) := allocAt _ rfl
+    GT ar (certcheck_mach.path_check.alloc_word ar ps v depth work) (fun x => x.2.1) := allocAt _ _ _ _ _ _ rfl
 
 end BeamcProofs.RouteB.Checker.AllocFrame
