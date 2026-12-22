@@ -27,7 +27,9 @@ here (Fable on #2022). -/
 def applyFreeBasis : List (String × String × Nat) :=
   [("erlang", "get_module_info", 1), ("erlang", "get_module_info", 2), ("erlang", "display", 1),
     ("erlang", "halt", 2), ("erlang", "load_nif", 2), ("erlang", "nif_error", 1),
-    ("erlang", "exit", 1), ("erlang", "monotonic_time", 1)]
+    ("erlang", "exit", 1), ("erlang", "monotonic_time", 1),
+    ("ets", "whereis", 1), ("ets", "safe_fixtable", 2), ("erlang", "alias", 1),
+    ("os", "system_time", 1)]
 
 /-- Every admitted builtin has an R-RT-BIF-APPLYFREE basis. -/
 theorem f0Builtins_sub_applyFreeBasis : ∀ b ∈ f0Builtins, b ∈ applyFreeBasis := by decide
@@ -42,7 +44,12 @@ returns `true`; `erlang:halt/2` does not return (`badarg` on bad arguments); `er
 returns `ok` or `{error, {Reason, Text}}` with atoms and a string; `erlang:nif_error/1` raises
 `error` with its argument as the reason and a stack-trace frame holding the argument, building no
 fun; `erlang:exit/1` raises `exit` with its argument as the reason (`b_exit1`, by reference, no
-frame); `erlang:monotonic_time/1` returns an integer or raises `badarg`. A raise's reason is an atom or a tuple of atoms and the arguments. Tested: machev-probe C9
+frame); `erlang:monotonic_time/1` returns an integer or raises `badarg`; `ets:whereis/1`
+returns the table id (an integer) or `undefined`, `ets:safe_fixtable/2` returns `true`, each or
+raises `badarg`; `erlang:alias/1` returns a fresh local reference; `os:system_time/1` returns an
+integer or raises `badarg`. No builtin of the list returns a term read from the world store
+(`persistent_term:get`, `ets:lookup` are not in it: their results are the world's, not the
+arguments'). A raise's reason is an atom or a tuple of atoms and the arguments. Tested: machev-probe C9
 on every admitted builtin's returned value and raised exception reason (no export fun naming
 `erlang:apply/2,3`, no code-0 fun); the stack-trace half rests on reading the code
 (`nif_error/1`'s frame holds only its argument, the other builtins add no frame with a fun).

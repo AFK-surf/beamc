@@ -234,6 +234,18 @@ Comparisons that sort first see no difference; `tools/diff-fuzz/diff_beam.py` an
 
 Matching OTP's order for large maps would need OTP's map hash and HAMT shape, a change of the `HDR_MAP` layout. Matching it for small maps would need OTP's atom numbering. Neither is planned while no user depends on OTP's bytes.
 
+## ETS table ids, fixation and `erlang:alias/1`
+
+**Known differences**, each measured with the same program on OTP 29.1.2 and beamc (12-21). A certified program can reach them: `ets:whereis/1`, `ets:safe_fixtable/2` and `erlang:alias/1` are admitted builtins.
+
+| Call | OTP 29.1.2 | beamrt |
+|---|---|---|
+| `ets:whereis(T)` of a named table | a reference | an integer |
+| `ets:safe_fixtable(T, true)`, then `ets:info(T, fixed)` | `true` | `false`: no fixation is recorded (tables are never rehashed under a traversal) |
+| `ets:safe_fixtable(T, true)` on another process's `private` table | `badarg` | `true`: access is not checked |
+| `erlang:alias(Opts)` with an unknown option, an improper list or a non-list | `badarg` | a reference |
+| `erlang:alias([reply])`, then two messages sent to it | the first arrives, the alias ends | both arrive |
+
 ## Runtime-provided I/O servers
 
 A program built without kernel still gets two I/O servers from `beamrt` (`crates/beamrt/src/stdio.rs`). They are a deliberate deviation, so that OTP's unmodified `io` module works: on a real BEAM without kernel there is no process behind either name. Both are system processes. Like every live process, they appear in `erlang:processes/0` once started, and they never keep an executable alive.

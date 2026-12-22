@@ -118,6 +118,39 @@ target's leader through a `Signal::ProcessRequest` the target runs when it drain
 queue, `process_request.rs:106-130`, `scheduler.rs` `handle_signal`; so the answer differs before
 and after an early drain; lead 12-21 08:05 on E's review); `erlang:system_info/1` (rt-rows footprint `world,mailbox`: `memory_internal` enqueues
 aux-thread replies to the caller; results with references; a per-key row is needed).
+Tail-called BIFs, second batch (lead 12-21 17:45 / 23:16; hello88 functions whose only refusal was
+the tail call: `ets:safe_fixtable/2` 2, `ets:whereis/1` 1, `erlang:alias/1` 1, `os:system_time/1` 1).
+Each has a direct-BIF key and is reached by `CallBifDirect` as the first batch. Probe evidence:
+`sfrows.erl` `bif_direct_rows2/0`. Each returns a value of a fixed shape (R-RT-BIF-APPLYFREE), and
+none reads a map argument's structure (OPEN `HEAPWF`, `scoreboard/FAILSTOP_GAPS.jsonl`):
+* `ets:whereis/1` (`ets_whereis`): reads the named-table registry, the table id or `undefined`,
+  `badarg` on a non-atom. rt-rows: collects 0, suspends no, may_exit 0. The id is an integer; OTP
+  returns a reference.
+* `ets:safe_fixtable/2` (`ets_safe_fixtable`): checks the table and the flag and returns `true`
+  (tables are never rehashed under a traversal here), `badarg` otherwise. Not in rt-rows (no
+  probed call): read from the code, collects 0, suspends no, may_exit 0, a world read. Unlike OTP
+  it records no fixation (`ets:info(T, fixed)` stays `false`) and does not check the caller's
+  access: on another process's `private` table it returns `true`, OTP raises `badarg`.
+* `erlang:alias/1` (`b_alias`, `scheduler::alias`): pushes a new alias on the calling process and
+  returns a fresh local reference. The alias table is the process's own, but its footprint is
+  `world`, as rt-rows counts `monitor/3`'s alias: other processes send through it. Not in rt-rows:
+  read from the code, collects 0 (one ref), suspends no, may_exit 0; reads no inbound queue. It
+  never raises: of the options it reads only `priority`; an unknown option, an improper list or a
+  non-list, `badarg` in OTP, also returns a reference, and `reply` does not end the alias at the
+  first reply.
+* `os:system_time/1` (`b_system_time`, `bif_apps::native_time_in`): reads the system clock and
+  converts to the unit asked for, `badarg` on a bad unit. Not in rt-rows: read from the code, the
+  same as `monotonic_time/1`.
+The differences from OTP 29.1.2 are beamrt's own, older than these rows
+(`docs/OTP29_CONFORMANCE.md`, "ETS table ids, fixation and `erlang:alias/1`"); the theorem is about
+beamrt's answers.
+Not admitted in this batch: `maps:remove/2`, `ets:insert/2`, `ets:member/2`,
+`persistent_term:put/2` (+6 in hello88): they read a map's structure (the map argument, or a map
+inside the key, hashed and compared), which waits for `HEAPWF` to close (E on #2121, lead 12-21
+23:16). `persistent_term:get/1,2`, `ets:lookup/2`, `ets:lookup_element/3` (+5): they return terms
+read from the world store, which R-RT-BIF-APPLYFREE (stated for every world) does not cover; their
+follow-up states a world invariant first (WorldStoreApplyFree, lead 12-21 17:53). `ets:delete/2`
+(rt-rows suspends trap).
 -/
 namespace BeamcProofs.Spec
 
@@ -125,7 +158,9 @@ namespace BeamcProofs.Spec
 def f0Builtins : List (String × String × Nat) :=
   [("erlang", "get_module_info", 1), ("erlang", "get_module_info", 2), ("erlang", "display", 1),
     ("erlang", "halt", 2), ("erlang", "load_nif", 2), ("erlang", "nif_error", 1),
-    ("erlang", "exit", 1), ("erlang", "monotonic_time", 1)]
+    ("erlang", "exit", 1), ("erlang", "monotonic_time", 1),
+    ("ets", "whereis", 1), ("ets", "safe_fixtable", 2), ("erlang", "alias", 1),
+    ("os", "system_time", 1)]
 
 /-- The builtin `m:f/n` is in the F0 fragment. -/
 def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins

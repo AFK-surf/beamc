@@ -7341,6 +7341,25 @@ mod tests {
     /// call answers the same. Each signal takes effect, but for the remote link when an earlier
     /// signal kills the process (no `trap_exit`): that one waits for the exit.
     fn fetch_local_differential(idx: usize, args: &[Eterm], trap_exit: bool) -> Result<(), String> {
+        fetch_local_differential_by(idx, args, trap_exit, same_answer)
+    }
+
+    /// Two answers of a builtin that returns a fresh reference (`erlang:alias/1`): both are local
+    /// references and differ, or the same exception.
+    fn same_fresh_ref(a: &crate::bif::BifResult, b: &crate::bif::BifResult) -> bool {
+        match (a, b) {
+            (Ok(x), Ok(y)) => x.is_local_ref() && y.is_local_ref() && !crate::term::eq(*x, *y),
+            _ => same_answer(a, b),
+        }
+    }
+
+    /// `fetch_local_differential` with the comparison of the two answers given.
+    fn fetch_local_differential_by(
+        idx: usize,
+        args: &[Eterm],
+        trap_exit: bool,
+        same: fn(&crate::bif::BifResult, &crate::bif::BifResult) -> bool,
+    ) -> Result<(), String> {
         let cell = local_message_test_cell();
         let p = unsafe { cell.proc_mut() };
         let signals = fetch_local_signals(p, trap_exit);
@@ -7375,7 +7394,7 @@ mod tests {
         assert_ne!(drained_state.monitors, queued.monitors);
         assert_eq!(drained_state.pending_exit, !trap_exit);
         let drained = crate::bif::call(p, idx, args);
-        if !same_answer(&undrained, &drained) {
+        if !same(&undrained, &drained) {
             return Err(format!("answers differ: {undrained:?} before the drain, {drained:?} after"));
         }
         Ok(())
@@ -7406,12 +7425,17 @@ mod tests {
                 ("nif_error", 1) => vec![Eterm::small(7)],
                 ("exit", 1) => vec![Eterm::small(7)],
                 ("monotonic_time", 1) => vec![crate::atom::atom("not_a_unit")],
+                ("whereis", 1) => vec![crate::atom::atom("not_a_table")],
+                ("safe_fixtable", 2) => vec![crate::atom::atom("not_a_table"), Eterm::TRUE],
+                ("alias", 1) => vec![Eterm::NIL],
+                ("system_time", 1) => vec![crate::atom::atom("not_a_unit")],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
             };
             let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)
                 .unwrap_or_else(|| panic!("{}:{}/{} not in the BIF table", row.module, row.function, row.arity));
             for trap_exit in [true, false] {
-                if let Err(e) = fetch_local_differential(idx, &args, trap_exit) {
+                let same = if row.function == "alias" { same_fresh_ref } else { same_answer };
+                if let Err(e) = fetch_local_differential_by(idx, &args, trap_exit, same) {
                     panic!("{}:{}/{} (trap_exit {trap_exit}): {e}", row.module, row.function, row.arity);
                 }
             }
