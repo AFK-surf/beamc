@@ -300,7 +300,7 @@ theorem cohAtP_bifcmp_row {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
     (eff : ∀ {Zn} A S, (∃ a A0 S0, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) =
         ok (a, A0, S0) ∧ A = A0 ∧ S = S0) →
-      ∀ E ρ φ, Coh Zn R A S E ρ φ → P E → P E →
+      ∀ E ρ φ, Coh Zn R A S E ρ φ → P E →
       StepEffect (wArena A) E R (BeamcProofs.CertCheck.BifCmpWalk.callReads (alloc.vec.Vec.deref stp.writes).val R (R'))
         (alloc.vec.Vec.deref stp.writes).val)
     (regs1 : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →

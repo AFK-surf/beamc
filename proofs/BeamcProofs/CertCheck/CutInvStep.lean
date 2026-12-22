@@ -177,7 +177,7 @@ theorem iter_silent_terms (R : Reads) {s : opt_verify.seg.Segment} {choices : Sl
   obtain ⟨ar', st', cur', ev', run'⟩ := y'
   simp only at hr hr'
   subst hr hr'
-  have key : ∀ {ws : Slice opt_verify.seg.SegWrite} {b : Bool} {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
+  have key : ∀ {ws : Slice opt_verify.seg.Write} {b : Bool} {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
       {st1 : certcheck_mach.MState}, certcheck_mach.apply_writes ar st ws = ok (b, ar1, st1) → b = true →
       ar1.overflow = false → st1.terms = st.terms := by
     intro ws b ar1 st1 hw hb no1
@@ -190,9 +190,9 @@ theorem iter_silent_terms (R : Reads) {s : opt_verify.seg.Segment} {choices : Sl
     exact (BeamcProofs.CertCheck.YoungBelowHeap0.applyWrites_regionSame R (ba no0) no1 hw).2.2.1
   unfold Iter at hi
   rcases hs : s.steps.val[cur.step.val]? with _ | stp
-  · obtain ⟨e, -⟩ := iter_nostep hi hs
-    cases e
-    rfl
+  · have e : st' = st := (iter_nostep hi hs).2
+    show st'.terms = st.terms
+    rw [e]
   have rk := BeamcProofs.CertCheck.CovIter.iter_run_kind s choices stp hi hs
   unfold certcheck_mach.next_event_loop.body at hi
   simp only [↓reduceIte, lift, bind_ok] at hi

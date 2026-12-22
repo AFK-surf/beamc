@@ -398,7 +398,7 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
     (eff : ∀ {Zn} A S, (∃ a A0 S0, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) =
         ok (a, A0, S0) ∧ A = A0 ∧ S = S0) →
-      ∀ E ρ φ, Coh Zn R A S E ρ φ → P E → P E →
+      ∀ E ρ φ, Coh Zn R A S E ρ φ → P E →
       StepEffect (wArena A) E R (callReads (alloc.vec.Vec.deref stp.writes).val R (R'))
         (alloc.vec.Vec.deref stp.writes).val)
     (regs1 : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
@@ -458,7 +458,7 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
   have c1 := ch.2.2 fa1 nv.1 hP c
   have ia2 : InArena (ar2, st2) := siaW _ _ _ _ _ hr hw
   have c2 := cohAtP_write' hP R _ hw c1 fa2 nv.2 ia2
-    (fun E ρ φ hc hp hp => eff ar1 st1 ⟨a, ar1, st1, hr, rfl, rfl⟩ E ρ φ hc hp)
+    (fun E ρ φ hc hp => eff ar1 st1 ⟨a, ar1, st1, hr, rfl, rfl⟩ E ρ φ hc hp)
     (swf.mono (wArena_prefix ch.1.1.1)) (fun _ => CmpAt.step (a := (ar, st)) (b := (ar1, st1)) ch.1 cmp)
   have c3 : CohAtP P Zn { R' with mem := R.mem } hv cm ma vn pin lits (ar2, st2) :=
     cohAtP_regs c2 (fun r x hx => callReads_held (regs1 _ _ _ _ _ hr hw r x hx)) rfl rfl
