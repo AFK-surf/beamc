@@ -47,6 +47,7 @@ def Origin (op : Nat) : Prim → Prop
   | .bsSetPosition => op = 168
   | .bsCreateBin .. => op = 177
   | .callSizeBif .. => op = 10 ∨ op = 124
+  | .callBif .. => op ∈ [9, 10, 11, 124, 125, 152, 185]
   | .putMapAssoc => op = 154
   | .putMapExact => op = 155
   | .hasMapFields => op = 156 ∨ op = 157
@@ -121,7 +122,8 @@ theorem arithmetic_origin {op : Nat} {m f : String} {p : Prim} (two : op = 11 �
 
 theorem traced_lowerBif (op : Nat) (ctx : Frontend.Context) (fail : Option Nat) (i : U64)
     (args : List beam.BeamArg) (dst : beam.BeamArg) (one : args.length = 1 → op = 10 ∨ op = 124)
-    (two : args.length = 2 → op = 11 ∨ op = 125) : Traced op (Frontend.lowerBif ctx fail i args dst) := by
+    (two : args.length = 2 → op = 11 ∨ op = 125) (call : op ∈ [9, 10, 11, 124, 125, 152, 185]) :
+    Traced op (Frontend.lowerBif ctx fail i args dst) := by
   unfold Frontend.lowerBif
   refine traced_bind fun e => ?_
   obtain ⟨modAtom, funAtom, arity⟩ := e
@@ -136,13 +138,13 @@ theorem traced_lowerBif (op : Nat) (ctx : Frontend.Context) (fail : Option Nat) 
   split
   · rename_i isTwo
     cases h : arithmetic modName funName with
-    | none => exact trivial
+    | none => exact call
     | some p => exact arithmetic_origin (two (length.trans isTwo)) h
   · split
     · rename_i sized
       simp only [Bool.and_eq_true, decide_eq_true_eq] at sized
       exact one (length.trans sized.1.1)
-    · exact trivial
+    · exact call
 
 theorem traced_callExt (op : Nat) (ctx : Frontend.Context) (a i : U64) (mode : CallMode) :
     Traced op (callExt ctx a i mode) := by
@@ -250,7 +252,7 @@ theorem traced_lowerSingle (ctx : Frontend.Context) (pc op : Nat) (args : List b
   all_goals
     repeat' first
       | exact traced_none
-      | exact traced_lowerBif _ _ _ _ _ _ (by simp) (by simp)
+      | exact traced_lowerBif _ _ _ _ _ _ (by simp) (by simp) (by decide)
       | exact traced_callExt _ _ _ _ _
       | exact traced_callLocal _ _ _ _ _
       | exact traced_lowerNifStart _ _ _

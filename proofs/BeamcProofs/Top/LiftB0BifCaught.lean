@@ -402,7 +402,7 @@ the lifter's own choice: a call the analysis proves total, or one with fail labe
 is the edge-free import call (`bif_import_site`); one with a nonzero fail label is the trampoline
 route (`bif_trampoline_site`); one with fail label `0` inside a `try`/`catch` is the caught route
 (`bif_caught_site`). `totalSafe` is the BIF-semantics gate: a call the analysis proves total does
-not raise. -/
+not raise. The destination may be a typed register (`dstNames`). -/
 theorem bif_site (argsRead : EdgeArgsRead)
     {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core]
@@ -414,9 +414,10 @@ theorem bif_site (argsRead : EdgeArgsRead)
     (within : site.bytecode < stop)
     {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (opcode : LiftLiteral.NamedBifOpcode ins.opcode)
-    {destLabel : U32} {bifArg : beam.BeamArg} {operandArgs : Slice beam.BeamArg} {dst : LiftFrame.Register}
+    {destLabel : U32} {bifArg : beam.BeamArg} {operandArgs : Slice beam.BeamArg} {dstArg : beam.BeamArg}
+    {dst : LiftFrame.Register} (dstNames : LiftDstNames.Names dstArg dst)
     (split : named_bif_operands (ins.opcode = 124#u16 || ins.opcode = 125#u16 || ins.opcode = 152#u16)
-      (alloc.vec.Vec.deref ins.args) = ok (.Label destLabel, bifArg, operandArgs, dst.operand))
+      (alloc.vec.Vec.deref ins.args) = ok (.Label destLabel, bifArg, operandArgs, dstArg))
     (linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
     (inRange : ∀ a ∈ operandArgs.val, LiftReadPrefix.ArgInRange site.state a)
     (dstRange : dst.inRange site.state) (aliasFree : dst.unaliased site.state)
@@ -447,7 +448,7 @@ theorem bif_site (argsRead : EdgeArgsRead)
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
   by_cases total : ∃ e, FnLift.eff site.state site.bytecode = ok e ∧ e.bif_total = true
   · obtain ⟨e, effRun, isTotal⟩ := total
-    refine bif_import_site setting site unique fits stopAt within found opcode (.operand dst) split linked inRange
+    refine bif_import_site setting site unique fits stopAt within found opcode dstNames split linked inRange
       dstRange aliasFree fetched sources srcsRead rfl width mfa plain ?_ nextPc targetBuiltin notApply invoked ?_
     · intro ready edge edged _ effSame choice
       rcases choice with ⟨_, _, _, rfl, rfl⟩ | ⟨e', effRun', partial', _⟩
@@ -468,7 +469,7 @@ theorem bif_site (argsRead : EdgeArgsRead)
       obtain rfl := failOf.1 rfl
       cases handlers : s.frame.handlers with
       | nil =>
-        refine bif_import_site setting site unique fits stopAt within found opcode (.operand dst) split linked inRange
+        refine bif_import_site setting site unique fits stopAt within found opcode dstNames split linked inRange
           dstRange aliasFree fetched sources srcsRead rfl width mfa plain ?_ nextPc targetBuiltin notApply invoked ?_
         · intro ready edge edged stack _ choice
           rcases choice with ⟨_, _, _, rfl, rfl⟩ | ⟨_, _, _, failRun⟩
@@ -481,12 +482,12 @@ theorem bif_site (argsRead : EdgeArgsRead)
         · intro exc _
           exact ⟨rfl, handlers, site.handlers.2.1⟩
       | cons handler outer =>
-        exact ⟨none, bif_caught_site setting codeFits site uncaught stopAt within found opcode (.operand dst) split
+        exact ⟨none, bif_caught_site setting codeFits site uncaught stopAt within found opcode dstNames split
           linked inRange dstRange aliasFree fetched sources srcsRead rfl width mfa partialCall nextPc
           targetBuiltin notApply handlers invoked⟩
     · obtain ⟨pc, rfl, failPc⟩ := failOf.2 zero
       exact ⟨_, .placed site (bif_trampoline_site argsRead setting codeFits site stopAt within found opcode
-        (.operand dst) split zero linked inRange dstRange aliasFree fetched failPc sources srcsRead rfl
+        dstNames split zero linked inRange dstRange aliasFree fetched failPc sources srcsRead rfl
         width mfa partialCall nextPc (notTry zero) process)⟩
 
 /-! ### `bif0` (9): no operands, no edge -/
