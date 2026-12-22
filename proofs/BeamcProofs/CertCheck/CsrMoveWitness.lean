@@ -15,7 +15,9 @@ collection at the frame whose entry word of `rbx` is `new` (`caller_root_moves`)
 state after has no coherent valuation (`old_frame_fails`): its save slot holds `new`.
 
 A hand-written checker state (the interned nodes of one save slot) on `Reads`; it exercises the
-collection lemmas, not a machine row. The cut walk's `InvBody` needs the entry words per epoch
+collection lemmas, not a machine row. The callee's own root list is empty and the move function of
+`GcSite.move` is `id`: the example does not show the slot's word moving by that function, only that
+the entry word follows the slot. The cut walk's `InvBody` needs the entry words per epoch
 (LV's half).
 -/
 

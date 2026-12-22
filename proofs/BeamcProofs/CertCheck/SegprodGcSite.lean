@@ -401,8 +401,8 @@ theorem ri_x86 {r : mach_verify.segprod.Regs}
 
 /-- **A CSR home's address under `PathVal`** (K2 12-19, the evaluation half of
 `homeAddr`): a node `SpEntry + Imm c` (`WalkGcStep.SpImm`, the shape `csr_home_nodes`
-builds) has the word `E.spEntry + c`. That every `csr_homes` node has this shape with `c` the
-`slotsSpec` offset of its CSR is the other half, not stated here. -/
+builds) has the word `E.spEntry + c`. The address of every `csr_homes` node, with its CSR's
+`slotsSpec` offset, is `CsrHomesAt.csr_home_nodes_spec`. -/
 theorem spImm_addr {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal A E ρ) {a : Nat}
     (h : BeamcProofs.CertCheck.WalkGcStep.SpImm A a) :
     ∃ c : U64, A[a]? ≠ none ∧ ρ a = E.spEntry + BitVec.ofNat 64 c.val ∧
@@ -415,9 +415,8 @@ theorem spImm_addr {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64} (pv : PathVa
   show ρ s.val + ρ i.val = _
   rw [e2, e3]
 
-/-- `spImm_addr` under `Coh` (lead 12-19 06:43, CSR-MEM-AT-HOME's evaluation half; the shape half,
-every `csr_homes` node is `SpImm` with `c` its CSR's `slotsSpec` offset, is K2's under
-CSR-SAVE-NOTROOT ② `homeNotRoot`): at a coherent step a `SpImm` node of the arena has the word
+/-- `spImm_addr` under `Coh` (lead 12-19 06:43, CSR-MEM-AT-HOME's evaluation half; that every
+`csr_homes` node has its CSR's save-slot address is `CsrHomesAt.csr_home_nodes_spec`): at a coherent step a `SpImm` node of the arena has the word
 `E.spEntry + c`. -/
 theorem spImm_addr_coh {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {ar : Arena}
     {st : Coh.MState} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}

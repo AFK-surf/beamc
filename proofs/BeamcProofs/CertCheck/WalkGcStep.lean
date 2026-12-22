@@ -214,7 +214,9 @@ def PendOK (K : Nat → Prop) (lits : certcheck_word.Lits) (ar1 : Arena) (st1 st
 
 /-- **`P'` does not depend on the pending results `K` being live**: dropping them from the live set
 keeps it. `GcMachAt.toK` drops them (a pending `Term` result keeps its old word, which the new view
-need not represent). -/
+need not represent). On today's `FrameAgree`, which says nothing of the live set, `FrameStable P'`
+already gives it; it has content once `FrameAgree` lets the live set only grow (LV's EVENT-STEP), so
+that `P'` can say what is live. -/
 def PendStable (P' : WEnv → Prop) (K : Nat → Prop) : Prop :=
   ∀ (E : WEnv) (L L' : Nat → Prop), (∀ y, L' y → L y) → (∀ y, L y → ¬ K y → L' y) →
     P' { E with live := L } → P' { E with live := L' }

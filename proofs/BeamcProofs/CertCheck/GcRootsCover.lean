@@ -271,20 +271,21 @@ theorem loc_in_false {ls : Slice opt_verify.seg.Loc} {r : U32}
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 open BeamcProofs.Sim.F0.CertBridge (MfIn rootAbs rootRaw)
 
-/-- **`ownRoots` at an inline `CallRt`** (`CsrSiteMach.savedKeep_of_row`): a `PhysReg` root of the
-call's StackMap row is listed by the producer. -/
-theorem ownRoots_callRt {P : Prog} {g pc : Nat} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    (hin : MfIn Arch.x86.csrs P g mf) {sym : beamc_core.mach.RtSym} {safepoint : U32}
-    (hop : mf.ops.val[pc]? = some (.CallRt sym safepoint))
+/-- **`ownRoots` from the call's StackMap row** (`CsrSiteMach.savedKeep_of_row`): `row` says the
+program's row after op `pc` is the safepoint's. -/
+theorem ownRoots_of_row {P : Prog} {g pc : Nat} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {safepoint : U32} (hl : safepoint.val < mf.safepoints.val.length)
+    (row : P.stackRoots g (pc + 1) =
+      some ((mf.safepoints.val[safepoint.val]).roots.val.filterMap (rootAbs Arch.x86.csrs)))
     {p : mach_verify.segprod.Prod} {ar ar' : XA} {sp : I64}
     {roots : alloc.vec.Vec opt_verify.seg.Loc}
     (h : mach_verify.segprod.gc_roots p mf ar safepoint sp = ok (roots, ar'))
-    (hn : safepoint ≠ opt_verify.seg.NONE) (hl : safepoint.val < mf.safepoints.val.length)
+    (hn : safepoint ≠ opt_verify.seg.NONE)
     (hf : Framed mf safepoint sp) :
     ∀ r : U32, FLoc.reg r.val ∈ (P.stackRoots g (pc + 1)).getD [] →
       opt_verify.seg.Loc.Reg r ∈ roots.val := by
   intro r hr
-  rw [stackRoots_callRt hin hop hn hl, Option.getD_some, List.mem_filterMap] at hr
+  rw [row, Option.getD_some, List.mem_filterMap] at hr
   obtain ⟨x, hx, hxr⟩ := hr
   refine gc_roots_cover h hn hl hf x hx r ?_
   by_cases h0 : 0 ≤ x.reg_or_slot.val
@@ -298,5 +299,19 @@ theorem ownRoots_callRt {P : Prog} {g pc : Nat} {mf : BeamcCore.Mach.mach.PhysMa
     · cases hxr
   · simp only [rootAbs, rootRaw, if_neg h0] at hxr
     cases hxr
+
+/-- **`ownRoots` at an inline `CallRt`**: a `PhysReg` root of the call's StackMap row is listed by
+the producer. -/
+theorem ownRoots_callRt {P : Prog} {g pc : Nat} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    (hin : MfIn Arch.x86.csrs P g mf) {sym : beamc_core.mach.RtSym} {safepoint : U32}
+    (hop : mf.ops.val[pc]? = some (.CallRt sym safepoint))
+    {p : mach_verify.segprod.Prod} {ar ar' : XA} {sp : I64}
+    {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : mach_verify.segprod.gc_roots p mf ar safepoint sp = ok (roots, ar'))
+    (hn : safepoint ≠ opt_verify.seg.NONE) (hl : safepoint.val < mf.safepoints.val.length)
+    (hf : Framed mf safepoint sp) :
+    ∀ r : U32, FLoc.reg r.val ∈ (P.stackRoots g (pc + 1)).getD [] →
+      opt_verify.seg.Loc.Reg r ∈ roots.val :=
+  ownRoots_of_row hl (stackRoots_callRt hin hop hn hl) h hn hf
 
 end BeamcProofs.CertCheck.GcRootsCover

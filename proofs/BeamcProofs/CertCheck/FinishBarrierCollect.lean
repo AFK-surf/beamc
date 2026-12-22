@@ -59,14 +59,14 @@ variable {pin : Nat → Option (BitVec 64)}
 variable {lits : certcheck_word.Lits}
 
 /-- **A collecting barrier's `barrier_gc_step`** is `gc_boundary` over the barrier's roots, with
-the registers the barrier does not write as the saved locations. -/
+the registers the barrier does not write (`unwritten_regs`) as the saved locations. -/
 theorem barrierGc_c {ar ar1 : Arena} {st st1 : MState} {kind : opt_verify.seg.StepKind}
     {ws : Slice SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)}
     (h : certcheck_mach.barrier_gc_step ar st kind ws = ok (some c, ar1, st1))
     (col : ∀ op imm args roots, kind = .Barrier op imm args roots →
       certcheck_mach.barrier_collects op = ok true) :
     ∃ op imm args roots, ∃ sv : alloc.vec.Vec opt_verify.seg.Loc,
-      kind = .Barrier op imm args roots ∧
+      kind = .Barrier op imm args roots ∧ certcheck_mach.unwritten_regs st ws = ok sv ∧
       certcheck_mach.gc_boundary ar st (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref sv) true =
         ok (some c, ar1, st1) := by
   unfold certcheck_mach.barrier_gc_step at h
@@ -76,8 +76,8 @@ theorem barrierGc_c {ar ar1 : Arena} {st st1 : MState} {kind : opt_verify.seg.St
     rw [col op imm args roots rfl] at hb
     cases Result.ok_injective hb
     simp only [↓reduceIte] at h
-    obtain ⟨sv, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    exact ⟨op, imm, args, roots, sv, rfl, h⟩
+    obtain ⟨sv, hsv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    exact ⟨op, imm, args, roots, sv, rfl, hsv, h⟩
   | _ =>
     have e := Result.ok_injective h
     simp at e
@@ -98,7 +98,8 @@ theorem gcBoundary_some (R : Reads) {ar ar2 : Arena} {st st2 : MState}
 
 /-- **The machine's half of a collecting barrier**, at the boundary's states (`BoundaryOut`) and
 the state after the barrier `(ar', st')`: the barrier's memory roots are 8 bytes wide, the CSR
-home slots are GC-stable (`CSR-HOME-STABLE`), and the collection is `GcMach`, with the registers as
+home slots are GC-stable (`CSR-HOME-STABLE`), the saved locations are the registers the barrier does
+not write (`unwritten_regs`; `BarCsrSite.savedOk_barrier` says which they are), and the collection is `GcMach`, with the registers as
 the call returns them (**BAR-GC-MACH**, open). `gcMach_of_site` does not produce it: it concludes
 `GcMach` at `apply_gc`'s collected state, whose registers come only from `reg_keeps`, and `GcSite`
 speaks only of roots. A barrier variant adds, per result register, that the returned word is `fv` of
@@ -114,6 +115,7 @@ def BarGcPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
   ∀ stp ws c arA stA st2 v st3,
     FinishBarrierRun.FinishRun s ar st step results terms ar' st' stp ws c arA stA st2 v st3 →
     ∀ op imm args roots (sv : alloc.vec.Vec opt_verify.seg.Loc), stp.kind = .Barrier op imm args roots →
+    certcheck_mach.unwritten_regs st (alloc.vec.Vec.deref ws) = ok sv →
     certcheck_mach.gc_boundary ar st (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref sv) true =
       ok (some c, arA, stA) →
     Slots8 (alloc.vec.Vec.deref roots) ∧ HomesStable ar st ∧
@@ -129,6 +131,7 @@ def BarPendOK (K : Nat → Prop) (R : Reads) (lits : certcheck_word.Lits) (s : o
   ∀ stp ws c arA stA st2 v st3,
     FinishBarrierRun.FinishRun s ar st step results terms ar' st' stp ws c arA stA st2 v st3 →
     ∀ op imm args roots (sv : alloc.vec.Vec opt_verify.seg.Loc), stp.kind = .Barrier op imm args roots →
+    certcheck_mach.unwritten_regs st (alloc.vec.Vec.deref ws) = ok sv →
     certcheck_mach.gc_boundary ar st (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref sv) true =
       ok (some c, arA, stA) →
     ∀ arB stB,
@@ -169,9 +172,9 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
     CohAtP P' Zn' R' hv' cm ma vn (fun _ => none) lits (ar', st') := by
   obtain ⟨stp, ws, cc, arA, stA, st2, vt, st3, run⟩ := FinishBarrierRun.finish_barrier_spec1 h sorted
   obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, -, -⟩ := id run
-  obtain ⟨op, imm, args, roots, sv, hk, hgb⟩ := barrierGc_c hg (col stp hstp)
+  obtain ⟨op, imm, args, roots, sv, hk, hsv, hgb⟩ := barrierGc_c hg (col stp hstp)
   obtain ⟨arB, stB, out⟩ := gcBoundary_some (lits := lits) R hgb
-  obtain ⟨w8, homes0, mach0⟩ := prem _ _ _ _ _ _ _ _ run op imm args roots sv hk hgb
+  obtain ⟨w8, homes0, mach0⟩ := prem _ _ _ _ _ _ _ _ run op imm args roots sv hk hsv hgb
   have mach := mach0 _ _ out
   obtain ⟨vv, T, G, Z, hstA, -, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
   have hcar := hcar0 rfl
@@ -378,10 +381,10 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
     CohAtP P' Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits (ar', st') := by
   obtain ⟨stp, ws, cc, arA, stA, st2, vt, st3, run⟩ := FinishBarrierRun.finish_barrier_spec1 h sorted
   obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, -, -⟩ := id run
-  obtain ⟨op, imm, args, roots, sv, hk, hgb⟩ := barrierGc_c hg (col stp hstp)
+  obtain ⟨op, imm, args, roots, sv, hk, hsv, hgb⟩ := barrierGc_c hg (col stp hstp)
   obtain ⟨arB, stB, out⟩ := gcBoundary_some (lits := lits) R hgb
-  obtain ⟨w8, homes0, mach0⟩ := prem _ _ _ _ _ _ _ _ run op imm args roots sv hk hgb
-  have pk := pok _ _ _ _ _ _ _ _ run op imm args roots sv hk hgb _ _ out
+  obtain ⟨w8, homes0, mach0⟩ := prem _ _ _ _ _ _ _ _ run op imm args roots sv hk hsv hgb
+  have pk := pok _ _ _ _ _ _ _ _ run op imm args roots sv hk hsv hgb _ _ out
   have mach := mach0 _ _ out
   obtain ⟨vv, T, G, Z, hstA, -, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
   have hcar := hcar0 rfl
