@@ -6,7 +6,7 @@ import BeamcProofs.CertCheck.AddSound
 No two nodes of the arena are `Val k` for one `k`. Hash-consing gives it for every arena `intern`
 built, but nothing proves that `intern`'s probe finds an existing node; `val_keys_distinct`
 (`arena_facts_ok`) checks it on the final arena of a `check_mach` run, and it holds of every prefix
-(`ValUniq.of_prefix`). Until the re-extraction with that check it is a named premise beside `Facts`.
+(`ValUniq.of_prefix`). `ValKeys.valUniq_of_check` reads it off the acceptance.
 -/
 
 open Aeneas Aeneas.Std

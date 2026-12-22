@@ -14,7 +14,9 @@ from the alive value nodes being live there; here that premise is discharged:
 Both read "the alive nodes were live in the epoch that closes" off the old environment (`EpochEnv.live`), so
 the walk carries it from one opening to the next. What is left as premises is the machine's (`vle`, `off`,
 `memOpen`, `sees`, `known`, as in `cutEnvV_opens`) and the checker state's (`Slots8`, `slotTree`, `UnbLane`).
-The entry words are one `entryCsr` before and after, as `CutEnvV` has them (RULES: CSR words per epoch).
+`viewFacts_gc` gives `known` at a `Gc` step (at a barrier: `BarOpen.viewFacts_barrier`). The entry words after the
+collection are any `csrW`, the sites' own; one `InvBody` still has the same words before and after (RULES: CSR
+words per epoch).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -39,9 +41,46 @@ open BeamcProofs.CertCheck.Walk (AliveVal AliveIn)
 
 variable {World : Type}
 
-/-- **`CutEnvV` in the epoch a collecting `Gc` step opens**, over the collection's live set `GcLive`: `E` is the
-environment at `apply_gc`'s base `(ar1, st1)`, `y` a walk state of the epoch that closes. -/
-theorem cutEnvV_gc {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin}
+/-- `apply_gc`'s last read (the heap register, when the step makes room) keeps the collected state's epoch and
+terms, and only adds nodes. -/
+theorem gcOut_after {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar2 arF : Arena} {st st1 st2 stF : MState}
+    {roots kept saved : Slice opt_verify.seg.Loc} {room : U32} {en : Bool}
+    (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF) :
+    stF.epoch = st2.epoch ∧ stF.terms = st2.terms ∧ ar2.nodes.val <+: arF.nodes.val := by
+  obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hF⟩ := out
+  rcases hF with ⟨rfl, rfl⟩ | ⟨-, -, i6, st4, hg, -, rfl⟩
+  · exact ⟨rfl, rfl, List.prefix_refl _⟩
+  · obtain ⟨w, rfl⟩ := BeamcProofs.CertCheck.PendCollect.regGet_regs hg
+    exact ⟨rfl, rfl, (regGet_only hg).1.1⟩
+
+/-- **`ViewFacts` after a collecting `Gc` step**, from the facts before it (`hk`): a term the collection keeps
+is a value leaf a root held (`RootHeld`), so the leaf of a `Term`-typed value as before. `zone`: the new heap
+zone has every word the new view reads (`ZonesIn.ZonesAt`). -/
+theorem viewFacts_gc {f : BeamcCore.Opt.ssa.SsaFunction} {Zn Zn' : BeamcProofs.CertCheck.Region.Zones}
+    {npin npin' : Nat → Option (BitVec 64)} {R : Reads} {lits : certcheck_word.Lits}
+    {ar ar1 ar2 arF : Arena} {st st1 st2 stF : MState} {roots kept saved : Slice opt_verify.seg.Loc}
+    {room : U32} {en : Bool} {view view' : BeamcProofs.Sim.HeapView}
+    (hk : ViewFacts f Zn npin ar st view)
+    (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF)
+    (zone : ∀ a x, view'.stable a = some x → Zn'.heap a 8) :
+    ViewFacts f Zn' npin' arF stF view' := by
+  obtain ⟨-, eT, p2F⟩ := gcOut_after out
+  obtain ⟨_, _, _, _, _, T, _, _, -, -, est2, -, ch, -, -, -, g12, -, -, -, hT, -⟩ := out
+  have p02 : ar.nodes.val <+: ar2.nodes.val := ch.1.1.1.trans g12.1
+  have hB : st1.terms = st.terms := ch.1.2.2.2.2.2.2.2.1
+  refine ⟨zone, fun t ht => ?_⟩
+  rw [eT, est2] at ht
+  obtain ⟨hm, ⟨u, hu⟩, -⟩ := hT t ht
+  rw [hB] at hm
+  rcases hk.2 t hm with h | ⟨⟨k, hf⟩, -⟩
+  · exact .inl (BeamcProofs.CertCheck.BarTerms.TermLeaf.mono (p02.trans p2F) h)
+  · exact absurd hu (BeamcProofs.CertCheck.BarOpen.fresh_not_val
+      (BeamcProofs.CertCheck.AddSound.prefix_getElem? p02 hf))
+
+/-- **`CutEnvV` in the epoch a collecting `Gc` step opens**, over the collection's live set `GcLive`, as
+`GcSite.move` asks it (the epoch is the collected state's, `st2`): `E` is the environment at `apply_gc`'s base
+`(ar1, st1)`, `y` a walk state of the epoch that closes. -/
+theorem cutEnvV_gc {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {pin : EntryPin}
     {ma : Nat → Option BeamcProofs.Sim.Memory} {Zn Zn' : BeamcProofs.CertCheck.Region.Zones}
     {npin npin' : Nat → Option (BitVec 64)} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps ps1 : certcheck_mach.path_check.P} {E : WEnv} (hE : CutEnvV X entryCsr pin ma Zn npin y ps E)
@@ -64,15 +103,18 @@ theorem cutEnvV_gc {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entr
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma stE.epoch.val = some σt'.m.mem)
     (sees : ∀ x w, X.prog.literals x = some w → view'.stable x = some w)
     (known : ViewFacts X.f Zn' npin' arE stE view') :
-    CutEnvV X entryCsr pin ma Zn' npin' (arE, stE, cur2, ev, b) ps1
-      { E with view := view', epoch := stE.epoch.val, csr := fun k => some (entryCsr k),
-               live := GcLive R roots ar1 E ρ } :=
-  cutEnvV_opens (y' := (arE, stE, cur2, ev, b)) hE vle off memOpen sees
+    CutEnvV X csrW pin ma Zn' npin' (arE, stE, cur2, ev, b) ps1
+      { E with view := view', epoch := st2.epoch.val, csr := fun k => some (csrW k),
+               live := GcLive R roots ar1 E ρ } := by
+  have e : stE.epoch = st2.epoch := by
+    rw [(BeamcProofs.CertCheck.CutWalk.gc_event_same R h).2.1]; exact (gcOut_after out).1
+  rw [← e]
+  exact cutEnvV_opens (y' := (arE, stE, cur2, ev, b)) hE vle off memOpen sees
     (aliveVal_gc out h hb no s8 slotTree hc nt hep pre ai hE.2.live) known
 
 /-- **`CutEnvV` in the epoch a collecting barrier opens**, over its live set `BarLive`: `E` is the environment
 at the boundary's base `(arB, stB)`, `(ar, st)` the state at the barrier event, in the epoch of `y`. -/
-theorem cutEnvV_barrier {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin}
+theorem cutEnvV_barrier {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {pin : EntryPin}
     {ma : Nat → Option BeamcProofs.Sim.Memory} {Zn Zn' : BeamcProofs.CertCheck.Region.Zones}
     {npin npin' : Nat → Option (BitVec 64)} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps ps1 : certcheck_mach.path_check.P} {E : WEnv} (hE : CutEnvV X entryCsr pin ma Zn npin y ps E)
@@ -101,8 +143,8 @@ theorem cutEnvV_barrier {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin :
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma st2.epoch.val = some σt'.m.mem)
     (sees : ∀ x w, X.prog.literals x = some w → view'.stable x = some w)
     (known : ViewFacts X.f Zn' npin' ar2 st2 view') :
-    CutEnvV X entryCsr pin ma Zn' npin' (ar2, st2, cur2, ev, b) ps1
-      { E with view := view', epoch := st2.epoch.val, csr := fun k => some (entryCsr k),
+    CutEnvV X csrW pin ma Zn' npin' (ar2, st2, cur2, ev, b) ps1
+      { E with view := view', epoch := st2.epoch.val, csr := fun k => some (csrW k),
                live := BarLive R roots (alloc.vec.Vec.deref res) arB st2 E ρ } :=
   cutEnvV_opens (y' := (ar2, st2, cur2, ev, b)) hE vle off memOpen sees
     (aliveVal_barrier h hcol bp run out no s8 slotTree hc nt valsVal resHeld pre (hep ▸ ai.mono preY)

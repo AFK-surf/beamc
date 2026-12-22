@@ -31,8 +31,9 @@ open BeamcProofs.CertCheck.SegStep (wArena_plain)
 
 variable {World : Type}
 
-/-- **The walk's environment where a call opens an epoch** (VIEWMEM-WALK). -/
-theorem cutEnvV_opens {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin}
+/-- **The walk's environment where a call opens an epoch** (VIEWMEM-WALK). `entryCsr'`: the entry words of the
+new epoch, any (a collection may move them; the old ones are not read). -/
+theorem cutEnvV_opens {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pin : EntryPin}
     {ma : Nat → Option BeamcProofs.Sim.Memory} {Zn Zn' : BeamcProofs.CertCheck.Region.Zones}
     {npin npin' : Nat → Option (BitVec 64)} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
     {psT ps' : certcheck_mach.path_check.P} {E : WEnv} (hE : CutEnvV X entryCsr pin ma Zn npin y psT E)
@@ -42,8 +43,8 @@ theorem cutEnvV_opens {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : E
     (sees : ∀ x w, X.prog.literals x = some w → view'.stable x = some w)
     (live : ∀ u, BeamcProofs.CertCheck.Walk.AliveVal y'.1 ps' y'.2.1.epoch u → live' u)
     (known : ViewFacts X.f Zn' npin' y'.1 y'.2.1 view') :
-    CutEnvV X entryCsr pin ma Zn' npin' y' ps'
-      { E with view := view', epoch := y'.2.1.epoch.val, csr := fun k => some (entryCsr k), live := live' } := by
+    CutEnvV X entryCsr' pin ma Zn' npin' y' ps'
+      { E with view := view', epoch := y'.2.1.epoch.val, csr := fun k => some (entryCsr' k), live := live' } := by
   obtain ⟨⟨⟨-, hsp, hctx⟩, hY⟩, hep⟩ := hE
   refine ⟨⟨⟨rfl, hsp, hctx⟩, hY⟩, rfl, hep.mem, ⟨σt'.m.mem, ?_, fun a x hx => ?_⟩, sees, live, known⟩
   · show E.memAt y'.2.1.epoch.val = _
