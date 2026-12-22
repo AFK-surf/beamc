@@ -125,6 +125,7 @@ structure CallPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entr
     X entryCsr pin W ci (cm pi) (ma pi) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
   own : ∀ (hpx : pi.val < X.cert.paths.val.length) sb bu fr (z z' : BState),
     ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr (alloc.vec.Vec.len sb.instrs)) z z' →
+    z'.2.1.next_pair.val = z.2.1.next_pair.val + 1 →
     X.f.blocks.val[bu.val]? = some sb →
     ∀ ins bar, sb.instrs.val[z.2.2.2.1.val]? = some ins → (∀ a b c e, ins ≠ .Send a b c e) →
     z.2.1.bars.val[z.2.1.next_bar.val]? = some bar → ∀ d r, verifierDestinations ins = [d] →
@@ -242,6 +243,7 @@ theorem call_move (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat 
     (prem : ∀ pi ci ar0 w0 tr, RunAt X c π' i pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits ar st cur
         step op imm args ps' ar2 st2 cur2, TgtAt X pi ci ar0 w0 i y psT lits →
+      InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT →
       Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
         (ar, st, cur, .Barrier step op imm args, false) →
       certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
@@ -282,11 +284,12 @@ theorem call_move (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat 
   obtain ⟨hci, hA, ct, hlt, hpre⟩ := id hr
   obtain ⟨y, psT, lits, ar, st, cur, step, op, imm, args, ar2, st2, cur2, ps', ht, hrun, fa, vu, hi, hte, fa2⟩ :=
     barrier_of_src hA ct hlt hpc hsg hsrc
-  obtain ⟨Zn, vn, npin, coh, -, -, -, ⟨-, al⟩, src, -⟩ :=
+  have hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT :=
     hI pi ci ar0 w0 tr hci hA ct (by omega) (fun j hj => (hpre j (by omega)).trans (same j hj)) y psT lits ht fa vu
       hrun
-  have P := (prem pi ci ar0 w0 tr hr hpc hsg y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hi hte
-    fa2).1
+  obtain ⟨Zn, vn, npin, coh, -, -, -, ⟨-, al⟩, src, -⟩ := id hb
+  have P := (prem pi ci ar0 w0 tr hr hpc hsg y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hb hi
+    hte fa2).1
   have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) hte
   have faR : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2
   obtain ⟨σ1, tr1, run, er1, stop, pk⟩ := barrier_stop R0 gcG hA S.heap ht hpc hsg hi hte src coh faR S.lk S.lf al
@@ -295,7 +298,7 @@ theorem call_move (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat 
   refine ⟨σ1, tr1, e, σ', run, hstep, by simp [eraseInternalEvents_append, er1, ere], ah, ?_⟩
   intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hb hi hte fa2
   obtain ⟨P, RR, H, pwE, hH, hR⟩ := prem pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ps'
-    ar2 st2 cur2 ht hi hte fa2
+    ar2 st2 cur2 ht hb hi hte fa2
   exact eventPrem_call R0 gcG S hr.2.1 hr.2.2.1 hr.2.2.2.1 ht hpc hs hb hi hte fa2 P pwE hH hR run stop
     (back pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hi hte)
 

@@ -1,6 +1,5 @@
 import BeamcProofs.CertCheck.BarrierInArena
 import BeamcProofs.CertCheck.NoNewValue
-import BeamcProofs.CertCheck.SrcMoveOf
 
 /-!
 # What an event leaves for SRC-MOVE and OPEN-SIDE, from the walk alone (LV)
@@ -212,6 +211,7 @@ structure CallTgt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entry
     X entryCsr pin W ci (cm pi) (ma pi) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
   own : ∀ (hpx : pi.val < X.cert.paths.val.length) sb bu fr (z z' : BState),
     ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr (alloc.vec.Vec.len sb.instrs)) z z' →
+    z'.2.1.next_pair.val = z.2.1.next_pair.val + 1 →
     X.f.blocks.val[bu.val]? = some sb →
     ∀ ins bar, sb.instrs.val[z.2.2.2.1.val]? = some ins → (∀ a b c e, ins ≠ .Send a b c e) →
     z.2.1.bars.val[z.2.1.next_bar.val]? = some bar → ∀ d r, verifierDestinations ins = [d] →

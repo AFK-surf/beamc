@@ -42,6 +42,24 @@ theorem event_nofail (R : Reads) {X : CutCtx World} {W : SegCalls} {pin : EntryP
     simp only [opt_verify.seg.NONE, ssa_sym.sym.NONE]
   exact nofl rfl a b d he ((BeamcProofs.CertCheck.SegprodTrace.step_fails_none I hstp).trans e)
 
+/-- **`EventPrem` at a step where the source stays**, less what the walk itself excludes (`nobad`, `bar`). -/
+structure StayPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
+    (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
+    (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls)
+    (σs : State World) (σt σt' : BeamcProofs.Sim.MachEv.State World) (pi ci : Std.Usize)
+    (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64) (s : opt_verify.seg.Segment)
+    (choices : Slice Std.U32) (y : WState) (psT ps' : certcheck_mach.path_check.P) (ev : certcheck_mach.Ev)
+    (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (st2 : certcheck_mach.MState)
+    (cur2 : certcheck_mach.Cursor) : Prop where
+  nofail : ∀ a b d, ev ≠ .Fails a b d
+  br : ∀ a cc t, ev = .Branch a cc t → BranchPrem X entryCsr pin c (cm pi) (ma pi) (pw pi ar0 w0) W pi ci ar0 w0
+    σs σs σt σt' s choices y (restart ar2 st2 cur2) psT cc t
+  op : (∀ a cc t, ev ≠ .Branch a cc t) → OpenPrem X W pin ci σt σt' (restart ar2 st2 cur2) ps'
+  gc : ∀ k, ev = .Gc k →
+    GcTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
+      X entryCsr pin W ci (cm pi) (ma pi) σt σt' y (restart ar2 st2 cur2) psT ps'
+
 /-- **What the machine owes one path at a step where the source stays** (`StayPrem` less the walk's own part). -/
 structure StayTgt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)

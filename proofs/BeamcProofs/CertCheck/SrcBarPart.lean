@@ -68,6 +68,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       (valType X.f msg).map valTypeCode = (valType X.f dst).map valTypeCode)
     (own : ∀ (hpx : pi.val < X.cert.paths.val.length) sb bu fr (z z' : BState),
       ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr (alloc.vec.Vec.len sb.instrs)) z z' →
+      z'.2.1.next_pair.val = z.2.1.next_pair.val + 1 →
       X.f.blocks.val[bu.val]? = some sb →
       ∀ ins bar, sb.instrs.val[z.2.2.2.1.val]? = some ins → (∀ a b c e, ins ≠ .Send a b c e) →
       z.2.1.bars.val[z.2.1.next_bar.val]? = some bar → ∀ d r, verifierDestinations ins = [d] →
@@ -158,7 +159,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
         envT hlit hnames link' vin' (pend.of_push gz rfl fun _ hb => hb) st1 er1 at1))
   exact .inl (srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 hs
     sendT S h1 h2 hstep hl hq hn at1 link' vin'
-    (pend.of_push gz rfl fun _ hb => hb) (own hpx sb bu fr z z' hstep hsb)
+    (pend.of_push gz rfl fun _ hb => hb) (own hpx sb bu fr z z' hstep hq hsb)
     (land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn))
 
 end BeamcProofs.CertCheck.CutWalk
