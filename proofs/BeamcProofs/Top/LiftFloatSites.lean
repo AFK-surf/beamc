@@ -1,6 +1,8 @@
 import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftFloatRegs
+import BeamcProofs.Top.LiftDstNames
 import BeamcProofs.Top.LiftB0BifCaught
+import BeamcProofs.Top.LiftExecOutcome
 import BeamcProofs.Sim.BeamToSsa.LiftRelocFloat
 import BeamcProofs.Sim.BeamToSsa.LiftReferenceNoHandler
 
@@ -27,6 +29,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftExecOutcome
 open BeamcProofs.Top.LiftFloatRegs
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
@@ -301,13 +304,13 @@ theorem read_f_register_source {st : FnLift} {input : LiftInput} {index : Usize}
       obtain rfl := core.result.Result.Ok.inj h1
       exact ⟨v, mid, readRun, primRun⟩
 
-/-- A source step that moves on did not hit a `malformed` primitive. -/
+/-- A source step that is not stuck did not hit a `malformed` primitive. -/
 theorem not_malformed_of_step {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {s s' : State World} {events : Trace} {op : Prim} {srcs : List FullBeam.Src} {dsts : List Nat}
+    {s : State World} {op : Prim} {srcs : List FullBeam.Src} {dsts : List Nat}
     {values : List FullVal}
     (fetched : source.fetch s.frame.point = some (.reference (.exec op srcs dsts none)))
     (read : srcs.mapM (FullBeam.Src.read s.frame.regs) = some values)
-    (step : LiftGuard.sourceStep runtime source s = .next events s') :
+    (step : LiftGuard.sourceStep runtime source s ≠ .stuck) :
     op.eval runtime s.currentModule s.process values ≠ .malformed := by
   intro bad
   rw [LiftGuard.source_fetch_reference runtime source s fetched] at step
@@ -364,7 +367,7 @@ theorem float_prim_site
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
     (safe : sop.eval runtime s.currentModule s.process values ≠ .malformed) :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    ExecOutcome runtime source program core s t := by
   have projected := setting.links
   have fits := site.lifted.rows
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
@@ -542,14 +545,14 @@ theorem float_prim_site
     · obtain ⟨v, rfl, rfl⟩ := (float_outcome_shape runtime sop pure values _ _).1 _ _ _ outcome
       rw [outcome] at evalT
       simp only [reprocess] at evalT
-      exact ⟨_, .placed site (.fallibleValues fetched srcsRead outcome rfl setup
+      exact .ofValues fetched srcsRead outcome rfl ⟨_, .placed site (.fallibleValues fetched srcsRead outcome rfl setup
         targetAtPc (.inl ⟨none, shape⟩) targetRead evalT rfl processReady (by simp [FullSsa.bindResults]) (resume v))⟩
     · obtain rfl := (float_outcome_shape runtime sop pure values _ _).2 _ _ _ outcome
       rw [outcome] at evalT
       simp only [reprocess] at evalT
-      exact ⟨none, .raiseSite (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
+      exact .raises (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
         (LiftBranchTrace.RaiseTarget.saved setup sourceClear site.handlers.2.1
-          (LiftBranchTrace.RaiseInstruction.primitive targetAtPc shape targetRead evalT))⟩
+          (LiftBranchTrace.RaiseInstruction.primitive targetAtPc shape targetRead evalT))
   | some old =>
     -- a handler is active
     obtain ⟨handler, outer, sourceHandler⟩ : ∃ handler outer, s.frame.handlers = handler :: outer := by
@@ -593,14 +596,14 @@ theorem float_prim_site
     · obtain ⟨v, rfl, rfl⟩ := (float_outcome_shape runtime sop pure values _ _).1 _ _ _ outcome
       rw [outcome] at evalT
       simp only [reprocess] at evalT
-      exact ⟨_, .placed site (.fallibleValues fetched srcsRead outcome rfl setup
+      exact .ofValues fetched srcsRead outcome rfl ⟨_, .placed site (.fallibleValues fetched srcsRead outcome rfl setup
         caughtAt (.inr ⟨target, rfl⟩) targetRead evalT rfl processReady (by simp [FullSsa.bindResults]) (resume v))⟩
     · obtain rfl := (float_outcome_shape runtime sop pure values _ _).2 _ _ _ outcome
       rw [outcome] at evalT
       simp only [reprocess] at evalT
-      exact ⟨none, .raiseSite (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
+      exact .raises (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
         (LiftBranchTrace.RaiseTarget.current setup sourceHandler site.handlers.2.1
-          (LiftBranchTrace.RaiseInstruction.caught caughtAt targetRead evalT) kindEq)⟩
+          (LiftBranchTrace.RaiseInstruction.caught caughtAt targetRead evalT) kindEq)
 
 
 /-! ### The opcodes -/
@@ -630,8 +633,8 @@ theorem float_binary_site
       [.reg (2049 + a.val), .reg (2049 + b.val)] [2049 + r.val] none)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   obtain ⟨lowered, skipZero⟩ := LiftLiteral.float_dispatch_parts found opcode dispatch
   simp only [LiftLiteral.floatBody, argL, bind_ok] at lowered
@@ -674,8 +677,8 @@ theorem float_negate_site
       [.reg (2049 + a.val)] [2049 + r.val] none)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   obtain ⟨lowered, skipZero⟩ := LiftLiteral.float_dispatch_parts found opcode dispatch
   simp only [LiftLiteral.floatBody, argL, bind_ok] at lowered
@@ -720,8 +723,8 @@ theorem float_convert_site
     (fetched : source.fetch s.frame.point = some (.reference (.exec .floatFromTerm [src] [2049 + r.val] none)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   have projected := setting.links
   have fits := site.lifted.rows
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
@@ -766,22 +769,23 @@ theorem float_box_site
     (opcode : ins.opcode = LiftLiteral.floatOpcode .move)
     {a : U32} {dst : LiftFrame.Register}
     (argS : Slice.index_usize ins.args.deref 0#usize = ok (.FReg a))
-    (argD : Slice.index_usize ins.args.deref 1#usize = ok dst.operand)
+    {dstArg : beam.BeamArg} (argD : Slice.index_usize ins.args.deref 1#usize = ok dstArg)
+    (names : LiftDstNames.Names dstArg dst)
     (aRange : FloatReg site.state a)
     (dstRange : dst.inRange site.state) (aliasFree : dst.unaliased site.state)
     (fetched : source.fetch s.frame.point = some (.reference (.exec .floatBox
       [.reg (2049 + a.val)] [dst.beamSlot] none)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   have projected := setting.links
   have fits := site.lifted.rows
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
   have located := LiftSsaExt.module_function_at_of_callee unique site.linked
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   obtain ⟨lowered, skipZero⟩ := LiftLiteral.float_dispatch_parts found opcode dispatch
-  have dstFlag : LiftLiteral.floatRegister dst.operand = false := by cases dst <;> rfl
+  have dstFlag : LiftLiteral.floatRegister dstArg = false := by cases names <;> rfl
   simp only [LiftLiteral.floatBody, LiftLiteral.lowerFMove, argS, argD, bind_ok, dstFlag] at lowered
   simp only [LiftLiteral.floatRegister, LiftLiteral.moveFloatValue] at lowered
   obtain ⟨vId, st1, readRun, body⟩ := LiftLiteral.lift_continue_success lowered
@@ -789,6 +793,7 @@ theorem float_box_site
   simp only [lift, bind_ok] at body
   obtain ⟨d, emitted, destination, primRun, destRun, writeRun⟩ := float_prim_write_parts body
   obtain rfl := (Result.ok_injective destRun).symm
+  rw [names.write] at writeRun
   obtain ⟨x, sx, tx⟩ := read_f_agrees site.registers aRange bindA
   -- the primitive, as `new_val` then one row
   unfold FnLift.prim1 at primRun
@@ -916,7 +921,7 @@ theorem float_box_site
       (LiftReadPrefix.ReadDone.start site) stopAt within dispatch nextIdx afterActive nextAt
       (by rw [nextIdx, skipZero]; exact nextPc) targetPcA dstRange aliasFree layoutA writtenRegs stackA freshD
       site.handlers
-    exact ⟨_, .placed site (.fallibleValues fetched srcsRead outcome' rfl (LiftBranchTrace.Prefix.refl runtime program t)
+    exact .ofValues fetched srcsRead outcome' rfl ⟨_, .placed site (.fallibleValues fetched srcsRead outcome' rfl (LiftBranchTrace.Prefix.refl runtime program t)
       targetAtPc (.inl ⟨none, .reference _ _ _ _⟩) targetRead (by simpa [LiftSsaExt.Primitive.eval] using evalT)
       rfl process (by simp [FullSsa.bindResults]) resume)⟩
 
@@ -952,8 +957,8 @@ theorem float_load_site
     (fetched : source.fetch s.frame.point = some (.reference (.exec .floatLoad [src] [2049 + r.val] none)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   have projected := setting.links
   have fits := site.lifted.rows
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
@@ -1100,9 +1105,11 @@ theorem float_load_site
   have resume := FramePlacement.prim_write_successor_f (value := .f64 b) site done
     stopAt within dispatch nextIdx afterActive nextAt (by rw [nextIdx, skipZero]; exact nextPc) targetPcA
     rRange xNarrow yNarrow layoutA writtenRegs stackA freshD handlersReady
-  exact ⟨_, .placed site (.fallibleValues fetched (by rw [List.mapM_cons, value]; rfl)
-    (show Prim.floatLoad.eval runtime s.currentModule s.process [.floatBits b] = .values [.f64 b] s.process [] by
-      simp [Prim.eval, evalIndependent])
+  have srcsRead : [src].mapM (FullBeam.Src.read s.frame.regs) = some [FullVal.floatBits b] := by
+    rw [List.mapM_cons, value]; rfl
+  have evalS : Prim.floatLoad.eval runtime s.currentModule s.process [.floatBits b] =
+      .values [.f64 b] s.process [] := by simp [Prim.eval, evalIndependent]
+  exact .ofValues fetched srcsRead evalS rfl ⟨_, .placed site (.fallibleValues fetched srcsRead evalS
     rfl setup targetAtPc (.inl ⟨none, .reference _ _ _ _⟩)
     (by simp [operandRead])
     (show (LiftSsaExt.Primitive.reference .floatUnbox).eval runtime ready.currentModule ready.process

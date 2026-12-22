@@ -122,9 +122,9 @@ family of the source instruction (`instrFamily`, a total classification), one ob
 
 `nif_start` (#1248) becomes its own family `nif` (F-B) when #1248 lands.
 
-Each owner proves `FamilySites fam` over **all** programs: the only premises are `Setting` (the
-program is a real lifter output inside the fragment, linked), the safety of the source entry and
-the facts of the step itself. The usual proof: case on the instruction; use `Setting` and the
+Each owner proves `FamilySites fam` (`Top/LiftFamilySites`) over every program of `ProgramShape`: the only
+premises are `Setting` (the program is a real lifter output inside the fragment, linked), that shape (its size,
+literals, tables and labels; it refuses no opcode), a booted entry, its safety and the facts of the step itself. The usual proof: case on the instruction; use `Setting` and the
 per-row lemmas of `LiftLinkedSites` (`LinkedLift.jump_site`, `.arithmetic_site`, `.frame_site`,
 `linked_callee_entry`, …) to find the linked target rows at `t`; close with a constructor of
 `ContinuingSite` (most often `.placed site local`) or an existing builder
@@ -366,7 +366,7 @@ any frame placement (no reachability premise: the placement fixes the function, 
 index and its source PC), the folded source instruction at `s` is the image
 of the first piece that the reference front end lowers from the bytecode instruction at the
 placement's index. Every family uses it to turn `folded.fetch` into the bytecode instruction the
-lifter emitted from. Families take it as a premise (`FamilySites`) until it is proved. -/
+lifter emitted from. It is a theorem for every program: `PlacementFacts`. -/
 def PlacementDecodes : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
@@ -404,27 +404,6 @@ theorem pendingBlockLabel_family (pending : PendingDecodes) {World : Type} {runt
   cases fetched
   rfl
 
-/-- **The G4 obligation of one family.** From a safe source entry `entry` agreeing with the
-linked entry `linkedEntry`, every reachable pair of agreeing states whose source instruction is
-in family `fam` and takes a continuing step is a continuing site, of some target width (`LiftMixed.ContinuingSite` fixes it per constructor: `registers` 0, `literalMove` 1, `jumpToLabel` count + 1, ...). -/
-def FamilySites (fam : Family) : Prop :=
-  PlacementDecodes → PendingDecodes →
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
-    (real : RealLift core)
-    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
-    (entry linkedEntry : State World),
-    Setting runtime core real lifted folded →
-    SafeFrom (LiftGuard.sourceStep runtime folded) entry →
-    LiftMixed.StatesAgree core lifted entry linkedEntry →
-    ∀ (s t s' : State World) (events : Trace) (instruction : LiftGuard.SourceInstruction),
-      Reachable (LiftGuard.sourceStep runtime folded) entry s →
-      Reachable (LiftSsaExt.step runtime lifted) linkedEntry t →
-      folded.fetch s.frame.point = some instruction →
-      instrFamily instruction = fam →
-      LiftMixed.StatesAgree core lifted s t →
-      LiftGuard.sourceStep runtime folded s = .next events s' →
-      ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width
-
 /-- A continuing source step fetched an instruction. -/
 theorem fetch_of_next {World : Type} {runtime : Runtime World} {p : LiftGuard.SourceProgram}
     {s s' : State World} {events : Trace}
@@ -440,28 +419,6 @@ theorem fetch_of_next {World : Type} {runtime : Runtime World} {p : LiftGuard.So
     cases fetched : (code s.frame.point.modAtom)[s.frame.point.pc]? with
     | none => simp [LiftGuard.sourceStep, State.currentModule, fetched] at moves
     | some ins => exact ⟨ins, by simp [LiftGuard.SourceProgram.fetch, fetched]⟩
-
-/-- **G4 from its families**: the `continuing` field of a coverage scoped to the linked entry
-(`LiftReverse.Coverage … entry (some linkedEntry)`). -/
-theorem continuing_of_families (bridge : PlacementDecodes) (pending : PendingDecodes) (families : ∀ fam, FamilySites fam)
-    {World : Type}
-    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
-    {lifted : LiftSsaExt.Program}
-    {folded : LiftGuard.SourceProgram} {entry linkedEntry : State World}
-    (setting : Setting runtime core real lifted folded)
-    (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
-    (entryAgree : LiftMixed.StatesAgree core lifted entry linkedEntry) :
-    ∀ s t s' events,
-      Reachable (LiftGuard.sourceStep runtime folded) entry s →
-      LiftReverse.CoverageTarget runtime lifted (some linkedEntry) t →
-      LiftMixed.StatesAgree core lifted s t →
-      LiftGuard.sourceStep runtime folded s = .next events s' →
-      ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width := by
-  intro s t s' events reached targetReached agree moves
-  obtain ⟨instruction, fetched⟩ := fetch_of_next moves
-  exact families (instrFamily instruction) bridge pending runtime core real lifted folded entry
-    linkedEntry setting safe entryAgree s t s' events instruction reached targetReached fetched rfl agree
-    moves
 
 /-! ### G2b–G6 over every real lifter output, and the assembly -/
 

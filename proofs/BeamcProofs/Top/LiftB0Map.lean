@@ -3,6 +3,7 @@ import BeamcProofs.Top.LiftHopF0AtStop
 import BeamcProofs.Top.LiftReadPrefix
 import BeamcProofs.Top.LiftPrimDispatchSites
 import BeamcProofs.Top.LiftF0Sites
+import BeamcProofs.Top.LiftDstNames
 import BeamcProofs.Sim.BeamToSsa.LiftClosedRows
 
 /-! Batch-0 lift row L8 `get_map_elements/3` (158) at a frame placement.
@@ -604,13 +605,13 @@ theorem bindSlots_length (state : FnLift) (regs : List (Option ssa.ValId))
   | nil => rfl
   | cons p rest ih => simp only [bindSlots, List.foldl_cons] at ih ⊢; rw [ih]; simp
 
-/-- **`write_element_dsts`.** Each destination `entries[2k+1]` is the register of the `k`-th pair,
+/-- **`write_element_dsts`.** Each destination `entries[2k+1]` names the register of the `k`-th pair,
 bound in order to the `k`-th id; nothing but the register map changes. -/
 theorem write_dsts {emitted after : FnLift} {input : LiftInput} {entries : Slice beam.BeamArg}
     {dsts : Slice ssa.ValId} {index : Usize} (pairs : List (Register × ssa.ValId))
     (ids : pairs.map Prod.snd = dsts.val)
     (regsAt : ∀ k (r : Register) (v : ssa.ValId), pairs[k]? = some (r, v) →
-      entries.val[2 * k + 1]? = some r.operand)
+      ∃ b, entries.val[2 * k + 1]? = some b ∧ LiftDstNames.Names b r)
     (ranges : ∀ p ∈ pairs, p.1.inRange emitted) (sized : RegistersSized emitted)
     (run : FnLift.write_element_dsts emitted input entries dsts index = ok (.Ok (), after)) :
     after = { emitted with regs := after.regs } ∧ after.regs.val = bindSlots emitted emitted.regs.val pairs := by
@@ -641,18 +642,19 @@ theorem write_dsts {emitted after : FnLift} {input : LiftInput} {entries : Slice
         rw [i2Run] at a; simp at a
         omega
       obtain ⟨⟨pr, pv⟩, pairAt⟩ : ∃ q, pairs[k.val]? = some q := ⟨_, List.getElem?_eq_getElem lt'⟩
-      have destEq : dest = pr.operand := by
+      have destNames : LiftDstNames.Names dest pr := by
         obtain ⟨bound, equal⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ destAt
-        have entryAt := regsAt k.val pr pv pairAt
+        obtain ⟨b, entryAt, names⟩ := regsAt k.val pr pv pairAt
         rw [← i2Val, List.getElem?_eq_getElem bound] at entryAt
-        rw [equal]; exact Option.some.inj entryAt
+        rw [equal, Option.some.inj entryAt]; exact names
       have valueEq : value = pv := by
         obtain ⟨bound, equal⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ valueAt
         have h : dsts.val[k.val]? = some pv := by
           rw [← ids, List.getElem?_map, pairAt]; rfl
         rw [List.getElem?_eq_getElem bound] at h
         rw [equal]; exact Option.some.inj h
-      subst destEq valueEq
+      subst valueEq
+      rw [destNames.write] at written
       have layEq : self.lay = emitted.lay := by rw [selfEq]
       have selfSized : RegistersSized self := by
         refine ⟨?_, ?_⟩ <;> rw [selfRegs, bindSlots_length]

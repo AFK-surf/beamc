@@ -211,12 +211,6 @@ def F0PlacedOrLabel : Prop :=
       LiftMixed.StatesAgree core lifted s t →
       LiftMixed.FrameSite core s.frame t.frame ∨ LiftMixed.PendingBlockLabel core s.frame t.frame
 
-/-- A family proved for every program is proved for F0 programs. -/
-theorem FamilySites.f0 {fam : Family} (bridge : PlacementDecodes) (pending : PendingDecodes)
-    (sites : FamilySites fam) : FamilySitesF0 fam := by
-  intro _ _ World runtime core _ real lifted folded entry linkedEntry setting _ _ _ _ _ _ _
-  exact sites bridge pending runtime core real lifted folded entry linkedEntry setting
-
 /-- **The narrow `continuing_of_families`.** -/
 theorem continuing_of_familiesF0 (bridge : PlacementDecodesF0) (pending : PendingDecodesF0)
     (families : ∀ fam, FamilySitesF0 fam)

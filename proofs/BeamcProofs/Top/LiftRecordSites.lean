@@ -19,6 +19,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftExecOutcome
 open BeamcProofs.Top.LiftReadPrefix
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
@@ -403,7 +404,8 @@ theorem update_record_site
     (argH : Slice.index_usize ins.args.deref 0#usize = ok hint)
     (argSz : Slice.index_usize ins.args.deref 1#usize = ok (.Unsigned sizeV))
     (argR : Slice.index_usize ins.args.deref 2#usize = ok recordArg)
-    (argD : Slice.index_usize ins.args.deref 3#usize = ok dst.operand)
+    {dstArg : beam.BeamArg} (argD : Slice.index_usize ins.args.deref 3#usize = ok dstArg)
+    (names : LiftDstNames.Names dstArg dst)
     (argL : Slice.index_usize ins.args.deref 4#usize = ok (.List updates))
     {xs : List FullVal} {idxs : List Nat}
     (sources : ∀ (j : Nat) (arg : beam.BeamArg), updates.val[2 * j + 1]? = some arg →
@@ -422,8 +424,8 @@ theorem update_record_site
       (rsrc :: srcs) [dst.beamSlot] none)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   have projected := setting.links
   have fits := site.lifted.rows
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
@@ -499,6 +501,7 @@ theorem update_record_site
   obtain ⟨st4, emitRun, lifted⟩ := (bind_eq_ok _ _ _).mp lifted
   rw [argD, bind_ok] at lifted
   obtain ⟨⟨r3, st5⟩, writeRun, lifted⟩ := (bind_eq_ok _ _ _).mp lifted
+  rw [names.write] at writeRun
   obtain ⟨cf3, cf3Run, lifted⟩ := (bind_eq_ok _ _ _).mp lifted
   cases r3 with
   | Err e =>
@@ -723,7 +726,7 @@ theorem update_record_site
       rw [outcome] at evalT
       simp only [reprocess] at evalT
       obtain ⟨w, rfl, rfl⟩ := (update_record_shape runtime sizeV.val idxs (x0 :: xs) _ _).1 _ _ _ outcome'
-      exact ⟨_, .placed site (.fallibleValues fetched srcsRead' outcome' rfl setup targetAtPc
+      exact .ofValues fetched srcsRead' outcome' rfl ⟨_, .placed site (.fallibleValues fetched srcsRead' outcome' rfl setup targetAtPc
         (.inl ⟨none, .reference _ _ _ _⟩) readF' (by simpa [LiftSsaExt.Primitive.eval] using evalT)
         rfl processReady (by simp [FullSsa.bindResults]) (resume w))⟩
     | failed exc proc trace =>
@@ -732,10 +735,10 @@ theorem update_record_site
       obtain rfl := (update_record_shape runtime sizeV.val idxs (x0 :: xs) _ _).2 _ _ _ outcome'
       rw [outcome] at evalT
       simp only [reprocess] at evalT
-      exact ⟨none, .raiseSite (LiftBranchTrace.RaiseSource.primitive fetched srcsRead' outcome')
+      exact .raises (LiftBranchTrace.RaiseSource.primitive fetched srcsRead' outcome')
         (LiftBranchTrace.RaiseTarget.saved setup sourceClear site.handlers.2.1
           (LiftBranchTrace.RaiseInstruction.primitive targetAtPc (.reference _ _ _ _) readF'
-            (by simpa [LiftSsaExt.Primitive.eval] using evalT)))⟩
+            (by simpa [LiftSsaExt.Primitive.eval] using evalT)))
   | some old =>
     -- a handler is active
     obtain ⟨handler, outer, sourceHandler⟩ : ∃ handler outer, s.frame.handlers = handler :: outer := by
@@ -778,7 +781,7 @@ theorem update_record_site
       rw [outcome] at evalT
       simp only [reprocess] at evalT
       obtain ⟨w, rfl, rfl⟩ := (update_record_shape runtime sizeV.val idxs (x0 :: xs) _ _).1 _ _ _ outcome'
-      exact ⟨_, .placed site (.fallibleValues fetched srcsRead' outcome' rfl setup caughtAt
+      exact .ofValues fetched srcsRead' outcome' rfl ⟨_, .placed site (.fallibleValues fetched srcsRead' outcome' rfl setup caughtAt
         (.inr ⟨target, rfl⟩) readF' (by simpa [LiftSsaExt.Primitive.eval] using evalT)
         rfl processReady (by simp [FullSsa.bindResults]) (resume w))⟩
     | failed exc proc trace =>
@@ -787,9 +790,9 @@ theorem update_record_site
       obtain rfl := (update_record_shape runtime sizeV.val idxs (x0 :: xs) _ _).2 _ _ _ outcome'
       rw [outcome] at evalT
       simp only [reprocess] at evalT
-      exact ⟨none, .raiseSite (LiftBranchTrace.RaiseSource.primitive fetched srcsRead' outcome')
+      exact .raises (LiftBranchTrace.RaiseSource.primitive fetched srcsRead' outcome')
         (LiftBranchTrace.RaiseTarget.current setup sourceHandler site.handlers.2.1
           (LiftBranchTrace.RaiseInstruction.caught caughtAt readF'
-            (by simpa [LiftSsaExt.Primitive.eval] using evalT)) kindEq)⟩
+            (by simpa [LiftSsaExt.Primitive.eval] using evalT)) kindEq)
 
 end BeamcProofs.Top.LiftRecordSites
