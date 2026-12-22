@@ -110,7 +110,7 @@ def SrcMove (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
             X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ar st cur
             ev' ar2 st2 cur2)) ∧
       (¬ i + 1 < p.shape.len →
-        (∃ entryCsr' pin', CutContract X entryCsr' pin' p.shape.endCut σs' (T.st k'.1) ∧
+        (k'.2 = E k'.1 ∧ ∃ entryCsr' pin', CutContract X entryCsr' pin' p.shape.endCut σs' (T.st k'.1) ∧
             AheadX X σs' (T.st k'.1)) ∨
         Exit σs' (T.st k'.1))
 

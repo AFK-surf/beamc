@@ -297,10 +297,11 @@ returns (`Returns`). It binds the traversal `k0` of the prophecies to the trajec
 piece, including a piece from a resume point. -/
 inductive WRun.ATrav {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (k0 : Nat) :
     Nat → Nat × Nat → Prop
-  | start {x : Nat × Nat} : x.1 = k0 → R.Cut k0 → R.B k0 → R.ATrav k0 0 x
+  | start {x : Nat × Nat} : x.1 = k0 → x.2 = R.E k0 → R.Cut k0 → R.B k0 → R.ATrav k0 0 x
   | hop {i : Nat} {x x' : Nat × Nat} {evs : List (semM P mabi).Ev} : R.ATrav k0 i x →
-      R.T.hop R.B R.E x evs x' → BeamcProofs.CertCheck.CutChecked.Within R.Cut R.E k0 x' → R.ATrav k0 (i + 1) x'
+      R.T.hop R.B R.E x evs x' → BeamcProofs.CertCheck.CutChecked.Within R.Cut R.E x' → R.ATrav k0 (i + 1) x'
   | call {i : Nat} {x : Nat × Nat} {kr : Nat} : R.ATrav k0 i x → R.Returns x kr →
+      BeamcProofs.CertCheck.CutChecked.Within R.Cut R.E (kr, 0) →
       R.ATrav k0 (i + 1) (kr, 0)
 
 /-- **The whole program's fixed-trace semantics** (`semOfTrace`): the lowered source against the
@@ -445,9 +446,10 @@ structure Kont (World : Type) where
 /-- **The caller's traversal at its resume point** (CALLPOST's trajectory half): the call step at
 `kc` and the callee's return at `kr` are one activation step. -/
 theorem atrav_resume {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) {k0 n : Nat}
-    {kc : Nat × Nat} {kr : Nat} (h : R.ATrav k0 n kc) (hr : R.Returns kc kr) :
+    {kc : Nat × Nat} {kr : Nat} (h : R.ATrav k0 n kc) (hr : R.Returns kc kr)
+    (hw : BeamcProofs.CertCheck.CutChecked.Within R.Cut R.E (kr, 0)) :
     R.ATrav k0 (n + 1) (kr, 0) :=
-  .call h hr
+  .call h hr hw
 
 /-- The choices `ch` then `π`. -/
 def shiftCh (ch : List Nat) (π : Nat → Nat) : Nat → Nat :=
@@ -508,7 +510,7 @@ def WContract {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
     (σs : State World) (k : Nat × Nat) : Prop :=
   match dec n with
   | some (.cut g c) =>
-      g < P.nfun ∧ R.Cut k.1 ∧
+      g < P.nfun ∧ (R.Cut k.1 ∧ k.2 = R.E k.1) ∧
         ∃ eC pin ks, CutContract (P.X g) eC pin c σs (R.T.st k.1) ∧ Stack ks σs (R.T.st k.1)
   | some (.resume g c ch) =>
       WCut.resume g c ch ∈ resumes P ∧
@@ -782,8 +784,8 @@ theorem startInv_whole (P : WProg World) (mabi : MachEv.Abi)
   | some w =>
     cases w with
     | cut g c =>
-      rintro ⟨-, hcut, eC, pin, ks, h, hk⟩
-      exact ⟨k.1, eC, pin, ks, .start rfl hcut (hCB _ hcut), hstart g eC pin c σs k hcut h π, hk⟩
+      rintro ⟨-, ⟨hcut, he⟩, eC, pin, ks, h, hk⟩
+      exact ⟨k.1, eC, pin, ks, .start rfl he hcut (hCB _ hcut), hstart g eC pin c σs k hcut h π, hk⟩
     | resume g c ch =>
       rintro ⟨-, k0, eC, pin, ks, ha, h, hk⟩
       refine ⟨k0, eC, pin, ks, by simpa using ha, inv_congr h (fun j hj => ?_), hk⟩
@@ -1226,11 +1228,11 @@ def StepW (P : WProg World) (mabi : MachEv.Abi)
         (if p.shape.src i then (semW P mabi R).SrcPlus σs evs σs'
          else σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k) ∧
         (if i + 1 < p.shape.len then
-          BeamcProofs.CertCheck.CutChecked.Within R.Cut R.E k0 k' ∧
+          BeamcProofs.CertCheck.CutChecked.Within R.Cut R.E k' ∧
           ∃ eC' pin', Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
               (push π i (p.choice i)) (i + 1) σs' (R.T.st k'.1) ∧
             Stack ks σs' (R.T.st k'.1)
-         else R.Cut k'.1 ∧ ∃ eC' pin', CutContract (P.X g) eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
+         else (R.Cut k'.1 ∧ k'.2 = R.E k'.1) ∧ ∃ eC' pin', CutContract (P.X g) eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
             Stack ks σs' (R.T.st k'.1))) ∧
       (P.kind g p i = .call ∨ P.kind g p i = .tail → ∃ h σs' evs, h < P.nfun ∧
         (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
@@ -1618,7 +1620,7 @@ theorem stepOb_whole (P : WProg World) (mabi : MachEv.Abi)
   have nextInv : ∀ σs' b eC' pin', b = p.choice (s + i) →
       Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) p0.shape.startCut
         (push (splice p0 s π) (s + i) (p.choice (s + i))) (s + i + 1) σs' (R.T.st σt'.1) →
-      Stack ks σs' (R.T.st σt'.1) → BeamcProofs.CertCheck.CutChecked.Within R.Cut R.E k0 σt' →
+      Stack ks σs' (R.T.st σt'.1) → BeamcProofs.CertCheck.CutChecked.Within R.Cut R.E σt' →
       (wholeChecked P mabi R Stack).Inv (startOf g p0 s) (push π i b) (i + 1) σs' σt' := by
     intro σs' b eC' pin' hb hI' hks' hnc
     refine (whole_inv_iff P mabi R Stack g p0 s _ (i + 1) σs' σt').mpr

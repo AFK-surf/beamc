@@ -44,6 +44,8 @@ structure StartsAt {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi)
     (s0 : MachEv.State World) : Prop where
   st : R.T.st 0 = s0
   cut : R.Cut 0
+  /-- No walk step is owed at the entry: no path arrives there. -/
+  noEmpty : R.E 0 = 0
 
 /-- `P` with other prophecies (the memories of a run's traversals). -/
 def withProph (P : WProg World)
@@ -66,7 +68,7 @@ def runWithProph {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (cm ma 
 /-- It starts where the run does. -/
 theorem startsAt_withProph {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
     {s0 : MachEv.State World} (cm ma pw) (h : StartsAt R s0) :
-    StartsAt (runWithProph R cm ma pw) s0 := ⟨h.st, h.cut⟩
+    StartsAt (runWithProph R cm ma pw) s0 := ⟨h.st, h.cut, h.noEmpty⟩
 
 /-- The per-function boot does not read the prophecies. -/
 theorem bootX_withProph {P : WProg World} {mabi : MachEv.Abi} {cert : MachRel.Cert} (cm ma pw)
@@ -97,10 +99,10 @@ theorem bootRun (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
   show WContract P R Stack (wc (.cut f e)) _ (0, 0)
   unfold WContract
   rw [dec_wc]
-  show f < P.nfun ∧ R.Cut 0 ∧ ∃ eC pin ks, CertCheck.CutWalk.CutContract (P.X f) eC pin e _ (R.T.st 0) ∧
+  show f < P.nfun ∧ (R.Cut 0 ∧ 0 = R.E 0) ∧ ∃ eC pin ks, CertCheck.CutWalk.CutContract (P.X f) eC pin e _ (R.T.st 0) ∧
     Stack ks _ (R.T.st 0)
   rw [hR.st]
-  exact ⟨hf, hR.cut, eC, pin, [], hc, hst init boot⟩
+  exact ⟨hf, ⟨hR.cut, hR.noEmpty.symm⟩, eC, pin, [], hc, hst init boot⟩
 
 /-- **`bootRun` at the concrete stack relation** `StackW`. -/
 theorem bootRun_stackW (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv.AbiRow)

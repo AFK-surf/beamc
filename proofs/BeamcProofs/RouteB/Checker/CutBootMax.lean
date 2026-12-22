@@ -139,6 +139,8 @@ theorem bootAt_max (runtime : Runtime World) (prog : BeamcProofs.Sim.MachEv.Prog
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {k : Nat × Nat} (hT : T.st k.1 = s0)
+    -- no empty step is left there: the state a traversal starts at
+    (he0 : k.2 = E k.1)
     -- the two sides' worlds at the start (CUT-WORLD-AHEAD)
     (ahead : AheadX (Xa runtime prog tbl) (BeamcProofs.CertCheck.BootMax.s0 process a b) s0) :
     ∃ x, RelI (cutChecked (Xa runtime prog tbl) BeamcProofs.Sim.F0.AbiWitness.abiReal paths M
@@ -149,6 +151,6 @@ theorem bootAt_max (runtime : Runtime World) (prog : BeamcProofs.Sim.MachEv.Prog
   have hra : (Xa runtime prog tbl).arch.raPush ≤ 8 := by simp [Xa, BeamcProofs.CertCheck.BootMax.XmaxW, BeamcProofs.CertCheck.BootMax.Xmax, BeamcProofs.CertCheck.Witness.abi, BeamcProofs.CertCheck.Witness.maxCert, BeamcProofs.CertCheck.Witness.vec, BeamcProofs.Sim.MachEv.Arch.a64]
   exact bootAt_cut (X := Xa runtime prog tbl) acc rfl init hT (fcLink_max runtime prog tbl)
     (entryAbi_max runtime prog tbl) boot (BeamcProofs.CertCheck.BootMax.maxSafe runtime process a b)
-    (entryRegions_real init hlo0 hhi hra rfl) ahead
+    (entryRegions_real init hlo0 hhi hra rfl) he0 ahead
 
 end BeamcProofs.RouteB.Checker.CutBootMax

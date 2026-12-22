@@ -146,6 +146,8 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args))
     (hrg : EntryRegions X s0 (s0.m.regs X.arch.spReg) s0.proc.ctxAddr)
+    -- no empty step is left there: the state a traversal starts at
+    (he0 : k.2 = E k.1)
     -- the two sides' worlds at the start (CUT-WORLD-AHEAD; from `BootOk` once it carries the pid and the mailbox)
     (ahead : AheadX X (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0) :
     ∃ x, RelI (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw Exit) x
@@ -181,9 +183,9 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   let pin : EntryPin := ⟨s0.m.regs X.arch.spReg, s0.proc.ctxAddr,
     BeamcProofs.Sim.MachEv.heapView X.arch X.prog s0⟩
   refine ⟨.atCut e, ?_⟩
-  show ∃ entryCsr pin, CutContract X entryCsr pin e _ (T.st k.1) ∧ AheadX X _ (T.st k.1)
+  show _ ∧ ∃ entryCsr pin, CutContract X entryCsr pin e _ (T.st k.1) ∧ AheadX X _ (T.st k.1)
   rw [hT]
-  refine ⟨fun k => s0.m.regs k, pin, ?_, ahead⟩
+  refine ⟨he0, fun k => s0.m.regs k, pin, ?_, ahead⟩
   refine BeamcProofs.CertCheck.BootContract.boot_contract he hcb
     ⟨by show fc.modAtom = X.m; exact hmod,
      by show fc.base = blockPc X.f X.base 0; simp [blockPc, hbase],
@@ -479,6 +481,8 @@ theorem bootAt_cut_ctx {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args))
     (hrg : EntryRegions X s0 (s0.m.regs X.arch.spReg) s0.proc.ctxAddr)
+    -- no empty step is left there: the state a traversal starts at
+    (he0 : k.2 = E k.1)
     -- the two sides' worlds at the start (CUT-WORLD-AHEAD; from `BootOk` once it carries the pid and the mailbox)
     (ahead : AheadX X (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0) :
     ∃ x, RelI (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw Exit) x
@@ -486,8 +490,8 @@ theorem bootAt_cut_ctx {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   obtain ⟨e, -, -, eC, pin, hc⟩ :=
     bootContract_ctx acc hf init link ea boot bootCtx safe hrg
   refine ⟨.atCut e, ?_⟩
-  show ∃ entryCsr pin, CutContract X entryCsr pin e _ (T.st k.1) ∧ AheadX X _ (T.st k.1)
+  show _ ∧ ∃ entryCsr pin, CutContract X entryCsr pin e _ (T.st k.1) ∧ AheadX X _ (T.st k.1)
   rw [hT]
-  exact ⟨eC, pin, hc, ahead⟩
+  exact ⟨he0, eC, pin, hc, ahead⟩
 
 end BeamcProofs.RouteB.Checker.CutBoot

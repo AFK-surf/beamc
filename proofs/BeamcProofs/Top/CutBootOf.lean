@@ -170,15 +170,17 @@ theorem bootAt_cutCtxOf
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {k : Nat × Nat} (hT : T.st k.1 = s0)
+    -- no empty step is left there: the state a traversal starts at
+    (he0 : k.2 = Ep k.1)
     -- the two sides' worlds at the start (CUT-WORLD-AHEAD)
     (ahead : AheadX (cutCtxOf E p t g d) (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0) :
     ∃ x, RelI (cutChecked (cutCtxOf E p t g d) BeamcProofs.Sim.F0.AbiWitness.abiReal paths M
       cutRank T B Cut Ep W cm ma pw Exit) x (State.initial ⟨fc.modAtom, fc.base⟩ process args) k := by
   obtain ⟨e, eC, pin, h⟩ := bootContract_cutCtxOf hd E p t harch ver fits init hfc boot safe
   refine ⟨.atCut e, ?_⟩
-  show ∃ entryCsr pin, CutContract (cutCtxOf E p t g d) entryCsr pin e _ (T.st k.1) ∧
+  show _ ∧ ∃ entryCsr pin, CutContract (cutCtxOf E p t g d) entryCsr pin e _ (T.st k.1) ∧
     AheadX (cutCtxOf E p t g d) _ (T.st k.1)
   rw [hT]
-  exact ⟨eC, pin, h, ahead⟩
+  exact ⟨he0, eC, pin, h, ahead⟩
 
 end BeamcProofs.Top.CutBootOf
