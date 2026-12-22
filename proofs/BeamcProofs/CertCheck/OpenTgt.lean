@@ -400,8 +400,8 @@ theorem tgtPc_back {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
   have hun0 := (hun.resolve_right fun h => h.elim nEnd ntail)
   obtain ⟨p, B, a', hst⟩ := back d ha0
   have hri := SegprodLand.riConst_of_inv hinv _ _ _ _ hc hc'
-  refine ⟨B.func.trans hf, hs, c', d, hops, hinv, hc', .inl ⟨by rw [B.pc]; exact a', first, .inl (by rw [B.pc]; exact hst)⟩, ?_, ?_,
-    hen.keep B.entered, .inl fun d0 => ?_⟩
+  refine ⟨B.func.trans hf, hs, c', d, hops, hinv, hc',
+    .inl ⟨by rw [B.pc]; exact a', first, .inl (by rw [B.pc]; exact hst)⟩, ?_, ?_, hen.keep B.entered, .inl fun d0 => ?_⟩
   · rw [hri, ctxR, B.ctx, ← ctxR]; exact hctx
   · rw [hri, spR, B.sp, ← spR]; exact hsp
   · rcases hun0 d0 with e | e

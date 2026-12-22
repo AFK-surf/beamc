@@ -60,26 +60,20 @@ variable {p p0 : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFun
   {sigs : Slice (U32 × U32)} {atoms : Slice String}
 
 /-- A read at a known op. -/
-theorem index_of {α} {v : alloc.vec.Vec α} {i : Usize} {x : α} (h : v.val[i.val]? = some x) :
+theorem index_of {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : α} (h : v.val[i.val]? = some x) :
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = ok x := by
   obtain ⟨hl, rfl⟩ := List.getElem?_eq_some_iff.mp h
-  exact BeamcProofs.CertCheck.SrcBarRow.vidx_get v i hl
+  exact vidx_get v i hl
 
 /-- `pos - k` at a known position. -/
 theorem sub_of {pos q k : Usize} (h : pos.val = q.val + k.val) : pos - k = ok q := by
   have e := UScalar.sub_equiv pos k
-  cases hs : pos - k with
-  | ok z =>
-    rw [hs] at e
-    simp at e
+  split at e
+  · rename_i z hz
+    rw [Result.match.isOk.mp hz]
     exact congrArg ok (UScalar.eq_of_val_eq (by omega))
-  | fail _ =>
-    rw [hs] at e
-    simp at e
-    omega
-  | div =>
-    rw [hs] at e
-    simp at e
+  · omega
+  · exact e.elim
 
 /-- **The propagation block is no cold stub**: the stub scan meets its `FrameExit` or `Ret` before any runtime call. -/
 theorem noStub_of_prop {l : U32} (h : mach_verify.segprod.prop_block p mf l = ok true)
@@ -90,7 +84,7 @@ theorem noStub_of_prop {l : U32} (h : mach_verify.segprod.prop_block p mf l = ok
     exfalso
     obtain ⟨pos0, h0, -, frame, -, -, i0, sc, hi0, run, -, hb, hne, -⟩ :=
       BeamcProofs.CertCheck.SegprodGcStub.stub_at_spec ho
-    obtain ⟨lp, h1, -, a, z, ha, haz, opa, na, opz, tail⟩ := SegprodSound.prop_block_spec h
+    obtain ⟨lp, h1, -, a, z, ha, haz, opa, na, opz, tail⟩ := BeamcProofs.CertCheck.SegprodSound.prop_block_spec h
     rw [h0] at h1
     cases h1
     -- the ops of the block
@@ -316,7 +310,7 @@ theorem noStep_jcc (c : Call mf sigs atoms) (k : CallOk p0 c) (hp : c.pos.val = 
     dsimp only at h
     obtain ⟨tp, htp, -⟩ := (bind_eq_ok _ _ _).mp h
     exact ⟨tp, htp⟩
-  obtain ⟨lp, hlp, hne, -⟩ := SegprodSound.prop_block_spec hb
+  obtain ⟨lp, hlp, hne, -⟩ := BeamcProofs.CertCheck.SegprodSound.prop_block_spec hb
   obtain rfl := label_at_of hlp htp
   have hget : mf.ops.val[c.pos.val - 1]? = some (.CmpRI c.pB.ri.cret 0#i32) := by
     rw [show c.pos.val - 1 = pos.val + 1 by omega, o1, k.pb.2.ri]
@@ -326,7 +320,7 @@ theorem noStep_jcc (c : Call mf sigs atoms) (k : CallOk p0 c) (hp : c.pos.val = 
   · rw [hg] at h
     cases h
   · rw [h] at hj
-    have := (SegprodSound.jcc_goto hj ho).1
+    have := (BeamcProofs.CertCheck.SegprodSound.jcc_goto hj ho).1
     omega
 
 omit hf hat in
@@ -361,7 +355,8 @@ omit hf hat hres in
 theorem absorb_past {steps : List SymStep} {arF : XA} {C : Nat → Option (Call mf sigs atoms)}
     (I : Inv mf sigs atoms p0 steps arF C) {j : Nat} {c' : Call mf sigs atoms} (hc' : C j = some c') {m m' : Nat}
     {d : I64} (no : ∀ c : Call mf sigs atoms, CallOk p0 c → c.pos.val = m → NoStep c m')
-    (a : Absorb mf sigs atoms p0 (m, d) c'.entry) : Absorb mf sigs atoms p0 (m', d) c'.entry := by
+    (a : Absorb mf sigs atoms p0 (m, d) c'.entry) :
+    Absorb mf sigs atoms p0 (m', d) c'.entry ∧ Stop mf p0 (m', d) c'.entry := by
   generalize hy : c'.entry = y at a
   generalize hx : (m, d) = x at a
   cases a with
@@ -378,20 +373,22 @@ theorem absorb_past {steps : List SymStep} {arF : XA} {C : Nat → Option (Call 
       have := (List.getElem?_eq_some_iff.mp hb).1
       have := N.np
       omega
-  | @goto c _ _ q hx' hr _ ok' _ rest =>
+  | @goto c _ _ q hx' hr _ ok' nc rest =>
     have e : c.entry = (m, d) := hx'.trans hx.symm
     have N := no c ok' (congrArg Prod.fst e)
     have hs : c.sp' = d := (goto_offset c hr).trans (congrArg Prod.snd e)
-    rw [N.goto q hr, hs] at rest
-    exact rest
+    have stop : Stop mf p0 (q.val, c.sp') _ := ⟨c.landed_goto ok'.pb.1.labOk hr, nc⟩
+    rw [N.goto q hr, hs] at rest stop
+    exact ⟨rest, stop⟩
 
 /-- **After a resolver's call the walk is at the op after its `CallInd`**: no call pushes a step at its three ops. -/
 theorem absorb_resolver {steps : List SymStep} {arF : XA} {C : Nat → Option (Call mf sigs atoms)}
     (I : Inv mf sigs atoms p0 steps arF C) {j : Nat} {c' : Call mf sigs atoms} (hc' : C j = some c') {d : I64}
-    (a : Absorb mf sigs atoms p0 (pos.val + 1, d) c'.entry) : Absorb mf sigs atoms p0 (pos.val + 4, d) c'.entry :=
+    (a : Absorb mf sigs atoms p0 (pos.val + 1, d) c'.entry) :
+    Absorb mf sigs atoms p0 (pos.val + 4, d) c'.entry ∧ Stop mf p0 (pos.val + 4, d) c'.entry :=
   absorb_past I hc' (fun c _ h => noStep_ind hres c h)
     (absorb_past I hc' (fun c k h => noStep_jcc hf hat hres c k h)
-      (absorb_past I hc' (fun c k h => noStep_cmp hf hat hres c k h) a))
+      (absorb_past I hc' (fun c k h => noStep_cmp hf hat hres c k h) a).1).1
 
 end Producer
 
@@ -593,7 +590,7 @@ theorem at_check (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok
   have atR : AtResolver P (τ.st i) := ⟨hcal, c.pos, hpi, by rw [hfi]; exact shape⟩
   have ne := ret i hki hik hpi atR
   have rs : Resolved P τ.st i := ⟨atR, ne⟩
-  have b1 := to_cmp hP Sh hg (hin.le hik) hsi hcal c.sp
+  have b1 := to_cmp hP T Sh hg (hin.le hik) hsi hcal c.sp
   have f1 : (τ.st (i + 1)).func = g := b1.func.trans hf
   have p1 := b1.pc
   obtain ⟨s2, s3⟩ := over_check hP T f1 p1 (by rw [at_]; exact o1) (by rw [at_]; exact o2) ne
@@ -607,7 +604,7 @@ theorem at_check (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok
   have g1 : i + 1 < k' := by
     rcases Nat.lt_or_eq_of_le (show i + 1 ≤ k' from hik) with h | h
     · exact h
-    · refine absurd (h ▸ hB) (notB_inside R hki (Nat.lt_succ_self i) (by omega) out pass rs (ntail (by omega)) hopi
+    · refine absurd (show B P τ.st (i + 1) from h ▸ hB) (notB_inside R hki (Nat.lt_succ_self i) (by omega) out pass rs (ntail (by omega)) hopi
         (fun m h1 h2 => ?_) (m1.noCut CL f1 T.code (by rw [p1]; omega)))
       obtain rfl : m = i + 1 := by omega
       exact m1
@@ -727,7 +724,7 @@ theorem tgtPc_resolver (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hrc : P.arch.retR
   · have h := t.1
     rw [hr] at h
     cases h
-  · obtain ⟨x, hx, a'⟩ := hfo.resolve_left fun h => ne h.symm
+  · obtain ⟨x, hx, a', -⟩ := hfo.resolve_left fun h => ne h.symm
     unfold Call.exit at hx
     rw [hr] at hx
     cases hx

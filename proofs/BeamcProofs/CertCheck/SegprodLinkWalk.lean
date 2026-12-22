@@ -1375,7 +1375,8 @@ theorem inv_setArm {p p' : Prod'} {ar : XA} {C : Nat → Option (Call mf sigs at
           intro hin hk' hne
           rcases hk' with hk' | hd
           · exact absurd hk' (by simp)
-          · exact I.stay b.val _ c0 (List.getElem?_eq_getElem hlt) hC hin (.inr hd) hne
+          · have h := I.stay b.val _ c0 (List.getElem?_eq_getElem hlt) hC hin (.inr hd) hne
+            exact h
         · rw [List.getElem?_set_ne (Ne.symm hjv)] at ha
           exact I.stay j a c0 ha hC, by simpa using I.cap⟩
     rotate_left
