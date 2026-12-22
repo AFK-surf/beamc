@@ -2,6 +2,7 @@ import BeamcProofs.RouteB.E2.ApplyMfaProd
 import BeamcProofs.CertCheck.BarRetReg
 import BeamcProofs.CertCheck.BifReturn
 import BeamcProofs.CertCheck.EventStep
+import BeamcProofs.CertCheck.TailFirst
 import BeamcProofs.RouteB.E2.Barrier
 import BeamcProofs.RouteB.E2.RtRow
 
@@ -262,6 +263,33 @@ theorem onlyRet_applyMfa {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
   obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, ⟨_, r0, _, rs, -, hr0, hrs, hcc⟩, -, -⟩ :=
     BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hf h
   exact ⟨r0, hr0, hrs ▸ BarRetReg.callClobbers_onlyRets hcc⟩
+
+/-- **The tail packed resolver's barrier step** gives a value to the first return register only (`tail_barrier`, P4). -/
+theorem onlyRet_tailMfa {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (Std.U32 × Std.U32)}
+    {atoms : Slice String} {p0 : mach_verify.segprod.Prod} {steps : List opt_verify.seg.SymStep}
+    {arF : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {C : Nat → Option (BeamcProofs.CertCheck.SegprodTrace.Call mf sigs atoms)}
+    (I : BeamcProofs.CertCheck.SegprodTrace.Inv mf sigs atoms p0 steps arF C)
+    {c : BeamcProofs.CertCheck.SegprodTrace.Call mf sigs atoms} (hc : C c.pB.steps.val.length = some c)
+    (ht : BeamcProofs.CertCheck.SegprodTrace.TailCall c) :
+    ∃ a r0, steps[c.pB.steps.val.length]? = some a ∧ c.pB.ri.rets.val[0]? = some r0 ∧
+      BarRetReg.OnlyRets [UScalar.cast .U32 r0] a.writes.val := by
+  obtain ⟨a, _, _, _, _, _, _, r0, _, _, ha, -, -, -, hr0, hws⟩ :=
+    BeamcProofs.CertCheck.SegprodTrace.tail_barrier I hc ht
+  exact ⟨a, r0, ha, hr0, BarRetReg.callClobbers_onlyRets hws⟩
+
+/-- **After a tail resolver's barrier the walk reads the answer in the return register** (`held_of_onlyRet`'s `hret`):
+the machine still has it in `x_regs[0]` (`seen`). After the non-tail resolver the machine has it there itself
+(`E2.xret_tail`). -/
+theorem seen_tailRet {X : CutCtx World} {W : SegCalls} {ci : Std.Usize}
+    {σt : BeamcProofs.Sim.MachEv.State World} {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some c)
+    (tl : TailRes W c) (past : c.pB.steps.val.length < y.2.2.1.step.val) :
+    (Reads.ofState (seen X W ci σt y).m).reg X.arch.retReg = BeamcProofs.Sim.MachEv.ctxWord X.mabi σt (.xReg 0) := by
+  have h : TailStep W ci y := ⟨c, hc, tl, past⟩
+  unfold seen
+  rw [if_pos h]
+  simp [resultIn, Reads.ofState, BeamcProofs.Sim.MState.set]
 
 /-- **`held`, from the call's writes**: a call with one return register `cret` (`onlyR`). -/
 theorem held_of_onlyRet (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar2 arA : BeamcCore.Opt.ssa_sym.sym.Arena}

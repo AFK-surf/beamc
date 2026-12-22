@@ -315,7 +315,7 @@ theorem atB_followed {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) 
     (fun g hg => (fn g hg).withProph _ _ _) len lastNoCall
     (fun k hk hb => by
       obtain ⟨_, _, σ, _, _, -, ⟨x, hx, -, -⟩, -⟩ :=
-        F.boundaries.settled k (by rw [hF.bounds]; exact hb) (hin.le hk)
+        F.boundaries.settled k (show F.B k by rw [hF.bounds]; exact hb) (hin.le hk)
       exact ⟨x, σ, hx⟩)
     runs unw h.unwB h.absorbed h.moved h.notEdge h.tail k hk hb with hw | hp
   · exact .inl ⟨hw.walk⟩
