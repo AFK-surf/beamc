@@ -1,5 +1,5 @@
 import BeamcProofs.RouteB.Checker.MachSim
-import BeamcProofs.Sim.MachEvFrameChain
+import BeamcProofs.Sim.MachEvGuardCut
 import BeamcProofs.Sim.F0.NarrowLC
 
 /-!
@@ -16,7 +16,7 @@ things are wrong with it for the cut route:
   (the narrow build), and the cut checker accepts one, the T8 call's `CallInd cret`
   (E2-APPLYMFA-RESTATE). `NoIndirect` is false there.
 
-`GuardCut` is `GuardLC` with `NoIndirect` cut down to `NoDense`, the clause that rules out a dense
+`GuardCut` (`Sim/MachEvGuardCut.lean`) is `GuardLC` with `NoIndirect` cut down to `NoDense`, the clause that rules out a dense
 jump table. The first hop reads `NoIndirect` at two edges only (`Top/NativeDispatchX86.lean`):
 `jumpTable`, which `NoDense` still refutes, and `callXret`, whose native plan is on main
 (`callXretGen_plan`) and is to be wired in there (CUT-CALLXRET-PLAN, open, owner V1b).
@@ -30,37 +30,6 @@ open BeamcProofs.Top
 open BeamcProofs.RouteB.Checker
 
 variable {World : Type}
-
-/-- **No dense jump-table dispatch** at a running state (`NoIndirect`'s last clause). -/
-def NoDense (prog : Prog) (s : MachEv.State World) : Prop :=
-  s.outcome = .running → ∀ r, prog.opAt s.func s.m.pc = some (.TailJmpInd r) →
-    prog.denseAt s.func s.m.pc = none
-
-/-- **The guard on a CUT run's related states.** -/
-structure GuardCut (arch : Arch) (abi : MachEv.Abi) (prog : Prog) (tbl : AbiTable World)
-    (rows : Nat → Option (Nat × List FLoc)) (s : MachEv.State World) : Prop where
-  site : ∀ c, tbl.calleeAt prog s.func s.m.pc = some c → CallSiteOk arch abi prog (tbl.row c) c s
-  store : StoreKept abi prog s
-  ret : RetKept arch prog s
-  step : CanStep arch abi prog tbl s
-  dense : NoDense prog s
-  landing : LandingVal arch abi prog s
-  chain : ChainHere arch prog tbl rows s
-  pre : PreHere arch abi prog tbl s
-  mem : InMem abi prog s
-
-/-- The narrow build's guard gives it. -/
-theorem GuardCut.of_guardLC {arch : Arch} {abi : MachEv.Abi} {prog : Prog} {tbl : AbiTable World}
-    {rows : Nat → Option (Nat × List FLoc)} {s : MachEv.State World}
-    (h : GuardLC arch abi prog tbl rows s) : GuardCut arch abi prog tbl rows s := by
-  obtain ⟨⟨⟨site, store, ret, step, ind⟩, landing⟩, chain, pre, mem⟩ := h
-  exact ⟨site, store, ret, step, fun run => (ind run).2.2, landing, chain, pre, mem⟩
-
-/-- At a `CallInd` the narrow guard fails: `CutCompose.GuardOb` has no proof for a function with a T8 call. -/
-theorem not_guard_of_callInd {arch : Arch} {abi : MachEv.Abi} {prog : Prog} {tbl : AbiTable World}
-    {s : MachEv.State World} {r : Aeneas.Std.U8} {n : Aeneas.Std.U32} (run : s.outcome = .running)
-    (hop : prog.opAt s.func s.m.pc = some (.CallInd r n)) : ¬ MachEv.Guard arch abi prog tbl s :=
-  fun h => (h.2.2.2.2 run).1 r n hop
 
 variable {arch : Arch} {abi : MachEv.Abi} {prog : Prog} {tbl : AbiTable World}
   {rows : Nat → Option (Nat × List FLoc)} {runtime : Runtime World}
