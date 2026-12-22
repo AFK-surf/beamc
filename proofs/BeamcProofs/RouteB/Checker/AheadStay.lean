@@ -6,6 +6,7 @@ import BeamcProofs.RouteB.Checker.EventTgt
 import BeamcProofs.RouteB.Checker.MacroEnds
 import BeamcProofs.RouteB.Checker.RowStep
 import BeamcProofs.RouteB.Checker.SilentRun
+import BeamcProofs.RouteB.Checker.TailCut
 
 /-!
 # The macro step at which the source stays (SRC-MOVE, CUT-WORLD-AHEAD; LV)
@@ -370,6 +371,12 @@ theorem kept_empty {R : WRun P mabi} {σs : State World} {k k' : Nat × Nat} {ev
   · exact ⟨rfl, a, np, rfl, rfl⟩
   · exact absurd h he
 
+/-- **Each step inside a cold stub stays** (named premise; T6, G7), the stub entered by the macro step from `k`: its
+`Jcc`, at `i`, is reached with the pc alone moved. -/
+def StubStays (R : WRun P mabi) (k : Nat) : Prop :=
+  ∀ i sb, k ≤ i → (∃ q, R.T.st i = movePc (R.T.st k) q) → ∀ m, InStubAt P R.T.st i m sb → InLen R.T.len (m + 1) →
+    StaysAt P (R.T.st m) (R.T.st (m + 1))
+
 /-! ## The macro steps -/
 
 section Run
@@ -434,17 +441,18 @@ theorem kept_branch (CL : CutLabels P g) (hf : (R.T.st k.1).func = g) {ci : Usiz
     id nofun view ahead np
 
 omit Sh in
-/-- **At a silent step**, a return's `FrameExit` too: an op at no runtime call, reached over `Label` / `Jmp`. `view`:
-`Hop.prem`. -/
-theorem kept_silent (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) (hf : (R.T.st k.1).func = g)
+/-- `kept_silent` where the boundary is at the op itself. -/
+theorem kept_here (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) (hf : (R.T.st k.1).func = g)
     {ci : Usize} (hs : ci.val < (P.X g).segs.val.length) {j : Nat} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
-    (hc : (P.W g).C ci j = some c) {d : I64}
-    (ha : AbsorbLJ (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) c.entry)
+    (hc : (P.W g).C ci j = some c) (hpc : (R.T.st k.1).m.pc = c.pos.val)
     (nl : ∀ l, c.op ≠ .Label l) (nj : ∀ cond l, c.op ≠ .Jcc cond l)
     (off : P.tbl.calleeAt P.prog g c.pos.val = none) (nc : ∀ f n, c.op ≠ .CallFunc f n)
     (ni : ∀ r n, c.op ≠ .CallInd r n) (ne : ¬ EndOp c.op) (nt : c.op ≠ .Trap)
     (view : (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st k'.1))) :
     Kept P σs (R.T.st k.1) ev (R.T.st k'.1) := by
+  have ha : AbsorbLJ (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, c.sp) c.entry := by
+    rw [hpc]
+    exact .refl _
   have hopc : P.prog.opAt g c.pos.val = some c.op := by
     unfold MachEv.Prog.opAt
     rw [T.code]
@@ -474,6 +482,92 @@ theorem kept_silent (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) 
   exact evs_last R.T n k fun m h1 h2 =>
     silent_off (R.T.step m (hlen m (by show m < k + n + 1; omega))) (pass m h1 h2).call
 
+omit Sh in
+/-- **At a silent step**, a return's `FrameExit` too: an op at no runtime call, reached over absorbed ops (a folded
+check among them). `view`: `Hop.prem`. -/
+theorem kept_silent (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) (hf : (R.T.st k.1).func = g)
+    {ci : Usize} (hs : ci.val < (P.X g).segs.val.length) {j : Nat} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    (hc : (P.W g).C ci j = some c) {d : I64}
+    (ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) c.entry)
+    (nl : ∀ l, c.op ≠ .Label l) (nj : ∀ cond l, c.op ≠ .Jcc cond l)
+    (off : P.tbl.calleeAt P.prog g c.pos.val = none) (nc : ∀ f n, c.op ≠ .CallFunc f n)
+    (ni : ∀ r n, c.op ≠ .CallInd r n) (ne : ¬ EndOp c.op) (nt : c.op ≠ .Trap)
+    (view : (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st k'.1))) :
+    Kept P σs (R.T.st k.1) ev (R.T.st k'.1) := by
+  have hopc : P.prog.opAt g c.pos.val = some c.op := by
+    unfold MachEv.Prog.opAt
+    rw [T.code]
+    exact c.atOp
+  have far : ¬ InRes P R.T.st k.1 → Kept P σs (R.T.st k.1) ev (R.T.st k'.1) := fun out => by
+    obtain ⟨i, -, hk', hev, hin, hsi, -⟩ := op_step_out hRB h0 hz thunk T (cutLabels_of F E0) hop he run hf ha nl out
+      fun i hki _ hsi out _ pass => by
+        have hfi : (R.T.st i).func = g := by rw [hsi]; exact hf
+        have hpi : (R.T.st i).m.pc = c.pos.val := by rw [hsi]; rfl
+        refine b_after hg hs ((T.inv ci hs).lt hc) hc run hki hfi hpi nl out pass ?_ ?_
+        · rintro sb ⟨cd, l, h, -⟩
+          unfold opOf at h
+          rw [hfi, hpi, hopc] at h
+          exact nj _ _ (Option.some.inj h)
+        · rintro ⟨h, -⟩
+          rw [hfi, hpi, off] at h
+          cases h
+    exact kept_off htbl (op := c.op) hk' hev hin hsi (by rw [hf]; exact hopc) (by rw [hf]; exact off) nc ni ne nt view
+      ahead np
+  by_cases hx : ∃ f, c.op = .FrameExit f
+  swap
+  · exact far (run.out hf T.code ha fun f h => hx ⟨f, h⟩)
+  have a' := ha
+  generalize hy : c.entry = y at a'
+  generalize hz' : ((R.T.st k.1).m.pc, d) = z at a'
+  cases a' with
+  | refl =>
+    have hpc : (R.T.st k.1).m.pc = c.pos.val := by
+      rw [← hy] at hz'
+      exact congrArg Prod.fst hz'
+    exact kept_here htbl hRB h0 hz thunk T hg hop he run ahead np hP F E0 hf hs hc hpc nl nj off nc ni ne nt view
+  | goto c' hx' hr _ _ _ _ =>
+    subst hx'
+    refine far (run.res c'.op ?_ (goto_notExit c' hr))
+    have e : (R.T.st k.1).m.pc = c'.pos.val := congrArg Prod.fst hz'
+    unfold opOf MachEv.Prog.opAt
+    rw [hf, T.code, e]
+    exact c'.atOp
+
+omit h0 hz thunk T Sh hg run in
+/-- **At a tail resolver's `Float`**: the macro step is the call's `FrameExit` (`TailCut.tail_exit`; `bnd` as there).
+`view`: `Hop.prem`. -/
+theorem kept_tail (F : FnFacts P g) (hf : (R.T.st k.1).func = g) {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    {d : I64} {y : WState} (h : TailAt (P.W g) c (R.T.st k.1) d y)
+    (fl : y.2.2.1.step.val = c.pB.steps.val.length + 1)
+    (bnd : (R.T.st k.1).m.pc = c.pos.val + 3 → B P R.T.st (k.1 + 1))
+    (view : (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st k'.1))) :
+    Kept P σs (R.T.st k.1) ev (R.T.st k'.1) := by
+  obtain ⟨k, e⟩ := k
+  obtain ⟨k', e'⟩ := k'
+  rcases hop with ⟨h, -⟩ | ⟨-, h2, hlt, -, nB, hlen, hev⟩
+  · exact absurd he (Nat.ne_of_lt h)
+  obtain rfl : e' = 0 := h2
+  have hlt : k < k' := hlt
+  have hin : InLen R.T.len k' := fun n h => by
+    have := hlen (k' - 1) (by show k' - 1 < k'; omega) n h
+    omega
+  rw [hRB] at nB
+  obtain ⟨rfl, -, -⟩ := TailCut.tail_exit (τ := trajOf R) F hlt hin nB hf h fl bnd
+  obtain ⟨⟨-, _, _, _, n, -, -, -, -, o3, -⟩, pos⟩ := h
+  have hpc : (R.T.st k).m.pc = c.pos.val + 3 := by
+    rcases pos with ⟨-, h, -⟩ | ⟨h, -⟩
+    · exact h
+    · omega
+  have hopc : P.prog.opAt (R.T.st k).func (R.T.st k).m.pc = some (.FrameExit n) := by
+    unfold MachEv.Prog.opAt
+    rw [hf, F.code, hpc]
+    exact o3
+  have hev : ev = R.T.evs k (k + 1 - k) := hev
+  refine kept_off htbl (i := k) (q := (R.T.st k).m.pc) rfl ?_ hin rfl hopc (by simp [MachEv.AbiTable.calleeAt, hopc])
+    nofun nofun id nofun view ahead np
+  rw [hev, show k + 1 - k = 0 + 1 by omega]
+  exact evs_last R.T 0 k fun m h1 h2 => by omega
+
 omit Sh hg in
 /-- **At a cold stub's `Jcc`**: the machine runs the stub up to where it jumps back. `stub`: each step inside it stays
 (named premise; T6). -/
@@ -481,7 +575,7 @@ theorem kept_stub (CL : CutLabels P g) (hf : (R.T.st k.1).func = g) {c : Call (P
     {cond : beamc_core.mach.Cond} {l : U32} (hj : c.op = .Jcc cond l) {sb : mach_verify.segprod.Stub}
     (hst : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb)) {d : I64}
     (ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) c.entry)
-    (stub : ∀ m, InLen R.T.len (m + 1) → InStub P R.T.st m → StaysAt P (R.T.st m) (R.T.st (m + 1))) :
+    (stub : StubStays R k.1) :
     Kept P σs (R.T.st k.1) ev (R.T.st k'.1) := by
   have hopc : P.prog.opAt g c.pos.val = some (.Jcc cond l) := by
     unfold MachEv.Prog.opAt
@@ -517,7 +611,7 @@ theorem kept_stub (CL : CutLabels P g) (hf : (R.T.st k.1).func = g) {c : Call (P
     have hm : InLen R.T.len (m + 1) := hin.le (by omega)
     refine ⟨hm, ?_⟩
     rcases Nat.lt_or_eq_of_le a with h | rfl
-    · exact stub m hm ⟨i, sb, h, hat, fun m' x y => inside m' x (by omega)⟩
+    · exact stub i sb hki ⟨_, hsi⟩ m ⟨h, hat, fun m' x y => inside m' x (by omega)⟩ hm
     · have off : P.tbl.calleeAt P.prog (R.T.st i).func (R.T.st i).m.pc = none := by
         simp [MachEv.AbiTable.calleeAt, hopi]
       obtain ⟨f1, f2⟩ := still_step (R.T.step i hm) off hopi nofun nofun id nofun
@@ -550,7 +644,7 @@ theorem kept_event (CL : CutLabels P g) {pin : EntryPin} {ci : Usize} {y y' : WS
     (hs : ci.val < (P.X g).segs.val.length) (ht : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y) {a : SymStep}
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (S : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y y' a c)
     (sf : BeamcProofs.CertCheck.BarStepOnce.SegFwd (P.X g).segs.val[ci.val]) (hk : GcKind a.kind)
-    (stub : ∀ m, InLen R.T.len (m + 1) → InStub P R.T.st m → StaysAt P (R.T.st m) (R.T.st (m + 1))) :
+    (stub : StubStays R k.1) :
     Kept P σs (R.T.st k.1) ev (R.T.st k'.1) := by
   have I := T.inv ci hs
   rcases quiet_op S I (T.noErr ci hs) hk with q | ⟨cond, l, hj⟩

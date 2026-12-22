@@ -74,15 +74,16 @@ theorem absorb_of_callee {X : CutCtx World} {g : Nat} {pin : EntryPin} {ci : Usi
     rcases callee_op hopc hcal with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases hop.symm.trans e
 
 /-- **The macro step at an op after which there is a boundary** (`bnd`): from the boundary `k` the machine comes to the
-op at `i` with the pc alone moved, and the hop is over after the op's step, with that step's events. -/
-theorem op_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = [])
+op at `i` with the pc alone moved, and the hop is over after the op's step, with that step's events. `out`:
+the boundary is none of a resolver's ops. -/
+theorem op_step_out {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     {g : Nat} (T : TableOf P g) (CL : CutLabels P g) {k k' : Nat × Nat} {ev : List (semM P mabi).Ev}
     (hop : R.T.hop R.B R.E k ev k') (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (hf : (R.T.st k.1).func = g)
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64}
     (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) c.entry)
-    (nl : ∀ l, c.op ≠ .Label l) (nx : ∀ f, c.op ≠ .FrameExit f)
+    (nl : ∀ l, c.op ≠ .Label l) (out : ¬ InRes P R.T.st k.1)
     (bnd : ∀ i, k.1 ≤ i → InLen R.T.len (i + 1) → R.T.st i = movePc (R.T.st k.1) c.pos.val → ¬ InRes P R.T.st i →
       ¬ InStub P R.T.st i → (∀ m, k.1 ≤ m → m < i → Passed P R.T.st m) → B P R.T.st (i + 1)) :
     ∃ i, k.1 ≤ i ∧ k' = (i + 1, 0) ∧ ev = R.T.ev i ∧ InLen R.T.len (i + 1) ∧
@@ -98,7 +99,7 @@ theorem op_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fram
     have := hlen (k' - 1) (by show k' - 1 < k'; omega) n h
     omega
   rw [hRB] at hB nB
-  obtain ⟨i, hki, hik, hsi, out, pass⟩ := to_call (τ := trajOf R) h0 hz thunk T CL hlt hin hB run hf a nl nx
+  obtain ⟨i, hki, hik, hsi, out, pass⟩ := to_call_out (τ := trajOf R) h0 hz thunk T CL hlt hin hB run hf a nl out
   have hsi : R.T.st i = movePc (R.T.st k) c.pos.val := hsi
   have nst : ¬ InStub P R.T.st i := by
     rintro ⟨i0, sb, hi0, hat, nobk⟩
@@ -117,6 +118,22 @@ theorem op_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fram
   rw [hev, show k + n + 1 - k = n + 1 by omega]
   exact evs_last R.T n k fun m h1 h2 =>
     silent_off (R.T.step m (hlen m (by show m < k + n + 1; omega))) (pass m h1 h2).call
+
+/-- `op_step_out` at an op that is no `FrameExit`. -/
+theorem op_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = [])
+    (hz : (R.T.st 0).m.pc = 0)
+    (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
+    {g : Nat} (T : TableOf P g) (CL : CutLabels P g) {k k' : Nat × Nat} {ev : List (semM P mabi).Ev}
+    (hop : R.T.hop R.B R.E k ev k') (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (hf : (R.T.st k.1).func = g)
+    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64}
+    (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) c.entry)
+    (nl : ∀ l, c.op ≠ .Label l) (nx : ∀ f, c.op ≠ .FrameExit f)
+    (bnd : ∀ i, k.1 ≤ i → InLen R.T.len (i + 1) → R.T.st i = movePc (R.T.st k.1) c.pos.val → ¬ InRes P R.T.st i →
+      ¬ InStub P R.T.st i → (∀ m, k.1 ≤ m → m < i → Passed P R.T.st m) → B P R.T.st (i + 1)) :
+    ∃ i, k.1 ≤ i ∧ k' = (i + 1, 0) ∧ ev = R.T.ev i ∧ InLen R.T.len (i + 1) ∧
+      R.T.st i = movePc (R.T.st k.1) c.pos.val ∧ ¬ InRes P R.T.st i ∧ ¬ InStub P R.T.st i ∧
+      (R.T.st i).outcome = .running :=
+  op_step_out hRB h0 hz thunk T CL hop he run hf a nl (run.out hf T.code a nx) bnd
 
 /-- An op that calls the runtime is no `Label` and no `FrameExit`. -/
 theorem callee_plain {g : Nat} {pc : Nat} {op : beamc_core.mach.MachOp} (hop : P.prog.opAt g pc = some op)

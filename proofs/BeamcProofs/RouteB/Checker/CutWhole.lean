@@ -194,8 +194,9 @@ structure WProg (World : Type) where
   seg : Nat → CPath → opt_verify.seg.Segment
   trace : Nat → CPath → List (Nat × Nat)
   /-- The lengths of the frames' propagation code, in `MachEv` steps: after a call (E2-PPROP, T11,
-  `segprod.rs` `prop_block`) `CmpRI; Jcc; MovRI; Ret`, with a `FrameExit` before the `Ret` in a
-  framed function (4 or 5); after a raise `Jmp; MovRI; [FrameExit]; Ret` (3 or 4). -/
+  `segprod.rs` `prop_block`) `CmpRI; Jcc; Label; MovRI; Ret`, with a `FrameExit` before the `Ret`
+  in a framed function (5 or 6); after a raise `Jmp; Label; MovRI; [FrameExit]; Ret` (4 or 5). Each further `Label`
+  at the block's start is one step more. -/
   ulens : List Nat
   /-- **The unwinding relation** at step `j` of an `L`-step propagation code (EXC-UNWIND-MULTI):
   the source stopped at its raise, its stack intact (on the cut route no compiled call has an

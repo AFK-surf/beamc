@@ -498,15 +498,16 @@ variable {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
   {g : Nat} (T : TableOf P g)
 include h0 hz thunk T
 
-/-- **From a boundary the run comes to the walk's next call** before the next boundary, the pc alone moved. -/
-theorem to_call (CL : CutLabels P g) {k k' : Nat} (hlt : k < k') (hin : InLen τ.len k') (hB : B P τ.st k')
+/-- **From a boundary the run comes to the walk's next call** before the next boundary, the pc alone moved. `out`: the
+boundary is none of a resolver's ops. -/
+theorem to_call_out (CL : CutLabels P g) {k k' : Nat} (hlt : k < k') (hin : InLen τ.len k') (hB : B P τ.st k')
     (R : BranchRun P τ.st k) (hf : (τ.st k).func = g) {d : I64} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
     (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry)
-    (nl : ∀ l, c.op ≠ .Label l) (nx : ∀ f, c.op ≠ .FrameExit f) :
+    (nl : ∀ l, c.op ≠ .Label l) (out : ¬ InRes P τ.st k) :
     ∃ i, k ≤ i ∧ i < k' ∧ τ.st i = movePc (τ.st k) c.pos.val ∧ ¬ InRes P τ.st i ∧
       ∀ m, k ≤ m → m < i → Passed P τ.st m := by
   rcases run_absorbed h0 hz thunk T CL (k0 := k) hin a (fun l h => nl l (Option.some.inj (c.atOp.symm.trans h))) k
-    (Nat.le_refl k) (Nat.le_of_lt hlt) (fun m h1 h2 => by omega) (R.out hf T.code a nx) (fun _ => R.unw) hf rfl with
+    (Nat.le_refl k) (Nat.le_of_lt hlt) (fun m h1 h2 => by omega) out (fun _ => R.unw) hf rfl with
     ⟨i, h1, h2, -, h4, h5, h6, -⟩ | h
   · refine ⟨i, h1, ?_, h4, h5, h6⟩
     rcases Nat.lt_or_eq_of_le h2 with h | h
@@ -514,6 +515,15 @@ theorem to_call (CL : CutLabels P g) {k k' : Nat} (hlt : k < k') (hin : InLen τ
     · rw [h] at h6
       exact absurd hB (notB_of_passed R hlt h6)
   · exact absurd hB (notB_of_passed R hlt h)
+
+/-- `to_call_out` at a call that is no `FrameExit`. -/
+theorem to_call (CL : CutLabels P g) {k k' : Nat} (hlt : k < k') (hin : InLen τ.len k') (hB : B P τ.st k')
+    (R : BranchRun P τ.st k) (hf : (τ.st k).func = g) {d : I64} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry)
+    (nl : ∀ l, c.op ≠ .Label l) (nx : ∀ f, c.op ≠ .FrameExit f) :
+    ∃ i, k ≤ i ∧ i < k' ∧ τ.st i = movePc (τ.st k) c.pos.val ∧ ¬ InRes P τ.st i ∧
+      ∀ m, k ≤ m → m < i → Passed P τ.st m :=
+  to_call_out h0 hz thunk T CL hlt hin hB R hf a nl (R.out hf T.code a nx)
 
 /-- **The macro step at a runtime call** other than the resolver's is the absorbed ops and the row's step: the machine
 is back at the next op. -/
