@@ -929,8 +929,9 @@ truth to the walk (`same` / `diff`) and `callLand_of`'s premises are named premi
 the silent step's absorbed prefix is silent (`AbsorbS`) by `sil_of_lj`, from the inversion `lj`
 (E2-SEGSOUND-PREMISES (7): its absorbed calls are `Label` / `Jmp` only, `AbsorbLJ`; owed only for
 the silent steps outside the window after a barrier call, `CUT-P-BARRIER`'s per lead ruling (i)
-12-21 15:14, since the `CmpRI` before a folded `Jcc` / resolver `CallInd` is a silent step whose
-successor absorbs them) and (1) / (2)
+12-21 15:14, since the `CmpRI` before a folded `Jcc` is a silent step whose successor absorbs
+them; the `CmpRI` after a packed resolver's call is no step: that call's barrier absorbs it, #2108)
+and (1) / (2)
 (`below` / `uniq`, `produce_labels_below_unique` once #2071 lands); (5)'s `cont` is proved
 (`callLand_of`: the call is a falling-through or frame op, which keeps the machine running,
 `mev_outcome`, and never lands at op 0, `landPrem_not_landsZero`); `ok` is what

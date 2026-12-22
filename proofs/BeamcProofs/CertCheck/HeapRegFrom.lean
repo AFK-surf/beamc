@@ -586,7 +586,14 @@ theorem finishBarrier_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads)
             try dsimp only at hbg
             obtain ⟨b, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
             split at hbg
-            · obtain ⟨sv, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
+            · obtain ⟨_, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
+              split at hbg
+              swap
+              · have e := Result.ok_injective hbg
+                simp only [Prod.mk.injEq] at e
+                obtain ⟨-, -, rfl⟩ := e
+                rfl
+              obtain ⟨sv, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
               rcases BeamcProofs.CertCheck.ApplyGcSpec.gc_boundary_spec
                   (lits := ⟨alloc.vec.Vec.new _⟩) R hbg with
                 ⟨-, -, rfl⟩ | ⟨-, -, arA, stA, -, v, T, G, Z, rfl, -, ch, -⟩
