@@ -182,7 +182,7 @@ theorem leaSymXZone_of_certified {mp : mach.PhysMachProgram} {out : encode.Compi
 
 /-- **`leaSymXZone` at `instX86`**: the shape LV's `plain` assembly reads. -/
 theorem leaSymXZone_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
-    {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : Spec.Mem}
+    {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : ConstArea}
     {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets)))

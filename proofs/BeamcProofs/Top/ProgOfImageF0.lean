@@ -27,9 +27,8 @@ set_option maxRecDepth 100000
 
 /-- F0's `MachEv` program as `objF0` describes it. -/
 def progF0 : Prog :=
-  { Sim.F0.WitnessStF0.progS bootRetBV with
+  { Sim.F0.WitnessStF0.progS bootRetBV noLiterals with
     funcAt := fun e => objF0.funcs.findIdx? (fun f => f.1 == e.toNat)
-    literals := noLiterals
     bifOfKey := directBifKey objF0
     atomName := fun n => objF0.atoms.getD n ""
     atomCount := objF0.atoms.length }

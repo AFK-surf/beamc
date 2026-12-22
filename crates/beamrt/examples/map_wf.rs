@@ -1,5 +1,5 @@
-//! `map_wf`: whether the maps a probed run held are well formed (`U-RT-MAP`, the map item `MapWF` of
-//! `HEAPWF`), judged by beamrt's own functions. `tools/machev-probe/probe.py` copies the words of
+//! `map_wf`: whether the maps a probed run held are well formed (`U-RT-MAP`, the order and hash
+//! premises of `FullRepr.flatMap` / `.hamtMap`), judged by beamrt's own functions. `tools/machev-probe/probe.py` copies the words of
 //! every map argument and result out of the running process; this program puts them back at the
 //! same addresses and runs `term::cmp_exact`, `map::key_hash` (`hash_term`) and `map::get` on them.
 //!

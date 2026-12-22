@@ -52,7 +52,7 @@ the contract). -/
   xret := 0
   retAddr _ _ := 0
   entryRet := 0
-  literals _ := none
+  literals := .empty
   stackRoots := f0StackRoots
   modAtom _ := 0
   bifOfKey _ := none
@@ -238,8 +238,8 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
         exact ⟨a1, by rw [hctx .heapLimit trivial]; exact a2, a3⟩
     · -- No heap outside the young generation and no constant area: both clauses hold vacuously.
       refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
-      · simp [ms1, procW, progW, Option.orElse] at hx
-      · simp [ms1, procW, progW, Option.orElse] at ha
+      · simp [ms1, procW, progW, ConstArea.empty, Option.orElse] at hx
+      · simp [ms1, procW, progW, ConstArea.empty, Option.orElse] at ha
     · -- No off-heap binaries: both clauses hold vacuously.
       exact ⟨fun _ _ h => by simp [ms1, procW] at h, fun _ _ h => by simp [ms1, procW] at h⟩
 

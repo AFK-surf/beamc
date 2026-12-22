@@ -66,13 +66,14 @@ def a64View : IsaView A64St := ⟨A64St.pc, A64St.mem, A64St.x⟩
 
 /-- `MachEv.heapView` with the constant area given as `literals` (the image's, the top theorems'
 parameter) instead of through a `Prog`. -/
-def landingView {World : Type} (arch : Arch) (literals : Mem) (ms : MachEv.State World) :
+def landingView {World : Type} (arch : Arch) (literals : ConstArea) (ms : MachEv.State World) :
     HeapView where
   stable a :=
     if ms.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms.m.regs arch.heapReg).toNat then
       Memory.words ms.m.mem a
     else (ms.proc.off a).orElse fun _ => literals a
   bins := ms.proc.bins
+  consts := literals
 
 theorem heapView_eq_landingView {World : Type} (arch : Arch) (prog : MachEv.Prog)
     (ms : MachEv.State World) : MachEv.heapView arch prog ms = landingView arch prog.literals ms :=
@@ -86,7 +87,7 @@ the bytes in native memory at that `RcBinary`'s data pointer (`RcBinary.data`, b
 `RC_BINARY_DATA_OFFSET` = 32, `crates/beamrt/src/binary.rs:216-237`). Without `bins` two ghost
 states that differ only in a payload would both qualify and represent different values, so
 `ReturnLanding.repr` could not hold (G4-try, D4). -/
-structure GhostSub {St World : Type} (V : IsaView St) (arch : Arch) (mabi : Abi) (literals : Mem)
+structure GhostSub {St World : Type} (V : IsaView St) (arch : Arch) (mabi : Abi) (literals : ConstArea)
     (ms : MachEv.State World) (s : St) : Prop where
   mem : V.mem s = ms.m.mem
   ctx : ms.proc.ctxAddr = V.reg s arch.ctxReg
@@ -98,7 +99,7 @@ structure GhostSub {St World : Type} (V : IsaView St) (arch : Arch) (mabi : Abi)
 
 /-- The class and reason of the exception recorded in `ms`'s `ctx` (`MachEv.ExcOf` without the
 trace, which the conclusion does not compare since #1199). -/
-def ExcHead {World : Type} (arch : Arch) (mabi : Abi) (literals : Mem) (ms : MachEv.State World)
+def ExcHead {World : Type} (arch : Arch) (mabi : Abi) (literals : ConstArea) (ms : MachEv.State World)
     (cls : ExcClass) (reason : FullVal) : Prop :=
   mabi.excClassOf (ctxWord mabi ms .excClass) = some cls ∧
     FullRepr (landingView arch literals ms) (ctxWord mabi ms .excReason) reason
@@ -118,7 +119,7 @@ def CodeQuiet {St World : Type} (V : IsaView St) (abi : EventABI St World) (text
 /-- **Q2. The return landing** `ret` (`R-RT-BOOT-RET`; `beamrt_call_xentry`, after `call rsi` /
 `blr x1`, on the three call paths of `BootEntered`). -/
 structure ReturnLanding {St World : Type} (V : IsaView St) (abi : EventABI St World) (arch : Arch)
-    (mabi : Abi) (literals : Mem) (textLength ret : Nat) : Prop where
+    (mabi : Abi) (literals : ConstArea) (textLength ret : Nat) : Prop where
   outside : textLength ≤ ret
   notThunk : ∀ off, ret ≠ externPc off
   /-- At the landing the only marks are the return and the exit. -/
@@ -215,7 +216,7 @@ theorem envEndScope_killed_fetched {St World : Type} {V : IsaView St} {abi : Eve
 `META-RT`): Q1, Q2, Q4 and Q5 (ENV-END) above for the target `V`, the image's text length and relocations, the
 boot frame's landing `ret`, the real `ctx` layout `mabi` and the image's constant area. -/
 structure NativeModel.MarksRuntime {St World : Type} (model : NativeModel St World) (V : IsaView St)
-    (reloc : Nat → String → Prop) (arch : Arch) (mabi : Abi) (literals : Mem)
+    (reloc : Nat → String → Prop) (arch : Arch) (mabi : Abi) (literals : ConstArea)
     (textLength ret : Nat) : Prop where
   quiet : CodeQuiet V model.abi textLength
   landing : ReturnLanding V model.abi arch mabi literals textLength ret

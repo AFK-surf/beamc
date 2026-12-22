@@ -30,7 +30,7 @@ theorem compose_x86_first {World : Type} {obj : Image} {st : Stages} {prod : Pro
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
     (parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block
       st img obj (linkExternal model.link))
-    {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
+    {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
     (env : LoadsImageX86 model funs bootRet literals)
     (agrees : DriverAgrees obj img) (coherent : model.Coherent)
     (litRun : LitSeesOfRun st model.link.dataAddr literals)

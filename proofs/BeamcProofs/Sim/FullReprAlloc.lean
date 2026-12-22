@@ -221,7 +221,7 @@ theorem heapView_le_bump {arch : Arch} {prog : Prog} {s s' : State W}
     (fresh : ∀ a, (s.m.regs arch.heapReg).toNat < a + 8 → a + 8 ≤ (s'.m.regs arch.heapReg).toNat →
       s.proc.youngLo.toNat ≤ a → (s.proc.off a).orElse (fun _ => prog.literals a) = none) :
     (heapView arch prog s).Le (heapView arch prog s') := by
-  refine ⟨fun a x hx => ?_, fun a bs hb => ⟨bs, by simpa [heapView, proc] using hb, List.prefix_refl bs⟩⟩
+  refine ⟨fun a x hx => ?_, fun a bs hb => ⟨bs, by simpa [heapView, proc] using hb, List.prefix_refl bs⟩, rfl⟩
   unfold heapView at hx ⊢
   simp only at hx ⊢
   rw [mem, proc]

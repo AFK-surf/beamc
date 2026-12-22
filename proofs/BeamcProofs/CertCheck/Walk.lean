@@ -490,10 +490,7 @@ variable {lits : certcheck_word.Lits}
 /-- `HeapView.Le` is transitive. -/
 theorem heapViewLe_trans {h1 h2 h3 : BeamcProofs.Sim.HeapView} (a : h1.Le h2) (b : h2.Le h3) :
     h1.Le h3 :=
-  ⟨fun x w hx => b.1 x w (a.1 x w hx), fun x bs hx => by
-    obtain ⟨bs1, h1', p1⟩ := a.2 x bs hx
-    obtain ⟨bs2, h2', p2⟩ := b.2 x bs1 h1'
-    exact ⟨bs2, h2', p1.trans p2⟩⟩
+  a.trans b
 
 /-- **VIEW-PIN along a step without a collection**: the machine's view only grows (no write meets
 it, STORE-REGION; the heap register only rises), so `CohAt` moves to the new view. -/

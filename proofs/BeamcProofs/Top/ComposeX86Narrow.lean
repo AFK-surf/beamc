@@ -203,7 +203,7 @@ theorem compose_x86_narrow {prod : Production} {raw : List (Slice Std.U8)}
     (_run : CertifiedRun prod raw .LinuxX86_64 witness st img)
     (parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block
       st img obj (linkExternal model.link))
-    {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
+    {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
     (guardOf : MachEvInst → MachEv.State World → Prop)
     (env : LoadsImageX86 model funs bootRet literals)
     (_agrees : DriverAgrees obj img) (_coherent : model.Coherent)

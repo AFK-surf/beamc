@@ -207,7 +207,7 @@ structure Prog where
   xret : BitVec 64
   retAddr : Nat → Nat → BitVec 64
   entryRet : BitVec 64
-  literals : Mem
+  literals : ConstArea
   stackRoots : Nat → Nat → Option (List FLoc)
   modAtom : Nat → Nat
   bifOfKey : Nat → Option (Nat × Nat × Nat)
@@ -696,6 +696,7 @@ def heapView (arch : Arch) (prog : Prog) (s : State W) : HeapView where
       Memory.words s.m.mem a
     else (s.proc.off a).orElse fun _ => prog.literals a
   bins := s.proc.bins
+  consts := prog.literals
 
 /-- The pending exception recorded in `ctx`: its class code, its reason word and its trace. -/
 def ExcOf (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (e : Exception) : Prop :=
@@ -1328,8 +1329,8 @@ which `RowSem.holds` can have a successor, nothing about the successor, the trac
 runtime. `THUNK-RETURN` trusts the runtime only at a call whose state meets its row's `pre`
 (`ThunkReturnX86`; AArch64's slot is `True`), and a certified run meets it at every call (`PreHere`).
 Read before `Label`s too (`PreHere`), so no arm reads the op at the pc. Each arm is a
-conjunction a later row condition extends in place; the heap's well-formedness is not here but a
-state invariant (OPEN HEAPWF). Rule for every arm (Fable 12-17): a row whose `writtenSlots`
+conjunction a later row condition extends in place. A map argument's layout is part of its
+`FullRepr` (`flatMap` / `hamtMap`). Rule for every arm (Fable 12-17): a row whose `writtenSlots`
 depend on the calling state (its argument registers) has in its `pre` that the written slots lie in
 the caller's frame (below the save area, 8-aligned): `RowSat`'s frame rule has no successor otherwise
 while beamrt writes and returns. `AbiTable.WellFormed` states it for every machine state at the pc,
@@ -1382,7 +1383,7 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
       (∀ m f arity caps, fv = .fn (.exported m f arity) caps → arity = vals.length →
         resolveMfaPre arch abi prog s m f arity) ∧
       (∀ l caps, fv ≠ .fn (.legacy l) caps)
-      -- the closure being this image's lambda is `HeapWF`'s, not here
+      -- the closure being this image's lambda is not here (OPEN HEAPWF-CLOSURES)
   -- `beamrt_gc_alloc(ctx, need)` reads only `need` (argument 1, any u64) of the argument registers and
   -- returns once `need` words are free (`exports.rs:906-917`); its non-returns (out of memory, a
   -- pending exit after the collection) are `mayExhaust` / `mayExit`, not functions of the state
