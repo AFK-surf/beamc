@@ -135,8 +135,7 @@ theorem walk_match {x xe : WSt} (ch : Relation.ReflTransGen (ContStep (walkBody 
       · rcases src_term_pair ht hsb nb1 with hk | ⟨h1, h2, h3, ⟨ts, ho⟩, m, fn, args, hbif⟩
         · simp only [Prod.mk.injEq] at hk
           exact PairsMatch.keep (q := { ps3 with step := st3 }) hR hk.1 hk.2.1 hk.2.2.1
-        · simp only at ho
-          subst ho
+        · subst ho
           obtain ⟨_, _, _, _, hpb, -, -⟩ := src_term_bif ht hsb hbif
           obtain ⟨ts', bar, m1, m2, m3⟩ := pair_barrier_match hpb
           exact PairsMatch.pair (q := { ps3 with step := st3 }) hR h1 h2 (congrArg (·.1) h3) m1 m2 m3

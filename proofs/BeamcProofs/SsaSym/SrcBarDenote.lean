@@ -14,7 +14,7 @@ namespace BeamcProofs.SsaSym.Ext
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open BeamcProofs.SsaSym
-open BeamcProofs.Spec
+open BeamcProofs.Spec FullMachine
 open BeamcProofs.Opt.Extracted.CoreToFullSsa
 open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations)
 
@@ -22,7 +22,13 @@ theorem recipe_effect_dests {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : L
     {ds : List ssa.ValId} (h : recipe f ins args = .effect ds) :
     verifierDestinations ins = ds ∧ ds.length ≤ 1 ∧ ∀ d n, baseRecipe f ins [] ≠ .pure d (.leaf n) := by
   cases ins <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
-    simp_all [verifierDestinations, baseRecipe]
+    first
+      | (exfalso; simp_all; done)
+      | (simp only [Recipe.effect.injEq] at h
+         subst h
+         refine ⟨by simp_all [verifierDestinations], ?_, fun d n => ?_⟩
+         · first | (simp; done) | (simp_all; done) | (simp_all; omega)
+         · simp only [baseRecipe]; (repeat' split) <;> simp)
 
 theorem recipe_raising_nokey {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat} {d t u}
     (h : recipe f ins args = .raising d t u) :
