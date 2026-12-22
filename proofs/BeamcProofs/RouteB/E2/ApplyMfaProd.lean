@@ -1,5 +1,7 @@
 import BeamcProofs.RouteB.E2.Apply
 import BeamcProofs.RouteB.E2.LookBack
+import BeamcProofs.CertCheck.GcOpening
+import BeamcProofs.CertCheck.TailSteps
 
 /-!
 # E2-APPLYMFA-RESTATE, the producer half: what the resolver's barrier says
@@ -27,6 +29,7 @@ namespace BeamcProofs.RouteB.E2
 
 open BeamcCore.CertCheck
 open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcProofs.CertCheck
 
 variable {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
   {sigs : Slice (Std.U32 × Std.U32)} {atoms : Slice String} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -45,6 +48,64 @@ theorem from_residual_not_ok {α E F : Type} {inst : core.convert.From F E}
 
 theorem lift_eq {α} {x y : α} (h : lift x = ok y) : x = y := by
   first | exact Result.ok_injective h | (simp only [lift] at h; exact Result.ok_injective h)
+
+/-- An admitted target is a row of `f0_builtin` at the names of its atoms. -/
+theorem admitted_builtin_ok {m f n : Std.U32}
+    (h : mach_verify.segprod.admitted_builtin atoms m f n = ok true) :
+    ∃ sm sf dm df,
+      Slice.index_usize atoms (UScalar.cast .Usize m) = ok sm ∧
+      Slice.index_usize atoms (UScalar.cast .Usize f) = ok sf ∧
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
+      mach_verify.linear.table.f0_builtin dm df (UScalar.cast .Usize n) = ok true := by
+  unfold mach_verify.segprod.admitted_builtin at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  split at h
+  · exact absurd (Result.ok_injective h) (by simp)
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  split at h
+  · exact absurd (Result.ok_injective h) (by simp)
+  obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨sm, hsm, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨dm, hdm, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨sf, hsf, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨df, hdf, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i6, hi6, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e4 := lift_eq hi4
+  have e5 := lift_eq hi5
+  have e6 := lift_eq hi6
+  subst e4 e5 e6
+  exact ⟨sm, sf, dm, df, hsm, hsf, hdm, hdf, h⟩
+
+/-- The op at `pos` leaves the function's own frame, at the offset `FrameEnter` set. -/
+theorem own_frame_exit_ok {i : Std.Usize}
+    (h : mach_verify.segprod.own_frame_exit mf i sp = ok true) :
+    mf.ops.val[i.val]? = some (.FrameExit mf.frame_size) ∧ sp.val = -(mf.frame_size.val : Int) := by
+  unfold mach_verify.segprod.own_frame_exit at h
+  obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases mo <;> try exact absurd (Result.ok_injective h) (by simp)
+  rename_i fr
+  try dsimp only at h
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h) (by simp)
+  rename_i hfr
+  subst hfr
+  obtain ⟨j, hj, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨j1, hj1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := lift_eq hj
+  subst e
+  have hv : (UScalar.hcast .I64 mf.frame_size).val = (mf.frame_size.val : Int) :=
+    BeamcProofs.CertCheck.GcOpening.hcast_val mf.frame_size (by scalar_tac)
+  obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+    (IScalar.neg_step (UScalar.hcast .I64 mf.frame_size) (by rw [hv]; scalar_tac))
+  rw [hz] at hj1
+  cases Result.ok_injective hj1
+  have hs : sp = z := by simpa using Result.ok_injective h
+  exact ⟨vidx_some hmo, by rw [hs, hzv, hv]⟩
 
 set_option hygiene false in
 /-- A `from_residual` result is an `Err`, never the step `h` claims. -/
@@ -144,6 +205,17 @@ theorem one_op_applyMfaPacked_barrier {func k0 op : Std.U32} {imm : alloc.vec.Ve
   · -- `TailMfa`: its only `Ok` is `Done`, never a step.
     exfalso
     clear dec hb hk ha1
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    swap
+    · have e := Result.ok_injective h
+      simp at e
+    obtain ⟨i11, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    swap
+    · have e := Result.ok_injective h
+      simp at e
     obtain ⟨⟨r, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
     obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -172,7 +244,6 @@ theorem one_op_applyMfaPacked_barrier {func k0 op : Std.U32} {imm : alloc.vec.Ve
     try dsimp only at h
     obtain ⟨⟨p2, first1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
-    obtain ⟨i11, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨mo, -, h⟩ := (bind_eq_ok _ _ _).mp h
     cases mo <;> try dsimp only at h
     case FrameExit frame =>
@@ -199,23 +270,6 @@ theorem one_op_applyMfaPacked_barrier {func k0 op : Std.U32} {imm : alloc.vec.Ve
   · have e := Result.ok_injective h
     simp at e
   rename_i hb1t
-  obtain ⟨i8, hi8, h⟩ := (bind_eq_ok _ _ _).mp h
-  try dsimp only at h
-  split at h
-  · have e := Result.ok_injective h
-    simp at e
-  obtain ⟨i10, hi10, h⟩ := (bind_eq_ok _ _ _).mp h
-  try dsimp only at h
-  split at h
-  · have e := Result.ok_injective h
-    simp at e
-  obtain ⟨i12, hi12, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨sm, hsm, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨dm, hdm, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨i13, hi13, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨sf, hsf, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨df, hdf, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨i14, hi14, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   swap
@@ -248,16 +302,237 @@ theorem one_op_applyMfaPacked_barrier {func k0 op : Std.U32} {imm : alloc.vec.Ve
     opt_verify.seg.StepKind.Barrier.injEq, and_assoc] at e
   obtain ⟨eop, eimm, eargs, -, -, ep, -, esp, -⟩ := e
   subst eargs ep esp
-  have e12 := lift_eq hi12
-  have e13 := lift_eq hi13
-  have e14 := lift_eq hi14
   have e16 := lift_eq hi16
   have e17 := lift_eq hi17
-  subst e12 e13 e14 e16 e17
+  subst e16 e17
   refine ⟨a1, k, m, f, n, vidx_some ha1, hk, const_before_sound hk, dec, rfl, rfl, hb,
-    (by rw [hb1t] at hb1; exact hb1), ⟨sm, sf, dm, df, hsm, hsf, hdm, hdf, (by rw [hb2t] at hb2; exact hb2)⟩,
+    (by rw [hb1t] at hb1; exact hb1), admitted_builtin_ok (by rw [hb2t] at hb2; exact hb2),
     ⟨ar1, hx⟩, eop.symm, ?_⟩
   rw [← eimm]
   exact two_val hv
+
+/-- **T8, the packed-MFA resolver's tail call (`TailMfa`)**: `resolver; CmpRI cret, 0; Jcc Eq;
+FrameExit; TailJmpInd cret`. The call is `Done`; it decoded `(m, f, n)` as the non-tail one does, the
+target is an admitted builtin, and the `FrameExit` leaves the function's own frame. It pushed three
+steps, linked in a row from `prev`: the `B_CALL_BIF` barrier, the frame exit's reloads
+(`frame_exit_writes`), and the `End` that returns `rets[0]`. -/
+theorem one_op_applyMfaPacked_tail {func k0 : Std.U32}
+    (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func)
+    (hprev : prev = opt_verify.seg.NONE ∨ prev.val < p.steps.val.length)
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc func k0) pos sp start on_path
+      first prev sub = ok (.Ok .Done, p', ar', sp', on', first', prev', sub')) :
+    ∃ a1 k m f n, p.ri.args.val[1]? = some a1 ∧
+      mach_verify.segprod.const_before mf pos a1 = ok (some k) ∧
+      (∃ j, j < pos.val ∧ mf.ops.val[j]? = some (.MovRI a1 k) ∧ NoWriter mf a1 (j + 1) pos.val) ∧
+      MfaDecode k m f n ∧
+      mach_verify.segprod.tail_mfa_at { p with resolved := some (m, f, n), resolver_pos := pos }
+        mf pos = ok true ∧
+      (∃ sm sf dm df,
+        Slice.index_usize atoms (UScalar.cast .Usize m) = ok sm ∧
+        Slice.index_usize atoms (UScalar.cast .Usize f) = ok sf ∧
+        alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
+        alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
+        mach_verify.linear.table.f0_builtin dm df (UScalar.cast .Usize n) = ok true) ∧
+      mf.ops.val[pos.val + 3]? = some (.FrameExit mf.frame_size) ∧
+      sp.val = -(mf.frame_size.val : Int) ∧ sp' = sp ∧
+      ∃ args imm roots ws wx vs r8 nd v b x e ar1 ar2 ar3 ar4,
+        mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1) ∧
+        imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] ∧
+        p.ri.rets.val[0]? = some r8 ∧
+        mach_verify.segprod.call_clobbers
+          { p with resolved := some (m, f, n), resolver_pos := pos } ar1
+          (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 r8])) = ok (ws, ar2) ∧
+        mach_verify.segprod.call_roots
+          { p with resolved := some (m, f, n), resolver_pos := pos } mf ar2 pos sp =
+            ok (roots, ar3) ∧
+        mach_verify.segprod.frame_exit_writes mf ar3 sp (UScalar.hcast .I64 mf.frame_size) =
+          ok (wx, ar4) ∧
+        certcheck_mach.in_reg (UScalar.cast .U32 r8) = ok nd ∧
+        ssa_sym.sym.Arena.intern ar4 nd = ok (v, ar') ∧ vs.val = [v] ∧
+        b.val = p.steps.val.length ∧ x.val = p.steps.val.length + 1 ∧
+        e.val = p.steps.val.length + 2 ∧
+        p'.steps.val.length = p.steps.val.length + 3 ∧
+        p'.steps.val[p.steps.val.length]? = some
+          { SegprodTrace.fresh (.Barrier mach_verify.segprod.B_CALL_BIF imm args roots) ws with
+            next := x } ∧
+        p'.steps.val[p.steps.val.length + 1]? = some
+          { SegprodTrace.fresh .Float wx with next := e } ∧
+        p'.steps.val[p.steps.val.length + 2]? = some
+          (SegprodTrace.fresh .End (alloc.vec.Vec.new _)) ∧
+        p'.ends.val = p.ends.val ++ [(e, .Return vs)] ∧
+        first' = (if first = opt_verify.seg.NONE then b else first) ∧
+        (∀ j, j < p.steps.val.length → j ≠ prev.val → p'.steps.val[j]? = p.steps.val[j]?) ∧
+        (prev ≠ opt_verify.seg.NONE → ∀ a, p.steps.val[prev.val]? = some a →
+          p'.steps.val[prev.val]? = some { a with next := b }) := by
+  unfold mach_verify.segprod.one_op at h
+  try dsimp only at h
+  obtain ⟨t1, ht1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have v1 := u32_max_sub (by unfold mach_verify.segprod.THUNK_CALL_BIF_DIRECT at ht1; exact ht1)
+  have v0 := u32_max_sub (by unfold mach_verify.segprod.THUNK_APPLY_MFA_PACKED at hf; exact hf)
+  split at h
+  · rename_i e
+    exfalso
+    have := congrArg UScalar.val e
+    try simp at v1 v0
+    scalar_tac
+  obtain ⟨t2, ht2, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hf] at ht2
+  cases Result.ok_injective ht2
+  split at h
+  swap
+  · rename_i hne
+    exact absurd rfl hne
+  obtain ⟨a1, ha1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ok1, hk, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases ok1 with
+  | none =>
+    have e := Result.ok_injective h
+    simp at e
+  | some k =>
+  try dsimp only at h
+  obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨m, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨f, hfm, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i6, hi6, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i7, hi7, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨tb, htb, h⟩ := (bind_eq_ok _ _ _).mp h
+  have dec : MfaDecode k m f n := by
+    refine ⟨i4, i6, hi4, hi6, ?_, ?_, ?_⟩
+    · rw [lift_eq hi3]; exact (lift_eq hm).symm
+    · rw [lift_eq hi5]; exact (lift_eq hfm).symm
+    · rw [lift_eq hi7]; exact (lift_eq hn).symm
+  split at h
+  swap
+  · -- the non-tail resolver: an error or its barrier's `Step`, never `Done`
+    exfalso
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    swap
+    · have e := Result.ok_injective h
+      simp at e
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    swap
+    · have e := Result.ok_injective h
+      simp at e
+    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
+    obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+    rcases branch_cases hcf with ⟨val, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+    swap
+    · try dsimp only at h
+      res_close
+    try dsimp only at h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
+    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp at e
+  rename_i htt
+  obtain ⟨ab, hab, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · have e := Result.ok_injective h
+    simp at e
+  rename_i habt
+  obtain ⟨i8, hi8, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ob, hob, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · have e := Result.ok_injective h
+    simp at e
+  rename_i hobt
+  rw [htt] at htb
+  rw [habt] at hab
+  rw [hobt] at hob
+  obtain ⟨hop, hsp⟩ := own_frame_exit_ok hob
+  have hi8v : i8.val = pos.val + 3 := uadd_val' hi8
+  obtain ⟨⟨r, ar1⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases branch_cases hcf with ⟨args, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+  swap
+  · exfalso
+    try dsimp only at h
+    res_close
+  try dsimp only at h
+  obtain ⟨r8, hr8, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨r0, hr0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨s, hs, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ws, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨⟨roots, ar3⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨i10, hi10, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i11, hi11, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨imm, himm, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨r1, p1⟩, hp1, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases branch_cases hcf1 with ⟨b, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+  swap
+  · exfalso
+    try dsimp only at h
+    res_close
+  try dsimp only at h
+  obtain ⟨⟨p2, first1⟩, hl1, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases (vidx_some hmo).symm.trans hop |> Option.some.inj
+  try dsimp only at h
+  obtain ⟨i12, hi12, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨wx, ar4⟩, hwx, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨⟨r2, p3⟩, hp3, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨cf2, hcf2, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases branch_cases hcf2 with ⟨x, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+  swap
+  · exfalso
+    try dsimp only at h
+    res_close
+  try dsimp only at h
+  obtain ⟨⟨p4, first2⟩, hl2, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨nd, hnd, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨v, ar5⟩, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨vs, hvs, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨r3, p5⟩, hp5, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨cf3, hcf3, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases branch_cases hcf3 with ⟨e, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+  swap
+  · exfalso
+    try dsimp only at h
+    res_close
+  try dsimp only at h
+  obtain ⟨⟨p6, first3⟩, hl3, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  have eq := Result.ok_injective h
+  simp only [Prod.mk.injEq, true_and] at eq
+  obtain ⟨rfl, rfl, rfl, -, rfl, -, -⟩ := eq
+  have e0 := lift_eq hr0
+  have es := lift_eq hs
+  have e10 := lift_eq hi10
+  have e11 := lift_eq hi11
+  have e12 := lift_eq hi12
+  subst e0 es e10 e11 e12
+  obtain ⟨c1, c2, c3, c4, c5, c6, c7, c8, -, c10, c11, c12⟩ :=
+    SegprodTrace.push_three hprev hp1 hl1 hp3 hl2 hp5 hl3
+  exact ⟨a1, k, m, f, n, vidx_some ha1, hk, const_before_sound hk, dec, htb,
+    admitted_builtin_ok hab, by rw [← hi8v]; exact hop, hsp, rfl, args, imm, roots, ws, wx, vs, r8,
+    nd, v, b, x, e, ar1, ar2, ar3, ar4, hx, two_val himm, vidx_some hr8, hws, hroots, hwx, hnd, hv,
+    BeamcProofs.CertCheck.SegprodData.one_ok hvs, c1, c2, c3, c4, c5, c6, c7, c8, c10, c11, c12⟩
 
 end BeamcProofs.RouteB.E2

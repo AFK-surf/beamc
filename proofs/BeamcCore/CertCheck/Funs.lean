@@ -62993,6 +62993,340 @@ def mach_verify.segprod.call_ind
             ok (core.result.Result.Err
               mach_verify.segprod.ERR_CALLIND_UNRESOLVED, p)
 
+/-- [beamc_core::mach_verify::segprod::after_packed_resolver]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.after_packed_resolver
+  (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Std.Usize) : Result Bool := do
+  if pos = 0#usize
+  then ok false
+  else
+    let i ← pos - 1#usize
+    let mo ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
+        mf.ops i
+    match mo with
+    | beamc_core.mach.MachOp.Label _ => ok false
+    | beamc_core.mach.MachOp.MovRR _ _ => ok false
+    | beamc_core.mach.MachOp.MovRI _ _ => ok false
+    | beamc_core.mach.MachOp.Load _ _ _ => ok false
+    | beamc_core.mach.MachOp.Store _ _ _ => ok false
+    | beamc_core.mach.MachOp.Lea _ _ _ => ok false
+    | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
+    | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
+    | beamc_core.mach.MachOp.MulOvf _ _ => ok false
+    | beamc_core.mach.MachOp.Shift _ _ _ => ok false
+    | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+    | beamc_core.mach.MachOp.CmpRI _ _ => ok false
+    | beamc_core.mach.MachOp.SetCC _ _ => ok false
+    | beamc_core.mach.MachOp.Jmp _ => ok false
+    | beamc_core.mach.MachOp.Jcc _ _ => ok false
+    | beamc_core.mach.MachOp.DivRem _ => ok false
+    | beamc_core.mach.MachOp.CallFunc func _ =>
+      let i1 ← mach_verify.segprod.THUNK_APPLY_MFA_PACKED
+      ok (func = i1)
+    | beamc_core.mach.MachOp.CallRt _ _ => ok false
+    | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
+    | beamc_core.mach.MachOp.GrowStack _ => ok false
+    | beamc_core.mach.MachOp.FrameEnter _ => ok false
+    | beamc_core.mach.MachOp.FrameExit _ => ok false
+    | beamc_core.mach.MachOp.Ret => ok false
+    | beamc_core.mach.MachOp.Trap => ok false
+    | beamc_core.mach.MachOp.LeaSym _ _ => ok false
+    | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
+    | beamc_core.mach.MachOp.CallInd _ _ => ok false
+    | beamc_core.mach.MachOp.TailJmpInd _ => ok false
+    | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
+    | beamc_core.mach.MachOp.Bswap _ _ => ok false
+    | beamc_core.mach.MachOp.RorRI _ _ => ok false
+    | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
+    | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
+    | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
+    | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
+    | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
+    | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+
+/-- [beamc_core::mach_verify::linear::table::admitted_row]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+def mach_verify.linear.table.admitted_row
+  (e : mach_verify.linear.table.Admitted) (module : Str) (function : Str)
+  (arity : Std.Usize) :
+  Result Bool
+  := do
+  if e.arity = arity
+  then
+    let s ← core.str.Str.as_bytes e.module
+    let s1 ← core.str.Str.as_bytes module
+    let i ← beam.keys.cmp_bytes s s1
+    if i = 0#i32
+    then
+      let s2 ← core.str.Str.as_bytes e.function
+      let s3 ← core.str.Str.as_bytes function
+      let i1 ← beam.keys.cmp_bytes s2 s3
+      ok (i1 = 0#i32)
+    else ok false
+  else ok false
+
+/-- [beamc_core::mach_verify::linear::table::ADMITTED]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.ADMITTED
+  : Array mach_verify.linear.table.Admitted 12#usize :=
+  Array.make 12#usize [
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "get_module_info"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "get_module_info"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "display"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "halt"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "load_nif"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "nif_error"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "exit"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "monotonic_time"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "whereis"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "safe_fixtable"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "alias"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "os"),
+       function := (toStr "system_time"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted)
+    ]
+
+/-- [beamc_core::mach_verify::linear::table::admitted_at]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+def mach_verify.linear.table.admitted_at
+  (index : Std.Usize) (module : Str) (function : Str) (arity : Std.Usize) :
+  Result Bool
+  := do
+  let a ← Array.index_usize mach_verify.linear.table.ADMITTED index
+  mach_verify.linear.table.admitted_row a module function arity
+
+/-- [beamc_core::mach_verify::linear::table::ADMITTED_COUNT]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 12#usize
+
+/-- [beamc_core::mach_verify::linear::table::f0_builtin]: loop body 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def mach_verify.linear.table.f0_builtin_loop.body
+  (module : Str) (function : Str) (arity : Std.Usize) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize Bool)
+  := do
+  if i >= mach_verify.linear.table.ADMITTED_COUNT
+  then ok (done false)
+  else
+    let b ← mach_verify.linear.table.admitted_at i module function arity
+    if b
+    then ok (done true)
+    else let i1 ← i + 1#usize
+         ok (cont i1)
+
+/-- [beamc_core::mach_verify::linear::table::f0_builtin]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.linear.table.f0_builtin_loop
+  (module : Str) (function : Str) (arity : Std.Usize) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun i1 => mach_verify.linear.table.f0_builtin_loop.body module function
+      arity i1)
+    i
+
+/-- [beamc_core::mach_verify::linear::table::f0_builtin]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[reducible]
+def mach_verify.linear.table.f0_builtin
+  (module : Str) (function : Str) (arity : Std.Usize) : Result Bool := do
+  mach_verify.linear.table.f0_builtin_loop module function arity 0#usize
+
+/-- [beamc_core::mach_verify::segprod::admitted_builtin]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.admitted_builtin
+  (atoms : Slice String) (m : Std.U32) (f : Std.U32) (n : Std.U32) :
+  Result Bool
+  := do
+  let i ← lift (UScalar.cast .Usize m)
+  let i1 := Slice.len atoms
+  if i >= i1
+  then ok false
+  else
+    let i2 ← lift (UScalar.cast .Usize f)
+    let i3 := Slice.len atoms
+    if i2 >= i3
+    then ok false
+    else
+      let i4 ← lift (UScalar.cast .Usize m)
+      let s ← Slice.index_usize atoms i4
+      let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
+      let i5 ← lift (UScalar.cast .Usize f)
+      let s2 ← Slice.index_usize atoms i5
+      let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
+      let i6 ← lift (UScalar.cast .Usize n)
+      mach_verify.linear.table.f0_builtin s1 s3 i6
+
+/-- [beamc_core::mach_verify::segprod::own_frame_exit]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.own_frame_exit
+  (mf : BeamcCore.Mach.mach.PhysMachFunction) («at» : Std.Usize) (sp : Std.I64) :
+  Result Bool
+  := do
+  let mo ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
+      mf.ops «at»
+  match mo with
+  | beamc_core.mach.MachOp.Label _ => ok false
+  | beamc_core.mach.MachOp.MovRR _ _ => ok false
+  | beamc_core.mach.MachOp.MovRI _ _ => ok false
+  | beamc_core.mach.MachOp.Load _ _ _ => ok false
+  | beamc_core.mach.MachOp.Store _ _ _ => ok false
+  | beamc_core.mach.MachOp.Lea _ _ _ => ok false
+  | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
+  | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
+  | beamc_core.mach.MachOp.MulOvf _ _ => ok false
+  | beamc_core.mach.MachOp.Shift _ _ _ => ok false
+  | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+  | beamc_core.mach.MachOp.CmpRI _ _ => ok false
+  | beamc_core.mach.MachOp.SetCC _ _ => ok false
+  | beamc_core.mach.MachOp.Jmp _ => ok false
+  | beamc_core.mach.MachOp.Jcc _ _ => ok false
+  | beamc_core.mach.MachOp.DivRem _ => ok false
+  | beamc_core.mach.MachOp.CallFunc _ _ => ok false
+  | beamc_core.mach.MachOp.CallRt _ _ => ok false
+  | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
+  | beamc_core.mach.MachOp.GrowStack _ => ok false
+  | beamc_core.mach.MachOp.FrameEnter _ => ok false
+  | beamc_core.mach.MachOp.FrameExit frame =>
+    if frame = mf.frame_size
+    then
+      let i ← lift (UScalar.hcast .I64 mf.frame_size)
+      let i1 ← -. i
+      ok (sp = i1)
+    else ok false
+  | beamc_core.mach.MachOp.Ret => ok false
+  | beamc_core.mach.MachOp.Trap => ok false
+  | beamc_core.mach.MachOp.LeaSym _ _ => ok false
+  | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
+  | beamc_core.mach.MachOp.CallInd _ _ => ok false
+  | beamc_core.mach.MachOp.TailJmpInd _ => ok false
+  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
+  | beamc_core.mach.MachOp.Bswap _ _ => ok false
+  | beamc_core.mach.MachOp.RorRI _ _ => ok false
+  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
+  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
+  | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
+  | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
+  | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
+  | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+
 /-- [beamc_core::mach_verify::segprod::tail_mfa_at]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.tail_mfa_at
@@ -63692,6 +64026,12 @@ def mach_verify.segprod.addr
     let (k, ar2) ← ssa_sym.sym.Arena.imm ar1 i1
     ssa_sym.sym.Arena.add ar2 b k false
 
+/-- [beamc_core::mach_verify::segprod::ERR_PACKED_MFA_TAIL]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_PACKED_MFA_TAIL : Std.U16 := 26#u16
+
 /-- [beamc_core::mach_verify::segprod::ERR_PACKED_MFA_NONTAIL]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
     Visibility: public -/
@@ -63755,209 +64095,6 @@ def mach_verify.segprod.THUNK_CALL_BIF_DIRECT : Result Std.U32 :=
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.segprod.B_CALL_DIRECT : Std.U32 := 1#u32
-
-/-- [beamc_core::mach_verify::linear::table::admitted_row]:
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
-def mach_verify.linear.table.admitted_row
-  (e : mach_verify.linear.table.Admitted) (module : Str) (function : Str)
-  (arity : Std.Usize) :
-  Result Bool
-  := do
-  if e.arity = arity
-  then
-    let s ← core.str.Str.as_bytes e.module
-    let s1 ← core.str.Str.as_bytes module
-    let i ← beam.keys.cmp_bytes s s1
-    if i = 0#i32
-    then
-      let s2 ← core.str.Str.as_bytes e.function
-      let s3 ← core.str.Str.as_bytes function
-      let i1 ← beam.keys.cmp_bytes s2 s3
-      ok (i1 = 0#i32)
-    else ok false
-  else ok false
-
-/-- [beamc_core::mach_verify::linear::table::ADMITTED]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.linear.table.ADMITTED
-  : Array mach_verify.linear.table.Admitted 12#usize :=
-  Array.make 12#usize [
-    ({
-       module := (toStr "erlang"),
-       function := (toStr "get_module_info"),
-       arity := 1#usize,
-       footprint := mach_verify.linear.table.FP_WORLD,
-       collects := true,
-       suspends := false,
-       may_exit := true,
-       fetch_local := true
-     } : mach_verify.linear.table.Admitted),
-    ({
-       module := (toStr "erlang"),
-       function := (toStr "get_module_info"),
-       arity := 2#usize,
-       footprint := mach_verify.linear.table.FP_WORLD,
-       collects := true,
-       suspends := false,
-       may_exit := true,
-       fetch_local := true
-     } : mach_verify.linear.table.Admitted),
-    ({
-       module := (toStr "erlang"),
-       function := (toStr "display"),
-       arity := 1#usize,
-       footprint := mach_verify.linear.table.FP_WORLD,
-       collects := true,
-       suspends := false,
-       may_exit := true,
-       fetch_local := true
-     } : mach_verify.linear.table.Admitted),
-    ({
-       module := (toStr "erlang"),
-       function := (toStr "halt"),
-       arity := 2#usize,
-       footprint := mach_verify.linear.table.FP_WORLD,
-       collects := true,
-       suspends := false,
-       may_exit := true,
-       fetch_local := true
-     } : mach_verify.linear.table.Admitted),
-    ({
-       module := (toStr "erlang"),
-       function := (toStr "load_nif"),
-       arity := 2#usize,
-       footprint := mach_verify.linear.table.FP_WORLD,
-       collects := true,
-       suspends := false,
-       may_exit := true,
-       fetch_local := true
-     } : mach_verify.linear.table.Admitted),
-    ({
-       module := (toStr "erlang"),
-       function := (toStr "nif_error"),
-       arity := 1#usize,
-       footprint := mach_verify.linear.table.FP_WORLD,
-       collects := true,
-       suspends := false,
-       may_exit := true,
-       fetch_local := true
-     } : mach_verify.linear.table.Admitted),
-    ({
-       module := (toStr "erlang"),
-       function := (toStr "exit"),
-       arity := 1#usize,
-       footprint := mach_verify.linear.table.FP_WORLD,
-       collects := true,
-       suspends := false,
-       may_exit := true,
-       fetch_local := true
-     } : mach_verify.linear.table.Admitted),
-    ({
-       module := (toStr "erlang"),
-       function := (toStr "monotonic_time"),
-       arity := 1#usize,
-       footprint := mach_verify.linear.table.FP_WORLD,
-       collects := true,
-       suspends := false,
-       may_exit := true,
-       fetch_local := true
-     } : mach_verify.linear.table.Admitted),
-    ({
-       module := (toStr "ets"),
-       function := (toStr "whereis"),
-       arity := 1#usize,
-       footprint := mach_verify.linear.table.FP_WORLD,
-       collects := true,
-       suspends := false,
-       may_exit := true,
-       fetch_local := true
-     } : mach_verify.linear.table.Admitted),
-    ({
-       module := (toStr "ets"),
-       function := (toStr "safe_fixtable"),
-       arity := 2#usize,
-       footprint := mach_verify.linear.table.FP_WORLD,
-       collects := true,
-       suspends := false,
-       may_exit := true,
-       fetch_local := true
-     } : mach_verify.linear.table.Admitted),
-    ({
-       module := (toStr "erlang"),
-       function := (toStr "alias"),
-       arity := 1#usize,
-       footprint := mach_verify.linear.table.FP_WORLD,
-       collects := true,
-       suspends := false,
-       may_exit := true,
-       fetch_local := true
-     } : mach_verify.linear.table.Admitted),
-    ({
-       module := (toStr "os"),
-       function := (toStr "system_time"),
-       arity := 1#usize,
-       footprint := mach_verify.linear.table.FP_WORLD,
-       collects := true,
-       suspends := false,
-       may_exit := true,
-       fetch_local := true
-     } : mach_verify.linear.table.Admitted)
-    ]
-
-/-- [beamc_core::mach_verify::linear::table::admitted_at]:
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
-def mach_verify.linear.table.admitted_at
-  (index : Std.Usize) (module : Str) (function : Str) (arity : Std.Usize) :
-  Result Bool
-  := do
-  let a ← Array.index_usize mach_verify.linear.table.ADMITTED index
-  mach_verify.linear.table.admitted_row a module function arity
-
-/-- [beamc_core::mach_verify::linear::table::ADMITTED_COUNT]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 12#usize
-
-/-- [beamc_core::mach_verify::linear::table::f0_builtin]: loop body 0:
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def mach_verify.linear.table.f0_builtin_loop.body
-  (module : Str) (function : Str) (arity : Std.Usize) (i : Std.Usize) :
-  Result (ControlFlow Std.Usize Bool)
-  := do
-  if i >= mach_verify.linear.table.ADMITTED_COUNT
-  then ok (done false)
-  else
-    let b ← mach_verify.linear.table.admitted_at i module function arity
-    if b
-    then ok (done true)
-    else let i1 ← i + 1#usize
-         ok (cont i1)
-
-/-- [beamc_core::mach_verify::linear::table::f0_builtin]: loop 0:
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[rust_loop]
-def mach_verify.linear.table.f0_builtin_loop
-  (module : Str) (function : Str) (arity : Std.Usize) (i : Std.Usize) :
-  Result Bool
-  := do
-  loop
-    (fun i1 => mach_verify.linear.table.f0_builtin_loop.body module function
-      arity i1)
-    i
-
-/-- [beamc_core::mach_verify::linear::table::f0_builtin]:
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
-    Visibility: public -/
-@[reducible]
-def mach_verify.linear.table.f0_builtin
-  (module : Str) (function : Str) (arity : Std.Usize) : Result Bool := do
-  mach_verify.linear.table.f0_builtin_loop module function arity 0#usize
 
 /-- [beamc_core::mach_verify::segprod::one_op]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -64240,16 +64377,42 @@ def mach_verify.segprod.one_op
     ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
       opt_verify.seg.StepKind.Float v), p, ar3, sp, on_path, first, prev, sub)
   | beamc_core.mach.MachOp.CmpRI a imm =>
-    let (x, ar1) ← mach_verify.segprod.reg p ar a sp
-    let i ← lift (IScalar.cast .I64 imm)
-    let i1 ← lift (IScalar.hcast .U64 i)
-    let (y, ar2) ← ssa_sym.sym.Arena.imm ar1 i1
-    let (fl, ar3) ← ssa_sym.sym.Arena.intern ar2 (BeamcCore.Opt.ssa_sym.sym.Node.Sub x y)
-    let v ←
-      mach_verify.segprod.one ({ loc := opt_verify.seg.Loc.Flags, val := fl } :
-        opt_verify.seg.Write)
-    ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
-      opt_verify.seg.StepKind.Float v), p, ar3, sp, on_path, first, prev, sub)
+    let b ← mach_verify.segprod.after_packed_resolver mf pos
+    if b
+    then
+      let i ← pos - 1#usize
+      let b1 ← mach_verify.segprod.resolver_call_at p mf i
+      if b1
+      then
+        let i1 ← pos + 1#usize
+        ok (core.result.Result.Ok (mach_verify.segprod.Op.Goto i1), p, ar, sp,
+          on_path, first, prev, sub)
+      else
+        let (x, ar1) ← mach_verify.segprod.reg p ar a sp
+        let i1 ← lift (IScalar.cast .I64 imm)
+        let i2 ← lift (IScalar.hcast .U64 i1)
+        let (y, ar2) ← ssa_sym.sym.Arena.imm ar1 i2
+        let (fl, ar3) ←
+          ssa_sym.sym.Arena.intern ar2 (BeamcCore.Opt.ssa_sym.sym.Node.Sub x y)
+        let v ←
+          mach_verify.segprod.one
+            ({ loc := opt_verify.seg.Loc.Flags, val := fl } :
+            opt_verify.seg.Write)
+        ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+          opt_verify.seg.StepKind.Float v), p, ar3, sp, on_path, first, prev,
+          sub)
+    else
+      let (x, ar1) ← mach_verify.segprod.reg p ar a sp
+      let i ← lift (IScalar.cast .I64 imm)
+      let i1 ← lift (IScalar.hcast .U64 i)
+      let (y, ar2) ← ssa_sym.sym.Arena.imm ar1 i1
+      let (fl, ar3) ← ssa_sym.sym.Arena.intern ar2 (BeamcCore.Opt.ssa_sym.sym.Node.Sub x y)
+      let v ←
+        mach_verify.segprod.one ({ loc := opt_verify.seg.Loc.Flags, val := fl }
+          : opt_verify.seg.Write)
+      ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+        opt_verify.seg.StepKind.Float v), p, ar3, sp, on_path, first, prev,
+        sub)
   | beamc_core.mach.MachOp.SetCC cond dst =>
     let n ← certcheck_mach.in_flags
     let (f, ar1) ← ssa_sym.sym.Arena.intern ar n
@@ -64365,812 +64528,839 @@ def mach_verify.segprod.one_op
               pos
           if b
           then
-            let (r, ar1) ← mach_verify.segprod.xreg_words ar n
-            let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-            match cf with
-            | core.ops.control_flow.ControlFlow.Continue val =>
-              let i8 ←
-                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                  Std.U8) p.ri.rets 0#usize
-              let r0 ← lift (UScalar.cast .U32 i8)
-              let s ← lift (Array.to_slice (Array.make 1#usize [ r0 ]))
-              let (ws, ar2) ←
-                mach_verify.segprod.call_clobbers
-                  { p with resolved := (some (m, f, n)), resolver_pos := pos }
-                  ar1 s
-              let (roots, ar3) ←
-                mach_verify.segprod.call_roots
-                  { p with resolved := (some (m, f, n)), resolver_pos := pos }
-                  mf ar2 pos sp
-              let i9 ← lift (UScalar.cast .U64 m)
-              let i10 ← lift (UScalar.cast .U64 f)
-              let v ← mach_verify.segprod.two i9 i10
-              let (r1, p1) ←
-                mach_verify.segprod.push_step
-                  { p with resolved := (some (m, f, n)), resolver_pos := pos }
-                  (opt_verify.seg.StepKind.Barrier
-                  mach_verify.segprod.B_CALL_BIF v val roots) ws
-              let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-              match cf1 with
-              | core.ops.control_flow.ControlFlow.Continue val1 =>
-                let (p2, first1) ←
-                  mach_verify.segprod.link p1 first prev val1
-                let i11 ← pos + 3#usize
-                let mo ←
-                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                    beamc_core.mach.MachOp) mf.ops i11
-                match mo with
-                | beamc_core.mach.MachOp.Label _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
+            let b1 ← mach_verify.segprod.admitted_builtin atoms m f n
+            if b1
+            then
+              let i8 ← pos + 3#usize
+              let b2 ← mach_verify.segprod.own_frame_exit mf i8 sp
+              if b2
+              then
+                let (r, ar1) ← mach_verify.segprod.xreg_words ar n
+                let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+                match cf with
+                | core.ops.control_flow.ControlFlow.Continue val =>
+                  let i9 ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      Std.U8) p.ri.rets 0#usize
+                  let r0 ← lift (UScalar.cast .U32 i9)
+                  let s ← lift (Array.to_slice (Array.make 1#usize [ r0 ]))
+                  let (ws, ar2) ←
+                    mach_verify.segprod.call_clobbers
+                      {
+                        p
+                          with
+                          resolved := (some (m, f, n)), resolver_pos := pos
+                      } ar1 s
+                  let (roots, ar3) ←
+                    mach_verify.segprod.call_roots
+                      {
+                        p
+                          with
+                          resolved := (some (m, f, n)), resolver_pos := pos
+                      } mf ar2 pos sp
+                  let i10 ← lift (UScalar.cast .U64 m)
+                  let i11 ← lift (UScalar.cast .U64 f)
+                  let v ← mach_verify.segprod.two i10 i11
+                  let (r1, p1) ←
+                    mach_verify.segprod.push_step
+                      {
+                        p
+                          with
+                          resolved := (some (m, f, n)), resolver_pos := pos
+                      } (opt_verify.seg.StepKind.Barrier
+                      mach_verify.segprod.B_CALL_BIF v val roots) ws
+                  let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+                  match cf1 with
+                  | core.ops.control_flow.ControlFlow.Continue val1 =>
+                    let (p2, first1) ←
+                      mach_verify.segprod.link p1 first prev val1
+                    let mo ←
+                      alloc.vec.Vec.index
+                        (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
+                        mf.ops i8
+                    match mo with
+                    | beamc_core.mach.MachOp.Label _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.MovRR _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.MovRI _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.Load _ _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.Store _ _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.Lea _ _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.AluRR _ _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.AluRI _ _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.MulOvf _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.Shift _ _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.CmpRR _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.CmpRI _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.SetCC _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.Jmp _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.Jcc _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.DivRem _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.CallFunc _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.CallRt _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.TailJmpFunc _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.GrowStack _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.FrameEnter _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.FrameExit frame =>
+                      let i12 ← lift (UScalar.hcast .I64 frame)
+                      let (ws1, ar4) ←
+                        mach_verify.segprod.frame_exit_writes mf ar3 sp i12
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_step p2
+                          opt_verify.seg.StepKind.Float ws1
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        let n1 ← certcheck_mach.in_reg r0
+                        let (v1, ar5) ← ssa_sym.sym.Arena.intern ar4 n1
+                        let v2 ← mach_verify.segprod.one v1
+                        let (r3, p5) ←
+                          mach_verify.segprod.push_end p4
+                            (opt_verify.seg.SegEnd.Return v2)
+                        let cf3 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r3
+                        match cf3 with
+                        | core.ops.control_flow.ControlFlow.Continue val3 =>
+                          let (p6, first3) ←
+                            mach_verify.segprod.link p5 first2 val2 val3
+                          ok (core.result.Result.Ok
+                            mach_verify.segprod.Op.Done, p6, ar5, sp, on_path,
+                            first3, val2, sub)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r4 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              mach_verify.segprod.Op (core.convert.FromSame
+                              Std.U16) residual
+                          ok (r4, p5, ar5, sp, on_path, first2, val2, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.Ret =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.Trap =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.LeaSym _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.PrimDesc _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.CallInd _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.TailJmpInd _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.LoadIdx _ _ _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.Bswap _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.RorRI _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.FloatBin _ _ _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.FloatSqrt _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.FloatNeg _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.IntToFloat _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.FloatToInt _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
+                    | beamc_core.mach.MachOp.FloatCmp _ _ =>
+                      let n1 ← certcheck_mach.in_reg r0
+                      let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
+                      let v2 ← mach_verify.segprod.one v1
+                      let (r2, p3) ←
+                        mach_verify.segprod.push_end p2
+                          (opt_verify.seg.SegEnd.Return v2)
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (p4, first2) ←
+                          mach_verify.segprod.link p3 first1 val1 val2
+                        ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
+                          p4, ar4, sp, on_path, first2, val1, sub)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            mach_verify.segprod.Op (core.convert.FromSame
+                            Std.U16) residual
+                        ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
                   | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
+                    let r2 ←
                       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                         mach_verify.segprod.Op (core.convert.FromSame Std.U16)
                         residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.MovRR _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.MovRI _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.Load _ _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.Store _ _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.Lea _ _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.AluRR _ _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.AluRI _ _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.MulOvf _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.Shift _ _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.CmpRR _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.CmpRI _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.SetCC _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.Jmp _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.Jcc _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.DivRem _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.CallFunc _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.CallRt _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.TailJmpFunc _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.GrowStack _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.FrameEnter _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.FrameExit frame =>
-                  let i12 ← lift (UScalar.hcast .I64 frame)
-                  let (ws1, ar4) ←
-                    mach_verify.segprod.frame_exit_writes mf ar3 sp i12
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_step p2
-                      opt_verify.seg.StepKind.Float ws1
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    let n1 ← certcheck_mach.in_reg r0
-                    let (v1, ar5) ← ssa_sym.sym.Arena.intern ar4 n1
-                    let v2 ← mach_verify.segprod.one v1
-                    let (r3, p5) ←
-                      mach_verify.segprod.push_end p4
-                        (opt_verify.seg.SegEnd.Return v2)
-                    let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                    match cf3 with
-                    | core.ops.control_flow.ControlFlow.Continue val3 =>
-                      let (p6, first3) ←
-                        mach_verify.segprod.link p5 first2 val2 val3
-                      ok (core.result.Result.Ok mach_verify.segprod.Op.Done,
-                        p6, ar5, sp, on_path, first3, val2, sub)
-                    | core.ops.control_flow.ControlFlow.Break residual =>
-                      let r4 ←
-                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                          mach_verify.segprod.Op (core.convert.FromSame
-                          Std.U16) residual
-                      ok (r4, p5, ar5, sp, on_path, first2, val2, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.Ret =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.Trap =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.LeaSym _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.PrimDesc _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.CallInd _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.TailJmpInd _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.LoadIdx _ _ _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.Bswap _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.RorRI _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.FloatBin _ _ _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.FloatSqrt _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.FloatNeg _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.IntToFloat _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.FloatToInt _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-                | beamc_core.mach.MachOp.FloatCmp _ _ =>
-                  let n1 ← certcheck_mach.in_reg r0
-                  let (v1, ar4) ← ssa_sym.sym.Arena.intern ar3 n1
-                  let v2 ← mach_verify.segprod.one v1
-                  let (r2, p3) ←
-                    mach_verify.segprod.push_end p2
-                      (opt_verify.seg.SegEnd.Return v2)
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    let (p4, first2) ←
-                      mach_verify.segprod.link p3 first1 val1 val2
-                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p4,
-                      ar4, sp, on_path, first2, val1, sub)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                        residual
-                    ok (r3, p3, ar4, sp, on_path, first1, val1, sub)
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r2 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                    residual
-                ok (r2, p1, ar3, sp, on_path, first, prev, sub)
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              let r1 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  mach_verify.segprod.Op (core.convert.FromSame Std.U16)
-                  residual
-              ok (r1,
+                    ok (r2, p1, ar3, sp, on_path, first, prev, sub)
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r1 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                      residual
+                  ok (r1,
+                    { p with resolved := (some (m, f, n)), resolver_pos := pos
+                    }, ar1, sp, on_path, first, prev, sub)
+              else
+                ok (core.result.Result.Err mach_verify.segprod.ERR_FRAME,
+                  { p with resolved := (some (m, f, n)), resolver_pos := pos },
+                  ar, sp, on_path, first, prev, sub)
+            else
+              ok (core.result.Result.Err
+                mach_verify.segprod.ERR_PACKED_MFA_TAIL,
                 { p with resolved := (some (m, f, n)), resolver_pos := pos },
-                ar1, sp, on_path, first, prev, sub)
+                ar, sp, on_path, first, prev, sub)
           else
             let b1 ←
               mach_verify.segprod.resolver_call_at
@@ -65178,91 +65368,53 @@ def mach_verify.segprod.one_op
                 pos
             if b1
             then
-              let i8 ← lift (UScalar.cast .Usize m)
-              let i9 := Slice.len atoms
-              if i8 >= i9
+              let b2 ← mach_verify.segprod.admitted_builtin atoms m f n
+              if b2
               then
-                ok (core.result.Result.Err
-                  mach_verify.segprod.ERR_PACKED_MFA_NONTAIL,
-                  { p with resolved := (some (m, f, n)), resolver_pos := pos },
-                  ar, sp, on_path, first, prev, sub)
-              else
-                let i10 ← lift (UScalar.cast .Usize f)
-                let i11 := Slice.len atoms
-                if i10 >= i11
-                then
-                  ok (core.result.Result.Err
-                    mach_verify.segprod.ERR_PACKED_MFA_NONTAIL,
-                    { p with resolved := (some (m, f, n)), resolver_pos := pos
-                    }, ar, sp, on_path, first, prev, sub)
-                else
-                  let i12 ← lift (UScalar.cast .Usize m)
-                  let s ← Slice.index_usize atoms i12
-                  let s1 ←
-                    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
-                  let i13 ← lift (UScalar.cast .Usize f)
-                  let s2 ← Slice.index_usize atoms i13
-                  let s3 ←
-                    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
-                  let i14 ← lift (UScalar.cast .Usize n)
-                  let b2 ← mach_verify.linear.table.f0_builtin s1 s3 i14
-                  if b2
-                  then
-                    let (r, ar1) ← mach_verify.segprod.xreg_words ar n
-                    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-                    match cf with
-                    | core.ops.control_flow.ControlFlow.Continue val =>
-                      let i15 ←
-                        alloc.vec.Vec.index
-                          (core.slice.index.SliceIndexUsizeSlice Std.U8)
-                          p.ri.rets 0#usize
-                      let r0 ← lift (UScalar.cast .U32 i15)
-                      let s4 ←
-                        lift (Array.to_slice (Array.make 1#usize [ r0 ]))
-                      let (ws, ar2) ←
-                        mach_verify.segprod.call_clobbers
-                          {
-                            p
-                              with
-                              resolved := (some (m, f, n)), resolver_pos := pos
-                          } ar1 s4
-                      let (roots, ar3) ←
-                        mach_verify.segprod.call_roots
-                          {
-                            p
-                              with
-                              resolved := (some (m, f, n)), resolver_pos := pos
-                          } mf ar2 pos sp
-                      let i16 ← lift (UScalar.cast .U64 m)
-                      let i17 ← lift (UScalar.cast .U64 f)
-                      let v ← mach_verify.segprod.two i16 i17
-                      ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
-                        (opt_verify.seg.StepKind.Barrier
-                        mach_verify.segprod.B_CALL_BIF v val roots) ws),
-                        {
-                          p
-                            with
-                            resolved := (some (m, f, n)), resolver_pos := pos
-                        }, ar3, sp, on_path, first, prev, sub)
-                    | core.ops.control_flow.ControlFlow.Break residual =>
-                      let r1 ←
-                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                          mach_verify.segprod.Op (core.convert.FromSame
-                          Std.U16) residual
-                      ok (r1,
-                        {
-                          p
-                            with
-                            resolved := (some (m, f, n)), resolver_pos := pos
-                        }, ar1, sp, on_path, first, prev, sub)
-                  else
-                    ok (core.result.Result.Err
-                      mach_verify.segprod.ERR_PACKED_MFA_NONTAIL,
+                let (r, ar1) ← mach_verify.segprod.xreg_words ar n
+                let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+                match cf with
+                | core.ops.control_flow.ControlFlow.Continue val =>
+                  let i8 ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      Std.U8) p.ri.rets 0#usize
+                  let r0 ← lift (UScalar.cast .U32 i8)
+                  let s ← lift (Array.to_slice (Array.make 1#usize [ r0 ]))
+                  let (ws, ar2) ←
+                    mach_verify.segprod.call_clobbers
                       {
                         p
                           with
                           resolved := (some (m, f, n)), resolver_pos := pos
-                      }, ar, sp, on_path, first, prev, sub)
+                      } ar1 s
+                  let (roots, ar3) ←
+                    mach_verify.segprod.call_roots
+                      {
+                        p
+                          with
+                          resolved := (some (m, f, n)), resolver_pos := pos
+                      } mf ar2 pos sp
+                  let i9 ← lift (UScalar.cast .U64 m)
+                  let i10 ← lift (UScalar.cast .U64 f)
+                  let v ← mach_verify.segprod.two i9 i10
+                  ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+                    (opt_verify.seg.StepKind.Barrier
+                    mach_verify.segprod.B_CALL_BIF v val roots) ws),
+                    { p with resolved := (some (m, f, n)), resolver_pos := pos
+                    }, ar3, sp, on_path, first, prev, sub)
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r1 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                      residual
+                  ok (r1,
+                    { p with resolved := (some (m, f, n)), resolver_pos := pos
+                    }, ar1, sp, on_path, first, prev, sub)
+              else
+                ok (core.result.Result.Err
+                  mach_verify.segprod.ERR_PACKED_MFA_NONTAIL,
+                  { p with resolved := (some (m, f, n)), resolver_pos := pos },
+                  ar, sp, on_path, first, prev, sub)
             else
               ok (core.result.Result.Err
                 mach_verify.segprod.ERR_CALLIND_UNRESOLVED,
