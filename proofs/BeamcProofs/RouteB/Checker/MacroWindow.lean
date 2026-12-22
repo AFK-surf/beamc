@@ -168,7 +168,7 @@ structure ProducerOf (P : WProg World) : Prop where
 theorem window_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat}
     (hin : InLen τ.len j) (hw : InWindow P τ.st j) :
     (τ.st j).outcome = .running ∧ P.tbl.calleeAt P.prog (τ.st j).func (τ.st j).m.pc = none := by
-  obtain ⟨i, hij, hj4, ⟨hcal, q, hq, hshape⟩, hret⟩ := hw
+  obtain ⟨i, hij, hj4, ⟨⟨hcal, q, hq, hshape⟩, hret⟩, -⟩ := hw
   have s0' := τ.step i (hin.le (by omega))
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal s0'
   unfold MachEv.RowSat at hrow
@@ -275,9 +275,9 @@ theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
     · simp only [opOf] at hop
       simp [MachEv.AbiTable.calleeAt, hop] at hc
   by_cases hw : InWindow P τ.st (i + 1)
-  · obtain ⟨i0, h1, h2, hr⟩ := hw
+  · obtain ⟨i0, h1, h2, hr, h3⟩ := hw
     rcases Nat.lt_or_ge i0 i with h | h
-    · have := (window_state hP hi ⟨i0, h, by omega, hr⟩).2
+    · have := (window_state hP hi ⟨i0, h, by omega, hr, fun ht => by have := h3 ht; omega⟩).2
       rw [hc] at this; cases this
     · obtain rfl : i0 = i := by omega
       exact .inr hr
@@ -324,18 +324,22 @@ theorem settles_of {σ0 : State World} (hP : ProducerOf P)
       MachEv.CanStep P.arch mabi P.prog P.tbl (τ.st j)) : Settles F := by
   have go : ∀ d (τ : Traj (edgeW P mabi) s0) (i j : Nat), i < j → j + d = i + 4 →
       InLen τ.len j → Resolved P τ.st i →
-      ∃ τ' : Traj (edgeW P mabi) s0, InLen τ'.len (i + 4) ∧ Resolved P τ'.st i ∧
-        BeamcProofs.Opt.FullPassSound.eraseInternalEvents (runEvents τ'.ev (i + 4)) =
+      ∃ (τ' : Traj (edgeW P mabi) s0) (k' : Nat), InLen τ'.len k' ∧ AfterWindow P τ'.st k' ∧
+        BeamcProofs.Opt.FullPassSound.eraseInternalEvents (runEvents τ'.ev k') =
           BeamcProofs.Opt.FullPassSound.eraseInternalEvents (runEvents τ.ev j) := by
     intro d
     induction d with
     | zero =>
       intro τ i j _ hj hin hr
       obtain rfl : j = i + 4 := by omega
-      exact ⟨τ, hin, hr, rfl⟩
+      exact ⟨τ, i + 4, hin, ⟨i, hr, .inl rfl⟩, rfl⟩
     | succ d ih =>
       intro τ i j hij hj hin hr
-      obtain ⟨run, off⟩ := window_state hP hin ⟨i, hij, by omega, hr⟩
+      by_cases ht : j = i + 3 ∧ AtTailResolver P (τ.st i)
+      · exact ⟨τ, j, hin, ⟨i, hr, .inr ht⟩, rfl⟩
+      obtain ⟨run, off⟩ := window_state hP hin ⟨i, hij, by omega, hr, fun h => by
+        by_contra hge
+        exact ht ⟨by omega, h⟩⟩
       obtain ⟨tr, t, e⟩ := can τ j hin run off P.runtime
       have quiet := silent_off e off
       subst quiet
@@ -344,14 +348,14 @@ theorem settles_of {σ0 : State World} (hP : ProducerOf P)
         refine ⟨?_, ?_⟩
         · rw [hst i (by omega)]; exact hr.1
         · rw [hst (i + 1) (by omega)]; exact hr.2
-      obtain ⟨τ2, h1, h2, h3⟩ := ih τ1 i (j + 1) (by omega) (by omega)
+      obtain ⟨τ2, k', h1, h2, h3⟩ := ih τ1 i (j + 1) (by omega) (by omega)
         (by rw [hlen]; intro n hn; cases hn; exact Nat.le_refl _) hr1
-      refine ⟨τ2, h1, h2, h3.trans ?_⟩
+      refine ⟨τ2, k', h1, h2, h3.trans ?_⟩
       rw [runEvents_succ, hj1, List.append_nil, runEvents_congr j hev]
   intro τ j hin hw
-  obtain ⟨i, hij, hj4, hr⟩ := hw
-  obtain ⟨τ', h1, h2, h3⟩ := go (i + 4 - j) τ i j hij (by omega) hin hr
-  exact ⟨τ', i + 4, h1, b_of_afterWindow (hF τ') h2, h3⟩
+  obtain ⟨i, hij, hj4, hr, -⟩ := hw
+  obtain ⟨τ', k', h1, h2, h3⟩ := go (i + 4 - j) τ i j hij (by omega) hin hr
+  exact ⟨τ', k', h1, by rw [(hF τ').bounds]; exact .inr (.inr (.inl h2)), h3⟩
 
 /-- **What a walk boundary comes to** (`toCall`): over the ops the producer absorbs, the run comes to
 a producer call, to the end of its activation, to an unwinding jump, or goes on in propagation
@@ -378,8 +382,8 @@ theorem next_boundary {st : Nat → MachEv.State World}
       exact ⟨Nat.find ex, by omega, .inr (.inl ⟨i0, sb, hj.1, hat, hj.2,
         fun m h1 h2 h3 => hmin m h2 ⟨h1, h3⟩⟩)⟩
     · by_cases hw : InWindow P st (i + 1)
-      · obtain ⟨i0, h1, h2, hr⟩ := hw
-        exact ⟨i0 + 4, by omega, .inr (.inr (.inl ⟨i0, rfl, hr⟩))⟩
+      · obtain ⟨i0, h1, h2, hr, -⟩ := hw
+        exact ⟨i0 + 4, by omega, .inr (.inr (.inl ⟨i0, hr, .inl rfl⟩))⟩
       · exact ⟨i + 1, by omega, b_of_produced hp hs hw⟩
   · exact ⟨i + 1, by omega, b_of_end he⟩
   · exact ⟨i + 1, by omega, .inr (.inr (.inr (.inl

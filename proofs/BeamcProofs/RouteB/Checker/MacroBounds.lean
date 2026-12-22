@@ -23,9 +23,11 @@ defines them from the run's states and the producer's calls (`WProg.W`), as chec
 * **the call through an `ApplyMfa` resolver** (`InWindow`, E2-APPLYMFA-RESTATE): the resolver runs the
   builtin and hands back `beamc_xret`; the result stays in `x[0]` until the `CallInd` / `TailJmpInd`
   moves it to the return register. The walk's barrier step already has the result there, so its
-  position corresponds to no machine state before the call's fourth op is done: the three states
-  after a resolver that returned are no boundaries, the one after them is (`AfterWindow`: past the
-  `CallInd`, or at the `TailJmpInd` of a tail call, whose `FrameExit` is the fourth op). A resolver
+  position corresponds to no machine state before the call's ops are done: the states up to the
+  `CallInd` are no boundaries, the one past it is (`AfterWindow`). In a **tail call** the walk goes on
+  with the `FrameExit`'s step and the `Return`, so the boundary is at the `FrameExit` (three ops after
+  the resolver), and again past it, at the `TailJmpInd`; the result is still in `x[0]` at both, which is
+  where the walk's relation reads it (P4's `seen`; Fable, 12-22). A resolver
   that raised (`0` in the return register) leaves the frame at its failure check, whose ops are
   steps of the unwinding relation;
 * **the end of an activation** (`EndOp`: `Ret`, a tail jump): the state after it, in the caller or at
@@ -113,17 +115,23 @@ def AtResolver (P : WProg World) (s : MachEv.State World) : Prop :=
     (BeamcCore.CertCheck.mach_verify.segprod.resolver_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∨
       BeamcCore.CertCheck.mach_verify.segprod.tail_mfa_at (P.W s.func).p0 (P.W s.func).mf q = ok true)
 
+/-- The state is at the resolver of a tail call (`tail_mfa_at`: `FrameExit`, `TailJmpInd` after the
+failure check). -/
+def AtTailResolver (P : WProg World) (s : MachEv.State World) : Prop :=
+  ∃ q : Usize, s.m.pc = q.val ∧
+    BeamcCore.CertCheck.mach_verify.segprod.tail_mfa_at (P.W s.func).p0 (P.W s.func).mf q = ok true
+
 /-- The resolver at position `i` returned (`beamc_xret` in the return register, not `0`). -/
 def Resolved (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Prop :=
   AtResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg ≠ 0
 
 /-- **Position `j` is inside a resolver's call**, its result not yet in the return register. -/
 def InWindow (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
-  ∃ i, i < j ∧ j < i + 4 ∧ Resolved P st i
+  ∃ i, i < j ∧ j < i + 4 ∧ Resolved P st i ∧ (AtTailResolver P (st i) → j < i + 3)
 
 /-- **A resolver's call is done at `j`.** -/
 def AfterWindow (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
-  ∃ i, j = i + 4 ∧ Resolved P st i
+  ∃ i, Resolved P st i ∧ (j = i + 4 ∨ (j = i + 3 ∧ AtTailResolver P (st i)))
 
 /-- **The state is at an op that ends its activation.** -/
 def AtEnd (P : WProg World) (s : MachEv.State World) : Prop :=
