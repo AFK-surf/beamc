@@ -122,10 +122,23 @@ MACHEV_JOB_SPECS: dict[str, dict[str, Any]] = {
     },
 }
 
+LINKREST_RUN_STEP = "The link of libbeamrt.a, done again"
+
+LINKREST_JOB_SPECS: dict[str, dict[str, Any]] = {
+    "skip": {
+        "job_name": "linkrest-aarch64",
+        "required_steps": (
+            EXACT_TREE_STEP,
+            LINKREST_RUN_STEP,
+        ),
+    },
+}
+
 MODE_SPECS: dict[str, tuple[str, dict[str, dict[str, Any]]]] = {
     "ci": (CI_WORKFLOW, CI_JOB_SPECS),
     "bench": (BENCH_WORKFLOW, BENCH_JOB_SPECS),
     "machev": (MACHEV_WORKFLOW, MACHEV_JOB_SPECS),
+    "linkrest": (MACHEV_WORKFLOW, LINKREST_JOB_SPECS),
 }
 
 # What a change must touch to make a job's Cargo cache stale: the workspace sources and
@@ -411,6 +424,106 @@ def fetch_run_jobs(
     return all_jobs
 
 
+def outside_linkrest(path: str) -> bool:
+    """Conservative: only known non-input paths skip linkrest-aarch64 on push: main."""
+    if not path:
+        return False
+    if path.startswith(("crates/beamc-bench/", "proofs/", "docs/")):
+        return True
+    if path in ("scripts/image-diff.py", "scripts/rust_debug.py"):
+        return True
+    if path.startswith("scripts/orch-") and path.endswith(".py"):
+        return True
+    if path.startswith(("crates/", "tools/machev-probe/", "scripts/", "Cargo.")):
+        return False
+    if path == ".github/workflows/machev-probe.yml":
+        return False
+    if path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml")):
+        return True
+    return path.endswith(".md")
+
+
+def plan_linkrest_push_paths(
+    repo: str,
+    head_sha: str,
+    get_json: Callable[[str], Any],
+    *,
+    max_push_runs: int = 20,
+    max_anchor_runs: int = 10,
+) -> bool:
+    """Skip linkrest-aarch64 on push: main only when every path changed since the
+    newest completed push: main run that actually passed LINKREST_RUN_STEP is
+    strictly outside its inputs (so concurrency-cancelled pushes are never skipped)."""
+    if not _SHA1_RE.match(head_sha):
+        log("linkrest push paths: missing or invalid head_sha; fail-open")
+        return False
+    runs_path = (
+        f"/repos/{repo}/actions/workflows/{urllib.parse.quote(MACHEV_WORKFLOW, safe='')}/runs"
+        f"?branch=main&event=push&status=success&per_page={max_push_runs}"
+    )
+    try:
+        runs_payload = get_json(runs_path)
+    except Exception as exc:
+        log(f"linkrest push paths: failed to list push runs: {exc}; fail-open")
+        return False
+    if not isinstance(runs_payload, dict) or not isinstance(runs_payload.get("workflow_runs"), list):
+        log("linkrest push paths: unexpected workflow_runs payload; fail-open")
+        return False
+    anchor_sha: str | None = None
+    checked = 0
+    for run in runs_payload["workflow_runs"]:
+        if checked >= max_anchor_runs:
+            break
+        if not isinstance(run, dict):
+            continue
+        if (
+            run.get("event") != "push"
+            or run.get("head_branch") != "main"
+            or run.get("status") != "completed"
+            or run.get("conclusion") != "success"
+        ):
+            continue
+        run_id = run.get("id")
+        cand_sha = run.get("head_sha")
+        if (
+            not isinstance(run_id, int)
+            or isinstance(run_id, bool)
+            or not isinstance(cand_sha, str)
+            or not _SHA1_RE.match(cand_sha)
+            or cand_sha == head_sha
+        ):
+            continue
+        checked += 1
+        try:
+            jobs = fetch_run_jobs(get_json, repo, run_id)
+        except BudgetExceededError as exc:
+            log(f"linkrest push paths: budget exhausted fetching jobs for run {run_id}: {exc}; fail-open")
+            return False
+        except Exception as exc:
+            log(f"linkrest push paths: failed to fetch jobs for run {run_id}: {exc}; trying older run")
+            continue
+        if job_verified(jobs, "linkrest-aarch64", (LINKREST_RUN_STEP,)):
+            anchor_sha = cand_sha
+            break
+    if anchor_sha is None:
+        log("linkrest push paths: no completed main push run verified linkrest-aarch64; fail-open")
+        return False
+    compare_path = f"/repos/{repo}/compare/{anchor_sha}...{head_sha}"
+    try:
+        paths = compare_changed_paths(get_json(compare_path))
+    except Exception as exc:
+        log(f"linkrest push paths: failed to compare {anchor_sha}...{head_sha}: {exc}; fail-open")
+        return False
+    if not paths:
+        log(f"linkrest push paths: no complete file list for {anchor_sha}...{head_sha}; fail-open")
+        return False
+    if all(outside_linkrest(p) for p in paths):
+        log(f"skip=true (no linkrest inputs changed between anchor {anchor_sha} and {head_sha})")
+        return True
+    log(f"skip=false (linkrest input changed between anchor {anchor_sha} and {head_sha})")
+    return False
+
+
 def plan_reuse(
     mode: str,
     repo: str,
@@ -421,6 +534,7 @@ def plan_reuse(
     cargo_lock_hash: str = "",
     head_sha: str = "",
     before_sha: str = "",
+    allow_linkrest_push_paths: bool = False,
     max_runs: int = 50,
     max_matched_runs: int = 10,
 ) -> dict[str, bool]:
@@ -457,6 +571,8 @@ def plan_reuse(
 
     if not matched_runs:
         log(f"no green same-repo PR run matched tree {head_tree} for {workflow_file}; running full")
+        if mode == "linkrest" and allow_linkrest_push_paths:
+            outputs["skip"] = plan_linkrest_push_paths(repo, head_sha, get_json)
         return outputs
 
     log(
@@ -494,6 +610,8 @@ def plan_reuse(
             if out_key in verified_jobs:
                 outputs[out_key] = True
                 log(f"{out_key}=true (verified by PR run {verified_jobs[out_key]})")
+            elif mode == "linkrest" and allow_linkrest_push_paths and plan_linkrest_push_paths(repo, head_sha, get_json):
+                outputs[out_key] = True
             else:
                 log(f"{out_key}=false (no matched run verified all required steps)")
         return outputs
@@ -659,6 +777,9 @@ def main(argv: list[str] | None = None) -> int:
                 cargo_lock_hash=args.cargo_lock_hash.strip(),
                 head_sha=args.head_sha.strip(),
                 before_sha=os.environ.get("BEFORE_SHA", ""),
+                allow_linkrest_push_paths=(
+                    args.mode == "linkrest" and os.environ.get("GITHUB_EVENT_NAME") == "push"
+                ),
             )
     except Exception as exc:
         log(f"unexpected error: {exc}; fail-open")

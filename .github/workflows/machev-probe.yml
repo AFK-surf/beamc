@@ -397,29 +397,78 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
+      - name: Check live PR state
+        id: pr-state
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          pr=$(curl -fsS --max-time 10 -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER") || exit 0
+          if jq -e '.merged == true or .state == "closed"' <<< "$pr" >/dev/null; then
+            echo "PR #$PR_NUMBER is already merged/closed; skipping duplicate pull_request run"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif jq -e '.state == "open" and .merged == false' <<< "$pr" >/dev/null; then
+            echo "open=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
+        if: steps.pr-state.outputs.skip != 'true'
         with:
           fetch-depth: 32
+      - name: Check whether PR head landed or matches the checkout tree
+        id: same-tree-check
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && steps.pr-state.outputs.skip != 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_OPEN: ${{ steps.pr-state.outputs.open }}
+          GITHUB_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/ci-pr-tree.sh
+      - name: Exact PR head tree on main
+        if: steps.same-tree-check.outputs.matches == 'true'
+        run: echo "Verified checkout tree equals PR head tree on base=main"
       - name: Check whether the comparison changed
         id: paths
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true'
+        shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           # an unknown range runs it
           if changed=$(git diff --name-only --no-renames HEAD^1..HEAD 2> /dev/null) && [[ $(git rev-parse HEAD^1) == "$BASE_SHA" && -n "$changed" ]] &&
             ! grep -qE '^tools/machev-probe/(linkrest(-a64)?|linkimage|linkdata|litaddr|imgread|layout|ld-map|xhello|x(probe|check|user|spawn)|test_xcheck|funtab-extract|rows)\.|^\.github/workflows/machev-probe\.yml$|^crates/beamc-driver/src/link|^crates/beamc-core/src/abi|^crates/beamrt/src/(asm_ctx|exports|scheduler|process|stdio)(\.rs$|/)' <<< "$changed"; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: gdb
-        if: steps.paths.outputs.skip != 'true'
-        run: sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gdb
+      - name: Check same-tree reuse from green PR run
+        id: reuse
+        if: steps.pr-state.outputs.skip == 'true' || steps.same-tree-check.outputs.skip == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        continue-on-error: true
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/ci-main-reuse.py linkrest
+          fi
+      - name: gdb (background)
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.skip != 'true'
+        shell: bash
+        run: |
+          # gdb is first needed by layout.py after the builds: install it alongside them
+          nohup setsid bash -c 'sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gdb; echo $? > "$RUNNER_TEMP/gdb.rc"' \
+            > "$RUNNER_TEMP/gdb.log" 2>&1 < /dev/null &
       - name: Install Rust toolchain
         id: rust
-        if: steps.paths.outputs.skip != 'true'
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.skip != 'true'
         uses: dtolnay/rust-toolchain@stable
       - name: Configure rust-lld linker
-        if: steps.paths.outputs.skip != 'true'
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.skip != 'true'
         run: |
           gcc_ld_dir="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/gcc-ld"
           if ! command -v ld.lld > /dev/null; then
@@ -428,7 +477,7 @@ jobs:
             echo "$RUNNER_TEMP/ld-lld" >> "$GITHUB_PATH"
           fi
       - uses: actions/cache/restore@v4
-        if: steps.paths.outputs.skip != 'true'
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.skip != 'true'
         with:
           path: |
             ~/.cargo/registry/index
@@ -441,20 +490,28 @@ jobs:
             bench-v4-linux-aarch64-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
             bench-v4-linux-aarch64-${{ steps.rust.outputs.cachekey }}-
       - name: Restore the mtimes of sources unchanged since the cache
-        if: steps.paths.outputs.skip != 'true'
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.skip != 'true'
         run: python3 scripts/ci-cargo-mtime.py restore
       - uses: erlef/setup-beam@v1
-        if: steps.paths.outputs.skip != 'true'
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.skip != 'true'
         with:
           otp-version: '29.1.2'
           version-type: strict
+      - name: Wait for gdb
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.skip != 'true'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          while [ ! -s "$RUNNER_TEMP/gdb.rc" ]; do sleep 1; done
+          cat "$RUNNER_TEMP/gdb.log"
+          exit "$(cat "$RUNNER_TEMP/gdb.rc")"
       - name: The link of libbeamrt.a, done again
-        if: steps.paths.outputs.skip != 'true'
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.skip != 'true'
         env:
           MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
         run: bash tools/machev-probe/linkrest-a64.sh
       - uses: actions/upload-artifact@v4
-        if: always() && steps.paths.outputs.skip != 'true'
+        if: always() && steps.reuse.outputs.skip != 'true' && steps.paths.outputs.skip != 'true'
         with:
           name: linkrest-aarch64
           path: |

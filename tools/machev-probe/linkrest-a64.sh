@@ -18,7 +18,7 @@ command -v ld.lld > /dev/null || die "no ld.lld"
 rm -rf "$out" && mkdir -p "$out/wd" "$out/ldmap"
 (cd "$root" && cargo build --release -q -p beamc-driver --bin beamc &&
   CARGO_TARGET_DIR="$rt_target" cargo build --profile runtime -q -p beamrt-static &&
-  CARGO_PROFILE_RUNTIME_DEBUG=2 CARGO_PROFILE_RUNTIME_LTO=off CARGO_PROFILE_RUNTIME_CODEGEN_UNITS=16 \
+  CARGO_PROFILE_RUNTIME_DEBUG=2 CARGO_PROFILE_RUNTIME_OPT_LEVEL=0 CARGO_PROFILE_RUNTIME_LTO=off CARGO_PROFILE_RUNTIME_CODEGEN_UNITS=16 \
     cargo build --profile runtime -q -p beamrt-static --target-dir "$target/machev-dw") || die "the build failed"
 otp=$(erl -noshell -eval 'io:format("~nOTPROOT=~s~n", [code:root_dir()]), halt().' | tr -d '\r' | sed -n 's/^OTPROOT=//p')
 [ -d "$otp/lib" ] || die "no OTP root ($otp)"
@@ -66,18 +66,21 @@ for m in boot xuser xspawn; do
   case "$rc" in 0) ;; 3 | 4) estatus=3;; *) tail -5 "$out/$m.gdb"; die "the entries of $m were not checked (status $rc)";; esac
 done
 timeout 1800 python3 "$here/linkimage.py" --object-only --obj "$out/boot.o" --map "$out/boot.map" --exe "$out/boot.exe" \
-  --runtime "$rt_target/runtime/libbeamrt.a" --layout "$out/layout.json" -o "$out/linkimage.json" > "$out/linkimage.txt" 2>&1
-istatus=$?
-cut -c1-1200 "$out/linkimage.txt"
-case "$istatus" in 0 | 3) ;; *) die "linkimage.py did not measure (status $istatus)";; esac
+  --runtime "$rt_target/runtime/libbeamrt.a" --layout "$out/layout.json" -o "$out/linkimage.json" > "$out/linkimage.txt" 2>&1 &
+ipid=$!
 timeout 1800 python3 "$here/linkdata.py" --obj "$out/boot.o" --map "$out/boot.map" --exe "$out/boot.exe" --areas "$out/areas.json" \
-  -o "$out/linkdata.json" > "$out/linkdata.txt" 2>&1
-dstatus=$?
-cut -c1-1200 "$out/linkdata.txt"
-case "$dstatus" in 0) ;; 3) istatus=3;; *) die "linkdata.py did not measure (status $dstatus)";; esac
+  -o "$out/linkdata.json" > "$out/linkdata.txt" 2>&1 &
+dpid=$!
 timeout 1800 python3 "$here/linkrest.py" --map "$out/boot.map" --exe "$out/boot.exe" --runtime "$rt_target/runtime/libbeamrt.a" \
-  --run "$out/boot.exe" -o "$out/linkrest.json" > "$out/linkrest.txt" 2>&1
-status=$?
+  --run "$out/boot.exe" -o "$out/linkrest.json" > "$out/linkrest.txt" 2>&1 &
+rpid=$!
+wait "$ipid"; istatus=$?
+wait "$dpid"; dstatus=$?
+wait "$rpid"; status=$?
+cut -c1-1200 "$out/linkimage.txt"
+cut -c1-1200 "$out/linkdata.txt"
 cut -c1-1200 "$out/linkrest.txt"
+case "$istatus" in 0 | 3) ;; *) die "linkimage.py did not measure (status $istatus)";; esac
+case "$dstatus" in 0) ;; 3) istatus=3;; *) die "linkdata.py did not measure (status $dstatus)";; esac
 [ "$estatus" -eq 0 ] || istatus=3
 case "$status" in 0) exit "$istatus";; 3) exit 3;; *) die "linkrest.py did not compare (status $status)";; esac

@@ -288,7 +288,8 @@ class TestLandedPR(unittest.TestCase):
         main_pr = "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'"
         skip = "steps.pr-state.outputs.skip == 'true' || steps.same-tree-check.outputs.skip == 'true'"
         for workflow, names in [(mod.CI_WORKFLOW, ("check", "check-aarch64", "wasm")),
-                                (mod.BENCH_WORKFLOW, ("bench",)), (mod.MACHEV_WORKFLOW, ("machev-probe",))]:
+                                (mod.BENCH_WORKFLOW, ("bench",)),
+                                (mod.MACHEV_WORKFLOW, ("machev-probe", "linkrest-aarch64"))]:
             doc = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())
             self.assertEqual(doc["permissions"]["pull-requests"], "read")
             for name in names:
@@ -326,8 +327,18 @@ class TestLandedPR(unittest.TestCase):
                             self.assertEqual(rest[2]["if"], "steps.reuse.outputs.skip != 'true'")
                             for step in rest[3:]:
                                 self.assertIn("steps.paths.outputs.hv_only != 'true'", step["if"])
+                        elif name == "linkrest-aarch64":
+                            paths = rest.pop(0)
+                            self.assertEqual(paths["id"], "paths")
+                            self.assertEqual(
+                                paths["if"],
+                                "github.event_name == 'pull_request' && steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true'",
+                            )
+                            self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", rest[0]["if"])
+                            for step in rest[1:]:
+                                self.assertIn("steps.paths.outputs.skip != 'true'", step["if"])
                         gate = rest.pop(0)
-                        if name == "machev-probe":
+                        if name in ("machev-probe", "linkrest-aarch64"):
                             self.assertTrue(gate["if"].startswith(skip + " || "))
                         else:
                             self.assertEqual(gate["env"]["DUPLICATE"], "${{ " + skip + " }}")
@@ -410,6 +421,142 @@ class TestLandedPR(unittest.TestCase):
         steps[mod.EXACT_TREE_STEP] = "success"
         steps["Trusted-assertion verdicts (hv_probe --check)"] = "success"
         self.assertFalse(mod.job_verified([make_job(spec["job_name"], steps)], spec["job_name"], spec["required_steps"]))
+
+    def test_linkrest_paths_and_reuse(self) -> None:
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML not installed")
+        steps = yaml.safe_load((ROOT / ".github/workflows" / mod.MACHEV_WORKFLOW).read_text())["jobs"]["linkrest-aarch64"]["steps"]
+        script = next(s["run"] for s in steps if s.get("id") == "paths")
+
+        for path, should_skip in (
+            ("proofs/BeamcCore/extract-inputs.json", True),
+            ("proofs/BeamcProofs/Sim/MachEv.lean", True),
+            ("scripts/orch-diff.py", True),
+            ("scripts/image-diff.py", True),
+            ("scripts/rust_debug.py", True),
+            ("crates/beamc-bench/src/bin/sm-dump.rs", True),
+            ("README.md", True),
+            (".github/workflows/other.yml", True),
+            ("crates/beamrt/src/gc.rs", False),
+            ("crates/beamc-core/src/abi.rs", False),
+            ("crates/beamc-driver/src/link.rs", False),
+            ("crates/a.md", False),
+            ("tools/machev-probe/linkrest-a64.sh", False),
+            (".github/workflows/machev-probe.yml", False),
+            ("Cargo.lock", False),
+            ("scripts/ci-main-reuse.py", False),
+            ("unknown/file", False),
+            ("", False),
+        ):
+            self.assertEqual(mod.outside_linkrest(path), should_skip, path)
+
+        def git(*args):
+            return subprocess.check_output(["git", "-c", "user.name=test", "-c", "user.email=test@example.org",
+                                            *args], cwd=self.root, text=True).strip()
+
+        def commit(path):
+            f = self.root / path
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(path)
+            git("add", path)
+            git("commit", "-qm", "change")
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q")
+        base = commit("crates/old.rs")
+
+        # PR path filter keeps existing skip/run semantics.
+        git("checkout", "-qb", "pr-rt", base)
+        rt_head = commit("crates/beamrt/src/gc.rs")
+        git("checkout", "-qb", "lr-base", base)
+        git("merge", "--no-ff", "-qm", "merge pr-rt", rt_head)
+        self.assertEqual(self.outputs(script, BASE_SHA=base, HEAD_SHA=rt_head, GITHUB_EVENT_NAME="pull_request"), ["skip=true"])
+        git("reset", "--hard", base)
+        git("checkout", "-qb", "pr-lr", base)
+        lr_head = commit("tools/machev-probe/linkrest-a64.sh")
+        git("checkout", "-q", "lr-base")
+        git("merge", "--no-ff", "-qm", "merge pr-lr", lr_head)
+        self.assertEqual(self.outputs(script, BASE_SHA=base, HEAD_SHA=lr_head, GITHUB_EVENT_NAME="pull_request"), [])
+
+        # Reuse requires the full linkrest-aarch64 step, not a skipped PR run.
+        spec = mod.LINKREST_JOB_SPECS["skip"]
+        ok_job = make_job(spec["job_name"], {s: "success" for s in spec["required_steps"]})
+        skipped_job = make_job(spec["job_name"], {mod.EXACT_TREE_STEP: "success", mod.LINKREST_RUN_STEP: "skipped"})
+        api_ok = FakeGitHubAPI({
+            "/repos/AFK-surf/beamc/actions/workflows/machev-probe.yml/runs": {"workflow_runs": [make_run(701)]},
+            "/repos/AFK-surf/beamc/actions/runs/701/jobs": {"total_count": 1, "jobs": [ok_job]},
+        })
+        api_skip = FakeGitHubAPI({
+            "/repos/AFK-surf/beamc/actions/workflows/machev-probe.yml/runs": {"workflow_runs": [make_run(702)]},
+            "/repos/AFK-surf/beamc/actions/runs/702/jobs": {"total_count": 1, "jobs": [skipped_job]},
+        })
+        self.assertEqual(mod.plan_reuse("linkrest", REPO, TREE_A, api_ok), {"skip": True})
+        self.assertEqual(mod.plan_reuse("linkrest", REPO, TREE_A, api_skip), {"skip": False})
+
+        # Push path skip compares against the newest completed push: main run that
+        # actually ran LINKREST_RUN_STEP (not event.before), so concurrency-cancelled
+        # intermediate pushes are never skipped.
+        pr_list = "/repos/AFK-surf/beamc/actions/workflows/machev-probe.yml/runs?event=pull_request&status=success&per_page=50"
+        push_list = "/repos/AFK-surf/beamc/actions/workflows/machev-probe.yml/runs?branch=main&event=push&status=success&per_page=20"
+        c0 = "0" * 40
+        c2 = "2" * 40
+        c3 = "3" * 40
+
+        def push_run(run_id: int, sha: str, *, event: str = "push", branch: str = "main") -> dict:
+            return {"id": run_id, "event": event, "head_branch": branch, "status": "completed",
+                    "conclusion": "success", "head_sha": sha}
+
+        push_ok_job = make_job(spec["job_name"], {mod.LINKREST_RUN_STEP: "success"})
+        push_skipped_job = make_job(spec["job_name"], {mod.LINKREST_RUN_STEP: "skipped"})
+
+        def plan_push(runs, jobs_by_id, diff, *, head=c3):
+            routes = {
+                pr_list: {"workflow_runs": []},
+                push_list: {"workflow_runs": runs},
+                **{f"/repos/{REPO}/actions/runs/{rid}/jobs": {"total_count": 1, "jobs": [j]}
+                   for rid, j in jobs_by_id.items()},
+                f"{COMPARE}{c0}...{head}": diff,
+            }
+            return mod.plan_reuse("linkrest", REPO, TREE_A, FakeGitHubAPI(routes),
+                                  head_sha=head, allow_linkrest_push_paths=True)
+
+        # 3-push race: C0 passed; C1 running / C2 (crates/beamrt) cancelled; C3 only touches proofs/.
+        # Anchor resolves to C0, compare(C0...C3) includes C2's runtime change -> must RUN.
+        self.assertEqual(
+            plan_push([push_run(800, c0)], {800: push_ok_job},
+                      compare_payload("crates/beamrt/src/gc.rs", "proofs/BeamcCore/extract-inputs.json")),
+            {"skip": False},
+        )
+        # Skip over a push run whose linkrest-aarch64 step was skipped; anchor on C0.
+        self.assertEqual(
+            plan_push([push_run(802, c2), push_run(800, c0)],
+                      {802: push_skipped_job, 800: push_ok_job},
+                      compare_payload("proofs/BeamcCore/extract-inputs.json")),
+            {"skip": True},
+        )
+        # Fail-open on rename from crates/, truncated compare, diverged, missing anchor, invalid head, error.
+        for bad_diff in (
+            compare_payload("proofs/old.rs", renamed_from={"proofs/old.rs": "crates/old.rs"}),
+            compare_payload(*["proofs/a.md"] * 300),
+            compare_payload("proofs/a.md", status="diverged"),
+            urllib.error.URLError("timeout"),
+        ):
+            self.assertEqual(plan_push([push_run(800, c0)], {800: push_ok_job}, bad_diff), {"skip": False})
+        self.assertEqual(plan_push([], {}, compare_payload("proofs/a.md")), {"skip": False})
+        self.assertEqual(plan_push([push_run(800, c0)], {800: push_ok_job},
+                                   compare_payload("proofs/a.md"), head="bad"), {"skip": False})
+        # When C2 actually ran and passed, C3 touching only proofs/ skips.
+        self.assertEqual(
+            mod.plan_reuse("linkrest", REPO, TREE_A, FakeGitHubAPI({
+                pr_list: {"workflow_runs": []},
+                push_list: {"workflow_runs": [push_run(802, c2)]},
+                f"/repos/{REPO}/actions/runs/802/jobs": {"total_count": 1, "jobs": [push_ok_job]},
+                f"{COMPARE}{c2}...{c3}": compare_payload("proofs/BeamcCore/extract-inputs.json"),
+            }), head_sha=c3, allow_linkrest_push_paths=True),
+            {"skip": True},
+        )
 
     def test_checkout_race_and_git_failures(self) -> None:
         def git(*args):
@@ -1319,6 +1466,7 @@ class TestCiMainReuse(unittest.TestCase):
             (mod.CI_WORKFLOW, mod.CI_JOB_SPECS),
             (mod.BENCH_WORKFLOW, mod.BENCH_JOB_SPECS),
             (mod.MACHEV_WORKFLOW, mod.MACHEV_JOB_SPECS),
+            (mod.MACHEV_WORKFLOW, mod.LINKREST_JOB_SPECS),
         ):
             doc = yaml.safe_load((wf_dir / wf_file).read_text(encoding="utf-8"))
             jobs = doc["jobs"]
