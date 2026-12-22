@@ -18,7 +18,8 @@ main() ->
             %% not in the first process: OTP's traps exits
             {P, Ref} = spawn_monitor(fun() ->
                                              module_info_cases(), display_cases(), halt_badarg_cases(), load_nif_cases(),
-                                             nif_error_cases(), exit_cases(), monotonic_time_cases(), send_cases(), wait_cases()
+                                             nif_error_cases(), exit_cases(), monotonic_time_cases(),
+                                             table_cases(), alias_cases(), system_time_cases(), send_cases(), wait_cases()
                                      end),
             receive {'DOWN', Ref, process, P, normal} -> erlang:display({'case', 'end'}) end;
         N -> erlang:display(before_halt), halt_case(list_to_integer(N))
@@ -30,7 +31,12 @@ id(X) -> X.
 
 bif(F, As, s) -> R = s(F, As), {r, R};
 bif(F, As, t) -> {r, t(F, As)};
-bif(F, As, a) -> {r, apply(id(erlang), id(F), As)}.
+bif(F, As, a) -> {r, apply(id(module(F)), id(F), As)}.
+
+module(whereis) -> ets;
+module(safe_fixtable) -> ets;
+module(system_time) -> os;
+module(_) -> erlang.
 
 s(get_module_info, [M]) -> R = erlang:get_module_info(M), id(R);
 s(get_module_info, [M, I]) -> R = erlang:get_module_info(M, I), id(R);
@@ -38,7 +44,11 @@ s(display, [T]) -> R = erlang:display(T), id(R);
 s(halt, [S, O]) -> R = erlang:halt(S, O), id(R);
 s(nif_error, [T]) -> R = erlang:nif_error(T), id(R);
 s(exit, [T]) -> R = erlang:exit(T), id(R);
-s(monotonic_time, [U]) -> R = erlang:monotonic_time(U), id(R).
+s(monotonic_time, [U]) -> R = erlang:monotonic_time(U), id(R);
+s(whereis, [N]) -> R = ets:whereis(N), id(R);
+s(safe_fixtable, [T, B]) -> R = ets:safe_fixtable(T, B), id(R);
+s(alias, [O]) -> R = erlang:alias(O), id(R);
+s(system_time, [U]) -> R = os:system_time(U), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
 t(get_module_info, [M, I]) -> erlang:get_module_info(M, I);
@@ -46,7 +56,11 @@ t(display, [T]) -> erlang:display(T);
 t(halt, [S, O]) -> erlang:halt(S, O);
 t(nif_error, [T]) -> erlang:nif_error(T);
 t(exit, [T]) -> erlang:exit(T);
-t(monotonic_time, [U]) -> erlang:monotonic_time(U).
+t(monotonic_time, [U]) -> erlang:monotonic_time(U);
+t(whereis, [N]) -> ets:whereis(N);
+t(safe_fixtable, [T, B]) -> ets:safe_fixtable(T, B);
+t(alias, [O]) -> erlang:alias(O);
+t(system_time, [U]) -> os:system_time(U).
 
 %% `{r, Result}` or `{Class, Reason}`
 try_(F) -> try F() catch C:R -> {C, R} end.
@@ -169,6 +183,65 @@ monotonic_time_cases() ->
 
 rising(_, _, 0) -> true;
 rising(F, X, N) -> case F() of Y when Y >= X -> rising(F, Y, N - 1); Y -> {went_back, X, Y} end.
+
+%% `ets:whereis/1` and `ets:safe_fixtable/2`, on a table of this process and of another.
+table_cases() ->
+    T = ets:new(oracle_table, [named_table]),
+    U = ets:new(oracle_table, []),
+    S = self(),
+    Owner = spawn(fun() -> S ! {private, ets:new(oracle_private, [named_table, private]), ets:new(oracle_protected, [])}, receive stop -> ok end end),
+    {Private, Protected} = receive {private, P1, P2} -> {P1, P2} end,
+    W = "ets:whereis/1",
+    [record({W, {table, N}, Form},
+            fun() -> {r, R} = bif(whereis, [N], Form), {r, {is_reference(R), ets:info(R, name), ets:whereis(N) =:= R}} end)
+     || N <- [T, Private], Form <- [s, t, a]],
+    bifs(W, whereis, [{none, [no_such_table]}, {undefined, [undefined]}, {unnamed, [oracle_protected]}, {integer, [1]}, {string, ["oracle_table"]},
+                      {tuple, [{oracle_table}]}]),
+    record({W, reference, all}, fun() -> [bif(whereis, [U], Form) || Form <- [s, t, a]] end),
+    F = "ets:safe_fixtable/2",
+    bifs(F, safe_fixtable, [{named_on, [T, true]}, {named_off, [T, false]}, {unnamed_on, [U, true]}, {unnamed_off, [U, false]}, {off_only, [U, false]},
+                            {protected, [Protected, true]}, {private, [Private, true]}, {none, [no_such_table, true]}, {no_table, [1, true]},
+                            {no_boolean, [T, 1]}, {other_atom, [T, yes]}]),
+    record({F, recorded, all},
+           fun() -> R = ets:safe_fixtable(U, true), On = ets:info(U, fixed), ets:safe_fixtable(U, false), {R, On, ets:info(U, fixed)} end),
+    %% the table is the same afterwards, and one deleted is none
+    ets:insert(U, {a, 1}),
+    ets:safe_fixtable(U, true), ets:delete(U, a), ets:safe_fixtable(U, false),
+    record({F, contents, all}, fun() -> {ets:lookup(U, a), ets:info(U, size)} end),
+    ets:delete(U),
+    record({F, deleted, all}, fun() -> ets:safe_fixtable(U, true) end),
+    ets:delete(T),
+    record({W, deleted, all}, fun() -> ets:whereis(oracle_table) end),
+    Owner ! stop.
+
+%% An alias is new every time: what it is and what comes through it, the second message included.
+alias_cases() ->
+    N = "erlang:alias/1",
+    [record({N, {options, L}, Form},
+            fun() ->
+                    {r, A} = bif(alias, [O], Form),
+                    A ! one, A ! two,
+                    Got = flush(),
+                    {r, {is_reference(A), A =/= erlang:alias(O), Got, unalias(A), unalias(A)}}
+            end)
+     || {L, O} <- [{none, []}, {explicit, [explicit_unalias]}, {reply, [reply]}, {priority, [priority]}, {both, [reply, priority]},
+                   {last_counts, [reply, explicit_unalias]}], Form <- [s, t, a]],
+    record({N, others_send, all},
+           fun() -> S = self(), A = erlang:alias([]), {P, R} = spawn_monitor(fun() -> A ! {from, other} end), receive {'DOWN', R, process, P, _} -> ok end, {S =:= self(), flush()} end),
+    record({N, priority_goes_first, all}, fun() -> A = erlang:alias([priority]), self() ! ordinary, erlang:send(A, urgent, [priority]), flush() end),
+    bifs(N, alias, [{unknown, [[foo]]}, {atom, [reply]}, {improper, [[reply | priority]]}, {integer, [1]}, {tuple_option, [[{reply, true}]]}]).
+
+%% As the monotonic time, but that this clock may be set.
+system_time_cases() ->
+    N = "os:system_time/1",
+    [record({N, {unit, U}, Form},
+            fun() ->
+                    A = os:system_time(nanosecond), {r, X} = bif(system_time, [U], Form), B = os:system_time(nanosecond),
+                    Lo = erlang:convert_time_unit(A, nanosecond, U), Hi = erlang:convert_time_unit(B, nanosecond, U),
+                    {r, {is_integer(X), Lo =< X, X =< Hi}}
+            end)
+     || U <- [second, millisecond, microsecond, nanosecond, native, 1, 10, 1000, 1000000007], Form <- [s, t, a]],
+    bifs(N, system_time, [{bad_atom, [fortnight]}, {zero, [0]}, {negative, [-1]}, {float, [1.0]}, {string, ["second"]}, {neg_big, [-(1 bsl 70)]}]).
 
 %% ---- send
 

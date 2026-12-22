@@ -11,6 +11,10 @@ scope	{"erlang:load_nif/2",path_of_atoms,a}	{error,badarg}	a call through apply/
 scope	{"erlang:load_nif/2",no_file,a}	{r,{error,{load_failed,true}}}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
 scope	{"erlang:load_nif/2",load_fails,a}	{r,{error,{load,true}}}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
 scope	{"erlang:load_nif/2",reload,a}	{r,{error,{reload,true}}}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
+scope	{"ets:safe_fixtable/2",private,s}	{r,true}	the access rights of the table are not looked at, on purpose
+scope	{"ets:safe_fixtable/2",private,t}	{r,true}	the access rights of the table are not looked at, on purpose
+scope	{"ets:safe_fixtable/2",private,a}	{r,true}	the access rights of the table are not looked at, on purpose
+scope	{"ets:safe_fixtable/2",recorded,all}	{true,false,false}	nothing is recorded, on purpose: a traversal is safe without
 bug	{wait,{illegal,negative,empty},all}	{{error,{timeout_value,-1}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
 bug	{wait,{illegal,negative,other_messages},all}	{{error,{timeout_value,-1}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160; and the receive that raised leaves the messages it looked at out of the next one
 bug	{wait,{illegal,negative,sleep},all}	{{error,{timeout_value,-1}},left,[a]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
