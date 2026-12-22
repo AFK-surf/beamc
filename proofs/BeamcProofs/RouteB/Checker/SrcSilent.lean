@@ -82,7 +82,9 @@ theorem bind_params_step {f : BeamcCore.Opt.ssa.SsaFunction} {p q : certcheck_ma
         certcheck_mach.path_check.bind_params_loop.body a sb.params u.1 u.2 = ok (cont v) →
         ∃ v', certcheck_mach.path_check.bind_params_loop.body a sb.params u'.1 u'.2 = ok (cont v') ∧
           (v.1 = { v'.1 with step := n } ∧ v.2 = v'.2) := by
-      rintro ⟨x, j⟩ ⟨x', j'⟩ b ⟨rfl, rfl⟩ hb
+      rintro ⟨x, j⟩ ⟨x', j'⟩ b ⟨ex, ej⟩ hb
+      dsimp only at ex ej
+      subst ex ej
       dsimp only at hb ⊢
       unfold certcheck_mach.path_check.bind_params_loop.body at hb ⊢
       dsimp only at hb ⊢
@@ -108,7 +110,9 @@ theorem bind_params_step {f : BeamcCore.Opt.ssa.SsaFunction} {p q : certcheck_ma
         certcheck_mach.path_check.bind_params_loop.body a sb.params u.1 u.2 = ok (done v) →
         ∃ v', certcheck_mach.path_check.bind_params_loop.body a sb.params u'.1 u'.2 = ok (done v') ∧
           v = { v' with step := n } := by
-      rintro ⟨x, j⟩ ⟨x', j'⟩ y ⟨rfl, rfl⟩ hb
+      rintro ⟨x, j⟩ ⟨x', j'⟩ y ⟨ex, ej⟩ hb
+      dsimp only at ex ej
+      subst ex ej
       dsimp only at hb ⊢
       unfold certcheck_mach.path_check.bind_params_loop.body at hb ⊢
       dsimp only at hb ⊢

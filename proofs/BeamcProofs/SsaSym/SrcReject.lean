@@ -28,13 +28,28 @@ theorem nv_undef : BeamcCore.CertCheck.certcheck.CC_UNDEF ≠ BeamcCore.CertChec
 theorem nv_size : BeamcCore.CertCheck.opt_verify.REJECT_SIZE ≠ BeamcCore.CertCheck.opt_verify.VALID := by
   unfold BeamcCore.CertCheck.opt_verify.REJECT_SIZE BeamcCore.CertCheck.opt_verify.VALID; decide
 
-set_option hygiene false in
-/-- A leaf `h : ok (out, …) = ok (o, …)` of a crawl for `o ≠ Bad VALID`. -/
-local macro "nv_leaf" : tactic => `(tactic| (
-  have e := Result.ok_injective h
-  have e1 := congrArg (fun x => x.1) e
-  dsimp only at e1
-  subst e1
+/-- Every result of `m` satisfies `p`. -/
+def Res {α : Type} (m : Result α) (p : α → Prop) : Prop := ∀ x, m = ok x → p x
+
+theorem res_ok {α : Type} {a : α} {p : α → Prop} (h : p a) : Res (ok a) p := by
+  intro x hx; cases Result.ok_injective hx; exact h
+
+theorem res_bind {α β : Type} {m : Result α} {k : α → Result β} {p : β → Prop}
+    (h : ∀ x, m = ok x → Res (k x) p) : Res (Std.bind m k) p := by
+  intro y hy
+  obtain ⟨x, hx, hy⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hy
+  exact h x hx y hy
+
+theorem res_ite {α : Type} {c : Prop} [Decidable c] {t e : Result α} {p : α → Prop}
+    (ht : c → Res t p) (he : ¬ c → Res e p) : Res (if c then t else e) p := by
+  by_cases h : c
+  · rw [if_pos h]; exact ht h
+  · rw [if_neg h]; exact he h
+
+/-- A leaf of the crawl: the output is no `Bad`, or its code is a rejection constant. -/
+macro "nv_leaf" : tactic => `(tactic| (
+  with_reducible refine res_ok ?_
+  try dsimp only
   intro hc
   first
     | (cases hc; done)
@@ -43,28 +58,27 @@ local macro "nv_leaf" : tactic => `(tactic| (
          | exact nv_format hx | exact nv_decide hx | exact nv_sync hx | exact nv_unlisted hx
          | exact nv_end hx | exact nv_undef hx | exact nv_size hx)))
 
-set_option hygiene false in
-local macro "nv_crawl" : tactic => `(tactic| (
+macro "nv_crawl" : tactic => `(tactic| (
   repeat' (first
     | nv_leaf
-    | (obtain ⟨x, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h)
-    | (split at h)
-    | (dsimp only at h))))
+    | (with_reducible refine res_ite (fun _ => ?_) (fun _ => ?_))
+    | (with_reducible refine res_bind (fun _ _ => ?_))
+    | split
+    | dsimp only)))
 
-theorem srcTail_nv {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
-    {args : alloc.vec.Vec U32} {takes : Bool} {w w' : U64} {o : BeamcCore.CertCheck.certcheck_mach.path_check.RowOut}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcTail ar1 f px ps ins args takes w = ok (o, ar', ps', w')) :
-    o ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID := by
-  unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTail at h
+theorem srcTail_nv {ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
+    {args : alloc.vec.Vec U32} {takes : Bool} {w : U64} :
+    Res (BeamcCore.CertCheck.certcheck_mach.path_check.srcTail ar1 f px ps ins args takes w) (fun x => x.1 ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTail
   nv_crawl
 
-theorem srcTailSend_nv {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr} {dst msg : ssa.ValId}
-    {args : alloc.vec.Vec U32} {takes : Bool} {w w' : U64} {o : BeamcCore.CertCheck.certcheck_mach.path_check.RowOut}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend ar1 f px ps ins dst msg args takes w = ok (o, ar', ps', w')) :
-    o ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID := by
-  unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend at h
+theorem srcTailSend_nv {ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr} {dst msg : ssa.ValId}
+    {args : alloc.vec.Vec U32} {takes : Bool} {w : U64} :
+    Res (BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend ar1 f px ps ins dst msg args takes w)
+      (fun x => x.1 ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend
   nv_crawl
 
 /-- **A src row does not fail with `VALID`.** -/
@@ -79,58 +93,66 @@ theorem src_row_nv {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   obtain ⟨⟨args, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases c1 : ar1.overflow
   case true =>
-    replace h := iteB_t c1 h
-    nv_leaf
+    have e := congrArg (fun x => x.1) (Result.ok_injective (iteB_t c1 h))
+    dsimp only at e
+    rw [← e]; intro hc; injection hc with hx; exact nv_size hx
   replace h := iteB_f c1 h
   obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases c2 : b1
   case true =>
-    replace h := iteB_t c2 h
-    nv_leaf
+    have e := congrArg (fun x => x.1) (Result.ok_injective (iteB_t c2 h))
+    dsimp only at e
+    rw [← e]; intro hc; injection hc with hx; exact nv_unlisted hx
   replace h := iteB_f c2 h
   cases ins
   case CallBif x0 x1 x2 x3 x4 =>
     obtain ⟨hk, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     cases hkb : hk
-    · replace h := iteB_f hkb h
-      nv_leaf
-    · exact srcTail_nv (iteB_t hkb h)
-  case Send => exact srcTailSend_nv h
-  all_goals exact srcTail_nv h
+    · have e := congrArg (fun x => x.1) (Result.ok_injective (iteB_f hkb h))
+      dsimp only at e
+      rw [← e]; intro hc; injection hc with hx
+      first | exact nv_undef hx | exact nv_unlisted hx | exact nv_format hx | exact nv_end hx
+    · exact srcTail_nv _ (iteB_t hkb h)
+  case Send => exact srcTailSend_nv _ h
+  all_goals exact srcTail_nv _ h
 
-theorem src_switch_nv {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {val : ssa.ValId}
+theorem src_switch_nv {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {val : ssa.ValId}
     {kind : ssa.SwitchKind} {cases : Slice ssa.SwitchCase} {dflt : ssa.BlockId}
-    {dargs : Slice ssa.ValId} {arm : U32} {w w' : U64} {o : BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_switch ar f px ps val kind cases dflt dargs arm w = ok (o, ar', ps', w')) :
-    o ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID := by
-  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_switch at h
+    {dargs : Slice ssa.ValId} {arm : U32} {w : U64} :
+    Res (BeamcCore.CertCheck.certcheck_mach.path_check.src_switch ar f px ps val kind cases dflt dargs arm w)
+      (fun x => x.1 ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_switch
   nv_crawl
 
-theorem self_tail_entry_nv {f : ssa.SsaFunction} {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym}
-    {so : BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut} (h : BeamcCore.CertCheck.certcheck_mach.path_check.self_tail_entry f ts = ok so) :
-    so ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID := by
-  rcases self_tail_entry_out h with rfl | ⟨vs, rfl⟩ <;> simp
+/-- `self_tail_entry`'s answer, which its caller returns, is no failure. -/
+theorem res_self_tail {β : Type} {f : ssa.SsaFunction} {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym}
+    {k : BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut → Result β} {p : β → Prop}
+    (h : ∀ so, so ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID → Res (k so) p) :
+    Res (Std.bind (BeamcCore.CertCheck.certcheck_mach.path_check.self_tail_entry f ts) k) p := by
+  refine res_bind (fun so hso => h so ?_)
+  rcases self_tail_entry_out hso with rfl | ⟨vs, rfl⟩ <;> simp
 
 set_option maxHeartbeats 2000000 in
+theorem src_term_res {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w : U64} :
+    Res (BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w)
+      (fun x => x.1 ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_term
+  repeat' (first
+    | nv_leaf
+    | (with_reducible refine res_ok ?_; assumption)
+    | (with_reducible exact src_switch_nv)
+    | (with_reducible refine res_ite (fun _ => ?_) (fun _ => ?_))
+    | (with_reducible refine res_self_tail (fun _ _ => ?_))
+    | (with_reducible refine res_bind (fun _ _ => ?_))
+    | split
+    | dsimp only)
+
 /-- **A src terminator does not fail with `VALID`.** -/
 theorem src_term_nv {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32}
     {w w' : U64} {o : BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut} (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (o, ar', ps', w')) :
-    o ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID := by
-  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_term at h
-  repeat' (first
-    | nv_leaf
-    | exact src_switch_nv h
-    | (obtain ⟨x, hx, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-       first
-         | (have e := Result.ok_injective h
-            have e1 := congrArg (fun x => x.1) e
-            dsimp only at e1
-            subst e1
-            exact self_tail_entry_nv hx)
-         | skip)
-    | (split at h)
-    | (dsimp only at h))
+    o ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID := src_term_res _ h
 
 end BeamcProofs.SsaSym.Ext
