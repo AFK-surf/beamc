@@ -346,10 +346,14 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   have Fb : Fr ara arb := BeamcProofs.RouteB.Checker.SrcFrame.gt_instr_sym _ hsym
   have Fc : Fr arb arc := BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb
   have bdc : (absArena arc).length < NONE ∧ absArena arc <+: absArena ar1 := by
+    have bd1' : (absArena ar1).length + 4 < NONE := bd1
+    have nov1' : ar1.overflow = false := nov1
     cases hbind with
     | results _ _ e => subst e; exact ⟨by omega, List.prefix_refl _⟩
     | send _ hv _ _ _ _ =>
-      have p := (BeamcProofs.RouteB.Checker.Rule6Args.gt_src_val _ hv).2 nov1 (by omega)
+      have p : absArena arc <+: absArena ar1 :=
+        (BeamcProofs.RouteB.Checker.Rule6Args.gt_src_val _ hv).2 nov1'
+          (show (absArena ar1).length < NONE by omega)
       exact ⟨by have := p.length_le; omega, p⟩
   have pbc := Fc.2 novc bdc.1
   have bdb : (absArena arb).length < NONE := by have := pbc.length_le; omega
@@ -391,7 +395,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       obtain ⟨x, hregs, -, hx⟩ := retI.val dst rfl
       rw [hregs]
       have dom := BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach hsb hins huses msg
-        (by simp [BeamcProofs.SsaSym.Ext.symOperands])
+        (by simp [BeamcProofs.SsaSym.Ext.symOperands,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands])
       exact BeamcProofs.SsaSym.Ext.envDenote_send at1.env pc3 hsb hins S.uniq S.dsafe dom ⟨henv, hread⟩ hv
         nov1 (by omega) ne upd hps
         (sendT b' sb dst dest msg reds hsb (List.mem_of_getElem? hins)) (hx dst dest msg reds rfl)

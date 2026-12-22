@@ -231,8 +231,8 @@ theorem exp_mono {ar ar' : Arena} {x r : U32} (g : BeamcProofs.RouteB.Cut.Wexpan
   rw [hn] at e
   rw [List.getElem?_eq_getElem lt, e]
 
-theorem rowSound_exp (lits : certcheck_word.Lits) (epoch : U32) :
-    BeamcProofs.RouteB.Cut.Wexpand.RowSound lits epoch Exp := by
+theorem rowSound_exp (lits : certcheck_word.Lits) (alive : Slice U32) (epoch : U32) :
+    BeamcProofs.RouteB.Cut.Wexpand.RowSound lits alive epoch Exp := by
   intro ar memo top r ar' h
   have gr := BeamcProofs.RouteB.Cut.Wexpand.row_grows h
   refine ⟨gr, fun hr _ _ => ?_⟩
@@ -249,8 +249,11 @@ theorem rowSound_exp (lits : certcheck_word.Lits) (epoch : U32) :
   cases n with
   | Val k =>
     dsimp only at h
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact .inr ⟨_, hg', trivial⟩
+    rcases BeamcProofs.RouteB.Cut.Wexpand.alive_leaf_cases hi with e' | e'
+    · subst e'; exact .inr ⟨_, hg', trivial⟩
+    · exact absurd e' hr
   | Int c =>
     dsimp only at h
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -407,9 +410,10 @@ theorem Named.mono {ar ar' : Arena} {st : MState} (g : Grows ar ar') (h : Named 
     fun e he => ⟨(h.2.2.2 e he).1.mono g, (h.2.2.2 e he).2.mono g⟩⟩
 
 theorem start_loc_named {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {e : certfmt.MachLoc × certfmt.LocMeaning} {st st' : MState} {work work' : U64} {code : U8}
+    {e : certfmt.MachLoc × certfmt.LocMeaning} {st st' : MState} {alive : Slice U32}
+    {work work' : U64} {code : U8}
     (hs : Named ar st)
-    (h : certcheck_mach.path_check.start_loc ar f e st work = ok (code, ar', st', work')) :
+    (h : certcheck_mach.path_check.start_loc ar f e st alive work = ok (code, ar', st', work')) :
     Grows ar ar' ∧ st' = { st with regs := st'.regs, terms := st'.terms, mem := st'.mem } ∧
       Named ar' st' := by
   obtain ⟨l, mng⟩ := e
@@ -441,12 +445,12 @@ theorem start_loc_named {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     cases mng with
     | Val lane ve =>
       try dsimp only at hwx
-      change Std.bind (certcheck_word.wexpand _ _ _ _ _) _ = _ at hwx
+      change Std.bind (certcheck_word.wexpand _ _ _ _ _ _) _ = _ at hwx
       obtain ⟨⟨w1, ar3, work2⟩, hwe, hwx⟩ := (bind_eq_ok _ _ _).mp hwx
       change ok _ = ok _ at hwx
       obtain ⟨rfl, rfl, rfl⟩ := inj3 hwx
       obtain ⟨g, hg⟩ := BeamcProofs.RouteB.Cut.Wexpand.wexpand_sound_of (Good := Exp)
-        (fun _ _ _ _ g x => exp_mono g x) (rowSound_exp _ _) hwe
+        (fun _ _ _ _ g x => exp_mono g x) (rowSound_exp _ _ _) hwe
       refine ⟨g, fun hw => ?_⟩
       rcases mv ⟨_, _, rfl⟩ hv with ho | ⟨n, hn, hl⟩
       · exact .inl (g.2 ho)
@@ -544,8 +548,8 @@ theorem start_loc_named {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
 /-- **The start-contract loop** (`path_loop0`): every node the state names is a word leaf or an
 address, and only the registers, the terms and the memory entries change. -/
 theorem path_loop0_named {f : BeamcCore.Opt.ssa.SsaFunction} {k : certfmt.ContractExt} {ar0 : Arena}
-    {work st0 code i3 res} (h0 : Named ar0 st0)
-    (h : certcheck_mach.path_check.path_loop0 ar0 f work k st0 code i3 = ok res) :
+    {work st0 alive0 code i3 res} (h0 : Named ar0 st0)
+    (h : certcheck_mach.path_check.path_loop0 ar0 f work k st0 alive0 code i3 = ok res) :
     Grows ar0 res.1 ∧ res.2.2.2.2.2.2.2.2.2.1 = { st0 with
         regs := res.2.2.2.2.2.2.2.2.2.1.regs, terms := res.2.2.2.2.2.2.2.2.2.1.terms,
         mem := res.2.2.2.2.2.2.2.2.2.1.mem } ∧
