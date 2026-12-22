@@ -61,6 +61,8 @@ open private arguments arithmetic callExt callLocal lowerBits lowerStructured ty
 local macro "origin_leaf" : tactic => `(tactic|
   first
     | exact trivial
+    | exact rfl
+    | (simp only [InstrOrigin, Origin]; done)
     | (simp only [InstrOrigin, Origin]; omega)
     | (simp only [InstrOrigin, Origin]; decide))
 
