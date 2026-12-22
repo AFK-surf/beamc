@@ -477,7 +477,8 @@ theorem termHeld_core {Zn : Zones} {R : Reads} {roots saved : Slice opt_verify.s
 `BarSite.move`'s clauses), the zone of the new view, and LV's tag and size facts. -/
 theorem heapZone_of_held {Zn' : Zones} {R R' : Reads} {roots : Slice opt_verify.seg.Loc} {ar1 : Coh.Arena}
     {st1 st' : Coh.MState} {E : WEnv} {ρ : Nat → BitVec 64}
-    (was : ∀ b ∈ st'.terms.val, StateNode st1 b.val → WasHeld R ar1 roots E ρ b.val)
+    (was : ∀ b ∈ st'.terms.val, StateNode st1 b.val → ((wArena ar1)[b.val]?.any isValueNode) = true →
+      WasHeld R ar1 roots E ρ b.val)
     {g : BitVec 64 → BitVec 64} {hv' : HeapView} (gImm : ∀ w, w &&& 3#64 = 3#64 → g w = w)
     (gReg : ∀ r : U32, certcheck_mach.loc_in roots (.Reg r) = ok true →
       ∀ v, FullRepr E.view (R.reg r.val) v →
@@ -492,8 +493,8 @@ theorem heapZone_of_held {Zn' : Zones} {R R' : Reads} {roots : Slice opt_verify.
     (sizeV : ∀ e ∈ st'.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
       ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1) :
     SegprodGcSite.HeapZone Zn' ar1 st1 st' E ρ g := by
-  refine heapZone_of zone (fun b hb sn _ => ?_) tagV sizeV
-  obtain ⟨v, hvn, hr, hh⟩ := was b hb sn
+  refine heapZone_of zone (fun b hb sn hval => ?_) tagV sizeV
+  obtain ⟨v, hvn, hr, hh⟩ := was b hb sn hval
   refine ⟨v, hvn, ?_⟩
   rcases hh with ⟨r, hr0, hw⟩ | ⟨ad, wd, hm, hw⟩ | himm
   · obtain ⟨e1, e2⟩ := gReg r hr0 v (hw ▸ hr)
@@ -530,17 +531,18 @@ theorem heapZone_of_out {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.L
       ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1) :
     SegprodGcSite.HeapZone Zn' ar1 st1 st2 E ρ g := by
   obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ, -, -, -⟩ := out
-  exact heapZone_of_held (fun b hb _ => termHeld_core hcar g12 hlen hreg hT s8 slotTree no2 sm2 wf2 hc cv lane b hb)
+  exact heapZone_of_held (fun b hb _ _ => termHeld_core hcar g12 hlen hreg hT s8 slotTree no2 sm2 wf2 hc cv lane b hb)
     gImm gReg gSlot zone (fun e he => tagV e (hG e he).1) (fun e he => sizeV e (hZ e he).1)
 
 /-- **`HeapZone` at a collecting barrier** (for `BarZone.zone_of_heapZone`): `(arB, stB)` the boundary's base, `stA`
-its result, `st'` the state after the barrier. `newT`: a term `st'` names is one the boundary kept, or a node the
-base does not name (a result, BAR-RES-NEW); `subT` / `subZ`: the barrier adds no tag or size fact. -/
+its result, `st'` the state after the barrier. `newT`: a term `st'` names is one the boundary kept, or, on a value
+node, one the base does not name (a result: BAR-RES-NEW, `BarResNew.resNew_val`); `subT` / `subZ`: the barrier adds no tag or size fact. -/
 theorem heapZone_of_boundary {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Lits} {ar : Coh.Arena}
     {st : Coh.MState} {roots saved : Slice opt_verify.seg.Loc} {en : Bool} {c : alloc.vec.Vec (U32 × U8 × U32)}
     {ar1 ar2 : Coh.Arena} {st1 stA st' : Coh.MState}
     (out : BoundaryOut R lits ar st roots saved en c true ar1 st1 ar2 stA)
-    (newT : ∀ b ∈ st'.terms.val, b ∈ stA.terms.val ∨ ¬ StateNode st1 b.val)
+    (newT : ∀ b ∈ st'.terms.val, b ∈ stA.terms.val ∨
+      (((wArena ar1)[b.val]?.any isValueNode) = true → ¬ StateNode st1 b.val))
     (subT : ∀ e ∈ st'.tags.val, e ∈ stA.tags.val) (subZ : ∀ e ∈ st'.sizes.val, e ∈ stA.sizes.val)
     (s8 : Slots8 roots)
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
@@ -566,8 +568,8 @@ theorem heapZone_of_boundary {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_w
     SegprodGcSite.HeapZone Zn' ar1 st1 st' E ρ g := by
   obtain ⟨v, T, G, Z, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ, -⟩ := out
   exact heapZone_of_held
-    (fun b hb sn => termHeld_core (hcar rfl) g12 hlen hreg hT s8 slotTree no2 sm2 wf2 hc cv lane b
-      ((newT b hb).resolve_right (fun h => h sn)))
+    (fun b hb sn hval => termHeld_core (hcar rfl) g12 hlen hreg hT s8 slotTree no2 sm2 wf2 hc cv lane b
+      ((newT b hb).resolve_right (fun h => h hval sn)))
     gImm gReg gSlot zone (fun e he => tagV e (hG e (subT e he)).1) (fun e he => sizeV e (hZ e (subZ e he)).1)
 
 end Held

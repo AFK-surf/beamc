@@ -30,8 +30,8 @@ theorem finishRun_facts {s : opt_verify.seg.Segment} {ar : Arena} {st : MState} 
   rw [e3]
   exact ⟨rfl, rfl, hv⟩
 
-/-- `heapZone_of_boundary`'s `newT`, `subT` and `subZ` at an accepted barrier. `newR`: the event's terms are results
-the base does not name (BAR-RES-NEW). -/
+/-- `heapZone_of_boundary`'s `newT`, `subT` and `subZ` at an accepted barrier. `newR`: an event's term is a result
+(`term_subset`), which on a value node the base does not name (BAR-RES-NEW, `BarResNew.resNew_val`). -/
 theorem finishRun_kept {s : opt_verify.seg.Segment} {ar : Arena} {st : MState} {step : U32}
     {results terms : Slice U32} {ar' : Arena} {st' : MState} {stp : opt_verify.seg.SymStep}
     {ws : alloc.vec.Vec SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)} {ar1 : Arena} {st1 : MState}
