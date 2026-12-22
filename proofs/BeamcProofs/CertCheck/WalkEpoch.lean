@@ -28,7 +28,7 @@ theorem step_epoch {a b : Arena × MState} (h : Step a b) : b.2.epoch = a.2.epoc
 
 /-- `reg_set` changes only the register table. -/
 theorem regSet_epoch {st st' : MState} {r x : U32} (h : certcheck_mach.reg_set st r x = ok st') :
-    st'.csr_epoch = st.csr_epoch := by
+    st'.epoch = st.epoch := by
   unfold certcheck_mach.reg_set at h
   obtain ⟨i, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   try dsimp only at h
@@ -53,11 +53,11 @@ theorem newEpoch_epoch {st st' : MState} (h : certcheck_mach.new_epoch st = ok s
 /-- Loop 1 of `apply_writes` keeps the epoch. -/
 theorem loop1_epoch {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc.vec.Vec U32}
     {ok1 : Bool} (h : certcheck_mach.apply_writes_loop1 st1 ws vals addrs ok1 0#usize = ok st2) :
-    st2.csr_epoch = st1.csr_epoch := by
+    st2.epoch = st1.epoch := by
   unfold certcheck_mach.apply_writes_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun x : MState × Usize => x.1.csr_epoch = st1.csr_epoch)
-    (fun st => st.csr_epoch = st1.csr_epoch) ?cont ?done _ _ rfl h
+    (fun x : MState × Usize => x.1.epoch = st1.epoch)
+    (fun st => st.epoch = st1.epoch) ?cont ?done _ _ rfl h
   case done =>
     rintro ⟨st, i⟩ y hinv hb
     unfold certcheck_mach.apply_writes_loop1.body at hb
@@ -82,7 +82,7 @@ theorem loop1_epoch {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc
         obtain ⟨i2, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
         ok_inj hb
         subst hb
-        show st3.csr_epoch = _
+        show st3.epoch = _
         rw [← hinv]
         cases hloc : w.loc with
         | Reg rr =>
@@ -112,14 +112,14 @@ theorem loop1_epoch {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc
 /-- `apply_writes` keeps the epoch. -/
 theorem applyWrites_epoch (R : BeamcProofs.SsaSym.W.Reads) {ar ar' : Arena} {st st' : MState}
     {ws : Slice SegWrite} {b : Bool} (h : certcheck_mach.apply_writes ar st ws = ok (b, ar', st')) :
-    st'.csr_epoch = st.csr_epoch := by
+    st'.epoch = st.epoch := by
   unfold certcheck_mach.apply_writes at h
   obtain ⟨⟨ar1, st1, vals, addrs, ok1⟩, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨st2, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq] at e
   obtain ⟨-, -, rfl⟩ := e
-  have e1 : st1.csr_epoch = st.csr_epoch :=
+  have e1 : st1.epoch = st.epoch :=
     step_epoch (a := (ar, st)) (b := (ar1, st1)) (BeamcProofs.CertCheck.ApplyWrites.loop0_sstep R h0).1
   exact (loop1_epoch h1).trans e1
 
@@ -144,10 +144,10 @@ theorem finishBarrierLoop2_epoch {ws : alloc.vec.Vec opt_verify.seg.Write}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState} {ok1 ok2 : Bool}
     {j : Std.Usize}
     (h : certcheck_mach.finish_barrier_loop2 ar st ws ok1 j = ok (ar', st', ok2)) :
-    st'.csr_epoch = st.csr_epoch := by
+    st'.epoch = st.epoch := by
   unfold certcheck_mach.finish_barrier_loop2 at h
-  refine BeamcProofs.Opt.Escape.loop_success _ (fun x => x.2.1.csr_epoch = st.csr_epoch)
-    (fun y => y.2.1.csr_epoch = st.csr_epoch) ?_ ?_ _ _ rfl h
+  refine BeamcProofs.Opt.Escape.loop_success _ (fun x => x.2.1.epoch = st.epoch)
+    (fun y => y.2.1.epoch = st.epoch) ?_ ?_ _ _ rfl h
   · rintro ⟨a, s, o, k⟩ x' hp step
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
@@ -161,7 +161,7 @@ theorem finishBarrierLoop2_epoch {ws : alloc.vec.Vec opt_verify.seg.Write}
         peel_bind step as ⟨s1, o2⟩ with hm
         peel_bind step as j1
         ok_inj step; subst step
-        have g : s1.csr_epoch = s.csr_epoch := by
+        have g : s1.epoch = s.epoch := by
           split at hm
           · peel_bind hm as s2 with hs2
             ok_inj hm
@@ -196,7 +196,7 @@ theorem finishBarrierLoop2_epoch {ws : alloc.vec.Vec opt_verify.seg.Write}
 theorem barrierGcStep_epoch (R : BeamcProofs.SsaSym.W.Reads) {ar ar1 : Arena} {st st1 : MState}
     {kind : opt_verify.seg.StepKind} {ws : Slice opt_verify.seg.Write} {o}
     (hbg : certcheck_mach.barrier_gc_step ar st kind ws = ok (o, ar1, st1)) :
-    st1.csr_epoch = st.csr_epoch := by
+    st1.epoch = st.epoch := by
   unfold certcheck_mach.barrier_gc_step at hbg
   cases kind with
   | Barrier op imm args roots =>
@@ -228,7 +228,7 @@ theorem finishBarrier_epoch (R : BeamcProofs.SsaSym.W.Reads)
     {st st' : certcheck_mach.MState} {step : Std.U32} {results terms : Slice Std.U32}
     {cur cur' : certcheck_mach.Cursor}
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur')) :
-    st'.csr_epoch = st.csr_epoch := by
+    st'.epoch.val = st.epoch.val + 1 := by
   unfold certcheck_mach.finish_barrier at h
   peel_bind h as i
   peel_bind h as stp
@@ -315,9 +315,9 @@ theorem iter_epoch (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
       ok (ControlFlow.cont (ar', st', cur', ev', run')))
     (hstp : s.steps.val[cur.step.val]? = some stp)
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k) :
-    st'.csr_epoch = st.csr_epoch := by
+    EpStep st st' ev' run' := by
   have viaStep : ∀ {a : Arena} {t : MState}, Step (ar, st) (a, t) → a = ar' → t = st' →
-      st'.csr_epoch = st.csr_epoch := by
+      st'.epoch = st.epoch := by
     intro a t hs ea et
     subst ea et
     exact step_epoch hs
@@ -340,7 +340,7 @@ theorem iter_epoch (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
     rw [List.getElem?_eq_getElem hlt] at e2; exact Option.some.inj e2
   rw [est] at h
   have viaWrites : ∀ {ws : Slice SegWrite}, certcheck_mach.apply_writes ar st ws = ok (true, ar', st') →
-      st'.csr_epoch = st.csr_epoch := fun hw => applyWrites_epoch R hw
+      st'.epoch = st.epoch := fun hw => applyWrites_epoch R hw
   split at h
   case h_1 hk =>
     -- Float
