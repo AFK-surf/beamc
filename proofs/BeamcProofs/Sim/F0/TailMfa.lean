@@ -14,7 +14,7 @@ builtin and ends: `[ev, .evReturn v]` / `.returned v`, or `[ev, .evExit e]` / `.
 `ev` is the builtin's event.
 
 **The builtin's trace is emitted mid-instance** (the owed-events case of `TemplateSim`): the Mach
-run emits the builtin's trace at the call (`Runtime.bifStep`: empty for a pure-BIF table hit, one
+run emits the builtin's trace at the call (`Runtime.bifStep`: empty for a `pureOutcome`, one
 `evBif` otherwise), then ends with `[.evReturn v]` (`Ends.returned`, through `xretTop`)
 or `[.evExit e]` (`Ends.uncaught`, through `cold_propagate`); the source's step is the whole
 `.done` at the boundary state. The two sides call the same `runtime.invokeBif` on the same world
