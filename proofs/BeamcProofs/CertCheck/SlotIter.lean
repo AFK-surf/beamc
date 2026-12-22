@@ -258,6 +258,8 @@ theorem iter_slot (R : Reads) (s : opt_verify.seg.Segment)
     · bad_leaf h
   case h_3 op imm args hk =>
     -- Barrier
+    rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+    simp only [decide_eq_true_eq] at h
     split at h
     · -- `B_BIFCMP` stops at a `Gc` event, which raised the epoch
       obtain ⟨⟨a, ar0, st0⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h

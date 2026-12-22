@@ -398,6 +398,8 @@ theorem stop_args {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {ar ar'
     rw [List.getElem?_eq_getElem hlt] at e2; exact Option.some.inj e2
   rw [est, hk] at h
   dsimp only at h
+  rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+  simp only [decide_eq_true_eq] at h
   split at h
   · -- `B_BIFCMP` is no `Barrier` event
     obtain ⟨⟨a, ar0, st0⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
