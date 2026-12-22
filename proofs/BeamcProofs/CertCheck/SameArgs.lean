@@ -2,6 +2,7 @@ import BeamcProofs.CertCheck.SameRequest
 import BeamcProofs.RouteB.Checker.Rule6Args
 import BeamcProofs.CertCheck.BarrierReady
 import BeamcProofs.CertCheck.BifCmpEff
+import BeamcProofs.SsaSym.Typed
 
 /-!
 # The source's arguments are what the machine's argument words represent (SAME-REQUEST; LV)
@@ -19,8 +20,9 @@ open Aeneas Aeneas.Std Result
 
 namespace BeamcProofs.CertCheck.SameArgs
 
+open BeamcCore.CertCheck
 open BeamcProofs.Spec FullMachine FullSsa
-open BeamcProofs.Sim
+open BeamcProofs.Sim (HeapView LaneRepr FullRepr)
 open BeamcProofs.Sim.MachEv (ArgsRepr)
 open BeamcProofs.SsaSym (valLane)
 open BeamcProofs.SsaSym.W
@@ -67,25 +69,77 @@ theorem same_of_args {V : BeamcProofs.SsaSym.Env} {ar : BeamcCore.Opt.ssa_sym.sy
   obtain ⟨-, -, hw⟩ := hall i hu ha
   have h := hw Ew ρ sound live vs[i] (hr i hu h2)
   rw [lanes _ (List.getElem_mem h2), words i ha] at h
+  change FullRepr Ew.view (argWord i) vs[i] at h
   simpa using h
+
+/-! ## `lanes`, and the destination's type
+
+`wf` accepts every function of the lowered program again in a certified build (`recheck_lowered`,
+`Top/RecheckFacts.lean` `program_loop`), and an accepted function is `WfTyped`
+(`TypedWf.wfTyped_of_check_function`). So a builtin's operands and result are `Term`s. -/
+
+open BeamcProofs.SsaSym (AllTy WfTyped Sigs) in
+/-- **A `CallBif` row's destination and operands are `Term`s** (`CallReturned.callBack_callBif`'s `term`). -/
+theorem callBif_types {sigs : Sigs} {f : BeamcCore.Opt.ssa.SsaFunction} (wf : WfTyped sigs f) {b k : Nat}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} (hb : f.blocks.val[b]? = some sb) {dst : BeamcCore.Opt.ssa.ValId}
+    {m fn : Std.U32} {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {exc}
+    (hk : sb.instrs.val[k]? = some (.CallBif dst m fn args exc)) :
+    f.val_types.val[dst.val]? = some .Term ∧ AllTy f args.val .Term :=
+  (wf.2 b sb hb).1 _ (List.mem_of_getElem? hk)
+
+open BeamcProofs.SsaSym (AllTy WfTyped Sigs) in
+/-- **A `TailCallBif`'s operands are `Term`s.** -/
+theorem tailBif_types {sigs : Sigs} {f : BeamcCore.Opt.ssa.SsaFunction} (wf : WfTyped sigs f) {b : Nat}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} (hb : f.blocks.val[b]? = some sb) {m fn : Std.U32}
+    {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} (hbif : sb.term = .TailCallBif m fn args) :
+    AllTy f args.val .Term := by
+  have h := (wf.2 b sb hb).2
+  rw [hbif] at h
+  exact h
+
+open BeamcProofs.SsaSym (EnvTyped AllTy TypedOps denote laneOf valType valTypeCode) in
+/-- **`lanes`**: operands of type `Term` read `Term`-lane values. `node`: an operand has a node of its type's lane that
+denotes its register's value (the row's own `src_val` runs: `src_val_sound`, `src_val_lane`). The environment itself
+gives no value to an operand that has a node. -/
+theorem lanes_of_types {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env} (envT : EnvTyped f V)
+    {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {us : List BeamcCore.Opt.ssa.ValId}
+    (ty : AllTy f us .Term)
+    (node : ∀ u ∈ us, ∀ x, regs (slot entry u) = some x → ∃ A i, TypedOps f A ∧ denote A V i = some x ∧
+      (laneOf f A i).map valTypeCode = (valType f u).map valTypeCode)
+    {vs : List FullVal} (reads : (us.map (operand entry)).mapM (Operand.read regs) = some vs) :
+    ∀ v ∈ vs, valLane v = .Term := by
+  obtain ⟨hl, hr⟩ := reads_at reads
+  intro v hv
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hv
+  have hu : i < us.length := by omega
+  have hm : us[i] ∈ us := List.getElem_mem hu
+  obtain ⟨A, n, tA, den, lane⟩ := node _ hm _ (hr i hu hi)
+  have ht : valType f us[i] = some .Term := ty _ hm
+  rw [ht] at lane
+  cases hln : laneOf f A n with
+  | none => rw [hln] at lane; simp at lane
+  | some t =>
+    rw [hln] at lane
+    obtain rfl : t = .Term := by cases t <;> simp [valTypeCode] at lane ⊢
+    exact (BeamcProofs.SsaSym.denote_laneValue envT tA n _ _ hln den).1
 
 /-! ## `words` -/
 
-open BeamcCore.CertCheck
 open ControlFlow
 open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.SubstState (substS)
 open BeamcProofs.CertCheck.EvalStable (evalC)
+open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.Ssa (bind_eq_ok)
 
 /-- **`resolve_all`**: one result per node, each `Good` for its node when it is not `NONE`. -/
-theorem resolveAll_good (R : Reads) {ar ar' : Arena} {st st' : MState} {xs : Slice Std.U32}
+theorem resolveAll_good (R : Reads) {ar ar' : Arena} {st st' : certcheck_mach.MState} {xs : Slice Std.U32}
     {out : alloc.vec.Vec Std.U32} (h : certcheck_mach.resolve_all ar st xs = ok (out, ar', st')) :
     out.val.length = xs.val.length ∧ ∀ j (hj : j < out.val.length) (hx : j < xs.val.length),
       out.val[j] ≠ ssa_sym.sym.NONE → Good R ar' st' xs.val[j] out.val[j] := by
   unfold certcheck_mach.resolve_all certcheck_mach.resolve_all_loop at h
   refine BeamcProofs.Opt.Escape.loop_success
-    (fun (x : Arena × MState × alloc.vec.Vec Std.U32 × Std.Usize) =>
+    (fun (x : Arena × certcheck_mach.MState × alloc.vec.Vec Std.U32 × Std.Usize) =>
       certcheck_mach.resolve_all_loop.body xs x.1 x.2.1 x.2.2.1 x.2.2.2)
     (fun x => x.2.2.1.val.length = x.2.2.2.val ∧ x.2.2.2.val ≤ xs.val.length ∧
       ∀ j (hj : j < x.2.2.1.val.length) (hx : j < xs.val.length), x.2.2.1.val[j] ≠ ssa_sym.sym.NONE →
@@ -190,7 +244,7 @@ theorem anyNone_false {xs : Slice Std.U32} (h : certcheck_mach.any_none xs = ok 
 
 set_option maxHeartbeats 1000000 in
 /-- **The walk step that stops at a barrier** resolves the arguments of the barrier's own step; none is `NONE`. -/
-theorem stop_args {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {ar ar' : Arena} {st st' : MState}
+theorem stop_args {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {ar ar' : Arena} {st st' : certcheck_mach.MState}
     {cur cur' : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {step op imm args} {stp : opt_verify.seg.SymStep}
     {op0 : Std.U32} {imm0 : alloc.vec.Vec Std.U64} {xs : alloc.vec.Vec Std.U32}
     {ro : alloc.vec.Vec opt_verify.seg.Loc}
@@ -245,7 +299,7 @@ theorem stop_args {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {ar ar'
 
 /-- **`words`**: the barrier's resolved argument nodes hold the words `argWord` that the producer's argument nodes
 are written with at the machine. -/
-theorem words_of (R : Reads) {Zn : BeamcProofs.CertCheck.Region.Zones} {ar ar' : Arena} {st st' : MState}
+theorem words_of (R : Reads) {Zn : BeamcProofs.CertCheck.Region.Zones} {ar ar' : Arena} {st st' : certcheck_mach.MState}
     {xs : Slice Std.U32} {args : alloc.vec.Vec Std.U32}
     (h : certcheck_mach.resolve_all ar st xs = ok (args, ar', st'))
     (ne : ∀ j (hj : j < args.val.length), args.val[j] ≠ ssa_sym.sym.NONE) {E : WEnv} {ρ : Nat → BitVec 64}

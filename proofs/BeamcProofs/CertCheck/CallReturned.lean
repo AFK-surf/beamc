@@ -42,7 +42,8 @@ variable {World : Type}
 
 /-- **A paired call has returned**: the source stepped from the row at `σ1` to `σ'`, and a register that holds a
 result `r` of the barrier (`res`) after it represents, in the machine's heap view `hv'`, the source's value of it.
-`row`: a call with a next row; `tail`: a `TailCallBif`, which leaves the function. -/
+`row`: a call with a next row; `tail`: a `TailCallBif`, which leaves the function.
+Only for a call that **returned normally**: a call that raised has no such `σ'` (TAIL-BIF-RAISE, CC_COVER). -/
 structure CallBack (X : CutCtx World) (hv' : HeapView) (R' : Reads) (st2 : certcheck_mach.MState)
     (res : List Std.U32) (σ1 σ' : State World) : Prop where
   row : ∀ (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) ins key, X.f.blocks.val[b]? = some sb →
@@ -183,7 +184,7 @@ theorem pos_uniq {b b' k k' : Nat} {sb sb' : BeamcCore.Opt.ssa.SsaBlock} (hb : X
   exact ⟨rfl, rfl⟩
 
 /-- **`CallBack` at a `CallBif` row** that came back with a value: from `BifReturn.callBif_both`'s conclusion.
-`term`: the destination is a `Term`; `held`: a register that holds a result holds the returned word. -/
+`term`: the destination is a `Term` (`SameArgs.callBif_types`, from `wf`'s acceptance); `held`: a register that holds a result holds the returned word. -/
 theorem callBack_callBif {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
     {σ1 σ' : State World} (hb : X.f.blocks.val[b]? = some sb)
     (pc : σ1.frame.point.pc = blockPc X.f X.base b + k) {dst : BeamcCore.Opt.ssa.ValId} {m fn : Std.U32}
