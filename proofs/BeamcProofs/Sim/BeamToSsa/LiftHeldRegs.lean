@@ -220,7 +220,7 @@ structure TablesFree (Held : Point → RegFile → Prop) (exports : Exports) (fu
   closures : ∀ m i entry, funs m i = some entry → Free Held ⟨m, entry.pc⟩
 
 theorem nif_tables : TablesFree Held nifExports nifFuns :=
-  ⟨fun _ _ _ _ run => Export.noConfusion run, fun _ _ _ run => Option.noConfusion run⟩
+  ⟨fun _ _ _ _ run => Export.noConfusion run, fun _ _ _ run => by simp [nifFuns] at run⟩
 
 variable {exports : Exports} {funs : FunEntries}
 
@@ -337,7 +337,7 @@ theorem held_waitTimeout {s : State World} (around : Around Held s) (runtime : R
     (timeout : FullVal) (held : timeoutValue runtime timeout ≠ some none → Held (nextPoint s) s.frame.regs)
     (resumed : Held ⟨s.frame.point.modAtom, resume⟩ s.frame.regs) :
     ResultHeld Held (waitTimeout runtime s resume timeout) := by
-  have around' : ∀ process, Around Held { s with process } := fun _ => ⟨around.handlers, around.stack⟩
+  have around' : ∀ process : Process World, Around Held { s with process } := fun _ => ⟨around.handlers, around.stack⟩
   unfold waitTimeout
   split
   · exact held_raise (around' _) _
