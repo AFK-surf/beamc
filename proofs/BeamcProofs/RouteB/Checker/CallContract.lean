@@ -115,15 +115,13 @@ def StackLim (abi : MachEv.Abi) (s s' : State W) : Prop :=
 the call edge, every run inside the callee that ends back at the op after the call is a `CallBack` as
 a collecting row (`row` names the frame the callee keeps: every `ctx` word written — a callee raises,
 grows its stack and calls `OSBODY` rows —, no written slots, its roots relocated), keeps the
-stack-limit bound (`StackLim`), with a returned or raised outcome. The outcome's `∃ v` is
-well-formedness only: which value the callee returns is its own simulation's, not this contract's. -/
+stack-limit bound (`StackLim`). It says nothing of the return register: an SSA function may return a
+raw `I64` / `F64` / `Bool` word, which represents no term and may equal `theNonValue`'s, or no value
+(LV 12-22). What the callee returns, or that it raised, is its own simulation's. -/
 def CalleeOk (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (tbl : MachEv.AbiTable W)
     (runtime : Runtime W) (row : AbiRow) (s : State W) : Prop :=
   ∀ (n : Nat) (tr : Trace) s₁ s', MachEvStep arch abi prog tbl runtime s [] s₁ →
     Within arch abi prog tbl runtime s.frames.length n s₁ tr s' → BackAt s s' →
-    CallBack arch abi prog row s s' ∧ StackLim abi s s' ∧
-    ((s'.m.regs arch.retReg ≠ theNonValue ∧
-        ∃ v, FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v) ∨
-      (s'.m.regs arch.retReg = theNonValue ∧ ∃ e, ExcOf arch abi prog s' e))
+    CallBack arch abi prog row s s' ∧ StackLim abi s s'
 
 end BeamcProofs.RouteB.Checker.CallContract
