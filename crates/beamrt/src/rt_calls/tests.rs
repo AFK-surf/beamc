@@ -1193,3 +1193,190 @@ fn every_row_is_called() {
         assert!(called, "{}", row.key);
     }
 }
+
+// ---------------------------------------------------------------------------------------------------
+// Taking the signals that wait before a builtin, or after it (`FETCH-LOCAL`, CUT-WORLD-AHEAD)
+// ---------------------------------------------------------------------------------------------------
+
+/// The builtins certified code may call, and those next to be admitted, by their arguments; then the controls,
+/// which the order is not to leave alone.
+type Arguments = fn(&mut Process) -> Vec<Eterm>;
+const COMMUTE: &[(&str, &str, Arguments)] = &[
+    ("erlang", "get_module_info", |_| vec![Eterm::OK]),
+    ("erlang", "get_module_info", |_| vec![Eterm::OK, crate::atom!("module")]),
+    ("erlang", "display", |p| vec![heap::make_tuple(p, &[Eterm::OK, Eterm::small(7)])]),
+    ("erlang", "halt", |_| vec![Eterm::OK, Eterm::NIL]),
+    ("erlang", "load_nif", |_| vec![Eterm::OK, Eterm::NIL]),
+    // What `load_nif/2` does in a module that has one of the libraries beamrt carries.
+    ("a library", "prim_tty", |_| vec![]),
+    ("a library", "erl_tracer", |_| vec![]),
+    ("a library", "prim_socket", |_| vec![]),
+    ("a library", "prim_net", |_| vec![]),
+    ("a library", "prim_file", |_| vec![]),
+    ("a library", "prim_buffer", |_| vec![]),
+    ("a library", "zlib", |_| vec![]),
+    ("erlang", "nif_error", |_| vec![Eterm::small(5)]),
+    ("erlang", "exit", |_| vec![Eterm::small(6)]),
+    ("erlang", "monotonic_time", |_| vec![crate::atom!("second")]),
+    ("erlang", "monotonic_time", |_| vec![Eterm::OK]),
+    ("ets", "whereis", |_| vec![crate::atom!("commute_table")]),
+    ("ets", "whereis", |_| vec![Eterm::OK]),
+    ("ets", "whereis", |_| vec![Eterm::small(1)]),
+    ("ets", "safe_fixtable", |_| vec![crate::atom!("commute_table"), Eterm::TRUE]),
+    ("ets", "safe_fixtable", |_| vec![Eterm::OK, Eterm::OK]),
+    ("erlang", "alias", |_| vec![Eterm::NIL]),
+    ("erlang", "alias", |p| vec![heap::make_list(p, &[crate::atom!("reply")])]),
+    ("erlang", "alias", |p| vec![heap::make_list(p, &[crate::atom!("priority")])]),
+    ("erlang", "alias", |_| vec![Eterm::OK]),
+    ("os", "system_time", |_| vec![crate::atom!("second")]),
+    ("os", "system_time", |_| vec![Eterm::OK]),
+    // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
+    // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
+    ("control: answer", "group_leader", |_| vec![]),
+    ("control: messages", "unalias", |p| {
+        let id = p.aliases[0].0;
+        vec![heap::make_ref(p, id, p.id)]
+    }),
+    ("control: messages, if it was on", "process_flag", |_| vec![crate::atom!("trap_exit"), Eterm::FALSE]),
+    ("control: messages, if it was off", "process_flag", |_| vec![crate::atom!("trap_exit"), Eterm::TRUE]),
+    ("control: own queue", "send", |p| vec![p.pid(), Eterm::small(8)]),
+];
+const ORDER: &str = "BEAMRT_COMMUTE";
+
+/// A signal of every kind but those that end the process (`FETCH-LOCAL` speaks of fetches without an exit; with
+/// `trap`, exit signals become messages, without it these are ignored), or ask it to do what only a builtin that is not
+/// admitted can ask for, but one: `group_leader/3`'s.
+fn all_signals(p: &mut Process, other: Eterm, trap: bool) {
+    let own = |i| OwnedTerm::immediate(Eterm::small(i));
+    scheduler::alias(p, false, true); // aliases[0]: gone with its first message
+    scheduler::alias(p, true, false);
+    let (once, prio) = (p.aliases[0].0, p.aliases[1].0);
+    p.add_link(Eterm::from_pid(990_001), None);
+    p.add_link(Eterm::from_pid(990_002), None);
+    p.trap_exit = trap;
+    p.monitors.push(MonEntry::Out { ref_id: 70, target: other, registered_name: None, priority: false });
+    p.monitors.push(MonEntry::In { ref_id: 71, watcher: other, priority: false });
+    let me = scheduler::lookup(p.id).unwrap();
+    let push = |signal| scheduler::push_signal(&me, signal, false);
+    scheduler::send(None, p.pid(), Eterm::small(1), false).ok().unwrap();
+    push(Signal::AliasMsg { alias: once, msg: own(2) });
+    push(Signal::AliasMsg { alias: once, msg: own(3) }); // dropped
+    push(Signal::PrioMsg { alias: prio, msg: own(4) });
+    push(Signal::Link { from: other });
+    push(Signal::Unlink { from: Eterm::from_pid(990_001) });
+    push(Signal::Monitor { from: other, ref_id: 72, priority: false });
+    push(Signal::Demonitor { from: other, ref_id: 71 });
+    push(Signal::MonitorDown { ref_id: 70, reason: OwnedTerm::immediate(Eterm::NORMAL) });
+    let exit = |from, reason, kind| push(Signal::Exit { from: Eterm::from_pid(from), reason: OwnedTerm::immediate(reason), kind });
+    exit(990_002, if trap { Eterm::OK } else { Eterm::NORMAL }, crate::mailbox::ExitKind::Link);
+    exit(990_003, Eterm::OK, crate::mailbox::ExitKind::Link); // no such link
+    exit(990_004, Eterm::NORMAL, crate::mailbox::ExitKind::Direct { kill_self_on_normal: false });
+    push(Signal::ProcessRequest(crate::process_request::Request::group_leader(other)));
+    let reference = heap::make_ref(p, 1, 0);
+    let asker = scheduler::lookup(other.pid_id()).unwrap();
+    // SAFETY: the only scheduler runs this process.
+    crate::process_request::is_process_alive(unsafe { asker.proc_mut() }, &[p.pid(), reference]).unwrap();
+    scheduler::send(None, p.pid(), Eterm::small(5), false).ok().unwrap();
+}
+
+/// One case in one order, in a process of the operating system of its own: what came of it, item by item.
+fn commute_body(p: &mut Process) {
+    let order = std::env::var(ORDER).unwrap();
+    let (case, fetch_first, trap) = (order[2..].parse::<usize>().unwrap(), order.starts_with('f'), &order[1..2] == "t");
+    let (module, name, args) = COMMUTE[case];
+    bif::link_all_bif_families();
+    let other = furnish(p);
+    let opts = crate::ets::TableOpts { named_table: true, ..Default::default() };
+    crate::ets::new_table(crate::atom!("commute_table").0, opts, p.pid().0).unwrap();
+    all_signals(p, other, trap);
+    let args = args(p);
+    for (i, arg) in args.iter().enumerate() {
+        p.set_x(i, *arg);
+    }
+    if fetch_first {
+        scheduler::fetch_signals(p);
+    }
+    let waiting = p.shared().inbound.pending();
+    let answer = if module == "a library" {
+        let loaded = crate::nif::load_nif(name, "", Eterm::NIL.0).is_ok();
+        assert!(loaded, "{name}");
+        loaded.to_string()
+    } else {
+        let m = crate::atom::atom(if module.starts_with("control") { "erlang" } else { module });
+        let thunk = beamrt_apply_mfa_thunk as *const ();
+        let status = call(p, thunk, [m.0, crate::atom::atom(name).0, args.len() as u64]);
+        let returned = status == exports::xret_addr() as u64;
+        assert!(returned || status == 0, "{status:#x}");
+        let value = if !returned {
+            "raised".to_owned()
+        } else if name.ends_with("_time") {
+            format!("a number: {}", p.x(0).is_small()) // two runs are two moments
+        } else {
+            show(p.x(0))
+        };
+        let trace = show(Eterm(p.ctx.exc_trace)); // `raised` takes it away
+        format!("{value} {:?} {trace}", raised(p))
+    };
+    let queued = p.shared().inbound.pending() - waiting;
+    if !fetch_first {
+        scheduler::fetch_signals(p);
+    }
+    println!("commute: arity = {}", args.len());
+    println!("commute: answer = {answer}");
+    println!("commute: put into its own queue = {queued}");
+    for (item, value) in World::now(p).0 {
+        // (The numbers of this run's pipes, and the order itself.)
+        if !["descriptors", "environment"].contains(&item) {
+            println!("commute: {item} = {}", value.replace('\n', " "));
+        }
+    }
+}
+
+/// `FETCH-LOCAL` and its other half: whether the signals that wait are taken before an admitted builtin or
+/// after it, the answer is the same, the messages come in the same order, all there is to tell is the same; and the
+/// builtin puts nothing into its caller's queue. A table that admits a builtin for certain arguments only has to
+/// be walked here as well: `process_flag(trap_exit, true)`, a control, is one that must not be in it.
+#[test]
+fn an_admitted_builtin_and_the_signals_that_wait_commute() {
+    const TEST: &str = "rt_calls::tests::an_admitted_builtin_and_the_signals_that_wait_commute";
+    if std::env::var_os(ORDER).is_some() {
+        return in_a_process_alone(TEST, commute_body);
+    }
+    let admitted = beamc_core::mach_verify::linear::table::ADMITTED;
+    let mut seen = std::collections::BTreeSet::new();
+    let cases = COMMUTE.iter().enumerate().flat_map(|(case, row)| ["t", "n"].map(|trap| (case, row, trap)));
+    for (case, (module, name, _), trap) in cases {
+        if module.ends_with("on") && trap == "n" || module.ends_with("off") && trap == "t" {
+            continue; // the flag stays as it is
+        }
+        let run = |first: &str| -> Vec<String> {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
+                .envs([("BEAMRT_RT_CALLS_CHILD", "1"), ("BEAMRT_SCHEDULERS", "1"), (ORDER, &format!("{first}{trap}{case}"))])
+                .output()
+                .unwrap();
+            let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert!(out.status.success() && text.contains("body done"), "{module}:{name}\n{text}");
+            text.lines().filter_map(|line| line.split_once("commute: ").map(|(_, item)| item.to_owned())).collect()
+        };
+        let (called, fetched) = (run("c"), run("f"));
+        assert!(called.len() > 60 && called.len() == fetched.len(), "{}", called.len());
+        let differ: Vec<_> = called.iter().zip(&fetched).filter(|(a, b)| a != b).collect();
+        let item = |k: &str| called.iter().find_map(|line| line.strip_prefix(&format!("{k} = "))).unwrap();
+        println!("{module}:{name} (trap_exit {trap}): answer {}; own queue +{}; mailbox {}", item("answer"), item("put into its own queue"), item("mailbox"));
+        match *module {
+            "control: answer" => assert!(differ.iter().any(|(a, _)| a.starts_with("answer = ")), "{differ:#?}"),
+            _ if module.starts_with("control: messages") => assert!(differ.iter().any(|(a, _)| a.starts_with("mailbox = ")), "{differ:#?}"),
+            "control: own queue" => assert_eq!(item("put into its own queue"), "1"),
+            _ => {
+                assert!(differ.is_empty(), "{module}:{name}: {differ:#?}");
+                assert_eq!(item("put into its own queue"), "0", "{module}:{name}");
+                seen.insert((*module, *name, item("arity").to_owned()));
+            }
+        }
+    }
+    for row in admitted.iter() {
+        let key = (row.module, row.function, row.arity.to_string());
+        assert!(seen.contains(&key), "{key:?} has no case");
+    }
+}
