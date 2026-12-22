@@ -4,9 +4,8 @@ import BeamcProofs.CertCheck.MemAtProphecy
 /-!
 # `MEMAT-PROPHECY` at a `finish_barrier` opening (P3, 12-21; both kinds of barrier 12-22)
 
-The named premise `memOpen` of the walk across a barrier: `FinishBarrierWalk.cohAtP_finishBarrier_nc`
-takes `ma (st.epoch + 1) = some R'.mem` (non-collecting), `GcMachBarrier.gcMach_of_barrier` takes
-`ma st'.epoch = some R'.mem` (collecting). An accepted `finish_barrier` keeps the epoch through
+The named premise `memOpen` of the walk across a barrier: `GcMachBarrier.gcMach_of_barrier` takes
+`ma st'.epoch = some R'.mem`. An accepted `finish_barrier` keeps the epoch through
 `barrier_gc_step` (non-collecting: the state is unchanged; collecting: `gc_boundary` keeps it,
 `BoundaryOut`), raises it by one (`new_epoch`), and its writes keep it (`WritesInv`), so the point
 after it opens its epoch (`MemAtProphecy.Opening`) and the path's prophecy `memAtOf` is that point's
@@ -17,8 +16,6 @@ memory there (`memAtOf_open`, given `SLOT-MONO` along the run). Same method as `
 * `memOpen_finishBarrier`: `memOpen` for the prophecy `memAtOf Rs sts i`, at a run point `j`
   whose predecessor is the state before the barrier and which is the state after it.
 * `memOpen_finishRun`: the same over a `FinishRun`, in `gcMach_of_barrier`'s form.
-* `cohAtP_finishBarrier_nc_run`: `cohAtP_finishBarrier_nc` with `memOpen` discharged that way
-  (`SlotMono` remaining, LV's `SLOT-MONO`).
 -/
 
 namespace BeamcProofs.CertCheck.FinishBarrierOpen
@@ -126,44 +123,5 @@ theorem memOpen_finishRun (R : Reads) (lits : certcheck_word.Lits) {Rs : Nat →
     memAtOf Rs sts i st'.epoch.val = some (Rs j).mem := by
   have ep := finishRun_epoch R lits run
   rw [ep]; exact memOpen_finishBarrier mono hj hpos hprev hcur ep
-
-/-- **The non-collecting barrier walk on a run** (`cohAtP_finishBarrier_ncW` with
-`memOpen` discharged): the walk's prophecy is the run's (`ma = memAtOf Rs sts i`), the reads after the
-barrier are the run's at `j` (`R' = Rs j`), the states before and after it are the run's at
-`j - 1` and `j`, and the run has `SLOT-MONO`. -/
-theorem cohAtP_finishBarrier_nc_run {P : WEnv → Prop} (hP : FrameStable P) (R : Reads)
-    {Rs : Nat → Reads} {sts : Nat → MState} {i j : Nat} {s : opt_verify.seg.Segment}
-    {ar ar' : Arena} {st st' : MState} {step : U32} {results terms : Slice U32}
-    {cur cur' : certcheck_mach.Cursor}
-    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
-    (c : CohAtP P Zn R hv cm (memAtOf Rs sts i) vn pin lits (ar, st)) (fa : Facts ar')
-    (sia : InArena (ar', st'))
-    (nc : ∀ stp, s.steps.val[step.val]? = some stp → ∀ op imm args roots,
-      stp.kind = .Barrier op imm args roots → certcheck_mach.barrier_collects op = ok false)
-    (regsOld : ∀ r y, RegHolds st' r y → y < ar.nodes.val.length →
-      (RegHolds st r y ∧ (Rs j).reg r = R.reg r) ∨
-      (pin y = some ((Rs j).reg r) ∧ ((∃ k, ar.nodes.val[y]? = some (.Fresh k)) ∨
-        ∃ k, ar.nodes.val[y]? = some (.Val k))))
-    (freshOne : ∀ r r' y, RegHolds st' r y → RegHolds st' r' y → ar.nodes.val.length ≤ y → r = r')
-    (termsRes : ∀ t ∈ terms.val, (∃ k, ar.nodes.val[t.val]? = some (.Fresh k)) ∨
-      ∃ k, ar.nodes.val[t.val]? = some (.Val k))
-    {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
-    (region : ∀ E ρ φ, Coh Zn R ar st E ρ φ → Pinned pin ar.nodes.val.length ρ → E.valNode = vn →
-      E.memAt = memAtOf Rs sts i → BeamcProofs.CertCheck.LiveWalk.Cov E.live ar st → E.view.Le hv → P E →
-      BeamcProofs.CertCheck.Region.RegionFacts Zn'
-        (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord (Rs j) ar.nodes.val.length st')
-          (fun _ => (none, none)))
-        (ρx (wArena ar') ar.nodes.val.length E ρ φ (moveWord (Rs j) ar.nodes.val.length st')
-          (fun _ => (none, none))) st')
-    (vle : hv.Le hv')
-    (pairRepr : ∀ (y : Nat) k, ar.nodes.val[y]? = some (.Val k) →
-      ((∃ r, RegHolds st' r y) ∨ ∃ t ∈ terms.val, t.val = y) →
-      ∃ t v w, vn y = some (t, v) ∧ pin y = some w ∧ BeamcProofs.Sim.LaneRepr hv' t w v)
-    (mono : SlotMono sts i) (hj : j ≤ i) (hpos : 0 < j)
-    (hprev : sts (j - 1) = st) (hcur : sts j = st') :
-    CohAtP P Zn' (Rs j) hv' cm (memAtOf Rs sts i) vn pin lits (ar', st') :=
-  cohAtP_finishBarrier_ncW hP R (Rs j) h c fa sia nc
-    (memOpen_finishBarrier mono hj hpos hprev hcur (finishBarrier_epoch h c))
-    regsOld freshOne termsRes region vle pairRepr
 
 end BeamcProofs.CertCheck.FinishBarrierOpen

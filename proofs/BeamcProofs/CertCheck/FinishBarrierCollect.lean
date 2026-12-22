@@ -12,21 +12,21 @@ memory is the carried words, the barrier's term facts appended, and its writes: 
 
 The whole barrier is **one collection** from the boundary's base `(arB, stB)` (after
 `gc_boundary`'s loops 0 and 1) to the state after the barrier `(ar', st')`:
-`WalkGc.cohAt_collect` with `GcMach` stated at `(ar', st')`, so the machine's half speaks of the
+`WalkGc.cohAtP_collect` with `GcMachPin` stated at `(ar', st')`, so the machine's half speaks of the
 registers as the call returns them. Every register of `st'`:
 
 * was not written: its node is the register loop's (`RegOK`: kept with `Keep`, or a new `Fresh`),
   classified as in `WalkGcStep.cohAt_gcState`;
-* holds a result: a `Fresh` or a `Val` node, whose word `GcMach` gives (`fv`, the call's returned
+* holds a result: a `Fresh` or a `Val` node, whose word `GcMachPin` gives (`fv`, the call's returned
   word; for a `Fresh` result `fv` is the old word, the composer's pin);
 * holds a new `Fresh` (a `NONE` write).
 
 A collection keeps no pin (`cohAt_collect`), as at a `Gc` step: the composer re-pins.
 
 Named premises: `BarGcPrem` (the machine's half at the boundary's states: 8-byte root slots,
-`CSR-HOME-STABLE`, `GcMach` at the state after the barrier: not `gcMach_of_site`'s, which stops at
+`CSR-HOME-STABLE`, `GcMachPin` at the state after the barrier: not `gcMach_of_site`'s, which stops at
 `reg_keeps`' registers; a barrier variant adds the result registers, **BAR-GC-MACH**),
-`nnv` (the arena gains no value node; as `cohAt_applyGc`) and `sorted` (`FINISH-BARRIER-SORTED`,
+`nnv` (the arena gains no value node; as `cohAtP_applyGc_pin`) and `sorted` (`FINISH-BARRIER-SORTED`,
 `finish_barrier_spec`'s premise).
 -/
 
@@ -103,13 +103,13 @@ theorem gcBoundary_some (R : Reads) {ar ar2 : Arena} {st st2 : MState}
 
 /-- **The machine's half of a collecting barrier**, at the boundary's states (`BoundaryOut`) and
 the state after the barrier `(ar', st')`: the barrier's memory roots are 8 bytes wide, the CSR
-home slots are GC-stable (`CSR-HOME-STABLE`), and the collection is `GcMach`, with the registers as
+home slots are GC-stable (`CSR-HOME-STABLE`), and the collection is `GcMachPin`, with the registers as
 the call returns them (**BAR-GC-MACH**, open). `gcMach_of_site` does not produce it: it concludes
-`GcMach` at `apply_gc`'s collected state, whose registers come only from `reg_keeps`, and `GcSite`
+`GcMachPin` at `apply_gc`'s collected state, whose registers come only from `reg_keeps`, and `GcSite`
 speaks only of roots. A barrier variant adds, per result register, that the returned word is `fv` of
 its node (for a `Fresh` result: its pin, the word `cohAt_grow_pin` gave it) and, for a paired `Val`,
 that it is live and represents the paired source value in `hv'` (the pairing fact and the barrier's
-`RowSat`; the collecting form of `cohAt_finishBarrier_nc`'s `pairRepr`). -/
+`RowSat`; **BAR-RES-REPR**). -/
 def BarGcPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
     (hv hv' : BeamcProofs.Sim.HeapView) (ma : Nat → Option BeamcProofs.Sim.Memory)
     (pin : Nat → Option (BitVec 64))
@@ -144,7 +144,7 @@ set_option maxHeartbeats 3000000 in
 /-- **A collecting barrier keeps `CohAt`** (the checker's `finish_barrier`, accepted). Given:
 
 * `col`: the step is a barrier that collects;
-* `nnv`: the barrier adds no value node to the arena (as at a `Gc` step, `cohAt_applyGc`);
+* `nnv`: the barrier adds no value node to the arena (as at a `Gc` step, `cohAtP_applyGc_pin`);
 * `sorted` (`FINISH-BARRIER-SORTED`): the register table after `barrier_gc_step` is sorted;
 * `resNodes`: the barrier's results are `Fresh` or (paired) `Val` nodes of the arena before it
   (`TgtBarrier.loop1_spec`: the paired source values or new `Fresh` nodes);
@@ -349,7 +349,7 @@ set_option maxHeartbeats 3000000 in
 `GcMachAt.toK`; BAR-RES-REPR). As `cohAtP_finishBarrier_c`: **A collecting barrier keeps `CohAt`** (the checker's `finish_barrier`, accepted). Given:
 
 * `col`: the step is a barrier that collects;
-* `nnv`: the barrier adds no value node to the arena (as at a `Gc` step, `cohAt_applyGc`);
+* `nnv`: the barrier adds no value node to the arena (as at a `Gc` step, `cohAtP_applyGc_pin`);
 * `sorted` (`FINISH-BARRIER-SORTED`): the register table after `barrier_gc_step` is sorted;
 * `resNodes`: the barrier's results are `Fresh` or (paired) `Val` nodes of the arena before it
   (`TgtBarrier.loop1_spec`: the paired source values or new `Fresh` nodes);

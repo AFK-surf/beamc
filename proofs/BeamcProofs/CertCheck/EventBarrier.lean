@@ -289,7 +289,7 @@ theorem cohAtP_event_barrier_c {P : WEnv → Prop} (hP : FrameStable P)
   exact BarrierSorted.cohAtP_finishBarrier_c'_keepPend hP R R' bp.2.2.2.1 c1 fa nnv2 sia col
     resNodes termsRes K gcPrem pok
 
-/-- `cohAtP_event_barrier_c` for the cut walk's `CohAtW` (the frame and the run's constants kept: `GcMach`'s `EnvAgree`). -/
+/-- `cohAtP_event_barrier_c` for the cut walk's `CohAtW` (the frame and the run's constants kept: `GcMachPin`'s `EnvAgree`). -/
 theorem cohAtW_event_barrier_c (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) {Y : Syms}
     (bgc : CutWalk.BarrierGcGrowsP) (R R' : Reads)
     {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MState}
