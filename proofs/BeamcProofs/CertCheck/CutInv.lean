@@ -284,7 +284,7 @@ def TgtPc (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
     X.prog.funcs[X.func]? = some W.mf.ops.val ∧
     BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci) ∧
     W.C ci y.2.2.1.step.val = some c ∧
-    ((BeamcProofs.CertCheck.SegprodTrace.Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry ∧
+    ((BeamcProofs.CertCheck.SegprodTrace.Absorb W.mf W.sigs W.atoms W.p0 (σt.m.pc, d) c.entry ∧
         (TailRes W c → y.2.2.1.step.val = c.pB.steps.val.length)) ∨
       TailAt W c σt d y ∨ EdgeAt W c σt d y) ∧
     σt.m.regs c.pB.ri.ctx.val = pin.ctx ∧ σt.m.regs c.pB.ri.sp.val = pin.sp + d.bv ∧

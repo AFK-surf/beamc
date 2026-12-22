@@ -196,7 +196,7 @@ def CallLand (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
   ∀ (c c' : Call W.mf W.sigs W.atoms) (d : Std.I64) (e : Pt),
     W.C ci y.2.2.1.step.val = some c → W.C ci y'.2.2.1.step.val = some c' →
     X.prog.funcs[X.func]? = some W.mf.ops.val → σt.func = X.func →
-    Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry →
+    Absorb W.mf W.sigs W.atoms W.p0 (σt.m.pc, d) c.entry →
     σt.m.regs c.pB.ri.ctx.val = pin.ctx → σt.m.regs c.pB.ri.sp.val = pin.sp + d.bv →
     BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val σt d.val →
     (BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val ∨ EndOp c.op) →
@@ -214,7 +214,7 @@ pushed): its call is reached from where the current call leaves the walk, over a
 def MoveSel (W : SegCalls) (ci : Std.Usize) (y y' : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
   ∀ c : Call W.mf W.sigs W.atoms, W.C ci y.2.2.1.step.val = some c →
     ∃ c' e, W.C ci y'.2.2.1.step.val = some c' ∧ c.exit = some e ∧
-      Absorb W.mf W.sigs W.atoms e c'.entry ∧
+      Absorb W.mf W.sigs W.atoms W.p0 e c'.entry ∧
       (TailRes W c' → y'.2.2.1.step.val = c'.pB.steps.val.length)
 
 /-- **The walk's next step after an empty step** (`StaySel`, part of `HopSel`'s `E`, for `W`'s
@@ -252,7 +252,7 @@ theorem tgtPc_move {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
   -- a `Jcc` that pushed a cut edge returns `Done` too
   have nedge : ¬ EdgeAt W c σt d y := fun ⟨⟨hr, _⟩, _⟩ => by
     simp [SegprodTrace.Call.exit, hr] at hx
-  have ha0 : SegprodTrace.Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry :=
+  have ha0 : SegprodTrace.Absorb W.mf W.sigs W.atoms W.p0 (σt.m.pc, d) c.entry :=
     (ha.resolve_right fun h => h.elim ntail nedge).1
   have hun0 : BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val ∨ EndOp c.op :=
     hun.imp_right (fun h => h.resolve_right ntail)
@@ -270,7 +270,7 @@ theorem link_silent {W : SegCalls} {ci : Std.Usize} {s : opt_verify.seg.Segment}
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y y') (hr : y'.2.2.2.2 = true)
     (hnx : y'.2.2.1.step ≠ opt_verify.seg.NONE) :
     ∃ c c', W.C ci y.2.2.1.step.val = some c ∧ W.C ci y'.2.2.1.step.val = some c' ∧
-      SegprodTrace.Follows c c' := by
+      SegprodTrace.Follows W.p0 c c' := by
   obtain ⟨stp, hs, hn⟩ := iter_silent_next hi hr
   obtain ⟨c, hc, -, hl, -⟩ := I.get _ _ hs
   obtain ⟨c', hc', hf⟩ := hl (hn ▸ hnx)
