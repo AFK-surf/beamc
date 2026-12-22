@@ -139,7 +139,7 @@ theorem ReadValue.eval {process : Process World} {op : Prim} {args : List FullVa
   | @position address ctx live =>
     change (match process.heap[address]?.map (address, ·) with
       | some (_, found) => PrimOutcome.values [.int found.position] process []
-      | none => .failed badarg process []) = _
+      | none => .malformed) = _
     simp [live]
 
 /-- Relate precisely the referenced positions used by this instruction.

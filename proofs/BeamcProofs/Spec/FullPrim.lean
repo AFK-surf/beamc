@@ -246,6 +246,9 @@ inductive Prim where
   | rawRaise
   | buildStacktrace
   | bsStartMatch
+  /-- `bs_start_match4` with `no_fail` or `resume`: `bsStartMatch` without a fail label. The compiled code has
+  no failure edge, so an operand that is neither a bitstring nor a match context is `.malformed`. -/
+  | bsStartMatchNoFail
   | bsEnsure (width : Nat) (unit : Option Nat)
   | bsEnsureAtLeast (width unit : Nat) (boxed : Bool)
   | bsTestTail (width : Nat)
@@ -938,6 +941,13 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
     .values [.matchCtx process.heap.size] { process with heap := process.heap.push ⟨slice, 0⟩ }
   | .bsStartMatch, [value] =>
     if (getCtx process value).isSome then .values [value] process else .failed badarg process
+  -- `beam_validator` types the operand of `no_fail` as matchable and that of `resume` as a match context
+  -- (`validate_bs_start_match`).
+  | .bsStartMatchNoFail, [value] =>
+    match value with
+    | .bitstring slice =>
+      .values [.matchCtx process.heap.size] { process with heap := process.heap.push ⟨slice, 0⟩ }
+    | _ => if (getCtx process value).isSome then .values [value] process else .malformed
   -- OTP's `beam_validator` admits `bs_ensure_at_least`, `bs_ensure_exactly`, `bs_test_unit` and
   -- the `ensure` commands of `bs_match` only on a match context (`#t_bs_context{}`), so a
   -- non-context here is undefined at the source and is `.malformed` (a stuck source, which the top
@@ -967,11 +977,14 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
     consume process ref (fun _ => segmentWidth size unit) fun bits => [.int (bits.integer endian signed)]
   | .bsGetBinary unit, [ref, size] =>
     consume process ref (binaryWidth runtime size unit) fun bits => [.bitstring bits]
+  -- `bs_get_tail`, `bs_get_position`, `bs_set_position` and `bs_get_binary2` with size `all` have no failure
+  -- for an operand that is not a match context: `beam_validator` admits only `#t_bs_context{}` there and
+  -- OTP does not check at run time. `.malformed`, as for `bsEnsure`.
   | .bsGetTail, [ref] =>
     match getCtx process ref with
     | some (_, ctx) =>
       .values [.bitstring ⟨ctx.slice.bits.drop ctx.position⟩] process
-    | none => .failed badarg process
+    | none => .malformed
   | .bsMatchBits expected, [ref] =>
     match getCtx process ref with
     | some (address, ctx) =>
@@ -985,16 +998,18 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
   | .bsGetPosition, [ref] =>
     match getCtx process ref with
     | some (_, ctx) => .values [.int ctx.position] process
-    | none => .failed badarg process
+    | none => .malformed
+  -- The validator asks for a position made by `bs_get_position`, but not that it came from this context. One
+  -- past the end of this bitstring (taken from a longer one) passes it, and OTP does not check it at run
+  -- time either: undefined, so `.malformed` too.
   | .bsSetPosition, [ref, .int position] =>
     match getCtx process ref with
     | some (address, ctx) =>
-      if position < 0 then .failed badarg process
+      if position < 0 then .malformed
       else match ctx.seek position.toNat with
         | some next => .values [] { process with heap := process.heap.set! address next }
-        | none => .failed badarg process
-    | none => .failed badarg process
-  | .bsSetPosition, [_, _] => .failed badarg process
+        | none => .malformed
+    | none => .malformed
   | .bsSkip unit, [ref, size] => consume process ref (binaryWidth runtime size unit) fun _ => []
   | .bsCreateBin segments, vals =>
     match BinSegment.build runtime.allAtom segments vals with
@@ -1070,7 +1085,7 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
       if ctx.remaining % max 1 unit = 0 then
         .values [.bitstring ⟨ctx.slice.bits.drop ctx.position⟩] process
       else .failed badarg process
-    | none => .failed badarg process
+    | none => .malformed
   -- F-B: tuple and record group. `set_tuple_element` relies on
   -- `beam_validator` for a tuple and an index in range. OTP writes the element in
   -- place; the compiler emits it only on a tuple it has just built and that nothing
@@ -1742,7 +1757,7 @@ private theorem getCtx_notRaw {process : Process World} {v : FullVal}
 /-- Primitives whose results are never raw machine words. -/
 def Prim.termResults : Prim → Bool
   | .floatBox | .putMapAssoc | .putMapExact | .updateRecord .. | .rawRaise | .reRaise
-  | .bsStartMatch | .bsGetPosition | .bsSetPosition | .bsGetTail | .recvNext
+  | .bsStartMatch | .bsStartMatchNoFail | .bsGetPosition | .bsSetPosition | .bsGetTail | .recvNext
   | .recvMarkerReserve | .recvMarkerBind | .recvMarkerUse | .recvMarkerClear => true
   | _ => false
 

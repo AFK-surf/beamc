@@ -285,7 +285,7 @@ theorem MoveSite.window_value {program : Program} {f : ssa.SsaFunction} {base : 
         (Operand.read state.frame.regs) = some inputs ∧
       state.frame.regs (CoreToFullSsa.slot code.entry.params.val dst) = some value ∧
       SinkSimulation.ReadValue early op inputs value ∧ SinkSimulation.KeepsCursor early state.process inputs := by
-  obtain ⟨earlier, first, trace, atBox, earlierRun, empty, boxStep, kept, heapKept⟩ :=
+  obtain ⟨earlier, first, trace, atBox, earlierRun, _, boxStep, kept, heapKept⟩ :=
     site.window_history code run inWindow
   obtain ⟨op, moved, isPosition, lowered⟩ := site.movable.lowered f base code.entry.params.val code.link
   have inside := earlierRun.functionRun.inFunction code.closed
@@ -310,7 +310,7 @@ theorem MoveSite.window_value {program : Program} {f : ssa.SsaFunction} {base : 
       cases Option.some.inj (rowAt.symm.trans site.rowAt)
       omega
   obtain ⟨inputs, value, readInputs, readValue, firstIs⟩ :=
-    SinkSimulation.moved_step codeAt moved empty boxStep
+    SinkSimulation.moved_step codeAt moved boxStep
   subst firstIs
   have sameOperands : ∀ v ∈ movedOperands instr,
       state.frame.regs (CoreToFullSsa.slot code.entry.params.val v) =
