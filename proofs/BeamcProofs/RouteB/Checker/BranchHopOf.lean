@@ -890,7 +890,7 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
     simp only [Call.armExit, hop, Option.some.injEq] at he
     rw [← he, ← hq] at hab
     rw [hσ]
-    exact ⟨hf, hs, c', c.sp, hfn, I, hc', .inl ⟨hab, hent'⟩, by rw [ri]; exact hctx, by rw [ri]; exact hsp, hen,
+    exact ⟨hf, hs, c', c.sp, hfn, I, hc', .inl ⟨hab.1, hent', .inl hab.2⟩, by rw [ri]; exact hctx, by rw [ri]; exact hsp, hen,
       .inl hun0⟩
 
 /-- **`BranchPrem.hop`**: BRANCH-HOP at a `Branch` event of an accepted path. `arm`: the choice the walk took is the

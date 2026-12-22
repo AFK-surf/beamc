@@ -82,7 +82,7 @@ theorem tgtPc_head' {pin : EntryPin} {ci : Std.Usize} {σt : MachEv.State World}
   by_cases tl : TailAt W c σt d y
   · exact .inr (.inr (.inl ⟨c, d, hc, tl⟩))
   replace ha := ha.imp_right fun h => h.resolve_left tl
-  rcases ha with ⟨ha, ent⟩ | ed
+  rcases ha with ⟨ha, ent, -⟩ | ed
   rotate_left
   · exact .inr (.inr (.inr ⟨c, d, hc, ed⟩))
   replace hun := (or_assoc.mpr hun).resolve_right tl
@@ -97,8 +97,10 @@ theorem tgtPc_head' {pin : EntryPin} {ci : Std.Usize} {σt : MachEv.State World}
     have hpos : ca.pos.val = σt.m.pc := congrArg Prod.fst hca
     have hd : ca.sp = d := congrArg Prod.snd hca
     refine ⟨ca, _, hpos, hr, np, lp, fun hsp' => ?_⟩
-    rw [hsp', hd] at rest
-    refine ⟨hfn, hs, c, d, hf, hI, hc, .inl ⟨rest, ent⟩, hctx, hsp, hen, ?_⟩
+    have stop : BeamcProofs.CertCheck.SegprodTrace.Stop W.mf W.p0 (_, ca.sp') c.entry :=
+      ⟨ca.landed_goto lp.pb.1.labOk hr, nc⟩
+    rw [hsp', hd] at rest stop
+    refine ⟨hfn, hs, c, d, hf, hI, hc, .inl ⟨rest, ent, .inl stop⟩, hctx, hsp, hen, ?_⟩
     rcases hun with h | h
     exacts [.inl h, .inr (.inl h)]
 

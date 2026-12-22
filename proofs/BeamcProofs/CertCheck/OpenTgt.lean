@@ -371,7 +371,8 @@ theorem back_follows {X : CutCtx World} {W : SegCalls} {σt σt' : BeamcProofs.S
     {c c' : Call W.mf W.sigs W.atoms} (hf : Follows W.p0 c c') (ne : c' ≠ c) {e : SegprodTrace.Pt}
     (he : c.exit = some e) (hs : e.2 = c.sp) (B : BackAtPc X σt σt' c.sp e.1) (d : Std.I64)
     (a : Absorb W.mf W.sigs W.atoms W.p0 (σt.m.pc, d) c.entry) :
-    ∃ p, BackAtPc X σt σt' d p ∧ Absorb W.mf W.sigs W.atoms W.p0 (p, d) c'.entry := by
+    ∃ p, BackAtPc X σt σt' d p ∧ Absorb W.mf W.sigs W.atoms W.p0 (p, d) c'.entry ∧
+      SegprodTrace.Stop W.mf W.p0 (p, d) c'.entry := by
   obtain rfl : c.sp = d := absorb_offset a
   obtain ⟨e', he', a'⟩ := hf.resolve_left fun h => ne h.symm
   rw [he] at he'
@@ -388,7 +389,8 @@ theorem tgtPc_back {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
     (nEnd : ¬ EndOp c.op) (nT : ¬ TailRes W c) (nE : ¬ EdgeStep W c y.2.2.1.step.val)
     (first : TailRes W c' → y'.2.2.1.step.val = c'.pB.steps.val.length)
     (back : ∀ d, Absorb W.mf W.sigs W.atoms W.p0 (σt.m.pc, d) c.entry →
-      ∃ p, BackAtPc X σt σt' d p ∧ Absorb W.mf W.sigs W.atoms W.p0 (p, d) c'.entry) :
+      ∃ p, BackAtPc X σt σt' d p ∧ Absorb W.mf W.sigs W.atoms W.p0 (p, d) c'.entry ∧
+        SegprodTrace.Stop W.mf W.p0 (p, d) c'.entry) :
     TgtPc X W pin ci σt' y' := by
   obtain ⟨hf, hs, c0, d, hops, hinv, hc0, ha, hctx, hsp, hen, hun⟩ := ht
   rw [hc] at hc0
@@ -396,9 +398,9 @@ theorem tgtPc_back {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
   have ntail : ¬ TailAt W c σt d y := fun h => nT h.1
   have ha0 := (ha.resolve_right fun h => h.elim ntail fun e => nE e.1).1
   have hun0 := (hun.resolve_right fun h => h.elim nEnd ntail)
-  obtain ⟨p, B, a'⟩ := back d ha0
+  obtain ⟨p, B, a', hst⟩ := back d ha0
   have hri := SegprodLand.riConst_of_inv hinv _ _ _ _ hc hc'
-  refine ⟨B.func.trans hf, hs, c', d, hops, hinv, hc', .inl ⟨by rw [B.pc]; exact a', first⟩, ?_, ?_,
+  refine ⟨B.func.trans hf, hs, c', d, hops, hinv, hc', .inl ⟨by rw [B.pc]; exact a', first, .inl (by rw [B.pc]; exact hst)⟩, ?_, ?_,
     hen.keep B.entered, .inl fun d0 => ?_⟩
   · rw [hri, ctxR, B.ctx, ← ctxR]; exact hctx
   · rw [hri, spR, B.sp, ← spR]; exact hsp

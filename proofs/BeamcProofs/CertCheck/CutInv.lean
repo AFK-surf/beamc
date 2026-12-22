@@ -276,7 +276,8 @@ After a tail resolver's call (`TailAt`, LV / P4 12-22) the position is instead i
 window MACRO-FACTS makes one hop. Before the call the walk is at its `Barrier`, the call's first
 step (`SegprodTrace.Inv.ent`: another call's step links to no later one).
 After a `Jcc` to a cut, or back from a cold stub whose `back` is one, the walk still has the call's
-`End Edge` to take, with the machine at the cut's `Label` (`EdgeAt`). -/
+`End Edge` to take, with the machine at the cut's `Label` (`EdgeAt`). A path that arrives at a cut `Label` ends there
+(`Stop`): only the path that starts at it goes over it, to its first call. -/
 def TgtPc (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
     (σt : BeamcProofs.Sim.MachEv.State World) (y : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
   σt.func = X.func ∧ ∃ (hs : ci.val < X.segs.val.length)
@@ -285,7 +286,9 @@ def TgtPc (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
     BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci) ∧
     W.C ci y.2.2.1.step.val = some c ∧
     ((BeamcProofs.CertCheck.SegprodTrace.Absorb W.mf W.sigs W.atoms W.p0 (σt.m.pc, d) c.entry ∧
-        (TailRes W c → y.2.2.1.step.val = c.pB.steps.val.length)) ∨
+        (TailRes W c → y.2.2.1.step.val = c.pB.steps.val.length) ∧
+        -- at a cut `Label` the walk is at its call, unless it is still in its first call
+        (BeamcProofs.CertCheck.SegprodTrace.Stop W.mf W.p0 (σt.m.pc, d) c.entry ∨ W.C ci 0 = some c)) ∨
       TailAt W c σt d y ∨ EdgeAt W c σt d y) ∧
     σt.m.regs c.pB.ri.ctx.val = pin.ctx ∧ σt.m.regs c.pB.ri.sp.val = pin.sp + d.bv ∧
     BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val σt d.val ∧
