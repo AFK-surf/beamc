@@ -4646,11 +4646,12 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       FrameSite core (s.advance.withRegs sourceRegs).frame (ready.advance.withRegs targetRegs).frame →
       LocalStepSite runtime source program s t site
   /-- One primitive that fails to its fail label: the source jumps to `pc`, the target to its fail
-  block (the lifter's trampoline), then follows a landing path to the label's block. -/
+  block (the lifter's trampoline), then follows a landing path to the label's block. The two sides may
+  read different operand values, as in `fallibleValues`. -/
   | fallibleJump {op : Prim} {src : List FullBeam.Src} {dsts : List Nat} {pc : Nat}
       {ready : State World} {events : Trace} {top : LiftSsaExt.Primitive} {body : LiftSsaExt.Block}
       {operands : List FullSsa.Operand} {writes : List Nat}
-      {label : Nat} {args : List FullVal} {exc exc' : Exception} {left right : Trace}
+      {label : Nat} {args inputs : List FullVal} {exc exc' : Exception} {left right : Trace}
       {beamProcess ssaProcess : Process World} {landing : Frame} {count : Nat} :
       source.fetch s.frame.point = some (.reference (.exec op src dsts (some pc))) →
       src.mapM (FullBeam.Src.read s.frame.regs) = some args →
@@ -4658,8 +4659,8 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       LiftBranchTrace.Prefix runtime program t ready events →
       program.fetch ready.frame.point = some body →
       LiftSsaExt.PrimitiveBlock top operands writes (some label) body →
-      operands.mapM (FullSsa.Operand.read ready.frame.regs) = some args →
-      top.eval runtime ready.currentModule ready.process args = .failed exc' ssaProcess right →
+      operands.mapM (FullSsa.Operand.read ready.frame.regs) = some inputs →
+      top.eval runtime ready.currentModule ready.process inputs = .failed exc' ssaProcess right →
       eraseInternalEvents left = eraseInternalEvents right →
       { beamProcess with reds := 0 } = { ssaProcess with reds := 0 } →
       LandingPrefixAt program (ready.atPc label).frame landing count →
@@ -5031,7 +5032,7 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     change List.Forall₂ _ s.stack ready.stack
     rw [setup.stack]
     exact agreement.saved
-  | @fallibleJump op src dsts pc ready events top body operands writes label args exc exc' left right
+  | @fallibleJump op src dsts pc ready events top body operands writes label args inputs exc exc' left right
       beamProcess ssaProcess landing count sourceAt sourceRead sourceEval setup targetAt shape targetRead
       targetEval observe processes path destination =>
     obtain ⟨beamTrace, beamNext, beamJump, beamSilent, beamFrame, beamStack, beamProcessEq⟩ :=
