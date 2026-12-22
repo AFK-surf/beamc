@@ -149,11 +149,11 @@ theorem eq_of_flatMap_nodup {α β : Type} {f : α → List β} :
   | c :: t, nd, a, b, ha, hb, x, xa, xb => by
     rw [List.flatMap_cons] at nd
     obtain ⟨-, nt, dj⟩ := List.nodup_append.mp nd
-    rcases List.mem_cons.mp ha with ea | ha <;> rcases List.mem_cons.mp hb with eb | hb
+    rcases List.mem_cons.mp ha with ea | ha' <;> rcases List.mem_cons.mp hb with eb | hb'
     · rw [ea, eb]
-    · subst ea; exact absurd rfl (dj x xa x (List.mem_flatMap.mpr ⟨_, hb, xb⟩))
-    · subst eb; exact absurd rfl (dj x xb x (List.mem_flatMap.mpr ⟨_, ha, xa⟩))
-    · exact eq_of_flatMap_nodup nt ha hb xa xb
+    · rw [ea] at xa; exact absurd rfl (dj x xa x (List.mem_flatMap.mpr ⟨b, hb', xb⟩))
+    · rw [eb] at xb; exact absurd rfl (dj x xb x (List.mem_flatMap.mpr ⟨a, ha', xa⟩))
+    · exact eq_of_flatMap_nodup nt ha' hb' xa xb
 
 set_option maxHeartbeats 3000000 in
 /-- **No node is a paired result of two entries** (no overflow at the end). -/
