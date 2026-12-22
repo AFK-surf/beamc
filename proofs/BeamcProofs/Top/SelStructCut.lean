@@ -17,6 +17,7 @@ open beamc_core
 open BeamcCore.Opt
 open BeamcCore.CertCheck
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.F0 BeamcProofs.Sim.F0.CertCheck
+open BeamcProofs.Sim.F0.CertBridge
 open BeamcProofs.CertCheck.StructProg
 
 /-- Every selected function passes `check_func_struct`: the hop's structural facts. -/
@@ -38,15 +39,15 @@ theorem selStructX86_of_progStruct {low : BeamcCore.Mach.lower_rt.LowProgram}
   pinned hf := h.pinned_of_funcs hf
   regLt hf := h.regLt_of_funcs hf
   frameFits hframe hmask := h.frameFits_of_frames hframe hmask
-  frameOk hin hP hop := h.frameOk_of_mfIn hin hP hop
-  movesJump hin hP hf hk hj hjk := h.movesJump_of_mfIn hin hP hf hk hj hjk
+  frameOk hin hP := h.frameOk_of_mfIn hin hP
+  movesJump hin hP := h.movesJump_of_mfIn hin hP
 
 /-- **An accepted `check_program_cut` on x86-64** gives them. -/
 theorem selStructX86_of_cut {low : BeamcCore.Mach.lower_rt.LowProgram}
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert}
     {k : Std.Usize}
     (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach certs =
-      .ok (k, opt_verify.VALID)) : SelStructX86 mach :=
+      .ok (k, BeamcCore.CertCheck.opt_verify.VALID)) : SelStructX86 mach :=
   selStructX86_of_progStruct (BeamcProofs.Top.CutCtxOf.progStruct_of_cut h)
 
 end BeamcProofs.Top.General
