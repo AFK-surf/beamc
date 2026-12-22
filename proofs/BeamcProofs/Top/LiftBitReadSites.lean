@@ -21,6 +21,7 @@ open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Sim.BeamToSsa.LiftLiteral (UtfBitKind bitstringOpcode oneValue)
 open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftExecOutcome
 open BeamcProofs.Top.LiftReadPrefix
 open BeamcProofs.Top.LiftBitReadDecode
 open BeamcProofs.Top.LiftRecordFamilySites (dst_of_register arg_at read_one src_of_register)
@@ -279,8 +280,8 @@ theorem get_utf_decoded
     (fetched : source.fetch s.frame.point = some (.reference f))
     (nextOf : l = [] → site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   obtain ⟨label, ms, live, flagsArg, dstArg, n, d, pc, enc, args, nonzero, failPc, msDec, dDec, encoding, e⟩ :=
     lower_get_utf kind op low
   obtain ⟨rfl, rfl⟩ := List.cons.inj e
@@ -333,8 +334,8 @@ theorem skip_utf_decoded
     (fetched : source.fetch s.frame.point = some (.reference f))
     (nextOf : l = [] → site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   obtain ⟨label, ms, live, flagsArg, n, pc, enc, args, nonzero, failPc, msDec, encoding, e⟩ :=
     lower_skip_utf kind op low
   obtain ⟨rfl, rfl⟩ := List.cons.inj e

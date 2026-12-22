@@ -30,6 +30,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftExecOutcome
 open BeamcProofs.Top.LiftReadPrefix
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
@@ -82,13 +83,13 @@ theorem arg_at {ins : beam.BeamInstr} {k : Usize} {x : beam.BeamArg} (h : ins.ar
     Slice.index_usize ins.args.deref k = ok x :=
   LiftB0Tuple.index_usize_of_getElem _ k x (by rw [LiftB0Tuple.deref_val]; exact h)
 
-/-- A source operand a continuing primitive step reads. -/
-theorem read_one {runtime : Runtime World} {source : LiftGuard.SourceProgram} {s s' : State World}
-    {events : Trace} {op : Prim} {src : FullBeam.Src} {dsts : List Nat} {fail : Option Nat}
+/-- A source operand a primitive step that is not stuck reads. -/
+theorem read_one {runtime : Runtime World} {source : LiftGuard.SourceProgram} {s : State World}
+    {op : Prim} {src : FullBeam.Src} {dsts : List Nat} {fail : Option Nat}
     (fetched : source.fetch s.frame.point = some (.reference (.exec op [src] dsts fail)))
-    (moves : LiftGuard.sourceStep runtime source s = .next events s') :
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
     ∃ x, src.read s.frame.regs = some x := by
-  obtain ⟨xs, reads⟩ := LiftB0Tuple.exec_reads fetched moves
+  obtain ⟨xs, reads⟩ := exec_reads_run fetched moves
   cases h : src.read s.frame.regs with
   | none => simp [h] at reads
   | some x => exact ⟨x, rfl⟩
@@ -252,8 +253,8 @@ theorem get_record_field_decoded
     (fetched : source.fetch s.frame.point = some instruction)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   obtain ⟨ref, f, sv, d, fl, rfl, refDec, fieldDec, srcDec, dDec, flDec⟩ :=
     LiftRecordDecode.lower_get_record_field op args low
   simp only [List.head?_cons, Option.some.injEq] at head
@@ -320,8 +321,8 @@ theorem get_record_elements_decoded
     (fetched : folded.fetch s.frame.point = some instruction)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime folded s = .next events s') :
-    ∃ width, ContinuingSite runtime folded lifted core s t width := by
+    (moves : LiftGuard.sourceStep runtime folded s ≠ .stuck) :
+    ExecOutcome runtime folded lifted core s t := by
   obtain ⟨ps, keys, sv, ds, fl, hp, hk, srcDec, hd, flDec, rfl⟩ :=
     LiftRecordDecode.lower_get_record_elements op args low
   simp only [List.head?_cons, Option.some.injEq] at head
@@ -382,7 +383,7 @@ theorem get_record_elements_decoded
   have keyOf := LiftRecordDecode.keys_global_atom (index := site.bytecode) linked site.sameModule covered keysDecoded
   obtain ⟨x, value⟩ := read_one fetched moves
   have recRange := argInRange_of_registerBelow (below recArg (by simp [args]))
-  exact ⟨_, .placed site (LiftRecordFamily.get_record_elements_site edgeArgsRead setting codeFits site found opcode
+  exact .ofLabel fetched moves ⟨_, .placed site (LiftRecordFamily.get_record_elements_site edgeArgsRead setting codeFits site found opcode
     stopAt within nextPc args (LiftB0Tuple.list_of_list fields) rfl regs fetched failPc srcDec value
     (by simpa only [LiftB0Tuple.deref_val] using keyOf) (by simpa only [LiftB0Tuple.deref_val] using evenLen)
     (by simpa only [LiftB0Tuple.deref_val] using destsAt) (by omega) destRanges recRange linked
@@ -451,8 +452,8 @@ theorem put_record_update_decoded
     (fetched : source.fetch s.frame.point = some instruction)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   obtain ⟨ps, keys, values, r, d, fl, hp, hk, hv, hr, dDec, flDec, rfl⟩ :=
     LiftRecordDecode.lower_put_record_update op args notNil low
   simp only [List.head?_cons, Option.some.injEq] at head
@@ -461,7 +462,7 @@ theorem put_record_update_decoded
   have opcode : ins.opcode = 189#u16 := UScalar.eq_of_val_eq (by simpa using op)
   obtain ⟨dst, rfl, rfl, dstRange, aliasFree⟩ :=
     dst_of_register dDec plain xNarrow (below dstArg (by simp [args]))
-  obtain ⟨all, reads⟩ := LiftB0Tuple.exec_reads fetched moves
+  obtain ⟨all, reads⟩ := exec_reads_run fetched moves
   simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
     Option.some.injEq] at reads
   obtain ⟨x0, recordValue, xs, srcsRead, rfl⟩ := reads
@@ -505,8 +506,8 @@ theorem put_record_create_decoded
     (fetched : source.fetch s.frame.point = some instruction)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   obtain ⟨ps, keys, values, d, fl, layout, hp, hk, hv, dDec, flDec, hl, rfl⟩ :=
     LiftRecordDecode.lower_put_record_create op args low
   simp only [List.head?_cons, Option.some.injEq] at head
@@ -515,7 +516,7 @@ theorem put_record_create_decoded
   have opcode : ins.opcode = 189#u16 := UScalar.eq_of_val_eq (by simpa using op)
   obtain ⟨dst, rfl, rfl, dstRange, aliasFree⟩ :=
     dst_of_register dDec plain xNarrow (below dstArg (by simp [args]))
-  obtain ⟨xs, srcsRead⟩ := LiftB0Tuple.exec_reads fetched moves
+  obtain ⟨xs, srcsRead⟩ := exec_reads_run fetched moves
   obtain ⟨sources, keyOf, evenLen, idxsLen⟩ :=
     put_record_fields site linked covered hp hk hv srcsRead
   have itemsBelow : ∀ b ∈ fields.val, RegisterItemBelow site.state.lay b := below (.List fields) (by simp [args])
@@ -551,8 +552,8 @@ theorem update_record_decoded
     (fetched : source.fetch s.frame.point = some instruction)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   obtain ⟨ps, indices, rsrc, values, d, hp, len, keysAt, recordSrc, hv, dDec, rfl⟩ :=
     LiftRecordDecode.lower_update_record op args low
   simp only [List.head?_cons, Option.some.injEq] at head
@@ -561,7 +562,7 @@ theorem update_record_decoded
   have opcode : ins.opcode = 181#u16 := UScalar.eq_of_val_eq (by simpa using op)
   obtain ⟨dst, rfl, rfl, dstRange, aliasFree⟩ :=
     dst_of_register dDec plain xNarrow (below dstArg (by simp [args]))
-  obtain ⟨all, reads⟩ := LiftB0Tuple.exec_reads fetched moves
+  obtain ⟨all, reads⟩ := exec_reads_run fetched moves
   simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
     Option.some.injEq] at reads
   obtain ⟨x0, recordValue, xs, srcsRead, rfl⟩ := reads
@@ -595,171 +596,5 @@ theorem placement_atoms_covered {runtime : Runtime World} {core : ssa.SsaProgram
   rw [atModule] at hm'
   obtain rfl := Option.some.inj hm'
   omega
-
-/-! ## `FamilySites .record` -/
-
-/-- The bytecode shapes of the record family this file covers: `get_record_field` with a local
-atom id (191), `get_record_elements` (188), a local `put_record` creation and a `put_record`
-update (189), `update_record` (181). -/
-inductive RecordShape (ins : beam.BeamInstr) : Prop
-  | field {fail src field dst : beam.BeamArg} {i : U32} :
-      ins.opcode.val = 191 → ins.args.val = [fail, src, .Atom i, field, dst] → RecordShape ins
-  | elements {fail record : beam.BeamArg} {fields : alloc.vec.Vec beam.BeamArg} :
-      ins.opcode.val = 188 → ins.args.val = [fail, record, .List fields] → RecordShape ins
-  | create {fail dst : beam.BeamArg} {i : U32} {hint : U64} {fields : alloc.vec.Vec beam.BeamArg} :
-      ins.opcode.val = 189 → ins.args.val = [fail, .Atom i, .Nil, dst, .Unsigned hint, .List fields] →
-      RecordShape ins
-  | update {fail id record dst : beam.BeamArg} {hint : U64} {fields : alloc.vec.Vec beam.BeamArg} :
-      ins.opcode.val = 189 → ins.args.val = [fail, id, record, dst, .Unsigned hint, .List fields] →
-      record ≠ .Nil → RecordShape ins
-  | updateRecord {i : U32} {size : U64} {record dst : beam.BeamArg} {updates : alloc.vec.Vec beam.BeamArg} :
-      ins.opcode.val = 181 → ins.args.val = [.Atom i, .Unsigned size, record, dst, .List updates] →
-      RecordShape ins
-
-/-- The destination operands of a record instruction (for 188, its whole field list). -/
-def recordDsts (ins : beam.BeamInstr) : List beam.BeamArg :=
-  match ins.opcode.val, ins.args.val with
-  | 191, [_, _, _, _, dst] => [dst]
-  | 189, [_, _, _, dst, _, _] => [dst]
-  | 181, [_, _, _, dst, _] => [dst]
-  | 188, [_, _, .List fields] => fields.val
-  | _, _ => []
-
-/-- What the record sites need of the program, beyond the bytecode conditions every family shares
-(`LiftCleanEntry.PlainBytecode`). The clauses are about this program, not about every program: a
-program that breaks one is outside the theorem and does not make it vacuous. -/
-structure RecordProgram {core : ssa.SsaProgram} [ProgOf core] (real : RealLift core) : Prop
-    extends LiftCleanEntry.PlainBytecode real.beam where
-  /-- `RECORD-SHAPES`: every record instruction is one of the covered forms (no `{M, N}` literal id). -/
-  shapes : ∀ m ∈ real.beam.modules.val, ∀ ins ∈ m.code.val,
-    (ins.opcode.val = 181 ∨ ins.opcode.val = 188 ∨ ins.opcode.val = 189 ∨ ins.opcode.val = 191) → RecordShape ins
-  /-- `DST-PLAIN`: the destinations are plain X / Y registers. -/
-  plain : ∀ m ∈ real.beam.modules.val, ∀ ins ∈ m.code.val, ∀ r isY ty, .TypedReg r isY ty ∉ recordDsts ins
-  /-- `RECORD-LAYOUT` at this program's placements. -/
-  layouts : ∀ {s t : Frame} (site : FramePlacement core s t), RecordLayoutLinked site
-  /-- `LABEL-NOT-TRY` for the failure labels of this program's record instructions. -/
-  notTry : ∀ {s t : Frame} (site : FramePlacement core s t) (ins : beam.BeamInstr),
-    site.lifted.input.m.code.val[site.bytecode.val]? = some ins → RecordShape ins →
-    ∀ label : U32, ins.args.val.head? = some (.Label label) → label ≠ 0#u32 → LabelNotTry site label
-
-/-- **G4 `record` family from a clean entry**: on a `RecordProgram`, every reachable agreeing pair
-whose source instruction is in the `record` family and takes a continuing step is a continuing site.
-`FamilySites .record` allows any agreeing entry pair, also one that already carries an unrelated
-caught exception (`LiftCleanEntry`); the coverage of a booted call starts at `State.initial`. -/
-def RecordSites : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
-    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World),
-    Setting runtime core real lifted folded → RecordProgram real → LiftCleanEntry.CleanEntry entry →
-    ∀ (s t s' : State World) (events : Trace) (instruction : LiftGuard.SourceInstruction),
-      Reachable (LiftGuard.sourceStep runtime folded) entry s →
-      folded.fetch s.frame.point = some instruction →
-      instrFamily instruction = .record →
-      StatesAgree core lifted s t →
-      LiftGuard.sourceStep runtime folded s = .next events s' →
-      ∃ width, ContinuingSite runtime folded lifted core s t width
-
-/-- A `record` instruction is lowered by `lowerInstruction`: the other pieces of `lowerSource`
-(guards, data, selects, raises, trims) are in other families. -/
-theorem record_lowered {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core} {point : Point}
-    {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} {first : LiftGuard.SourceInstruction}
-    {rest : List LiftGuard.SourceInstruction} {instruction : LiftGuard.SourceInstruction}
-    (lowered : LiftGuard.lowerSource ctx pc ins = some (first :: rest))
-    (image : SourceImage real point first instruction) (family : instrFamily instruction = .record) :
-    ∃ l, Frontend.lowerInstruction ctx pc ins = some l ∧ first :: rest = l.map .reference := by
-  unfold LiftGuard.lowerSource at lowered
-  split at lowered
-  · rename_i l hl
-    exact ⟨l, hl, (Option.some.inj lowered).symm⟩
-  · exfalso
-    repeat' split at lowered
-    all_goals
-      first
-      | (obtain ⟨rfl, -⟩ := List.cons.inj (Option.some.inj lowered))
-      | (simp only [Option.map_eq_some_iff] at lowered
-         obtain ⟨_, -, e⟩ := lowered
-         obtain ⟨rfl, -⟩ := List.cons.inj e)
-    all_goals
-      simp only [SourceImage, LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction] at image
-      subst image
-      simp [LiftIndirect.foldInstruction, instrFamily] at family
-
-/-- **G4 `record` family**: a placed record instruction is decoded (`LiftRecordDecode`) and its site
-closed by the per-operation wrappers above; a pending block label fetches a `jump`. That the state is
-placed and catches nothing is proved from the clean entry (`LiftCleanEntry.placed_at_exec`). -/
-theorem record_family_sites : RecordSites := by
-  intro World runtime core _ real lifted folded entry setting fits clean s t s' events instruction reached
-    fetched family agree moves
-  obtain ⟨op, a, w, fl, rfl, notBinary⟩ : ∃ op a w fl, instruction = .reference (.exec op a w fl) ∧
-      primFamily op ≠ .binary := by
-    cases instruction with
-    | reference i =>
-      cases i with
-      | exec op a w fl =>
-        refine ⟨op, a, w, fl, rfl, ?_⟩
-        rw [show primFamily op = .record from family]
-        decide
-      | _ => cases family
-    | _ => cases family
-  obtain ⟨uncaught, active⟩ := LiftCleanEntry.placed_at_exec placementPieces setting
-    (LiftCleanEntry.caughtInv_reachable setting clean reached) agree fetched notBinary
-  rcases active with placed | label
-  · obtain ⟨site⟩ := placed
-    obtain ⟨ins, first, rest, found, lowered, image⟩ :=
-      placementDecodes_of_pieces placementPieces runtime core real lifted folded s t _ setting site fetched
-    obtain ⟨stop, stopAt, within⟩ :=
-      placementInsideAll runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
-    have below := registersBelow runtime core real lifted folded s t ins setting site stop stopAt within found
-    have linked := LiftCleanEntry.placed_immediates setting fits.recordFree site
-    obtain ⟨inModule, xNarrow, -⟩ := LiftCleanEntry.placed_layout setting fits.toPlainBytecode site
-    have codeFits : F0CodeFits real := fits.codeFits
-    have covered := placement_atoms_covered setting site
-    have process := agree.process
-    obtain ⟨l, low, pieces⟩ := record_lowered lowered image family
-    cases l with
-    | nil => simp at pieces
-    | cons f l' =>
-      simp only [List.map_cons, List.cons.injEq] at pieces
-      obtain ⟨rfl, rfl⟩ := pieces
-      have head : (f :: l').head? = some f := rfl
-      have nextOf : l' = [] → site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1) :=
-        fun single => inBlock runtime core real lifted folded s t ins (.reference f) setting site found
-          (by subst single; simpa using lowered)
-      have shape : RecordShape ins := fits.shapes _ inModule ins (List.mem_of_getElem? found)
-        (LiftRecordOpcode.record_opcode low rfl (LiftRecordOpcode.image_record image family))
-      have plain := fits.plain _ inModule ins (List.mem_of_getElem? found)
-      have notTry := fits.notTry site ins found shape
-      rcases shape with ⟨op, args⟩ | ⟨op, args⟩ | ⟨op, args⟩ | ⟨op, args, notNil⟩ | ⟨op, args⟩
-      · obtain ⟨_, _, _, _, _, e, -⟩ := LiftRecordDecode.lower_get_record_field op args low
-        exact get_record_field_decoded setting codeFits site uncaught linked stopAt within
-          found op args below xNarrow
-          (fun r isY ty e' => plain r isY ty (by simp [recordDsts, op, args, e']))
-          (fun label e' nz => notTry label (by simp [args, e']) nz) low head image fetched
-          (nextOf (List.cons.inj e).2) process moves
-      · obtain ⟨_, _, _, _, _, _, _, _, _, _, e⟩ := LiftRecordDecode.lower_get_record_elements op args low
-        exact get_record_elements_decoded setting codeFits site linked covered stopAt within found op args
-          below xNarrow
-          (fun r isY ty mem => plain r isY ty (by simp only [recordDsts, op, args]; exact mem))
-          (fun label e' nz => notTry label (by simp [args, e']) nz)
-          low head image fetched (nextOf (List.cons.inj e).2) process moves
-      · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, e⟩ := LiftRecordDecode.lower_put_record_create op args low
-        exact put_record_create_decoded setting codeFits site uncaught linked covered
-          (fits.layouts site) stopAt within found op args below xNarrow
-          (fun r isY ty e' => plain r isY ty (by simp [recordDsts, op, args, e']))
-          (fun label e' nz => notTry label (by simp [args, e']) nz) low head image fetched
-          (nextOf (List.cons.inj e).2) process moves
-      · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, e⟩ := LiftRecordDecode.lower_put_record_update op args notNil low
-        exact put_record_update_decoded setting codeFits site uncaught linked covered
-          stopAt within found op args notNil below xNarrow
-          (fun r isY ty e' => plain r isY ty (by simp [recordDsts, op, args, e']))
-          (fun label e' nz => notTry label (by simp [args, e']) nz) low head image fetched
-          (nextOf (List.cons.inj e).2) process moves
-      · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, e⟩ := LiftRecordDecode.lower_update_record op args low
-        exact update_record_decoded setting codeFits site uncaught linked stopAt within found
-          op args below xNarrow
-          (fun r isY ty e' => plain r isY ty (by simp [recordDsts, op, args, e'])) low head image fetched
-          (nextOf (List.cons.inj e).2) process moves
-  · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
-    rw [family] at jumpFamily
-    cases jumpFamily
 
 end BeamcProofs.Top.LiftRecordFamilySites
