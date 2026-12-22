@@ -6,8 +6,8 @@
 # deleted module has no target, but its former importers that remain are listed.
 #
 # A change to the build configuration (lean-toolchain, lakefile.toml, lake-manifest.json) lists every
-# module (BeamcProofs BeamcProofsExtra BeamcCore). A PR that changes Spec/** also lists the
-# executables whose roots import it (lake_exe targets such as spec_fuzz, beam_diff_runner).
+# module (BeamcProofs BeamcProofsExtra BeamcCore) and every executable of lakefile.toml. A PR that
+# changes Spec/** also lists the executables whose roots import it (such as spec_fuzz, bif_check).
 #
 #   bash proofs/scripts/r12-targets.sh BASE [HEAD]     # HEAD defaults to the working tree
 #   t=$(bash scripts/r12-targets.sh origin/main) && lake build $t   # from proofs/ (fails if the list fails)
@@ -24,6 +24,9 @@ else
 fi
 if [ -n "$config" ]; then
   printf 'BeamcProofs\nBeamcProofsExtra\nBeamcCore\n'
+  # The three libraries hold no executable's root.
+  if [ -n "$head" ]; then toml=$(git show "$head:proofs/lakefile.toml"); else toml=$(cat proofs/lakefile.toml); fi
+  awk '/^\[\[/ { exe = /^\[\[lean_exe\]\]/ } exe && /^name *=/ { split($0, part, "\""); print part[2] }' <<< "$toml"
   exit 0
 fi
 python3 - "$changed" ${head:+"$head"} <<'PY'

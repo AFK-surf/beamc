@@ -1621,7 +1621,7 @@ C34_NEED = [("rt.RecvPeek", "c34-peek-prio"), ("rt.RecvPeek", "c34-peek-ord"), (
 RW_BLOCK = (1 << 64) - 2
 
 def recv_wait_check(e, stats, fail, arch):
-    """B1 (RT-BLOCKING-THUNK, RowSem.recvWait's `.arrived` / `.blocked` arm with Resume.poll): a
+    """B1 (RT-BLOCKING-THUNK, RowSem.recvWait's poll that waits on, with Resume.poll): a
     CallRt RecvWait is a run of polls (`recv_wait_impl`, probe.py RwPoll) inside the blocking_thunk!
     `beamrt_recv_wait`: every poll but the last answered BLOCK, and the process was switched out
     exactly once per such poll (Process.context_switches: one evYield per blocked poll),

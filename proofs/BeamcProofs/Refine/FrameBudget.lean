@@ -447,7 +447,9 @@ theorem fExecExt_budget (runtime : Runtime World) (p : Program) (s : State World
       | rfl
       | exact finish_same _ (fExecTerm_budget runtime p { s with frame := _, stack := [] } b call)
   case select => repeat' (first | rfl | exact fExecEdge_budget runtime s b _ | fsplit)
-  case recvPeek => rfl
+  case recvPeek =>
+    simp only [rb_process, Runtime.lookIn_setReds]
+    rfl
   case recvWait => repeat' (first | rfl | exact fExecWait_budget runtime s b _ _ _ | fsplit)
   case recvWaitForever => exact fExecWait_budget runtime s b _ _ _
   case nifStart =>

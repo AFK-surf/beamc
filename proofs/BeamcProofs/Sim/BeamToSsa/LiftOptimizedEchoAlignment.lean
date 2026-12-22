@@ -42,7 +42,6 @@ def echoRuntime : Runtime Unit where
   allAtom := 0
   invokeBif := fun w _ => (.returned .nil, w)
   send := fun w _ _ m => (.returned m, w)
-  wait := fun w _ _ => (.blocked, w)
 
 def echoProcess : Process Unit := ⟨⟨0, 0, 1, 0⟩, 10, #[], {}, ()⟩
 def echoSSAStart : State Unit := State.initial ⟨31, 0⟩ echoProcess [.int 27]

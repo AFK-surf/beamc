@@ -45,14 +45,16 @@ process (`self()` is `Process.pid`). -/
 def Owns (parts : WorldParts World) (process : Process World) : Prop :=
   parts.self process.world = process.pid
 
-/-- **No runtime answer changes who the caller is** (`TCB-ORACLE`): a BIF, a send and a wait
-return the world of the same process. -/
+/-- **No runtime answer changes who the caller is** (`TCB-ORACLE`): a BIF, a send, a fetch and a
+look return the world of the same process. -/
 structure Stable (parts : WorldParts World) (runtime : Runtime World) : Prop where
   bifKeeps : ∀ world request, parts.self (runtime.invokeBif world request).2 = parts.self world
   sendKeeps : ∀ world sender destination message,
     parts.self (runtime.send world sender destination message).2 = parts.self world
-  waitKeeps : ∀ world recipient timeout,
-    parts.self (runtime.wait world recipient timeout).2 = parts.self world
+  fetchKeeps : ∀ world recipient,
+    parts.self (runtime.fetch world recipient).2 = parts.self world
+  lookKeeps : ∀ world recipient messages next,
+    runtime.look world recipient = some (messages, next) → parts.self next = parts.self world
 
 /-- A BIF call keeps the caller: the pure table leaves the world, the oracle keeps `self`. -/
 theorem Stable.bifStep {parts : WorldParts World} {runtime : Runtime World}
@@ -93,12 +95,30 @@ theorem Owns.send {parts : WorldParts World} {runtime : Runtime World}
       world := (runtime.send process.world process.pid destination message).2 } :=
   owns.withWorld (stable.sendKeeps _ _ _ _)
 
+/-- After a look at the mailbox (`loop_rec`, `recv_marker_reserve`) the process still owns its
+world. -/
+theorem Owns.lookIn {parts : WorldParts World} {runtime : Runtime World}
+    (stable : parts.Stable runtime) {process : Process World} (owns : parts.Owns process) :
+    parts.Owns (runtime.lookIn process) := by
+  unfold Runtime.lookIn
+  split
+  · exact owns
+  · rename_i messages next looked
+    exact (stable.lookKeeps _ _ _ _ looked).trans owns
+
 /-- After a wait (`FullMachine`'s receive timeout) the process still owns its world. -/
 theorem Owns.wait {parts : WorldParts World} {runtime : Runtime World}
     (stable : parts.Stable runtime) {process : Process World} (owns : parts.Owns process)
     (timeout : Option Nat) :
     parts.Owns { process with world := (runtime.wait process.world process.pid timeout).2 } :=
-  owns.withWorld (stable.waitKeeps _ _ _)
+  owns.withWorld (by
+    have keeps := stable.fetchKeeps process.world process.pid
+    unfold Runtime.wait
+    dsimp only
+    split
+    · rfl
+    · split <;> try exact keeps
+      split <;> exact keeps)
 
 end WorldParts
 

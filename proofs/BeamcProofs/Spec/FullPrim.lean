@@ -1018,6 +1018,8 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
     | .returned _ => .values [msg] { process with world } [.evSend process.pid destination msg]
     | .raised exception => .failed exception { process with world }
   | .recvMarkerReserve, [] =>
+    -- The marker's place depends on what has arrived, so this is a look too.
+    let process := runtime.lookIn process
     let (id, mailbox) := process.mailbox.reserve runtime.markerSlots
     .values [.int id] { process with mailbox }
   | .recvMarkerBind, [.int id, .ref ref] =>
@@ -1030,6 +1032,7 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
   | .recvMarkerBind, [_, _] | .recvMarkerUse, [_] | .recvMarkerClear, [_] =>
     .values [] process
   | .loopRec, [] =>
+    let process := runtime.lookIn process
     match process.mailbox.peek with
     | some msg => .values [msg.value] { process with
         mailbox := { process.mailbox with peeked := some msg } }
@@ -1811,7 +1814,8 @@ private theorem evalIndependent_heap_mono_outcome (runtime : Runtime World) (pro
     | exact floatArith_heap_mono _ proc _ _
     | exact consumeDecoded_heap_mono proc _ _
     | exact bsGetFloatAt_heap_mono proc _ _ _ _
-    | ((try dsimp only); (try split) <;> (try split) <;> (try split) <;> simp [outcomeHeapMono])
+    | ((try dsimp only); (try split) <;> (try split) <;> (try split) <;>
+        simp [outcomeHeapMono])
 
 /-- Every `Prim.eval` outcome preserves or grows `process.heap.size`. -/
 protected theorem Prim.eval_heap_mono (runtime : Runtime World) (caller : Nat) (proc : Process World)
@@ -2373,15 +2377,48 @@ theorem bifArgs_af (runtime : Runtime World) (proc : Process World) (m f : Nat) 
 private theorem af_ofBool (boxed b : Bool) : (FullVal.ofBool boxed b).ApplyFree names := by
   cases boxed <;> cases b <;> simp [FullVal.ofBool]
 
+private theorem loopRec_af (runtime : Runtime World) (proc : Process World) (args : List FullVal)
+    (hlook : (runtime.lookIn proc).mailbox.ApplyFree names) :
+    (evalIndependent runtime proc .loopRec args).ApplyFree names := by
+  cases args with
+  | cons => trivial
+  | nil =>
+    simp only [evalIndependent]
+    split
+    · rename_i msg hm
+      have hv := mailbox_af_peek hlook hm
+      refine ⟨fun v h => ?_, hlook.1, fun m h => ?_⟩
+      · simp only [List.mem_singleton] at h; subst h; exact hv
+      · cases h; exact hv
+    · exact ⟨badarg_af, hlook.1, fun m h => by cases h⟩
+
+private theorem recvMarkerReserve_af (runtime : Runtime World) (proc : Process World)
+    (args : List FullVal) (hlook : (runtime.lookIn proc).mailbox.ApplyFree names) :
+    (evalIndependent runtime proc .recvMarkerReserve args).ApplyFree names := by
+  cases args with
+  | cons => trivial
+  | nil =>
+    refine ⟨fun v h => ?_, mailbox_af_reserve hlook runtime.markerSlots⟩
+    simp only [List.mem_singleton] at h
+    subst h
+    exact .int _
+
 private theorem evalIndependent_af (runtime : Runtime World) (proc : Process World) (op : Prim)
     (args : List FullVal) (hop : op.ApplyFreeOp names) (hargs : ∀ a ∈ args, a.ApplyFree names)
     (hmb : proc.mailbox.ApplyFree names)
     (hsend : ∀ d m e w, d.ApplyFree names → m.ApplyFree names →
-      runtime.send proc.world proc.pid d m = (.raised e, w) → e.ApplyFree names) :
+      runtime.send proc.world proc.pid d m = (.raised e, w) → e.ApplyFree names)
+    (hlook : (runtime.lookIn proc).mailbox.ApplyFree names) :
     (evalIndependent runtime proc op args).ApplyFree names := by
+  by_cases isLook : op = .loopRec
+  · subst isLook; exact loopRec_af runtime proc args hlook
+  by_cases isReserve : op = .recvMarkerReserve
+  · subst isReserve; exact recvMarkerReserve_af runtime proc args hlook
   unfold evalIndependent
   split
   all_goals first
+    | exact absurd rfl isLook
+    | exact absurd rfl isReserve
     | trivial
     | (unfold arithmetic; split
        · exact arithOutcome_af proc hmb (fun v h => mixedArithmetic_af h)
@@ -2496,7 +2533,8 @@ theorem Prim.eval_applyFree (runtime : Runtime World) (caller : Nat) (process : 
       (runtime.bifCall process caller m f args).1.ApplyFree names)
     (hsend : ∀ d m e w, d.ApplyFree names → m.ApplyFree names →
       runtime.send process.world process.pid d m = (.raised e, w) →
-      e.ApplyFree names) :
+      e.ApplyFree names)
+    (hlook : (runtime.lookIn process).mailbox.ApplyFree names) :
     (Prim.eval runtime caller process op args).ApplyFree names := by
   unfold Prim.eval
   split
@@ -2570,7 +2608,7 @@ theorem Prim.eval_applyFree (runtime : Runtime World) (caller : Nat) (process : 
     | returned v =>
       exact ⟨fun x hx => by simp only [List.mem_singleton] at hx; subst hx; exact hb ⟨x, rfl⟩, hmb⟩
     | raised e => trivial
-  · exact evalIndependent_af runtime process op args hop hargs hmb hsend
+  · exact evalIndependent_af runtime process op args hop hargs hmb hsend hlook
 
 end ApplyFree
 

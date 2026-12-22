@@ -50,7 +50,6 @@ def runtime : Runtime Unit where
   -- BIFs are an oracle the specification does not define; none is exercised here.
   invokeBif := fun w _ => (.raised ⟨.error, .atom atomUndef, .nil⟩, w)
   send := fun w _ _ _ => (.raised ⟨.error, .atom atomBadarg, .nil⟩, w)
-  wait := fun w _ _ => (.blocked, w)
 
 def process0 : Process Unit :=
   { pid := ⟨0, 0, 0, 0⟩, reds := 4000, heap := #[], mailbox := {}, world := () }
