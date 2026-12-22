@@ -1,8 +1,12 @@
 name: Prune Actions caches
 
 on:
-  push:
+  workflow_run:
+    workflows: ["CI", "Benchmark", "MachEv row check", "Extraction inputs", "F0 trace"]
+    types: [completed]
     branches: [main]
+  schedule:
+    - cron: "17 4 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -13,6 +17,7 @@ on:
 
 permissions:
   actions: write
+  contents: read
   pull-requests: read
 
 concurrency:
@@ -24,7 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Prune old main caches and closed PR caches
+      - name: Prune old main caches, closed PR caches, and deleted branch caches
         shell: python3 {0}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -34,6 +39,7 @@ jobs:
           import os
           import re
           import subprocess
+          import urllib.parse
           from collections import defaultdict
           from datetime import datetime
 
@@ -57,14 +63,25 @@ jobs:
           # machev-probe before v4 / v2) or the commit whose build they hold; restores
           # take the newest.
           # Bench base binaries are keyed by commit.
+          # Extraction and F0 helper caches keep only the newest entry per group.
           daily = re.compile(
               r"((?:ci-check-v\d+|ci-check-aarch64-v\d+|ci-wasm-v\d+)-[^-]+|bench-v\d+-linux-(?:x86_64|aarch64)"
               r"|machev-probe-v\d+-linux-x86_64)"
               r"-.+-(?:\d{4}-\d{2}-\d{2}|[0-9a-f]{40})"
           )
           base = re.compile(r"(bench-base-bin-v[12]-linux-(?:x86_64|aarch64))-.+")
+          extract_cargo = re.compile(r"extract-cargo-(?:v\d+-)?nightly-.+")
+          extract_tools = re.compile(r"extract-tools-v\d+-.+")
+          f0_helper = re.compile(r"(f0-helper-[^-]+)-.+")
           groups = defaultdict(list)
-          plan = {"daily": [], "bench-base": [], "closed-PR": []}
+          branch_caches = defaultdict(list)
+          plan = {
+              "daily": [],
+              "bench-base": [],
+              "single": [],
+              "closed-PR": [],
+              "deleted-branch": [],
+          }
           for cache in caches:
               ref = cache["ref"]
               if ref == "refs/heads/main":
@@ -78,14 +95,44 @@ jobs:
                   elif match := base.fullmatch(cache["key"]):
                       group = re.sub(r"^bench-base-bin-v[12]-", "bench-base-bin-", match[1])
                       groups["bench-base", group].append(cache)
+                  elif extract_cargo.fullmatch(cache["key"]):
+                      groups["single", "extract-cargo"].append(cache)
+                  elif extract_tools.fullmatch(cache["key"]):
+                      groups["single", "extract-tools"].append(cache)
+                  elif match := f0_helper.fullmatch(cache["key"]):
+                      groups["single", match[1]].append(cache)
               elif match := re.fullmatch(r"refs/pull/(\d+)/merge", ref):
                   if int(match[1]) not in open_prs:
                       plan["closed-PR"].append(cache)
+              elif match := re.fullmatch(r"refs/heads/(.+)", ref):
+                  branch_caches[match[1]].append(cache)
 
           for (rule, group), entries in groups.items():
               entries.sort(key=lambda c: (datetime.fromisoformat(c["created_at"]), c["id"]), reverse=True)
-              keep = 1 if rule == "daily" else 10
+              keep = 10 if rule == "bench-base" else 1
               plan[rule].extend(entries[keep:])
+
+          # Finish all read-only branch checks before entering the delete phase.
+          branch_errors = 0
+          for branch, entries in sorted(branch_caches.items()):
+              encoded = urllib.parse.quote(branch, safe="")
+              try:
+                  result = subprocess.run(
+                      ["gh", "api", "--include", f"{repo}/branches/{encoded}"],
+                      capture_output=True, text=True, timeout=30,
+                  )
+              except (subprocess.TimeoutExpired, OSError) as exc:
+                  print(f"Failed to check branch {branch}: {exc}")
+                  branch_errors += 1
+                  continue
+              if result.returncode == 0 and re.match(r"HTTP/\S+ 200\b", result.stdout):
+                  continue
+              elif re.match(r"HTTP/\S+ 404\b", result.stdout):
+                  plan["deleted-branch"].extend(entries)
+              else:
+                  status = result.stdout.splitlines()[0] if result.stdout else f"exit {result.returncode}"
+                  print(f"Failed to check branch {branch}: {status}: {result.stderr.strip()}")
+                  branch_errors += 1
 
           def summary(entries):
               size = sum(c["size_in_bytes"] for c in entries)
@@ -117,7 +164,7 @@ jobs:
                           continue
                   removed.add(cache_id)
 
-          print(f"Deleted={deleted} ignored={ignored} failed={failed}")
+          print(f"Deleted={deleted} ignored={ignored} failed={failed} branch_errors={branch_errors}")
           print("Estimated remaining:", summary([c for c in caches if c["id"] not in removed]))
-          if failed:
+          if failed or branch_errors:
               raise SystemExit(1)
