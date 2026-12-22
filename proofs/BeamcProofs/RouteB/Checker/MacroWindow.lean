@@ -232,4 +232,54 @@ theorem windowEnds_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat
   obtain ⟨c, hc'⟩ := MacroEmit.ends_running hr he
   rw [hc] at hc'; cases hc'
 
+/-- A position inside a stub after `i + 1` steps, with the stub entered before `i`, was inside at
+`i` too. -/
+theorem inStub_prev {st : Nat → MachEv.State World} {i : Nat} (h : InStub P st (i + 1)) :
+    InStub P st i ∨ ∃ sb, AtStub P (st i) sb := by
+  obtain ⟨i0, sb, hlt, hat, no⟩ := h
+  rcases Nat.lt_or_ge i0 i with h' | h'
+  · exact .inl ⟨i0, sb, h', hat, fun m h1 h2 => no m h1 (by omega)⟩
+  · obtain rfl : i0 = i := by omega
+    exact .inr ⟨sb, hat⟩
+
+/-- **MACRO-FACTS 2**: a step that emits an external event ends at a boundary, or is a resolver's
+that returned. `stubQuiet`: a cold stub's runtime call is a yield, an allocation or a stack growth
+(`stub_at`, G7); `called`: any other runtime call the run comes to is a producer call (the walk's
+position). -/
+theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf) (hP : ProducerOf P)
+    {τ : Traj (edgeW P mabi) s0}
+    (stubQuiet : ∀ i c, InLen τ.len i → InStub P τ.st i →
+      P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some c → MacroEmit.QuietCallee c)
+    (called : ∀ i c, InLen τ.len (i + 1) → ¬ InStub P τ.st i →
+      P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some c → ¬ MacroEmit.QuietCallee c →
+      Produced P (τ.st i))
+    {i : Nat} (hin : InLen τ.len (i + 1))
+    (ne : BeamcProofs.Opt.FullPassSound.eraseInternalEvents (τ.ev i) ≠ []) :
+    B P τ.st (i + 1) ∨ Resolved P τ.st i := by
+  have e := τ.step i hin
+  obtain ⟨c, hc, loud⟩ : ∃ c, P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some c ∧
+      ¬ MacroEmit.QuietCallee c := by
+    unfold edgeW at e
+    rw [htbl] at e ⊢
+    exact MacroEmit.emit_callee e ne
+  have hi : InLen τ.len i := hin.le (Nat.le_succ i)
+  have out : ¬ InStub P τ.st i := fun h => loud (stubQuiet i c hi h hc)
+  have out' : ¬ InStub P τ.st (i + 1) := by
+    intro h
+    rcases inStub_prev h with h | ⟨sb, cc, l, hop, -⟩
+    · exact out h
+    · simp only [opOf] at hop
+      simp [MachEv.AbiTable.calleeAt, hop] at hc
+  by_cases hw : InWindow P τ.st (i + 1)
+  · obtain ⟨i0, h1, h2, hr⟩ := hw
+    rcases Nat.lt_or_ge i0 i with h | h
+    · have := (window_state hP hi ⟨i0, h, by omega, hr⟩).2
+      rw [hc] at this; cases this
+    · obtain rfl : i0 = i := by omega
+      exact .inr hr
+  · exact .inl (b_of_produced (called i c hin out hc loud) out' hw)
+
 end BeamcProofs.RouteB.Checker.MacroWindow
