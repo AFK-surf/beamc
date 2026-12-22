@@ -113,7 +113,7 @@ theorem startLoc_keys {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     obtain ⟨-, -, e2, -⟩ := e
     subst e2
     obtain ⟨h1, h2⟩ := reg_set_keys hs2
-    refine ⟨h1.trans eh, fun q y hq => ?_⟩
+    refine ⟨(congrArg Prod.fst h1).trans eh, fun q y hq => ?_⟩
     rcases h2 q y hq with hq | ⟨y', hq⟩
     · exact .inl ⟨r, rfl, hq⟩
     · exact .inr ⟨y', holds_of_regs er hq⟩
@@ -257,7 +257,9 @@ theorem startRun_sIn {P : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {cer
         rcases hheap with hn | hp
         · simp [hn] at hc
         · exact hp
-      refine ⟨fun q y hqy => ?_, by rw [hh]; exact s1.2⟩
+      have hh' := congrArg Prod.fst hh
+      dsimp only [fixedF] at hh'
+      refine ⟨fun q y hqy => ?_, by rw [hh']; exact s1.2⟩
       rcases hq q y hqy with rfl | ⟨y', hq'⟩
       · exact hP
       · exact s1.1 q y' hq'
