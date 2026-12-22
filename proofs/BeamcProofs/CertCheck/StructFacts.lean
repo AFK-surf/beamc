@@ -58,11 +58,53 @@ structure StructAcc (target : Target) (mf : BeamcCore.Mach.mach.PhysMachFunction
   /-- 66 -/
   classes : mach_verify.cert.register_class_ok x = .ok true
 
-/-- **`check_func_struct` accepting** gives `StructAcc`. -/
-theorem structAcc_of_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
+/-- `frame_parity_ok` (reason 55): no frame, or an aligned one. -/
+theorem frame_parity_ok_true {frame push : U64}
+    (h : BeamcCore.CertCheck.mach_verify.cert.frame_parity_ok frame push = ok true) :
+    frame.val = 0 ∨ (frame.val + push.val) % 16 = 0 := by
+  unfold BeamcCore.CertCheck.mach_verify.cert.frame_parity_ok at h
+  rcases ite_eq_iff.mp h with ⟨c, -⟩ | ⟨_, h⟩
+  · left; rw [c]; rfl
+  · right
+    obtain ⟨i, hi, h⟩ := bind_ok_iff.mp h
+    obtain ⟨j, hj, h⟩ := bind_ok_iff.mp h
+    have hj0 : j = 0#u64 := by simpa using Result.ok_injective h
+    rw [← (uadd_val hi).1, ← urem16 hj, hj0]
+    rfl
+
+/-- `csr_mask_ok` (reason 65). -/
+theorem csr_mask_ok_true {x : RFx} (hn : (alloc.vec.Vec.len x.a.csrs).val < 32)
+    (h : BeamcCore.CertCheck.mach_verify.cert.csr_mask_ok x = ok true) :
+    x.mf.saved_csr_mask.val / 2 ^ (alloc.vec.Vec.len x.a.csrs).val = 0 ∧
+      (x.frame.val = 0 → x.mf.saved_csr_mask.val = 0) := by
+  unfold BeamcCore.CertCheck.mach_verify.cert.csr_mask_ok at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨i, hi, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨hz, h⟩
+  · simp at h
+  refine csr_mask_of hn hi hz (fun hf => ?_)
+  rcases ite_eq_iff.mp h with ⟨c, _⟩ | ⟨_, h⟩
+  · exact absurd hf (by simpa using c)
+  · simpa using Result.ok_injective h
+
+/-- `classes_ok_cut` (reason 66). -/
+theorem classes_ok_cut_true {x : RFx}
+    (h : BeamcCore.CertCheck.mach_verify.cert.classes_ok_cut x = ok true) :
+    BeamcCore.CertCheck.mach_verify.cert.register_class_ok x = ok true := by
+  unfold BeamcCore.CertCheck.mach_verify.cert.classes_ok_cut at h
+  obtain ⟨b, hb, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨hbt, _⟩ | ⟨_, h⟩
+  · rw [hbt] at hb; exact hb
+  · simp at h
+
+/-- **`check_func_struct` accepting** gives `StructAcc`, and the cut-only checks (102 to 115) of the same
+record. -/
+theorem structShape_of_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
     {target : Target} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     (h : BeamcCore.CertCheck.mach_verify.cert.check_func_struct prog fi target mf = .ok (.Ok ())) :
-    ∃ x : RFx, StructAcc target mf x := by
+    ∃ x : RFx, StructAcc target mf x ∧
+      BeamcCore.CertCheck.mach_verify.cert.cut_shape_why target (alloc.vec.Vec.len prog.functions)
+        x = ok 0#u16 := by
   unfold BeamcCore.CertCheck.mach_verify.cert.check_func_struct at h
   dsimp only at h
   rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
@@ -147,156 +189,90 @@ theorem structAcc_of_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
     (StructSlice.label_loop_ok hst) hlok
   have hlabels : LabelsOf mf.ops.val (la.val.map (·.val)) := labelsOf_of_inv l1.2.1
   clear hst
-  -- the two forms (a frameless function, one with a frame) of the rest
-  rcases ite_eq_iff.mp h with ⟨hf0, h⟩ | ⟨hf0, h⟩
-  · have hpar : mf.frame_size.val = 0 ∨
-        (mf.frame_size.val + (archOfTarget target).raPush) % 16 = 0 := by
-      left
-      have := congrArg (·.val) hf0
-      simpa [U32.cast_U64_val_eq] using this
-    obtain ⟨sv, hsv, h⟩ := bind_ok_iff.mp h
-    obtain ⟨sf, hsf, h⟩ := bind_ok_iff.mp h
-    rw [StructSlice.clone_function] at hsf
-    cases Result.ok_injective hsf
-    obtain ⟨pmf, hpmf, h⟩ := bind_ok_iff.mp h
-    rw [StructSlice.clone_physfn] at hpmf
-    cases Result.ok_injective hpmf
-    obtain ⟨b5, hb5, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨hb5t, h⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    obtain ⟨i11, hi11, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨hz, h⟩
-    · simp at h
-    rw [if_pos hf0] at h
-    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨hm, h⟩
-    · simp at h
-    have hcsr := csr_mask_of (frame := UScalar.cast .U64 mf.frame_size) hncsr hi11 hz (fun _ => hm)
-    obtain ⟨b6, hb6, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨hb6t, h⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    obtain ⟨b7, hb7, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨hb7t, h⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    obtain ⟨b8, hb8, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨hb8t, h⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    obtain ⟨b9, -, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    obtain ⟨b10, hb10, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨hb10t, h⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    obtain ⟨b11, hb11, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨hb11t, h⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    obtain ⟨b12, hb12, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨hb12t, -⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    subst hb5t hb6t hb7t hb8t hb10t hb11t hb12t
-    rw [StructSlice.frame_fits_eq] at hb5
-    exact ⟨_, {
-      hmf := rfl
-      ar := ar
-      frame := U32.cast_U64_val_eq _
-      save := StructSlice.save_bytes_ok hsv
-      labels := hlabels
-      nlabels := by rw [l1.2.2, hla0len]
-      small := hsmall
-      parity := hpar
-      fits := hb5
-      mask := by simpa [alloc.vec.Vec.len, U32.cast_U64_val_eq] using hcsr
-      roots := StructSlice.roots_in_frame_ok hb6
-      csr := StructSlice.csr_mask_roots_ok_ok hb7
-      depth := StructSlice.frame_depth_ok_ok hb8
-      pinned := hb10
-      jump := StructSlice.jump_distance_ok_ok hb11
-      classes := StructSlice.register_class_ok_ok hb12 }⟩
-  · obtain ⟨i8, hi8, h⟩ := bind_ok_iff.mp h
-    obtain ⟨i9, hi9, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨h16, h⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    have hpar : mf.frame_size.val = 0 ∨
-        (mf.frame_size.val + (archOfTarget target).raPush) % 16 = 0 := by
-      right
-      have hi8v := (uadd_val hi8).1
-      have hi9v := urem16 hi9
-      have h0 : i9.val = 0 := by rw [h16]; rfl
-      rw [hi9v, hi8v] at h0
-      rw [← ar.raPush]
-      simpa [U32.cast_U64_val_eq] using h0
-    obtain ⟨sv, hsv, h⟩ := bind_ok_iff.mp h
-    obtain ⟨sf, hsf, h⟩ := bind_ok_iff.mp h
-    rw [StructSlice.clone_function] at hsf
-    cases Result.ok_injective hsf
-    obtain ⟨pmf, hpmf, h⟩ := bind_ok_iff.mp h
-    rw [StructSlice.clone_physfn] at hpmf
-    cases Result.ok_injective hpmf
-    obtain ⟨b5, hb5, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨hb5t, h⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    obtain ⟨i11, hi11, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨hz, h⟩
-    · simp at h
-    rw [if_neg hf0] at h
-    have hcsr := csr_mask_of (frame := UScalar.cast .U64 mf.frame_size) hncsr hi11 hz
-      (fun e => absurd e hf0)
-    obtain ⟨b6, hb6, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨hb6t, h⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    obtain ⟨b7, hb7, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨hb7t, h⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    obtain ⟨b8, hb8, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨hb8t, h⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    obtain ⟨b9, -, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    obtain ⟨b10, hb10, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨hb10t, h⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    obtain ⟨b11, hb11, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨hb11t, h⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    obtain ⟨b12, hb12, h⟩ := bind_ok_iff.mp h
-    rcases ite_eq_iff.mp h with ⟨hb12t, -⟩ | ⟨_, h⟩
-    swap
-    · simp at h
-    subst hb5t hb6t hb7t hb8t hb10t hb11t hb12t
-    rw [StructSlice.frame_fits_eq] at hb5
-    exact ⟨_, {
-      hmf := rfl
-      ar := ar
-      frame := U32.cast_U64_val_eq _
-      save := StructSlice.save_bytes_ok hsv
-      labels := hlabels
-      nlabels := by rw [l1.2.2, hla0len]
-      small := hsmall
-      parity := hpar
-      fits := hb5
-      mask := by simpa [alloc.vec.Vec.len, U32.cast_U64_val_eq] using hcsr
-      roots := StructSlice.roots_in_frame_ok hb6
-      csr := StructSlice.csr_mask_roots_ok_ok hb7
-      depth := StructSlice.frame_depth_ok_ok hb8
-      pinned := hb10
-      jump := StructSlice.jump_distance_ok_ok hb11
-      classes := StructSlice.register_class_ok_ok hb12 }⟩
+  obtain ⟨bp, hbp, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨hbpt, h⟩ | ⟨_, h⟩
+  swap
+  · simp at h
+  have hpar : mf.frame_size.val = 0 ∨
+      (mf.frame_size.val + (archOfTarget target).raPush) % 16 = 0 := by
+    rw [hbpt] at hbp
+    have q := frame_parity_ok_true hbp
+    rw [← ar.raPush]
+    simpa [U32.cast_U64_val_eq] using q
+  obtain ⟨sv, hsv, h⟩ := bind_ok_iff.mp h
+  obtain ⟨sf, hsf, h⟩ := bind_ok_iff.mp h
+  rw [StructSlice.clone_function] at hsf
+  cases Result.ok_injective hsf
+  obtain ⟨pmf, hpmf, h⟩ := bind_ok_iff.mp h
+  rw [StructSlice.clone_physfn] at hpmf
+  cases Result.ok_injective hpmf
+  obtain ⟨b5, hb5, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨hb5t, h⟩ | ⟨_, h⟩
+  swap
+  · simp at h
+  obtain ⟨bm, hbm, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨hbmt, h⟩ | ⟨_, h⟩
+  swap
+  · simp at h
+  obtain ⟨b6, hb6, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨hb6t, h⟩ | ⟨_, h⟩
+  swap
+  · simp at h
+  obtain ⟨b7, hb7, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨hb7t, h⟩ | ⟨_, h⟩
+  swap
+  · simp at h
+  obtain ⟨b8, hb8, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨hb8t, h⟩ | ⟨_, h⟩
+  swap
+  · simp at h
+  obtain ⟨b9, hb9, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨hb9t, h⟩ | ⟨_, h⟩
+  swap
+  · simp at h
+  obtain ⟨b10, hb10, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨hb10t, h⟩ | ⟨_, h⟩
+  swap
+  · simp at h
+  obtain ⟨b11, hb11, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨hb11t, h⟩ | ⟨_, h⟩
+  swap
+  · simp at h
+  obtain ⟨b12, hb12, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨hb12t, h⟩ | ⟨_, h⟩
+  swap
+  · simp at h
+  obtain ⟨why, hwhy, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨hw, _⟩
+  · simp at h
+  have hw0 : why = 0#u16 := by simpa using hw
+  subst hb5t hbmt hb6t hb7t hb8t hb10t hb11t hb12t hw0
+  have hcsr := csr_mask_ok_true hncsr hbm
+  rw [StructSlice.frame_fits_eq] at hb5
+  exact ⟨_, {
+    hmf := rfl
+    ar := ar
+    frame := U32.cast_U64_val_eq _
+    save := StructSlice.save_bytes_ok hsv
+    labels := hlabels
+    nlabels := by rw [l1.2.2, hla0len]
+    small := hsmall
+    parity := hpar
+    fits := hb5
+    mask := by simpa [alloc.vec.Vec.len, U32.cast_U64_val_eq] using hcsr
+    roots := StructSlice.roots_in_frame_ok hb6
+    csr := StructSlice.csr_mask_roots_ok_ok hb7
+    depth := StructSlice.frame_depth_ok_ok hb8
+    pinned := hb10
+    jump := StructSlice.jump_distance_ok_ok hb11
+    classes := StructSlice.register_class_ok_ok (classes_ok_cut_true hb12) }, hwhy⟩
+
+theorem structAcc_of_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
+    {target : Target} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    (h : BeamcCore.CertCheck.mach_verify.cert.check_func_struct prog fi target mf = .ok (.Ok ())) :
+    ∃ x : RFx, StructAcc target mf x :=
+  let ⟨x, acc, _⟩ := structShape_of_ok h
+  ⟨x, acc⟩
 
 /-! ## The facts of one function -/
 
