@@ -179,15 +179,11 @@ theorem decoded_alloc {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift cor
 
 /-! ## The implicit X count -/
 
-/-- `check_bounds` at a concrete opcode: follow the `if` chain to its branch, whose operand is an
-unsigned at most the bound. -/
+private theorem opne {a b c : U16} (h : a = b) (d : b ≠ c) : ¬ a = c := by rw [h]; exact d
+
+/-- The operand check of `check_bounds` at a bound of 255: position `pos` holds an unsigned at most 255. -/
 local macro "bounded_operand" h:ident : tactic => `(tactic|
-  (unfold beamc_core.beam.validate.check_bounds at $h:ident
-   repeat (split at $h:ident <;> first
-     | (rename_i no; exact absurd no (by with_unfolding_all decide))
-     | (rename_i no; exact absurd (by with_unfolding_all decide) no)
-     | skip)
-   obtain ⟨ba, hba, $h:ident⟩ := (bind_eq_ok _ _ _).mp $h:ident
+  (obtain ⟨ba, hba, $h:ident⟩ := (bind_eq_ok _ _ _).mp $h:ident
    obtain ⟨inside, equal⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hba
    cases ba
    case Unsigned v =>
@@ -203,29 +199,91 @@ local macro "bounded_operand" h:ident : tactic => `(tactic|
      obtain ⟨_, -, $h:ident⟩ := (bind_eq_ok _ _ _).mp $h:ident
      cases Result.ok_injective $h:ident))
 
+open beamc_core.beam.opcodes in
 /-- The arity operand of a call is an unsigned at most 255. -/
 theorem check_bounds_arity {ins : BeamInstr}
     (h : beamc_core.beam.validate.check_bounds ins = ok (.Ok ()))
-    (op : ins.opcode = 4#u16 ∨ ins.opcode = 5#u16 ∨ ins.opcode = 6#u16 ∨ ins.opcode = 7#u16 ∨
-      ins.opcode = 8#u16 ∨ ins.opcode = 78#u16 ∨ ins.opcode = 112#u16 ∨ ins.opcode = 113#u16 ∨
-      ins.opcode = 75#u16) :
+    (op : ins.opcode = OP_CALL ∨ ins.opcode = OP_CALL_LAST ∨ ins.opcode = OP_CALL_ONLY ∨
+      ins.opcode = OP_CALL_EXT ∨ ins.opcode = OP_CALL_EXT_LAST ∨ ins.opcode = OP_CALL_EXT_ONLY ∨
+      ins.opcode = OP_APPLY ∨ ins.opcode = OP_APPLY_LAST ∨ ins.opcode = OP_CALL_FUN) :
     ∃ v : U64, ins.args.val[(0#usize : Usize).val]? = some (.Unsigned v) ∧ v ≤ 255#u64 := by
-  obtain ⟨opcode, args⟩ := ins
-  dsimp only at op ⊢
-  rcases op with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  all_goals bounded_operand h
+  unfold beamc_core.beam.validate.check_bounds at h
+  rcases op with op | op | op | op | op | op | op | op | op
+  · rw [if_pos op] at h
+    bounded_operand h
+  · rw [if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL),
+      if_pos op] at h
+    bounded_operand h
+  · rw [if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_LAST),
+      if_pos op] at h
+    bounded_operand h
+  · rw [if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_LAST),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_ONLY),
+      if_pos op] at h
+    bounded_operand h
+  · rw [if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_LAST),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_ONLY),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_EXT),
+      if_pos op] at h
+    bounded_operand h
+  · rw [if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_LAST),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_ONLY),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_EXT),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_EXT_LAST),
+      if_pos op] at h
+    bounded_operand h
+  · rw [if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_LAST),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_ONLY),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_EXT),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_EXT_LAST),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_EXT_ONLY),
+      if_pos op] at h
+    bounded_operand h
+  · rw [if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_LAST),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_ONLY),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_EXT),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_EXT_LAST),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_EXT_ONLY),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_APPLY),
+      if_pos op] at h
+    bounded_operand h
+  · rw [if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_LAST),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_ONLY),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_EXT),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_EXT_LAST),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_EXT_ONLY),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_APPLY),
+      if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_APPLY_LAST),
+      if_pos op] at h
+    bounded_operand h
 
+open beamc_core.beam.opcodes in
 /-- `call_fun2`'s arity is its second operand. -/
 theorem check_bounds_arity2 {ins : BeamInstr}
-    (h : beamc_core.beam.validate.check_bounds ins = ok (.Ok ())) (op : ins.opcode = 178#u16) :
+    (h : beamc_core.beam.validate.check_bounds ins = ok (.Ok ())) (op : ins.opcode = OP_CALL_FUN2) :
     ∃ v : U64, ins.args.val[(1#usize : Usize).val]? = some (.Unsigned v) ∧ v ≤ 255#u64 := by
-  obtain ⟨opcode, args⟩ := ins
-  dsimp only at op ⊢
-  subst op
+  unfold beamc_core.beam.validate.check_bounds at h
+  rw [if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL),
+    if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_LAST),
+    if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_ONLY),
+    if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_EXT),
+    if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_EXT_LAST),
+    if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_EXT_ONLY),
+    if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_APPLY),
+    if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_APPLY_LAST),
+    if_neg (opne op (by with_unfolding_all decide) : ¬ ins.opcode = OP_CALL_FUN),
+    if_pos op] at h
   bounded_operand h
 
 /-- **The implicit X count of a decoded instruction is at most `MAX_REG`.** -/
-theorem decoded_implicit {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) {m : BeamModule}
+theorem decoded_implicit {program : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift program) {m : BeamModule}
     (member : m ∈ real.beam.modules.val) {ins : BeamInstr} (inCode : ins ∈ m.code.val) :
     ∀ ix, BeamcCore.Lift.ssa.lift.implicit_x ins = ok ix → ix.val ≤ 1024 := by
   intro ix run
@@ -270,16 +328,16 @@ theorem decoded_implicit {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift 
   split at run
   all_goals first
     | (rename_i op
-       obtain ⟨v, at0, small⟩ := check_bounds_arity bounds (by simp [op])
+       obtain ⟨v, at0, small⟩ := check_bounds_arity bounds (by rw [op]; with_unfolding_all decide)
        have := firstSmall v at0 small
        first
          | (rw [← Result.ok_injective run]; omega)
          | exact plus _ (by simp) this run)
     | (rename_i op
-       obtain ⟨v, at1, small⟩ := check_bounds_arity2 bounds op
+       obtain ⟨v, at1, small⟩ := check_bounds_arity2 bounds (by rw [op]; with_unfolding_all decide)
        exact later _ v at1 small run)
     | (rename_i op
-       obtain ⟨v, at2, small⟩ := funcInfo op
+       obtain ⟨v, at2, small⟩ := funcInfo (by rw [op]; rfl)
        exact later _ v at2 small run)
     | (rw [← Result.ok_injective run]; simp; done)
 
@@ -336,7 +394,7 @@ theorem checked_fits {m : BeamModule} {ins : BeamInstr} {p q : Usize}
         simpa using this
       refine le_trans le ?_
       rw [UScalar.cast_val_eq]
-      exact le_trans (Nat.mod_le _ _) (by simp [Aeneas.Std.core.num.U32.MAX, U32.max, U32.numBits])
+      exact le_trans (Nat.mod_le _ _) (by simp [Aeneas.Std.core.num.U32.MAX, U32.max, U32.rMax, U32.numBits])
 
 /-- **The unit of a decoded `bs_get_float2` fits in 32 bits.** -/
 theorem decoded_unit {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) {m : BeamModule}
