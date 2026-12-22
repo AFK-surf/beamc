@@ -19,7 +19,8 @@ main() ->
             {P, Ref} = spawn_monitor(fun() ->
                                              module_info_cases(), display_cases(), halt_badarg_cases(), load_nif_cases(),
                                              nif_error_cases(), exit_cases(), monotonic_time_cases(),
-                                             table_cases(), alias_cases(), system_time_cases(), send_cases(), wait_cases()
+                                             table_cases(), alias_cases(), system_time_cases(),
+                                             remove_cases(), insert_cases(), member_cases(), put_cases(), send_cases(), wait_cases()
                                      end),
             receive {'DOWN', Ref, process, P, normal} -> erlang:display({'case', 'end'}) end;
         N -> erlang:display(before_halt), halt_case(list_to_integer(N))
@@ -36,6 +37,10 @@ bif(F, As, a) -> {r, apply(id(module(F)), id(F), As)}.
 module(whereis) -> ets;
 module(safe_fixtable) -> ets;
 module(system_time) -> os;
+module(remove) -> maps;
+module(insert) -> ets;
+module(member) -> ets;
+module(put) -> persistent_term;
 module(_) -> erlang.
 
 s(get_module_info, [M]) -> R = erlang:get_module_info(M), id(R);
@@ -48,7 +53,11 @@ s(monotonic_time, [U]) -> R = erlang:monotonic_time(U), id(R);
 s(whereis, [N]) -> R = ets:whereis(N), id(R);
 s(safe_fixtable, [T, B]) -> R = ets:safe_fixtable(T, B), id(R);
 s(alias, [O]) -> R = erlang:alias(O), id(R);
-s(system_time, [U]) -> R = os:system_time(U), id(R).
+s(system_time, [U]) -> R = os:system_time(U), id(R);
+s(remove, [K, M]) -> R = maps:remove(K, M), id(R);
+s(insert, [T, O]) -> R = ets:insert(T, O), id(R);
+s(member, [T, K]) -> R = ets:member(T, K), id(R);
+s(put, [K, V]) -> R = persistent_term:put(K, V), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
 t(get_module_info, [M, I]) -> erlang:get_module_info(M, I);
@@ -60,7 +69,11 @@ t(monotonic_time, [U]) -> erlang:monotonic_time(U);
 t(whereis, [N]) -> ets:whereis(N);
 t(safe_fixtable, [T, B]) -> ets:safe_fixtable(T, B);
 t(alias, [O]) -> erlang:alias(O);
-t(system_time, [U]) -> os:system_time(U).
+t(system_time, [U]) -> os:system_time(U);
+t(remove, [K, M]) -> maps:remove(K, M);
+t(insert, [T, O]) -> ets:insert(T, O);
+t(member, [T, K]) -> ets:member(T, K);
+t(put, [K, V]) -> persistent_term:put(K, V).
 
 %% `{r, Result}` or `{Class, Reason}`
 try_(F) -> try F() catch C:R -> {C, R} end.
@@ -242,6 +255,102 @@ system_time_cases() ->
             end)
      || U <- [second, millisecond, microsecond, nanosecond, native, 1, 10, 1000, 1000000007], Form <- [s, t, a]],
     bifs(N, system_time, [{bad_atom, [fortnight]}, {zero, [0]}, {negative, [-1]}, {float, [1.0]}, {string, ["second"]}, {neg_big, [-(1 bsl 70)]}]).
+
+%% `#{1 => {1}, ..., N => {N}}` over `M`
+map(0, M) -> M;
+map(N, M) -> map(N - 1, M#{N => {N}}).
+
+%% `maps:remove/2`, over the sizes where the layout changes (32 / 33) and keys that are equal but not the same. The order
+%% of a map's keys is not OTP's here, so the result is asked, not printed.
+remove_cases() ->
+    N = "maps:remove/2",
+    Keys = [1, 1.0, 0.0, -0.0, 1 bsl 70, <<"b">>, <<1:3>>, [], {}, "s", {a, 1}, #{}, #{a => 1}, #{a => 1.0}, map(40, #{}), fun erlang:display/1],
+    [record({N, {size, Size, What}, Form},
+            fun() ->
+                    M = map(Size, #{}),
+                    {r, R} = bif(remove, [K, M], Form),
+                    Back = case M of #{K := V} -> R#{K => V}; _ -> R end,
+                    {r, {map_size(R), is_map_key(K, R), Back =:= M, R =:= M, R =:= without(K, Size), erlang:phash2(R) =:= erlang:phash2(without(K, Size))}}
+            end)
+     || Size <- [0, 1, 2, 31, 32, 33, 34, 35, 64, 100, 1000], {What, K} <- [{first, 1}, {last, Size}, {middle, Size div 2}, {absent, none}, {float, 1.0}],
+        Form <- [s, t, a]],
+    [record({N, {all_but, I, Rest}, Form},
+            fun() ->
+                    M = with(Keys, map(Rest, #{})), K = nth(I, Keys),
+                    {r, R} = bif(remove, [K, M], Form),
+                    {r, {map_size(M) - map_size(R), is_map_key(K, R), [is_map_key(X, R) || X <- Keys], R#{K => key} =:= M}}
+            end)
+     || Rest <- [0, 50], I <- [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], Form <- [s, t, a]],
+    record({N, down_to_nothing, all}, fun() -> drop(100, map(100, #{}), 0) end),
+    bifs(N, remove, [{atom, [a, not_a_map]}, {list, [a, [{a, 1}]]}, {integer, [a, 7]}, {tuple, [a, {a, 1}]}]).
+
+without(K, N) -> build(N, K, #{}).
+build(0, _, M) -> M;
+build(K, K, M) -> build(K - 1, K, M);
+build(N, K, M) -> build(N - 1, K, M#{N => {N}}).
+with([], M) -> M;
+with([K | Ks], M) -> with(Ks, M#{K => key}).
+nth(1, [X | _]) -> X;
+nth(N, [_ | Xs]) -> nth(N - 1, Xs).
+drop(0, M, Wrong) -> {M, Wrong};
+drop(N, M, Wrong) ->
+    R = maps:remove(N, M),
+    drop(N - 1, R, case R =:= map(N - 1, #{}) of true -> Wrong; false -> Wrong + 1 end).
+
+%% The keys of the table cases: equal or not, by the type of the table.
+table_keys() -> [k, 1, 1.0, 1 bsl 70, <<"b">>, "s", {k, #{a => 1}}, #{}, #{a => 1}, #{a => 1.0}, #{1 => a}, #{1.0 => a}, map(40, #{}), {map(40, #{}), 1}].
+
+insert_cases() ->
+    N = "ets:insert/2",
+    [record({N, {Type, Name}, Form},
+            fun() ->
+                    T = ets:new(oracle_insert, [Type]),
+                    R1 = bif(insert, [T, First], Form), R2 = bif(insert, [T, Second], Form),
+                    Got = {R1, R2, ets:info(T, size), [length(ets:lookup(T, K)) || K <- table_keys()]},
+                    ets:delete(T), Got
+            end)
+     || Type <- [set, ordered_set, bag, duplicate_bag],
+        {Name, First, Second} <- [{again, {k, 1}, {k, 1}}, {other_value, {k, 1}, {k, 2}}, {number, {1, a}, {1.0, a}}, {list, [{K, 1} || K <- table_keys()], [{K, 2} || K <- table_keys()]},
+                                  {empty_list, [], []}, {large_map, {map(40, #{}), 1}, {map(40, #{}), 2}}, {map_number, {#{a => 1}, 1}, {#{a => 1.0}, 1}}],
+        Form <- [s, t, a]],
+    T = ets:new(oracle_insert, [named_table, {keypos, 2}]), S = self(),
+    Owner = spawn(fun() -> S ! {tables, ets:new(oracle_private, [private]), ets:new(oracle_protected, []), ets:new(oracle_public, [public])}, receive stop -> ok end end),
+    {Private, Protected, Public} = receive {tables, P1, P2, P3} -> {P1, P2, P3} end,
+    bifs(N, insert, [{name, [oracle_insert, {v, k}]}, {short, [T, {k}]}, {short_in_list, [T, [{v, new}, {k}]]}, {empty_tuple, [T, {}]}, {atom, [T, k]}, {improper, [T, [{v, k} | x]]},
+                     {no_tuple_in_list, [T, [{v, new}, x]]}, {no_table, [no_such_table, {k, 1}]}, {no_table_id, [1, {k, 1}]}, {private, [Private, {k, 1}]}, {protected, [Protected, {k, 1}]},
+                     {public, [Public, {k, 1}]}]),
+    record({N, nothing_of_a_bad_list, all}, fun() -> {ets:info(T, size), ets:lookup(T, new)} end),
+    ets:delete(T), Owner ! stop.
+
+member_cases() ->
+    N = "ets:member/2",
+    [record({N, {Type, I}, Form},
+            fun() ->
+                    T = ets:new(oracle_member, [Type]), Key = nth(I, table_keys()),
+                    Before = bif(member, [T, Key], Form),
+                    ets:insert(T, {Key, 1}),
+                    Got = {Before, [bif(member, [T, K], Form) || K <- table_keys()]},
+                    ets:delete(T), Got
+            end)
+     || Type <- [set, ordered_set, bag, duplicate_bag], I <- [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], Form <- [s, t, a]],
+    S = self(),
+    Owner = spawn(fun() -> P = ets:new(oracle_private, [private]), Q = ets:new(oracle_protected, []), ets:insert(Q, {k, 1}), S ! {tables, P, Q}, receive stop -> ok end end),
+    {Private, Protected} = receive {tables, P1, P2} -> {P1, P2} end,
+    bifs(N, member, [{no_table, [no_such_table, k]}, {no_table_id, [1, k]}, {private, [Private, k]}, {protected, [Protected, k]}]),
+    Owner ! stop.
+
+put_cases() ->
+    N = "persistent_term:put/2",
+    [record({N, I, Form},
+            fun() ->
+                    K = {oracle_put, nth(I, table_keys())},
+                    Was = persistent_term:get(K, none),
+                    Got = [{bif(put, [K, V], Form), persistent_term:get(K) =:= V} || V <- [1, 1.0, "text", "text", #{a => 1}, map(40, #{}), map(40, #{}), {K, <<0:800>>}, self()]],
+                    Others = [persistent_term:get({oracle_put, X}, none) =:= none || X <- table_keys()],
+                    persistent_term:erase(K),
+                    {r, {Was, Got, Others}}
+            end)
+     || I <- [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], Form <- [s, t, a]].
 
 %% ---- send
 

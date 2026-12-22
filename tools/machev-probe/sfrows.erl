@@ -184,7 +184,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -200,6 +200,24 @@ ets_whereis_tail(T) -> ets:whereis(T).
 ets_safe_fixtable_tail(T, B) -> ets:safe_fixtable(T, B).
 alias_tail(O) -> erlang:alias(O).
 os_system_time_tail(U) -> os:system_time(U).
+%% the CALLBIFDIRECT third batch (HEAPWF: they read a map argument's structure, or a map's inside a key):
+%% maps:remove/2 on a flat map and on a hashed one (down to a flat one as well), ets:insert/2, ets:member/2 and
+%% persistent_term:put/2 with a plain key and with maps in the key, each in a tail position
+bif_direct_rows3() ->
+    sf_bd_tab3 = ets:new(sf_bd_tab3, [named_table, public, set]),
+    H33 = bd_map(33, #{}), H100 = bd_map(100, #{}),
+    R = [map_size(maps_remove_tail(a, id(#{a => 1, b => 2}))), map_size(maps_remove_tail(7, H33)),
+         map_size(maps_remove_tail(7, H100)), map_size(maps_remove_tail(none, H100))],
+    I = [ets_insert_tail(id(sf_bd_tab3), O) || O <- [{k, 1}, {#{a => 1}, 2}, [{H33, 3}, {{x, H100}, 4}]]],
+    M = [ets_member_tail(id(sf_bd_tab3), K) || K <- [k, #{a => 1}, H33, {x, H100}, #{a => 2}]],
+    P = [pt_put_tail(K, V) || {K, V} <- [{sf_bd_key, {v, 1}}, {sf_bd_key, {v, 2}}, {{sf_bd_key, H33}, #{a => H100}}]],
+    {bif_direct_rows3, R, I, M, P}.
+bd_map(0, M) -> M;
+bd_map(N, M) -> bd_map(N - 1, M#{N => {N}}).
+maps_remove_tail(K, M) -> maps:remove(K, M).
+ets_insert_tail(T, O) -> ets:insert(T, O).
+ets_member_tail(T, K) -> ets:member(T, K).
+pt_put_tail(K, V) -> persistent_term:put(K, V).
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
 id(X) -> X.

@@ -1885,6 +1885,7 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
         let pairs: Vec<_> = (0..100).map(|i| (Eterm::small(i), Eterm::small(i))).collect();
         vec![Eterm::small(50), crate::map::from_pairs(p, &pairs)]
     }),
+    ("maps", "remove", |p| vec![Eterm::FALSE, crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1))])]),
     ("maps", "remove", |_| vec![Eterm::OK, Eterm::small(1)]),
     ("ets", "insert", |p| vec![crate::atom!("commute_table"), heap::make_tuple(p, &[Eterm::OK, Eterm::small(7)])]),
     ("ets", "insert", |_| vec![crate::atom!("commute_table"), Eterm::OK]),
