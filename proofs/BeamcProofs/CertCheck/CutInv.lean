@@ -148,7 +148,9 @@ theorem ValLinkV.grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {Es : Env}
     (pre : ar.nodes.val <+: ar'.nodes.val) (hin : VnIn ar vn) (h : ValLinkV ar ar vn Es) :
     ValLinkV ar' ar' vn Es ∧ VnIn ar' vn := by
-  have pa : absArena ar <+: absArena ar' := BeamcProofs.RouteB.Cut.Word.absArena_pre pre
+  have pa : absArena ar <+: absArena ar' := by
+    obtain ⟨t, ht⟩ := pre
+    exact ⟨t.map BeamcProofs.SsaSym.Ext.absNode, by simp [absArena, ← ht]⟩
   refine ⟨fun i t v _ hv => ?_, fun i x hv => Nat.lt_of_lt_of_le (hin i x hv) pre.length_le⟩
   have hi := hin i _ hv
   rw [denote_prefix Es pa i (by simpa [absArena] using hi)]
