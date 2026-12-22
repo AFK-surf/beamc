@@ -9,10 +9,12 @@ import BeamcProofs.RouteB.Checker.StubBounds
 
 * **after a raise** (`unwPos_raise`, `StepW`'s `.raise`): the first op is the `Jmp` behind the `CallRt Raise`, an
   unwinding jump;
-* **after a runtime call that raised** (`unwPos_rtcall`, `StepW`'s `.rtcall`), and **where a code's `Ret` returns into
-  the next frame** (`enter_of`, `unwStep_of_M`'s `enter`): the first op is the check's `CmpRI`. The producer has a step
-  for it (`RetSite`, of the frame the call pushed, carried by `unwW`), so the state after it is a boundary; the
-  second is the folded `Jcc Eq`, an unwinding jump by `RetSite`'s fold and the flags of the check;
+* **after a runtime call that raised** (`unwPos_bif`, `StepW`'s `.rtcall`): every state from there on is a boundary by
+  `InProp`, with a check in the code or without;
+* **where a code's `Ret` returns into the next frame** (`enter_of`, `unwStep_of_M`'s `enter`): the first op is the
+  check's `CmpRI`. The producer has a step for it (`RetSite`, of the frame the call pushed, carried by `unwW`), so the
+  state after it is a boundary; the second is the folded `Jcc Eq`, an unwinding jump by `RetSite`'s fold and the flags
+  of the check;
 * **after a packed resolver whose builtin raised** (`unwPos_resolver`, RAISE-RESOLVER): the two states after it are
   boundaries by `InProp`'s second case.
 
@@ -21,8 +23,8 @@ Past the unwinding jump every state is in propagation code (`InProp`), a boundar
 empty step (`E_off`): the op is no `Label`, so no cut point, and the next state is a boundary, so the next call is the
 op's own, which is no `LeadOp` (a code's `Jcc` goes to no cold stub).
 
-Named premises: `ops` (T6: inside a cold stub the run is at one of the stub's ops), `cl` (CUT-LABELS), `RetSite` at the
-op after a runtime call (N2) and, after a resolver, `fold` (N2, #2108: the producer goes over its `Jcc`).
+Named premises: `ops` (T6: inside a cold stub the run is at one of the stub's ops), `cl` (CUT-LABELS) and, after a
+resolver, `fold` (N2, #2108: the producer goes over its `Jcc`).
 -/
 
 namespace BeamcProofs.RouteB.Checker.UnwindPos
@@ -218,8 +220,9 @@ theorem run_code {i L j k : Nat} {σs : State World} (hL : L ∈ P.ulens)
 
 include hRB hE
 
-/-- **Past an unwinding jump** at `i`, the code's positions are its steps'. -/
-theorem unwPos_jump {i L j k : Nat} {σs : State World} (hi : i < k) (uj : UnwindJump P (R.T.st i))
+/-- **Past an unwinding jump or a builtin that raised** at `i`, the code's positions are its steps'. -/
+theorem unwPos_jump {i L j k : Nat} {σs : State World} (hi : i < k)
+    (uj : UnwindJump P (R.T.st i) ∨ BifRaised P R.T.st i)
     (mid : ∀ m, i < m → m < k → PropAt P R.T.st m) (hL : L ∈ P.ulens) (hu : unwW P mabi L j σs (R.T.st k)) :
     R.UnwPos L j k := by
   have run := run_code hP hA hL mid hu
@@ -240,6 +243,12 @@ theorem unwPos_jump {i L j k : Nat} {σs : State World} (hi : i < k) (uj : Unwin
     · exact .inl (h2 m' a h3)
     · obtain rfl : m' = k + m := by omega
       exact .inr ⟨hr, rfl⟩
+
+/-- **After a runtime call that raised** (`CutUnwindEntry.unwW_entry_bif`'s landing), whether the code checks it or
+hands the non-value on (CALL-PROP-CHECK): every position from the call on is in the code. -/
+theorem unwPos_bif {L k : Nat} {σs : State World} (hb : BifRaised P R.T.st k) (hL : L ∈ P.ulens)
+    (hu : unwW P mabi L 0 σs (R.T.st (k + 1))) : R.UnwPos L 0 (k + 1) :=
+  unwPos_jump hP hA hRB hE (Nat.lt_succ_self k) (.inr hb) (fun m a b => by omega) hL hu
 
 omit hP hA hRB hE in
 /-- One position back. -/
@@ -264,7 +273,8 @@ theorem unwPos_atJump {L j k : Nat} {σs : State World} (h0 : R.E k = 0) (uj : U
     · have hr := code_last h hu
       rcases uj with ⟨l, h, -⟩ | ⟨l, _, _, h, -⟩ <;> cases hr.symm.trans h
   refine unwPos_cons h0 fun hin => ⟨by rw [hRB]; exact b_of_unwind uj, ?_⟩
-  exact unwPos_jump hP hA hRB hE (Nat.lt_succ_self k) uj (fun m a b => by omega) hL (code_next hP hA hL hin hj1 hu)
+  exact unwPos_jump hP hA hRB hE (Nat.lt_succ_self k) (.inl uj) (fun m a b => by omega) hL
+    (code_next hP hA hL hin hj1 hu)
 
 variable (hW : ProducerOf P) (cl : ∀ g, g < P.nfun → CutLabels P g)
 include hW cl
@@ -336,21 +346,6 @@ theorem b_check {st : Nat → MachEv.State World} {k : Nat} {r : U8} {imm : I32}
       simp [MachEv.AbiTable.calleeAt, hop'] at hc
     · exact na hr.1
     · exact nw i h hr
-
-/-- **After a runtime call that raised** (`CutUnwindEntry.unwW_entry_bif`'s landing). `ns`, `nr`: the call is at a walk
-position. -/
-theorem unwPos_rtcall {L k : Nat} {σs : State World} {c : MachEv.Callee} {r : U8} {imm : I32}
-    (hc : P.tbl.calleeAt P.prog (R.T.st k).func (R.T.st k).m.pc = some c) (na : ¬ AtResolver P (R.T.st k))
-    (ns : ¬ InStub P R.T.st k) (nr : ¬ InRes P R.T.st k)
-    (hop : opOf P (R.T.st (k + 1)) = some (.CmpRI r imm))
-    (site : RetSite P (R.T.st (k + 1)).func (R.T.st (k + 1)).m.pc)
-    (hL : L ∈ P.ulens) (hu : unwW P mabi L 0 σs (R.T.st (k + 1))) : R.UnwPos L 0 (k + 1) := by
-  obtain ⟨l, hj⟩ := site.2.2.1
-  refine unwPos_check hP hA hRB hE hW cl lp below hop site.1 hj site.2.2.2 (fun _ => ?_) hL hu
-  refine b_check hop site.2.1 ns ?_ na fun i h hr => nr ⟨i, by omega, by omega, hr.1⟩
-  rintro sb ⟨cc, l, h, -⟩
-  have h' : P.prog.opAt (R.T.st k).func (R.T.st k).m.pc = some (.Jcc cc l) := h
-  simp [MachEv.AbiTable.calleeAt, h'] at hc
 
 /-- **After a packed resolver whose builtin raised** (RAISE-RESOLVER). `fold`: the producer goes over the check. -/
 theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k + 1)) (hr : AtResolver P (R.T.st k))

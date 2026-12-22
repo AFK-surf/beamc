@@ -566,7 +566,10 @@ theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : Branch
       rcases hall m a (by omega) with h | ⟨-, h⟩
       · exact h
       · omega
-    · exact (h i hik hi).nu hu
+    · rcases hu with hu | ⟨c, hc, -⟩
+      · exact (h i hik hi).nu hu
+      · rw [(h i hik hi).call] at hc
+        cases hc
   · rcases Nat.lt_or_ge i k with hik | hik
     · exact out ⟨i, hik, by omega, rs⟩
     · have := (h i hik hi).call

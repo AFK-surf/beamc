@@ -1,4 +1,5 @@
 import BeamcProofs.RouteB.Checker.CutUnwind
+import BeamcProofs.Sim.FullReprFacts
 
 /-!
 # The walk boundaries and the cut points of a run (MACRO-FACTS, COMPOSE-CUT-TRACE; LV)
@@ -16,10 +17,10 @@ defines them from the run's states and the producer's calls (`WProg.W`), as chec
   (saves, one runtime call, restores, `Jmp back`) before it is there; not taken, it falls through to
   that `Label`, or to a `Jmp` to it (`segprod.rs` `falls_to`, G7's #2076), which is no absorbed op
   where the `Label` is a cut. Either way the next boundary is the `Label`;
-* **propagation code** (`InProp`): entered by an unwinding jump (the folded check's `Jcc` taken, or
-  the `Jmp` after `CallRt Raise`), every op is one step of the unwinding relation. A walk can run
-  into the same code by another jump; then its ops are steps of that walk, so what counts is how the
-  run got there.
+* **propagation code** (`InProp`): entered by an unwinding jump (the folded check's `Jcc` taken, or the `Jmp` after
+  `CallRt Raise`) or by a builtin's call that raised (`BifRaised`: the code may have no check, `[Label;] [FrameExit;]
+  Ret` handing the non-value on; CALL-PROP-CHECK), every op is one step of the unwinding relation. A walk can run into
+  the same code by another jump; then its ops are steps of that walk, so what counts is how the run got there.
 
 * **the call through an `ApplyMfa` resolver** (`InWindow`, E2-APPLYMFA-RESTATE): the resolver runs the
   builtin and hands back `beamc_xret`; the result stays in `x[0]` until the `CallInd` / `TailJmpInd`
@@ -107,12 +108,24 @@ def AtResolver (P : WProg World) (s : MachEv.State World) : Prop :=
     (BeamcCore.CertCheck.mach_verify.segprod.resolver_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∨
       BeamcCore.CertCheck.mach_verify.segprod.tail_mfa_at (P.W s.func).p0 (P.W s.func).mf q = ok true)
 
-/-- **Position `j` is in propagation code the run entered by an unwinding jump**, or just after its
-`Ret`: from the jump's landing on, every step is a propagation op, the last one possibly the `Ret`; or it is at the
-check after a packed resolver whose builtin raised (it returned `0`; the check's `CmpRI` is no producer call, and its
-`Jcc` is the unwinding jump; RAISE-RESOLVER). -/
+/-- **The builtin called at `i` raised**: its call, not through the packed resolver, handed back the non-value. -/
+def BifRaised (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Prop :=
+  ∃ c, P.tbl.calleeAt P.prog (st i).func (st i).m.pc = some c ∧ c ≠ .thunk .applyMfaPacked ∧
+    (P.tbl.row c).sem = .bifDirect ∧ (st (i + 1)).m.regs P.arch.retReg = MachEv.theNonValue
+
+/-- A builtin that returned a value did not raise. -/
+theorem not_bifRaised {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {h : HeapView} {v : FullVal}
+    (hv : FullRepr h ((st (i + 1)).m.regs P.arch.retReg) v) : ¬ BifRaised P st i := by
+  rintro ⟨-, -, -, -, e⟩
+  rw [e] at hv
+  exact FullRepr.not_theNonValue hv
+
+/-- **Position `j` is in propagation code the run entered by an unwinding jump** or by a builtin's call that raised,
+or just after its `Ret`: from the landing on, every step is a propagation op, the last one possibly the `Ret`; or it
+is at the check after a packed resolver whose builtin raised (it returned `0`; the check's `CmpRI` is no producer
+call, and its `Jcc` is the unwinding jump; RAISE-RESOLVER). -/
 def InProp (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
-  (∃ i, i < j ∧ UnwindJump P (st i) ∧ ∀ m, i < m → m < j →
+  (∃ i, i < j ∧ (UnwindJump P (st i) ∨ BifRaised P st i) ∧ ∀ m, i < m → m < j →
     (∃ ops, P.prog.funcs[(st m).func]? = some ops ∧ (st (m + 1)).func = (st m).func ∧
       PropOp P.arch P.prog (st m).func ops (st m).m.pc (st (m + 1)).m.pc) ∨
     (opOf P (st m) = some .Ret ∧ m + 1 = j)) ∨
@@ -179,7 +192,7 @@ theorem b_of_produced {P : WProg World} {st : Nat → MachEv.State World} {i : N
 /-- Just after an unwinding jump is a boundary. -/
 theorem b_of_unwind {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}
     (h : UnwindJump P (st i)) : B P st (i + 1) :=
-  .inr (.inr (.inr (.inl (.inl ⟨i, Nat.lt_succ_self i, h, fun m h1 h2 => by omega⟩))))
+  .inr (.inr (.inr (.inl (.inl ⟨i, Nat.lt_succ_self i, .inl h, fun m h1 h2 => by omega⟩))))
 
 /-- **A resolver met on the way to the next boundary `k'` returned**, when `k'` is in no propagation code: after one
 whose builtin raised the next state is a boundary, in the code. -/

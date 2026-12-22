@@ -147,11 +147,11 @@ theorem unwW_entry_raise {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.Abi
   rw [hp0] at hl
   exact absurd hl (hj0 l)
 
-/-- **E-bif**: a BIF row (`RowSem.bifDirect`) whose call (this key's BIF on these argument words:
-`hraised` is asked only of the call the row reads, B on #2060) raises `e` with events `tr` (the
-source, N5, ends its run with `trs` then the exit) lands the target at step 0 of the propagation code after
-it; `trs` is what the source owes, `tr` up to internal events: the source's step also charges the call, which may
-yield (P2, 12-22). -/
+/-- **E-bif**: a BIF row (`RowSem.bifDirect`) whose call (this key's BIF on these argument words: `hraised` is asked
+only of the call the row reads, B on #2060) raises `e` with events `tr` (the source, N5, ends its run with `trs` then
+the exit) lands the target at step 0 of the propagation code after it, with the non-value in the return register;
+`trs` is what the source owes, `tr` up to internal events: the source's step also charges the call, which may yield
+(P2, 12-22). -/
 theorem unwW_entry_bif {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow}
     {σs : State World} {σt σt' : MachEv.State World} {tr : Trace}
     {ops : List mach.MachOp} {pcs : List Nat}
@@ -175,7 +175,7 @@ theorem unwW_entry_bif {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRo
         stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e)) :
     ∃ e trs, BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
       stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e) ∧
-      unwW P mabi pcs.length 0 σs σt' := by
+      σt'.m.regs P.arch.retReg = MachEv.theNonValue ∧ unwW P mabi pcs.length 0 σs σt' := by
   have hpend' := hk _ _ _ _ hrs (by rw [hsem]; nofun) hpend
   have hpos : 0 < pcs.length := hpc.1
   obtain ⟨hR, hout, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hS, -⟩ := hrs
@@ -191,7 +191,7 @@ theorem unwW_entry_bif {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRo
     have h1 := hexc.1
     rw [h, hz] at h1
     cases h1
-  refine ⟨e, trs, htr, hsrc, e, ops, pcs, hpos, ⟨trs, hsrc⟩, rfl, by rw [hfunc]; exact hops,
+  refine ⟨e, trs, htr, hsrc, hret, e, ops, pcs, hpos, ⟨trs, hsrc⟩, rfl, by rw [hfunc]; exact hops,
     by rw [hfunc]; exact hpc, by rw [hpc', hp0], hout,
     ⟨.inl hret, fun a imm h => (hc0 a imm (by rw [← hp0]; exact h)).trans hret.symm⟩, fun l hl => ?_, hpend', hcls,
     ⟨e, hexc, rfl, rfl⟩, by rw [hfrs]; exact hfr⟩

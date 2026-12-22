@@ -86,12 +86,11 @@ theorem raise_arm {e : Exception} {l sf : U32} (hop : P.prog.opAt s.func s.m.pc 
   exact ⟨(congrArg eraseInternalEvents h1).trans (congrArg eraseInternalEvents (preOf_of hsrc)).symm,
     depth_row rfl hsi hr (BeamcProofs.Sim.F0.step_call' hci (R.T.step i hin)).2 hres, _, h2⟩
 
-variable (lp : ∀ g, LP (P.W g).mf (P.W g).p0.label_pos) (below : ∀ g, LabelsBelow (P.W g).mf)
-include lp below
-
-/-- **`StepW`'s `.rtcall` clause, a builtin that raised.** -/
-theorem bif_arm {r : U8} {imm : I32} (hcmp : ops[s.m.pc + 1]? = some (.CmpRI r imm))
-    (himm : imm.bv.signExtend 64 = MachEv.theNonValue) (site : RetSite P s.func (s.m.pc + 1))
+omit hW in
+/-- **`StepW`'s `.rtcall` clause, a builtin that raised**, whether the code after it checks (`hc0`) or hands the
+non-value on. -/
+theorem bif_arm (hj0 : ∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l))
+    (hc0 : ∀ a imm, ops[s.m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue)
     (hsem : (P.tbl.row cal).sem = .bifDirect) (hz0 : mabi.excClassOf 0 = none)
     (hraised : ∀ (modAtom funAtom arity : Nat) (vals : List FullVal) (outcome : BifOutcome) (w₁ : World),
       P.prog.bifOfKey (P.arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) →
@@ -102,7 +101,7 @@ theorem bif_arm {r : U8} {imm : I32} (hcmp : ops[s.m.pc + 1]? = some (.CmpRI r i
         stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e)) :
     eraseInternalEvents (ev : Trace) = eraseInternalEvents (preOf P σs) ∧ wdepthT R k' ≤ wdepthT R k ∧
       ∃ L, (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs k' := by
-  obtain ⟨i, -, rfl, rfl, hin, hsi, out, nst, hr⟩ :=
+  obtain ⟨i, -, rfl, rfl, hin, hsi, -, -, hr⟩ :=
     call_step hRB fr0 hz thunk T Sh (cl g hg) hg hhop he run ht hc hcal nres
   have hci : P.tbl.calleeAt P.prog (R.T.st i).func (R.T.st i).m.pc = some cal := by
     rw [hsi]
@@ -110,9 +109,8 @@ theorem bif_arm {r : U8} {imm : I32} (hcmp : ops[s.m.pc + 1]? = some (.CmpRI r i
     rw [ht.1.trans (Sh g hg).2.2.2.2.2]
     exact hcal
   obtain rfl : s = R.T.st i := hs.trans hsi.symm
-  have na : ¬ AtResolver P (R.T.st i) := fun h => nres (Option.some.inj (hci.symm.trans h.1))
-  obtain ⟨h1, h2⟩ := bif_lands (Stack := Stack) hP hA hRB hE hW cl hin hci hL hops hpc h0 hpend hfr hk hres lp below na
-    nst out hcmp himm site hsem hz0 hraised 0
+  obtain ⟨h1, h2⟩ := bif_lands (Stack := Stack) hP hA hRB hE hin hci hL hops hpc h0 hpend hfr hk hres nres hj0 hc0
+    hsem hz0 hraised 0
   exact ⟨h1, depth_row rfl hsi hr (BeamcProofs.Sim.F0.step_call' hci (R.T.step i hin)).2 hres, _, h2⟩
 
 end Arm

@@ -84,14 +84,11 @@ theorem raise_lands {e : Exception} {l sf : U32}
   · rw [hfn]
     exact hop
 
-variable (lp : ∀ g, LP (P.W g).mf (P.W g).p0.label_pos) (below : ∀ g, LabelsBelow (P.W g).mf)
-include lp below
-
-/-- **`StepW`'s `.rtcall` when the builtin raised**, at the call. `ns`, `nr`: the call is at a walk position. -/
-theorem bif_lands {r : U8} {imm : I32} (na : ¬ AtResolver P (R.T.st i)) (ns : ¬ InStub P R.T.st i)
-    (nr : ¬ InRes P R.T.st i) (hcmp : ops[(R.T.st i).m.pc + 1]? = some (.CmpRI r imm))
-    (himm : imm.bv.signExtend 64 = MachEv.theNonValue)
-    (site : RetSite P (R.T.st i).func ((R.T.st i).m.pc + 1))
+omit hW cl in
+/-- **`StepW`'s `.rtcall` when the builtin raised**, at the call. The op after it is the check (`hc0`: against the
+non-value) or what hands the non-value on; `hj0`: no lone `Jcc`. -/
+theorem bif_lands (nres : c ≠ .thunk .applyMfaPacked) (hj0 : ∀ l, ops[(R.T.st i).m.pc + 1]? ≠ some (.Jcc .Eq l))
+    (hc0 : ∀ a imm, ops[(R.T.st i).m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue)
     (hsem : (P.tbl.row c).sem = .bifDirect) (hz : mabi.excClassOf 0 = none)
     (hraised : ∀ (modAtom funAtom arity : Nat) (vals : List FullVal) (outcome : BifOutcome) (w₁ : World),
       P.prog.bifOfKey (P.arch.arg (R.T.st i).m 1).toNat = some (modAtom, funAtom, arity) →
@@ -104,18 +101,12 @@ theorem bif_lands {r : U8} {imm : I32} (na : ¬ AtResolver P (R.T.st i)) (ns : �
     eraseInternalEvents (R.T.ev i : Trace) = eraseInternalEvents (preOf P σs) ∧
       (wholeChecked P mabi R Stack).Contract (wc (.unwind pcs.length)) σs (i + 1, e') := by
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hc (R.T.step i hin)
-  obtain ⟨e, trs, he, hs, hu⟩ := unwW_entry_bif hops hpc h0 (fun l' h => by rw [hcmp] at h; cases h)
-    (fun a imm' h => by rw [hcmp] at h; cases h; exact himm) hpend hfr hsem hres hk hz hrow hraised
-  refine ⟨by rw [preOf_of hs]; exact he.symm, contract_unwind hP hL hu ?_⟩
-  have hR := hrow.1
-  rw [hres] at hR
-  obtain ⟨hpc', hfn, -⟩ := hR
-  refine unwPos_rtcall hP hA hRB hE hW cl lp below hc na ns nr (r := r) (imm := imm) ?_ ?_ hL hu
-  · show P.prog.opAt _ _ = _
-    rw [hfn, hpc']
-    simp [MachEv.Prog.opAt, hops, hcmp]
-  · rw [hfn, hpc']
-    exact site
+  obtain ⟨e, trs, he, hs, hnv, hu⟩ := unwW_entry_bif hops hpc h0 hj0 hc0 hpend hfr hsem hres hk hz hrow hraised
+  exact ⟨by rw [preOf_of hs]; exact he.symm,
+    contract_unwind hP hL hu (unwPos_bif hP hA hRB hE ⟨c, hc, nres, hsem, hnv⟩ hL hu)⟩
+
+variable (lp : ∀ g, LP (P.W g).mf (P.W g).p0.label_pos) (below : ∀ g, LabelsBelow (P.W g).mf)
+include lp below
 
 /-- **A packed resolver whose builtin raised** (RAISE-RESOLVER), at the resolver's call. `fold`: the producer goes over
 the check; `hload`: the block loads the non-value. -/

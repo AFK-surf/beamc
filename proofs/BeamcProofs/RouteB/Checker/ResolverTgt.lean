@@ -481,8 +481,18 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
       · exact h1
       · omega
     rcases Nat.lt_or_ge i0 i with h' | h'
-    · exact (pass i0 h h').nu hu
-    · exact unw i0 h' hi hu
+    · rcases hu with hu | ⟨c, hc, -⟩
+      · exact (pass i0 h h').nu hu
+      · rw [(pass i0 h h').call] at hc
+        cases hc
+    · rcases hu with hu | ⟨c, hc, ne, -⟩
+      · exact unw i0 h' hi hu
+      · rcases Nat.lt_or_eq_of_le h' with h1 | rfl
+        · have q := (mid i0 h1 (by omega)).quiet
+          rw [hc] at q
+          cases q
+        · rw [rs.1.1] at hc
+          exact ne (Option.some.inj hc).symm
   · -- the check of a resolver that raised
     rcases Nat.lt_trichotomy i0 i with h | rfl | h
     · exact out ⟨i0, h, by omega, rs0⟩
