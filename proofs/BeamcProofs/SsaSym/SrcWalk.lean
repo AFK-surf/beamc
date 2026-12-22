@@ -88,7 +88,7 @@ def RowsAt (names : ExtCtx) (code : Program) (m : Nat) (f : ssa.SsaFunction) (ba
 /-- Rows `k … m-1` of block `b` each give `RowOut.Next` (not taken) from the extracted `src_row`
 without consuming a barrier pair (no barrier row: those are rule 6's step); between rows the walk
 only advances its step counter (the environment is kept). -/
-inductive RowsNext (f : ssa.SsaFunction) (px : BeamcCore.CertCheck.certfmt.PathExt) (b : Usize) :
+inductive RowsNext (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt) (b : Usize) :
     Nat → ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × U64 → Nat →
       ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × U64 → Prop
   | refl (k : Nat) (st) : RowsNext f px b k st k st
@@ -1126,8 +1126,8 @@ theorem envOf_index_mut {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hm)
   simp [envOf, alloc.vec.Vec.set_val_eq, List.map_set, e2]
 
-theorem next_dec_keeps {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P} {px : BeamcCore.CertCheck.certfmt.PathExt}
-    {o : Option BeamcCore.CertCheck.certfmt.Decision} (h : BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (o, ps1)) :
+theorem next_dec_keeps {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {o : Option BeamcCore.Opt.certfmt.Decision} (h : BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (o, ps1)) :
     ps1.env = ps.env ∧ ps1.readable = ps.readable ∧ ps1.next_pair = ps.next_pair := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.next_dec at h
   by_cases c : ps.next_dec < alloc.vec.Vec.len px.decisions
@@ -1140,8 +1140,8 @@ theorem next_dec_keeps {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨rfl, rfl, rfl⟩
 
-theorem next_dec_shape {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P} {px : BeamcCore.CertCheck.certfmt.PathExt}
-    {o : Option BeamcCore.CertCheck.certfmt.Decision} (h : BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (o, ps1)) :
+theorem next_dec_shape {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {o : Option BeamcCore.Opt.certfmt.Decision} (h : BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (o, ps1)) :
     ∃ n, ps1 = { ps with next_dec := n } := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.next_dec at h
   by_cases c : ps.next_dec < alloc.vec.Vec.len px.decisions
@@ -1156,7 +1156,7 @@ theorem next_dec_shape {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P
 
 /-- A paired barrier advances `next_pair`. -/
 theorem pair_barrier_next {ar ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P} {key} {w w1 : U64}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P} {key} {w w1 : U64}
     {r : alloc.vec.Vec U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar f px ps key w = ok (some r, ar1, ps1, w1)) :
     ps1.next_pair.val = ps.next_pair.val + 1 := by
@@ -1202,7 +1202,7 @@ theorem loop_keeps_pair {β : Type} (body : BeamcCore.CertCheck.certcheck_mach.p
   exact this
 
 /-- What a `Next` row of `srcTail` did (no barrier: rule 6's pairs are not consumed). -/
-def TailNext (px : BeamcCore.CertCheck.certfmt.PathExt) (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w : U64)
+def TailNext (px : BeamcCore.Opt.certfmt.PathExt) (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w : U64)
     (s3 : ssa_sym.ssa.InstrSym) (ar2 ar' : ssa_sym.sym.Arena) (ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w' : U64) : Prop :=
   (s3.kind = .Marker ∧ ar' = ar2 ∧ ps' = ps ∧ w' = w) ∨
   (s3.kind = .Pure ∧ ar' = ar2 ∧ w' = w ∧ ∃ vi i1, s3.defs.val = [(vi, i1)] ∧ i1.val ≠ NONE ∧
@@ -1231,7 +1231,7 @@ theorem idx0 {α} {v : alloc.vec.Vec α} {x y : α} (hv : v.val = [x])
   exact Option.some.inj e
 
 theorem srcTail_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
     {args : alloc.vec.Vec U32} {w w' : U64}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcTail ar1 f px ps ins args false w = ok (.Next, ar', ps', w'))
     (noPair : ps'.next_pair = ps.next_pair) :
@@ -1362,7 +1362,7 @@ theorem srcTail_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   · exact absurd h bad_ne
 
 theorem srcTailSend_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
     {args : alloc.vec.Vec U32} {w w' : U64} {dst msg : ssa.ValId}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend ar1 f px ps ins dst msg args false w = ok (.Next, ar', ps', w'))
     (noPair : ps'.next_pair = ps.next_pair) :
@@ -1466,14 +1466,14 @@ theorem srcTailSend_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
 
 /-- What a taken failure row did: a fallible row whose decision says it fails, leaving to its
 failure block `t`. -/
-def TakenOut (px : BeamcCore.CertCheck.certfmt.PathExt) (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w : U64)
+def TakenOut (px : BeamcCore.Opt.certfmt.PathExt) (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w : U64)
     (s3 : ssa_sym.ssa.InstrSym) (ar2 ar' : ssa_sym.sym.Arena) (ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w' : U64) (t : U32) : Prop :=
   s3.kind = .Fallible ∧ ∃ vi i1 d ps1, s3.defs.val = [(vi, i1)] ∧ BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (some d, ps1) ∧
     BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar2 ps1 px d s3.fails true w = ok (true, ar', w') ∧ ar'.overflow = false ∧
     s3.exit = some t ∧ ∃ dv, ps' = { ps1 with decided := dv }
 
 theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
     {args : alloc.vec.Vec U32} {w w' : U64} {t : U32} {a : alloc.vec.Vec U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcTail ar1 f px ps ins args true w = ok (.Left t a, ar', ps', w')) :
     BeamcCore.CertCheck.certcheck_mach.path_check.edge_into_handler f ins = ok false ∧ ∃ s3 ar2,
@@ -1515,7 +1515,7 @@ theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
 
 theorem srcTailSend_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
     {args : alloc.vec.Vec U32} {w w' : U64} {t : U32} {a : alloc.vec.Vec U32} {dst msg : ssa.ValId}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend ar1 f px ps ins dst msg args true w = ok (.Left t a, ar', ps', w')) :
     BeamcCore.CertCheck.certcheck_mach.path_check.edge_into_handler f ins = ok false ∧ ∃ s3 ar2,
@@ -1559,7 +1559,7 @@ theorem srcTailSend_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
 /-- **`src_row` without a taken failure**, decomposed: a `Next` row that consumed no barrier pair
 read its block row, interned its operands and its `instr_sym`, and did what `TailNext` says. -/
 theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize} {w w' : U64}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize} {w w' : U64}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k false w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Next, ar', ps', w'))
     (noPair : ps'.next_pair = ps.next_pair) :
     ∃ blk ins uses args ar1,
@@ -1658,7 +1658,7 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
 
 /-- **`src_row` with a taken failure**, decomposed. -/
 theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize} {w w' : U64}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize} {w w' : U64}
     {t : U32} {a : alloc.vec.Vec U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k true w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Left t a, ar', ps', w')) :
     ∃ blk ins uses args ar1,
@@ -2345,7 +2345,7 @@ open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 `EnvDenote` one row on, the arena still well-formed. -/
 theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {b k : Usize}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b k : Usize}
     {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64} {E : Env} {s : State World}
     (rows : RowsAt names code m f base entry link b.val)
     (row : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k false w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Next, ar', ps', w'))
@@ -2548,7 +2548,7 @@ theorem syms_loop_prefix {f : ssa.SsaFunction} {ps : BeamcCore.CertCheck.certche
 
 /-- A `Next` row only grows the arena, and leaves it not overflowed. -/
 theorem src_row_prefix {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize} {w w' : U64} {E : Env}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize} {w w' : U64} {E : Env}
     (row : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k false w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Next, ar', ps', w'))
     (noPair : ps'.next_pair = ps.next_pair) {Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop}
     (just : JustifiesFails E Ok)
@@ -2568,7 +2568,7 @@ theorem src_row_prefix {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   have pre01 := syms_loop_prefix ar ar _ _ _ _ (fun _ _ => List.prefix_refl _) hs nov1 bound1
   exact ⟨pre01.trans (pre12.trans pre2), nov⟩
 
-theorem rowsNext_prefix {f : ssa.SsaFunction} {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize}
+theorem rowsNext_prefix {f : ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt} {b : Usize}
     {E : Env} {Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (just : JustifiesFails E Ok) :
     ∀ {k st k' st'}, RowsNext f px b k st k' st' →
       st'.1.overflow = false → (absArena st'.1).length < NONE → absArena st.1 <+: absArena st'.1 := by
@@ -2587,7 +2587,7 @@ the row. `Fin` is what holds of every prefix of the segment's final arena (`src_
 (`Arena::intern` does not check that a child is earlier; DECIDE, 12-19). -/
 def OkStep (Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop)
     (Fin : ssa_sym.sym.Arena → Prop) (f : ssa.SsaFunction)
-    (px : BeamcCore.CertCheck.certfmt.PathExt) (b : Usize) : Prop :=
+    (px : BeamcCore.Opt.certfmt.PathExt) (b : Usize) : Prop :=
   ∀ a1 q1 kk w1 a2 q2 w2, BeamcCore.CertCheck.certcheck_mach.path_check.src_row a1 f px q1 b kk false w1 = ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Next, a2, q2, w2) →
     q2.next_pair = q1.next_pair → (absArena a1).WF →
     (∀ (v : ssa.ValId) (i : Nat), (envOf q1)[v.val]? = some i → i ≠ NONE →
@@ -2603,7 +2603,7 @@ open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 /-- **Rule 8, pure segments.** -/
 theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize} {k k' : Nat}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b : Usize} {k k' : Nat}
     {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64}
     {E : Env} {s : State World}
     (rows : RowsAt names code m f base entry link b.val)
@@ -2672,7 +2672,7 @@ theorem clone_u32 (v : alloc.vec.Vec U32) : alloc.vec.CloneVec.clone core.clone.
   rw [copied, Std.bind_ok]
 
 /-- What a `Goto` arm that left along an edge did. -/
-def GotoOut (ar1 : ssa_sym.sym.Arena) (px : BeamcCore.CertCheck.certfmt.PathExt) (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P)
+def GotoOut (ar1 : ssa_sym.sym.Arena) (px : BeamcCore.Opt.certfmt.PathExt) (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P)
     (cond : U32) (edges : alloc.vec.Vec (ssa.BlockId × alloc.vec.Vec U32)) (arm : U32) (w : U64)
     (tb : ssa.BlockId) (v : alloc.vec.Vec U32) (ar' : ssa_sym.sym.Arena) (ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w' : U64) : Prop :=
   ∃ e, edges.val[arm.val]? = some e ∧ e.1 = tb ∧ v = e.2 ∧
@@ -2682,7 +2682,7 @@ def GotoOut (ar1 : ssa_sym.sym.Arena) (px : BeamcCore.CertCheck.certfmt.PathExt)
         BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar1 ps1 px d cond (decide (arm = 0#u32)) w = ok (true, ar', w') ∧
         ar'.overflow = false ∧ ∃ dv, ps' = { ps1 with decided := dv }))
 
-theorem srcGoto_edge {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.certfmt.PathExt}
+theorem srcGoto_edge {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {cond : U32} {edges : alloc.vec.Vec (ssa.BlockId × alloc.vec.Vec U32)}
     {arm : U32} {w w' : U64} {tb : ssa.BlockId} {v : alloc.vec.Vec U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcGoto ar1 px ps cond edges arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge tb v, ar', ps', w')) :
@@ -2938,7 +2938,7 @@ theorem bind_params_spec {f : ssa.SsaFunction} {ps ps'' : BeamcCore.CertCheck.ce
 
 /-- **`src_term` along an edge** out of a `Jump` / `Branch` block, decomposed. -/
 theorem src_term_goto {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w w' : U64}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w w' : U64}
     {tb : ssa.BlockId} {v : alloc.vec.Vec U32} {blk : ssa.SsaBlock}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge tb v, ar', ps', w'))
     (hb : f.blocks.val[b.val]? = some blk)
@@ -3000,7 +3000,7 @@ open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 `bind_params`): one step to row 0 of block `t`, the parameters bound to the edge's symbols. -/
 theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize} {arm : U32}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b : Usize} {arm : U32}
     {ar ar' : ssa_sym.sym.Arena} {ps ps' ps'' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64}
     {t : U32} {a : alloc.vec.Vec U32} {E : Env} {s : State World} {blk : ssa.SsaBlock}
     (rows : RowsAt names code m f base entry link b.val)
@@ -3229,7 +3229,7 @@ open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 arguments): one step to row 0 of the parameterless failure block `t`. -/
 theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {b k : Usize}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b k : Usize}
     {ar ar' : ssa_sym.sym.Arena} {ps ps' ps'' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64}
     {t : U32} {a : alloc.vec.Vec U32} {E : Env} {s : State World}
     (rows : RowsAt names code m f base entry link b.val)
@@ -3334,7 +3334,7 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
     (fun w hw => by rw [nop] at hw; cases hw) (fun w hw => ⟨by rw [bothers w hw]; rfl, rfl⟩) br
 
 theorem src_switch_not_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {val : ssa.ValId}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {val : ssa.ValId}
     {kind : ssa.SwitchKind} {cases : Slice ssa.SwitchCase} {dflt : ssa.BlockId}
     {dargs : Slice ssa.ValId} {arm : U32} {w w' : U64} {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_switch ar f px ps val kind cases dflt dargs arm w =
@@ -3366,7 +3366,7 @@ theorem src_switch_not_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   have e' := Result.ok_injective h
   simp at e'
 
-theorem srcGoto_not_exit {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.certfmt.PathExt}
+theorem srcGoto_not_exit {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {cond : U32} {edges : alloc.vec.Vec (ssa.BlockId × alloc.vec.Vec U32)}
     {arm : U32} {w w' : U64} {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcGoto ar1 px ps cond edges arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts, ar', ps', w')) : False := by
@@ -3425,7 +3425,7 @@ theorem self_tail_entry_out {f : ssa.SsaFunction} {ts : BeamcCore.CertCheck.ssa_
 /-- `src_term` ending in `Exit ts`: the terminator's operands symbolised by `syms`, and `ts` is
 `term_sym` of them, a `Return` or a `TailCall`. -/
 theorem src_term_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w w' : U64}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w w' : U64}
     {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym} {blk : ssa.SsaBlock}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts, ar', ps', w'))
     (hb : f.blocks.val[b.val]? = some blk) (nbif : ∀ m fn a, blk.term ≠ .TailCallBif m fn a) :
@@ -3495,7 +3495,7 @@ theorem src_term_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
          · have e := Result.ok_injective (iteB_t ha h7); simp at e)
 
 theorem src_switch_not_raise {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {val : ssa.ValId}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {val : ssa.ValId}
     {kind : ssa.SwitchKind} {cases : Slice ssa.SwitchCase} {dflt : ssa.BlockId}
     {dargs : Slice ssa.ValId} {arm : U32} {w w' : U64} {cl : U64} {ri : U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_switch ar f px ps val kind cases dflt dargs arm w =
@@ -3527,7 +3527,7 @@ theorem src_switch_not_raise {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   have e' := Result.ok_injective h
   simp at e'
 
-theorem srcGoto_not_raise {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.certfmt.PathExt}
+theorem srcGoto_not_raise {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {cond : U32} {edges : alloc.vec.Vec (ssa.BlockId × alloc.vec.Vec U32)}
     {arm : U32} {w w' : U64} {cl : U64} {ri : U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcGoto ar1 px ps cond edges arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Raise cl ri, ar', ps', w')) : False := by
@@ -3561,7 +3561,7 @@ theorem srcGoto_not_raise {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertChec
 
 /-- `src_term` ending in `Raise cl i`: a `Raise cl reason` terminator, `i` the symbol of `reason`. -/
 theorem src_term_raise {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w w' : U64}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w w' : U64}
     {cl : U64} {i : U32} {blk : ssa.SsaBlock}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Raise cl i, ar', ps', w'))
     (hb : f.blocks.val[b.val]? = some blk) :
@@ -3652,7 +3652,7 @@ theorem src_term_raise {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
 /-- **Rule 8, the raise row** (rule 10's `Raise`): the terminator is `Raise cl reason`, lowered to
 `throwException`, and the symbol `i` of `src_term` denotes the register `reason` reads. -/
 theorem src_raise_sound {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize} {arm : U32}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b : Usize} {arm : U32}
     {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64}
     {cl : U64} {i : U32} {E : Env} {regs : RegFile} {blk : ssa.SsaBlock} {t : Term}
     (hb : f.blocks.val[b.val]? = some blk)
@@ -3703,7 +3703,7 @@ theorem clone_valid (v : alloc.vec.Vec ssa.ValId) :
 /-- `src_term` on a `TailCallBif` ending in `Exit ts`: the paired barrier of the call returned one
 result symbol `r`, and `ts` returns it. -/
 theorem src_term_bif {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w w' : U64}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w w' : U64}
     {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym} {blk : ssa.SsaBlock}
     {ma fa : U32} {args : alloc.vec.Vec ssa.ValId}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts, ar', ps', w'))
@@ -3770,7 +3770,7 @@ charges one reduction, runs the BIF, and returns its value, which the paired res
 denotes. -/
 theorem src_exit_bif (runtime : Runtime World) (code : Program)
     {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize} {arm : U32}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b : Usize} {arm : U32}
     {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64}
     {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym} {E : Env} {s : State World}
     {blk : ssa.SsaBlock} {t : Term} {ma fa : U32} {args : alloc.vec.Vec ssa.ValId}
@@ -3854,7 +3854,7 @@ theorem term_scoped_rt {f : ssa.SsaFunction} {b : Nat} {blk : ssa.SsaBlock}
 barrier-row lemma's case, not this one. -/
 theorem src_exit_rows (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize} {arm : U32}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b : Usize} {arm : U32}
     {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64}
     {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym} {E : Env} {s : State World} {blk : ssa.SsaBlock} {t : Term}
     (rows : RowsAt names code m f base entry link b.val)

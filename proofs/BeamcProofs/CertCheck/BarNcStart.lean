@@ -37,7 +37,7 @@ theorem holds_of_regs {a b : MState} (e : a.regs = b.regs) {q y : Nat} (h : RegH
 
 /-- `start_term` only adds to the state's terms. -/
 theorem startTerm_regs {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {mng : certfmt.LocMeaning} {st st' : MState}
+    {mng : BeamcCore.Opt.certfmt.LocMeaning} {st st' : MState}
     (h : certcheck_mach.path_check.start_term ar f mng st = ok (ar', st')) :
     st'.regs = st.regs ∧ st'.heap_reg = st.heap_reg := by
   unfold certcheck_mach.path_check.start_term at h
@@ -70,7 +70,7 @@ theorem startTerm_regs {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
 
 /-- **`start_loc` adds at most the location's register.** -/
 theorem startLoc_keys {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {p : certfmt.MachLoc × certfmt.LocMeaning} {st st' : MState} {work work' : U64} {code : U8}
+    {p : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning} {st st' : MState} {work work' : U64} {code : U8}
     (h : certcheck_mach.path_check.start_loc ar f p st work = ok (code, ar', st', work')) :
     st'.heap_reg = st.heap_reg ∧
       ∀ q y, RegHolds st' q y → (∃ r, p.1 = .Reg r ∧ q = r.val) ∨ ∃ y', RegHolds st q y' := by
@@ -159,16 +159,16 @@ theorem startLoc_keys {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
       exact same _ er eh
 
 /-- Every register the contract names satisfies `P`. -/
-def LocsIn (P : Nat → Prop) (k : certfmt.ContractExt) : Prop :=
-  ∀ (i : Nat) (p : certfmt.MachLoc × certfmt.LocMeaning), k.mach_locs.val[i]? = some p →
+def LocsIn (P : Nat → Prop) (k : BeamcCore.Opt.certfmt.ContractExt) : Prop :=
+  ∀ (i : Nat) (p : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning), k.mach_locs.val[i]? = some p →
     ∀ r, p.1 = .Reg r → P r.val
 
 /-- **The start-contract loop keeps `SIn`.** -/
 theorem pathLoop0_sIn {P : Nat → Prop} {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {work : U64} {k : certfmt.ContractExt} {st : MState} {code : U8} {i : Usize}
-    {r : Arena × U64 × alloc.vec.Vec (U32 × U32) × alloc.vec.Vec certfmt.Claim ×
-      alloc.vec.Vec (U32 × U32) × alloc.vec.Vec U32 × alloc.vec.Vec U32 × certfmt.MachCarry ×
-      alloc.vec.Vec (certfmt.MachLoc × certfmt.LocMeaning) × MState × U8}
+    {work : U64} {k : BeamcCore.Opt.certfmt.ContractExt} {st : MState} {code : U8} {i : Usize}
+    {r : Arena × U64 × alloc.vec.Vec (U32 × U32) × alloc.vec.Vec BeamcCore.Opt.certfmt.Claim ×
+      alloc.vec.Vec (U32 × U32) × alloc.vec.Vec U32 × alloc.vec.Vec U32 × BeamcCore.Opt.certfmt.MachCarry ×
+      alloc.vec.Vec (BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning) × MState × U8}
     (hk : LocsIn P k)
     (h : certcheck_mach.path_check.path_loop0 ar f work k st code i = ok r)
     (h0 : SIn P st) : SIn P r.2.2.2.2.2.2.2.2.2.1 := by
@@ -224,7 +224,7 @@ theorem pathLoop0_sIn {P : Nat → Prop} {ar : Arena} {f : BeamcCore.Opt.ssa.Ssa
 
 /-- **`SIn` at the walk's start** (`StartRun`): from the contract's registers and the ABI's heap
 register. -/
-theorem startRun_sIn {P : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
+theorem startRun_sIn {P : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {bifs : Slice (U32 × U32 × Usize)} {c : Nat}
     {ar0 : Arena} {work work1 : U64} {ar : Arena} {st : MState} {env : alloc.vec.Vec U32}
     {rd : alloc.vec.Vec Bool} {lits : certcheck_word.Lits}
@@ -274,7 +274,7 @@ contract's registers by `contract_regs_ok`; the heap register by `hheap` (`cut_a
 `RegInfo`). -/
 theorem startRun_sIn_checkMach {arA arA' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {vals : Slice BeamcCore.Opt.witness.ValFact} {segs : Slice opt_verify.seg.Segment}
-    {cert : certfmt.Cert} {abi : certcheck_mach.path_check.Abi}
+    {cert : BeamcCore.Opt.certfmt.Cert} {abi : certcheck_mach.path_check.Abi}
     (hcm : certcheck_mach.path_check.check_mach arA f vals segs cert abi =
       ok (opt_verify.VALID, arA'))
     {bifs : Slice (U32 × U32 × Usize)} {c : Nat}

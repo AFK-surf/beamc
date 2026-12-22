@@ -14,7 +14,7 @@ namespace BeamcProofs.CertCheck.CutWalk
 open BeamcCore.CertCheck
 
 /-- The row loop of `src_block` for block `b` (failure row `fr`, `n` rows), as one function. -/
-def blkBody (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt) (b : Std.Usize)
+def blkBody (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt) (b : Std.Usize)
     (fr : Std.U32) (n : Std.Usize)
     (x : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × Std.U64 × Std.Usize ×
       Option certcheck_mach.path_check.SrcOut) :=
@@ -23,7 +23,7 @@ def blkBody (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt) (b : Std.
 
 /-- **One row of a src block**: `src_row` at row `k` (taking the failure edge iff `k` is the
 block's failure row), the walk's step counter advanced. -/
-theorem blk_cont {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt} {b : Std.Usize}
+theorem blk_cont {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize}
     {fr : Std.U32} {n : Std.Usize} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps : certcheck_mach.path_check.P} {w : Std.U64} {k : Std.Usize}
     {left : Option certcheck_mach.path_check.SrcOut}
@@ -79,7 +79,7 @@ abbrev BState := BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P 
   Std.Usize × Option certcheck_mach.path_check.SrcOut
 
 /-- The row index only grows along the row loop. -/
-theorem chain_k_le {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+theorem chain_k_le {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {s s' : BState}
     (ch : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) s s') :
     s.2.2.2.1.val ≤ s'.2.2.2.1.val := by
@@ -97,7 +97,7 @@ theorem chain_k_le {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
 /-- **Rows without a barrier pair are P2's `RowsNext`**: a run of the row loop that ends with no
 row left over (`left = none`), consumes no barrier pair and never takes the failure row is a
 `RowsNext` run (rule 8's `src_rows_sound` input). -/
-theorem rowsNext_of_chain {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+theorem rowsNext_of_chain {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {s s' : BState}
     (ch : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) s s')
     (hl : s'.2.2.2.2 = none)
@@ -150,7 +150,7 @@ theorem rowsNext_of_chain {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.Path
     exact .step (ps'' := { ps1 with step := st1 }) k rfl hrow ⟨rfl, rfl, rfl, rfl⟩ np ih'
 
 /-- The row loop stops at the block's end or at a row that left the block, unchanged. -/
-theorem blk_done {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt} {b : Std.Usize}
+theorem blk_done {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize}
     {fr : Std.U32} {n : Std.Usize} {x : BState}
     {y : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × Std.U64 ×
       Option certcheck_mach.path_check.SrcOut}
@@ -181,7 +181,7 @@ theorem blk_done {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt} {b :
 
 /-- **The row loop of a block as a trace**: from row `0` with nothing left over, continuing row
 iterations to a state where the loop stops (block end, or a row that left). -/
-theorem src_block_loop_trace {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+theorem src_block_loop_trace {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps : certcheck_mach.path_check.P} {w : Std.U64} {b : Std.Usize} {fr : Std.U32}
     {n : Std.Usize} {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps1 : certcheck_mach.path_check.P}
     {w1 : Std.U64} {left : Option certcheck_mach.path_check.SrcOut}
@@ -202,8 +202,8 @@ theorem src_block_loop_trace {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.P
 /-- **What a src block did before its tail** (`src_block` up to the `match res`): its rows from
 row `0` (`blkBody`'s trace), then either a row that left the block (a taken failure row), or the
 terminator (`src_term` at arm `arm - nfail`) with the step counter advanced. -/
-def BlockBody (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
-    (pc : opt_verify.cut.PathCert) (bi : Std.Usize) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+def BlockBody (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
+    (pc : BeamcCore.Opt.opt_verify.cut.PathCert) (bi : Std.Usize) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
     (ps : certcheck_mach.path_check.P) (w : Std.U64) (b : Std.Usize)
     (res : certcheck_mach.path_check.SrcOut) (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (ps2 : certcheck_mach.path_check.P) (w2 : Std.U64) : Prop :=
@@ -229,7 +229,7 @@ def BlockBody (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
 edge either the next listed block is the edge's target with its parameters bound (`more`), or the
 path's src blocks end there; an exit or raise ends the walk. -/
 theorem src_block_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {px : certfmt.PathExt} {pc : opt_verify.cut.PathCert} {ps : certcheck_mach.path_check.P}
+    {px : BeamcCore.Opt.certfmt.PathExt} {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ps : certcheck_mach.path_check.P}
     {bi : Std.Usize} {w : Std.U64} {o : certcheck_mach.path_check.SrcOut} {more : Bool}
     {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps' : certcheck_mach.path_check.P} {w' : Std.U64}
     (h : certcheck_mach.path_check.src_block ar f px pc ps bi w = ok ((o, more), ar', ps', w'))
@@ -339,16 +339,16 @@ theorem src_block_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt
         scalar_tac, rfl⟩⟩⟩
 
 /-- The block loop of `src_walk`, as one function. -/
-def walkBody (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
-    (pc : opt_verify.cut.PathCert)
+def walkBody (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
+    (pc : BeamcCore.Opt.opt_verify.cut.PathCert)
     (x : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × Std.U64 ×
       certcheck_mach.path_check.SrcOut × Std.Usize × Bool) :=
   certcheck_mach.path_check.src_walk_loop1.body f px pc.g_blocks pc.g_arms pc.f_blocks pc.f_arms
     pc.end x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1 x.2.2.2.2.2
 
 /-- **One block of the src walk**: `src_block` at the next listed block. -/
-theorem walk_cont {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
-    {pc : opt_verify.cut.PathCert} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+theorem walk_cont {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps : certcheck_mach.path_check.P} {w : Std.U64} {out : certcheck_mach.path_check.SrcOut}
     {bi : Std.Usize} {going : Bool}
     {x' : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × Std.U64 ×
