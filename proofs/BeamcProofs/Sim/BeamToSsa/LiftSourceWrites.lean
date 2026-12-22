@@ -93,7 +93,7 @@ def callsOf : FullBeam.Instr → List Nat
 /-- What the operands say about an instruction of the reference machine. -/
 structure Lies (ctx : Context) (pc op : Nat) (args : List BeamArg) (x : FullBeam.Instr) : Prop where
   writes : ∀ w ∈ writesOf x, WriteListed ctx op args w
-  branches : ∀ t ∈ targetsOf x, t = pc + 1 ∨ BranchListed ctx op args t
+  branches : ∀ t ∈ targetsOf x, (t = pc + 1 ∧ x = .jump (pc + 1)) ∨ BranchListed ctx op args t
   calls : ∀ t ∈ callsOf x, EntryTarget ctx t
 
 /-! ## Rules -/
@@ -143,7 +143,7 @@ theorem lies_plain {x : FullBeam.Instr} (targets : targetsOf x = []) (calls : ca
     fun t member => (by rw [calls] at member; cases member)⟩
 
 theorem lies_next : Lies ctx pc op args (.jump (pc + 1)) :=
-  ⟨fun w member => (no_member member), fun t member => .inl (List.mem_singleton.mp member),
+  ⟨fun w member => (no_member member), fun t member => .inl ⟨List.mem_singleton.mp member, rfl⟩,
     fun t member => (no_member member)⟩
 
 theorem lies_to {x : FullBeam.Instr} {t : Nat} (writes : writesOf x = []) (calls : callsOf x = [])
@@ -565,19 +565,21 @@ def SourceLies (ctx : Context) (pc op : Nat) (args : List BeamArg) : SourceInstr
   | .guard g => BranchListed ctx op args g.failure
   | .data d => ∀ w ∈ d.writes, WriteListed ctx op args w
   | .select x => SelectListed ctx op args x
-  | .trim x => op = 136 ∧ ∃ count remaining, args = [.Unsigned count, .Unsigned remaining] ∧ x.count = count.val
+  | .trim x => op = 136 ∧ x.count ≤ 1024 ∧ ∃ count remaining, args = [.Unsigned count, .Unsigned remaining] ∧
+      x.count = count.val
   | .raise _ => op = 72 ∨ op = 73 ∨ op = 74 ∨ op = 180
   | .missingClosure | .tailClosure _ _ => False
 
 theorem trim_lies {ins : BeamInstr} {x : LiftGuard.SourceTrim} (run : decodeTrim ins = some x) :
-    ins.opcode.val = 136 ∧ ∃ count remaining, ins.args.val = [.Unsigned count, .Unsigned remaining] ∧
+    ins.opcode.val = 136 ∧ x.count ≤ 1024 ∧ ∃ count remaining, ins.args.val = [.Unsigned count, .Unsigned remaining] ∧
       x.count = count.val := by
   unfold decodeTrim at run
   split at run
   · rename_i count remaining op args
     split at run
-    · cases run
-      exact ⟨op, count, remaining, args, rfl⟩
+    · rename_i few
+      cases run
+      exact ⟨op, by show count.val ≤ 1024; omega, count, remaining, args, rfl⟩
     · cases run
   · cases run
 

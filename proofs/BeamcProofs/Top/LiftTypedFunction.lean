@@ -14,7 +14,7 @@ namespace BeamcProofs.Top.LiftTypedFunction
 open Aeneas Aeneas.Std Result ControlFlow beamc_core BeamcCore.Opt
 open BeamcCore.Lift
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
-open BeamcProofs.Ssa (bind_eq_ok push_ok)
+open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftPreparedFrames (GuardEffect)
 open BeamcProofs.Sim.BeamToSsa.LiftTypeFlow
@@ -64,8 +64,8 @@ theorem split_frame {self after : FnLift} {input : LiftInput} (empty : self.bend
         obtain ⟨ends3, pushEnd, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨i', advance, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
-        have endsEq := push_ok _ _ _ pushEnd
-        have startsEq := push_ok _ _ _ pushStart
+        have endsEq := BeamcProofs.Ssa.push_ok _ _ _ pushEnd
+        have startsEq := BeamcProofs.Ssa.push_ok _ _ _ pushStart
         refine ⟨fun none' => ?_, fun _ => ?_, fun k final => ?_⟩
         · change starts3.val = [] at none'
           rw [startsEq] at none'

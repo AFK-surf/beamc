@@ -560,10 +560,14 @@ theorem check_kind {T : TypeTest} {op : Nat} {v : FullVal}
          simp only [Kind]
          omega)
 
+/-- The primitives the later source tables never rename. -/
+def Kept (prim : Prim) : Prop :=
+  (∃ T, prim = .typeTest T) ∨ prim = .hasMapFields ∨ prim = .move ∨ prim = .reRaise
+
 /-- What a passed test of the instruction proves of the tested register. -/
 structure Tests (ctx : Frontend.Context) (ins : beam.BeamInstr) (x : LiftGuard.SourceInstruction) : Prop where
   operand : ∃ b src, ins.args.val[1]? = some b ∧ ctx.src b = some src ∧
-    ((∃ prim fail, x = .reference (.exec prim [src] [] fail) ∧
+    ((∃ prim fail, x = .reference (.exec prim [src] [] fail) ∧ Kept prim ∧
       ∀ {World : Type} (runtime : Runtime World) (m : Nat) (process process' : Process World) (v : FullVal)
         (results : List FullVal) (trace : Trace), prim.eval runtime m process [v] = .values results process' trace →
         ∀ k, TestBit ins.opcode.val k → Kind k v) ∨
@@ -686,7 +690,7 @@ theorem lowered_tests {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr}
     obtain rfl := Option.some.inj run
     rcases Classical.em (ins.opcode.val = 156) with isMap | notMap
     · obtain ⟨fail, a, src, t, args, source, rfl⟩ := lower_is_map isMap low
-      refine ⟨_, rfl, a, src, by rw [args]; rfl, source, .inl ⟨_, _, rfl, ?_⟩⟩
+      refine ⟨_, rfl, a, src, by rw [args]; rfl, source, .inl ⟨_, _, rfl, .inr (.inl rfl), ?_⟩⟩
       intro World runtime m process process' v results trace ran k bit
       have ran : mapGetMany false process [v] = .values results process' trace := ran
       have zero : k = 0 := by unfold TestBit at bit; omega
@@ -721,7 +725,7 @@ theorem lowered_tests {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr}
           · exact ⟨_, .inr (.inr (.inr (.inr (.inr ⟨op, rfl⟩))))⟩
         obtain ⟨T, recorded⟩ := recorded
         obtain ⟨fail, src, sv, pc, args, source, rfl⟩ := lower_recorded_test recorded low
-        refine ⟨_, rfl, src, sv, by rw [args]; rfl, source, .inl ⟨_, _, rfl, ?_⟩⟩
+        refine ⟨_, rfl, src, sv, by rw [args]; rfl, source, .inl ⟨_, _, rfl, .inl ⟨T, rfl⟩, ?_⟩⟩
         intro World runtime m process process' v results trace ran k bit
         refine check_kind ?_ (typeTest_checked ran) bit
         rcases recorded with h | h | h | h | h | h
