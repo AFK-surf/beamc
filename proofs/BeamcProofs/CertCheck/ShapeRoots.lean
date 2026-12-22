@@ -68,7 +68,7 @@ theorem reg_root_saved_ok {r : abi.StackMapRoot} {mask : U8}
   have h1 : ((1#u8 : U8)).val = 1 := rfl
   rw [h1, Nat.and_one_is_mod] at hv
   rw [Nat.testBit_eq_decide_div_mod_eq, ← Nat.shiftRight_eq_div_pow]
-  simpa using hv
+  exact decide_eq_true hv
 
 /-- The inner loop: every root of one row. -/
 theorem row_roots_ok {mask : U8} {rs : alloc.vec.Vec abi.StackMapRoot} {ok1 : Bool}
