@@ -1024,6 +1024,37 @@ def c26_packed_check(e, key, rax, cls, reason, stats, fail, atoms, exc_error, ex
         fail("C26 applyMfaPacked exportOf none", "%s has no export row and is no builtin, returned %s, reason %#x (not 0 with error:undef)"
              % (mfa, rs or hex(rax), reason))
 
+def entry_check(e, sem, word, stats, fail, dbif, admitted, atoms, certified):
+    """C35 (`RowSem.bifDirect.1` / `.3`, `resolveMfa.2`): what compiled code hands the two builtin thunks.
+    `word` is the call's key or packed MFA. On any image a direct key's id is a row of direct_bif.rs and
+    its module atom is that row's module (`prog.bifOfKey`). On a certified image (`--certified-image`) the
+    builtin is admitted (`F0Builtin`), and no `erlang:apply/2,3` reaches the resolver; other images hold
+    neither, so there both are only counted. Without the atom table a call is undecided."""
+    c = e["callee"]
+    if sem == "bifDirect":
+        key = word & 0xFFFFFFFF
+        mfa, mod = dbif.get(key >> 20), key & 0xFFFFF
+        if mfa is None:
+            fail("C35 GATE direct key", "id %d is no row of direct_bif.rs" % (key >> 20))
+            return
+        if not atoms:
+            stats[(c, "c35-undecided")] += 1
+            return
+        if mod >= len(atoms) or atoms[mod] != mfa.split(":")[0]:
+            fail("C35 GATE direct key", "%s with the module atom %s" % (mfa, atoms[mod] if mod < len(atoms) else mod))
+        bad = mfa not in admitted
+    else:
+        m, f, n = word & 0xFFFF, (word >> 16) & 0xFFFF, (word >> 32) & 0xFFFF
+        if not atoms or m >= len(atoms) or f >= len(atoms):
+            stats[(c, "c35-undecided")] += 1
+            return
+        mfa = "%s:%s/%d" % (atoms[m], atoms[f], n)
+        bad = mfa in ("erlang:apply/2", "erlang:apply/3")
+    stats[(c, "c35")] += 1
+    if bad and certified:
+        fail("C35 GATE certified call", "%s: %s" % (mfa, "not admitted" if sem == "bifDirect" else "at the resolver"))
+    stats[(c, "c35-outside")] += bad
+
 MQ_NIL, NON_VALUE = 0xFFFFFFFF, 0x13
 C34_FIRST = {}  # case -> the first event that shows it
 
@@ -1560,7 +1591,7 @@ def c24_check(callee, pre, post, stats, fail):
 # The clauses a `probe:` verdict of hv_probe.py cites, and B1 and C34: a failure of one is red in
 # report mode too (`hv_probe.py --check` refuses a verdict that cites another clause). A class marked v2 is a change its row
 # allows and the probe does not follow (C5: an x register of a collecting row), never red.
-GATED = frozenset("A1 B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C27 C28 C29 C30 C31 C33 C34 F1".split())
+GATED = frozenset("A1 B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C27 C28 C29 C30 C31 C33 C34 C35 F1".split())
 
 # What a clause of GATED counts when it compared a call, and when it could not: on a run that is there to
 # measure it (sfrows, `--entity-rows`) the first must not be 0 and the second must be. The others a verdict
@@ -1579,6 +1610,7 @@ OBSERVED = {
                                               "c26-packed-export-args-undecided")),
     "C27": (("c27",), ("c27-undecided",)),
     "C28": (("c28",), ("c28-undecided",)),
+    "C35": (("c35",), ("c35-undecided",)),
 }
 
 def not_observed(stats, counted=True):
@@ -1983,6 +2015,8 @@ def main():
             mfa_of(e, row, a)[0] != "error_handler:undefined_function/3"
         xextra_check(e, stats, fail, buf_roots=max(0, lx22 - abi["xRegs"]), apply_unwrap=unwrap22)
         xx_check(e, stats, fail, mfa_of(e, row, a)[0] if row["sem"] == "applyMfa" else None)
+        if row["sem"] in ("bifDirect", "applyMfa"):
+            entry_check(e, row["sem"], a[args[1]], stats, fail, dbif, admitted, atoms, "--certified-image" in sys.argv)
         if row["sem"] == "applyMfa":
             c26_packed_check(e, a[args[1]], b[ret], cw(cb, "excClass"), cw(cb, "excReason"), stats, fail, atoms, exc_err, exports)
         gcroom_check(e, stats, fail)
@@ -2432,6 +2466,16 @@ def main():
         blind = not_observed(stats, "--entity-rows" in sys.argv)
         if blind:
             print("GATED not observed: probe error (%s)" % "; ".join(blind))
+    c35 = lambda k: stats[("thunk.bifDirect", k)] + stats[("thunk.applyMfaPacked", k)]
+    print("- C35 builtin entries: direct %d, packed %d; undecided %d; %s %d; failures %d" % (
+        stats[("thunk.bifDirect", "c35")], stats[("thunk.applyMfaPacked", "c35")], c35("c35-undecided"),
+        "not as a certified image has them (red)" if "--certified-image" in sys.argv else "not as a certified image would have them (counted)",
+        c35("c35-outside"), sum(len(v) for k, v in fails.items() if k[1].startswith("C35"))))
+    if "--certified-image" in sys.argv:  # its value: the thunk the program is there to call, or `any`
+        want = sys.argv[sys.argv.index("--certified-image") + 1]
+        seen = c35("c35") if want == "any" else stats[({"direct": "thunk.bifDirect", "packed": "thunk.applyMfaPacked"}[want], "c35")]
+        if not seen or c35("c35-undecided"):
+            print("C35 not observed: probe error (%s entry: decided %d; undecided %d)" % (want, seen, c35("c35-undecided")))
     # C34 (the receive rows): sfrecv (`--recv-rows`) must reach every case of C34_NEED, none undecided
     print("- C34 receive rows (queue moved as MailboxW's operation, result): %s; undecided %d, failures %d" % (
         ", ".join("%s %d" % (r[3:], stats[(r, "c34")]) for r in ("rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait")),
