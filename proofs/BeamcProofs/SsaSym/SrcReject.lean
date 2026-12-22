@@ -46,6 +46,13 @@ theorem res_ite {α : Type} {c : Prop} [Decidable c] {t e : Result α} {p : α �
   · rw [if_pos h]; exact ht h
   · rw [if_neg h]; exact he h
 
+/-- A bound tuple taken apart. -/
+theorem res_uncurry {α β γ : Type} {g : α → β → Result γ} {x : α × β} {p : γ → Prop}
+    (h : ∀ a b, Res (g a b) p) : Res (uncurry g x) p := by
+  rcases x with ⟨a, b⟩
+  rw [uncurry_apply_pair]
+  exact h a b
+
 /-- A leaf of the crawl: the output is no `Bad`, or its code is a rejection constant. -/
 macro "nv_leaf" : tactic => `(tactic| (
   with_reducible refine res_ok ?_
@@ -62,6 +69,7 @@ macro "nv_crawl" : tactic => `(tactic| (
   repeat' (first
     | nv_leaf
     | (with_reducible refine res_ite (fun _ => ?_) (fun _ => ?_))
+    | (with_reducible refine res_uncurry (fun _ _ => ?_))
     | (with_reducible refine res_bind (fun _ _ => ?_))
     | split
     | dsimp only)))
@@ -144,6 +152,7 @@ theorem src_term_res {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     | (with_reducible refine res_ok ?_; assumption)
     | (with_reducible exact src_switch_nv)
     | (with_reducible refine res_ite (fun _ => ?_) (fun _ => ?_))
+    | (with_reducible refine res_uncurry (fun _ _ => ?_))
     | (with_reducible refine res_self_tail (fun _ _ => ?_))
     | (with_reducible refine res_bind (fun _ _ => ?_))
     | split

@@ -102,7 +102,7 @@ theorem bind_params_step {f : BeamcCore.Opt.ssa.SsaFunction} {p q : certcheck_ma
         rw [h1]; simp only [Std.bind_ok]
         rw [h2]; simp only [Std.bind_ok]
         rw [h3]; simp only [Std.bind_ok]
-        rw [h4]; simp only [Std.bind_ok]
+        rw [h4]; simp only [Std.bind_ok, uncurry_apply_pair]
         rw [h5]; simp only [Std.bind_ok]
       · simp at hb
     have hd : ∀ (u u' : certcheck_mach.path_check.P × Std.Usize) (v : certcheck_mach.path_check.P),
