@@ -362,7 +362,7 @@ theorem propagate_edges_facts {self : FnLift} {s : Slice String} {a : Array U32 
         simp [core.result.Result.Insts.CoreOpsTry.branch,
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
         subst step
-        exact ⟨keeps, fun ok => by cases ok, fun ok => by cases ok⟩
+        exact ⟨keeps, fun ok => (by cases ok), fun ok => (by cases ok)⟩
       | Ok target =>
         simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
         obtain ⟨⟨r1, s2, w2⟩, prop, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -372,7 +372,7 @@ theorem propagate_edges_facts {self : FnLift} {s : Slice String} {a : Array U32 
         | Err _ =>
           simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
           subst step
-          exact ⟨keeps.trans keeps', fun ok => by cases ok, fun ok => by cases ok⟩
+          exact ⟨keeps.trans keeps', fun ok => (by cases ok), fun ok => (by cases ok)⟩
         | Ok _ =>
           simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at step
           obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
