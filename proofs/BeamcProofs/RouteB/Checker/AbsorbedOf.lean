@@ -58,7 +58,8 @@ theorem resolver_call_at_congr {p p' : mach_verify.segprod.Prod} (r : Rest p p')
   refine (bind_eq_ok _ _ _).mpr ⟨i2, hi2, ?_⟩
   obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
   refine (bind_eq_ok _ _ _).mpr ⟨mo, hmo, ?_⟩
-  obtain ⟨⟨p1, b⟩, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨p1, b⟩, hc, hrest⟩ := (bind_eq_ok _ _ _).mp h
+  clear h
   have hc' : p1 = p' := by
     cases mo with
     | CmpRI a imm =>
@@ -82,9 +83,9 @@ theorem resolver_call_at_congr {p p' : mach_verify.segprod.Prod} (r : Rest p p')
       dsimp only at hc ⊢
       have e2 : false = b := congrArg Prod.snd (Result.ok_injective hc)
       rw [← e2]
-  · simp only [uncurry_eq] at h ⊢
-    simp only [prop_block_congr r, r.ri] at h
-    exact h
+  · simp only [uncurry_eq] at hrest ⊢
+    simp only [prop_block_congr r, r.ri] at hrest
+    exact hrest
 
 set_option maxHeartbeats 1000000 in
 /-- **A `CallInd` the producer goes over ends the resolver's call three ops before it.** -/
@@ -122,8 +123,8 @@ theorem call_ind_resolver {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach
     simp at e
   rw [if_neg h4] at h
   obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-  have h1' : reg = p.ri.cret := by simpa using h1
-  have h4' : p.resolver_pos = i1 := by simpa using h4
+  have h1' : reg = p.ri.cret := UScalar.eq_of_val_eq (by simpa using h1)
+  have h4' : p.resolver_pos = i1 := UScalar.eq_of_val_eq (by simpa using h4)
   refine ⟨h1', h2, by rw [h4']; omega, ?_⟩
   cases b with
   | true => exact hb
