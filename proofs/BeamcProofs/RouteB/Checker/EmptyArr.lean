@@ -12,7 +12,8 @@ the producer's steps ask (`EmptySteps`' header):
   (`arr_stub`); past a resolver's call (`arr_window`); where a callee returned (`arr_ret`);
 * nothing is left (`arr = 0`) after a `Jmp` (`EmptySteps.arr_jmp`), over absorbed ops (`arr_absorbed`), at a callee's
   entry (`EmptySteps.arr_enter`), and at the start (`EmptySteps.arr_zero`);
-* the next call has an empty step first (`lead = 1`) exactly when it is a `LeadOp` (`lead_one`, `lead_zero`).
+* the next call has an empty step first (`lead = 1`) exactly when it is a `LeadOp` (`lead_one`; `lead_zero`, and
+  `lead_window` for a resolver's call, whose next state is no boundary).
 -/
 
 namespace BeamcProofs.RouteB.Checker.EmptySteps
@@ -114,6 +115,27 @@ theorem lead_zero {len : Option Nat} {k i : Nat} (hki : k ≤ i) (abs : ∀ m, k
   · exact abs j hkj h hj
   · exact hl hj
   · exact nb (i + 1) (by omega) (by omega) hb
+
+/-- **The next call is a resolver's, and it returned**: no step of it is empty. The states inside its call are no
+positions of the walk (`InWindow`), and the one past it is a boundary (`AfterWindow`). -/
+theorem lead_window {len : Option Nat} {k i : Nat} (hki : k ≤ i) (abs : ∀ m, k ≤ m → m < i → ¬ LeadOp P (st m))
+    (hr : Resolved P st i) : lead P st len k = 0 := by
+  have hl : ¬ LeadOp P (st i) := by
+    have hc := hr.1.1
+    rintro (⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, _, e, -⟩) <;>
+      (unfold opOf at e; simp [MachEv.AbiTable.calleeAt, e] at hc)
+  refine if_neg ?_
+  rintro ⟨-, j, hkj, -, nb, -, nw, hj⟩
+  rcases Nat.lt_trichotomy j i with h | rfl | h
+  · exact abs j hkj h hj
+  · exact hl hj
+  · by_cases ht : AtTailResolver P (st i)
+    · by_cases h3 : j < i + 3
+      · exact nw ⟨i, h, by omega, hr, fun _ => h3⟩
+      · exact nb (i + 3) (by omega) (by omega) (.inr (.inr (.inl ⟨i, hr, .inr ⟨rfl, ht⟩⟩)))
+    · by_cases h4 : j < i + 4
+      · exact nw ⟨i, h, h4, hr, fun h' => absurd h' ht⟩
+      · exact nb (i + 4) (by omega) (by omega) (.inr (.inr (.inl ⟨i, hr, .inl rfl⟩)))
 
 /-- The ops the producer goes over without a step, `Label` and `Jmp`, are no `LeadOp` (`lead_zero`'s `abs`). -/
 theorem not_leadOp_goto {s : MachEv.State World} {l : Aeneas.Std.U32}
