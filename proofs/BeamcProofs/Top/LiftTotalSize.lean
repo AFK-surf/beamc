@@ -112,7 +112,7 @@ theorem site_function (fits : Fits real) {s t : Frame} (site : FramePlacement co
   obtain ⟨plan, plans, member, moduleAt, _, _⟩ := origin _ prog
   have plans : ssa.program.lift_prepare real.beam = ok (.Ok plan) := plans
   have planIs : plan = real.plan :=
-    core.result.Result.Ok.inj (Result.ok_injective (plans.symm.trans real.prepares))
+    Aeneas.Std.core.result.Result.Ok.inj (Result.ok_injective (plans.symm.trans real.prepares))
   subst planIs
   have index : mi = info.module.val := module_index here moduleAt
   obtain ⟨F, _, _, ready, fn⟩ := fn_at (input := site.lifted.input) fits here.at' member index.symm rfl prepared
@@ -192,7 +192,7 @@ theorem placed_marked (p : PlacedAt runtime core real lifted folded entry s t op
 
 /-- **`TotalSizeReturns`**, given that the calls of `openNames` return. -/
 theorem total_size_returns
-    (rest : ∀ {World : Type} (runtime : Runtime World), ∀ name ∈ openNames, CallReturns runtime name) (gc : Bool) :
+    (rest : ∀ {World : Type} (runtime : Runtime World), ∀ called ∈ openNames, CallReturns runtime called) (gc : Bool) :
     LiftBitSizeSite.TotalSizeReturns gc := by
   intro World runtime core _ real lifted folded entry s t instruction p m n src dsts fail x effect is read row total
     exc raised

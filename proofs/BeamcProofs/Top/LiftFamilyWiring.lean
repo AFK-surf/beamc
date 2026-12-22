@@ -186,8 +186,8 @@ theorem binary_from_totals (totals : ∀ gc, LiftBitSizeSite.TotalSizeReturns gc
     exact bit_opcodes (by omega)
 
 /-- **`FamilySites .binary`**, given that a marked call of each name of `openNames` returns. -/
-theorem binary_of_rest (rest : ∀ {World : Type} (runtime : Runtime World), ∀ name ∈ LiftMarkedBif.openNames,
-    LiftMarkedBif.CallReturns runtime name) : FamilySites .binary :=
+theorem binary_of_rest (rest : ∀ {World : Type} (runtime : Runtime World), ∀ called ∈ LiftMarkedBif.openNames,
+    LiftMarkedBif.CallReturns runtime called) : FamilySites .binary :=
   binary_from_totals (LiftTotalSize.total_size_returns rest)
 
 end BeamcProofs.Top.LiftFamilyWiring
