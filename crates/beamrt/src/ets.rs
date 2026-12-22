@@ -480,7 +480,6 @@ fn is_super_user(pid: Term) -> bool {
         .contains(&pid)
 }
 
-static NEXT_TID: AtomicU64 = AtomicU64::new(1);
 /// `ets:new/2`. `owner` is the creating process.
 pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>, EtsError> {
     if !heap::is_atom(name) {
@@ -509,7 +508,7 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
     let access = AtomicU8::new(opts.access.as_u8());
     let size = Size::new(opts.write_concurrency.is_enabled());
     let tab = Arc::new(Table {
-        tid: NEXT_TID.fetch_add(1, AO::Relaxed),
+        tid: crate::scheduler::new_ref_id(),
         name: AtomicU64::new(name),
         opts,
         access,
@@ -546,7 +545,7 @@ thread_local! {
     /// touching the table's shared reference count. A deleted table's objects are freed by
     /// [`drop_table`] itself, so a cached entry only keeps the empty table alive until the
     /// next miss on this thread prunes it.
-    static RECENT_TABLES: core::cell::RefCell<Vec<(Term, TableRef)>> =
+    static RECENT_TABLES: core::cell::RefCell<Vec<(TableKey, TableRef)>> =
         const { core::cell::RefCell::new(Vec::new()) };
 }
 
@@ -570,20 +569,32 @@ impl core::ops::Deref for TableRef {
     }
 }
 
-/// Resolves a table by name atom or `tid()` (encoded as the small integer returned by [`Table::tid`]).
+/// What a table is looked up by.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TableKey {
+    Name(Term),
+    /// The unique id of the reference that identifies it.
+    Id(u64),
+}
+
+/// Resolves a table by its name (an atom) or its identifier (a reference, see [`tab_id_term`]).
 pub fn whereis(tab: Term) -> Option<Arc<Table>> {
     whereis_ref(tab).map(|t| t.to_arc())
 }
 
 /// [`whereis`] for the duration of a BIF, without shared reference-count traffic on a cache hit.
 pub(crate) fn whereis_ref(tab: Term) -> Option<TableRef> {
-    let by_name = heap::is_atom(tab);
-    let valid = |t: &Table| !t.deleted.load(AO::Acquire) && (!by_name || t.name() == tab);
+    let key = if heap::is_atom(tab) {
+        TableKey::Name(tab)
+    } else {
+        TableKey::Id(Eterm(tab).local_ref_id()?)
+    };
+    let valid = |t: &Table| !t.deleted.load(AO::Acquire) && (key == TableKey::Id(t.tid) || t.name() == tab);
     let hit = RECENT_TABLES
         .try_with(|c| {
             c.borrow()
                 .iter()
-                .find(|(t, a)| *t == tab && valid(a))
+                .find(|(k, a)| *k == key && valid(a))
                 .map(|(_, a)| a.clone())
         })
         .ok()
@@ -593,21 +604,19 @@ pub(crate) fn whereis_ref(tab: Term) -> Option<TableRef> {
     }
     let found = {
         let r = registry().read().unwrap_or_else(|e| e.into_inner());
-        if by_name {
-            r.by_name.get(&heap::atom_id(tab)).cloned()
-        } else {
-            let id = u64::try_from(heap::int_value(tab)?).ok()?;
-            r.by_tid.get(&id).cloned()
+        match key {
+            TableKey::Name(name) => r.by_name.get(&heap::atom_id(name)).cloned(),
+            TableKey::Id(id) => r.by_tid.get(&id).cloned(),
         }
     }?;
     let found = TableRef(Rc::new(found));
     let _ = RECENT_TABLES.try_with(|c| {
         let mut c = c.borrow_mut();
-        c.retain(|(t, a)| *t != tab && !a.deleted.load(AO::Acquire));
+        c.retain(|(k, a)| *k != key && !a.deleted.load(AO::Acquire));
         if c.len() >= WHEREIS_CACHE {
             c.remove(0);
         }
-        c.push((tab, found.clone()));
+        c.push((key, found.clone()));
     });
     Some(found)
 }
@@ -620,13 +629,18 @@ pub fn all_tables() -> Vec<Arc<Table>> {
     v
 }
 
-/// Builds the opaque table identifier term: the name for named tables, else the tid.
-pub fn tab_id_term(t: &Table) -> Term {
+/// The table identifier: the name of a named table, else a reference.
+pub fn tab_id_term(t: &Table, a: &mut (impl TermAlloc + ?Sized)) -> Eterm {
     if t.opts.named_table {
-        t.name()
+        Eterm(t.name())
     } else {
-        heap::small(t.tid as i64)
+        tid_term(t, a)
     }
+}
+
+/// The reference of a table, named or not.
+pub fn tid_term(t: &Table, a: &mut (impl TermAlloc + ?Sized)) -> Eterm {
+    crate::heap::make_ref(a, t.tid, 0)
 }
 
 /// Object storage detached atomically from its table. It can be destroyed in
@@ -718,9 +732,10 @@ fn exit_table_with_heir(pid: Term, can_inherit: impl FnOnce(Term) -> bool) -> Op
             drop(r);
             let note = data.map(|data| {
                 let mut h = Heap::new();
+                let id = tab_id_term(&tab, &mut h).0;
                 let msg = h.tuple(&[
                     heap::mk_atom("ETS-TRANSFER"),
-                    tab_id_term(&tab),
+                    id,
                     pid,
                     data.term(),
                 ]);
@@ -803,7 +818,7 @@ impl Table {
     }
 
     /// `ets:rename/2`: renames a named or unnamed table (owner-only).
-    pub fn rename(self: &Arc<Self>, caller: Term, new_name: Term) -> Result<Term, EtsError> {
+    pub fn rename(self: &Arc<Self>, caller: Term, new_name: Term) -> Result<(), EtsError> {
         if !heap::is_atom(new_name) {
             return Err(EtsError::Badarg);
         }
@@ -825,12 +840,9 @@ impl Table {
             let old_id = heap::atom_id(self.name());
             r.by_name.remove(&old_id);
             r.by_name.insert(new_id, Arc::clone(self));
-            self.name.store(new_name, AO::Release);
-            Ok(new_name)
-        } else {
-            self.name.store(new_name, AO::Release);
-            Ok(heap::small(self.tid as i64))
         }
+        self.name.store(new_name, AO::Release);
+        Ok(())
     }
 
     /// `ets:setopts/2`: accepts a single option tuple or a list of option tuples (owner-only).
@@ -2564,19 +2576,20 @@ mod tests {
             ..TableOpts::default()
         };
         let first = new_table(crate::atom::atom("pin_first").0, opts.clone(), caller)?;
-        let first_tid = heap::small(first.tid as i64);
+        let mut ids = Heap::new();
+        let first_tid = tid_term(&first, &mut ids).0;
         let pin = whereis_ref(first_tid).expect("live table");
         // Resolving many other tables evicts the cache entry while the reference stays live.
         let others: Vec<_> = (0..3 * WHEREIS_CACHE)
             .map(|_| new_table(crate::atom::atom("pin_other").0, opts.clone(), caller))
             .collect::<Result<_, _>>()?;
         for t in &others {
-            assert_eq!(whereis_ref(heap::small(t.tid as i64)).unwrap().tid, t.tid);
+            assert_eq!(whereis_ref(tid_term(t, &mut ids).0).unwrap().tid, t.tid);
         }
         delete_table(&first, caller)?;
         drop(first);
         // The reference still holds the deleted, emptied table.
-        assert_eq!(pin.tid, heap::int_value(first_tid).unwrap() as u64);
+        assert_eq!(Some(pin.tid), Eterm(first_tid).local_ref_id());
         assert_eq!(pin.size(), 0);
         drop(pin);
         assert!(whereis_ref(first_tid).is_none());

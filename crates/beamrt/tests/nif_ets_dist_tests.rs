@@ -916,7 +916,7 @@ fn ets_ordered_set_bag_duplicate_bag_semantics() {
     );
     assert_eq!(ho.owner(), heir);
     assert!(
-        ets::whereis(heap::small(set.tid as i64)).is_none(),
+        ets::whereis(ets::tid_term(&set, &mut Heap::new()).0).is_none(),
         "owned tables without heir are deleted"
     );
 }
@@ -1661,8 +1661,8 @@ fn ets_delete_frees_objects_while_other_threads_cache_the_table() {
     let owner = fresh_pid();
     for ty in [TableType::Set, TableType::OrderedSet] {
         let tab = ets::new_table(a("conc_delete"), concurrent_opts(ty), owner).unwrap();
-        let tid = heap::small(tab.tid as i64);
         let mut h = Heap::new();
+        let tid = ets::tid_term(&tab, &mut h).0;
         let blob = h.binary(&[7; 48]);
         for i in 0..2_000 {
             let row = h.tuple(&[heap::small(i), blob]);

@@ -3,7 +3,7 @@
 -module(e2e_ets_arguments).
 -export([main/0]).
 
-main() -> replace(), keys(), rest(), failures(), records(), heir().
+main() -> replace(), keys(), rest(), failures(), records(), identifiers(), heir().
 
 n(X) when is_reference(X) -> ref; n(X) -> X.
 rc(Ty, KP, MS) -> T = ets:new(x, [Ty, {keypos, KP}]), ets:insert(T, [{1, a}, {2, b}, {{t, 1}, c}]), R = try ets:select_replace(T, MS) catch _:E -> E end, L = sort(ets:tab2list(T)), ets:delete(T), {R, L}.
@@ -34,8 +34,8 @@ replace() ->
  erlang:display([try ets:F(O0) catch _:E -> E end || F <- [first, last, tab2list, first_lookup]]),
  H0 = ets:new(x, [set]), ets:insert(H0, [{'$end_of_table', 1}]),
  erlang:display([try ets:F(H0, '$end_of_table') catch _:E -> E end || F <- [next, prev, next_lookup]]),
- erlang:display([try ets:info(X, size) catch _:E -> E end || X <- ["a", {}, 1.0, self(), nosuch]]),
- erlang:display([try ets:info(X) catch _:E -> E end || X <- ["a", {}, 1.0, self(), nosuch]]).
+ erlang:display([try ets:info(X, size) catch _:E -> E end || X <- [1, "a", {}, 1.0, self(), nosuch]]),
+ erlang:display([try ets:info(X) catch _:E -> E end || X <- [1, "a", {}, 1.0, self(), nosuch]]).
 
 c(Ty, MS, Rows) -> T = ets:new(x, [Ty]), ets:insert(T, Rows), R = try ets:select_replace(T, MS) catch _:E -> E end, L = sort(ets:tab2list(T)), ets:delete(T), {R, L}.
 
@@ -84,6 +84,19 @@ failures() ->
 records() -> T = ets:new(x, []), ets:insert(T, {1, {a, 2}}), V = '$2',
  [erlang:display({P, N, A, try ets:select(T, [{{'$1', V}, [], [{is_record, A, P, N}]}]) catch _:E -> E end}) || A <- [V, '$1'], P <- [a, 1], N <- [2, 3, 0, -1, x, 1 bsl 70, 2.0, []]],
  [erlang:display({P, try ets:select(T, [{{'$1', V}, [], [{is_record, V, P}]}]) catch _:E -> E end}) || P <- [a, b, 1]].
+
+%% An unnamed table is identified by a reference, wherever it comes from; a named one by its name.
+identifiers() ->
+ S = self(), T = ets:new(plain, [public]), N = ets:new(ids_named, [named_table, public]), W = ets:whereis(ids_named),
+ erlang:display([is_reference(T), is_integer(T), N, is_reference(W), W =:= T, ets:info(T, id) =:= T, ets:info(N, id) =:= W, ets:info(W, id) =:= W, ets:rename(T, other) =:= T, ets:rename(W, renamed), ets:info(W, name)]),
+ erlang:display([lists:member(T, ets:all()), lists:member(renamed, ets:all()), lists:member(W, ets:all())]),
+ ets:insert(T, {a, 1}), ets:insert(W, {b, 2}),
+ erlang:display([ets:lookup(binary_to_term(term_to_binary(T)), a), ets:lookup(renamed, b), ets:lookup(W, b)]),
+ P = spawn(fun() -> receive {go, X} -> S ! {got, ets:lookup(X, a), X} end end), P ! {go, T},
+ receive {got, L, T} -> erlang:display(L) end,
+ {G, M} = spawn_monitor(fun() -> receive {'ETS-TRANSFER', X, S, d} -> S ! {given, X =:= T, ets:info(X, owner) =:= self()} end end),
+ ets:give_away(T, G, d), receive {given, A, B} -> erlang:display([A, B]) end, receive {'DOWN', M, _, _, _} -> ok end,
+ erlang:display([r(fun() -> ets:info(T) end), r(fun() -> ets:lookup(T, a) end), r(fun() -> ets:lookup(1, a) end), r(fun() -> ets:lookup(make_ref(), a) end), r(fun() -> ets:insert(1, {a}) end)]).
 
 %% `{heir, Pid}` hands the table over without a message, `{heir, Pid, Data}` with one.
 heir() ->

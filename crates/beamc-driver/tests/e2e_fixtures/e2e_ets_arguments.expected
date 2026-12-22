@@ -403,8 +403,8 @@
 [badarg,badarg,[{'$end_of_table',1}],true,badarg,badarg]
 [1,zz,[{1,1},{'$end_of_table',1},{zz,2}],{1,[{1,1}]}]
 ['$end_of_table','$end_of_table','$end_of_table']
-[badarg,badarg,badarg,badarg,undefined]
-[badarg,badarg,badarg,badarg,undefined]
+[badarg,badarg,badarg,badarg,badarg,undefined]
+[badarg,badarg,badarg,badarg,badarg,undefined]
 {k,1,{1,[{<<"b">>,n}]},{1,[{<<"b">>,n}]},{1,[{<<"b">>,n}]}}
 {k,2,{1,[{1180591620717411303424,n}]},{1,[{1180591620717411303424,n}]},{1,[{1180591620717411303424,n}]}}
 {k,3,{1,[{2.500000e+00,n}]},{1,[{2.500000e+00,n}]},{1,[{2.500000e+00,n}]}}
@@ -573,5 +573,11 @@
 {a,badarg}
 {b,badarg}
 {1,badarg}
+[true,false,ids_named,true,false,true,true,true,true,renamed,renamed]
+[true,true,false]
+[[{a,1}],[{b,2}],[{b,2}]]
+[{a,1}]
+[true,true]
+[undefined,badarg,badarg,badarg,badarg]
 {none,true}
 {data,true}

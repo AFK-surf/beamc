@@ -91,9 +91,6 @@ fn ets_err(_: EtsError) -> Exc {
 }
 
 fn table(t: Eterm) -> Result<ets::TableRef, Exc> {
-    if !(t.is_atom() || t.as_small().is_some()) {
-        return Err(Exc::badarg());
-    }
     ets::whereis_ref(t.0).ok_or_else(Exc::badarg)
 }
 
@@ -199,7 +196,7 @@ pub fn ets_new(p: &mut Process, x: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     let tab = ets::new_table(x[0].0, opts, caller(p)).map_err(ets_err)?;
-    Ok(Eterm(ets::tab_id_term(&tab)))
+    Ok(ets::tab_id_term(&tab, p))
 }
 
 fn with_objects<R>(x: Eterm, use_objects: impl FnOnce(&[nh::Term]) -> R) -> Result<R, Exc> {
@@ -751,7 +748,7 @@ pub fn ets_internal_request_all(p: &mut Process, _: &[Eterm]) -> BifResult {
     let ref_term = heap::make_ref(p, crate::scheduler::new_ref_id(), 0);
     let ids: Vec<Eterm> = ets::all_tables()
         .iter()
-        .map(|t| Eterm(ets::tab_id_term(t)))
+        .map(|t| ets::tab_id_term(t, p))
         .collect();
     let list = heap::make_list(p, &ids);
     let schedulers = crate::scheduler::runtime().schedulers.len().max(1);
@@ -769,8 +766,8 @@ pub fn ets_internal_request_all(p: &mut Process, _: &[Eterm]) -> BifResult {
 
 pub fn ets_rename(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let res = tab.to_arc().rename(caller(p), x[1].0).map_err(ets_err)?;
-    Ok(Eterm(res))
+    tab.to_arc().rename(caller(p), x[1].0).map_err(ets_err)?;
+    Ok(ets::tab_id_term(&tab, p))
 }
 
 pub fn ets_setopts(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -842,12 +839,12 @@ pub fn erts_internal_ets_super_user(p: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(Eterm::OK)
 }
 
-pub fn ets_whereis(_: &mut Process, x: &[Eterm]) -> BifResult {
+pub fn ets_whereis(p: &mut Process, x: &[Eterm]) -> BifResult {
     if !x[0].is_atom() {
         return Err(Exc::badarg());
     }
     Ok(match ets::whereis(x[0].0) {
-        Some(t) if t.opts.named_table => Eterm::small(t.tid as i64),
+        Some(t) if t.opts.named_table => ets::tid_term(&t, p),
         _ => Eterm::UNDEFINED,
     })
 }
@@ -858,7 +855,7 @@ pub fn ets_give_away(p: &mut Process, x: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     tab.give_away(caller(p), x[1].0).map_err(ets_err)?;
-    let id = Eterm(ets::tab_id_term(&tab));
+    let id = ets::tab_id_term(&tab, p);
     let msg = heap::make_tuple(p, &[a("ETS-TRANSFER"), id, p.pid(), x[2]]);
     let _ = crate::scheduler::send(Some(p), x[1], msg, false);
     Ok(Eterm::TRUE)
@@ -884,7 +881,7 @@ fn info_item(p: &mut Process, tab: &Table, item: Eterm) -> Result<Eterm, Exc> {
     } else if item == a("name") {
         Eterm(tab.name())
     } else if item == a("id") {
-        Eterm(ets::tab_id_term(tab))
+        ets::tid_term(tab, p)
     } else if item == a("protection") {
         a(match tab.access() {
             Access::Public => "public",
@@ -990,7 +987,7 @@ const INFO_ITEMS: &[&str] = &[
 ];
 
 pub fn ets_info(p: &mut Process, x: &[Eterm]) -> BifResult {
-    if !(x[0].is_atom() || x[0].as_small().is_some()) {
+    if !(x[0].is_atom() || x[0].local_ref_id().is_some()) {
         return Err(Exc::badarg());
     }
     let Some(tab) = ets::whereis(x[0].0) else {
@@ -1020,7 +1017,7 @@ pub fn ets_safe_fixtable(_: &mut Process, x: &[Eterm]) -> BifResult {
 pub fn ets_all(p: &mut Process, _: &[Eterm]) -> BifResult {
     let ids: Vec<Eterm> = ets::all_tables()
         .iter()
-        .map(|t| Eterm(ets::tab_id_term(t)))
+        .map(|t| ets::tab_id_term(t, p))
         .collect();
     Ok(heap::make_list(p, &ids))
 }
