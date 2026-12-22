@@ -10,6 +10,7 @@ import BeamcProofs.Top.LiftBitStringSite
 import BeamcProofs.Top.LiftBitPieceSites
 import BeamcProofs.Top.LiftBitCreateSite
 import BeamcProofs.Top.LiftBitPositionSites
+import BeamcProofs.Top.LiftBitAllSite
 
 /-! # The family `arith`, and what is left of `binary` (G4)
 
@@ -105,9 +106,8 @@ theorem bit_opcodes {op : Nat} (bit : op = 118 ∨ (138 ≤ op ∧ op ≤ 143)) 
 
 /-! ## The families -/
 
-/-- The opcodes of `binary` without a theorem: `bit_size` / `byte_size` (10, 124) and the binary read (119, proved
-with a size operand: `LiftBitGetSites.get_binary_sized`). -/
-def binaryOpen : List Nat := [10, 119, 124]
+/-- The opcodes of `binary` without a theorem: `bit_size` / `byte_size` (10, 124). -/
+def binaryOpen : List Nat := [10, 124]
 
 /-- **`FamilySites .arith`.** -/
 theorem arith_family : FamilySites .arith := by
@@ -163,6 +163,8 @@ theorem binary_from_open (left : ∀ op ∈ binaryOpen, OpcodeSites .binary op) 
     · exact unit ▸ LiftBitTests.test_unit_opcode
     by_cases getInteger : op = 117
     · exact getInteger ▸ LiftBitGetSites.get_integer_opcode
+    by_cases getBinary : op = 119
+    · exact getBinary ▸ LiftBitAllSite.get_binary_opcode
     by_cases skipBits : op = 120
     · exact skipBits ▸ LiftBitSkipSite.skip_bits_opcode
     by_cases startMatch : op = 166

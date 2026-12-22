@@ -579,7 +579,8 @@ theorem get_integer_opcode : OpcodeSites .binary 117 := by
     (fun x y q same => get_integer_agree runtime _ _ _ _ x y same)
     (fun x y q exc proc trace ran => get_integer_keeps q exc proc trace ran) (ne_stuck_of_next moves)).continuing
 
-/-- **`bs_get_binary2` with a size operand** (119). The other form, the literal size `all`, is not here. -/
+/-- **`bs_get_binary2` with a size operand** (119). The literal size `all` is
+`LiftBitAllSite.get_binary_all`. -/
 theorem get_binary_sized (p : PlacedAt runtime core real lifted folded entry s t 119 instruction)
     (family : instrFamily instruction = .binary)
     (sized : ∀ sizeArg, p.ins.args.val[3]? = some sizeArg → atomName p.site.context.module sizeArg ≠ some "all")
