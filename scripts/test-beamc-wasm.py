@@ -250,6 +250,7 @@ SKIPS = {
         "e2e_beamc_cli_native_lld_packs_relative_relocations": "native ELF DT_RELR inspection",
         "e2e_link_extra_can_reference_cabi_wrapper": "native C ABI wrapper and linked harness",
         "e2e_port_signals_are_otps": "ports that run a program",
+        "e2e_port_says_the_exit_status_before_eof": "ports that run a program",
         "e2e_inet_gethost_of_the_release_tree_is_served_by_the_runtime": "OS resolver port and release tree",
         "embed_collects_regular_files_and_refuses_what_leaves_the_directory": "host bundle builder API, no executable",
         "bundle_tree_is_laid_out_as_an_otp_release": "native bundle builder API, no executable",

@@ -2516,23 +2516,22 @@ fn io_loop(wake_r: PipeReader) {
                 continue;
             }
             flush_partial_input(pt, &mut st);
-            if pt.opts.eof {
-                let owner = st.owner;
-                st.got_eof = false;
-                st.stdout = None;
-                drop(st);
-                let port = Eterm::from_port(pt.id);
-                scheduler::send_external(owner, |f| {
-                    heap::make_tuple(f, &[port, crate::atom!("eof")])
-                });
-                continue;
-            }
-            let status = match st.child.as_mut().map(|c| c.try_wait()) {
-                Some(Ok(Some(s))) => Some(exit_code(s)),
-                Some(Ok(None)) => continue, // still running: poll again shortly
-                _ => None,
+            // OTP 29.1.2: with `exit_status` the program's end comes first, then `eof` if that was asked
+            // for too; with `eof` alone nobody waits for the end.
+            let status = if pt.opts.eof && !pt.opts.exit_status {
+                None
+            } else {
+                match st.child.as_mut().map(|c| c.try_wait()) {
+                    Some(Ok(Some(s))) => Some(exit_code(s)),
+                    Some(Ok(None)) => continue, // still running: poll again shortly
+                    _ => None,
+                }
             };
             let owner = st.owner;
+            if pt.opts.eof {
+                st.got_eof = false;
+                st.stdout = None;
+            }
             drop(st);
             let port = Eterm::from_port(pt.id);
             if let (true, Some(code)) = (pt.opts.exit_status, status) {
@@ -2540,6 +2539,10 @@ fn io_loop(wake_r: PipeReader) {
                     let s = heap::make_tuple(f, &[crate::atom!("exit_status"), Eterm::small(code)]);
                     heap::make_tuple(f, &[port, s])
                 });
+            }
+            if pt.opts.eof {
+                scheduler::send_external(owner, |f| heap::make_tuple(f, &[port, crate::atom!("eof")]));
+                continue;
             }
             close(pt, Eterm::NORMAL);
         }

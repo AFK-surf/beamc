@@ -437,7 +437,16 @@ fn receiving_does_nothing_else() {
                 p.mbox.push(OwnedTerm::immediate(Eterm::small(1)), priority);
                 p.mbox.push(OwnedTerm::copy_of(two), priority);
                 p.mbox.peek();
+                // One further in the lane of the message, and nothing else of the scan: not the other lane's
+                // cursor, no marker.
+                let at = |lane: usize| if priority { (lane, 0) } else { (0, lane) };
+                let markers = p.mbox.scan_position().rsplit(' ').next().unwrap().to_owned();
+                let scan = |p: &Process, lane, peeked: u32| {
+                    assert_eq!(p.mbox.scan_position(), format!("{:?} {peeked} [] {markers}", at(lane)));
+                };
+                scan(p, 0, 1 + priority as u32);
                 assert_eq!(quiet(p, "recvNext", beamrt_recv_next_thunk as *const (), [0; 3], &[], &["mailbox_scan"]), 0);
+                scan(p, 1, 0);
                 assert_eq!(p.recv_timer.is_some(), timer);
                 p.mbox.peek();
                 let changed: &[&str] = if timer {
@@ -447,6 +456,7 @@ fn receiving_does_nothing_else() {
                 };
                 let taken = quiet(p, "RecvRemove", beamrt_recv_remove_thunk as *const (), [0; 3], &[Event::Received("{2}".into())], changed);
                 assert_eq!(show(Eterm(taken)), "{2}");
+                scan(p, 0, 0);
                 assert_eq!(p.mbox.terms().collect::<Vec<_>>(), [Eterm::small(1)]);
             }
         }
@@ -469,8 +479,7 @@ fn receiving_does_nothing_else() {
         call(p, beamrt_recv_remove_thunk as *const (), [0; 3]);
         let start = std::time::Instant::now();
         assert_eq!(call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(150).0, 1, 0]), 1);
-        // Not when the old one would have been over. (To the millisecond is another test's business.)
-        assert!(start.elapsed().as_millis() >= 100, "{:?}", start.elapsed());
+        assert!(start.elapsed().as_millis() >= 150, "{:?}", start.elapsed());
     });
 }
 
@@ -945,9 +954,116 @@ fn a_pending_exit_stays() {
     });
 }
 
+/// OTP's timers are never early. Each is set just before the runtime's clock comes to the next millisecond,
+/// where one counted from the millisecond that is ending is over most of a millisecond early; the scheduler
+/// looks at its timers after that and before the time is up.
+#[test]
+fn a_timer_is_never_early() {
+    in_a_process_alone("rt_calls::tests::a_timer_is_never_early", |p| {
+        let spin = |until: &dyn Fn() -> bool| {
+            while !until() {
+                std::hint::spin_loop();
+            }
+        };
+        let mut looked = [0; 2];
+        for ms in [1u8, 2, 5].repeat(1000) {
+            let full = std::time::Duration::from_millis(ms.into());
+            let kind = usize::from(looked[0] > looked[1]);
+            spin(&|| scheduler::runtime().start.elapsed().subsec_nanos() % 1_000_000 >= 800_000);
+            let start = std::time::Instant::now();
+            if kind == 0 {
+                scheduler::recv_wait_body(p, ms.into(), true);
+            } else {
+                scheduler::send_after(ms.into(), p.pid(), OwnedTerm::immediate(Eterm::OK));
+            }
+            spin(&|| start.elapsed() >= full - std::time::Duration::from_micros(500));
+            call(p, beamrt_yield_thunk as *const (), [0; 3]);
+            scheduler::fetch_signals(p);
+            let over = match p.recv_timer {
+                Some(timer) => p.shared().timed_out.load(Ordering::SeqCst) == timer,
+                None => p.mbox.peek().is_some(),
+            };
+            // (Not if this thread was kept from running meanwhile.)
+            if start.elapsed() < full {
+                assert!(!over, "{} {ms} is over after {:?}", ["receive after", "send_after"][kind], start.elapsed());
+                looked[kind] += 1;
+            }
+            // Over in the end, and gone before the next.
+            if kind == 0 {
+                assert_eq!(call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(ms.into()).0, 1, 0]), 1);
+            } else {
+                assert_eq!(call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(600_000).0, 0, 0]), 0);
+                assert_eq!(p.mbox.peek(), Some(Eterm::OK));
+                call(p, beamrt_recv_remove_thunk as *const (), [0; 3]);
+            }
+            assert!(start.elapsed() >= full);
+            // A timer for a point in time: not over before it, and not a millisecond after.
+            spin(&|| scheduler::runtime().start.elapsed().subsec_nanos() % 1_000_000 >= 800_000);
+            let before = scheduler::runtime().now_ms_up();
+            let abs = heap::make_tuple(p, &[crate::atom!("abs"), Eterm::TRUE]);
+            let opts = heap::make_list(p, &[abs]);
+            let (at, me) = (Eterm::small(before as i64 + 60_000), p.pid());
+            let timer = crate::bif_apps::send_after4(p, &[at, me, Eterm::OK, opts]).ok().unwrap();
+            let left = scheduler::cancel_timer(timer.word(0)).unwrap();
+            assert!(left <= 60_000 && left + scheduler::runtime().now_ms_up() >= before + 60_000, "{left}");
+            // Suspended early in a millisecond: what has been waited and what is left are all of the time.
+            spin(&|| scheduler::runtime().start.elapsed().subsec_nanos() % 1_000_000 >= 800_000);
+            let start = std::time::Instant::now();
+            scheduler::recv_wait_body(p, 50, true);
+            spin(&|| scheduler::runtime().start.elapsed().subsec_nanos() % 1_000_000 < 300_000);
+            scheduler::pause_recv_timer(p);
+            let left = std::time::Duration::from_millis(p.paused_recv_ms.take().unwrap());
+            assert!(start.elapsed() + left >= std::time::Duration::from_millis(50), "{:?} and {left:?}", start.elapsed());
+            if looked.iter().all(|&n| n >= 5) {
+                return;
+            }
+        }
+        panic!("the machine never let the timers be looked at in time: {looked:?}");
+    });
+}
+
+/// A wait whose time is over looks for messages first: one the `receive` has not looked at is looked at,
+/// and only when there is none is the wait over, with the scan back at the start. A `receive` without
+/// clauses has no use for messages. (OTP 29.1.2 takes the timeout: `docs/OTP29_CONFORMANCE.md`, A message
+/// after a timeout.)
+#[test]
+fn a_message_goes_before_a_timer_that_is_over() {
+    in_a_process_alone("rt_calls::tests::a_message_goes_before_a_timer_that_is_over", |p| {
+        furnish(p);
+        let wait = beamrt_recv_wait_thunk as *const ();
+        let over = |p: &mut Process, ignore_msgs| {
+            clear_mailbox(p);
+            scheduler::recv_wait_body(p, 1, ignore_msgs);
+            let timer = p.recv_timer.unwrap();
+            while p.shared().timed_out.load(Ordering::SeqCst) != timer {
+                call(p, beamrt_yield_thunk as *const (), [0; 3]);
+            }
+        };
+        let arrive = |p: &mut Process| scheduler::send(None, p.pid(), Eterm::small(7), false).ok().unwrap();
+        let look = |p: &mut Process, ignore_msgs, changed: &[&str]| {
+            let (answer, seen) = observe_naming(p, |p| call(p, wait, [Eterm::small(1).0, ignore_msgs, 0]));
+            assert_eq!((seen.events.as_slice(), seen.changed.as_slice()), (&[][..], changed));
+            answer
+        };
+        let ended = &["mailbox_scan", "recv_timer", "wait_generation"];
+        over(p, false);
+        arrive(p);
+        assert_eq!(look(p, 0, &["mailbox", "signals"]), 0);
+        assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
+        p.mbox.advance();
+        assert_eq!(look(p, 0, ended), 1);
+        assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
+        over(p, true);
+        arrive(p);
+        let taken = &["mailbox", "recv_timer", "signals", "wait_generation"];
+        assert_eq!(look(p, 1, taken), 1);
+        assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
+    });
+}
+
 /// `RowSem.recvPeek` and `RowSem.recvWait` with nothing arriving: looking is no event and moves the scan
-/// alone; a wait gives the slice up once if it has to wait, and is no event if it need not. (What an
-/// arrival does to the queue is machev-probe C34's.)
+/// alone; a wait gives the slice up once if it has to wait, and is no event if it need not. (With
+/// one arriving: the next test.)
 #[test]
 fn looking_and_waiting_do_nothing_else() {
     in_a_process_alone("rt_calls::tests::looking_and_waiting_do_nothing_else", |p| {
@@ -980,6 +1096,50 @@ fn looking_and_waiting_do_nothing_else() {
             // The scan starts over when the time is up.
             assert_eq!(quiet(p, "RecvWait", wait, short, &waited, &["mailbox_scan", "wait_generation"]), 1);
             assert_eq!(p.mbox.peek(), Some(Eterm::small(1)));
+        }
+    });
+}
+
+/// The two again, with a signal there to take: they are the runtime's door for signals, and what has arrived
+/// is all that changes. A look takes ordinary signals only when it finds nothing in the queue, a wait always.
+#[test]
+fn an_arrival_is_all_that_looking_and_waiting_bring() {
+    in_a_process_alone("rt_calls::tests::an_arrival_is_all_that_looking_and_waiting_bring", |p| {
+        furnish(p);
+        let (peek, wait) = (beamrt_recv_peek_thunk as *const (), beamrt_recv_wait_thunk as *const ());
+        let arrive = |p: &mut Process, i| scheduler::send(None, p.pid(), Eterm::small(i), false).ok().unwrap();
+        let look = |p: &mut Process, thunk, args: [u64; 3]| observe_naming(p, |p| call(p, thunk, args));
+        arrive(p, 1);
+        let (found, seen) = look(p, peek, [0; 3]);
+        assert_eq!(found, Eterm::small(1).0);
+        assert_eq!((seen.events, seen.changed), (vec![], vec!["mailbox", "mailbox_scan", "signals"]));
+        assert_eq!(seen.after.0["mailbox"], "[\"1\"]");
+        // The queue has a message to look at: the next stays where it is.
+        arrive(p, 2);
+        let (found, seen) = look(p, peek, [0; 3]);
+        assert_eq!((found, seen.events, seen.changed), (Eterm::small(1).0, vec![], vec![]));
+        p.mbox.advance();
+        for ignore in [0, 1] {
+            // Either ends a wait that listens before it starts, and neither one that does not.
+            let (answer, seen) = look(p, wait, [Eterm::small(30).0, ignore, 0]);
+            let taken: &[&str] = if ignore == 0 { &["mailbox", "signals"] } else { &["mailbox", "mailbox_scan", "signals", "wait_generation"] };
+            let waited = [Event::SwitchedOut(crate::process::Y_WAIT)];
+            assert_eq!(answer, ignore);
+            assert_eq!(seen.events, waited[..ignore as usize]);
+            assert_eq!(seen.changed, taken);
+            arrive(p, 3);
+        }
+        assert_eq!(p.mbox.terms().map(show).collect::<Vec<_>>(), ["1", "2", "3"]);
+        // One that arrives while the process waits ends the wait.
+        clear_signals(p);
+        let me = p.pid();
+        scheduler::spawn_rust(move |_| scheduler::send(None, me, Eterm::small(4), false).ok().unwrap(), SpawnOpts::default(), None);
+        let (answer, seen) = look(p, wait, [Eterm::small(600_000).0, 0, 0]);
+        assert_eq!(answer, 0);
+        assert_eq!(seen.events, [Event::SwitchedOut(crate::process::Y_WAIT)]);
+        assert_eq!(seen.after.0["mailbox"], "[\"4\"]");
+        for item in ["recv_timer", "wait_generation", "timer_wheel", "mailbox"] {
+            assert!(seen.changed.contains(&item), "{item}: the timer runs until the message is taken");
         }
     });
 }

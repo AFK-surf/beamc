@@ -316,11 +316,16 @@ fn callers_frame() -> &'static [AtomicU64] {
 }
 
 /// The open descriptors and what each is.
+///
+/// But one: glibc's `malloc` opens this file for a moment in a thread that allocates for the first time,
+/// and the runtime's helper threads may only be starting.
 fn descriptors() -> String {
+    use std::os::unix::fs::MetadataExt;
+    let malloc = std::fs::metadata("/sys/devices/system/cpu/online").map(|file| (file.dev(), file.ino())).ok();
     let mut open: Vec<String> = Vec::new();
     for fd in 0..1024 {
         let mut st: libc::stat = unsafe { core::mem::zeroed() };
-        if unsafe { libc::fstat(fd, &mut st) } == 0 {
+        if unsafe { libc::fstat(fd, &mut st) } == 0 && malloc != Some((st.st_dev as u64, st.st_ino)) {
             open.push(format!("{fd}:{}:{}", st.st_dev, st.st_ino));
         }
     }

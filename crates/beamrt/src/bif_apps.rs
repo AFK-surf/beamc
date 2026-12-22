@@ -1456,9 +1456,12 @@ fn timer_time(t: Eterm, opts: Eterm) -> Result<Eterm, Exc> {
     if !abs {
         return Ok(t);
     }
-    // Absolute Erlang monotonic time in ms.
+    // Absolute Erlang monotonic time in ms: counted from the clock the timer's time is counted from
+    // (`now_ms_up`), but not over (0) while it is still to come. (Wasm's `now_ms` is the host's, which
+    // need not start with the runtime.)
     let now = scheduler::runtime().start.elapsed().as_millis() as i64;
-    Ok(Eterm::small((ms - now).max(0)))
+    let up = if cfg!(target_arch = "wasm32") { now } else { scheduler::runtime().now_ms_up() as i64 };
+    Ok(Eterm::small(if ms <= now { 0 } else { ms.saturating_sub(up).max(1) }))
 }
 
 /// `erlang:send_after/4`.

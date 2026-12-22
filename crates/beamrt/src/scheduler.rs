@@ -512,6 +512,16 @@ impl Runtime {
         #[cfg(not(target_arch = "wasm32"))]
         return self.start.elapsed().as_millis() as u64;
     }
+    /// [`Self::now_ms`] rounded up: what a timer's time is counted from, and what is left of it, when
+    /// asked for, counted to. From the time rounded down a timer would be over up to a millisecond
+    /// early, which OTP's never is. (On Wasm the clock is the host's, in milliseconds: there is nothing to
+    /// round, and a timer may be over that much early.)
+    pub(crate) fn now_ms_up(&self) -> u64 {
+        #[cfg(target_arch = "wasm32")]
+        return self.now_ms();
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.start.elapsed().as_nanos().div_ceil(1_000_000) as u64;
+    }
     /// Nanoseconds since the runtime started (never 0 once running).
     pub fn now_ns(&self) -> u64 {
         #[cfg(target_arch = "wasm32")]
@@ -4642,6 +4652,7 @@ pub(crate) fn pause_recv_timer(process: &mut Process) {
         process.paused_recv_ms = Some(
             process
                 .recv_timer_deadline
+                // (Rounded down: the time that has not been waited is still to be waited.)
                 .saturating_sub(runtime().now_ms()),
         );
     }
@@ -4682,7 +4693,7 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64, ignore_msgs: bool) -> u6
                 }
                 let g = sh.wait_gen.fetch_add(1, Ordering::SeqCst) + 1;
                 p.recv_timer = Some(g);
-                let deadline = runtime().now_ms().saturating_add(timeout);
+                let deadline = runtime().now_ms_up().saturating_add(timeout);
                 #[cfg(target_arch = "wasm32")]
                 let deadline = deadline.min(NO_TIMER_DEADLINE - 1);
                 p.recv_timer_deadline = deadline;
@@ -4716,10 +4727,12 @@ pub(crate) fn send_after_with_id(tref: u64, ms: u64, dest: Eterm, msg: OwnedTerm
             .contains_key(&tref),
         "send_after_with_id called with duplicate tref {tref}"
     );
+    // 0 is over at once, not at the next millisecond (`get_timeout_pos` of OTP's `erl_hl_timer.c`).
+    let now = if ms == 0 { rt.now_ms() } else { rt.now_ms_up() };
     #[cfg(target_arch = "wasm32")]
-    let deadline = rt.now_ms().saturating_add(ms).min(NO_TIMER_DEADLINE - 1);
+    let deadline = now.saturating_add(ms).min(NO_TIMER_DEADLINE - 1);
     #[cfg(not(target_arch = "wasm32"))]
-    let deadline = rt.now_ms() + ms;
+    let deadline = now + ms;
     let cur = SCHED_ID.with(|s| s.get());
     let idx = if cur < rt.schedulers.len() {
         cur
@@ -4739,7 +4752,7 @@ pub fn cancel_timer(tref: u64) -> Option<u64> {
         .unwrap_or_else(|e| e.into_inner())
         .remove(&tref)?;
     rt.schedulers[timer.scheduler].remove_send_timer(timer.node, tref);
-    timer.remaining(rt.now_ms())
+    timer.remaining(rt.now_ms_up())
 }
 
 pub fn read_timer(tref: u64) -> Option<u64> {
@@ -4749,7 +4762,7 @@ pub fn read_timer(tref: u64) -> Option<u64> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(&tref)?;
-    timer.remaining(rt.now_ms())
+    timer.remaining(rt.now_ms_up())
 }
 
 // ------------------------------------------------------------------------------------------

@@ -1126,8 +1126,10 @@ impl MsgQueue {
     pub(crate) fn scan_position(&self) -> String {
         let before = |head: u32, stop: u32| {
             let next = |at: &u32| self.nodes.get(*at as usize).map(|node| node.next);
-            let nodes = std::iter::successors(Some(head), next).take_while(|&at| at != stop && at != NIL);
-            nodes.filter(|&at| !self.nodes[at as usize].term.is_non_value()).count()
+            let nodes: Vec<_> = std::iter::successors(Some(head), next).take_while(|&at| at != NIL).collect();
+            let end = nodes.iter().position(|&at| at == stop).unwrap_or(nodes.len());
+            assert!(end < nodes.len() || stop == NIL, "a cursor of one lane is in the other");
+            nodes[..end].iter().filter(|&&at| !self.nodes[at as usize].term.is_non_value()).count()
         };
         let place = |prio, ord| (before(PRIO_HEAD, prio), before(ORD_HEAD, ord));
         let markers: Vec<_> = self.markers.iter().map(|m| (m.id, m.ref_id, place(m.prio, m.ord))).collect();

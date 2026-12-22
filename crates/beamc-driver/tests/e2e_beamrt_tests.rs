@@ -580,6 +580,15 @@ fn e2e_port_signals_are_otps() {
     assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
 }
 
+/// What a port says when its program ends (`e2e_port_eof.erl`): `exit_status` before `eof`.
+/// Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_port_says_the_exit_status_before_eof() {
+    let exe = build_exe("e2e_port_eof", &[e2e_fixture("e2e_port_eof.beam")], "e2e_port_eof", true);
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_port_eof.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
 /// ETS at the edges of its arguments: which specs `ets:select_replace/2` takes, options, default
 /// objects, absent keys, a heir with and without data. Expected = OTP 29.1.2 `erl`.
 #[test]
