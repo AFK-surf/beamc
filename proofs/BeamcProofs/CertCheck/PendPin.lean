@@ -46,6 +46,29 @@ def PendPinned (pw : Nat → Option (BitVec 64)) (ar : BeamcCore.Opt.ssa_sym.sym
     (ps : certcheck_mach.path_check.P) (npin : Nat → Option (BitVec 64)) : Prop :=
   ∀ y, Pend ps y → ∃ k w, ValAt ar y k ∧ pw k = some w ∧ npin y = some w
 
+/-- The prophecy read at the nodes of the arena `ar`: the word of `k` at a leaf `Val k`. -/
+def pwAt (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (pw : Nat → Option (BitVec 64)) (y : Nat) :
+    Option (BitVec 64) :=
+  match ar.nodes.val[y]? with
+  | some (.Val v) => pw v.val
+  | _ => none
+
+/-- `PendPinned` by nodes. -/
+theorem pendPinned_iff {pw : Nat → Option (BitVec 64)} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps : certcheck_mach.path_check.P} {npin : Nat → Option (BitVec 64)} :
+    PendPinned pw ar ps npin ↔ ∀ y, Pend ps y → ∃ w, pwAt ar pw y = some w ∧ npin y = some w := by
+  constructor
+  · intro h y hy
+    obtain ⟨k, w, ⟨v, hv, rfl⟩, h1, h2⟩ := h y hy
+    exact ⟨w, by simp [pwAt, hv, h1], h2⟩
+  · intro h y hy
+    obtain ⟨w, h1, h2⟩ := h y hy
+    unfold pwAt at h1
+    split at h1
+    · rename_i v hv
+      exact ⟨v.val, w, ⟨v, hv, rfl⟩, h1, h2⟩
+    · cases h1
+
 /-- `PendPinned` survives a step that grows the arena and keeps the pending results' pins. -/
 theorem PendPinned.keep {pw : Nat → Option (BitVec 64)} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps : certcheck_mach.path_check.P} {npin npin' : Nat → Option (BitVec 64)}
