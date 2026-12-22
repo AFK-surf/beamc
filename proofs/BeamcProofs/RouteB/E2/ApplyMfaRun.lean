@@ -71,7 +71,8 @@ theorem step_callXret {s s' : State W} {tr : Trace} {r : Std.U8} {n : Std.U32}
 (at the `CmpRI cret, 0`, `cret` holding `beamc_xret`), the `CmpRI`, the untaken `Jcc Eq` and the
 `CallInd cret` (`callXret`) emit nothing and land at the op after the `CallInd` in the same
 function and frames, with the return register holding `x_regs[0]` (the BIF's result), SP and every
-register a call keeps unchanged, the process and the outcome unchanged. -/
+register a call keeps unchanged, the process and the outcome unchanged, and the flags unknown (the
+stub's return forgets them, so the resolver's compare does not reach the op after the call). -/
 theorem xret_tail {s1 s2 s3 s4 : State W} {tr1 tr2 tr3 : Trace} {c : Std.U8} {l n : Std.U32}
     (hcmp : prog.opAt s1.func s1.m.pc = some (.CmpRI c 0#i32))
     (hjcc : prog.opAt s1.func (s1.m.pc + 1) = some (.Jcc .Eq l))
@@ -88,7 +89,8 @@ theorem xret_tail {s1 s2 s3 s4 : State W} {tr1 tr2 tr3 : Trace} {c : Std.U8} {l 
       s4.m.regs arch.retReg = ctxWord abi s1 (.xReg 0) ∧
       s4.m.regs arch.spReg = s1.m.regs arch.spReg ∧
       (∀ q, q ∉ arch.havoc → q ≠ arch.spReg → arch.raReg ≠ some q → q ≠ arch.retReg →
-        s4.m.regs q = s1.m.regs q) := by
+        s4.m.regs q = s1.m.regs q) ∧
+      s4.m.flags = none ∧ s4.m.mulOverflow = none ∧ s4.m.xflags = none := by
   obtain ⟨rfl, rfl⟩ := step_cmpRI hcmp e1
   have hcond : ((s1.m.setFlags (some (s1.m.regs c.val, (0#i32).bv.signExtend 64))).adv).condition .Eq =
       some false := by
@@ -98,11 +100,11 @@ theorem xret_tail {s1 s2 s3 s4 : State W} {tr1 tr2 tr3 : Trace} {c : Std.U8} {l 
   obtain ⟨rfl, m₁, m', post, rpost, rfl⟩ := step_callXret (s := { s1 with m := _ }) hind
     (by simp [MState.adv, MState.setFlags, hx]) hnone e3
   obtain ⟨hsp1, hmem1, hkeep1, hpc1, -, -, -, -⟩ := post
-  obtain ⟨hsp2, hkeep2, -, hpc2, -, -, -, -⟩ := rpost
+  obtain ⟨hsp2, hkeep2, -, hpc2, -, hfl, hmo, hxf⟩ := rpost
   have hctx : ctxWord abi { s1 with m := (((s1.m.setFlags
       (some (s1.m.regs c.val, (0#i32).bv.signExtend 64))).adv).adv) } (.xReg 0) =
       ctxWord abi s1 (.xReg 0) := rfl
-  refine ⟨rfl, rfl, rfl, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_, ?_, ?_⟩
+  refine ⟨rfl, rfl, rfl, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_, ?_, ?_, hfl, hmo, hxf⟩
   · simp only at hpc2 ⊢; rw [hpc2]; simp [MState.adv, MState.setFlags]
   · show m'.regs arch.retReg = _
     rw [hkeep2 _ hrh hrs]
