@@ -223,8 +223,9 @@ structure CutPremises (accepted : Prop) (arch : MachEv.Arch) (abi : MachEv.Abi) 
   ends : accepted → EndsOb arch abi prog tbl runtime code C
   /-- [proved CutWholeBoot.bootOb_whole | needs CUT-P-BOOT, COMPOSE-CUT-TRACE] rule 12: boot. Proved
   for the whole-program instance on a run (`CutWholeBoot.BootObW`, from every function's boot
-  `BootX`; at `X_g` on x86-64 `Top/CutWholeBootOf.bootX_cutCtxOf`). `BootOb` on `machSem` is the
-  bridge's (COMPOSE-CUT-TRACE); a per-function instance (`cutChecked X …`) meets `BootOb` only with
+  `BootX`; at `X_g` on x86-64 `Top/CutWholeBootOf.bootX_cutCtxOf`). The per-run instances
+  give no `BootOb` on `machSem`: the bridge reaches `MachSimAtBoot` by HOP-OF-RUNS, which reads the boot
+  as `CutWholeRuns.Followed.start` and not this field; a per-function instance (`cutChecked X …`) meets `BootOb` only with
   `cert` restricted to `X`'s function. -/
   boot : accepted → BootOb arch abi prog tbl runtime code cert C
   /-- [open LV] liveness `dead`: rule 4 coverage + `MachEv` per-step totality on checked

@@ -26,7 +26,7 @@ past `m` within what is owed, so that step was covered.
 silent for ever after `tr`, with a source that goes on to emit an event after `tr`, has no hop (the
 source cannot move past the event and no rank decreases for ever).
 
-Every field is necessary: a hop as in `HopOfRuns` gives it back.
+By reasoning, not proved here: every field is necessary, a hop as in `HopOfRuns` gives it back.
 -/
 
 namespace BeamcProofs.Top

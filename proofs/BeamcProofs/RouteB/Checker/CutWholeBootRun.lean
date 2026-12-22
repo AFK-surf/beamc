@@ -15,9 +15,13 @@ position `(0, 0)` to the source's initial state, owing nothing.
 * `withProph`: the prophecies are chosen after the run. `WRun` reads only `P`'s machine and
   source, so a run of `P` carries over to `P` with any prophecies (`runWithProph`), and `BootX` does not
   read them either (`bootX_withProph`).
-* `bootRun`: from the per-function boots (`CutWholeBoot.BootX`), for the concrete stack relation
-  (`CutWhole.StackW`): `BootObW`'s two run-level premises are discharged, the cut point by
-  `StartsAt` and the empty stack by `Init` (no frame) and `State.initial` (no continuation).
+* `bootRun`: from the per-function boots (`CutWholeBoot.BootX`), for any relation `Stack` that a boot
+  state gives with no pending caller (`hst`, from `Init` and `BootOk`): `BootObW`'s two run-level
+  premises are discharged, the cut point by `StartsAt`. `Stack` is open so that it can also carry
+  how far the machine's world is ahead of the source's (`BootOk.ahead`), which neither
+  `CutContract` nor `StackW` records (Fable on #2186).
+* `bootRun_stackW`: at `CutWhole.StackW`, where `hst` is `Init` (no frame) and `State.initial` (no
+  continuation).
 
 `CutCompose.BootOb` / `CutDepth.BootObD` ask one `Checked` instance on `machSem` for all boot
 states; the per-run instances give none, so this file states the boot at the instance the bridge
@@ -70,7 +74,36 @@ theorem bootX_withProph {P : WProg World} {mabi : MachEv.Abi} {cert : MachRel.Ce
 
 /-- **The boot of a run**: a run of the whole program that starts at a boot state of a certified
 function is related, at its first position, to the source's initial state, owing nothing. -/
-theorem bootRun (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv.AbiRow)
+theorem bootRun (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
+    (Stack : List (Kont World) → State World → MachEv.State World → Prop)
+    {cert : MachRel.Cert} (hX : BootX P mabi cert)
+    (hcert : ∀ g fc, cert.funcs g = some fc → g < P.nfun)
+    {s0 : MachEv.State World} (hR : StartsAt R s0) {f : Nat} {fc : MachRel.FuncCert}
+    {process : Process World} {args : List FullVal}
+    (init : MachEv.Init P.arch mabi P.prog f s0) (hfc : cert.funcs s0.func = some fc)
+    (boot : Sim.F0.BootOk P.arch mabi P.prog P.runtime s0 fc process args)
+    (safe : SafeFrom (FullSsa.step P.runtime P.code)
+      (State.initial ⟨fc.modAtom, fc.base⟩ process args))
+    (hst : MachEv.Init P.arch mabi P.prog f s0 →
+      Sim.F0.BootOk P.arch mabi P.prog P.runtime s0 fc process args →
+      Stack [] (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0) :
+    ∃ x, RelI (wholeChecked P mabi R Stack) x
+        (State.initial ⟨fc.modAtom, fc.base⟩ process args) (0, 0) ∧
+      oweW P (CutDepth.cutOf x) (State.initial ⟨fc.modAtom, fc.base⟩ process args) (0, 0) = [] := by
+  have hfun : s0.func = f := init.1
+  have hf : f < P.nfun := hcert f fc (hfun ▸ hfc)
+  obtain ⟨e, eC, pin, hc⟩ := hX f s0 fc process args hf init (hfun ▸ hfc) boot safe
+  refine ⟨.atCut (wc (.cut f e)), ?_, oweW_cut P f e _ _⟩
+  show WContract P R Stack (wc (.cut f e)) _ (0, 0)
+  unfold WContract
+  rw [dec_wc]
+  show f < P.nfun ∧ R.Cut 0 ∧ ∃ eC pin ks, CertCheck.CutWalk.CutContract (P.X f) eC pin e _ (R.T.st 0) ∧
+    Stack ks _ (R.T.st 0)
+  rw [hR.st]
+  exact ⟨hf, hR.cut, eC, pin, [], hc, hst init boot⟩
+
+/-- **`bootRun` at the concrete stack relation** `StackW`. -/
+theorem bootRun_stackW (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv.AbiRow)
     {cert : MachRel.Cert} (hX : BootX P mabi cert)
     (hcert : ∀ g fc, cert.funcs g = some fc → g < P.nfun)
     {s0 : MachEv.State World} (hR : StartsAt R s0) {f : Nat} {fc : MachRel.FuncCert}
@@ -81,18 +114,8 @@ theorem bootRun (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : M
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ x, RelI (wholeChecked P mabi R (StackW P mabi row)) x
         (State.initial ⟨fc.modAtom, fc.base⟩ process args) (0, 0) ∧
-      oweW P (CutDepth.cutOf x) (State.initial ⟨fc.modAtom, fc.base⟩ process args) (0, 0) = [] := by
-  have hfun : s0.func = f := init.1
-  have hf : f < P.nfun := hcert f fc (hfun ▸ hfc)
-  have hframes : s0.frames = [] := init.2.2.1
-  obtain ⟨e, eC, pin, hc⟩ := hX f s0 fc process args hf init (hfun ▸ hfc) boot safe
-  refine ⟨.atCut (wc (.cut f e)), ?_, oweW_cut P f e _ _⟩
-  show WContract P R (StackW P mabi row) (wc (.cut f e)) _ (0, 0)
-  unfold WContract
-  rw [dec_wc]
-  show f < P.nfun ∧ R.Cut 0 ∧ ∃ eC pin ks, CertCheck.CutWalk.CutContract (P.X f) eC pin e _ (R.T.st 0) ∧
-    StackW P mabi row ks _ (R.T.st 0)
-  rw [hR.st]
-  exact ⟨hf, hR.cut, eC, pin, [], hc, stackW_nil rfl hframes⟩
+      oweW P (CutDepth.cutOf x) (State.initial ⟨fc.modAtom, fc.base⟩ process args) (0, 0) = [] :=
+  bootRun P mabi R (StackW P mabi row) hX hcert hR init hfc boot safe
+    fun i _ => stackW_nil rfl i.2.2.1
 
 end BeamcProofs.RouteB.Checker.CutWholeBootRun

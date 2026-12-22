@@ -10,8 +10,7 @@ each function's boot is `CutBootOf.bootContract_cutCtxOf`. With `CutWholeBoot.bo
 is the run-level boot of `wholeChecked` (`BootObW`).
 
 Named premises, per function: the optimizer's facts of `X_g`'s source function (`ver`, `fits`, as
-`bootAt_cutCtxOf`); per boot state (`hnat`), `youngLo ≤ heapReg` (BOOT-HEAP-TOP), which the native
-boot gives (`CutBootNative.x86BootState_youngHp`).
+`bootAt_cutCtxOf`). Nothing is asked of a boot state beyond `Init`, `BootOk` and the source's safety.
 -/
 
 open Aeneas Aeneas.Std
@@ -40,22 +39,14 @@ theorem bootX_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram}
     (hPc : P.code = E.code)
     (ver : ∀ g, g < P.nfun → BeamcProofs.Opt.Preserve.VerifiedFacts (d g).lf.ssa)
     (fits : ∀ g, g < P.nfun →
-      BeamcProofs.Opt.FullPassSound.Gvn.instructionCount (d g).lf.ssa.blocks.val < 2 ^ 32)
-    (hnat : ∀ (g : Nat) (s0 : BeamcProofs.Sim.MachEv.State World) (fc : BeamcProofs.Sim.MachRel.FuncCert)
-      (process : Process World) (args : List FullVal), g < P.nfun →
-      BeamcProofs.Sim.MachEv.Init P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog g s0 →
-      BeamcProofs.Sim.F0.BootOk P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog P.runtime s0 fc
-        process args →
-      s0.proc.youngLo.toNat ≤ (s0.m.regs P.arch.heapReg).toNat) :
+      BeamcProofs.Opt.FullPassSound.Gvn.instructionCount (d g).lf.ssa.blocks.val < 2 ^ 32) :
     BootX P BeamcProofs.Sim.F0.AbiWitness.abiReal (certCut low p) := by
   intro g s0 fc process args hg init hfc boot safe
-  have hyh := hnat g s0 fc process args hg init boot
   rw [hX g hg]
   rw [hPa, hPp] at init
   rw [hPa, hPp, hPr] at boot
-  rw [hPa] at hyh
   rw [hPr, hPc] at safe
-  exact bootContract_cutCtxOf (hd g hg) E p t harch (ver g hg) (fits g hg) init hfc boot hyh safe
+  exact bootContract_cutCtxOf (hd g hg) E p t harch (ver g hg) (fits g hg) init hfc boot safe
 
 /-- `CutWholeBootRun.bootRun`'s `hcert`: `certCut` has a record only for the lowered program's
 functions, so `hcert` holds at `nfun = |low.functions|`. -/

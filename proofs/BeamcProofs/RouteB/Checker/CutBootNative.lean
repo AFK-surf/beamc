@@ -5,7 +5,7 @@ import BeamcProofs.Top.NativeBootX86
 # Rule 12 at the native x86-64 boot (BOOT-CTX-ARGS-REPR, BOOT-HEAP-TOP's `hyh`, G7)
 
 `CutBoot.bootAt_cut_ctx` takes `BootCtxArgs` (argument `j ≥ |cArgs|` in the boot state's `ctx`
-x-register word `j - |cArgs|`) beside `BootOk`, and `CutBoot.entryRegions_real` takes `hyh`
+x-register word `j - |cArgs|`) beside `BootOk`, and `BootRegion.entry_regionFacts_heapReg` takes `hyh`
 (`youngLo ≤ heapReg` at the boot state). This file derives both at the state the runtime enters
 compiled code with on x86-64 (`Top.x86BootState`: G1's `BootEnteredCore` after the x-entry stub):
 
@@ -33,7 +33,7 @@ open BeamcProofs.RouteB.Checker.CutBoot
 variable {W : Type}
 
 /-- **`hyh` at the x86-64 boot** (BOOT-HEAP-TOP): `youngLo ≤ heapReg` at `x86BootState`, the premise
-of `CutBoot.entryRegions_real` / `BootRegion.entry_regionFacts_heapReg`. -/
+of `BootRegion.entry_regionFacts_heapReg` (`CutBoot.entryRegions_real` reads it off `Init`). -/
 theorem x86BootState_youngHp {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
     {args : List FullVal} {process : Process W} {x : BeamcProofs.Sim.X86St} {proc : Proc W}
     {lo top : BitVec 64}

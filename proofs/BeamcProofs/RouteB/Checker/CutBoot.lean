@@ -79,16 +79,17 @@ def EntryRegions (X : CutCtx World) (s0 : BeamcProofs.Sim.MachEv.State World) (s
     ∃ Zn, BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st ∧ BeamcProofs.CertCheck.ZonesIn.ZonesAt X.arch X.mabi X.prog s0 Zn
 
 /-- **`EntryRegions` on the real ABI** from P3's `BootRegion.entry_regionFacts_heapReg` (the
-machine's own zones, heap top at the heap register; BOOT-HEAP-TOP): the boot state's `Init`,
-`youngLo ≤ heapReg` (`BootRegion.boot_youngHp` at `bootView`) and the checker ABI's stack window
-(`hlo0` / `hhi`: ENTRY-STACK-WINDOW, the `cut_abi` call site; `hra`: `raPush ≤ 8`). -/
+machine's own zones, heap top at the heap register; BOOT-HEAP-TOP): the boot state's `Init`, whose
+`Separated` has `youngLo ≤ heapReg` as its last part, and the checker ABI's stack window (`hlo0` / `hhi`: ENTRY-STACK-WINDOW, the `cut_abi` call site; `hra`: `raPush ≤ 8`). -/
 theorem entryRegions_real {X : CutCtx World} {f : Nat} {s0 : BeamcProofs.Sim.MachEv.State World}
     (init : BeamcProofs.Sim.MachEv.Init X.arch BeamcProofs.Sim.F0.AbiWitness.abiReal X.prog f s0)
-    (hyh : s0.proc.youngLo.toNat ≤ (s0.m.regs X.arch.heapReg).toNat)
     (hlo0 : 0 ≤ X.abi.stack_lo.val) (hhi : X.abi.stack_hi.val ≤ X.arch.raPush)
     (hra : X.arch.raPush ≤ 8) (hm : X.mabi = BeamcProofs.Sim.F0.AbiWitness.abiReal) :
     EntryRegions X s0 (s0.m.regs X.arch.spReg) s0.proc.ctxAddr := by
   intro E ρ st hsp hctx hroom htags hlo hhi'
+  have hyh : s0.proc.youngLo.toNat ≤ (s0.m.regs X.arch.heapReg).toNat := by
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, sep⟩ := init.entry
+    exact sep.2.2.2
   rw [hm]
   exact BeamcProofs.CertCheck.ZonesIn.entry_regionFacts_zonesIn init hyh
     init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.1 (le_refl _) hsp hctx

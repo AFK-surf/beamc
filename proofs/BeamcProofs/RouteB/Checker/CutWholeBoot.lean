@@ -20,7 +20,8 @@ index is the whole-program cut `cut g e` of the boot function `g = s0.func` at i
 
 Named premises of `BootObW` (the run's and the stack relation's, not the boot's): the boot index is a
 cut point of the run (`R.Cut k.1`) and the stack relation holds of no pending caller at the boot
-(`Stack [] σs s0`, CUT-P-CALLEE's base case).
+(`Stack [] σs s0`, CUT-P-CALLEE's base case). `CutWholeBootRun.bootRun` discharges both, for a run
+that starts at the boot state (`StartsAt`); at the stack relation `StackW`, `bootRun_stackW`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.CutWholeBoot
