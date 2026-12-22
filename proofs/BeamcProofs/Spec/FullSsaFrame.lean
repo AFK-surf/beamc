@@ -405,7 +405,8 @@ theorem callFun_eq (runtime : Runtime World) (exports : Exports) (funs : FunEntr
 def fWaitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (timeout : FullVal) :
     FrameOut World :=
   match timeoutValue runtime timeout with
-  | none => unwindFrame s.process ⟨.error, .tuple [.atom runtime.timeoutValueAtom, timeout], .nil⟩ s.frame
+  | none => unwindFrame { s.process with mailbox := s.process.mailbox.reset }
+      ⟨.error, .atom runtime.timeoutValueAtom, .nil⟩ s.frame
   | some duration =>
     if duration = some 0 then
       .ofState [] { s.advance with process := { s.process with mailbox := s.process.mailbox.reset } }

@@ -125,7 +125,7 @@ fn every_event_is_recorded() {
         let one = |p: &mut Process, what: &dyn Fn(&mut Process), event: Event| {
             assert_eq!(observe(p, what).1.events, [event]);
         };
-        one(p, &|p| assert!(scheduler::send(Some(p), other, Eterm::small(5), false).is_ok()), Event::Sent("5".into()));
+        one(p, &|p| assert!(scheduler::send(Some(p), other, Eterm::small(5), false).is_ok()), Event::Sent(show(other), "5".into()));
         let own_pid = bif::lookup(crate::atom!("erlang"), crate::atom!("self"), 0).unwrap();
         one(p, &|p| assert!(bif::call(p, own_pid, &[]).is_ok()), Event::Builtin("erlang:self/0".into()));
         p.mbox.push(OwnedTerm::immediate(Eterm::small(6)), false);
@@ -147,8 +147,8 @@ fn every_event_is_recorded() {
 /// what asks whether an atom is there, or how many there are, tells, and none of it is admitted. Any other new atom
 /// counts.
 fn observe_naming<R>(p: &mut Process, f: impl FnOnce(&mut Process) -> R) -> (R, Seen) {
-    const OWN_WORDS: [&str; 10] =
-        ["-fun-", "apply", "erl_erts_errors", "error_info", "infinity", "line", "module", "noproc", "process", "DOWN"];
+    const OWN_WORDS: [&str; 11] =
+        ["badsig", "-fun-", "apply", "erl_erts_errors", "error_info", "infinity", "line", "module", "noproc", "process", "DOWN"];
     let before = crate::atom::count();
     let (result, mut seen) = observe(p, f);
     let own = |id| {
@@ -237,6 +237,7 @@ fn quiet(p: &mut Process, key: &str, thunk: *const (), args: [u64; 3], events: &
     let young = heap(p, top);
     let (result, seen) = observe_naming(p, |p| call(p, thunk, args));
     if !row.collects {
+        assert_eq!(p.heap.young.start() as usize, young.0, "{key} collects nothing and has another young heap");
         assert!(p.ctx.heap_top as usize >= top);
         assert!(heap(p, top) == young, "{key} collects nothing and changed the young heap");
     }
@@ -520,7 +521,8 @@ fn receiving_does_nothing_else() {
                 assert_eq!(show(Eterm(taken)), "{2}");
                 scan(p, 0, 0);
                 assert_eq!(p.mbox.terms().collect::<Vec<_>>(), [Eterm::small(1)]);
-                // With no message looked at there is none to take, and no event.
+                // With no message looked at there is none to go on from, and none to take.
+                assert_eq!(quiet(p, "recvNext", beamrt_recv_next_thunk as *const (), [0; 3], &[], &[]), 0);
                 assert_eq!(quiet(p, "RecvRemove", beamrt_recv_remove_thunk as *const (), [0; 3], &[], &[]), abi::TERM_THE_NON_VALUE);
                 scan(p, 0, 0);
             }
@@ -884,10 +886,22 @@ fn send_sends_and_does_nothing_else() {
         signals_waiting(p, other);
         let send = beamrt_send_thunk as *const ();
         let message = heap::make_tuple(p, &[Eterm::OK, Eterm::small(1)]);
-        let sent = || Event::Sent("{ok,1}".into());
-        assert_eq!(quiet(p, "Send", send, [other.0, message.0, 0], &[sent()], &["processes"]), message.0);
+        let sent = |dest| Event::Sent(show(dest), "{ok,1}".into());
+        assert_eq!(quiet(p, "Send", send, [other.0, message.0, 0], &[sent(other)], &["processes"]), message.0);
         let dead = Eterm::from_pid(u64::MAX >> 10);
-        assert_eq!(quiet(p, "Send", send, [dead.0, message.0, 0], &[sent()], &[]), message.0);
+        assert_eq!(quiet(p, "Send", send, [dead.0, message.0, 0], &[sent(dead)], &[]), message.0);
+        // To a name the event is to the name.
+        let name = crate::atom!("rt_calls_name");
+        assert!(scheduler::register_name(name, other));
+        assert_eq!(quiet(p, "Send", send, [name.0, message.0, 0], &[sent(name)], &["processes"]), message.0);
+        // What is sent to oneself waits in one's own queue, and so does what a port has to say of a message
+        // it does not take.
+        let port = Eterm::from_port(p.ports[0]);
+        for dest in [p.pid(), port] {
+            let (answer, seen) = observe_naming(p, |p| call(p, send, [dest.0, message.0, 0]));
+            assert_eq!((answer, seen.events), (message.0, vec![sent(dest)]));
+            assert_eq!(seen.changed, ["signals"], "{}", show(dest));
+        }
         assert_eq!(quiet(p, "Send", send, [Eterm::OK.0, message.0, 0], &[], &[]), abi::TERM_THE_NON_VALUE);
         // The trace is raw: where the call was made, in `call_thunk`, and no frame of compiled code above.
         assert_eq!(Eterm(p.ctx.exc_trace), Eterm::NIL);
@@ -900,7 +914,7 @@ fn send_sends_and_does_nothing_else() {
             yield_slice(p);
         }
         // SAFETY: the only scheduler runs this process.
-        assert_eq!(unsafe { received.proc_mut() }.mbox.terms().map(show).collect::<Vec<_>>(), ["{ok,1}"]);
+        assert_eq!(unsafe { received.proc_mut() }.mbox.terms().map(show).collect::<Vec<_>>(), ["{ok,1}", "{ok,1}"]);
     });
 }
 
@@ -991,8 +1005,23 @@ fn a_pending_exit_stays() {
         let ((), seen) = observe(p, scheduler::fetch_signals);
         assert_eq!((seen.events.as_slice(), seen.changed.as_slice()), ([].as_slice(), ["exit", "signals"].as_slice()));
         let later = crate::mailbox::ExitKind::Direct { kill_self_on_normal: false };
-        scheduler::push_signal(&me, Signal::Exit { from: other, reason: OwnedTerm::immediate(Eterm::OK), kind: later }, false);
+        // Nor does anything that comes after it become a message: to its senders the process has ended.
+        p.trap_exit = true;
+        p.aliases.push((1, true));
+        p.monitor_aliases.push((1, crate::process::AliasMode::Reply));
+        p.monitors.push(MonEntry::Out { ref_id: 3, target: other, registered_name: None, priority: false });
+        let term = || OwnedTerm::immediate(Eterm::OK);
+        scheduler::push_signal(&me, Signal::Exit { from: other, reason: term(), kind: later }, false);
+        scheduler::push_signal(&me, Signal::AliasMsg { alias: 1, msg: term() }, false);
+        scheduler::push_signal(&me, Signal::PrioMsg { alias: 1, msg: term() }, true);
+        scheduler::push_signal(&me, Signal::MonitorDown { ref_id: 3, reason: term() }, false);
+        scheduler::send(None, p.pid(), Eterm::OK, false).ok().unwrap();
         scheduler::fetch_signals(p);
+        assert_eq!(p.mbox.terms().map(show).collect::<Vec<_>>(), [""; 0]);
+        // Nor is anything gone that such a message would have told of: the monitor, an alias.
+        assert!(p.monitors.iter().any(|m| matches!(m, MonEntry::Out { ref_id: 3, .. })));
+        assert_eq!(p.aliases, [(1, true)]);
+        p.trap_exit = false;
         for i in 0..2 {
             p.mbox.push(OwnedTerm::immediate(Eterm::small(i)), false);
         }
@@ -1005,7 +1034,7 @@ fn a_pending_exit_stays() {
             ("BifCmp", beamrt_bif_cmp_thunk as *const (), [one, one, 0], &[], &[]),
             ("recvNext", beamrt_recv_next_thunk as *const (), [0; 3], &[], &["mailbox_scan"]),
             ("RecvRemove", beamrt_recv_remove_thunk as *const (), [0; 3], &[Event::Received("1".into())], &["mailbox", "mailbox_scan"]),
-            ("Send", beamrt_send_thunk as *const (), [other.0, one, 0], &[Event::Sent("1".into())], &["processes"]),
+            ("Send", beamrt_send_thunk as *const (), [other.0, one, 0], &[Event::Sent(show(other), "1".into())], &["processes"]),
         ];
         let mut stay: Vec<_> = lean_rows().into_iter().filter(|row| !row.may_exit).map(|row| row.key).collect();
         stay.sort();
@@ -1059,9 +1088,8 @@ fn an_exit_that_has_arrived_is_what_the_next_fetch_brings() {
             // Where the first does not end the process it is ignored or, trapping exits, a message; the second is
             // then the one that does, or a message too.
             match (want, trap) {
-                (Some(want), false) => assert_eq!((pending.as_deref(), messages.len()), (Some(want), 1)),
-                // (The second exit still becomes a message here, which no process sees in OTP.)
-                (Some(want), true) => assert_eq!((pending.as_deref(), messages[0].as_str()), (Some(want), "1")),
+                // (Of what comes after the one that ends it nothing becomes a message, the second exit included.)
+                (Some(want), _) => assert_eq!((pending.as_deref(), messages), (Some(want), vec!["1".to_owned()])),
                 (None, false) => assert_eq!((pending.as_deref(), messages.len()), (Some("second"), 2)),
                 (None, true) => assert_eq!((pending, messages.len()), (None, 5)),
             }
@@ -1263,6 +1291,32 @@ fn an_arrival_is_all_that_looking_and_waiting_bring() {
             arrive(p, 3);
         }
         assert_eq!(p.mbox.terms().map(show).collect::<Vec<_>>(), ["1", "2", "3"]);
+        // Everything there is comes in one look, in its order.
+        clear_signals(p);
+        for i in [5, 6, 7] {
+            arrive(p, i);
+        }
+        let (found, seen) = look(p, peek, [0; 3]);
+        assert_eq!((found, seen.events), (Eterm::small(5).0, vec![]));
+        assert_eq!(seen.changed, ["mailbox", "mailbox_scan", "signals"]);
+        assert_eq!(seen.after.0["mailbox"], "[\"5\", \"6\", \"7\"]");
+        // A priority message is fetched although there is one to look at, and found before it; one to an
+        // alias that is no more is dropped. An exit signal stays pending, as there is a message to look at, and
+        // what comes after it is dropped. (With no message the process ends, and the look does not return.)
+        p.aliases.push((1, true));
+        let me = scheduler::lookup(p.id).unwrap();
+        for alias in [2, 1] {
+            let msg = OwnedTerm::immediate(Eterm::small(7 + alias as i64));
+            scheduler::push_signal(&me, Signal::PrioMsg { alias, msg }, true);
+        }
+        scheduler::push_signal(&me, killing(p.pid()), false);
+        arrive(p, 9);
+        let (found, seen) = look(p, peek, [0; 3]);
+        assert_eq!((found, seen.events), (Eterm::small(8).0, vec![]));
+        assert_eq!(seen.changed, ["exit", "mailbox", "mailbox_scan", "signals"]);
+        assert_eq!(p.mbox.terms().map(show).collect::<Vec<_>>(), ["8", "5", "6", "7"]);
+        assert_eq!(p.pending_exit.take().unwrap().term, crate::atom!("killed"));
+        p.aliases.clear();
         // One that arrives while the process waits ends the wait.
         clear_signals(p);
         let me = p.pid();
@@ -1271,9 +1325,8 @@ fn an_arrival_is_all_that_looking_and_waiting_bring() {
         assert_eq!(answer, 0);
         assert_eq!(seen.events, [Event::SwitchedOut(crate::process::Y_WAIT)]);
         assert_eq!(seen.after.0["mailbox"], "[\"4\"]");
-        for item in ["recv_timer", "wait_generation", "timer_wheel", "mailbox"] {
-            assert!(seen.changed.contains(&item), "{item}: the timer runs until the message is taken");
-        }
+        // The sender is no more, and the timer runs until the message is taken.
+        assert_eq!(seen.changed, ["mailbox", "processes", "recv_timer", "timer_wheel", "wait_generation"]);
     });
 }
 

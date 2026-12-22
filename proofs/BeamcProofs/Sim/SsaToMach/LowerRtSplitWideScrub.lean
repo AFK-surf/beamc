@@ -587,7 +587,8 @@ theorem waitTimeout_state (runtime : Runtime World) {s : State World} (inv : Inv
   have pr : (state In F s).process = s.process := rfl
   rw [pr]
   split
-  · exact raise_state inv.frame inv.stack _
+  · exact raise_state (s := { s with process := { s.process with mailbox := s.process.mailbox.reset } })
+      inv.frame inv.stack _
   · split
     · simp only [step, state, frame, State.advance, State.atPc]
       rw [regs_same adv]

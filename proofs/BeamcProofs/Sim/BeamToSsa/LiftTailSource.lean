@@ -614,7 +614,7 @@ private theorem wait_results {source : LiftGuard.SourceProgram} {raw folded : St
     Results source (waitTimeout runtime raw resume time) (waitTimeout runtime folded resume time) := by
   simp only [waitTimeout, related.process]
   cases timeoutValue runtime time with
-  | none => exact related.raise _
+  | none => exact (related.withProcess _).raise _
   | some duration =>
     dsimp only
     split

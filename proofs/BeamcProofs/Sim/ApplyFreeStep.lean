@@ -322,15 +322,11 @@ theorem bifStep_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runti
 
 theorem mailbox_enqueue {mb : Mailbox} (h : mb.ApplyFree names) (prio : Bool) {v : FullVal}
     (hv : v.ApplyFree names) : (mb.enqueue prio v).ApplyFree names := by
-  refine ⟨fun m hm => ?_, fun m hm => ?_⟩
-  · simp only [Mailbox.enqueue, List.mem_append, List.mem_singleton] at hm
-    rcases hm with hm | rfl
-    · exact h.1 m hm
-    · exact hv
-  · simp only [Mailbox.enqueue] at hm
-    split at hm
-    · cases hm
-    · exact h.2 m hm
+  refine ⟨fun m hm => ?_, h.2⟩
+  simp only [Mailbox.enqueue, List.mem_append, List.mem_singleton] at hm
+  rcases hm with hm | rfl
+  · exact h.1 m hm
+  · exact hv
 
 theorem mailbox_enqueueAll :
     ∀ (msgs : List (Bool × FullVal)) {mb : Mailbox}, mb.ApplyFree names →
@@ -597,10 +593,13 @@ theorem callFun_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runti
 
 theorem waitTimeout_applyFree {runtime : Runtime World} (harr : ArrivalsApplyFree names runtime)
     {s : State World} (h : State.ApplyFree names s) (resume : Nat) {timeout : FullVal}
-    (ht : timeout.ApplyFree names) : StepApplyFree names (waitTimeout runtime s resume timeout) := by
+    (_ht : timeout.ApplyFree names) : StepApplyFree names (waitTimeout runtime s resume timeout) := by
   unfold waitTimeout
   cases hto : timeoutValue runtime timeout with
-  | none => exact raise_applyFree h ⟨af_pair (.atom _) ht, .nil⟩
+  | none =>
+    exact raise_applyFree
+      (s := { s with process := { s.process with mailbox := s.process.mailbox.reset } })
+      ⟨h.1, h.2.1, mailbox_af_reset' h.2.2⟩ ⟨.atom _, .nil⟩
   | some duration =>
     try dsimp only
     by_cases h0 : duration = some 0
@@ -800,14 +799,14 @@ theorem extPrim_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runti
   | .bsTestTail w, args, _, ha, hmb, htr => by
     simp only [ExtPrim.eval] at htr ⊢
     exact prim_ok hbif hsend caller (op := .bsTestTail w) trivial ha hmb htr
-  | .checkTimeout, args, _, ha, hmb, _ => by
+  | .checkTimeout, args, _, _, hmb, _ => by
     unfold ExtPrim.eval
     split
     all_goals first
       | trivial
       | (split
          · exact ⟨fun _ h => (by cases h), hmb⟩
-         · exact ⟨⟨af_pair (.atom _) (ha _ (by simp)), .nil⟩, hmb⟩)
+         · exact ⟨⟨.atom _, .nil⟩, mailbox_af_reset' hmb⟩)
   | .raise _, args, _, ha, hmb, _ => by
     unfold ExtPrim.eval
     split

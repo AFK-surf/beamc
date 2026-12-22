@@ -322,42 +322,75 @@ theorem push_end_ok {p p' : mach_verify.segprod.Prod} {e : opt_verify.seg.SegEnd
 
 /-! ## `Ext`: what a producer call keeps -/
 
-/-- **A producer call extends its state**: the old steps are kept (`Mono`) and the register
-conventions, label table, cut table and frame are untouched. -/
+/-- **A producer call only appends ends**, at most one per step it pushes: the new ends' steps are
+new steps, in strictly increasing order. (That such a step is an `End`, and that every `End` step has
+an end, is true of the Rust and not stated here.) -/
+def EndsExt (p p' : mach_verify.segprod.Prod) : Prop :=
+  ∃ new, p'.ends.val = p.ends.val ++ new ∧
+    (∀ x ∈ new, p.steps.val.length ≤ x.1.val ∧ x.1.val < p'.steps.val.length) ∧
+    new.Pairwise (fun a b => a.1.val < b.1.val)
+
+/-- No end added. -/
+theorem EndsExt.same {p p' : mach_verify.segprod.Prod} (h : p'.ends = p.ends) : EndsExt p p' :=
+  ⟨[], by simp [h], by simp, List.Pairwise.nil⟩
+
+theorem EndsExt.trans {p1 p2 p3 : mach_verify.segprod.Prod} (h1 : EndsExt p1 p2) (h2 : EndsExt p2 p3)
+    (l1 : p1.steps.val.length ≤ p2.steps.val.length) (l2 : p2.steps.val.length ≤ p3.steps.val.length) :
+    EndsExt p1 p3 := by
+  obtain ⟨n1, e1, b1, s1⟩ := h1
+  obtain ⟨n2, e2, b2, s2⟩ := h2
+  refine ⟨n1 ++ n2, by rw [e2, e1, List.append_assoc], fun x hx => ?_,
+    List.pairwise_append.mpr ⟨s1, s2, fun a ha b hb => ?_⟩⟩
+  · rcases List.mem_append.mp hx with hx | hx
+    · have := b1 x hx; omega
+    · have := b2 x hx; omega
+  · have := b1 a ha
+    have := b2 b hb
+    show a.1.val < b.1.val
+    omega
+
+/-- **A producer call extends its state**: the old steps are kept (`Mono`), the register
+conventions, label table, cut table and frame are untouched, and ends are only appended
+(`EndsExt`). -/
 structure Ext (p p' : mach_verify.segprod.Prod) : Prop where
   mono : Mono p.steps.val p'.steps.val
   rest : Rest p p'
+  ends : EndsExt p p'
 
-theorem Ext.refl (p : mach_verify.segprod.Prod) : Ext p p := ⟨Mono.refl _, Rest.refl p⟩
+theorem Ext.refl (p : mach_verify.segprod.Prod) : Ext p p := ⟨Mono.refl _, Rest.refl p, .same rfl⟩
 
 theorem Ext.trans {p1 p2 p3 : mach_verify.segprod.Prod} (h1 : Ext p1 p2) (h2 : Ext p2 p3) :
     Ext p1 p3 :=
   ⟨h1.mono.trans h2.mono, ⟨h2.rest.ri.trans h1.rest.ri, h2.rest.labelPos.trans h1.rest.labelPos,
-    h2.rest.isCut.trans h1.rest.isCut, h2.rest.frame.trans h1.rest.frame⟩⟩
+    h2.rest.isCut.trans h1.rest.isCut, h2.rest.frame.trans h1.rest.frame⟩,
+    h1.ends.trans h2.ends h1.mono.length h2.mono.length⟩
 
 theorem push_step_ext {p p' : mach_verify.segprod.Prod} {kind : StepKind}
     {writes : alloc.vec.Vec opt_verify.seg.Write} {r : core.result.Result U32 U16}
     (h : mach_verify.segprod.push_step p kind writes = ok (r, p')) : Ext p p' := by
-  rcases push_step_ok h with ⟨-, rfl⟩ | ⟨i, -, -, hs, hr, -⟩
+  rcases push_step_ok h with ⟨-, rfl⟩ | ⟨i, -, -, hs, hr, he⟩
   · exact Ext.refl _
-  · exact ⟨by rw [hs]; exact Mono.append _ _, hr⟩
+  · exact ⟨by rw [hs]; exact Mono.append _ _, hr, .same he⟩
 
 theorem link_ext {p p' : mach_verify.segprod.Prod} {first prev i first' : U32}
     (h : mach_verify.segprod.link p first prev i = ok (p', first')) : Ext p p' := by
-  obtain ⟨m, -, r, -⟩ := link_mono h
-  exact ⟨m, r⟩
+  obtain ⟨m, -, r, e⟩ := link_mono h
+  exact ⟨m, r, .same e⟩
 
 theorem set_arm_ext {p p' : mach_verify.segprod.Prod} {b : U32} {thenArm : Bool} {tgt : U32}
     (h : mach_verify.segprod.set_arm p b thenArm tgt = ok p') : Ext p p' := by
-  obtain ⟨m, -, r, -⟩ := set_arm_mono h
-  exact ⟨m, r⟩
+  obtain ⟨m, -, r, e⟩ := set_arm_mono h
+  exact ⟨m, r, .same e⟩
 
 theorem push_end_ext {p p' : mach_verify.segprod.Prod} {e : opt_verify.seg.SegEnd}
     {r : core.result.Result U32 U16}
     (h : mach_verify.segprod.push_end p e = ok (r, p')) : Ext p p' := by
-  rcases push_end_ok h with ⟨-, rfl⟩ | ⟨i, -, -, hs, hr, -⟩
+  rcases push_end_ok h with ⟨-, rfl⟩ | ⟨i, -, hi, hs, hr, he⟩
   · exact Ext.refl _
-  · exact ⟨by rw [hs]; exact Mono.append _ _, hr⟩
+  · refine ⟨by rw [hs]; exact Mono.append _ _, hr, [(i, e)], he, fun x hx => ?_,
+      List.pairwise_singleton _ _⟩
+    rw [List.mem_singleton.mp hx, hs]
+    simp [hi]
 
 /-- **`push_edge`** (the `Edge` end after `edge_offset`'s frame check) extends the producer. -/
 theorem push_edge_ext {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -372,14 +405,14 @@ theorem push_edge_ext {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
 
 /-- Updating fields the producer's steps do not live in. -/
 theorem Ext.resolved (p : mach_verify.segprod.Prod) (x : Option (U32 × U32 × U32)) :
-    Ext p { p with resolved := x } := ⟨Mono.refl _, ⟨rfl, rfl, rfl, rfl⟩⟩
+    Ext p { p with resolved := x } := ⟨Mono.refl _, ⟨rfl, rfl, rfl, rfl⟩, .same rfl⟩
 
 theorem Ext.excBranches (p : mach_verify.segprod.Prod) (v : alloc.vec.Vec U32) :
-    Ext p { p with exc_branches := v } := ⟨Mono.refl _, ⟨rfl, rfl, rfl, rfl⟩⟩
+    Ext p { p with exc_branches := v } := ⟨Mono.refl _, ⟨rfl, rfl, rfl, rfl⟩, .same rfl⟩
 
 /-- The packed-MFA resolver record (#1771's `CallFunc THUNK_APPLY_MFA_PACKED`). -/
 theorem Ext.resolvedPos (p : mach_verify.segprod.Prod) (x : Option (U32 × U32 × U32)) (pos : Usize) :
-    Ext p { p with resolved := x, resolver_pos := pos } := ⟨Mono.refl _, ⟨rfl, rfl, rfl, rfl⟩⟩
+    Ext p { p with resolved := x, resolver_pos := pos } := ⟨Mono.refl _, ⟨rfl, rfl, rfl, rfl⟩, .same rfl⟩
 
 
 /-- **`push_rt_clobbers`** appends one `Float` clobber step and links it. -/
@@ -449,7 +482,7 @@ theorem call_ind_ext {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
     | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
     | (split at hx))
   all_goals first
-    | (cases Result.ok_injective hx; exact ⟨Mono.refl _, ⟨rfl, rfl, rfl, rfl⟩⟩)
+    | (cases Result.ok_injective hx; exact ⟨Mono.refl _, ⟨rfl, rfl, rfl, rfl⟩, .same rfl⟩)
     | (simp at hx)
 
 /-! ## `ext_auto`: peeling a producer call down to its results
@@ -468,7 +501,7 @@ theorem Ext.setKind {p : mach_verify.segprod.Prod} {i : Usize} {ss : SymStep}
     (hsk : skel ss.kind = skel sk) :
     Ext p { p with steps := back { ss with kind := sk } } := by
   obtain ⟨hlt, hss, hset⟩ := index_mut_elem hidx
-  refine ⟨?_, ⟨rfl, rfl, rfl, rfl⟩⟩
+  refine ⟨?_, ⟨rfl, rfl, rfl, rfl⟩, .same rfl⟩
   show Mono p.steps.val (back _).val
   rw [hset]
   refine Mono.set fun a ha => ?_

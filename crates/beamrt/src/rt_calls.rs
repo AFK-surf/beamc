@@ -54,8 +54,8 @@ pub(crate) enum Event {
     SwitchedOut(u64),
     /// `evRecv`, with the message.
     Received(String),
-    /// `evSend`, with the message.
-    Sent(String),
+    /// `evSend`, with the destination as it was given and the message.
+    Sent(String, String),
     /// `evBif`.
     Builtin(String),
     /// `evExit`, `evReturn`.

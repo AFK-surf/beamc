@@ -369,7 +369,7 @@ theorem waitTimeout_inv (runtime : Runtime World) {program : SourceProgram} (s :
     (clear : s.frame.caught = none) : InvResult program (waitTimeout runtime s resume timeout) := by
   unfold waitTimeout
   split
-  · exact raise_inv s _ inv
+  · exact raise_inv _ _ (inv.process _)
   · split
     · exact inv.same clear rfl rfl rfl rfl
     · split

@@ -75,11 +75,19 @@ fn gzip(raw: &[u8]) -> Vec<u8> {
 #[test]
 fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
-    // The narrow certified build accepts only the F0 fragment (`ssa::program::check_narrow`).
-    let raws: Vec<Vec<u8>> = ["f0/f0.beam"]
-        .iter()
-        .map(|n| std::fs::read(root.join(n)).expect("fixture"))
-        .collect();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    // Programs of the fragment the narrow certified build accepts (`ssa::program::check_narrow`).
+    let raws: Vec<Vec<u8>> = [
+        root.join("f0/f0.beam"),
+        root.join("f0lit/f0lit.beam"),
+        root.join("twinlit/twinlit.beam"),
+        fixtures.join("e2e_fixtures/e2e_family_none.beam"),
+        fixtures.join("e2e_fixtures/cache_const/v1/e2e_cache_const.beam"),
+        fixtures.join("popular_apps_fixtures/otp/math.beam"),
+    ]
+    .iter()
+    .map(|n| std::fs::read(n).expect("fixture"))
+    .collect();
 
     // The selection gate runs inside core (`check_program_strict`): a program with a function
     // it does not accept fails there, in the driver as in core.
@@ -93,6 +101,20 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
             let b = driver(&refs, oracle);
             results.push((a, b, core(&refs, oracle)));
         }
+    }
+
+    // An accepted program of several modules, in two input orders and partly gzip-compressed: core's
+    // image of the modules in canonical order.
+    let accepted_multi = [&raws[0], &raws[1], &raws[2], &raws[5]];
+    let modules: Vec<_> = accepted_multi.iter().map(|r| decode_module(r).unwrap()).collect();
+    let canonical: Vec<&[u8]> =
+        beamc_driver::canonical_module_order(&modules).iter().map(|&i| accepted_multi[i].as_slice()).collect();
+    let zipped = gzip(accepted_multi[1]);
+    let forward: Vec<&[u8]> =
+        accepted_multi.iter().enumerate().map(|(i, r)| if i == 1 { &zipped[..] } else { &r[..] }).collect();
+    let backward: Vec<&[u8]> = forward.iter().rev().copied().collect();
+    for oracle in [true, false] {
+        results.push((driver(&forward, oracle), driver(&backward, oracle), core(&canonical, oracle)));
     }
 
     // A multi-module program, given in two different input orders and partly gzip-compressed.
@@ -165,20 +187,12 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
     let written = results.iter().map(|(a, b, c)| usize::from(a.is_ok()) + usize::from(b.is_ok()) + usize::from(c.is_ok())).sum::<usize>();
     assert_eq!(checked as usize, written, "a certified write_object checks the object's tables");
 
-    let mut accepted = 0usize;
-    let mut refused = 0usize;
     for (i, (a, b, c)) in results.iter().enumerate() {
         assert_eq!(a, b, "build {i}: the same result across two runs");
         same_as_core(a, c, &format!("build {i}"));
-        if c.is_ok() {
-            accepted += 1;
-        } else {
-            refused += 1;
-        }
+        // Every one is a program core accepts, so each byte comparison ran.
+        assert!(c.is_ok(), "build {i}: core refuses it: {:?}", c.as_ref().err());
     }
-    eprintln!("certified builds: {accepted} accepted, {refused} refused by core");
-    // The F0 sample is accepted by the gate, so the byte comparison runs at least once.
-    assert!(accepted > 0, "no certified build was accepted: the image comparison never ran");
     assert!(native_cached.is_err(), "--certified with a cache must fail (native)");
     assert!(whole_cached.is_err(), "--certified with a cache must fail (whole-program CAS)");
     // The OTP boot entry (`init:boot/1`, deferred on_load) is not refused for the entry itself:

@@ -1413,11 +1413,12 @@ fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: boo
             let t = x(p, 0);
             let ok = t == crate::atom!("infinity")
                 || t.as_small().is_some_and(|v| (0..=0xFFFF_FFFF).contains(&v));
-            return if ok {
-                1
-            } else {
-                err_tag(p, crate::atom!("timeout_value"), t)
-            };
+            if ok {
+                return 1;
+            }
+            // The scan ends here: the next `receive` starts from the first message.
+            p.mbox.reset();
+            return err(p, Exc::error(crate::atom!("timeout_value")));
         }
         OP_RECV_TIMEOUT => {
             recv_timeout(p);

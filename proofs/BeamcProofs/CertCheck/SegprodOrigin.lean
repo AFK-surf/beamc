@@ -308,9 +308,9 @@ theorem walk_orig {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {t : mach_veri
 theorem set_arm_orig {p p' : mach_verify.segprod.Prod} {ar : XA} {b : U32} {thenArm : Bool}
     {tgt : U32} (h : mach_verify.segprod.set_arm p b thenArm tgt = ok p')
     (o : Orig mf sigs atoms p.steps.val ar) : Orig mf sigs atoms p'.steps.val ar ∧ Ext p p' := by
-  obtain ⟨m, len, r, -⟩ := set_arm_mono h
+  obtain ⟨m, len, r, e⟩ := set_arm_mono h
   exact ⟨o.extend mf sigs atoms m (Grows.refl _) (fun j a lo ha => by
-    have := (List.getElem?_eq_some_iff.mp ha).1; omega), ⟨m, r⟩⟩
+    have := (List.getElem?_eq_some_iff.mp ha).1; omega), ⟨m, r, .same e⟩⟩
 
 /-- The task stack reload keeps no producer state: it only moves tasks. -/
 theorem run_tasks_loop0_body_orig

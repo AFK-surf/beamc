@@ -107,6 +107,8 @@ E2E_CASES = [
         invocations=(Invocation(expected=E2E / "e2e_process_info_items.expected"),)),
     e2e("e2e_copy_shared_orders_the_keys_of_literal_maps", "e2e_copy_shared_literals",
         invocations=(Invocation(expected=E2E / "e2e_copy_shared_literals.expected"),)),
+    e2e("e2e_invalid_receive_timeouts_fail_as_otp", "e2e_timeout_value",
+        invocations=(Invocation(expected=E2E / "e2e_timeout_value.expected"),)),
     e2e("e2e_counters_mix_static_and_dynamic_calls_with_otp_module", "counter_dispatch_probe",
         ("preloaded_overrides/counter_dispatch_probe.beam", "preloaded_overrides/counters.beam")),
     e2e("e2e_isatty_with_otp_prim_tty", "tty_dispatch_probe",

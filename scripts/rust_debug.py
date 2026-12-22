@@ -1,5 +1,5 @@
 """Rust `{:?}` output of beamc-core values as the JSON Lean's `ToJson` prints for the extracted types, and
-the first difference of two such values (`image-diff.py`)."""
+the first difference of two such values (`orch-diff.py`, `image-diff.py`)."""
 import glob, json, os, re
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))

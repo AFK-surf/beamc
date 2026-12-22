@@ -21,6 +21,10 @@ on:
       - 'proofs/BeamcProofs/Top/General.lean'
       - 'proofs/scoreboard/*.jsonl'
       - 'scripts/image-diff.py'
+      # orch-glue-check.py reads these
+      - 'proofs/BeamcCore/**'
+      - 'proofs/scripts/extract.sh'
+      - 'scripts/orch-*.py'
       - 'scripts/rust_debug.py'
   push:
     branches: [main]
@@ -37,6 +41,10 @@ on:
       - 'proofs/BeamcProofs/Top/General.lean'
       - 'proofs/scoreboard/*.jsonl'
       - 'scripts/image-diff.py'
+      # orch-glue-check.py reads these
+      - 'proofs/BeamcCore/**'
+      - 'proofs/scripts/extract.sh'
+      - 'scripts/orch-*.py'
       - 'scripts/rust_debug.py'
   workflow_dispatch:
     inputs:
@@ -150,6 +158,11 @@ jobs:
       - name: Trusted-assertion verdicts (hv_probe --check)
         if: steps.reuse.outputs.skip != 'true'
         run: python3 tools/machev-probe/hv_probe.py --check > /dev/null || { python3 tools/machev-probe/hv_probe.py --check | tail -3; echo "::error title=hv_probe::a trusted assertion has no valid verdict (tools/machev-probe/hv_probe.py VERDICTS)"; exit 1; }
+      # The hand-written glue of the extracted orchestration (BeamcCore/Orch/FunsExternal.lean) names each
+      # stage's own translation (text only, no Lean; the run compared with Rust is scripts/orch-diff.py).
+      - name: Orchestration glue (orch-glue-check)
+        if: steps.reuse.outputs.skip != 'true'
+        run: python3 scripts/orch-glue-check.py && python3 scripts/orch-diff.py --self-test
       # Text only, no Lean: the comparison itself is scripts/image-check.sh, which needs Lean.
       - name: Image reading comparison, self-test (image-diff)
         if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.hv_only != 'true'
