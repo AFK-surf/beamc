@@ -15,10 +15,11 @@ the same words, its heap view, zones and `ctx` stay, and it stands at the first 
 `then` arm that is a cut, at the cut edge the same call pushed (`branchHop_of`: `BranchHop`, the premise `hop` of
 `BranchPrem`).
 
-Named premises (`BranchRun`), of the boundary `k` the step starts at: it is inside no resolver's call and no cold
-stub, and the ops the producer absorbs on the way to the `Jcc` end at no boundary (`nb`, the part of `SegprodLand`'s
-`brun` about the absorbed run; it also says that no absorbed check there is taken, for an unwinding jump ends at a
-boundary).
+The ops the producer absorbs on the way to the `Jcc` end at no boundary (`notB_of_passed`): the absorbed run stops at a
+cut `Label` (`Absorb.goto`'s `nc`), and none of its ops has a step in some segment, is a cold stub's `Jcc`, a runtime
+call or, after the first, an unwinding jump. Named premises: of the boundary `k` the step starts at (`BranchRun`), it is
+inside no resolver's call, no cold stub and no propagation code, and not at the jump into it; of the producer's tables
+(`CutLabels`), the cuts are at cut `Label`s.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -300,6 +301,209 @@ theorem onGoto_noStub {s : MachEv.State World} (h : OnGoto P s) (sb : mach_verif
   rw [stub_at_congr ok'.pb.2 l, hst] at h1
   cases Result.ok_injective h1
 
+/-- **A `Jmp` call pushes nothing, or its label is a cut's.** -/
+theorem jmp_call {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    (c : Call mf sigs atoms) {l : U32} (hop : c.op = .Jmp l) : c.pA = c.pB ∨ IsCut c.pB l := by
+  have h := c.eq
+  rw [hop] at h
+  unfold mach_verify.segprod.one_op at h
+  try dsimp only at h
+  obtain ⟨at_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · exact .inl (ok_snd h).symm
+  · obtain ⟨cc, hcc, h⟩ := (bind_eq_ok _ _ _).mp h
+    by_cases hn : cc = opt_verify.seg.NONE
+    · left
+      have hb : (cc != opt_verify.seg.NONE) = false := by simp [hn]
+      simp only [hb, Bool.false_eq_true, ↓reduceIte] at h
+      exact (ok_snd h).symm
+    · exact .inr ⟨cc, hcc, hn⟩
+
+/-- **The op at `i` can follow an op the producer goes over** outside a resolver's call: it is a `Label`, or the op
+before it is a `Label` or a `Jcc`. -/
+def AfterGoto (ops : List beamc_core.mach.MachOp) (i : Nat) : Prop :=
+  (∃ l, ops[i]? = some (.Label l)) ∨
+    ∃ p, i = p + 1 ∧ ((∃ l, ops[p]? = some (.Label l)) ∨ ∃ cond l, ops[p]? = some (.Jcc cond l))
+
+theorem afterGoto_of {g : Nat} {ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {q : Usize}
+    (hr : ca.r = .Ok (.Goto q)) (np : ca.pA.steps.val.length = ca.pB.steps.val.length) (ok' : CallOk (P.W g).p0 ca)
+    (nr : ¬ ((∃ reg n, ca.op = .CallInd reg n) ∨ ∃ reg imm, ca.op = .CmpRI reg imm)) :
+    AfterGoto (P.W g).mf.ops.val q.val := by
+  have hat := ca.atOp
+  have e := ca.eq
+  rw [hr] at e
+  rcases goto_op ca hr with ⟨l, hl⟩ | ⟨l, hl⟩ | ⟨cond, l, hl⟩ | h | h
+  · rw [hl] at e hat
+    obtain ⟨-, -, h | ⟨i, hi, hv, -⟩⟩ := BeamcProofs.RouteB.E2.one_op_label e
+    · cases h.1
+    · cases hi
+      exact .inr ⟨_, hv, .inl ⟨l, hat⟩⟩
+  · rw [hl] at e
+    obtain ⟨-, -, h | ⟨i, hi, hv, hne, -⟩⟩ := BeamcProofs.RouteB.E2.one_op_jmp e
+    · cases h.1
+    · cases hi
+      rcases ok'.pb.1.labOk l with h | h
+      · exact absurd (UScalar.eq_of_val_eq ((label_at_val hv hne).trans h)) hne
+      · rw [← label_at_val hv hne] at h
+        exact .inl h
+  · rw [hl] at hat
+    exact .inr ⟨_, (MidState.absorbed_jcc ca hr np hl).1, .inr ⟨cond, l, hat⟩⟩
+  · exact absurd (.inl h) nr
+  · exact absurd (.inr h) nr
+
+/-- **No segment has a step at an op the producer goes over** outside a resolver's call. -/
+theorem not_produced_of_goto {g : Nat} (T : TableOf P g) {s : MachEv.State World}
+    {ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {q : Usize} (hf : s.func = g) (hp : s.m.pc = ca.pos.val)
+    (hr : ca.r = .Ok (.Goto q)) (np : ca.pA.steps.val.length = ca.pB.steps.val.length) (ok' : CallOk (P.W g).p0 ca)
+    (nr : ¬ ((∃ reg n, ca.op = .CallInd reg n) ∨ ∃ reg imm, ca.op = .CmpRI reg imm)) : ¬ Produced P s := by
+  rcases goto_op ca hr with ⟨l, hl⟩ | ⟨l, hl⟩ | ⟨cond, l, hl⟩ | h | h
+  rotate_left 2
+  · exact not_produced_of_fold T hf hp hr np ok' hl
+  · exact absurd (.inl h) nr
+  · exact absurd (.inr h) nr
+  all_goals
+    subst hf
+    rintro ⟨-, ci, hs, j, c, hj, hC, hpos, nl⟩
+    have hop : c.op = ca.op := by
+      have h1 := c.atOp
+      rw [hpos, hp, ca.atOp] at h1
+      exact (Option.some.inj h1).symm
+    rw [hl] at hop
+  · exact nl l hop
+  · have I := T.inv ci hs
+    have ok1 := I.ok _ _ hC
+    obtain ⟨c', hc', o, -⟩ := I.get j _ (List.getElem?_eq_getElem hj)
+    rw [hC] at hc'
+    cases hc'
+    have e := ca.eq
+    rw [hr, hl] at e
+    obtain ⟨-, -, h | ⟨_, -, -, -, hcut, -⟩⟩ := BeamcProofs.RouteB.E2.one_op_jmp e
+    · cases h.1
+    rcases jmp_call c hop with hAB | hc
+    · cases o with
+      | stepped hr' _ _ _ =>
+        have e1 := c.eq
+        rw [hr', hop] at e1
+        obtain ⟨-, -, h | ⟨_, h, -⟩⟩ := BeamcProofs.RouteB.E2.one_op_jmp e1
+        · cases h.1
+        · cases h
+      | inCall lo hb _ _ =>
+        have := (List.getElem?_eq_some_iff.mp hb).1
+        rw [hAB] at this
+        omega
+    · obtain ⟨cc, h1, h2⟩ := hc.congr (ok'.pb.2.isCut.trans ok1.pb.2.isCut.symm)
+      rw [hcut] at h1
+      exact h2 (Result.ok_injective h1).symm
+
+/-- **No op the producer goes over after another one is an unwinding jump**: the folded check stands behind its
+`CmpRI`, the raise's `Jmp` behind its `CallRt`. -/
+theorem not_unwind_of {g : Nat} {s : MachEv.State World} (hf : s.func = g)
+    (af : AfterGoto (P.W g).mf.ops.val s.m.pc) (h : OnGoto P s) : ¬ UnwindJump P s := by
+  subst hf
+  obtain ⟨hfn, cb, q, hp, hr, np, ok'⟩ := h
+  have at_ : ∀ j, P.prog.opAt s.func j = (P.W s.func).mf.ops.val[j]? := by
+    intro j
+    simp [MachEv.Prog.opAt, hfn]
+  have key : ∀ {p : Nat} {op op' : beamc_core.mach.MachOp}, s.m.pc = p + 1 →
+      (P.W s.func).mf.ops.val[p]? = some op → (P.W s.func).mf.ops.val[s.m.pc]? = some op' →
+      (∀ l, op ≠ .Label l) → (∀ cond l, op ≠ .Jcc cond l) → (∀ l, op' ≠ .Label l) → False := by
+    intro p op op' hp1 h1 h2 n1 n2 n3
+    rcases af with ⟨l, h⟩ | ⟨p', hp', h⟩
+    · rw [h2] at h
+      exact n3 l (Option.some.inj h)
+    · obtain rfl : p' = p := by omega
+      rcases h with ⟨l, h⟩ | ⟨cond, l, h⟩ <;> rw [h1] at h
+      · exact n1 l (Option.some.inj h)
+      · exact n2 cond l (Option.some.inj h)
+  rintro (⟨l, hop, -, -⟩ | ⟨l, p, sf, hop, hpc, hcall⟩)
+  · unfold opOf at hop
+    rw [at_] at hop
+    have hl : cb.op = .Jcc .Eq l := by
+      have h1 := cb.atOp
+      rw [← hp, hop] at h1
+      exact (Option.some.inj h1).symm
+    have e := cb.eq
+    rw [hr, hl] at e
+    have hj := one_op_jcc_eq e
+    obtain ⟨-, -, -, -, -, -, -, h0, imm, _, hcmp, -⟩ :=
+      BeamcProofs.CertCheck.SegprodSound.jcc_goto hj (absorbed_noStub cb hl hr np)
+    exact key (p := cb.pos.val - 1) (by omega) hcmp hop (fun _ h => by cases h) (fun _ _ h => by cases h)
+      (fun _ h => by cases h)
+  · unfold opOf at hop
+    rw [at_] at hop hcall
+    exact key hpc hcall hop (fun _ h => by cases h) (fun _ _ h => by cases h) (fun _ h => by cases h)
+
+/-- **The cuts are at cut `Label`s** (named premise, of the producer's tables): a cut but the entry's is at a `Label`,
+and the producer has a cut for each `Label` a cut is at. The first half and, for the cuts but the entry's, the second
+are `produce`'s; that no other label is bound at op 0 is the compiler's code (`produce` does not check it). -/
+def CutLabels (P : WProg World) (g : Nat) : Prop :=
+  ∀ e, e < (P.X g).cert.cut.cuts.val.length →
+    (cutPc (P.X g) e ≠ 0 → ∃ l, (P.W g).mf.ops.val[cutPc (P.X g) e]? = some (.Label l)) ∧
+    ∀ l, (P.W g).mf.ops.val[cutPc (P.X g) e]? = some (.Label l) → IsCut (P.W g).p0 l
+
+theorem not_atCut_of {g : Nat} (CL : CutLabels P g) {s : MachEv.State World} (hf : s.func = g)
+    (af : AfterGoto (P.W g).mf.ops.val s.m.pc)
+    (nl : ∀ l, (P.W g).mf.ops.val[s.m.pc]? = some (.Label l) → ¬ IsCut (P.W g).p0 l) : ¬ AtCut P s := by
+  subst hf
+  rintro ⟨-, e, he, hpc⟩
+  obtain ⟨h1, h2⟩ := CL e he
+  rw [← hpc] at h1 h2
+  obtain ⟨l, hl⟩ : ∃ l, (P.W s.func).mf.ops.val[s.m.pc]? = some (.Label l) := by
+    rcases af with h | ⟨p, hp, -⟩
+    · exact h
+    · exact h1 (by omega)
+  exact nl l hl (h2 l hl)
+
+/-- **What a position the absorbed run passes is**: at an op the producer goes over that is no unwinding jump and has
+no step, with no cut point just after it. -/
+structure Passed (P : WProg World) (st : Nat → MachEv.State World) (m : Nat) : Prop where
+  goto : OnGoto P (st m)
+  nu : ¬ UnwindJump P (st m)
+  np : ¬ Produced P (st m)
+  call : P.tbl.calleeAt P.prog (st m).func (st m).m.pc = none
+  cut : ¬ AtCut P (st (m + 1))
+
+/-- **What BRANCH-HOP asks of the boundary `k` a branch's macro step starts at** (named premises). -/
+structure BranchRun (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop where
+  /-- Not among a resolver's ops, returned (MACRO-FACTS) or raised (RAISE-RESOLVER). -/
+  res : ¬ InRes P st k
+  /-- Not inside a cold stub. -/
+  stub : ¬ InStub P st k
+  /-- Not in propagation code (UNW-BOUNDARY), -/
+  prop : ¬ InProp P st k
+  /-- nor at the jump into it: the call before it did not raise. -/
+  unw : ¬ UnwindJump P (st k)
+
+/-- **The absorbed ops from a boundary on end at no boundary.** -/
+theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : BranchRun P st k) (hj : k < j)
+    (h : ∀ m, k ≤ m → m < j → Passed P st m) : ¬ B P st j := by
+  rintro (⟨hc, -⟩ | ⟨i, sb, hi, hat, -, nobk⟩ | ⟨i, rs, hi⟩ | ⟨i, hi, hu, hall⟩ | ⟨i, rfl, hi⟩)
+  · obtain ⟨m, rfl⟩ : ∃ m, j = m + 1 := ⟨j - 1, by omega⟩
+    exact (h m (by omega) (by omega)).cut hc
+  · rcases Nat.lt_or_ge i k with hik | hik
+    · exact R.stub ⟨i, sb, hik, hat, fun m a b => nobk m a (by omega)⟩
+    · exact onGoto_noStub (h i hik hi).goto sb hat
+  · have hij : i < j ∧ j ≤ i + 4 := by omega
+    rcases Nat.lt_or_ge i k with hik | hik
+    · exact R.res ⟨i, hik, by omega, rs.1⟩
+    · have := (h i hik hij.1).call
+      rw [rs.1.1] at this
+      cases this
+  · rcases Nat.lt_or_ge i k with hik | hik
+    · refine R.prop ⟨i, hik, hu, fun m a b => .inl ?_⟩
+      rcases hall m a (by omega) with h | ⟨-, h⟩
+      · exact h
+      · omega
+    · exact (h i hik hi).nu hu
+  · have hp := h i (by omega) (Nat.lt_succ_self i)
+    rcases hi with ⟨h1, -⟩ | ⟨op, hop, he⟩
+    · exact hp.np h1
+    · obtain ⟨hfn, ca, q, hpc, hr, -⟩ := hp.goto
+      have h1 : opOf P (st i) = some ca.op := call_opAt ca hfn hpc
+      rw [hop] at h1
+      cases h1
+      exact BeamcProofs.CertCheck.SegprodLand.call_endOp_not_goto ca he hr
+
 section Run
 variable {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
   (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
@@ -372,66 +576,69 @@ theorem absorbed_silent {i : Nat} (hin : InLen τ.len (i + 1)) (out : ¬ InRes P
   · exact (out (inRes_of h0 hz thunk T hin hf hp hr ok' (.inl h))).elim
   · exact (out (inRes_of h0 hz thunk T hin hf hp hr ok' (.inr h))).elim
 
-/-- **Over the absorbed ops up to position `n`** the run only moves the pc: it comes to where they lead, or is still on
-them at `n`. -/
-theorem run_absorbed {n k0 : Nat} (hin : InLen τ.len n)
-    (nu : ∀ i, k0 ≤ i → i < n → (∀ m, k0 ≤ m → m ≤ i → OnGoto P (τ.st m)) → ¬ UnwindJump P (τ.st i))
+/-- **Over the absorbed ops up to position `n`** the run only moves the pc, passing no boundary's op: it comes to where
+they lead (`y`, no `Label`), or is still on them at `n`. -/
+theorem run_absorbed (CL : CutLabels P g) {n k0 : Nat} (hin : InLen τ.len n)
     {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
-    ∀ k, k0 ≤ k → k ≤ n → (∀ m, k0 ≤ m → m < k → OnGoto P (τ.st m)) → ¬ InRes P τ.st k →
-      (τ.st k).func = g → (τ.st k).m.pc = x.1 →
+    (∀ l, (P.W g).mf.ops.val[y.1]? ≠ some (.Label l)) →
+    ∀ k, k0 ≤ k → k ≤ n → (∀ m, k0 ≤ m → m < k → Passed P τ.st m) → ¬ InRes P τ.st k →
+      (OnGoto P (τ.st k) → ¬ UnwindJump P (τ.st k)) → (τ.st k).func = g → (τ.st k).m.pc = x.1 →
       (∃ i, k ≤ i ∧ i ≤ n ∧ x.2 = y.2 ∧ τ.st i = movePc (τ.st k) y.1 ∧ ¬ InRes P τ.st i ∧
-        (∀ m, k0 ≤ m → m < i → OnGoto P (τ.st m)) ∧ ∀ m, k ≤ m → m < i → τ.ev m = []) ∨
-      ∀ m, k0 ≤ m → m ≤ n → OnGoto P (τ.st m) := by
+        (∀ m, k0 ≤ m → m < i → Passed P τ.st m) ∧ ∀ m, k ≤ m → m < i → τ.ev m = []) ∨
+      ∀ m, k0 ≤ m → m < n → Passed P τ.st m := by
   induction a with
   | refl x =>
-    intro k _ hk hist out hf hp
+    intro _ k _ hk hist out _ hf hp
     exact .inl ⟨k, Nat.le_refl k, hk, rfl, by rw [← hp]; rfl, out, hist, fun m h1 h2 => by omega⟩
-  | goto ca hx hr np ok' nc rest ih =>
-    intro k hk0 hk hist out hf hp
+  | @goto ca x y q hx hr np ok' nc rest ih =>
+    intro hy k hk0 hk hist out hnu hf hp
     subst hx
+    rcases Nat.lt_or_ge k n with hlt | hge
+    swap
+    · obtain rfl : k = n := by omega
+      exact .inr hist
     have hgo : OnGoto P (τ.st k) := by
       unfold OnGoto
       rw [hf]
       exact ⟨T.code, ca, _, hp, hr, np, ok'⟩
-    have hist' : ∀ m, k0 ≤ m → m < k + 1 → OnGoto P (τ.st m) := by
+    have nr : ¬ ((∃ reg n, ca.op = .CallInd reg n) ∨ ∃ reg imm, ca.op = .CmpRI reg imm) := fun h =>
+      out (inRes_of h0 hz thunk T (hin.le hlt) hf hp hr ok' h)
+    obtain ⟨he, e1, hsp⟩ := absorbed_silent h0 hz thunk T (hin.le hlt) out (hnu hgo) hf hp hr np ok'
+    have hnc := goto_noCallee T hf hp hr
+    have hf1 : (τ.st (k + 1)).func = g := by rw [e1]; exact hf
+    have hp1 : (τ.st (k + 1)).m.pc = q.val := by rw [e1]; rfl
+    have af : AfterGoto (P.W g).mf.ops.val (τ.st (k + 1)).m.pc := by
+      rw [hp1]
+      exact afterGoto_of hr np ok' nr
+    have cut : ¬ AtCut P (τ.st (k + 1)) := by
+      refine not_atCut_of CL hf1 af fun l hl hc => ?_
+      rw [hp1] at hl
+      exact hy l (by rw [nc l hl hc]; exact hl)
+    have hist' : ∀ m, k0 ≤ m → m < k + 1 → Passed P τ.st m := by
       intro m h1 h2
       rcases Nat.lt_or_ge m k with h | h
       · exact hist m h1 h
       · obtain rfl : m = k := by omega
-        exact hgo
-    rcases Nat.lt_or_ge k n with hlt | hge
-    · obtain ⟨he, e1, hsp⟩ := absorbed_silent h0 hz thunk T (hin.le hlt) out
-        (nu k hk0 hlt fun m h1 h2 => hist' m h1 (by omega)) hf hp hr np ok'
-      have out' := not_inRes_succ out (goto_noCallee T hf hp hr)
-      rcases ih (k + 1) (by omega) hlt hist' out' (by rw [e1]; exact hf) (by rw [e1]; rfl) with
-        ⟨i, h1, h2, h3, h4, h5, h6, h7⟩ | h
-      · refine .inl ⟨i, by omega, h2, hsp.symm.trans h3, by rw [h4, e1]; rfl, h5, h6, ?_⟩
-        intro m a b
-        rcases Nat.lt_or_ge k m with h | h
-        · exact h7 m h b
-        · obtain rfl : m = k := by omega
-          exact he
-      · exact .inr h
-    · obtain rfl : k = n := by omega
-      exact .inr fun m h1 h2 => hist' m h1 (by omega)
+        exact ⟨hgo, hnu hgo, not_produced_of_goto T hf hp hr np ok' nr, hnc, cut⟩
+    rcases ih hy (k + 1) (by omega) hlt hist' (not_inRes_succ out hnc) (not_unwind_of hf1 af) hf1 hp1 with
+      ⟨i, h1, h2, h3, h4, h5, h6, h7⟩ | h
+    · refine .inl ⟨i, by omega, h2, hsp.symm.trans h3, by rw [h4, e1]; rfl, h5, h6, ?_⟩
+      intro m a b
+      rcases Nat.lt_or_ge k m with h | h
+      · exact h7 m h b
+      · obtain rfl : m = k := by omega
+        exact he
+    · exact .inr h
 
 end Run
-
-/-- **What BRANCH-HOP asks of the boundary `k` a branch's macro step to `k'` starts at** (named premises). -/
-structure BranchRun (P : WProg World) (st : Nat → MachEv.State World) (k k' : Nat) : Prop where
-  /-- Not among a resolver's ops, returned (MACRO-FACTS) or raised (RAISE-RESOLVER). -/
-  res : ¬ InRes P st k
-  /-- Not inside a cold stub. -/
-  stub : ¬ InStub P st k
-  /-- The absorbed ops from `k` on end at no boundary. -/
-  nb : ∀ j, k < j → j ≤ k' → (∀ m, k ≤ m → m < j → OnGoto P (st m)) → ¬ B P st j
 
 /-- **BRANCH-HOP**: at a `Branch` step the machine's macro step only moves the pc, to the arm it took. -/
 theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
       P.tbl.thunkOf f.val = some .applyMfaPacked)
     {g : Nat} (hg : g < P.nfun) (F : FnFacts P g) (T : TableOf P g) {k k' : Nat} (hlt : k < k') (hin : InLen τ.len k')
-    (hB : B P τ.st k') (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j) (R : BranchRun P τ.st k k')
+    (hB : B P τ.st k') (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j) (CL : CutLabels P g)
+    (R : BranchRun P τ.st k)
     {pin : EntryPin} {ci : Usize} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
     (hs : ci.val < (P.X g).segs.val.length) (ht : TgtPc (P.X g) (P.W g) pin ci (τ.st k) y)
     {arC : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -474,20 +681,22 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
     · exact absurd h.1 nT
   -- the run comes to the `Jcc`
   obtain ⟨i, hki, hik, hd, hsi, hri, hgo⟩ : ∃ i, k ≤ i ∧ i ≤ k' ∧ d = c.sp ∧
-      τ.st i = movePc (τ.st k) c.pos.val ∧ ¬ InRes P τ.st i ∧ ∀ m, k ≤ m → m < i → OnGoto P (τ.st m) := by
-    rcases run_absorbed h0 hz thunk T (k0 := k) hin (fun i h1 h2 hist hu =>
-      R.nb (i + 1) (by omega) h2 (fun m a b => hist m a (by omega))
-        (.inr (.inr (.inr (.inl ⟨i, Nat.lt_succ_self i, hu, fun m h1 h2 => by omega⟩)))))
-      ha0 k (Nat.le_refl k) (Nat.le_of_lt hlt) (fun m h1 h2 => by omega) R.res hf0 rfl with
+      τ.st i = movePc (τ.st k) c.pos.val ∧ ¬ InRes P τ.st i ∧ ∀ m, k ≤ m → m < i → Passed P τ.st m := by
+    rcases run_absorbed h0 hz thunk T CL (k0 := k) hin ha0
+      (fun l h => by
+        have h1 := c.atOp
+        rw [hop] at h1
+        cases h1.symm.trans h)
+      k (Nat.le_refl k) (Nat.le_of_lt hlt) (fun m h1 h2 => by omega) R.res (fun _ => R.unw) hf0 rfl with
       ⟨i, h1, h2, h3, h4, h5, h6, -⟩ | h
     · exact ⟨i, h1, h2, h3, h4, h5, h6⟩
-    · exact absurd hB (R.nb k' hlt (Nat.le_refl k') fun m a b => h m a (Nat.le_of_lt b))
+    · exact absurd hB (notB_of_passed R hlt h)
   subst hd
   have hik' : i < k' := by
     rcases Nat.lt_or_eq_of_le hik with h | h
     · exact h
     · rw [h] at hgo
-      exact absurd hB (R.nb k' hlt (Nat.le_refl k') hgo)
+      exact absurd hB (notB_of_passed R hlt hgo)
   have hfi : (τ.st i).func = g := by rw [hsi]; exact hf0
   have hpi : (τ.st i).m.pc = c.pos.val := by rw [hsi]; rfl
   have hfni : P.prog.funcs[(τ.st i).func]? = some (P.W g).mf.ops.val := by rw [hfi]; exact T.code
@@ -506,7 +715,7 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
       rcases Nat.lt_or_ge i0 k with h | h
       · exact R.stub ⟨i0, sb, h, hat, fun m a b => nobk m a (by omega)⟩
       rcases Nat.lt_or_ge i0 i with h' | h'
-      · exact onGoto_noStub (hgo i0 h h') sb hat
+      · exact onGoto_noStub (hgo i0 h h').goto sb hat
       obtain rfl : i0 = i := by omega
       obtain ⟨cd', l', hop', hsb⟩ := hat
       have e := hopi.symm.trans hop'
@@ -614,7 +823,8 @@ theorem branchHop_event {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz 
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
       P.tbl.thunkOf f.val = some .applyMfaPacked)
     {g : Nat} (hg : g < P.nfun) (F : FnFacts P g) (T : TableOf P g) {k k' : Nat} (hlt : k < k') (hin : InLen τ.len k')
-    (hB : B P τ.st k') (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j) (R : BranchRun P τ.st k k')
+    (hB : B P τ.st k') (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j) (CL : CutLabels P g)
+    (R : BranchRun P τ.st k)
     {pin : EntryPin} {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     (hs : ci.val < (P.X g).segs.val.length) (ht : TgtPc (P.X g) (P.W g) pin ci (τ.st k) y)
     {arC : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -641,7 +851,7 @@ theorem branchHop_event {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz 
   have e := Result.ok_injective hte
   simp only [Prod.mk.injEq, true_and] at e
   obtain ⟨-, -, -, rfl⟩ := e
-  exact branchHop_of h0 hz thunk hg F T hlt hin hB nB R hs ht chk hstp hk
+  exact branchHop_of h0 hz thunk hg F T hlt hin hB nB CL R hs ht chk hstp hk
     (fun c cond' l hc hop => arm stp cond th el c cond' l ch hstp hk hc hop hch) hcur
 
 end BeamcProofs.RouteB.Checker.BranchHopOf
