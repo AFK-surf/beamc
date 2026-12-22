@@ -99,7 +99,8 @@ theorem i64_inj {a b : BitVec 64} (h : Int64.ofInt a.toInt = Int64.ofInt b.toInt
   simpa [Int64.toBitVec_ofInt] using this
 
 /-- **The refuted form of `GcMachPin`**, for every coherent valuation of the base. The walk asked it
-until EFF-ENV-FIXED; kept only for `gcMach_fixes`. -/
+until EFF-ENV-FIXED; kept only for `gcMach_fixes`, which needs nothing of the environment after
+the collection (`True`): the refutation does not depend on the entry words. -/
 def GcMach (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
     (ma : Nat → Option BeamcProofs.Sim.Memory) (lits : certcheck_word.Lits) (roots saved : Slice opt_verify.seg.Loc) (ar1 : Arena)
     (st1 : MState) (ar2 : Arena) (st' : MState) : Prop :=
@@ -107,7 +108,7 @@ def GcMach (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' 
   ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → E.memAt = ma → OpqFree E →
     BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
     LitsTrue ρ lits → BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar1 lits → E.view.Le hv →
-    GcMachAt Zn' R R' hv' lits roots saved ar1 st1 ar2 st' E ρ φ
+    GcMachAt Zn' R R' hv' lits roots saved ar1 st1 ar2 st' E ρ φ (fun _ => True)
 
 /-- **`GcMach` keeps the word of every value node a register holds**: with the other hypotheses of
 `GcMach` met by one valuation, a register of the collected state holding a value node `x` holds
@@ -123,7 +124,7 @@ theorem gcMach_fixes {hv hv' : BeamcProofs.Sim.HeapView} {ma : Nat → Option Be
     {e : U32 × U32} (he : e ∈ st'.regs.val) {w : WNode} (hw : (wArena ar2)[e.2.val]? = some w)
     (hvn : isValueNode w = true) :
     R'.reg e.1.val = ρ e.2.val := by
-  obtain ⟨E0, fv, live', -, -, -, evn, -, -, -, -, hval, -, -, rMoved, -, liveV, -⟩ :=
+  obtain ⟨E0, fv, live', -, -, -, -, evn, -, -, -, -, hval, -, -, rMoved, -, liveV, -⟩ :=
     m fa ba rb (relane E ρ) ρ φ (coh_i64 h) ema opq cv lt ll vw
   obtain ⟨t, v, h1, h2⟩ := hval _ w hw hvn (liveV _ (.inl ⟨e, he, rfl⟩) w hw hvn)
   rw [evn] at h1
