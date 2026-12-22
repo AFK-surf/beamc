@@ -100,14 +100,6 @@ def UnwindJump (P : WProg World) (s : MachEv.State World) : Prop :=
   ∃ l p safepoint, opOf P s = some (.Jmp l) ∧ s.m.pc = p + 1 ∧
     P.prog.opAt s.func p = some (.CallRt .Raise safepoint)
 
-/-- **Position `j` is in propagation code the run entered by an unwinding jump**, or just after its
-`Ret`: from the jump's landing on, every step is a propagation op, the last one possibly the `Ret`. -/
-def InProp (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
-  ∃ i, i < j ∧ UnwindJump P (st i) ∧ ∀ m, i < m → m < j →
-    (∃ ops, P.prog.funcs[(st m).func]? = some ops ∧ (st (m + 1)).func = (st m).func ∧
-      PropOp P.arch P.prog (st m).func ops (st m).m.pc (st (m + 1)).m.pc) ∨
-    (opOf P (st m) = some .Ret ∧ m + 1 = j)
-
 /-- **The state is at an `ApplyMfa` resolver** whose call is the four ops (`segprod.rs`
 `resolver_call_at`; `CmpRI`, `Jcc Eq`, `CallInd`) or the start of a tail call (`tail_mfa_at`;
 `CmpRI`, `Jcc Eq`, `FrameExit`, then `TailJmpInd`). -/
@@ -116,6 +108,17 @@ def AtResolver (P : WProg World) (s : MachEv.State World) : Prop :=
   ∃ q : Usize, s.m.pc = q.val ∧
     (BeamcCore.CertCheck.mach_verify.segprod.resolver_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∨
       BeamcCore.CertCheck.mach_verify.segprod.tail_mfa_at (P.W s.func).p0 (P.W s.func).mf q = ok true)
+
+/-- **Position `j` is in propagation code the run entered by an unwinding jump**, or just after its
+`Ret`: from the jump's landing on, every step is a propagation op, the last one possibly the `Ret`; or it is at the
+check after a packed resolver whose builtin raised (it returned `0`; the check's `CmpRI` is no producer call, and its
+`Jcc` is the unwinding jump; RAISE-RESOLVER). -/
+def InProp (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
+  (∃ i, i < j ∧ UnwindJump P (st i) ∧ ∀ m, i < m → m < j →
+    (∃ ops, P.prog.funcs[(st m).func]? = some ops ∧ (st (m + 1)).func = (st m).func ∧
+      PropOp P.arch P.prog (st m).func ops (st m).m.pc (st (m + 1)).m.pc) ∨
+    (opOf P (st m) = some .Ret ∧ m + 1 = j)) ∨
+  ∃ i, i < j ∧ j ≤ i + 2 ∧ AtResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
 
 /-- The state is at the resolver of a tail call (`tail_mfa_at`: `FrameExit`, `TailJmpInd` after the
 failure check). -/
@@ -174,6 +177,22 @@ theorem b_of_produced {P : WProg World} {st : Nat → MachEv.State World} {i : N
     (h : Produced P (st i)) (hs : ¬ InStub P st (i + 1))
     (hw : ¬ InWindow P st (i + 1)) : B P st (i + 1) :=
   .inr (.inr (.inr (.inr ⟨i, rfl, .inl ⟨h, hs, hw⟩⟩)))
+
+/-- Just after an unwinding jump is a boundary. -/
+theorem b_of_unwind {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}
+    (h : UnwindJump P (st i)) : B P st (i + 1) :=
+  .inr (.inr (.inr (.inl (.inl ⟨i, Nat.lt_succ_self i, h, fun m h1 h2 => by omega⟩))))
+
+/-- **A resolver met on the way to the next boundary `k'` returned**, when `k'` is in no propagation code: after one
+whose builtin raised the next state is a boundary, in the code. -/
+theorem returned_of_np {P : WProg World} {st : Nat → MachEv.State World} {k k' i : Nat}
+    (nB : ∀ j, k < j → j < k' → ¬ B P st j) (np : ¬ InProp P st k') (h1 : k ≤ i) (h2 : i < k')
+    (hr : AtResolver P (st i)) : (st (i + 1)).m.regs P.arch.retReg ≠ 0 := by
+  intro z
+  have h : InProp P st (i + 1) := .inr ⟨i, Nat.lt_succ_self i, by omega, hr, z⟩
+  rcases Nat.lt_or_eq_of_le (Nat.succ_le_of_lt h2) with h3 | rfl
+  · exact nB (i + 1) (by omega) h3 (.inr (.inr (.inr (.inl h))))
+  · exact np h
 
 /-- Where an activation ended is a boundary (the caller's resume point, `WRun.Returns`' `B kr`). -/
 theorem b_of_end {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}

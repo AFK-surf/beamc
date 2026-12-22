@@ -111,6 +111,7 @@ theorem unwW_entry_raise {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.Abi
     (hsrc : ∃ pre, stepEnds (low P.runtime P.code) σs (pre ++ [.evExit e]) (.exited e))
     (hops : P.prog.funcs[σt.func]? = some ops) (hpc : PropCode P.arch P.prog σt.func ops pcs)
     (h0 : pcs[0]? = some (σt.m.pc + 1)) (hj0 : ∀ l, ops[σt.m.pc + 1]? ≠ some (.Jcc .Eq l))
+    (hc0 : ∀ a imm, ops[σt.m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue)
     (hpend : σt.proc.pendingExit = none)
     (hfr : ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr)
     (hsem : row.sem = .raise) (hres : row.resumes = .next) (hcol : row.collects = false)
@@ -137,7 +138,8 @@ theorem unwW_entry_raise {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.Abi
   have hp0 := pcs_zero hpos h0
   obtain ⟨st, hst⟩ := htr
   refine ⟨htr0, e, ops, pcs, hpos, hsrc, rfl, by rw [hfunc]; exact hops, by rw [hfunc]; exact hpc,
-    by rw [hpc', hp0], hout, hret, fun l hl => ?_, hpend', by rw [hc1]; exact hcls0,
+    by rw [hpc', hp0], hout, ⟨.inl hret, fun a imm h => (hc0 a imm (by rw [← hp0]; exact h)).trans hret.symm⟩,
+    fun l hl => ?_, hpend', by rw [hc1]; exact hcls0,
     ⟨⟨e.cls, e.reason, st⟩, ⟨by rw [hc1]; exact hcls, by rw [hc2]; exact (hRK hbuf).1 _ _ hrea,
       hst⟩, rfl, rfl⟩, by rw [hfrs]; exact hfr⟩
   rw [hp0] at hl
@@ -153,6 +155,7 @@ theorem unwW_entry_bif {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRo
     {ops : List mach.MachOp} {pcs : List Nat}
     (hops : P.prog.funcs[σt.func]? = some ops) (hpc : PropCode P.arch P.prog σt.func ops pcs)
     (h0 : pcs[0]? = some (σt.m.pc + 1)) (hj0 : ∀ l, ops[σt.m.pc + 1]? ≠ some (.Jcc .Eq l))
+    (hc0 : ∀ a imm, ops[σt.m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue)
     (hpend : σt.proc.pendingExit = none)
     (hfr : ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr)
     (hsem : row.sem = .bifDirect) (hres : row.resumes = .next)
@@ -187,7 +190,8 @@ theorem unwW_entry_bif {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRo
     rw [h, hz] at h1
     cases h1
   refine ⟨e, trs, htr, hsrc, e, ops, pcs, hpos, ⟨trs, hsrc⟩, rfl, by rw [hfunc]; exact hops,
-    by rw [hfunc]; exact hpc, by rw [hpc', hp0], hout, hret, fun l hl => ?_, hpend', hcls,
+    by rw [hfunc]; exact hpc, by rw [hpc', hp0], hout,
+    ⟨.inl hret, fun a imm h => (hc0 a imm (by rw [← hp0]; exact h)).trans hret.symm⟩, fun l hl => ?_, hpend', hcls,
     ⟨e, hexc, rfl, rfl⟩, by rw [hfrs]; exact hfr⟩
   rw [hp0] at hl
   exact absurd hl (hj0 l)
@@ -207,19 +211,28 @@ def foldPcs (a lp i2 : Nat) : List Nat := a :: (a + 1) :: (List.range (i2 + 1 - 
 theorem foldPcs_length (a lp i2 : Nat) (h : lp ≤ i2) : (foldPcs a lp i2).length = i2 + 3 - lp := by
   simp [foldPcs]; omega
 
-/-- **N2, the code shape**: the folded check `CmpRI retReg, NV; Jcc Eq l` at `a`, the label `l`
+/-- **N2, the code shape**: the folded check `CmpRI retReg, NV; Jcc Eq l` (or against `0`, a packed resolver's) at `a`, the label `l`
 unique at `lp`, block ops up to a `Ret` at `i2`: a `PropCode` from `a`. -/
 theorem propCode_fold {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat}
     {ops : List mach.MachOp} {a lp i2 : Nat} {c : Std.U8} {imm : Std.I32} {l : Std.U32}
     (hcmp : ops[a]? = some (.CmpRI c imm)) (hc : c.val = arch.retReg)
-    (himm : imm.bv.signExtend 64 = MachEv.theNonValue)
+    (himm : imm.bv.signExtend 64 = MachEv.theNonValue ∨ imm.bv.signExtend 64 = 0)
     (hjcc : ops[a + 1]? = some (.Jcc .Eq l)) (hl : LabelAt ops l lp)
     (hu : ∀ k', LabelAt ops l k' → k' = lp) (hle : lp ≤ i2)
     (hblk : ∀ j, lp ≤ j → j < i2 → ∃ op, ops[j]? = some op ∧ BlockOp arch prog g op)
     (hret : ops[i2]? = some .Ret) :
     PropCode arch prog g ops (foldPcs a lp i2) := by
   have hlen := foldPcs_length a lp i2 hle
-  refine ⟨by omega, ?_, ⟨i2, ?_, hret⟩, ?_⟩
+  have none_cmp : ∀ t, lp + t ≤ i2 → ∀ (a' : Std.U8) (imm' : Std.I32), ops[lp + t]? ≠ some (.CmpRI a' imm') := by
+    intro t ht a' imm' h
+    rcases Nat.lt_or_ge (lp + t) i2 with h' | h'
+    · obtain ⟨op, hop, hb⟩ := hblk (lp + t) (by omega) h'
+      rw [hop] at h
+      cases h
+      rcases hb with ⟨x, hx⟩ | ⟨d, imm', hx, -⟩ | ⟨fr, hx, -⟩ <;> cases hx
+    · rw [show lp + t = i2 by omega, hret] at h
+      cases h
+  refine ⟨by omega, ?_, ⟨i2, ?_, hret⟩, ?_, ?_⟩
   · intro k hk
     rcases k with _ | _ | t
     · exact .cmp hcmp hc himm
@@ -249,5 +262,12 @@ theorem propCode_fold {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat}
       · have : lp + t = i2 := by omega
         rw [this, hret] at hj
         cases hj
+  · intro k hk a' imm' h
+    rcases k with _ | t
+    · simp only [foldPcs, List.getElem_cons_succ, List.getElem_cons_zero] at h
+      rw [hjcc] at h
+      cases h
+    · simp only [foldPcs, List.getElem_cons_succ, List.getElem_map, List.getElem_range] at h
+      exact none_cmp t (by omega) a' imm' h
 
 end BeamcProofs.RouteB.Checker.CutUnwindEntry

@@ -459,7 +459,7 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
     rcases Nat.lt_or_eq_of_le h1 with h | rfl
     · exact (mid m h (by omega)).noUnwind
     · rintro (⟨_, h, -⟩ | ⟨_, _, _, h, -⟩) <;> (rw [hop] at h; cases h)
-  rintro (⟨hc, -⟩ | ⟨i0, sb, hi, hat, -, nobk⟩ | ⟨i0, rs0, hi⟩ | ⟨i0, hi, hu, hall⟩ | ⟨i0, rfl, hi⟩)
+  rintro (⟨hc, -⟩ | ⟨i0, sb, hi, hat, -, nobk⟩ | ⟨i0, rs0, hi⟩ | (⟨i0, hi, hu, hall⟩ | ⟨i0, hi, hi2, rs0, z⟩) | ⟨i0, rfl, hi⟩)
   · exact cut hc
   · rcases Nat.lt_or_ge i0 k with h | h
     · exact R.stub ⟨i0, sb, h, hat, fun m a b => nobk m a (by omega)⟩
@@ -476,13 +476,20 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
       rw [rs0.1.1] at q
       cases q
   · rcases Nat.lt_or_ge i0 k with h | h
-    · refine R.prop ⟨i0, h, hu, fun m a b => .inl ?_⟩
+    · refine R.prop (.inl ⟨i0, h, hu, fun m a b => .inl ?_⟩)
       rcases hall m a (by omega) with h1 | ⟨-, h1⟩
       · exact h1
       · omega
     rcases Nat.lt_or_ge i0 i with h' | h'
     · exact (pass i0 h h').nu hu
     · exact unw i0 h' hi hu
+  · -- the check of a resolver that raised
+    rcases Nat.lt_trichotomy i0 i with h | rfl | h
+    · exact out ⟨i0, h, by omega, rs0⟩
+    · exact rs.2 z
+    · have q := (mid i0 h (by omega)).quiet
+      rw [rs0.1] at q
+      cases q
   · rcases hi with ⟨-, -, h⟩ | h
     · exact h ⟨i, hij, hj, rs, wt⟩
     · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hij) with h' | rfl

@@ -12,7 +12,7 @@ acceptance (`fnFacts_of`): the function's context is `cutCtxOf`, its listed path
 finite run (`exists_traj`), and every run is followed.
 
 What a followed run still owes at its boundaries is `WalkPos.BoundaryOwes`, by row: `absorbed` and `tail`
-MACRO-FACTS, `moved` EMPTY-STEPS, `unwB` UNW-BOUNDARY; and `stub` (T6).
+MACRO-FACTS, `moved` and `notEdge` EMPTY-STEPS; and `stub` (T6).
 -/
 
 open Aeneas Aeneas.Std

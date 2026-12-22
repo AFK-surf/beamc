@@ -413,8 +413,7 @@ theorem next_boundary {st : Nat → MachEv.State World}
         exact ⟨i0 + 4, by omega, .inr (.inr (.inl ⟨i0, hr, .inl rfl⟩))⟩
       · exact ⟨i + 1, by omega, b_of_produced hp hs hw⟩
   · exact ⟨i + 1, by omega, b_of_end he⟩
-  · exact ⟨i + 1, by omega, .inr (.inr (.inr (.inl
-      ⟨i, Nat.lt_succ_self i, hu, fun m h1 h2 => by omega⟩)))⟩
+  · exact ⟨i + 1, by omega, b_of_unwind hu⟩
   · exact ⟨i + 1, by omega, .inr (.inr (.inr (.inl hi)))⟩
 
 /-- The last boundary at or before a position. -/

@@ -13,7 +13,8 @@ import BeamcProofs.Sim.F0.CertCheck
   (`ResolverTgt.abiTable_next`), and the producer refuses a `CallRt RecvWait`: its entry suspends
   (`recvWait_refused`).
 
-`tgtPc_eventAt` is `tgtPc_event` without the two. Left: `ret` (RAISE-RESOLVER) and `stub` (T6).
+`tgtPc_eventAt` is `tgtPc_event` without the two, and at a next boundary in no propagation code (`np`): there a resolver
+met on the way returned (`ret`, `MacroBounds.returned_of_np`). Left: `stub` (T6).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -134,14 +135,14 @@ theorem tgtPc_eventAt (htbl : P.tbl = MachEv.abiTable P.arch thunkOfLinear unpac
     (S : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y y' a c) (sf : SegFwd (P.X g).segs.val[ci.val])
     (spR : c.pB.ri.sp.val = (P.X g).arch.spReg) (ctxR : c.pB.ri.ctx.val = (P.X g).arch.ctxReg)
     (nc : ∀ f n, c.op = .CallFunc f n → P.tbl.thunkOf f.val ≠ none)
-    (ret : ∀ i, k ≤ i → i < k' → (τ.st i).m.pc = c.pos.val → AtResolver P (τ.st i) →
-      (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0)
+    (np : ¬ InProp P τ.st k')
     (stub : ∀ cond l sb, c.op = .Jcc cond l →
       mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb) →
         AtBack P (τ.st k') sb ∧ ∃ p, BackAtPc (P.X g) (τ.st k) (τ.st k') c.sp p) :
     TgtPc (P.X g) (P.W g) pin ci (τ.st k') y' :=
   EventTgt.tgtPc_event h0 hz hP T Sh hg F A hrc hrh RO CL (fun f hf => packed_linear (by rw [htbl] at hf; exact hf))
-    hlt hlen hin hB nB R hs ht S sf spR ctxR nc (fun _ h => next_of htbl T hs S.call h) ret stub
+    hlt hlen hin hB nB R hs ht S sf spR ctxR nc (fun _ h => next_of htbl T hs S.call h)
+    (fun _ h1 h2 _ hr => returned_of_np nB np h1 h2 hr) stub
 
 end Run
 

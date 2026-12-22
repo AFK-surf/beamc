@@ -437,8 +437,7 @@ theorem lead_first (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv
           · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2)
     · obtain rfl : i = j := by omega
       exact leadCall_of F.code hop hfi hpi (I.ok _ _ h0)
-  · exact (no (i + 1) (by omega) hlt (.inr (.inr (.inr (.inl
-      ⟨i, Nat.lt_succ_self i, hu, fun m h1 h2 => by omega⟩))))).elim
+  · exact (no (i + 1) (by omega) hlt (b_of_unwind hu)).elim
 
 /-- **At a cut point, past the empty steps**, the walk's step is a path's first one, whose call is not the cut's
 `Label`, or it is in a call with an empty step first, at no `End` of it. -/
@@ -574,21 +573,20 @@ theorem notEdge_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
 
 variable {s0 : MachEv.State World} {σ0 : State World}
 
-/-- **`BoundaryOwes` of a followed run** whose empty steps are EMPTY-STEPS' (`EmptySteps.E`): left are UNW-BOUNDARY's
-`unwB` and T6's `stubB`. -/
+/-- **`BoundaryOwes` of a followed run** whose empty steps are EMPTY-STEPS' (`EmptySteps.E`): left is T6's
+`stubB`. -/
 theorem boundaryOwes_empty (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ)
     (hB : F.B = B P τ.st) (hC : F.Cut = CutAt P τ.st) (hE : F.E = E P τ.st τ.len)
     (h0 : s0.frames = []) (hz : s0.m.pc = 0) {n : Nat} (hin : InLen τ.len n)
     (R : AbsorbedOf.ResolverOk P τ.st n)
     (fn : ∀ g, g < P.nfun → FnFacts P g) (T : ∀ g, g < P.nfun → AbsorbedOf.TableOf P g)
-    (unwB : ∀ L j σs k, k < n → P.unw L j σs (τ.st k) → B P τ.st (k + 1))
     (stubB : ∀ k, k ≤ n → B P τ.st k → AtCut P (τ.st k) → ¬ InStub P τ.st k) : BoundaryOwes F n := by
   have abs : ∀ g, g < P.nfun → ∀ i, InLen τ.len (i + 1) →
       ¬ B P τ.st (i + 1) → AbsorbedAt P τ.st g i := fun g hg i hi nb =>
     AbsorbedOf.absorbed_inside hP h0 hz R (T g hg) hi nb
   have fn' : ∀ g, g < P.nfun → FnFacts (CutWholeBootRun.withProph P F.cm F.ma F.pw) g :=
     fun g hg => (fn g hg).withProph _ _ _
-  refine AbsorbedOf.boundaryOwes_of hP F h0 hz hin R (fun g hg => (fn g hg).func) T unwB ?_ ?_
+  refine AbsorbedOf.boundaryOwes_of hP F h0 hz hin R (fun g hg => (fn g hg).func) T ?_ ?_
   · intro k hk hb g pin ci y h c hc hp
     exact moved_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) fn' hB hC hE abs (stubB k hk hb) h hc hp
   · intro k hk hb g pin ci y h c d hc

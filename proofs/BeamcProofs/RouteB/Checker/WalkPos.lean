@@ -157,7 +157,8 @@ theorem onWalk_or_prop {R : WRun P mabi} {Stack : List (Kont World) → State Wo
     {n : Nat} {π : Nat → Nat} {i : Nat} {σs : State World} {x : Nat × Nat}
     (hI : (wholeChecked P mabi R Stack).Inv n π i σs x)
     (hex : ∃ p ∈ (wholeChecked P mabi R Stack).paths, Extends p n π i) :
-    (∃ g pin ci y, OnWalk R g pin ci y x) ∨ ∃ L j σ, P.unw L j σ (R.T.st x.1) := by
+    (∃ g pin ci y, OnWalk R g pin ci y x) ∨
+      ∃ L j σ, j < L ∧ P.unw L j σ (R.T.st x.1) ∧ R.UnwPos L j x.1 := by
   obtain ⟨q, hq, hqc, hqi, hqπ⟩ := hex
   rcases List.mem_append.mp hq with hq | hq
   rotate_left
@@ -165,7 +166,7 @@ theorem onWalk_or_prop {R : WRun P mabi} {Stack : List (Kont World) → State Wo
     obtain ⟨k0, -, rfl⟩ := List.mem_map.mp hq
     have hn : n = wc (.unwind L) := hqc.symm
     subst hn
-    exact .inr ⟨L, i, σs, by simpa [wholeChecked, WInv, dec_wc] using hI⟩
+    exact .inr ⟨L, i, σs, hqi, by simpa [wholeChecked, WInv, dec_wc] using hI⟩
   left
   obtain ⟨g, hg, hq⟩ := List.mem_flatMap.mp hq
   obtain ⟨p, hp, hq⟩ := List.mem_flatMap.mp hq
@@ -237,8 +238,8 @@ theorem atWalk_of {R : WRun P mabi} (fn : ∀ g, g < P.nfun → FnFacts P g) {n 
     fun c l hc hl => F.cutLabel ci hs _ c l hc hl, moved, notEdge, tail⟩⟩
 
 /-- **At every boundary of a run the whole-program instance follows**, up to a running position `n`: a walk position,
-or an op of a propagation code. Named premises: `absorbed`, `tail` (MACRO-FACTS), `moved` (EMPTY-STEPS), `unwB`
-(UNW-BOUNDARY). -/
+or an op of a propagation code. Named premises: `absorbed`, `tail` (MACRO-FACTS), `moved` and `notEdge`
+(EMPTY-STEPS). After an op of a propagation code there is a boundary by the relation (`WRun.UnwPos`). -/
 theorem atB_run {R : WRun P mabi} {Stack : List (Kont World) → State World → MachEv.State World → Prop}
     (ob : CutDepth.ObligationsD (wholeChecked P mabi R Stack) (wdepthT R) (oweW P))
     (fn : ∀ g, g < P.nfun → FnFacts P g)
@@ -248,7 +249,7 @@ theorem atB_run {R : WRun P mabi} {Stack : List (Kont World) → State World →
     {n : Nat} (rel : ∀ k, k ≤ n → B P R.T.st k → ∃ x σ, RelI (wholeChecked P mabi R Stack) x σ (k, 0))
     (run : ∀ k, k ≤ n → (R.T.st k).outcome = .running)
     (unw : ∀ L j σs σt, P.unw L j σs σt → CutUnwind.unwW P mabi L j σs σt)
-    (unwB : ∀ L j σs k, k < n → P.unw L j σs (R.T.st k) → B P R.T.st (k + 1))
+    (hRB : ∀ k, R.B k → B P R.T.st k) (hin : InLen R.T.len n)
     (absorbed : ∀ g, g < P.nfun → ∀ i, i < n → AbsorbedAt P R.T.st g i)
     (moved : ∀ k, k ≤ n → B P R.T.st k → ∀ g pin ci y, OnWalk R g pin ci y (k, R.E k) →
       ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (R.T.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l)
@@ -266,10 +267,10 @@ theorem atB_run {R : WRun P mabi} {Stack : List (Kont World) → State World →
       (∃ p ∈ (wholeChecked P mabi R Stack).paths, Extends p c π i) →
       AtWalk P R.T.st n k ∨ (OnProp P (R.T.st k) ∧ (k < n → B P R.T.st (k + 1))) := by
     intro c π i hI hex
-    rcases onWalk_or_prop fn len lastNoCall hI hex with ⟨g, pin, ci, y, h⟩ | ⟨L, j, σ1, hu⟩
+    rcases onWalk_or_prop fn len lastNoCall hI hex with ⟨g, pin, ci, y, h⟩ | ⟨L, j, σ1, hj, hu, hp⟩
     · exact .inl (atWalk_of fn absorbed h (moved k hk hb g pin ci y h) (notEdge k hk hb g pin ci y h)
         (fun c d hc ht hlt => tail k hlt hb g pin ci y h c d hc ht))
-    · refine .inr ⟨?_, fun hlt => unwB L j σ1 k hlt hu⟩
+    · refine .inr ⟨?_, fun hlt => hRB _ ((hp 0 (by omega)).2 fun m e => Nat.lt_of_lt_of_le hlt (hin m e))⟩
       obtain ⟨_, ops, pcs, hj, -, -, hf, hcode, hp, -⟩ := unw _ _ _ _ hu
       exact ⟨ops, pcs, _, hj, hf, hcode, hp⟩
   cases x' with
@@ -285,8 +286,6 @@ variable {s0 : MachEv.State World} {σ0 : State World}
 
 /-- **What a followed run owes at its boundaries up to `n`** (named premises of `atB_followed`). -/
 structure BoundaryOwes {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) (n : Nat) : Prop where
-  /-- UNW-BOUNDARY. -/
-  unwB : ∀ L j σs k, k < n → P.unw L j σs (τ.st k) → B P τ.st (k + 1)
   /-- MACRO-FACTS (`WalkReach.absorbedAt_of`). -/
   absorbed : ∀ g, g < P.nfun → ∀ i, i < n → AbsorbedAt P τ.st g i
   /-- EMPTY-STEPS. -/
@@ -339,7 +338,10 @@ theorem atB_followed {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) 
       obtain ⟨_, _, σ, _, _, -, ⟨x, hx, -, -⟩, -⟩ :=
         F.boundaries.settled k (show F.B k by rw [hF.bounds]; exact hb) (hin.le hk)
       exact ⟨x, σ, hx⟩)
-    runs unw h.unwB h.absorbed h.moved h.notEdge h.tail k hk hb with hw | hp
+    runs unw (fun k hk => by
+      have hk' : F.B k := hk
+      rw [hF.bounds] at hk'
+      exact hk') hin h.absorbed h.moved h.notEdge h.tail k hk hb with hw | hp
   · exact .inl ⟨hw.walk⟩
   · exact .inr hp
 

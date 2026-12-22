@@ -178,8 +178,7 @@ theorem between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk P st
             · exact (no (i + 1) (by omega) hij' (b_of_produced hprod h1 h2)).elim
       · obtain rfl : i = j := by omega
         exact .inl fun e => hnt c hc (Option.some.inj (hop.symm.trans e))
-    · exact (no (i + 1) (by omega) hlt' (.inr (.inr (.inr (.inl
-        ⟨i, Nat.lt_succ_self i, hu, fun m h1 h2 => by omega⟩))))).elim
+    · exact (no (i + 1) (by omega) hlt' (b_of_unwind hu)).elim
   · rcases Nat.lt_or_ge k j with h | h
     · exact (no (k + 1) (by omega) h (tail c d hc tl (by omega))).elim
     · obtain rfl : k = j := by omega

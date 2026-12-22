@@ -328,12 +328,10 @@ theorem tail_owed (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (F : Followe
   obtain ⟨hf, hs, _, _, -, I, -⟩ := hpcT
   exact tail_of hP h0 hz (hin.le hk) thunk (code g hg) (hf.trans (func g hg)) (I.ok _ _ hc) tl
 
-/-- **`BoundaryOwes` without MACRO-FACTS' two**: left are UNW-BOUNDARY's `unwB` and EMPTY-STEPS' `moved` and
-`notEdge`. -/
+/-- **`BoundaryOwes` without MACRO-FACTS' two**: left are EMPTY-STEPS' `moved` and `notEdge`. -/
 theorem boundaryOwes_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ)
     (h0 : s0.frames = []) (hz : s0.m.pc = 0) {n : Nat} (hin : InLen τ.len n) (R : ResolverOk P τ.st n)
     (func : ∀ g, g < P.nfun → (P.X g).func = g) (T : ∀ g, g < P.nfun → TableOf P g)
-    (unwB : ∀ L j σs k, k < n → P.unw L j σs (τ.st k) → B P τ.st (k + 1))
     (moved : ∀ k, k ≤ n → B P τ.st k → ∀ g pin ci y,
       OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) g pin ci y (k, F.E k) →
       ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (τ.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l)
@@ -341,7 +339,6 @@ theorem boundaryOwes_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (F : F
       OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) g pin ci y (k, F.E k) →
       ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (τ.st k) d y) :
     BeamcProofs.RouteB.Checker.WalkPos.BoundaryOwes F n where
-  unwB := unwB
   absorbed := absorbed_owed hP h0 hz hin R T
   moved := moved
   notEdge := notEdge

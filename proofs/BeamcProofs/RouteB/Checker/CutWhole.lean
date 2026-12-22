@@ -287,6 +287,20 @@ def WRun.Returns {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (x : Na
       ∀ j, kc < j → j < kr → (R.T.st x.1).frames.length < (R.T.st j).frames.length) ∧
     (∀ j, j < kr → ∀ n, R.T.len = some n → j < n)
 
+/-- **The positions of a propagation code's steps** (UNW-BOUNDARY): from position `k`, step `j` of an `L`-step code,
+up to the code's end no position has an empty step, and after each step the run makes there is a boundary. It stands
+beside the unwinding relation: the state alone does not tell a propagation code from a walk that passes one of its ops
+holding the non-value. -/
+def WRun.UnwPos {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (L j k : Nat) : Prop :=
+  ∀ m, m < L - j → R.E (k + m) = 0 ∧ ((∀ n, R.T.len = some n → k + m < n) → R.B (k + m + 1))
+
+/-- After a step of the code. -/
+theorem WRun.UnwPos.next {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} {L j k : Nat}
+    (h : R.UnwPos L j k) : R.UnwPos L (j + 1) (k + 1) := by
+  intro m hm
+  have h1 := h (m + 1) (by omega)
+  rwa [show k + (m + 1) = k + 1 + m by omega] at h1
+
 /-- **An activation's traversal** (`MTrace.ATrav` for the whole program; reviewer B P1 on #2100): the
 boundary `k` is `i` walk steps of the activation from the cut point `k0`: a hop in the frame that
 passes no cut point (a position, `MTrace.ATrav`) and keeps the frame depth (so a callee's `Ret` does not carry the
@@ -593,7 +607,7 @@ def WContract {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
         EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch (fun _ => 0)) ch.length k ∧
         Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
           (shiftCh ch (fun _ => 0)) ch.length σs (R.T.st k.1) ∧ Stack ks σs (R.T.st k.1)
-  | some (.unwind L) => L ∈ P.ulens ∧ P.unw L 0 σs (R.T.st k.1)
+  | some (.unwind L) => L ∈ P.ulens ∧ P.unw L 0 σs (R.T.st k.1) ∧ R.UnwPos L 0 k.1
   | none => False
 
 /-- The whole-program `Inv` (`wholeChecked`'s): the per-function `Inv` with the prophecies of the
@@ -610,7 +624,7 @@ def WInv {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
       EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch π) (ch.length + i) k ∧
       Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c (shiftCh ch π)
         (ch.length + i) σs (R.T.st k.1) ∧ Stack ks σs (R.T.st k.1)
-  | some (.unwind L) => P.unw L i σs (R.T.st k.1)
+  | some (.unwind L) => P.unw L i σs (R.T.st k.1) ∧ R.UnwPos L i k.1
   | none => False
 
 /-- The exit relation on machine states: the machine has stopped and its ends are matched, what is
@@ -1342,9 +1356,9 @@ handler, or ending the run) or, past a frame without a handler, keeps it while t
 frame, and lands in the run's end, the next frame's stub or a caller's resume point. -/
 def UnwStep (P : WProg World) (mabi : MachEv.Abi)
     (R : WRun P mabi) (Stack : List (Kont World) → State World → MachEv.State World → Prop) : Prop :=
-  ∀ L j σs k ev k', L ∈ P.ulens → j < L → P.unw L j σs (R.T.st k.1) →
+  ∀ L j σs k ev k', L ∈ P.ulens → j < L → P.unw L j σs (R.T.st k.1) → R.UnwPos L j k.1 →
     (semW P mabi R).tgtStep k ev k' →
-    (j + 1 < L → (semW P mabi R).erase ev = [] ∧ P.unw L (j + 1) σs (R.T.st k'.1) ∧
+    (j + 1 < L → (semW P mabi R).erase ev = [] ∧ (P.unw L (j + 1) σs (R.T.st k'.1) ∧ R.UnwPos L (j + 1) k'.1) ∧
       wdepthT R k' ≤ wdepthT R k) ∧
     (j + 1 = L → ∃ σs' evs,
       ((semW P mabi R).SrcPlus σs evs σs' ∨
@@ -1374,22 +1388,24 @@ def UnwStepM (P : WProg World) (mabi : MachEv.Abi) : Prop :=
             eraseInternalEvents (List.append evs (preOf P σs')))))
 
 /-- **`UnwStep` on the run from `UnwStepM`**, when the run steps through a propagation code one
-machine step at a time (`hB`, named premise UNW-BOUNDARY of the run's prophecies: a state of a
-propagation code has no empty step and is followed by a boundary). -/
+machine step at a time (`WRun.UnwPos`, beside the relation). `enter` (named premise, UNW-BOUNDARY): where the code's
+last step returns into the next frame's code, that code's positions are the run's. -/
 theorem unwStep_of_M (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop)
     (hM : UnwStepM P mabi)
-    (hB : ∀ L j σs (k : Nat), P.unw L j σs (R.T.st k) → R.E k = 0 ∧ R.B (k + 1)) :
+    (enter : ∀ L σs σs' L' (k : Nat), (∀ n, R.T.len = some n → k < n) → P.unw L (L - 1) σs (R.T.st k) →
+      R.UnwPos L (L - 1) k → L' ∈ P.ulens → P.unw L' 0 σs' (R.T.st (k + 1)) → R.UnwPos L' 0 (k + 1)) :
     UnwStep P mabi R Stack := by
-  intro L j σs k ev k' hL hj hu hs
+  intro L j σs k ev k' hL hj hu hp hs
   have hs' : R.T.hop R.B R.E k ev k' := hs
-  obtain ⟨hE, hB1⟩ := hB L j σs k.1 hu
+  obtain ⟨hE, hB1⟩ := hp 0 (by omega)
+  rw [Nat.add_zero] at hE hB1
   unfold WTrace.hop at hs'
   rcases hs' with ⟨hlt, -⟩ | ⟨-, -, hlt, -, hnoB, hlen, hev⟩
   · omega
   have hk1 : k'.1 = k.1 + 1 := by
     by_contra hne
-    exact hnoB (k.1 + 1) (by omega) (by omega) hB1
+    exact hnoB (k.1 + 1) (by omega) (by omega) (hB1 (hlen k.1 hlt))
   have hstep := R.T.step k.1 (hlen k.1 hlt)
   have hev' : ev = R.T.ev k.1 := by
     rw [hev, hk1, show k.1 + 1 - k.1 = 1 by omega]
@@ -1399,7 +1415,7 @@ theorem unwStep_of_M (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
   rw [← hk1, ← hev'] at hmid hlast
   refine ⟨fun h => ?_, fun h => ?_⟩
   · obtain ⟨a, b, c⟩ := hmid h
-    exact ⟨a, b, c⟩
+    exact ⟨a, ⟨b, by rw [hk1]; exact hp.next⟩, c⟩
   · obtain ⟨σs', evs, hmv, hend⟩ := hlast h
     refine ⟨σs', evs, hmv.imp (srcPlus_W R) id, ?_⟩
     rcases hend with ⟨hx, heq⟩ | ⟨L', ⟨hL', hu'⟩, heq⟩
@@ -1407,7 +1423,8 @@ theorem unwStep_of_M (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     · refine .inr (.inl ⟨L', ?_, heq⟩)
       show WContract P R Stack (wc (.unwind L')) σs' k'
       simp only [WContract, dec_wc]
-      exact ⟨hL', hu'⟩
+      obtain rfl : j = L - 1 := by omega
+      exact ⟨hL', hu', by rw [hk1]; exact enter L σs σs' L' k.1 (hlen k.1 hlt) hu hp hL' (by rw [← hk1]; exact hu')⟩
 
 /-- The choices `p0` made before `s`, then `π` from `s` on. -/
 def splice (p0 : CPath) (s : Nat) (π : Nat → Nat) : Nat → Nat :=
@@ -1533,7 +1550,7 @@ theorem unwind_mem (P : WProg World) (mabi : MachEv.Abi)
     (R : WRun P mabi) (Stack : List (Kont World) → State World → MachEv.State World → Prop) {L : Nat}
     {σs : State World} {σt : Nat × Nat}
     (h : (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs σt) : L ∈ P.ulens := by
-  have h' : L ∈ P.ulens ∧ P.unw L 0 σs (R.T.st σt.1) := by
+  have h' : L ∈ P.ulens ∧ P.unw L 0 σs (R.T.st σt.1) ∧ R.UnwPos L 0 σt.1 := by
     simpa [wholeChecked, WContract, dec_wc] using h
   exact h'.1
 
@@ -1581,14 +1598,14 @@ theorem stepOb_whole (P : WProg World) (mabi : MachEv.Abi)
     obtain ⟨k0, -, rfl⟩ := List.mem_map.mp hq0
     have hn : n = wc (.unwind L) := hq0c.symm
     subst hn
-    have hu : P.unw L i σs (R.T.st σt.1) := by simpa [wholeChecked, WInv, dec_wc] using hI
+    have hu : P.unw L i σs (R.T.st σt.1) ∧ R.UnwPos L i σt.1 := by simpa [wholeChecked, WInv, dec_wc] using hI
     have hil : i < L := hq0i
     have hπ0 : ∀ j < i, π j = 0 := fun j hj => by
       have := hq0π j hj
       have hc : (upath L k0).choice j = (if j + 1 = L then contCode k0 else 0) := rfl
       rw [hc, if_neg (by omega)] at this
       exact this.symm
-    obtain ⟨hmid, hlast⟩ := hU L i σs σt ev σt' hL hil hu hstep
+    obtain ⟨hmid, hlast⟩ := hU L i σs σt ev σt' hL hil hu.1 hu.2 hstep
     have ext : ∀ k, Extends (upath L k) (wc (.unwind L)) π i := fun k =>
       ⟨rfl, hil, fun j hj => by
         show (if j + 1 = L then contCode k else 0) = π j

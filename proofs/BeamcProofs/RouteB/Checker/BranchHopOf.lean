@@ -549,7 +549,7 @@ theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : Branch
   have out : ¬ InRes P st k := by
     obtain ⟨hfn, ca, q, hp, hr, -⟩ := (h k (Nat.le_refl k) hj).goto
     exact R.res ca.op (call_opAt ca hfn hp) (goto_notExit ca hr)
-  rintro (⟨hc, -⟩ | ⟨i, sb, hi, hat, -, nobk⟩ | ⟨i, rs, hi⟩ | ⟨i, hi, hu, hall⟩ | ⟨i, rfl, hi⟩)
+  rintro (⟨hc, -⟩ | ⟨i, sb, hi, hat, -, nobk⟩ | ⟨i, rs, hi⟩ | (⟨i, hi, hu, hall⟩ | ⟨i, hi, hi2, rs, -⟩) | ⟨i, rfl, hi⟩)
   · obtain ⟨m, rfl⟩ : ∃ m, j = m + 1 := ⟨j - 1, by omega⟩
     exact (h m (by omega) (by omega)).cut hc
   · rcases Nat.lt_or_ge i k with hik | hik
@@ -562,11 +562,16 @@ theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : Branch
       rw [rs.1.1] at this
       cases this
   · rcases Nat.lt_or_ge i k with hik | hik
-    · refine R.prop ⟨i, hik, hu, fun m a b => .inl ?_⟩
+    · refine R.prop (.inl ⟨i, hik, hu, fun m a b => .inl ?_⟩)
       rcases hall m a (by omega) with h | ⟨-, h⟩
       · exact h
       · omega
     · exact (h i hik hi).nu hu
+  · rcases Nat.lt_or_ge i k with hik | hik
+    · exact out ⟨i, hik, by omega, rs⟩
+    · have := (h i hik hi).call
+      rw [rs.1] at this
+      cases this
   · have hp := h i (by omega) (Nat.lt_succ_self i)
     rcases hi with ⟨h1, -⟩ | ⟨op, hop, he⟩
     · exact hp.np h1

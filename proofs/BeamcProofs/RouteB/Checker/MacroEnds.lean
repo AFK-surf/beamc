@@ -94,7 +94,7 @@ theorem related_running {R : WRun P mabi}
     split at h
     · obtain ⟨_, _, _, _, _, _, _, hs⟩ := h; exact stack _ _ _ hs
     · obtain ⟨_, _, _, _, _, _, _, hs⟩ := h; exact stack _ _ _ hs
-    · exact unw _ _ _ _ h
+    · exact unw _ _ _ _ h.1
     · exact h.elim
   | atCut c =>
     have h : WContract P R Stack c σs k := hx
@@ -102,7 +102,7 @@ theorem related_running {R : WRun P mabi}
     split at h
     · obtain ⟨_, _, _, _, _, _, hs⟩ := h; exact stack _ _ _ hs
     · obtain ⟨_, _, _, _, _, _, _, _, hs⟩ := h; exact stack _ _ _ hs
-    · exact unw _ _ _ _ h.2
+    · exact unw _ _ _ _ h.2.1
     · exact h.elim
 
 /-- **N3 at the concrete table**: `RowSat`'s per-row exit clause (R-RT-FETCH: an exit fetched inside a call ends the

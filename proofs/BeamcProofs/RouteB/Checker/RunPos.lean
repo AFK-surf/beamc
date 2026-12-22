@@ -120,8 +120,7 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
         unfold OnCall
         rw [hfi]
         exact ⟨hlt, hfn, ci, hs, _, c, hI.lt hc, hc, hp.symm⟩
-    · exact (no (i + 1) (by omega) hlt' (.inr (.inr (.inr (.inl
-        ⟨i, Nat.lt_succ_self i, hu, fun m h1 h2 => by omega⟩))))).elim
+    · exact (no (i + 1) (by omega) hlt' (b_of_unwind hu)).elim
   · rcases Nat.lt_or_ge k j with h | h
     · exact (no (k + 1) (by omega) h (tail c d hc tl (by omega))).elim
     · obtain rfl : k = j := by omega
