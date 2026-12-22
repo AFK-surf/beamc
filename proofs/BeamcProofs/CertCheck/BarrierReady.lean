@@ -222,7 +222,8 @@ theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
     {npin : Nat → Option (BitVec 64)} {P : WEnv → Prop} (hP : FrameStable P)
     (coh : CohAtP P Zn RT hv cm ma vn npin psT.lits (y.1, y.2.1)) (fa : Facts ar)
     (side : ∀ E, P E → E.epoch = st.epoch.val ∧ EnvSide X.linked Es E ∧
-      ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv → ∀ u ∈ alv.val, E.live u.val)
+      ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv → ∀ u ∈ alv.val,
+        ((wArena ar)[u.val]?.any isValueNode) = true → E.live u.val)
     (aliveLt : ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv →
       ∀ u ∈ alv.val, u.val < ar.nodes.val.length)
     (nnv : NoNewVal (wArena y.1) (wArena ar))

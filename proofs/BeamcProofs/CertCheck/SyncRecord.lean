@@ -388,7 +388,7 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
 /-- **`Ok` at a barrier**: the src walk's run invariant holds at the sync point before the pair, from
 the completed epochs the cut walk's invariant carries and the target's valuation where its walk stopped.
 `fin` / `typed`: the walk's last src arena is well formed and typed. `side`: what the walk's environment
-predicate `P` gives of the epoch (its number, `EnvSide`, its alive leaves live), and `aliveLt`, that they
+predicate `P` gives of the epoch (its number, `EnvSide`, its alive value nodes live), and `aliveLt`, that they
 are nodes of the arena. -/
 theorem ok_at_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
@@ -415,7 +415,8 @@ theorem ok_at_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
     {b0 b k : Nat} {arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS : certcheck_mach.path_check.P} {Es : Env}
     (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS) (hnp : psS.next_pair.val = psT.bars.val.length)
     (side : ∀ E, P E → E.epoch = st.epoch.val ∧ EnvSide X.linked Es E ∧
-      ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv → ∀ u ∈ alv.val, E.live u.val)
+      ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv → ∀ u ∈ alv.val,
+        ((wArena ar)[u.val]?.any isValueNode) = true → E.live u.val)
     (aliveLt : ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv →
       ∀ u ∈ alv.val, u.val < ar.nodes.val.length)
     (envT : EnvTyped X.f Es) (link : ValLinkV arS arS vn Es)
@@ -436,8 +437,8 @@ theorem ok_at_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
   obtain ⟨-, -, -, lb, E, ρ, φ, hc, -, -, lt, ll, vw, -, -, -, evn, -, hP⟩ := coh
   obtain ⟨hE, es, hlv⟩ := side E hP
   have cur : EpochOk X.linked X.f Es arS psS st.epoch := by
-    refine epochOk_of_coh pre (fu _ pre).1 kidsS wfS typed envT hc.pv hE ?_ ?_ lt ?_ lb ?_ hat es
-      (fun alv ha u hu => ⟨hlv alv (hal alv ha) u hu, aliveLt alv (hal alv ha) u hu⟩) hc.fv
+    refine epochOk_of_coh_val pre (fu _ pre).1 kidsS wfS typed envT hc.pv hE ?_ ?_ lt ?_ lb ?_ hat es
+      (fun alv ha u hu => ⟨aliveLt alv (hal alv ha) u hu, hlv alv (hal alv ha) u hu⟩) hc.fv
     · intro i t v hi hv
       rw [evn] at hv
       exact link i t v (Nat.lt_of_lt_of_le hi pre.length_le) hv
