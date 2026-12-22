@@ -159,8 +159,6 @@ structure SrcStatics (Ls : Nat → Prop) (runtime : Runtime World) (code : Progr
   envT : EnvTyped f E
   literals : E.literal = link.literal
   hnames : E.names = names.names
-  noCaught : ∀ (b : Nat) (blk : BeamcCore.Opt.ssa.SsaBlock) (ins : BeamcCore.Opt.ssa.SsaInstr),
-    f.blocks.val[b]? = some blk → ins ∈ blk.instrs.val → NoCaughtEdge f base ins
   arms : ∀ (b : Nat) (blk : BeamcCore.Opt.ssa.SsaBlock), f.blocks.val[b]? = some blk →
     ∃ arms, BeamcCore.Opt.opt.ir.term_arms blk.term (alloc.vec.Vec.new _) = ok arms
   just : JustifiesFails E (Ok Ls f E)
@@ -302,7 +300,7 @@ theorem sil_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
     obtain ⟨s1, tr1, st1, er1, md1, pc1, env1, wf1, rc1, pk1⟩ := src_rows_sound runtime code names
       (S.rows _ lt)
       (RowsNext.step (ps'' := { ps1 with step := n }) kk rfl h ⟨rfl, rfl, rfl, rfl⟩ np (.refl _ _))
-      ⟨hs.md, hs.pc⟩ hs.env wf nov bd S.literals S.hnames (S.noCaught bu.val) S.uniq S.pscope
+      ⟨hs.md, hs.pc⟩ hs.env wf nov bd S.literals S.hnames S.uniq S.pscope
       hs.reach S.just fu (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3) okS hs.ok hs.safe S.dsafe
     obtain ⟨s2, tr2, st2, er2, at2, pk2⟩ := ih s1 ⟨md1, pc1, env1, rc1, Ok.lits rfl rfl ok1,
       safeFrom_resSteps st1.steps hs.safe⟩
@@ -322,7 +320,7 @@ theorem sil_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
       obtain ⟨n', rfl⟩ := next_dec_shape hnd
       exact ⟨rfl, rfl⟩
     obtain ⟨s1, tr1, st1, er1, md1, pc1, env1, wf1, rc1, pk1⟩ := src_taken_sound runtime code names
-      (S.rows _ lt) h bind' ⟨hs.md, hs.pc⟩ hs.env wf nov bd S.literals S.hnames (S.noCaught bu.val)
+      (S.rows _ lt) h bind' ⟨hs.md, hs.pc⟩ hs.env wf nov bd S.literals S.hnames
       S.uniq S.pscope hs.reach S.just (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3)
       (Ok.lits lt1.1.symm lt1.2.symm ok1) hs.safe
     obtain ⟨tblk, -, -, -, bl, bq, -⟩ := bind_params_spec bind'
@@ -346,7 +344,7 @@ theorem sil_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
       obtain ⟨s1, tr1, st1, er1, md1, pc1, env1, wf1, rc1, pk1⟩ := src_edge_sound runtime code names
         (S.rows _ lt) hb hj h bind' ⟨hs.md, hs.pc⟩ hs.env wf nov bd S.uniq S.pterm hs.reach S.just
         (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3) (Ok.lits lt1.1.symm lt1.2.symm ok1) hs.safe
-        S.struct S.dsafe S.literals S.hnames S.noCaught S.pscope S.rows jframe_any
+        S.struct S.dsafe S.literals S.hnames S.pscope S.rows jframe_any
       obtain ⟨s2, tr2, st2, er2, at2, pk2⟩ := ih s1 ⟨md1, by simpa using pc1, env1, rc1,
         Ok.lits (q := ps1) bl bq ok1, safeFrom_resSteps st1.steps hs.safe⟩
       exact ⟨s2, tr1 ++ tr2, st1.trans st2, by
