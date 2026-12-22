@@ -21,11 +21,13 @@ DiffFuzzMain/CertReach.lean` in `proofs/`. A function's scope is the first of th
   cut        the certified build with CUT_SWITCH, which that theorem excludes
   default    the default build
   none       none of them
-The state `guarded` is that of a function `scripts/stage-guarded.tsv` names: the certified build cannot run it, for the reason given there.
+The state `guarded` is that of a function `scripts/stage-guarded.tsv` names: the certified build cannot run it, for the reason given there. Only in scope `certified`:
+the reasons are its checks, and with CUT_SWITCH `check_program_cut` runs in place of the linear check.
 The state `orch-diff` is that of a function only the runs of `scripts/orch-diff.py` execute: it compares the program or refusal
 `compile_program_with` gives, and with it what these functions answer.
 Exit 4: the certified x86-64 route executes a function R does not have, other than UNDER_DECLARED, or stage-guarded.tsv is wrong.
 `--out F` writes them all, `--check F` compares them with F (scripts/stage-uncovered.tsv) and exits 3 if they differ.
+F names the trees it was measured on; `--check` does not compare that line: other code may give the same list.
 Needs `llvm-profdata`, `llvm-cov` and `llvm-cxxfilt` of rustc's LLVM version on PATH.
 """
 import argparse, collections, glob, importlib.util, json, os, re, subprocess, sys
@@ -54,6 +56,9 @@ UNDER_DECLARED = {"<beamc_core::encode::native::flow::Flow>::new",
 
 # `const fn`s that make a table when the compiler is built: `stage-diff.py`'s stage `strict_table` compares the table.
 IN_TABLE = {f"beamc_core::mach_verify::linear::table::{f}" for f in ("e", "framed", "opt")}
+
+
+MEASURED = "# Measured on the git trees: "
 
 
 def executed(path):
@@ -103,6 +108,13 @@ def extracted():
             if form in ("def", "irreducible_def"):
                 out[name].setdefault(lean_path(path), []).append(f"{space}.{lean}")
     return out
+
+
+def trees():
+    """The git trees of the code measured, `+` after one with changes that are not committed."""
+    git = lambda *w: subprocess.run(["git", *w], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+    return ", ".join(f"{d} {git('rev-parse', 'HEAD:' + d)}{'+' * bool(git('status', '--porcelain', '--', d))}"
+                     for d in ("crates/beamc-core", "proofs/BeamcCore"))
 
 
 def build(a):
@@ -215,12 +227,14 @@ def main():
         # not `encode`: those runs have the production encoder in them, which Lean does not run
         orch = {bare(k) for k, v in orchestration(a, helper).items() if v[0] and "::encode::" not in k}
         guarded = {g.replace("<", "<beamc_core::") if g[0] == "<" else "beamc_core::" + g for row in stage_diff.guarded() for g in row[0].split()}
-        rows = [(name, "orch-diff" if bare(executed(path)) in orch else "guarded" if path in guarded else state, path, lean) for name, state, path, lean in rows]
-        if guarded - {path for _, state, path, _ in rows if state == "guarded"}:
-            print("stage-cover: stage-guarded.tsv names what is executed or not extracted:", *sorted(guarded - {r[2] for r in rows if r[1] == "guarded"}))
-            sys.exit(4)
         if not all(reach[m] for m in modes):
             sys.exit(f"stage-cover: {a.reach} lacks a mode")
+        scoped = [(name, state, next((m for m in modes if reach[m] & set(lean)), "none"), path) for name, state, path, lean in rows]
+        rows = sorted((name, "orch-diff" if bare(executed(path)) in orch else "guarded" if path in guarded and scope == "certified" else state, scope, path)
+                      for name, state, scope, path in scoped)
+        if lost := guarded - {path for _, state, _, path in rows if state == "guarded"}:
+            print("stage-cover: stage-guarded.tsv names what is executed, not extracted or not in scope `certified`:", *sorted(lost))
+            sys.exit(4)
         # what the certified route executes for x86-64 has to be in `certified`, or the walk left out a branch wrongly
         ran = {bare(k) for k, v in measure(a, helper, "certified", ["--certified"]).items() if v[0]}
         copies = collections.defaultdict(set)  # a function two slices translate has a Lean name in each
@@ -235,17 +249,17 @@ def main():
             sys.exit(4)
         inside = [(n, m) for lean, n, m in regions if reach["certified"] & set(lean)]
         print(f"  of the code regions of the functions in scope `certified`, {sum(n for n, _ in inside)} of {sum(m for _, m in inside)} are executed")
-        rows = sorted((name, state, next((m for m in modes if reach[m] & set(lean)), "none"), path) for name, state, path, lean in rows)
         for (state, scope), n in sorted(collections.Counter(r[1:3] for r in rows).items()):
             print(f"  {state}, {scope}: {n}")
         text = ("# Extracted functions no program of scripts/stage-programs*.txt executes; written by scripts/stage-cover.py, which says\n"
-                "# what the columns are. Constants and derived impls are not listed.\n")
+                "# what the columns are. Constants and derived impls are not listed.\n"
+                f"{MEASURED}{trees()}\n")
         text += "".join("\t".join(r) + "\n" for r in [("slice", "state", "scope", "function"), *rows])
         if a.out:
             with open(a.out, "w") as f:
                 f.write(text)
         if a.check:
-            old, new = set(open(a.check).read().splitlines()), set(text.splitlines())
+            old, new = ({l for l in t.splitlines() if not l.startswith(MEASURED)} for t in (open(a.check).read(), text))
             for mark, lines in ("-", old - new), ("+", new - old):
                 for line in sorted(lines)[:20]:
                     print(f"  {mark} {line}")
