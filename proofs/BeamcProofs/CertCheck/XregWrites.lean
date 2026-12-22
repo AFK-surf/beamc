@@ -46,10 +46,10 @@ theorem xreg_word_writes {ar ar' : XA} {i : Usize} {w : U32} (hi16 : i.val < 16)
   obtain ⟨⟨a, ar3⟩, ha, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at hk ha h
-  set kv : U64 := UScalar.cast .U64 (IScalar.hcast .U32 i3) with hkv
+  generalize hkv : UScalar.cast .U64 (IScalar.hcast .U32 i3) = kv at hk
   have kval : kv.val = ctxOffXRegs + 8 * i.val := by
     have h32 := ctx_off_val i (by omega) hi2 hi3
-    rw [hkv, UScalar.cast_val_eq, h32]
+    rw [← hkv, UScalar.cast_val_eq, h32]
     refine Nat.mod_eq_of_lt ?_
     show ctxOffXRegs + 8 * i.val < 2 ^ 64
     unfold ctxOffXRegs
