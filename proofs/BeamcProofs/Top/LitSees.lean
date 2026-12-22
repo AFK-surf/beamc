@@ -143,7 +143,7 @@ theorem litWordRepr_of_agrees {prog : mach.PhysMachProgram} {out final : encode.
     (linked : ∀ S q, obj.dataSyms S = some q →
       link.dataAddr S = some (link.dataBase q.1 + BitVec.ofNat 64 q.2))
     {area : Mem} (loaded : ∀ v, obj.litProg = some v → LitAreaLoaded link v area)
-    (sees : ∀ a x, area a = some x → h.stable a = some x)
+    (sees : h.Sees area)
     (kinds : LitKindsCovered p n.val) (mk : MapKeysDistinct p)
     (named : ObjLits.nameLit nm = .ok (some n) ∧ "beamc_lit_".isPrefixOf nm = true)
     (referenced : ∃ r ∈ out.relocs.val, r.symbol = nm) :
@@ -216,7 +216,7 @@ theorem litWordRepr_of_agrees {prog : mach.PhysMachProgram} {out final : encode.
 nothing here reads which one accepted the selection). -/
 theorem litSees_of_spec {mode : Std.U64} (hmode : certified mode = true) {prod : Production} {raw : List (Slice Std.U8)}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img obj : Image}
-    {St World : Type} {model : NativeModel St World} {literals : Mem}
+    {St World : Type} {model : NativeModel St World} {literals : ConstArea}
     {extra : Slice BeamcCore.Opt.ssa.FuncId} {eR e1 : prod.Ends}
     (spec : CompileSpec mode raw .LinuxX86_64 witness extra st)
     (finished : prod.Finished mode eR st.beam st.mach .LinuxX86_64 img e1)
@@ -227,7 +227,7 @@ theorem litSees_of_spec {mode : Std.U64} (hmode : certified mode = true) {prod :
     ∀ (k : Nat) (d : Std.U8) (n : Std.U32), f.ops.val[k]? = some (.LeaSym d (.Literal n)) →
       LitKindsCovered (loweredProgram st.optimized st.low) n.val →
       ∃ a, model.link.dataAddr (symRefName st.mach (.Literal n)) = some a ∧
-        ∀ h : HeapView, (∀ x v, literals x = some v → h.stable x = some v) →
+        ∀ h : HeapView, h.Sees literals →
           LitWordRepr h (loweredProgram st.optimized st.low) n.val a := by
   intro g f hf k d n hop kinds
   obtain ⟨final, hfin, rfl, -⟩ := finished
@@ -264,11 +264,12 @@ theorem litSees_of_spec {mode : Std.U64} (hmode : certified mode = true) {prod :
     ⟨by unfold ObjLits.nameLit; exact hidx, Lits.literal_index_prefix hidx⟩
   obtain ⟨r, hr, hrs⟩ := EncInX86.leaLit_reloc ht hv hf hop
   rw [hnm] at hrs ⊢
-  have one : ∀ h : HeapView, (∀ x v, literals x = some v → h.stable x = some v) →
+  have one : ∀ h : HeapView, h.Sees literals →
       ∃ a, model.link.dataAddr nm = some a ∧ LitWordRepr h (loweredProgram st.optimized st.low) n.val a :=
     fun h sees => litWordRepr_of_agrees lits checked hsym hrel hbss hdecF hlit linkData loaded sees
       kinds mk named ⟨r, hr, hrs⟩
-  obtain ⟨a, ha, -⟩ := one ⟨literals, fun _ => none⟩ (fun _ _ hx => hx)
+  obtain ⟨a, ha, -⟩ := one ⟨literals, fun _ => none, literals⟩
+    (fun _ _ hx => ⟨hx, Option.isSome_iff_exists.mpr ⟨_, hx⟩⟩)
   refine ⟨a, ha, fun h sees => ?_⟩
   obtain ⟨a', ha', hrep⟩ := one h sees
   rw [ha] at ha'
@@ -282,7 +283,7 @@ reads the loaded constant area (`LitAreaLoaded` on the object's literal view) re
 literal's value there. -/
 theorem litSees_of_run {prod : Production} {raw : List (Slice Std.U8)}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img obj : Image}
-    {St World : Type} {model : NativeModel St World} {literals : Mem}
+    {St World : Type} {model : NativeModel St World} {literals : ConstArea}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
     (agrees : DriverAgrees obj img)
     (linkData : model.LinkData obj)
@@ -291,7 +292,7 @@ theorem litSees_of_run {prod : Production} {raw : List (Slice Std.U8)}
     ∀ (k : Nat) (d : Std.U8) (n : Std.U32), f.ops.val[k]? = some (.LeaSym d (.Literal n)) →
       LitKindsCovered (loweredProgram st.optimized st.low) n.val →
       ∃ a, model.link.dataAddr (symRefName st.mach (.Literal n)) = some a ∧
-        ∀ h : HeapView, (∀ x v, literals x = some v → h.stable x = some v) →
+        ∀ h : HeapView, h.Sees literals →
           LitWordRepr h (loweredProgram st.optimized st.low) n.val a := by
   obtain ⟨_, _, _, spec, -, finished⟩ := run
   exact litSees_of_spec certified_certifiedMode spec finished agrees linkData loaded

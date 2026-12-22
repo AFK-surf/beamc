@@ -405,10 +405,10 @@ open BeamcProofs.Top.LoadsImageWitness (landingReturn landingExit runtimeF0 link
   returnLanding_f0 linkF0_bifTable noFuns)
 
 /-- The empty heap view: below every view. -/
-def emptyView : HeapView := ⟨fun _ => none, fun _ => none⟩
+def emptyView : HeapView := ⟨fun _ => none, fun _ => none, noLiterals⟩
 
-theorem emptyView_le (h : HeapView) : emptyView.Le h :=
-  ⟨fun _ _ e => by simp [emptyView] at e, fun _ _ e => by simp [emptyView] at e⟩
+theorem emptyView_le (h : HeapView) (c : h.consts = noLiterals) : emptyView.Le h :=
+  ⟨fun _ _ e => by simp [emptyView] at e, fun _ _ e => by simp [emptyView] at e, c⟩
 
 /-- `ctx.x_regs[0]` at `ctx` address `c`. -/
 def x0Addr (c : BitVec 64) : BitVec 64 := c + BitVec.ofNat 64 (abiReal.ctxOff (.xReg 0))
@@ -1304,7 +1304,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
   rw [t13] at hA
   -- the heap view only grows: the young words below `H` stay, the result's words are added
   have hle : (heapView Arch.x86 prog ms1).Le (heapView Arch.x86 prog s') := by
-    refine ⟨fun a x hx => ?_, fun a bs hb' => ⟨bs, hb', List.prefix_refl _⟩⟩
+    refine ⟨fun a x hx => ?_, fun a bs hb' => ⟨bs, hb', List.prefix_refl _⟩, rfl⟩
     change (if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms1.m.regs 13).toNat then
         Memory.words ms1.m.mem a else (ms1.proc.off a).orElse fun _ => prog.literals a) = some x at hx
     change (if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s'.m.regs 13).toNat then
@@ -1463,7 +1463,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       rw [treg 15 (by decide) (by decide), hctx']
       exact (ctxKeep (.xReg 0) (show 0 < 16 by decide)).symm
     have hrepr : FullRepr (heapView Arch.x86 prog ms1) (ctxWord abiReal ms1 (.xReg 0)) v0 := by
-      rw [hx0]; exact v0spec.mono (emptyView_le _)
+      rw [hx0]; exact v0spec.mono (emptyView_le _ hp.literals)
     have hxret : prog.xret = BitVec.ofNat 64 xretOffF0 := by
       have := hp.xret
       rw [objF0_xret] at this

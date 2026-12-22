@@ -61,7 +61,7 @@ def rowCsrMask (e : beamc_core.abi.StackMapEntry) : Nat :=
 
 
 /-- **The programs `obj` describes** on architecture `arch`, with the runtime table `tbl`. -/
-structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (bootRet : BitVec 64)
+structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : ConstArea) (bootRet : BitVec 64)
     (prog : Prog) (tbl : AbiTable W) : Prop where
   /-- The runtime table: the reserved thunks, the packed-MFA decoding and the object's exports. -/
   table : tbl = abiTable arch reservedThunk unpackMfa

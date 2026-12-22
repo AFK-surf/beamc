@@ -50,7 +50,7 @@ variable {W : Type}
 
 /-- `HeapView.Le` is reflexive. -/
 theorem viewLe_refl' (h : BeamcProofs.Sim.HeapView) : h.Le h :=
-  ⟨fun _ _ x => x, fun _ bs x => ⟨bs, x, List.prefix_refl bs⟩⟩
+  .refl h
 
 /-- `loc_in` of an empty list finds nothing. -/
 theorem loc_in_nil {ls : Slice opt_verify.seg.Loc} (h0 : ls.val = []) (r : U32) :

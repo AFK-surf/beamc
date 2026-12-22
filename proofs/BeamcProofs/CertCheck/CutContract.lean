@@ -260,6 +260,6 @@ def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
 
 /-- `HeapView.Le` is reflexive. -/
 theorem viewLe_refl (h : BeamcProofs.Sim.HeapView) : h.Le h :=
-  ⟨fun _ _ x => x, fun _ bs x => ⟨bs, x, List.prefix_refl bs⟩⟩
+  .refl h
 
 end BeamcProofs.CertCheck.CutWalk

@@ -24,7 +24,7 @@ open BeamcProofs.Top.F0.RunData (objF0)
 /-- **`Stmt.nativeMachEv`'s program-independent premises, all at once, on F0** (x86-64). -/
 theorem nativeMachEv_premises_f0 :
     ∃ (World : Type) (model : NativeModel (X86StOf objF0.text objF0.relocs) World)
-      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+      (funs : FunSignatures) (bootRet : BitVec 64) (literals : ConstArea),
       model.Coherent ∧
       model.BootsAtExports (x86RedsBackend objF0.text).pc x86BootRet funs bootRet
         (fun _ args process s =>

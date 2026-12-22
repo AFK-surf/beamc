@@ -152,7 +152,7 @@ linked value. The headline gives it from B3's `litWordRepr_of_check`; the hop gi
 def LitSees (st : Stages) (prog : Prog) : Prop :=
   ∀ (g : Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction), st.mach.functions.val[g]? = some mf →
     ∀ (k : Nat) (d : Std.U8) (lit : Std.U32), mf.ops.val[k]? = some (.LeaSym d (.Literal lit)) →
-    ∀ h : HeapView, (∀ a x, prog.literals a = some x → h.stable a = some x) →
+    ∀ h : HeapView, h.Sees prog.literals →
     ∀ v, (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) (loweredProgram st.optimized st.low)).literal
         lit.val = some v →
       FullRepr h ((prog.consts g).syms (.Literal lit)) v

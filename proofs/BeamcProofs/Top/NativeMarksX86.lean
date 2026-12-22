@@ -32,7 +32,7 @@ theorem codeQuietX86_of {code : List Aeneas.Std.U8} {abi : EventABI X86St W}
   omega
 
 theorem returnLandingX86_of {code : List Aeneas.Std.U8} {abi : EventABI X86St W} {mabi : Abi}
-    {prog : Prog} {literals : Mem} {ret : Nat}
+    {prog : Prog} {literals : ConstArea} {ret : Nat}
     (L : ReturnLanding x86View abi Arch.x86 mabi literals code.length ret)
     (lits : prog.literals = literals) : ReturnLandingX86 code abi mabi prog ret where
   outside := L.outside

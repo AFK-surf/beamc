@@ -25,7 +25,7 @@ open BeamcProofs.Sim.VerifyRedsSites (siteCost costs_none_of_not_debit site_step
 call are a plain zone, and the call is no reduction site. -/
 theorem growZone_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32)} {bootRet : BitVec 64}
-    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)} {reds rets}
+    {literals : ConstArea} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)} {reds rets}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (hv : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets)))
     (hdisj : ∀ j k (hj : j < out.funcs.val.length) (hk : k < out.funcs.val.length), j ≠ k →

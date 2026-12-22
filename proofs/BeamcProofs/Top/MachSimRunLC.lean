@@ -36,7 +36,7 @@ open BeamcProofs.Top
 
 /-- **The object's rows agree with a program it describes** at the return points the collector
 walks (`ProgOfImage`'s `walked`, `stackRoots`, `frameSize`). -/
-theorem rowsAgree_of_progOfImage {W : Type} {arch : Arch} {obj : Image} {literals : Mem}
+theorem rowsAgree_of_progOfImage {W : Type} {arch : Arch} {obj : Image} {literals : ConstArea}
     {bootRet : BitVec 64} {prog : Prog} {tbl : AbiTable W}
     (h : ProgOfImage arch obj literals bootRet prog tbl) : RowsAgree prog tbl (objRows arch obj) := by
   intro g k l' safe notCmp roots
@@ -153,7 +153,7 @@ theorem safepointOf_machStackRoots {W : Type} {target : Target} {st : Stages} {i
 /-- **The second hop with K2's first-hop guard** (x86-64), in LV's `live` shape: for every
 certificate the narrow check accepts and every boot state of a certified function, the live hop
 whose related states satisfy `GuardLC` over the object's rows. -/
-theorem machSim_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {W : Type} {st : Stages} {img obj : Image} {literals : Mem}
+theorem machSim_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {W : Type} {st : Stages} {img obj : Image} {literals : ConstArea}
     {bootRet : BitVec 64} {i : MachEvInst} {runtime : Runtime W} {lowered : FullSsa.Program}
     (inst : InstanceOf .LinuxX86_64 st img i)
     (pio : ProgOfImage i.arch obj literals bootRet i.prog (i.tbl W))
@@ -207,7 +207,7 @@ and `machSim_live_glc`. -/
 theorem machSimAtBoot_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {W : Type} {prod : Production} {raw : List (Slice Std.U8)}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img obj : Image}
     {i : MachEvInst} {link : Frontend.Linkage} {lowered : FullSsa.Program} {runtime : Runtime W}
-    {literals : Mem} {bootRet : BitVec 64}
+    {literals : ConstArea} {bootRet : BitVec 64}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
     (inst : InstanceOf .LinuxX86_64 st img i)
     (built : Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) funIndex = some lowered)

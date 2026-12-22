@@ -39,7 +39,7 @@ open BeamcProofs.Top.OpFactsX86Cert (opAt_mach)
 `hfr`, `hlea`), the code's quietness, the reds backend's `pc`, `PINNED-SAFE` and
 `FRAME-DEPTH` are the statement's own; `zone` is LV's `leaSymXZone`. -/
 theorem leaSym_instX86 {World : Type} {st : Stages} {img : Image} {out : encode.CompiledProgram}
-    {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : Spec.Mem}
+    {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : ConstArea}
     {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     {abi : EventABI X86St World} {runtime : Runtime World} {redsB : RedsBackend X86St}
     {dep : Nat → Nat → Bool}

@@ -127,7 +127,7 @@ only an immediate `RefinesVal` represents it there. -/
 theorem argFits_of_immediate {v : FullVal} (h : ImmediateValue v) (np : ∀ e, v ≠ .port e) :
     BootArgsHeap.ArgFits v 0 := by
   obtain ⟨w, hw⟩ := h
-  cases hw ⟨fun _ => none, fun _ => none⟩ with
+  cases hw ⟨fun _ => none, fun _ => none, ConstArea.empty⟩ with
   | binary _ _ b => cases b <;> simp_all
   | subBinary _ _ _ _ _ _ hd => simp at hd
   | cons _ _ hh _ _ _ => simp at hh

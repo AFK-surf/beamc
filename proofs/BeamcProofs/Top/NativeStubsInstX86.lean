@@ -83,7 +83,7 @@ its x-entry stub at `a`, with no reduction site on its bytes. `hparams` is the p
 `encode_xentry`'s stub is proved for (`CTX_X_MAX_ARGS`, 256; the strict check's
 `CertBridge.nparams_le_max_of_strict` gives it). -/
 theorem funcEntry_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
-    {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : Mem}
+    {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : ConstArea}
     {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets)))
@@ -144,7 +144,7 @@ theorem not_rexw_of_range (b : Std.U8) (h : ¬ (0x48 ≤ b.val ∧ b.val ≤ 0x4
 /-- **`nativeMachEv_x86`'s `xretStub` input at `instX86`** (x86-64, certified build): `beamc_xret`'s load and `ret` at
 `prog.xret`, a plain zone over its five bytes, and `xReg 0` at `ctx + 104`. -/
 theorem xretStub_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
-    {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : Mem}
+    {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : ConstArea}
     {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets))) :

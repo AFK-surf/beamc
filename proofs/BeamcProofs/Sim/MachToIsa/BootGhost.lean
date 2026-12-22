@@ -66,7 +66,7 @@ open BeamcProofs.Sim.MachEv
 variable {W : Type}
 
 /-- `BootEnteredCore` reads neither the ghost's pid nor more of its mailbox than the words. -/
-theorem BootEnteredCore.withGhost {arch : Arch} {abi : Abi} {literals : Mem} {ctxV heapV spV : BitVec 64}
+theorem BootEnteredCore.withGhost {arch : Arch} {abi : Abi} {literals : ConstArea} {ctxV heapV spV : BitVec 64}
     {mem : Memory} {args : List FullVal} {process : Process W} {proc : Proc W}
     {stackLo stackTop : BitVec 64}
     (core : BootEnteredCore arch abi literals ctxV heapV spV mem args process proc stackLo stackTop)
@@ -100,7 +100,7 @@ theorem BootEnteredCore.withGhost {arch : Arch} {abi : Abi} {literals : Mem} {ct
   binsSep := core.binsSep
 
 /-- The ghost with the source process's pid and mailbox bookkeeping. -/
-theorem BootEnteredCore.asProcess {arch : Arch} {abi : Abi} {literals : Mem}
+theorem BootEnteredCore.asProcess {arch : Arch} {abi : Abi} {literals : ConstArea}
     {ctxV heapV spV : BitVec 64} {mem : Memory} {args : List FullVal} {process : Process W}
     {proc : Proc W} {stackLo stackTop : BitVec 64}
     (core : BootEnteredCore arch abi literals ctxV heapV spV mem args process proc stackLo stackTop) :
@@ -115,7 +115,7 @@ theorem BootEnteredCore.asProcess {arch : Arch} {abi : Abi} {literals : Mem}
   rw [words]
 
 /-- The x86-64 entry state with such a ghost. -/
-theorem BootEnteredX86.asProcess {abi : Abi} {literals : Mem} {args : List FullVal}
+theorem BootEnteredX86.asProcess {abi : Abi} {literals : ConstArea} {args : List FullVal}
     {process : Process W} {x : X86St} (h : BootEnteredX86 abi literals args process x) :
     ∃ (proc : Proc W) (stackLo stackTop : BitVec 64), proc.pid = process.pid ∧
       proc.mbox = MailboxW.ofWords process.mailbox proc.mbox.words ∧
@@ -126,7 +126,7 @@ theorem BootEnteredX86.asProcess {abi : Abi} {literals : Mem} {args : List FullV
   exact ⟨proc, lo, top, pid, mbox, core⟩
 
 /-- The AArch64 entry state with such a ghost. -/
-theorem BootEnteredA64.asProcess {abi : Abi} {literals : Mem} {args : List FullVal}
+theorem BootEnteredA64.asProcess {abi : Abi} {literals : ConstArea} {args : List FullVal}
     {process : Process W} {x : A64St} (h : BootEnteredA64 abi literals args process x) :
     ∃ (proc : Proc W) (stackLo stackTop : BitVec 64), proc.pid = process.pid ∧
       proc.mbox = MailboxW.ofWords process.mailbox proc.mbox.words ∧

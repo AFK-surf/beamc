@@ -517,7 +517,7 @@ theorem need_callRt {s : mach.RtSym} {n : Std.U32} (h : s ≠ .BifCmp) (hn : n �
 gives a safepoint other than `NO_SAFEPOINT`, the one `callSafepoint` reads at its return point;
 unless it calls `BifCmp`, `op_safepoint_need` asks a row for it. -/
 theorem safepointCall_op {W : Type} {st : Stages} {img : Image} {out : encode.CompiledProgram}
-    {w : encode.EncodeWitness} {addrs} {bootRet : BitVec 64} {literals : Spec.Mem} {bifOfKey}
+    {w : encode.EncodeWitness} {addrs} {bootRet : BitVec 64} {literals : ConstArea} {bifOfKey}
     {g k : Nat}
     (h : SafepointCallAt (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog g k) :
     ∃ (f : mach.PhysMachFunction) (op : mach.MachOp) (sp : Std.U32),
@@ -646,7 +646,7 @@ premises: `XEntriesDistinct` (Front B, `InstX86Layout`),
 `EncodedRowsSound` (V1b, P-B2), `WalkedRows` (V1b, `walked`); `bifOfKey` is `INST-BIFKEY`. -/
 theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets} {obj : Image} {bootRet : BitVec 64}
-    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
+    {literals : ConstArea} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout st.mach out w = ok (.Ok (reds, addrs, rets)))
     (hsmaps : final.stack_maps = out.stack_maps) (hatoms : final.atom_table = out.atom_table)

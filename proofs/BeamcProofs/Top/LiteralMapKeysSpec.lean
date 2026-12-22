@@ -1,7 +1,7 @@
 import BeamcProofs.Opt.Extracted.CoreToFullSsaLiterals
 import BeamcProofs.Opt.Extracted.CoreToFullSsaPool
 
-/-! # Literal map keys, the value side (`FULLREPR-MAP-WF`, its literal-area half)
+/-! # Literal map keys, the value side (`FullRepr.flatMap`'s `ks.Nodup`)
 
 `FullRepr.flatMap` (`Sim/FullRepr.lean`) takes `ks.Nodup`: a map holds one binding per key, and for
 a literal map that is owed by the compiler's literal area. The narrow check `map_keys_distinct`

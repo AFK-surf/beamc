@@ -488,7 +488,7 @@ theorem FullRepr.functional' {h : HeapView} :
     obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_leaf al lt (by rw [← e, wordU_ptr al lt (by decide)]) hc
     exact absurd (some_eq_of hd hd') (hdr_tuple_ne_leaf hs ln ha)
   -- Maps.
-  | _, _, _, _, .flatMap al lt ln kl vl hd hm ks vs _, .flatMap al' lt' ln' kl' vl' hd' hm' ks' vs' _, e => by
+  | _, _, _, _, .flatMap al lt ln kl vl hd hm ks vs _ _, .flatMap al' lt' ln' kl' vl' hd' hm' ks' vs' _ _, e => by
     obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
     have hn := (makeHeader_injective (by decide) (by decide) (by omega) (by omega) (some_eq_of hd hd')).2
     rw [FullReprElems.functional' ks ks' rfl (by omega), FullReprElems.functional' vs vs' (by omega) (by omega)]
@@ -836,45 +836,46 @@ theorem FullReprElems.functional' {h : HeapView} :
   termination_by structural _ _ _ _ r _ _ _ => r
 
 theorem HamtKids.functional' {h : HeapView} :
-    ∀ {a c c' : Nat} {es es' : List (FullVal × FullVal)}, HamtKids h a c es → HamtKids h a c' es' →
-      c = c' → es = es'
-  | _, _, _, _, _, .nil, .nil, _ => rfl
-  | _, _, _, _, _, .nil, .leaf .., hc => by omega
-  | _, _, _, _, _, .nil, .node .., hc => by omega
-  | _, _, _, _, _, .leaf .., .nil, hc => by omega
-  | _, _, _, _, _, .node .., .nil, hc => by omega
-  | _, _, _, _, _, .leaf al lt hc hk hv rk rv rs, .leaf al' lt' hc' hk' hv' rk' rv' rs', hn => by
+    ∀ {path slots path' slots' : List Nat} {a c c' : Nat} {es es' : List (FullVal × FullVal)},
+      HamtKids h path slots a c es → HamtKids h path' slots' a c' es' → c = c' → es = es'
+  | _, _, _, _, _, _, _, _, _, .nil, .nil, _ => rfl
+  | _, _, _, _, _, _, _, _, _, .nil, .leaf .., hc => by omega
+  | _, _, _, _, _, _, _, _, _, .nil, .node .., hc => by omega
+  | _, _, _, _, _, _, _, _, _, .leaf .., .nil, hc => by omega
+  | _, _, _, _, _, _, _, _, _, .node .., .nil, hc => by omega
+  | _, _, _, _, _, _, _, _, _, .leaf al lt hc hk hv rk rv _ rs, .leaf al' lt' hc' hk' hv' rk' rv' _ rs', hn => by
     have hq := uint64_ofNat_inj (by omega) (by omega) (some_eq_of hc hc')
     obtain rfl : _ = _ := Nat.add_right_cancel hq
     obtain rfl := some_eq_of hk hk'
     obtain rfl := some_eq_of hv hv'
     rw [FullRepr.functional' rk rk' rfl, FullRepr.functional' rv rv' rfl,
       HamtKids.functional' rs rs' (by omega)]
-  | _, _, _, _, _, .node al lt hc n rs, .node al' lt' hc' n' rs', hn => by
+  | _, _, _, _, _, _, _, _, _, .node al lt hc n rs, .node al' lt' hc' n' rs', hn => by
     have hq := uint64_ofNat_inj (by omega) (by omega) (some_eq_of hc hc')
     obtain rfl : _ = _ := Nat.add_right_cancel hq
     rw [HamtNode.functional' n n', HamtKids.functional' rs rs' (by omega)]
-  | _, _, _, _, _, .leaf al lt hc .., .node al' lt' hc' .., _ =>
+  | _, _, _, _, _, _, _, _, _, .leaf al lt hc .., .node al' lt' hc' .., _ =>
     absurd (some_eq_of hc hc') (leaf_ne_node al lt al' lt')
-  | _, _, _, _, _, .node al lt hc .., .leaf al' lt' hc' .., _ =>
+  | _, _, _, _, _, _, _, _, _, .node al lt hc .., .leaf al' lt' hc' .., _ =>
     absurd (some_eq_of hc' hc) (leaf_ne_node al' lt' al lt)
-  termination_by structural _ _ _ _ _ r _ _ => r
+  termination_by structural _ _ _ _ _ _ _ _ _ r _ _ => r
 
 theorem HamtNode.functional' {h : HeapView} :
-    ∀ {q : Nat} {es es' : List (FullVal × FullVal)}, HamtNode h q es → HamtNode h q es' → es = es'
-  | _, _, _, .inner bm cl hd hm ks, .inner bm' cl' hd' hm' ks' => by
+    ∀ {path path' : List Nat} {q : Nat} {es es' : List (FullVal × FullVal)},
+      HamtNode h path q es → HamtNode h path' q es' → es = es'
+  | _, _, _, _, _, .inner bm cl hd hm _ ks, .inner bm' cl' hd' hm' _ ks' => by
     have hn := (makeHeader_injective (by decide) (by decide) (by omega) (by omega) (some_eq_of hd hd')).2
     exact HamtKids.functional' ks ks' (by omega)
-  | _, _, _, .collision nl el hd hm ps, .collision nl' el' hd' hm' ps' => by
+  | _, _, _, _, _, .collision nl el hd hm _ _ ps, .collision nl' el' hd' hm' _ _ ps' => by
     have hn := (makeHeader_injective (by decide) (by decide) (by omega) (by omega) (some_eq_of hd hd')).2
     exact HamtPairs.functional' ps ps' (by omega)
-  | _, _, _, .inner bm cl hd hm _, .collision nl el hd' hm' _ => by
+  | _, _, _, _, _, .inner bm cl hd hm .., .collision nl el hd' hm' .. => by
     have := small_word_inj (by omega) (by omega) (some_eq_of hm hm')
     omega
-  | _, _, _, .collision nl el hd hm _, .inner bm cl hd' hm' _ => by
+  | _, _, _, _, _, .collision nl el hd hm .., .inner bm cl hd' hm' .. => by
     have := small_word_inj (by omega) (by omega) (some_eq_of hm hm')
     omega
-  termination_by structural _ _ _ r _ => r
+  termination_by structural _ _ _ _ _ r _ => r
 
 theorem HamtPairs.functional' {h : HeapView} :
     ∀ {a : Nat} {es es' : List (FullVal × FullVal)}, HamtPairs h a es → HamtPairs h a es' →

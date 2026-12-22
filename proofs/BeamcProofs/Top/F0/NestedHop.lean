@@ -222,7 +222,7 @@ the reductions `Sub` (one left), the `Jcc Le` not taken, `Label 6`, `MovRI 0 f0`
 theorem path_to_apply (runtime : Runtime Unit) : ∃ m7 : MState,
     RelSeg (MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime) sG 7 []
       { sG with m := m7, entered := true } ∧ CallFacts m7 := by
-  obtain ⟨m1, post⟩ := Sim.F0.frameEnterTotal_x86 (BeamcProofs.Sim.F0.WitnessStF0.frameFitsS (er := bootRetBV)) 1 sG.m
+  obtain ⟨m1, post⟩ := Sim.F0.frameEnterTotal_x86 (BeamcProofs.Sim.F0.WitnessStF0.frameFitsS (er := bootRetBV) (lits := noLiterals)) 1 sG.m
     (by decide)
   have pc1 : m1.pc = 1 := post.2.2.2.2.2.1
   have reg1 : ∀ r, r ≠ 4 → m1.regs r = regsG r := fun r h => post.2.1 r h

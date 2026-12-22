@@ -1222,7 +1222,7 @@ theorem fullRepr_tag15 {h : HeapView} {w : BitVec 64} {v : FullVal}
   | cons h8 hlt _ _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
   | tuple h8 hlt _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
   | closure h8 hlt _ _ _ _ _ _ _ _ _ _ _ _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
-  | flatMap h8 hlt _ _ _ _ _ _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
+  | flatMap h8 hlt _ _ _ _ _ _ _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
   | hamtMap h8 hlt _ _ _ _ _ _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
   | exportFun h8 hlt _ _ _ _ _ _ _ => simp only [BitVec.toNat_ofNat] at ht; omega
   | entity h8 hlt _ => simp only [BitVec.toNat_ofNat] at ht; omega

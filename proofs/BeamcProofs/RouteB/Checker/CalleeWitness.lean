@@ -48,7 +48,7 @@ def wprog : Prog where
   xret := 0
   retAddr := fun f k => BitVec.ofNat 64 (4096 * (f + 1) + k)
   entryRet := 0
-  literals := fun _ => none
+  literals := .empty
   stackRoots := fun _ _ => some []
   modAtom := fun _ => 0
   bifOfKey := fun _ => none
@@ -667,8 +667,8 @@ theorem step12 (w : W) :
       rw [hl]
       exact h
     · intro _ _
-      exact ⟨fun a x h => by simp [s2, s1, s0, proc0, wprog] at h,
-        fun a h => by simp [s2, s1, s0, proc0, wprog] at h⟩
+      exact ⟨fun a x h => by simp [s2, s1, s0, proc0, wprog, ConstArea.empty] at h,
+        fun a h => by simp [s2, s1, s0, proc0, wprog, ConstArea.empty] at h⟩
     · intro _ _
       exact ⟨fun _ _ h => by simp [s2, s1, s0, proc0] at h,
         fun _ _ h => by simp [s2, s1, s0, proc0] at h⟩

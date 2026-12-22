@@ -32,7 +32,7 @@ open BeamcProofs.Sim
 theorem viewLe_chain {H : Nat → HeapView} {i j : Nat} (hij : i ≤ j)
     (step : ∀ k, i ≤ k → k < j → (H k).Le (H (k + 1))) : (H i).Le (H j) := by
   induction j, hij using Nat.le_induction with
-  | base => exact ⟨fun _ _ h => h, fun _ bs h => ⟨bs, h, List.prefix_refl _⟩⟩
+  | base => exact .refl _
   | succ j hij ih =>
     exact BeamcProofs.CertCheck.Walk.heapViewLe_trans
       (ih (fun k h1 h2 => step k h1 (by omega))) (step j hij (by omega))
