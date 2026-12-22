@@ -136,6 +136,10 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     rcases paired with _ | r
     · exact absurd h bad_ne
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
+    bindv h as b3 with hb3
+    cases b3
+    · exact absurd (iteB_f rfl h) bad_ne
+    replace h := iteB_t rfl h
     bindv h as ps2 with hl
     obtain ⟨-, rfl, -⟩ := ok_next h
     have h2 := loop_keeps_field _ (fun p => (p.next_pair, p.next_bar, Log p)) (fun st rr hs => by
@@ -168,6 +172,10 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     rcases paired with _ | r
     · exact absurd h bad_ne
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
+    bindv h as b3 with hb3
+    cases b3
+    · exact absurd (iteB_f rfl h) bad_ne
+    replace h := iteB_t rfl h
     bindv h as ps2 with hl
     obtain ⟨-, rfl, -⟩ := ok_next h
     have h2 := loop_keeps_field _ (fun p => (p.next_pair, p.next_bar, Log p)) (fun st rr hs => by
@@ -282,6 +290,10 @@ theorem srcTailSend_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as ⟨v, ar4⟩ with hv
     bad_if ar4.overflow as hov4 in h
     bad_ifp v = BeamcCore.CertCheck.ssa_sym.sym.NONE as hvn in h
+    bindv h as b3 with hb3
+    cases b3
+    · exact absurd (iteB_f rfl h) bad_ne
+    replace h := iteB_t rfl h
     bindv h as i2 with hi2
     bindv h as ⟨z, back⟩ with hm
     obtain ⟨-, rfl, -⟩ := ok_next h
@@ -301,6 +313,10 @@ theorem srcTailSend_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as ⟨v, ar4⟩ with hv
     bad_if ar4.overflow as hov4 in h
     bad_ifp v = BeamcCore.CertCheck.ssa_sym.sym.NONE as hvn in h
+    bindv h as b3 with hb3
+    cases b3
+    · exact absurd (iteB_f rfl h) bad_ne
+    replace h := iteB_t rfl h
     bindv h as i2 with hi2
     bindv h as ⟨z, back⟩ with hm
     obtain ⟨-, rfl, -⟩ := ok_next h

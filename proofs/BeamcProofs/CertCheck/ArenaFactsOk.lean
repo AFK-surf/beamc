@@ -509,6 +509,12 @@ theorem arena_facts_ok_sound {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨bits, hbits, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ok1, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases ok1 with
+  | false => rw [if_neg (by simp)] at h; cases Result.ok_injective h
+  | true =>
+  clear h
+  have h := h1
   have i1v : i1.val = 16384 := by
     obtain ⟨i1', hi1', hv⟩ := (spec_iff_ok _ _).1 (Usize.div_spec 1048576#usize (y := 64#usize) (by simp))
     rw [hi1] at hi1'; cases Result.ok_injective hi1'; simp at hv; omega
