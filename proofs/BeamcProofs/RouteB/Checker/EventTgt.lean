@@ -138,7 +138,7 @@ theorem kind_at {j : Nat} {b : SymStep} (lo : c.pB.steps.val.length ≤ j) (hb :
     ∃ m, j = c.pB.steps.val.length + m ∧ L[m]? = some b.kind := by
   refine ⟨j - c.pB.steps.val.length, by omega, ?_⟩
   have h : (kinds c.pA)[j]? = some b.kind := by
-    unfold JccSteps.kinds
+    unfold kinds
     rw [List.getElem?_map, hb, Option.map_some]
   rwa [k, List.getElem?_append_right (by rw [kinds_length]; exact lo), kinds_length] at h
 
@@ -195,7 +195,7 @@ theorem jcc_event (sf : SegFwd s) {cond : beamc_core.mach.Cond} {l : U32} (ho : 
         · exact pB _ _ _
         · exact pE
       · rw [ho'] at h
-        cases h
+        cases Result.ok_injective h
   | some sb =>
     refine ⟨sb, ho', ?_⟩
     rcases sh with ⟨-, -, h3, -⟩ | ⟨hr, l', ks, ⟨e, v, k1, -⟩, hl⟩
@@ -230,7 +230,7 @@ theorem jcc_event (sf : SegFwd s) {cond : beamc_core.mach.Cond} {l : U32} (ho : 
     · right
       rcases hl with ⟨h, -⟩ | ⟨sb', -, -, x1, x2, x3, x4, rfl⟩
       · rw [ho'] at h
-        cases h
+        cases Result.ok_injective h
       obtain rfl : c = c' := by
         rcases hf with h | ⟨x, hx, -⟩
         · exact h
