@@ -3,6 +3,7 @@ import BeamcProofs.RouteB.Checker.CutPathsOf
 import BeamcProofs.CertCheck.BootAccept
 import BeamcProofs.Top.MachSimNarrow
 import BeamcProofs.RouteB.E2.SigsOf
+import BeamcProofs.CertCheck.StructProg
 
 /-!
 # One checked function of a CUT build as a `CutCtx` (BOOT-FCLINK, CUT-SELHOP's per-function part; G7)
@@ -182,6 +183,9 @@ theorem valid_ne_noCert : certcheck_mach.path_check.CUT_NO_CERT ≠ opt_verify.V
 theorem valid_ne_literalLea : certcheck_mach.path_check.CUT_LITERAL_LEA ≠ opt_verify.VALID := by
   unfold certcheck_mach.path_check.CUT_LITERAL_LEA opt_verify.VALID; decide
 
+theorem valid_ne_struct : certcheck_mach.path_check.CUT_STRUCT ≠ opt_verify.VALID := by
+  unfold certcheck_mach.path_check.CUT_STRUCT opt_verify.VALID; decide
+
 /-- **An accepted `check_program_cut` accepts every function** with one signature table `sigs` (its
 first loop's), whose parameter counts are the source functions' own (`SigsOf`, T14-MAKEFUN). -/
 theorem checkFunctionCut_of_checkProgramCut {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
@@ -359,6 +363,9 @@ structure CutFnData.Accepts (low : BeamcCore.Mach.lower_rt.LowProgram) (target :
   mf : mach.functions.val[g]? = some d.mf
   cert : certs.val[g]? = some d.cert
   noLit : mach_verify.cert.no_literal_lea d.mf = ok true
+  /-- CUT-STRUCT-UNCHECKED: its structural checks passed. -/
+  struct : ∃ fi : Std.Usize, fi.val = g ∧
+    mach_verify.cert.check_func_struct low fi target d.mf = ok (.Ok ())
   segs : ∃ ar ar1 out, mach_verify.segprod.produce ar d.mf target (alloc.vec.Vec.len d.lf.ssa.blocks)
       sigs (alloc.vec.Vec.deref low.atom_table) = ok (.Ok out, ar1) ∧
     d.segs = alloc.vec.Vec.deref out.segs ∧
@@ -398,6 +405,11 @@ theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {
   · exact absurd (Result.ok_injective h) valid_ne_literalLea
   rename_i hbt
   subst hbt
+  obtain ⟨rs, hrs, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases rs with u | e
+  swap
+  · exact absurd (Result.ok_injective h) valid_ne_struct
+  try dsimp only at h
   obtain ⟨cert, hcert, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hic, ec⟩ := sidx_ok _ _ _ hcert
   obtain ⟨ar, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -433,6 +445,7 @@ theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {
     mf := by rw [List.getElem?_eq_getElem him, em]
     cert := by rw [List.getElem?_eq_getElem hic, ec]
     noLit := hb
+    struct := ⟨fi, rfl, hrs⟩
     segs := ⟨ar, ar1, out, hprod, rfl, hb1⟩
     nparams := hnp
     fit := hb2
@@ -454,6 +467,23 @@ theorem accepts_of_checkProgramCut {low : BeamcCore.Mach.lower_rt.LowProgram} {t
   refine ⟨sigs, hsigs, fun g hg => ?_⟩
   obtain ⟨gg, rfl, hgg⟩ := hall g hg
   exact accepts_of_checkFunctionCut hgg
+
+/-- **CUT-STRUCT-UNCHECKED on the program**: an accepted `check_program_cut` on x86-64 checked the
+structure of every selected function. -/
+theorem progStruct_of_cut {low : BeamcCore.Mach.lower_rt.LowProgram}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {k : Std.Usize}
+    (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach certs =
+      ok (k, opt_verify.VALID)) :
+    BeamcProofs.CertCheck.StructProg.ProgStruct low mach := by
+  obtain ⟨sigs, -, hall⟩ := accepts_of_checkProgramCut h
+  intro g hg
+  obtain ⟨d, hd⟩ := hall g hg
+  obtain ⟨fi, hfi, hs⟩ := hd.struct
+  have e : mach.functions.val[g] = d.mf := by
+    have := hd.mf
+    rw [List.getElem?_eq_getElem hg] at this
+    exact Option.some.inj this
+  exact ⟨fi, hfi, by rw [e]; exact hs⟩
 
 /-! ## `X_g` and the CUT build's certificate -/
 

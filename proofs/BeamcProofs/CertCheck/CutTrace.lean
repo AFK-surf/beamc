@@ -393,8 +393,12 @@ theorem barrierGcStep_grow (bgc : BarrierGcGrowsP) {ar ar1 : BeamcCore.Opt.ssa_s
     peel_bind hg as c
     rw [ite_eq_iff] at hg
     rcases hg with ⟨-, hg⟩ | ⟨-, hg⟩
-    · peel_bind hg as saved
-      exact bgc _ _ _ _ _ _ _ _ hg
+    · peel_bind hg as home
+      rw [ite_eq_iff] at hg
+      rcases hg with ⟨-, hg⟩ | ⟨-, hg⟩
+      · peel_bind hg as saved
+        exact bgc _ _ _ _ _ _ _ _ hg
+      · ok_inj hg; obtain ⟨-, rfl, -⟩ := hg; exact ⟨List.prefix_refl _, id⟩
     · peel_bind hg as c1
       rw [ite_eq_iff] at hg
       rcases hg with ⟨-, hg⟩ | ⟨-, hg⟩ <;>
