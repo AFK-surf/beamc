@@ -206,7 +206,7 @@ theorem gcSite_collect_at {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Run
           R.mem.read64 (BeamcProofs.CertCheck.EvalStable.evalC (wArena ar1) E ρ R ad.val) = s.read l ∧
           R'.mem.read64 (BeamcProofs.CertCheck.EvalStable.evalC (wArena ar1) E ρ R ad.val) = s'.read l)
     (heapZone : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → PE E → E.valNode = vn →
-      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
+      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView Arch.x86 P s) →
       ∀ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) →
       (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
         (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) (s.read l) v) →
@@ -229,7 +229,7 @@ theorem gcSite_collect_at {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Run
       (x &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) x v) :=
     fun h => h.imp_right fun ⟨v, hv⟩ => ⟨v, FullRepr.mono le hv⟩
   refine ⟨g, heapView Arch.x86 P s', viewLe_refl' _, frame E ρ φ coh hP evn, gImm, fun r hr => ?_, fun ad w hm => ?_,
-    fun w v t hv => FullRepr.imm t hv, heapZone E ρ φ coh hP evn cv g gImm gRoots⟩
+    fun w v t hv => FullRepr.imm t hv, heapZone E ρ φ coh hP evn cv le g gImm gRoots⟩
   · obtain ⟨l, hm, e, e'⟩ := regAt r hr
     rw [e, e']
     exact ⟨fun h => gRoots _ hm (guard h), fun v hv => hrep _ hm v (FullRepr.mono le hv)⟩
@@ -259,7 +259,7 @@ theorem gcSite_collect_mem {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Ru
         Loc.slot (BeamcProofs.CertCheck.EvalStable.evalC (wArena ar1) E ρ (Reads.ofState s.m) ad.val) ∈
           machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites)
     (heapZone : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
-      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
+      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView Arch.x86 P s) →
       ∀ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) →
       (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
         (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) (s.read l) v) →
@@ -299,7 +299,7 @@ theorem gcSite_collect {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtim
     (pin : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E →
       s.m.regs Arch.x86.spReg = E.spEntry + sp.bv)
     (heapZone : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
-      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
+      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView Arch.x86 P s) →
       ∀ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) →
       (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
         (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) (s.read l) v) →
@@ -334,7 +334,8 @@ theorem gcSite_keep {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProofs.
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {PE PE' : WEnv → Prop}
     {csrW : Nat → BitVec 64} {en : Bool}
     (heapZone : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
-      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → HeapZone Zn' ar1 st1 st' E ρ id)
+      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView arch P s) →
+      HeapZone Zn' ar1 st1 st' E ρ id)
     (keptReg : SavedKeep (Reads.ofState s.m) (Reads.ofState s'.m) roots saved ar1 st1)
     (csr : CsrSite Zn (Reads.ofState s.m) (Reads.ofState s'.m) csrW en saved ar1 st1 st' PE)
     (frame : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
@@ -349,7 +350,7 @@ theorem gcSite_keep {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProofs.
   refine ⟨fun E ρ φ coh hP evn cv le => ?_, keptReg, csr, zStack, zCtx⟩
   refine ⟨id, heapView arch P s', viewLe_refl' _, frame E ρ φ coh hP evn, fun _ _ => rfl, fun r hr => ?_,
     fun ad w hm => (argLocs_no_mem hroots hm).elim,
-    fun w v t hv => FullRepr.imm t hv, heapZone E ρ φ coh hP evn cv⟩
+    fun w v t hv => FullRepr.imm t hv, heapZone E ρ φ coh hP evn cv le⟩
   have e : s'.m.regs r.val = s.m.regs r.val := keep r hr
   refine ⟨fun _ => e, fun v hv => ?_⟩
   show FullRepr _ (s'.m.regs r.val) v

@@ -572,4 +572,104 @@ theorem heapZone_of_boundary {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_w
 
 end Held
 
+/-! ## At the site lemmas (`SegprodGcSite`) -/
+
+section Site
+open BeamcProofs.CertCheck.Coh BeamcProofs.CertCheck.Live BeamcProofs.CertCheck.ApplyGcSpec
+open BeamcProofs.CertCheck.WalkGcStep BeamcProofs.CertCheck.GcMachProd BeamcProofs.CertCheck.EvalStable
+open BeamcProofs.RouteB.Checker.MachInv BeamcProofs.SsaSym.W
+open BeamcProofs.Sim.MachEv BeamcProofs.CertCheck.SegprodGcSite BeamcProofs.CertCheck.SegprodSound
+open BeamcProofs.CertCheck.SegprodGcInline
+variable {W : Type}
+
+/-- **The `heapZone` premise of `gcSite_collect_at`** (and, with `R = Reads.ofState s.m` and `l` the root itself, of
+`gcSite_collect_mem` / `gcSite_collect`). `zone` is `zone_heapView` at `Zn' := zonesOf s'`. -/
+theorem heapZone_collect {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W}
+    {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
+      List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop} {row : AbiRow}
+    {s s' : State W} {tr : BeamcProofs.Spec.Trace} (sat : RowSat Arch.x86 abi P runtime signals row s tr s')
+    (hc : row.collects = true) (hres : row.resumes = .next) (hws : row.writtenSlots s.m = [])
+    (xg : row.TouchesBuf abi s.m → XExtraSep abi P s) {R R' : Reads}
+    {ar : Coh.Arena} {st stF : Coh.MState} {kept saved roots : Slice opt_verify.seg.Loc} {room : U32} {en : Bool}
+    {Zn Zn' : Zones} {ar1 ar2 arF : Coh.Arena} {st1 st2 : Coh.MState} {lits : certcheck_word.Lits}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {PE : WEnv → Prop}
+    (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF) (s8 : Slots8 roots)
+    (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
+      MachTree (wArena ar1) ad.val ∧ isFlagsLeaf ((wArena ar1)[ad.val]?) = false)
+    (no2 : ar2.overflow = false) (sm2 : ar2.nodes.val.length ≤ 4294967295)
+    (wf2 : BeamcProofs.SsaSym.W.Arena.WF (wArena ar2)) (lane : TermLane ar2 roots st2.regs.val st2.mem.val vn)
+    (regAt : ∀ r : U32, certcheck_mach.loc_in roots (.Reg r) = ok true →
+      ∃ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
+        R.reg r.val = s.read l ∧ R'.reg r.val = s'.read l)
+    (slotAt : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → PE E → ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
+      ∃ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
+        R.mem.read64 (evalC (wArena ar1) E ρ R ad.val) = s.read l ∧
+        R'.mem.read64 (evalC (wArena ar1) E ρ R ad.val) = s'.read l)
+    (zone : ∀ a x, (heapView Arch.x86 P s').stable a = some x → a + 8 ≤ 2 ^ 64 ∧ Zn'.heap a 8)
+    (tagV : ∀ e ∈ st1.tags.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
+      ∀ v, vn e.1.val = some (.Term, v) → ptag v = e.2.val)
+    (sizeV : ∀ e ∈ st1.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
+      ∀ v, vn e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1) :
+    ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → PE E → E.valNode = vn →
+      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView Arch.x86 P s) →
+      ∀ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) →
+      (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
+        (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) (s.read l) v) →
+          s'.read l = g (s.read l)) →
+      SegprodGcSite.HeapZone Zn' ar1 st1 st2 E ρ g := by
+  obtain ⟨-, -, -, -, -, hcol⟩ := rowSat_frame sat hres hws xg
+  simp only [hc, ↓reduceIte] at hcol
+  have hrep := hcol.1.1
+  intro E ρ φ coh hP evn cv le g gImm gRoots
+  subst evn
+  refine heapZone_of_out (R' := R') (hv' := heapView Arch.x86 P s') out s8 slotTree no2 sm2 wf2 coh cv lane gImm
+    (fun r hr v hv => ?_) (fun ad w hm v hv => ?_) zone tagV sizeV
+  · obtain ⟨l, hm, e, e'⟩ := regAt r hr
+    rw [e] at hv
+    have h := FullRepr.mono le hv
+    rw [e, e']; exact ⟨gRoots _ hm (.inr ⟨v, h⟩), hrep _ hm v h⟩
+  · obtain ⟨l, hm', e, e'⟩ := slotAt E ρ φ coh hP ad w hm
+    rw [e] at hv
+    have h := FullRepr.mono le hv
+    rw [e, e']; exact ⟨gRoots _ hm' (.inr ⟨v, h⟩), hrep _ hm' v h⟩
+
+/-- **The `heapZone` premise of `gcSite_keep`** (`GrowStack`, `g = id`). -/
+theorem heapZone_keep {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W}
+    {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
+      List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop} {row : AbiRow}
+    {s s' : State W} {tr : BeamcProofs.Spec.Trace} (sat : RowSat arch abi P runtime signals row s tr s')
+    (hc : row.collects = false) (hres : row.resumes = .next) (hws : row.writtenSlots s.m = [])
+    (xg : row.TouchesBuf abi s.m → XExtraSep abi P s) {p : mach_verify.segprod.Prod}
+    {ar : Coh.Arena} {st stF : Coh.MState} {kept saved roots : Slice opt_verify.seg.Loc} {room : U32} {en : Bool}
+    {Zn Zn' : Zones} {ar1 ar2 arF : Coh.Arena} {st1 st2 : Coh.MState} {lits : certcheck_word.Lits}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {PE : WEnv → Prop}
+    (hroots : roots.val = argLocs p) (hargs : ∀ r ∈ p.ri.args.val, r.val ∈ row.regsKept)
+    (out : GcOut (Reads.ofState s.m) lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF)
+    (no2 : ar2.overflow = false) (sm2 : ar2.nodes.val.length ≤ 4294967295)
+    (wf2 : BeamcProofs.SsaSym.W.Arena.WF (wArena ar2)) (lane : TermLane ar2 roots st2.regs.val st2.mem.val vn)
+    (zone : ∀ a x, (heapView arch P s').stable a = some x → a + 8 ≤ 2 ^ 64 ∧ Zn'.heap a 8)
+    (tagV : ∀ e ∈ st1.tags.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
+      ∀ v, vn e.1.val = some (.Term, v) → ptag v = e.2.val)
+    (sizeV : ∀ e ∈ st1.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
+      ∀ v, vn e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1) :
+    ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
+      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView arch P s) →
+      SegprodGcSite.HeapZone Zn' ar1 st1 st2 E ρ id := by
+  obtain ⟨-, -, hkr, -, -, hcol⟩ := rowSat_frame sat hres hws xg
+  simp only [hc, Bool.false_eq_true, ↓reduceIte] at hcol
+  have rk : ReprKept arch P s s' := hcol.2.2.1
+  have keep := argLocs_kept hroots hargs hkr
+  intro E ρ φ coh _ evn cv le
+  subst evn
+  refine heapZone_of_out (R' := Reads.ofState s'.m) (hv' := heapView arch P s') out
+    (fun ad w hm => (argLocs_no_mem hroots hm).elim) (fun ad w hm => (argLocs_no_mem hroots hm).elim)
+    no2 sm2 wf2 coh cv lane (fun _ _ => rfl) (fun r hr v hv => ?_)
+    (fun ad w hm => (argLocs_no_mem hroots hm).elim) zone tagV sizeV
+  have e : s'.m.regs r.val = s.m.regs r.val := keep r hr
+  refine ⟨e, ?_⟩
+  show FullRepr _ (s'.m.regs r.val) v
+  rw [e]; exact rk.1 _ _ (FullRepr.mono le hv)
+
+end Site
+
 end BeamcProofs.CertCheck.HeapZoneOf
