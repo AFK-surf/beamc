@@ -737,19 +737,32 @@ jobs:
           esbuild="$tools/node_modules/.bin/esbuild"
           runner="docker run --rm --init --ipc=host -e ESBUILD=$esbuild -v $HOME:$HOME -v /tmp:/tmp -w $PWD $PLAYWRIGHT_IMAGE"
           names=()
-          gate() {
+          io_pid=""
+          running_pool() {
+            local pids
+            pids=$(jobs -rp)
+            if [[ -n "$io_pid" ]]; then
+              pids=$(grep -vxF "$io_pid" <<< "$pids" || true)
+            fi
+            [[ -z "$pids" ]] && echo 0 || wc -l <<< "$pids"
+          }
+          launch_gate() {
             local name=$1; shift
-            while (( $(jobs -rp | wc -l) >= 4 )); do wait -n || true; done
             names+=("$name")
             # Wall, user and system seconds of the gate and everything it ran.
             ( TIMEFORMAT='%0R %1U %1S'; status=0
               { time "$@" > "$logs/$name.log" 2>&1; } 2> "$logs/$name.time" || status=$?
               echo "$status" > "$logs/$name.status" ) &
           }
-          # Longest first (by their times on the 4-core runner) so the cores stay saturated
-          # without a serial tail.
-          gate otp-boot python3 scripts/test-beamc-otp-boot.py --no-build
-          gate js-host-shared python3 scripts/test-beamc-wasm-js.py --no-build --phase shared \
+          gate() {
+            local name=$1; shift
+            while (( $(running_pool) >= 4 )); do wait -n || true; done
+            launch_gate "$name" "$@"
+          }
+          # js-host-shared is mostly I/O wait (~23-31s CPU over 61-71s wall across workerd,
+          # browsers and npm). Keep it outside the 4-slot CPU cap so the four cores stay busy;
+          # it still holds no timing checks and finishes in the same wait before timing gates run.
+          launch_gate js-host-shared python3 scripts/test-beamc-wasm-js.py --no-build --phase shared \
             --guest-wasm "$RUNNER_TEMP/js-host-suite.wasm" --esbuild "$esbuild" --jobs 2 \
             --node node --node "$NODE22" --browser-runner "$runner" \
             --bun "$(command -v bun)" --workerd "$tools/node_modules/.bin/workerd" \
@@ -757,6 +770,10 @@ jobs:
             --browser webkit="$tools/node_modules/playwright-core" \
             --browser firefox="$tools/node_modules/playwright-core" \
             --require node22,node24,bun,workerd,chromium,webkit,firefox
+          io_pid=$!
+          # Longest first (by their times on the 4-core runner) so the cores stay saturated
+          # without a serial tail.
+          gate otp-boot python3 scripts/test-beamc-otp-boot.py --no-build
           gate corpus-b python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
             --case 'wasm_static_nif_*' --case wasm_fast_ops --case wasm_direct_tier \
             --case '*inline_bif*' --case '*bs_web*' --case 'clbg_binarytrees'

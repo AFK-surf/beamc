@@ -374,46 +374,101 @@ def main():
 
             suites.append((name, browser_suite))
 
+        share_browser_container = (
+            len(browser_specs) > 1
+            and bool(args.browser_runner)
+            and len({directory for _, directory in browser_specs}) == 1
+        )
+
+        def run_browser_batch(selection):
+            # Run multiple browsers sequentially inside one Playwright container invocation
+            # to avoid redundant container startup, bundling, and peer server setup.
+            directory = browser_specs[0][1]
+            browser_flags = [arg for name, _ in browser_specs for arg in ("--browser", name)]
+            batch_passed, batch_failed, lines = [], [], []
+            try:
+                out = run([*shlex.split(args.browser_runner), "node", PACKAGE / "test/run-browser.mjs", wasm,
+                           *browser_flags, "--playwright", directory, *selection], check=False)
+            except BaseException as error:
+                for name, _ in browser_specs:
+                    lines.append(f"not ok {name}: {what(selection)} failed ({error})\n")
+                    batch_failed.append(name)
+                return batch_passed, batch_failed, lines
+            stderr_text = (out.stderr or b"").decode(errors="replace")
+            if stderr_text:
+                lines.append(stderr_text)
+            by_name = {}
+            for line in out.stdout.decode(errors="replace").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict) and "browser" in row:
+                    by_name[row["browser"]] = row
+            for name, _ in browser_specs:
+                row = by_name.get(name)
+                if row and row.get("ok"):
+                    lines.append(f"ok {name} {row['version']}: {what(selection)} passed "
+                                 "on the main thread and in a Worker\n")
+                    batch_passed.append(name)
+                else:
+                    lines.append(f"not ok {name}: {what(selection)} failed (exit {out.returncode})\n")
+                    batch_failed.append(name)
+            if out.returncode != 0 and not batch_failed:
+                batch_failed.extend(name for name, _ in browser_specs)
+            return batch_passed, batch_failed, lines
+
         def run_alone_all():
             # The timing case, one runtime at a time with nothing else running.
-            # When multiple browsers share a Playwright directory and container runner, run
-            # them sequentially inside one container invocation to avoid redundant startup.
-            if (len(browser_specs) > 1 and args.browser_runner
-                    and len({directory for _, directory in browser_specs}) == 1):
+            if share_browser_container:
                 alone_passed, alone_failed = run_suites(non_browser_suites, 1, alone)
-                directory = browser_specs[0][1]
-                browser_flags = [arg for name, _ in browser_specs for arg in ("--browser", name)]
-                out = run([*shlex.split(args.browser_runner), "node", PACKAGE / "test/run-browser.mjs", wasm,
-                           *browser_flags, "--playwright", directory, *alone], check=False)
-                sys.stdout.write((out.stderr or b"").decode(errors="replace"))
-                by_name = {}
-                for line in out.stdout.decode(errors="replace").splitlines():
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        row = json.loads(line)
-                    except ValueError:
-                        continue
-                    if isinstance(row, dict) and "browser" in row:
-                        by_name[row["browser"]] = row
-                for name, _ in browser_specs:
-                    row = by_name.get(name)
-                    if row and row.get("ok"):
-                        print(f"ok {name} {row['version']}: {what(alone)} passed "
-                              "on the main thread and in a Worker")
-                        alone_passed.append(name)
-                    else:
-                        print(f"not ok {name}: {what(alone)} failed (exit {out.returncode})")
-                        alone_failed.append(name)
-                if out.returncode != 0 and not alone_failed:
-                    alone_failed.extend(name for name, _ in browser_specs)
+                batch_passed, batch_failed, lines = run_browser_batch(alone)
+                sys.stdout.write("".join(lines))
                 sys.stdout.flush()
-                return alone_passed, alone_failed
+                return alone_passed + batch_passed, alone_failed + batch_failed
             return run_suites(suites, 1, alone)
 
+        def run_shared_all():
+            if share_browser_container:
+                # Submit the two longest arms (workerd and the batched browsers) first so
+                # neither is left in a serial tail, while keeping output in suite order.
+                submit_order = sorted(
+                    non_browser_suites,
+                    key=lambda item: 0 if item[0] == "workerd" else 1,
+                )
+                suite_passed, suite_failed = [], []
+                futures = {}
+                suite_objs = {}
+                with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+                    browser_future = pool.submit(run_browser_batch, shared)
+                    for name, function in submit_order:
+                        suite = Suite(name)
+                        suite_objs[name] = suite
+                        futures[name] = pool.submit(function, suite, shared)
+                    for name, _ in non_browser_suites:
+                        suite = suite_objs[name]
+                        try:
+                            futures[name].result()
+                            ok = True
+                        except BaseException as error:
+                            suite.say(f"not ok {suite.name}: {error}")
+                            ok = False
+                        sys.stdout.write("".join(suite.log))
+                        sys.stdout.flush()
+                        (suite_passed if ok else suite_failed).append(name)
+                    batch_passed, batch_failed, lines = browser_future.result()
+                    sys.stdout.write("".join(lines))
+                    sys.stdout.flush()
+                    suite_passed.extend(batch_passed)
+                    suite_failed.extend(batch_failed)
+                return suite_passed, suite_failed
+            return run_suites(suites, jobs, shared)
+
         if args.phase in ("all", "shared"):
-            suite_passed, suite_failed = run_suites(suites, jobs, shared)
+            suite_passed, suite_failed = run_shared_all()
             if args.phase == "all" and shared is not only and not suite_failed:
                 alone_passed, suite_failed = run_alone_all()
                 suite_passed = [name for name in suite_passed if name in alone_passed]
