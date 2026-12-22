@@ -742,7 +742,7 @@ theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slic
       ∀ kk, (wArena ar)[ws.val[k].val.val]? ≠ some (.Fresh kk))
     :
     CohAt Zn R' hv cm ma vn pin lits (ar', st') :=
-  (cohAtP_write frameStable_true R R' h c.toP fa nnv sia (fun E ρ φ hc _ => eff E ρ φ hc) E ρ φ hc) mtv cmp nfv mta nfr).toCohAt
+  (cohAtP_write frameStable_true R R' h c.toP fa nnv sia (fun E ρ φ hc _ => eff E ρ φ hc) mtv cmp nfv mta nfr).toCohAt
 
 set_option maxHeartbeats 2000000 in
 /-- **`branch_facts` only adds facts**: the arena is unchanged, the state gains tag / size facts. -/
@@ -1037,7 +1037,7 @@ theorem SegWF.cmpWrites_back {A A' : WArena} {ws : Slice SegWrite} (pre : A <+: 
 theorem cohAtP_write' {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st))
     (fa : Facts ar') (nnv : NoNewVal (wArena ar) (wArena ar')) (sia : InArena (ar', st'))
-    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → P E → P E → StepEffect (wArena ar) E R R' ws.val)
+    (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → P E → StepEffect (wArena ar) E R R' ws.val)
     (swf : SegWF (wArena ar) ws) (cmp : CmpWrites (wArena ar) ws.val → CmpAt cm R st) :
     CohAtP P Zn R' hv cm ma vn pin lits (ar', st') := by
   obtain ⟨m1, m2, m3, m4⟩ := swf
@@ -1050,7 +1050,7 @@ theorem cohAt_write' (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
     (eff : ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → StepEffect (wArena ar) E R R' ws.val)
     (swf : SegWF (wArena ar) ws) (cmp : CmpWrites (wArena ar) ws.val → CmpAt cm R st) :
     CohAt Zn R' hv cm ma vn pin lits (ar', st') :=
-  (cohAtP_write' frameStable_true R R' h c.toP fa nnv sia (fun E ρ φ hc _ => eff E ρ φ hc) E ρ φ hc) swf cmp).toCohAt
+  (cohAtP_write' frameStable_true R R' h c.toP fa nnv sia (fun E ρ φ hc _ => eff E ρ φ hc) swf cmp).toCohAt
 
 set_option maxHeartbeats 3000000 in
 /-- **One iteration of the target walk keeps `CohAtP P`** (`cohAt_step` at `True`) (LV's `Obligations.step`). The step at the
@@ -1279,7 +1279,7 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
     (bmt : ∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena ar) cond.val) :
     CohAt Zn' R' hv' cm ma vn pin' lits (ar', st') :=
   (cohAtP_step frameStable_true R R' s choices stp h hstp c.toP fa sia nnv nobad
-    (fun A S h E ρ φ hc _ => eff A S h E ρ φ hc) A S h E ρ φ hc) swf cmp keep failR
+    (fun A S h E ρ φ hc _ => eff A S h E ρ φ hc) swf cmp keep failR
     branch (fun k ro ke rm hk => (gc k ro ke rm hk).toP)
     (fun imm args ro hk => (bifcmp imm args ro hk).toP) zn vle pins bmt).toCohAt
 
