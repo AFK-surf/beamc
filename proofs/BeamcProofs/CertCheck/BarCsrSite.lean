@@ -17,9 +17,12 @@ barrier differs from an inline `Gc` step in two ways:
 * its **root list** is `call_roots`, the safepoint's row (`gc_roots`): it lists every `PhysReg` root
   of the call's StackMap row (`ownRoots_barrier`).
 
-`stackRoots_callFunc` ties the program's row to the safepoint for a `CallFunc`, as
-`stackRoots_callRt` does for a `CallRt`. `MfIn` says nothing of the row after a `CallInd`
-(`rootsAfterMf`), so there it is the premise `row`.
+The call itself enters as `CallContract.CallBack`: what a runtime row or a compiled callee gives the
+caller at its return (`barSite_regs`).
+
+The program's StackMap row after the call is the safepoint's: `Top/CallStackRoots.stackRoots_call`,
+for every call op, at the selected program's roots (`machStackRoots`). From `MfIn` alone only
+`stackRoots_callFunc` / `stackRoots_callRt`: it says nothing of the row after a `CallInd`.
 -/
 
 namespace BeamcProofs.CertCheck.BarCsrSite
@@ -29,6 +32,7 @@ open BeamcCore.CertCheck
 open BeamcProofs.Ssa (bind_eq_ok loop_ind vidx_ok sidx_ok push_ok add1_ok)
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.RouteB.Checker.Callee (homeCsr)
+open BeamcProofs.RouteB.Checker.CallContract (CallBack)
 open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.WalkGcStep (SavedKeep)
@@ -213,8 +217,7 @@ theorem stackRoots_callFunc {P : Prog} {g : Nat} {mf : BeamcCore.Mach.mach.PhysM
     List.getElem?_map, List.getElem?_eq_getElem hl, Option.map_some]
 
 /-- **`ownRoots` at a barrier** whose root list is `call_roots` of the call at `pos`: every `PhysReg`
-root of the call's StackMap row is listed. `row`: `stackRoots_callFunc` / `stackRoots_callRt`; a
-premise at a `CallInd`. -/
+root of the call's StackMap row is listed. `row`: `CallStackRoots.stackRoots_call`. -/
 theorem ownRoots_barrier {P : Prog} {g : Nat} {pos : Usize}
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {safepoint : U32}
     (hsp : mach_verify.segprod.call_safepoint mf pos = ok safepoint)
@@ -233,15 +236,14 @@ theorem ownRoots_barrier {P : Prog} {g : Nat} {pos : Usize}
 
 /-! ## `BarSite.keptReg` and `BarSite.csr` -/
 
-/-- **The register half of `BarSite` from the call's row**: the unwritten registers keep their
-GC-stable words, and the entry words after the call are the words at the homes. -/
-theorem barSite_regs {W : Type} {arch : Arch} {abi : Abi} {P : Prog}
-    {runtime : BeamcProofs.Spec.Runtime W}
-    {signals : W → List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop}
-    {row : AbiRow} {s s' : State W} {tr : BeamcProofs.Spec.Trace}
-    (sat : RowSat arch abi P runtime signals row s tr s')
-    (hc : row.collects = true) (hres : row.resumes = .next) (hws : row.writtenSlots s.m = [])
-    (xg : row.TouchesBuf abi s.m → XExtraSep abi P s)
+/-- **The register half of `BarSite` from the call's return** (`CallContract.CallBack`): the unwritten
+registers keep their GC-stable words, and the entry words after the call are the words at the homes.
+A runtime call gives the `CallBack` by `rowSat_callBack`; a call of a compiled function
+(`CallFunc`, `CallInd`) by its contract (`CalleeOk`). `inFrame`: a function that saves a CSR calls
+from inside its frame (`GcHome.gc_boundary_entered_saved`). -/
+theorem barSite_regs {W : Type} {arch : Arch} {abi : Abi} {P : Prog} {row : AbiRow} {s s' : State W}
+    (cb : CallBack arch abi P row s s') (hc : row.collects = true)
+    (inFrame : P.saved arch s.func ≠ [] → s.entered = true)
     {roots saved : Slice opt_verify.seg.Loc} {Zn : Zones}
     {arB : BeamcCore.Opt.ssa_sym.sym.Arena} {stB st' : Coh.MState} {PE : WEnv → Prop}
     (savedOk : ∀ r : U32, certcheck_mach.loc_in saved (.Reg r) = ok true → SavedOk arch r.val)
@@ -251,13 +253,12 @@ theorem barSite_regs {W : Type} {arch : Arch} {abi : Abi} {P : Prog}
     SavedKeep (Reads.ofState s.m) (Reads.ofState s'.m) roots saved arB stB ∧
       CsrSite Zn (Reads.ofState s.m) (Reads.ofState s'.m) (homeCsr arch P s') true saved arB stB st'
         PE := by
-  have hfr : s'.func = s.func ∧ s'.entered = s.entered ∧
-      s'.m.regs arch.spReg = s.m.regs arch.spReg := by
-    have sat' := sat
-    unfold RowSat at sat'
-    simp only [hres] at sat'
-    exact ⟨sat'.1.2.1, sat'.1.2.2.2.1, sat'.1.2.2.2.2⟩
-  exact ⟨savedKeep_of_row sat hc hres hws xg savedOk ownRoots hm held,
-    csrSite_homeCsr hm hfr.1 hfr.2.2 hfr.2.1 savedOk⟩
+  have hh := cb.heap
+  simp only [hc, ↓reduceIte] at hh
+  refine ⟨savedKeep_of_kept cb.sp cb.ctx hh.2 savedOk ownRoots hm held,
+    csrSite_homeCsr hm cb.func cb.sp cb.entered (fun _ => ?_) savedOk⟩
+  by_cases h : P.saved arch s.func = []
+  · exact .inr h
+  · exact .inl (inFrame h)
 
 end BeamcProofs.CertCheck.BarCsrSite

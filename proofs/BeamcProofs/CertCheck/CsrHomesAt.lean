@@ -444,9 +444,120 @@ theorem homesAt_of_tab {P : Prog} {W : Type} {s : State W} {en : Bool} {Zn : Zon
     rw [(h3 ar1 wf g0.1 no no0).2 E ρ hcoh.pv sm, pin E ρ φ hcoh hP hup, off_bv h2,
       BitVec.sub_eq_add_neg]
 
+/-- The mask bit `saved_csrs` tests for the `k`-th callee-saved register. -/
+theorem mask_bit (m : BitVec 8) (k : Nat) (hk : k < 3) :
+    ((m &&& (1#8 <<< k)) ≠ 0#8) ↔ m.toNat / 2 ^ k % 2 = 1 := by
+  revert m
+  interval_cases k <;> decide
+
+/-- One more callee-saved register: one more saved when its mask bit is set. -/
+theorem savedLen_step (mask k : Nat) (hk : k < 3) :
+    (savedCsrs (Arch.x86.csrs.take (k + 1)) mask).length =
+      (savedCsrs (Arch.x86.csrs.take k) mask).length + (if mask / 2 ^ k % 2 = 1 then 1 else 0) := by
+  have h2 : mask / 2 ^ 2 = mask / 2 / 2 := by omega
+  have h1 : mask / 2 ^ 1 = mask / 2 := by simp
+  have h0 : mask / 2 ^ 0 = mask := by simp
+  interval_cases k
+  · rw [h0]
+    simp only [Arch.x86, List.take, savedCsrs]
+    split <;> rfl
+  · rw [h1]
+    simp only [Arch.x86, List.take, savedCsrs]
+    split <;> split <;> rfl
+  · rw [h2]
+    simp only [Arch.x86, List.take, savedCsrs]
+    split <;> split <;> split <;> rfl
+
+/-- **`segprod::saved_csrs` lists as many registers as `Prog.saved`** (x86-64). -/
+theorem saved_csrs_length {mf : BeamcCore.Mach.mach.PhysMachFunction} {sv : alloc.vec.Vec U32}
+    (h : mach_verify.segprod.saved_csrs mf = ok sv) :
+    sv.val.length = (savedCsrs Arch.x86.csrs mf.saved_csr_mask.val).length := by
+  have hlen : (Slice.len (Array.to_slice mach.X86_CSR)).val = 3 := by
+    simp [Slice.len, Array.to_slice, BeamcProofs.CertCheck.SegprodGcInline.x86_csr_val]
+  unfold mach_verify.segprod.saved_csrs mach_verify.segprod.saved_csrs_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (y : alloc.vec.Vec U32 × Usize) => mach_verify.segprod.saved_csrs_loop.body mf y.1 y.2)
+    (fun y => y.2.val ≤ 3 ∧ y.1.val.length =
+      (savedCsrs (Arch.x86.csrs.take y.2.val) mf.saved_csr_mask.val).length)
+    (fun o => o.val.length = (savedCsrs Arch.x86.csrs mf.saved_csr_mask.val).length) ?_ ?_ _ _
+    ⟨by simp, by simp [alloc.vec.Vec.new, savedCsrs]⟩ h
+  · rintro ⟨o, k⟩ y' ⟨hk3, inv⟩ step
+    unfold mach_verify.segprod.saved_csrs_loop.body at step
+    simp only [lift, bind_ok] at step
+    dsimp only at hk3 inv
+    split at step
+    · rename_i hlt
+      have hk : k.val < 3 := by rw [← hlen]; simpa using hlt
+      obtain ⟨i1, h1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨o1, ho, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨k1, hk1, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq] at e
+      subst e
+      have hkv := usize_add_val hk1
+      have hkv' : k1.val = k.val + 1 := by simpa using hkv
+      rw [BeamcProofs.ushl_u_ok _ _ (by show k.val < 8; omega)] at h1
+      have hi1 := Result.ok_injective h1
+      subst hi1
+      have hb := mask_bit mf.saved_csr_mask.bv k.val hk
+      have hcond : ((mf.saved_csr_mask &&& (⟨(1#u8).bv <<< k.val⟩ : U8)) != 0#u8) = true ↔
+          mf.saved_csr_mask.val / 2 ^ k.val % 2 = 1 := by
+        rw [bne_iff_ne, ← show mf.saved_csr_mask.bv.toNat = mf.saved_csr_mask.val from rfl, ← hb]
+        exact not_congr ⟨fun h => congrArg UScalar.bv h, fun h => UScalar.eq_of_val_eq (congrArg BitVec.toNat h)⟩
+      refine ⟨by show k1.val ≤ 3; omega, ?_⟩
+      show o1.val.length = (savedCsrs (Arch.x86.csrs.take k1.val) _).length
+      have hgrow : o1.val.length = o.val.length +
+          (if mf.saved_csr_mask.val / 2 ^ k.val % 2 = 1 then 1 else 0) := by
+        split at ho
+        · rename_i hc
+          obtain ⟨i3, -, ho⟩ := (bind_eq_ok _ _ _).mp ho
+          rw [push_ok _ _ _ ho, ite_eq_left (hcond.mp hc)]; simp
+        · rename_i hc
+          cases Result.ok_injective ho
+          rw [ite_eq_right (fun h => hc (hcond.mpr h))]; rfl
+      rw [hgrow, inv, hkv', savedLen_step _ _ hk]
+    · cases Result.ok_injective step
+  · rintro ⟨o, k⟩ y' ⟨hk3, inv⟩ step
+    unfold mach_verify.segprod.saved_csrs_loop.body at step
+    simp only [lift, bind_ok] at step
+    dsimp only at hk3 inv
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · rename_i hge
+      have hk : ¬ k.val < 3 := by rw [← hlen]; simpa using hge
+      have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      have hk' : k.val = 3 := by omega
+      rw [inv, hk']
+      rfl
+
+/-- **`fit`**: in a function `produce` accepted the save area fits the frame. -/
+theorem fit_of_produce {P : Prog} {g : Nat} {ar ar' : XA}
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {target : BeamcCore.Opt.Target} {nblocks : Usize}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {out : mach_verify.segprod.SegOut}
+    (hp : mach_verify.segprod.produce ar mf target nblocks sigs atoms = ok (.Ok out, ar'))
+    (hmask : P.savedCsrMask g = mf.saved_csr_mask.val) (hframe : P.frameSize g = mf.frame_size.val) :
+    8 * (P.saved Arch.x86 g).length ≤ P.frameSize g := by
+  obtain ⟨hm, hfit⟩ := BeamcProofs.RouteB.E2.produce_frame_ok hp
+  rw [Prog.saved, hmask, hframe]
+  by_cases hf : mf.frame_size = 0#u32
+  · have h0 : mf.saved_csr_mask = 0#u8 := by
+      by_contra hne; exact absurd hf (hm hne)
+    rw [h0]
+    simp [Arch.x86, savedCsrs]
+  · obtain ⟨v, hv, h8, -⟩ := BeamcProofs.RouteB.E2.frame_fits_true (hfit hf)
+    rw [← saved_csrs_length hv]
+    exact h8
+
 /-- **CSR-HOMES-AT inside the frame** (every collection but the growth, `en = true`): `up` from the
 producer's `collects_where_framed` and `EnterInv` (`GcHome.gc_boundary_entered_saved`), `pin` from
-the producer's offset `d = -frame`. -/
+the producer's offset `d = -frame`, `fit` from `produce` (`fit_of_produce`). A collecting barrier with
+no safepoint (`call_roots` on `NONE`) is placed by the check `collects_where_framed mf 0 d`: take
+`safepoint = 0` there; its row has no root to list. -/
 theorem homesAt_inside {P : Prog} {W : Type} {s : State W} {Zn : Zones} {ar1 : XA}
     {st1 : Coh.MState} {PE : WEnv → Prop} {slots : List (U32 × I64)}
     {ar ar' : XA} {mf : BeamcCore.Mach.mach.PhysMachFunction} {target : BeamcCore.Opt.Target}
@@ -461,7 +572,6 @@ theorem homesAt_inside {P : Prog} {W : Type} {s : State W} {Zn : Zones} {ar1 : X
     (hframe : P.frameSize s.func = mf.frame_size.val)
     (tab : HomesTab slots (ar1, st1))
     (hslots : slots.map (fun p => (p.1.val, p.2.val)) = slotsSpec Arch.x86.csrs mf.saved_csr_mask.val)
-    (fit : 8 * (P.saved Arch.x86 s.func).length ≤ P.frameSize s.func)
     (wf : WFC ar1) (no : ar1.overflow = false) (sm : ar1.nodes.val.length ≤ 4294967295)
     (spd : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E →
       s.m.regs Arch.x86.spReg = E.spEntry + d.bv) :
@@ -481,7 +591,7 @@ theorem homesAt_inside {P : Prog} {W : Type} {s : State W} {Zn : Zones} {ar1 : X
       simpa [Prog.saved] using this
     rw [show st1.csr_homes.val.length = slots.length from hlen, h1, h2]
   obtain ⟨hd, he⟩ := BeamcProofs.RouteB.E2.gc_boundary_entered_saved hp hc inv hsp (savedNe hs)
-  refine homesAt_of_tab tab (by rw [hmask]; exact hslots) fit wf no sm (fun _ => he)
+  refine homesAt_of_tab tab (by rw [hmask]; exact hslots) (fit_of_produce hp hmask hframe) wf no sm (fun _ => he)
     fun E ρ φ hcoh hP _ => ?_
   have hdb : d.bv = -(BitVec.ofNat 64 mf.frame_size.val) := by
     have e : d.bv = BitVec.ofInt 64 d.val := (BitVec.ofInt_toInt).symm

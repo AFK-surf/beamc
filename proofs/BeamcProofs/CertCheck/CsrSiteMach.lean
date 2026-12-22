@@ -131,13 +131,16 @@ theorem regHome_of_not_csr {arch : Arch} {P : Prog} {s : State W} {r : Nat} (h :
   have hn : r ∉ P.saved arch s.func := fun hm => h (savedCsrs_sub _ _ _ hm)
   simp [saveSlot, List.idxOf?_eq_none_iff, hn]
 
-/-- **`CsrSite` with the words at the homes after the event.** -/
+/-- **`CsrSite` with the words at the homes after the event.** `up` / `down`: the frame is up after
+the event as before it, except that a function that saves nothing may be marked entered on the way
+back from a call (`CallBack.entered`), which moves no home. -/
 theorem csrSite_homeCsr {arch : Arch} {P : Prog} {s s' : State W} {en : Bool} {Zn : Zones}
     {ar1 : Arena} {st1 st' : Coh.MState} {PE : WEnv → Prop}
     {saved : Slice opt_verify.seg.Loc}
     (hm : HomesAt arch P s en Zn ar1 st1 PE)
     (hfn : s'.func = s.func) (hsp : s'.m.regs arch.spReg = s.m.regs arch.spReg)
-    (hen : s'.entered = s.entered)
+    (up : s.entered = true → s'.entered = true)
+    (down : s'.entered = true → s.entered = true ∨ P.saved arch s.func = [])
     (savedCsr : ∀ r : U32, certcheck_mach.loc_in saved (.Reg r) = ok true → SavedOk arch r.val) :
     CsrSite Zn (Reads.ofState s.m) (Reads.ofState s'.m) (homeCsr arch P s') en saved ar1 st1 st'
       PE where
@@ -150,14 +153,16 @@ theorem csrSite_homeCsr {arch : Arch} {P : Prog} {s s' : State W} {en : Bool} {Z
       have h := (hm.reg e.1 hcsr).mp hnone
       intro he
       rw [hfn, hsp]
-      exact h (hen ▸ he)
+      rcases down he with he | hs
+      · exact h he
+      · simp [saveSlot, hs]
     rw [← hv, homeCsr_reg hr]
     rfl
   home E ρ φ hc hP e _ r hr hne _ := by
     obtain ⟨h256, hent, hsl⟩ := hm.slot E ρ φ hc hP r e.1 hr hne
     have hv : (UScalar.cast .U8 r : U8).val = r.val := by
       simp [UScalar.cast_val_eq]; omega
-    rw [hv, homeCsr_slot (a := ρ e.1.val) (by rw [hen, hent]) (by rw [hfn, hsp]; exact hsl)]
+    rw [hv, homeCsr_slot (a := ρ e.1.val) (up hent) (by rw [hfn, hsp]; exact hsl)]
     rfl
 
 /-- **A register is a machine root only as this frame's own `PhysReg` root, or as the home of a
@@ -185,9 +190,38 @@ theorem reg_root {arch : Arch} {abi : Abi} {P : Prog} {s : State W} {k liveX : N
   · cases hfe
   · cases hie
 
-/-- **`SavedKeep` across a collecting row** that resumes at the next op: `ownRoots`: the producer
-lists every `PhysReg` root of this call's row (GC-ROOTS-COVER, `GcRootsCover.ownRoots_callRt`, a barrier's
+/-- **`SavedKeep` across a collecting call**, from what the call keeps: SP, `ctx`, and a
+callee-saved register that is no machine root (`csrKept`). `ownRoots`: the producer lists every
+`PhysReg` root of this call's row (GC-ROOTS-COVER, `GcRootsCover.ownRoots_callRt`, a barrier's
 `BarCsrSite.ownRoots_barrier`); `held`: CSR-HOMES-HELD. -/
+theorem savedKeep_of_kept {arch : Arch} {abi : Abi} {P : Prog} {s s' : State W} {liveX : Nat}
+    {written : CtxField → Bool}
+    (hspk : s'.m.regs arch.spReg = s.m.regs arch.spReg)
+    (hctxk : s'.m.regs arch.ctxReg = s.m.regs arch.ctxReg)
+    (csrKept : ∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi P s (s.m.pc + 1) liveX written →
+      s'.m.regs r = s.m.regs r)
+    {roots saved : Slice opt_verify.seg.Loc} {en : Bool} {Zn : Zones} {ar1 : Arena}
+    {st1 : Coh.MState} {PE : WEnv → Prop}
+    (savedCsr : ∀ r : U32, certcheck_mach.loc_in saved (.Reg r) = ok true → SavedOk arch r.val)
+    (ownRoots : ∀ r : U32, FLoc.reg r.val ∈ (P.stackRoots s.func (s.m.pc + 1)).getD [] →
+      opt_verify.seg.Loc.Reg r ∈ roots.val)
+    (hm : HomesAt arch P s en Zn ar1 st1 PE) (held : CsrHomesHeld arch ar1 st1 en) :
+    SavedKeep (Reads.ofState s.m) (Reads.ofState s'.m) roots saved ar1 st1 := by
+  intro e he hs hnr hst
+  rcases savedCsr _ hs with hcsr | hr | hr
+  rotate_left
+  · show s'.m.regs e.1.val = s.m.regs e.1.val
+    rw [hr]; exact hspk
+  · show s'.m.regs e.1.val = s.m.regs e.1.val
+    rw [hr]; exact hctxk
+  refine csrKept _ hcsr fun hroot => ?_
+  rcases reg_root hroot with h | h
+  · exact GcRootsCover.loc_in_false hnr (ownRoots _ h)
+  · obtain ⟨k, hk⟩ := held e he hcsr ((hm.reg _ hcsr).mpr h)
+    obtain ⟨w, hw, -, -, -, hc'⟩ := hst _ .refl
+    rw [hk] at hw; cases hw; simp [isCsr] at hc'
+
+/-- **`SavedKeep` across a collecting row** that resumes at the next op (an inline `CallRt`). -/
 theorem savedKeep_of_row {arch : Arch} {abi : Abi} {P : Prog}
     {runtime : BeamcProofs.Spec.Runtime W}
     {signals : W → List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop}
@@ -202,21 +236,9 @@ theorem savedKeep_of_row {arch : Arch} {abi : Abi} {P : Prog}
       opt_verify.seg.Loc.Reg r ∈ roots.val)
     (hm : HomesAt arch P s en Zn ar1 st1 PE) (held : CsrHomesHeld arch ar1 st1 en) :
     SavedKeep (Reads.ofState s.m) (Reads.ofState s'.m) roots saved ar1 st1 := by
-  intro e he hs hnr hst
   obtain ⟨hspk, hctxk, -, -, -, hcol⟩ := rowSat_frame sat hres hws xg
   simp only [hc, ↓reduceIte] at hcol
-  rcases savedCsr _ hs with hcsr | hr | hr
-  rotate_left
-  · show s'.m.regs e.1.val = s.m.regs e.1.val
-    rw [hr]; exact hspk
-  · show s'.m.regs e.1.val = s.m.regs e.1.val
-    rw [hr]; exact hctxk
-  refine hcol.2.2 _ hcsr fun hroot => ?_
-  rcases reg_root hroot with h | h
-  · exact GcRootsCover.loc_in_false hnr (ownRoots _ h)
-  · obtain ⟨k, hk⟩ := held e he hcsr ((hm.reg _ hcsr).mpr h)
-    obtain ⟨w, hw, -, -, -, hc'⟩ := hst _ .refl
-    rw [hk] at hw; cases hw; simp [isCsr] at hc'
+  exact savedKeep_of_kept hspk hctxk hcol.2.2 savedCsr ownRoots hm held
 
 /-- **`SavedKeep` across a row that does not collect** (`GrowStack`): it keeps every CSR. -/
 theorem savedKeep_of_keep {arch : Arch} {abi : Abi} {P : Prog}
