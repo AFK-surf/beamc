@@ -1,5 +1,6 @@
 import BeamcProofs.SsaSym.Extracted
 import BeamcProofs.SsaSym.SrcLanes
+import BeamcProofs.SsaSym.NoCaught
 import BeamcProofs.SsaSym.SrcRowTail
 import BeamcProofs.SsaSym.Term
 import BeamcProofs.Opt.EscapeLoop
@@ -1647,6 +1648,21 @@ theorem join_row_true {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     exact ⟨uses, args, ar1, s3, hu, hs, hov1, by rw [hb1, hb1f], hq, hov, .inl ⟨hk, rfl, rfl⟩⟩
   all_goals exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
 
+/-- A row `join_row` accepts passed `edge_into_handler`. -/
+theorem join_row_edge {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr} {saved saved' : alloc.vec.Vec (Usize × U32)}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.join_row ar f ps ins saved = ok (true, ar', ps', saved')) :
+    BeamcCore.CertCheck.certcheck_mach.path_check.edge_into_handler f ins = ok false := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_row at h
+  bindv h as uses with hu
+  bindv h as ⟨args, ar1⟩ with hs
+  bad_if ar1.overflow as hov1 in h
+  bindv h as b1 with hb1
+  bad_if b1 as hb1f in h
+  bindv h as b2 with hb2
+  bad_if b2 as hb2f in h
+  rw [hb2, hb2f]
+
 /-! ## BRANCH-JOIN: `join_cond` (#1820) -/
 
 /-- `join_cond`'s second loop (unbinding the join rows' values) leaves the literals. -/
@@ -2902,8 +2918,6 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
     (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, k.val))
     (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length + 4 < NONE)
     (literals : E.literal = link.literal) (hnames : E.names = names.names)
-    (noCaught : ∀ blk ins, f.blocks.val[b.val]? = some blk → ins ∈ blk.instrs.val →
-      NoCaughtEdge f base ins)
     (uniq : UniqueDefs f)
     (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f) (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k.val))
     {Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (just : JustifiesFails E Ok)
@@ -2914,7 +2928,7 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
       s'.frame.point.pc = blockPc f base b.val + (k.val + 1) ∧
       EnvDenote (absArena ar') E f entry ps' s'.frame.regs (b.val, k.val + 1) ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k.val + 1) ∧ ProcKeep s s' := by
-  obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, -, s3, ar2, hq, nov2, tn⟩ :=
+  obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, hec, s3, ar2, hq, nov2, tn⟩ :=
     src_row_next row noPair
   have reach' := preach_row hb (List.getElem?_eq_some_iff.mp hk).1 reach
   have huses : uses.val = symOperands ins := cc_uses_eq hu
@@ -2962,7 +2976,7 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
   have hat := hcode k.val rw' hrw
   have hstep : FullSsa.step runtime code s = exec runtime code s rw' :=
     step_at (by rw [at_.1, at_.2]; exact hat)
-  have nc := noCaught blk ins hb (List.mem_of_getElem? hk)
+  have nc : NoCaughtEdge f base ins := noCaught_of_edge hec
   have inS : ∀ a ∈ args.val.map (·.val), a < (absArena ar1).length :=
     fun a ha => by obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ha; exact inA x hx
   have sound := instrSymR_sound runtime code s wf1 bound2 (by omega) inS
@@ -3060,8 +3074,6 @@ theorem join_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx
     (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (t, k))
     (wf : (absArena ar).WF) (bound : (absArena ar').length + 4 < NONE)
     (literals : E.literal = link.literal) (hnames : E.names = names.names)
-    (noCaught : ∀ blk ins, f.blocks.val[t]? = some blk → ins ∈ blk.instrs.val →
-      NoCaughtEdge f base ins)
     (uniq : UniqueDefs f)
     (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f) (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (t, k))
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) (dsafe : DstSafe f) :
@@ -3096,7 +3108,7 @@ theorem join_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx
   have hat := hcode k rw' hrw
   have hstep : FullSsa.step runtime code s = exec runtime code s rw' :=
     step_at (by rw [at_.1, at_.2]; exact hat)
-  have nc := noCaught blk ins hb (List.mem_of_getElem? hk)
+  have nc : NoCaughtEdge f base ins := noCaught_of_edge (join_row_edge row)
   have inS : ∀ a ∈ args.val.map (·.val), a < (absArena ar1).length :=
     fun a ha => by obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ha; exact inA x hx
   have sound := instrSymR_sound runtime code s wf1 (by omega) (by omega) inS
@@ -3483,8 +3495,6 @@ theorem join_rows_walk (runtime : Runtime World) (code : Program) (names : ExtCt
     {blk : ssa.SsaBlock} {E : Env}
     (rows : RowsAt names code m f base entry link t.val) (hb : f.blocks.val[t.val]? = some blk)
     (literals : E.literal = link.literal) (hnames : E.names = names.names)
-    (noCaught : ∀ blk ins, f.blocks.val[t.val]? = some blk → ins ∈ blk.instrs.val →
-      NoCaughtEdge f base ins)
     (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f) (dsafe : DstSafe f)
     {s0 : State World} {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {saved saved' : alloc.vec.Vec (Usize × U32)} {k : Usize}
@@ -3533,7 +3543,7 @@ theorem join_rows_walk (runtime : Runtime World) (code : Program) (names : ExtCt
         I1 hok1 (Nat.lt_of_le_of_lt (Nat.add_le_add_right pre12.length_le 4) bound2)
       obtain ⟨s', tr', hs, er', md', pc', env', wf', reach', pk'⟩ :=
         join_row_step runtime code names rows hb hsi hj ⟨md, pc⟩ env wf bound2 literals hnames
-          noCaught uniq pscope reach safe dsafe
+          uniq pscope reach safe dsafe
       have klt := (List.getElem?_eq_some_iff.mp hsi).1
       have qs : Quiet f base m s := by
         obtain ⟨_, _, _, _, -, -, -, -, hq, nov2, tk⟩ := join_row_true hj
@@ -3898,8 +3908,6 @@ theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, k))
     (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length + 4 < NONE)
     (literals : E.literal = link.literal) (hnames : E.names = names.names)
-    (noCaught : ∀ blk ins, f.blocks.val[b.val]? = some blk → ins ∈ blk.instrs.val →
-      NoCaughtEdge f base ins)
     (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f) (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k))
     {Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (just : JustifiesFails E Ok)
     {Fin : ssa_sym.sym.Arena → Prop} (finPre : ∀ a : ssa_sym.sym.Arena, a.nodes.val <+: ar'.nodes.val → Fin a)
@@ -3938,7 +3946,7 @@ theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
       (fin _ (BeamcProofs.SsaSym.Ext.ext_prefix pmid)) oks
     obtain ⟨s1, tr1, hstep, er1, md1, pc1, env1, wf1, rc1, pk1⟩ :=
       src_row_step runtime code names rows row noPair ⟨md, pc⟩ env wf novmid bmid literals hnames
-        noCaught uniq pscope rc just
+        uniq pscope rc just
         (fun a q n h => okLits a q _ rfl rfl h) okS.1 safe dsafe
     have env1' := envDenote_keep env1 (by simp [envOf, keep.1]) keep.2.1
     have ok1 := okLits _ _ _ keep.2.2.1 keep.2.2.2 okS.2
@@ -4577,8 +4585,6 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s)
     (struct : BeamcProofs.Ssa.StructOK f) (dsafe : DstSafe f)
     (literals : E.literal = link.literal) (hnames : E.names = names.names)
-    (noCaughtAll : ∀ (b' : Nat) (blk : ssa.SsaBlock) (ins : ssa.SsaInstr), f.blocks.val[b']? = some blk →
-      ins ∈ blk.instrs.val → NoCaughtEdge f base ins)
     (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f)
     (rowsAll : ∀ b', b' < f.blocks.val.length → RowsAt names code m f base entry link b')
     (jframeAny : ∀ (ar : ssa_sym.sym.Arena) ps px d (node : U32) (holds b : Bool) w ar' w',
@@ -4675,7 +4681,7 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
       -- the join rows of `tT`
       obtain ⟨s2, trR, R, erR, md2, pc2, env2, wfL', rch2, pk2⟩ :=
         join_rows_walk runtime code names (rowsAll tT.val (List.getElem?_eq_some_iff.mp htb).1) htb
-          literals hnames (fun blk ins h1 h2 => noCaughtAll _ blk ins h1 h2) uniq pscope dsafe
+          literals hnames uniq pscope dsafe
           (s0 := s1) hl0
           ⟨md1, by rw [pc1]; simp, envDenote_prefix env1 p12, wf2, safe1, rch1, Nat.zero_le _⟩
           (by have := (pLJ.trans preJ).length_le; omega)
@@ -4729,8 +4735,6 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
     (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, k.val))
     (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length + 4 < NONE)
     (literals : E.literal = link.literal) (hnames : E.names = names.names)
-    (noCaught : ∀ blk ins, f.blocks.val[b.val]? = some blk → ins ∈ blk.instrs.val →
-      NoCaughtEdge f base ins)
     (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f) (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k.val))
     {Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (just : JustifiesFails E Ok) (okLits : OkLits Ok)
     (okT : Ok ar' ps)
@@ -4740,7 +4744,7 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ ProcKeep s s' := by
-  obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, -, s3, ar2, hq, nov2, tk, ha⟩ :=
+  obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, hec, s3, ar2, hq, nov2, tk, ha⟩ :=
     src_row_taken row
   obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, _, rfl⟩ := tk
   have huses : uses.val = symOperands ins := cc_uses_eq hu
@@ -4767,7 +4771,7 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
   have hat := hcode k.val rw' hrw
   have hstep : FullSsa.step runtime code s = exec runtime code s rw' :=
     step_at (by rw [at_.1, at_.2]; exact hat)
-  have nc := noCaught blk ins hb (List.mem_of_getElem? hk)
+  have nc : NoCaughtEdge f base ins := noCaught_of_edge hec
   have inS : ∀ x ∈ args.val.map (·.val), x < (absArena ar1).length :=
     fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact inA y hy
   have sound := instrSymR_sound runtime code s wf1 bound2 (by omega) inS nc lowered ops literals hnames rel
