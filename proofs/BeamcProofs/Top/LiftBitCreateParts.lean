@@ -367,6 +367,7 @@ theorem flags_high {ctx : Frontend.Context} {input : LiftInput} {st : FnLift} {f
   | Unsigned v =>
     have masked : v.val &&& 22 = v.val := by
       unfold bitsFlags at source
+      dsimp only at source
       split at source
       · assumption
       · cases source
@@ -387,7 +388,6 @@ theorem flags_high {ctx : Frontend.Context} {input : LiftInput} {st : FnLift} {f
     simp only [FnLift.bs_flags] at run
     obtain ⟨root, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨⟨word, closed⟩, looped, run⟩ := (bind_eq_ok _ _ _).mp run
-    dsimp only at run
     split at run
     · obtain rfl := core.result.Result.Ok.inj (Result.ok_injective run)
       unfold FnLift.bs_flags_loop at looped
@@ -414,8 +414,8 @@ theorem flags_high {ctx : Frontend.Context} {input : LiftInput} {st : FnLift} {f
               simp only [lift, bind_ok] at step
               obtain ⟨rfl, _⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective step))
               show (fw ||| flag).val.testBit 8 = false
-              rw [UScalar.val_or, Nat.testBit_or, literal_flag_high flagRun, held]
-              rfl
+              have kept : fw.val.testBit 8 = false := held
+              rw [UScalar.val_or, Nat.testBit_or, literal_flag_high flagRun, kept, Bool.or_false]
         · cases Result.ok_injective step
       · rintro ⟨fw, cur, guard, cl⟩ ⟨fw', cl'⟩ held step
         simp only [FnLift.bs_flags_loop.body] at step
@@ -807,10 +807,10 @@ theorem segment_parts {st out : FnLift} {input : LiftInput} {items : Slice beam.
   | some bk =>
     change readSegment st input items k bk args idx = _ at run
     unfold readSegment at run
-    obtain ⟨_, uAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨unitRead, uAt, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain rfl := offset_item uAt (by simp) unitAt
     obtain ⟨unit, _, unitRun, run⟩ := continue_segment_success run
-    obtain ⟨_, fAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨flagsRead, fAt, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain rfl := offset_item fAt (by simp) flagsAt
     obtain ⟨flags, _, flagsRun, run⟩ := continue_segment_success run
     have unitRun := checked_step_value unitRun
@@ -850,7 +850,7 @@ theorem segment_parts {st out : FnLift} {input : LiftInput} {items : Slice beam.
     have plain : bk ≠ .Binary → readSegmentKind st input items k bk unit flags (k + 5#usize) args idx =
         ok (.Ok d, out, outArgs) → ∃ (nm : Str) (bk : ssa.BsKind) (unit : U64) (flags word : U32),
         FnLift.atom_name st input tag = ok nm ∧ segmentKind nm = ok (some bk) ∧
-        FnLift.uarg st input unitArg idx = ok (.Ok unit) ∧ FnLift.bs_flags st input flagsArg idx = ok (.Ok flags) ∧
+        FnLift.uarg st input unitRead idx = ok (.Ok unit) ∧ FnLift.bs_flags st input flagsRead idx = ok (.Ok flags) ∧
         d.kind = bk ∧ d.unit = UScalar.cast .U32 unit ∧ d.flags = word ∧
         (bk = .Binary → ∃ sf, FnLift.bs_default_size_flag st input size (some (toStr "all")) idx = ok (.Ok sf) ∧
           word = flags ||| sf) ∧
