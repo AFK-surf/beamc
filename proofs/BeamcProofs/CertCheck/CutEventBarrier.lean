@@ -53,7 +53,7 @@ theorem invBody_event_barrier_nc (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (fa : Facts ar2) (sia : InArena (ar2, st2)) {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (vle : hv.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'))
     (fz : Nat → Option (BitVec 64))
-    (prem : NcPrem (Zn := Zn) R (Reads.ofState σt'.m) Zn'
+    (prem : NcPrem (Zn := Zn) R (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) Zn'
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (ma pi) vn npin fz ar seg
       st psT cur step ar2 st2 cur2)
     (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) psT npin)
@@ -90,7 +90,7 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (fa : Facts ar2) (sia : InArena (ar2, st2)) {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (nnvR : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2))
     (fz : Nat → Option (BitVec 64))
-    (prem : CPrem (Zn := Zn) (hv := hv) (BeamcProofs.CertCheck.PendPin.Pend ps') R (Reads.ofState σt'.m) Zn'
+    (prem : CPrem (Zn := Zn) (hv := hv) (BeamcProofs.CertCheck.PendPin.Pend ps') R (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) Zn'
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (ma pi) vn npin fz lits ar
       seg st psT cur step ar2 st2 cur2)
     (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) psT npin)
