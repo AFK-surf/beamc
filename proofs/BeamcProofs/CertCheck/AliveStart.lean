@@ -557,13 +557,13 @@ theorem startLoc_held {ar ar' : XAr} {f : BeamcCore.Opt.ssa.SsaFunction} {l : Be
 
 /-- `ge a (Reg r) = false`: `a` is a register below `r`. -/
 theorem ge_reg {a : BeamcCore.Opt.certfmt.MachLoc} {r : U32}
-    (h : core.cmp.PartialOrd.ge.trait_default BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc a (.Reg r) =
+    (h : core.cmp.PartialOrd.ge.trait_default certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc a (.Reg r) =
       ok false) : ∃ r' : U32, a = .Reg r' ∧ r'.val < r.val := by
   cases a with
   | Reg r' =>
     refine ⟨r', rfl, ?_⟩
     simp only [core.cmp.PartialOrd.ge.trait_default, core.cmp.PartialOrd.ge.default, core.cmp.PartialOrd.ge_body,
-      BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp, BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpOrd.cmp,
+      certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp, certfmt.MachLoc.Insts.CoreCmpOrd.cmp,
       core.cmp.impls.OrdU32.cmp] at h
     obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨o, ho, hc⟩ := (bind_eq_ok _ _ _).mp hc
@@ -579,14 +579,14 @@ theorem ge_reg {a : BeamcCore.Opt.certfmt.MachLoc} {r : U32}
   | Slot x =>
     exfalso
     simp [core.cmp.PartialOrd.ge.trait_default, core.cmp.PartialOrd.ge.default, core.cmp.PartialOrd.ge_body,
-      BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp, BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpOrd.cmp,
+      certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp, certfmt.MachLoc.Insts.CoreCmpOrd.cmp,
       core.cmp.impls.OrdIsize.cmp, read_discriminant, BeamcCore.Opt.certfmt.MachLoc.read_discriminant] at h
     try revert h
     try decide
   | CtxWord x =>
     exfalso
     simp [core.cmp.PartialOrd.ge.trait_default, core.cmp.PartialOrd.ge.default, core.cmp.PartialOrd.ge_body,
-      BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp, BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpOrd.cmp,
+      certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp, certfmt.MachLoc.Insts.CoreCmpOrd.cmp,
       core.cmp.impls.OrdIsize.cmp, read_discriminant, BeamcCore.Opt.certfmt.MachLoc.read_discriminant] at h
     try revert h
     try decide

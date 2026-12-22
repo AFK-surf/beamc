@@ -6394,7 +6394,7 @@ def opt_verify.cut.dead_ok
 /-- [beamc_core::opt_verify::cut::{impl core::cmp::PartialEq<beamc_core::opt_verify::cut::PathEnd> for beamc_core::opt_verify::cut::PathEnd}::eq]:
     Source: 'crates/beamc-core/src/opt_verify/cut.rs'
     Visibility: public -/
-def BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq
+def opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq
   (self : BeamcCore.Opt.opt_verify.cut.PathEnd) (other : BeamcCore.Opt.opt_verify.cut.PathEnd) :
   Result Bool
   := do
@@ -6418,11 +6418,11 @@ def BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq
 /-- Trait implementation: [beamc_core::opt_verify::cut::{impl core::cmp::PartialEq<beamc_core::opt_verify::cut::PathEnd> for beamc_core::opt_verify::cut::PathEnd}]
     Source: 'crates/beamc-core/src/opt_verify/cut.rs' -/
 @[reducible]
-impl_def BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd :
+impl_def opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd :
   core.cmp.PartialEq BeamcCore.Opt.opt_verify.cut.PathEnd BeamcCore.Opt.opt_verify.cut.PathEnd := {
-  eq := BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq
+  eq := opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq
   ne := core.cmp.PartialEq.ne.trait_default
-    BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd
+    opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd
 }
 
 /-- [beamc_core::opt_verify::cut::mark_dead]:
@@ -6434,7 +6434,7 @@ def opt_verify.cut.mark_dead
   := do
   let b ←
     core.cmp.PartialEq.ne.trait_default
-      BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd q.end
+      opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd q.end
       BeamcCore.Opt.opt_verify.cut.PathEnd.Infeasible
   if b
   then ok (dead, slots)
@@ -6870,7 +6870,7 @@ def opt_verify.cut.path_ok
       then ok opt_verify.cut.REJECT_PATH
       else
         let b1 ←
-          BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq p.end
+          opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq p.end
             BeamcCore.Opt.opt_verify.cut.PathEnd.Infeasible
         if b1
         then opt_verify.cut.infeasible_ok g eg p gt
@@ -16875,7 +16875,7 @@ def certcheck.path
     match go with
     | certcheck.Out.Edge t a =>
       let b ←
-        BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq p.end
+        opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq p.end
           BeamcCore.Opt.opt_verify.cut.PathEnd.Infeasible
       if b
       then certcheck.infeasible ar2 f g st4 cert ci p px
@@ -17148,7 +17148,7 @@ def certcheck.path
           | certcheck.Out.Bad x => ok (x, ar3, st6)
     | certcheck.Out.Fail t =>
       let b ←
-        BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq p.end
+        opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq p.end
           BeamcCore.Opt.opt_verify.cut.PathEnd.Infeasible
       if b
       then certcheck.infeasible ar2 f g st4 cert ci p px
@@ -17418,7 +17418,7 @@ def certcheck.path
           | certcheck.Out.Bad x => ok (x, ar3, st5)
     | certcheck.Out.Exit =>
       let b ←
-        BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq p.end
+        opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq p.end
           BeamcCore.Opt.opt_verify.cut.PathEnd.Infeasible
       if b
       then certcheck.infeasible ar2 f g st4 cert ci p px
@@ -37234,7 +37234,7 @@ def certcheck_mach.path_check.mark_readable
 /-- [beamc_core::certfmt::{impl core::cmp::Ord for beamc_core::certfmt::MachLoc}::cmp]:
     Source: 'crates/beamc-core/src/certfmt.rs'
     Visibility: public -/
-def BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpOrd.cmp
+def certfmt.MachLoc.Insts.CoreCmpOrd.cmp
   (self : BeamcCore.Opt.certfmt.MachLoc) (other : BeamcCore.Opt.certfmt.MachLoc) : Result Ordering := do
   match self with
   | BeamcCore.Opt.certfmt.MachLoc.Reg __self_0 =>
@@ -37277,17 +37277,17 @@ def BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpOrd.cmp
 /-- [beamc_core::certfmt::{impl core::cmp::PartialOrd<beamc_core::certfmt::MachLoc> for beamc_core::certfmt::MachLoc}::partial_cmp]:
     Source: 'crates/beamc-core/src/certfmt.rs'
     Visibility: public -/
-def BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp
+def certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp
   (self : BeamcCore.Opt.certfmt.MachLoc) (other : BeamcCore.Opt.certfmt.MachLoc) :
   Result (Option Ordering)
   := do
-  let o ← BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpOrd.cmp self other
+  let o ← certfmt.MachLoc.Insts.CoreCmpOrd.cmp self other
   ok (some o)
 
 /-- [beamc_core::certfmt::{impl core::cmp::PartialEq<beamc_core::certfmt::MachLoc> for beamc_core::certfmt::MachLoc}::eq]:
     Source: 'crates/beamc-core/src/certfmt.rs'
     Visibility: public -/
-def BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq
+def certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq
   (self : BeamcCore.Opt.certfmt.MachLoc) (other : BeamcCore.Opt.certfmt.MachLoc) : Result Bool := do
   let self1 := read_discriminant self
   let other1 := read_discriminant other
@@ -37317,22 +37317,22 @@ def BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq
 /-- Trait implementation: [beamc_core::certfmt::{impl core::cmp::PartialEq<beamc_core::certfmt::MachLoc> for beamc_core::certfmt::MachLoc}]
     Source: 'crates/beamc-core/src/certfmt.rs' -/
 @[reducible]
-impl_def BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc : core.cmp.PartialEq
+impl_def certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc : core.cmp.PartialEq
   BeamcCore.Opt.certfmt.MachLoc BeamcCore.Opt.certfmt.MachLoc := {
-  eq := BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq
+  eq := certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq
   ne := core.cmp.PartialEq.ne.trait_default
-    BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc
+    certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc
 }
 
 /-- Trait implementation: [beamc_core::certfmt::{impl core::cmp::PartialOrd<beamc_core::certfmt::MachLoc> for beamc_core::certfmt::MachLoc}]
     Source: 'crates/beamc-core/src/certfmt.rs' -/
 @[reducible]
-impl_def BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc : core.cmp.PartialOrd
+impl_def certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc : core.cmp.PartialOrd
   BeamcCore.Opt.certfmt.MachLoc BeamcCore.Opt.certfmt.MachLoc := {
-  partialEqInst := BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc
-  partial_cmp := BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp
+  partialEqInst := certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc
+  partial_cmp := certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp
   ge := core.cmp.PartialOrd.ge.trait_default
-    BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc
+    certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc
 }
 
 /-- [beamc_core::certcheck_mach::path_check::locs_sorted]: loop body 0:
@@ -37354,7 +37354,7 @@ def certcheck_mach.path_check.locs_sorted_loop.body
         (BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning)) k.mach_locs i
     let b ←
       core.cmp.PartialOrd.ge.trait_default
-        BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc ml ml1
+        certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc ml ml1
     let ok2 ← if b
                 then ok false
                 else ok ok1
@@ -37501,7 +37501,7 @@ def certcheck_mach.path_check.entry_ok_loop0_loop0.body
         let ml ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
             BeamcCore.Opt.certfmt.MachLoc) v j
-        let b ← BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq ml l
+        let b ← certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq ml l
         if b
         then ok true
         else ok found
@@ -37574,7 +37574,7 @@ def certcheck_mach.path_check.entry_ok_loop0.body
           ok (cont (false, i2))
       | BeamcCore.Opt.certfmt.LocMeaning.EntryWord reg =>
         let «at» ←
-          BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq l
+          certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq l
             (BeamcCore.Opt.certfmt.MachLoc.Reg reg)
         let i2 ← i + 1#usize
         ok (cont ((reg < 256#u32) && «at», i2))
