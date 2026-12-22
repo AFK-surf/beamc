@@ -429,6 +429,10 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
     inspecting_self: bool,
 ) -> Option<Eterm> {
     let value = match key {
+        // What a sensitive process holds reads as if there were none of it.
+        "messages" | "dictionary" | "binary" if process.sensitive => Eterm::NIL,
+        "last_calls" if process.sensitive => Eterm::FALSE,
+        "backtrace" if process.sensitive => heap::make_binary(out, b""),
         "registered_name" => scheduler::registered_name(process.pid()).unwrap_or(Eterm::NIL),
         "current_stacktrace" => {
             let frames = crate::gc::capture_trace(process, crate::bif_apps::backtrace_depth());
@@ -534,6 +538,17 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
             .dict
             .get(atom("$process_label"))
             .map_or(Eterm::UNDEFINED, |label| heap::copy_term(label, out)),
+        "parent" if process.spawned_by.is_pid() => heap::copy_term(process.spawned_by, out),
+        "parent" => Eterm::UNDEFINED,
+        // Whether an alias, monitor or link of the process takes priority messages.
+        "priority_messages" => Eterm::from_bool(
+            process.aliases.iter().any(|&(_, priority)| priority)
+                || process.links.iter().any(|link| link.priority)
+                || process.monitors.iter().any(|entry| {
+                    matches!(entry, crate::process::MonEntry::Out { priority: true, .. })
+                }),
+        ),
+        "sequential_trace_token" => crate::trace::seq_token_term(process, out),
         "async_dist" => Eterm::from_bool(process.async_dist),
         "trap_exit" => Eterm::from_bool(process.trap_exit),
         "monitors" => {
@@ -551,6 +566,8 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
                 let target = heap::copy_term(target, out);
                 let kind = if target.is_local_port() {
                     "port"
+                } else if registered_name.is_none() && target.is_atom() {
+                    "time_offset"
                 } else {
                     "process"
                 };
@@ -732,6 +749,7 @@ impl InfoKeys {
                 let value = process
                     .dict
                     .get(dict_key)
+                    .filter(|_| !process.sensitive)
                     .map_or(Eterm::UNDEFINED, |value| heap::copy_term(value, out));
                 let key = heap::copy_term(key, out);
                 let tuple = heap::make_tuple(out, &[key, value]);

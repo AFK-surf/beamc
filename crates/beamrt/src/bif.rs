@@ -2614,6 +2614,9 @@ fn b_unlink(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(Eterm::TRUE)
 }
 fn b_monitor(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if a[0] == crate::atom!("time_offset") && a[1] == crate::atom!("clock_service") {
+        return Ok(scheduler::monitor_time_offset(p, None, false));
+    }
     match a {
         [kind, target]
             if *kind == crate::atom!("process") && scheduler::is_process_monitor_target(*target) => {}
@@ -2711,6 +2714,10 @@ fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
     if flag == crate::atom!("async_dist") {
         let new = bool_arg(a[1])?;
         return Ok(Eterm::from_bool(std::mem::replace(&mut p.async_dist, new)));
+    }
+    if flag == crate::atom!("sensitive") {
+        let new = bool_arg(a[1])?;
+        return Ok(Eterm::from_bool(std::mem::replace(&mut p.sensitive, new)));
     }
     if flag == crate::atom!("error_handler") {
         if !a[1].is_atom() {

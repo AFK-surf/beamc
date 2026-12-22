@@ -115,6 +115,24 @@ fn copy_label(p: &mut Process, token: &SeqToken) -> Eterm {
     heap::copy_term(token.label(), p)
 }
 
+/// `process_info(P, sequential_trace_token)`: `{Flags, Label, Serial, From, LastCount}`, or `[]`.
+pub(crate) fn seq_token_term<A: heap::TermAlloc + ?Sized>(p: &Process, out: &mut A) -> Eterm {
+    let generation = SEQ_GENERATION.load(Ordering::Acquire);
+    let state = p.seq_trace.as_ref().filter(|state| state.generation == generation);
+    let Some((state, token)) = state.and_then(|s| s.token.as_ref().map(|token| (s, token))) else {
+        return Eterm::NIL;
+    };
+    let label = heap::copy_term(token.label(), out);
+    let fields = [
+        Eterm::small(i64::from(token.flags)),
+        label,
+        Eterm::small(token.serial),
+        p.pid(),
+        Eterm::small(state.last_count),
+    ];
+    heap::make_tuple(out, &fields)
+}
+
 pub(crate) fn seq_trace(p: &mut Process, args: &[Eterm]) -> BifResult {
     let (key, value) = (args[0], args[1]);
     if key == atom("sequential_trace_token") {

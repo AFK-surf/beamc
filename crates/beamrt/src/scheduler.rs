@@ -2487,6 +2487,7 @@ impl Scheduler {
             || !p.suspended_by.is_empty()
             || !p.system_tasks.is_empty()
             || !cell.sh.inbound.is_empty()
+            || !p.late_downs.is_empty()
         {
             return false;
         }
@@ -2535,6 +2536,7 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
     #[cfg(not(target_arch = "wasm32"))]
     check_stack_overflow(p);
     account_reductions(p, budget);
+    send_late_downs(p);
     match p.yield_reason {
         Y_EXIT => {
             let r = exit_reason_at_exit(p);
@@ -3518,8 +3520,12 @@ fn send_remote(sender: Eterm, dest: Eterm, msg: Eterm, connect: bool) -> Result<
     if EXT_SEND.get().is_some_and(|f| f(dest, msg)) {
         return Ok(Sent::Yes);
     }
+    // No other node can be reached: the message is dropped, as OTP's undistributed node does.
     #[cfg(target_arch = "wasm32")]
-    let _ = (sender, connect);
+    if dest.is_pid() || dest.is_ref() || dest.is_tuple() && dest.tuple_elems()[1].is_atom() {
+        let _ = sender;
+        return Ok(if connect { Sent::Yes } else { Sent::NoConnect });
+    }
     #[cfg(not(target_arch = "wasm32"))]
     match crate::dist::control::send_remote(sender, dest, msg, connect) {
         Some(true) => return Ok(Sent::Yes),
@@ -4403,9 +4409,38 @@ pub fn monitor_tagged(
     // The `'DOWN'` is a signal as any other: until the process takes it, the monitor is there for
     // `demonitor/2` to remove, and so is its alias.
     if let Some(reason) = failure {
-        send_monitor_down(p.pid(), rid, reason, priority);
+        if resolved.is_local_pid() && registered_name.is_none() {
+            p.late_downs.push((rid, priority));
+        } else {
+            send_monitor_down(p.pid(), rid, reason, priority);
+        }
     }
     mref
+}
+
+/// Sends `p`, just scheduled out, the `noproc` `'DOWN'`s of its monitors on pids that were already
+/// gone. As in OTP 29.1.2 they come no earlier: what the process sent itself before that is ahead
+/// of them, and `receive ... after 0` does not see them.
+fn send_late_downs(p: &mut Process) {
+    for (ref_id, priority) in std::mem::take(&mut p.late_downs) {
+        send_monitor_down(p.pid(), ref_id, crate::atom!("noproc"), priority);
+    }
+}
+
+/// `monitor(time_offset, clock_service)`: this runtime never changes its time offset, so the
+/// monitor only waits to be removed.
+pub(crate) fn monitor_time_offset(p: &mut Process, tag: Option<Eterm>, priority: bool) -> Eterm {
+    let rid = new_ref_id();
+    if let Some(tag) = tag {
+        install_monitor_tag(rid, tag);
+    }
+    p.monitors.push(MonEntry::Out {
+        ref_id: rid,
+        target: crate::atom!("clock_service"),
+        registered_name: None,
+        priority,
+    });
+    heap::make_ref(p, rid, p.id)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4432,7 +4467,8 @@ pub(crate) fn demonitor_checked(p: &mut Process, mref: Eterm) -> DemonitorOutcom
 }
 
 /// Is monitor `rid` (created by this process) still active?
-pub fn has_monitor(p: &Process, rid: u64) -> bool {
+#[cfg(test)]
+fn has_monitor(p: &Process, rid: u64) -> bool {
     p.monitors
         .iter()
         .any(|m| matches!(m, MonEntry::Out { ref_id, .. } if *ref_id == rid))
@@ -5979,6 +6015,30 @@ mod tests {
                     )
                     .expect("the linked port exit is reachable after the ordinary message");
                 assert_eq!(exit.tuple_elems()[2], Eterm::NORMAL);
+            },
+            SpawnOpts::default(),
+        );
+        assert_eq!(result.term, Eterm::NORMAL);
+    }
+
+    /// The `'DOWN'` of a pid already gone is not there for `receive ... after 0` (`fetch_signals`)
+    /// until the process has been scheduled out; that of a name nobody has is there at once.
+    #[test]
+    fn down_of_a_pid_already_gone_waits_for_the_switch_out() {
+        let result = spawn_and_wait(
+            |proc| {
+                let gone = Eterm::from_pid(u64::MAX >> 10);
+                let mref = monitor(proc.process(), gone).word(0);
+                fetch_signals(proc.process());
+                assert!(has_monitor(proc.process(), mref) && proc.process().mbox.is_empty());
+                proc.yield_now();
+                fetch_signals(proc.process());
+                assert!(!has_monitor(proc.process(), mref));
+                assert_eq!(proc.process().mbox.len(), 1);
+                let mref = monitor(proc.process(), crate::atom!("a_name_nobody_has")).word(0);
+                fetch_signals(proc.process());
+                assert!(!has_monitor(proc.process(), mref));
+                assert_eq!(proc.process().mbox.len(), 2);
             },
             SpawnOpts::default(),
         );

@@ -1345,13 +1345,20 @@ pub fn list_to_pid(_: &mut Process, x: &[Eterm]) -> BifResult {
     }
 }
 
-/// `erlang:monitor(Type, Item, Options)`: `{alias, Mode}` and `{tag, Tag}`.
+/// `erlang:monitor(Type, Item, Options)`: `{alias, Mode}`, `{tag, Tag}` and `priority`.
 pub fn monitor3(p: &mut Process, x: &[Eterm]) -> BifResult {
-    if x[0] != a("process") || !scheduler::is_process_monitor_target(x[1]) {
+    let time_offset = x[0] == a("time_offset") && x[1] == a("clock_service");
+    let process = x[0] == a("process") && scheduler::is_process_monitor_target(x[1]);
+    let port = x[0] == a("port") && x[1].is_local_port();
+    if !time_offset && !process && !port {
         return Err(Exc::badarg());
     }
     let (alias, tag, priority) = parse_monitor_options(x[2])?;
-    let mref = scheduler::monitor_tagged(p, x[1], tag, priority);
+    let mref = if time_offset {
+        scheduler::monitor_time_offset(p, tag, priority)
+    } else {
+        scheduler::monitor_tagged(p, x[1], tag, priority)
+    };
     if let Some(mode) = alias {
         scheduler::install_monitor_alias(p, mref.word(0), mode, priority);
     }

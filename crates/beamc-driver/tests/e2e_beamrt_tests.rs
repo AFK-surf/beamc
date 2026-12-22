@@ -570,6 +570,20 @@ fn e2e_process_bifs_answer_as_otp() {
     assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
 }
 
+/// `process_info` items, sensitive processes, clock monitors, and the place of the `'DOWN'` of a
+/// process already gone. Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_process_info_items_answer_as_otp() {
+    let exe = build_exe(
+        "e2e_process_info_items",
+        &[e2e_fixture("e2e_process_info_items.beam")],
+        "e2e_process_info_items",
+        true,
+    );
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_process_info_items.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
 #[test]
 fn e2e_counters_mix_static_and_dynamic_calls_with_otp_module() {
     let exe = build_exe(
