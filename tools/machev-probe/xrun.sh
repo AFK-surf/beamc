@@ -47,7 +47,7 @@ LAYOUT_OUT="$out/xlayout.json" gdb -q -batch -x "$here/layout.py" "$out/xhello-d
 # the image's local fun table (entered_valid on argument closures), read from the executable's bytes
 python3 "$here/funtab-extract.py" "$out/otpboot.exe" "$out/xfuntab.json" --packed
 status=0
-python3 "$here/xcheck.py" "$out/xentry.jsonl" --expect boot_entry,beamrt_process_trampoline --expect-layout --expect-heap --expect-mbox \
+python3 "$here/xcheck.py" "$out/xentry.jsonl" --expect boot_entry,beamrt_process_trampoline --expect-layout --expect-heap --expect-mbox --expect-tables-used --expect-starts \
   --funtab "$out/xfuntab.json" > "$out/xcheck.txt" || status=$?
 cat "$out/xcheck.txt"
 # U-LOAD-USER-ENTRY: a program without OTP's boot (entry xuser:main/0), whose group leader is
@@ -63,9 +63,25 @@ for k in 0 1 2 3 4 5; do grep -q "user_entry $k 3 bin" "$out/xuser.out" || { ech
   gdb -q -batch -x "$here/xprobe.py" --args "$out/xuser.exe" > "$out/xugdb.log" 2>&1)
 python3 "$here/funtab-extract.py" "$out/xuser.exe" "$out/xufuntab.json" --packed
 ustatus=0
-python3 "$here/xcheck.py" "$out/xuser.jsonl" --expect user_entry --expect-layout --expect-heap --expect-mbox --expect-mbox-order user_entry \
+python3 "$here/xcheck.py" "$out/xuser.jsonl" --expect user_entry --expect-layout --expect-heap --expect-mbox --expect-mbox-order user_entry --expect-tables --expect-starts \
   --funtab "$out/xufuntab.json" > "$out/xucheck.txt" || ustatus=$?
 cat "$out/xucheck.txt"
+# ExportBoot.nonempty: a program that spawns a function of every arity 0..255 with every kind of
+# argument BootArgs has (xspawn.py); each must be entered, once, in a state of `entered`, and each
+# process sends back the arguments it got, which the program compares with those it gave
+python3 "$here/xspawn.py" "$out/xwd"
+erlc -o "$out/xwd" "$out/xwd/xspawn.erl"
+"$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry xspawn:main/0 \
+  --runtime "$rt_target/runtime/libbeamrt.a" -o "$out/xspawn.exe" "$out/xwd/xspawn.beam"
+(cd "$out/xwd" && timeout 60 ../xspawn.exe) > "$out/xspawn.out" 2>&1 || true
+grep -q "xspawn 256 calls came back as made" "$out/xspawn.out" || {
+  tail -c 600 "$out/xspawn.out"; echo "::error title=x-entry check::a spawned function was not entered with the arguments it was given, see xspawn.out"; exit 4; }
+(cd "$out/xwd" && XPROBE_OUT="$out/xspawn.jsonl" XPROBE_LAYOUT="$out/xlayout.json" timeout 600 \
+  gdb -q -batch -x "$here/xprobe.py" --args "$out/xspawn.exe" > "$out/xsgdb.log" 2>&1)
+cstatus=0
+python3 "$here/xcheck.py" "$out/xspawn.jsonl" --expect beamrt_process_trampoline --expect-layout --expect-heap --expect-tables --expect-starts \
+  --expect-calls xspawn > "$out/xscheck.txt" || cstatus=$?
+cat "$out/xscheck.txt"
 # LINK-DATA-PROBE and LIT-AREA-LOADED on the same image: every beamc_lit_<n> at its input
 # section's mapped address plus its offset, the read-only bytes there, and both literal areas
 # word for word against the decoded ones once the runtime has started
@@ -80,6 +96,17 @@ istatus=0
 (cd "$out/xwd" && timeout 1800 python3 "$here/linkimage.py" --obj "$out/otpboot-linked.o" --map "$out/otpboot.map" \
   --exe "$out/otpboot.exe" --runtime "$rt_target/runtime/libbeamrt.a" --layout "$out/xlayout.json" -o "$out/linkimage.json") > "$out/linkimage.txt" || istatus=$?
 cat "$out/linkimage.txt"
+# U-LINK-REST: every input section the link took from libbeamrt.a, whatever reaches it, each field
+# recomputed from the archive's relocations; and what the process has of the file (linkrest.py)
+rstatus=0
+(cd "$out/xwd" && timeout 1800 python3 "$here/linkrest.py" --map "$out/otpboot.map" --exe "$out/otpboot.exe" --runtime "$rt_target/runtime/libbeamrt.a" \
+  --run "$out/otpboot.exe" -o "$out/linkrest.json") > "$out/linkrest.txt" || rstatus=$?
+cut -c1-1200 "$out/linkrest.txt"
+case "$rstatus" in
+  0) ;;
+  3) echo "::error title=x-entry check::the image is not libbeamrt.a as linked, see linkrest.txt"; exit 4;;
+  *) echo "xrun.sh: linkrest.py did not compare (status $rstatus)"; exit 2;;
+esac
 case "$lstatus" in
   0) ;;
   3) echo "::error title=x-entry check::a literal symbol or area of the running process differs from beamc's object, see linkdata.txt"; exit 4;;
@@ -92,9 +119,10 @@ case "$istatus" in
 esac
 [ "$status" -eq 0 ] || [ "$status" -eq 3 ] || exit "$status"
 [ "$ustatus" -eq 0 ] || [ "$ustatus" -eq 3 ] || exit "$ustatus"
-[ "$ustatus" -eq 3 ] && status=3
+[ "$cstatus" -eq 0 ] || [ "$cstatus" -eq 3 ] || exit "$cstatus"
+[ "$ustatus" -eq 3 ] || [ "$cstatus" -eq 3 ] && status=3
 if [ "$status" -eq 3 ]; then
-  echo "::warning title=x-entry check::clause failures at beamrt_call_xentry, see xcheck.txt (OTP boot) and xucheck.txt (user entry)"
+  echo "::warning title=x-entry check::clause failures at beamrt_call_xentry, see xcheck.txt (OTP boot), xucheck.txt (user entry) and xscheck.txt (spawns)"
   [ "${MACHEV_PROBE_STRICT:-0}" = 1 ] && exit 3
 elif [ "$status" -ne 0 ]; then
   exit "$status"

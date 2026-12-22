@@ -31,13 +31,26 @@ message for the side that has not fetched it yet; `unlink/1`, `demonitor/1,2` an
 **None of these may be admitted for a call that returns into compiled code under this clause.**
 
 **What a fetch and a `World` are here:**
+* **a signal another process sends is the fetch's, never the call's**: a world has every such signal
+  from the start, the ones sent later or during the call too, in the batches beamrt's drains take in
+  this run, and a call moves none to another batch. A drain that finds the queue empty takes an empty
+  batch, and the world moves past it. A batch can be fetched from the point of the run where its drain
+  is (after which BIF, send and wait requests); a fetch asked earlier brings nothing and leaves the
+  world as it is. The batch of a drain inside a call counts as before that call: it can be fetched
+  from the call's `w` (`ArrivalsOk.exitFetched` asks for this). `Runtime.pendingExit` agrees: an exit
+  that ends the process inside a call from `w` is in `w`'s next batch. (If the call brought the
+  signals, the clause would be false: the source's next fetch would bring `msgs` and the new signal
+  together.) What a call may fold in is other processes' work on what they share, the ETS tables and
+  persistent terms, the same on both sides; a fetch changes none of it that an admitted BIF reads
+  (`FetchLocal`);
 * the clock's reading (`monotonic_time/1`, `os:system_time/1`) belongs to the request: a fetch does not
   advance time, so the two sides read the same;
 * only worlds a certified image can be in: no process has sent this one a `process_flag(Pid,
   save_calls, N)` request, whose place in the order would show in the call log of every BIF (nothing
   admitted sends one);
-* nobody names a reference beamrt has not given out yet, so no queued signal is for an alias that
-  `alias/1` is about to make (`list_to_ref/1` and `binary_to_term` are not admitted);
+* nobody names a reference beamrt has not given out yet (`list_to_ref/1` and `binary_to_term` are not
+  admitted): a signal for the alias an `alias/1` call makes is sent after that call, so its batch
+  cannot be fetched before the call and is never in `msgs` (an admitted BIF drains nowhere inside);
 * only fetches that bring no exit: one that does ends the process inside the runtime call.
 
 **Only for a call that returns a value.** After an exception no compiled code runs on: the CUT route
@@ -65,7 +78,7 @@ def Runtime.FetchCommute (runtime : Runtime World) (pid : EntityId) (commutes : 
 certified gate admits by their arguments (#1772's rows, #2102's `F0BifCall`): `process_flag(trap_exit,
 true)` is one and breaks the rule, so the clause would be false of them. They need no clause here: the
 CUT route takes a BIF call that returns into compiled code only for an `F0Builtin`
-(`segprod.rs:1694`). To admit such a row on that route, `commutes` has to read the arguments too. -/
+(`f0_builtin` in `segprod.rs`). To admit such a row on that route, `commutes` has to read the arguments too. -/
 def Runtime.F0FetchCommute (runtime : Runtime World) (pid : EntityId) (names : List String) : Prop :=
   runtime.FetchCommute pid fun m f a => F0Builtin (names.getD m "") (names.getD f "") a
 

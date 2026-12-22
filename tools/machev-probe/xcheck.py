@@ -2,11 +2,19 @@
 """Summarise xprobe.py's records: every entry the runtime made through beamrt_call_xentry, per
 caller, and every decidable clause of BootEnteredCore / ExportBoot.entered_* that failed.
 usage: xcheck.py xentry.jsonl [--expect caller,...] [--expect-layout] [--expect-heap] [--funtab funtab.json]
-                 [--expect-mbox] [--expect-mbox-order caller]
+                 [--expect-mbox] [--expect-mbox-order caller] [--expect-tables] [--expect-tables-used] [--expect-starts]
+                 [--expect-calls module]
     With --expect-heap an entry whose heap clauses were not read, or read and not decided, is exit 1.
     exit 3 when a clause failed (report mode turns 3 into a warning); exit 1 when the probe failed,
     and, with --expect-mbox, when no non-empty mailbox was decided or one was failed, undecided or
-    unread (U-LOAD-WORLD-MAILBOX must not go green on an empty run)."""
+    unread (U-LOAD-WORLD-MAILBOX must not go green on an empty run).
+    With --expect-tables exit 4 (a gate, not a report) when an ETS table or a persistent term exists at
+    the first entry, exit 1 when the first entry's counts were not read; --expect-tables-used: exit 1
+    too when no later entry has an ETS table and a persistent term (counts read at a wrong place).
+    With --expect-starts exit 4 when an entry was made by another caller than the three META-LOAD lists,
+    exit 1 when an entry's arity is not in the symbols or a closure's image row could not be decided.
+    With --expect-calls m (ExportBoot.nonempty, xspawn.py) exit 4 unless each of m:a0/0 .. m:a255/255 was
+    entered once, by a spawn, with an empty mailbox and every clause held."""
 import collections, json, sys
 
 rows = [json.loads(l) for l in open(sys.argv[1])]
@@ -82,6 +90,22 @@ if "--expect-mbox-order" in sys.argv:
         mbox_bad.append("%s: no entry with both a PRIO and an ORD message queued" % oc)
 for b in mbox_bad:
     print("mailbox gate: %s" % b)
+# what the runtime holds in its global stores before any compiled code has run: nothing
+tabs = [r for r in rows if "tables" in r]
+if tabs:
+    print("- entries whose ETS and persistent_term counts were read: %d; at the first (%s via %s) %s; the most at one %s" % (
+        len(tabs), tabs[0]["entry"], tabs[0]["caller"], tabs[0]["tables"], {k: max(r["tables"][k] for r in tabs) for k in tabs[0]["tables"]}))
+if "--expect-tables" in sys.argv or "--expect-tables-used" in sys.argv:
+    # the first record of the run: an error there, or an entry before it whose counts were not read, is no pass
+    if not tabs or rows[0] is not tabs[0]:
+        print("tables: the first entry's counts were not read")
+        sys.exit(1)
+    if any(tabs[0]["tables"].values()):
+        print("## tables: not empty at the first entry: %s" % tabs[0]["tables"])
+        sys.exit(4)
+    if "--expect-tables-used" in sys.argv and not all(max(r["tables"][k] for r in tabs) for k in tabs[0]["tables"]):
+        print("tables: no entry with a table, a named table, an owner and a persistent term: not observed")
+        sys.exit(1)
 for c, n in callers.most_common():
     print("- caller %-40s %d" % (c, n))
 unknown = sorted({r["entry"] for r in ok if r.get("arity") is None})
@@ -94,6 +118,32 @@ for clause, rs in sorted(fails.items()):
             r["entry"], r["caller"], r["sp"], r["region"], r["stack_limit"], r["heap"]))
 for e in errors[:5]:
     print("probe error:", e)
+# META-LOAD's three paths into compiled code: a spawn (apply_entry ends in a tail call, so the
+# trampoline that enters it is what the stack shows), the program's entry, a request to beamrt's I/O server
+STARTS = ("beamrt_process_trampoline", "apply_entry", "boot_entry", "user_entry")
+if "--expect-starts" in sys.argv:
+    other = sorted({r["caller"] for r in ok if not any(r["caller"].split(" + ")[0].endswith(s) for s in STARTS)})
+    if other:
+        print("## starts: an entry from another path: %s" % ", ".join(other[:5]))
+        sys.exit(4)
+    if unknown:
+        print("starts: the arguments of %d entries were not read" % len(unknown))
+        sys.exit(1)
+if "--expect-calls" in sys.argv:
+    # ExportBoot.nonempty: a start for every arity up to maxEntryArgs, and the state is one of `entered`
+    mod = sys.argv[sys.argv.index("--expect-calls") + 1]
+    wrong = []
+    for n in range(256):
+        name = "beamx.%s.a%d" % (mod, n)
+        rs = [r for r in ok if r["entry"].split(" + ")[0] == name]
+        if len(rs) != 1 or rs[0]["arity"] != n or len(rs[0]["x"]) != n or "beamrt_process_trampoline" not in rs[0]["caller"]:
+            wrong.append("a%d entered %d times%s" % (n, len(rs), "".join(", with %s arguments via %s" % (r["arity"], r["caller"]) for r in rs)))
+        elif rs[0].get("mbox_len") != 0 or not all(v is True for v in rs[0]["checks"].values()):
+            wrong.append("a%d: mailbox %s, not held: %s" % (n, rs[0].get("mbox_len"), ", ".join(c for c, v in rs[0]["checks"].items() if v is not True)))
+    print("- calls of the boot promise (%s:a0/0 .. a255/255): entered as promised %d of 256" % (mod, 256 - len(wrong)))
+    if wrong:
+        print("## calls: %s" % "; ".join(wrong[:5]))
+        sys.exit(4)
 # Probe errors, no entry at all, or an expected caller with no entry: the probe failed (1), not a
 # clause (3), so report mode does not turn it into a warning.
 missing = [c for c in EXPECT if not any(c in k for k in callers)]
@@ -114,6 +164,8 @@ if "--funtab" in sys.argv:
         # Lean's localFunRows reads no table from this image (packed / compact export table,
         # funtab-extract.py says why): the argument closures' image rows are not decided here
         print("- argument closures: %d, image row not decided (no local fun table Lean reads: %s)" % (len(clos), ft.get("why", "")))
+        if clos and "--expect-starts" in sys.argv:
+            sys.exit(1)
     else:
         rows = {(x[0], x[1]): (x[2], x[3], x[4]) for x in ft["rows"]}
         bad = []

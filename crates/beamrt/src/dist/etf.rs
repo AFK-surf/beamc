@@ -912,7 +912,7 @@ impl<'a, 'h> Decoder<'a, 'h> {
 
     fn make_atom(&mut self, text: &str) -> Result<Term, EtfError> {
         if self.safe {
-            match atom::lookup(text) {
+            match atom::lookup_existing(text) {
                 Some(id) => Ok(heap::atom_term(id)),
                 None => Err(EtfError::UnknownAtom(text.to_owned())),
             }

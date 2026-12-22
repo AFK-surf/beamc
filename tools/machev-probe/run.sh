@@ -30,29 +30,79 @@ if [ "${1:-}" != "--no-build" ]; then
   [ "$rc" -eq 0 ] || exit "$rc"
 fi
 [ "${1:-}" = "--build-only" ] && exit 0
-# C16 / C17 negative control on recorded events (no gdb, seconds)
-python3 "$here/test_fun_check.py"
-python3 "$here/test_c18_check.py"
-python3 "$here/test_c5_check.py"
-python3 "$here/test_c24_check.py"
-python3 "$here/test_c26_check.py"
-python3 "$here/test_map_nodup_check.py"
-python3 "$here/test_c28_check.py"
-python3 "$here/test_c29_check.py"
-python3 "$here/test_argrow_check.py"
-python3 "$here/test_c30_check.py"
-python3 "$here/test_c31_check.py"
-python3 "$here/test_linkimage_check.py"
-python3 "$here/test_c32_check.py"
-python3 "$here/test_c33_check.py"
-python3 "$here/test_c34_check.py"
-python3 "$here/test_gates.py"
-python3 "$here/test_frame_check.py"
-python3 "$here/test_hv_events.py"
-# C28: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
-python3 "$here/nc_rows.py" || exit 2
 beamc=$target/release/beamc
 rt=$rt_target/runtime/libbeamrt.a
+# The 19 checker self-tests (+ nc_rows.py) and orc/calltypes.sh (writing only under $out/calltypes)
+# share no inputs or outputs with the sfrows / sfstatic / sfrecv probes below; start them once
+# $beamc and $rt are built, keep their logs separate, and print/check them in order after wait.
+pytests_pid=""
+calltypes_pid=""
+collect_tree() {
+  local p=$1 kids c
+  [[ "$p" =~ ^[1-9][0-9]*$ ]] || return 0
+  printf '%s\n' "$p"
+  kids=$(ps -o pid= --ppid "$p" 2>/dev/null || true)
+  for c in $kids; do
+    collect_tree "$c"
+  done
+}
+kill_tree() {
+  local p=$1 pids=() pid
+  [[ "$p" =~ ^[1-9][0-9]*$ ]] || return 0
+  mapfile -t pids < <(collect_tree "$p")
+  # Signal parents before children so subshells cannot spawn a next step mid-teardown.
+  for pid in "${pids[@]}"; do
+    if [[ "$pid" =~ ^[1-9][0-9]*$ ]]; then
+      kill -TERM "$pid" 2>/dev/null || true
+    fi
+  done
+  wait "$p" 2>/dev/null || true
+}
+cleanup_bg() {
+  local ec=$? p
+  trap - EXIT INT TERM
+  for p in "$pytests_pid" "$calltypes_pid"; do
+    if [ -n "$p" ]; then
+      kill_tree "$p"
+    fi
+  done
+  pytests_pid=""
+  calltypes_pid=""
+  return "$ec"
+}
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap cleanup_bg EXIT
+rm -f "$out/pytests.log" "$out/calltypes.txt"
+(
+  set -euo pipefail
+  # C16 / C17 negative control on recorded events (no gdb, seconds)
+  python3 "$here/test_fun_check.py"
+  python3 "$here/test_c18_check.py"
+  python3 "$here/test_c5_check.py"
+  python3 "$here/test_c24_check.py"
+  python3 "$here/test_c26_check.py"
+  python3 "$here/test_map_nodup_check.py"
+  python3 "$here/test_c28_check.py"
+  python3 "$here/test_c29_check.py"
+  python3 "$here/test_argrow_check.py"
+  python3 "$here/test_c30_check.py"
+  python3 "$here/test_c31_check.py"
+  python3 "$here/test_linkimage_check.py"
+  python3 "$here/test_c32_check.py"
+  python3 "$here/test_c33_check.py"
+  python3 "$here/test_c34_check.py"
+  python3 "$here/test_gates.py"
+  python3 "$here/test_frame_check.py"
+  python3 "$here/test_b1_check.py"
+  python3 "$here/test_hv_events.py"
+  # C28: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
+  python3 "$here/nc_rows.py" || exit 2
+) > "$out/pytests.log" 2>&1 &
+pytests_pid=$!
+# U-ORACLE-CALLTYPES: every builtin / NIF result of sfrows and hello88 in beam_call_types' return type
+bash "$here/orc/calltypes.sh" > "$out/calltypes.txt" 2>&1 &
+calltypes_pid=$!
 erlc -o "$out" "$here/sfrows.erl"
 # U-MODULE-INFO-ETF: an Attr chunk with every tag of the reflection-ETF allowlist (exit 1 when one
 # is missing from it)
@@ -93,6 +143,12 @@ python3 "$here/funtab-extract.py" "$out/sfrows.exe" "$out/funtab.json"
 # (ROW-UNPROBED-NIF-ERROR-1), whose C9 argument check needs the whole term decoded
 (cd "$out" && PROBE_OUT="$out/events.jsonl" PROBE_ERR="$out/probe.err" PROBE_SM="$out/sm.json" PROBE_LAYOUT="$out/layout.json" PROBE_GLOBALS="$out/globals.json" PROBE_STACK=4096 \
   PROBE_LITAREAS="$out/litareas.json" PROBE_MAPS="$out/maps.jsonl" PROBE_DECODE_LIMIT=${PROBE_DECODE_LIMIT:-450000} gdb -q -batch -x "$here/probe.py" --args "$out/sfrows.exe" > "$out/gdb.log" 2>&1)
+# Report self-test results before probe.err / check.py so their precedence matches serial order.
+pt=0
+wait "$pytests_pid" || pt=$?
+pytests_pid=""
+cat "$out/pytests.log"
+[ "$pt" -eq 0 ] || exit "$pt"
 if [ -s "$out/probe.err" ]; then cat "$out/probe.err"; exit 2; fi
 status=0
 python3 "$here/check.py" "$here/rows.json" "$out/events.jsonl" --stackmap "$out/sm.json" \
@@ -207,9 +263,9 @@ python3 "$here/globals.py" "$out/sfrecv/sfrecv.exe" "$out/sfrecv/globals.json" "
   gdb -q -batch -x "$here/probe.py" --args "$out/sfrecv/sfrecv.exe" > "$out/sfrecv/gdb.log" 2>&1)
 if [ -s "$out/sfrecv/probe.err" ]; then cat "$out/sfrecv/probe.err"; exit 2; fi
 st=0; python3 "$here/check.py" "$here/rows.json" "$out/sfrecv/events.jsonl" --atoms "$out/sfrecv/atoms.bin" --globals "$out/sfrecv/globals.json" --recv-rows > "$out/sfrecv/check.txt" || st=$?
-grep -E '^- C34|^- FRAME|(C34|FRAME|GATED) not observed|GATE|^## ' "$out/sfrecv/check.txt" | sed 's/^/sfrecv: /'
-if grep -Eq "(C34|FRAME|GATED) not observed" "$out/sfrecv/check.txt"; then
-  echo "::error title=MachEv row check::sfrecv $(grep -Eo '(C34|FRAME|GATED) not observed: .*' "$out/sfrecv/check.txt")"
+grep -E '^- B1|^- C34|^- FRAME|(B1|C34|FRAME|GATED) not observed|GATE|^## ' "$out/sfrecv/check.txt" | sed 's/^/sfrecv: /'
+if grep -Eq "(B1|C34|FRAME|GATED) not observed" "$out/sfrecv/check.txt"; then
+  echo "::error title=MachEv row check::sfrecv $(grep -Eo '(B1|C34|FRAME|GATED) not observed: .*' "$out/sfrecv/check.txt")"
   exit 2
 fi
 [ "$st" -eq 4 ] && { echo "::error title=MachEv row check::sfrecv: a gate clause failed, see $out/sfrecv/check.txt"; exit 4; }
@@ -243,7 +299,9 @@ if ! awk '/^- C28 nc-view/ { n++; if ($8 + 0 == 0 || $10 + 0 != 0) bad = 1 } END
   exit 2
 fi
 # U-ORACLE-CALLTYPES: every builtin / NIF result of sfrows and hello88 in beam_call_types' return type
-ct=0; bash "$here/orc/calltypes.sh" > "$out/calltypes.txt" 2>&1 || ct=$?
+ct=0
+wait "$calltypes_pid" || ct=$?
+calltypes_pid=""
 cat "$out/calltypes.txt"
 case "$ct" in
   0) ;;

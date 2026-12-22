@@ -1231,7 +1231,7 @@ fn to_atom_enc(t: Eterm, existing: bool, latin1: bool) -> BifResult {
         &text
     };
     if existing {
-        return atom::lookup(name)
+        return atom::lookup_existing(name)
             .map(Eterm::from_atom)
             .ok_or_else(Exc::badarg);
     }

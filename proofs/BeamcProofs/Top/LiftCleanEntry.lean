@@ -70,20 +70,29 @@ theorem caughtInv_reachable
   obtain ⟨_, run⟩ := reached
   exact caughtInv_of_steps pushes run (clean.caughtInv folded)
 
+/-- The primitives a `bs_match` command lowers to. The other `binary` primitives (UTF and float reads,
+the whole-tail read, construction) are instructions of their own. -/
+def MatchPiecePrim : Prim → Prop
+  | .bsEnsure .. | .bsGetBinary .. | .bsGetInteger .. | .bsSkip .. | .bsGetTail | .bsMatchBits .. => True
+  | _ => False
+
+theorem MatchPiecePrim.binary {op : Prim} (piece : MatchPiecePrim op) : primFamily op = .binary := by
+  cases op <;> first | rfl | exact False.elim piece
+
 open private MatchCommand MatchCommand.ensure MatchCommand.get MatchCommand.skip MatchCommand.tail
   MatchCommand.equal lowerMatchCommand from BeamcProofs.Frontend.DecodeInstructions in
-/-- Every `bs_match` command lowers to a primitive of the `binary` family. -/
+/-- Every `bs_match` command lowers to a match-piece primitive. -/
 theorem bsMatchPiece_binary {ctx : Frontend.Context} {fail : Option Nat} {c : Frontend.BsMatchCommand}
     {lowered : FullBeam.Instr} (run : Frontend.bsMatchPiece ctx fail c = some lowered) :
-    ∃ op args dsts fail', lowered = .exec op args dsts fail' ∧ primFamily op = .binary := by
+    ∃ op args dsts fail', lowered = .exec op args dsts fail' ∧ MatchPiecePrim op := by
   unfold Frontend.bsMatchPiece at run
   cases c <;> simp only [lowerMatchCommand, Option.bind_eq_bind, Option.bind_eq_some_iff,
     Option.pure_def, Option.some.injEq] at run
   all_goals first
-    | (obtain rfl := run; exact ⟨_, _, _, _, rfl, rfl⟩)
-    | (obtain ⟨_, _, _, _, rfl⟩ := run; exact ⟨_, _, _, _, rfl, rfl⟩)
-    | (obtain ⟨_, _, _, _, _, _, rfl⟩ := run; exact ⟨_, _, _, _, rfl, by split <;> rfl⟩)
-    | (obtain ⟨_, _, rfl⟩ := run; exact ⟨_, _, _, _, rfl, rfl⟩)
+    | (obtain rfl := run; exact ⟨_, _, _, _, rfl, trivial⟩)
+    | (obtain ⟨_, _, _, _, rfl⟩ := run; exact ⟨_, _, _, _, rfl, trivial⟩)
+    | (obtain ⟨_, _, _, _, _, _, rfl⟩ := run; exact ⟨_, _, _, _, rfl, by split <;> trivial⟩)
+    | (obtain ⟨_, _, rfl⟩ := run; exact ⟨_, _, _, _, rfl, trivial⟩)
 
 /-- The source image of a `binary` primitive is itself. -/
 theorem image_binary {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core} {point : Point}
@@ -96,18 +105,18 @@ theorem image_binary {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core
     | exact image
     | (cases binary; done)
 
-/-- **A reachable agreeing pair at a primitive outside the `binary` family is a frame placement or a
-pending block label**, and nothing is caught there. `CAUGHT-AT-HEAD` rules out a handler landing; the
-later pieces of `loop_rec_end` (a `jump`) and `bs_match` (`binary` primitives) are other
+/-- **A reachable agreeing pair at a primitive that no `bs_match` command lowers to is a frame
+placement or a pending block label**, and nothing is caught there. `CAUGHT-AT-HEAD` rules out a handler landing; the
+later pieces of `loop_rec_end` (a `jump`) and `bs_match` (`MatchPiecePrim`) are other
 instructions. -/
-theorem placed_at_exec (piecesDecode : PlacementPieces)
+theorem placed_at_other_exec (piecesDecode : PlacementPieces)
     {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) {s t : State World}
     (inv : LiftCaughtAtHead.CaughtInv folded s) (agree : StatesAgree core lifted s t)
     {op : Prim} {a : List FullBeam.Src} {w : List Nat} {fl : Option Nat}
     (fetched : folded.fetch s.frame.point = some (.reference (.exec op a w fl)))
-    (notBinary : primFamily op ≠ .binary) :
+    (notPiece : ¬ MatchPiecePrim op) :
     s.frame.caught = none ∧ (FrameSite core s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame) := by
   have uncaught : s.frame.caught = none := LiftCaughtAtHead.uncaught_at_exec inv fetched
   refine ⟨uncaught, ?_⟩
@@ -138,9 +147,21 @@ theorem placed_at_exec (piecesDecode : PlacementPieces)
     · obtain ⟨fail, c, _, lowered, other, _, _, lowerRun, fetchedPiece, image⟩ :=
         piece.source_command piecesDecode setting
       obtain rfl := Option.some.inj (fetched.symm.trans fetchedPiece)
-      obtain ⟨op', _, _, _, rfl, binary⟩ := bsMatchPiece_binary lowerRun
-      cases image_binary binary image
-      exact notBinary binary
+      obtain ⟨op', _, _, _, rfl, matchPiece⟩ := bsMatchPiece_binary lowerRun
+      cases image_binary matchPiece.binary image
+      exact notPiece matchPiece
+
+/-- `placed_at_other_exec` outside the `binary` family. -/
+theorem placed_at_exec (piecesDecode : PlacementPieces)
+    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) {s t : State World}
+    (inv : LiftCaughtAtHead.CaughtInv folded s) (agree : StatesAgree core lifted s t)
+    {op : Prim} {a : List FullBeam.Src} {w : List Nat} {fl : Option Nat}
+    (fetched : folded.fetch s.frame.point = some (.reference (.exec op a w fl)))
+    (notBinary : primFamily op ≠ .binary) :
+    s.frame.caught = none ∧ (FrameSite core s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame) :=
+  placed_at_other_exec piecesDecode setting inv agree fetched fun piece => notBinary piece.binary
 
 /-! ## The program's side conditions, read off its bytecode -/
 

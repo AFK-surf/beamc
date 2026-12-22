@@ -7,7 +7,7 @@ reports code in a writable, foreign or missing mapping. No gdb:
 import contextlib, io, os, struct, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from linkimage import (EM_AARCH64, EM_X86_64, FIELD, Elf, archive_functions, differ, field_value, fields, fits,  # noqa: E402
+from linkimage import (EM_AARCH64, EM_X86_64, FIELD, Elf, archive_functions, as_written, differ, field_value, fields, fits,  # noqa: E402
                        map_faults, misresolved, unlike_variables)
 
 OWN = bytes(range(64))
@@ -71,6 +71,16 @@ def main():
     for at in range(64):
         for bit in (1, 0x80):
             check(f"x86 byte {at}", differ(OWN, flipped(at, bit), x86), [] if at in covered else [at])
+    # AArch64: `nop; adr x3, S` for `adrp x3, S; add x3, x3, :lo12:S`, and what is not that pair
+    pair, base, to = [(4, 275, 7, 8), (8, 277, 7, 8)], 0x10FF0, 0x10123
+    was = bytes(4) + bytes(a | b for a, b in zip(struct.pack("<II", 0x90000003, 0x91000063),
+                                                   field_value(EM_AARCH64, 275, to, base + 4) + field_value(EM_AARCH64, 277, to, base + 8)))
+    imm21 = to - base - 8
+    now = bytes(4) + struct.pack("<II", 0xD503201F, 0x10000003 | (imm21 & 3) << 29 | (imm21 >> 2 & 0x7FFFF) << 5)
+    check("adr pair", as_written(EM_AARCH64, now, pair, base), (was, 1))
+    check("adr pair as it was", as_written(EM_AARCH64, was, pair, base), (was, 0))
+    check("no pair", as_written(EM_AARCH64, now, [pair[0], (8, 277, 7, 9)], base), (now, 0))
+    check("no nop", as_written(EM_AARCH64, flipped(4, own=now), pair, base), (flipped(4, own=now), 0))
     # AArch64 call26 at 4 (its 26 low bits), adrp at 8 (immlo and immhi), add at 12 (imm12)
     a64 = fields(EM_AARCH64, [(4, 283, 1, 0), (8, 275, 2, 0), (12, 277, 2, 0)], 64)
     imm = {4: range(26), 8: list(range(5, 24)) + [29, 30], 12: range(10, 22)}

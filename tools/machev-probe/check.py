@@ -1186,7 +1186,9 @@ def recv_wait_check(e, stats, fail, arch):
     `beamrt_recv_wait`: every poll but the last answered BLOCK, and the process was switched out
     exactly once per such poll (Process.context_switches: one evYield per blocked poll),
     every poll ran with the first poll's arguments (timeout, ignore_msgs: the call's arguments
-    kept), the last answered 0 or 1 and that is the call's result; at the return to compiled code
+    kept), every poll fetched the process's signals exactly once (`scheduler::fetch_signals`; the
+    fetches of the slices between two polls are not the wait's and are not counted), the last
+    answered 0 or 1 and that is the call's result; at the return to compiled code
     the stack pointer is the call's (+8, the return address popped), and the callee-saved
     registers (rows.json `arch.csrs`) and the ctx register are the call's (a CSR holding a heap
     pointer may have been relocated by a collection during the wait: counted, C21 compares it)."""
@@ -1216,6 +1218,11 @@ def recv_wait_check(e, stats, fail, arch):
         fail("B1 evYield per blocked poll", "%d blocked polls, %d ctx switches" % (blocked, sw))
     if any(p[:2] != polls[0][:2] for p in polls):
         fail("B1 poll arguments kept", "polls ran with %r" % [p[:2] for p in polls])
+    counted = [p[3] for p in polls if p[3] is not None]
+    stats[(e["callee"], "b1-fetch-polls")] += len(counted)
+    stats[(e["callee"], "b1-fetch-undecided")] += len(polls) - len(counted)
+    if any(n != 1 for n in counted):
+        fail("B1 one fetch per poll", "%r fetch_signals in the polls" % counted)
     a, b = e["pre"]["regs"], e["post"]["regs"]
     if b["rax"] != polls[-1][2]:
         fail("B1 result", "returned %#x, last poll answered %#x" % (b["rax"], polls[-1][2]))
@@ -1511,7 +1518,7 @@ def c24_check(callee, pre, post, stats, fail):
 # The clauses a `probe:` verdict of hv_probe.py cites, and B1 and C34: a failure of one is red in
 # report mode too (`hv_probe.py --check` refuses a verdict that cites another clause). A class marked v2 is a change its row
 # allows and the probe does not follow (C5: an x register of a collecting row), never red.
-GATED = frozenset("B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C28 C29 C30 C31 C33 C34 F1".split())
+GATED = frozenset("B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C27 C28 C29 C30 C31 C33 C34 F1".split())
 
 # What a clause of GATED counts when it compared a call, and when it could not: on a run that is there to
 # measure it (sfrows, `--entity-rows`) the first must not be 0 and the second must be. The others a verdict
@@ -1528,6 +1535,7 @@ OBSERVED = {
     "C24": (("c24",), ()),
     "C26": (("c26-packed", "c26-checked"), ("c26-undecided", "c26-packed-none-undecided", "c26-none-undecided",
                                               "c26-packed-export-args-undecided")),
+    "C27": (("c27",), ("c27-undecided",)),
     "C28": (("c28",), ("c28-undecided",)),
 }
 
@@ -2232,9 +2240,11 @@ def main():
         if ks:
             print("- %s %s: %s" % (pre.upper(), c, ", ".join("%s %d" % (k, stats[(c, k)]) for k in ks)))
     b1 = lambda k: stats[("rt.RecvWait", k)]
-    print("- B1 RecvWait (RT-BLOCKING-THUNK): calls returned %d (checked %d, undecided %d), polls %d, blocked calls %d, blocked polls %d, CSR roots relocated during the wait %d, ended in the call %d, failures %d" %
-          (b1("events") - noret["rt.RecvWait"], b1("b1-checked"), b1("b1-undecided"), b1("b1-polls"), b1("b1-blocked-calls"), b1("b1-blocked-polls"), b1("b1-csr-relocated"),
+    print("- B1 RecvWait (RT-BLOCKING-THUNK): calls returned %d (checked %d, undecided %d), polls %d, polls whose fetches were counted %d (undecided %d), blocked calls %d, blocked polls %d, CSR roots relocated during the wait %d, ended in the call %d, failures %d" %
+          (b1("events") - noret["rt.RecvWait"], b1("b1-checked"), b1("b1-undecided"), b1("b1-polls"), b1("b1-fetch-polls"), b1("b1-fetch-undecided"), b1("b1-blocked-calls"), b1("b1-blocked-polls"), b1("b1-csr-relocated"),
            noret["rt.RecvWait"], sum(len(v) for k, v in fails.items() if k[0] == "rt.RecvWait" and k[1].startswith("B1 "))))
+    if b1("b1-fetch-undecided"):
+        print("B1 not observed: %d polls whose fetches were not counted" % b1("b1-fetch-undecided"))
     if not b1("b1-blocked-calls") or b1("b1-undecided"):
         print("B1 not observed: %s" % ("no RecvWait call that blocked was checked" if not b1("b1-blocked-calls") else "%d RecvWait calls undecided" % b1("b1-undecided")))
     if reprk:

@@ -52,7 +52,8 @@ def main():
     assert got == ["resolveMfa.3.then.event"], got
     # a clause written in a way `.event` does not find: a probed text that holds one is refused
     for text, left in (("x = (outcome, tr)", True), ("tr = evs", True), ("s'.proc.world = w₁", True), ("p = (g (y), w₁, tr)", True),
-                       ("tr = [] ∧ w₁ = s.proc.world ∧ a = b", False), ("resolveMfa arch abi prog runtime exportOf s tr w₁ s' m f arity", False)):
+                       ("tr = [] ∧ w₁ = s.proc.world ∧ a = b", False), ("resolveMfa arch abi prog runtime exportOf s tr w₁ s' m f arity", False),
+                       ("runtime.Fetches s.proc.pid s.proc.world msgs exit w₁", False), ("runtime.Fetches p w msgs exit w₁ ∧ a = b", True)):
         assert hv_probe.unread_event(text) == left, text
     print("test_hv_events: a trace or world clause added to an arm, changed or taken out loses its verdict")
 

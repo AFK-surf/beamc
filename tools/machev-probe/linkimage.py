@@ -34,7 +34,8 @@ when it exits (imgread.py); every address is the link map's plus the load bias. 
            `beamc_atom_table`.
 
 A relocation covers the bytes the linker writes: 4 for the PC-relative ones on x86-64, 8 for an
-absolute word; on AArch64 the immediate bits of the instruction (`FIELD`), its other bits are compared.
+absolute word; on AArch64 the immediate bits of the instruction (`FIELD`), its other bits are compared; a
+pair the linker made `nop; adr`, its address in reach, is read as the pair it was (`as_written`).
 A relocation type not listed there stops the probe.
 
 Negative control, on every run: one byte or word per clause is changed in the process's own memory and
@@ -42,7 +43,8 @@ read back the same way; each clause must report its own change and nothing else.
 
 usage: linkimage.py --obj <beamc's object as linked> --map <link map> --exe <image>
                     --runtime <libbeamrt.a> --layout <layout.py's JSON>
-                    [--symfile <symbols>] [--map-obj <regex>] [-o report.json]
+                    [--symfile <symbols>] [--map-obj <regex>] [--object-only] [-o report.json]
+--object-only leaves `extern` out: AArch64, where linkrest.py compares the whole runtime with the archive.
 exit: 0 every clause holds; 3 a disagreement; 2 the probe could not run or measured nothing.
 """
 import argparse, json, os, re, struct, subprocess, sys, tempfile
@@ -181,6 +183,28 @@ def misresolved(machine, image, relocs, base, value_of):
         if any((a ^ b) & m for a, b, m in zip(image[off:off + len(mask)], want, mask)):
             out.append(off)
     return out
+
+
+def as_written(machine, image, relocs, base):
+    """`image`, the bytes of a section at address `base`, with each `nop; adr r, S` a linker makes of
+    `adrp r, S; add r, r, :lo12:S` (AArch64, S in reach) put back: (the bytes, how many)"""
+    if machine == EM_X86_64:
+        return image, 0
+    out, n, at = bytearray(image), 0, {r[0]: r for r in relocs if r[1] in (275, 277)}
+    for off, typ, sym, add in relocs:
+        rest = at.get(off + 4)
+        if typ != 275 or rest is None or rest[1:] != (277, sym, add):
+            continue
+        nop, adr = struct.unpack_from("<II", image, off)
+        if nop != 0xD503201F or adr & 0x9F000000 != 0x10000000:
+            continue
+        reg, imm = adr & 31, (adr >> 5 & 0x7FFFF) << 2 | adr >> 29 & 3
+        to = base + off + 4 + imm - ((imm & 1 << 20) << 1)
+        pages = (to >> 12) - (base + off >> 12)
+        struct.pack_into("<II", out, off, 0x90000000 | reg | (pages & 3) << 29 | (pages >> 2 & 0x7FFFF) << 5,
+                         0x91000000 | reg | reg << 5 | (to & 0xFFF) << 10)
+        n += 1
+    return bytes(out), n
 
 
 def input_sections(path, obj_name):
@@ -339,6 +363,7 @@ def main():
     ap.add_argument("--runtime", required=True)
     ap.add_argument("--layout", required=True)
     ap.add_argument("--symfile", help="read the symbols from this file instead of --exe (the twin image's, twin.sh)")
+    ap.add_argument("--object-only", action="store_true", help="leave the runtime's functions to linkrest.py (AArch64)")
     ap.add_argument("--map-obj", default=r"\S+\.beamc\.o", help="regex for beamc's object as the map names it")
     ap.add_argument("-o", "--out")
     a = ap.parse_args()
@@ -382,6 +407,10 @@ def main():
     externs = sorted({syms[r[2]][0] for _, _, rel, _ in secs.values() for r in rel if syms[r[2]][2] == 0})
     called = sorted({syms[r[2]][0] for r in relocs if syms[r[2]][2] == 0})
     unsized = []
+    if obj.machine != EM_X86_64 and not a.object_only:
+        fail("the runtime's functions are read on x86-64 only: --object-only")
+    if a.object_only:
+        called = []
     bodies = archive_functions(a.runtime, set(called), unsized)
     lost = [n for n in called if n not in bodies]
     # the functions those name in turn; one the archive does not define (libc) is counted
@@ -401,7 +430,7 @@ def main():
     blank = [n for n in checked if len(bodies[n][1]) == len(bodies[n][0]) and not bodies[n][2] + bodies[n][3]]
     if blank:
         fail(f"no byte and no reference to compare in {blank[:10]}")
-    if lost or not called:
+    if lost or not called and not a.object_only:
         fail(f"{len(lost)} of the {len(called)} external symbols the code names have no definition in the archive: {lost[:5]}")
     table = [syms[i] for i in range(len(syms)) if syms[i][0] == "beamc_atom_table"]
     if len(table) != 1 or obj.sections[table[0][2]][0] != ".rodata":
@@ -431,17 +460,22 @@ def main():
     flip = next(i for i in range(len(text) // 2, len(text)) if i not in masks)
     site = next(r[0] for r in relocs if syms[r[2]][2] == 0)
     readers = set().union(*slots.values())
-    ext = max((i for i in range(len(called)) if called[i] not in readers), key=lambda i: len(bodies[called[i]][0]) - len(bodies[called[i]][1]))
-    ext_at = next(i for i in range(len(bodies[called[ext]][0])) if i not in bodies[called[ext]][1])
-    # the call inside a thunk: another function that has such a field
-    thunk = next((i for i in range(len(called)) if i != ext and bodies[called[i]][2]), None)
-    if thunk is None:
-        fail("no external function but one names a symbol: the call inside a thunk is not measured")
-    # a field that leads into a section, of a third function, and a word of the global offset table
-    placed_in = next((i for i, n in enumerate(checked) if i not in (ext, thunk) and n not in readers and any(not r[1] for r in bodies[n][3])), None)
-    if placed_in is None or not slots:
-        fail(f"no field leads into a section ({placed_in}) or none through the global offset table ({len(slots)} words): not measured")
-    slot = min(slots)
+    tamper, noticed = [], []
+    if not a.object_only:
+        ext = max((i for i in range(len(called)) if called[i] not in readers), key=lambda i: len(bodies[called[i]][0]) - len(bodies[called[i]][1]))
+        ext_at = next(i for i in range(len(bodies[called[ext]][0])) if i not in bodies[called[ext]][1])
+        # the call inside a thunk: another function that has such a field
+        thunk = next((i for i in range(len(called)) if i != ext and bodies[called[i]][2]), None)
+        if thunk is None:
+            fail("no external function but one names a symbol: the call inside a thunk is not measured")
+        # a field that leads into a section, of a third function, and a word of the global offset table
+        placed_in = next((i for i, n in enumerate(checked) if i not in (ext, thunk) and n not in readers and any(not r[1] for r in bodies[n][3])), None)
+        if placed_in is None or not slots:
+            fail(f"no field leads into a section ({placed_in}) or none through the global offset table ({len(slots)} words): not measured")
+        slot = min(slots)
+        noticed = [n for i, n in enumerate(checked) if i in (ext, thunk, placed_in) or n in slots[slot]]
+        tamper = [[ranges[3 + ext][0] + ext_at, 1], [ranges[3 + thunk][0] + bodies[called[thunk]][2][0][0], 1],
+                  [ranges[3 + placed_in][0] + next(r[0] for r in bodies[checked[placed_in]][3] if not r[1]), 1], [slot, 1]]
     ro_flip = next(i for i in range(len(ro) // 2, len(ro)) if i not in ro_masks)
     word = rel_relocs[len(rel_relocs) // 2][0]
     with tempfile.TemporaryDirectory(prefix="linkimage-") as tmp:
@@ -449,14 +483,11 @@ def main():
         atoms = atom_names(f"{tmp}/table")
         if not atoms:
             fail("the object's beamc_atom_table does not decode")
-        control = {"code": [flip], "target": [site], "extern": [n for i, n in enumerate(checked) if i in (ext, thunk, placed_in) or n in slots[slot]],
+        control = {"code": [flip], "target": [site], "extern": noticed,
                    "table": [f".rodata+{ro_flip:#x}", f".data.rel.ro+{word:#x}"], "atom": [len(atoms) // 2]}
         json.dump({"main": image_symbol("main"), "ranges": ranges,
                    "atoms": [static + layout["atoms_program_ptr"], static + layout["atoms_program_len"]],
-                   "tamper": [[base + flip, 1], [base + site, 1], [ranges[3 + ext][0] + ext_at, 1],
-                              [ranges[3 + thunk][0] + bodies[called[thunk]][2][0][0], 1],
-                              [ranges[3 + placed_in][0] + next(r[0] for r in bodies[checked[placed_in]][3] if not r[1]), 1], [slot, 1],
-                              [ro_at + ro_flip, 1], [rel_at + word, 8]],
+                   "tamper": [[base + flip, 1], [base + site, 1], *tamper, [ro_at + ro_flip, 1], [rel_at + word, 8]],
                    "atom": len(atoms) // 2}, open(f"{tmp}/plan.json", "w"))
         env = {**os.environ, "IMGREAD_PLAN": f"{tmp}/plan.json", "IMGREAD_OUT": tmp}
         g = subprocess.run(["gdb", "-q", "-batch", "-ex", f"exec-file {a.exe}", "-ex", f"symbol-file {symfile}",
@@ -478,6 +509,7 @@ def main():
     def judge(images, names):
         """clause -> what fails it"""
         got = dict(zip(secs, images))
+        got[".text"], _ = as_written(obj.machine, got[".text"], relocs, base + bias)
         out = {"code": differ(text, got[".text"], masks),
                "target": misresolved(obj.machine, got[".text"], relocs, base + bias, lambda i: value_of(i) + bias),
                "extern": [n for n, im in zip(checked, images[3:]) if not extern_fits(n, n, im, images)], "table": []}
@@ -500,7 +532,7 @@ def main():
     alike = [n for n, im in zip(called, read["entry"][0][3:]) if any(m != n and extern_fits(m, n, im, read["entry"][0]) for m in called)]
     bad += [f"entry: extern: another called name's function would pass for {n}" for n in alike]
     count = {"text": len(text), "code_compared": len(text) - sum(1 for m in masks.values() if m == 0xFF),
-             "targets": len(relocs), "targets_extern": sum(1 for r in relocs if syms[r[2]][2] == 0), "externs": len(called),
+             "targets": len(relocs), "targets_in_reach": as_written(obj.machine, read["entry"][0][0], relocs, base + bias)[1], "targets_extern": sum(1 for r in relocs if syms[r[2]][2] == 0), "externs": len(called),
              "functions": len(checked), "function_bytes": sum(len(bodies[n][0]) - len(bodies[n][1]) for n in checked),
              "function_refs": sum(len(bodies[n][2]) + len(bodies[n][3]) for n in checked), "function_slots": len(slots), "function_variables": len(variables),
              "function_fields_unchecked": sum(bodies[n][4] - len(bodies[n][2]) - len(bodies[n][3]) for n in checked), "outside_archive": len(inner) - (len(checked) - len(called)), "alike": len(alike),

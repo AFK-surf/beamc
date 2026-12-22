@@ -37,9 +37,14 @@ pub fn atom(name: &str) -> u32 {
     intern(name).expect("runtime atom must be valid")
 }
 
-/// Looks up an existing atom without creating it.
+/// Looks up an atom that is in the table.
 pub fn lookup(name: &str) -> Option<u32> {
     crate::atom::lookup(name)
+}
+
+/// The atom `name`, if a program may take it to be there.
+pub fn lookup_existing(name: &str) -> Option<u32> {
+    crate::atom::lookup_existing(name)
 }
 
 /// Returns the UTF-8 text of atom `id`.

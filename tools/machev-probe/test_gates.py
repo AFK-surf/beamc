@@ -47,6 +47,12 @@ def main():
                 got = check.not_observed({**full, ("t", u): 1}, counted)
                 if len(got) != 1 or not got[0].startswith(c + " "):
                     bad.append("%s with one %s: %s" % (c, u, got))
+    # the process the call returns to: C27
+    for pre, post, red, key in ((5, 5, [], "c27"), (5, 6, ["C27 RowSat pid"], "c27"), (None, 5, [], "c27-undecided"), (5, None, [], "c27-undecided")):
+        stats, fails = collections.Counter(), []
+        check.pid_check({"callee": "t", "pre": {"pid": pre}, "post": {"pid": post}}, stats, lambda cl, msg: fails.append(cl))
+        if fails != red or dict(stats) != {("t", key): 1} or not all(map(check.is_gate, fails)):
+            bad.append("C27 %s %s: %s %s" % (pre, post, fails, dict(stats)))
     # a direct call's arguments: C9
     small, fun = {"kinds": [["small", False]]}, {"kinds": [["fun", False]]}
     for mfa, args, red, undecided in (("erlang:put/2", [small, small, None], [], 0), ("erlang:put/2", [small, fun, small], ["C9 args FullRepr"], 0),

@@ -7158,6 +7158,10 @@ mod tests {
             // but its cancellation is still waiting behind the I/O callback.
             old.cell.sh.alive.store(false, Ordering::Release);
             let _client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            // The poller calls when the listener is readable. On macOS that is some microseconds after
+            // `connect` has returned, and `accept` finds nothing before.
+            let mut ready = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            assert_eq!(unsafe { libc::poll(&mut ready, 1, 5_000) }, 1);
             driver.accept_ready(&mut st);
             assert!(st.accepts.is_empty());
         }

@@ -237,6 +237,16 @@ Checked against OTP 29.1.2 by calling each function with every combination of a 
 | `binary:referenced_byte_size/1` of a binary that was appended to | the size of the allocation | the bytes in use |
 | `erlang:posixtime_to_universaltime(-(1 bsl 59) - 1)`, a date about 18 billion years back | `{{-18267312070,10,25},{17,1,51}}` | the 26th, as the Gregorian rules give |
 
+## Atoms that exist
+
+`list_to_existing_atom/1`, `binary_to_existing_atom/1,2`, `binary_to_term/2` with `safe` and `enif_make_existing_atom` know the atoms that OTP 29.1.2's emulator makes before anything runs: those of `atom.names` and `bif.tab`, the names of HTTP headers and methods, and those of the network driver (`crates/beamrt/src/erts_atoms.txt`). They know those of the program's modules and those made since, too (`e2e_existing_atoms.erl`).
+
+**Known differences:**
+
+- **The atoms of OTP's own modules** exist only if the program links the module. In OTP the preloaded modules, `kernel` and `stdlib` have brought theirs before a program starts.
+- **A few other names of the emulator's C code** (such as `characters_to_utf8_trap` in `erl_unicode.c`, and the network driver's for SCTP) are not in the list.
+- **The runtime's own words that are not in the list** (such as `put_chars`, `nofile`) exist from their first use on, or if the program has them.
+
 ## Map iteration order
 
 **Known difference.** OTP leaves the order of a map's elements unspecified (`maps:to_list/1`: "in any order"), and beamrt's order differs from OTP 29.1.2's:
