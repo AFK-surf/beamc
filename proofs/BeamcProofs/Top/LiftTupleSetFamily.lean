@@ -7,7 +7,7 @@ import BeamcProofs.Top.LiftHopF0Stops
 
 `tuple_set_sites`: from a clean entry of a `TupleSetProgram`, every state whose fetched source instruction
 is a `tupleSet` and takes a continuing step is a continuing site. `tupleSet` is part of the family `arith`,
-so this is not `FamilySites .arith`. The stop cases are G5.
+so this is not `FamilySites .arith`. `tuple_set_stops` is the stop case.
 -/
 
 namespace BeamcProofs.Top.LiftTupleSetFamily

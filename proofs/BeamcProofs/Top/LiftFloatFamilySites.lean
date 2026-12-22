@@ -13,8 +13,7 @@ whose fetched source instruction runs a float primitive (`FloatSource`: opcodes 
 the bytecode conditions `FloatBytecode`; the shared placement facts are theorems (`PlacementFacts`), and that the state is placed and catches nothing is proved (`LiftCleanEntry.placed_at_exec`). The float
 instructions are part of the family `arith`, so this is not `FamilySites .arith`. A continuing site is simulated step by step by
 `LiftMixed.ContinuingSite.simulate`: that is the L4b part of F3's continuing steps. A float instruction
-whose source step is not `.next` belongs to the coverage's stop cases (`LiftReverse.Coverage`, G5), which
-this file does not treat.
+that ends the run (a raise nothing catches) is a stop site (`float_family_stops`).
 
 The site of each operand form is in `LiftFloatSites`, except a float literal loaded into a float
 register: the lifter reads its bits from its pool and emits one `ConstFloatBits` of type `F64`

@@ -17,7 +17,7 @@ import BeamcProofs.Top.LiftHopF0Stops
 `bit_family_sites` asks for a `BitProgram` and a clean entry; `init_writable_sites` asks for neither, only
 for the placement and the same process on both sides. The shared placement facts are theorems
 (`PlacementFacts`).
-They cover the continuing steps; the stop cases are G5.
+`bit_family_stops` is the stop case of the reads; `bs_init_writable` never ends a run.
 -/
 
 namespace BeamcProofs.Top.LiftBitFamilySites
