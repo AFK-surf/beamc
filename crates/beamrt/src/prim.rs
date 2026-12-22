@@ -1063,16 +1063,6 @@ pub extern "C" fn beamrt_wasm_type_test(code: u32, term: u64) -> u64 {
     u64::from(type_test(code, Eterm(term)))
 }
 
-fn fun_arity(f: Eterm) -> Option<u32> {
-    if !f.is_fun() {
-        return None;
-    }
-    if f.subtag() == abi::HDR_EXPORT {
-        return Some(f.word_term(2).small_value() as u32);
-    }
-    Some(unsafe { (*(f.word(0) as *const term::FunEntry)).arity })
-}
-
 fn f64_of(t: Eterm) -> Option<f64> {
     if t.is_float() {
         Some(t.float_value())
@@ -1554,9 +1544,7 @@ fn dispatch_cold(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only
     };
     let a = |i: usize| args.get(i).copied().unwrap_or(Eterm::NIL);
     match op {
-        OP_IS_FUNCTION_ARITY => b(a(1)
-            .as_small()
-            .is_some_and(|n| fun_arity(a(0)) == Some(n as u32))),
+        OP_IS_FUNCTION_ARITY => b(crate::bif::has_arity(a(0), a(1))),
         OP_IS_NATIVE_RECORD => {
             let m = Eterm::from_atom(rd.u32());
             let n = Eterm::from_atom(rd.u32());

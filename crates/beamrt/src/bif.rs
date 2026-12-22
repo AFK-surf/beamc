@@ -571,12 +571,23 @@ fn fun_arity(f: Eterm) -> Option<u32> {
         Some(unsafe { (*(f.word(0) as *const term::FunEntry)).arity })
     }
 }
+/// Whether `f` is a fun of arity `n`.
+pub(crate) fn has_arity(f: Eterm, n: Eterm) -> bool {
+    n.as_small().is_some_and(|n| fun_arity(f).map(i64::from) == Some(n))
+}
 fn b_is_function2(_: &mut Process, a: &[Eterm]) -> BifResult {
-    let n = as_usize(a[1])?;
-    Ok(Eterm::from_bool(fun_arity(a[0]) == Some(n as u32)))
+    // Any non-negative arity is one a fun could have; a bignum is just never equal.
+    let n = a[1];
+    if !(n.as_small().is_some_and(|n| n >= 0) || n.is_boxed() && n.subtag() == abi::HDR_BIGNUM_POS) {
+        return Err(Exc::badarg());
+    }
+    Ok(Eterm::from_bool(has_arity(a[0], a[1])))
 }
 fn b_is_record2(_: &mut Process, a: &[Eterm]) -> BifResult {
     let r = a[0];
+    if !a[1].is_atom() {
+        return Err(Exc::badarg());
+    }
     if r.is_record() {
         return Ok(Eterm::from_bool(record::name(r) == a[1]));
     }
@@ -585,8 +596,12 @@ fn b_is_record2(_: &mut Process, a: &[Eterm]) -> BifResult {
         r.is_tuple() && !r.tuple_elems().is_empty() && r.tuple_elems()[0] == a[1],
     ))
 }
+/// `is_record(Term, Tag, Size)` for a tuple, `is_record(Term, Module, Name)` for a native record.
 fn b_is_record3(_: &mut Process, a: &[Eterm]) -> BifResult {
     let r = a[0];
+    if !a[1].is_atom() || !(a[2].is_atom() || a[2].is_small()) {
+        return Err(Exc::badarg());
+    }
     if r.is_record() {
         return Ok(Eterm::from_bool(
             record::module(r) == a[1] && record::name(r) == a[2],
@@ -1051,6 +1066,9 @@ fn b_keyfind(p: &mut Process, a: &[Eterm]) -> BifResult {
         if budget_chunk(p, &mut steps) && cur.is_cons() {
             return Err(set_trap(p, BIF_KEYFIND, cur));
         }
+    }
+    if !cur.is_nil() {
+        return Err(Exc::badarg());
     }
     Ok(Eterm::FALSE)
 }
@@ -1735,12 +1753,13 @@ impl IoState {
     }
 }
 
-/// `iolist_to_binary/1` / `list_to_binary/1` — preemptible.
+/// `iolist_to_binary/1` — preemptible.
 fn b_iolist_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
     iolist_to_output(p, a[0], false)
 }
 
-fn b_binary_list_to_bin(p: &mut Process, a: &[Eterm]) -> BifResult {
+/// `erlang:list_to_binary/1` and `binary:list_to_bin/1`: a list only, not a binary.
+fn b_list_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_list() {
         return Err(Exc::badarg());
     }
@@ -2159,16 +2178,15 @@ fn b_binary_part(p: &mut Process, a: &[Eterm]) -> BifResult {
     ))
 }
 fn b_split_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let n = as_usize(a[1])?;
-    if !a[0].is_binary() || n as u64 > crate::binary::byte_size(a[0]) {
+    let n = as_usize(a[1])? as u64;
+    // A bitstring splits after a whole number of bytes; the bits left over go to the second part.
+    if !a[0].is_bitstring() || n > crate::binary::bit_size(a[0]) / 8 {
         return Err(Exc::badarg());
     }
-    let size = crate::binary::byte_size(a[0]) as i64;
-    let l = b_binary_part(p, &[a[0], Eterm::small(0), Eterm::small(n as i64)])?;
-    let r = b_binary_part(
-        p,
-        &[a[0], Eterm::small(n as i64), Eterm::small(size - n as i64)],
-    )?;
+    let rest = crate::binary::bit_size(a[0]) - n * 8;
+    let (root, off) = crate::binary::unwrap_root(a[0]);
+    let l = heap::make_sub_binary(p, root, off, n * 8);
+    let r = heap::make_sub_binary(p, root, off + n * 8, rest);
     Ok(heap::make_tuple(p, &[l, r]))
 }
 
@@ -3051,25 +3069,73 @@ fn b_nif_error(_: &mut Process, a: &[Eterm]) -> BifResult {
 // ---- I/O & system ----
 /// `erlang:display/1`: prints the term (ERTS `display` formatting) and a newline to stdout.
 fn b_display(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let s = display_string(a[0]);
+    let mut s = display_bytes(a[0]);
+    s.push(b'\n');
     // Formatting costs per byte of text; a large term takes its share of the slice.
     charge(p, (s.len() / ELEMS_PER_RED) as i64);
     #[cfg(target_arch = "wasm32")]
-    crate::sys::fd::write_stdout(format!("{s}\n").as_bytes());
+    crate::sys::fd::write_stdout(&s);
     #[cfg(not(target_arch = "wasm32"))]
     {
         use std::io::Write;
         let mut out = std::io::stdout().lock();
-        let _ = writeln!(out, "{s}");
+        let _ = out.write_all(&s);
         let _ = out.flush();
     }
     Ok(Eterm::TRUE)
 }
 /// ERTS `erlang:display/1` text of a term (floats in `%e` notation).
-pub fn display_string(t: Eterm) -> String {
-    let mut out = String::new();
+/// Bytes, not text: ERTS writes the characters of a string as Latin-1 and those of an atom as UTF-8.
+pub fn display_bytes(t: Eterm) -> Vec<u8> {
+    let mut out = Vec::new();
     display_into(t, &mut out);
     out
+}
+
+/// ERTS `print_atom_name`: quoted unless it is a lower-case Latin-1 letter followed by Latin-1 letters,
+/// digits and `_`. Reserved words are not quoted.
+fn display_atom(id: u32, out: &mut Vec<u8>) {
+    use std::io::Write;
+    let name = atom::name(id).unwrap_or("?");
+    let lower = |c| matches!(c, 'a'..='z' | 'ß'..='ö' | 'ø'..='ÿ');
+    let plain = |c| lower(c) || matches!(c, 'A'..='Z' | '0'..='9' | '_' | 'À'..='Ö' | 'Ø'..='Þ');
+    if name.starts_with(lower) && name.chars().all(plain) {
+        out.extend_from_slice(name.as_bytes());
+        return;
+    }
+    out.push(b'\'');
+    for c in name.chars() {
+        let _ = match c {
+            '\'' | '\\' => write!(out, "\\{c}"),
+            '\u{8}' => write!(out, "\\b"),
+            '\t' => write!(out, "\\t"),
+            '\n' => write!(out, "\\n"),
+            '\u{b}' => write!(out, "\\v"),
+            '\u{c}' => write!(out, "\\f"),
+            '\r' => write!(out, "\\r"),
+            '\0'..='\u{1f}' | '\u{80}'..='\u{9f}' => write!(out, "\\{:03o}", c as u32),
+            _ => write!(out, "{c}"),
+        };
+    }
+    out.push(b'\'');
+}
+
+/// ERTS `is_printable_string`: a non-empty proper list of printable Latin-1 characters, tabs and line
+/// ends, as it is written between the quotes. Only `"` and the newline are escaped.
+fn display_charlist(t: Eterm) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut cur = t;
+    while cur.is_cons() {
+        let c = u8::try_from(cur.head().as_small()?).ok()?;
+        match c {
+            b'\n' => out.extend_from_slice(b"\\n"),
+            b'"' => out.extend_from_slice(b"\\\""),
+            b'\t' | b'\r' | b' '..=b'~' | 0xa0.. => out.push(c),
+            _ => return None,
+        }
+        cur = cur.tail();
+    }
+    (cur.is_nil() && !out.is_empty()).then_some(out)
 }
 
 enum DisplayTask {
@@ -3078,32 +3144,32 @@ enum DisplayTask {
     ListTail(Eterm),
 }
 
-fn display_into(root: Eterm, out: &mut String) {
-    use std::fmt::Write;
+fn display_into(root: Eterm, out: &mut Vec<u8>) {
+    use std::io::Write;
     let mut stack = vec![DisplayTask::Term(root)];
     while let Some(task) = stack.pop() {
         match task {
-            DisplayTask::Text(s) => out.push_str(s),
+            DisplayTask::Text(s) => out.extend_from_slice(s.as_bytes()),
             DisplayTask::ListTail(cur) => {
                 if cur.is_nil() {
                     continue;
                 }
                 if cur.is_cons() {
-                    out.push(',');
+                    out.push(b',');
                     stack.push(DisplayTask::ListTail(cur.tail()));
                     stack.push(DisplayTask::Term(cur.head()));
                 } else {
-                    out.push('|');
+                    out.push(b'|');
                     stack.push(DisplayTask::Term(cur));
                 }
             }
             DisplayTask::Term(t) => {
                 if t.is_float() {
-                    out.push_str(&format_float_e(t.float_value()));
+                    out.extend_from_slice(format_float_e(t.float_value()).as_bytes());
                 } else if t.is_bitstring() {
                     display_bitstring(t, out);
                 } else if t.is_tuple() {
-                    out.push('{');
+                    out.push(b'{');
                     stack.push(DisplayTask::Text("}"));
                     let elems = t.tuple_elems();
                     for (i, &e) in elems.iter().enumerate().rev() {
@@ -3112,13 +3178,19 @@ fn display_into(root: Eterm, out: &mut String) {
                             stack.push(DisplayTask::Text(","));
                         }
                     }
-                } else if t.is_cons() && crate::binary::printable_charlist(t).is_none() {
-                    out.push('[');
+                } else if t.is_atom() {
+                    display_atom(t.atom_id(), out);
+                } else if let Some(text) = display_charlist(t) {
+                    out.push(b'"');
+                    out.extend_from_slice(&text);
+                    out.push(b'"');
+                } else if t.is_cons() {
+                    out.push(b'[');
                     stack.push(DisplayTask::Text("]"));
                     stack.push(DisplayTask::ListTail(t.tail()));
                     stack.push(DisplayTask::Term(t.head()));
                 } else if t.is_map() {
-                    out.push_str("#{");
+                    out.extend_from_slice(b"#{");
                     stack.push(DisplayTask::Text("}"));
                     for (i, (k, v)) in map::sorted_entries(t).into_iter().enumerate().rev() {
                         stack.push(DisplayTask::Term(v));
@@ -3156,37 +3228,37 @@ fn display_into(root: Eterm, out: &mut String) {
 }
 /// ERTS `erl_printf_term` binaries: a string only when every byte is printable ASCII
 /// (`0x20..=0x7e`, so `\n` and `\t` print as numbers; only `"` is escaped).
-fn display_bitstring(t: Eterm, out: &mut String) {
-    use std::fmt::Write;
+fn display_bitstring(t: Eterm, out: &mut Vec<u8>) {
+    use std::io::Write;
     let bits = crate::binary::bit_size(t);
     let bytes = crate::binary::to_bytes(t);
     let whole = (bits / 8) as usize;
     let rem = bits % 8;
     if rem == 0 && whole > 0 && bytes.iter().all(|c| (0x20..0x7f).contains(c)) {
-        out.push_str("<<\"");
+        out.extend_from_slice(b"<<\"");
         for &c in &bytes {
             if c == b'"' {
-                out.push('\\');
+                out.push(b'\\');
             }
-            out.push(c as char);
+            out.push(c);
         }
-        out.push_str("\">>");
+        out.extend_from_slice(b"\">>");
         return;
     }
-    out.push_str("<<");
+    out.extend_from_slice(b"<<");
     for (i, b) in bytes[..whole].iter().enumerate() {
         if i > 0 {
-            out.push(',');
+            out.push(b',');
         }
         let _ = write!(out, "{b}");
     }
     if rem != 0 {
         if whole > 0 {
-            out.push(',');
+            out.push(b',');
         }
         let _ = write!(out, "{}:{}", bytes[whole] >> (8 - rem), rem);
     }
-    out.push_str(">>");
+    out.extend_from_slice(b">>");
 }
 fn format_float_e(f: f64) -> String {
     let s = format!("{f:.6e}");
@@ -4398,8 +4470,8 @@ beamc_core::closed_world_overrides! { bifs,
     "erlang":"list_to_float"/1 => b_list_to_float, "erlang":"binary_to_float"/1 => b_binary_to_float,
     "erlang":"byte_size"/1 => b_byte_size, "erlang":"bit_size"/1 => b_bit_size,
     "erlang":"binary_to_list"/1 => b_binary_to_list, "erlang":"binary_to_list"/3 => b_binary_to_list,
-    "binary":"list_to_bin"/1 => b_binary_list_to_bin,
-    "erlang":"list_to_binary"/1 => b_iolist_to_binary, "erlang":"iolist_to_binary"/1 => b_iolist_to_binary,
+    "binary":"list_to_bin"/1 => b_list_to_binary,
+    "erlang":"list_to_binary"/1 => b_list_to_binary, "erlang":"iolist_to_binary"/1 => b_iolist_to_binary,
     "erlang":"iolist_size"/1 => crate::bulk::iolist_size, "erlang":"binary_part"/2 => b_binary_part, "erlang":"binary_part"/3 => b_binary_part,
     "erlang":"split_binary"/2 => b_split_binary,
     "erlang":"map_size"/1 => b_map_size, "erlang":"map_get"/2 => b_map_get, "erlang":"is_map_key"/2 => b_is_map_key,
@@ -5561,20 +5633,50 @@ mod tests {
         for _ in 0..10_000 {
             t = heap::make_tuple(&mut f, &[t]);
         }
-        let s = display_string(t);
+        let s = display_bytes(t);
         assert_eq!(s.len(), 20_001);
-        assert!(s.starts_with("{{{"));
-        assert!(s.ends_with("}}}"));
+        assert!(s.starts_with(b"{{{"));
+        assert!(s.ends_with(b"}}}"));
 
         // Deeply nested left-recursive list [[[[1]]]].
         let mut l = Eterm::small(1);
         for _ in 0..10_000 {
             l = heap::make_cons(&mut f, l, Eterm::NIL);
         }
-        let sl = display_string(l);
+        let sl = display_bytes(l);
         assert_eq!(sl.len(), 20_001);
-        assert!(sl.starts_with("[[["));
-        assert!(sl.ends_with("]]]"));
+        assert!(sl.starts_with(b"[[["));
+        assert!(sl.ends_with(b"]]]"));
+    }
+
+    /// As OTP 29.1.2 writes them, byte for byte.
+    #[test]
+    fn display_writes_strings_as_latin1_and_atoms_as_utf8() {
+        let mut f = heap::HeapFrag::new();
+        for (text, shown) in [
+            ("a\t\r\n\"\\", &b"\"a\t\r\\n\\\"\\\""[..]),
+            ("\u{a0}\u{ff}", b"\"\xa0\xff\""),
+            ("a\u{100}", b"[97,256]"),
+            ("a\u{b}", b"[97,11]"),
+            ("a\u{7f}", b"[97,127]"),
+        ] {
+            assert_eq!(display_bytes(heap::make_charlist(&mut f, text)), shown, "{text:?}");
+        }
+        for (name, shown) in [
+            ("end", "end"),
+            ("a_1Z", "a_1Z"),
+            ("\u{df}\u{ff}\u{c0}", "\u{df}\u{ff}\u{c0}"),
+            ("a@b", "'a@b'"),
+            ("\u{c0}", "'\u{c0}'"),
+            ("a\u{b5}", "'a\u{b5}'"),
+            ("a\u{f7}", "'a\u{f7}'"),
+            ("a\u{100}", "'a\u{100}'"),
+            ("", "''"),
+            ("'\\\"", "'\\'\\\\\"'"),
+            ("\0\u{8}\t\n\u{b}\u{c}\r\u{1b}\u{7f}\u{9f}", "'\\000\\b\\t\\n\\v\\f\\r\\033\u{7f}\\237'"),
+        ] {
+            assert_eq!(display_bytes(atom::atom(name)), shown.as_bytes(), "{name:?}");
+        }
     }
 
     #[test]

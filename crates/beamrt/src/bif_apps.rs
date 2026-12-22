@@ -796,7 +796,7 @@ pub fn referenced_byte_size(_: &mut Process, x: &[Eterm]) -> BifResult {
         // SAFETY: a live refc binary term keeps its payload alive.
         unsafe { (*rc).used.load(std::sync::atomic::Ordering::Acquire) as u64 }
     } else {
-        crate::binary::byte_size(t)
+        crate::binary::bit_size(t) / 8
     };
     Ok(Eterm::small(n as i64))
 }
@@ -1046,7 +1046,8 @@ pub fn crc32_combine(_: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn adler32_combine(_: &mut Process, x: &[Eterm]) -> BifResult {
-    checksum_combine(x, zlib_rs::adler32::adler32_combine)
+    // ERTS answers the first checksum for an empty second part, whatever the second one is.
+    checksum_combine(x, |a, b, len| if len == 0 { a } else { zlib_rs::adler32::adler32_combine(a, b, len) })
 }
 
 pub fn warning_map(_: &mut Process, _: &[Eterm]) -> BifResult {

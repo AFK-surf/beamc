@@ -1450,7 +1450,6 @@ fn search_opts(t: Option<Eterm>, n: usize) -> Result<SearchOpts, Exc> {
     let Some(t) = t else {
         return Ok(o);
     };
-    t.proper_list_len().ok_or_else(Exc::badarg)?;
     for opt in t.list_iter() {
         if opt == crate::atom!("global") {
             o.global = true;
@@ -1797,13 +1796,19 @@ macro_rules! math1 {
     };
 }
 
+// The C library's, as in ERTS: `f64::erf` is not stable.
+extern "C" {
+    fn erf(x: f64) -> f64;
+    fn erfc(x: f64) -> f64;
+}
+
 math1! {
     math_floor => f64::floor, math_ceil => f64::ceil, math_exp => f64::exp,
     math_sin => f64::sin, math_cos => f64::cos, math_tan => f64::tan,
     math_asin => f64::asin, math_acos => f64::acos, math_atan => f64::atan,
     math_sinh => f64::sinh, math_cosh => f64::cosh, math_tanh => f64::tanh,
     math_asinh => f64::asinh, math_acosh => f64::acosh, math_atanh => f64::atanh,
-    math_erf => erf, math_erfc => |v| 1.0 - erf(v),
+    math_erf => |v| unsafe { erf(v) }, math_erfc => |v| unsafe { erfc(v) },
 }
 
 /// Logarithms and `sqrt` are `badarith` outside their domain (ERTS checks `errno`).
@@ -1852,55 +1857,6 @@ pub fn math_pi(p: &mut Process, _: &[Eterm]) -> BifResult {
 
 pub fn math_tau(p: &mut Process, _: &[Eterm]) -> BifResult {
     fres(p, std::f64::consts::TAU)
-}
-
-/// `erf` (no libm binding in std): Maclaurin series for |x| < 2.5, the `erfc` continued
-/// fraction (modified Lentz) beyond.
-fn erf(x: f64) -> f64 {
-    if x.is_nan() {
-        return x;
-    }
-    let ax = x.abs();
-    let r = if ax < 2.5 {
-        // Maclaurin series: erf(x) = 2/sqrt(pi) * sum (-1)^n x^(2n+1) / (n! (2n+1)).
-        let mut term = ax;
-        let mut sum = ax;
-        let x2 = ax * ax;
-        let mut n = 0.0;
-        while term.abs() > 1e-17 * sum.abs() {
-            n += 1.0;
-            term *= -x2 / n;
-            sum += term / (2.0 * n + 1.0);
-        }
-        sum * std::f64::consts::FRAC_2_SQRT_PI
-    } else {
-        // Continued fraction for erfc (Lentz).
-        let x2 = ax * ax;
-        let mut f = ax;
-        let tiny = 1e-300;
-        let (mut c, mut d) = (f, 0.0f64);
-        let mut k = 1.0;
-        loop {
-            let an = k / 2.0;
-            d = ax + an * d;
-            d = if d.abs() < tiny { tiny } else { d };
-            c = ax + an / c;
-            c = if c.abs() < tiny { tiny } else { c };
-            d = 1.0 / d;
-            let delta = c * d;
-            f *= delta;
-            if (delta - 1.0).abs() < 1e-16 || k > 500.0 {
-                break;
-            }
-            k += 1.0;
-        }
-        1.0 - (-x2).exp() / (f * std::f64::consts::PI.sqrt())
-    };
-    if x < 0.0 {
-        -r
-    } else {
-        r
-    }
 }
 
 // ------------------------------------------------------------------------------------------
@@ -2555,9 +2511,10 @@ mod tests {
             to_vecs(binary_split(&mut p, &[hay, sep, global_trim_all]).unwrap()),
             vec![b"a".to_vec(), b"b".to_vec()]
         );
-        // Improper options list rejects with badarg.
+        // The tail of an improper options list is ignored, except by `binary:replace/4` (OTP 29.1.2).
         let improper = heap::make_cons(&mut p, crate::atom!("global"), Eterm::small(1));
-        assert_eq!(binary_split(&mut p, &[hay, sep, improper]), Err(Exc::badarg()));
+        assert_eq!(to_vecs(binary_split(&mut p, &[hay, sep, improper]).unwrap()).len(), 5);
+        assert_eq!(binary_replace(&mut p, &[hay, sep, sep, improper]), Err(Exc::badarg()));
     }
 
     #[test]
