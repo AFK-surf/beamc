@@ -16,8 +16,11 @@
 # (G2b), stop cases (G5) and resumption with blocking (G6), which main has only for F0
 # (LiftHopF0Assembly coverageF0_of: EntryAgreeF0, StopsF0, NeverBlocksF0; the last fails once receive is
 # admitted, LIFT-BLOCK). On main 77566fd7c no
-# family is closed unconditionally: record has record_family_sites from RecordInputs; the other ten
-# families have per-opcode site theorems for part of their opcodes but no FamilySites theorem yet
+# family is closed unconditionally, and no family has a FamilySites theorem yet. FamilySites allows an
+# entry that already carries an unrelated caught exception, where its conclusion fails; record
+# (LiftRecordFamilySites.record_family_sites) and the float part of arith (LiftFloatFamilySites) have the
+# conclusion from a clean entry, on programs meeting RecordProgram / FloatBytecode, under the four G3b
+# rows below. The other families have per-opcode site theorems for part of their opcodes
 # (Front C owns the assembly; families by their G4 owners).
 ["LIFT-AGREE", "LIFT-AGREE (Front C, #925): lifted and source states agree on the related components along the hop; closes when the general lift hop is proved (LiftHopGeneric.liftHop_generic with every LiftHopParts field a theorem; see the comment above)"]
 ["LIFT-COVER", "LIFT-COVER (Front C, #925): every lifted site is covered by a checked lifter site (LiftReverse.Coverage); closes when the general lift hop is proved (LiftHopGeneric.liftHop_generic with every LiftHopParts field a theorem; see the comment above)"]
@@ -49,9 +52,8 @@
 # ["PENDING-DECODES", "PENDING-DECODES (G3b; registered by C3 with F3, 12-22, switch-gate): Top/LiftHopGeneric PendingDecodes, a source frame at a pending block label fetches the jump to the next row. No general proof (F0: LiftHopF0 PendingDecodesF0)"]
 # ["PLACEMENT-INSIDE", "PLACEMENT-INSIDE (G3b; registered by C3 with F3, 12-22, switch-gate): Top/LiftHopShared PlacementInsideAll, a placement whose instruction is not in the jump family is strictly inside its BEAM block. No general proof"]
 # ["IN-BLOCK", "IN-BLOCK (G3b; registered by C3 with F3, 12-22, switch-gate): Top/LiftHopShared InBlock, an instruction that lowers to one piece advances the source pc by one; follows from InBlockWidth (inBlock_of_width). No general proof (F0: LiftF0Sites InBlockF0)"]
-# ["RECORD-PLACED", "RECORD-PLACED (G4 / Front C; registered by F-B #1683, 12-15, switch-gate): Top/LiftRecordFamilySites RecordPlaced, a reachable agreeing pair whose source instruction is in the record family is a frame placement or a pending block label (never PendingLanding / PendingPieces). Route: generalise F0's F0PlacedOrLabel to one family-independent PlacedOrLabel row shared by every G4 family, then delete this row"]
-# ["RECORD-SHAPES", "RECORD-SHAPES (F-B; registered by #1683, 12-15, switch-gate): RecordFacts.shape, a placed record-family instruction is one of the covered bytecode forms (191 / 189 creation with an atom id, 189 update, 188, 181). Route: opcode inversion of Frontend.lowerInstruction plus LoaderShape; the external {M, N} id (a literal) is a coverage gap, outside narrow (no literals)"]
-# ["RECORD-UNCAUGHT", "RECORD-UNCAUGHT (G4-try; registered by F-B #1683, 12-15, switch-gate): RecordFacts.uncaught, s.caught = none at a record instruction (floats and maps carry the same premise). The cross-family invariant is CAUGHT-AT-HEAD (Sim/BeamToSsa/LiftCaughtAtHead: CaughtInv, uncaught_at_exec for any primitive; Top/CaughtAtHeadReal caughtInv_of_run on every state of a run of a real lifter output's folded source): the switch-gate PR takes CaughtInv where it takes uncaught"]
-# ["RECORD-DST-PLAIN", "RECORD-DST-PLAIN (E1 check_narrow / validator, fail-closed; registered by F-B #1683, 12-15, switch-gate): RecordFacts.plain, the destinations of 181 / 188 / 189 / 191 are plain X / Y registers, not typed registers. Route: merge with F0 MoveDstPlain and the bs_match destination premise into one DST-PLAIN row"]
+# ["RECORD-SHAPES", "RECORD-SHAPES (F-B; registered by #1683, 12-15, switch-gate): LiftRecordFamilySites RecordProgram.shapes, every instruction 181 / 188 / 189 / 191 of the program's bytecode is one of the covered forms (191 / 189 creation with an atom id, 189 update, 188, 181). That only these opcodes lower to a record primitive is proved (LiftRecordOpcode.record_opcode). Route: LoaderShape; the external {M, N} id (a literal) is a coverage gap, outside narrow (no literals)"]
+# ["RECORD-DST-PLAIN", "RECORD-DST-PLAIN (E1 check_narrow / validator, fail-closed; registered by F-B #1683, 12-15, switch-gate): LiftRecordFamilySites RecordProgram.plain, the destinations of 181 / 188 / 189 / 191 are plain X / Y registers, not typed registers. Route: merge with F0 MoveDstPlain and the bs_match destination premise into one DST-PLAIN row"]
 # ["RECORD-LAYOUT", "RECORD-LAYOUT (E1 or F-B, DECODE-PROJ kind; registered by F-B #1683, 12-15, switch-gate): Top/LiftRecordFamilySites RecordLayoutLinked, the local layout the front end reads from the module's Recs chunk (Context.recordLayout) is the one putRecordExt resolves from the program's record table. Route: from lift_prepare (the program record table is the projection of every module's Recs)"]
-# RecordFacts.xNarrow is M1-X-NARROW and RecordFacts.notTry is LABEL-NOT-TRY (rows above); FI-END-LABEL is FramePlacement.fi_end (#1590).
+# RecordProgram.notTry is LABEL-NOT-TRY (row above); FI-END-LABEL is FramePlacement.fi_end (#1590). The placement,
+# the uncaught state and the X bound are proved from a clean entry (LiftCleanEntry placed_at_exec, placed_layout).
