@@ -34,6 +34,13 @@ open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
 
+/-- An epoch's facts with what is known of its view replaced. -/
+theorem epochEnv_known {con : BeamcProofs.Spec.Mem} {Av : Nat → Prop} {e : Nat}
+    {ma : Nat → Option BeamcProofs.Sim.Memory} {Vw Vw' : BeamcProofs.Sim.HeapView → Prop}
+    {E : BeamcProofs.SsaSym.W.WEnv} (m : BeamcProofs.CertCheck.Walk.EpochEnv con Av e ma Vw E) (k : Vw' E.view) :
+    BeamcProofs.CertCheck.Walk.EpochEnv con Av e ma Vw' E :=
+  ⟨m.epoch, m.mem, m.view, m.sees, m.live, k⟩
+
 /-- Closes a leaf of `next_event`'s body that cannot be the event asked for. -/
 local macro "other_ev " h:ident : tactic =>
   `(tactic| (exfalso; have e := Result.ok_injective $h; simp at e))
@@ -384,8 +391,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     refine BeamcProofs.CertCheck.Walk.CohAtP.viewMono hop.view (co.imp fun E h => ⟨h.1, ?_⟩)
     simp only
     rw [hep]
-    suffices m : _ from ⟨m.epoch, m.mem, m.view, m.sees, m.live, h.2.known.keep pre hterms fun _ => rfl⟩
-    refine h.2.mono fun u hu => ?_
+    refine epochEnv_known (h.2.mono fun u hu => ?_) (h.2.known.keep pre hterms fun _ => rfl)
     obtain ⟨⟨alv, ha, x, hx, rfl⟩, hvn, hnp⟩ := hu
     exact BeamcProofs.CertCheck.Walk.AliveVal.back hal pre
       ⟨⟨alv, (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha, x, hx, rfl⟩, hvn, hnp⟩

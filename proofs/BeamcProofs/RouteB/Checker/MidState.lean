@@ -62,7 +62,7 @@ theorem tailAt_op {σt : MachEv.State World} {c : Call W.mf W.sigs W.atoms} {d :
       ∃ r, X.prog.opAt σt.func σt.m.pc = some (.TailJmpInd r) := by
   obtain ⟨⟨-, _, _, _, n, -, -, -, -, h3, h4⟩, ⟨-, hp, -⟩ | ⟨-, hp, -⟩⟩ := h
   · exact .inl ⟨n, by simp [MachEv.Prog.opAt, hf, hp, h3]⟩
-  · exact .inr ⟨_, by simp [MachEv.Prog.opAt, hf, hp, h4]⟩
+  · exact .inr ⟨c.pB.ri.cret, by simp [MachEv.Prog.opAt, hf, hp, h4]⟩
 
 /-- **Where the machine is before the current call's op is done**: at that op, or at an absorbed
 call `ca` whose `Goto`, keeping the stack offset, keeps `TgtPc`, or in a tail resolver's exit (`TailAt`). -/

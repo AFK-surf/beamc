@@ -133,12 +133,12 @@ theorem read64_of_aligned {m m' : Memory} {lo hi : Nat} (h64 : hi ≤ 2 ^ 64) (l
     word (b + i - (b + i) % 8) (by omega) (by omega) (by omega)]
 
 /-- **`call` for a row that does not collect** (a runtime call): the stack and every representation
-are kept, so the caller's roots, all slots (`FrameCert.noRegs`), read the same. Its `CallBack` does
+are kept, so the caller's roots, all slots (`noReg`, a named premise: CSR-PHYSREG-ROOT, a root may be in a saved CSR), read the same. Its `CallBack` does
 not speak of the process parts (`procs`: from `RowSat`), and of the stack only its aligned words; a
 StackMap slot, which no check aligns, lies in a frame whose ends are aligned (`read64_of_aligned`). -/
 theorem kept_call_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots m = [])
     (lay : SaveLayout arch) (c : FrameCert arch prog)
-    {s t t' : MachEv.State World} (chain : ChainUp arch prog s)
+    {s t t' : MachEv.State World} (noReg : ∀ i r, FLoc.reg r ∉ rowAt prog s i) (chain : ChainUp arch prog s)
     (h : Kept arch abi prog s t) (at_ : AtCall arch prog s t)
     (cb : CallBack arch abi prog row t t') (sl : StackLim abi t t')
     (procs : WordsKeep (heapView arch prog t) (heapView arch prog t') t.proc.mailbox t'.proc.mailbox ∧
@@ -178,7 +178,7 @@ theorem kept_call_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots 
   · have h1 := repr _ v (sft.roots i x v hi hx hv)
     rw [same]
     cases x with
-    | reg r => exact (noRegRoot_of c s i r hx).elim
+    | reg r => exact (noReg i r hx).elim
     | slot off =>
       -- the root's address `b`: the caller level's body SP plus the offset, in that level's frame
       obtain ⟨b, hi', hb, h1b, h2b, hi8, htop⟩ : ∃ (b : BitVec 64) (hi' : Nat),

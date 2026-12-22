@@ -214,8 +214,8 @@ theorem TgtEnd.of_iter {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .End stp e', false)) :
     e' = e := by
-  obtain ⟨-, -, -, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
-  obtain ⟨-, -, -, w1', ar3', st0', env', rd', lits', ar4', br', bf', tr', al', n, arE, stE, curE, stpE, psE, hsr',
+  obtain ⟨_, _, _, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
+  obtain ⟨_, _, _, w1', ar3', st0', env', rd', lits', ar4', br', bf', tr', al', n, arE, stE, curE, stpE, psE, hsr',
     hal', hpr', htr', hbf', hw'⟩ := h
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
@@ -259,7 +259,7 @@ theorem rows_pair_le {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BStat
     | Next =>
       cases takes with
       | true => exact absurd hrow src_row_taken_ne_next
-      | false => exact cursors_le (src_row_pair hrow)
+      | false => exact (cursors_le (src_row_pair hrow) : ps.next_pair.val ≤ ps1.next_pair.val)
     | Left t a =>
       cases takes with
       | false => exact absurd hrow src_row_not_left
@@ -278,7 +278,7 @@ theorem rows_pair_le {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BStat
 theorem tail_pair_le {bi : Std.Usize} {ar ar1 arR : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps1 psR ps2 : certcheck_mach.path_check.P} {w1 wR : Std.U64} {o : certcheck_mach.path_check.SrcOut}
     {more : Bool} {left : Option certcheck_mach.path_check.SrcOut} {bu : Std.Usize}
-    {sb : BeamcCore.Opt.ssa.SsaBlock} {arm nfail : Std.U32} (nb1 : ∀ e, o ≠ .Bad e)
+    {sb : BeamcCore.Opt.ssa.SsaBlock} {arm nfail : Std.U32} {Q : Prop} (nb1 : ∀ e, o ≠ .Bad e)
     (hsb : f.blocks.val[bu.val]? = some sb)
     (tl : (left = some o ∧ ar1 = arR ∧ ps2 = psR ∧ w1 = wR) ∨
       (left = none ∧ ¬ arm < nfail ∧ ∃ ps3 st3,
@@ -291,7 +291,7 @@ theorem tail_pair_le {bi : Std.Usize} {ar ar1 arR : BeamcCore.Opt.ssa_sym.sym.Ar
               certcheck_mach.path_check.bind_params f ps2 t (alloc.vec.Vec.deref a) =
                 ok (true, ps1)) ∨
            (more = false ∧ pc.f_blocks.val.length ≤ bi.val + 1 ∧ ps1 = ps2))) ∨
-      ((∀ t a, o ≠ .Edge t a) ∧ more = false ∧ ps1 = ps2)) :
+      (Q ∧ more = false ∧ ps1 = ps2)) :
     psR.next_pair.val ≤ ps1.next_pair.val := by
   have h2 : psR.next_pair.val ≤ ps2.next_pair.val := by
     rcases tl with ⟨-, -, rfl, -⟩ | ⟨-, -, ps3, st3, ⟨i2, -, ht⟩, -, rfl⟩
@@ -458,7 +458,7 @@ theorem walk_to_end (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
             (by simp only [hpp]; exact heq)
         exact ⟨x', b', sb', bu', fr', z', .head hs0 c1, c2, hsil h3 c3, c4.trans hpp, c5⟩
       · exact absurd (stopE hm) (by simp)
-      · exact absurd rfl (h t a)
+      · rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
     rcases rows_to_pair ltb chz gR finR nbR hzR.left with
       ⟨z1, z2, c1, c2, l1, l2, hsil, e1, e2⟩ | ⟨hl, hp, hsil⟩ | ⟨z1, t, a, p1, s1, hl, e2, hp, hrow, hsil⟩
     · -- a pair consumed after `z` is one too many
@@ -661,11 +661,7 @@ theorem ok_at_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
   obtain ⟨-, -, -, lb, E, ρ, φ, hc, -, -, lt, ll, vw, -, -, -, evn, -, hP⟩ := coh
   obtain ⟨hE, es, hlv⟩ := side E hP
   have sameA : ∀ ep, certcheck_mach.path_check.alive_at psS ep = certcheck_mach.path_check.alive_at psT ep :=
-    fun ep => by
-      cases h : certcheck_mach.path_check.alive_at psS ep with
-      | ok a => exact (BeamcProofs.RouteB.Cut.Word.alive_at_congr hl.2.2.2.2 ▸ h).symm
-      | fail x => rw [← h, BeamcProofs.RouteB.Cut.Word.alive_at_congr hl.2.2.2.2]
-      | div => rw [← h, BeamcProofs.RouteB.Cut.Word.alive_at_congr hl.2.2.2.2]
+    fun ep => BeamcProofs.RouteB.Cut.Word.alive_at_congr hl.2.2.2.2 ep
   have sameL : certcheck_mach.path_check.lits_at psS y.2.1.epoch =
       certcheck_mach.path_check.lits_at psT y.2.1.epoch := by
     simp only [certcheck_mach.path_check.lits_at, hl.2.1, hl.2.2.2.1]
@@ -833,7 +829,7 @@ theorem unreachable_stuck {runtime : Runtime World} {code : FullSsa.Program}
     BeamcProofs.Opt.Extracted.CoreToFullSsa.term, Option.map_some, Option.some.injEq] at htb
   subst htb
   rw [BeamcProofs.SsaSym.Ext.step_at (by rw [md, hpc]; exact hcode _ _ hrow)]
-  simp [FullSsa.exec, FullSsa.execTerm, Operand.read, RegFile.read]
+  rfl
 
 /-- **The target walk of a running activation never stops at `Unreachable`**: its path pairs it with the source's
 own `Unreachable`, where the source, safe, cannot be. -/

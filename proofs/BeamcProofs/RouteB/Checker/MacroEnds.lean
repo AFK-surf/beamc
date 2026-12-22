@@ -4,9 +4,8 @@ import BeamcProofs.RouteB.Checker.CutUnwindEntry
 /-!
 # Where a run ends (MACRO-FACTS 3, CUT-P-ENDS; LV)
 
-A running state ends only by a pending exit (`Ends.exited`), and a certified run has none: the boot
-state has none (`BootEnteredCore.noExit`), and a row step back into compiled code keeps it so
-(`CutUnwindEntry.RowKeepsNoExit`, N3), `RecvPeek` aside, which no admitted row is (`noPeek`). So
+`MachEv.Ends` holds of returned states only (an exit inside a runtime call is the environment's end, `MachEv.Killed`).
+So
 * no run ends at a running state (`not_ends_running`): `CutWhole.EndsAtRunningW` holds with nothing
   to match (`endsAtRunning_of`, `running`: the related states run);
 * a run that ends has just ended its activation (`step_returned`), and that is a boundary: no run
@@ -27,33 +26,21 @@ open BeamcProofs.Sim
 
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World}
 
-/-- **A step keeps `pendingExit = none`.** -/
+/-- **A step keeps `pendingExit = none`** (N3), at any call but a `RecvPeek`, whose fast path may return with one. -/
 theorem noPending_step (keep : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
-    (noPeek : ∀ c, (P.tbl.row c).sem ≠ .recvPeek) {s s' : MachEv.State World} {tr : Trace}
+    {s s' : MachEv.State World} {tr : Trace}
+    (noPeek : ∀ c, P.tbl.calleeAt P.prog s.func s.m.pc = some c → (P.tbl.row c).sem ≠ .recvPeek)
     (h : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') (hp : s.proc.pendingExit = none) :
     s'.proc.pendingExit = none := by
   cases h with
-  | rtCall _ _ _ hrow => exact keep _ _ _ _ hrow (noPeek _) hp
+  | rtCall _ hc _ hrow => exact keep _ _ _ _ hrow (noPeek _ hc) hp
   | _ => exact hp
 
-/-- **A run from a state with no pending exit has none.** -/
-theorem noPending_run (keep : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
-    (noPeek : ∀ c, (P.tbl.row c).sem ≠ .recvPeek) (h0 : s0.proc.pendingExit = none)
-    (τ : Traj (edgeW P mabi) s0) : ∀ j, InLen τ.len j → (τ.st j).proc.pendingExit = none
-  | 0, _ => by rw [τ.start]; exact h0
-  | j + 1, hin => noPending_step keep noPeek (τ.step j hin)
-      (noPending_run keep noPeek h0 τ j (hin.le (Nat.le_succ j)))
-
-/-- **A running state with no pending exit does not end.** -/
-theorem not_ends_running {s : MachEv.State World} (hr : s.outcome = .running)
-    (hp : s.proc.pendingExit = none) {output : Trace} {final : Final} :
+/-- **A running state does not end.** -/
+theorem not_ends_running {s : MachEv.State World} (hr : s.outcome = .running) {output : Trace} {final : Final} :
     ¬ MachEv.Ends P.arch mabi P.prog P.tbl s output final := by
   intro h
-  cases h with
-  | exited _ _ _ _ hx =>
-    obtain ⟨r, hr', -⟩ := hx
-    rw [hp] at hr'; cases hr'
-  | _ => simp_all
+  cases h <;> simp_all
 
 /-- **A step into a returned state is the op that ends the activation.** -/
 theorem step_returned {s s' : MachEv.State World} {tr : Trace} {w : BitVec 64}
@@ -70,15 +57,13 @@ theorem step_returned {s s' : MachEv.State World} {tr : Trace} {w : BitVec 64}
   | _ => exfalso; simp_all
 
 /-- **MACRO-FACTS 3**: no run ends strictly between two boundaries. -/
-theorem endsIn_of (keep : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
-    (noPeek : ∀ c, (P.tbl.row c).sem ≠ .recvPeek) (h0 : s0.proc.pendingExit = none)
-    {τ : Traj (edgeW P mabi) s0} {j : Nat} (hj : 0 < j) (hin : InLen τ.len j)
+theorem endsIn_of {τ : Traj (edgeW P mabi) s0} {j : Nat} (hj : 0 < j) (hin : InLen τ.len j)
     (hB : ¬ B P τ.st j) {output : Trace} {final : Final} :
     ¬ MachEv.Ends P.arch mabi P.prog P.tbl (τ.st j) output final := by
   intro he
   obtain ⟨i, rfl⟩ : ∃ i, j = i + 1 := ⟨j - 1, by omega⟩
   cases ho : (τ.st (i + 1)).outcome with
-  | running => exact not_ends_running ho (noPending_run keep noPeek h0 τ _ hin) he
+  | running => exact not_ends_running ho he
   | returned w => exact hB (b_of_end (step_returned (τ.step i hin) ho))
   | fault => cases he <;> simp_all
 
@@ -90,8 +75,7 @@ theorem endsAtRunning_of {R : WRun P mabi}
       (R.T.st k.1).outcome = .running ∧ (R.T.st k.1).proc.pendingExit = none) :
     EndsAtRunningW P mabi R Stack := by
   intro x σs k output final hx hne he
-  obtain ⟨hr, hp⟩ := running x σs k hx hne
-  exact absurd he (not_ends_running hr hp)
+  exact absurd he (not_ends_running (running x σs k hx hne).1)
 
 /-- **Every related state that is no exit runs, with no pending exit**, when the stack relation and
 the unwinding relation say so (`unwW` does; the stack relation is `CalleeRun.StackK` with it). -/
@@ -121,30 +105,16 @@ theorem related_running {R : WRun P mabi}
     · exact unw _ _ _ _ h.2
     · exact h.elim
 
-/-- **N3 at the concrete table**: today's table lets no signal arrive inside a call, so a row keeps
-the pending exit. -/
+/-- **N3 at the concrete table**: `RowSat`'s per-row exit clause (R-RT-FETCH: an exit fetched inside a call ends the
+process there). -/
 theorem rowKeepsNoExit_abiTable {arch : MachEv.Arch} {prog : MachEv.Prog} {runtime : Runtime World}
     {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} :
     RowKeepsNoExit arch mabi prog runtime (MachEv.abiTable arch thunkOf unpack exportOf) := by
-  intro row s s' tr h _ hp
+  intro row s s' tr h hs hp
   unfold MachEv.RowSat at h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, -, hsig, -⟩ := h
-  split at hsig
-  · obtain ⟨msgs, e, hs, -, -, hpe, -⟩ := hsig
-    have he : e = none := hs.2.1
-    rw [hpe, hp, he]; rfl
-  · rw [hsig.2.2, hp]
-
-/-- No row of the concrete table is `RecvPeek`. -/
-theorem noPeek_abiTable {arch : MachEv.Arch} {thunkOf : Nat → Option MachEv.ThunkKind}
-    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
-    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (c : MachEv.Callee) :
-    ((MachEv.abiTable (W := World) arch thunkOf unpack exportOf).row c).sem ≠ .recvPeek := by
-  show (MachEv.rowOf arch unpack exportOf (MachEv.entryOf c)).sem ≠ .recvPeek
-  unfold MachEv.rowOf
-  repeat' split
-  all_goals simp [MachEv.osBodyRow, MachEv.unmodeledRow]
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, -, -, ⟨-, -, exits⟩, -⟩ := h
+  exact exits hs hp
 
 open MacroWindow in
 /-- **MACRO-FACTS of a followed run**, from what is left of them: the walk's position (`called`,
@@ -154,7 +124,7 @@ theorem macroFacts_of {σ0 : State World} {thunkOf : Nat → Option MachEv.Thunk
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf) (hP : ProducerOf P)
-    (h0 : s0.proc.pendingExit = none) {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 τ}
+    {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 τ}
     (hF : FollowedAt F)
     (stubQuiet : ∀ i c, InLen τ.len i → InStub P τ.st i →
       P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some c → MacroEmit.QuietCallee c)
@@ -176,11 +146,7 @@ theorem macroFacts_of {σ0 : State World} {thunkOf : Nat → Option MachEv.Thunk
       have := hl.2.2 j hk (Nat.le_refl j)
       change ¬ F.B j at this
       rwa [hF.bounds] at this
-    have keep : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl := by
-      rw [htbl]; exact rowKeepsNoExit_abiTable
-    have noPeek : ∀ c, (P.tbl.row c).sem ≠ .recvPeek := by
-      rw [htbl]; exact noPeek_abiTable
-    exact absurd he (endsIn_of keep noPeek h0 (by omega) hin hB)
+    exact absurd he (endsIn_of (by omega) hin hB)
   windowEnds := fun hin hw => windowEnds_of hP hin hw
 
 end BeamcProofs.RouteB.Checker.MacroEnds

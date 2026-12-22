@@ -33,8 +33,8 @@ def StackR (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (ks : Lis
 
 /-- A step into a running state carries `StackR` with `StackK` and the relation of the worlds. -/
 theorem StackR.step (keep : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
-    (noPeek : ∀ c, (P.tbl.row c).sem ≠ .recvPeek) {ks ks' : List (Kont World)}
-    {σs σs' : State World} {σt σt' : MachEv.State World} {tr : Trace}
+    {ks ks' : List (Kont World)} {σs σs' : State World} {σt σt' : MachEv.State World} {tr : Trace}
+    (noPeek : ∀ c, P.tbl.calleeAt P.prog σt.func σt.m.pc = some c → (P.tbl.row c).sem ≠ .recvPeek)
     (h : StackR P mabi row ks σs σt)
     (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime σt tr σt') (run : σt'.outcome = .running)
     (k : StackK P mabi row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) ks' σs' σt')

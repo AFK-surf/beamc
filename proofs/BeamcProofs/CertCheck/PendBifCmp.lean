@@ -77,7 +77,8 @@ theorem cov_bifcmp (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32
   obtain ⟨m1, -, m3, -⟩ := swf
   have c2 : Cov L ar2 st2 := cov_applyWrites R
     (fun no1 => below_of_sstep ss (ba (ovf_back ss.1.1.2 no1)) no1) hw (cov_sstep ba ss c)
-    (fun k hk hne => MachTree.mono pre (m1 k hk hne))
+    (fun k hk hne => (m1 k hk hne).imp (MachTree.mono pre)
+      (And.imp_right (BeamcProofs.CertCheck.TermCmpSubst.TermCmpNode.mono pre)))
     (fun k hk an wd he => MachTree.mono pre (m3 k hk an wd he).1)
   have hc := BeamcProofs.CertCheck.BifCmpWalk.frameCarry_spec hcar
   obtain ⟨i, v, -, hv, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst3

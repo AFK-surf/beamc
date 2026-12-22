@@ -168,6 +168,7 @@ theorem pathLoop0_homes {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     ?_ ?_ (ar, work, st, code, i) r rfl h
   · rintro ⟨a1, w1, s1, c1, i1⟩ y' hy hb
     unfold certcheck_mach.path_check.path_loop0.body at hb
+    dsimp only at hb
     by_cases hc : i1 < alloc.vec.Vec.len k.mach_locs
     · rw [if_pos hc] at hb
       by_cases hv : c1 = opt_verify.VALID
@@ -186,6 +187,7 @@ theorem pathLoop0_homes {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
       cases Result.ok_injective hb
   · rintro ⟨a1, w1, s1, c1, i1⟩ b hy hb
     unfold certcheck_mach.path_check.path_loop0.body at hb
+    dsimp only at hb
     by_cases hc : i1 < alloc.vec.Vec.len k.mach_locs
     · rw [if_pos hc] at hb
       by_cases hv : c1 = opt_verify.VALID
