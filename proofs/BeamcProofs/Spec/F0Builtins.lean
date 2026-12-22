@@ -167,9 +167,19 @@ hashed maps, as argument and in keys; answers against OTP 29.1.2: `oracle_world`
   borrows, which is not admitted, so a certified image sends none. rt-rows: collects 0, suspends no,
   may_exit 0, footprint world.
 What they store is what `R-RT-BIF-APPLYFREE` says of the caller's arguments (`StartsApplyFree`).
-Not admitted: `ets:lookup/2`, `ets:lookup_element/3` (they return copies of what is stored; next, with
-the clause `StartsApplyFree`), `persistent_term:get/1,2` (it returns the stored words themselves:
-`MachEv`'s `proc.off` does not list them yet; Fable 12-22), `ets:delete/2` (rt-rows suspends trap).
+Fourth batch (+2 in hello88, one each): BIFs that answer a term kept in the world. The clause that
+covers their answers is `StartsApplyFree`; `fetch_commutes`: SF's audit 12-22 (#2202). Probe evidence:
+`sfrows.erl` `bif_direct_rows4/0`; answers against OTP 29.1.2: `oracle_world`, no difference.
+* `ets:lookup/2` (`ets_lookup`): the list of the objects under the key, copied to the caller's heap
+  (`copy_objects`; a binary off the heap is shared by reference count, and a literal of the program is
+  not copied, neither when it is stored nor here: `heap.rs` `needs_copy`, so the answer may point into
+  the constant area), in a bag in the order they were put in; `badarg` on a bad table or access.
+  rt-rows: collects 0, suspends no, may_exit 0.
+* `ets:lookup_element/3` (`ets_lookup_element`): a copy of one element, a list of them for a bag
+  (shared binaries and literals as above); `badarg` as well for no object or no such position.
+  rt-rows: as `ets:lookup/2`.
+Not admitted: `persistent_term:get/1,2` (it returns the stored words themselves: `MachEv`'s `proc.off`
+does not list them yet; Fable 12-22), `ets:delete/2` (rt-rows suspends trap).
 -/
 namespace BeamcProofs.Spec
 
@@ -180,7 +190,8 @@ def f0Builtins : List (String × String × Nat) :=
     ("erlang", "exit", 1), ("erlang", "monotonic_time", 1),
     ("ets", "whereis", 1), ("ets", "safe_fixtable", 2), ("erlang", "alias", 1),
     ("os", "system_time", 1),
-    ("maps", "remove", 2), ("ets", "insert", 2), ("ets", "member", 2), ("persistent_term", "put", 2)]
+    ("maps", "remove", 2), ("ets", "insert", 2), ("ets", "member", 2), ("persistent_term", "put", 2),
+    ("ets", "lookup", 2), ("ets", "lookup_element", 3)]
 
 /-- The builtin `m:f/n` is in the F0 fragment. -/
 def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins

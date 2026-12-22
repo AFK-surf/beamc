@@ -20,7 +20,7 @@ main() ->
                                              module_info_cases(), display_cases(), halt_badarg_cases(), load_nif_cases(),
                                              nif_error_cases(), exit_cases(), monotonic_time_cases(),
                                              table_cases(), alias_cases(), system_time_cases(),
-                                             remove_cases(), insert_cases(), member_cases(), put_cases(), send_cases(), wait_cases()
+                                             remove_cases(), insert_cases(), member_cases(), put_cases(), lookup_cases(), send_cases(), wait_cases()
                                      end),
             receive {'DOWN', Ref, process, P, normal} -> erlang:display({'case', 'end'}) end;
         N -> erlang:display(before_halt), halt_case(list_to_integer(N))
@@ -40,6 +40,8 @@ module(system_time) -> os;
 module(remove) -> maps;
 module(insert) -> ets;
 module(member) -> ets;
+module(lookup) -> ets;
+module(lookup_element) -> ets;
 module(put) -> persistent_term;
 module(_) -> erlang.
 
@@ -57,7 +59,9 @@ s(system_time, [U]) -> R = os:system_time(U), id(R);
 s(remove, [K, M]) -> R = maps:remove(K, M), id(R);
 s(insert, [T, O]) -> R = ets:insert(T, O), id(R);
 s(member, [T, K]) -> R = ets:member(T, K), id(R);
-s(put, [K, V]) -> R = persistent_term:put(K, V), id(R).
+s(put, [K, V]) -> R = persistent_term:put(K, V), id(R);
+s(lookup, [T, K]) -> R = ets:lookup(T, K), id(R);
+s(lookup_element, [T, K, P]) -> R = ets:lookup_element(T, K, P), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
 t(get_module_info, [M, I]) -> erlang:get_module_info(M, I);
@@ -73,7 +77,9 @@ t(system_time, [U]) -> os:system_time(U);
 t(remove, [K, M]) -> maps:remove(K, M);
 t(insert, [T, O]) -> ets:insert(T, O);
 t(member, [T, K]) -> ets:member(T, K);
-t(put, [K, V]) -> persistent_term:put(K, V).
+t(put, [K, V]) -> persistent_term:put(K, V);
+t(lookup, [T, K]) -> ets:lookup(T, K);
+t(lookup_element, [T, K, P]) -> ets:lookup_element(T, K, P).
 
 %% `{r, Result}` or `{Class, Reason}`
 try_(F) -> try F() catch C:R -> {C, R} end.
@@ -351,6 +357,37 @@ put_cases() ->
                     {r, {Was, Got, Others}}
             end)
      || I <- [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], Form <- [s, t, a]].
+
+%% What is stored comes back equal, whatever it is, and in a bag in the order it was put in.
+lookup_cases() ->
+    N = "ets:lookup/2", E = "ets:lookup_element/3", Self = self(), Fun = fun(X) -> {X, Self} end,
+    Values = [a, 1.5, -0.0, 1 bsl 70, <<0:800>>, <<5:3>>, "text", {}, map(40, #{}), #{k => [map(3, #{})]}, Fun, fun erlang:display/1, Self, make_ref()],
+    [record({N, {Type, I}, Form},
+            fun() ->
+                    T = ets:new(oracle_lookup, [Type]), Key = nth(I, table_keys()),
+                    Rows = [{Key, V, I} || V <- Values],
+                    [ets:insert(T, Row) || Row <- Rows],
+                    {r, R} = bif(lookup, [T, Key], Form), {r, S} = bif(lookup_element, [T, Key, 2], Form),
+                    Want = case Type of bag -> {Rows, Values}; duplicate_bag -> {Rows, Values}; _ -> {[nth(14, Rows)], nth(14, Values)} end,
+                    Got = {r, {{R, S} =:= Want, length(R), [length(element(2, bif(lookup, [T, K], Form))) || K <- table_keys()]}},
+                    ets:delete(T), Got
+            end)
+     || Type <- [set, ordered_set, bag, duplicate_bag], I <- [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], Form <- [s, t, a]],
+    [record({E, {value, Type, I}, Form},
+            fun() ->
+                    T = ets:new(oracle_lookup, [Type]), V = nth(I, Values),
+                    ets:insert(T, {k, V}),
+                    {r, R} = bif(lookup_element, [T, k, 2], Form), ets:delete(T),
+                    {r, case Type of set -> R =:= V; bag -> R =:= [V] end}
+            end)
+     || Type <- [set, bag], I <- [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], Form <- [s, t, a]],
+    T = ets:new(oracle_lookup, [bag]), ets:insert(T, [{k, 1}, {k, 1, 2}]),
+    Owner = spawn(fun() -> P = ets:new(oracle_private, [private]), Q = ets:new(oracle_protected, []), ets:insert(Q, {k, {v}}), Self ! {tables, P, Q}, receive stop -> ok end end),
+    {Private, Protected} = receive {tables, P1, P2} -> {P1, P2} end,
+    bifs(N, lookup, [{none, [T, x]}, {no_table, [no_such_table, k]}, {no_table_id, [1, k]}, {private, [Private, k]}, {protected, [Protected, k]}]),
+    bifs(E, lookup_element, [{key, [T, k, 1]}, {short_row, [T, k, 3]}, {zero, [T, k, 0]}, {negative, [T, k, -1]}, {atom, [T, k, a]}, {float, [T, k, 1.0]}, {large, [T, k, 1 bsl 70]},
+                             {none, [T, x, 1]}, {none_bad_position, [T, x, 0]}, {no_table, [no_such_table, k, 1]}, {private, [Private, k, 1]}, {protected, [Protected, k, 2]}]),
+    ets:delete(T), Owner ! stop.
 
 %% ---- send
 
