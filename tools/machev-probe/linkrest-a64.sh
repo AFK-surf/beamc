@@ -50,7 +50,7 @@ grep -q "xspawn 256 calls came back as made" "$out/xspawn.out" || {
   tail -c 600 "$out/xspawn.out"; echo "a spawned function was not entered with the arguments it was given"; exit 3; }
 entries() { # program, xcheck.py's options for it
   local m=$1 rc=0; shift
-  XPROBE_OUT="$out/$m.jsonl" XPROBE_LAYOUT="$out/layout.json" timeout 1200 gdb -q -batch -x "$here/xprobe.py" --args "$out/$m.exe" > "$out/$m.gdb" 2>&1
+  XPROBE_OUT="$out/$m.jsonl" XPROBE_LAYOUT="$out/layout.json" timeout 1200 gdb -q -batch -x "$here/xprobe.py" --args "$out/$m.exe" > "$out/$m.gdb" 2>&1 || return 2  # half a record is none
   python3 "$here/funtab-extract.py" "$out/$m.exe" "$out/$m-funtab.json" --packed > "$out/$m-funtab.log" 2>&1 || { cat "$out/$m-funtab.log"; return 2; }
   python3 "$here/xcheck.py" "$out/$m.jsonl" --expect-layout --expect-heap --expect-starts --funtab "$out/$m-funtab.json" "$@" > "$out/$m-xcheck.txt" 2>&1 || rc=$?
   return $rc

@@ -1,8 +1,8 @@
 name: MachEv row check
 
-# Report mode: a failed clause is a warning annotation (run.sh / xrun.sh / gcrun.sh exit 0, or 3
+# Report mode: a failed clause is a warning annotation (run.sh / gcrun.sh exit 0, or 3
 # under MACHEV_PROBE_STRICT, which the steps below take as green) and does not block merges; a gate
-# failure (run.sh 4: a clause hv_probe.py cites, check.py GATED; C15 red) stays red. The probe not running at all
+# failure (run.sh 4: a clause hv_probe.py cites, check.py GATED; C15 red; any clause of xrun.sh) stays red. The probe not running at all
 # (gdb not installed, a breakpoint not found, no event recorded, nothing decided) turns the run red
 # too (lead 12-17 17:53): the job has no continue-on-error.
 on:
@@ -324,10 +324,10 @@ jobs:
           cat "$RUNNER_TEMP/xrun.log"
           [ -e "$RUNNER_TEMP/xrun.rc" ] || { echo "::error title=x-entry check::xrun.sh ended without a status"; exit 1; }
           rc=$(cat "$RUNNER_TEMP/xrun.rc")
-          # 3: failed clauses (MACHEV_PROBE_STRICT), a finding; any other non-zero: the probe did not run
+          # 4: a clause failed at an entry, or the running image disagrees with beamc's object; any other
+          # non-zero: the probe did not run
           case "$rc" in
-            0|3) exit 0;;
-            # the running image disagrees with beamc's object (linkimage.py): red
+            0) exit 0;;
             4) exit 4;;
             *) echo "::error title=x-entry check::the probe did not run (xrun.sh status $rc)"; exit "$rc";;
           esac
@@ -389,7 +389,8 @@ jobs:
             target/machev-probe/linkrest.json
             target/machev-probe/gccheck.txt
 
-  # TCB-LINK on AArch64 (linkrest-a64.sh), natively: on main, by hand, and for a PR that changes the comparison.
+  # TCB-LINK on AArch64 (linkrest-a64.sh), natively: on main, by hand, and for a PR that changes the comparison
+  # or how beamrt starts compiled code.
   # It restores bench.yml's Cargo cache for this runner and saves none.
   linkrest-aarch64:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -407,7 +408,7 @@ jobs:
         run: |
           # an unknown range runs it
           if changed=$(git diff --name-only --no-renames HEAD^1..HEAD 2> /dev/null) && [[ $(git rev-parse HEAD^1) == "$BASE_SHA" && -n "$changed" ]] &&
-            ! grep -qE '^tools/machev-probe/(linkrest(-a64)?|linkimage|linkdata|litaddr|imgread|layout|ld-map|xhello|x(probe|check|user|spawn)|test_xcheck|funtab-extract|rows)\.|^\.github/workflows/machev-probe\.yml$|^crates/beamc-driver/src/link' <<< "$changed"; then
+            ! grep -qE '^tools/machev-probe/(linkrest(-a64)?|linkimage|linkdata|litaddr|imgread|layout|ld-map|xhello|x(probe|check|user|spawn)|test_xcheck|funtab-extract|rows)\.|^\.github/workflows/machev-probe\.yml$|^crates/beamc-driver/src/link|^crates/beamc-core/src/abi|^crates/beamrt/src/(asm_ctx|exports|scheduler|process|stdio)(\.rs$|/)' <<< "$changed"; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
       - name: gdb

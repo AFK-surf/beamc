@@ -144,7 +144,7 @@ checks those exit codes, and `xsep` on small layouts, without gdb. The clauses i
 `proofs/scoreboard/TCB_UNTESTED.jsonl` (`U-LOAD-*`).
 `xrun.sh` builds OTP's boot (erts, kernel, stdlib and `xhello.erl`, entry `init:boot/1`,
 `start.boot`): `boot_entry` reaches the on-load functions and `init:boot/1`, `apply_entry` every
-spawn. CI runs it alongside `run.sh`, in the same report mode.
+spawn. CI runs it alongside `run.sh`; a clause that failed is red (exit 4).
 Then it builds `xuser.erl` without OTP's boot (entry `xuser:main/0`): its group leader is beamrt's
 native I/O server, and a `{put_chars, unicode, xuser, chars, Args}` request makes the server enter
 `xuser:chars/1` through `beamrt_call_xentry` from `stdio::user_entry`; `xcheck.py --expect user_entry`
@@ -157,8 +157,8 @@ each function entered exactly once, by a spawn, with that many arguments, an emp
 clause held. Either one failing is red (exit 4), not a report. This is a sample of the promise's values, not all.
 
 On AArch64 `linkrest-a64.sh` runs the same three programs through the same two scripts (`ARCHS` in `xprobe.py`
-has the registers: `x28`, `x26`, `sp`, and the return address in `x30`), with the same options of `xcheck.py`;
-there a clause that failed is red too, where `xrun.sh` reports it.
+has the registers: `x28`, `x26`, `sp`, and the return address in `x30`), with the same options of `xcheck.py`.
+A clause that failed is red in both.
 
 **Literal data** (`linkdata.py`, on the same `otpboot.exe`; it closed `LINK-DATA-PROBE`, and it measures
 B3's `LIT-AREA-LOADED`). `xrun.sh` links the image with `ld-map.sh` as `cc` first on `PATH`

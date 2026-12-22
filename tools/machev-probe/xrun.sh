@@ -1,5 +1,5 @@
 #!/bin/bash
-# x-entry check (report mode): boot OTP (erts, kernel, stdlib and xhello.erl, entry init:boot/1
+# x-entry check (a clause that failed is exit 4, red): boot OTP (erts, kernel, stdlib and xhello.erl, entry init:boot/1
 # with OTP's start.boot) as a production executable and stop at every entry beamrt makes into
 # compiled code through beamrt_call_xentry (boot_entry: the on-load functions and init:boot;
 # apply_entry: every spawn); check each entry state against the decidable clauses of
@@ -122,9 +122,7 @@ esac
 [ "$cstatus" -eq 0 ] || [ "$cstatus" -eq 3 ] || exit "$cstatus"
 [ "$ustatus" -eq 3 ] || [ "$cstatus" -eq 3 ] && status=3
 if [ "$status" -eq 3 ]; then
-  echo "::warning title=x-entry check::clause failures at beamrt_call_xentry, see xcheck.txt (OTP boot), xucheck.txt (user entry) and xscheck.txt (spawns)"
-  [ "${MACHEV_PROBE_STRICT:-0}" = 1 ] && exit 3
-elif [ "$status" -ne 0 ]; then
-  exit "$status"
+  echo "::error title=x-entry check::clause failures at beamrt_call_xentry, see xcheck.txt (OTP boot), xucheck.txt (user entry) and xscheck.txt (spawns)"
+  exit 4
 fi
-exit 0
+exit "$status"
