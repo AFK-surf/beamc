@@ -48,6 +48,7 @@ python3 "$here/test_c33_check.py"
 python3 "$here/test_c34_check.py"
 python3 "$here/test_gates.py"
 python3 "$here/test_frame_check.py"
+python3 "$here/test_b1_check.py"
 python3 "$here/test_hv_events.py"
 # C28: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
 python3 "$here/nc_rows.py" || exit 2
@@ -207,9 +208,9 @@ python3 "$here/globals.py" "$out/sfrecv/sfrecv.exe" "$out/sfrecv/globals.json" "
   gdb -q -batch -x "$here/probe.py" --args "$out/sfrecv/sfrecv.exe" > "$out/sfrecv/gdb.log" 2>&1)
 if [ -s "$out/sfrecv/probe.err" ]; then cat "$out/sfrecv/probe.err"; exit 2; fi
 st=0; python3 "$here/check.py" "$here/rows.json" "$out/sfrecv/events.jsonl" --atoms "$out/sfrecv/atoms.bin" --globals "$out/sfrecv/globals.json" --recv-rows > "$out/sfrecv/check.txt" || st=$?
-grep -E '^- C34|^- FRAME|(C34|FRAME|GATED) not observed|GATE|^## ' "$out/sfrecv/check.txt" | sed 's/^/sfrecv: /'
-if grep -Eq "(C34|FRAME|GATED) not observed" "$out/sfrecv/check.txt"; then
-  echo "::error title=MachEv row check::sfrecv $(grep -Eo '(C34|FRAME|GATED) not observed: .*' "$out/sfrecv/check.txt")"
+grep -E '^- B1|^- C34|^- FRAME|(B1|C34|FRAME|GATED) not observed|GATE|^## ' "$out/sfrecv/check.txt" | sed 's/^/sfrecv: /'
+if grep -Eq "(B1|C34|FRAME|GATED) not observed" "$out/sfrecv/check.txt"; then
+  echo "::error title=MachEv row check::sfrecv $(grep -Eo '(B1|C34|FRAME|GATED) not observed: .*' "$out/sfrecv/check.txt")"
   exit 2
 fi
 [ "$st" -eq 4 ] && { echo "::error title=MachEv row check::sfrecv: a gate clause failed, see $out/sfrecv/check.txt"; exit 4; }
