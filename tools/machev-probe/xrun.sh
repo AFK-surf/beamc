@@ -12,6 +12,7 @@ target=${CARGO_TARGET_DIR:-$root/target}
 out=${MACHEV_PROBE_OUT:-$target/machev-probe}
 rt_target=${MACHEV_RUNTIME_TARGET_DIR:-$target/machev-rt}   # as run.sh
 mkdir -p "$out/xwd"
+python3 "$here/test_xcheck.py"
 if [ "${1:-}" != "--no-build" ]; then
   (cd "$root" && cargo build --release -q -p beamc-driver --bin beamc &&
     CARGO_TARGET_DIR="$rt_target" cargo build --profile runtime -q -p beamrt-static &&

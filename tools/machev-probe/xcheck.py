@@ -3,6 +3,7 @@
 caller, and every decidable clause of BootEnteredCore / ExportBoot.entered_* that failed.
 usage: xcheck.py xentry.jsonl [--expect caller,...] [--expect-layout] [--expect-heap] [--funtab funtab.json]
                  [--expect-mbox] [--expect-mbox-order caller]
+    With --expect-heap an entry whose heap clauses were not read, or read and not decided, is exit 1.
     exit 3 when a clause failed (report mode turns 3 into a warning); exit 1 when the probe failed,
     and, with --expect-mbox, when no non-empty mailbox was decided or one was failed, undecided or
     unread (U-LOAD-WORLD-MAILBOX must not go green on an empty run)."""
@@ -23,7 +24,7 @@ exact = sum(1 for r in ok if r["checks"].get("stack_exact"))
 print("- Process fields read (noExit, stackLo / stackTop from stack_lo / stack_hi): %d of %d entries%s" % (
     exact, len(ok), "" if exact == len(ok) else " (the rest: region clauses against the /proc mapping)"))
 # the heap clauses (heap_walk): decided per entry, undecided (None) counted per clause
-HEAP = ("youngHp", "args", "entered_valid", "fresh", "offMem", "literalsMem", "offSep", "binsMem", "binsSep", "world", "mailbox")
+HEAP = ("youngHp", "args", "entered_valid", "fresh", "offMem", "literalsMem", "offSep", "binsMem", "binsSep", "xsep", "world", "peekedNone", "mailbox")
 for c in HEAP:
     vals = [r["checks"].get(c, "absent") for r in ok]
     print("- %-14s held %d, failed %d, undecided %d, not read %d" % (c, vals.count(True), vals.count(False), vals.count(None), vals.count("absent")))
@@ -130,8 +131,13 @@ if "--expect-heap" in sys.argv:
     # every entry with a resolved arity had its arguments walked (a truncated walk is undecided,
     # not unread); world and youngHp read at every entry
     unread = [r for r in ok if r.get("arity") is not None and "args" not in r["checks"]]
-    unread += [r for r in ok if "youngHp" not in r["checks"] or "world" not in r["checks"]]
+    unread += [r for r in ok if any(c not in r["checks"] for c in ("youngHp", "world", "peekedNone"))]
     if unread:
         print("heap clauses not read at %d entries: no layout" % len(unread))
+        sys.exit(1)
+    # a clause that was read and not decided (a walk cut short) is no pass
+    undecided = [(r["entry"], c) for r in ok for c in HEAP if r["checks"].get(c, True) is None]
+    if undecided:
+        print("heap clauses undecided: %d (%s)" % (len(undecided), ", ".join("%s at %s" % (c, e) for e, c in undecided[:5])))
         sys.exit(1)
 sys.exit(1 if errors or not ok or missing or mbox_bad else (3 if fails else 0))

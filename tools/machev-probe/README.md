@@ -129,11 +129,15 @@ error fails it outright (exit 1), not as a clause:
 | `entered_args`, `args` (shape) | arity (from the symbol table; a name with several arities is unresolved and listed) ≤ `maxEntryArgs` = 255; `x0..x(n-1)` are words whose primary tag is not 00 |
 | `youngHp`, `sep` (young block) | the young block's start (`Process.heap.young`, layout) ≤ r13; `[young start, heap_limit)` apart from the stack reservation and `ProcessCtx` |
 | `args`, `entered_valid`, `fresh`, `offMem`, `literalsMem`, `offSep`, `binsMem`, `binsSep` | the term graph of `x0..x(n-1)` walked from memory (`heap_walk`: an object is `[header][arity words]`, its term children the payload words `boxed_child_words` names, `heap.rs:2458-2470`; a cons is two words; at most `XPROBE_WALK_LIMIT` objects, else undecided). The ghost heaps are instantiated by memory: an object inside `[young start, heap_limit)` is young and must end at or below `heap_top` (`fresh`); every other object is `proc.off` or, in a file-backed mapping of the executable, the constant area, read from memory (`offMem` / `literalsMem`) and apart from the young words, the stack and `ProcessCtx` (`offSep`); a refc binary's `RcBinary` (40 bytes, `data` at +32) and its payload are readable and apart (`binsMem` / `binsSep`); a header word as a term (`args`), a match context or a closure whose descriptor is not a linked lambda of its capture count (`entered_valid`, `ValidEntryValue`) fails. A closure among the arguments must carry the image's local fun row for its (x-entry, `num_free`) (`funtab-extract.py` on `otpboot.exe`, as C16's index clause); on an image whose export table Lean's `localFunRows` does not read (packed or compact reflection) the closures are counted, not decided. The entry's arity is the one in its raw symbol `beamx__<mod>__<fun>__<N>` (nm) |
-| `world`, `mailbox` | the `Process` id at the entry equals the one at `beamrt_call_xentry` (the process entered is the one booted); `Process.mbox` is empty, so `mailbox` is `ArgsRepr [] []` (a non-empty mailbox is reported undecided, not checked) |
+| `world`, `mailbox` | the `Process` id at the entry equals the one at `beamrt_call_xentry` (the process entered is the one booted); an empty `Process.mbox` is `ArgsRepr [] []`; the messages of a non-empty one are read from the `MsgQueue` (`mbox_terms`) and their term graph checked as the arguments' |
+| `xsep` | `XExtraSep`: `ctx.x_extra` is the bottom of the stack's reservation, and the buffer from there to `stackLo` is apart from the young words, the `ctx` words, every other object of the arguments and the messages, and their off-heap binaries |
+| `peekedNone` | `ExportBoot.entered_fresh`: `MsgQueue.peeked` is 0 |
 
 The `Process` fields come from `layout.py` on `xhello` alone linked against the same runtime built
 with debug info (`xhello-dw.exe`, `xlayout.json`); `xcheck.py --expect-layout` fails the probe
-if any entry was checked without them. The clauses it cannot decide are rows of
+if any entry was checked without them. With `--expect-heap` a heap clause
+that was not read, or read and not decided, is a probe error too. `test_xcheck.py` (run by `xrun.sh`)
+checks those exit codes, and `xsep` on small layouts, without gdb. The clauses it cannot decide are rows of
 `proofs/scoreboard/TCB_UNTESTED.jsonl` (`U-LOAD-*`).
 `xrun.sh` builds OTP's boot (erts, kernel, stdlib and `xhello.erl`, entry `init:boot/1`,
 `start.boot`): `boot_entry` reaches the on-load functions and `init:boot/1`, `apply_entry` every
