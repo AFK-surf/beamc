@@ -147,6 +147,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
           opt_verify.VALID
           { env := env, readable := rd, lits := lits,
             lit_at := alloc.vec.Vec.new (Std.U32 × Std.U32 × Bool × Std.U32),
+            lits_ep := alloc.vec.Vec.new (Std.U32 × alloc.vec.Vec (Std.U32 × Bool)),
             bars := alloc.vec.Vec.new certcheck_mach.path_check.Bar,
             next_bar := 0#usize, next_pair := 0#usize, next_dec := 0#usize, step := 0#u32,
             epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),

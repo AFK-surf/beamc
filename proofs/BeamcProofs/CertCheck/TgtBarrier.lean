@@ -300,15 +300,15 @@ theorem loop0_vals {ps : certcheck_mach.path_check.P} {step : Std.U32} {j : Std.
     {v0 : alloc.vec.Vec Std.U32} {out : _}
     (h : certcheck_mach.path_check.tgt_event_loop0 ps step v0 j = ok out)
     (h0 : v0.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = v0) :
-    out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val = [] ∨
-      ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 := by
+    out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val = [] ∨
+      ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 := by
   unfold certcheck_mach.path_check.tgt_event_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (y : alloc.vec.Vec Std.U32 × Std.Usize) =>
       certcheck_mach.path_check.tgt_event_loop0.body ps step y.1 y.2)
     (fun y => y.1.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = y.1)
-    (fun out => out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val = [] ∨
-      ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2) ?_ ?_ _ _ h0 h
+    (fun out => out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val = [] ∨
+      ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2) ?_ ?_ _ _ h0 h
   · rintro ⟨vs, jj⟩ y inv step0
     unfold certcheck_mach.path_check.tgt_event_loop0.body at step0
     try dsimp only at step0 inv
@@ -356,7 +356,7 @@ theorem tgtEvent_barrier {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_v
   peel_bind h
   peel_bind h
   peel_bind h
-  peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, v10a, vals⟩ with h0
+  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, v10a, vals⟩ with h0
   change (Std.bind _ _) = _ at h
   peel_bind h as ⟨ar1, res⟩ with h1
   change (Std.bind _ _) = _ at h
@@ -369,6 +369,8 @@ theorem tgtEvent_barrier {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_v
   split at h
   · rename_i hb
     subst hb
+    peel_bind h
+    peel_bind h
     peel_bind h
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h

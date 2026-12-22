@@ -536,8 +536,10 @@ fn contains(xs: &[u32], x: u32) -> bool {
 /// Facts a taken / not-taken branch establishes on this path for `region_of`: `c` is
 /// `SetCC(cc, p, q)` (`p == q` holds iff `cc == Eq` taken or `cc == Ne` not taken), with
 /// `p = And(w, Imm(3))`, `q = Imm(tag)`: `w`'s primary tag (`tags`); or `p = Load(w - 2)` (the
-/// header word) and `q = Imm(h)` a header (`h & 3 == 0`): the object at `w` has `1 + arity(h)`
-/// words (`sizes`).
+/// header word, read in the current epoch), `q = Imm(h)` a tuple header and `w` a boxed pointer
+/// (`tags`): the object at `w` has `1 + arity(h)` words (`sizes`). A size is recorded for tuples
+/// only: it then says what `w`'s value is, a tuple of `arity(h)` elements, which a collection
+/// keeps, not only what the heap held when the header was read.
 fn branch_facts(ar: &mut Arena, st: &mut MState, c: u32, taken: bool) {
     let (cc, p, q) = match ar.get(c) {
         Node::SetCC(cc, p, q) => (cc, p, q),
@@ -560,14 +562,19 @@ fn branch_facts(ar: &mut Arena, st: &mut MState, c: u32, taken: bool) {
                 st.tags.push((w, k));
             }
         }
-        Node::Load(a, _) => {
+        Node::Load(a, e) => {
             let (w, off) = base_off(ar, a);
-            if off == -2 && k & crate::abi::TAG_PRIMARY_MASK == 0 {
+            if off == -2 && e == st.epoch && is_tuple_header(k) && fact_of(&st.tags, w) == crate::abi::TAG_PRIMARY_BOXED {
                 st.sizes.push((w, 1 + (k >> crate::abi::HDR_ARITY_SHIFT) as i64));
             }
         }
         _ => {}
     }
+}
+
+/// Is `k` the header word of a tuple (`make_header(HDR_TUPLE, n)`)?
+fn is_tuple_header(k: u64) -> bool {
+    k & (crate::abi::TAG_PRIMARY_MASK | crate::abi::HDR_SUBTAG_MASK) == crate::abi::HDR_TUPLE | crate::abi::TAG_PRIMARY_HEADER
 }
 
 fn fact_of(xs: &[(u32, u64)], x: u32) -> u64 {
@@ -791,7 +798,8 @@ fn memo_put(memo: &mut Vec<(u32, u32)>, x: u32, r: u32) {
 /// end in one linear pass: (1) every operand of node `i` is `NONE` or `< i` (children below
 /// their parent, not just below the arena's length); (2) the keys of the `Fresh` nodes are
 /// pairwise distinct (a bitmap over the keys; a key above `MAX_NODES` is refused, the
-/// arena's counter never gets there); (3) `len <= MAX_NODES`.
+/// arena's counter never gets there); (3) `len <= MAX_NODES`; (4) the keys of the `Val` nodes are
+/// pairwise distinct (`val_keys_distinct`).
 #[allow(clippy::slow_vector_initialization)] // `Vec::resize`: in the Aeneas stdlib, `vec!` is not.
 pub fn arena_facts_ok(ar: &Arena) -> bool {
     use crate::ssa_sym::sym::MAX_NODES;
@@ -834,6 +842,41 @@ pub fn arena_facts_ok(ar: &Arena) -> bool {
         }
         i += 1;
     }
+    if ok {
+        val_keys_distinct(ar)
+    } else {
+        false
+    }
+}
+
+/// No two `Val` nodes of the arena have one key (`arena_facts_ok` (4)), so the node a start
+/// location binds is the node `start_alive` lists for the same value (WORD-ALIVE, B3
+/// `ALIVE-LIVE`). Hash-consing gives it for every arena `intern` built; it is checked because the
+/// hash table's probe is not proved. A bitmap over the keys; a key above `MAX_NODES` is refused.
+#[allow(clippy::slow_vector_initialization)] // `Vec::resize`: in the Aeneas stdlib, `vec!` is not.
+fn val_keys_distinct(ar: &Arena) -> bool {
+    use crate::ssa_sym::sym::MAX_NODES;
+    let mut bits: Vec<u64> = Vec::new();
+    bits.resize(MAX_NODES / 64 + 1, 0);
+    let mut ok = true;
+    let mut i = 0usize;
+    while i < ar.nodes.len() && ok {
+        if let Node::Val(key) = ar.nodes[i] {
+            let kk = key as usize;
+            if kk > MAX_NODES {
+                ok = false;
+            } else {
+                let w = kk / 64;
+                let m = 1u64 << (kk % 64);
+                if bits[w] & m != 0 {
+                    ok = false;
+                } else {
+                    bits[w] |= m;
+                }
+            }
+        }
+        i += 1;
+    }
     ok
 }
 
@@ -860,6 +903,39 @@ pub fn reg_leaves_ok(ar: &Arena, roles: &[u32]) -> bool {
                     ok = false;
                 }
             }
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// `n` is not a `Literal` node, or names a literal of `lits`.
+fn lit_leaf_ok(n: Node, lits: &[u32]) -> bool {
+    if let Node::Literal(l) = n {
+        let mut found = false;
+        let mut j = 0;
+        while j < lits.len() {
+            if lits[j] == l {
+                found = true;
+            }
+            j += 1;
+        }
+        found
+    } else {
+        true
+    }
+}
+
+/// Every literal address `Literal(n)` of the arena is of `lits`, the literals the function's code
+/// takes the address of (LITS-IN). `certcheck_word::wexpand` interns `Literal(n)` for any source
+/// literal; one no code takes the address of has no symbol in the image, so no address, and its
+/// node would name a word that means nothing.
+pub fn lit_leaves_ok(ar: &Arena, lits: &[u32]) -> bool {
+    let mut ok = true;
+    let mut i = 0usize;
+    while i < ar.nodes.len() {
+        if !lit_leaf_ok(ar.nodes[i], lits) {
+            ok = false;
         }
         i += 1;
     }
@@ -2615,6 +2691,22 @@ mod tests {
         SymStep { kind, writes, fails: NONE, exit: NONE, next }
     }
 
+    /// LITS-IN: a `Literal` node passes only when the code takes that literal's address.
+    #[test]
+    fn literal_nodes_are_the_functions_own() {
+        let mut ar = Arena::new();
+        ar.imm(5);
+        ar.intern(Node::LitC(5));
+        assert!(lit_leaves_ok(&ar, &[]));
+        ar.intern(Node::Literal(5));
+        assert!(!lit_leaves_ok(&ar, &[]));
+        assert!(!lit_leaves_ok(&ar, &[4, 6]));
+        assert!(lit_leaves_ok(&ar, &[4, 5]));
+        ar.intern(Node::Literal(6));
+        assert!(!lit_leaves_ok(&ar, &[5]));
+        assert!(lit_leaves_ok(&ar, &[6, 5]));
+    }
+
     /// `arena_facts_ok`: a built arena passes; a kid at or above its node, two `Fresh` nodes
     /// with one key, or a key past `MAX_NODES` fails.
     #[test]
@@ -2646,6 +2738,21 @@ mod tests {
         let (mut far, _) = built();
         far.nodes.push(Node::Fresh(u32::MAX));
         assert!(!arena_facts_ok(&far));
+
+        // Two `Val` nodes with one key; `intern` returns the node it made before, also after the
+        // table grew.
+        let (mut vals, _) = built();
+        let v = vals.val(7);
+        for k in 0..3000 {
+            vals.val(k);
+        }
+        assert_eq!(vals.val(7), v);
+        assert!(!vals.overflow && arena_facts_ok(&vals));
+        vals.nodes.push(Node::Val(7));
+        assert!(!arena_facts_ok(&vals));
+        let (mut far_val, _) = built();
+        far_val.nodes.push(Node::Val(u32::MAX));
+        assert!(!arena_facts_ok(&far_val));
 
         // A slot the shape reads may not be `NONE` (LV, P1 12-16 04:10; Lean `Arena.WF`).
         let (mut half_add, a) = built();
@@ -3579,6 +3686,23 @@ mod tests {
         let eq = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), hl, hdr));
         branch_facts(&mut ar, &mut st6, eq, true);
         assert_eq!(st6.sizes, alloc::vec![(t, 3)]);
+        // No size without the base's boxed tag, for another epoch's header, or for a header that is
+        // not a tuple's.
+        let mut st7 = MState::new();
+        branch_facts(&mut ar, &mut st7, eq, true);
+        assert!(st7.sizes.is_empty());
+        let mut st8 = MState::new();
+        st8.tags.push((t, crate::abi::TAG_PRIMARY_BOXED));
+        st8.epoch = 1;
+        branch_facts(&mut ar, &mut st8, eq, true);
+        assert!(st8.sizes.is_empty());
+        let fl = ar.imm(crate::abi::make_header(crate::abi::HDR_FLOAT, 1));
+        let eqf = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), hl, fl));
+        st8.epoch = 0;
+        branch_facts(&mut ar, &mut st8, eqf, true);
+        assert!(st8.sizes.is_empty());
+        branch_facts(&mut ar, &mut st8, eq, true);
+        assert_eq!(st8.sizes, alloc::vec![(t, 3)]);
     }
 
     /// A collection keeps the tag / term / size facts of root values and GC-stable words only: a fact
@@ -4263,7 +4387,7 @@ mod tests {
 
 pub use path_check::{
     barrier_key, bif_first, check_function_cut, check_mach, check_mach_listed, check_program_cut, csr_slots_of, cut_abi, cut_arg_loc,
-    cut_args_fit, cut_header, instr_sym as instr_sym_mach, Abi, CUT_ABI, CUT_EXPORT_ARITY, CUT_HEADER, CUT_LITERAL_LEA, CUT_MAX_FUNCS, CUT_NO_CERT,
+    cut_args_fit, cut_header, instr_sym as instr_sym_mach, Abi, CUT_ABI, CUT_EXPORT_ARITY, CUT_HEADER, CUT_LITERAL_LEA, CUT_LITERAL_UNLINKED, CUT_MAX_FUNCS, CUT_NO_CERT,
     CUT_NO_SEGMENTS,
 };
 
@@ -4535,6 +4659,27 @@ mod path_check {
         epoch: u32,
     }
 
+    /// The path's literals of epoch `ep`: the set its boundary found (`P.lits_ep`), or for the
+    /// path's last epoch, which has no boundary, `ps.lits`. A word of epoch `ep` is expanded
+    /// under these only: a literal of a later epoch is about words a collection has since moved.
+    fn lits_at(ps: &P, ep: u32) -> Lits {
+        let mut out = Lits::new();
+        out.v = ps.lits.v.clone();
+        let mut i = 0;
+        while i < ps.lits_ep.len() {
+            if ps.lits_ep[i].0 == ep {
+                out.v = ps.lits_ep[i].1.clone();
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// Was a literal of epoch `ep` taken before the next unpaired barrier?
+    fn before_next_bar(ps: &P, ep: u32) -> bool {
+        ps.next_bar >= ps.bars.len() || ep <= ps.bars[ps.next_bar].epoch
+    }
+
     /// Per path: the src environment (value → node), which values the start contract makes
     /// readable, the tgt literals by step, the tgt barriers.
     struct P {
@@ -4542,6 +4687,9 @@ mod path_check {
         readable: Vec<bool>,
         lits: Lits,
         lit_at: Vec<(u32, u32, bool, u32)>,
+        /// `(epoch, literals)`: `lits` as each epoch's boundary (a `Gc` step or a barrier) found
+        /// it, before `filter_lits` (`lits_at`).
+        lits_ep: Vec<(u32, Vec<(u32, bool)>)>,
         bars: Vec<Bar>,
         next_bar: usize,
         next_pair: usize,
@@ -4985,6 +5133,9 @@ mod path_check {
     /// thunk's (the asserted equality below keeps the two together).
     pub const CUT_MAX_FUNCS: usize = 4294967271;
     const _: () = assert!(CUT_MAX_FUNCS == crate::abi_names::native_thunk::NativeThunk::FIRST_FUNC_ID as usize);
+    /// Refusal code of `check_program_cut` when the checked arena has a literal address
+    /// (`Node::Literal(n)`) the function's code never takes (`lit_leaves_ok`, LITS-IN).
+    pub const CUT_LITERAL_UNLINKED: u8 = 77;
 
     /// Do all `nparams` BEAM arguments have an entry location the contract format names (one of
     /// `ri.args`, else an x-register word of the process context)?
@@ -5040,7 +5191,7 @@ mod path_check {
     /// exactly the producer's cut labels, and `check_mach` must return `VALID`.
     ///
     /// `(fi, code)` of the first function refused (`code` a `check_mach` code or one of
-    /// `CUT_LITERAL_LEA` / `CUT_STRUCT` / `CUT_NO_SEGMENTS` / `CUT_NO_CERT` / `CUT_ABI` / `CUT_HEADER` /
+    /// `CUT_LITERAL_LEA` / `CUT_LITERAL_UNLINKED` / `CUT_STRUCT` / `CUT_NO_SEGMENTS` / `CUT_NO_CERT` / `CUT_ABI` / `CUT_HEADER` /
     /// `CUT_EXPORT_ARITY`); `(n, VALID)` when all `n` are accepted.
     pub fn check_program_cut(
         low: &crate::lower_rt::LowProgram,
@@ -5201,7 +5352,16 @@ mod path_check {
         // facts from the witness.
         let mut vals: Vec<crate::witness::ValFact> = Vec::new();
         vals.resize(f.val_types.len(), crate::witness::ValFact::Any);
-        check_mach(&mut ar, f, &vals, &out.segs, cert, &abi)
+        let code = check_mach(&mut ar, f, &vals, &out.segs, cert, &abi);
+        if code != VALID {
+            return code;
+        }
+        // On the final arena, like `check_mach`'s own `arena_facts_ok`; here because only this
+        // function has the Mach code.
+        if !lit_leaves_ok(&ar, &crate::mach_verify::cert::literal_leas(mf)) {
+            return CUT_LITERAL_UNLINKED;
+        }
+        VALID
     }
 
     /// The listed paths only (format, entry and each listed path's walk), **not a verdict**: a
@@ -5512,6 +5672,7 @@ mod path_check {
             readable: Vec::new(),
             lits: Lits::new(),
             lit_at: Vec::new(),
+            lits_ep: Vec::new(),
             bars: Vec::new(),
             next_bar: 0,
             next_pair: 0,
@@ -5893,7 +6054,8 @@ mod path_check {
     }
 
     /// The instruction at src step `ss` of the certificate's src path (`src_walk`'s numbering:
-    /// one step per row, then one for the terminator); `None` for a terminator or past the path.
+    /// one step per row, then one for the terminator; a block left at its failure row stops there);
+    /// `None` for a terminator or past the path.
     fn src_row_at(f: &SsaFunction, pc: &crate::certfmt::PathCert, ss: u32) -> Option<(usize, usize)> {
         let mut step: u32 = 0;
         let mut out = None;
@@ -5901,14 +6063,21 @@ mod path_check {
         let mut bi = 0;
         while bi < pc.f_blocks.len() && out.is_none() && !bad {
             let b = pc.f_blocks[bi] as usize;
-            if b >= f.blocks.len() {
+            if b >= f.blocks.len() || bi >= pc.f_arms.len() {
                 bad = true;
             } else {
-                let n = f.blocks[b].instrs.len();
+                // A block left at its failure row takes a step per row up to that one, and none
+                // for its terminator (`src_block`).
+                let fr = failure_row(&f.blocks[b], pc.f_arms[bi]);
+                let left = fr != NONE;
+                let n = if left { fr as usize + 1 } else { f.blocks[b].instrs.len() };
                 if ss >= step && ((ss - step) as usize) < n {
                     out = Some((b, (ss - step) as usize));
                 }
-                step = step.saturating_add(n as u32).saturating_add(1);
+                step = step.saturating_add(n as u32);
+                if !left {
+                    step = step.saturating_add(1);
+                }
             }
             bi += 1;
         }
@@ -5964,6 +6133,7 @@ mod path_check {
                 let prev = alive_at(ps, epoch);
                 let terms = term_subset(ar, &res, &ps.term_res);
                 if finish_barrier(ar, seg, st, step, &res, &terms, cur) {
+                    ps.lits_ep.push((epoch, ps.lits.v.clone()));
                     if barrier_collects(op) {
                         filter_lits(ar, &mut ps.lits, st.epoch, &st.unboxed);
                         ps.gc_epochs.push(st.epoch);
@@ -5985,6 +6155,7 @@ mod path_check {
                 }
             }
             Ev::Gc { step } => {
+                ps.lits_ep.push((st.epoch - 1, ps.lits.v.clone()));
                 filter_lits(ar, &mut ps.lits, st.epoch, &st.unboxed);
                 if !bifcmp_step(seg, step) {
                     ps.gc_epochs.push(st.epoch);
@@ -6276,6 +6447,9 @@ mod path_check {
                     Some(x) => x,
                     None => return false,
                 };
+                if !before_next_bar(ps, ep) {
+                    return false;
+                }
                 let pre = match premises(ps, px, first, count, ep) {
                     Some(l) => l,
                     None => return false,
@@ -6335,6 +6509,9 @@ mod path_check {
             Some(x) => x.2,
             None => return None,
         };
+        if !before_next_bar(ps, ep) {
+            return None;
+        }
         let end = (first as usize).saturating_add(count as usize);
         if end > px.derive_steps.len() {
             return None;
@@ -6897,8 +7074,9 @@ mod path_check {
             _ => return false,
         };
         let alive = alive_at(ps, ep);
-        let wa = wexpand(ar, &ps.lits, &alive, a, ep, work);
-        let wb = if b == NONE { NONE } else { wexpand(ar, &ps.lits, &alive, b, ep, work) };
+        let now = lits_at(ps, ep);
+        let wa = wexpand(ar, &now, &alive, a, ep, work);
+        let wb = if b == NONE { NONE } else { wexpand(ar, &now, &alive, b, ep, work) };
         if wa == NONE || (b != NONE && wb == NONE) {
             return false;
         }
@@ -7265,8 +7443,17 @@ mod path_check {
                     if v == NONE {
                         return RowOut::Bad(CC_UNLISTED);
                     }
+                    // SEND-TYPE: the def's later uses read the message's node, so its lane must be the
+                    // def's own.
+                    if !same_val_type(f, *dst, *msg) {
+                        return RowOut::Bad(CC_SYNC);
+                    }
                     ps.env[dst.0 as usize] = v;
                     return RowOut::Next;
+                }
+                // SRC-ROW-AT-DST: each result is this row's own `Val(dst)`, not another row's.
+                if !results_are_dsts(ar, &s.defs, &res) {
+                    return RowOut::Bad(CC_SYNC);
                 }
                 let mut d = 0;
                 while d < s.defs.len() {
@@ -7275,6 +7462,35 @@ mod path_check {
                 }
                 RowOut::Next
             }
+        }
+    }
+
+    /// Do values `a` and `b` of `f` have the same type?
+    fn same_val_type(f: &SsaFunction, a: ValId, b: ValId) -> bool {
+        let ai = a.0 as usize;
+        let bi = b.0 as usize;
+        ai < f.val_types.len() && bi < f.val_types.len() && f.val_types[ai] == f.val_types[bi]
+    }
+
+    /// Is each of a paired barrier's results `res` the leaf `Val(dst)` of the row's destination it is
+    /// bound to? The path's start named them from the certificate's pairs (`paired_results`); a
+    /// result of another row, or an unpaired barrier's fresh word, has another meaning and lane.
+    /// `res` has as many entries as `defs`.
+    fn results_are_dsts(ar: &Arena, defs: &[(ValId, u32)], res: &[u32]) -> bool {
+        let mut ok = true;
+        let mut d = 0;
+        while d < defs.len() && ok {
+            ok = is_val_of(ar, res[d], defs[d].0);
+            d += 1;
+        }
+        ok
+    }
+
+    /// Is node `n` the leaf of value `v`? (A helper outside the loop, for Aeneas.)
+    fn is_val_of(ar: &Arena, n: u32, v: ValId) -> bool {
+        match ar.get(n) {
+            Node::Val(u) => u == v.0,
+            _ => false,
         }
     }
 
@@ -7320,7 +7536,10 @@ mod path_check {
         if v == NONE {
             NONE
         } else {
-            vword_at(ar, ps, v, epoch, work)
+            // `W_ALLOC` never applies here: a barrier's epoch is before the path's last one.
+            let alive = alive_at(ps, epoch);
+            let now = lits_at(ps, epoch);
+            wexpand(ar, &now, &alive, v, epoch, work)
         }
     }
 
@@ -8501,6 +8720,7 @@ mod path_check {
                 readable: alloc::vec![true; f.val_types.len()],
                 lits: Lits::new(),
                 lit_at: alloc::vec![(4, eq, true, 0), (9, eq, true, 1)],
+                lits_ep: Vec::new(),
                 bars: Vec::new(),
                 next_bar: 0,
                 next_pair: 0,
@@ -8569,6 +8789,7 @@ mod path_check {
                 readable: alloc::vec![true; f.val_types.len()],
                 lits: Lits::new(),
                 lit_at: Vec::new(),
+                lits_ep: Vec::new(),
                 bars: Vec::new(),
                 next_bar: 0,
                 next_pair: 0,
@@ -8983,6 +9204,114 @@ mod path_check {
             }
         }
 
+        /// EVENT-STEP (LV): `if a < b { f(x) } else { f(x) }` against `f(x); test a < b`: the source
+        /// must be decided before the event; a target literal taken after it does not decide it.
+        #[test]
+        fn ev_decision_after_the_barrier_is_refused() {
+            let bif = |id: u32, d: u32| SsaBlock {
+                id: BlockId(id),
+                params: Vec::new(),
+                instrs: alloc::vec![SsaInstr::CallBif { dst: ValId(d), mod_atom: 0, fun_atom: 1, args: alloc::vec![ValId(0)], exc: None }],
+                term: SsaTerm::Return(alloc::vec![ValId(d)]),
+            };
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0), ValId(1), ValId(2)],
+                instrs: alloc::vec![SsaInstr::CmpLt { dst: ValId(3), lhs: ValId(1), rhs: ValId(2) }],
+                term: SsaTerm::Branch { cond: ValId(3), then_bb: BlockId(1), then_args: Vec::new(), else_bb: BlockId(2), else_args: Vec::new() },
+            };
+            let f = func(alloc::vec![b0, bif(1, 4), bif(2, 5)], alloc::vec![ValType::Term, ValType::I64, ValType::I64, ValType::Bool, ValType::Term, ValType::Term]);
+            let run = |test_first: bool| {
+                let mut ar = Arena::new();
+                let r0 = ar.intern(in_reg(0));
+                let r1 = ar.intern(in_reg(1));
+                let r2 = ar.intern(in_reg(2));
+                let cmp = ar.intern(Node::Sub(r1, r2));
+                let fl = ar.intern(in_flags());
+                let cond = ar.intern(Node::SetCC(cond_code(Cond::Lt), fl, fl));
+                let ph = ar.imm(0);
+                let call = |next: u32| {
+                    st(
+                        StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![0, 1], args: alloc::vec![r0], roots: Vec::new() },
+                        alloc::vec![Write { loc: Loc::Reg(0), val: ph }, Write { loc: Loc::Flags, val: NONE }],
+                        next,
+                    )
+                };
+                let test = |next: u32| st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], next);
+                let ret = || SegEnd::Return { vals: alloc::vec![r0] };
+                let end = || st(StepKind::End, Vec::new(), NONE);
+                let (steps, ends, bars, lit) = if test_first {
+                    let s = alloc::vec![test(1), st(StepKind::Branch { cond, then_step: 2, else_step: 4 }, Vec::new(), NONE), call(3), end(), call(5), end()];
+                    (s, alloc::vec![(3, ret()), (5, ret())], [2, 4], 1)
+                } else {
+                    let s = alloc::vec![call(1), test(2), st(StepKind::Branch { cond, then_step: 3, else_step: 4 }, Vec::new(), NONE), end(), end()];
+                    (s, alloc::vec![(3, ret()), (4, ret())], [0, 0], 2)
+                };
+                let path = |arm: u32| PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![arm], f_blocks: alloc::vec![0, arm + 1], f_arms: alloc::vec![arm, 0], end: PathEnd::Exit };
+                let ext = |arm: usize| {
+                    let mut p = px(alloc::vec![Decision::FromTgtWord { step: lit, rule: W_I64_CMP, first: 0, count: 0 }]);
+                    p.pairs = alloc::vec![(bars[arm], 2)];
+                    p
+                };
+                let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+                let cert = Cert {
+                    cut: CutCert {
+                        cuts: alloc::vec![(0, 0)],
+                        paths: alloc::vec![path(0), path(1)],
+                        inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                        pure: Vec::new(),
+                    },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term), (MachLoc::Reg(1), val(1)), (MachLoc::Reg(2), val(2))])],
+                    paths: alloc::vec![ext(0), ext(1)],
+                    cut_rank: alloc::vec![0],
+                };
+                let mut a3 = bif_abi();
+                a3.arg_locs = alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1), MachLoc::Reg(2)];
+                check_mach(&mut ar, &f, &any_facts(&f), &[Segment { steps, ends }], &cert, &a3)
+            };
+            assert_eq!(run(true), VALID);
+            assert_eq!(run(false), CC_DECIDE);
+        }
+
+        /// CUT-PAIR-ROW: `src_row_at` numbers the src steps as `src_walk` does. A block left at its
+        /// failure row takes a step per row up to that row and none for its terminator.
+        #[test]
+        fn src_row_at_counts_a_block_left_at_its_failure_row() {
+            let add = SsaInstr::Add { dst: ValId(2), lhs: ValId(0), rhs: ValId(1), overflow: Some(BlockId(1)) };
+            let call = |d: u32| SsaInstr::CallBif { dst: ValId(d), mod_atom: 0, fun_atom: 1, args: alloc::vec![ValId(0)], exc: None };
+            let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0), ValId(1)], instrs: alloc::vec![add, call(3)], term: SsaTerm::Return(alloc::vec![ValId(3)]) };
+            let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: alloc::vec![call(4), call(5)], term: SsaTerm::Return(alloc::vec![ValId(5)]) };
+            let f = func(alloc::vec![b0, b1], alloc::vec![ValType::I64, ValType::I64, ValType::I64, ValType::Term, ValType::Term, ValType::Term]);
+            let path = |f_blocks: Vec<u32>, f_arms: Vec<u32>| PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks, f_arms, end: PathEnd::Exit };
+            // Arm 0 of block 0 is the failure of its row 0; the walk is then at step 1.
+            let fails = path(alloc::vec![0, 1], alloc::vec![0, 0]);
+            assert_eq!(src_row_at(&f, &fails, 0), Some((0, 0)));
+            assert_eq!(src_row_at(&f, &fails, 1), Some((1, 0)));
+            assert_eq!(src_row_at(&f, &fails, 2), Some((1, 1)));
+            assert_eq!(src_row_at(&f, &fails, 3), None);
+            // Arm 1 of block 0 is its terminator: every row, then one step.
+            let through = path(alloc::vec![0, 1], alloc::vec![1, 0]);
+            assert_eq!(src_row_at(&f, &through, 1), Some((0, 1)));
+            assert_eq!(src_row_at(&f, &through, 2), None);
+            assert_eq!(src_row_at(&f, &through, 3), Some((1, 0)));
+        }
+
+        /// SRC-ROW-AT-DST: a row binds only its own `Val(dst)` leaves.
+        #[test]
+        fn a_row_binds_its_own_results_only() {
+            let mut ar = Arena::new();
+            let own = ar.val(4);
+            let other = ar.val(5);
+            let fresh = ar.fresh();
+            let defs = [(ValId(4), NONE)];
+            assert!(results_are_dsts(&ar, &defs, &[own]));
+            assert!(!results_are_dsts(&ar, &defs, &[other]));
+            assert!(!results_are_dsts(&ar, &defs, &[fresh]));
+            assert!(results_are_dsts(&ar, &[(ValId(4), NONE), (ValId(5), NONE)], &[own, other]));
+            assert!(!results_are_dsts(&ar, &[(ValId(4), NONE), (ValId(5), NONE)], &[own, own]));
+            assert!(results_are_dsts(&ar, &[], &[]));
+        }
+
         #[test]
         fn tail_bif_is_a_barrier_then_its_return() {
             let f = bif_fn(0, 1, true);
@@ -9217,6 +9546,12 @@ mod path_check {
             let mut ar4 = Arena::new();
             let result = seg(&mut ar4, B_SEND, 0, 1, 0);
             assert_eq!(check_mach(&mut ar4, &f, &any_facts(&f), &[result], &cert, &two), CC_END);
+            // The send's value is of the message's type: a def of another type is refused.
+            let mut g = f.clone();
+            g.val_types[2] = ValType::I64;
+            let mut ar5 = Arena::new();
+            let mistyped = seg(&mut ar5, B_SEND, 0, 1, 1);
+            assert_eq!(check_mach(&mut ar5, &g, &any_facts(&g), &[mistyped], &cert, &two), CC_SYNC);
         }
 
         /// `f(x, y) -> {x, y}` (`MakeTuple`), the target allocating it at the heap top r13.

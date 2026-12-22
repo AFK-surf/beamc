@@ -2225,7 +2225,7 @@ lead 12-19 00:26: stated per run, never over every arena / environment). Their o
 * `NoOvfSem`: V2's `Walk.opaqueFlagsCond_add` / `_sub` (B3 discharges it).
 
 All four are OPEN under one row, WEXPAND-SIDE-AT (`PER_PROCESS_GAPS`). `RunOk.Ok` does not carry
-them: a rule's user supplies them for the run (for `ps.lits` and for `pre`). Since `Good` asks
+them: a rule's user supplies them for the run (for `lits_at ps ep` and for `pre`). Since `Good` asks
 `LiveVals` of the expanded node (not `LiveSub` of the result word), the `LitC` and `Fresh` rows get
 no liveness at all: their owners prove them from the environment correspondence (`E.literal` /
 `E.fresh` against `V`), not from `PathVal.value`.

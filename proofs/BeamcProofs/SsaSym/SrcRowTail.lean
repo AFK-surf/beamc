@@ -152,11 +152,20 @@ def certcheck_mach.path_check.srcTail
                   ok (certcheck_mach.path_check.RowOut.Bad
                     certcheck.CC_SYNC, ar3, ps1, work1)
                 else
-                  let ps2 ←
-                    certcheck_mach.path_check.src_row_loop0 ps1
-                      s3.defs r 0#usize
-                  ok (certcheck_mach.path_check.RowOut.Next, ar3, ps2,
-                    work1)
+                  let s4 := alloc.vec.Vec.deref s3.defs
+                  let s5 := alloc.vec.Vec.deref r
+                  let b3 ←
+                    certcheck_mach.path_check.results_are_dsts ar3 s4 s5
+                  if b3
+                  then
+                    let ps2 ←
+                      certcheck_mach.path_check.src_row_loop0 ps1
+                        s3.defs r 0#usize
+                    ok (certcheck_mach.path_check.RowOut.Next, ar3, ps2,
+                      work1)
+                  else
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      certcheck.CC_SYNC, ar3, ps1, work1)
       | BeamcCore.Opt.ssa_sym.ssa.Kind.Effect =>
         if takes
         then
@@ -188,11 +197,20 @@ def certcheck_mach.path_check.srcTail
                   ok (certcheck_mach.path_check.RowOut.Bad
                     certcheck.CC_SYNC, ar3, ps1, work1)
                 else
-                  let ps2 ←
-                    certcheck_mach.path_check.src_row_loop1 ps1
-                      s3.defs r 0#usize
-                  ok (certcheck_mach.path_check.RowOut.Next, ar3, ps2,
-                    work1)
+                  let s4 := alloc.vec.Vec.deref s3.defs
+                  let s5 := alloc.vec.Vec.deref r
+                  let b3 ←
+                    certcheck_mach.path_check.results_are_dsts ar3 s4 s5
+                  if b3
+                  then
+                    let ps2 ←
+                      certcheck_mach.path_check.src_row_loop1 ps1
+                        s3.defs r 0#usize
+                    ok (certcheck_mach.path_check.RowOut.Next, ar3, ps2,
+                      work1)
+                  else
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      certcheck.CC_SYNC, ar3, ps1, work1)
       | BeamcCore.Opt.ssa_sym.ssa.Kind.Marker =>
         if takes
         then
@@ -354,14 +372,21 @@ def certcheck_mach.path_check.srcTailSend
                       ok (certcheck_mach.path_check.RowOut.Bad
                         certcheck.CC_UNLISTED, ar4, ps1, work1)
                     else
-                      let i2 ← lift (UScalar.cast .Usize dst)
-                      let (_, index_mut_back) ←
-                        alloc.vec.Vec.index_mut
-                          (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                          ps1.env i2
-                      let v1 := index_mut_back v
-                      ok (certcheck_mach.path_check.RowOut.Next, ar4,
-                        { ps1 with env := v1 }, work1)
+                      let b3 ←
+                        certcheck_mach.path_check.same_val_type f dst msg
+                      if b3
+                      then
+                        let i2 ← lift (UScalar.cast .Usize dst)
+                        let (_, index_mut_back) ←
+                          alloc.vec.Vec.index_mut
+                            (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                            ps1.env i2
+                        let v1 := index_mut_back v
+                        ok (certcheck_mach.path_check.RowOut.Next, ar4,
+                          { ps1 with env := v1 }, work1)
+                      else
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_SYNC, ar4, ps1, work1)
       | BeamcCore.Opt.ssa_sym.ssa.Kind.Effect =>
         if takes
         then
@@ -405,14 +430,21 @@ def certcheck_mach.path_check.srcTailSend
                       ok (certcheck_mach.path_check.RowOut.Bad
                         certcheck.CC_UNLISTED, ar4, ps1, work1)
                     else
-                      let i2 ← lift (UScalar.cast .Usize dst)
-                      let (_, index_mut_back) ←
-                        alloc.vec.Vec.index_mut
-                          (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                          ps1.env i2
-                      let v1 := index_mut_back v
-                      ok (certcheck_mach.path_check.RowOut.Next, ar4,
-                        { ps1 with env := v1 }, work1)
+                      let b3 ←
+                        certcheck_mach.path_check.same_val_type f dst msg
+                      if b3
+                      then
+                        let i2 ← lift (UScalar.cast .Usize dst)
+                        let (_, index_mut_back) ←
+                          alloc.vec.Vec.index_mut
+                            (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                            ps1.env i2
+                        let v1 := index_mut_back v
+                        ok (certcheck_mach.path_check.RowOut.Next, ar4,
+                          { ps1 with env := v1 }, work1)
+                      else
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_SYNC, ar4, ps1, work1)
       | BeamcCore.Opt.ssa_sym.ssa.Kind.Marker =>
         if takes
         then
