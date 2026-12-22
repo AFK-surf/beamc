@@ -243,7 +243,8 @@ theorem all_tested_site (p : PlacedAt runtime core real lifted folded entry s t 
   have blocksA : after.blocks.val =
       tested.blocks.val.set cont.val ({ contRow with instrs := tailInstrs } : ssa.SsaBlock) :=
     (congrArg (fun st : FnLift => st.blocks.val) writeKept).trans emittedBlocks
-  have closedAt : after.blocks.val[p.site.current.val]? = some ({ readRow with instrs := instrs,
+  have closedAt : after.blocks.val[p.site.current.val]? = some ({ readRow with
+      instrs := instrs,
       term := .Branch cond cont (alloc.vec.Vec.new ssa.ValId) failureB failureArgs } : ssa.SsaBlock) := by
     rw [blocksA, List.getElem?_set_ne (fun same => contNe (UScalar.eq_of_val_eq same))]
     exact closedT

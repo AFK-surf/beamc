@@ -300,7 +300,8 @@ theorem guard_fail_arm {runtime : Runtime World} {source : LiftGuard.SourceProgr
     {instruction : ssa.SsaInstr} {instrs : alloc.vec.Vec ssa.SsaInstr} {cont : U32}
     (appended : instrs.val = readRow.instrs.val ++ [instruction])
     (noEdge : ssa.verify.instr_edge instruction = ok none)
-    (closedAt : after.blocks.val[site.current.val]? = some ({ readRow with instrs := instrs,
+    (closedAt : after.blocks.val[site.current.val]? = some ({ readRow with
+      instrs := instrs,
       term := .Branch cond cont (alloc.vec.Vec.new ssa.ValId) failureB failureArgs } : ssa.SsaBlock))
     (contVal : cont.val = readState.blocks.val.length) (moved : after.cur = some cont)
     {contRow : ssa.SsaBlock} (contAt : after.blocks.val[cont.val]? = some contRow)
@@ -441,7 +442,8 @@ theorem guard_arms_process {runtime : Runtime World} {source : LiftGuard.SourceP
     {instruction : ssa.SsaInstr} {instrs : alloc.vec.Vec ssa.SsaInstr} {cont : U32}
     (appended : instrs.val = readRow.instrs.val ++ [instruction])
     (noEdge : ssa.verify.instr_edge instruction = ok none)
-    (closedAt : after.blocks.val[site.current.val]? = some ({ readRow with instrs := instrs,
+    (closedAt : after.blocks.val[site.current.val]? = some ({ readRow with
+      instrs := instrs,
       term := .Branch cond cont (alloc.vec.Vec.new ssa.ValId) failureB failureArgs } : ssa.SsaBlock))
     (contVal : cont.val = readState.blocks.val.length) (moved : after.cur = some cont)
     {contRow : ssa.SsaBlock} (contAt : after.blocks.val[cont.val]? = some contRow)
@@ -597,7 +599,8 @@ theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {instruction : ssa.SsaInstr} {instrs : alloc.vec.Vec ssa.SsaInstr} {cont : U32}
     (appended : instrs.val = readRow.instrs.val ++ [instruction])
     (noEdge : ssa.verify.instr_edge instruction = ok none)
-    (closedAt : after.blocks.val[site.current.val]? = some ({ readRow with instrs := instrs,
+    (closedAt : after.blocks.val[site.current.val]? = some ({ readRow with
+      instrs := instrs,
       term := .Branch cond cont (alloc.vec.Vec.new ssa.ValId) failureB failureArgs } : ssa.SsaBlock))
     (contVal : cont.val = readState.blocks.val.length) (moved : after.cur = some cont)
     {contRow : ssa.SsaBlock} (contAt : after.blocks.val[cont.val]? = some contRow)
