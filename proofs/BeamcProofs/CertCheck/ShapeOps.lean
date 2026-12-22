@@ -54,6 +54,9 @@ theorem gate {b ok1 ok2 : Bool} (h : (if b = true then ok ok1 else ok false : Re
   · intro ht; subst ht; simp at h
   · intro ht; subst ht; exact ⟨rfl, by simpa using h⟩
 
+theorem slice_len_eq {α : Type} (xs : Slice α) : (Slice.len xs).val = xs.val.length := by
+  rw [Slice.len_val]; rfl
+
 /-- One test per element of a slice. -/
 theorem scan_slice {α : Type} {xs : Slice α} {f : α → Result Bool}
     {body : Usize × Bool → Result (ControlFlow (Usize × Bool) Bool)}
@@ -99,8 +102,23 @@ theorem scan_slice {α : Type} {xs : Slice α} {f : α → Result Bool}
     · cases Result.ok_injective hd
       refine ⟨rfl, ?_⟩
       have : ¬ k.val < (Slice.len xs).val := hge
-      rw [Slice.len_val] at this
+      rw [slice_len_eq] at this
       omega
+
+/-- One test per op of a function. -/
+theorem scan_ops {ops : alloc.vec.Vec mach.MachOp} {f : mach.MachOp → Result Bool}
+    {body : Usize × Bool → Result (ControlFlow (Usize × Bool) Bool)}
+    (hb : ∀ k ok1, body (k, ok1) =
+      (if k < Slice.len (alloc.vec.Vec.deref ops) then do
+        let mo ← Slice.index_usize (alloc.vec.Vec.deref ops) k
+        let b ← f mo
+        let ok2 ← if b = true then ok ok1 else ok false
+        let k1 ← k + 1#usize
+        ok (cont (k1, ok2))
+      else ok (done ok1)))
+    (h : loop body (0#usize, true) = ok true) {q : Nat} {op : mach.MachOp}
+    (hop : ops.val[q]? = some op) : f op = ok true :=
+  scan_slice hb h q op (by rw [BeamcProofs.Ssa.deref_val]; exact hop)
 
 /-! ## `cut_shape_why`: all of 102 to 115 -/
 
@@ -175,22 +193,28 @@ theorem shapeAcc_of_why {target : Target} {nfuncs : Usize} {x : RFx}
 
 /-! ## 107, 108, 109, 111 -/
 
+/-- The ops 108 refuses for their arithmetic. -/
+def ArithOp : mach.MachOp → Prop
+  | .DivRem _ | .FloatBin _ _ _ _ | .FloatSqrt _ _ | .FloatNeg _ _ | .FloatToInt _ _ => True
+  | _ => False
+
 /-- 108: no division and no float arithmetic. -/
-theorem ShapeAcc.op_supported {target : Target} {nfuncs : Usize} {x : RFx}
+theorem ShapeAcc.no_arith {target : Target} {nfuncs : Usize} {x : RFx}
     (a : ShapeAcc target nfuncs x) {k : Nat} {op : mach.MachOp} (hk : x.mf.ops.val[k]? = some op) :
-    match op with
-    | .DivRem _ | .FloatBin _ _ _ _ | .FloatSqrt _ _ | .FloatNeg _ _ | .FloatToInt _ _ => False
-    | _ => True := by
-  have h := scan_slice (xs := alloc.vec.Vec.deref x.mf.ops)
-    (f := BeamcCore.CertCheck.mach_verify.cert.op_supported) (fun _ _ => rfl) a.supported k op hk
-  cases op <;> first | trivial | (cases Result.ok_injective h)
+    ¬ ArithOp op := by
+  have h := scan_ops (f := BeamcCore.CertCheck.mach_verify.cert.op_supported) (fun _ _ => rfl)
+    a.supported hk
+  intro hu
+  cases op <;> first
+    | exact hu
+    | (unfold BeamcCore.CertCheck.mach_verify.cert.op_supported at h; simp at h)
 
 /-- 109: an indexed load reads 1, 2, 4 or 8 bytes. -/
 theorem ShapeAcc.load_size {target : Target} {nfuncs : Usize} {x : RFx}
     (a : ShapeAcc target nfuncs x) {k : Nat} {d b i sz : U8}
     (hk : x.mf.ops.val[k]? = some (.LoadIdx d b i sz)) : LoadIdxSize sz := by
-  have h := scan_slice (xs := alloc.vec.Vec.deref x.mf.ops)
-    (f := BeamcCore.CertCheck.mach_verify.cert.load_size_ok) (fun _ _ => rfl) a.sizes k _ hk
+  have h := scan_ops
+    (f := BeamcCore.CertCheck.mach_verify.cert.load_size_ok) (fun _ _ => rfl) a.sizes hk
   unfold BeamcCore.CertCheck.mach_verify.cert.load_size_ok at h
   dsimp only at h
   unfold LoadIdxSize
@@ -214,7 +238,8 @@ theorem ShapeAcc.last {target : Target} {nfuncs : Usize} {x : RFx} (a : ShapeAcc
   have h := a.ends
   unfold BeamcCore.CertCheck.mach_verify.cert.ends_ok at h
   dsimp only at h
-  have hl : (Slice.len (alloc.vec.Vec.deref x.mf.ops)).val = x.mf.ops.val.length := Slice.len_val _
+  have hl : (Slice.len (alloc.vec.Vec.deref x.mf.ops)).val = x.mf.ops.val.length := by
+    rw [slice_len_eq, BeamcProofs.Ssa.deref_val]
   rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨hn, h⟩
   · simp at h
   have hpos : 0 < x.mf.ops.val.length := by
@@ -229,8 +254,10 @@ theorem ShapeAcc.last {target : Target} {nfuncs : Usize} {x : RFx} (a : ShapeAcc
     omega
   obtain ⟨mo, hmo, h⟩ := bind_ok_iff.mp h
   obtain ⟨hlt, hv⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo
-  refine ⟨hpos, mo, ?_, ?_⟩
-  · rw [← hiv, List.getElem?_eq_getElem hlt, ← hv]
+  have hat : (alloc.vec.Vec.deref x.mf.ops).val[i.val]? = some mo := by
+    rw [List.getElem?_eq_getElem hlt, ← hv]
+  rw [BeamcProofs.Ssa.deref_val, hiv] at hat
+  refine ⟨hpos, mo, hat, ?_⟩
   · cases mo <;> first | trivial | (cases Result.ok_injective h)
 
 /-- Control does not run off the end: an op that does not end the code has a successor. -/
@@ -247,8 +274,8 @@ theorem ShapeAcc.inside {target : Target} {nfuncs : Usize} {x : RFx} (a : ShapeA
 
 /-! ### 107 -/
 
-/-- The id of a native thunk whose discriminant is `n`. -/
-local macro "thunk_id" n:num : tactic => `(tactic| (
+/-- The id of native thunk `t`, whose discriminant is `d`: `4294967271 + d = r`. -/
+local macro "thunk_id" t:term:max d:term:max r:term:max : tactic => `(tactic| (
   have c25 : ∀ p, (UScalar.cast .U32 (Usize.ofNatCore 25 p) : U32) = 25#u32 := fun p => by
     apply UScalar.eq_of_val_eq
     rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by simp [Usize.ofNatCore] <;> decide)]
@@ -256,32 +283,36 @@ local macro "thunk_id" n:num : tactic => `(tactic| (
   have s1 : (25#u32 - 1#u32 : Result U32) = .ok 24#u32 := rfl
   have s2 : (core.num.U32.MAX - 24#u32 : Result U32) = .ok 4294967271#u32 := by
     first | rfl | (unfold core.num.U32.MAX; rfl) | decide
+  have dv : (IScalar.hcast .U32
+      (BeamcCore.Mach.abi_names.native_thunk.NativeThunk.read_discriminant $t) : U32) = $d := by
+    apply UScalar.eq_of_val_eq
+    rw [IScalar.hcast_val_eq]
+    first
+      | rfl
+      | simp [BeamcCore.Mach.abi_names.native_thunk.NativeThunk.read_discriminant]
+      | (simp [BeamcCore.Mach.abi_names.native_thunk.NativeThunk.read_discriminant]; rfl)
+  have s3 : (4294967271#u32 + $d : Result U32) = .ok $r := rfl
   unfold BeamcCore.CertCheck.abi_names.native_thunk.NativeThunk.func_id
     BeamcCore.CertCheck.abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID
     BeamcCore.CertCheck.abi_names.native_thunk.NativeThunk.ALL
   simp [lift, read_discriminant, Array.to_slice, Slice.len]
-  have dv : ∀ t : BeamcCore.Mach.abi_names.native_thunk.NativeThunk,
-      (BeamcCore.Mach.abi_names.native_thunk.NativeThunk.read_discriminant t).val = $n →
-      (IScalar.hcast .U32 (BeamcCore.Mach.abi_names.native_thunk.NativeThunk.read_discriminant t) : U32).val
-        = $n := by
-    intro t ht
-    rw [IScalar.hcast_val_eq]; simp [ht]
-  simp only [c25, s1, bind_ok, s2]
-  first
-    | rfl
-    | (rw [show (IScalar.hcast .U32 (BeamcCore.Mach.abi_names.native_thunk.NativeThunk.read_discriminant _)
-          : U32) = OfNat.ofNat $n from UScalar.eq_of_val_eq (dv _ rfl)]; rfl)))
+  simp only [c25, s1, bind_ok, s2, dv, s3]))
 
 theorem id_bifDirect : BeamcCore.CertCheck.abi_names.native_thunk.NativeThunk.func_id .CallBifDirect =
-    ok 4294967291#u32 := by thunk_id 20
+    ok 4294967291#u32 := by
+  thunk_id (BeamcCore.Mach.abi_names.native_thunk.NativeThunk.CallBifDirect) (20#u32) (4294967291#u32)
 theorem id_applyMfaPacked : BeamcCore.CertCheck.abi_names.native_thunk.NativeThunk.func_id .ApplyMfaPacked =
-    ok 4294967292#u32 := by thunk_id 21
+    ok 4294967292#u32 := by
+  thunk_id (BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyMfaPacked) (21#u32) (4294967292#u32)
 theorem id_recvNext : BeamcCore.CertCheck.abi_names.native_thunk.NativeThunk.func_id .RecvNext =
-    ok 4294967293#u32 := by thunk_id 22
+    ok 4294967293#u32 := by
+  thunk_id (BeamcCore.Mach.abi_names.native_thunk.NativeThunk.RecvNext) (22#u32) (4294967293#u32)
 theorem id_flatMapPut1 : BeamcCore.CertCheck.abi_names.native_thunk.NativeThunk.func_id .FlatMapPut1 =
-    ok 4294967294#u32 := by thunk_id 23
+    ok 4294967294#u32 := by
+  thunk_id (BeamcCore.Mach.abi_names.native_thunk.NativeThunk.FlatMapPut1) (23#u32) (4294967294#u32)
 theorem id_flatMapGet1 : BeamcCore.CertCheck.abi_names.native_thunk.NativeThunk.func_id .FlatMapGet1 =
-    ok 4294967295#u32 := by thunk_id 24
+    ok 4294967295#u32 := by
+  thunk_id (BeamcCore.Mach.abi_names.native_thunk.NativeThunk.FlatMapGet1) (24#u32) (4294967295#u32)
 
 /-- `is_call_thunk` is the model's `reservedThunk`. -/
 theorem is_call_thunk_ok {f : U32} {b : Bool}
@@ -300,9 +331,9 @@ theorem is_call_thunk_ok {f : U32} {b : Bool}
 theorem ShapeAcc.callFunc {target : Target} {nfuncs : Usize} {x : RFx} (a : ShapeAcc target nfuncs x)
     {k : Nat} {f sp : U32} (hk : x.mf.ops.val[k]? = some (.CallFunc f sp)) :
     f.val < nfuncs.val ∨ (BeamcProofs.Top.reservedThunk f.val).isSome := by
-  have h := scan_slice (xs := alloc.vec.Vec.deref x.mf.ops)
+  have h := scan_ops
     (f := fun mo => BeamcCore.CertCheck.mach_verify.cert.callee_ok mo nfuncs) (fun _ _ => rfl)
-    a.callees k _ hk
+    a.callees hk
   dsimp only at h
   unfold BeamcCore.CertCheck.mach_verify.cert.callee_ok at h
   simp only [lift, bind_ok] at h
@@ -316,9 +347,9 @@ theorem ShapeAcc.callFunc {target : Target} {nfuncs : Usize} {x : RFx} (a : Shap
 /-- 107: a `TailJmpFunc` names a function of the program. -/
 theorem ShapeAcc.tailFunc {target : Target} {nfuncs : Usize} {x : RFx} (a : ShapeAcc target nfuncs x)
     {k : Nat} {f : U32} (hk : x.mf.ops.val[k]? = some (.TailJmpFunc f)) : f.val < nfuncs.val := by
-  have h := scan_slice (xs := alloc.vec.Vec.deref x.mf.ops)
+  have h := scan_ops
     (f := fun mo => BeamcCore.CertCheck.mach_verify.cert.callee_ok mo nfuncs) (fun _ _ => rfl)
-    a.callees k _ hk
+    a.callees hk
   dsimp only at h
   unfold BeamcCore.CertCheck.mach_verify.cert.callee_ok at h
   simp only [lift, bind_ok] at h

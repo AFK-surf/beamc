@@ -167,7 +167,7 @@ theorem ShapeAcc.callInd {target : Target} {nfuncs : Usize} {x : RFx} (a : Shape
   unfold BeamcCore.CertCheck.mach_verify.cert.ind_jump_ok at h
   obtain ⟨mo, hmo, h⟩ := bind_ok_iff.mp h
   have hat := at_of_sidx (BeamcProofs.Ssa.sidx_ok _ _ _ hmo) rfl
-  replace hat : x.mf.ops.val[k.val]? = some mo := hat
+  rw [BeamcProofs.Ssa.deref_val] at hat
   rw [hk] at hat
   cases Option.some.inj hat
   dsimp only at h
@@ -179,7 +179,9 @@ theorem ShapeAcc.callInd {target : Target} {nfuncs : Usize} {x : RFx} (a : Shape
   · simp at h
   obtain ⟨i, hi, h⟩ := bind_ok_iff.mp h
   have hiv : i.val + 3 = k.val := by simpa using usub_eq hi
-  exact ⟨hr, i.val, hiv.symm, resolver_head_ok h⟩
+  have rv := resolver_head_ok h
+  rw [BeamcProofs.Ssa.deref_val] at rv
+  exact ⟨hr, i.val, hiv.symm, rv⟩
 
 /-- 105: a `TailJmpInd` ends a packed resolver's call, right after the frame's exit. -/
 theorem ShapeAcc.tailInd {target : Target} {nfuncs : Usize} {x : RFx} (a : ShapeAcc target nfuncs x)
@@ -190,7 +192,7 @@ theorem ShapeAcc.tailInd {target : Target} {nfuncs : Usize} {x : RFx} (a : Shape
   unfold BeamcCore.CertCheck.mach_verify.cert.ind_jump_ok at h
   obtain ⟨mo, hmo, h⟩ := bind_ok_iff.mp h
   have hat := at_of_sidx (BeamcProofs.Ssa.sidx_ok _ _ _ hmo) rfl
-  replace hat : x.mf.ops.val[k.val]? = some mo := hat
+  rw [BeamcProofs.Ssa.deref_val] at hat
   rw [hk] at hat
   cases Option.some.inj hat
   dsimp only at h
@@ -210,8 +212,10 @@ theorem ShapeAcc.tailInd {target : Target} {nfuncs : Usize} {x : RFx} (a : Shape
   obtain ⟨i1, hi1, h⟩ := bind_ok_iff.mp h
   have hi1v : i1.val + 4 = k.val := by simpa using usub_eq hi1
   obtain ⟨fr, rfl⟩ := frame_exit_ok hb
-  exact ⟨hr, i1.val, hi1v.symm,
-    ⟨fr, at_of_sidx (BeamcProofs.Ssa.sidx_ok _ _ _ hmo1) (by omega)⟩, resolver_head_ok h⟩
+  have rv := resolver_head_ok h
+  have fe := at_of_sidx (n := i1.val + 3) (BeamcProofs.Ssa.sidx_ok _ _ _ hmo1) (by omega)
+  rw [BeamcProofs.Ssa.deref_val] at rv fe
+  exact ⟨hr, i1.val, hi1v.symm, ⟨fr, fe⟩, rv⟩
 
 /-! ## 102 -/
 
