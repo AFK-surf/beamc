@@ -371,10 +371,44 @@ section stub
 open BeamcProofs.CertCheck.SegprodGcStub
 open BeamcProofs.CertCheck.SegprodGcStubMach
 
+/-- **The scan just before its `Jmp back`**: an accepted scan ends with that jump, which sets `back`
+and keeps the saves and restores. The machine's run through the stub (`PostRun`) ends at `scE`, at the
+jump: `PostRun` passes only scans with `back = NONE`, so none ends at `scF`. -/
+theorem scan_before_back {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {frame : I64} {sc0 scF : mach_verify.segprod.StubScan}
+    (h : Relation.ReflTransGen (ScanStep p mf frame) sc0 scF)
+    (h0 : sc0.back = opt_verify.seg.NONE) (hF : scF.back ≠ opt_verify.seg.NONE) :
+    ∃ scE, Relation.ReflTransGen (ScanStep p mf frame) sc0 scE ∧
+      mf.ops.val[scE.i.val]? = some (.Jmp scF.back) ∧ scE.back = opt_verify.seg.NONE ∧
+      scE.called = true ∧ scF.saves = scE.saves ∧ scF.loads = scE.loads := by
+  cases h with
+  | refl => exact absurd h0 hF
+  | @tail scE _ hrun hs =>
+    obtain ⟨hb, op, hop, hso⟩ := hs
+    cases op with
+    | Label x => obtain ⟨-, keep, -⟩ := hso; exact absurd (keep.back.trans hb) hF
+    | MovRR d s => obtain ⟨-, -, keep, -⟩ := hso; exact absurd (keep.back.trans hb) hF
+    | MovRI d imm =>
+      obtain ⟨-, -, -, -, -, -, -, -, h, -⟩ := hso; exact absurd (h.trans hb) hF
+    | Store src base off =>
+      obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, h, -⟩ := hso; exact absurd (h.trans hb) hF
+    | Load dst base off =>
+      obtain ⟨-, -, -, -, -, -, -, -, -, -, h, -⟩ := hso; exact absurd (h.trans hb) hF
+    | CallRt sym safepoint =>
+      obtain ⟨-, -, -, -, -, -, -, -, -, h, -⟩ := hso; exact absurd (h.trans hb) hF
+    | GrowStack fr =>
+      obtain ⟨-, -, -, -, -, -, -, -, h, -⟩ := hso; exact absurd (h.trans hb) hF
+    | Jmp label =>
+      obtain ⟨hc, -, -, -, -, -, -, -, hsv, hld, hj⟩ := hso
+      rcases hj with ⟨-, -, -, tgt, -, -, -, -, h⟩ | ⟨-, -, h⟩
+      · exact absurd (h.trans hb) hF
+      · exact ⟨scE, hrun, by rw [h]; exact hop, hb, hc, hsv, hld⟩
+    | _ => exact hso.elim
+
 set_option maxHeartbeats 3000000 in
 /-- **`segSound_gc_stub`** (E2, T6 cold stub): a `one_op` call on `Jcc cond label` that returned `Ok`,
 `label` a collecting stub's (`stub_at`), pushed a `Gc{stub.sp, roots, kept, room}` step at `prev'`.
-The stub's scan (`scan0 i0 →* scF`, in frame `frame`) is exposed for the machine's run; for any run
+The stub's scan up to its `Jmp back` (`scan0 i0 →* scE`, in frame `frame`) is exposed for the machine's run; for any run
 of the machine through the stub in lock step with it (`PreRun` / the call / `PostRun`) whose call
 `s → s'` satisfies a collecting row, the step is a `GcSite` from the stub's label (`m0`) to its
 `Jmp back` (`mF`), in any well-formed checker arena extending the call's. Producer premises:
@@ -395,13 +429,14 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
     (below : BeamcProofs.CertCheck.SegprodTrace.LabelsBelow mf)
     (uniq : BeamcProofs.Sim.F0.LabelsUnique mf.ops.val) :
     ∃ (roots kept : alloc.vec.Vec opt_verify.seg.Loc) (room : U32) (sg : opt_verify.seg.SymStep)
-      (frame : I64) (i0 : Usize) (scF : mach_verify.segprod.StubScan),
+      (frame : I64) (i0 : Usize) (scE : mach_verify.segprod.StubScan),
       c.pA.steps.val[c.prev'.val]? = some sg ∧ sg.kind = .Gc stub.sp roots kept room ∧
       (∀ j (b : opt_verify.seg.SymStep), c.pB.steps.val.length ≤ j → c.pA.steps.val[j]? = some b →
         IsGc b.kind → j = c.prev'.val) ∧
       c.sp' = c.sp ∧ stub.sp ≠ opt_verify.seg.NONE ∧ stub.sp.val < mf.safepoints.val.length ∧
-      Relation.ReflTransGen (ScanStep c.pB mf frame) (scan0 i0) scF ∧
-      scF.back = stub.back ∧ scF.sp = stub.sp ∧
+      Relation.ReflTransGen (ScanStep c.pB mf frame) (scan0 i0) scE ∧
+      mf.ops.val[scE.i.val]? = some (.Jmp stub.back) ∧ scE.back = opt_verify.seg.NONE ∧
+      scE.called = true ∧
       ∀ {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W}
         {signals : W → List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop}
         {row : AbiRow} {s s' : State W} {tr : BeamcProofs.Spec.Trace},
@@ -410,7 +445,7 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
         (row.TouchesBuf abi s.m → XExtraSep abi P s) →
         ∀ {a b : mach_verify.segprod.StubScan} {m0 mF : BeamcProofs.Sim.MState},
         m0.pc = (scan0 i0).i.val → PreRun c.pB mf frame (scan0 i0) m0 a s.m →
-        ScanStep c.pB mf frame a b → b.called = true → PostRun c.pB mf frame b s'.m scF mF →
+        ScanStep c.pB mf frame a b → b.called = true → PostRun c.pB mf frame b s'.m scE mF →
         s'.m.pc = b.i.val →
         MfIn Arch.x86.csrs P s.func mf →
         ∀ {sym : beamc_core.mach.RtSym}, mf.ops.val[s.m.pc]? = some (.CallRt sym stub.sp) →
@@ -467,9 +502,13 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
     · exact absurd e hn
     · exact hb
   obtain ⟨-, hmore⟩ := stub_row_roots_spec hmoreEq
-  obtain ⟨frame, i0, scF, hrun, hback, -, hspS, hfin, hls, hsl, hreg, hslots, hnn, hslotF, hnc,
+  obtain ⟨frame, i0, scF, hrunF, hback, hbne, -, hfin, hls, hsl, hreg, hslots, hnn, hslotF, hnc,
     hsplit, hkeptNR, hokRow, hbelow, hfit⟩ := stub_prod_facts hst hsplitEq hok hff
-  refine ⟨roots, kept, room, sg, frame, i0, scF, hsg, hk, huniq, hsp, hn, hl, hrun, hback, hspS, ?_⟩
+  obtain ⟨scE, hrun, hjmp, hbE, hcE, hsv, hld⟩ := scan_before_back hrunF rfl (by rw [hback]; exact hbne)
+  rw [hback] at hjmp
+  rw [hsv] at hfin hls hsl hreg hslots hnn hslotF hnc
+  rw [hld] at hls hsl
+  refine ⟨roots, kept, room, sg, frame, i0, scE, hsg, hk, huniq, hsp, hn, hl, hrun, hjmp, hbE, hcE, ?_⟩
   intro abi P runtime signals row s s' tr sat hcol hres hws xg a b m0 mF hpc0
     hpre hab hbc hpost hpcB hin sym hopS hframeIn hsp8 hcallers hsep hlo noNone
     Zn Zn' ar1 st1 st' wf pre no pin heapZone homeIn homeNotRoot hcarryHome arH0 arS slotsV homes
