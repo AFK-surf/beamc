@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.AliveStep
 import BeamcProofs.CertCheck.BarResPin
 import BeamcProofs.CertCheck.BarrierSorted
 import BeamcProofs.CertCheck.CutInv0
@@ -28,13 +29,14 @@ namespace BeamcProofs.CertCheck.RetWord
 
 open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Checker.MachInv
-open BeamcProofs.RouteB.Checker.Walk (WState Iter iter_running)
+open BeamcProofs.RouteB.Checker.Walk (WState Iter)
 open BeamcProofs.RouteB.Checker.WalkStateAt (iter_grow good_of_event)
 open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.PendPin
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.FinishBarrierRun
+open BeamcProofs.CertCheck.FinishBarrier (WritesReg)
 open BeamcProofs.CertCheck.Walk (Grow grow_trans Facts ValUniq)
 open BeamcProofs.CertCheck.SubstState (Below)
 open BeamcProofs.Spec (FullVal)
@@ -372,12 +374,13 @@ theorem pwOf_word {X : CutCtx World} {R : Nat → Reads} {V : Nat → Nat → Op
   have hex : ∃ p, BarAtP X ci pi ar0 w0 k p := ⟨(j, x, st2), h⟩
   obtain ⟨e1, e2, e3⟩ := h.det hex.choose_spec
   have hr' : ∃ r, RegHolds hex.choose.2.2 r hex.choose.2.1 := ⟨r, by rw [e2, e3]; exact hr⟩
-  have hc := hr'.choose_spec
-  rw [e2, e3] at hc
+  have key : ∀ (a : Nat) (s : certcheck_mach.MState) (q : ∃ r, RegHolds s r a), a = x → s = st2 →
+      q.choose = r := by
+    rintro _ _ q rfl rfl
+    exact h.one q.choose_spec hr
   unfold Rets.word pwOf
-  rw [dif_pos hex, dif_pos hr', e1]
-  simp only [Option.map_some, Option.some.injEq]
-  exact congrArg _ (h.one hc hr)
+  rw [dif_pos hex, dif_pos hr', key _ _ hr' e2 e3, e1]
+  rfl
 
 /-- **The prophecy value is the source's after the call.** -/
 theorem pwOf_val {X : CutCtx World} {R : Nat → Reads} {V : Nat → Nat → Option FullVal} {pi ci : Std.Usize}
