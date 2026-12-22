@@ -45,14 +45,12 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa (blockPc)
 
 variable {World : Type}
 
-/-- The base environment at the entry. `literal := lit` (`X.litAddr`, BOOT-LITERAL); where
-`lit n = none` the extended environment the boot lemmas hand out (`Extend`, `getD 0`) claims the
-word `0` for `Literal n`: no fact about such `n` is meant, and LITC (B3) uses `litAddr` only at
-`some`. -/
+/-- The base environment at the entry, with the run's constants `Y` (`X.syms`: the function's
+machine constants, total, and the runtime's comparison; EFF-ENV-FIXED). -/
 noncomputable def bootE (A : WArena)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (view : BeamcProofs.Sim.HeapView) (R : Reads) (entryCsr : Nat → BitVec 64)
-    (spE ctxW : BitVec 64) (lit : Nat → Option (BitVec 64)) : WEnv where
+    (spE ctxW : BitVec 64) (Y : BeamcProofs.CertCheck.Walk.Syms) : WEnv where
   valNode := bootValNode A vn
   view := view
   epoch := 0
@@ -63,14 +61,15 @@ noncomputable def bootE (A : WArena)
   fresh := fun _ => none
   callRet := fun _ _ => none
   callExc := fun _ => none
-  literal := lit
-  xentry := fun _ => none
-  xret := 0
-  primDesc := fun _ => none
-  opaqueOp := fun _ _ _ => none
+  literal := fun n => some (Y.literal n)
+  xentry := fun n => some (Y.xentry n)
+  xret := Y.xret
+  primDesc := fun n => some (Y.primDesc n)
+  opaqueOp := Y.opaqueOp
+  termCmpWord := Y.termCmpWord
 
-theorem bootE_opqFree {A vn view R entryCsr spE ctxW lit} :
-    Extend.OpqFree (bootE A vn view R entryCsr spE ctxW lit) :=
+theorem bootE_opqFree {A vn view R entryCsr spE ctxW} {X : CutWalk.CutCtx World} :
+    Extend.OpqFree (bootE A vn view R entryCsr spE ctxW X.syms) :=
   fun _ _ _ _ => rfl
 
 /-- The boot environment of a run with arena `ar` (`boot_run`'s witness). -/
@@ -79,7 +78,7 @@ noncomputable abbrev runBase (X : CutWalk.CutCtx World) (σs : State World)
     (entryCsr : Nat → BitVec 64) (spE ctxW : BitVec 64) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) :
     WEnv :=
   bootE (wArena ar) (vnOf X.f (bootEs σs.frame.regs X.entry X.link.literal X.names.names)
-    (IsParam ps)) view (Reads.ofState σt.m) entryCsr spE ctxW X.litAddr
+    (IsParam ps)) view (Reads.ofState σt.m) entryCsr spE ctxW X.syms
 
 noncomputable abbrev runE (X : CutWalk.CutCtx World) (σs : State World)
     (σt : BeamcProofs.Sim.MachEv.State World) (ps : List U32) (view : BeamcProofs.Sim.HeapView)
@@ -137,7 +136,7 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
         Ew.spEntry = pin.sp ∧ Ew.ctx = pin.ctx ∧ Ew.view = pin.view ∧
         (∀ i, Ew.live i → i < ar.nodes.val.length) ∧
         (∀ i, ar.nodes.val.length ≤ i → Ew.valNode i = none) ∧
-        (∀ n a, X.litAddr n = some a → Ew.literal n = some a) := by
+        X.syms.Of Ew := by
   intro ar0 work work1 ar st env rd lits hsr fa
   obtain ⟨es, tP, -, -⟩ := BootRun.startRun_entry' hk hfacts hsr
   have hterms : ∀ t ∈ st.terms.val, ∃ u, ar.nodes.val[t.val]? = some (.Val u) ∧ IsParam ps u.val :=
@@ -149,7 +148,7 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
   let Es := bootEs σs.frame.regs X.entry X.link.literal X.names.names
   let R := Reads.ofState σt.m
   let vn := vnOf X.f Es (IsParam ps)
-  let E := bootE (wArena ar) vn pin.view R entryCsr pin.sp pin.ctx X.litAddr
+  let E := bootE (wArena ar) vn pin.view R entryCsr pin.sp pin.ctx X.syms
   let ρ0 : Nat → BitVec 64 := fun _ => 0
   let φ0 : Nat → FlagState := fun _ => (none, none)
   let d := R.reg X.abi.heap_reg.val
@@ -168,7 +167,7 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
       exact hty _ t x (by rw [hv]; exact ht) hx
     · cases hx
   refine ⟨Zn, Es, _, _, _, coh, ?_, htyp, rfl, rfl, boot_valLink (by rfl), Eb_csr rfl, rfl, rfl, rfl, ?_, ?_,
-    fun n a h => by show some ((X.litAddr n).getD 0) = some a; rw [h]; rfl⟩
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
   · intro p he _
     rw [hcb]
     have hn : ∀ i ∈ p.env.val, i = ssa_sym.sym.NONE := by rw [he]; exact hnone
@@ -204,14 +203,13 @@ theorem boot_contract {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} 
         Ew.spEntry = pin.sp ∧ Ew.ctx = pin.ctx ∧ Ew.view = pin.view ∧
         (∀ i, Ew.live i → i < ar.nodes.val.length) ∧
         (∀ i, ar.nodes.val.length ≤ i → Ew.valNode i = none) ∧
-        (∀ n a, X.litAddr n = some a → Ew.literal n = some a)) :
+        X.syms.Of Ew) :
     CutContract X entryCsr pin c σs σt := by
   obtain ⟨hm, hp, hf, ht⟩ := hpos
   refine ⟨hc, hm, by rw [hcb]; exact hp, hf, ht, by rw [hcb]; exact Relation.ReflTransGen.refl, hsafe, hview,
     fun ar0 work work1 ar st env rd lits hsr fa => ?_⟩
-  -- the literal clause waits for `CutContract`'s conjunct (LV's follow-up, BOOT-LITERAL)
-  obtain ⟨Zn, Es, Ew, ρ, φ, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, -⟩ :=
+  obtain ⟨Zn, Es, Ew, ρ, φ, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13⟩ :=
     hrun ar0 work work1 ar st env rd lits hsr fa
-  exact ⟨Zn, Es, Ew, ρ, φ, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩
+  exact ⟨Zn, Es, Ew, ρ, φ, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13⟩
 
 end BeamcProofs.CertCheck.BootContract

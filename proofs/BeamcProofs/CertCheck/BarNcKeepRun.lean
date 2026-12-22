@@ -9,7 +9,7 @@ Part C on a walk of an accepted `check_mach` (`regsIn_checkMach`): with `P := (Â
 final one) from `reg_leaves_ok` (`RegRoles.checkMach_leaves`), and `SIn` at the start from
 `contract_regs_ok` and `cut_abi`'s heap register (`BarNcStart`). With parts A (`call_clobbers`)
 and B (the row's register frame), `keepW_checkMach` / `keepW_checkMachPK` are
-`BarNcRegs.regsOld_nc`'s `keepW` at a `call_clobbers` / `call_clobbers_pinned_kept` barrier step.
+`keepW` (every register that holds a node keeps its word) at a `call_clobbers` / `call_clobbers_pinned_kept` barrier step.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow

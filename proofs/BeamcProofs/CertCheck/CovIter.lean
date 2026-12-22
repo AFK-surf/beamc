@@ -9,7 +9,7 @@ walk iteration for **any** `L`, not only the environment's `live`: the cover lem
 premises (`gc`, `bifcmp`), as there.
 
 `resolve_all` / `resolve_end` are chains of substitutions, so `SStep`s (`sstep_resolveAll`,
-`sstep_resolveEnd`; as `WalkKeep.chainK_*`).
+`sstep_resolveEnd`).
 -/
 
 namespace BeamcProofs.CertCheck.CovIter

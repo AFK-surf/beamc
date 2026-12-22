@@ -124,11 +124,11 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
     (lift : ∀ (pi : Std.Usize) (Zn : BeamcProofs.CertCheck.Region.Zones) lits a (E : WEnv) ρ φ
       (ps : certcheck_mach.path_check.P),
       CohAtE Zn (Reads.ofState σt.m) lits a E ρ φ → E.csr = (fun r => some (entryCsr r)) →
-      E.spEntry = pin.sp → E.ctx = pin.ctx →
+      E.spEntry = pin.sp → E.ctx = pin.ctx → X.syms.Of E →
       E.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) →
-      ∃ npin, BeamcProofs.CertCheck.Walk.CohAtF Zn (Reads.ofState σt.m)
+      ∃ npin, BeamcProofs.CertCheck.Walk.CohAtW Zn (Reads.ofState σt.m)
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) E.valNode npin lits
-        entryCsr pin.sp pin.ctx a ∧ BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) ps npin)
+        entryCsr pin.sp pin.ctx X.syms a ∧ BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) a.1 ps npin)
     -- the machine position at the cut (`TgtPc` at index 0; SEGPROD, P4)
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
       TgtAt X pi ci ar0 w0 0 y psT lits → TgtPc X W pin ci σt y)
@@ -149,14 +149,15 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
     facts_back' (a := (ar3, st)) (b := (ar4, st)) ⟨g.1, g.2⟩ fa
   obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, hview, hstart⟩ := hC
   subst hci
-  obtain ⟨Zn, Es, Ew, ρ, φ, hco, henv, htyped, hlit, hnames, hlink, hcsr, hsp, hctx, hvw, hlb, hvn⟩ :=
+  obtain ⟨Zn, Es, Ew, ρ, φ, hco, henv, htyped, hlit, hnames, hlink, hcsr, hsp, hctx, hvw, hlb, hvn, hsy⟩ :=
     hstart ar0 w0 w1 ar3 st env rd lits hsr fa3
-  obtain ⟨E', ρ', φ', hco', -, hval, hcsr', hsp', hctx', hvw'⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa hlb
+  obtain ⟨E', ρ', φ', hco', -, hval, hcsr', hsp', hctx', hvw', hks⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa hlb
   have hcsrE : E'.csr = fun r => some (entryCsr r) := by
     funext r
     exact hcsr' r (entryCsr r) (by rw [hcsr])
   obtain ⟨npin, hcoF, hpp⟩ := lift pi Zn lits _ E' ρ' φ' (startP env rd lits bf br tr) hco' hcsrE (hsp'.trans hsp)
-    (hctx'.trans hctx) (by rw [hvw', hvw]; exact hview)
+    (hctx'.trans hctx)
+    (BeamcProofs.CertCheck.Walk.frameStable_syms X.syms Ew E' ⟨hsp', hctx', hcsr', hks⟩ hsy) (by rw [hvw', hvw]; exact hview)
   refine ⟨Zn, E'.valNode, npin, (by rw [seen_zero (by first | rfl | simp)]; exact hcoF), hpp, hpf, ?_, htpc⟩
   intro arS0 psS0 wS0 hs
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,

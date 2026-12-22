@@ -299,7 +299,7 @@ set_option maxHeartbeats 3000000 in
 * `pairRepr`: a paired `Val` result the new state names has, in the path's value layer `vn`
   (`CohAt`'s `E.valNode = vn`, lead 12-19 09:03: not any coherent environment's), a value its pin,
   the word the call returns, represents in the view after the barrier `hv'` (the pairing fact,
-  rule 6 / `ok_pair_exc`; `BAR-TERMS-FRESH` / `BAR-NC-REGS`). Stated on `vn` and the pin, not on
+  rule 6 / `ok_pair_exc`; `BAR-TERMS-FRESH` / `BAR-RES-REPR`). Stated on `vn` and the pin, not on
   `E.valNode y` and `ρ y` for every coherent `E ρ`: a dead `Val` node's `valNode` and word are
   unconstrained there, which made the premise unsatisfiable. The barrier makes these nodes live: the paired `Val` was interned at path start,
   so after an earlier collection it is not live (`WEnv.live`), though its source value is defined
@@ -448,8 +448,8 @@ theorem cohAtP_finishBarrier_ncW {P : WEnv → Prop} (hP : FrameStable P) (R R' 
       ⟨rfl, rfl, fun _ _ h => h, BeamcProofs.CertCheck.Extend.KeepsSyms.refl _⟩) hp⟩
 
 /-- `cohAtP_finishBarrier_ncW` with `region` for every coherent environment (the older, stronger
-premise; EFF-ENV-FIXED (d): `Coh` does not fix a paired result's word). The event layer moves to
-`cohAtP_finishBarrier_ncW` (LV, `EventBarrier.NcPrem`). -/
+premise; EFF-ENV-FIXED (d): `Coh` does not fix a paired result's word). No event of the walk uses it: every `Barrier` event
+collects (`CutEndLabel.barrierEv_collects`). -/
 theorem cohAtP_finishBarrier_nc {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena}
     {st st' : MState} {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
