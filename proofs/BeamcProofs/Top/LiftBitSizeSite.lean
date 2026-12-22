@@ -79,10 +79,10 @@ theorem size_decoded {ctx : Frontend.Context} {f : Option Nat} {index : U64} {a 
       (funName == "bit_size" || funName == "byte_size" || funName == "tuple_size")) = true
   · rw [if_pos named] at family ⊢
     simp only [eq_self, decide_true, Bool.true_and, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at named
-    obtain ⟨rfl, bits | bytes | tuple⟩ := named
-    · exact ⟨.bits, m, n, sa, d, imp, hm, by rw [hn, bits]; rfl, ha, hd, rfl⟩
-    · exact ⟨.bytes, m, n, sa, d, imp, hm, by rw [hn, bytes]; rfl, ha, hd, rfl⟩
-    · exact ⟨.tuple, m, n, sa, d, imp, hm, by rw [hn, tuple]; rfl, ha, hd, rfl⟩
+    obtain ⟨rfl, (bits | bytes) | tuple⟩ := named
+    · exact ⟨.bits, m, n, sa, d, imp, hm, hn.trans (congrArg some bits), ha, hd, rfl⟩
+    · exact ⟨.bytes, m, n, sa, d, imp, hm, hn.trans (congrArg some bytes), ha, hd, rfl⟩
+    · exact ⟨.tuple, m, n, sa, d, imp, hm, hn.trans (congrArg some tuple), ha, hd, rfl⟩
   · rw [if_neg named] at family
     exact Family.noConfusion (show Family.bif = .binary from family)
 
@@ -234,7 +234,7 @@ def TotalSizeReturns (gc : Bool) : Prop :=
     (instruction : LiftGuard.SourceInstruction)
     (p : PlacedAt runtime core real lifted folded entry s t (if gc then 124 else 10) instruction)
     (m n : Nat) (src : FullBeam.Src) (dsts : List Nat) (fail : Option Nat) (x : FullVal)
-    (effect : ssa.lift.Eff),
+    (effect : BeamcCore.Lift.ssa.lift.Eff),
     instruction = .reference (.exec (.callSizeBif m n) [src] dsts fail) → src.read s.frame.regs = some x →
     FnLift.eff p.site.state p.site.bytecode = ok effect → effect.bif_total = true →
     ∀ exc, (runtime.bifCall s.process s.currentModule m n [x]).1 ≠ .raised exc

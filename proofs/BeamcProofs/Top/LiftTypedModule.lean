@@ -208,7 +208,8 @@ theorem real_labels (real : RealLift program) {m : beam.BeamModule} (member : m 
     LabelsDefined m := by
   obtain ⟨bytes, decoded, run, rfl⟩ := real.decoded m member
   obtain ⟨dv, labels, _⟩ := Frontend.decode_module_operands run
-  exact Frontend.check_labels_defs labels
+  have defs := Frontend.check_labels_defs labels
+  exact defs
 
 theorem cast_label {w : U64} (small : w.val < 2 ^ 32) : (UScalar.cast .Usize w).val = w.val := by
   rw [UScalar.cast_val_eq]
@@ -492,7 +493,7 @@ theorem FnAt.after {real : RealLift program} (fits : Fits real) {mi : Nat} {m : 
     have startIs : G.info.start.val = F.info.end.val := by
       rw [cut.stop, start]
       unfold LiftFuncRows.rowEnd
-      exact (dif_pos another).symm
+      rw [dif_pos another]
     have low := range.1
     have high := range.2.1
     exact ⟨G, fnG, le_of_eq startIs, by omega⟩
@@ -573,7 +574,7 @@ theorem FnAt.entry_flow {real : RealLift program} (fits : Fits real) {mi : Nat} 
       unfold LiftLiteral.readEntryLabel
       rw [sum, bind_ok, fn.same, LiftRegisters.indexed_of_getElem? m.code pc next (by rw [pcIs]; exact nextAt),
         bind_ok, LiftRegisters.indexed_of_getElem? next.args 0#usize (.Unsigned w) arg, bind_ok]
-      rfl
+      simp only [BeamcCore.Lift.ssa.lift.uval, bind_ok]
     obtain ⟨p, types, startsP, flow, bare⟩ := fn.passes.flow_entry read
     rw [fn.same] at startsP
     have pIs : p = j + 1 := starts_unique labels startsP starts
