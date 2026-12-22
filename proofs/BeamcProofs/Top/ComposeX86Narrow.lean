@@ -69,7 +69,8 @@ def FirstLocal {i : MachEvInst} {guard : MachEv.State World → Prop}
     ((∃ trace m', MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime m trace m') ∨
       (∃ last final, Ends i.arch i.abi i.prog (i.tbl World) m last final) ∨
       Halts i.arch i.abi i.prog (i.tbl World) m ∨
-      (∃ trace, StackExit i.arch i.abi i.prog (i.tbl World) m trace)) →
+      (∃ trace, StackExit i.arch i.abi i.prog (i.tbl World) m trace) ∨
+      (∃ trace, MachEv.Killed i.arch i.abi i.prog (i.tbl World) m trace)) →
     (∃ events t', NativeEdge isa reds model obj t events t') ∨
       (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu ∨
         ∃ e, model.abi.envEndAt t.cpu t.world e
@@ -161,12 +162,14 @@ theorem backendSim_of_hops (i : MachEvInst) {guard : MachEv.State World → Prop
               m trace m') ∨
             (∃ last final, Ends i.arch i.abi i.prog (i.tbl World) m last final) ∨
             Halts i.arch i.abi i.prog (i.tbl World) m ∨
-            (∃ trace, StackExit i.arch i.abi i.prog (i.tbl World) m trace) := by
-          rcases live with ⟨tr, m', raw', step, _⟩ | ⟨l, f, raw', f', e, _, _⟩ | (halts | exit)
+            (∃ trace, StackExit i.arch i.abi i.prog (i.tbl World) m trace) ∨
+            (∃ trace, MachEv.Killed i.arch i.abi i.prog (i.tbl World) m trace) := by
+          rcases live with ⟨tr, m', raw', step, _⟩ | ⟨l, f, raw', f', e, _, _⟩ | (halts | exit | killed)
           · exact .inl ⟨raw', m', step⟩
           · exact .inr (.inl ⟨raw', f', e⟩)
           · exact .inr (.inr (.inl halts))
-          · exact .inr (.inr (.inr exit))
+          · exact .inr (.inr (.inr (.inl exit)))
+          · exact .inr (.inr (.inr (.inr killed)))
         rcases local_ rel guard (fun k tr m' path => noBad k _ m' path.strip) live' with
           ⟨e, t', step⟩ | ⟨l, f, ended⟩ | stop
         · exact .inl ⟨_, t', e, step, rfl⟩

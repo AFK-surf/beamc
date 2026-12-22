@@ -12,7 +12,7 @@
   (`compose`'s `hopGuard`); `f0_simulates` composes it with any first hop whose guard is
   `MachEv.Guard`, giving `BackendSim.simulates`' shape;
 * `f0_hop_live` (**row 22**): the same hop, whose related states each step, end, or are at a
-  permitted middle terminal (`MachEv.Halts`, `MachEv.StackExit`): the `deadEnd` premise of
+  permitted middle terminal (`MachEv.Halts`, `MachEv.StackExit`, `MachEv.Killed`): the `deadEnd` premise of
   `progress_of_hops_avoid`; `f0_progress` gives native progress from the first hop's local progress
   and the source's safety.
 
@@ -466,14 +466,17 @@ theorem f0_simulates {T : Type} {edge : T → Trace → T → Prop} {ends : T �
 
 /-! ## Row 22: progress -/
 
-/-- The permitted middle terminals: an instance-level fail-stop at a runtime call, or the
-stack-reservation exit. The kill by a fetched exit (`MachEv.Killed`) is not among them: every state
-the F0 hops relate has no pending exit (`MachRel.noExit`, kept by `RowSat`'s per-row exit clause:
-the certified calls end the process inside the call on a fetched exit), so none is killed
-(`killed_absent`). -/
+/-- The permitted middle terminals: an instance-level fail-stop at a runtime call, the
+stack-reservation exit, or the kill by a fetched exit (`MachEv.Killed`: at a runtime call that may
+exit, or at a top-level return with an exit pending). The states the F0 hops relate have no pending
+exit (`MachRel.noExit`, kept by `RowSat`'s per-row exit clause: the certified calls end the process
+inside the call on a fetched exit), so none of them is killed (`killed_absent`); a hop whose states
+may carry one (after a receive's `RecvPeek`) is allowed to stop there. `Killed` also holds at a
+`RecvPeek` that has a message to peek, where the row steps. -/
 def MidStop (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : MachEv.State W) :
     Prop :=
-  Halts arch abi prog tbl s ∨ ∃ trace, StackExit arch abi prog tbl s trace
+  Halts arch abi prog tbl s ∨ (∃ trace, StackExit arch abi prog tbl s trace) ∨
+    ∃ trace, MachEv.Killed arch abi prog tbl s trace
 
 /-- The ABI decodes some stack trace from every recorded trace word (`R-RT-Raise`: `raise`
 records `exc_trace = NIL` and a fresh raw trace, which decode). -/
@@ -604,14 +607,20 @@ theorem landingVal_of_ends {tbl : AbiTable W} {s : MachEv.State W} {last : Trace
     cases out
     exact ⟨fun hn => (hn rfl).elim, fun _ hne => (hne hc).elim⟩
 
-/-- The permitted middle terminals are running states. -/
+/-- With no exit pending, the permitted middle terminals are running states (a kill needs one
+pending). -/
 theorem midStop_running {tbl : AbiTable W} {s : MachEv.State W}
-    (h : MidStop arch abi prog tbl s) : s.outcome = .running := by
-  rcases h with ⟨running, _⟩ | ⟨_, running, _⟩ <;> exact running
+    (h : MidStop arch abi prog tbl s) (noExit : s.proc.pendingExit = none) :
+    s.outcome = .running := by
+  rcases h with ⟨running, _⟩ | ⟨_, running, _⟩ | ⟨_, _, r, pending, _⟩
+  · exact running
+  · exact running
+  · rw [noExit] at pending
+    cases pending
 
 /-- **Every state in flight of the live hop satisfies `LandingVal`.** A returned state takes no
-`MachEv` step and is no middle terminal (both need `running`), so by the flight's `live` clause it
-ends, and `landingVal_of_ends` applies. -/
+`MachEv` step and, with no exit pending, is no middle terminal (`midStop_running`), so by the flight's
+`live` clause it ends, and `landingVal_of_ends` applies. -/
 theorem flight_landing {tbl : AbiTable W} {runtime : Runtime W} {S : Type} {low : StepFn S}
     {R : MachEv.State W → S → Prop} {m : MachEv.State W} {s : S} {owed : Trace}
     (related : ∃ r, MFlight arch abi prog tbl runtime low R (MidStop arch abi prog tbl) r m s owed) :
@@ -623,7 +632,7 @@ theorem flight_landing {tbl : AbiTable W} {runtime : Runtime W} {S : Type} {low 
     rw [out] at this
     cases this
   · exact landingVal_of_ends en w out noExit
-  · have := midStop_running sp
+  · have := midStop_running sp noExit
     rw [out] at this
     cases this
 
@@ -657,7 +666,7 @@ theorem f0_hop_live (ok : HopOk W arch abi prog cert p funIndex code thunkOf unp
   f0_hop_liveT ok.toT applyFree exportsFree traces enters init hfc boot one safe
 
 /-- A `fault` state (after a `Trap`: `ud2` / `brk #0`) is dead: every `MachEvStep` and every
-`Ends` constructor needs `outcome = .running` or `.returned`, and so do `Halts` and `StackExit`
+`Ends` constructor needs `outcome = .running` or `.returned`, and so do `Halts`, `StackExit` and `Killed`
 (`progress_of_hops_avoid`'s `badDead`). -/
 theorem fault_dead {tbl : AbiTable W} {s : MachEv.State W} (h : s.outcome = .fault) :
     (¬ ∃ tr s', MachEvStep arch abi prog tbl runtime s tr s') ∧
@@ -668,7 +677,7 @@ theorem fault_dead {tbl : AbiTable W} {s : MachEv.State W} (h : s.outcome = .fau
     cases step <;> simp_all
   · rintro ⟨_, _, ends⟩
     cases ends <;> simp_all
-  · rintro (⟨running, _⟩ | ⟨_, running, _⟩) <;> simp_all
+  · rintro (⟨running, _⟩ | ⟨_, running, _⟩ | ⟨_, ⟨running, _⟩ | ⟨_, returned⟩, _⟩) <;> simp_all
 
 /-- No `MachEv` path from `m` reaches a `fault` state (lead ruling 12-11 08:56, `ud2` (ii)): the
 second hop supplies it for every state it relates (`hop_noBadAhead` with `fault_dead`), so the first

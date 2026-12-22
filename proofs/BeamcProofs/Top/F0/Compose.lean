@@ -16,12 +16,12 @@ lowered program, built from
   - `bootStart` (F0-BOOT): every booted native state is related, with nothing owed, to a `MachEv`
     boot state (`MachEv.Init`, `BootOk`) of the function the lowered entry starts;
   - `local_`: its local progress. A native state related to a `MachEv` state with no `fault` ahead
-    (`NoFaultAhead`) that steps, ends or is an instance-level fail-stop (`MachEv.Halts`) steps, ends
-    or is at `failStopAt`.
+    (`NoFaultAhead`) that steps, ends or is an instance-level fail-stop (`MachEv.Halts`) or a kill (`MachEv.Killed`) steps, ends,
+    or is at `failStopAt` or `envEndAt` (where a kill goes).
 
 **Terminals.** The finals are the same on all three levels (`Final`): `outer.finished` maps a native
 `EventFinal` to a `MachEv.Ends` with the same final, the second hop maps that to the source's. The
-middle terminals without a final are `MachEv.Halts` (mapped to `failStopAt` by `local_`) and
+middle terminals without a final are `MachEv.Halts` and `MachEv.Killed` (mapped by `local_`) and
 `MachEv.StackExit`, which F0 never reaches: its selected functions contain no `GrowStack`
 (`f0_stackExit_absent`, from `prog.funcs = f0Funcs`). So `local_` needs no `StackExit` case and
 the top level no `StackExit` slot on F0.
@@ -79,8 +79,8 @@ abbrev BootStart (model : NativeModel isa.St World) (obj : Image) (abi : Abi) (p
       point = ⟨fc.modAtom, fc.base⟩
 
 /-- **The first hop's local progress** on F0: the middle terminals are the instance-level
-fail-stops `MachEv.Halts` alone (no `StackExit`, `f0_stackExit_absent`). The `MachEv` state has
-no `fault` ahead (`NoFaultAhead`, lead ruling 12-11 08:56, `ud2` (ii)), for all three cases: the
+fail-stops `MachEv.Halts` and the kill `MachEv.Killed` (no `StackExit`, `f0_stackExit_absent`). The `MachEv` state has
+no `fault` ahead (`NoFaultAhead`, lead ruling 12-11 08:56, `ud2` (ii)), in every case: the
 second hop supplies it (`hop_noBadAhead` with `fault_dead`, in `progress_of_hops_avoid`), so a
 target state whose middle state is only silent steps before a `Trap` needs no first-hop progress. -/
 abbrev FirstHopLocal (outer : FirstHop isa reds model obj abi prog thunkOf unpack exportOf) : Prop :=
@@ -92,7 +92,9 @@ abbrev FirstHopLocal (outer : FirstHop isa reds model obj abi prog thunkOf unpac
         exportOf) model.runtime m trace m') ∨
       (∃ last final, Ends Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack
         exportOf) m last final) ∨
-      Halts Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack exportOf) m) →
+      Halts Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack exportOf) m ∨
+      (∃ trace, MachEv.Killed Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack
+        exportOf) m trace)) →
     (∃ events t', NativeEdge isa reds model obj t events t') ∨
       (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu ∨
         ∃ e, model.abi.envEndAt t.cpu t.world e
@@ -164,10 +166,11 @@ theorem f0_backend_progress
     (frameEnterTotal_x86 ok.fits) outer ?_ related init hfc boot arr safe
   intro t m owed rel guard noFault live
   refine local_ rel guard noFault ?_
-  rcases live with step | ended | halts | ⟨trace, exit⟩
+  rcases live with step | ended | halts | ⟨trace, exit⟩ | killed
   · exact .inl step
   · exact .inr (.inl ended)
-  · exact .inr (.inr halts)
+  · exact .inr (.inr (.inl halts))
   · exact absurd exit (f0_stackExit_absent funcs)
+  · exact .inr (.inr (.inr killed))
 
 end BeamcProofs.Top.F0
