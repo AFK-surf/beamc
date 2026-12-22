@@ -1,0 +1,543 @@
+import BeamcProofs.CertCheck.SegprodLink
+
+/-!
+# The ops the producer goes over without a step (MACRO-FACTS; LV)
+
+`one_op` returns `Goto` at four ops only: a `Label`, a `Jmp`, a `Jcc` (the folded check, or a cold
+stub) and a resolver's `CallInd` (`goto_op`). Every other op gives a step, ends the walk of its
+path, or is refused. Peeled like `SegprodLink.one_op_lk`.
+-/
+
+open Aeneas Aeneas.Std Result ControlFlow
+
+namespace BeamcProofs.CertCheck.SegprodTrace
+
+open BeamcCore.CertCheck
+open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcProofs.CertCheck.SubstMemo (vec_push_ok vec_index_mut_ok)
+
+set_option hygiene false in
+/-- Peel a `one_op` arm whose leaves are no `Goto`. -/
+macro "ng_auto" : tactic => `(tactic| (
+  repeat' (first
+    | (have e := Result.ok_injective h
+       simp only [Prod.mk.injEq] at e
+       obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
+       intro q hq
+       first
+         | (cases hq; done)
+         | exact absurd hq (from_residual_ne ‹_› _)
+         | exact absurd hq ((float_un_so ‹_›).1 q)
+         | exact absurd hq ((call_bif_direct_so ‹_›).1 q)
+         | exact absurd hq ((rt_row_call_so ‹_›).1 q))
+    | (rw [bind_eq_ok] at h
+       obtain ⟨x, hx, h⟩ := h
+       try simp only [uncurry_eq] at h)
+    | (split at h <;> try subst_vars)
+    | (simp only [uncurry_eq] at h)
+    | (simp only at h)
+    | (dsimp only at h))))
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_MovRR {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.MovRR x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_MovRI {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.MovRI x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_Load {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1} {x2}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Load x0 x1 x2) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_Store {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1} {x2}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Store x0 x1 x2) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_Lea {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1} {x2}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Lea x0 x1 x2) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_AluRR {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1} {x2}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.AluRR x0 x1 x2) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_AluRI {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1} {x2}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.AluRI x0 x1 x2) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_MulOvf {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.MulOvf x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_Shift {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1} {x2}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Shift x0 x1 x2) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_CmpRR {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CmpRR x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_CmpRI {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CmpRI x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_SetCC {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.SetCC x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_DivRem {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.DivRem x0) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 3000000 in
+theorem one_op_ng_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 3000000 in
+theorem one_op_ng_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_TailJmpFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.TailJmpFunc x0) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_GrowStack {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.GrowStack x0) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_FrameEnter {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FrameEnter x0) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_FrameExit {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FrameExit x0) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_Ret {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} 
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar .Ret pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_Trap {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} 
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar .Trap pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_LeaSym {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.LeaSym x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_PrimDesc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.PrimDesc x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_TailJmpInd {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.TailJmpInd x0) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_LoadIdx {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1} {x2} {x3}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.LoadIdx x0 x1 x2 x3) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_Bswap {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Bswap x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_RorRI {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.RorRI x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_FloatBin {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1} {x2} {x3}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FloatBin x0 x1 x2 x3) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_FloatSqrt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FloatSqrt x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_FloatNeg {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FloatNeg x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_IntToFloat {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.IntToFloat x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_FloatToInt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FloatToInt x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_ng_FloatCmp {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FloatCmp x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ∀ q, r ≠ .Ok (.Goto q) := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ng_auto
+
+/-- **`one_op` goes on without a step at four ops only.** -/
+theorem goto_op {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
+    {atoms : Slice String} (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.Goto q)) :
+    (∃ l, c.op = .Label l) ∨ (∃ l, c.op = .Jmp l) ∨ (∃ cond l, c.op = .Jcc cond l) ∨
+      ∃ reg sp, c.op = .CallInd reg sp := by
+  have h := c.eq
+  rw [hr] at h
+  generalize hop : c.op = op at h
+  cases op
+  · exact .inl ⟨_, rfl⟩
+  · exact absurd rfl (one_op_ng_MovRR h q)
+  · exact absurd rfl (one_op_ng_MovRI h q)
+  · exact absurd rfl (one_op_ng_Load h q)
+  · exact absurd rfl (one_op_ng_Store h q)
+  · exact absurd rfl (one_op_ng_Lea h q)
+  · exact absurd rfl (one_op_ng_AluRR h q)
+  · exact absurd rfl (one_op_ng_AluRI h q)
+  · exact absurd rfl (one_op_ng_MulOvf h q)
+  · exact absurd rfl (one_op_ng_Shift h q)
+  · exact absurd rfl (one_op_ng_CmpRR h q)
+  · exact absurd rfl (one_op_ng_CmpRI h q)
+  · exact absurd rfl (one_op_ng_SetCC h q)
+  · exact .inr (.inl ⟨_, rfl⟩)
+  · exact .inr (.inr (.inl ⟨_, _, rfl⟩))
+  · exact absurd rfl (one_op_ng_DivRem h q)
+  · exact absurd rfl (one_op_ng_CallFunc h q)
+  · exact absurd rfl (one_op_ng_CallRt h q)
+  · exact absurd rfl (one_op_ng_TailJmpFunc h q)
+  · exact absurd rfl (one_op_ng_GrowStack h q)
+  · exact absurd rfl (one_op_ng_FrameEnter h q)
+  · exact absurd rfl (one_op_ng_FrameExit h q)
+  · exact absurd rfl (one_op_ng_Ret h q)
+  · exact absurd rfl (one_op_ng_Trap h q)
+  · exact absurd rfl (one_op_ng_LeaSym h q)
+  · exact absurd rfl (one_op_ng_PrimDesc h q)
+  · exact .inr (.inr (.inr ⟨_, _, rfl⟩))
+  · exact absurd rfl (one_op_ng_TailJmpInd h q)
+  · exact absurd rfl (one_op_ng_LoadIdx h q)
+  · exact absurd rfl (one_op_ng_Bswap h q)
+  · exact absurd rfl (one_op_ng_RorRI h q)
+  · exact absurd rfl (one_op_ng_FloatBin h q)
+  · exact absurd rfl (one_op_ng_FloatSqrt h q)
+  · exact absurd rfl (one_op_ng_FloatNeg h q)
+  · exact absurd rfl (one_op_ng_IntToFloat h q)
+  · exact absurd rfl (one_op_ng_FloatToInt h q)
+  · exact absurd rfl (one_op_ng_FloatCmp h q)
+
+/-- **A resolver's `CallInd` goes on at the next op.** -/
+theorem callInd_goto {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
+    {atoms : Slice String} (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.Goto q))
+    {reg : U8} {n : U32} (hop : c.op = .CallInd reg n) : q.val = c.pos.val + 1 := by
+  have h := c.eq
+  rw [hr, hop] at h
+  unfold mach_verify.segprod.one_op at h
+  dsimp only at h
+  obtain ⟨⟨r1, p1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, -⟩ := e
+  unfold mach_verify.segprod.call_ind at h1
+  repeat' (first
+    | (rw [bind_eq_ok] at h1; obtain ⟨_, _, h1⟩ := h1)
+    | (split at h1))
+  all_goals (
+    have e := Result.ok_injective h1
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Goto.injEq,
+      reduceCtorEq, false_and] at e)
+  obtain ⟨rfl, -⟩ := e
+  have := UScalar.add_equiv c.pos 1#usize
+  rw [‹c.pos + 1#usize = ok _›] at this
+  simp at this
+  omega
+
+end BeamcProofs.CertCheck.SegprodTrace
