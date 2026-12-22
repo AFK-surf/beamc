@@ -31,7 +31,7 @@ open BeamcProofs BeamcProofs.X86 BeamcProofs.Sim BeamcProofs.EncodeVerify
 open BeamcProofs.Top.F0.RunData (stF0 stepsF0)
 
 /-- F0's `STEP_RT` steps on x86-64 are exactly step 15 of function 1 and step 18 of function 2,
-and each is a one-op step on a `CallRt` at the step's index. -/
+and each starts at the `CallRt` of the step's index (`first = j`; the step's op count is not asked). -/
 theorem f0_x86_rtSteps_table : ∀ i, i < 3 →
     (List.range (fnSteps stepsF0 i).length).all (fun j =>
       match (fnSteps stepsF0 i)[j]? with
@@ -107,6 +107,28 @@ theorem f0_x86_rtStep_bytes {out : encode.CompiledProgram} {w : encode.EncodeWit
 open BeamcProofs.Top.F0.RunData (funcOffsetsF0)
 open BeamcProofs.Top.F0.CompiledData (tablesF0 tablesObjF0)
 open BeamcProofs.Sim.VerifyLocalX86 (rt_u32_add rt_u32_sub thunk_first_func_id)
+
+/-- **F0's `CallRt` ops are exactly these two**: op 15 of function 1 and op 18 of function 2. The step
+kinds are the run's own (not checked), so this is what says that no `CallRt` of F0 is missed by
+quantifying over the `STEP_RT` steps. -/
+theorem f0_callRt_ops {i j : Nat} {sym sp}
+    (h : (fnOps stF0.mach i)[j]? = some (.CallRt sym sp)) :
+    (i = 1 ∧ j = 15) ∨ (i = 2 ∧ j = 18) := by
+  have table : ∀ i, i < 3 → (List.range (fnOps stF0.mach i).length).all (fun j =>
+      match (fnOps stF0.mach i)[j]? with
+      | some (.CallRt _ _) => (i == 1 && j == 15) || (i == 2 && j == 18)
+      | _ => true) = true := by
+    intro i hi
+    interval_cases i <;> decide +kernel
+  have hi : i < 3 := by
+    by_contra hge
+    have hl : stF0.mach.functions.val.length = 3 := by decide +kernel
+    have hn : stF0.mach.functions.val[i]? = none := List.getElem?_eq_none (by omega)
+    simp [fnOps, List.getElem?_map, hn] at h
+  have hj := (List.getElem?_eq_some_iff.mp h).1
+  have hr := List.all_eq_true.1 (table i hi) j (List.mem_range.2 hj)
+  rw [h] at hr
+  simpa using hr
 
 /-- The address of step `j` of function `i` in the x86-64 text, from the run's trace. -/
 def rtAddr (i : Nat) (st : EncStep) : Nat := funcOffsetsF0.getD i 0 + st.off.val
