@@ -925,7 +925,7 @@ theorem aliveNode_start {X : CutCtx World} {pi ci : Usize} {ar0 : XAr} {w0 : U64
     · exact .inl ⟨r, hr, gh.2.1 _ _ hh⟩
     · exact .inr ⟨e, by show e ∈ st2.mem.val; rw [gh.2.2]; exact he, hh⟩
   have h4 := prefix_getElem? g2.1 hnw
-  have hv : ((wArena ar4)[w.val]?.any isValueNode) = true := by
+  have hv : ((BeamcProofs.RouteB.Checker.MachInv.wArena ar4)[w.val]?.any isValueNode) = true := by
     rw [BeamcProofs.CertCheck.SegStep.wArena_plain h4 (by simp [decodeLeaf])]
     rfl
   rw [hxw]
