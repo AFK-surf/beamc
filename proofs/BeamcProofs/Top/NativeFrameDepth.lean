@@ -52,6 +52,12 @@ cert's `pinned` set (`cert.rs:208`, `Moves.lean:266`). The reductions register `
 the reds template (`AluRI Sub`) and is `RedsContract`'s (lead ruling 12-12 09:34, (i)). -/
 def pinnedX86 : List Nat := [4, 13, 15]
 
+/-- **The cut route's pinned registers on x86-64** (`CUT-HEAP-BUMP`; the cut form of
+`PINNED-SAFE` V1b plans under `CUT-STRUCT-UNCHECKED`, no Rust check yet):
+`rsp` and `r15` (`ctx`). The heap top `r13` is the cut checker's (`heap_bump_ok`): a local op may
+write it, and the first hop asks only that it stay between `youngLo` and the heap limit (`HeapRegOk`). -/
+def pinnedX86Cut : List Nat := [4, 15]
+
 /-- On AArch64: `x26` (heap top), `x28` (`ctx`), `x30` (link), `sp`; not `x27` (reds). -/
 def pinnedA64 : List Nat := [26, 28, 30, 31]
 
@@ -61,6 +67,15 @@ registers, never pinned). -/
 def PinnedSafe (pinned : List Nat) (prog : Prog) : Prop :=
   ∀ (f : Nat) ops (m m' : MState), prog.funcs[f]? = some ops → MachStep ops m m' →
     ∀ r ∈ pinned, m'.regs r = m.regs r
+
+/-- Fewer pinned registers: `PinnedSafe` for a sublist. -/
+theorem PinnedSafe.mono {pinned pinned' : List Nat} {prog : Prog} (h : PinnedSafe pinned prog)
+    (sub : ∀ r ∈ pinned', r ∈ pinned) : PinnedSafe pinned' prog :=
+  fun f ops m m' fn st r hr => h f ops m m' fn st r (sub r hr)
+
+/-- The strict pinned set gives the cut one. -/
+theorem PinnedSafe.cutX86 {prog : Prog} (h : PinnedSafe pinnedX86 prog) : PinnedSafe pinnedX86Cut prog :=
+  h.mono (by simp [pinnedX86, pinnedX86Cut])
 
 /-- **Every local step keeps the depth table**: straight steps fall through to an op of the same
 depth (`next`), local jumps land on a label of the same depth (`jmp`, `jcc`). -/
