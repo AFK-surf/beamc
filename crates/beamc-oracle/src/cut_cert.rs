@@ -588,6 +588,9 @@ fn walk_end(
                 beamc_core::certcheck_word::wexpand(
                     ar,
                     &beamc_core::certcheck_word::Lits::new(),
+                    // The leaf itself is alive (WORD-ALIVE): the oracle only proposes, the
+                    // checker's own `alive` decides.
+                    &[v],
                     v,
                     0,
                     &mut work,
@@ -937,6 +940,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                         let w = beamc_core::certcheck_word::wexpand(
                             &mut ar,
                             &beamc_core::certcheck_word::Lits::new(),
+                            &[vu],
                             vu,
                             st.epoch,
                             &mut work,

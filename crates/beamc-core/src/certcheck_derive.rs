@@ -88,6 +88,9 @@ pub struct Gamma {
     /// `Val` nodes not live in `epoch` (barrier results born after it): a word of one of them
     /// is not a word of `epoch`, so a row reading it does not apply.
     pub unborn: Vec<u32>,
+    /// The `Val` / `Fresh` leaves alive in `epoch` (`wexpand`'s `alive`, WORD-ALIVE): a leaf
+    /// outside it has no word of `epoch`.
+    pub alive: Vec<u32>,
     /// The decision's own condition (a row's `a == NONE` names it).
     pub goal: u32,
 }
@@ -795,7 +798,7 @@ fn word(ar: &mut Arena, g: &Gamma, v: u32, work: &mut u64) -> u32 {
     if v == NONE {
         return NONE;
     }
-    let w = wexpand(ar, &g.lits, v, g.epoch, work);
+    let w = wexpand(ar, &g.lits, &g.alive, v, g.epoch, work);
     if w == NONE || !crate::certcheck_word::value_leaves_kept(ar, v, NONE, w, NONE) || unborn_leaf(ar, g, v) {
         NONE
     } else {
@@ -1442,7 +1445,9 @@ mod tests {
         for &(n, p) in lits {
             l.push(n, p);
         }
-        Gamma { epoch: 0, floor: 0, lits: l, vals: Vec::new(), unborn: Vec::new(), goal: NONE }
+        // Every node id alive: the rows' own tests (WORD-ALIVE has its own).
+        let alive: Vec<u32> = (0..4096).collect();
+        Gamma { epoch: 0, floor: 0, lits: l, vals: Vec::new(), unborn: Vec::new(), alive, goal: NONE }
     }
 
     fn st(row: u16, a: u32, b: u32, c: u32, d: u32, k: u64) -> Step {
@@ -1684,6 +1689,11 @@ mod tests {
         assert!(concludes(&derive_replay(&mut ar, &g, &steps, &mut w), cond, true));
         // An unborn value: no word in this epoch.
         g.unborn.push(v);
+        assert!(derive_replay(&mut ar, &g, &steps, &mut w).bad);
+        // A value not alive in the epoch (WORD-ALIVE): no word either.
+        g.unborn.clear();
+        assert!(concludes(&derive_replay(&mut ar, &g, &steps, &mut w), cond, true));
+        g.alive = g.alive.iter().copied().filter(|&x| x != v).collect();
         assert!(derive_replay(&mut ar, &g, &steps, &mut w).bad);
     }
 

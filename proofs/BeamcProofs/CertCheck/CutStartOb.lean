@@ -201,7 +201,7 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       CohAtE Zn (Reads.ofState σt.m) lits (y.1, y.2.1) Ew ρ φ ∧
       Ew.csr = (fun r => some (entryCsr r)) := by
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st, env, rd, ar4, br, bf, trs, hsr, hpr, _, _, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, _, _, hw⟩ := ht
   obtain ⟨rfl, -⟩ := WalkRun.zero hw rfl
   have g := paired_results_grow hpr
   have fa3 : Facts ar3 :=
@@ -271,7 +271,7 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (cutBlock X c, 0) ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs := by
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur, tend, mem,
-    ar6, st4, heap, st5, heap0, st0, st6, room, hsr, hpr, htrs, hbf, hloop, hmem, hh1, hst0, hh2, hrm,
+    ar6, st4, heap, st5, heap0, st0, st6, room, al, hsr, hal, hpr, htrs, hbf, hloop, hmem, hh1, hst0, hh2, hrm,
     rfl, rfl⟩ := hs
   subst hci
   obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, -, -, hstart⟩ := hC

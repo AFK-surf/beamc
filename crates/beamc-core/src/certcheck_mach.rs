@@ -2653,6 +2653,30 @@ mod tests {
         assert!(!barrier_collects(crate::mach_verify::segprod::B_BIFCMP));
     }
 
+    /// WORD-ALIVE across the `B_BIFCMP` boundary: it does not collect, so a `Val` leaf no
+    /// register or memory word holds stays alive (it would die at a collecting `Gc` step).
+    #[test]
+    fn word_alive_carries_across_bifcmp() {
+        let mut ar = Arena::new();
+        let r1 = ar.intern(in_reg(1));
+        let s = Segment {
+            steps: alloc::vec![
+                step(
+                    StepKind::Barrier { op: crate::mach_verify::segprod::B_BIFCMP, imm: alloc::vec![0], args: alloc::vec![r1, r1, r1], roots: Vec::new() },
+                    alloc::vec![],
+                    1,
+                ),
+                step(StepKind::Float, alloc::vec![], 2),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![(2, SegEnd::Unreachable)],
+        };
+        let dead = ar.val(10);
+        let st = MState::new();
+        assert_eq!(path_check::gc_step_alive(&ar, &s, &st, 0, alloc::vec![dead]), alloc::vec![dead]);
+        assert_eq!(path_check::gc_step_alive(&ar, &s, &st, 1, alloc::vec![dead]), Vec::<u32>::new());
+    }
+
     /// NONCOLLECT-FRAME-CARRY: a barrier whose row neither collects nor writes a slot keeps the
     /// current frame's stack writes (at or above the stack pointer at the call, below SpEntry + 8,
     /// not overwritten later); a context word, a heap word and a slot below the stack pointer are
@@ -4321,6 +4345,27 @@ mod path_check {
         epoch: u32,
     }
 
+    /// The path's literals of epoch `ep`: the set its boundary found (`P.lits_ep`), or for the
+    /// path's last epoch, which has no boundary, `ps.lits`. A word of epoch `ep` is expanded
+    /// under these only: a literal of a later epoch is about words a collection has since moved.
+    fn lits_at(ps: &P, ep: u32) -> Lits {
+        let mut out = Lits::new();
+        out.v = ps.lits.v.clone();
+        let mut i = 0;
+        while i < ps.lits_ep.len() {
+            if ps.lits_ep[i].0 == ep {
+                out.v = ps.lits_ep[i].1.clone();
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// Was a literal of epoch `ep` taken before the next unpaired barrier?
+    fn before_next_bar(ps: &P, ep: u32) -> bool {
+        ps.next_bar >= ps.bars.len() || ep <= ps.bars[ps.next_bar].epoch
+    }
+
     /// Per path: the src environment (value → node), which values the start contract makes
     /// readable, the tgt literals by step, the tgt barriers.
     struct P {
@@ -4328,6 +4373,9 @@ mod path_check {
         readable: Vec<bool>,
         lits: Lits,
         lit_at: Vec<(u32, u32, bool, u32)>,
+        /// `(epoch, literals)`: `lits` as each epoch's boundary (a `Gc` step or a barrier) found
+        /// it, before `filter_lits` (`lits_at`).
+        lits_ep: Vec<(u32, Vec<(u32, bool)>)>,
         bars: Vec<Bar>,
         next_bar: usize,
         next_pair: usize,
@@ -4355,6 +4403,155 @@ mod path_check {
         /// not a `B_BIFCMP` boundary), in order (BIFCMP-EPOCH-CARRY): a value's representation
         /// is unchanged from one of them until the next.
         gc_epochs: Vec<u32>,
+        /// WORD-ALIVE: `(epoch, leaves)`, the `Val` / `Fresh` leaves alive in each epoch of the
+        /// path (`wexpand`'s `alive`). Epoch 0: the leaves of the start contract's values
+        /// (`start_alive`); each boundary: `boundary_alive`.
+        alive: Vec<(u32, Vec<u32>)>,
+    }
+
+    /// The leaves alive in epoch `ep` of this path (empty when the epoch is unknown: no leaf
+    /// has a word, fail-closed).
+    fn alive_at(ps: &P, ep: u32) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < ps.alive.len() {
+            if ps.alive[i].0 == ep {
+                out = ps.alive[i].1.clone();
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// Push the `Val` / `Fresh` leaves of value node `v` (through `Op` / `Fails` operands) to
+    /// `out`, once each. Bounded like `unborn_leaf`: past 4096 nodes the rest is not visited,
+    /// so fewer leaves are alive (fail-closed).
+    fn push_leaves(ar: &Arena, v: u32, out: &mut Vec<u32>) {
+        let mut todo: Vec<u32> = Vec::new();
+        todo.push(v);
+        let mut i = 0;
+        while i < todo.len() && i < 4096 {
+            let n = todo[i];
+            match ar.get(n) {
+                Node::Val(_) => {
+                    if !contains(out, n) {
+                        out.push(n);
+                    }
+                }
+                Node::Fresh(_) => {
+                    if !contains(out, n) {
+                        out.push(n);
+                    }
+                }
+                Node::Op(_, a, b) => {
+                    if a != NONE && !contains(&todo, a) {
+                        todo.push(a);
+                    }
+                    if b != NONE && !contains(&todo, b) {
+                        todo.push(b);
+                    }
+                }
+                Node::Fails(_, a, b) => {
+                    if a != NONE && !contains(&todo, a) {
+                        todo.push(a);
+                    }
+                    if b != NONE && !contains(&todo, b) {
+                        todo.push(b);
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+
+    /// WORD-ALIVE, epoch 0: the leaves of the values the start contract binds (`LocMeaning::Val`).
+    fn start_alive(ar: &mut Arena, f: &SsaFunction, k: &ContractExt) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < k.mach_locs.len() {
+            let v = start_val(ar, f, &k.mach_locs[i].1);
+            if v != NONE {
+                push_leaves(ar, v, &mut out);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// The value node a start-contract meaning binds (`NONE` for an `EntryWord`). A helper, so
+    /// that `start_alive`'s loop is not split on the meaning's variant (Aeneas: "Could not match
+    /// the contexts").
+    fn start_val(ar: &mut Arena, f: &SsaFunction, mng: &LocMeaning) -> u32 {
+        match mng {
+            LocMeaning::Val { e, .. } => val_expr(ar, f, e),
+            LocMeaning::EntryWord { .. } => NONE,
+        }
+    }
+
+    /// WORD-ALIVE at a boundary (a `Gc` step or a collecting barrier; `st` the state after it,
+    /// `prev` the leaves alive in the epoch before): a `Val(u)` leaf of `prev` stays alive when
+    /// `unboxed[u]` (GC-STABLE-UNBOXED: its word is a raw number the collection leaves alone),
+    /// or a register or a carried memory word holds exactly that node (`apply_gc` /
+    /// `barrier_gc`: for a Term-lane value only a root the collector relocates with its value,
+    /// since a non-root kept word must be `gc_stable`). A `Fresh` leaf of `prev` (an earlier
+    /// barrier's result) never survives a collecting boundary: it is never a relocated root
+    /// (`is_value_node` is false for it), and a non-root kept word keeps its bits while the heap
+    /// object it may point to moves (review B, #1818). The barrier's results `res` are born in
+    /// the new epoch. Every other leaf is dead from here on.
+    fn boundary_alive(ar: &Arena, st: &MState, prev: &[u32], res: &[u32]) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < prev.len() {
+            let n = prev[i];
+            let is_val = matches!(ar.get(n), Node::Val(_));
+            let mut held = unboxed_val(ar, n, &st.unboxed);
+            let mut r = 0;
+            while r < st.regs.len() {
+                if st.regs[r].1 == n {
+                    held = true;
+                }
+                r += 1;
+            }
+            let mut m = 0;
+            while m < st.mem.len() {
+                if st.mem[m].2 == n {
+                    held = true;
+                }
+                m += 1;
+            }
+            if held && is_val && !contains(&out, n) {
+                out.push(n);
+            }
+            i += 1;
+        }
+        let mut j = 0;
+        while j < res.len() {
+            if !contains(&out, res[j]) {
+                out.push(res[j]);
+            }
+            j += 1;
+        }
+        out
+    }
+
+    /// WORD-ALIVE at a `Gc` step: the `B_BIFCMP` boundary does not collect
+    /// (BIFCMP-FLOAT-NOT-BARRIER, no `gc_epochs` entry), so every leaf of the epoch before stays
+    /// alive, as at a non-collecting barrier; any other `Gc` step is a collecting boundary
+    /// (`boundary_alive`, no results).
+    pub(super) fn gc_step_alive(ar: &Arena, seg: &Segment, st: &MState, step: u32, prev: Vec<u32>) -> Vec<u32> {
+        if bifcmp_step(seg, step) {
+            return prev;
+        }
+        boundary_alive(ar, st, &prev, &[])
+    }
+
+    /// Is `n` a `Val(u)` leaf with `unboxed[u]` (an index past the end: not unboxed)?
+    fn unboxed_val(ar: &Arena, n: u32, unboxed: &[bool]) -> bool {
+        match ar.get(n) {
+            Node::Val(u) => (u as usize) < unboxed.len() && unboxed[u as usize],
+            _ => false,
+        }
     }
 
     fn loc_node(ar: &mut Arena, l: &MachLoc) -> Option<(u32, u8)> {
@@ -5048,10 +5245,11 @@ mod path_check {
         st.csr_homes = csr_home_nodes(ar, &abi.csr_slots);
         // `st.terms` starts with the term values `start_loc` binds (LV): a term value no
         // location carries has no word here, so no fact about one is made up.
+        let alive0 = start_alive(ar, f, k);
         let mut code = VALID;
         let mut i = 0;
         while i < k.mach_locs.len() && code == VALID {
-            code = start_loc(ar, f, &k.mach_locs[i], &mut st, work);
+            code = start_loc(ar, f, &k.mach_locs[i], &mut st, &alive0, work);
             i += 1;
         }
         if code != VALID {
@@ -5069,6 +5267,7 @@ mod path_check {
             readable: Vec::new(),
             lits: Lits::new(),
             lit_at: Vec::new(),
+            lits_ep: Vec::new(),
             bars: Vec::new(),
             next_bar: 0,
             next_pair: 0,
@@ -5084,7 +5283,9 @@ mod path_check {
             decided: Vec::new(),
             term_res: Vec::new(),
             gc_epochs: Vec::new(),
+            alive: Vec::new(),
         };
+        ps.alive.push((0, alive0));
         ps.env.resize(f.val_types.len(), NONE);
         ps.readable.resize(f.val_types.len(), false);
         mark_readable(f, k, &mut ps.readable);
@@ -5200,7 +5401,7 @@ mod path_check {
     }
 
     /// The start state's word at contract location `e.0` (meaning `e.1`).
-    fn start_loc(ar: &mut Arena, f: &SsaFunction, e: &(MachLoc, LocMeaning), st: &mut MState, work: &mut u64) -> u8 {
+    fn start_loc(ar: &mut Arena, f: &SsaFunction, e: &(MachLoc, LocMeaning), st: &mut MState, alive: &[u32], work: &mut u64) -> u8 {
         let (l, mng) = e;
         let v = meaning_node(ar, f, mng);
         if v == NONE {
@@ -5208,7 +5409,7 @@ mod path_check {
         }
         let lits0 = Lits::new();
         let w = match mng {
-            LocMeaning::Val { .. } => wexpand(ar, &lits0, v, 0, work),
+            LocMeaning::Val { .. } => wexpand(ar, &lits0, alive, v, 0, work),
             LocMeaning::EntryWord { .. } => v,
         };
         if w == NONE {
@@ -5509,11 +5710,23 @@ mod path_check {
                     r += 1;
                 }
                 let epoch = st.epoch;
+                let prev = alive_at(ps, epoch);
                 let terms = term_subset(ar, &res, &ps.term_res);
                 if finish_barrier(ar, seg, st, step, &res, &terms, cur) {
+                    ps.lits_ep.push((epoch, ps.lits.v.clone()));
                     if barrier_collects(op) {
                         filter_lits(ar, &mut ps.lits, st.epoch, &st.unboxed);
                         ps.gc_epochs.push(st.epoch);
+                        let now = boundary_alive(ar, st, &prev, &res);
+                        ps.alive.push((st.epoch, now));
+                    } else {
+                        let mut now = prev.clone();
+                        let mut q = 0;
+                        while q < res.len() {
+                            now.push(res[q]);
+                            q += 1;
+                        }
+                        ps.alive.push((st.epoch, now));
                     }
                     ps.bars.push(Bar { step, op, imm, args, results: res, epoch });
                     (VALID, None)
@@ -5522,10 +5735,14 @@ mod path_check {
                 }
             }
             Ev::Gc { step } => {
+                ps.lits_ep.push((st.epoch - 1, ps.lits.v.clone()));
                 filter_lits(ar, &mut ps.lits, st.epoch, &st.unboxed);
                 if !bifcmp_step(seg, step) {
                     ps.gc_epochs.push(st.epoch);
                 }
+                let prev = alive_at(ps, st.epoch - 1);
+                let now = gc_step_alive(ar, seg, st, step, prev);
+                ps.alive.push((st.epoch, now));
                 (VALID, None)
             }
             Ev::End { end: e, .. } => (VALID, Some(e)),
@@ -5691,7 +5908,8 @@ mod path_check {
                 } else if epoch == ps.epoch {
                     vword(ar, ps, v, work)
                 } else {
-                    wexpand(ar, &ps.lits, v, epoch, work)
+                    let alive = alive_at(ps, epoch);
+                    wexpand(ar, &ps.lits, &alive, v, epoch, work)
                 }
             }
             LocMeaning::EntryWord { reg } => ar.intern(Node::Csr(*reg as u8)),
@@ -5809,6 +6027,9 @@ mod path_check {
                     Some(x) => x,
                     None => return false,
                 };
+                if !before_next_bar(ps, ep) {
+                    return false;
+                }
                 let pre = match premises(ps, px, first, count, ep) {
                     Some(l) => l,
                     None => return false,
@@ -5868,12 +6089,15 @@ mod path_check {
             Some(x) => x.2,
             None => return None,
         };
+        if !before_next_bar(ps, ep) {
+            return None;
+        }
         let end = (first as usize).saturating_add(count as usize);
         if end > px.derive_steps.len() {
             return None;
         }
         let floor = gc_floor(&ps.gc_epochs, ep);
-        let mut g = Gamma { epoch: ep, floor, lits: Lits::new(), vals: Vec::new(), unborn: Vec::new(), goal: cond };
+        let mut g = Gamma { epoch: ep, floor, lits: Lits::new(), vals: Vec::new(), unborn: Vec::new(), alive: alive_at(ps, ep), goal: cond };
         let mut i = 0;
         while i < ps.lit_at.len() {
             if ps.lit_at[i].3 == ep {
@@ -6429,8 +6653,10 @@ mod path_check {
             Node::Fails(op, a, b) => (op | 0x8000, a, b),
             _ => return false,
         };
-        let wa = wexpand(ar, &ps.lits, a, ep, work);
-        let wb = if b == NONE { NONE } else { wexpand(ar, &ps.lits, b, ep, work) };
+        let alive = alive_at(ps, ep);
+        let now = lits_at(ps, ep);
+        let wa = wexpand(ar, &now, &alive, a, ep, work);
+        let wb = if b == NONE { NONE } else { wexpand(ar, &now, &alive, b, ep, work) };
         if wa == NONE || (b != NONE && wb == NONE) {
             return false;
         }
@@ -6852,7 +7078,10 @@ mod path_check {
         if v == NONE {
             NONE
         } else {
-            vword_at(ar, ps, v, epoch, work)
+            // `W_ALLOC` never applies here: a barrier's epoch is before the path's last one.
+            let alive = alive_at(ps, epoch);
+            let now = lits_at(ps, epoch);
+            wexpand(ar, &now, &alive, v, epoch, work)
         }
     }
 
@@ -6883,6 +7112,168 @@ mod path_check {
             }
             other => SrcOut::Exit(other),
         }
+    }
+
+    /// BRANCH-JOIN (RULES.md): a src Branch on `c1` (in block `b`) whose false edge E (`arm ==
+    /// 1`) is also the false edge of the Branch on `c2` that ends its true successor T, where T
+    /// has no parameters, receives no arguments, holds only `Line` markers and pure one-def rows,
+    /// and is neither `b` nor E's target. If decision `d` justifies `c2` false over the path's
+    /// facts as they are (nothing assumed), the src takes E with E's arguments whichever value
+    /// `c1` has: `c1` false takes E directly; `c1` true runs T (pure) and, `c2` being false,
+    /// takes T's false edge, which is E with the same argument symbols. `c1` is not decided:
+    /// nothing is pushed to `ps.decided`. Not tried when `done` (`c1` false was justified
+    /// directly). One step, the join fixed at E, no arm is walked (unlike the removed Fork).
+    #[allow(clippy::too_many_arguments)]
+    fn branch_join_step(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, d: Decision, b: usize, edges: &[(crate::ssa::BlockId, Vec<u32>)], arm: u32, done: bool, work: &mut u64) -> bool {
+        if done || arm != 1 || edges.len() != 2 {
+            return false;
+        }
+        let c2 = join_cond(ar, f, ps, b, edges);
+        if c2 == NONE {
+            return false;
+        }
+        justifies(ar, ps, px, d, c2, false, work)
+    }
+
+    /// The condition `c2` of BRANCH-JOIN's block T (the true edge's target), `NONE` when the
+    /// shape does not match: T is the Branch's own block `b` or E's target (a loop), T has
+    /// parameters or the edge arguments, T has a row other than a marker (`Line`) or a pure
+    /// one-def row, T does not end in a Branch, that Branch's false edge passes one of T's own
+    /// values, or it is not E with the same argument symbols. T's pure rows are evaluated into
+    /// `ps.env` for this check only and unbound (`NONE`, not readable) after it (they have no
+    /// effect; a later read of one of T's values is refused).
+    fn join_cond(ar: &mut Arena, f: &SsaFunction, ps: &mut P, b: usize, edges: &[(crate::ssa::BlockId, Vec<u32>)]) -> u32 {
+        let t = edges[0].0 .0 as usize;
+        if t >= f.blocks.len() || t == b || t == edges[1].0 .0 as usize || !edges[0].1.is_empty() || !f.blocks[t].params.is_empty() {
+            return NONE;
+        }
+        if !ends_in_branch(&f.blocks[t]) || false_args_use_defs(&f.blocks[t]) {
+            return NONE;
+        }
+        // T's rows: markers, or pure one-def rows bound into `ps.env` (old values saved).
+        let mut saved: Vec<(usize, u32)> = Vec::new();
+        let mut ok = true;
+        let mut k = 0;
+        while k < f.blocks[t].instrs.len() && ok {
+            ok = join_row(ar, f, ps, &f.blocks[t].instrs[k], &mut saved);
+            k += 1;
+        }
+        let mut c2 = NONE;
+        if ok && !ar.overflow {
+            let mut uses: Vec<ValId> = Vec::new();
+            term_uses(&f.blocks[t].term, &mut uses);
+            let ops = syms(ar, f, ps, &uses);
+            if !ar.overflow && !has_none(&ops) {
+                c2 = branch_join(term_sym(&f.blocks[t].term, &ops), &edges[1]);
+            }
+        }
+        // T's defs are left unbound (`NONE`, and not readable: `assume_row`), not restored: the
+        // walk does not run T on this step, so a later read of one of T's values gets only its
+        // constant node (the same on both arms) or is refused (`has_none`); the walk's env
+        // relation holds on both arms without an SSA-dominance premise (B3, review B).
+        let mut j = 0;
+        while j < saved.len() {
+            ps.env[saved[j].0] = NONE;
+            j += 1;
+        }
+        c2
+    }
+
+    /// Does the false edge of block `blk`'s Branch pass a value one of `blk`'s rows defines?
+    /// (Such an argument is not the same value on the `c1`-false edge, which T did not run.)
+    fn false_args_use_defs(blk: &SsaBlock) -> bool {
+        let mut defs: Vec<ValId> = Vec::new();
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            crate::ssa::verify::instr_defs(&blk.instrs[k], &mut defs);
+            k += 1;
+        }
+        match &blk.term {
+            SsaTerm::Branch { else_args, .. } => {
+                let mut hit = false;
+                let mut i = 0;
+                while i < else_args.len() && !hit {
+                    let mut j = 0;
+                    while j < defs.len() && !hit {
+                        hit = defs[j].0 == else_args[i].0;
+                        j += 1;
+                    }
+                    i += 1;
+                }
+                hit
+            }
+            _ => true,
+        }
+    }
+
+    /// Does block `blk` end in a Branch? (A helper, so that `assume_cond` is not split on the
+    /// terminator's variant: Aeneas "Could not match the contexts".)
+    fn ends_in_branch(blk: &SsaBlock) -> bool {
+        matches!(blk.term, SsaTerm::Branch { .. })
+    }
+
+    /// One row of BRANCH-JOIN's block T: a marker, or a pure one-def row whose symbol is bound
+    /// into `ps.env` (its index recorded in `saved`); `false` for any other row.
+    fn join_row(ar: &mut Arena, f: &SsaFunction, ps: &mut P, ins: &SsaInstr, saved: &mut Vec<(usize, u32)>) -> bool {
+        let mut uses: Vec<ValId> = Vec::new();
+        instr_uses(ins, &mut uses);
+        let args = syms(ar, f, ps, &uses);
+        if ar.overflow || has_none(&args) || edge_into_handler(f, ins) {
+            return false;
+        }
+        let s = instr_sym(ar, f, ins, &args);
+        if ar.overflow {
+            return false;
+        }
+        match s.kind {
+            Kind::Marker => true,
+            Kind::Pure => {
+                if s.defs.len() != 1 || s.defs[0].1 == NONE {
+                    return false;
+                }
+                let u = s.defs[0].0 .0 as usize;
+                if u >= ps.env.len() || u >= ps.readable.len() {
+                    return false;
+                }
+                saved.push((u, ps.env[u]));
+                ps.env[u] = s.defs[0].1;
+                // Not readable from the start contract either: after the step a read of `u`
+                // must not fall back to its start value `Val(u)` (`src_val`), which the
+                // `c1`-true run (T just redefined `u`) does not have (review B on #1820).
+                ps.readable[u] = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `c2` of a Branch term whose false edge equals `fe` (target and argument symbols), else
+    /// `NONE`. (A helper, so that `assume_cond` is not split on the term's variant.)
+    fn branch_join(ts: TermSym, fe: &(crate::ssa::BlockId, Vec<u32>)) -> u32 {
+        match ts {
+            TermSym::Goto { cond, edges } => {
+                if cond != NONE && edges.len() == 2 && edges[1].0 == fe.0 && same_syms(&edges[1].1, &fe.1) {
+                    cond
+                } else {
+                    NONE
+                }
+            }
+            _ => NONE,
+        }
+    }
+
+    /// Equal symbol lists, entry by entry.
+    fn same_syms(a: &[u32], b: &[u32]) -> bool {
+        if a.len() != b.len() {
+            return false;
+        }
+        let mut eq = true;
+        let mut i = 0;
+        while i < a.len() && eq {
+            eq = a[i] == b[i];
+            i += 1;
+        }
+        eq
     }
 
     fn src_term(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, arm: u32, work: &mut u64) -> SrcOut {
@@ -6949,10 +7340,18 @@ mod path_check {
                     if ar.overflow {
                         return SrcOut::Bad(REJECT_SIZE);
                     }
-                    if !justified {
+                    // BRANCH-JOIN: the false edge, shared with the true successor's `c2` false
+                    // edge, taken on `c2` false (only tried when `cond` false is not justified).
+                    let joined = branch_join_step(ar, f, px, ps, d, b, edges, arm, justified, work);
+                    if ar.overflow {
+                        return SrcOut::Bad(REJECT_SIZE);
+                    }
+                    if !justified && !joined {
                         return SrcOut::Bad(CC_DECIDE);
                     }
-                    ps.decided.push((*cond, arm == 0));
+                    if justified {
+                        ps.decided.push((*cond, arm == 0));
+                    }
                 }
                 let (tb, a) = &edges[arm as usize];
                 SrcOut::Edge(tb.0, a.clone())
@@ -7068,7 +7467,8 @@ mod path_check {
     /// `vword` in epoch `epoch` of this path: `wexpand` at that epoch; `W_ALLOC` only in the
     /// path's last epoch (it reads that epoch's writes, `ps.mem`).
     fn vword_at(ar: &mut Arena, ps: &P, v: u32, epoch: u32, work: &mut u64) -> u32 {
-        let w = wexpand(ar, &ps.lits, v, epoch, work);
+        let alive = alive_at(ps, epoch);
+        let w = wexpand(ar, &ps.lits, &alive, v, epoch, work);
         if w != NONE {
             w
         } else if epoch == ps.epoch {
@@ -7188,7 +7588,8 @@ mod path_check {
 
     /// `vword` of a field, one allocation level deeper.
     fn field_word(ar: &mut Arena, ps: &P, x: u32, depth: u32, work: &mut u64) -> u32 {
-        let w = wexpand(ar, &ps.lits, x, ps.epoch, work);
+        let alive = alive_at(ps, ps.epoch);
+        let w = wexpand(ar, &ps.lits, &alive, x, ps.epoch, work);
         if w != NONE {
             w
         } else {
@@ -7849,6 +8250,7 @@ mod path_check {
                 readable: alloc::vec![true; f.val_types.len()],
                 lits: Lits::new(),
                 lit_at: alloc::vec![(4, eq, true, 0), (9, eq, true, 1)],
+                lits_ep: Vec::new(),
                 bars: Vec::new(),
                 next_bar: 0,
                 next_pair: 0,
@@ -7864,6 +8266,7 @@ mod path_check {
                 decided: Vec::new(),
                 term_res: Vec::new(),
             gc_epochs: Vec::new(),
+                alive: Vec::new(),
             };
             let mut x = px(Vec::new());
             x.word_premises = alloc::vec![
@@ -7874,6 +8277,35 @@ mod path_check {
             assert!(premises(&ps, &x, 0, 1, 1).is_none());
             assert!(premises(&ps, &x, 1, 1, 1).is_some());
             assert!(premises(&ps, &x, 0, 2, 1).is_none());
+        }
+
+        /// WORD-ALIVE at a boundary: a leaf stays alive only if a register or a carried word
+        /// holds it (or it is GC-stable); the barrier's results are born; the rest is dead.
+        #[test]
+        fn boundary_keeps_only_held_leaves() {
+            let mut ar = Arena::new();
+            let held = ar.val(0);
+            let slot = ar.val(1);
+            let dead = ar.val(2);
+            let unboxed = ar.val(3);
+            let res = ar.fresh();
+            // An earlier barrier's result, alive before and held by a kept non-root register.
+            let r0 = ar.fresh();
+            let mut st = MState::new();
+            st.epoch = 1;
+            st.regs = alloc::vec![(0, held), (1, res), (2, r0)];
+            let sp = ar.intern(Node::SpEntry);
+            st.mem = alloc::vec![(sp, 8, slot)];
+            st.unboxed = alloc::vec![false, false, false, true];
+            let now = boundary_alive(&ar, &st, &[held, slot, dead, unboxed, r0], &[res]);
+            assert_eq!(now, alloc::vec![held, slot, unboxed, res]);
+            // A dead leaf's word is refused in the new epoch, a held one is its own word; an
+            // earlier result never survives a collecting boundary, held or not.
+            let lits = Lits::new();
+            let mut w = 0u64;
+            assert_eq!(wexpand(&mut ar, &lits, &now, dead, 1, &mut w), NONE);
+            assert_eq!(wexpand(&mut ar, &lits, &now, r0, 1, &mut w), NONE);
+            assert_eq!(wexpand(&mut ar, &lits, &now, held, 1, &mut w), held);
         }
 
         /// An arena that has overflowed (`MAX_NODES`) makes the src row walk refuse at the row,
@@ -7887,6 +8319,7 @@ mod path_check {
                 readable: alloc::vec![true; f.val_types.len()],
                 lits: Lits::new(),
                 lit_at: Vec::new(),
+                lits_ep: Vec::new(),
                 bars: Vec::new(),
                 next_bar: 0,
                 next_pair: 0,
@@ -7902,6 +8335,7 @@ mod path_check {
                 decided: Vec::new(),
                 term_res: Vec::new(),
             gc_epochs: Vec::new(),
+                alive: Vec::new(),
             };
             ps.env[0] = ar.val(0);
             ps.env[1] = ar.val(1);
@@ -8245,6 +8679,75 @@ mod path_check {
                 paths: alloc::vec![p],
                 cut_rank: alloc::vec![0],
             }
+        }
+
+        /// EVENT-STEP (LV): `if a < b { f(x) } else { f(x) }` against `f(x); test a < b`: the source
+        /// must be decided before the event; a target literal taken after it does not decide it.
+        #[test]
+        fn ev_decision_after_the_barrier_is_refused() {
+            let bif = |id: u32, d: u32| SsaBlock {
+                id: BlockId(id),
+                params: Vec::new(),
+                instrs: alloc::vec![SsaInstr::CallBif { dst: ValId(d), mod_atom: 0, fun_atom: 1, args: alloc::vec![ValId(0)], exc: None }],
+                term: SsaTerm::Return(alloc::vec![ValId(d)]),
+            };
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0), ValId(1), ValId(2)],
+                instrs: alloc::vec![SsaInstr::CmpLt { dst: ValId(3), lhs: ValId(1), rhs: ValId(2) }],
+                term: SsaTerm::Branch { cond: ValId(3), then_bb: BlockId(1), then_args: Vec::new(), else_bb: BlockId(2), else_args: Vec::new() },
+            };
+            let f = func(alloc::vec![b0, bif(1, 4), bif(2, 5)], alloc::vec![ValType::Term, ValType::I64, ValType::I64, ValType::Bool, ValType::Term, ValType::Term]);
+            let run = |test_first: bool| {
+                let mut ar = Arena::new();
+                let r0 = ar.intern(in_reg(0));
+                let r1 = ar.intern(in_reg(1));
+                let r2 = ar.intern(in_reg(2));
+                let cmp = ar.intern(Node::Sub(r1, r2));
+                let fl = ar.intern(in_flags());
+                let cond = ar.intern(Node::SetCC(cond_code(Cond::Lt), fl, fl));
+                let ph = ar.imm(0);
+                let call = |next: u32| {
+                    st(
+                        StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![0, 1], args: alloc::vec![r0], roots: Vec::new() },
+                        alloc::vec![Write { loc: Loc::Reg(0), val: ph }, Write { loc: Loc::Flags, val: NONE }],
+                        next,
+                    )
+                };
+                let test = |next: u32| st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], next);
+                let ret = || SegEnd::Return { vals: alloc::vec![r0] };
+                let end = || st(StepKind::End, Vec::new(), NONE);
+                let (steps, ends, bars, lit) = if test_first {
+                    let s = alloc::vec![test(1), st(StepKind::Branch { cond, then_step: 2, else_step: 4 }, Vec::new(), NONE), call(3), end(), call(5), end()];
+                    (s, alloc::vec![(3, ret()), (5, ret())], [2, 4], 1)
+                } else {
+                    let s = alloc::vec![call(1), test(2), st(StepKind::Branch { cond, then_step: 3, else_step: 4 }, Vec::new(), NONE), end(), end()];
+                    (s, alloc::vec![(3, ret()), (4, ret())], [0, 0], 2)
+                };
+                let path = |arm: u32| PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![arm], f_blocks: alloc::vec![0, arm + 1], f_arms: alloc::vec![arm, 0], end: PathEnd::Exit };
+                let ext = |arm: usize| {
+                    let mut p = px(alloc::vec![Decision::FromTgtWord { step: lit, rule: W_I64_CMP, first: 0, count: 0 }]);
+                    p.pairs = alloc::vec![(bars[arm], 2)];
+                    p
+                };
+                let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+                let cert = Cert {
+                    cut: CutCert {
+                        cuts: alloc::vec![(0, 0)],
+                        paths: alloc::vec![path(0), path(1)],
+                        inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                        pure: Vec::new(),
+                    },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term), (MachLoc::Reg(1), val(1)), (MachLoc::Reg(2), val(2))])],
+                    paths: alloc::vec![ext(0), ext(1)],
+                    cut_rank: alloc::vec![0],
+                };
+                let mut a3 = bif_abi();
+                a3.arg_locs = alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1), MachLoc::Reg(2)];
+                check_mach(&mut ar, &f, &any_facts(&f), &[Segment { steps, ends }], &cert, &a3)
+            };
+            assert_eq!(run(true), VALID);
+            assert_eq!(run(false), CC_DECIDE);
         }
 
         #[test]
@@ -8975,6 +9478,140 @@ mod path_check {
             assert_eq!(check(make_header(HDR_MAP, 2), false), CC_DECIDE);
             assert_eq!(check(2, false), CC_DECIDE);
             assert_eq!(check(make_header(HDR_TUPLE, 2), true), CC_DECIDE);
+        }
+
+        /// BRANCH-JOIN: `is_tuple(v) -> [test_arity(v, 2) -> ret v | fail] | fail` against the
+        /// fused target `r0 & 3 == 2; [r0 - 2] == k; ret r0` (each `jne ud2`). On the target path
+        /// where the header is not `k`, neither outcome of `is_tuple` is derivable, but
+        /// `test_arity(v, 2)` is false (`W_HDR_ARITY` on the header literal, nothing assumed), and
+        /// both src arms reach the fail block with the same arguments: one decision takes src there.
+        #[test]
+        fn branch_join_takes_a_fused_tuple_arity_test() {
+            use crate::abi::{make_header, HDR_TUPLE};
+            use crate::certfmt::WordPremise;
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::Prim { dsts: alloc::vec![ValId(1)], op: crate::ssa::PrimOp::TypeTest(crate::ssa::TypeTest::Tuple), args: alloc::vec![ValId(0)], fail: None }],
+                term: SsaTerm::Branch { cond: ValId(1), then_bb: BlockId(1), then_args: Vec::new(), else_bb: BlockId(3), else_args: Vec::new() },
+            };
+            let b1 = SsaBlock {
+                id: BlockId(1),
+                params: Vec::new(),
+                instrs: alloc::vec![SsaInstr::Prim { dsts: alloc::vec![ValId(2)], op: crate::ssa::PrimOp::TestArity(2), args: alloc::vec![ValId(0)], fail: None }],
+                term: SsaTerm::Branch { cond: ValId(2), then_bb: BlockId(2), then_args: Vec::new(), else_bb: BlockId(3), else_args: Vec::new() },
+            };
+            let b2 = SsaBlock { id: BlockId(2), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+            let b3 = SsaBlock { id: BlockId(3), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Unreachable };
+            let f = func(alloc::vec![b0, b1, b2, b3], alloc::vec![ValType::Term, ValType::Bool, ValType::Bool]);
+            // The fused target: the tag test, then one header compare (no separate subtag test).
+            let seg = |ar: &mut Arena, hdr: u64| {
+                let r0 = ar.intern(in_reg(0));
+                let k3 = ar.imm(3);
+                let t = ar.intern(Node::And(r0, k3));
+                let two = ar.imm(2);
+                let c1 = ar.intern(Node::Sub(t, two));
+                let km2 = ar.imm((-2i64) as u64);
+                let ha = ar.intern(Node::Add(r0, km2));
+                let h = ar.intern(in_mem(ha, 8));
+                let kh = ar.imm(hdr);
+                let c2 = ar.intern(Node::Sub(h, kh));
+                let fl = ar.intern(in_flags());
+                let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+                Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c1 }], 1),
+                        st(StepKind::Branch { cond: eq, then_step: 2, else_step: 6 }, Vec::new(), NONE),
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c2 }], 3),
+                        st(StepKind::Branch { cond: eq, then_step: 4, else_step: 5 }, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(4, SegEnd::Return { vals: alloc::vec![r0] }), (5, SegEnd::Unreachable), (6, SegEnd::Unreachable)],
+                }
+            };
+            let cert = |hdr_fail: Decision| {
+                let d = |step: u32, rule: u16, count: u32| Decision::FromTgtWord { step, rule, first: 0, count };
+                let path = |g: Vec<u32>, fb: Vec<u32>, fa: Vec<u32>| PathCert { g_blocks: alloc::vec![0], g_arms: g, f_blocks: fb, f_arms: fa, end: PathEnd::Exit };
+                let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+                let boxed = |ds: Vec<Decision>| {
+                    let mut p = px(ds);
+                    p.word_premises = alloc::vec![WordPremise::TgtLit { step: 1, polarity: true }];
+                    p
+                };
+                Cert {
+                    cut: CutCert {
+                        cuts: alloc::vec![(0, 0)],
+                        paths: alloc::vec![
+                            path(alloc::vec![0, 0], alloc::vec![0, 1, 2], alloc::vec![0, 0, 0]),
+                            path(alloc::vec![0, 1], alloc::vec![0, 3], alloc::vec![1, 0]),
+                            path(alloc::vec![1], alloc::vec![0, 3], alloc::vec![1, 0]),
+                        ],
+                        inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                        pure: Vec::new(),
+                    },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                    paths: alloc::vec![
+                        boxed(alloc::vec![d(3, W_HDR_ARITY, 1), d(3, W_HDR_ARITY, 1)]),
+                        boxed(alloc::vec![hdr_fail]),
+                        px(alloc::vec![d(1, W_TYPE_SET, 0)]),
+                    ],
+                    cut_rank: alloc::vec![0],
+                }
+            };
+            let check = |hdr: u64, hdr_fail: Decision| {
+                let mut ar = Arena::new();
+                let s0 = seg(&mut ar, hdr);
+                check_mach(&mut ar, &f, &any_facts(&f), &[s0], &cert(hdr_fail), &one)
+            };
+            let h2 = make_header(HDR_TUPLE, 2);
+            let on_hdr = Decision::FromTgtWord { step: 3, rule: W_HDR_ARITY, first: 0, count: 1 };
+            assert_eq!(check(h2, on_hdr), VALID);
+            // The header compared is not the arity the src tests: `test_arity(v, 2)` false is
+            // not derivable, so the joined step is refused.
+            assert_eq!(check(make_header(HDR_TUPLE, 3), on_hdr), CC_DECIDE);
+            // A word rule that does not decide `test_arity` false refuses it too.
+            assert_eq!(check(h2, Decision::FromTgtWord { step: 3, rule: W_TYPE_SET, first: 0, count: 1 }), CC_DECIDE);
+            // A T def that the start contract makes readable (a value of an earlier iteration)
+            // and is read after F: after the joined step it is neither bound nor readable, so the
+            // read cannot fall back to its start value (`Val(2)`) and the path is refused; the
+            // same read is fine when `is_tuple` false is decided directly (the tag fails).
+            let mut g = f.clone();
+            g.blocks[0].params = alloc::vec![ValId(0), ValId(2)];
+            g.blocks[3].term = SsaTerm::Return(alloc::vec![ValId(2)]);
+            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let check2 = |hdr: u64| {
+                let mut ar = Arena::new();
+                let mut s0 = seg(&mut ar, hdr);
+                let r1 = ar.intern(in_reg(1));
+                s0.ends[1] = (5, SegEnd::Return { vals: alloc::vec![r1] });
+                s0.ends[2] = (6, SegEnd::Return { vals: alloc::vec![r1] });
+                let mut c = cert(on_hdr);
+                let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+                let t2 = LocMeaning::Val { lane: crate::certfmt::LANE_BOOL, e: ValExpr::Val(2) };
+                c.contracts = alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term), (MachLoc::Reg(1), t2)])];
+                check_mach(&mut ar, &g, &any_facts(&g), &[s0], &c, &two)
+            };
+            assert_eq!(check2(h2), CC_UNLISTED);
+            // T's false edge passes one of T's own values, here `is_tuple(v)` recomputed in T (the
+            // same symbol as `c1`'s false edge passes): refused all the same (a T value on E is
+            // not a value the `c1`-false edge has; the check is on the SSA value, not the symbol).
+            let mut h = f.clone();
+            h.val_types.push(ValType::Bool);
+            h.val_types.push(ValType::Bool);
+            h.blocks[3].params = alloc::vec![ValId(4)];
+            h.blocks[1].instrs.push(SsaInstr::Prim { dsts: alloc::vec![ValId(3)], op: crate::ssa::PrimOp::TypeTest(crate::ssa::TypeTest::Tuple), args: alloc::vec![ValId(0)], fail: None });
+            if let SsaTerm::Branch { else_args, .. } = &mut h.blocks[0].term {
+                *else_args = alloc::vec![ValId(1)];
+            }
+            if let SsaTerm::Branch { else_args, .. } = &mut h.blocks[1].term {
+                *else_args = alloc::vec![ValId(3)];
+            }
+            let mut ar = Arena::new();
+            let s0 = seg(&mut ar, h2);
+            assert_eq!(check_mach(&mut ar, &h, &any_facts(&h), &[s0], &cert(on_hdr), &one), CC_DECIDE);
         }
 
         /// `IsTaggedTuple`: `r0 & 3 == 2`, `[r0 - 2] == hdr`, `[r0 + 6] == atom`, each `jne ud2`.

@@ -73,9 +73,11 @@ theorem tgtEvent_cur {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
     peel_bind h
     peel_bind h
     peel_bind h
-    peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩
+    change (Std.bind _ _) = _ at h
+    peel_bind h
     change (Std.bind _ _) = _ at h
     peel_bind h as terms
     change (Std.bind _ _) = _ at h
@@ -85,11 +87,19 @@ theorem tgtEvent_cur {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
     · rename_i hb
       subst hb
       peel_bind h
-      peel_bind h as ⟨st3, l1⟩
       peel_bind h
-      ok_inj h
-      obtain ⟨-, -, -, -, rfl⟩ := h
-      exact finishBarrier_cur hf
+      peel_bind h
+      change (ite _ _ _) = _ at h
+      rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h
+        ok_inj h
+        obtain ⟨-, -, -, -, rfl⟩ := h
+        exact finishBarrier_cur hf
+      · peel_bind h; peel_bind h; peel_bind h; peel_bind h
+        ok_inj h
+        obtain ⟨-, -, -, -, rfl⟩ := h
+        exact finishBarrier_cur hf
     · ok_inj h
       exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
   | Branch step cond taken =>
@@ -110,11 +120,10 @@ theorem tgtEvent_cur {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
     try simp only at h
     peel_bind h
     peel_bind h
-    rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · ok_inj h; exact h.2.2.2.2.symm
-    · peel_bind h
-      ok_inj h; exact h.2.2.2.2.symm
+    peel_bind h
+    peel_bind h
+    peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h
+    ok_inj h; exact h.2.2.2.2.symm
   | End _ e =>
     simp only at h; ok_inj h <;> simp at h
   | Bad x =>
