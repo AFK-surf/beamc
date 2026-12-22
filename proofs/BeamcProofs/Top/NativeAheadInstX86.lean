@@ -194,6 +194,26 @@ def AheadX86 {World : Type} (obj : Image) (model : NativeModel (X86StOf obj.text
         ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).tbl World)
         model.runtime s0
 
+/-- **`CUT-HEAP-BUMP`, the run's half**: from every boot state of every finished encoding (`EncodedRunX86`), every `MachEv` path
+ends where each local step keeps the heap register between `youngLo` and the heap limit (`X86HeapAhead`). The
+certified build gets it from `PINNED-SAFE` (the register is never written,
+`heapAheadX86_of_compileSpec`); a CUT build from the heap check's room (`heap_bump_ok`, Route B). -/
+def HeapAheadX86 {World : Type} (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
+    (st : Stages) (bootRet : BitVec 64) (literals : Mem) : Prop :=
+  ∀ (final out : encode.CompiledProgram) (w : encode.EncodeWitness) sites steps rets,
+    EncodedRunX86 World obj st bootRet literals model.link.dataAddr final out w sites steps rets →
+    ∀ call process s0 (lowered : FullSsa.Program) point,
+      Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+        (linkExternal model.link) (some st.funIndex) = some lowered →
+      call.entry lowered = some point →
+      SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
+      MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr) st call
+        process s0 →
+      X86HeapAhead Sim.F0.AbiWitness.abiReal
+        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog
+        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).tbl World)
+        model.runtime s0
+
 /-- The certified build's boot guard (`ahead_instX86` at every finished encoding, `EncodedRunX86`). -/
 theorem aheadX86_of_compileSpec {World : Type} {obj : Image}
     {model : NativeModel (X86StOf obj.text obj.relocs) World}
