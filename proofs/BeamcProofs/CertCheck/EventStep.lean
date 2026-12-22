@@ -1,7 +1,7 @@
 import BeamcProofs.CertCheck.BranchEvent
 import BeamcProofs.CertCheck.SrcBarRow
 import BeamcProofs.CertCheck.CutEventBarrier
-import BeamcProofs.CertCheck.PendCollect
+import BeamcProofs.CertCheck.PendBifCmp
 import BeamcProofs.CertCheck.FrameKept
 
 /-!
@@ -149,6 +149,38 @@ theorem pend_gc_step (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice S
   have h := (BeamcProofs.CertCheck.PendCollect.pend_gcOut out fa ba hom pf pendVal).2
   exact ⟨h.1.monoL fun i hn hp => hn (down i hp),
     fun p hp => (h.2 p (sub p hp)).monoL fun i hn hp => hn (down i hp)⟩
+
+/-- **The pending results stay out of the state at `B_BIFCMP`.** -/
+theorem pend_bifcmp_step (R : Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT ps' : certcheck_mach.path_check.P}
+    {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
+    {cur cur2 : certcheck_mach.Cursor} {k}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y (ar, st, cur, .Gc k, false))
+    (hte : certcheck_mach.path_check.tgt_event ar s st psT cur (.Gc k) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    {stp : opt_verify.seg.SymStep} {imm args} {ro : alloc.vec.Vec opt_verify.seg.Loc}
+    (hstp : s.steps.val[y.2.2.1.step.val]? = some stp)
+    (hk : stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro)
+    (ba : BeamcProofs.CertCheck.SubstState.Below (y.1, y.2.1))
+    (swf : BeamcProofs.CertCheck.SegStep.SegWF (wArena y.1) (alloc.vec.Vec.deref stp.writes))
+    (pf : PendFree psT psT.lits (y.1, y.2.1)) : PendFree ps' ps'.lits (ar2, st2) := by
+  obtain ⟨rfl, rfl, sub⟩ := gc_event_same R hte
+  have hbars : ps'.bars = psT.bars := by
+    obtain ⟨-, -, -, -, -, -, -, h, -⟩ := BeamcProofs.CertCheck.AliveStep.gc_alive hte
+    exact h
+  have down : ∀ x, Pend ps' x → Pend psT x := fun x hx =>
+    BeamcProofs.CertCheck.PendPin.Pend.of_push (BeamcProofs.CertCheck.ResVal.tgtEvent_barRes hte)
+      (fun b hb => by rw [hbars]; exact hb) hx
+  have gr := walkRun_grow R gcG (barGrows gcG) ((WalkRun.refl (ps0 := psT)).iter hi)
+    (.inr fun _ h => by cases h)
+  have hrun := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+  obtain ⟨ay, sy, cy, ey, run⟩ := y
+  simp only at hrun
+  subst hrun
+  have cv := BeamcProofs.CertCheck.PendCollect.cov_bifcmp R s choices stp hi hstp hk
+    (fun _ e => by cases e) (fun _ => ba) swf pf.1
+  exact ⟨cv.monoL fun i hn hp => hn (down i hp),
+    fun p hp => ((pf.2 p (sub p hp)).mono gr).monoL fun i hn hp => hn (down i hp)⟩
 
 /-- **`GcTgt` at a collection step**: P1 / P3's `cohAtP_applyGc_keepPend` from the walk's environment in the
 old epoch to the one in the new (`GcPremPin`'s `P'`, whose live set is `aliveVal_gc`'s). -/
