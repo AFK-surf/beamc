@@ -388,6 +388,8 @@ with the cut ABI's stack region and heap register): accept 2805 -> 2811, lost 0,
 
 **Lean.** `Ok` (`RunOk.lean`) and `RuleSound` / `RuleSoundIf` take `LitsTrue`, `LitsLive` and `Side` for `lits_at ps ep`, so each epoch's valuation answers only for its own literals; `Ok` asks for one only at the epochs `before_next_bar` admits (LV). hello88: cut census 2747 -> 2747 (lost 0, gained 0), strict b2 1251 -> 1251.
 
+- **PAIR-BARRIER-ARGS** (PROVED, `Rule6Args.lean`, P1): an accepted `pair_barrier` consumes `ps.bars[ps.next_bar]` with the src row's `op`, `imm` and arity, and (`BarArgsDenote`) each src operand has a node denoting its register, whose value the barrier's argument word represents at every valuation where `wexpand` is sound with `lits_at ps bar.epoch` and `alive_at ps bar.epoch` and that node's values are live. The composition layer supplies that soundness (`Wexpand.wexpandSoundThm`) and the liveness (`LiveVals`) at the barrier's epoch.
+
 ## The node invariant (NODE-ID; P1, 12-15 00:30, lead ruling 00:14 from review seat A)
 
 Every Route B soundness fix of 12-14 (`OP_BOX_BOOL`, `gc_stable` on GC-kept locations and carry addresses, the may-collect barrier rule) is an instance of one invariant. Clause 2's root rule was corrected on 12-15 (#1717, Fable review): it said "a value node or a stable node" at a root, the rule `barrier_gc` implemented; a root now keeps only a `Term`-lane value node or an immediate word. The checker (`certcheck_mach`), the producer (`mach_verify::segprod`) and the Lean walk (`Coh` / `PathVal` / `cohCollect`) all target this statement; a change that cannot be argued from it is refused.
