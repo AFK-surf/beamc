@@ -47,8 +47,9 @@ def main():
             print("FAIL %s: failures %r, counts %r" % (name, fails, dict(stats))); bad += 1
     stats = collections.Counter()
     check.stack_check({"callee": "rt.Test", "pre": side(), "post": side(switches=6)}, stats, lambda *a: None)
-    if stats[("rt.Test", "c33-switched")] != 1:
-        print("FAIL switched-out call not counted"); bad += 1
+    check.stack_check({"callee": "rt.Kept", "pre": side(), "post": side()}, stats, lambda *a: None)
+    if stats[("rt.Test", "c33-switched")] != 1 or stats[("rt.Kept", "c33-switched")]:
+        print("FAIL switched-out calls miscounted"); bad += 1
     if bad:
         sys.exit(1)
     print("test_c33_check: %d cases, a moved bound and an SP outside them red, an unread bound undecided" % len(CASES))

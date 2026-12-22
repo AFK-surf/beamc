@@ -124,6 +124,9 @@ try:
     sn = gdb.lookup_type("beamrt::mailbox::ScanNode")
     extra["scan_node_bytes"] = sn.sizeof
     extra["scan_node_next"] = field(sn, "next").bitpos // 8
+    # C34: the scan state beside them (cursors and peeked lane u32, the lengths a word)
+    for k in ("cur_prio", "cur_ord", "peeked", "peeked_next", "prio_len"):
+        extra["mbox_" + k] = mq + field(MQ, k).bitpos // 8
 except Exception as e:
     extra["c28_error"] = str(e)
 out.update(extra)
