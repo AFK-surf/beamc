@@ -25,8 +25,11 @@ there).
 * `zonesIn_collect`, `zonesIn_collect_row`: after a collection the new `zonesOf` satisfies it and
   has the old stack and `ctx` zones.
 
-A runtime call that does not collect is not covered: its row may write `ctx.heap_limit`
-(`AbiRow.ctxWrites`), and then the allocation zone's upper bound can move.
+A runtime call that does not collect is not covered here. The walk meets one, `B_BIFCMP` (the call
+is stepped in place and the walk goes on). Its row, as every OS-body row, counts
+`ctx.heap_limit` as written (`osBodyWrites`), so nothing keeps the allocation zone's upper bound:
+the walk drops the allocation zone there instead (the barrier opens an epoch without room), and
+`ZonesIn` of the zones without it is `zonesIn_dropAlloc` (K2, CUT-P-GUARD).
 -/
 
 namespace BeamcProofs.CertCheck.ZonesIn
@@ -121,8 +124,7 @@ theorem zonesIn_collect {arch : Arch} {abi : Abi} {prog : Prog} {s s' : State W}
 /-- `zonesIn_collect` across a runtime row: every row keeps the stack bounds and `ctxAddr`
 (`RowSat`). -/
 theorem zonesIn_collect_row {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop}
-    {row : AbiRow} {s s' : State W} {tr : Trace} {Zn : Zones}
+    {signals} {row : AbiRow} {s s' : State W} {tr : Trace} {Zn : Zones}
     (hrow : RowSat arch abi prog runtime signals row s tr s')
     (z : ZonesIn abi s Zn) (sep' : Separated arch abi s') (osep' : OffSeparated abi prog s')
     {top' : Nat} (ht' : s'.proc.youngLo.toNat ≤ top')
