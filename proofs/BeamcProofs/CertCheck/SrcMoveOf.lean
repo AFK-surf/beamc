@@ -43,7 +43,7 @@ def SrcStay (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
     (cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
     (ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
     (pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (paths : List CPath) : Prop :=
-  ∀ k0 entryCsr pin c π i σs k ev k' (p : CPath), T.ATrav B Cut E k0 i k →
+  ∀ k0 entryCsr pin c π i σs k ev k' (p : CPath), T.ATrav B Cut E k0 i k → EmptyPos X W Cut c π i k →
     Inv X entryCsr pin (cm k0) (ma k0) (pw k0) W c π i σs (T.st k.1) → p ∈ paths →
     Extends p c π i → OnArm X entryCsr pin c π i p (T.st k.1) → AheadX X σs (T.st k.1) →
     (semOfTrace X mabi T B E).tgtStep k ev k' → i + 1 < p.shape.len → p.shape.src i = false →
@@ -68,7 +68,7 @@ def SrcCall (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
     (cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
     (ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
     (pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (paths : List CPath) : Prop :=
-  ∀ k0 entryCsr pin c π i σs k ev k' (p : CPath), T.ATrav B Cut E k0 i k →
+  ∀ k0 entryCsr pin c π i σs k ev k' (p : CPath), T.ATrav B Cut E k0 i k → EmptyPos X W Cut c π i k →
     Inv X entryCsr pin (cm k0) (ma k0) (pw k0) W c π i σs (T.st k.1) → p ∈ paths →
     Extends p c π i → OnArm X entryCsr pin c π i p (T.st k.1) → AheadX X σs (T.st k.1) →
     (semOfTrace X mabi T B E).tgtStep k ev k' → i + 1 < p.shape.len → p.shape.src i = true →
@@ -108,7 +108,7 @@ def SrcLast (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
     (ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
     (pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (paths : List CPath)
     (Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop) : Prop :=
-  ∀ k0 entryCsr pin c π i σs k ev k' (p : CPath), T.ATrav B Cut E k0 i k →
+  ∀ k0 entryCsr pin c π i σs k ev k' (p : CPath), T.ATrav B Cut E k0 i k → EmptyPos X W Cut c π i k →
     Inv X entryCsr pin (cm k0) (ma k0) (pw k0) W c π i σs (T.st k.1) → p ∈ paths →
     Extends p c π i → OnArm X entryCsr pin c π i p (T.st k.1) → AheadX X σs (T.st k.1) →
     (semOfTrace X mabi T B E).tgtStep k ev k' → ¬ i + 1 < p.shape.len →
@@ -170,11 +170,11 @@ theorem srcMove_of (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat
     (stay : SrcStay X mabi T B Cut E W cm ma pw paths) (call : SrcCall X mabi T B Cut E W cm ma pw paths)
     (last : SrcLast X mabi T B Cut E W cm ma pw paths Exit) :
     SrcMove X mabi T B Cut E W cm ma pw paths Exit := by
-  intro k0 entryCsr pin c π i σs k ev k' p htv hI hp hext harm hA hstep
+  intro k0 entryCsr pin c π i σs k ev k' p htv hat hI hp hext harm hA hstep
   by_cases hlt : i + 1 < p.shape.len
   · cases hsrc : p.shape.src i with
     | false =>
-      obtain ⟨her, hA', prem⟩ := stay k0 entryCsr pin c π i σs k ev k' p htv hI hp hext harm hA hstep hlt hsrc
+      obtain ⟨her, hA', prem⟩ := stay k0 entryCsr pin c π i σs k ev k' p htv hat hI hp hext harm hA hstep hlt hsrc
       refine ⟨σs, [], ((semOfTrace X mabi T B E).erase_nil).trans her.symm,
         by rw [if_neg Bool.false_ne_true]; exact ⟨rfl, rfl⟩, fun _ => ⟨hA', ?_, ?_⟩,
         fun h => absurd hlt h⟩
@@ -197,7 +197,7 @@ theorem srcMove_of (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat
             gc := fun k hk => ⟨rfl, P.gc k hk⟩
             bar := fun a b d e he => absurd he (nbar a b d e) }
     | true =>
-      obtain ⟨prem, ret⟩ := call k0 entryCsr pin c π i σs k ev k' p htv hI hp hext harm hA hstep hlt hsrc
+      obtain ⟨prem, ret⟩ := call k0 entryCsr pin c π i σs k ev k' p htv hat hI hp hext harm hA hstep hlt hsrc
       obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := run_of_listed hP acc hp hext hlt
       obtain ⟨hpc, hsg, -⟩ := id hr.2.2.1
       obtain ⟨moves, hm⟩ := src_of_run hP hp hext hr hsg
@@ -225,7 +225,7 @@ theorem srcMove_of (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat
           (fun _ => nobad_of_event hr.2.2.1 ht hpc hs hi hte) (by have := hr.2.2.2.1; omega) moves).mp
           (hm.symm.trans hsrc)
         exact evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur _ _ _ _ ps' ar2 st2 cur2 ht hb hi hte fa
-  · obtain ⟨σs', evs, her, hsrc, hend⟩ := last k0 entryCsr pin c π i σs k ev k' p htv hI hp hext harm hA hstep hlt
+  · obtain ⟨σs', evs, her, hsrc, hend⟩ := last k0 entryCsr pin c π i σs k ev k' p htv hat hI hp hext harm hA hstep hlt
     exact ⟨σs', evs, her, hsrc, fun h => absurd h hlt, fun _ => hend⟩
 
 end BeamcProofs.CertCheck.CallMove

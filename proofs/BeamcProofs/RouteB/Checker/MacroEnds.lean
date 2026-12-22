@@ -92,8 +92,8 @@ theorem related_running {R : WRun P mabi}
     have h : WInv P R Stack c π i σs k := hx.1
     unfold WInv at h
     split at h
-    · obtain ⟨_, _, _, _, _, _, hs⟩ := h; exact stack _ _ _ hs
-    · obtain ⟨_, _, _, _, _, _, hs⟩ := h; exact stack _ _ _ hs
+    · obtain ⟨_, _, _, _, _, _, _, hs⟩ := h; exact stack _ _ _ hs
+    · obtain ⟨_, _, _, _, _, _, _, hs⟩ := h; exact stack _ _ _ hs
     · exact unw _ _ _ _ h
     · exact h.elim
   | atCut c =>
@@ -101,7 +101,7 @@ theorem related_running {R : WRun P mabi}
     unfold WContract at h
     split at h
     · obtain ⟨_, _, _, _, _, _, hs⟩ := h; exact stack _ _ _ hs
-    · obtain ⟨_, _, _, _, _, _, _, hs⟩ := h; exact stack _ _ _ hs
+    · obtain ⟨_, _, _, _, _, _, _, _, hs⟩ := h; exact stack _ _ _ hs
     · exact unw _ _ _ _ h.2
     · exact h.elim
 

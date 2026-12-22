@@ -174,7 +174,7 @@ theorem onWalk_or_prop {R : WRun P mabi} {Stack : List (Kont World) → State Wo
   have slt := start_lt P hs (len g p hp) (lastNoCall g p hp)
   obtain ⟨ql, qse, qel, qst, -, qch⟩ := piece_spec P hq slt
   obtain rfl : n = startOf g p s := hqc.symm.trans qst
-  obtain ⟨k0, eC, pin, ks, trav, hinv, -⟩ := (whole_inv_iff P mabi R Stack g p s π i σs x).mp hI
+  obtain ⟨k0, eC, pin, ks, trav, -, hinv, -⟩ := (whole_inv_iff P mabi R Stack g p s π i σs x).mp hI
   obtain ⟨xp, c, hxp, hsg, tr, hpo, harm, hpe⟩ := ((fn g hg).paths p).mp hp
   have lenp : p.shape.len = tr.length := by rw [hpe]; rfl
   have chp : ∀ j, p.choice j = BeamcProofs.CertCheck.CutShape.choiceAt tr j := fun j => by rw [hpe]; rfl

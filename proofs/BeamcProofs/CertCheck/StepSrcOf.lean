@@ -75,7 +75,7 @@ def SrcMove (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
     (ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
     (pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (paths : List CPath)
     (Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop) : Prop :=
-  ∀ k0 entryCsr pin c π i σs k ev k' (p : CPath), T.ATrav B Cut E k0 i k →
+  ∀ k0 entryCsr pin c π i σs k ev k' (p : CPath), T.ATrav B Cut E k0 i k → EmptyPos X W Cut c π i k →
     Inv X entryCsr pin (cm k0) (ma k0) (pw k0) W c π i σs (T.st k.1) → p ∈ paths →
     Extends p c π i → OnArm X entryCsr pin c π i p (T.st k.1) → AheadX X σs (T.st k.1) →
     (semOfTrace X mabi T B E).tgtStep k ev k' →
@@ -115,8 +115,8 @@ theorem stepSrc_of (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World} (l
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {paths : List CPath}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (mv : SrcMove X mabi T B Cut E W cm ma pw paths Exit) : StepSrc X mabi T B Cut E W cm ma pw paths Exit := by
-  intro k0 entryCsr pin c π i σs k ev k' p htv hI hp hext harm hA hstep
-  obtain ⟨σs', evs, her, hsrc, hnext, hend⟩ := mv k0 entryCsr pin c π i σs k ev k' p htv hI hp hext harm hA hstep
+  intro k0 entryCsr pin c π i σs k ev k' p htv hat hI hp hext harm hA hstep
+  obtain ⟨σs', evs, her, hsrc, hnext, hend⟩ := mv k0 entryCsr pin c π i σs k ev k' p htv hat hI hp hext harm hA hstep
   refine ⟨σs', evs, her, hsrc, fun hlt => ⟨(hnext hlt).1, (hnext hlt).2.1, ?_⟩, hend⟩
   intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 ht hb hi hte fa
   have e := (hnext hlt).2.2 pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 ht hb hi hte fa
