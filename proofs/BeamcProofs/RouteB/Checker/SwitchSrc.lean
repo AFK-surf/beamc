@@ -156,7 +156,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       eraseInternalEvents tr = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
-      BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ Ok S f E ar' ps'' := by
+      BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ Ok S f E ar' ps'' ∧ ProcKeep s s' := by
   obtain ⟨uses, ops, ar1, hu, hs, nov1, hsw1⟩ := src_term_switch hterm hb hsw
   have hk : kind = .Exact := (src_switch_edge hsw1).1
   have hnone : certcheck_mach.path_check.has_none a.deref = ok false := by
@@ -284,7 +284,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
   | none => simp [hvals, htb] at nost
   | some tb =>
   simp only [hvals, htb] at ts
-  obtain ⟨tr, s', hj', er, pc', regs', md'⟩ := jump_ok runtime
+  obtain ⟨tr, s', hj', er, pc', regs', md', pk⟩ := jump_ok runtime
     (s.withRegs (((tb.params.val.map (slot entry)).zip vals).foldl
       (fun regs (dv : Nat × FullVal) => match dv with | (d, v) => regs.write d v) s.frame.regs))
     (blockPc f base t.val)
@@ -310,7 +310,8 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
   have pedge : BeamcProofs.Opt.Extracted.Sroa.PosEdge f (b.val, blk.instrs.val.length) (t.val, 0) :=
     ⟨blk, hb, Or.inr (Or.inr ⟨rfl, harm, rfl, (List.getElem?_eq_some_iff.mp ht).1⟩)⟩
   refine ⟨s', tr, hres, er, by rw [md']; exact at_.1, pc', ?_, wfE,
-    Relation.ReflTransGen.tail reach pedge, Ok.lits (by rw [bl]) (by rw [bla]) okE⟩
+    Relation.ReflTransGen.tail reach pedge, Ok.lits (by rw [bl]) (by rw [bla]) okE,
+    ⟨pk.world, pk.mailbox, pk.pid⟩⟩
   rw [regs']
   refine envDenote_edge envL pLE pedge ht uniq ?_ ?_ br
   · intro wv hw

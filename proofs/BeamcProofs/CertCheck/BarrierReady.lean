@@ -266,7 +266,7 @@ theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = [] ∧
       SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1 ∧
       CohAtP P Zn RT hv cm ma vn npin psT.lits (ar, st) ∧
-      BeamcProofs.RouteB.Checker.ArenaFrame.Fr arS z.1 := by
+      BeamcProofs.RouteB.Checker.ArenaFrame.Fr arS z.1 ∧ BeamcProofs.SsaSym.Ext.ProcKeep σs σ1 := by
   have coh' := stop_coh hP hi fa nnv coh
   obtain ⟨-, -, -, hnb, ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have more : psS.next_pair.val < psS0.bars.val.length := by
@@ -274,7 +274,7 @@ theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
   obtain ⟨ok0, -⟩ := ok_at_barrier R gcG hA ht hy hs hpc hsg hi hte coh' fa termL sy hnp side aliveLt S.envT link eps
     fin typed
   obtain ⟨_, hpx, wS, x', b', sb, bu, fr, z, h1, h2, h3, h4, h5⟩ := src_to_next hA hs sy hnb more fin
-  obtain ⟨σ1, tr, st1, er1, at1⟩ := sil_quiet S h3 σs ⟨hmod, hpcσ, env, reach, ok0, safe⟩
-  exact ⟨hpx, x', b', sb, bu, fr, z, σ1, tr, h1, h2, h5, by rw [h4]; exact hnp, st1, er1, at1, coh', sil_fr h3⟩
+  obtain ⟨σ1, tr, st1, er1, at1, pk1⟩ := sil_quiet S h3 σs ⟨hmod, hpcσ, env, reach, ok0, safe⟩
+  exact ⟨hpx, x', b', sb, bu, fr, z, σ1, tr, h1, h2, h5, by rw [h4]; exact hnp, st1, er1, at1, coh', sil_fr h3, pk1⟩
 
 end BeamcProofs.CertCheck.CutWalk
