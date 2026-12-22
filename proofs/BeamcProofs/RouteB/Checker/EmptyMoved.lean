@@ -520,24 +520,14 @@ theorem moved_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB 
   · exact h1 l hl hp.symm
   · exact h1 l hl
 
-/-- **`notEdge`**: past a boundary's empty steps the walk has no `Jcc`'s cut edge left to take. -/
-theorem notEdge_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)
-    (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
-    (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) →
-      ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
-    {k g : Nat} (stubB : AtCut P (R.T.st k) → ¬ InStub P R.T.st k) {pin : EntryPin} {ci : Usize}
-    {y : BeamcProofs.RouteB.Checker.Walk.WState} (h : OnWalk R g pin ci y (k, R.E k))
-    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64}
-    (hc : (P.W g).C ci y.2.2.1.step.val = some c) : ¬ EdgeAt (P.W g) c (R.T.st k) d y := by
-  rintro ⟨es, -, cond, l, l', hop, hel, hp⟩
-  have h' := h
-  obtain ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, -, -, -, -, -, -, -, hb⟩ := h'
-  have F := fn g hg
-  have hpcT : TgtPc (P.X g) (P.W g) pin ci (R.T.st k) y := by
-    obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hb
-    exact h
-  obtain ⟨hf, hs, _, _, -, I, -⟩ := hpcT
-  obtain ⟨hd, -, b, hb', hk⟩ := id es
+/-- **At a `Jcc`'s cut edge the machine is at a cut point**, and the edge is not a path's first step. -/
+theorem edgeAt_atCut {g : Nat} (F : FnFacts P g) (hg : g < P.nfun) {ci : Usize}
+    (hs : ci.val < (P.X g).segs.val.length)
+    (I : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 (P.X g).segs.val[ci.val].steps.val (P.W g).arF
+      ((P.W g).C ci)) {σt : MachEv.State World} (hf : σt.func = g) {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64} (hc : (P.W g).C ci y.2.2.1.step.val = some c)
+    (h : EdgeAt (P.W g) c σt d y) : AtCut P σt ∧ 0 < y.2.2.1.step.val := by
+  obtain ⟨⟨hd, -, b, hb', hk⟩, -, cond, l, l', hop, hel, hp⟩ := h
   -- the step is one the call pushed
   have ha := List.getElem?_eq_getElem (I.lt hc)
   obtain ⟨c1, h1, o, -⟩ := I.get _ _ ha
@@ -554,14 +544,33 @@ theorem notEdge_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
       rcases hel with ⟨h4, h5⟩ | ⟨sb', h4, h5⟩ <;> rw [h1] at h4 <;> cases Result.ok_injective h4 <;>
         exact ⟨h2.trans h5.symm, by rw [h3]; simp⟩
   obtain ⟨rfl, hks⟩ := hll
-  have hat : AtCut P (R.T.st k) := by
-    obtain ⟨e', he, hpe⟩ := F.edgeCut ci hs _ c l2 e hc hcc hne
-    unfold AtCut
-    rw [hf, F.func]
-    exact ⟨hg, e', he, hp.trans hpe⟩
+  refine ⟨?_, by omega⟩
+  obtain ⟨e', he, hpe⟩ := F.edgeCut ci hs _ c l2 e hc hcc hne
+  unfold AtCut
+  rw [hf]
+  exact ⟨hg, e', he, hp.trans hpe⟩
+
+/-- **`notEdge`**: past a boundary's empty steps the walk has no `Jcc`'s cut edge left to take. -/
+theorem notEdge_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = B P R.T.st)
+    (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
+    (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) →
+      ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    {k g : Nat} (stubB : AtCut P (R.T.st k) → ¬ InStub P R.T.st k) {pin : EntryPin} {ci : Usize}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} (h : OnWalk R g pin ci y (k, R.E k))
+    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64}
+    (hc : (P.W g).C ci y.2.2.1.step.val = some c) : ¬ EdgeAt (P.W g) c (R.T.st k) d y := by
+  intro ed
+  have h' := h
+  obtain ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, -, -, -, -, -, -, -, hb⟩ := h'
+  have F := fn g hg
+  have hpcT : TgtPc (P.X g) (P.W g) pin ci (R.T.st k) y := by
+    obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hb
+    exact h
+  obtain ⟨hf, hs, _, _, -, I, -⟩ := hpcT
+  obtain ⟨hat, hpos⟩ := edgeAt_atCut F hg hs I (hf.trans F.func) hc ed
   rcases at_cut fn hB hC hE abs ⟨hat, stubB hat⟩ h hc with ⟨hz, -⟩ | ⟨-, h1⟩
   · omega
-  · exact h1 es
+  · exact h1 ed.1
 
 variable {s0 : MachEv.State World} {σ0 : State World}
 

@@ -118,13 +118,13 @@ theorem trace_pos {X : CutCtx World} {pi ci : Usize} {tr : List (Nat × Nat)} (h
     exact armRun_tail_gt (sf hs) r _ (List.mem_of_getElem? h)
 
 /-- **The next call has an empty step first where the run comes to one** (`Leads`): the walk's current call, reached
-over absorbed ops, is that call. -/
+over absorbed ops, is that call; it is no `Label`, or `k` is no cut point. -/
 theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv.State World} {len : Option Nat}
     (abs : ∀ g, g < P.nfun → ∀ i, InLen len (i + 1) → ¬ B P st (i + 1) → AbsorbedAt P st g i)
     {g k : Nat} (hg : g < P.nfun) (hf : (st k).func = g) {ci : Usize} (hs : ci.val < (P.X g).segs.val.length)
     (I : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 (P.X g).segs.val[ci.val].steps.val (P.W g).arF
       ((P.W g).C ci)) {j0 : Nat} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci j0 = some c)
-    (nl : ∀ l, c.op ≠ .Label l) {d : I64}
+    (nl : (∀ l, c.op ≠ .Label l) ∨ ¬ Cut P st k) {d : I64}
     (ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((st k).m.pc, d) c.entry)
     (hl : Leads P st len k) : LeadCall c := by
   have F := fn g hg
@@ -135,10 +135,25 @@ theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv.
   · exact ((leadCall_of hfn hop rfl hpc ok').not_goto hr np).elim
   · rcases Nat.lt_or_ge i j with hlt | hge
     · exfalso
+      have nl' : ∀ l, c.op ≠ .Label l := by
+        rcases nl with nl | ncut
+        · exact nl
+        intro l hl
+        by_cases hin' : InStub P st i
+        · exact hst (stub_stays hin' hki hij no)
+        have hci : Cut P st i := by
+          obtain ⟨e, he, hpe⟩ := F.cutLabel ci hs _ c l hc hl
+          refine ⟨?_, hin'⟩
+          unfold AtCut
+          rw [hfi]
+          exact ⟨hg, e, he, hpi.trans hpe⟩
+        rcases Nat.eq_or_lt_of_le hki with rfl | h
+        · exact ncut hci
+        · exact no i h hij (.inl hci)
       have hprod : Produced P (st i) := by
         unfold Produced
         rw [hfi]
-        exact ⟨hg, ci, hs, _, c, I.lt hc, hc, hpi.symm, nl⟩
+        exact ⟨hg, ci, hs, _, c, I.lt hc, hc, hpi.symm, nl'⟩
       by_cases h1 : InStub P st (i + 1)
       · exact hst (stub_stays h1 (by omega) hlt no)
       · by_cases h2 : InWindow P st (i + 1)
@@ -244,7 +259,7 @@ theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi
           | stepped _ hj' _ _ => omega
           | inCall lo' _ _ _ => omega
       · rw [arr_off hcut, Nat.zero_add] at he'
-        exact nlead (lead_call fn abs hg hfg hs I hc nl hab (leads he').1)
+        exact nlead (lead_call fn abs hg hfg hs I hc (.inl nl) hab (leads he').1)
     · obtain ⟨⟨-, _, _, _, _, -, h2, -⟩, -⟩ := tl
       rw [hop] at h2
       cases h2
