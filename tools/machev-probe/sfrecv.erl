@@ -44,6 +44,10 @@ main() ->
     ok = receive {o, 2} -> ok end,
     ok = receive {p, 1} -> ok end,
     ok = receive {o, 1} -> ok end,
+    %% an exit fetched while messages are left: beamrt goes on with them, and the process ends when it has
+    %% none to look at (OTP may end it before; only its end is waited for)
+    {Dying, Mon} = spawn_monitor(fun dying/0),
+    receive {'DOWN', Mon, process, Dying, foo} -> ok end,
     %% messages that come between a peek and the wait after it (a race, so often)
     polling(Me, 150),
     erlang:display(sfrecv_done).
@@ -53,6 +57,14 @@ t(T) -> T.
 take(K) -> receive {m, K} -> ok end.
 
 pause(T) -> receive after T -> ok end.
+
+%% the end of a linked port sends its owner the exit signal; the next peek fetches it
+dying() ->
+    P = open_port({spawn, "cat"}, []),
+    [self() ! {x, K} || K <- [1, 2, 3]],
+    exit(P, foo),
+    receive {x, 2} -> ok end,
+    receive never -> ok end.
 
 later(To, T, Msg) -> spawn(fun() -> pause(T), To ! Msg end).
 

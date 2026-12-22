@@ -281,6 +281,19 @@ def image():
         IMAGE[0] = [(a, b) for a, b, nm in maps() if nm and os.path.realpath(nm) == exe]
     return IMAGE[0]
 
+def entry_args(ctx, n):
+    """The words of the `n` arguments (MachEv `xWord`): x0..x15 in ctx, from x16 on in the x_extra buffer."""
+    xs = [rd64(ctx + CTX["xRegs"] + 8 * i) for i in range(min(n, X_REGS))]
+    if n > X_REGS:
+        xe = rd64(ctx + CTX_SIZE)
+        xs += [rd64(xe + 8 * i) for i in range(n - X_REGS)]
+    return xs
+
+def buffer_placed(ctx, xlo, slo, shi, young_lo, hlimit):
+    """`XExtraPlaced` (BootEnteredCore's `xsep`): ctx.x_extra (abi.rs: the word after the x registers) is the
+    bottom of the reservation, and the buffer `[xlo, slo)` is apart from the young words and the ctx words."""
+    return rd64(ctx + CTX_SIZE) == xlo and (shi <= young_lo or hlimit <= xlo) and (ctx + CTX_SIZE <= xlo or slo <= ctx)
+
 class Entry(gdb.Breakpoint):
     def __init__(self, addr):
         super().__init__("*%d" % addr, internal=True)
@@ -312,10 +325,7 @@ class Entry(gdb.Breakpoint):
             if ar is None:
                 ar = arity_by_raw(self.addr)
             hl, sl = w("heapLimit"), w("stackLimit")
-            xs = [rd64(ctx + CTX["xRegs"] + 8 * i) for i in range(min(ar or 0, X_REGS))]
-            if (ar or 0) > X_REGS:  # MachEv `xWord`: from x16 on in the x_extra buffer
-                xe = rd64(ctx + CTX_SIZE)
-                xs += [rd64(xe + 8 * i) for i in range(ar - X_REGS)]
+            xs = entry_args(ctx, ar or 0)
             chk = {
                 "entered_pc": r["rip"] == self.addr,
                 "entered_ret_in_call_xentry": sym(ra).startswith("beamrt_call_xentry"),
@@ -346,17 +356,13 @@ class Entry(gdb.Breakpoint):
                 chk["sep_young_vs_ctx"] = hl <= ctx or ylo >= ctx + CTX_SIZE
                 if ar is not None:
                     cl, hf, places, trunc, clos = heap_walk(xs, ylo, r["r13"], hl, lo, hi, ctx, image(), slo)
-                    # XExtraSep (BootEnteredCore's `xsep`): ctx.x_extra is the bottom of the reservation, and
-                    # the buffer up to stackLo is apart from the young words, the ctx words and (heap_walk)
-                    # the rest of the heap
-                    xe = rd64(ctx + CTX_SIZE)  # abi.rs: the word after the x registers
-                    placed = xe == slo and (hi <= ylo or hl <= slo) and (ctx + CTX_SIZE <= slo or lo <= ctx)
-                    heap["x_extra"], cl["xsep"] = xe, cl["xsep"] if placed else False
+                    # XExtraSep: the buffer is placed, and (heap_walk) apart from the rest of the heap
+                    if not buffer_placed(ctx, slo, lo, hi, ylo, hl):
+                        cl["xsep"] = False
                     chk.update(cl)
                     heap.update({"places": places, "truncated": trunc, "heap_fails": hf, "closures": clos, "code_start": CODE_START[0]})
                 # world / mailbox: the process entered is the one call_xentry was given (its pid
-                # unchanged) and its mailbox is empty, so ArgsRepr [] [] (a non-empty mailbox: not
-                # decided here, reported)
+                # unchanged); an empty mailbox is ArgsRepr [] [], the messages of another are read below
                 if "id" in LAYOUT and rec.get("pid") is not None:
                     chk["world"] = rd64(ctx + LAYOUT["id"]) == rec["pid"]
                 # ExportBoot.entered_fresh: no message is peeked (MsgQueue.peeked, 0 = none)

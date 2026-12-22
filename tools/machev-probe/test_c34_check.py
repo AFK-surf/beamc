@@ -16,9 +16,12 @@ def w(n):
     return n * 16 + 15
 
 
+KINDS = {"kinds": [["small", False]], "truncated": False}
+
+
 def q(prio=(), ord_=(), cp=NIL, co=NIL, peeked=0, words=None, **over):
     """A queue; a negative node is a marker. `words` replaces the word (and term) of a node."""
-    lane = lambda ns: [[abs(n), NV, None] if n < 0 else [n] + list((words or {}).get(n, (w(n), "t%d" % n))) for n in ns]
+    lane = lambda ns: [[abs(n), NV, None, None] if n < 0 else [n] + list((words or {}).get(n, (w(n), "t%d" % n)))[:2] + [KINDS] for n in ns]
     out = {"prio": lane(prio), "ord": lane(ord_), "cur_prio": cp, "cur_ord": co, "peeked": peeked, "peeked_next": NIL,
            "prio_len": sum(n > 0 for n in prio), "len": sum(n > 0 for n in prio) + sum(n > 0 for n in ord_)}
     if peeked:
@@ -28,9 +31,10 @@ def q(prio=(), ord_=(), cp=NIL, co=NIL, peeked=0, words=None, **over):
     return out
 
 
-def call(row, a, b, ret, timeout=NV, ignore=0, polls=(), exits=(0, 0)):
-    return {"callee": "rt." + row, "id": 1, "pre": {"mq": a, "pe": "%02xff" % exits[0], "regs": {"rsi": timeout, "rdx": ignore}},
-            "post": {"mq": b, "pe": "%02xee" % exits[1], "regs": {"rax": ret}, "rw": {"polls": [[0, 0, p] for p in polls]}}}
+def call(row, a, b, ret, timeout=NV, ignore=0, polls=(), exits=(0, 0), reasons=("ff", "ff")):
+    """`exits`: the pending exit's tag at the entry and the return; `reasons`: the bytes after it."""
+    return {"callee": "rt." + row, "id": 1, "pre": {"mq": a, "pe": "%02x" % exits[0] + reasons[0], "regs": {"rsi": timeout, "rdx": ignore}},
+            "post": {"mq": b, "pe": "%02x" % exits[1] + reasons[1], "regs": {"rax": ret}, "rw": {"polls": [[0, 0, p] for p in polls]}}}
 
 
 BLOCK, T5, T0, INF = check.RW_BLOCK, w(5), w(0), 0x10B
@@ -50,6 +54,7 @@ RIGHT = [
     ("remove after a marker", call("RecvRemove", q((), (4, -6, 5), co=5, peeked=1), q((), (4, -6), co=4), w(5))),
     ("an exit comes with a message left", call("RecvPeek", q((), (4,), co=4), q((), (4,), co=4, peeked=1), w(4), exits=(0, 1))),
     ("remove with an exit pending", call("RecvRemove", q((), (4,), co=4, peeked=1), q(), w(4), exits=(1, 1))),
+    ("next, no exit: the bytes after the tag mean nothing", call("RecvNext", SEEN, SEEN, 0, reasons=("ff", "ee"))),
     ("remove, nothing peeked", call("RecvRemove", q((), (4, 5), co=5), q((), (4, 5), co=5), NV)),
     ("wait, a message", call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 0, polls=(BLOCK, 0))),
     ("wait, moved by a collection", call("RecvWait", SEEN, q((), (4, 5, 7), co=7, words={4: (w(40), "t4")}), 0, polls=(BLOCK, 0))),
@@ -78,6 +83,8 @@ WRONG = [  # (name, call, a clause that must be red)
     ("a marker crosses the removed message", call("RecvRemove", q((), (4, 5, -6), co=4, peeked=1), q((), (-6, 5), co=6), w(4)), "markers"),
     ("peek returns nothing with an exit pending", call("RecvPeek", SEEN, SEEN, NV, exits=(0, 1)), "pending exit"),
     ("peek drops the exit", call("RecvPeek", q((), (4,), co=4), q((), (4,), co=4, peeked=1), w(4), exits=(1, 0)), "pending exit"),
+    ("next changes the exit's reason", call("RecvNext", SEEN, SEEN, 0, exits=(1, 1), reasons=("ff", "ee")), "pending exit"),
+    ("peek changes the exit's reason", call("RecvPeek", q((), (4,), co=4), q((), (4,), co=4, peeked=1), w(4), exits=(1, 1), reasons=("ff", "ee")), "pending exit"),
     ("next sets the exit", call("RecvNext", SEEN, SEEN, 0, exits=(0, 1)), "pending exit"),
     ("remove drops the exit", call("RecvRemove", q((), (4,), co=4, peeked=1), q(), w(4), exits=(1, 0)), "pending exit"),
     ("wait returns with an exit pending", call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 0, polls=(BLOCK, 0), exits=(1, 1)), "pending exit"),
@@ -116,7 +123,7 @@ WRONG = [  # (name, call, a clause that must be red)
 
 def run(e, infinity=INF):
     stats, fails = collections.Counter(), []
-    check.recv_check(e, stats, lambda cl, msg: fails.append(cl), infinity)
+    check.recv_check(e, stats, lambda cl, msg: fails.append(cl), infinity, lambda d: [k for k, _ in d["kinds"] if k == "?"])
     return stats, fails
 
 
@@ -140,6 +147,19 @@ def main():
         stats, fails = run(call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 0, timeout=t, polls=(BLOCK, 0)), None)
         if fails or bool(stats[("rt.RecvWait", "c34-undecided")]) != und or bool(stats[("rt.RecvWait", "c34")]) == und:
             print("FAIL no atom table, timeout %s: %s" % (name, fails)); bad += 1
+    # a term without a FullRepr is red, one not read to its end undecided: an arrival in each lane, and
+    # the message taken; a message that was there before is not judged again
+    for name, row, at, node in (
+            ("an arrival", "RecvWait", ("post", "ord"), 7), ("a priority arrival", "RecvPeek", ("post", "prio"), 9),
+            ("the message taken", "RecvRemove", ("pre", "ord"), 5)):
+        for d, want in (({"kinds": [["?", False]], "truncated": False}, "red"), ({"kinds": [], "truncated": True}, "undecided"), (None, "undecided")):
+            e = {"RecvWait": lambda: call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 0, polls=(BLOCK, 0)),
+                 "RecvPeek": lambda: call("RecvPeek", q((), (4,), co=4), q((9,), (4,), cp=9, co=4, peeked=2), w(9)),
+                 "RecvRemove": lambda: call("RecvRemove", q((), (4, 5, 7), co=5, peeked=1), q((), (4, 7), co=4), w(5))}[row]()
+            next(m for m in e[at[0]]["mq"][at[1]] if m[0] == node)[3] = d
+            stats, fails = run(e)
+            if fails != (["C34 GATE %s FullRepr" % row] if want == "red" else []) or bool(stats[("rt." + row, "c34-undecided")]) != (want == "undecided"):
+                print("FAIL %s, %s: %s" % (name, want, fails)); bad += 1
     rows = collections.Counter(k for _, e in RIGHT for (_, k) in run(e)[0] if k.startswith("c34-row:"))
     if sorted(rows.values()) != [1, 1, 1, 2, 4]:
         print("FAIL the cases RowSem has no step for: %s" % dict(rows)); bad += 1

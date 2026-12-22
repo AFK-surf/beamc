@@ -991,13 +991,15 @@ def mq_next(a):
             return lane, a[lane][-a["unseen"][lane]]
     return None
 
-def recv_check(e, stats, fail, infinity=None):
+def recv_check(e, stats, fail, infinity=None, not_repr=None):
     """C34 (`RowSem.recvPeek`, `recvNext`, `recvRemove`, `recvWait`; U-RT-CALLS): the message queue
     before a receive call, moved by the operation, is the queue after it, and the call returns what
     the operation says. A message is its node and its term (a collection during a wait may move the
     word: the term is compared then). Messages may arrive in `RecvPeek` and `RecvWait`: they are the
     nodes after the old ones in each lane, unseen, and move nothing else. No call moves a receive
-    marker among the messages, nor the pending exit but as said below.
+    marker among the messages, nor the pending exit but as said below. The term of every message that
+    arrives, and of the one `RecvRemove` takes, has a FullRepr (`not_repr`: a decoded term's kinds that
+    have none; a term not read to its end is undecided).
 
       RecvPeek    arrivals, then the first unseen message, the priority lane first: it is peeked and
                   returned; none: nothing peeked, THE_NON_VALUE;
@@ -1018,11 +1020,12 @@ def recv_check(e, stats, fail, infinity=None):
     if qa is None or qb is None:
         stats[(c, "c34-undecided")] += 1
         return
-    # PendingExit's tag byte (`NO_PENDING_EXIT` = 0)
+    # PendingExit: the tag byte (`NO_PENDING_EXIT` = 0), then the reason when there is one
     xa, xb = e["pre"].get("pe"), e["post"].get("pe")
     if not xa or not xb:
         stats[(c, "c34-undecided")] += 1
         return
+    kept = xa == xb or xa[:2] == xb[:2] == "00"
     xa, xb = xa[:2] != "00", xb[:2] != "00"
     a, b = mq_abs(qa), mq_abs(qb)
     if isinstance(a, str) or isinstance(b, str):
@@ -1032,6 +1035,8 @@ def recv_check(e, stats, fail, infinity=None):
     ret = e["post"]["regs"]["rax"]
 
     stats[(c, "c34-with-markers")] += any(a["markers"].values())
+    stats[(c, "c34-exit-pending")] += xa
+    stats[(c, "c34-exit-fetched")] += xb and not xa
 
     def note(case):
         stats[(c, "c34-row:" + case)] += 1
@@ -1046,6 +1051,15 @@ def recv_check(e, stats, fail, infinity=None):
             return True
         return x[1] == y[1]
 
+    def judge(m, what):
+        d = m[3] if len(m) > 3 else None
+        if not_repr is None or d is None or d.get("truncated"):
+            stats[(c, "c34-undecided")] += 1
+            return
+        stats[(c, "c34-repr")] += 1
+        if not_repr(d):
+            fail("C34 GATE %s FullRepr" % c[3:], "%s, node %d: %s" % (what, m[0], ", ".join(not_repr(d))))
+
     want = {"prio": list(a["prio"]), "ord": list(a["ord"]), "unseen": dict(a["unseen"]), "peeked": a["peeked"],
             "markers": dict(a["markers"])}
     arrived = {"prio": 0, "ord": 0}
@@ -1053,6 +1067,8 @@ def recv_check(e, stats, fail, infinity=None):
         for lane in arrived:
             new = b[lane][len(a[lane]):]
             arrived[lane] = len(new)
+            for m in new:
+                judge(m, "a message that arrives")
             want[lane] += new
             want["unseen"][lane] += len(new)
         stats[(c, "c34-arrived-prio")] += arrived["prio"]
@@ -1080,7 +1096,9 @@ def recv_check(e, stats, fail, infinity=None):
     elif c == "rt.RecvRemove":
         if a["peeked"]:
             lane, node = a["peeked"]
-            wret = next(m[1] for m in a[lane] if m[0] == node)
+            taken = next(m for m in a[lane] if m[0] == node)
+            wret = taken[1]
+            judge(taken, "the message taken")
             stats[(c, "c34-remove-" + ("middle" if a[lane][0][0] != node else "first"))] += 1
             i = [m[0] for m in want[lane]].index(node)
             want["markers"][lane] = [(k, n - (n > i)) for k, n in want["markers"][lane]]
@@ -1133,17 +1151,19 @@ def recv_check(e, stats, fail, infinity=None):
             fail("C34 GATE %s cursor" % c[3:], "%d unseen %s messages, expected %d" % (b["unseen"][lane], lane, want["unseen"][lane]))
     if b["peeked"] != want["peeked"]:
         fail("C34 GATE %s peeked" % c[3:], "peeked %s, expected %s" % (b["peeked"], want["peeked"]))
-    # the pending exit: `RecvNext` and `RecvRemove` keep it, `RecvWait` returns with none; a fetch in
-    # `RecvPeek` may set it, and then the call returns only with a message
-    if (c == "rt.RecvWait" and (xa or xb)) or (c != "rt.RecvPeek" and xa != xb) or \
-            (c == "rt.RecvPeek" and ((xa and not xb) or (xb and not first))):
-        fail("C34 GATE %s pending exit" % c[3:], "pending exit %s at the entry, %s at the return" % (xa, xb))
+    # the pending exit: `RecvNext` and `RecvRemove` keep it, its reason included, as `RecvPeek` keeps
+    # one that is there; `RecvWait` returns with none; a fetch in `RecvPeek` may set it, and with one
+    # set the call returns only with a message
+    if (c == "rt.RecvWait" and (xa or xb)) or (c in ("rt.RecvNext", "rt.RecvRemove") and not kept) or \
+            (c == "rt.RecvPeek" and ((xa and not kept) or (xb and not first))):
+        fail("C34 GATE %s pending exit" % c[3:], "pending exit %s at the entry, %s at the return%s" % (xa, xb, ", another reason" if xa and xb and not kept else ""))
     if ret != wret:
         fail("C34 GATE %s result" % c[3:], "returned %#x, expected %#x" % (ret, wret))
 
 # the cases sfrecv.erl reaches whatever the timing (`--recv-rows`); the two races are only counted
 C34_NEED = [("rt.RecvPeek", "c34-peek-prio"), ("rt.RecvPeek", "c34-peek-ord"), ("rt.RecvPeek", "c34-peek-none"),
             ("rt.RecvPeek", "c34-with-markers"), ("rt.RecvRemove", "c34-with-markers"),
+            ("rt.RecvPeek", "c34-exit-fetched"), ("rt.RecvNext", "c34-exit-pending"), ("rt.RecvRemove", "c34-exit-pending"),
             ("rt.RecvNext", "c34"), ("rt.RecvRemove", "c34-remove-first"), ("rt.RecvRemove", "c34-remove-middle"),
             ("rt.RecvWait", "c34-wait-returned-0"), ("rt.RecvWait", "c34-wait-returned-1"),
             (None, "c34-row:a priority message arrives, an older one is seen"),  # in the peek or the wait
@@ -1783,7 +1803,8 @@ def main():
                 repr_note(e)
             if e["callee"] in ("rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"):
                 recv_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
-                           (atoms.index("infinity") << 6) | 0x0B if atoms and "infinity" in atoms else None)
+                           (atoms.index("infinity") << 6) | 0x0B if atoms and "infinity" in atoms else None,
+                           None if fr is None else lambda d: sorted({k[0] for k in d["kinds"] if not fr_allows(k[0], k[1], d["kinds"])}))
             if e["callee"] == "rt.RecvWait":
                 recv_wait_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)), arch)
             continue

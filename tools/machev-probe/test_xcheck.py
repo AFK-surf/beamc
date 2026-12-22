@@ -25,8 +25,8 @@ def xcheck(change):
     return p.returncode
 
 
-def heap_walk():
-    """xprobe.heap_walk, from the file's text before its breakpoints (the file runs gdb when loaded)."""
+def xprobe():
+    """xprobe.py's functions and the memory they read, from the file's text before its breakpoints (the file runs gdb when loaded)."""
     src = open(os.path.join(HERE, "xprobe.py"), encoding="utf-8").read()
     gdb = types.ModuleType("gdb")
     gdb.MemoryError = type("MemoryError", (Exception,), {})
@@ -43,7 +43,7 @@ def heap_walk():
             except KeyError:
                 raise gdb.MemoryError()
     env["inf"] = Inferior()
-    return env["heap_walk"], mem
+    return env, mem
 
 
 def main():
@@ -57,7 +57,8 @@ def main():
         if got != want:
             print("FAIL %s: exit %d, not %d" % (name, got, want)); bad += 1
     # young [0x1000, 0x2000), the buffer [0x8000, 0x8780), the stack [0x8780, 0x9000), ctx at 0xa000
-    walk, mem = heap_walk()
+    env, mem = xprobe()
+    walk = env["heap_walk"]
     small = 0x1F
     where = lambda base: walk([base + 1], 0x1000, 0x1800, 0x2000, 0x8780, 0x9000, 0xA000, [], 0x8000)[0]
     for name, base, held in (("a cons before the buffer", 0x7FF0, True), ("one that reaches into it", 0x7FF8, False),
@@ -75,9 +76,31 @@ def main():
         got = walk([0xB002], 0x1000, 0x1800, 0x2000, 0x8780, 0x9000, 0xA000, [], 0x8000)[0]
         if got["xsep"] is not held or not all(v for k, v in got.items() if k != "xsep"):
             print("FAIL %s: %s" % (name, got)); bad += 1
+    # the buffer's place: ctx at 0xa000, its x_extra word after the 16 x registers
+    ctx, size, place = 0xA000, env["CTX_SIZE"], env["buffer_placed"]
+    mem.clear()
+    mem[ctx + size] = 0x8000
+    for name, args, held in (("the buffer in its place", (ctx, 0x8000, 0x8780, 0x9000, 0x1000, 0x2000), True),
+                             ("x_extra elsewhere", (ctx, 0x8008, 0x8780, 0x9000, 0x1000, 0x2000), False),
+                             ("the young words in the buffer", (ctx, 0x8000, 0x8780, 0x9000, 0x1000, 0x8008), False)):
+        if place(*args) is not held:
+            print("FAIL %s" % name); bad += 1
+    # ... and a ctx that reaches into it
+    low = 0x8000 - size + 8
+    mem[low + size] = 0x8000
+    if place(low, 0x8000, 0x8780, 0x9000, 0x1000, 0x2000):
+        print("FAIL the ctx words in the buffer"); bad += 1
+    # the arguments: x0..x15 in ctx, then the buffer, one word each
+    mem.clear()
+    mem[ctx + size] = 0x8000
+    mem.update({ctx + env["CTX"]["xRegs"] + 8 * i: 100 + i for i in range(16)})
+    mem.update({0x8000 + 8 * i: 116 + i for i in range(4)})
+    for n in (0, 1, 16, 17, 20):
+        if env["entry_args"](ctx, n) != list(range(100, 100 + n)):
+            print("FAIL %d arguments: %s" % (n, env["entry_args"](ctx, n))); bad += 1
     if bad:
         sys.exit(1)
-    print("test_xcheck: %d exit codes, 7 heap layouts" % len(cases))
+    print("test_xcheck: %d exit codes, 7 heap layouts, 4 places of the buffer, 5 argument counts" % len(cases))
 
 
 if __name__ == "__main__":

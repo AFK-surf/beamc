@@ -915,8 +915,8 @@ def mbox_frag_tails(ctx):
 
 def mq_state(ctx):
     """C34: the process's `MsgQueue` (mailbox.rs): each lane's nodes from its head in link order, as
-    [node index, word, term fingerprint] (a receive marker holds THE_NON_VALUE, no fingerprint), the
-    two cursors, the peeked lane and its successor, and the two lengths. None when unread."""
+    [node index, word, term fingerprint, kinds of its nodes] (a receive marker holds THE_NON_VALUE,
+    neither of the last two), the two cursors, the peeked lane and its successor, and the two lengths. None when unread."""
     if LAYOUT is None or "mbox_cur_ord" not in LAYOUT:
         return None
     nodes, nn = rd64(ctx + LAYOUT["mbox_nodes_ptr"]), rd64(ctx + LAYOUT["mbox_nodes_len"])
@@ -933,7 +933,7 @@ def mq_state(ctx):
             if idx >= nn or len(out[lane]) > nn:
                 return None
             w = struct.unpack_from("<Q", b, idx * sz)[0]
-            out[lane].append([idx, w, None if w == THE_NON_VALUE else fingerprint(w)])
+            out[lane].append([idx, w] + ([None, None] if w == THE_NON_VALUE else [fingerprint(w), decode(w)]))
             idx = struct.unpack_from("<I", b, idx * sz + nxo)[0]
     for k in ("cur_prio", "cur_ord", "peeked", "peeked_next"):
         v = rd(ctx + LAYOUT["mbox_" + k], 4)
