@@ -849,7 +849,7 @@ variable {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
 theorem Call.goto_next (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.Goto q)) :
     q.val = c.pos.val + 1 ∨ ∃ l, q.val = labelAt c.pB l := by
   have e := c.eq
-  rcases goto_op c hr with ⟨l, hop⟩ | ⟨l, hop⟩ | ⟨cond, l, hop⟩ | ⟨reg, n, hop⟩
+  rcases goto_op c hr with ⟨l, hop⟩ | ⟨l, hop⟩ | ⟨cond, l, hop⟩ | ⟨reg, n, hop⟩ | ⟨reg, imm, hop⟩
   · rw [hr, hop] at e
     obtain ⟨-, -, hc⟩ := BeamcProofs.RouteB.E2.one_op_label e
     rcases hc with ⟨hd, -⟩ | ⟨i, hi, hiv, -⟩
@@ -878,6 +878,7 @@ theorem Call.goto_next (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.Go
       obtain ⟨l', hl'⟩ := jcc_stub_goto ho h1 q rfl
       exact .inr ⟨l', hl'.trans (labelAt_congr (jcc_ext h1).rest.labelPos l')⟩
   · exact .inl (callInd_goto c hr hop)
+  · exact .inl (cmpRI_goto c hr hop)
 
 /-! ## The two facts -/
 
