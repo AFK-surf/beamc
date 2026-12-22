@@ -151,7 +151,8 @@ theorem handler_prim_site_rel
     (labelsR : readState.label_block = site.state.label_block)
     {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
     {operands : Slice beam.BeamArg} {destIndex : Usize} {dstArg : beam.BeamArg}
-    {dst : LiftFrame.Register} (argD : Slice.index_usize operands destIndex = ok dstArg) (names : LiftDstNames.Names dstArg dst)
+    {dst : LiftFrame.Register} (argD : Slice.index_usize operands destIndex = ok dstArg)
+    (names : LiftDstNames.Names dstArg dst)
     (body : LiftLiteral.continueLift (FnLift.fail_edge readState site.lifted.input (.Label 0#u32) site.bytecode)
       (fun edge ready => LiftLiteral.primitiveWrite ready site.lifted.input operands destIndex op args edge
         site.bytecode) = ok (.Ok (), after))
@@ -577,7 +578,8 @@ theorem label_prim_site_rel (argsRead : EdgeArgsRead)
     (tables : LiftEmissionEffects.effectTable readState = LiftEmissionEffects.effectTable site.state)
     {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
     {operands : Slice beam.BeamArg} {destIndex : Usize} {dstArg : beam.BeamArg}
-    {dst : LiftFrame.Register} (argD : Slice.index_usize operands destIndex = ok dstArg) (names : LiftDstNames.Names dstArg dst)
+    {dst : LiftFrame.Register} (argD : Slice.index_usize operands destIndex = ok dstArg)
+    (names : LiftDstNames.Names dstArg dst)
     (body : LiftLiteral.continueLift (FnLift.fail_edge readState site.lifted.input (.Label label) site.bytecode)
       (fun edge ready => LiftLiteral.primitiveWrite ready site.lifted.input operands destIndex op args edge
         site.bytecode) = ok (.Ok (), after))
@@ -1421,7 +1423,8 @@ theorem fail_prim_site_rel (argsRead : EdgeArgsRead)
     (tables : LiftEmissionEffects.effectTable readState = LiftEmissionEffects.effectTable site.state)
     {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
     {operands : Slice beam.BeamArg} {destIndex : Usize} {dstArg : beam.BeamArg}
-    {dst : LiftFrame.Register} (argD : Slice.index_usize operands destIndex = ok dstArg) (names : LiftDstNames.Names dstArg dst)
+    {dst : LiftFrame.Register} (argD : Slice.index_usize operands destIndex = ok dstArg)
+    (names : LiftDstNames.Names dstArg dst)
     (body : LiftLiteral.continueLift (FnLift.fail_edge readState site.lifted.input (.Label label) site.bytecode)
       (fun edge ready => LiftLiteral.primitiveWrite ready site.lifted.input operands destIndex op args edge
         site.bytecode) = ok (.Ok (), after))
