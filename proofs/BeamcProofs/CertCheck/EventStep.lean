@@ -7,7 +7,6 @@ import BeamcProofs.CertCheck.CutEventBarrier
 
 * `invBody_event_gc`: a `Gc` event (a collection step or `B_BIFCMP`), from the target's valuation in the new
   epoch (`GcTgt`) and `srcPart_gc`.
-* `gcTgt_step`: `GcTgt` at a collection step, from the machine's half (`GcPremPin`, `PendOK`).
 * `event_cases`: an accepted event that restarts the walk is a barrier, a collection or a branch: a path's
   end does not restart it, and a produced segment has no failure test.
 -/

@@ -853,22 +853,23 @@ theorem HeldBy.stateNode {l : certfmt.MachLoc} {st : certcheck_mach.MState} {x :
 
 variable {World : Type}
 
-/-- **`StartSide.live`** (ALIVE-LIVE at the path's start): a live set that covers the start state has
-every value node alive in the start's epoch. Premises: the checked contract names no location twice
+/-- **The start's alive nodes** are in the walk's arena, and in every set `L` that covers the start state
+(ALIVE-LIVE at the path's start; with `L` the nodes that are no pending result, `AliveIn`). Premises: the checked contract names no location twice
 (`locs_sorted`, `Accepts.listed`), the walk's arena is well formed (`Facts`) and has one node per
 value (`ValUniq`). -/
-theorem aliveVal_start {X : CutCtx World} {pi ci : Usize} {ar0 : XAr} {w0 : U64}
+theorem aliveNode_start {X : CutCtx World} {pi ci : Usize} {ar0 : XAr} {w0 : U64}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits}
     (hls : ∀ hk : ci.val < X.cert.contracts.val.length,
       certcheck_mach.path_check.locs_sorted X.cert.contracts.val[ci.val] = ok true)
     (ht : TgtAt X pi ci ar0 w0 0 y psT lits) (fa : Facts y.1) (vu : ValUniq y.1) {L : Nat → Prop}
-    (cov : Cov L y.1 y.2.1) : ∀ u, AliveVal y.1 psT y.2.1.epoch u → L u := by
+    (cov : Cov L y.1 y.2.1) : ∀ alv, certcheck_mach.path_check.alive_at psT y.2.1.epoch = ok alv →
+      ∀ x ∈ alv.val, x.val < y.1.nodes.val.length ∧ L x.val := by
   unfold TgtAt at ht
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
   obtain ⟨rfl, rfl⟩ := WalkRun.zero hw rfl
   dsimp only at fa vu cov ⊢
-  rintro u ⟨⟨alv, ha, x, hx, rfl⟩, hv, -⟩
+  intro alv ha x hx
   obtain ⟨wf, -, no, sm, -⟩ := fa
   -- the start's preamble
   obtain ⟨hkc, hic, st0, st1, st2, a1, a2, a3, vub, homes, v11, v14, l0, bf0,
@@ -923,7 +924,22 @@ theorem aliveVal_start {X : CutCtx World} {pi ci : Usize} {ar0 : XAr} {w0 : U64}
     rcases hh with ⟨r, hr, hh⟩ | ⟨e, he, hh⟩
     · exact .inl ⟨r, hr, gh.2.1 _ _ hh⟩
     · exact .inr ⟨e, by show e ∈ st2.mem.val; rw [gh.2.2]; exact he, hh⟩
-  rw [hxw] at hv ⊢
-  exact cov w.val (.inl hsn) ar4 (grows_rfl _) no sm wf w.val .refl hv
+  have h4 := prefix_getElem? g2.1 hnw
+  have hv : ((wArena ar4)[w.val]?.any isValueNode) = true := by
+    rw [BeamcProofs.CertCheck.SegStep.wArena_plain h4 (by simp [decodeLeaf])]
+    rfl
+  rw [hxw]
+  exact ⟨(List.getElem?_eq_some_iff.mp h4).1, cov w.val (.inl hsn) ar4 (grows_rfl _) no sm wf w.val .refl hv⟩
+
+/-- **The start's alive value nodes are live** in every live set that covers the start state. -/
+theorem aliveVal_start {X : CutCtx World} {pi ci : Usize} {ar0 : XAr} {w0 : U64}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
+    {lits : certcheck_word.Lits}
+    (hls : ∀ hk : ci.val < X.cert.contracts.val.length,
+      certcheck_mach.path_check.locs_sorted X.cert.contracts.val[ci.val] = ok true)
+    (ht : TgtAt X pi ci ar0 w0 0 y psT lits) (fa : Facts y.1) (vu : ValUniq y.1) {L : Nat → Prop}
+    (cov : Cov L y.1 y.2.1) : ∀ u, AliveVal y.1 psT y.2.1.epoch u → L u := by
+  rintro u ⟨⟨alv, ha, x, hx, rfl⟩, -, -⟩
+  exact (aliveNode_start hls ht fa vu cov alv ha x hx).2
 
 end BeamcProofs.CertCheck.AliveStart

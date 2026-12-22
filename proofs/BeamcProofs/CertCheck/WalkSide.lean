@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.CohRevalue
 import BeamcProofs.CertCheck.PendPin
+import BeamcProofs.CertCheck.ValUniq
 import BeamcProofs.CertCheck.WalkGcStep
 import BeamcProofs.RouteB.Checker.ViewMem
 
@@ -41,10 +42,6 @@ def AliveIn (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : certcheck_mach.path_che
 theorem AliveIn.mono {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
     {ep : Std.U32} (h : AliveIn ar ps ep) (pre : ar.nodes.val <+: ar'.nodes.val) : AliveIn ar' ps ep :=
   fun alv e x hx => ⟨lt_of_lt_of_le (h alv e x hx).1 pre.length_le, (h alv e x hx).2⟩
-
-/-- No value has two leaves in `ar` (hash-consing; VAL-UNIQ). -/
-def ValUniq (ar : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
-  ∀ (i j : Nat) (k : Std.U32), ar.nodes.val[i]? = some (.Val k) → ar.nodes.val[j]? = some (.Val k) → i = j
 
 /-- An alive node was a value node already when the epoch opened. -/
 theorem AliveVal.back {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}

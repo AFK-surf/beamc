@@ -2,6 +2,7 @@ import BeamcProofs.CertCheck.CutStartOb
 import BeamcProofs.CertCheck.WalkPrefix
 import BeamcProofs.CertCheck.WalkRecord
 import BeamcProofs.CertCheck.PendFreeStart
+import BeamcProofs.CertCheck.AliveStart
 
 /-!
 # `Inv` at index 0 (`StartOb`)
@@ -138,14 +139,12 @@ def StartLiftOb (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
         BeamcProofs.CertCheck.PendPin.PendPinned (pw pi).word y.1 psT npin
 
 /-- **What the start's epoch is** (START-SIDE): the entry view reads the constant area, the machine's
-memory holds the off-heap words, the run's memory of the start's epoch is the machine's, and the start
-contract's alive nodes (`start_alive`) are in the arena, no pending result, and live in any valuation
-that covers the start's state and literals: `val_expr` builds a single leaf for a location's value, and
-the checked contract names no location twice (`locs_sorted`), so the start state holds each of them. A
-`val_expr` form that builds an operation would need the leaves below it live too.
-Owners: `live` B3 (ALIVE-LIVE; from `sorted`, `Facts` and `uniq`), `uniq` B3 (VAL-UNIQ: `arena_facts_ok`
-checks it from the re-extraction with `val_keys_distinct` on), `sorted` the acceptance of the contracts
-(`check_mach_listed`), `sees` / `off` / `mem` the composition, `alive` LV. -/
+memory holds the off-heap words, and the run's memory of the start's epoch is the machine's. From `sorted`
+(the contract names no location twice) and `uniq` (no value has two leaves) the start's alive nodes
+(`start_alive`) are in the arena, no pending result, and live (`AliveStart.aliveNode_start`, B3): the start
+state holds each of them.
+Owners: `uniq` B3 (VAL-UNIQ: `arena_facts_ok` checks it from the re-extraction with `val_keys_distinct` on),
+`sorted` the acceptance of the contracts (`check_mach_listed`), `sees` / `off` / `mem` the composition. -/
 structure StartSide (X : CutCtx World) (c : Nat) (pin : EntryPin)
     (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
     (σt : BeamcProofs.Sim.MachEv.State World) : Prop where
@@ -156,15 +155,6 @@ structure StartSide (X : CutCtx World) (c : Nat) (pin : EntryPin)
   sorted : ∀ k, X.cert.contracts.val[c]? = some k → certcheck_mach.path_check.locs_sorted k = ok true
   uniq : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
     TgtAt X pi ci ar0 w0 0 y psT lits → Facts y.1 → BeamcProofs.CertCheck.Walk.ValUniq y.1
-  alive : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
-    TgtAt X pi ci ar0 w0 0 y psT lits → BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch
-  live : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
-    TgtAt X pi ci ar0 w0 0 y psT lits →
-    (∀ k, X.cert.contracts.val[ci.val]? = some k → certcheck_mach.path_check.locs_sorted k = ok true) →
-    Facts y.1 → BeamcProofs.CertCheck.Walk.ValUniq y.1 → ∀ L : Nat → Prop,
-      BeamcProofs.CertCheck.LiveWalk.Cov L y.1 y.2.1 →
-      BeamcProofs.CertCheck.LiveWalk.LitsRL L y.1 psT.lits →
-      ∀ u, BeamcProofs.CertCheck.Walk.AliveVal y.1 psT y.2.1.epoch u → L u
 
 /-- **`Inv` at index 0** (`StartOb`). -/
 theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat} {π : Nat → Nat}
@@ -192,9 +182,15 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   have htpc := tpc pi ci ar0 w0 y psT lits hci hacc ht
   have hpf := BeamcProofs.CertCheck.PendFreeStart.pendFree_start sr pi ci ar0 w0 y psT lits hci hacc ht
   have hsm := sd.mem pi ci ar0 w0 y psT lits hci hacc ht
-  have hsa := sd.alive pi ci ar0 w0 y psT lits hci hacc ht
-  have hsl := sd.live pi ci ar0 w0 y psT lits hci hacc ht (hci ▸ sd.sorted) fa
-    (sd.uniq pi ci ar0 w0 y psT lits hci hacc ht fa)
+  have hls : ∀ hk : ci.val < X.cert.contracts.val.length,
+      certcheck_mach.path_check.locs_sorted X.cert.contracts.val[ci.val] = ok true :=
+    fun hk => sd.sorted _ (by rw [← hci]; exact List.getElem?_eq_getElem hk)
+  have huq := sd.uniq pi ci ar0 w0 y psT lits hci hacc ht fa
+  have hsa : BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch :=
+    BeamcProofs.CertCheck.AliveStart.aliveNode_start hls ht fa huq hpf.1
+  have hsl : ∀ L : Nat → Prop, BeamcProofs.CertCheck.LiveWalk.Cov L y.1 y.2.1 →
+      ∀ u, BeamcProofs.CertCheck.Walk.AliveVal y.1 psT y.2.1.epoch u → L u := fun _ cv =>
+    BeamcProofs.CertCheck.AliveStart.aliveVal_start hls ht fa huq cv
   have hsb := fun hpc => srcStartBlock pi ci ar0 w0 hpc hci hacc
   have lift' := lift pi ci ar0 w0 y psT lits hci hacc ht fa hpf
   unfold TgtAt at ht
@@ -227,7 +223,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
       (ar4, st, _) (startP env rd lits bf br tr al)) st.epoch.val
     fun E cv ll vw em hE => ⟨hE.1, BeamcProofs.CertCheck.Walk.EpochEnv.opens em hsm
       (fun a x hx => BeamcProofs.RouteB.Cut.Word.heapView_in_mem sd.off a x (vw.1 a x hx))
-      (fun x w hx => by rw [hE.2, hvw', hvw]; exact sd.sees x w hx) (hsl E.live cv ll)⟩
+      (fun x w hx => by rw [hE.2, hvw', hvw]; exact sd.sees x w hx) (hsl E.live cv)⟩
   refine ⟨Zn, _, npin, hcoS, hzi, hpctx, hpp, ⟨hpf, hsa⟩, ?_, htpc⟩
   intro arS0 psS0 wS0 hs
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
