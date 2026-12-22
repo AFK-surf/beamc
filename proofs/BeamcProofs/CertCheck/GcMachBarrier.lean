@@ -2,7 +2,7 @@ import BeamcProofs.CertCheck.GcMachProd
 import BeamcProofs.CertCheck.FinishBarrierRun
 
 /-!
-# `GcMach` across a collecting barrier (BAR-GC-MACH; P3, 12-19)
+# `GcMachPin` across a collecting barrier (BAR-GC-MACH; P3, 12-19)
 
 `FinishBarrierCollect.BarGcPrem` asks for the machine's half of a collecting barrier at the state
 after the barrier `(ar', st')`: the registers as the call returns them. `gcMach_of_site` stops at
@@ -131,7 +131,7 @@ theorem reaches_leaf {A : WArena} {x y : Nat} {w : WNode} (hw : A[x]? = some w)
     · simp [kidsW] at hk
 
 set_option maxHeartbeats 3000000 in
-/-- **`GcMach` across a collecting barrier** (BAR-GC-MACH), for the pinned valuations of the
+/-- **`GcMachPin` across a collecting barrier** (BAR-GC-MACH), for the pinned valuations of the
 boundary's base: over a `finish_barrier` run (`run`) whose barrier collects through `gc_boundary`
 with saved locations `sv` and carried words `c` (`out`, at the base `(arB, stB)`), with
 `gcMach_of_site`'s premises at the base and the results' (`resNodes`, `termsRes`, `resNew`,

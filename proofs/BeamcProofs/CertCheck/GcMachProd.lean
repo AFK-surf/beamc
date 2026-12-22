@@ -2,9 +2,9 @@ import BeamcProofs.CertCheck.WalkGcStep
 import BeamcProofs.Sim.MachEv
 
 /-!
-# `GcMach` from the machine's collection (`GcSite` v4; P3, statement 12-15, Draft 12-16 12:00)
+# `GcMachPin` from the machine's collection (`GcSite` v4; P3, statement 12-15, Draft 12-16 12:00)
 
-`GcMach` (V2, `WalkGcStep.lean`) is the machine half of the walk's `Gc` step: what the collection
+`GcMachPin` (V2, `WalkGcStep.lean`) is the machine half of the walk's `Gc` step: what the collection
 did to the registers, the memory, the value nodes' words and the regions, at the checker's states
 of `apply_gc`. This file states its **one production lemma**, `gcMach_of_site`, shared by every
 event that may move heap objects (NODE-ID 2): a `Gc` step (segprod T6: an inline `CallRt Yield /
@@ -26,7 +26,7 @@ the checker's roots / kept locations, once for both kinds of event:
 * `stack`, `ctx`: the zones of the stack and `ctx` are the old ones (`feat/v2-coh-zones`).
 
 v3's frame fields (SP, `ctx`, stack and `ctx` words) are gone: the collected state's memory is
-only the carried root slots (`gcState`'s `mem := carry`), so `GcMach` reads nothing else.
+only the carried root slots (`gcState`'s `mem := carry`), so `GcMachPin` reads nothing else.
 -/
 
 namespace BeamcProofs.CertCheck.GcMachProd
@@ -174,7 +174,7 @@ theorem imm_tag {c : U64} (h : c &&& abi.TAG_PRIMARY_MASK = abi.TAG_PRIMARY_IMME
   simp [BitVec.toNat_and, Nat.mod_eq_of_lt hlt, hv]
 
 
-/-- **`GcMach` from the machine's collection.** At a `GcSite` whose checker states are the
+/-- **`GcMachPin` from the machine's collection.** At a `GcSite` whose checker states are the
 collection's (`GcOut`), with 8-byte root slots (`Slots8`), GC-stable CSR homes (`HomesStable`),
 root slot addresses that are machine trees, not the flags leaf (T6: `sp_node`), the literals
 `filter_lits` keeps (`LitsKept`), the machine half of the walk's `Gc` step holds, given these

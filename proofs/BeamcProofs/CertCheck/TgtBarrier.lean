@@ -7,8 +7,8 @@ import BeamcProofs.CertCheck.BootRun
 
 `tgt_event` on a `Barrier` makes the barrier's results (`tgt_event_loop1`: the paired source values'
 `Val` nodes when the pairing gave them, else new `Fresh` nodes), picks the term facts among them
-(`term_subset`) and runs `finish_barrier` on the grown arena. P1's `cohAt_finishBarrier_nc` (#1806)
-takes those pieces: the growth with the state fixed (for `cohAt_grow_pin`, whose new nodes are
+(`term_subset`) and runs `finish_barrier` on the grown arena. P1's barrier walk
+(`BarrierSorted`) takes those pieces: the growth with the state fixed (for `cohAt_grow_pin`, whose new nodes are
 `Fresh`), the accepted `finish_barrier`, and the term facts being results (`termsRes`: `Fresh` or
 the paired `Val`s).
 
@@ -336,8 +336,8 @@ theorem loop0_vals {ps : certcheck_mach.path_check.P} {step : Std.U32} {j : Std.
       okc step0
     · okc step0; exact inv
 
-/-- **An accepted `Barrier` event of the tgt walk**, unfolded for `cohAt_grow_pin` /
-`cohAt_finishBarrier_nc`: the results `res` (paired values `vals` of the barrier's `bar_res` entry, or
+/-- **An accepted `Barrier` event of the tgt walk**, unfolded for `cohAtP_grow_pin` and
+the collecting barrier walk: the results `res` (paired values `vals` of the barrier's `bar_res` entry, or
 new `Fresh` nodes of the grown arena `ar1`), the term facts among them, `finish_barrier` accepted on
 `ar1`; the state after is `finish_barrier`'s. -/
 theorem tgtEvent_barrier {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}

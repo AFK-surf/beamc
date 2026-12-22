@@ -809,13 +809,17 @@ theorem branchFacts_shape {ar ar' : Arena} {st st' : MState} {c : U32} {taken : 
 
 /-- **A branch keeps `CohAtP P`**: the condition's substitution, then `branch_facts`, whose new tag /
 size facts are true (**`BRANCH-FACTS`**, from the branch taken: given as the region facts of the
-state after). -/
+state after). They are asked where the walk is: at `P`, its pins, value map, slot memories, cover,
+literals and view, since the tested value may be in no register or write any more, and `Coh` alone does not fix
+it (EFF-ENV-FIXED (d)). -/
 theorem cohAtP_branch {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) {ar ar1 ar2 : Arena} {st st1 st2 : MState} {cond c : U32}
     {taken : Bool}
     (hs : certcheck_mach.subst ar st cond = ok (c, ar1, st1))
     (hb : certcheck_mach.branch_facts ar1 st1 c taken = ok (ar2, st2))
     (c0 : CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar1) (nnv : NoNewVal (wArena ar) (wArena ar1))
-    (facts : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ →
+    (facts : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → P E → Pinned pin ar1.nodes.val.length ρ → E.valNode = vn →
+      E.memAt = ma → OpqFree E → BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → LitsTrue ρ lits →
+      BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar1 lits → E.view.Le hv →
       BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st2)
     (mt : MachTree (wArena ar) cond.val) :
     CohAtP P Zn R hv cm ma vn pin lits (ar2, st2) := by
@@ -825,7 +829,7 @@ theorem cohAtP_branch {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) {ar a
   obtain ⟨rfl, t, z, rfl⟩ := branchFacts_shape hb
   refine ⟨ba, bm, ⟨rb.1, rb.2⟩, lb, E, ρ, φ, ?_, opq, cv2, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩
   exact ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts⟩, hc.noOvf, hc.small, hc.mem8,
-    facts E ρ φ hc⟩
+    facts E ρ φ hc hp pn evn ema opq cv lt ll vw⟩
 
 /-- **A branch keeps `CohAt`** (`cohAtP_branch` at `True`). -/
 theorem cohAt_branch (R : Reads) {ar ar1 ar2 : Arena} {st st1 st2 : MState} {cond c : U32}
@@ -837,7 +841,7 @@ theorem cohAt_branch (R : Reads) {ar ar1 ar2 : Arena} {st st1 st2 : MState} {con
       BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st2)
     (mt : MachTree (wArena ar) cond.val) :
     CohAt Zn R hv cm ma vn pin lits (ar2, st2) :=
-  (cohAtP_branch frameStable_true R hs hb c0.toP fa nnv facts mt).toCohAt
+  (cohAtP_branch frameStable_true R hs hb c0.toP fa nnv (fun E ρ φ hc _ _ _ _ _ _ _ _ _ => facts E ρ φ hc) mt).toCohAt
 
 /-! ### Chains of substitutions -/
 
@@ -1051,9 +1055,10 @@ theorem cohAt_write' (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
 
 set_option maxHeartbeats 3000000 in
 /-- **One iteration of the target walk keeps `CohAtP P`** (`cohAt_step` at `True`) (LV's `Obligations.step`). The step at the
-cursor is `stp`; a write step's machine effect is `eff`; a step without writes (a branch, a taken
-failure, a barrier's or an end's operands) keeps the reads; a collection is `gc`
-(`Collect.cohCollect`); an accepted path has no `Bad` event. -/
+cursor is `stp`; a write step's (`Stutter`, `Join`, `Float`) machine effect is `eff`; a branch, a taken failure,
+a barrier's or an end's operands keep the reads (`keep`, `failR`); a `B_BIFCMP`
+boundary, whose call writes registers, is `bifcmp`; a collection, which moves the
+registers and the memory, is `gc` alone (`Collect.cohCollect`); an accepted path has no `Bad` event. -/
 theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32)
     {ar ar' : Arena} {st st' : MState} {cur cur' : certcheck_mach.Cursor}
     {ev ev' : certcheck_mach.Ev} {run' : Bool} (stp : opt_verify.seg.SymStep)
@@ -1063,16 +1068,22 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
     (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar') (sia : InArena (ar', st'))
     (nnv : NoNewVal (wArena ar) (wArena ar'))
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
-    (eff : ∀ {Zn} A S, ((A, S) = (ar, st) ∨ ∃ cond c, certcheck_mach.subst ar st cond = ok (c, A, S)) →
+    (eff : (stp.kind = .Stutter ∨ stp.kind = .Join ∨ stp.kind = .Float) →
+      ∀ {Zn} A S, ((A, S) = (ar, st) ∨ ∃ cond c, certcheck_mach.subst ar st cond = ok (c, A, S)) →
       ∀ E ρ φ, Coh Zn R A S E ρ φ → P E →
       StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val)
     (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
     (cmp : CmpWrites (wArena ar) (alloc.vec.Vec.deref stp.writes).val → CmpAt cm R st)
-    (keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R)
+    (keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float ∧
+      (∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) ∧
+      ∀ imm args ro, stp.kind ≠ .Barrier mach_verify.segprod.B_BIFCMP imm args ro) → R' = R)
     (failR : ∀ p, ev' = certcheck_mach.Ev.Fails cur.step p true → R' = R)
     (branch : ∀ cond th el, stp.kind = .Branch cond th el → ∀ c ar1 st1,
       certcheck_mach.subst ar st cond = ok (c, ar1, st1) →
-      ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st')
+      ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → P E → Pinned pin ar1.nodes.val.length ρ → E.valNode = vn →
+        E.memAt = ma → OpqFree E → BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → LitsTrue ρ lits →
+        BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar1 lits → E.view.Le hv →
+        BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st')
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     {pin' : Nat → Option (BitVec 64)}
     (gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAtP P Zn' R' hv' cm ma vn pin' lits (ar', st'))
@@ -1141,7 +1152,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
           have nv := nnv.split (wArena_prefix (substS R hs).1.1.1.1)
             (wArena_prefix (applyWrites_grows R hw).1)
           have c1 := (chain_subst R hs).2.2 fa1 nv.1 hP c
-          exact cohAtP_write' hP R R' hw c1 fa nv.2 sia (fun E ρ φ hc hp => eff ar1 st1 (.inr ⟨_, _, hs⟩) E ρ φ hc hp)
+          exact cohAtP_write' hP R R' hw c1 fa nv.2 sia (fun E ρ φ hc hp => eff (.inr (.inr hk)) ar1 st1 (.inr ⟨_, _, hs⟩) E ρ φ hc hp)
             (SegWF.mono (wArena_prefix (substS R hs).1.1.1.1) swf)
             (fun hw => CmpAt.step (a := (ar, st)) (b := (ar1, st1)) (substS R hs).1.1
               (cmp (swf.cmpWrites_back (wArena_prefix (substS R hs).1.1.1.1) hw)))
@@ -1153,7 +1164,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, hev, -⟩ := e
         obtain rfl : b = true := by assumption
-        exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc hp => eff ar st (.inl rfl) E ρ φ hc hp) swf cmp
+        exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc hp => eff (.inr (.inr hk)) ar st (.inl rfl) E ρ φ hc hp) swf cmp
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_2 hk =>
     -- Stutter
@@ -1164,7 +1175,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, hev, -⟩ := e
       obtain rfl : b = true := by assumption
-      exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc hp => eff ar st (.inl rfl) E ρ φ hc hp) swf cmp
+      exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc hp => eff (.inl hk) ar st (.inl rfl) E ρ φ hc hp) swf cmp
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
@@ -1176,6 +1187,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
       rename_i hop
       subst hop
       exact bifcmp _ _ _ hk
+    rename_i hop
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h
@@ -1188,7 +1200,8 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
     have e := Result.ok_injective h
     simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -, hev, -⟩ := e
-    rw [keep ⟨by rw [hk]; simp, by rw [hk]; simp, by rw [hk]; simp⟩]
+    rw [keep ⟨by rw [hk]; simp, by rw [hk]; simp, by rw [hk]; simp, ngc,
+      fun _ _ _ e => by rw [hk] at e; injection e with e1; exact hop e1⟩]
     exact (chain_resolveAll R hr).2.2 fa nnv hP c
   case h_4 k ro ke rm hk =>
     -- Gc (handled before the view moved)
@@ -1207,7 +1220,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
     split at h
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     obtain ⟨⟨ar2, st2⟩, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    rw [keep ⟨by rw [hk]; simp, by rw [hk]; simp, by rw [hk]; simp⟩]
+    rw [keep ⟨by rw [hk]; simp, by rw [hk]; simp, by rw [hk]; simp, ngc, fun _ _ _ => by rw [hk]; simp⟩]
     have fin : ar' = ar2 ∧ st' = st2 := by
       by_cases h80 : i8 = 0#u32 <;> simp only [h80, ↓reduceIte] at h <;>
       · have e := Result.ok_injective h
@@ -1215,7 +1228,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
         exact ⟨e.1.symm, e.2.1.symm⟩
     obtain ⟨rfl, rfl⟩ := fin
     obtain ⟨e21, -⟩ := branchFacts_shape hb
-    exact cohAtP_branch hP R hs hb c (by rw [← e21]; exact fa) (by rw [← e21]; exact nnv) (fun E ρ φ hc => branch cond th el hk cc ar1 st1 hs E ρ φ hc)
+    exact cohAtP_branch hP R hs hb c (by rw [← e21]; exact fa) (by rw [← e21]; exact nnv) (branch cond th el hk cc ar1 st1 hs)
       (bmt cond th el hk)
   case h_6 hk =>
     -- Join
@@ -1226,7 +1239,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, hev, -⟩ := e
       obtain rfl : b = true := by assumption
-      exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc hp => eff ar st (.inl rfl) E ρ φ hc hp) swf cmp
+      exact cohAtP_write' hP R R' hw c fa nnv sia (fun E ρ φ hc hp => eff (.inr (.inl hk)) ar st (.inl rfl) E ρ φ hc hp) swf cmp
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_7 hk =>
     -- End
@@ -1244,7 +1257,7 @@ theorem cohAtP_step {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s :
     have e := Result.ok_injective h
     simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -, hev, -⟩ := e
-    rw [keep ⟨by rw [hk]; simp, by rw [hk]; simp, by rw [hk]; simp⟩]
+    rw [keep ⟨by rw [hk]; simp, by rw [hk]; simp, by rw [hk]; simp, ngc, fun _ _ _ => by rw [hk]; simp⟩]
     exact (chain_resolveEnd R hr).2.2 fa nnv hP c
 
 /-- **One iteration of the target walk keeps `CohAt`** (`cohAtP_step` at `True`). -/
@@ -1257,12 +1270,15 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
     (c : CohAt Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar') (sia : InArena (ar', st'))
     (nnv : NoNewVal (wArena ar) (wArena ar'))
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
-    (eff : ∀ {Zn} A S, ((A, S) = (ar, st) ∨ ∃ cond c, certcheck_mach.subst ar st cond = ok (c, A, S)) →
+    (eff : (stp.kind = .Stutter ∨ stp.kind = .Join ∨ stp.kind = .Float) →
+      ∀ {Zn} A S, ((A, S) = (ar, st) ∨ ∃ cond c, certcheck_mach.subst ar st cond = ok (c, A, S)) →
       ∀ E ρ φ, Coh Zn R A S E ρ φ →
       StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val)
     (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
     (cmp : CmpWrites (wArena ar) (alloc.vec.Vec.deref stp.writes).val → CmpAt cm R st)
-    (keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R)
+    (keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float ∧
+      (∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) ∧
+      ∀ imm args ro, stp.kind ≠ .Barrier mach_verify.segprod.B_BIFCMP imm args ro) → R' = R)
     (failR : ∀ p, ev' = certcheck_mach.Ev.Fails cur.step p true → R' = R)
     (branch : ∀ cond th el, stp.kind = .Branch cond th el → ∀ c ar1 st1,
       certcheck_mach.subst ar st cond = ok (c, ar1, st1) →
@@ -1279,8 +1295,9 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
     (bmt : ∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena ar) cond.val) :
     CohAt Zn' R' hv' cm ma vn pin' lits (ar', st') :=
   (cohAtP_step frameStable_true R R' s choices stp h hstp c.toP fa sia nnv nobad
-    (fun A S h E ρ φ hc _ => eff A S h E ρ φ hc) swf cmp keep failR
-    branch (fun k ro ke rm hk => (gc k ro ke rm hk).toP)
+    (fun hk {_} A S h E ρ φ hc _ => eff hk A S h E ρ φ hc) swf cmp keep failR
+    (fun cond th el hk c' ar1 st1 hs E ρ φ hc _ _ _ _ _ _ _ _ _ => branch cond th el hk c' ar1 st1 hs E ρ φ hc)
+    (fun k ro ke rm hk => (gc k ro ke rm hk).toP)
     (fun imm args ro hk => (bifcmp imm args ro hk).toP) zn vle pins bmt).toCohAt
 
 set_option maxHeartbeats 3000000 in
