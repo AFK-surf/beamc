@@ -167,6 +167,7 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     {y y' : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     (hseg : X.segs.val[ci.val]? = some s) (hr' : y'.2.2.2.2 = true)
+    (pre : y.1.nodes.val <+: y'.1.nodes.val)
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT lits)
     (hop : ∀ Zn, Hop X W ci σt σt' Zn lits psT (cm pi) (ma pi) s choices y y')
     (pf : ∀ Zn, Hop X W ci σt σt' Zn lits psT (cm pi) (ma pi) s choices y y' →
@@ -176,9 +177,7 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0 y' psT lits := by
   obtain ⟨Zn, vn, npin, hco, hpp, hfr, hsrc, htp⟩ := hb
   obtain ⟨Zn', npin', hco', hkeep⟩ := (hop Zn).coh vn npin entryCsr pin hr' htp hco
-  refine ⟨Zn', vn, npin', hco', fun x hx => ?_, pf Zn (hop Zn) hr' (BeamcProofs.CertCheck.Walk.CohAtP.toCohAt hco).1 hfr, hsrc, (hop Zn).tgt pin hr' htp⟩
-  obtain ⟨w, h1, h2⟩ := hpp x hx
-  exact ⟨w, h1, (hkeep x hx).trans h2⟩
+  refine ⟨Zn', vn, npin', hco', hpp.keep pre hkeep, pf Zn (hop Zn) hr' (BeamcProofs.CertCheck.Walk.CohAtP.toCohAt hco).1 hfr, hsrc, (hop Zn).tgt pin hr' htp⟩
 
 /-- **`Inv` from `i` to `i + 1`.** `hop`: for every accepted path with the choices `π` up to `i`,
 its walk step `i` is realized by the hop `σt → σt'`; `silent`: a silent step leaves the src state
@@ -239,7 +238,7 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     have fa : Facts y.1 := facts_back' g fa'
     have hb := hI pi ci ar0 w0 tr hci hacc htr hlt0 hpre0 y psT' lits ht fa hy
     rw [silent pi ci ar0 w0 tr path hpc hsg y psT' lits y' ht hi' hrun']
-    exact invBody_silent (List.getElem?_eq_getElem hsg) hrun' hb
+    exact invBody_silent (List.getElem?_eq_getElem hsg) hrun' g.1 hb
       (hop pi ci ar0 w0 tr path hpc hsg y psT' lits y' ht hi' fa')
       (fun Zn h hr2 hbw => pfI pi ci ar0 w0 i hpc hsg y psT' lits y' hacc ht hi' σt σt' W Zn _ _ h hr2 hbw)
   · -- an event restart

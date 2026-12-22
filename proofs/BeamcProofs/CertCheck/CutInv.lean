@@ -215,7 +215,7 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
     BeamcProofs.CertCheck.Walk.CohAtW Zn (Reads.ofState σt.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin lits entryCsr
       pin.sp pin.ctx X.syms (y.1, y.2.1) ∧
-    BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) psT npin ∧
+    BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) y.1 psT npin ∧
     BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) ∧
     SrcPart X c σs pi ci ar0 w0 psT vn ∧
     TgtPc X W pin ci σt y

@@ -67,7 +67,7 @@ theorem inv0_max (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) 
       ∃ npin, BeamcProofs.CertCheck.Walk.CohAtW Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m)
         (BeamcProofs.Sim.MachEv.heapView (XmaxW runtime arch prog tbl).arch (XmaxW runtime arch prog tbl).prog σt) (cm pi) (ma pi) E.valNode npin lits
         (fun k => σt.m.regs k) (⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).sp (⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).ctx (XmaxW runtime arch prog tbl).syms a ∧
-        BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) ps npin)
+        BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) a.1 ps npin)
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
       TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits → TgtPc (XmaxW runtime arch prog tbl) W ⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ci σt y)
     (pf0 : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
@@ -95,7 +95,7 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
       ∃ npin, BeamcProofs.CertCheck.Walk.CohAtW Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m)
         (BeamcProofs.Sim.MachEv.heapView (XmaxW runtime arch prog tbl).arch (XmaxW runtime arch prog tbl).prog σt) (cm pi) (ma pi) E.valNode npin lits
         (fun k => σt.m.regs k) (⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).sp (⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).ctx (XmaxW runtime arch prog tbl).syms a ∧
-        BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) ps npin)
+        BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) a.1 ps npin)
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
       TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits → TgtPc (XmaxW runtime arch prog tbl) W ⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ci σt y)
     (pf0 : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →

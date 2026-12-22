@@ -128,7 +128,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
       E.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) →
       ∃ npin, BeamcProofs.CertCheck.Walk.CohAtW Zn (Reads.ofState σt.m)
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) E.valNode npin lits
-        entryCsr pin.sp pin.ctx X.syms a ∧ BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) ps npin)
+        entryCsr pin.sp pin.ctx X.syms a ∧ BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) a.1 ps npin)
     -- the machine position at the cut (`TgtPc` at index 0; SEGPROD, P4)
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
       TgtAt X pi ci ar0 w0 0 y psT lits → TgtPc X W pin ci σt y)
