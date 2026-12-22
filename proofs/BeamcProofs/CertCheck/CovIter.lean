@@ -238,6 +238,9 @@ theorem cov_step (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32) 
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
+    -- BIFCMP-ROW-TRUSTED (a): the boundary is read from the runtime row (`BarrierRow`)
+    rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+    simp only [decide_eq_true_eq] at h
     split at h
     · rename_i hop
       subst hop
@@ -335,6 +338,8 @@ theorem iter_run_kind (s : opt_verify.seg.Segment) (choices : Slice U32)
   case h_6 hk => exact .inr (.inr hk)
   case h_3 op imm args hk =>
     exfalso
+    rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+    simp only [decide_eq_true_eq] at h
     split at h
     · obtain ⟨⟨a, ar1, st1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h

@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.CutChecked
+import BeamcProofs.CertCheck.BarrierRow
 
 /-!
 # The walk side of a silent hop (SEGPROD `Hop.tgt`, P4)
@@ -90,6 +91,9 @@ theorem body_silent_next {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     · moves h hs
     · stops h
   · -- Barrier
+    -- BIFCMP-ROW-TRUSTED (a): the boundary is read from the runtime row (`BarrierRow`)
+    rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+    simp only [decide_eq_true_eq] at h
     split at h
     · peel_bind h as ⟨a, ar0, st0⟩
       try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
