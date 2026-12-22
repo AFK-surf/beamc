@@ -3,8 +3,8 @@
 validator (`encode::verify::verify_encoded_layout_certified`) accepts `out`, every relocation of
 `out` (`.text` and `.data.rel.ro`) names a symbol `out` defines or the symbol of one of the
 certified runtime callees, the admitted rows of the runtime-entry table
-`mach_verify::linear::table::RT_ENTRIES` (`rt Yield`, `rt Raise`, `thunk applyMfaPacked`: rows of
-`MachEv.abiTable` the certified row templates call; `grow` is out until `STACK-EXIT`). The
+`mach_verify::linear::table::RT_ENTRIES` (`certifiedRtName_five` lists them; `grow` among them since
+`STACK-EXIT` closed), rows of `MachEv.abiTable`. The
 symbol of a callee is the encoder's own (`NativeThunk::func_symbol`, the one source of the names).
 -/
 import BeamcProofs.EncodeVerifyCertified

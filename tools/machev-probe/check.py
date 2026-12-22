@@ -416,6 +416,23 @@ def stack_check(e, stats, add_fail):
         if not lo + 8 * 240 <= sp < hi:
             add_fail("C33 GATE SP in the stack", "%s %#x at the %s outside [%#x, %#x)" % ("ctx.saved_sp" if off else "SP", sp, when, lo + 8 * 240, hi))
 
+# beamrt's STACK_GUARD (exports.rs, R-RT-STACK-LIMIT: STACK_LOW_WATER + 4096 = 16384 + 4096): the
+# limit grow_stack_impl keeps above Process.stack_lo (`LimitOk`, Sim/LimitKeep.lean)
+STACK_GUARD = 20480
+
+def align16(n):
+    return (n + 15) // 16 * 16
+
+def grow7(e, ctx_words):
+    """The grow call's (stack_limit, Process.stack_lo, frame): the limit from the ctx dump, stack_lo
+    from the x_extra probe (layout.py), the frame from r10 (`mov r10, frame` before the call).
+    None when the layout or r10 is missing."""
+    x = (e.get("pre") or {}).get("xextra")
+    regs = (e.get("pre") or {}).get("regs") or {}
+    if not x or x.get("stack_lo") is None or "r10" not in regs or not ctx_words:
+        return None
+    return ctx_words[OFF_STACK_LIMIT // 8], x["stack_lo"], regs["r10"]
+
 def xextra_check(e, stats, add_fail, buf_roots=0, apply_unwrap=False):
     """C22 (XEXTRA-PIN-PROBE, RowSat's XExtraPlaced / buffer frame): at the call and at its return
     `ctx.x_extra + 8 * 240` is stackLo (= Process.stack_lo + 8 * CTX_X_EXTRA_COUNT, so x_extra =
@@ -1653,6 +1670,8 @@ def main():
     exc_err = int(rows["consts"]["excError"], 0) if "excError" in rows.get("consts", {}) else None
     arch, abi, R, others = rows["arch"], rows["abi"], rows["rows"], rows["others"]
     off = abi["ctxOff"]
+    global OFF_STACK_LIMIT
+    OFF_STACK_LIMIT = off["stackLimit"]
     sp, ctxr, ret = REGNO[arch["spReg"]], REGNO[arch["ctxReg"]], REGNO[arch["retReg"]]
     heapr = REGNO[arch["heapReg"]]
     args = [REGNO[r] for r in arch["cArgs"]]
@@ -1992,6 +2011,20 @@ def main():
             n32 = len(c32_sides)
             c32_args(e, row, e["pre"]["regs"], lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e["site"], msg)))
             stats[("c32", "no-return")] += len(c32_sides) - n32
+            # C7, STACK-EXIT (THUNK-RETURN's grow clause): a grow call that does not return ends
+            # the process only where the reservation cannot fit the frame (`MachEv.StackExit`:
+            # stack_limit < stack_lo + STACK_GUARD + align16(frame), with the ghost stackLo =
+            # Process.stack_lo + 8 * 240 and stackGuard + 16 + 1920 = STACK_GUARD)
+            if row["sem"] == "grow":
+                g7 = grow7(e, words(e["pre"]["ctx"]))
+                if g7 is None:
+                    stats[(e["callee"], "c7-undecided")] += 1
+                else:
+                    lim, lo, frame = g7
+                    stats[(e["callee"], "c7-exhausted")] += 1
+                    if lim >= lo + STACK_GUARD + align16(frame):
+                        fails[(e["callee"], "C7 StackExit")].append((e["id"], e["site"],
+                            "no return with room: stack_limit %#x >= stack_lo %#x + %d + %d" % (lim, lo, STACK_GUARD, align16(frame))))
             continue
         a, b = e["pre"]["regs"], e["post"]["regs"]
         ca, cb = words(e["pre"]["ctx"]), words(e["post"]["ctx"])
@@ -2287,10 +2320,25 @@ def main():
         if e["callee"] in FUN_ROWS:
             fun_check(e, stats, fail, atoms, fun_ids, exc_err, funtab, exports)
             repr_note(e)
-        # C7
+        # C7 (RowSem.grow, from LimitOk): the limit at the call is at least stack_lo + STACK_GUARD
+        # (THUNK-RETURN-GROW-GUARD's precondition), at the return it is still there and lowered
+        # by at least the 16-aligned frame (r10 at the thunk entry)
         if row["sem"] == "grow":
             if cw(cb, "stackLimit") > cw(ca, "stackLimit"):
                 fail("C7 grow", "stack_limit raised %#x -> %#x" % (cw(ca, "stackLimit"), cw(cb, "stackLimit")))
+            g7 = grow7(e, ca)
+            if g7 is None:
+                stats[(e["callee"], "c7-undecided")] += 1
+            else:
+                lim, lo, frame = g7
+                lim2 = cw(cb, "stackLimit")
+                stats[(e["callee"], "c7")] += 1
+                if lim < lo + STACK_GUARD:
+                    fail("C7 LimitOk", "at the call stack_limit %#x < stack_lo %#x + %d" % (lim, lo, STACK_GUARD))
+                if lim2 < lo + STACK_GUARD:
+                    fail("C7 grow guard", "at the return stack_limit %#x < stack_lo %#x + %d" % (lim2, lo, STACK_GUARD))
+                if lim - lim2 < align16(frame):
+                    fail("C7 grow frame", "stack_limit lowered by %d < align16(frame %d)" % (lim - lim2, frame))
     # C10, the restore: at the return of the younger frame that saved a caller's CSR root, the
     # register holds the slot's word and stands for the same term as before the collection.
     for r in restores:
@@ -2580,6 +2628,13 @@ def main():
         print("- C9 R-RT-BIF-APPLYFREE: export funs in admitted results whose names were not read: %d" % n_und)
         if not n_adm or n_und:
             print("C9 admitted results not observed: probe error")
+        # C7 (THUNK-RETURN's grow clause): the run must check at least one grow call that returned
+        # and one that ended the process (sfrows:stack_exit_rows/0), else a probe error (run.sh)
+        n_c7 = sum(v for k, v in stats.items() if k[1] == "c7")
+        n_c7x = sum(v for k, v in stats.items() if k[1] == "c7-exhausted")
+        print("- C7 grow calls checked: returned %d, exhausted (no return) %d" % (n_c7, n_c7x))
+        if not (n_c7 and n_c7x):
+            print("C7 grow not observed: probe error")
     for (c, cl), lst in sorted(fails.items()):
         print("\n## %s / %s: %d" % (c, cl, len(lst)))
         for eid, site, msg in lst[:maxp]:
@@ -2631,6 +2686,9 @@ def main():
         frames = [l.split(" in ")[-1].split(" (")[0] for l in bt.splitlines() if l.startswith("#")][:6]
         fails[("c12", "C12a pending exit set outside fetch_signals")].append(
             (0, "", "process %d%s: %s" % (b["pid"], " consumed at " + b["consumed_at"] if b.get("consumed_at") else "", " <- ".join(frames))))
+    rm = next((e["meta_ret_misses"] for e in evs_all if "meta_ret_misses" in e), None)
+    if rm:
+        print("- return breakpoints hit with no call to pair (top sites): " + ", ".join("%s %d" % kv for kv in rm.items()))
     c12_meta = next((e["meta_c12"] for e in evs_all if "meta_c12" in e), None)
     if c12_meta is None:
         print("- C12 not armed (no meta_c12: the probe predates C12 or its layout lacks pending_exit / id)")
