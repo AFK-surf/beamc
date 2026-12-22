@@ -82,7 +82,7 @@ theorem resolver_call_at_congr {p p' : mach_verify.segprod.Prod} (r : Rest p p')
       dsimp only at hc ⊢
       have e2 : false = b := congrArg Prod.snd (Result.ok_injective hc)
       rw [← e2]
-  · dsimp only at h ⊢
+  · simp only [uncurry_eq] at h ⊢
     simp only [prop_block_congr r, r.ri] at h
     exact h
 
