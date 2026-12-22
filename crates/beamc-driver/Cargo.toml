@@ -18,6 +18,8 @@ flate2 = "1"
 mimalloc = { version = "0.1", default-features = false }
 
 [dev-dependencies]
+# A zlib decoder of its own lineage, to find the streams in a written object (inflate_differential_tests).
+miniz_oxide = "0.9"
 # `objlits::snapshot_for_test` for the object literal tests (programs the certified build refuses).
 beamc-core = { path = "../beamc-core", features = ["test-snapshot"] }
 # The runtime library, for the tests that call into it.

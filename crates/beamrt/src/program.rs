@@ -946,6 +946,16 @@ pub fn resolve_fun_entry(
     fe
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn inflate_reflection_for_test(input: &[u8], len: usize) -> Option<Vec<u8>> {
+    reflection::decode(input, len)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn inflate_literals_for_test(input: &[u8]) -> Option<Vec<u8>> {
+    literals::inflate_all(input)
+}
+
 #[doc(hidden)]
 pub struct CompactExportsTestResult {
     pub lookups: Vec<Option<usize>>,

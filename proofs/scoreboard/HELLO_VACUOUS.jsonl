@@ -31,8 +31,8 @@
 # (FullMachine.unresolvedLocalExc: system_limit past 256 arguments and captures, else {badfun, F} with the
 # module loaded and error:undef without it, R-RT-MODLOADED; legacyFunExc {badfun, F}), in callFun,
 # enterLocalFun and unwrapApply; the stop sites fault alike because the lifted closure table has no entry
-# the folded source lacks (ClosureTablesF0's last conjunct). A fun of the image with a wrong uniq stays
-# with TCB_UNTESTED U-RT-NEWFUN-ETF. Probes: SF's tools/machev-probe/orc (hello88, main 04f139d9: A1 0 of 240 infinite waits,
+# the folded source lacks (ClosureTablesF0's last conjunct). A fun of the image with a wrong uniq is
+# {badfun, F} and never runs the image's code (e2e_beamrt_tests.rs, e2e_newfun_etf.erl). Probes: SF's tools/machev-probe/orc (hello88, main 04f139d9: A1 0 of 240 infinite waits,
 # R1 0 of 1,071 judged returns over 43 MFAs, R3 0) and orc/float (9 floats, 0 non-finite; NaN / Inf
 # external terms refused with badarg).
 # hv = the rows below + every TCB_UNTESTED row not listed in HELLO_VACUOUS_EXCLUDED (fail closed: a trusted clause no

@@ -1140,6 +1140,32 @@ fn e2e_apply_non_atom_operands_survive_gc() {
     assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
 }
 
+/// Closed `U-RT-NEWFUN-ETF`: a decoded ETF `NEW_FUN_EXT` that names a function of this
+/// program without its 16-byte `Uniq` is `{badfun, G}` however it is called, never runs the
+/// program's code, and is another term than the real fun (`=:=`, map keys, `fun_info`,
+/// `term_to_binary`); the unchanged bytes are the fun and run it (`e2e_newfun_etf.erl`). The first
+/// 16 lines are OTP 29.1.2's `erl` output (the last two start a process on the fun, `spawn1`). The last 6 (the real `Uniq` with a forged `Index`,
+/// `Arity` or `NumFree`) have no OTP answer (it reads past the closure): beamrt must refuse them.
+#[test]
+fn e2e_a_decoded_fun_without_the_programs_uniq_is_badfun() {
+    let beams = [e2e_fixture("e2e_newfun_etf.beam")];
+    let mut expected = std::fs::read_to_string(e2e_fixture("e2e_newfun_etf.expected")).unwrap();
+    for fun in ["f0", "f2"] {
+        // `==` compares module, index, OldUniq, NumFree and the free variables, not the arity
+        for (case, eq) in [("index", false), ("arity", true), ("num_free", false)] {
+            expected.push_str(&format!(
+                "{{{fun},{case},[badfun],{{ran,false}},{{false,{eq},2,true,[true,true,true,true]}}}}\n"
+            ));
+        }
+    }
+    // case order: every OTP case of both funs, then the forged ones
+    assert_eq!(lines(&expected).len(), 22);
+    for oracle in [true, false] {
+        let exe = build_exe(&format!("e2e_newfun_etf_{oracle}"), &beams, "e2e_newfun_etf", oracle);
+        assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected), "oracle = {oracle}");
+    }
+}
+
 /// `apply` with 256 or more arguments (`e2e_apply_long_args.erl`, APPLY-OTP-DIVERGENCE D2):
 /// `undef` up to 1023, `system_limit` from 1024, `badarg` / `badfun` checked first.
 /// Expected = OTP 29.1.2 `erl`.

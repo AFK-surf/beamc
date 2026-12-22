@@ -304,6 +304,8 @@ jobs:
           # 3: failed clauses (MACHEV_PROBE_STRICT), a finding; any other non-zero: the probe did not run
           case "$rc" in
             0|3) exit 0;;
+            # the running image disagrees with beamc's object (linkimage.py): red
+            4) exit 4;;
             *) echo "::error title=x-entry check::the probe did not run (xrun.sh status $rc)"; exit "$rc";;
           esac
       - name: applyMfaPacked past x15 probe and check (C25, sfxx)
@@ -346,6 +348,7 @@ jobs:
             target/machev-probe/check.txt
             target/machev-probe/rt-rows.tsv
             target/machev-probe/calltypes.txt
+            target/machev-probe/mapwf.txt
             target/machev-probe/c15.txt
             target/machev-probe/c15-cases.txt
             target/machev-probe/c15-runtime.tsv
@@ -355,4 +358,6 @@ jobs:
             target/machev-probe/xcheck.txt
             target/machev-probe/linkdata.txt
             target/machev-probe/linkdata.json
+            target/machev-probe/linkimage.txt
+            target/machev-probe/linkimage.json
             target/machev-probe/gccheck.txt

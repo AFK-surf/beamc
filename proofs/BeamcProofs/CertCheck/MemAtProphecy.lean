@@ -77,7 +77,7 @@ def startEnvP (E : WEnv) (cm : Nat → Nat → Option Memory) (mA : Nat → Opti
 theorem envAgree_startEnvP (A : WArena) (ep : Nat) (E : WEnv) (cm : Nat → Nat → Option Memory)
     (mA : Nat → Option Memory) (hearly : ∀ e, e < ep → mA e = E.memAt e) :
     EnvAgree A ep E (startEnvP E cm mA) :=
-  ⟨rfl, rfl, rfl, fun _ _ h => h, fun _ _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+  ⟨rfl, rfl, rfl, fun _ _ _ h => h, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, rfl, rfl, fun _ _ _ _ hlt => hearly _ hlt⟩
 
 /-- **`CohAt` at the path start with both prophecies** (`cm`, `mA`): `cohAt_start_prophecy` with
@@ -116,7 +116,8 @@ theorem cohAt_start_memAt {Zn' : BeamcProofs.CertCheck.Region.Zones}
   have ag := envAgree_startEnvP (wArena ar) st.epoch.val E cm mA hearly
   have ev : ∀ x, StableFv (wArena ar) st.epoch.val ρ ρ x →
       collectVal (wArena ar) (startEnvP E cm mA) ρ φ ρ x = ρ x :=
-    stableFv_eval (List.prefix_refl _) wf hc.pv hc.fv ag (fun _ _ _ _ => rfl) (fun _ => rfl)
+    fun x s => stableFv_eval (List.prefix_refl _) wf hc.pv hc.fv ag (fun _ _ _ _ => rfl) (fun _ => rfl) x s
+      (fun _ _ _ _ => rfl)
   exact WalkGc.cohAt_collect hc (List.prefix_refl _) wf fu noOvf small
     (startEnvP E cm mA) ag opq ρ live'
     (fun _ _ _ _ => rfl) (fun _ _ _ _ => rfl) hval
@@ -126,7 +127,8 @@ theorem cohAt_start_memAt {Zn' : BeamcProofs.CertCheck.Region.Zones}
       · exact .inr (.inl ⟨hc.hm.regs r x hx, w, hw, hk⟩))
     flags memEnv (fun e he => by
       obtain ⟨w8, s1, s2, rd⟩ := memSt e he
-      exact ⟨w8, by rw [ev _ s1, ev _ s2]; exact rd⟩) region factsLen sia live lb hlt kept litsLive
+      exact ⟨w8, by rw [ev _ s1, ev _ s2]; exact rd⟩) region factsLen sia live lb hlt
+    (fun p hp => ⟨kept p hp, fun _ _ _ _ => rfl⟩) litsLive
     vw opf rfl rfl rfl
 
 /-- **`CohAtP P` at the path start, pending paired results pinned** (BAR-RES-REPR, LV 12-19 17:05):
@@ -172,7 +174,8 @@ theorem cohAtP_start_pend {P : WEnv → Prop} (hP : FrameStable P) {Zn' : BeamcP
   have ag := envAgree_startEnvP (wArena ar) st.epoch.val E cm mA hearly
   have ev : ∀ x, StableFv (wArena ar) st.epoch.val ρ ρ x →
       collectVal (wArena ar) (startEnvP E cm mA) ρ φ ρ x = ρ x :=
-    stableFv_eval (List.prefix_refl _) wf hc.pv hc.fv ag (fun _ _ _ _ => rfl) (fun _ => rfl)
+    fun x s => stableFv_eval (List.prefix_refl _) wf hc.pv hc.fv ag (fun _ _ _ _ => rfl) (fun _ => rfl) x s
+      (fun _ _ _ _ => rfl)
   exact WalkGc.cohAtP_collect_keepPend hP hc (List.prefix_refl _) wf fu noOvf small
     (startEnvP E cm mA) ag opq ρ live'
     (fun _ _ _ _ => rfl) (fun _ _ _ _ => rfl) hval
@@ -182,8 +185,9 @@ theorem cohAtP_start_pend {P : WEnv → Prop} (hP : FrameStable P) {Zn' : BeamcP
       · exact .inr (.inl ⟨hc.hm.regs r x hx, w, hw, hk⟩))
     flags memEnv (fun e he => by
       obtain ⟨w8, s1, s2, rd⟩ := memSt e he
-      exact ⟨w8, by rw [ev _ s1, ev _ s2]; exact rd⟩) region factsLen sia live lb hlt kept litsLive
-    vw opf rfl rfl rfl hp Pend
+      exact ⟨w8, by rw [ev _ s1, ev _ s2]; exact rd⟩) region factsLen sia live lb hlt
+    (fun p hp => ⟨kept p hp, fun _ _ _ _ => rfl⟩) litsLive
+    vw opf rfl rfl rfl (hP E _ ⟨rfl, rfl, fun _ _ h => h, BeamcProofs.CertCheck.Extend.KeepsSyms.refl E⟩ hp) Pend
     (fun y w hy hw => ⟨(List.getElem?_eq_some_iff.mp (pendVal y hy).choose_spec).1, pinStart y w hy hw⟩)
     pendVal (fun _ _ => rfl)
 

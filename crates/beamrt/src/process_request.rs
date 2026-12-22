@@ -140,10 +140,62 @@ pub(crate) fn is_process_alive_sync(process: &mut Process, args: &[Eterm]) -> Bi
     })
 }
 
+/// `group_leader(Leader, Pid)` where no other local process has to act: the caller sets its own
+/// leader, and a process of another node gets a control message (no answer comes back). `None`
+/// for another local process.
+fn group_leader_now(caller: &mut Process, leader: Eterm, target: Eterm) -> Option<BifResult> {
+    if !leader.is_pid() || !target.is_pid() {
+        return Some(Err(Exc::badarg()));
+    }
+    if target == caller.pid() {
+        crate::stdio::install_group_leader(caller.shared(), OwnedTerm::copy_of(leader));
+        return Some(Ok(Eterm::TRUE));
+    }
+    (!target.is_local_pid()).then(|| crate::dist::control::group_leader(leader, target))
+}
+
+/// `erlang:group_leader/2`: another local process sets its leader when it handles the request,
+/// after the signals sent to it before. So after `exit(Pid, kill)` the call is `badarg`, never
+/// `true` for a process about to die (OTP 29.1.2 `erlang.erl`, `erts_internal:group_leader/3`).
+pub(crate) fn group_leader_sync(process: &mut Process, args: &[Eterm]) -> BifResult {
+    let (leader, target) = (args[0], args[1]);
+    if let Some(result) = group_leader_now(process, leader, target) {
+        return result;
+    }
+    let install = install_leader(OwnedTerm::copy_of(leader));
+    wait_for(process, crate::bif::BIF_GROUP_LEADER, move |complete| {
+        send(
+            target,
+            Request::new(move |target| {
+                complete.finish(match install(target) {
+                    Eterm::TRUE => Ok(OwnedTerm::immediate(Eterm::TRUE)),
+                    _ => Err(Exc::badarg()),
+                });
+            }),
+        );
+    })
+}
+
+/// A `DOP_GROUP_LEADER` from another node: `target`, a local process, takes `leader`. Nothing is
+/// answered, and a process that is gone has no group leader to set.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn send_group_leader(leader: Eterm, target: Eterm) {
+    let install = install_leader(OwnedTerm::copy_of(leader));
+    send(
+        target,
+        Request::new(move |target| {
+            install(target);
+        }),
+    );
+}
+
 pub(crate) fn group_leader(caller: &mut Process, args: &[Eterm]) -> BifResult {
     let (leader, target) = (args[0], args[1]);
     if args.len() == 2 {
-        return Ok(crate::stdio::set_group_leader(leader, target).unwrap_or(Eterm::BADARG));
+        // `false`: the caller goes on with `group_leader/3`, which is ordered.
+        return Ok(group_leader_now(caller, leader, target)
+            .unwrap_or(Ok(Eterm::FALSE))
+            .unwrap_or(Eterm::BADARG));
     }
     let reference = args[2];
     if !leader.is_pid()
@@ -162,7 +214,7 @@ pub(crate) fn group_leader(caller: &mut Process, args: &[Eterm]) -> BifResult {
     Ok(Eterm::OK)
 }
 
-/// What `group_leader/3` has the target run when it handles the request: make `leader` its
+/// What `group_leader/2,3` have the target run when it handles the request: make `leader` its
 /// group leader.
 fn install_leader(
     leader: OwnedTerm,

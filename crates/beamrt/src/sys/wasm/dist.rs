@@ -41,6 +41,11 @@ pub(crate) mod control {
     pub(crate) use self::unsupported as setnode;
     pub(crate) use self::unsupported as spawn_request;
 
+    /// `group_leader/2` for a process of another node: none can be reached.
+    pub(crate) fn group_leader(_leader: Eterm, _to: Eterm) -> BifResult {
+        Ok(Eterm::TRUE)
+    }
+
     pub(crate) fn get_creation(_: &mut Process, _: &[Eterm]) -> BifResult {
         Ok(Eterm::small(0))
     }

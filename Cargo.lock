@@ -43,6 +43,7 @@ dependencies = [
  "beamrt-static",
  "flate2",
  "mimalloc",
+ "miniz_oxide",
 ]
 
 [[package]]

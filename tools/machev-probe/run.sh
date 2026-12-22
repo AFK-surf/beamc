@@ -20,7 +20,7 @@ if [ "${1:-}" != "--no-build" ]; then
     cargo build --release -q -p beamc-driver -p beamc-core &&
     rustc --edition=2021 -O crates/beamc-bench/src/bin/sm-dump.rs \
       --extern beamc_core="$target/release/libbeamc_core.rlib" -o "$target/release/sm-dump") & b1=$!
-  (cd "$root" && CARGO_TARGET_DIR="$rt_target" cargo build --profile runtime -q -p beamrt-static) & b2=$!
+  (cd "$root" && CARGO_TARGET_DIR="$rt_target" cargo build --profile runtime -q -p beamrt-static -p beamrt --lib --example map_wf) & b2=$!
   # Only layout.py reads this image. Keep the runtime profile's cfg and panic
   # strategy but skip optimization for DWARF. All executions use the runtime above.
   (cd "$root" && CARGO_PROFILE_RUNTIME_DEBUG=2 CARGO_PROFILE_RUNTIME_OPT_LEVEL=0 CARGO_PROFILE_RUNTIME_LTO=off CARGO_PROFILE_RUNTIME_CODEGEN_UNITS=16 \
@@ -42,6 +42,8 @@ python3 "$here/test_c29_check.py"
 python3 "$here/test_argrow_check.py"
 python3 "$here/test_c30_check.py"
 python3 "$here/test_c31_check.py"
+python3 "$here/test_linkimage_check.py"
+python3 "$here/test_c32_check.py"
 # C28: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
 python3 "$here/nc_rows.py" || exit 2
 beamc=$target/release/beamc
@@ -85,11 +87,11 @@ python3 "$here/funtab-extract.py" "$out/sfrows.exe" "$out/funtab.json"
 # PROBE_DECODE_LIMIT: sfrows passes a 200,000-element list to erlang:nif_error/1
 # (ROW-UNPROBED-NIF-ERROR-1), whose C9 argument check needs the whole term decoded
 (cd "$out" && PROBE_OUT="$out/events.jsonl" PROBE_ERR="$out/probe.err" PROBE_SM="$out/sm.json" PROBE_LAYOUT="$out/layout.json" PROBE_GLOBALS="$out/globals.json" PROBE_STACK=4096 \
-  PROBE_LITAREAS="$out/litareas.json" PROBE_DECODE_LIMIT=${PROBE_DECODE_LIMIT:-450000} gdb -q -batch -x "$here/probe.py" --args "$out/sfrows.exe" > "$out/gdb.log" 2>&1)
+  PROBE_LITAREAS="$out/litareas.json" PROBE_MAPS="$out/maps.jsonl" PROBE_DECODE_LIMIT=${PROBE_DECODE_LIMIT:-450000} gdb -q -batch -x "$here/probe.py" --args "$out/sfrows.exe" > "$out/gdb.log" 2>&1)
 if [ -s "$out/probe.err" ]; then cat "$out/probe.err"; exit 2; fi
 status=0
 python3 "$here/check.py" "$here/rows.json" "$out/events.jsonl" --stackmap "$out/sm.json" \
-  --rt-rows "$out/rt-rows.tsv" --atoms "$out/atoms.bin" --globals "$out/globals.json" --funtab "$out/funtab.json" --entity-rows --litareas > "$out/check.txt" || status=$?
+  --rt-rows "$out/rt-rows.tsv" --atoms "$out/atoms.bin" --globals "$out/globals.json" --funtab "$out/funtab.json" --entity-rows --litareas --map-sides "$out/map-sides.tsv" > "$out/check.txt" || status=$?
 cat "$out/check.txt"
 # C17 / C26 decide `exportOf = none` with the image's export table: not read is a probe failure
 if grep -q "no export table: exportOf = none undecided" "$out/check.txt"; then
@@ -142,6 +144,19 @@ if grep -q "C29 not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::$(grep -o 'C29 not observed: .*' "$out/check.txt")"
   exit 2
 fi
+# C32 (U-RT-MAP): the maps at runtime calls, well formed by beamrt's own functions (mapwf.py)
+if grep -q "C32 not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::$(grep -o 'C32 not observed: .*' "$out/check.txt" | paste -sd' ' -)"
+  exit 2
+fi
+mw=0; python3 "$here/mapwf.py" --maps "$out/maps.jsonl" --sides "$out/map-sides.tsv" --atoms "$out/atoms.bin" \
+  --judge "$rt_target/runtime/examples/map_wf" --expect > "$out/mapwf.txt" 2>&1 || mw=$?
+cat "$out/mapwf.txt"
+case "$mw" in
+  0) ;;
+  4) echo "::error title=MachEv row check::C32: a map argument or result is not well formed (U-RT-MAP), see mapwf.txt"; exit 4;;
+  *) echo "::error title=MachEv row check::C32 not decided (mapwf.py status $mw), see mapwf.txt"; exit 2;;
+esac
 # C31 (U-RT-SEPARATED): off-heap binaries checked, no return undecided
 if grep -q "C31 not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::$(grep -o 'C31 not observed: .*' "$out/check.txt")"

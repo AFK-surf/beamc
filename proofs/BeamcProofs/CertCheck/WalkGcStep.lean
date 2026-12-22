@@ -67,6 +67,14 @@ theorem homesStable_step {a b : Arena × MState} (hs : Step a b) (h : HomesStabl
   have hu : ubS b.2 = ubS a.2 := by simp only [ubS, Step.unboxed hs]
   rw [he, hu]; exact this
 
+/-- **A saved register that is no root keeps a GC-stable word** (`reg_keeps`' last arm). Asked only
+there: a register that is a root moves (this frame's own `PhysReg` root), and one holding an entry
+word `Csr(k)` is `k`'s home, which moves with the caller's root (`GcMachAt`'s entry-word clause). -/
+def SavedKeep (R R' : Reads) (roots saved : Slice Loc) (ar1 : Arena) (st1 : MState) : Prop :=
+  ∀ e ∈ st1.regs.val, certcheck_mach.loc_in saved (.Reg e.1) = ok true →
+    certcheck_mach.loc_in roots (.Reg e.1) = ok false →
+    Stable (wArena ar1) st1.epoch.val (ubS st1) e.2.val → R'.reg e.1.val = R.reg e.1.val
+
 /-- **The machine side of a collection** (`roots` / `saved` the safepoint's, `saved` its `kept`
 locations and the callee-saved registers) at the checker's states (the collected arena's
 `Facts`, the base's registers below its arena): the base `(ar1, st1)` after loops 0 and 1, the
@@ -75,23 +83,27 @@ state and literals, `Cov` / `LitsRL`; the literals true): a new environment `E0`
 old nodes read, the moved words `fv` (ρ off value nodes and on unboxed ones), the live set
 `live'`, such that
 
-* a `saved` register, and a root register holding an immediate word, keep their machine word;
+* a `saved` register that is no root and holds a GC-stable word (`SavedKeep`), and a root register
+  holding an immediate word, keep their machine word;
 * a register holding a value node or a new `Fresh` holds `fv` of it;
-* a register holding an entry word `Csr(k)` holds `E0`'s entry word of `k`;
+* a register holding an entry word `Csr(k)` holds `E0`'s entry word of `k`, which is the new one:
+  the collection moves it when the caller has CSR `k` as a root (CSR-PHYSREG-ROOT);
+* `E0` satisfies `P'`, the walk's predicate after the collection (it fixes `E0`'s entry words);
 * every value node the new state names is live and represented under `fv`; every unboxed value
   node a GC-stable node of the new state reaches is live;
 * the new epoch's memory is `R'.mem` and holds each carried word at its address;
 * the regions; the path literals across the collection. -/
 @[reducible] def GcMachAt (Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv' : BeamcProofs.Sim.HeapView)
     (lits : certcheck_word.Lits) (roots saved : Slice Loc) (ar1 : Arena)
-    (st1 : MState) (ar2 : Arena) (st' : MState) (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState) : Prop :=
-    ∃ (E0 : WEnv) (fv : Nat → BitVec 64) (live' : Nat → Prop),
+    (st1 : MState) (ar2 : Arena) (st' : MState) (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState)
+    (P' : WEnv → Prop := fun _ => True) : Prop :=
+    ∃ (E0 : WEnv) (fv : Nat → BitVec 64) (live' : Nat → Prop), P' E0 ∧
       EnvAgree (wArena ar1) st'.epoch.val E E0 ∧ E0.cmpMem = E.cmpMem ∧ E0.memAt = E.memAt ∧ E0.valNode = E.valNode ∧ OpqFree E0 ∧ E0.view.Le hv' ∧
       (∀ i w, (wArena ar1)[i]? = some w → isValueNode w = false → fv i = ρ i) ∧
       UnbKeep (wArena ar1) (ubS st1) fv ρ ∧
       (∀ i w, (wArena ar2)[i]? = some w → isValueNode w = true → live' i →
         ∃ t v, E0.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr E0.view t (fv i) v) ∧
-      (∀ r : U32, certcheck_mach.loc_in saved (.Reg r) = ok true → R'.reg r.val = R.reg r.val) ∧
+      SavedKeep R R' roots saved ar1 st1 ∧
       (∀ e ∈ st'.regs.val, certcheck_mach.loc_in roots (.Reg e.1) = ok true →
         (∃ c, (wArena ar1)[e.2.val]? = some (.Imm c) ∧
           c &&& abi.TAG_PRIMARY_MASK = abi.TAG_PRIMARY_IMMED) →
@@ -108,7 +120,8 @@ old nodes read, the moved words `fv` (ρ off value nodes and on unboxed ones), t
           collectVal (wArena ar2) E0 ρ φ fv e.2.2.val) ∧
       BeamcProofs.CertCheck.Region.RegionFacts Zn'
         (collectEnv (wArena ar2) E0 ρ φ fv live') (collectVal (wArena ar2) E0 ρ φ fv) st' ∧
-      (∀ p ∈ lits.v.val, StableFv (wArena ar1) st'.epoch.val fv ρ p.1.val) ∧
+      (∀ p ∈ lits.v.val, StableFv (wArena ar1) st'.epoch.val fv ρ p.1.val ∧
+        CsrAgree (wArena ar1) E E0 p.1.val) ∧
       BeamcProofs.CertCheck.LiveWalk.LitsRL live' ar2 lits
 
 /-- **`GcMachAt` keeping the words of `K`** (BAR-RES-REPR, P1 12-19): the moved words also keep
@@ -116,14 +129,15 @@ the old word on `K` (the pending paired `Val` results of later barriers, `PendOK
 them survives the collection (`WalkGc.cohAtP_collect_keepPend`). -/
 @[reducible] def GcMachAtK (K : Nat → Prop) (Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv' : BeamcProofs.Sim.HeapView)
     (lits : certcheck_word.Lits) (roots saved : Slice Loc) (ar1 : Arena)
-    (st1 : MState) (ar2 : Arena) (st' : MState) (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState) : Prop :=
-    ∃ (E0 : WEnv) (fv : Nat → BitVec 64) (live' : Nat → Prop), (∀ y, K y → fv y = ρ y) ∧
+    (st1 : MState) (ar2 : Arena) (st' : MState) (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState)
+    (P' : WEnv → Prop := fun _ => True) : Prop :=
+    ∃ (E0 : WEnv) (fv : Nat → BitVec 64) (live' : Nat → Prop), (∀ y, K y → fv y = ρ y) ∧ P' E0 ∧
       EnvAgree (wArena ar1) st'.epoch.val E E0 ∧ E0.cmpMem = E.cmpMem ∧ E0.memAt = E.memAt ∧ E0.valNode = E.valNode ∧ OpqFree E0 ∧ E0.view.Le hv' ∧
       (∀ i w, (wArena ar1)[i]? = some w → isValueNode w = false → fv i = ρ i) ∧
       UnbKeep (wArena ar1) (ubS st1) fv ρ ∧
       (∀ i w, (wArena ar2)[i]? = some w → isValueNode w = true → live' i →
         ∃ t v, E0.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr E0.view t (fv i) v) ∧
-      (∀ r : U32, certcheck_mach.loc_in saved (.Reg r) = ok true → R'.reg r.val = R.reg r.val) ∧
+      SavedKeep R R' roots saved ar1 st1 ∧
       (∀ e ∈ st'.regs.val, certcheck_mach.loc_in roots (.Reg e.1) = ok true →
         (∃ c, (wArena ar1)[e.2.val]? = some (.Imm c) ∧
           c &&& abi.TAG_PRIMARY_MASK = abi.TAG_PRIMARY_IMMED) →
@@ -140,10 +154,12 @@ them survives the collection (`WalkGc.cohAtP_collect_keepPend`). -/
           collectVal (wArena ar2) E0 ρ φ fv e.2.2.val) ∧
       BeamcProofs.CertCheck.Region.RegionFacts Zn'
         (collectEnv (wArena ar2) E0 ρ φ fv live') (collectVal (wArena ar2) E0 ρ φ fv) st' ∧
-      (∀ p ∈ lits.v.val, StableFv (wArena ar1) st'.epoch.val fv ρ p.1.val) ∧
+      (∀ p ∈ lits.v.val, StableFv (wArena ar1) st'.epoch.val fv ρ p.1.val ∧
+        CsrAgree (wArena ar1) E E0 p.1.val) ∧
       BeamcProofs.CertCheck.LiveWalk.LitsRL live' ar2 lits
 
-/-- `GcMach`'s premises on the base's valuation (`GcMachAt` its conclusion). -/
+/-- `GcMach`'s premises on the base's valuation (`GcMachAt` its conclusion), the entry CSR words
+kept. -/
 def GcMach (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
     (ma : Nat → Option BeamcProofs.Sim.Memory) (lits : certcheck_word.Lits) (roots saved : Slice Loc) (ar1 : Arena)
     (st1 : MState) (ar2 : Arena) (st' : MState) : Prop :=
@@ -151,67 +167,49 @@ def GcMach (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' 
   ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → E.memAt = ma → OpqFree E →
     BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
     LitsTrue ρ lits → BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar1 lits → E.view.Le hv →
-    GcMachAt Zn' R R' hv' lits roots saved ar1 st1 ar2 st' E ρ φ
+    GcMachAt Zn' R R' hv' lits roots saved ar1 st1 ar2 st' E ρ φ (fun E0 => E0.csr = E.csr)
 
 /-- **`GcMach` for a pinned valuation**: `GcMach` with the base's valuation also agreeing with
 the composer's pins (`Pinned pin`) and the value layer's map (`E.valNode = vn`). A collecting
-barrier needs both: a `Fresh` result's returned word is its pin, which no other coherent valuation
+barrier needs both, and `vn` is needed at every collection: `Coh` leaves the lanes of `E.valNode`
+free, so `GcMach` holds of no moving collection (`ValNodeFree.gcMach_fixes`). `P` is the walk's
+predicate on environments (`CohAtP`; `Frame` fixes `spEntry`, `ctx` and the entry CSR words, which
+`Coh` does not); `P'` the one after the collection, which gives the entry CSR words the
+collection left (they move with a caller's register root, CSR-PHYSREG-ROOT). At a barrier: a `Fresh` result's returned word is its pin, which no other coherent valuation
 of the base fixes; a paired result is not live in the base, so only the value layer's own map
 names its value (BAR-GC-MACH, Fable on `a66a022a`). -/
 def GcMachPin (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
     (ma : Nat → Option BeamcProofs.Sim.Memory) (pin : Nat → Option (BitVec 64))
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (lits : certcheck_word.Lits)
-    (roots saved : Slice Loc) (ar1 : Arena) (st1 : MState) (ar2 : Arena) (st' : MState) : Prop :=
+    (roots saved : Slice Loc) (ar1 : Arena) (st1 : MState) (ar2 : Arena) (st' : MState)
+    (P : WEnv → Prop := fun _ => True) (P' : WEnv → Prop := P) : Prop :=
   Facts ar2 → Below (ar1, st1) → BeamcProofs.CertCheck.Region.RegionBelow st1 ar1.nodes.val.length →
-  ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → Pinned pin ar1.nodes.val.length ρ → E.valNode = vn →
+  ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → P E → Pinned pin ar1.nodes.val.length ρ → E.valNode = vn →
     E.memAt = ma → OpqFree E →
     BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
     LitsTrue ρ lits → BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar1 lits → E.view.Le hv →
-    GcMachAt Zn' R R' hv' lits roots saved ar1 st1 ar2 st' E ρ φ
+    GcMachAt Zn' R R' hv' lits roots saved ar1 st1 ar2 st' E ρ φ P'
 
-/-- `GcMach` gives `GcMachPin` for every pin and value map. -/
+/-- `GcMach` gives `GcMachPin` for every pin and value map, at a frame-stable predicate. -/
 theorem GcMach.toPin {Zn Zn' : BeamcProofs.CertCheck.Region.Zones} {R R' : Reads} {hv hv' : BeamcProofs.Sim.HeapView}
     {ma : Nat → Option BeamcProofs.Sim.Memory} {lits : certcheck_word.Lits} {roots saved : Slice Loc} {ar1 : Arena}
     {st1 : MState} {ar2 : Arena} {st' : MState} (h : GcMach Zn Zn' R R' hv hv' ma lits roots saved ar1 st1 ar2 st')
-    (pin : Nat → Option (BitVec 64)) (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) :
-    GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots saved ar1 st1 ar2 st' :=
-  fun fa ba rb E ρ φ hc _ _ ema opq cv lt ll vw => h fa ba rb E ρ φ hc ema opq cv lt ll vw
+    (pin : Nat → Option (BitVec 64)) (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
+    {P : WEnv → Prop} (hP : FrameStable P) :
+    GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots saved ar1 st1 ar2 st' P :=
+  fun fa ba rb E ρ φ hc hp _ _ ema opq cv lt ll vw => by
+    obtain ⟨E0, fv, live', hcsr, ag, rest⟩ := h fa ba rb E ρ φ hc ema opq cv lt ll vw
+    exact ⟨E0, fv, live', hP E E0 ⟨ag.spEntry, ag.ctx, fun k w hk => by rw [hcsr]; exact hk,
+      ag.termCmpWord, ag.opaqueOp, ag.xret, ag.literal, ag.xentry, ag.primDesc⟩ hp, ag, rest⟩
 
 /-- **The pending paired results `K` at a collection** (base `(ar1, st1)`, collected state `st'`):
 `Val` leaves of the base, named by neither state, reached by no literal. These let the collection
-leave their words alone (`GcMachK`): a node the states name is GC-stable (reaching no `Term`
+leave their words alone (`GcMachAt.toK`): a node the states name is GC-stable (reaching no `Term`
 value), a value node (not in `K`), a `Fresh` or an entry word. -/
 def PendOK (K : Nat → Prop) (lits : certcheck_word.Lits) (ar1 : Arena) (st1 st' : MState) : Prop :=
   ∀ y, K y → (∃ k, ar1.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) ∧
     ¬ BeamcProofs.CertCheck.LiveWalk.StateNodeF st1 y ∧ ¬ BeamcProofs.CertCheck.LiveWalk.StateNodeF st' y ∧
     ∀ p ∈ lits.v.val, ¬ Reaches (wArena ar1) p.1.val y
-
-/-- **`GcMach` keeping the words of `K`** (`GcMachAtK`), given `PendOK K`. Owner of the machine
-proof: `BAR-GC-MACH` (lead 12-19: the moved words of `K` are the old words, `K` out of `live'`). -/
-def GcMachK (K : Nat → Prop) (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
-    (hv hv' : BeamcProofs.Sim.HeapView)
-    (ma : Nat → Option BeamcProofs.Sim.Memory) (lits : certcheck_word.Lits) (roots saved : Slice Loc) (ar1 : Arena)
-    (st1 : MState) (ar2 : Arena) (st' : MState) : Prop :=
-  PendOK K lits ar1 st1 st' → Facts ar2 → Below (ar1, st1) →
-  BeamcProofs.CertCheck.Region.RegionBelow st1 ar1.nodes.val.length →
-  ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → E.memAt = ma → OpqFree E →
-    BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
-    LitsTrue ρ lits → BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar1 lits → E.view.Le hv →
-    GcMachAtK K Zn' R R' hv' lits roots saved ar1 st1 ar2 st' E ρ φ
-
-/-- **`GcMachPin` keeping the words of `K`** (a collecting barrier, `BarGcPremK`). -/
-def GcMachPinK (K : Nat → Prop) (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
-    (hv hv' : BeamcProofs.Sim.HeapView)
-    (ma : Nat → Option BeamcProofs.Sim.Memory) (pin : Nat → Option (BitVec 64))
-    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (lits : certcheck_word.Lits)
-    (roots saved : Slice Loc) (ar1 : Arena) (st1 : MState) (ar2 : Arena) (st' : MState) : Prop :=
-  PendOK K lits ar1 st1 st' → Facts ar2 → Below (ar1, st1) →
-  BeamcProofs.CertCheck.Region.RegionBelow st1 ar1.nodes.val.length →
-  ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → Pinned pin ar1.nodes.val.length ρ → E.valNode = vn →
-    E.memAt = ma → OpqFree E →
-    BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
-    LitsTrue ρ lits → BeamcProofs.CertCheck.LiveWalk.LitsRL E.live ar1 lits → E.view.Le hv →
-    GcMachAtK K Zn' R R' hv' lits roots saved ar1 st1 ar2 st' E ρ φ
 
 /-- The new heap region after the heap register read `st4` (E2-ROOM), in the collection's zones
 `Zn'` (the machine's after it). -/
@@ -221,7 +219,8 @@ def HeapPrem (Zn' : BeamcProofs.CertCheck.Region.Zones) (R' : Reads) (arF : Aren
 
 /-- **The machine half of a `Gc` step** at the collection's states (`GcOut`: its loops, filter
 and `new_epoch` equations pin them), with the checker's named premises (8-byte root slots,
-`CSR-HOME-STABLE`). -/
+`CSR-HOME-STABLE`). No moving collection satisfies it (`ValNodeFree.gcMach_fixes`): use
+`GcPremPin`. -/
 def GcPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
     (ma : Nat → Option BeamcProofs.Sim.Memory) (lits : certcheck_word.Lits) (ar : Arena) (st : MState)
     (roots kept : Slice Loc) (room : U32) (en : Bool) (arF : Arena) (stF : MState) : Prop :=
@@ -232,23 +231,123 @@ def GcPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' 
       ∀ i6 st4, certcheck_mach.reg_get ar2 st2 st1.heap_reg = ok (i6, arF, st4) →
         HeapPrem Zn' R' arF st4 stF)
 
-/-- `GcPrem` with `GcMachK` (the pending results `K` kept). -/
-def GcPremK (K : Nat → Prop) (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
-    (hv hv' : BeamcProofs.Sim.HeapView)
-    (ma : Nat → Option BeamcProofs.Sim.Memory) (lits : certcheck_word.Lits) (ar : Arena) (st : MState)
-    (roots kept : Slice Loc) (room : U32) (en : Bool) (arF : Arena) (stF : MState) : Prop :=
+/-- **`GcPrem` for the walk's own valuation** (`GcMachPin`: its pins, value map and predicate `P`):
+what a moving collection satisfies. -/
+def GcPremPin (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
+    (ma : Nat → Option BeamcProofs.Sim.Memory) (pin : Nat → Option (BitVec 64))
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
+    (lits : certcheck_word.Lits) (ar : Arena) (st : MState)
+    (roots kept : Slice Loc) (room : U32) (en : Bool) (arF : Arena) (stF : MState)
+    (P : WEnv → Prop := fun _ => True) (P' : WEnv → Prop := P) : Prop :=
   Slots8 roots ∧ HomesStable ar st ∧
   ∀ saved ar1 st1 ar2 st2, GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF →
-    GcMachK K Zn Zn' R R' hv hv' ma lits roots saved ar1 st1 ar2 st2 ∧
+    GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots saved ar1 st1 ar2 st2 P P' ∧
     ((st1.heap_reg != ssa_sym.sym.NONE) = true → room > 0#u32 →
       ∀ i6 st4, certcheck_mach.reg_get ar2 st2 st1.heap_reg = ok (i6, arF, st4) →
         HeapPrem Zn' R' arF st4 stF)
+
+/-- `GcPrem` gives `GcPremPin`; kept while `StepPrem.gc` still takes `GcPrem` (P1 switches it,
+EFF-ENV-FIXED). -/
+theorem GcPrem.toPin {Zn Zn' : BeamcProofs.CertCheck.Region.Zones} {R R' : Reads}
+    {hv hv' : BeamcProofs.Sim.HeapView} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {lits : certcheck_word.Lits} {ar : Arena} {st : MState} {roots kept : Slice Loc} {room : U32}
+    {en : Bool} {arF : Arena} {stF : MState}
+    (h : GcPrem Zn Zn' R R' hv hv' ma lits ar st roots kept room en arF stF)
+    (pin : Nat → Option (BitVec 64))
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) {P : WEnv → Prop}
+    (hP : FrameStable P) :
+    GcPremPin Zn Zn' R R' hv hv' ma pin vn lits ar st roots kept room en arF stF P :=
+  ⟨h.1, h.2.1, fun saved ar1 st1 ar2 st2 out =>
+    ⟨(h.2.2 saved ar1 st1 ar2 st2 out).1.toPin pin vn hP, (h.2.2 saved ar1 st1 ar2 st2 out).2⟩⟩
 
 /-- What a node the collected state names is: GC-stable in the base, a value node, a `Fresh`, or
 an entry word. -/
 def Cls (ar1 ar2 : Arena) (ep : Nat) (ub : Nat → Bool) (x : Nat) : Prop :=
   Stable (wArena ar1) ep ub x ∨ ∃ w, (wArena ar2)[x]? = some w ∧
     (isValueNode w = true ∨ (∃ k, w = .Fresh k) ∨ ∃ k, w = .Csr k)
+
+set_option maxHeartbeats 1000000 in
+/-- **The collection can keep the words of the pending results `K`** (BAR-GC-MACH-K): from any
+`GcMachAt`, take the old word on `K`, and leave a `K` node of a lane the collection moves out of
+the live set. Nothing else reads `fv` there: a node the collected state names is not in `K` and is
+GC-stable, a value leaf, a `Fresh` or an entry word (`cls`), so its new word is the same
+(`stable_eval`); the literals reach no node of `K`. -/
+theorem GcMachAt.toK {K : Nat → Prop} {Zn Zn' : BeamcProofs.CertCheck.Region.Zones} {R R' : Reads}
+    {hv' : BeamcProofs.Sim.HeapView} {lits : certcheck_word.Lits} {roots saved : Slice Loc}
+    {ar1 ar2 : Arena} {st1 st' : MState} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    {P' : WEnv → Prop} (m : GcMachAt Zn' R R' hv' lits roots saved ar1 st1 ar2 st' E ρ φ P')
+    (hc : Coh Zn R ar1 st1 E ρ φ) (pre : ar1.nodes.val <+: ar2.nodes.val)
+    (wf : BeamcProofs.SsaSym.W.Arena.WF (wArena ar2)) (hep : st1.epoch.val ≤ st'.epoch.val)
+    (cls : ∀ x, StateNode st' x → Cls ar1 ar2 st1.epoch.val (ubS st1) x)
+    (room : ¬ st'.room > 0#i64) (pk : PendOK K lits ar1 st1 st') :
+    GcMachAtK K Zn' R R' hv' lits roots saved ar1 st1 ar2 st' E ρ φ P' := by
+  classical
+  obtain ⟨E0, fv, live', hp', ag, ecm, ema, evn, opq, vw, hfv, hub, hval, rKept, rImm, rMoved, rCsr,
+    liveV, unbLive, memEnv, mem, region, kept, litsLive⟩ := m
+  let fv2 : Nat → BitVec 64 := fun y => if K y then ρ y else fv y
+  let live2 : Nat → Prop := fun y =>
+    live' y ∧ (K y → ∃ w, (wArena ar1)[y]? = some w ∧ unbVal (ubS st1) w = true)
+  have nK : ∀ x, StateNode st' x → ¬ K x := fun x hx hk => (pk x hk).2.2.1 (.inl hx)
+  have fvK : ∀ {x}, K x → fv2 x = ρ x := fun h => if_pos h
+  have fvn : ∀ {x}, ¬ K x → fv2 x = fv x := fun h => if_neg h
+  have hfv2 : ∀ i w, (wArena ar1)[i]? = some w → isValueNode w = false → fv2 i = ρ i := by
+    intro i w hw hnv
+    by_cases h : K i
+    · exact fvK h
+    · rw [fvn h]; exact hfv i w hw hnv
+  have hub2 : UnbKeep (wArena ar1) (ubS st1) fv2 ρ := by
+    intro i w hw hu
+    by_cases h : K i
+    · exact fvK h
+    · rw [fvn h]; exact hub i w hw hu
+  -- a node the collected state names has the same new word
+  have ev : ∀ x, StateNode st' x →
+      collectVal (wArena ar2) E0 ρ φ fv2 x = collectVal (wArena ar2) E0 ρ φ fv x := by
+    intro x hx
+    rcases cls x hx with hs | ⟨w, hw, h⟩
+    · have hs' := Stable.ep_mono hep hs
+      exact (stable_eval (wArena_prefix pre) wf hc.pv hc.fv ag hfv2 (fun _ => rfl) hub2 x hs').trans
+        (stable_eval (wArena_prefix pre) wf hc.pv hc.fv ag hfv (fun _ => rfl) hub x hs').symm
+    · unfold collectVal
+      rw [BeamcProofs.CertCheck.Extend.ρx_new wf (Nat.zero_le _),
+        BeamcProofs.CertCheck.Extend.ρx_new wf (Nat.zero_le _), hw]
+      rcases h with hv | ⟨k, rfl⟩ | ⟨k, rfl⟩
+      · have e := fvn (nK x hx)
+        cases w <;> first | exact e | (simp [isValueNode] at hv)
+      · exact fvn (nK x hx)
+      · rfl
+  refine ⟨E0, fv2, live2, fun y h => fvK h, hp', ag, ecm, ema, evn, opq, vw, hfv2, hub2, ?_, rKept, rImm,
+    ?_, rCsr, fun x hx w hw hv => ⟨liveV x hx w hw hv, fun h => absurd h (nK x hx)⟩,
+    fun x hx hs y w r hw hu => ⟨unbLive x hx hs y w r hw hu, fun _ => ⟨w, hw, hu⟩⟩, memEnv, ?_, ?_,
+    ?_, ?_⟩
+  · rintro i w hw hv ⟨hl, hk⟩
+    obtain ⟨t, v, h1, h2⟩ := hval i w hw hv hl
+    refine ⟨t, v, h1, ?_⟩
+    by_cases h : K i
+    · obtain ⟨w1, hw1, hu⟩ := hk h
+      rw [fvK h, ← hub i w1 hw1 hu]; exact h2
+    · rw [fvn h]; exact h2
+  · intro e he hx
+    rw [rMoved e he hx]
+    exact (fvn (nK _ (.inl ⟨e, he, rfl⟩))).symm
+  · intro e he
+    rw [ev _ (.inr (.inl ⟨e, he, .inl rfl⟩)), ev _ (.inr (.inl ⟨e, he, .inr rfl⟩))]
+    exact mem e he
+  · refine ⟨region.stack, region.ctx, fun b k w _ hH => absurd hH.2.1 room, fun b k w hw ht => ?_⟩
+    have hb : b ∈ st'.terms.val := by
+      simpa [BeamcProofs.Ssa.deref_val] using BeamcProofs.CertCheck.Region.contains_mem ht.1
+    rw [ev _ (.inr (.inr (.inr (.inr ⟨b, hb, rfl⟩))))]
+    exact region.term b k w hw ht
+  · intro p hp
+    refine ⟨fun y r => ?_, (kept p hp).2⟩
+    obtain ⟨w, hw, nl, hv, he⟩ := (kept p hp).1 y r
+    exact ⟨w, hw, nl, fun h => (fvn fun hk => (pk y hk).2.2.2 p hp r).trans (hv h), he⟩
+  · intro p hp T g no sm wfT y hy hv
+    refine ⟨litsLive p hp T g no sm wfT y hy hv, fun hk => ?_⟩
+    obtain ⟨w, hw, -⟩ := (kept p hp).1 _ .refl
+    exact absurd (BeamcProofs.CertCheck.LiveStep.Reaches.down (wArena_prefix (pre.trans g.1)) wfT
+      (List.getElem?_eq_some_iff.mp hw).1 hy)
+      ((pk y hk).2.2.2 p hp)
 
 section classify
 
@@ -275,7 +374,7 @@ theorem keep_cls {ar : Arena} {ep : Nat} {st : MState} {en : Bool} {roots saved 
     {e : U32 × U32} (h : Keep ar ep st en roots saved e) :
     (∃ w, (wArena ar)[e.2.val]? = some w ∧ (isValueNode w = true ∨ ∃ k, w = .Csr k)) ∨
       Stable (wArena ar) ep (ubS st) e.2.val := by
-  rcases h with ⟨k, hk, -, -⟩ | ⟨-, w, hw, hv⟩ | ⟨-, c, hc, -⟩ | ⟨-, hs⟩
+  rcases h with ⟨k, hk, -, -⟩ | ⟨-, w, hw, hv⟩ | ⟨-, c, hc, -⟩ | ⟨-, -, hs⟩
   · exact .inl ⟨_, hk, .inr ⟨k, rfl⟩⟩
   · exact .inl ⟨w, hw, .inl hv⟩
   · exact .inr (stable_leaf hc rfl rfl rfl)
@@ -336,7 +435,7 @@ theorem no_back {a b : Arena} (ov : a.overflow = true → b.overflow = true) (no
 
 set_option maxHeartbeats 3000000 in
 /-- **The collection proper keeps `CohAt`** (before the heap register read). -/
-theorem cohAtP_gcState {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState} {en : Bool}
+theorem cohAtP_gcState {P P' : WEnv → Prop} (hP' : FrameStable P') (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState} {en : Bool}
     {roots saved : Slice Loc} {carry : alloc.vec.Vec (U32 × U8 × U32)}
     {v : alloc.vec.Vec (U32 × U32)} {ep : U32} {er : alloc.vec.Vec (U32 × U32)}
     {T : alloc.vec.Vec U32} {G : alloc.vec.Vec (U32 × U64)} {Z : alloc.vec.Vec (U32 × I64)}
@@ -353,15 +452,16 @@ theorem cohAtP_gcState {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {
     (sia : InArena (ar2, gcState st1 v carry ep er T G Z))
     {Zn' : BeamcProofs.CertCheck.Region.Zones}
     {hv' : BeamcProofs.Sim.HeapView}
-    (mach : GcMach Zn Zn' R R' hv hv' ma lits roots saved ar1 st1 ar2 (gcState st1 v carry ep er T G Z)) :
-    CohAtP P Zn' R' hv' cm ma vn (fun _ => none) lits (ar2, gcState st1 v carry ep er T G Z) := by
+    (mach : GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots saved ar1 st1 ar2
+      (gcState st1 v carry ep er T G Z) P P') :
+    CohAtP P' Zn' R' hv' cm ma vn (fun _ => none) lits (ar2, gcState st1 v carry ep er T G Z) := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
   obtain ⟨wf, fu, no, sm, vk⟩ := fa
   obtain ⟨pre, ov12, nf0⟩ := g12
   have nf := nf0 no
   have no1 := no_back ov12 no
-  obtain ⟨E0, fv, live', ag, ecm0, ema0, evn0, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV, unbLive,
-    memEnv, mem, region, kept', litsLive⟩ := mach ⟨wf, fu, no, sm, vk⟩ ba rb E ρ φ hc ema opq cv lt ll vw
+  obtain ⟨E0, fv, live', hp', ag, ecm0, ema0, evn0, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV, unbLive,
+    memEnv, mem, region, kept', litsLive⟩ := mach ⟨wf, fu, no, sm, vk⟩ ba rb E ρ φ hc hp pn evn ema opq cv lt ll vw
   set st' := gcState st1 v carry ep er T G Z
   have regCls : ∀ e ∈ v.val, Cls ar1 ar2 st1.epoch.val (ubS st1) e.2.val := fun e he => by
     obtain ⟨e0, -, hok⟩ := regOK_of_mem hlen hreg he
@@ -396,13 +496,15 @@ theorem cohAtP_gcState {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {
     · have hb : e0.2.val < ar1.nodes.val.length := ba.2.1 _ _ ⟨e0, he0, rfl, rfl⟩
       have hx : e.2.val < (wArena ar1).length := by rw [h2]; simpa [wArena] using hb
       have hold : RegHolds st1 e.1.val e.2.val := ⟨e0, he0, by rw [h1], by rw [h2]⟩
-      rcases hk with ⟨k, hk, -, -⟩ | ⟨-, w, hw, hv⟩ | ⟨hr, cc, hcc, himm⟩ | ⟨hk, hs⟩
+      rcases hk with ⟨k, hk, -, -⟩ | ⟨-, w, hw, hv⟩ | ⟨hr, cc, hcc, himm⟩ | ⟨hk, hnr, hs⟩
       · exact .inr (.inr ⟨k, hk, rCsr e he k hk⟩)
       · exact .inr (.inl ⟨rMoved e he ⟨w, hw, .inl hv⟩, w, hw, .inl hv⟩)
       · have hcc1 : (wArena ar1)[e.2.val]? = some (.Imm cc) := by
           rw [← BeamcProofs.CertCheck.Extend.old_at (wArena_prefix pre) hx]; exact hcc
         exact .inl ⟨stable_leaf hcc1 rfl rfl rfl, rImm e he hr ⟨cc, hcc1, himm⟩, hold⟩
-      · exact .inl ⟨Stable.ep_mono hep (Stable.down (wArena_prefix pre) wf hx hs), rKept e.1 hk, hold⟩
+      · have hs1 := Stable.down (wArena_prefix pre) wf hx hs
+        exact .inl ⟨Stable.ep_mono hep hs1,
+          rKept e ((Prod.ext h1 h2 : e = e0) ▸ he0) hk hnr hs1, hold⟩
     · obtain ⟨-, k, hk⟩ := hf no
       have hw : (wArena ar2)[e.2.val]? = some (.Fresh k) := by
         rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hk]; rfl
@@ -420,15 +522,15 @@ theorem cohAtP_gcState {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {
       · exact .inr ⟨w, hw, .inr (.inl hk)⟩
       · exact .inr ⟨w, hw, .inr (.inr hk)⟩
     · exact absurd rfl hne
-  exact BeamcProofs.CertCheck.WalkGc.cohAtP_collect hP hc pre wf fu no sm E0 ag opq0 fv live' hfv hub
+  exact BeamcProofs.CertCheck.WalkGc.cohAtP_collect hP' hc pre wf fu no sm E0 ag opq0 fv live' hfv hub
     hval regs rfl memEnv (fun e he => ⟨carry8 w8 (hcar e he), mem e he⟩) region
     (by show (alloc.vec.Vec.len carry).val ≤ carry.val.length; simp [alloc.vec.Vec.len])
-    sia live lb lt kept' litsLive vw0 ci.2 (ecm0.trans ecm) (ema0.trans ema) (evn0.trans evn) hp
+    sia live lb lt kept' litsLive vw0 ci.2 (ecm0.trans ecm) (ema0.trans ema) (evn0.trans evn) hp'
 
 set_option maxHeartbeats 3000000 in
-/-- **The collection proper keeps the pins of the pending results `Pend`** (`GcMachK`,
+/-- **The collection proper keeps the pins of the pending results `Pend`** (`GcMachAt.toK`,
 `PendOK`; BAR-RES-REPR). -/
-theorem cohAtP_gcState_keepPend {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState} {en : Bool}
+theorem cohAtP_gcState_keepPend {P P' : WEnv → Prop} (hP' : FrameStable P') (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState} {en : Bool}
     {roots saved : Slice Loc} {carry : alloc.vec.Vec (U32 × U8 × U32)}
     {v : alloc.vec.Vec (U32 × U32)} {ep : U32} {er : alloc.vec.Vec (U32 × U32)}
     {T : alloc.vec.Vec U32} {G : alloc.vec.Vec (U32 × U64)} {Z : alloc.vec.Vec (U32 × I64)}
@@ -446,17 +548,16 @@ theorem cohAtP_gcState_keepPend {P : WEnv → Prop} (hP : FrameStable P) (R R' :
     {Zn' : BeamcProofs.CertCheck.Region.Zones}
     {hv' : BeamcProofs.Sim.HeapView}
     (Pend : Nat → Prop) [DecidablePred Pend]
-    (mach : GcMachK Pend Zn Zn' R R' hv hv' ma lits roots saved ar1 st1 ar2 (gcState st1 v carry ep er T G Z))
+    (mach : GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots saved ar1 st1 ar2
+      (gcState st1 v carry ep er T G Z) P P')
     (pok : PendOK Pend lits ar1 st1 (gcState st1 v carry ep er T G Z)) :
-    CohAtP P Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits
+    CohAtP P' Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits
       (ar2, gcState st1 v carry ep er T G Z) := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
   obtain ⟨wf, fu, no, sm, vk⟩ := fa
   obtain ⟨pre, ov12, nf0⟩ := g12
   have nf := nf0 no
   have no1 := no_back ov12 no
-  obtain ⟨E0, fv, live', keep, ag, ecm0, ema0, evn0, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV, unbLive,
-    memEnv, mem, region, kept', litsLive⟩ := mach pok ⟨wf, fu, no, sm, vk⟩ ba rb E ρ φ hc ema opq cv lt ll vw
   set st' := gcState st1 v carry ep er T G Z
   have regCls : ∀ e ∈ v.val, Cls ar1 ar2 st1.epoch.val (ubS st1) e.2.val := fun e he => by
     obtain ⟨e0, -, hok⟩ := regOK_of_mem hlen hreg he
@@ -480,6 +581,10 @@ theorem cohAtP_gcState_keepPend {P : WEnv → Prop} (hP : FrameStable P) (R R' :
     · rcases (hT t ht).2 with ⟨-, ⟨e, he, rfl, -⟩ | ⟨e, he, rfl⟩⟩
       · exact regCls e he
       · exact (cls_carry pre homes no1 (hcar e he)).2
+  obtain ⟨E0, fv, live', keep, hp', ag, ecm0, ema0, evn0, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV, unbLive,
+    memEnv, mem, region, kept', litsLive⟩ :=
+    (mach ⟨wf, fu, no, sm, vk⟩ ba rb E ρ φ hc hp pn evn ema opq cv lt ll vw).toK hc pre wf hep
+      nodeCls (by show ¬ (0#i64 : I64) > 0#i64; decide) pok
   -- the registers
   have regs : ∀ r x, RegHolds st' r x →
       (Stable (wArena ar1) ep.val (ubS st1) x ∧ R'.reg r = R.reg r ∧ RegHolds st1 r x) ∨
@@ -491,13 +596,15 @@ theorem cohAtP_gcState_keepPend {P : WEnv → Prop} (hP : FrameStable P) (R R' :
     · have hb : e0.2.val < ar1.nodes.val.length := ba.2.1 _ _ ⟨e0, he0, rfl, rfl⟩
       have hx : e.2.val < (wArena ar1).length := by rw [h2]; simpa [wArena] using hb
       have hold : RegHolds st1 e.1.val e.2.val := ⟨e0, he0, by rw [h1], by rw [h2]⟩
-      rcases hk with ⟨k, hk, -, -⟩ | ⟨-, w, hw, hv⟩ | ⟨hr, cc, hcc, himm⟩ | ⟨hk, hs⟩
+      rcases hk with ⟨k, hk, -, -⟩ | ⟨-, w, hw, hv⟩ | ⟨hr, cc, hcc, himm⟩ | ⟨hk, hnr, hs⟩
       · exact .inr (.inr ⟨k, hk, rCsr e he k hk⟩)
       · exact .inr (.inl ⟨rMoved e he ⟨w, hw, .inl hv⟩, w, hw, .inl hv⟩)
       · have hcc1 : (wArena ar1)[e.2.val]? = some (.Imm cc) := by
           rw [← BeamcProofs.CertCheck.Extend.old_at (wArena_prefix pre) hx]; exact hcc
         exact .inl ⟨stable_leaf hcc1 rfl rfl rfl, rImm e he hr ⟨cc, hcc1, himm⟩, hold⟩
-      · exact .inl ⟨Stable.ep_mono hep (Stable.down (wArena_prefix pre) wf hx hs), rKept e.1 hk, hold⟩
+      · have hs1 := Stable.down (wArena_prefix pre) wf hx hs
+        exact .inl ⟨Stable.ep_mono hep hs1,
+          rKept e ((Prod.ext h1 h2 : e = e0) ▸ he0) hk hnr hs1, hold⟩
     · obtain ⟨-, k, hk⟩ := hf no
       have hw : (wArena ar2)[e.2.val]? = some (.Fresh k) := by
         rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hk]; rfl
@@ -515,10 +622,10 @@ theorem cohAtP_gcState_keepPend {P : WEnv → Prop} (hP : FrameStable P) (R R' :
       · exact .inr ⟨w, hw, .inr (.inl hk)⟩
       · exact .inr ⟨w, hw, .inr (.inr hk)⟩
     · exact absurd rfl hne
-  exact BeamcProofs.CertCheck.WalkGc.cohAtP_collect_keepPend hP hc pre wf fu no sm E0 ag opq0 fv live' hfv hub
+  exact BeamcProofs.CertCheck.WalkGc.cohAtP_collect_keepPend hP' hc pre wf fu no sm E0 ag opq0 fv live' hfv hub
     hval regs rfl memEnv (fun e he => ⟨carry8 w8 (hcar e he), mem e he⟩) region
     (by show (alloc.vec.Vec.len carry).val ≤ carry.val.length; simp [alloc.vec.Vec.len])
-    sia live lb lt kept' litsLive vw0 ci.2 (ecm0.trans ecm) (ema0.trans ema) (evn0.trans evn) hp
+    sia live lb lt kept' litsLive vw0 ci.2 (ecm0.trans ecm) (ema0.trans ema) (evn0.trans evn) hp'
     Pend (fun y w _ hw => pn y w hw) (fun y hy => (pok y hy).1) keep
 
 /-- `cohAtP_gcState` at `True`. -/
@@ -539,7 +646,8 @@ theorem cohAt_gcState (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState} {en : Bool
     (sia : InArena (ar2, gcState st1 v carry ep er T G Z))
     {Zn' : BeamcProofs.CertCheck.Region.Zones}
     {hv' : BeamcProofs.Sim.HeapView}
-    (mach : GcMach Zn Zn' R R' hv hv' ma lits roots saved ar1 st1 ar2 (gcState st1 v carry ep er T G Z)) :
+    (mach : GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots saved ar1 st1 ar2
+      (gcState st1 v carry ep er T G Z)) :
     CohAt Zn' R' hv' cm ma vn (fun _ => none) lits (ar2, gcState st1 v carry ep er T G Z) :=
   (cohAtP_gcState frameStable_true R R' c.toP fa w8 homes hcar g12 hlen hreg hG hT her hep sia mach).toCohAt
 
@@ -653,14 +761,14 @@ set_option maxHeartbeats 3000000 in
 collection's states are exhibited (`GcOut`); given the machine's half there (`GcMach`), the new
 heap region on the heap register path (`HeapPrem`), 8-byte slots and GC-stable CSR homes,
 `CohAt` holds after. -/
-theorem cohAtP_applyGc {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {ar arF : Arena} {st stF : MState}
+theorem cohAtP_applyGc_pin {P P' : WEnv → Prop} (hP : FrameStable P) (hP' : FrameStable P') (R R' : Reads) {ar arF : Arena} {st stF : MState}
     {roots kept : Slice Loc} {room : U32} {en : Bool}
     (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF))
     (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts arF) (nnv : NoNewVal (wArena ar) (wArena arF))
     (sia : InArena (arF, stF))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
-    (prem : GcPrem Zn Zn' R R' hv hv' ma lits ar st roots kept room en arF stF) :
-    CohAtP P Zn' R' hv' cm ma vn (fun _ => none) lits (arF, stF) := by
+    (prem : GcPremPin Zn Zn' R R' hv hv' ma pin vn lits ar st roots kept room en arF stF P P') :
+    CohAtP P' Zn' R' hv' cm ma vn (fun _ => none) lits (arF, stF) := by
   obtain ⟨saved, ar1, st1, ar2, st2, out⟩ := apply_gc_spec (lits := lits) R h
   obtain ⟨mach, heap⟩ := prem.2.2 saved ar1 st1 ar2 st2 out
   obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, -, ch, -, -, hcar, g12, hlen, hreg, hG, hT, -, her,
@@ -670,7 +778,7 @@ theorem cohAtP_applyGc {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {
   rcases fin with ⟨e1, e2⟩ | ⟨hne, hroom, i6, st4, hrg, -, rfl⟩
   · subst e1 e2
     have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (arF, st1)) ⟨g12.1, g12.2.1⟩ fa
-    exact cohAtP_gcState hP R R' (ch.2.2 fa1 (nnv.left (wArena_prefix g12.1)) hP c) fa prem.1 homes hcar g12 hlen hreg hG hT her hep sia mach
+    exact cohAtP_gcState hP' R R' (ch.2.2 fa1 (nnv.left (wArena_prefix g12.1)) hP c) fa prem.1 homes hcar g12 hlen hreg hG hT her hep sia mach
   · have ss := sstep_regGet hrg
     have fa2 : Facts ar2 := facts_back' ss.1.1 fa
     have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (ar2, st1)) ⟨g12.1, g12.2.1⟩ fa2
@@ -678,27 +786,27 @@ theorem cohAtP_applyGc {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {
     have c1 := ch.2.2 fa1 (nv2.left (wArena_prefix g12.1)) hP c
     have ia2 := inArena_gcState (ep := ep) (er := er) (G := G) (Z := Z) ⟨c1.1, c1.2.1, c1.2.2.1⟩
       homes fa2.2.2.1 hcar g12 hlen hreg hT
-    have c2 := cohAtP_gcState hP R R' c1 fa2 prem.1 homes hcar g12 hlen hreg hG hT her hep ia2 mach
-    have c4 := BeamcProofs.CertCheck.ApplyGcMem.cohAtP_sstep hP R' ss c2 fa (nnv.right (wArena_prefix (ch.1.1.1.trans g12.1)).length_le)
-    exact cohAtP_heapSet hP R' c4 sia (heap hne hroom i6 st4 hrg)
+    have c2 := cohAtP_gcState hP' R R' c1 fa2 prem.1 homes hcar g12 hlen hreg hG hT her hep ia2 mach
+    have c4 := BeamcProofs.CertCheck.ApplyGcMem.cohAtP_sstep hP' R' ss c2 fa (nnv.right (wArena_prefix (ch.1.1.1.trans g12.1)).length_le)
+    exact cohAtP_heapSet hP' R' c4 sia (heap hne hroom i6 st4 hrg)
 
 set_option maxHeartbeats 3000000 in
-/-- **An accepted `apply_gc` keeps the pins of the pending results `Pend`** (`GcPremK`, `PendOK`
-at the collection's states; BAR-RES-REPR). As `cohAtP_applyGc`: the checker's half of the walk's `Gc` step. The
+/-- **An accepted `apply_gc` keeps the pins of the pending results `Pend`** (`PendOK`
+at the collection's states; BAR-RES-REPR). As `cohAtP_applyGc_pin`: the checker's half of the walk's `Gc` step. The
 collection's states are exhibited (`GcOut`); given the machine's half there (`GcMach`), the new
 heap region on the heap register path (`HeapPrem`), 8-byte slots and GC-stable CSR homes,
 `CohAt` holds after. -/
-theorem cohAtP_applyGc_keepPend {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {ar arF : Arena} {st stF : MState}
+theorem cohAtP_applyGc_keepPend {P P' : WEnv → Prop} (hP : FrameStable P) (hP' : FrameStable P') (R R' : Reads) {ar arF : Arena} {st stF : MState}
     {roots kept : Slice Loc} {room : U32} {en : Bool}
     (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF))
     (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts arF) (nnv : NoNewVal (wArena ar) (wArena arF))
     (sia : InArena (arF, stF))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (Pend : Nat → Prop) [DecidablePred Pend]
-    (prem : GcPremK Pend Zn Zn' R R' hv hv' ma lits ar st roots kept room en arF stF)
+    (prem : GcPremPin Zn Zn' R R' hv hv' ma pin vn lits ar st roots kept room en arF stF P P')
     (pok : ∀ saved ar1 st1 ar2 st2, GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF →
       PendOK Pend lits ar1 st1 st2) :
-    CohAtP P Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits (arF, stF) := by
+    CohAtP P' Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits (arF, stF) := by
   obtain ⟨saved, ar1, st1, ar2, st2, out⟩ := apply_gc_spec (lits := lits) R h
   obtain ⟨mach, heap⟩ := prem.2.2 saved ar1 st1 ar2 st2 out
   have pk := pok saved ar1 st1 ar2 st2 out
@@ -709,7 +817,7 @@ theorem cohAtP_applyGc_keepPend {P : WEnv → Prop} (hP : FrameStable P) (R R' :
   rcases fin with ⟨e1, e2⟩ | ⟨hne, hroom, i6, st4, hrg, -, rfl⟩
   · subst e1 e2
     have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (arF, st1)) ⟨g12.1, g12.2.1⟩ fa
-    exact cohAtP_gcState_keepPend hP R R' (ch.2.2 fa1 (nnv.left (wArena_prefix g12.1)) hP c) fa prem.1 homes hcar g12 hlen hreg hG hT her hep sia Pend mach pk
+    exact cohAtP_gcState_keepPend hP' R R' (ch.2.2 fa1 (nnv.left (wArena_prefix g12.1)) hP c) fa prem.1 homes hcar g12 hlen hreg hG hT her hep sia Pend mach pk
   · have ss := sstep_regGet hrg
     have fa2 : Facts ar2 := facts_back' ss.1.1 fa
     have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (ar2, st1)) ⟨g12.1, g12.2.1⟩ fa2
@@ -717,9 +825,20 @@ theorem cohAtP_applyGc_keepPend {P : WEnv → Prop} (hP : FrameStable P) (R R' :
     have c1 := ch.2.2 fa1 (nv2.left (wArena_prefix g12.1)) hP c
     have ia2 := inArena_gcState (ep := ep) (er := er) (G := G) (Z := Z) ⟨c1.1, c1.2.1, c1.2.2.1⟩
       homes fa2.2.2.1 hcar g12 hlen hreg hT
-    have c2 := cohAtP_gcState_keepPend hP R R' c1 fa2 prem.1 homes hcar g12 hlen hreg hG hT her hep ia2 Pend mach pk
-    have c4 := BeamcProofs.CertCheck.ApplyGcMem.cohAtP_sstep hP R' ss c2 fa (nnv.right (wArena_prefix (ch.1.1.1.trans g12.1)).length_le)
-    exact cohAtP_heapSet hP R' c4 sia (heap hne hroom i6 st4 hrg)
+    have c2 := cohAtP_gcState_keepPend hP' R R' c1 fa2 prem.1 homes hcar g12 hlen hreg hG hT her hep ia2 Pend mach pk
+    have c4 := BeamcProofs.CertCheck.ApplyGcMem.cohAtP_sstep hP' R' ss c2 fa (nnv.right (wArena_prefix (ch.1.1.1.trans g12.1)).length_le)
+    exact cohAtP_heapSet hP' R' c4 sia (heap hne hroom i6 st4 hrg)
+
+/-- `cohAtP_applyGc_pin` from `GcPrem` (`StepPrem.gc`'s form today; P1 removes it with `GcPrem`). -/
+theorem cohAtP_applyGc {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {ar arF : Arena} {st stF : MState}
+    {roots kept : Slice Loc} {room : U32} {en : Bool}
+    (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF))
+    (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts arF) (nnv : NoNewVal (wArena ar) (wArena arF))
+    (sia : InArena (arF, stF))
+    {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
+    (prem : GcPrem Zn Zn' R R' hv hv' ma lits ar st roots kept room en arF stF) :
+    CohAtP P Zn' R' hv' cm ma vn (fun _ => none) lits (arF, stF) :=
+  cohAtP_applyGc_pin hP hP R R' h c fa nnv sia (prem.toPin pin vn hP)
 
 /-- `cohAtP_applyGc` at `True`. -/
 theorem cohAt_applyGc (R R' : Reads) {ar arF : Arena} {st stF : MState}

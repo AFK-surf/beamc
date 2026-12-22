@@ -9,7 +9,7 @@ A paired barrier result is the source value's `Val` node the pairing interned at
 (`bar_res`, `pair_results`). Until the tgt walk passes that barrier it is **pending**: no state
 node holds it yet. P1's re-pin scheme (#1988) pins every pending result from the path start to the
 word its call returns, a prophecy of the trajectory `pw` (like `cm` / `ma`), and keeps the pin
-through collections (`GcMachK`, `*_keepPend`). At the barrier, the pin is the returned word the
+through collections (`GcMachAt.toK`, `*_keepPend`). At the barrier, the pin is the returned word the
 barrier lemmas read (`pairRepr`, `regsOld`).
 
 * `Pend ps y`: `y` is a paired result of a `bar_res` entry whose step the walk record `ps` has not

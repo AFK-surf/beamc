@@ -76,6 +76,14 @@ try:
     nf = field(inner, "names")
     extra["atoms_names_len"] = off_inner + nf.bitpos // 8 + vec_len_off(nf.type.strip_typedefs())
     extra["atoms_table_sym"] = tab.linkage_name
+    # the registered program names (`ProgramAtoms.names`, a boxed slice of `&'static str`), for
+    # linkimage.py: the slice's pointer and length words
+    r = find_path(tab.type, lambda t: t.name is not None and t.name.endswith("atom::ProgramAtoms"))
+    nf = field(r[2], "names")
+    box = nf.type.strip_typedefs()
+    at = r[1] + nf.bitpos // 8
+    extra["atoms_program_ptr"] = at + field(box, "data_ptr").bitpos // 8
+    extra["atoms_program_len"] = at + field(box, "length").bitpos // 8
 except Exception as e:
     extra["atoms_error"] = str(e)
 # C28 (R-RT-NC-VIEW): the rest of `proc.off` the heap view reads, and the binaries. The old

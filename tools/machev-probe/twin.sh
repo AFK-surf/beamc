@@ -134,6 +134,11 @@ fi
 "$out/beamc-cert" --target x86_64-linux --emit exe --keep-symbols --runtime "$target/machev-dw/runtime/libbeamrt.a" "${args[@]}" \
   -o "$out/dw.exe" "${ins[@]}" > "$out/dw-build.log" 2>&1 || { tail -5 "$out/dw-build.log"; die "debug-info build failed"; }
 LAYOUT_OUT="$out/layout.json" gdb -q -batch -x "$here/layout.py" "$out/dw.exe" > "$out/layout.log" 2>&1 || { cat "$out/layout.log"; die "layout.py failed"; }
+# U-IMAGE-LINKED, U-LINK-RESOLVE: the twin image in the running process against program.o
+(cd "$out/wd" && python3 "$here/linkimage.py" --obj "$out/cap/program.o" --map "$out/cap/twin.map" \
+  --map-obj '\S+/program\.o' --exe "$out/twin.exe" --symfile "$out/cap/symfile" \
+  --runtime "$rt" --layout "$out/layout.json" -o "$out/linkimage.json") | tee "$out/linkimage.txt"
+case "${PIPESTATUS[0]}" in 0) ;; 3) exit 3;; *) die "linkimage.py did not measure";; esac
 (cd "$out/wd" && PROBE_OUT="$out/c30-events.jsonl" PROBE_ERR="$out/c30-probe.err" PROBE_LAYOUT="$out/layout.json" PROBE_STACK=4096 \
   PROBE_LITAREAS="$out/areas.json" PROBE_CERT_IMAGE=1 gdb -q -batch -ex "symbol-file $out/cap/symfile" -x "$here/probe.py" --args "$out/twin.exe" > "$out/c30-gdb.log" 2>&1)
 grep -q c30entry "$out/c30-events.jsonl" 2>/dev/null || { cat "$out/c30-probe.err" 2>/dev/null; die "C30: the probe recorded no beamrt_call_xentry"; }

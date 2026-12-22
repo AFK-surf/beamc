@@ -41,7 +41,7 @@
 //! current group and refuses reads from any other (29.1.2 `user_drv.erl:496-504`). After a
 //! `shutdown` exit nothing is restarted and the name stays free.
 
-use crate::bif::{self, BifResult, Exc};
+use crate::bif::{self, BifResult};
 use crate::heap;
 use crate::process::{self, Entry, Process};
 #[cfg(not(target_arch = "wasm32"))]
@@ -138,22 +138,6 @@ pub(crate) fn group_leader_into<A: heap::TermAlloc + ?Sized>(
 /// `erlang:group_leader/0`.
 pub fn group_leader0(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(group_leader_of(p))
-}
-
-/// `erlang:group_leader(GroupLeader, Pid)`.
-pub fn group_leader2(_: &mut Process, args: &[Eterm]) -> BifResult {
-    set_group_leader(args[0], args[1])
-}
-
-pub(crate) fn set_group_leader(leader: Eterm, pid: Eterm) -> BifResult {
-    if !leader.is_pid() || !pid.is_local_pid() {
-        return Err(Exc::badarg());
-    }
-    let target = scheduler::lookup(pid.pid_id())
-        .filter(|p| p.sh.alive.load(Ordering::Acquire))
-        .ok_or_else(Exc::badarg)?;
-    install_group_leader(&target.sh, heap::OwnedTerm::copy_of(leader));
-    Ok(Eterm::TRUE)
 }
 
 pub(crate) fn install_group_leader(shared: &crate::process::Shared, leader: heap::OwnedTerm) {

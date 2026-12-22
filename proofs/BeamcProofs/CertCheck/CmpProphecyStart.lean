@@ -48,7 +48,7 @@ reads (earlier epochs keep their memory). -/
 theorem envAgree_startEnv (A : WArena) (ep : Nat) (E : WEnv)
     (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (M : BeamcProofs.Sim.Memory) :
     EnvAgree A ep E (startEnv E cm ep M) :=
-  ⟨rfl, rfl, rfl, fun _ _ h => h, fun _ _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+  ⟨rfl, rfl, rfl, fun _ _ _ h => h, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, rfl, rfl, fun _ _ _ _ hlt => by
       show (if _ = ep then _ else _) = _
       rw [if_neg (by omega)]⟩
@@ -88,7 +88,8 @@ theorem cohAt_start_prophecy {Zn' : BeamcProofs.CertCheck.Region.Zones}
   have ag := envAgree_startEnv (wArena ar) st.epoch.val E cm R.mem
   have ev : ∀ x, StableFv (wArena ar) st.epoch.val ρ ρ x →
       collectVal (wArena ar) (startEnv E cm st.epoch.val R.mem) ρ φ ρ x = ρ x :=
-    stableFv_eval (List.prefix_refl _) wf hc.pv hc.fv ag (fun _ _ _ _ => rfl) (fun _ => rfl)
+    fun x s => stableFv_eval (List.prefix_refl _) wf hc.pv hc.fv ag (fun _ _ _ _ => rfl) (fun _ => rfl) x s
+      (fun _ _ _ _ => rfl)
   exact WalkGc.cohAt_collect hc (List.prefix_refl _) wf fu noOvf small
     (startEnv E cm st.epoch.val R.mem) ag opq ρ live'
     (fun _ _ _ _ => rfl) (fun _ _ _ _ => rfl) hval
@@ -98,5 +99,6 @@ theorem cohAt_start_prophecy {Zn' : BeamcProofs.CertCheck.Region.Zones}
       · exact .inr (.inl ⟨hc.hm.regs r x hx, w, hw, hk⟩))
     flags memEnv (fun e he => by
       obtain ⟨w8, s1, s2, rd⟩ := memSt e he
-      exact ⟨w8, by rw [ev _ s1, ev _ s2]; exact rd⟩) region factsLen sia live lb hlt kept litsLive
+      exact ⟨w8, by rw [ev _ s1, ev _ s2]; exact rd⟩) region factsLen sia live lb hlt
+    (fun p hp => ⟨kept p hp, fun _ _ _ _ => rfl⟩) litsLive
     vw opf rfl rfl rfl

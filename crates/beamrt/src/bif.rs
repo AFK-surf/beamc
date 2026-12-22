@@ -827,6 +827,7 @@ pub(crate) const BIF_RE_FANCY: usize = 41;
 pub(crate) const BIF_RE_COMPILE: usize = 42;
 pub(crate) const BIF_SYSTEM_CHECK: usize = 43;
 pub(crate) const BIF_WALL_TIME: usize = 44;
+pub(crate) const BIF_GROUP_LEADER: usize = 45;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -841,7 +842,7 @@ const CONTINUATION_IDS: &[usize] = &[
     32, // BIF_HOST_PORT_WAIT (bare Wasm only)
     BIF_HASH, BIF_BIGNUM_ARITHMETIC, BIF_BIGNUM_TO_LIST, BIF_BIGNUM_PARSE, BIF_RE_RUN,
     BIF_RE_REPLACE, BIF_RE_SPLIT, BIF_RE_SINGLE, BIF_RE_FANCY, BIF_RE_COMPILE, BIF_SYSTEM_CHECK,
-    BIF_WALL_TIME,
+    BIF_WALL_TIME, BIF_GROUP_LEADER,
 ];
 
 struct SuspendTrap {
@@ -4468,7 +4469,7 @@ beamc_core::closed_world_overrides! { bifs,
     "os":"system_time"/0 => b_system_time, "os":"timestamp"/0 => b_timestamp,
     // ---- Track 8A: `re` (pure-Rust regex), group leaders and the `user` I/O server ----
     // `re` is a BIF family (`crate::re::BIF_FAMILY`), linked only when the program needs it.
-    "erlang":"group_leader"/0 => crate::stdio::group_leader0, "erlang":"group_leader"/2 => crate::stdio::group_leader2,
+    "erlang":"group_leader"/0 => crate::stdio::group_leader0, "erlang":"group_leader"/2 => crate::process_request::group_leader_sync,
     "net_kernel":"dflag_unicode_io"/1 => crate::stdio::dflag_unicode_io, "io":"printable_range"/0 => crate::stdio::printable_range,
     // ---- Track 11A: BIFs popular apps need (`bif_apps`, `packet`) ----
     "erlang":"float_to_list"/2 => crate::bif_apps::float_to_list, "erlang":"float_to_binary"/2 => crate::bif_apps::float_to_binary,
