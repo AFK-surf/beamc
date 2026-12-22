@@ -204,7 +204,7 @@ theorem ProgStruct.probe (h : ProgStruct low mach) (hin : ProgIn mach P) :
 theorem ProgStruct.flagLaws (h : ProgStruct low mach) (hin : ProgIn mach P) :
     ∃ fl : Nat → Nat → beamc_core.mach.Cond → Prop,
       ∀ (g : Nat) (ops : List beamc_core.mach.MachOp), P.funcs[g]? = some ops → FlagLaws ops (fl g) := by
-  have each : ∀ g, ∃ fl : Nat → beamc_core.mach.Cond → Prop,
+  have each : ∀ g : Nat, ∃ fl : Nat → beamc_core.mach.Cond → Prop,
       ∀ (ops : List beamc_core.mach.MachOp), P.funcs[g]? = some ops → FlagLaws ops fl := by
     intro g
     cases hf : P.funcs[g]? with
