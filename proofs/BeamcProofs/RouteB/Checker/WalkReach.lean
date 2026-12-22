@@ -169,7 +169,7 @@ the path that starts there). -/
 theorem later_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hlt : g < P.nfun)
     (hg : (P.X g).func = g) (step : AbsorbedStep P st g)
     (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb)
-    (cutLabel : ∀ ci j c l, (P.W g).C ci j = some c → c.op = .Label l →
+    (cutLabel : ∀ ci j c l, ci.val < (P.X g).segs.val.length → (P.W g).C ci j = some c → c.op = .Label l →
       ∃ e, e < (P.X g).cert.cut.cuts.val.length ∧ c.pos.val = cutPc (P.X g) e)
     {pin : EntryPin} {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState} {k : Nat}
     (h : TgtPc (P.X g) (P.W g) pin ci (st k) y)
@@ -193,7 +193,7 @@ theorem later_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hlt : g < P.
       by_cases hin : InStub P st i
       · obtain ⟨k', h1, h2⟩ := later_of_inStub back hin
         exact ⟨k', by omega, h2⟩
-      · obtain ⟨e, he, hpe⟩ := cutLabel _ _ c l hc hl
+      · obtain ⟨e, he, hpe⟩ := cutLabel _ _ c l hs hc hl
         refine ⟨i, by omega, .inl ⟨?_, hin⟩⟩
         unfold AtCut
         rw [hfi]
