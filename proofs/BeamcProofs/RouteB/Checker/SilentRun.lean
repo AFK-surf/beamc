@@ -8,8 +8,8 @@ both sides: the absorbed ops are `n` silent calls (`AbsorbS`), the run is at no 
 at `c`'s op, and is at one just after it. This is `HopEff`'s premise `run` (`SegprodLand.tgtSel_of`'s `sil` and `brun`).
 
 Premises: `BranchRun` at the boundary the macro step starts at and `EntryLabel`, as for BRANCH-HOP; and of the call,
-that it is no `Label`, no `Jcc`, no call of the runtime's table and no `FrameExit` (a silent data step's op; a
-`FrameExit` may be a tail resolver's, `SegprodLand.tgtSel_of`'s `TailLand`).
+that it is no `Label`, no `Jcc` and no call of the runtime's table. A return's `FrameExit` is such a step too. One after
+a call with a folded exception check is not reached by an `AbsorbLJ` (E2-SEGSOUND-PREMISES (7)).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -97,20 +97,20 @@ theorem run_absorbedLJ (CL : CutLabels P g) {N : Nat} (hin : InLen τ.len N) {x 
       rw [show k + 1 + n = k + (n + 1) by omega] at h'
       exact ⟨h'.1, by rw [h'.2, e1]; rfl⟩
 
-/-- **A silent step's macro step**: from the boundary `k` over `n` silent calls to the call `c`'s op, no boundary on the
-way and one just after it. -/
-theorem silent_run (F : FnFacts P g) (E0 : EntryLabel P g) (hg : g < P.nfun) {k k' : Nat} (hlt : k < k')
+/-- **A silent step's macro step**, started among no resolver's ops: from the boundary `k` over `n` silent calls to the
+call `c`'s op, no boundary on the way and one just after it. -/
+theorem silent_run_out (F : FnFacts P g) (E0 : EntryLabel P g) (hg : g < P.nfun) {k k' : Nat} (hlt : k < k')
     (hin : InLen τ.len k') (hB : B P τ.st k') (R : BranchRun P τ.st k) (hf : (τ.st k).func = g) {ci : Usize}
     (hs : ci.val < (P.X g).segs.val.length) {j : Nat} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
     (hc : (P.W g).C ci j = some c) {d : I64}
     (a : AbsorbLJ (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry)
     (nl : ∀ l, c.op ≠ .Label l) (nj : ∀ cond l, c.op ≠ .Jcc cond l)
-    (nc : P.tbl.calleeAt P.prog g c.pos.val = none) (nx : ∀ f, c.op ≠ .FrameExit f) :
+    (nc : P.tbl.calleeAt P.prog g c.pos.val = none) (out : ¬ InRes P τ.st k) :
     ∃ n, AbsorbS P.arch mabi P.prog P.tbl P.runtime (P.W g).mf (P.W g).sigs (P.W g).atoms ((τ.st k).m.pc, d)
         c.entry n ∧ (∀ i, k < i → i ≤ k + n → ¬ B P τ.st i) ∧ B P τ.st (k + n + 1) := by
   have I := T.inv ci hs
   obtain ⟨n, h1, h2, h3⟩ := run_absorbedLJ h0 hz thunk T (cutLabels_of F E0) hin a
-    (fun l h _ => nl l (Option.some.inj (c.atOp.symm.trans h))) k (R.out hf T.code a.absorb nx) (fun _ => R.unw) hf rfl
+    (fun l h _ => nl l (Option.some.inj (c.atOp.symm.trans h))) k out (fun _ => R.unw) hf rfl
   -- the run comes to the call before the next boundary
   have hn : k + n < k' := by
     rcases Nat.lt_or_ge (k + n) k' with h | h
@@ -136,6 +136,107 @@ theorem silent_run (F : FnFacts P g) (E0 : EntryLabel P g) (hg : g < P.nfun) {k 
     exact nj cd l (Option.some.inj (hopi.symm.trans hop))
   · rintro ⟨i, h1, h2, rs, -⟩
     exact not_inRes_succ hri (by rw [hfi, hpi]; exact nc) ⟨i, h1, h2, rs.1⟩
+
+omit h0 hz thunk T in
+/-- **A state at a `FrameExit` is not followed by a position in a resolver's call**, unless the state is the resolver's:
+the two ops after a resolver that returned are its `CmpRI` and `Jcc`, and a tail call's `FrameExit` is one past them. -/
+theorem not_window_of_exit (hP : ProducerOf P) {k : Nat} (hin : InLen τ.len k) {f : U32}
+    (hop : opOf P (τ.st k) = some (.FrameExit f)) : ¬ InWindow P τ.st (k + 1) := by
+  rintro ⟨i, h1, h2, hr, h3⟩
+  rcases Nat.lt_or_ge i k with h | h
+  swap
+  · obtain rfl : i = k := by omega
+    have hc := hr.1.1
+    unfold opOf at hop
+    simp [MachEv.AbiTable.calleeAt, hop] at hc
+  obtain ⟨⟨hcal, q, hq, hshape⟩, -⟩ := hr
+  have s0' := τ.step i (hin.le (by omega))
+  obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal s0'
+  unfold MachEv.RowSat at hrow
+  obtain ⟨hres, -, -⟩ := hrow
+  rw [hP.next] at hres
+  obtain ⟨hpc, hfn, -, -, -⟩ := hres
+  obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
+    cases hf : P.prog.funcs[(τ.st i).func]? with
+    | some ops => exact ⟨ops, rfl⟩
+    | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf] at hcal
+  have hmf := hP.ops _ _ hops
+  obtain ⟨l, e1, e2⟩ : ∃ l, ops[(τ.st i).m.pc + 1]? = some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) ∧
+      ops[(τ.st i).m.pc + 2]? = some (.Jcc .Eq l) := by
+    rw [hmf, hq]
+    rcases hshape with h | h
+    · obtain ⟨l, n, a, b, -⟩ := resolver_ops h
+      exact ⟨l, a, b⟩
+    · obtain ⟨l, n, a, b, -⟩ := tail_ops h
+      exact ⟨l, a, b⟩
+  have at_ : ∀ k, P.prog.opAt (τ.st i).func k = ops[k]? := by
+    intro k; simp [MachEv.Prog.opAt, hops]
+  have o1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
+      some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by rw [hfn, hpc, at_, e1]
+  unfold opOf at hop
+  rcases Nat.lt_or_ge k (i + 2) with hj | hj
+  · obtain rfl : k = i + 1 := by omega
+    rw [o1] at hop
+    cases hop
+  obtain rfl : k = i + 2 := by omega
+  obtain ⟨-, e⟩ := BeamcProofs.RouteB.E2.step_cmpRI o1 (τ.step (i + 1) (hin.le (by omega)))
+  have o2 : P.prog.opAt (τ.st (i + 2)).func (τ.st (i + 2)).m.pc = some (.Jcc .Eq l) := by
+    have f2 : (τ.st (i + 2)).func = (τ.st i).func := by rw [e]; exact hfn
+    have p2 : (τ.st (i + 2)).m.pc = (τ.st i).m.pc + 2 := by
+      rw [e]; simp [MState.adv, MState.setFlags, hpc]
+    rw [f2, p2, at_, e2]
+  rw [o2] at hop
+  cases hop
+
+/-- **A silent step's macro step** (HOP-EFF's `run`), a `FrameExit` of a return too. -/
+theorem silent_run (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) (hg : g < P.nfun) {k k' : Nat}
+    (hlt : k < k') (hin : InLen τ.len k') (hB : B P τ.st k') (R : BranchRun P τ.st k) (hf : (τ.st k).func = g)
+    {ci : Usize} (hs : ci.val < (P.X g).segs.val.length) {j : Nat}
+    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci j = some c) {d : I64}
+    (a : AbsorbLJ (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry)
+    (nl : ∀ l, c.op ≠ .Label l) (nj : ∀ cond l, c.op ≠ .Jcc cond l)
+    (nc : P.tbl.calleeAt P.prog g c.pos.val = none) :
+    ∃ n, AbsorbS P.arch mabi P.prog P.tbl P.runtime (P.W g).mf (P.W g).sigs (P.W g).atoms ((τ.st k).m.pc, d)
+        c.entry n ∧ (∀ i, k < i → i ≤ k + n → ¬ B P τ.st i) ∧ B P τ.st (k + n + 1) := by
+  by_cases hx : ∃ f, c.op = .FrameExit f
+  swap
+  · exact silent_run_out h0 hz thunk T F E0 hg hlt hin hB R hf hs hc a nl nj nc
+      (R.out hf T.code a.absorb fun f h => hx ⟨f, h⟩)
+  obtain ⟨f, hx⟩ := hx
+  have a' := a.absorb
+  generalize hy : c.entry = y at a'
+  generalize hz' : ((τ.st k).m.pc, d) = z at a'
+  cases a' with
+  | refl =>
+    -- the step starts at the `FrameExit` itself
+    have hpi : (τ.st k).m.pc = c.pos.val := by
+      rw [← hy] at hz'
+      exact congrArg Prod.fst hz'
+    have hop : opOf P (τ.st k) = some (.FrameExit f) := by
+      unfold opOf
+      rw [← hx]
+      exact call_opAt c (by rw [hf]; exact T.code) hpi
+    refine ⟨0, .refl _, fun i a b => by omega, b_of_produced ?_ ?_
+      (not_window_of_exit hP (hin.le (Nat.le_of_lt hlt)) hop)⟩
+    · unfold Produced
+      rw [hf]
+      exact ⟨hg, ci, hs, _, c, (T.inv ci hs).lt hc, hc, hpi.symm, nl⟩
+    · rintro ⟨i0, sb, hi0, hat, nobk⟩
+      rcases Nat.lt_or_ge i0 k with h | h
+      · exact R.stub ⟨i0, sb, h, hat, fun m a b => nobk m a (by omega)⟩
+      obtain rfl : i0 = k := by omega
+      obtain ⟨cd, l, h', -⟩ := hat
+      rw [hop] at h'
+      cases h'
+  | goto c' hx' hr _ _ _ _ =>
+    subst hx'
+    rw [← hz', ← hy]
+    refine silent_run_out h0 hz thunk T F E0 hg hlt hin hB R hf hs hc a nl nj nc
+      (R.res c'.op ?_ (goto_notExit c' hr))
+    have e : (τ.st k).m.pc = c'.pos.val := congrArg Prod.fst hz'
+    unfold opOf MachEv.Prog.opAt
+    rw [hf, T.code, e]
+    exact c'.atOp
 
 end Run
 

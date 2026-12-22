@@ -268,6 +268,30 @@ theorem step_jccTaken {s s' : MachEv.State World} {tr : Trace} {c : beamc_core.m
   | frameNop _ h1 => rcases h1 with h1 | h1 <;> (rw [hop] at h1; cases h1)
   | _ => simp_all
 
+/-- A `Jcc` that steps has its condition defined. -/
+theorem step_jccDefined {s s' : MachEv.State World} {tr : Trace} {c : beamc_core.mach.Cond} {l : U32}
+    {ops : List beamc_core.mach.MachOp} (hfun : P.prog.funcs[s.func]? = some ops)
+    (hop : P.prog.opAt s.func s.m.pc = some (.Jcc c l))
+    (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') : ∃ b, s.m.condition c = some b := by
+  cases e with
+  | localOp _ hops h _ =>
+    rw [hfun] at hops
+    cases hops
+    simp only [MachEv.Prog.opAt, hfun, Option.bind_eq_bind, Option.bind_some] at hop
+    cases h with
+    | jccTaken h1 h2 _ =>
+      rw [hop] at h1
+      cases h1
+      exact ⟨_, h2⟩
+    | jccNot h1 h2 =>
+      rw [hop] at h1
+      cases h1
+      exact ⟨_, h2⟩
+    | _ => simp_all
+  | rtCall _ hc' => simp [MachEv.AbiTable.calleeAt, hop] at hc'
+  | frameNop _ h1 => rcases h1 with h1 | h1 <;> (rw [hop] at h1; cases h1)
+  | _ => simp_all
+
 /-- **Position `i` is among a resolver's ops**: the run was at a resolver less than four steps before, whether it
 returned or raised. -/
 def InRes (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Prop :=
@@ -693,8 +717,8 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
     (chk : opt_verify.seg.check_segment arC (P.X g).segs.val[ci.val] = ok true)
     {a : SymStep} (ha : (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a) {cd th el : U32}
     (hk : a.kind = .Branch cd th el) {taken : Bool}
-    (arm : ∀ c cond l, (P.W g).C ci y.2.2.1.step.val = some c → c.op = .Jcc cond l →
-      (τ.st k).m.condition cond = some taken)
+    (arm : ∀ c cond l b, (P.W g).C ci y.2.2.1.step.val = some c → c.op = .Jcc cond l →
+      (τ.st k).m.condition cond = some b → b = taken)
     (next : y'.2.2.1.step = if taken then th else el) :
     BranchHop (P.X g) (P.W g) pin ci (τ.st k) (τ.st k') y y' := by
   obtain ⟨hf, _, c, d, hfn, I, hc, hpos, hctx, hsp, hen, hun⟩ := ht
@@ -751,9 +775,6 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
   have hfni : P.prog.funcs[(τ.st i).func]? = some (P.W g).mf.ops.val := by rw [hfi]; exact T.code
   have hopi : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.Jcc cond l) := by
     rw [call_opAt c hfni hpi, hop]
-  have hcd : (τ.st i).m.condition cond = some taken := by
-    rw [hsi]
-    exact arm c cond l hc hop
   -- just after it is the next boundary
   have hB1 : B P τ.st (i + 1) := by
     refine b_of_produced ?_ ?_ ?_
@@ -778,6 +799,12 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
     · exact absurd hB1 (nB _ (by omega) h)
     · omega
   have hstep := τ.step i hin
+  have hcd : (τ.st i).m.condition cond = some taken := by
+    obtain ⟨b1, h1⟩ := step_jccDefined hfni hopi hstep
+    have h2 : (τ.st k).m.condition cond = some b1 := by
+      rw [hsi] at h1
+      exact h1
+    rw [h1, arm c cond l b1 hc hop h2]
   -- the machine only moved, to the arm it took
   obtain ⟨q, hq, hσ⟩ : ∃ q, q = (if taken = true then labelAt c.pB l else c.pos.val + 1) ∧
       τ.st (i + 1) = movePc (τ.st k) q := by
@@ -867,7 +894,7 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
       .inl hun0⟩
 
 /-- **`BranchPrem.hop`**: BRANCH-HOP at a `Branch` event of an accepted path. `arm`: the choice the walk took is the
-machine's (`CutChecked.armTaken_of`'s premise). -/
+machine's, where the flags define the condition (they do where the `Jcc` steps). -/
 theorem branchHop_event {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
       P.tbl.thunkOf f.val = some .applyMfaPacked)
@@ -884,9 +911,9 @@ theorem branchHop_event {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz 
       (ar, st, cur, .Branch step cc taken, false))
     (hte : certcheck_mach.path_check.tgt_event ar (P.X g).segs.val[ci.val] st psT cur (.Branch step cc taken) =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
-    (arm : ∀ stp cd th el c cond l ch, (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some stp →
+    (arm : ∀ stp cd th el c cond l b ch, (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some stp →
       stp.kind = .Branch cd th el → (P.W g).C ci y.2.2.1.step.val = some c → c.op = .Jcc cond l →
-      choices.val[y.2.2.1.choice.val]? = some ch → (τ.st k).m.condition cond = some (decide (ch.val = 0))) :
+      choices.val[y.2.2.1.choice.val]? = some ch → (τ.st k).m.condition cond = some b → b = decide (ch.val = 0)) :
     BranchHop (P.X g) (P.W g) pin ci (τ.st k) (τ.st k') y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) := by
   have hrun := BeamcProofs.RouteB.Checker.Walk.iter_running hi
@@ -901,6 +928,6 @@ theorem branchHop_event {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz 
   simp only [Prod.mk.injEq, true_and] at e
   obtain ⟨-, -, -, rfl⟩ := e
   exact branchHop_of h0 hz thunk hg F T hlt hin hB nB E0 R hs ht chk hstp hk
-    (fun c cond' l hc hop => arm stp cond th el c cond' l ch hstp hk hc hop hch) hcur
+    (fun c cond' l b hc hop hb => arm stp cond th el c cond' l b ch hstp hk hc hop hch hb) hcur
 
 end BeamcProofs.RouteB.Checker.BranchHopOf
