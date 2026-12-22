@@ -4,6 +4,7 @@ import BeamcProofs.Top.LiftArithOpcodes
 import BeamcProofs.Top.LiftArithmeticSite
 import BeamcProofs.Top.LiftBitFamilySites
 import BeamcProofs.Top.LiftBitTests
+import BeamcProofs.Top.LiftBitGetSites
 
 /-! # What is left of the families `arith` and `binary` (G4)
 
@@ -103,10 +104,10 @@ theorem bit_opcodes {op : Nat} (bit : op = 118 ∨ (138 ≤ op ∧ op ≤ 143)) 
 `LiftArithmeticSite.arithmetic_outcome`) and the `resume` form of `bs_start_match4` (170). -/
 def arithOpen : List Nat := [11, 125, 170]
 
-/-- The opcodes of `binary` without a theorem: `bit_size` / `byte_size` (10, 124), the integer, binary and skip
-reads (117, 119, 120), the string test (132), the match-context instructions (165–168, 170)
-and `bs_create_bin` (177). -/
-def binaryOpen : List Nat := [10, 117, 119, 120, 124, 132, 165, 166, 167, 168, 170, 177]
+/-- The opcodes of `binary` without a theorem: `bit_size` / `byte_size` (10, 124), the binary and skip reads
+(119, 120; 119 is proved with a size operand, `LiftBitGetSites.get_binary_sized`), the string test (132), the
+match-context instructions (165, 167, 168, 170) and `bs_create_bin` (177). -/
+def binaryOpen : List Nat := [10, 119, 120, 124, 132, 165, 167, 168, 170, 177]
 
 /-- **`FamilySites .arith` from the opcodes left.** -/
 theorem arith_from_open (left : ∀ op ∈ arithOpen, OpcodeSites .arith op) : FamilySites .arith := by
@@ -159,6 +160,10 @@ theorem binary_from_open (left : ∀ op ∈ binaryOpen, OpcodeSites .binary op) 
     · exact tail ▸ LiftBitTests.test_tail_opcode
     by_cases unit : op = 131
     · exact unit ▸ LiftBitTests.test_unit_opcode
+    by_cases getInteger : op = 117
+    · exact getInteger ▸ LiftBitGetSites.get_integer_opcode
+    by_cases startMatch : op = 166
+    · exact startMatch ▸ LiftBitGetSites.start_match_opcode
     exact bit_opcodes (by omega)
 
 end BeamcProofs.Top.LiftFamilyWiring
