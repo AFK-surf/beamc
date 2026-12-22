@@ -93,7 +93,7 @@ def WalkAt (s t : State W) : Prop :=
   t.stackTop = s.stackTop ∧ t.stackLo = s.stackLo ∧ t.proc.ctxAddr = s.proc.ctxAddr ∧
   (t.m.pc = 0 ∨ t.m.pc = 1 ∨ (t.m.pc = 2 ∧ t.m.regs 0 = 95))
 
-theorem pre_entered : ∀ s : State W, Pre s → s.entered = true := fun _ h => h.2.2.1
+theorem pre_entered : ∀ s : State W, Pre s → FrameUp Arch.x86 wprog s := fun _ h => .inl h.2.2.1
 
 /-! ## Ops and edges of the program -/
 
