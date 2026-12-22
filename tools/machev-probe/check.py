@@ -909,10 +909,22 @@ def bif_args_check(e, mfa, admitted, n_cargs, allows, stats, fail):
         stats[(c, "c9-args-undecided" if admitted or not slash else "c9-args-unread-not-admitted")] += 1
         return
     stats[(c, "c9-args" if admitted else "c9-args-not-admitted")] += 1
+    args_repr(args, mfa, allows, fail)
+
+def args_repr(args, what, allows, fail):
     for j, d in enumerate(args):
         bad = sorted({k[0] for k in d["kinds"] if not allows(k[0], k[1], d["kinds"])})
         if bad:
-            fail("C9 args FullRepr", "%s: argument %d without a FullRepr: %s" % (mfa, j, ", ".join(bad)))
+            fail("C9 args FullRepr", "%s: argument %d without a FullRepr: %s" % (what, j, ", ".join(bad)))
+
+def send_args_check(e, allows, stats, fail):
+    """C9 on `beamrt_send_thunk(ctx, dest, msg)` (`RowSem.send.1` / `.2`): both words have a FullRepr at the call."""
+    args = e["pre"].get("args") or []
+    if len(args) != 2 or any(d is None or d.get("truncated") for d in args):
+        stats[(e["callee"], "c9-send-undecided")] += 1
+        return
+    stats[(e["callee"], "c9-send")] += 1
+    args_repr(args, "send", allows, fail)
 
 def applymfa_terms_check(c, fi, fo, stats, fail, atoms, atom_is, exc_error, exports=None):
     """C26 (U-RT-APPLYMFA-TERMS (2)): `RowSem.applyMfa .terms` on a call of
@@ -1556,7 +1568,7 @@ GATED = frozenset("A1 B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C27 
 SELF = frozenset("A1 B1 C2 C4 C5 C25 C29 C30 C31 C33 C34 F1".split())
 OBSERVED = {
     "C6": (("c6",), ()),
-    "C9": (("c9-args", "c9-checked"), ("c9-args-undecided", "c9-undecided")),
+    "C9": (("c9-args", "c9-checked", "c9-send"), ("c9-args-undecided", "c9-undecided", "c9-send-undecided")),
     "C16": (("c16-checked",), ("c16-module-undecided", "c16-caps-undecided")),
     "C17": (("c17-checked",), ("fun-undecided", "fun-regions-incomplete", "c17-caps-undecided", "c17-args-undecided")),
     "C20": (("c20",), ("c20-undecided",)),
@@ -1926,6 +1938,8 @@ def main():
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                           atoms, fun_ids, exc_err, funtab, exports)
                 repr_note(e)
+            if e["callee"] == "rt.Send" and fr is not None:
+                send_args_check(e, fr_allows, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] in ("rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"):
                 recv_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                            (atoms.index("infinity") << 6) | 0x0B if atoms and "infinity" in atoms else None)
@@ -2315,6 +2329,7 @@ def main():
             cs("c25-export"), cs("c26-packed-export-entry"), ", ".join("%s %d" % kv for kv in c25u.items())))
     print("- C9 arguments of direct calls: every argument's FullRepr judged at %d calls of admitted builtins (undecided %d) and %d of others (not read %d)" % (
         cs("c9-args"), cs("c9-args-undecided"), cs("c9-args-not-admitted"), cs("c9-args-unread-not-admitted")))
+    print("- C9 arguments of rt.Send: destination and message judged at %d calls (undecided %d)" % (cs("c9-send"), cs("c9-send-undecided")))
     c21 = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
     print("- C21 roots checked: stack slots %d (at a call that collected %d), CSR roots held in their register %d (at a call that collected %d); moved %d, kept outside the evacuated block %d, undecided %d; raw heap pointers / match bases not compared %d; calls whose frame chain went past %d frames (deeper roots not checked) %d" %
           (c21("c21-slots"), c21("c21-slots-collected"), c21("c21-regs"), c21("c21-regs-collected"), c21("c21-moved"), c21("c21-kept"), c21("c21-undecided"), c21("c21-other"), 4096, c21("c21-truncated")))

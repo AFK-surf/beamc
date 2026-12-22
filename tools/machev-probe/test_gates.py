@@ -76,6 +76,14 @@ def main():
             key = ("c9-args-undecided" if undecided else "c9-args") if admitted or "/" not in mfa else "c9-args-unread-not-admitted" if undecided else "c9-args-not-admitted"
             if fails != red or dict(stats) != {("t", key): 1}:
                 bad.append("%s %s: %s %s" % (mfa, args, fails, dict(stats)))
+    # the two of a send: C9
+    for args, red, key in (([small, small], [], "c9-send"), ([small, fun], ["C9 args FullRepr"], "c9-send"), ([fun, small], ["C9 args FullRepr"], "c9-send"),
+                           ([small], [], "c9-send-undecided"), ([small, None], [], "c9-send-undecided"), ([dict(small, truncated=True), small], [], "c9-send-undecided"),
+                           (None, [], "c9-send-undecided")):
+        stats, fails = collections.Counter(), []
+        check.send_args_check({"callee": "rt.Send", "pre": {"args": args}}, lambda k, n, ks: k != "fun", stats, lambda cl, msg: fails.append(cl))
+        if fails != red or dict(stats) != {("rt.Send", key): 1}:
+            bad.append("send %s: %s %s" % (args, fails, dict(stats)))
     # hv_probe.py --check refuses a citation with one clause that turns nothing red
     rid, was = next((k, v) for k, v in hv_probe.VERDICTS.items() if v[1] == "probe:C5")
     for ref, ok in (("probe:C5,C2", True), ("probe:C5,C3", False), ("probe:C3", False), ("probe:xprobe", False), ("probe:linkdata", True), ("probe:linkdata,C5", True), ("probe:not-there", False)):
