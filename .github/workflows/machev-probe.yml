@@ -405,7 +405,7 @@ jobs:
         run: |
           # an unknown range runs it
           if changed=$(git diff --name-only --no-renames HEAD^1..HEAD 2> /dev/null) && [[ $(git rev-parse HEAD^1) == "$BASE_SHA" && -n "$changed" ]] &&
-            ! grep -qE '^tools/machev-probe/(linkrest(-a64)?|linkimage|imgread|layout|ld-map|xhello)\.|^\.github/workflows/machev-probe\.yml$|^crates/beamc-driver/src/link' <<< "$changed"; then
+            ! grep -qE '^tools/machev-probe/(linkrest(-a64)?|linkimage|linkdata|litaddr|imgread|layout|ld-map|xhello)\.|^\.github/workflows/machev-probe\.yml$|^crates/beamc-driver/src/link' <<< "$changed"; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
       - name: gdb
@@ -459,3 +459,5 @@ jobs:
             target/machev-probe/a64/linkrest.json
             target/machev-probe/a64/linkimage.txt
             target/machev-probe/a64/linkimage.json
+            target/machev-probe/a64/linkdata.txt
+            target/machev-probe/a64/linkdata.json
