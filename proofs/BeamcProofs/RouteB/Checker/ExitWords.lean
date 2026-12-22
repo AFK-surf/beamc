@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.OkStepSrc
 import BeamcProofs.RouteB.Checker.ExitFrame
+import BeamcProofs.RouteB.Checker.WexpandAlive
 
 /-!
 # Rule 10, the word layer of an exit (LV): `words_equal`, `exit_ok`, `raise_ok`
@@ -45,24 +46,25 @@ theorem laneRepr_mono {h h' : HeapView} (le : h.Le h') {t : BeamcCore.Opt.ssa.Va
   cases t <;> first | exact FullRepr.mono le r | exact r
 
 /-- **`W-ALLOC-SOUND`** (per-run statement): an accepted `alloc_word` of the last epoch, framed in the
-end arena `ar'`, for a node whose value leaves are live, gives a word representing the node's value in
-`hv`. Proved by `AllocWord.AllocWordSoundThm` under the run's facts plus the exit memory (`HoldsM.mem`:
+end arena `ar'` gives a word representing the node's value in `hv`. Proved by `AllocWord.AllocWordSoundThm` under the run's facts plus the exit memory (`HoldsM.mem`:
 the epoch's entry memory with `ps.mem` applied) and `hv` reading that memory on `[ρ heap0, ρ heap)`
 (from `heapView` under `YOUNG-BELOW-HEAP0`, P3). -/
 def AllocWordSound (V : BeamcProofs.SsaSym.Env) (Ew : WEnv) (ps : certcheck_mach.path_check.P)
     (ρ : Nat → BitVec 64) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena) (hv : HeapView) : Prop :=
   ∀ (ar a1 : BeamcCore.Opt.ssa_sym.sym.Arena) (v w : Std.U32) (work work1 : Std.U64),
     certcheck_mach.path_check.alloc_word ar ps v 0#u32 work = ok (w, a1, work1) →
-    w ≠ ssa_sym.sym.NONE → Fr a1 ar' → LiveVals Ew ar' v →
+    w ≠ ssa_sym.sym.NONE → Fr a1 ar' →
     ∀ x, denote (absArena ar') V v.val = some x → LaneRepr hv (valLane x) (ρ w.val) x
 
 /-- The run's `wexpand` side facts in epoch `ep`, as `RuleSound` takes them: the end arena's
-`ArenaWF` and `Side` for the epoch's alive set (`alive_at ps ep`). -/
+`ArenaWF`, and for the epoch's alive set (`alive_at ps ep`) `Side` and its nodes live. An accepted word read only
+alive leaves (`WexpandAlive`), so no rule here asks for the liveness of the node it words. -/
 def WSide (Side : SideT) (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env) (Ew : WEnv)
     (ρ : Nat → BitVec 64) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : certcheck_mach.path_check.P)
     (ep : Std.U32) : Prop :=
   ArenaWF ar' ∧ ∀ alv, certcheck_mach.path_check.alive_at ps ep = ok alv →
-    Side f V Ew ρ ar' ps.lits (alloc.vec.Vec.deref alv) ep
+    Side f V Ew ρ ar' ps.lits (alloc.vec.Vec.deref alv) ep ∧
+      ∀ u ∈ (alloc.vec.Vec.deref alv).val, Ew.live u.val
 
 /-- **One `vword` word of the last epoch represents the node's value** in `hv`. -/
 theorem vword_sound {Side : SideT} (wsound : WexpandSoundThm Side)
@@ -74,7 +76,7 @@ theorem vword_sound {Side : SideT} (wsound : WexpandSoundThm Side)
     (bd : (absArena ar').length < NONE)
     {Ew : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar') Ew ρ)
     (hep : Ew.epoch = ps.epoch.val) (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits)
-    (live : LiveVals Ew ar' v) {hv : HeapView} (vle : Ew.view.Le hv)
+    {hv : HeapView} (vle : Ew.view.Le hv)
     (asound : AllocWordSound V Ew ps ρ ar' hv)
     (ws : WSide Side f V Ew ρ ar' ps ps.epoch) :
     ∀ x, denote (absArena ar') V v.val = some x → LaneRepr hv (valLane x) (ρ w.val) x := by
@@ -86,11 +88,13 @@ theorem vword_sound {Side : SideT} (wsound : WexpandSoundThm Side)
   · cases Result.ok_injective h
     obtain ⟨novW, preW⟩ := fr_down fin nov bd
     intro x hx
-    exact laneRepr_mono vle (wsound f V Ew ρ ar' ps.lits _ ps.epoch nov pv hep vsem lt ws.1 (ws.2 _ halv)
+    have live := BeamcProofs.RouteB.Cut.Wexpand.liveVals_of_alive (E := Ew) ws.1.2 hw ne
+      ⟨ext_prefix preW, fun h => absurd (novW.symm.trans h) Bool.false_ne_true⟩ (ws.2 _ halv).2
+    exact laneRepr_mono vle (wsound f V Ew ρ ar' ps.lits _ ps.epoch nov pv hep vsem lt ws.1 (ws.2 _ halv).1
       ar v work _ _ _ hw ne
       (ext_prefix preW) novW live x hx)
   · split at h
-    · exact asound _ _ _ _ _ _ h ne fin live
+    · exact asound _ _ _ _ _ _ h ne fin
     · rename_i hne; first | exact absurd rfl hne | exact absurd trivial hne | simp at hne
 
 /-- What one accepted operand of `words_equal`'s loop leaves: the `vword` run that produced word
@@ -190,8 +194,7 @@ theorem words_equal_runs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     have h2 := congrArg (fun x : Std.Usize => x.val) h1
     simpa [Slice.len] using h2
 
-/-- **Every compared word represents its src node's value** (in `hv`), given each src node's
-value leaves live in the epoch's valuation (`LiveVals`, `wexpand`'s liveness). -/
+/-- **Every compared word represents its src node's value** (in `hv`). -/
 def WordsRepr (V : BeamcProofs.SsaSym.Env) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena)
     (ρ : Nat → BitVec 64) (hv : HeapView) (vals words : List Std.U32) : Prop :=
   vals.length = words.length ∧
@@ -206,14 +209,14 @@ theorem words_equal_sound {Side : SideT} (wsound : WexpandSoundThm Side)
     (nov : ar'.overflow = false) (bd : (absArena ar').length < NONE)
     {Ew : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar') Ew ρ)
     (hep : Ew.epoch = ps.epoch.val) (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits)
-    (live : ∀ v ∈ vals.val, LiveVals Ew ar' v) {hv : HeapView} (vle : Ew.view.Le hv)
+    {hv : HeapView} (vle : Ew.view.Le hv)
     (asound : AllocWordSound V Ew ps ρ ar' hv)
     (ws : WSide Side f V Ew ρ ar' ps ps.epoch) :
     WordsRepr V ar' ρ hv vals.val words.val := by
   obtain ⟨-, lenEq, runs⟩ := words_equal_runs h
   refine ⟨lenEq, fun j hj hw x hx => ?_⟩
   obtain ⟨hj', hw', a0, a1, w0, w1, f0, run, ne, f1⟩ := runs j hj
-  exact vword_sound wsound run ne f1 nov bd pv hep vsem lt (live _ (List.getElem_mem hj)) vle
+  exact vword_sound wsound run ne f1 nov bd pv hep vsem lt vle
     asound ws x hx
 
 /-- The comparisons `exit_ok` / `raise_ok` make, with the words they compare. -/
@@ -225,12 +228,6 @@ inductive ExitMatch (V : BeamcProofs.SsaSym.Env) (ar' : BeamcCore.Opt.ssa_sym.sy
   | tail {c vs k args} : WordsRepr V ar' ρ hv vs.val args.val →
       ExitMatch V ar' ρ hv (.TailCall c vs) (.TailCall (.Direct c) k args)
   | unreachable : ExitMatch V ar' ρ hv .Unreachable .Unreachable
-
-/-- The src operands an exit compares (`Return` / `TailCall` arguments; none for the others). -/
-def TermOps : ssa_sym.ssa.TermSym → List Std.U32
-  | .Return vs => vs.val
-  | .TailCall _ vs => vs.val
-  | _ => []
 
 theorem valid_ne_end' : opt_verify.VALID ≠ certcheck.CC_END := by
   unfold opt_verify.VALID certcheck.CC_END; decide
@@ -298,18 +295,16 @@ theorem exit_ok_sound {Side : SideT} (wsound : WexpandSoundThm Side)
     (nov : ar'.overflow = false) (bd : (absArena ar').length < NONE)
     {Ew : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar') Ew ρ)
     (hep : Ew.epoch = ps.epoch.val) (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits)
-    (live : ∀ v ∈ TermOps src, LiveVals Ew ar' v) {hv : HeapView} (vle : Ew.view.Le hv)
+    {hv : HeapView} (vle : Ew.view.Le hv)
     (asound : AllocWordSound V Ew ps ρ ar' hv)
     (ws : WSide Side f V Ew ρ ar' ps ps.epoch) :
     ExitMatch V ar' ρ hv src tgt := by
   cases exit_ok_run h with
   | ret hw =>
-    have m := words_equal_sound wsound hw nov bd pv hep vsem lt
-      (fun v hm => live v (by simpa [TermOps, alloc.vec.Vec.deref] using hm)) vle asound ws
+    have m := words_equal_sound wsound hw nov bd pv hep vsem lt vle asound ws
     exact .ret (by simpa [alloc.vec.Vec.deref] using m)
   | tail hw =>
-    have m := words_equal_sound wsound hw nov bd pv hep vsem lt
-      (fun v hm => live v (by simpa [TermOps, alloc.vec.Vec.deref] using hm)) vle asound ws
+    have m := words_equal_sound wsound hw nov bd pv hep vsem lt vle asound ws
     exact .tail (by simpa [alloc.vec.Vec.deref] using m)
   | unreachable _ => exact .unreachable
 
@@ -365,15 +360,13 @@ theorem raise_ok_sound {Side : SideT} (wsound : WexpandSoundThm Side)
     (nov : ar'.overflow = false) (bd : (absArena ar').length < NONE)
     {Ew : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar') Ew ρ)
     (hep : Ew.epoch = ps.epoch.val) (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits)
-    (live : LiveVals Ew ar' reason) {hv : HeapView} (vle : Ew.view.Le hv)
+    {hv : HeapView} (vle : Ew.view.Le hv)
     (asound : AllocWordSound V Ew ps ρ ar' hv)
     (ws : WSide Side f V Ew ρ ar' ps ps.epoch) :
     ∃ c r ar2, tgt = .Raise c r ∧ ssa_sym.sym.Arena.imm ar «class» = ok (c, ar2) ∧
       ∀ x, denote (absArena ar') V reason.val = some x → LaneRepr hv (valLane x) (ρ r.val) x := by
   obtain ⟨c, r, ar2, s, s1, w, w', rfl, hk, hs, hs1, hw⟩ := raise_ok_run h
-  have wr := words_equal_sound wsound hw nov bd pv hep vsem lt
-      (fun v hm => by rw [hs] at hm; simp only [List.mem_singleton] at hm; subst hm; exact live)
-    vle asound ws
+  have wr := words_equal_sound wsound hw nov bd pv hep vsem lt vle asound ws
   refine ⟨c, r, ar2, rfl, hk, fun x hx => ?_⟩
   obtain ⟨-, rep⟩ := wr
   have := rep 0 (by simp [hs]) (by simp [hs1]) x (by simpa [hs] using hx)

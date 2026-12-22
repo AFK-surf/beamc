@@ -582,11 +582,6 @@ theorem list_items_heads {ar T : Arena} {l : Std.U32} {items : alloc.vec.Vec Std
     · have e := Result.ok_injective step; simp only [ControlFlow.done.injEq] at e
       subst e; intro _; exact hall
 
-/-- Value-operand reachability keeps `LiveVals`. -/
-theorem liveVals_reach {E : BeamcProofs.SsaSym.W.WEnv} {T : Arena} {x y : Std.U32}
-    (h : LiveVals E T x) (r : Relation.ReflTransGen (VKid T) x.val y.val) : LiveVals E T y :=
-  fun z hz k hk => h z (r.trans hz) k hk
-
 /-! ## The run's facts -/
 
 open BeamcProofs.SsaSym.W (WEnv)
@@ -630,7 +625,7 @@ theorem Ctx.prefix (C : Ctx Side f V Ew ρ ar' ps hv M) {a : Arena} (fr : Fr a a
 def AWS (C : Ctx Side f V Ew ρ ar' ps hv M) (d : Std.U32) : Prop :=
   ∀ (ar a1 : Arena) (v w : Std.U32) (work work1 : Std.U64),
     certcheck_mach.path_check.alloc_word ar ps v d work = ok (w, a1, work1) →
-    w ≠ ssa_sym.sym.NONE → Fr a1 ar' → LiveVals Ew ar' v →
+    w ≠ ssa_sym.sym.NONE → Fr a1 ar' →
     ∀ x, denote (BeamcProofs.SsaSym.Ext.absArena ar') V v.val = some x → FullRepr hv (ρ w.val) x
 
 /-- **`field_word`** at depth `d`, given `alloc_word` one deeper: a word of a term-lane node
@@ -638,7 +633,7 @@ represents its value. -/
 theorem fw_sound (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32 = ok d1)
     (ih : AWS C d1) {ar a1 : Arena} {u w : Std.U32} {work work1 : Std.U64}
     (run : certcheck_mach.path_check.field_word ar ps u d work = ok (w, a1, work1))
-    (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr a1 ar') (live : LiveVals Ew ar' u)
+    (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr a1 ar')
     (lane : BeamcProofs.SsaSym.laneOf f (BeamcProofs.SsaSym.Ext.absArena ar') u.val = some .Term)
     (x : BeamcProofs.Spec.FullVal)
     (dx : denote (BeamcProofs.SsaSym.Ext.absArena ar') V u.val = some x) :
@@ -653,8 +648,10 @@ theorem fw_sound (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d +
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, rfl⟩ := e
     obtain ⟨pW, oW⟩ := C.prefix fin
+    have live := BeamcProofs.RouteB.Cut.Wexpand.liveVals_of_alive (E := Ew) C.ws.1.2 hw ne
+      ⟨pW, fun h => absurd (oW.symm.trans h) Bool.false_ne_true⟩ (C.ws.2 _ halv).2
     have r := C.wsound f V Ew ρ ar' ps.lits _ ps.epoch C.nov C.pv C.hep C.vsem C.lt C.ws.1
-      (C.ws.2 _ halv) ar u work _ _ _ hw ne pW oW live x dx
+      (C.ws.2 _ halv).1 ar u work _ _ _ hw ne pW oW live x dx
     have hl := C.vsem.denoteTyped u.val _ x lane dx
     rw [hl] at r
     exact FullRepr.mono C.vle r
@@ -663,7 +660,7 @@ theorem fw_sound (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d +
     rw [hd] at hd'
     have e := Result.ok_injective hd'
     subst e
-    exact ih _ _ _ _ _ _ run ne fin live x dx
+    exact ih _ _ _ _ _ _ run ne fin x dx
 
 /-- **`field_words`** at depth `d`: the words appended after `want` represent the items' values,
 one per item from `i`. -/
@@ -673,7 +670,7 @@ theorem fws_sound (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d 
       (work work1 : Std.U64), items.val.length - i.val ≤ n →
       certcheck_mach.path_check.field_words ar ps items i d work want = ok (some out, a1, work1) →
       Fr a1 ar' →
-      (∀ j (hj : j < items.val.length), i.val ≤ j → LiveVals Ew ar' items.val[j] ∧
+      (∀ j (hj : j < items.val.length), i.val ≤ j →
         BeamcProofs.SsaSym.laneOf f (BeamcProofs.SsaSym.Ext.absArena ar') items.val[j].val = some .Term) →
       ∃ L : List Std.U32, out.val = want.val ++ L ∧ L.length = items.val.length - i.val ∧
         ∀ k (hk : k < L.length) (u : Std.U32), items.val[i.val + k]? = some u → ∀ x,
@@ -731,9 +728,9 @@ theorem fws_sound (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d 
           simp only [Nat.add_zero] at hu
           have hu' : items.val[i.val]? = some i2 := BeamcProofs.RouteB.Checker.AllocAt.slice_some hi2
           rw [hu'] at hu; cases hu
-          obtain ⟨hlv, hln⟩ := hitems i.val hlt le_rfl
-          rw [hi2v] at hlv hln
-          exact fw_sound C hd ih hfw hwn (fr1.trans fin) hlv hln x hx
+          have hln := hitems i.val hlt le_rfl
+          rw [hi2v] at hln
+          exact fw_sound C hd ih hfw hwn (fr1.trans fin) hln x hx
         · simp only [List.getElem_cons_succ]
           have hk' : k < L'.length := by simp at hk; omega
           have e : i.val + (k + 1) = i3.val + k := by omega
@@ -847,7 +844,7 @@ theorem aw_cons_core (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd :
     (hfound : found ≠ ssa_sym.sym.NONE)
     (himm : ssa_sym.sym.Arena.imm ar3 abi.TAG_PRIMARY_LIST = ok (t, ar4))
     (hadd : ssa_sym.sym.Arena.add ar4 found t false = ok (i2, ar5))
-    (fin : Fr ar5 ar') (live : LiveVals Ew ar' v) (x : BeamcProofs.Spec.FullVal)
+    (fin : Fr ar5 ar') (x : BeamcProofs.Spec.FullVal)
     (dx : denote (BeamcProofs.SsaSym.Ext.absArena ar') V v.val = some x) :
     FullRepr hv (ρ i2.val) x ∧ BeamcProofs.SsaSym.valLane x = .Term := by
   have frames := BeamcProofs.RouteB.Checker.ExitFrame.aw_all d
@@ -869,7 +866,7 @@ theorem aw_cons_core (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd :
   obtain ⟨xa, xb, dxa, dxb, rfl⟩ := denote_cons hA dx
   refine ⟨?_, rfl⟩
   have hn1 : n1.val ≠ NONE := fun e => C.denote_none (e ▸ dxb)
-  -- lanes and liveness of the fields
+  -- lanes of the fields
   obtain ⟨ins, out, hsig, hfits⟩ := C.vsem.typed v.val 15 l.val n1.val (.inl hA)
   simp only [BeamcProofs.SsaSym.opSig] at hsig
   cases hsig
@@ -879,9 +876,8 @@ theorem aw_cons_core (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd :
     rcases hlb with h | h
     · exact absurd h hn1
     · exact lane_term h
-  obtain ⟨liva, livb⟩ := BeamcProofs.RouteB.Cut.Word.LiveVals.op2 live hraw
-  have ra := fw_sound C hd ih fa hna f1' liva lanea xa dxa
-  have rb := fw_sound C hd ih fb hnb f2' livb laneb xb dxb
+  have ra := fw_sound C hd ih fa hna f1' lanea xa dxa
+  have rb := fw_sound C hd ih fb hnb f2' laneb xb dxb
   -- the object
   obtain ⟨p3, o3⟩ := C.prefix f3'
   have hF' := hF hfound
@@ -980,7 +976,7 @@ theorem aw_tuple_core (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd 
     (hfound : found ≠ ssa_sym.sym.NONE)
     (himm : ssa_sym.sym.Arena.imm ar3 abi.TAG_PRIMARY_BOXED = ok (t, ar4))
     (hadd : ssa_sym.sym.Arena.add ar4 found t false = ok (i10, ar5))
-    (fin : Fr ar5 ar') (live : LiveVals Ew ar' v) (x : BeamcProofs.Spec.FullVal)
+    (fin : Fr ar5 ar') (x : BeamcProofs.Spec.FullVal)
     (dx : denote (BeamcProofs.SsaSym.Ext.absArena ar') V v.val = some x) :
     FullRepr hv (ρ i10.val) x ∧ BeamcProofs.SsaSym.valLane x = .Term := by
   have frames := BeamcProofs.RouteB.Checker.ExitFrame.aw_all d
@@ -1008,19 +1004,15 @@ theorem aw_tuple_core (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd 
   have hvals := list_items_vals hli p0 V hch
   obtain ⟨hil, hiv⟩ := mapM_get hvals
   have heads := list_items_heads hli p0
-  -- the items' lanes and liveness
-  have livl : LiveVals Ew ar' l :=
-    liveVals_reach live (Relation.ReflTransGen.single ⟨14#u16, l, n1, .inl hraw, .inl rfl⟩)
+  -- the items' lanes
   have hitems : ∀ j (hj : j < (alloc.vec.Vec.deref items).val.length), 0 ≤ j →
-      LiveVals Ew ar' (alloc.vec.Vec.deref items).val[j] ∧
       BeamcProofs.SsaSym.laneOf f (BeamcProofs.SsaSym.Ext.absArena ar')
         (alloc.vec.Vec.deref items).val[j].val = some .Term := by
     intro j hj _
     have hder : (alloc.vec.Vec.deref items).val = items.val := by simp [alloc.vec.Vec.deref]
     have hj' : j < items.val.length := by simpa [hder] using hj
     simp only [hder]
-    obtain ⟨jc, rest, hc, hr⟩ := heads j hj'
-    refine ⟨fun z hz kk hk => livl z (hr.trans (.head ⟨16#u16, _, rest, .inl hc, .inl rfl⟩ hz)) kk hk, ?_⟩
+    obtain ⟨jc, rest, hc, -⟩ := heads j hj'
     have hAc : (BeamcProofs.SsaSym.Ext.absArena ar')[jc.val]? = some (.op 16 items.val[j].val rest.val) := by
       simp [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, hc, BeamcProofs.SsaSym.Ext.absNode]
     obtain ⟨ins, out, hsig, hfits⟩ := C.vsem.typed jc.val 16 _ _ (.inl hAc)
@@ -1092,7 +1084,7 @@ theorem aw_tuple_core (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd 
 def AWS2 (C : Ctx Side f V Ew ρ ar' ps hv M) (d : Std.U32) : Prop :=
   ∀ (ar a1 : Arena) (v w : Std.U32) (work work1 : Std.U64),
     certcheck_mach.path_check.alloc_word ar ps v d work = ok (w, a1, work1) →
-    w ≠ ssa_sym.sym.NONE → Fr a1 ar' → LiveVals Ew ar' v →
+    w ≠ ssa_sym.sym.NONE → Fr a1 ar' →
     ∀ x, denote (BeamcProofs.SsaSym.Ext.absArena ar') V v.val = some x →
       FullRepr hv (ρ w.val) x ∧ BeamcProofs.SsaSym.valLane x = .Term
 
@@ -1100,7 +1092,7 @@ set_option maxHeartbeats 3000000 in
 /-- **One depth of `alloc_word`**: its tuple and cons blocks, given `alloc_word` one deeper. -/
 theorem aw_step (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32 = ok d1)
     (ih : AWS C d1) : AWS2 C d := by
-  intro ar a1 v w work work1 run ne fin live x dx
+  intro ar a1 v w work work1 run ne fin x dx
   have none_of : ∀ {b : Arena} {c : Std.U64}, ok (ssa_sym.sym.NONE, b, c) = ok (w, a1, work1) → False :=
     fun h => ne (by have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.1.symm)
   unfold certcheck_mach.path_check.alloc_word at run
@@ -1191,7 +1183,7 @@ theorem aw_step (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, rfl⟩ := e
     exact aw_tuple_core C hd ih hget hgn hk0 hli hlen hmax h5 h6 himm7 hwant hfws hi9' hmul hl0 hf
-      himm hadd fin live x dx
+      himm hadd fin x dx
   rw [if_neg ht] at run
   by_cases hc : op = ssa_sym.ssa.OP_MAKE_CONS
   swap
@@ -1230,7 +1222,7 @@ theorem aw_step (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 
   have e := Result.ok_injective run
   simp only [Prod.mk.injEq] at e
   obtain ⟨rfl, rfl, rfl⟩ := e
-  exact aw_cons_core C hd ih hget fa fb hna hnb hwant hsz hl1 hf himm hadd fin live x dx
+  exact aw_cons_core C hd ih hget fa fb hna hnb hwant hsz hl1 hf himm hadd fin x dx
 
 /-- Past depth 8 `alloc_word` gives no word. -/
 theorem aws2_big (C : Ctx Side f V Ew ρ ar' ps hv M) {d : Std.U32} (hd : d > 8#u32) : AWS2 C d := by
@@ -1242,7 +1234,7 @@ theorem aws2_big (C : Ctx Side f V Ew ρ ar' ps hv M) {d : Std.U32} (hd : d > 8#
   exact absurd e.1.symm ne
 
 theorem aws_of (C : Ctx Side f V Ew ρ ar' ps hv M) {d : Std.U32} (h : AWS2 C d) : AWS C d :=
-  fun ar a1 v w work work1 run ne fin live x dx => (h ar a1 v w work work1 run ne fin live x dx).1
+  fun ar a1 v w work work1 run ne fin x dx => (h ar a1 v w work work1 run ne fin x dx).1
 
 /-- Every depth, by induction on `9 - depth`. -/
 theorem aws2_all (C : Ctx Side f V Ew ρ ar' ps hv M) (k : Nat) :
@@ -1268,8 +1260,8 @@ theorem aws2_all (C : Ctx Side f V Ew ρ ar' ps hv M) (k : Nat) :
 region, an accepted `alloc_word` word represents the node's value. -/
 theorem AllocWordSoundThm (C : Ctx Side f V Ew ρ ar' ps hv M) :
     BeamcProofs.RouteB.Checker.ExitWords.AllocWordSound V Ew ps ρ ar' hv := by
-  intro ar a1 v w work work1 run ne fin live x dx
-  obtain ⟨r, hl⟩ := aws2_all C 9 0#u32 (by simp) ar a1 v w work work1 run ne fin live x dx
+  intro ar a1 v w work work1 run ne fin x dx
+  obtain ⟨r, hl⟩ := aws2_all C 9 0#u32 (by simp) ar a1 v w work work1 run ne fin x dx
   rw [hl]; exact r
 
 end BeamcProofs.RouteB.Checker.AllocWord

@@ -122,7 +122,6 @@ theorem want_val_sound {Side : SideT} (wsound : WexpandSoundThm Side)
     (env : EnvDenote (absArena ar) V f entry ps regs pos) (dom : DefDominates f u pos)
     {Ew : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar') Ew ρ) (hep : Ew.epoch = ep.val)
     (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits)
-    (live : ∀ vn arA, certcheck_mach.path_check.src_val ar f ps u = ok (vn, arA) → LiveVals Ew ar' vn)
     {hv : HeapView} (vle : Ew.view.Le hv) (asound : AllocWordSound V Ew ps ρ ar' hv)
     (ws : WSide Side f V Ew ρ ar' ps ep) :
     ∀ x, regs (slot entry u) = some x → LaneRepr hv (valLane x) (ρ w.val) x := by
@@ -153,11 +152,13 @@ theorem want_val_sound {Side : SideT} (wsound : WexpandSoundThm Side)
     split at h
     · rename_i hepe
       rw [hepe] at hep ws
-      exact vword_sound wsound h ne fin nov bd pv hep vsem lt (live _ _ hs) vle asound ws x dx
+      exact vword_sound wsound h ne fin nov bd pv hep vsem lt vle asound ws x dx
     · obtain ⟨alive, halv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨novW, preW⟩ := fr_down fin nov bd
-      exact laneRepr_mono vle (wsound f V Ew ρ ar' ps.lits _ ep nov pv hep vsem lt ws.1 (ws.2 _ halv)
-        _ _ _ _ _ _ h ne (ext_prefix preW) novW (live _ _ hs) x dx)
+      have live := BeamcProofs.RouteB.Cut.Wexpand.liveVals_of_alive (E := Ew) ws.1.2 h ne
+        ⟨ext_prefix preW, fun h => absurd (novW.symm.trans h) Bool.false_ne_true⟩ (ws.2 _ halv).2
+      exact laneRepr_mono vle (wsound f V Ew ρ ar' ps.lits _ ep nov pv hep vsem lt ws.1 (ws.2 _ halv).1
+        _ _ _ _ _ _ h ne (ext_prefix preW) novW live x dx)
 
 /-- **The wanted word of a `Val(Const u)` meaning** (row `END-LOC-CONST`) represents the value of the
 constant row defining `u` (its register, by `EnvDenote`'s `ConstRegs`), as `want_val_sound`. -/
@@ -173,7 +174,6 @@ theorem want_const_sound {Side : SideT} (wsound : WexpandSoundThm Side)
     (env : EnvDenote (absArena ar) V f entry ps regs pos) (dom : DefDominates f u pos)
     {Ew : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar') Ew ρ) (hep : Ew.epoch = ep.val)
     (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits)
-    (live : ∀ vn arA, certcheck_mach.path_check.const_node ar f u = ok (vn, arA) → LiveVals Ew ar' vn)
     {hv : HeapView} (vle : Ew.view.Le hv) (asound : AllocWordSound V Ew ps ρ ar' hv)
     (ws : WSide Side f V Ew ρ ar' ps ep) :
     ∀ x, regs (slot entry u) = some x → LaneRepr hv (valLane x) (ρ w.val) x := by
@@ -204,11 +204,13 @@ theorem want_const_sound {Side : SideT} (wsound : WexpandSoundThm Side)
     split at h
     · rename_i hepe
       rw [hepe] at hep ws
-      exact vword_sound wsound h ne fin nov bd pv hep vsem lt (live _ _ hs) vle asound ws x dx
+      exact vword_sound wsound h ne fin nov bd pv hep vsem lt vle asound ws x dx
     · obtain ⟨alive, halv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨novW, preW⟩ := fr_down fin nov bd
-      exact laneRepr_mono vle (wsound f V Ew ρ ar' ps.lits _ ep nov pv hep vsem lt ws.1 (ws.2 _ halv)
-        _ _ _ _ _ _ h ne (ext_prefix preW) novW (live _ _ hs) x dx)
+      have live := BeamcProofs.RouteB.Cut.Wexpand.liveVals_of_alive (E := Ew) ws.1.2 h ne
+        ⟨ext_prefix preW, fun h => absurd (novW.symm.trans h) Bool.false_ne_true⟩ (ws.2 _ halv).2
+      exact laneRepr_mono vle (wsound f V Ew ρ ar' ps.lits _ ep nov pv hep vsem lt ws.1 (ws.2 _ halv).1
+        _ _ _ _ _ _ h ne (ext_prefix preW) novW live x dx)
 
 /-- An `EntryWord reg` meaning wants the interned `Csr reg` node. -/
 theorem want_entry_run {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
