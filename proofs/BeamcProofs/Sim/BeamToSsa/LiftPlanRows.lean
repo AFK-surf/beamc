@@ -62,7 +62,9 @@ private theorem module_functions_planned {mi : Usize} {m : beam.BeamModule} {mod
     refine post_loop (invariant := fun (state : ssa.program.Tables × alloc.vec.Vec U32 × Usize) =>
         tab.funcs.val ⊆ state.1.funcs.val ∧ ∀ g (hg : g < ranges.val.length), g < state.2.2.val →
           Planned state.1.funcs.val mi.val m ranges.val g hg)
-      ⟨List.Subset.refl _, fun g _ less => absurd less (Nat.not_lt_zero g)⟩ ?_ out run
+      ?_ ?_ out run
+    · refine ⟨List.Subset.refl _, fun g _ less => ?_⟩
+      first | exact absurd less (Nat.not_lt_zero _) | (simp at less; done) | scalar_tac
     rintro ⟨current, labels, f⟩ ⟨kept, inv⟩ step stepped
     dsimp only at stepped
     unfold ssa.program.module_functions_loop.body at stepped
@@ -92,7 +94,7 @@ private theorem module_functions_planned {mi : Usize} {m : beam.BeamModule} {mod
         have grown : current.funcs.val ⊆ updated.funcs.val := by
           rw [appended]
           exact List.subset_append_left _ _
-        refine ⟨kept.trans grown, fun g hg less => ?_⟩
+        refine ⟨List.Subset.trans kept grown, fun g hg less => ?_⟩
         change g < f1.val at less
         by_cases old : g < f.val
         · exact (inv g hg old).mono grown
@@ -148,7 +150,7 @@ private theorem build_module_planned {mi : Usize} {m : beam.BeamModule}
     simp only [uncurry_apply_pair] at run
     rw [branch_ok, bind_ok] at run
     obtain ⟨⟨functions, tables⟩, built, run⟩ := (bind_eq_ok _ _ _).mp run
-    have rows : Built tab mi.val m (functions, tables) := module_functions_planned _ built
+    have rows := module_functions_planned (functions, tables) built
     cases functions with
     | Err _ =>
       simp [core.result.Result.Insts.CoreOpsTry.branch,
@@ -182,7 +184,9 @@ private theorem module_tables_planned {prog : beam.BeamProgram} {atoms : ssa.ato
   refine post_loop (invariant := fun (state : ssa.program.Tables × alloc.vec.Vec ssa.program.ModCtx ×
         alloc.vec.Vec (U64 × U32) × Usize) => ∀ k m, prog.modules.val[k]? = some m → k < state.2.2.2.val →
           ModulePlanned state.1.funcs.val k m)
-    (property := AllPlanned prog.modules.val) (fun k _ _ less => absurd less (Nat.not_lt_zero k)) ?_ out run
+    (property := AllPlanned prog.modules.val) ?_ ?_ out run
+  · intro k m _ less
+    first | exact absurd less (Nat.not_lt_zero _) | (simp at less; done) | scalar_tac
   rintro ⟨current, mods, keys, mi⟩ inv step stepped
   dsimp only at stepped
   unfold ssa.program.build_module_tables_loop.body at stepped
@@ -242,7 +246,7 @@ theorem planned_rows {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan} {d 
     obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
     obtain ⟨⟨_, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
     obtain ⟨⟨built, tab⟩, tables, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
-    have rows := module_tables_planned tables
+    have rows := module_tables_planned _ tables
     cases built with
     | Err _ =>
       simp [core.result.Result.Insts.CoreOpsTry.branch,
