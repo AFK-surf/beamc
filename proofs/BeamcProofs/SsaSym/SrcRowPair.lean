@@ -274,7 +274,9 @@ theorem srcTailSend_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as i2 with hi2
     bindv h as ⟨z, back⟩ with hm
     obtain ⟨-, rfl, -⟩ := ok_next h
-    exact Or.inr ⟨pair_barrier_next hp, pair_barrier_next_bar hp⟩
+    have h1 := pair_barrier_next hp
+    have h2 := pair_barrier_next_bar hp
+    exact Or.inr ⟨h1, h2⟩
   · -- Effect
     replace h := iteB_f (c := false) rfl h
     bindv h as o with ho
@@ -291,7 +293,9 @@ theorem srcTailSend_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as i2 with hi2
     bindv h as ⟨z, back⟩ with hm
     obtain ⟨-, rfl, -⟩ := ok_next h
-    exact Or.inr ⟨pair_barrier_next hp, pair_barrier_next_bar hp⟩
+    have h1 := pair_barrier_next hp
+    have h2 := pair_barrier_next_bar hp
+    exact Or.inr ⟨h1, h2⟩
   · -- Marker
     replace h := iteB_f (c := false) rfl h
     obtain ⟨-, rfl, -⟩ := ok_next h
