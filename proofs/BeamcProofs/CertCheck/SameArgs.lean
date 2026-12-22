@@ -196,7 +196,7 @@ theorem argRun_node {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.
     (dom : DefDominates f us[j] pos) :
     ∃ i, denote (absArena a) V i = regs (slot entry us[j]) ∧
       (laneOf f (absArena a) i).map valTypeCode = (valType f us[j]).map valTypeCode := by
-  obtain ⟨-, -, a0, a1, w0, w1, f0, h, ne, f1⟩ := run
+  obtain ⟨_, _, a0, a1, w0, w1, f0, h, ne, f1⟩ := run
   obtain ⟨nov0, pre0⟩ := fr_down ((gt_arg_word _ h).trans f1) nov bd
   have bd0 : (absArena a0).length < NONE := Nat.lt_of_le_of_lt pre0.length_le bd
   have env0 := envDenote_prefix env (fr_down f0 nov0 bd0).2
