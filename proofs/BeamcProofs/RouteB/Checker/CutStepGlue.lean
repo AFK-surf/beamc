@@ -38,7 +38,7 @@ theorem gcGrows : GcGrows :=
 `gcGrows` and `PendFreeIter.pendFree_iter`, a silent walk step keeping `PendFree`). -/
 theorem stepGlue_cut {X : CutCtx World}
     {mabi : BeamcProofs.Sim.MachEv.Abi} {paths : List BeamcProofs.RouteB.Checker.CPath}
-    {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
+    {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     {cm : Nat → Aeneas.Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.Rets}
@@ -69,7 +69,7 @@ uses `stepGlue_cut` and `exitFinal_cut` below. -/
 running state, so an exit relation that only relates stopped target states (returned, raised,
 exited) has no target step after it. -/
 theorem exitFinal_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
-    {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
+    {paths : List BeamcProofs.RouteB.Checker.CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     {cm : Nat → Aeneas.Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.Rets}

@@ -68,7 +68,7 @@ def PathsOf (X : CutCtx World) (paths : List CPath) : Prop :=
 
 /-- **Rule 3 (a)(b)(c) for the cut hop**: the listed paths are prefix-determined. -/
 theorem determined_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
-    {paths : List CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
+    {paths : List CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets}
@@ -165,7 +165,7 @@ run (`CHECKMACH-ALL-PATHS`: `CheckMachAll.acc_of_checkMach`, from `check_mach_li
 composition's choice). The end cut is the checker's own (`find_cut` of the walk's end label, which
 `walk_end` ties to the trace's last step), so no uniqueness of a src block's cut is needed. -/
 theorem rank_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
-    {paths : List CPath} {M : Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
+    {paths : List CPath} {M : Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets}

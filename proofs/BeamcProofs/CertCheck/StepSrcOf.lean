@@ -77,7 +77,7 @@ structure EventPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Ent
 as `EventPrem`, each accepted path's own event premises. At a call step, one step with its return, `AheadX` after
 it is the callee's to give back (CUT-WORLD-AHEAD). -/
 def SrcMove (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X mabi)
-    (B Cut : Nat → Prop) (E : Nat → Nat) (W : SegCalls)
+    (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (W : SegCalls)
     (cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
     (ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
     (pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets) (paths : List CPath)
@@ -110,13 +110,13 @@ def SrcMove (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
             X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ar st cur
             ev' ar2 st2 cur2)) ∧
       (¬ i + 1 < p.shape.len →
-        (k'.2 = E k'.1 ∧ ∃ entryCsr' pin', CutContract X entryCsr' pin' p.shape.endCut σs' (T.st k'.1) ∧
+        (Cut k' ∧ ∃ entryCsr' pin', CutContract X entryCsr' pin' p.shape.endCut σs' (T.st k'.1) ∧
             AheadX X σs' (T.st k'.1)) ∨
         Exit σs' (T.st k'.1))
 
 /-- **`StepSrc` from `SrcMove`**: `StepSrc`'s `event` clause is proved, whatever the event. -/
 theorem stepSrc_of (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World} (lk : X.LinkOk) (lf : X.LitFacts)
-    {mabi : BeamcProofs.Sim.MachEv.Abi} {T : MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat} {W : SegCalls}
+    {mabi : BeamcProofs.Sim.MachEv.Abi} {T : MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : SegCalls}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {paths : List CPath}

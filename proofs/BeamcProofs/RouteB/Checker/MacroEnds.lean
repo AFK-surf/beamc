@@ -137,7 +137,11 @@ theorem macroFacts_of {σ0 : State World} {thunkOf : Nat → Option MachEv.Thunk
   followed := hF
   later := fun hinf k => by
     rw [hF.bounds]
-    exact later_of (cut_sub (by have := F.cut0; rwa [hF.cuts] at this)) (toCall hinf) (back hinf) k
+    exact later_of (cut_sub (by
+      obtain ⟨arr, he⟩ := hF.cuts
+      have := F.cut0
+      rw [he] at this
+      exact this.1)) (toCall hinf) (back hinf) k
   emit := fun i hin ne => by
     rw [hF.bounds]
     exact emit_of htbl hP stubQuiet called hin ne

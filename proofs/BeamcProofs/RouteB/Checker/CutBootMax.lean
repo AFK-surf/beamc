@@ -134,13 +134,13 @@ theorem bootAt_max (runtime : Runtime World) (prog : BeamcProofs.Sim.MachEv.Prog
     {process : Process World} {a b : _root_.Int64}
     (boot : BeamcProofs.Sim.F0.BootOk BeamcProofs.Sim.MachEv.Arch.a64
       BeamcProofs.Sim.F0.AbiWitness.abiReal prog runtime s0 fcMax process [.i64 a, .i64 b])
-    {T : MTrace (Xa runtime prog tbl) BeamcProofs.Sim.F0.AbiWitness.abiReal} {B Cut : Nat → Prop}
+    {T : MTrace (Xa runtime prog tbl) BeamcProofs.Sim.F0.AbiWitness.abiReal} {B : Nat → Prop} {Cut : Nat × Nat → Prop}
     {E : Nat → Nat} {W : SegCalls}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {k : Nat × Nat} (hT : T.st k.1 = s0)
-    -- no empty step is left there: the state a traversal starts at
-    (he0 : k.2 = E k.1)
+    -- the run is at a cut point there
+    (he0 : Cut k)
     -- the two sides' worlds at the start (CUT-WORLD-AHEAD)
     (ahead : AheadX (Xa runtime prog tbl) (BeamcProofs.CertCheck.BootMax.s0 process a b) s0) :
     ∃ x, RelI (cutChecked (Xa runtime prog tbl) BeamcProofs.Sim.F0.AbiWitness.abiReal paths M

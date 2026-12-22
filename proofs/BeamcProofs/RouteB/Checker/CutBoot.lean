@@ -136,7 +136,7 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
       ok (opt_verify.VALID, ar'))
     {s0 : BeamcProofs.Sim.MachEv.State World} {f : Nat}
     (hf : f = X.func) (init : BeamcProofs.Sim.MachEv.Init X.arch mabi X.prog f s0)
-    {T : MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat} {W : SegCalls}
+    {T : MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : SegCalls}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {k : Nat × Nat} (hT : T.st k.1 = s0)
@@ -146,8 +146,8 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args))
     (hrg : EntryRegions X s0 (s0.m.regs X.arch.spReg) s0.proc.ctxAddr)
-    -- no empty step is left there: the state a traversal starts at
-    (he0 : k.2 = E k.1)
+    -- the run is at a cut point there
+    (he0 : Cut k)
     -- the two sides' worlds at the start (CUT-WORLD-AHEAD; from `BootOk` once it carries the pid and the mailbox)
     (ahead : AheadX X (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0) :
     ∃ x, RelI (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw Exit) x
@@ -470,7 +470,7 @@ theorem bootAt_cut_ctx {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
       ok (opt_verify.VALID, ar'))
     {s0 : BeamcProofs.Sim.MachEv.State World} {f : Nat}
     (hf : f = X.func) (init : BeamcProofs.Sim.MachEv.Init X.arch mabi X.prog f s0)
-    {T : MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat} {W : SegCalls}
+    {T : MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : SegCalls}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {k : Nat × Nat} (hT : T.st k.1 = s0)
@@ -481,8 +481,8 @@ theorem bootAt_cut_ctx {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args))
     (hrg : EntryRegions X s0 (s0.m.regs X.arch.spReg) s0.proc.ctxAddr)
-    -- no empty step is left there: the state a traversal starts at
-    (he0 : k.2 = E k.1)
+    -- the run is at a cut point there
+    (he0 : Cut k)
     -- the two sides' worlds at the start (CUT-WORLD-AHEAD; from `BootOk` once it carries the pid and the mailbox)
     (ahead : AheadX X (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0) :
     ∃ x, RelI (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw Exit) x

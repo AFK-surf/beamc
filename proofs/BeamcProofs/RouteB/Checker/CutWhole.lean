@@ -276,7 +276,7 @@ def WTrace.trav {P : WProg World} {mabi : MachEv.Abi} (T : WTrace P mabi) (B : N
 structure WRun (P : WProg World) (mabi : MachEv.Abi) where
   T : WTrace P mabi
   B : Nat → Prop
-  Cut : Nat → Prop
+  Cut : Nat × Nat → Prop
   E : Nat → Nat
 
 /-- **A call returns** (reviewer B P1 on #2100): from the walk boundary `x` (a macro step's start,
@@ -290,18 +290,18 @@ def WRun.Returns {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (x : Na
     (∀ j, x.1 < j → j < kr → (R.T.st x.1).frames.length < (R.T.st j).frames.length) ∧
     (∀ j, j < kr → ∀ n, R.T.len = some n → j < n)
 
-/-- **An activation's traversal** (`MTrace.Trav` across calls; reviewer B P1 on #2100): the
+/-- **An activation's traversal** (`MTrace.ATrav` for the whole program; reviewer B P1 on #2100): the
 boundary `k` is `i` walk steps of the activation from the cut point `k0`: a hop in the frame that
-stays within it (`CutChecked.Within`: past no cut point), or a call step that skips the callee's run and lands where the callee
+passes no cut point (a position, `MTrace.ATrav`), or a call step that skips the callee's run and lands where the callee
 returns (`Returns`). It binds the traversal `k0` of the prophecies to the trajectory on every
 piece, including a piece from a resume point. -/
 inductive WRun.ATrav {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (k0 : Nat) :
     Nat → Nat × Nat → Prop
-  | start {x : Nat × Nat} : x.1 = k0 → x.2 = R.E k0 → R.Cut k0 → R.B k0 → R.ATrav k0 0 x
+  | start {x : Nat × Nat} : x.1 = k0 → R.Cut x → R.B k0 → R.ATrav k0 0 x
   | hop {i : Nat} {x x' : Nat × Nat} {evs : List (semM P mabi).Ev} : R.ATrav k0 i x →
-      R.T.hop R.B R.E x evs x' → BeamcProofs.CertCheck.CutChecked.Within R.Cut R.E x' → R.ATrav k0 (i + 1) x'
+      R.T.hop R.B R.E x evs x' → ¬ R.Cut x' → R.ATrav k0 (i + 1) x'
   | call {i : Nat} {x : Nat × Nat} {kr : Nat} : R.ATrav k0 i x → R.Returns x kr →
-      BeamcProofs.CertCheck.CutChecked.Within R.Cut R.E (kr, 0) →
+      ¬ R.Cut (kr, 0) →
       R.ATrav k0 (i + 1) (kr, 0)
 
 /-- **The whole program's fixed-trace semantics** (`semOfTrace`): the lowered source against the
@@ -447,7 +447,7 @@ structure Kont (World : Type) where
 `kc` and the callee's return at `kr` are one activation step. -/
 theorem atrav_resume {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) {k0 n : Nat}
     {kc : Nat × Nat} {kr : Nat} (h : R.ATrav k0 n kc) (hr : R.Returns kc kr)
-    (hw : BeamcProofs.CertCheck.CutChecked.Within R.Cut R.E (kr, 0)) :
+    (hw : ¬ R.Cut (kr, 0)) :
     R.ATrav k0 (n + 1) (kr, 0) :=
   .call h hr hw
 
@@ -510,7 +510,7 @@ def WContract {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
     (σs : State World) (k : Nat × Nat) : Prop :=
   match dec n with
   | some (.cut g c) =>
-      g < P.nfun ∧ (R.Cut k.1 ∧ k.2 = R.E k.1) ∧
+      g < P.nfun ∧ R.Cut k ∧
         ∃ eC pin ks, CutContract (P.X g) eC pin c σs (R.T.st k.1) ∧ Stack ks σs (R.T.st k.1)
   | some (.resume g c ch) =>
       WCut.resume g c ch ∈ resumes P ∧
@@ -767,8 +767,8 @@ theorem rankOb_whole (P : WProg World) (mabi : MachEv.Abi)
 `|ch|`, which reads only the choices before it. -/
 theorem startInv_whole (P : WProg World) (mabi : MachEv.Abi)
     (R : WRun P mabi) (Stack : List (Kont World) → State World → MachEv.State World → Prop)
-    (hCB : ∀ j, R.Cut j → R.B j)
-    (hstart : ∀ g eC pin c σs (k : Nat × Nat), R.Cut k.1 →
+    (hCB : ∀ x, R.Cut x → R.B x.1)
+    (hstart : ∀ g eC pin c σs (k : Nat × Nat), R.Cut k →
       CutContract (P.X g) eC pin c σs (R.T.st k.1) →
       ∀ π, Inv (P.X g) eC pin (P.cm g k.1) (P.ma g k.1) (P.pw g k.1) (P.W g) c π 0 σs (R.T.st k.1))
     (n : Nat) (σs : State World) (k : Nat × Nat)
@@ -784,8 +784,8 @@ theorem startInv_whole (P : WProg World) (mabi : MachEv.Abi)
   | some w =>
     cases w with
     | cut g c =>
-      rintro ⟨-, ⟨hcut, he⟩, eC, pin, ks, h, hk⟩
-      exact ⟨k.1, eC, pin, ks, .start rfl he hcut (hCB _ hcut), hstart g eC pin c σs k hcut h π, hk⟩
+      rintro ⟨-, hcut, eC, pin, ks, h, hk⟩
+      exact ⟨k.1, eC, pin, ks, .start rfl hcut (hCB _ hcut), hstart g eC pin c σs k hcut h π, hk⟩
     | resume g c ch =>
       rintro ⟨-, k0, eC, pin, ks, ha, h, hk⟩
       refine ⟨k0, eC, pin, ks, by simpa using ha, inv_congr h (fun j hj => ?_), hk⟩
@@ -1149,8 +1149,8 @@ theorem startOb_whole (P : WProg World) (mabi : MachEv.Abi)
     (R : WRun P mabi) (Stack : List (Kont World) → State World → MachEv.State World → Prop)
     (len : ∀ g p, p ∈ P.paths g → 0 < p.shape.len)
     (lastNoCall : ∀ g p, p ∈ P.paths g → (P.kind g p (p.shape.len - 1) ≠ .call ∧ P.kind g p (p.shape.len - 1) ≠ .rtcall))
-    (hCB : ∀ j, R.Cut j → R.B j)
-    (hstart : ∀ g eC pin c σs (k : Nat × Nat), R.Cut k.1 →
+    (hCB : ∀ x, R.Cut x → R.B x.1)
+    (hstart : ∀ g eC pin c σs (k : Nat × Nat), R.Cut k →
       CutContract (P.X g) eC pin c σs (R.T.st k.1) →
       ∀ π, Inv (P.X g) eC pin (P.cm g k.1) (P.ma g k.1) (P.pw g k.1) (P.W g) c π 0 σs (R.T.st k.1))
     (hleave : ∀ g eC pin c σs σt, g < P.nfun → CutContract (P.X g) eC pin c σs σt →
@@ -1228,11 +1228,11 @@ def StepW (P : WProg World) (mabi : MachEv.Abi)
         (if p.shape.src i then (semW P mabi R).SrcPlus σs evs σs'
          else σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k) ∧
         (if i + 1 < p.shape.len then
-          BeamcProofs.CertCheck.CutChecked.Within R.Cut R.E k' ∧
+          ¬ R.Cut k' ∧
           ∃ eC' pin', Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
               (push π i (p.choice i)) (i + 1) σs' (R.T.st k'.1) ∧
             Stack ks σs' (R.T.st k'.1)
-         else (R.Cut k'.1 ∧ k'.2 = R.E k'.1) ∧ ∃ eC' pin', CutContract (P.X g) eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
+         else R.Cut k' ∧ ∃ eC' pin', CutContract (P.X g) eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
             Stack ks σs' (R.T.st k'.1))) ∧
       (P.kind g p i = .call ∨ P.kind g p i = .tail → ∃ h σs' evs, h < P.nfun ∧
         (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
@@ -1620,7 +1620,7 @@ theorem stepOb_whole (P : WProg World) (mabi : MachEv.Abi)
   have nextInv : ∀ σs' b eC' pin', b = p.choice (s + i) →
       Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) p0.shape.startCut
         (push (splice p0 s π) (s + i) (p.choice (s + i))) (s + i + 1) σs' (R.T.st σt'.1) →
-      Stack ks σs' (R.T.st σt'.1) → BeamcProofs.CertCheck.CutChecked.Within R.Cut R.E σt' →
+      Stack ks σs' (R.T.st σt'.1) → ¬ R.Cut σt' →
       (wholeChecked P mabi R Stack).Inv (startOf g p0 s) (push π i b) (i + 1) σs' σt' := by
     intro σs' b eC' pin' hb hI' hks' hnc
     refine (whole_inv_iff P mabi R Stack g p0 s _ (i + 1) σs' σt').mpr
@@ -1868,8 +1868,8 @@ theorem cutPremises_whole (P : WProg World) (mabi : MachEv.Abi)
       (∀ j ≤ i, p.choice j = q.choice j) →
       p.shape.src i = q.shape.src i ∧ (i + 1 = p.shape.len ↔ i + 1 = q.shape.len) ∧
         (i + 1 = p.shape.len → p.shape.endCut = q.shape.endCut))
-    (hCB : ∀ j, R.Cut j → R.B j)
-    (hstart : ∀ g eC pin c σs (k : Nat × Nat), R.Cut k.1 →
+    (hCB : ∀ x, R.Cut x → R.B x.1)
+    (hstart : ∀ g eC pin c σs (k : Nat × Nat), R.Cut k →
       CutContract (P.X g) eC pin c σs (R.T.st k.1) →
       ∀ π, Inv (P.X g) eC pin (P.cm g k.1) (P.ma g k.1) (P.pw g k.1) (P.W g) c π 0 σs (R.T.st k.1))
     (hleave : ∀ g eC pin c σs σt, g < P.nfun → CutContract (P.X g) eC pin c σs σt →
@@ -2134,8 +2134,8 @@ theorem cutPremises_of_trace (P : WProg World) (mabi : MachEv.Abi)
       (∀ j ≤ i, p.choice j = q.choice j) →
       p.shape.src i = q.shape.src i ∧ (i + 1 = p.shape.len ↔ i + 1 = q.shape.len) ∧
         (i + 1 = p.shape.len → p.shape.endCut = q.shape.endCut))
-    (hCB : ∀ j, R.Cut j → R.B j)
-    (hstart : ∀ g eC pin c σs (k : Nat × Nat), R.Cut k.1 →
+    (hCB : ∀ x, R.Cut x → R.B x.1)
+    (hstart : ∀ g eC pin c σs (k : Nat × Nat), R.Cut k →
       CutContract (P.X g) eC pin c σs (R.T.st k.1) →
       ∀ π, Inv (P.X g) eC pin (P.cm g k.1) (P.ma g k.1) (P.pw g k.1) (P.W g) c π 0 σs (R.T.st k.1))
     (hleave : ∀ g eC pin c σs σt, g < P.nfun → CutContract (P.X g) eC pin c σs σt →

@@ -165,13 +165,13 @@ theorem bootAt_cutCtxOf
       process args)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step E.runtime E.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args))
-    {T : MTrace (cutCtxOf E p t g d) BeamcProofs.Sim.F0.AbiWitness.abiReal} {B Cut : Nat → Prop}
+    {T : MTrace (cutCtxOf E p t g d) BeamcProofs.Sim.F0.AbiWitness.abiReal} {B : Nat → Prop} {Cut : Nat × Nat → Prop}
     {Ep : Nat → Nat} {W : SegCalls}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {k : Nat × Nat} (hT : T.st k.1 = s0)
-    -- no empty step is left there: the state a traversal starts at
-    (he0 : k.2 = Ep k.1)
+    -- the run is at a cut point there
+    (he0 : Cut k)
     -- the two sides' worlds at the start (CUT-WORLD-AHEAD)
     (ahead : AheadX (cutCtxOf E p t g d) (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0) :
     ∃ x, RelI (cutChecked (cutCtxOf E p t g d) BeamcProofs.Sim.F0.AbiWitness.abiReal paths M

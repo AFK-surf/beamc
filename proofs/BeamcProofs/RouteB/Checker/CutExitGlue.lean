@@ -52,7 +52,7 @@ def ExitRel (X : CutCtx World) (mabi : MachEv.Abi) (σs : State World)
 
 /-- **CUT-P-EXIT-FINAL**: with `ExitRel`, an exit is final on the target side. -/
 theorem exitFinal_exitRel {X : CutCtx World} {mabi : MachEv.Abi} {paths : List CPath} {M : Nat}
-    {cutRank : Nat → Nat} {T : MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat} {W : SegCalls}
+    {cutRank : Nat → Nat} {T : MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : SegCalls}
     {cm : Nat → Aeneas.Std.Usize → Nat → Nat → Option Memory}
     {ma : Nat → Aeneas.Std.Usize → Nat → Option Memory}
     {pw : Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} :
@@ -69,7 +69,7 @@ def EndsObT {X : CutCtx World} {mabi : MachEv.Abi} {T : MTrace X mabi} {B : Nat 
 /-- The ends of the related states other than an exit: a path index (`Inv`) and a cut's contract.
 (Named premise of `endsOb_exitRel`; its parts are listed in `RULES.md` under CUT-P-ENDS.) -/
 def EndsAtRunning (X : CutCtx World) (mabi : MachEv.Abi) (paths : List CPath) (M : Nat)
-    (cutRank : Nat → Nat) (T : MTrace X mabi) (B Cut : Nat → Prop) (E : Nat → Nat) (W : SegCalls)
+    (cutRank : Nat → Nat) (T : MTrace X mabi) (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (W : SegCalls)
     (cm : Nat → Aeneas.Std.Usize → Nat → Nat → Option Memory)
     (ma : Nat → Aeneas.Std.Usize → Nat → Option Memory)
     (pw : Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.Rets) : Prop :=
@@ -78,7 +78,7 @@ def EndsAtRunning (X : CutCtx World) (mabi : MachEv.Abi) (paths : List CPath) (M
 
 /-- **`ends` from `EndsAtRunning`**: at the exit index the ends are `ExitRel`'s own. -/
 theorem endsOb_exitRel {X : CutCtx World} {mabi : MachEv.Abi} {paths : List CPath} {M : Nat}
-    {cutRank : Nat → Nat} {T : MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat} {W : SegCalls}
+    {cutRank : Nat → Nat} {T : MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : SegCalls}
     {cm : Nat → Aeneas.Std.Usize → Nat → Nat → Option Memory}
     {ma : Nat → Aeneas.Std.Usize → Nat → Option Memory}
     {pw : Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.Rets}
