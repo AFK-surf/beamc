@@ -235,12 +235,22 @@ fn quiet(p: &mut Process, key: &str, thunk: *const (), args: [u64; 3], events: &
     };
     let top = p.ctx.heap_top as usize;
     let (young, parts) = (heap(p, top), HeapParts::now(p));
+    let overflow_registers = |p: &Process| (abi::CTX_X_REG_COUNT..abi::CTX_X_MAX_ARGS).map(|i| p.x(i).0).collect::<Vec<_>>();
+    // Each holds a number of its own, no pointer: a collection has nothing to move there.
+    for i in abi::CTX_X_REG_COUNT..abi::CTX_X_MAX_ARGS {
+        p.set_x(i, Eterm::small(i as i64));
+    }
+    let registers = overflow_registers(p);
     let (result, seen) = observe_naming(p, |p| call(p, thunk, args));
     if !row.collects {
         assert_eq!(p.heap.young.start() as usize, young.0, "{key} collects nothing and has another young heap");
         assert!(p.ctx.heap_top as usize >= top);
         assert!(heap(p, top) == young, "{key} collects nothing and changed the young heap");
         assert_eq!(HeapParts::now(p).lost_since(&parts), [""; 0], "{key} collects nothing");
+    }
+    // (`RowSat.21`; `ApplyFun` alone writes there, its captures: `bufWrites`.)
+    if key != "ApplyFun" {
+        assert!(overflow_registers(p) == registers, "{key} changed the overflow registers");
     }
     for item in &seen.changed {
         if !changed.contains(item) {
@@ -1117,16 +1127,21 @@ fn a_pending_exit_stays() {
 }
 
 /// A heap that has all of its parts: an old block, fragments attached and queued, an overflow fragment,
-/// survivors of a collection that did not fit, and binaries of each.
+/// survivors of a collection that did not fit, and binaries of each, one of them appended to in place.
 fn every_part(p: &mut Process) {
-    let gc = beamrt_gc_alloc_thunk as *const ();
     let binary = |p: &mut Process, byte| heap::make_binary(p, &[byte; 300]);
     let old = [binary(p, 1), Eterm::small(1)];
     let old = heap::make_list(p, &old);
     p.dict.put(crate::atom!("old"), old);
     for _ in 0..3 {
-        call(p, gc, [p.heap_free() as u64 + 1, 0, 0]);
+        call(p, beamrt_gc_alloc_thunk as *const (), [p.heap_free() as u64 + 1, 0, 0]);
     }
+    // More than twice what was live after the collection before, and no room asked for: the copy spills, and
+    // is not tried again.
+    let list = heap::make_list(p, &[Eterm::small(5); 20_000]);
+    p.dict.put(crate::atom!("survives"), list);
+    crate::gc::collect(p, 0, false);
+    assert!(!p.heap.survivors.is_empty());
     for (i, key) in [(2, crate::atom!("message")), (3, crate::atom!("queued"))] {
         let message = [binary(p, i), Eterm::small(i.into())];
         let message = heap::make_tuple(p, &message);
@@ -1138,9 +1153,29 @@ fn every_part(p: &mut Process) {
             p.mbox.push(OwnedTerm::copy_of(message), false);
         }
     }
+    // The first append makes a binary with room, the second is in place: the first term's binary has more
+    // bytes than it was made with.
+    let mut grown = p.dict.get(crate::atom!("message")).unwrap().tuple_elems()[0];
+    let mut places = Vec::new();
+    for byte in [4, 5] {
+        grown = crate::binary::bs_create(p, &[whole_binary(grown), one_byte(byte)]).ok().unwrap();
+        places.push(grown.word(1));
+    }
+    assert_eq!(places[0], places[1]);
+    p.dict.put(crate::atom!("grown"), grown);
     let room = p.heap_free();
     let list = heap::make_list(p, &vec![Eterm::NIL; room / 2 + 1]);
     p.dict.put(crate::atom!("overflow"), list);
+}
+
+fn whole_binary(value: Eterm) -> crate::binary::BsSegment {
+    let size = crate::atom!("all").0;
+    crate::binary::BsSegment { kind: crate::binary::BS_BINARY, flags: crate::binary::BS_FLAG_DEFAULT_SIZE, value: value.0, size, unit: 8, _pad: 0 }
+}
+
+fn one_byte(value: i64) -> crate::binary::BsSegment {
+    let (value, size) = (Eterm::small(value).0, Eterm::small(8).0);
+    crate::binary::BsSegment { kind: crate::binary::BS_INTEGER, flags: 0, value, size, unit: 1, _pad: 0 }
 }
 
 /// `ReprKept` and `HeapView.Le` of `RowSat.14.else` outside the young heap, and `RowSat.19`, `.20`: a call that
@@ -1152,10 +1187,17 @@ fn a_call_that_does_not_collect_keeps_the_heap() {
         let other = furnish(p);
         signals_waiting(p, other);
         every_part(p);
-        let kinds = ["a binary", "a heap fragment", "a queued message", "an overflow fragment", "the old heap"];
+        let kinds = ["a binary", "a fragment of survivors", "a heap fragment", "a queued message", "an overflow fragment", "the old heap"];
         assert_eq!(HeapParts::now(p).kinds(), kinds);
+        for i in abi::CTX_X_REG_COUNT..abi::CTX_X_MAX_ARGS {
+            p.set_x(i, Eterm::small(i as i64));
+        }
         // Each part changed by itself is the one reported.
         let whole = HeapParts::now(p);
+        let mut controlled: Vec<_> = whole.places().into_iter().map(|(what, _)| what).collect();
+        controlled.sort();
+        controlled.dedup();
+        assert_eq!(controlled, kinds);
         for (what, at) in whole.places() {
             let word = at as *mut u64;
             // SAFETY: a word of the process's heap, or of the bytes of a binary; it is put back.
@@ -1170,6 +1212,11 @@ fn a_call_that_does_not_collect_keeps_the_heap() {
         p.ctx.set_heap_limit(usize::MAX as *mut u64);
         assert!(!whole.overlaps(p).is_empty());
         p.ctx.set_heap_limit(limit);
+        // A literal area, apart from all of them, for the calls below.
+        static AREA: [u64; 4] = [0; 4];
+        heap::register_literal_area(AREA.as_ptr() as usize, 32);
+        assert_eq!(whole.overlaps(p), [""; 0]);
+        assert!(heap::literal_areas().contains(&(AREA.as_ptr() as usize, AREA.as_ptr() as usize + 32)));
 
         let queued = p.mbox.peek().unwrap();
         let held = p.dict.get(crate::atom!("old")).unwrap();
@@ -1194,6 +1241,16 @@ fn a_call_that_does_not_collect_keeps_the_heap() {
             quiet(p, key, thunk, args, events, changed);
         }
         raised(p);
+        // A look that takes a message from the signals collects nothing either. (No killing one: with that and
+        // nothing to look at the process would end.)
+        clear_signals(p);
+        let message = p.dict.get(crate::atom!("message")).unwrap();
+        scheduler::send(None, p.pid(), message, false).ok().unwrap();
+        let parts = HeapParts::now(p);
+        let (_, seen) = observe_naming(p, |p| call(p, beamrt_recv_peek_thunk as *const (), [0; 3]));
+        assert!(seen.changed.contains(&"mailbox"), "{:?}", seen.changed);
+        assert_eq!(HeapParts::now(p).lost_since(&parts), [""; 0]);
+        signals_waiting(p, other);
         // A collection moves what it finds in all of them, and leaves it apart.
         let before = show(held);
         for major in [false, true] {
@@ -1204,6 +1261,12 @@ fn a_call_that_does_not_collect_keeps_the_heap() {
             assert_eq!(show(p.dict.get(crate::atom!("old")).unwrap()), before);
             clear_mailbox(p);
         }
+        // One that is not apart is noticed. (Last, as an area stays registered.)
+        let parts = HeapParts::now(p);
+        let (_, at) = parts.places()[0];
+        assert_eq!(parts.overlaps(p), [""; 0]);
+        heap::register_literal_area(at, 8);
+        assert_eq!(parts.overlaps(p).len(), 1);
     });
 }
 
@@ -1235,10 +1298,22 @@ fn an_exit_taken_in_a_call_ends_the_process_there() {
         p.dict.put(Eterm::OK, list);
         assert!(p.gc_wanted() && p.pending_exit.is_none());
     }
-    let cases: [(&str, Body); 10] = [
+    let cases: [(&str, Body); 12] = [
         ("Yield", |p| {
             kill(p);
             call(p, beamrt_yield_thunk as *const (), [0; 3]);
+        }),
+        ("Yield, pending before", |p| {
+            kill(p);
+            scheduler::fetch_signals(p);
+            assert!(p.pending_exit.is_some());
+            call(p, beamrt_yield_thunk as *const (), [0; 3]);
+        }),
+        ("RecvWait, pending before", |p| {
+            kill(p);
+            scheduler::fetch_signals(p);
+            assert!(p.pending_exit.is_some());
+            call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(600_000).0, 0, 0]);
         }),
         ("RecvPeek", |p| {
             kill(p);
@@ -1652,12 +1727,12 @@ fn a_wait_polls_again_as_it_was_asked() {
             set(&seen.after) - set(&seen.before)
         };
         looked_at(p);
-        let time = Eterm::small(60).0;
+        let time = Eterm::small(300).0;
         let (_, undisturbed) = observe_naming(p, |p| call(p, beamrt_recv_wait_thunk as *const (), [time, 1, 0]));
         looked_at(p);
         let start = std::time::Instant::now();
         let (answer, seen) = wait(p, time, 1);
-        assert!(start.elapsed().as_millis() >= 60);
+        assert!(start.elapsed().as_millis() >= 300);
         assert_eq!((answer, &seen.events), (1, &vec![out(), out()]));
         assert_eq!(generations(&seen), generations(&undisturbed));
         // (The sender ends meanwhile: `spawned` has the number of living processes, too.)
