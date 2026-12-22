@@ -244,8 +244,8 @@ def operandsOf (op : Nat) (args : List beam.BeamArg) : List beam.BeamArg :=
   (args.drop (startOf op)).take (args.length - 1 - startOf op)
 
 /-- The rows of the six BIF opcodes differ in the loop that reads the operands. -/
-private theorem row_parts {Error : Type} {self : FnLift} {input : LiftInput} {args : alloc.vec.Vec beam.BeamArg} {start : Usize}
-    {first : Eff} {loop : Eff → Usize → Result Eff} {e0 : Eff} (one : 1 ≤ start.val)
+private theorem row_parts {Error : Type} {self : FnLift} {input : LiftInput} {args : alloc.vec.Vec beam.BeamArg}
+    {start : Usize} {first : Eff} {loop : Eff → Usize → Result Eff} {e0 : Eff} (one : 1 ≤ start.val)
     (keeps : ∀ e k e', loop e k = ok e' → LiftBifFields.fieldsOf e' = LiftBifFields.fieldsOf e)
     (run : (do
       let ba ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) args 0#usize
