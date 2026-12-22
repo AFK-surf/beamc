@@ -148,7 +148,7 @@ theorem trap_current {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : St
         have := BeamcProofs.CertCheck.SegprodTrace.call_opAt ca hfn' hp
         rw [hop] at this
         have e : ca.op = .Trap := (Option.some.inj this).symm
-        rcases BeamcProofs.CertCheck.SegprodTrace.goto_op ca hr with ⟨l, h⟩ | ⟨l, h⟩ | ⟨_, l, h⟩ | ⟨_, _, h⟩ <;>
+        rcases BeamcProofs.CertCheck.SegprodTrace.goto_op ca hr with ⟨l, h⟩ | ⟨l, h⟩ | ⟨_, l, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;>
           (rw [e] at h; cases h)
     · exfalso
       rcases BeamcProofs.RouteB.Checker.MidState.tailAt_op hfn' tl with ⟨n, h⟩ | ⟨r, h⟩ <;>

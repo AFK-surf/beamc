@@ -192,7 +192,7 @@ theorem called_of_pos {mabi : MachEv.Abi} {s0 : MachEv.State World} (hP : Produc
     have hop : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some ca.op := call_opAt ca hfn hp
     unfold MachEv.AbiTable.calleeAt at hc
     rw [hop] at hc
-    rcases goto_op ca hr with ⟨l, h⟩ | ⟨l, h⟩ | ⟨_, l, h⟩ | ⟨_, _, h⟩ <;> (rw [h] at hc; simp at hc)
+    rcases goto_op ca hr with ⟨l, h⟩ | ⟨l, h⟩ | ⟨_, l, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> (rw [h] at hc; simp at hc)
   · refine ⟨hlt, ci, hs, j, ca, hj, hC, hp, fun l hl => ?_⟩
     have hop : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some ca.op := call_opAt ca hfn hp.symm
     unfold MachEv.AbiTable.calleeAt at hc

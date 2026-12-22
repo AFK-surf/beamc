@@ -85,7 +85,7 @@ theorem jcc_none_stuck {mabi : MachEv.Abi} {s s' : MachEv.State World} {tr : Bea
 
 /-- **`AbsorbedAt` where the run steps** (a finite run too): `Label` and `Jmp` go where the producer goes on; a folded
 check goes on when it is not taken and is an unwinding jump when it is; no other op but a
-resolver's `CallInd` is absorbed (`goto_op`). `indirect`: the function's `CallInd`s come back at the
+resolver's `CmpRI` and `CallInd` is absorbed (`goto_op`). `indirect`: the function's `CallInd`s come back at the
 next op (each is the last op of a resolver's call, so its target is `beamc_xret`); `folded`: no
 segment pushed a step at a folded check. -/
 theorem absorbedAt_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
@@ -102,7 +102,7 @@ theorem absorbedAt_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
   have hst := τ.step i hin
   have hfn' : P.prog.funcs[(τ.st i).func]? = some (P.W g).mf.ops.val := by rw [hf]; exact hfn
   have hop : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some ca.op := call_opAt ca hfn' hp
-  rcases goto_op ca hr with ⟨l, hl⟩ | ⟨l, hl⟩ | ⟨c, l, hl⟩ | ⟨reg, n, hl⟩
+  rcases goto_op ca hr with ⟨l, hl⟩ | ⟨l, hl⟩ | ⟨c, l, hl⟩ | ⟨reg, n, hl⟩ | ⟨reg, imm, hl⟩
   · obtain ⟨-, e, -⟩ := absorb_label_step ca hr hl hst hop hp
     left
     rw [e]
@@ -129,6 +129,11 @@ theorem absorbedAt_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
   · rw [hl] at hop
     obtain ⟨h1, h2⟩ := indirect reg n hf hop
     exact .inl ⟨h1, by rw [h2, hp, callInd_goto ca hr hl]⟩
+  · rw [hl] at hop
+    obtain ⟨-, e⟩ := BeamcProofs.RouteB.E2.step_cmpRI hop hst
+    left
+    rw [e]
+    exact ⟨hf, by simp [MState.adv, MState.setFlags, hp, cmpRI_goto ca hr hl]⟩
 
 /-- **`AbsorbedStep` of a followed infinite run** (`absorbedAt_of` at every position). -/
 theorem absorbedStep_of {mabi : MachEv.Abi} {s0 : MachEv.State World}

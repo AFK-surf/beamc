@@ -90,7 +90,7 @@ theorem reach_upto {st : Nat → MachEv.State World} {g j : Nat}
       have hop : opOf P (st k) = some ca.op := call_opAt ca (by rw [hf]; exact hfn) hp
       intro ht
       have e : ca.op = .Trap := Option.some.inj (hop.symm.trans ht)
-      rcases goto_op ca hr with ⟨l, h⟩ | ⟨l, h⟩ | ⟨_, l, h⟩ | ⟨_, _, h⟩ <;> (rw [e] at h; cases h)
+      rcases goto_op ca hr with ⟨l, h⟩ | ⟨l, h⟩ | ⟨_, l, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> (rw [e] at h; cases h)
 
 /-- **The boundary `k` is a position of a function's walk**, whose current call is no `Trap`'s
 (`no_trap_call`). The other fields are `later_of_tgtPc`'s premises, asked of the steps before `n` only. -/

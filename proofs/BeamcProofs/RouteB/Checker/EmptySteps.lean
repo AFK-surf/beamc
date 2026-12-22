@@ -15,7 +15,9 @@ the traversal is defined with `E`, so `E` cannot be read off it. From the produc
   itself, empty when the machine is at the `Label`. So a path that arrives at a cut has one step left there (`arr`),
   if the step that brought the machine to the `Label` was another walk step's. It was the `End Edge` itself after a
   `Jmp` to the cut, and when only absorbed ops lay between the last boundary and the `Label`;
-* the tail resolver's three steps each move the machine, and every other call pushes one step.
+* the tail resolver's three steps each move the machine. The non-tail resolver pushes its `Barrier` only: the producer
+  goes over its `CmpRI`, `Jcc` and `CallInd` without a step (BIFCMP-ROW-TRUSTED (a), #2108), so past the window
+  (`AfterWindow`) no step of it is left. Every other call pushes one step.
 
 The entry of a callee and the boot start a path: nothing arrives there. The unwinding relation has no empty steps.
 -/

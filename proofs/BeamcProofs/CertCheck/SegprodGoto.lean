@@ -3,8 +3,8 @@ import BeamcProofs.CertCheck.SegprodLink
 /-!
 # The ops the producer goes over without a step (MACRO-FACTS; LV)
 
-`one_op` returns `Goto` at four ops only: a `Label`, a `Jmp`, a `Jcc` (the folded check, or a cold
-stub) and a resolver's `CallInd` (`goto_op`). Every other op gives a step, ends the walk of its
+`one_op` returns `Goto` at five ops only: a `Label`, a `Jmp`, a `Jcc` (the folded check, or a cold
+stub) and a resolver's `CmpRI` and `CallInd` (`goto_op`). Every other op gives a step, ends the walk of its
 path, or is refused. Peeled like `SegprodLink.one_op_lk`.
 -/
 
@@ -169,17 +169,32 @@ theorem one_op_ng_CmpRR {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
   ng_auto
 
 set_option maxHeartbeats 1000000 in
-theorem one_op_ng_CmpRI {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+/-- The resolver's own `CmpRI cret, 0` gives no step and goes on at the next op; any other `CmpRI` gives a step. -/
+theorem one_op_goto_CmpRI {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
     {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
     {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CmpRI x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
-    ∀ q, r ≠ .Ok (.Goto q) := by
+    ∀ q, r = .Ok (.Goto q) → q.val = pos.val + 1 := by
   unfold mach_verify.segprod.one_op at h
   simp only at h
-  ng_auto
+  repeat' (first
+    | (have e := Result.ok_injective h
+       simp only [Prod.mk.injEq] at e
+       obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
+       intro q hq
+       first
+         | (cases hq; done)
+         | (cases hq; exact BeamcProofs.Ssa.add1_ok _ _ (by assumption)))
+    | (rw [bind_eq_ok] at h
+       obtain ⟨x, hx, h⟩ := h
+       try simp only [uncurry_eq] at h)
+    | (split at h <;> try subst_vars)
+    | (simp only [uncurry_eq] at h)
+    | (simp only at h)
+    | (dsimp only at h))
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_ng_SetCC {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -471,7 +486,7 @@ theorem one_op_ng_FloatCmp {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
 theorem goto_op {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
     {atoms : Slice String} (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.Goto q)) :
     (∃ l, c.op = .Label l) ∨ (∃ l, c.op = .Jmp l) ∨ (∃ cond l, c.op = .Jcc cond l) ∨
-      ∃ reg sp, c.op = .CallInd reg sp := by
+      (∃ reg sp, c.op = .CallInd reg sp) ∨ ∃ reg imm, c.op = .CmpRI reg imm := by
   have h := c.eq
   rw [hr] at h
   generalize hop : c.op = op at h
@@ -487,7 +502,7 @@ theorem goto_op {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 �
   · exact absurd rfl (one_op_ng_MulOvf h q)
   · exact absurd rfl (one_op_ng_Shift h q)
   · exact absurd rfl (one_op_ng_CmpRR h q)
-  · exact absurd rfl (one_op_ng_CmpRI h q)
+  · exact .inr (.inr (.inr (.inr ⟨_, _, rfl⟩)))
   · exact absurd rfl (one_op_ng_SetCC h q)
   · exact .inr (.inl ⟨_, rfl⟩)
   · exact .inr (.inr (.inl ⟨_, _, rfl⟩))
@@ -502,7 +517,7 @@ theorem goto_op {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 �
   · exact absurd rfl (one_op_ng_Trap h q)
   · exact absurd rfl (one_op_ng_LeaSym h q)
   · exact absurd rfl (one_op_ng_PrimDesc h q)
-  · exact .inr (.inr (.inr ⟨_, _, rfl⟩))
+  · exact .inr (.inr (.inr (.inl ⟨_, _, rfl⟩)))
   · exact absurd rfl (one_op_ng_TailJmpInd h q)
   · exact absurd rfl (one_op_ng_LoadIdx h q)
   · exact absurd rfl (one_op_ng_Bswap h q)
@@ -513,6 +528,14 @@ theorem goto_op {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 �
   · exact absurd rfl (one_op_ng_IntToFloat h q)
   · exact absurd rfl (one_op_ng_FloatToInt h q)
   · exact absurd rfl (one_op_ng_FloatCmp h q)
+
+/-- **A resolver's `CmpRI` goes on at the next op.** -/
+theorem cmpRI_goto {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
+    {atoms : Slice String} (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.Goto q))
+    {reg : U8} {imm : I32} (hop : c.op = .CmpRI reg imm) : q.val = c.pos.val + 1 := by
+  have h := c.eq
+  rw [hop] at h
+  exact one_op_goto_CmpRI h q hr
 
 /-- **A resolver's `CallInd` goes on at the next op.** -/
 theorem callInd_goto {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
