@@ -253,9 +253,11 @@ def CallAt (sp : Std.U32) (collects : Bool) (op : beamc_core.mach.MachOp) : Prop
   (∃ sym, op = .CallRt sym sp ∧ (sym = .Yield ∨ sym = .GcAlloc) ∧ collects = true) ∨
   ((∃ fr, op = .GrowStack fr) ∧ sp = opt_verify.seg.NONE)
 
-/-- An op of the stub after its call: a label, a restore, a jump. -/
+/-- An op of the stub after its call: a label, a restore into a register that is neither `sp` nor `ctx`,
+a jump. -/
 def PostOp (p : mach_verify.segprod.Prod) (op : beamc_core.mach.MachOp) : Prop :=
-  (∃ x, op = .Label x) ∨ (∃ d off, op = .Load d p.ri.sp off) ∨ ∃ l, op = .Jmp l
+  (∃ x, op = .Label x) ∨
+  (∃ d off, op = .Load d p.ri.sp off ∧ d.val ≠ p.ri.sp.val ∧ d.val ≠ p.ri.ctx.val) ∨ ∃ l, op = .Jmp l
 
 theorem rt_of_eq {sym : beamc_core.mach.RtSym}
     (h : mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq sym .Yield = ok true ∨
@@ -305,20 +307,50 @@ theorem callAt_of_scan {x y : mach_verify.segprod.StubScan} (hs : ScanStep p mf 
   | Jmp l => obtain ⟨hcl, -⟩ := hso; rw [hx] at hcl; cases hcl
   | _ => exact hso.elim
 
+/-- Along a scan, the saves' registers are neither `sp` nor `ctx`. -/
+theorem scanStep_saves_regs {x y : mach_verify.segprod.StubScan}
+    (h : Relation.ReflTransGen (ScanStep p mf frame) x y)
+    (hx : ∀ s ∈ x.saves.val, s.1.val ≠ p.ri.sp.val ∧ s.1.val ≠ p.ri.ctx.val) :
+    ∀ s ∈ y.saves.val, s.1.val ≠ p.ri.sp.val ∧ s.1.val ≠ p.ri.ctx.val := by
+  induction h with
+  | refl => exact hx
+  | tail _ hs ih => exact scan_saves_regs hs ih
+
+/-- The op after the call at a scan step, given that the restores so far (`y.loads`) are into registers
+other than `sp` and `ctx`. -/
 theorem postOp_of_scan {x y : mach_verify.segprod.StubScan} (hs : ScanStep p mf frame x y)
-    (hx : x.called = true) :
-    (∃ op, mf.ops.val[x.i.val]? = some op ∧ PostOp p op) ∧ y.sp = x.sp ∧ y.collects = x.collects := by
+    (hx : x.called = true)
+    (hreg : ∀ s ∈ y.loads.val, s.1.val ≠ p.ri.sp.val ∧ s.1.val ≠ p.ri.ctx.val) :
+    ∃ op, mf.ops.val[x.i.val]? = some op ∧ PostOp p op := by
+  obtain ⟨-, op, hop, hso⟩ := hs
+  cases op with
+  | Label l => exact ⟨_, hop, .inl ⟨l, rfl⟩⟩
+  | Load d b o =>
+    obtain ⟨-, rfl, hld, -⟩ := hso
+    have h := hreg (UScalar.cast .U32 d, o) (by rw [hld]; simp)
+    simp only [cast_u8_u32] at h
+    exact ⟨_, hop, .inr (.inl ⟨d, o, rfl, h.1, h.2⟩)⟩
+  | Jmp l => exact ⟨_, hop, .inr (.inr ⟨l, rfl⟩)⟩
+  | MovRR d s => obtain ⟨hcl, -⟩ := hso; rw [hx] at hcl; cases hcl
+  | MovRI d imm => obtain ⟨hcl, -⟩ := hso; rw [hx] at hcl; cases hcl
+  | Store src base off => obtain ⟨hcl, -⟩ := hso; rw [hx] at hcl; cases hcl
+  | CallRt sym safepoint => obtain ⟨hcl, -⟩ := hso; rw [hx] at hcl; cases hcl
+  | GrowStack fr => obtain ⟨hcl, -⟩ := hso; rw [hx] at hcl; cases hcl
+  | _ => exact hso.elim
+
+theorem scan_sp_step {x y : mach_verify.segprod.StubScan} (hs : ScanStep p mf frame x y)
+    (hx : x.called = true) : y.sp = x.sp ∧ y.collects = x.collects := by
   obtain ⟨-, op, hop, hso⟩ := hs
   cases op with
   | Label l =>
     obtain ⟨-, keep, -⟩ := hso
-    exact ⟨⟨_, hop, .inl ⟨l, rfl⟩⟩, keep.sp, keep.collects⟩
+    exact ⟨keep.sp, keep.collects⟩
   | Load d b o =>
-    obtain ⟨-, rfl, -, -, -, -, hco, -, -, hsp, -⟩ := hso
-    exact ⟨⟨_, hop, .inr (.inl ⟨d, o, rfl⟩)⟩, hsp, hco⟩
+    obtain ⟨-, -, -, -, -, -, hco, -, -, hsp, -⟩ := hso
+    exact ⟨hsp, hco⟩
   | Jmp l =>
     obtain ⟨-, -, -, -, hco, -, -, hsp, -⟩ := hso
-    exact ⟨⟨_, hop, .inr (.inr ⟨l, rfl⟩)⟩, hsp, hco⟩
+    exact ⟨hsp, hco⟩
   | MovRR d s => obtain ⟨hcl, -⟩ := hso; rw [hx] at hcl; cases hcl
   | MovRI d imm => obtain ⟨hcl, -⟩ := hso; rw [hx] at hcl; cases hcl
   | Store src base off => obtain ⟨hcl, -⟩ := hso; rw [hx] at hcl; cases hcl
@@ -334,7 +366,7 @@ theorem scan_sp_called {x y : mach_verify.segprod.StubScan}
   | refl => exact ⟨hx, rfl, rfl⟩
   | tail _ hs ih =>
     obtain ⟨h1, h2, h3⟩ := ih
-    obtain ⟨-, h4, h5⟩ := postOp_of_scan hs h1
+    obtain ⟨h4, h5⟩ := scan_sp_step hs h1
     exact ⟨scan_called_mono hs h1, h4.trans h2, h5.trans h3⟩
 
 theorem preScan_called {x y : mach_verify.segprod.StubScan}
@@ -430,9 +462,10 @@ theorem stub_post_state (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf
     obtain ⟨inv, hpcm⟩ := post_run hla hnone huniq hreg hp hld inv0 hc hpc
     rcases hm with e | ⟨k, l, e, hk⟩
     · have hopj : ∃ op, mf.ops.val[sc'.i.val]? = some op ∧ PostOp p op := by
-        rcases Relation.ReflTransGen.cases_head hr with rfl | ⟨x, hx, -⟩
+        rcases Relation.ReflTransGen.cases_head hr with rfl | ⟨x, hx⟩
         · exact ⟨_, hback, .inr (.inr ⟨back, rfl⟩)⟩
-        · exact (postOp_of_scan hx (postRun_called hp hc)).1
+        · refine postOp_of_scan hx.1 (postRun_called hp hc) fun s hs => hreg s ?_
+          exact (scanStep_loads hx.2).subset hs
       obtain ⟨op, h3, h4⟩ := hopj
       rw [e]
       exact ⟨sc', op, hr, by rw [hpcm]; exact h3, h4, .inl hpcm, hld, inv⟩
@@ -518,7 +551,8 @@ theorem scan_split {i0 : Std.Usize} {sc : mach_verify.segprod.StubScan} {back : 
     (hbn : back ≠ opt_verify.seg.NONE) :
     ∃ a b scE, Relation.ReflTransGen (PreScan p mf frame) (scan0 i0) a ∧ ScanStep p mf frame a b ∧
       a.called = false ∧ b.called = true ∧ Relation.ReflTransGen (ScanStep p mf frame) b scE ∧
-      scE.back = opt_verify.seg.NONE ∧ mf.ops.val[scE.i.val]? = some (.Jmp back) := by
+      scE.back = opt_verify.seg.NONE ∧ mf.ops.val[scE.i.val]? = some (.Jmp back) ∧
+      Relation.ReflTransGen (ScanStep p mf frame) scE sc := by
   rcases Relation.ReflTransGen.cases_tail h with e | ⟨scE, hE, hs⟩
   · rw [e] at hback; exact absurd hback.symm hbn
   obtain ⟨hEb, op, hop, hso⟩ := id hs
@@ -565,7 +599,7 @@ theorem scan_split {i0 : Std.Usize} {sc : mach_verify.segprod.StubScan} {back : 
         exact ⟨a, b, h1, h2, h3, h4, h5.tail hxy⟩
       | false => exact ⟨x, y, scan_pre_of_uncalled hx hxc, hxy, hxc, hc, .refl⟩
   obtain ⟨a, b, h1, h2, h3, h4, h5⟩ := split hE hEc
-  exact ⟨a, b, scE, h1, h2, h3, h4, h5, hEb, hop⟩
+  exact ⟨a, b, scE, h1, h2, h3, h4, h5, hEb, hop, .single hs⟩
 
 theorem label_at_of_get {l : Std.U32} {pos0 : Std.Usize}
     (h : p.label_pos.val[l.val]? = some pos0) : mach_verify.segprod.label_at p l = ok pos0 := by
@@ -596,7 +630,7 @@ theorem StubOp.not_jcc {op : beamc_core.mach.MachOp} (h : StubOp p op) (c l) : o
   rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ | h
   · rcases h with ⟨_, h⟩ | ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ <;> cases h
   · rcases h with ⟨_, h, -⟩ | ⟨⟨_, h⟩, -⟩ <;> cases h
-  · rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h
+  · rcases h with ⟨_, h⟩ | ⟨_, _, h, -⟩ | ⟨_, h⟩ <;> cases h
 
 /-- The trajectory steps over the runtime call to the op after it. -/
 def Resumes (ops : List beamc_core.mach.MachOp) (st : Nat → MState) (J : Nat) : Prop :=
@@ -612,9 +646,14 @@ theorem stub_comes_back (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf
       Local mf.ops.val st J → Resumes mf.ops.val st J →
       (∀ j, j ≤ J → j < N → ∃ op, mf.ops.val[(st j).pc]? = some op ∧ StubOp p op) ∧
       (N ≤ J → mf.ops.val[(st N).pc]? = some (.Label stub.back)) := by
-  obtain ⟨pos0, hpos, hnp, frame, -, -, i0, sc, hi0, hrun, -, hback, hbn, -⟩ := stub_at_spec hst
+  obtain ⟨pos0, hpos, hnp, frame, -, -, i0, sc, hi0, hrun, -, hback, hbn, -, -, -, -, -, -, hls, -⟩ :=
+    stub_at_spec hst
   -- split the scan at its call and at its last jump
-  obtain ⟨a, b, scE, hpre, hab, ha, hb, hrest, hE, hjmp⟩ := scan_split hrun hback hbn
+  obtain ⟨a, b, scE, hpre, hab, ha, hb, hrest, hE, hjmp, hEsc⟩ := scan_split hrun hback hbn
+  -- every restore is a save, and no save is of `sp` or `ctx`
+  have hreg : ∀ s ∈ scE.loads.val, s.1.val ≠ p.ri.sp.val ∧ s.1.val ≠ p.ri.ctx.val := fun s hs =>
+    scanStep_saves_regs hrun (fun _ h => absurd h (by simp [scan0, alloc.vec.Vec.new])) s
+      (hls s ((scanStep_loads hEsc).subset hs))
   obtain ⟨n1, H1⟩ := pre_track hpre
   have hEc := (scan_sp_called hrest hb).1
   obtain ⟨n2, H2⟩ := post_track hla hnone hrest hE hb
@@ -674,9 +713,10 @@ theorem stub_comes_back (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf
       have hpcm := postRun_pc hla hnone hp hb b0
       rcases hm with e | ⟨k, x, e, hk⟩
       · rw [e, hpcm]
-        rcases Relation.ReflTransGen.cases_head hr with rfl | ⟨x, hx, -⟩
+        rcases Relation.ReflTransGen.cases_head hr with rfl | ⟨x, hx⟩
         · exact ⟨_, hjmp, .inr (.inr (.inr (.inr ⟨_, rfl⟩)))⟩
-        · obtain ⟨op, h3, h4⟩ := (postOp_of_scan hx (postRun_called hp hb)).1
+        · obtain ⟨op, h3, h4⟩ := postOp_of_scan hx.1 (postRun_called hp hb)
+            fun s hs => hreg s ((scanStep_loads hx.2).subset hs)
           exact ⟨op, h3, .inr (.inr h4)⟩
       · rw [e]; exact ⟨_, hk, .inr (.inr (.inl ⟨x, rfl⟩))⟩
   · intro hN
