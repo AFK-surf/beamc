@@ -866,6 +866,39 @@ pub fn reg_leaves_ok(ar: &Arena, roles: &[u32]) -> bool {
     ok
 }
 
+/// `n` is not a `Literal` node, or names a literal of `lits`.
+fn lit_leaf_ok(n: Node, lits: &[u32]) -> bool {
+    if let Node::Literal(l) = n {
+        let mut found = false;
+        let mut j = 0;
+        while j < lits.len() {
+            if lits[j] == l {
+                found = true;
+            }
+            j += 1;
+        }
+        found
+    } else {
+        true
+    }
+}
+
+/// Every literal address `Literal(n)` of the arena is of `lits`, the literals the function's code
+/// takes the address of (LITS-IN). `certcheck_word::wexpand` interns `Literal(n)` for any source
+/// literal; one no code takes the address of has no symbol in the image, so no address, and its
+/// node would name a word that means nothing.
+pub fn lit_leaves_ok(ar: &Arena, lits: &[u32]) -> bool {
+    let mut ok = true;
+    let mut i = 0usize;
+    while i < ar.nodes.len() {
+        if !lit_leaf_ok(ar.nodes[i], lits) {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
 /// Every register a segment step writes is of `roles` (BAR-NC-KEEP, with `reg_leaves_ok`): the
 /// walk's register file only ever holds role registers, the ones a barrier's clobbers and the
 /// runtime row account for.
@@ -2436,6 +2469,22 @@ mod tests {
 
     fn step(kind: StepKind, writes: Vec<Write>, next: u32) -> SymStep {
         SymStep { kind, writes, fails: NONE, exit: NONE, next }
+    }
+
+    /// LITS-IN: a `Literal` node passes only when the code takes that literal's address.
+    #[test]
+    fn literal_nodes_are_the_functions_own() {
+        let mut ar = Arena::new();
+        ar.imm(5);
+        ar.intern(Node::LitC(5));
+        assert!(lit_leaves_ok(&ar, &[]));
+        ar.intern(Node::Literal(5));
+        assert!(!lit_leaves_ok(&ar, &[]));
+        assert!(!lit_leaves_ok(&ar, &[4, 6]));
+        assert!(lit_leaves_ok(&ar, &[4, 5]));
+        ar.intern(Node::Literal(6));
+        assert!(!lit_leaves_ok(&ar, &[5]));
+        assert!(lit_leaves_ok(&ar, &[6, 5]));
     }
 
     /// `arena_facts_ok`: a built arena passes; a kid at or above its node, two `Fresh` nodes
@@ -4017,7 +4066,7 @@ mod tests {
 
 pub use path_check::{
     barrier_key, bif_first, check_function_cut, check_mach, check_mach_listed, check_program_cut, csr_slots_of, cut_abi, cut_arg_loc,
-    cut_args_fit, instr_sym as instr_sym_mach, Abi, CUT_ABI, CUT_LITERAL_LEA, CUT_NO_CERT, CUT_NO_SEGMENTS,
+    cut_args_fit, instr_sym as instr_sym_mach, Abi, CUT_ABI, CUT_LITERAL_LEA, CUT_LITERAL_UNLINKED, CUT_NO_CERT, CUT_NO_SEGMENTS,
 };
 
 mod path_check {
@@ -4743,6 +4792,9 @@ mod path_check {
     /// literal `n` (ISA-DATA-RELOC); until that is proved, the certified build refuses it here too
     /// (CUT-NO-LITERAL-LEA).
     pub const CUT_LITERAL_LEA: u8 = 73;
+    /// Refusal code of `check_program_cut` when the checked arena has a literal address
+    /// (`Node::Literal(n)`) the function's code never takes (`lit_leaves_ok`, LITS-IN).
+    pub const CUT_LITERAL_UNLINKED: u8 = 74;
 
     /// Do all `nparams` BEAM arguments have an entry location the contract format names (one of
     /// `ri.args`, else an x-register word of the process context)?
@@ -4798,7 +4850,7 @@ mod path_check {
     /// exactly the producer's cut labels, and `check_mach` must return `VALID`.
     ///
     /// `(fi, code)` of the first function refused (`code` a `check_mach` code or one of
-    /// `CUT_LITERAL_LEA` / `CUT_NO_SEGMENTS` / `CUT_NO_CERT` / `CUT_ABI`); `(n, VALID)` when all `n` are accepted.
+    /// `CUT_LITERAL_LEA` / `CUT_LITERAL_UNLINKED` / `CUT_NO_SEGMENTS` / `CUT_NO_CERT` / `CUT_ABI`); `(n, VALID)` when all `n` are accepted.
     pub fn check_program_cut(
         low: &crate::lower_rt::LowProgram,
         target: crate::Target,
@@ -4899,7 +4951,16 @@ mod path_check {
         // facts from the witness.
         let mut vals: Vec<crate::witness::ValFact> = Vec::new();
         vals.resize(f.val_types.len(), crate::witness::ValFact::Any);
-        check_mach(&mut ar, f, &vals, &out.segs, cert, &abi)
+        let code = check_mach(&mut ar, f, &vals, &out.segs, cert, &abi);
+        if code != VALID {
+            return code;
+        }
+        // On the final arena, like `check_mach`'s own `arena_facts_ok`; here because only this
+        // function has the Mach code.
+        if !lit_leaves_ok(&ar, &crate::mach_verify::cert::literal_leas(mf)) {
+            return CUT_LITERAL_UNLINKED;
+        }
+        VALID
     }
 
     /// The listed paths only (format, entry and each listed path's walk), **not a verdict**: a
