@@ -26,7 +26,6 @@ use beamc_core::abi_names::{
 use beamc_core::beam::{etf, BeamModule};
 use beamc_core::encode::{build_literals, serialize_prim, PRIM_OP_CORE_ONLY};
 use beamc_core::lower_rt::LowProgram;
-use beamc_core::module_reflection::ModuleReflection as CoreReflection;
 use beamc_core::ssa::{FuncId, LitNode, PrimOp};
 use beamc_core::CompileError;
 use beamc_wasm_abi::{RootDesc, RootTableHeader, SiteDesc, SiteTableHeader, SYM_XENTRY_TABLE};
@@ -74,26 +73,30 @@ pub struct Bundle<'a> {
 
 /// Reflection captured before BEAM lifting discards the original chunks.
 pub struct ModuleReflection {
-    functions: CoreReflection,
     metadata: ReflectionMetadata,
     atoms: Vec<String>,
 }
 
-pub(crate) struct ReflectionMetadata {
-    name: String,
-    attributes: Vec<u8>,
-    compile: Vec<u8>,
-    md5: [u8; 16],
-    functions: Vec<OriginalFun>,
+/// Original reflection metadata for a single BEAM module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReflectionMetadata {
+    pub name: String,
+    pub attributes: Vec<u8>,
+    pub compile: Vec<u8>,
+    pub md5: [u8; 16],
+    /// Sorted by `(name, arity)`.
+    pub functions: Vec<ReflectionFun>,
 }
 
-struct OriginalFun {
-    name: String,
-    arity: u32,
-    num_free: u32,
-    old_index: u32,
-    new_index: u32,
-    old_uniq: u32,
+/// Original `FunT` metadata for one local function entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReflectionFun {
+    pub name: String,
+    pub arity: u32,
+    pub num_free: u32,
+    pub old_index: u32,
+    pub new_index: u32,
+    pub old_uniq: u32,
 }
 
 impl ModuleReflection {
@@ -111,7 +114,7 @@ impl ModuleReflection {
                 .funs
                 .iter()
                 .enumerate()
-                .map(|(index, function)| OriginalFun {
+                .map(|(index, function)| ReflectionFun {
                     name: module.atoms[function.fun_atom as usize].clone(),
                     arity: function.arity,
                     num_free: function.num_free,
@@ -139,26 +142,51 @@ impl ModuleReflection {
                 atoms.extend(FAMILIES.iter().map(|family| String::from(family.module)));
             }
         }
-        // The core analysis only needs the FunT identity, which is kept there.
-        // The Wasm metadata owns the chunks and the original program digest.
-        let functions = CoreReflection::from_parts(module, Vec::new(), Vec::new(), &[]);
-        Self {
-            functions,
-            metadata,
-            atoms,
-        }
+        Self { metadata, atoms }
+    }
+
+    pub fn from_parts(metadata: ReflectionMetadata, atoms: Vec<String>) -> Self {
+        Self { metadata, atoms }
+    }
+
+    pub fn metadata(&self) -> &ReflectionMetadata {
+        &self.metadata
     }
 
     pub fn atoms(&self) -> &[String] {
         &self.atoms
     }
 
-    pub(crate) fn split(modules: Vec<Self>) -> (Vec<CoreReflection>, Vec<ReflectionMetadata>) {
-        modules
-            .into_iter()
-            .map(|m| (m.functions, m.metadata))
-            .unzip()
+    pub(crate) fn split(modules: Vec<Self>) -> Vec<ReflectionMetadata> {
+        modules.into_iter().map(|m| m.metadata).collect()
     }
+}
+
+/// Function IDs whose `(module, name, arity)` appears in any module's original `FunT` chunk.
+pub(crate) fn reflected_fun_ids(program: &LowProgram, modules: &[ReflectionMetadata]) -> Vec<FuncId> {
+    let mut mods: Vec<&ReflectionMetadata> =
+        modules.iter().filter(|m| !m.functions.is_empty()).collect();
+    mods.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+    let mut out = Vec::new();
+    for low in &program.functions {
+        let func = &low.ssa;
+        let module = &program.atom_table[func.mod_atom as usize];
+        if let Ok(index) = mods.binary_search_by(|info| info.name.cmp(module)) {
+            let name = &program.atom_table[func.fun_atom as usize];
+            let key = (name.as_str(), u32::from(func.arity));
+            let pos = mods[index]
+                .functions
+                .partition_point(|fun| (fun.name.as_str(), fun.arity) < key);
+            if mods[index]
+                .functions
+                .get(pos)
+                .is_some_and(|fun| (fun.name.as_str(), fun.arity) == key)
+            {
+                out.push(func.id);
+            }
+        }
+    }
+    out
 }
 
 fn error(message: &str) -> CompileError {

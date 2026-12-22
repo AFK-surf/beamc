@@ -849,9 +849,9 @@ impl Enc {
 // Decoding (any malformed input is `None`).
 // ---------------------------------------------------------------------------------------------
 
-struct Dec<'a> {
-    b: &'a [u8],
-    at: usize,
+pub(crate) struct Dec<'a> {
+    pub(crate) b: &'a [u8],
+    pub(crate) at: usize,
 }
 
 impl<'a> Dec<'a> {
@@ -861,22 +861,22 @@ impl<'a> Dec<'a> {
         self.at = end;
         Some(s)
     }
-    fn u8(&mut self) -> Option<u8> {
+    pub(crate) fn u8(&mut self) -> Option<u8> {
         Some(self.take(1)?[0])
     }
-    fn u16(&mut self) -> Option<u16> {
+    pub(crate) fn u16(&mut self) -> Option<u16> {
         Some(u16::from_le_bytes(self.take(2)?.try_into().ok()?))
     }
-    fn u32(&mut self) -> Option<u32> {
+    pub(crate) fn u32(&mut self) -> Option<u32> {
         Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
     }
-    fn u64(&mut self) -> Option<u64> {
+    pub(crate) fn u64(&mut self) -> Option<u64> {
         Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
     }
-    fn i64(&mut self) -> Option<i64> {
+    pub(crate) fn i64(&mut self) -> Option<i64> {
         Some(self.u64()? as i64)
     }
-    fn bool(&mut self) -> Option<bool> {
+    pub(crate) fn bool(&mut self) -> Option<bool> {
         match self.u8()? {
             0 => Some(false),
             1 => Some(true),
@@ -884,7 +884,7 @@ impl<'a> Dec<'a> {
         }
     }
     /// A length, bounded by the bytes left (every element takes at least one byte).
-    fn len(&mut self) -> Option<usize> {
+    pub(crate) fn len(&mut self) -> Option<usize> {
         let n = self.u32()? as usize;
         (n <= self.b.len() - self.at).then_some(n)
     }
@@ -909,11 +909,11 @@ impl<'a> Dec<'a> {
             _ => None,
         }
     }
-    fn bytes(&mut self) -> Option<Vec<u8>> {
+    pub(crate) fn bytes(&mut self) -> Option<Vec<u8>> {
         let n = self.len()?;
         Some(self.take(n)?.to_vec())
     }
-    fn u32s(&mut self) -> Option<Vec<u32>> {
+    pub(crate) fn u32s(&mut self) -> Option<Vec<u32>> {
         let n = self.len()?;
         let mut v = Vec::with_capacity(n);
         for _ in 0..n {
@@ -940,7 +940,7 @@ impl<'a> Dec<'a> {
         Some(v)
     }
 
-    fn function(&mut self) -> Option<SsaFunction> {
+    pub(crate) fn function(&mut self) -> Option<SsaFunction> {
         let id = FuncId(self.u32()?);
         let mod_atom = self.u32()?;
         let fun_atom = self.u32()?;
@@ -1740,7 +1740,7 @@ impl Dec<'_> {
         self.u32s()
     }
 
-    fn lit_node(&mut self) -> Option<LitNode> {
+    pub(crate) fn lit_node(&mut self) -> Option<LitNode> {
         Some(match self.u8()? {
             0 => LitNode::Small(self.i64()?),
             1 => LitNode::BigInt { negative: self.bool()?, magnitude_le: self.bytes()? },
