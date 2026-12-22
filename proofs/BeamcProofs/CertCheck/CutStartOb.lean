@@ -274,8 +274,8 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     ar6, st4, heap, st5, heap0, st0, st6, room, hsr, hpr, htrs, hbf, hloop, hmem, hh1, hst0, hh2, hrm,
     rfl, rfl⟩ := hs
   subst hci
-  obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, -, hstart⟩ := hC
-  obtain ⟨-, Es, Ew, ρ, φ, -, henv, htyped, hlit, hnames, -, -⟩ :=
+  obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, -, -, hstart⟩ := hC
+  obtain ⟨-, Es, Ew, ρ, φ, -, -, henv, htyped, hlit, hnames, -, -⟩ :=
     hstart ar0 w0 w1 ar3 st env rd lits hsr (startFacts w1 ar3 st env rd lits hsr)
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
   obtain ⟨kenv, krd, knp⟩ := WalkRun.keep hw
