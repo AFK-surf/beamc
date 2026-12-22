@@ -998,7 +998,7 @@ theorem literal_map_keys_nodup_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram
     (h : BeamcCore.Lift.ssa.program.check_narrow prog p true = ok (.Ok ()))
     {k : Nat} {es : List (FullVal × FullVal)} (hk : litVal p k = some (.map es)) :
     (es.map (eraseMaps ∘ Prod.fst)).Nodup := by
-  obtain ⟨-, -, _, -, -, _, -, -, _, -, -, q, hq, ge⟩ := BeamcProofs.Top.Narrow.check_narrow_ok' h
+  obtain ⟨-, -, _, -, -, _, -, -, _, -, -, q, hq, ge, -⟩ := BeamcProofs.Top.Narrow.check_narrow_ok' h
   exact literal_map_keys_nodup hq ge hk
 
 /-- **Literal map keys are distinct, in the literal's own order** (`FullRepr.flatMap`'s `ks.Nodup`
@@ -1049,7 +1049,7 @@ theorem literal_map_pool_keys_nodup_of_narrow {prog : BeamcCore.Lift.beam.BeamPr
     {j : Nat} {keys values : alloc.vec.Vec U32} (hn : p.literals.val[j]? = some (.Map keys values))
     {ks : List FullVal} (hks : List.Forall₂ (fun (id : U32) v => litVal p id.val = some v) keys.val ks) :
     ks.Nodup := by
-  obtain ⟨-, -, _, -, -, _, -, -, _, -, -, q, hq, ge⟩ := BeamcProofs.Top.Narrow.check_narrow_ok' h
+  obtain ⟨-, -, _, -, -, _, -, -, _, -, -, q, hq, ge, -⟩ := BeamcProofs.Top.Narrow.check_narrow_ok' h
   exact literal_map_pool_keys_nodup hq ge hn hks
 
 end BeamcProofs.Top.LiteralMapKeys
