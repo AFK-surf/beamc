@@ -60,7 +60,7 @@ def prog : Prog where
   xret := 1
   retAddr := fun f k => BitVec.ofNat 64 (4096 * (f + 1) + k)
   entryRet := 0
-  literals := fun _ => none
+  literals := BeamcProofs.Sim.ConstArea.empty
   stackRoots := fun _ _ => some []
   modAtom := fun _ => 0
   bifOfKey := fun _ => none
@@ -413,8 +413,8 @@ theorem init (w : W) : MachEv.Init Arch.x86 abiReal prog 0 (s0 w) := by
       · show _ ≤ LO.toNat
         have : LO.toNat = 0x80001000 := rfl
         omega
-  · intro a x h; simp [s0, prog] at h
-  · intro a h; simp [s0, prog] at h
+  · intro a x h; simp [s0, prog, BeamcProofs.Sim.ConstArea.empty] at h
+  · intro a h; simp [s0, prog, BeamcProofs.Sim.ConstArea.empty] at h
   · intro rc bs h; cases h
   · intro rc bs h; cases h
   · refine ⟨?_, .inr ?_, fun f hf => .inl ?_, fun a x h => ?_, fun rc bs h => ?_⟩
@@ -424,7 +424,7 @@ theorem init (w : W) : MachEv.Init Arch.x86 abiReal prog 0 (s0 w) := by
       rw [hx]
       have : XE.toNat = 0x80000880 := rfl
       omega
-    · simp [s0, prog] at h
+    · simp [s0, prog, BeamcProofs.Sim.ConstArea.empty] at h
     · cases h
 
 /-! ## The run -/

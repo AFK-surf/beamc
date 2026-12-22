@@ -122,7 +122,7 @@ Tail-called BIFs, second batch (lead 12-21 17:45 / 23:16; hello88 functions whos
 the tail call: `ets:safe_fixtable/2` 2, `ets:whereis/1` 1, `erlang:alias/1` 1, `os:system_time/1` 1).
 Each has a direct-BIF key and is reached by `CallBifDirect` as the first batch. Probe evidence:
 `sfrows.erl` `bif_direct_rows2/0`. Each returns a value of a fixed shape (R-RT-BIF-APPLYFREE), and
-none reads a map argument's structure (OPEN `HEAPWF`, `scoreboard/FAILSTOP_GAPS.jsonl`):
+none reads a map argument's structure:
 * `ets:whereis/1` (`ets_whereis`): reads the named-table registry, the table id or `undefined`,
   `badarg` on a non-atom. rt-rows: collects 0, suspends no, may_exit 0. The id is a reference, as in
   OTP (#2157; rt-rows is older), built on the caller's heap as `erlang:alias/1` builds its own.
@@ -145,8 +145,9 @@ arguments"); the theorem is about
 beamrt's answers.
 Not admitted in this batch: `maps:remove/2`, `ets:insert/2`, `ets:member/2`,
 `persistent_term:put/2` (+6 in hello88): they read a map's structure (the map argument, or a map
-inside the key, hashed and compared), which waits for `HEAPWF` to close (E on #2121, lead 12-21
-23:16). `persistent_term:get/1,2`, `ets:lookup/2`, `ets:lookup_element/3` (+5): they return terms
+inside the key, hashed and compared). That was held back until `FullRepr` said how beamrt lays a map
+out (`flatMap` / `hamtMap`, #2148); it does now, so a later batch can admit them with its own evidence.
+`persistent_term:get/1,2`, `ets:lookup/2`, `ets:lookup_element/3` (+5): they return terms
 read from the world store, which R-RT-BIF-APPLYFREE (stated for every world) does not cover; their
 follow-up states a world invariant first (WorldStoreApplyFree, lead 12-21 17:53). `ets:delete/2`
 (rt-rows suspends trap).

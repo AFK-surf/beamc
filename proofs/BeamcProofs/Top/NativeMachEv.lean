@@ -97,7 +97,7 @@ headline takes `GuardLC` (`NativeMachEvConcl`), a CUT run `GuardHopLC`, which ho
 (CUT-CALLXRET-PLAN). -/
 def NativeMachEvConclAt {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World) (target : BeamcCore.Opt.Target) (st : Stages)
-    (img obj : Image) (bootRet : BitVec 64) (literals : Mem)
+    (img obj : Image) (bootRet : BitVec 64) (literals : ConstArea)
     (G : MachEvInst → MachEv.State World → Prop) : Prop :=
   ∃ (i : MachEvInst), InstanceOf target st img i ∧ i.prog.entryRet = bootRet ∧
     i.prog.literals = literals ∧
@@ -135,7 +135,7 @@ def NativeMachEvConclAt {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend
 boot clause are the same. -/
 theorem NativeMachEvConclAt.mono {World : Type} {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     {model : NativeModel isa.St World} {target : BeamcCore.Opt.Target} {st : Stages}
-    {img obj : Image} {bootRet : BitVec 64} {literals : Mem}
+    {img obj : Image} {bootRet : BitVec 64} {literals : ConstArea}
     {G G' : MachEvInst → MachEv.State World → Prop}
     (h : NativeMachEvConclAt isa reds model target st img obj bootRet literals G)
     (weaker : ∀ i m, G' i m → G i m) :
@@ -147,7 +147,7 @@ theorem NativeMachEvConclAt.mono {World : Type} {isa : Spec.Mach.LTS} {reds : Re
 /-- **The headline's conclusion**: the guard is `GuardLC` over the object's stack-map rows. -/
 def NativeMachEvConcl {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World) (target : BeamcCore.Opt.Target) (st : Stages)
-    (img obj : Image) (bootRet : BitVec 64) (literals : Mem) : Prop :=
+    (img obj : Image) (bootRet : BitVec 64) (literals : ConstArea) : Prop :=
   NativeMachEvConclAt isa reds model target st img obj bootRet literals
     (fun i => GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj))
 
@@ -157,7 +157,7 @@ def Stmt.nativeMachEv : Prop :=
   ∀ (World : Type) (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
       (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)
-      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+      (funs : FunSignatures) (bootRet : BitVec 64) (literals : ConstArea),
     CertifiedRun prod raw .LinuxX86_64 witness st img → DriverAgrees obj img → model.Coherent →
     model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
       (fun _ args process s =>

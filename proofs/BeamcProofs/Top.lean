@@ -337,7 +337,7 @@ function, and every execution of `obj.text` on the x86-64 semantics over the obj
 instructions are stuck; reduction checks by `x86RedsBackend`) under the runtime model refines the source from the same entry, whenever the
 source has defined behavior there. -/
 theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSignatures}
-    {bootRet : BitVec 64} {literals : Mem}
+    {bootRet : BitVec 64} {literals : ConstArea}
     (model : NativeModel (X86StOf obj.text obj.relocs) World) (prod : Production)
     {raw : List (Slice Std.U8)} {witness : witness.ProgramWitness}
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) (coherent : model.Coherent)
@@ -371,7 +371,7 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSig
 /-- **End-to-end correctness for AArch64** (Linux and macOS): the same statement on the AArch64
 semantics over the object's relocations (`a64LTSR`, reduction checks by `a64RedsBackend`). -/
 theorem compile_program_sound_aarch64 {World : Type} {obj : Image} {funs : FunSignatures}
-    {bootRet : BitVec 64} {literals : Mem}
+    {bootRet : BitVec 64} {literals : ConstArea}
     (model : NativeModel (a64LTSR obj.text obj.relocs).St World) (prod : Production)
     {raw : List (Slice Std.U8)} {target : {t : Target // t = .LinuxAArch64 ∨ t = .MacOSAArch64}}
     {witness : witness.ProgramWitness}

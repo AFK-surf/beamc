@@ -120,9 +120,9 @@ theorem symAddr_pure : LitValue.symAddr linkF0L "beamc_pure_literals" = some roB
   rw [objF0L_dataSyms_pure]
   decide
 
-/-- The constant area of the witness: the read-only words `decode_areas` decodes from the object's
-data view, from `roBase` on (no literal storage: the object's literal `.bss` is empty). -/
-noncomputable def litsF0L : Mem := fun a =>
+/-- The words of the witness's constant area: the read-only words `decode_areas` decodes from the
+object's data view, from `roBase` on (no literal storage: the object's literal `.bss` is empty). -/
+noncomputable def litsF0LWords : Mem := fun a =>
   open Classical in
   if h : ∃ d, BeamcCore.Verify.encode.verify.lits.decode_areas viewObjF0L = .ok (.Ok d) then
     if roBase ≤ a ∧ (a - roBase) % 8 = 0 then
@@ -130,10 +130,14 @@ noncomputable def litsF0L : Mem := fun a =>
     else none
   else none
 
+/-- The constant area of the witness. The witness holds no map: no two keys are in order. -/
+noncomputable def litsF0L : ConstArea := { ConstArea.empty with words := litsF0LWords }
+
 /-- Every word of the constant area is aligned and inside `[roBase, roBase + 2 ^ 32)`. -/
 theorem litsF0L_range {a : Nat} (h : (litsF0L a).isSome) :
     roBase ≤ a ∧ a + 8 ≤ roBase + 2 ^ 32 ∧ a % 8 = 0 := by
-  unfold litsF0L at h
+  change (litsF0LWords a).isSome at h
+  unfold litsF0LWords at h
   split at h
   · next hd =>
     split at h
@@ -176,7 +180,8 @@ theorem litsF0L_loaded : ∀ v, objF0L.litProg = some v → LitValue.LitAreaLoad
       have e := Result.ok_injective (hd.symm.trans ex.choose_spec)
       injection e with e
       exact e.symm
-    unfold litsF0L
+    show litsF0LWords _ = _
+    unfold litsF0LWords
     rw [dif_pos ex, if_pos ⟨by omega, by omega⟩, hc]
     simp [hw]
 

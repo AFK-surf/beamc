@@ -178,7 +178,7 @@ theorem instanceOf_f0 : InstanceOf .LinuxX86_64 stF0 imgF0 iF0 where
     · exact ⟨0, by decide⟩
     · exact ⟨1, by decide⟩
     · exact ⟨2, by decide⟩
-  frameFits := Sim.F0.WitnessStF0.frameFitsS (er := bootRetBV)
+  frameFits := Sim.F0.WitnessStF0.frameFitsS (er := bootRetBV) (lits := noLiterals)
 
 
 /-! ## The boot state of `module_info/0` (function 1) -/
@@ -529,7 +529,7 @@ theorem callMI_boots : ∃ native, ThunkReturnLive.modelLive.boot objF0 callMI p
 theorem opR : iF0.prog.opAt 1 0 = some (.FrameEnter 8#u32) := by rfl
 
 theorem opsR : iF0.prog.funcs[1]? = some Sim.F0.WitnessStF0.opsB := by
-  rw [show iF0.prog.funcs = _ from Sim.F0.WitnessStF0.funcs_eq (er := bootRetBV)]; rfl
+  rw [show iF0.prog.funcs = _ from Sim.F0.WitnessStF0.funcs_eq (er := bootRetBV) (lits := noLiterals)]; rfl
 
 /-! ## The witness -/
 

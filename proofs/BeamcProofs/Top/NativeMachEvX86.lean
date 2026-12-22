@@ -33,7 +33,7 @@ open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.BootEntered
 open BeamcProofs.Top
 
 /-- **`MachBoot` at the x86-64 boot state.** -/
-theorem x86BootState_machBoot {World : Type} {st : Stages} {literals : Mem} {iprog : Prog}
+theorem x86BootState_machBoot {World : Type} {st : Stages} {literals : ConstArea} {iprog : Prog}
     {ithunk : Nat → Option ThunkKind} {iunpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {iexport : Nat → Nat → Nat → Option (BitVec 64)}
     {process : Process World} {call : Opt.FullPassSound.ExportedCall} {x : X86St}
@@ -61,7 +61,7 @@ instruction of `code`, an external branch, a reduction site whose two instructio
 or past `qtext` (`x86_related_starts`). -/
 theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U8} {relocs : List Reloc}
     {model : NativeModel (X86StOf code relocs) World} {st : Stages} {img : Image}
-    {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem} {i : MachEvInst}
+    {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea} {i : MachEvInst}
     {dep : Nat → Nat → Bool} {mask : Nat → Nat} {sym : Callee → String}
     {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
     (inst : InstanceOf .LinuxX86_64 st img i) (landingRet : i.prog.entryRet = bootRet)

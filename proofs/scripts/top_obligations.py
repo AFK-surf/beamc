@@ -556,7 +556,7 @@ def _binder_groups(text):
 # normalized): the run, the model and the premises. A change of any of them fails the census until
 # this list is updated with it in review.
 E2E_FIXED = {
-    "World : Type", "img obj : Image", "bootRet : BitVec 64", "literals : Mem", "model : NativeModel (X86StOf obj.text obj.relocs) World",
+    "World : Type", "img obj : Image", "bootRet : BitVec 64", "literals : ConstArea", "model : NativeModel (X86StOf obj.text obj.relocs) World",
     "prod : Production", "trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 planF0 CompiledData.tablesF0 img obj",
     "coherent : model.Coherent",
     "inFragment : ∀ i m, stF0.beam.modules.val[i]? = some m → Fragment.InFragment model.link m (moduleLiterals model.link stF0.beam.modules.val i)",
@@ -602,7 +602,7 @@ E2E_SPLITS = {
             "notNonValue": "notNonValue : Sim.F0.FullReprNotNonValue",
             "traces": "traces : Sim.F0.TraceReprTotal Sim.F0.WitnessStF0.abiS",
             "progFuncs": "progFuncs : prog.funcs = Sim.F0.f0Funcs",
-            "firstHop": "firstHop : FirstHop (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet) Sim.F0.WitnessStF0.thunkOfS Sim.F0.WitnessStF0.unpackS Sim.F0.WitnessStF0.exportOfS",
+            "firstHop": "firstHop : FirstHop (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet literals) Sim.F0.WitnessStF0.thunkOfS Sim.F0.WitnessStF0.unpackS Sim.F0.WitnessStF0.exportOfS",
             # BootStart is BootEntry.bootStart_of_native of its native side (F0-BOOT's lowered side is proved)
             "bootNative": "bootNative : BootEntry.BootNative entryRet firstHop",
             "firstLocal": "firstLocal : FirstHopLocal firstHop",
@@ -611,14 +611,15 @@ E2E_SPLITS = {
         # constants. Each must be defined in E2E_WITNESS_FILE (pinned whole by its hash). A definition
         # without a source cannot close (lead ruling on #1157).
         "defs": {
-            "prog": {"BeamcProofs.Sim.F0.WitnessStF0.progS": "progS er, for every er (not some er): the run's selected "
+            "prog": {"BeamcProofs.Sim.F0.WitnessStF0.progS": "progS er lits, for every er and lits (not some): the run's selected "
                      "functions (stF0.mach); xret the run's beamc_xret offset (RunData xretOffF0); entryRet the "
                      "parameter er, supplied by META-RT (F0-HAND-WITNESS, R-RT-BOOT-RET); retAddr from the run's steps "
-                     "(RetAddr.lean, F0-RETADDR-BYTES); funcAt, bifOfKey, literals, consts are the model's own "
+                     "(RetAddr.lean, F0-RETADDR-BYTES); literals the parameter lits, f0_end_to_end's own "
+                     "constant data (the one _booting names); funcAt, bifOfKey, consts are the model's own "
                      "choices (F0-HAND-WITNESS, F0_HOP_PREMISES comment)"},
             "cert": {"BeamcProofs.Sim.F0.WitnessStF0.certS": "the run's lowered program (pS = loweredProgram stF0.optimized stF0.low); "
                      "the certificate fcA / fcB / fcC is modelled: F0-HAND-WITNESS (1)"},
-            "unpack": {"BeamcProofs.Sim.F0.WitnessStF0.unpackS": "packed_mfa, crates/beamc-core/src/mach_verify/linear/matcher.rs:214-227 "
+            "unpack": {"BeamcProofs.Sim.F0.WitnessStF0.unpackS": "packed_mfa, crates/beamc-core/src/mach_verify/linear/matcher.rs packed_mfa "
                        "(mid | fid << 16 | arity << 32, each <= 0xFFFF); modelled (decoding written by hand): F0-HAND-WITNESS (5)"},
             # sources given by V2 (main bcc17ed5) and checked by V5
             "abi": {"BeamcProofs.Sim.F0.WitnessStF0.abiS": "abiReal (Sim/F0/AbiWitness.lean, pinned): ProcessCtx offsets "
@@ -645,7 +646,7 @@ E2E_SPLITS = {
 E2E_WITNESS_FILE = {
     "path": "BeamcProofs/Sim/F0/WitnessStF0.lean",
     "namespace": "BeamcProofs.Sim.F0.WitnessStF0",
-    "sha256": "b1324fd97ad3ef729d05e762499c907b550adb77f44431e8b6f4336fa673c1ef",  # nparams #1648 (L1/V2) on #2079: MovesOk with the x_extra pointer load and MachRel.xplace (lead 12-20 13:23); #2079 (lead approval 12-21 07:50): RowCert's tail row is TailMfaRowOk ∨ TailBifDirectRowOk, the witness's two tail rows wrapped in `.inl`. Before: FunT switch #1823 (C2 e7d1d8ec1)
+    "sha256": "471cf09e624d05f41bf9245fc4ad84848a78fd005532dd451f4144a93b799f83",  # HEAPWF #2148 (V5; lead approval 12-22 01:43, Fable whole-file review 12-22 01:45): progS takes the constant data as a parameter (progS er lits). Before: nparams #1648 (L1/V2) on #2079: MovesOk with the x_extra pointer load and MachRel.xplace (lead 12-20 13:23); #2079 (lead approval 12-21 07:50): RowCert's tail row is TailMfaRowOk ∨ TailBifDirectRowOk, the witness's two tail rows wrapped in `.inl`. Before: FunT switch #1823 (C2 e7d1d8ec1)
     "imports": {"BeamcProofs.Top.F0.RunData", "BeamcProofs.Top.F0.LinksWitness",
                 "BeamcProofs.Sim.F0.Hop", "BeamcProofs.Sim.F0.AbiWitness",
                 "BeamcProofs.Sim.F0.RetAddr"},

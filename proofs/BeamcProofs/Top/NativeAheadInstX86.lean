@@ -90,7 +90,7 @@ theorem ahead_instX86 {World : Type} {obj : Image}
     {model : NativeModel (X86StOf obj.text obj.relocs) World}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
     {extra : Slice ssa.FuncId} {st : Stages} {final out : encode.CompiledProgram}
-    {w : encode.EncodeWitness} {sites steps rets} {bootRet : BitVec 64} {literals : Mem}
+    {w : encode.EncodeWitness} {sites steps rets} {bootRet : BitVec 64} {literals : ConstArea}
     (cs : CompileSpec certifiedMode raw .LinuxX86_64 witness extra st)
     (hv : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (sites, steps, rets)))
     (agrees : DriverAgrees obj (Image.ofProgram final)) (hatoms : final.atom_table = out.atom_table)
@@ -156,7 +156,7 @@ validator accepted, the finished image `final` it was written from, the object `
 encoding only; `nativeMachEv_x86_sel` builds it from `finish_checked_ok`, the object's agreement and
 the boot. Without `target`, `text`, `stackMaps`, `landing` and `progOf` they would be asked of an image
 unrelated to the validated encoding, whose stack-map rows say nothing of the instance (K2 12-23). -/
-structure EncodedRunX86 (World : Type) (obj : Image) (st : Stages) (bootRet : BitVec 64) (literals : Mem)
+structure EncodedRunX86 (World : Type) (obj : Image) (st : Stages) (bootRet : BitVec 64) (literals : ConstArea)
     (addrOf : String → Option (BitVec 64)) (final out : encode.CompiledProgram)
     (w : encode.EncodeWitness) (sites : alloc.vec.Vec (Std.U32 × Std.U32))
     (steps : alloc.vec.Vec (alloc.vec.Vec Std.U32))
@@ -179,7 +179,7 @@ build `aheadX86_of_compileSpec` gives it (F0's `progChecked`, through the strict
 build `aheadX86_of_guardRuns` (`NativeStmtCutX86`), from the guard along the run (`GuardRuns`,
 `CUT-P-GUARD`). -/
 def AheadX86 {World : Type} (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
-    (st : Stages) (bootRet : BitVec 64) (literals : Mem) : Prop :=
+    (st : Stages) (bootRet : BitVec 64) (literals : ConstArea) : Prop :=
   ∀ (final out : encode.CompiledProgram) (w : encode.EncodeWitness) sites steps rets,
     EncodedRunX86 World obj st bootRet literals model.link.dataAddr final out w sites steps rets →
     ∀ call process s0 (lowered : FullSsa.Program) point,
@@ -199,7 +199,7 @@ ends where each local step keeps the heap register between `youngLo` and the hea
 certified build gets it from `PINNED-SAFE` (the register is never written,
 `heapAheadX86_of_compileSpec`); a CUT build from the heap check's room (`heap_bump_ok`, Route B). -/
 def HeapAheadX86 {World : Type} (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
-    (st : Stages) (bootRet : BitVec 64) (literals : Mem) : Prop :=
+    (st : Stages) (bootRet : BitVec 64) (literals : ConstArea) : Prop :=
   ∀ (final out : encode.CompiledProgram) (w : encode.EncodeWitness) sites steps rets,
     EncodedRunX86 World obj st bootRet literals model.link.dataAddr final out w sites steps rets →
     ∀ call process s0 (lowered : FullSsa.Program) point,
@@ -218,7 +218,7 @@ def HeapAheadX86 {World : Type} (obj : Image) (model : NativeModel (X86StOf obj.
 theorem aheadX86_of_compileSpec {World : Type} {obj : Image}
     {model : NativeModel (X86StOf obj.text obj.relocs) World}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
-    {extra : Slice ssa.FuncId} {st : Stages} {bootRet : BitVec 64} {literals : Mem}
+    {extra : Slice ssa.FuncId} {st : Stages} {bootRet : BitVec 64} {literals : ConstArea}
     (cs : CompileSpec certifiedMode raw .LinuxX86_64 witness extra st)
     (loads : model.link.names = obj.atoms)
     (bifTable : OtpBifTableN model.link model.link.names)

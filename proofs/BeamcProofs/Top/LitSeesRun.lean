@@ -81,7 +81,7 @@ theorem litKinds_of_strict {st : Stages} {ctx : Slice U64}
 
 /-- **Every literal a `LeaSym` names is linked** (`leaSym_instX86`'s `hlinked`). -/
 theorem hlinked_of_run {st : Stages} {dataAddr : String → Option (BitVec 64)}
-    {literals : Mem}
+    {literals : ConstArea}
     (kinds : LitKindsX86 st)
     (run : LitSeesOfRun st dataAddr literals) :
     ∀ (g : Nat) (f : mach.PhysMachFunction), st.mach.functions.val[g]? = some f →
@@ -93,7 +93,7 @@ theorem hlinked_of_run {st : Stages} {dataAddr : String → Option (BitVec 64)}
 
 /-- **`LitSees` for the x86-64 instance** of a run whose literal kinds are covered (`LitKindsX86`). -/
 theorem litSees_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
-    {w : encode.EncodeWitness} {addrs} {bootRet : BitVec 64} {literals : Mem}
+    {w : encode.EncodeWitness} {addrs} {bootRet : BitVec 64} {literals : ConstArea}
     {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     (kinds : LitKindsX86 st)
     (run : LitSeesOfRun st dataAddr literals) :

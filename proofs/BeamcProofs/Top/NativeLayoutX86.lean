@@ -28,7 +28,7 @@ theorem x86XEntryOf_funcs {a b : encode.CompiledProgram} (h : a.funcs = b.funcs)
 /-- **The layout of `instX86` at a certified run's image.** -/
 theorem instX86Layout_of_finish {E : Type} {ends : BeamcCore.Orch.PipelineEnds E} {eR e1 : E}
     {st : Stages} {target : Target} {final out : encode.CompiledProgram} {w : encode.EncodeWitness}
-    {sites addrs rets} {bootRet : BitVec 64} {literals : Spec.Mem}
+    {sites addrs rets} {bootRet : BitVec 64} {literals : ConstArea}
     {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     (hfin : BeamcCore.Orch.finish_checked ends eR st.mach target true = ok (.Ok final, e1))
     (hv : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (sites, addrs, rets)))

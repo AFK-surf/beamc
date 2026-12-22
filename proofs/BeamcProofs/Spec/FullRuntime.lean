@@ -116,9 +116,8 @@ inductive SpawnOutcome where
 /-- What one drain of a process's inbound signal queue delivers (`scheduler::fetch_signals`,
 `scheduler.rs:3866`, through `handle_signal`): the messages it enqueues, with their lane
 (`true` = priority: `PrioMsg`, a priority `MonitorDown`), in arrival order, and the exit an exit
-or link signal sets. Which messages are enqueued is the oracle's to say: `handle_signal` drops a
-plain `Msg` / `InlineMsg` / `MsgBatch` while an exit is pending but still enqueues `AliasMsg`,
-`PrioMsg`, a `MonitorDown`'s DOWN, a `SpawnReply`'s tag and a trapped `{'EXIT', From, Reason}`. -/
+or link signal sets. Which messages are enqueued is the oracle's to say: once an exit is
+pending `handle_signal` enqueues no message, whatever its kind (`TCB-ORACLE`). -/
 structure Fetched where
   messages : List (Bool × FullVal) := []
   exit : Option FullVal := none
@@ -175,7 +174,8 @@ structure Runtime (World : Type) where
   true of bignums: (3) every bignum a process can pass is normalised, its top limb non-zero
   (beamrt compares limb counts first, `bignum.rs:466-469` `cmp_mag`, and `=:=` compares header and
   payload, while `FullRepr`'s bignum rule, `Spec/Value.lean:288-292`, does not ask for a non-zero
-  top limb). Map operands rest on `MapWF` (`U-RT-MAP`, V5's HeapWF clause). Its values where the term order is defined
+  top limb). A map operand is laid out as beamrt builds it, or `FullRepr` does not
+  represent it (`FullRepr.flatMap` / `hamtMap`; probed by C32). Its values where the term order is defined
   are `MachEv.termCmpCanon`'s (`RowSem.termCmp`). The default (constant 0) is not beamrt's: with
   the canonical-value clause it leaves every unequal comparison without behaviour, so it serves
   only programs that never reach the thunk or whose comparisons are all equal; a `Runtime` built

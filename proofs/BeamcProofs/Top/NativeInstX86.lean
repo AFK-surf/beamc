@@ -57,7 +57,7 @@ noncomputable def x86ConstsOf (prog : mach.PhysMachProgram) (out : encode.Compil
 output `out` / witness `w` / validated step addresses `addrs`. -/
 noncomputable def instX86 (st : Stages) (img : Image) (out : encode.CompiledProgram)
     (w : encode.EncodeWitness) (addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
-    (bootRet : BitVec 64) (literals : Spec.Mem) (bifOfKey : Nat → Option (Nat × Nat × Nat))
+    (bootRet : BitVec 64) (literals : ConstArea) (bifOfKey : Nat → Option (Nat × Nat × Nat))
     (dataAddr : String → Option (BitVec 64)) :
     MachEvInst where
   arch := Arch.x86

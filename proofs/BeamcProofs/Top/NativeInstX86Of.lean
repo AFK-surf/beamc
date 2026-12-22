@@ -46,7 +46,7 @@ theorem x86FuncAt_some {out : encode.CompiledProgram} {n : Nat} {w : BitVec 64} 
 /-- The layout properties of `InstanceOf` at `instX86` not given by definition. -/
 structure InstX86Layout (st : Stages) (img : Image) (out : encode.CompiledProgram)
     (w : encode.EncodeWitness) (addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
-    (bootRet : BitVec 64) (literals : Spec.Mem) (bifOfKey : Nat → Option (Nat × Nat × Nat)) :
+    (bootRet : BitVec 64) (literals : ConstArea) (bifOfKey : Nat → Option (Nat × Nat × Nat)) :
     Prop where
   xretNotEntry : x86FuncAt out st.mach.functions.val.length (BitVec.ofNat 64 (x86XRetAddr out)) = none
   xretNe : BitVec.ofNat 64 (x86XRetAddr out) ≠ 0
@@ -61,7 +61,7 @@ structure InstX86Layout (st : Stages) (img : Image) (out : encode.CompiledProgra
 /-- **`instX86` is the instance of the run.** -/
 theorem instX86_instanceOf {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32)} {bootRet : BitVec 64}
-    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
+    {literals : ConstArea} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     (L : InstX86Layout st img out w addrs bootRet literals bifOfKey) :
     InstanceOf .LinuxX86_64 st img (instX86 st img out w addrs bootRet literals bifOfKey dataAddr) where
   arch := rfl

@@ -207,23 +207,24 @@ entry is the base of certified function `g` is related, with nothing owed, to a 
 state of `g` whose argument registers hold the call's arguments, with the process's world and
 mailbox. What `BootOk` needs besides `count` and `typed`, which the lowered side gives
 (`f0_entry_cert`). -/
-abbrev BootNative (er : BitVec 64)
-    (outer : FirstHop isa reds model obj abiS (progS er) thunkOfS unpackS exportOfS) : Prop :=
+abbrev BootNative (er : BitVec 64) {lits : BeamcProofs.Sim.ConstArea}
+    (outer : FirstHop isa reds model obj abiS (progS er lits) thunkOfS unpackS exportOfS) : Prop :=
   ∀ call process native, model.boot obj call process native → ∀ g fc, certS.funcs g = some fc →
     call.entry f0Lowered = some ⟨fc.modAtom, fc.base⟩ →
-    ∃ s0, outer.related native s0 [] ∧ Init Arch.x86 abiS (progS er) g s0 ∧
+    ∃ s0, outer.related native s0 [] ∧ Init Arch.x86 abiS (progS er lits) g s0 ∧
       (∀ (j : Nat) id r v, fc.entry[j]? = some id → Arch.x86.cArgs[j]? = some r →
         call.args[j]? = some v →
-        ∃ ty, SsaSym.TyIs fc.fn id ty ∧ LaneRepr (heapView Arch.x86 (progS er) s0) ty (s0.m.regs r) v) ∧
+        ∃ ty, SsaSym.TyIs fc.fn id ty ∧ LaneRepr (heapView Arch.x86 (progS er lits) s0) ty (s0.m.regs r) v) ∧
       s0.proc.world = process.world ∧
-      ArgsRepr (heapView Arch.x86 (progS er) s0) s0.proc.mailbox
+      ArgsRepr (heapView Arch.x86 (progS er lits) s0) s0.proc.mailbox
         (process.mailbox.messages.map (·.value))
 
 /-- `BootStart` on F0 from its native side: the lowered side is `f0_entry_cert`. -/
 theorem bootStart_of_native
-    {er : BitVec 64} {outer : FirstHop isa reds model obj abiS (progS er) thunkOfS unpackS exportOfS}
+    {er : BitVec 64} {lits : BeamcProofs.Sim.ConstArea}
+    {outer : FirstHop isa reds model obj abiS (progS er lits) thunkOfS unpackS exportOfS}
     (native : BootNative er outer) :
-    BootStart model obj abiS (progS er) certS f0Lowered thunkOfS unpackS exportOfS outer := by
+    BootStart model obj abiS (progS er lits) certS f0Lowered thunkOfS unpackS exportOfS outer := by
   intro call process booted_native booted point entered
   obtain ⟨g, fc, hfc, rfl, count, typed⟩ := f0_entry_cert entered
   obtain ⟨s0, related, init, args, world, mailbox⟩ :=
@@ -235,7 +236,7 @@ theorem bootStart_of_native
       decide
   have args' : ∀ (j : Nat) id v, fc.entry[j]? = some id → call.args[j]? = some v →
       ∃ ty, SsaSym.TyIs fc.fn id ty ∧
-        LaneRepr (heapView Arch.x86 (progS er) s0) ty (Sim.MachEv.argWord Arch.x86 abiS s0 j) v := by
+        LaneRepr (heapView Arch.x86 (progS er lits) s0) ty (Sim.MachEv.argWord Arch.x86 abiS s0 j) v := by
     intro j id v hid hv
     have hj : j < Arch.x86.cArgs.length :=
       lt_of_lt_of_le (List.getElem?_eq_some_iff.mp hid).1 small
@@ -246,9 +247,10 @@ theorem bootStart_of_native
 
 /-- `BootStart` on `f0LoweredAt L`, for any linkage `L`, from the same native side. -/
 theorem bootStart_of_native_at (L : Frontend.Linkage)
-    {er : BitVec 64} {outer : FirstHop isa reds model obj abiS (progS er) thunkOfS unpackS exportOfS}
+    {er : BitVec 64} {lits : BeamcProofs.Sim.ConstArea}
+    {outer : FirstHop isa reds model obj abiS (progS er lits) thunkOfS unpackS exportOfS}
     (native : BootNative er outer) :
-    BootStart model obj abiS (progS er) certS (LinkAny.f0LoweredAt L) thunkOfS unpackS exportOfS
+    BootStart model obj abiS (progS er lits) certS (LinkAny.f0LoweredAt L) thunkOfS unpackS exportOfS
       outer := by
   intro call process booted_native booted point entered
   exact bootStart_of_native native call process booted_native booted point (f0_entry_at entered)

@@ -46,10 +46,7 @@ open BeamcProofs.CertCheck.CutShape (choiceAt)
 variable {World : Type}
 
 theorem viewLe_trans {a b c : BeamcProofs.Sim.HeapView} (h1 : a.Le b) (h2 : b.Le c) : a.Le c :=
-  ⟨fun x w h => h2.1 x w (h1.1 x w h), fun x bs h => by
-    obtain ⟨bs1, h1', p1⟩ := h1.2 x bs h
-    obtain ⟨bs2, h2', p2⟩ := h2.2 x bs1 h1'
-    exact ⟨bs2, h2', p1.trans p2⟩⟩
+  h1.trans h2
 
 /-- A walk state reached by an iteration and not running was produced by an iteration. -/
 theorem WalkRun.stopped_inv {s : opt_verify.seg.Segment} {choices : Slice Std.U32}

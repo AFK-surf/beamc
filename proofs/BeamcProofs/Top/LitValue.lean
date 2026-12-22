@@ -157,7 +157,7 @@ theorem litWordRepr_of_view {prog : BeamcCore.Mach.mach.PhysMachProgram}
     (linked : ∀ S q, obj.dataSyms S = some q →
       link.dataAddr S = some (link.dataBase q.1 + BitVec.ofNat 64 q.2))
     {area : Mem} (loaded : LitAreaLoaded link v area)
-    (sees : ∀ a x, area a = some x → h.stable a = some x)
+    (sees : h.Sees area)
     (kinds : LitKindsCovered p n.val) (mk : MapKeysDistinct p)
     (named : EncodeVerify.ObjLits.nameLit nm = .ok (some n) ∧ "beamc_lit_".isPrefixOf nm = true) :
     ∃ a, link.dataAddr nm = some a ∧ LitWordRepr h p n.val a := by
@@ -185,11 +185,12 @@ theorem litWordRepr_of_view {prog : BeamcCore.Mach.mach.PhysMachProgram}
     (symAddr link (if b then "beamc_pure_literals" else "beamc_literal_storage")).getD 0
   obtain ⟨LR, LS⟩ := loaded dv hdv
   have L : Loaded h dv.areas.ro.val dv.areas.storage.val A := by
-    refine ⟨fun i w hw => ?_, fun i x hx => ?_, fun ne => ?_, fun ne => ?_, hrob, hstb⟩
+    refine ⟨fun i w hw => ?_, fun i x hx => ?_, fun ne => ?_, fun ne => ?_, hrob, hstb, fun i w hw => ?_,
+      fun i x hx => ?_⟩
     · have ne : dv.areas.ro.val ≠ [] := by intro e; simp [e] at hw
       obtain ⟨a', ha', -, -, mem⟩ := LR ne
       have : A true = a' := by simp [A, ha']
-      rw [this]; exact sees _ _ (mem i w hw)
+      rw [this]; exact (sees _ _ (mem i w hw)).1
     · have ne : dv.areas.storage.val ≠ [] := by intro e; simp [e] at hx
       obtain ⟨a', ha', -, -, mem⟩ := LS ne
       obtain ⟨v', hv', lt, hm⟩ := mem i x hx
@@ -201,13 +202,22 @@ theorem litWordRepr_of_view {prog : BeamcCore.Mach.mach.PhysMachProgram}
           simp only [litWord, Option.map_eq_some_iff] at hv'
           obtain ⟨a'', ha'', rfl⟩ := hv'
           simp only [loadW, A]; rw [ha'']; rfl
-      rw [el, hA]; exact ⟨lt, sees _ _ hm⟩
+      rw [el, hA]; exact ⟨lt, (sees _ _ hm).1⟩
     · obtain ⟨a', ha', a8, ab, -⟩ := LR ne
       have : A true = a' := by simp [A, ha']
       rw [this]; exact ⟨a8, ab⟩
     · obtain ⟨a', ha', a8, ab, -⟩ := LS ne
       have : A false = a' := by simp [A, ha']
       rw [this]; exact ⟨a8, ab⟩
+    · have ne : dv.areas.ro.val ≠ [] := by intro e; simp [e] at hw
+      obtain ⟨a', ha', -, -, mem⟩ := LR ne
+      have : A true = a' := by simp [A, ha']
+      rw [this]; exact (sees _ _ (mem i w hw)).2
+    · have ne : dv.areas.storage.val ≠ [] := by intro e; simp [e] at hx
+      obtain ⟨a', ha', -, -, mem⟩ := LS ne
+      obtain ⟨v', -, -, hm⟩ := mem i x hx
+      have : A false = a' := by simp [A, ha']
+      rw [this]; exact (sees _ _ hm).2
   have objs' : ∀ j q node, pl j = some q → p.literals.val[j]? = some node →
       ObjOK p.literals.val dv.areas.ro.val dv.areas.storage.val pl q node := by
     intro j q node hq hn
@@ -339,8 +349,9 @@ ends at or below `youngLo` or starts at or above `heap_limit ≥ heap reg`, so i
 theorem heapView_sees_literals {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi}
     {prog : MachEv.Prog} {s : MachEv.State W}
     (sep : MachEv.Separated arch abi s) (offSep : MachEv.OffSeparated abi prog s) :
-    ∀ a x, prog.literals a = some x → (MachEv.heapView arch prog s).stable a = some x := by
+    (MachEv.heapView arch prog s).Sees prog.literals := by
   intro a x hx
+  refine ⟨?_, by show (prog.literals a).isSome; simp [hx]⟩
   have hoff : s.proc.off a = none := by
     cases e : s.proc.off a with
     | none => rfl

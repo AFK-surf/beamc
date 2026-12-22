@@ -83,7 +83,7 @@ def progW : Prog where
   xret := 1
   retAddr _ _ := 0
   entryRet := 7
-  literals _ := none
+  literals := .empty
   stackRoots _ _ := none
   modAtom _ := 0
   bifOfKey _ := some (0, 1, 1)

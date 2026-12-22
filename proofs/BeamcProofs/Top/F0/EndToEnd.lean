@@ -49,7 +49,7 @@ the premises are counted and witnessed apart (`PREMISES`, `PREMISE_EVIDENCE`). `
 arguments against `funSignatures` of `LinksWitness.f0Input`, the program `entries` is stated on
 (the top theorems' `FunsAgree` holds there by this choice), and names the boot trampoline's return
 address `bootRet` (`R-RT-BOOT-RET`). It is not yet tied to the `entryRet` the F0 hop's program takes
-(`er`, `F0-ENTRYRET`, #1194): P2 connects the two, `bootRet` passed as `er`, in the wiring PR after
+(`er`, `F0-HAND-WITNESS`, #1194): P2 connects the two, `bootRet` passed as `er`, in the wiring PR after
 #1195.
 
 A field closed on F0 leaves the block: its parameter is deleted, the proof passes the witness
@@ -82,28 +82,28 @@ theorem f0_applyFree_exportsFree {World : Type} {img obj : Image} {prod : Produc
     (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 planF0 CompiledData.tablesF0 img obj)
     {L : Frontend.Linkage} {runtime : Runtime World}
     (names : runtime.atomNames = stF0.core.atom_table.val) :
-    (∀ er, Sim.F0.F0ApplyFree runtime (Sim.F0.WitnessStF0.progS er)) ∧
+    (∀ er lits, Sim.F0.F0ApplyFree runtime (Sim.F0.WitnessStF0.progS er lits)) ∧
       Sim.F0.ExportsApplyFree runtime (LinkAny.f0LoweredAt L) := by
   obtain ⟨_, _, _, compiled, -, -⟩ := trace.compiled
   have cert := certified_certifiedMode
   have low := General.lowOf_atoms_of_compileSpec compiled cert
-  refine ⟨fun er => General.f0ApplyFree_of_table (fun _ => rfl) (names.trans low.symm), ?_⟩
+  refine ⟨fun er lits => General.f0ApplyFree_of_table (fun _ => rfl) (names.trans low.symm), ?_⟩
   exact General.exportsApplyFree_of_compileSpec compiled cert (LinkAny.f0_lowLinks_at L)
     (names.trans low.symm)
 
 /-- The headline's `arrivals` premise, over the loaded names, is the F0 hop's, over the witness
 program's atom table: the two tables are the run's (`linkTable`). -/
 theorem f0_arrivals {W : Type} {runtime : Runtime W} {names : List String}
-    (linkTable : names = stF0.core.atom_table.val) (er : BitVec 64)
+    (linkTable : names = stF0.core.atom_table.val) (er : BitVec 64) (lits : ConstArea)
     (arrivals : runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm names)) :
-    runtime.ArrivalsOk (Sim.F0.WitnessStF0.progS er).f0Adm := by
+    runtime.ArrivalsOk (Sim.F0.WitnessStF0.progS er lits).f0Adm := by
   rw [Sim.MachEv.Prog.f0Adm_eq_link (names := names) (fun n => by rw [linkTable]; rfl)]
   exact arrivals
 
 /-- **The top theorem on the F0 sample** (x86-64, certified build), under `F0-RUN-TRACE`, with
 the open fields as parameters. -/
 theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
-    {literals : Mem}
+    {literals : ConstArea}
     (model : NativeModel (X86StOf obj.text obj.relocs) World) {prod : Production}
     -- the run (F0-RUN-TRACE)
     (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 planF0 CompiledData.tablesF0 img obj)
@@ -162,7 +162,7 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
     -- CLOSED: compose.exportOf Sim.F0.WitnessStF0.exportOfS
     -- CLOSED: compose.progFuncs Sim.F0.WitnessStF0.progS
     -- the return word beamrt pushes at boot (META-RT, R-RT-BOOT-RET), `progS entryRet`'s `entryRet`:
-    -- open until the model carries it (V5, `model.bootRet`)
+    -- open until the model carries it (V5, `model.bootRet`). Its `literals` is `_booting`'s
     (entryRet : BitVec 64)
     -- the second hop's premises on the run (`Sim.F0.HopAt.hopOkS_at model.link linkBuiltins`): B3's three are theorems
     -- CLOSED: compose.hv Sim.F0.f0_hv
@@ -170,7 +170,7 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
     -- CLOSED: compose.notNonValue Sim.F0.f0_notNonValue
     (traces : Sim.F0.TraceReprTotal Sim.F0.WitnessStF0.abiS)
     (firstHop : FirstHop (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj
-      Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet) Sim.F0.WitnessStF0.thunkOfS
+      Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet literals) Sim.F0.WitnessStF0.thunkOfS
       Sim.F0.WitnessStF0.unpackS Sim.F0.WitnessStF0.exportOfS)
     (bootNative : BootEntry.BootNative entryRet firstHop)
     (firstLocal : FirstHopLocal firstHop)
@@ -202,15 +202,15 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
         { simulates := fun call process native boot point entry safe => by
             obtain ⟨sim, related⟩ := f0_backend_simulates (cert := Sim.F0.WitnessStF0.certS)
               (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue)
-              ((f0_applyFree_exportsFree (L := model.link) trace ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans linkTable)).1 _)
-              (f0_applyFree_exportsFree (L := model.link) trace ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans linkTable)).2 firstHop (BootEntry.bootStart_of_native_at model.link bootNative) (f0_arrivals linkTable _ arrivals) call process native boot
+              ((f0_applyFree_exportsFree (L := model.link) trace ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans linkTable)).1 _ _)
+              (f0_applyFree_exportsFree (L := model.link) trace ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans linkTable)).2 firstHop (BootEntry.bootStart_of_native_at model.link bootNative) (f0_arrivals linkTable _ _ arrivals) call process native boot
               point entry safe
             exact ⟨NativeSimulation.stripUpTo sim, NativeSimulation.stripUpTo_related sim related⟩
           progress := f0_backend_progress (cert := Sim.F0.WitnessStF0.certS)
             (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue)
-            ((f0_applyFree_exportsFree (L := model.link) trace ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans linkTable)).1 _)
+            ((f0_applyFree_exportsFree (L := model.link) trace ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans linkTable)).1 _ _)
             (f0_applyFree_exportsFree (L := model.link) trace ((BeamcProofs.Spec.RuntimeAtomsAgree.names interned).trans linkTable)).2 traces rfl firstHop
-            (BootEntry.bootStart_of_native_at model.link bootNative) firstLocal (f0_arrivals linkTable _ arrivals) } })
+            (BootEntry.bootStart_of_native_at model.link bootNative) firstLocal (f0_arrivals linkTable _ _ arrivals) } })
 
 /-- The run's link registers the two builtins F0 calls (R10 witness of `linkBuiltins`). -/
 theorem f0Link_linkBuiltins : Sim.F0.HopAt.LinkBuiltins f0Link := by
