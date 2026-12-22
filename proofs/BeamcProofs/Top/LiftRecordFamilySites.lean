@@ -90,8 +90,8 @@ theorem dstReg_of_register {b : beam.BeamArg} {d : Nat} (decoded : Frontend.regi
     simp only [Frontend.register] at decoded
     split at decoded
     · cases isY with
-      | false => exact ⟨.x r, by simp [dstReg, *], by simpa using decoded⟩
-      | true => exact ⟨.y r, by simp [dstReg, *], by simpa using decoded⟩
+      | false => exact ⟨.x r, by simp [dstReg, *], by simpa [LiftFrame.Register.beamSlot] using decoded⟩
+      | true => exact ⟨.y r, by simp [dstReg, *], by simpa [LiftFrame.Register.beamSlot] using decoded⟩
     · cases decoded
   | _ => simp [Frontend.register] at decoded
 
