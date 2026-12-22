@@ -8,17 +8,16 @@ import BeamcProofs.Top.NativeStmtCutX86
 native simulation. As on the certified build (`compose_all` / `compose_x86_first`), it is two hops:
 
 * **the native hop** (`CUT-NATIVE`): `nativeMachEv_x86_cut`, from the selected program's structural
-  facts (`hsel`: `CUT-STRUCT-UNCHECKED`, `CUT-HEAP-BUMP`; the parameter count is proved, `CutNparams`)
-  and the guard along the runs from a boot state (`hguard`: `CUT-P-GUARD`, which gives `CUT-AHEAD`);
+  facts (`hsel`: `CUT-STRUCT-UNCHECKED`; the parameter count is proved, `CutNparams`), the guard along
+  the runs from a boot state (`hguard`: `CUT-P-GUARD`, which gives `CUT-AHEAD`) and the heap
+  register's bound along them (`hheap`: `CUT-HEAP-BUMP`);
 * **the selection hop** (`CUT-SELHOP`): `MachSimAtBoot` at every instance of a CUT run, under the
   first hop's guard `GuardHopLC` (`GuardLC` is false at the `CallInd` of a T8 call, which the cut
   checker accepts). On the certified build it is `machSimAtBoot_glc` (F0); on the CUT build it is
   Route B's whole-program composition from `CompileSpec.cutChecked`.
 
-`composeCut_of` proves `Stmt.composeCut` from these three premises, each a named row of
-`scoreboard/CUT_COMPOSE_PREMISES.jsonl`. `hsel` quantifies over every CUT run, and `SelStructX86.pinned`
-is false for a run containing a function that bumps the heap register (they occur on hello88): so
-**`composeCut_of` cannot be applied until `CUT-HEAP-BUMP` relaxes that field**.
+`composeCut_of` proves `Stmt.composeCut` from these four premises, each a named row of
+`scoreboard/CUT_COMPOSE_PREMISES.jsonl`. None is proved for every CUT run yet.
 -/
 
 namespace BeamcProofs.Top.ComposeX86
@@ -28,7 +27,7 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 open BeamcProofs.Top BeamcProofs.Top.General
 
-/-- **`Stmt.composeCut` from its three named rows** (see the module doc). -/
+/-- **`Stmt.composeCut` from its named rows** (see the module doc). -/
 theorem composeCut_of
     (hsel : ∀ (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
@@ -40,6 +39,13 @@ theorem composeCut_of
       CertifiedRunCut prod raw .LinuxX86_64 witness st img →
       LoadsImageX86 model funs bootRet literals → DriverAgrees obj img → model.Coherent →
       GuardRunsX86 obj model st bootRet literals)
+    (hheap : ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
+      (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
+      (model : NativeModel (X86StOf obj.text obj.relocs) World)
+      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+      CertifiedRunCut prod raw .LinuxX86_64 witness st img →
+      LoadsImageX86 model funs bootRet literals → DriverAgrees obj img → model.Coherent →
+      HeapAheadX86 obj model st bootRet literals)
     (hselhop : ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
       (model : NativeModel (X86StOf obj.text obj.relocs) World)
@@ -57,6 +63,7 @@ theorem composeCut_of
   obtain ⟨i, inst, ret, -, progOf, litSees, outer, boot, local_⟩ :=
     nativeMachEv_x86_cut run (hsel prod raw witness st img run)
       (hguard World prod raw witness st img obj model funs bootRet literals run env agrees coherent)
+      (hheap World prod raw witness st img obj model funs bootRet literals run env agrees coherent)
       agrees env.booting env.marks env.thunkReturn env.arrivals
   exact backendSim_of_hops i outer
     (fun call process native booted point entry safe =>
