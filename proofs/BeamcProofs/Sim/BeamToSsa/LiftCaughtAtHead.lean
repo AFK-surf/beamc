@@ -20,7 +20,7 @@ initial state has it (`initial_inv`), so every state of a resumable run has it (
 
 This is the general statement behind the `uncaught` premises of `BsMatchDispatch`
 (`MatchPiecePlacement.command_step` / `continuing`), of
-`LiftB0BifCaught.bif_caught_site` and of `RecordFacts` (`RECORD-UNCAUGHT`).
+`LiftB0BifCaught.bif_caught_site`; the G4 families prove theirs from a clean entry (`Top/LiftCleanEntry`).
 -/
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftCaughtAtHead

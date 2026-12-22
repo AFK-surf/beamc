@@ -1,5 +1,6 @@
 import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftFloatSites
+import BeamcProofs.Top.LiftOpcodeOrigin
 
 /-! # Float instructions, from the reference front end (F3)
 
@@ -29,191 +30,17 @@ def FloatInstr : FullBeam.Instr → Prop
   | .exec op _ _ _ => FloatPrim op
   | _ => False
 
-/-- A lowering that never yields a float instruction. -/
-def NoFloat (o : Option FullBeam.Instr) : Prop := ∀ i, o = some i → ¬ FloatInstr i
+open private lowerBits lowerStructured lowerFrameAndTypes noFail floatOp lowerFloat lowerBitsExtra lowerRecords
+  lowerComparison lowerSingle from BeamcProofs.Frontend.DecodeInstructions
 
-theorem noFloat_none : NoFloat none := fun _ h => by cases h
-
-theorem noFloat_some {i : FullBeam.Instr} (h : ¬ FloatInstr i) : NoFloat (some i) := fun j e => by
-  obtain rfl := Option.some.inj e
-  exact h
-
-theorem noFloat_pure {i : FullBeam.Instr} (h : ¬ FloatInstr i) : NoFloat (pure i) := noFloat_some h
-
-theorem noFloat_bind {α : Type} {o : Option α} {f : α → Option FullBeam.Instr} (h : ∀ a, NoFloat (f a)) :
-    NoFloat (o >>= f) := fun i e => by
-  obtain ⟨a, _, e⟩ := Option.bind_eq_some_iff.mp e
-  exact h a i e
-
-theorem noFloat_orElse {a b : Option FullBeam.Instr} (ha : NoFloat a) (hb : NoFloat b) :
-    NoFloat (a <|> b) := fun i e => by
-  cases a with
-  | none => exact hb i (by simpa using e)
-  | some x => exact ha i (by simpa using e)
-
-open private arguments arithmetic callExt callLocal inert lowerBits lowerStructured typeTest
-  lowerFrameAndTypes noFail floatOp lowerFloat lowerBitsExtra lowerRecords lowerComparison lowerNifStart
-  lowerSingle comparison from BeamcProofs.Frontend.DecodeInstructions
-
-/-- One step through a lowering: every leaf is `none` or a known instruction that is no float. -/
-local macro "no_float" : tactic => `(tactic|
-  repeat' first
-    | exact noFloat_none
-    | exact noFloat_pure (fun h => h)
-    | exact noFloat_some (fun h => h)
-    | (refine noFloat_bind fun _ => ?_)
-    | split
-    | (dsimp only))
-
-theorem noFloat_typeTest (ctx : Frontend.Context) (test : TypeTest) (fail : beam.BeamArg)
-    (args : List beam.BeamArg) : NoFloat (typeTest ctx test fail args) := by
-  unfold typeTest
-  no_float
-
-theorem arithmetic_noFloat {m f : String} {op : Prim} (h : arithmetic m f = some op) : ¬ FloatPrim op := by
-  unfold arithmetic at h
-  split at h
-  · cases h
-  · split at h <;> first | (cases h; exact fun h => h) | cases h
-
-theorem noFloat_lowerBif (ctx : Frontend.Context) (fail : Option Nat) (i : U64) (args : List beam.BeamArg)
-    (dst : beam.BeamArg) : NoFloat (Frontend.lowerBif ctx fail i args dst) := by
-  unfold Frontend.lowerBif
-  refine noFloat_bind fun e => ?_
-  obtain ⟨modAtom, funAtom, arity⟩ := e
-  dsimp only
-  split
-  · exact noFloat_none
-  refine noFloat_bind fun modName => noFloat_bind fun funName => noFloat_bind fun srcs =>
-    noFloat_bind fun d => noFloat_pure ?_
-  show ¬ FloatPrim _
-  split
-  · cases h : arithmetic modName funName with
-    | none => exact fun h => h
-    | some op => exact arithmetic_noFloat h
-  · split <;> exact fun h => h
-
-theorem noFloat_callExt (ctx : Frontend.Context) (a i : U64) (mode : CallMode) : NoFloat (callExt ctx a i mode) := by
-  unfold callExt
-  no_float
-
-theorem noFloat_callLocal (ctx : Frontend.Context) (a : U64) (t : beam.BeamArg) (mode : CallMode) :
-    NoFloat (callLocal ctx a t mode) := by
-  unfold callLocal
-  no_float
-
-theorem noFloat_lowerNifStart (ctx : Frontend.Context) (pc : Nat) : NoFloat (lowerNifStart ctx pc) := by
-  unfold lowerNifStart
-  no_float
-
-theorem noFloat_lowerComparison (ctx : Frontend.Context) (op : Nat) (args : List beam.BeamArg) :
-    NoFloat (lowerComparison ctx op args) := by
-  unfold lowerComparison
-  no_float
-
-theorem noFloat_lowerBits (ctx : Frontend.Context) (op : Nat) (args : List beam.BeamArg) :
-    NoFloat (lowerBits ctx op args) := by
-  unfold lowerBits
-  no_float
-
-theorem noFloat_createExternal (ctx : Frontend.Context) (m n : Nat) (keys : List Nat) :
-    ¬ FloatPrim (ctx.createExternal m n keys) := by
-  unfold Frontend.Context.createExternal
-  split <;> exact fun h => h
-
-theorem noFloat_lowerStructured (ctx : Frontend.Context) (op : Nat) (args : List beam.BeamArg) :
-    NoFloat (lowerStructured ctx op args) := by
-  unfold lowerStructured
-  repeat' first
-    | exact noFloat_none
-    | exact noFloat_pure (fun h => h)
-    | exact noFloat_some (fun h => h)
-    | exact noFloat_pure (noFloat_createExternal ctx _ _ _)
-    | (refine noFloat_bind fun _ => ?_)
-    | (refine noFloat_pure ?_; show ¬ FloatPrim (if _ then _ else _); split <;> exact fun h => h)
-    | split
-    | (dsimp only)
-
-theorem noFloat_lowerBitsExtra (ctx : Frontend.Context) (op : Nat) (args : List beam.BeamArg) :
-    NoFloat (lowerBitsExtra ctx op args) := by
-  unfold lowerBitsExtra
-  dsimp only
-  no_float
-
-theorem noFloat_lowerRecords (ctx : Frontend.Context) (op : Nat) (args : List beam.BeamArg) :
-    NoFloat (lowerRecords ctx op args) := by
-  unfold lowerRecords
-  no_float
-
-theorem noFloat_lowerFrameAndTypes (ctx : Frontend.Context) (op : Nat) (args : List beam.BeamArg) :
-    NoFloat (lowerFrameAndTypes ctx op args) := by
-  unfold lowerFrameAndTypes
-  repeat' first
-    | exact noFloat_none
-    | exact noFloat_typeTest _ _ _ _
-    | exact noFloat_pure (fun h => h)
-    | exact noFloat_some (fun h => h)
-    | (refine noFloat_bind fun _ => ?_)
-    | split
-    | (dsimp only)
-
-theorem floatOp_outside {op : Nat} (h : ¬ (96 ≤ op ∧ op ≤ 102)) : floatOp op = none := by
-  unfold floatOp
-  split <;> first | rfl | exact absurd ⟨by decide, by decide⟩ h
-
-theorem noFloat_lowerFloat (ctx : Frontend.Context) {op : Nat} (args : List beam.BeamArg)
-    (h : ¬ (96 ≤ op ∧ op ≤ 102)) : NoFloat (lowerFloat ctx op args) := by
-  unfold lowerFloat
-  split
-  · exact absurd ⟨by decide, by decide⟩ h
-  · exact absurd ⟨by decide, by decide⟩ h
-  · exact absurd ⟨by decide, by decide⟩ h
-  · rw [floatOp_outside h]
-    exact noFloat_none
-  · exact noFloat_none
-
-theorem noFloat_lowerSingle (ctx : Frontend.Context) (pc : Nat) {op : Nat} (args : List beam.BeamArg)
-    (h : ¬ (96 ≤ op ∧ op ≤ 102)) : NoFloat (lowerSingle ctx pc op args) := by
-  unfold lowerSingle
-  split
-  all_goals
-    repeat' first
-      | exact noFloat_none
-      | exact noFloat_lowerBif _ _ _ _ _
-      | exact noFloat_callExt _ _ _ _
-      | exact noFloat_callLocal _ _ _ _
-      | exact noFloat_lowerNifStart _ _
-      | exact noFloat_orElse (noFloat_lowerComparison _ _ _) (noFloat_orElse (noFloat_lowerBits _ _ _)
-          (noFloat_orElse (noFloat_lowerStructured _ _ _) (noFloat_orElse (noFloat_lowerFloat _ _ h)
-            (noFloat_orElse (noFloat_lowerBitsExtra _ _ _) (noFloat_orElse (noFloat_lowerRecords _ _ _)
-              (noFloat_lowerFrameAndTypes _ _ _))))))
-      | exact noFloat_pure (fun h => h)
-      | exact noFloat_some (fun h => h)
-      | (refine noFloat_bind fun _ => ?_)
-      | split
-      | (dsimp only)
-
-/-- **Only the opcodes 96–102 start with a float primitive.** -/
+/-- **Only the opcodes 96–102 start with a float primitive** (`LiftOpcodeOrigin.lowered_origin`). -/
 theorem float_opcode {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} {l : List FullBeam.Instr}
     (low : Frontend.lowerInstruction ctx pc ins = some l) {first : FullBeam.Instr} (head : l.head? = some first)
     (float : FloatInstr first) : 96 ≤ ins.opcode.val ∧ ins.opcode.val ≤ 102 := by
-  by_contra outside
-  unfold Frontend.lowerInstruction at low
-  split at low
-  · obtain ⟨target, _, low⟩ := Option.bind_eq_some_iff.mp low
-    obtain rfl := Option.some.inj low
-    obtain rfl := Option.some.inj head
-    exact float
-  · obtain ⟨_, _, low⟩ := Option.bind_eq_some_iff.mp low
-    obtain ⟨_, _, low⟩ := Option.bind_eq_some_iff.mp low
-    obtain ⟨_, _, low⟩ := Option.bind_eq_some_iff.mp low
-    obtain ⟨_, _, low⟩ := Option.bind_eq_some_iff.mp low
-    obtain rfl := Option.some.inj low
-    obtain rfl := Option.some.inj head
-    exact float
-  · obtain ⟨i, single, rfl⟩ := Option.map_eq_some_iff.mp low
-    obtain rfl := Option.some.inj head
-    exact noFloat_lowerSingle ctx pc _ outside i single float
+  have origin := LiftOpcodeOrigin.lowered_origin low head
+  cases first with
+  | exec op _ _ _ => cases op <;> first | exact False.elim float | exact origin
+  | _ => exact False.elim float
 
 /-! ## How each opcode decodes -/
 
