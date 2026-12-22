@@ -49,7 +49,7 @@ theorem envAgree_startEnv (A : WArena) (ep : Nat) (E : WEnv)
     (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (M : BeamcProofs.Sim.Memory) :
     EnvAgree A ep E (startEnv E cm ep M) :=
   ⟨rfl, rfl, rfl, fun _ _ h => h, fun _ _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, rfl, fun _ _ _ _ hlt => by
+    fun _ _ h => h, fun _ _ h => h, rfl, rfl, fun _ _ _ _ hlt => by
       show (if _ = ep then _ else _) = _
       rw [if_neg (by omega)]⟩
 

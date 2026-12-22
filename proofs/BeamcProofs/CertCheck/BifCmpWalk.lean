@@ -18,7 +18,10 @@ Registers keep their nodes, so the valuation, the environment and the pins are u
 * `cohAt_newEpochCarry`: the new epoch keeps `CohAt` (its entry memory the path's prophecy
   `ma (e + 1) = R'.mem`, `MEMAT-PROPHECY`; the carried writes hold there; the region facts are the
   old ones, the young heap gone);
-* `cohAt_bifcmp`: one iteration at a `B_BIFCMP` step keeps `CohAt` (`StepPrem.bifcmp`).
+* `cohAtP_bifcmp`: one iteration at a `B_BIFCMP` step keeps `CohAtP P` (`StepPrem.bifcmp`).
+  `cohAt_bifcmp` is its `P := True` case, whose `eff` cannot hold at a real step (EFF-ENV-FIXED,
+  `BifCmpEffEnv.eff_termCmp_false`): use `cohAtP_bifcmp` at `Walk.WalkEnv`, which fixes
+  `E.termCmpWord`.
 -/
 
 namespace BeamcProofs.CertCheck.BifCmpWalk
@@ -333,7 +336,8 @@ write, and the call's own memory writes, the `ctx` fields and the return-address
 segment writes); then the new epoch (`cohAt_newEpochCarry`), where only the carried frame
 addresses are required unchanged across the call (`kept`, FRAME-KEPT: the row writes no word at
 or above `sp`). Given: an accepted path has no `Bad` event (`nobad`); `memOpen` (`MEMAT-PROPHECY`
-at the opening). -/
+at the opening). `eff` and `kept` are asked where `P` holds; `P` must fix `E.termCmpWord`
+(`Walk.WalkEnv`) for `eff` to be satisfiable (EFF-ENV-FIXED). -/
 theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32)
     {ar ar' : Arena} {st st' : MState} {cur cur' : certcheck_mach.Cursor}
     {ev ev' : certcheck_mach.Ev} {run' : Bool} (stp : opt_verify.seg.SymStep)
@@ -347,7 +351,7 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
     (eff : ∀ {Zn} A S, (∃ a A0 S0, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) =
         ok (a, A0, S0) ∧ A = A0 ∧ S = S0) →
-      ∀ E ρ φ, Coh Zn R A S E ρ φ →
+      ∀ E ρ φ, Coh Zn R A S E ρ φ → P E →
       StepEffect (wArena A) E R { R' with mem := R.mem } (alloc.vec.Vec.deref stp.writes).val)
     (swf : ∀ A, wArena ar <+: A → SegWF A (alloc.vec.Vec.deref stp.writes))
     (kept : ∀ a A0 S0 A S carry,
@@ -402,12 +406,12 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
   have c1 := ch.2.2 fa1 nv.1 hP c
   have ia2 : InArena (ar2, st2) := siaW _ _ _ _ _ hr hw
   have c2 := cohAtP_write' hP R { R' with mem := R.mem } hw c1 fa2 nv.2 ia2
-    (fun E ρ φ hc => eff ar1 st1 ⟨a, ar1, st1, hr, rfl, rfl⟩ E ρ φ hc)
+    (fun E ρ φ hc hp => eff ar1 st1 ⟨a, ar1, st1, hr, rfl, rfl⟩ E ρ φ hc hp)
     (swf _ (wArena_prefix ch.1.1.1))
   exact cohAtP_newEpochCarry hP { R' with mem := R.mem } R' c2 rfl (kept _ _ _ _ _ _ hr hw hcar)
     hcar hst3 memOpen sia
 
-/-- `cohAtP_bifcmp` at `True`. -/
+/-- `cohAtP_bifcmp` at `True`. Its `eff` cannot hold at a real step (EFF-ENV-FIXED). -/
 theorem cohAt_bifcmp (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32)
     {ar ar' : Arena} {st st' : MState} {cur cur' : certcheck_mach.Cursor}
     {ev ev' : certcheck_mach.Ev} {run' : Bool} (stp : opt_verify.seg.SymStep)
@@ -436,7 +440,8 @@ theorem cohAt_bifcmp (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slic
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
       InArena (A, S)) :
     CohAt Zn R' hv cm ma vn pin lits (ar', st') :=
-  (cohAtP_bifcmp frameStable_true R R' s choices stp h hstp hk c.toP fa sia nnv nobad eff swf
+  (cohAtP_bifcmp frameStable_true R R' s choices stp h hstp hk c.toP fa sia nnv nobad
+    (fun A S h E ρ φ hc _ => eff A S h E ρ φ hc) swf
     (fun a A0 S0 A S carry hr hw hcar E ρ φ hc _ => kept a A0 S0 A S carry hr hw hcar E ρ φ hc)
     memOpen siaW).toCohAt
 

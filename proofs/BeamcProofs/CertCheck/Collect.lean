@@ -89,6 +89,7 @@ structure EnvAgree (A : WArena) (ep : Nat) (E E' : WEnv) : Prop where
   xentry : ∀ n w, E.xentry n = some w → E'.xentry n = some w
   primDesc : ∀ n w, E.primDesc n = some w → E'.primDesc n = some w
   opaqueOp : E'.opaqueOp = E.opaqueOp
+  termCmpWord : E'.termCmpWord = E.termCmpWord
   /-- The epochs before `ep` keep their memory (the new epoch is `ep`; a load of it may be in
   the shared arena, from another path, but no stable node reaches one). -/
   load : ∀ (i : Nat) (a e : U32), A[i]? = some (WNode.Load a e) → u e < ep →
