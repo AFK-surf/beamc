@@ -102,8 +102,9 @@ theorem free_prim_site
   have writeKept := write_shape writeRun
   rw [names.write] at writeRun
   obtain ⟨rowsFit, typesKept, litsKept, valuesFit⟩ := LiftB0Test.dispatch_bounds site fits stopAt within dispatch
-  have afterTypes : after.val_types.val = readState.val_types.val ++ [.Term] :=
-    (congrArg (fun st : FnLift => st.val_types.val) writeKept).trans (LiftB0Test.prim1_types primRun)
+  have writeTypes : after.val_types = emitted.val_types := by rw [writeKept]
+  have afterTypes : after.val_types.val = readState.val_types.val ++ [.Term] := by
+    rw [writeTypes]; exact LiftB0Test.prim1_types primRun
   have readFits : readState.val_types.val.length < 2 ^ 32 := by
     have bound := valuesFit
     rw [afterTypes, List.length_append, List.length_singleton] at bound
@@ -120,8 +121,7 @@ theorem free_prim_site
     (congrArg (fun st : FnLift => st.regs) emittedEq).trans regsR
   have emittedHstack : emitted.hstack = site.state.hstack :=
     (congrArg (fun st : FnLift => st.hstack) emittedEq).trans hstackR
-  have emittedLits : emitted.new_lits = readState.new_lits :=
-    congrArg (fun st : FnLift => st.new_lits) emittedEq
+  have emittedLits : emitted.new_lits = readState.new_lits := by rw [emittedEq]
   have emittedCur : emitted.cur = some site.current :=
     (congrArg (fun st : FnLift => st.cur) emittedEq).trans readyActive
   have sizedE : LiftFrame.RegistersSized emitted := by
@@ -295,10 +295,10 @@ theorem free_effect_site
       change rowF.instrs.val <+: instrsN.val
       rw [instrsVal]; exact List.prefix_append _ _).trans finalBody
   have typesF : readState.val_types.val <+: site.fn.val_types.val := by
-    have same : after.val_types = readState.val_types := congrArg (fun st : FnLift => st.val_types) emitShape
+    have same : after.val_types = readState.val_types := by rw [emitShape]
     rw [← same]; exact typesKept
   have litsF : readState.new_lits.val <+: site.lifted.emitted.new_lits.val := by
-    have same : after.new_lits = readState.new_lits := congrArg (fun st : FnLift => st.new_lits) emitShape
+    have same : after.new_lits = readState.new_lits := by rw [emitShape]
     rw [← same]; exact litsKept
   obtain ⟨ready, events, setup, done, targetRead⟩ := reads rowF rowAtF laterF typesF litsF
   obtain ⟨rowBody, lowered, atCode⟩ := site.fetch_data_instruction projected located fits primAt rfl
@@ -319,8 +319,8 @@ theorem free_effect_site
       some (.reference (.prim ⟨top, args.val.map (CoreToFullSsa.operand site.entry.params.val), [], none⟩)) := by
     rw [done.point, atCode, dstsVal]; rfl
   -- the next bytecode
-  have layoutA : after.lay = readState.lay := congrArg (fun st : FnLift => st.lay) emitShape
-  have regsA : after.regs = readState.regs := congrArg (fun st : FnLift => st.regs) emitShape
+  have layoutA : after.lay = readState.lay := by rw [emitShape]
+  have regsA : after.regs = readState.regs := by rw [emitShape]
   have stackA : after.hstack = site.state.hstack :=
     (congrArg (fun st : FnLift => st.hstack) emitShape).trans hstackR
   have targetPcA : ready.advance.frame.point =

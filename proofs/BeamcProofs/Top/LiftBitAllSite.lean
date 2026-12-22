@@ -215,8 +215,9 @@ theorem all_tested_site (p : PlacedAt runtime core real lifted folded entry s t 
   rw [names.write] at writeRun
   obtain ⟨rowsFit, typesKept, litsKept, valuesFit⟩ :=
     LiftB0Test.dispatch_bounds p.site fits p.stopAt p.within dispatch
-  have afterTypes : after.val_types.val = tested.val_types.val ++ [.Term] :=
-    (congrArg (fun st : FnLift => st.val_types.val) writeKept).trans (LiftB0Test.prim1_types primRun)
+  have writeTypes : after.val_types = emitted.val_types := by rw [writeKept]
+  have afterTypes : after.val_types.val = tested.val_types.val ++ [.Term] := by
+    rw [writeTypes]; exact LiftB0Test.prim1_types primRun
   have testedValues : tested.val_types.val.length < 2 ^ 32 := by
     have bound := valuesFit
     rw [afterTypes, List.length_append, List.length_singleton] at bound
@@ -253,24 +254,13 @@ theorem all_tested_site (p : PlacedAt runtime core real lifted folded entry s t 
   have tailOnly : tailInstrs.val = [.Prim tailDsts .BsGetTail (oneValue v) none] := by
     rw [tailInstrsVal, contEmpty]; rfl
   -- the fields the tail read keeps
-  have moved : after.cur = some cont :=
-    ((congrArg (fun st : FnLift => st.cur) writeKept).trans
-      (congrArg (fun st : FnLift => st.cur) emittedEq)).trans movedT
-  have litsA : after.new_lits = tested.new_lits :=
-    (congrArg (fun st : FnLift => st.new_lits) writeKept).trans
-      (congrArg (fun st : FnLift => st.new_lits) emittedEq)
-  have paramsA : after.param_regs = tested.param_regs :=
-    (congrArg (fun st : FnLift => st.param_regs) writeKept).trans
-      (congrArg (fun st : FnLift => st.param_regs) emittedEq)
-  have labelsA : after.label_block = tested.label_block :=
-    (congrArg (fun st : FnLift => st.label_block) writeKept).trans
-      (congrArg (fun st : FnLift => st.label_block) emittedEq)
-  have numbersA : after.ssa_of = tested.ssa_of :=
-    (congrArg (fun st : FnLift => st.ssa_of) writeKept).trans
-      (congrArg (fun st : FnLift => st.ssa_of) emittedEq)
-  have hstackA : after.hstack = tested.hstack :=
-    (congrArg (fun st : FnLift => st.hstack) writeKept).trans
-      (congrArg (fun st : FnLift => st.hstack) emittedEq)
+  have curA : after.cur = tested.cur := by rw [writeKept, emittedEq]
+  have moved : after.cur = some cont := curA.trans movedT
+  have litsA : after.new_lits = tested.new_lits := by rw [writeKept, emittedEq]
+  have paramsA : after.param_regs = tested.param_regs := by rw [writeKept, emittedEq]
+  have labelsA : after.label_block = tested.label_block := by rw [writeKept, emittedEq]
+  have numbersA : after.ssa_of = tested.ssa_of := by rw [writeKept, emittedEq]
+  have hstackA : after.hstack = tested.hstack := by rw [writeKept, emittedEq]
   have emittedRegs : emitted.regs = readState.regs :=
     ((congrArg (fun st : FnLift => st.regs) emittedEq).trans regsT).trans testedRegs
   have grown := LiftEmissionGrowth.lift_instr_grows dispatch

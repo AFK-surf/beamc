@@ -40,8 +40,32 @@ inductive SegPair : BinSegment → List FullVal → BinSegment → List FullVal 
 /-- Paired segment lists, with all the values they read. -/
 inductive BinPairs : List BinSegment → List FullVal → List BinSegment → List FullVal → Prop
   | nil : BinPairs [] [] [] []
-  | cons {a b : BinSegment} {xs ys us vs : List FullVal} {as bs : List BinSegment} :
-      SegPair a xs b ys → BinPairs as us bs vs → BinPairs (a :: as) (xs ++ us) (b :: bs) (ys ++ vs)
+  | cons {a b : BinSegment} {xs ys us vs : List FullVal} {ls ms : List BinSegment} :
+      SegPair a xs b ys → BinPairs ls us ms vs → BinPairs (a :: ls) (xs ++ us) (b :: ms) (ys ++ vs)
+
+/-- A UTF-16 segment emits one code unit or a surrogate pair, whatever values follow. -/
+private theorem emit_utf16 (allAtom : Nat) (endian : Endian) (value : FullVal) :
+    ∃ part : Option BitSlice, ∀ rest : List FullVal,
+      BinSegment.emit allAtom (.utf16 endian) (value :: rest) = part.map (fun bits => (bits, rest)) := by
+  have shape : ∀ rest : List FullVal, BinSegment.emit allAtom (.utf16 endian) (value :: rest) =
+      (codepoint value).bind fun cp =>
+        if cp < 0x10000 then some (BitSlice.encodeInteger endian 16 cp, rest)
+        else some (⟨(BitSlice.encodeInteger endian 16 (0xD800 + (cp - 0x10000) / 1024 : Nat)).bits ++
+          (BitSlice.encodeInteger endian 16 (0xDC00 + (cp - 0x10000) % 1024 : Nat)).bits⟩, rest) := fun _ => rfl
+  generalize codepoint value = point at shape
+  cases point with
+  | none => exact ⟨none, shape⟩
+  | some cp =>
+    by_cases small : cp < 0x10000
+    · refine ⟨some (BitSlice.encodeInteger endian 16 cp), fun rest => ?_⟩
+      have emits := shape rest
+      simp only [Option.bind_some, if_pos small] at emits
+      exact emits
+    · refine ⟨some ⟨(BitSlice.encodeInteger endian 16 (0xD800 + (cp - 0x10000) / 1024 : Nat)).bits ++
+        (BitSlice.encodeInteger endian 16 (0xDC00 + (cp - 0x10000) % 1024 : Nat)).bits⟩, fun rest => ?_⟩
+      have emits := shape rest
+      simp only [Option.bind_some, if_neg small] at emits
+      exact emits
 
 /-- Paired segments emit the same bits, or both fail, and leave the values after their own. -/
 theorem emit_pair (allAtom : Nat) {a b : BinSegment} {xs ys : List FullVal} (pair : SegPair a xs b ys) :
@@ -92,19 +116,17 @@ theorem emit_pair (allAtom : Nat) {a b : BinSegment} {xs ys : List FullVal} (pai
     refine ⟨(BinSegment.emit allAtom .utf8 [value]).map Prod.fst, fun us vs => ?_⟩
     cases c : codepoint value <;> simp [BinSegment.emit, c]
   | utf16 endian value =>
-    refine ⟨(BinSegment.emit allAtom (.utf16 endian) [value]).map Prod.fst, fun us vs => ?_⟩
-    cases c : codepoint value with
-    | none => simp [BinSegment.emit, c]
-    | some cp => by_cases small : cp < 0x10000 <;> simp [BinSegment.emit, c, small]
+    obtain ⟨part, emits⟩ := emit_utf16 allAtom endian value
+    exact ⟨part, fun us vs => ⟨emits us, emits vs⟩⟩
   | utf32 endian value =>
     refine ⟨(BinSegment.emit allAtom (.utf32 endian) [value]).map Prod.fst, fun us vs => ?_⟩
     cases c : codepoint value <;> simp [BinSegment.emit, c]
 
 /-- Paired segments give the size phase the same answer, or both pass it on. -/
 theorem limit_pair {a b : BinSegment} {xs ys : List FullVal} (pair : SegPair a xs b ys) :
-    ∃ stop : Option Bool, ∀ (as bs : List BinSegment) (us vs : List FullVal),
-      BinSegment.systemLimit (a :: as) (xs ++ us) = stop.getD (BinSegment.systemLimit as us) ∧
-      BinSegment.systemLimit (b :: bs) (ys ++ vs) = stop.getD (BinSegment.systemLimit bs vs) := by
+    ∃ stop : Option Bool, ∀ (ls ms : List BinSegment) (us vs : List FullVal),
+      BinSegment.systemLimit (a :: ls) (xs ++ us) = stop.getD (BinSegment.systemLimit ls us) ∧
+      BinSegment.systemLimit (b :: ms) (ys ++ vs) = stop.getD (BinSegment.systemLimit ms vs) := by
   have sized : ∀ (size : FullVal) (unit : Nat), ∃ stop : Option Bool, ∀ rest : Bool,
       (if (createWidth size unit).isSome then rest else createWidthLimited size unit) = stop.getD rest := by
     intro size unit
@@ -114,15 +136,15 @@ theorem limit_pair {a b : BinSegment} {xs ys : List FullVal} (pair : SegPair a x
   cases pair with
   | integer unit _ _ size | float unit _ _ size | sized unit _ size =>
     obtain ⟨stop, shape⟩ := sized size unit
-    exact ⟨stop, fun as bs us vs => ⟨shape _, shape _⟩⟩
-  | _ => exact ⟨none, fun as bs us vs => ⟨rfl, rfl⟩⟩
+    exact ⟨stop, fun ls ms us vs => ⟨shape _, shape _⟩⟩
+  | _ => exact ⟨none, fun ls ms us vs => ⟨rfl, rfl⟩⟩
 
 /-- Paired lists build the same bits, or both fail. -/
-theorem build_pairs (allAtom : Nat) {as bs : List BinSegment} {us vs : List FullVal}
-    (pairs : BinPairs as us bs vs) : BinSegment.build allAtom bs vs = BinSegment.build allAtom as us := by
+theorem build_pairs (allAtom : Nat) {ls ms : List BinSegment} {us vs : List FullVal}
+    (pairs : BinPairs ls us ms vs) : BinSegment.build allAtom ms vs = BinSegment.build allAtom ls us := by
   induction pairs with
   | nil => rfl
-  | @cons a b xs ys us vs as bs pair _ ih =>
+  | @cons a b xs ys us vs ls ms pair _ ih =>
     obtain ⟨part, emits⟩ := emit_pair allAtom pair
     simp only [BinSegment.build, (emits us vs).1, (emits us vs).2]
     cases part with
@@ -130,13 +152,13 @@ theorem build_pairs (allAtom : Nat) {as bs : List BinSegment} {us vs : List Full
     | some bits => simp [ih]
 
 /-- Paired lists agree on whether the failure is a `system_limit`. -/
-theorem limit_pairs {as bs : List BinSegment} {us vs : List FullVal} (pairs : BinPairs as us bs vs) :
-    BinSegment.systemLimit bs vs = BinSegment.systemLimit as us := by
+theorem limit_pairs {ls ms : List BinSegment} {us vs : List FullVal} (pairs : BinPairs ls us ms vs) :
+    BinSegment.systemLimit ms vs = BinSegment.systemLimit ls us := by
   induction pairs with
   | nil => rfl
-  | @cons a b xs ys us vs as bs pair _ ih =>
+  | @cons a b xs ys us vs ls ms pair _ ih =>
     obtain ⟨stop, limits⟩ := limit_pair pair
-    rw [(limits as bs us vs).1, (limits as bs us vs).2, ih]
+    rw [(limits ls ms us vs).1, (limits ls ms us vs).2, ih]
 
 /-- The construction, as its build and its exception. -/
 theorem create_eval (runtime : Runtime World) (caller : Nat) (process : Process World)
@@ -151,15 +173,15 @@ theorem create_eval (runtime : Runtime World) (caller : Nat) (process : Process 
     | simp only [Prim.eval]
 
 /-- **The source construction and the linked one agree** on paired segments and values. -/
-theorem create_agree (runtime : Runtime World) (caller : Nat) {as bs : List BinSegment} {us vs : List FullVal}
-    (pairs : BinPairs as us bs vs) {p q : Process World} (same : { p with reds := 0 } = { q with reds := 0 }) :
-    OutcomeAgree 1 ((Prim.bsCreateBin as).eval runtime caller p us)
-      ((Prim.bsCreateBin bs).eval runtime caller q vs) := by
+theorem create_agree (runtime : Runtime World) (caller : Nat) {ls ms : List BinSegment} {us vs : List FullVal}
+    (pairs : BinPairs ls us ms vs) {p q : Process World} (same : { p with reds := 0 } = { q with reds := 0 }) :
+    OutcomeAgree 1 ((Prim.bsCreateBin ls).eval runtime caller p us)
+      ((Prim.bsCreateBin ms).eval runtime caller q vs) := by
   rw [create_eval, create_eval, build_pairs runtime.allAtom pairs]
-  cases BinSegment.build runtime.allAtom as us with
+  cases BinSegment.build runtime.allAtom ls us with
   | some bits => exact .values _ _ _ rfl same
   | none =>
-    have exception : bsCreateBinFailure bs vs = bsCreateBinFailure as us := by
+    have exception : bsCreateBinFailure ms vs = bsCreateBinFailure ls us := by
       unfold bsCreateBinFailure
       rw [limit_pairs pairs]
     dsimp only
