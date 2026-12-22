@@ -115,6 +115,19 @@ def GuardLC (arch : Arch) (mabi : Abi) (prog : Prog) (tbl : AbiTable W)
   GuardL arch mabi prog tbl s ∧
     (ChainHere arch prog tbl rows s ∧ PreHere arch mabi prog tbl s ∧ InMem mabi prog s)
 
+/-- **`GuardLC` with the first hop's guard** (`GuardHop`, no ban on `CallInd`): what the x86-64 first
+hop is stated with (CUT-CALLXRET-PLAN). The narrow build's `GuardLC` gives it; a CUT run, whose
+`GuardLC` is false at the T8 call's `CallInd`, gives it directly (CUT-P-GUARD). -/
+def GuardHopLC (arch : Arch) (mabi : Abi) (prog : Prog) (tbl : AbiTable W)
+    (rows : Nat → Option (Nat × List FLoc)) (s : State W) : Prop :=
+  GuardHopL arch mabi prog tbl s ∧
+    (ChainHere arch prog tbl rows s ∧ PreHere arch mabi prog tbl s ∧ InMem mabi prog s)
+
+theorem GuardHopLC.of_guardLC {arch : Arch} {mabi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {rows : Nat → Option (Nat × List FLoc)} {s : State W} (h : GuardLC arch mabi prog tbl rows s) :
+    GuardHopLC arch mabi prog tbl rows s :=
+  ⟨⟨GuardHop.of_guard h.1.1, h.1.2⟩, h.2⟩
+
 /-- A `Label` step keeps `ChainHere` (only the pc moves). -/
 theorem ChainHere.label {arch : Arch} {prog : Prog} {tbl : AbiTable W}
     {rows : Nat → Option (Nat × List FLoc)} {ms : State W} {ops : List mach.MachOp} {l : Std.U32}

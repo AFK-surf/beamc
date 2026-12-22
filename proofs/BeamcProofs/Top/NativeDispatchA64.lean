@@ -244,7 +244,11 @@ theorem a64Other {inv : State W → Prop} {mask : Nat → Nat}
     rw [← rel.match_.1] at hb zone
     exact xretNested_planA64 quiet pcOf running pending hw rel top allStart (F.flagless _) hop hrA
       hx hfr hsp hra hb hd zone F.xretStub
-  | callXret _ hop => exact ((guard.2.2.2.2 running).1 _ _ hop).elim
+  | callXret _ hop hx hnone _ _ _ =>
+    obtain ⟨hrA, w, hb, hd, zone, next⟩ := F.callIndAt _ _ _ _ hop
+    rw [← rel.match_.1] at hb zone next
+    exact callXretGen_planA64 quiet pcOf running pending hw rel top facts allStart (F.flagless _) hop
+      hrA hx hnone (D.next _ _ _ hop (by unfold DepthKeeping; simp)) hb hd zone next F.xretStub
   | retTop _ hop frames ra =>
     obtain ⟨hb, notExtern, noReloc, noSite⟩ := F.retAt _ _ hop
     rw [← rel.match_.1] at hb notExtern noReloc noSite

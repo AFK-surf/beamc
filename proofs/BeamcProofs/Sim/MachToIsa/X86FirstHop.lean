@@ -841,7 +841,7 @@ def RunningPlan (inv C : State W → Prop) : Prop :=
   ∀ ⦃t : EventState X86St W⦄ ⦃ms : State W⦄, ms.outcome = .running →
     ms.proc.pendingExit = none → IsaMachEvRelX86 mabi prog ms t.cpu →
     TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true →
-    t.world = ms.proc.world → inv ms → Guard Arch.x86 mabi prog tbl ms → C ms →
+    t.world = ms.proc.world → inv ms → GuardHop Arch.x86 mabi prog tbl ms → C ms →
     ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u
 
@@ -865,7 +865,7 @@ def x86Cover (inv : State W → Prop)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
     BlockCover (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi)
       (x86Halt abi) (MachEvStep Arch.x86 mabi prog tbl runtime) (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (X86Stuck code costs) (fun ms => GuardL Arch.x86 mabi prog tbl ms ∧ C ms) where
+      (X86Stuck code costs) (fun ms => GuardHopL Arch.x86 mabi prog tbl ms ∧ C ms) where
   Block t ms owed := X86Block code relocs costs mabi prog ret dep start t ms owed ∧ inv ms
   plan := by
     rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem, ctx⟩ | ⟨faulted, ud2⟩ |
@@ -899,7 +899,7 @@ noncomputable def x86FirstHop (inv : State W → Prop)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
     RankedSimulationRel (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi)
       (MachEvStep Arch.x86 mabi prog tbl runtime) (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (fun ms => GuardL Arch.x86 mabi prog tbl ms ∧ C ms) :=
+      (fun ms => GuardHopL Arch.x86 mabi prog tbl ms ∧ C ms) :=
   (x86Cover inv closed running quiet land landOk
     pcOf noSite trapNoSite).sim
 

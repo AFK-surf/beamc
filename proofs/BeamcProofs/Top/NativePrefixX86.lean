@@ -194,15 +194,16 @@ theorem good_of_related_starts {World : Type} {code : List Std.U8} {relocs : Lis
     obtain ⟨rfl, -⟩ := x86_decode_boundary hf hfd hb hd
     exact ⟨s, j, hs, hsd⟩
 
-/-- `NativeMachEvConcl` on the image's text (`code`, `relocs`) with the engine's invariant: every
+/-- `NativeMachEvConclAt` on the image's text (`code`, `relocs`) with the engine's invariant: every
 related state under the guard is `Good`. -/
 def NativeMachEvConclX86In {World : Type} (code : List Std.U8) (relocs : List Reloc) (dataAddr : String → Option (BitVec 64)) (lim : Nat)
     (model : NativeModel X86St World) (target : BeamcCore.Opt.Target) (st : Stages)
-    (img obj : Image) (bootRet : BitVec 64) (literals : Mem) : Prop :=
+    (img obj : Image) (bootRet : BitVec 64) (literals : Mem)
+    (G : MachEvInst → MachEv.State World → Prop) : Prop :=
   ∃ (i : MachEvInst), InstanceOf target st img i ∧ i.prog.entryRet = bootRet ∧
     i.prog.literals = literals ∧ ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) ∧
     LitSees st i.prog ∧
-  ∃ outer : NativeHop (x86LTSR code relocs dataAddr) (x86RedsBackend code) model obj i,
+  ∃ outer : NativeHopAt (x86LTSR code relocs dataAddr) (x86RedsBackend code) model obj i (G i),
     (∀ call process native, model.boot obj call process native →
       ∀ (lowered : FullSsa.Program) point,
         Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
@@ -211,7 +212,7 @@ def NativeMachEvConclX86In {World : Type} (code : List Std.U8) (relocs : List Re
         SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
       ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0) ∧
     (∀ {t m owed}, outer.related t m owed →
-      GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj) m →
+      G i m →
       (∀ k tr m', RelSeg (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) m k tr m' →
         m'.outcome ≠ .fault) →
       ((∃ trace m', MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime m trace m') ∨
@@ -221,7 +222,7 @@ def NativeMachEvConclX86In {World : Type} (code : List Std.U8) (relocs : List Re
       (∃ events t', NativeEdge (x86LTSR code relocs dataAddr) (x86RedsBackend code) model obj t events t') ∨
         (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu ∨
           ∃ e, model.abi.envEndAt t.cpu t.world e) ∧
-    (∀ {t m owed}, outer.related t m owed → GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj) m →
+    (∀ {t m owed}, outer.related t m owed → G i m →
       Good code lim obj.redsSites t)
 
 /-- **`nativeMachEvConcl_prefix`**: the engine's conclusion on the image's text and relocations,
@@ -231,17 +232,18 @@ theorem nativeMachEvConcl_prefix {World : Type} {code pad : List Std.U8}
     {relocs extra : List Reloc} (hextra : ∀ r ∈ extra, code.length ≤ r.offset.val)
     {model : NativeModel X86St World} {target : BeamcCore.Opt.Target} {st : Stages}
     {img obj : Image} {bootRet : BitVec 64} {literals : Mem}
+    {G : MachEvInst → MachEv.State World → Prop}
     (h : NativeMachEvConclX86In code relocs dataAddr (code ++ pad).length model target st img obj bootRet
-      literals) :
-    NativeMachEvConcl (x86LTSR (code ++ pad) (relocs ++ extra) dataAddr) (x86RedsBackend (code ++ pad))
-      model target st img obj bootRet literals := by
+      literals G) :
+    NativeMachEvConclAt (x86LTSR (code ++ pad) (relocs ++ extra) dataAddr) (x86RedsBackend (code ++ pad))
+      model target st img obj bootRet literals G := by
   obtain ⟨i, hinst, hret, hlit, hpo, hsees, outer, hboot, hprog, good⟩ := h
   have edges : ∀ {t : EventState X86St World}, Good code (code ++ pad).length obj.redsSites t →
       ∀ {o t'}, NativeEdge (x86LTSR (code ++ pad) (relocs ++ extra) dataAddr) (x86RedsBackend (code ++ pad))
         model obj t o t' ↔ NativeEdge (x86LTSR code relocs dataAddr) (x86RedsBackend code) model obj t o t' :=
     fun g => eventEdge_prefix_iff hextra g.1 g.2
-  let outer' : NativeHop (x86LTSR (code ++ pad) (relocs ++ extra) dataAddr) (x86RedsBackend (code ++ pad))
-      model obj i :=
+  let outer' : NativeHopAt (x86LTSR (code ++ pad) (relocs ++ extra) dataAddr) (x86RedsBackend (code ++ pad))
+      model obj i (G i) :=
     { outer with
       continuing := fun {_ _ _} r g {_ _} e => outer.continuing r g ((edges (good r g)).mp e) }
   refine ⟨i, hinst, hret, hlit, hpo, hsees, outer', hboot, ?_⟩

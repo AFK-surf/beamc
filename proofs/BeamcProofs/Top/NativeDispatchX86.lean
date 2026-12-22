@@ -16,7 +16,7 @@ import BeamcProofs.Sim.MachToIsa.X86GrowMachEv
 * the entry function's `Ret`: `retTop_plan`, the return address from the edge itself;
 * `Trap`: `trap_plan`;
 * calls (`callFuncGen_plan`, `callIndGen_plan`), tail jumps (`tailFuncGen_plan`, `tailIndGen_plan`),
-  `beamc_xret` (`xretTop_plan`, `xretNested_plan`), returns to a caller (`retNested_plan`);
+  `beamc_xret` (`xretTop_plan`, `xretNested_plan`; a call to it, `callXretGen_plan`), returns to a caller (`retNested_plan`);
 * the runtime-call sites (`calleeAt = some _`): `rtSite_plan` by `THUNK-RETURN`, the lane of a
   direct `call` (`directCall_lane`) or of the grow step (`growLane_x86`, E4's bytes `growAt`).
 
@@ -268,7 +268,16 @@ theorem machStep_not_frame {ops : List mach.MachOp} {m m' : MState} (st : MachSt
     (fr : Std.U32) : ops[m.pc]? ≠ some (.FrameEnter fr) ∧ ops[m.pc]? ≠ some (.FrameExit fr) := by
   constructor <;> intro h <;> cases st <;> simp_all
 
-/-- **The dispatch** (`other` of `runningPlan_of`). -/
+/-- A local step is at no indirect call or jump. -/
+theorem machStep_not_indirect {ops : List mach.MachOp} {m m' : MState} (st : MachStep ops m m') :
+    (∀ r n, ops[m.pc]? ≠ some (.CallInd r n)) ∧ ∀ r, ops[m.pc]? ≠ some (.TailJmpInd r) := by
+  constructor
+  · intro r n h; cases st <;> simp_all
+  · intro r h; cases st <;> simp_all
+
+/-- **The dispatch** (`other` of `runningPlan_of`), under the first hop's own guard (`GuardHop`): every
+indirect call has its plan, so only a dense jump-table dispatch is ruled out. The full `Guard` is
+rebuilt from the op (`GuardHop.toGuard`) where a plan or `THUNK-RETURN` is stated with it. -/
 theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     (hreds : reds = x86RedsBackend code)
@@ -289,7 +298,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     {t : EventState X86St W} {ms : State W} (running : ms.outcome = .running)
     (pending : ms.proc.pendingExit = none) (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
-    (facts : TopFacts dep prog ms) (hinv : inv ms) (guard : Guard Arch.x86 mabi prog tbl ms)
+    (facts : TopFacts dep prog ms) (hinv : inv ms) (guard : GuardHop Arch.x86 mabi prog tbl ms)
     (ch : ChainHere Arch.x86 prog tbl rows ms) (ph : PreHere Arch.x86 mabi prog tbl ms)
     (inm : InMem mabi prog ms)
     (nl : ∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) :
@@ -317,7 +326,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       obtain ⟨u, run, upc, enter⟩ := directCall_lane (dataAddr := dataAddr) quiet pcOf rel hb hr noSite next
         (fun fr h => by rw [hop] at h; cases h)
       exact rtSite_plan hthunk running pending rel top facts allStart hcc csok
-        (preHere_at_call ph running hcc) guard inm
+        (preHere_at_call ph running hcc) (guard.toGuard hop (by simp) (by simp)) inm
         chainAt run hr upc enter
         (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
         (restartBlockX86 F restart D.entry allStart ms _)
@@ -326,7 +335,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       obtain ⟨n, u, off, run, hr, upc, enter⟩ := growLane_x86 (reds := reds) (abi := abi) quiet pcOf
         hop rel hb hne hmov hv zone hr0 noSite next
       exact rtSite_plan hthunk running pending rel top facts allStart hcc csok
-        (preHere_at_call ph running hcc) guard inm
+        (preHere_at_call ph running hcc) (guard.toGuard hop (by simp) (by simp)) inm
         chainAt run hr upc enter
         (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
         (restartBlockX86 F restart D.entry allStart ms _)
@@ -335,7 +344,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       obtain ⟨u, run, upc, enter⟩ := directCall_lane (dataAddr := dataAddr) quiet pcOf rel hb hr noSite next
         (fun fr h => by rw [hop] at h; cases h)
       exact rtSite_plan hthunk running pending rel top facts allStart hcc csok
-        (preHere_at_call ph running hcc) guard inm
+        (preHere_at_call ph running hcc) (guard.toGuard hop (by simp) (by simp)) inm
         chainAt run hr upc enter
         (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
         (restartBlockX86 F restart D.entry allStart ms _)
@@ -349,7 +358,8 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     have nl' : ∀ l, op ≠ .Label l := fun l h => nl l (opAt fn (h ▸ hop))
     by_cases lea : ∃ d sym, op = .LeaSym d sym
     · obtain ⟨d, sym, rfl⟩ := lea
-      exact leaSym t ms d sym running pending hw rel top facts guard (opAt fn hop)
+      exact leaSym t ms d sym running pending hw rel top facts
+        (guard.toGuard (opAt fn hop) (by simp) (by simp)) (opAt fn hop)
     have notLea : ∀ d sym, op ≠ .LeaSym d sym := fun d sym h => lea ⟨d, sym, h⟩
     by_cases site : ∃ c, costs (opAddrOf prog ms.func ms.m.pc) = some c
     · -- a reduction site: the check `sub r14, c; jle` is one group (`reds_plan`)
@@ -385,10 +395,13 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     have zone := F.plain _ _ _ _ fn mstep (fun l h => nl l (opAt fn h))
       (fun d sym h => notLea d sym (Option.some.inj (hop.symm.trans h))) nosite
     have moves := moves_of F.movesEnc F.movesJump fn mstep (fun l h => nl l (opAt fn h))
+    have full : Guard Arch.x86 mabi prog tbl ms := guard.toGuard (opAt fn hop)
+      (fun r n h => (machStep_not_indirect mstep).1 r n (by rw [hop, h]))
+      (fun r h => (machStep_not_indirect mstep).2 r (by rw [hop, h]))
     by_cases env : EnvEffectOp op
-    · exact envOp_plan quiet pcOf running pending hw rel top facts guard fn (F.envLayout _ _ fn)
+    · exact envOp_plan quiet pcOf running pending hw rel top facts full fn (F.envLayout _ _ fn)
         (F.envConsts _) P allStart hop env notLea nl' mstep (D.step fn mstep) zone moves
-    · exact localOp_plan quiet pcOf running pending hw rel top facts guard fn
+    · exact localOp_plan quiet pcOf running pending hw rel top facts full fn
         (F.layout _ _ fn) (by unfold NotEnvAt; rw [hop]; exact env) P allStart hop nl' mstep
         (D.step fn mstep) zone moves
   | rtCall _ hc' => rw [hc] at hc'; cases hc'
@@ -439,7 +452,13 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     rw [← rel.match_.1] at hb zone
     exact xretNested_plan quiet pcOf running pending hw rel top facts allStart hop hr16 hx hfr hsp hra
       hb hd zone xload xret xzone xoff
-  | callXret _ hop => exact ((guard.2.2.2.2 running).1 _ _ hop).elim
+  | callXret _ hop hx hnone room _ _ =>
+    obtain ⟨hr16, bs, hb, hd, zone, next⟩ := F.callIndAt _ _ _ _ hop
+    obtain ⟨xload, xret, xzone, xoff⟩ := F.xretStub
+    rw [← rel.match_.1] at hb zone next
+    exact callXretGen_plan quiet pcOf running pending hw rel top facts allStart hop hr16 hx hnone
+      (by simpa [Arch.x86] using room) (D.next _ _ _ hop (by unfold DepthKeeping; simp)) hb hd zone
+      next xload xret xzone xoff (by rw [F.real]; decide)
   | retTop _ hop frames ra =>
     obtain ⟨hb, notExtern, noReloc, noSite⟩ := F.retAt _ _ hop
     rw [← rel.match_.1] at hb notExtern noReloc noSite
@@ -468,6 +487,6 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     have hb := F.trapAt _ _ hop
     rw [← rel.match_.1] at hb
     exact trap_plan quiet pcOf F.trapNoSite running hop hb
-  | jumpTable running hop hd => rw [(guard.2.2.2.2 running).2.2 _ hop] at hd; cases hd
+  | jumpTable running hop hd => rw [guard.2.2.2.2 running _ hop] at hd; cases hd
 
 end BeamcProofs.Top

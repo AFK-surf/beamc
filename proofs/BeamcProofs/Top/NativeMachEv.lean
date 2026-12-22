@@ -66,19 +66,39 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 open BeamcProofs.Top
 
-/-- The ranked simulation of the native run by `MachEvStep` in instance `i`. -/
-abbrev NativeHop {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
-    (model : NativeModel isa.St World) (obj : Image) (i : MachEvInst) :=
+/-- A ranked simulation under a stronger guard: the relation, rank and lag are unchanged. -/
+def rankedSim_guardMono {T M : Type} {edge : T → Trace → T → Prop} {ends : T → Trace → Final → Prop}
+    {midEdge : M → Trace → M → Prop} {midEnds : M → Trace → Final → Prop} {guard guard' : M → Prop}
+    (sim : RankedSimulationRel edge ends midEdge midEnds guard) (h : ∀ {m}, guard' m → guard m) :
+    RankedSimulationRel edge ends midEdge midEnds guard' where
+  related := sim.related
+  Rank := sim.Rank
+  lt := sim.lt
+  wf := sim.wf
+  trans := sim.trans
+  total := sim.total
+  rank := sim.rank
+  continuing := fun r g => sim.continuing r (h g)
+  finished := fun r g => sim.finished r (h g)
+  realize := fun r g => sim.realize r (h g)
+
+/-- The ranked simulation of the native run by `MachEvStep` in instance `i`, under a guard `G`. -/
+abbrev NativeHopAt {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
+    (model : NativeModel isa.St World) (obj : Image) (i : MachEvInst) (G : MachEv.State World → Prop) :=
   RankedSimulationRel (NativeEdge isa reds model obj) (EventFinal model.abi)
     (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime)
     (EndsUpTo (Ends i.arch i.abi i.prog (i.tbl World)))
-    (GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj))
+    G
 
-/-- **The conclusion** for one run: an instance of the run with the boot landing `bootRet`, and
-a simulation in it with the boot and local-progress clauses. -/
-def NativeMachEvConcl {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
+/-- **The conclusion** for one run, under a guard `G i` on the instance's states: an instance of the
+run with the boot landing `bootRet`, and a simulation in it with the boot and local-progress clauses.
+`ComposeX86.backendSim_of_hops` composes it with a second hop whose related states satisfy `G i`: the
+headline takes `GuardLC` (`NativeMachEvConcl`), a CUT run `GuardHopLC`, which holds at a `CallInd`
+(CUT-CALLXRET-PLAN). -/
+def NativeMachEvConclAt {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World) (target : BeamcCore.Opt.Target) (st : Stages)
-    (img obj : Image) (bootRet : BitVec 64) (literals : Mem) : Prop :=
+    (img obj : Image) (bootRet : BitVec 64) (literals : Mem)
+    (G : MachEvInst → MachEv.State World → Prop) : Prop :=
   ∃ (i : MachEvInst), InstanceOf target st img i ∧ i.prog.entryRet = bootRet ∧
     i.prog.literals = literals ∧
     -- the instance is a program the object describes (`ProgOfImage`: its return points' rows are
@@ -87,7 +107,7 @@ def NativeMachEvConcl {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend i
     -- what a literal's `LeaSym` loads represents the literal (LIT-VALUE-FROM-VERIFY (1), read by
     -- the second hop's `ConstLiteral` rows)
     LitSees st i.prog ∧
-  ∃ outer : NativeHop isa reds model obj i,
+  ∃ outer : NativeHopAt isa reds model obj i (G i),
     -- boot
     (∀ call process native, model.boot obj call process native →
       ∀ (lowered : FullSsa.Program) point,
@@ -98,7 +118,7 @@ def NativeMachEvConcl {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend i
       ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0) ∧
     -- local progress
     (∀ {t m owed}, outer.related t m owed →
-      GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj) m →
+      G i m →
       -- no `fault` ahead (F0's `NoFaultAhead`)
       (∀ k tr m', RelSeg (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) m k tr m' →
         m'.outcome ≠ .fault) →
@@ -110,6 +130,26 @@ def NativeMachEvConcl {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend i
       (∃ events t', NativeEdge isa reds model obj t events t') ∨
         (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu ∨
           ∃ e, model.abi.envEndAt t.cpu t.world e)
+
+/-- The conclusion under a guard gives it under a stronger one: the instance, the relation and the
+boot clause are the same. -/
+theorem NativeMachEvConclAt.mono {World : Type} {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
+    {model : NativeModel isa.St World} {target : BeamcCore.Opt.Target} {st : Stages}
+    {img obj : Image} {bootRet : BitVec 64} {literals : Mem}
+    {G G' : MachEvInst → MachEv.State World → Prop}
+    (h : NativeMachEvConclAt isa reds model target st img obj bootRet literals G)
+    (weaker : ∀ i m, G' i m → G i m) :
+    NativeMachEvConclAt isa reds model target st img obj bootRet literals G' := by
+  obtain ⟨i, inst, ret, lits, progOf, sees, outer, boot, progress⟩ := h
+  exact ⟨i, inst, ret, lits, progOf, sees, rankedSim_guardMono outer (fun h => weaker i _ h), boot,
+    fun rel g => progress rel (weaker i _ g)⟩
+
+/-- **The headline's conclusion**: the guard is `GuardLC` over the object's stack-map rows. -/
+def NativeMachEvConcl {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
+    (model : NativeModel isa.St World) (target : BeamcCore.Opt.Target) (st : Stages)
+    (img obj : Image) (bootRet : BitVec 64) (literals : Mem) : Prop :=
+  NativeMachEvConclAt isa reds model target st img obj bootRet literals
+    (fun i => GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj))
 
 /-- **`Stmt.nativeMachEv`.** x86-64 (the AArch64 half of the headline is `certifiedX86Only_all`'s);
 premises program-independent only. -/
