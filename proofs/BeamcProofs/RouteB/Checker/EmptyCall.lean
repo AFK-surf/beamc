@@ -81,8 +81,6 @@ theorem mem_resumes {g i : Nat} {p : CPath} (hg : g < P.nfun) (hp : p ∈ P.path
   exact List.mem_cons_of_mem _ (List.mem_map.mpr
     ⟨i, List.mem_filter.mpr ⟨List.mem_range.mpr hi, by simpa using hk⟩, rfl⟩)
 
-theorem chOf_length (p : CPath) (s : Nat) : (chOf p s).length = s := by simp [chOf]
-
 /-- The choices of a resume point are the path's. -/
 theorem shiftCh_chOf {p : CPath} {s j : Nat} {π : Nat → Nat} (h : j < s) : shiftCh (chOf p s) π j = p.choice j := by
   unfold shiftCh

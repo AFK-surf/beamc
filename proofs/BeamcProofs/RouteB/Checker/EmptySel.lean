@@ -228,7 +228,7 @@ variable (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : R.B = 
 include fn hB hC hE abs hg CL stubB sf trav he
 
 /-- **The walk's step at an empty step**: a call's empty first step, or the `End` of the path that arrives at the
-cut point after it. `pos`: `EmptyPos` of the path. -/
+cut point after it, a cut `Label`'s or a `Jcc`'s. `pos`: `EmptyPos` of the path. -/
 theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (ht : PathTrace (P.X g) pi ci tr)
     {pin : EntryPin} {y : BeamcProofs.RouteB.Checker.Walk.WState} {ch : Nat}
     (hstep : tr[i]? = some (y.2.2.1.step.val, ch)) (hpc : TgtPc (P.X g) (P.W g) pin ci (R.T.st k) y)
@@ -238,7 +238,8 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
     ∃ cl, (P.W g).C ci y.2.2.1.step.val = some cl ∧
       ((LeadCall cl ∧ y.2.2.1.step.val = cl.pB.steps.val.length ∧ ¬ R.Cut (k, e + 1)) ∨
         ((∀ (hs : ci.val < (P.X g).segs.val.length) a,
-          (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a → a.kind = .End) ∧ R.Cut (k, e + 1))) := by
+          (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a → a.kind = .End) ∧ R.Cut (k, e + 1) ∧
+          ((∃ l, cl.op = .Label l) ∨ ∃ cond l, cl.op = .Jcc cond l))) := by
   subst hci
   obtain ⟨trav, hp⟩ := trav
   have F := fn g hg
@@ -292,7 +293,12 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
       have hlt1 : e < arr P R.T.st k := by
         by_contra h
         exact hno (arr P R.T.st k) (show _ ≤ e by omega) (by rw [hC]; exact ⟨hcut, rfl⟩)
-      refine ⟨fun _ a ha => ?_, by rw [hC]; exact ⟨hcut, show e + 1 = arr P R.T.st k by omega⟩⟩
+      suffices key : (∃ l, c.op = .Label l) ∨ EdgeStep (P.W g) c y.2.2.1.step.val by
+        refine ⟨fun _ a ha => ?_, by rw [hC]; exact ⟨hcut, show e + 1 = arr P R.T.st k by omega⟩,
+          key.imp id fun h => h.2.1⟩
+        rcases key with ⟨l, h⟩ | h
+        · exact label_end I ha h hc
+        · exact edge_end I ha h hc
       have hat := hcut.1
       unfold AtCut at hat
       rw [hfg] at hat
@@ -307,12 +313,12 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         have hpc : c.pos.val = (R.T.st k).m.pc := congrArg Prod.fst (stop l' hl' (g2 l' hl'))
         have hat := c.atOp
         rw [hpc, hl'] at hat
-        exact label_end I ha (Option.some.inj hat).symm hc
+        exact .inl ⟨l', (Option.some.inj hat).symm⟩
       · have hz0 := I.at_zero h0
         rcases pos c hc (by omega) with h | h | h | h
         · omega
         · omega
-        · exact edge_end I ha h.1 hc
+        · exact .inr h.1
         · have := tl h
           omega
       · exfalso
@@ -323,7 +329,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         · obtain ⟨l', hl'⟩ := g1 (by omega)
           rw [hp', h4] at hl'
           cases hl'
-      · exact edge_end I ha ed.1 hc
+      · exact .inr ed.1
     · -- off the cut points only the next call's empty first step is left
       left
       rw [arr_off hcut, Nat.zero_add] at he'

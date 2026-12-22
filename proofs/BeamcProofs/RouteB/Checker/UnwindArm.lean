@@ -8,7 +8,7 @@ import BeamcProofs.RouteB.Checker.UnwindLand
 * `bif_arm`: the raising case of its `.rtcall` clause, at a builtin's call;
 * `resolver_arm`: the same at a packed resolver whose builtin raised (RAISE-RESOLVER), a call's or a tail call's.
 
-`RowStep.call_step_of` gives the machine step the hop ends with, `UnwindLand` the contract after it. The premises speak
+`RowStep.op_step` gives the machine step the hop ends with, `UnwindLand` the contract after it. The premises speak
 of `s`, the machine at the call: the boundary's state with the pc at the call's op.
 -/
 
@@ -157,8 +157,13 @@ theorem resolver_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hR
     rw [hs] at h
     have h' : P.tbl.calleeAt P.prog (R.T.st k.1).func c.pos.val = some (.thunk .applyMfaPacked) := h
     rwa [hf] at h'
+  have hopc : P.prog.opAt g c.pos.val = some c.op := by
+    unfold MachEv.Prog.opAt
+    rw [T.code]
+    exact c.atOp
   obtain ⟨i, -, rfl, rfl, hin, hsi, -, -, hrun⟩ :=
-    call_step_of hRB fr0 hz thunk T (cl g hg) hhop he run hf a hcal fun i _ hin hsi _ _ => by
+    op_step hRB fr0 hz thunk T (cl g hg) hhop he run hf a (callee_plain hopc hcal).1 (callee_plain hopc hcal).2
+      fun i _ hin hsi _ _ _ => by
       obtain rfl : s = R.T.st i := hs.trans hsi.symm
       obtain ⟨h1, -⟩ := unwW_entry_applyMfa (σs := σs) hops hpc h0 (fun l' h => by rw [hcmp] at h; cases h)
         (fun a imm' h => by rw [hcmp] at h; cases h; exact himm) hload hpend hfr hsem hW.next hk hz0
