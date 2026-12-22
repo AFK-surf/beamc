@@ -125,7 +125,8 @@ def AtTailResolver (P : WProg World) (s : MachEv.State World) : Prop :=
 def Resolved (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Prop :=
   AtResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg ≠ 0
 
-/-- **Position `j` is inside a resolver's call**, its result not yet in the return register. -/
+/-- **Position `j` is inside a resolver's call**: no walk position corresponds to it (up to the
+`CallInd`, or in a tail call up to the `FrameExit`). -/
 def InWindow (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
   ∃ i, i < j ∧ j < i + 4 ∧ Resolved P st i ∧ (AtTailResolver P (st i) → j < i + 3)
 

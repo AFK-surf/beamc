@@ -7,9 +7,9 @@ import BeamcProofs.Sim.F0.FinishMach
 # Inside a resolver's call (MACRO-FACTS 4; LV)
 
 After an `ApplyMfa` resolver that returned, the run is at `CmpRI cret, 0`, then at the `Jcc Eq` it
-does not take, then at the `CallInd` (or, in a tail call, the `FrameExit`): `resolver_ops` /
-`tail_ops` read the ops off the producer's checks, `window_state` follows the run. None is a
-runtime call and the machine runs at each, so no run ends there (`windowEnds_of`).
+does not take, then at the `CallInd` (in a tail call the window ends before the `FrameExit`, a
+boundary): `resolver_ops` / `tail_ops` read the ops off the producer's checks, `window_state` follows
+the run. None is a runtime call and the machine runs at each, so no run ends there (`windowEnds_of`).
 -/
 
 namespace BeamcProofs.RouteB.Checker.MacroWindow

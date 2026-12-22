@@ -16,7 +16,7 @@ G7's `CutWholeRuns.runFacts_whole` takes, beside the whole-program obligations o
 3. `endsIn`: an `Ends` at a state between boundaries, nothing emitted since the last one, is matched
    from the source at that boundary. Only `Ends.exited` can occur there: a pending exit at a runtime
    call behind absorbed `Label` / `Jmp` ops, or inside a cold stub;
-4. `windowEnds`: no `Ends` inside a resolver's call (its three ops are no runtime call and do not stop
+4. `windowEnds`: no `Ends` inside a resolver's call (its ops, two in a tail call, are no runtime call and do not stop
    the machine);
 5. `Settles`: from inside a resolver's call some run reaches its end, emitting nothing more.
 
