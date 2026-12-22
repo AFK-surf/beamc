@@ -1,6 +1,7 @@
 import BeamcProofs.Top.LiftTestOpcodes
 import BeamcProofs.Top.LiftDataOpcodes
 import BeamcProofs.Top.LiftArithOpcodes
+import BeamcProofs.Top.LiftArithmeticSite
 import BeamcProofs.Top.LiftBitFamilySites
 
 /-! # What is left of the families `arith` and `binary` (G4)
@@ -97,8 +98,8 @@ theorem bit_opcodes {op : Nat} (bit : op = 118 ∨ (138 ≤ op ∧ op ≤ 143)) 
 
 /-! ## What is left -/
 
-/-- The opcodes of `arith` without a theorem: `gc_bif` arithmetic (11, 125) and the `resume` form of
-`bs_start_match4` (170). -/
+/-- The opcodes of `arith` without a theorem: `gc_bif` arithmetic (11, 125; proved without a failure edge,
+`LiftArithmeticSite.arithmetic_outcome`) and the `resume` form of `bs_start_match4` (170). -/
 def arithOpen : List Nat := [11, 125, 170]
 
 /-- The opcodes of `binary` without a theorem: `bit_size` / `byte_size` (10, 124), the integer, binary and skip

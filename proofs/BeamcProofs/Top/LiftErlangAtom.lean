@@ -157,11 +157,12 @@ theorem seeds_erlang {col col' : ssa.atoms.AtomCollector} {ea : Array U32 7#usiz
     have position := add_index seeded
     rw [spelled, strText_of_bytes erlang_bytes] at appended
     have len : col'.appearances.val.length = start.appearances.val.length + 1 + ext.length := by
-      rw [grown, appended]; simp
+      rw [grown, appended]; simp only [List.length_append, List.length_cons, List.length_nil] <;> omega
     have gIs : g.val = start.appearances.val.length := by rw [position]; exact Nat.mod_eq_of_lt (by omega)
     refine ⟨g, ?_, ?_⟩
     · rw [kept, update_val updated]
-      rw [List.getElem?_set_self (by simp [Array.repeat])]
+      have wide : (Array.repeat 7#usize 0#u32).val.length = 7 := (Array.repeat 7#usize 0#u32).property
+      exact List.getElem?_set_self (i := (0#usize : Usize).val) (by rw [wide]; decide)
     · rw [grown, appended, gIs, List.append_assoc, List.getElem?_append_right (le_refl _)]
       simp
   · rename_i outside
@@ -247,8 +248,8 @@ theorem extra_first {extra_app extra extra' : Array U32 7#usize} {atoms atoms' :
     rw [← Result.ok_injective hk]
     simp
   refine ⟨_, by rw [← kv]; exact List.getElem?_eq_getElem inside, ?_⟩
-  rw [extra_tail extra_app atoms _ a extra' i4 atoms' rfl (by rw [ni]; simp) h, update_val updated,
-    List.getElem?_set_self (by simp [width])]
+  rw [extra_tail extra_app atoms _ a extra' i4 atoms' rfl (by rw [ni]; simp) h, update_val updated]
+  exact List.getElem?_set_self (i := (0#usize : Usize).val) (by rw [width]; decide)
 
 /-- `collect_input_modules` only appends. -/
 theorem collect_input_grows {prog : beam.BeamProgram} {col col' : ssa.atoms.AtomCollector} {y}
