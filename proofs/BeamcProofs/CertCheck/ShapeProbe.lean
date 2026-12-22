@@ -195,6 +195,7 @@ theorem grow_side_ok_true {x : RFx} {lg lb : U32} {jcc : Usize}
   rw [if_pos rfl] at h
   have a1 := vat hmo hi2v
   have a2 := vat hmo1 (show i.val = g.val + 1 + 1 by omega)
+  have sole := only_jump_ok h
   obtain ⟨fr', rfl, hle⟩ : ∃ fr', mo = .GrowStack fr' ∧ x.frame.val ≤ fr'.val := by
     cases mo with
     | GrowStack fr' =>
@@ -212,7 +213,7 @@ theorem grow_side_ok_true {x : RFx} {lg lb : U32} {jcc : Usize}
     | _ => cases Result.ok_injective hbk
   refine ⟨g.val + 1, fr', a1, a2, hle, ?_, only_jump_ok hb1⟩
   intro k hk
-  rw [only_jump_ok h k hk]; omega
+  rw [sole k hk]; omega
 
 /-- **`stack_check_at` accepting**: the check right before op `q`. -/
 theorem stack_check_at_true {x : RFx} {q : Usize}
@@ -349,7 +350,6 @@ theorem ShapeAcc.probe_at {target : Target} {nfuncs : Usize} {x : RFx} (a : Shap
   have h := a.probe
   unfold BeamcCore.CertCheck.mach_verify.cert.stack_checked at h
   obtain ⟨⟨calls, checked⟩, hl, h⟩ := bind_ok_iff.mp h
-  dsimp only at h
   unfold BeamcCore.CertCheck.mach_verify.cert.stack_checked_loop at hl
   have key := BeamcProofs.Opt.Escape.loop_success _
     (fun s : Bool × Bool × Usize =>
