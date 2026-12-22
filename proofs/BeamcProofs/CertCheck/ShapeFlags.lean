@@ -258,7 +258,7 @@ theorem flagLaws_of {ops : List mach.MachOp} {bf hr : Nat → U32} {ins : List U
       cases h1 : ops[k + 1]? with
       | none =>
         right
-        refine ⟨fun l e => by cases e, ?_⟩
+        refine ⟨fun l e => (by cases e), ?_⟩
         unfold flagSet at h
         rw [h1] at h
         exact h
