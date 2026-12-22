@@ -281,19 +281,26 @@ theorem propagate_edges_facts {self : FnLift} {s : Slice String} {a : Array U32 
     (run : FnLift.propagate_edges_loop self s a bm mc s1 work edges st «at» k = ok out) :
     Keeps self work out.2.1 out.2.2 ∧
       (out.1 = .Ok () → ∀ (j : Nat) (label : U32) (target : Usize), k.val ≤ j → edges.val[j]? = some label →
-        LabelBlock self label target → Recorded out.2.1 target.val st) := by
+        LabelBlock self label target → Recorded out.2.1 target.val st) ∧
+      (out.1 = .Ok () → ∀ (j : Nat) (label : U32), k.val ≤ j → edges.val[j]? = some label →
+        ∃ target, LabelBlock self label target) := by
   let Cursor := FnLift × alloc.vec.Vec U32 × Usize
   let Inv (c : Cursor) : Prop := Keeps self work c.1 c.2.1 ∧ k.val ≤ c.2.2.val ∧
-    ∀ (j : Nat) (label : U32) (target : Usize), k.val ≤ j → j < c.2.2.val → edges.val[j]? = some label →
-      LabelBlock self label target → Recorded c.1 target.val st
+    (∀ (j : Nat) (label : U32) (target : Usize), k.val ≤ j → j < c.2.2.val → edges.val[j]? = some label →
+      LabelBlock self label target → Recorded c.1 target.val st) ∧
+    ∀ (j : Nat) (label : U32), k.val ≤ j → j < c.2.2.val → edges.val[j]? = some label →
+      ∃ target, LabelBlock self label target
   let Post (o : (core.result.Result Unit CompileError) × FnLift × alloc.vec.Vec U32) : Prop :=
     Keeps self work o.2.1 o.2.2 ∧
       (o.1 = .Ok () → ∀ (j : Nat) (label : U32) (target : Usize), k.val ≤ j → edges.val[j]? = some label →
-        LabelBlock self label target → Recorded o.2.1 target.val st)
+        LabelBlock self label target → Recorded o.2.1 target.val st) ∧
+      (o.1 = .Ok () → ∀ (j : Nat) (label : U32), k.val ≤ j → edges.val[j]? = some label →
+        ∃ target, LabelBlock self label target)
   unfold FnLift.propagate_edges_loop at run
   refine BeamcProofs.Opt.Escape.loop_success _ Inv Post ?_ ?_ (self, work, k) out
-    ⟨Keeps.refl _ _, le_refl _, fun j _ _ low high => by change j < k.val at high; omega⟩ run
-  · rintro ⟨cur, curWork, i⟩ ⟨next, nextWork, i'⟩ ⟨keeps, low, recorded⟩ step
+    ⟨Keeps.refl _ _, le_refl _, fun j _ _ low high => by change j < k.val at high; omega,
+      fun j _ low high => by change j < k.val at high; omega⟩ run
+  · rintro ⟨cur, curWork, i⟩ ⟨next, nextWork, i'⟩ ⟨keeps, low, recorded, exist⟩ step
     simp only [FnLift.propagate_edges_loop.body] at step
     split at step
     · rename_i inside
@@ -318,14 +325,22 @@ theorem propagate_edges_facts {self : FnLift} {s : Slice String} {a : Array U32 
           obtain ⟨rfl, rfl, rfl⟩ : (s2, w2, i1) = (next, nextWork, i') := by
             simpa using (ControlFlow.cont.inj (Result.ok_injective step))
           change k.val ≤ i.val at low
+          obtain ⟨inside', labelEq⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ labelRun
+          have labelAt : edges.val[i.val]? = some label := by
+            rw [labelEq]; exact List.getElem?_eq_getElem inside'
           refine ⟨keeps.trans keeps', by change k.val ≤ i'.val; omega,
-            fun j label' target' lowJ highJ at' named' => ?_⟩
+            fun j label' target' lowJ highJ at' named' => ?_, fun j label' lowJ highJ at' => ?_⟩
+          rotate_left
+          · change j < i'.val at highJ
+            by_cases here : j = i.val
+            · subst here
+              rw [labelAt] at at'
+              obtain rfl := Option.some.inj at'
+              exact ⟨target, LabelBlock.frozen keeps.grows named⟩
+            · exact exist j label' lowJ (by change j < i.val; omega) at'
           change j < i'.val at highJ
           by_cases here : j = i.val
           · subst here
-            obtain ⟨inside', labelEq⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ labelRun
-            have labelAt : edges.val[i.val]? = some label := by
-              rw [labelEq]; exact List.getElem?_eq_getElem inside'
             rw [labelAt] at at'
             obtain rfl := Option.some.inj at'
             have selfNamed := LabelBlock.frozen keeps.grows named
@@ -337,7 +352,7 @@ theorem propagate_edges_facts {self : FnLift} {s : Slice String} {a : Array U32 
             exact recorded' rfl
           · exact keeps'.grows.kept _ _ (recorded j label' target' lowJ (by change j < i.val; omega) at' named')
     · cases Result.ok_injective step
-  · rintro ⟨cur, curWork, i⟩ o ⟨keeps, low, recorded⟩ step
+  · rintro ⟨cur, curWork, i⟩ o ⟨keeps, low, recorded, exist⟩ step
     simp only [FnLift.propagate_edges_loop.body] at step
     split at step
     · obtain ⟨label, _, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -347,7 +362,7 @@ theorem propagate_edges_facts {self : FnLift} {s : Slice String} {a : Array U32 
         simp [core.result.Result.Insts.CoreOpsTry.branch,
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
         subst step
-        exact ⟨keeps, fun ok => by cases ok⟩
+        exact ⟨keeps, fun ok => by cases ok, fun ok => by cases ok⟩
       | Ok target =>
         simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
         obtain ⟨⟨r1, s2, w2⟩, prop, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -357,18 +372,19 @@ theorem propagate_edges_facts {self : FnLift} {s : Slice String} {a : Array U32 
         | Err _ =>
           simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
           subst step
-          exact ⟨keeps.trans keeps', fun ok => by cases ok⟩
+          exact ⟨keeps.trans keeps', fun ok => by cases ok, fun ok => by cases ok⟩
         | Ok _ =>
           simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at step
           obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
           cases Result.ok_injective step
     · rename_i past
       obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
-      refine ⟨keeps, fun _ j label target lowJ at' named => recorded j label target lowJ ?_ at' named⟩
-      have inside := (List.getElem?_eq_some_iff.mp at').1
-      change j < i.val
-      simp only [Slice.len, not_lt] at past
-      scalar_tac
+      have before {j : Nat} {label : U32} (at' : edges.val[j]? = some label) : j < i.val := by
+        have inside := (List.getElem?_eq_some_iff.mp at').1
+        simp only [Slice.len, not_lt] at past
+        scalar_tac
+      exact ⟨keeps, fun _ j label target lowJ at' named => recorded j label target lowJ (before at') at' named,
+        fun _ j label lowJ at' => exist j label lowJ (before at') at'⟩
 
 private theorem clone_vec {α : Type} (inst : core.clone.Clone α) (v : alloc.vec.Vec α)
     (same : ∀ x : α, inst.clone x = ok x) : alloc.vec.CloneVec.clone inst v = ok v := by
@@ -393,6 +409,21 @@ private theorem clone_effect (effect : BeamcCore.Lift.ssa.lift.Eff) :
   cases effect
   simp only [BeamcCore.Lift.ssa.lift.Eff.Insts.CoreCloneClone.clone, vec, pair, handler, slot, lift, bind_ok]
 
+/-- Every label an effect names, by an edge or as a handler, has a block. -/
+def LabelsNamed (s : FnLift) (e : BeamcCore.Lift.ssa.lift.Eff) : Prop :=
+  (∀ (j : Nat) (label : U32), e.edges.val[j]? = some label → ∃ target, LabelBlock s label target) ∧
+    ∀ (y label : U32) (isCatch : Bool), e.push = some (y, label, isCatch) → ∃ target, LabelBlock s label target
+
+theorem LabelsNamed.frozen {s t : FnLift} {e : BeamcCore.Lift.ssa.lift.Eff} (grows : Grows s t)
+    (named : LabelsNamed t e) : LabelsNamed s e :=
+  ⟨fun j label at' => (named.1 j label at').imp fun _ held => held.frozen grows,
+    fun y label c pushed => (named.2 y label c pushed).imp fun _ held => held.frozen grows⟩
+
+theorem LabelsNamed.grow {s t : FnLift} {e : BeamcCore.Lift.ssa.lift.Eff} (grows : Grows s t)
+    (named : LabelsNamed s e) : LabelsNamed t e :=
+  ⟨fun j label at' => (named.1 j label at').imp fun _ held => held.grow grows,
+    fun y label c pushed => (named.2 y label c pushed).imp fun _ held => held.grow grows⟩
+
 /-- One analysed instruction: its effect applies to the stack, and the
 resulting stack is recorded at every edge's block. -/
 theorem handler_instruction_facts {self : FnLift} {input : LiftInput} {work : alloc.vec.Vec U32}
@@ -400,7 +431,7 @@ theorem handler_instruction_facts {self : FnLift} {input : LiftInput} {work : al
     (run : FnLift.handler_instruction self input work st i = ok out) :
     Keeps self work out.2.1 out.2.2.1 ∧
       ∀ live, out.1 = .Ok live → ∃ e : BeamcCore.Lift.ssa.lift.Eff, FnLift.eff self i = ok e ∧
-        FnLift.apply_stack st e = ok (true, out.2.2.2) ∧ live = !e.terminator ∧
+        FnLift.apply_stack st e = ok (true, out.2.2.2) ∧ live = !e.terminator ∧ LabelsNamed self e ∧
         (∀ (j : Nat) (label : U32) (target : Usize), e.edges.val[j]? = some label →
           LabelBlock self label target → Recorded out.2.1 target.val out.2.2.2) ∧
         ∀ (y label : U32) (isCatch : Bool) (target : Usize), e.push = some (y, label, isCatch) →
@@ -418,7 +449,7 @@ theorem handler_instruction_facts {self : FnLift} {input : LiftInput} {work : al
   | true =>
     simp only at run
     obtain ⟨⟨r, self1, work1⟩, edgesRun, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨keeps1, recorded1⟩ := propagate_edges_facts edgesRun
+    obtain ⟨keeps1, recorded1, exist1⟩ := propagate_edges_facts edgesRun
     cases r with
     | Err _ =>
       simp [core.result.Result.Insts.CoreOpsTry.branch,
@@ -428,6 +459,9 @@ theorem handler_instruction_facts {self : FnLift} {input : LiftInput} {work : al
     | Ok _ =>
       simp only [Aeneas.Std.uncurry_apply_pair, core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
       have edgesRecorded := recorded1 rfl
+      have edgesNamed : ∀ (j : Nat) (label : U32), e.edges.val[j]? = some label →
+          ∃ target, LabelBlock self label target := fun j label at' =>
+        exist1 rfl j label (Nat.zero_le _) (by simpa [BeamcProofs.Ssa.deref_val] using at')
       have done (s' : FnLift) (w' : alloc.vec.Vec U32) (keeps' : Keeps self1 work1 s' w') :
           ∀ (j : Nat) (label : U32) (target : Usize), e.edges.val[j]? = some label →
             LabelBlock self label target → Recorded s' target.val st1 :=
@@ -439,6 +473,7 @@ theorem handler_instruction_facts {self : FnLift} {input : LiftInput} {work : al
         simp only [push] at run
         obtain rfl := (Result.ok_injective run).symm
         exact ⟨keeps1, fun live ok => ⟨e, read, apply, (core.result.Result.Ok.inj ok).symm ▸ rfl,
+          ⟨edgesNamed, fun _ _ _ pushed => by rw [push] at pushed; cases pushed⟩,
           done _ _ (Keeps.refl _ _), fun _ _ _ _ pushed => by rw [push] at pushed; cases pushed⟩⟩
       | some handler =>
         obtain ⟨y, lab, isCatch⟩ := handler
@@ -463,7 +498,12 @@ theorem handler_instruction_facts {self : FnLift} {input : LiftInput} {work : al
             simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at run
             obtain rfl := (Result.ok_injective run).symm
             refine ⟨keeps1.trans keeps2, fun live ok => ⟨e, read, apply,
-              (core.result.Result.Ok.inj ok).symm ▸ rfl, done _ _ keeps2, ?_⟩⟩
+              (core.result.Result.Ok.inj ok).symm ▸ rfl, ⟨edgesNamed, ?_⟩, done _ _ keeps2, ?_⟩⟩
+            · intro y' label' catch' pushed
+              rw [push] at pushed
+              simp only [Option.some.injEq, Prod.mk.injEq] at pushed
+              obtain ⟨rfl, rfl, rfl⟩ := pushed
+              exact ⟨target, named0.frozen keeps1.grows⟩
             intro y' label' catch' target' pushed named'
             rw [push] at pushed
             simp only [Option.some.injEq, Prod.mk.injEq] at pushed
@@ -568,11 +608,12 @@ theorem AnalysisWalk.passes {s : FnLift} {stop : Usize} {start : Stack × Usize}
       exact ⟨st, e, prior, read, term⟩
     · exact ih (by omega) rfl
 
-/-- Instruction `j`'s effect fits `st`, and its edges and handler label,
-after the effect applied to `st`, are recorded in `s` at their blocks. -/
+/-- Instruction `j`'s effect fits `st`, every label it names has a block, and
+its edges and handler label, after the effect applied to `st`, are recorded
+in `s` at their blocks. -/
 def EdgesRecorded (base s : FnLift) (st : Stack) (j : Usize) : Prop :=
   (∃ (e : BeamcCore.Lift.ssa.lift.Eff) (st' : Stack), FnLift.eff base j = ok e ∧
-      FnLift.apply_stack st e = ok (true, st')) ∧
+      FnLift.apply_stack st e = ok (true, st') ∧ LabelsNamed base e) ∧
     ∀ (e : BeamcCore.Lift.ssa.lift.Eff) (st' : Stack), FnLift.eff base j = ok e →
       FnLift.apply_stack st e = ok (true, st') →
       (∀ (k : Nat) (label : U32) (target : Usize), e.edges.val[k]? = some label →
@@ -637,7 +678,7 @@ theorem reaches_facts {self : FnLift} {s : Slice String} {a : Array U32 7#usize}
           have width := BeamcProofs.Ssa.add1_ok _ _ advance
           obtain ⟨rfl, rfl, rfl, rfl⟩ : (s2, w2, st2, i1) = (next, nextWork, stn, inext) := by
             simpa using (ControlFlow.cont.inj (Result.ok_injective step))
-          obtain ⟨e, read, apply, term, edges, pushes⟩ := result true rfl
+          obtain ⟨e, read, apply, term, named, edges, pushes⟩ := result true rfl
           have selfRead : FnLift.eff self ic = ok e := (eff_frozen keeps.grows ic).symm.trans read
           have inside' : ic < stop := by simpa using inside
           refine ⟨keeps.trans keeps2, .step walk inside' selfRead apply (by simpa using term.symm) width,
@@ -646,7 +687,7 @@ theorem reaches_facts {self : FnLift} {s : Slice String} {a : Array U32 7#usize}
           by_cases here : j.val = ic.val
           · obtain rfl : j = ic := UScalar.eq_of_val_eq here
             obtain rfl := walkJ.unique walk
-            refine ⟨⟨e, _, selfRead, apply⟩, fun e' st' read' apply' => ?_⟩
+            refine ⟨⟨e, _, selfRead, apply, named.frozen keeps.grows⟩, fun e' st' read' apply' => ?_⟩
             obtain rfl := Result.ok_injective (selfRead.symm.trans read')
             obtain rfl := (Prod.mk.inj (Result.ok_injective (apply.symm.trans apply'))).2
             exact ⟨fun k label target at' named => edges k label target at' (named.grow keeps.grows),
@@ -678,7 +719,7 @@ theorem reaches_facts {self : FnLift} {s : Slice String} {a : Array U32 7#usize}
         | false =>
           simp at step
           subst step
-          obtain ⟨e, read, apply, term, edges, pushes⟩ := result false rfl
+          obtain ⟨e, read, apply, term, named, edges, pushes⟩ := result false rfl
           have selfRead : FnLift.eff self ic = ok e := (eff_frozen keeps.grows ic).symm.trans read
           have insideVal : ic.val < stop.val := by simpa using inside
           have stopsAt : ∀ (stj : Stack) (j : Usize), AnalysisWalk self stop (st, i) (stj, j) → j.val ≤ ic.val := by
@@ -696,7 +737,7 @@ theorem reaches_facts {self : FnLift} {s : Slice String} {a : Array U32 7#usize}
             · by_cases here : j.val = ic.val
               · obtain rfl : j = ic := UScalar.eq_of_val_eq here
                 obtain rfl := walkJ.unique walk
-                refine ⟨⟨e, _, selfRead, apply⟩, fun e' st' read' apply' => ?_⟩
+                refine ⟨⟨e, _, selfRead, apply, named.frozen keeps.grows⟩, fun e' st' read' apply' => ?_⟩
                 obtain rfl := Result.ok_injective (selfRead.symm.trans read')
                 obtain rfl := (Prod.mk.inj (Result.ok_injective (apply.symm.trans apply'))).2
                 exact ⟨fun k label target at' named => edges k label target at' (named.grow keeps.grows),
@@ -735,8 +776,8 @@ def BlockDone (s : FnLift) (b : Nat) : Prop :=
 
 theorem EdgesRecorded.frozen {base base' s : FnLift} {st : Stack} {j : Usize} (grows : Grows base base')
     (held : EdgesRecorded base s st j) : EdgesRecorded base' s st j := by
-  obtain ⟨⟨e0, st0, read0, apply0⟩, edges⟩ := held
-  refine ⟨⟨e0, st0, (eff_frozen grows j).trans read0, apply0⟩, fun e st' read apply => ⟨?_, ?_⟩⟩
+  obtain ⟨⟨e0, st0, read0, apply0, named0⟩, edges⟩ := held
+  refine ⟨⟨e0, st0, (eff_frozen grows j).trans read0, apply0, named0.grow grows⟩, fun e st' read apply => ⟨?_, ?_⟩⟩
   · intro k label target at' named
     exact (edges e st' ((eff_frozen grows j).symm.trans read) apply).1 k label target at' (named.frozen grows)
   · intro y label c target pushed named
@@ -972,7 +1013,7 @@ theorem analysis_facts {self fin : FnLift} {input : LiftInput}
     (fresh : self.entry_state.val = []) (width : self.bstart.val.length ≤ U32.max)
     (run : FnLift.handler_analysis self input = ok (.Ok (), fin)) :
     fin = { self with entry_state := fin.entry_state } ∧
-      ∀ b st0, Recorded fin b st0 → BlockDone fin b := by
+      (∀ b st0, Recorded fin b st0 → BlockDone fin b) ∧ ∃ st0, Recorded fin 0 st0 := by
   unfold FnLift.handler_analysis at run
   obtain ⟨v, resize, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨v', resized, vVal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
@@ -995,7 +1036,7 @@ theorem analysis_facts {self fin : FnLift} {input : LiftInput}
   have listed0 : Listed start (alloc.vec.Vec.new U32) := fun b st held => (empty b st held).elim
   have pending0 : Pending start (alloc.vec.Vec.new U32) := fun j w at' => by simp at at'
   obtain ⟨⟨r, self1, work⟩, first, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨keeps1, _⟩ := propagate_keeps (by simp [U32.max]) first
+  obtain ⟨keeps1, recorded1⟩ := propagate_keeps (by simp [U32.max]) first
   cases r with
   | Err _ =>
     simp [core.result.Result.Insts.CoreOpsTry.branch,
@@ -1026,7 +1067,7 @@ theorem analysis_facts {self fin : FnLift} {input : LiftInput}
           rw [keeps.grows.width]; exact startWidth
         obtain ⟨grows, facts⟩ := worklist_facts width2 (keeps.listed listed0) (keeps.pending pending0)
           (fun j w low _ => absurd low (by simp)) run
-        refine ⟨?_, facts rfl⟩
-        exact (keeps.grows.trans grows).frozen
+        exact ⟨(keeps.grows.trans grows).frozen, facts rfl, _,
+          (keeps2.grows.trans grows).kept _ _ (recorded1 rfl)⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftHandlerAnalysis

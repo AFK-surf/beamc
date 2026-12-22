@@ -89,13 +89,13 @@ theorem command_shape {nm : String} {rest : List beam.BeamArg} {c : BsMatchComma
 
 /-- What the walk over the commands from position `k` leaves. -/
 def Commands (s : FnLift) (input : LiftInput) (l : Slice beam.BeamArg) (c : GuardEffect × Usize)
-    (out : core.result.Result GuardEffect CompileError) : Prop :=
+    (out : core.result.Result GuardEffect beamc_core.CompileError) : Prop :=
   ∀ e', out = .Ok e' → (∀ r ∈ c.1.defs.val, r ∈ e'.defs.val) ∧ c.1.edges = e'.edges ∧
     ∀ cs, bsMatchCommands input.m (l.val.drop c.2.val) = some cs → ∀ command ∈ cs, ∀ b, commandDst command = some b →
       ∀ r, FnLift.rid s b = ok (some r) → r ∈ e'.defs.val
 
 theorem command_loop {idx k : Usize} {l : Slice beam.BeamArg} {e : GuardEffect}
-    {out : core.result.Result GuardEffect CompileError}
+    {out : core.result.Result GuardEffect beamc_core.CompileError}
     (run : FnLift.effect_of_loop51 s input.atoms input.extra input.m.name input.m.atoms input.m.exports
       input.m.imports input.m.funs input.m.literals input.m.records input.m.lines input.m.type_chunk input.m.code
       input.m.max_opcode input.m.label_count input.m.function_count input.m.locals input.m.strings
@@ -228,7 +228,7 @@ theorem match_dests {j : Usize} {ins : beam.BeamInstr} {e : GuardEffect}
   obtain ⟨e1, used, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨a', read, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨l', listed, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨-, edges, dests⟩ := command_loop run e rfl
+  obtain ⟨-, edges, dests⟩ := command_loop (s := s) (input := input) run e rfl
   refine ⟨fun l failArg => ?_, fun a l cs listArg listOf decoded => ?_⟩
   · obtain rfl := Option.some.inj (failArg.symm.trans (vec_read read0))
     obtain rfl := Result.ok_injective labelOf
