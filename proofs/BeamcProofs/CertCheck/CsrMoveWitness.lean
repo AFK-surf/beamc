@@ -2,6 +2,7 @@ import BeamcProofs.CertCheck.BootMax
 import BeamcProofs.CertCheck.SlotAddrNoVal
 import BeamcProofs.CertCheck.GcMachProd
 import BeamcProofs.CertCheck.SegprodGcInline
+import BeamcProofs.CertCheck.CsrHomesOk
 
 /-!
 # Witness: a collection moves a caller's register root (CSR-PHYSREG-ROOT)
@@ -77,6 +78,22 @@ def noLocs : Slice opt_verify.seg.Loc := Slice.from [] (by scalar_tac)
 theorem gc_run : certcheck_mach.apply_gc ar (st 0#u32) noLocs noLocs 0#u32 true =
     ok (true, ar, st 1#u32) := by
   certcheck_eval
+
+/-- **CSR-HOMES-HELD here**: the accepted collection's base meets `CsrHomesHeld`, the premise of
+`savedKeep_of_row`, with `rbp` bound (the premise is not vacuous). -/
+theorem homes_held (R : Reads) (lits : certcheck_word.Lits) :
+    ∃ saved ar1 st1 ar2 st2,
+      BeamcProofs.CertCheck.ApplyGcSpec.GcOut R lits ar (st 0#u32) noLocs noLocs 0#u32 true saved
+        ar1 st1 ar2 st2 ar (st 1#u32) ∧
+      BeamcProofs.CertCheck.CsrSiteMach.CsrHomesHeld BeamcProofs.Sim.MachEv.Arch.x86 ar1 st1 true ∧
+      RegHolds st1 5 4 := by
+  obtain ⟨saved, ar1, st1, ar2, st2, out⟩ :=
+    BeamcProofs.CertCheck.ApplyGcSpec.apply_gc_spec (lits := lits) R gc_run
+  refine ⟨saved, ar1, st1, ar2, st2, out,
+    BeamcProofs.CertCheck.CsrHomesOk.csrHomesHeld_applyGc gc_run out ?_, ?_⟩
+  · simp [st, vec, BeamcProofs.CertCheck.RegFile.Sorted]
+  · obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, ch, -⟩ := out
+    exact ch.1.2.1 5 4 ⟨(5#u32, 4#u32), by simp [st, vec], rfl, rfl⟩
 
 /-- The caller's list cell before and after the collection. -/
 def old : BitVec 64 := 0x1111111111111111#64
