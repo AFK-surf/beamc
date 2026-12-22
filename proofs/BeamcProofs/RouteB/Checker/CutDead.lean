@@ -5,7 +5,7 @@ import BeamcProofs.Sim.F0.Hop
 
 `Top/ComposeX86Narrow.MachSimAtBoot`'s last conjunct asks that a machine state with no step, no end
 and no permitted middle stop (`MidStop`) is matched by a stuck source. The guard the same hop owes at
-every state it relates (`GuardL`, CUT-P-GUARD) already excludes almost all of them, at any state,
+every state it relates (`LiveGuard`, part of CUT-P-GUARD's) already excludes almost all of them, at any state,
 between two walk boundaries too, with no relation to the source:
 
 * a running state off the runtime calls steps (`CanStep`);
@@ -31,9 +31,23 @@ open BeamcProofs.Sim.F0 (MidStop)
 variable {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
   {tbl : MachEv.AbiTable W} {runtime : Runtime W}
 
+/-- **What of the guard rules out a dead state**: the call-site condition, progress off the runtime
+calls, a representable result, and the called row's domain. `GuardLC` has all four (`ofLC`); a
+guard that allows an indirect call (K2's cut guard: no `NoIndirect`) has them too. -/
+structure LiveGuard (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
+    (tbl : MachEv.AbiTable W) (s : MachEv.State W) : Prop where
+  site : ∀ c, tbl.calleeAt prog s.func s.m.pc = some c → CallSiteOk arch abi prog (tbl.row c) c s
+  canStep : CanStep arch abi prog tbl s
+  landing : LandingVal arch abi prog s
+  pre : PreHere arch abi prog tbl s
+
+theorem LiveGuard.ofLC {rows : Nat → Option (Nat × List FLoc)} {s : MachEv.State W}
+    (g : GuardLC arch abi prog tbl rows s) : LiveGuard arch abi prog tbl s :=
+  ⟨g.1.1.1, g.1.1.2.2.2.1, g.1.2, g.2.2.1⟩
+
 /-- **A dead state under the guard** is a fault, or at a runtime call that cannot exhaust and whose
 row has no outcome. -/
-theorem dead_cases {s : MachEv.State W} (g : GuardL arch abi prog tbl s)
+theorem dead_cases {s : MachEv.State W} (g : LiveGuard arch abi prog tbl s)
     (noStep : ¬ ∃ tr s', MachEvStep arch abi prog tbl runtime s tr s')
     (noEnd : ¬ ∃ last final, MachEv.Ends arch abi prog tbl s last final)
     (noStop : ¬ MidStop arch abi prog tbl s) :
@@ -41,7 +55,7 @@ theorem dead_cases {s : MachEv.State W} (g : GuardL arch abi prog tbl s)
       ∃ c, s.outcome = .running ∧ tbl.calleeAt prog s.func s.m.pc = some c ∧
         CallSiteOk arch abi prog (tbl.row c) c s ∧ (tbl.row c).mayExhaust = false ∧
         ∀ tr s', ¬ RowSat arch abi prog runtime tbl.signals (tbl.row c) s tr s' := by
-  obtain ⟨⟨site, -, -, canStep, -⟩, landing⟩ := g
+  obtain ⟨site, canStep, landing, -⟩ := g
   cases ho : s.outcome with
   | fault => exact .inl rfl
   | running =>
@@ -140,7 +154,7 @@ theorem no_rowless {thunkOf : Nat → Option ThunkKind}
       exact hp
 
 /-- **No reachable state is dead** (CUT-P-DEAD, for every state of a run, walk boundary or not):
-from the guard at the reachable states (CUT-P-GUARD: `GuardL` and `PreHere` of `GuardLC`) and
+from the guard at the reachable states (CUT-P-GUARD: `LiveGuard`) and
 `noTrap`. -/
 theorem not_dead {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
@@ -148,8 +162,7 @@ theorem not_dead {thunkOf : Nat → Option ThunkKind}
     (h0 : s0.outcome ≠ .fault)
     (guard : ∀ k tr t, RelSeg (MachEvStep arch abi prog
         (abiTable (W := W) arch thunkOf unpack exportOf) runtime) s0 k tr t →
-      GuardL arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) t ∧
-        PreHere arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) t)
+      LiveGuard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) t)
     (noTrap : ∀ k tr t, RelSeg (MachEvStep arch abi prog
         (abiTable (W := W) arch thunkOf unpack exportOf) runtime) s0 k tr t →
       t.outcome = .running → prog.opAt t.func t.m.pc ≠ some .Trap)
@@ -164,11 +177,11 @@ theorem not_dead {thunkOf : Nat → Option ThunkKind}
   by_contra hd
   simp only [not_or] at hd
   obtain ⟨noStep, noEnd, noStop⟩ := hd
-  obtain ⟨g, pre⟩ := guard k tr t path
+  have g := guard k tr t path
   rcases dead_cases g noStep noEnd noStop with hf | ⟨c, hr, hc, -, he, -⟩
   · obtain ⟨k', tr', u, hp, hu, ht⟩ := fault_pred path h0 hf
     exact noTrap k' tr' u hp hu ht
-  · rw [no_rowless pre hr hc] at he
+  · rw [no_rowless g.pre hr hc] at he
     cases he
 
 end BeamcProofs.RouteB.Checker.CutDead
