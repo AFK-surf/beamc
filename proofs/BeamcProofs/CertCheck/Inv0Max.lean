@@ -57,17 +57,8 @@ theorem inv0_max (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) 
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Std.Usize → Nat → Option (BitVec 64)} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
-    (lift : ∀ (pi : Std.Usize) (Zn : BeamcProofs.CertCheck.Region.Zones) lits a (E : BeamcProofs.SsaSym.W.WEnv) ρ φ
-      (ps : certcheck_mach.path_check.P),
-      CohAtE Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m) lits a E ρ φ →
-      E.csr = (fun r => some (σt.m.regs r)) →
-      E.spEntry = (⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).sp → E.ctx = (⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).ctx →
-      (XmaxW runtime arch prog tbl).syms.Of E →
-      E.view.Le (BeamcProofs.Sim.MachEv.heapView (XmaxW runtime arch prog tbl).arch (XmaxW runtime arch prog tbl).prog σt) →
-      ∃ npin, BeamcProofs.CertCheck.Walk.CohAtW Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m)
-        (BeamcProofs.Sim.MachEv.heapView (XmaxW runtime arch prog tbl).arch (XmaxW runtime arch prog tbl).prog σt) (cm pi) (ma pi) E.valNode npin lits
-        (fun k => σt.m.regs k) (⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).sp (⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).ctx (XmaxW runtime arch prog tbl).syms a ∧
-        BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) a.1 ps npin)
+    (lift : StartLiftOb (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k)
+      ⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ 0 cm ma pw σt)
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
       TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits → TgtPc (XmaxW runtime arch prog tbl) W ⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ci σt y)
     (pf0 : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
@@ -85,17 +76,8 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Std.Usize → Nat → Option (BitVec 64)} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
-    (lift : ∀ (pi : Std.Usize) (Zn : BeamcProofs.CertCheck.Region.Zones) lits a (E : BeamcProofs.SsaSym.W.WEnv) ρ φ
-      (ps : certcheck_mach.path_check.P),
-      CohAtE Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m) lits a E ρ φ →
-      E.csr = (fun r => some (σt.m.regs r)) →
-      E.spEntry = (⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).sp → E.ctx = (⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).ctx →
-      (XmaxW runtime arch prog tbl).syms.Of E →
-      E.view.Le (BeamcProofs.Sim.MachEv.heapView (XmaxW runtime arch prog tbl).arch (XmaxW runtime arch prog tbl).prog σt) →
-      ∃ npin, BeamcProofs.CertCheck.Walk.CohAtW Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m)
-        (BeamcProofs.Sim.MachEv.heapView (XmaxW runtime arch prog tbl).arch (XmaxW runtime arch prog tbl).prog σt) (cm pi) (ma pi) E.valNode npin lits
-        (fun k => σt.m.regs k) (⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).sp (⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).ctx (XmaxW runtime arch prog tbl).syms a ∧
-        BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) a.1 ps npin)
+    (lift : StartLiftOb (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k)
+      ⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ 0 cm ma pw σt)
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
       TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits → TgtPc (XmaxW runtime arch prog tbl) W ⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ci σt y)
     (pf0 : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
