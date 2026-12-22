@@ -307,13 +307,12 @@ theorem words_of (R : Reads) {Zn : BeamcProofs.CertCheck.Region.Zones} {ar ar' :
     (ne : ∀ j (hj : j < args.val.length), args.val[j] ≠ ssa_sym.sym.NONE) {E : WEnv} {ρ : Nat → BitVec 64}
     {φ : Nat → FlagState} (hc : Coh Zn R ar' st' E ρ φ) {argWord : Nat → BitVec 64}
     (wr : ∀ j (hj : j < xs.val.length),
-      BeamcProofs.RouteB.Checker.MachStepEffect.Writes (wArena ar') E R xs.val[j] (argWord j))
-    (nf : ∀ j (hj : j < xs.val.length), isFlagsLeaf ((wArena ar')[xs.val[j].val]?) = false) :
+      BeamcProofs.RouteB.Checker.MachStepEffect.Writes (wArena ar') E R xs.val[j] (argWord j)) :
     ∀ j (hj : j < args.val.length), ρ args.val[j].val = argWord j := by
   obtain ⟨hl, hg⟩ := resolveAll_good R h
   intro j hj
   have hx : j < xs.val.length := hl ▸ hj
-  rw [BeamcProofs.CertCheck.Rebuild.good_word (hg j hj hx (ne j hj)) (wr j hx).tree (nf j hx) hc]
+  rw [BeamcProofs.CertCheck.Rebuild.good_word (hg j hj hx (ne j hj)) (wr j hx).tree (wr j hx).not_flags hc]
   exact (wr j hx).eval hc.pv
 
 /-! ## `words` at a direct builtin call -/
@@ -322,15 +321,6 @@ open BeamcProofs.CertCheck.AddSound (Grows grows_refl)
 open BeamcProofs.CertCheck.LiveWalk (grows_trans ovf_of_grows)
 open BeamcProofs.CertCheck.SegprodSound (WFC PinInv reg_writes)
 open BeamcProofs.RouteB.Checker.MachStepEffect (Writes)
-
-/-- A node with a word is not the flags leaf. -/
-theorem writes_notFlags {A : WArena} {E : WEnv} {R : Reads} {x : Std.U32} {v : BitVec 64} (h : Writes A E R x v) :
-    isFlagsLeaf (A[x.val]?) = false := by
-  cases hf : isFlagsLeaf (A[x.val]?)
-  · rfl
-  · have hn := BeamcProofs.CertCheck.DenoteEval.isFlagsLeaf_some hf
-    have d := h.den
-    cases d <;> simp_all [isValueNode]
 
 /-- **The argument nodes of `call_bif_direct`** are written with the words of the argument registers `2, 3, …`. -/
 theorem bifArgs_writes {p : mach_verify.segprod.Prod} {s : Std.I64} {ar ar' : Arena} {args : List Std.U32}
