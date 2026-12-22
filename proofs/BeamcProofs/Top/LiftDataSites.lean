@@ -359,7 +359,7 @@ theorem one_row_site (p : PlacedAt runtime core real lifted folded entry s t op 
   have types : readState.val_types.val <+: after.val_types.val := by
     rw [afterTypes]; exact List.prefix_append _ _
   have idIs := (LiftReadPrefix.new_val_shape fresh (p.site.lifted.values_fit (types.trans kept.1))).2.2
-  refine data_site p single opcode dispatch mono (by rw [allocShape]) (by rw [allocShape])
+  refine data_site (allocated := allocated) p single opcode dispatch mono (by rw [allocShape]) (by rw [allocShape])
     (by rw [rows]; exact .next emit (.done _)) (.next write (.done _)) types
     (by rw [afterShape, emitShape, allocShape]) (by rw [afterShape, emitShape, allocShape]) sized same computed
     readSource rfl reads (fun _ => stable) ?_
@@ -463,6 +463,6 @@ theorem init_run {state after : FnLift} {input : LiftInput} {ins : beam.BeamInst
   obtain ⟨⟨⟩, last, write, body⟩ := LiftLiteral.lift_continue_success body
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective body)
   refine ⟨b, id, emitted, bAt, ?_, write, rfl⟩
-  simp [FnLift.read, FnLift.rid, FnLift.emit_constant, BeamcCore.Lift.ssa.lift.constant_instr, fresh, emit]
+  simp [FnLift.read, FnLift.rid, FnLift.emit_constant, ssa.lift.constant_instr, fresh, emit]
 
 end BeamcProofs.Top.LiftDataSites
