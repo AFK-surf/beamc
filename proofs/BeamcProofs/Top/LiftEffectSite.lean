@@ -84,7 +84,8 @@ theorem label_effect_site (argsRead : EdgeArgsRead)
     (failPc : site.context.pc label.val = some pc)
     (fetched : source.fetch s.frame.point = some (.reference (.exec sop srcs [] (some pc))))
     (srcsRead : srcs.mapM (FullBeam.Src.read s.frame.regs) = some values)
-    (evals : ∀ q : Process World, top.eval runtime s.currentModule q values = sop.eval runtime s.currentModule q values)
+    (evals : ∀ q : Process World,
+      top.eval runtime s.currentModule q values = sop.eval runtime s.currentModule q values)
     (agrees : ∀ q : Process World, { s.process with reds := 0 } = { q with reds := 0 } →
       OutcomeAgree 0 (sop.eval runtime s.currentModule s.process values) (sop.eval runtime s.currentModule q values))
     (reads : ∀ readRow, readState.blocks.val[site.current.val]? = some readRow →
@@ -313,7 +314,8 @@ theorem handler_effect_site
     {srcs : List FullBeam.Src} {values : List FullVal}
     (fetched : source.fetch s.frame.point = some (.reference (.exec sop srcs [] none)))
     (srcsRead : srcs.mapM (FullBeam.Src.read s.frame.regs) = some values)
-    (evals : ∀ q : Process World, top.eval runtime s.currentModule q values = sop.eval runtime s.currentModule q values)
+    (evals : ∀ q : Process World,
+      top.eval runtime s.currentModule q values = sop.eval runtime s.currentModule q values)
     (agrees : ∀ q : Process World, { s.process with reds := 0 } = { q with reds := 0 } →
       OutcomeAgree 0 (sop.eval runtime s.currentModule s.process values) (sop.eval runtime s.currentModule q values))
     (failKeeps : ∀ (q : Process World) exc proc trace,
