@@ -4665,11 +4665,13 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
   /-- One primitive, with or without a fail label (any `op`: maps, records, binaries, a BIF with a
   fail label), that returns: both sides evaluate to the same results and write them (any number,
   zero included); the target first runs a silent prefix (operand materialization). The target row
-  is a reference `prim` or an extended `primitive` (`PrimitiveBlock top`). -/
+  is a reference `prim` or an extended `primitive` (`PrimitiveBlock top`). The two sides may read
+  different operand values (`args`, `inputs`): a float literal the source unboxes is already
+  unboxed in the target's constant row (`LiftFloatFamilySites.float_literal_site`). -/
   | fallibleValues {op : Prim} {src : List FullBeam.Src} {dsts : List Nat} {fail : Option Nat}
       {ready : State World} {events : Trace} {top : LiftSsaExt.Primitive} {body : LiftSsaExt.Block}
       {operands : List FullSsa.Operand} {writes : List Nat}
-      {args results : List FullVal} {left right : Trace}
+      {args inputs results : List FullVal} {left right : Trace}
       {beamProcess ssaProcess : Process World} {sourceRegs targetRegs : RegFile} :
       source.fetch s.frame.point = some (.reference (.exec op src dsts fail)) →
       src.mapM (FullBeam.Src.read s.frame.regs) = some args →
@@ -4679,8 +4681,8 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       program.fetch ready.frame.point = some body →
       ((∃ targetFail, LiftSsaExt.PrimitiveBlock top operands writes targetFail body) ∨
         ∃ edge, body = .caughtPrimitive top operands writes edge) →
-      operands.mapM (FullSsa.Operand.read ready.frame.regs) = some args →
-      top.eval runtime ready.currentModule ready.process args = .values results ssaProcess right →
+      operands.mapM (FullSsa.Operand.read ready.frame.regs) = some inputs →
+      top.eval runtime ready.currentModule ready.process inputs = .values results ssaProcess right →
       eraseInternalEvents left = eraseInternalEvents right →
       { beamProcess with reds := 0 } = { ssaProcess with reds := 0 } →
       FullSsa.bindResults ready.frame.regs writes results = some targetRegs →
@@ -5042,7 +5044,7 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     rw [ran] at step
     cases step
     exact ⟨_, next, observed, .emitted span, agrees, trivial⟩
-  | @fallibleValues op src dsts fail ready events top body operands writes args results left right
+  | @fallibleValues op src dsts fail ready events top body operands writes args inputs results left right
       beamProcess ssaProcess sourceRegs targetRegs sourceAt sourceRead sourceEval sourceWrite setup
       targetAt shape targetRead targetEval observe processes bound destination =>
     have beamRun : LiftGuard.sourceStep runtime source s =
