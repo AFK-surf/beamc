@@ -11,6 +11,7 @@ import BeamcProofs.Top.LiftBitPieceSites
 import BeamcProofs.Top.LiftBitCreateSite
 import BeamcProofs.Top.LiftBitPositionSites
 import BeamcProofs.Top.LiftBitAllSite
+import BeamcProofs.Top.LiftBitSizeSite
 
 /-! # The family `arith`, and what is left of `binary` (G4)
 
@@ -18,9 +19,7 @@ The float instructions (F3), `set_tuple_element` (F4) and the bit instructions (
 two families from the opcodes:
 
 * `arith_family`: `FamilySites .arith`;
-* `binary_from_open`: `FamilySites .binary` from the opcodes `binaryOpen`.
-
-An opcode leaves its list when its `OpcodeSites` is proved. `binary` is not proved here.
+* `binary_from_totals`: `FamilySites .binary` from one premise, `LiftBitSizeSite.TotalSizeReturns`.
 -/
 
 namespace BeamcProofs.Top.LiftFamilyWiring
@@ -106,9 +105,6 @@ theorem bit_opcodes {op : Nat} (bit : op = 118 ∨ (138 ≤ op ∧ op ≤ 143)) 
 
 /-! ## The families -/
 
-/-- The opcodes of `binary` without a theorem: `bit_size` / `byte_size` (10, 124). -/
-def binaryOpen : List Nat := [10, 124]
-
 /-- **`FamilySites .arith`.** -/
 theorem arith_family : FamilySites .arith := by
   apply arith_of_opcodes
@@ -151,12 +147,14 @@ theorem arith_family : FamilySites .arith := by
   · exact LiftTestOpcodes.native_record_opcode
   · exact LiftTestOpcodes.record_accessible_opcode
 
-/-- **`FamilySites .binary` from the opcodes left.** -/
-theorem binary_from_open (left : ∀ op ∈ binaryOpen, OpcodeSites .binary op) : FamilySites .binary := by
+/-- **`FamilySites .binary`**, given that a size call the type analysis marks total returns (10, 124). -/
+theorem binary_from_totals (totals : ∀ gc, LiftBitSizeSite.TotalSizeReturns gc) : FamilySites .binary := by
   refine binary_of_opcodes (fun op inside => ?_) LiftBitPieceSites.match_pieces
-  by_cases isOpen : op ∈ binaryOpen
-  · exact left op isOpen
-  · simp only [binaryOpcodes, binaryOpen, List.mem_cons, List.not_mem_nil, or_false] at inside isOpen
+  by_cases size : op = 10
+  · exact size ▸ (LiftBitSizeSite.size_opcode false (totals false) : OpcodeSites .binary 10)
+  by_cases gcSize : op = 124
+  · exact gcSize ▸ (LiftBitSizeSite.size_opcode true (totals true) : OpcodeSites .binary 124)
+  · simp only [binaryOpcodes, List.mem_cons, List.not_mem_nil, or_false] at inside
     by_cases tail : op = 121
     · exact tail ▸ LiftBitTests.test_tail_opcode
     by_cases unit : op = 131

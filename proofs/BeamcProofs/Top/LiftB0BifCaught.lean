@@ -431,6 +431,7 @@ theorem bif_site (argsRead : EdgeArgsRead)
     (mfa : ∀ mg fg, FnLift.bif_mfa site.state site.lifted.input bifArg site.bytecode = ok (.Ok (mg, fg)) →
       mg.val = m ∧ fg.val = f)
     (plain : ∀ st ready chosen (args : alloc.vec.Vec ssa.ValId) (edge : Option ssa.BlockId) (mg fg : U32),
+      args.val.length = operandArgs.val.length → mg.val = m → fg.val = f →
       select_bif_arithmetic st site.lifted.input mg fg args edge = ok (ready, chosen) → chosen = none)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (targetBuiltin : program.tables.exports m f values.length = .builtin)
@@ -446,8 +447,8 @@ theorem bif_site (argsRead : EdgeArgsRead)
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
   by_cases total : ∃ e, FnLift.eff site.state site.bytecode = ok e ∧ e.bif_total = true
   · obtain ⟨e, effRun, isTotal⟩ := total
-    refine bif_import_site setting site unique fits stopAt within found opcode split linked inRange dstRange
-      aliasFree fetched sources srcsRead width mfa plain ?_ nextPc targetBuiltin notApply invoked ?_
+    refine bif_import_site setting site unique fits stopAt within found opcode (.operand dst) split linked inRange
+      dstRange aliasFree fetched sources srcsRead rfl width mfa plain ?_ nextPc targetBuiltin notApply invoked ?_
     · intro ready edge edged _ effSame choice
       rcases choice with ⟨_, _, _, rfl, rfl⟩ | ⟨e', effRun', partial', _⟩
       · exact ⟨rfl, rfl⟩
@@ -467,8 +468,8 @@ theorem bif_site (argsRead : EdgeArgsRead)
       obtain rfl := failOf.1 rfl
       cases handlers : s.frame.handlers with
       | nil =>
-        refine bif_import_site setting site unique fits stopAt within found opcode split linked inRange dstRange
-          aliasFree fetched sources srcsRead width mfa plain ?_ nextPc targetBuiltin notApply invoked ?_
+        refine bif_import_site setting site unique fits stopAt within found opcode (.operand dst) split linked inRange
+          dstRange aliasFree fetched sources srcsRead rfl width mfa plain ?_ nextPc targetBuiltin notApply invoked ?_
         · intro ready edge edged stack _ choice
           rcases choice with ⟨_, _, _, rfl, rfl⟩ | ⟨_, _, _, failRun⟩
           · exact ⟨rfl, rfl⟩
@@ -650,7 +651,7 @@ theorem bif0_site
   cases outcome
   case raised exc =>
     have sourceClear := raiseClear exc rfl
-    exact ⟨none, .bifImportRaise fetched srcsRead setup targetAt targetRead sameModule targetBuiltin sourceClear
+    exact ⟨none, .bifImportRaise fetched srcsRead rfl setup targetAt targetRead sameModule targetBuiltin sourceClear
       site.handlers.2.1 invoked (by simp [Runtime.isApply])⟩
   rename_i value
   have written : s.frame.regs.writeMany [dst.beamSlot] [value] = some (s.frame.regs.write dst.beamSlot value) := rfl
@@ -672,7 +673,7 @@ theorem bif0_site
     (LiftReadPrefix.ReadDone.start site) stopAt within dispatch nextIdx afterActive nextAt
     (by rw [nextIdx, ← skipped]; exact nextPc) targetPcA dstRange aliasFree layoutA writtenRegs stackA
     (by rw [dVal]) site.handlers
-  exact ⟨none, .placed site (.bifImport fetched srcsRead setup targetAt targetRead sameModule targetBuiltin
+  exact ⟨none, .placed site (.bifImport fetched srcsRead rfl setup targetAt targetRead sameModule targetBuiltin
     invoked written resume (by simp [Runtime.isApply]))⟩
 
 end BeamcProofs.Top.LiftB0BifCaught
