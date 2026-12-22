@@ -209,7 +209,7 @@ structure WProg (World : Type) where
   memories of the walk of `g`'s path traversal that starts at boundary `k0` of the run. -/
   cm : Nat → Nat → Aeneas.Std.Usize → Nat → Nat → Option Memory
   ma : Nat → Nat → Aeneas.Std.Usize → Nat → Option Memory
-  pw : Nat → Nat → Aeneas.Std.Usize → Nat → Option (BitVec 64)
+  pw : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.Rets
   /-- Each function's segment calls (`CutWalk.Inv`'s `W`). -/
   W : Nat → SegCalls
 

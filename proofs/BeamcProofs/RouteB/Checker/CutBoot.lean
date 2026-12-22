@@ -138,7 +138,7 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     {T : MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat} {W : SegCalls}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Nat → Std.Usize → Nat → Option (BitVec 64)} {k : Nat × Nat} (hT : T.st k.1 = s0)
+    {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {k : Nat × Nat} (hT : T.st k.1 = s0)
     {fc : BeamcProofs.Sim.MachRel.FuncCert} (link : FcLink X fc) (ea : EntryAbi X)
     {process : Process World} {args : List FullVal}
     (boot : BeamcProofs.Sim.F0.BootOk X.arch mabi X.prog s0 fc process args)
@@ -468,7 +468,7 @@ theorem bootAt_cut_ctx {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     {T : MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat} {W : SegCalls}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Nat → Std.Usize → Nat → Option (BitVec 64)} {k : Nat × Nat} (hT : T.st k.1 = s0)
+    {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {k : Nat × Nat} (hT : T.st k.1 = s0)
     {fc : BeamcProofs.Sim.MachRel.FuncCert} (link : FcLink X fc) (ea : EntryAbiCtx X mabi)
     {process : Process World} {args : List FullVal}
     (boot : BeamcProofs.Sim.F0.BootOk X.arch mabi X.prog s0 fc process args)

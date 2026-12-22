@@ -40,7 +40,7 @@ abbrev movePc (σt : MachEv.State World) (k : Nat) : MachEv.State World :=
 /-- **`InvBody` moves over a change of the pc** at which the position still reaches the current call. -/
 theorem invBody_goto {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → Nat → Nat → Option Memory} {ma : Std.Usize → Nat → Option Memory}
-    {pw : Std.Usize → Nat → Option (BitVec 64)} {σs : State World} {σt : MachEv.State World}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {σs : State World} {σt : MachEv.State World}
     {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {k : Nat}
@@ -77,7 +77,7 @@ theorem tgtPc_head {pin : EntryPin} {ci : Std.Usize} {σt : MachEv.State World}
 is absorbed (`notCall`: the machine is not yet at the current call's op). -/
 theorem invBody_labelJmp {mabi : MachEv.Abi} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → Nat → Nat → Option Memory} {ma : Std.Usize → Nat → Option Memory}
-    {pw : Std.Usize → Nat → Option (BitVec 64)} {σs : State World} {σt σt' : MachEv.State World}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {σs : State World} {σt σt' : MachEv.State World}
     {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {tr : Trace}

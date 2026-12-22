@@ -35,7 +35,7 @@ def InWalk (t : BeamcProofs.Sim.MachEv.State World) : Prop :=
     (i : Nat) (σs : BeamcProofs.Spec.FullMachine.State World)
     (cm : Aeneas.Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
     (ma : Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
-    (pw : Aeneas.Std.Usize → Nat → Option (BitVec 64)) (W : SegCalls), X.func = t.func ∧
+    (pw : Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.Rets) (W : SegCalls), X.func = t.func ∧
     Inv X entryCsr pin cm ma pw W c π i σs t
 
 /-- **The caller's `Pre`**: its frame entered, and a state of its function's checked walk. -/

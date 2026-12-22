@@ -57,7 +57,7 @@ theorem inv0_max (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) 
     (gcG : GcGrows)
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → Nat → Option (BitVec 64)} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     (lift : ∀ (pi : Std.Usize) (Zn : BeamcProofs.CertCheck.Region.Zones) lits a (E : BeamcProofs.SsaSym.W.WEnv) ρ φ
       (ps : certcheck_mach.path_check.P),
       CohAtE Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m) lits a E ρ φ →
@@ -68,15 +68,14 @@ theorem inv0_max (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) 
       ∃ npin, BeamcProofs.CertCheck.Walk.CohAtW Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m)
         (BeamcProofs.Sim.MachEv.heapView (XmaxW runtime arch prog tbl).arch (XmaxW runtime arch prog tbl).prog σt) (cm pi) (ma pi) E.valNode npin lits
         (fun k => σt.m.regs k) (⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).sp (⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).ctx (XmaxW runtime arch prog tbl).syms a ∧
-        BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) a.1 ps npin)
+        BeamcProofs.CertCheck.PendPin.PendPinned (pw pi).word a.1 ps npin)
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
       TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits → TgtPc (XmaxW runtime arch prog tbl) W ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ci σt y)
-    (pf0 : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
-      TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits →
-      BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1)) :
+    (sr : BeamcProofs.CertCheck.PendFreeStart.StartReads (XmaxW runtime arch prog tbl) 0)
+    (pwT : ∀ pi, BeamcProofs.CertCheck.PendFreeStart.RetsTyped (XmaxW runtime arch prog tbl).f (pw pi)) :
     Inv (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k) ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ cm ma pw W 0 π 0 (s0 process (argOf σt 0) (argOf σt 1)) σt :=
   inv0 (boot_maxW runtime arch prog tbl process σt init hyh hra) R gcG
-    (Inv0Witness.srcStartBlock (xmaxW_isMax runtime arch prog tbl)) lift tpc pf0
+    (Inv0Witness.srcStartBlock (xmaxW_isMax runtime arch prog tbl)) lift tpc sr pwT
 
 /-- **Its conclusion is reached**: on path 0 of cut 0, an accepted run with an arm trace and a
 walk state at index 0, whose target valuation is coherent with `σt` and has the entry CSRs. -/
@@ -86,7 +85,7 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
     (hyh : σt.proc.youngLo.toNat ≤ (σt.m.regs arch.heapReg).toNat) (hra : arch.raPush ≤ 8) (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows)
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → Nat → Option (BitVec 64)} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     (lift : ∀ (pi : Std.Usize) (Zn : BeamcProofs.CertCheck.Region.Zones) lits a (E : BeamcProofs.SsaSym.W.WEnv) ρ φ
       (ps : certcheck_mach.path_check.P),
       CohAtE Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m) lits a E ρ φ →
@@ -97,12 +96,11 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
       ∃ npin, BeamcProofs.CertCheck.Walk.CohAtW Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m)
         (BeamcProofs.Sim.MachEv.heapView (XmaxW runtime arch prog tbl).arch (XmaxW runtime arch prog tbl).prog σt) (cm pi) (ma pi) E.valNode npin lits
         (fun k => σt.m.regs k) (⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).sp (⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ : EntryPin).ctx (XmaxW runtime arch prog tbl).syms a ∧
-        BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) a.1 ps npin)
+        BeamcProofs.CertCheck.PendPin.PendPinned (pw pi).word a.1 ps npin)
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
       TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits → TgtPc (XmaxW runtime arch prog tbl) W ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ci σt y)
-    (pf0 : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
-      TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits →
-      BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1)) :
+    (sr : BeamcProofs.CertCheck.PendFreeStart.StartReads (XmaxW runtime arch prog tbl) 0)
+    (pwT : ∀ pi, BeamcProofs.CertCheck.PendFreeStart.RetsTyped (XmaxW runtime arch prog tbl).f (pw pi)) :
     ∃ ar0 tr y psT lits, Accepted (XmaxW runtime arch prog tbl) 0#usize 0#usize ar0 0#u64 ∧
       PathTrace (XmaxW runtime arch prog tbl) 0#usize 0#usize tr ∧ 0 < tr.length ∧
       TgtAt (XmaxW runtime arch prog tbl) 0#usize 0#usize ar0 0#u64 0 y psT lits ∧
@@ -129,7 +127,7 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
   obtain ⟨y, psT, lits, ht, hy⟩ := Inv0Witness.tgtAt0 hA
   refine ⟨ar0, tr, y, psT, lits, hA, hT, hlen, ht, fun fa => ?_⟩
   obtain ⟨Zn, vn, npin, hc, -, -, -, -, hsrc, -⟩ :=
-    inv0_max runtime arch prog tbl process σt init hyh hra (fun _ => 0) R gcG lift tpc pf0 0#usize 0#usize ar0 0#u64
+    inv0_max runtime arch prog tbl process σt init hyh hra (fun _ => 0) R gcG lift tpc sr pwT 0#usize 0#usize ar0 0#u64
       tr (by simp) hA hT hlen (fun j hj => absurd hj (Nat.not_lt_zero _)) y psT lits ht fa hy
   obtain ⟨arS0, psS0, wS0, hs⟩ := srcStart_of hA (xmaxW_heap runtime arch prog tbl)
   obtain ⟨b, k, arS, psS, Es, hsync, -, -, -, henv, hty, -, -, hlink, -⟩ := hsrc arS0 psS0 wS0 hs

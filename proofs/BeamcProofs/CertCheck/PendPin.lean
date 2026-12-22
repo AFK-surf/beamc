@@ -40,6 +40,16 @@ theorem ValAt.mono {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   obtain ⟨v, hv, hk⟩ := h
   exact ⟨v, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hv, hk⟩
 
+/-- **What a path's calls return**, by the SSA value the source binds the result to (a prophecy of the
+run): the word, and the value it represents (`none` for a call the run does not come back from). -/
+abbrev Rets : Type := Nat → Option (BitVec 64 × Option BeamcProofs.Spec.FullVal)
+
+/-- The returned words. -/
+def Rets.word (pw : Rets) (k : Nat) : Option (BitVec 64) := (pw k).map (·.1)
+
+/-- The returned values. -/
+def Rets.val (pw : Rets) (k : Nat) : Option BeamcProofs.Spec.FullVal := (pw k).bind (·.2)
+
 /-- Every pending result is a value's leaf, pinned to the word the value's call returns (`pw`, a
 prophecy of the run, by SSA value). -/
 def PendPinned (pw : Nat → Option (BitVec 64)) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
@@ -88,6 +98,24 @@ cover and literal reach for the value-node predicate `¬ Pend ps`. -/
 def PendFree (ps : certcheck_mach.path_check.P) (lits : certcheck_word.Lits)
     (a : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState) : Prop :=
   LiveWalk.Cov (fun i => ¬ Pend ps i) a.1 a.2 ∧ LiveWalk.LitsRL (fun i => ¬ Pend ps i) a.1 lits
+
+/-- **A pending result already means the value its call will return**, on both sides: in the source
+valuation `Es` and in the walk's map `vn`. So neither changes when the call returns, and what earlier
+epochs say of them stands (`Cut.Word.EpochOk`). -/
+def PendVal (pw : Rets) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : certcheck_mach.path_check.P)
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
+    (Es : BeamcProofs.SsaSym.Env) : Prop :=
+  ∀ y, Pend ps y → ∃ k, ValAt ar y k ∧ Es.val k = pw.val k ∧
+    vn y = (pw.val k).map fun v => (BeamcProofs.SsaSym.valLane v, v)
+
+theorem PendVal.of_push {pw : Rets} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps' : certcheck_mach.path_check.P}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {Es : BeamcProofs.SsaSym.Env} (h : PendVal pw ar ps vn Es) (pre : ar.nodes.val <+: ar'.nodes.val)
+    (hr : ps'.bar_res = ps.bar_res) (hb : ∀ b ∈ ps.bars.val, b ∈ ps'.bars.val) :
+    PendVal pw ar' ps' vn Es := fun y hy => by
+  obtain ⟨k, hv, h1, h2⟩ := h y (Pend.of_push hr hb hy)
+  exact ⟨k, hv.mono pre, h1, h2⟩
 
 /-- `PendPinned` survives passing a barrier, for a pin that agrees on the still-pending results. -/
 theorem PendPinned.of_push {pw : Nat → Option (BitVec 64)}
