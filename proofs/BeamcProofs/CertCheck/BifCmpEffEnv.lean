@@ -188,19 +188,4 @@ theorem eff_literal_false {R R' : Reads} {A : Arena} {S : MState} {ws : List Seg
   have := (word 0).symm.trans (word 1)
   exact absurd this (by decide)
 
-/-! ### The same step's `swf` (Fable 12-21): the segment check's exception is missing in `SegWF` -/
-
-/-- **`cohAtP_bifcmp`'s `swf` cannot hold at a real `B_BIFCMP` step**: `SegWF` asks a machine tree of
-every written value, and a term comparison `Opaque(OPQ_TERM_CMP_SEG + x, a, b)` is none
-(`allowedW`). `check_segment` accepts that write by its own case (`term_cmp_write_ok`). -/
-theorem swf_opaque_false {A : WArena} {ws : Slice SegWrite} {k : Nat} (hk : k < ws.val.length)
-    (hne : ws.val[k].val ≠ ssa_sym.sym.NONE) {c a b : Std.U32}
-    (hn : A[ws.val[k].val.val]? = some (.Opaque c a b))
-    (swf : BeamcProofs.CertCheck.Walk.SegWF A ws) : False := by
-  cases swf.1 k hk hne with
-  | mk hw hal _ _ _ =>
-    rw [hn] at hw
-    cases hw
-    simp [BeamcProofs.CertCheck.EvalStable.allowedW] at hal
-
 end BeamcProofs.CertCheck.BifCmpEffEnv
