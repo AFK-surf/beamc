@@ -259,12 +259,13 @@ theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
     {i : Nat} (hin : InLen τ.len (i + 1))
     (ne : BeamcProofs.Opt.FullPassSound.eraseInternalEvents (τ.ev i) ≠ []) :
     B P τ.st (i + 1) ∨ Resolved P τ.st i := by
-  have e := τ.step i hin
-  obtain ⟨c, hc, loud⟩ : ∃ c, P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some c ∧
-      ¬ MacroEmit.QuietCallee c := by
-    unfold edgeW at e
-    rw [htbl] at e ⊢
-    exact MacroEmit.emit_callee e ne
+  have key : ∀ (s s' : MachEv.State World) (tr : Trace),
+      MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s' →
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ≠ [] →
+      ∃ c, P.tbl.calleeAt P.prog s.func s.m.pc = some c ∧ ¬ MacroEmit.QuietCallee c := by
+    rw [htbl]
+    exact fun _ _ _ h hne => MacroEmit.emit_callee h hne
+  obtain ⟨c, hc, loud⟩ := key _ _ _ (τ.step i hin) ne
   have hi : InLen τ.len i := hin.le (Nat.le_succ i)
   have out : ¬ InStub P τ.st i := fun h => loud (stubQuiet i c hi h hc)
   have out' : ¬ InStub P τ.st (i + 1) := by
