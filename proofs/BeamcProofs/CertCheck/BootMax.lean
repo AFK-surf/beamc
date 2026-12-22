@@ -297,7 +297,7 @@ theorem boot_max (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
     intro ar0 work work1 ar st env rd lits h _
     obtain ⟨es, -, hlo, hhi⟩ := BeamcProofs.CertCheck.BootRun.startRun_entry' hk hfacts h
     exact BeamcProofs.CertCheck.ZonesIn.entry_regionFacts_zonesIn init hyh
-      init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.1 rfl rfl es.room es.tags
+      init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.1 (le_refl _) rfl rfl es.room es.tags
       (by rw [hlo]; exact le_refl (0 : Int)) (by rw [hhi]; exact Int.natCast_nonneg _) hra
   · -- hcr: no constant row
     intro blk ins v n hb hi hr _

@@ -166,6 +166,22 @@ noncomputable def retVn (pw : Rets) (ps : certcheck_mach.path_check.P)
     | _ => none
   else if StartRead rd ar3 i then vn i else none
 
+/-- The map with the returned values keeps the lane tags. -/
+theorem vnLane_ret {pw : Rets} {ps : certcheck_mach.path_check.P} {ar3 ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {rd : Slice Bool} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    (h : BeamcProofs.CertCheck.VnLane.VnLane vn) :
+    BeamcProofs.CertCheck.VnLane.VnLane (retVn pw ps ar3 ar rd vn) := by
+  intro i t v hi
+  unfold retVn at hi
+  split at hi
+  · split at hi
+    · obtain ⟨x, -, e⟩ := Option.map_eq_some_iff.mp hi
+      cases e; rfl
+    · cases hi
+  · split at hi
+    · exact h i t v hi
+    · cases hi
+
 /-- The returned values are of their SSA values' types. -/
 def RetsTyped (f : BeamcCore.Opt.ssa.SsaFunction) (pw : Rets) : Prop :=
   ∀ (k : Nat) t x, f.val_types.val[k]? = some t → pw.val k = some x → LaneValue t x

@@ -90,8 +90,8 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
       ∃ (Zn : BeamcProofs.CertCheck.Region.Zones)
         (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
         (npin : Nat → Option (BitVec 64)),
-        BeamcProofs.CertCheck.Walk.CohAtP (CutEnv (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k)
-            ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ (ma 0#usize) y psT)
+        BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k)
+            ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ (ma 0#usize) Zn npin y psT)
           Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m)
           (BeamcProofs.Sim.MachEv.heapView (XmaxW runtime arch prog tbl).arch (XmaxW runtime arch prog tbl).prog σt) (cm 0#usize) (ma 0#usize) vn npin
           psT.lits (y.1, y.2.1) ∧

@@ -60,14 +60,14 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (fa : Facts ar2) (sia : InArena (ar2, st2)) {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (nnvR : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2))
     (fz : Nat → Option (BitVec 64))
+    -- the pins of the new valuation: the pending results' and any word the new state forces
+    {npin' : Nat → Option (BitVec 64)}
     (prem : CPrem (Zn := Zn) (hv := hv) (BeamcProofs.CertCheck.PendPin.Pend ps') R (Reads.ofState σt'.m) Zn'
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (ma pi) vn npin fz ps'.lits ar
       seg st psT cur step ar2 st2 cur2 P
-      (CutEnv X entryCsr pin (ma pi)
+      (CutEnvV X entryCsr pin (ma pi) Zn' npin'
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps'))
     (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi).word ar psT npin)
-    -- the pins of the new valuation: the pending results' and any word the new state forces
-    {npin' : Nat → Option (BitVec 64)}
     (keepP : ∀ x, BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = (npin x).or (fz x))
     (forced : ∀ x w, ¬ BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = some w →
       Forced Zn' (Reads.ofState σt'.m) (ar2, st2) x w)
@@ -76,17 +76,18 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (pf : BeamcProofs.CertCheck.PendPin.PendFree ps' ps'.lits (ar2, st2))
     (al : AliveIn ar2 ps' st2.epoch)
     (zi : BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn') (hpc : pin.ctx = σt'.proc.ctxAddr)
+    (vnl : BeamcProofs.CertCheck.VnLane.VnLane vn)
     (tpc : TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) :
     InvBody X entryCsr pin c cm ma pw W σs' σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' :=
   have hps := tgtEvent_barrier_ps h
   ⟨Zn', vn, npin',
-    CohAtP.repin (cohAtP_event_barrier_c hP (frameStable_walkEnvS _ _ _ _ _ _ _ _) bgc R _ h
+    CohAtP.repin (cohAtP_event_barrier_c hP (frameStable_walkEnvS _ _ _ _ _ _ _ _ _) bgc R _ h
       (CohAtP.lits_sub coh (BeamcProofs.CertCheck.WalkRecord.barrier_lits_sub R h)) fa sia nnvR fz _
       (pendStable_walkEnvS fun _ h => h.2.2) prem) (fun x w hx => by
         by_cases hp : BeamcProofs.CertCheck.PendPin.Pend ps' x
         · exact .inl (by simp only [hp, ↓reduceIte]; rw [← keepP x hp]; exact hx)
-        · exact .inr (forced x w hp hx)), zi, hpc,
+        · exact .inr (forced x w hp hx)), zi, ⟨hpc, vnl⟩,
     pp.of_push (tgt_event_grow (fun _ _ _ _ _ _ _ _ _ _ h => finishBarrier_grow bgc h) h).1
       hps.1 hps.2 (fun y hy => by
       obtain ⟨_, w, -, -, hw⟩ := pp y (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hy)

@@ -76,7 +76,7 @@ def EntryRegions (X : CutCtx World) (s0 : BeamcProofs.Sim.MachEv.State World) (s
   ∀ (E : BeamcProofs.SsaSym.W.WEnv) (ρ : Nat → BitVec 64) (st : certcheck_mach.MState),
     E.spEntry = sp → E.ctx = ctx → st.room = 0#i64 → st.tags.val = [] →
     st.stack_lo = X.abi.stack_lo → st.stack_hi = X.abi.stack_hi →
-    ∃ Zn, BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st ∧ BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi s0 Zn
+    ∃ Zn, BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st ∧ BeamcProofs.CertCheck.ZonesIn.ZonesAt X.arch X.mabi X.prog s0 Zn
 
 /-- **`EntryRegions` on the real ABI** from P3's `BootRegion.entry_regionFacts_heapReg` (the
 machine's own zones, heap top at the heap register; BOOT-HEAP-TOP): the boot state's `Init`,
@@ -91,7 +91,7 @@ theorem entryRegions_real {X : CutCtx World} {f : Nat} {s0 : BeamcProofs.Sim.Mac
   intro E ρ st hsp hctx hroom htags hlo hhi'
   rw [hm]
   exact BeamcProofs.CertCheck.ZonesIn.entry_regionFacts_zonesIn init hyh
-    init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.1 hsp hctx
+    init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.1 (le_refl _) hsp hctx
     hroom htags (by rw [hlo]; exact hlo0) (by rw [hhi']; exact hhi) hra
 
 /-- **`ConstRegs` at the entry** (`boot_run`'s `hcr`): no constant row's definition dominates the

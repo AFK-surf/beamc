@@ -143,7 +143,10 @@ memory holds the off-heap words, and the run's memory of the start's epoch is th
 (the contract names no location twice) and `Inv`'s `Facts` and `ValUniq` the start's alive nodes
 (`start_alive`) are in the arena, no pending result, and live (`AliveStart.aliveNode_start`, B3): the start
 state holds each of them.
-Owners: `sorted` the acceptance of the contracts (`check_mach_listed`), `sees` / `off` / `mem` the composition. -/
+`terms`: a base in the start's `st.terms` is the leaf of a `Term`-typed value (`start_term` pushes the leaf of a
+location read in the `Term` lane).
+Owners: `sorted` the acceptance of the contracts (`check_mach_listed`), `terms` the start's preamble, `sees` /
+`off` / `mem` the composition. -/
 structure StartSide (X : CutCtx World) (c : Nat) (pin : EntryPin)
     (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
     (σt : BeamcProofs.Sim.MachEv.State World) : Prop where
@@ -151,6 +154,9 @@ structure StartSide (X : CutCtx World) (c : Nat) (pin : EntryPin)
   off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt
   mem : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
     TgtAt X pi ci ar0 w0 0 y psT lits → ma pi y.2.1.epoch.val = some σt.m.mem
+  terms : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
+    TgtAt X pi ci ar0 w0 0 y psT lits → ∀ t ∈ y.2.1.terms.val, ∃ u, y.1.nodes.val[t.val]? = some (.Val u) ∧
+      X.f.val_types.val[u.val]? = some .Term
   sorted : ∀ k, X.cert.contracts.val[c]? = some k → certcheck_mach.path_check.locs_sorted k = ok true
 
 /-- **`Inv` at index 0** (`StartOb`). -/
@@ -178,6 +184,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   intro pi ci ar0 w0 tr hci hacc _ _ _ y psT lits ht fa huq _
   have htpc := tpc pi ci ar0 w0 y psT lits hci hacc ht
   have hpf := BeamcProofs.CertCheck.PendFreeStart.pendFree_start sr pi ci ar0 w0 y psT lits hci hacc ht
+  have hst := sd.terms pi ci ar0 w0 y psT lits hci hacc ht
   have hsm := sd.mem pi ci ar0 w0 y psT lits hci hacc ht
   have hls : ∀ hk : ci.val < X.cert.contracts.val.length,
       certcheck_mach.path_check.locs_sorted X.cert.contracts.val[ci.val] = ok true :=
@@ -197,7 +204,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
     facts_back' (a := (ar3, st)) (b := (ar4, st)) ⟨g.1, g.2⟩ fa
   obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, hview, hpctx, hstart⟩ := hC
   subst hci
-  obtain ⟨Zn, Es, Ew, ρ, φ, hco, hzi, henv, htyped, hlit, hnames, hlink, hcsr, hsp, hctx, hvw, hlb, hvn, hsy⟩ :=
+  obtain ⟨Zn, Es, Ew, ρ, φ, hco, hzi, henv, htyped, hlit, hnames, ⟨hlink, hvl⟩, hcsr, hsp, hctx, hvw, hlb, hvn, hsy⟩ :=
     hstart ar0 w0 w1 ar3 st env rd lits hsr fa3
   obtain ⟨E', ρ', φ', hco', -, hval, hcsr', hsp', hctx', hvw', hks⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa hlb
   have hcsrE : E'.csr = fun r => some (entryCsr r) := by
@@ -215,12 +222,14 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
       (alloc.vec.Vec.deref rd) E'.valNode) hcoF (fun _ h => h)
     ((scov.mono g).monoL fun i h hn => hn h) (fun p hp => ((slrl p hp).mono g).monoL fun i h hn => hn h)
     (fun i hi => BeamcProofs.CertCheck.PendFreeStart.retVn_start rfl hpr hov4 (Classical.not_not.mp hi))
-  have hcoS := hcoR.setEpoch (P' := CutEnv X entryCsr pin (ma pi)
+  have hcoS := hcoR.setEpoch (P' := CutEnvV X entryCsr pin (ma pi) Zn npin
       (ar4, st, _) (startP env rd lits bf br tr al)) st.epoch.val
     fun E cv ll vw em hE => ⟨hE.1, BeamcProofs.CertCheck.Walk.EpochEnv.opens em hsm
       (fun a x hx => BeamcProofs.RouteB.Cut.Word.heapView_in_mem sd.off a x (vw.1 a x hx))
-      (fun x w hx => by rw [hE.2, hvw', hvw]; exact sd.sees x w hx) (hsl E.live cv)⟩
-  refine ⟨Zn, _, npin, hcoS, hzi, hpctx, hpp, ⟨hpf, hsa⟩, ?_, htpc⟩
+      (fun x w hx => by rw [hE.2, hvw', hvw]; exact sd.sees x w hx) (hsl E.live cv)
+        ⟨fun a x hx => hzi.view a x (vw.1 a x hx), fun t ht => .inl (hst t ht)⟩⟩
+  refine ⟨Zn, _, npin, hcoS, hzi.zin,
+    ⟨hpctx, BeamcProofs.CertCheck.PendFreeStart.vnLane_ret (by rw [hval]; exact hvl)⟩, hpp, ⟨hpf, hsa⟩, ?_, htpc⟩
   intro arS0 psS0 wS0 hs
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
     tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hbf', hloop, hmem, hh1,

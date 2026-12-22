@@ -34,6 +34,12 @@ asks for them back at the return. The `Checked` instance of an activation is tak
 
 open Aeneas Aeneas.Std Result
 
+/-- **The value map's lane tag is its value's** (UNBOXED-LANE, P1): `ValLink` fixes the value a node means,
+not the lane tag beside it. -/
+def BeamcProofs.CertCheck.VnLane.VnLane
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) : Prop :=
+  ∀ i t v, vn i = some (t, v) → t = BeamcProofs.SsaSym.valLane v
+
 namespace BeamcProofs.CertCheck.CutWalk
 
 open BeamcCore.CertCheck
@@ -154,7 +160,7 @@ structure CutCtx (World : Type) where
   mabi : BeamcProofs.Sim.MachEv.Abi
   /-- **The literal table's link addresses** (BOOT-LITERAL, lead 12-19 00:48): `litAddr n` is the
   word `LeaSym r (.Literal n)` puts in `r`, the linked data address of literal `n`'s symbol (B3's
-  `Top/LitValue.litAddr link prog n` at the composition; a bare function here so `CertCheck/` does
+  `Top.General.litAddr st dataAddr n` (`Top/LitAddr.lean`) at the composition; a bare function here so `CertCheck/` does
   not import `Top/`). It agrees with the function's machine constants (`LinkOk.lit`), which the boot
   environment's `literal` is (`CutCtx.syms`, `bootE`). -/
   litAddr : Nat → Option (BitVec 64)
@@ -224,13 +230,13 @@ def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
     ∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Es : Env) (Ew : WEnv) (ρ : Nat → BitVec 64)
       (φ : Nat → FlagState),
       CohAtE Zn (Reads.ofState σt.m) lits (ar, st) Ew ρ φ ∧
-      -- the walk's zones are the machine's
-      BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn ∧
+      -- the walk's zones are the machine's, the heap zone with every word its view reads
+      BeamcProofs.CertCheck.ZonesIn.ZonesAt X.arch X.mabi X.prog σt Zn ∧
       (∀ ps : certcheck_mach.path_check.P, ps.env = env → ps.readable = rd →
         BeamcProofs.SsaSym.Ext.EnvDenote (absArena ar) Es X.f X.entry ps σs.frame.regs
           (cutBlock X c, 0)) ∧
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
-      ValLink ar ar Ew Es ∧ Ew.csr = (fun i => some (entryCsr i)) ∧
+      (ValLink ar ar Ew Es ∧ BeamcProofs.CertCheck.VnLane.VnLane Ew.valNode) ∧ Ew.csr = (fun i => some (entryCsr i)) ∧
       Ew.spEntry = pin.sp ∧ Ew.ctx = pin.ctx ∧ Ew.view = pin.view ∧
       -- the run's value meanings only grow (P1 12-15 19:07): nothing beyond the preamble yet
       (∀ i, Ew.live i → i < ar.nodes.val.length) ∧

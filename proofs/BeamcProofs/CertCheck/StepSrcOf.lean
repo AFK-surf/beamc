@@ -14,12 +14,13 @@ open Aeneas Aeneas.Std Result ControlFlow
 namespace BeamcProofs.CertCheck.CutChecked
 
 open BeamcCore.CertCheck
+open BeamcProofs.RouteB.Checker
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.CutShape
 open BeamcProofs.CertCheck.Walk (Facts CohAtP AliveIn)
-open BeamcProofs.RouteB.Checker.MachInv
+open BeamcProofs.RouteB.Checker.MachInv (wArena)
 open BeamcProofs.RouteB.Cut.Word (ArOK)
-open BeamcProofs.SsaSym.W
+open BeamcProofs.SsaSym.W (Reads)
 open BeamcProofs.SsaSym (valLane)
 open BeamcProofs.SsaSym.Ext (absArena)
 open BeamcProofs.Spec FullMachine
@@ -49,8 +50,8 @@ structure EventPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Ent
       X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE
   typed : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ b k arS psS,
     SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS → BeamcProofs.SsaSym.TypedOps X.f (absArena arS)
-  br : ∀ a cc t, ev = .Branch a cc t → BranchPrem X entryCsr pin W ci σs σs' σt σt' s choices y
-    (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) cc t
+  br : ∀ a cc t, ev = .Branch a cc t → BranchPrem X entryCsr pin c (cm pi) (ma pi) (pw pi) W pi ci ar0 w0
+    σs σs' σt σt' s choices y (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) psT cc t
   op : (∀ a cc t, ev ≠ .Branch a cc t) → OpenPrem X W pin ci σt σt'
     (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps'
   gc : ∀ k, ev = .Gc k → σs' = σs ∧ GcTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi) y psT)
@@ -63,7 +64,7 @@ structure EventPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Ent
     BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi) y psT)
       X entryCsr pin (cm pi) (ma pi) σt σt' s y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ar st cur step psT ps' ∧
-    ∀ Zn vn npin fz, CohAtP (CutEnv X entryCsr pin (ma pi) y psT) Zn (Reads.ofState σt.m)
+    ∀ Zn vn npin fz, CohAtP (CutEnvV X entryCsr pin (ma pi) Zn npin y psT) Zn (Reads.ofState σt.m)
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin psT.lits (y.1, y.2.1) →
       AliveIn y.1 psT y.2.1.epoch →
       SrcPart X c σs pi ci ar0 w0 psT vn (pw pi) y.2.1.epoch.val

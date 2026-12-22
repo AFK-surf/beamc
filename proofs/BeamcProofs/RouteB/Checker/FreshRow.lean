@@ -76,7 +76,8 @@ has no `Fresh` meanings at all, `V.fresh = fun _ => none` (`SsaSym.Env.fresh`'s 
 every key, not only the arena's: the target's `Fresh` keys are `ar.fresh()` counters, and a `V` that
 gave meanings to some numeric keys (the SSA → SSA checker's `Role::G` outputs) could collide with them
 (reviewer B P2 on #1997). The cut route needs none: its source values, paired barrier results
-included, are `Val u` (meaning `V.val u`). -/
+included, are `Val u` (meaning `V.val u`), and the result of a tail BIF, a `Fresh` node, is known by its pinned
+word instead (`CutInv.SrcLeft`, `LeftWord`). -/
 def SrcFreshNone (V : BeamcProofs.SsaSym.Env) : Prop :=
   ∀ n, V.fresh n = none
 

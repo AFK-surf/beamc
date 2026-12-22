@@ -337,8 +337,8 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
     {Zn : BeamcProofs.CertCheck.Region.Zones} {RT : Reads} {hv : BeamcProofs.Sim.HeapView}
     {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
     {npin : Nat → Option (BitVec 64)} {entryCsr : Nat → BitVec 64} {pin : EntryPin}
-    (lk : X.LinkOk) (lf : X.LitFacts)
-    (coh : BeamcProofs.CertCheck.Walk.CohAtP (CutEnv X entryCsr pin ma y psT) Zn RT hv cm ma vn npin
+    {Vw : BeamcProofs.Sim.HeapView → Prop} (lk : X.LinkOk) (lf : X.LitFacts)
+    (coh : BeamcProofs.CertCheck.Walk.CohAtP (CutEnv X entryCsr pin ma Vw y psT) Zn RT hv cm ma vn npin
       psT.lits (y.1, y.2.1)) (fa : Facts y.1)
     (al : BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
@@ -360,7 +360,7 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
     obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, -, preE, -, -⟩ := tgt_rest R ht hy hs
     have pre : y.1.nodes.val <+: arS.nodes.val :=
       (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans (preE.trans preS)
-    obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma) rfl al
+    obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma) (Vw := Vw) rfl al
       (List.prefix_refl _) hlit
     have cur' : EpochOk X.linked X.f Es arS psS y.2.1.epoch :=
       epochOk_close (psT := psT) coh fa termL pre okS side aliveLt envT link typedS (hrec psS logS)

@@ -5,7 +5,7 @@ import BeamcProofs.CertCheck.BootSrc
 
 `ValLinkV` fixes the value a node of the walk's value map `vn` means, not the lane tag beside it.
 `VnLane` fixes the tag. The map is one along a path, so it is enough to have it at the start: the
-entry's map (`vnLane_vnOf`, `vnLane_boot`).
+entry's map (`vnLane_vnOf`, `vnLane_boot`). The definition is in `CutContract.lean`, whose contract has it.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -14,10 +14,6 @@ namespace BeamcProofs.CertCheck.VnLane
 
 open BeamcProofs.SsaSym (Env EnvTyped valLane)
 open BeamcProofs.CertCheck.BootSrc (vnOf)
-
-/-- **The value map's lane tag is its value's.** -/
-def VnLane (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) : Prop :=
-  ∀ i t v, vn i = some (t, v) → t = valLane v
 
 /-- The entry's meanings: a parameter's declared lane is its value's. -/
 theorem vnLane_vnOf {f : BeamcCore.Opt.ssa.SsaFunction} {Es : Env} {P : Nat → Prop}

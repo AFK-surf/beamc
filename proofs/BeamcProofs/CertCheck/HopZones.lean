@@ -77,11 +77,11 @@ theorem hop_coh {X : CutCtx World} {W : SegCalls} {ci : Aeneas.Std.Usize}
       CohAtP P Zn (Reads.ofState σt.m) (MachEv.heapView X.arch X.prog σt) cm ma vn npin lits
         (y.1, y.2.1) →
       ZonesIn X.mabi σt Zn →
-      ∃ Zn' npin', CohAtP P Zn' (Reads.ofState σt'.m) (MachEv.heapView X.arch X.prog σt') cm ma vn
+      ∃ npin', CohAtP P Zn (Reads.ofState σt'.m) (MachEv.heapView X.arch X.prog σt') cm ma vn
           npin' lits (y'.1, y'.2.1) ∧
-        ZonesIn X.mabi σt' Zn' ∧ ∀ x, npin' x = npin x := by
+        ZonesIn X.mabi σt' Zn ∧ ∀ x, npin' x = npin x := by
   intro vn npin entryCsr pin P hP hW run tp coh z
   obtain ⟨npin', coh', keep⟩ := walk vn npin entryCsr pin P hP hW run tp coh z
-  exact ⟨Zn, npin', coh', quiet_zonesIn (quiet run) z, keep⟩
+  exact ⟨npin', coh', quiet_zonesIn (quiet run) z, keep⟩
 
 end BeamcProofs.CertCheck.CutWalk

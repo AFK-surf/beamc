@@ -29,6 +29,7 @@ open BeamcProofs.CertCheck.PendPin (Pend PendFree PendPinned)
 open BeamcProofs.CertCheck.CutChecked (ArmTaken)
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.SsaSym.W
+open BeamcProofs.SsaSym (valLane)
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
@@ -195,7 +196,10 @@ theorem cohAtP_branch_lit {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.F
     (mt : MachTree (wArena ar) cond.val) (nf : isFlagsLeaf ((wArena ar)[cond.val]?) = false)
     (arm : ∀ E ρ φ, Coh Zn R ar st E ρ φ → P E →
       evalC (wArena ar) E ρ R cond.val = BeamcProofs.Sim.boolWord taken)
-    (facts : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → LitTrue ρ c.val taken →
+    (facts : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → LitTrue ρ c.val taken → RL E.live ar1 c.val → P E →
+      BeamcProofs.CertCheck.Walk.Pinned pin ar1.nodes.val.length ρ → E.valNode = vn → E.cmpMem = cm →
+      E.memAt = ma → BeamcProofs.CertCheck.Extend.OpqFree E → Cov E.live ar1 st1 → LitsTrue ρ lits →
+      LitsRL E.live ar1 lits → E.view.Le hv →
       BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st2) :
     BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits' (ar2, st2) := by
   have hlt := branchFacts_lt hb
@@ -229,7 +233,60 @@ theorem cohAtP_branch_lit {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.F
     · rw [List.mem_singleton] at hp; subst hp; exact h2
   exact ⟨ba, bm, ⟨rb.1, rb.2⟩, each lb hlt, E, ρ, φ,
     ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts⟩, hc.noOvf, hc.small, hc.mem8,
-      facts E ρ φ hc true1⟩, opq, cv2, each lt true1, each ll rl, vw, ci, ecm, ema, evn, pn, hp⟩
+      facts E ρ φ hc true1 rl hp pn evn ecm ema opq cv lt ll vw⟩, opq, cv2, each lt true1, each ll rl, vw, ci, ecm, ema, evn, pn, hp⟩
+
+/-- **What `InvBody` knows of its own value map and pins** at `y`: the source side reads `vn` (`ValLinkV`, so a
+value node means its source value) and the pending results are pinned to the words their calls return. An
+arbitrary `vn` a coherent valuation admits is no use at a moving collection: `Coh` leaves the lanes free, and
+one that calls every value node a raw word has no valuation after it (`ValNodeFree.gcMach_fixes`; P3). -/
+def ValOf (X : CutCtx World) (c : Nat) (σs : State World) (hv : BeamcProofs.Sim.HeapView) (pi ci : Std.Usize)
+    (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64) (pw : BeamcProofs.CertCheck.PendPin.Rets)
+    (y : BeamcProofs.RouteB.Checker.Walk.WState) (psT : certcheck_mach.path_check.P)
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)) (npin : Nat → Option (BitVec 64)) : Prop :=
+  SrcPart X c σs pi ci ar0 w0 psT vn pw y.2.1.epoch.val (LeftWord hv npin) ∧
+    BeamcProofs.CertCheck.PendPin.PendPinned pw.word y.1 psT npin ∧
+    -- the value map at the pending results: `PendVal`'s half, from either case of `SrcPart`
+    ((∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0) → ∀ x, Pend psT x → ∃ k,
+      vn x = (pw.val k).map fun v => (valLane v, v))
+
+/-- `InvBody`'s own value map and pins satisfy `ValOf`. -/
+theorem valOf_of {X : CutCtx World} {c : Nat} {σs : State World} {hv : BeamcProofs.Sim.HeapView}
+    {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {pw : BeamcProofs.CertCheck.PendPin.Rets} {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {psT : certcheck_mach.path_check.P} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
+    {npin : Nat → Option (BitVec 64)}
+    (src : SrcPart X c σs pi ci ar0 w0 psT vn pw y.2.1.epoch.val (LeftWord hv npin))
+    (pp : BeamcProofs.CertCheck.PendPin.PendPinned pw.word y.1 psT npin) :
+    ValOf X c σs hv pi ci ar0 w0 pw y psT vn npin := by
+  refine ⟨src, pp, ?_⟩
+  rintro ⟨arS0, psS0, wS0, hs⟩ x hx
+  rcases src arS0 psS0 wS0 hs with ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, pv, -⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, pv, -⟩
+  · obtain ⟨k, -, -, h⟩ := pv x hx
+    exact ⟨k, h⟩
+  · obtain ⟨k, -, -, h⟩ := pv x hx
+    exact ⟨k, h⟩
+
+/-- **BRANCH-FACTS at a branch event** (B, Fable 12-22): the new state's tag and size facts are true where the
+literal is, asked of the walk's own valuations only: over the machine's zones `Zn`, at `InvBody`'s value map and
+pins (`ValOf`, `VnLane`), in an environment of the walk (`CutEnvV`: the zone holds the epoch's view, and each base
+in `st.terms` is a `Term` value's leaf or a node pinned to a term's word), live at the state's nodes and at the
+literal's. The shape of P1's `StepPrem.branch`. -/
+def BranchFactsAt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
+    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
+    (pw : BeamcProofs.CertCheck.PendPin.Rets) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (w0 : Std.U64) (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World)
+    (y : BeamcProofs.RouteB.Checker.Walk.WState) (psT : certcheck_mach.path_check.P) (cc : Std.U32) (taken : Bool)
+    (st2 : certcheck_mach.MState) : Prop :=
+  ∀ cond ar1 st1, certcheck_mach.subst y.1 y.2.1 cond = ok (cc, ar1, st1) → ∀ Zn vn npin,
+    BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn →
+    ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 pw y psT vn npin →
+    BeamcProofs.CertCheck.VnLane.VnLane vn → ∀ E ρ φ, Coh Zn (Reads.ofState σt.m) ar1 st1 E ρ φ →
+      LitTrue ρ cc.val taken → RL E.live ar1 cc.val → CutEnvV X entryCsr pin ma Zn npin y psT E →
+      BeamcProofs.CertCheck.Walk.Pinned npin ar1.nodes.val.length ρ → E.valNode = vn → E.cmpMem = cm →
+      E.memAt = ma → BeamcProofs.CertCheck.Extend.OpqFree E → Cov E.live ar1 st1 → LitsTrue ρ psT.lits →
+      LitsRL E.live ar1 psT.lits → E.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) →
+      BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st2
 
 /-- **What the machine's hop at a branch keeps** (`σt` before the `Jcc`, `σt'` after): it reads the same
 words, its heap view and zones stay, and it stands at the call of the arm's first step. -/
@@ -263,14 +320,12 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     (cnd : ∀ stp cond th el, s.steps.val[y.2.2.1.step.val]? = some stp → stp.kind = .Branch cond th el →
       MachTree (wArena y.1) cond.val ∧ isFlagsLeaf ((wArena y.1)[cond.val]?) = false)
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar2))
-    (facts : ∀ cond ar1 st1, certcheck_mach.subst y.1 y.2.1 cond = ok (cc, ar1, st1) → ∀ Zn E ρ φ,
-      Coh Zn (Reads.ofState σt.m) ar1 st1 E ρ φ → LitTrue ρ cc.val taken →
-      BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st2)
+    (facts : BranchFactsAt X entryCsr pin c (cm pi) (ma pi) (pw pi) pi ci ar0 w0 σs σt y psT cc taken st2)
     (hop : BranchHop X W pin ci σt σt'
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) :
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' := by
-  obtain ⟨Zn, vn, npin, hco, hzi, hpc, hpp, ⟨hfr, hal⟩, hsrc, -⟩ := hb
+  obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpc, vnl⟩, hpp, ⟨hfr, hal⟩, hsrc, -⟩ := hb
   have hrun := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   obtain ⟨ay, sy, cy, ey, run⟩ := y
   simp only at hrun
@@ -293,11 +348,14 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
   obtain ⟨ea, t, z, est⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hbf
   have pre : ay.nodes.val <+: ar.nodes.val := by rw [ea]; exact ss.1.1.1
   have hep : st.epoch = sy.epoch := by rw [est]; exact ss.1.2.2.2.2.1
+  have hterms : st.terms = sy.terms := by
+    rw [est]
+    exact ss.1.2.2.2.2.2.2.2.1
   -- the target's valuation
-  have co := cohAtP_branch_lit (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _) _
+  have co := cohAtP_branch_lit (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) _
     hs hne hbf hlv hco fa nnv mt nf
     (fun E ρ φ hc hp => (arm stp ch hstp hch Zn E ρ φ hc hp.1).1 cond th el hk)
-    (fun E ρ φ hc ht => facts cond ar1 st1 hs Zn E ρ φ hc ht)
+    (facts cond ar1 st1 hs Zn vn npin hzi (valOf_of hsrc hpp) vnl)
   have pend : ∀ x, Pend { psT with lits := l, lit_at := v } x ↔ Pend psT x := fun x => Iff.rfl
   -- no state node or literal reaches a pending result
   have pf : PendFree { psT with lits := l, lit_at := v } l (ar, st) := by
@@ -313,12 +371,13 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     rw [hep]
     intro alv ha x hx
     exact hal.mono pre alv ((BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha) x hx
-  refine ⟨Zn, vn, npin, ?_, hop.zones Zn hzi, hpc.trans hop.ctxAddr.symm, hpp.keep pre fun _ _ => rfl,
+  refine ⟨Zn, vn, npin, ?_, hop.zones Zn hzi, ⟨hpc.trans hop.ctxAddr.symm, vnl⟩, hpp.keep pre fun _ _ => rfl,
     ⟨pf, al'⟩, ?_, hop.tgt⟩
   · rw [hop.reads]
     refine BeamcProofs.CertCheck.Walk.CohAtP.viewMono hop.view (co.imp fun E h => ⟨h.1, ?_⟩)
     simp only
     rw [hep]
+    suffices m : _ from ⟨m.epoch, m.mem, m.view, m.sees, m.live, h.2.known.keep pre hterms fun _ => rfl⟩
     refine h.2.mono fun u hu => ?_
     obtain ⟨⟨alv, ha, x, hx, rfl⟩, hvn, hnp⟩ := hu
     exact BeamcProofs.CertCheck.Walk.AliveVal.back hal pre

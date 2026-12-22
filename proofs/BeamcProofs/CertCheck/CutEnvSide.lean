@@ -23,11 +23,12 @@ variable {World : Type}
 
 theorem cutEnv_side {X : CutCtx World} (lk : X.LinkOk) (lf : X.LitFacts) {entryCsr : Nat → BitVec 64}
     {pin : EntryPin} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {Vw : BeamcProofs.Sim.HeapView → Prop}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {ep : Std.U32} {Es : BeamcProofs.SsaSym.Env}
     (hep : ep = y.2.1.epoch) (al : AliveIn y.1 psT y.2.1.epoch)
     (pre : y.1.nodes.val <+: ar.nodes.val) (hlit : Es.literal = X.link.literal) :
-    (∀ E, CutEnv X entryCsr pin ma y psT E → E.epoch = ep.val ∧ EnvSide X.linked Es E ∧
+    (∀ E, CutEnv X entryCsr pin ma Vw y psT E → E.epoch = ep.val ∧ EnvSide X.linked Es E ∧
       ∀ alv, certcheck_mach.path_check.alive_at psT ep = ok alv → ∀ u ∈ alv.val,
         ((wArena ar)[u.val]?.any isValueNode) = true → E.live u.val) ∧
     ∀ alv, certcheck_mach.path_check.alive_at psT ep = ok alv →
