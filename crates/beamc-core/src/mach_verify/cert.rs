@@ -2613,13 +2613,30 @@ fn ind_jumps_ok(fx: &Fx) -> bool {
     ok
 }
 
+/// Label `l` is bound (no `Label` binds the id `NONE`: the table has at most `NONE` entries).
+fn label_bound(label_at: &[u32], l: u32) -> bool {
+    if l as usize >= label_at.len() {
+        return false;
+    }
+    label_at[l as usize] != NONE
+}
+
+/// Reason 106 at one op. It reads the op's own label, not `jump_label`, whose `NONE` means "no jump":
+/// a jump to the label `NONE` is one to an unbound label.
+fn jump_bound(op: &MachOp, label_at: &[u32]) -> bool {
+    match op {
+        MachOp::Jmp { label } => label_bound(label_at, *label),
+        MachOp::Jcc { label, .. } => label_bound(label_at, *label),
+        _ => true,
+    }
+}
+
 /// Reason 106: every `Jmp` / `Jcc` names a bound label (`MachStep` lands at it).
 fn jumps_bound(ops: &[MachOp], label_at: &[u32]) -> bool {
     let mut k = 0;
     let mut ok = true;
     while k < ops.len() {
-        let l = jump_label(&ops[k]);
-        if l != NONE && (l as usize >= label_at.len() || label_at[l as usize] == NONE) {
+        if !jump_bound(&ops[k], label_at) {
             ok = false;
         }
         k += 1;
@@ -3992,6 +4009,9 @@ mod struct_tests {
         let plain = |ops: alloc::vec::Vec<MachOp>, labels| check_func_struct(&p, 0, t, &mf(ops, labels)).map_err(|e| e.why);
         assert_eq!(plain(alloc::vec![MachOp::Jmp { label: 0 }], 1), Err(106));
         assert_eq!(plain(alloc::vec![MachOp::Jmp { label: 7 }], 1), Err(106));
+        // The label `NONE` is never bound; `jump_label` answers it for an op that is no jump.
+        assert_eq!(plain(alloc::vec![MachOp::Jmp { label: super::NONE }], 1), Err(106));
+        assert_eq!(plain(alloc::vec![MachOp::CmpRR { a: 0, b: 1 }, MachOp::Jcc { cond: Cond::Eq, label: super::NONE }], 1), Err(106));
         assert_eq!(plain(alloc::vec![MachOp::TailJmpFunc { func: 0 }], 0), Ok(()));
         assert_eq!(plain(alloc::vec![MachOp::TailJmpFunc { func: 99 }], 0), Err(107));
         // A runtime symbol's reserved id is no `CallFunc` callee.
