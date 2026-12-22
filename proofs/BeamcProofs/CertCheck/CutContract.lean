@@ -3,6 +3,7 @@ import BeamcProofs.CertCheck.WalkGc
 import BeamcProofs.RouteB.Checker.Walk
 import BeamcProofs.SsaSym.SrcWalk
 import BeamcProofs.Sim.MachEv
+import BeamcProofs.CertCheck.MachSyms
 
 /-! # The cut contract (rule 11, LV; rule 12 `start_sound` is stated against it, G7)
 
@@ -151,7 +152,8 @@ structure CutCtx (World : Type) where
   /-- **The literal table's link addresses** (BOOT-LITERAL, lead 12-19 00:48): `litAddr n` is the
   word `LeaSym r (.Literal n)` puts in `r`, the linked data address of literal `n`'s symbol (B3's
   `Top/LitValue.litAddr link prog n` at the composition; a bare function here so `CertCheck/` does
-  not import `Top/`). The boot environment's `literal` is this table (`bootE`). -/
+  not import `Top/`). It agrees with the function's machine constants (`LinkOk.lit`), which the boot
+  environment's `literal` is (`CutCtx.syms`, `bootE`). -/
   litAddr : Nat → Option (BitVec 64)
 
 /-- **The linked program's facts the cut walk does not check** (`CUTCTX-LINK`, owner V5): the
@@ -161,6 +163,23 @@ consumer on the cut route yet (Route A's `tail_bif_direct` reads the keys throug
 `ProgFits.bifOfKey`, INST-BIFKEY). -/
 structure CutCtx.LinkOk (X : CutCtx World) : Prop where
   modm : X.prog.modAtom X.func = X.m
+  /-- **BOOT-LITERAL's link half** (owner LV, given by the composition, `Top/CutCtxOf`): the literal
+  table's address of `n` is the word `LeaSym` writes for it. -/
+  lit : ∀ (n : Std.U32) a, X.litAddr n.val = some a →
+    (X.prog.consts X.func).syms (.Literal n) = a
+
+/-- **The run's constants** (`EFF-ENV-FIXED`): the compiled function's machine constants and the
+runtime's comparison. Every state of the activation has `m.env = X.prog.consts X.func`. -/
+def CutCtx.syms (X : CutCtx World) : BeamcProofs.CertCheck.Walk.Syms :=
+  BeamcProofs.CertCheck.MachSyms.machSyms (X.prog.consts X.func) X.runtime.termCmpWord
+
+/-- **BOOT-LITERAL**: an environment with the run's constants has the literal table's addresses. -/
+theorem CutCtx.LinkOk.literal {X : CutCtx World} (h : X.LinkOk) {E : WEnv} (hE : X.syms.Of E)
+    {n : Std.U32} {a : BitVec 64} (ha : X.litAddr n.val = some a) : E.literal n.val = some a := by
+  rw [hE.2.2.2.1]
+  show some ((X.prog.consts X.func).syms (.Literal
+    (BeamcProofs.CertCheck.MachSyms.ofNat32 n.val))) = _
+  rw [BeamcProofs.CertCheck.MachSyms.ofNat32_val, h.lit n a ha]
 
 /-- The src block of cut `c` (`cuts[c].1` is its tgt position). -/
 def cutBlock (X : CutCtx World) (c : Nat) : Nat := ((X.cert.cut.cuts.val[c]?).map (·.2.val)).getD 0
@@ -204,7 +223,9 @@ def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
       Ew.spEntry = pin.sp ∧ Ew.ctx = pin.ctx ∧ Ew.view = pin.view ∧
       -- the run's value meanings only grow (P1 12-15 19:07): nothing beyond the preamble yet
       (∀ i, Ew.live i → i < ar.nodes.val.length) ∧
-      (∀ i, ar.nodes.val.length ≤ i → Ew.valNode i = none)
+      (∀ i, ar.nodes.val.length ≤ i → Ew.valNode i = none) ∧
+      -- the run's constants: symbol words and the comparison (EFF-ENV-FIXED)
+      X.syms.Of Ew
 
 /-- `HeapView.Le` is reflexive. -/
 theorem viewLe_refl (h : BeamcProofs.Sim.HeapView) : h.Le h :=

@@ -3,7 +3,7 @@ import BeamcProofs.CertCheck.SubstState
 import BeamcProofs.CertCheck.LoopSamples
 import BeamcProofs.CertCheck.BootRun
 
-/-! # The tgt walk's barrier event, read off its acceptance (LV, `BAR-NC-REGS` / `BAR-TERMS-FRESH`)
+/-! # The tgt walk's barrier event, read off its acceptance (LV, `BAR-TERMS-FRESH`)
 
 `tgt_event` on a `Barrier` makes the barrier's results (`tgt_event_loop1`: the paired source values'
 `Val` nodes when the pairing gave them, else new `Fresh` nodes), picks the term facts among them

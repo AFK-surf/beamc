@@ -7,7 +7,7 @@ import BeamcProofs.CertCheck.EventBarrier
 changed by the tgt walk: an iteration does not touch the record, and every accepted event keeps it
 (`tgtEvent_barRes`; a barrier's by `EventBarrier.tgtEvent_barrier_ps`). With the arena only growing
 (`walkRun_grow`), a paired result that is a `Val` leaf at the start is one at every later state
-(`resVal_run`): `NcPrem.valsVal` and `pendOK_of_pendFree`'s `pendVal`, given the start's.
+(`resVal_run`): `CPrem.valsVal` and `pendOK_of_pendFree`'s `pendVal`, given the start's.
 -/
 
 namespace BeamcProofs.CertCheck.ResVal
@@ -89,7 +89,7 @@ theorem resVal_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_ver
   rw [walkRun_barRes h] at he
   exact (h0.mono g.1) e he
 
-/-- **`NcPrem.valsVal`** at a barrier event of the walk: the barrier's paired values (its
+/-- **`CPrem.valsVal`** at a barrier event of the walk: the barrier's paired values (its
 `bar_res` entry, or none) are `Val` leaves. -/
 theorem valsVal_of {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
     {step : Std.U32} {vals : alloc.vec.Vec Std.U32}
