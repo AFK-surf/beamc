@@ -39,7 +39,7 @@ theorem loop_replay {α β : Type} (body : α → Result (ControlFlow α β)) (F
     | cont y => exact step x y z hs (ih y z hr)
     | done w =>
       cases Result.ok_injective hr
-      exact stop x w hs
+      exact stop x _ hs
 
 end Replay
 
@@ -157,7 +157,7 @@ theorem first_frame_enter_loop_ok {ops : Slice beamc_core.mach.MachOp} {k : Usiz
     unfold BeamcCore.CertCheck.mach_verify.cert.first_frame_enter_loop.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.first_frame_enter_loop.eq_def]
     rw [NONE_eq] at h
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h
@@ -171,7 +171,7 @@ theorem first_frame_enter_loop_ok {ops : Slice beamc_core.mach.MachOp} {k : Usiz
     unfold BeamcCore.CertCheck.mach_verify.cert.first_frame_enter_loop.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.first_frame_enter_loop.eq_def]
     rw [NONE_eq] at h
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h; rw [if_neg c0]
@@ -196,7 +196,7 @@ theorem frame_depth_ok_loop_ok {ac : BeamcCore.MachVerify.mach_verify.cert.ArchC
     unfold BeamcCore.CertCheck.mach_verify.cert.frame_depth_ok_loop.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.frame_depth_ok_loop.eq_def]
     rw [depth_eq, depth_here_eq, depth_keeping_eq, same_eq, jump_label_eq, NONE_eq, Fx_label_pos_eq] at h
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h
@@ -210,7 +210,7 @@ theorem frame_depth_ok_loop_ok {ac : BeamcCore.MachVerify.mach_verify.cert.ArchC
     unfold BeamcCore.CertCheck.mach_verify.cert.frame_depth_ok_loop.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.frame_depth_ok_loop.eq_def]
     rw [depth_eq, depth_here_eq, depth_keeping_eq, same_eq, jump_label_eq, NONE_eq, Fx_label_pos_eq] at h
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h; rw [if_neg c0]
@@ -230,7 +230,7 @@ theorem jump_distance_ok_loop0_ok {ops : Slice beamc_core.mach.MachOp} {nl res :
     unfold BeamcCore.CertCheck.mach_verify.cert.jump_distance_ok_loop0.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.jump_distance_ok_loop0.eq_def]
     rw [is_label_eq] at h
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h
@@ -244,7 +244,7 @@ theorem jump_distance_ok_loop0_ok {ops : Slice beamc_core.mach.MachOp} {nl res :
     unfold BeamcCore.CertCheck.mach_verify.cert.jump_distance_ok_loop0.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.jump_distance_ok_loop0.eq_def]
     rw [is_label_eq] at h
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h; rw [if_neg c0]
@@ -264,7 +264,7 @@ theorem jump_distance_ok_loop1_ok {ops : Slice beamc_core.mach.MachOp} {label_at
     unfold BeamcCore.CertCheck.mach_verify.cert.jump_distance_ok_loop1.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.jump_distance_ok_loop1.eq_def]
     rw [jump_label_eq, NONE_eq] at h
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h
@@ -278,7 +278,7 @@ theorem jump_distance_ok_loop1_ok {ops : Slice beamc_core.mach.MachOp} {label_at
     unfold BeamcCore.CertCheck.mach_verify.cert.jump_distance_ok_loop1.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.jump_distance_ok_loop1.eq_def]
     rw [jump_label_eq, NONE_eq] at h
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h; rw [if_neg c0]
@@ -298,7 +298,7 @@ theorem register_class_ok_loop_ok {x : BeamcCore.MachVerify.mach_verify.cert.Fx}
     unfold BeamcCore.CertCheck.mach_verify.cert.register_class_ok_loop.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.register_class_ok_loop.eq_def]
     rw [op_class_ok_a64_eq, op_class_ok_eq] at h
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h
@@ -312,7 +312,7 @@ theorem register_class_ok_loop_ok {x : BeamcCore.MachVerify.mach_verify.cert.Fx}
     unfold BeamcCore.CertCheck.mach_verify.cert.register_class_ok_loop.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.register_class_ok_loop.eq_def]
     rw [op_class_ok_a64_eq, op_class_ok_eq] at h
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h; rw [if_neg c0]
@@ -331,7 +331,7 @@ theorem csr_mask_roots_ok_loop0_loop0_ok {mask : U8} {ok1 : Bool} {rs : alloc.ve
     show BeamcCore.MachVerify.mach_verify.cert.csr_mask_roots_ok_loop0_loop0 mask ok1 rs n j = ok z
     unfold BeamcCore.CertCheck.mach_verify.cert.csr_mask_roots_ok_loop0_loop0.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.csr_mask_roots_ok_loop0_loop0.eq_def]
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h
@@ -346,7 +346,7 @@ theorem csr_mask_roots_ok_loop0_loop0_ok {mask : U8} {ok1 : Bool} {rs : alloc.ve
     show BeamcCore.MachVerify.mach_verify.cert.csr_mask_roots_ok_loop0_loop0 mask ok1 rs n j = ok z
     unfold BeamcCore.CertCheck.mach_verify.cert.csr_mask_roots_ok_loop0_loop0.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.csr_mask_roots_ok_loop0_loop0.eq_def]
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h; rw [if_neg c0]
@@ -367,7 +367,7 @@ theorem csr_mask_roots_ok_loop0_ok {v : alloc.vec.Vec BeamcCore.Mach.mach.MachSa
     show BeamcCore.MachVerify.mach_verify.cert.csr_mask_roots_ok_loop0 v mask s ok1 = ok z
     unfold BeamcCore.CertCheck.mach_verify.cert.csr_mask_roots_ok_loop0.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.csr_mask_roots_ok_loop0.eq_def]
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h
@@ -382,7 +382,7 @@ theorem csr_mask_roots_ok_loop0_ok {v : alloc.vec.Vec BeamcCore.Mach.mach.MachSa
     show BeamcCore.MachVerify.mach_verify.cert.csr_mask_roots_ok_loop0 v mask s ok1 = ok z
     unfold BeamcCore.CertCheck.mach_verify.cert.csr_mask_roots_ok_loop0.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.csr_mask_roots_ok_loop0.eq_def]
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h; rw [if_neg c0]
@@ -409,7 +409,7 @@ theorem csr_mask_roots_ok_loop1_ok {ac : BeamcCore.MachVerify.mach_verify.cert.A
     unfold BeamcCore.CertCheck.mach_verify.cert.csr_mask_roots_ok_loop1.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.csr_mask_roots_ok_loop1.eq_def]
     rw [depth_eq] at h
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h
@@ -423,7 +423,7 @@ theorem csr_mask_roots_ok_loop1_ok {ac : BeamcCore.MachVerify.mach_verify.cert.A
     unfold BeamcCore.CertCheck.mach_verify.cert.csr_mask_roots_ok_loop1.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.csr_mask_roots_ok_loop1.eq_def]
     rw [depth_eq] at h
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h; rw [if_neg c0]
@@ -442,7 +442,7 @@ theorem roots_in_frame_loop0_loop0_ok {i i1 : U64} {ok1 : Bool} {rs : alloc.vec.
     show BeamcCore.MachVerify.mach_verify.cert.roots_in_frame_loop0_loop0 i i1 ok1 rs j = ok z
     unfold BeamcCore.CertCheck.mach_verify.cert.roots_in_frame_loop0_loop0.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.roots_in_frame_loop0_loop0.eq_def]
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h
@@ -455,7 +455,7 @@ theorem roots_in_frame_loop0_loop0_ok {i i1 : U64} {ok1 : Bool} {rs : alloc.vec.
     show BeamcCore.MachVerify.mach_verify.cert.roots_in_frame_loop0_loop0 i i1 ok1 rs j = ok z
     unfold BeamcCore.CertCheck.mach_verify.cert.roots_in_frame_loop0_loop0.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.roots_in_frame_loop0_loop0.eq_def]
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h; rw [if_neg c0]
@@ -474,7 +474,7 @@ theorem roots_in_frame_loop0_ok {x : BeamcCore.MachVerify.mach_verify.cert.Fx} {
     show BeamcCore.MachVerify.mach_verify.cert.roots_in_frame_loop0 x s ok1 = ok z
     unfold BeamcCore.CertCheck.mach_verify.cert.roots_in_frame_loop0.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.roots_in_frame_loop0.eq_def]
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h
@@ -489,7 +489,7 @@ theorem roots_in_frame_loop0_ok {x : BeamcCore.MachVerify.mach_verify.cert.Fx} {
     show BeamcCore.MachVerify.mach_verify.cert.roots_in_frame_loop0 x s ok1 = ok z
     unfold BeamcCore.CertCheck.mach_verify.cert.roots_in_frame_loop0.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.roots_in_frame_loop0.eq_def]
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h; rw [if_neg c0]
@@ -508,7 +508,7 @@ theorem no_literal_lea_loop_ok {mf : BeamcCore.Mach.mach.PhysMachFunction} {k : 
     show BeamcCore.MachVerify.mach_verify.cert.no_literal_lea_loop mf ok1 k = ok z
     unfold BeamcCore.CertCheck.mach_verify.cert.no_literal_lea_loop.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.no_literal_lea_loop.eq_def]
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h
@@ -525,7 +525,7 @@ theorem no_literal_lea_loop_ok {mf : BeamcCore.Mach.mach.PhysMachFunction} {k : 
     show BeamcCore.MachVerify.mach_verify.cert.no_literal_lea_loop mf ok1 k = ok z
     unfold BeamcCore.CertCheck.mach_verify.cert.no_literal_lea_loop.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.no_literal_lea_loop.eq_def]
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h; rw [if_neg c0]
@@ -548,7 +548,7 @@ theorem export_arities_ok_loop_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {f
     show BeamcCore.MachVerify.mach_verify.cert.export_arities_ok_loop prog fi n ok1 e = ok z
     unfold BeamcCore.CertCheck.mach_verify.cert.export_arities_ok_loop.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.export_arities_ok_loop.eq_def]
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h
@@ -566,7 +566,7 @@ theorem export_arities_ok_loop_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {f
     show BeamcCore.MachVerify.mach_verify.cert.export_arities_ok_loop prog fi n ok1 e = ok z
     unfold BeamcCore.CertCheck.mach_verify.cert.export_arities_ok_loop.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.export_arities_ok_loop.eq_def]
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h; rw [if_neg c0]
@@ -593,7 +593,7 @@ theorem entry_params_term_loop_ok {fi : BeamcCore.Opt.ssa.FuncId} {i i1 : U32} {
     unfold BeamcCore.CertCheck.mach_verify.cert.entry_params_term_loop.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.entry_params_term_loop.eq_def]
     rw [ty_of_eq] at h
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h
@@ -611,7 +611,7 @@ theorem entry_params_term_loop_ok {fi : BeamcCore.Opt.ssa.FuncId} {i i1 : U32} {
     unfold BeamcCore.CertCheck.mach_verify.cert.entry_params_term_loop.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.entry_params_term_loop.eq_def]
     rw [ty_of_eq] at h
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h; rw [if_neg c0]
@@ -634,7 +634,7 @@ theorem nsaved_loop_ok {a : BeamcCore.MachVerify.mach_verify.cert.ArchC} {mask :
     show BeamcCore.MachVerify.mach_verify.cert.nsaved_loop a mask i n = ok z
     unfold BeamcCore.CertCheck.mach_verify.cert.nsaved_loop.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.nsaved_loop.eq_def]
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h
@@ -651,7 +651,7 @@ theorem nsaved_loop_ok {a : BeamcCore.MachVerify.mach_verify.cert.ArchC} {mask :
     show BeamcCore.MachVerify.mach_verify.cert.nsaved_loop a mask i n = ok z
     unfold BeamcCore.CertCheck.mach_verify.cert.nsaved_loop.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.nsaved_loop.eq_def]
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
     swap
     · cases Result.ok_injective h; rw [if_neg c0]
@@ -692,7 +692,7 @@ theorem label_loop_ok {v : alloc.vec.Vec beamc_core.mach.MachOp} {la : alloc.vec
     unfold BeamcCore.CertCheck.mach_verify.cert.check_func_struct_loop1.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.check_func_cert_loop1.eq_def]
     rw [NONE_eq] at h
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c, h⟩ | ⟨c, h⟩
     swap
     · cases Result.ok_injective h
@@ -708,7 +708,7 @@ theorem label_loop_ok {v : alloc.vec.Vec beamc_core.mach.MachOp} {la : alloc.vec
     show BeamcCore.MachVerify.mach_verify.cert.check_func_cert_loop1 v la i ok1 = ok z
     unfold BeamcCore.CertCheck.mach_verify.cert.check_func_struct_loop1.body at h
     rw [BeamcCore.MachVerify.mach_verify.cert.check_func_cert_loop1.eq_def]
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     rcases ite_eq_iff.mp h with ⟨c, h⟩ | ⟨c, h⟩
     swap
     · cases Result.ok_injective h; rw [if_neg c]
@@ -737,7 +737,7 @@ theorem frame_depth_ok_ok (h : BeamcCore.CertCheck.mach_verify.cert.frame_depth_
   unfold BeamcCore.CertCheck.mach_verify.cert.frame_depth_ok at h
   unfold BeamcCore.MachVerify.mach_verify.cert.frame_depth_ok
   rw [grow_label_eq] at h
-  dsimp only at h ⊢
+  try dsimp only at h ⊢
   bstep h using first_frame_enter_ok
   bstep h
   exact frame_depth_ok_loop_ok h
@@ -765,7 +765,7 @@ theorem csr_mask_roots_ok_ok (h : BeamcCore.CertCheck.mach_verify.cert.csr_mask_
   bstep h using csr_mask_roots_ok_loop0_ok
   rcases ite_eq_iff.mp h with ⟨c, h⟩ | ⟨c, h⟩
   · rw [if_pos c]
-    dsimp only at h ⊢
+    try dsimp only at h ⊢
     bstep h using first_frame_enter_ok
     bstep h
     exact csr_mask_roots_ok_loop1_ok h
