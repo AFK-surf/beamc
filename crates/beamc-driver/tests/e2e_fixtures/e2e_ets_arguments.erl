@@ -41,7 +41,7 @@ c(Ty, MS, Rows) -> T = ets:new(x, [Ty]), ets:insert(T, Rows), R = try ets:select
 
 keys() ->
  B = <<"b">>, G = 1 bsl 70, F = 2.5, M = #{a => 1},
- Ks = [B, G, F, M, #{}, {B, G}, [B|c], fun lists:append/1, {}, {t}, [], '_', '$1', '$x', '$01', "ab", [{t, 1}], <<1:3>>],
+ Ks = [B, G, F, M, #{}, {B, G}, [B|c], fun lists:append/1, {}, {t}, [], '_', '$_', '$$', '$0', '$1', '$x', '$01', "ab", [{t, 1}], <<1:3>>],
  [erlang:display({k, I, c(set, [{{K, '_'}, [], [{{K, n}}]}], [{K, 1}]), c(set, [{{K, '_'}, [], [{{{const, K}, n}}]}], [{K, 1}]), c(set, [{{K, '_'}, [], [{const, {K, n}}]}], [{K, 1}])}) || {I, K} <- number(Ks)],
  T = fun(P, B1) -> c(set, [{{P, '$9'}, [], [B1]}], [{{t, 1}, 1}, {{t, {1, 2}}, 1}, {[a, b], 1}, {[a|c], 1}, {1, 1}]) end,
  Rs = [T({t, '$1'}, {{{{t, '$1'}}, n}}), T({t, '$1'}, {{{const, {t, '$1'}}, n}}), T({t, '_'}, {{{{t, '_'}}, n}}), T({t, {'$1', 2}}, {{{{t, {{'$1', 2}}}}, n}}), T({t, {'$1', 2}}, {{{{t, {const, {'$1', 2}}}}, n}}), T({t, {1, 2}}, {{{{t, {const, {1, 2}}}}, n}}),
@@ -106,5 +106,7 @@ heir() ->
    receive {'DOWN', M, process, P, _} -> ok end,
    receive {'ETS-TRANSFER', given, P, D} -> D after 0 -> none end
  end,
+ {Dead, DM} = spawn_monitor(fun() -> ok end), receive {'DOWN', DM, _, _, _} -> ok end,
+ [begin T = ets:new(x, [{heir, Dead, d}]), B = ets:info(T, heir), ets:setopts(T, {heir, S}), erlang:display([B, ets:info(T, heir) =:= S]) end || _ <- [1]],
  [begin D = Give(Opt), erlang:display({D, ets:info(given, owner) =:= S}), ets:delete(given) end || Opt <- [{heir, S}, {heir, S, data}]],
  ok.

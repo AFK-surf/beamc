@@ -94,7 +94,8 @@ fn is_ground(root: Term) -> bool {
 }
 
 /// Whether the body expression `expr` (`quoted`: the term itself, inside `const`) gives exactly the
-/// term the head pattern `pattern` matched. As in ERTS, never for a pattern with a map or `'_'`.
+/// term the head pattern `pattern` matched. As in ERTS, never for a pattern with a map, `'_'`, `'$_'`
+/// or `'$$'`, quoted or not.
 fn builds(expr: Term, pattern: Term, quoted: bool) -> bool {
     let mut stack = vec![(expr, pattern, quoted)];
     while let Some((expr, pattern, quoted)) = stack.pop() {
@@ -127,8 +128,7 @@ fn builds(expr: Term, pattern: Term, quoted: bool) -> bool {
             }
             (View::Map { .. }, _) | (_, View::Map { .. }) => false,
             _ => {
-                let special = matches!(heap::atom_text(expr), Some("$_" | "$$")) && !quoted;
-                !special && heap::atom_text(pattern) != Some("_") && heap::eq_exact(expr, pattern)
+                !matches!(heap::atom_text(pattern), Some("_" | "$_" | "$$")) && heap::eq_exact(expr, pattern)
             }
         };
         if !same {

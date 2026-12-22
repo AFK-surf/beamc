@@ -219,6 +219,22 @@ beamc follows this since APPLY-OTP-DIVERGENCE (`crates/beamrt/src/exports.rs` `r
   - **`error_info`'s `cause` key** appears only for `re`. OTP also gives one for, for example, `ets` (`cause => id` for a table that does not exist).
   - **Builtins standing in for Erlang functions** when the program does not link their module, for example `erlang:spawn/1..4`, `binary:replace/3,4` and `lists:reverse/1`, also get the BIF frame with `error_info`. In OTP, some of these raise without `error_info`; `lists:reverse(foo)` is a `function_clause` there. `test-beamc-bif-errors.py` links all of erts, kernel and stdlib, so it does not exercise this case.
 
+## ETS and BIFs without side effects at the edges of their arguments
+
+Checked against OTP 29.1.2 by calling each function with every combination of a set of edge-case arguments (#2152: 342,829 calls of `erlang`, `binary`, `maps`, `lists`, `unicode` and `math` BIFs; #2156, #2157: 5,704 ETS calls on the four table types). Tests: `e2e_bif_arguments_answer_as_otp`, `e2e_ets_arguments_answer_as_otp`.
+
+**Known differences:**
+
+| | OTP 29.1.2 | beamc |
+|---|---|---|
+| `ets:new(T, [compressed])` | objects are stored compressed | stored as they are; `ets:info(T, compressed)` is `true` |
+| traversal of a `set`, `bag` or `duplicate_bag` (`first`, `next`, `tab2list`, `select`, ...) | ERTS's hash order | another order; ETS leaves it open |
+| `ets:info(T, memory)` | ERTS's allocation | beamrt's own |
+| `ets:info/1,2` of a reference that never was a table | `badarg`; `undefined` for a deleted table | `undefined` for both |
+| `binary:compile_pattern/1` of one pattern | `{bm, Reference}` | `{bm, Pattern}`; the type is opaque |
+| `binary:referenced_byte_size/1` of a binary that was appended to | the size of the allocation | the bytes in use |
+| `erlang:posixtime_to_universaltime(-(1 bsl 59) - 1)`, a date about 18 billion years back | `{{-18267312070,10,25},{17,1,51}}` | the 26th, as the Gregorian rules give |
+
 ## Map iteration order
 
 **Known difference.** OTP leaves the order of a map's elements unspecified (`maps:to_list/1`: "in any order"), and beamrt's order differs from OTP 29.1.2's:

@@ -959,7 +959,8 @@ fn info_item(p: &mut Process, tab: &Table, item: Eterm) -> Result<Eterm, Exc> {
             }
         }
     } else if item == a("heir") {
-        tab.heir_pid().map(Eterm).unwrap_or_else(|| a("none"))
+        // A dead heir inherits nothing, so it is none.
+        tab.heir_pid().map(Eterm).filter(|&pid| crate::scheduler::is_alive(pid)).unwrap_or_else(|| a("none"))
     } else if item == a("node") {
         crate::term::local_node()
     } else {
