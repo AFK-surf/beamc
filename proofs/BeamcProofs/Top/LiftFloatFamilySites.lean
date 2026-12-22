@@ -534,8 +534,8 @@ theorem float_family_sites (inputs : FloatInputs) : FloatSites := by
     obtain ⟨l, low, rfl⟩ := float_lowered lowered
     exact float_decoded setting fits.codeFits site (placed_immediates setting fits.recordFree site) stopAt
       within found facts below low floatF fetched
-      (fun single => inputs.inBlock runtime core real lifted folded s t ins (.reference f) setting site found
-        (by subst single; simpa using lowered)) agree.process moves
+      (fun single => inputs.inBlock runtime core real lifted folded s t ins (.reference (.exec op a w fl)) setting site
+        found (by subst single; simpa using lowered)) agree.process moves
   · have jumpFamily := pendingBlockLabel_family inputs.pending setting label fetched
     rw [family] at jumpFamily
     cases jumpFamily
