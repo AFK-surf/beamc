@@ -4845,7 +4845,7 @@ mod path_check {
     pub const CUT_LITERAL_LEA: u8 = 73;
     /// Refusal code of `check_program_cut` when the checked arena has a literal address
     /// (`Node::Literal(n)`) the function's code never takes (`lit_leaves_ok`, LITS-IN).
-    pub const CUT_LITERAL_UNLINKED: u8 = 74;
+    pub const CUT_LITERAL_UNLINKED: u8 = 77;
 
     /// Do all `nparams` BEAM arguments have an entry location the contract format names (one of
     /// `ri.args`, else an x-register word of the process context)?
