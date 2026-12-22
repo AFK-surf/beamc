@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.ApplyWrites
 import BeamcProofs.CertCheck.MemLeaf
 import BeamcProofs.CertCheck.StoreKeep
+import BeamcProofs.CertCheck.Walk
 
 /-!
 # Every accepted memory write passed `store_region_ok` (K2, CUT-P-GUARD)
@@ -166,5 +167,46 @@ theorem storeZone_of_storeOk {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Read
   rw [← g]
   exact StoreKeep.storeZone_of_ok h2.region h2.pv
     (BeamcProofs.CertCheck.MemLeaf.addrVal_of_pathVal (List.prefix_refl _) h2.pv) hl reg
+
+set_option maxHeartbeats 1000000 in
+/-- **Every memory write of an accepted segment step goes to a `StoreZone` word**: from a coherent
+walk state, for the word `v` the machine writes to (`Writes`, what E2 gives of the address node:
+`SegprodSound.addr_writes`) under the step's own extension of the valuation, whose `ctx` and entry
+SP are the old ones. -/
+theorem storeZone_of_segStep {Zn : BeamcProofs.CertCheck.Region.Zones} (R R' : Reads)
+    {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite} {E : BeamcProofs.SsaSym.W.WEnv}
+    {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    (hc : Coh Zn R ar st E ρ φ) (ba : Below (ar, st)) (bm : SegStep.BelowM (ar, st))
+    (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
+    (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st'))
+    (eff : StepEffect (wArena ar) E R R' ws.val)
+    (swf : BeamcProofs.CertCheck.Walk.SegWF (wArena ar) ws)
+    (fa : BeamcProofs.CertCheck.Walk.Facts ar') (opq : BeamcProofs.CertCheck.Extend.OpqFree E)
+    (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar'))
+    {k : Nat} (hk : k < ws.val.length) {an : U32} (hl : ws.val[k].loc = .Mem an 8#u8)
+    {v : BitVec 64}
+    (word : ∀ E' ρ', PathVal (wArena ar') E' ρ' → E'.spEntry = E.spEntry → E'.ctx = E.ctx →
+      evalW (wArena ar') E' ρ' R (an.val + 1) an.val = v) :
+    StoreKeep.StoreZone Zn E v := by
+  obtain ⟨mtv, nfv, mta, nfr⟩ := swf
+  obtain ⟨wf, fu, no, sm, -⟩ := fa
+  obtain ⟨E', ρ', φ', ⟨-, -, -, -, -, -, keeps, -⟩, st1, vals, addrs, h0, coh1⟩ :=
+    SegStep.segStep_full R R' hc ba bm rb h eff mtv nfv mta nfr wf fu opq no sm nnv
+  have fr := BeamcProofs.CertCheck.Walk.FrameAgree.of_keeps keeps
+  have ok1 := stores_ok R h0 rfl k hk
+  have pre : wArena ar <+: wArena ar' := wArena_prefix (loop0_sstep R h0).1.1.1
+  obtain ⟨mt, nf⟩ := mta k hk an _ hl
+  have hnl : an.val < (wArena ar).length := by
+    cases mt with | mk hw _ _ _ _ => exact (List.getElem?_eq_some_iff.mp hw).1
+  have nf' : isFlagsLeaf ((wArena ar')[an.val]?) = false := by
+    rw [BeamcProofs.CertCheck.EvalStable.prefix_getElem? pre (List.getElem?_eq_getElem hnl)]
+    rw [List.getElem?_eq_getElem hnl] at nf; exact nf
+  have z := storeZone_of_storeOk ok1 coh1 hl (MachTree.mono pre mt) nf'
+  have e : BeamcProofs.CertCheck.EvalStable.evalC (wArena ar') E' ρ' R an.val = v :=
+    word E' ρ' coh1.pv fr.1 fr.2.1
+  rw [e] at z
+  unfold StoreKeep.StoreZone at z ⊢
+  rw [fr.2.1] at z
+  exact z
 
 end BeamcProofs.CertCheck.ApplyStores
