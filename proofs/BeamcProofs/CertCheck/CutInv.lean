@@ -200,7 +200,7 @@ abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usi
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
       ValLinkV arS arS vn Es ∧
       BeamcProofs.CertCheck.PendPin.PendVal pw arS psT vn Es ∧
-      BeamcProofs.RouteB.Cut.Word.EpsOk X.f Es arS psS ep ∧
+      BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs
 

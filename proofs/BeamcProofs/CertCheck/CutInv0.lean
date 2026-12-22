@@ -226,10 +226,11 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   · -- no epoch is completed at the start: the path's literals are of its epoch or later
     intro stp1 lit1 pol1 ep1 hl hlt
     exfalso
-    obtain ⟨-, -, -, -, ⟨A, hA, lA⟩, -, -⟩ := BeamcProofs.CertCheck.WalkRecord.run_rec R
+    obtain ⟨-, -, -, -, ⟨A, hA, lA⟩, -, -, -⟩ := BeamcProofs.CertCheck.WalkRecord.run_rec R
       (BeamcProofs.CertCheck.WalkRecord.rtg_of_walkRun hw2) (.inr (fun k hk => by cases hk))
       (e0 := st.epoch.val) (.inr ⟨.inl rfl, rfl⟩)
-      ⟨fun x hx => by simp [startP] at hx, fun x hx => by simp [startP] at hx⟩
+      ⟨fun x hx => by simp [startP] at hx, fun x hx => by simp [startP] at hx,
+        AliveRun.epoch_le hal⟩
     have hm := BeamcProofs.CertCheck.WalkRecord.lit_ep_mem hl
     simp only [hA, startP, List.mem_append] at hm
     rcases hm with hm | hm

@@ -25,12 +25,13 @@ open BeamcProofs.RouteB.Checker.MachInv (wArena ofExtractedLeaf PathVal)
 open BeamcProofs.CertCheck.LiveStep (ReachL)
 
 variable {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {a a' : BeamcCore.Opt.ssa_sym.sym.Arena}
+  {S : Nat → Prop}
 
 /-- **`Ok` at a barrier**: the next unpaired barrier's epoch is the current one, and the epochs before
 it are completed. -/
 theorem ok_of_below {q : certcheck_mach.path_check.P} {bar : certcheck_mach.path_check.Bar}
-    (hb : q.bars.val[q.next_bar.val]? = some bar) (h : OkBelow f V a q bar.epoch.val)
-    (cur : EpochOk f V a q bar.epoch) : Ok f V a q := by
+    (hb : q.bars.val[q.next_bar.val]? = some bar) (h : OkBelow S f V a q bar.epoch.val)
+    (cur : EpochOk S f V a q bar.epoch) : Ok S f V a q := by
   refine ⟨h.1, h.2.1, fun step0 lit0 pol0 ep e bn => ?_⟩
   have le : ep.val ≤ bar.epoch.val := by
     unfold certcheck_mach.path_check.before_next_bar at bn
@@ -53,31 +54,17 @@ theorem ok_of_below {q : certcheck_mach.path_check.P} {bar : certcheck_mach.path
 
 /-- Completed epochs stay completed when the current epoch is added to them. -/
 theorem OkBelow.succ {q : certcheck_mach.path_check.P} {ep : Std.U32}
-    (h : OkBelow f V a q ep.val) (cur : EpochOk f V a q ep) : OkBelow f V a q (ep.val + 1) := by
+    (h : OkBelow S f V a q ep.val) (cur : EpochOk S f V a q ep) : OkBelow S f V a q (ep.val + 1) := by
   refine ⟨h.1, h.2.1, fun step0 lit0 pol0 ep' e lt => ?_⟩
   rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp lt) with lt | eq
   · exact h.2.2 step0 lit0 pol0 ep' e lt
   · obtain rfl : ep' = ep := UScalar.eq_of_val_eq eq
     exact cur
 
-/-- `EpochOk` reads the record only through its literals. -/
-theorem EpochOk.lits {q q' : certcheck_mach.path_check.P} {ep : Std.U32} (hl : q'.lits = q.lits)
-    (ha : q'.lit_at = q.lit_at) (he : q'.lits_ep = q.lits_ep) (h : EpochOk f V a q ep) :
-    EpochOk f V a q' ep := by
-  have sameL : certcheck_mach.path_check.lits_at q' ep = certcheck_mach.path_check.lits_at q ep := by
-    simp only [certcheck_mach.path_check.lits_at, hl, he]
-  have same : ∀ st, certcheck_mach.path_check.lit_ep_of q' st = certcheck_mach.path_check.lit_ep_of q st := by
-    intro st
-    simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
-      certcheck_mach.path_check.lit_ep_of_loop.body, ha]
-  obtain ⟨Ew, ρ, pv, hep, vs, lts, inner⟩ := h
-  exact ⟨Ew, ρ, pv, hep, vs, fun now hn => lts now (by rw [← sameL]; exact hn),
-    fun st l p e2 => inner st l p (by rw [← same]; exact e2)⟩
-
 theorem OkBelow.lits {q q' : certcheck_mach.path_check.P} {e : Nat} (hl : q'.lits = q.lits)
-    (ha : q'.lit_at = q.lit_at) (he : q'.lits_ep = q.lits_ep) (h : OkBelow f V a q e) :
-    OkBelow f V a q' e := by
-  refine ⟨h.1, h.2.1, fun step0 lit0 pol0 ep e1 lt => EpochOk.lits hl ha he ?_⟩
+    (ha : q'.lit_at = q.lit_at) (he : q'.lits_ep = q.lits_ep) (hv : q'.alive = q.alive) (h : OkBelow S f V a q e) :
+    OkBelow S f V a q' e := by
+  refine ⟨h.1, h.2.1, fun step0 lit0 pol0 ep e1 lt => EpochOk.lits hl ha he hv ?_⟩
   refine h.2.2 step0 lit0 pol0 ep ?_ lt
   rw [← e1]
   simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
@@ -138,8 +125,8 @@ nodes are not live and mean nothing yet. -/
 theorem EpochOk.extend {q : certcheck_mach.path_check.P} {ep : Std.U32}
     (pre : a.nodes.val <+: a'.nodes.val) (kids : KidsIn a) (kids' : KidsIn a') (wf' : ArenaWF a')
     (typed : BeamcProofs.SsaSym.TypedOps f (absArena a')) (envT : EnvTyped f V)
-    (h : EpochOk f V a q ep) : EpochOk f V a' q ep := by
-  obtain ⟨Ew, ρ, pv, hep, vs, lts, inner⟩ := h
+    (h : EpochOk S f V a q ep) : EpochOk S f V a' q ep := by
+  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner⟩ := h
   have hn : (wArena a).length = a.nodes.val.length := by simp [wArena]
   have bdw : (wArena a').length ≤ 4294967295 := by simpa [wArena] using wf'.2
   have pv' := PathVal.extend (wArena_pre pre) bdw kids' pv
@@ -148,9 +135,14 @@ theorem EpochOk.extend {q : certcheck_mach.path_check.P} {ep : Std.U32}
       extV (wArena a') Ew ρ a.nodes.val.length x = ρ x := fun x hx => extV_old (.inl hx)
   have len := pre.length_le
   have bdN : a'.nodes.val.length ≤ BeamcProofs.SsaSym.NONE := wf'.2
+  have flag : ∀ {l : Nat}, l < a.nodes.val.length → LitFlag (wArena a) ρ l →
+      LitFlag (wArena a') (extV (wArena a') Ew ρ a.nodes.val.length) l := fun hl =>
+    LitFlag.grow (wArena_pre pre) bdw kids' (fun x hx => extV_old (by rwa [hn] at hx)) (by rw [hn]; exact hl)
   have absP := absArena_pre pre
   refine ⟨extEnv Ew a.nodes.val.length, extV (wArena a') Ew ρ a.nodes.val.length, pv', hep,
     ⟨fun i t v hv => ?_, typed, BeamcProofs.SsaSym.denoteTyped_of_envTyped envT typed wf'.1⟩,
+    (es.keep rfl rfl rfl (fun n w h => congrArg some (getD_of_some h))),
+    al.grow len (fun _ h hi => ⟨h, hi⟩),
     fun now hn => ?_, fun st l p e2 => ?_⟩
   · change (if i < a.nodes.val.length then Ew.valNode i else none) = some (t, v) at hv
     split at hv
@@ -167,18 +159,18 @@ theorem EpochOk.extend {q : certcheck_mach.path_check.P} {ep : Std.U32}
         rw [BeamcProofs.SsaSym.denote_prefix V absP i il']
         exact hnf e
     · cases hv
-  · obtain ⟨lt, ll, lslt⟩ := lts now hn
+  · obtain ⟨lt, ll, lslt, lf⟩ := lts now hn
     exact ⟨BeamcProofs.RouteB.Checker.MachInv.LitsTrue.extend lt lslt hold,
       fun p hp => LiveSub.pre pre kids bdN (lslt p hp) (ll p hp),
-      fun p hp => Nat.lt_of_lt_of_le (lslt p hp) len⟩
-  obtain ⟨l1, ls, litlt⟩ := inner st l p e2
-  refine ⟨?_, LiveSub.pre pre kids bdN litlt ls, Nat.lt_of_lt_of_le litlt len⟩
+      fun p hp => Nat.lt_of_lt_of_le (lslt p hp) len, fun p hp => flag (lslt p hp) (lf p hp)⟩
+  obtain ⟨l1, ls, litlt, lf⟩ := inner st l p e2
+  refine ⟨?_, LiveSub.pre pre kids bdN litlt ls, Nat.lt_of_lt_of_le litlt len, flag litlt lf⟩
   unfold LitTrue; rw [hold _ litlt]; exact l1
 
 theorem OkBelow.extend {q : certcheck_mach.path_check.P} {e : Nat}
     (pre : a.nodes.val <+: a'.nodes.val) (kids' : KidsIn a') (wf' : ArenaWF a')
     (typed : BeamcProofs.SsaSym.TypedOps f (absArena a')) (envT : EnvTyped f V)
-    (h : OkBelow f V a q e) : OkBelow f V a' q e :=
+    (h : OkBelow S f V a q e) : OkBelow S f V a' q e :=
   ⟨kids', wf', fun step0 lit0 pol0 ep e1 lt =>
     EpochOk.extend pre h.1 kids' wf' typed envT (h.2.2 step0 lit0 pol0 ep e1 lt)⟩
 
@@ -201,11 +193,12 @@ open Classical in
 /-- **The current epoch's clause, from the walk's coherent valuation** `(E, ρ)` of the tgt arena `a`,
 at the src arena `a'` that extends it. `link`: the value nodes' tgt meanings are their src denotations
 (`ValLinkV`); `lits`: the walk's literals, which include the epoch's (`now`, `at_`); `termL`: a value
-represented as a term has the term lane. -/
+represented as a term has the term lane; `es` / `al`: the environment's side facts and the epoch's
+alive leaves (named premises until the walk's valuation carries them); `fv`: `Coh.fv`. -/
 theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEnv} {ρ : Nat → BitVec 64}
     {lits : certcheck_word.Lits} (pre : a.nodes.val <+: a'.nodes.val) (kids : KidsIn a)
     (kids' : KidsIn a') (wf' : ArenaWF a') (typed : BeamcProofs.SsaSym.TypedOps f (absArena a'))
-    (envT : EnvTyped f V) (pv : PathVal (wArena a) E ρ)
+    (envT : EnvTyped f V) (pv : PathVal (wArena a) E ρ) (hep : E.epoch = ep.val)
     (link : ∀ i t v, i < a.nodes.val.length → E.valNode i = some (t, v) →
       denote (absArena a') V i = some v)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr E.view .Term w v → valLane v = .Term)
@@ -213,7 +206,10 @@ theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
     (below : ∀ p ∈ lits.v.val, p.1.val < a.nodes.val.length)
     (now : ∀ now, certcheck_mach.path_check.lits_at q ep = ok now → ∀ p ∈ now.v.val, p ∈ lits.v.val)
     (at_ : ∀ step lit pol, certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep)) →
-      (lit, pol) ∈ lits.v.val) : EpochOk f V a' q ep := by
+      (lit, pol) ∈ lits.v.val)
+    (es : EnvSide S V E) (al : AliveLive a q ep E)
+    {φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState}
+    (fv : BeamcProofs.RouteB.Checker.MachInv.FlagsVal (wArena a) ρ φ) : EpochOk S f V a' q ep := by
   have hn : (wArena a).length = a.nodes.val.length := by simp [wArena]
   have bdw : (wArena a').length ≤ 4294967295 := by simpa [wArena] using wf'.2
   have pv' := PathVal.extend (wArena_pre pre) bdw kids' pv
@@ -236,13 +232,17 @@ theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
   have liveE : ∀ {r : Std.U32}, LiveSub (extEnv E a.nodes.val.length) a' r → LiveSub E' a' r :=
     fun h => h
   have one : ∀ p ∈ lits.v.val, LitTrue (extV (wArena a') E ρ a.nodes.val.length) p.1.val p.2 ∧
-      LiveSub E' a' p.1 ∧ p.1.val < a'.nodes.val.length := by
+      LiveSub E' a' p.1 ∧ p.1.val < a'.nodes.val.length ∧
+        LitFlag (wArena a') (extV (wArena a') E ρ a.nodes.val.length) p.1.val := by
     intro p hp
     refine ⟨?_, liveE (LiveSub.pre pre kids bdN (below p hp) (live p hp)),
-      Nat.lt_of_lt_of_le (below p hp) len⟩
+      Nat.lt_of_lt_of_le (below p hp) len,
+      LitFlag.grow (wArena_pre pre) bdw kids' (fun x hx => extV_old (by rwa [hn] at hx))
+        (by rw [hn]; exact below p hp) (litFlag_of_flagsVal fv _)⟩
     unfold LitTrue; rw [hold _ (below p hp)]; exact lt p hp
   refine ⟨E', _, pvE, rfl, ⟨fun i t v hv => ?_, typed,
-    BeamcProofs.SsaSym.denoteTyped_of_envTyped envT typed wf'.1⟩, fun nw hn => ?_, fun st l p e2 => ?_⟩
+    BeamcProofs.SsaSym.denoteTyped_of_envTyped envT typed wf'.1⟩, ?_,
+    al.grow len (fun _ h hi => ⟨h, hi⟩), fun nw hn => ?_, fun st l p e2 => ?_⟩
   · have hv' : (if (extEnv E a.nodes.val.length).live i ∧ ((wArena a')[i]?.any isValueNode) = true then
         (extEnv E a.nodes.val.length).valNode i else none) = some (t, v) := hv
     split at hv'
@@ -262,8 +262,12 @@ theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
         cases hd
       · cases h1'
     · cases hv'
+  · -- the view, the epoch asked for (`hep`), its memory; every known literal word kept
+    refine EnvSide.keep es rfl ?_ rfl (fun n w h => congrArg some (getD_of_some h))
+    exact hep.symm
   · exact ⟨fun p hp => (one p (now nw hn p hp)).1, fun p hp => (one p (now nw hn p hp)).2.1,
-      fun p hp => (one p (now nw hn p hp)).2.2⟩
+      fun p hp => (one p (now nw hn p hp)).2.2.1,
+      fun p hp => (one p (now nw hn p hp)).2.2.2⟩
   · exact one (l, p) (at_ st l p e2)
 
 end BeamcProofs.RouteB.Cut.Word

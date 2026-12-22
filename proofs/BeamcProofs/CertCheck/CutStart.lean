@@ -84,6 +84,18 @@ theorem AliveRun.det {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
   rw [e3] at e3'
   exact (Result.ok_injective e3').symm
 
+/-- The initial table is of epoch 0. -/
+theorem AliveRun.epoch_le {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert}
+    {abi : certcheck_mach.path_check.Abi} {c : Nat} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {al : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)} (h : AliveRun f cert abi c ar0 al) {e : Nat} :
+    ∀ x ∈ al.val, x.1.val ≤ e := by
+  obtain ⟨-, homes, ar1, a0, arA, -, -, h3⟩ := h
+  rw [BeamcProofs.Ssa.push_ok _ _ _ h3]
+  intro x hx
+  simp at hx
+  subst hx
+  simp
+
 theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {segs : Slice opt_verify.seg.Segment} {cert : certfmt.Cert} {pi ci : Std.Usize}
     {bifs : Slice (Std.U32 × Std.U32 × Std.Usize)} {abi : certcheck_mach.path_check.Abi}

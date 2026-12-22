@@ -193,12 +193,13 @@ variable {World : Type}
 
 /-- The source side's static facts for the function of `X` at the valuation `Es`. -/
 abbrev Statics (X : CutCtx World) (Es : Env) : Prop :=
-  SrcStatics X.runtime X.code X.names X.f X.base X.m X.entry X.link Es
+  SrcStatics X.linked X.runtime X.code X.names X.f X.base X.m X.entry X.link Es
 
 /-- **Both sides at the barrier.** At a target step that stops at a barrier the walk accepts, from the
 invariant before the step: the source runs, with no observable event, to the row or the `TailCallBif`
 that pairs the barrier, where the walk's position and `Ok` hold.
-Premises besides the invariant's parts: `S`, the source function's static facts; `fin`, the walk's last
+Premises besides the invariant's parts (`side` / `aliveLt`: what the walk's environment predicate says of
+the epoch): `S`, the source function's static facts; `fin`, the walk's last
 source arena is in bounds and well formed; `typed` (**SRC-TYPED**), it is typed; `termL`
 (**TERM-LANE**); `nnv` (NO-NEW-VALUE). -/
 theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci : Std.Usize}
@@ -213,19 +214,23 @@ theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
       (ar, st, cur, .Barrier step op imm args, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    {Es : Env}
     -- the target's valuation before the step
     {Zn : BeamcProofs.CertCheck.Region.Zones} {RT : Reads} {hv : BeamcProofs.Sim.HeapView}
     {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
-    {npin : Nat → Option (BitVec 64)} {entryCsr : Nat → BitVec 64} {sp ctx : BitVec 64}
-    {Y : BeamcProofs.CertCheck.Walk.Syms}
-    (coh : CohAtW Zn RT hv cm ma vn npin psT.lits entryCsr sp ctx Y (y.1, y.2.1)) (fa : Facts ar)
+    {npin : Nat → Option (BitVec 64)} {P : WEnv → Prop} (hP : FrameStable P)
+    (coh : CohAtP P Zn RT hv cm ma vn npin psT.lits (y.1, y.2.1)) (fa : Facts ar)
+    (side : ∀ E, P E → E.epoch = st.epoch.val ∧ EnvSide X.linked Es E ∧
+      ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv → ∀ u ∈ alv.val, E.live u.val)
+    (aliveLt : ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv →
+      ∀ u ∈ alv.val, u.val < ar.nodes.val.length)
     (nnv : NoNewVal (wArena y.1) (wArena ar))
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → BeamcProofs.SsaSym.valLane v = .Term)
     -- the source's side
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
-    {b k : Nat} {arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS : certcheck_mach.path_check.P} {Es : Env}
+    {b k : Nat} {arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS : certcheck_mach.path_check.P}
     {σs : State World}
     (sy : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS)
     (hnp : psS.next_pair.val = psT.bars.val.length) (hmod : σs.currentModule = X.m)
@@ -233,7 +238,7 @@ theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
     (env : BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es X.f X.entry psS
       σs.frame.regs (b, k))
     (S : Statics X Es) (link : ValLinkV arS arS vn Es)
-    (eps : EpsOk X.f Es arS psS y.2.1.epoch.val)
+    (eps : EpsOk X.linked X.f Es arS psS y.2.1.epoch.val)
     (reach : BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k))
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs)
     (fin : ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
@@ -249,13 +254,13 @@ theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
       z.2.1.next_pair.val = psT.bars.val.length ∧
       ResSteps X.runtime X.code σs tr σ1 ∧
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = [] ∧
-      SrcAtPos X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1 ∧
-      CohAtW Zn RT hv cm ma vn npin psT.lits entryCsr sp ctx Y (ar, st) := by
-  have coh' := stop_coh (BeamcProofs.CertCheck.Walk.frameStable_walkEnv entryCsr sp ctx Y) hi fa nnv coh
+      SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1 ∧
+      CohAtP P Zn RT hv cm ma vn npin psT.lits (ar, st) := by
+  have coh' := stop_coh hP hi fa nnv coh
   obtain ⟨-, -, -, hnb, ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have more : psS.next_pair.val < psS0.bars.val.length := by
     rw [hnp]; exact (List.getElem?_eq_some_iff.mp hbar).1
-  obtain ⟨ok0, -⟩ := ok_at_barrier R gcG hA ht hy hs hpc hsg hi hte coh' fa termL sy hnp S.envT link eps
+  obtain ⟨ok0, -⟩ := ok_at_barrier R gcG hA ht hy hs hpc hsg hi hte coh' fa termL sy hnp side aliveLt S.envT link eps
     fin typed
   obtain ⟨_, hpx, wS, x', b', sb, bu, fr, z, h1, h2, h3, h4, h5⟩ := src_to_next hA hs sy hnb more fin
   obtain ⟨σ1, tr, st1, er1, at1⟩ := sil_sound S h3 σs ⟨hmod, hpcσ, env, reach, ok0, safe⟩

@@ -273,7 +273,7 @@ theorem tgt_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
   have knb := WalkRun.nextBar hw2
   have r1 := rtg_of_walkRun hw
   obtain ⟨e1, -, he1, rk, -⟩ := run_rec R r1 (.inl hy) (e0 := st.epoch.val) (.inr ⟨.inl rfl, rfl⟩)
-    ⟨fun x hx => by simp [startP] at hx, fun x hx => by simp [startP] at hx⟩
+    ⟨fun x hx => by simp [startP] at hx, fun x hx => by simp [startP] at hx, AliveRun.epoch_le hal⟩
   have ee := he1.of_run hy
   simp only at ee
   subst ee
@@ -307,8 +307,10 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
         some { step, op, imm, args, results := res, epoch := st.epoch }) ∧
       ∀ psS, Log psS = Log psS0 →
         (∀ now, certcheck_mach.path_check.lits_at psS st.epoch = ok now → now.v.val = psT.lits.v.val) ∧
-        ∀ stp lit pol, certcheck_mach.path_check.lit_ep_of psS stp = ok (some (lit, pol, st.epoch)) →
-          (lit, pol) ∈ psT.lits.v.val := by
+        (∀ stp lit pol, certcheck_mach.path_check.lit_ep_of psS stp = ok (some (lit, pol, st.epoch)) →
+          (lit, pol) ∈ psT.lits.v.val) ∧
+        ∀ alv, certcheck_mach.path_check.alive_at psS st.epoch = ok alv →
+          certcheck_mach.path_check.alive_at psT st.epoch = ok alv := by
   obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, preE, rk, hnb⟩ := tgt_rest R ht hy hs
   have hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)) (y, psT)
@@ -326,8 +328,8 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
   simp only at he1
   cases tgt_event_rec R hte with
   | same _ nb _ _ => exact absurd rfl (nb _ _ _ _)
-  | lit _ _ _ _ nb _ _ _ _ _ => exact absurd rfl (nb _ _ _ _)
-  | barrier res L h1 h2 h3 h4 h5 _ =>
+  | lit _ _ _ _ nb _ _ _ _ _ _ => exact absurd rfl (nb _ _ _ _)
+  | barrier res L prev nw h1 h2 h3 h4 h5 _ hprev h6 =>
     obtain ⟨-, -, -, -, later⟩ := run_rec R rest (.inr (fun k hk => by cases hk)) ev1 rk1
     rw [← he1, h1] at later
     -- the arena before the barrier
@@ -356,7 +358,7 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
             exact ⟨m, .event hm ht⟩
       obtain ⟨m, hm⟩ := key _ _ rest (.inr (fun k hk => by cases hk))
       exact (walkRun_grow R gcG (barGrows gcG) hm (.inr (fun k hk => by cases hk))).1
-    refine ⟨hep, h1, g1.trans (g2.trans preE), hnb, ⟨res, ?_⟩, fun psS hl => ⟨?_, ?_⟩⟩
+    refine ⟨hep, h1, g1.trans (g2.trans preE), hnb, ⟨res, ?_⟩, fun psS hl => ⟨?_, ?_, ?_⟩⟩
     · rw [show psS0.bars = psE.bars from congrArg (·.1) hlog]
       exact bar_final h5 later
     · intro now hn
@@ -364,7 +366,7 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
       simp only [Prod.mk.injEq] at hl'
       have sameL : certcheck_mach.path_check.lits_at psS st.epoch =
           certcheck_mach.path_check.lits_at psE st.epoch := by
-        simp only [certcheck_mach.path_check.lits_at, hl'.2.1, hl'.2.2.2]
+        simp only [certcheck_mach.path_check.lits_at, hl'.2.1, hl'.2.2.2.1]
       rw [sameL] at hn
       exact litsAt_closed rfl h2 h3 later hn
     · intro stp1 lit pol hq
@@ -376,10 +378,18 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
           certcheck_mach.path_check.lit_ep_of_loop.body, hl'.2.2.1]
       rw [same] at hq
       exact litEp_closed hep (hep ▸ rk) h4 (hep ▸ later) hq
-  
+    · intro alv ha
+      have hl' := hl.trans hlog
+      simp only [Prod.mk.injEq] at hl'
+      rw [BeamcProofs.RouteB.Cut.Word.alive_at_congr hl'.2.2.2.2] at ha
+      rw [aliveAt_closed rfl h1 h6 later hprev ha]
+      exact hprev
+
 /-- **`Ok` at a barrier**: the src walk's run invariant holds at the sync point before the pair, from
 the completed epochs the cut walk's invariant carries and the target's valuation where its walk stopped.
-`fin` / `typed`: the walk's last src arena is well formed and typed. -/
+`fin` / `typed`: the walk's last src arena is well formed and typed. `side`: what the walk's environment
+predicate `P` gives of the epoch (its number, `EnvSide`, its alive leaves live), and `aliveLt`, that they
+are nodes of the arena. -/
 theorem ok_at_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
@@ -398,31 +408,36 @@ theorem ok_at_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
     {Zn : BeamcProofs.CertCheck.Region.Zones} {RT : Reads} {hv : BeamcProofs.Sim.HeapView}
     {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
-    {npin : Nat → Option (BitVec 64)} {entryCsr : Nat → BitVec 64} {sp ctx : BitVec 64}
-    {Y : BeamcProofs.CertCheck.Walk.Syms}
-    (coh : CohAtW Zn RT hv cm ma vn npin psT.lits entryCsr sp ctx Y (ar, st)) (fa : Facts ar)
+    {npin : Nat → Option (BitVec 64)} {P : WEnv → Prop}
+    (coh : BeamcProofs.CertCheck.Walk.CohAtP P Zn RT hv cm ma vn npin psT.lits (ar, st)) (fa : Facts ar)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
     -- the src walk at the sync point
     {b0 b k : Nat} {arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS : certcheck_mach.path_check.P} {Es : Env}
     (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS) (hnp : psS.next_pair.val = psT.bars.val.length)
+    (side : ∀ E, P E → E.epoch = st.epoch.val ∧ EnvSide X.linked Es E ∧
+      ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv → ∀ u ∈ alv.val, E.live u.val)
+    (aliveLt : ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv →
+      ∀ u ∈ alv.val, u.val < ar.nodes.val.length)
     (envT : EnvTyped X.f Es) (link : ValLinkV arS arS vn Es)
-    (eps : EpsOk X.f Es arS psS y.2.1.epoch.val)
+    (eps : EpsOk X.linked X.f Es arS psS y.2.1.epoch.val)
     (fin : ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
       fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE)
     (typed : BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) :
-    Ok X.f Es arS psS ∧ EpochOk X.f Es arS psS st.epoch := by
+    Ok X.linked X.f Es arS psS ∧ EpochOk X.linked X.f Es arS psS st.epoch := by
   obtain ⟨hep, -, pre0, hnb, ⟨res, hbar⟩, hrec⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have more : psS.next_pair.val < psS0.bars.val.length := by
     rw [hnp]; exact (List.getElem?_eq_some_iff.mp hbar).1
   obtain ⟨okS, preS, hlog, hcur⟩ := src_sync_facts hA hs sy hnb more fin
-  obtain ⟨hnow, hat⟩ := hrec psS hlog
+  obtain ⟨hnow, hat, hal⟩ := hrec psS hlog
   have pre := pre0.trans preS
   obtain ⟨nov, bd, fu⟩ := okS
   obtain ⟨kidsS, wfS⟩ := fu _ (List.prefix_refl _)
-  obtain ⟨-, -, -, lb, E, ρ, φ, hc, -, -, lt, ll, vw, -, -, -, evn, -, -⟩ := coh
-  have cur : EpochOk X.f Es arS psS st.epoch := by
-    refine epochOk_of_coh pre (fu _ pre).1 kidsS wfS typed envT hc.pv ?_ ?_ lt ?_ lb ?_ hat
+  obtain ⟨-, -, -, lb, E, ρ, φ, hc, -, -, lt, ll, vw, -, -, -, evn, -, hP⟩ := coh
+  obtain ⟨hE, es, hlv⟩ := side E hP
+  have cur : EpochOk X.linked X.f Es arS psS st.epoch := by
+    refine epochOk_of_coh pre (fu _ pre).1 kidsS wfS typed envT hc.pv hE ?_ ?_ lt ?_ lb ?_ hat es
+      (fun alv ha u hu => ⟨hlv alv (hal alv ha) u hu, aliveLt alv (hal alv ha) u hu⟩) hc.fv
     · intro i t v hi hv
       rw [evn] at hv
       exact link i t v (Nat.lt_of_lt_of_le hi pre.length_le) hv

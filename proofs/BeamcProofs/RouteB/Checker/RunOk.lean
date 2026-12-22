@@ -1,4 +1,4 @@
-import BeamcProofs.RouteB.Checker.WordRule
+import BeamcProofs.RouteB.Checker.EpochFacts
 
 /-! # The run invariant `Ok` of the src/tgt path walk (CUT-SWITCH rules 8 / 9 / 6)
 
@@ -13,7 +13,7 @@ word arena (`PathVal`) in the literal's epoch, the value layer's meaning of the 
 literal true and live, and every literal an arena node
 (P2/B3 12-15 04:59: so that src nodes interned later are never one of them); and no node has a
 dangling machine child (`KidsIn`). The walk state is read
-only through `lits`, `lit_at`, `lits_ep`, `bars` and `next_bar` (`OkLits`). -/
+only through `lits`, `lit_at`, `lits_ep`, `bars`, `next_bar` and `alive` (`OkLits`). -/
 
 namespace BeamcProofs.RouteB.Cut.Word
 
@@ -27,41 +27,59 @@ def KidsIn (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
   ∀ (x : Nat) (w : BeamcProofs.SsaSym.W.WNode), (wArena a)[x]? = some w →
     ∀ k ∈ BeamcProofs.CertCheck.EvalStable.kidsW w, k ≠ ssa_sym.sym.NONE → k.val < x
 
-def Ok (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
+/-- **`Ok`'s clause for one epoch**: a valuation of the epoch, its environment's side facts
+(`EnvSide`), the epoch's alive leaves live (`AliveLive`), and the epoch's literals true, live, old
+and with their flags' meaning (`LitFlag`). `SideOf.EpochOk.side` turns it into what `RuleSound`
+asks of the epoch. -/
+def EpochOk (S : Nat → Prop) (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
+    (a : BeamcCore.Opt.ssa_sym.sym.Arena) (q : certcheck_mach.path_check.P) (ep : Std.U32) : Prop :=
+  ∃ (Ew : BeamcProofs.SsaSym.W.WEnv) (ρ : Nat → BitVec 64),
+    PathVal (wArena a) Ew ρ ∧ Ew.epoch = ep.val ∧ ValSem f V a Ew ∧
+    EnvSide S V Ew ∧ AliveLive a q ep Ew ∧
+    (∀ now, certcheck_mach.path_check.lits_at q ep = ok now →
+      LitsTrue ρ now ∧ LitsLive Ew a now ∧ (∀ p ∈ now.v.val, p.1.val < a.nodes.val.length) ∧
+        ∀ p ∈ now.v.val, LitFlag (wArena a) ρ p.1.val) ∧
+    ∀ step lit pol, certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep)) →
+      LitTrue ρ lit.val pol ∧ LiveSub Ew a lit ∧ lit.val < a.nodes.val.length ∧
+        LitFlag (wArena a) ρ lit.val
+
+/-- **The run invariant**: the arena's shape, and `EpochOk` at the epoch of every recorded literal
+before the next unpaired barrier. `S`: the linked literals (`EnvSide`). -/
+def Ok (S : Nat → Prop) (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
     (a : BeamcCore.Opt.ssa_sym.sym.Arena) (q : certcheck_mach.path_check.P) : Prop :=
   KidsIn a ∧ ArenaWF a ∧
   ∀ step0 lit0 pol0 ep, certcheck_mach.path_check.lit_ep_of q step0 = ok (some (lit0, pol0, ep)) →
-    certcheck_mach.path_check.before_next_bar q ep = ok true →
-    ∃ (Ew : BeamcProofs.SsaSym.W.WEnv) (ρ : Nat → BitVec 64),
-      PathVal (wArena a) Ew ρ ∧ Ew.epoch = ep.val ∧ ValSem f V a Ew ∧
-      (∀ now, certcheck_mach.path_check.lits_at q ep = ok now →
-        LitsTrue ρ now ∧ LitsLive Ew a now ∧ ∀ p ∈ now.v.val, p.1.val < a.nodes.val.length) ∧
-      ∀ step lit pol, certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep)) →
-        LitTrue ρ lit.val pol ∧ LiveSub Ew a lit ∧ lit.val < a.nodes.val.length
+    certcheck_mach.path_check.before_next_bar q ep = ok true → EpochOk S f V a q ep
 
-/-- `Ok` reads the walk state only through `lits`, `lit_at`, `lits_ep`, `bars` and
-`next_bar`. -/
-theorem Ok.lits {f V a} {q q' : certcheck_mach.path_check.P} (hl : q'.lits = q.lits)
-    (ha : (q'.lit_at, q'.lits_ep, q'.bars, q'.next_bar) = (q.lit_at, q.lits_ep, q.bars, q.next_bar)) (h : Ok f V a q) : Ok f V a q' := by
-  obtain ⟨ha, ha'⟩ := Prod.mk.inj ha
-  obtain ⟨he, ha'⟩ := Prod.mk.inj ha'
-  obtain ⟨hb, hn⟩ := Prod.mk.inj ha'
-  have sameL : ∀ ep, certcheck_mach.path_check.lits_at q' ep = certcheck_mach.path_check.lits_at q ep := by
-    intro ep
+/-- `EpochOk` reads the record only through its literals and `alive`. -/
+theorem EpochOk.lits {S f V a} {q q' : certcheck_mach.path_check.P} {ep : Std.U32}
+    (hl : q'.lits = q.lits) (ha : q'.lit_at = q.lit_at) (he : q'.lits_ep = q.lits_ep)
+    (hv : q'.alive = q.alive) (h : EpochOk S f V a q ep) : EpochOk S f V a q' ep := by
+  have sameL : certcheck_mach.path_check.lits_at q' ep = certcheck_mach.path_check.lits_at q ep := by
     simp only [certcheck_mach.path_check.lits_at, hl, he]
-  have sameB : ∀ ep, certcheck_mach.path_check.before_next_bar q' ep =
-      certcheck_mach.path_check.before_next_bar q ep := by
-    intro ep
-    simp only [certcheck_mach.path_check.before_next_bar, hb, hn]
   have same : ∀ st, certcheck_mach.path_check.lit_ep_of q' st = certcheck_mach.path_check.lit_ep_of q st := by
     intro st
     simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
       certcheck_mach.path_check.lit_ep_of_loop.body, ha]
-  refine ⟨h.1, h.2.1, fun step0 lit0 pol0 ep e bn => ?_⟩
-  rw [same] at e
-  rw [sameB] at bn
-  obtain ⟨Ew, ρ, pv, hep, vs, lts, inner⟩ := h.2.2 step0 lit0 pol0 ep e bn
-  refine ⟨Ew, ρ, pv, hep, vs, fun now hn => lts now (by rw [← sameL]; exact hn),
+  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner⟩ := h
+  exact ⟨Ew, ρ, pv, hep, vs, es, al.record hv, fun now hn => lts now (by rw [← sameL]; exact hn),
     fun st l p e2 => inner st l p (by rw [← same]; exact e2)⟩
+
+/-- `Ok` reads the walk state only through `lits`, `lit_at`, `lits_ep`, `bars`, `next_bar` and
+`alive`. -/
+theorem Ok.lits {S f V a} {q q' : certcheck_mach.path_check.P} (hl : q'.lits = q.lits)
+    (ha : (q'.lit_at, q'.lits_ep, q'.bars, q'.next_bar, q'.alive) =
+      (q.lit_at, q.lits_ep, q.bars, q.next_bar, q.alive)) (h : Ok S f V a q) : Ok S f V a q' := by
+  obtain ⟨ha, ha'⟩ := Prod.mk.inj ha
+  obtain ⟨he, ha'⟩ := Prod.mk.inj ha'
+  obtain ⟨hb, ha'⟩ := Prod.mk.inj ha'
+  obtain ⟨hn, hv⟩ := Prod.mk.inj ha'
+  refine ⟨h.1, h.2.1, fun step0 lit0 pol0 ep e bn => EpochOk.lits hl ha he hv ?_⟩
+  refine h.2.2 step0 lit0 pol0 ep ?_ ?_
+  · rw [← e]
+    simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
+      certcheck_mach.path_check.lit_ep_of_loop.body, ha]
+  · rw [← bn]
+    simp only [certcheck_mach.path_check.before_next_bar, hb, hn]
 
 end BeamcProofs.RouteB.Cut.Word

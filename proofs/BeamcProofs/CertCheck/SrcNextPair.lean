@@ -591,7 +591,7 @@ theorem bind_params_log {p q : certcheck_mach.path_check.P} {t : Std.U32} {a : S
     BeamcProofs.SsaSym.Ext.Log q = BeamcProofs.SsaSym.Ext.Log p := by
   obtain ⟨-, -, -, -, hl, hq, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec h
   simp only [Prod.mk.injEq] at hq ⊢
-  exact ⟨hq.2.2.1, hl, hq.1, hq.2.1⟩
+  exact ⟨hq.2.2.1, hl, hq.1, hq.2.1, hq.2.2.2.2⟩
 
 /-- The target's log is kept and the two pairing cursors stay equal. -/
 def Sync2 (p q : certcheck_mach.path_check.P) : Prop :=
