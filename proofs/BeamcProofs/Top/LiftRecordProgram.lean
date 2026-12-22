@@ -2,6 +2,8 @@ import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftRecordLiteral
 import BeamcProofs.Top.LiftRecordOpcode
 import BeamcProofs.Top.RecordTable
+import BeamcProofs.Top.LabelNotTryBlock
+import BeamcProofs.Top.PlainBytecodeNarrow
 import BeamcProofs.Top.LiftHopF0Stops
 
 /-! # The record instructions are continuing sites (G4 `record` family)
@@ -110,10 +112,22 @@ structure RecordProgram {core : ssa.SsaProgram} [ProgOf core] (real : RealLift c
   /-- The modules' tables are in the certified build's shape (`first_untabled_module`): it gives both sides
   one record table (`RecordTable.local_layout`, `external_layout`). -/
   tabled : RecordTable.Tabled real.beam
-  /-- `LABEL-NOT-TRY` for the failure labels of this program's record instructions. -/
-  notTry : ∀ {s t : Frame} (site : FramePlacement core s t) (ins : beam.BeamInstr),
-    site.lifted.input.m.code.val[site.bytecode.val]? = some ins → RecordShape ins →
-    ∀ label : U32, ins.args.val.head? = some (.Label label) → label ≠ 0#u32 → LabelNotTry site label
+  /-- No failure label names a `try` landing (`module_labels_not_try`): it gives `LABEL-NOT-TRY`. -/
+  tries : LabelNotTryBlock.TryLabels real.beam
+
+/-- An accepted program meets every condition (`check_narrow`; none of its parts used here looks at an
+opcode, but it still refuses the record opcodes today). -/
+theorem recordProgram_of_narrow {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())) : RecordProgram real where
+  toPlainBytecode := LiftCleanEntry.plain_of_narrow narrow
+  tabled := RecordTable.tabled_of_narrow narrow
+  tries := LabelNotTryBlock.tryLabels_of_narrow narrow
+
+/-- A record instruction is neither a `try` nor a `jump`. -/
+theorem RecordShape.others {ins : beam.BeamInstr} (shape : RecordShape ins) :
+    ins.opcode.val ≠ 104 ∧ ins.opcode.val ≠ 61 := by
+  rcases shape with ⟨op, _⟩ | ⟨op, _⟩ | ⟨op, _⟩ | ⟨op, _⟩ | ⟨op, _⟩ | ⟨op, _, _⟩ | ⟨op, _⟩ <;>
+    rw [op] <;> decide
 
 /-- **The outcome of the record instructions**: on a `RecordProgram`, from a clean entry, at every reachable agreeing pair
 whose source instruction is one of them and is not stuck, it continues or raises (`ExecOutcome`). -/
@@ -195,7 +209,10 @@ theorem record_family_outcomes : RecordOutcomes := by
           (by subst single; simpa using lowered)
       have shape : RecordShape ins := record_shape low
         (LiftRecordOpcode.record_opcode low rfl (LiftRecordOpcode.image_record image family))
-      have notTry := fits.notTry site ins found shape
+      have notTry : ∀ label : U32, ins.args.val.head? = some (.Label label) → label ≠ 0#u32 →
+          LabelNotTry site label := fun label first _ =>
+        LabelNotTryBlock.site_label_not_try setting codeFits fits.tries site found shape.others.1 shape.others.2
+          (List.mem_of_mem_head? first)
       rcases shape with ⟨op, args⟩ | ⟨op, args⟩ | ⟨op, args⟩ | ⟨op, args⟩ | ⟨op, args⟩ | ⟨op, args, notNil⟩ | ⟨op, args⟩
       · obtain ⟨_, _, _, _, _, e, -⟩ := LiftRecordDecode.lower_get_record_field op args low
         exact get_record_field_decoded setting codeFits site uncaught linked stopAt within

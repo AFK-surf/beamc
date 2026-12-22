@@ -358,7 +358,7 @@ theorem term_row {state : FnLift} {i : Usize} {row : ssa.SsaBlock}
   obtain ⟨found, stored⟩ := LiftEmissionGrowth.index_mut_post _ _ _ opened
   dsimp only at found stored
   subst stored
-  rw [alloc.vec.Vec.set_val_eq, excRows_set found rfl]
+  rw [alloc.vec.Vec.set_val_eq, excRows_set (next := { row with term }) found rfl]
   exact kept
 
 open Lean Meta in
@@ -595,7 +595,7 @@ private theorem closes (blocks : Slice ssa.SsaBlock) (current : Option U32) (ter
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (done.symm.trans run))
       show excRows actual.val = _
       rw [rows]
-      exact excRows_set (List.getElem?_eq_getElem inside) rfl
+      exact excRows_set (next := { blocks.val[c.val] with term }) (List.getElem?_eq_getElem inside) rfl
     · exfalso
       simp only [ssa.lift.terminate_block, lift, bind_ok] at run
       obtain ⟨⟨_, _⟩, read, _⟩ := (bind_eq_ok _ _ _).mp run

@@ -5,7 +5,7 @@ import BeamcProofs.Top.LiftBitFamilySites
 Three functions of OTP 29.1.2, as `beam::decode_module` returns them (atom and literal indices 0-based):
 `rand:make_float/3` (stdlib) has `bs_get_float2`, `prim_tty:is_usascii/1` (kernel) `bs_get_utf8`, and
 `uri_string:base10_decode/1` (stdlib) `bs_init_writable`. A program made of them meets
-`PlainBytecode` (`bits_bytecode`). It does not build a `RealLift`, and says nothing of `BitProgram.notTry`.
+`PlainBytecode` (`bits_bytecode`). It does not build a `RealLift`, and says nothing of `BitProgram.tries`.
 -/
 
 namespace BeamcProofs.Top.LiftBitWitness

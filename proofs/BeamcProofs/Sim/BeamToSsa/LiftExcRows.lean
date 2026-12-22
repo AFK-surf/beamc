@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftExcRowsData
+import BeamcProofs.Sim.BeamToSsa.LiftCloseFields
 
 /-! A dispatch of any opcode but `try_case` keeps the list of `GetException` instructions. -/
 
@@ -212,18 +213,72 @@ end Worker
 
 /-- **A dispatch of any opcode but `try_case` emits no `GetException`.** -/
 theorem lift_instr_rows {input : LiftInput} {before after : FnLift} {index block : Usize}
-    {out : core.result.Result Usize CompileError} {ins : beam.BeamInstr}
-    (found : input.m.code.val[index.val]? = some ins) (other : ins.opcode.val ≠ 106)
+    {out : core.result.Result Usize CompileError}
+    (other : ∀ ins, input.m.code.val[index.val]? = some ins → ins.opcode.val ≠ 106)
     (run : FnLift.lift_instr before input index block = ok (out, after)) :
     effectTable after = effectTable before := by
-  refine Worker.lift_instr before input index block (fun ins' read => ?_) (out, after) run
-  obtain rfl := Result.ok_injective (read.symm.trans (LiftRegisters.indexed_of_getElem? _ _ _ found))
+  refine Worker.lift_instr before input index block (fun ins read => ?_) (out, after) run
+  obtain ⟨inside, found⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ read
+  have notTry := other ins (by rw [List.getElem?_eq_getElem inside, found])
   unfold excOpcode
   rw [decide_eq_false_iff_not]
   intro same
-  apply other
-  show ins'.opcode.bv.toNat = 106
+  apply notTry
+  show ins.opcode.bv.toNat = 106
   rw [same]
   rfl
+
+/-- The end of a block that did not fail adds no instruction and closes the block. -/
+theorem block_finish_rows {input : LiftInput} {block index : Usize} {before after : FnLift}
+    (run : FnLift.lift_block_loop2.body input.atoms input.extra input.m input.mc input.lits
+      block before index = ok (.done (.Ok (), after))) :
+    effectTable after = effectTable before ∧ after.cur = none := by
+  unfold FnLift.lift_block_loop2.body at run
+  obtain ⟨stop, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  split at run
+  · cases current : before.cur with
+    | none =>
+      simp [current, core.option.Option.is_some] at run
+      subst run
+      exact ⟨rfl, current⟩
+    | some c =>
+      simp only [current, core.option.Option.is_some] at run
+      obtain ⟨⟨outcome, updated⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases outcome with
+      | Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok skip =>
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue skip)) _ = _ at run
+        rw [bind_ok] at run
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases Result.ok_injective run
+  · cases current : before.cur with
+    | none =>
+      simp [current, core.option.Option.is_some] at run
+      subst run
+      exact ⟨rfl, current⟩
+    | some c =>
+      simp only [current, core.option.Option.is_some] at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      split at run
+      · simp [bind_eq_ok] at run
+      · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        split at run
+        · simp [bind_eq_ok] at run
+        · obtain ⟨resolution, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          cases resolution with
+          | Err _ =>
+            simp [core.result.Result.Insts.CoreOpsTry.branch,
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+          | Ok args =>
+            change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue args)) _ = _ at run
+            rw [bind_ok] at run
+            obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+            obtain ⟨closed, terminated, run⟩ := (bind_eq_ok _ _ _).mp run
+            have same := ControlFlow.done.inj (Result.ok_injective run)
+            obtain ⟨_, rfl⟩ := Prod.mk.inj same
+            exact ⟨Worker.terminate before _ _ terminated, LiftCloseFields.terminate_cur terminated⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftExcRows

@@ -115,13 +115,16 @@ theorem layout_eq (ctx : CoreToFullSsa.ExtCtx) (modAtom nameAtom : Nat) :
       match ctx.records.find? fun r => r.mod_atom.val == modAtom && r.name_atom.val == nameAtom with
       | none => some none
       | some r => (rowLayout ctx.literals modAtom nameAtom r).map some := by
-  unfold CoreToFullSsa.ExtCtx.layout rowLayout
-  split
-  · rfl
-  · rename_i r _
+  unfold CoreToFullSsa.ExtCtx.layout
+  cases found : ctx.records.find? (fun r => r.mod_atom.val == modAtom && r.name_atom.val == nameAtom) with
+  | none => rfl
+  | some r =>
+    dsimp only
+    unfold rowLayout
     by_cases wide : r.field_atoms.val.length ≠ r.field_defaults.val.length
-    · simp [wide]
-    · simp only [wide, ↓reduceIte]
+    · rw [if_pos wide, if_pos wide]
+      rfl
+    · rw [if_neg wide, if_neg wide]
       cases (r.field_atoms.val.zip r.field_defaults.val).mapM (m := Option) _ <;> rfl
 
 /-- The value of a placed node is the program link's literal. -/
@@ -187,7 +190,9 @@ theorem row_layout {core : ssa.SsaProgram} {link : Frontend.Linkage} {m : beam.B
         cases value with
         | LiteralInt v =>
           obtain ⟨at_, node, rfl, placed, leaf⟩ := default
-          have found := placed_literal grown small placed (v := .int v.val) (fun pre => by cases leaf <;> rfl)
+          have found := placed_literal grown small placed (v := .int v.val) (fun pre => by
+            generalize v.val = x at leaf ⊢
+            cases leaf <;> rfl)
           exact ⟨(atom.val, some (.int v.val)), by simp [field, Frontend.immediate], by simp [found]⟩
         | Atom a =>
           obtain ⟨at_, g, rfl, mappedValue, placed⟩ := default
@@ -268,7 +273,7 @@ theorem part_answers {core : ssa.SsaProgram} {ctx : Frontend.Context} {modAtom :
       rw [decl]
       simp only [Option.bind_eq_bind, Option.bind_some]
       have source' := source
-      simp only [Option.bind_eq_bind] at source'
+      simp only [Option.bind_eq_bind, Option.bind_some] at source'
       rw [source']
       simp [here]
   · rw [if_neg here]
@@ -441,7 +446,7 @@ theorem external_layout {World : Type} {runtime : Runtime World} {core : ssa.Ssa
       rw [first] at textAt
       obtain rfl := Option.some.inj textAt
       exact named
-    have only : ∀ j, j < parts.length → j ≠ k → g M N j = none := by
+    have others : ∀ j, j < parts.length → j ≠ k → g M N j = none := by
       intro j jIn ne
       have jIn' : j < real.beam.modules.val.length := by omega
       have atJ := List.getElem?_eq_getElem jIn'
@@ -456,7 +461,7 @@ theorem external_layout {World : Type} {runtime : Runtime World} {core : ssa.Ssa
       rcases Nat.lt_or_gt_of_ne ne with lt | gt
       · exact (tabled j jIn').2 k inside lt (by rw [kEq]; exact equal)
       · exact (tabled k inside).2 j jIn' gt (by rw [kEq]; exact equal.symm)
-    rw [records, findSome_only _ (by omega) only, answer M N k _ atK site.context ctxOf, if_pos own.symm]
+    rw [records, findSome_only _ (by omega) others, answer M N k _ atK site.context ctxOf, if_pos own.symm]
 
 /-- **`RECORD-LAYOUT`** for a local creation: the table's row is the module's own declaration. -/
 theorem local_layout {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
@@ -466,13 +471,13 @@ theorem local_layout {World : Type} {runtime : Runtime World} {core : ssa.SsaPro
   have external := external_layout setting tabled site
   intro arg layout st r keys declared run
   unfold Frontend.Context.recordLayout at declared
-  obtain ⟨nameAtom, named, declared⟩ := Option.bind_eq_some_iff.mp declared
   cases arg with
   | Atom i =>
-    simp only at named
-    split at named
-    · cases named
+    dsimp only at declared
+    split at declared
+    · simp at declared
     · rename_i notAny
+      obtain ⟨nameAtom, named, declared⟩ := Option.bind_eq_some_iff.mp declared
       have ownModule := site.sameModule
       rw [ownModule] at notAny
       -- the lifter's id: this module's atom and the atom map's entry
@@ -518,6 +523,6 @@ theorem local_layout {World : Type} {runtime : Runtime World} {core : ssa.SsaPro
         rw [← ownTable rfl, declared] at table
         rw [nameIs, ← modIs] at table
         exact CoreToFullSsa.putRecordExt_local table
-  | _ => cases named
+  | _ => simp at declared
 
 end BeamcProofs.Top.RecordTable
