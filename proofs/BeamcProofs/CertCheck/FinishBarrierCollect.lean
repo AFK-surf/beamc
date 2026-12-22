@@ -374,7 +374,7 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (Pend : Nat → Prop) [DecidablePred Pend]
     (prem : BarGcPrem Zn Zn' R R' hv hv' ma pin vn lits s step ar st results terms ar' st' P P')
-    (pok : BarPendOK Pend R lits s step ar st results terms ar' st') :
+    (pok : BarPendOK Pend R lits s step ar st results terms ar' st') (ps : PendStable P' Pend) :
     CohAtP P' Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits (ar', st') := by
   obtain ⟨stp, ws, cc, arA, stA, st2, vt, st3, run⟩ := FinishBarrierRun.finish_barrier_spec1 h sorted
   obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, -, -⟩ := id run
@@ -496,7 +496,7 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
   obtain ⟨E0, fv, live', keep, hp', ag, ecm0, ema0, evn0, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV,
     unbLive, memEnv, memR, region, kept', litsLive⟩ :=
     (mach ⟨wf, fu, no, sm, vk⟩ ba rb E ρ φ hc hp pn evn ema opq cv lt ll vw).toK hc preBF wf hepl
-      nodeCls (by rw [room']; decide) pk
+      nodeCls (by rw [room']; decide) pk ps
   -- the registers
   have regs : ∀ r x, RegHolds st' r x →
       (Stable (wArena arB) st'.epoch.val (ubS stB) x ∧ R'.reg r = R.reg r ∧ RegHolds stB r x) ∨

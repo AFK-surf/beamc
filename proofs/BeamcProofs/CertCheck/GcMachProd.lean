@@ -56,6 +56,22 @@ noncomputable def relocW (A : WArena) (E : WEnv) (g : BitVec 64 → BitVec 64)
     (ρ : Nat → BitVec 64) (i : Nat) : BitVec 64 :=
   open Classical in if TermNode A E i then g (ρ i) else ρ i
 
+/-- A word some root held before the collection (a root register's, a root slot's at its
+address), or an immediate-tagged one: the words whose value the collection keeps. -/
+def HeldW (R : Reads) (A : WArena) (E : WEnv) (ρ : Nat → BitVec 64)
+    (roots : Slice opt_verify.seg.Loc) (w : BitVec 64) : Prop :=
+  (∃ r : U32, certcheck_mach.loc_in roots (.Reg r) = ok true ∧ R.reg r.val = w) ∨
+  (∃ ad wd, opt_verify.seg.Loc.Mem ad wd ∈ roots.val ∧ R.mem.read64 (evalC A E ρ R ad.val) = w) ∨
+  w &&& 3#64 = 3#64
+
+/-- **The live set after a collection** at the base `ar1` with roots `roots`: the value nodes live
+before it, the `Term`-lane ones only when their word was a root's (the collector keeps nothing
+else). -/
+def GcLive (R : Reads) (roots : Slice opt_verify.seg.Loc) (ar1 : Arena) (E : WEnv)
+    (ρ : Nat → BitVec 64) (i : Nat) : Prop :=
+  i < ar1.nodes.val.length ∧ E.live i ∧
+    (TermNode (wArena ar1) E i → HeldW R (wArena ar1) E ρ roots (ρ i))
+
 /-- **The entry words across a collection** (CSR-PHYSREG-ROOT): `csrW k` is the entry word of CSR
 `k` after it. The collector moves the word of a caller's `PhysReg` root at its home: the save slot
 of the frame that saved the CSR, else the register. The checker carries the leaf `Csr(k)` only
@@ -63,7 +79,7 @@ there (`csr_leaf_kept`, `csr_home_slot`), so these two homes are all that read i
 collection is inside the frame. Machine side: `csrW` is `Callee.homeCsr` of the state after
 (`CsrSiteMach.lean`). -/
 structure CsrSite (Zn : Zones) (R R' : Reads) (csrW : Nat → BitVec 64) (en : Bool)
-    (saved : Slice opt_verify.seg.Loc) (ar1 : Arena) (st1 st' : Coh.MState) (P P' : WEnv → Prop) :
+    (saved : Slice opt_verify.seg.Loc) (ar1 : Arena) (st1 st' : Coh.MState) (P : WEnv → Prop) :
     Prop where
   /-- `Reg k` holding `Csr(k)`, `k` with no home slot, holds the new entry word. -/
   reg : ∀ e ∈ st1.regs.val, ∀ k, (wArena ar1)[e.2.val]? = some (.Csr k) → e.1 = UScalar.cast .U32 k →
@@ -74,9 +90,6 @@ structure CsrSite (Zn : Zones) (R R' : Reads) (csrW : Nat → BitVec 64) (en : B
     certcheck_mach.csr_home_slot st1 r en = ok e.1 → e.1 ≠ ssa_sym.sym.NONE →
     (wArena ar1)[e.2.2.val]? = some (.Csr (UScalar.cast .U8 r)) →
     R'.mem.read64 (ρ e.1.val) = csrW (UScalar.cast .U8 r : U8).val
-  /-- The walk's predicate after the event holds of the environment with the new entry words. -/
-  frame : ∀ E, P E → ∀ (view : BeamcProofs.Sim.HeapView) (ep : Nat),
-    P' { E with view := view, epoch := ep, csr := fun k => some (csrW k) }
 
 /-- **What a collection point did** (`GcSite` v4), at the checker's base `(ar1, st1)` (after
 `apply_gc`'s loop 0) and its collected state `st'`. -/
@@ -94,7 +107,11 @@ structure GcSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapV
   move : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → P E → E.valNode = vn → BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
     E.view.Le hv →
     ∃ (g : BitVec 64 → BitVec 64) (view' : BeamcProofs.Sim.HeapView),
-      view'.Le hv' ∧ (∀ w, w &&& 3#64 = 3#64 → g w = w) ∧
+      view'.Le hv' ∧
+      -- the walk's predicate after the event, at the new view, epoch, entry words and live set
+      P' { E with view := view', epoch := st'.epoch.val, csr := fun k => some (csrW k),
+                  live := GcLive R roots ar1 E ρ } ∧
+      (∀ w, w &&& 3#64 = 3#64 → g w = w) ∧
       (∀ r : U32, certcheck_mach.loc_in roots (.Reg r) = ok true →
         ((R.reg r.val &&& 3#64 = 3#64 ∨ ∃ v, BeamcProofs.Sim.FullRepr E.view (R.reg r.val) v) →
           R'.reg r.val = g (R.reg r.val)) ∧
@@ -116,7 +133,7 @@ structure GcSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapV
   GC-stable word keeps it. -/
   keptReg : SavedKeep R R' roots saved ar1 st1
   /-- The entry CSR words after the event. -/
-  csr : CsrSite Zn R R' csrW en saved ar1 st1 st' P P'
+  csr : CsrSite Zn R R' csrW en saved ar1 st1 st' P
   /-- The stack and `ctx` zones are the old ones. -/
   stack : Zn'.stack = Zn.stack
   ctx : Zn'.ctx = Zn.ctx
@@ -135,14 +152,6 @@ def ImmLit (A : WArena) (ep : Nat) (n : Nat) (pol : Bool) : Prop :=
 a relocation-invariant tag test. -/
 def LitsKept (A : WArena) (ep : Nat) (ub : Nat → Bool) (lits : certcheck_word.Lits) : Prop :=
   ∀ p ∈ lits.v.val, Stable A ep ub p.1.val ∨ ImmLit A ep p.1.val p.2
-
-/-- A word some root held before the collection (a root register's, a root slot's at its
-address), or an immediate-tagged one: the words whose value the collection keeps. -/
-def HeldW (R : Reads) (A : WArena) (E : WEnv) (ρ : Nat → BitVec 64)
-    (roots : Slice opt_verify.seg.Loc) (w : BitVec 64) : Prop :=
-  (∃ r : U32, certcheck_mach.loc_in roots (.Reg r) = ok true ∧ R.reg r.val = w) ∨
-  (∃ ad wd, opt_verify.seg.Loc.Mem ad wd ∈ roots.val ∧ R.mem.read64 (evalC A E ρ R ad.val) = w) ∨
-  w &&& 3#64 = 3#64
 
 local macro "okc " h:ident : tactic =>
   `(tactic| first
@@ -208,7 +217,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots saved ar1 st1 ar2 st2 P P' := by
   classical
   intro fa ba rb E ρ φ hc hP _ evn ema opq cv lt ll vw
-  obtain ⟨g, view', vle', gImm, gReg, gSlot, gImmV, gZone⟩ := site.move E ρ φ hc hP evn cv vw
+  obtain ⟨g, view', vle', hP', gImm, gReg, gSlot, gImmV, gZone⟩ := site.move E ρ φ hc hP evn cv vw
   obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, hl2, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ,
     her, hep, -⟩ := out
   obtain ⟨wf2, fu2, no2, sm2, -⟩ := fa
@@ -244,8 +253,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     if h : ∃ e ∈ v.val, e.2.val = i then R'.reg (Classical.choose h).1.val else 0
   let fv : Nat → BitVec 64 := fun i =>
     if i < ar1.nodes.val.length then relocW (wArena ar1) E g ρ i else fW i
-  let live' : Nat → Prop := fun i => i < ar1.nodes.val.length ∧ E.live i ∧
-    (TermNode (wArena ar1) E i → HeldW R (wArena ar1) E ρ roots (ρ i))
+  let live' : Nat → Prop := GcLive R roots ar1 E ρ
   let E0 : WEnv :=
     { E with view := view', epoch := ep.val, csr := fun k => some (csrW k) }
   have fv_old : ∀ {i : Nat}, i < ar1.nodes.val.length → fv i = relocW (wArena ar1) E g ρ i :=
@@ -445,7 +453,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     intro x k hk hs
     obtain ⟨w, hw, -, -, -, hc'⟩ := hs x .refl
     rw [hk] at hw; cases hw; simp [isCsr] at hc'
-  refine ⟨E0, fv, live', site.csr.frame E hP view' ep.val, ag, rfl, rfl, rfl, opq, vle', hfv, hub, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨E0, fv, live', hP', ag, rfl, rfl, rfl, opq, vle', hfv, hub, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_⟩
   · -- value nodes: their new words represent their values in the new view
     intro i w hw hv ⟨hi, hl, hheld⟩

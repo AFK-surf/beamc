@@ -229,11 +229,11 @@ theorem cohAtP_finishBarrier_c'_keepPend {P P' : BeamcProofs.SsaSym.W.WEnv → P
     (prem : BeamcProofs.CertCheck.FinishBarrierCollect.BarGcPrem Zn Zn' R R' hv hv' ma pin vn lits s
       step ar st results terms ar' st' P P')
     (pok : BeamcProofs.CertCheck.FinishBarrierCollect.BarPendOK Pend R lits s step ar st results terms ar'
-      st') :
+      st') (ps : BeamcProofs.CertCheck.WalkGcStep.PendStable P' Pend) :
     BeamcProofs.CertCheck.Walk.CohAtP P' Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits
       (ar', st') :=
   BeamcProofs.CertCheck.FinishBarrierCollect.cohAtP_finishBarrier_c_keepPend hP hP' R R' h c fa nnv sia col
-    (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg c.1.1) resNodes termsRes Pend prem pok
+    (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg c.1.1) resNodes termsRes Pend prem pok ps
 
 /-- **The collecting barrier's walk step with FINISH-BARRIER-SORTED discharged**: the register
 table before the barrier is sorted (`CohAt`'s `Below`), so it is after `barrier_gc_step`. -/

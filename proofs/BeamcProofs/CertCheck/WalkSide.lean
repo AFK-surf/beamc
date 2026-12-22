@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.CohRevalue
 import BeamcProofs.CertCheck.PendPin
+import BeamcProofs.CertCheck.WalkGcStep
 import BeamcProofs.RouteB.Checker.ViewMem
 
 /-!
@@ -93,6 +94,15 @@ theorem frameStable_walkEnvS (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64)
     (ma : Nat → Option BeamcProofs.Sim.Memory) :
     FrameStable (WalkEnvS entryCsr sp ctx Y con Av e ma) :=
   (frameStable_walkEnv entryCsr sp ctx Y).and (frameStable_epochEnv con Av e ma)
+
+/-- **The walk's environment does not need a pending result live** (PEND-STABLE): the nodes `Av` it has live
+are none of `K`. -/
+theorem pendStable_walkEnvS {entryCsr : Nat → BitVec 64} {sp ctx : BitVec 64} {Y : Syms}
+    {con : BeamcProofs.Spec.Mem} {Av : Nat → Prop} {e : Nat} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {K : Nat → Prop} (hAv : ∀ u, Av u → ¬ K u) :
+    BeamcProofs.CertCheck.WalkGcStep.PendStable (WalkEnvS entryCsr sp ctx Y con Av e ma) K :=
+  fun _ _ _ _ keep ⟨w, he⟩ => ⟨⟨⟨w.1.1, w.1.2.1, w.1.2.2⟩, w.2⟩,
+    ⟨he.epoch, he.mem, he.view, he.sees, fun u hu => keep u (he.live u hu) (hAv u hu)⟩⟩
 
 /-- **The coherent valuation with the environment's epoch number set**: `Coh` reads no field of it, so
 the predicate may go from `P` to any `P'` that holds of the environment with the new number. -/

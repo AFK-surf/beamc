@@ -65,6 +65,13 @@ noncomputable def barW (A : WArena) (E : WEnv) (g : BitVec 64 → BitVec 64) (ρ
     (R' : Reads) (results : Slice U32) (st' : Coh.MState) (i : Nat) : BitVec 64 :=
   open Classical in if ResT A E results st' i then retW R' st' i else relocW A E g ρ i
 
+/-- **The live set after a collecting barrier**: `GcLive`, and the paired `Val` results the call
+returned in a register. -/
+def BarLive (R : Reads) (roots : Slice opt_verify.seg.Loc) (results : Slice U32) (arB : Arena)
+    (st' : Coh.MState) (E : WEnv) (ρ : Nat → BitVec 64) (i : Nat) : Prop :=
+  GcLive R roots arB E ρ i ∨
+    ∃ e ∈ st'.regs.val, e.2 ∈ results.val ∧ e.2.val = i ∧ ∃ k, (wArena arB)[i]? = some (.Val k)
+
 /-- **What a collecting barrier did** (`GcSite` with the results), at the boundary's base
 `(arB, stB)` and the state after the barrier `st'`. -/
 structure BarSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
@@ -78,7 +85,10 @@ structure BarSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.Heap
   move : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → P E → Pinned pin arB.nodes.val.length ρ → E.valNode = vn →
     BeamcProofs.CertCheck.LiveWalk.Cov E.live arB stB → E.view.Le hv →
     ∃ (g : BitVec 64 → BitVec 64) (view' : BeamcProofs.Sim.HeapView),
-      view'.Le hv' ∧ (∀ w, w &&& 3#64 = 3#64 → g w = w) ∧
+      view'.Le hv' ∧
+      P' { E with view := view', epoch := st'.epoch.val, csr := fun k => some (csrW k),
+                  live := BarLive R roots results arB st' E ρ } ∧
+      (∀ w, w &&& 3#64 = 3#64 → g w = w) ∧
       (∀ r : U32, certcheck_mach.loc_in roots (.Reg r) = ok true →
         ((R.reg r.val &&& 3#64 = 3#64 ∨ ∃ v, BeamcProofs.Sim.FullRepr E.view (R.reg r.val) v) →
           R'.reg r.val = g (R.reg r.val)) ∧
@@ -104,7 +114,7 @@ structure BarSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.Heap
   word keeps it. -/
   keptReg : SavedKeep R R' roots saved arB stB
   /-- The entry CSR words after the call, which is inside the frame. -/
-  csr : BeamcProofs.CertCheck.GcMachProd.CsrSite Zn R R' csrW true saved arB stB st' P P'
+  csr : BeamcProofs.CertCheck.GcMachProd.CsrSite Zn R R' csrW true saved arB stB st' P
   /-- The stack and `ctx` zones are the old ones. -/
   stack : Zn'.stack = Zn.stack
   ctx : Zn'.ctx = Zn.ctx
@@ -174,7 +184,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
   classical
   intro fa ba rb E ρ φ hc hP hpin hvn ema opq cv lt ll vw
   have evn := hvn
-  obtain ⟨g, view', vle', gImm, gReg, gSlot, gImmV, gZone, gRes⟩ := site.move E ρ φ hc hP hpin hvn cv vw
+  obtain ⟨g, view', vle', hP', gImm, gReg, gSlot, gImmV, gZone, gRes⟩ := site.move E ρ φ hc hP hpin hvn cv vw
   obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, hl2w, srtA, -⟩ := run
   obtain ⟨vv, T, G, Z, hstA, hl2, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
   have hcar := hcar0 rfl
@@ -310,9 +320,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
   let fv : Nat → BitVec 64 := fun i =>
     if i < arB.nodes.val.length ∧ ¬ ResT (wArena arB) E results st' i then relocW (wArena arB) E g ρ i
     else retW R' st' i
-  let live' : Nat → Prop := fun i => (i < arB.nodes.val.length ∧ E.live i ∧
-    (TermNode (wArena arB) E i → HeldW R (wArena arB) E ρ roots (ρ i))) ∨
-    ∃ e ∈ st'.regs.val, e.2 ∈ results.val ∧ e.2.val = i ∧ ∃ k, (wArena arB)[i]? = some (.Val k)
+  let live' : Nat → Prop := BarLive R roots results arB st' E ρ
   let E0 : WEnv :=
     { E with view := view', epoch := st'.epoch.val, csr := fun k => some (csrW k) }
   have fv_old : ∀ {i : Nat}, i < arB.nodes.val.length → ¬ ResT (wArena arB) E results st' i →
@@ -631,7 +639,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     intro e he; rw [← er']; exact he
   have cmem : ∀ {e}, e ∈ st'.mem.val → e ∈ c.val := by
     intro e he; rw [mem'] at he; exact he
-  refine ⟨E0, fv, live', site.csr.frame E hP view' st'.epoch.val, ag, rfl, rfl, rfl, opq, vle', hfv, hub, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨E0, fv, live', hP', ag, rfl, rfl, rfl, opq, vle', hfv, hub, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_⟩
   · -- value nodes: their new words represent their values in the new view
     have resRepr : ∀ i, (∃ e ∈ st'.regs.val, e.2 ∈ results.val ∧ e.2.val = i ∧

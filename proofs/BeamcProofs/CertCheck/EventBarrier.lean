@@ -314,7 +314,7 @@ theorem cohAtP_event_barrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
     (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar2) (sia : InArena (ar2, st2))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (nnvR : NoNewVal (wArena ar) (wArena ar2)) (fz : Nat → Option (BitVec 64))
-    (K : Nat → Prop) [DecidablePred K]
+    (K : Nat → Prop) [DecidablePred K] (pst : WalkGcStep.PendStable P' K)
     (prem : CPrem (Zn := Zn) (hv := hv) K R R' Zn' hv' ma vn pin fz lits ar seg st ps cur step ar2 st2 cur2 P P') :
     CohAtP P' Zn' R' hv' cm ma vn (fun x => if K x then (pin x).or (fz x) else none) lits (ar2, st2) := by
   obtain ⟨vals, ar1, res, terms, bp⟩ := barParts_of h
@@ -324,7 +324,7 @@ theorem cohAtP_event_barrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
   have nnv2 : NoNewVal (wArena ar1) (wArena ar2) :=
     nnvR.right (by simpa [wArena] using g01.1.length_le)
   exact BarrierSorted.cohAtP_finishBarrier_c'_keepPend hP hP' R R' bp.2.2.2.1 c1 fa nnv2 sia col
-    resNodes termsRes K gcPrem pok
+    resNodes termsRes K gcPrem pok pst
 
 /-- `cohAtP_event_barrier_c` for the cut walk's `CohAtW` (the frame and the run's constants kept: `GcMach`'s `EnvAgree`). -/
 theorem cohAtW_event_barrier_c (entryCsr entryCsr' : Nat → BitVec 64) (sp ctx : BitVec 64) {Y : Syms}
@@ -339,12 +339,13 @@ theorem cohAtW_event_barrier_c (entryCsr entryCsr' : Nat → BitVec 64) (sp ctx 
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (nnvR : NoNewVal (wArena ar) (wArena ar2)) (fz : Nat → Option (BitVec 64))
     (K : Nat → Prop) [DecidablePred K]
+    (pst : WalkGcStep.PendStable (WalkEnv entryCsr' sp ctx Y) K)
     (prem : CPrem (Zn := Zn) (hv := hv) K R R' Zn' hv' ma vn pin fz lits ar seg st ps cur step ar2 st2 cur2
       (WalkEnv entryCsr sp ctx Y) (WalkEnv entryCsr' sp ctx Y)) :
     CohAtW Zn' R' hv' cm ma vn (fun x => if K x then (pin x).or (fz x) else none) lits entryCsr' sp ctx Y
       (ar2, st2) :=
   cohAtP_event_barrier_c (frameStable_walkEnv entryCsr sp ctx Y)
-    (frameStable_walkEnv entryCsr' sp ctx Y) bgc R R' h c fa sia nnvR fz K prem
+    (frameStable_walkEnv entryCsr' sp ctx Y) bgc R R' h c fa sia nnvR fz K pst prem
 
 /-! ### BAR-RES-REPR at the barrier: the paired results' pins
 
