@@ -135,7 +135,7 @@ structure Followed (P : WProg World) (mabi : MachEv.Abi) {s0 : MachEv.State Worl
   Cut : Nat × Nat → Prop
   E : Nat → Nat
   Stack : List (Kont World) → State World → MachEv.State World → Prop
-  cutB : ∀ x, Cut x → B x.1
+  cutB : ∀ x, Cut x → B x.1 ∧ x.2 ≤ E x.1
   cut0 : Cut (0, 0)
   /-- The boot at position `0` (`CutWholeBootRun.bootRun`). -/
   start : ∃ x, RelI (wholeChecked (withProph P cm ma pw) mabi (runOn P mabi τ cm ma pw B Cut E) Stack)
@@ -158,7 +158,7 @@ def Followed.boundaries {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State
     w = (wdepthT (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) (k, 0),
       (wholeChecked (withProph P F.cm F.ma F.pw) mabi
         (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) F.Stack).μ x)
-  zero := F.cutB (0, 0) F.cut0
+  zero := (F.cutB (0, 0) F.cut0).1
   start := by
     obtain ⟨x, hx, ho⟩ := F.start
     exact ⟨_, x, hx, ho.symm, rfl⟩

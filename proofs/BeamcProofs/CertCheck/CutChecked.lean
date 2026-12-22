@@ -85,15 +85,6 @@ def MTrace.hop {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} (T : MTrac
   (x.2 < E x.1 ∧ x' = (x.1, x.2 + 1) ∧ evs = [] ∧ (T.st x.1).outcome = .running) ∨
   (x.2 = E x.1 ∧ x'.2 = 0 ∧ T.macro B x.1 evs x'.1)
 
-/-- **The traversal from `k0`** (reviewer B P1 on #1989, round 2): boundary `k` of `T` is reached
-from the boundary `k0` (`B k0`: the cut is a walk boundary) by `i` hops. It binds the traversal
-index `k0` of the prophecies to the trajectory: every predecessor of `k` is a boundary (`B k0` for
-the first, `macro`'s `B k'` after), and `macro` leaves no boundary in between (reviewer B P2). -/
-def MTrace.trav {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} (T : MTrace X mabi)
-    (B : Nat → Prop) (E : Nat → Nat) (k0 : Nat) : Nat → Nat × Nat → Prop
-  | 0, x => x.1 = k0 ∧ B k0
-  | i + 1, x => ∃ xm evs, T.trav B E k0 i xm ∧ T.hop B E xm evs x
-
 /-- **A call that returns** (LV / P4 12-21, the pause–resume of the activation): from the boundary
 `x` (at its macro step, `x.2 = E x.1`) the machine runs a callee and first comes back to the call's
 frame depth at the boundary `kr`; every state in between is deeper (the callee's) and there is
@@ -119,7 +110,8 @@ passing no cut point, or a call with its return (`Returns`: the callee's run lie
 `B` / `Cut` are this activation's boundaries and cut points, and no callee state is either).
 **A cut point is a position** `(k, e)`, not a boundary (P4 / Fable / LV 12-22): the machine is at the cut and the `e` empty
 steps of the path that arrived there are done. So after a fall-through into a cut `Label`, a `Jcc` to one, or a call
-returning just before one, the path still takes its `End Edge` at `(k, 0)` and ends at the cut point `(k, 1)`; and a path
+returning just before one, the path still takes its `End Edge` at `(k, 0)` and ends at the cut point `(k, 1)`; after a `Jmp`
+to one, or from a cut `Label` straight into the next, the `End Edge` is the macro step and the cut point is `(k, 0)`; and a path
 may begin with empty steps of its own (a stub's `Jcc` right after the `Label`), up to `(k, E k)`. The prophecies `cm k0` / `ma k0` stay the caller's across the call. -/
 inductive MTrace.ATrav {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} (T : MTrace X mabi)
     (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (k0 : Nat) : Nat → Nat × Nat → Prop
@@ -222,8 +214,8 @@ abbrev AheadX (X : CutCtx World) (σs : State World) (σt : BeamcProofs.Sim.Mach
 traversal and the path: `cm k0 pi` / `ma k0 pi` are the memories of the traversal of path `pi` that
 starts at boundary `k0` of `T` (a path is traversed once per loop iteration, each time from a
 different memory; reviewer B P1 on #1989). The walk's `Inv` binds `k0` with the entry CSRs and the
-pin (`inv_step` keeps all three), and ties it to `T`: the current boundary is `i` macro steps from
-`k0` (`MTrace.trav`, reviewer B's second P1), so `k0` is the start of this traversal.
+pin (`inv_step` keeps all three), and ties it to `T`: the current position is `i` steps of the activation from
+`k0` (`MTrace.ATrav`, reviewer B's second P1), so `k0` is the start of this traversal.
 A cut's contract holds at a cut point only (`Cut k`: the path that arrived there is over).
 Every index but the exit also relates the two sides' worlds (`AheadX`, CUT-WORLD-AHEAD; `CutContract` does not say it). -/
 def cutChecked (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (paths : List CPath)
@@ -369,7 +361,7 @@ theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
-    (gcG : GcGrows) (pfI : PendFreeIter X) (hCB : ∀ x, Cut x → B x.1) (hop : StepHop X mabi T B Cut E W cm ma pw paths)
+    (gcG : GcGrows) (pfI : PendFreeIter X) (hCB : ∀ x, Cut x → B x.1 ∧ x.2 ≤ E x.1) (hop : StepHop X mabi T B Cut E W cm ma pw paths)
     (src : StepSrc X mabi T B Cut E W cm ma pw paths Exit) :
     StepOb (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw Exit) := by
   rintro c π i σs k ev k' ⟨k0, eC, pin, htv, hI, hA⟩ hex hstep
