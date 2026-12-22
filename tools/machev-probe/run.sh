@@ -208,16 +208,16 @@ python3 "$here/globals.py" "$out/sfrecv/sfrecv.exe" "$out/sfrecv/globals.json" "
   gdb -q -batch -x "$here/probe.py" --args "$out/sfrecv/sfrecv.exe" > "$out/sfrecv/gdb.log" 2>&1)
 if [ -s "$out/sfrecv/probe.err" ]; then cat "$out/sfrecv/probe.err"; exit 2; fi
 st=0; python3 "$here/check.py" "$here/rows.json" "$out/sfrecv/events.jsonl" --atoms "$out/sfrecv/atoms.bin" --globals "$out/sfrecv/globals.json" --recv-rows > "$out/sfrecv/check.txt" || st=$?
-grep -E '^- B1|^- C34|^- FRAME|(B1|C34|FRAME|GATED) not observed|GATE|^## ' "$out/sfrecv/check.txt" | sed 's/^/sfrecv: /'
-if grep -Eq "(B1|C34|FRAME|GATED) not observed" "$out/sfrecv/check.txt"; then
-  echo "::error title=MachEv row check::sfrecv $(grep -Eo '(B1|C34|FRAME|GATED) not observed: .*' "$out/sfrecv/check.txt")"
+grep -E '^- B1|^- C34|^- FRAME|^- exit clause|(A1|B1|C34|FRAME|GATED) not observed|GATE|^## ' "$out/sfrecv/check.txt" | sed 's/^/sfrecv: /'
+if grep -Eq "(A1|B1|C34|FRAME|GATED) not observed" "$out/sfrecv/check.txt"; then
+  echo "::error title=MachEv row check::sfrecv $(grep -Eo '(A1|B1|C34|FRAME|GATED) not observed: .*' "$out/sfrecv/check.txt")"
   exit 2
 fi
 [ "$st" -eq 4 ] && { echo "::error title=MachEv row check::sfrecv: a gate clause failed, see $out/sfrecv/check.txt"; exit 4; }
 case "$st" in 0|3) ;; *) tail -5 "$out/sfrecv/check.txt"; echo "run.sh: check.py failed on sfrecv ($st)"; exit 2;; esac
 # every row of rows.json held to its frame rule, every clause a verdict cites compared and decided
-if grep -Eq "(FRAME|GATED) not observed" "$out/check.txt"; then
-  echo "::error title=MachEv row check::$(grep -Eo '(FRAME|GATED) not observed: .*' "$out/check.txt")"
+if grep -Eq "(A1|FRAME|GATED) not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::$(grep -Eo '(A1|FRAME|GATED) not observed: .*' "$out/check.txt")"
   exit 2
 fi
 # C30 (U-RT-SEPARATED-LITERALS): literal words measured, the entry and every return decided
