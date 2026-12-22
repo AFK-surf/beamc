@@ -148,6 +148,6 @@ theorem bootAt_max (runtime : Runtime World) (prog : BeamcProofs.Sim.MachEv.Prog
   have hra : (Xa runtime prog tbl).arch.raPush ≤ 8 := by simp [Xa, BeamcProofs.CertCheck.BootMax.XmaxW, BeamcProofs.CertCheck.BootMax.Xmax, BeamcProofs.CertCheck.Witness.abi, BeamcProofs.CertCheck.Witness.maxCert, BeamcProofs.CertCheck.Witness.vec, BeamcProofs.Sim.MachEv.Arch.a64]
   exact bootAt_cut (X := Xa runtime prog tbl) acc rfl init hT (fcLink_max runtime prog tbl)
     (entryAbi_max runtime prog tbl) boot (BeamcProofs.CertCheck.BootMax.maxSafe runtime process a b)
-    (entryRegions_real init hyh hlo0 hhi hra)
+    (entryRegions_real init hyh hlo0 hhi hra rfl)
 
 end BeamcProofs.RouteB.Checker.CutBootMax

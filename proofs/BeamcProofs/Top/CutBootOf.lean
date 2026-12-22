@@ -134,9 +134,9 @@ theorem bootContract_cutCtxOf
     show args.length ≤ E.arch.cArgs.length + 16
     rw [hc]
     exact args_fit_of_accepts hd hfc boot.count
-  have hrg : EntryRegions (cutCtxOf E p t g d)
+  have hrg : EntryRegions (cutCtxOf E p t g d) s0
       (s0.m.regs (cutCtxOf E p t g d).arch.spReg) s0.proc.ctxAddr := by
-    refine entryRegions_real (X := cutCtxOf E p t g d) init hyh hlo0 ?_ ?_
+    refine entryRegions_real (X := cutCtxOf E p t g d) init hyh hlo0 ?_ ?_ rfl
     · show d.abi.stack_hi.val ≤ E.arch.raPush
       rw [hhi, harch]; decide
     · show E.arch.raPush ≤ 8

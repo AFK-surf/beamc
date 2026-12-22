@@ -147,9 +147,9 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   have g := paired_results_grow hpr
   have fa3 : Facts ar3 :=
     facts_back' (a := (ar3, st)) (b := (ar4, st)) ⟨g.1, g.2⟩ fa
-  obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, hview, hstart⟩ := hC
+  obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, hview, hpctx, hstart⟩ := hC
   subst hci
-  obtain ⟨Zn, Es, Ew, ρ, φ, hco, henv, htyped, hlit, hnames, hlink, hcsr, hsp, hctx, hvw, hlb, hvn, hsy⟩ :=
+  obtain ⟨Zn, Es, Ew, ρ, φ, hco, hzi, henv, htyped, hlit, hnames, hlink, hcsr, hsp, hctx, hvw, hlb, hvn, hsy⟩ :=
     hstart ar0 w0 w1 ar3 st env rd lits hsr fa3
   obtain ⟨E', ρ', φ', hco', -, hval, hcsr', hsp', hctx', hvw', hks⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa hlb
   have hcsrE : E'.csr = fun r => some (entryCsr r) := by
@@ -158,7 +158,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   obtain ⟨npin, hcoF, hpp⟩ := lift pi Zn lits _ E' ρ' φ' (startP env rd lits bf br tr) hco' hcsrE (hsp'.trans hsp)
     (hctx'.trans hctx)
     (BeamcProofs.CertCheck.Walk.frameStable_syms X.syms Ew E' ⟨hsp', hctx', hcsr', hks⟩ hsy) (by rw [hvw', hvw]; exact hview)
-  refine ⟨Zn, E'.valNode, npin, hcoF, hpp, hpf, ?_, htpc⟩
+  refine ⟨Zn, E'.valNode, npin, hcoF, hzi, hpctx, hpp, hpf, ?_, htpc⟩
   intro arS0 psS0 wS0 hs
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
     tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, hsr', hpr', htr', hbf', hloop, hmem, hh1,

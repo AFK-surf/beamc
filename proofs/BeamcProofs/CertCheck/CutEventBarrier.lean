@@ -15,6 +15,8 @@ Named premises: the barrier's own (`EventBarrier.CPrem`, rows of `RULES.md`), th
   value meanings `vn` (`SrcPart … ps' vn`);
 * `tpc` (P4, SEGPROD): the machine after the call sits at the restarted walk state's produced
   call (`TgtPc`, for the producer's call table `W`);
+* `zi` (ZONES-IN, V2 `ZonesIn.zonesIn_collect_row`): the new zones are the machine's after the call,
+  and `hpc`: the call keeps the process's `ctx` address;
 * `pf` (PEND-FREE at an event, the event's side): `PendFree` at the restarted walk state.
 -/
 
@@ -58,13 +60,14 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) psT npin)
     (src : SrcPart X c σs' pi ci ar0 w0 ps' vn)
     (pf : BeamcProofs.CertCheck.PendPin.PendFree ps' lits (ar2, st2))
+    (zi : BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn') (hpc : pin.ctx = σt'.proc.ctxAddr)
     (tpc : TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) :
     InvBody X entryCsr pin c cm ma pw W σs' σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' lits :=
   open Classical in
   have hps := tgtEvent_barrier_ps h
   ⟨Zn', vn, fun x => if BeamcProofs.CertCheck.PendPin.Pend ps' x then (npin x).or (fz x) else none,
-    cohAtW_event_barrier_c entryCsr pin.sp pin.ctx bgc R _ h coh fa sia nnvR fz _ prem,
+    cohAtW_event_barrier_c entryCsr pin.sp pin.ctx bgc R _ h coh fa sia nnvR fz _ prem, zi, hpc,
     pp.of_push hps.1 hps.2 (fun y hy => by
       obtain ⟨w, -, hw⟩ := pp y (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hy)
       simp [hy, hw]), pf, src, tpc⟩

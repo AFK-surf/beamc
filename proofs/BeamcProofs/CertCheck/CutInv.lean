@@ -199,8 +199,8 @@ P1's `CohAtW` (the full `CohAt` of #1806 at the activation's frame and the run's
 as parameters, lead ruling (b) 12-19 14:03; the value meaning `vn` and the node pins `npin` per
 hop), the pending paired results pinned to the run's prophecy words `pw pi` (`PendPinned`,
 BAR-RES-REPR, LV / P1), no state node or literal reaching a pending result (`PendFree`, LV; P1's
-`PendOK` at a collection), the src side reading the same `vn`, and the machine position (`TgtPc`,
-last). -/
+`PendOK` at a collection), the zones the machine's (`ZonesIn`) and the pinned `ctx` word its `ctx`
+address, the src side reading the same `vn`, and the machine position (`TgtPc`, last). -/
 abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
     (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
@@ -215,6 +215,7 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
     BeamcProofs.CertCheck.Walk.CohAtW Zn (Reads.ofState σt.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin lits entryCsr
       pin.sp pin.ctx X.syms (y.1, y.2.1) ∧
+    BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn ∧ pin.ctx = σt.proc.ctxAddr ∧
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) psT npin ∧
     BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) ∧
     SrcPart X c σs pi ci ar0 w0 psT vn ∧

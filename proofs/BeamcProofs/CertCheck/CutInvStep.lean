@@ -116,9 +116,14 @@ structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : Bea
     BeamcProofs.CertCheck.Walk.CohAtW Zn (Reads.ofState σt.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) cm ma vn npin lits entryCsr
       pin.sp pin.ctx X.syms (y.1, y.2.1) →
+    BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn →
     ∃ Zn' npin', BeamcProofs.CertCheck.Walk.CohAtW Zn' (Reads.ofState σt'.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') cm ma vn npin' lits entryCsr
-      pin.sp pin.ctx X.syms (y'.1, y'.2.1) ∧ ∀ x, BeamcProofs.CertCheck.PendPin.Pend psT x → npin' x = npin x
+      pin.sp pin.ctx X.syms (y'.1, y'.2.1) ∧
+      BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn' ∧ ∀ x, BeamcProofs.CertCheck.PendPin.Pend psT x → npin' x = npin x
+  /-- A silent step keeps the process's `ctx` address (`ZonesIn.machEvStep_ghost`: no silent step is a
+  runtime call). -/
+  ctxAddr : y'.2.2.2.2 = true → σt'.proc.ctxAddr = σt.proc.ctxAddr
   /-- **The hop moves the machine position** (`TgtPc`, SEGPROD, for the producer's calls `W`): from
   the producing call of `y`'s step to that of `y'`'s, over the absorbed ops in between. Required for
   a **silent step only** (`y'` running): at an event (a barrier, an end) the cursor stays while the
@@ -174,9 +179,9 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
       BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) →
       BeamcProofs.CertCheck.PendPin.PendFree psT lits (y'.1, y'.2.1)) :
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0 y' psT lits := by
-  obtain ⟨Zn, vn, npin, hco, hpp, hfr, hsrc, htp⟩ := hb
-  obtain ⟨Zn', npin', hco', hkeep⟩ := (hop Zn).coh vn npin entryCsr pin hr' htp hco
-  refine ⟨Zn', vn, npin', hco', fun x hx => ?_, pf Zn (hop Zn) hr' (BeamcProofs.CertCheck.Walk.CohAtP.toCohAt hco).1 hfr, hsrc, (hop Zn).tgt pin hr' htp⟩
+  obtain ⟨Zn, vn, npin, hco, hzi, hpc, hpp, hfr, hsrc, htp⟩ := hb
+  obtain ⟨Zn', npin', hco', hzi', hkeep⟩ := (hop Zn).coh vn npin entryCsr pin hr' htp hco hzi
+  refine ⟨Zn', vn, npin', hco', hzi', hpc.trans ((hop Zn).ctxAddr hr').symm, fun x hx => ?_, pf Zn (hop Zn) hr' (BeamcProofs.CertCheck.Walk.CohAtP.toCohAt hco).1 hfr, hsrc, (hop Zn).tgt pin hr' htp⟩
   obtain ⟨w, h1, h2⟩ := hpp x hx
   exact ⟨w, h1, (hkeep x hx).trans h2⟩
 

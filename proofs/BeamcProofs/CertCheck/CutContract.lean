@@ -4,6 +4,7 @@ import BeamcProofs.RouteB.Checker.Walk
 import BeamcProofs.SsaSym.SrcWalk
 import BeamcProofs.Sim.MachEv
 import BeamcProofs.CertCheck.MachSyms
+import BeamcProofs.CertCheck.ZonesIn
 
 /-! # The cut contract (rule 11, LV; rule 12 `start_sound` is stated against it, G7)
 
@@ -146,6 +147,9 @@ structure CutCtx (World : Type) where
   /-- The runtime-call table of the linked image: the one `ProgOfImage` binds with `prog` (its
   thunks are the certified ones, `EncodeVerifyRelocs.certified_rt_symbol_true`). -/
   tbl : BeamcProofs.Sim.MachEv.AbiTable World
+  /-- The machine's ABI (`MachEv.Abi`): the `ctx` field offsets the walk's zones are read at
+  (`ZonesIn`). The run is over this ABI. -/
+  mabi : BeamcProofs.Sim.MachEv.Abi
   /-- **The literal table's link addresses** (BOOT-LITERAL, lead 12-19 00:48): `litAddr n` is the
   word `LeaSym r (.Literal n)` puts in `r`, the linked data address of literal `n`'s symbol (B3's
   `Top/LitValue.litAddr link prog n` at the composition; a bare function here so `CertCheck/` does
@@ -205,6 +209,8 @@ def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
   -- the pinned heap view is below `σt`'s (VIEW-PIN): a value's representation read through it
   -- stays readable in `σt`
   pin.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) ∧
+  -- the pinned `ctx` word is the machine's
+  pin.ctx = σt.proc.ctxAddr ∧
   -- every preamble run starts a coherent walk on both sides
   ∀ ar0 work work1 ar st env rd lits,
     StartRun X.f X.cert X.abi X.bifs c ar0 work work1 ar st env rd lits →
@@ -212,6 +218,8 @@ def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
     ∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Es : Env) (Ew : WEnv) (ρ : Nat → BitVec 64)
       (φ : Nat → FlagState),
       CohAtE Zn (Reads.ofState σt.m) lits (ar, st) Ew ρ φ ∧
+      -- the walk's zones are the machine's
+      BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn ∧
       (∀ ps : certcheck_mach.path_check.P, ps.env = env → ps.readable = rd →
         BeamcProofs.SsaSym.Ext.EnvDenote (absArena ar) Es X.f X.entry ps σs.frame.regs
           (cutBlock X c, 0)) ∧

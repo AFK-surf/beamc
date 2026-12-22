@@ -206,9 +206,9 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
   have g := paired_results_grow hpr
   have fa3 : Facts ar3 :=
     facts_back' (a := (ar3, st)) (b := (ar4, st)) ⟨g.1, g.2⟩ fa
-  obtain ⟨-, -, -, -, -, -, -, -, hstart⟩ := hC
+  obtain ⟨-, -, -, -, -, -, -, -, -, hstart⟩ := hC
   subst hci
-  obtain ⟨Zn, Es, Ew, ρ, φ, hco, -, -, -, -, -, hcsr, -, -, -, hlb, -⟩ :=
+  obtain ⟨Zn, Es, Ew, ρ, φ, hco, -, -, -, -, -, -, hcsr, -, -, -, hlb, -⟩ :=
     hstart ar0 w0 w1 ar3 st env rd lits hsr fa3
   obtain ⟨E', ρ', φ', hco', -, -, hcsr', -⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa hlb
   refine ⟨Zn, E', ρ', φ', hco', ?_⟩
