@@ -13,7 +13,9 @@ has kept of its caller is carried in the stack relation, from one boundary to th
 * `Kept s t`: `t` runs in the frame the call at `s` pushed and has kept `s` so far (`SoFar`, seen
   with the callee's frame up or down: `upOf`, its SP away from the entry SP or not);
 * `KeptChain`: each pending call against the state of the frame above it (the next call, or the
-  running state);
+  running state), with what was known at the moment of the call and is needed again at its return:
+  `Site s` of the calling state, `At s' s` of its position in the frame called at `s'` (P1's
+  `CalleeFrame`: the frames of the stack nested, the frame up, the areas separated; `AtCall`);
 * `StackK`: `CutWhole.StackRel` with the chain. It is what `wholeChecked`'s `Stack` is to be.
 
 `stackK_nil` / `_keep` / `_push` / `_pop` are its steps. What they leave to the walk, each at a
@@ -50,43 +52,57 @@ structure Kept (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
   soFar : SoFar arch abi prog s (frameView (upOf arch s t) t)
 
 /-- **Every pending call is kept by the frame above it**, innermost first. -/
-inductive KeptChain (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) :
+inductive KeptChain (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
+    (Site : MachEv.State World → Prop) (At : MachEv.State World → MachEv.State World → Prop) :
     List (MachEv.State World) → MachEv.State World → Prop where
-  | nil (t : MachEv.State World) : KeptChain arch abi prog [] t
+  | nil (t : MachEv.State World) : KeptChain arch abi prog Site At [] t
   | cons {s : MachEv.State World} {ss : List (MachEv.State World)} {t : MachEv.State World} :
-      Kept arch abi prog s t → KeptChain arch abi prog ss s → KeptChain arch abi prog (s :: ss) t
+      Kept arch abi prog s t → Site s → (∀ s' ∈ ss.head?, At s' s) →
+      KeptChain arch abi prog Site At ss s → KeptChain arch abi prog Site At (s :: ss) t
 
 /-- **The stack relation of the whole-program instance**, with what the run has kept of its
 pending callers. -/
-def StackK (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (ks : List (Kont World))
+def StackK (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow)
+    (Site : MachEv.State World → Prop) (At : MachEv.State World → MachEv.State World → Prop)
+    (ks : List (Kont World))
     (σs : State World) (σt : MachEv.State World) : Prop :=
-  StackW P mabi row ks σs σt ∧ KeptChain P.arch mabi P.prog (ks.map Kont.call) σt
+  StackW P mabi row ks σs σt ∧ KeptChain P.arch mabi P.prog Site At (ks.map Kont.call) σt
 
 variable {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {ks : List (Kont World)}
   {σs σs' : State World} {σt σt' : MachEv.State World}
+  {Site : MachEv.State World → Prop} {At : MachEv.State World → MachEv.State World → Prop}
 
 /-- The top-level run has no pending call. -/
-theorem stackK_nil (hs : σs.stack = []) (ht : σt.frames = []) : StackK P mabi row [] σs σt :=
+theorem stackK_nil (hs : σs.stack = []) (ht : σt.frames = []) : StackK P mabi row Site At [] σs σt :=
   ⟨stackW_nil hs ht, .nil _⟩
 
 /-- **A step in the running frame** (`own`). -/
-theorem stackK_keep (h : StackK P mabi row ks σs σt) (hs : σs'.stack = σs.stack)
+theorem stackK_keep (h : StackK P mabi row Site At ks σs σt) (hs : σs'.stack = σs.stack)
     (ht : σt'.frames = σt.frames)
     (own : ∀ s, Kept P.arch mabi P.prog s σt → Kept P.arch mabi P.prog s σt') :
-    StackK P mabi row ks σs' σt' := by
+    StackK P mabi row Site At ks σs' σt' := by
   refine ⟨stackW_keep h.1 hs ht, ?_⟩
   cases ks with
   | nil => exact .nil _
   | cons k ks =>
     cases h.2 with
-    | cons top rest => exact .cons (own _ top) rest
+    | cons top site at_ rest => exact .cons (own _ top) site at_ rest
 
-/-- **A call** pushes its state (`entry`). -/
-theorem stackK_push {k : Kont World} (h : StackK P mabi row ks σs σt) (hk : k.call = σt)
+/-- **A call** pushes its state (`entry`), with the facts of the call site. -/
+theorem stackK_push {k : Kont World} (h : StackK P mabi row Site At ks σs σt) (hk : k.call = σt)
     (hs : σs'.stack = k.cont :: σs.stack) (resume : ResumeOk P mabi row k)
-    (entry : Kept P.arch mabi P.prog σt σt') : StackK P mabi row (k :: ks) σs' σt' := by
+    (entry : Kept P.arch mabi P.prog σt σt') (site : Site σt)
+    (at_ : ∀ s, Kept P.arch mabi P.prog s σt → At s σt) : StackK P mabi row Site At (k :: ks) σs' σt' := by
   subst hk
-  refine ⟨?_, .cons entry h.2⟩
+  refine ⟨?_, .cons entry site (fun s hs => ?_) h.2⟩
+  swap
+  · cases ks with
+    | nil => simp at hs
+    | cons k' ks =>
+      simp only [List.map_cons, List.head?_cons, Option.mem_def, Option.some.injEq] at hs
+      subst hs
+      cases h.2 with
+      | cons top _ _ _ => exact at_ _ top
   have h1 := h.1
   unfold StackW at h1 ⊢
   rw [hs, entry.frames]
@@ -94,16 +110,17 @@ theorem stackK_push {k : Kont World} (h : StackK P mabi row ks σs σt) (hk : k.
 
 /-- **A return** pops the innermost call: its `CallBack` (`exit`), and the caller, back at the op
 after it, still keeps its own caller (`call`). -/
-theorem stackK_pop {k : Kont World} (h : StackK P mabi row (k :: ks) σs σt)
+theorem stackK_pop {k : Kont World} (h : StackK P mabi row Site At (k :: ks) σs σt)
     (hs : σs.stack = k.cont :: σs'.stack)
     (exit : Kept P.arch mabi P.prog k.call σt →
       CallBack P.arch mabi P.prog row k.call σt' ∧ StackLim mabi k.call σt')
-    (call : ∀ s, Kept P.arch mabi P.prog s k.call → CallBack P.arch mabi P.prog row k.call σt' →
+    (call : ∀ s, Kept P.arch mabi P.prog s k.call → Site s → At s k.call → Site k.call →
+      CallBack P.arch mabi P.prog row k.call σt' →
       StackLim mabi k.call σt' → Kept P.arch mabi P.prog s σt') :
-    TgtBack P mabi row k σt' ∧ ResumeOk P mabi row k ∧ StackK P mabi row ks σs' σt' := by
+    TgtBack P mabi row k σt' ∧ ResumeOk P mabi row k ∧ StackK P mabi row Site At ks σs' σt' := by
   obtain ⟨h1, h2⟩ := h
   cases h2 with
-  | cons top rest =>
+  | cons top site at_ rest =>
     obtain ⟨cb, sl⟩ := exit top
     unfold StackW at h1
     rw [top.frames, hs] at h1
@@ -117,6 +134,7 @@ theorem stackK_pop {k : Kont World} (h : StackK P mabi row (k :: ks) σs σt)
         | nil => exact .nil _
         | cons k' ks =>
           cases rest with
-          | cons top' rest' => exact .cons (call _ top' cb sl) rest'
+          | cons top' site' at' rest' =>
+            exact .cons (call _ top' site' (at_ _ (by simp)) site cb sl) site' at' rest'
 
 end BeamcProofs.RouteB.Checker.CalleeRun
