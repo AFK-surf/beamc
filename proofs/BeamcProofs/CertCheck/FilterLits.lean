@@ -65,8 +65,8 @@ theorem imm3 {c : U64} (h : c &&& 3#u64 = 3#u64) : BitVec.ofNat 64 c.val &&& 3#6
 
 /-- A value node has no children to reach, reads nothing and loads nothing. -/
 theorem value_ok {w : WNode} (h : isValueNode w = true) (ep : Nat) :
-    isReadLeaf w = false ∧ epOK ep w = true := by
-  cases w <;> simp_all [isValueNode, isReadLeaf, epOK]
+    isReadLeaf w = false ∧ epOK ep w = true ∧ isCsr w = false := by
+  cases w <;> simp_all [isValueNode, isReadLeaf, epOK, isCsr]
 
 /-- One step of reaching from a non-value node goes to one of its children. -/
 theorem reach_head {A : WArena} {x y : Nat} {wx : WNode} (hx : A[x]? = some wx)
@@ -253,13 +253,15 @@ theorem vtree_tag {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal
       · exact and3_left ih
       · exact and3_right ih
 
-/-- What every node of a value-word tree is: in the arena, no read leaf, no load or `Opaque`. -/
+/-- What every node of a value-word tree is: in the arena, no read leaf, no load or `Opaque`, no
+entry word. -/
 theorem vtree_nodes {A : WArena} {x : Nat} (ht : VTree A x) (ep : Nat) :
-    ∀ y, Reaches A x y → ∃ w, A[y]? = some w ∧ isReadLeaf w = false ∧ epOK ep w = true := by
+    ∀ y, Reaches A x y → ∃ w, A[y]? = some w ∧ isReadLeaf w = false ∧ epOK ep w = true ∧
+      isCsr w = false := by
   intro y hy
   obtain ⟨w, hw, hv | ⟨a, c, rfl⟩⟩ := ht y hy
   · exact ⟨w, hw, value_ok hv ep⟩
-  · exact ⟨_, hw, rfl, rfl⟩
+  · exact ⟨_, hw, rfl, rfl, rfl⟩
 
 /-! ## The tag test's shape -/
 
@@ -428,7 +430,7 @@ theorem mvi_side {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal 
         ∀ z, Reaches A w.val z → ∃ wn, A[z]? = some wn ∧
           isReadLeaf wn = false ∧ epOK ep wn = true ∧ (isValueNode wn = true → ρ z &&& 3#64 = 3#64) := by
       intro w hvt h3 z hz
-      obtain ⟨wn, hwn, hr, he⟩ := vtree_nodes hvt ep z hz
+      obtain ⟨wn, hwn, hr, he, -⟩ := vtree_nodes hvt ep z hz
       exact ⟨wn, hwn, hr, he, fun _ => vtree_tag pv hvt h3 z hz⟩
     have maskN : ∀ {mask : U32}, (∀ z, Reaches A mask.val z → z = mask.val) →
         (∃ mk, A[mask.val]? = some (.Imm mk)) →
@@ -479,27 +481,27 @@ theorem RIT.sound {A : WArena} {n : Nat} {pol : Bool} (ep : Nat) (h : RIT A n po
   refine ⟨fun y hy => ?_, fun E ρ pv hρ y hy hv => ?_⟩
   · -- every reached node: the test's operands are known nodes regardless of the valuation
     rcases reach_head hn hy with rfl | ⟨kk, hkk, hr⟩
-    · exact ⟨_, hn, rfl, rfl⟩
+    · exact ⟨_, hn, rfl, rfl, rfl⟩
     · simp only [kidsW, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hkk
       have nodes : ∀ {m k : U32}, MVI A m k →
           (∀ z, Reaches A m.val z → ∃ w, A[z]? = some w ∧
-            isReadLeaf w = false ∧ epOK ep w = true) ∧
+            isReadLeaf w = false ∧ epOK ep w = true ∧ isCsr w = false) ∧
           (∀ z, Reaches A k.val z → ∃ w, A[z]? = some w ∧
-            isReadLeaf w = false ∧ epOK ep w = true) := by
+            isReadLeaf w = false ∧ epOK ep w = true ∧ isCsr w = false) := by
         intro m k ⟨c', hk, x, y', hm, hok⟩
         refine ⟨fun z hz => ?_, fun z hz => ?_⟩
         · rcases reach_head hm hz with rfl | ⟨k2, hk2, hr2⟩
-          · exact ⟨_, hm, rfl, rfl⟩
+          · exact ⟨_, hm, rfl, rfl, rfl⟩
           · simp only [kidsW, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hk2
             have one : ∀ {mask w : U32}, MOK A mask w c' →
                 (∀ z, Reaches A mask.val z → ∃ wn, A[z]? = some wn ∧
-                  isReadLeaf wn = false ∧ epOK ep wn = true) ∧
+                  isReadLeaf wn = false ∧ epOK ep wn = true ∧ isCsr wn = false) ∧
                 (∀ z, Reaches A w.val z → ∃ wn, A[z]? = some wn ∧
-                  isReadLeaf wn = false ∧ epOK ep wn = true) := by
+                  isReadLeaf wn = false ∧ epOK ep wn = true ∧ isCsr wn = false) := by
               rintro mask w ⟨⟨mk, hmk, -⟩, -, hvt⟩
               refine ⟨fun z hz => ?_, vtree_nodes hvt ep⟩
               rw [reach_leaf hmk rfl hz]
-              exact ⟨_, hmk, rfl, rfl⟩
+              exact ⟨_, hmk, rfl, rfl, rfl⟩
             rcases hok with hxy | hyx
             · rcases hk2 with rfl | rfl
               · exact (one hxy).1 z hr2
@@ -507,7 +509,7 @@ theorem RIT.sound {A : WArena} {n : Nat} {pol : Bool} (ep : Nat) (h : RIT A n po
             · rcases hk2 with rfl | rfl
               · exact (one hyx).2 z hr2
               · exact (one hyx).1 z hr2
-        · rw [reach_leaf hk rfl hz]; exact ⟨_, hk, rfl, rfl⟩
+        · rw [reach_leaf hk rfl hz]; exact ⟨_, hk, rfl, rfl, rfl⟩
       rcases hmv with hab | hba
       · rcases hkk with rfl | rfl
         · exact (nodes hab).1 y hr

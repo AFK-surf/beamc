@@ -20,8 +20,8 @@ assignment (`Inv`), in the arena the producer finished with or any extension of 
 * `segSound_gc`: the same for every call `C j` of an `Inv`, with `p0`'s register roles and the roots
   read in the final arena.
 
-The machine side of the collection (`GcSite`, `SegprodGcSite.gcSite_collect*` / `_keep` /
-`_homeKeep`, `RouteB/E2/GcHome.lean`) is the consumer's: it takes this file's roots.
+The machine side of the collection (`GcSite`, `SegprodGcSite.gcSite_collect*` / `_keep`,
+`RouteB/E2/GcHome.lean`) is the consumer's: it takes this file's roots.
 -/
 
 open Aeneas Aeneas.Std Result
