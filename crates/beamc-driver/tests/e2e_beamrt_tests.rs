@@ -584,6 +584,20 @@ fn e2e_process_info_items_answer_as_otp() {
     assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
 }
 
+/// `erts_debug:copy_shared(Term, true)` puts the keys of a literal map in order: lookups and
+/// comparisons take every flat map on the heap to be ordered. Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_copy_shared_orders_the_keys_of_literal_maps() {
+    let exe = build_exe(
+        "e2e_copy_shared_literals",
+        &[e2e_fixture("e2e_copy_shared_literals.beam")],
+        "e2e_copy_shared_literals",
+        true,
+    );
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_copy_shared_literals.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
 #[test]
 fn e2e_counters_mix_static_and_dynamic_calls_with_otp_module() {
     let exe = build_exe(

@@ -35,19 +35,19 @@ pub(super) unsafe fn register(
         | PACKED_LITERAL_COLUMN_DEFLATE_TABLE => {
             let area = &*(d.literals() as *const PackedLiteralAreaHeader);
             materialize(area, format, &MATERIALIZED, discard_packed_pages)?;
-            heap::register_literal_area(area.ro_base as usize, area.ro_len as usize);
-            heap::register_literal_area(area.storage_base as usize, area.storage_len as usize);
+            heap::register_program_literals(&[
+                (area.ro_base as usize, area.ro_len as usize),
+                (area.storage_base as usize, area.storage_len as usize),
+            ]);
             (area.ro_base, area.storage_base)
         }
         LITERAL_OFFSET_TABLE => {
             let area = &*(d.literals() as *const LiteralAreaHeader);
-            if area.ro_len != 0 {
-                heap::register_literal_area(area.ro_base as usize, area.ro_len as usize);
-            }
             let header = size_of::<LiteralAreaHeader>();
-            if area.relro_len as usize > header {
-                heap::register_literal_area(d.literals() + header, area.relro_len as usize - header);
-            }
+            heap::register_program_literals(&[
+                (area.ro_base as usize, area.ro_len as usize),
+                (d.literals() + header, (area.relro_len as usize).saturating_sub(header)),
+            ]);
             (area.ro_base, d.literals() as u64)
         }
         _ => {

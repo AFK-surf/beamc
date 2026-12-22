@@ -1089,6 +1089,21 @@ macro_rules! pub_fun_cache_address {
     () => { "adrp x11, {pub_cache}\nadd x11, x11, :lo12:{pub_cache}" };
 }
 
+/// Loads the bound of the unordered literal maps in the `sym` operand `$bound` into `x0`.
+#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+macro_rules! literal_bound {
+    ($bound:literal) => {
+        concat!("adrp x0, {", $bound, "}@PAGE\nldr x0, [x0, {", $bound, "}@PAGEOFF]")
+    };
+}
+
+#[cfg(all(target_arch = "aarch64", not(target_os = "macos")))]
+macro_rules! literal_bound {
+    ($bound:literal) => {
+        concat!("adrp x0, {", $bound, "}\nldr x0, [x0, :lo12:{", $bound, "}]")
+    };
+}
+
 macro_rules! compiled_thunks {
     ($grow:ident => $grow_name:ident; $($rt:ident => $name:ident, $module:ident::$helper:ident;)*
         @native $($native:ident => $native_name:ident, $native_module:ident::$native_helper:ident;)*) => {
@@ -1103,8 +1118,11 @@ macro_rules! compiled_thunks {
         /// Inputs: pinned `ctx` (`r15`/`x28`), `heap_top` (`r13`/`x26`),
         /// `map` (`rsi`/`x1`), `key` (`rdx`/`x2`), `val` (`rcx`/`x3`).
         /// Returns the new boxed flat map in `rax`/`x0` (advancing `heap_top`),
-        /// or `FLATMAP_SLOW` (`0`) on miss/empty/HAMT/non-map/non-immed/heap-full
+        /// or `FLATMAP_SLOW` (`0`) on miss/empty/HAMT/non-map/non-immed/heap-full/unordered literal
         /// with `heap_top` untouched.
+        ///
+        /// A map within the bounds of the literal maps that are out of order takes the slow path:
+        /// every flat map on the heap has to be ordered (`map::has_ordered_flat_parts`).
         ///
         /// Preserves `rsi`/`rdx`/`rcx` (`x1`/`x2`/`x3`) and all other caller registers
         /// outside `{rax, rdi, r10, r11}` (`{x0, x15, x16, x17}`).
@@ -1136,6 +1154,12 @@ macro_rules! compiled_thunks {
                 "and eax, {kind_mask}",
                 "cmp eax, {kind_flat}",
                 "jne 9f",
+                // a literal map out of order is not copied here
+                "cmp rsi, [rip + {unordered_max}]",
+                "jae 4f",
+                "cmp rsi, [rip + {unordered_min}]",
+                "jae 9f",
+                "4:",
                 // key_bytes = n * 8; empty flat map cannot hit
                 "shr r10, {size_shift}",
                 "shl r10, 3",
@@ -1199,6 +1223,8 @@ macro_rules! compiled_thunks {
                 heap_limit = const abi::CTX_OFF_HEAP_LIMIT,
                 x_regs = const abi::CTX_OFF_X_REGS,
                 slow_sentinel = const beamc_core::abi_names::native_thunk::FLATMAP_SLOW as i32,
+                unordered_min = sym crate::heap::UNORDERED_LITERAL_MIN,
+                unordered_max = sym crate::heap::UNORDERED_LITERAL_MAX,
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
@@ -1219,6 +1245,14 @@ macro_rules! compiled_thunks {
                 "and x0, x15, #{kind_mask}",
                 "cmp x0, #{kind_flat}",
                 "b.ne 9f",
+                // a literal map out of order is not copied here
+                literal_bound!("unordered_max"),
+                "cmp x1, x0",
+                "b.hs 4f",
+                literal_bound!("unordered_min"),
+                "cmp x1, x0",
+                "b.hs 9f",
+                "4:",
                 // key_bytes = n * 8; empty flat map cannot hit
                 "lsr x15, x15, #{size_shift}",
                 "lsl x15, x15, #3",
@@ -1284,6 +1318,8 @@ macro_rules! compiled_thunks {
                 x_regs = const abi::CTX_OFF_X_REGS,
                 x_regs_2 = const (abi::CTX_OFF_X_REGS + 16),
                 slow_sentinel = const beamc_core::abi_names::native_thunk::FLATMAP_SLOW as i32,
+                unordered_min = sym crate::heap::UNORDERED_LITERAL_MIN,
+                unordered_max = sym crate::heap::UNORDERED_LITERAL_MAX,
             );
         }
     };

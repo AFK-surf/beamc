@@ -1707,6 +1707,11 @@ struct LiteralArea {
 // pointer-chasing heap-allocated `LiteralArea` nodes.
 static LITERAL_MIN: AtomicUsize = AtomicUsize::new(usize::MAX);
 static LITERAL_MAX: AtomicUsize = AtomicUsize::new(0);
+// Bounds of the literal flat maps whose keys are out of order, empty when there are none (the usual
+// case: `erlc` writes the keys in order). `flatmap_put1_thunk` leaves the maps between them to the
+// slow path, which orders the copy. Only ever widened, before a map of the area can be reached.
+pub(crate) static UNORDERED_LITERAL_MIN: AtomicUsize = AtomicUsize::new(usize::MAX);
+pub(crate) static UNORDERED_LITERAL_MAX: AtomicUsize = AtomicUsize::new(0);
 static INLINE_LITERALS: [(AtomicUsize, AtomicUsize); 2] = [
     (AtomicUsize::new(0), AtomicUsize::new(0)),
     (AtomicUsize::new(0), AtomicUsize::new(0)),
@@ -1720,8 +1725,66 @@ pub(crate) fn literal_bytes() -> usize {
     LITERAL_BYTES.load(Ordering::Relaxed)
 }
 
-/// Registers a read-only literal area `[start, start+len_bytes)` (compiled constant pool).
+/// Registers a read-only literal area `[start, start+len_bytes)` (compiled constant pool). Any of its
+/// maps may be out of order: for a program's own areas see [`register_program_literals`].
 pub fn register_literal_area(start: usize, len_bytes: usize) {
+    add_literal_area(start, len_bytes);
+    if let Some(end) = start.checked_add(len_bytes) {
+        widen_unordered_literals(start, end);
+    }
+}
+
+/// Registers the literal areas `(start, length in bytes)` of a program and finds the flat maps in
+/// them whose keys are out of order.
+///
+/// # Safety
+/// Each area is mapped, 8-byte aligned and holds whole literal objects one after the other; the
+/// program's atoms are registered (they order atom keys).
+pub(crate) unsafe fn register_program_literals(areas: &[(usize, usize)]) {
+    // All of them first: a key in one area can be a literal of another.
+    for &(start, len) in areas {
+        add_literal_area(start, len);
+    }
+    for &(start, len) in areas {
+        if let Some((min, max)) = unsafe { unordered_literal_maps(start, start + len) } {
+            widen_unordered_literals(min, max);
+        }
+    }
+}
+
+fn widen_unordered_literals(start: usize, end: usize) {
+    if start < end {
+        UNORDERED_LITERAL_MIN.fetch_min(start, Ordering::Release);
+        UNORDERED_LITERAL_MAX.fetch_max(end, Ordering::Release);
+    }
+}
+
+/// The bounds of the flat maps in `[start, end)` whose keys are out of order; the whole range when
+/// it does not divide into objects.
+///
+/// # Safety
+/// As for [`register_program_literals`].
+pub(crate) unsafe fn unordered_literal_maps(start: usize, end: usize) -> Option<(usize, usize)> {
+    let (mut at, mut found) = (start, None);
+    while at < end {
+        let word = unsafe { *(at as *const u64) };
+        // A cons cell has no header word.
+        let words = if is_header_word(word) { 1 + header_arity(word) } else { 2 };
+        let Some(next) = words.checked_mul(8).and_then(|n| at.checked_add(n)).filter(|&n| n <= end) else {
+            return Some((start, end));
+        };
+        if is_header_word(word)
+            && header_subtag(word) == abi::HDR_MAP
+            && !crate::map::flat_keys_in_order(Eterm::make_boxed(at as *const u64))
+        {
+            found = Some((found.map_or(at, |(min, _)| min), next));
+        }
+        at = next;
+    }
+    found
+}
+
+fn add_literal_area(start: usize, len_bytes: usize) {
     let Some(end) = start.checked_add(len_bytes).filter(|&end| end > start) else {
         return;
     };

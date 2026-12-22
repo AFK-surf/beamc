@@ -70,6 +70,9 @@ pub(crate) fn size<const SHARED: bool>(p: &mut Process, args: &[Eterm]) -> BifRe
 }
 
 fn copy_object(p: &mut Process, term: Eterm) -> Eterm {
+    if let Some(map) = crate::map::order_literal(p, term) {
+        return map;
+    }
     let words = object_words(term);
     let dest = p.alloc_words(words);
     // The allocator never collects during a BIF. Every destination is a fresh

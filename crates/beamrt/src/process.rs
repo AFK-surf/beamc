@@ -768,7 +768,7 @@ pub struct Process {
     /// `process_flag(sensitive, true)`: `process_info` hides what the process holds.
     pub(crate) sensitive: bool,
     /// The monitors this process set on pids already gone: their `'DOWN'` signals reach it once
-    /// it is scheduled out (`scheduler::send_late_downs`).
+    /// it is scheduled out, yields or monitors another local process (`scheduler::send_late_downs`).
     pub(crate) late_downs: Vec<(u64, bool)>,
     /// `process_flag(error_handler, Module)`: the module undefined calls go to.
     pub(crate) error_handler: Eterm,
