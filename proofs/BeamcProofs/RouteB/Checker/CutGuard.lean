@@ -18,8 +18,8 @@ things are wrong with it for the cut route:
 
 `GuardCut` is `GuardLC` with `NoIndirect` cut down to `NoDense`, the clause that rules out a dense
 jump table. The first hop reads `NoIndirect` at two edges only (`Top/NativeDispatchX86.lean`):
-`jumpTable`, which `NoDense` still refutes, and `callXret`, which then needs a native plan of its
-own (CUT-CALLXRET-PLAN, open).
+`jumpTable`, which `NoDense` still refutes, and `callXret`, whose native plan is on main
+(`callXretGen_plan`) and is to be wired in there (CUT-CALLXRET-PLAN, open, owner V1b).
 -/
 
 namespace BeamcProofs.RouteB.Checker.CutGuard
@@ -67,7 +67,8 @@ variable {arch : Arch} {abi : MachEv.Abi} {prog : Prog} {tbl : AbiTable World}
 
 /-- **The guard along the runs from a boot state** (V5's form (d), with LV and G7, 12-22): every
 machine state reachable from `s0` meets `GuardCut`. No relation is named: the facts come run by
-run, and G7's `machSimAtBoot_of_runs` takes any guard predicate. -/
+run, and G7's `machSimAtBoot_of_runs` takes any guard predicate. It is to be proved for a boot state
+whose source run is safe (`SafeFrom`); an unsafe source does not give it (V5). -/
 def GuardRuns (arch : Arch) (abi : MachEv.Abi) (prog : Prog) (tbl : AbiTable World)
     (rows : Nat → Option (Nat × List FLoc)) (runtime : Runtime World) (s0 : MachEv.State World) :
     Prop :=
