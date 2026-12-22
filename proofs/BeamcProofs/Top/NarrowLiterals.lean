@@ -2003,7 +2003,7 @@ theorem pool_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaP
     (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
     ∀ k (hk : k < core.literals.val.length),
       BeamcProofs.Opt.Extracted.CoreToFullSsa.PoolNodeOk core.literals.val[k] k := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, p, hp, pge⟩ := Narrow.check_narrow_ok' h
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, p, hp, pge, -⟩ := Narrow.check_narrow_ok' h
   exact first_wide_pool_node_ok hp pge
 
 /-- **LIT-POOL-NO-APPLY-FUN**: the literal pool of a program the narrow check accepts holds no
@@ -2011,7 +2011,7 @@ export fun `fun erlang:apply/2,3` (APPLY-VIA-CALLFUN-MACH basis (1)). -/
 theorem pool_no_apply_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
     (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
     ∀ k (hk : k < core.literals.val.length), NoApplyFun core core.literals.val[k] := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, p, hp, pge⟩ := Narrow.check_narrow_ok' h
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, p, hp, pge, -⟩ := Narrow.check_narrow_ok' h
   exact fun k hk => (first_wide_pool_node_all (fun node _ => NoApplyFun core node)
     (fun hb => pool_node_narrow_no_apply hb) hp pge k hk).1
 
