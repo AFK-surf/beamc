@@ -239,7 +239,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
     g.1.trans (g45.1.trans (heapRead_prefix hh1))
   have henvr := CutWalk.StartRun.env_eq hsr
   have hnone : ∀ i ∈ env.val, i = ssa_sym.sym.NONE := resize_none henvr
-  refine ⟨cutBlock X ci.val, 0, arS0,
+  refine .inl ⟨cutBlock X ci.val, 0, arS0,
     { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room },
     BeamcProofs.CertCheck.PendFreeStart.retEnv (pw pi) (startP env rd lits bf br tr al') ar4 Es,
     ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_,

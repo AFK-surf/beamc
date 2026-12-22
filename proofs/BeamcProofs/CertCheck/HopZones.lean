@@ -59,7 +59,6 @@ theorem quiet_ctxAddr {X : CutCtx World} {k : Nat} {tr : Trace} {s s' : MachEv.S
 are still the machine's. -/
 theorem hop_coh {X : CutCtx World} {W : SegCalls} {ci : Aeneas.Std.Usize}
     {σt σt' : MachEv.State World} {Zn : Zones} {lits : certcheck_word.Lits}
-    {psT : certcheck_mach.path_check.P}
     {cm : Nat → Nat → Option Memory} {ma : Nat → Option Memory}
     {y y' : BeamcProofs.RouteB.Checker.Walk.WState} {k : Nat} {tr : Trace}
     (quiet : y'.2.2.2.2 = true → RelSeg (QuietStep X) σt k tr σt')
@@ -71,7 +70,7 @@ theorem hop_coh {X : CutCtx World} {W : SegCalls} {ci : Aeneas.Std.Usize}
       ZonesIn X.mabi σt Zn →
       ∃ npin', CohAtP P Zn (Reads.ofState σt'.m) (MachEv.heapView X.arch X.prog σt') cm ma vn npin'
           lits (y'.1, y'.2.1) ∧
-        ∀ x, PendPin.Pend psT x → npin' x = npin x) :
+        ∀ x, npin' x = npin x) :
     ∀ vn npin entryCsr (pin : EntryPin) (P : WEnv → Prop), FrameStable P →
       (∀ E, P E → WalkEnv entryCsr pin.sp pin.ctx X.syms E) →
       y'.2.2.2.2 = true → TgtPc X W pin ci σt y →
@@ -80,7 +79,7 @@ theorem hop_coh {X : CutCtx World} {W : SegCalls} {ci : Aeneas.Std.Usize}
       ZonesIn X.mabi σt Zn →
       ∃ Zn' npin', CohAtP P Zn' (Reads.ofState σt'.m) (MachEv.heapView X.arch X.prog σt') cm ma vn
           npin' lits (y'.1, y'.2.1) ∧
-        ZonesIn X.mabi σt' Zn' ∧ ∀ x, PendPin.Pend psT x → npin' x = npin x := by
+        ZonesIn X.mabi σt' Zn' ∧ ∀ x, npin' x = npin x := by
   intro vn npin entryCsr pin P hP hW run tp coh z
   obtain ⟨npin', coh', keep⟩ := walk vn npin entryCsr pin P hP hW run tp coh z
   exact ⟨Zn, npin', coh', quiet_zonesIn (quiet run) z, keep⟩

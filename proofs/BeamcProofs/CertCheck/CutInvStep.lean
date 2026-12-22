@@ -111,9 +111,8 @@ structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : Bea
   for the run's prophecies and the frame's entry words, those of the activation (`TgtPc`: the machine's
   SP and `ctx` are `pin`'s moved by the producer's offset; for any other `sp` / `ctx` a step that
   writes a stack address, a `FrameEnter`, would have no coherent valuation after it), a coherent valuation before the hop gives
-  one after it with the same value meanings, the pins chosen anew but kept on the pending paired
-  results of **this walk's record `psT`** (`PendPin.Pend psT`; P1's `cohAtP_*` step lemmas), not of
-  any record (reviewer B P1 on #1989, round 3). -/
+  one after it with the same value meanings and the same node pins (a silent step drops none, P1's
+  `cohAtP_*` step lemmas; the pending results' and a tail BIF's result's are read, `LeftWord`). -/
   coh : ∀ vn npin entryCsr (pin : EntryPin) (P : WEnv → Prop), BeamcProofs.CertCheck.Walk.FrameStable P →
     (∀ E, P E → BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms E) →
     y'.2.2.2.2 = true → TgtPc X W pin ci σt y →
@@ -122,7 +121,7 @@ structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : Bea
     BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn →
     ∃ Zn' npin', BeamcProofs.CertCheck.Walk.CohAtP P Zn' (Reads.ofState σt'.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') cm ma vn npin' lits (y'.1, y'.2.1) ∧
-      BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn' ∧ ∀ x, BeamcProofs.CertCheck.PendPin.Pend psT x → npin' x = npin x
+      BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn' ∧ ∀ x, npin' x = npin x
   /-- A silent step keeps the process's `ctx` address (`ZonesIn.machEvStep_ghost`: no silent step is a
   runtime call). -/
   ctxAddr : y'.2.2.2.2 = true → σt'.proc.ctxAddr = σt.proc.ctxAddr
@@ -193,9 +192,14 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     refine ⟨h.1, ?_⟩
     rw [he]
     exact h.2.mono fun u hu => hu.back hfr.2 pre
-  refine ⟨Zn', vn, npin', hco2, hzi', hpc.trans ((hop Zn).ctxAddr hr').symm, hpp.keep pre hkeep, ⟨pf Zn (hop Zn) hr' hco.1 hfr.1,
+  refine ⟨Zn', vn, npin', hco2, hzi', hpc.trans ((hop Zn).ctxAddr hr').symm, hpp.keep pre (fun x _ => hkeep x), ⟨pf Zn (hop Zn) hr' hco.1 hfr.1,
       by rw [he]; exact hfr.2.mono pre⟩,
-    by rw [hep]; exact hsrc, (hop Zn).tgt pin hr' htp⟩
+    ?_, (hop Zn).tgt pin hr' htp⟩
+  rw [hep]
+  refine hsrc.mono_rv fun r v h => ?_
+  obtain ⟨w, hw, hrep⟩ := h
+  obtain ⟨-, -, -, -, vle⟩ := (hop Zn).prem hr'
+  exact ⟨w, (hkeep r.val).trans hw, BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vle hrep⟩
 
 /-- **`Inv` from `i` to `i + 1`.** `hop`: for every accepted path with the choices `π` up to `i`,
 its walk step `i` is realized by the hop `σt → σt'`; `silent`: a silent step leaves the src state

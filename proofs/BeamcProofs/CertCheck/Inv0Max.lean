@@ -114,7 +114,15 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
     inv0_max runtime arch prog tbl process σt init hyh hra (fun _ => 0) R gcG lift sd tpc sr pwT 0#usize 0#usize ar0 0#u64
       tr (by simp) hA hT hlen (fun j hj => absurd hj (Nat.not_lt_zero _)) y psT lits ht fa vu hy
   obtain ⟨arS0, psS0, wS0, hs⟩ := srcStart_of hA (xmaxW_heap runtime arch prog tbl)
-  obtain ⟨b, k, arS, psS, Es, hsync, -, -, -, henv, hty, -, -, hlink, -⟩ := hsrc arS0 psS0 wS0 hs
+  rcases hsrc arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, hsync, -, -, -, henv, hty, -, -, hlink, -⟩ |
+    ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpos, -⟩
+  swap
+  · -- at the start no barrier has passed
+    exfalso
+    unfold TgtAt at ht
+    obtain ⟨-, -, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, hw⟩ := ht
+    obtain ⟨-, rfl⟩ := WalkRun.zero hw rfl
+    simp [startP, alloc.vec.Vec.new] at hpos
   exact ⟨Zn, vn, npin, hc, arS0, psS0, wS0, hs, b, k, arS, psS, Es, hsync, henv, hlink.1, hty⟩
 
 end BeamcProofs.CertCheck.Inv0Max

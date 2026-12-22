@@ -325,6 +325,9 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
       ⟨⟨alv, (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha, x, hx, rfl⟩, hvn, hnp⟩
   · simp only
     rw [hep]
-    exact srcPart_event hsrc rfl rfl fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h
+    refine srcPart_event hsrc (.inr ⟨rfl, fun r v h => ?_⟩) rfl rfl (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
+      (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
+    obtain ⟨w, hw, hrep⟩ := h
+    exact ⟨w, hw, BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono hop.view hrep⟩
 
 end BeamcProofs.CertCheck.CutWalk

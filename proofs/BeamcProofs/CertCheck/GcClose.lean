@@ -150,16 +150,34 @@ the old ones, or one more (`eps`). -/
 theorem srcPart_event {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {psT ps' : certcheck_mach.path_check.P}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {ep ep' : Nat}
-    (h : SrcPart X c σs pi ci ar0 w0 psT vn pw ep) (hr : ps'.bar_res = psT.bar_res)
+    {rv rv' : Std.U32 → FullVal → Prop} (h : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv)
+    -- the left result's word stays known in the same epoch
+    (stay : ep < ep' ∨ ep' = ep ∧ ∀ r v, rv r v → rv' r v) (hr : ps'.bar_res = psT.bar_res)
     (hb : ps'.bars = psT.bars)
     (eps : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ b k arS psS Es,
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS → psS.next_pair.val = psT.bars.val.length →
       EnvTyped X.f Es → Es.literal = X.link.literal → ValLinkV arS arS vn Es →
+      EpsOk X.linked X.f Es arS psS ep → EpsOk X.linked X.f Es arS psS ep')
+    -- the same where the source has left (`SrcLeft`)
+    (epsL : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ arS psS Es, ArOK arS →
+      arS0.nodes.val <+: arS.nodes.val → Log psS = Log psS0 → BeamcProofs.SsaSym.TypedOps X.f (absArena arS) →
+      EnvTyped X.f Es → Es.literal = X.link.literal → ValLinkV arS arS vn Es →
       EpsOk X.linked X.f Es arS psS ep → EpsOk X.linked X.f Es arS psS ep') :
-    SrcPart X c σs pi ci ar0 w0 ps' vn pw ep' := by
+    SrcPart X c σs pi ci ar0 w0 ps' vn pw ep' rv' := by
   intro arS0 psS0 wS0 hs
-  obtain ⟨b, k, arS, psS, Es, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13⟩ := h arS0 psS0 wS0 hs
-  exact ⟨b, k, arS, psS, Es, h1, by rw [hb]; exact h2, h3, h4, h5, h6, h7, h8, h9,
+  rcases h arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13⟩ |
+    ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, v, g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11,
+      g12, g13, g14, g15, g16, g17, g18, g19, g20⟩
+  swap
+  · exact .inr ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, v, g1, g2, g3, g4, by rw [hb]; exact g5,
+      g6, by rw [hb]; exact g7, g8, g9, g10, g11, g12, by
+        obtain ⟨eo, le, hw⟩ := g13
+        rcases stay with lt | ⟨rfl, up⟩
+        · exact ⟨eo, by omega, fun e => by omega⟩
+        · exact ⟨eo, le, fun e => up r v (hw e)⟩, g14, g15, g16, g17,
+      g18.of_push (List.prefix_refl _) hr (fun b hb' => by rw [hb]; exact hb'),
+      epsL arS0 psS0 wS0 hs arS psS Es g8 g9 g10 g11 g15 g16 g17.1 g19, g20⟩
+  exact .inl ⟨b, k, arS, psS, Es, h1, by rw [hb]; exact h2, h3, h4, h5, h6, h7, h8, h9,
     h10.of_push (List.prefix_refl _) hr (fun b hb' => by rw [hb]; exact hb'),
     eps arS0 psS0 wS0 hs b k arS psS Es h1 h2 h6 h7 h9.1 h11, h12, h13⟩
 
@@ -299,7 +317,7 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Gc k) =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets}
-    (src : SrcPart X c σs pi ci ar0 w0 psT vn pw y.2.1.epoch.val)
+    {rv rv' : Std.U32 → FullVal → Prop} (src : SrcPart X c σs pi ci ar0 w0 psT vn pw y.2.1.epoch.val rv)
     {Zn : BeamcProofs.CertCheck.Region.Zones} {RT : Reads} {hv : BeamcProofs.Sim.HeapView}
     {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
     {npin : Nat → Option (BitVec 64)} {entryCsr : Nat → BitVec 64} {pin : EntryPin}
@@ -315,29 +333,38 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
     (typed : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ b k arS psS,
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS →
       BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) :
-    SrcPart X c σs pi ci ar0 w0 ps' vn pw st2.epoch.val := by
-  refine srcPart_event src (BeamcProofs.CertCheck.ResVal.tgtEvent_barRes hte) ?_ ?_
-  · unfold SrcPart at src
-    cases tgt_event_rec R hte with
+    SrcPart X c σs pi ci ar0 w0 ps' vn pw st2.epoch.val rv' := by
+  -- the clause of the epoch that closes, at any src arena with the record of the walk's start
+  have close : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ arS psS Es, ArOK arS →
+      arS0.nodes.val <+: arS.nodes.val → Log psS = Log psS0 → BeamcProofs.SsaSym.TypedOps X.f (absArena arS) →
+      EnvTyped X.f Es → Es.literal = X.link.literal → ValLinkV arS arS vn Es →
+      EpsOk X.linked X.f Es arS psS y.2.1.epoch.val → EpsOk X.linked X.f Es arS psS st2.epoch.val := by
+    intro arS0 psS0 wS0 hs arS psS Es okS preS logS typedS envT hlit link eps
+    obtain ⟨hep, -, hrec⟩ := gc_epochs R ht hy hs hpc hsg hi hte
+    obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, -, preE, -, -⟩ := tgt_rest R ht hy hs
+    have pre : y.1.nodes.val <+: arS.nodes.val :=
+      (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans (preE.trans preS)
+    obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma) rfl al
+      (List.prefix_refl _) hlit
+    have cur' : EpochOk X.linked X.f Es arS psS y.2.1.epoch :=
+      epochOk_close (psT := psT) coh fa termL pre okS side aliveLt envT link typedS (hrec psS logS)
+    intro s0 lit pol ep hl hlt
+    rw [hep] at hlt
+    rcases Nat.lt_succ_iff_lt_or_eq.mp hlt with hlt | he
+    · exact eps s0 lit pol ep hl hlt
+    · obtain rfl : ep = y.2.1.epoch := UScalar.eq_of_val_eq he
+      exact cur'
+  refine srcPart_event src (.inl (by
+    have := (tgt_gc_epoch R hy hi hte)
+    omega)) (BeamcProofs.CertCheck.ResVal.tgtEvent_barRes hte) ?_ ?_ close
+  · cases tgt_event_rec R hte with
     | same ng _ _ _ => exact absurd rfl (ng _)
     | lit _ _ _ ng _ _ _ _ _ _ _ => exact absurd rfl (ng _)
     | gc _ _ _ _ _ _ _ _ h _ _ => exact h
-  intro arS0 psS0 wS0 hs b k' arS psS Es sy hnp envT hlit link eps
-  obtain ⟨hep, -, hrec⟩ := gc_epochs R ht hy hs hpc hsg hi hte
-  obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, -, preE, -, hnb⟩ := tgt_rest R ht hy hs
+  intro arS0 psS0 wS0 hs b k' arS psS Es sy _ envT hlit link eps
+  obtain ⟨_, _, _, _, _, _, _, _, _, -, _, -, hnb⟩ := tgt_rest R ht hy hs
   obtain ⟨okS, preS, logS⟩ := src_sync_arena hA hs sy hnb (fin arS0 psS0 wS0 hs)
-  have pre : y.1.nodes.val <+: arS.nodes.val :=
-    (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans (preE.trans preS)
-  obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma) rfl al
-    (List.prefix_refl _) hlit
-  have cur' : EpochOk X.linked X.f Es arS psS y.2.1.epoch :=
-    epochOk_close (psT := psT) coh fa termL pre okS side aliveLt envT link
-      (typed arS0 psS0 wS0 hs b k' arS psS sy) (hrec psS logS)
-  intro s0 lit pol ep hl hlt
-  rw [hep] at hlt
-  rcases Nat.lt_succ_iff_lt_or_eq.mp hlt with hlt | he
-  · exact eps s0 lit pol ep hl hlt
-  · obtain rfl : ep = y.2.1.epoch := UScalar.eq_of_val_eq he
-    exact cur'
+  exact close arS0 psS0 wS0 hs arS psS Es okS preS logS (typed arS0 psS0 wS0 hs b k' arS psS sy) envT hlit link
+    eps
 
 end BeamcProofs.CertCheck.CutWalk
