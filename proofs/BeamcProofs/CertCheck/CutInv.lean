@@ -219,7 +219,8 @@ segments are the producer's (`segprod.produce` on the function's ops) by `cutChe
 premise.
 After a tail resolver's call (`TailAt`, LV / P4 12-22) the position is instead its `FrameExit`
 (the walk at the call's `Float`) or its `TailJmpInd` (at its `End Return`): the machine past the
-window MACRO-FACTS makes one hop. -/
+window MACRO-FACTS makes one hop. Before the call the walk is at its `Barrier`, the call's first
+step (`SegprodTrace.Inv.ent`: another call's step links to no later one). -/
 def TgtPc (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
     (σt : BeamcProofs.Sim.MachEv.State World) (y : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
   σt.func = X.func ∧ ∃ (hs : ci.val < X.segs.val.length)
@@ -227,7 +228,8 @@ def TgtPc (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
     X.prog.funcs[X.func]? = some W.mf.ops.val ∧
     BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci) ∧
     W.C ci y.2.2.1.step.val = some c ∧
-    (BeamcProofs.CertCheck.SegprodTrace.Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry ∨
+    ((BeamcProofs.CertCheck.SegprodTrace.Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry ∧
+        (TailRes W c → y.2.2.1.step.val = c.pB.steps.val.length)) ∨
       TailAt W c σt d y) ∧
     σt.m.regs c.pB.ri.ctx.val = pin.ctx ∧ σt.m.regs c.pB.ri.sp.val = pin.sp + d.bv ∧
     BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val σt d.val ∧

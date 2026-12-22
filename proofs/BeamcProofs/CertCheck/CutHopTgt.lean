@@ -205,10 +205,13 @@ def CallLand (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
 /-- **The walk's next step after a macro step** (`MoveSel`, part of `HopSel`'s `E`, for the
 producer's table `W` of segment `ci`: at `E k` the walk's next step is not one the current call
 pushed): its call is reached from where the current call leaves the walk, over absorbed ops
-(`LinkAt`'s `Follows`, `exit` side). -/
+(`LinkAt`'s `Follows`, `exit` side), at its first step if it is a tail resolver call
+(`SegprodTrace.Inv.ent`). -/
 def MoveSel (W : SegCalls) (ci : Std.Usize) (y y' : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
   ∀ c : Call W.mf W.sigs W.atoms, W.C ci y.2.2.1.step.val = some c →
-    ∃ c' e, W.C ci y'.2.2.1.step.val = some c' ∧ c.exit = some e ∧ Absorb W.mf W.sigs W.atoms e c'.entry
+    ∃ c' e, W.C ci y'.2.2.1.step.val = some c' ∧ c.exit = some e ∧
+      Absorb W.mf W.sigs W.atoms e c'.entry ∧
+      (TailRes W c' → y'.2.2.1.step.val = c'.pB.steps.val.length)
 
 /-- **The walk's next step after an empty step** (`StaySel`, part of `HopSel`'s `E`, for `W`'s
 segment `ci`: below `E k` the walk's next step is one more the current call pushed,
@@ -224,7 +227,8 @@ theorem tgtPc_stay {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
   obtain ⟨hf, hs, c, d, hops, hinv, hc, ha, hctx, hsp, hen, hun⟩ := ht
   -- a tail resolver's steps are each one machine hop: no empty step stays in its call
   have tl : TailAt W c σt d y → TailAt W c σt d y' := fun h => absurd h.1 (nt c hc)
-  exact ⟨hf, hs, c, d, hops, hinv, sel c hc, ha.imp_right tl, hctx, hsp, hen,
+  exact ⟨hf, hs, c, d, hops, hinv, sel c hc,
+    ha.imp (fun h => ⟨h.1, fun ht => absurd ht (nt c hc)⟩) tl, hctx, hsp, hen,
     hun.imp_right (Or.imp_right tl)⟩
 
 /-- **`Hop.tgt` at a macro step**: the machine lands where the call leaves the walk
@@ -234,15 +238,15 @@ theorem tgtPc_move {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
     (ht : TgtPc X W pin ci σt y) (sel : MoveSel W ci y y') (land : CallLand X W pin ci y y' σt σt') :
     TgtPc X W pin ci σt' y' := by
   obtain ⟨hf, hs, c, d, hops, hinv, hc, ha, hctx, hsp, hen, hun⟩ := ht
-  obtain ⟨c', e, hc', hx, ha'⟩ := sel c hc
+  obtain ⟨c', e, hc', hx, ha', en⟩ := sel c hc
   -- a tail resolver returns `Done`: it has no exit, so no macro step leaves it
   have ntail : ¬ TailAt W c σt d y := fun ⟨⟨hr, _⟩, _⟩ => by
     simp [SegprodTrace.Call.exit, hr] at hx
-  have ha0 : SegprodTrace.Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry := ha.resolve_right ntail
+  have ha0 : SegprodTrace.Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry := (ha.resolve_right ntail).1
   have hun0 : BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val ∨ EndOp c.op :=
     hun.imp_right (fun h => h.resolve_right ntail)
   obtain ⟨hf', hpc', hctx', hsp', hen', hun'⟩ := land c c' d e hc hc' hops hf ha0 hctx hsp hen hun0 hx
-  refine ⟨hf', hs, c', e.2, hops, hinv, hc', .inl ?_, hctx', hsp', hen', hun'.imp_right .inl⟩
+  refine ⟨hf', hs, c', e.2, hops, hinv, hc', .inl ⟨?_, en⟩, hctx', hsp', hen', hun'.imp_right .inl⟩
   rw [hpc']
   exact ha'
 
@@ -283,7 +287,9 @@ theorem moveSel_of {W : SegCalls} {ci : Std.Usize} {s : opt_verify.seg.Segment}
     (I : SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 s.steps.val W.arF (W.C ci))
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y y') (hr : y'.2.2.2.2 = true)
     (hnx : y'.2.2.1.step ≠ opt_verify.seg.NONE)
-    (diff : ∀ c c', W.C ci y.2.2.1.step.val = some c → W.C ci y'.2.2.1.step.val = some c' → c' ≠ c) :
+    (diff : ∀ c c', W.C ci y.2.2.1.step.val = some c → W.C ci y'.2.2.1.step.val = some c' → c' ≠ c)
+    (ent : ∀ c c', W.C ci y.2.2.1.step.val = some c → W.C ci y'.2.2.1.step.val = some c' → c' ≠ c →
+      TailRes W c' → y'.2.2.1.step.val = c'.pB.steps.val.length) :
     MoveSel W ci y y' := by
   intro c hc
   obtain ⟨c0, c', hc0, hc', hf⟩ := link_silent I hi hr hnx
@@ -291,7 +297,7 @@ theorem moveSel_of {W : SegCalls} {ci : Std.Usize} {s : opt_verify.seg.Segment}
   obtain rfl := Option.some.inj hc0
   rcases hf with e | ⟨e, hx, ha⟩
   · exact absurd e.symm (diff _ _ hc hc')
-  · exact ⟨c', e, hc', hx, ha⟩
+  · exact ⟨c', e, hc', hx, ha, ent _ _ hc hc' (diff _ _ hc hc')⟩
 
 /-- **The machine side of a tail resolver's `Float`** (SEGPROD, P4; LV / Fable / B 12-22): the
 walk at a step of a tail resolver call (`TailRes`), the hop is its `FrameExit` (`c.pos + 3` to

@@ -896,7 +896,7 @@ theorem callLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
   have he : e = (c.pos.val + 1, c.sp') := by
     have := hx; simp only [SegprodTrace.Call.exit, hr] at this; exact (Option.some.inj this).symm
   subst he
-  obtain ⟨c2, e2, hc2, hx2, ha2⟩ := sel c hc
+  obtain ⟨c2, e2, hc2, hx2, ha2, -⟩ := sel c hc
   rw [hc'] at hc2
   obtain rfl := Option.some.inj hc2
   rw [hx] at hx2
@@ -958,6 +958,8 @@ theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
       SegprodTrace.AbsorbS X.arch mabi X.prog X.tbl X.runtime W.mf W.sigs W.atoms ((T.st k.1).m.pc, d) c.entry n →
       (∀ j, k.1 < j → j ≤ k.1 + n → ¬ B j) ∧ B (k.1 + n + 1))
     (notail : k.2 < E k.1 → ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ CutWalk.TailRes W c)
+    (ent : ∀ c c', W.C ci y.2.2.1.step.val = some c → W.C ci y'.2.2.1.step.val = some c' → c' ≠ c →
+      CutWalk.TailRes W c' → y'.2.2.1.step.val = c'.pB.steps.val.length)
     (pin : CutWalk.EntryPin)
     (diff : k.2 = E k.1 → (∀ c c', W.C ci y.2.2.1.step.val = some c →
         W.C ci y'.2.2.1.step.val = some c' → c' ≠ c) ∨
@@ -970,7 +972,7 @@ theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
   rcases diff heq with dne | tl
   swap
   · exact .inr tl
-  have ms := CutWalk.moveSel_of I hi hr (hnx hr) dne
+  have ms := CutWalk.moveSel_of I hi hr (hnx hr) dne ent
   refine .inl ⟨ms, ?_⟩
   rcases hop with ⟨hlt, -⟩ | ⟨-, -, hm⟩
   · omega
