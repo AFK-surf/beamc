@@ -91,6 +91,8 @@ theorem stop_chain (R : Reads) {lits : certcheck_word.Lits} (s : opt_verify.seg.
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
   case h_3 op imm args hk =>
     -- Barrier
+    rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+    simp only [decide_eq_true_eq] at h
     split at h
     · -- `B_BIFCMP`: the writes, then `new_epoch`
       obtain ⟨⟨a, ar0, st0⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h

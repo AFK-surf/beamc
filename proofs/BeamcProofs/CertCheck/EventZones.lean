@@ -65,6 +65,8 @@ theorem bifcmp_room (s : opt_verify.seg.Segment) (choices : Slice U32)
     rw [List.getElem?_eq_getElem hlt] at e2; exact Option.some.inj e2
   rw [est, hk] at h
   simp only [↓reduceIte] at h
+  rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+  simp only [decide_eq_true_eq, ↓reduceIte] at h
   obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h

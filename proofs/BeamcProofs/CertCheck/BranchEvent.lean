@@ -105,6 +105,8 @@ theorem iter_branch_event {s : opt_verify.seg.Segment} {choices : Slice U32}
     · other_ev h
     · other_ev h
   case h_3 op imm args hk =>
+    rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+    simp only [decide_eq_true_eq] at h
     split at h
     · obtain ⟨⟨a, ar1, st1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
