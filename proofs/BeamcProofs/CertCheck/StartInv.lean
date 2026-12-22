@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.StartNodes
 import BeamcProofs.CertCheck.PendFreeStart
+import BeamcProofs.CertCheck.SrcToNext
 
 /-!
 # `Inv` at index 0 with its `lift` proved (`CUT-P-START`; P1)
@@ -107,13 +108,8 @@ theorem srcStartBlock_of {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     (hpc : pi.val < X.cert.cut.paths.val.length) (hacc : Accepted X pi ci ar0 w0) (b : Std.U32)
     (hb : X.cert.cut.paths.val[pi.val].f_blocks.val[0]? = some b) : b.val = cutBlock X ci.val := by
-  obtain ⟨ar', w', h⟩ := hacc
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, fo, _, _, _, _,
-    -, -, -, -, -, -, -, -, -, hsrc, out⟩ := path_valid_start h
-  obtain ⟨p, hp, e⟩ := src_walk_start hsrc (fun c hc => by
-    subst hc
-    rcases out with ⟨_, e⟩ | ⟨_, _, e⟩ | e | ⟨_, _, e, -⟩ <;> cases e
-    rfl) hb
+  obtain ⟨_, _, _, _, _, fo, _, _, _, _, hwalk, good, _⟩ := src_walk_of_accepted hacc
+  obtain ⟨p, hp, e⟩ := src_walk_start hwalk good hb
   simp [cutBlock, hp, e]
 
 /-- **`Inv` at index 0**, its `lift`, `srcStartBlock` and `pf0` proved: from the contract, the producer's machine
