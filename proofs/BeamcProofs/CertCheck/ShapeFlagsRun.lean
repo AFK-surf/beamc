@@ -124,13 +124,14 @@ theorem label_flags_meets {ins0 res : alloc.vec.Vec U32} {N : Nat}
     rw [hk1]
     rcases ite_eq_iff.mp hA with ⟨hne, hA⟩ | ⟨heq, hA⟩
     · -- a label
-      obtain rfl : mo = .Label l := by
+      have emo : mo = .Label l := by
         rcases label_of_ok hl with e | ⟨_, e⟩
         · exact e
         · rw [e] at hne; simp at hne
       simp only [lift, bind_ok] at hA
       obtain ⟨v, hv', hA⟩ := bind_ok_iff.mp hA
       cases Result.ok_injective hA
+      subst emo
       obtain ⟨g1, g2, g3⟩ := meet_guard (by simpa only [lift, bind_ok] using hv')
       refine ⟨by rw [g1, hlen], by omega, _, (m.lower g2).extend hop (b' := 0#u32) (fun _ _ => rfl)
         (fun hn => absurd rfl (hn l)) ?_ ?_, Function.update_self _ _ _⟩
@@ -151,11 +152,11 @@ theorem label_flags_meets {ins0 res : alloc.vec.Vec U32} {N : Nat}
       obtain ⟨v, hv', hA⟩ := bind_ok_iff.mp hA
       obtain ⟨b2, hb2, hA⟩ := bind_ok_iff.mp hA
       cases Result.ok_injective hA
-      have g : v.val.length = ins.val.length ∧
-          (∀ (i : Nat) (w' : U32), v.val[i]? = some w' →
+      have g : ins1.val.length = ins.val.length ∧
+          (∀ (i : Nat) (w' : U32), ins1.val[i]? = some w' →
             ∃ w, ins.val[i]? = some w ∧ ∀ c, HasC w' c → HasC w c) ∧
           (j ≠ BeamcCore.CertCheck.mach_verify.cert.NONE →
-            ∀ w, v.val[j.val]? = some w → ∀ c, HasC w c → HasC before c) := by
+            ∀ w, ins1.val[j.val]? = some w → ∀ c, HasC w c → HasC before c) := by
         rcases ite_eq_iff.mp hv' with ⟨_, hv'⟩ | ⟨hjn, hv'⟩
         · simp only [lift, bind_ok] at hv'
           obtain ⟨g1, g2, g3⟩ := meet_guard (by simpa only [lift, bind_ok] using hv')
@@ -164,7 +165,7 @@ theorem label_flags_meets {ins0 res : alloc.vec.Vec U32} {N : Nat}
           exact ⟨rfl, fun i w hw => ⟨w, hw, fun _ h => h⟩,
             fun hne => absurd (UScalar.eq_of_val_eq (by simpa using hjn)) hne⟩
       obtain ⟨g1, g2, g3⟩ := g
-      refine ⟨by rw [g1, hlen], by omega, _, (m.lower g2).extend hop (b' := beforeA)
+      refine ⟨by rw [g1, hlen], by omega, _, (m.lower g2).extend hop (b' := before1)
         (fun l' e => absurd e (hnl l')) (fun _ => by unfold Follows; rw [hbf]; exact hb2) ?_ ?_,
         Function.update_self _ _ _⟩
       · intro l' w e; exact absurd e (hnl l')
@@ -272,15 +273,16 @@ theorem flags_defined_reads
     refine ⟨by omega, fun ht => ?_⟩
     rcases ite_eq_iff.mp hA with ⟨hne, hA⟩ | ⟨heq, hA⟩
     · -- a label
-      obtain rfl : mo = .Label l := by
+      have emo : mo = .Label l := by
         rcases label_of_ok hl with e | ⟨_, e⟩
         · exact e
         · rw [e] at hne; simp at hne
       simp only [lift, bind_ok] at hA
       obtain ⟨v, hv', hA⟩ := bind_ok_iff.mp hA
       cases Result.ok_injective hA
+      subst emo
       obtain ⟨hr, m, hh⟩ := hI ht
-      refine ⟨_, m.extend hop (b' := hereA) ?_ (fun hn => absurd rfl (hn l)) ?_,
+      refine ⟨_, m.extend hop (b' := here1) ?_ (fun hn => absurd rfl (hn l)) ?_,
         Function.update_self _ _ _⟩
       · intro l' e _ c hc
         cases e
@@ -288,7 +290,7 @@ theorem flags_defined_reads
         · obtain ⟨hlt, hw⟩ := vec_index_ok hv'
           have hcv : (UScalar.cast .Usize l).val = l.val :=
             UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
-          refine ⟨hereA, ?_, hc⟩
+          refine ⟨here1, ?_, hc⟩
           rw [← hcv, List.getElem?_eq_getElem hlt, ← hw]
         · cases Result.ok_injective hv'
           exact absurd hc (hasC_zero c)
@@ -313,7 +315,7 @@ theorem flags_defined_reads
       · simp at hok3
       have hrd' : here &&& read = read := UScalar.eq_of_val_eq (by simpa using hrd)
       obtain ⟨hr, m, hh⟩ := hI (Result.ok_injective hok3)
-      refine ⟨_, m.extend hop (b' := hereA) (fun l' e => absurd e (hnl l'))
+      refine ⟨_, m.extend hop (b' := here1) (fun l' e => absurd e (hnl l'))
         (fun _ => by unfold Follows; rw [hh]; exact hb2) ?_, Function.update_self _ _ _⟩
       intro c hc
       rw [hh]
