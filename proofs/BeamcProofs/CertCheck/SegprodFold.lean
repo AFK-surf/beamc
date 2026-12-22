@@ -276,7 +276,7 @@ theorem jcc_fold {ar ar' : XA} {pos : Usize} {s : I64} {label : U32}
     rw [hprop] at hb2
     exact ⟨rfl, (Result.ok_injective hb2).symm⟩
   obtain ⟨rfl, rfl⟩ := hfold
-  rw [if_pos rfl] at h
+  simp only [↓reduceIte] at h
   obtain ⟨g, -, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq] at e
