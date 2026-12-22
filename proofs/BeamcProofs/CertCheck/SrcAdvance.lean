@@ -32,7 +32,8 @@ theorem blk_next {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt} {b :
   cases takes with
   | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
   | false =>
-    exact ⟨fun e => (by simpa using htk.mpr e), BeamcProofs.SsaSym.Ext.src_row_pair hrow⟩
+    have hp := BeamcProofs.SsaSym.Ext.src_row_pair hrow
+    exact ⟨fun e => (by simpa using htk.mpr e), hp⟩
 
 /-- An iteration followed by more of the row loop left nothing over. -/
 theorem left_none_of_chain {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
@@ -77,7 +78,6 @@ theorem rowsNext_of_pairs {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.Path
       rcases np with e | e
       · exact e
       · have := congrArg (·.val) hp
-        simp only at this
         omega
     have ih' := ih (hp.trans np'.symm)
     obtain ⟨ar, ps, w, k, left⟩ := a
