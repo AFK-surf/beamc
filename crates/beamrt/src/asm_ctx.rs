@@ -5671,6 +5671,270 @@ mod tests {
         free_stack(stack);
     }
 
+    /// What `call_grow_thunk` loads and stores: the general registers by number (`sp` is entry
+    /// `SP`), the frame the return address is checked in, and the caller's `sp`.
+    #[repr(C)]
+    #[derive(Clone)]
+    struct GrowRegs {
+        before: [u64; 32],
+        after: [u64; 32],
+        host_sp: u64,
+        returned: u64,
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    const SP: usize = 4;
+    #[cfg(target_arch = "aarch64")]
+    const SP: usize = 31;
+
+    /// Enters the grow thunk as a compiled prologue's stub does, with every register of
+    /// `regs.before`, and stores every register it returns with in `regs.after`. The process's stack
+    /// holds, from `before[SP]` up, the return address (x86-64 only) and `regs`.
+    #[cfg(target_arch = "x86_64")]
+    #[unsafe(naked)]
+    unsafe extern "C" fn call_grow_thunk(regs: *mut GrowRegs) {
+        core::arch::naked_asm!(
+            "push rbx", "push rbp", "push r12", "push r13", "push r14", "push r15",
+            "mov [rdi + {host}], rsp",
+            "mov rsp, [rdi + 8*4]",
+            "mov [rsp + 8], rdi",
+            "lea rax, [rip + 2f]",
+            "mov [rsp], rax",
+            "mov rax, [rdi + 8*0]", "mov rcx, [rdi + 8*1]", "mov rdx, [rdi + 8*2]", "mov rbx, [rdi + 8*3]",
+            "mov rbp, [rdi + 8*5]", "mov rsi, [rdi + 8*6]",
+            "mov r8, [rdi + 8*8]", "mov r9, [rdi + 8*9]", "mov r10, [rdi + 8*10]", "mov r11, [rdi + 8*11]",
+            "mov r12, [rdi + 8*12]", "mov r13, [rdi + 8*13]", "mov r14, [rdi + 8*14]", "mov r15, [rdi + 8*15]",
+            "mov rdi, [rdi + 8*7]",
+            "jmp {thunk}",
+            // Elsewhere is not here: only the address on top of the stack leads to the store.
+            "ud2",
+            "2:",
+            "mov r11, [rsp]",
+            "mov [r11 + {after} + 8*0], rax", "mov [r11 + {after} + 8*1], rcx", "mov [r11 + {after} + 8*2], rdx",
+            "mov [r11 + {after} + 8*3], rbx", "mov [r11 + {after} + 8*4], rsp", "mov [r11 + {after} + 8*5], rbp",
+            "mov [r11 + {after} + 8*6], rsi", "mov [r11 + {after} + 8*7], rdi", "mov [r11 + {after} + 8*8], r8",
+            "mov [r11 + {after} + 8*9], r9", "mov [r11 + {after} + 8*12], r12", "mov [r11 + {after} + 8*13], r13",
+            "mov [r11 + {after} + 8*14], r14", "mov [r11 + {after} + 8*15], r15",
+            "mov qword ptr [r11 + {returned}], 1",
+            "mov rsp, [r11 + {host}]",
+            "pop r15", "pop r14", "pop r13", "pop r12", "pop rbp", "pop rbx",
+            "ret",
+            thunk = sym beamrt_grow_stack_thunk,
+            after = const core::mem::offset_of!(GrowRegs, after),
+            host = const core::mem::offset_of!(GrowRegs, host_sp),
+            returned = const core::mem::offset_of!(GrowRegs, returned),
+        )
+    }
+
+    /// See the x86-64 form. `x18` belongs to the platform and is left alone.
+    #[cfg(target_arch = "aarch64")]
+    #[unsafe(naked)]
+    unsafe extern "C" fn call_grow_thunk(regs: *mut GrowRegs) {
+        core::arch::naked_asm!(
+            "stp x19, x20, [sp, #-96]!", "stp x21, x22, [sp, #16]", "stp x23, x24, [sp, #32]",
+            "stp x25, x26, [sp, #48]", "stp x27, x28, [sp, #64]", "stp x29, x30, [sp, #80]",
+            "mov x16, sp",
+            "str x16, [x0, #{host}]",
+            "ldr x16, [x0, #8*31]",
+            "mov sp, x16",
+            "str x0, [sp]",
+            "mov x16, x0",
+            "ldp x0, x1, [x16]", "ldp x2, x3, [x16, #8*2]", "ldp x4, x5, [x16, #8*4]", "ldp x6, x7, [x16, #8*6]",
+            "ldp x8, x9, [x16, #8*8]", "ldp x10, x11, [x16, #8*10]", "ldp x12, x13, [x16, #8*12]", "ldp x14, x15, [x16, #8*14]",
+            "ldp x19, x20, [x16, #8*19]", "ldp x21, x22, [x16, #8*21]", "ldp x23, x24, [x16, #8*23]",
+            "ldp x25, x26, [x16, #8*25]", "ldp x27, x28, [x16, #8*27]", "ldr x29, [x16, #8*29]",
+            "adr x30, 2f",
+            "b {thunk}",
+            // Elsewhere is not here: only the link leads to the store.
+            "brk #1",
+            "2:",
+            "ldr x16, [sp]",
+            "add x17, x16, #{after}",
+            "stp x0, x1, [x17]", "stp x2, x3, [x17, #8*2]", "stp x4, x5, [x17, #8*4]", "stp x6, x7, [x17, #8*6]",
+            "stp x19, x20, [x17, #8*19]", "stp x21, x22, [x17, #8*21]", "stp x23, x24, [x17, #8*23]",
+            "stp x25, x26, [x17, #8*25]", "stp x27, x28, [x17, #8*27]", "stp x29, x30, [x17, #8*29]",
+            "mov x0, sp",
+            "str x0, [x17, #8*31]",
+            "mov x0, #1",
+            "str x0, [x16, #{returned}]",
+            "ldr x0, [x16, #{host}]",
+            "mov sp, x0",
+            "ldp x21, x22, [sp, #16]", "ldp x23, x24, [sp, #32]", "ldp x25, x26, [sp, #48]",
+            "ldp x27, x28, [sp, #64]", "ldp x29, x30, [sp, #80]", "ldp x19, x20, [sp], #96",
+            "ret",
+            thunk = sym beamrt_grow_stack_thunk,
+            after = const core::mem::offset_of!(GrowRegs, after),
+            host = const core::mem::offset_of!(GrowRegs, host_sp),
+            returned = const core::mem::offset_of!(GrowRegs, returned),
+        )
+    }
+
+    /// The list `def <name> : List Nat := [..]` of a Lean file of the contract.
+    fn lean_list(file: &str, name: &str) -> Vec<usize> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../proofs/BeamcProofs/Sim/MachToIsa").join(file);
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let line = format!("def {name} : List Nat := [");
+        let (_, rest) = text.split_once(&line).unwrap_or_else(|| panic!("{file} has no `{line}`"));
+        rest.split_once(']').unwrap().0.split(',').map(|n| n.trim().parse().unwrap()).collect()
+    }
+
+    /// One call of the thunk: what `X86GrowThunk` / `A64GrowThunk` speak of, before and after.
+    #[derive(Clone)]
+    struct GrowCall {
+        regs: GrowRegs,
+        frame: u64,
+        /// `stack_lo + STACK_GUARD`.
+        lowest: u64,
+        /// `ProcessCtx`, the stack and the young heap: `(name, address, words)`.
+        before: Vec<(&'static str, usize, Vec<u64>)>,
+        after: Vec<(&'static str, usize, Vec<u64>)>,
+    }
+
+    /// The fields of the contract that do not hold of `call`, under their Lean names. `ret` needs no
+    /// test of its own: `call_grow_thunk` stores `returned` only at the return address it gave.
+    fn grow_violations(call: &GrowCall, kept: &[usize]) -> Vec<&'static str> {
+        let (before, after) = (&call.regs.before, &call.regs.after);
+        let limit = |memory: &[(&str, usize, Vec<u64>)]| memory[0].2[abi::CTX_OFF_STACK_LIMIT as usize / 8];
+        let mut wrong = Vec::new();
+        let mut field = |name, holds: bool| {
+            if !holds {
+                wrong.push(name)
+            }
+        };
+        field("ret", call.regs.returned == 1);
+        #[cfg(target_arch = "x86_64")]
+        field("sp", after[SP] == before[SP] + 8);
+        #[cfg(target_arch = "aarch64")]
+        {
+            field("sp", after[SP] == before[SP]);
+            field("lr", after[30] == before[beamc_core::abi_names::native_thunk::A64_GROW_LINK as usize]);
+        }
+        field("keep", kept.iter().all(|&r| after[r] == before[r]));
+        let words = [abi::CTX_OFF_STACK_LIMIT as usize / 8, abi::CTX_OFF_SAVED_SP as usize / 8];
+        let same = call.before.iter().zip(&call.after).all(|((name, _, a), (_, _, b))| {
+            a.len() == b.len() && (a == b || *name == "ctx" && (0..a.len()).all(|i| a[i] == b[i] || words.contains(&i)))
+        });
+        field("mem", same);
+        let (old, new) = (limit(&call.before), limit(&call.after));
+        field("lower", u128::from(new) + u128::from(call.frame).div_ceil(16) * 16 <= u128::from(old));
+        field("guard", call.lowest <= new);
+        wrong
+    }
+
+    /// R-GROW (`TCB_UNTESTED` `U-RT-CALLS`): the real grow thunk, called as compiled code calls it, does
+    /// what `X86GrowThunk` / `A64GrowThunk` (`X86GrowSite.lean`, `A64GrowMachEv.lean`) assume, field by
+    /// field, for every frame size the reservation can still give, up to the exact fit, from several
+    /// states of the stack. Without room the process ends instead (`STACK-EXIT`, `exports::stack_exhausted`).
+    #[test]
+    fn grow_thunk_meets_the_lean_contract() {
+        #[cfg(target_arch = "x86_64")]
+        let kept = lean_list("X86GrowSite.lean", "x86GrowKept");
+        #[cfg(target_arch = "aarch64")]
+        let kept = lean_list("A64GrowMachEv.lean", "a64GrowKept");
+        assert!(kept.len() >= 12);
+        let mut os_stack = vec![0u128; 4096];
+        let os_top = unsafe { os_stack.as_mut_ptr().add(os_stack.len()) as *mut u8 };
+        // As the scheduler leaves it: `call`'s return address is the only thing above the thunk's frame.
+        #[cfg(target_arch = "x86_64")]
+        let os_top = unsafe { os_top.sub(8) };
+        let reserve = 64 * 1024;
+        let mut p = crate::process::Process::new(
+            79,
+            crate::process::Entry::Compiled(0),
+            crate::process::MIN_HEAP_SIZE,
+            alloc_stack(reserve),
+        );
+        p.ctx.sched_os_sp = os_top;
+        let ctx = &mut p.ctx as *mut ProcessCtx;
+        let (lo, hi) = (p.stack_lo(), p.stack_hi() & !15);
+        // Words no call may change: a different one everywhere.
+        for (i, at) in (lo..hi).step_by(8).enumerate() {
+            unsafe { *(at as *mut u64) = 0x5aa5_0000_0000_0000 | i as u64 };
+        }
+        let lowest = lo + crate::exports::STACK_GUARD;
+        let heap = (p.ctx.heap_top as usize, p.ctx.heap_limit as usize);
+        assert!(heap.0 < heap.1);
+        let memory = || -> Vec<(&'static str, usize, Vec<u64>)> {
+            [("ctx", ctx as usize, core::mem::size_of::<ProcessCtx>() / 8), ("stack", lo, (hi - lo) / 8), ("heap", heap.0, (heap.1 - heap.0) / 8)]
+                .into_iter()
+                .map(|(name, at, words)| (name, at, unsafe { core::slice::from_raw_parts(at as *const u64, words) }.to_vec()))
+                .collect()
+        };
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut calls = 0;
+        let mut exact = 0;
+        let mut last = None;
+        for limit in [hi - 2048, hi - 8192, ((hi + lowest) / 2) & !15, lowest + 4096, lowest + 32, lowest + 16, lowest] {
+            let room = limit - lowest;
+            let frames = (0..=room).filter(|f| f % 8 == 0 || f % 16 == 1 || f % 16 == 15 || f + 24 >= room);
+            for frame in frames.filter(|f| f % 64 < 24 || f + 64 >= room) {
+                // A leaf's frame below the limit, a caller's above it: the thunk is entered with either.
+                let sp = if frame % 32 == 0 { limit + 64 } else { limit - 64 };
+                let mut regs = GrowRegs { before: [0; 32], after: [0; 32], host_sp: 0, returned: 0 };
+                for r in &mut regs.before {
+                    seed = seed.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+                    *r = seed;
+                }
+                regs.before[SP] = sp as u64;
+                #[cfg(target_arch = "x86_64")]
+                {
+                    regs.before[beamc_core::abi_names::native_thunk::X86_GROW_FRAME as usize] = frame as u64;
+                    regs.before[15] = ctx as u64;
+                }
+                #[cfg(target_arch = "aarch64")]
+                {
+                    regs.before[beamc_core::abi_names::native_thunk::A64_GROW_FRAME as usize] = frame as u64;
+                    regs.before[28] = ctx as u64;
+                }
+                unsafe { (*ctx).set_stack_limit(limit as *mut u64) };
+                // The two words `call_grow_thunk` itself puts on the stack, the same on every call.
+                let at = &mut regs as *mut GrowRegs;
+                let slots = sp..sp + 16;
+                let mut before = memory();
+                unsafe { call_grow_thunk(at) };
+                let after = memory();
+                for slot in slots.step_by(8) {
+                    let i = (slot - lo) / 8;
+                    before[1].2[i] = after[1].2[i];
+                    unsafe { *(slot as *mut u64) = 0x5aa5_0000_0000_0000 | i as u64 };
+                }
+                let call = GrowCall { regs: regs.clone(), frame: frame as u64, lowest: lowest as u64, before, after };
+                assert_eq!(grow_violations(&call, &kept), [""; 0], "frame {frame}, limit {limit:#x} of {lo:#x}..{hi:#x}");
+                calls += 1;
+                exact += usize::from(frame == room);
+                if frame == 64 {
+                    last = Some(call);
+                }
+            }
+        }
+        assert_eq!(exact, 7, "an exact fit in every state");
+        assert!(calls > 3000, "{calls} calls");
+
+        // One wrong thing at a time: that field, and no other, is reported.
+        let good = last.unwrap();
+        let reported = |change: &dyn Fn(&mut GrowCall)| {
+            let mut call = good.clone();
+            change(&mut call);
+            grow_violations(&call, &kept)
+        };
+        let limit_word = abi::CTX_OFF_STACK_LIMIT as usize / 8;
+        assert_eq!(reported(&|c| c.regs.returned = 0), ["ret"]);
+        assert_eq!(reported(&|c| c.regs.after[SP] += 8), ["sp"]);
+        #[cfg(target_arch = "aarch64")]
+        assert_eq!(reported(&|c| c.regs.after[30] ^= 4), ["lr"]);
+        for &r in &kept {
+            assert_eq!(reported(&|c| c.regs.after[r] ^= 1), ["keep"], "register {r}");
+        }
+        for (region, word) in [(0, abi::CTX_OFF_HEAP_TOP as usize / 8), (1, 0), (1, (hi - lo) / 8 - 1), (2, 0)] {
+            assert_eq!(reported(&|c| c.after[region].2[word] ^= 1), ["mem"], "word {word} of {}", good.after[region].0);
+        }
+        assert_eq!(reported(&|c| c.after[0].2[limit_word] = c.before[0].2[limit_word] - 32), ["lower"]);
+        assert_eq!(reported(&|c| c.after[0].2[limit_word] = c.lowest - 16), ["guard"]);
+        println!("grow thunk: {calls} calls, {exact} exact fits, {} registers kept", kept.len());
+        p.ctx.sched_os_sp = core::ptr::null_mut();
+        free_stack(p.stack.take().unwrap());
+    }
+
     #[test]
     fn apply_fun_thunk_resolves_cached_export_inline_without_os_switch() {
         use crate::exports::{fast_mfa, EXPORT_GENERATION};

@@ -930,7 +930,7 @@ crate::gc_thunk!(
 /// `frame <= LEAF_MAX_FRAME_NO_GROW` can omit prologue `GrowStack` checks without ever
 /// reaching `STACK_LOW_WATER` or the guard page.
 #[cfg(not(target_arch = "wasm32"))]
-const STACK_GUARD: usize = crate::asm_ctx::STACK_LOW_WATER + 4096;
+pub(crate) const STACK_GUARD: usize = crate::asm_ctx::STACK_LOW_WATER + 4096;
 #[cfg(not(target_arch = "wasm32"))]
 const _: () = assert!(
     STACK_GUARD
