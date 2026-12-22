@@ -486,14 +486,14 @@ theorem local_layout {World : Type} {runtime : Runtime World} {core : ssa.SsaPro
         exfalso
         apply notAny
         have same : text = "_" := Loader.str_eq_true "_" anyRun (by first | rfl | decide +kernel) rfl
-        rw [← same, ← textEq, ← List.getElem?_eq_getElem textIn, BeamcProofs.Ssa.cast_usize]
+        rw [← same, textEq, ← BeamcProofs.Ssa.cast_usize i, List.getElem?_eq_getElem textIn]
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte] at run
         obtain ⟨g, nameRead, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
         cases Result.ok_injective run
         obtain ⟨nameIn, nameEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ nameRead
         have mapped : site.lifted.input.mc.atom_map.val[i.val]? = some g := by
-          rw [← nameEq, ← List.getElem?_eq_getElem nameIn, BeamcProofs.Ssa.cast_usize]
+          rw [nameEq, ← BeamcProofs.Ssa.cast_usize i, List.getElem?_eq_getElem nameIn]
         have linkedName := LiftAtomSite.placement_atoms setting site mapped
         have nameIs : nameAtom = g.val := by
           have h : Frontend.atomId site.context.link site.context.module i.val = some nameAtom := by

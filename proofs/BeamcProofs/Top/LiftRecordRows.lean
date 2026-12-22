@@ -102,6 +102,7 @@ private theorem pushed_node {old new : alloc.vec.Vec ssa.LitNode} {node : ssa.Li
     have width : new.val.length = old.val.length + 1 := by rw [grown]; simp
     have : (1#usize : Usize).val = 1 := rfl
     simp only [alloc.vec.Vec.length] at e
+    simp at e
     omega
   refine ⟨grown ▸ List.prefix_append _ _, last.val, by rw [UScalar.cast_val_eq]; rfl, ?_⟩
   rw [grown, lastVal, List.getElem?_append_right (le_refl _)]
@@ -111,7 +112,7 @@ private theorem map_read {map : alloc.vec.Vec U32} {a : U32} {g : U32}
     (read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) map (UScalar.cast .Usize a) = ok g) :
     map.val[a.val]? = some g := by
   obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ read
-  rw [← List.getElem?_eq_getElem inside, BeamcProofs.Ssa.cast_usize]
+  rw [← BeamcProofs.Ssa.cast_usize a, List.getElem?_eq_getElem inside]
 
 theorem default_node_image {declared : Option beam.BeamArg} {mc : ssa.program.ModCtx}
     {old new : alloc.vec.Vec ssa.LitNode} {row : Option U32}
@@ -235,8 +236,8 @@ theorem lower_record_image {declared : beam.NativeRecordDef} {mc : ssa.program.M
             exact ⟨atom0, id0, mapped, by rw [(push_get atomPush).1 (by omega)]; exact atomAt,
               by rw [(push_get defaultPush).1 (by omega)]; exact idAt, default0.grow more⟩
           · obtain rfl : j = k.val := by omega
-            rw [List.getElem?_eq_getElem keyIn, keyEq] at keyAt
-            rw [List.getElem?_eq_getElem valueIn, valueEq] at valueAt
+            rw [List.getElem?_eq_getElem keyIn, ← keyEq] at keyAt
+            rw [List.getElem?_eq_getElem valueIn, ← valueEq] at valueAt
             obtain rfl := Option.some.inj keyAt
             obtain rfl := Option.some.inj valueAt
             exact ⟨atom, id, map_read atomRead, (push_get atomPush).2 atomsLen.symm,
@@ -255,8 +256,7 @@ theorem lower_record_image {declared : beam.NativeRecordDef} {mc : ssa.program.M
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) mc.atom_map
           (UScalar.cast .Usize declared.name_atom) = ok nameId →
         k.val = min declared.field_atoms.val.length declared.field_defaults.val.length →
-        out = (.Ok { mod_atom := mc.mod_atom, name_atom := nameId, exported := declared.exported,
-          field_atoms := atoms, field_defaults := defaults }, pool) →
+        out = (.Ok ⟨mc.mod_atom, nameId, declared.exported, atoms, defaults⟩, pool) →
         old.val <+: out.2.val ∧ RowOf mc.mod_atom mc.atom_map.val out.2.val declared row := by
       intro nameId nameRead ended e
       subst e
@@ -358,7 +358,7 @@ theorem lower_module_records_image {m : beam.BeamModule} {mc : ssa.program.ModCt
           · obtain ⟨row0, rowAt, image0⟩ := image j declared' before found
             exact ⟨row0, by rw [List.getElem?_append_left (by omega)]; exact rowAt, image0.grow more⟩
           · obtain rfl : j = k.val := by omega
-            rw [List.getElem?_eq_getElem inside, declaredEq] at found
+            rw [List.getElem?_eq_getElem inside, ← declaredEq] at found
             obtain rfl := Option.some.inj found
             exact ⟨row, by rw [List.getElem?_append_right (by omega), width]; simp, rowImage⟩
     · cases Result.ok_injective step
@@ -473,7 +473,7 @@ theorem resolve_tables_image {prog : BeamcCore.Lift.beam.BeamProgram} {exports d
             rw [Slice.set_val_eq, List.getElem?_set_ne (by omega)]
             exact ctxAt
           · obtain rfl : k = mi.val := by omega
-            rw [List.getElem?_eq_getElem moduleIn, moduleEq] at found
+            rw [List.getElem?_eq_getElem moduleIn, ← moduleEq] at found
             obtain rfl := Option.some.inj found
             refine ⟨ctx', part, ?_, by rw [List.getElem?_append_right (by omega), width]; simp, ?_⟩
             · rw [Slice.set_val_eq, List.getElem?_set_self ctxIn]

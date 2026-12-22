@@ -183,21 +183,21 @@ private theorem opne {a b c : U16} (h : a = b) (d : b ≠ c) : ¬ a = c := by rw
 
 /-- The operand check of `check_bounds` at a bound of 255: position `pos` holds an unsigned at most 255. -/
 local macro "bounded_operand" h:ident : tactic => `(tactic|
-  (obtain ⟨ba, hba, $h:ident⟩ := (bind_eq_ok _ _ _).mp $h:ident
+  (obtain ⟨ba, hba, checked⟩ := (bind_eq_ok _ _ _).mp $h:ident
    obtain ⟨inside, equal⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hba
-   cases ba
-   case Unsigned v =>
-     try dsimp only at $h:ident
-     split at $h:ident
+   cases ba with
+   | Unsigned v =>
+     try dsimp only at checked
+     split at checked
      · rename_i small
-       exact ⟨v, by rw [← equal]; exact List.getElem?_eq_getElem inside, small⟩
-     · obtain ⟨_, -, $h:ident⟩ := (bind_eq_ok _ _ _).mp $h:ident
-       obtain ⟨_, -, $h:ident⟩ := (bind_eq_ok _ _ _).mp $h:ident
-       cases Result.ok_injective $h:ident
-   all_goals
-     obtain ⟨_, -, $h:ident⟩ := (bind_eq_ok _ _ _).mp $h:ident
-     obtain ⟨_, -, $h:ident⟩ := (bind_eq_ok _ _ _).mp $h:ident
-     cases Result.ok_injective $h:ident))
+       exact ⟨v, by rw [equal]; exact List.getElem?_eq_getElem inside, small⟩
+     · obtain ⟨_, -, checked⟩ := (bind_eq_ok _ _ _).mp checked
+       obtain ⟨_, -, checked⟩ := (bind_eq_ok _ _ _).mp checked
+       cases Result.ok_injective checked
+   | _ =>
+     obtain ⟨_, -, checked⟩ := (bind_eq_ok _ _ _).mp checked
+     obtain ⟨_, -, checked⟩ := (bind_eq_ok _ _ _).mp checked
+     cases Result.ok_injective checked))
 
 open beamc_core.beam.opcodes in
 /-- The arity operand of a call is an unsigned at most 255. -/
