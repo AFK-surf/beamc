@@ -102,6 +102,9 @@ pub const ERR_PACKED_MFA_NONTAIL: u16 = 24;
 /// and the runtime row (`MachEv.RowSat`) do not account for. On x86-64 the roles cover every GPR and
 /// XMM register, so selection never emits one (BAR-NC-KEEP, lead 12-20 14:25).
 pub const ERR_REG_ROLE: u16 = 25;
+/// The packed-MFA resolver's tail call to a target that is not an admitted builtin: the model
+/// answers `undef` or the export's entry there, not the source call's BIF (RULES (d)); refused.
+pub const ERR_PACKED_MFA_TAIL: u16 = 26;
 
 /// A short name of refusal `c` (census tables).
 pub fn err_name(c: u16) -> &'static str {
@@ -128,6 +131,7 @@ pub fn err_name(c: u16) -> &'static str {
         ERR_BIFCMP_EXACT => "bifcmp-exact-not-constant",
         ERR_FRAME => "frame-unpaired",
         ERR_PACKED_MFA_NONTAIL => "packed-mfa-nontail-export",
+        ERR_PACKED_MFA_TAIL => "packed-mfa-tail-not-admitted",
         ERR_REG_ROLE => "write-outside-reg-roles",
         _ => "op",
     }
@@ -1524,6 +1528,12 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             Ok(Op::Step(StepKind::Float, one(Write { loc: Loc::Flags, val: fl })))
         }
         MachOp::CmpRI { a, imm } => {
+            // The resolver's failure check (E2-APPLYMFA-RESTATE) is part of the call its barrier
+            // stands for, as the folded `Jcc` and the `CallInd` are: no step. The barrier leaves
+            // the flags unknown (`call_clobbers`), as the machine does after the `CallInd`.
+            if after_packed_resolver(mf, pos) && resolver_call_at(p, mf, pos - 1) {
+                return Ok(Op::Goto(pos + 1));
+            }
             let x = reg(p, ar, *a, s);
             let y = ar.imm(*imm as i64 as u64);
             let fl = ar.intern(Node::Sub(x, y));
@@ -1652,6 +1662,14 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                     Some(x) => x,
                     None => (0, 0, 0),
                 };
+                if !admitted_builtin(atoms, m, f, n) {
+                    return Err(ERR_PACKED_MFA_TAIL);
+                }
+                // Its `FrameExit` leaves the function's own frame, as a plain one does (`ERR_FRAME`), so
+                // the tail jump runs at the entry stack pointer.
+                if !own_frame_exit(mf, pos + 3, s) {
+                    return Err(ERR_FRAME);
+                }
                 let args = xreg_words(ar, n)?;
                 let r0 = p.ri.rets[0] as u32;
                 let ws = call_clobbers(p, ar, &[r0]);
@@ -1691,7 +1709,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             // runs inside the resolver, collecting under the resolver's safepoint, and the
             // `CallInd` goes to `beamc_xret`. An export (its callee runs at the `CallInd`) or an
             // unknown target (`undef`): refused.
-            if (m as usize) >= atoms.len() || (f as usize) >= atoms.len() || !crate::mach_verify::linear::table::f0_builtin(&atoms[m as usize], &atoms[f as usize], n as usize) {
+            if !admitted_builtin(atoms, m, f, n) {
                 return Err(ERR_PACKED_MFA_NONTAIL);
             }
             let args = xreg_words(ar, n)?;
@@ -1801,6 +1819,34 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         // pattern (`CallRt sym ⇒ Barrier{row}`).
         MachOp::CallRt { sym, .. } => rt_row_call(p, mf, sigs, ar, pos, s, *sym),
         _ => Err(ERR_OP),
+    }
+}
+
+/// Op `at` is a `FrameExit` of the function's frame, at stack offset `-frame_size` (`sp`).
+fn own_frame_exit(mf: &PhysMachFunction, at: usize, sp: i64) -> bool {
+    match mf.ops[at] {
+        MachOp::FrameExit { frame } => frame == mf.frame_size && sp == -(mf.frame_size as i64),
+        _ => false,
+    }
+}
+
+/// `m:f/n` (atom indices) is a builtin of the admitted table (`f0_builtin`).
+fn admitted_builtin(atoms: &[String], m: u32, f: u32, n: u32) -> bool {
+    if (m as usize) >= atoms.len() || (f as usize) >= atoms.len() {
+        false
+    } else {
+        crate::mach_verify::linear::table::f0_builtin(&atoms[m as usize], &atoms[f as usize], n as usize)
+    }
+}
+
+/// Is `ops[pos - 1]` the packed-MFA resolver?
+fn after_packed_resolver(mf: &PhysMachFunction, pos: usize) -> bool {
+    if pos == 0 {
+        return false;
+    }
+    match mf.ops[pos - 1] {
+        MachOp::CallFunc { func, .. } => func == THUNK_APPLY_MFA_PACKED,
+        _ => false,
     }
 }
 
@@ -2750,7 +2796,8 @@ mod tests {
     #[test]
     fn tail_mfa_reloads_the_saved_csrs_before_its_end() {
         let nv = TERM_THE_NON_VALUE;
-        let packed: u64 = 1 | (2 << 16);
+        // `erlang:display/1`.
+        let packed: u64 = (1 << 16) | (1 << 32);
         let ops = alloc::vec![
             MachOp::FrameEnter { frame: 32 },
             MachOp::MovRI { dst: 6, imm: packed },
@@ -2767,7 +2814,7 @@ mod tests {
         let mut m = mf(ops, 32, 1, alloc::vec![MachSafepoint { line: 0, roots: Vec::new() }]);
         m.saved_csr_mask = 0b011;
         let mut ar = Arena::new();
-        let out = produce(&mut ar, &m, Target::LinuxX86_64, 1, &[], &[]).unwrap();
+        let out = produce(&mut ar, &m, Target::LinuxX86_64, 1, &[], &mfa_atoms()).unwrap();
         let seg = &out.segs[0];
         let k = kinds(seg);
         let n = k.len();
@@ -2782,6 +2829,20 @@ mod tests {
         let rbp = ar.intern(in_mem(s8, 8));
         assert!(reload.writes.contains(&Write { loc: Loc::Reg(3), val: rbx }));
         assert!(reload.writes.contains(&Write { loc: Loc::Reg(5), val: rbp }));
+        // The tail's `FrameExit` of another size, or with no frame entered: refused.
+        let run = |m: &PhysMachFunction| produce(&mut Arena::new(), m, Target::LinuxX86_64, 1, &[], &mfa_atoms());
+        let mut other_size = m.clone();
+        other_size.ops[5] = MachOp::FrameExit { frame: 16 };
+        assert!(matches!(run(&other_size), Err(ERR_FRAME)));
+        let mut not_entered = m.clone();
+        not_entered.ops[0] = MachOp::MovRI { dst: 1, imm: 0 };
+        assert!(run(&not_entered).is_err());
+        // A target that is not an admitted builtin (`m:f/1`, or an atom outside the table): refused.
+        for other in [2 | (3 << 16) | (1 << 32), 9 | (1 << 16) | (1 << 32)] {
+            m.ops[1] = MachOp::MovRI { dst: 6, imm: other };
+            let r = produce(&mut Arena::new(), &m, Target::LinuxX86_64, 1, &[], &mfa_atoms());
+            assert!(matches!(r, Err(ERR_PACKED_MFA_TAIL)));
+        }
     }
 
     /// The non-tail packed-MFA resolver outside its call shape (`ApplyMfaPacked` then `CallInd`
@@ -2914,6 +2975,22 @@ mod tests {
         let mut two = builtin_call();
         two.extend(builtin_call());
         assert_eq!(barrier_ops(&run_atoms(&dyn_fn(two)).unwrap().segs[0]), alloc::vec![B_CALL_BIF, B_CALL_BIF]);
+    }
+
+    /// The resolver's `CmpRI cret, 0` adds no step (the machine compares the resolver's answer, not
+    /// the call's result): the barrier leaves the flags unknown, and the next step is the call's own
+    /// exception check, after the `CallInd`.
+    #[test]
+    fn the_resolver_check_adds_no_step() {
+        let mut ar = Arena::new();
+        let out = produce(&mut ar, &dyn_fn(builtin_call()), Target::LinuxX86_64, 1, &[(1, 1)], &mfa_atoms()).unwrap();
+        let seg = &out.segs[0];
+        let b = seg.steps.iter().position(|st| matches!(st.kind, StepKind::Barrier { .. })).unwrap();
+        assert!(seg.steps[b].writes.contains(&flags_none()));
+        let next = &seg.steps[seg.steps[b].next as usize].writes;
+        assert!(next.len() == 1 && next[0].loc == Loc::Flags);
+        let nv = ar.imm(TERM_THE_NON_VALUE);
+        assert!(matches!(ar.get(next[0].val), Node::Sub(_, k) if k == nv));
     }
 
     /// An export (`m:f/2`) or an atom outside the table: refused (its callee runs at the
