@@ -1411,6 +1411,7 @@ impl FnLift {
             return None;
         }
         // These BIFs succeed on every value of the required input type.
+        // `bnot` does not: at the bignum limit it raises `system_limit`.
         let name = input.m.atoms[b.fun_atom as usize].as_str();
         let (pos, ty) = if args.len() == 1 {
             let ty = if name == "map_size" {
@@ -1423,8 +1424,6 @@ impl FnLift {
                 TY_BITSTR
             } else if name == "round" || name == "trunc" || name == "ceil" || name == "floor" {
                 TY_NUMBER
-            } else if name == "bnot" {
-                TY_INT
             } else {
                 return None;
             };

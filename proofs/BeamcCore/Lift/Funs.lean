@@ -30136,27 +30136,7 @@ def ssa.lift.FnLift.bif_operand_type
                               =>
                               core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
                                 (Std.U32 × Std.U16) residual
-                          else
-                            let b11 ←
-                              Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr
-                                "bnot")
-                            if b11
-                            then
-                              let ty ← ssa.lift.TY_INT
-                              let arg ← Slice.index_usize args 0#usize
-                              let o1 ← ssa.lift.FnLift.rid self arg
-                              let cf1 ←
-                                core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                                  o1
-                              match cf1 with
-                              | core.ops.control_flow.ControlFlow.Continue val1
-                                =>
-                                ok (some (val1, ty))
-                              | core.ops.control_flow.ControlFlow.Break
-                                residual =>
-                                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                                  (Std.U32 × Std.U16) residual
-                            else ok none
+                          else ok none
       else
         let i5 := Slice.len args
         if i5 = 2#usize
