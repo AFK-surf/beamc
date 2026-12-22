@@ -271,10 +271,9 @@ theorem part_answers {core : ssa.SsaProgram} {ctx : Frontend.Context} {modAtom :
       refine ⟨_, ?_, target⟩
       unfold Frontend.Context.layoutNamed
       rw [decl]
-      simp only [Option.bind_eq_bind, Option.bind_some]
-      have source' := source
-      simp only [Option.bind_eq_bind, Option.bind_some] at source'
-      rw [source']
+      refine (congrArg (fun found => Option.bind found fun defaults => some
+        (⟨ctx.modAtom, N, if a.exported then .exportedFields else .privateFields, defaults⟩ : RecordLayout))
+        source).trans ?_
       simp [here]
   · rw [if_neg here]
     have missing : part.find? (isRow M N) = none := by
@@ -430,6 +429,7 @@ theorem external_layout {World : Type} {runtime : Runtime World} {core : ssa.Ssa
       simp only [value, Option.map_some]
   · intro own
     obtain ⟨k, atK, ctxOf⟩ := site.contextOrigin _ setting.prog
+    have atK : real.beam.modules.val[k]? = some site.lifted.input.m := atK
     have inside := (List.getElem?_eq_some_iff.mp atK).1
     -- no other module has this module's atom: the atoms are the modules' names
     have nameOf : ∀ (j : Nat) m ctx, real.beam.modules.val[j]? = some m →

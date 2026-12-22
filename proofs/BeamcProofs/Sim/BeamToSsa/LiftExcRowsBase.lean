@@ -128,6 +128,14 @@ theorem record_update_instr {dst : ssa.ValId} {args : alloc.vec.Vec ssa.ValId} {
   rw [result_primitive made]
   rfl
 
+/-- The same read off the row the lifter takes apart to set its edge. -/
+theorem record_update_op {dst : ssa.ValId} {args : alloc.vec.Vec ssa.ValId} {size : U32}
+    {idxs : alloc.vec.Vec U32} {inplace : Bool} {dsts args' : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp}
+    {fail : Option ssa.BlockId}
+    (made : ssa.lift.record_update_instr dst args size idxs inplace = ok (.Prim dsts op args' fail)) :
+    excOp op = false :=
+  record_update_instr made
+
 theorem bitstring_create_instr {dst : ssa.ValId} {args : alloc.vec.Vec ssa.ValId} {fail : Option ssa.BlockId}
     {unit : U32} {segments : alloc.vec.Vec ssa.BsSegment} {ins : ssa.SsaInstr}
     (made : ssa.lift.bitstring_create_instr dst args fail unit segments = ok ins) : isExc ins = false := by
@@ -565,6 +573,7 @@ macro_rules
     | exact Made.cons_element_instr (by assumption)
     | exact Made.map_put_instr (by assumption)
     | exact Made.record_update_instr (by assumption)
+    | exact Made.record_update_op (by assumption)
     | exact Made.bitstring_create_instr (by assumption)
     | exact Made.bif_instr (by assumption)
     | exact Made.make_fun_instr (by assumption)
