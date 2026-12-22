@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.SrcToNext
 import BeamcProofs.CertCheck.WalkRecord
 import BeamcProofs.CertCheck.CutInv0
+import BeamcProofs.CertCheck.FinishBarrierWalk
 import BeamcProofs.RouteB.Checker.OkEpoch
 
 /-!
@@ -140,10 +141,8 @@ theorem src_sync_facts {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
             (.inr ⟨sb, bu, fr, ⟨rfl, hbk, hbu, hsb, ⟨arm, harm, hfr⟩, chR, rfl⟩⟩)⟩
     have okS := arOK_down frE finE
     have hsyn := pB.1.trans pS.1
-    refine ⟨okS, (pB.2.trans pS.2).2 okS.1 ?_, hsyn.1, hsyn.2 h0⟩
-    have := okS.2.1
-    simp only [absArena, List.length_map] at this
-    omega
+    exact ⟨okS, BeamcProofs.SsaSym.Ext.ext_prefix ((pB.2.trans pS.2).2 okS.1 (by have := okS.2.1; omega)),
+      hsyn.1, hsyn.2 h0⟩
 
 /-! ## The target walk's side -/
 
@@ -218,7 +217,6 @@ theorem tgt_event_nextBar {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_veri
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> rw [← Result.ok_injective h]
   | Gc _ =>
-    try simp only at h
     peel_bind h
     peel_bind h
     peel_bind h as l
@@ -243,7 +241,7 @@ theorem WalkRun.nextBar {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
 
 /-- **The rest of the path's target walk**: from the walk's state `y` (index `i`) to its `End`, whose
 record is the src walk's log. The record at `y` is well formed for `y`'s epoch (`RecOk`). -/
-theorem tgt_rest (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize}
+theorem tgt_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
@@ -311,7 +309,7 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
         (∀ now, certcheck_mach.path_check.lits_at psS st.epoch = ok now → now.v.val = psT.lits.v.val) ∧
         ∀ stp lit pol, certcheck_mach.path_check.lit_ep_of psS stp = ok (some (lit, pol, st.epoch)) →
           (lit, pol) ∈ psT.lits.v.val := by
-  obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, preE, rk, hnb⟩ := tgt_rest R gcG ht hy hs
+  obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, preE, rk, hnb⟩ := tgt_rest R ht hy hs
   have hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)) (y, psT)
       ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
@@ -400,7 +398,8 @@ theorem ok_at_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
     {Zn : BeamcProofs.CertCheck.Region.Zones} {RT : Reads} {hv : BeamcProofs.Sim.HeapView}
     {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
-    {npin : Nat → Option (BitVec 64)} {entryCsr : Nat → BitVec 64} {sp ctx : BitVec 64} {Y : Syms}
+    {npin : Nat → Option (BitVec 64)} {entryCsr : Nat → BitVec 64} {sp ctx : BitVec 64}
+    {Y : BeamcProofs.CertCheck.Walk.Syms}
     (coh : CohAtW Zn RT hv cm ma vn npin psT.lits entryCsr sp ctx Y (ar, st)) (fa : Facts ar)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
     -- the src walk at the sync point
