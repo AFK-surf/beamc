@@ -1,5 +1,5 @@
 import BeamcProofs.CertCheck.BranchEvent
-import BeamcProofs.CertCheck.SrcBarRow
+import BeamcProofs.CertCheck.SrcBarPart
 import BeamcProofs.CertCheck.CutEventBarrier
 import BeamcProofs.CertCheck.PendBifCmp
 import BeamcProofs.CertCheck.FrameKept
@@ -11,6 +11,7 @@ import BeamcProofs.CertCheck.FrameKept
   epoch (`GcTgt`) and `srcPart_gc`.
 * `pend_gc_step`: the pending results stay out of the state at a collection step.
 * `gcTgt_step`, `gcTgt_bifcmp`: `GcTgt` at the two steps, from the machine's half.
+* `invBody_event_barrier`: a barrier, from its source half (`srcPart_barrier`) and its target half (`BarTgt`).
 * `event_cases`: an accepted event that restarts the walk is a barrier, a collection or a branch: a path's
   end does not restart it, and a produced segment has no failure test.
 -/
@@ -285,5 +286,99 @@ theorem event_cases {s : opt_verify.seg.Segment} {ar ar2 : BeamcCore.Opt.ssa_sym
     unfold certcheck_mach.path_check.tgt_event at h
     have e := Result.ok_injective h
     simp at e
+
+/-! ## The barrier, both sides -/
+
+open Classical in
+/-- The pins after a barrier: the pending results keep theirs (`fz` pins the call's fresh results among
+them), and a node a register of the new state holds takes that register's word: so a tail BIF's result, a
+`Fresh` node in the return register, is pinned to the returned word (`LeftWord`). -/
+noncomputable def barPin (ps' : certcheck_mach.path_check.P) (npin fz : Nat → Option (BitVec 64))
+    (st2 : certcheck_mach.MState) (R' : Reads) (x : Nat) : Option (BitVec 64) :=
+  if Pend ps' x then (npin x).or (fz x)
+  else if h : ∃ r, RegHolds st2 r x then some (R'.reg (Classical.choose h)) else none
+
+/-- A node held by register `r` is pinned to its word. -/
+theorem barPin_forced {ps' : certcheck_mach.path_check.P} {npin fz : Nat → Option (BitVec 64)}
+    {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st2 : certcheck_mach.MState} {R' : Reads}
+    {Zn' : BeamcProofs.CertCheck.Region.Zones} (sia : BeamcProofs.CertCheck.Walk.InArena (ar2, st2)) :
+    ∀ x w, ¬ Pend ps' x → barPin ps' npin fz st2 R' x = some w →
+      BeamcProofs.CertCheck.Walk.Forced Zn' R' (ar2, st2) x w := by
+  intro x w hp h
+  unfold barPin at h
+  rw [if_neg hp] at h
+  split at h
+  · rename_i hr
+    have hs := Classical.choose_spec hr
+    cases h
+    exact ⟨sia.1.2.1 _ _ hs, fun E ρ φ hc => (hc.hm.regs _ _ hs).symm⟩
+  · cases h
+
+/-- **The target's half of a barrier event**: from every valuation of the walk at the barrier, the call's
+collection as `CPrem` asks (`P'` the environment of the epoch it opens), the new zones the machine's. -/
+def BarTgt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
+    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
+    (σt σt' : BeamcProofs.Sim.MachEv.State World) (seg : opt_verify.seg.Segment)
+    (y y' : BeamcProofs.RouteB.Checker.Walk.WState) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (st : certcheck_mach.MState) (cur : certcheck_mach.Cursor) (step : Std.U32)
+    (psT ps' : certcheck_mach.path_check.P) : Prop :=
+  ∀ Zn vn npin, CohAtP (CutEnv X entryCsr pin ma y psT) Zn (Reads.ofState σt.m)
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) cm ma vn npin psT.lits (ar, st) →
+    BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn →
+    ∃ Zn' fz, BeamcProofs.CertCheck.EventBarrier.CPrem (Zn := Zn)
+        (hv := BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (Pend ps') (Reads.ofState σt.m)
+        (Reads.ofState σt'.m) Zn' (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') ma vn npin fz ps'.lits ar
+        seg st psT cur step y'.1 y'.2.1 y'.2.2.1 (CutEnv X entryCsr pin ma y psT) (CutEnv X entryCsr pin ma y' ps') ∧
+      BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn'
+
+/-- **`StepSrc.event` at a barrier**, from its two halves: the source's (`src`, `srcPart_barrier`'s
+conclusion for every valuation) and the target's (`tgt`). -/
+theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryCsr : Nat → BitVec 64}
+    {pin : EntryPin} {c : Nat} {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {W : SegCalls}
+    {σs σs' : State World} {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT ps' : certcheck_mach.path_check.P}
+    {seg : opt_verify.seg.Segment} {choices : Slice Std.U32}
+    {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
+    {cur cur2 : certcheck_mach.Cursor} {step op imm args} (gcG : GcGrows)
+    (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter seg choices y (ar, st, cur, .Barrier step op imm args, false))
+    (hte : certcheck_mach.path_check.tgt_event ar seg st psT cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) (fa : Facts ar2)
+    (sia : BeamcProofs.CertCheck.Walk.InArena (ar2, st2))
+    (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar))
+    (nnv2 : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2))
+    (tgt : BarTgt X entryCsr pin (cm pi) (ma pi) σt σt' seg y
+      (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ar st cur step psT ps')
+    (src : ∀ Zn vn npin fz, CohAtP (CutEnv X entryCsr pin (ma pi) y psT) Zn (Reads.ofState σt.m)
+        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin psT.lits (y.1, y.2.1) →
+      AliveIn y.1 psT y.2.1.epoch →
+      SrcPart X c σs pi ci ar0 w0 psT vn (pw pi) y.2.1.epoch.val
+        (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) →
+      SrcPart X c σs' pi ci ar0 w0 ps' vn (pw pi) st2.epoch.val
+        (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
+          (barPin ps' npin fz st2 (Reads.ofState σt'.m))))
+    (pf : PendFree ps' ps'.lits (ar2, st2)) (al : AliveIn ar2 ps' st2.epoch)
+    (hctx : σt'.proc.ctxAddr = σt.proc.ctxAddr)
+    (tpc : TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) :
+    InvBody X entryCsr pin c cm ma pw W σs' σt' pi ci ar0 w0
+      (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' := by
+  obtain ⟨Zn, vn, npin, hco, hzi, hpx, hpp, ⟨-, hal⟩, hsrc, -⟩ := hb
+  have gEv : BeamcProofs.CertCheck.Walk.Grow (ar, st) (ar2, st2) :=
+    tgt_event_grow (fun _ _ _ _ _ _ _ _ _ _ h => finishBarrier_grow bgc h) hte
+  have faR : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa
+  have pre : y.1.nodes.val <+: ar.nodes.val :=
+    rtg_grow (Reads.ofState σt.m) gcG
+      (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
+      (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
+  have coh' := stop_coh (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _) hi faR nnv hco
+  obtain ⟨Zn', fz, prem, hzi'⟩ := tgt Zn vn npin coh' hzi
+  exact invBody_event_barrier_c bgc hte (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _)
+    coh' fa sia nnv2 fz prem (hpp.keep pre fun _ _ => rfl)
+    (npin' := barPin ps' npin fz st2 (Reads.ofState σt'.m)) (fun x hx => by unfold barPin; rw [if_pos hx])
+    (barPin_forced sia) (src Zn vn npin fz hco hal hsrc) pf al hzi'
+    (hpx.trans hctx.symm) tpc
 
 end BeamcProofs.CertCheck.CutWalk
