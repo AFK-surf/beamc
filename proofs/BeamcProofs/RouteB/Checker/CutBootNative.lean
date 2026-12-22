@@ -57,9 +57,9 @@ theorem bootCtxArgs_of_fits {arch : Arch} {abi : Abi} {prog : Prog} {s0 : State 
 at its `argWord`, which past the argument registers is the `ctx` x-register word for the first
 `xRegs` arguments there; so a call with at most `|cArgs| + xRegs` arguments has its `ctx`-word
 arguments represented. -/
-theorem bootCtxArgs_of_bootOk {arch : Arch} {abi : Abi} {prog : Prog} {s0 : State W}
+theorem bootCtxArgs_of_bootOk {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W} {s0 : State W}
     {fc : BeamcProofs.Sim.MachRel.FuncCert} {process : Process W} {args : List FullVal}
-    (boot : BeamcProofs.Sim.F0.BootOk arch abi prog s0 fc process args)
+    (boot : BeamcProofs.Sim.F0.BootOk arch abi prog runtime s0 fc process args)
     (hfit : args.length ≤ arch.cArgs.length + abi.xRegs) :
     BootCtxArgs arch abi prog s0 fc args := by
   intro j id v hid hj hv

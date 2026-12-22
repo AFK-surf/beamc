@@ -40,7 +40,7 @@ cut contract of `X_g` with the source's initial state. -/
 def BootX (P : WProg World) (mabi : MachEv.Abi) (cert : MachRel.Cert) : Prop :=
   ∀ (g : Nat) (s0 : MachEv.State World) (fc : MachRel.FuncCert) (process : Process World)
     (args : List FullVal), g < P.nfun → MachEv.Init P.arch mabi P.prog g s0 →
-    cert.funcs g = some fc → Sim.F0.BootOk P.arch mabi P.prog s0 fc process args →
+    cert.funcs g = some fc → Sim.F0.BootOk P.arch mabi P.prog P.runtime s0 fc process args →
     SafeFrom (FullSsa.step P.runtime P.code) (State.initial ⟨fc.modAtom, fc.base⟩ process args) →
     ∃ e eC pin, CutContract (P.X g) eC pin e (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0
 
@@ -53,7 +53,7 @@ def BootObW (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
   ∀ (k : Nat × Nat) (s0 : MachEv.State World) (f : Nat) (fc : MachRel.FuncCert)
     (process : Process World) (args : List FullVal), R.T.st k.1 = s0 → R.Cut k.1 → f < P.nfun →
     MachEv.Init P.arch mabi P.prog f s0 → cert.funcs s0.func = some fc →
-    Sim.F0.BootOk P.arch mabi P.prog s0 fc process args →
+    Sim.F0.BootOk P.arch mabi P.prog P.runtime s0 fc process args →
     SafeFrom (FullSsa.step P.runtime P.code) (State.initial ⟨fc.modAtom, fc.base⟩ process args) →
     Stack [] (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 →
     ∃ x, RelI (wholeChecked P mabi R Stack) x (State.initial ⟨fc.modAtom, fc.base⟩ process args) k

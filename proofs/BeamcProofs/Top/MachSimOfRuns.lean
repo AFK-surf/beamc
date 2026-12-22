@@ -30,15 +30,15 @@ entry. -/
 theorem machSimAtBoot_of_runs {i : MachEvInst} {guard : MachEv.State World → Prop} {st : Stages}
     {runtime : Runtime World} {lowered : FullSsa.Program}
     (runs : ∀ call (process : Process World) s0, MachBoot i st call process s0 → ∀ point,
-      call.entry lowered = some point →
+      call.entry lowered = some point → runtime.ArrivalsOk i.prog.f0Adm →
       SafeFrom (FullSsa.step runtime lowered) (State.initial point process call.args) →
       RunFacts (MachEvStep i.arch i.abi i.prog (i.tbl World) runtime)
         (Ends i.arch i.abi i.prog (i.tbl World)) (resumeStep (FullSsa.step runtime lowered))
         guard (MidStop i.arch i.abi i.prog (i.tbl World)) s0
         (State.initial point process call.args)) :
     MachSimAtBoot i guard st runtime lowered := by
-  intro call process s0 boot point entered safe
-  obtain ⟨hop, h0, hg, hd⟩ := hopOfRuns _ _ _ _ _ _ _ (runs call process s0 boot point entered safe)
+  intro call process s0 boot point entered one safe
+  obtain ⟨hop, h0, hg, hd⟩ := hopOfRuns _ _ _ _ _ _ _ (runs call process s0 boot point entered one safe)
   refine ⟨hop, h0, hg, fun r h1 h2 h3 => ?_⟩
   obtain ⟨k, tr, m', p, s⟩ := hd r h1 h2 h3
   exact ⟨k, tr, m', p.toSegment, stuck_of_resumeStep s⟩

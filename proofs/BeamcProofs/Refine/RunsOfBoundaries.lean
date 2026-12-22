@@ -16,8 +16,8 @@ is `MacroSteps` and `Resettles`:
    the source at the boundary before it;
 4. `MacroSteps.noEnds`: no end at a position inside a macro step that has emitted.
 
-Where every emitting step ends at a boundary, 2 and 4 are vacuous (`Boundaries.quiet_of_emit`); they
-are for the steps where it does not (a tail `ApplyMfa`: `FrameExit; TailJmpInd` after the resolver).
+2 and 4 are for the steps that emit and do not end at a boundary: `ApplyMfa`'s resolver, whose result
+the walk places only at the `CallInd` (a tail call: `FrameExit; TailJmpInd`) after it.
 -/
 
 namespace BeamcProofs.Top
@@ -94,27 +94,6 @@ def Resettles (fam : ∀ τ : Traj edge s0, Boundaries ends step σ0 τ) : Prop 
   ∀ (τ : Traj edge s0) {k j}, (fam τ).Last k j → InLen τ.len j → ¬ Quiet τ k j →
     ∃ (τ' : Traj edge s0) (k' : Nat), InLen τ'.len k' ∧ (fam τ').B k' ∧
       eraseInternalEvents (runEvents τ'.ev k') = eraseInternalEvents (runEvents τ.ev j)
-
-/-- **A run whose every emitting step ends at a boundary** has emitted nothing inside a macro step:
-2 and 4 hold of it vacuously. -/
-theorem Boundaries.quiet_of_emit (D : Boundaries ends step σ0 τ)
-    (emit : ∀ i, InLen τ.len (i + 1) → eraseInternalEvents (τ.ev i) ≠ [] → D.B (i + 1))
-    {k j : Nat} (h : D.Last k j) (hin : InLen τ.len j) : Quiet τ k j := by
-  have go : ∀ d, k + d ≤ j → Quiet τ k (k + d) := by
-    intro d
-    induction d with
-    | zero => intro _; rfl
-    | succ d ih =>
-      intro hd
-      have hs : eraseInternalEvents (τ.ev (k + d)) = [] := by
-        by_contra hne
-        exact h.2.2 (k + d + 1) (by omega) (by omega) (emit (k + d) (hin.le (by omega)) hne)
-      have h1 := ih (by omega)
-      unfold Quiet at h1 ⊢
-      rw [← Nat.add_assoc, runEvents_succ, eraseInternalEvents_append, hs, List.append_nil]
-      exact h1
-  have := go (j - k) (by have := h.1; omega)
-  rwa [show k + (j - k) = j by have := h.1; omega] at this
 
 theorem Boundaries.exists_last (D : Boundaries ends step σ0 τ) : ∀ j, ∃ k, D.Last k j
   | 0 => ⟨0, Nat.le_refl _, D.zero, fun i h1 h2 => by omega⟩

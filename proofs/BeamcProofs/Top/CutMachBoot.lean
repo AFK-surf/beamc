@@ -107,7 +107,7 @@ theorem entryLink_cut
 export entry gives the hop's `Init`, certificate, `BootOk` and entry point. -/
 theorem machBoot_wiring_cut
     {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {st : Stages}
-    {i : MachEvInst} {link : Frontend.Linkage} {lowered : FullSsa.Program}
+    {i : MachEvInst} {link : Frontend.Linkage} {lowered : FullSsa.Program} {runtime : Runtime W}
     (built : programExt (lowOf st) (linkExternal link) funIndex = some lowered)
     (ids : Opt.FullPassSound.Gvn.FunctionIds (lowOf st))
     (sameLen : st.mach.functions.val.length = st.low.functions.val.length)
@@ -126,7 +126,7 @@ theorem machBoot_wiring_cut
       call.entry lowered = some point →
       ∃ f fc, Init i.arch i.abi i.prog f s0 ∧
         (certCut st.low (lowOf st)).funcs s0.func = some fc ∧
-        BootOk i.arch i.abi i.prog s0 fc process call.args ∧ point = ⟨fc.modAtom, fc.base⟩ := by
+        BootOk i.arch i.abi i.prog runtime s0 fc process call.args ∧ point = ⟨fc.modAtom, fc.base⟩ := by
   intro call process s0 boot point entered
   obtain ⟨g, hg, init⟩ := boot.init
   have hlt : g < st.low.functions.val.length := sameLen ▸ machFuncOfExport_lt hg

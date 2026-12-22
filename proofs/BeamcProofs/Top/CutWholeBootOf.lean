@@ -44,13 +44,15 @@ theorem bootX_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram}
     (hnat : ∀ (g : Nat) (s0 : BeamcProofs.Sim.MachEv.State World) (fc : BeamcProofs.Sim.MachRel.FuncCert)
       (process : Process World) (args : List FullVal), g < P.nfun →
       BeamcProofs.Sim.MachEv.Init P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog g s0 →
-      BeamcProofs.Sim.F0.BootOk P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog s0 fc process args →
+      BeamcProofs.Sim.F0.BootOk P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog P.runtime s0 fc
+        process args →
       s0.proc.youngLo.toNat ≤ (s0.m.regs P.arch.heapReg).toNat) :
     BootX P BeamcProofs.Sim.F0.AbiWitness.abiReal (certCut low p) := by
   intro g s0 fc process args hg init hfc boot safe
   have hyh := hnat g s0 fc process args hg init boot
   rw [hX g hg]
-  rw [hPa, hPp] at init boot
+  rw [hPa, hPp] at init
+  rw [hPa, hPp, hPr] at boot
   rw [hPa] at hyh
   rw [hPr, hPc] at safe
   exact bootContract_cutCtxOf (hd g hg) E p t harch (ver g hg) (fits g hg) init hfc boot hyh safe

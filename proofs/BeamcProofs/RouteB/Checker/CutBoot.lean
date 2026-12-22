@@ -471,7 +471,7 @@ theorem bootAt_cut_ctx {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {k : Nat × Nat} (hT : T.st k.1 = s0)
     {fc : BeamcProofs.Sim.MachRel.FuncCert} (link : FcLink X fc) (ea : EntryAbiCtx X mabi)
     {process : Process World} {args : List FullVal}
-    (boot : BeamcProofs.Sim.F0.BootOk X.arch mabi X.prog s0 fc process args)
+    (boot : BeamcProofs.Sim.F0.BootOk X.arch mabi X.prog X.runtime s0 fc process args)
     (bootCtx : BootCtxArgs X.arch mabi X.prog s0 fc args)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args))

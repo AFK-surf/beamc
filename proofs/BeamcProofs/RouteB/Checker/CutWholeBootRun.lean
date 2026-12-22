@@ -76,7 +76,7 @@ theorem bootRun (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : M
     {s0 : MachEv.State World} (hR : StartsAt R s0) {f : Nat} {fc : MachRel.FuncCert}
     {process : Process World} {args : List FullVal}
     (init : MachEv.Init P.arch mabi P.prog f s0) (hfc : cert.funcs s0.func = some fc)
-    (boot : Sim.F0.BootOk P.arch mabi P.prog s0 fc process args)
+    (boot : Sim.F0.BootOk P.arch mabi P.prog P.runtime s0 fc process args)
     (safe : SafeFrom (FullSsa.step P.runtime P.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ x, RelI (wholeChecked P mabi R (StackW P mabi row)) x

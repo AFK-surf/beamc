@@ -117,7 +117,7 @@ theorem bootContract_cutCtxOf
     (init : BeamcProofs.Sim.MachEv.Init E.arch BeamcProofs.Sim.F0.AbiWitness.abiReal E.prog g s0)
     {fc : BeamcProofs.Sim.MachRel.FuncCert} (hfc : (certCut low p).funcs g = some fc)
     {process : Process World} {args : List FullVal}
-    (boot : BeamcProofs.Sim.F0.BootOk E.arch BeamcProofs.Sim.F0.AbiWitness.abiReal E.prog s0 fc
+    (boot : BeamcProofs.Sim.F0.BootOk E.arch BeamcProofs.Sim.F0.AbiWitness.abiReal E.prog E.runtime s0 fc
       process args)
     (hyh : s0.proc.youngLo.toNat ≤ (s0.m.regs E.arch.heapReg).toNat)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step E.runtime E.code)
