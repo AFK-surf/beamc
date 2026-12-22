@@ -1045,7 +1045,7 @@ def entry_check(e, sem, word, stats, fail, dbif, admitted, atoms, certified):
             fail("C35 GATE direct key", "%s with the module atom %s" % (mfa, atoms[mod] if mod < len(atoms) else mod))
         # the runtime goes by the id; the model and the certified checker (segprod.rs direct_bif_fun) want the name's atom, too
         why = "not admitted" if mfa not in admitted else "its function's name is no atom of the image"
-        bad = mfa not in admitted or mfa.split(":")[1].rsplit("/", 1)[0] not in atoms
+        bad = mfa not in admitted or mfa.split(":", 1)[1].rsplit("/", 1)[0] not in atoms
     else:
         m, f, n = word & 0xFFFF, (word >> 16) & 0xFFFF, (word >> 32) & 0xFFFF
         if not atoms or m >= len(atoms) or f >= len(atoms):
