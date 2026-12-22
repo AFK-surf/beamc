@@ -483,6 +483,20 @@ fn e2e_clauseless_receive_sleep_ignores_messages() {
     }
 }
 
+/// `receive ... after T` with a `T` that is no timeout fails with the atom `timeout_value`, not a
+/// tuple holding `T`, and takes no message. Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_invalid_receive_timeouts_fail_as_otp() {
+    let exe = build_exe(
+        "e2e_timeout_value",
+        &[e2e_fixture("e2e_timeout_value.beam")],
+        "e2e_timeout_value",
+        true,
+    );
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_timeout_value.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
 #[test]
 fn e2e_closed_world_code_registry_precedes_linked_code_server_calls() {
     let exe = build_exe(

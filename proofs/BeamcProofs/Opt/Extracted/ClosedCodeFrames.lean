@@ -206,7 +206,8 @@ theorem StateInside.waitTimeout {World : Type} {inside : Point → Prop} {s : St
     Stays inside (FullMachine.waitTimeout runtime s resume timeout) := by
   unfold FullMachine.waitTimeout
   split
-  · exact started.raise _
+  · exact StateInside.raise (s := { s with process := { s.process with mailbox := s.process.mailbox.reset } })
+      ⟨started.frame, started.callers, started.edges⟩ _
   · split
     · exact ⟨⟨next, started.frame.handlers⟩, started.callers, started.edges⟩
     · dsimp only

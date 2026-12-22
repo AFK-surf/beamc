@@ -104,13 +104,15 @@ theorem exec_checkTimeout_valid (runtime : Runtime World) (p : Program) (s : Sta
       .next [] { s.advance.withRegs s.frame.regs with process := s.process } := by
   simp [exec, execExt, execExtPrimitive, read, ExtPrim.eval, valid, bindResults]
 
-/-- An invalid timeout raises `{timeout_value, Value}` when there is no failure edge. -/
+/-- An invalid timeout ends the scan and raises the atom `timeout_value` when there is no failure edge. -/
 theorem exec_checkTimeout_invalid (runtime : Runtime World) (p : Program) (s : State World)
     (arg : Operand) (value : FullVal)
     (read : arg.read s.frame.regs = some value) (invalid : timeoutValue runtime value = none) :
     exec runtime p s (.ext (.primitive .checkTimeout [arg] [] none)) =
-      s.raise ⟨.error, .tuple [.atom runtime.timeoutValueAtom, value], .nil⟩ := by
+      { s with process := { s.process with mailbox := s.process.mailbox.reset } }.raise
+        ⟨.error, .atom runtime.timeoutValueAtom, .nil⟩ := by
   simp [exec, execExt, execExtPrimitive, read, ExtPrim.eval, invalid, TracedStep.prepend]
-  cases s.raise ⟨.error, .tuple [.atom runtime.timeoutValueAtom, value], .nil⟩ <;> rfl
+  cases { s with process := { s.process with mailbox := s.process.mailbox.reset } }.raise
+    ⟨.error, .atom runtime.timeoutValueAtom, .nil⟩ <;> rfl
 
 end BeamcProofs.Opt.Extracted.CoreToFullSsa

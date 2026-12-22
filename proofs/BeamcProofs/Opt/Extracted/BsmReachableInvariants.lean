@@ -427,7 +427,8 @@ private theorem waitTimeout_heap_eq (runtime : Runtime World) {s s' : State Worl
     s'.process.heap = s.process.heap := by
   unfold waitTimeout at h
   split at h
-  · exact raise_heap_eq h
+  · exact raise_heap_eq
+      (s := { s with process := { s.process with mailbox := s.process.mailbox.reset } }) h
   · split at h
     · cases h; rfl
     · split at h

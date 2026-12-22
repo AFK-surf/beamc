@@ -36,7 +36,8 @@ theorem waitTimeout_budget (runtime : Runtime World) (s : State World) (budget r
   unfold waitTimeout
   simp only [withBudget]
   split
-  · exact raise_budget s budget _
+  · exact raise_budget { s with process := { s.process with mailbox := s.process.mailbox.reset } }
+      budget _
   · rename_i duration _
     by_cases hz : duration = some 0
     · simp only [hz, ite_true]

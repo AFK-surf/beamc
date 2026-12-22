@@ -600,7 +600,9 @@ unexamined message, and a clauseless `receive after T` (`{label,L}. {wait_timeou
 def waitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (timeout : FullVal) :
     TracedStep (State World) :=
   match timeoutValue runtime timeout with
-  | none => s.raise ⟨.error, .tuple [.atom runtime.timeoutValueAtom, timeout], .nil⟩
+  -- The scan ends here too: the next `receive` starts from the first message, as after a timeout.
+  | none => { s with process := { s.process with mailbox := s.process.mailbox.reset } }.raise
+      ⟨.error, .atom runtime.timeoutValueAtom, .nil⟩
   | some duration =>
     if duration = some 0 then
       .next [] { s.advance with process := { s.process with mailbox := s.process.mailbox.reset } }
@@ -973,7 +975,7 @@ theorem plain_waitTimeout (runtime : Runtime World) (s : State World) (resume : 
     PlainResult (waitTimeout runtime s resume timeout) := by
   unfold waitTimeout
   split
-  · exact plain_raise s _ plain
+  · exact plain_raise _ _ plain
   · split
     · exact plain
     · split
