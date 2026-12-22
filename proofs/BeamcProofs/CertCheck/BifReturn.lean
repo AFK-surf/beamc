@@ -10,7 +10,7 @@ The machine made a builtin call at a paired barrier and it returned (`BifBack`, 
 some signal fetches behind (`Ahead`), makes the same request, so it gets the same answer (`Runtime.FetchLocal`):
 
 * at a `CallBif` row it lands at the next row with the answer in the destination, which the machine's word
-  represents (`callBif_both`: `SrcRet`, and `RetWord.pwVal_of`'s `row` for this value);
+  represents (`callBif_both`: `SrcRet`, and `RetWord.pwVal_at`'s `row` for this value);
 * at a `TailCallBif` it leaves the function with the answer (`tailBif_both`: `SrcGone`).
 
 Named premises: `same` (the machine's argument words represent the source's arguments, SAME-REQUEST: the paired

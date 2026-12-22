@@ -7,7 +7,7 @@ import BeamcProofs.CertCheck.EventStep
 `stepSrc_of`: `CutChecked.StepSrc` from one source move per target step (`SrcMove`): the state `σs'` the
 source goes to, the same for every accepted path of the step, with the premises of the event each path sees
 (`EventPrem`, `invBody_event`'s). At a paired barrier `σs'` is where the call returns; that one state serves
-every path is `SrcBarPart.land_of_one` (`sil_det`, P2). At any other step the source stays.
+every path is `CallReturned.srcPart_barrier_back` (`sil_det`, P2). At any other step the source stays.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow

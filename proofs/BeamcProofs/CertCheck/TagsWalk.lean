@@ -252,7 +252,7 @@ theorem barrierGcStep_tagsSub (R : BeamcProofs.SsaSym.W.Reads) {ar ar1 : Arena} 
     · obtain ⟨sv, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
       rcases BeamcProofs.CertCheck.ApplyGcSpec.gc_boundary_spec
           (lits := ⟨alloc.vec.Vec.new _⟩) R hbg with
-        ⟨-, -, rfl⟩ | ⟨-, -, arA, stA, -, v, T, G, Z, rfl, -, ch, -, -, -, -, -, -, hG, -⟩
+        ⟨-, -, rfl⟩ | ⟨cy, okb, arA, stA, -, v, T, G, Z, rfl, -, ch, -, -, -, -, -, -, hG, -⟩
       · exact fun e he => he
       · intro e he
         rw [← step_tags (a := (ar, st)) (b := (arA, stA)) ch.1]
@@ -509,7 +509,7 @@ theorem tgt_event_tags (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.
     · peel_bind h as L
       peel_bind h as v13
       peel_bind h as b1
-      have est : st1 = st2 := by
+      obtain ⟨ear, est⟩ : ar3 = ar2 ∧ st1 = st2 := by
         change (ite _ _ _) = _ at h
         rw [ite_eq_iff] at h
         rcases h with ⟨-, h⟩ | ⟨-, h⟩
@@ -518,13 +518,15 @@ theorem tgt_event_tags (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.
           peel_bind h as now
           peel_bind h as v12
           peel_bind h as v16
-          exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).2 |> fun e => (Prod.mk.inj e).1
+          have e := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2)
+          exact ⟨e.1, (Prod.mk.inj e.2).1⟩
         · peel_bind h as now
           peel_bind h as now1
           peel_bind h as v11
           peel_bind h as v16
-          exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).2 |> fun e => (Prod.mk.inj e).1
-      rw [← est]
+          have e := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2)
+          exact ⟨e.1, (Prod.mk.inj e.2).1⟩
+      rw [← est, ← ear]
       exact finishBarrier_tagsFrom R hf
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
@@ -555,6 +557,7 @@ theorem tgt_event_tags (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.
   | End _ e => simp only at h; ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq rfl
   | Bad x => simp only at h; ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq rfl
 
+open BeamcProofs.CertCheck.Walk (Grow iter_grows_v) in
 open BeamcProofs.CertCheck.CutWalk in
 /-- **TAGS-BELOW along the target walk.** -/
 theorem tagsBelow_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment}
@@ -791,8 +794,11 @@ theorem startRun_tags {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.
     {rd : alloc.vec.Vec Bool} {lits : certcheck_word.Lits}
     (h : StartRun f cert abi bifs c ar0 work work1 ar st env rd lits) : st.tags.val = [] := by
   obtain ⟨hkc, hic, st0, st1, st2, ar1, ar2, ar3, vub, homes, v11, v14, l0, bf0,
-    -, -, hch, ⟨alive0, arA, -, hloop⟩, hheapRd, -, hst, -⟩ := h
-  have e1 : st1.tags.val = [] := by rw [pathLoop0_tags hloop]; rfl
+    h0, -, hch, ⟨alive0, arA, -, hloop⟩, hheapRd, -, hst, -⟩ := h
+  have e0 : st0.tags.val = [] := by
+    unfold certcheck_mach.MState.new at h0
+    rw [← Result.ok_injective h0]; rfl
+  have e1 : st1.tags.val = [] := by rw [pathLoop0_tags hloop]; exact e0
   have e2 : st2.tags = st1.tags := by
     by_cases hc : (abi.heap_reg != ssa_sym.sym.NONE) = true
     · rw [if_pos hc] at hheapRd

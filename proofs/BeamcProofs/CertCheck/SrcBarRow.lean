@@ -226,7 +226,7 @@ theorem srcSync_row {hpc : pi.val < X.cert.cut.paths.val.length} {hpx : pi.val <
 
 /-- **How the source lands after the call of row `ins`** (CALLPOST's src half): at the next row, with the
 returned value on the row's destination, a `Send`'s message on its own (that the prophecy names it is
-`RetWord.pwVal_of`). -/
+`RetWord.pwVal_at`). -/
 structure SrcRet (runtime : Runtime World) (code : FullSsa.Program) (entry : List BeamcCore.Opt.ssa.ValId)
     (ins : BeamcCore.Opt.ssa.SsaInstr) (σ σ' : State World) : Prop where
   md : σ'.currentModule = σ.currentModule
@@ -297,11 +297,11 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       z.2.1.bars.val[z.2.1.next_bar.val]? = some bar → ∀ d r, verifierDestinations ins = [d] →
         bar.results.val = [r] → z'.1.nodes.val[r.val]? = some (.Val d))
     (ret : ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
-      certcheck_mach.path_check.barrier_key ins = ok (some key) → SrcRet X.runtime X.code X.entry ins σ1 σ')
-    -- PW-VAL (`RetWord.pwVal_of`)
-    (pwVal : ∀ (d : BeamcCore.Opt.ssa.ValId) (x : Std.U32), Pend psT x.val → ¬ Pend ps' x.val →
-      ValAt ar x.val d.val → (∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar ∧ x ∈ bar.results.val) →
-      pw.val d.val = σ'.frame.regs (slot X.entry d)) :
+      certcheck_mach.path_check.barrier_key ins = ok (some key) → SrcRet X.runtime X.code X.entry ins σ1 σ' ∧
+        -- PW-VAL (`RetWord.pwVal_at`)
+        (∀ d r, (∀ a b c e, ins ≠ .Send a b c e) → verifierDestinations ins = [d] →
+          (∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar ∧ bar.results.val = [r]) → Pend psT r.val →
+          ¬ Pend ps' r.val → ValAt ar r.val d.val → pw.val d.val = σ'.frame.regs (slot X.entry d))) :
     ∃ b k arS psS, ∃ (Es : Env),
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
       psS.next_pair.val = ps'.bars.val.length ∧
@@ -352,7 +352,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       (fun e => by rw [e] at hq; omega)
   rw [h2.hbu, h2.hsb] at hb
   cases hb
-  have retI := ret ins key hins hkey
+  obtain ⟨retI, pwVal⟩ := ret ins key hins hkey
   have hsb := h2.hsb
   -- the pair
   obtain ⟨bar0, hb0, hrr, henv, hread⟩ := pair_barrier_shape hpb
@@ -410,7 +410,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       refine ⟨v, hlt, by omega, ?_, ?_, hregs⟩
       · rw [denote.eq_def, hA1]
         show Es.val d.val = some v
-        rw [hEs, pwVal d r l3 l3n l3v ⟨_, hbar', by rw [hr]; exact List.mem_singleton_self _⟩, hregs]
+        rw [hEs, pwVal d r ns hd ⟨_, hbar', hr⟩ l3 l3n l3v, hregs]
         simp [BeamcProofs.Spec.FullMachine.RegFile.write]
       · unfold laneOf
         rw [hA1]
