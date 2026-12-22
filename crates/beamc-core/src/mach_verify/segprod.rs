@@ -40,7 +40,7 @@ use alloc::vec::Vec;
 
 use crate::abi::{GcLocKind, CTX_OFF_X_REGS, CTX_X_REG_COUNT, TERM_THE_NON_VALUE};
 use crate::certcheck_mach::{in_flags, in_mem, in_reg, term_cmp_seg};
-use crate::mach::{reg_info, AluOp, Cond, MachOp, PhysMachFunction, RegInfo, RtSym, SymRef, X86_CSR};
+use crate::mach::{reg_info, AluOp, Cond, MachOp, PhysMachFunction, PhysMachProgram, RegInfo, RtSym, SymRef, X86_CSR};
 use crate::opt_verify::seg::{Callee, Loc, SegEnd, Segment, StepKind, SymStep, Write, NONE};
 use crate::ssa_sym::sym::{cond_code, Arena, Node};
 use crate::Target;
@@ -2344,6 +2344,389 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
     Ok(Op::Done)
 }
 
+// ---------------------------------------------------------------------------------------------
+// CALL-PROP-CHECK: whether every call's exception reaches the caller. Read over the whole selected
+// program, by `certcheck_mach::check_program_cut` (`CUT_CALL_PROP`); `produce` does not change.
+// ---------------------------------------------------------------------------------------------
+
+/// A runtime call `mach_nothrow` lets a function make: it leaves no exception behind it.
+fn rt_quiet(sym: RtSym) -> bool {
+    matches!(sym, RtSym::Yield | RtSym::GcAlloc | RtSym::GrowStack | RtSym::BifCmp | RtSym::MakeFun)
+}
+
+/// `func` is a function of the program with its bit in `nt` (a native thunk's id has none).
+fn quiet_callee(nt: &[bool], func: u32) -> bool {
+    if (func as usize) < nt.len() {
+        nt[func as usize]
+    } else {
+        false
+    }
+}
+
+/// `op` transfers control to no other code: no call, no jump out of the function. Every `MachOp` is
+/// named, so a new one is decided here before `quiet_op` and `exc_value` let it pass: what is not
+/// plain may raise.
+fn plain_op(op: &MachOp) -> bool {
+    match op {
+        MachOp::CallFunc { .. }
+        | MachOp::CallRt { .. }
+        | MachOp::CallInd { .. }
+        | MachOp::TailJmpFunc { .. }
+        | MachOp::TailJmpInd { .. } => false,
+        MachOp::Label(_)
+        | MachOp::MovRR { .. }
+        | MachOp::MovRI { .. }
+        | MachOp::Load { .. }
+        | MachOp::Store { .. }
+        | MachOp::Lea { .. }
+        | MachOp::AluRR { .. }
+        | MachOp::AluRI { .. }
+        | MachOp::MulOvf { .. }
+        | MachOp::Shift { .. }
+        | MachOp::CmpRR { .. }
+        | MachOp::CmpRI { .. }
+        | MachOp::SetCC { .. }
+        | MachOp::Jmp { .. }
+        | MachOp::Jcc { .. }
+        | MachOp::DivRem { .. }
+        | MachOp::GrowStack { .. }
+        | MachOp::FrameEnter { .. }
+        | MachOp::FrameExit { .. }
+        | MachOp::Ret
+        | MachOp::Trap
+        | MachOp::LeaSym { .. }
+        | MachOp::PrimDesc { .. }
+        | MachOp::LoadIdx { .. }
+        | MachOp::Bswap { .. }
+        | MachOp::RorRI { .. }
+        | MachOp::FloatBin { .. }
+        | MachOp::FloatSqrt { .. }
+        | MachOp::FloatNeg { .. }
+        | MachOp::IntToFloat { .. }
+        | MachOp::FloatToInt { .. }
+        | MachOp::FloatCmp { .. } => true,
+    }
+}
+
+/// Op `op` cannot raise when every function with its bit in `nt` cannot.
+fn quiet_op(op: &MachOp, nt: &[bool]) -> bool {
+    match op {
+        MachOp::CallFunc { func, .. } => quiet_callee(nt, *func),
+        MachOp::TailJmpFunc { func } => quiet_callee(nt, *func),
+        MachOp::CallRt { sym, .. } => rt_quiet(*sym),
+        // `CallInd` and `TailJmpInd` go anywhere.
+        _ => plain_op(op),
+    }
+}
+
+fn quiet_ops(ops: &[MachOp], nt: &[bool]) -> bool {
+    let mut k = 0;
+    let mut ok = true;
+    while k < ops.len() && ok {
+        ok = quiet_op(&ops[k], nt);
+        k += 1;
+    }
+    ok
+}
+
+/// The functions of `mach` whose machine code cannot raise, from all of them down: function `i` stays
+/// while each of its ops is a `quiet_op` (dead code included). Not trusted: `nothrow_closed`
+/// checks what came out.
+pub fn mach_nothrow(mach: &PhysMachProgram) -> Vec<bool> {
+    let n = mach.functions.len();
+    let mut nt: Vec<bool> = Vec::new();
+    nt.resize(n, true);
+    let mut changed = true;
+    let mut rounds = 0;
+    while changed && rounds <= n {
+        changed = false;
+        let mut i = 0;
+        while i < n {
+            if nt[i] && !quiet_ops(&mach.functions[i].ops, &nt) {
+                nt[i] = false;
+                changed = true;
+            }
+            i += 1;
+        }
+        rounds += 1;
+    }
+    nt
+}
+
+/// `nt` is closed: every function with its bit has only `quiet_op`s under `nt` itself, its direct
+/// callees and tail callees among them. This is all the soundness of `calls_checked` needs of `nt`.
+fn nothrow_closed(mach: &PhysMachProgram, nt: &[bool]) -> bool {
+    let mut i = 0;
+    let mut ok = nt.len() == mach.functions.len();
+    while i < mach.functions.len() && ok {
+        if nt[i] {
+            ok = quiet_ops(&mach.functions[i].ops, nt);
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// The value of `cret` by which the call `op` says it raised: 0 for the resolvers,
+/// `THE_NON_VALUE` for every other call. `None`: no call, a runtime call that leaves no exception
+/// (`rt_quiet`), `Raise`, whose exit the producer checks (`ERR_RAISE_TAIL`), or a tail jump, whose
+/// callee answers this function's caller. A receive's calls and a `Query` primitive have no
+/// such value and never raise; they are asked for the check all the same, so a program with one is
+/// refused. No function `check_mach` accepts has one today; whoever admits one gives it an arm.
+fn exc_value(op: &MachOp) -> Option<u64> {
+    match op {
+        MachOp::CallFunc { func, .. } => {
+            if *func == THUNK_APPLY_MFA_PACKED {
+                Some(0)
+            } else {
+                Some(TERM_THE_NON_VALUE)
+            }
+        }
+        MachOp::CallInd { .. } => Some(TERM_THE_NON_VALUE),
+        MachOp::CallRt { sym, .. } => match sym {
+            RtSym::Raise => None,
+            RtSym::ApplyFun => Some(0),
+            RtSym::ApplyMfa => Some(0),
+            _ => {
+                if rt_quiet(*sym) {
+                    None
+                } else {
+                    Some(TERM_THE_NON_VALUE)
+                }
+            }
+        },
+        MachOp::TailJmpFunc { .. } => None,
+        MachOp::TailJmpInd { .. } => None,
+        _ => {
+            if plain_op(op) {
+                None
+            } else {
+                Some(TERM_THE_NON_VALUE)
+            }
+        }
+    }
+}
+
+// One-op tests, each its own function: Aeneas joins no `let` over a `match` with calls or `&&` in it.
+fn is_cmp_value(op: &MachOp, r: u8, k: u64) -> bool {
+    match op {
+        MachOp::CmpRI { a, imm } => *a == r && *imm as i64 as u64 == k,
+        _ => false,
+    }
+}
+
+fn is_mov_value(op: &MachOp, r: u8, k: u64) -> bool {
+    match op {
+        MachOp::MovRI { dst, imm } => *dst == r && *imm == k,
+        _ => false,
+    }
+}
+
+fn is_exit_of(op: &MachOp, f: u32) -> bool {
+    match op {
+        MachOp::FrameExit { frame } => *frame == f,
+        _ => false,
+    }
+}
+
+fn is_ret(op: &MachOp) -> bool {
+    matches!(op, MachOp::Ret)
+}
+
+fn is_label_op(op: &MachOp) -> bool {
+    matches!(op, MachOp::Label(_))
+}
+
+/// The label an `Eq` branch goes to; `NONE` for every other op.
+fn eq_target(op: &MachOp) -> u32 {
+    match op {
+        MachOp::Jcc { cond, label } => {
+            if *cond == Cond::Eq {
+                *label
+            } else {
+                NONE
+            }
+        }
+        _ => NONE,
+    }
+}
+
+/// From op `at` the function `ops` of frame size `frame` leaves with `cret` as it is:
+/// `FrameExit { frame }; Ret`, or `Ret` in a function with no frame.
+fn leaves_at(ops: &[MachOp], frame: u32, at: usize) -> bool {
+    if frame == 0 {
+        return at < ops.len() && is_ret(&ops[at]);
+    }
+    if at >= ops.len() || at + 1 >= ops.len() {
+        return false;
+    }
+    is_exit_of(&ops[at], frame) && is_ret(&ops[at + 1])
+}
+
+/// The label `op` binds; `NONE` for every other op (no table has that many labels).
+fn bound_label(op: &MachOp) -> u32 {
+    match op {
+        MachOp::Label(l) => *l,
+        _ => NONE,
+    }
+}
+
+/// The position of each label of `ops` (`NOPOS`: not bound). The structural checks have refused a
+/// label bound twice or past `nlabels` (reason 54).
+fn label_table(ops: &[MachOp], nlabels: usize) -> Vec<usize> {
+    let mut at: Vec<usize> = Vec::new();
+    at.resize(nlabels, NOPOS);
+    let mut k = 0;
+    while k < ops.len() {
+        let l = bound_label(&ops[k]) as usize;
+        if l < at.len() {
+            at[l] = k;
+        }
+        k += 1;
+    }
+    at
+}
+
+/// `op` is a label the producer does not cut at: not one of the `nblocks` block labels.
+fn is_plain_label(op: &MachOp, nblocks: usize) -> bool {
+    match op {
+        MachOp::Label(l) => (*l as usize) >= nblocks,
+        _ => false,
+    }
+}
+
+/// The first op from `at` on that is not a plain label (`ops.len()` or `at` when there is none).
+fn past_labels(ops: &[MachOp], nblocks: usize, at: usize) -> usize {
+    let mut k = at;
+    while k < ops.len() && is_plain_label(&ops[k], nblocks) {
+        k += 1;
+    }
+    k
+}
+
+/// Label `l` is the propagation block, as `prop_block` reads it: `MovRI cret, THE_NON_VALUE`,
+/// `FrameExit { frame }` in a function with a frame, `Ret`, with plain labels between them.
+fn prop_at(ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, frame: u32, l: u32) -> bool {
+    if l as usize >= labels.len() || labels[l as usize] >= ops.len() {
+        return false;
+    }
+    let m = past_labels(ops, nblocks, labels[l as usize] + 1);
+    if m >= ops.len() || !is_mov_value(&ops[m], cret, TERM_THE_NON_VALUE) {
+        return false;
+    }
+    let e = past_labels(ops, nblocks, m + 1);
+    if frame == 0 {
+        return e < ops.len() && is_ret(&ops[e]);
+    }
+    if e >= ops.len() || !is_exit_of(&ops[e], frame) {
+        return false;
+    }
+    let r = past_labels(ops, nblocks, e + 1);
+    r < ops.len() && is_ret(&ops[r])
+}
+
+/// Right after the call at `at`: `CmpRI cret, k; Jcc Eq` to the propagation block, the exception check
+/// the producer folds into the call's barrier (T11).
+fn check_follows(ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, frame: u32, k: u64, at: usize) -> bool {
+    if at + 2 >= ops.len() {
+        return false;
+    }
+    is_cmp_value(&ops[at + 1], cret, k) && prop_at(ops, labels, nblocks, cret, frame, eq_target(&ops[at + 2]))
+}
+
+/// The call at `at` is `call_bif_direct` and its answer is the function's own: after at most one
+/// label, `leaves_at`. An exception's `THE_NON_VALUE` goes to the caller as it came. Only this
+/// thunk: the packed resolver answers 0, and a compiled callee's frame must return to a check.
+fn returned_as_is(ops: &[MachOp], frame: u32, at: usize) -> bool {
+    if !is_bif_direct(&ops[at]) || at + 1 >= ops.len() {
+        return false;
+    }
+    if is_label_op(&ops[at + 1]) {
+        return leaves_at(ops, frame, at + 2);
+    }
+    leaves_at(ops, frame, at + 1)
+}
+
+fn is_bif_direct(op: &MachOp) -> bool {
+    match op {
+        MachOp::CallFunc { func, .. } => *func == THUNK_CALL_BIF_DIRECT,
+        _ => false,
+    }
+}
+
+/// `op` calls no function of the program whose result is not one term: such a result can be the word
+/// `THE_NON_VALUE` with nothing raised, so comparing it is no check.
+fn term_result(low: &crate::lower_rt::LowProgram, op: &MachOp) -> bool {
+    match op {
+        MachOp::CallFunc { func, .. } => {
+            if (*func as usize) < low.functions.len() {
+                one_term(&low.functions[*func as usize].ssa.ret_types)
+            } else {
+                true
+            }
+        }
+        _ => true,
+    }
+}
+
+fn one_term(tys: &[crate::ssa::ValType]) -> bool {
+    tys.len() == 1 && tys[0] == crate::ssa::ValType::Term
+}
+
+/// The call at `at` (if `ops[at]` is one) cannot raise, or its exception leaves the function.
+fn call_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, frame: u32, at: usize) -> bool {
+    match exc_value(&ops[at]) {
+        None => true,
+        Some(k) => {
+            if quiet_op(&ops[at], nt) || returned_as_is(ops, frame, at) {
+                true
+            } else {
+                term_result(low, &ops[at]) && check_follows(ops, labels, nblocks, cret, frame, k, at)
+            }
+        }
+    }
+}
+
+/// `call_checked` at every op of `mf`, whose source function has `nblocks` blocks.
+fn fn_calls_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], mf: &PhysMachFunction, nblocks: usize, cret: u8) -> bool {
+    let labels = label_table(&mf.ops, mf.num_labels as usize);
+    let mut k = 0;
+    let mut ok = true;
+    while k < mf.ops.len() && ok {
+        ok = call_checked(low, nt, &mf.ops, &labels, nblocks, cret, mf.frame_size, k);
+        k += 1;
+    }
+    ok
+}
+
+/// **CALL-PROP-CHECK**: the first function of the selected program `prog` (of `low`) with a call whose
+/// exception does not leave it; the number of functions when there is none, 0 when the nothrow
+/// set is not closed (`nothrow_closed`) or the programs differ in length. At each call:
+/// 1. the folded check follows (`check_follows`), and the callee's result is one term; or
+/// 2. the callee is in `mach_nothrow`; or
+/// 3. the call is `call_bif_direct` and its answer is returned as it is (`returned_as_is`).
+///
+/// 1 and 3 say where the exception goes in a call with no handler; the source walk refuses a call with
+/// one (`CC_UNDEF`). A check merged into another block's tail, or by `exc_class`, is refused.
+// `prog`, not `mach`: the parameter would hide the module `mach` in the extracted Lean.
+pub fn calls_checked(low: &crate::lower_rt::LowProgram, prog: &PhysMachProgram, target: Target) -> usize {
+    let nt = mach_nothrow(prog);
+    if low.functions.len() != prog.functions.len() || !nothrow_closed(prog, &nt) {
+        return 0;
+    }
+    let cret = reg_info(target).cret;
+    let mut fi = 0;
+    let mut ok = true;
+    while fi < prog.functions.len() && ok {
+        let nblocks = low.functions[fi].ssa.blocks.len();
+        ok = fn_calls_checked(low, &nt, &prog.functions[fi], nblocks, cret);
+        if ok {
+            fi += 1;
+        }
+    }
+    fi
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3656,5 +4039,244 @@ mod tests {
         // `CallRt GrowStack` has no row (growth is `MachOp::GrowStack`).
         let gs = mf(alloc::vec![MachOp::CallRt { sym: RtSym::GrowStack, safepoint: 0 }, MachOp::Ret], 0, 0, Vec::new());
         assert!(matches!(run(&gs), Err(ERR_CALLRT)));
+    }
+
+    // CALL-PROP-CHECK (`calls_checked`).
+
+    /// A program of `fns` (ids in order, no frame unless the ops have one) and its lowered side, whose
+    /// functions return one `ret`.
+    fn call_prog(fns: Vec<Vec<MachOp>>, ret: crate::ssa::ValType) -> (crate::lower_rt::LowProgram, PhysMachProgram) {
+        use crate::ssa::{BlockId, CallConv, SsaBlock, SsaFunction, SsaTerm};
+        let mut functions = Vec::new();
+        let mut lows = Vec::new();
+        for (i, ops) in fns.into_iter().enumerate() {
+            let frame = ops.iter().find_map(|o| if let MachOp::FrameEnter { frame } = o { Some(*frame) } else { None });
+            let mut m = mf(ops, frame.unwrap_or(0), 1, Vec::new());
+            m.id = FuncId(i as u32);
+            m.num_labels = 20;
+            functions.push(m);
+            let ssa = SsaFunction {
+                id: FuncId(i as u32),
+                mod_atom: 0,
+                fun_atom: 0,
+                arity: 1,
+                conv: CallConv::Boxed,
+                param_types: Vec::new(),
+                ret_types: alloc::vec![ret],
+                // Labels 0 and 1 are block labels.
+                blocks: (0..2).map(|b| SsaBlock { id: BlockId(b), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Unreachable }).collect(),
+                val_types: Vec::new(),
+            };
+            lows.push(crate::lower_rt::LowFunction { ssa, safepoints: Vec::new() });
+        }
+        let low = crate::lower_rt::LowProgram {
+            atom_table: Vec::new(),
+            functions: lows,
+            exports: Vec::new(),
+            literals: Vec::new(),
+            on_load: Vec::new(),
+            records: Vec::new(),
+        };
+        let mach = PhysMachProgram {
+            atom_table: Vec::new(),
+            functions,
+            exports: Vec::new(),
+            literals: Vec::new(),
+            on_load: Vec::new(),
+            records: Vec::new(),
+        };
+        (low, mach)
+    }
+
+    /// `calls_checked` on `fns`: `None` when it takes the program.
+    fn refused(fns: Vec<Vec<MachOp>>) -> Option<usize> {
+        let n = fns.len();
+        let (low, mach) = call_prog(fns, crate::ssa::ValType::Term);
+        Some(calls_checked(&low, &mach, Target::LinuxX86_64)).filter(|&i| i < n)
+    }
+
+    const NV: i32 = TERM_THE_NON_VALUE as i32;
+
+    /// `FrameEnter 8; call; between; FrameExit 8; Ret`, then the propagation block at label 9.
+    fn caller(call: MachOp, between: Vec<MachOp>) -> Vec<MachOp> {
+        let mut ops = alloc::vec![MachOp::FrameEnter { frame: 8 }, call];
+        ops.extend(between);
+        ops.extend(alloc::vec![
+            MachOp::FrameExit { frame: 8 },
+            MachOp::Ret,
+            MachOp::Label(9),
+            MachOp::MovRI { dst: 0, imm: TERM_THE_NON_VALUE },
+            MachOp::FrameExit { frame: 8 },
+            MachOp::Ret,
+        ]);
+        ops
+    }
+
+    fn check(k: i32) -> Vec<MachOp> {
+        alloc::vec![MachOp::CmpRI { a: 0, imm: k }, MachOp::Jcc { cond: Cond::Eq, label: 9 }]
+    }
+
+    /// Then a value of its own is returned (so that no call's answer is returned as it is).
+    fn ok_after(mut ops: Vec<MachOp>) -> Vec<MachOp> {
+        ops.push(MachOp::MovRI { dst: 0, imm: 139 });
+        ops
+    }
+
+    fn call(func: u32) -> MachOp {
+        MachOp::CallFunc { func, safepoint: 0 }
+    }
+
+    /// A function that raises: `CallRt Raise; Jmp` to its propagation block.
+    fn raiser() -> Vec<MachOp> {
+        alloc::vec![
+            MachOp::FrameEnter { frame: 8 },
+            MachOp::CallRt { sym: RtSym::Raise, safepoint: 0 },
+            MachOp::Jmp { label: 9 },
+            MachOp::Label(9),
+            MachOp::MovRI { dst: 0, imm: TERM_THE_NON_VALUE },
+            MachOp::FrameExit { frame: 8 },
+            MachOp::Ret,
+        ]
+    }
+
+    #[test]
+    fn a_call_that_may_raise_needs_its_check() {
+        // Function 1 raises.
+        let go = |between: Vec<MachOp>| refused(alloc::vec![caller(call(1), between), raiser()]);
+        assert_eq!(go(ok_after(check(NV))), None);
+        assert_eq!(go(ok_after(Vec::new())), Some(0));
+        // A compiled callee's answer returned as it is: no arm takes it.
+        assert_eq!(go(Vec::new()), Some(0));
+        // Another value, another register, another condition, a label in between.
+        assert_eq!(go(ok_after(check(0))), Some(0));
+        let cmp = |a, cond, label| alloc::vec![MachOp::CmpRI { a, imm: NV }, MachOp::Jcc { cond, label }];
+        assert_eq!(go(ok_after(cmp(7, Cond::Eq, 9))), Some(0));
+        assert_eq!(go(ok_after(cmp(0, Cond::Ne, 9))), Some(0));
+        let mut late = alloc::vec![MachOp::Label(3)];
+        late.extend(check(NV));
+        assert_eq!(go(ok_after(late)), Some(0));
+        // A branch to a label that is not the propagation block, or not bound, or out of range.
+        for label in [3, 4, 77, NONE] {
+            let mut ops = cmp(0, Cond::Eq, label);
+            ops.push(MachOp::Label(3));
+            assert_eq!(go(ok_after(ops)), Some(0));
+        }
+        // The runtime calls and the indirect call that raise.
+        for c in [MachOp::CallRt { sym: RtSym::Send, safepoint: 0 }, MachOp::CallRt { sym: RtSym::BifAdd, safepoint: 0 }, MachOp::CallInd { reg: 0, safepoint: 0 }] {
+            assert_eq!(refused(alloc::vec![caller(c.clone(), ok_after(check(NV)))]), None);
+            assert_eq!(refused(alloc::vec![caller(c.clone(), ok_after(Vec::new()))]), Some(0));
+            assert_eq!(refused(alloc::vec![caller(c, Vec::new())]), Some(0));
+        }
+        for sym in [RtSym::Yield, RtSym::GcAlloc, RtSym::BifCmp, RtSym::MakeFun] {
+            assert_eq!(refused(alloc::vec![caller(MachOp::CallRt { sym, safepoint: 0 }, ok_after(Vec::new()))]), None);
+        }
+    }
+
+    #[test]
+    fn a_propagation_block_leaves_the_functions_own_frame() {
+        let go = |change: fn(&mut Vec<MachOp>)| {
+            let mut c = caller(call(1), ok_after(check(NV)));
+            change(&mut c);
+            refused(alloc::vec![c, raiser()])
+        };
+        assert_eq!(go(|_| {}), None);
+        // The block ends the function: its last three ops are `MovRI; FrameExit; Ret`.
+        assert_eq!(go(|c| { let n = c.len(); c[n - 2] = MachOp::FrameExit { frame: 16 }; }), Some(0));
+        assert_eq!(go(|c| { let n = c.len(); c[n - 3] = MachOp::MovRI { dst: 0, imm: 139 }; }), Some(0));
+        assert_eq!(go(|c| { let n = c.len(); c[n - 3] = MachOp::MovRI { dst: 7, imm: TERM_THE_NON_VALUE }; }), Some(0));
+        assert_eq!(go(|c| { let n = c.len(); c[n - 1] = MachOp::Trap; }), Some(0));
+        assert_eq!(go(|c| { let n = c.len(); *c = c[..n - 1].to_vec(); }), Some(0));
+        // Labels inside it: a plain one is no instruction, a block's label is a cut.
+        for back in 1..4 {
+            for (l, r) in [(3, None), (1, Some(0))] {
+                let mut c = caller(call(1), ok_after(check(NV)));
+                let n = c.len();
+                c.insert(n - back, MachOp::Label(l));
+                assert_eq!(refused(alloc::vec![c, raiser()]), r);
+            }
+        }
+        assert_eq!(go(|c| { let n = c.len(); *c = [&c[..n - 2], &c[n - 1..]].concat(); }), Some(0));
+    }
+
+    #[test]
+    fn mach_nothrow_follows_calls_and_tail_calls() {
+        let quiet = alloc::vec![MachOp::MovRI { dst: 0, imm: 139 }, MachOp::Ret];
+        let tail = |func| alloc::vec![MachOp::TailJmpFunc { func }];
+        let go = |callee: Vec<MachOp>, last: Vec<MachOp>| refused(alloc::vec![caller(call(1), ok_after(Vec::new())), callee, last]);
+        assert_eq!(go(quiet.clone(), quiet.clone()), None);
+        // It raises only by its tail call, or by the callee of a checked call.
+        assert_eq!(go(tail(2), quiet.clone()), None);
+        assert_eq!(go(tail(2), raiser()), Some(0));
+        assert_eq!(go(caller(call(2), ok_after(check(NV))), quiet.clone()), None);
+        assert_eq!(go(caller(call(2), ok_after(check(NV))), raiser()), Some(0));
+        // Functions that only call each other cannot raise.
+        assert_eq!(go(tail(2), tail(1)), None);
+        // An indirect jump or call, a thunk, a runtime call that may raise, no such function.
+        for op in [
+            MachOp::TailJmpInd { reg: 0 },
+            MachOp::CallInd { reg: 0, safepoint: 0 },
+            call(THUNK_CALL_BIF_DIRECT),
+            call(THUNK_APPLY_MFA_PACKED),
+            MachOp::CallRt { sym: RtSym::Raise, safepoint: 0 },
+            MachOp::CallRt { sym: RtSym::Send, safepoint: 0 },
+            MachOp::CallRt { sym: RtSym::RecvPeek, safepoint: 0 },
+            MachOp::TailJmpFunc { func: 3 },
+        ] {
+            assert_eq!(go(alloc::vec![op, MachOp::Ret], quiet.clone()), Some(0));
+        }
+        // A function whose BIF call is taken as returned as it is may raise: its caller checks.
+        let bif = caller(call(THUNK_CALL_BIF_DIRECT), Vec::new());
+        assert_eq!(refused(alloc::vec![bif.clone()]), None);
+        assert_eq!(go(bif, quiet), Some(0));
+    }
+
+    #[test]
+    fn a_set_that_is_not_closed_is_refused() {
+        let (_, mach) = call_prog(alloc::vec![alloc::vec![MachOp::TailJmpFunc { func: 1 }], raiser()], crate::ssa::ValType::Term);
+        assert_eq!(mach_nothrow(&mach), alloc::vec![false, false]);
+        assert!(nothrow_closed(&mach, &[false, false]));
+        assert!(!nothrow_closed(&mach, &[true, false]) && !nothrow_closed(&mach, &[false, true]) && !nothrow_closed(&mach, &[true, true]));
+        assert!(!nothrow_closed(&mach, &[false]) && !nothrow_closed(&mach, &[false, false, false]));
+    }
+
+    #[test]
+    fn only_a_direct_bif_answer_is_returned_as_it_is() {
+        let bif = call(THUNK_CALL_BIF_DIRECT);
+        let go = |c: &MachOp, between: Vec<MachOp>| refused(alloc::vec![caller(c.clone(), between)]);
+        assert_eq!(go(&bif, Vec::new()), None);
+        assert_eq!(go(&bif, alloc::vec![MachOp::Label(3)]), None);
+        assert_eq!(go(&bif, ok_after(check(NV))), None);
+        // Anything else before the exit, a second label included.
+        assert_eq!(go(&bif, alloc::vec![MachOp::Label(3), MachOp::Label(4)]), Some(0));
+        assert_eq!(go(&bif, ok_after(Vec::new())), Some(0));
+        assert_eq!(go(&bif, ok_after(alloc::vec![MachOp::Label(3)])), Some(0));
+        assert_eq!(go(&bif, alloc::vec![MachOp::MovRR { dst: 0, src: 7 }]), Some(0));
+        assert_eq!(go(&bif, alloc::vec![MachOp::Jmp { label: 3 }, MachOp::Label(3)]), Some(0));
+        // Another frame size; no frame; the code ends.
+        let mut c = caller(bif.clone(), Vec::new());
+        c[2] = MachOp::FrameExit { frame: 16 };
+        assert_eq!(refused(alloc::vec![c]), Some(0));
+        assert_eq!(refused(alloc::vec![alloc::vec![bif.clone(), MachOp::Ret]]), None);
+        assert_eq!(refused(alloc::vec![alloc::vec![bif.clone(), MachOp::Label(3), MachOp::Ret]]), None);
+        assert_eq!(refused(alloc::vec![alloc::vec![bif.clone()]]), Some(0));
+        assert_eq!(refused(alloc::vec![alloc::vec![bif, MachOp::Label(3)]]), Some(0));
+        // The packed resolver answers 0: never as it is, and its check is against 0.
+        let packed = call(THUNK_APPLY_MFA_PACKED);
+        assert_eq!(go(&packed, Vec::new()), Some(0));
+        assert_eq!(go(&packed, ok_after(check(0))), None);
+        assert_eq!(go(&packed, ok_after(check(NV))), Some(0));
+    }
+
+    /// A callee whose result is not a term can answer the word `THE_NON_VALUE` with nothing raised: the
+    /// comparison is no check of it. One that cannot raise needs none.
+    #[test]
+    fn a_result_that_is_not_a_term_is_not_checked_by_value() {
+        let quiet = alloc::vec![MachOp::MovRI { dst: 0, imm: 139 }, MachOp::Ret];
+        let go = |between: Vec<MachOp>, callee: Vec<MachOp>| {
+            let (low, mach) = call_prog(alloc::vec![caller(call(1), between), callee], crate::ssa::ValType::I64);
+            calls_checked(&low, &mach, Target::LinuxX86_64)
+        };
+        assert_eq!(go(ok_after(check(NV)), raiser()), 0);
+        assert_eq!(go(ok_after(Vec::new()), quiet), 2);
     }
 }

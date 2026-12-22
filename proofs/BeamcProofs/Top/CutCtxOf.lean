@@ -219,8 +219,48 @@ theorem checkFunctionCut_of_checkProgramCut {low : BeamcCore.Mach.lower_rt.LowPr
     have e : i2 = opt_verify.VALID := congrArg Prod.snd (Result.ok_injective h)
     rw [e] at hne
     simp at hne
+  -- the per-function loop, then `cut_calls` (CALL-PROP-CHECK)
+  obtain ⟨⟨fi, c⟩, hl1, h⟩ := (bind_eq_ok _ _ _).mp h
+  change (if (c != opt_verify.VALID) = true then _ else _) = _ at h
+  split at h
+  · rename_i hne
+    have e : c = opt_verify.VALID := congrArg Prod.snd (Result.ok_injective h)
+    rw [e] at hne
+    simp at hne
+  rename_i hne
+  have ec : c = opt_verify.VALID := UScalar.eq_of_val_eq (by simpa using hne)
   refine ⟨alloc.vec.Vec.deref sigs, by rw [ed]; exact hsigs, fun g hg => ?_⟩
-  exact loop1_valid (r := (k, opt_verify.VALID)) h rfl g (by simpa [alloc.vec.Vec.len] using hg)
+  exact loop1_valid (r := (fi, c)) hl1 ec g (by simpa [alloc.vec.Vec.len] using hg)
+
+/-- An accepted `check_program_cut` ends with an accepted `cut_calls` (CALL-PROP-CHECK). -/
+theorem cutCalls_of_checkProgramCut {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {k : Std.Usize}
+    (h : certcheck_mach.path_check.check_program_cut low target mach certs =
+      ok (k, opt_verify.VALID)) :
+    certcheck_mach.path_check.cut_calls low target mach = ok (k, opt_verify.VALID) := by
+  unfold certcheck_mach.path_check.check_program_cut at h
+  try dsimp only at h
+  split at h
+  · exact absurd (congrArg Prod.snd (Result.ok_injective h)) valid_ne_noSegments
+  obtain ⟨⟨sigs, bad⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  change (if bad < alloc.vec.Vec.len mach.functions then _ else _) = _ at h
+  split at h
+  · exact absurd (congrArg Prod.snd (Result.ok_injective h)) valid_ne_abi
+  obtain ⟨⟨i1, i2⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  change (if (i2 != opt_verify.VALID) = true then _ else _) = _ at h
+  split at h
+  · rename_i hne
+    have e : i2 = opt_verify.VALID := congrArg Prod.snd (Result.ok_injective h)
+    rw [e] at hne
+    simp at hne
+  obtain ⟨⟨fi, c⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  change (if (c != opt_verify.VALID) = true then _ else _) = _ at h
+  split at h
+  · rename_i hne
+    have e : c = opt_verify.VALID := congrArg Prod.snd (Result.ok_injective h)
+    rw [e] at hne
+    simp at hne
+  exact h
 
 /-! ## `check_mach_listed`'s acceptance: the cut count and the BIF keys -/
 
