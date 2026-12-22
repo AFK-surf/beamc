@@ -72,6 +72,29 @@ theorem reach_past_labels {s0 : MachEv.State World} {ops : List beamc_core.mach.
       have e2 : pastLabels ops s = s := by unfold pastLabels; rw [e]
       rw [e2]; exact reach
 
+/-- `RowSem.pre` reads no pc (`RowSem.pre_adv`, for any pc). -/
+theorem pre_pc (sem : RowSem) (s : MachEv.State World) (pc : Nat) :
+    sem.pre arch abi prog { s with m := { s.m with pc := pc } } ↔ sem.pre arch abi prog s := by
+  cases sem <;> (try cases ‹MfaSrc›) <;> exact Iff.rfl
+
+/-- **The stack bounds never move along a run.** -/
+theorem stack_bounds {a t : MachEv.State World} {k : Nat} {tr : Trace}
+    (seg : RelSeg (MachEvStep arch abi prog tbl runtime) a k tr t) :
+    t.stackLo = a.stackLo ∧ t.stackTop = a.stackTop := by
+  induction seg with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons step _ ih =>
+    have h : ∀ {x y : MachEv.State World} {e : Trace},
+        MachEvStep arch abi prog tbl runtime x e y →
+        y.stackLo = x.stackLo ∧ y.stackTop = x.stackTop := by
+      intro x y e st
+      cases st with
+      | rtCall _ _ _ sat =>
+        unfold RowSat at sat
+        exact ⟨sat.2.2.2.1, sat.2.2.1⟩
+      | _ => exact ⟨rfl, rfl⟩
+    exact ⟨ih.1.trans (h step).1, ih.2.trans (h step).2⟩
+
 /-- A memory that changes only writable bytes keeps the heap-limit word. -/
 theorem limit_of_keepsOff {s : MachEv.State World} {mem : Memory} (k : KeepsOff abi prog s mem) :
     mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit)) =
@@ -129,7 +152,7 @@ structure OpFacts (abi : MachEv.Abi) (prog : Prog) (tbl : AbiTable World)
   landing : LandingVal Arch.x86 abi prog s
   pre : s.outcome = .running → ∀ c, tbl.calleeAt prog s.func s.m.pc = some c →
     (tbl.row c).sem.pre Arch.x86 abi prog s
-  writes : OffSeparated abi prog s → BinsSeparated abi s → XExtraSep abi prog s →
+  writes : s.outcome = .running → OffSeparated abi prog s → BinsSeparated abi s → XExtraSep abi prog s →
     StepWritesKeep Arch.x86 abi prog s
   /-- The pending frames chain from the entry slot `a` of the current activation, which is in its
   body at a collecting call and back at `a` where it returns. -/
@@ -149,7 +172,14 @@ theorem guardRuns_of_opFacts (ff : FrameFacts prog) (ro : RowsOf prog rows)
     (facts : ∀ t, ReachFromM Arch.x86 abi prog tbl runtime s0 t → OpFacts abi prog tbl t) :
     GuardRuns Arch.x86 abi prog tbl rows runtime s0 := by
   have mem : ∀ {t}, ReachFromM Arch.x86 abi prog tbl runtime s0 t → InMem abi prog t :=
-    fun reach => inMem_of_runs (fun u hu => (facts u hu).writes) init reach
+    fun reach => inMem_of_runs (fun u hu os bs xs => by
+      by_cases run : u.outcome = .running
+      · exact (facts u hu).writes run os bs xs
+      · obtain ⟨k, tr, seg⟩ := hu
+        obtain ⟨v, rv, hv, e⟩ := stopped_pred seg ⟨0, [], .nil s0⟩ init.2.2.2.1 run
+        rw [e] at os bs xs ⊢
+        have w := (facts v rv).writes hv os bs xs
+        exact ⟨w.1, w.2.1, w.2.2.1, fun f hx => absurd hx.1 run⟩) init reach
   have past : ∀ {t}, ReachFromM Arch.x86 abi prog tbl runtime s0 t → ∀ {ops},
       prog.funcs[t.func]? = some ops → t.outcome = .running →
       ReachFromM Arch.x86 abi prog tbl runtime s0 (pastLabels ops t) := by
@@ -166,7 +196,7 @@ theorem guardRuns_of_opFacts (ff : FrameFacts prog) (ro : RowsOf prog rows)
     intro ops hops
     have ru := past reach hops run
     obtain ⟨⟨-, os⟩, ⟨-, bs⟩, xs⟩ := mem ru
-    have w := ((facts _ ru).writes os bs xs).1
+    have w := ((facts _ ru).writes run os bs xs).1
     refine ⟨fun r b off ho => ?_, fun rem ho => ?_⟩
     · exact limit_of_keepsOff (s := pastLabels ops t)
         (keepsOff_write64 keepsOff_refl (w.1 r b off (opAt hops ho)))
@@ -217,11 +247,11 @@ theorem guardRuns_of_opFacts (ff : FrameFacts prog) (ro : RowsOf prog rows)
   · -- `ChainHere`
     intro run ops hops c hc hcol
     obtain ⟨a, ks, chain, body, -⟩ := (facts _ (past reach hops run)).frames run
-    exact chainHere_of_frameChain ff ro (a := a) (ks := ks) (fun ops' hops' c' hc' hcol' => by
+    exact chainHere_of_frameChain ff ro (s := t) (a := a) (ks := ks) (fun ops' hops' c' hc' hcol' => by
       cases hops.symm.trans hops'
       exact body c' hc' hcol') chain run ops hops c hc hcol
   · -- `PreHere`
     intro run ops hops c hc
-    exact (facts _ (past reach hops run)).pre run c hc
+    exact (pre_pc _ t _).mp ((facts _ (past reach hops run)).pre run c hc)
 
 end BeamcProofs.RouteB.Checker.CutGuardOf
