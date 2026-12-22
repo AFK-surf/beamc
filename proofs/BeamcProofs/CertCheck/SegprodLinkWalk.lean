@@ -453,6 +453,10 @@ theorem resize_none {n : Usize} {v : alloc.vec.Vec U32}
   rw [content] at hx
   exact List.eq_of_mem_replicate hx
 
+/-- `NONE` is the last `u32`. -/
+theorem seg_none_u32 : (opt_verify.seg.NONE).val = 4294967295 := by
+  simp [opt_verify.seg.NONE, core.num.U32.MAX, U32.rMax]
+
 /-- **`produce`'s cut table** (`CutTab`), for a block count that fits a `u32` (a verified function's,
 `VerifyBuildSegments`): the scan, the cuts loop, then block 0's label under the fresh id `nl`, the label count
 or the block count. -/
@@ -514,7 +518,7 @@ theorem produce_cut_tab {mf : BeamcCore.Mach.mach.PhysMachFunction} {nb i nl n1 
   have own : ∀ {l : U32}, l.val < nb.val → nl.val ≠ opt_verify.seg.NONE.val → l ≠ opt_verify.seg.NONE := by
     intro l h1 h2 e
     rw [e] at h1
-    have hN : (opt_verify.seg.NONE).val = 4294967295 := by simp [opt_verify.seg.NONE]
+    have hN := seg_none_u32
     omega
   have s0 : LPs mf.ops n1.val lp0 :=
     ⟨resize_len h4, fun l y hy hne => absurd ((resize_nopos h4) y (List.mem_of_getElem? hy)) hne⟩

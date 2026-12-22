@@ -8,7 +8,8 @@ both sides: the absorbed ops are `n` silent calls (`AbsorbS`), the run is at no 
 at `c`'s op, and is at one just after it. This is `HopEff`'s premise `run` (`SegprodLand.tgtSel_of`'s `sil` and `brun`).
 
 Premises: `BranchRun` at the boundary the macro step starts at and `EntryLabel`, as for BRANCH-HOP; and of the call,
-that it is no `Label`, no `Jcc` and no call of the runtime's table (a silent data step's op).
+that it is no `Label`, no `Jcc`, no call of the runtime's table and no `FrameExit` (a silent data step's op; a
+`FrameExit` may be a tail resolver's, `SegprodLand.tgtSel_of`'s `TailLand`).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -104,12 +105,12 @@ theorem silent_run (F : FnFacts P g) (E0 : EntryLabel P g) (hg : g < P.nfun) {k 
     (hc : (P.W g).C ci j = some c) {d : I64}
     (a : AbsorbLJ (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry)
     (nl : ∀ l, c.op ≠ .Label l) (nj : ∀ cond l, c.op ≠ .Jcc cond l)
-    (nc : P.tbl.calleeAt P.prog g c.pos.val = none) :
+    (nc : P.tbl.calleeAt P.prog g c.pos.val = none) (nx : ∀ f, c.op ≠ .FrameExit f) :
     ∃ n, AbsorbS P.arch mabi P.prog P.tbl P.runtime (P.W g).mf (P.W g).sigs (P.W g).atoms ((τ.st k).m.pc, d)
         c.entry n ∧ (∀ i, k < i → i ≤ k + n → ¬ B P τ.st i) ∧ B P τ.st (k + n + 1) := by
   have I := T.inv ci hs
   obtain ⟨n, h1, h2, h3⟩ := run_absorbedLJ h0 hz thunk T (cutLabels_of F E0) hin a
-    (fun l h _ => nl l (Option.some.inj (c.atOp.symm.trans h))) k R.res (fun _ => R.unw) hf rfl
+    (fun l h _ => nl l (Option.some.inj (c.atOp.symm.trans h))) k (R.out hf T.code a.absorb nx) (fun _ => R.unw) hf rfl
   -- the run comes to the call before the next boundary
   have hn : k + n < k' := by
     rcases Nat.lt_or_ge (k + n) k' with h | h

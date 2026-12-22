@@ -477,8 +477,9 @@ structure Passed (P : WProg World) (st : Nat → MachEv.State World) (m : Nat) :
 
 /-- **What BRANCH-HOP asks of the boundary `k` a branch's macro step starts at** (named premises). -/
 structure BranchRun (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop where
-  /-- Not among a resolver's ops, returned (MACRO-FACTS) or raised (RAISE-RESOLVER). -/
-  res : ¬ InRes P st k
+  /-- Not among a resolver's ops, returned (MACRO-FACTS) or raised (RAISE-RESOLVER), but at the `FrameExit` of a tail
+  call: a tail resolver's call is done there, a boundary (`AfterWindow`), one op before its `TailJmpInd`. -/
+  res : ∀ op, opOf P (st k) = some op → (∀ f, op ≠ .FrameExit f) → ¬ InRes P st k
   /-- Not inside a cold stub. -/
   stub : ¬ InStub P st k
   /-- Not in propagation code (UNW-BOUNDARY), -/
@@ -486,9 +487,44 @@ structure BranchRun (P : WProg World) (st : Nat → MachEv.State World) (k : Nat
   /-- nor at the jump into it: the call before it did not raise. -/
   unw : ¬ UnwindJump P (st k)
 
+/-- An op the producer goes over is no `FrameExit`. -/
+theorem goto_notExit {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.Goto q)) : ∀ f, c.op ≠ .FrameExit f := by
+  intro f hf
+  rcases goto_op c hr with ⟨l, h⟩ | ⟨l, h⟩ | ⟨_, l, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> (rw [hf] at h; cases h)
+
+/-- **An absorption to a call that is no `FrameExit` starts at no `FrameExit`.** -/
+theorem absorb_notExit {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    {p0 : mach_verify.segprod.Prod} {x : Nat × I64} {c : Call mf sigs atoms}
+    (a : Absorb mf sigs atoms p0 x c.entry) (nx : ∀ f, c.op ≠ .FrameExit f) :
+    ∃ op, mf.ops.val[x.1]? = some op ∧ ∀ f, op ≠ .FrameExit f := by
+  generalize hy : c.entry = y at a
+  cases a with
+  | refl =>
+    subst hy
+    exact ⟨_, c.atOp, nx⟩
+  | goto c' hx hr _ _ _ _ =>
+    subst hx
+    exact ⟨_, c'.atOp, goto_notExit c' hr⟩
+
+/-- **A walk step whose call is no `FrameExit` starts among no resolver's ops.** -/
+theorem BranchRun.out {st : Nat → MachEv.State World} {k : Nat} (R : BranchRun P st k) {g : Nat}
+    (hf : (st k).func = g) (code : P.prog.funcs[g]? = some (P.W g).mf.ops.val) {d : I64}
+    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((st k).m.pc, d) c.entry)
+    (nx : ∀ f, c.op ≠ .FrameExit f) : ¬ InRes P st k := by
+  obtain ⟨op, hop, h⟩ := absorb_notExit a nx
+  refine R.res op ?_ h
+  unfold opOf MachEv.Prog.opAt
+  rw [hf, code]
+  exact hop
+
 /-- **The absorbed ops from a boundary on end at no boundary.** -/
 theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : BranchRun P st k) (hj : k < j)
     (h : ∀ m, k ≤ m → m < j → Passed P st m) : ¬ B P st j := by
+  have out : ¬ InRes P st k := by
+    obtain ⟨hfn, ca, q, hp, hr, -⟩ := (h k (Nat.le_refl k) hj).goto
+    exact R.res ca.op (call_opAt ca hfn hp) (goto_notExit ca hr)
   rintro (⟨hc, -⟩ | ⟨i, sb, hi, hat, -, nobk⟩ | ⟨i, rs, hi⟩ | ⟨i, hi, hu, hall⟩ | ⟨i, rfl, hi⟩)
   · obtain ⟨m, rfl⟩ : ∃ m, j = m + 1 := ⟨j - 1, by omega⟩
     exact (h m (by omega) (by omega)).cut hc
@@ -497,7 +533,7 @@ theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : Branch
     · exact onGoto_noStub (h i hik hi).goto sb hat
   · have hij : i < j ∧ j ≤ i + 4 := by omega
     rcases Nat.lt_or_ge i k with hik | hik
-    · exact R.res ⟨i, hik, by omega, rs.1⟩
+    · exact out ⟨i, hik, by omega, rs.1⟩
     · have := (h i hik hij.1).call
       rw [rs.1.1] at this
       cases this
@@ -699,7 +735,8 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
         have h1 := c.atOp
         rw [hop] at h1
         cases h1.symm.trans h)
-      k (Nat.le_refl k) (Nat.le_of_lt hlt) (fun m h1 h2 => by omega) R.res (fun _ => R.unw) hf0 rfl with
+      k (Nat.le_refl k) (Nat.le_of_lt hlt) (fun m h1 h2 => by omega)
+      (R.out hf0 T.code ha0 fun f h => by rw [hop] at h; cases h) (fun _ => R.unw) hf0 rfl with
       ⟨i, h1, h2, h3, h4, h5, h6, -⟩ | h
     · exact ⟨i, h1, h2, h3, h4, h5, h6⟩
     · exact absurd hB (notB_of_passed R hlt h)
