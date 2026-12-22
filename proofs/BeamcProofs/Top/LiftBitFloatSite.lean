@@ -14,6 +14,7 @@ open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Sim.BeamToSsa.LiftLiteral (bitstringOpcode twoValues)
 open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftExecOutcome
 open BeamcProofs.Top.LiftReadPrefix
 open BeamcProofs.Top.LiftBitReadDecode
 open BeamcProofs.Top.LiftBitReadSites (continue_intro flags_decoded)
@@ -218,15 +219,15 @@ theorem get_float_decoded
     (fetched : source.fetch s.frame.point = some (.reference f))
     (nextOf : l = [] → site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   obtain ⟨label, ms, live, sizeArg, unit, flagsArg, dstArg, n, d, pc, sizeSrc, endian, signed, args, nonzero,
     failPc, msDec, sizeDec, dDec, flagsDec, e⟩ := lower_get_float op low
   obtain ⟨rfl, rfl⟩ := List.cons.inj e
   have opcode : ins.opcode = bitstringOpcode (.getFixed .float) := UScalar.eq_of_val_eq (by rw [op]; rfl)
   obtain ⟨dst, rfl, rfl, dstRange, aliasFree⟩ :=
     dst_of_register dDec (plain dstArg (by simp [args])) xNarrow (below dstArg (by simp [args]))
-  obtain ⟨xs, srcsRead⟩ := LiftB0Tuple.exec_reads fetched moves
+  obtain ⟨xs, srcsRead⟩ := exec_reads_run fetched moves
   obtain ⟨x, y, value, sizeValue, rfl⟩ : ∃ x y, (FullBeam.Src.reg n).read s.frame.regs = some x ∧
       sizeSrc.read s.frame.regs = some y ∧ xs = [x, y] := by
     cases hx : (FullBeam.Src.reg n).read s.frame.regs with

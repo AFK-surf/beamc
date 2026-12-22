@@ -3,6 +3,7 @@ import BeamcProofs.Top.LiftRecordFamilySites
 import BeamcProofs.Top.LiftCleanEntry
 import BeamcProofs.Top.PlacementFacts
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryFlags
+import BeamcProofs.Top.LiftHopF0Stops
 
 /-! # The F3 float instructions are continuing sites (`LIFT-COVER-NEW` / `LIFT-L4B`, F3)
 
@@ -12,8 +13,7 @@ whose fetched source instruction runs a float primitive (`FloatSource`: opcodes 
 the bytecode conditions `FloatBytecode`; the shared placement facts are theorems (`PlacementFacts`), and that the state is placed and catches nothing is proved (`LiftCleanEntry.placed_at_exec`). The float
 instructions are part of the family `arith`, so this is not `FamilySites .arith`. A continuing site is simulated step by step by
 `LiftMixed.ContinuingSite.simulate`: that is the L4b part of F3's continuing steps. A float instruction
-whose source step is not `.next` belongs to the coverage's stop cases (`LiftReverse.Coverage`, G5), which
-this file does not treat.
+that ends the run (a raise nothing catches) is a stop site (`float_family_stops`).
 
 The site of each operand form is in `LiftFloatSites`, except a float literal loaded into a float
 register: the lifter reads its bits from its pool and emits one `ConstFloatBits` of type `F64`
@@ -27,6 +27,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftExecOutcome
 open BeamcProofs.Top.LiftCleanEntry
 open BeamcProofs.Top.LiftReadPrefix
 open BeamcProofs.Top.LiftFloatRegs
@@ -89,14 +90,16 @@ theorem read_f_literal_term {st : FnLift} {input : LiftInput} {index : Usize} {i
       obtain rfl := core.result.Result.Ok.inj h1
       exact ⟨v, mid, readRun, primRun⟩
 
-/-- The float node the lifter reads for a module literal is the program's node at the literal's root. -/
-theorem placed_literal_node
+/-- **The lifter's literal pool at a placement**: a module literal's root is inside the pool, and the pool
+is a prefix of the program's. -/
+theorem placed_pool
     {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
-    (setting : Setting runtime core real lifted folded) {s t : Frame} (site : FramePlacement core s t)
-    {i root : U32} {node : ssa.LitNode} (rootRun : FnLift.lit_root site.state site.lifted.input i = ok root)
-    (nodeRun : FnLift.lit site.state site.lifted.input root = ok node) :
-    site.lifted.input.mc.lit_map.val[i.val]? = some root ∧ core.literals.val[root.val]? = some node := by
+    (setting : Setting runtime core real lifted folded) {s t : Frame} (site : FramePlacement core s t) :
+    (∀ {st : FnLift} {i root : U32}, FnLift.lit_root st site.lifted.input i = ok root →
+      root.val < site.lifted.input.lits.val.length) ∧
+    ∀ {k : Nat} {node : ssa.LitNode}, site.lifted.input.lits.val[k]? = some node →
+      core.literals.val[k]? = some node := by
   obtain ⟨plan, prepared, -, begun, inCore⟩ := site.lifted.pool _ setting.prog
   have samePlan : plan = real.plan := by
     have h := prepared.symm.trans real.prepares
@@ -114,15 +117,34 @@ theorem placed_literal_node
     have h := real.prepares
     unfold BeamcCore.Lift.ssa.program.lift_prepare at h
     exact h
-  have rootInside : root.val < site.lifted.input.lits.val.length :=
-    Nat.lt_of_lt_of_le (LiftProgram.prepared_lit_root preparedWith (List.mem_of_getElem? atCtx) rootRun)
-      begun.length_le
-  have found : site.lifted.input.lits.val[root.val]? = some site.lifted.input.lits.val[root.val] :=
-    List.getElem?_eq_getElem rootInside
-  have same : site.lifted.input.lits.val[root.val] = node :=
-    Result.ok_injective ((lit_at found).symm.trans nodeRun)
+  exact ⟨fun rootRun => Nat.lt_of_lt_of_le
+      (LiftProgram.prepared_lit_root preparedWith (List.mem_of_getElem? atCtx) rootRun) begun.length_le,
+    fun found => LiftLiteralArena.prefix_getElem? inCore found⟩
+
+/-- A pool node read inside the pool is the program's node. -/
+theorem placed_node
+    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) {s t : Frame} (site : FramePlacement core s t)
+    {st : FnLift} {k : U32} {node : ssa.LitNode} (inside : k.val < site.lifted.input.lits.val.length)
+    (nodeRun : FnLift.lit st site.lifted.input k = ok node) : core.literals.val[k.val]? = some node := by
+  have found : site.lifted.input.lits.val[k.val]? = some site.lifted.input.lits.val[k.val] :=
+    List.getElem?_eq_getElem inside
+  have same : site.lifted.input.lits.val[k.val] = node := Result.ok_injective ((lit_at found).symm.trans nodeRun)
   rw [same] at found
-  refine ⟨?_, LiftLiteralArena.prefix_getElem? inCore found⟩
+  exact (placed_pool setting site).2 found
+
+/-- The node the lifter reads for a module literal, at any of its states, is the program's node at the
+literal's root. -/
+theorem placed_literal_node
+    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) {s t : Frame} (site : FramePlacement core s t)
+    {st : FnLift} {i root : U32} {node : ssa.LitNode}
+    (rootRun : FnLift.lit_root st site.lifted.input i = ok root)
+    (nodeRun : FnLift.lit st site.lifted.input root = ok node) :
+    site.lifted.input.mc.lit_map.val[i.val]? = some root ∧ core.literals.val[root.val]? = some node := by
+  refine ⟨?_, placed_node setting site ((placed_pool setting site).1 rootRun) nodeRun⟩
   simp only [FnLift.lit_root, lift, bind_ok] at rootRun
   obtain ⟨inside, rootAt⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ rootRun
   rw [← BeamcProofs.Ssa.cast_usize i, List.getElem?_eq_getElem inside, rootAt]
@@ -156,7 +178,7 @@ theorem float_literal_site
     (fetched : source.fetch s.frame.point = some (.reference (.exec .floatLoad [src] [2049 + r.val] none)))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 }) :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    ExecOutcome runtime source program core s t := by
   have projected := setting.links
   have fits := site.lifted.rows
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
@@ -273,7 +295,11 @@ theorem float_literal_site
   have resume := FramePlacement.prim_write_successor_f (value := .f64 (UInt64.ofNat b.val)) site done
     stopAt within dispatch nextIdx afterActive nextAt (by rw [nextIdx, skipZero]; exact nextPc) targetPcA
     rRange xNarrow yNarrow layoutA writtenRegs stackA freshD site.handlers
-  exact ⟨_, .placed site (.fallibleValues (operands := [.constant (.f64 (UInt64.ofNat b.val))])
+  have srcsRead : [src].mapM (FullBeam.Src.read s.frame.regs) = some [FullVal.floatBits (UInt64.ofNat b.val)] := by
+    rw [List.mapM_cons, value]; rfl
+  have evalS : Prim.floatLoad.eval runtime s.currentModule s.process [.floatBits (UInt64.ofNat b.val)] =
+      .values [.f64 (UInt64.ofNat b.val)] s.process [] := by simp [Prim.eval, evalIndependent]
+  exact .ofValues fetched srcsRead evalS rfl ⟨_, .placed site (.fallibleValues (operands := [.constant (.f64 (UInt64.ofNat b.val))])
     (top := .reference .move) (args := [.floatBits (UInt64.ofNat b.val)])
     (inputs := [.f64 (UInt64.ofNat b.val)]) fetched
     (by rw [List.mapM_cons, value]; rfl)
@@ -404,8 +430,8 @@ theorem float_decoded
     (fetched : source.fetch s.frame.point = some (.reference f))
     (nextOf : l = [] → site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    {s' : State World} {events : Trace} (moves : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
   have range := float_opcode low rfl float
   have cases4 : ins.opcode.val = 96 ∨ ins.opcode.val = 97 ∨ (98 ≤ ins.opcode.val ∧ ins.opcode.val ≤ 101) ∨
       ins.opcode.val = 102 := by omega
@@ -477,27 +503,23 @@ structure FloatBytecode (prog : BeamcCore.Lift.beam.BeamProgram) : Prop extends 
   plainStores : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, ins.opcode.val = 96 →
     ∀ src x isY ty, ins.args.val ≠ [src, .TypedReg x isY ty]
 
-/-- **G4 restricted to the F3 float instructions**: on a program whose bytecode is
-`FloatBytecode`, from a clean entry, every
-reachable agreeing pair whose source instruction runs a float primitive and takes a continuing step
-is a continuing site. `FamilySites` allows any agreeing entry pair, also one that already carries an
-unrelated caught exception; the coverage of a booted call starts at `State.initial`
-(`cleanEntry_initial`). -/
-def FloatSites : Prop :=
+/-- **The outcome of the F3 float instructions**: on a `FloatBytecode`, from a clean entry, at every reachable agreeing pair
+whose source instruction is one of them and is not stuck, it continues or raises (`ExecOutcome`). -/
+def FloatOutcomes : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World),
     Setting runtime core real lifted folded → FloatBytecode real.beam → CleanEntry entry →
-    ∀ (s t s' : State World) (events : Trace) (instruction : LiftGuard.SourceInstruction),
+    ∀ (s t : State World) (instruction : LiftGuard.SourceInstruction),
       Reachable (LiftGuard.sourceStep runtime folded) entry s →
       folded.fetch s.frame.point = some instruction →
       FloatSource instruction →
       StatesAgree core lifted s t →
-      LiftGuard.sourceStep runtime folded s = .next events s' →
-      ∃ width, ContinuingSite runtime folded lifted core s t width
+      LiftGuard.sourceStep runtime folded s ≠ .stuck →
+      ExecOutcome runtime folded lifted core s t
 
-/-- **The F3 float instructions are continuing sites** (C3). -/
-theorem float_family_sites : FloatSites := by
-  intro World runtime core _ real lifted folded entry setting fits clean s t s' events instruction reached
+/-- The F3 float instructions continue or raise, on both sides alike. -/
+theorem float_family_outcomes : FloatOutcomes := by
+  intro World runtime core _ real lifted folded entry setting fits clean s t instruction reached
     fetched float agree moves
   have family := floatSource_family float
   obtain ⟨op, a, w, fl, rfl, notBinary⟩ : ∃ op a w fl, instruction = .reference (.exec op a w fl) ∧
@@ -534,5 +556,45 @@ theorem float_family_sites : FloatSites := by
   · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
     rw [family] at jumpFamily
     cases jumpFamily
+
+/-- **G4 restricted to the F3 float instructions**: on a program whose bytecode is
+`FloatBytecode`, from a clean entry, every
+reachable agreeing pair whose source instruction runs a float primitive and takes a continuing step
+is a continuing site. `FamilySites` allows any agreeing entry pair, also one that already carries an
+unrelated caught exception; the coverage of a booted call starts at `State.initial`
+(`cleanEntry_initial`). -/
+def FloatSites : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World),
+    Setting runtime core real lifted folded → FloatBytecode real.beam → CleanEntry entry →
+    ∀ (s t s' : State World) (events : Trace) (instruction : LiftGuard.SourceInstruction),
+      Reachable (LiftGuard.sourceStep runtime folded) entry s →
+      folded.fetch s.frame.point = some instruction →
+      FloatSource instruction →
+      StatesAgree core lifted s t →
+      LiftGuard.sourceStep runtime folded s = .next events s' →
+      ∃ width, ContinuingSite runtime folded lifted core s t width
+
+/-- **The F3 float instructions are continuing sites** (C3). -/
+theorem float_family_sites : FloatSites := by
+  intro World runtime core _ real lifted folded entry setting fits clean s t s' events instruction reached
+    fetched source agree moves
+  exact (float_family_outcomes runtime core real lifted folded entry setting fits clean s t instruction reached fetched source agree
+    (ne_stuck_of_next moves)).continuing
+
+/-- **The F3 float instructions that end the run are stop sites** (G5): from a safe clean entry, the
+`stops` clause of `LiftReverse.Coverage` at these instructions. -/
+theorem float_family_stops {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World)
+    (setting : Setting runtime core real lifted folded) (fits : FloatBytecode real.beam)
+    (clean : CleanEntry entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (s t : State World) (instruction : LiftGuard.SourceInstruction)
+    (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
+    (fetched : folded.fetch s.frame.point = some instruction) (source : FloatSource instruction)
+    (agree : StatesAgree core lifted s t)
+    (noNext : ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') :
+    LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s) :=
+  (float_family_outcomes runtime core real lifted folded entry setting fits clean s t instruction reached fetched source agree
+    (LiftF0Sites.safe_not_stuck safe reached)).stop agree noNext
 
 end BeamcProofs.Top.LiftFloatFamilySites

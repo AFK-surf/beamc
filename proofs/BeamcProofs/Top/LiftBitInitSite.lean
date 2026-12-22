@@ -19,6 +19,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftExecOutcome
 open BeamcProofs.Top.LiftReadPrefix
 open BeamcProofs.Top.LiftBitReadDecode
 open BeamcProofs.Top.LiftFloatSites (set_instr_edge_prim_none)
@@ -76,7 +77,7 @@ theorem init_writable_decoded
     (fetched : source.fetch s.frame.point = some (.reference f))
     (nextOf : l = [] → site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 }) :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    ExecOutcome runtime source program core s t := by
   have projected := setting.links
   have fits := site.lifted.rows
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
@@ -246,7 +247,7 @@ theorem init_writable_decoded
   have evalT : (LiftSsaExt.Primitive.reference (.bsCreateBin [])).eval runtime t.currentModule t.process [] =
       .values [value] t.process [] := by
     simp [LiftSsaExt.Primitive.eval, Prim.eval, evalIndependent, BinSegment.build, value]
-  exact ⟨_, .placed site (.fallibleValues fetched srcsRead evalS rfl (LiftBranchTrace.Prefix.refl runtime program t)
+  exact .ofValues fetched srcsRead evalS rfl ⟨_, .placed site (.fallibleValues fetched srcsRead evalS rfl (LiftBranchTrace.Prefix.refl runtime program t)
     targetAtPc (.inl ⟨none, .reference _ _ _ _⟩) (show ([] : List FullSsa.Operand).mapM _ = some [] from rfl) evalT
     rfl process (by simp [FullSsa.bindResults]) resume)⟩
 
