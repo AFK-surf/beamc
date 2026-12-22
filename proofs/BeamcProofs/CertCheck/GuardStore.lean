@@ -53,13 +53,14 @@ theorem storeZone_of_store {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : S
   obtain ⟨a, ar1, v, ha, hv, -, hws, -, -⟩ := one_op_store heq
   have gv := (reg_writes hv).1
   have grow : ar.nodes.val <+: ar'.nodes.val := (Walk.applyWrites_grows (Reads.ofState m) h).1
-  have hlen : 0 < (alloc.vec.Vec.deref ws).val.length := by
-    show 0 < ws.val.length
-    rw [hws]; simp
-  have hl : (alloc.vec.Vec.deref ws).val[0].loc = .Mem a 8#u8 := by
-    show ws.val[0].loc = _
-    simp [hws]
-  refine ApplyStores.storeZone_of_segStep (Reads.ofState m) (Reads.ofState m') hc ba bm rb h eff swf
+  have dv : (alloc.vec.Vec.deref ws).val = ws.val := BeamcProofs.Ssa.deref_val ws
+  have hws' := dv.trans hws
+  have eff' : StepEffect (wArena ar) E (Reads.ofState m) (Reads.ofState m')
+      (alloc.vec.Vec.deref ws).val := by rw [dv]; exact eff
+  have hlen : 0 < (alloc.vec.Vec.deref ws).val.length := by rw [hws']; simp
+  have hl : ((alloc.vec.Vec.deref ws).val[0]'hlen).loc = .Mem a 8#u8 := by
+    rw [List.getElem_of_eq hws' hlen]; rfl
+  refine ApplyStores.storeZone_of_segStep (Reads.ofState m) (Reads.ofState m') hc ba bm rb h eff' swf
     cmp fa opq nnv hlen hl fun E' ρ' pv' hsp hctx => ?_
   obtain ⟨wf, -, -, sm, -⟩ := fa
   have pin' : PinInv c.pB E' m c.sp := by
