@@ -1,10 +1,6 @@
 import BeamcProofs.Top.LiftFloatDecode
 import BeamcProofs.Top.LiftRecordFamilySites
-import BeamcProofs.Top.CaughtAtHeadReal
-import BeamcProofs.Top.LayoutNarrowY
-import BeamcProofs.Top.LiftLiteralSite
-import BeamcProofs.Top.NarrowRegisters
-import BeamcProofs.Top.LiftHop.BsMatchSites
+import BeamcProofs.Top.LiftCleanEntry
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryFlags
 
 /-! # The F3 float instructions are continuing sites (`LIFT-COVER-NEW` / `LIFT-L4B`, F3)
@@ -12,7 +8,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftBinaryFlags
 `float_family_sites`: `LiftHopGeneric.FamilySites`'s conclusion, from a clean entry, for every state
 whose fetched source instruction runs a float primitive (`FloatSource`: opcodes 96–102,
 `LiftFloatDecode.float_opcode`). It takes the shared G4 rows `FloatInputs` and, of the program,
-the bytecode conditions `FloatBytecode`; that the state is placed and catches nothing is proved (`float_placed`). The float
+the bytecode conditions `FloatBytecode`; that the state is placed and catches nothing is proved (`LiftCleanEntry.placed_at_exec`). The float
 instructions are part of the family `arith`, so this is not `FamilySites .arith`. A continuing site is simulated step by step by
 `LiftMixed.ContinuingSite.simulate`, so nothing is left of L4b for F3.
 
@@ -28,6 +24,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftCleanEntry
 open BeamcProofs.Top.LiftReadPrefix
 open BeamcProofs.Top.LiftFloatRegs
 open BeamcProofs.Top.LiftFloatSites
@@ -467,155 +464,15 @@ theorem float_decoded
       (arg_at (by simp [args])) (arg_at (by simp [args])) ⟨below (.FReg a) (by rw [args]; simp)⟩
       ⟨below (.FReg r) (by rw [args]; simp)⟩ facts.xNarrow facts.yNarrow fetched (nextOf rfl) process moves
 
-/-! ## A reachable float instruction is placed -/
-
-/-- An entry state of a booted call: no handler, nothing caught, no caller (`State.initial`). -/
-structure CleanEntry (entry : State World) : Prop where
-  handlers : entry.frame.handlers = []
-  caught : entry.frame.caught = none
-  stack : entry.stack = []
-
-theorem cleanEntry_initial (point : Point) (process : Process World) (args : List FullVal) :
-    CleanEntry (State.initial point process args) := ⟨rfl, rfl, rfl⟩
-
-/-- `CAUGHT-AT-HEAD` holds at a clean entry. -/
-theorem CleanEntry.caughtInv {entry : State World} (clean : CleanEntry entry)
-    (program : LiftGuard.SourceProgram) : LiftCaughtAtHead.CaughtInv program entry := by
-  refine ⟨fun h member => ?_, fun h e caught => ?_, fun k member => ?_⟩
-  · rw [clean.handlers] at member; cases member
-  · rw [clean.caught] at caught; cases caught
-  · rw [clean.stack] at member; cases member
-
-/-- `CAUGHT-AT-HEAD` is kept by every source run. -/
-theorem caughtInv_of_steps {runtime : Runtime World} {program : LiftGuard.SourceProgram}
-    (pushes : LiftCaughtAtHead.PushesHeaded program) {s t : State World} {trace : Trace}
-    (run : ProgramSimulation.Steps (LiftGuard.sourceStep runtime program) s trace t) :
-    LiftCaughtAtHead.CaughtInv program s → LiftCaughtAtHead.CaughtInv program t := by
-  induction run with
-  | refl => exact fun inv => inv
-  | next step _ ih =>
-    intro inv
-    have result := LiftCaughtAtHead.step_inv runtime pushes _ inv
-    rw [step] at result
-    exact ih result
-
-/-- **A reachable agreeing pair at a float instruction is a frame placement or a pending block label**
-(`FLOAT-PLACED`, proved). Nothing is caught there (`CAUGHT-AT-HEAD`), so it is no handler landing;
-the later pieces of `loop_rec_end` and `bs_match` are no float instructions. -/
-theorem float_placed (piecesDecode : PlacementPieces)
-    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
-    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
-    (setting : Setting runtime core real lifted folded) {s t : State World}
-    (inv : LiftCaughtAtHead.CaughtInv folded s) (agree : StatesAgree core lifted s t)
-    {instruction : LiftGuard.SourceInstruction} (fetched : folded.fetch s.frame.point = some instruction)
-    (float : FloatSource instruction) :
-    s.frame.caught = none ∧ (FrameSite core s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame) := by
-  have uncaught : s.frame.caught = none := by
-    refine LiftCaughtAtHead.uncaught_of_fetch inv fetched (fun pc same => ?_)
-      (fun slot => ⟨fun same => ?_, fun same => ?_⟩) <;>
-      (subst same; exact float)
-  refine ⟨uncaught, ?_⟩
-  rcases agree.active with placed | landing | label | pieces
-  · exact .inl placed
-  · obtain ⟨_, _, _, caughtAt, _⟩ := landing
-    rw [uncaught] at caughtAt
-    cases caughtAt
-  · exact .inr label
-  · exfalso
-    rcases pieces with @⟨sourceStart, targetStart, bytecode, label, jumpTo, site, found, opcode, args,
-      target, sourceEq, _⟩ | piece
-    · obtain ⟨ins, lowered, insAt, lowerRun, _, each⟩ :=
-        piecesDecode runtime core real lifted folded ⟨sourceStart, s.stack, s.process⟩
-          ⟨targetStart, t.stack, t.process⟩ setting site
-      rw [found] at insAt
-      obtain rfl := Option.some.inj insAt
-      have lowering : LiftGuard.lowerSource site.context sourceStart.point.pc bytecode =
-          some [.reference (.exec .recvNext [] []), .reference (.jump jumpTo)] := by
-        unfold LiftGuard.lowerSource
-        rw [Frontend.lower_loop_rec_end _ _ _ label (by rw [opcode]; rfl) args, target]
-        rfl
-      obtain rfl := Option.some.inj (lowerRun.symm.trans lowering)
-      obtain ⟨other, fetchedNext, image⟩ := each 1 (.reference (.jump jumpTo)) rfl
-      rw [sourceEq] at fetched
-      obtain rfl := Option.some.inj (fetched.symm.trans fetchedNext)
-      obtain ⟨f, same, floatF, _⟩ := image_float image float
-      obtain rfl := LiftGuard.SourceInstruction.reference.inj same
-      exact floatF
-    · obtain ⟨fail, c, _, lowered, other, _, _, lowerRun, fetchedPiece, image⟩ :=
-        piece.source_command piecesDecode setting
-      obtain rfl := Option.some.inj (fetched.symm.trans fetchedPiece)
-      obtain ⟨f, same, floatF, _⟩ := image_float image float
-      obtain rfl := LiftGuard.SourceInstruction.reference.inj same
-      exact noFloat_bsMatchPiece _ _ _ _ lowerRun floatF
-
 /-! ## The family theorem -/
-
-/-- What the float sites need of one instruction, read off the bytecode: its X and Y operands and its
-implicit X count are inside the register files, an `allocate*` asks for at most `MAX_REG` slots, and
-`fmove` stores into a plain X or Y register, not a typed one. -/
-structure FloatInstrOk (ins : beam.BeamInstr) : Prop where
-  xBelow : ∀ a ∈ ins.args.val, LayoutNarrow.XBelow a
-  implicitX : ∀ ix, BeamcCore.Lift.ssa.lift.implicit_x ins = ok ix → ix.val ≤ 1024
-  yBelow : ∀ a ∈ ins.args.val, LayoutNarrow.YBelow a
-  alloc : LayoutNarrow.AllocBelow ins
-  plainStore : ins.opcode.val = 96 → ∀ src x isY ty, ins.args.val ≠ [src, .TypedReg x isY ty]
 
 /-- What the float sites need of the program: conditions on its bytecode and literals alone. They are
 about this program, not about every program: a program that breaks one is outside the theorem and does
 not make it vacuous (`LiftFloatWitness`: a real OTP function meets them). -/
-structure FloatBytecode (prog : BeamcCore.Lift.beam.BeamProgram) : Prop where
-  /-- At most `u32::MAX` modules, each with at most `u32::MAX` instructions. -/
-  modulesFit : prog.modules.val.length ≤ 2 ^ 32 - 1
-  codeFits : ∀ m ∈ prog.modules.val, m.code.val.length ≤ U32.max
-  /-- No module literal holds a native record. -/
-  recordFree : LiftLiteralValue.RecordFreeLiterals prog
-  instructions : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, FloatInstrOk ins
-
-/-- The immediates of a placed function are linked, in a program without native record literals. -/
-theorem placed_immediates
-    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
-    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
-    (setting : Setting runtime core real lifted folded)
-    (recordFree : LiftLiteralValue.RecordFreeLiterals real.beam) {s t : Frame} (site : FramePlacement core s t) :
-    ImmediatesLinked core site.context site.lifted.input site.lifted.emitted :=
-  ⟨fun _ _ mapped => LiftAtomSite.placement_atoms setting site mapped,
-    fun _ _ _ mapped resolved => LiftLiteralSite.placement_literals setting site recordFree mapped resolved,
-    site.lifted.pushed⟩
-
-/-- The register areas of a placed function are inside the register files. -/
-theorem placed_layout
-    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
-    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
-    (setting : Setting runtime core real lifted folded) (fits : FloatBytecode real.beam)
-    {s t : Frame} (site : FramePlacement core s t) :
-    site.lifted.input.m ∈ real.beam.modules.val ∧
-      site.state.lay.nx.val ≤ 1024 ∧ site.state.lay.ny.val ≤ 1025 := by
-  obtain ⟨plan, info, prepared, infoMem, atM, -, readyFi⟩ := site.lifted.origin _ setting.prog
-  have inModule := List.mem_of_getElem? atM
-  have each := fits.instructions _ inModule
-  obtain ⟨mi, m', rows, f, hf, atM', moduleIs, scanned, startIs, infoIs, -, -, localName, operands⟩ :=
-    LiftFuncRows.prepared_rows prepared info infoMem
-  have few := fits.modulesFit
-  have miSmall : mi < real.beam.modules.val.length := (List.getElem?_eq_some_iff.mp atM').1
-  have sameIndex : info.module.val = mi := by rw [moduleIs]; exact Nat.mod_eq_of_lt (by omega)
-  rw [sameIndex] at atM
-  obtain rfl := Option.some.inj (atM'.symm.trans atM)
-  have marker := LiftScan.scanned_function_marker scanned (List.getElem_mem hf)
-  rw [← infoIs] at marker
-  have opcode : ∃ ins, site.lifted.input.m.code.val[info.info_idx.val]? = some ins ∧
-      ins.opcode = beamc_core.beam.opcodes.OP_FUNC_INFO := by
-    unfold LiftScan.opcodeAt at marker
-    cases hc : site.lifted.input.m.code.val[info.info_idx.val]? with
-    | none => rw [hc] at marker; cases marker
-    | some ins => rw [hc] at marker; exact ⟨ins, rfl, Option.some.inj marker⟩
-  have arity := NarrowRegisters.arity_le_of_implicit operands opcode fun ins member => (each ins member).implicitX
-  refine ⟨inModule, LayoutNarrow.placement_nx_le site (by rw [readyFi]; exact arity) ?_, ?_⟩
-  · intro _ ins _ _ atJ
-    have ok := each ins (List.mem_of_getElem? atJ)
-    exact ⟨ok.xBelow, ok.implicitX⟩
-  · have := LayoutNarrow.placement_ny_le site fun _ ins atJ =>
-      ⟨(each ins (List.mem_of_getElem? atJ)).yBelow, (each ins (List.mem_of_getElem? atJ)).alloc⟩
-    omega
+structure FloatBytecode (prog : BeamcCore.Lift.beam.BeamProgram) : Prop extends PlainBytecode prog where
+  /-- `fmove` stores into a plain X or Y register, not a typed one. -/
+  plainStores : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, ins.opcode.val = 96 →
+    ∀ src x isY ty, ins.args.val ≠ [src, .TypedReg x isY ty]
 
 /-- **G4 restricted to the F3 float instructions**: on a program whose bytecode is
 `FloatBytecode`, from a clean entry, every
@@ -648,12 +505,19 @@ theorem float_family_sites (inputs : FloatInputs) : FloatSites := by
   intro World runtime core _ real lifted folded entry setting fits clean s t s' events instruction reached
     fetched float agree moves
   have family := floatSource_family float
-  have pushes : LiftCaughtAtHead.PushesHeaded folded := by
-    rw [setting.fold]
-    exact pushesHeaded_real real
-  obtain ⟨_, run⟩ := reached
-  have inv := caughtInv_of_steps pushes run (clean.caughtInv folded)
-  obtain ⟨uncaught, active⟩ := float_placed inputs.pieces setting inv agree fetched float
+  obtain ⟨op, a, w, fl, rfl, notBinary⟩ : ∃ op a w fl, instruction = .reference (.exec op a w fl) ∧
+      primFamily op ≠ .binary := by
+    cases instruction with
+    | reference i =>
+      cases i with
+      | exec op a w fl =>
+        refine ⟨op, a, w, fl, rfl, ?_⟩
+        rw [show primFamily op = .arith from family]
+        decide
+      | _ => exact False.elim float
+    | _ => exact False.elim float
+  obtain ⟨uncaught, active⟩ :=
+    placed_at_exec inputs.pieces setting (caughtInv_reachable setting clean reached) agree fetched notBinary
   rcases active with placed | label
   · obtain ⟨site⟩ := placed
     obtain ⟨ins, first, rest, found, lowered, image⟩ :=
@@ -661,11 +525,12 @@ theorem float_family_sites (inputs : FloatInputs) : FloatSites := by
     obtain ⟨stop, stopAt, within⟩ :=
       inputs.inside runtime core real lifted folded s t instruction setting site fetched (by rw [family]; decide)
     have below := registersBelow runtime core real lifted folded s t ins setting site stop stopAt within found
-    obtain ⟨inModule, xNarrow, yNarrow⟩ := placed_layout setting fits site
+    obtain ⟨inModule, xNarrow, yNarrow⟩ := placed_layout setting fits.toPlainBytecode site
     have facts : FloatFacts site ins :=
       { uncaught, xNarrow, yNarrow
-        plain := (fits.instructions _ inModule ins (List.mem_of_getElem? found)).plainStore }
-    obtain ⟨f, rfl, floatF, rfl⟩ := image_float image float
+        plain := fits.plainStores _ inModule ins (List.mem_of_getElem? found) }
+    obtain ⟨f, rfl, floatF, same⟩ := image_float image float
+    obtain rfl := LiftGuard.SourceInstruction.reference.inj same
     obtain ⟨l, low, rfl⟩ := float_lowered lowered
     exact float_decoded setting fits.codeFits site (placed_immediates setting fits.recordFree site) stopAt
       within found facts below low floatF fetched

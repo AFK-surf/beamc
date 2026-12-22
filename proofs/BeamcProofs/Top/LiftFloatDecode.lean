@@ -1,6 +1,5 @@
 import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftFloatSites
-import BeamcProofs.Sim.BeamToSsa.LiftBsMatchSource
 
 /-! # Float instructions, from the reference front end (F3)
 
@@ -193,21 +192,6 @@ theorem noFloat_lowerSingle (ctx : Frontend.Context) (pc : Nat) {op : Nat} (args
       | (refine noFloat_bind fun _ => ?_)
       | split
       | (dsimp only)
-
-open private lowerMatchCommand from BeamcProofs.Frontend.DecodeInstructions in
-/-- No command of a `bs_match` is a float instruction. -/
-theorem noFloat_bsMatchPiece (ctx : Frontend.Context) (fail : Option Nat) (c : Frontend.BsMatchCommand) :
-    NoFloat (Frontend.bsMatchPiece ctx fail c) := by
-  show NoFloat (lowerMatchCommand ctx fail c)
-  unfold lowerMatchCommand
-  repeat' first
-    | exact noFloat_none
-    | exact noFloat_pure (fun h => h)
-    | exact noFloat_some (fun h => h)
-    | (refine noFloat_bind fun _ => ?_)
-    | (refine noFloat_pure ?_; show ¬ FloatPrim (if _ then _ else _); split <;> exact fun h => h)
-    | split
-    | (dsimp only)
 
 /-- **Only the opcodes 96–102 start with a float primitive.** -/
 theorem float_opcode {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} {l : List FullBeam.Instr}
