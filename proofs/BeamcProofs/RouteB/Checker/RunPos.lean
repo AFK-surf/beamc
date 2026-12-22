@@ -30,7 +30,7 @@ def OnGoto (P : WProg World) (s : MachEv.State World) : Prop :=
   P.prog.funcs[s.func]? = some (P.W s.func).mf.ops.val ∧
     ∃ (ca : Call (P.W s.func).mf (P.W s.func).sigs (P.W s.func).atoms) (q : Usize),
       s.m.pc = ca.pos.val ∧ ca.r = .Ok (.Goto q) ∧
-      ca.pA.steps.val.length = ca.pB.steps.val.length ∧ LP (P.W s.func).mf ca.pB.label_pos
+      ca.pA.steps.val.length = ca.pB.steps.val.length ∧ CallOk (P.W s.func).p0 ca
 
 /-- **At a call of a segment's table**: some step of the segment `ci` was pushed by the call at this op. -/
 def OnCall (P : WProg World) (s : MachEv.State World) : Prop :=
@@ -56,7 +56,7 @@ def Pos (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
 unwinding jump (`NoTrapRun.reach_upto`). -/
 theorem reach_upto {st : Nat → MachEv.State World} {g j : Nat}
     (hfn : P.prog.funcs[g]? = some (P.W g).mf.ops.val) (step : ∀ i, i < j → AbsorbedAt P st g i)
-    {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms x y) :
+    {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
     ∀ k, k ≤ j → (st k).func = g → (st k).m.pc = x.1 →
       OnGoto P (st j) ∨ ∃ i, k ≤ i ∧ i ≤ j ∧
         (((st i).func = g ∧ (st i).m.pc = y.1) ∨ (i < j ∧ UnwindJump P (st i))) := by

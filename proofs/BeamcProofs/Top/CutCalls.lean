@@ -39,7 +39,7 @@ structure CallsOf (X : CutCtx World) (target : BeamcCore.Opt.Target) (W : SegCal
   start : ∃ fr : I64, FramedOf W.mf W.p0 fr ∧ ∀ (ci : Usize), ci.val < X.segs.val.length →
     ∃ (l : U32 × U32) (b : I64) (c0 : Call W.mf W.sigs W.atoms), X.cert.cut.cuts.val[ci.val]? = some l ∧
       (l.1.val = 0 → b = 0#i64) ∧ (l.1.val ≠ 0 → b = fr) ∧ W.C ci 0 = some c0 ∧
-      Absorb W.mf W.sigs W.atoms (cutPc X ci.val, b) c0.entry
+      Absorb W.mf W.sigs W.atoms W.p0 (cutPc X ci.val, b) c0.entry
   cutLabel : ∀ (ci : Usize), ci.val < X.segs.val.length → ∀ (j : Nat) (c : Call W.mf W.sigs W.atoms) (l : U32),
     W.C ci j = some c → c.op = .Label l → ∃ e, e < X.cert.cut.cuts.val.length ∧ c.pos.val = cutPc X e
 
@@ -78,7 +78,7 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
   have hC : ∀ (ci : Usize) (h : ci.val < d.segs.val.length), ∃ (a : Usize) (b : I64),
       starts.val[ci.val]? = some a ∧ sps.val[ci.val]? = some b ∧
       Inv d.mf sigs (alloc.vec.Vec.deref low.atom_table) p0 d.segs.val[ci.val].steps.val ar1 (C ci) ∧
-      (∃ c0, C ci 0 = some c0 ∧ Absorb d.mf sigs (alloc.vec.Vec.deref low.atom_table) (a.val, b) c0.entry) ∧
+      (∃ c0, C ci 0 = some c0 ∧ Absorb d.mf sigs (alloc.vec.Vec.deref low.atom_table) p0 (a.val, b) c0.entry) ∧
       EndsInv (C ci) d.segs.val[ci.val].steps.val d.segs.val[ci.val].ends.val := by
     intro ci h
     have hs := (at' ci.val _ (List.getElem?_eq_getElem h)).choose_spec.choose_spec

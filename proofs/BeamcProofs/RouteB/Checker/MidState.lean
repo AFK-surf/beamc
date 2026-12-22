@@ -71,7 +71,7 @@ theorem tgtPc_head {pin : EntryPin} {ci : Std.Usize} {σt : MachEv.State World}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} (h : TgtPc X W pin ci σt y) :
     (∃ c, W.C ci y.2.2.1.step.val = some c ∧ c.pos.val = σt.m.pc) ∨
       (∃ (ca : Call W.mf W.sigs W.atoms) (q : Std.Usize), ca.pos.val = σt.m.pc ∧
-        ca.r = .Ok (.Goto q) ∧ LP W.mf ca.pB.label_pos ∧
+        ca.r = .Ok (.Goto q) ∧ CallOk W.p0 ca ∧
         (ca.sp' = ca.sp → TgtPc X W pin ci (movePc σt q.val) y)) ∨
       (∃ c d, W.C ci y.2.2.1.step.val = some c ∧ TailAt W c σt d y) ∨
       ∃ c d, W.C ci y.2.2.1.step.val = some c ∧ EdgeAt W c σt d y := by
@@ -133,7 +133,7 @@ theorem invBody_labelJmp {mabi : MachEv.Abi} {entryCsr : Nat → BitVec 64} {pin
       obtain ⟨rfl, rfl, hsp⟩ := absorb_label_step ca hr hcl step hop hp.symm
       exact ⟨rfl, invBody_goto hb (next hsp)⟩
     · have hcl : ca.op = .Jmp l := Option.some.inj (hop.symm.trans hl)
-      obtain ⟨rfl, rfl, hsp⟩ := absorb_jmp_step ca hr hcl (labelPosOK_of_lp lp below l) uniq hfn step hop
+      obtain ⟨rfl, rfl, hsp⟩ := absorb_jmp_step ca hr hcl (labelPosOK_of_lp lp.pb.1 below l) uniq hfn step hop
       exact ⟨rfl, invBody_goto hb (next hsp)⟩
 
 end BeamcProofs.RouteB.Checker.MidState

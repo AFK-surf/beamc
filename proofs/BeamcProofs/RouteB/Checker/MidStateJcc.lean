@@ -74,7 +74,7 @@ theorem tgtPc_head' {pin : EntryPin} {ci : Std.Usize} {σt : MachEv.State World}
     (∃ c, W.C ci y.2.2.1.step.val = some c ∧ c.pos.val = σt.m.pc) ∨
       (∃ (ca : Call W.mf W.sigs W.atoms) (q : Std.Usize), ca.pos.val = σt.m.pc ∧
         ca.r = .Ok (.Goto q) ∧ ca.pA.steps.val.length = ca.pB.steps.val.length ∧
-        LP W.mf ca.pB.label_pos ∧
+        CallOk W.p0 ca ∧
         (ca.sp' = ca.sp → TgtPc X W pin ci (movePc σt q.val) y)) ∨
       (∃ c d, W.C ci y.2.2.1.step.val = some c ∧ TailAt W c σt d y) ∨
       ∃ c d, W.C ci y.2.2.1.step.val = some c ∧ EdgeAt W c σt d y := by

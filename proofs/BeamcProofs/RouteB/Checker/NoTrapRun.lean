@@ -70,7 +70,7 @@ theorem window_stays {st : Nat → MachEv.State World} {k i j : Nat} (h : InWind
 they lead, or to an unwinding jump. -/
 theorem reach_upto {st : Nat → MachEv.State World} {g j : Nat}
     (hfn : P.prog.funcs[g]? = some (P.W g).mf.ops.val) (step : ∀ i, i < j → AbsorbedAt P st g i)
-    {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms x y) :
+    {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
     ∀ k, k ≤ j → (st k).func = g → (st k).m.pc = x.1 →
       NoTrap P (st j) ∨ ∃ i, k ≤ i ∧ i ≤ j ∧
         (((st i).func = g ∧ (st i).m.pc = y.1) ∨ (i < j ∧ UnwindJump P (st i))) := by
