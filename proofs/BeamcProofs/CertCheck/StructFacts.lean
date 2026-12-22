@@ -85,7 +85,8 @@ theorem csr_mask_ok_true {x : RFx} (hn : (alloc.vec.Vec.len x.a.csrs).val < 32)
   refine csr_mask_of hn hi hz (fun hf => ?_)
   rcases ite_eq_iff.mp h with ⟨c, _⟩ | ⟨_, h⟩
   · exact absurd hf (by simpa using c)
-  · simpa using Result.ok_injective h
+  · have e : x.mf.saved_csr_mask = 0#u8 := by simpa using Result.ok_injective h
+    rw [e]; simp
 
 /-- `classes_ok_cut` (reason 66). -/
 theorem classes_ok_cut_true {x : RFx}
@@ -245,7 +246,7 @@ theorem structShape_of_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usiz
   obtain ⟨why, hwhy, h⟩ := bind_ok_iff.mp h
   rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨hw, _⟩
   · simp at h
-  have hw0 : why = 0#u16 := by simpa using hw
+  have hw0 : why = 0#u16 := UScalar.eq_of_val_eq (by simpa using hw)
   subst hb5t hbmt hb6t hb7t hb8t hb10t hb11t hb12t hw0
   have hcsr := csr_mask_ok_true hncsr hbm
   rw [StructSlice.frame_fits_eq] at hb5
