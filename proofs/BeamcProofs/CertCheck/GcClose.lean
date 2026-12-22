@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.SyncRecord
 import BeamcProofs.CertCheck.AliveStep
+import BeamcProofs.CertCheck.CutEnvSide
 
 /-!
 # The src side of an event that moves no source (EVENT-STEP; LV)
@@ -161,5 +162,182 @@ theorem srcPart_event {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : 
   exact ⟨b, k, arS, psS, Es, h1, by rw [hb]; exact h2, h3, h4, h5, h6, h7, h8, h9,
     h10.of_push (List.prefix_refl _) hr (fun b hb' => by rw [hb]; exact hb'),
     eps arS0 psS0 wS0 hs b k arS psS Es h1 h2 h6 h7 h9.1 h11, h12, h13⟩
+
+/-! ## The arenas at a sync point, on any path -/
+
+/-- `block_params` only grows the arena. -/
+theorem gt_block_params {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {ps : certcheck_mach.path_check.P} {b : Std.U32} :
+    BeamcProofs.RouteB.Checker.ArenaFrame.GT ar (certcheck_mach.path_check.block_params ar f ps b)
+      (fun x => x.2) := by
+  rintro ⟨out, ar'⟩ h
+  unfold certcheck_mach.path_check.block_params at h
+  peel_bind h
+  peel_bind h as sb
+  unfold certcheck_mach.path_check.block_params_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun x : BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec Std.U32 × Std.Usize =>
+      BeamcProofs.RouteB.Checker.ArenaFrame.Fr ar x.1)
+    (fun y : alloc.vec.Vec Std.U32 × BeamcCore.Opt.ssa_sym.sym.Arena =>
+      BeamcProofs.RouteB.Checker.ArenaFrame.Fr ar y.2) ?_ ?_ _ _
+    (BeamcProofs.RouteB.Checker.ArenaFrame.Fr.refl ar) h
+  · rintro ⟨a, o, i⟩ x' hI step
+    unfold certcheck_mach.path_check.block_params_loop.body at step
+    dsimp only at step hI
+    rw [ite_eq_iff] at step
+    rcases step with ⟨-, step⟩ | ⟨-, step⟩
+    · peel_bind step as vi
+      peel_bind step as ⟨i5, a1⟩ with hv
+      peel_bind step as o1
+      peel_bind step as i6
+      ok_inj step; subst step
+      exact hI.trans (BeamcProofs.RouteB.Checker.Rule6Args.gt_src_val _ hv)
+    · simp at step
+  · rintro ⟨a, o, i⟩ y hI step
+    unfold certcheck_mach.path_check.block_params_loop.body at step
+    dsimp only at step hI
+    rw [ite_eq_iff] at step
+    rcases step with ⟨-, step⟩ | ⟨-, step⟩
+    · peel_bind step as vi
+      peel_bind step as ⟨i5, a1⟩
+      peel_bind step as o1
+      peel_bind step as i6
+      simp at step
+    · ok_inj step; subst step; exact hI
+
+/-- A src walk without blocks only grows the arena. -/
+theorem src_walk_empty_fr {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {cert : certfmt.Cert} {ci : Std.Usize} {px : certfmt.PathExt}
+    {pc : opt_verify.cut.PathCert} {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64}
+    {fo : certcheck_mach.path_check.SrcOut}
+    (h : certcheck_mach.path_check.src_walk ar f cert ci px pc ps w = ok (fo, ar', ps', w'))
+    (he : pc.f_blocks.val = []) : BeamcProofs.RouteB.Checker.ArenaFrame.Fr ar ar' := by
+  have rf := BeamcProofs.RouteB.Checker.ArenaFrame.Fr.refl ar
+  unfold certcheck_mach.path_check.src_walk at h
+  dsimp only at h
+  rw [ite_eq_iff] at h
+  rcases h with ⟨-, h⟩ | ⟨-, h⟩
+  · ok_inj h; rw [← h.2.1]; exact rf
+  rw [ite_eq_iff] at h
+  rcases h with ⟨-, h⟩ | ⟨-, h⟩
+  · ok_inj h; rw [← h.2.1]; exact rf
+  peel_bind h as ⟨_, start⟩
+  peel_bind h as b with hemp
+  have hb : b = true := by
+    unfold alloc.vec.Vec.is_empty at hemp
+    have := Result.ok_injective hemp
+    rw [← this]; simp [he]
+  subst hb
+  rw [if_pos rfl, if_pos rfl] at h
+  split at h
+  · rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · ok_inj h; rw [← h.2.1]; exact rf
+    peel_bind h as ⟨params, ar1⟩ with hb
+    have g := gt_block_params _ hb
+    change (ite _ _ _) = _ at h
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; rw [← h.2.1]; exact g)
+  all_goals (ok_inj h; rw [← h.2.1]; exact rf)
+
+/-- **The arena and the log at any sync point** of an accepted path, a path without src blocks included. -/
+theorem src_sync_arena {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {w0 : Std.U64} {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 psS : certcheck_mach.path_check.P}
+    {wS0 : Std.U64} {b0 b k : Nat} (hA : Accepted X pi ci ar0 w0)
+    (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS)
+    (h0 : psS0.next_bar.val = psS0.next_pair.val)
+    (fin : ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+      fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
+        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE) :
+    ArOK arS ∧ arS0.nodes.val <+: arS.nodes.val ∧ Log psS = Log psS0 := by
+  by_cases he : ∀ hpc : pi.val < X.cert.cut.paths.val.length,
+      (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ []
+  · obtain ⟨h1, h2, h3, -⟩ := src_sync_facts_of hA hs sy h0 (fun hpc e => absurd e (he hpc)) fin
+    exact ⟨h1, h2, h3⟩
+  · push_neg at he
+    obtain ⟨hpc, he⟩ := he
+    obtain ⟨-, hpx, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, -, -⟩ := src_walk_of_accepted hA
+    obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
+    have ok0 := arOK_down (src_walk_empty_fr hwalk he) (fin hpc hpx _ _ _ _ hwalk)
+    obtain ⟨_, _, ⟨-, -, -, rfl, rfl⟩ | ⟨arB, psB, wB, out, bi, -, hbk, -⟩⟩ := sy
+    · exact ⟨ok0, List.prefix_refl _, rfl⟩
+    · rw [he] at hbk; simp at hbk
+
+/-- The target walk from a state on only grows the arena. -/
+theorem rtg_grow (R : Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
+    {a b : RState} (h : Relation.ReflTransGen (MStep s ch) a b) (g : Good b.1) :
+    a.1.1.nodes.val <+: b.1.1.nodes.val := by
+  induction h with
+  | refl => exact List.prefix_refl _
+  | tail _ hs ih =>
+    cases hs with
+    | @iter y z ps hi =>
+      exact (ih (.inl (iter_running hi))).trans
+        (walkRun_grow R gcG (barGrows gcG) (WalkRun.refl (ps0 := ps) |>.iter hi) g).1
+    | @event ar st cur ev ps ar2 st2 ps1 cur2 ht =>
+      refine (ih (.inr fun k hk => ?_)).trans (tgt_event_grow (barGrows gcG) ht).1
+      simp only at hk
+      subst hk
+      unfold certcheck_mach.path_check.tgt_event at ht
+      have e := Result.ok_injective ht
+      simp only [Prod.mk.injEq] at e
+      exact e.1.1
+
+/-- **The src part of the invariant across a `Gc` event** (a collection step, `B_BIFCMP`): the source
+stays, and the epoch it closes joins the completed ones. `cenv`: what the walk's environment says of the
+epoch (`CutEnvSide.cutEnv_side`). -/
+theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : State World}
+    {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0)
+    {i : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
+    {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
+    {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor}
+    {ps' : certcheck_mach.path_check.P} {k}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .Gc k, false))
+    (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Gc k) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets}
+    (src : SrcPart X c σs pi ci ar0 w0 psT vn pw y.2.1.epoch.val)
+    {Zn : BeamcProofs.CertCheck.Region.Zones} {RT : Reads} {hv : BeamcProofs.Sim.HeapView}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {npin : Nat → Option (BitVec 64)} {entryCsr : Nat → BitVec 64} {pin : EntryPin}
+    (lk : X.LinkOk) (lf : X.LitFacts)
+    (coh : BeamcProofs.CertCheck.Walk.CohAtP (CutEnv X entryCsr pin ma y psT) Zn RT hv cm ma vn npin
+      psT.lits (y.1, y.2.1)) (fa : Facts y.1)
+    (al : BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch)
+    (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
+    (fin : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
+      ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+      fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
+        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE)
+    (typed : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ b k arS psS,
+      SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS →
+      BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) :
+    SrcPart X c σs pi ci ar0 w0 ps' vn pw st2.epoch.val := by
+  refine srcPart_event src (BeamcProofs.CertCheck.ResVal.tgtEvent_barRes hte) ?_ ?_
+  · unfold SrcPart at src
+    cases tgt_event_rec R hte with
+    | same ng _ _ _ => exact absurd rfl (ng _)
+    | lit _ _ _ ng _ _ _ _ _ _ _ => exact absurd rfl (ng _)
+    | gc _ _ _ _ _ _ _ _ h _ _ => exact h
+  intro arS0 psS0 wS0 hs b k' arS psS Es sy hnp envT hlit link eps
+  obtain ⟨hep, -, hrec⟩ := gc_epochs R ht hy hs hpc hsg hi hte
+  obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, -, preE, -, hnb⟩ := tgt_rest R ht hy hs
+  obtain ⟨okS, preS, logS⟩ := src_sync_arena hA hs sy hnb (fin arS0 psS0 wS0 hs)
+  have pre : y.1.nodes.val <+: arS.nodes.val :=
+    (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans (preE.trans preS)
+  obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma) rfl al
+    (List.prefix_refl _) hlit
+  have cur' : EpochOk X.linked X.f Es arS psS y.2.1.epoch :=
+    epochOk_close (psT := psT) coh fa termL pre okS side aliveLt envT link
+      (typed arS0 psS0 wS0 hs b k' arS psS sy) (hrec psS logS)
+  intro s0 lit pol ep hl hlt
+  rw [hep] at hlt
+  rcases Nat.lt_succ_iff_lt_or_eq.mp hlt with hlt | he
+  · exact eps s0 lit pol ep hl hlt
+  · obtain rfl : ep = y.2.1.epoch := UScalar.eq_of_val_eq he
+    exact cur'
 
 end BeamcProofs.CertCheck.CutWalk
