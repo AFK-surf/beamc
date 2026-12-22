@@ -1,0 +1,122 @@
+import BeamcProofs.RouteB.Checker.Callee
+import BeamcProofs.RouteB.Checker.CutWhole
+
+/-!
+# What a run has kept of its pending callers (CUT-P-CALLEE along the run; LV, with P1)
+
+`Callee.CalleeObligations` asks its `own` field at **every** machine state of a callee and for
+**every** successor. The walk's invariant holds at walk boundaries only (not inside a cold stub, a
+resolver's call or propagation code), and its prophecies are one run's, so that field cannot be
+given from it. On the whole program the callee's steps are steps of the same run: what the callee
+has kept of its caller is carried in the stack relation, from one boundary to the next.
+
+* `Kept s t`: `t` runs in the frame the call at `s` pushed and has kept `s` so far (`SoFar`, seen
+  with the callee's frame up or down: `upOf`, its SP away from the entry SP or not);
+* `KeptChain`: each pending call against the state of the frame above it (the next call, or the
+  running state);
+* `StackK`: `CutWhole.StackRel` with the chain. It is what `wholeChecked`'s `Stack` is to be.
+
+`stackK_nil` / `_keep` / `_push` / `_pop` are its steps. What they leave to the walk, each at a
+boundary of the run where the walk's invariant holds:
+* `entry` (LV): the call edge gives `Kept`;
+* `own` (LV): a walk step in the frame keeps `Kept` for the top pending call;
+* `exit` (P1, `exit_geo` / `exit_callBack`): the return edge gives the call's `CallBack`;
+* `call` (P1, `call_geo` / `soFar_callBack`): that `CallBack` keeps what the caller had kept of its
+  own caller.
+-/
+
+namespace BeamcProofs.RouteB.Checker.CalleeRun
+
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim
+open BeamcProofs.RouteB.Checker.CallContract
+open BeamcProofs.RouteB.Checker.Callee
+open BeamcProofs.RouteB.Checker.CutWhole
+
+variable {World : Type}
+
+/-- The frame the call at `s` pushes: back at the op after it, below the return address. -/
+def frameOf (arch : MachEv.Arch) (s : MachEv.State World) : MachFrame :=
+  ⟨s.func, s.m.pc + 1, s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush⟩
+
+/-- The frame of the callee called at `s` is up at `t`: its SP is not the entry SP. -/
+def upOf (arch : MachEv.Arch) (s t : MachEv.State World) : Bool :=
+  decide (t.m.regs arch.spReg ≠ s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush)
+
+/-- **`t` runs in the frame of the call at `s` and has kept its caller so far.** -/
+structure Kept (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
+    (s t : MachEv.State World) : Prop where
+  frames : t.frames = frameOf arch s :: s.frames
+  soFar : SoFar arch abi prog s (frameView (upOf arch s t) t)
+
+/-- **Every pending call is kept by the frame above it**, innermost first. -/
+inductive KeptChain (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) :
+    List (MachEv.State World) → MachEv.State World → Prop where
+  | nil (t : MachEv.State World) : KeptChain arch abi prog [] t
+  | cons {s : MachEv.State World} {ss : List (MachEv.State World)} {t : MachEv.State World} :
+      Kept arch abi prog s t → KeptChain arch abi prog ss s → KeptChain arch abi prog (s :: ss) t
+
+/-- **The stack relation of the whole-program instance**, with what the run has kept of its
+pending callers. -/
+def StackK (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (ks : List (Kont World))
+    (σs : State World) (σt : MachEv.State World) : Prop :=
+  StackW P mabi row ks σs σt ∧ KeptChain P.arch mabi P.prog (ks.map Kont.call) σt
+
+variable {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {ks : List (Kont World)}
+  {σs σs' : State World} {σt σt' : MachEv.State World}
+
+/-- The top-level run has no pending call. -/
+theorem stackK_nil (hs : σs.stack = []) (ht : σt.frames = []) : StackK P mabi row [] σs σt :=
+  ⟨stackW_nil hs ht, .nil _⟩
+
+/-- **A step in the running frame** (`own`). -/
+theorem stackK_keep (h : StackK P mabi row ks σs σt) (hs : σs'.stack = σs.stack)
+    (ht : σt'.frames = σt.frames)
+    (own : ∀ s, Kept P.arch mabi P.prog s σt → Kept P.arch mabi P.prog s σt') :
+    StackK P mabi row ks σs' σt' := by
+  refine ⟨stackW_keep h.1 hs ht, ?_⟩
+  cases ks with
+  | nil => exact .nil _
+  | cons k ks =>
+    cases h.2 with
+    | cons top rest => exact .cons (own _ top) rest
+
+/-- **A call** pushes its state (`entry`). -/
+theorem stackK_push {k : Kont World} (h : StackK P mabi row ks σs σt) (hk : k.call = σt)
+    (hs : σs'.stack = k.cont :: σs.stack) (resume : ResumeOk P mabi row k)
+    (entry : Kept P.arch mabi P.prog σt σt') : StackK P mabi row (k :: ks) σs' σt' := by
+  subst hk
+  refine ⟨?_, .cons entry h.2⟩
+  have h1 := h.1
+  unfold StackW at h1 ⊢
+  rw [hs, entry.frames]
+  exact .cons rfl rfl rfl rfl resume h1
+
+/-- **A return** pops the innermost call: its `CallBack` (`exit`), and the caller, back at the op
+after it, still keeps its own caller (`call`). -/
+theorem stackK_pop {k : Kont World} (h : StackK P mabi row (k :: ks) σs σt)
+    (hs : σs.stack = k.cont :: σs'.stack)
+    (exit : Kept P.arch mabi P.prog k.call σt →
+      CallBack P.arch mabi P.prog row k.call σt' ∧ StackLim mabi k.call σt')
+    (call : ∀ s, Kept P.arch mabi P.prog s k.call → CallBack P.arch mabi P.prog row k.call σt' →
+      StackLim mabi k.call σt' → Kept P.arch mabi P.prog s σt') :
+    TgtBack P mabi row k σt' ∧ ResumeOk P mabi row k ∧ StackK P mabi row ks σs' σt' := by
+  obtain ⟨h1, h2⟩ := h
+  cases h2 with
+  | cons top rest =>
+    obtain ⟨cb, sl⟩ := exit top
+    unfold StackW at h1
+    rw [top.frames, hs] at h1
+    cases h1 with
+    | cons _ _ hf _ resume below =>
+      refine ⟨⟨⟨cb.func, cb.frames, cb.pc⟩, cb, sl⟩, resume, ?_, ?_⟩
+      · unfold StackW
+        rw [cb.frames]
+        exact below
+      · cases ks with
+        | nil => exact .nil _
+        | cons k' ks =>
+          cases rest with
+          | cons top' rest' => exact .cons (call _ top' cb sl) rest'
+
+end BeamcProofs.RouteB.Checker.CalleeRun
