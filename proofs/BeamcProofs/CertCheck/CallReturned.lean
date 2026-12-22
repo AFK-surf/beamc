@@ -1,3 +1,4 @@
+import BeamcProofs.RouteB.E2.ApplyMfaProd
 import BeamcProofs.CertCheck.BarRetReg
 import BeamcProofs.CertCheck.BifReturn
 import BeamcProofs.CertCheck.EventStep
@@ -246,6 +247,21 @@ theorem onlyRet_primQuery {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
   obtain ⟨_, _, _, _, ws', _, _, hcc, _, e⟩ := BeamcProofs.RouteB.E2.prim_query_call_ok h
   cases e
   exact BarRetReg.callClobbers_onlyRets hcc
+
+/-- **The non-tail packed resolver's step** gives a value to the first return register only. -/
+theorem onlyRet_applyMfa {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (Std.U32 × Std.U32)} {atoms : Slice String} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {pos : Std.Usize} {sp sp' : Std.I64} {start : Std.Usize} {on_path on' : alloc.vec.Vec Std.U32}
+    {first prev first' prev' : Std.U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {func k0 op : Std.U32} {imm : alloc.vec.Vec Std.U64} {args : alloc.vec.Vec Std.U32}
+    {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func)
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc func k0) pos sp start on_path first prev sub =
+      ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar', sp', on', first', prev', sub')) :
+    ∃ r0, p.ri.rets.val[0]? = some r0 ∧ BarRetReg.OnlyRets [UScalar.cast .U32 r0] ws.val := by
+  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, ⟨_, r0, _, rs, -, hr0, hrs, hcc⟩, -, -⟩ :=
+    BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hf h
+  exact ⟨r0, hr0, hrs ▸ BarRetReg.callClobbers_onlyRets hcc⟩
 
 /-- **`held`, from the call's writes**: a call with one return register `cret` (`onlyR`). -/
 theorem held_of_onlyRet (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar2 arA : BeamcCore.Opt.ssa_sym.sym.Arena}
