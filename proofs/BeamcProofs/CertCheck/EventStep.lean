@@ -77,7 +77,7 @@ theorem invBody_event_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr : Nat → 
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' := by
   obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpx, vnl⟩, hpp, ⟨-, hal⟩, hsrc, -⟩ := hb
-  obtain ⟨Zn', npin', hco', hzi', keep⟩ := tgt Zn vn npin (valOf_of hsrc hpp) hco hzi
+  obtain ⟨Zn', npin', hco', hzi', keep⟩ := tgt Zn vn npin (valOf_of hsrc hpp vnl) hco hzi
   have pre : y.1.nodes.val <+: ar2.nodes.val :=
     rtg_grow (Reads.ofState (seen X W ci σt y).m) gcG
       (b := ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps'))
@@ -382,7 +382,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
       (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
   have coh' := stop_coh (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) hi faR nnv hco
-  obtain ⟨Zn', fz, prem, hzi'⟩ := tgt Zn vn npin (valOf_of hsrc hpp) coh' hzi
+  obtain ⟨Zn', fz, prem, hzi'⟩ := tgt Zn vn npin (valOf_of hsrc hpp vnl) coh' hzi
   exact invBody_event_barrier_c bgc hte (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _)
     coh' fa sia nnv2 fz prem (hpp.keep pre fun _ _ => rfl)
     (npin' := barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)) (fun x hx => by unfold barPin; rw [if_pos hx])
