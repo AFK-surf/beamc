@@ -150,7 +150,7 @@ private theorem independent_budget (runtime : Runtime World) (process : Process 
   unfoldPrimitive evalIndependent
   split
   all_goals dsimp (config := { failIfUnchanged := false }) only
-  all_goals simp (config := { failIfUnchanged := false }) only [getCtx_budget]
+  all_goals simp (config := { failIfUnchanged := false }) only [getCtx_budget, Runtime.lookIn_setReds]
   all_goals first
     | rfl
     | apply arithmetic_budget
