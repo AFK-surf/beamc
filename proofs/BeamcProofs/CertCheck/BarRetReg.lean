@@ -9,8 +9,9 @@ import BeamcProofs.CertCheck.RetWord
 (`callClobbers_onlyRets`). `finish_barrier` binds a result to a write with a value, so a register that holds a
 result after the barrier, and did not hold it before, is a return register (`result_ret`, `newResult_ret`).
 
-`retTerm_of`: so `BarOpen.retT_barPin`'s premise is one fact of the call's row, that the word of a return register
-represents a term in the view after the call. At a builtin's call it is `BifReturn.BifBack.word`.
+`retTerm_of`: so `BarOpen.retT_barPin`'s premise is one fact of the call's row at a normal return, that the word of a
+return register holding a new term result represents a term in the view after the call. At a builtin's call it is
+`BifReturn.BifBack.word`.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -291,20 +292,21 @@ theorem newResult_ret (R : Reads) {vals res : List U32}
   have := new.1
   omega
 
-/-- **`retTerm`** (`BarOpen.retT_barPin`'s premise), from the call's row: the word of a return register represents
-a term in the view after the call. -/
+/-- **`retTerm`** (`BarOpen.retT_barPin`'s premise), from the call's row at a normal return: the word of a return
+register that holds a new term result represents a term in the view after the call. -/
 theorem retTerm_of (R R' : Reads) {vals res : List U32} {tm : List U32} {view' : BeamcProofs.Sim.HeapView}
     (run : FinishRun s ar1 st step results terms ar' st' stp ws c arA stA st2 v st3)
     (onlyR : OnlyRets rets stp.writes.val) (l1 : TgtBarrier.L1Inv ar vals ar1 res)
     (valsVal : ∀ t ∈ vals, ∃ k, ar.nodes.val[t.val]? = some (.Val k)) (ba : Below (ar, st))
     (no' : ar'.overflow = false) (no1 : ar1.overflow = false) (sm : ar1.nodes.val.length ≤ 4294967295)
     (tsub : ∀ t ∈ tm, t ∈ res)
-    (row : ∀ q ∈ rets, ∃ x, BeamcProofs.Sim.LaneRepr view' .Term (R'.reg q.val) x) :
+    (row : ∀ q ∈ rets, (∃ t ∈ tm, (∃ k, ar1.nodes.val[t.val]? = some (.Fresh k)) ∧ RegHolds st' q.val t.val) →
+      ∃ x, BeamcProofs.Sim.LaneRepr view' .Term (R'.reg q.val) x) :
     ∀ (r : Nat) (t : U32), t ∈ tm → (∃ k, ar1.nodes.val[t.val]? = some (.Fresh k)) → RegHolds st' r t.val →
       ∃ x, BeamcProofs.Sim.LaneRepr view' .Term (R'.reg r) x := by
   intro r t ht hf hr
   obtain ⟨q, hq, rfl⟩ := newResult_ret R run onlyR l1 valsVal ba no' no1 sm (tsub t ht) hf hr
-  exact row q hq
+  exact row q hq ⟨t, ht, hf, hr⟩
 
 end
 
