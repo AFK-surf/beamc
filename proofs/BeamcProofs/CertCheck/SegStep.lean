@@ -134,8 +134,9 @@ theorem segCmp_evalW {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64} {R : Reads
   rw [show u k - opqTermCmpSeg = x by omega]
 
 set_option maxHeartbeats 3000000 in
-/-- **The segment step keeps a coherent valuation.** -/
-theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
+/-- **The segment step keeps a coherent valuation**, with the state its values and addresses were
+resolved in (`segStep` is the first part). -/
+theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
     (hc : Coh Zn R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
     (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
@@ -154,11 +155,15 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
     (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
     (nnv : NoNewVal (wArena ar) (wArena ar')) :
-    ∃ E' ρ' φ', Coh Zn R' ar' st' E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧ E'.view = E.view ∧
+    ∃ E' ρ' φ', (Coh Zn R' ar' st' E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧ E'.view = E.view ∧
       (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) ∧ Keeps E E' ∧
       -- CMPMEM-COH (P1 12-16): the new environment and valuation are the extension `Ex` / `ρx`.
       ∃ fv flv, E' = Ex (wArena ar') ar.nodes.val.length E ρ φ fv flv ∧
-        ρ' = ρx (wArena ar') ar.nodes.val.length E ρ φ fv flv := by
+        ρ' = ρx (wArena ar') ar.nodes.val.length E ρ φ fv flv) ∧
+      -- the state after loop 0, coherent for the reads before the step (CUT-P-GUARD, K2)
+      ∃ st1 vals addrs, certcheck_mach.apply_writes_loop0 ar st ws (alloc.vec.Vec.new U32)
+          (alloc.vec.Vec.new U32) true 0#usize = ok (ar', st1, vals, addrs, true) ∧
+        Coh Zn R ar' st1 E' ρ' φ' := by
   unfold certcheck_mach.apply_writes at h
   obtain ⟨⟨ar1, st1, vals, addrs, ok1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨st2, h1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -267,7 +272,8 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     unfold evalC
     rw [evalW_stable preW mt _ (by omega)]
     exact evalW_congr (fun x hx => ρold x (by omega)) mt _
-  refine ⟨E', ρ', φ', ⟨pv', fv', ⟨?regs, ?flags, ?mem, ?facts⟩, noOvf, small, ?mem8, reg2⟩, ?opq, rfl, rfl, ρold, fun i h => Or.inl h, keeps_Ex _ _ _ _ _ _ _, fv, flv, rfl, rfl⟩
+  refine ⟨E', ρ', φ', ⟨⟨pv', fv', ⟨?regs, ?flags, ?mem, ?facts⟩, noOvf, small, ?mem8, reg2⟩, ?opq, rfl, rfl, ρold, fun i h => Or.inl h, keeps_Ex _ _ _ _ _ _ _, fv, flv, rfl, rfl⟩,
+    st1, vals, addrs, h0, coh1⟩
   case opq =>
     intro k a b hk
     exact opq k a b hk
@@ -522,5 +528,34 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
       simp only [hjw]
       exact wordAt _ _ (gv hval) ((mtv k hk hval).resolve_right
         (fun ⟨⟨r, hr⟩, _⟩ => by rw [hl] at hr; cases hr)) (nfv k hk hval (by rw [hl]; simp))
+
+/-- **The segment step keeps a coherent valuation.** -/
+theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
+    {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    (hc : Coh Zn R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
+    (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
+    (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st'))
+    (eff : StepEffect (wArena ar) E R R' ws.val)
+    (mtv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
+      MachTree (wArena ar) ws.val[k].val.val ∨
+        (∃ r, ws.val[k].loc = .Reg r) ∧ TermCmpNode (wArena ar) ws.val[k].val.val)
+    (cmp : CmpWrites (wArena ar) ws.val → CmpInv (wArena ar) E ρ ∧ CmpAt E.cmpMem R st)
+    (nfv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE → ws.val[k].loc ≠ .Flags →
+      isFlagsLeaf (wArena ar)[ws.val[k].val.val]? = false)
+    (mta : ∀ k (hk : k < ws.val.length) a wd, ws.val[k].loc = .Mem a wd →
+      MachTree (wArena ar) a.val ∧ isFlagsLeaf (wArena ar)[a.val]? = false)
+    (nfr : ∀ k (hk : k < ws.val.length), ws.val[k].loc = .Flags → ws.val[k].val ≠ ssa_sym.sym.NONE →
+      ∀ kk, (wArena ar)[ws.val[k].val.val]? ≠ some (.Fresh kk))
+    (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
+    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
+    (nnv : NoNewVal (wArena ar) (wArena ar')) :
+    ∃ E' ρ' φ', Coh Zn R' ar' st' E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧ E'.view = E.view ∧
+      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) ∧ Keeps E E' ∧
+      -- CMPMEM-COH (P1 12-16): the new environment and valuation are the extension `Ex` / `ρx`.
+      ∃ fv flv, E' = Ex (wArena ar') ar.nodes.val.length E ρ φ fv flv ∧
+        ρ' = ρx (wArena ar') ar.nodes.val.length E ρ φ fv flv := by
+  obtain ⟨E', ρ', φ', h1, -⟩ := segStep_full R R' hc ba bm rb h eff mtv cmp nfv mta nfr wf fu opq
+    noOvf small nnv
+  exact ⟨E', ρ', φ', h1⟩
 
 end BeamcProofs.CertCheck.SegStep

@@ -1257,7 +1257,27 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
 
       // No acceptor on 'limited': three requests wait, the fourth is refused at once.
       const small = ingressDriver({ maxPending: 3, acceptTimeoutMs: 300 });
+      // Wait until 'default' has offered a free slot before saturating the shared pending cap
+      // with 'limited', so /open-limited never races acceptor startup and hits 503.
+      let defaultAccepted;
+      const defaultReady = new Promise(resolve => { defaultAccepted = resolve; });
+      const onSmallCommand = small.command;
+      small.command = (port, payload) => {
+        onSmallCommand(port, payload);
+        if (defaultAccepted) {
+          const frame = new FrameReader(payload);
+          if (frame.u8() === 1) {
+            frame.u32();
+            if (frame.str() === 'default') {
+              const done = defaultAccepted;
+              defaultAccepted = undefined;
+              done();
+            }
+          }
+        }
+      };
       const limited = await reactorFor('ingress', { drivers: [small] });
+      await defaultReady;
       const getSmall = (path, listener) => small.handle(new Request(`http://app${path}`), listener);
       const waitingRequests = [0, 1, 2].map(() => getSmall('/hello', 'limited'));
       await sleep(10);

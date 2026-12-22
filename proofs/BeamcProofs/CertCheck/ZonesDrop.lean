@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.Walk
+import BeamcProofs.CertCheck.ZonesIn
 
 /-!
 # Dropping the walk's allocation zone (K2 with LV / V2, 12-22)
@@ -45,5 +46,25 @@ theorem cohAtP_dropAlloc {P : WEnv → Prop} {Zn : Zones} {R : Reads}
     CohAtP P (dropAlloc Zn) R hv cm ma vn pin lits a := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, rest⟩ := c
   exact ⟨ba, bm, rb, lb, E, ρ, φ, { hc with region := regionFacts_dropAlloc hr hc.region }, rest⟩
+
+section
+open BeamcProofs.CertCheck.Region
+open BeamcProofs.CertCheck.ZonesIn (ZonesIn)
+open BeamcProofs.Sim BeamcProofs.Sim.MachEv
+
+/-- **`ZonesIn` with the allocation zone dropped**, across a step that keeps the stack bounds and the
+`ctx` address: of the heap limit only `youngLo ≤ heap_limit` after the step is asked. -/
+theorem zonesIn_dropAlloc {W : Type} {abi : MachEv.Abi} {s s' : MachEv.State W} {Zn : Zones}
+    (h : ZonesIn abi s Zn) (lo : s'.stackLo = s.stackLo) (top : s'.stackTop = s.stackTop)
+    (ca : s'.proc.ctxAddr = s.proc.ctxAddr)
+    (yl : s'.proc.youngLo.toNat ≤ (ctxWord abi s' .heapLimit).toNat) :
+    ZonesIn abi s' (dropAlloc Zn) := by
+  refine ⟨?_, ?_, _, le_rfl, yl, fun _ _ hz => hz.elim⟩
+  · show Zn.stack = _
+    rw [h.stack]; funext a w; simp only [ZonesOf.stackZ, lo, top]
+  · show Zn.ctx = _
+    rw [h.ctx]; funext a w; simp only [ZonesOf.ctxZ, ZonesOf.ctxA, ca]
+
+end
 
 end BeamcProofs.CertCheck.ZonesDrop

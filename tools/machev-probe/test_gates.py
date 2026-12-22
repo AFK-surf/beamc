@@ -53,6 +53,18 @@ def main():
         check.pid_check({"callee": "t", "pre": {"pid": pre}, "post": {"pid": post}}, stats, lambda cl, msg: fails.append(cl))
         if fails != red or dict(stats) != {("t", key): 1} or not all(map(check.is_gate, fails)):
             bad.append("C27 %s %s: %s %s" % (pre, post, fails, dict(stats)))
+    # the exit clause: A1
+    no, yes = "00ff", "03ff"
+    for row, pre, post, key, red in (("rt.Send", no, no, "checked", []), ("rt.Send", no, yes, "failed", ["A1 exit pending at the return"]),
+                                     ("rt.Yield", no, "", "ended-in-call", []), ("rt.Send", yes, yes, "entered-pending", []),
+                                     ("rt.Send", None, no, "unread", []), ("rt.Send", no, None, "unread", []),
+                                     ("rt.RecvPeek", no, yes, "returned-pending", [])):
+        xc, fails = collections.Counter(), []
+        check.exit_check({"callee": row, "pre": {"pe": pre}, "post": None if post == "" else {"pe": post}}, xc, lambda cl, msg: fails.append(cl))
+        if fails != red or dict(xc) != {(row, key): 1} or not all(map(check.is_gate, fails)):
+            bad.append("A1 %s %s %s: %s %s" % (row, pre, post, fails, dict(xc)))
+        if bool(check.exit_blind(xc, {row} - {"rt.RecvPeek"})) != (key in ("ended-in-call", "entered-pending", "unread")):
+            bad.append("A1 %s %s: observed %s" % (row, key, check.exit_blind(xc, {row})))
     # a direct call's arguments: C9
     small, fun = {"kinds": [["small", False]]}, {"kinds": [["fun", False]]}
     for mfa, args, red, undecided in (("erlang:put/2", [small, small, None], [], 0), ("erlang:put/2", [small, fun, small], ["C9 args FullRepr"], 0),
@@ -64,6 +76,14 @@ def main():
             key = ("c9-args-undecided" if undecided else "c9-args") if admitted or "/" not in mfa else "c9-args-unread-not-admitted" if undecided else "c9-args-not-admitted"
             if fails != red or dict(stats) != {("t", key): 1}:
                 bad.append("%s %s: %s %s" % (mfa, args, fails, dict(stats)))
+    # the two of a send: C9
+    for args, red, key in (([small, small], [], "c9-send"), ([small, fun], ["C9 args FullRepr"], "c9-send"), ([fun, small], ["C9 args FullRepr"], "c9-send"),
+                           ([small], [], "c9-send-undecided"), ([small, None], [], "c9-send-undecided"), ([dict(small, truncated=True), small], [], "c9-send-undecided"),
+                           (None, [], "c9-send-undecided")):
+        stats, fails = collections.Counter(), []
+        check.send_args_check({"callee": "rt.Send", "pre": {"args": args}}, lambda k, n, ks: k != "fun", stats, lambda cl, msg: fails.append(cl))
+        if fails != red or dict(stats) != {("rt.Send", key): 1}:
+            bad.append("send %s: %s %s" % (args, fails, dict(stats)))
     # hv_probe.py --check refuses a citation with one clause that turns nothing red
     rid, was = next((k, v) for k, v in hv_probe.VERDICTS.items() if v[1] == "probe:C5")
     for ref, ok in (("probe:C5,C2", True), ("probe:C5,C3", False), ("probe:C3", False), ("probe:xprobe", False), ("probe:linkdata", True), ("probe:linkdata,C5", True), ("probe:not-there", False)):

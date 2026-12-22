@@ -1720,6 +1720,16 @@ static LITERALS: AtomicPtr<LiteralArea> = AtomicPtr::new(core::ptr::null_mut());
 static LITERAL_WRITER: Mutex<()> = Mutex::new(());
 static LITERAL_BYTES: AtomicUsize = AtomicUsize::new(0);
 
+/// The registered literal areas (`rt_calls`).
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn literal_areas() -> Vec<(usize, usize)> {
+    // SAFETY: descriptors are never freed.
+    let first = unsafe { LITERALS.load(Ordering::Acquire).as_ref() };
+    let linked = std::iter::successors(first, |area| area.next).map(|area| (area.start, area.end));
+    let inline = INLINE_LITERALS.iter().map(|(start, end)| (start.load(Ordering::Acquire), end.load(Ordering::Acquire)));
+    linked.chain(inline).filter(|(start, end)| start < end).collect()
+}
+
 /// Bytes of the registered literal areas.
 pub(crate) fn literal_bytes() -> usize {
     LITERAL_BYTES.load(Ordering::Relaxed)

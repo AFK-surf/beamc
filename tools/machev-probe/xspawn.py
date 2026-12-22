@@ -10,7 +10,7 @@ anew. xcheck.py --expect-calls needs every one of these entries among xprobe.py'
 import sys
 
 MAX_ENTRY_ARGS = 255
-# value K of v/2; Z is 0 and Q this process's pid, so nearly every value is built at run time
+# value K of v/2; Z is 0 and Q this process's pid, so every value but true, {}, <<>> and the last is built at run time
 VALUES = [
     "Z", "Z - 1", "(1 bsl (59 + Z)) - 1", "-(1 bsl (59 + Z))", "1 bsl (59 + Z)", "-(1 bsl (59 + Z)) - 1",
     "(1 bsl (64 + Z)) - 1", "-(1 bsl (200 + Z)) - 7", "(1 bsl (5000 + Z)) + 1",

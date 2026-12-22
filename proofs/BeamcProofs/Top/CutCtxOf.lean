@@ -183,6 +183,10 @@ theorem valid_ne_noCert : certcheck_mach.path_check.CUT_NO_CERT ≠ opt_verify.V
 theorem valid_ne_literalLea : certcheck_mach.path_check.CUT_LITERAL_LEA ≠ opt_verify.VALID := by
   unfold certcheck_mach.path_check.CUT_LITERAL_LEA opt_verify.VALID; decide
 
+theorem valid_ne_literalUnlinked :
+    certcheck_mach.path_check.CUT_LITERAL_UNLINKED ≠ opt_verify.VALID := by
+  unfold certcheck_mach.path_check.CUT_LITERAL_UNLINKED opt_verify.VALID; decide
+
 theorem valid_ne_struct : certcheck_mach.path_check.CUT_STRUCT ≠ opt_verify.VALID := by
   unfold certcheck_mach.path_check.CUT_STRUCT opt_verify.VALID; decide
 
@@ -384,9 +388,12 @@ structure CutFnData.Accepts (low : BeamcCore.Mach.lower_rt.LowProgram) (target :
   abi : certcheck_mach.path_check.cut_abi target (alloc.vec.Vec.deref low.atom_table)
     d.mf.frame_size d.nparams d.mf.saved_csr_mask = ok d.abi
   /-- `check_mach` accepted (`check_mach_listed`, then `arena_facts_ok` and `tgt_cover`: rule 4's
-  `CutGood`, `TgtCover.tgt_cover_sound`). -/
+  `CutGood`, `TgtCover.tgt_cover_sound`), and every literal address of its final arena is one the
+  function's code takes (LITS-IN, `lit_leaves_ok`). -/
   checked : ∃ ar vals ar', certcheck_mach.path_check.check_mach ar d.lf.ssa vals d.segs d.cert
-    d.abi = ok (opt_verify.VALID, ar')
+    d.abi = ok (opt_verify.VALID, ar') ∧
+    ∃ v, mach_verify.cert.literal_leas d.mf = ok v ∧
+      certcheck_mach.lit_leaves_ok ar' (alloc.vec.Vec.deref v) = ok true
   /-- Its first part, `check_mach_listed`, accepted (`checkMachListed_of_checkMach`). -/
   listed : ∃ ar vals ar', certcheck_mach.path_check.check_mach_listed ar d.lf.ssa vals d.segs d.cert
     d.abi = ok (opt_verify.VALID, ar')
@@ -443,8 +450,22 @@ theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {
   obtain ⟨abi, habi, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨vals, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨i3, ar2⟩, hcm, h⟩ := (bind_eq_ok _ _ _).mp h
-  have hi3 : i3 = opt_verify.VALID := Result.ok_injective h
+  change (if (i3 != opt_verify.VALID) = true then _ else _) = _ at h
+  by_cases hc : (i3 != opt_verify.VALID) = true
+  · rw [if_pos hc] at h
+    have e := Result.ok_injective h
+    subst e
+    simp at hc
+  rw [if_neg hc] at h
+  have hi3 : i3 = opt_verify.VALID := by simpa using hc
   subst hi3
+  obtain ⟨leas, hleas, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h) valid_ne_literalUnlinked
+  rename_i hb3t
+  subst hb3t
   obtain ⟨ar3, hl, -⟩ := checkMachListed_of_checkMach hcm
   obtain ⟨-, -, bv, hbv⟩ := checkMachListed_meta hl
   refine ⟨⟨lf, mf, cert, alloc.vec.Vec.deref out.segs, nparams, abi, bv⟩, ?_⟩
@@ -458,7 +479,7 @@ theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {
     nparams := hnp
     fit := hb2
     abi := habi
-    checked := ⟨ar1, _, ar2, hcm⟩
+    checked := ⟨ar1, _, ar2, hcm, leas, hleas, hb3⟩
     listed := ⟨ar1, _, ar3, hl⟩
     bifs := hbv }
 
