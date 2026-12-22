@@ -48,42 +48,6 @@ def frameOf (arch : MachEv.Arch) (s : MachEv.State World) : MachFrame :=
 def upOf (arch : MachEv.Arch) (s t : MachEv.State World) : Bool :=
   decide (t.m.regs arch.spReg ≠ s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush)
 
-/-- **What the callee has kept of its caller so far, the CSRs left out** (`Callee.SoFar`). -/
-structure KeptSoFar (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
-    (s t : MachEv.State World) : Prop where
-  ctx : t.m.regs arch.ctxReg = s.m.regs arch.ctxReg
-  ctxAddr : t.proc.ctxAddr = s.proc.ctxAddr
-  stack : ∀ a, MachEv.InStack arch s a → a % 8 = 0 →
-    t.m.mem.read64 (BitVec.ofNat 64 a) = s.m.mem.read64 (BitVec.ofNat 64 a) ∨
-    MachEv.Loc.slot (BitVec.ofNat 64 a) ∈
-      MachEv.machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true)
-  roots : ∀ i x v, i ≤ s.frames.length → x ∈ rowAt prog s i →
-    FullRepr (MachEv.heapView arch prog s) (s.read (lvlLoc arch prog s 0 i x)) v →
-    FullRepr (MachEv.heapView arch prog t) (t.read (lvlLoc arch prog t 1 i x)) v
-  procs :
-    MachEv.WordsKeep (MachEv.heapView arch prog s) (MachEv.heapView arch prog t)
-      s.proc.mailbox t.proc.mailbox ∧
-    MachEv.WordsKeep (MachEv.heapView arch prog s) (MachEv.heapView arch prog t)
-      (s.proc.dict.map Prod.fst) (t.proc.dict.map Prod.fst) ∧
-    MachEv.WordsKeep (MachEv.heapView arch prog s) (MachEv.heapView arch prog t)
-      (s.proc.dict.map Prod.snd) (t.proc.dict.map Prod.snd) ∧
-    MachEv.WordsKeep (MachEv.heapView arch prog s) (MachEv.heapView arch prog t)
-      s.proc.peers t.proc.peers
-  slim : StackLim abi s t
-
-/-- `SoFar` keeps all of `KeptSoFar`. -/
-theorem KeptSoFar.ofSoFar {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
-    {s t : MachEv.State World} (h : SoFar arch abi prog s t) : KeptSoFar arch abi prog s t :=
-  ⟨h.ctx, h.ctxAddr, h.stack, h.roots, h.procs, h.slim⟩
-
-/-- `KeptSoFar` with the caller's non-root CSRs at their homes is `SoFar`. -/
-theorem KeptSoFar.withCsr {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
-    {s t : MachEv.State World} (h : KeptSoFar arch abi prog s t)
-    (csr : ∀ r ∈ arch.csrs,
-      MachEv.Loc.reg r ∉ MachEv.machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true) →
-      homeCsr arch prog t r = s.m.regs r) : SoFar arch abi prog s t :=
-  ⟨h.ctx, h.ctxAddr, h.stack, h.roots, h.procs, csr, h.slim⟩
-
 /-- **`t` runs in the frame of the call at `s` and has kept its caller so far.** -/
 structure Kept (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
     (s t : MachEv.State World) : Prop where

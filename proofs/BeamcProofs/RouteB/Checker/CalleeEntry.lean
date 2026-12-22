@@ -27,7 +27,7 @@ theorem wordsKeep_refl (h : HeapView) (a : List (BitVec 64)) : WordsKeep h h a a
 theorem kept_of_edge {s t : State W} (hfr : t.frames = frameOf arch s :: s.frames)
     (ten : t.entered = false)
     (hsp : t.m.regs arch.spReg = s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush)
-    (sen : s.entered = true) (hproc : t.proc = s.proc)
+    (sen : FrameUp arch prog s) (hproc : t.proc = s.proc)
     (regs : ∀ r, (r ∈ arch.csrs ∨ r = arch.ctxReg ∨ ∃ i, FLoc.reg r ∈ rowAt prog s i) →
       t.m.regs r = s.m.regs r)
     (hv : heapView arch prog t = heapView arch prog s)
@@ -43,7 +43,7 @@ theorem kept_of_edge {s t : State W} (hfr : t.frames = frameOf arch s :: s.frame
     simp only at ten
     subst ten
     rfl
-  refine ⟨hfr, KeptSoFar.ofSoFar ?_⟩
+  refine ⟨hfr, SoFar.kept ?_⟩
   rw [hview]
   have hback : s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush + BitVec.ofNat 64 arch.raPush =
       s.m.regs arch.spReg := BitVec.sub_add_cancel _ _
@@ -126,7 +126,7 @@ theorem far_of_apart {a b : BitVec 64} (ha : a.toNat + 8 ≤ 2 ^ 64) (hb : b.toN
 young generation, the `ctx` words (`sep`) and the caller's live stack; `slotsIn`: every slot root of
 the caller's levels lies in that stack (the certificate's frame layout). `regsOk`: the registers
 the caller needs back are none the call changes. -/
-theorem kept_callFunc {s : State W} {f : Nat} {m' : MState} (sen : s.entered = true)
+theorem kept_callFunc {s : State W} {f : Nat} {m' : MState} (sen : FrameUp arch prog s)
     (sep : Separated arch abi s)
     (push : arch.raReg = none → arch.raPush = 8)
     (room : s.stackLo.toNat + arch.raPush ≤ (s.m.regs arch.spReg).toNat)
