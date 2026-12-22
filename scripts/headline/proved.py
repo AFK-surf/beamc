@@ -7,8 +7,9 @@ env:   HEADLINE_PROOFS=1  build the proofs here and check them (needs `lake` and
                           build); otherwise nothing is checked and every row is unproved.
        HEADLINE_PROVED_JSON=<file>  take the rows from a proved.json this script wrote with
                           HEADLINE_PROOFS=1 on another machine (the Lean gate's runner, on the tree
-                          it built). Used only when its `tree` is this checkout's tree and its
-                          `closure_sha256` is the pinned one; anything else counts as unproved
+                          it built). Used only when its `tree` is this checkout's tree, its
+                          `closure_sha256` is the pinned one and its `deps` say every dependency
+                          was the one pinned here; anything else counts as unproved
                           and `pending`. HEADLINE_PROVED_JSON=pending: the runner has none yet.
        HEADLINE_TREE=<tree sha>  this checkout's tree when it is not a git work tree (in a git work
                           tree git's answer is used; a different HEADLINE_TREE makes it pending).
@@ -22,6 +23,10 @@ may be non-zero only when the `headline` row (`endToEnd_all`, the end-to-end sta
 program-independent premises only, lead's D3 12-12) is proved. Rows are read
 as they come (the table grows); nothing here depends on how many there are. Anything
 missing (the table, a constant, the build) counts as unproved: fail closed.
+
+Before the build, `proofs/scripts/check-deps.py` checks that the installed Lean dependencies are the
+pinned ones, file by file; its result is `deps` in proved.json. When they are not, or it cannot tell,
+nothing is built, proved.json says `checked: false`, and the exit status is 1.
 
 The table's text is never trusted as Lean: both columns must be qualified names, the statement a
 `Stmt.*` definition of `General.lean`, and the headline row is fixed here
@@ -165,7 +170,35 @@ G_FIELDS = ("literalsTotal_all", "inFragment_all", "imageAtoms_all", "bootExport
             "exportsEntered_all", "compose_all")
 
 
-def done(rows, reason):
+def check_deps(repo, *flags):
+    """What `check-deps.py` of this checkout found; an `ok` of False when it gave no answer."""
+    script = os.path.join(repo, "proofs/scripts/check-deps.py")
+    p = subprocess.run([sys.executable, script, "--json", *flags, os.path.join(repo, "proofs")],
+                       capture_output=True, text=True)
+    try:
+        r = json.loads(p.stdout)
+        if p.returncode == 0 or r["ok"] is not True:
+            return r
+    except Exception:
+        pass
+    return {"ok": False, "packages": {}, "errors": [f"check-deps.py: exit {p.returncode}: {p.stderr.strip()[-300:]}"]}
+
+
+def deps_as_pinned(theirs, pins):
+    """`theirs`, the `deps` of a proved.json, is a full check that found every package `pins` (a
+    `--static` check of this checkout) names, with the tree it names."""
+    try:
+        return (pins["ok"] is True and theirs["ok"] is True and theirs["static"] is False
+                and theirs["manifest"] in ("repository", "local-path")
+                and theirs["packages"].keys() == pins["packages"].keys()
+                and all(theirs["packages"][n][k] == p[v] for n, p in pins["packages"].items()
+                        for k, v in (("rev", "rev"), ("tree", "expected_tree")))
+                and all(p["match"] is True for p in theirs["packages"].values()))
+    except (AttributeError, KeyError, TypeError):
+        return False
+
+
+def done(rows, reason, status=0):
     if TARGETS:
         # a tree whose table is missing or malformed: only MODULE (the check reports why)
         print(MODULE)
@@ -196,7 +229,7 @@ def done(rows, reason):
         "rows": rows,
         **EXTRA,
     }, open(out_path, "w"), indent=1)
-    sys.exit(0)
+    sys.exit(status)
 
 
 path = os.path.join(repo, TABLE)
@@ -245,6 +278,9 @@ if given:
         done(rows, f"pending: HEADLINE_PROVED_JSON is for tree {g.get('tree')}, not {EXTRA['tree']}, or unchecked")
     if g.get("closure_sha256") != CLOSURE_SHA256:
         done(rows, f"pending: HEADLINE_PROVED_JSON has closure {g.get('closure_sha256')}, not the pinned {CLOSURE_SHA256}")
+    if not deps_as_pinned(g.get("deps"), check_deps(repo, "--static")):
+        done(rows, "pending: HEADLINE_PROVED_JSON does not show that the proofs were checked against the pinned dependencies")
+    EXTRA["deps"] = g["deps"]
     EXTRA["pending"] = False
     EXTRA["checked_by"] = "HEADLINE_PROVED_JSON"
     theirs = {(x["stage"], x["lemma"], x["statement"]): x for x in g.get("rows", [])}
@@ -261,6 +297,11 @@ if os.environ.get("HEADLINE_PROOFS") != "1":
     done(rows, "proofs not checked here (HEADLINE_PROOFS=1 builds and checks them)")
 
 proofs = os.path.join(repo, "proofs")
+EXTRA["deps"] = check_deps(repo)
+if EXTRA["deps"]["ok"] is not True:
+    why = "; ".join(EXTRA["deps"]["errors"])
+    print(f"proved: the dependencies are not verified: {why}", file=sys.stderr)
+    done(rows, f"dependencies not verified: {why}"[:2000], 1)
 # One `lake build` for MODULE and every module declaring a row's lemma outside its import closure
 # (one trace walk, one parallel build; on a tree the gate's runner built with `--targets` it builds
 # nothing). Only when it fails are the modules built one at a time, to find which (a defining module
@@ -268,9 +309,9 @@ proofs = os.path.join(repo, "proofs")
 started = time.monotonic()
 defining = defining_modules(repo, [r["lemma"] for r in rows if r.get("ok")])
 extra_mods, import_failures, failed_names = sorted(defining), {}, set()
-b = subprocess.run(["lake", "build", MODULE] + extra_mods, cwd=proofs, capture_output=True, text=True)
+b = subprocess.run(["lake", "build", "--rehash", MODULE] + extra_mods, cwd=proofs, capture_output=True, text=True)
 if b.returncode != 0:
-    b = subprocess.run(["lake", "build", MODULE], cwd=proofs, capture_output=True, text=True)
+    b = subprocess.run(["lake", "build", "--rehash", MODULE], cwd=proofs, capture_output=True, text=True)
     if b.returncode != 0:
         for r in rows:
             if r.get("ok"):
@@ -278,7 +319,7 @@ if b.returncode != 0:
         done(rows, f"lake build {MODULE} failed: {(b.stderr or b.stdout).strip().splitlines()[-1:]}")
     extra_mods = []
     for mod, names in sorted(defining.items()):
-        eb = subprocess.run(["lake", "build", mod], cwd=proofs, capture_output=True, text=True)
+        eb = subprocess.run(["lake", "build", "--rehash", mod], cwd=proofs, capture_output=True, text=True)
         if eb.returncode == 0:
             extra_mods.append(mod)
         else:

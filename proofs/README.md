@@ -17,6 +17,17 @@ bash proofs/scripts/audit.sh --static # static scan with a 3M heartbeat ceiling 
 cd proofs && python3 scripts/kernel-recheck.py --dir D   # the headline's whole proof through two kernels that are not Lean's C++ one
 ```
 
+**Dependencies.** `audit.sh` and `scripts/headline/proved.py` start with `scripts/check-deps.py`: every
+file of the installed Mathlib & co. and of `.deps/aeneas` must be that of the commit `lake-manifest.json`
+and `setup-aeneas.sh` pin, by the git tree ids derived offline from `scripts/deps-expected.json`. After a
+change of either pin run `python3 proofs/scripts/check-deps.py --write proofs` and commit the result;
+until then `audit.sh --static` fails, on the repository's own manifest: the local-path one names no
+commit, so run it there before landing. Packages installed without their `.git` need the local-path
+manifest, so that Lake runs no git.
+Still trusted, not checked (recorded 2026-12-23; owner: the build service): that the dependencies'
+`.olean` files were built from these sources, and the installed Lean toolchain with its core library,
+which `ELAN_TOOLCHAIN` can replace.
+
 ## Import preflight
 
 The cold gate reports import impact before building. It compares the worktree
