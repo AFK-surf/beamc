@@ -354,11 +354,11 @@ theorem ShapeAcc.probe_at {target : Target} {nfuncs : Usize} {x : RFx} (a : Shap
   have key := BeamcProofs.Opt.Escape.loop_success _
     (fun s : Bool × Bool × Usize =>
       (∀ j o, j < s.2.2.val → x.mf.ops.val[j]? = some o → PushesFrame o → s.1 = true) ∧
-      (s.2.1 = true → ∀ (j : Usize) (f : U32), j.val < s.2.2.val → x.mf.ops.val[j.val]? = some (.FrameEnter f) →
-        BeamcCore.CertCheck.mach_verify.cert.stack_check_at x j = ok true))
+      (s.2.1 = true → ∀ (j : Nat) (f : U32), j < s.2.2.val → x.mf.ops.val[j]? = some (.FrameEnter f) →
+        ∃ i : Usize, i.val = j ∧ BeamcCore.CertCheck.mach_verify.cert.stack_check_at x i = ok true))
     (fun r => (∀ j o, x.mf.ops.val[j]? = some o → PushesFrame o → r.1 = true) ∧
-      (r.2 = true → ∀ (j : Usize) (f : U32), x.mf.ops.val[j.val]? = some (.FrameEnter f) →
-        BeamcCore.CertCheck.mach_verify.cert.stack_check_at x j = ok true))
+      (r.2 = true → ∀ (j : Nat) (f : U32), x.mf.ops.val[j]? = some (.FrameEnter f) →
+        ∃ i : Usize, i.val = j ∧ BeamcCore.CertCheck.mach_verify.cert.stack_check_at x i = ok true))
     ?_ ?_ (false, true, 0#usize) (calls, checked)
     ⟨fun _ _ hj => absurd hj (by simp), fun _ _ _ hj => absurd hj (by simp)⟩ hl
   · obtain ⟨k1, k2⟩ := key
@@ -366,9 +366,8 @@ theorem ShapeAcc.probe_at {target : Target} {nfuncs : Usize} {x : RFx} (a : Shap
     subst hc
     rw [if_pos rfl] at h
     have hch : checked = true := Result.ok_injective h
-    have hqb : q < x.mf.ops.val.length := (List.getElem?_eq_some_iff.mp hq).1
-    have hqu : q ≤ Usize.max := by have := x.mf.ops.property; scalar_tac
-    exact stack_check_at_true (q := Usize.ofNat q hqu) (k2 hch (Usize.ofNat q hqu) fr hq)
+    obtain ⟨i, rfl, hi⟩ := k2 hch q fr hq
+    exact stack_check_at_true hi
   · rintro ⟨ca, ch, j⟩ ⟨ca', ch', j'⟩ ⟨I1, I2⟩ hs
     dsimp only at I1 I2 ⊢
     replace hs : BeamcCore.CertCheck.mach_verify.cert.stack_checked_loop.body x ca ch j =
@@ -414,12 +413,11 @@ theorem ShapeAcc.probe_at {target : Target} {nfuncs : Usize} {x : RFx} (a : Shap
           · exact ⟨by simpa using hc2, fun _ => hb2⟩
       rcases Nat.lt_succ_iff_lt_or_eq.mp hi with lt | e
       · exact I2 hch.1 i f lt hf
-      · have eij : i = j := UScalar.eq_of_val_eq e
-        subst eij
+      · subst e
         rw [hat] at hf
         have hm := Option.some.inj hf
         subst hm
-        exact hch.2 (Result.ok_injective hb1).symm
+        exact ⟨j, rfl, hch.2 (Result.ok_injective hb1).symm⟩
   · rintro ⟨ca, ch, j⟩ r ⟨I1, I2⟩ hd
     dsimp only at I1 I2
     replace hd : BeamcCore.CertCheck.mach_verify.cert.stack_checked_loop.body x ca ch j =
