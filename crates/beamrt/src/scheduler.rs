@@ -3810,7 +3810,12 @@ fn deliver_exit(from: Eterm, to: Eterm, reason: Eterm, kind: ExitKind) {
             push_signal(&c, signal, priority);
         }
     } else if to.is_local_port() {
-        crate::port::exit_signal(to, from, reason);
+        // A linked process that ends is not a process that sends `exit(Port, Reason)`.
+        if matches!(kind, ExitKind::Link) {
+            crate::port::owner_exited(to, from, reason);
+        } else {
+            crate::port::exit_signal(to, from, reason);
+        }
     } else if to.is_pid() {
         // A process of another node: a link exit or an `exit/2` signal over the connection.
         #[cfg(not(target_arch = "wasm32"))]
@@ -4214,7 +4219,11 @@ fn handle_exit(p: &mut Process, from: Eterm, reason: OwnedTerm, kind: ExitKind) 
     if !linked && r == Eterm::KILL {
         kill_with(p, OwnedTerm::immediate(Eterm::KILLED));
     } else if p.trap_exit
-        || (linked && !port_closed && from.is_port() && r == Eterm::NORMAL)
+        || (linked
+            && !port_closed
+            && from.is_port()
+            && r == Eterm::NORMAL
+            && crate::exports::is_first_process(p))
     {
         p.enqueue_msg(exit_msg(from, r), priority);
     } else if r != Eterm::NORMAL || kill_self_on_normal {
@@ -5996,6 +6005,7 @@ mod tests {
         let result = spawn_and_wait(
             move |proc| {
                 let p = proc.process();
+                p.trap_exit = true;
                 p.mbox
                     .push(OwnedTerm::immediate(Eterm::small(42)), false);
                 assert!(p.add_link(port, Some(false)));
