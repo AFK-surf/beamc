@@ -1474,6 +1474,14 @@ def c24_check(callee, pre, post, stats, fail):
         fail("C24 heap-align", "%#x -> %#x" % (pre, post))
 
 
+# The clauses a `probe:` verdict of hv_probe.py cites, and B1: a failure of one is red in report mode too
+# (`hv_probe.py --check` refuses a verdict that cites another clause). A class marked v2 is a change its row
+# allows and the probe does not follow (C5: an x register of a collecting row), never red.
+GATED = frozenset("B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C26 C29 C33 C34 C35 F1".split())
+
+def is_gate(cl):
+    return "GATE" in cl or (cl.split()[0] in GATED and "v2" not in cl)
+
 def main():
     rows = json.load(open(sys.argv[1]))
     # The same 65535-limb C15 operands recur across calls. Cache only large conversions,
@@ -2521,9 +2529,9 @@ def main():
     print("- C11 admitted builtins (ADMITTED): %d; signal functions probed: %s" %
           (len(admitted), ", ".join(sigfuns) if sigfuns else "none (signals unmeasured)"))
     hard = sum(len(v) for k, v in fails.items() if "v2" not in k[1])
-    gate = sum(len(v) for k, v in fails.items() if "GATE" in k[1])
+    gate = sum(len(v) for k, v in fails.items() if is_gate(k[1]))
     if gate:
-        # 4: a clause that holds for every admitted builtin failed: red in report mode too
+        # 4: a gate clause failed: red in report mode too
         sys.exit(4)
     # 3: some clause failed (report mode turns only this into a warning); any other non-zero
     # exit is the checker itself failing.

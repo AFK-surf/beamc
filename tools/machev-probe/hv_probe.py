@@ -38,6 +38,9 @@ a verdict cites an id that does not exist in HELLO_VACUOUS / TCB_UNTESTED.
 """
 import json, os, re, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from check import GATED  # noqa: E402
+
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 GENERAL = "proofs/BeamcProofs/Top/General.lean"
 MACHEV = "proofs/BeamcProofs/Sim/MachEv.lean"
@@ -377,6 +380,9 @@ def main():
                 bad.append(rid)
             if kind == "probe" and rid.startswith(("RowS", "resolveMfa")) and unread_event(text):
                 note = "probed, but it has a trace or world clause that `.event` does not list"
+                bad.append(rid)
+            if kind == "probe" and re.fullmatch(r"[A-Z]\d+", ref) and ref not in GATED:
+                note = "cites %s, whose failure is only a warning (check.py GATED)" % ref
                 bad.append(rid)
             if verdict == "untested":
                 unreg.append(rid)

@@ -46,6 +46,7 @@ python3 "$here/test_linkimage_check.py"
 python3 "$here/test_c32_check.py"
 python3 "$here/test_c33_check.py"
 python3 "$here/test_c34_check.py"
+python3 "$here/test_gates.py"
 python3 "$here/test_hv_events.py"
 # C28: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
 python3 "$here/nc_rows.py" || exit 2
@@ -271,8 +272,8 @@ if [ "$status" -eq 3 ]; then
   echo "::warning title=MachEv row check::$n clause failures, see check.txt"
   [ "${MACHEV_PROBE_STRICT:-0}" = 1 ] && exit 3
 elif [ "$status" -eq 4 ]; then
-  # an admitted builtin broke a clause every admitted builtin must hold (C11): red in report mode
-  echo "::error title=MachEv row check::an admitted builtin fails C11, see check.txt"
+  # a gate clause failed (check.py is_gate): red in report mode
+  echo "::error title=MachEv row check::a gate clause failed, see check.txt"
   exit 4
 elif [ "$status" -ne 0 ]; then
   exit "$status"
