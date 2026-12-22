@@ -49,6 +49,11 @@ writes it, nparams item 3). -/
 def XPtrByte (abi : Abi) (s : State W) (p : BitVec 64) : Prop :=
   ∃ i < 8, p = s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .xExtra) + BitVec.ofNat 64 i
 
+/-- Byte `p` belongs to the `ctx.stack_limit` word (`LimitOk` reads it; compiled code never writes
+it, only the grow row and a restart move it, R-RT-STACK-LIMIT). -/
+def SLimitByte (abi : Abi) (s : State W) (p : BitVec 64) : Prop :=
+  ∃ i < 8, p = s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .stackLimit) + BitVec.ofNat 64 i
+
 /-- Byte `p` belongs to an off-heap binary of `proc.bins`: its 40-byte `RcBinary` header or its
 payload `[data, data + len)` (`BinsInMem` / `BinsSeparated` read them). -/
 def BinsByte (s : State W) (p : BitVec 64) : Prop :=
@@ -60,7 +65,8 @@ def BinsByte (s : State W) (p : BitVec 64) : Prop :=
 /-- Byte `p` may be written without touching `OffInMem` / `OffSeparated` / `BinsInMem` /
 `BinsSeparated`. -/
 def ByteKeeps (abi : Abi) (prog : Prog) (s : State W) (p : BitVec 64) : Prop :=
-  ¬ OffByte prog s p ∧ ¬ LimitByte abi s p ∧ ¬ BinsByte s p ∧ ¬ XPtrByte abi s p
+  ¬ OffByte prog s p ∧ ¬ LimitByte abi s p ∧ ¬ BinsByte s p ∧ ¬ XPtrByte abi s p ∧
+    ¬ SLimitByte abi s p
 
 /-- The word at `a` may be written. -/
 def WordKeeps (abi : Abi) (prog : Prog) (s : State W) (a : BitVec 64) : Prop :=
@@ -391,7 +397,7 @@ theorem byteKeeps_young {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {p
     (hs : Separated arch abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
     (lo : s.proc.youngLo.toNat ≤ p.toNat) (hi : p.toNat < (ctxWord abi s .heapLimit).toNat) :
     ByteKeeps abi prog s p := by
-  refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, hy, _⟩ h1 h2 => by omega, ?_⟩
+  refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, hy, _⟩ h1 h2 => by omega, ?_, ?_⟩
   · rintro ⟨a, ha, i, hi8, rfl⟩
     obtain ⟨nw, hy, -, -⟩ := os a ha
     rw [ofNat_add_toNat nw hi8] at lo hi
@@ -402,6 +408,10 @@ theorem byteKeeps_young {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {p
     omega
   · rintro ⟨i, hi8, rfl⟩
     obtain ⟨nw, hy, -⟩ := hs.2.2.1 .xExtra trivial
+    rw [add_toNat nw hi8] at lo hi
+    omega
+  · rintro ⟨i, hi8, rfl⟩
+    obtain ⟨nw, hy, -⟩ := hs.2.2.1 .stackLimit trivial
     rw [add_toNat nw hi8] at lo hi
     omega
 
@@ -421,7 +431,7 @@ theorem byteKeeps_stack {abi : Abi} {prog : Prog} {s : State W} {p : BitVec 64}
     (hs : CtxApart abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
     (lo : s.stackLo.toNat ≤ p.toNat) (hi : p.toNat < s.stackTop.toNat) :
     ByteKeeps abi prog s p := by
-  refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, _, hst, _⟩ h1 h2 => by omega, ?_⟩
+  refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, _, hst, _⟩ h1 h2 => by omega, ?_, ?_⟩
   · rintro ⟨a, ha, i, hi8, rfl⟩
     obtain ⟨nw, -, hst, -⟩ := os a ha
     rw [ofNat_add_toNat nw hi8] at lo hi
@@ -432,6 +442,10 @@ theorem byteKeeps_stack {abi : Abi} {prog : Prog} {s : State W} {p : BitVec 64}
     omega
   · rintro ⟨i, hi8, rfl⟩
     obtain ⟨nw, hst⟩ := hs .xExtra trivial
+    rw [add_toNat nw hi8] at lo hi
+    omega
+  · rintro ⟨i, hi8, rfl⟩
+    obtain ⟨nw, hst⟩ := hs .stackLimit trivial
     rw [add_toNat nw hi8] at lo hi
     omega
 
@@ -481,14 +495,19 @@ theorem wordKeeps_ctx {abi : Abi} {prog : Prog} {s : State W} {f : CtxField}
     (hapartX : (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .xExtra)).toNat ∨
       (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .xExtra)).toNat + 8 ≤
+        (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)
+    (hapartS : (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤
+        (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .stackLimit)).toNat ∨
+      (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .stackLimit)).toNat + 8 ≤
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat) :
     WordKeeps abi prog s (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)) := by
   intro j hj
   obtain ⟨nwf, -⟩ := hs f hf
   obtain ⟨nwl, -⟩ := hs .heapLimit trivial
   obtain ⟨nwx, -⟩ := hs .xExtra trivial
+  obtain ⟨nws, -⟩ := hs .stackLimit trivial
   have ep := add_toNat (b := s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)) nwf hj
-  refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, _, _, hc⟩ h1 h2 => ?_, ?_⟩
+  refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, _, _, hc⟩ h1 h2 => ?_, ?_, ?_⟩
   · rintro ⟨a, ha, i, hi8, he⟩
     obtain ⟨nw, -, -, hc, -⟩ := os a ha
     have := hc f hf
@@ -505,6 +524,10 @@ theorem wordKeeps_ctx {abi : Abi} {prog : Prog} {s : State W} {f : CtxField}
   · rintro ⟨i, hi8, he⟩
     have e2 := congrArg BitVec.toNat he
     rw [ep, add_toNat nwx hi8] at e2
+    omega
+  · rintro ⟨i, hi8, he⟩
+    have e2 := congrArg BitVec.toNat he
+    rw [ep, add_toNat nws hi8] at e2
     omega
 
 end MachEv

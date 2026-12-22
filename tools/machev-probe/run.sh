@@ -151,6 +151,12 @@ pytests_pid=""
 cat "$out/pytests.log"
 [ "$pt" -eq 0 ] || exit "$pt"
 if [ -s "$out/probe.err" ]; then cat "$out/probe.err"; exit 2; fi
+# sfrows' main must finish under the probe as it does without: a crash there skips every row after
+# it, so the checks would read a shorter run than sfrows.out shows
+if grep -q "^beamrt: init process exited" "$out/gdb.log"; then
+  echo "::error title=MachEv row check::sfrows ended abnormally under the probe: $(grep -m1 '^beamrt: init process exited' "$out/gdb.log" | cut -c1-300)"
+  exit 2
+fi
 status=0
 python3 "$here/check.py" "$here/rows.json" "$out/events.jsonl" --stackmap "$out/sm.json" \
   --rt-rows "$out/rt-rows.tsv" --atoms "$out/atoms.bin" --globals "$out/globals.json" --funtab "$out/funtab.json" --entity-rows --litareas --map-sides "$out/map-sides.tsv" > "$out/check.txt" || status=$?
@@ -179,6 +185,12 @@ fi
 # F1 (R-RT-FETCH-LOCAL) must have decided admitted calls with a live counter: else a probe failure
 if grep -q "F1 not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::$(grep -o 'F1 not observed: [^(]*' "$out/check.txt")"
+  exit 2
+fi
+# C7 must have checked a grow call that returned and one that exhausted the reservation
+# (STACK-EXIT, sfrows:stack_exit_rows/0): none is a probe failure
+if grep -q "C7 grow not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::C7 checked no returning or no exhausting grow call (probe error)"
   exit 2
 fi
 # C9 must have decoded a reference and a port result (U-RT-REF-PORT): none is a probe failure

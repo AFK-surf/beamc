@@ -240,11 +240,14 @@ theorem x86BootState_keeps
     have hf : CtxReal abiReal (.xReg j) := show j < abiReal.xRegs from h
     have hl : abiReal.ctxOff .heapLimit = 8 := rfl
     have hx : abiReal.ctxOff .xExtra = 232 := rfl
+    have hsl : abiReal.ctxOff .stackLimit = 16 := rfl
     exact wordKeeps_ctx sep.ctxApart os bsep hf
       (ctx_apart_num (by rw [real_xReg]; omega) (by rw [hl]; omega) (by rw [real_xReg, hl]; omega)
         (sep.2.2.1 _ hf).1 (sep.2.2.1 .heapLimit trivial).1)
       (ctx_apart_num (by rw [real_xReg]; omega) (by rw [hx]; omega) (by rw [real_xReg, hx]; omega)
         (sep.2.2.1 _ hf).1 (sep.2.2.1 .xExtra trivial).1)
+      (ctx_apart_num (by rw [real_xReg]; omega) (by rw [hsl]; omega) (by rw [real_xReg, hsl]; omega)
+        (sep.2.2.1 _ hf).1 (sep.2.2.1 .stackLimit trivial).1)
   · rw [xAddr_ge (by omega)]
     have pin := xs.1
     have cap : xExtraCap abiReal = 240 := rfl

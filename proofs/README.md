@@ -262,7 +262,7 @@ Reservations, each with its row:
    runtime is the production one. The headline's `progress` allows this end as a fourth branch,
    `envEndAt … .stackExhausted`, which holds only at a relocated call to the grow thunk
    (`MarksRuntime` Q5 `EnvEndScope`, both targets, read off the relocation table); that the reservation
-   is exhausted there is to be trusted in THUNK-RETURN's grow clause (K2). What the theorem says: up to that
+   is exhausted there is trusted in THUNK-RETURN's grow clause (`MachEv.StackExit`). What the theorem says: up to that
    point the native events are a prefix of a source run's (`prefixes`). What it does not say:
    the source has no such end, so nothing is claimed after it: not only an unbounded body recursion
    (the source runs on) but also a finite, deep one, where the source returns its result and the
@@ -272,9 +272,8 @@ Reservations, each with its row:
    the runtime, which the per-process source semantics does not have (item 6). Concretely: a linked process
    without `trap_exit` exits with `system_limit` too, a supervisor sees its child exit abnormally,
    and the ETS tables, registered names and ports the process owns go with it; each other process's
-   own theorem still holds, what is lost is the correspondence at the level of the whole system. Until K2's grow
-   clause and E1's admission of `GrowStack` land, `grow_stack` stays outside the certified runtime
-   callees (`1c6c9535`): OPEN ENV-END (its STACK-EXIT branch).
+   own theorem still holds, what is lost is the correspondence at the level of the whole system. `GrowStack` is a
+   certified runtime callee (`certifiedRtName_five`).
 
    *Killed by an exit signal (ENV-END v4, R-RT-FETCH).* An exit signal reaches a process only through
    the runtime's fetch (`Runtime.fetch`), and only when OTP would kill on it (no `trap_exit` and a
