@@ -343,6 +343,7 @@ theorem checkMachListed_of_checkMach {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   cases b with
   | true => exact ⟨ar1, hl, hb⟩
   | false =>
+    rw [if_neg (by simp)] at h
     ok_inj h
     exact absurd h.1 (by unfold opt_verify.REJECT_SIZE opt_verify.VALID; decide)
 
@@ -635,21 +636,27 @@ theorem segs_le_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Be
   show d.segs.val.length ≤ 2 ^ 32
   omega
 
+/-- **SRC-TYPED** (named premise): a `check_mach` run that accepted `d` ends in an arena whose operation nodes are
+typed. -/
+def CutFnData.TypedRun (d : CutFnData) : Prop :=
+  ∃ ar vals ar1, certcheck_mach.path_check.check_mach_listed ar d.lf.ssa vals d.segs d.cert d.abi =
+      ok (opt_verify.VALID, ar1) ∧ certcheck_mach.arena_facts_ok ar1 = ok true ∧
+    BeamcProofs.SsaSym.TypedOps d.lf.ssa (BeamcProofs.SsaSym.Ext.absArena ar1)
+
 /-- **Every path of a cut of `X_g` has an accepted run** (`acc_of_checkMach` with its inputs from
-the acceptance). -/
+the acceptance), given a typed run (`TypedRun`). -/
 theorem acc_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)}
     {g : Nat} {d : CutFnData} (hd : d.Accepts low target mach certs sigs g)
-    (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
+    (ty : d.TypedRun) (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) :
     ∀ x ci, ci < (cutCtxOf E p t g d).segs.val.length →
       PathOfCut (cutCtxOf E p t g d).cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted (cutCtxOf E p t g d) pi ci' ar0 w0 := by
-  obtain ⟨ar, vals, ar', hcm⟩ := hd.checked
-  obtain ⟨ar1, hl, hfa⟩ := checkMachListed_of_checkMach hcm
+  obtain ⟨ar, vals, ar1, hl, hfa, typed⟩ := ty
   exact BeamcProofs.CertCheck.CheckMachAll.acc_of_checkMach BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows
-    (X := cutCtxOf E p t g d) (vals := vals) hl hd.bifs hfa rfl (segs_le_cutCtxOf hd E p t)
+    (X := cutCtxOf E p t g d) (vals := vals) hl hd.bifs hfa typed rfl (segs_le_cutCtxOf hd E p t)
 
 /-! ## PATHS-OF-EXISTS -/
 

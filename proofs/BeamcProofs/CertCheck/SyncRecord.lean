@@ -148,6 +148,70 @@ theorem src_sync_facts_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
         · have := (pB.2.trans pS.2).1 hov
           rw [okS.1] at this; cases this⟩
 
+/-- A src walk without blocks only grows the arena. -/
+theorem src_walk_empty_fr {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert} {ci : Std.Usize} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64}
+    {fo : certcheck_mach.path_check.SrcOut}
+    (h : certcheck_mach.path_check.src_walk ar f cert ci px pc ps w = ok (fo, ar', ps', w'))
+    (he : pc.f_blocks.val = []) : BeamcProofs.RouteB.Checker.ArenaFrame.Fr ar ar' := by
+  have rf := BeamcProofs.RouteB.Checker.ArenaFrame.Fr.refl ar
+  unfold certcheck_mach.path_check.src_walk at h
+  dsimp only at h
+  rw [ite_eq_iff] at h
+  rcases h with ⟨-, h⟩ | ⟨-, h⟩
+  · ok_inj h; rw [← h.2.1]; exact rf
+  rw [ite_eq_iff] at h
+  rcases h with ⟨-, h⟩ | ⟨-, h⟩
+  · ok_inj h; rw [← h.2.1]; exact rf
+  peel_bind h as ⟨_, start⟩
+  peel_bind h as b with hemp
+  have hb : b = true := by
+    unfold alloc.vec.Vec.is_empty at hemp
+    have := Result.ok_injective hemp
+    rw [← this]; simp [he]
+  subst hb
+  rw [if_pos rfl, if_pos rfl] at h
+  split at h
+  · rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · ok_inj h; rw [← h.2.1]; exact rf
+    peel_bind h as ⟨params, ar1⟩ with hb
+    have g := gt_block_params _ hb
+    change (ite _ _ _) = _ at h
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; rw [← h.2.1]; exact g)
+  all_goals (ok_inj h; rw [← h.2.1]; exact rf)
+
+/-- **SRC-TYPED**: at every sync point of an accepted path the src arena is typed: it grows into the arena the
+walk ends in, which is (`EndFacts`). -/
+theorem typed_of_accepted {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {w0 : Std.U64} {b0 : Nat} (hA : Accepted X pi ci ar0 w0) :
+    ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ b k arS psS,
+      SrcSync X pi b0 arS0 psS0 wS0 b k arS psS →
+      BeamcProofs.SsaSym.TypedOps X.f (BeamcProofs.SsaSym.Ext.absArena arS) := by
+  intro arS0 psS0 wS0 hs b k arS psS sy
+  obtain ⟨hpc, hpx, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, -⟩ := src_walk_of_accepted hA
+  obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
+  have nb : ∀ e, fo ≠ .Bad e := by
+    intro e he
+    have := hbad e he
+    subst this
+    exact src_walk_nv hwalk he
+  have hE := end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
+  suffices frE : Fr arS arE from (PathGrows.endFacts_down frE hE).2.2
+  obtain ⟨_, _, ⟨he, -, -, rfl, rfl⟩ | ⟨arB, psB, wB, out, bi, chB, hbk, hpos⟩⟩ := sy
+  · exact src_walk_empty_fr hwalk he
+  · have hne : X.cert.cut.paths.val[pi.val].f_blocks.val ≠ [] := by
+      intro he
+      rw [he] at hbk; simp at hbk
+    obtain ⟨biE, gE, chE, last⟩ := src_walk_trace hwalk nb hne
+    have rest := rtg_to_last chB chE last
+    rcases hpos with ⟨rfl, rfl, rfl⟩ | ⟨wS, kk, sb, arm, fr, bu, hbu, hsb, harm, hfr, chR, rfl⟩
+    · exact row_fr rest last nb (arS, psS, wB, 0#usize, none) b rfl hbk (.inl rfl)
+    · exact row_fr rest last nb (arS, psS, wS, kk, none) b rfl hbk
+        (.inr ⟨sb, bu, fr, ⟨rfl, hbk, hbu, hsb, ⟨arm, harm, hfr⟩, chR, rfl⟩⟩)
+
 /-- **The src walk's record at a sync point** where the accepted walk still has a barrier to pair. -/
 theorem src_sync_facts {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {w0 : Std.U64} {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 psS : certcheck_mach.path_check.P}

@@ -6,6 +6,8 @@ import BeamcProofs.CertCheck.ApplyGcMem
 import BeamcProofs.RouteB.Checker.SrcFrame
 import BeamcProofs.RouteB.Checker.AllocFrame
 import BeamcProofs.SsaSym.SrcReject
+import BeamcProofs.SsaSym.SrcLanes
+import BeamcProofs.RouteB.Checker.FinPre
 
 /-!
 # An accepted path only grows the arena (PATH-GROWS; LV)
@@ -264,9 +266,28 @@ theorem gt_src_walk {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {cert : Bea
 theorem gt_apply {α : Type} {ar : Arena} {m : Result α} {f : α → Arena} {x : α} (h : m = ok x)
     (g : GT ar m f) : Fr ar (f x) := g x h
 
-/-- An arena that grew into a well formed one is well formed (`EndFacts`). -/
-theorem endFacts_down {a e : Arena} (g : Fr a e) (h : EndFacts e) : EndFacts a := by
-  obtain ⟨fa, bd⟩ := h
+/-- A prefix of a typed arena is typed: a node's operands are below it, so their lanes are the same. -/
+theorem typedOps_down {f : BeamcCore.Opt.ssa.SsaFunction} {A A' : BeamcProofs.SsaSym.Arena} (pre : A <+: A')
+    (wf : A.WF) (bd : A'.length ≤ BeamcProofs.SsaSym.NONE) (h : BeamcProofs.SsaSym.TypedOps f A') :
+    BeamcProofs.SsaSym.TypedOps f A := by
+  rw [BeamcProofs.SsaSym.Ext.typedOps_iff] at h ⊢
+  intro j o a b hj
+  have jl : j < A.length := by
+    rcases hj with hj | hj <;> exact (List.getElem?_eq_some_iff.mp hj).1
+  have hj' : A'[j]? = some (BeamcProofs.SsaSym.Node.op o a b) ∨
+      A'[j]? = some (BeamcProofs.SsaSym.Node.fails o a b) := by
+    rwa [BeamcProofs.SsaSym.getElem?_of_prefix pre jl]
+  obtain ⟨al, bl⟩ := wf j o a b hj
+  refine (h j o a b hj').congr (BeamcProofs.SsaSym.Ext.laneOf_prefix pre (by omega)) ?_ Iff.rfl
+  rcases bl with rfl | bl
+  · rw [BeamcProofs.SsaSym.Ext.laneOf_none (A := A) (le_trans pre.length_le bd),
+      BeamcProofs.SsaSym.Ext.laneOf_none (A := A') bd]
+  · exact BeamcProofs.SsaSym.Ext.laneOf_prefix pre (by omega)
+
+/-- An arena that grew into a well formed, typed one is well formed and typed (`EndFacts`). -/
+theorem endFacts_down {f : BeamcCore.Opt.ssa.SsaFunction} {a e : Arena} (g : Fr a e) (h : EndFacts f e) :
+    EndFacts f a := by
+  obtain ⟨fa, bd, ty⟩ := h
   have hlen : (BeamcProofs.SsaSym.Ext.absArena e).length = e.nodes.val.length := by
     simp [BeamcProofs.SsaSym.Ext.absArena]
   have pre : a.nodes.val <+: e.nodes.val := by
@@ -278,8 +299,13 @@ theorem endFacts_down {a e : Arena} (g : Fr a e) (h : EndFacts e) : EndFacts a :
     unfold certcheck_mach.MState.new
     exact ⟨_, rfl⟩
   obtain ⟨st, -⟩ := hst
-  exact ⟨BeamcProofs.CertCheck.Walk.facts_back' (a := (a, st)) (b := (e, st)) ⟨pre, g.1⟩ fa,
-    by have := pre.length_le; omega⟩
+  have fa' : BeamcProofs.CertCheck.Walk.Facts a :=
+    BeamcProofs.CertCheck.Walk.facts_back' (a := (a, st)) (b := (e, st)) ⟨pre, g.1⟩ fa
+  refine ⟨fa', by have := pre.length_le; omega, typedOps_down (pre.map _)
+    (BeamcProofs.RouteB.Cut.Word.finPre_of_facts fa' a (List.prefix_refl _)).2.1 ?_ ty⟩
+  rw [hlen]
+  simp only [BeamcProofs.SsaSym.NONE]
+  omega
 
 /-! ## A whole path -/
 

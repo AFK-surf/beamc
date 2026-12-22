@@ -845,10 +845,7 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     (lk : X.LinkOk) (lf : X.LitFacts)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) .Term w v →
       valLane v = .Term)
-    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es)
-    (typed : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ b k arS psS,
-      SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS →
-      BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) : False := by
+    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es) : False := by
   obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e, hs, hwalk, hte, hp⟩ := src_walk_end hA
   obtain rfl := hte.of_iter ht hpc hsg hi
   -- the src walk exits with `Unreachable`
@@ -877,7 +874,7 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
       (Vw := ViewFacts X.f Zn npin y.1 y.2.1) rfl al (List.prefix_refl _) hlit
     obtain ⟨b', sb, bu, z, σ1, tr, hbu, hsb, ⟨hk, nbif, arm, ar', ps', w', hterm, -⟩, -, -, -, at1, -⟩ :=
       end_ready R gcG hA ht hs hpc hpx hwalk hsg hi coh fa termL side aliveLt sy hnp hmod hpcσ env S link eps
-        reach safe (typed arS0 psS0 wS0 hs b k arS psS sy)
+        reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
     subst hbu
     obtain ⟨uses, ops, -, -, -, -, hts, -, hsh⟩ := src_term_exit hterm hsb nbif
     have hrt : sb.term = .Unreachable := by

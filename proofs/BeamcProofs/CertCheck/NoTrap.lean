@@ -202,10 +202,7 @@ theorem no_trap_call (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     (ends : ∀ hs : ci.val < X.segs.val.length, BeamcProofs.CertCheck.SegprodTrace.EndsInv (W.C ci)
       X.segs.val[ci.val].steps.val X.segs.val[ci.val].ends.val)
     (lk : X.LinkOk) (lf : X.LitFacts)
-    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es)
-    (typed : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ b k arS psS,
-      SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS →
-      BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) :
+    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es) :
     ∀ cl, W.C ci y.2.2.1.step.val = some cl → cl.op ≠ .Trap := by
   intro cl hc hct
   have hpcT : TgtPc X W pin ci σt y := by
@@ -246,7 +243,7 @@ theorem no_trap_call (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       simp only at hz hev
       subst hz hev
       exact no_unreachable R gcG hA ht hpc hsg hi hb fa lk lf
-        BeamcProofs.CertCheck.BootShape.termLane stat typed
+        BeamcProofs.CertCheck.BootShape.termLane stat
 
 /-- **DEAD-NO-TRAP where the walk's invariant holds**: the machine is at no `Trap`. -/
 theorem no_trap_here (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci : Std.Usize}
@@ -262,16 +259,13 @@ theorem no_trap_here (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     (ends : ∀ hs : ci.val < X.segs.val.length, BeamcProofs.CertCheck.SegprodTrace.EndsInv (W.C ci)
       X.segs.val[ci.val].steps.val X.segs.val[ci.val].ends.val)
     (lk : X.LinkOk) (lf : X.LitFacts)
-    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es)
-    (typed : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ b k arS psS,
-      SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS →
-      BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) :
+    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es) :
     X.prog.opAt σt.func σt.m.pc ≠ some .Trap := by
   intro hop
   have hpcT : TgtPc X W pin ci σt y := by
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hb
     exact h
   obtain ⟨cl, hc, hct⟩ := trap_current hpcT hop
-  exact no_trap_call R gcG hA ht hy hb fa ends lk lf stat typed cl hc hct
+  exact no_trap_call R gcG hA ht hy hb fa ends lk lf stat cl hc hct
 
 end BeamcProofs.CertCheck.CutWalk

@@ -223,41 +223,6 @@ theorem gt_block_params {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Op
       simp at step
     · ok_inj step; subst step; exact hI
 
-/-- A src walk without blocks only grows the arena. -/
-theorem src_walk_empty_fr {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert} {ci : Std.Usize} {px : BeamcCore.Opt.certfmt.PathExt}
-    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64}
-    {fo : certcheck_mach.path_check.SrcOut}
-    (h : certcheck_mach.path_check.src_walk ar f cert ci px pc ps w = ok (fo, ar', ps', w'))
-    (he : pc.f_blocks.val = []) : BeamcProofs.RouteB.Checker.ArenaFrame.Fr ar ar' := by
-  have rf := BeamcProofs.RouteB.Checker.ArenaFrame.Fr.refl ar
-  unfold certcheck_mach.path_check.src_walk at h
-  dsimp only at h
-  rw [ite_eq_iff] at h
-  rcases h with ⟨-, h⟩ | ⟨-, h⟩
-  · ok_inj h; rw [← h.2.1]; exact rf
-  rw [ite_eq_iff] at h
-  rcases h with ⟨-, h⟩ | ⟨-, h⟩
-  · ok_inj h; rw [← h.2.1]; exact rf
-  peel_bind h as ⟨_, start⟩
-  peel_bind h as b with hemp
-  have hb : b = true := by
-    unfold alloc.vec.Vec.is_empty at hemp
-    have := Result.ok_injective hemp
-    rw [← this]; simp [he]
-  subst hb
-  rw [if_pos rfl, if_pos rfl] at h
-  split at h
-  · rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · ok_inj h; rw [← h.2.1]; exact rf
-    peel_bind h as ⟨params, ar1⟩ with hb
-    have g := gt_block_params _ hb
-    change (ite _ _ _) = _ at h
-    rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; rw [← h.2.1]; exact g)
-  all_goals (ok_inj h; rw [← h.2.1]; exact rf)
-
 /-- **The arena and the log at any sync point** of an accepted path, a path without src blocks included. -/
 theorem src_sync_arena {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {w0 : Std.U64} {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 psS : certcheck_mach.path_check.P}
@@ -338,10 +303,7 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
     (coh : BeamcProofs.CertCheck.Walk.CohAtP (CutEnv X entryCsr pin ma Vw y psT) Zn RT hv cm ma vn npin
       psT.lits (y.1, y.2.1)) (fa : Facts y.1)
     (al : BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch)
-    (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
-    (typed : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ b k arS psS,
-      SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS →
-      BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) :
+    (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term) :
     SrcPart X c σs pi ci ar0 w0 ps' vn pw st2.epoch.val rv' := by
   -- the clause of the epoch that closes, at any src arena with the record of the walk's start
   have close : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ arS psS Es, ArOK arS →
@@ -373,7 +335,7 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
   intro arS0 psS0 wS0 hs b k' arS psS Es sy _ envT hlit link eps
   obtain ⟨_, _, _, _, _, _, _, _, _, -, _, -, hnb⟩ := tgt_rest R ht hy hs
   obtain ⟨okS, preS, logS⟩ := src_sync_arena hA hs sy hnb
-  exact close arS0 psS0 wS0 hs arS psS Es okS preS logS (typed arS0 psS0 wS0 hs b k' arS psS sy) envT hlit link
+  exact close arS0 psS0 wS0 hs arS psS Es okS preS logS (typed_of_accepted hA _ _ _ hs _ _ _ _ sy) envT hlit link
     eps
 
 end BeamcProofs.CertCheck.CutWalk

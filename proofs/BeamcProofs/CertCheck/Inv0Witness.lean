@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.Witness
 import BeamcProofs.CertCheck.CutInv0
 import BeamcProofs.CertCheck.ArenaFactsOk
+import BeamcProofs.SsaSym.SrcLanes
 
 /-!
 # R10 witness for `inv0`, certificate half (`max(a, b)`, hand-written)
@@ -54,37 +55,94 @@ structure IsMax {World : Type} (X : CutCtx World) : Prop where
   segs : X.segs = segsMax
   bifs : X.bifs = bifsMax
 
-/-- Path `pi` of cut 0 from `run`'s arena: its verdict, and `arena_facts_ok` and no overflow of the arena it
-ends in. -/
-def accR (pi : Std.Usize) : Result (Std.U8 × Bool × Bool) := do
+/-- `LaneFits` as a test. -/
+def fitsB : Option BeamcCore.Opt.ssa.ValType → Option BeamcCore.Opt.ssa.ValType → Bool
+  | none, _ => true
+  | some t, some s => BeamcProofs.SsaSym.valTypeCode s == BeamcProofs.SsaSym.valTypeCode t
+  | some _, none => false
+
+/-- The operands `a`, `b` have the lanes of operation code `o`, as a test. -/
+def opB (f : BeamcCore.Opt.ssa.SsaFunction) (A : BeamcProofs.SsaSym.Arena) (o a b : Nat) : Bool :=
+  match BeamcProofs.SsaSym.opSig o with
+  | some ([x], _) => fitsB x (BeamcProofs.SsaSym.laneOf f A a) && b == BeamcProofs.SsaSym.NONE
+  | some ([x, y], _) => fitsB x (BeamcProofs.SsaSym.laneOf f A a) &&
+      (b == BeamcProofs.SsaSym.NONE || fitsB y (BeamcProofs.SsaSym.laneOf f A b))
+  | _ => false
+
+/-- One node of `TypedOps`, as a test. -/
+def nodeB (f : BeamcCore.Opt.ssa.SsaFunction) (A : BeamcProofs.SsaSym.Arena) : BeamcProofs.SsaSym.Node → Bool
+  | .op o a b => opB f A o a b
+  | .fails o a b => opB f A o a b
+  | _ => true
+
+/-- `TypedOps` as a test. -/
+def typedB (f : BeamcCore.Opt.ssa.SsaFunction) (A : BeamcProofs.SsaSym.Arena) : Bool := A.all (nodeB f A)
+
+theorem fitsB_sound {x a : Option BeamcCore.Opt.ssa.ValType} (h : fitsB x a = true) :
+    BeamcProofs.SsaSym.LaneFits x a := by
+  cases x with
+  | none => trivial
+  | some t =>
+    cases a with
+    | none => cases h
+    | some s =>
+      have e : BeamcProofs.SsaSym.valTypeCode s = BeamcProofs.SsaSym.valTypeCode t := by
+        simpa [fitsB] using h
+      simp [BeamcProofs.SsaSym.LaneFits, e]
+
+theorem opB_sound {f : BeamcCore.Opt.ssa.SsaFunction} {A : BeamcProofs.SsaSym.Arena} {o a b : Nat}
+    (h : opB f A o a b = true) : BeamcProofs.SsaSym.Ext.OpFits o (BeamcProofs.SsaSym.laneOf f A a)
+      (BeamcProofs.SsaSym.laneOf f A b) (b = BeamcProofs.SsaSym.NONE) := by
+  unfold opB at h
+  split at h
+  · rename_i x out hs
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    exact ⟨[x], out, hs, fitsB_sound h.1, h.2⟩
+  · rename_i x y out hs
+    simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+    exact ⟨[x, y], out, hs, fitsB_sound h.1, h.2.imp id fitsB_sound⟩
+  · cases h
+
+theorem typedB_sound {f : BeamcCore.Opt.ssa.SsaFunction} {A : BeamcProofs.SsaSym.Arena}
+    (h : typedB f A = true) : BeamcProofs.SsaSym.TypedOps f A := by
+  rw [BeamcProofs.SsaSym.Ext.typedOps_iff]
+  intro j o a b hj
+  have all := List.all_eq_true.mp h
+  rcases hj with hj | hj
+  · exact opB_sound (all _ (List.mem_of_getElem? hj))
+  · exact opB_sound (all _ (List.mem_of_getElem? hj))
+
+/-- Path `pi` of cut 0 from `run`'s arena: its verdict, and of the arena it ends in `arena_facts_ok`, no
+overflow, and `TypedOps`. -/
+def accR (pi : Std.Usize) : Result (Std.U8 × Bool × Bool × Bool) := do
   let (_, _, _, _, ar) ← pre
   let (c, a, _) ← certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
     Witness.abi 0#u64
   let b ← certcheck_mach.arena_facts_ok a
-  ok (c, b, a.overflow)
+  ok (c, b, a.overflow, typedB maxFn (BeamcProofs.SsaSym.Ext.absArena a))
 
-theorem accR0 : accR 0#usize = ok (0#u8, true, false) := by
+theorem accR0 : accR 0#usize = ok (0#u8, true, false, true) := by
   unfold accR pre
   certcheck_eval
 
-theorem accR1 : accR 1#usize = ok (0#u8, true, false) := by
+theorem accR1 : accR 1#usize = ok (0#u8, true, false, true) := by
   unfold accR pre
   certcheck_eval
 
 theorem valid_eq : opt_verify.VALID = 0#u8 := by simp [opt_verify.VALID]
 
-theorem path_of_accR {pi : Std.Usize} (h : accR pi = ok (0#u8, true, false)) :
+theorem path_of_accR {pi : Std.Usize} (h : accR pi = ok (0#u8, true, false, true)) :
     ∃ ar a w, certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
-      Witness.abi 0#u64 = ok (opt_verify.VALID, a, w) ∧ EndFacts a := by
+      Witness.abi 0#u64 = ok (opt_verify.VALID, a, w) ∧ EndFacts maxFn a := by
   unfold accR at h
   obtain ⟨⟨_, _, _, _, ar⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨c, a, w⟩, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq] at e
-  obtain ⟨rfl, rfl, no⟩ := e
+  obtain ⟨rfl, rfl, no, ty⟩ := e
   obtain ⟨fa, len⟩ := BeamcProofs.CertCheck.ArenaFactsOk.facts_of_ok hb no
-  exact ⟨ar, a, w, by rw [hp, valid_eq], fa, by omega⟩
+  exact ⟨ar, a, w, by rw [hp, valid_eq], fa, by omega, typedB_sound ty⟩
 
 variable {World : Type}
 

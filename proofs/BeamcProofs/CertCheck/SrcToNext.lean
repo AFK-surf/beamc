@@ -86,6 +86,9 @@ theorem SrcStart.det {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt
 theorem valid_ne_sync' : opt_verify.VALID ≠ certcheck.CC_SYNC :=
   fun e => BeamcProofs.SsaSym.Ext.nv_sync e.symm
 
+-- `kcrawl` resolves its lemmas where it is used
+open BeamcProofs.RouteB.Checker.ArenaFrame BeamcProofs.RouteB.Checker.JustifiesFrame
+  BeamcProofs.RouteB.Checker.SrcFrame in
 set_option maxHeartbeats 3000000 in
 /-- **An accepted path's src walk**: from its start it returns `fo`, unless `fo` is a failure it consumed every
 barrier and every pair, and the arena it ends in, which the end checks only grow, is in bounds (`EndFacts`). -/
@@ -101,7 +104,7 @@ theorem src_walk_of_acceptedE {X : CutCtx World} {pi ci : Std.Usize}
       (∀ e, fo = .Bad e → e = opt_verify.VALID) ∧
       ((∀ e, fo ≠ .Bad e) → psE.next_bar = alloc.vec.Vec.len psE.bars ∧
         psE.next_pair = alloc.vec.Vec.len (X.cert.paths.val[pi.val]).pairs) ∧
-      EndFacts arE := by
+      EndFacts X.f arE := by
   obtain ⟨a, w, h, hE⟩ := hA
   have h0 := h
   obtain ⟨hpcl, hpxl, hsegl, hkl, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
@@ -229,6 +232,21 @@ theorem src_walk_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨hpc, hpx, arS0, psS0, wS0, fo, arE, psE, wE, h1, h2, h3, h4, -⟩ := src_walk_of_acceptedE hA
   exact ⟨hpc, hpx, arS0, psS0, wS0, fo, arE, psE, wE, h1, h2, h3, h4⟩
 
+/-- The arena an accepted path's src walk ends in is well formed, in bounds and typed. -/
+theorem end_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) :
+    ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
+      ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+      fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
+        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → EndFacts X.f arE := by
+  intro arS0 psS0 wS0 hs hpc hpx fo arE psE wE hw
+  obtain ⟨_, _, _, _, _, _, _, _, _, hs', hw', -, -, hE⟩ := src_walk_of_acceptedE hA
+  obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
+  have e := Result.ok_injective (hw'.symm.trans hw)
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨-, rfl, -⟩ := e
+  exact hE
+
 /-- **SRC-FIN**: the arena an accepted path's src walk ends in is in bounds and well formed. -/
 theorem fin_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) :
@@ -237,13 +255,8 @@ theorem fin_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
       fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE := by
   intro arS0 psS0 wS0 hs hpc hpx fo arE psE wE hw
-  obtain ⟨_, _, _, _, _, _, _, _, _, hs', hw', -, -, hE⟩ := src_walk_of_acceptedE hA
-  obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
-  have e := Result.ok_injective (hw'.symm.trans hw)
-  simp only [Prod.mk.injEq] at e
-  obtain ⟨-, rfl, -⟩ := e
-  refine ⟨hE.1.2.2.1, ?_, BeamcProofs.RouteB.Cut.Word.finPre_of_facts hE.1⟩
-  have := hE.2
+  obtain ⟨fa, bd, -⟩ := end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hw
+  refine ⟨fa.2.2.1, ?_, BeamcProofs.RouteB.Cut.Word.finPre_of_facts fa⟩
   simp only [BeamcProofs.SsaSym.Ext.absArena, List.length_map, BeamcProofs.SsaSym.NONE]
   omega
 

@@ -14,7 +14,7 @@ has meant the returned value since the path's start (`tgt_bar_pend`, `PendVal`),
 
 Named premises besides `barrier_ready`'s: `own` (**SRC-ROW-AT-DST**: the row binds its own destinations'
 leaves; `src_row` checks it from the re-extraction with `results_are_dsts` on, and not before), `ret` (`SrcRet`, from the call's contract: `ResumeOk`, or the runtime row's result), `sendT`
-(a `Send`'s destination has its message's type), `typed` (**SRC-TYPED**).
+(a `Send`'s destination has its message's type).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -251,8 +251,6 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     {Es : Env} {pw : Rets} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
-    (typed : ∀ b k arS psS, SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS →
-      BeamcProofs.SsaSym.TypedOps X.f (absArena arS))
     (sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, X.f.blocks.val[b]? = some sb →
       BeamcCore.Opt.ssa.SsaInstr.Send dst dest msg reds ∈ sb.instrs.val →
       (valType X.f msg).map valTypeCode = (valType X.f dst).map valTypeCode)
@@ -398,7 +396,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
         nov1 (by omega) ne upd hps
         (sendT b' sb dst dest msg reds hsb (List.mem_of_getElem? hins)) (hx dst dest msg reds rfl)
   have hps := BeamcProofs.CertCheck.EventBarrier.tgtEvent_barrier_ps hte
-  have typed1 := typed _ _ _ _ syZ'
+  have typed1 := typed_of_accepted hA _ _ _ hs _ _ _ _ syZ'
   refine ⟨b', k1.val, ar1, { ps1 with step := st1 }, Es, syZ', by rw [hlen']; simp only; omega,
     retI.md.trans at1.md, by rw [retI.pc, at1.pc, hk1v]; omega, by
       rw [hk1v]; exact BeamcProofs.SsaSym.Ext.envDenote_keep envN rfl rfl,

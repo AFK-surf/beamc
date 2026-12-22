@@ -43,8 +43,6 @@ structure EventPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Ent
     (cur2 : certcheck_mach.Cursor) : Prop where
   nobad : ∀ k, ev ≠ .Bad k
   nofail : ∀ a b d, ev ≠ .Fails a b d
-  typed : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ b k arS psS,
-    SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS → BeamcProofs.SsaSym.TypedOps X.f (absArena arS)
   br : ∀ a cc t, ev = .Branch a cc t → BranchPrem X entryCsr pin c (cm pi) (ma pi) (pw pi) W pi ci ar0 w0
     σs σs' σt σt' s choices y (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) psT cc t
   op : (∀ a cc t, ev ≠ .Branch a cc t) → OpenPrem X W pin ci σt σt'
@@ -122,7 +120,7 @@ theorem stepSrc_of (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World} (l
   refine ⟨σs', evs, her, hsrc, fun hlt => ⟨(hnext hlt).1, (hnext hlt).2.1, ?_⟩, hend⟩
   intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 ht hb hi hte fa
   have e := (hnext hlt).2.2 pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 ht hb hi hte fa
-  exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail lk lf BeamcProofs.CertCheck.BootShape.termLane e.typed e.br
+  exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail lk lf BeamcProofs.CertCheck.BootShape.termLane e.br
     e.op e.gc e.bar
 
 end BeamcProofs.CertCheck.CutChecked
