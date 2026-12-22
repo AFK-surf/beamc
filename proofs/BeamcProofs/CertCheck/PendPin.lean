@@ -1,6 +1,7 @@
 import BeamcCore.CertCheck.Types
 import BeamcProofs.CertCheck.LiveWalk
 import BeamcProofs.CertCheck.AddSound
+import BeamcProofs.SsaSym.Denote
 
 /-! # Pending paired results and their pins (LV, BAR-RES-REPR)
 
