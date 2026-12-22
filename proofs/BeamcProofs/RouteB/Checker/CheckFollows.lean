@@ -1,0 +1,124 @@
+import BeamcProofs.RouteB.Checker.PropAtBlock
+import BeamcProofs.Top.CutCallProp
+
+/-!
+# The whole-program check of a call is the producer's (CALL-PROP-CHECK, P4)
+
+`check_of_follows`: where `check_program_cut` accepts the check after a call (`check_follows`), the producer reads the
+same ops as the call's check and folds it (`RetSiteOf.CheckAt`).
+-/
+
+open Aeneas Aeneas.Std Result
+
+namespace BeamcProofs.RouteB.Checker.CheckFollows
+
+open BeamcCore.CertCheck
+open BeamcProofs.CertCheck.SegprodSound (cond_eq_true)
+open BeamcProofs.RouteB.Checker.PropAtBlock (propBlock_of_propAt)
+open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcProofs.Top.CutCallProp
+
+section Check
+variable {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+
+private theorem index_of {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : α} (h : v.val[i.val]? = some x) :
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = ok x := by
+  simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, alloc.vec.Vec.getElem?_Nat_eq, h]
+
+/-- What the whole-program check takes as a call's exception value, the producer does. -/
+theorem excValue_call {q : Usize} {f n : U32} {v : U64} (hop : mf.ops.val[q.val]? = some (.CallFunc f n))
+    (h : mach_verify.segprod.exc_value (.CallFunc f n) = ok (some v)) :
+    mach_verify.segprod.call_exc_value p mf q v = ok true := by
+  unfold mach_verify.segprod.exc_value at h
+  dsimp only at h
+  obtain ⟨t, ht, h⟩ := (bind_eq_ok _ _ _).mp h
+  unfold mach_verify.segprod.call_exc_value
+  rw [index_of hop]
+  simp only [bind_ok, ht]
+  split at h
+  · rename_i e
+    have e1 := Option.some.inj (Result.ok_injective h)
+    rw [if_pos e, ← e1]
+    simp
+  · rename_i e
+    have e1 := Option.some.inj (Result.ok_injective h)
+    rw [if_neg e, ← e1]
+    simp
+
+theorem eqTarget_inv {op : beamc_core.mach.MachOp} {l : U32} (h : mach_verify.segprod.eq_target op = ok l)
+    (hl : l ≠ opt_verify.seg.NONE) : op = .Jcc .Eq l := by
+  unfold mach_verify.segprod.eq_target at h
+  cases op
+  case Jcc c m =>
+    dsimp only at h
+    obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · rename_i e
+      rw [e] at hb
+      rw [cond_eq_true hb, Result.ok_injective h]
+    · exact absurd (Result.ok_injective h).symm hl
+  all_goals exact absurd (Result.ok_injective h).symm hl
+
+theorem isCmp_inv {op : beamc_core.mach.MachOp} {r : U8} {k : U64}
+    (h : mach_verify.segprod.is_cmp_value op r k = ok true) :
+    ∃ imm : I32, op = .CmpRI r imm ∧
+      ∃ i1, lift (IScalar.cast .I64 imm) = ok i1 ∧ lift (IScalar.hcast .U64 i1) = ok k := by
+  unfold mach_verify.segprod.is_cmp_value at h
+  cases op
+  case CmpRI a imm =>
+    dsimp only at h
+    split at h
+    · rename_i e
+      obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨j, hj, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e1 : j = k := of_decide_eq_true (Result.ok_injective h)
+      exact ⟨imm, by rw [e], i, hi, by rw [← e1]; exact hj⟩
+    · cases Result.ok_injective h
+  all_goals cases Result.ok_injective h
+
+/-- `prop_at` refuses a label past the table. -/
+theorem propAt_lt {ops : Slice beamc_core.mach.MachOp} {labels : Slice Usize} {nb : Usize} {cret : U8} {frame l : U32}
+    (h : mach_verify.segprod.prop_at ops labels nb cret frame l = ok true) : l.val < labels.val.length := by
+  unfold mach_verify.segprod.prop_at at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hv : i.val = l.val := by
+    simp only [lift] at hi
+    rw [← Result.ok_injective hi]
+    exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h
+  · rename_i hge
+    have : ¬ labels.val.length ≤ i.val := by first | simpa [Slice.len] using hge | scalar_tac
+    omega
+
+/-- **An accepted `check_follows` after a `CallFunc` is the producer's check** (`RetSiteOf.CheckAt`'s three facts): the
+block passes `prop_block`, and the `CmpRI` and the `Jcc` are right after the call, for the value the producer takes as
+the call's exception. The producer's register roles (`cret`), cuts (`cut`), label table (`pos`, `LabelTables.labelPos_of`)
+and frame (`fr`) are the check's. -/
+theorem check_of_follows {labels : Slice Usize} {nb : Usize} {frame : U32} {q : Usize} {f n : U32} {v : U64}
+    (hop : mf.ops.val[q.val]? = some (.CallFunc f n))
+    (hv : mach_verify.segprod.exc_value (.CallFunc f n) = ok (some v))
+    (h : mach_verify.segprod.check_follows (alloc.vec.Vec.deref mf.ops) labels nb p.ri.cret frame v q = ok true)
+    (small : labels.val.length ≤ opt_verify.seg.NONE.val)
+    (cut : ∀ l : U32, nb.val ≤ l.val → mach_verify.segprod.cut_of p l = ok opt_verify.seg.NONE)
+    (pos : ∀ (l : U32) (x : Usize), labels.val[l.val]? = some x → p.label_pos.val[l.val]? = some x)
+    (fr : p.frame = if frame = 0#u32 then none else some frame) :
+    ∃ l, mach_verify.segprod.prop_block p mf l = ok true ∧ mf.ops.val[q.val + 2]? = some (.Jcc .Eq l) ∧
+      ∃ imm : I32, mf.ops.val[q.val + 1]? = some (.CmpRI p.ri.cret imm) ∧
+        (∃ i1, lift (IScalar.cast .I64 imm) = ok i1 ∧ lift (IScalar.hcast .U64 i1) = ok v) ∧
+        ∀ p' : mach_verify.segprod.Prod, mach_verify.segprod.call_exc_value p' mf q v = ok true := by
+  obtain ⟨op1, op2, l, h1, h2, h3, h4, h5⟩ := checkFollows_inv h
+  rw [deref_val] at h1 h2
+  have hl : l ≠ opt_verify.seg.NONE := by
+    rintro rfl
+    have := propAt_lt h5
+    omega
+  obtain ⟨imm, rfl, hi⟩ := isCmp_inv h3
+  rw [eqTarget_inv h4 hl] at h2
+  exact ⟨l, propBlock_of_propAt h5 cut (fun x hx _ => pos l x hx) fr, h2, imm, h1, hi,
+    fun _ => excValue_call hop hv⟩
+
+end Check
+
+end BeamcProofs.RouteB.Checker.CheckFollows
