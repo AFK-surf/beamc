@@ -13,7 +13,7 @@ defines them from the run's states and the producer's calls (`WProg.W`), as chec
 * **a cold stub** (`InStub`, T6): a `Jcc` to a yield / allocation / stack-growth stub is one `Gc`
   step, whose next position is the `Label` the stub jumps back to. Taken, the machine runs the stub
   (saves, one runtime call, restores, `Jmp back`) before it is there; not taken, it falls through to
-  that `Label`, or to a `Jmp` to it (`segprod.rs` `goes_on_at`, G7's #2076), which is no absorbed op
+  that `Label`, or to a `Jmp` to it (`segprod.rs` `falls_to`, G7's #2076), which is no absorbed op
   where the `Label` is a cut. Either way the next boundary is the `Label`;
 * **propagation code** (`InProp`): entered by an unwinding jump (the folded check's `Jcc` taken, or
   the `Jmp` after `CallRt Raise`), every op is one step of the unwinding relation. A walk can run
