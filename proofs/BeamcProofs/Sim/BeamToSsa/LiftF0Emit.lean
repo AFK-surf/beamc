@@ -2037,14 +2037,14 @@ theorem emit_eqExact : EmitOk specEqExact := by
     · exact cb.src) _ guardRun
   forward_state <;> exact step
 
-/-- `select_val` (59, `lift_select`) on table keys: the subject read (an x register), then the row
+/-- `select_val` / `select_tuple_arity` (59 / 60, `lift_select`) on table keys: the subject read (an x register), then the row
 closes with one `Switch` (an F0 terminator); the compare-chain fallback is never taken, every key
 having a table shape (`LiftB0Select.switch_cases_keys`). -/
 theorem lift_select_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx : Usize)
     (ins : beam.BeamInstr) (atIdx : input.m.code.val[idx.val]? = some ins) (shape : selectValShape ins)
     (good : Good direct made avoid rows s) :
     Post (FnLift.lift_select s input idx) (fun out => Lifted direct made avoid rows s out.2) := by
-  obtain ⟨r, f, items, args, _, _, _, pairs⟩ := shape
+  obtain ⟨a, r, f, items, args, subj, _, _, _, pairs⟩ := shape
   rintro ⟨res, after⟩ run
   unfold FnLift.lift_select at run
   obtain ⟨bi, biAt, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -2057,12 +2057,13 @@ theorem lift_select_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx 
     obtain ⟨inside, value⟩ := vidx_ok _ _ _ indexed
     rw [List.getElem?_eq_getElem inside, value]
   obtain ⟨ba, baAt, run⟩ := (bind_eq_ok _ _ _).mp run
-  have baIs : ba = .XReg r := by
+  have baIs : ba = a := by
     have := argAt _ _ baAt
     rw [args] at this
     simpa using this.symm
   subst baIs
   obtain ⟨⟨r0, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [subj.read_eq] at readRun
   have first := read_f0 s input (.XReg r) idx trivial good _ readRun
   obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
   cases r0 with
@@ -2137,14 +2138,15 @@ theorem lift_select_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx 
         obtain ⟨goodOut, closed⟩ := close_steps first.1 _ (fun _ _ => by simp [F0TermOk]) finRun
         exact ⟨goodOut, first.2.1, .inl closed⟩
 
-theorem emit_selectVal : EmitOk specSelectVal := by
-  emit_start
-  have h : ins.opcode = 59#u16 := UScalar.eq_of_val_eq (by simpa [specSelectVal] using op)
-  rw [h] at run
-  reduce_at run
-  obtain ⟨⟨r, s1⟩, guardRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  have step : Lifted direct made avoid rows s s1 := by
-    unfold FnLift.lift_guard at guardRun
+/-- `lift_guard`'s 59 / 60 arm is `lift_select`. -/
+theorem lift_guard_select_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) (op : U16)
+    (idx : Usize) (opIs : op = 59#u16 ∨ op = 60#u16) (ins : beam.BeamInstr)
+    (atIdx : input.m.code.val[idx.val]? = some ins) (shape : selectValShape ins) (good : Good direct made avoid rows s) :
+    Post (FnLift.lift_guard s input a op idx) (fun out => Lifted direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ guardRun
+  unfold FnLift.lift_guard at guardRun
+  rcases opIs with rfl | rfl
+  all_goals
     reduce_at guardRun
     obtain ⟨⟨r', s1'⟩, selRun, guardRun⟩ := (bind_eq_ok _ _ _).mp guardRun
     have inner := lift_select_f0 s input idx ins atIdx shape good _ selRun
@@ -2163,6 +2165,23 @@ theorem emit_selectVal : EmitOk specSelectVal := by
       obtain ⟨_, _, guardRun⟩ := (bind_eq_ok _ _ _).mp guardRun
       obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective guardRun)
       exact inner
+
+theorem emit_selectVal : EmitOk specSelectVal := by
+  emit_start
+  have h : ins.opcode = 59#u16 := UScalar.eq_of_val_eq (by simpa [specSelectVal] using op)
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, guardRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step := lift_guard_select_f0 s input _ _ idx (.inl rfl) ins atIdx shape good _ guardRun
+  forward_state <;> exact step
+
+theorem emit_selectArity : EmitOk specSelectArity := by
+  emit_start
+  have h : ins.opcode = 60#u16 := UScalar.eq_of_val_eq (by simpa [specSelectArity] using op)
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, guardRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step := lift_guard_select_f0 s input _ _ idx (.inr rfl) ins atIdx shape good _ guardRun
   forward_state <;> exact step
 
 /-- **The `emits` field of every entry.** -/
@@ -2170,7 +2189,7 @@ theorem emits_all : ∀ spec ∈ admittedSpecs, EmitOk spec :=
   forall_spec emit_label emit_funcInfo emit_intCodeEnd emit_call emit_callLast emit_callOnly emit_return
     emit_move emit_callExtOnly emit_line emit_testHeap
     emit_callFun emit_makeFun emit_callFun2 emit_jump emit_allocate emit_allocateHeap emit_deallocate
-    emit_initYregs emit_swap emit_getHd emit_eqExact emit_selectVal
+    emit_initYregs emit_swap emit_getHd emit_eqExact emit_selectVal emit_selectArity
 
 /-- One admitted instruction keeps the rows good and the frame. Only `func_info` raises, and only
 where the caller allows it. -/

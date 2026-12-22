@@ -249,18 +249,26 @@ theorem selectCases_spec {ctx : Frontend.Context} :
       · rw [show 2 * (j + 1) = 2 * j + 2 by omega]; simpa using a
       · rw [show 2 * (j + 1) + 1 = 2 * j + 1 + 2 by omega]; simpa using b
 
-/-- **The decoded `select_val`.** On `[x r, fail, list]` the decoder's select is `Exact` on
+/-- The reference front end decodes a hinted x register as the register. -/
+theorem subject_src {a : beam.BeamArg} {r : U32} (subj : LiftAdmit.XSubject a r) (ctx : Frontend.Context) :
+    ctx.src a = ctx.src (.XReg r) := by
+  rcases subj with rfl | ⟨hint, rfl⟩
+  · rfl
+  · simp [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate]
+
+/-- **The decoded `select_val`.** On `[a, fail, list]` with `a` x register `r` the decoder's select is `Exact` on
 register `r`, with the decoded pairs and the fail label's pc. -/
 theorem decode_select_val {ctx : Frontend.Context} {ins : beam.BeamInstr} {instruction : LiftGuard.SourceSelect}
-    {r : U32} {failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
-    (opcode : ins.opcode = 59#u16) (args : ins.args.val = [.XReg r, failArg, .List list])
-    (decoded : LiftGuard.decodeSelect ctx ins = some instruction) :
+    {a : beam.BeamArg} {r : U32} {failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
+    (opcode : ins.opcode = 59#u16) (args : ins.args.val = [a, failArg, .List list])
+    (subj : LiftAdmit.XSubject a r) (decoded : LiftGuard.decodeSelect ctx ins = some instruction) :
     instruction.kind = .Exact ∧ r.val < 1024 ∧ instruction.operand = .reg r.val ∧
       selectCases ctx list.val = some instruction.cases ∧
       ctx.jumpTarget failArg = some instruction.fallback := by
   have op : ins.opcode.val = 59 := by rw [opcode]; rfl
   unfold LiftGuard.decodeSelect at decoded
-  simp only [op, args, Frontend.Context.src, Frontend.source, Frontend.register] at decoded
+  simp only [op, args, subject_src subj ctx] at decoded
+  simp only [Frontend.Context.src, Frontend.source, Frontend.register] at decoded
   by_cases small : r.val < 1024
   · simp [small, Frontend.immediate] at decoded
     cases hcs : selectCases ctx list.val with
@@ -274,18 +282,19 @@ theorem decode_select_val {ctx : Frontend.Context} {ins : beam.BeamInstr} {instr
         exact ⟨rfl, small, rfl, rfl, rfl⟩
   · simp [small, Frontend.immediate] at decoded
 
-/-- **The decoded `select_tuple_arity`.** On `[x r, fail, list]` the decoder's select is
+/-- **The decoded `select_tuple_arity`.** On `[a, fail, list]` with `a` x register `r` the decoder's select is
 `TupleArity` on register `r`, with the decoded pairs and the fail label's pc. -/
 theorem decode_select_arity {ctx : Frontend.Context} {ins : beam.BeamInstr} {instruction : LiftGuard.SourceSelect}
-    {r : U32} {failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
-    (opcode : ins.opcode = 60#u16) (args : ins.args.val = [.XReg r, failArg, .List list])
-    (decoded : LiftGuard.decodeSelect ctx ins = some instruction) :
+    {a : beam.BeamArg} {r : U32} {failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
+    (opcode : ins.opcode = 60#u16) (args : ins.args.val = [a, failArg, .List list])
+    (subj : LiftAdmit.XSubject a r) (decoded : LiftGuard.decodeSelect ctx ins = some instruction) :
     instruction.kind = .TupleArity ∧ r.val < 1024 ∧ instruction.operand = .reg r.val ∧
       selectCases ctx list.val = some instruction.cases ∧
       ctx.jumpTarget failArg = some instruction.fallback := by
   have op : ins.opcode.val = 60 := by rw [opcode]; rfl
   unfold LiftGuard.decodeSelect at decoded
-  simp only [op, args, Frontend.Context.src, Frontend.source, Frontend.register] at decoded
+  simp only [op, args, subject_src subj ctx] at decoded
+  simp only [Frontend.Context.src, Frontend.source, Frontend.register] at decoded
   by_cases small : r.val < 1024
   · simp [small, Frontend.immediate] at decoded
     cases hcs : selectCases ctx list.val with
@@ -309,19 +318,19 @@ theorem selectKind_of (ins : beam.BeamInstr) :
 
 /-- **The decoded select, either opcode.** -/
 theorem decode_select {ctx : Frontend.Context} {ins : beam.BeamInstr} {instruction : LiftGuard.SourceSelect}
-    {r : U32} {failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
-    (opcode : ins.opcode = 59#u16 ∨ ins.opcode = 60#u16) (args : ins.args.val = [.XReg r, failArg, .List list])
-    (decoded : LiftGuard.decodeSelect ctx ins = some instruction) :
+    {a : beam.BeamArg} {r : U32} {failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
+    (opcode : ins.opcode = 59#u16 ∨ ins.opcode = 60#u16) (args : ins.args.val = [a, failArg, .List list])
+    (subj : LiftAdmit.XSubject a r) (decoded : LiftGuard.decodeSelect ctx ins = some instruction) :
     instruction.kind = LiftLiteral.selectKind ins ∧ r.val < 1024 ∧ instruction.operand = .reg r.val ∧
       selectCases ctx list.val = some instruction.cases ∧
       ctx.jumpTarget failArg = some instruction.fallback := by
   rw [selectKind_of ins]
   rcases opcode with op | op
-  · obtain ⟨kind, rest⟩ := decode_select_val op args decoded
+  · obtain ⟨kind, rest⟩ := decode_select_val op args subj decoded
     have : ¬ ins.opcode = 60#u16 := by rw [op]; decide
     rw [if_neg this]
     exact ⟨kind, rest⟩
-  · obtain ⟨kind, rest⟩ := decode_select_arity op args decoded
+  · obtain ⟨kind, rest⟩ := decode_select_arity op args subj decoded
     rw [if_pos op]
     exact ⟨kind, rest⟩
 
@@ -410,10 +419,11 @@ theorem select_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
     (within : site.bytecode < stop)
-    {ins : beam.BeamInstr} {r : U32} {failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
+    {ins : beam.BeamInstr} {a : beam.BeamArg} {r : U32} {failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (opcode : ins.opcode = 59#u16 ∨ ins.opcode = 60#u16)
-    (args : ins.args.val = [.XReg r, failArg, .List list]) (keys : SwitchKeys list.val)
+    (args : ins.args.val = [a, failArg, .List list]) (subj : LiftAdmit.XSubject a r)
+    (keys : SwitchKeys list.val)
     (srcRange : r.val < site.state.lay.nx.val)
     {instruction : LiftGuard.SourceSelect}
     (decoded : LiftGuard.decodeSelect site.context ins = some instruction)
@@ -431,6 +441,7 @@ theorem select_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
   obtain rfl := (Option.some.inj operandAt).symm
   obtain rfl := (Option.some.inj entriesAt).symm
   obtain rfl := (Option.some.inj failAt).symm
+  rw [subj.read_eq] at readRun
   obtain ⟨rfl, binding⟩ := read_x readRun
   simp only [BeamcCore.Lift.ssa.lift.list_of] at listed
   obtain rfl := (Result.ok_injective listed).symm
@@ -446,7 +457,7 @@ theorem select_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     remapped, linkedCases, linkedDefault, ranks, targetAt⟩ :=
     switch_target site projected unique fits stopAt within dispatch closed
   -- the source: the decoded select
-  obtain ⟨kindIs, small, operandIs, casesDecoded, fallbackIs⟩ := decode_select opcode args decoded
+  obtain ⟨kindIs, small, operandIs, casesDecoded, fallbackIs⟩ := decode_select opcode args subj decoded
   obtain ⟨decodedSize, decodedRows⟩ := selectCases_spec casesDecoded
   -- every decoded key is the table's atom
   have atoms := fun (i : Nat) (g : U32) (mapped : site.lifted.input.mc.atom_map.val[i]? = some g) =>
@@ -595,10 +606,11 @@ theorem select_val_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
     (within : site.bytecode < stop)
-    {ins : beam.BeamInstr} {r : U32} {failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
+    {ins : beam.BeamInstr} {a : beam.BeamArg} {r : U32} {failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (opcode : ins.opcode = 59#u16)
-    (args : ins.args.val = [.XReg r, failArg, .List list]) (keys : SwitchKeys list.val)
+    (args : ins.args.val = [a, failArg, .List list]) (subj : LiftAdmit.XSubject a r)
+    (keys : SwitchKeys list.val)
     (srcRange : r.val < site.state.lay.nx.val)
     {instruction : LiftGuard.SourceSelect}
     (decoded : LiftGuard.decodeSelect site.context ins = some instruction)
@@ -607,7 +619,7 @@ theorem select_val_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     (argsRead : LiftHopGeneric.EdgeArgsRead)
     (codeFits : LiftHopGeneric.F0CodeFits real) :
     ∃ width, ContinuingSite runtime source program core s t width :=
-  select_site setting site projected unique fits stopAt within found (.inl opcode) args keys srcRange decoded fetched read
+  select_site setting site projected unique fits stopAt within found (.inl opcode) args subj keys srcRange decoded fetched read
     argsRead codeFits
 
 /-- **M1: `select_tuple_arity` (60) on an X register with table keys, at a frame placement**
@@ -623,10 +635,11 @@ theorem select_tuple_arity_site {runtime : Runtime World} {source : LiftGuard.So
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
     (within : site.bytecode < stop)
-    {ins : beam.BeamInstr} {r : U32} {failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
+    {ins : beam.BeamInstr} {a : beam.BeamArg} {r : U32} {failArg : beam.BeamArg} {list : alloc.vec.Vec beam.BeamArg}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (opcode : ins.opcode = 60#u16)
-    (args : ins.args.val = [.XReg r, failArg, .List list]) (keys : SwitchKeys list.val)
+    (args : ins.args.val = [a, failArg, .List list]) (subj : LiftAdmit.XSubject a r)
+    (keys : SwitchKeys list.val)
     (srcRange : r.val < site.state.lay.nx.val)
     {instruction : LiftGuard.SourceSelect}
     (decoded : LiftGuard.decodeSelect site.context ins = some instruction)
@@ -635,6 +648,6 @@ theorem select_tuple_arity_site {runtime : Runtime World} {source : LiftGuard.So
     (argsRead : LiftHopGeneric.EdgeArgsRead)
     (codeFits : LiftHopGeneric.F0CodeFits real) :
     ∃ width, ContinuingSite runtime source program core s t width :=
-  select_site setting site projected unique fits stopAt within found (.inr opcode) args keys srcRange decoded fetched read
+  select_site setting site projected unique fits stopAt within found (.inr opcode) args subj keys srcRange decoded fetched read
     argsRead codeFits
 end BeamcProofs.Top.LiftB0Select

@@ -1236,9 +1236,10 @@ fn assemble_program(
 /// `is_function2` 115 with the tests family, FUNT-ISFUNCTION-77-115), and `swap` 169 between two x registers
 /// (`LiftAdmit.specSwap`; a y operand waits for the frame family), and `get_hd` 162 from an x register into
 /// an x register (`LiftAdmit.specGetHd`), and `is_eq_exact` 43 (`LiftAdmit.specEqExact`), and `select_val` 59
-/// with at least two key / label pairs (`LiftAdmit.specSelectVal`, `SELECT-ONE-PAIR`).
+/// and `select_tuple_arity` 60 with at least two key / label pairs (`LiftAdmit.specSelectVal`,
+/// `LiftAdmit.specSelectArity`, `SELECT-ONE-PAIR`).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 23] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 43, 59, 61, 64, 75, 78, 153, 162, 169, 171, 172, 178];
+pub const CERTIFIED_OPCODES: [u16; 24] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 43, 59, 60, 61, 64, 75, 78, 153, 162, 169, 171, 172, 178];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1292,9 +1293,10 @@ fn narrow_src_x(a: &BeamArg) -> bool {
     }
 }
 
-/// An operand of a narrow instruction (`LiftF0Rows.F0Arg`): `u`, an atom, `[]`, an integer, an
-/// x register, a label or a module literal. No y or float register and no list, so
-/// `compute_layout` counts only x registers. A label or a literal stands only where the opcode's
+/// A scalar operand of a narrow instruction: `u`, an atom, `[]`, an integer, a plain x or y
+/// register, a label or a module literal. No float register and no list, so `compute_layout` counts
+/// only x and y registers. Narrower than `LiftF0Rows.F0Leaf`, which also has an x register with a
+/// type hint: only a select's subject may be one (`x_subject`). A label or a literal stands only where the opcode's
 /// operand kind spec has one: `validate_module` checks every operand against `OpInfo::spec`
 /// (`check_spec`); among the narrow opcodes only `label`, the call target of `call` /
 /// `call_last` / `call_only` and the target of `jump` take a label, and only the source of `move` a
@@ -1332,17 +1334,17 @@ fn narrow_args(args: &[BeamArg]) -> bool {
 /// One instruction of the narrow fragment: an allowed opcode, narrow operands, and the operand shape
 /// of its admission-table entry (`LiftAdmit.admittedSpecs`): a `move` from a narrow source into a
 /// plain X or Y register (`MOVE-DST-PLAIN`), the frame instructions with unsigned counts and
-/// `init_yregs` of plain Y registers (`trim` and `swap` lower to non-reference source kinds and
-/// stay outside). The Y area is bounded by
+/// `init_yregs` of plain Y registers (`trim` lowers to a non-reference source kind and stays
+/// outside). The Y area is bounded by
 /// `NarrowStackY` (`ny <= 1024`).
 fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     if ins.opcode == 171 {
-        // `make_fun3 Index Dst [Free...]`: the one narrow instruction with a list operand, its
-        // free variables (narrow operands, `makeFunShape`), into an x register.
+        // `make_fun3 Index Dst [Free...]`: its list operand is the free variables (narrow operands,
+        // `makeFunShape`); the destination is an x register.
         make_fun_narrow(&ins.args)
-    } else if ins.opcode == 59 {
-        // `select_val Src Fail [Key, Label, ...]`: the other narrow instruction with a list operand
-        // (`LiftAdmit.selectValShape`); `select_pairs_narrow` checks its pairs.
+    } else if ins.opcode == 59 || ins.opcode == 60 {
+        // `select_val` / `select_tuple_arity Src Fail [Key, Label, ...]` (`LiftAdmit.selectValShape`):
+        // `select_pairs_narrow` checks the list operand's pairs.
         select_val_narrow(&ins.args)
     } else if !opcode_allowed(ins.opcode) {
         false
@@ -1443,12 +1445,12 @@ fn make_fun_narrow(args: &[BeamArg]) -> bool {
         }
 }
 
-/// `select_val Src Fail [Key, Label, ...]` (`LiftAdmit.selectValShape`): an x register subject, a
-/// non-zero fail label, and a list of at least two key / label pairs whose keys have
+/// `select_val` / `select_tuple_arity Src Fail [Key, Label, ...]` (`LiftAdmit.selectValShape`): an x register subject
+/// (`x_subject`), a non-zero fail label, and a list of at least two key / label pairs whose keys have
 /// `switch_key_shape` and whose labels are non-zero (each names a block; `select_pairs_narrow`).
 fn select_val_narrow(args: &[BeamArg]) -> bool {
     args.len() == 3
-        && matches!(args[0], BeamArg::XReg(_))
+        && x_subject(&args[0])
         && nonzero_label(&args[1])
         && match &args[2] {
             BeamArg::List(l) => select_pairs_narrow(l),
@@ -1456,9 +1458,20 @@ fn select_val_narrow(args: &[BeamArg]) -> bool {
         }
 }
 
+/// A select's subject (`LiftAdmit.XSubject`): an x register, plain or with a type hint. The hint is
+/// not read: `lift::rid` and the register bounds treat a `TypedReg` as its register.
+fn x_subject(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::XReg(_) => true,
+        BeamArg::TypedReg { is_y, .. } => !*is_y,
+        _ => false,
+    }
+}
+
 /// An even number of items, at least two pairs: every key (even position) has `switch_key_shape`,
 /// every label (odd position) is a non-zero label. Scope narrowing (`SELECT-ONE-PAIR`): a one-pair
-/// `select_val` lowers by its fallthrough pc (`CoreToFullSsa.lowerSelect`), so it stays outside.
+/// `select_val` lowers by its fallthrough pc (`CoreToFullSsa.lowerSelect`), so it stays outside, and
+/// `refused_block` refuses every one-case switch, so a one-pair `select_tuple_arity` does too.
 fn select_pairs_narrow(items: &[BeamArg]) -> bool {
     let mut all = items.len() % 2 == 0 && items.len() >= 4;
     let mut k = 0;
@@ -3439,8 +3452,34 @@ mod local_call_tests {
         assert!(!narrow_instr(&sel(BeamArg::XReg(0), 7, pair(BeamArg::LiteralInt(5), 0))));
         assert!(!narrow_instr(&sel(BeamArg::XReg(0), 0, pair(BeamArg::LiteralInt(5), 3))));
         assert!(!narrow_instr(&sel(BeamArg::XReg(0), 7, pair(BeamArg::LiteralRef(0), 3))));
-        // A y register subject.
+        // A typed x register subject is its register; a y register subject, plain or typed, is refused.
+        let typed = |is_y: bool| BeamArg::TypedReg { reg: 0, is_y, type_idx: 1 };
+        assert!(narrow_instr(&sel(typed(false), 7, pair(BeamArg::LiteralInt(5), 3))));
+        assert!(!narrow_instr(&sel(typed(true), 7, pair(BeamArg::LiteralInt(5), 3))));
         assert!(!narrow_instr(&sel(BeamArg::YReg(0), 7, pair(BeamArg::LiteralInt(5), 3))));
+    }
+
+    /// `select_tuple_arity` takes `select_val`'s shape: an x register, a non-zero fail label, at least
+    /// two arity / label pairs.
+    #[test]
+    fn select_tuple_arity_in_the_narrow_fragment() {
+        let sel = |src: BeamArg, fail: u32, items: Vec<BeamArg>| BeamInstr {
+            opcode: 60,
+            args: alloc::vec![src, BeamArg::Label(fail), BeamArg::List(items)],
+        };
+        let two = |label: u32| alloc::vec![BeamArg::Unsigned(2), BeamArg::Label(2), BeamArg::Unsigned(3), BeamArg::Label(label)];
+        assert!(narrow_instr(&sel(BeamArg::XReg(0), 7, two(3))));
+        // One pair, an odd number of items, a zero label, a zero fail label, a y register subject.
+        assert!(!narrow_instr(&sel(BeamArg::XReg(0), 7, alloc::vec![BeamArg::Unsigned(2), BeamArg::Label(2)])));
+        let mut odd = two(3);
+        odd.push(BeamArg::Unsigned(4));
+        assert!(!narrow_instr(&sel(BeamArg::XReg(0), 7, odd)));
+        assert!(!narrow_instr(&sel(BeamArg::XReg(0), 7, two(0))));
+        assert!(!narrow_instr(&sel(BeamArg::XReg(0), 0, two(3))));
+        assert!(!narrow_instr(&sel(BeamArg::YReg(0), 7, two(3))));
+        let typed = |is_y: bool| BeamArg::TypedReg { reg: 0, is_y, type_idx: 1 };
+        assert!(narrow_instr(&sel(typed(false), 7, two(3))));
+        assert!(!narrow_instr(&sel(typed(true), 7, two(3))));
     }
 }
 
