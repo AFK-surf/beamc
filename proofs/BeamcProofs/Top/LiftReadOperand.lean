@@ -165,6 +165,7 @@ theorem read_total {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf cor
           omega
         refine immediate (.int n.val) ?_ trivial
         simp [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate, bound]
+        omega
     | Atom i =>
       simp only [lift, bind_ok] at whole
       obtain ⟨g, indexed, _⟩ := (bind_eq_ok _ _ _).mp whole
