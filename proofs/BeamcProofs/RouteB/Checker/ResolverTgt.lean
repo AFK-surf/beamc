@@ -762,8 +762,7 @@ theorem next_tailResolver (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PA
     fun e => K.entered3.trans e, fun _ e => .inl (K.entered3.trans e)⟩
 
 /-- **`TgtPc` at the restart after a tail call's resolver** (`CallTgt.pc` at its `B_CALL_BIF`): the walk goes on at the
-call's `Float`. `atF`: the barrier's `next` is it, a named premise (the call links its three steps,
-`E2.one_op_applyMfaPacked_tail`; `Inv` keeps the link of a `Float` only). -/
+call's `Float` (`SegprodTrace.tail_next`). -/
 theorem tgtPc_tailResolver (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
       P.tbl.thunkOf f.val = some .applyMfaPacked) (CL : CutLabels P g) {k k' : Nat}
     (hlt : k < k') (hin : InLen τ.len k') (hB : B P τ.st k') (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j)
@@ -771,7 +770,7 @@ theorem tgtPc_tailResolver (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_P
     (ht : TgtPc (P.X g) (P.W g) pin ci (τ.st k) y) {a : SymStep} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
     (S : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y y' a c)
     (spR : c.pB.ri.sp.val = (P.X g).arch.spReg) (ctxR : c.pB.ri.ctx.val = (P.X g).arch.ctxReg)
-    (hT : TailRes (P.W g) c) (atF : y'.2.2.1.step.val = c.pB.steps.val.length + 1)
+    (hT : TailRes (P.W g) c)
     (ret : ∀ i, k ≤ i → i < k' → (τ.st i).m.pc = c.pos.val → AtResolver P (τ.st i) →
       (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0) : TgtPc (P.X g) (P.W g) pin ci (τ.st k') y' := by
   have hf : (τ.st k).func = g := ht.1.trans (Sh g hg).2.2.2.2.2
@@ -797,6 +796,12 @@ theorem tgtPc_tailResolver (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_P
     have h2 := I.cap
     rw [e] at h1
     omega
+  have atF : y'.2.2.1.step.val = c.pB.steps.val.length + 1 := by
+    have hc0 := S.call
+    have ha0 := S.at_
+    rw [atB] at hc0 ha0
+    rw [S.next]
+    exact tail_next I hc0 (tailCall_of_tailRes hT) ha0 (by rw [← S.next]; exact hne)
   obtain ⟨c', hc', hfo, -⟩ := event_follows I ⟨a, S.at_, S.next⟩ hne S.call
   obtain rfl : c = c' := by
     rcases hfo with h | ⟨x, hx, -⟩

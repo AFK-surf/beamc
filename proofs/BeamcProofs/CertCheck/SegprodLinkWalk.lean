@@ -737,9 +737,10 @@ def Inner (c : Call mf sigs atoms) (j : Nat) : Prop :=
   j + 1 < c.pA.steps.val.length ∨ (j + 1 = c.pA.steps.val.length ∧ ∃ kind ws, c.r = .Ok (.Step kind ws))
 
 /-- **A `Float` with a later step of its call links into its call** (a call's `Float`s go to its next step,
-`RtStub.float_gc_pair`), and as the call itself linked it when the walk pushed nothing after the call. -/
+`RtStub.float_gc_pair`), and as the call itself linked it when the walk pushed nothing after the call. So does every
+such step of a call that ended the walk (`Done`: a tail resolver call's `Barrier`). -/
 def Stay (C : Nat → Option (Call mf sigs atoms)) (c : Call mf sigs atoms) (j : Nat) (a : SymStep) : Prop :=
-  Inner c j → a.kind = .Float → a.next ≠ opt_verify.seg.NONE → C a.next.val = some c ∧
+  Inner c j → (a.kind = .Float ∨ c.r = .Ok .Done) → a.next ≠ opt_verify.seg.NONE → C a.next.val = some c ∧
     ((∀ kind ws, c.r ≠ .Ok (.Step kind ws)) → ∀ b, c.pA.steps.val[j]? = some b → a.next = b.next)
 
 variable (mf sigs atoms) in
@@ -754,7 +755,7 @@ structure Inv (p0 : mach_verify.segprod.Prod) (steps : List SymStep) (ar : XA)
   ok : ∀ j c, C j = some c → CallOk p0 c
   /-- A call is entered from another call's step at the first step it pushed only. -/
   ent : ∀ j a c, steps[j]? = some a → C j = some c → EntAt C c a
-  /-- A `Float` inside its call links into it. -/
+  /-- A `Float` inside its call links into it, as does any step inside a call that ended the walk. -/
   stay : ∀ j a c, steps[j]? = some a → C j = some c → Stay C c j a
   /-- No step has the index `NONE` (`push_step`'s `MAX_STEPS`; SEG-SMALL). -/
   cap : steps.length ≤ opt_verify.seg.NONE.val
@@ -1043,12 +1044,13 @@ theorem goto_prev_kind (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.Go
   · rw [hop] at e
     exact (np (congrArg _ (one_op_goto_CmpRI_same e q hr))).elim
 
-/-- **`Inv.stay` after a call**: the pending step the call links is no `Float` inside its own call. -/
+/-- **`Inv.stay` after a call**: the pending step the call links is no `Float` inside its own call, nor one of a call
+that ended the walk. -/
 theorem inv_call_stay (c : Call mf sigs atoms) {C : Nat → Option (Call mf sigs atoms)}
     (I : Inv mf sigs atoms p0 c.pB.steps.val c.arB C)
     (lk : Good c.pB c.first c.prev c.pA c.first')
-    (pl : c.prev ≠ opt_verify.seg.NONE → ∀ a c0, c.pB.steps.val[c.prev.val]? = some a → a.kind = .Float →
-      C c.prev.val = some c0 → ¬ Inner c0 c.prev.val) :
+    (pl : c.prev ≠ opt_verify.seg.NONE → ∀ a c0, c.pB.steps.val[c.prev.val]? = some a →
+      (a.kind = .Float ∨ c0.r = .Ok .Done) → C c.prev.val = some c0 → ¬ Inner c0 c.prev.val) :
     ∀ j a c0, c.pA.steps.val[j]? = some a →
       extC C c.pB.steps.val.length c.pA.steps.val.length c j = some c0 →
       Stay (extC C c.pB.steps.val.length c.pA.steps.val.length c) c0 j a := by
@@ -1062,7 +1064,7 @@ theorem inv_call_stay (c : Call mf sigs atoms) {C : Nat → Option (Call mf sigs
     obtain ⟨b, hb, hkb, hn⟩ := lk.old j _ hj ha0
     rw [ha] at hb
     cases hb
-    have hk0 := hkb.symm.trans hk
+    have hk0 := hk.imp_left fun h => hkb.symm.trans h
     rcases hn with hn | ⟨hjv, hpn, -, -⟩
     · rw [hn] at hne ⊢
       exact I.stay j _ _ ha0 hc1 hin hk0 hne
@@ -1084,8 +1086,8 @@ theorem inv_call (c : Call mf sigs atoms) {C : Nat → Option (Call mf sigs atom
     (lk : Good c.pB c.first c.prev c.pA c.first')
     (pend : c.prev ≠ opt_verify.seg.NONE → c.prev.val < c.pB.steps.val.length →
       ∃ c0, C c.prev.val = some c0 ∧ Follows p0 c0 c) (hok : CallOk p0 c)
-    (pl : c.prev ≠ opt_verify.seg.NONE → ∀ a c0, c.pB.steps.val[c.prev.val]? = some a → a.kind = .Float →
-      C c.prev.val = some c0 → ¬ Inner c0 c.prev.val) :
+    (pl : c.prev ≠ opt_verify.seg.NONE → ∀ a c0, c.pB.steps.val[c.prev.val]? = some a →
+      (a.kind = .Float ∨ c0.r = .Ok .Done) → C c.prev.val = some c0 → ¬ Inner c0 c.prev.val) :
     Inv mf sigs atoms p0 c.pA.steps.val c.arA
       (extC C c.pB.steps.val.length c.pA.steps.val.length c) := by
   have hext := one_op_ext c.eq
@@ -1200,8 +1202,9 @@ theorem inv_link {p p' : Prod'} {ar : XA} {C : Nat → Option (Call mf sigs atom
     (h : mach_verify.segprod.link p f v i = ok (p', f'))
     (fol : v ≠ opt_verify.seg.NONE → v.val < p.steps.val.length →
       ∃ c0 c1, C v.val = some c0 ∧ C i.val = some c1 ∧ Follows p0 c0 c1 ∧ Ent C c0 i)
-    (st : ∀ a c0, v ≠ opt_verify.seg.NONE → p.steps.val[v.val]? = some a → a.kind = .Float → C v.val = some c0 →
-      Inner c0 v.val → C i.val = some c0 ∧ ∃ kind ws, c0.r = .Ok (.Step kind ws)) :
+    (st : ∀ a c0, v ≠ opt_verify.seg.NONE → p.steps.val[v.val]? = some a →
+      (a.kind = .Float ∨ c0.r = .Ok .Done) → C v.val = some c0 → Inner c0 v.val →
+      C i.val = some c0 ∧ ∃ kind ws, c0.r = .Ok (.Step kind ws)) :
     Inv mf sigs atoms p0 p'.steps.val ar C := by
   obtain ⟨-, -, -, hn, hs⟩ := link_ok h
   by_cases hp : v = opt_verify.seg.NONE
@@ -1320,7 +1323,10 @@ theorem inv_setArm {p p' : Prod'} {ar : XA} {C : Nat → Option (Call mf sigs at
         · subst hjv
           rw [List.getElem?_set_self hlt] at ha
           cases ha
-          exact fun _ hk' => absurd hk' (by simp)
+          intro hin hk' hne
+          rcases hk' with hk' | hd
+          · exact absurd hk' (by simp)
+          · exact I.stay b.val _ c0 (List.getElem?_eq_getElem hlt) hC hin (.inr hd) hne
         · rw [List.getElem?_set_ne (Ne.symm hjv)] at ha
           exact I.stay j a c0 ha hC, by simpa using I.cap⟩
     rotate_left
@@ -1493,7 +1499,8 @@ theorem TaskInv.agree {C C' : Nat → Option (Call mf sigs atoms)}
 
 variable (mf sigs atoms p0) in
 /-- **The walk's invariant** (task start `tp`, assignment extending `C0`; the first step's call has the task's
-`start`, the op a segment may not end at again: `one_op`'s `Label`; a pending `Float` is not inside its call). -/
+`start`, the op a segment may not end at again: `one_op`'s `Label`; a pending `Float` is not inside its call, nor is
+the call of a pending step one that ended the walk). -/
 abbrev WI (st0 : Usize) (tp : Pt) (C0 : Nat → Option (Call mf sigs atoms)) (p : Prod') (ar : XA)
     (sub : alloc.vec.Vec mach_verify.segprod.Task) (pos : Usize) (sp : I64) (first prev : U32)
     (going : Bool) : Prop :=
@@ -1506,8 +1513,8 @@ abbrev WI (st0 : Usize) (tp : Pt) (C0 : Nat → Option (Call mf sigs atoms)) (p 
     (first ≠ opt_verify.seg.NONE → ∃ c0, C first.val = some c0 ∧
       Absorb mf sigs atoms p0 tp c0.entry ∧ first.val = c0.pB.steps.val.length ∧ c0.start = st0) ∧
     (∀ t ∈ sub.val, TaskInv C t) ∧ EndsInv C p.steps.val p.ends.val ∧
-    (going = true → prev ≠ opt_verify.seg.NONE → ∀ a c0, p.steps.val[prev.val]? = some a → a.kind = .Float →
-      C prev.val = some c0 → ¬ Inner c0 prev.val)
+    (going = true → prev ≠ opt_verify.seg.NONE → ∀ a c0, p.steps.val[prev.val]? = some a →
+      (a.kind = .Float ∨ c0.r = .Ok .Done) → C prev.val = some c0 → ¬ Inner c0 prev.val)
 
 theorem usize_succ {a b : Usize} (h : a + 1#usize = ok b) : b.val = a.val + 1 := by
   have := UScalar.add_equiv a 1#usize
@@ -1712,13 +1719,14 @@ theorem walk_body_link {tp : Pt} {C0 : Nat → Option (Call mf sigs atoms)} {sta
           exact ⟨c0, extC_old (I.lt h1) h1, a⟩
       -- a pending step the call leaves pending keeps its kind
       have plOld : prev.val < p.steps.val.length → prev ≠ opt_verify.seg.NONE → ∀ a c0,
-          p1.steps.val[prev.val]? = some a → a.kind = .Float → C prev.val = some c0 → ¬ Inner c0 prev.val := by
+          p1.steps.val[prev.val]? = some a → (a.kind = .Float ∨ c0.r = .Ok .Done) → C prev.val = some c0 →
+          ¬ Inner c0 prev.val := by
         intro hlt0 hne a c0 ha hk h0
         have ha0 := List.getElem?_eq_getElem hlt0
         obtain ⟨b, hb, hkb, -⟩ := g.old _ _ hlt0 ha0
         rw [ha] at hb
         cases hb
-        exact pl hg hne _ _ ha0 (hkb.symm.trans hk) h0
+        exact pl hg hne _ _ ha0 (hk.imp_left fun h => hkb.symm.trans h) h0
       have f1none : f1 = opt_verify.seg.NONE → first = opt_verify.seg.NONE := by
         intro hf; by_contra h0; rw [g.first.1 h0] at hf; exact h0 hf
       have hr : c.r = r := by subst hcdef; rfl
@@ -1860,10 +1868,14 @@ theorem walk_body_link {tp : Pt} {C0 : Nat → Option (Call mf sigs atoms)} {sta
               rw [extC_old (I.lt h0) h0] at hc0
               exact plOld (I.lt h0) hne a c0 ha hk (h0.trans hc0)
           · refine ⟨_, I1, ag1, fun _ _ => ⟨c, extC_new h1 h2, (q.val, sp1), ?_, .refl _⟩,
-              fun hf => absurd hf hfN, first1, tasks1, en1, fun _ _ a _ ha hk _ => ?_⟩
+              fun hf => absurd hf hfN, first1, tasks1, en1, fun _ _ a c0 ha hk hc0 => ?_⟩
             · simp only [Call.exit, hr, hsp']
-            · exact absurd hk (goto_prev_kind c hr (by rw [hpA, hpB]; omega) a
-                (by subst hcdef; exact ha))
+            · rcases hk with hk | hd
+              · exact absurd hk (goto_prev_kind c hr (by rw [hpA, hpB]; omega) a
+                  (by subst hcdef; exact ha))
+              · have e : c = c0 := Option.some.inj ((extC_new h1 h2).symm.trans hc0)
+                rw [← e, hr] at hd
+                cases hd
         | Done =>
           simp only at h3
           have e := Result.ok_injective h3

@@ -197,7 +197,7 @@ theorem LeadCall.next {steps : List SymStep} {ar : XA} {C : Nat → Option (Call
         rw [hk] at h1
         generalize a.kind = k at h1
         cases k <;> simp_all [skel]
-      obtain ⟨h1, h2⟩ := I.stay 0 a c0 ha h0 hin hka hne
+      obtain ⟨h1, h2⟩ := I.stay 0 a c0 ha h0 hin (.inl hka) hne
       rw [hc] at h1
       refine ⟨Option.some.inj h1, fun hdone b hb => ?_⟩
       cases hdone
