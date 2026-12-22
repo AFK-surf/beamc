@@ -321,7 +321,7 @@ theorem GcMachAt.toK {K : Nat → Prop} {Zn Zn' : BeamcProofs.CertCheck.Region.Z
       · exact fvn (nK x hx)
       · rfl
   refine ⟨E0, fv2, live2, fun y h => fvK h,
-    ps _ live2 (fun y hl hk => ⟨hl, fun h => absurd h hk⟩) hp', ag, ecm, ema, evn, opq, vw, hfv2, hub2, ?_, rKept, rImm,
+    ps { E0 with live := live' } live2 (fun y hl hk => ⟨hl, fun h => absurd h hk⟩) hp', ag, ecm, ema, evn, opq, vw, hfv2, hub2, ?_, rKept, rImm,
     ?_, rCsr, fun x hx w hw hv => ⟨liveV x hx w hw hv, fun h => absurd h (nK x hx)⟩,
     fun x hx hs y w r hw hu => ⟨unbLive x hx hs y w r hw hu, fun _ => ⟨w, hw, hu⟩⟩, memEnv, ?_, ?_,
     ?_, ?_⟩

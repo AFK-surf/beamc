@@ -69,13 +69,13 @@ theorem frameStable_epochEnv (con : BeamcProofs.Spec.Mem) (Av : Nat → Prop) (e
   fun _ _ ⟨_, hv, he, hm, hl⟩ h => ⟨he.trans h.epoch, hm.trans h.mem, viewMem_keep h.view hv he hm,
     fun x w hx => by rw [hv]; exact h.sees x w hx, fun u hu => hl u (h.live u hu)⟩
 
-theorem EpochEnv.mono {con : BeamcProofs.Sim.Mem} {Av Av' : Nat → Prop} {e : Nat}
+theorem EpochEnv.mono {con : BeamcProofs.Spec.Mem} {Av Av' : Nat → Prop} {e : Nat}
     {ma : Nat → Option BeamcProofs.Sim.Memory} {E : WEnv} (h : EpochEnv con Av e ma E)
     (sub : ∀ u, Av' u → Av u) : EpochEnv con Av' e ma E :=
   ⟨h.epoch, h.mem, h.view, h.sees, fun u hu => h.live u (sub u hu)⟩
 
 /-- **Where epoch `e` opens** in memory `m`, for an environment that only changes its number. -/
-theorem EpochEnv.opens {con : BeamcProofs.Sim.Mem} {Av : Nat → Prop} {e : Nat}
+theorem EpochEnv.opens {con : BeamcProofs.Spec.Mem} {Av : Nat → Prop} {e : Nat}
     {ma : Nat → Option BeamcProofs.Sim.Memory} {E : WEnv} {m : BeamcProofs.Sim.Memory}
     (ema : E.memAt = ma) (hm : ma e = some m)
     (view : ∀ a x, E.view.stable a = some x → BeamcProofs.Sim.Memory.words m a = some x)
