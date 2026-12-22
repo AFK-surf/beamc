@@ -74,11 +74,13 @@ theorem guardAhead_of_boot {cert : MachRel.Cert}
 
 /-! ## The heap register's bound (`CUT-HEAP-BUMP`) -/
 
-/-- **The heap register after a local step** (register `hr`; r13 on x86-64): kept, or at most the
-`ctx` heap limit. The first hop's `HeapStep` (`Sim/MachToIsa/X86FirstHop.lean`, #1992) is this at
+/-- **The heap register after a local step** (register `hr`; r13 on x86-64): kept, or between
+`youngLo` and the `ctx` heap limit. The first hop's `HeapStep` (`Sim/MachToIsa/X86FirstHop.lean`, #1992) is this at
 `hr = 13`. -/
 def HeapStepAt (abi : MachEv.Abi) (hr : Nat) (ms : MachEv.State World) (m' : MState) : Prop :=
-  m'.regs hr = ms.m.regs hr ∨ (m'.regs hr).toNat ≤ (MachEv.ctxWord abi ms .heapLimit).toNat
+  m'.regs hr = ms.m.regs hr ∨
+    (ms.proc.youngLo.toNat ≤ (m'.regs hr).toNat ∧
+      (m'.regs hr).toNat ≤ (MachEv.ctxWord abi ms .heapLimit).toNat)
 
 /-- `HeapStepAt` at every local step from `ms` (the first hop's `HeapRegOk` at `hr = 13`). -/
 def HeapRegOkAt (abi : MachEv.Abi) (prog : MachEv.Prog) (hr : Nat) (ms : MachEv.State World) :
@@ -96,8 +98,8 @@ abbrev HeapOb (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
 is kept, or the step is the machine hop of a walk write of the heap register accepted by
 `heap_bump_ok`, whose machine word is the written node's value (input (i), `CUT-P-STEP-HOP`:
 `StepHop` / `StepPrem.eff`), at a walk state whose region facts hold (`Coh`), and
-whose allocation zone ends at or below the machine's heap limit (input (ii), `ZONE-ALLOC` (1):
-`zonesOf_alloc_le` at a collection, kept by `ZN-KEEP` and `STORE-REGION`, LV at the path start). -/
+whose allocation zone lies between the machine's `youngLo` and heap limit (input (ii),
+`ZONE-ALLOC` (1): `zonesOf_alloc_mem` at a collection, kept by `ZN-KEEP` and `STORE-REGION`, LV at the path start). -/
 def HeapWriteOb (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
     (tbl : MachEv.AbiTable World) (runtime : Runtime World) (code : FullSsa.Program)
     (C : Checked (machSem arch abi prog tbl runtime code)) (hr : Nat) : Prop :=
@@ -111,23 +113,24 @@ def HeapWriteOb (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
         BeamcProofs.CertCheck.MemReadSem.AddrVal (fun u => ρ u.val) ar ∧
         BeamcCore.CertCheck.certcheck_mach.heap_bump_ok ar st v = .ok true ∧
         m'.regs hr = ρ v.val ∧
-        ∀ a w, Zn.alloc a w → a + w ≤ (MachEv.ctxWord abi t .heapLimit).toNat
+        ∀ a w, Zn.alloc a w → t.proc.youngLo.toNat ≤ a ∧
+          a + w ≤ (MachEv.ctxWord abi t .heapLimit).toNat
 
-/-- **`HeapOb` from the step's write** (`bump_le_of_region`). -/
+/-- **`HeapOb` from the step's write** (`bump_mem_of_region`). -/
 theorem heapOb_of_write {C : Checked (machSem arch abi prog tbl runtime code)} {hr : Nat}
     (hw : HeapWriteOb arch abi prog tbl runtime code C hr) :
     HeapOb arch abi prog tbl runtime code C hr := by
   intro s0 t σs x reach rel ops m' hops step
-  rcases hw s0 t σs x reach rel ops m' hops step with keep | ⟨Zn, E, ρ, st, ar, v, rf, val, h, hreg, below⟩
+  rcases hw s0 t σs x reach rel ops m' hops step with keep | ⟨Zn, E, ρ, st, ar, v, rf, val, h, hreg, inside⟩
   · exact .inl keep
   · refine .inr ?_
     rw [hreg]
-    exact BeamcProofs.CertCheck.HeapBump.bump_le_of_region rf
-      (MachEv.ctxWord abi t .heapLimit).isLt below val h
+    exact BeamcProofs.CertCheck.HeapBump.bump_mem_of_region rf
+      (MachEv.ctxWord abi t .heapLimit).isLt inside val h
 
 /-- **The heap register's bound ahead of a CUT boot state**: from the obligations, the boot and
 `HeapWriteOb`, every machine path from a boot state ends where each local step keeps the heap
-register or leaves it at most the heap limit (the first hop's `X86HeapAhead` at `hr = 13`). -/
+register or leaves it between `youngLo` and the heap limit (the first hop's `X86HeapAhead` at `hr = 13`). -/
 theorem heapAhead_of_boot {cert : MachRel.Cert}
     {C : Checked (machSem arch abi prog tbl runtime code)} (ob : Obligations C)
     (boot : CutCompose.BootOb arch abi prog tbl runtime code cert C) {hr : Nat}
