@@ -1232,11 +1232,66 @@ theorem MatchPiecePlacement.uncaught_of_inv (piecesDecode : PlacementPieces)
 
 open BeamcProofs.Top.LiftHopGeneric in
 open private bitsFlags from BeamcProofs.Frontend.DecodeInstructions in
+/-- **A literal flag list at a frame placement** (`BSM-LITERAL-FLAGS`): the word the lifter's `bs_flags`
+reads from a literal list, at any of its states, has the source decoder's byte order and signedness. The
+lifter reads the list from its pool, which holds the plan's prepared literals and is a prefix of the
+program's pool (`LinkedLift.pool`), with the atom names the linkage names, so
+`LiftBinaryFlags.bs_flags_literal` applies. -/
+theorem FramePlacement.literal_flag_word
+    {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {program : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real program folded)
+    {s t : Frame} (site : FramePlacement core s t)
+    (literals : ∀ (i : Nat) (id : U32) (v : FullVal), site.lifted.input.mc.lit_map.val[i]? = some id →
+      site.context.literals[i]? = some (some v) →
+      (CoreToFullSsa.programLink (funIndex := none) core).literal id.val = some v)
+    {st : FnLift} {index : Usize} {i : U32} {endian : Endian} {signed : Bool} {flags : U32}
+    (decoded : bitsFlags site.context (.LiteralRef i) = some (endian, signed))
+    (flagsRun : FnLift.bs_flags st site.lifted.input (.LiteralRef i) index = ok (.Ok flags)) :
+    CoreToFullSsa.flagEndian flags = endian ∧ flags.val.testBit 2 = signed := by
+  obtain ⟨plan, prepared, atoms, begun, inCore⟩ := site.lifted.pool _ setting.prog
+  have samePlan : plan = real.plan := by
+    have h := prepared.symm.trans real.prepares
+    have e := Result.ok_injective h
+    injection e
+  subst samePlan
+  obtain ⟨plan', info, prepared', -, -, atCtx, -⟩ := site.lifted.origin _ setting.prog
+  have samePlan' : plan' = real.plan := by
+    have h := prepared'.symm.trans real.prepares
+    have e := Result.ok_injective h
+    injection e
+  subst samePlan'
+  obtain ⟨j, -, ctxOf⟩ := site.contextOrigin _ setting.prog
+  obtain ⟨contextLink, -⟩ := BeamcProofs.Top.LiftAtomSite.moduleContext_fields ctxOf
+  obtain ⟨planT, preparedT, _, _, atomTable, _⟩ := LiftProgram.lift_program_tables real.lifts
+  have samePlanT : planT = real.plan := by
+    rw [real.prepares] at preparedT
+    have e := Result.ok_injective preparedT
+    injection e with e
+    exact e.symm
+  subst samePlanT
+  have names : site.context.link.names = site.lifted.input.atoms.val := by
+    rw [contextLink, atoms, BeamcProofs.Ssa.deref_val]
+    show real.link.names = _
+    rw [real.linkNames, atomTable]
+  have preparedWith : BeamcCore.Lift.ssa.program.lift_prepare_with_on_load real.beam false =
+      ok (.Ok real.plan) := by
+    have h := real.prepares
+    unfold BeamcCore.Lift.ssa.program.lift_prepare at h
+    exact h
+  have rootInside : ∀ root, FnLift.lit_root st site.lifted.input i = ok root →
+      root.val < site.lifted.input.lits.val.length := fun root run =>
+    Nat.lt_of_lt_of_le (LiftProgram.prepared_lit_root preparedWith (List.mem_of_getElem? atCtx) run)
+      begun.length_le
+  exact LiftBinaryFlags.bs_flags_literal names
+    (fun _ _ found => LiftLiteralArena.prefix_getElem? inCore found) rootInside
+    (fun id v mapped resolved => literals i.val id v mapped resolved) decoded flagsRun
+
+open BeamcProofs.Top.LiftHopGeneric in
+open private bitsFlags from BeamcProofs.Frontend.DecodeInstructions in
 /-- **A literal flag list at a `bs_match` piece** (`BSM-LITERAL-FLAGS`): an `integer` command whose
-flags are a literal list (`LiteralRef`) gets the source decoder's byte order and signedness. The
-lifter's `bs_flags` reads the list from its pool, which holds the plan's prepared literals and is a
-prefix of the program's pool (`LinkedLift.pool`), with the atom names the linkage names, so
-`LiftBinaryFlags.bs_flags_literal` applies; the size flag leaves both bits (`size_flag_none`). -/
+flags are a literal list (`LiteralRef`) gets the source decoder's byte order and signedness
+(`FramePlacement.literal_flag_word`); the size flag leaves both bits (`size_flag_none`). -/
 theorem MatchPiecePlacement.literal_flags
     {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
     {real : RealLift core} {program : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
@@ -1253,43 +1308,7 @@ theorem MatchPiecePlacement.literal_flags
         ok (.Ok sizeFlag) →
       CoreToFullSsa.flagEndian (flags ||| sizeFlag) = endian ∧ (flags ||| sizeFlag).val.testBit 2 = signed := by
   rintro flagsArg sizeArg endian signed flags sizeFlag ⟨i, rfl⟩ decoded flagsRun sizeRun
-  obtain ⟨plan, prepared, atoms, begun, inCore⟩ := piece.site.lifted.pool _ setting.prog
-  have samePlan : plan = real.plan := by
-    have h := prepared.symm.trans real.prepares
-    have e := Result.ok_injective h
-    injection e
-  subst samePlan
-  obtain ⟨plan', info, prepared', -, -, atCtx, -⟩ := piece.site.lifted.origin _ setting.prog
-  have samePlan' : plan' = real.plan := by
-    have h := prepared'.symm.trans real.prepares
-    have e := Result.ok_injective h
-    injection e
-  subst samePlan'
-  obtain ⟨j, -, ctxOf⟩ := piece.site.contextOrigin _ setting.prog
-  obtain ⟨contextLink, -⟩ := BeamcProofs.Top.LiftAtomSite.moduleContext_fields ctxOf
-  obtain ⟨planT, preparedT, _, _, atomTable, _⟩ := LiftProgram.lift_program_tables real.lifts
-  have samePlanT : planT = real.plan := by
-    rw [real.prepares] at preparedT
-    have e := Result.ok_injective preparedT
-    injection e with e
-    exact e.symm
-  subst samePlanT
-  have names : piece.site.context.link.names = piece.site.lifted.input.atoms.val := by
-    rw [contextLink, atoms, BeamcProofs.Ssa.deref_val]
-    show real.link.names = _
-    rw [real.linkNames, atomTable]
-  have preparedWith : BeamcCore.Lift.ssa.program.lift_prepare_with_on_load real.beam false =
-      ok (.Ok real.plan) := by
-    have h := real.prepares
-    unfold BeamcCore.Lift.ssa.program.lift_prepare at h
-    exact h
-  have rootInside : ∀ root, FnLift.lit_root piece.state piece.site.lifted.input i = ok root →
-      root.val < piece.site.lifted.input.lits.val.length := fun root run =>
-    Nat.lt_of_lt_of_le (LiftProgram.prepared_lit_root preparedWith (List.mem_of_getElem? atCtx) run)
-      begun.length_le
-  obtain ⟨endianW, signedW⟩ := LiftBinaryFlags.bs_flags_literal names
-    (fun _ _ found => LiftLiteralArena.prefix_getElem? inCore found) rootInside
-    (fun id v mapped resolved => literals i.val id v mapped resolved) decoded flagsRun
+  obtain ⟨endianW, signedW⟩ := piece.site.literal_flag_word setting literals decoded flagsRun
   have size : sizeFlag.val = 0 ∨ sizeFlag.val = 256 := .inl (by rw [size_flag_none sizeRun]; rfl)
   rw [LiftBinaryEvalAgree.flagEndian_eq] at endianW ⊢
   rw [or_size_low size (by omega : 1 < 8), or_size_low size (by omega : 4 < 8),
