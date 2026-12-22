@@ -78,38 +78,38 @@ theorem bootArgs_applyFree {World : Type} {funs : FunSignatures} {args : List Fu
 
 /-- **The boot state is `ApplyFree`**: `State.initial` on `ApplyFree` arguments with an
 `ApplyFree` mailbox, none peeked. -/
-theorem initial_applyFree {World : Type} (point : Point) {process : Process World}
+theorem initial_applyFree {World : Type} {ok : World → Prop} (point : Point) {process : Process World}
     {args : List FullVal} (ha : ∀ a ∈ args, a.ApplyFree names)
     (hm : ∀ m ∈ process.mailbox.messages, m.value.ApplyFree names)
-    (unpeeked : process.mailbox.peeked = none) :
-    State.ApplyFree names (State.initial point process args) := by
-  refine ⟨⟨regs_ofList ha, (fun _ _ hc => by cases hc)⟩, (fun _ hc => by cases hc), hm, ?_⟩
+    (unpeeked : process.mailbox.peeked = none) (hok : ok process.world) :
+    State.ApplyFree names ok (State.initial point process args) := by
+  refine ⟨⟨regs_ofList ha, (fun _ _ hc => by cases hc)⟩, (fun _ hc => by cases hc), ⟨hm, ?_⟩, hok⟩
   intro m hp
   simp [State.initial, unpeeked] at hp
 
 /-- **A booted process starts `ApplyFree`** (META-LOAD `entered_fresh`) when its arguments and
 mailbox are. For a `BootArgs` call (the root process's argv) that is proved
 (`bootArgs_start_applyFree`); for a spawned or user-I/O start it is the closed-world
-multi-process premise, with `ArrivalsApplyFree`: no process of a certified image can build such a
+multi-process premise, of one origin with `StartsApplyFree` (what another process hands over): no process of a certified image can build such a
 value (no literal: the narrow build refuses `fun erlang:apply/2,3`, `pool_no_apply_of_narrow`,
 and no `.legacy` fun; no admitted builtin: `erlang:make_fun/3` and the external-term decoders are
 outside `ADMITTED`, R-RT-BIF-GATE, the admitted ones are R-RT-BIF-APPLYFREE; every step keeps
 it, `Sim.ApplyFree.step_ok`). -/
-theorem boot_applyFree {St World : Type} {pc : St → Nat} {ret : St → BitVec 64}
+theorem boot_applyFree {St World : Type} {ok : World → Prop} {pc : St → Nat} {ret : St → BitVec 64}
     {funs : FunSignatures} {bootRet : BitVec 64} {isa : Nat → List FullVal → Process World → St → Prop}
     (b : ExportBoot St World pc ret funs bootRet isa) {entry : Nat} {args : List FullVal}
     {process : Process World} {s : St} (hent : b.entered entry args process s) (point : Point)
-    (ha : ∀ a ∈ args, a.ApplyFree names) (hm : ∀ m ∈ process.mailbox.messages, m.value.ApplyFree names) :
-    State.ApplyFree names (State.initial point process args) :=
-  initial_applyFree point ha hm (b.entered_fresh hent)
+    (ha : ∀ a ∈ args, a.ApplyFree names) (hm : ∀ m ∈ process.mailbox.messages, m.value.ApplyFree names)
+    (hok : ok process.world) : State.ApplyFree names ok (State.initial point process args) :=
+  initial_applyFree point ha hm (b.entered_fresh hent) hok
 
-/-- **A `BootArgs` call starts `ApplyFree`** (no premise left: argv terms hold no fun, the mailbox
-is empty and unpeeked). -/
-theorem bootArgs_start_applyFree {World : Type} {funs : FunSignatures} {args : List FullVal}
-    {process : Process World} (h : BootArgs funs args process) (point : Point) :
-    State.ApplyFree names (State.initial point process args) := by
+/-- **A `BootArgs` call starts `ApplyFree`**: argv terms hold no fun, the mailbox is empty and
+unpeeked. The one premise left is on the world it starts in (`StartsApplyFree`). -/
+theorem bootArgs_start_applyFree {World : Type} {ok : World → Prop} {funs : FunSignatures} {args : List FullVal}
+    {process : Process World} (h : BootArgs funs args process) (point : Point)
+    (hok : ok process.world) : State.ApplyFree names ok (State.initial point process args) := by
   obtain ⟨ha, hm⟩ := h.noForeignFun
   exact initial_applyFree point (fun a h' => (ha a h').applyFree) (fun m h' => (hm m h').applyFree)
-    h.2.2.2.2
+    h.2.2.2.2 hok
 
 end BeamcProofs.Top.ApplyFreeInit

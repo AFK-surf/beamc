@@ -15,12 +15,14 @@ holds at every state a certified run reaches:
   `atomsEq_of_compileSpec`);
 * `tailFun_premises`: at an `ApplyFree` state, the fun a `callClosure` row reads is `ApplyFree`, so
   `applyFun_premises` gives both premises;
-* `tailFun_premises_of_boot`: from a `BootArgs` start (no premise on the start) or an `ExportBoot`
-  entry (its arguments and mailbox `ApplyFree`, the closed-world premise), along `Reach`.
+* `tailFun_premises_of_boot`: from a `BootArgs` start or an `ExportBoot` entry (its arguments and
+  mailbox `ApplyFree`, the closed-world premise), along `Reach`; both ask `StartsApplyFree` of the
+  world they start in.
 
-The premises left, all named: `TraceOk` of every step (R-RT-BIF-GATE), `AdmittedBifsApplyFree`
-(R-RT-BIF-APPLYFREE), `SendApplyFree`, `ArrivalsApplyFree` and, for a spawned or user-I/O start,
-its arguments and mailbox `ApplyFree` (closed-world multi-process premise).
+The premises left, all named: `TraceOk` of every step (R-RT-BIF-GATE), `StartsApplyFree` at the
+world of the start (R-RT-BIF-APPLYFREE: every start, a spawned or user-I/O one too) and, for a
+spawned or user-I/O start, its arguments and mailbox `ApplyFree`, the same closed-world
+multi-process premise about what other processes hand over.
 -/
 
 namespace BeamcProofs.Top.ApplyFreeWire
@@ -73,7 +75,7 @@ variable {World : Type} {names : Nat → String}
 /-- **The fun a closure call applies meets `tail_fun_top`'s `notLegacy` / `notApplyFun`** at an
 `ApplyFree` state of an `ApplyFree` program, over a Mach atom table that agrees with `names`. -/
 theorem tailFun_premises {code : Program} (hcode : Program.ApplyFree names code)
-    {t : State World} (ht : State.ApplyFree names t) {fo : Operand} {args : List Operand}
+    {ok : World → Prop} {t : State World} (ht : State.ApplyFree names ok t) {fo : Operand} {args : List Operand}
     {mode : CallMode}
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
       some (.control (.callClosure fo args mode)))
@@ -88,9 +90,8 @@ theorem tailFun_premises {code : Program} (hcode : Program.ApplyFree names code)
 
 /-- **Along a run from an `ApplyFree` start**, every closure call meets both premises. -/
 theorem tailFun_premises_of_reach {runtime : Runtime World}
-    (hbif : AdmittedBifsApplyFree runtime names) (hsend : SendApplyFree names runtime)
-    (harr : ArrivalsApplyFree names runtime) {code : Program} (hcode : Program.ApplyFree names code)
-    {s u : State World} (hs : State.ApplyFree names s) (hr : Reach names runtime code s u)
+    {ok : World → Prop} (hw : WorldStoreApplyFree names runtime ok) {code : Program}
+    (hcode : Program.ApplyFree names code) {s u : State World} (hs : State.ApplyFree names ok s) (hr : Reach names runtime code s u)
     {fo : Operand} {args : List Operand} {mode : CallMode}
     (row : (code.blocks u.frame.point.modAtom)[u.frame.point.pc]? =
       some (.control (.callClosure fo args mode)))
@@ -99,22 +100,22 @@ theorem tailFun_premises_of_reach {runtime : Runtime World}
     (∀ e caps, fv ≠ .fn (.legacy e) caps) ∧
     (∀ m f caps, fv = .fn (.exported m f arity) caps →
       ¬ (atomName m = "erlang" ∧ atomName f = "apply" ∧ (arity = 2 ∨ arity = 3))) :=
-  tailFun_premises hcode (reach_applyFree hbif hsend harr hcode hs hr) row rf agree arity
+  tailFun_premises hcode (reach_applyFree hw hcode hs hr) row rf agree arity
 
 /-- **A certified run from a `BootArgs` start** (the root process's argv): every closure call of
 every reachable state meets `tail_fun_top`'s `notLegacy` / `notApplyFun` over the Mach program's
-atom names. No premise on the start (`bootArgs_start_applyFree`). -/
+atom names. The premise on the start is `StartsApplyFree` at its world: beamrt itself stored no such
+term before the root process's first entry (`bootArgs_start_applyFree` has the rest). -/
 theorem tailFun_premises_of_bootArgs {mode : Std.U64} {raw : List (Slice Std.U8)}
     {target : Target} {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
     (compiled : CompileSpec mode raw target witness extra st) (cert : certified mode = true)
     {external : FullMachine.Exports} {funIndex : Option FunIndexTable} {code : FullSsa.Program}
     (built : programExt (lowOf st) external funIndex = some code)
     {atomName : Nat → String} (hatom : ∀ n, atomName n = st.mach.atom_table.val.getD n "")
-    {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime (coreNames st.core))
-    (hsend : SendApplyFree (coreNames st.core) runtime)
-    (harr : ArrivalsApplyFree (coreNames st.core) runtime)
+    {runtime : Runtime World}
     {funs : FunSignatures} {bargs : List FullVal} {process : Process World}
-    (boot : BootArgs funs bargs process) (point : Point) {u : State World}
+    (boot : BootArgs funs bargs process)
+    (starts : StartsApplyFree (coreNames st.core) runtime process.world) (point : Point) {u : State World}
     (hr : Reach (coreNames st.core) runtime code (State.initial point process bargs) u)
     {fo : Operand} {args : List Operand} {mode' : CallMode}
     (row : (code.blocks u.frame.point.modAtom)[u.frame.point.pc]? =
@@ -123,8 +124,9 @@ theorem tailFun_premises_of_bootArgs {mode : Std.U64} {raw : List (Slice Std.U8)
     (∀ e caps, fv ≠ .fn (.legacy e) caps) ∧
     (∀ m f caps, fv = .fn (.exported m f arity) caps →
       ¬ (atomName m = "erlang" ∧ atomName f = "apply" ∧ (arity = 2 ∨ arity = 3))) :=
-  tailFun_premises_of_reach hbif hsend harr (programExt_lowOf_applyFree compiled cert built)
-    (bootArgs_start_applyFree boot point) hr row rf (atomName_coreNames compiled cert hatom) arity
+  let ⟨_, hw, hok⟩ := starts
+  tailFun_premises_of_reach hw (programExt_lowOf_applyFree compiled cert built)
+    (bootArgs_start_applyFree boot point hok) hr row rf (atomName_coreNames compiled cert hatom) arity
 
 /-- **A certified run from an `ExportBoot` entry** (a spawned or user-I/O start): as
 `tailFun_premises_of_bootArgs`, with the entry's arguments and mailbox `ApplyFree` as the
@@ -135,13 +137,12 @@ theorem tailFun_premises_of_exportBoot {mode : Std.U64} {raw : List (Slice Std.U
     {external : FullMachine.Exports} {funIndex : Option FunIndexTable} {code : FullSsa.Program}
     (built : programExt (lowOf st) external funIndex = some code)
     {atomName : Nat → String} (hatom : ∀ n, atomName n = st.mach.atom_table.val.getD n "")
-    {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime (coreNames st.core))
-    (hsend : SendApplyFree (coreNames st.core) runtime)
-    (harr : ArrivalsApplyFree (coreNames st.core) runtime)
+    {runtime : Runtime World}
     {St : Type} {pc : St → Nat} {ret : St → BitVec 64} {funs : FunSignatures} {bootRet : BitVec 64}
     {isa : Nat → List FullVal → Process World → St → Prop}
     (b : ExportBoot St World pc ret funs bootRet isa) {entry : Nat} {bargs : List FullVal}
-    {process : Process World} {s : St} (hent : b.entered entry bargs process s) (point : Point)
+    {process : Process World} {s : St} (hent : b.entered entry bargs process s)
+    (starts : StartsApplyFree (coreNames st.core) runtime process.world) (point : Point)
     (ha : ∀ a ∈ bargs, a.ApplyFree (coreNames st.core))
     (hm : ∀ m ∈ process.mailbox.messages, m.value.ApplyFree (coreNames st.core)) {u : State World}
     (hr : Reach (coreNames st.core) runtime code (State.initial point process bargs) u)
@@ -152,7 +153,8 @@ theorem tailFun_premises_of_exportBoot {mode : Std.U64} {raw : List (Slice Std.U
     (∀ e caps, fv ≠ .fn (.legacy e) caps) ∧
     (∀ m f caps, fv = .fn (.exported m f arity) caps →
       ¬ (atomName m = "erlang" ∧ atomName f = "apply" ∧ (arity = 2 ∨ arity = 3))) :=
-  tailFun_premises_of_reach hbif hsend harr (programExt_lowOf_applyFree compiled cert built)
-    (boot_applyFree b hent point ha hm) hr row rf (atomName_coreNames compiled cert hatom) arity
+  let ⟨_, hw, hok⟩ := starts
+  tailFun_premises_of_reach hw (programExt_lowOf_applyFree compiled cert built)
+    (boot_applyFree b hent point ha hm hok) hr row rf (atomName_coreNames compiled cert hatom) arity
 
 end BeamcProofs.Top.ApplyFreeWire

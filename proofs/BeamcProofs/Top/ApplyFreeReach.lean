@@ -14,9 +14,9 @@ The conditions this leaves, named for the wiring of `ApplyFun` into the certifie
 * `TraceOk` of every step: the runtime gate R-RT-BIF-GATE (`certified.rs`) ends the instance at
   a builtin outside `ADMITTED` before it returns, so a certified run's source steps up to the gate
   only call admitted builtins (or pure-table ones, which emit no event);
-* `SendApplyFree` (a failed `send` raises `badarg`) and `ArrivalsApplyFree` (messages from other
-  processes of the same certified image, a closed-world multi-process invariant `ArrivalsOk`);
-* `AdmittedBifsApplyFree` (R-RT-BIF-APPLYFREE, `TCB-ORACLE`);
+* `StartsApplyFree` at the world the run starts in (R-RT-BIF-APPLYFREE, `TCB-ORACLE`): what an
+  admitted builtin, a `send`, a `wait` or a fetch answers is `ApplyFree`, as long as only certified
+  processes and beamrt's own services have written the stores (a closed-world multi-process premise);
 * a fresh boot mailbox (`peeked = none`).
 -/
 
@@ -34,20 +34,20 @@ inductive Reach (names : Nat → String) (runtime : Runtime World) (p : Program)
   | step {s t u : State World} {tr : Trace} : FullSsa.step runtime p s = .next tr t →
       TraceOk names tr → Reach names runtime p t u → Reach names runtime p s u
 
-/-- **Every reachable state is `ApplyFree`.** -/
-theorem reach_applyFree {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime names)
-    (hsend : SendApplyFree names runtime) (harr : ArrivalsApplyFree names runtime) {p : Program}
-    (hp : Program.ApplyFree names p) {s u : State World} (h : State.ApplyFree names s)
-    (hr : Reach names runtime p s u) : State.ApplyFree names u := by
+/-- **Every reachable state is `ApplyFree`**, and its world keeps the invariant. -/
+theorem reach_applyFree {runtime : Runtime World} {ok : World → Prop}
+    (hw : WorldStoreApplyFree names runtime ok) {p : Program} (hp : Program.ApplyFree names p)
+    {s u : State World} (h : State.ApplyFree names ok s) (hr : Reach names runtime p s u) :
+    State.ApplyFree names ok u := by
   induction hr with
   | refl => exact h
   | step hstep htr _ ih =>
-    have hok := step_ok hbif hsend harr hp h
+    have hok := step_ok hw hp h
     rw [hstep] at hok
     exact ih (hok htr)
 
 /-- A register of an `ApplyFree` state holds an `ApplyFree` value. -/
-theorem read_of_state {s : State World} (h : State.ApplyFree names s) {o : Operand}
+theorem read_of_state {ok : World → Prop} {s : State World} (h : State.ApplyFree names ok s) {o : Operand}
     (ho : Operand.ApplyFree names o) {v : FullVal} (hr : o.read s.frame.regs = some v) :
     v.ApplyFree names :=
   read_applyFree h.1.1 ho hr
