@@ -797,12 +797,22 @@ theorem branchFacts_shape {ar ar' : Arena} {st st' : MState} {c : U32} {taken : 
         dsimp only at h
         obtain ⟨⟨w, off⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         change (if off = (-2)#i64 then _ else _) = ok (ar', st') at h
-        repeat' (first
-          | exact triv h
-          | exact fin st.tags _ h
-          | (obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-             try dsimp only at h)
-          | (split at h))
+        rcases ite_eq_iff.mp h with ⟨-, h⟩ | ⟨-, h⟩
+        · rcases ite_eq_iff.mp h with ⟨-, h⟩ | ⟨-, h⟩
+          · obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            rcases ite_eq_iff.mp h with ⟨-, h⟩ | ⟨-, h⟩
+            · try dsimp only at h
+              obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              rcases ite_eq_iff.mp h with ⟨-, h⟩ | ⟨-, h⟩
+              · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                exact fin st.tags v h
+              · exact triv h
+            · exact triv h
+          · exact triv h
+        · exact triv h
       all_goals exact triv h
     all_goals exact triv h
   all_goals exact triv h

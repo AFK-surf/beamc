@@ -162,7 +162,9 @@ theorem pathLoop0_homes {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     (h : certcheck_mach.path_check.path_loop0 ar f work k st alive0 code i = ok r) :
     r.2.2.2.2.2.2.2.2.2.1.csr_homes = st.csr_homes := by
   unfold certcheck_mach.path_check.path_loop0 at h
-  refine loop_success _
+  refine loop_success
+    (fun (y : Arena × U64 × MState × U8 × Usize) =>
+      certcheck_mach.path_check.path_loop0.body f k alive0 y.1 y.2.1 y.2.2.1 y.2.2.2.1 y.2.2.2.2)
     (fun y => y.2.2.1.csr_homes = st.csr_homes)
     (fun r => r.2.2.2.2.2.2.2.2.2.1.csr_homes = st.csr_homes)
     ?_ ?_ (ar, work, st, code, i) r rfl h
@@ -174,6 +176,7 @@ theorem pathLoop0_homes {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
       by_cases hv : c1 = opt_verify.VALID
       · rw [if_pos hv] at hb
         obtain ⟨p, hp, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try simp only at hb
         obtain ⟨⟨c2, a2, s2, w2⟩, hsl, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try simp only at hb
         obtain ⟨i2, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -193,6 +196,7 @@ theorem pathLoop0_homes {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
       by_cases hv : c1 = opt_verify.VALID
       · rw [if_pos hv] at hb
         obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try simp only at hb
         obtain ⟨⟨_, _, _, _⟩, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try simp only at hb
         obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb

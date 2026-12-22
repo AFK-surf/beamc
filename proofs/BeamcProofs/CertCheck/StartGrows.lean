@@ -269,7 +269,9 @@ theorem pathLoop0_grows {ar : XA} {f : BeamcCore.Opt.ssa.SsaFunction} {work : U6
     {k : BeamcCore.Opt.certfmt.ContractExt} {st : certcheck_mach.MState} {alive0 : alloc.vec.Vec U32} {code : U8} {i : Usize} {r}
     (h : certcheck_mach.path_check.path_loop0 ar f work k st alive0 code i = ok r) : Grows ar r.1 := by
   unfold certcheck_mach.path_check.path_loop0 at h
-  refine loop_success _
+  refine loop_success
+    (fun (y : XA × U64 × certcheck_mach.MState × U8 × Usize) =>
+      certcheck_mach.path_check.path_loop0.body f k alive0 y.1 y.2.1 y.2.2.1 y.2.2.2.1 y.2.2.2.2)
     (fun y => Grows ar y.1) (fun r => Grows ar r.1) ?_ ?_ (ar, work, st, code, i) r (Grows.refl _) h
   · rintro ⟨a1, w1, s1, c1, i1⟩ y' g hb
     unfold certcheck_mach.path_check.path_loop0.body at hb
@@ -279,6 +281,7 @@ theorem pathLoop0_grows {ar : XA} {f : BeamcCore.Opt.ssa.SsaFunction} {work : U6
       by_cases hv : c1 = opt_verify.VALID
       · rw [if_pos hv] at hb
         obtain ⟨p, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try simp only at hb
         obtain ⟨⟨c2, a2, s2, w2⟩, hsl, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try simp only at hb
         obtain ⟨i2, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -298,6 +301,7 @@ theorem pathLoop0_grows {ar : XA} {f : BeamcCore.Opt.ssa.SsaFunction} {work : U6
       by_cases hv : c1 = opt_verify.VALID
       · rw [if_pos hv] at hb
         obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try simp only at hb
         obtain ⟨⟨_, _, _, _⟩, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try simp only at hb
         obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb

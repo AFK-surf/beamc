@@ -148,11 +148,12 @@ theorem tgtAt_next {X : CutCtx World} {pi ci : Std.Usize}
         Fine z := by
   obtain ⟨ar', w', hp⟩ := acc
   obtain ⟨hpc, hpx, hs, hk, ar4, w1, st, env, rd, lits1, bf, ar3, br, ar5, w2, st3, ps, cur, tend,
-    mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, hst, hloop, -, -, -, hbf, hbr, htr, -⟩ :=
+    mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, hst, hal, hloop, -, -, -, hbf, hbr, htr, -⟩ :=
     path_valid_start hp
   obtain ⟨n, stp, e, -, hend⟩ := path_loop1_walk hloop
-  obtain ⟨_, _, _, w1', ar3', st', env', rd', ar4', br', bf', tr', hst', hbr', htr', hbf', hw⟩ := h
+  obtain ⟨_, _, _, w1', ar3', st', env', rd', ar4', br', bf', tr', al', hst', hal', hbr', htr', hbf', hw⟩ := h
   obtain ⟨-, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hst hst'
+  obtain rfl := AliveRun.det hal hal'
   have e1 := Result.ok_injective (hbr.symm.trans hbr')
   simp only [Prod.mk.injEq, Option.some.injEq] at e1
   obtain ⟨rfl, rfl⟩ := e1

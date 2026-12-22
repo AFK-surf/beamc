@@ -2219,6 +2219,9 @@ theorem produce_link_tab {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usi
       simp only [Prod.mk.injEq] at e
       cases e.1
     · rw [if_neg hn] at h
+      -- the first test by hand: `split` on the whole body exceeds `simp`'s step limit
+      rw [ite_eq_iff] at h
+      rcases h with ⟨_, h⟩ | ⟨_, h⟩
       repeat' (first
         | (have e := Result.ok_injective h
            simp only [Prod.mk.injEq] at e
