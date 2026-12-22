@@ -35,7 +35,7 @@ theorem push_link {p p1 p2 : Prod'} {f f' v i : U32} {kind : StepKind}
     obtain ⟨hlt1, e⟩ := hs hN
     have hget : p1.steps.val[v.val]? = p.steps.val[v.val]? := by
       rw [h1]; exact List.getElem?_append_left hlt
-    refine ⟨by rw [e, h1]; simp, ?_, fun j hj hjv => ?_, fun _ b hb => ?_⟩
+    refine ⟨by rw [e, List.length_set, h1]; simp, ?_, fun j hj hjv => ?_, fun _ b hb => ?_⟩
     · rw [e, List.getElem?_set_ne (by omega), h1]; simp
     · rw [e, List.getElem?_set_ne (Ne.symm hjv), h1]; exact List.getElem?_append_left hj
     · rw [e, List.getElem?_set_self hlt1]
