@@ -1,0 +1,242 @@
+import BeamcProofs.CertCheck.CallMove
+import BeamcProofs.RouteB.Checker.CutPathsOf
+
+/-!
+# `SrcMove` from its three kinds of step (SRC-MOVE; LV)
+
+Which way the source goes at a step of a listed path is the certificate's (`p.shape.src i`), and every accepted path of
+the step agrees with it (`src_of_run`, from `PathsOf` and `CutShape.shape_determined`). So `srcMove_of` needs a premise
+per kind of step:
+
+* `SrcStay`: before the last step, not at a paired call: the step shows no event, and each path has its target half
+  (`StayPrem`: `br`, `op`, `gc`). The source stays, and no path sees a `Barrier` (`PairedStep.srcAt_iff`);
+* `SrcCall`: before the last step, at a paired call: `CallMove.call_move`'s two premises, each path's target half and
+  the call's row;
+* `SrcLast`: the path's last step, to the end cut's contract or the exit (CUT-P-ENDS).
+-/
+
+open Aeneas Aeneas.Std Result ControlFlow
+
+namespace BeamcProofs.CertCheck.CallMove
+
+open BeamcCore.CertCheck
+open BeamcProofs.RouteB.Checker
+open BeamcProofs.CertCheck.CutWalk
+open BeamcProofs.CertCheck.CutChecked
+open BeamcProofs.CertCheck.CutShape (choiceAt srcAt shape_determined)
+open BeamcProofs.CertCheck.TgtCover (PathOfCut)
+open BeamcProofs.CertCheck.Walk (Facts)
+open BeamcProofs.CertCheck.RetWord (pwOf)
+open BeamcProofs.RouteB.Checker.CutPathsOf (PathsOf cpathOf)
+open BeamcProofs.RouteB.Checker.Walk (WState Iter)
+open BeamcProofs.SsaSym.W (Reads)
+open BeamcProofs.SsaSym.Ext (ResVia Quiet AtBarrier ProcKeep)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
+open BeamcProofs.Spec FullMachine
+
+variable {World : Type}
+
+/-- **`EventPrem` at a step where the source stays**, less what the walk itself excludes (`nobad`, `bar`). -/
+structure StayPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
+    (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
+    (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls)
+    (σs : State World) (σt σt' : BeamcProofs.Sim.MachEv.State World) (pi ci : Std.Usize)
+    (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64) (s : opt_verify.seg.Segment)
+    (choices : Slice Std.U32) (y : WState) (psT ps' : certcheck_mach.path_check.P) (ev : certcheck_mach.Ev)
+    (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (st2 : certcheck_mach.MState)
+    (cur2 : certcheck_mach.Cursor) : Prop where
+  nofail : ∀ a b d, ev ≠ .Fails a b d
+  br : ∀ a cc t, ev = .Branch a cc t → BranchPrem X entryCsr pin c (cm pi) (ma pi) (pw pi ar0 w0) W pi ci ar0 w0
+    σs σs σt σt' s choices y (restart ar2 st2 cur2) psT cc t
+  op : (∀ a cc t, ev ≠ .Branch a cc t) → OpenPrem X W pin ci σt σt' (restart ar2 st2 cur2) ps'
+  gc : ∀ k, ev = .Gc k →
+    GcTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
+      X entryCsr pin W ci (cm pi) (ma pi) σt σt' y (restart ar2 st2 cur2) psT ps'
+
+/-- **Before a path's last step, not at a paired call** (named premise; BRANCH-HOP, GC-TGT, OPEN-SIDE per path). -/
+def SrcStay (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X mabi)
+    (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (W : SegCalls)
+    (cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
+    (ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (paths : List CPath) : Prop :=
+  ∀ k0 entryCsr pin c π i σs k ev k' (p : CPath), T.ATrav B Cut E k0 i k →
+    Inv X entryCsr pin (cm k0) (ma k0) (pw k0) W c π i σs (T.st k.1) → p ∈ paths →
+    Extends p c π i → OnArm X entryCsr pin c π i p (T.st k.1) → AheadX X σs (T.st k.1) →
+    (semOfTrace X mabi T B E).tgtStep k ev k' → i + 1 < p.shape.len → p.shape.src i = false →
+    (semOfTrace X mabi T B E).erase ev = [] ∧ AheadX X σs (T.st k'.1) ∧
+      ∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
+        ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
+          y psT lits ar st cur ev' ps' ar2 st2 cur2,
+        TgtAt X pi ci ar0 w0 i y psT lits →
+        InvBody X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs (T.st k.1) pi ci ar0 w0 y psT →
+        Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+          (ar, st, cur, ev', false) →
+        certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev' =
+          ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) → Facts ar2 →
+        (∀ a b d e, ev' ≠ .Barrier a b d e) →
+        StayPrem X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs (T.st k.1) (T.st k'.1) pi ci ar0 w0
+          X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ev' ar2 st2 cur2
+
+/-- **Before a path's last step, at a paired call** (named premise): each path's target half (`CallPrem`: BAR-TGT,
+OPEN-SIDE, SRC-ROW-AT-DST) and the call's row (`call_move`'s `ret`; CUT-WORLD-AHEAD's `AheadX` after it). -/
+def SrcCall (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X mabi)
+    (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (W : SegCalls)
+    (cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
+    (ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (paths : List CPath) : Prop :=
+  ∀ k0 entryCsr pin c π i σs k ev k' (p : CPath), T.ATrav B Cut E k0 i k →
+    Inv X entryCsr pin (cm k0) (ma k0) (pw k0) W c π i σs (T.st k.1) → p ∈ paths →
+    Extends p c π i → OnArm X entryCsr pin c π i p (T.st k.1) → AheadX X σs (T.st k.1) →
+    (semOfTrace X mabi T B E).tgtStep k ev k' → i + 1 < p.shape.len → p.shape.src i = true →
+    (∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
+      ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits ar st cur
+        step op imm args ps' ar2 st2 cur2, TgtAt X pi ci ar0 w0 i y psT lits →
+      Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+        (ar, st, cur, .Barrier step op imm args, false) →
+      certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
+        ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) → Facts ar2 →
+      CallPrem X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs (T.st k.1) (T.st k'.1) pi ci ar0 w0
+        X.segs.val[ci.val] y psT ps' ar st cur step ar2 st2 cur2 ∧
+      ∃ RR H, pw k0 pi = pwOf X RR H ci pi ∧
+        H (i + 1) = BeamcProofs.Sim.MachEv.heapView X.arch X.prog (T.st k'.1) ∧
+        RR ar0 w0 (i + 1) = Reads.ofState (seen X W ci (T.st k'.1) (restart ar2 st2 cur2)).m) ∧
+    ∀ (σ1 : State World) (tr1 : BeamcProofs.Spec.Trace),
+      ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 → AtBarrier X.f X.base σ1 → ProcKeep σs σ1 →
+      ∃ e σ', BeamcProofs.Top.resumeStep (FullSsa.step X.runtime X.code) σ1 = .next e σ' ∧
+        eraseInternalEvents e = (semOfTrace X mabi T B E).erase ev ∧ AheadX X σ' (T.st k'.1) ∧
+        ∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
+          ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits ar st cur
+            step op imm args ps' ar2 st2 cur2, TgtAt X pi ci ar0 w0 i y psT lits →
+          Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+            (ar, st, cur, .Barrier step op imm args, false) →
+          certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
+            ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
+          ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+            CallBack X (BeamcProofs.Sim.MachEv.heapView X.arch X.prog (T.st k'.1))
+              (Reads.ofState (seen X W ci (T.st k'.1) (restart ar2 st2 cur2)).m) st2 bar.results.val σ1 σ'
+
+/-- **A path's last step** (named premise, CUT-P-ENDS): the source's rest of the path, into the end cut's contract or
+the exit. -/
+def SrcLast (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X mabi)
+    (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (W : SegCalls)
+    (cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
+    (ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (paths : List CPath)
+    (Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop) : Prop :=
+  ∀ k0 entryCsr pin c π i σs k ev k' (p : CPath), T.ATrav B Cut E k0 i k →
+    Inv X entryCsr pin (cm k0) (ma k0) (pw k0) W c π i σs (T.st k.1) → p ∈ paths →
+    Extends p c π i → OnArm X entryCsr pin c π i p (T.st k.1) → AheadX X σs (T.st k.1) →
+    (semOfTrace X mabi T B E).tgtStep k ev k' → ¬ i + 1 < p.shape.len →
+    ∃ σs' evs, (semOfTrace X mabi T B E).erase evs = (semOfTrace X mabi T B E).erase ev ∧
+      (if p.shape.src i then (semOfTrace X mabi T B E).SrcPlus σs evs σs'
+       else σs' = σs ∧ evs = []) ∧
+      ((Cut k' ∧ ∃ entryCsr' pin', CutContract X entryCsr' pin' p.shape.endCut σs' (T.st k'.1) ∧
+          AheadX X σs' (T.st k'.1)) ∨
+        Exit σs' (T.st k'.1))
+
+/-- **Every accepted run of the step moves the source as the listed path says.** -/
+theorem src_of_run {X : CutCtx World} {paths : List CPath} (hP : PathsOf X paths) {p : CPath} (hp : p ∈ paths)
+    {c : Nat} {π : Nat → Nat} {i : Nat} (hext : Extends p c π i) {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {tr : List (Nat × Nat)}
+    (hr : RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr) (hsg : ci.val < X.segs.val.length) :
+    ∃ moves, p.shape.src i = srcAt X.segs.val[ci.val] tr moves i := by
+  obtain ⟨x, c1, hx, hs, t, -, r, rfl⟩ := (hP p).mp hp
+  obtain ⟨e1, l1, ch1⟩ := hext
+  obtain ⟨hci, -, ⟨hpc, hsg', r'⟩, hlt, hpre⟩ := hr
+  simp only [cpathOf] at e1 l1 ch1 hpre ⊢
+  have e : c1 = ci.val := by omega
+  subst e
+  refine ⟨_, (shape_determined r r' (fun _ => rfl) l1 (by omega) ?_).1⟩
+  intro j hj
+  rw [hpre j (by omega)]
+  unfold push
+  split
+  · rename_i h; rw [h]
+  · exact ch1 j (by omega)
+
+/-- **A listed path is an accepted run of its step.** -/
+theorem run_of_listed {X : CutCtx World} {paths : List CPath} (hP : PathsOf X paths)
+    (acc : ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
+      ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
+        pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0) {p : CPath} (hp : p ∈ paths)
+    {c : Nat} {π : Nat → Nat} {i : Nat} (hext : Extends p c π i) (hlt : i + 1 < p.shape.len) :
+    ∃ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr := by
+  obtain ⟨x, c1, hx, hs, t, po, r, rfl⟩ := (hP p).mp hp
+  obtain ⟨pi, ci, ar0, w0, rfl, rfl, hA⟩ := acc x c1 hs po
+  obtain ⟨e1, l1, ch1⟩ := hext
+  simp only [cpathOf] at e1 l1 ch1 hlt ⊢
+  refine ⟨pi, ci, ar0, w0, t, by omega, hA, ⟨hx, hs, r⟩, hlt, ?_⟩
+  intro j hj
+  unfold push
+  split
+  · rename_i h; rw [h]
+  · exact ch1 j (by omega)
+
+/-- **SRC-MOVE** from the three kinds of step. -/
+theorem srcMove_of (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat X)
+    {mabi : BeamcProofs.Sim.MachEv.Abi} {T : MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop}
+    {E : Nat → Nat} {W : SegCalls} {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {paths : List CPath}
+    {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop} (hP : PathsOf X paths)
+    (acc : ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
+      ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
+        pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
+    (stay : SrcStay X mabi T B Cut E W cm ma pw paths) (call : SrcCall X mabi T B Cut E W cm ma pw paths)
+    (last : SrcLast X mabi T B Cut E W cm ma pw paths Exit) :
+    SrcMove X mabi T B Cut E W cm ma pw paths Exit := by
+  intro k0 entryCsr pin c π i σs k ev k' p htv hI hp hext harm hA hstep
+  by_cases hlt : i + 1 < p.shape.len
+  · cases hsrc : p.shape.src i with
+    | false =>
+      obtain ⟨her, hA', prem⟩ := stay k0 entryCsr pin c π i σs k ev k' p htv hI hp hext harm hA hstep hlt hsrc
+      refine ⟨σs, [], ((semOfTrace X mabi T B E).erase_nil).trans her.symm,
+        by rw [if_neg Bool.false_ne_true]; exact ⟨rfl, rfl⟩, fun _ => ⟨hA', ?_, ?_⟩,
+        fun h => absurd hlt h⟩
+      · intros; rfl
+      · intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 ht hb hi hte fa
+        have nb := fun _ : false = false => nobad_of_event hr.2.2.1 ht hpc hs hi hte
+        have nbar : ∀ a b d e, ev' ≠ .Barrier a b d e := by
+          intro a b d e he
+          obtain ⟨moves, hm⟩ := src_of_run hP hp hext hr hs
+          have := (srcAt_iff hr.2.2.1 ht hs hi nb (by have := hr.2.2.2.1; omega) moves).mpr ⟨rfl, a, b, d, e, he⟩
+          rw [← hm, hsrc] at this
+          cases this
+        have P := prem pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 ht hb hi hte fa nbar
+        exact
+          { nobad := fun k hk => nb rfl k hk
+            nofail := P.nofail
+            br := P.br
+            op := P.op
+            gc := fun k hk => ⟨rfl, P.gc k hk⟩
+            bar := fun a b d e he => absurd he (nbar a b d e) }
+    | true =>
+      obtain ⟨prem, ret⟩ := call k0 entryCsr pin c π i σs k ev k' p htv hI hp hext harm hA hstep hlt hsrc
+      obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := run_of_listed hP acc hp hext hlt
+      obtain ⟨hpc, hsg, -⟩ := id hr.2.2.1
+      obtain ⟨moves, hm⟩ := src_of_run hP hp hext hr hsg
+      obtain ⟨σ1, tr1, e, σ', run, hres, her, hA', evt⟩ := call_move R0 gcG S hI
+        (fun j hj => by unfold push; rw [if_neg (by omega)]) hr hpc hsg (hm.symm.trans hsrc) prem ret
+      refine ⟨σ', List.append tr1 e, her, ?_, fun _ => ⟨hA', ?_, ?_⟩, fun h => absurd hlt h⟩
+      · rw [if_pos rfl]
+        exact srcPlus_of run hres
+      · intro pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy'
+        exfalso
+        obtain ⟨moves, hm⟩ := src_of_run hP hp hext hr hs
+        obtain ⟨ar', st', cur', ev', run'⟩ := y'
+        simp only at hy'
+        subst hy'
+        have := (srcAt_iff hr.2.2.1 ht hs hi (fun h => by cases h) (by have := hr.2.2.2.1; omega) moves).mp
+          (hm.symm.trans hsrc)
+        cases this.1
+      · intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 ht hb hi hte fa
+        obtain ⟨moves, hm⟩ := src_of_run hP hp hext hr hs
+        obtain ⟨-, _, _, _, _, rfl⟩ := (srcAt_iff hr.2.2.1 ht hs hi
+          (fun _ => nobad_of_event hr.2.2.1 ht hpc hs hi hte) (by have := hr.2.2.2.1; omega) moves).mp
+          (hm.symm.trans hsrc)
+        exact evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur _ _ _ _ ps' ar2 st2 cur2 ht hb hi hte fa
+  · obtain ⟨σs', evs, her, hsrc, hend⟩ := last k0 entryCsr pin c π i σs k ev k' p htv hI hp hext harm hA hstep hlt
+    exact ⟨σs', evs, her, hsrc, fun h => absurd h hlt, fun _ => hend⟩
+
+end BeamcProofs.CertCheck.CallMove
