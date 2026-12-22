@@ -297,6 +297,7 @@ def Settled (base : FnLift) (input : LiftInput) (unknown : List U16) (rows : Lis
 structure Solution (base : FnLift) (input : LiftInput) (unknown : List U16) (start : Entries)
     (rows : alloc.vec.Vec GuardEffect) (entries : Entries) : Prop where
   bare : bareRows rows = bareRows base.effs
+  length : entries.length = start.length
   started : ∀ b facts, Enters start b facts → Enters entries b facts
   settled : ∀ (b : Nat) (t : alloc.vec.Vec U16), entries[b]? = some (some t) →
     Settled base input unknown rows.val entries b t
@@ -373,6 +374,7 @@ structure Working (base : FnLift) (input : LiftInput) (unknown : List U16) (star
     (entries : Entries) (work : List Usize) (wi : Nat) : Prop where
   only : EffsOnly base state
   bare : bareRows state.effs = bareRows base.effs
+  length : entries.length = start.length
   started : ∀ b facts, Enters start b facts → Enters entries b facts
   blocks : ∀ (b : Nat) (t : alloc.vec.Vec U16), entries[b]? = some (some t) →
     (∃ (j : Nat) (u : Usize), wi ≤ j ∧ work[j]? = some u ∧ u.val = b) ∨
@@ -406,7 +408,7 @@ theorem Working.visit (ordered : BlocksOrdered base) {start : Entries} {state af
     obtain ⟨-, more, workIs, back, -⟩ := left.grows
     exact ⟨more, workIs, back⟩
   have inside : wi < work.val.length := (List.getElem?_eq_some_iff.mp current).1
-  refine ⟨left.only, left.bare.trans working.bare,
+  refine ⟨left.only, left.bare.trans working.bare, length.symm.trans working.length,
     fun b facts entered => (working.started b facts entered).grows left.grows, fun b now nowAt => ?_⟩
   rcases back b now nowAt with old | ⟨u, member, same⟩
   · by_cases here : c.val = b
@@ -499,12 +501,145 @@ theorem worklist_solution (ordered : BlocksOrdered base) {facts : alloc.vec.Vec 
       obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
       dsimp only at working
       refine ⟨EffsOnly.trans working.only only, state.effs, entries.val,
-        ⟨working.bare, working.started, ?_⟩, rowsIs⟩
+        ⟨working.bare, working.length, working.started, ?_⟩, rowsIs⟩
       intro b t entryAt
       rcases working.blocks b t entryAt with ⟨j, u, from', at', -⟩ | settled
       · have inside : j < work.val.length := (List.getElem?_eq_some_iff.mp at').1
         have length : ¬ wi.val < work.val.length := by simpa [alloc.vec.Vec.len] using finished
         omega
       · exact settled
+
+/-! ## The whole run -/
+
+/-- The scan stops at the first row with an operand type, or at the end when there is none. -/
+theorem guard_scan {state : FnLift} {out} (run : FnLift.prune_guard_failures_loop0 state 0#usize = ok out) :
+    ∃ g : Usize, out = pruneScanFields state g ∧
+      (g.val = state.effs.val.length → ∀ row ∈ state.effs.val, row.bif_type = none) := by
+  unfold FnLift.prune_guard_failures_loop0 at run
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (g : Usize) => ∀ (j : Nat) (row : GuardEffect), j < g.val → state.effs.val[j]? = some row →
+      row.bif_type = none)
+    (fun out => ∃ g : Usize, out = pruneScanFields state g ∧
+      (g.val = state.effs.val.length → ∀ row ∈ state.effs.val, row.bif_type = none))
+    ?_ ?_ _ _ (fun j _ before => absurd before (by simp)) run
+  · intro g next scanned step
+    simp only [FnLift.prune_guard_failures_loop0.body] at step
+    split at step
+    · obtain ⟨row, readRow, step⟩ := (bind_eq_ok _ _ _).mp step
+      split at step
+      · rename_i isNone
+        obtain ⟨g', succ, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+        have next : g'.val = g.val + 1 := LiftF0Block.usize_add_val succ
+        intro j other before at'
+        by_cases here : j = g.val
+        · subst here
+          rw [vec_read readRow] at at'
+          obtain rfl := Option.some.inj at'
+          cases kind : row.bif_type with
+          | none => rfl
+          | some _ => simp [kind, core.option.Option.is_none] at isNone
+        · exact scanned j other (by omega) at'
+      · cases Result.ok_injective step
+    · cases Result.ok_injective step
+  · intro g out scanned step
+    have whole : g.val = state.effs.val.length → ∀ row ∈ state.effs.val, row.bif_type = none := by
+      intro full row member
+      obtain ⟨j, inside, rfl⟩ := List.getElem_of_mem member
+      exact scanned j _ (by omega) (List.getElem?_eq_getElem inside)
+    simp only [FnLift.prune_guard_failures_loop0.body] at step
+    split at step
+    · obtain ⟨row, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      split at step
+      · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+      · exact ⟨g, (ControlFlow.done.inj (Result.ok_injective step)).symm, whole⟩
+    · exact ⟨g, (ControlFlow.done.inj (Result.ok_injective step)).symm, whole⟩
+
+theorem filled {α : Type} {inst : core.clone.Clone α} {x : α} {n : Usize} {v : alloc.vec.Vec α}
+    (copy : inst.clone x = ok x) (run : alloc.vec.from_elem_global inst x n = ok v) :
+    v.val = List.replicate n.val x := by
+  have spec := alloc.vec.from_elem_global_spec inst x n copy
+  rw [run] at spec
+  exact ((WP.spec_ok v).mp spec).1
+
+/-- The function's entry: the block of the label right after `func_info`. -/
+def EntryBlock (base : FnLift) (input : LiftInput) (block : Usize) : Prop :=
+  ∃ index ins arg label, base.fi.info_idx + 1#usize = ok index ∧ input.m.code.val[index.val]? = some ins ∧
+    ins.args.val[0]? = some arg ∧ BeamcCore.Lift.ssa.lift.uval arg = ok label ∧
+    FnLift.block_of_label base input (UScalar.cast .U32 label) index = ok (.Ok block)
+
+/-- **The analysis's result.** Without a typed call nothing changes. Otherwise block 0 and the function's entry
+block are entered with no facts, every entered block is settled, and pruning erases the edges of marked rows. -/
+theorem pruned_solution {after : FnLift} (ordered : BlocksOrdered base)
+    (run : FnLift.prune_guard_failures base input = ok (.Ok (), after)) :
+    (after = base ∧ ∀ row ∈ base.effs.val, row.bif_type = none) ∨
+    ∃ (unknown : List U16) (start : Entries) (rows : alloc.vec.Vec GuardEffect) (entries : Entries)
+        (entry : Usize), EffsOnly base after ∧ (∀ x ∈ unknown, x = 0#u16) ∧
+      start.length = base.bstart.val.length ∧ Enters start 0 unknown ∧ EntryBlock base input entry ∧
+      Enters start entry.val unknown ∧ Solution base input unknown start rows entries ∧
+      after.effs.val = rows.val.map erasedRow := by
+  unfold FnLift.prune_guard_failures at run
+  obtain ⟨out, scanned, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨g, rfl, whole⟩ := guard_scan scanned
+  change (if g = base.effs.len then ok ((.Ok () : core.result.Result Unit CompileError), base) else _) = _ at run
+  split at run
+  · rename_i full
+    obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2
+    exact .inl ⟨rfl, whole (by rw [full]; simp [alloc.vec.Vec.len])⟩
+  · simp only [lift, bind_ok] at run
+    obtain ⟨total, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨unknown, unknownRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨empty, emptyRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨index, indexRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨ins, readIns, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨arg, readArg, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨label, labelRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨status, found, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases status with
+    | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
+    | Ok block =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+      obtain ⟨⟨first, back0⟩, slot0, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨first', work0⟩, merged0, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨second, back1⟩, slot1, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨second', work1⟩, merged1, run⟩ := (bind_eq_ok _ _ _).mp run
+      change loop (guardWorkBody input unknown) (base, back1 second', work1, 0#usize) = _ at run
+      have facts : (alloc.vec.Vec.deref unknown).val = unknown.val := by simp [alloc.vec.Vec.deref]
+      have emptyIs : empty.val = List.replicate base.bstart.len.val none := filled rfl emptyRun
+      obtain ⟨at0, written0⟩ := vec_mut slot0
+      obtain ⟨grows0, enters0⟩ := merge_grows merged0 at0
+      rw [← written0] at grows0 enters0
+      obtain ⟨at1, written1⟩ := vec_mut slot1
+      obtain ⟨grows1, enters1⟩ := merge_grows merged1 at1
+      rw [← written1] at grows1 enters1
+      rw [facts] at enters0 enters1
+      have grows := grows0.trans grows1
+      have length := grows.1
+      have working : Working base input unknown.val (back1 second').val base (back1 second').val work1.val 0 := by
+        refine ⟨EffsOnly.refl _, rfl, rfl, fun _ _ entered => entered, fun b t entered => .inl ?_⟩
+        obtain ⟨-, more, workIs, back, -⟩ := grows
+        rcases back b t entered with old | ⟨u, member, same⟩
+        · rw [emptyIs, List.getElem?_replicate] at old
+          split at old
+          · cases Option.some.inj old
+          · cases old
+        · obtain ⟨j, inside, rfl⟩ := List.getElem_of_mem member
+          refine ⟨j, more[j], Nat.zero_le _, ?_, same⟩
+          rw [workIs]
+          have none' : (alloc.vec.Vec.new Usize).val = [] := rfl
+          rw [none', List.nil_append]
+          exact List.getElem?_eq_getElem inside
+      obtain ⟨only, rows, entries, solution, rowsIs⟩ := worklist_solution ordered working run
+      refine .inr ⟨unknown.val, (back1 second').val, rows, entries, block, only, ?_, ?_, ?_,
+        ⟨index, ins, arg, label, indexRun, vec_read readIns, ?_, labelRun, found⟩, enters1, solution, rowsIs⟩
+      · intro x member
+        rw [filled (inst := core.clone.CloneU16) rfl unknownRun] at member
+        exact List.eq_of_mem_replicate member
+      · rw [← length, emptyIs, List.length_replicate]
+        simp [alloc.vec.Vec.len]
+      · simpa using enters0.grows grows1
+      · simpa using vec_read readArg
 
 end BeamcProofs.Sim.BeamToSsa.LiftTypeFlow
