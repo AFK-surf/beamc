@@ -6876,6 +6876,11 @@ mod path_check {
                     if v == NONE {
                         return RowOut::Bad(CC_UNLISTED);
                     }
+                    // SEND-TYPE: the def's later uses read the message's node, so its lane must be the
+                    // def's own.
+                    if !same_val_type(f, *dst, *msg) {
+                        return RowOut::Bad(CC_SYNC);
+                    }
                     ps.env[dst.0 as usize] = v;
                     return RowOut::Next;
                 }
@@ -6891,6 +6896,13 @@ mod path_check {
                 RowOut::Next
             }
         }
+    }
+
+    /// Do values `a` and `b` of `f` have the same type?
+    fn same_val_type(f: &SsaFunction, a: ValId, b: ValId) -> bool {
+        let ai = a.0 as usize;
+        let bi = b.0 as usize;
+        ai < f.val_types.len() && bi < f.val_types.len() && f.val_types[ai] == f.val_types[bi]
     }
 
     /// Is each of a paired barrier's results `res` the leaf `Val(dst)` of the row's destination it is
@@ -8625,6 +8637,12 @@ mod path_check {
             let mut ar4 = Arena::new();
             let result = seg(&mut ar4, B_SEND, 0, 1, 0);
             assert_eq!(check_mach(&mut ar4, &f, &any_facts(&f), &[result], &cert, &two), CC_END);
+            // The send's value is of the message's type: a def of another type is refused.
+            let mut g = f.clone();
+            g.val_types[2] = ValType::I64;
+            let mut ar5 = Arena::new();
+            let mistyped = seg(&mut ar5, B_SEND, 0, 1, 1);
+            assert_eq!(check_mach(&mut ar5, &g, &any_facts(&g), &[mistyped], &cert, &two), CC_SYNC);
         }
 
         /// `f(x, y) -> {x, y}` (`MakeTuple`), the target allocating it at the heap top r13.
