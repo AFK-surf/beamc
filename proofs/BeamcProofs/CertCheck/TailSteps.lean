@@ -14,15 +14,16 @@ namespace BeamcProofs.CertCheck.SegprodTrace
 
 open BeamcCore.CertCheck
 
-/-- `push_step` then `link` from a step pushed before: the new step is at `steps.length`, the
-linked one gets its `next`, everything else stays. -/
+/-- `push_step` then `link`: the new step is at `steps.length`, the linked one gets its `next`,
+everything else stays. `link`'s index check bounds `v`: it is a step pushed before, or the new
+step itself (then the new step's `next`, `nx`, is set). -/
 theorem push_link {p p1 p2 : Prod'} {f f' v i : U32} {kind : StepKind}
     {ws : alloc.vec.Vec opt_verify.seg.Write}
     (h1 : p1.steps.val = p.steps.val ++ [fresh kind ws]) (hi : i.val = p.steps.val.length)
-    (hv : v = opt_verify.seg.NONE ∨ v.val < p.steps.val.length)
     (h2 : mach_verify.segprod.link p1 f v i = ok (p2, f')) :
     p2.steps.val.length = p.steps.val.length + 1 ∧
-      p2.steps.val[p.steps.val.length]? = some (fresh kind ws) ∧
+      (∃ nx, p2.steps.val[p.steps.val.length]? = some { fresh kind ws with next := nx } ∧
+        (v = opt_verify.seg.NONE ∨ v.val < p.steps.val.length → nx = opt_verify.seg.NONE)) ∧
       (∀ j, j < p.steps.val.length → j ≠ v.val → p2.steps.val[j]? = p.steps.val[j]?) ∧
       (v ≠ opt_verify.seg.NONE → ∀ b, p.steps.val[v.val]? = some b →
         p2.steps.val[v.val]? = some { b with next := i }) := by
@@ -30,22 +31,30 @@ theorem push_link {p p1 p2 : Prod'} {f f' v i : U32} {kind : StepKind}
   by_cases hN : v = opt_verify.seg.NONE
   · have e := hn hN
     rw [e, h1]
-    refine ⟨by simp, by simp, fun j hj _ => List.getElem?_append_left hj, fun c => absurd hN c⟩
-  · have hlt := hv.resolve_left hN
-    obtain ⟨hlt1, e⟩ := hs hN
-    have hget : p1.steps.val[v.val]? = p.steps.val[v.val]? := by
-      rw [h1]; exact List.getElem?_append_left hlt
+    refine ⟨by simp, ⟨opt_verify.seg.NONE, by simp [fresh], fun _ => rfl⟩,
+      fun j hj _ => List.getElem?_append_left hj, fun c => absurd hN c⟩
+  · obtain ⟨hlt1, e⟩ := hs hN
     refine ⟨by rw [e, List.length_set, h1]; simp, ?_, fun j hj hjv => ?_, fun _ b hb => ?_⟩
-    · rw [e, List.getElem?_set_ne (by omega), h1]; simp
+    · by_cases hvn : v.val = p.steps.val.length
+      · refine ⟨i, ?_, fun c => ?_⟩
+        · have hnew : p1.steps.val[v.val]? = some (fresh kind ws) := by rw [h1, hvn]; simp
+          rw [e, ← hvn, List.getElem?_set_self hlt1, (List.getElem?_eq_some_iff.mp hnew).2]
+        · rcases c with c | c
+          · exact absurd c hN
+          · omega
+      · exact ⟨opt_verify.seg.NONE, by
+          rw [e, List.getElem?_set_ne hvn, h1]; simp [fresh], fun _ => rfl⟩
     · rw [e, List.getElem?_set_ne (Ne.symm hjv), h1]; exact List.getElem?_append_left hj
-    · rw [e, List.getElem?_set_self hlt1]
+    · have hlt : v.val < p.steps.val.length := (List.getElem?_eq_some_iff.mp hb).1
+      have hget : p1.steps.val[v.val]? = p.steps.val[v.val]? := by
+        rw [h1]; exact List.getElem?_append_left hlt
+      rw [e, List.getElem?_set_self hlt1]
       have hb1 := List.getElem?_eq_some_iff.mp (hget.trans hb)
       rw [hb1.2]
 
 /-- **The `TailMfa` arm's steps**: barrier, reloads, `End` at `n`, `n + 1`, `n + 2`. -/
 theorem push_three {p p1 p2 p3 p4 p5 p6 : Prod'} {first prev b x e f1 f2 f3 : U32}
     {kb kx : StepKind} {wb wx : alloc.vec.Vec opt_verify.seg.Write} {en : opt_verify.seg.SegEnd}
-    (hprev : prev = opt_verify.seg.NONE ∨ prev.val < p.steps.val.length)
     (h1 : mach_verify.segprod.push_step p kb wb = ok (.Ok b, p1))
     (l1 : mach_verify.segprod.link p1 first prev b = ok (p2, f1))
     (h2 : mach_verify.segprod.push_step p2 kx wx = ok (.Ok x, p3))
@@ -74,20 +83,21 @@ theorem push_three {p p1 p2 p3 p4 p5 p6 : Prod'} {first prev b x e f1 f2 f3 : U3
   rcases push_end_ok h3 with ⟨c, -⟩ | ⟨e', ee, he, s3, r3, d3⟩
   · exact absurd rfl (c _)
   cases ee
-  obtain ⟨n1, a1, k1, v1⟩ := push_link s1 hb hprev l1
-  obtain ⟨n2, a2, k2, v2⟩ := push_link s2 hx (.inr (by omega)) l2
-  obtain ⟨n3, a3, k3, v3⟩ := push_link s3 he (.inr (by omega)) l3
+  obtain ⟨n1, ⟨nx1, a1, -⟩, k1, v1⟩ := push_link s1 hb l1
+  obtain ⟨n2, ⟨nx2, a2, -⟩, k2, v2⟩ := push_link s2 hx l2
+  obtain ⟨n3, ⟨nx3, a3, z3⟩, k3, v3⟩ := push_link s3 he l3
   obtain ⟨g1, q1, m1, -, -⟩ := link_ok l1
   obtain ⟨g2, q2, m2, -, -⟩ := link_ok l2
   obtain ⟨g3, q3, m3, -, -⟩ := link_ok l3
   have f1N : f1 ≠ opt_verify.seg.NONE := by rw [g1]; split <;> assumption
   have x' : x.val = p.steps.val.length + 1 := by omega
   have e' : e.val = p.steps.val.length + 2 := by omega
+  obtain rfl := z3 (.inr (by omega))
   rw [n2, n1] at a3
   rw [n1] at a2 k2
   rw [n2, n1] at k3
-  have b2 := v2 hbN (fresh kb wb) (by rw [hb]; exact a1)
-  have c3 := v3 hxN (fresh kx wx) (by rw [x']; exact a2)
+  have b2 := v2 hbN { fresh kb wb with next := nx1 } (by rw [hb]; exact a1)
+  have c3 := v3 hxN { fresh kx wx with next := nx2 } (by rw [x']; exact a2)
   refine ⟨hb, x', e', by omega, ?_, ?_, a3, ?_, ?_, ?_, fun j hj hjp => ?_, fun hp a ha => ?_⟩
   · rw [k3 _ (by omega) (by omega), ← hb]; exact b2
   · rw [← x']; exact c3
@@ -99,7 +109,7 @@ theorem push_three {p p1 p2 p3 p4 p5 p6 : Prod'} {first prev b x e f1 f2 f3 : U3
   · have f2e : f2 = f1 := by rw [g2, if_neg f1N]
     rw [g3, f2e, if_neg f1N, g1]
   · rw [k3 j (by omega) (by omega), k2 j (by omega) (by omega), k1 j hj hjp]
-  · have hlt := hprev.resolve_left hp
+  · have hlt : prev.val < p.steps.val.length := (List.getElem?_eq_some_iff.mp ha).1
     rw [k3 _ (by omega) (by omega), k2 _ (by omega) (by omega)]
     exact v1 hp a ha
 

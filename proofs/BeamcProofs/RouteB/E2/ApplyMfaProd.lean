@@ -318,7 +318,6 @@ steps, linked in a row from `prev`: the `B_CALL_BIF` barrier, the frame exit's r
 (`frame_exit_writes`), and the `End` that returns `rets[0]`. -/
 theorem one_op_applyMfaPacked_tail {func k0 : Std.U32}
     (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func)
-    (hprev : prev = opt_verify.seg.NONE ∨ prev.val < p.steps.val.length)
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc func k0) pos sp start on_path
       first prev sub = ok (.Ok .Done, p', ar', sp', on', first', prev', sub')) :
     ∃ a1 k m f n, p.ri.args.val[1]? = some a1 ∧
@@ -530,7 +529,7 @@ theorem one_op_applyMfaPacked_tail {func k0 : Std.U32}
   subst e0 es e10 e11 e12
   obtain ⟨c1, c2, c3, c4, c5, c6, c7, c8, -, c10, c11, c12⟩ :=
     SegprodTrace.push_three
-      (p := { p with resolved := some (m, f, n), resolver_pos := pos }) hprev hp1 hl1 hp3 hl2 hp5 hl3
+      (p := { p with resolved := some (m, f, n), resolver_pos := pos }) hp1 hl1 hp3 hl2 hp5 hl3
   exact ⟨a1, k, m, f, n, vidx_some ha1, hk, const_before_sound hk, dec, htb,
     admitted_builtin_ok hab, by rw [← hi8v]; exact hop, hsp, rfl, args, imm, roots, ws, wx, vs, r8,
     nd, v, b, x, e, ar1, ar2, ar3, ar4, hx, two_val himm, vidx_some hr8, hws, hroots, hwx, hnd, hv,
