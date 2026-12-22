@@ -246,7 +246,7 @@ theorem record_family_outcomes : RecordOutcomes := by
           (nextOf (List.cons.inj e).2) process moves
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, e⟩ := LiftRecordDecode.lower_update_record op args low
         exact update_record_decoded setting codeFits site uncaught linked stopAt within found
-          op args below xNarrow
+          op args below xNarrow low head image fetched
           (nextOf (List.cons.inj e).2) process moves
   · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
     rw [family] at jumpFamily
