@@ -61,7 +61,7 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     (al : BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch)
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar))
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
-    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es) :
+    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es) :
     ∃ (σ1 : State World) (tr1 : BeamcProofs.Spec.Trace),
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = [] ∧ AtBarrier X.f X.base σ1 ∧ ProcKeep σs σ1 ∧

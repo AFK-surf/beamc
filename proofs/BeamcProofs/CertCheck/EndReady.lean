@@ -903,7 +903,7 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     (lk : X.LinkOk) (lf : X.LitFacts)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) .Term w v →
       valLane v = .Term)
-    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es) : False := by
+    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es) : False := by
   obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e, hs, hwalk, hte, hp, -⟩ := src_walk_end hA
   obtain rfl := hte.of_iter ht hpc hsg hi
   -- the src walk exits with `Unreachable`

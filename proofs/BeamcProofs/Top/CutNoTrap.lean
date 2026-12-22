@@ -47,7 +47,7 @@ theorem fnFacts_of {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCor
     (hW : CallsOf (P.X g) target (P.W g)) (ops : P.prog.funcs[g]? = some (P.W g).mf.ops.val)
     (link : (P.X g).LinkOk) (lits : (P.X g).LitFacts)
     (stat : ∀ Es : Env, EnvTyped (P.X g).f Es → Es.literal = (P.X g).link.literal →
-      Es.names = (P.X g).names.names → Statics (P.X g) Es) : FnFacts P g where
+      (P.X g).SrcNames Es → Statics (P.X g) Es) : FnFacts P g where
   func := by rw [hX]; rfl
   prog := by rw [hX, hprog]; rfl
   code := ops

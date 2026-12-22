@@ -205,7 +205,7 @@ theorem no_trap_call (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     (ends : ∀ hs : ci.val < X.segs.val.length, BeamcProofs.CertCheck.SegprodTrace.EndsInv (W.C ci)
       X.segs.val[ci.val].steps.val X.segs.val[ci.val].ends.val)
     (lk : X.LinkOk) (lf : X.LitFacts)
-    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es) :
+    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es) :
     ∀ cl, W.C ci y.2.2.1.step.val = some cl → cl.op ≠ .Trap := by
   intro cl hc hct
   have hpcT : TgtPc X W pin ci σt y := by
@@ -262,7 +262,7 @@ theorem no_trap_here (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     (ends : ∀ hs : ci.val < X.segs.val.length, BeamcProofs.CertCheck.SegprodTrace.EndsInv (W.C ci)
       X.segs.val[ci.val].steps.val X.segs.val[ci.val].ends.val)
     (lk : X.LinkOk) (lf : X.LitFacts)
-    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es)
+    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
     (notEdge : ∀ c d, W.C ci y.2.2.1.step.val = some c → ¬ EdgeAt W c σt d y) :
     X.prog.opAt σt.func σt.m.pc ≠ some .Trap := by
   intro hop

@@ -358,7 +358,7 @@ abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usi
       psS.next_pair.val = psT.bars.val.length ∧
       σs.currentModule = X.m ∧ σs.frame.point.pc = blockPc X.f X.base b + k ∧
       BeamcProofs.SsaSym.Ext.EnvDenote (absArena arS) Es X.f X.entry psS σs.frame.regs (b, k) ∧
-      EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
+      EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
       (ValLinkV arS arS vn Es ∧ VnIn arS vn) ∧
       BeamcProofs.CertCheck.PendPin.PendVal pw arS psT vn Es ∧
       BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧

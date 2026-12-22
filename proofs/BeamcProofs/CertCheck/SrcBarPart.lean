@@ -62,7 +62,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
     (al : BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch)
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar))
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
-    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es)
+    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
     (sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, X.f.blocks.val[b]? = some sb →
       BeamcCore.Opt.ssa.SsaInstr.Send dst dest msg reds ∈ sb.instrs.val →
       (valType X.f msg).map valTypeCode = (valType X.f dst).map valTypeCode)
@@ -93,7 +93,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
         ok (.Exit ts, ar', ps1, w') → ps1.next_pair.val = z.2.1.next_pair.val + 1 →
       z.2.1.next_pair.val = psT.bars.val.length →
       ∀ (Es : Env) (σ1 : State World) (tr1 : BeamcProofs.Spec.Trace),
-      EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names →
+      EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es →
       ValLinkV z.1 z.1 vn Es → VnIn z.1 vn → PendVal pw z.1 psT vn Es →
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 →
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = [] →
@@ -158,7 +158,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       (gone arS0 psS0 wS0 hs hpx x' b' sb bu fr z arm ts ar' ps1 w' m fn args h1 h2 hidx hterm hst hnp1 hn Es σ1 tr1
         envT hlit hnames link' vin' (pend.of_push gz rfl fun _ hb => hb) st1 er1 at1))
   exact .inl (srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 hs
-    sendT S h1 h2 hstep hl hq hn at1 link' vin'
+    sendT S hnames h1 h2 hstep hl hq hn at1 link' vin'
     (pend.of_push gz rfl fun _ hb => hb) (own hpx sb bu fr z z' hstep hq hsb)
     (land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn))
 

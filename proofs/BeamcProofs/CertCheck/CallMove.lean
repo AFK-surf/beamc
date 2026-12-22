@@ -101,7 +101,7 @@ structure CallStat (X : CutCtx World) : Prop where
   lf : X.LitFacts
   heap : X.abi.heap_reg = ssa_sym.sym.NONE
   fwd : ∀ (ci : Nat) (h : ci < X.segs.val.length), SegFwd X.segs.val[ci]
-  stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es
+  stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es
   sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, X.f.blocks.val[b]? = some sb →
     BeamcCore.Opt.ssa.SsaInstr.Send dst dest msg reds ∈ sb.instrs.val →
     (valType X.f msg).map valTypeCode = (valType X.f dst).map valTypeCode

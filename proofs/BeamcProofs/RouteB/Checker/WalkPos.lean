@@ -124,7 +124,7 @@ structure FnFacts (P : WProg World) (g : Nat) : Prop where
   link : (P.X g).LinkOk
   lits : (P.X g).LitFacts
   stat : ∀ Es : Env, EnvTyped (P.X g).f Es → Es.literal = (P.X g).link.literal →
-    Es.names = (P.X g).names.names → Statics (P.X g) Es
+    (P.X g).SrcNames Es → Statics (P.X g) Es
 
 /-- The prophecies are read by none of them. -/
 theorem FnFacts.withProph {P : WProg World} {g : Nat} (h : FnFacts P g) (cm ma pw) :

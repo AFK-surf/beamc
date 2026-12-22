@@ -267,7 +267,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     (envT : EnvTyped X.f Es) (src : SrcFreshNone Es) (link : ValLinkV arS0 arF vn Es)
     {yl : Nat} (hH : HeapRegFrom ar st) (hA : AllocAbove Zn yl st) (hhr : st.heap_reg = X.abi.heap_reg)
     (al8 : X.abi.heap_reg ≠ ssa_sym.sym.NONE → (RT.reg X.abi.heap_reg.val).toNat % 8 = 0)
-    (stab : ∀ a, yl ≤ a → a + 8 ≤ (RT.reg X.abi.heap_reg.val).toNat →
+    (stab : X.abi.heap_reg ≠ ssa_sym.sym.NONE → ∀ a, yl ≤ a → a + 8 ≤ (RT.reg X.abi.heap_reg.val).toNat →
       hv.stable a = BeamcProofs.Sim.Memory.words RT.mem a) :
     ∃ E ρ, EndVal X Es hv RT ma npin entryCsr st4 arF psE E ρ := by
   have hs := er.step.1
@@ -360,7 +360,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     hreg := fun a h1 h2 => by
       rw [eh0] at h1
       rw [ehp, ← hreg] at h2
-      rw [stab a (le_trans low h1) h2, hMr'] }
+      rw [stab hn a (le_trans low h1) h2, hMr'] }
   exact BeamcProofs.RouteB.Checker.AllocWord.AllocWordSoundThm C a a1 v w work work1 run ne fr x hx
 
 end BeamcProofs.CertCheck.CutWalk
