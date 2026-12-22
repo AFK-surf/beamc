@@ -65,9 +65,9 @@ theorem next_call (sf : SegFwd s) : ∃ c', W.C ci y'.2.2.1.step.val = some c' �
   obtain ⟨c', hc', hf, -⟩ := event_follows I ⟨a, S.at_, S.next⟩ hne S.call
   exact ⟨c', hc', hf, by rw [S.next]; exact (sf _ _ S.at_).1 (.inl S.plain)⟩
 
-/-- **A runtime call or a compiled function's call with an event step** hands the step back, or is a tail call's
-resolver. -/
-theorem rt_step (ne : NoErr (W.C ci))
+omit S I in
+/-- **A runtime call or a compiled function's call** hands its step back, or is a tail call's resolver. -/
+theorem rt_answer {j : Nat} (hc : W.C ci j = some c) (ne : NoErr (W.C ci))
     (ops : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
       ∃ f n, c.op = .CallFunc f n) :
     (∃ kind ws, c.r = .Ok (.Step kind ws)) ∨
@@ -75,7 +75,7 @@ theorem rt_step (ne : NoErr (W.C ci))
   cases hr : c.r with
   | Err e =>
     exfalso
-    have e0 := ne _ _ _ S.call hr
+    have e0 := ne _ _ _ hc hr
     have h := c.eq
     rcases ops with ⟨sym, k, hop, hs⟩ | ⟨n, hop⟩ | ⟨f, n, hop⟩ <;> rw [hop] at h
     · exact one_op_nz_CallRt hs h _ hr e0
@@ -126,6 +126,14 @@ theorem rt_step (ne : NoErr (W.C ci))
         · rw [n2]
           exact ht2
         · exact (one_op_native_absurd ht1 ht2 n1 n2 (by omega) e).elim
+
+/-- `rt_answer` at an event step. -/
+theorem rt_step (ne : NoErr (W.C ci))
+    (ops : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
+      ∃ f n, c.op = .CallFunc f n) :
+    (∃ kind ws, c.r = .Ok (.Step kind ws)) ∨
+      c.r = .Ok .Done ∧ ∃ f n, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f ∧ c.op = .CallFunc f n :=
+  rt_answer S.call ne ops
 
 omit S I in
 /-- **A resolver's call that ended the walk is a tail call's** (`TailRes`), with the ops it read. -/

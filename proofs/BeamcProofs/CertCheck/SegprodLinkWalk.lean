@@ -775,11 +775,16 @@ abbrev LinkAt (p0 : mach_verify.segprod.Prod) (C : Nat → Option (Call mf sigs 
 def Ent (C : Nat → Option (Call mf sigs atoms)) (c : Call mf sigs atoms) (i : U32) : Prop :=
   ∀ c', C i.val = some c' → c' ≠ c → i.val = c'.pB.steps.val.length
 
-/-- `Ent` of step `a`'s `next` and of its branch's arms. -/
+/-- A link to step `i` enters its call at the call's first step, also from a step of the same call. -/
+def First (C : Nat → Option (Call mf sigs atoms)) (i : U32) : Prop :=
+  ∀ c', C i.val = some c' → i.val = c'.pB.steps.val.length
+
+/-- `Ent` of step `a`'s `next` and of its branch's taken arm (a stub is pushed by the `Jcc` itself), `First` of its
+other arm (every one is a task's first step). -/
 abbrev EntAt (C : Nat → Option (Call mf sigs atoms)) (c : Call mf sigs atoms) (a : SymStep) : Prop :=
   (a.next ≠ opt_verify.seg.NONE → Ent C c a.next) ∧
   (∀ cd th el, a.kind = .Branch cd th el →
-    (th ≠ opt_verify.seg.NONE → Ent C c th) ∧ (el ≠ opt_verify.seg.NONE → Ent C c el))
+    (th ≠ opt_verify.seg.NONE → Ent C c th) ∧ (el ≠ opt_verify.seg.NONE → First C el))
 
 /-- Step `j` of call `c` has a later step of `c`, one the call pushed itself or the walk right after it. -/
 def Inner (c : Call mf sigs atoms) (j : Nat) : Prop :=
@@ -959,6 +964,16 @@ theorem Ent.ext {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf si
   cases h
   exact e _ h1 hne
 
+/-- `First` of an assigned step transfers to an extended assignment. -/
+theorem First.ext {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf sigs atoms)}
+    (I : Inv mf sigs atoms p0 steps ar C) {lo hi : Nat} (hlo : steps.length ≤ lo)
+    {c c1 : Call mf sigs atoms} {i : U32} (h1 : C i.val = some c1) (e : First C i) :
+    First (extC C lo hi c) i := by
+  intro c' h
+  rw [extC_old (by have := I.lt h1; omega) h1] at h
+  cases h
+  exact e _ h1
+
 /-- `EntAt` of an old step transfers to an extended assignment. -/
 theorem EntAt.ext {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf sigs atoms)}
     (I : Inv mf sigs atoms p0 steps ar C) {lo hi : Nat} (hlo : steps.length ≤ lo)
@@ -970,7 +985,7 @@ theorem EntAt.ext {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf 
   · obtain ⟨c', h, -⟩ := (l.2 cd th el hk).1 ht
     exact Ent.ext I hlo h ((e.2 cd th el hk).1 ht)
   · obtain ⟨c', h, -⟩ := (l.2 cd th el hk).2 he
-    exact Ent.ext I hlo h ((e.2 cd th el hk).2 he)
+    exact First.ext I hlo h ((e.2 cd th el hk).2 he)
 
 /-- **`Inv.ent` after a call**: a call links the pending step to its first step (`Good.old`);
 its own steps link within the call. -/
@@ -1361,7 +1376,7 @@ theorem inv_setArm {p p' : Prod'} {ar : XA} {C : Nat → Option (Call mf sigs at
     {th : Bool} {tgt : U32}
     (I : Inv mf sigs atoms p0 p.steps.val ar C) (h : mach_verify.segprod.set_arm p b th tgt = ok p')
     (fol : tgt ≠ opt_verify.seg.NONE →
-      ∃ c0 c1, C b.val = some c0 ∧ C tgt.val = some c1 ∧ ArmFollows p0 c0 th c1 ∧ Ent C c0 tgt) :
+      ∃ c0 c1, C b.val = some c0 ∧ C tgt.val = some c1 ∧ ArmFollows p0 c0 th c1 ∧ First C tgt) :
     Inv mf sigs atoms p0 p'.steps.val ar C := by
   rcases set_arm_ok h with e | ⟨hlt, cond, t, e0, hk, hs⟩
   · rw [e]; exact I
@@ -1389,7 +1404,7 @@ theorem inv_setArm {p p' : Prod'} {ar : XA} {C : Nat → Option (Call mf sigs at
         refine ⟨en0.1, fun cd th' el' hk' => ?_⟩
         simp only [opt_verify.seg.StepKind.Branch.injEq] at hk'
         obtain ⟨rfl, rfl, rfl⟩ := hk'
-        have en' : tgt ≠ opt_verify.seg.NONE → Ent C c0 tgt := by
+        have en' : tgt ≠ opt_verify.seg.NONE → First C tgt := by
           intro hne
           obtain ⟨c0', c1, h0, -, -, en⟩ := fol hne
           rw [hC] at h0
@@ -1399,7 +1414,7 @@ theorem inv_setArm {p p' : Prod'} {ar : XA} {C : Nat → Option (Call mf sigs at
         · simp only [Bool.false_eq_true, ↓reduceIte]
           exact ⟨en2.1, en'⟩
         · simp only [↓reduceIte]
-          exact ⟨en', en2.2⟩
+          exact ⟨fun hne c' h _ => en' hne c' h, en2.2⟩
       · rw [List.getElem?_set_ne (Ne.symm hjv)] at ha
         exact I.ent j a c0 ha hC
     by_cases hjv : j = b.val
@@ -2309,7 +2324,7 @@ theorem run_tasks_body_link {st0 : Usize} {st : Pt} {p : Prod'} {ar : XA}
           refine ⟨⟨C1, inv_setArm I1 hp3 (fun hne => ?_), hlen2, hstack, hroot1,
             en1.step (set_arm_ext hp3) fun _ _ h => .inl h, fun _ => nz1 fun _ h => by cases h⟩, rs1.congr k3.res⟩
           obtain ⟨c1, h1, ⟨a, sa⟩, te, -⟩ := fs first rfl hne
-          refine ⟨c0, c1, h0, h1, .inr ⟨_, ae, a, sa (tsome hfix).2.1⟩, fun c' h _ => ?_⟩
+          refine ⟨c0, c1, h0, h1, .inr ⟨_, ae, a, sa (tsome hfix).2.1⟩, fun c' h => ?_⟩
           rw [h1] at h
           cases h
           exact te

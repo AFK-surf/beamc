@@ -834,7 +834,7 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
       have hn : y'.2.2.1.step = el := by simpa using next
       rw [hn]
       obtain ⟨c', h1, h2⟩ := l2.2 arms.2.1
-      exact ⟨c', h1, h2, e2.2 arms.2.1 c' h1, arms.2.2⟩
+      exact ⟨c', h1, h2, fun _ => e2.2 arms.2.1 c' h1, arms.2.2⟩
     | true =>
       have hn : y'.2.2.1.step = th := by simpa using next
       rw [hn]

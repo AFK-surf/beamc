@@ -590,7 +590,8 @@ def WContract {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
   | some (.resume g c ch) =>
       WCut.resume g c ch ∈ resumes P ∧
       ∃ k0 eC pin ks, R.Trav g c k0 ch.length k ∧
-          EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch (fun _ => 0)) ch.length k ∧ Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
+        EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch (fun _ => 0)) ch.length k ∧
+        Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
           (shiftCh ch (fun _ => 0)) ch.length σs (R.T.st k.1) ∧ Stack ks σs (R.T.st k.1)
   | some (.unwind L) => L ∈ P.ulens ∧ P.unw L 0 σs (R.T.st k.1)
   | none => False

@@ -56,7 +56,9 @@ macro "nz_leaf" : tactic => `(tactic| (
     | (have e := Result.ok_injective h
        subst e)
   first
-    | exact fun _ h0 => by cases h0
+    | (intro _ h0
+       cases h0
+       done)
     | exact ErrNZ.residual (by assumption) (by assumption) (by assumption)
     | assumption
     | (refine errNZ_err fun h0 => ?_
@@ -215,7 +217,7 @@ theorem one_op_nz_GrowStack {n}
   simp only at h
   nz_auto
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- A refused `CallFunc`. -/
 theorem one_op_nz_CallFunc {f n}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc f n) pos sp start onPath first prev sub =
