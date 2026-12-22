@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.BootGlue
 import BeamcProofs.CertCheck.Witness
 import BeamcProofs.CertCheck.Inv0Witness
+import BeamcProofs.Sim.MachToIsa.AbiReal
 
 /-!
 # R10 witness for the boot: the entry contract of `max(a, b)`
@@ -198,6 +199,7 @@ def Xmax (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
   arch := arch
   prog := prog
   tbl := tbl
+  mabi := BeamcProofs.Sim.F0.AbiWitness.abiReal
   litAddr := fun _ => none
 
 /-- The arguments the boot registers hold. -/

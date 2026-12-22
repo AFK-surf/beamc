@@ -145,6 +145,9 @@ structure CutCtx (World : Type) where
   /-- The runtime-call table of the linked image: the one `ProgOfImage` binds with `prog` (its
   thunks are the certified ones, `EncodeVerifyRelocs.certified_rt_symbol_true`). -/
   tbl : BeamcProofs.Sim.MachEv.AbiTable World
+  /-- The machine's ABI (`MachEv.Abi`): the `ctx` field offsets the walk's zones are read at
+  (`ZonesIn`) and a resolver's result (`seen`). The run is over this ABI. -/
+  mabi : BeamcProofs.Sim.MachEv.Abi
   /-- **The literal table's link addresses** (BOOT-LITERAL, lead 12-19 00:48): `litAddr n` is the
   word `LeaSym r (.Literal n)` puts in `r`, the linked data address of literal `n`'s symbol (B3's
   `Top/LitValue.litAddr link prog n` at the composition; a bare function here so `CertCheck/` does
