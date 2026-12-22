@@ -101,7 +101,7 @@ theorem OkBelow.lits {q q' : certcheck_mach.path_check.P} {e : Nat} (hl : q'.lit
 
 /-! ## Growth of the arena -/
 
-theorem wArena_get (pre : a.nodes.val <+: a'.nodes.val) {i : Nat} (hi : i < a.nodes.val.length) :
+theorem wArena_old (pre : a.nodes.val <+: a'.nodes.val) {i : Nat} (hi : i < a.nodes.val.length) :
     (wArena a')[i]? = (wArena a)[i]? := by
   obtain ⟨t, ht⟩ := pre
   simp only [wArena, List.getElem?_map, ← ht, List.getElem?_append_left hi]
@@ -125,7 +125,7 @@ theorem reaches_pre (pre : a.nodes.val <+: a'.nodes.val) (k : KidsIn a)
   | tail _ hk ih =>
     obtain ⟨w, hw, hv, kk, hkk, rfl⟩ := hk
     rcases ih with ⟨hb, rb⟩ | hnone
-    · rw [wArena_get pre hb] at hw
+    · rw [wArena_old pre hb] at hw
       by_cases hn : kk = ssa_sym.sym.NONE
       · right
         subst hn
@@ -145,7 +145,7 @@ theorem LiveSub.pre (pre : a.nodes.val <+: a'.nodes.val) (k : KidsIn a)
     LiveSub (extEnv E a.nodes.val.length) a' r := by
   intro z hz hzv
   rcases reaches_pre pre k bd hr hz with ⟨zl, rz⟩ | hn
-  · rw [wArena_get pre zl] at hzv
+  · rw [wArena_old pre zl] at hzv
     exact ⟨h z rz hzv, zl⟩
   · rw [hn] at hzv; cases hzv
 
