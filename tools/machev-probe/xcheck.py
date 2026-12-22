@@ -3,6 +3,7 @@
 caller, and every decidable clause of BootEnteredCore / ExportBoot.entered_* that failed.
 usage: xcheck.py xentry.jsonl [--expect caller,...] [--expect-layout] [--expect-heap] [--funtab funtab.json]
                  [--expect-mbox] [--expect-mbox-order caller] [--expect-tables] [--expect-tables-used] [--expect-starts]
+                 [--expect-calls module]
     With --expect-heap an entry whose heap clauses were not read, or read and not decided, is exit 1.
     exit 3 when a clause failed (report mode turns 3 into a warning); exit 1 when the probe failed,
     and, with --expect-mbox, when no non-empty mailbox was decided or one was failed, undecided or
@@ -11,7 +12,9 @@ usage: xcheck.py xentry.jsonl [--expect caller,...] [--expect-layout] [--expect-
     the first entry, exit 1 when the first entry's counts were not read; --expect-tables-used: exit 1
     too when no later entry has an ETS table and a persistent term (counts read at a wrong place).
     With --expect-starts exit 4 when an entry was made by another caller than the three META-LOAD lists,
-    exit 1 when an entry's arity is not in the symbols or a closure's image row could not be decided."""
+    exit 1 when an entry's arity is not in the symbols or a closure's image row could not be decided.
+    With --expect-calls m (ExportBoot.nonempty, xspawn.py) exit 4 unless each of m:a0/0 .. m:a255/255 was
+    entered once, by a spawn, with an empty mailbox and every clause held."""
 import collections, json, sys
 
 rows = [json.loads(l) for l in open(sys.argv[1])]
@@ -126,6 +129,21 @@ if "--expect-starts" in sys.argv:
     if unknown:
         print("starts: the arguments of %d entries were not read" % len(unknown))
         sys.exit(1)
+if "--expect-calls" in sys.argv:
+    # ExportBoot.nonempty: a start for every arity up to maxEntryArgs, and the state is one of `entered`
+    mod = sys.argv[sys.argv.index("--expect-calls") + 1]
+    wrong = []
+    for n in range(256):
+        name = "beamx.%s.a%d" % (mod, n)
+        rs = [r for r in ok if r["entry"].split(" + ")[0] == name]
+        if len(rs) != 1 or rs[0]["arity"] != n or len(rs[0]["x"]) != n or "beamrt_process_trampoline" not in rs[0]["caller"]:
+            wrong.append("a%d entered %d times%s" % (n, len(rs), "".join(", with %s arguments via %s" % (r["arity"], r["caller"]) for r in rs)))
+        elif rs[0].get("mbox_len") != 0 or not all(v is True for v in rs[0]["checks"].values()):
+            wrong.append("a%d: mailbox %s, not held: %s" % (n, rs[0].get("mbox_len"), ", ".join(c for c, v in rs[0]["checks"].items() if v is not True)))
+    print("- calls of the boot promise (%s:a0/0 .. a255/255): entered as promised %d of 256" % (mod, 256 - len(wrong)))
+    if wrong:
+        print("## calls: %s" % "; ".join(wrong[:5]))
+        sys.exit(4)
 # Probe errors, no entry at all, or an expected caller with no entry: the probe failed (1), not a
 # clause (3), so report mode does not turn it into a warning.
 missing = [c for c in EXPECT if not any(c in k for k in callers)]
