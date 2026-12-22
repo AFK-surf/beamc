@@ -355,6 +355,37 @@ def pid_check(e, stats, add_fail):
     if a != b:
         add_fail("C27 RowSat pid", "Process id %#x at the entry, %#x at the return" % (a, b))
 
+def stack_check(e, stats, add_fail):
+    """C33 (RowSat's `s'.stackTop = s.stackTop` and `s'.stackLo = s.stackLo`, U-RT-CALLS): the
+    bounds of the process's stack, Process.stack_hi and Process.stack_lo + 8 * CTX_X_EXTRA_COUNT
+    (the model's stackTop and stackLo, as xprobe.py reads them at the first entry), are the same at
+    the return of every probed call that returns as at its entry. The process's SP lies between them
+    at both ends: they are the bounds of the stack the call runs on, not some other two words. It is
+    the SP register, except where the probe stops in a helper's Rust body, which runs on the
+    scheduler's stack: there it is the SP the thunk saved (`ctx.saved_sp`). Which of the two is
+    decided by the place (the helper was called from a runtime thunk, `thunk_ra`, or returns into
+    one, `site`), never by the value. Undecided without the layout or when a word is not read."""
+    a, b = (e.get("pre") or {}), (e.get("post") or {})
+    sa, sb = a.get("stk") or [None], b.get("stk") or [None]
+    if None in sa or None in sb:
+        stats[(e["callee"], "c33-undecided")] += 1
+        return
+    stats[(e["callee"], "c33")] += 1
+    ra, rb = a.get("rt") or {}, b.get("rt") or {}
+    if None not in (ra.get("context_switches"), rb.get("context_switches")) and rb["context_switches"] > ra["context_switches"]:
+        stats[(e["callee"], "c33-switched")] += 1
+    for i, name in ((0, "stackLo"), (1, "stackTop")):
+        if sa[i] != sb[i]:
+            add_fail("C33 GATE RowSat %s" % name, "Process.%s %#x at the entry, %#x at the return" % (
+                ("stack_lo", "stack_hi")[i], sa[i], sb[i]))
+    body = e.get("site", "").startswith("beamrt_")
+    for when, (lo, hi, saved), s in (("entry", sa, a), ("return", sb, b)):
+        off = body or "thunk_ra" in s
+        stats[(e["callee"], "c33-saved-sp")] += off
+        sp = saved if off else s["regs"]["rsp"]
+        if not lo + 8 * 240 <= sp < hi:
+            add_fail("C33 GATE SP in the stack", "%s %#x at the %s outside [%#x, %#x)" % ("ctx.saved_sp" if off else "SP", sp, when, lo + 8 * 240, hi))
+
 def xextra_check(e, stats, add_fail, buf_roots=0, apply_unwrap=False):
     """C22 (XEXTRA-PIN-PROBE, RowSat's XExtraPlaced / buffer frame): at the call and at its return
     `ctx.x_extra + 8 * 240` is stackLo (= Process.stack_lo + 8 * CTX_X_EXTRA_COUNT, so x_extra =
@@ -1531,6 +1562,7 @@ def main():
                 c30_check(c30e["lit"], e["post"].get("regions"), e["post"].get("off"), stats,
                           lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)), e["callee"])
             pid_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            stack_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             # rt.ApplyMfa roots x_extra[0..Arity-16) (liveX = Arity, `rowOf`), like applyMfaPacked; an
             # erlang:apply/2,3 it unwraps writes the target's arguments (C22's apply_unwrap)
             fi22 = e["pre"].get("fun_in") or {}
@@ -1573,6 +1605,7 @@ def main():
         if c30e is not None:
             c30_check(c30e["lit"], e["post"].get("regions"), e["post"].get("off"), stats, fail, e["callee"])
         pid_check(e, stats, fail)
+        stack_check(e, stats, fail)
         # the row's buffer roots: liveX past xRegs (applyMfaPacked: the packed arity, bits 32..47 of
         # argument 1, as C8 below; every other row with a model row has liveX 0)
         lx22 = (a[args[1]] >> 32) & 0xFFFF if row.get("liveXAtArity3", 0) == 3 else 0
@@ -2031,6 +2064,13 @@ def main():
     if ("--entity-rows" in sys.argv and (not g31("c31-bins") or g31("c31-undecided"))) or \
             ("--static-bins" in sys.argv and (not g31("c31-static") or g31("c31-undecided"))):
         print("C31 not observed: probe error (binaries %d, static %d, undecided returns %d)" % (g31("c31-bins"), g31("c31-static"), g31("c31-undecided")))
+    # C33 (RowSat's stackTop / stackLo): sfrows must check a stack growth and a call its process was
+    # switched out in (the two that could move a stack), with no return undecided, else a probe error
+    grown = stats[("grow", "c33")]
+    print("- C33 RowSat stackTop / stackLo kept: returns checked %d (undecided %d), of them stack growths %d, calls the process was switched out in %d; SP read from ctx.saved_sp %d times (in a helper's body); failures %d" % (
+        g31("c33"), g31("c33-undecided"), grown, g31("c33-switched"), g31("c33-saved-sp"), sum(len(v) for k, v in fails.items() if k[1].startswith("C33"))))
+    if "--entity-rows" in sys.argv and (not grown or not g31("c33-switched") or g31("c33-undecided")):
+        print("C33 not observed: probe error (stack growths %d, calls switched out in %d, undecided returns %d)" % (grown, g31("c33-switched"), g31("c33-undecided")))
     # C29 (U-RT-BIFCMP): every BifCmp call decided against compareTerm / exactEq where the model
     # defines it; the run must decide each answer (lt, eq, gt; equal, not equal) on both paths of
     # the thunk, or C29 is a probe error (run.sh), never an empty green

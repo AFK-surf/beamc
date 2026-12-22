@@ -44,6 +44,7 @@ python3 "$here/test_c30_check.py"
 python3 "$here/test_c31_check.py"
 python3 "$here/test_linkimage_check.py"
 python3 "$here/test_c32_check.py"
+python3 "$here/test_c33_check.py"
 # C28: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
 python3 "$here/nc_rows.py" || exit 2
 beamc=$target/release/beamc
@@ -157,6 +158,11 @@ case "$mw" in
   4) echo "::error title=MachEv row check::C32: a map argument or result is not well formed (U-RT-MAP), see mapwf.txt"; exit 4;;
   *) echo "::error title=MachEv row check::C32 not decided (mapwf.py status $mw), see mapwf.txt"; exit 2;;
 esac
+# C33 (RowSat's stack bounds): a growth and a switched-out call checked, no return undecided
+if grep -q "C33 not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::$(grep -o 'C33 not observed: .*' "$out/check.txt")"
+  exit 2
+fi
 # C31 (U-RT-SEPARATED): off-heap binaries checked, no return undecided
 if grep -q "C31 not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::$(grep -o 'C31 not observed: .*' "$out/check.txt")"

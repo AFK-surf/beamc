@@ -103,6 +103,10 @@ def snap():
             out["pid"] = rd64(r["r15"] + LAYOUT["id"])
             # F1 (R-RT-FETCH-LOCAL): fetch_signals calls on this process so far (C12Fetch counts)
             out["fetches"] = c12_fetches.get(out["pid"], 0)
+    # C33 (RowSat's stackTop / stackLo): the process's stack reservation at every entry and return,
+    # and the SP its thunk saved
+    if LAYOUT is not None and "stack_hi" in LAYOUT:
+        out["stk"] = [rd64(r["r15"] + LAYOUT["stack_lo"]), rd64(r["r15"] + LAYOUT["stack_hi"]), rd64(r["r15"] + CTXOFF["savedSp"])]
     return out
 
 def where(pc):
