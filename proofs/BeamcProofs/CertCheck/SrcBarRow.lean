@@ -1,6 +1,8 @@
 import BeamcProofs.CertCheck.BarrierReady
 import BeamcProofs.CertCheck.BarStepOnce
 import BeamcProofs.CertCheck.AliveStep
+import BeamcProofs.CertCheck.PairedDisj
+import BeamcProofs.CertCheck.PendFreeStart
 import BeamcProofs.SsaSym.SrcBarDenote
 
 /-!
@@ -25,7 +27,7 @@ open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.Walk (Facts)
 open BeamcProofs.CertCheck.WalkRecord
 open BeamcProofs.CertCheck.AliveStep (barrier_alive)
-open BeamcProofs.CertCheck.PendPin (Pend PendVal Rets)
+open BeamcProofs.CertCheck.PendPin (Pend PendVal Rets ValAt)
 open BeamcProofs.CertCheck.ArmsReach (ArmRun)
 open BeamcProofs.CertCheck.BarStepOnce (SegFwd barStep_once)
 open BeamcProofs.RouteB.Checker.MachInv (wArena)
@@ -119,7 +121,8 @@ theorem bars_grow (R : BeamcProofs.SsaSym.W.Reads) {s : opt_verify.seg.Segment} 
 
 set_option maxHeartbeats 1000000 in
 /-- **A barrier's result that is a value's leaf is pending until the walk passes the barrier**: for the
-barrier the walk of `TgtAt` stops at, in any arena past the one the src walk starts from. A new result is
+barrier the walk of `TgtAt` stops at, in any arena past the one the src walk starts from. The event passes it:
+it is not pending after it (one pairing entry has it, `paired_results_disj`). A new result is
 `Fresh`; the others are the paired values of the barrier's `bar_res` entry. -/
 theorem tgt_bar_pend (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCtx World}
     {pi ci : Std.Usize}
@@ -143,7 +146,8 @@ theorem tgt_bar_pend (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
     ∃ res : alloc.vec.Vec Std.U32, psS0.bars.val[psT.bars.val.length]? =
         some { step, op, imm, args, results := res, epoch := st.epoch } ∧
       ∀ t ∈ res.val, ∀ {aS : BeamcCore.Opt.ssa_sym.sym.Arena}, arS0.nodes.val <+: aS.nodes.val →
-        ∀ v, aS.nodes.val[t.val]? = some (.Val v) → Pend psT t.val := by
+        ∀ v, aS.nodes.val[t.val]? = some (.Val v) →
+          Pend psT t.val ∧ ¬ Pend ps' t.val ∧ ValAt ar t.val v.val := by
   obtain ⟨vals, ar1, res, nw, prev, hv, l1, g1, -, -, -, hb1⟩ := barrier_alive gcG.2 hte
   -- the src walk's record has this very barrier
   obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, -, -, -⟩ := tgt_rest R ht (iter_running hi) hs
@@ -164,14 +168,33 @@ theorem tgt_bar_pend (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
   · rcases hv with h0 | ⟨e, he, hes, rfl⟩
     · rw [h0] at hin; cases hin
     · unfold TgtAt at ht
-      obtain ⟨_, _, _, w1, ar3, st0', env, rd, ar4, br, bf, trs, al, -, -, -, -, -, hw⟩ := ht
+      obtain ⟨_, _, _, w1, ar3, st0', env, rd, ar4, br, bf, trs, al, -, -, hpr, -, -, hw⟩ := ht
       obtain ⟨_, _, crun⟩ := ct
       have c0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
           { step := 0#u32, choice := 0#u32 } tr := by
         unfold CurRun
         simpa [BeamcProofs.Ssa.deref_val] using crun
-      exact ⟨e, he, fun b hb hbs => barStep_once sf (WalkRun.iter hw hi) rfl c0 rfl b hb (hbs.trans hes),
-        t, hin, rfl⟩
+      have no4 : ar4.overflow = false :=
+        BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
+          (walkRun_grow R gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)) no2
+      refine ⟨⟨e, he, fun b hb hbs => barStep_once sf (WalkRun.iter hw hi) rfl c0 rfl b hb (hbs.trans hes),
+        t, hin, rfl⟩, ?_, ?_⟩
+      · rintro ⟨e', he', hn, u, hu, hut⟩
+        obtain rfl : u = t := UScalar.eq_of_val_eq hut
+        rw [BeamcProofs.CertCheck.ResVal.tgtEvent_barRes hte] at he'
+        have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
+        obtain rfl := BeamcProofs.CertCheck.PairedVal.paired_results_disj hpr no4 e (by rw [hbr] at he; exact he)
+          e' (by rw [hbr] at he'; exact he') u hin hu
+        exact hn _ (by rw [hb1]; exact List.mem_append_right _ (List.mem_singleton_self _)) hes.symm
+      · obtain ⟨k, hk⟩ := BeamcProofs.CertCheck.ResVal.resVal_run R gcG (WalkRun.iter hw hi)
+          (.inr fun _ h => by cases h)
+          (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br trs al) rfl hpr no4)
+          e he t hin
+        have hk' := BeamcProofs.CertCheck.AddSound.prefix_getElem?
+          (((l1.1.trans g1.1).trans pre2).trans preS) hk
+        rw [hnode] at hk'
+        simp only [Option.some.injEq, BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at hk'
+        exact ⟨k, hk, by rw [hk']⟩
   · exfalso
     obtain ⟨lo, hi'⟩ := hnew no1
     have h1 : ar1.nodes.val[t.val]? = some ar1.nodes.val[t.val] := List.getElem?_eq_getElem hi'
@@ -200,14 +223,14 @@ theorem srcSync_row {hpc : pi.val < X.cert.cut.paths.val.length} {hpx : pi.val <
   exact ⟨hpc, hpx, .inr ⟨a, p, w, o, bi, h1, hblk, .inr ⟨ww, k, sb, arm, fr, bu, hbu, hsb, harm, hfr, hrows, rfl⟩⟩⟩
 
 /-- **How the source lands after the call of row `ins`** (CALLPOST's src half): at the next row, with the
-returned value on the row's destination: the value the run's prophecy `pw` names, a `Send`'s message. -/
+returned value on the row's destination, a `Send`'s message on its own (that the prophecy names it is
+`RetWord.pwVal_of`). -/
 structure SrcRet (runtime : Runtime World) (code : FullSsa.Program) (entry : List BeamcCore.Opt.ssa.ValId)
-    (pw : Rets) (ins : BeamcCore.Opt.ssa.SsaInstr) (σ σ' : State World) : Prop where
+    (ins : BeamcCore.Opt.ssa.SsaInstr) (σ σ' : State World) : Prop where
   md : σ'.currentModule = σ.currentModule
   pc : σ'.frame.point.pc = σ.frame.point.pc + 1
   none' : verifierDestinations ins = [] → σ'.frame.regs = σ.frame.regs
   val : ∀ d, verifierDestinations ins = [d] → ∃ v, σ'.frame.regs = σ.frame.regs.write (slot entry d) v ∧
-    ((∀ a b c e, ins ≠ .Send a b c e) → pw.val d.val = some v) ∧
     ∀ dst dest msg reds, ins = .Send dst dest msg reds → σ.frame.regs (slot entry msg) = some v
   safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) σ'
 
@@ -272,7 +295,10 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       z.2.1.bars.val[z.2.1.next_bar.val]? = some bar → ∀ d r, verifierDestinations ins = [d] →
         bar.results.val = [r] → z'.1.nodes.val[r.val]? = some (.Val d))
     (ret : ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
-      certcheck_mach.path_check.barrier_key ins = ok (some key) → SrcRet X.runtime X.code X.entry pw ins σ1 σ') :
+      certcheck_mach.path_check.barrier_key ins = ok (some key) → SrcRet X.runtime X.code X.entry ins σ1 σ')
+    -- PW-VAL (`RetWord.pwVal_of`)
+    (pwVal : ∀ (d : BeamcCore.Opt.ssa.ValId) x, Pend psT x → ¬ Pend ps' x → ValAt ar x d.val →
+      pw.val d.val = σ'.frame.regs (slot X.entry d)) :
     ∃ b k arS psS, ∃ (Es : Env),
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
       psS.next_pair.val = ps'.bars.val.length ∧
@@ -367,13 +393,13 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       refine BeamcProofs.SsaSym.Ext.envDenote_bar at1.env p01 hsb hins S.uniq d2 dlen d4 ⟨henv, hread⟩ hbd
         (fun d r hd hr => ?_) (fun hd => retI.none' hd)
       have node1 : ar1.nodes.val[r.val]? = some (.Val d) := own ins _ hins ns hb0 d r hd hr
-      have l3 := pendR r (by rw [hr]; exact List.mem_singleton_self _) preZ' d node1
+      obtain ⟨l3, l3n, l3v⟩ := pendR r (by rw [hr]; exact List.mem_singleton_self _) preZ' d node1
       obtain ⟨k', ⟨v2, hv2, rfl⟩, hEs, -⟩ := pend r.val l3
       have node := BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hv2
       rw [node1] at node
       simp only [Option.some.injEq, BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at node
       subst node
-      obtain ⟨v, hregs, hpw, -⟩ := retI.val d hd
+      obtain ⟨v, hregs, -⟩ := retI.val d hd
       have hA1 : (absArena ar1)[r.val]? = some (.val d.val) := by
         simp only [absArena, List.getElem?_map, node1]
         rfl
@@ -381,13 +407,14 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       refine ⟨v, hlt, by omega, ?_, ?_, hregs⟩
       · rw [denote.eq_def, hA1]
         show Es.val d.val = some v
-        rw [hEs]; exact hpw ns
+        rw [hEs, pwVal d r.val l3 l3n l3v, hregs]
+        simp [BeamcProofs.Spec.RegFile.write]
       · unfold laneOf
         rw [hA1]
         rfl
     | @send dst dest msg reds v hins' hv novv ne upd hps =>
       subst hins'
-      obtain ⟨x, hregs, -, hx⟩ := retI.val dst rfl
+      obtain ⟨x, hregs, hx⟩ := retI.val dst rfl
       rw [hregs]
       have dom := BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach hsb hins huses msg
         (by simp [BeamcProofs.SsaSym.Ext.symOperands,

@@ -18,7 +18,7 @@ namespace BeamcProofs.CertCheck.CutWalk
 
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.Walk (Facts)
-open BeamcProofs.CertCheck.PendPin (PendVal Rets)
+open BeamcProofs.CertCheck.PendPin (Pend PendVal Rets ValAt)
 open BeamcProofs.CertCheck.BarStepOnce (SegFwd)
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
@@ -33,7 +33,8 @@ open BeamcProofs.Spec FullMachine
 variable {World : Type}
 
 /-- **`SrcPart` across a paired barrier.** `land`: how the call returns, at the one source state the row's
-barrier is reached in; `own`: SRC-ROW-AT-DST; `tail`: SRC-TAIL-LEFT. -/
+barrier is reached in; `own`: SRC-ROW-AT-DST; `pwVal`: PW-VAL
+(`RetWord.pwVal_of`); `tail`: SRC-TAIL-LEFT. -/
 theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
@@ -91,7 +92,9 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1 →
       X.f.blocks.val[b']? = some sb → z.2.1.next_pair.val = psT.bars.val.length →
       ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
-        certcheck_mach.path_check.barrier_key ins = ok (some key) → SrcRet X.runtime X.code X.entry pw ins σ1 σ') :
+        certcheck_mach.path_check.barrier_key ins = ok (some key) → SrcRet X.runtime X.code X.entry ins σ1 σ')
+    (pwVal : ∀ (d : BeamcCore.Opt.ssa.ValId) x, Pend psT x → ¬ Pend ps' x → ValAt ar x d.val →
+      pw.val d.val = σ'.frame.regs (slot X.entry d)) :
     SrcPart X c σ' pi ci ar0 w0 ps' vn pw st2.epoch.val rv' := by
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have hep : st.epoch = y.2.1.epoch := by
@@ -140,23 +143,23 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   exact .inl (srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 hs
     sendT S h1 h2 hstep hl hq hn at1 link' vin'
     (pend.of_push gz rfl fun _ hb => hb) (own hpx sb bu fr z z' hstep hsb)
-    (land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn))
+    (land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn) pwVal)
 
 /-- **One landing serves every path** (`sil_det`, P2): the paths of one machine state may pair the barrier
 through different certificates, but their silent source runs stop in the same state `σ1`. So
 `srcPart_barrier`'s `land` follows from how the call returns at `σ1`. -/
-theorem land_of_one {X : CutCtx World} {pw : Rets} {σs σ1 σ' : State World} {tr : BeamcProofs.Spec.Trace}
+theorem land_of_one {X : CutCtx World} {σs σ1 σ' : State World} {tr : BeamcProofs.Spec.Trace}
     (run : ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1) (stop : AtBarrier X.f X.base σ1)
     (back : ∀ (b' k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) ins key, X.f.blocks.val[b']? = some sb →
       sb.instrs.val[k]? = some ins → certcheck_mach.path_check.barrier_key ins = ok (some key) →
-      σ1.frame.point.pc = blockPc X.f X.base b' + k → SrcRet X.runtime X.code X.entry pw ins σ1 σ')
+      σ1.frame.point.pc = blockPc X.f X.base b' + k → SrcRet X.runtime X.code X.entry ins σ1 σ')
     {n : Nat} : ∀ (Es : Env) (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (z : BState) (σ2 : State World)
       (tr1 : BeamcProofs.Spec.Trace), ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ2 →
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = [] →
       SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ2 →
       X.f.blocks.val[b']? = some sb → z.2.1.next_pair.val = n →
       ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
-        certcheck_mach.path_check.barrier_key ins = ok (some key) → SrcRet X.runtime X.code X.entry pw ins σ2 σ' := by
+        certcheck_mach.path_check.barrier_key ins = ok (some key) → SrcRet X.runtime X.code X.entry ins σ2 σ' := by
   intro Es b' sb z σ2 tr1 run2 _ at2 hsb _ ins key hins hkey
   obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow hsb hins hkey)
   exact back b' _ sb ins key hsb hins hkey at2.pc

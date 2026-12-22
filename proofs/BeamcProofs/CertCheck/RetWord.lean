@@ -40,6 +40,7 @@ open BeamcProofs.CertCheck.FinishBarrier (WritesReg)
 open BeamcProofs.CertCheck.Walk (Grow grow_trans Facts ValUniq)
 open BeamcProofs.CertCheck.SubstState (Below)
 open BeamcProofs.Spec (FullVal)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot)
 
 /-- Some machine reads (the walk's growth does not depend on them). -/
 private def reads0 : Reads := ⟨fun _ => 0, fun _ => 0, none, none, none⟩
@@ -426,6 +427,31 @@ theorem barAt_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std.
   exact ⟨hpc, hs, y, psT, ps', lits, ar, ar2, st, cur, cur2, step, op, imm, args, ht, iter_running hi, hi, hte,
     ⟨hp, not_pend_of_reg pf' fa hr (hv.mono g1.1), hv⟩, ⟨fa, uq⟩, ba,
     fun r' hr' => not_pend_of_reg pf fa0 hr' hv hp⟩
+
+/-- **PW-VAL** (`srcPart_barrier`'s `pwVal`): the prophecy names, for a value the barrier at index `j` passes,
+the source's value of it after the call (`V (j + 1)`: the source's registers there), register or not. -/
+theorem pwVal_of {X : CutCtx World} {R : Nat → Reads} {V : Nat → Nat → Option FullVal} {pi ci : Std.Usize}
+    {ar0 : Arena} {w0 : Std.U64} {j : Nat}
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
+    {y : WState} {psT ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits} {ar ar2 : Arena}
+    {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor} {step op imm args}
+    (ht : TgtAt X pi ci ar0 w0 j y psT lits)
+    (hi : Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+      (ar, st, cur, .Barrier step op imm args, false))
+    (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    (fa : Facts ar2) (uq : ValUniq ar2) (ba : Below (ar, st)) (pf : PendFree psT psT.lits (ar, st))
+    {regs : BeamcProofs.Spec.FullMachine.RegFile} (hV : ∀ d : BeamcCore.Opt.ssa.ValId, V (j + 1) d.val = regs (slot X.entry d)) :
+    ∀ (d : BeamcCore.Opt.ssa.ValId) x, Pend psT x → ¬ Pend ps' x → ValAt ar x d.val →
+      (pwOf X R V ci pi ar0 w0).val d.val = regs (slot X.entry d) := by
+  intro d x hp hnp hv
+  have g1 : Grow (ar, st) (ar2, st2) :=
+    tgt_event_grow (barGrows BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows) hte
+  have fa0 : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) g1 fa
+  have h : BarAt X pi ci ar0 w0 j d.val x st2 :=
+    ⟨hpc, hs, y, psT, ps', lits, ar, ar2, st, cur, cur2, step, op, imm, args, ht, iter_running hi, hi, hte,
+      ⟨hp, hnp, hv⟩, ⟨fa, uq⟩, ba, fun r' hr' => not_pend_of_reg pf fa0 hr' hv hp⟩
+  rw [pwOf_val h, hV]
 
 /-- **`pwRet`** (`BarResPin.resPin_of`'s premise) for the run's own prophecy: a register holding a pending
 result after the barrier at index `j` holds the word the prophecy names. -/
