@@ -39,9 +39,16 @@ LINK_CODE_START = [None]
 def rd64(a):
     return struct.unpack("<Q", bytes(inf.read_memory(a, 8)))[0]
 
+# Where each target has what the clauses read (MachEv.lean `Arch.x86`, `Arch.a64`: ctxReg, heapReg, spReg,
+# raPush, raReg): the return address is the word a call pushes, or x30. `args`: beamrt_call_xentry's ctx, entry.
+ARCHS = {"x86_64": {"pc": "rip", "sp": "rsp", "ctx": "r15", "heap": "r13", "ra": None, "ra_push": 8, "args": ("rdi", "rsi")},
+         "aarch64": {"pc": "pc", "sp": "sp", "ctx": "x28", "heap": "x26", "ra": "x30", "ra_push": 0, "args": ("x0", "x1")}}
+ARCH = ARCHS.get(os.uname().machine)  # the program runs here (test_xcheck.py: anywhere)
+
 def regs():
     fr = gdb.selected_frame()
-    return {k: int(fr.read_register(k)) & MASK for k in ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]}
+    names = [ARCH[k] for k in ("pc", "sp", "ctx", "heap", "ra") if ARCH[k]] + list(ARCH["args"])
+    return {k: int(fr.read_register(k)) & MASK for k in names}
 
 def sym(pc):
     if pc not in symcache:
@@ -291,13 +298,13 @@ class Entry(gdb.Breakpoint):
             lst = pending.get(self.addr, [])
             rec = None
             for i, c in enumerate(lst):
-                if c["ctx"] == r["r15"]:
+                if c["ctx"] == r[ARCH["ctx"]]:
                     rec = lst.pop(i); break
             if rec is None:
                 return False  # an ordinary call into the function, not from call_xentry
-            ctx = r["r15"]
+            ctx, htop = r[ARCH["ctx"]], r[ARCH["heap"]]
             w = lambda f: rd64(ctx + CTX[f])
-            sp = r["rsp"]; ra = rd64(sp)
+            sp = r[ARCH["sp"]]; ra = r[ARCH["ra"]] if ARCH["ra"] else rd64(sp)
             region = next(((a, b, n) for a, b, n in maps() if a <= sp < b), None)
             lo, hi = (region[0], region[1]) if region else (None, None)
             exact = {}
@@ -317,19 +324,19 @@ class Entry(gdb.Breakpoint):
                 xe = rd64(ctx + CTX_SIZE)
                 xs += [rd64(xe + 8 * i) for i in range(ar - X_REGS)]
             chk = {
-                "entered_pc": r["rip"] == self.addr,
+                "entered_pc": r[ARCH["pc"]] == self.addr,
                 "entered_ret_in_call_xentry": sym(ra).startswith("beamrt_call_xentry"),
-                "ctx": True,  # r15 = the ctx call_xentry was given (matched above)
-                "heap_reg_is_ctx_heap_top": r["r13"] == w("heapTop"),
-                "hpAlign": r["r13"] % 8 == 0,
-                "align": (sp + 8) % 16 == 0,
-                "spLo_spHi_region": lo is not None and lo <= sp and sp + 8 <= hi,
+                "ctx": True,  # the ctx register = the ctx call_xentry was given (matched above)
+                "heap_reg_is_ctx_heap_top": htop == w("heapTop"),
+                "hpAlign": htop % 8 == 0,
+                "align": (sp + ARCH["ra_push"]) % 16 == 0,
+                "spLo_spHi_region": lo is not None and lo <= sp and sp + ARCH["ra_push"] <= hi,
                 "lo": lo is not None and lo >= 2 ** 31 + 64,
                 "limitHi": sl <= sp,
                 "limitLo_region": lo is not None and lo + STACK_GUARD_MODEL + 16 <= sl,
                 "noWrap": hl + 8 * 2 ** 24 < 2 ** 64,
-                "sep_heap_vs_stack": lo is not None and (hl <= lo or r["r13"] >= hi),
-                "sep_heap_vs_ctx": hl <= ctx or r["r13"] >= ctx + CTX_SIZE,
+                "sep_heap_vs_stack": lo is not None and (hl <= lo or htop >= hi),
+                "sep_heap_vs_ctx": hl <= ctx or htop >= ctx + CTX_SIZE,
                 "args_le_max": None if ar is None else ar <= MAX_ENTRY_ARGS,
                 # a value word never has primary tag 00 (abi.rs TAG_PRIMARY_HEADER: a header
                 # word, never a term; 0 included)
@@ -340,12 +347,12 @@ class Entry(gdb.Breakpoint):
             ylo = None
             if LAYOUT is not None and "young_ptr" in LAYOUT:
                 ylo = rd64(ctx + LAYOUT["young_ptr"])
-                chk["youngHp"] = ylo <= r["r13"]
+                chk["youngHp"] = ylo <= htop
                 # G1's young words are [youngLo, heap_limit): apart from the stack and the ctx (sep)
                 chk["sep_young_vs_stack"] = hl <= lo or ylo >= hi
                 chk["sep_young_vs_ctx"] = hl <= ctx or ylo >= ctx + CTX_SIZE
                 if ar is not None:
-                    cl, hf, places, trunc, clos = heap_walk(xs, ylo, r["r13"], hl, lo, hi, ctx, image(), slo)
+                    cl, hf, places, trunc, clos = heap_walk(xs, ylo, htop, hl, lo, hi, ctx, image(), slo)
                     # XExtraSep (BootEnteredCore's `xsep`): ctx.x_extra is the bottom of the reservation, and
                     # the buffer up to stackLo is apart from the young words, the ctx words and (heap_walk)
                     # the rest of the heap
@@ -382,13 +389,13 @@ class Entry(gdb.Breakpoint):
                         if terms is None or len(terms) != ml or ylo is None:
                             chk["mailbox"] = None
                         else:
-                            mcl, mhf, mplaces, mtrunc, _ = heap_walk(terms, ylo, r["r13"], hl, lo, hi, ctx, image(), slo)
+                            mcl, mhf, mplaces, mtrunc, _ = heap_walk(terms, ylo, htop, hl, lo, hi, ctx, image(), slo)
                             heap["mbox_places"], heap["mbox_fails"] = mplaces, mhf
                             chk["mailbox"] = None if mtrunc else all(mcl.values())
             if ar:
                 heap["arg_tag"] = first_small(xs[0])
             OUT.write(json.dumps({"entry": name, "arity": ar, "caller": rec["caller"], "ra": sym(ra),
-                                  "sp": sp, "region": [lo, hi], "stack_limit": sl, "heap": [r["r13"], hl],
+                                  "sp": sp, "region": [lo, hi], "stack_limit": sl, "heap": [htop, hl],
                                   "x": xs, "checks": chk, **heap}) + "\n")
         except Exception as e:
             OUT.write(json.dumps({"error": repr(e), "entry": self.addr}) + "\n")
@@ -429,11 +436,11 @@ class CallX(gdb.Breakpoint):
                 callers.append(sym(o.pc())); o = o.older()
             # beamrt_call_xentry <- call_xentry <- {apply_entry, boot_entry, user_entry}
             caller = next((c for c in callers if re.search(r"apply_entry|boot_entry|user_entry", c)), "|".join(callers[:3]))
-            entry = r["rsi"]
+            ctx, entry = (r[k] for k in ARCH["args"])
             if LAYOUT is not None:
                 OUT.write(json.dumps({"tables": dict(zip(TABLES, tables())), "entry": sym(entry), "caller": caller}) + "\n")
-            pid = rd64(r["rdi"] + LAYOUT["id"]) if LAYOUT is not None and "id" in LAYOUT else None
-            pending.setdefault(entry, []).append({"ctx": r["rdi"], "caller": caller, "pid": pid})
+            pid = rd64(ctx + LAYOUT["id"]) if LAYOUT is not None and "id" in LAYOUT else None
+            pending.setdefault(entry, []).append({"ctx": ctx, "caller": caller, "pid": pid})
             if entry not in entry_bps:
                 entry_bps[entry] = Entry(entry)
         except Exception as e:
