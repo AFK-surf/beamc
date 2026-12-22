@@ -395,7 +395,16 @@ with the cut ABI's stack region and heap register): accept 2805 -> 2811, lost 0,
 
 **Rule** (fail closed). (1) While a target barrier is still unpaired, `justifies` accepts a decision only from a literal whose epoch is at most that barrier's (`before_next_bar(ps, ep)`, on `ps.bars[ps.next_bar]`; `FromTgtWord` and `derive_run`; a premise has the decision's epoch, `premises`). `finish_barrier` starts a new epoch every time, so this is exactly "taken before the barrier". After the last pairing every literal of the path may be used. (2) A word of epoch `ep` is expanded under the literals of that epoch: `lits_at(ps, ep)` in `word_rule` and `arg_word`. `P.lits_ep: Vec<(epoch, literals)>` holds the set each boundary found, before `filter_lits` (a `Gc` step or a barrier); the last epoch, which has no boundary, reads `ps.lits`. Before, a decision of an early epoch was expanded under the path's final set, whose later literals need not hold under `ρ_ep`. `arg_word` no longer tries `W_ALLOC`: a barrier's epoch is always before the path's last one.
 
-**Lean.** `Ok` (`RunOk.lean`) and `RuleSound` / `RuleSoundIf` take `LitsTrue`, `LitsLive` and `Side` for `lits_at ps ep`, so each epoch's valuation answers only for its own literals; `Ok` asks for one only at the epochs `before_next_bar` admits (LV). hello88: cut census 2747 -> 2747 (lost 0, gained 0), strict b2 1251 -> 1251.
+**Lean.** `Ok` (`RunOk.lean`) and `RuleSound` / `RuleSoundIf` take `LitsTrue`, `LitsLive` and `Side` for `lits_at ps ep`, so each epoch's valuation answers only for its own literals; `Ok` asks for one only at the epochs `before_next_bar` admits (LV). hello88 on main `732b6e6f7`, against #1818 + #1820, with the checks below: cut census 2733 -> 2733, 3087 -> 3087 with refusal 73 lifted, strict selection 1318 -> 1318 (lost 0, gained 0).
+
+**Checks re-extracted with it** (each only refuses more; hello88 has no loss from any of them, so the refusals themselves are covered by unit tests only):
+- **LITS-IN** (B3): every `Literal(n)` of the final arena is a literal the function's own code takes the address of (`lit_leaves_ok` on `literal_leas`; `CUT_LITERAL_UNLINKED`, 77; Lean `CutFnData.Accepts.checked`).
+- **VAL-UNIQ** (B3): the `Val` nodes of the final arena have pairwise distinct keys (`val_keys_distinct`, in `arena_facts_ok`), so the node a start location binds is the node `start_alive` lists.
+- **CUT-PAIR-ROW** (LV): `src_row_at` numbers steps as `src_walk` does; a block left at its failure row has no step for its terminator.
+- **SRC-ROW-AT-DST** (LV): a row binds a paired barrier's results only when they are its own `Val(dst)` (`results_are_dsts`, `CC_SYNC`).
+- **SEND-TYPE** (LV): a `Send`'s def has the message's type (`same_val_type`, `CC_SYNC`).
+- **Object sizes** (LV): `branch_facts` records a size only for a tuple header, read in the current epoch, on a pointer known to be boxed.
+- **Entry label** (LV): `segprod` refuses a function whose op 0 is a label without a cut (`ERR_ENTRY_LABEL`, 28).
 
 ## The node invariant (NODE-ID; P1, 12-15 00:30, lead ruling 00:14 from review seat A)
 
