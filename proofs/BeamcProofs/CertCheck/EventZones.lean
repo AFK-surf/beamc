@@ -81,7 +81,7 @@ theorem bifcmp_room (s : opt_verify.seg.Segment) (choices : Slice U32)
   have e := Result.ok_injective h
   simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
   obtain ⟨rfl, rfl, -, -, -⟩ := e
-  obtain ⟨-, -, -, -, est3⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst3
+  obtain ⟨_, _, _, _, est3⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst3
   rw [est3]
   show ¬ ((0#i64 : I64) > 0#i64)
   decide
