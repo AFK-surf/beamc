@@ -589,6 +589,15 @@ fn e2e_port_says_the_exit_status_before_eof() {
     assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
 }
 
+/// The atoms a program may take to be there (`e2e_existing_atoms.erl`): what OTP's emulator always has,
+/// though the runtime makes them only when it needs them. Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_the_emulators_atoms_exist() {
+    let exe = build_exe("e2e_existing_atoms", &[e2e_fixture("e2e_existing_atoms.beam")], "e2e_existing_atoms", true);
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_existing_atoms.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
 /// ETS at the edges of its arguments: which specs `ets:select_replace/2` takes, options, default
 /// objects, absent keys, a heir with and without data. Expected = OTP 29.1.2 `erl`.
 #[test]

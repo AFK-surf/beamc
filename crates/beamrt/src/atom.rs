@@ -345,7 +345,33 @@ pub fn atom(name: &str) -> Eterm {
     Eterm::from_atom(intern(name))
 }
 
-/// Looks up an existing atom (`list_to_existing_atom`).
+/// Atoms that OTP 29.1.2's emulator makes before anything runs, sorted, one a line: those of its tables, the
+/// names of HTTP headers and methods, those of the network driver (`scripts/specfuzz/erts-atoms.py`).
+const ERTS_ATOMS: &str = include_str!("erts_atoms.txt");
+
+/// The atom `name`, if a program may take it to be there (`list_to_existing_atom`). The runtime makes the
+/// atoms of its own words when it first needs them, so one that OTP always has is made here at the latest.
+pub fn lookup_existing(name: &str) -> Option<u32> {
+    lookup(name).or_else(|| is_erts_atom(name).then(|| intern(name)))
+}
+
+fn is_erts_atom(name: &str) -> bool {
+    let (mut lo, mut hi) = (0, ERTS_ATOMS.len());
+    while lo < hi {
+        // The line that the middle is in.
+        let mid = lo + (hi - lo) / 2;
+        let start = ERTS_ATOMS.as_bytes()[..mid].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        let end = mid + ERTS_ATOMS.as_bytes()[mid..].iter().position(|&b| b == b'\n').unwrap();
+        match ERTS_ATOMS.as_bytes()[start..end].cmp(name.as_bytes()) {
+            Ordering::Equal => return true,
+            Ordering::Less => lo = end + 1,
+            Ordering::Greater => hi = start,
+        }
+    }
+    false
+}
+
+/// Looks up an atom that is in the table.
 pub fn lookup(name: &str) -> Option<u32> {
     if name.len() > MAX_ATOM_CHARS * 4 {
         return None;
@@ -536,6 +562,18 @@ mod tests {
                 };
                 assert!(agrees, "{name} interned as {id} with program table {extra:?}");
             }
+        }
+    }
+
+    #[test]
+    fn what_the_emulator_always_has_exists() {
+        let names: Vec<_> = ERTS_ATOMS.lines().collect();
+        assert!(names.len() > 1100 && names.is_sorted() && ERTS_ATOMS.ends_with('\n'));
+        for name in &names {
+            assert_eq!(super::name(lookup_existing(name).unwrap()), Some(*name));
+        }
+        for other in ["zz_no_such_atom", "nopro", "noprocc", "a\nb", "\n", "\u{ff}", "abandoned\nabort"] {
+            assert_eq!(lookup_existing(other), None, "{other:?}");
         }
     }
 

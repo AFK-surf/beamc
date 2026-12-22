@@ -457,7 +457,7 @@ pub unsafe extern "C" fn enif_make_existing_atom_len(
     atom_out: *mut ErlNifTerm,
     enc: c_int,
 ) -> c_int {
-    match decode_text(bytes(name, len), enc).and_then(|s| atom::lookup(&s)) {
+    match decode_text(bytes(name, len), enc).and_then(|s| atom::lookup_existing(&s)) {
         Some(id) => {
             *atom_out = r(heap::atom_term(id));
             1
