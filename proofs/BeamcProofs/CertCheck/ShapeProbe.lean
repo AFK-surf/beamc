@@ -356,7 +356,7 @@ theorem ShapeAcc.probe_at {target : Target} {nfuncs : Usize} {x : RFx} (a : Shap
       (∀ j o, j < s.2.2.val → x.mf.ops.val[j]? = some o → PushesFrame o → s.1 = true) ∧
       (s.2.1 = true → ∀ (j : Nat) (f : U32), j < s.2.2.val → x.mf.ops.val[j]? = some (.FrameEnter f) →
         ∃ i : Usize, i.val = j ∧ BeamcCore.CertCheck.mach_verify.cert.stack_check_at x i = ok true))
-    (fun r => (∀ j o, x.mf.ops.val[j]? = some o → PushesFrame o → r.1 = true) ∧
+    (fun r => (∀ (j : Nat) (o : mach.MachOp), x.mf.ops.val[j]? = some o → PushesFrame o → r.1 = true) ∧
       (r.2 = true → ∀ (j : Nat) (f : U32), x.mf.ops.val[j]? = some (.FrameEnter f) →
         ∃ i : Usize, i.val = j ∧ BeamcCore.CertCheck.mach_verify.cert.stack_check_at x i = ok true))
     ?_ ?_ (false, true, 0#usize) (calls, checked)
@@ -364,8 +364,8 @@ theorem ShapeAcc.probe_at {target : Target} {nfuncs : Usize} {x : RFx} (a : Shap
   · obtain ⟨k1, k2⟩ := key
     have hc : calls = true := k1 k op hk hp
     subst hc
-    rw [if_pos rfl] at h
-    have hch : checked = true := Result.ok_injective h
+    have h' : (ok checked : Result Bool) = ok true := h
+    have hch : checked = true := Result.ok_injective h'
     obtain ⟨i, rfl, hi⟩ := k2 hch q fr hq
     exact stack_check_at_true hi
   · rintro ⟨ca, ch, j⟩ ⟨ca', ch', j'⟩ ⟨I1, I2⟩ hs
