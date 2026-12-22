@@ -145,6 +145,8 @@ theorem tgt_bar_pend (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
     ps'.bars.val.length = psT.bars.val.length + 1 ∧
     ∃ res : alloc.vec.Vec Std.U32, psS0.bars.val[psT.bars.val.length]? =
         some { step, op, imm, args, results := res, epoch := st.epoch } ∧
+      ps'.bars.val[psT.bars.val.length]? =
+        some { step, op, imm, args, results := res, epoch := st.epoch } ∧
       ∀ t ∈ res.val, ∀ {aS : BeamcCore.Opt.ssa_sym.sym.Arena}, arS0.nodes.val <+: aS.nodes.val →
         ∀ v, aS.nodes.val[t.val]? = some (.Val v) →
           Pend psT t.val ∧ ¬ Pend ps' t.val ∧ ValAt ar t.val v.val := by
@@ -162,7 +164,7 @@ theorem tgt_bar_pend (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
     rw [show psS0.bars = psE.bars from congrArg (·.1) hlog, hC, hb1, List.append_assoc,
       List.getElem?_append_right le_rfl]
     simp
-  refine ⟨by rw [hb1]; simp, res, hbar, fun t htr aS preS v hnode => ?_⟩
+  refine ⟨by rw [hb1]; simp, res, hbar, by rw [hb1]; simp, fun t htr aS preS v hnode => ?_⟩
   have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g1 no2
   rcases l1.2.2.2 t htr with hin | hnew
   · rcases hv with h0 | ⟨e, he, hes, rfl⟩
@@ -323,7 +325,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   obtain ⟨-, hep, ⟨-, pre2⟩, hnb0, -, -⟩ := barrier_epochs R gcG ht (iter_running hi) hs hpc hsg hi hte
   obtain ⟨okZ, preZ, logZ, curZ, -⟩ := src_sync_facts_of hA hs syZ hnb0 (fun _ he => absurd he hne)
   obtain ⟨okZ', preZ', logZ', -⟩ := src_sync_facts_of hA hs syZ' hnb0 (fun _ he => absurd he hne)
-  obtain ⟨hlen', res, hbar, pendR⟩ := tgt_bar_pend R gcG ht hs hpc hsg sf ct hi hte no2 pre2
+  obtain ⟨hlen', res, hbar, -, pendR⟩ := tgt_bar_pend R gcG ht hs hpc hsg sf ct hi hte no2 pre2
   have hkn : z.2.2.2.1.val < sb.instrs.val.length := by
     obtain ⟨a, p, w, k, l⟩ := z
     have := (blk_cont hstep).1

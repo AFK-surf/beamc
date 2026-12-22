@@ -1,4 +1,4 @@
-import BeamcProofs.CertCheck.SrcBarRow
+import BeamcProofs.CertCheck.SrcTail
 import BeamcProofs.CertCheck.GcClose
 
 /-!
@@ -8,7 +8,7 @@ import BeamcProofs.CertCheck.GcClose
 (`barrier_ready`), the call returns there (`land`, `SrcRet`), and `SrcPart` holds at the next row
 (`srcPart_barrier_row`). The target's valuation before the step is `InvBody`'s.
 
-A barrier paired with a `TailCallBif` leaves the source out of the function (`SrcLeft`): `tail`, a named premise
+A barrier paired with a `TailCallBif` leaves the source out of the function (`SrcLeft`): `SrcTail.srcLeft_of_row`
 (SRC-TAIL-LEFT).
 -/
 
@@ -34,7 +34,8 @@ variable {World : Type}
 
 /-- **`SrcPart` across a paired barrier.** `land`: how the call returns, at the one source state the row's
 barrier is reached in; `own`: SRC-ROW-AT-DST; `pwVal`: PW-VAL
-(`RetWord.pwVal_of`); `tail`: SRC-TAIL-LEFT. -/
+(`RetWord.pwVal_of`); `fresh`: SRC-ROW-AT-DST at a `TailCallBif`; `gone`: how a tail BIF's
+call returns. -/
 theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
@@ -71,21 +72,24 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       ∀ ins bar, sb.instrs.val[z.2.2.2.1.val]? = some ins → (∀ a b c e, ins ≠ .Send a b c e) →
       z.2.1.bars.val[z.2.1.next_bar.val]? = some bar → ∀ d r, verifierDestinations ins = [d] →
         bar.results.val = [r] → z'.1.nodes.val[r.val]? = some (.Val d))
-    (tail : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
-      ∀ (hpx : pi.val < X.cert.paths.val.length) sb bu (z : BState) (Es : Env) (σ1 : State World)
-        (tr1 : BeamcProofs.Spec.Trace) arm ts ar' ps1 w' m fn args,
-      SrcSync X pi (cutBlock X c) arS0 psS0 wS0 bu.val z.2.2.2.1.val z.1 z.2.1 →
-      X.f.blocks.val[bu.val]? = some sb → z.2.2.2.1.val = sb.instrs.val.length →
-      sb.term = .TailCallBif m fn args →
+    (fresh : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
+      ∀ (hpx : pi.val < X.cert.paths.val.length) x' b' sb bu fr (z : BState) arm ts ar' ps1 w' m fn args,
+      Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
+        X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x' →
+      RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z →
+      z.2.2.2.1.val = sb.instrs.val.length → sb.term = .TailCallBif m fn args →
       certcheck_mach.path_check.src_term z.1 X.f X.cert.paths.val[pi.val] z.2.1 bu arm z.2.2.1 =
-        ok (.Exit ts, ar', ps1, w') →
-      ps1.next_pair.val = z.2.1.next_pair.val + 1 → z.2.1.next_pair.val = psT.bars.val.length →
-      ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 →
+        ok (.Exit ts, ar', ps1, w') → z.2.1.next_pair.val = psT.bars.val.length →
+      ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] →
+        ∃ k, ar'.nodes.val[r.val]? = some (.Fresh k))
+    (gone : ∀ (Es : Env) (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (z : BState) (σ1 : State World)
+      (tr1 : BeamcProofs.Spec.Trace) m fn args, ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 →
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = [] →
-      SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es bu.val z.2.2.2.1.val z.1 z.2.1 σ1 →
-      EnvTyped X.f Es → Es.literal = X.link.literal →
-      ValLinkV z.1 z.1 vn Es → VnIn z.1 vn → PendVal pw z.1 psT vn Es →
-      SrcLeft X c σ' pi arS0 psS0 wS0 ps' vn pw st2.epoch.val rv')
+      SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1 →
+      X.f.blocks.val[b']? = some sb → z.2.2.2.1.val = sb.instrs.val.length → sb.term = .TailCallBif m fn args →
+      z.2.1.next_pair.val = psT.bars.val.length →
+      ∃ v, SrcGone X σ' v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
+        ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] → rv' r v)
     (land : ∀ (Es : Env) (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (z : BState) (σ1 : State World)
       (tr1 : BeamcProofs.Spec.Trace), ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 →
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = [] →
@@ -137,9 +141,10 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   obtain ⟨link', vin'⟩ := ValLinkV.grow gz vin link
   rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, ar', ps1, w', m, fn, args, hterm, hst, hnp1⟩
   swap
-  · exact .inr (tail arS0 psS0 wS0 hs hpx sb bu z Es σ1 tr1 arm ts ar' ps1 w' m fn args
-      (by rw [h2.hbu]; exact syZ) hsb hidx hterm hst hnp1 hn st1 er1 (by rw [h2.hbu]; exact at1) envT hlit link' vin'
-      (pend.of_push gz rfl fun _ hb => hb))
+  · exact .inr (srcLeft_of_row R gcG hA ht hpc hsg sf ct hi hte no2 hs envT hlit h1 h2 hidx hterm hst hnp1 hn at1
+      link' vin' (pend.of_push gz rfl fun _ hb => hb)
+      (fresh arS0 psS0 wS0 hs hpx x' b' sb bu fr z arm ts ar' ps1 w' m fn args h1 h2 hidx hterm hst hn)
+      (gone Es b' sb z σ1 tr1 m fn args st1 er1 at1 h2.hsb hidx hterm hn))
   exact .inl (srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 hs
     sendT S h1 h2 hstep hl hq hn at1 link' vin'
     (pend.of_push gz rfl fun _ hb => hb) (own hpx sb bu fr z z' hstep hsb)
