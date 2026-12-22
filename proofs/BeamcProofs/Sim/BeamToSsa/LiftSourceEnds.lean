@@ -87,7 +87,7 @@ def Stops (ctx : Context) (op : Nat) (args : List BeamArg) : FullBeam.Instr → 
 structure Shape (ctx : Context) (pc op : Nat) (args : List BeamArg) (x : FullBeam.Instr) : Prop where
   ends : op ∈ enders → Stops ctx op args x
   trim : op ≠ 136
-  bif : op ∈ bifs → ∃ prim srcs d fail, x = .exec prim srcs [d] fail
+  call : op ∈ bifs → ∃ prim srcs d fail, x = .exec prim srcs [d] fail
   move : op = 64 → ∃ a b src d, args = [a, b] ∧ ctx.src a = some src ∧ register b = some d ∧
     x = .exec .move [src] [d]
   inert : op = 1 ∨ op = 3 → x = .jump (pc + 1)
@@ -350,7 +350,7 @@ theorem lowerSource_pushes {ctx : Context} {pc : Nat} {ins : BeamInstr} {row : L
     rw [List.getElem?_map] at found
     obtain ⟨y, inner, same⟩ := Option.map_eq_some_iff.mp found
     cases same
-    exact instruction_pushes lowered i y inner
+    exact instruction_pushes lowered i _ inner
   · split at run
     · cases run
       cases sole found

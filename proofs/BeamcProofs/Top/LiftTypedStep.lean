@@ -151,7 +151,7 @@ theorem no_bif (spot : Spot real point P) {p : LiftGuard.SourceInstruction} (fou
   have lies := piece_lies spot found
   cases p with
   | reference x =>
-    obtain ⟨_, _, _, _, is⟩ := Shape.bif shape member
+    obtain ⟨_, _, _, _, is⟩ := Shape.call shape member
     exact plain _ _ _ _ (by rw [is])
   | guard g => exact (show Quiet P.ins.opcode.val from shape).2.2.1 member
   | data d => exact (show Quiet P.ins.opcode.val from shape).2.2.1 member
@@ -364,17 +364,17 @@ theorem exec_owes (fits : Fits real) (marked : MarkedReturns runtime real)
       rcases lies.branches target member with ⟨_, is⟩ | listed
       · cases is
       · exact listed
-    by_cases bif : P.ins.opcode.val ∈ bifs
+    by_cases isBif : P.ins.opcode.val ∈ bifs
     · have loop : P.ins.opcode.val ≠ 24 := fun same =>
-        absurd (by rw [same] at bif; exact bif) (by decide : 24 ∉ bifs)
+        absurd (by rw [same] at isBif; exact isBif) (by decide : 24 ∉ bifs)
       have match' : P.ins.opcode.val ≠ 182 := fun same =>
-        absurd (by rw [same] at bif; exact bif) (by decide : 182 ∉ bifs)
+        absurd (by rw [same] at isBif; exact isBif) (by decide : 182 ∉ bifs)
       have single := row_single spot.row loop match'
       have inside := spot.inside
       refine branch fits spot good listed fun F fn covers u e e0 r ty here read' run mark typeIs kinds => ?_
       exact marked s.frame.point P F u e e0 r ty q srcs dsts fail spot fn covers here read' run mark typeIs fetched
         s.process s.frame.regs values read (kinds (by omega)) exc process trace ran
-    · exact branch fits spot good listed (unmarked_quiet spot bif)
+    · exact branch fits spot good listed (unmarked_quiet spot isBif)
 
 theorem returns_plain (fits : Fits real) (held : Held real s.frame.point s.frame.regs) {x : FullBeam.Instr}
     (fetched : real.folded.fetch s.frame.point = some (.reference x)) (plain : ∀ a b c d, x ≠ .exec a b c d)
