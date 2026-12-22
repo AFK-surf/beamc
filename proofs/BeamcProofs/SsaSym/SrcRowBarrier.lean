@@ -82,11 +82,12 @@ theorem binds_of_loop {vs : List ssa.ValId} {rs : List U32}
     by_cases hr : rs.length ≤ st.2.val
     · rw [List.take_of_length_le hr]
     · congr 1
-      rw [List.zip_eq_zip_take_min vs rs, List.zip_eq_zip_take_min vs (rs.take st.2.val)]
-      congr 1
-      simp
-      congr 1
-      omega
+      rw [List.zip_eq_zip_take_min (l₁ := vs) (l₂ := rs),
+        List.zip_eq_zip_take_min (l₁ := vs) (l₂ := rs.take st.2.val), List.length_take, List.take_take]
+      have e1 : min vs.length rs.length = vs.length := by omega
+      have e2 : min vs.length (min st.2.val rs.length) = vs.length := by omega
+      have e3 : min vs.length st.2.val = vs.length := by omega
+      rw [e1, e2, e3]
   · exact ⟨by simp, rfl⟩
 
 theorem row_loop0_binds {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
@@ -110,12 +111,13 @@ theorem row_loop0_binds {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.
     obtain ⟨hd, hvi⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbb
     have hs2 := UScalar.add_equiv d1 1#usize
     rw [hd2] at hs2; simp at hs2
-    refine ⟨hd, hr, hs2.2.1, ?_, rfl⟩
+    refine ⟨by simpa using hd, hr, hs2.2.1, ?_, rfl⟩
+    simp only [List.getElem_map]
     rw [← hvi]
     exact envOf_index_mut _ hi2 hm
   · replace hs := iteP_f hlt hs
     cases Result.ok_injective hs
-    exact ⟨rfl, by scalar_tac⟩
+    exact ⟨rfl, by simp only [List.length_map]; have h' : ¬ (d1.val < defs.val.length) := hlt; omega⟩
 
 theorem row_loop1_binds {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {defs : alloc.vec.Vec (ssa.ValId × U32)} {r : alloc.vec.Vec U32}
@@ -138,12 +140,13 @@ theorem row_loop1_binds {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.
     obtain ⟨hd, hvi⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbb
     have hs2 := UScalar.add_equiv d1 1#usize
     rw [hd2] at hs2; simp at hs2
-    refine ⟨hd, hr, hs2.2.1, ?_, rfl⟩
+    refine ⟨by simpa using hd, hr, hs2.2.1, ?_, rfl⟩
+    simp only [List.getElem_map]
     rw [← hvi]
     exact envOf_index_mut _ hi2 hm
   · replace hs := iteP_f hlt hs
     cases Result.ok_injective hs
-    exact ⟨rfl, by scalar_tac⟩
+    exact ⟨rfl, by simp only [List.length_map]; have h' : ¬ (d1.val < defs.val.length) := hlt; omega⟩
 
 /-- The row tail, when it consumes a pair. -/
 theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
@@ -235,7 +238,7 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
 /-- The `Send` row tail, when it consumes a pair. -/
 theorem srcTailSend_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
-    {args : alloc.vec.Vec U32} {w w' : U64} {dst dest msg reds : ssa.ValId}
+    {args : alloc.vec.Vec U32} {w w' : U64} {dst dest msg : ssa.ValId} {reds : Bool}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend ar1 f px ps (.Send dst dest msg reds) dst msg args false w = ok (.Next, ar', ps', w'))
     (pair : ps'.next_pair ≠ ps.next_pair) :
     BeamcCore.CertCheck.certcheck_mach.path_check.edge_into_handler f (.Send dst dest msg reds) = ok false ∧ ∃ s3 ar2,
