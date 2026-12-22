@@ -1,6 +1,7 @@
 import BeamcProofs.RouteB.Checker.MacroWindow
 import BeamcProofs.RouteB.Checker.WalkStateAt
 import BeamcProofs.RouteB.Checker.MidStateJcc
+import BeamcProofs.CertCheck.SegprodGoto
 
 /-!
 # A run comes to the walk's current call (MACRO-FACTS' `toCall`; LV)
@@ -63,17 +64,16 @@ theorem reach_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hg : (P.X g)
   · exact .inr h
 
 /-- **`AbsorbedStep` of a followed run**: `Label` and `Jmp` go where the producer goes on; a folded
-check goes on when it is not taken and is an unwinding jump when it is. `classify`: these are the
-ops a run meets absorbed (a resolver's own ops are absorbed too, but the run is then inside its
-call); `folded`: no segment pushed a step at a folded check. -/
+check goes on when it is not taken and is an unwinding jump when it is; no other op but a
+resolver's `CallInd` is absorbed (`goto_op`). `indirect`: the function's `CallInd`s come back at the
+next op (each is the last op of a resolver's call, so its target is `beamc_xret`); `folded`: no
+segment pushed a step at a folded check. -/
 theorem absorbedStep_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
     {τ : BeamcProofs.Top.Traj (BeamcProofs.RouteB.Checker.CutWholeRuns.edgeW P mabi) s0} {g : Nat}
     (hinf : τ.len = none) (hfn : P.prog.funcs[g]? = some (P.W g).mf.ops.val)
     (below : LabelsBelow (P.W g).mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val)
-    (classify : ∀ i (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize),
-      (τ.st i).func = g → (τ.st i).m.pc = ca.pos.val → ca.r = .Ok (.Goto q) →
-      ca.pA.steps.val.length = ca.pB.steps.val.length →
-      (∃ l, ca.op = .Label l) ∨ (∃ l, ca.op = .Jmp l) ∨ ∃ c l, ca.op = .Jcc c l)
+    (indirect : ∀ i reg n, (τ.st i).func = g → opOf P (τ.st i) = some (.CallInd reg n) →
+      (τ.st (i + 1)).func = g ∧ (τ.st (i + 1)).m.pc = (τ.st i).m.pc + 1)
     (folded : ∀ i (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize) c l,
       (τ.st i).func = g → (τ.st i).m.pc = ca.pos.val → ca.r = .Ok (.Goto q) →
       ca.pA.steps.val.length = ca.pB.steps.val.length → ca.op = .Jcc c l → ¬ Produced P (τ.st i)) :
@@ -82,7 +82,7 @@ theorem absorbedStep_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
   have hst := τ.step i (by rw [hinf]; intro n hn; cases hn)
   have hfn' : P.prog.funcs[(τ.st i).func]? = some (P.W g).mf.ops.val := by rw [hf]; exact hfn
   have hop : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some ca.op := call_opAt ca hfn' hp
-  rcases classify i ca q hf hp hr np with ⟨l, hl⟩ | ⟨l, hl⟩ | ⟨c, l, hl⟩
+  rcases goto_op ca hr with ⟨l, hl⟩ | ⟨l, hl⟩ | ⟨c, l, hl⟩ | ⟨reg, n, hl⟩
   · obtain ⟨-, e, -⟩ := absorb_label_step ca hr hl hst hop hp
     left
     rw [e]
@@ -112,5 +112,61 @@ theorem absorbedStep_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
         exact ⟨hf, by simp [MState.adv, hp, hq]⟩
       | true =>
         exact .inr (.inl ⟨l, hop, folded i ca q _ l hf hp hr np hl, hcond⟩)
+  · rw [hl] at hop
+    obtain ⟨h1, h2⟩ := indirect i reg n hf hop
+    exact .inl ⟨h1, by rw [h2, hp, callInd_goto ca hr hl]⟩
+
+/-- A run inside a cold stub has a later boundary: where the stub comes back. -/
+theorem later_of_inStub {st : Nat → MachEv.State World}
+    (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb)
+    {i : Nat} (h : InStub P st i) : ∃ k', i < k' ∧ B P st k' := by
+  obtain ⟨i0, sb, hlt, hat, no⟩ := h
+  classical
+  have ex : ∃ j, i0 < j ∧ AtBack P (st j) sb := back i0 sb hat
+  have hj := Nat.find_spec ex
+  have hmin : ∀ m, m < Nat.find ex → ¬ (i0 < m ∧ AtBack P (st m) sb) :=
+    fun m hm => Nat.find_min ex hm
+  have hgt : i < Nat.find ex := by
+    by_contra hle
+    exact no _ hj.1 (by omega) hj.2
+  exact ⟨Nat.find ex, hgt, .inr (.inl ⟨i0, sb, hj.1, hat, hj.2, fun m h1 h2 h3 => hmin m h2 ⟨h1, h3⟩⟩)⟩
+
+/-- **From a walk position to a later boundary**: past the current step's call, or the cut `Label`
+the walk runs into. `cutLabel`: the `Label`s a segment has a step for are the cut points; `moved`:
+the walk's current step is not the `Label` the machine is at (at a cut point the run is followed by
+the path that starts there). -/
+theorem later_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hlt : g < P.nfun)
+    (hg : (P.X g).func = g) (step : AbsorbedStep P st g)
+    (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb)
+    (cutLabel : ∀ ci j c l, (P.W g).C ci j = some c → c.op = .Label l →
+      ∃ e, e < (P.X g).cert.cut.cuts.val.length ∧ c.pos.val = cutPc (P.X g) e)
+    {pin : EntryPin} {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState} {k : Nat}
+    (h : TgtPc (P.X g) (P.W g) pin ci (st k) y)
+    (moved : ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (st k).m.pc = c.pos.val →
+      ∀ l, c.op ≠ .Label l) : ∃ k', k < k' ∧ B P st k' := by
+  have hs : ci.val < (P.X g).segs.val.length := h.2.1
+  have hI : BeamcProofs.CertCheck.SegprodTrace.Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0
+      (P.X g).segs.val[ci.val].steps.val (P.W g).arF ((P.W g).C ci) := by
+    obtain ⟨_, _, _, _, _, hI, _⟩ := h
+    exact hI
+  rcases reach_of_tgtPc hg step h with ⟨i, c, hi, hfi, hc, hp⟩ | ⟨i, hi, hu⟩
+  · by_cases hl : ∃ l, c.op = .Label l
+    · obtain ⟨l, hl⟩ := hl
+      have hne : i ≠ k := by
+        rintro rfl
+        exact moved c hc hp l hl
+      by_cases hin : InStub P st i
+      · obtain ⟨k', h1, h2⟩ := later_of_inStub back hin
+        exact ⟨k', by omega, h2⟩
+      · obtain ⟨e, he, hpe⟩ := cutLabel _ _ c l hc hl
+        refine ⟨i, by omega, .inl ⟨?_, hin⟩⟩
+        unfold AtCut
+        rw [hfi]
+        exact ⟨hlt, e, he, hp.trans hpe⟩
+    · refine next_boundary back ⟨i, hi, .inl ?_⟩
+      unfold Produced
+      rw [hfi]
+      exact ⟨hlt, ci, hs, _, c, hI.lt hc, hc, hp.symm, fun l hl' => hl ⟨l, hl'⟩⟩
+  · exact next_boundary back ⟨i, hi, .inr (.inr (.inl hu))⟩
 
 end BeamcProofs.RouteB.Checker.WalkReach
