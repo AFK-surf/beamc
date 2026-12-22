@@ -17,7 +17,7 @@ CPU side (needs no Lean) and `--x86-replay FILE` compares a recorded run with th
 
 Every constructor of `ExecX86` / `ExecA64` (read from the Lean source) has to be run by matched cases:
 each case is marked with the rules it runs, and a mark is checked against the case's bytes. The `emit_*` and
-`*_multi` cases are not marked.
+`*_multi` cases are not marked, but for the load of a branch island (`A64NativeStep.islandLoad`, in no `Exec*`).
 
 exit: 0 every case compared or excused below, every rule covered; 3 a mismatch; 2 not measured (a rule
 without a case, nothing matched, too many reruns); anything else: the run failed.
@@ -383,7 +383,7 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
                     gprs[i] = 0x7FFF_FFFF_FFFF_FC00  # max int64 that rounds < 2^63
         return code, gprs, xmms, flags, scratch, meta
 
-    # 60% direct ISA generator: every ExecX86 constructor (`check_coverage`)
+    # 60% direct ISA generator: every ExecX86 constructor (`rules_of`, asked for in `main`)
     cat = rng.randrange(27)
     code = bytearray()
 
@@ -426,6 +426,7 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
         meta["imul_flags"] = True
         d, r = rng.randrange(16), rng.randrange(16)
         if rng.randint(0, 1) == 0:
+            use("aluRR", "aluRR op=mul")
             code += x86_rex(1, d, 0, r) + bytes([0x0F, 0xAF]) + x86_modrm_rr(d, r)
         else:
             use("imulRI")
@@ -846,6 +847,8 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
         sl_kind, sl_hex, base_reg, mem_off = emitted_slices[sl_idx]
         code = bytes.fromhex(sl_hex)
         meta["kind"] = f"emit_{sl_kind}"
+        if sl_kind == "branch_island":
+            use("A64NativeStep.islandLoad")
         if base_reg == 31:
             slot = pick_slot(mem_off, 31)
             sp = (scratch_base + slot - mem_off) & 0xFFFF_FFFF_FFFF_FFFF
@@ -866,7 +869,7 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
                     xs[i] = 0x7FFF_FFFF_FFFF_FC00
         return save_reg, code, xs, sp, ds, nzcv, scratch, meta
 
-    # 60% direct ISA generator: every ExecA64 constructor (`check_coverage`)
+    # 60% direct ISA generator: every ExecA64 constructor (`rules_of`, asked for in `main`)
     cat = rng.randrange(27)
     code = bytearray()
 
@@ -1241,9 +1244,9 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
         cur = None
         for load in (0, 1):
             mode = rng.choice([1, 2, 3]) if rn == 31 else 2  # post-index, offset, pre-index
-            slot = rng.randrange(0, SCRATCH_SIZE - 15, 16)
+            slot = rng.randrange(0, SCRATCH_SIZE - 15, 16 if rn == 31 else 8)
             if cur is None:
-                imm = rng.choice([0, 16, -16, 240, -256])
+                imm = rng.choice([0, 16, -16, 240, -256] + ([] if rn == 31 else [8, -8, 248, -248]))
                 cur = slot if mode == 1 else slot - imm
                 start = (scratch_base + cur) & 0xFFFF_FFFF_FFFF_FFFF
                 if rn == 31: sp = start
@@ -1308,8 +1311,8 @@ def run_batch(cmd: list, lines: list, workers: int) -> list:
 # =============================================================================
 
 ISA_RULES = {  # inductive: its file under proofs/BeamcProofs/Sim/MachToIsa, and the forms of a rule asked for one by one
-    "ExecX86": ("X86Isa.lean", ["bswap w=0", "bswap w=1"]),
-    "ExecA64": ("A64Isa.lean", ["rev wide=0", "rev wide=1", "adr page=0", "adr page=1"]
+    "ExecX86": ("X86Isa.lean", ["aluRR op=mul", "bswap w=0", "bswap w=1"]),
+    "ExecA64": ("A64Isa.lean", ["A64NativeStep.islandLoad", "rev wide=0", "rev wide=1", "adr page=0", "adr page=1"]
                 + [f"pair load={load} mode={mode}" for load in (0, 1) for mode in (1, 2, 3)]),
 }
 # Coverage is asked of a run of this many cases, this many matched cases a rule.
@@ -1322,7 +1325,7 @@ X86_SIGNATURES = {  # rule: its bytes (an optional REX, then the opcode; `R` is 
     "psllq": rb"\x66~\x0F\x73[\xF0-\xF7]", "xorpd": rb"\x66~\x0F\x57R", "xorpsSelf": rb"^~\x0F\x57R",
     "cvtsi2sd": rb"\xF2~\x0F\x2AR", "cvttsd2si": rb"\xF2~\x0F\x2CR", "movaps": rb"\x0F\x28R",
     "movqFG": rb"\x66~\x0F\x6ER", "movqGF": rb"\x66~\x0F\x7ER", "movRI": rb"~([\xB8-\xBF]|\xC7[\xC0-\xC7])",
-    "aluRR": rb"~[\x01\x29\x21\x09\x31]R", "aluRI": rb"~[\x81\x83][\xC0-\xCF\xE0-\xF7]", "imulRI": rb"~\x69R",
+    "aluRR": rb"~([\x01\x29\x21\x09\x31]|\x0F\xAF)R", "aluRR op=mul": rb"~\x0F\xAFR", "aluRI": rb"~[\x81\x83][\xC0-\xCF\xE0-\xF7]", "imulRI": rb"~\x69R",
     "cmpRR": rb"~\x39R", "testRR": rb"~\x85R", "cmpRI": rb"~[\x81\x83][\xF8-\xFF]", "setCC": rb"~\x0F[\x90-\x9F]R",
     "movzx8": rb"~\x0F\xB6R", "loadIdx64": rb"[\x48-\x4F]\x8B[^\xC0-\xFF]", "loadIdx32": rb"^[\x40-\x47]?\x8B[^\xC0-\xFF]",
     "movzxIdx8": rb"^[\x40-\x47]?\x0F\xB6[^\xC0-\xFF]", "movzxIdx16": rb"^[\x40-\x47]?\x0F\xB7[^\xC0-\xFF]",
@@ -1337,6 +1340,7 @@ X86_SIGNATURES = {  # rule: its bytes (an optional REX, then the opcode; `R` is 
 }
 X86_SIGNATURES = {k: re.compile(v.replace(b"~", REX).replace(b"R", rb"[\xC0-\xFF]"), re.S) for k, v in X86_SIGNATURES.items()}
 A64_SIGNATURES = {  # rule: (mask, bits) of its instruction words
+    "A64NativeStep.islandLoad": [(0xFFFFFFFF, 0xB9801211)],  # ldrsw x17, [x16, #16] (A64BranchIsland.lean)
     "movWide": [(0x9F800000, 0x92800000)], "addSubImm": [(0x9F000000, 0x91000000)], "addSubReg": [(0x9F200000, 0x8B000000)],
     "addExt": [(0xFFE0FC00, 0x8B206000)], "logicReg": [(0x9F200000, 0x8A000000)], "logicImm": [(0x9F800000, 0x92000000)],
     "mulAdd": [(0xFFE00000, 0x9B000000)], "smulh": [(0xFFE0FC00, 0x9B407C00)], "csinc": [(0xFFE00C00, 0x9A800400)],
@@ -1437,14 +1441,16 @@ def controls(tally: Tally, compare, hw_lines: list, lean_lines: list, reg_col: i
         return
     def refused(what, idx, hw_line, lean_line):
         assert compare(idx, hw_line, lean_line)[0] == "mismatch", f"control: {what} passes (case {idx})"
-    idx = next(i for i in tally.matched_ids if hw_lines[i].startswith("OK") and not tally.metas[i].get("code_regs"))
+    idx = next((i for i in tally.matched_ids if hw_lines[i].startswith("OK") and not tally.metas[i].get("code_regs")), None)
+    assert idx is not None, "controls: no matched case to give a wrong answer to"
     wrong = lean_lines[idx].split()
     wrong[reg_col] = f"{int(wrong[reg_col], 16) ^ 1:016x}"
     refused("a register off by one bit", idx, hw_lines[idx], " ".join(wrong))
     refused("a stuck model", idx, hw_lines[idx], f"STUCK {idx}")
     refused("a fault of the CPU", idx, f"FAULT {idx} {int(signal.SIGILL)}", lean_lines[idx])
     if sp_misaligned:
-        off = next(i for i in range(len(hw_lines)) if sp_misaligned(i) and hw_lines[i].startswith("FAULT"))
+        off = next((i for i in range(len(hw_lines)) if sp_misaligned(i) and hw_lines[i].startswith("FAULT")), None)
+        assert off is not None, "controls: no case faults on a misaligned SP"
         refused("an illegal instruction at a misaligned SP", off, f"FAULT {off} {int(signal.SIGILL)}", lean_lines[off])
         refused("SIGBUS at an aligned SP", idx, f"FAULT {idx} {int(signal.SIGBUS)}", lean_lines[idx])
 
