@@ -161,6 +161,7 @@ pub fn why_text(why: u16) -> &'static str {
         81 => "code falls off its end",
         82 => "stack store outside the frame",
         83 => "frame past the stack window",
+        84 => "call without a stack check",
         _ => "unknown",
     }
 }
@@ -1684,7 +1685,7 @@ fn row_step(n: u32, add: usize) -> (u32, bool) {
 
 /// **CUT-STRUCT-UNCHECKED**: the structural part of [`check_func_cert`], every check that reads
 /// neither the certificate's rows nor the selection's equivalence with the source (reason codes
-/// 51, 52, 59, 64, 67, 68, 69, 60, 58, 54, 55, 57, 65, 70, 71, then 61, 62, 63, 66, and 72, 73, 75 to 83). The cut route
+/// 51, 52, 59, 64, 67, 68, 69, 60, 58, 54, 55, 57, 65, 70, 71, then 61, 62, 63, 66, and 72, 73, 75 to 84). The cut route
 /// (`certcheck_mach::check_function_cut`) runs it before anything else; the strict route runs the
 /// same checks inside `check_func_cert`. Both call the same named predicates; only the inline
 /// comparisons of the prelude appear twice (ids, module, parameter count, op count, the label
@@ -1836,6 +1837,9 @@ pub fn check_func_struct(
     if fx.frame > STACK_GUARD + 8 {
         return Err(CertReject { why: 83, row: 0 });
     }
+    if !stack_checked(&fx) {
+        return Err(CertReject { why: 84, row: 0 });
+    }
     Ok(())
 }
 
@@ -1966,11 +1970,21 @@ fn jumps_bound(ops: &[MachOp], label_at: &[u32]) -> bool {
     ok
 }
 
-/// Reason 77 at one op: `CallFunc` names a function of the program or a native thunk, `TailJmpFunc`
-/// a function of the program.
+/// `func` is a native thunk compiled code calls by `CallFunc` (the model's `reservedThunk`,
+/// `Top/MachEvInst.lean`); the other reserved ids are the runtime symbols', called by `CallRt`.
+fn is_call_thunk(func: u32) -> bool {
+    func == NativeThunk::CallBifDirect.func_id()
+        || func == NativeThunk::ApplyMfaPacked.func_id()
+        || func == NativeThunk::RecvNext.func_id()
+        || func == NativeThunk::FlatMapPut1.func_id()
+        || func == NativeThunk::FlatMapGet1.func_id()
+}
+
+/// Reason 77 at one op: `CallFunc` names a function of the program or one of the call thunks,
+/// `TailJmpFunc` a function of the program.
 fn callee_ok(op: &MachOp, nfuncs: usize) -> bool {
     match op {
-        MachOp::CallFunc { func, .. } => (*func as usize) < nfuncs || NativeThunk::is_reserved(*func),
+        MachOp::CallFunc { func, .. } => (*func as usize) < nfuncs || is_call_thunk(*func),
         MachOp::TailJmpFunc { func } => (*func as usize) < nfuncs,
         _ => true,
     }
@@ -2230,6 +2244,133 @@ fn sp_stores_ok(fx: &Fx) -> bool {
         k += 1;
     }
     ok
+}
+
+/// `op` pushes the frame of a compiled function: `CallInd`, or `CallFunc` of no call thunk.
+fn pushes_frame(op: &MachOp) -> bool {
+    match op {
+        MachOp::CallFunc { func, .. } => !is_call_thunk(*func),
+        MachOp::CallInd { .. } => true,
+        _ => false,
+    }
+}
+
+/// Every `Jmp` / `Jcc` to label `l` is op `at`.
+fn only_jump_at(ops: &[MachOp], l: u32, at: usize) -> bool {
+    let mut k = 0;
+    let mut ok = true;
+    while k < ops.len() {
+        if jump_label(&ops[k]) == l && k != at {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// The cold side of the stack check at label `lg`, whose hot side goes on at label `lb`:
+/// `Label lg; GrowStack; Jmp lb`, entered only by the check's `Jcc` at `jcc`, and `lb` jumped to only
+/// from here.
+fn grow_side_ok(fx: &Fx, lg: u32, lb: u32, jcc: usize) -> bool {
+    let kc = fx.label_pos(lg);
+    if kc == NONE || kc == 0 {
+        return false;
+    }
+    let g = kc as usize;
+    if g + 2 >= fx.mf.ops.len() {
+        return false;
+    }
+    let grows = match &fx.mf.ops[g + 1] {
+        MachOp::GrowStack { frame } => fx.frame <= *frame as u64,
+        _ => false,
+    };
+    let back = match &fx.mf.ops[g + 2] {
+        MachOp::Jmp { label } => *label == lb,
+        _ => false,
+    };
+    grows
+        && back
+        && is_end(&fx.mf.ops[g - 1])
+        && only_jump_at(&fx.mf.ops, lg, jcc)
+        && only_jump_at(&fx.mf.ops, lb, g + 2)
+}
+
+/// The stack check right before the `FrameEnter` at `q` (`probe_ok`'s ops, placed by the
+/// `FrameEnter`): `Lea s0, [SP - nn]; Load s1, [ctx + STACK_LIMIT]; CmpRR s0, s1; Jcc Ult lg;
+/// Label lb`, `nn` at least the frame and a return address.
+fn stack_check_at(fx: &Fx, q: usize) -> bool {
+    if q < 5 {
+        return false;
+    }
+    let (s0, off) = match &fx.mf.ops[q - 5] {
+        MachOp::Lea { dst, base, off } => {
+            if *base == fx.a.sp {
+                (*dst, *off)
+            } else {
+                return false;
+            }
+        }
+        _ => return false,
+    };
+    let s1 = match &fx.mf.ops[q - 4] {
+        MachOp::Load { dst, base, off } => {
+            if *base == fx.a.ctx && *off == CTX_OFF_STACK_LIMIT {
+                *dst
+            } else {
+                return false;
+            }
+        }
+        _ => return false,
+    };
+    let cmp = match &fx.mf.ops[q - 3] {
+        MachOp::CmpRR { a, b } => *a == s0 && *b == s1,
+        _ => false,
+    };
+    let lg = match &fx.mf.ops[q - 2] {
+        MachOp::Jcc { cond, label } => {
+            if *cond == Cond::Ult {
+                *label
+            } else {
+                return false;
+            }
+        }
+        _ => return false,
+    };
+    let lb = label_of(&fx.mf.ops[q - 1]);
+    let nn = -(off as i64);
+    cmp && lb != NONE
+        && nn >= 0
+        && (nn as u64) >= fx.frame + 8
+        && s0 != s1
+        && is_gpr(s0)
+        && is_gpr(s1)
+        && !pinned(&fx.a, s0)
+        && !pinned(&fx.a, s1)
+        && grow_side_ok(fx, lg, lb, q - 2)
+}
+
+/// Reason 84: a function that calls a compiled function checks the stack limit before every
+/// `FrameEnter`, so its callee is entered with the stack guard below it (`EntryInit`'s
+/// `stack_limit`). A function with no such call may run in the guard itself (83). The strict route
+/// checks it in its entry (`entry_cert` / `probe_ok`).
+fn stack_checked(fx: &Fx) -> bool {
+    let mut calls = false;
+    let mut checked = true;
+    let mut k = 0;
+    while k < fx.mf.ops.len() {
+        if pushes_frame(&fx.mf.ops[k]) {
+            calls = true;
+        }
+        if is_frame_enter(&fx.mf.ops[k]) && !stack_check_at(fx, k) {
+            checked = false;
+        }
+        k += 1;
+    }
+    !calls || checked
+}
+
+fn is_frame_enter(op: &MachOp) -> bool {
+    matches!(op, MachOp::FrameEnter { .. })
 }
 
 /// The size a `FrameEnter` / `FrameExit` carries (`NONE`: another op).
@@ -3020,8 +3161,45 @@ mod struct_tests {
         assert_eq!(framed(alloc::vec![enter.clone(), rt(send), MachOp::Trap], 0), Err(73));
         assert_eq!(framed(alloc::vec![enter.clone(), none(send), MachOp::Trap], 1), Err(73));
         let call = |safepoint| MachOp::CallFunc { func: 0, safepoint };
-        assert_eq!(framed(alloc::vec![enter.clone(), call(0), MachOp::Trap], 1), Ok(()));
         assert_eq!(framed(alloc::vec![enter.clone(), call(crate::mach::NO_SAFEPOINT), MachOp::Trap], 1), Err(73));
+        // A function that calls a compiled function checks the stack limit before its `FrameEnter`.
+        assert_eq!(framed(alloc::vec![enter.clone(), call(0), MachOp::Trap], 1), Err(84));
+        // `Lea; Load; CmpRR; Jcc Ult 1; Label 0; FrameEnter; <body>; Label 1; GrowStack; Jmp 0`.
+        let probe = alloc::vec![
+            MachOp::Lea { dst: 10, base: 4, off: -16 },
+            MachOp::Load { dst: 11, base: 15, off: super::CTX_OFF_STACK_LIMIT },
+            MachOp::CmpRR { a: 10, b: 11 },
+            MachOp::Jcc { cond: Cond::Ult, label: 1 },
+            MachOp::Label(0),
+            enter.clone(),
+        ];
+        let checked = |head: &[MachOp], body: alloc::vec::Vec<MachOp>, grow: u32| {
+            let mut ops = head.to_vec();
+            ops.extend(body);
+            ops.extend([MachOp::Label(1), MachOp::GrowStack { frame: grow }, MachOp::Jmp { label: 0 }]);
+            let mut m = mf(ops, 3);
+            m.frame_size = 8;
+            m.safepoints.push(crate::mach::MachSafepoint { line: 0, roots: alloc::vec::Vec::new() });
+            check_func_struct(&p, 0, t, &m).map_err(|e| e.why)
+        };
+        let body = alloc::vec![call(0), MachOp::Trap];
+        assert_eq!(checked(&probe, body.clone(), 8), Ok(()));
+        // The grown frame too small; the probe smaller than the frame and a return address; the wrong
+        // base, limit word, compare or branch.
+        assert_eq!(checked(&probe, body.clone(), 0), Err(84));
+        for (k, op) in [
+            (0, MachOp::Lea { dst: 10, base: 4, off: -8 }),
+            (0, MachOp::Lea { dst: 10, base: 1, off: -16 }),
+            (1, MachOp::Load { dst: 11, base: 15, off: super::CTX_OFF_STACK_LIMIT + 8 }),
+            (2, MachOp::CmpRR { a: 11, b: 10 }),
+            (3, MachOp::Jcc { cond: Cond::Eq, label: 1 }),
+        ] {
+            let mut bad = probe.clone();
+            bad[k] = op;
+            assert!(checked(&bad, body.clone(), 8).is_err());
+        }
+        // (Falling into the cold side with the frame up, the depth check refuses it first.)
+        assert_eq!(checked(&probe, alloc::vec![call(0), MachOp::Trap, MachOp::MovRI { dst: 1, imm: 0 }], 8), Err(61));
         // An indirect jump off a resolver's call, then on one.
         let tail = MachOp::TailJmpInd { reg: 0 };
         assert_eq!(framed(alloc::vec![enter.clone(), exit.clone(), tail.clone()], 0), Err(75));
@@ -3030,13 +3208,10 @@ mod struct_tests {
         let packed = MachOp::CallFunc { func: super::NativeThunk::ApplyMfaPacked.func_id(), safepoint: 0 };
         // The resolver's call with answer test `cmp` on branch `cond`, then `last`; the branch's code.
         let resolver = |cmp: MachOp, cond, last: alloc::vec::Vec<MachOp>| {
-            let mut ops = alloc::vec![enter.clone(), packed.clone(), cmp, MachOp::Jcc { cond, label: 0 }];
-            ops.extend(last);
-            ops.extend([MachOp::Trap, MachOp::Label(0), MachOp::Trap]);
-            let mut m = mf(ops, 1);
-            m.frame_size = 8;
-            m.safepoints.push(crate::mach::MachSafepoint { line: 0, roots: alloc::vec::Vec::new() });
-            check_func_struct(&p, 0, t, &m).map_err(|e| e.why)
+            let mut body = alloc::vec![packed.clone(), cmp, MachOp::Jcc { cond, label: 2 }];
+            body.extend(last);
+            body.extend([MachOp::Trap, MachOp::Label(2), MachOp::Trap]);
+            checked(&probe, body, 8)
         };
         let test0 = |a| MachOp::CmpRI { a, imm: 0 };
         let ind = |reg| MachOp::CallInd { reg, safepoint: 0 };
@@ -3070,6 +3245,11 @@ mod struct_tests {
         assert_eq!(plain(alloc::vec![MachOp::Jmp { label: 7 }], 1), Err(76));
         assert_eq!(plain(alloc::vec![MachOp::TailJmpFunc { func: 0 }], 0), Ok(()));
         assert_eq!(plain(alloc::vec![MachOp::TailJmpFunc { func: 99 }], 0), Err(77));
+        // A runtime symbol's reserved id is no `CallFunc` callee.
+        let yield_id = super::NativeThunk::from_rt(crate::mach::RtSym::Yield).func_id();
+        assert_eq!(framed(alloc::vec![MachOp::FrameEnter { frame: 8 }, call(0), MachOp::Trap], 1), Err(84));
+        let by_id = MachOp::CallFunc { func: yield_id, safepoint: 0 };
+        assert_eq!(framed(alloc::vec![MachOp::FrameEnter { frame: 8 }, by_id, MachOp::Trap], 1), Err(77));
         assert_eq!(plain(alloc::vec![MachOp::FloatSqrt { dst: 32, src: 33 }, MachOp::Trap], 0), Err(78));
         assert_eq!(plain(alloc::vec![MachOp::LoadIdx { dst: 0, base: 1, index: 2, size: 4 }, MachOp::Trap], 0), Ok(()));
         assert_eq!(plain(alloc::vec![MachOp::LoadIdx { dst: 0, base: 1, index: 2, size: 3 }, MachOp::Trap], 0), Err(79));
