@@ -1374,8 +1374,35 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("maps", "remove", |_| vec![Eterm::OK, Eterm::small(1)]),
     ("ets", "insert", |p| vec![crate::atom!("commute_table"), heap::make_tuple(p, &[Eterm::OK, Eterm::small(7)])]),
     ("ets", "insert", |_| vec![crate::atom!("commute_table"), Eterm::OK]),
+    ("ets", "insert", |p| {
+        let rows = [1, 2].map(|i| heap::make_tuple(p, &[Eterm::small(i), Eterm::OK]));
+        vec![crate::atom!("commute_table"), heap::make_list(p, &rows)]
+    }),
     ("ets", "member", |_| vec![crate::atom!("commute_table"), Eterm::OK]),
     ("ets", "member", |_| vec![Eterm::OK, Eterm::OK]),
+    ("ets", "member", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK]),
+    // A set, a table with several rows of a key, an ordered one; a key that is not there, no table.
+    ("ets", "lookup", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK]),
+    ("ets", "lookup", |p| vec![rows(p, crate::ets::TableType::Bag), Eterm::OK]),
+    ("ets", "lookup", |p| vec![rows(p, crate::ets::TableType::OrderedSet), Eterm::OK]),
+    ("ets", "lookup", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::TRUE]),
+    ("ets", "lookup", |_| vec![Eterm::OK, Eterm::OK]),
+    ("ets", "lookup_element", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK, Eterm::small(2)]),
+    ("ets", "lookup_element", |p| vec![rows(p, crate::ets::TableType::Bag), Eterm::OK, Eterm::small(2)]),
+    ("ets", "lookup_element", |p| vec![rows(p, crate::ets::TableType::OrderedSet), Eterm::OK, Eterm::small(2)]),
+    ("ets", "lookup_element", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK, Eterm::small(9)]),
+    ("ets", "lookup_element", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::TRUE, Eterm::small(2)]),
+    // A value that lies in the term itself, one that is borrowed, one more once something is borrowed; none.
+    ("persistent_term", "get", |_| vec![Eterm::OK]),
+    ("persistent_term", "get", |p| vec![stored(p, 1)]),
+    ("persistent_term", "get", |p| {
+        let key = stored(p, 1);
+        crate::ets::pterm::get_for_process(p, key).unwrap();
+        vec![stored(p, 2)]
+    }),
+    ("persistent_term", "get", |_| vec![Eterm::TRUE]),
+    ("persistent_term", "get", |p| vec![stored(p, 1), Eterm::FALSE]),
+    ("persistent_term", "get", |_| vec![Eterm::TRUE, Eterm::FALSE]),
     ("persistent_term", "put", |p| vec![Eterm::OK, heap::make_tuple(p, &[Eterm::OK, Eterm::small(7)])]),
     // It replaces a value that no process has borrowed.
     ("persistent_term", "put", |p| {
@@ -1387,8 +1414,8 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("persistent_term", "put", |p| {
         let old = heap::make_tuple(p, &[Eterm::OK, Eterm::small(1)]);
         crate::ets::pterm::put_term(None, Eterm::OK, old, false);
-        p.shared().literal_generation.store(crate::ets::pterm::generation(), std::sync::atomic::Ordering::SeqCst);
-        p.literal_borrower = true;
+        crate::ets::pterm::get_for_process(p, Eterm::OK).unwrap();
+        assert!(p.literal_borrower);
         vec![Eterm::OK, heap::make_tuple(p, &[Eterm::OK, Eterm::small(3)])]
     }),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
@@ -1403,6 +1430,24 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("control: own queue", "send", |p| vec![p.pid(), Eterm::small(8)]),
 ];
 const ORDER: &str = "BEAMRT_COMMUTE";
+
+/// A table of the caller's with rows `{ok, {ok, 1}}` and (where a key may have several) `{ok, 2}`.
+fn rows(p: &mut Process, ty: crate::ets::TableType) -> Eterm {
+    let name = crate::atom!("commute_rows");
+    let opts = crate::ets::TableOpts { named_table: true, ty, ..Default::default() };
+    crate::ets::new_table(name.0, opts, p.pid().0).unwrap();
+    let value = heap::make_tuple(p, &[Eterm::OK, Eterm::small(1)]);
+    let rows = [Eterm::small(2), value].map(|v| heap::make_tuple(p, &[Eterm::OK, v]).0);
+    crate::ets::whereis(name.0).unwrap().insert(p.pid().0, &rows).unwrap();
+    name
+}
+
+/// A key of `persistent_term` whose value `{ok, i}` a process borrows.
+fn stored(p: &mut Process, i: i64) -> Eterm {
+    let value = heap::make_tuple(p, &[Eterm::OK, Eterm::small(i)]);
+    crate::ets::pterm::put_term(None, Eterm::small(i), value, false);
+    Eterm::small(i)
+}
 
 /// A signal of every kind but those that end the process (`FETCH-LOCAL` speaks of fetches without an exit; with
 /// `trap`, exit signals become messages, without it these are ignored), or ask it to do what only a builtin that is not
@@ -1433,6 +1478,7 @@ fn all_signals(p: &mut Process, other: Eterm, trap: bool) {
     exit(990_003, Eterm::OK, crate::mailbox::ExitKind::Link); // no such link
     exit(990_004, Eterm::NORMAL, crate::mailbox::ExitKind::Direct { kill_self_on_normal: false });
     push(Signal::ProcessRequest(crate::process_request::Request::group_leader(other)));
+    push(Signal::LiteralSweep);
     let reference = heap::make_ref(p, 1, 0);
     let asker = scheduler::lookup(other.pid_id()).unwrap();
     // SAFETY: the only scheduler runs this process.
@@ -1485,6 +1531,8 @@ fn commute_body(p: &mut Process) {
     println!("commute: arity = {}", args.len());
     println!("commute: answer = {answer}");
     println!("commute: put into its own queue = {queued}");
+    let borrowed = p.shared().literal_generation.load(std::sync::atomic::Ordering::SeqCst);
+    println!("commute: borrows from persistent_term = {} {borrowed}", p.literal_borrower);
     for (item, value) in World::now(p).0 {
         // (The numbers of this run's pipes, and the order itself.)
         if !["descriptors", "environment"].contains(&item) {
@@ -1532,6 +1580,8 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
             _ => {
                 assert!(differ.is_empty(), "{module}:{name}: {differ:#?}");
                 assert_eq!(item("put into its own queue"), "0", "{module}:{name}");
+                // What the caller gets of a stored term is the term itself, not a copy.
+                assert!((*module, *name) != ("persistent_term", "get") || !item("answer").starts_with("{ok,") || item("borrows from persistent_term").starts_with("true"));
                 seen.insert((*module, *name, item("arity").to_owned()));
             }
         }

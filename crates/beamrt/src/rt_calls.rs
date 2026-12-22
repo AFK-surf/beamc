@@ -277,7 +277,9 @@ const TABLES: &[(&str, Table)] = &[
         }
         let mut out = crate::nif::heap::Heap::new();
         let all = crate::ets::pterm::get_all(&mut out);
-        format!("{:?}", all.into_iter().map(|(k, v)| (show(Eterm(k)), show(Eterm(v)))).collect::<Vec<_>>())
+        let mut all: Vec<_> = all.into_iter().map(|(k, v)| (show(Eterm(k)), show(Eterm(v)))).collect();
+        all.sort(); // their order is another in every run of the program
+        format!("{all:?}")
     }),
 ];
 
