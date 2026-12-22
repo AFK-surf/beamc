@@ -163,6 +163,7 @@ theorem pendingDecodes : PendingDecodes := by
   have point : s.frame.point = ⟨site.context.modAtom, s.frame.point.pc + 0⟩ := by
     have same : s.frame.point.modAtom = site.context.modAtom := site.sourceMod
     rw [← same]
+    rfl
   rw [point]
   exact fetched
 
