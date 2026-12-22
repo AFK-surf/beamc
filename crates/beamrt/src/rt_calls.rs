@@ -390,9 +390,9 @@ pub(crate) fn observe<R>(p: &mut Process, f: impl FnOnce(&mut Process) -> R) -> 
 }
 
 /// Calls a thunk as compiled code does: on the process's stack, the pinned registers loaded from `ctx`
-/// and stored back, `args` in the argument registers after `ctx`. The first argument is in the frame
-/// register of the grow thunk too.
-pub(crate) fn call(p: &mut Process, thunk: *const (), args: [u64; 3]) -> u64 {
+/// and stored back, `args` (at most four, 0 for the ones left out) in the argument registers after `ctx`. The
+/// first argument is in the frame register of the grow thunk too.
+pub(crate) fn call<const N: usize>(p: &mut Process, thunk: *const (), args: [u64; N]) -> u64 {
     let (result, broken) = call_and_compare(p, thunk, args);
     assert!(broken.is_empty(), "the call changed its caller's {broken:?}");
     result
@@ -403,13 +403,15 @@ pub(crate) fn call(p: &mut Process, thunk: *const (), args: [u64; 3]) -> u64 {
 pub(crate) static MEANWHILE: [std::sync::atomic::AtomicUsize; 4] = [const { std::sync::atomic::AtomicUsize::new(0) }; 4];
 
 /// [`call`], and what the caller did not get back as it was.
-fn call_and_compare(p: &mut Process, thunk: *const (), args: [u64; 3]) -> (u64, Vec<String>) {
+fn call_and_compare<const N: usize>(p: &mut Process, thunk: *const (), args: [u64; N]) -> (u64, Vec<String>) {
     let look = |from: usize, to: usize| {
         use std::sync::atomic::Ordering::SeqCst;
         MEANWHILE[to].store(MEANWHILE[from].load(SeqCst), SeqCst);
     };
+    const { assert!(N <= 4) };
+    let arg = |i: usize| args.get(i).copied().unwrap_or(0);
     look(0, 2);
-    let result = unsafe { call_thunk(p.ctx_ptr(), thunk, args[0], args[1], args[2]) };
+    let result = unsafe { call_thunk(p.ctx_ptr(), thunk, arg(0), arg(1), arg(2), arg(3)) };
     look(1, 3);
     let mut broken = std::mem::take(&mut *BROKEN.lock().unwrap());
     broken.extend(HeapParts::now(p).overlaps(p));
@@ -560,19 +562,19 @@ unsafe extern "C" fn after_call(ctx: *mut ProcessCtx, sp: *const u64, regs: *con
 
 #[cfg(target_arch = "x86_64")]
 #[unsafe(naked)]
-unsafe extern "C" fn call_thunk(ctx: *mut ProcessCtx, thunk: *const (), a: u64, b: u64, c: u64) -> u64 {
+unsafe extern "C" fn call_thunk(ctx: *mut ProcessCtx, thunk: *const (), a: u64, b: u64, c: u64, d: u64) -> u64 {
     core::arch::naked_asm!(
         "push rbx", "push rbp", "push r12", "push r13", "push r14", "push r15",
-        "push rdi", "push rsi", "push rdx", "push rcx", "push r8",
-        "lea rsi, [rsp + 40]",
+        "push rdi", "push rsi", "push rdx", "push rcx", "push r8", "push r9", "push r9",
+        "lea rsi, [rsp + 56]",
         "call {before}",
-        "pop r8", "pop rcx", "pop rdx", "pop rsi", "pop rdi",
+        "pop r9", "pop r9", "pop r8", "pop rcx", "pop rdx", "pop rsi", "pop rdi",
         "mov ebx, {k0}", "mov ebp, {k1}", "mov r12d, {k2}",
         "mov r15, rdi",
         "mov r13, [r15 + {heap}]",
         "mov r14, [r15 + {reds}]",
         "mov rax, rsi",
-        "mov rsi, rdx", "mov rdx, rcx", "mov rcx, r8",
+        "mov rsi, rdx", "mov rdx, rcx", "mov rcx, r8", "mov r8, r9",
         "mov r10, rsi",
         "call rax",
         "mov [r15 + {heap}], r13",
@@ -595,21 +597,21 @@ unsafe extern "C" fn call_thunk(ctx: *mut ProcessCtx, thunk: *const (), a: u64, 
 
 #[cfg(target_arch = "aarch64")]
 #[unsafe(naked)]
-unsafe extern "C" fn call_thunk(ctx: *mut ProcessCtx, thunk: *const (), a: u64, b: u64, c: u64) -> u64 {
+unsafe extern "C" fn call_thunk(ctx: *mut ProcessCtx, thunk: *const (), a: u64, b: u64, c: u64, d: u64) -> u64 {
     core::arch::naked_asm!(
         "stp x19, x20, [sp, #-96]!", "stp x21, x22, [sp, #16]", "stp x23, x24, [sp, #32]",
         "stp x25, x26, [sp, #48]", "stp x27, x28, [sp, #64]", "stp x29, x30, [sp, #80]",
-        "stp x0, x1, [sp, #-48]!", "stp x2, x3, [sp, #16]", "str x4, [sp, #32]",
+        "stp x0, x1, [sp, #-48]!", "stp x2, x3, [sp, #16]", "stp x4, x5, [sp, #32]",
         "add x1, sp, #48",
         "bl {before}",
-        "ldr x4, [sp, #32]", "ldp x2, x3, [sp, #16]", "ldp x0, x1, [sp], #48",
+        "ldp x4, x5, [sp, #32]", "ldp x2, x3, [sp, #16]", "ldp x0, x1, [sp], #48",
         "mov x19, #{k0}", "mov x20, #{k1}", "mov x21, #{k2}", "mov x22, #{k3}", "mov x23, #{k4}",
         "mov x24, #{k5}", "mov x25, #{k6}",
         "mov x28, x0",
         "ldr x26, [x28, #{heap}]",
         "ldr x27, [x28, #{reds}]",
         "mov x16, x1",
-        "mov x1, x2", "mov x2, x3", "mov x3, x4",
+        "mov x1, x2", "mov x2, x3", "mov x3, x4", "mov x4, x5",
         "mov x9, x1",
         "blr x16",
         "str x26, [x28, #{heap}]",

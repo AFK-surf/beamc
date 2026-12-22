@@ -220,7 +220,7 @@ fn killing(from: Eterm) -> Signal {
 /// and changes `changed`, both within the row's footprint, and leaves the signals for the next `receive`
 /// or yield to take.
 #[track_caller]
-fn quiet(p: &mut Process, key: &str, thunk: *const (), args: [u64; 3], events: &[Event], changed: &[&str]) -> u64 {
+fn quiet<const N: usize>(p: &mut Process, key: &str, thunk: *const (), args: [u64; N], events: &[Event], changed: &[&str]) -> u64 {
     let row = lean_rows().into_iter().find(|row| row.key == key).unwrap_or_else(|| panic!("no row {key}"));
     assert!(row.suspends || !events.iter().any(|event| matches!(event, Event::SwitchedOut(_))));
     for item in changed {
@@ -1001,7 +1001,7 @@ fn builtins_answer_through_the_thunks() {
         let map = crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1))]);
         // The answer (`_`: a number), or what it raises.
         type Case<'a> = (&'a str, &'a str, Vec<Eterm>, Result<&'a str, (u64, &'a str)>);
-        let cases: [Case; 17] = [
+        let cases: [Case; 19] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1019,6 +1019,8 @@ fn builtins_answer_through_the_thunks() {
             ("ets", "insert", vec![table, object], Ok("true")),
             ("ets", "member", vec![table, Eterm::OK], Ok("true")),
             ("persistent_term", "put", vec![Eterm::OK, Eterm::OK], Ok("ok")),
+            ("ets", "lookup", vec![table, Eterm::OK], Ok("[{ok,1}]")),
+            ("ets", "lookup_element", vec![table, Eterm::OK, Eterm::small(2)], Ok("1")),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -1038,7 +1040,7 @@ fn builtins_answer_through_the_thunks() {
             let event = [Event::Builtin(format!("{module}:{name}/{arity}"))];
             let changed: &[&str] = if name == "display" { &["output"] } else { &[] };
             let direct = key.map(|key| {
-                let args = [key, word(0), word(1)];
+                let args = [key, word(0), word(1), word(2)];
                 let answer = quiet(p, "bifDirect", beamrt_call_bif_direct as *const (), args, &event, changed);
                 (Eterm(answer), raised(p))
             });
