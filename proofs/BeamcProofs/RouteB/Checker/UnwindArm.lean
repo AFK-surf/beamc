@@ -9,7 +9,8 @@ import BeamcProofs.RouteB.Checker.UnwindLand
 * `resolver_arm`: the same at a packed resolver whose builtin raised (RAISE-RESOLVER), a call's or a tail call's.
 
 `RowStep.op_step` gives the machine step the hop ends with, `UnwindLand` the contract after it. The premises speak
-of `s`, the machine at the call: the boundary's state with the pc at the call's op.
+of `s`, the machine at the call: the boundary's state with the pc at the call's op; and of `σs`, the source at the row
+that raises (`RaiseArm.raiseTo_of` from where an index's `Inv` has it, silent rows before).
 -/
 
 namespace BeamcProofs.RouteB.Checker.UnwindArm

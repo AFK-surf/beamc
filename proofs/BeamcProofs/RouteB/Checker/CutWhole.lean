@@ -133,6 +133,11 @@ def contCode : Option WCut → Nat
   | none => 0
   | some w => wc w + 1
 
+/-- The choice of a step that raises or calls the runtime: where it lands, and whether the source moves there (it
+does when silent rows stand before its row). -/
+def landCode (w : WCut) (b : Bool) : Nat :=
+  2 * wc w + b.toNat
+
 /-! ## The program -/
 
 /-- The kind of one per-function walk step: calls, returns, tail calls and raises end a piece. A
@@ -487,16 +492,16 @@ def piecesAt (P : WProg World) (g : Nat) (p : CPath) (s : Nat) : List CPath :=
       (conts P).map fun k =>
         sub p s n (startOf g p s) ((k.map wc).getD 0) (contCode k) (some true)
   | .raise =>
-      P.ulens.map fun L =>
-        sub p s n (startOf g p s) (wc (.unwind L)) (contCode (some (.unwind L))) (some false)
+      P.ulens.flatMap fun L => [true, false].map fun b =>
+        sub p s n (startOf g p s) (wc (.unwind L)) (landCode (.unwind L) b) (some b)
   | .rtcall =>
       sub p s n (startOf g p s) (wc (.resume g p.shape.startCut (chOf p (e + 1))))
-        (contCode (some (.resume g p.shape.startCut (chOf p (e + 1))))) (some true) ::
-      ((P.ulens.map fun L =>
-        sub p s n (startOf g p s) (wc (.unwind L)) (contCode (some (.unwind L))) (some false)) ++
+        (landCode (.resume g p.shape.startCut (chOf p (e + 1))) true) (some true) ::
+      ((P.ulens.flatMap fun L => [true, false].map fun b =>
+        sub p s n (startOf g p s) (wc (.unwind L)) (landCode (.unwind L) b) (some b)) ++
       [true, false].map fun b =>
         sub p s n (startOf g p s) (wc (.left g p.shape.startCut (chOf p (e + 1)) b))
-          (contCode (some (.left g p.shape.startCut (chOf p (e + 1)) b))) (some b))
+          (landCode (.left g p.shape.startCut (chOf p (e + 1)) b) b) (some b))
   | .plain => [sub p s n (startOf g p s) (wc (.cut g p.shape.endCut)) (p.choice e)]
 
 /-- **The whole program's paths.** -/
@@ -959,7 +964,8 @@ theorem rankOb_whole (P : WProg World) (mabi : MachEv.Abi)
   · obtain ⟨k, -, rfl⟩ := List.mem_map.mp hq
     exact (moves _ _ _ hall).elim
   · -- a raise lands in a propagation code, ranked 0
-    obtain ⟨L, -, rfl⟩ := List.mem_map.mp hq
+    obtain ⟨L, -, hq⟩ := List.mem_flatMap.mp hq
+    obtain ⟨b, -, rfl⟩ := List.mem_map.mp hq
     show wrank P (wc (.unwind L)) < _
     simp only [wrank, dec_wc]
     exact hstart
@@ -967,7 +973,8 @@ theorem rankOb_whole (P : WProg World) (mabi : MachEv.Abi)
     rcases List.mem_cons.mp hq with rfl | hq
     · exact (moves _ _ _ hall).elim
     rcases List.mem_append.mp hq with hq | hq
-    · obtain ⟨L, -, rfl⟩ := List.mem_map.mp hq
+    · obtain ⟨L, -, hq⟩ := List.mem_flatMap.mp hq
+      obtain ⟨b, -, rfl⟩ := List.mem_map.mp hq
       show wrank P (wc (.unwind L)) < _
       simp only [wrank, dec_wc]
       exact hstart
@@ -1060,6 +1067,14 @@ theorem contCode_inj {a b : Option WCut} (h : contCode a = contCode b) : a = b :
   · omega
   · rw [wc_inj (Nat.succ.inj h)]
 
+theorem landCode_inj {w w' : WCut} {b b' : Bool} (h : landCode w b = landCode w' b') : w = w' ∧ b = b' := by
+  unfold landCode at h
+  cases b <;> cases b' <;> simp only [Bool.toNat_true, Bool.toNat_false] at h
+  · exact ⟨wc_inj (by omega), rfl⟩
+  · omega
+  · omega
+  · exact ⟨wc_inj (by omega), rfl⟩
+
 /-- **A piece of path `p` from step `s`**: its length, start, steps (the last one's source flag
 `ov`) and end, by the kind of its last step. -/
 theorem piece_spec (P : WProg World) {g : Nat} {p q : CPath} {s : Nat}
@@ -1077,19 +1092,18 @@ theorem piece_spec (P : WProg World) {g : Nat} {p q : CPath} {s : Nat}
           q.shape.endCut = wc (.cut (q.choice (q.shape.len - 1)) (P.entry (q.choice (q.shape.len - 1))))) ∧
         (P.kind g p (nextEnd P g p s) = .ret → ov = some true ∧
           ∃ k, q.choice (q.shape.len - 1) = contCode k ∧ q.shape.endCut = (k.map wc).getD 0) ∧
-        (P.kind g p (nextEnd P g p s) = .raise → ov = some false ∧
-          ∃ L, q.choice (q.shape.len - 1) = contCode (some (.unwind L)) ∧
-            q.shape.endCut = wc (.unwind L)) ∧
+        (P.kind g p (nextEnd P g p s) = .raise → ∃ b, ov = some b ∧
+          ∃ L, q.choice (q.shape.len - 1) = landCode (.unwind L) b ∧ q.shape.endCut = wc (.unwind L)) ∧
         (P.kind g p (nextEnd P g p s) = .rtcall →
           (ov = some true ∧
             q.choice (q.shape.len - 1) =
-              contCode (some (.resume g p.shape.startCut (chOf p (nextEnd P g p s + 1)))) ∧
+              landCode (.resume g p.shape.startCut (chOf p (nextEnd P g p s + 1))) true ∧
             q.shape.endCut = wc (.resume g p.shape.startCut (chOf p (nextEnd P g p s + 1)))) ∨
-          (ov = some false ∧ ∃ L, q.choice (q.shape.len - 1) = contCode (some (.unwind L)) ∧
+          (∃ b, ov = some b ∧ ∃ L, q.choice (q.shape.len - 1) = landCode (.unwind L) b ∧
             q.shape.endCut = wc (.unwind L)) ∨
           ∃ b, ov = some b ∧
             q.choice (q.shape.len - 1) =
-              contCode (some (.left g p.shape.startCut (chOf p (nextEnd P g p s + 1)) b)) ∧
+              landCode (.left g p.shape.startCut (chOf p (nextEnd P g p s + 1)) b) b ∧
             q.shape.endCut = wc (.left g p.shape.startCut (chOf p (nextEnd P g p s + 1)) b))) ∧
       (∀ j, j + 1 ≠ q.shape.len → q.choice j = p.choice (s + j)) := by
   have hse : s ≤ nextEnd P g p s ∧ nextEnd P g p s < p.shape.len := by
@@ -1128,13 +1142,14 @@ theorem piece_spec (P : WProg World) {g : Nat} {p q : CPath} {s : Nat}
     · intro h; rw [hk] at h; cases h
     · intro h; rw [hk] at h; cases h
   · rename_i hk
-    obtain ⟨L, -, rfl⟩ := List.mem_map.mp hq
-    refine ⟨rfl, hse.1, hse.2, rfl, ⟨some false, fun j => rfl, ?_, ?_, ?_, ?_, ?_⟩,
+    obtain ⟨L, -, hq⟩ := List.mem_flatMap.mp hq
+    obtain ⟨b, -, rfl⟩ := List.mem_map.mp hq
+    refine ⟨rfl, hse.1, hse.2, rfl, ⟨some b, fun j => rfl, ?_, ?_, ?_, ?_, ?_⟩,
       fun j hj => sub_choice _ _ _ _ _ _ hj⟩
     · intro h; rw [hk] at h; cases h
     · intro h; rw [hk] at h; rcases h with h | h <;> cases h
     · intro h; rw [hk] at h; cases h
-    · intro _; exact ⟨rfl, L, by rw [sub_len, sub_last _ _ _ _ _ _ hn], rfl⟩
+    · intro _; exact ⟨b, rfl, L, by rw [sub_len, sub_last _ _ _ _ _ _ hn], rfl⟩
     · intro h; rw [hk] at h; cases h
   · rename_i hk
     rcases List.mem_cons.mp hq with rfl | hq
@@ -1146,14 +1161,15 @@ theorem piece_spec (P : WProg World) {g : Nat} {p q : CPath} {s : Nat}
       · intro h; rw [hk] at h; cases h
       · intro _; exact .inl ⟨rfl, by rw [sub_len, sub_last _ _ _ _ _ _ hn], rfl⟩
     rcases List.mem_append.mp hq with hq | hq
-    · obtain ⟨L, -, rfl⟩ := List.mem_map.mp hq
-      refine ⟨rfl, hse.1, hse.2, rfl, ⟨some false, fun j => rfl, ?_, ?_, ?_, ?_, ?_⟩,
+    · obtain ⟨L, -, hq⟩ := List.mem_flatMap.mp hq
+      obtain ⟨b, -, rfl⟩ := List.mem_map.mp hq
+      refine ⟨rfl, hse.1, hse.2, rfl, ⟨some b, fun j => rfl, ?_, ?_, ?_, ?_, ?_⟩,
         fun j hj => sub_choice _ _ _ _ _ _ hj⟩
       · intro h; rw [hk] at h; cases h
       · intro h; rw [hk] at h; rcases h with h | h <;> cases h
       · intro h; rw [hk] at h; cases h
       · intro h; rw [hk] at h; cases h
-      · intro _; exact .inr (.inl ⟨rfl, L, by rw [sub_len, sub_last _ _ _ _ _ _ hn], rfl⟩)
+      · intro _; exact .inr (.inl ⟨b, rfl, L, by rw [sub_len, sub_last _ _ _ _ _ _ hn], rfl⟩)
     · obtain ⟨b, -, rfl⟩ := List.mem_map.mp hq
       refine ⟨rfl, hse.1, hse.2, rfl, ⟨some b, fun j => rfl, ?_, ?_, ?_, ?_, ?_⟩,
         fun j hj => sub_choice _ _ _ _ _ _ hj⟩
@@ -1440,28 +1456,27 @@ theorem determinedOb_whole (P : WProg World) (mabi : MachEv.Abi)
       rw [o1, o2, e1, e2, contCode_inj (hk1.symm.trans (hpb.trans (hqb.symm.trans hk2)))]
       exact ⟨rfl, rfl⟩
     | raise =>
-      obtain ⟨o1, L1, hk1, e1⟩ := praise hpk
-      obtain ⟨o2, L2, hk2, e2⟩ := qraise (hqk0 _ hpk)
+      obtain ⟨b1, o1, L1, hk1, e1⟩ := praise hpk
+      obtain ⟨b2, o2, L2, hk2, e2⟩ := qraise (hqk0 _ hpk)
       rw [lp] at hk1
       rw [lq] at hk2
-      have h := Option.some.inj (contCode_inj (hk1.symm.trans (hpb.trans (hqb.symm.trans hk2))))
-      rw [o1, o2, e1, e2, h]
+      obtain ⟨h, hb⟩ := landCode_inj (hk1.symm.trans (hpb.trans (hqb.symm.trans hk2)))
+      rw [o1, o2, e1, e2, h, hb]
       exact ⟨rfl, rfl⟩
     | rtcall =>
-      rcases prt hpk with ⟨o1, hk1, e1⟩ | ⟨o1, L1, hk1, e1⟩ | ⟨b1, o1, hk1, e1⟩ <;>
-        rcases qrt (hqk0 _ hpk) with ⟨o2, hk2, e2⟩ | ⟨o2, L2, hk2, e2⟩ | ⟨b2, o2, hk2, e2⟩ <;>
+      rcases prt hpk with ⟨o1, hk1, e1⟩ | ⟨b1, o1, L1, hk1, e1⟩ | ⟨b1, o1, hk1, e1⟩ <;>
+        rcases qrt (hqk0 _ hpk) with ⟨o2, hk2, e2⟩ | ⟨b2, o2, L2, hk2, e2⟩ | ⟨b2, o2, hk2, e2⟩ <;>
         rw [lp, hpb] at hk1 <;> rw [lq, hqb] at hk2 <;>
-        have h := Option.some.inj (contCode_inj (hk1.symm.trans hk2))
+        obtain ⟨h, hb⟩ := landCode_inj (hk1.symm.trans hk2)
       · rw [o1, o2, e1, e2, h]; exact ⟨rfl, rfl⟩
       · cases h
       · cases h
       · cases h
-      · rw [o1, o2, e1, e2, h]; exact ⟨rfl, rfl⟩
+      · rw [o1, o2, e1, e2, h, hb]; exact ⟨rfl, rfl⟩
       · cases h
       · cases h
       · cases h
-      · obtain ⟨-, -, -, hb⟩ := WCut.left.inj h
-        rw [o1, o2, e1, e2, h, hb]; exact ⟨rfl, rfl⟩
+      · rw [o1, o2, e1, e2, h, hb]; exact ⟨rfl, rfl⟩
 
 /-! ## Rule 4's start: some piece leaves every contract -/
 
@@ -1474,7 +1489,7 @@ theorem piecesAt_nonempty (P : WProg World) (hne : ∃ L, L ∈ P.ulens) {g : Na
   · exact ⟨_, List.mem_map.mpr ⟨g, List.mem_range.mpr hg, rfl⟩⟩
   · exact ⟨_, List.mem_map.mpr ⟨none, List.mem_cons_self .., rfl⟩⟩
   · obtain ⟨L, hL⟩ := hne
-    exact ⟨_, List.mem_map.mpr ⟨L, hL, rfl⟩⟩
+    exact ⟨_, List.mem_flatMap.mpr ⟨L, hL, List.mem_cons_self ..⟩⟩
   · exact ⟨_, List.mem_cons_self ..⟩
   · exact ⟨_, List.mem_singleton_self _⟩
 
@@ -1558,6 +1573,17 @@ def wdepth (σt : MachEv.State World) : Nat :=
 def wdepthT {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (k : Nat × Nat) : Nat :=
   wdepth (R.T.st k.1)
 
+/-- **A step that raises enters the frame's propagation code.** The source runs silently to the row that raises
+(`b`: it moved; an index's `Inv` lets it be behind) and waits there. The step's events (a BIF's `evBif`) are owed: the
+source emits them in the step that ends its run (`preOf`). -/
+def RaiseTo (P : WProg World) (mabi : MachEv.Abi)
+    (R : WRun P mabi) (Stack : List (Kont World) → State World → MachEv.State World → Prop) (σs : State World)
+    (k : Nat × Nat) (ev : Trace) (k' : Nat × Nat) : Prop :=
+  ∃ (b : Bool) (σs' : State World) (evs : Trace), ((b = true ∧ (semW P mabi R).SrcPlus σs evs σs') ∨
+      (b = false ∧ σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k)) ∧
+    eraseInternalEvents (ev : Trace) = eraseInternalEvents (List.append evs (preOf P σs')) ∧
+    ∃ L, (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs' k'
+
 /-- **The per-function step, by the kind of the step** (named premise; what the per-function
 sources give). At a per-function index `(c, π, k)` of function `g` whose `Inv` holds, with the
 stack `ks`, a target step follows a listed path `p` of `g` extending the index, and:
@@ -1568,10 +1594,10 @@ stack `ks`, a target step follows a listed path `p` of `g` extending the index, 
   whole-program contract of `h`'s entry cut holds (CUT-P-CALLEE: the callee's entry contract; for a
   call, the caller's continuation pushed on the stack);
 * a **runtime call** (a `Barrier` other than a direct call) returns: the source moves and the
-  caller's `resume` contract after it holds; or it raises (E2-PPROP): the source stays, the
-  frame's propagation code is entered, and the step's events (a BIF's `evBif`) are owed: the source
-  emits them in the step that ends its run (`preOf`); or it is a tail BIF's: the source has run silently to the
-  `TailCallBif` row (`b`: it moved), where it waits (`left`), and the step's events are owed (`oweL`);
+  caller's `resume` contract after it holds; or it raises (`RaiseTo`, E2-PPROP); or it is a
+  tail BIF's: the source has run silently to the `TailCallBif` row (`b`: it moved), where it waits (`left`), and the
+  step's events are owed (`oweL`);
+* a **raise** step is `RaiseTo` too;
 * a **return** step: the source moves, or (a return the source has already unwound past,
   EXC-UNWIND-MULTI) it stays and the target loses a frame; and the run ends (`Exit`, CUT-P-ENDS) or
   the whole-program contract of a continuation holds (CALLPOST, the stack popped). -/
@@ -1606,15 +1632,12 @@ def StepW (P : WProg World) (mabi : MachEv.Abi)
             eraseInternalEvents (ev : Trace) = eraseInternalEvents (List.append evs (preOf P σs'))) ∨
           ∃ w ∈ resumes P, (wholeChecked P mabi R Stack).Contract (wc w) σs' k' ∧
             (semW P mabi R).erase evs = (semW P mabi R).erase ev)) ∧
-      (P.kind g p i = .raise → eraseInternalEvents (ev : Trace) = eraseInternalEvents (preOf P σs) ∧
-        wdepthT R k' ≤ wdepthT R k ∧
-        ∃ L, (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs k') ∧
+      (P.kind g p i = .raise → RaiseTo P mabi R Stack σs k ev k') ∧
       (P.kind g p i = .rtcall →
         (∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
           (semW P mabi R).SrcPlus σs evs σs' ∧
           (wholeChecked P mabi R Stack).Contract (wc (.resume g c (chOf p (i + 1)))) σs' k') ∨
-        (eraseInternalEvents (ev : Trace) = eraseInternalEvents (preOf P σs) ∧ wdepthT R k' ≤ wdepthT R k ∧
-          ∃ L, (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs k') ∨
+        RaiseTo P mabi R Stack σs k ev k' ∨
         ∃ b σs' evs, ((b = true ∧ (semW P mabi R).SrcPlus σs evs σs') ∨
             (b = false ∧ σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k)) ∧
           eraseInternalEvents (ev : Trace) = eraseInternalEvents (List.append evs (oweL P σs')) ∧
@@ -1867,14 +1890,14 @@ theorem mem_piecesAt_ret (P : WProg World) {g : Nat} {p : CPath} {s : Nat}
   rw [hk]
   exact List.mem_map.mpr ⟨k, hkm, rfl⟩
 
-theorem mem_piecesAt_raise (P : WProg World) {g : Nat} {p : CPath} {s L : Nat}
+theorem mem_piecesAt_raise (P : WProg World) {g : Nat} {p : CPath} {s L : Nat} (b : Bool)
     (hk : P.kind g p (nextEnd P g p s) = .raise) (hL : L ∈ P.ulens) :
     sub p s (nextEnd P g p s + 1 - s) (startOf g p s) (wc (.unwind L))
-      (contCode (some (.unwind L))) (some false) ∈ piecesAt P g p s := by
+      (landCode (.unwind L) b) (some b) ∈ piecesAt P g p s := by
   unfold piecesAt
   dsimp only
   rw [hk]
-  exact List.mem_map.mpr ⟨L, hL, rfl⟩
+  exact List.mem_flatMap.mpr ⟨L, hL, List.mem_map.mpr ⟨b, by cases b <;> simp, rfl⟩⟩
 
 theorem unwind_mem (P : WProg World) (mabi : MachEv.Abi)
     (R : WRun P mabi) (Stack : List (Kont World) → State World → MachEv.State World → Prop) {L : Nat}
@@ -2250,6 +2273,21 @@ theorem stepOb_whole (P : WProg World) (mabi : MachEv.Abi)
       intro stop last ov
       rw [sub_len]
       omega
+    -- a last step where the source moves (`b`) or not
+    have moveB : ∀ (stop last : Nat) (b : Bool) (σs' : State World) evs,
+        ((b = true ∧ (semW P mabi R).SrcPlus σs evs σs') ∨
+          (b = false ∧ σs' = σs ∧ evs = [] ∧ wdepthT R σt' ≤ wdepthT R σt)) →
+        (if (sub p s (nextEnd P g p s + 1 - s) (startOf g p s) stop last (some b)).shape.src i then
+          (semW P mabi R).SrcPlus σs evs σs' ∨
+            (σs' = σs ∧ evs = [] ∧ wdepthT R σt' < wdepthT R σt)
+         else σs' = σs ∧ evs = [] ∧ wdepthT R σt' ≤ wdepthT R σt) := by
+      intro stop last b σs' evs h
+      have hs : (sub p s (nextEnd P g p s + 1 - s) (startOf g p s) stop last (some b)).shape.src i = b := by
+        rw [sub_src]; simp [show i + 1 = nextEnd P g p s + 1 - s by omega]
+      rw [hs]
+      rcases h with ⟨rfl, h⟩ | ⟨rfl, h⟩
+      · rw [if_pos rfl]; exact .inl h
+      · rw [if_neg (by decide)]; exact h
     cases hkk : P.kind g p (s + i) with
     | plain => exact absurd hkk hkp
     | call =>
@@ -2292,34 +2330,28 @@ theorem stepOb_whole (P : WProg World) (mabi : MachEv.Abi)
         have h1 : oweW P (some (wc w)) σs' σt' = [] := oweW_mem_resumes P hw σs' σt'
         exact .inl ⟨hC, ow0 _ σs' evs (by simpa [CutDepth.cutOf, sub] using h1) heq⟩
     | raise =>
-      obtain ⟨he0, hd, L, hC⟩ := hraise hkk
+      obtain ⟨b, σs', evs, hmv, heq, L, hC⟩ := hraise hkk
       have hL := unwind_mem P mabi R Stack hC
       have hk' : P.kind g p (nextEnd P g p s) = .raise := by rw [he]; exact hkk
-      refine ⟨_, mem_wpaths_of P hg hp hsp (mem_piecesAt_raise P hk' hL), ext _ _ _, σs, [],
-        ?_, ?_⟩
-      · have hs : (sub p s (nextEnd P g p s + 1 - s) (startOf g p s) (wc (.unwind L))
-            (contCode (some (.unwind L))) (some false)).shape.src i = false := by
-          rw [sub_src]; simp [show i + 1 = nextEnd P g p s + 1 - s by omega]
-        rw [if_neg (by simp [hs])]
-        exact ⟨rfl, rfl, hd⟩
-      · rw [if_neg (notnext _ _ _)]
-        exact .inl ⟨by simpa [sub] using hC,
-          owX _ σs [] (oweW_unwind P L σs σt') (by simpa using he0)⟩
+      refine ⟨_, mem_wpaths_of P hg hp hsp (mem_piecesAt_raise P b hk' hL), ext _ _ _, σs', evs,
+        moveB _ _ _ _ _ hmv, ?_⟩
+      rw [if_neg (notnext _ _ _)]
+      exact .inl ⟨by simpa [sub] using hC, owX _ σs' evs (oweW_unwind P L σs' σt') heq⟩
     | rtcall =>
       have hk' : P.kind g p (nextEnd P g p s) = .rtcall := by rw [he]; exact hkk
       have hpieces : piecesAt P g p s =
           sub p s (nextEnd P g p s + 1 - s) (startOf g p s)
             (wc (.resume g p.shape.startCut (chOf p (nextEnd P g p s + 1))))
-            (contCode (some (.resume g p.shape.startCut (chOf p (nextEnd P g p s + 1)))))
+            (landCode (.resume g p.shape.startCut (chOf p (nextEnd P g p s + 1))) true)
             (some true) ::
-          ((P.ulens.map fun L => sub p s (nextEnd P g p s + 1 - s) (startOf g p s) (wc (.unwind L))
-            (contCode (some (.unwind L))) (some false)) ++
+          ((P.ulens.flatMap fun L => [true, false].map fun b =>
+            sub p s (nextEnd P g p s + 1 - s) (startOf g p s) (wc (.unwind L)) (landCode (.unwind L) b) (some b)) ++
           [true, false].map fun b => sub p s (nextEnd P g p s + 1 - s) (startOf g p s)
             (wc (.left g p.shape.startCut (chOf p (nextEnd P g p s + 1)) b))
-            (contCode (some (.left g p.shape.startCut (chOf p (nextEnd P g p s + 1)) b))) (some b)) := by
+            (landCode (.left g p.shape.startCut (chOf p (nextEnd P g p s + 1)) b) b) (some b)) := by
         unfold piecesAt; dsimp only; rw [hk']
       have hc : p.shape.startCut = p0.shape.startCut := hpc
-      rcases hrt hkk with ⟨σs', evs, her, hplus, hC⟩ | ⟨he0, hd, L, hC⟩ | ⟨b, σs', evs, hmv, heq, hC⟩
+      rcases hrt hkk with ⟨σs', evs, her, hplus, hC⟩ | ⟨b, σs', evs, hmv, heq, L, hC⟩ | ⟨b, σs', evs, hmv, heq, hC⟩
       · refine ⟨_, mem_wpaths_of P hg hp hsp (by rw [hpieces]; exact List.mem_cons_self ..),
           ext _ _ _, σs', evs, move _ _ _ _ (.inl hplus), ?_⟩
         rw [if_neg (notnext _ _ _)]
@@ -2327,32 +2359,18 @@ theorem stepOb_whole (P : WProg World) (mabi : MachEv.Abi)
         simpa [sub, he, hc] using hC
       · have hL := unwind_mem P mabi R Stack hC
         refine ⟨_, mem_wpaths_of P hg hp hsp
-            (by rw [hpieces]; exact List.mem_cons_of_mem _ (List.mem_append_left _ (List.mem_map.mpr ⟨L, hL, rfl⟩))),
-          ext _ _ _, σs, [], ?_, ?_⟩
-        · have hs : (sub p s (nextEnd P g p s + 1 - s) (startOf g p s) (wc (.unwind L))
-              (contCode (some (.unwind L))) (some false)).shape.src i = false := by
-            rw [sub_src]; simp [show i + 1 = nextEnd P g p s + 1 - s by omega]
-          rw [if_neg (by simp [hs])]
-          exact ⟨rfl, rfl, hd⟩
-        · rw [if_neg (notnext _ _ _)]
-          exact .inl ⟨by simpa [sub] using hC,
-            owX _ σs [] (oweW_unwind P L σs σt') (by simpa using he0)⟩
+            (by rw [hpieces]; exact List.mem_cons_of_mem _ (List.mem_append_left _ (List.mem_flatMap.mpr
+              ⟨L, hL, List.mem_map.mpr ⟨b, by cases b <;> simp, rfl⟩⟩))),
+          ext _ _ _, σs', evs, moveB _ _ _ _ _ hmv, ?_⟩
+        rw [if_neg (notnext _ _ _)]
+        exact .inl ⟨by simpa [sub] using hC, owX _ σs' evs (oweW_unwind P L σs' σt') heq⟩
       · -- a tail BIF: the source waits at its row
         refine ⟨_, mem_wpaths_of P hg hp hsp
             (by rw [hpieces]; exact List.mem_cons_of_mem _ (List.mem_append_right _
               (List.mem_map.mpr ⟨b, by cases b <;> simp, rfl⟩))),
-          ext _ _ _, σs', evs, ?_, ?_⟩
-        · have hs : (sub p s (nextEnd P g p s + 1 - s) (startOf g p s)
-              (wc (.left g p.shape.startCut (chOf p (nextEnd P g p s + 1)) b))
-              (contCode (some (.left g p.shape.startCut (chOf p (nextEnd P g p s + 1)) b))) (some b)).shape.src i =
-              b := by
-            rw [sub_src]; simp [show i + 1 = nextEnd P g p s + 1 - s by omega]
-          rw [hs]
-          rcases hmv with ⟨rfl, h⟩ | ⟨rfl, h⟩
-          · rw [if_pos rfl]; exact .inl h
-          · rw [if_neg (by decide)]; exact h
-        · rw [if_neg (notnext _ _ _)]
-          exact .inl ⟨by simpa [sub, he, hc] using hC, owX _ σs' evs (oweW_left P _ _ _ _ _ _) heq⟩
+          ext _ _ _, σs', evs, moveB _ _ _ _ _ hmv, ?_⟩
+        rw [if_neg (notnext _ _ _)]
+        exact .inl ⟨by simpa [sub, he, hc] using hC, owX _ σs' evs (oweW_left P _ _ _ _ _ _) heq⟩
 
 /-! ## The exits and the assembly -/
 
