@@ -177,7 +177,7 @@ theorem src_walk_empty_fr {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · ok_inj h; rw [← h.2.1]; exact rf
     peel_bind h as ⟨params, ar1⟩ with hb
-    have g := gt_block_params _ hb
+    have g := PathGrows.gt_block_params _ hb
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; rw [← h.2.1]; exact g)
