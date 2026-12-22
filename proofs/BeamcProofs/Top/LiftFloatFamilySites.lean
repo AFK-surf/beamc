@@ -296,7 +296,7 @@ theorem float_literal_site
   have resume := FramePlacement.prim_write_successor_f (value := .f64 (UInt64.ofNat b.val)) site done
     stopAt within dispatch nextIdx afterActive nextAt (by rw [nextIdx, skipZero]; exact nextPc) targetPcA
     rRange xNarrow yNarrow layoutA writtenRegs stackA freshD site.handlers
-  have srcsRead : [_].mapM (FullBeam.Src.read s.frame.regs) = some [FullVal.floatBits (UInt64.ofNat b.val)] := by
+  have srcsRead : [src].mapM (FullBeam.Src.read s.frame.regs) = some [FullVal.floatBits (UInt64.ofNat b.val)] := by
     rw [List.mapM_cons, value]; rfl
   have evalS : Prim.floatLoad.eval runtime s.currentModule s.process [.floatBits (UInt64.ofNat b.val)] =
       .values [.f64 (UInt64.ofNat b.val)] s.process [] := by simp [Prim.eval, evalIndependent]

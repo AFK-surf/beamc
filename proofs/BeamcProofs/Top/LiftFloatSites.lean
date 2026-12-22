@@ -1102,7 +1102,7 @@ theorem float_load_site
   have resume := FramePlacement.prim_write_successor_f (value := .f64 b) site done
     stopAt within dispatch nextIdx afterActive nextAt (by rw [nextIdx, skipZero]; exact nextPc) targetPcA
     rRange xNarrow yNarrow layoutA writtenRegs stackA freshD handlersReady
-  have srcsRead : [_].mapM (FullBeam.Src.read s.frame.regs) = some [FullVal.floatBits b] := by
+  have srcsRead : [src].mapM (FullBeam.Src.read s.frame.regs) = some [FullVal.floatBits b] := by
     rw [List.mapM_cons, value]; rfl
   have evalS : Prim.floatLoad.eval runtime s.currentModule s.process [.floatBits b] =
       .values [.f64 b] s.process [] := by simp [Prim.eval, evalIndependent]
