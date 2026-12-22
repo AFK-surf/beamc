@@ -218,7 +218,7 @@ theorem localOp_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     (fn : prog.funcs[ms.func]? = some ops)
     {own : Nat → Prop} (layout : X86LocalLayout ops code (opAddrOf prog ms.func) own)
     (owned : own ms.m.pc)
-    (P : PinnedSafe pinnedX86 prog) (allStart : ∀ f k, start f k = true)
+    (P : PinnedSafe pinnedX86Cut prog) (hb : HeapRegOk mabi prog ms) (allStart : ∀ f k, start f k = true)
     (hop : ops[ms.m.pc]? = some op) (nl : ∀ l, op ≠ .Label l)
     (mstep : MachStep ops ms.m m') (depth : dep ms.func m'.pc = dep ms.func ms.m.pc)
     (zone : X86PlainBody code relocs costs (opAddrOf prog ms.func ms.m.pc)
@@ -227,14 +227,15 @@ theorem localOp_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨x, world⟩ := t
-  have keepAll : ∀ r ∈ pinnedX86, m'.regs r = ms.m.regs r := P ms.func ops ms.m m' fn mstep
-  have keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r := by
-    rintro r (rfl | rfl | rfl) <;> exact keepAll _ (by simp [pinnedX86])
+  have keepAll : ∀ r ∈ pinnedX86Cut, m'.regs r = ms.m.regs r := P ms.func ops ms.m m' fn mstep
+  have keep : ∀ r, r = 4 ∨ r = 15 → m'.regs r = ms.m.regs r := by
+    rintro r (rfl | rfl) <;> exact keepAll _ (by simp [pinnedX86Cut])
+  have heap : HeapStep mabi ms m' := hb ops m' fn mstep
   have top' : TopRet mabi dep prog { ms with m := m' } := top.keepSp (keep 4 (.inl rfl)) depth
   have facts' : TopFacts dep prog { ms with m := m' } :=
     facts.keep mstep.env_eq (keep 4 (.inl rfl)) depth
   exact owned_plan (tbl := tbl) quiet pcOf running pending hw rel fn layout owned mstep top'
-    facts' (allStart _ _) zone keep (heapLimit_of_guard guard fn hop nl mstep) moves
+    facts' (allStart _ _) zone keep heap (heapLimit_of_guard guard fn hop nl mstep) moves
 
 /-- **A local straight op starts a block whose exit is the next op's block**, for any program:
 the layout gives the bytes, `LocalPlain` the zone, `PinnedSafe` the pinned registers,
@@ -248,7 +249,7 @@ theorem localStraight_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
     (guard : Guard Arch.x86 mabi prog tbl ms)
     (fn : prog.funcs[ms.func]? = some ops)
     (layout : X86LocalLayout ops code (opAddrOf prog ms.func) (fun _ => True))
-    (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog)
+    (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86Cut prog) (hb : HeapRegOk mabi prog ms)
     (allStart : ∀ f k, start f k = true)
     (hop : ops[ms.m.pc]? = some op) (keeping : DepthKeeping op) (nl : ∀ l, op ≠ .Label l)
     (mstep : MachStep ops ms.m m') (next : m'.pc = ms.m.pc + 1)
@@ -259,7 +260,7 @@ theorem localStraight_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
       X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   have hopAt : prog.opAt ms.func ms.m.pc = some op := by
     simp only [Prog.opAt, fn, Option.bind_eq_bind, Option.bind_some]; exact hop
-  exact localOp_plan quiet pcOf running pending hw rel top facts guard fn layout trivial P allStart hop nl
+  exact localOp_plan quiet pcOf running pending hw rel top facts guard fn layout trivial P hb allStart hop nl
     mstep (by rw [next]; exact D.next ms.func ms.m.pc op hopAt keeping) zone (by rw [next]; exact moves)
 
 /-- **`FrameEnter frame` (nonzero, with its saved CSRs)** starts a block whose exit is the next
