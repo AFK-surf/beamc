@@ -125,13 +125,17 @@ theorem arith_family : FamilySites .arith := by
       op = 129 ∨ op = 186
   · exact LiftTestOpcodes.unary_test_opcodes unary
   by_cases float_test : op = 46
-  · exact float_test ▸ LiftTestOpcodes.float_test_opcode
+  · subst float_test
+    exact LiftTestOpcodes.float_test_opcode
   by_cases bif2 : op = 11
-  · exact bif2 ▸ LiftArithmeticEdge.arithmetic_opcode false
+  · subst bif2
+    exact LiftArithmeticEdge.arithmetic_opcode false
   by_cases gcBif2 : op = 125
-  · exact gcBif2 ▸ LiftArithmeticEdge.arithmetic_opcode true
+  · subst gcBif2
+    exact LiftArithmeticEdge.arithmetic_opcode true
   by_cases entry : op = 182
-  · exact entry ▸ LiftArithOpcodes.match_entry_opcode
+  · subst entry
+    exact LiftArithOpcodes.match_entry_opcode
   have others : op = 17 ∨ op = 64 ∨ op = 65 ∨ op = 66 ∨ op = 69 ∨ op = 162 ∨ op = 163 ∨ op = 164 ∨ op = 169 ∨
       op = 67 ∨ op = 115 ∨ op = 133 ∨ op = 159 ∨ op = 187 ∨ op = 190 := by omega
   rcases others with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
@@ -155,34 +159,48 @@ theorem arith_family : FamilySites .arith := by
 theorem binary_from_totals (totals : ∀ gc, LiftBitSizeSite.TotalSizeReturns gc) : FamilySites .binary := by
   refine binary_of_opcodes (fun op inside => ?_) LiftBitPieceSites.match_pieces
   by_cases size : op = 10
-  · exact size ▸ (LiftBitSizeSite.size_opcode false (totals false) : OpcodeSites .binary 10)
+  · subst size
+    exact LiftBitSizeSite.size_opcode false (totals false)
   by_cases gcSize : op = 124
-  · exact gcSize ▸ (LiftBitSizeSite.size_opcode true (totals true) : OpcodeSites .binary 124)
+  · subst gcSize
+    exact LiftBitSizeSite.size_opcode true (totals true)
   · simp only [binaryOpcodes, List.mem_cons, List.not_mem_nil, or_false] at inside
     by_cases tail : op = 121
-    · exact tail ▸ LiftBitTests.test_tail_opcode
+    · subst tail
+      exact LiftBitTests.test_tail_opcode
     by_cases unit : op = 131
-    · exact unit ▸ LiftBitTests.test_unit_opcode
+    · subst unit
+      exact LiftBitTests.test_unit_opcode
     by_cases getInteger : op = 117
-    · exact getInteger ▸ LiftBitGetSites.get_integer_opcode
+    · subst getInteger
+      exact LiftBitGetSites.get_integer_opcode
     by_cases getBinary : op = 119
-    · exact getBinary ▸ LiftBitAllSite.get_binary_opcode
+    · subst getBinary
+      exact LiftBitAllSite.get_binary_opcode
     by_cases skipBits : op = 120
-    · exact skipBits ▸ LiftBitSkipSite.skip_bits_opcode
+    · subst skipBits
+      exact LiftBitSkipSite.skip_bits_opcode
     by_cases startMatch : op = 166
-    · exact startMatch ▸ LiftBitGetSites.start_match_opcode
+    · subst startMatch
+      exact LiftBitGetSites.start_match_opcode
     by_cases matchString : op = 132
-    · exact matchString ▸ LiftBitStringSite.match_string_opcode
+    · subst matchString
+      exact LiftBitStringSite.match_string_opcode
     by_cases create : op = 177
-    · exact create ▸ LiftBitCreateSite.create_bin_opcode
+    · subst create
+      exact LiftBitCreateSite.create_bin_opcode
     by_cases getTail : op = 165
-    · exact getTail ▸ (LiftBitPositionSites.get_position_opcode true : OpcodeSites .binary 165)
+    · subst getTail
+      exact LiftBitPositionSites.get_position_opcode true
     by_cases getPosition : op = 167
-    · exact getPosition ▸ (LiftBitPositionSites.get_position_opcode false : OpcodeSites .binary 167)
+    · subst getPosition
+      exact LiftBitPositionSites.get_position_opcode false
     by_cases setPosition : op = 168
-    · exact setPosition ▸ LiftBitPositionSites.set_position_opcode
+    · subst setPosition
+      exact LiftBitPositionSites.set_position_opcode
     by_cases startMatch4 : op = 170
-    · exact startMatch4 ▸ LiftBitPositionSites.start_match4_opcode
+    · subst startMatch4
+      exact LiftBitPositionSites.start_match4_opcode
     exact bit_opcodes (by omega)
 
 /-- **`FamilySites .binary`**, given that a marked call of each name of `openNames` returns. -/
