@@ -167,6 +167,8 @@ struct Stub {
     back: u32,
     /// A `GcAlloc` stub: the words it asks for (`MovRI` into the second argument register).
     alloc_words: Option<u64>,
+    /// The save slots (`[sp + off]`, 8 bytes each).
+    slots: Vec<i32>,
 }
 
 /// The register conventions the producer reads (`mach::RegInfo`, owned).
@@ -1143,6 +1145,8 @@ struct StubScan {
     hopped: bool,
     ok: bool,
     called: bool,
+    /// An argument move was seen: a later save would save the argument, not the value.
+    moved: bool,
     gc_alloc: bool,
     collects: bool,
     has_words: bool,
@@ -1160,7 +1164,8 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
     match op {
         MachOp::Store { src, base, off } => {
             let in_frame = (off as i64) >= 0 && (off as i64) + 8 <= frame;
-            if sc.called || base != p.ri.sp || !in_frame {
+            // A save after an argument move would save the argument, not the value it restores.
+            if sc.called || sc.moved || base != p.ri.sp || !in_frame {
                 sc.ok = false;
             } else {
                 sc.saves.push((src as u32, off));
@@ -1170,11 +1175,13 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
             if sc.called || !is_arg_reg(p, dst) {
                 sc.ok = false;
             }
+            sc.moved = true;
         }
         MachOp::MovRI { dst, imm } => {
             if sc.called || !is_arg_reg(p, dst) {
                 sc.ok = false;
             }
+            sc.moved = true;
             if dst == p.ri.args[1] {
                 sc.has_words = true;
                 sc.words = imm;
@@ -1250,6 +1257,7 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
         hopped: false,
         ok: true,
         called: false,
+        moved: false,
         gc_alloc: false,
         collects: false,
         has_words: false,
@@ -1271,6 +1279,22 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
     let collects = sc.collects;
     let words: Option<u64> = if sc.has_words { Some(sc.words) } else { None };
     if !ok || back == NONE || saves.len() != loads.len() {
+        return None;
+    }
+    // The save slots are pairwise apart: two saves into one slot would restore the first
+    // register with the second's word.
+    let mut a = 0;
+    while a < saves.len() && ok {
+        let mut b = a + 1;
+        while b < saves.len() {
+            if slot_overlaps(saves[a].1 as i64, saves[b].1 as i64) {
+                ok = false;
+            }
+            b += 1;
+        }
+        a += 1;
+    }
+    if !ok {
         return None;
     }
     // Every save is undone by exactly one restore of the same register and slot.
@@ -1295,11 +1319,57 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
         }
         s += 1;
     }
+    let mut slots: Vec<i32> = Vec::new();
+    let mut k = 0;
+    while k < saves.len() {
+        slots.push(saves[k].1);
+        k += 1;
+    }
     if ok {
-        Some(Stub { sp, collects, regs, back, alloc_words: if gc_alloc { words } else { None } })
+        Some(Stub { sp, collects, regs, back, alloc_words: if gc_alloc { words } else { None }, slots })
     } else {
         None
     }
+}
+
+/// Does `[a, a + 8)` overlap `[b, b + 8)`?
+fn slot_overlaps(a: i64, b: i64) -> bool {
+    a - b < 8 && b - a < 8
+}
+
+/// A stub's save slots against the frame (T6, STUB-SLOT): each lies below the CSR save slots at
+/// the top of the frame, and a stack-slot root of its safepoint row either is a save slot or is
+/// apart from every one (the stub writes its save slots behind the `Gc` step's back, so its
+/// `roots` leave them out: the checker carries no word there).
+fn stub_slots_ok(mf: &PhysMachFunction, stub: &Stub) -> bool {
+    let csr_lo = (mf.frame_size as i64) - 8 * (saved_csrs(mf).len() as i64);
+    let mut ok = true;
+    let mut k = 0;
+    while k < stub.slots.len() {
+        if (stub.slots[k] as i64) + 8 > csr_lo {
+            ok = false;
+        }
+        k += 1;
+    }
+    if stub.sp != NONE && (stub.sp as usize) < mf.safepoints.len() {
+        let rs = &mf.safepoints[stub.sp as usize].roots;
+        let mut i = 0;
+        while i < rs.len() {
+            if let GcLocKind::StackSlot = rs[i].loc_kind {
+                let q = rs[i].reg_or_slot as i64;
+                let mut j = 0;
+                while j < stub.slots.len() {
+                    let o = stub.slots[j] as i64;
+                    if q != o && slot_overlaps(q, o) {
+                        ok = false;
+                    }
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+    }
+    ok
 }
 
 /// The heap room a `GcAlloc` stub's `Gc` step guarantees (T6): the inline heap check before the
@@ -2080,12 +2150,34 @@ fn exc_check(p: &Prod, mf: &PhysMachFunction, pos: usize, cond: Cond) -> bool {
     out
 }
 
+/// Does a branch at `pos` that is not taken go on at `l`: the op right after it is `Label(l)`, or
+/// `Jmp l` (tail merging leaves that when the code after the branch is another block's tail).
+fn falls_to(mf: &PhysMachFunction, pos: usize, l: u32) -> bool {
+    if pos + 1 < mf.ops.len() {
+        match &mf.ops[pos + 1] {
+            MachOp::Label(x) => *x == l,
+            MachOp::Jmp { label } => *label == l,
+            _ => false,
+        }
+    } else {
+        false
+    }
+}
+
 /// `Jcc cond label` at `pos` (T4, T6, T11).
 fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, cond: Cond, label: u32, on_path: &Vec<u32>, first: &mut u32, prev: &mut u32, sub: &mut Vec<Task>) -> Result<Op, u16> {
     if let Some(stub) = stub_at(p, mf, label) {
         // A collecting stub (`Yield`, `GcAlloc`) needs its safepoint's root set.
         if stub.collects && (stub.sp == NONE || stub.sp as usize >= mf.safepoints.len()) {
             return Err(ERR_GC_ROOTS);
+        }
+        if !stub_slots_ok(mf, &stub) {
+            return Err(ERR_GC_ROOTS);
+        }
+        // Both ways go on at `stub.back` below: the stub jumps there, and the branch not taken must
+        // go straight there too, else the ops between are in no segment.
+        if !falls_to(mf, pos, stub.back) {
+            return Err(ERR_MISSING_LABEL);
         }
         // T6: one one-sided `Gc` (taken on every path: an over-approximation of the hot path
         // that skips it), then the code it jumps back to.
@@ -2102,10 +2194,18 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
             // registers not already listed, and its frame slots (a slot root must reach the
             // `Gc` step, or the collection drops the word the code reloads after it).
             let more = gc_roots(p, mf, ar, stub.sp, s);
+            // The save slots' own addresses: the stub overwrites them, so no word is carried there.
+            let mut slot_addrs: Vec<u32> = Vec::new();
+            let mut q = 0;
+            while q < stub.slots.len() {
+                slot_addrs.push(sp_node(ar, s + stub.slots[q] as i64));
+                q += 1;
+            }
             let mut j = 0;
             while j < more.len() {
                 let skip = match &more[j] {
                     Loc::Reg(r) => has_u32(&stub.regs, *r),
+                    Loc::Mem { addr, .. } => has_u32(&slot_addrs, *addr),
                     _ => false,
                 };
                 if !skip {
@@ -2384,6 +2484,61 @@ mod tests {
         ];
         ops.extend(stub);
         mf(ops, 16, 1, alloc::vec![sp])
+    }
+
+    /// `FrameEnter; cmp; ja L9; <between>; L1: mov rax, rdi; FrameExit; ret; L9: <stub>`, the stub
+    /// jumping back to `L1`, which is a cut when the function has two blocks.
+    fn stub_back_fn(between: Vec<MachOp>) -> PhysMachFunction {
+        let mut ops = alloc::vec![
+            MachOp::FrameEnter { frame: 16 },
+            MachOp::CmpRR { a: 10, b: 11 },
+            MachOp::Jcc { cond: Cond::Ugt, label: 9 },
+        ];
+        ops.extend(between);
+        ops.extend(alloc::vec![
+            MachOp::Label(1),
+            MachOp::MovRR { dst: 0, src: 7 },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+            MachOp::Label(9),
+            MachOp::Store { src: 7, base: 4, off: 0 },
+            MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 },
+            MachOp::Load { dst: 7, base: 4, off: 0 },
+            MachOp::Jmp { label: 1 },
+        ]);
+        let mut m = mf(ops, 16, 1, alloc::vec![MachSafepoint { line: 0, roots: Vec::new() }]);
+        m.num_labels = 10;
+        m
+    }
+
+    #[test]
+    fn stub_branch_not_taken_must_go_on_at_the_stubs_back_label() {
+        let go = |m: &PhysMachFunction, nblocks: usize| {
+            let mut ar = Arena::new();
+            produce(&mut ar, m, Target::LinuxX86_64, nblocks, &[], &[]).err()
+        };
+        // `L1` a plain label (one block) and a cut (two): both exits of the stub arm.
+        for nblocks in [1, 2] {
+            assert_eq!(go(&stub_back_fn(Vec::new()), nblocks), None);
+            // An op the untaken branch would run, in no segment.
+            let skipped = alloc::vec![MachOp::MovRI { dst: 7, imm: 0 }];
+            assert_eq!(go(&stub_back_fn(skipped), nblocks), Some(ERR_MISSING_LABEL));
+            // A jump to the stub's back label is no other code; a jump elsewhere is.
+            let jmp = |label| alloc::vec![MachOp::Jmp { label }, MachOp::Label(3)];
+            assert_eq!(go(&stub_back_fn(jmp(1)), nblocks), None);
+            assert_eq!(go(&stub_back_fn(jmp(3)), nblocks), Some(ERR_MISSING_LABEL));
+            // Another label there: not the stub's.
+            assert_eq!(go(&stub_back_fn(alloc::vec![MachOp::Label(3)]), nblocks), Some(ERR_MISSING_LABEL));
+        }
+        // The branch is the function's last op.
+        let mut m = stub_back_fn(Vec::new());
+        let tail = m.ops.split_off(3);
+        let head = core::mem::take(&mut m.ops);
+        m.ops.push(MachOp::Jmp { label: 5 });
+        m.ops.extend(tail);
+        m.ops.push(MachOp::Label(5));
+        m.ops.extend(head);
+        assert_eq!(go(&m, 1), Some(ERR_MISSING_LABEL));
     }
 
     #[test]
@@ -2671,6 +2826,70 @@ mod tests {
             }
             other => panic!("walk without the slot root: {other:?}"),
         }
+    }
+
+    /// STUB-SLOT (T6): a stub's own save slot is not a `Gc` root (the stub overwrites it behind
+    /// the step's back; its register root stands for the value), the stub register is; the
+    /// save slot must lie below the CSR save slots, and a safepoint slot root that overlaps a
+    /// save slot without being it is refused.
+    #[test]
+    fn stub_save_slots_are_not_carried() {
+        use crate::abi::{GcRootKind, StackMapRoot};
+        let slot = |q: i16| MachSafepoint {
+            line: 0,
+            roots: alloc::vec![StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: GcRootKind::TaggedTerm, reg_or_slot: q }],
+        };
+        let stub = alloc::vec![
+            MachOp::Store { src: 7, base: 4, off: 8 },
+            MachOp::MovRI { dst: 6, imm: 3 },
+            MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 },
+            MachOp::Load { dst: 7, base: 4, off: 8 },
+            MachOp::Jmp { label: 2 },
+        ];
+        let out = run(&stub_fn(stub.clone(), slot(8))).unwrap();
+        let gc = out.segs[0].steps.iter().find(|s| matches!(s.kind, StepKind::Gc { .. })).unwrap();
+        if let StepKind::Gc { roots, .. } = &gc.kind {
+            assert_eq!(roots, &alloc::vec![Loc::Reg(7)]);
+        }
+        // A slot root overlapping the save slot without being it: refused.
+        assert!(matches!(run(&stub_fn(stub.clone(), slot(4))), Err(ERR_GC_ROOTS)));
+        // A save slot in the CSR save slots (one CSR saved: the top 8 bytes of the 16-byte frame).
+        let mut m = stub_fn(stub, slot(8));
+        m.saved_csr_mask = 1;
+        assert!(matches!(run(&m), Err(ERR_GC_ROOTS)));
+    }
+
+    /// STUB-SLOT (a), (b): two saves into overlapping slots, or a save after an argument move, is
+    /// no stub (the `Jcc` becomes an explicit branch).
+    #[test]
+    fn stub_saves_apart_and_before_moves() {
+        use crate::abi::{GcRootKind, StackMapRoot};
+        let csr = MachSafepoint {
+            line: 0,
+            roots: alloc::vec![StackMapRoot { loc_kind: GcLocKind::PhysReg, root_kind: GcRootKind::TaggedTerm, reg_or_slot: 1 }],
+        };
+        let shape = |saves: Vec<MachOp>, loads: Vec<MachOp>| {
+            let mut v = saves;
+            v.push(MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 });
+            v.extend(loads);
+            v.push(MachOp::Jmp { label: 2 });
+            v
+        };
+        let ok = shape(
+            alloc::vec![MachOp::Store { src: 7, base: 4, off: 0 }, MachOp::Store { src: 3, base: 4, off: 8 }],
+            alloc::vec![MachOp::Load { dst: 7, base: 4, off: 0 }, MachOp::Load { dst: 3, base: 4, off: 8 }],
+        );
+        assert!(!kinds(&run(&stub_fn(ok, csr.clone())).unwrap().segs[0]).contains(&4));
+        let same = shape(
+            alloc::vec![MachOp::Store { src: 7, base: 4, off: 0 }, MachOp::Store { src: 3, base: 4, off: 4 }],
+            alloc::vec![MachOp::Load { dst: 7, base: 4, off: 0 }, MachOp::Load { dst: 3, base: 4, off: 4 }],
+        );
+        assert!(kinds(&run(&stub_fn(same, csr.clone())).unwrap().segs[0]).contains(&4));
+        let moved = shape(
+            alloc::vec![MachOp::MovRR { dst: 6, src: 7 }, MachOp::Store { src: 6, base: 4, off: 0 }],
+            alloc::vec![MachOp::Load { dst: 6, base: 4, off: 0 }],
+        );
+        assert!(kinds(&run(&stub_fn(moved, csr)).unwrap().segs[0]).contains(&4));
     }
 
     #[test]
