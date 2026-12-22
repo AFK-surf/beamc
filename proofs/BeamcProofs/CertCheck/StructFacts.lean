@@ -102,7 +102,7 @@ theorem structAcc_of_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
   swap
   · simp at h
   obtain ⟨⟨block_row, rows_ok⟩, -, h⟩ := bind_ok_iff.mp h
-  dsimp only at h
+  try dsimp only at h
   rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
   swap
   · simp at h
@@ -139,7 +139,7 @@ theorem structAcc_of_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
     simp [List.resize] at hw
     rw [hw.2, none_val]
   obtain ⟨⟨la, labels_ok⟩, hst, h⟩ := bind_ok_iff.mp h
-  dsimp only at h
+  try dsimp only at h
   rcases ite_eq_iff.mp h with ⟨hlok, h⟩ | ⟨_, h⟩
   swap
   · simp at h
