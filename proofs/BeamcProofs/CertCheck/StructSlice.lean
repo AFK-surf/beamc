@@ -498,46 +498,6 @@ theorem roots_in_frame_loop0_ok {x : BeamcCore.MachVerify.mach_verify.cert.Fx} {
     iterate 3 (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
     cases Result.ok_injective h
 
-theorem no_literal_lea_loop_ok {mf : BeamcCore.Mach.mach.PhysMachFunction} {k : Usize} {ok1 res : Bool}
-    (h : BeamcCore.CertCheck.mach_verify.cert.no_literal_lea_loop mf ok1 k = ok res) :
-    BeamcCore.MachVerify.mach_verify.cert.no_literal_lea_loop mf ok1 k = ok res := by
-  unfold BeamcCore.CertCheck.mach_verify.cert.no_literal_lea_loop at h
-  refine loop_replay _ (fun p => BeamcCore.MachVerify.mach_verify.cert.no_literal_lea_loop mf p.1 p.2) ?_ ?_ (ok1, k) res h
-  · rintro ⟨ok1, k⟩ y z h hy
-    replace h : BeamcCore.CertCheck.mach_verify.cert.no_literal_lea_loop.body mf ok1 k = ok (.cont y) := h
-    show BeamcCore.MachVerify.mach_verify.cert.no_literal_lea_loop mf ok1 k = ok z
-    unfold BeamcCore.CertCheck.mach_verify.cert.no_literal_lea_loop.body at h
-    rw [BeamcCore.MachVerify.mach_verify.cert.no_literal_lea_loop.eq_def]
-    try dsimp only at h ⊢
-    rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
-    swap
-    · cases Result.ok_injective h
-    rw [if_pos c0]
-    rcases ite_eq_iff.mp h with ⟨c1, h⟩ | ⟨c1, h⟩
-    swap
-    · cases Result.ok_injective h
-    rw [if_pos c1]
-    iterate 4 bstep h
-    cases Result.ok_injective h
-    exact hy
-  · rintro ⟨ok1, k⟩ z h
-    replace h : BeamcCore.CertCheck.mach_verify.cert.no_literal_lea_loop.body mf ok1 k = ok (.done z) := h
-    show BeamcCore.MachVerify.mach_verify.cert.no_literal_lea_loop mf ok1 k = ok z
-    unfold BeamcCore.CertCheck.mach_verify.cert.no_literal_lea_loop.body at h
-    rw [BeamcCore.MachVerify.mach_verify.cert.no_literal_lea_loop.eq_def]
-    try dsimp only at h ⊢
-    rcases ite_eq_iff.mp h with ⟨c0, h⟩ | ⟨c0, h⟩
-    swap
-    · cases Result.ok_injective h; rw [if_neg c0]
-    rw [if_pos c0]
-    rcases ite_eq_iff.mp h with ⟨c1, h⟩ | ⟨c1, h⟩
-    swap
-    · cases Result.ok_injective h; rw [if_neg c1]
-    rw [if_pos c1]
-    exfalso
-    iterate 4 (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
-    cases Result.ok_injective h
-
 theorem export_arities_ok_loop_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : BeamcCore.Opt.ssa.FuncId} {n e : Usize} {ok1 res : Bool}
     (h : BeamcCore.CertCheck.mach_verify.cert.export_arities_ok_loop prog fi n ok1 e = ok res) :
     BeamcCore.MachVerify.mach_verify.cert.export_arities_ok_loop prog fi n ok1 e = ok res := by
@@ -776,13 +736,6 @@ theorem roots_in_frame_ok (h : BeamcCore.CertCheck.mach_verify.cert.roots_in_fra
   unfold BeamcCore.CertCheck.mach_verify.cert.roots_in_frame at h
   unfold BeamcCore.MachVerify.mach_verify.cert.roots_in_frame
   exact roots_in_frame_loop0_ok h
-
-theorem no_literal_lea_ok {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    (h : BeamcCore.CertCheck.mach_verify.cert.no_literal_lea mf = ok b) :
-    BeamcCore.MachVerify.mach_verify.cert.no_literal_lea mf = ok b := by
-  unfold BeamcCore.CertCheck.mach_verify.cert.no_literal_lea at h
-  unfold BeamcCore.MachVerify.mach_verify.cert.no_literal_lea
-  exact no_literal_lea_loop_ok h
 
 theorem export_arities_ok_ok {prog : BeamcCore.Mach.lower_rt.LowProgram}
     {f : BeamcCore.Opt.ssa.SsaFunction}
