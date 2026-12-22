@@ -30,10 +30,10 @@ def sfSem : RowSem → String
   | .applyMfa _ _ => "applyMfa" | .grow => "grow" | .makeFun => "makeFun" | .applyFun _ => "applyFun"
   | .gcAlloc => "gcAlloc" | .termCmp => "termCmp"
   | .recvPeek => "recvPeek" | .recvNext => "recvNext" | .recvRemove => "recvRemove"
-  | .recvWait => "recvWait"
+  | .recvWait => "recvWait" | .send => "send"
   | .unmodeled => "unmodeled"
 
-def sfRes : Resume → String | .next => "next" | .restart => "restart"
+def sfRes : Resume → String | .next => "next" | .restart => "restart" | .poll => "poll"
 
 /-- The `ctx.exc_class` word `abiReal.excClassOf` reads as `.error` (the class of the `badarity` /
 `badfun` rows, C17); none when no small word reads as `.error`, and then `consts` has no
@@ -56,13 +56,18 @@ def sfJson (rmw : Bool) (fr : String) : String :=
     ("thunk.applyMfaPacked", sfTbl.row (.thunk .applyMfaPacked)), ("grow", sfTbl.row .grow),
     ("rt.MakeFun", sfTbl.row (.rt .MakeFun)), ("rt.ApplyFun", sfTbl.row (.rt .ApplyFun)),
     ("rt.GcAlloc", sfTbl.row (.rt .GcAlloc)), ("rt.BifCmp", sfTbl.row (.rt .BifCmp))]
+  -- the entries check.py holds to C1 / C2 / C4 / C5 only (their own clauses are C26 and C34)
+  let others := [("rt.ApplyMfa", sfTbl.row (.rt .ApplyMfa)), ("rt.Send", sfTbl.row (.rt .Send)),
+    ("rt.RecvPeek", sfTbl.row (.rt .RecvPeek)), ("rt.RecvNext", sfTbl.row (.thunk .recvNext)),
+    ("rt.RecvRemove", sfTbl.row (.rt .RecvRemove)), ("rt.RecvWait", sfTbl.row (.rt .RecvWait))]
   let offs := (sfFields abiReal).map (fun p => sfQ p.1 ++ ": " ++ toString (abiReal.ctxOff p.2))
   "{\"arch\": {\"spReg\": " ++ toString Arch.x86.spReg ++ ", \"retReg\": " ++ toString Arch.x86.retReg ++
     ", \"ctxReg\": " ++ toString Arch.x86.ctxReg ++ ", \"heapReg\": " ++ toString Arch.x86.heapReg ++ ", \"csrs\": " ++ toString Arch.x86.csrs ++
     ", \"cArgs\": " ++ toString Arch.x86.cArgs ++ ", \"raPush\": " ++ toString Arch.x86.raPush ++
     "}, \"consts\": {\"theNonValue\": \"" ++ toString theNonValue.toNat ++ "\", \"termNil\": \"" ++ toString BeamcProofs.Spec.termNil.toNat ++ "\"" ++ (match sfExcError with | some n => ", \"excError\": \"" ++ toString n ++ "\"" | none => "") ++ "}, \"abi\": {\"xRegs\": " ++ toString abiReal.xRegs ++ ", \"stackGuard\": " ++
     toString abiReal.stackGuard ++ ", \"ctxOff\": {" ++ String.intercalate ", " offs ++ "}}, \"rows\": {" ++
-    String.intercalate ", " (rows.map (fun p => sfRow p.1 p.2)) ++ "}, \"machRootsMinusWrites\": " ++
+    String.intercalate ", " (rows.map (fun p => sfRow p.1 p.2)) ++ "}, \"others\": {" ++
+    String.intercalate ", " (others.map (fun p => sfRow p.1 p.2)) ++ "}, \"machRootsMinusWrites\": " ++
     toString rmw ++ ", \"fullRepr\": " ++ fr ++ "}"
 
 /-- Whether `machRoots` drops the `ctx` fields a row writes: its type has the `written` binder of

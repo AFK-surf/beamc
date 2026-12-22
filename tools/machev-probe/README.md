@@ -14,9 +14,10 @@ definitions.
   only keeps the symbol table so the probe can find the entries.
 - `RowExport.lean`: prints `rows.json` from Lean itself (`abiTable Arch.x86`, `abiReal`,
   `theNonValue`, `termNil`, each row's `liveX` on a sample state, and whether `machRoots` drops the
-  fields a row writes). Regenerate it whenever `MachEv.lean` or `AbiReal.lean` changes:
+  fields a row writes; `others`: the send, the receives and the dynamic `ApplyMfa`, which `check.py` holds to
+  C1 / C2 / C4 / C5 and, when they do not collect, C3). Regenerate it whenever `MachEv.lean` or `AbiReal.lean` changes:
   `cd proofs && lake build BeamcProofs.Sim.MachEv BeamcProofs.Sim.MachToIsa.AbiReal && lake env lean ../tools/machev-probe/RowExport.lean > ../tools/machev-probe/rows.json`
-  (commit the output as printed: the Lean gate compares it byte for byte; GitHub CI runs no Lean)
+  (commit the output as printed; nothing compares it with Lean on its own yet, so say in the PR who ran it)
 - `sm-dump` (`crates/beamc-bench/src/bin/sm-dump.rs`) + `sm-extract.py`: the executable's
   `beamc_stackmap_table`, decoded by the extracted `objtab::decode_stack_maps`.
 - `cmpval.py`: C29's reading of a `BifCmp` call's operands as values and the model's answer on them, `FullVal.compareTerm` and `exactEq` (iterative; no gdb, `test_c29_check.py`).

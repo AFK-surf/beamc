@@ -1,6 +1,6 @@
 """The clauses that turn a run red (check.py `is_gate`) hold every clause a `probe:` verdict cites, no gdb.
 `python3 tools/machev-probe/test_gates.py` (run.sh runs it first)."""
-import os, re, sys
+import collections, contextlib, io, os, re, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
@@ -11,13 +11,60 @@ CASES = [("C2 ctxReg", True), ("C5 ctxFrame", True), ("C5 ctxFrame-relocatable (
          ("C31 GATE overlap", True), ("C3 csr-moved (collects; needs --stackmap)", False), ("B1 result", True)]
 
 
+def refused():
+    """The assertions `hv_probe.py --check` has no valid verdict for."""
+    out, argv = io.StringIO(), sys.argv
+    sys.argv = ["hv_probe.py", "--check"]
+    try:
+        with contextlib.redirect_stdout(out):
+            hv_probe.main()
+    except SystemExit:
+        pass
+    finally:
+        sys.argv = argv
+    lines = [l for l in out.getvalue().splitlines() if l.startswith("no valid verdict: ")]
+    return lines[0].split(": ")[1].split(", ") if lines else []
+
+
 def main():
     bad = ["%s: gate %s" % (c, check.is_gate(c)) for c, want in CASES if check.is_gate(c) != want]
-    cited = {v[1][6:] for v in hv_probe.VERDICTS.values() if re.fullmatch(r"probe:[A-Z]\d+", v[1])}
+    cited = {c for v in hv_probe.VERDICTS.values() if v[1].startswith("probe:") for c in v[1][6:].split(",") if re.fullmatch(r"[A-Z]\d+", c)}
     bad += ["%s is cited and no gate" % c for c in sorted(cited - check.GATED)]
     src = open(os.path.join(here, "check.py")).read()
     # every gated clause fails under its own name somewhere in check.py
     bad += ["%s: check.py has no such clause" % c for c in sorted(cited) if not re.search(r'"%s [^"]' % c, src)]
+    bad += ["%s is cited, and nothing notices a run that never compares it" % c for c in sorted(cited - check.OBSERVED.keys() - check.SELF)]
+    # a clause that compared nothing, or left a call undecided, is named
+    full = {("t", k): 1 for ks, _ in check.OBSERVED.values() for k in ks}
+    bad += ["a full run: %s" % x for x in check.not_observed(full)]
+    for c, (ks, us) in check.OBSERVED.items():
+        for k in ks:
+            got = check.not_observed({x: v for x, v in full.items() if x[1] != k})
+            if len(got) != 1 or not got[0].startswith(c + " "):
+                bad.append("%s without %s: %s" % (c, k, got))
+        for u in us:
+            for counted in (True, False):
+                got = check.not_observed({**full, ("t", u): 1}, counted)
+                if len(got) != 1 or not got[0].startswith(c + " "):
+                    bad.append("%s with one %s: %s" % (c, u, got))
+    # a direct call's arguments: C9
+    small, fun = {"kinds": [["small", False]]}, {"kinds": [["fun", False]]}
+    for mfa, args, red, undecided in (("erlang:put/2", [small, small, None], [], 0), ("erlang:put/2", [small, fun, small], ["C9 args FullRepr"], 0),
+                                      ("erlang:hd/1", [small, fun, fun], [], 0), ("m:f/4", [small] * 3, [], 1), ("m:f/5", [small] * 3, ["C9 direct arity"], 1),
+                                      ("erlang:hd/1", [dict(small, truncated=True)], [], 1), ("erlang:hd/1", [None], [], 1), ("bif#999", [small] * 3, [], 1)):
+        for admitted in (True, False):
+            stats, fails = collections.Counter(), []
+            check.bif_args_check({"callee": "t", "pre": {"args": args}}, mfa, admitted, 6, lambda k, n, ks: k != "fun", stats, lambda cl, msg: fails.append(cl))
+            key = ("c9-args-undecided" if undecided else "c9-args") if admitted or "/" not in mfa else "c9-args-unread-not-admitted" if undecided else "c9-args-not-admitted"
+            if fails != red or dict(stats) != {("t", key): 1}:
+                bad.append("%s %s: %s %s" % (mfa, args, fails, dict(stats)))
+    # hv_probe.py --check refuses a citation with one clause that turns nothing red
+    rid, was = next((k, v) for k, v in hv_probe.VERDICTS.items() if v[1] == "probe:C5")
+    for ref, ok in (("probe:C5,C2", True), ("probe:C5,C3", False), ("probe:C3", False), ("probe:xprobe", False), ("probe:linkdata", True), ("probe:linkdata,C5", True), ("probe:not-there", False)):
+        hv_probe.VERDICTS[rid] = (was[0], ref) + was[2:]
+        if (rid in refused()) == ok:
+            bad.append("%s: %s" % (ref, "refused" if ok else "accepted"))
+    hv_probe.VERDICTS[rid] = was
     if bad or not cited:
         print("\n".join(bad) or "no clause cited"); sys.exit(1)
     print("test_gates: %d cited clauses, each a gate" % len(cited))

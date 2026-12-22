@@ -47,6 +47,7 @@ python3 "$here/test_c32_check.py"
 python3 "$here/test_c33_check.py"
 python3 "$here/test_c34_check.py"
 python3 "$here/test_gates.py"
+python3 "$here/test_frame_check.py"
 python3 "$here/test_hv_events.py"
 # C28: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
 python3 "$here/nc_rows.py" || exit 2
@@ -193,6 +194,7 @@ if grep -q "C31 not observed" "$out/sfstatic/check.txt"; then
   exit 2
 fi
 [ "$st" -eq 4 ] && { echo "::error title=MachEv row check::sfstatic: a gate clause failed, see $out/sfstatic/check.txt"; exit 4; }
+case "$st" in 0|3) ;; *) tail -5 "$out/sfstatic/check.txt"; echo "run.sh: check.py failed on sfstatic ($st)"; exit 2;; esac
 # C34 (the receive rows): sfrecv.erl, a program of its own; every case that does not depend on the
 # timing reached (--recv-rows), no call undecided
 mkdir -p "$out/sfrecv"
@@ -205,13 +207,18 @@ python3 "$here/globals.py" "$out/sfrecv/sfrecv.exe" "$out/sfrecv/globals.json" "
   gdb -q -batch -x "$here/probe.py" --args "$out/sfrecv/sfrecv.exe" > "$out/sfrecv/gdb.log" 2>&1)
 if [ -s "$out/sfrecv/probe.err" ]; then cat "$out/sfrecv/probe.err"; exit 2; fi
 st=0; python3 "$here/check.py" "$here/rows.json" "$out/sfrecv/events.jsonl" --atoms "$out/sfrecv/atoms.bin" --globals "$out/sfrecv/globals.json" --recv-rows > "$out/sfrecv/check.txt" || st=$?
-grep -E '^- C34|C34 not observed|GATE' "$out/sfrecv/check.txt" | sed 's/^/sfrecv: /'
-if grep -q "C34 not observed" "$out/sfrecv/check.txt"; then
-  echo "::error title=MachEv row check::sfrecv $(grep -o 'C34 not observed: .*' "$out/sfrecv/check.txt")"
+grep -E '^- C34|^- FRAME|(C34|FRAME|GATED) not observed|GATE|^## ' "$out/sfrecv/check.txt" | sed 's/^/sfrecv: /'
+if grep -Eq "(C34|FRAME|GATED) not observed" "$out/sfrecv/check.txt"; then
+  echo "::error title=MachEv row check::sfrecv $(grep -Eo '(C34|FRAME|GATED) not observed: .*' "$out/sfrecv/check.txt")"
   exit 2
 fi
 [ "$st" -eq 4 ] && { echo "::error title=MachEv row check::sfrecv: a gate clause failed, see $out/sfrecv/check.txt"; exit 4; }
 case "$st" in 0|3) ;; *) tail -5 "$out/sfrecv/check.txt"; echo "run.sh: check.py failed on sfrecv ($st)"; exit 2;; esac
+# every row of rows.json held to its frame rule, every clause a verdict cites compared and decided
+if grep -Eq "(FRAME|GATED) not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::$(grep -Eo '(FRAME|GATED) not observed: .*' "$out/check.txt")"
+  exit 2
+fi
 # C30 (U-RT-SEPARATED-LITERALS): literal words measured, the entry and every return decided
 if grep -q "C30 not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::$(grep -o 'C30 not observed: .*' "$out/check.txt")"

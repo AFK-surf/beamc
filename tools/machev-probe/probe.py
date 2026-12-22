@@ -42,6 +42,8 @@ SYMS = {
     "beamrt_recv_peek_thunk": "rt.RecvPeek",
     "beamrt_recv_next_thunk": "rt.RecvNext",
     "beamrt_recv_remove_thunk": "rt.RecvRemove",
+    # RowSat's machine clauses only (C1 / C2 / C4 / C5 and the memory clauses): RowSem.send itself is U-RT-CALLS'
+    "beamrt_send_thunk": "rt.Send",
 }
 RECV_ROWS = {"rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"}
 # C28 (R-RT-NC-VIEW): the checker's non-collecting barriers (`B_BIFCMP`, certcheck_mach.rs), rows
@@ -468,7 +470,7 @@ def yield_reason(ctx):
     if LAYOUT is None or "yield_reason" not in LAYOUT:
         return None
     return rd64(ctx + LAYOUT["yield_reason"])
-COLLECTING = {k for k, v in _ROWS["rows"].items() if v["collects"]} | {"rt.GcAlloc"}
+COLLECTING = {k for k, v in _ROWS["rows"].items() if v["collects"]} | {"rt.GcAlloc", "rt.RecvWait"}
 
 # C10 (R-GC-CSR): the value of a term, independent of where it lives: immediates by word,
 # binaries by bit size and bytes, cells and other boxes by their contents (iterative, bounded by
@@ -1460,7 +1462,7 @@ class Entry(gdb.Breakpoint):
         # debug info), where [rsp] is not the return address. `*name` is the first instruction.
         # rt.ApplyMfa is entered by a tail jump too (ApplyMfaPacked, an export ApplyFun): at its first
         # instruction [rsp] is the compiled call site's return address either way.
-        super().__init__(("*" + name) if SYMS[name] in SPEC_ROWS or SYMS[name] in NC_STAR or SYMS[name] == "rt.ApplyMfa" or SYMS[name] in RECV_ROWS - {"rt.RecvWait"} else name, internal=True)
+        super().__init__(("*" + name) if SYMS[name] in SPEC_ROWS or SYMS[name] in NC_STAR or SYMS[name] in ("rt.ApplyMfa", "rt.Send") or SYMS[name] in RECV_ROWS - {"rt.RecvWait"} else name, internal=True)
         self.callee = SYMS[name]
     def stop(self):
         try:

@@ -17,9 +17,8 @@ Sources, read from the Lean / scoreboard text (nothing here is typed in by hand 
 Each assertion gets a verdict from VERDICTS below, keyed by its id AND the first words of its text,
 so an assertion whose text changes, or a new one, has no verdict until someone gives it one:
   probe:<clauses>          a probe decides all of it (each part, were it wrong on what the run reaches, would
-                           turn a check red; one read in part is untested, its note says what is read) on hello88's real run (machev-probe clauses C1..C12,
-                           fs.py, vprobe.py, the A1 differential, xprobe.py; twin: twin.sh on the
-                           certified twinlit image), result in the row's note;
+                           turn a check red; one read in part is untested, its note says what is read) on a real run: clauses of
+                           check.py's GATED or names of CHECKS below, result in the row's note;
   hv:<HELLO_VACUOUS id>    decided false on hello88 (a HELLO_VACUOUS.jsonl row);
   untested:<TCB_UNTESTED id>  no probe decides it on hello88; a TCB_UNTESTED row registers it (so
                            hello-vacuous already counts it, fail closed);
@@ -48,6 +47,16 @@ SB = "proofs/scoreboard"
 
 # id -> (first words of the text it was given for, verdict, note). The words pin the verdict to the
 # text: a changed conjunct loses its verdict (--check fails) until it is looked at again.
+# What a `probe:` verdict may cite besides check.py's GATED clauses, and where a failure of it is red.
+CHECKS = {  # name: (what runs it, which must be in the tree; where it is red)
+    "linkimage": (["tools/machev-probe/linkimage.py"], "machev-probe CI (xrun.sh, exit 4)"),
+    "linkdata": (["tools/machev-probe/linkdata.py"], "machev-probe CI (xrun.sh, exit 4); on a certified image twin.sh twinlit: V5 runs it, the station health check, daily; red goes to the lead"),
+    "inflate_differential_tests": (["crates/beamc-driver/tests/inflate_differential_tests.rs"], "cargo test in CI"),
+    "refsem-check": (["scripts/refsem-check.sh"], "the gate's main backstop on every new main"),
+    "image-check": (["crates/beamc-driver/tests/image_read_tests.rs", "scripts/image-check.sh"], "cargo test in CI; the Lean half V5's station health check"),
+    "kernel-recheck": (["proofs/scripts/kernel-recheck.py"], "V5 runs it, the station health check, daily; red goes to the lead"),
+}
+
 VERDICTS = {
     "LoadsImage.coherent": ("model.Coherent", "hv:F0-ONE-PROCESS",
         "TCB-ORACLE single process: fs.py on hello88 counts 313 messages / 54 exit signals into 47 processes"),
@@ -62,10 +71,10 @@ VERDICTS = {
         "nifbt.py (DWARF runtime, hello88): 19 resolve_mfa_impl -> call_nif_xregs_ref before the BIF"),
     "LoadsImage.thunkReturn": ("thunkRet", "untested:U-RT-CALLS", "every runtime call's whole contract (ThunkReturnX86 / A64): RowSat, listed here clause by clause, and at each return the pc, the registers and the events against the model's (C1-C3 read the pc, SP, ctx and the CSRs), no mark of a return at a thunk, an end only where MachEv has one, always a next step: the marks are U-RT-EVENTS', the rest is read by nothing"),
     "LoadsImage.arrivals": ("model.runtime.ArrivalsOk", "untested:U-RT-CALLS", "fetchLocal: F1 (#2056) no fetch_signals inside any admitted call on sfrows / hello88, and the run-twice differential e2e_admitted_builtins_answer_the_same_after_an_early_drain (#2064) over all ADMITTED rows; exitFetched (ENV-END-FETCH-LAW, an exit that has reached the process is what the next fetch delivers): none"),
-    "LoadsImage.linkData": ("model.LinkData obj", "probe:twin",
-        "twin.sh twinlit on a certified image (12-21, main 99a6e652 + #1919 + #1957): gate pass, beamc_lit_n .rodata 1 / .bss 1 and both area symbols agree, 0 mismatches (closes LINK-DATA-PROBE)"),
-    "LoadsImage.litLoaded": ("∀ v, obj.litProg = some v → LitValue.LitAreaLoaded", "probe:twin",
-        "the headline's loader field for TCB row LIT-AREA-LOADED (#2029); twin.sh twinlit on a certified image (12-21): read-only 8 / storage 2 words, 0 mismatches (closes LIT-AREA-LOADED-CERT)"),
+    "LoadsImage.linkData": ("model.LinkData obj", "probe:linkdata",
+        "linkdata.py in CI on the OTP boot: 12,317 literal symbols, 144,879 area words, 0 mismatches; the certified image is twin.sh twinlit's, V5's station health check, daily when its inputs changed (first green run main 21058fe07, 12-22); by hand before (12-21, main 99a6e652 + #1919 + #1957): gate pass, beamc_lit_n .rodata 1 / .bss 1 and both area symbols agree, 0 mismatches (closes LINK-DATA-PROBE)"),
+    "LoadsImage.litLoaded": ("∀ v, obj.litProg = some v → LitValue.LitAreaLoaded", "probe:linkdata",
+        "linkdata.py in CI on the OTP boot: 12,317 literal symbols, 144,879 area words, 0 mismatches; the headline's loader field for TCB row LIT-AREA-LOADED (#2029); the certified image is twin.sh twinlit's, V5's station health check, daily when its inputs changed (first green run main 21058fe07, 12-22); by hand before (12-21): read-only 8 / storage 2 words, 0 mismatches (closes LIT-AREA-LOADED-CERT)"),
     "RowSem.yield.1": ("tr = [.evYield]", "untested:U-RT-CALLS", "no probe compares the trace event"),
     "RowSem.yield.2": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
     "RowSem.raise.1": ("tr = []", "untested:U-RT-CALLS", "no probe compares the trace event (C6 reads the result and the exception words)"),
@@ -79,14 +88,14 @@ VERDICTS = {
     "RowSem.makeFun.3": ("∃ f index caps, prog.funcAt", "probe:C16", "C16 decodes every capture of the new cell and judges its FullRepr on hello88: 216 captures, all FullRepr (main 6a9c7958), a capture without one red (C16 caps FullRepr); the cell itself as before (code = x-entry, arity / num_free, module and index, OffSeparated)"),
     "RowSem.applyFun.1": ("FullRepr (heapView arch prog s) (arch.arg s.m 1) fv", "probe:C17", "C17 judges the applied fun's FullRepr, captures included, on hello88: 246 captures, all FullRepr, c17-fun-no-repr-row-not-covered 0 (main 6a9c7958); a fun, capture or argument without one is red (C17 applyFun fun FullRepr / C17 caps / args FullRepr)"),
     "RowSem.applyFun.2": ("(arch.arg s.m 2).toNat = vals.length", "probe:C17", ""),
-    "RowSem.applyFun.3": ("vals.length ≤ abi.xMax", "probe:C17", "arguments past x15 read through ctx.x_extra (c17-xextra); past CTX_X_MAX_ARGS counted c17-beyond-max-args; captures written past x15 go to ctx.x_extra (bufWrites, c17-xextra-write); export-fun arguments past x15 rooted by the MFA loop (c17-export-xextra)"),
+    "RowSem.applyFun.3": ("vals.length ≤ abi.xMax", "probe:C17", "arguments past x15 read through ctx.x_extra (c17-xextra); past CTX_X_MAX_ARGS red (C17 applyFun arity past xMax); captures written past x15 go to ctx.x_extra (bufWrites, c17-xextra-write); export-fun arguments past x15 rooted by the MFA loop (c17-export-xextra)"),
     "RowSem.applyFun.4": ("ArgsRepr (heapView arch prog s)", "probe:C17", "C17 judges each of x0..x(arity-1) FullRepr on hello88: 421 arguments, all FullRepr (main 6a9c7958), an argument without one red (C17 args FullRepr)"),
     "RowSem.applyFun.5": ("match fv with | .fn (.local m index arity) caps", "see:RowSem.applyFun.5.event,resolveMfa.1,resolveMfa.2,resolveMfa.3", "a local closure, badarity, badfun and system_limit, their result, registers and exception words: C17; an exported fun of the right arity is the MFA loop"),
     "RowSem.applyFun.5.event": ("tr = []; w₁ = s.proc.world; tr = []; w₁ = s.proc.world; tr = []; w₁ = s.proc.world; tr = []; w₁ = s.proc.world; tr = []; w₁ = s.proc.world in: ", "untested:U-RT-CALLS", "C17 reads the result, the exception words and the registers, not the event or the world"),
     "RowSem.bifDirect.1": ("prog.bifOfKey", "untested:U-RT-CALLS", "C11 names an unknown key bif#N and goes on: nothing is red"),
-    "RowSem.bifDirect.2": ("2 + arity ≤ arch.cArgs.length", "probe:C9", "hello88: at most 3 arguments (BIFDIRECT-ARGS-4 measured)"),
+    "RowSem.bifDirect.2": ("2 + arity ≤ arch.cArgs.length", "probe:C9", "C9 direct arity: ctx, the key and the arguments fit the C argument registers at every direct call (sfrows 308); hello88: at most 3 arguments (BIFDIRECT-ARGS-4 measured)"),
     "RowSem.bifDirect.3": ("F0Builtin", "untested:U-RT-CALLS", "C11 takes a builtin outside ADMITTED as one that may suspend: nothing is red. A certified image has no such call (the checker's gate); the hello88 the probe runs is not certified (122 MFAs refused). It says which calls the program makes, not what the routine does: to close by a red C11 on a certified image, or as model by the checker's proof"),
-    "RowSem.bifDirect.4": ("ArgsRepr", "probe:C9", "C9 arguments by arity (rdx, rcx, r8): bifDirect 2367 calls on hello88, all FullRepr"),
+    "RowSem.bifDirect.4": ("ArgsRepr", "probe:C9", "C9 args FullRepr: every argument by arity (rdx, rcx, r8) at every direct call; at a call of an admitted builtin none may be unread (sfrows); hello88, by hand: 2367 calls, all FullRepr"),
     "RowSem.bifDirect.5": ("runtime.bifStep", "untested:U-ORACLE-BEAMRT",
         "refsem-check.sh bif covers the oracle's 70 pure MFAs; hello88's direct calls are the ADMITTED world builtins, not among them"),
     "RowSem.bifDirect.6": ("match outcome with", "untested:U-ORACLE-BEAMRT", "C9 reads the result's representation (bifDirect 2367 calls on hello88, all FullRepr) and the reason's; the exception's class, reason and trace against the outcome: none. Two halves: the answer (oracle_world_tests), and the thunk writing it to the return register or ctx, which is U-RT-CALLS'"),
@@ -111,7 +120,7 @@ VERDICTS = {
     "RowSem.send.3": ("runtime.send s.proc.world s.proc.pid dest msg", "untested:U-RT-CALLS", "beamrt send against Runtime.send"),
     "RowSem.send.4": ("match outcome with | .returned _ => tr = [.evSend", "untested:U-RT-CALLS", "the trace event and the returned word"),
     "RowSem.send.4.event": ("tr = [.evSend s.proc.pid dest msg]; tr = [] in: ", "untested:U-RT-CALLS", "one evSend, of the message sent; none when the send raises"),
-    "RowSem.applyMfa.packed.1": ("unpack (arch.arg s.m 1)", "probe:C11", ""),
+    "RowSem.applyMfa.packed.1": ("unpack (arch.arg s.m 1)", "probe:C26", "a wrong module, function or arity names no export and no builtin, and C26 then requires error:undef, which the call does not answer (sfrows 4,070 packed calls; the answers of the 4,024 to a builtin outside ADMITTED are not compared)"),
     "RowSem.applyMfa.packed.2": ("if arity < abi.xMax then", "see:RowSem.applyMfa.packed.2.then,RowSem.applyMfa.packed.2.else", "hello88: at most 4 arguments (C9, APPLY-ARGS-XREGS measured), sfrows none past x15; 17 and 20 arguments by C25 on sfxx (xxrun.sh), all below xMax"),
     "RowSem.applyMfa.packed.2.then": ("resolveMfa arch abi prog runtime exportOf", "see:resolveMfa.1,resolveMfa.2,resolveMfa.3", "the MFA loop's own clauses"),
     "RowSem.applyMfa.packed.2.else": ("tr = [] ∧ w₁ = s.proc.world", "model", "dead on a certified image: a certified packed call has arity ≤ xRegs < xMax (TailMfaRowOk.xlt, decide on abiReal), so no hello88 run takes this branch; C26 (1) checks it word by word should one occur (0 on sfrows / sfxx)"),
@@ -125,7 +134,7 @@ VERDICTS = {
     "resolveMfa.3": ("if F0Builtin", "see:resolveMfa.3.then,resolveMfa.3.else", ""),
     "resolveMfa.3.then": ("∃ vals outcome", "untested:U-ORACLE-BEAMRT", "C9 reads the arguments by arity (x_extra included) and the result's representation (applyMfa 635 calls on hello88, all FullRepr); the exception against the outcome: none. Two halves: the answer (oracle_world_tests), and the thunk writing it to the return register or ctx, which is U-RT-CALLS'"),
     "resolveMfa.3.then.event": ("(outcome, w₁, tr) in: ", "untested:U-ORACLE-BEAMRT", "the builtin's answer, event and world (runtime.bifStep), as bifDirect.5; C9 reads the arguments and the result's representation"),
-    "resolveMfa.3.else": ("match exportOf", "probe:C26", "both arms: some = the export's x-entry with x0..x(A-1) unchanged (C17 / C26 export entry, sfxx 124), none = 0 with error:undef word by word (C26 against the image's export table and beamrt's builtin indexes: the dynamic source 4 times on sfrows / sfxx, the packed source 0 times, pack_apply_mfa packs only immediate operands; 10 builtin modules counted whole, an over-approximation)"),
+    "resolveMfa.3.else": ("match exportOf", "probe:C17,C25,C26", "both arms: some = the export's x-entry with x0..x(A-1) unchanged (C17 / C26 export entry, sfxx 124 dynamic calls; the packed source on sfxx 79, entry and all 1,463 arguments; no packed call of 16 arguments or fewer enters an export there), none = 0 with error:undef word by word (C26 against the image's export table and beamrt's builtin indexes: the dynamic source 4 times on sfrows / sfxx, the packed source 0 times, pack_apply_mfa packs only immediate operands; 10 builtin modules counted whole, an over-approximation)"),
     "resolveMfa.3.else.event": ("tr = []; w₁ = s.proc.world; tr = []; w₁ = s.proc.world in: ", "untested:U-RT-CALLS", "C17 / C26 read the entry, the arguments and the exception words, not the event or the world"),
     "RowSem.gcAlloc.1": ("tr = []", "untested:U-RT-CALLS", "no probe compares the trace event"),
     "RowSem.gcAlloc.2": ("w₁ = s.proc.world", "untested:U-RT-CALLS", ""),
@@ -161,8 +170,8 @@ VERDICTS = {
     "RowSat.19": ("((row.TouchesBuf abi s.m → XExtraSep abi prog s) → OffInMem prog s", "untested:U-RT-CALLS", "C20 reads the old block at every probed return (hello88, 0 failures), C30 the fragments against the literal areas; the fragments against young, stack and ctx: none"),
     "RowSat.20": ("((row.TouchesBuf abi s.m → XExtraSep abi prog s) → BinsInMem s", "untested:RT-COLLECT-DIFF", "C31: every off-heap binary the process reaches (the MSO walk) has its header and payload readable and apart from young / stack / ctx at every probed return, an embedded file's BlobOwner::Static binary among them (sfstatic); the payload's bytes are compared (C28) on non-collecting calls only"),
     "RowSat.21": ("(XExtraPlaced abi s → ∀ j, j < xExtraCap abi → row.bufWrites j = false", "probe:C22", "the 240-word x_extra buffer unchanged across every probed call (sfrows, hello88)"),
-    "RowSat.22": ("(XExtraSep abi prog s ∧ BinsSeparated abi s → XExtraSep abi prog s')", "probe:C22", "ctx.x_extra = Process.stack_lo (so + 8·240 = stackLo) at entry and return of every probed call; the heap-side half of XExtraSep (off / literals / bins apart) is C20's blocks, C30's literal areas and C31's bins"),
-    "RowSat.23": ("(XExtraPlaced abi s → XExtraPlaced abi s')", "probe:C22", "the pin at the return; the young / ctx placement as C20"),
+    "RowSat.22": ("(XExtraSep abi prog s ∧ BinsSeparated abi s → XExtraSep abi prog s')", "probe:C20,C22,C30,C31", "ctx.x_extra = Process.stack_lo (so + 8·240 = stackLo) at entry and return of every probed call; the heap-side half of XExtraSep (off / literals / bins apart) is C20's blocks, C30's literal areas and C31's bins"),
+    "RowSat.23": ("(XExtraPlaced abi s → XExtraPlaced abi s')", "probe:C20,C22", "the pin at the return; the young / ctx placement as C20"),
     "RowSat.24": ("HeapAlignKept arch s s'", "probe:C24", "HEAP-ALIGN: a heap register aligned at the call is aligned at the return"),
     "TCB.TCB-LINK": ("the system linker", "untested:U-LINK-REST", "linkimage.py on the OTP boot (CI) and the certified twinlit image (by hand): code, relocation targets, the runtime functions the code names and those they name directly (bytes against libbeamrt.a), .rodata / .data.rel.ro and their pointers, as the running process has them; the rest of libbeamrt.a: none. The host's libc, CRT objects, compiler runtime and dynamic loader are trusted by the row's own text"),
     "TCB.META-LOAD": ("ExportBoot.entered", "untested:U-LOAD-ENTRY", "xprobe.py / xcheck.py in CI: noExit, the stack bounds, world, the heap clauses with xsep (ctx.x_extra the bottom of the reservation, the buffer apart from the rest), no message peeked (entered_fresh) and a non-empty mailbox (MsgQueue walk, PRIO and ORD lanes in the order the server takes them) on every entry, 0 failed / undecided (closes U-LOAD-WORLD-MAILBOX). The row says much more: that beamrt never builds a local fun of another program, the three start paths, that the constant area is restored as emitted, which builtins stand in for OTP's code"),
@@ -177,7 +186,7 @@ VERDICTS = {
     "TCB.TCB-LEAN": ("the Lean 4 kernel", "probe:kernel-recheck", "proofs/scripts/kernel-recheck.py: the headline's whole proof, down to Lean's and Mathlib's declarations, accepted by two kernels that are not Lean's C++ one (nanoda, con-ron); run daily by V5's station health check when the proofs changed; first green run main 45ad3c616 (12-22): 64126 records, 3 axioms. Not a run of hello88; both read leanexport's output"),
     "TCB.TCB-RT-INFLATE": ("beamrt's zlib decoding", "probe:inflate_differential_tests", "crates/beamc-driver/tests: each of beamrt's four decoding sites answers the core decoder's bytes on every zlib stream of the objects written for the test's programs (CI) and of the hello88 executable (BEAMC_INFLATE_IMAGE, run by hand)"),
     "TCB.N-CLOSED": ("in a process of a certified image", "untested:U-N-CLOSED", "no probe runs a certified hello88 (b1 no(binary))"),
-    "TCB.LIT-AREA-LOADED": ("LIT-AREA-LOADED", "probe:twin", "twin.sh twinlit on a certified image (12-21): gate pass, both areas word for word, 0 mismatches (closes LIT-AREA-LOADED-CERT)"),
+    "TCB.LIT-AREA-LOADED": ("LIT-AREA-LOADED", "probe:linkdata", "linkdata.py in CI on the OTP boot: 12,317 literal symbols, 144,879 area words, 0 mismatches; the certified image is twin.sh twinlit's, V5's station health check, daily when its inputs changed (first green run main 21058fe07, 12-22); by hand before (12-21): gate pass, both areas word for word, 0 mismatches (closes LIT-AREA-LOADED-CERT)"),
     "TCB.R-RT-FETCH-LOCAL": ("TCB-ORACLE (V5 12-15", "probe:F1", "F1 (#2056) no fetch_signals inside any admitted call on sfrows / hello88; run-twice differential e2e_admitted_builtins_answer_the_same_after_an_early_drain (#2064) over all ADMITTED rows"),
 }
 
@@ -381,8 +390,9 @@ def main():
             if kind == "probe" and rid.startswith(("RowS", "resolveMfa")) and unread_event(text):
                 note = "probed, but it has a trace or world clause that `.event` does not list"
                 bad.append(rid)
-            if kind == "probe" and re.fullmatch(r"[A-Z]\d+", ref) and ref not in GATED:
-                note = "cites %s, whose failure is only a warning (check.py GATED)" % ref
+            soft = [c for c in ref.split(",") if c not in GATED and not all(os.path.exists(os.path.join(ROOT, p)) for p in CHECKS.get(c, (["-"], ""))[0])] if kind == "probe" else []
+            if soft:
+                note = "cites %s, whose failure turns nothing red (check.py GATED, CHECKS)" % ", ".join(soft)
                 bad.append(rid)
             if verdict == "untested":
                 unreg.append(rid)

@@ -41,11 +41,14 @@ python3 "$here/funtab-extract.py" "$out/sfxx.exe" "$out/funtab.json"
 if [ -s "$out/probe.err" ]; then cat "$out/probe.err"; exit 2; fi
 status=0
 python3 "$here/check.py" "$here/rows.json" "$out/events.jsonl" --stackmap "$out/sm.json" \
-  --atoms "$out/atoms.bin" --globals "$out/globals.json" --funtab "$out/funtab.json" > "$out/check.txt" || status=$?
+  --atoms "$out/atoms.bin" --globals "$out/globals.json" --funtab "$out/funtab.json" --packed-args > "$out/check.txt" || status=$?
 cat "$out/check.txt"
 # C17 / C26 decide `exportOf = none` with the image's export table: not read is a probe failure
 if grep -q "no export table: exportOf = none undecided" "$out/check.txt"; then
   echo "::error title=MachEv row check::C26 read no export table (globals.py, beamc_export_table)"; exit 2
+fi
+if grep -q "C25 not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::$(grep -o 'C25 not observed: .*' "$out/check.txt")"; exit 2
 fi
 # C25 must have decided calls of both arities: none is the probe not reaching the row, never green
 c25=$(grep -o 'C25 applyMfaPacked past x15 (U-APPLY-MFA-XEXTRA): calls [0-9]*' "$out/check.txt" | awk '{print $NF}')

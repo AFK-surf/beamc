@@ -105,6 +105,7 @@ def packed(arity, rax, cls, reason, m="sfrows", f="nothing_here", exports=EXPORT
     key = (arity << 32) | (A[f] << 16) | A[m]
     check.c26_packed_check({"callee": "thunk.applyMfaPacked", "post": {"rax_sym": rax_sym}}, key, rax, cls, reason, stats,
                            lambda cl, msg: fails.append(cl), ATOMS, EXC_ERROR, exports)
+    stats.pop(("thunk.applyMfaPacked", "c26-packed"), None)  # the count of calls (test_gates.py)
     return stats, fails
 
 
@@ -114,6 +115,9 @@ for name, args, kw, key in (
         ("packed undef past xMax", (300, 0, EXC_ERROR, atom("undef")), {}, "c26-packed-undef-xmax"),
         ("packed undef, no table", (1, 0, EXC_ERROR, atom("undef")), {"exports": None}, "c26-packed-none-undecided"),
         ("packed listed export answered undef", (1, 0, EXC_ERROR, atom("undef")), {"f": "reverse"}, "c26-packed-listed-undef"),
+        ("packed export's own entry", (1, 0x401000, 0, 0), {"f": "reverse", "rax_sym": "beamx__sfrows__reverse__1"}, "c26-packed-export-entry"),
+        ("packed export's dotted alias", (1, 0x401000, 0, 0), {"f": "reverse", "rax_sym": "beamx.sfrows.reverse"}, "c26-packed-export-entry"),
+        ("packed export, the module not loaded yet", (1, 0x401000, 0, 0), {"f": "reverse", "rax_sym": "beamx.error_5fhandler.undefined_5ffunction"}, "c26-packed-undefined-function"),
         ("packed runtime BIF raising", (1, 0, EXC_ERROR, atom("badarg")), {"m": "erlang", "f": "call_on_load_function"},
          "c26-packed-nonadmitted-builtin-row-not-covered")):
     st, f = packed(*args, **kw)
@@ -122,6 +126,10 @@ for name, args, kw, key in (
 for name, args, kw, clause in (
         ("packed undef as throw", (1, 0, EXC_THROW, atom("undef")), {}, "C26 applyMfaPacked undef class"),
         ("packed undef as throw, no table", (1, 0, EXC_THROW, atom("undef")), {"exports": None}, "C26 applyMfaPacked undef class"),
+        ("packed export returning another function's entry", (1, 0x401000, 0, 0), {"f": "reverse", "rax_sym": "beamx__sfrows__id__1"}, "C26 applyMfaPacked export entry"),
+        ("packed export returning its entry of another arity", (1, 0x401000, 0, 0), {"f": "reverse", "rax_sym": "beamx__sfrows__reverse__2"}, "C26 applyMfaPacked export entry"),
+        ("packed export through beamc_xret", (1, 0x402000, 0, 0), {"f": "reverse", "rax_sym": "beamc_xret"}, "C26 applyMfaPacked export entry"),
+        ("packed export answered badarg", (1, 0, EXC_ERROR, atom("badarg")), {"f": "reverse"}, "C26 applyMfaPacked export entry"),
         ("packed missing export returning an entry", (1, 0x401000, 0, 0), {"rax_sym": "beamx__sfrows__id__1"}, "C26 applyMfaPacked exportOf none"),
         ("packed past xMax returning", (300, 0x401000, 0, 0), {}, "C26 applyMfaPacked undef past xMax"),
         ("packed past xMax answered badarg", (256, 0, EXC_ERROR, atom("badarg")), {}, "C26 applyMfaPacked undef past xMax"),
@@ -156,4 +164,4 @@ for e in errors:
     print("test_c26_check: " + e)
 if errors:
     sys.exit(1)
-print("test_c26_check: %d recorded answers pass, %d alterations turn C26 red" % (len(CASES) + 11, len(MUTATIONS) + 10))
+print("test_c26_check: %d recorded answers pass, %d alterations turn C26 red" % (len(CASES) + 14, len(MUTATIONS) + 14))

@@ -80,6 +80,11 @@ istatus=0
 (cd "$out/xwd" && timeout 1800 python3 "$here/linkimage.py" --obj "$out/otpboot-linked.o" --map "$out/otpboot.map" \
   --exe "$out/otpboot.exe" --runtime "$rt_target/runtime/libbeamrt.a" --layout "$out/xlayout.json" -o "$out/linkimage.json") > "$out/linkimage.txt" || istatus=$?
 cat "$out/linkimage.txt"
+case "$lstatus" in
+  0) ;;
+  3) echo "::error title=x-entry check::a literal symbol or area of the running process differs from beamc's object, see linkdata.txt"; exit 4;;
+  *) echo "xrun.sh: linkdata.py did not measure (status $lstatus)"; exit 2;;
+esac
 case "$istatus" in
   0) ;;
   3) echo "::error title=x-entry check::the running process differs from beamc's object, see linkimage.txt"; exit 4;;
@@ -87,11 +92,9 @@ case "$istatus" in
 esac
 [ "$status" -eq 0 ] || [ "$status" -eq 3 ] || exit "$status"
 [ "$ustatus" -eq 0 ] || [ "$ustatus" -eq 3 ] || exit "$ustatus"
-[ "$lstatus" -eq 0 ] || [ "$lstatus" -eq 3 ] || exit "$lstatus"
 [ "$ustatus" -eq 3 ] && status=3
-[ "$lstatus" -eq 3 ] && status=3
 if [ "$status" -eq 3 ]; then
-  echo "::warning title=x-entry check::clause failures at beamrt_call_xentry or in the literal data, see xcheck.txt (OTP boot), xucheck.txt (user entry) and linkdata.txt"
+  echo "::warning title=x-entry check::clause failures at beamrt_call_xentry, see xcheck.txt (OTP boot) and xucheck.txt (user entry)"
   [ "${MACHEV_PROBE_STRICT:-0}" = 1 ] && exit 3
 elif [ "$status" -ne 0 ]; then
   exit "$status"
