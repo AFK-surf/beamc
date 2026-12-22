@@ -195,6 +195,15 @@ variable {World : Type}
 abbrev Statics (X : CutCtx World) (Es : Env) : Prop :=
   SrcStatics X.linked X.runtime X.code X.names X.f X.base X.m X.entry X.link Es
 
+/-- A silent src run only grows the arena. -/
+theorem sil_fr {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt} {b k b' k' : Nat} {st st' : SSt}
+    (run : Sil f px b k st b' k' st') : BeamcProofs.RouteB.Checker.ArenaFrame.Fr st.1 st'.1 := by
+  induction run with
+  | refl => exact BeamcProofs.RouteB.Checker.ArenaFrame.Fr.refl _
+  | row _ _ _ _ h _ _ _ ih => exact (rowFr f px _ _ _ _ _ _ _ _ _ _ h).trans ih
+  | taken _ _ _ _ h _ _ _ ih => exact (rowFr f px _ _ _ _ _ _ _ _ _ _ h).trans ih
+  | term _ _ _ _ _ h _ _ _ ih => exact (termFr f px _ _ _ _ _ _ _ _ _ h).trans ih
+
 /-- **Both sides at the barrier.** At a target step that stops at a barrier the walk accepts, from the
 invariant before the step: the source runs, with no observable event, to the row or the `TailCallBif`
 that pairs the barrier, where the walk's position and `Ok` hold.
@@ -256,7 +265,8 @@ theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
       ResSteps X.runtime X.code σs tr σ1 ∧
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = [] ∧
       SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1 ∧
-      CohAtP P Zn RT hv cm ma vn npin psT.lits (ar, st) := by
+      CohAtP P Zn RT hv cm ma vn npin psT.lits (ar, st) ∧
+      BeamcProofs.RouteB.Checker.ArenaFrame.Fr arS z.1 := by
   have coh' := stop_coh hP hi fa nnv coh
   obtain ⟨-, -, -, hnb, ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have more : psS.next_pair.val < psS0.bars.val.length := by
@@ -265,6 +275,6 @@ theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
     fin typed
   obtain ⟨_, hpx, wS, x', b', sb, bu, fr, z, h1, h2, h3, h4, h5⟩ := src_to_next hA hs sy hnb more fin
   obtain ⟨σ1, tr, st1, er1, at1⟩ := sil_sound S h3 σs ⟨hmod, hpcσ, env, reach, ok0, safe⟩
-  exact ⟨hpx, x', b', sb, bu, fr, z, σ1, tr, h1, h2, h5, by rw [h4]; exact hnp, st1, er1, at1, coh'⟩
+  exact ⟨hpx, x', b', sb, bu, fr, z, σ1, tr, h1, h2, h5, by rw [h4]; exact hnp, st1, er1, at1, coh', sil_fr h3⟩
 
 end BeamcProofs.CertCheck.CutWalk
