@@ -30,6 +30,10 @@ local macro "bad_ifp " c:term " as " hc:ident " in " h:ident : tactic =>
              · exact absurd (iteP_t $hc:ident $h:ident) (fun e => by have e' := Result.ok_injective e; simp at e')
              replace $h:ident := iteP_f $hc:ident $h:ident))
 
+/-- The two pairing cursors are kept. -/
+abbrev Kept (p q : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Prop :=
+  (q.next_pair, q.next_bar) = (p.next_pair, p.next_bar)
+
 theorem srcTail_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
     {args : alloc.vec.Vec U32} {w w' : U64} {t : U32} {a : alloc.vec.Vec U32}
@@ -208,7 +212,7 @@ theorem src_taken_keep {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize}
     {w w' : U64} {t : U32} {a : alloc.vec.Vec U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t a, ar', ps', w')) :
-    ps'.next_pair = ps.next_pair := by
+    Kept ps ps' := by
   obtain ⟨blk, ins, uses, args, ar1', -, -, -, -, -, -, -, s3, ar2, -, -, tk, -⟩ := src_row_taken h
   obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, rfl⟩ := tk
   obtain ⟨n', rfl⟩ := next_dec_shape hnd
@@ -219,10 +223,10 @@ theorem src_taken_keep {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
 theorem join_row_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {ins : ssa.SsaInstr} {saved saved' : alloc.vec.Vec (Usize × U32)} {r : Bool}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.join_row ar f ps ins saved = ok (r, ar', ps', saved')) :
-    ps'.next_pair = ps.next_pair := by
+    Kept ps ps' := by
   have leaf : ∀ {r0 : Bool} {a0 : ssa_sym.sym.Arena} {s0 : alloc.vec.Vec (Usize × U32)},
       (ok (r0, a0, ps, s0) : Result (Bool × ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × alloc.vec.Vec (Usize × U32))) =
-        ok (r, ar', ps', saved') → ps'.next_pair = ps.next_pair := by
+        ok (r, ar', ps', saved') → Kept ps ps' := by
     intro r0 a0 s0 e
     have e := Result.ok_injective e
     simp only [Prod.mk.injEq] at e
@@ -273,13 +277,13 @@ theorem join_loop0_pair {f : ssa.SsaFunction} {t : Usize} {ar ar' : ssa_sym.sym.
     {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {saved saved' : alloc.vec.Vec (Usize × U32)} {ok1 ok2 : Bool} {k : Usize}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop0 ar f.id f.mod_atom f.fun_atom f.arity f.conv f.param_types f.ret_types
       f.blocks f.val_types ps t saved ok1 k = ok (ar', ps', saved', ok2)) :
-    ps'.next_pair = ps.next_pair := by
+    Kept ps ps' := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (st : ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × alloc.vec.Vec (Usize × U32) × Bool × Usize) =>
-      st.2.1.next_pair = ps.next_pair)
+      Kept ps st.2.1)
     (fun (r : ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.path_check.P × alloc.vec.Vec (Usize × U32) × Bool) =>
-      r.2.1.next_pair = ps.next_pair) ?_ ?_ _ _ rfl h
+      Kept ps r.2.1) ?_ ?_ _ _ rfl h
   · rintro ⟨ar1, ps1, sv1, ok1, k1⟩ x' I1 step
     dsimp only at step
     rcases join_loop0_body step with ⟨ar2, ps2, sv2, ok2, k2, ex, -, -, sb, si, -, -, hj⟩ | ⟨e, -⟩
@@ -294,9 +298,9 @@ theorem join_loop0_pair {f : ssa.SsaFunction} {t : Usize} {ar ar' : ssa_sym.sym.
       exact I1
 
 theorem join_loop1_pair {saved : alloc.vec.Vec (Usize × U32)} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {j : Usize}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1 ps saved j = ok ps') : ps'.next_pair = ps.next_pair := by
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1 ps saved j = ok ps') : Kept ps ps' := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1 at h
-  exact loop_keeps_pair (β := BeamcCore.CertCheck.certcheck_mach.path_check.P) _ (fun st rr hs => by
+  exact loop_keeps_field _ (fun p => (p.next_pair, p.next_bar)) (fun st rr hs => by
     rcases st with ⟨p1, d1⟩
     change BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1.body saved p1 d1 = ok rr at hs
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1.body at hs
@@ -337,7 +341,7 @@ theorem src_switch_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {kind : ssa.SwitchKind} {cases : Slice ssa.SwitchCase} {dflt : ssa.BlockId}
     {dargs : Slice ssa.ValId} {arm : U32} {w w' : U64} {t : U32} {a : alloc.vec.Vec U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_switch ar f px ps val kind cases dflt dargs arm w =
-      ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge t a, ar', ps', w')) : ps'.next_pair = ps.next_pair := by
+      ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge t a, ar', ps', w')) : Kept ps ps' := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_switch at h
   bindv h as bb with hbb
   bad_if bb as c1 in h
@@ -368,9 +372,9 @@ theorem src_switch_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_switch_loop at hlp
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (st : alloc.vec.Vec ssa_sym.sym.Node × alloc.vec.Vec U32 × U32 × Bool × BeamcCore.CertCheck.certcheck_mach.path_check.P × U64 ×
-      Usize × Bool) => st.2.2.2.2.1.next_pair = ps.next_pair)
+      Usize × Bool) => Kept ps st.2.2.2.2.1)
     (fun (r : alloc.vec.Vec ssa_sym.sym.Node × alloc.vec.Vec U32 × U32 × Bool × BeamcCore.CertCheck.certcheck_mach.path_check.P × U64 ×
-      Bool) => r.2.2.2.2.1.next_pair = ps.next_pair) ?_ ?_ _ _ rfl hlp
+      Bool) => Kept ps r.2.2.2.2.1) ?_ ?_ _ _ rfl hlp
   · rintro ⟨n1, t1, f1, o1, p1, w1, j1, k1⟩ x' I1 step
     dsimp only at step
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_switch_loop.body at step
@@ -390,7 +394,7 @@ theorem src_switch_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv step as o4 with ho4
     bindv step as j2 with hj2
     cases ControlFlow.cont.inj (Result.ok_injective step)
-    show p3.next_pair = ps.next_pair
+    show Kept ps p3
     cases od with
     | none =>
       have e := Result.ok_injective hmid
@@ -436,7 +440,7 @@ theorem src_term_edge {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {t : U32} {a : alloc.vec.Vec U32} {blk : ssa.SsaBlock}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge t a, ar', ps', w'))
     (hb : f.blocks.val[b.val]? = some blk) :
-    ps'.next_pair = ps.next_pair ∧
+    Kept ps ps' ∧
       (((∃ d a, blk.term = .Jump d a) ∨ ∃ c t1 a1 t2 a2, blk.term = .Branch c t1 a1 t2 a2) ∨
         (∃ val kind cases dflt dargs, blk.term = .Switch val kind cases dflt dargs) ∨
         ∃ args, blk.term = .TailCallDirect f.id args) := by
@@ -537,8 +541,8 @@ theorem src_term_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {o : BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut} {blk : ssa.SsaBlock}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (o, ar', ps', w'))
     (hb : f.blocks.val[b.val]? = some blk) (nb : ∀ x, o ≠ .Bad x) :
-    ps'.next_pair = ps.next_pair ∨
-      (ps'.next_pair.val = ps.next_pair.val + 1 ∧ (∃ ts, o = .Exit ts) ∧
+    Kept ps ps' ∨
+      (ps'.next_pair.val = ps.next_pair.val + 1 ∧ ps'.next_bar.val = ps.next_bar.val + 1 ∧ (∃ ts, o = .Exit ts) ∧
         ∃ m fn args, blk.term = .TailCallBif m fn args) := by
   cases o with
   | Bad x => exact absurd rfl (nb x)
@@ -550,7 +554,7 @@ theorem src_term_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     by_cases hbif : ∃ m fn args, blk.term = .TailCallBif m fn args
     · obtain ⟨m, fn, args, hbif⟩ := hbif
       obtain ⟨ar1, imm, res, r, hpb, -, -⟩ := src_term_bif h hb hbif
-      exact .inr ⟨pair_barrier_next hpb, ⟨ts, rfl⟩, m, fn, args, hbif⟩
+      exact .inr ⟨pair_barrier_next hpb, pair_barrier_next_bar hpb, ⟨ts, rfl⟩, m, fn, args, hbif⟩
     · obtain ⟨-, -, -, -, -, -, -, rfl, -⟩ := src_term_exit h hb (fun m fn a e => hbif ⟨m, fn, a, e⟩)
       exact .inl rfl
 
