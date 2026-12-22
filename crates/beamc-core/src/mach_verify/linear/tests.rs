@@ -2175,3 +2175,34 @@ fn cons_load_mutants_are_rejected() {
     }
     assert!(tried > 0);
 }
+
+/// META-LOAD trusts that the runtime builds no local fun naming a function outside the program.
+/// Two places build one: `beamrt_make_fun`, and the decoder of the external term format, which gives
+/// a fun it does not know a descriptor with no code (`program::resolve_fun_entry`). A certified image
+/// reaches neither: the rows below are not admitted, and the one admitted builtin that decodes,
+/// `erlang:get_module_info/1,2`, decodes attribute terms that `reflection_etf::allowed` let in. Before
+/// `MakeFun`, or a builtin or NIF that decodes the format, is admitted, or `reflection_etf` allows a
+/// fun, a check of the funs the runtime builds has to exist (V5 and Fable, 12-22). A builtin that
+/// returns a value kept in the world builds none. The names below are the ones that decode today (`prim_inet:send/2,3`, which
+/// decodes too, is in `certified_shadowed_is_derived_and_not_admitted`); a new one is caught by
+/// `f0Builtins_sub_applyFreeBasis` (`Spec/ApplyFree.lean`), which fails to build for any builtin
+/// admitted without a basis.
+#[test]
+fn nothing_that_makes_a_local_fun_is_admitted() {
+    use super::table::{f0_builtin, rt_row};
+    use crate::abi_names::native_thunk::NativeThunk;
+    for k in [NativeThunk::MakeFun, NativeThunk::ApplyFun] {
+        assert!(!rt_row(k).expect("a row").admitted, "{k:?}");
+    }
+    let decoders = [
+        ("erlang", "binary_to_term", 1),
+        ("erlang", "binary_to_term", 2),
+        ("erts_debug", "dist_ext_to_term", 2),
+        // a frame from another node: given to the first, or read by a connection the second makes
+        ("erlang", "dist_ctrl_put_data", 2),
+        ("erts_internal", "create_dist_channel", 3),
+    ];
+    for (m, f, a) in decoders {
+        assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
+    }
+}
