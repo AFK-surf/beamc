@@ -10,6 +10,8 @@ too (`reach_past_labels`): facts stated at the op a reachable state is at are en
 stopped at a `Label` between two walk boundaries need nothing of their own.
 
 * `OpFacts`: what is owed of each reachable state, at its own op (the named premises);
+* `stopped_pred`: a stopped state is a running one with its outcome set, so nothing is owed of it but
+  its result (`landing`);
 * `guardRuns_of_opFacts`: they give `GuardRuns`, with the object's static facts (`FrameFacts`,
   `RowsOf`, no dense table).
 
@@ -78,6 +80,45 @@ theorem limit_of_keepsOff {s : MachEv.State World} {mem : Memory} (k : KeepsOff 
     by_contra hne
     exact (k _ hne).2.1 ⟨i, hi, rfl⟩
 
+/-- Every edge starts at a running state. -/
+theorem running_of_step {s s' : MachEv.State World} {tr : Trace}
+    (h : MachEvStep arch abi prog tbl runtime s tr s') : s.outcome = .running := by
+  cases h <;> assumption
+
+/-- An edge into a stopped state changes only the outcome (a top-level return, a `Trap`; a runtime
+row leaves the machine running, `RowSat`). -/
+theorem stop_step {s s' : MachEv.State World} {tr : Trace}
+    (h : MachEvStep arch abi prog tbl runtime s tr s') (stop : s'.outcome ≠ .running) :
+    s' = { s with outcome := s'.outcome } := by
+  cases h with
+  | rtCall _ _ _ sat =>
+    unfold RowSat at sat
+    exact absurd sat.2.1 stop
+  | retTop => rfl
+  | xretTop => rfl
+  | trap => rfl
+  | _ => exact absurd (by assumption) stop
+
+/-- **A reachable stopped state is a reachable running state with its outcome set.** -/
+theorem stopped_pred {s0 : MachEv.State World} :
+    ∀ {a : MachEv.State World} {k : Nat} {tr : Trace} {t : MachEv.State World},
+      RelSeg (MachEvStep arch abi prog tbl runtime) a k tr t →
+      ReachFromM arch abi prog tbl runtime s0 a → a.outcome = .running → t.outcome ≠ .running →
+      ∃ u, ReachFromM arch abi prog tbl runtime s0 u ∧ u.outcome = .running ∧
+        t = { u with outcome := t.outcome } := by
+  intro a k tr t seg
+  induction seg with
+  | nil => exact fun _ run stop => absurd run stop
+  | @cons a b c n first rest step path ih =>
+    intro reach run stop
+    by_cases hb : b.outcome = .running
+    · obtain ⟨k0, tr0, seg0⟩ := reach
+      exact ih ⟨k0 + 1, tr0 ++ first,
+        seg0.append (by simpa using RelSeg.cons step (RelSeg.nil b))⟩ hb stop
+    · cases path with
+      | nil => exact ⟨a, reach, run, stop_step step hb⟩
+      | cons step2 _ => exact absurd (running_of_step step2) hb
+
 /-- **What is owed of a reachable state `s`, at its own op** (x86-64): the named premises of
 CUT-P-GUARD. -/
 structure OpFacts (abi : MachEv.Abi) (prog : Prog) (tbl : AbiTable World)
@@ -100,8 +141,6 @@ structure OpFacts (abi : MachEv.Abi) (prog : Prog) (tbl : AbiTable World)
     ((prog.opAt s.func s.m.pc = some .Ret ∨
         ∃ r, prog.opAt s.func s.m.pc = some (.TailJmpInd r) ∧ s.m.regs r.val = prog.xret) →
       (s.m.regs Arch.x86.spReg).toNat = a)
-  /-- A stopped state (it takes no step; the first hop's guard still names these two). -/
-  stopped : s.outcome ≠ .running → StoreKept abi prog s ∧ RetKept Arch.x86 prog s
 
 /-- **`GuardRuns` from the facts at each reachable state's op.** -/
 theorem guardRuns_of_opFacts (ff : FrameFacts prog) (ro : RowsOf prog rows)
@@ -111,62 +150,78 @@ theorem guardRuns_of_opFacts (ff : FrameFacts prog) (ro : RowsOf prog rows)
     GuardRuns Arch.x86 abi prog tbl rows runtime s0 := by
   have mem : ∀ {t}, ReachFromM Arch.x86 abi prog tbl runtime s0 t → InMem abi prog t :=
     fun reach => inMem_of_runs (fun u hu => (facts u hu).writes) init reach
+  have past : ∀ {t}, ReachFromM Arch.x86 abi prog tbl runtime s0 t → ∀ {ops},
+      prog.funcs[t.func]? = some ops → t.outcome = .running →
+      ReachFromM Arch.x86 abi prog tbl runtime s0 (pastLabels ops t) := by
+    intro t reach ops hops run
+    exact reach_past_labels _ rfl reach hops run
+  have opAt : ∀ {t : MachEv.State World} {ops : List beamc_core.mach.MachOp} {o},
+      prog.funcs[t.func]? = some ops → ops[nextNonLabel ops t.m.pc]? = some o →
+      prog.opAt (pastLabels ops t).func (pastLabels ops t).m.pc = some o := by
+    intro t ops o hops ho
+    simp [Prog.opAt, pastLabels, hops, ho]
+  have store : ∀ {t}, ReachFromM Arch.x86 abi prog tbl runtime s0 t → t.outcome = .running →
+      StoreKept abi prog t := by
+    intro t reach run
+    intro ops hops
+    have ru := past reach hops run
+    obtain ⟨⟨-, os⟩, ⟨-, bs⟩, xs⟩ := mem ru
+    have w := ((facts _ ru).writes os bs xs).1
+    refine ⟨fun r b off ho => ?_, fun rem ho => ?_⟩
+    · exact limit_of_keepsOff (s := pastLabels ops t)
+        (keepsOff_write64 keepsOff_refl (w.1 r b off (opAt hops ho)))
+    · show (if t.m.divCfg.save then
+          (t.m.mem.write64 (t.m.regs 4 - 8) (t.m.regs 0)).write64 (t.m.regs 4 - 8 - 8)
+            (t.m.regs 2) else t.m.mem).read64 _ = _
+      split
+      · rename_i hs
+        obtain ⟨k1, k2⟩ := w.2 rem (opAt hops ho) hs
+        exact limit_of_keepsOff (s := pastLabels ops t)
+          (keepsOff_write64 (keepsOff_write64 keepsOff_refl k1) k2)
+      · rfl
+  have back : ∀ {t}, ReachFromM Arch.x86 abi prog tbl runtime s0 t → t.outcome = .running →
+      RetKept Arch.x86 prog t := by
+    intro t reach run
+    intro ops hops nil ret
+    obtain ⟨a, ks, chain, -, bk⟩ := (facts _ (past reach hops run)).frames run
+    have sp : (t.m.regs Arch.x86.spReg).toNat = a := by
+      refine bk ?_
+      rcases ret with ho | ⟨r, ho, hr, -⟩
+      · exact .inl (opAt hops ho)
+      · exact .inr ⟨r, opAt hops ho, hr⟩
+    have chain' : FrameChain Arch.x86 prog t.stackTop.toNat t.m.mem a ks t.frames := chain
+    rw [nil] at chain'
+    cases ks with
+    | cons => exact chain'.elim
+    | nil =>
+      have h := chain'.2
+      rw [← sp, BitVec.ofNat_toNat, BitVec.setWidth_eq] at h
+      exact h
   intro t reach
   have F := facts t reach
-  have past : ∀ {ops}, prog.funcs[t.func]? = some ops → t.outcome = .running →
-      ReachFromM Arch.x86 abi prog tbl runtime s0 (pastLabels ops t) :=
-    fun hops run => reach_past_labels _ rfl reach hops run
-  have opAt : ∀ {ops : List beamc_core.mach.MachOp} {o}, prog.funcs[t.func]? = some ops →
-      ops[nextNonLabel ops t.m.pc]? = some o →
-      prog.opAt (pastLabels ops t).func (pastLabels ops t).m.pc = some o := by
-    intro ops o hops ho
-    simp [Prog.opAt, pastLabels, hops, ho]
   refine ⟨F.site, ?_, ?_, F.step, fun _ r _ => flat _ _, F.landing, ?_, ?_, mem reach⟩
   · -- `StoreKept`
     by_cases run : t.outcome = .running
-    · intro ops hops
-      have ru := past hops run
-      obtain ⟨⟨-, os⟩, ⟨-, bs⟩, xs⟩ := mem ru
-      have w := ((facts _ ru).writes os bs xs).1
-      refine ⟨fun r b off ho => ?_, fun rem ho => ?_⟩
-      · exact limit_of_keepsOff (s := pastLabels ops t)
-          (keepsOff_write64 keepsOff_refl (w.1 r b off (opAt hops ho)))
-      · show (if t.m.divCfg.save then
-            (t.m.mem.write64 (t.m.regs 4 - 8) (t.m.regs 0)).write64 (t.m.regs 4 - 8 - 8)
-              (t.m.regs 2) else t.m.mem).read64 _ = _
-        split
-        · rename_i hs
-          obtain ⟨k1, k2⟩ := w.2 rem (opAt hops ho) hs
-          exact limit_of_keepsOff (s := pastLabels ops t)
-            (keepsOff_write64 (keepsOff_write64 keepsOff_refl k1) k2)
-        · rfl
-    · exact (F.stopped run).1
+    · exact store reach run
+    · obtain ⟨k, tr, seg⟩ := reach
+      obtain ⟨u, ru, hu, e⟩ := stopped_pred seg ⟨0, [], .nil s0⟩ init.2.2.2.1 run
+      rw [e]
+      exact store ru hu
   · -- `RetKept`
     by_cases run : t.outcome = .running
-    · intro ops hops nil ret
-      obtain ⟨a, ks, chain, -, back⟩ := (facts _ (past hops run)).frames run
-      have sp : (t.m.regs Arch.x86.spReg).toNat = a := by
-        refine back ?_
-        rcases ret with ho | ⟨r, ho, hr, -⟩
-        · exact .inl (opAt hops ho)
-        · exact .inr ⟨r, opAt hops ho, hr⟩
-      have chain' : FrameChain Arch.x86 prog t.stackTop.toNat t.m.mem a ks t.frames := chain
-      rw [nil] at chain'
-      cases ks with
-      | cons => exact chain'.elim
-      | nil =>
-        have h := chain'.2
-        rw [← sp, BitVec.ofNat_toNat, BitVec.setWidth_eq] at h
-        exact h
-    · exact (F.stopped run).2
+    · exact back reach run
+    · obtain ⟨k, tr, seg⟩ := reach
+      obtain ⟨u, ru, hu, e⟩ := stopped_pred seg ⟨0, [], .nil s0⟩ init.2.2.2.1 run
+      rw [e]
+      exact back ru hu
   · -- `ChainHere`
     intro run ops hops c hc hcol
-    obtain ⟨a, ks, chain, body, -⟩ := (facts _ (past hops run)).frames run
+    obtain ⟨a, ks, chain, body, -⟩ := (facts _ (past reach hops run)).frames run
     exact chainHere_of_frameChain ff ro (a := a) (ks := ks) (fun ops' hops' c' hc' hcol' => by
       cases hops.symm.trans hops'
       exact body c' hc' hcol') chain run ops hops c hc hcol
   · -- `PreHere`
     intro run ops hops c hc
-    exact (facts _ (past hops run)).pre run c hc
+    exact (facts _ (past reach hops run)).pre run c hc
 
 end BeamcProofs.RouteB.Checker.CutGuardOf
