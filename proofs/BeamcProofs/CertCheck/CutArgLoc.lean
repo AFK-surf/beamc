@@ -4,11 +4,11 @@ import BeamcProofs.Sim.MachEv
 import BeamcProofs.Sim.MachToIsa.AbiReal
 
 /-!
-# The entry location of a BEAM argument (`cut_arg_loc`; BOOT-ARGS-CTXWORDS / CUT-NPARAMS, G7)
+# The entry location of a BEAM argument (`cut_arg_loc`; BOOT-ARGS-CTXWORDS, G7)
 
 The one definition of where argument `j` of a compiled function sits at its entry, shared by the
-boot (`bootAt_cut`, BOOT-ARGS-CTXWORDS) and the native hop's entry stub and exports (CUT-NPARAMS,
-LV): register `cArgs[j]` for `j < |cArgs|`, else the process context's x-register word at byte
+boot (`bootAt_cut`, BOOT-ARGS-CTXWORDS) and the native hop's entry stub and exports:
+register `cArgs[j]` for `j < |cArgs|`, else the process context's x-register word at byte
 offset `CTX_OFF_X_REGS + 8 (j - |cArgs|)` (`certcheck_mach.rs` `cut_arg_loc` / `cut_abi`).
 
 `cut_abi_arg_locs`: the `Abi` that `cut_abi` builds for `nparams` parameters (within
