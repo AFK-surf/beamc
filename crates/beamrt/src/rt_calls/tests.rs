@@ -1,8 +1,9 @@
 use super::*;
 use crate::asm_ctx::*;
 use crate::heap::OwnedTerm;
-use crate::mailbox::Signal;
-use crate::process::{Link, MonEntry, Y_YIELD};
+use crate::mailbox::{RemoteSignal, Signal};
+use crate::process::{Link, Y_YIELD};
+use std::sync::atomic::AtomicBool;
 
 /// One change of one item of the world, and back.
 type Control = (&'static str, fn(&mut Process, Eterm), fn(&mut Process));
@@ -635,14 +636,14 @@ fn yielding_does_nothing_else() {
                 &|_| scheduler::push_signal(&me, Signal::Monitor { from: other, ref_id: 77, priority: false }, false),
                 &["monitors", "signals"],
                 "monitors",
-                &format!("{:?}", [MonEntry::In { ref_id: 77, watcher: other, priority: false }]),
+                &format!("{:?}", [("in", 77, show(other), None::<Eterm>, false)]),
             ),
             // The monitor of a pid already gone: its `'DOWN'` is sent when the slice is given up.
             (
                 &|p| assert!(scheduler::monitor(p, Eterm::from_pid(u64::MAX >> 10)).is_ref()),
                 &["late_downs", "mailbox", "monitors"],
                 "monitors",
-                &format!("{:?}", [MonEntry::In { ref_id: 77, watcher: other, priority: false }]),
+                &format!("{:?}", [("in", 77, show(other), None::<Eterm>, false)]),
             ),
         ];
         for (arrive, changed, item, now) in signals {
@@ -1802,6 +1803,11 @@ type Arguments = fn(&mut Process) -> Vec<Eterm>;
 const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "get_module_info", |_| vec![Eterm::OK]),
     ("erlang", "get_module_info", |_| vec![Eterm::OK, crate::atom!("module")]),
+    // A module of the program: all of it, and what is decoded for the question.
+    ("erlang", "get_module_info", |_| vec![a_module()]),
+    ("erlang", "get_module_info", |_| vec![a_module(), crate::atom!("module")]),
+    ("erlang", "get_module_info", |_| vec![a_module(), crate::atom!("attributes")]),
+    ("erlang", "get_module_info", |_| vec![a_module(), crate::atom!("nothing")]),
     ("erlang", "display", |p| vec![heap::make_tuple(p, &[Eterm::OK, Eterm::small(7)])]),
     ("erlang", "halt", |_| vec![Eterm::OK, Eterm::NIL]),
     ("erlang", "load_nif", |_| vec![Eterm::OK, Eterm::NIL]),
@@ -1902,6 +1908,13 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
 ];
 const ORDER: &str = "BEAMRT_COMMUTE";
 
+/// A module the program has, with attributes and an MD5 sum.
+fn a_module() -> Eterm {
+    let module = crate::atom!("commute_module");
+    crate::program::install_module(module.atom_id());
+    module
+}
+
 /// A table of the caller's with rows `{ok, {ok, 1}}` and (where a key may have several) `{ok, 2}`.
 fn rows(p: &mut Process, ty: crate::ets::TableType) -> Eterm {
     let name = crate::atom!("commute_rows");
@@ -1941,6 +1954,13 @@ fn all_signals(p: &mut Process, other: Eterm, trap: bool) {
     let (once, prio) = (p.aliases[0].0, p.aliases[1].0);
     p.add_link(Eterm::from_pid(990_001), None);
     p.add_link(Eterm::from_pid(990_002), None);
+    // Of another node: linked, linked and about to unlink, not linked, two answers to a spawn request.
+    let node = crate::atom!("far@away");
+    let far = |i| OwnedTerm::build(|f| crate::term::make_ext_pid(f, node, i, 0, 1));
+    for i in [1, 2] {
+        let peer = crate::term::make_ext_pid(p, node, i, 0, 1);
+        p.add_link(peer, None);
+    }
     p.trap_exit = trap;
     p.monitors.push(MonEntry::Out { ref_id: 70, target: other, registered_name: None, priority: false });
     p.monitors.push(MonEntry::In { ref_id: 71, watcher: other, priority: false });
@@ -1961,11 +1981,69 @@ fn all_signals(p: &mut Process, other: Eterm, trap: bool) {
     exit(990_004, Eterm::NORMAL, crate::mailbox::ExitKind::Direct { kill_self_on_normal: false });
     push(Signal::ProcessRequest(crate::process_request::Request::group_leader(other)));
     push(Signal::LiteralSweep);
+    let mut frag = crate::heap::HeapFrag::new();
+    let terms = vec![heap::make_tuple(&mut frag, &[Eterm::OK, Eterm::small(6)]), heap::make_binary(&mut frag, &[7; 70]), Eterm::small(7)];
+    push(Signal::MsgBatch { frag, terms });
+    let remote = |signal| push(Signal::Remote(Box::new(signal)));
+    let reason = || OwnedTerm::immediate(if trap { Eterm::OK } else { Eterm::NORMAL });
+    remote(RemoteSignal::Exit { from: far(1), reason: reason(), link: true });
+    remote(RemoteSignal::Unlink { from: far(2) });
+    remote(RemoteSignal::Exit { from: far(2), reason: OwnedTerm::immediate(Eterm::OK), link: true }); // no more linked
+    remote(RemoteSignal::Exit { from: far(3), reason: reason(), link: false });
+    remote(RemoteSignal::Link { from: far(4) });
+    let reply = |ref_id, result: OwnedTerm, made| RemoteSignal::SpawnReply {
+        ref_id,
+        result,
+        link: made,
+        monitor: made,
+        monitor_requested: true,
+        priority: false,
+        tag: Some(own(9)),
+    };
+    remote(reply(73, far(5), true));
+    remote(reply(74, OwnedTerm::immediate(crate::atom!("system_limit")), false));
     let reference = heap::make_ref(p, 1, 0);
     let asker = scheduler::lookup(other.pid_id()).unwrap();
     // SAFETY: the only scheduler runs this process.
     crate::process_request::is_process_alive(unsafe { asker.proc_mut() }, &[p.pid(), reference]).unwrap();
     scheduler::send(None, p.pid(), Eterm::small(5), false).ok().unwrap();
+}
+
+/// Runs `run` while another thread sends `p` the messages 0, 1, 2 and so on, the first before `run` begins;
+/// those not sent when it ends are sent then, so that every run has the same ones. With what `run` gave: how many
+/// signals it put into `p`'s queue itself, and how many the other thread did meanwhile.
+fn while_another_sends<R>(p: &mut Process, run: impl FnOnce(&mut Process) -> R) -> (R, usize, usize) {
+    const ALL: usize = 64;
+    let me = scheduler::lookup(p.id).unwrap();
+    let send = |i: usize| scheduler::push_signal(&me, Signal::Msg(OwnedTerm::immediate(Eterm::small(i as i64))), false);
+    let waiting = p.shared().inbound.pending();
+    // Not on this stack, every word of which `call` compares.
+    let shared = Box::new((AtomicUsize::new(0), AtomicBool::new(false)));
+    let (sent, over) = &*shared;
+    let (result, meanwhile) = std::thread::scope(|threads| {
+        threads.spawn(|| {
+            for i in 0..ALL {
+                if over.load(Ordering::SeqCst) {
+                    break;
+                }
+                send(i);
+                sent.store(i + 1, Ordering::SeqCst);
+                (0..50).for_each(|_| std::hint::spin_loop());
+            }
+        });
+        while sent.load(Ordering::SeqCst) == 0 {
+            std::thread::yield_now();
+        }
+        let before = sent.load(Ordering::SeqCst);
+        let result = run(p);
+        let meanwhile = sent.load(Ordering::SeqCst) - before;
+        over.store(true, Ordering::SeqCst);
+        (result, meanwhile)
+    });
+    let sent = sent.load(Ordering::SeqCst);
+    let own = p.shared().inbound.pending() - waiting - sent;
+    (sent..ALL).for_each(send);
+    (result, own, meanwhile)
 }
 
 /// One case in one order, in a process of the operating system of its own: what came of it, item by item.
@@ -1985,17 +2063,24 @@ fn commute_body(p: &mut Process) {
     if fetch_first {
         scheduler::fetch_signals(p);
     }
-    let waiting = p.shared().inbound.pending();
+    let m = crate::atom::atom(if module.starts_with("control") { "erlang" } else { module });
+    let f = crate::atom::atom(name);
+    // Nothing but the call itself: what is sent while its answer is made into text does not count.
+    let (status, queued, meanwhile) = while_another_sends(p, |p| {
+        if module == "a library" {
+            return u64::from(crate::nif::load_nif(name, "", Eterm::NIL.0).is_ok());
+        }
+        call(p, beamrt_apply_mfa_thunk as *const (), [m.0, f.0, args.len() as u64])
+    });
     let answer = if module == "a library" {
-        let loaded = crate::nif::load_nif(name, "", Eterm::NIL.0).is_ok();
-        assert!(loaded, "{name}");
-        loaded.to_string()
+        assert_eq!(status, 1, "{name}");
+        "loaded".to_owned()
     } else {
-        let m = crate::atom::atom(if module.starts_with("control") { "erlang" } else { module });
-        let thunk = beamrt_apply_mfa_thunk as *const ();
-        let status = call(p, thunk, [m.0, crate::atom::atom(name).0, args.len() as u64]);
         let returned = status == exports::xret_addr() as u64;
         assert!(returned || status == 0, "{status:#x}");
+        if args.first() == Some(&crate::atom!("commute_module")) {
+            assert_eq!(returned, args.get(1) != Some(&crate::atom!("nothing")), "the program has the module");
+        }
         let value = if !returned {
             "raised".to_owned()
         } else if name.ends_with("_time") {
@@ -2006,10 +2091,9 @@ fn commute_body(p: &mut Process) {
         let trace = show(Eterm(p.ctx.exc_trace)); // `raised` takes it away
         format!("{value} {:?} {trace}", raised(p))
     };
-    let queued = p.shared().inbound.pending() - waiting;
-    if !fetch_first {
-        scheduler::fetch_signals(p);
-    }
+    // Also where the signals that waited were taken before: what was sent meanwhile is another fetch's.
+    scheduler::fetch_signals(p);
+    println!("sent meanwhile: {meanwhile}");
     println!("commute: arity = {}", args.len());
     println!("commute: answer = {answer}");
     println!("commute: put into its own queue = {queued}");
@@ -2025,7 +2109,8 @@ fn commute_body(p: &mut Process) {
 
 /// `FETCH-LOCAL` and its other half: whether the signals that wait are taken before an admitted builtin or
 /// after it, the answer is the same, the messages come in the same order, all there is to tell is the same; and the
-/// builtin puts nothing into its caller's queue. A table that admits a builtin for certain arguments only has to
+/// builtin puts nothing into its caller's queue. In both orders another thread sends the process messages while
+/// the builtin runs: they stay in the queue and come after those that waited. A table that admits a builtin for certain arguments only has to
 /// be walked here as well: `process_flag(trap_exit, true)`, a control, is one that must not be in it.
 #[test]
 fn an_admitted_builtin_and_the_signals_that_wait_commute() {
@@ -2035,12 +2120,13 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
     }
     let admitted = beamc_core::mach_verify::linear::table::ADMITTED;
     let mut seen = std::collections::BTreeSet::new();
+    let mut met = 0;
     let cases = COMMUTE.iter().enumerate().flat_map(|(case, row)| ["t", "n"].map(|trap| (case, row, trap)));
     for (case, (module, name, _), trap) in cases {
         if module.ends_with("on") && trap == "n" || module.ends_with("off") && trap == "t" {
             continue; // the flag stays as it is
         }
-        let run = |first: &str| -> Vec<String> {
+        let mut run = |first: &str| -> Vec<String> {
             let out = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
                 .envs([("BEAMRT_RT_CALLS_CHILD", "1"), ("BEAMRT_SCHEDULERS", "1"), (ORDER, &format!("{first}{trap}{case}"))])
@@ -2048,6 +2134,8 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
                 .unwrap();
             let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
             assert!(out.status.success() && text.contains("body done"), "{module}:{name}\n{text}");
+            let meanwhile = text.lines().find_map(|line| line.split_once("sent meanwhile: ")).unwrap().1;
+            met += usize::from(meanwhile != "0");
             text.lines().filter_map(|line| line.split_once("commute: ").map(|(_, item)| item.to_owned())).collect()
         };
         let (called, fetched) = (run("c"), run("f"));
@@ -2072,4 +2160,6 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
         let key = (row.module, row.function, row.arity.to_string());
         assert!(seen.contains(&key), "{key:?} has no case");
     }
+    println!("messages came during the call in {met} runs");
+    assert!(met > 0);
 }
