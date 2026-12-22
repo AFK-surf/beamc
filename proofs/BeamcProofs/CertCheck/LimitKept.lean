@@ -76,7 +76,7 @@ theorem xentry_limit {s : MachEv.State W} {xWords : Nat → BitVec 64} {n : Nat}
     intro j hj mem w
     by_cases hx : j < 16
     · have e : xAddr abiReal s.proc.ctxAddr (ctxWord abiReal s .xExtra) j =
-          s.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff (.xReg j)) := if_pos hx
+          s.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff (.xReg j)) := ite_eq_left hx
       have nx := (cs (.xReg j) hx).1
       rw [e]
       refine read64_write64_apart _ _ _ _ (apart_of_sep ?_ nl nx)
@@ -89,7 +89,7 @@ theorem xentry_limit {s : MachEv.State W} {xWords : Nat → BitVec 64} {n : Nat}
       simp only [BitVec.toNat_add, BitVec.toNat_ofNat] at *
       omega
     · have e : xAddr abiReal s.proc.ctxAddr (ctxWord abiReal s .xExtra) j =
-          ctxWord abiReal s .xExtra + BitVec.ofNat 64 (8 * (j - 16)) := if_neg hx
+          ctxWord abiReal s .xExtra + BitVec.ofNat 64 (8 * (j - 16)) := ite_eq_right hx
       have top : (ctxWord abiReal s .xExtra).toNat + 8 * 240 = s.stackLo.toNat := xs.1
       have ap : (limA s).toNat + 8 ≤ (ctxWord abiReal s .xExtra).toNat ∨
           s.stackLo.toNat ≤ (limA s).toNat := xs.2.2.1 .heapLimit trivial
