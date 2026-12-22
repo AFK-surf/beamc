@@ -394,6 +394,28 @@ class Entry(gdb.Breakpoint):
             OUT.write(json.dumps({"error": repr(e), "entry": self.addr}) + "\n")
         return False
 
+TABLES = ("ets_by_tid", "ets_by_name", "ets_by_owner", "pterm")
+
+STATICS = {}
+
+def static_at(path, size):
+    """The address of beamrt's static `path` (mangled, after the crate's name): one symbol, of the type's size."""
+    if path not in STATICS:
+        import subprocess
+        exe = gdb.current_progspace().filename
+        hits = [l.split() for l in subprocess.run(["nm", "-S", exe], capture_output=True, text=True).stdout.splitlines()
+                if l.endswith("6beamrt" + path)]
+        if len(hits) != 1 or len(hits[0]) != 4 or int(hits[0][1], 16) != size:
+            raise RuntimeError("static %s of %d bytes: the image has %s" % (path, size, hits))
+        STATICS[path] = int(gdb.parse_and_eval("&'%s'" % hits[0][3]).cast(gdb.lookup_type("long")))
+    return STATICS[path]
+
+def tables():
+    """The entries in each map of the ETS registry and in the persistent_term snapshot (layout.py)."""
+    ets = static_at(LAYOUT["ets_sym"], LAYOUT["ets_bytes"])
+    snap = rd64(static_at(LAYOUT["pterm_sym"], LAYOUT["pterm_bytes"]) + LAYOUT["pterm_ptr"])
+    return [rd64(ets + LAYOUT[k]) for k in TABLES[:3]] + [rd64(snap + LAYOUT["pterm_len"]) if snap else 0]
+
 class CallX(gdb.Breakpoint):
     def __init__(self):
         super().__init__("beamrt_call_xentry", internal=True)
@@ -408,6 +430,8 @@ class CallX(gdb.Breakpoint):
             # beamrt_call_xentry <- call_xentry <- {apply_entry, boot_entry, user_entry}
             caller = next((c for c in callers if re.search(r"apply_entry|boot_entry|user_entry", c)), "|".join(callers[:3]))
             entry = r["rsi"]
+            if LAYOUT is not None:
+                OUT.write(json.dumps({"tables": dict(zip(TABLES, tables())), "entry": sym(entry), "caller": caller}) + "\n")
             pid = rd64(r["rdi"] + LAYOUT["id"]) if LAYOUT is not None and "id" in LAYOUT else None
             pending.setdefault(entry, []).append({"ctx": r["rdi"], "caller": caller, "pid": pid})
             if entry not in entry_bps:

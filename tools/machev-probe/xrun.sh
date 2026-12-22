@@ -47,7 +47,7 @@ LAYOUT_OUT="$out/xlayout.json" gdb -q -batch -x "$here/layout.py" "$out/xhello-d
 # the image's local fun table (entered_valid on argument closures), read from the executable's bytes
 python3 "$here/funtab-extract.py" "$out/otpboot.exe" "$out/xfuntab.json" --packed
 status=0
-python3 "$here/xcheck.py" "$out/xentry.jsonl" --expect boot_entry,beamrt_process_trampoline --expect-layout --expect-heap --expect-mbox \
+python3 "$here/xcheck.py" "$out/xentry.jsonl" --expect boot_entry,beamrt_process_trampoline --expect-layout --expect-heap --expect-mbox --expect-tables-used --expect-starts \
   --funtab "$out/xfuntab.json" > "$out/xcheck.txt" || status=$?
 cat "$out/xcheck.txt"
 # U-LOAD-USER-ENTRY: a program without OTP's boot (entry xuser:main/0), whose group leader is
@@ -63,7 +63,7 @@ for k in 0 1 2 3 4 5; do grep -q "user_entry $k 3 bin" "$out/xuser.out" || { ech
   gdb -q -batch -x "$here/xprobe.py" --args "$out/xuser.exe" > "$out/xugdb.log" 2>&1)
 python3 "$here/funtab-extract.py" "$out/xuser.exe" "$out/xufuntab.json" --packed
 ustatus=0
-python3 "$here/xcheck.py" "$out/xuser.jsonl" --expect user_entry --expect-layout --expect-heap --expect-mbox --expect-mbox-order user_entry \
+python3 "$here/xcheck.py" "$out/xuser.jsonl" --expect user_entry --expect-layout --expect-heap --expect-mbox --expect-mbox-order user_entry --expect-tables --expect-starts \
   --funtab "$out/xufuntab.json" > "$out/xucheck.txt" || ustatus=$?
 cat "$out/xucheck.txt"
 # LINK-DATA-PROBE and LIT-AREA-LOADED on the same image: every beamc_lit_<n> at its input
