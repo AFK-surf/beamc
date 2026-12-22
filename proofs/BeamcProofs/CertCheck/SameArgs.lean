@@ -1,5 +1,7 @@
 import BeamcProofs.CertCheck.SameRequest
 import BeamcProofs.RouteB.Checker.Rule6Args
+import BeamcProofs.CertCheck.BarrierReady
+import BeamcProofs.CertCheck.BifCmpEff
 
 /-!
 # The source's arguments are what the machine's argument words represent (SAME-REQUEST; LV)
@@ -8,6 +10,9 @@ import BeamcProofs.RouteB.Checker.Rule6Args
 represents the source's operand (`Rule6Args.BarArgsDenote`), and the barrier's argument nodes hold the machine's
 argument words (`words`, from the producer's step: argument `j` is the leaf of the register the call reads it from).
 A builtin's operands are `Term`s, so the source's argument list is the one the words represent.
+
+`words_of`: the walk step that stops at the barrier resolves the step's argument nodes (`stop_args`), each to a node
+with the word the producer's node has at the machine (`resolveAll_good`, `Rebuild.good_word`), and none is `NONE`.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -63,5 +68,196 @@ theorem same_of_args {V : BeamcProofs.SsaSym.Env} {ar : BeamcCore.Opt.ssa_sym.sy
   have h := hw Ew ρ sound live vs[i] (hr i hu h2)
   rw [lanes _ (List.getElem_mem h2), words i ha] at h
   simpa using h
+
+/-! ## `words` -/
+
+open BeamcCore.CertCheck
+open ControlFlow
+open BeamcProofs.CertCheck.Coh
+open BeamcProofs.CertCheck.SubstState (substS)
+open BeamcProofs.CertCheck.EvalStable (evalC)
+open BeamcProofs.Ssa (bind_eq_ok)
+
+/-- **`resolve_all`**: one result per node, each `Good` for its node when it is not `NONE`. -/
+theorem resolveAll_good (R : Reads) {ar ar' : Arena} {st st' : MState} {xs : Slice Std.U32}
+    {out : alloc.vec.Vec Std.U32} (h : certcheck_mach.resolve_all ar st xs = ok (out, ar', st')) :
+    out.val.length = xs.val.length ∧ ∀ j (hj : j < out.val.length) (hx : j < xs.val.length),
+      out.val[j] ≠ ssa_sym.sym.NONE → Good R ar' st' xs.val[j] out.val[j] := by
+  unfold certcheck_mach.resolve_all certcheck_mach.resolve_all_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : Arena × MState × alloc.vec.Vec Std.U32 × Std.Usize) =>
+      certcheck_mach.resolve_all_loop.body xs x.1 x.2.1 x.2.2.1 x.2.2.2)
+    (fun x => x.2.2.1.val.length = x.2.2.2.val ∧ x.2.2.2.val ≤ xs.val.length ∧
+      ∀ j (hj : j < x.2.2.1.val.length) (hx : j < xs.val.length), x.2.2.1.val[j] ≠ ssa_sym.sym.NONE →
+        Good R x.1 x.2.1 xs.val[j] x.2.2.1.val[j])
+    (fun y => y.1.val.length = xs.val.length ∧ ∀ j (hj : j < y.1.val.length) (hx : j < xs.val.length),
+      y.1.val[j] ≠ ssa_sym.sym.NONE → Good R y.2.1 y.2.2 xs.val[j] y.1.val[j]) ?_ ?_ _ _
+    ⟨rfl, Nat.zero_le _, fun j hj => absurd hj (Nat.not_lt_zero _)⟩ h
+  · rintro ⟨ar1, st1, out1, i⟩ ⟨ar2, st2, out2, i2⟩ ⟨l1, l2, g⟩ step
+    unfold certcheck_mach.resolve_all_loop.body at step
+    dsimp only at step l1 l2 g ⊢
+    split at step
+    · obtain ⟨y, hy, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨r, ar3, st3⟩, hs, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨o, ho, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨k, hk, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+      obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hy
+      have ho' := BeamcProofs.CertCheck.SubstMemo.vec_push_ok ho
+      have hk' : k.val = i.val + 1 := by
+        have := UScalar.add_equiv i 1#usize; rw [hk] at this; simp at this; omega
+      obtain ⟨s1, g1⟩ := substS R hs
+      refine ⟨by rw [ho']; simp; omega, by omega, fun j hj hx hne => ?_⟩
+      simp only [ho'] at hj hne ⊢
+      by_cases hjl : j < out1.val.length
+      · rw [List.getElem_append_left hjl] at hne ⊢
+        exact good_mono R _ _ _ _ _ _ s1.1 (g j hjl hx hne)
+      · have hji : j = out1.val.length := by simp at hj; omega
+        subst hji
+        rw [List.getElem_append_right (Nat.le_refl _)] at hne ⊢
+        simp only [Nat.sub_self, List.getElem_singleton] at hne ⊢
+        have : xs.val[out1.val.length] = xs.val[i.val] := by congr 1
+        rw [this]
+        exact g1 hne
+    · exact absurd (Result.ok_injective step) (by simp)
+  · rintro ⟨ar1, st1, out1, i⟩ ⟨o, ar2, st2⟩ ⟨l1, l2, g⟩ step
+    unfold certcheck_mach.resolve_all_loop.body at step
+    dsimp only at step l1 l2 g ⊢
+    split at step
+    · obtain ⟨y, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨r, ar3, st3⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨o', -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨j, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      exact absurd (Result.ok_injective step) (by simp)
+    · rename_i hge
+      have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl⟩ := e
+      have : ¬ (i < Slice.len xs) := hge
+      simp [Slice.len] at this
+      exact ⟨by omega, g⟩
+
+/-- `any_none` answering `false`: no entry is `NONE`. -/
+theorem anyNone_false {xs : Slice Std.U32} (h : certcheck_mach.any_none xs = ok false) :
+    ∀ j (hj : j < xs.val.length), xs.val[j] ≠ ssa_sym.sym.NONE := by
+  unfold certcheck_mach.any_none certcheck_mach.any_none_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : Std.Usize × Bool) => certcheck_mach.any_none_loop.body xs x.1 x.2)
+    (fun x => x.2 = false → ∀ j (hj : j < xs.val.length), j < x.1.val → xs.val[j] ≠ ssa_sym.sym.NONE)
+    (fun b => b = false → ∀ j (hj : j < xs.val.length), xs.val[j] ≠ ssa_sym.sym.NONE) ?_ ?_ _ _
+    (fun _ j _ hj => absurd hj (Nat.not_lt_zero _)) h rfl
+  · rintro ⟨i, f⟩ ⟨i', f'⟩ inv step
+    unfold certcheck_mach.any_none_loop.body at step
+    dsimp only at step inv ⊢
+    split at step
+    · obtain ⟨x, hx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨f1, hf1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨k, hk, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx
+      have hk' : k.val = i.val + 1 := by
+        have := UScalar.add_equiv i 1#usize; rw [hk] at this; simp at this; omega
+      intro hf j hj hji
+      by_cases hn : xs.val[i.val] = ssa_sym.sym.NONE
+      · rw [if_pos hn] at hf1
+        rw [← Result.ok_injective hf1] at hf
+        cases hf
+      · rw [if_neg hn] at hf1
+        by_cases hjl : j < i.val
+        · exact inv ((Result.ok_injective hf1).trans hf) j hj hjl
+        · obtain rfl : j = i.val := by omega
+          exact hn
+    · exact absurd (Result.ok_injective step) (by simp)
+  · rintro ⟨i, f⟩ b inv step
+    unfold certcheck_mach.any_none_loop.body at step
+    dsimp only at step inv ⊢
+    split at step
+    · obtain ⟨x, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨f1, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨k, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      exact absurd (Result.ok_injective step) (by simp)
+    · rename_i hge
+      have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      have : ¬ (i < Slice.len xs) := hge
+      simp [Slice.len] at this
+      exact fun hf j hj => inv hf j hj (by omega)
+
+set_option maxHeartbeats 1000000 in
+/-- **The walk step that stops at a barrier** resolves the arguments of the barrier's own step; none is `NONE`. -/
+theorem stop_args {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {ar ar' : Arena} {st st' : MState}
+    {cur cur' : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {step op imm args} {stp : opt_verify.seg.SymStep}
+    {op0 : Std.U32} {imm0 : alloc.vec.Vec Std.U64} {xs : alloc.vec.Vec Std.U32}
+    {ro : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
+      ok (ControlFlow.cont (ar', st', cur', .Barrier step op imm args, false)))
+    (hstp : s.steps.val[cur.step.val]? = some stp) (hk : stp.kind = .Barrier op0 imm0 xs ro) :
+    certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref xs) = ok (args, ar', st') ∧
+      ∀ j (hj : j < args.val.length), args.val[j] ≠ ssa_sym.sym.NONE := by
+  unfold certcheck_mach.next_event_loop.body at h
+  simp only [↓reduceIte, lift, bind_ok] at h
+  split at h
+  · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
+  split at h
+  · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
+  obtain ⟨stp', hidx, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+  have hcv : (UScalar.cast .Usize cur.step).val = cur.step.val :=
+    UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  have e2 : s.steps.val[(UScalar.cast .Usize cur.step).val]? = some stp := by rw [hcv]; exact hstp
+  have est : s.steps.val[(UScalar.cast .Usize cur.step).val] = stp := by
+    rw [List.getElem?_eq_getElem hlt] at e2; exact Option.some.inj e2
+  rw [est, hk] at h
+  dsimp only at h
+  split at h
+  · -- `B_BIFCMP` is no `Barrier` event
+    obtain ⟨⟨a, ar0, st0⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hb, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
+    obtain ⟨⟨b, ar1, st1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, false)) at h
+    split at h
+    · obtain ⟨carry, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨st2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
+    · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
+  obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
+  rename_i hbf
+  obtain ⟨b2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [ControlFlow.cont.injEq, Prod.mk.injEq, certcheck_mach.Ev.Barrier.injEq] at e
+  obtain ⟨rfl, rfl, -, ⟨-, -, -, rfl⟩, -⟩ := e
+  have hbf' : b = false := by simpa using hbf
+  subst hbf'
+  exact ⟨hr, anyNone_false hb⟩
+
+/-- **`words`**: the barrier's resolved argument nodes hold the words `argWord` that the producer's argument nodes
+are written with at the machine. -/
+theorem words_of (R : Reads) {Zn : BeamcProofs.CertCheck.Region.Zones} {ar ar' : Arena} {st st' : MState}
+    {xs : Slice Std.U32} {args : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.resolve_all ar st xs = ok (args, ar', st'))
+    (ne : ∀ j (hj : j < args.val.length), args.val[j] ≠ ssa_sym.sym.NONE) {E : WEnv} {ρ : Nat → BitVec 64}
+    {φ : Nat → FlagState} (hc : Coh Zn R ar' st' E ρ φ) {argWord : Nat → BitVec 64}
+    (wr : ∀ j (hj : j < xs.val.length),
+      BeamcProofs.RouteB.Checker.MachStepEffect.Writes (wArena ar') E R xs.val[j] (argWord j))
+    (nf : ∀ j (hj : j < xs.val.length), isFlagsLeaf ((wArena ar')[xs.val[j].val]?) = false) :
+    ∀ j (hj : j < args.val.length), ρ args.val[j].val = argWord j := by
+  obtain ⟨hl, hg⟩ := resolveAll_good R h
+  intro j hj
+  have hx : j < xs.val.length := hl ▸ hj
+  rw [BeamcProofs.CertCheck.Rebuild.good_word (hg j hj hx (ne j hj)) (wr j hx).tree (nf j hx) hc]
+  exact (wr j hx).eval hc.pv
 
 end BeamcProofs.CertCheck.SameArgs
