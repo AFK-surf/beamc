@@ -405,7 +405,7 @@ structure BranchPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : En
     BeamcProofs.CertCheck.EvalStable.MachTree (wArena y.1) cond.val ∧
       isFlagsLeaf ((wArena y.1)[cond.val]?) = false
   nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena y'.1)
-  facts : BranchFactsAt X entryCsr pin c W cm ma pw pi ar0 w0 ci ar0 w0 σs σt y psT cc taken y'.2.1
+  facts : BranchFactsAt X entryCsr pin c W cm ma pw pi ci ar0 w0 σs σt y psT cc taken y'.2.1
   hop : BranchHop X W pin ci σt σt' y y'
 
 /-- What every event that opens an epoch is given on the target's side, besides its valuation. -/

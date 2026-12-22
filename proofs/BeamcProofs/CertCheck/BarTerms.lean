@@ -1,3 +1,4 @@
+import BeamcProofs.SsaSym.Extracted
 import BeamcProofs.CertCheck.PairedVal
 import BeamcProofs.CertCheck.ResVal
 import BeamcProofs.CertCheck.StartTerms
@@ -95,10 +96,10 @@ theorem termSubset_shape {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {res term_res : 
           split at ho1
           · rename_i hbt
             subst hbt
-            exact .inr ⟨push_ok _ _ _ ho1, .inr (contains_u32_true hb)⟩
+            exact .inr ⟨BeamcProofs.Ssa.push_ok _ _ _ ho1, .inr (contains_u32_true hb)⟩
           · have e := Result.ok_injective ho1; subst e; exact .inl rfl
         · rename_i hf
-          refine .inr ⟨push_ok _ _ _ ho1, .inl fun u hu => hf ?_⟩
+          refine .inr ⟨BeamcProofs.Ssa.push_ok _ _ _ ho1, .inl fun u hu => hf ?_⟩
           rw [hn] at hu
           obtain rfl := Option.some.inj hu
           exact (Result.ok_injective hisv).symm
@@ -145,7 +146,7 @@ theorem term_lane_val_true {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
       refine ⟨u, hn, ?_⟩
       rw [← hv, List.getElem?_eq_getElem hlt]
       congr 1
-      rw [BeamcProofs.SsaSym.vteq] at h
+      rw [BeamcProofs.SsaSym.Ext.vteq] at h
       have hd := of_decide_eq_true (Result.ok_injective h)
       revert hd
       cases f.val_types.val[i2.val] <;> simp [BeamcProofs.SsaSym.valTypeCode]
@@ -175,7 +176,7 @@ theorem term_vals_of_typed {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
       split at ho1
       · rename_i hbt
         subst hbt
-        rw [push_ok _ _ _ ho1] at ht
+        rw [BeamcProofs.Ssa.push_ok _ _ _ ho1] at ht
         rcases List.mem_append.mp ht with ht | ht
         · exact inv t ht
         · simp only [List.mem_singleton] at ht; subst ht; exact term_lane_val_true hb
@@ -201,7 +202,7 @@ theorem concat_u32_mem {xs ys : Slice Std.U32} {out : alloc.vec.Vec Std.U32}
   have e0 : o0.val = xs.val := by
     have spec := alloc.slice.Slice.to_vec_spec core.clone.CloneU32 xs (fun _ _ => rfl)
     rw [h0] at spec
-    simpa using spec
+    exact (congrArg Slice.val ((Aeneas.Std.WP.spec_ok o0).mp spec)).symm
   unfold certcheck_mach.path_check.concat_u32_loop at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (y : alloc.vec.Vec Std.U32 × Std.Usize) =>
@@ -220,7 +221,7 @@ theorem concat_u32_mem {xs ys : Slice Std.U32} {out : alloc.vec.Vec Std.U32}
       subst step
       intro t ht
       dsimp only at ht
-      rw [push_ok _ _ _ ho1] at ht
+      rw [BeamcProofs.Ssa.push_ok _ _ _ ho1] at ht
       rcases List.mem_append.mp ht with ht | ht
       · exact inv t ht
       · simp only [List.mem_singleton] at ht; subst ht; exact .inr (List.getElem_mem hl)
