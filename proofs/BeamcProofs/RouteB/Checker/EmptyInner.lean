@@ -235,7 +235,7 @@ theorem next_step {W : SegCalls} {ci : Usize} {s : opt_verify.seg.Segment}
     (hc : W.C ci n = some c) (hc' : W.C ci n' = some c') :
     ∃ a, s.steps.val[n]? = some a ∧ n < n' ∧
       ((c' ≠ c ∧ n' = c'.pB.steps.val.length) ∨
-        (c' = c ∧ (∀ cd t e, a.kind = .Branch cd t e → n' = t.val) ∧
+        (c' = c ∧ (∀ cd t e, a.kind = .Branch cd t e → n' = t.val ∧ ch = 0) ∧
           (TailRes W c ∨ EdgeStep W c n' ∨ (LeadCall c ∧ n = c.pB.steps.val.length)))) := by
   obtain ⟨a, ha, h1⟩ := armRun_succ r h h'
   have none : ∀ {v : U32}, n' = v.val → v ≠ opt_verify.seg.NONE := by
@@ -268,7 +268,8 @@ theorem next_step {W : SegCalls} {ci : Usize} {s : opt_verify.seg.Segment}
     · rw [hk] at hk'
       cases hk'
       by_cases hz : ch = 0
-      · rwa [if_pos hz] at hn
+      · rw [if_pos hz] at hn
+        exact ⟨hn, hz⟩
       · -- the other arm enters its call at the first step, which is not after `n`
         exfalso
         rw [if_neg hz] at hn

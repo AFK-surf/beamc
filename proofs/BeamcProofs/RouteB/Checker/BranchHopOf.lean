@@ -704,6 +704,84 @@ theorem run_absorbed (CL : CutLabels P g) {n k0 : Nat} (hin : InLen τ.len n)
 
 end Run
 
+/-- **The run comes to the walk's next call** from boundary `k`, over the ops the producer absorbs, before a position
+`k'` up to which it does not only go over them (`stop`: a boundary, `notB_of_passed`, or a callee's state). -/
+theorem reach_call {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
+    (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
+      P.tbl.thunkOf f.val = some .applyMfaPacked)
+    {g : Nat} (T : TableOf P g) (CL : CutLabels P g) {k k' : Nat} (hle : k ≤ k') (hin : InLen τ.len k')
+    (stop : ¬ ∀ m, k ≤ m → m < k' → Passed P τ.st m) (R : BranchRun P τ.st k) (hf : (τ.st k).func = g)
+    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64}
+    (ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry)
+    (nl : ∀ l, c.op ≠ .Label l) (nx : ∀ f, c.op ≠ .FrameExit f) :
+    ∃ i, k ≤ i ∧ i < k' ∧ d = c.sp ∧ τ.st i = movePc (τ.st k) c.pos.val ∧ ¬ InRes P τ.st i ∧
+      ∀ m, k ≤ m → m < i → Passed P τ.st m := by
+  rcases run_absorbed h0 hz thunk T CL (k0 := k) hin ha
+      (fun l h => nl l (Option.some.inj (c.atOp.symm.trans h)))
+      k (Nat.le_refl k) hle (fun m h1 h2 => by omega) (R.out hf T.code ha nx) (fun _ => R.unw) hf rfl with
+    ⟨i, h1, h2, h3, h4, h5, h6, -⟩ | h
+  · rcases Nat.lt_or_eq_of_le h2 with h | h
+    · exact ⟨i, h1, h, h3, h4, h5, h6⟩
+    · rw [h] at h6
+      exact absurd h6 stop
+  · exact absurd h stop
+
+/-- **The machine at a `Jcc` with no cold stub**: its macro step only moves the pc to the `Jcc`, and takes it. `arm`:
+where the flags define the condition, it is `taken`. -/
+theorem branch_at {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
+    (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
+      P.tbl.thunkOf f.val = some .applyMfaPacked)
+    {g : Nat} (hg : g < P.nfun) (T : TableOf P g) (CL : CutLabels P g) {k k' : Nat} (hlt : k < k')
+    (hin : InLen τ.len k') (hB : B P τ.st k') (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j)
+    (R : BranchRun P τ.st k) (hf0 : (τ.st k).func = g) {ci : Usize} (hs : ci.val < (P.X g).segs.val.length)
+    {n : Nat} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci n = some c)
+    {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc cond l)
+    (hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none) {d : I64}
+    (ha0 : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry)
+    {taken : Bool} (arm : ∀ b, (τ.st k).m.condition cond = some b → b = taken) :
+    d = c.sp ∧ ∃ i, k' = i + 1 ∧ τ.st i = movePc (τ.st k) c.pos.val ∧
+      P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.Jcc cond l) ∧ (τ.st i).m.condition cond = some taken := by
+  obtain ⟨i, hki, hik', hd, hsi, hri, hgo⟩ := reach_call h0 hz thunk T CL (Nat.le_of_lt hlt) hin
+    (fun h => notB_of_passed R hlt h hB) R hf0 ha0 (fun l h => by rw [hop] at h; cases h)
+    (fun f h => by rw [hop] at h; cases h)
+  refine ⟨hd, i, ?_⟩
+  have hfi : (τ.st i).func = g := by rw [hsi]; exact hf0
+  have hpi : (τ.st i).m.pc = c.pos.val := by rw [hsi]; rfl
+  have hfni : P.prog.funcs[(τ.st i).func]? = some (P.W g).mf.ops.val := by rw [hfi]; exact T.code
+  have hopi : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.Jcc cond l) := by
+    rw [call_opAt c hfni hpi, hop]
+  -- just after it is the next boundary
+  have hB1 : B P τ.st (i + 1) := by
+    refine b_of_produced ?_ ?_ ?_
+    · unfold Produced
+      rw [hfi]
+      exact ⟨hg, ci, hs, _, c, (T.inv ci hs).lt hc, hc, hpi.symm, fun l' h => by rw [hop] at h; cases h⟩
+    · rintro ⟨i0, sb, hi0, hat, nobk⟩
+      rcases Nat.lt_or_ge i0 k with h | h
+      · exact R.stub ⟨i0, sb, h, hat, fun m a b => nobk m a (by omega)⟩
+      rcases Nat.lt_or_ge i0 i with h' | h'
+      · exact onGoto_noStub (hgo i0 h h').goto sb hat
+      obtain rfl : i0 = i := by omega
+      obtain ⟨cd', l', hop', hsb⟩ := hat
+      have e := hopi.symm.trans hop'
+      cases e
+      rw [hfi, hst0] at hsb
+      cases Result.ok_injective hsb
+    · rintro ⟨j, h1, h2, rs, -⟩
+      exact not_inRes_succ hri (by simp [MachEv.AbiTable.calleeAt, hopi]) ⟨j, h1, h2, rs.1⟩
+  have hk' : k' = i + 1 := by
+    rcases Nat.lt_or_ge (i + 1) k' with h | h
+    · exact absurd hB1 (nB _ (by omega) h)
+    · omega
+  subst hk'
+  refine ⟨rfl, hsi, hopi, ?_⟩
+  have hstep := τ.step i hin
+  obtain ⟨b1, h1⟩ := step_jccDefined hfni hopi hstep
+  have h2 : (τ.st k).m.condition cond = some b1 := by
+    rw [hsi] at h1
+    exact h1
+  rw [h1, arm b1 h2]
+
 /-- **BRANCH-HOP**: at a `Branch` step the machine's macro step only moves the pc, to the arm it took. -/
 theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
@@ -752,59 +830,12 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
       exact h.elim
     · exact absurd h.1 nT
   -- the run comes to the `Jcc`
-  obtain ⟨i, hki, hik, hd, hsi, hri, hgo⟩ : ∃ i, k ≤ i ∧ i ≤ k' ∧ d = c.sp ∧
-      τ.st i = movePc (τ.st k) c.pos.val ∧ ¬ InRes P τ.st i ∧ ∀ m, k ≤ m → m < i → Passed P τ.st m := by
-    rcases run_absorbed h0 hz thunk T (cutLabels_of F E0) (k0 := k) hin ha0
-      (fun l h => by
-        have h1 := c.atOp
-        rw [hop] at h1
-        cases h1.symm.trans h)
-      k (Nat.le_refl k) (Nat.le_of_lt hlt) (fun m h1 h2 => by omega)
-      (R.out hf0 T.code ha0 fun f h => by rw [hop] at h; cases h) (fun _ => R.unw) hf0 rfl with
-      ⟨i, h1, h2, h3, h4, h5, h6, -⟩ | h
-    · exact ⟨i, h1, h2, h3, h4, h5, h6⟩
-    · exact absurd hB (notB_of_passed R hlt h)
+  obtain ⟨hd, i, rfl, hsi, hopi, hcd⟩ := branch_at h0 hz thunk hg T (cutLabels_of F E0) hlt hin hB nB R hf0 hs hc hop
+    hst0 ha0 (fun b => arm c cond l b hc hop)
   subst hd
-  have hik' : i < k' := by
-    rcases Nat.lt_or_eq_of_le hik with h | h
-    · exact h
-    · rw [h] at hgo
-      exact absurd hB (notB_of_passed R hlt hgo)
   have hfi : (τ.st i).func = g := by rw [hsi]; exact hf0
-  have hpi : (τ.st i).m.pc = c.pos.val := by rw [hsi]; rfl
   have hfni : P.prog.funcs[(τ.st i).func]? = some (P.W g).mf.ops.val := by rw [hfi]; exact T.code
-  have hopi : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.Jcc cond l) := by
-    rw [call_opAt c hfni hpi, hop]
-  -- just after it is the next boundary
-  have hB1 : B P τ.st (i + 1) := by
-    refine b_of_produced ?_ ?_ ?_
-    · unfold Produced
-      rw [hfi]
-      exact ⟨hg, ci, hs, _, c, I.lt hc, hc, hpi.symm, fun l' h => by rw [hop] at h; cases h⟩
-    · rintro ⟨i0, sb, hi0, hat, nobk⟩
-      rcases Nat.lt_or_ge i0 k with h | h
-      · exact R.stub ⟨i0, sb, h, hat, fun m a b => nobk m a (by omega)⟩
-      rcases Nat.lt_or_ge i0 i with h' | h'
-      · exact onGoto_noStub (hgo i0 h h').goto sb hat
-      obtain rfl : i0 = i := by omega
-      obtain ⟨cd', l', hop', hsb⟩ := hat
-      have e := hopi.symm.trans hop'
-      cases e
-      rw [hfi, hst0] at hsb
-      cases Result.ok_injective hsb
-    · rintro ⟨j, h1, h2, rs, -⟩
-      exact not_inRes_succ hri (by simp [MachEv.AbiTable.calleeAt, hopi]) ⟨j, h1, h2, rs.1⟩
-  obtain rfl : k' = i + 1 := by
-    rcases Nat.lt_or_ge (i + 1) k' with h | h
-    · exact absurd hB1 (nB _ (by omega) h)
-    · omega
   have hstep := τ.step i hin
-  have hcd : (τ.st i).m.condition cond = some taken := by
-    obtain ⟨b1, h1⟩ := step_jccDefined hfni hopi hstep
-    have h2 : (τ.st k).m.condition cond = some b1 := by
-      rw [hsi] at h1
-      exact h1
-    rw [h1, arm c cond l b1 hc hop h2]
   -- the machine only moved, to the arm it took
   obtain ⟨q, hq, hσ⟩ : ∃ q, q = (if taken = true then labelAt c.pB l else c.pos.val + 1) ∧
       τ.st (i + 1) = movePc (τ.st k) q := by
