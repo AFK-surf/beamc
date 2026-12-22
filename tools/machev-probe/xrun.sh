@@ -80,6 +80,17 @@ istatus=0
 (cd "$out/xwd" && timeout 1800 python3 "$here/linkimage.py" --obj "$out/otpboot-linked.o" --map "$out/otpboot.map" \
   --exe "$out/otpboot.exe" --runtime "$rt_target/runtime/libbeamrt.a" --layout "$out/xlayout.json" -o "$out/linkimage.json") > "$out/linkimage.txt" || istatus=$?
 cat "$out/linkimage.txt"
+# U-LINK-REST: every input section the link took from libbeamrt.a, whatever reaches it, each field
+# recomputed from the archive's relocations; and what the process has of the file (linkrest.py)
+rstatus=0
+(cd "$out/xwd" && timeout 1800 python3 "$here/linkrest.py" --map "$out/otpboot.map" --exe "$out/otpboot.exe" --runtime "$rt_target/runtime/libbeamrt.a" \
+  --run "$out/otpboot.exe" -o "$out/linkrest.json") > "$out/linkrest.txt" || rstatus=$?
+cut -c1-1200 "$out/linkrest.txt"
+case "$rstatus" in
+  0) ;;
+  3) echo "::error title=x-entry check::the image is not libbeamrt.a as linked, see linkrest.txt"; exit 4;;
+  *) echo "xrun.sh: linkrest.py did not compare (status $rstatus)"; exit 2;;
+esac
 case "$lstatus" in
   0) ;;
   3) echo "::error title=x-entry check::a literal symbol or area of the running process differs from beamc's object, see linkdata.txt"; exit 4;;

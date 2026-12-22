@@ -49,8 +49,9 @@ SB = "proofs/scoreboard"
 # text: a changed conjunct loses its verdict (--check fails) until it is looked at again.
 # What a `probe:` verdict may cite besides check.py's GATED clauses, and where a failure of it is red.
 CHECKS = {  # name: (what runs it, which must be in the tree; where it is red)
-    "linkimage": (["tools/machev-probe/linkimage.py"], "machev-probe CI (xrun.sh, exit 4)"),
+    "linkimage": (["tools/machev-probe/linkimage.py", "tools/machev-probe/linkrest-a64.sh"], "machev-probe CI (xrun.sh, exit 4; AArch64: the job linkrest-aarch64)"),
     "linkdata": (["tools/machev-probe/linkdata.py"], "machev-probe CI (xrun.sh, exit 4); on a certified image twin.sh twinlit: V5 runs it, the station health check, daily; red goes to the lead"),
+    "linkrest": (["tools/machev-probe/linkrest.py", "tools/machev-probe/linkrest-a64.sh"], "machev-probe CI (xrun.sh, exit 4; AArch64: the job linkrest-aarch64)"),
     "inflate_differential_tests": (["crates/beamc-driver/tests/inflate_differential_tests.rs"], "cargo test in CI"),
     "rt_calls": (["crates/beamrt/src/rt_calls/tests.rs"], "cargo test in CI, x86-64 and AArch64"),
     "early_drain": (["crates/beamc-driver/tests/e2e_beamrt_tests.rs"], "cargo test in CI (e2e_admitted_builtins_answer_the_same_after_an_early_drain), x86-64 and AArch64"),
@@ -176,7 +177,7 @@ VERDICTS = {
     "RowSat.22": ("(XExtraSep abi prog s ∧ BinsSeparated abi s → XExtraSep abi prog s')", "probe:C20,C22,C30,C31", "ctx.x_extra = Process.stack_lo (so + 8·240 = stackLo) at entry and return of every probed call; the heap-side half of XExtraSep (off / literals / bins apart) is C20's blocks, C30's literal areas and C31's bins"),
     "RowSat.23": ("(XExtraPlaced abi s → XExtraPlaced abi s')", "probe:C20,C22", "the pin at the return; the young / ctx placement as C20"),
     "RowSat.24": ("HeapAlignKept arch s s'", "probe:C24", "HEAP-ALIGN: a heap register aligned at the call is aligned at the return"),
-    "TCB.TCB-LINK": ("the system linker", "untested:U-LINK-REST", "linkimage.py on the OTP boot (CI) and the certified twinlit image (by hand): code, relocation targets, the runtime functions the code names and those they name directly (bytes against libbeamrt.a), .rodata / .data.rel.ro and their pointers, as the running process has them; the rest of libbeamrt.a: none. The host's libc, CRT objects, compiler runtime and dynamic loader are trusted by the row's own text"),
+    "TCB.TCB-LINK": ("the system linker", "probe:linkimage,linkrest", "linkimage.py: beamc's object in the image (code, relocation targets, .rodata / .data.rel.ro and their pointers) and in the running process; linkrest.py: every input section the link map takes from libbeamrt.a, bytes and relocations, and what the process has of all that nothing may write. OTP boot in CI on x86-64 and AArch64; the certified twinlit image on x86-64 only (twin.sh, V5's station health check). Trusted by the row's own text: the host's libc, CRT objects, compiler runtime and dynamic loader, the link map where nothing betrays an omission, and what the linker makes itself"),
     "TCB.META-LOAD": ("ExportBoot.entered", "untested:U-LOAD-ENTRY", "xprobe.py / xcheck.py in CI: noExit, the stack bounds, world, the heap clauses with xsep (ctx.x_extra the bottom of the reservation, the buffer apart from the rest), no message peeked (entered_fresh) and a non-empty mailbox (MsgQueue walk, PRIO and ORD lanes in the order the server takes them) on every entry, 0 failed / undecided (closes U-LOAD-WORLD-MAILBOX). The row says much more: that beamrt never builds a local fun of another program, the three start paths, that the constant area is restored as emitted, which builtins stand in for OTP's code"),
     "TCB.TCB-ORACLE": ("single-process semantics", "hv:F0-ONE-PROCESS", ""),
     "TCB.META-RT": ("NativeModel.abi / .runtime", "untested:U-RT-CALLS", "partly probed: C1-C12 on hello88"),

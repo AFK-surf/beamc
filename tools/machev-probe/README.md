@@ -198,8 +198,28 @@ object as linked, at the link map's addresses plus the load bias:
 
 An unknown relocation type stops the probe (exit 2). On every run one byte or word per clause is
 changed in the process's memory and read back, and each clause must report its own change and nothing
-else. A disagreement is a gate failure (exit 4). CI measures x86-64 only; `test_linkimage_check.py`
-covers the AArch64 fields. `twin.sh` runs the same comparison on the certified image.
+else. A disagreement is a gate failure (exit 4). On AArch64 (`linkrest-a64.sh`) it runs without the
+**extern** clause (`--object-only`): there `linkrest.py` has all of the runtime. `twin.sh` runs the same comparison on the certified image.
+
+**The rest of the runtime** (`linkrest.py`; closes `TCB_UNTESTED` `U-LINK-REST` (`TCB-LINK`)). `linkimage.py`
+starts from the compiled code and stops at the second function; this starts from the link map, so what reaches a
+section does not matter. Every loaded input section the map takes from `libbeamrt.a` is in the image with the
+archive's bytes, and each field the linker writes (addresses, words of the global offset table, thread-local
+offsets, the instructions it rewrites, the unwind records and their table) is computed again from the archive's
+relocations. A section whose equal pieces the linker merges is compared by content. A dynamic relocation that writes
+into such a section must be of a word the archive's relocations name; a word may be 0 only for a weak name nothing
+defines; a name the archive defines may not come from another file, and in the image's symbol table (from which
+`linkimage.py` takes the address of what the compiled code and the tables name) it is where the archive's section lies; every function kept has the unwind record it has in
+the archive. An unknown relocation type stops it (exit 2). Then the image runs, and at the first `beamrt_call_xentry`
+and at `exit_group` every byte that nothing may write (the segments without `w`, and what is read-only once relocated) is
+the file's; the words the loader fills with a name's address are the host's. On every run one place per kind of
+comparison is changed, and must be reported, then put back, and must not be.
+
+It runs on `otpboot.exe` (`xrun.sh`; a difference is exit 4), on the certified image (`twin.sh`, x86-64), and on
+AArch64 on OTP's boot, natively (`linkrest-a64.sh`, the job `linkrest-aarch64`: on main and for a PR that changes the
+comparison). Trusted still: the link map, where it leaves out a section that nothing refers to and that leaves no gap;
+the host's files; what the linker makes itself (`.dynamic`, the bounds of the init array, program headers, the entry
+point, symbol versions); and what the dynamic loader does.
 
 **On the certified image** (`twin.sh`, `twin_gate.py`; for `LINK-DATA-PROBE` and
 `LIT-AREA-LOADED-CERT`, lead's rulings 12-18 14:02 / 22:38; both closed 12-21 on `twinlit`, the

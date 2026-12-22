@@ -14,6 +14,7 @@ on:
       - 'crates/beamc-core/src/mach*'
       - 'crates/beamc-core/src/encode/**'
       - 'crates/beamc-bench/src/bin/sm-dump.rs'
+      - 'crates/beamc-driver/src/link*'
       - 'tools/machev-probe/**'
       - '.github/workflows/machev-probe.yml'
       # hv_probe.py reads the trusted assertions from these
@@ -30,6 +31,7 @@ on:
       - 'crates/beamc-core/src/mach*'
       - 'crates/beamc-core/src/encode/**'
       - 'crates/beamc-bench/src/bin/sm-dump.rs'
+      - 'crates/beamc-driver/src/link*'
       - 'tools/machev-probe/**'
       - '.github/workflows/machev-probe.yml'
       # hv_probe.py reads the trusted assertions from these
@@ -368,4 +370,79 @@ jobs:
             target/machev-probe/linkdata.json
             target/machev-probe/linkimage.txt
             target/machev-probe/linkimage.json
+            target/machev-probe/linkrest.txt
+            target/machev-probe/linkrest.json
             target/machev-probe/gccheck.txt
+
+  # TCB-LINK on AArch64 (linkrest-a64.sh), natively: on main, by hand, and for a PR that changes the comparison.
+  # It restores bench.yml's Cargo cache for this runner and saves none.
+  linkrest-aarch64:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 32
+      - name: Check whether the comparison changed
+        id: paths
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # an unknown range runs it
+          if changed=$(git diff --name-only --no-renames HEAD^1..HEAD 2> /dev/null) && [[ $(git rev-parse HEAD^1) == "$BASE_SHA" && -n "$changed" ]] &&
+            ! grep -qE '^tools/machev-probe/(linkrest(-a64)?|linkimage|imgread|layout|ld-map|xhello)\.|^\.github/workflows/machev-probe\.yml$|^crates/beamc-driver/src/link' <<< "$changed"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: gdb
+        if: steps.paths.outputs.skip != 'true'
+        run: sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gdb
+      - name: Install Rust toolchain
+        id: rust
+        if: steps.paths.outputs.skip != 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - name: Configure rust-lld linker
+        if: steps.paths.outputs.skip != 'true'
+        run: |
+          gcc_ld_dir="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/gcc-ld"
+          if ! command -v ld.lld > /dev/null; then
+            mkdir -p "$RUNNER_TEMP/ld-lld"
+            ln -s "$gcc_ld_dir/ld.lld" "$RUNNER_TEMP/ld-lld/ld.lld"
+            echo "$RUNNER_TEMP/ld-lld" >> "$GITHUB_PATH"
+          fi
+      - uses: actions/cache/restore@v4
+        if: steps.paths.outputs.skip != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            target-runtime
+          key: bench-v4-linux-aarch64-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            bench-v4-linux-aarch64-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            bench-v4-linux-aarch64-${{ steps.rust.outputs.cachekey }}-
+      - name: Restore the mtimes of sources unchanged since the cache
+        if: steps.paths.outputs.skip != 'true'
+        run: python3 scripts/ci-cargo-mtime.py restore
+      - uses: erlef/setup-beam@v1
+        if: steps.paths.outputs.skip != 'true'
+        with:
+          otp-version: '29.1.2'
+          version-type: strict
+      - name: The link of libbeamrt.a, done again
+        if: steps.paths.outputs.skip != 'true'
+        env:
+          MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
+        run: bash tools/machev-probe/linkrest-a64.sh
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.paths.outputs.skip != 'true'
+        with:
+          name: linkrest-aarch64
+          path: |
+            target/machev-probe/a64/linkrest.txt
+            target/machev-probe/a64/linkrest.json
+            target/machev-probe/a64/linkimage.txt
+            target/machev-probe/a64/linkimage.json

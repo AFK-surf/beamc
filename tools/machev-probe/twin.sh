@@ -139,6 +139,9 @@ LAYOUT_OUT="$out/layout.json" gdb -q -batch -x "$here/layout.py" "$out/dw.exe" >
   --map-obj '\S+/program\.o' --exe "$out/twin.exe" --symfile "$out/cap/symfile" \
   --runtime "$rt" --layout "$out/layout.json" -o "$out/linkimage.json") | tee "$out/linkimage.txt"
 case "${PIPESTATUS[0]}" in 0) ;; 3) exit 3;; *) die "linkimage.py did not measure";; esac
+# U-LINK-REST: all the link took from libbeamrt.a, on the symbol file (the gate: the certified image's bytes)
+python3 "$here/linkrest.py" --map "$out/cap/twin.map" --exe "$out/cap/symfile" --runtime "$rt" --run "$out/twin.exe" -o "$out/linkrest.json" | tee "$out/linkrest.txt"
+case "${PIPESTATUS[0]}" in 0) ;; 3) exit 3;; *) die "linkrest.py did not compare";; esac
 (cd "$out/wd" && PROBE_OUT="$out/c30-events.jsonl" PROBE_ERR="$out/c30-probe.err" PROBE_LAYOUT="$out/layout.json" PROBE_STACK=4096 \
   PROBE_LITAREAS="$out/areas.json" PROBE_CERT_IMAGE=1 gdb -q -batch -ex "symbol-file $out/cap/symfile" -x "$here/probe.py" --args "$out/twin.exe" > "$out/c30-gdb.log" 2>&1)
 grep -q c30entry "$out/c30-events.jsonl" 2>/dev/null || { cat "$out/c30-probe.err" 2>/dev/null; die "C30: the probe recorded no beamrt_call_xentry"; }
