@@ -103,10 +103,10 @@ VERDICTS = {
     "RowSem.bifDirect.5": ("runtime.bifStep", "untested:U-ORACLE-BEAMRT",
         "refsem-check.sh bif covers the oracle's 70 pure MFAs; hello88's direct calls are the ADMITTED world builtins, not among them"),
     "RowSem.bifDirect.6": ("match outcome with", "untested:U-ORACLE-BEAMRT", "C9 reads the result's representation (bifDirect 2367 calls on hello88, all FullRepr) and the reason's; the exception's class, reason and trace against the outcome: none. Two halves: the answer (oracle_world_tests, still open), and the thunk writing it to the return register, x0 or ctx: rt_calls builtins_answer_through_the_thunks"),
-    "RowSem.recvPeek.1": ("runtime.Fetches s.proc.pid s.proc.world msgs exit w₁", "untested:U-RT-CALLS", "rt_calls an_arrival_is_all_that_looking_and_waiting_bring: one ordinary message that waits is taken by a look that finds nothing, stays where it is when there is one to look at, and nothing else changes; no look has an exit, a priority message or several signals to take"),
+    "RowSem.recvPeek.1": ("runtime.Fetches s.proc.pid s.proc.world msgs exit w₁", "probe:rt_calls", "crates/beamrt/src/rt_calls/tests.rs an_arrival_is_all_that_looking_and_waiting_bring: ordinary messages, one or several, are taken in their order by a look that finds nothing and stay where they are when there is one to look at; a priority message is taken in both cases; one to an alias that is no more is dropped; an exit becomes pending and what comes after it is dropped; nothing else changes"),
     "RowSem.recvPeek.2": ("List.Forall₂ (fun w (m : Bool × FullVal) => FullRepr", "untested:U-RT-CALLS", "the fetched messages' words and values"),
     "RowSem.recvPeek.3": ("let mbA := s.proc.mbox.arrive ws", "untested:U-RT-CALLS", "arrivals, pending exit and the peeked word (A2 only counts RecvPeek returning with an exit pending, observed)"),
-    "RowSem.recvPeek.3.event": ("tr = [] in: ", "probe:rt_calls", "crates/beamrt/src/rt_calls/tests.rs looking_and_waiting_do_nothing_else, an_arrival_is_all_that_looking_and_waiting_bring: the real thunk has no event, with nothing there, with a message on either lane, and with one that arrives"),
+    "RowSem.recvPeek.3.event": ("tr = [] in: ", "probe:rt_calls", "crates/beamrt/src/rt_calls/tests.rs looking_and_waiting_do_nothing_else, an_arrival_is_all_that_looking_and_waiting_bring: the real thunk has no event, with nothing there, with a message on either lane, with several that arrive, with a priority one, and with an exit that arrives while there is one to look at"),
     "RowSem.recvNext.1": ("tr = []", "probe:rt_calls", "crates/beamrt/src/rt_calls/tests.rs receiving_does_nothing_else: the real thunk, called in a process of a real scheduler with a message looked at, has exactly the events the row says (none)"),
     "RowSem.recvNext.2": ("w₁ = s.proc.world", "probe:rt_calls", "the same test: only the scan of the mailbox moves, and the timer of the receive runs on"),
     "RowSem.recvNext.3": ("s'.proc.mbox = s.proc.mbox.advance", "untested:U-RT-CALLS", "the save cursor (MsgQueue) is not decoded by the probe"),
@@ -118,12 +118,12 @@ VERDICTS = {
     "RowSem.recvRemove.3.event": ("tr = [.evRecv s.proc.pid v]; tr = [] in: ", "probe:rt_calls", "crates/beamrt/src/rt_calls/tests.rs receiving_does_nothing_else: the real thunk has exactly the events the row says: one evRecv, of the message removed, on either lane; none with no message looked at"),
     "RowSem.recvWait.1": ("(arch.arg s.m 1 = theNonValue ∧ duration = none", "untested:U-RT-CALLS", "the timeout argument's FullRepr (C9 does not read RecvWait)"),
     "RowSem.recvWait.2": ("∃ msgs exit wF ws, runtime.Fetches", "untested:U-RT-CALLS", "fetch, timeout and wake against Spec.waitTimeout; the blocking path is probed by B1 (#2058)"),
-    "RowSem.recvWait.2.event": ("tr = []; w₁ = wF; tr = []; w₁ = wF; (outcome, w₁); tr = [.evYield] in: ", "untested:U-RT-CALLS", "rt_calls, the same two tests: no event where a message or a timeout of 0 ends the wait at once, the slice given up once where it waits, and nothing changed but the messages taken and the wait's own state; for a wait that a message ends, what else changes is not compared, and none has an exit to take"),
+    "RowSem.recvWait.2.event": ("tr = []; w₁ = wF; tr = []; w₁ = wF; (outcome, w₁); tr = [.evYield] in: ", "probe:rt_calls", "crates/beamrt/src/rt_calls/tests.rs, the same two tests: no event where a message or a timeout of 0 ends the wait at once (a wait of 0 that does not listen takes the message that waits, too), the slice given up once where it waits, and nothing changed but the messages taken and the wait's own state, for a wait that a message ends too (its sender ends, its timer runs on); with an exit to take the process ends there and the row has no successor"),
     "RowSem.send.1": ("FullRepr (heapView arch prog s) (arch.arg s.m 1) dest", "untested:U-RT-CALLS", "Send (#1947): not admitted, no machev-probe clause reads its arguments"),
     "RowSem.send.2": ("FullRepr (heapView arch prog s) (arch.arg s.m 2) msg", "untested:U-RT-CALLS", ""),
     "RowSem.send.3": ("runtime.send s.proc.world s.proc.pid dest msg", "untested:U-RT-CALLS", "beamrt send against Runtime.send"),
     "RowSem.send.4": ("match outcome with | .returned _ => tr = [.evSend", "probe:rt_calls", "crates/beamrt/src/rt_calls/tests.rs send_sends_and_does_nothing_else: the returned word is the message; for a name nobody has the word is THE_NON_VALUE, and ctx has error, badarg and no trace but the raw one of the call itself"),
-    "RowSem.send.4.event": ("tr = [.evSend s.proc.pid dest msg]; tr = [] in: ", "untested:U-RT-CALLS", "rt_calls send_sends_and_does_nothing_else: one send with its message, to a live process (whose mailbox is read) and to a dead one, none when it raises badarg; the event's destination is not compared, and nothing sends to a registered name, a port or itself"),
+    "RowSem.send.4.event": ("tr = [.evSend s.proc.pid dest msg]; tr = [] in: ", "probe:rt_calls", "crates/beamrt/src/rt_calls/tests.rs send_sends_and_does_nothing_else: one send with its destination and its message, to a live process (whose mailbox is read), a dead one, a registered name, {Name, Node} on this node whether or not somebody has the name, an alias, a port and itself, none when it raises badarg; no send to another node"),
     "RowSem.applyMfa.packed.1": ("unpack (arch.arg s.m 1)", "probe:C26", "a wrong module, function or arity names no export and no builtin, and C26 then requires error:undef, which the call does not answer (sfrows 4,070 packed calls; the answers of the 4,024 to a builtin outside ADMITTED are not compared)"),
     "RowSem.applyMfa.packed.2": ("if arity < abi.xMax then", "see:RowSem.applyMfa.packed.2.then,RowSem.applyMfa.packed.2.else", "hello88: at most 4 arguments (C9, APPLY-ARGS-XREGS measured), sfrows none past x15; 17 and 20 arguments by C25 on sfxx (xxrun.sh), all below xMax"),
     "RowSem.applyMfa.packed.2.then": ("resolveMfa arch abi prog runtime exportOf", "see:resolveMfa.1,resolveMfa.2,resolveMfa.3", "the MFA loop's own clauses"),
@@ -283,10 +283,14 @@ def event_row(rid, src, text):
 PASSED = re.compile(r"\b(resolveMfa|RowSem\.holds)\b[^∧]*?\btr w₁ s'")
 
 
+# a conjunct that is one fetch and nothing else: the world after it is what its verdict is about
+FETCH = re.compile(r"runtime\.Fetches( [\w.₀-₉]+)* w₁")
+
+
 def unread_event(text):
     """Whether a trace or a world is left in `text` once `EVENT`'s clauses and `PASSED` are out: a way to
-    write one that `.event` does not find. Such a text cannot be probed."""
-    return re.search(r"\btr\b|w₁", PASSED.sub("", EVENT.sub("", text))) is not None
+    write one that `.event` does not find. Such a text cannot be probed, unless all of it is a `FETCH`."""
+    return FETCH.fullmatch(text) is None and re.search(r"\btr\b|w₁", PASSED.sub("", EVENT.sub("", text))) is not None
 
 
 def assertions():

@@ -894,6 +894,17 @@ fn send_sends_and_does_nothing_else() {
         let name = crate::atom!("rt_calls_name");
         assert!(scheduler::register_name(name, other));
         assert_eq!(quiet(p, "Send", send, [name.0, message.0, 0], &[sent(name)], &["processes"]), message.0);
+        // With this node beside it, too; there a name nobody has is no error.
+        let node = crate::term::local_node();
+        for (name, changed) in [(name, &["processes"][..]), (crate::atom!("a_name_nobody_has"), &[])] {
+            let there = heap::make_tuple(p, &[name, node]);
+            assert_eq!(quiet(p, "Send", send, [there.0, message.0, 0], &[sent(there)], changed), message.0);
+        }
+        // To an alias the event is to the alias.
+        // SAFETY: the only scheduler runs this process.
+        unsafe { scheduler::lookup(other.pid_id()).unwrap().proc_mut() }.aliases.push((1, false));
+        let alias = heap::make_ref(p, 1, other.pid_id());
+        assert_eq!(quiet(p, "Send", send, [alias.0, message.0, 0], &[sent(alias)], &["processes"]), message.0);
         // What is sent to oneself waits in one's own queue, and so does what a port has to say of a message
         // it does not take.
         let port = Eterm::from_port(p.ports[0]);
@@ -914,7 +925,7 @@ fn send_sends_and_does_nothing_else() {
             yield_slice(p);
         }
         // SAFETY: the only scheduler runs this process.
-        assert_eq!(unsafe { received.proc_mut() }.mbox.terms().map(show).collect::<Vec<_>>(), ["{ok,1}", "{ok,1}"]);
+        assert_eq!(unsafe { received.proc_mut() }.mbox.terms().map(show).collect::<Vec<_>>(), ["{ok,1}"; 4]);
     });
 }
 
@@ -1291,6 +1302,15 @@ fn an_arrival_is_all_that_looking_and_waiting_bring() {
             arrive(p, 3);
         }
         assert_eq!(p.mbox.terms().map(show).collect::<Vec<_>>(), ["1", "2", "3"]);
+        // One that does not listen and is over at once takes what is there, all the same.
+        while p.mbox.peek().is_some() {
+            p.mbox.advance();
+        }
+        assert_eq!(p.shared().inbound.pending(), 1);
+        let (answer, seen) = look(p, wait, [Eterm::small(0).0, 1, 0]);
+        assert_eq!((answer, seen.events), (1, vec![]));
+        assert_eq!(seen.changed, ["mailbox", "mailbox_scan", "signals"]);
+        assert_eq!(p.mbox.terms().map(show).collect::<Vec<_>>(), ["1", "2", "3", "3"]);
         // Everything there is comes in one look, in its order.
         clear_signals(p);
         for i in [5, 6, 7] {
@@ -1300,11 +1320,24 @@ fn an_arrival_is_all_that_looking_and_waiting_bring() {
         assert_eq!((found, seen.events), (Eterm::small(5).0, vec![]));
         assert_eq!(seen.changed, ["mailbox", "mailbox_scan", "signals"]);
         assert_eq!(seen.after.0["mailbox"], "[\"5\", \"6\", \"7\"]");
+        // A priority message is taken by a look that finds nothing, too.
+        clear_mailbox(p);
+        p.aliases.push((1, true));
+        let me = scheduler::lookup(p.id).unwrap();
+        let msg = OwnedTerm::immediate(Eterm::small(8));
+        scheduler::push_signal(&me, Signal::PrioMsg { alias: 1, msg }, true);
+        let (found, seen) = look(p, peek, [0; 3]);
+        assert_eq!((found, seen.events), (Eterm::small(8).0, vec![]));
+        assert_eq!(seen.changed, ["mailbox", "mailbox_scan", "signals"]);
+        assert_eq!(seen.after.0["mailbox"], "[\"8\"]");
+        clear_mailbox(p);
+        for i in [5, 6, 7] {
+            p.mbox.push(OwnedTerm::immediate(Eterm::small(i)), false);
+        }
+        assert_eq!(p.mbox.peek(), Some(Eterm::small(5)));
         // A priority message is fetched although there is one to look at, and found before it; one to an
         // alias that is no more is dropped. An exit signal stays pending, as there is a message to look at, and
         // what comes after it is dropped. (With no message the process ends, and the look does not return.)
-        p.aliases.push((1, true));
-        let me = scheduler::lookup(p.id).unwrap();
         for alias in [2, 1] {
             let msg = OwnedTerm::immediate(Eterm::small(7 + alias as i64));
             scheduler::push_signal(&me, Signal::PrioMsg { alias, msg }, true);
@@ -1453,6 +1486,12 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
         crate::ets::pterm::get_for_process(p, key).unwrap();
         vec![stored(p, 2)]
     }),
+    // The value it has borrowed is replaced, and the request to give the old one back waits: the new value, another.
+    ("persistent_term", "get", |p| vec![replaced(p)]),
+    ("persistent_term", "get", |p| {
+        replaced(p);
+        vec![stored(p, 2)]
+    }),
     ("persistent_term", "get", |_| vec![Eterm::TRUE]),
     ("persistent_term", "get", |p| vec![stored(p, 1), Eterm::FALSE]),
     ("persistent_term", "get", |_| vec![Eterm::TRUE, Eterm::FALSE]),
@@ -1500,6 +1539,17 @@ fn stored(p: &mut Process, i: i64) -> Eterm {
     let value = heap::make_tuple(p, &[Eterm::OK, Eterm::small(i)]);
     crate::ets::pterm::put_term(None, Eterm::small(i), value, false);
     Eterm::small(i)
+}
+
+/// The key of a value that was replaced after `p` had borrowed it: `p` is told so by a signal.
+fn replaced(p: &mut Process) -> Eterm {
+    let key = stored(p, 1);
+    crate::ets::pterm::get_for_process(p, key).unwrap();
+    let waiting = p.shared().inbound.pending();
+    let new = heap::make_tuple(p, &[Eterm::OK, Eterm::small(3)]);
+    crate::ets::pterm::put_term(None, key, new, false);
+    assert!(p.literal_borrower && p.shared().inbound.pending() == waiting + 1);
+    key
 }
 
 /// A signal of every kind but those that end the process (`FETCH-LOCAL` speaks of fetches without an exit; with
