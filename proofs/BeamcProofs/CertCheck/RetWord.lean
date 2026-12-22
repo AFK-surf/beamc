@@ -367,18 +367,14 @@ open Classical in
 /-- The value the word `w` represents in the lane of the SSA value `k`'s type, if any. -/
 noncomputable def retVal (f : BeamcCore.Opt.ssa.SsaFunction) (h : BeamcProofs.Sim.HeapView) (w : BitVec 64)
     (k : Nat) : Option FullVal :=
-  if e : ∃ t v, f.val_types.val[k]? = some t ∧ BeamcProofs.Sim.LaneRepr h t w v then some e.choose_spec.choose
-  else none
+  if e : ∃ v t, f.val_types.val[k]? = some t ∧ BeamcProofs.Sim.LaneRepr h t w v then some e.choose else none
 
 theorem retVal_eq {f : BeamcCore.Opt.ssa.SsaFunction} {h : BeamcProofs.Sim.HeapView} {w : BitVec 64} {k : Nat}
     {t : BeamcCore.Opt.ssa.ValType} {v : FullVal} (ht : f.val_types.val[k]? = some t)
     (hr : BeamcProofs.Sim.LaneRepr h t w v) : retVal f h w k = some v := by
-  have e : ∃ t v, f.val_types.val[k]? = some t ∧ BeamcProofs.Sim.LaneRepr h t w v := ⟨t, v, ht, hr⟩
-  obtain ⟨ht', hr'⟩ := e.choose_spec.choose_spec
-  have et : e.choose = t := by
-    rw [ht] at ht'
-    exact (Option.some.inj ht').symm
-  rw [et] at hr'
+  have e : ∃ v t, f.val_types.val[k]? = some t ∧ BeamcProofs.Sim.LaneRepr h t w v := ⟨v, t, ht, hr⟩
+  obtain ⟨t', ht', hr'⟩ := e.choose_spec
+  obtain rfl : t = t' := Option.some.inj (ht.symm.trans ht')
   unfold retVal
   rw [dif_pos e]
   exact congrArg some (laneRepr_functional hr' hr)
@@ -389,11 +385,9 @@ theorem retVal_typed {f : BeamcCore.Opt.ssa.SsaFunction} {h : BeamcProofs.Sim.He
   unfold retVal at hv
   split at hv
   · rename_i e
-    obtain ⟨ht', hr'⟩ := e.choose_spec.choose_spec
-    have et : e.choose = t := by
-      rw [ht] at ht'
-      exact (Option.some.inj ht').symm
-    rw [Option.some.inj hv, et] at hr'
+    obtain ⟨t', ht', hr'⟩ := e.choose_spec
+    obtain rfl : t = t' := Option.some.inj (ht.symm.trans ht')
+    rw [Option.some.inj hv] at hr'
     exact BeamcProofs.CertCheck.BootShape.laneValue_of_laneRepr hr'
   · cases hv
 

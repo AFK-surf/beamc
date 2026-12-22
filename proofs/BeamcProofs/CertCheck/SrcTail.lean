@@ -189,7 +189,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
   obtain ⟨hq1, hq2, lg, -, -⟩ : ps1.next_pair.val = z.2.1.next_pair.val + 1 ∧
       ps1.next_bar.val = z.2.1.next_bar.val + 1 ∧ Log ps1 = Log z.2.1 ∧ True ∧ True := by
     rcases src_term_pair hst hsb (fun e h => by cases h) with h | ⟨a, b, c, -⟩
-    · have := kept_pair h
+    · have := congrArg UScalar.val (kept_pair h)
       omega
     · exact ⟨a, b, c, trivial, trivial⟩
   -- the walk ends here
