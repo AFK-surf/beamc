@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.CutStartOb
 import BeamcProofs.CertCheck.WalkPrefix
+import BeamcProofs.CertCheck.WalkRecord
 
 /-!
 # `Inv` at index 0 (`StartOb`)
@@ -184,7 +185,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   have hnone : ∀ i ∈ env.val, i = ssa_sym.sym.NONE := resize_none henvr
   refine ⟨cutBlock X ci.val, 0, arS0,
     { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room }, Es, ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_,
-    htyped, hlit, hnames, ?_, hreach, hsafe⟩
+    htyped, hlit, hnames, ?_, ?_, hreach, hsafe⟩
   · rcases hfb : X.cert.cut.paths.val[pi.val].f_blocks.val with _ | ⟨b, rest⟩
     · exact .inl ⟨rfl, rfl, rfl, rfl, rfl⟩
     · refine .inr ⟨arS0, _, wS0, _, 0#usize, .refl, ?_, .inl ⟨rfl, rfl, rfl⟩⟩
@@ -211,5 +212,19 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
     have preA : absArena ar3 <+: absArena arS0 := by unfold absArena; exact pre.map _
     rw [BeamcProofs.SsaSym.denote_prefix Es preA i (by simpa [absArena] using hi3)]
     exact l3
+  · -- no epoch is completed at the start: the path's literals are of its epoch or later
+    intro stp1 lit1 pol1 ep1 hl hlt
+    exfalso
+    obtain ⟨-, -, -, -, ⟨A, hA, lA⟩, -, -⟩ := BeamcProofs.CertCheck.WalkRecord.run_rec R
+      (BeamcProofs.CertCheck.WalkRecord.rtg_of_walkRun hw2) (.inr (fun k hk => by cases hk))
+      (e0 := st.epoch.val) (.inr ⟨.inl rfl, rfl⟩)
+      ⟨fun x hx => by simp [startP] at hx, fun x hx => by simp [startP] at hx⟩
+    have hm := BeamcProofs.CertCheck.WalkRecord.lit_ep_mem hl
+    simp only [hA, startP, List.mem_append] at hm
+    rcases hm with hm | hm
+    · simp at hm
+    · have := lA _ hm
+      simp only at this hlt
+      omega
 
 end BeamcProofs.CertCheck.CutWalk

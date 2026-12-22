@@ -3,6 +3,7 @@ import BeamcProofs.CertCheck.SrcTrace
 import BeamcProofs.CertCheck.SegprodLinkWalk
 import BeamcProofs.RouteB.E2.Unentered
 import BeamcProofs.CertCheck.PendPin
+import BeamcProofs.RouteB.Checker.EpochOk
 
 /-! # The cut walk invariant (LV, CUT-SWITCH `Checked.Inv`)
 
@@ -181,10 +182,13 @@ def TgtPc (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
 /-- **The src side of `Inv`** for path `pi`'s run from `(ar0, w0)` whose tgt walk recorded the barrier
 pairs of `psT`, the tgt valuation `Ew`: the src walk is at the row boundary after those pairs, its
 environment denotes `σs`'s registers, and the value nodes' tgt meanings are their src denotations
-(`ValLink` over the src arena, which extends every tgt arena of the run). -/
+(`ValLink` over the src arena, which extends every tgt arena of the run). `ep` is the tgt walk's
+epoch: every epoch before it that a recorded literal is of has a valuation at which the epoch's literals
+are true (`EpsOk`, the part of `Ok` the run has completed; the current epoch's is `CohAtW`). -/
 abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
     (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64) (psT : certcheck_mach.path_check.P)
-    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) : Prop :=
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (ep : Nat) :
+    Prop :=
   ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
     ∃ b k arS psS, ∃ (Es : Env),
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
@@ -193,10 +197,13 @@ abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usi
       BeamcProofs.SsaSym.Ext.EnvDenote (absArena arS) Es X.f X.entry psS σs.frame.regs (b, k) ∧
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
       ValLinkV arS arS vn Es ∧
+      BeamcProofs.RouteB.Cut.Word.EpsOk X.f Es arS psS ep ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs
 
-/-- **`Inv`'s conclusion at one walk state** `y` (record `psT`, literals `lits`) of path `pi`:
+/-- **`Inv`'s conclusion at one walk state** `y` (record `psT`) of path `pi`, with the literals the
+record holds (`psT.lits`: the start contract's and the branches' taken since, less those a collection
+dropped, which nothing makes true after it):
 P1's `CohAtW` (the full `CohAt` of #1806 at the activation's frame and the run's constants `X.syms`, with the run's prophecies `cm pi` / `ma pi` of path `pi`
 as parameters, lead ruling (b) 12-19 14:03; the value meaning `vn` and the node pins `npin` per
 hop), the pending paired results pinned to the run's prophecy words `pw pi` (`PendPinned`,
@@ -209,18 +216,17 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
     (pw : Std.Usize → Nat → Option (BitVec 64)) (W : SegCalls)
     (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) (pi ci : Std.Usize)
     (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
-    (y : BeamcProofs.RouteB.Checker.Walk.WState) (psT : certcheck_mach.path_check.P)
-    (lits : certcheck_word.Lits) : Prop :=
+    (y : BeamcProofs.RouteB.Checker.Walk.WState) (psT : certcheck_mach.path_check.P) : Prop :=
   ∃ (Zn : BeamcProofs.CertCheck.Region.Zones)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (npin : Nat → Option (BitVec 64)),
     BeamcProofs.CertCheck.Walk.CohAtW Zn (Reads.ofState σt.m)
-      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin lits entryCsr
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin psT.lits entryCsr
       pin.sp pin.ctx X.syms (y.1, y.2.1) ∧
     BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn ∧ pin.ctx = σt.proc.ctxAddr ∧
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) y.1 psT npin ∧
-    BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) ∧
-    SrcPart X c σs pi ci ar0 w0 psT vn ∧
+    BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) ∧
+    SrcPart X c σs pi ci ar0 w0 psT vn y.2.1.epoch.val ∧
     TgtPc X W pin ci σt y
 
 /-- The antecedents of `Inv` for path `pi` at index `i`. -/
@@ -239,6 +245,6 @@ def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
     i < tr.length → (∀ j < i, choiceAt tr j = π j) →
     ∀ y psT lits, TgtAt X pi ci ar0 w0 i y psT lits →
       BeamcProofs.CertCheck.Walk.Facts y.1 → y.2.2.2.2 = true →
-      InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT lits
+      InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT
 
 end BeamcProofs.CertCheck.CutWalk

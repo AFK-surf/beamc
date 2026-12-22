@@ -99,14 +99,14 @@ theorem invBody_foldJcc {mabi : MachEv.Abi} {entryCsr : Nat → BitVec 64} {pin 
     {pw : Std.Usize → Nat → Option (BitVec 64)} {σs : State World} {σt σt' : MachEv.State World}
     {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
-    {lits : certcheck_word.Lits} {tr : Trace}
-    (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT lits)
+    {tr : Trace}
+    (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
     (step : MachEvStep X.arch mabi X.prog X.tbl X.runtime σt tr σt')
     (notCall : ∀ c, W.C ci y.2.2.1.step.val = some c → c.pos.val ≠ σt.m.pc)
     {cond : beamc_core.mach.Cond} {l : U32}
     (hop : X.prog.opAt σt.func σt.m.pc = some (.Jcc cond l))
     (hnot : σt.m.condition cond = some false) :
-    tr = [] ∧ InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0 y psT lits := by
+    tr = [] ∧ InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0 y psT := by
   obtain ⟨-, -, -, -, -, -, -, -, -, htp⟩ := id hb
   have hfn : X.prog.funcs[σt.func]? = some W.mf.ops.val := by
     rw [htp.1]; exact htp.2.choose_spec.choose_spec.choose_spec.1

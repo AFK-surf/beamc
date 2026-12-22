@@ -108,22 +108,97 @@ abbrev LitAt := Std.U32 × Std.U32 × Bool × Std.U32
 
 /-- **An accepted event on the record**: a literal of the state's epoch joins the literals held and the
 log; or nothing changes; or an epoch closes with the literals held: at a `Gc` event the epoch before the
-state's, at a `Barrier` the state's, which the barrier is logged with. -/
+state's, at a `Barrier` the state's, which the barrier is logged with; some of the literals held
+stay (`filter_lits`). -/
 inductive RecStep (st st2 : certcheck_mach.MState) (ps ps1 : certcheck_mach.path_check.P) :
     certcheck_mach.Ev → Prop
-  | same {ev} : (∀ k, ev ≠ .Gc k) → st2.epoch = st.epoch → ps1 = ps → RecStep st st2 ps ps1 ev
-  | lit {ev} (stp l : Std.U32) (p : Bool) : (∀ k, ev ≠ .Gc k) → st2.epoch = st.epoch →
+  | same {ev} : (∀ k, ev ≠ .Gc k) → (∀ a b c d, ev ≠ .Barrier a b c d) → st2.epoch = st.epoch → ps1 = ps → RecStep st st2 ps ps1 ev
+  | lit {ev} (stp l : Std.U32) (p : Bool) : (∀ k, ev ≠ .Gc k) →
+      (∀ a b c d, ev ≠ .Barrier a b c d) → st2.epoch = st.epoch →
       ps1.lit_at.val = ps.lit_at.val ++ [(stp, l, p, st.epoch)] →
       ps1.lits.v.val = ps.lits.v.val ++ [(l, p)] → ps1.lits_ep = ps.lits_ep → ps1.bars = ps.bars →
       RecStep st st2 ps ps1 ev
   | gc {k} (ep : Std.U32) (L : alloc.vec.Vec (Std.U32 × Bool)) : ep.val + 1 = st.epoch.val →
       st2.epoch = st.epoch → L.val = ps.lits.v.val → ps1.lits_ep.val = ps.lits_ep.val ++ [(ep, L)] →
-      ps1.lit_at = ps.lit_at → ps1.bars = ps.bars → RecStep st st2 ps ps1 (.Gc k)
+      ps1.lit_at = ps.lit_at → ps1.bars = ps.bars → (∀ p ∈ ps1.lits.v.val, p ∈ ps.lits.v.val) →
+      RecStep st st2 ps ps1 (.Gc k)
   | barrier {step op imm args} (res : alloc.vec.Vec Std.U32) (L : alloc.vec.Vec (Std.U32 × Bool)) :
       st2.epoch.val = st.epoch.val + 1 → L.val = ps.lits.v.val →
       ps1.lits_ep.val = ps.lits_ep.val ++ [(st.epoch, L)] → ps1.lit_at = ps.lit_at →
       ps1.bars.val = ps.bars.val ++ [{ step, op, imm, args, results := res, epoch := st.epoch }] →
-      RecStep st st2 ps ps1 (.Barrier step op imm args)
+      (∀ p ∈ ps1.lits.v.val, p ∈ ps.lits.v.val) → RecStep st st2 ps ps1 (.Barrier step op imm args)
+
+/-- `filter_lits` keeps some of the literals. -/
+theorem filter_lits_sub {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {lits l : certcheck_word.Lits}
+    {ep : Std.U32} {unb : Slice Bool}
+    (h : certcheck_mach.path_check.filter_lits ar lits ep unb = ok l) :
+    ∀ p ∈ l.v.val, p ∈ lits.v.val := by
+  unfold certcheck_mach.path_check.filter_lits at h
+  peel_bind h as kept with hk
+  have e := Result.ok_injective h
+  subst e
+  unfold certcheck_mach.path_check.filter_lits_loop at hk
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun x : alloc.vec.Vec (Std.U32 × Bool) × Std.Usize => ∀ p ∈ x.1.val, p ∈ lits.v.val)
+    (fun y => ∀ p ∈ y.val, p ∈ lits.v.val) ?_ ?_ _ _ (by simp) hk
+  · rintro ⟨kp, ii⟩ x' hI step
+    unfold certcheck_mach.path_check.filter_lits_loop.body at step
+    dsimp only at step hI
+    rw [ite_eq_iff] at step
+    rcases step with ⟨-, step⟩ | ⟨-, step⟩
+    · obtain ⟨⟨n, b⟩, hx, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨b1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨k1, hk1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨i2, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq] at e
+      subst e
+      have hin : ∀ {v}, alloc.vec.Vec.index
+          (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) lits.v ii = ok v →
+          v ∈ lits.v.val := by
+        intro v hv
+        obtain ⟨hlt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hv
+        rw [hget]
+        exact List.getElem_mem hlt
+      have hadd : ∀ {k2 : alloc.vec.Vec (Std.U32 × Bool)}, (do
+          let v ← alloc.vec.Vec.index
+            (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) lits.v ii
+          alloc.vec.Vec.push kp v) = ok k2 → ∀ p ∈ k2.val, p ∈ lits.v.val := by
+        intro k2 h2 p hp
+        obtain ⟨v, hv, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
+        rw [push_val h2] at hp
+        rcases List.mem_append.mp hp with hp | hp
+        · exact hI p hp
+        · rw [List.mem_singleton] at hp; subst hp; exact hin hv
+      have hadd' : ∀ {k2 : alloc.vec.Vec (Std.U32 × Bool)}, alloc.vec.Vec.push kp (n, b) = ok k2 →
+          ∀ p ∈ k2.val, p ∈ lits.v.val := by
+        intro k2 h2 p hp
+        rw [push_val h2] at hp
+        rcases List.mem_append.mp hp with hp | hp
+        · exact hI p hp
+        · rw [List.mem_singleton] at hp; subst hp; exact hin hx
+      show ∀ p ∈ k1.val, p ∈ lits.v.val
+      split at hk1
+      · first | exact hadd hk1 | exact hadd' hk1
+      · obtain ⟨b2, -, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
+        split at hk1
+        · first | exact hadd hk1 | exact hadd' hk1
+        · rw [← Result.ok_injective hk1]; exact hI
+    · simp at step
+  · rintro ⟨kp, ii⟩ y hI step
+    unfold certcheck_mach.path_check.filter_lits_loop.body at step
+    dsimp only at step hI
+    rw [ite_eq_iff] at step
+    rcases step with ⟨-, step⟩ | ⟨-, step⟩
+    · obtain ⟨⟨n, b⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨b1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨k1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨i2, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      simp at step
+    · have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      exact hI
 
 /-- `tgt_event`'s first loop hands back the record's log. -/
 theorem loop0_log {ps : certcheck_mach.path_check.P} {step : Std.U32}
@@ -184,7 +259,7 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
-      · peel_bind h as l1
+      · peel_bind h as l1 with hfl
         peel_bind h as v11
         peel_bind h as now
         peel_bind h as v12
@@ -193,7 +268,7 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
         simp only [Prod.mk.injEq, true_and] at e
         obtain ⟨-, rfl, rfl, -⟩ := e
         exact .barrier res L he (BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) (push_val h13) rfl
-          (push_val h16)
+          (push_val h16) (filter_lits_sub hfl)
       · peel_bind h as now
         peel_bind h as now1
         peel_bind h as v11
@@ -202,7 +277,7 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
         simp only [Prod.mk.injEq, true_and] at e
         obtain ⟨-, rfl, rfl, -⟩ := e
         exact .barrier res L he (BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) (push_val h13) rfl
-          (push_val h16)
+          (push_val h16) (fun _ h => h)
     · have e := Result.ok_injective h
       simp only [Prod.mk.injEq] at e
       exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
@@ -217,7 +292,7 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
     peel_bind hl as v1 with h1
     have e1 := Result.ok_injective hl
     subst e1
-    exact .lit step cond taken (by simp) rfl (push_val hv) (push_val h1) rfl rfl
+    exact .lit step cond taken (by simp) (by simp) rfl (push_val hv) (push_val h1) rfl rfl
   | Fails step fails failed =>
     simp only at h
     peel_bind h as l with hl
@@ -234,13 +309,13 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
     · have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨-, rfl, rfl, -⟩ := e
-      exact .lit step fails failed (by simp) rfl (push_val hv) (push_val h1) rfl rfl
+      exact .lit step fails failed (by simp) (by simp) rfl (push_val hv) (push_val h1) rfl rfl
   | Gc k =>
     try simp only at h
     peel_bind h as ep with hep
     peel_bind h as L with hL
     peel_bind h as v1 with h1
-    peel_bind h as l
+    peel_bind h as l with hfl
     peel_bind h as b
     peel_bind h as v
     peel_bind h as prev
@@ -253,6 +328,7 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
     rw [hep] at hs
     simp at hs
     exact .gc ep L (by omega) rfl (BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) (push_val h1) rfl rfl
+      (filter_lits_sub hfl)
   | End _ e =>
     simp only at h
     have e := Result.ok_injective h
@@ -262,7 +338,19 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, -, rfl, rfl, -⟩ := e
-    exact .same (by simp) rfl rfl
+    exact .same (by simp) (by simp) rfl rfl
+
+/-- A barrier adds no literal. -/
+theorem barrier_lits_sub (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st2 : certcheck_mach.MState} {ps ps1 : certcheck_mach.path_check.P}
+    {cur cur2 : certcheck_mach.Cursor} {step op imm args}
+    (h : certcheck_mach.path_check.tgt_event ar s st ps cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
+    ∀ p ∈ ps1.lits.v.val, p ∈ ps.lits.v.val := by
+  cases tgt_event_rec R h with
+  | same _ nb _ _ => exact absurd rfl (nb _ _ _ _)
+  | lit _ _ _ _ nb _ _ _ _ _ => exact absurd rfl (nb _ _ _ _)
+  | barrier _ _ _ _ _ _ _ h => exact h
 
 /-! ## The record along the walk -/
 
@@ -376,10 +464,10 @@ theorem event_rec {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     · exact absurd hk (ng k)
     · exact h
   cases h with
-  | same ng e2 e3 =>
+  | same ng _ e2 e3 =>
     subst e3
     exact ⟨e, le_rfl, .inr ⟨.inl rfl, by simp only [e2]; exact cure ng⟩, ok, RecLater.refl _ _⟩
-  | lit stp l p ng e2 h1 h2 h3 h4 =>
+  | lit stp l p ng _ e2 h1 h2 h3 h4 =>
     have hc := cure ng
     refine ⟨e, le_rfl, .inr ⟨.inl rfl, by simp only [e2]; exact hc⟩, ⟨fun x hx => ?_, ?_⟩,
       ⟨_, h1, ?_⟩, ⟨[], by simp [h3], by simp⟩, [], by simp [h4]⟩
@@ -395,7 +483,7 @@ theorem event_rec {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
       rw [List.mem_singleton] at hx
       subst hx
       exact hc.ge
-  | gc ep L h0 e2 h1 h2 h3 h4 =>
+  | gc ep L h0 e2 h1 h2 h3 h4 _ =>
     have hc : st.epoch.val = e + 1 := by
       rcases he with ⟨-, h⟩ | ⟨h | h, -⟩
       · exact h
@@ -413,7 +501,7 @@ theorem event_rec {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
       · rw [List.mem_singleton] at hx; subst hx; simp only; omega
     · intro x hx
       rw [List.mem_singleton] at hx; subst hx; simp only; omega
-  | barrier res L e2 h1 h2 h3 h4 =>
+  | barrier res L e2 h1 h2 h3 h4 _ =>
     have hc := cure (by simp)
     refine ⟨e + 1, by omega, .inr ⟨.inl rfl, by simp only [e2]; omega⟩, ⟨fun x hx => ?_, fun x hx => ?_⟩,
       ⟨[], by simp [h3], by simp⟩, ⟨_, h2, ?_⟩, _, h4⟩
@@ -643,3 +731,18 @@ theorem bar_final {e : Nat} {ps ps1 q : certcheck_mach.path_check.P} {bar : cert
   simp
 
 end BeamcProofs.CertCheck.WalkRecord
+
+/-- `CohAtP` at fewer literals. -/
+theorem BeamcProofs.CertCheck.Walk.CohAtP.lits_sub {P : BeamcProofs.SsaSym.W.WEnv → Prop}
+    {Zn : BeamcProofs.CertCheck.Region.Zones} {R : BeamcProofs.SsaSym.W.Reads}
+    {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {pin : Nat → Option (BitVec 64)} {lits lits' : BeamcCore.CertCheck.certcheck_word.Lits}
+    {a : BeamcCore.Opt.ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.MState}
+    (c : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits a)
+    (sub : ∀ p ∈ lits'.v.val, p ∈ lits.v.val) :
+    BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits' a :=
+  let ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
+  ⟨ba, bm, rb, fun p h => lb p (sub p h), E, ρ, φ, hc, opq, cv, fun p h => lt p (sub p h),
+    fun p h => ll p (sub p h), vw, ci, ecm, ema, evn, pn, hp⟩

@@ -1,3 +1,4 @@
+import BeamcProofs.RouteB.Checker.EpochOk
 import BeamcProofs.RouteB.Checker.SrcSilent
 import BeamcProofs.CertCheck.CutInv
 
@@ -24,23 +25,6 @@ open BeamcProofs.RouteB.Checker.MachInv (wArena ofExtractedLeaf PathVal)
 open BeamcProofs.CertCheck.LiveStep (ReachL)
 
 variable {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {a a' : BeamcCore.Opt.ssa_sym.sym.Arena}
-
-/-- **`Ok`'s clause for one epoch**: a valuation of the epoch, the epoch's literals true and live. -/
-def EpochOk (f : BeamcCore.Opt.ssa.SsaFunction) (V : Env) (a : BeamcCore.Opt.ssa_sym.sym.Arena)
-    (q : certcheck_mach.path_check.P) (ep : Std.U32) : Prop :=
-  ∃ (Ew : WEnv) (ρ : Nat → BitVec 64),
-    PathVal (wArena a) Ew ρ ∧ Ew.epoch = ep.val ∧ ValSem f V a Ew ∧
-    (∀ now, certcheck_mach.path_check.lits_at q ep = ok now →
-      LitsTrue ρ now ∧ LitsLive Ew a now ∧ ∀ p ∈ now.v.val, p.1.val < a.nodes.val.length) ∧
-    ∀ step lit pol, certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep)) →
-      LitTrue ρ lit.val pol ∧ LiveSub Ew a lit ∧ lit.val < a.nodes.val.length
-
-/-- **`Ok` for the completed epochs**, those below `e`. -/
-def OkBelow (f : BeamcCore.Opt.ssa.SsaFunction) (V : Env) (a : BeamcCore.Opt.ssa_sym.sym.Arena)
-    (q : certcheck_mach.path_check.P) (e : Nat) : Prop :=
-  KidsIn a ∧ ArenaWF a ∧
-  ∀ step0 lit0 pol0 ep, certcheck_mach.path_check.lit_ep_of q step0 = ok (some (lit0, pol0, ep)) →
-    ep.val < e → EpochOk f V a q ep
 
 /-- **`Ok` at a barrier**: the next unpaired barrier's epoch is the current one, and the epochs before
 it are completed. -/

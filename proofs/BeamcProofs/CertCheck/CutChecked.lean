@@ -197,7 +197,7 @@ def StepHop (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
           y psT lits y',
         TgtAt X pi ci ar0 w0 i y psT lits → BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
           (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
-        BeamcProofs.CertCheck.Walk.Facts y'.1 → ∀ Zn, Hop X W ci (T.st k.1) (T.st k'.1) Zn lits psT (cm k0 pi) (ma k0 pi) X.segs.val[ci.val]
+        BeamcProofs.CertCheck.Walk.Facts y'.1 → ∀ Zn, Hop X W ci (T.st k.1) (T.st k'.1) Zn psT.lits psT (cm k0 pi) (ma k0 pi) X.segs.val[ci.val]
           (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y'
 
 /-- **`StepSrc`** (named premise; rules 6 / 8 / 9, owners P1 / P2 / B3, composition LV): for the
@@ -226,14 +226,14 @@ def StepSrc (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
           ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
             y psT lits ar st cur ev' ps' ar2 st2 cur2,
           TgtAt X pi ci ar0 w0 i y psT lits →
-          InvBody X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs (T.st k.1) pi ci ar0 w0 y psT lits →
+          InvBody X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs (T.st k.1) pi ci ar0 w0 y psT →
           BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
             (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, ev', false) →
           certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev' =
             ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
           BeamcProofs.CertCheck.Walk.Facts ar2 →
           InvBody X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs' (T.st k'.1) pi ci ar0 w0
-            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' lits)) ∧
+            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')) ∧
       (¬ i + 1 < p.shape.len →
         (∃ entryCsr' pin', CutContract X entryCsr' pin' p.shape.endCut σs' (T.st k'.1)) ∨
         Exit σs' (T.st k'.1))

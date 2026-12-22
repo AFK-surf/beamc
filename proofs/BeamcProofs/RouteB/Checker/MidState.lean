@@ -43,10 +43,10 @@ theorem invBody_goto {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {pw : Std.Usize → Nat → Option (BitVec 64)} {σs : State World} {σt : MachEv.State World}
     {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
-    {lits : certcheck_word.Lits} {k : Nat}
-    (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT lits)
+    {k : Nat}
+    (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
     (ht : TgtPc X W pin ci (movePc σt k) y) :
-    InvBody X entryCsr pin c cm ma pw W σs (movePc σt k) pi ci ar0 w0 y psT lits := by
+    InvBody X entryCsr pin c cm ma pw W σs (movePc σt k) pi ci ar0 w0 y psT := by
   obtain ⟨Zn, vn, npin, hco, hzi, hpc, hpp, hfr, hsrc, -⟩ := hb
   exact ⟨Zn, vn, npin, hco, hzi.congr rfl rfl rfl rfl rfl, hpc, hpp, hfr, hsrc, ht⟩
 
@@ -80,14 +80,14 @@ theorem invBody_labelJmp {mabi : MachEv.Abi} {entryCsr : Nat → BitVec 64} {pin
     {pw : Std.Usize → Nat → Option (BitVec 64)} {σs : State World} {σt σt' : MachEv.State World}
     {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
-    {lits : certcheck_word.Lits} {tr : Trace}
-    (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT lits)
+    {tr : Trace}
+    (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
     (step : MachEvStep X.arch mabi X.prog X.tbl X.runtime σt tr σt')
     (notCall : ∀ c, W.C ci y.2.2.1.step.val = some c → c.pos.val ≠ σt.m.pc)
     (lj : (∃ l, X.prog.opAt σt.func σt.m.pc = some (.Label l)) ∨
       ∃ l, X.prog.opAt σt.func σt.m.pc = some (.Jmp l))
     (below : LabelsBelow W.mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique W.mf.ops.val) :
-    tr = [] ∧ InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0 y psT lits := by
+    tr = [] ∧ InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0 y psT := by
   obtain ⟨-, -, -, -, -, -, -, -, -, htp⟩ := id hb
   have hfn : X.prog.funcs[σt.func]? = some W.mf.ops.val := by
     rw [htp.1]; exact htp.2.choose_spec.choose_spec.choose_spec.1
