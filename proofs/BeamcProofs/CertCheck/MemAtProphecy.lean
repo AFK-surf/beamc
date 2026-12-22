@@ -166,7 +166,7 @@ theorem cohAtP_start_pend {P : WEnv → Prop} (hP : FrameStable P) {Zn' : BeamcP
     (hlt : LitsTrue ρ lits)
     (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) st.epoch.val ρ ρ p.1.val)
     (litsLive : LitsRL live' ar lits) {hv : BeamcProofs.Sim.HeapView} (vw : E.view.Le hv)
-    (hp : P E) (Pend : Nat → Prop) [DecidablePred Pend] (pw : Nat → Option (BitVec 64))
+    (hp : P { startEnvP E cm mA with live := live' }) (Pend : Nat → Prop) [DecidablePred Pend] (pw : Nat → Option (BitVec 64))
     (pendVal : ∀ y, Pend y → ∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k))
     (pinStart : ∀ y w, Pend y → pw y = some w → ρ y = w) :
     CohAtP P Zn' R hv cm mA E.valNode (fun x => if Pend x then pw x else none) lits (ar, st) := by
@@ -187,7 +187,7 @@ theorem cohAtP_start_pend {P : WEnv → Prop} (hP : FrameStable P) {Zn' : BeamcP
       obtain ⟨w8, s1, s2, rd⟩ := memSt e he
       exact ⟨w8, by rw [ev _ s1, ev _ s2]; exact rd⟩) region factsLen sia live lb hlt
     (fun p hp => ⟨kept p hp, fun _ _ _ _ => rfl⟩) litsLive
-    vw opf rfl rfl rfl (hP E _ ⟨rfl, rfl, fun _ _ h => h, BeamcProofs.CertCheck.Extend.KeepsSyms.refl E⟩ hp) Pend
+    vw opf rfl rfl rfl hp Pend
     (fun y w hy hw => ⟨(List.getElem?_eq_some_iff.mp (pendVal y hy).choose_spec).1, pinStart y w hy hw⟩)
     pendVal (fun _ _ => rfl)
 

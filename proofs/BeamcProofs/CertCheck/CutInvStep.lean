@@ -105,7 +105,8 @@ structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : Bea
     (∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena y.1) cond.val) ∧
     (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt).Le
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
-  /-- **A silent hop carries `CohAtW`** (P4 / P1, #1806's full `CohAt`; the run's constants `X.syms` fixed,
+  /-- **A silent hop carries `CohAtP P`** for every step-stable `P` that fixes the activation's words
+  (`WalkEnv`; the invariant's is `CutEnv`, which knows the epoch too) (P4 / P1, #1806's full `CohAt`; the run's constants `X.syms` fixed,
   EFF-ENV-FIXED; lead ruling (b) 12-19 14:03):
   for the run's prophecies and the frame's entry words, those of the activation (`TgtPc`: the machine's
   SP and `ctx` are `pin`'s moved by the producer's offset; for any other `sp` / `ctx` a step that
@@ -113,14 +114,14 @@ structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : Bea
   one after it with the same value meanings, the pins chosen anew but kept on the pending paired
   results of **this walk's record `psT`** (`PendPin.Pend psT`; P1's `cohAtP_*` step lemmas), not of
   any record (reviewer B P1 on #1989, round 3). -/
-  coh : ∀ vn npin entryCsr (pin : EntryPin), y'.2.2.2.2 = true → TgtPc X W pin ci σt y →
-    BeamcProofs.CertCheck.Walk.CohAtW Zn (Reads.ofState σt.m)
-      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) cm ma vn npin lits entryCsr
-      pin.sp pin.ctx X.syms (y.1, y.2.1) →
+  coh : ∀ vn npin entryCsr (pin : EntryPin) (P : WEnv → Prop), BeamcProofs.CertCheck.Walk.FrameStable P →
+    (∀ E, P E → BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms E) →
+    y'.2.2.2.2 = true → TgtPc X W pin ci σt y →
+    BeamcProofs.CertCheck.Walk.CohAtP P Zn (Reads.ofState σt.m)
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) cm ma vn npin lits (y.1, y.2.1) →
     BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn →
-    ∃ Zn' npin', BeamcProofs.CertCheck.Walk.CohAtW Zn' (Reads.ofState σt'.m)
-      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') cm ma vn npin' lits entryCsr
-      pin.sp pin.ctx X.syms (y'.1, y'.2.1) ∧
+    ∃ Zn' npin', BeamcProofs.CertCheck.Walk.CohAtP P Zn' (Reads.ofState σt'.m)
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') cm ma vn npin' lits (y'.1, y'.2.1) ∧
       BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn' ∧ ∀ x, BeamcProofs.CertCheck.PendPin.Pend psT x → npin' x = npin x
   /-- A silent step keeps the process's `ctx` address (`ZonesIn.machEvStep_ghost`: no silent step is a
   runtime call). -/
@@ -182,8 +183,18 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
       BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y'.1, y'.2.1)) :
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0 y' psT := by
   obtain ⟨Zn, vn, npin, hco, hzi, hpc, hpp, hfr, hsrc, htp⟩ := hb
-  obtain ⟨Zn', npin', hco', hzi', hkeep⟩ := (hop Zn).coh vn npin entryCsr pin hr' htp hco hzi
-  refine ⟨Zn', vn, npin', hco', hzi', hpc.trans ((hop Zn).ctxAddr hr').symm, hpp.keep pre hkeep, pf Zn (hop Zn) hr' (BeamcProofs.CertCheck.Walk.CohAtP.toCohAt hco).1 hfr,
+  obtain ⟨Zn', npin', hco', hzi', hkeep⟩ := (hop Zn).coh vn npin entryCsr pin
+    (CutEnv X entryCsr pin (ma pi) y psT)
+    (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _) (fun _ h => h.1) hr' htp hco hzi
+  have he : y'.2.1.epoch = y.2.1.epoch := UScalar.eq_of_val_eq hep
+  have hco2 : BeamcProofs.CertCheck.Walk.CohAtP (CutEnv X entryCsr pin (ma pi) y' psT) Zn'
+      (Reads.ofState σt'.m) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi) (ma pi) vn npin'
+      psT.lits (y'.1, y'.2.1) := hco'.imp fun E h => by
+    refine ⟨h.1, ?_⟩
+    rw [he]
+    exact h.2.mono fun u hu => hu.back hfr.2 pre
+  refine ⟨Zn', vn, npin', hco2, hzi', hpc.trans ((hop Zn).ctxAddr hr').symm, hpp.keep pre hkeep, ⟨pf Zn (hop Zn) hr' hco.1 hfr.1,
+      by rw [he]; exact hfr.2.mono pre⟩,
     by rw [hep]; exact hsrc, (hop Zn).tgt pin hr' htp⟩
 
 /-- **`Inv` from `i` to `i + 1`.** `hop`: for every accepted path with the choices `π` up to `i`,

@@ -128,11 +128,13 @@ theorem iter_running {s : opt_verify.seg.Segment} {choices : Slice U32} {x x' : 
     simp at h
   · rfl
 
-/-- **One iteration keeps `CohAtP P`** for a `FrameStable` `P` (LV's `Obligations.step`). -/
+/-- **One iteration keeps `CohAtP P`** for a `FrameStable` `P` (LV's `Obligations.step`); a collection opens
+an epoch, so there `P` may read only the environment's words (`hG`). -/
 theorem cohAtP_iter {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U32}
     {x x' : WState} {stp : opt_verify.seg.SymStep} (h : Iter s choices x x')
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     {pin' : Nat → Option (BitVec 64)}
+    (hG : (∃ k ro ke rm, stp.kind = .Gc k ro ke rm) → WordStable P)
     (p : StepPrem Zn Zn' R R' hv hv' ma pin pin' lits s x x' stp P) (fa : Facts x'.1)
     (c : CohAtP P Zn R hv cm ma vn pin lits (pair x)) :
     CohAtP P Zn' R' hv' cm ma vn pin' lits (pair x') := by
@@ -141,7 +143,7 @@ theorem cohAtP_iter {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {s :
   have hr : run = true := iter_running h
   subst hr
   exact cohAtP_step hP R R' s choices stp h p.hstp c fa p.sia p.nnv p.nobad p.eff p.swf p.keep p.failR
-    p.branch (fun k ro ke rm hk => CohAtP.repin (BeamcProofs.CertCheck.WalkGcStep.cohAtP_applyGc hP R R'
+    p.branch (fun k ro ke rm hk => CohAtP.repin (BeamcProofs.CertCheck.WalkGcStep.cohAtP_applyGc (hG ⟨k, ro, ke, rm, hk⟩) R R'
       (BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h p.hstp p.nobad hk) c fa p.nnv
       p.sia
       (p.gc k ro ke rm hk)) (fun y w hy => by
@@ -161,7 +163,7 @@ theorem cohAt_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice 
     {pin' : Nat → Option (BitVec 64)}
     (p : StepPrem Zn Zn' R R' hv hv' ma pin pin' lits s x x' stp) (fa : Facts x'.1)
     (c : CohAt Zn R hv cm ma vn pin lits (pair x)) : CohAt Zn' R' hv' cm ma vn pin' lits (pair x') :=
-  (cohAtP_iter frameStable_true h p fa c.toP).toCohAt
+  (cohAtP_iter frameStable_true h (fun _ => wordStable_true) p fa c.toP).toCohAt
 
 /-- One iteration only grows the arena. -/
 theorem grow_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U32}
@@ -179,10 +181,10 @@ theorem grow_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U
     BeamcProofs.CertCheck.WalkGcStep.applyGc_grow R
       (BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h p.hstp p.nobad hk))
 
-/-- **`walkP_coh`** (`walk_coh` for a `FrameStable` predicate `Q` on the environment, `WalkEnv`): the
+/-- **`walkP_coh`** (`walk_coh` for a `WordStable` predicate `Q` on the environment, `WalkEnv`): the
 target walk keeps a coherent valuation along an accepted path's steps,
 given the facts of the path's final arena (from acceptance: no overflow, `intern`'s checks). -/
-theorem walkP_coh {Q : WEnv → Prop} (hQ : FrameStable Q) (s : opt_verify.seg.Segment) (choices : Slice U32) (xs : Nat → WState)
+theorem walkP_coh {Q : WEnv → Prop} (hQ : WordStable Q) (s : opt_verify.seg.Segment) (choices : Slice U32) (xs : Nat → WState)
     (Zn : Nat → BeamcProofs.CertCheck.Region.Zones) (R : Nat → Reads)
     (H : Nat → BeamcProofs.Sim.HeapView) (P : Nat → Nat → Option (BitVec 64))
     (lits : certcheck_word.Lits)
@@ -217,7 +219,7 @@ theorem walkP_coh {Q : WEnv → Prop} (hQ : FrameStable Q) (s : opt_verify.seg.S
     | succ j ih =>
       intro hj
       obtain ⟨_, p⟩ := prem j (by omega)
-      exact cohAtP_iter hQ (iter j (by omega)) p (fa (j + 1) hj) (ih (by omega))
+      exact cohAtP_iter hQ.frame (iter j (by omega)) (fun _ => hQ) p (fa (j + 1) hj) (ih (by omega))
   exact main i le_rfl
 
 /-- **`walk_coh`** (`walkP_coh` at `True`; its `prem` cannot be met on a path with a step EFF-ENV-FIXED
@@ -234,7 +236,7 @@ theorem walk_coh (s : opt_verify.seg.Segment) (choices : Slice U32) (xs : Nat �
     (faEnd : Facts (xs i).1)
     (start : CohAt (Zn 0) (R 0) (H 0) cm ma vn (P 0) lits (pair (xs 0))) :
     CohAt (Zn i) (R i) (H i) cm ma vn (P i) lits (pair (xs i)) :=
-  (walkP_coh frameStable_true s choices xs Zn R H P lits i iter prem faEnd start.toP).toCohAt
+  (walkP_coh wordStable_true s choices xs Zn R H P lits i iter prem faEnd start.toP).toCohAt
 
 /-- **`LIVE-COVER`** at a walk state (P1's (L)): the coherent valuation's environment covers every
 value node a target-side location reaches. -/

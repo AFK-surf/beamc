@@ -3,6 +3,7 @@ import BeamcProofs.CertCheck.SrcTrace
 import BeamcProofs.CertCheck.SegprodLinkWalk
 import BeamcProofs.RouteB.E2.Unentered
 import BeamcProofs.CertCheck.PendPin
+import BeamcProofs.CertCheck.WalkSide
 import BeamcProofs.RouteB.Checker.EpochOk
 
 /-! # The cut walk invariant (LV, CUT-SWITCH `Checked.Inv`)
@@ -204,14 +205,24 @@ abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usi
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs
 
+/-- **What the walk's environment satisfies** at the walk state `y` (record `psT`) of an activation
+(`WalkEnvS`): the activation's words, and the facts of `y`'s epoch: the run's memories `ma`, a view held
+by the epoch's memory that reads the constant area, and the alive value nodes live. The current epoch's
+`EpochOk` comes from it when the epoch closes. -/
+abbrev CutEnv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
+    (ma : Nat → Option BeamcProofs.Sim.Memory) (y : BeamcProofs.RouteB.Checker.Walk.WState)
+    (psT : certcheck_mach.path_check.P) : WEnv → Prop :=
+  BeamcProofs.CertCheck.Walk.WalkEnvS entryCsr pin.sp pin.ctx X.syms X.prog.literals
+    (BeamcProofs.CertCheck.Walk.AliveVal y.1 psT y.2.1.epoch) y.2.1.epoch.val ma
+
 /-- **`Inv`'s conclusion at one walk state** `y` (record `psT`) of path `pi`, with the literals the
 record holds (`psT.lits`: those the branches taken so far gave, less the ones a collection dropped; the
 start contract's own are empty on an accepted certificate, `check_mach_listed` refuses facts):
-P1's `CohAtW` (the full `CohAt` of #1806 at the activation's frame and the run's constants `X.syms`, with the run's prophecies `cm pi` / `ma pi` of path `pi`
+P1's `CohAtP` at `CutEnv` (the full `CohAt` of #1806 at the activation's frame and the run's constants `X.syms`, with the run's prophecies `cm pi` / `ma pi` of path `pi`
 as parameters, lead ruling (b) 12-19 14:03; the value meaning `vn` and the node pins `npin` per
 hop), the pending paired results pinned to the run's prophecy words `(pw pi).word` (`PendPinned`,
 BAR-RES-REPR, LV / P1), no state node or literal reaching a pending result (`PendFree`, LV; P1's
-`PendOK` at a collection), the zones the machine's (`ZonesIn`) and the pinned `ctx` word its `ctx`
+`PendOK` at a collection) and none alive (`AliveIn`), the zones the machine's (`ZonesIn`) and the pinned `ctx` word its `ctx`
 address, the src side reading the same `vn`, and the machine position (`TgtPc`, last). -/
 abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
@@ -223,12 +234,13 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
   ∃ (Zn : BeamcProofs.CertCheck.Region.Zones)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (npin : Nat → Option (BitVec 64)),
-    BeamcProofs.CertCheck.Walk.CohAtW Zn (Reads.ofState σt.m)
-      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin psT.lits entryCsr
-      pin.sp pin.ctx X.syms (y.1, y.2.1) ∧
+    BeamcProofs.CertCheck.Walk.CohAtP (CutEnv X entryCsr pin (ma pi) y psT) Zn (Reads.ofState σt.m)
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin psT.lits
+      (y.1, y.2.1) ∧
     BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn ∧ pin.ctx = σt.proc.ctxAddr ∧
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi).word y.1 psT npin ∧
-    BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) ∧
+    (BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) ∧
+      BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch) ∧
     SrcPart X c σs pi ci ar0 w0 psT vn (pw pi) y.2.1.epoch.val ∧
     TgtPc X W pin ci σt y
 

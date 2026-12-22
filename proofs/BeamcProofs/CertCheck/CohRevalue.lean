@@ -6,7 +6,8 @@ import BeamcProofs.CertCheck.Walk
 `CohAtP.revalue`: the walk's coherent valuation gives a meaning only to the live value nodes
 (`PathVal.value`), and neither the state nor the literals need a node of `D` live (`Cov` / `LitsRL` at
 `¬ D`, `PendFree` for the pending paired results). So the value layer's map may be changed on `D`: at the
-start of a path the pending results get the values their calls will return (`CutInv`'s `rv`).
+start of a path the pending results get the values their calls will return (`CutInv`'s `rv`). The live
+set loses `D`, so `P` is one that reads neither field (`keep`); the epoch's side facts come after.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -25,13 +26,14 @@ theorem RL.and {L M : Nat → Prop} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {x : 
     (h' : RL M ar x) : RL (fun i => L i ∧ M i) ar x := fun T g o n wf y hy hv =>
   ⟨h T g o n wf y hy hv, h' T g o n wf y hy hv⟩
 
-theorem CohAtP.revalue {P : WEnv → Prop} (hP : FrameStable P) {Zn : BeamcProofs.CertCheck.Region.Zones}
+theorem CohAtP.revalue {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zones}
     {R : Reads} {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Option BeamcProofs.Sim.Memory}
     {vn vn' : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
     {a : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState} {D : Nat → Prop}
-    (c : CohAtP P Zn R hv cm ma vn pin lits a) (cov : Cov (fun i => ¬ D i) a.1 a.2)
+    (c : CohAtP P Zn R hv cm ma vn pin lits a)
+    (keep : ∀ E, P E → P { E with live := fun i => E.live i ∧ ¬ D i, valNode := vn' }) (cov : Cov (fun i => ¬ D i) a.1 a.2)
     (lrl : LitsRL (fun i => ¬ D i) a.1 lits) (agree : ∀ i, ¬ D i → vn' i = vn i) :
     CohAtP P Zn R hv cm ma vn' pin lits a := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
@@ -43,7 +45,7 @@ theorem CohAtP.revalue {P : WEnv → Prop} (hP : FrameStable P) {Zn : BeamcProof
       ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts⟩, hc.noOvf, hc.small, hc.mem8,
       ⟨hc.region.stack, hc.region.ctx, hc.region.alloc, hc.region.term⟩⟩, opq,
     fun x hx => RL.and (cv x hx) (cov x hx), lt, fun p hp => RL.and (ll p hp) (lrl p hp), vw, ci, ecm,
-    ema, rfl, pn, hP E E' ⟨rfl, rfl, fun _ _ h => h, KeepsSyms.refl E⟩ hp⟩
+    ema, rfl, pn, keep E hp⟩
   obtain ⟨t, v, h1, h2⟩ := pv.value i hl.1 hiv
   refine ⟨t, v, ?_, h2⟩
   show vn' i = _

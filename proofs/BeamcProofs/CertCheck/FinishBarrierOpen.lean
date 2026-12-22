@@ -126,7 +126,7 @@ theorem memOpen_finishRun (R : Reads) (lits : certcheck_word.Lits) {Rs : Nat →
 `memOpen` discharged): the walk's prophecy is the run's (`ma = memAtOf Rs sts i`), the reads after the
 barrier are the run's at `j` (`R' = Rs j`), the states before and after it are the run's at
 `j - 1` and `j`, and the run has `SLOT-MONO`. -/
-theorem cohAtP_finishBarrier_nc_run {P : WEnv → Prop} (hP : FrameStable P) (R : Reads)
+theorem cohAtP_finishBarrier_nc_run {P : WEnv → Prop} (hP : WordStable P) (R : Reads)
     {Rs : Nat → Reads} {sts : Nat → MState} {i j : Nat} {s : opt_verify.seg.Segment}
     {ar ar' : Arena} {st st' : MState} {step : U32} {results terms : Slice U32}
     {cur cur' : certcheck_mach.Cursor}

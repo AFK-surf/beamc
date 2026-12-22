@@ -19,7 +19,7 @@ namespace BeamcProofs.CertCheck.CutWalk
 
 open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Region BeamcProofs.CertCheck.ZonesIn
-open BeamcProofs.CertCheck.Walk (CohAtW)
+open BeamcProofs.CertCheck.Walk (CohAtP FrameStable WalkEnv)
 open BeamcProofs.Sim
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Top
@@ -63,22 +63,26 @@ theorem hop_coh {X : CutCtx World} {W : SegCalls} {ci : Aeneas.Std.Usize}
     {cm : Nat → Nat → Option Memory} {ma : Nat → Option Memory}
     {y y' : BeamcProofs.RouteB.Checker.Walk.WState} {k : Nat} {tr : Trace}
     (quiet : y'.2.2.2.2 = true → RelSeg (QuietStep X) σt k tr σt')
-    (walk : ∀ vn npin entryCsr (pin : EntryPin), y'.2.2.2.2 = true → TgtPc X W pin ci σt y →
-      CohAtW Zn (Reads.ofState σt.m) (MachEv.heapView X.arch X.prog σt) cm ma vn npin lits
-        entryCsr pin.sp pin.ctx X.syms (y.1, y.2.1) →
+    (walk : ∀ vn npin entryCsr (pin : EntryPin) (P : WEnv → Prop), FrameStable P →
+      (∀ E, P E → WalkEnv entryCsr pin.sp pin.ctx X.syms E) →
+      y'.2.2.2.2 = true → TgtPc X W pin ci σt y →
+      CohAtP P Zn (Reads.ofState σt.m) (MachEv.heapView X.arch X.prog σt) cm ma vn npin lits
+        (y.1, y.2.1) →
       ZonesIn X.mabi σt Zn →
-      ∃ npin', CohAtW Zn (Reads.ofState σt'.m) (MachEv.heapView X.arch X.prog σt') cm ma vn npin'
-          lits entryCsr pin.sp pin.ctx X.syms (y'.1, y'.2.1) ∧
+      ∃ npin', CohAtP P Zn (Reads.ofState σt'.m) (MachEv.heapView X.arch X.prog σt') cm ma vn npin'
+          lits (y'.1, y'.2.1) ∧
         ∀ x, PendPin.Pend psT x → npin' x = npin x) :
-    ∀ vn npin entryCsr (pin : EntryPin), y'.2.2.2.2 = true → TgtPc X W pin ci σt y →
-      CohAtW Zn (Reads.ofState σt.m) (MachEv.heapView X.arch X.prog σt) cm ma vn npin lits
-        entryCsr pin.sp pin.ctx X.syms (y.1, y.2.1) →
+    ∀ vn npin entryCsr (pin : EntryPin) (P : WEnv → Prop), FrameStable P →
+      (∀ E, P E → WalkEnv entryCsr pin.sp pin.ctx X.syms E) →
+      y'.2.2.2.2 = true → TgtPc X W pin ci σt y →
+      CohAtP P Zn (Reads.ofState σt.m) (MachEv.heapView X.arch X.prog σt) cm ma vn npin lits
+        (y.1, y.2.1) →
       ZonesIn X.mabi σt Zn →
-      ∃ Zn' npin', CohAtW Zn' (Reads.ofState σt'.m) (MachEv.heapView X.arch X.prog σt') cm ma vn
-          npin' lits entryCsr pin.sp pin.ctx X.syms (y'.1, y'.2.1) ∧
+      ∃ Zn' npin', CohAtP P Zn' (Reads.ofState σt'.m) (MachEv.heapView X.arch X.prog σt') cm ma vn
+          npin' lits (y'.1, y'.2.1) ∧
         ZonesIn X.mabi σt' Zn' ∧ ∀ x, PendPin.Pend psT x → npin' x = npin x := by
-  intro vn npin entryCsr pin run tp coh z
-  obtain ⟨npin', coh', keep⟩ := walk vn npin entryCsr pin run tp coh z
+  intro vn npin entryCsr pin P hP hW run tp coh z
+  obtain ⟨npin', coh', keep⟩ := walk vn npin entryCsr pin P hP hW run tp coh z
   exact ⟨Zn, npin', coh', quiet_zonesIn (quiet run) z, keep⟩
 
 end BeamcProofs.CertCheck.CutWalk

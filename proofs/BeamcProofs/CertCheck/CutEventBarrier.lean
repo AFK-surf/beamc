@@ -5,10 +5,12 @@ import BeamcProofs.CertCheck.WalkRecord
 /-! # `InvBody` across an accepted `Barrier` event (LV, CUT-P-BARRIER at the cut walk's layer)
 
 `CutInvStep.inv_step`'s premise `event`, for an event that is a `Barrier`: the tgt half is
-`EventBarrier.cohAtW_event_barrier_c` (every `Barrier` event collects, `CutEndLabel.barrierEv_collects`) (`CohAtW`, the frame and the run's constants kept), from `CohAtW` at the
+`EventBarrier.cohAtP_event_barrier_c` (every `Barrier` event collects, `CutEndLabel.barrierEv_collects`), from
+`CohAtP P` at the
 stopped walk state under the reads of the machine **before** the call (from `InvBody` before the
 event, over the iteration that stopped at it, which only resolves the barrier's operands; not
-`Hop.coh`, which is a silent step's) to the state `tgt_event` restarts the walk in.
+`Hop.coh`, which is a silent step's) to `CohAtP` at the `CutEnv` of the state `tgt_event` restarts the walk
+in: a new epoch, whose facts the collection gives (`CPrem`'s `P'`).
 
 Named premises: the barrier's own (`EventBarrier.CPrem`, rows of `RULES.md`), the round's
 `NoNewVal` (NO-NEW-VALUE), and the two halves the barrier composition does not own:
@@ -18,7 +20,8 @@ Named premises: the barrier's own (`EventBarrier.CPrem`, rows of `RULES.md`), th
   call (`TgtPc`, for the producer's call table `W`);
 * `zi` (ZONES-IN, V2 `ZonesIn.zonesIn_collect_row`): the new zones are the machine's after the call,
   and `hpc`: the call keeps the process's `ctx` address;
-* `pf` (PEND-FREE at an event, the event's side): `PendFree` at the restarted walk state.
+* `pf` (PEND-FREE at an event, the event's side): `PendFree` at the restarted walk state;
+* `al`: the nodes alive in the new epoch are in the arena, none a pending result.
 -/
 
 namespace BeamcProofs.CertCheck.CutWalk
@@ -51,17 +54,20 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {hv : BeamcProofs.Sim.HeapView}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {npin : Nat → Option (BitVec 64)}
-    (coh : CohAtW Zn R hv (cm pi) (ma pi) vn npin psT.lits entryCsr pin.sp pin.ctx X.syms (ar, st))
+    {P : WEnv → Prop} (hP : FrameStable P)
+    (coh : CohAtP P Zn R hv (cm pi) (ma pi) vn npin psT.lits (ar, st))
     (fa : Facts ar2) (sia : InArena (ar2, st2)) {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (nnvR : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2))
     (fz : Nat → Option (BitVec 64))
     (prem : CPrem (Zn := Zn) (hv := hv) (BeamcProofs.CertCheck.PendPin.Pend ps') R (Reads.ofState σt'.m) Zn'
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (ma pi) vn npin fz ps'.lits ar
-      seg st psT cur step ar2 st2 cur2
-      (BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms))
+      seg st psT cur step ar2 st2 cur2 P
+      (CutEnv X entryCsr pin (ma pi)
+        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps'))
     (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi).word ar psT npin)
     (src : SrcPart X c σs' pi ci ar0 w0 ps' vn (pw pi) st2.epoch.val)
     (pf : BeamcProofs.CertCheck.PendPin.PendFree ps' ps'.lits (ar2, st2))
+    (al : AliveIn ar2 ps' st2.epoch)
     (zi : BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn') (hpc : pin.ctx = σt'.proc.ctxAddr)
     (tpc : TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) :
     InvBody X entryCsr pin c cm ma pw W σs' σt' pi ci ar0 w0
@@ -69,11 +75,11 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
   open Classical in
   have hps := tgtEvent_barrier_ps h
   ⟨Zn', vn, fun x => if BeamcProofs.CertCheck.PendPin.Pend ps' x then (npin x).or (fz x) else none,
-    cohAtW_event_barrier_c entryCsr entryCsr pin.sp pin.ctx bgc R _ h
+    cohAtP_event_barrier_c hP (frameStable_walkEnvS _ _ _ _ _ _ _ _) bgc R _ h
       (CohAtP.lits_sub coh (BeamcProofs.CertCheck.WalkRecord.barrier_lits_sub R h)) fa sia nnvR fz _ prem, zi, hpc,
     pp.of_push (tgt_event_grow (fun _ _ _ _ _ _ _ _ _ _ h => finishBarrier_grow bgc h) h).1
       hps.1 hps.2 (fun y hy => by
       obtain ⟨_, w, -, -, hw⟩ := pp y (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hy)
-      simp [hy, hw]), pf, src, tpc⟩
+      simp [hy, hw]), ⟨pf, al⟩, src, tpc⟩
 
 end BeamcProofs.CertCheck.CutWalk
