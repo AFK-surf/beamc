@@ -206,7 +206,8 @@ theorem barrier_alive (bgc : BarrierGcGrowsP) {s : opt_verify.seg.Segment}
       BeamcProofs.CertCheck.TgtBarrier.L1Inv ar vals.val ar1 res.val ∧ Grow (ar1, st) (ar2, st2) ∧
       certcheck_mach.path_check.alive_at ps st.epoch = ok prev ∧
       ps1.alive.val = ps.alive.val ++ [(st2.epoch, nw)] ∧
-      (∀ u ∈ nw.val, u ∈ prev.val ∨ u ∈ res.val) ∧ ∃ b ∈ ps1.bars.val, b.step = step := by
+      (∀ u ∈ nw.val, u ∈ prev.val ∨ u ∈ res.val) ∧
+      ps1.bars.val = ps.bars.val ++ [{ step, op, imm, args, results := res, epoch := st.epoch }] := by
   unfold certcheck_mach.path_check.tgt_event at h
   simp only at h
   peel_bind h as i
@@ -248,11 +249,8 @@ theorem barrier_alive (bgc : BarrierGcGrowsP) {s : opt_verify.seg.Segment}
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, -⟩ := e
-      refine ⟨vals, ar1, res, now, prev, hv, l1, g, hpv, push_val h12, fun u hu => ?_,
-        ({ step, op, imm, args, results := res, epoch := st.epoch } : certcheck_mach.path_check.Bar), ?_, rfl⟩
-      · simpa [BeamcProofs.Ssa.deref_val] using boundary_alive_sub hnow u hu
-      · show _ ∈ v16.val
-        rw [push_val h16]; exact List.mem_append_right _ (List.mem_singleton_self _)
+      refine ⟨vals, ar1, res, now, prev, hv, l1, g, hpv, push_val h12, fun u hu => ?_, push_val h16⟩
+      simpa [BeamcProofs.Ssa.deref_val] using boundary_alive_sub hnow u hu
     · peel_bind h as now with hc
       peel_bind h as now1 with hnow
       peel_bind h as v11 with h12
@@ -262,10 +260,7 @@ theorem barrier_alive (bgc : BarrierGcGrowsP) {s : opt_verify.seg.Segment}
       obtain ⟨rfl, rfl, rfl, -⟩ := e
       rw [BeamcProofs.SsaSym.Ext.clone_u32] at hc
       obtain rfl := Result.ok_injective hc
-      refine ⟨vals, ar1, res, now1, prev, hv, l1, g, hpv, push_val h12, tgt_event_loop2_sub hnow,
-        ({ step, op, imm, args, results := res, epoch := st.epoch } : certcheck_mach.path_check.Bar), ?_, rfl⟩
-      show _ ∈ v16.val
-      rw [push_val h16]; exact List.mem_append_right _ (List.mem_singleton_self _)
+      exact ⟨vals, ar1, res, now1, prev, hv, l1, g, hpv, push_val h12, tgt_event_loop2_sub hnow, push_val h16⟩
   · have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
@@ -334,7 +329,7 @@ theorem aliveIn_event (R : BeamcProofs.SsaSym.W.Reads) (bgc : BarrierGcGrowsP)
       fun p => h2 (BeamcProofs.CertCheck.PendPin.Pend.of_push hr (by rw [e3]; exact fun _ hb => hb) p)⟩
   cases ev with
   | Barrier step op imm args =>
-    obtain ⟨vals, ar1, res, nw, prev, hv, l1, g1, hp, hal, sub, b, hb, hbs⟩ := barrier_alive bgc h
+    obtain ⟨vals, ar1, res, nw, prev, hv, l1, g1, hp, hal, sub, hbars⟩ := barrier_alive bgc h
     have hps := BeamcProofs.CertCheck.EventBarrier.tgtEvent_barrier_ps h
     intro alv ha x hx
     rw [alive_at_push hal ha] at hx
@@ -354,7 +349,7 @@ theorem aliveIn_event (R : BeamcProofs.SsaSym.W.Reads) (bgc : BarrierGcGrowsP)
           obtain rfl : w = x := UScalar.eq_of_val_eq hwx
           have := dj e hee e' he' w hin hw
           subst this
-          exact hn b hb (hbs.trans hes.symm)
+          exact hn _ (by rw [hbars]; exact List.mem_append_right _ (List.mem_singleton_self _)) hes.symm
       · obtain ⟨lo, hi⟩ := hnew no1
         refine ⟨lt_of_lt_of_le hi g1.1.length_le, ?_⟩
         rintro ⟨e', he', -, w, hw, hwx⟩

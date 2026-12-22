@@ -602,7 +602,7 @@ theorem Sync2.trans {p q r : certcheck_mach.path_check.P} (h : Sync2 p q) (h' : 
 
 theorem cursors_step {p q : certcheck_mach.path_check.P} (h : BeamcProofs.SsaSym.Ext.Cursors p q) :
     Sync2 p q := by
-  refine ⟨BeamcProofs.SsaSym.Ext.LogS.log h.1, fun e => ?_⟩
+  refine ⟨h.1, fun e => ?_⟩
   rcases h.2 with ⟨h1, h2⟩ | ⟨h1, h2⟩
   · rw [h1, h2]; exact e
   · omega

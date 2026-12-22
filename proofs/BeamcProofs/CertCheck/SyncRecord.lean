@@ -252,90 +252,6 @@ theorem tgt_event_nextBar {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_veri
   | End _ e => simp only at h; rw [← Result.ok_injective h]
   | Bad x => simp only at h; rw [← Result.ok_injective h]
 
-/-- `tgt_event` keeps the src walk's step counter. -/
-theorem tgt_event_step {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
-    {st : certcheck_mach.MState} {ps : certcheck_mach.path_check.P} {cur : certcheck_mach.Cursor}
-    {ev : certcheck_mach.Ev} {r}
-    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur ev = ok r) :
-    r.2.2.2.1.step = ps.step := by
-  unfold certcheck_mach.path_check.tgt_event at h
-  cases ev with
-  | Barrier step op imm args =>
-    simp only at h
-    peel_bind h as i
-    peel_bind h as ss
-    peel_bind h as nres
-    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩ with h0
-    have k : i4 = ps.step := by
-      unfold certcheck_mach.path_check.tgt_event_loop0 at h0
-      refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
-        (fun r => r.2.2.2.2.2.2.2.2.2.1 = ps.step) (fun _ _ _ _ => trivial) ?_ _ _ trivial h0
-      rintro ⟨v, k⟩ y - step
-      unfold certcheck_mach.path_check.tgt_event_loop0.body at step
-      dsimp only at step
-      rw [ite_eq_iff] at step
-      rcases step with ⟨-, step⟩ | ⟨-, step⟩
-      · peel_bind step as ⟨i1, v1⟩
-        change (Std.bind _ _) = _ at step
-        peel_bind step
-        peel_bind step
-        simp at step
-      · rw [← ControlFlow.done.inj (Result.ok_injective step)]
-    subst k
-    change (Std.bind _ _) = _ at h
-    peel_bind h as ⟨ar1, res⟩
-    change (Std.bind _ _) = _ at h
-    peel_bind h as prev
-    change (Std.bind _ _) = _ at h
-    peel_bind h as terms
-    change (Std.bind _ _) = _ at h
-    peel_bind h as ⟨b, ar2, st1, cur1⟩
-    change (ite _ _ _) = _ at h
-    rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · peel_bind h
-      peel_bind h
-      peel_bind h as b1
-      change (ite _ _ _) = _ at h
-      rw [ite_eq_iff] at h
-      rcases h with ⟨-, h⟩ | ⟨-, h⟩
-      · peel_bind h as l1
-        peel_bind h as v11
-        peel_bind h as now
-        peel_bind h as v12
-        peel_bind h as v13
-        rw [← Result.ok_injective h]
-      · peel_bind h as now
-        peel_bind h as now1
-        peel_bind h as v11
-        peel_bind h as v12
-        rw [← Result.ok_injective h]
-    · rw [← Result.ok_injective h]
-  | Branch step cond taken =>
-    simp only at h
-    peel_bind h as l
-    peel_bind h as v
-    rw [← Result.ok_injective h]
-  | Fails step fails failed =>
-    simp only at h
-    peel_bind h as l
-    peel_bind h as v
-    rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> rw [← Result.ok_injective h]
-  | Gc _ =>
-    peel_bind h
-    peel_bind h
-    peel_bind h as l
-    peel_bind h as b
-    peel_bind h as v
-    peel_bind h as i
-    peel_bind h as prev
-    peel_bind h as now
-    peel_bind h as v1
-    rw [← Result.ok_injective h]
-  | End _ e => simp only at h; rw [← Result.ok_injective h]
-  | Bad x => simp only at h; rw [← Result.ok_injective h]
-
 theorem WalkRun.nextBar {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
@@ -344,15 +260,6 @@ theorem WalkRun.nextBar {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
   | refl => rfl
   | iter _ _ ih => exact ih
   | event _ ht ih => exact (tgt_event_nextBar ht).trans ih
-
-theorem WalkRun.srcStep {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
-    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
-    {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
-    (h : WalkRun s choices x0 ps0 n y ps) : ps.step = ps0.step := by
-  induction h with
-  | refl => rfl
-  | iter _ _ ih => exact ih
-  | event _ ht ih => exact (tgt_event_step ht).trans ih
 
 /-- **The rest of the path's target walk**: from the walk's state `y` (index `i`) to its `End`, whose
 record is the src walk's log. The record at `y` is well formed for `y`'s epoch (`RecOk`). -/
@@ -417,7 +324,8 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) :
     st.epoch.val = y.2.1.epoch.val ∧ st2.epoch.val = st.epoch.val + 1 ∧
-      ar.nodes.val <+: arS0.nodes.val ∧ psS0.next_bar.val = psS0.next_pair.val ∧
+      (ar.nodes.val <+: ar2.nodes.val ∧ ar2.nodes.val <+: arS0.nodes.val) ∧
+      psS0.next_bar.val = psS0.next_pair.val ∧
       (∃ res, psS0.bars.val[psT.bars.val.length]? =
         some { step, op, imm, args, results := res, epoch := st.epoch }) ∧
       ∀ psS, Log psS = Log psS0 →
@@ -473,7 +381,7 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
             exact ⟨m, .event hm ht⟩
       obtain ⟨m, hm⟩ := key _ _ rest (.inr (fun k hk => by cases hk))
       exact (walkRun_grow R gcG (barGrows gcG) hm (.inr (fun k hk => by cases hk))).1
-    refine ⟨hep, h1, g1.trans (g2.trans preE), hnb, ⟨res, ?_⟩, fun psS hl => ⟨?_, ?_, ?_⟩⟩
+    refine ⟨hep, h1, ⟨g1, g2.trans preE⟩, hnb, ⟨res, ?_⟩, fun psS hl => ⟨?_, ?_, ?_⟩⟩
     · rw [show psS0.bars = psE.bars from congrArg (·.1) hlog]
       exact bar_final h5 later
     · intro now hn
@@ -546,7 +454,7 @@ theorem ok_at_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
     rw [hnp]; exact (List.getElem?_eq_some_iff.mp hbar).1
   obtain ⟨okS, preS, hlog, hcur⟩ := src_sync_facts hA hs sy hnb more fin
   obtain ⟨hnow, hat, hal⟩ := hrec psS hlog
-  have pre := pre0.trans preS
+  have pre := (pre0.1.trans pre0.2).trans preS
   obtain ⟨nov, bd, fu⟩ := okS
   obtain ⟨kidsS, wfS⟩ := fu _ (List.prefix_refl _)
   obtain ⟨-, -, -, lb, E, ρ, φ, hc, -, -, lt, ll, vw, -, -, -, evn, -, hP⟩ := coh
