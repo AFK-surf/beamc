@@ -54,15 +54,22 @@ theorem lit_kinds_of_admitted {lits : Slice ssa.LitNode} {atoms : Slice String} 
   · exact lit_kinds_of_admitted_kinds h
   · cases Result.ok_injective h
 
-/-- **The kinds of every literal a `LeaSym` names are covered** in a strictly checked x86-64 run
-(reason 69, `literal_lea_ok`: its literal is admitted). -/
+/-- **The kinds of every literal a `LeaSym` of the selected program names are covered**: what the
+literal lemmas below read of the run's check. The certified build has it from the strict check
+(`litKinds_of_strict`); a CUT build has no literal `LeaSym` (`NoLiteralLeaCut`), so it holds there
+too (`NativeStmtCutX86`). -/
+def LitKindsX86 (st : Stages) : Prop :=
+  ∀ (g : Nat) (mf : mach.PhysMachFunction), st.mach.functions.val[g]? = some mf →
+    ∀ (k : Nat) (d : Std.U8) (lit : Std.U32), mf.ops.val[k]? = some (.LeaSym d (.Literal lit)) →
+      LitKindsCovered (loweredProgram st.optimized st.low) lit.val
+
+/-- **`LitKindsX86`** of a strictly checked x86-64 run (reason 69, `literal_lea_ok`: the literal of
+every literal `LeaSym` is admitted). -/
 theorem litKinds_of_strict {st : Stages} {ctx : Slice U64}
     (hstrict : BeamcCore.MachVerify.mach_verify.linear.check_program_strict st.low .LinuxX86_64
       st.mach ctx = .ok (.Ok ()))
     (lowLits : st.low.literals = st.optimized.literals) :
-    ∀ (g : Nat) (mf : mach.PhysMachFunction), st.mach.functions.val[g]? = some mf → ∀ (k : Nat) (d : Std.U8) (lit : Std.U32),
-      mf.ops.val[k]? = some (.LeaSym d (.Literal lit)) →
-      LitKindsCovered (loweredProgram st.optimized st.low) lit.val := by
+    LitKindsX86 st := by
   intro g mf hmf k d lit hop
   have adm := (Sim.F0.CertBridge.litAdmitted_of_strict hstrict g mf hmf k d lit hop).2
   apply Sim.F0.LitKinds.litKindsCovered_of_ok
@@ -73,32 +80,26 @@ theorem litKinds_of_strict {st : Stages} {ctx : Slice U64}
   exact lit_kinds_of_admitted adm
 
 /-- **Every literal a `LeaSym` names is linked** (`leaSym_instX86`'s `hlinked`). -/
-theorem hlinked_of_run {st : Stages} {ctx : Slice U64} {dataAddr : String → Option (BitVec 64)}
+theorem hlinked_of_run {st : Stages} {dataAddr : String → Option (BitVec 64)}
     {literals : Mem}
-    (hstrict : BeamcCore.MachVerify.mach_verify.linear.check_program_strict st.low .LinuxX86_64
-      st.mach ctx = .ok (.Ok ()))
-    (lowLits : st.low.literals = st.optimized.literals)
+    (kinds : LitKindsX86 st)
     (run : LitSeesOfRun st dataAddr literals) :
     ∀ (g : Nat) (f : mach.PhysMachFunction), st.mach.functions.val[g]? = some f →
       ∀ (k : Nat) d n, f.ops.val[k]? = some (.LeaSym d (.Literal n)) →
         ∃ a, dataAddr (Sim.symRefName st.mach (.Literal n)) = some a := by
   intro g f hf k d n hk
-  obtain ⟨a, ha, -⟩ := run g f hf k d n hk (litKinds_of_strict hstrict lowLits g f hf k d n hk)
+  obtain ⟨a, ha, -⟩ := run g f hf k d n hk (kinds g f hf k d n hk)
   exact ⟨a, ha⟩
 
-/-- **`LitSees` for the x86-64 instance** of a strictly checked run. -/
+/-- **`LitSees` for the x86-64 instance** of a run whose literal kinds are covered (`LitKindsX86`). -/
 theorem litSees_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {addrs} {bootRet : BitVec 64} {literals : Mem}
     {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
-    {ctx : Slice U64}
-    (hstrict : BeamcCore.MachVerify.mach_verify.linear.check_program_strict st.low .LinuxX86_64
-      st.mach ctx = .ok (.Ok ()))
-    (lowLits : st.low.literals = st.optimized.literals)
+    (kinds : LitKindsX86 st)
     (run : LitSeesOfRun st dataAddr literals) :
     LitSees st (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog := by
   intro g mf hmf k d lit hop h sees v hv
-  have kinds := litKinds_of_strict hstrict lowLits g mf hmf k d lit hop
-  obtain ⟨a, ha, repr⟩ := run g mf hmf k d lit hop kinds
+  obtain ⟨a, ha, repr⟩ := run g mf hmf k d lit hop (kinds g mf hmf k d lit hop)
   have hsyms : ((instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.consts g).syms
       (.Literal lit) = a := by
     simp [instX86, x86ConstsOf, x86SymAddrD, ha]

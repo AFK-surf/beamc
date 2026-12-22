@@ -1,3 +1,4 @@
+import BeamcProofs.Top.SelFactsX86
 import BeamcProofs.Top.NativeOpFactsInstX86
 import BeamcProofs.Top.CertifiedSame
 import BeamcProofs.Top.NativeEncodedInX86Cert
@@ -5,13 +6,14 @@ import BeamcProofs.Sim.MachToIsa.VerifyRetAddrX86
 import BeamcProofs.Sim.F0.CertBridgeAssemble
 
 /-!
-# `frame` and `movesJump` of `x86OpFacts_instX86` from the strict check (owner K2)
+# `frame` and `movesJump` of `x86OpFacts_instX86` from `SelFactsX86` (owner K2)
 
 * `mfIn_instX86`: every selected function sits in `instX86`'s program as L1's Bridge reads it
   (`MfIn`: ops, frame size, saved-CSR mask, StackMap roots), by `instX86`'s definition.
-* `frame_instX86`: `FrameOk` at every `FrameEnter` / `FrameExit` (`frameOk_of_strict`).
-* `movesJump_instX86`: a jump's target label is not at the jump's address. The strict check puts a
-  non-`Label` op strictly between a backward jump and its label (`movesJump_of_strict`); such an op
+* `frame_instX86`: `FrameOk` at every `FrameEnter` / `FrameExit` (`SelFactsX86.frameOk`).
+* `movesJump_instX86`: a jump's target label is not at the jump's address. `SelFactsX86.movesJump` puts a
+  non-`Label` op strictly between a backward jump and its label (`movesJump_of_strict` on the
+  certified build); such an op
   has bytes (`MovesEnc`; a frame op's frame is nonzero, `frame_instX86`), and the validated
   addresses are monotone (`encAddr_mono`). A forward jump has bytes itself.
 -/
@@ -113,19 +115,16 @@ theorem funcs_lt_instX86 {st img out w addrs bootRet literals bifOfKey dataAddr}
   | none => rw [hg] at h; cases h
   | some _ => exact (List.getElem?_eq_some_iff.mp hg).1
 
-variable {low : BeamcCore.Mach.lower_rt.LowProgram} {ctx : Slice Std.U64}
-
-/-- **`frame` at the instance** from the strict check. -/
+/-- **`frame` at the instance** from the selected program's structural facts (`SelFactsX86`). -/
 theorem frame_instX86 {st img out w addrs bootRet literals bifOfKey dataAddr}
-    (h : mach_verify.linear.check_program_strict low .LinuxX86_64 st.mach ctx = .ok (.Ok ())) :
+    (sf : General.SelFactsX86 st.mach) :
     ∀ f k fr,
       ((instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some (.FrameEnter fr) ∨
         (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some (.FrameExit fr)) →
       FrameOk (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog
         (fun f => (fnMask st.mach f).val) f fr := by
   intro f k fr hk
-  obtain ⟨h1, h2, h3, h4, h5⟩ := frameOk_of_strict (target := .LinuxX86_64) h
-    (fun g hg => mfIn_instX86 g hg) funcs_lt_instX86 hk
+  obtain ⟨h1, h2, h3, h4, h5⟩ := sf.frameOk (fun g hg => mfIn_instX86 g hg) funcs_lt_instX86 hk
   have hmask : (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.savedCsrMask f =
       (fnMask st.mach f).val := by
     show ((st.mach.functions.val[f]?).map (·.saved_csr_mask.val)).getD 0 = _
@@ -134,9 +133,10 @@ theorem frame_instX86 {st img out w addrs bootRet literals bifOfKey dataAddr}
   rw [hmask] at h3
   exact ⟨h1, h2, h3, h4, h5⟩
 
-/-- **`movesJump` at the instance** from the strict check, the validated layout and `MovesEnc`. -/
+/-- **`movesJump` at the instance** from the selected program's structural facts (`SelFactsX86`),
+the validated layout and `MovesEnc`. -/
 theorem movesJump_instX86 {st img out w addrs bootRet literals bifOfKey dataAddr} {reds rets}
-    (h : mach_verify.linear.check_program_strict low .LinuxX86_64 st.mach ctx = .ok (.Ok ()))
+    (sf : General.SelFactsX86 st.mach)
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (hv : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets)))
     (enc : MovesEnc (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog)
@@ -166,10 +166,10 @@ theorem movesJump_instX86 {st img out w addrs bootRet literals bifOfKey dataAddr
     have hne := enc f ops i op hf hi hnl (by
       rintro fr (rfl | rfl)
       · exact (frame_instX86 (img := img) (out := out) (w := w) (addrs := addrs) (bootRet := bootRet)
-          (literals := literals) (bifOfKey := bifOfKey) (dataAddr := dataAddr) h f i fr
+          (literals := literals) (bifOfKey := bifOfKey) (dataAddr := dataAddr) sf f i fr
           (.inl (by simp [Prog.opAt, hf, hi]))).1
       · exact (frame_instX86 (img := img) (out := out) (w := w) (addrs := addrs) (bootRet := bootRet)
-          (literals := literals) (bifOfKey := bifOfKey) (dataAddr := dataAddr) h f i fr
+          (literals := literals) (bifOfKey := bifOfKey) (dataAddr := dataAddr) sf f i fr
           (.inr (by simp [Prog.opAt, hf, hi]))).1)
     rw [haddr, haddr] at hne
     have := mono i (i + 1) (by omega) (by omega)
@@ -184,8 +184,7 @@ theorem movesJump_instX86 {st img out w addrs bootRet literals bifOfKey dataAddr
   rw [haddr, haddr]
   rcases Nat.lt_trichotomy j k with hjk | rfl | hkj
   · obtain ⟨i, op', hji, hik, hi, hnl⟩ :=
-      movesJump_of_strict (target := .LinuxX86_64) h (fun g hg => mfIn_instX86 g hg)
-        funcs_lt_instX86 hf hk hj hjk
+      sf.movesJump (fun g hg => mfIn_instX86 g hg) funcs_lt_instX86 hf hk hj hjk
     have hs := step i op' hi (fun l e => by subst e; simp [CertCheck.isLabel] at hnl)
     have := mono j i (by omega) (by omega)
     have := mono (i + 1) k (by omega) (by omega)
