@@ -110,10 +110,13 @@ theorem tailLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
     · omega
   -- the machine is at the `FrameExit`
   obtain ⟨hpc, hd⟩ : (T.st k).m.pc = c.pos.val + 3 ∧ d = c.sp := by
-    rcases ha with ⟨-, h⟩ | ⟨-, ⟨-, h1, h2⟩ | ⟨h, -⟩⟩
+    rcases ha with ⟨-, h⟩ | ⟨-, ⟨-, h1, h2⟩ | ⟨h, -⟩⟩ | ⟨⟨-, ⟨_, _, hj⟩, -⟩, -⟩
     · have := h htr; omega
     · exact ⟨h1, h2⟩
     · omega
+    · -- a tail resolver is no `Jcc`
+      obtain ⟨-, _, _, _, _, -, ho, -⟩ := htr
+      rw [ho] at hj; cases hj
   subst hd
   -- the walk's next step is the call's `End`
   obtain ⟨c1, hc1, -, hl, -⟩ := I.get _ _ hstp
@@ -143,7 +146,7 @@ theorem tailLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
   obtain ⟨rsp, rctx, rsv, rlr⟩ := reg c' hc
   have tail : CutWalk.TailAt W c' (T.st (k + 0 + 1)) 0#i64 y' :=
     ⟨htr, .inr ⟨hj2, by show (T.st (k + 1)).m.pc = _; rw [h2, hpc], by simp⟩⟩
-  refine ⟨by show (T.st (k + 1)).func = _; rw [h1, hf], hs, c', 0#i64, hops, hinv, hc2, .inr tail,
+  refine ⟨by show (T.st (k + 1)).func = _; rw [h1, hf], hs, c', 0#i64, hops, hinv, hc2, .inr (.inl tail),
     ?_, ?_, ?_, .inr (.inr tail)⟩
   · show (T.st (k + 1)).m.regs _ = _
     rw [h4 _ rctx (by rw [hf]; exact rsv) rlr]

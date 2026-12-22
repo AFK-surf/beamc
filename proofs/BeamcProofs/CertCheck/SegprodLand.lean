@@ -2,6 +2,8 @@ import BeamcProofs.CertCheck.CutHopTgt
 import BeamcProofs.CertCheck.SegprodLabelPos
 import BeamcProofs.CertCheck.SegprodCont
 import BeamcProofs.CertCheck.SegprodRi
+import BeamcProofs.CertCheck.CovIter
+import BeamcProofs.CertCheck.TailFirst
 import BeamcProofs.Sim.F0.CertPinned
 import BeamcProofs.Sim.MachToIsa.Effects
 
@@ -921,6 +923,34 @@ theorem callLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
   refine ⟨by rw [h2, hfx], h3, h4, h5, h6, ?_⟩
   rw [← hfx]; exact h7
 
+/-- **A silent step is no `Jcc`'s cut edge**: the edge is an `End`, a walk event. -/
+theorem not_edgeStep {W : CutWalk.SegCalls} {ci : Usize} {s : opt_verify.seg.Segment}
+    {choices : Slice U32} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
+    (I : SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 s.steps.val W.arF (W.C ci))
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y y') (hr : y'.2.2.2.2 = true)
+    {c : SegprodTrace.Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some c) :
+    ¬ CutWalk.EdgeStep W c y.2.2.1.step.val := by
+  rintro ⟨hd, -, b, hb, hbk⟩
+  obtain ⟨stp, hstp, -⟩ := CutWalk.iter_silent_next hi hr
+  have hk : stp.kind = .Float ∨ stp.kind = .Stutter ∨ stp.kind = .Join := by
+    have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+    rcases y with ⟨ar, st, cur, ev, run⟩
+    rcases y' with ⟨ar', st', cur', ev', run'⟩
+    simp only at hy hr
+    subst hy hr
+    exact CovIter.iter_run_kind s choices stp hi hstp
+  obtain ⟨c', hc', o, -⟩ := I.get _ _ hstp
+  rw [hc] at hc'
+  cases hc'
+  cases o with
+  | stepped hs _ _ _ => rw [hd] at hs; cases hs
+  | inCall _ hb' same _ =>
+    rw [hb] at hb'
+    cases hb'
+    have e := SegprodTrace.kind_of_skel same.1 (fun _ _ _ h => by rw [hbk] at h; cases h)
+    rw [e, hbk] at hk
+    simp at hk
+
 /-- **P4's selection `TgtSel` from the producer's table**: below `E k` the walk's next step is
 one more of the current call's (`staySel_of`), at `E k` it is another call's, reached from where
 the current call leaves the walk (`moveSel_of`), and the machine lands there (`callLand_of`). `E`'s
@@ -959,15 +989,15 @@ theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
       (∀ j, k.1 < j → j ≤ k.1 + n → ¬ B j) ∧ B (k.1 + n + 1))
     (notail : k.2 < E k.1 → ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ CutWalk.TailRes W c)
     (pin : CutWalk.EntryPin)
-    (diff : k.2 = E k.1 → (∀ c c', W.C ci y.2.2.1.step.val = some c →
+    (diff : y'.2.2.2.2 = true → k.2 = E k.1 → (∀ c c', W.C ci y.2.2.1.step.val = some c →
         W.C ci y'.2.2.1.step.val = some c' → c' ≠ c) ∨
       ((∃ c, W.C ci y.2.2.1.step.val = some c ∧ CutWalk.TailRes W c) ∧
         CutWalk.TailLand X W pin ci y y' (T.st k.1) (T.st k'.1))) :
     CutWalk.TgtSel X W T E pin ci k k' y y' := by
   intro hr
-  refine ⟨fun hlt => ⟨CutWalk.staySel_of I hi hr (hnx hr) (same hlt), notail hlt⟩,
-    fun heq => ?_⟩
-  rcases diff heq with dne | tl
+  refine ⟨fun hlt => ⟨CutWalk.staySel_of I hi hr (hnx hr) (same hlt),
+    fun c hc => ⟨notail hlt c hc, not_edgeStep I hi hr hc⟩⟩, fun heq => ?_⟩
+  rcases diff hr heq with dne | tl
   swap
   · exact .inr tl
   have ms := CutWalk.moveSel_of I hi hr (hnx hr) dne
