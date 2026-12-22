@@ -422,7 +422,7 @@ fn make_fun_does_nothing_else() {
 }
 
 /// `RowSem.applyFun`: a closure, too many arguments and captures, a wrong arity, no fun; an export fun of
-/// another arity.
+/// another arity, of its own (`resolveMfa`: with an entry, and with none), and of a builtin.
 #[test]
 fn apply_fun_does_nothing_else() {
     in_a_process_alone("rt_calls::tests::apply_fun_does_nothing_else", |p| {
@@ -442,6 +442,17 @@ fn apply_fun_does_nothing_else() {
         assert!(raised(p).1.starts_with("{badarity,"));
         assert_eq!(quiet(p, "ApplyFun", apply, [Eterm::small(7).0, 1, 0], &[], &[]), 0);
         assert_eq!(raised(p), (abi::EXC_ERROR, "{badfun,7}".into()));
+        exports::register_export(crate::atom!("lists"), crate::atom!("map"), 2, 0x3000);
+        for _ in 0..2 {
+            assert_eq!(quiet(p, "ApplyFun", apply, [export.0, 2, 0], &[], &[]), 0x3000);
+        }
+        let none = heap::make_export(p, crate::atom!("lists"), crate::atom!("map"), 3);
+        assert_eq!(quiet(p, "ApplyFun", apply, [none.0, 3, 0], &[], &[]), 0);
+        assert_eq!(raised(p), (abi::EXC_ERROR, "undef".into()));
+        let exit = heap::make_export(p, crate::atom!("erlang"), crate::atom!("exit"), 1);
+        p.set_x(0, Eterm::small(6));
+        assert_eq!(quiet(p, "ApplyFun", apply, [exit.0, 1, 0], &[Event::Builtin("erlang:exit/1".into())], &[]), 0);
+        assert_eq!(raised(p), (abi::EXC_EXIT, "6".into()));
     });
 }
 
@@ -1009,6 +1020,70 @@ fn a_pending_exit_stays() {
         }
         assert_eq!(p.pending_exit.take().unwrap().term, crate::atom!("killed"));
         raised(p);
+    });
+}
+
+/// `ArrivalsOk.exitFetched`: an exit signal that ends the process is what the next fetch makes pending, with its
+/// reason, whichever way it came; a message sent before it is taken, one that comes after it is not. (Not
+/// here: signals of another node.)
+#[test]
+fn an_exit_that_has_arrived_is_what_the_next_fetch_brings() {
+    use crate::mailbox::ExitKind::{Alias, Direct, Link, PortClosed};
+    in_a_process_alone("rt_calls::tests::an_exit_that_has_arrived_is_what_the_next_fetch_brings", |p| {
+        let other = furnish(p);
+        let me = scheduler::lookup(p.id).unwrap();
+        scheduler::alias(p, false, false);
+        let alias = p.aliases.last().unwrap().0;
+        let (peer, port) = (Eterm::from_pid(990_001), Eterm::from_port(990_002));
+        let direct = |kill_self_on_normal| Direct { kill_self_on_normal };
+        let boom = heap::make_tuple(p, &[crate::atom!("boom"), Eterm::small(1)]);
+        let (kill, killed, own) = (Eterm::KILL, "killed", p.pid());
+        let mut check = |trap: bool, from: Eterm, reason: Eterm, kind: crate::mailbox::ExitKind, want: Option<&str>| {
+            let linked = matches!(kind, Link | PortClosed);
+            if linked {
+                p.add_link(from, None);
+            }
+            p.trap_exit = trap;
+            let push = |signal| scheduler::push_signal(&me, signal, false);
+            push(Signal::Msg(OwnedTerm::immediate(Eterm::small(1))));
+            push(Signal::Exit { from, reason: OwnedTerm::copy_of(reason), kind });
+            push(Signal::Msg(OwnedTerm::immediate(Eterm::small(2))));
+            push(Signal::Exit { from: other, reason: OwnedTerm::immediate(crate::atom!("second")), kind: direct(false) });
+            push(Signal::Msg(OwnedTerm::immediate(Eterm::small(3))));
+            let ((), seen) = observe(p, scheduler::fetch_signals);
+            assert_eq!(seen.events, []);
+            assert_eq!(seen.changed.contains(&"links"), linked, "{:?}", seen.changed);
+            let pending = p.pending_exit.take().map(|exit| show(exit.term));
+            let messages: Vec<_> = p.mbox.terms().map(show).collect();
+            clear_signals(p);
+            // Where the first does not end the process it is ignored or, trapping exits, a message; the second is
+            // then the one that does, or a message too.
+            match (want, trap) {
+                (Some(want), false) => assert_eq!((pending.as_deref(), messages.len()), (Some(want), 1)),
+                // (The second exit still becomes a message here, which no process sees in OTP.)
+                (Some(want), true) => assert_eq!((pending.as_deref(), messages[0].as_str()), (Some(want), "1")),
+                (None, false) => assert_eq!((pending.as_deref(), messages.len()), (Some("second"), 2)),
+                (None, true) => assert_eq!((pending, messages.len()), (None, 5)),
+            }
+        };
+        let to_alias = || Alias { id: alias, priority: false };
+        check(false, peer, boom, Link, Some("{boom,1}"));
+        check(false, peer, kill, Link, Some("kill")); // a link hands `kill` on as any reason
+        check(false, port, boom, Link, Some("{boom,1}"));
+        check(false, port, boom, PortClosed, Some("{boom,1}"));
+        check(false, peer, boom, direct(false), Some("{boom,1}"));
+        check(false, own, Eterm::NORMAL, direct(true), Some("normal"));
+        check(false, peer, boom, to_alias(), Some("{boom,1}"));
+        for trap in [false, true] {
+            check(trap, peer, kill, direct(false), Some(killed));
+            check(trap, peer, kill, to_alias(), Some(killed));
+        }
+        check(false, peer, Eterm::NORMAL, Link, None);
+        check(false, peer, Eterm::NORMAL, direct(false), None);
+        for kind in [Link, direct(false), direct(true), to_alias()] {
+            check(true, peer, boom, kind, None);
+        }
+        check(true, peer, kill, Link, None); // and to one that traps exits it is a message like any
     });
 }
 

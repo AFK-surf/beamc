@@ -1511,7 +1511,7 @@ def c24_check(callee, pre, post, stats, fail):
 # The clauses a `probe:` verdict of hv_probe.py cites, and B1 and C34: a failure of one is red in
 # report mode too (`hv_probe.py --check` refuses a verdict that cites another clause). A class marked v2 is a change its row
 # allows and the probe does not follow (C5: an x register of a collecting row), never red.
-GATED = frozenset("B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C29 C30 C31 C33 C34 F1".split())
+GATED = frozenset("B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C28 C29 C30 C31 C33 C34 F1".split())
 
 # What a clause of GATED counts when it compared a call, and when it could not: on a run that is there to
 # measure it (sfrows, `--entity-rows`) the first must not be 0 and the second must be. The others a verdict
@@ -1528,6 +1528,7 @@ OBSERVED = {
     "C24": (("c24",), ()),
     "C26": (("c26-packed", "c26-checked"), ("c26-undecided", "c26-packed-none-undecided", "c26-none-undecided",
                                               "c26-packed-export-args-undecided")),
+    "C28": (("c28",), ("c28-undecided",)),
 }
 
 def not_observed(stats, counted=True):
