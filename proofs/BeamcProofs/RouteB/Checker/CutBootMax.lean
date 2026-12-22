@@ -21,8 +21,8 @@ The fixture's checker `Abi` (`BeamcProofs.CertCheck.Witness.abi`: `arg_locs = [R
 the hand-written one of `Witness.lean`, **not** what `cut_abi` returns for `max` (`cut_abi` sets
 `stack_hi = 8` on every target, which is ENTRY-STACK-WINDOW's `hhi` false on AArch64, and gives the
 arch's argument registers). So this shows the premises of `bootAt_cut` are jointly satisfiable, not
-that they hold of a production run. What is left are the run's boot facts (`MachEv.Init`, `BootOk`,
-`youngLo ≤ heapReg`), which a loaded image supplies: `bootAt_max` states the conclusion from those
+that they hold of a production run. What is left are the run's boot facts (`MachEv.Init`, `BootOk`),
+which a loaded image supplies: `bootAt_max` states the conclusion from those
 alone. The real object (hello88) has no certified image in Lean (the only one is F0's); its half is
 the row `CUTWALK-INV0-REAL-WITNESS`.
 -/
@@ -123,7 +123,7 @@ theorem entryAbi_max (runtime : Runtime World) (prog : BeamcProofs.Sim.MachEv.Pr
   litTerms := by intro n x h; cases h
 
 /-- **Rule 12 on `max`** (AArch64): from the run's boot facts alone (`Init`, `BootOk` of the
-arguments `a`, `b`, `youngLo ≤ heapReg`), the boot state is related to `max a b`'s initial state at the
+arguments `a`, `b`), the boot state is related to `max a b`'s initial state at the
 entry cut. -/
 theorem bootAt_max (runtime : Runtime World) (prog : BeamcProofs.Sim.MachEv.Prog)
     (tbl : BeamcProofs.Sim.MachEv.AbiTable World) {paths : List CPath} {M : Nat}
@@ -134,7 +134,6 @@ theorem bootAt_max (runtime : Runtime World) (prog : BeamcProofs.Sim.MachEv.Prog
     {process : Process World} {a b : _root_.Int64}
     (boot : BeamcProofs.Sim.F0.BootOk BeamcProofs.Sim.MachEv.Arch.a64
       BeamcProofs.Sim.F0.AbiWitness.abiReal prog runtime s0 fcMax process [.i64 a, .i64 b])
-    (hyh : s0.proc.youngLo.toNat ≤ (s0.m.regs BeamcProofs.Sim.MachEv.Arch.a64.heapReg).toNat)
     {T : MTrace (Xa runtime prog tbl) BeamcProofs.Sim.F0.AbiWitness.abiReal} {B Cut : Nat → Prop}
     {E : Nat → Nat} {W : SegCalls}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
@@ -148,6 +147,6 @@ theorem bootAt_max (runtime : Runtime World) (prog : BeamcProofs.Sim.MachEv.Prog
   have hra : (Xa runtime prog tbl).arch.raPush ≤ 8 := by simp [Xa, BeamcProofs.CertCheck.BootMax.XmaxW, BeamcProofs.CertCheck.BootMax.Xmax, BeamcProofs.CertCheck.Witness.abi, BeamcProofs.CertCheck.Witness.maxCert, BeamcProofs.CertCheck.Witness.vec, BeamcProofs.Sim.MachEv.Arch.a64]
   exact bootAt_cut (X := Xa runtime prog tbl) acc rfl init hT (fcLink_max runtime prog tbl)
     (entryAbi_max runtime prog tbl) boot (BeamcProofs.CertCheck.BootMax.maxSafe runtime process a b)
-    (entryRegions_real init hyh hlo0 hhi hra)
+    (entryRegions_real init hlo0 hhi hra)
 
 end BeamcProofs.RouteB.Checker.CutBootMax

@@ -42,7 +42,7 @@ if mode == '--check':
     proved = [who for _, st, who, _ in rows if st == 'proved']
     if proved:
         mods = ['BeamcProofs.RouteB.Checker.CutCompose', 'BeamcProofs.RouteB.Checker.CutStepGlue',
-                'BeamcProofs.RouteB.Checker.CutPathsOf']
+                'BeamcProofs.RouteB.Checker.CutPathsOf', 'BeamcProofs.RouteB.Checker.CutWholeBoot']
         chk = os.path.join(proofs, '.cutPremisesCheck.lean')
         open(chk, 'w').write(''.join(f'import {m}\n' for m in mods) +
             'open BeamcProofs.RouteB.Checker\n' + ''.join(f'#check @{p}\n' for p in proved))

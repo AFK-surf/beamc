@@ -5,7 +5,7 @@ import BeamcProofs.Top.NativeBootX86
 # Rule 12 at the native x86-64 boot (BOOT-CTX-ARGS-REPR, BOOT-HEAP-TOP's `hyh`, G7)
 
 `CutBoot.bootAt_cut_ctx` takes `BootCtxArgs` (argument `j ≥ |cArgs|` in the boot state's `ctx`
-x-register word `j - |cArgs|`) beside `BootOk`, and `CutBoot.entryRegions_real` takes `hyh`
+x-register word `j - |cArgs|`) beside `BootOk`, and `BootRegion.entry_regionFacts_heapReg` takes `hyh`
 (`youngLo ≤ heapReg` at the boot state). This file derives both at the state the runtime enters
 compiled code with on x86-64 (`Top.x86BootState`: G1's `BootEnteredCore` after the x-entry stub):
 
@@ -33,7 +33,7 @@ open BeamcProofs.RouteB.Checker.CutBoot
 variable {W : Type}
 
 /-- **`hyh` at the x86-64 boot** (BOOT-HEAP-TOP): `youngLo ≤ heapReg` at `x86BootState`, the premise
-of `CutBoot.entryRegions_real` / `BootRegion.entry_regionFacts_heapReg`. -/
+of `BootRegion.entry_regionFacts_heapReg` (`CutBoot.entryRegions_real` reads it off `Init`). -/
 theorem x86BootState_youngHp {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
     {args : List FullVal} {process : Process W} {x : BeamcProofs.Sim.X86St} {proc : Proc W}
     {lo top : BitVec 64}
@@ -52,6 +52,26 @@ theorem bootCtxArgs_of_fits {arch : Arch} {abi : Abi} {prog : Prog} {s0 : State 
   intro j id v _ hj hv
   have : j < args.length := (List.getElem?_eq_some_iff.mp hv).1
   omega
+
+/-- **`BootCtxArgs` from `BootOk`** (BOOT-ARGS-CTXWORDS): `BootOk.argsRepr` gives every argument
+at its `argWord`, which past the argument registers is the `ctx` x-register word for the first
+`xRegs` arguments there; so a call with at most `|cArgs| + xRegs` arguments has its `ctx`-word
+arguments represented. -/
+theorem bootCtxArgs_of_bootOk {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W} {s0 : State W}
+    {fc : BeamcProofs.Sim.MachRel.FuncCert} {process : Process W} {args : List FullVal}
+    (boot : BeamcProofs.Sim.F0.BootOk arch abi prog runtime s0 fc process args)
+    (hfit : args.length ≤ arch.cArgs.length + abi.xRegs) :
+    BootCtxArgs arch abi prog s0 fc args := by
+  intro j id v hid hj hv
+  have hjl : j < args.length := (List.getElem?_eq_some_iff.mp hv).1
+  obtain ⟨ty, hty, hrep⟩ := boot.argsRepr j id v hid hv
+  refine ⟨ty, hty, ?_⟩
+  have hn : arch.cArgs[j]? = none := List.getElem?_eq_none hj
+  have hw : argWord arch abi s0 j = ctxWord abi s0 (.xReg (j - arch.cArgs.length)) := by
+    simp only [argWord, hn]
+    exact xWord_lt (by omega)
+  rw [hw] at hrep
+  exact hrep
 
 /-- **`BootCtxArgs` at the x86-64 boot** (BOOT-CTX-ARGS-REPR): at `x86BootState`, for the native
 boot's calls (`hfit`, the `exports` premise of `nativeMachEvConcl_x86_of`; NARROW (2)). -/
