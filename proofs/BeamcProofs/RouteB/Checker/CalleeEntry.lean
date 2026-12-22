@@ -112,8 +112,9 @@ theorem kept_of_edge {s t : State W} (hfr : t.frames = frameOf arch s :: s.frame
   · rw [← regs r (.inl hr)]
     simp [homeCsr, frameLoc, youngerFrames, ten, State.read]
 
-/-- Two words apart are far. -/
-theorem far_of_apart {a b : BitVec 64} (h : b.toNat + 8 ≤ a.toNat ∨ a.toNat + 8 ≤ b.toNat) :
+/-- Two words apart, neither wrapping around the address space, are far. -/
+theorem far_of_apart {a b : BitVec 64} (ha : a.toNat + 8 ≤ 2 ^ 64) (hb : b.toNat + 8 ≤ 2 ^ 64)
+    (h : b.toNat + 8 ≤ a.toNat ∨ a.toNat + 8 ≤ b.toNat) :
     Far b a := by
   unfold Far
   rw [BitVec.toNat_sub]
@@ -145,9 +146,9 @@ theorem kept_callFunc {s : State W} {f : Nat} {m' : MState} (sen : s.entered = t
     let ⟨a, b, c⟩ := regsOk r h; hregs r a b c
   obtain ⟨hh, hy, hc, -⟩ := sep
   -- a word apart from `[SP - 8, SP)` is kept
-  have keep : ∀ b : BitVec 64, (b.toNat + 8 ≤ s.stackLo.toNat ∨
+  have keep : ∀ b : BitVec 64, b.toNat + 8 ≤ 2 ^ 64 → (b.toNat + 8 ≤ s.stackLo.toNat ∨
       (s.m.regs arch.spReg).toNat ≤ b.toNat) → m'.mem.read64 b = s.m.mem.read64 b := by
-    intro b hb
+    intro b nw hb
     cases hr : arch.raReg with
     | some r => rw [hr] at hmem; rw [hmem.2]
     | none =>
@@ -155,18 +156,23 @@ theorem kept_callFunc {s : State W} {f : Nat} {m' : MState} (sen : s.entered = t
       have h8 := push hr
       simp only at hmem
       rw [hmem]
-      refine read64_write64_far _ _ _ _ (far_of_apart ?_)
-      rw [BitVec.toNat_sub, h8, BitVec.toNat_ofNat]
+      have hsub : (s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush).toNat + 8 =
+          (s.m.regs arch.spReg).toNat := by
+        rw [h8] at room ⊢
+        rw [BitVec.toNat_sub, BitVec.toNat_ofNat]
+        have := (s.m.regs arch.spReg).isLt
+        omega
       have := (s.m.regs arch.spReg).isLt
+      refine read64_write64_far _ _ _ _ (far_of_apart (by omega) nw ?_)
       omega
   have hlim : ctxWord abi { s with
       m := m', func := f, entered := false,
       frames := ⟨s.func, s.m.pc + 1, m'.regs arch.spReg⟩ :: s.frames } .stackLimit =
       ctxWord abi s .stackLimit := by
-    refine keep _ ?_
+    refine keep _ (hc .stackLimit trivial).1 ?_
     rcases (hc .stackLimit trivial).2.2 with h | h
     · exact .inl h
-    · exact .inr (by omega)
+    · exact .inr (le_trans top h)
   refine kept_of_edge (by simp [frameOf, hsp]) rfl hsp sen rfl
     (fun r h => hreg r (h.elim .inl fun h => .inr (h.elim .inl fun h => .inr (.inr h)))) ?_
     (fun a ha _ => ?_) (fun i x b hi hx hl => ?_) (fun h => ?_)
@@ -179,7 +185,8 @@ theorem kept_callFunc {s : State W} {f : Nat} {m' : MState} (sen : s.entered = t
       have h8 := push hr
       have hsub : (s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush).toNat + 8 =
           (s.m.regs arch.spReg).toNat := by
-        rw [BitVec.toNat_sub, h8, BitVec.toNat_ofNat]
+        rw [h8] at room ⊢
+        rw [BitVec.toNat_sub, BitVec.toNat_ofNat]
         have := (s.m.regs arch.spReg).isLt
         omega
       have := (s.m.regs arch.spReg).isLt
@@ -188,8 +195,12 @@ theorem kept_callFunc {s : State W} {f : Nat} {m' : MState} (sen : s.entered = t
       · exact .inl (by omega)
       · exact .inr (by omega)
   · have hlt : a < 2 ^ 64 := by have := s.stackTop.isLt; have := ha.2; omega
-    exact keep _ (.inr (by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact ha.1))
-  · exact keep _ (.inr (slotsIn i x b hi hx hl).1)
+    have e : (BitVec.ofNat 64 a).toNat = a := by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]
+    have := s.stackTop.isLt
+    exact keep _ (by rw [e]; have := ha.2; omega) (.inr (by rw [e]; exact ha.1))
+  · have h := slotsIn i x b hi hx hl
+    have := s.stackTop.isLt
+    exact keep _ (by have := h.2; omega) (.inr h.1)
   · exact ⟨rfl, by rw [hlim]; exact h, by rw [hlim]⟩
 
 end BeamcProofs.RouteB.Checker.CalleeEntry
