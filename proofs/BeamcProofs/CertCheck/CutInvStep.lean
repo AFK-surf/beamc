@@ -107,10 +107,10 @@ structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : Bea
   (BAR-RES-NEW, owner LV, RULES.md; the StepHop prover has `psT` from `TgtAt`) and not for an
   arbitrary record. -/
   coh : ∀ vn npin entryCsr sp ctx,
-    BeamcProofs.CertCheck.Walk.CohAtF Zn (Reads.ofState σt.m)
+    BeamcProofs.CertCheck.Walk.CohAtF Zn (Reads.ofState (seen X W ci σt y).m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) cm ma vn npin lits entryCsr sp ctx
       (y.1, y.2.1) →
-    ∃ Zn' npin', BeamcProofs.CertCheck.Walk.CohAtF Zn' (Reads.ofState σt'.m)
+    ∃ Zn' npin', BeamcProofs.CertCheck.Walk.CohAtF Zn' (Reads.ofState (seen X W ci σt' y').m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') cm ma vn npin' lits entryCsr sp ctx
       (y'.1, y'.2.1) ∧ ∀ x, BeamcProofs.CertCheck.PendPin.Pend psT x → npin' x = npin x
   /-- **The hop moves the machine position** (`TgtPc`, SEGPROD, for the producer's calls `W`): from

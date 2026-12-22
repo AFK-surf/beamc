@@ -157,7 +157,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
     exact hcsr' r (entryCsr r) (by rw [hcsr])
   obtain ⟨npin, hcoF, hpp⟩ := lift pi Zn lits _ E' ρ' φ' (startP env rd lits bf br tr) hco' hcsrE (hsp'.trans hsp)
     (hctx'.trans hctx) (by rw [hvw', hvw]; exact hview)
-  refine ⟨Zn, E'.valNode, npin, hcoF, hpp, hpf, ?_, htpc⟩
+  refine ⟨Zn, E'.valNode, npin, (by rw [seen_zero (by first | rfl | simp)]; exact hcoF), hpp, hpf, ?_, htpc⟩
   intro arS0 psS0 wS0 hs
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
     tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, hsr', hpr', htr', hbf', hloop, hmem, hh1,

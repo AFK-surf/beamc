@@ -470,6 +470,7 @@ noncomputable def cutCtxOf (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
   arch := E.arch
   prog := E.prog
   tbl := E.tbl
+  mabi := BeamcProofs.Sim.F0.AbiWitness.abiReal
   litAddr := E.litAddr
 
 /-- The function record of a lowered function on the CUT build: its module and base as `certOf`
