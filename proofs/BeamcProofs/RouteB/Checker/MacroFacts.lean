@@ -69,7 +69,14 @@ def Settles (F : ∀ τ : Traj (edgeW P mabi) s0, Followed P mabi σ0 τ) : Prop
 theorem b_of_afterWindow {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 τ} (h : FollowedAt F)
     {i : Nat} (hr : MacroBounds.Resolved P τ.st i) : F.B (i + 4) := by
   rw [h.bounds]
-  exact .inr (.inr (.inl ⟨i, rfl, hr⟩))
+  exact .inr (.inr (.inl ⟨i, hr, .inl rfl⟩))
+
+/-- A tail call's resolver has a boundary at the `FrameExit` too. -/
+theorem b_of_tailWindow {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 τ} (h : FollowedAt F)
+    {i : Nat} (hr : MacroBounds.Resolved P τ.st i) (ht : MacroBounds.AtTailResolver P (τ.st i)) :
+    F.B (i + 3) := by
+  rw [h.bounds]
+  exact .inr (.inr (.inl ⟨i, hr, .inr ⟨rfl, ht⟩⟩))
 
 /-- **Between boundaries a run has emitted nothing, or is inside a resolver's call.** -/
 theorem quiet_or_window {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 τ} (h : MacroFacts F)
@@ -89,7 +96,9 @@ theorem quiet_or_window {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 �
         rcases h.emit (k + d) (hin.le (by omega)) hne with hB | hr
         · exact hl.2.2 (k + d + 1) (by omega) (by omega) hB
         · by_cases hlt : j < k + d + 4
-          · exact hw ⟨k + d, by omega, hlt, hr⟩
+          · refine hw ⟨k + d, by omega, hlt, hr, fun ht => ?_⟩
+            by_contra hge
+            exact hl.2.2 (k + d + 3) (by omega) (by omega) (b_of_tailWindow h.followed hr ht)
           · exact hl.2.2 (k + d + 4) (by omega) (by omega) (b_of_afterWindow h.followed hr)
       have h1 := ih (by omega)
       unfold Quiet at h1 ⊢

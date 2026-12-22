@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.CalleeFrame
 import BeamcProofs.RouteB.Checker.CalleeRun
+import BeamcProofs.Sim.OffKeep
 
 /-!
 # `Kept` across a return (`CUT-P-CALLEE`'s `exit` and `call`; P1)
@@ -76,13 +77,67 @@ theorem kept_call (hc : row.collects = true) (noW : ∀ m, row.writtenSlots m = 
       (stack_callBack (fun f hf _ => ctxApart_of_sep sep lo f hf) noW h.frames sup hsp g.inT g.own
         g.save sft cb))
 
+/-- A byte of a word read. -/
+theorem byte_of_read64 (m : Memory) (p : BitVec 64) {i : Nat} (hi : i < 8) :
+    (m.read64 p).extractLsb' (8 * i) 8 = m (p + BitVec.ofNat 64 i) := by
+  unfold BeamcProofs.Sim.Memory.read64
+  generalize hb0 : m p = b0
+  generalize hb1 : m (p + 1) = b1
+  generalize hb2 : m (p + 2) = b2
+  generalize hb3 : m (p + 3) = b3
+  generalize hb4 : m (p + 4) = b4
+  generalize hb5 : m (p + 5) = b5
+  generalize hb6 : m (p + 6) = b6
+  generalize hb7 : m (p + 7) = b7
+  interval_cases i
+  · rw [show p + BitVec.ofNat 64 0 = p by simp, hb0]
+    apply BitVec.eq_of_getLsbD_eq; intro j hj
+    interval_cases j <;> simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append] <;> simp
+  · rw [show BitVec.ofNat 64 1 = 1 by rfl, hb1]
+    apply BitVec.eq_of_getLsbD_eq; intro j hj
+    interval_cases j <;> simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append] <;> simp
+  · rw [show BitVec.ofNat 64 2 = 2 by rfl, hb2]
+    apply BitVec.eq_of_getLsbD_eq; intro j hj
+    interval_cases j <;> simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append] <;> simp
+  · rw [show BitVec.ofNat 64 3 = 3 by rfl, hb3]
+    apply BitVec.eq_of_getLsbD_eq; intro j hj
+    interval_cases j <;> simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append] <;> simp
+  · rw [show BitVec.ofNat 64 4 = 4 by rfl, hb4]
+    apply BitVec.eq_of_getLsbD_eq; intro j hj
+    interval_cases j <;> simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append] <;> simp
+  · rw [show BitVec.ofNat 64 5 = 5 by rfl, hb5]
+    apply BitVec.eq_of_getLsbD_eq; intro j hj
+    interval_cases j <;> simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append] <;> simp
+  · rw [show BitVec.ofNat 64 6 = 6 by rfl, hb6]
+    apply BitVec.eq_of_getLsbD_eq; intro j hj
+    interval_cases j <;> simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append] <;> simp
+  · rw [show BitVec.ofNat 64 7 = 7 by rfl, hb7]
+    apply BitVec.eq_of_getLsbD_eq; intro j hj
+    interval_cases j <;> simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append] <;> simp
+
+/-- Two memories with the same aligned words on `[lo, hi)`, both ends 8-aligned, have the same words
+there, aligned or not. -/
+theorem read64_of_aligned {m m' : Memory} {lo hi : Nat} (h64 : hi ≤ 2 ^ 64) (lo8 : lo % 8 = 0)
+    (hi8 : hi % 8 = 0)
+    (word : ∀ a, lo ≤ a → a + 8 ≤ hi → a % 8 = 0 →
+      m'.read64 (BitVec.ofNat 64 a) = m.read64 (BitVec.ofNat 64 a))
+    {b : Nat} (h1 : lo ≤ b) (h2 : b + 8 ≤ hi) :
+    m'.read64 (BitVec.ofNat 64 b) = m.read64 (BitVec.ofNat 64 b) := by
+  refine read64_congr fun i hi' => ?_
+  have e : BitVec.ofNat 64 b + BitVec.ofNat 64 i =
+      BitVec.ofNat 64 (b + i - (b + i) % 8) + BitVec.ofNat 64 ((b + i) % 8) := by
+    rw [← BitVec.ofNat_add, ← BitVec.ofNat_add]
+    congr 1; omega
+  have hj : (b + i) % 8 < 8 := Nat.mod_lt _ (by decide)
+  rw [e, ← byte_of_read64 m' _ hj, ← byte_of_read64 m _ hj,
+    word (b + i - (b + i) % 8) (by omega) (by omega) (by omega)]
+
 /-- **`call` for a row that does not collect** (a runtime call): the stack and every representation
 are kept, so the caller's roots, all slots (`FrameCert.noRegs`), read the same. Its `CallBack` does
-not speak of the process parts (`procs`: from `RowSat`) and only of aligned words (`slot8`: a
-StackMap slot is 8-aligned). -/
+not speak of the process parts (`procs`: from `RowSat`), and of the stack only its aligned words; a
+StackMap slot, which no check aligns, lies in a frame whose ends are aligned (`read64_of_aligned`). -/
 theorem kept_call_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots m = [])
     (lay : SaveLayout arch) (c : FrameCert arch prog)
-    (slot8 : ∀ g p rs, prog.stackRoots g p = some rs → ∀ off, FLoc.slot off ∈ rs → off % 8 = 0)
     {s t t' : MachEv.State World} (chain : ChainUp arch prog s)
     (h : Kept arch abi prog s t) (at_ : AtCall arch prog s t)
     (cb : CallBack arch abi prog row t t') (sl : StackLim abi t t')
@@ -125,45 +180,49 @@ theorem kept_call_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots 
     cases x with
     | reg r => exact (noRegRoot_of c s i r hx).elim
     | slot off =>
-      -- the root's address: the caller level's body SP plus the offset, in the caller's live stack
-      obtain ⟨b, hb, hin, hb8⟩ : ∃ b, lvlLoc arch prog t 1 i (.slot off) = .slot b ∧
-          InStack arch s b.toNat ∧ b.toNat % 8 = 0 := by
+      -- the root's address `b`: the caller level's body SP plus the offset, in that level's frame
+      obtain ⟨b, hi', hb, h1b, h2b, hi8, htop⟩ : ∃ (b : BitVec 64) (hi' : Nat),
+          lvlLoc arch prog t 1 i (.slot off) = .slot b ∧ (s.m.regs arch.spReg).toNat ≤ b.toNat ∧
+          b.toNat + 8 ≤ hi' ∧ hi' % 8 = 0 ∧ hi' ≤ s.stackTop.toNat := by
         cases i with
         | zero =>
-          have hin := curRoots_of c chain off hx
-          refine ⟨s.m.regs arch.spReg + BitVec.ofNat 64 off, ?_, ?_, ?_⟩
-          · simp [lvlLoc, frameLoc, h.frames, frameOf, BitVec.sub_add_cancel]
-          · unfold InStack; rw [toNat_add_ofNat (by omega)]; omega
-          · have o8 : off % 8 = 0 := by
-              cases hrs : prog.stackRoots s.func (s.m.pc + 1) with
-              | none => simp [rowAt, hrs] at hx
-              | some rs => exact slot8 _ _ rs hrs off (by simpa [rowAt, hrs] using hx)
-            have := chain.1
-            rw [toNat_add_ofNat (by omega)]; omega
+          have le := chain_le chain.2
+          have f8 := c.frame8 s.func
+          have al := chain.1
+          cases hrs : prog.stackRoots s.func (s.m.pc + 1) with
+          | none => simp [rowAt, hrs] at hx
+          | some rs =>
+            have sz := c.slots _ _ rs hrs _ (by simpa [rowAt, hrs] using hx) off rfl
+            refine ⟨s.m.regs arch.spReg + BitVec.ofNat 64 off,
+              (s.m.regs arch.spReg).toNat + prog.frameSize s.func, ?_, ?_, ?_, by omega, by omega⟩
+            · simp [lvlLoc, frameLoc, h.frames, frameOf, BitVec.sub_add_cancel]
+            · rw [toNat_add_ofNat (by omega)]; omega
+            · rw [toNat_add_ofNat (by omega)]; omega
         | succ j =>
           obtain ⟨fr, hj⟩ : ∃ fr, s.frames[j]? = some fr :=
             ⟨_, List.getElem?_eq_getElem (by omega)⟩
           have hx' : FLoc.slot off ∈ (prog.stackRoots fr.func fr.retOp).getD [] := by
             simpa [rowAt, hj] using hx
-          have hin : InStack arch s
-              (fr.sp + BitVec.ofNat 64 arch.raPush + BitVec.ofNat 64 off).toNat :=
-            callerRoots_of lay c chain (fr, j) (List.mem_zipIdx_iff_getElem?.mpr hj)
-            (.slot off) hx' _ rfl
           obtain ⟨m1, m2⟩ := chain_mem chain.2 fr (List.mem_of_getElem? hj)
-          have f8 := chain_mem8 lay c (by have := chain.1; have := c.frame8 s.func; omega) chain.2 fr
+          have al := chain_mem8 lay c (by have := chain.1; have := c.frame8 s.func; omega) chain.2 fr
             (List.mem_of_getElem? hj)
+          have f8 := c.frame8 fr.func
           cases hrs : prog.stackRoots fr.func fr.retOp with
           | none => rw [hrs] at hx'; simp at hx'
           | some rs =>
             have hm : FLoc.slot off ∈ rs := by rw [hrs] at hx'; simpa using hx'
-            have o8 := slot8 _ _ rs hrs off hm
             have sz := c.slots _ _ rs hrs _ hm off rfl
-            refine ⟨fr.sp + BitVec.ofNat 64 arch.raPush + BitVec.ofNat 64 off, ?_, hin, ?_⟩
+            refine ⟨fr.sp + BitVec.ofNat 64 arch.raPush + BitVec.ofNat 64 off,
+              fr.sp.toNat + arch.raPush + prog.frameSize fr.func, ?_, ?_, ?_, by omega, m2⟩
             · simp [lvlLoc, frameLoc, h.frames, hj]
             · rw [toNat_add_ofNat (by rw [toNat_add_ofNat (by omega)]; omega),
                 toNat_add_ofNat (by omega)]
               omega
-      have w := word b.toNat hin hb8
+            · rw [toNat_add_ofNat (by rw [toNat_add_ofNat (by omega)]; omega),
+                toNat_add_ofNat (by omega)]
+              omega
+      have w := read64_of_aligned (m := t.m.mem) (m' := t'.m.mem) (by omega) chain.1 hi8
+        (fun a ha1 ha2 ha8 => word a ⟨ha1, by omega⟩ ha8) h1b h2b
       rw [BitVec.ofNat_toNat, BitVec.setWidth_eq] at w
       rw [hb] at h1 ⊢
       simpa [State.read, w] using h1
