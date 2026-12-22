@@ -146,13 +146,13 @@ structure LinkedLift (core : ssa.SsaProgram) [ProgOf core] (f : ssa.SsaFunction)
     exfalso
     have inside := (List.getElem?_eq_some_iff.mp pushedAt).1
     exact absurd (Nat.lt_of_lt_of_le inside (Nat.le_of_eq (by first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | rfl | (simp; done)))) (Nat.not_lt_zero k)
-  /-- **`LINKED-POOL`.** When `ProgOf.prog core` names a program, the lift read the plan's atom names
-  and a literal pool that extends the plan's prepared pool and is a prefix of the program's pool
+  /-- **`LINKED-POOL`.** When `ProgOf.prog core` names a program, the lift read the plan's atom names,
+  its extra atoms and a literal pool that extends the plan's prepared pool and is a prefix of the program's pool
   (`lift_program` lifts each function against the pool before it, `LiftProgram.lift_program_functions_pooled`,
   in `linked_lift_entry`). A hand-built fixture names no program. -/
   pool : ∀ src, ProgOf.prog core = some src →
       ∃ plan, BeamcCore.Lift.ssa.program.lift_prepare src.beam = ok (.Ok plan) ∧
-        input.atoms = alloc.vec.Vec.deref plan.ctx.atoms.names ∧
+        input.atoms = alloc.vec.Vec.deref plan.ctx.atoms.names ∧ input.extra = plan.ctx.extra ∧
         plan.literals.val <+: input.lits.val ∧ input.lits.val <+: core.literals.val := by
     intro _ named
     exact nomatch named
