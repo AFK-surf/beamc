@@ -153,14 +153,14 @@ theorem return_arm {row : MachEv.AbiRow} (nr : ∀ c, (P.tbl.row c).resumes ≠ 
     (T : TableOf P K.g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X K.g).segs.val.length), SegFwd (P.X K.g).segs.val[ci.val])
     (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc) {kr : Nat} (ret : R.Returns K.kc kr)
-    (np : ¬ InProp P R.T.st kr) {rest : List Continuation} {v : FullVal} {σs' : State World}
-    (hs : SrcBack K rest v σs') (ht : TgtBack P mabi row K (R.T.st kr))
-    (hv : FullRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) v)
+    (np : ¬ InProp P R.T.st kr) {rest : List Continuation} {ts : List BeamcCore.Opt.ssa.ValType}
+    {vs : List FullVal} {σs' : State World} (hs : SrcBack K rest vs σs') (tys : ResTys P K ts) (ht : TgtBack P mabi row K (R.T.st kr))
+    (hv : RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs)
     {ks : List (Kont World)} (st : Stack ks σs' (R.T.st kr)) :
     (wholeChecked P mabi R Stack).Contract (wc (.resume K.g K.c K.ch)) σs' (kr, 0) := by
   obtain ⟨h1, h2⟩ := resume_pos nr tr hC hr.1 segs T sf trav ret np
   show WContract P R Stack (wc (.resume K.g K.c K.ch)) σs' (kr, 0)
   simp only [WContract, dec_wc]
-  exact ⟨hr.1, K.k0, K.entryCsr, K.pin, ks, h1, h2, hr.2.2 rest v σs' _ hs ht hv, st, hr.2.1⟩
+  exact ⟨hr.1, K.k0, K.entryCsr, K.pin, ks, h1, h2, hr.2.2 rest ts vs σs' _ hs ht tys hv, st, hr.2.1⟩
 
 end BeamcProofs.RouteB.Checker.StepArm

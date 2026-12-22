@@ -238,6 +238,7 @@ stack relation without the caller. -/
 theorem left_back (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiRow} {K : Kont World}
     {ks : List (Kont World)} {σs : State World} {σt σt' : MachEv.State World} {v : FullVal}
     (hs : StackL P (StackR P mabi row) (K :: ks) σs σt) (gone : SrcGone (P.X g) σs v)
+    (hf : σt.func = g) (rt : (P.X g).f.ret_types.val = [.Term])
     (lims : σt'.stackTop = σt.stackTop ∧ σt'.stackLo = σt.stackLo)
     (exit : CalleeRun.Kept P.arch mabi P.prog K.call σt → CalleeRun.SiteOk P.arch mabi P.prog K.call →
       CallBack P.arch mabi P.prog row K.call σt' ∧ StackLim mabi K.call σt')
@@ -248,9 +249,11 @@ theorem left_back (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiR
     (noexit : σt'.proc.pendingExit = none) (world : σt'.proc.world = σt.proc.world)
     (mbox : σt'.proc.mbox = σt.proc.mbox) (pid : σt'.proc.pid = σt.proc.pid)
     (view : (MachEv.heapView P.arch P.prog σt).Le (MachEv.heapView P.arch P.prog σt')) :
-    ∃ evs σ' rest, low P.runtime P.code σs = .next evs σ' ∧ oweL P σs = evs ∧ SrcBack K rest v σ' ∧
-      TgtBack P mabi row K σt' ∧ ResumeOk P mabi row K ∧ StackR P mabi row ks σ' σt' := by
-  obtain ⟨pr, ⟨-, sk, ahead⟩, hpr⟩ := hs
+    ∃ evs σ' rest, low P.runtime P.code σs = .next evs σ' ∧ oweL P σs = evs ∧ SrcBack K rest [v] σ' ∧
+      TgtBack P mabi row K σt' ∧ ResTys P K [.Term] ∧ ResumeOk P mabi row K ∧ StackR P mabi row ks σ' σt' := by
+  obtain ⟨pr, ⟨-, sk, ahead, rc⟩, hpr⟩ := hs
+  rw [hf] at rc
+  have rty : ResTys P K [.Term] := rt ▸ rc.1
   obtain ⟨cts, hst⟩ : ∃ cts, σs.stack = K.cont :: cts := by
     have h := sk.1
     unfold StackW at h
@@ -276,7 +279,8 @@ theorem left_back (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiR
   subst hr
   obtain ⟨tb, res, sk'⟩ := CalleeRun.stackK_pop (σs' := ⟨{ K.cont.frame with regs }, cts, σ0.process⟩) sk hst lims exit
     call
-  refine ⟨evs, _, cts, hlow, ?_, ⟨regs, hregs, rfl, rfl⟩, tb, res, ⟨tb.2.1.running, noexit⟩, sk', ?_⟩
+  refine ⟨evs, _, cts, hlow, ?_, ⟨regs, hregs, rfl, rfl⟩, tb, rty, res,
+    ⟨tb.2.1.running, noexit⟩, sk', ?_, by rw [tb.1.1]; exact rc.2⟩
   · unfold oweL
     rw [hlow]
   · exact ahead.keep (by rw [hp]) (by rw [hp]) (by rw [hp]) world mbox pid view
@@ -292,6 +296,7 @@ theorem left_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Ab
     {ev : List (semM P mabi).Ev} (quiet : eraseInternalEvents (ev : Trace) = [])
     (hs : StackL P (StackR P mabi row) (K :: ks) σs (R.T.st k.1)) (gone : SrcGone (P.X g) σs v)
     (hv : FullRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) v)
+    (hf : (R.T.st k.1).func = g) (rt : (P.X g).f.ret_types.val = [.Term])
     (lims : (R.T.st kr).stackTop = (R.T.st k.1).stackTop ∧ (R.T.st kr).stackLo = (R.T.st k.1).stackLo)
     (exit : CalleeRun.Kept P.arch mabi P.prog K.call (R.T.st k.1) → CalleeRun.SiteOk P.arch mabi P.prog K.call →
       CallBack P.arch mabi P.prog row K.call (R.T.st kr) ∧ StackLim mabi K.call (R.T.st kr))
@@ -306,9 +311,9 @@ theorem left_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Ab
     ∃ σs' evs, (semW P mabi R).SrcPlus σs evs σs' ∧
       ∃ w ∈ resumes P, (wholeChecked P mabi R (StackR P mabi row)).Contract (wc w) σs' (kr, 0) ∧
         eraseInternalEvents (List.append (oweL P σs) ev) = eraseInternalEvents (evs : Trace) := by
-  obtain ⟨evs, σ', rest, hlow, ho, sb, tb, res, st⟩ := left_back Sh hg hs gone lims exit call noexit world mbox pid view
+  obtain ⟨evs, σ', rest, hlow, ho, sb, tb, rty, res, st⟩ := left_back Sh hg hs gone hf rt lims exit call noexit world mbox pid view
   refine ⟨σ', evs, ⟨σ', evs, [], hlow, .refl _, (List.append_nil _).symm⟩, _, res.1,
-    StepArm.return_arm nr tr hC res segs T sf trav ret np sb tb hv st, ?_⟩
+    StepArm.return_arm nr tr hC res segs T sf trav ret np sb rty tb (.cons hv .nil) st, ?_⟩
   exact (eraseInternalEvents_append (oweL P σs) ev).trans (by rw [quiet, List.append_nil, ho])
 
 /-- **`StepL`'s `.ret` clause in the run's outermost function**: the source's step ends the run with the value the
@@ -322,7 +327,7 @@ theorem left_stop (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiR
     wdepthT R k' < wdepthT R k ∧ (wholeChecked P mabi R (StackR P mabi row)).Exit σs k' ∧
       eraseInternalEvents (List.append (oweL P σs) ev) =
         eraseInternalEvents (List.append ([] : Trace) (preOf P σs)) := by
-  obtain ⟨pr, ⟨⟨run, -⟩, sk, -⟩, -⟩ := hs
+  obtain ⟨pr, ⟨⟨run, -⟩, sk, -, -⟩, -⟩ := hs
   have hst : σs.stack = [] := by
     have h := sk.1
     unfold StackW at h

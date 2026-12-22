@@ -2474,10 +2474,10 @@ theorem cutPremises_whole (P : WProg World) (mabi : MachEv.Abi)
 
 /-! ## The stack, frame by frame -/
 
-/-- The source after the callee returned `v` into `k`'s continuation, with `rest` below it
+/-- The source after the callee returned `vs` into `k`'s continuation, with `rest` below it
 (`FullMachine.returnValues`). -/
-def SrcBack (k : Kont World) (rest : List Continuation) (v : FullVal) (σs' : State World) : Prop :=
-  ∃ regs, k.cont.frame.regs.writeMany (k.cont.workerDsts.getD [k.cont.dst]) [v] = some regs ∧
+def SrcBack (k : Kont World) (rest : List Continuation) (vs : List FullVal) (σs' : State World) : Prop :=
+  ∃ regs, k.cont.frame.regs.writeMany (k.cont.workerDsts.getD [k.cont.dst]) vs = some regs ∧
     σs'.frame = { k.cont.frame with regs } ∧ σs'.stack = rest
 
 /-- The machine back at the op after `k`'s call, as the compiled callee's contract
@@ -2487,17 +2487,37 @@ def TgtBack (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (k : Kon
   CallContract.BackAt k.call σt' ∧ CallContract.CallBack P.arch mabi P.prog row k.call σt' ∧
     CallContract.StackLim mabi k.call σt'
 
+/-- **The types of `k`'s call results** in its function: at most one (the checker reads a call row of at most one
+destination, `instr_sym_ext`), of any lane (a worker returns an unboxed value). -/
+def ResTys (P : WProg World) (k : Kont World) (ts : List BeamcCore.Opt.ssa.ValType) : Prop :=
+  ∃ ds : List BeamcCore.Opt.ssa.ValId, ds.length ≤ 1 ∧
+    k.cont.workerDsts.getD [k.cont.dst] = ds.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot (P.X k.g).entry) ∧
+    List.Forall₂ (BeamcProofs.SsaSym.TyIs (P.X k.g).f) ds ts
+
+/-- **The word of a return** represents the values returned, each in its type's lane: one word, for at most one
+value (`ResTys`). -/
+def RetRepr (h : HeapView) (w : BitVec 64) (ts : List BeamcCore.Opt.ssa.ValType) (vs : List FullVal) : Prop :=
+  List.Forall₂ (fun t v => LaneRepr h t w v) ts vs
+
+/-- **The running function returns what its caller expects**, all the way down: its result types are those of the
+innermost pending call, and the run's outermost function returns one term (`returnValues` with an empty stack). A tail
+call keeps it (`SsaSym.TermTyped`). -/
+def RetChain (P : WProg World) : List (Kont World) → Nat → Prop
+  | [], g => (P.X g).f.ret_types.val = [.Term]
+  | k :: ks, g => ResTys P k (P.X g).f.ret_types.val ∧ RetChain P ks k.call.func
+
 /-- **CALLPOST for one pending activation** (CUT-P-CALLEE's CALLPOST part, LV): its resume point
 is the program's, and back at the op after its call on both sides with the returned word
-representing the returned value, the caller's `Inv` holds at the resume index. The call is no tail BIF (`LeftNone`: a
+representing the returned value (`RetRepr`: none, or one of its type's lane), the caller's `Inv` holds at the resume
+index. The call is no tail BIF (`LeftNone`: a
 pushed continuation is a source call that comes back). The exceptional
 return (a raised outcome: the caller's exception arm, or, for a caller without a handler, a source
 that unwinds past it while the target returns frame by frame) is EXC-UNWIND-MULTI, open: it is the
 second disjunct `CalleeOk` already allows and is not covered here yet. -/
 def ResumeOk (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (k : Kont World) : Prop :=
   WCut.resume k.g k.c k.ch ∈ resumes P ∧ LeftNone (P.X k.g) k.c (shiftCh k.ch (fun _ => 0)) k.ch.length ∧
-  ∀ rest v σs' σt', SrcBack k rest v σs' → TgtBack P mabi row k σt' →
-    FullRepr (MachEv.heapView P.arch P.prog σt') (σt'.m.regs P.arch.retReg) v →
+  ∀ rest ts vs σs' σt', SrcBack k rest vs σs' → TgtBack P mabi row k σt' → ResTys P k ts →
+    RetRepr (MachEv.heapView P.arch P.prog σt') (σt'.m.regs P.arch.retReg) ts vs →
     Inv (P.X k.g) k.entryCsr k.pin (P.cm k.g k.k0) (P.ma k.g k.k0) (P.pw k.g k.k0) (P.W k.g) k.c
       (shiftCh k.ch (fun _ => 0)) k.ch.length σs' σt'
 

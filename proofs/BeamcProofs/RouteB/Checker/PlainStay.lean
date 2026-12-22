@@ -317,7 +317,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
       BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
         (push π i (p.choice i)) (i + 1) σs (R.T.st k'.1) ∧
       StackR P mabi row ks σa (R.T.st k'.1) := by
-  obtain ⟨⟨run, np⟩, sk, ahead⟩ := stack
+  obtain ⟨⟨run, np⟩, sk, ahead, rc⟩ := stack
   have K := kept_next hRB h0 hz thunk htbl hP Sh hg (fn g hg) T E0 sf hop hI hp hx hl hsrc runs stub
     (SilentOp.silent_op hRB hC hE h0 hz thunk (fn g hg) T E0 hop ep hI (fun j hj => push_same j hj)
       fun he => (mac he).1) bnd
@@ -328,6 +328,16 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
     · rw [hk]
       exact fun _ _ h => h
     · exact own he
+  have hfg : (R.T.st k.1).func = g := by
+    obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
+    obtain ⟨y, ch, htp, -⟩ := EmptySel.at_inv hI (pi := pi) (ci := ci) (ar0 := ar0) (w0 := w0) (tr := tr)
+      ⟨hr.1, hr.2.1, hr.2.2.1, by have := hr.2.2.2.1; omega,
+        fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)⟩
+    exact htp.1.trans (Sh g hg).2.2.2.2.2
+  have hfn : (R.T.st k'.1).func = (R.T.st k.1).func := by
+    rcases id hop with ⟨-, hk, -⟩ | ⟨he, -⟩
+    · rw [hk]
+    · exact (mac he).2.2.1.trans hfg.symm
   obtain ⟨n1, n2⟩ := (plain_next fn hRB hC hE h0 hz thunk abs hg T (cutLabels_of (fn g hg) E0) no sf stubB trav ep hI
     pre hop hp hx arm fun he => by
       obtain ⟨m1, m2, m3, m4, m5⟩ := mac he
@@ -342,15 +352,10 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
         omega
       rw [hRB] at nB
       exact TailCut.tail_notCut (τ := trajOf R) (fn g hg) hlt hin nB
-        (by
-          obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
-          obtain ⟨y, ch, htp, -⟩ := EmptySel.at_inv hI (pi := pi) (ci := ci) (ar0 := ar0) (w0 := w0) (tr := tr)
-            ⟨hr.1, hr.2.1, hr.2.2.1, by have := hr.2.2.2.1; omega,
-              fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)⟩
-          exact htp.1.trans (Sh g hg).2.2.2.2.2) h fl (bnd cl d y h)).2 hl
+        hfg h fl (bnd cl d y h)).2 hl
   refine ⟨K.quiet, Nat.le_of_eq ?_, n1, n2,
     inv_stay reads0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 lk lf (fn g hg).paths hp hx hsrc hI runs,
-    ⟨⟨K.outcome.trans run, K.alive⟩, CalleeRun.stackK_keep sk rfl K.frames own', K.ahead⟩⟩
+    ⟨⟨K.outcome.trans run, K.alive⟩, CalleeRun.stackK_keep sk rfl K.frames own', K.ahead, by rw [hfn]; exact rc⟩⟩
   unfold wdepthT wdepth
   rw [K.frames, K.outcome]
 
