@@ -71,7 +71,7 @@ theorem adds_push {p p' : mach_verify.segprod.Prod} {kind : StepKind}
     ((∀ x, r ≠ .Ok x) ∧ p' = p) ∨
       (∃ i : U32, r = .Ok i ∧ i.val = p.steps.val.length ∧ Adds p p' [kind]) := by
   rcases SegprodTrace.push_step_ok h with ⟨hr, e⟩ | ⟨i, hr, hi, hs, hrest, he⟩
-  · exact .inl ⟨fun x hx => by rw [hr] at hx; cases hx, e⟩
+  · exact .inl ⟨fun x hx => by (rw [hr] at hx; cases hx), e⟩
   · exact .inr ⟨i, hr, hi, by simp [JccSteps.kinds, hs, fresh], hrest, he⟩
 
 theorem adds_link {p p' : mach_verify.segprod.Prod} {first prev i first' : U32}
@@ -113,7 +113,7 @@ theorem adds_clobbers {p p1 : mach_verify.segprod.Prod} {first prev first1 prev1
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -, -⟩ := e
     rcases adds_push hps with ⟨-, e⟩ | ⟨i, hi, -⟩
-    · exact .inl ⟨fun x hx => by cases hx, e⟩
+    · exact .inl ⟨fun x hx => (by cases hx), e⟩
     · cases hi
 
 /-- `push_edge` leaves the producer as it was, or appends one `End` and records its edge. -/
@@ -135,10 +135,10 @@ theorem cut_of_congr {p p' : mach_verify.segprod.Prod} (h : p'.cut_of = p.cut_of
 
 /-- No `End` among the steps added. -/
 def NoEnd (p p' : mach_verify.segprod.Prod) : Prop :=
-  ∃ ks, kinds p' = kinds p ++ ks ∧ StepKind.End ∉ ks
+  ∃ ks, kinds p' = kinds p ++ ks ∧ opt_verify.seg.StepKind.End ∉ ks
 
 theorem Adds.noEnd {p p' : mach_verify.segprod.Prod} {ks : List StepKind} (a : Adds p p' ks)
-    (h : StepKind.End ∉ ks) : NoEnd p p' := ⟨ks, a.eqk, h⟩
+    (h : opt_verify.seg.StepKind.End ∉ ks) : NoEnd p p' := ⟨ks, a.eqk, h⟩
 
 /-- The call returned no `Step`: the walk pushes nothing after it. -/
 def NoStep (r : core.result.Result mach_verify.segprod.Op U16) : Prop :=
@@ -552,7 +552,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       simpa using h1.symm
     rw [hkb] at hsk
     have hsk' := Result.ok_injective hsk
-    have hsk2 : [sk] = [StepKind.Branch cn e opt_verify.seg.NONE] := by rw [← hsk']
+    have hsk2 : [sk] = [opt_verify.seg.StepKind.Branch cn e opt_verify.seg.NONE] := by rw [← hsk']
     refine .inr ⟨rfl, label, [sk], ⟨e', v', ?_, hc5, hne5, by simpa using hv5, he5⟩,
       .inl ⟨hst, rfl, cn, e, opt_verify.seg.NONE, hsk2⟩⟩
     show ((back { ss with kind := sk }).val.map (fun s => s.kind)) = _
@@ -600,7 +600,7 @@ theorem jcc_end {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 �
   rcases sh with ⟨⟨ks, k1, n1⟩, -⟩ | ⟨hr, l', ks, ⟨e, v, k1, hc, hne, hv, hend⟩, hl⟩
   · rw [k1, List.getElem?_append_right lo'] at hkj
     exact absurd (List.mem_of_getElem? hkj) n1
-  · have nk : StepKind.End ∉ ks := by
+  · have nk : opt_verify.seg.StepKind.End ∉ ks := by
       rcases hl with ⟨-, -, _, _, _, rfl⟩ | ⟨_, -, -, _, _, _, _, rfl⟩ <;> simp
     have hj : j = c.pB.steps.val.length + ks.length := by
       rw [k1, List.getElem?_append_right lo', kinds_length] at hkj
@@ -658,7 +658,7 @@ theorem edgeAt_of {World : Type} {W : CutWalk.SegCalls} {ci : Usize} {steps : Li
     (hpc : ∀ l', CutWalk.EdgeLabel W c l l' → σt.m.pc = SegprodTrace.labelAt c.pB l') :
     CutWalk.EdgeAt W c σt c.sp y := by
   obtain ⟨lo, b, hb, hbk⟩ := inCall_end I ha hk hc ho
-  obtain ⟨hr, l', -, -, -, hl, -⟩ := jcc_end c ho lo hb hbk
+  obtain ⟨hr, l', _, _, _, hl, -⟩ := jcc_end c ho lo hb hbk
   have hl' : CutWalk.EdgeLabel W c l l' := by
     rcases hl with ⟨h1, h2, -⟩ | ⟨sb, h1, h2, -⟩
     · exact .inl ⟨h1, h2⟩
@@ -677,7 +677,7 @@ theorem edgeStep_end {W : CutWalk.SegCalls} {ci : Usize} {s : opt_verify.seg.Seg
       e ≠ opt_verify.seg.NONE ∧
       certcheck_mach.end_of s j = ok (some (.Edge e (alloc.vec.Vec.new U32))) := by
   obtain ⟨lo, b, hb, hbk⟩ := inCall_end I ha hk hc ho
-  obtain ⟨-, l', -, e, v, hl, -, -, -, hcut, hne, hv, hend⟩ := jcc_end c ho lo hb hbk
+  obtain ⟨-, l', _, e, v, hl, -, -, -, hcut, hne, hv, hend⟩ := jcc_end c ho lo hb hbk
   have ev : v = j := UScalar.eq_of_val_eq hv
   subst ev
   refine ⟨l', e, ?_, ?_, hne, SegEnds.end_of_call en hc hend⟩
