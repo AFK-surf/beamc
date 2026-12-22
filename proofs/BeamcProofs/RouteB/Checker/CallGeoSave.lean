@@ -91,7 +91,7 @@ theorem saveInj_x86 {g : Nat} {sp b : BitVec 64} {r r' : Nat}
   exact Option.some.inj hr'
 
 theorem saveNotRoot_of {s t : State W} {sp : BitVec 64} {liveX : Nat} {written : CtxField → Bool}
-    (hfr : t.frames = ⟨s.func, s.m.pc + 1, sp⟩ :: s.frames) (sen : s.entered = true)
+    (hfr : t.frames = ⟨s.func, s.m.pc + 1, sp⟩ :: s.frames) (sen : FrameUp arch prog s)
     (hsp : sp + BitVec.ofNat 64 arch.raPush = s.m.regs arch.spReg)
     (rif : ∀ rs, prog.stackRoots t.func (t.m.pc + 1) = some rs → ∀ off, FLoc.slot off ∈ rs →
       ∀ r b, saveSlot arch prog t.func (t.m.regs arch.spReg) r = some b →
@@ -105,11 +105,14 @@ theorem saveNotRoot_of {s t : State W} {sp : BitVec 64} {liveX : Nat} {written :
     (saveIn : ∀ r b, saveSlot arch prog t.func (t.m.regs arch.spReg) r = some b →
       InStack arch t b.toNat)
     (ctxApart : ∀ f, CtxReal abi f → ¬ InStack arch t (t.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)
-    (ten : t.entered = true) :
+    (ten : FrameUp arch prog t) :
     ∀ r b, saveSlot arch prog t.func (t.m.regs arch.spReg) r = some b →
       Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true) →
       Loc.slot b ∉ machRoots arch abi prog t (t.m.pc + 1) liveX written := by
   intro r b hb hnr hmem
+  -- a save slot exists only when the function saves a CSR, so the frame is up
+  replace ten : t.entered = true := ten.resolve_right fun h => by
+    rw [saveSlot_nil h] at hb; cases hb
   -- a caller root equal to the save slot is impossible
   have viaS : Loc.slot b ∈ machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true) → False := by
     intro h
@@ -175,7 +178,7 @@ theorem saveNotRoot_of {s t : State W} {sp : BitVec 64} {liveX : Nat} {written :
 `sRootsIn` (the caller's roots lie in its stack) and `ctxApart` (`ctx` is not in the stack,
 `Separated`) are the two machine facts left to the caller. -/
 theorem saveNotRoot_x86 {s t : State W} {sp : BitVec 64} {liveX : Nat} {written : CtxField → Bool}
-    (hfr : t.frames = ⟨s.func, s.m.pc + 1, sp⟩ :: s.frames) (sen : s.entered = true)
+    (hfr : t.frames = ⟨s.func, s.m.pc + 1, sp⟩ :: s.frames) (sen : FrameUp MachEv.Arch.x86 prog s)
     (hsp : sp + BitVec.ofNat 64 MachEv.Arch.x86.raPush = s.m.regs MachEv.Arch.x86.spReg)
     (rootsIn : ∀ p rs, prog.stackRoots t.func p = some rs → ∀ off, FLoc.slot off ∈ rs →
       off + 8 + 8 * (prog.saved MachEv.Arch.x86 t.func).length ≤ prog.frameSize t.func)
@@ -189,7 +192,7 @@ theorem saveNotRoot_x86 {s t : State W} {sp : BitVec 64} {liveX : Nat} {written 
     (saveIn : ∀ r b, saveSlot MachEv.Arch.x86 prog t.func (t.m.regs MachEv.Arch.x86.spReg) r = some b →
       InStack MachEv.Arch.x86 t b.toNat)
     (ctxApart : ∀ f, CtxReal abi f → ¬ InStack MachEv.Arch.x86 t (t.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)
-    (ten : t.entered = true) :
+    (ten : FrameUp MachEv.Arch.x86 prog t) :
     ∀ r b, saveSlot MachEv.Arch.x86 prog t.func (t.m.regs MachEv.Arch.x86.spReg) r = some b →
       Loc.reg r ∉ machRoots MachEv.Arch.x86 abi prog s (s.m.pc + 1) 0 (fun _ => true) →
       Loc.slot b ∉ machRoots MachEv.Arch.x86 abi prog t (t.m.pc + 1) liveX written :=
@@ -240,7 +243,7 @@ reject 57: a frame holds its save area and fits in 31 bits) and "no saved CSR wi
 (cert reject 65, `check_func_cert`) give `hfit` / `hf`; with no saved CSR there is no save slot. -/
 theorem saveNotRoot_x86_of_fits {s t : State W} {sp : BitVec 64} {liveX : Nat}
     {written : CtxField → Bool}
-    (hfr : t.frames = ⟨s.func, s.m.pc + 1, sp⟩ :: s.frames) (sen : s.entered = true)
+    (hfr : t.frames = ⟨s.func, s.m.pc + 1, sp⟩ :: s.frames) (sen : FrameUp MachEv.Arch.x86 prog s)
     (hsp : sp + BitVec.ofNat 64 MachEv.Arch.x86.raPush = s.m.regs MachEv.Arch.x86.spReg)
     (rootsIn : ∀ p rs, prog.stackRoots t.func p = some rs → ∀ off, FLoc.slot off ∈ rs →
       off + 8 + 8 * (prog.saved MachEv.Arch.x86 t.func).length ≤ prog.frameSize t.func)
@@ -254,7 +257,7 @@ theorem saveNotRoot_x86_of_fits {s t : State W} {sp : BitVec 64} {liveX : Nat}
     (saveIn : ∀ r b, saveSlot MachEv.Arch.x86 prog t.func (t.m.regs MachEv.Arch.x86.spReg) r = some b →
       InStack MachEv.Arch.x86 t b.toNat)
     (ctxApart : ∀ f, CtxReal abi f → ¬ InStack MachEv.Arch.x86 t (t.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)
-    (ten : t.entered = true) :
+    (ten : FrameUp MachEv.Arch.x86 prog t) :
     ∀ r b, saveSlot MachEv.Arch.x86 prog t.func (t.m.regs MachEv.Arch.x86.spReg) r = some b →
       Loc.reg r ∉ machRoots MachEv.Arch.x86 abi prog s (s.m.pc + 1) 0 (fun _ => true) →
       Loc.slot b ∉ machRoots MachEv.Arch.x86 abi prog t (t.m.pc + 1) liveX written := by
