@@ -8,7 +8,8 @@ import BeamcProofs.RouteB.Checker.JustifiesOk
 
 Between two paired barriers the src walk of a path runs `Next` rows that pair nothing, taken failure
 rows and the edges of `Jump` / `Branch` / `Switch` terminators, from block to block. `Sil` is such a
-run of the walk; `sil_sound`: the src machine follows it with steps that emit nothing, and the walk's
+run of the walk; `sil_quiet`: the src machine follows it with steps that emit nothing, each from a
+`Quiet` state (so `sil_det`: two runs from one state stop at the same barrier state), and the walk's
 position holds of the state it ends in (`SrcAtPos`: the registers denoted by the walk's environment,
 the decision invariant `Ok`). It composes rule 8's lemmas: `src_rows_sound`, `src_taken_sound`,
 `src_edge_sound` and `src_switch_sound` with their `Ok` halves (`OkStepSrc`).
@@ -277,13 +278,14 @@ theorem goto_lits {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt} {b 
     obtain ⟨m1, m2⟩ := join_loop1_lits hl1
     exact ⟨m1.trans sh0.2.2.2.2.1, m2.trans sh0.2.2.2.2.2⟩
 
-/-- **One step of a silent src run.** -/
-theorem sil_sound {runtime : Runtime World} {code : Program} {names : ExtCtx}
+/-- **A silent src run, step by step**: every state the src machine leaves is `Quiet` (a row with no
+barrier key, or a terminator that is no `TailCallBif`). -/
+theorem sil_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
     {f : BeamcCore.Opt.ssa.SsaFunction} {base m : Nat} {entry : List BeamcCore.Opt.ssa.ValId}
     {link : Link} {E : Env} {Ls : Nat → Prop} (S : SrcStatics Ls runtime code names f base m entry link E)
     {px : certfmt.PathExt} {b k b' k' : Nat} {st st' : SSt} (run : Sil f px b k st b' k' st') :
     ∀ s : State World, SrcAtPos Ls runtime code f base m entry E b k st.1 st.2.1 s →
-      ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
+      ∃ s' tr, ResVia (Quiet f base m) runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
         SrcAtPos Ls runtime code f base m entry E b' k' st'.1 st'.2.1 s' := by
   induction run with
   | refl b k st => exact fun s h => ⟨s, [], .refl s, rfl, h⟩
@@ -302,8 +304,8 @@ theorem sil_sound {runtime : Runtime World} {code : Program} {names : ExtCtx}
       ⟨hs.md, hs.pc⟩ hs.env wf nov bd S.literals S.hnames (S.noCaught bu.val) S.uniq S.pscope
       hs.reach S.just fu (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3) okS hs.ok hs.safe S.dsafe
     obtain ⟨s2, tr2, st2, er2, at2⟩ := ih s1 ⟨md1, pc1, env1, rc1, Ok.lits rfl rfl ok1,
-      safeFrom_resSteps st1 hs.safe⟩
-    exact ⟨s2, tr1 ++ tr2, ResSteps.trans st1 st2, by
+      safeFrom_resSteps st1.steps hs.safe⟩
+    exact ⟨s2, tr1 ++ tr2, st1.trans st2, by
       rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, er2]; rfl, at2⟩
   | @taken b' k' st' ar ar1 ps ps1 q w w1 bu kk n t a lt h bind fin _ ih =>
     intro s hs
@@ -325,7 +327,8 @@ theorem sil_sound {runtime : Runtime World} {code : Program} {names : ExtCtx}
     obtain ⟨tblk, -, -, -, bl, bq, -⟩ := bind_params_spec bind'
     obtain ⟨s2, tr2, st2, er2, at2⟩ := ih s1 ⟨md1, by simpa using pc1, env1, rc1,
       Ok.lits (q := ps1) bl bq ok1, safeFrom_next hs.safe st1⟩
-    exact ⟨s2, tr1 ++ tr2, .step st1 st2, by
+    obtain ⟨blk, ins, hb, hi, nk⟩ := src_taken_quiet h S.just (by omega)
+    exact ⟨s2, tr1 ++ tr2, .step ⟨hs.md, _, blk, hb, .inl ⟨_, ins, hi, hs.pc, nk⟩⟩ st1 st2, by
       rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, er2]; rfl, at2⟩
   | @term b' k' st' ar ar1 ps ps1 q w w1 bu n arm t a blk hb ht h bind fin _ ih =>
     intro s hs
@@ -344,15 +347,61 @@ theorem sil_sound {runtime : Runtime World} {code : Program} {names : ExtCtx}
         (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3) (Ok.lits lt1.1.symm lt1.2.symm ok1) hs.safe
         S.struct S.dsafe S.literals S.hnames S.noCaught S.pscope S.rows jframe_any
       obtain ⟨s2, tr2, st2, er2, at2⟩ := ih s1 ⟨md1, by simpa using pc1, env1, rc1,
-        Ok.lits (q := ps1) bl bq ok1, safeFrom_resSteps st1 hs.safe⟩
-      exact ⟨s2, tr1 ++ tr2, ResSteps.trans st1 st2, by
+        Ok.lits (q := ps1) bl bq ok1, safeFrom_resSteps st1.steps hs.safe⟩
+      exact ⟨s2, tr1 ++ tr2, st1.trans st2, by
         rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, er2]; rfl, at2⟩
     · obtain ⟨s1, tr1, st1, er1, md1, pc1, env1, wf1, rc1, ok1⟩ := src_switch_sound runtime code names
         (S.rows _ lt) hb hsw h bind' ⟨hs.md, hs.pc⟩ hs.env nov bd S.uniq S.pterm hs.reach
         (S.arms _ _ hb) S.envT S.dsafe S.struct jframe_forall' justOk_forall S.just fu hs.ok hs.safe
       obtain ⟨s2, tr2, st2, er2, at2⟩ := ih s1 ⟨md1, by simpa using pc1, env1, rc1,
         Ok.lits rfl rfl ok1, safeFrom_next hs.safe st1⟩
-      exact ⟨s2, tr1 ++ tr2, .step st1 st2, by
+      have nb : ∀ m' fn a, blk.term ≠ .TailCallBif m' fn a := by
+        intro _ _ _ e; rw [hsw] at e; cases e
+      exact ⟨s2, tr1 ++ tr2, .step (quiet_term hb ⟨hs.md, hs.pc⟩ nb) st1 st2, by
         rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, er2]; rfl, at2⟩
+
+/-- `sil_quiet` without the states in between. -/
+theorem sil_sound {runtime : Runtime World} {code : Program} {names : ExtCtx}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {base m : Nat} {entry : List BeamcCore.Opt.ssa.ValId}
+    {link : Link} {E : Env} {Ls : Nat → Prop} (S : SrcStatics Ls runtime code names f base m entry link E)
+    {px : certfmt.PathExt} {b k b' k' : Nat} {st st' : SSt} (run : Sil f px b k st b' k' st') :
+    ∀ s : State World, SrcAtPos Ls runtime code f base m entry E b k st.1 st.2.1 s →
+      ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
+        SrcAtPos Ls runtime code f base m entry E b' k' st'.1 st'.2.1 s' := by
+  intro s hs
+  obtain ⟨s', tr, h, er, at'⟩ := sil_quiet S run s hs
+  exact ⟨s', tr, h.steps, er, at'⟩
+
+/-! ## The end of a silent run is unique -/
+
+/-- The walk is at a row with a barrier key: so is the src machine. -/
+theorem SrcAtPos.atRow {runtime : Runtime World} {code : Program}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {base m : Nat} {entry : List BeamcCore.Opt.ssa.ValId}
+    {E : Env} {Ls : Nat → Prop} {b k : Nat} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps : certcheck_mach.path_check.P} {s : State World}
+    (h : SrcAtPos Ls runtime code f base m entry E b k ar ps s) {blk : BeamcCore.Opt.ssa.SsaBlock}
+    {ins : BeamcCore.Opt.ssa.SsaInstr} {key} (hb : f.blocks.val[b]? = some blk)
+    (hi : blk.instrs.val[k]? = some ins)
+    (hkey : certcheck_mach.path_check.barrier_key ins = Result.ok (some key)) : AtBarrier f base s :=
+  ⟨b, blk, hb, .inl ⟨k, ins, key, hi, h.pc, hkey⟩⟩
+
+/-- The walk is at a `TailCallBif`: so is the src machine. -/
+theorem SrcAtPos.atBif {runtime : Runtime World} {code : Program}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {base m : Nat} {entry : List BeamcCore.Opt.ssa.ValId}
+    {E : Env} {Ls : Nat → Prop} {b k : Nat} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps : certcheck_mach.path_check.P} {s : State World}
+    (h : SrcAtPos Ls runtime code f base m entry E b k ar ps s) {blk : BeamcCore.Opt.ssa.SsaBlock}
+    {m' fn a} (hb : f.blocks.val[b]? = some blk) (hk : k = blk.instrs.val.length)
+    (ht : blk.term = .TailCallBif m' fn a) : AtBarrier f base s :=
+  ⟨b, blk, hb, .inr ⟨by rw [h.pc, hk], m', fn, a, ht⟩⟩
+
+/-- **`sil_det`**: two silent runs of the src machine from one state that both stop at a barrier row
+or a `TailCallBif` end in the same state, with the same events, whatever paths they follow. -/
+theorem sil_det {runtime : Runtime World} {code : Program} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {base m : Nat} {s s1 s2 : State World} {tr1 tr2 : Trace}
+    (h1 : ResVia (Quiet f base m) runtime code s tr1 s1)
+    (h2 : ResVia (Quiet f base m) runtime code s tr2 s2)
+    (e1 : AtBarrier f base s1) (e2 : AtBarrier f base s2) : s1 = s2 ∧ tr1 = tr2 :=
+  h1.det h2 e1.not_quiet e2.not_quiet
 
 end BeamcProofs.RouteB.Cut.Word
