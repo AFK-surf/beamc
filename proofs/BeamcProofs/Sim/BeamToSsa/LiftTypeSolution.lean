@@ -112,7 +112,7 @@ theorem Rest.later {rows rows' : List GuardEffect} {entries entries' : Entries} 
 structure BlockLeft (base : FnLift) (input : LiftInput) (unknown : List U16) (b limit : Nat)
     (state after : FnLift) (entries entries' : Entries) (work work' : List Usize) (types : Slice U16) (i : Nat)
     (falls : Bool) : Prop where
-  only : EffsOnly base after
+  frame : EffsOnly base after
   grows : Grows entries entries' work work'
   bare : bareRows after.effs = bareRows state.effs
   kept : ∀ (j slot : Usize), j.val < i ∨ limit ≤ j.val → j - base.fi.start = ok slot →
@@ -121,21 +121,21 @@ structure BlockLeft (base : FnLift) (input : LiftInput) (unknown : List U16) (b 
 
 theorem block_loop {b : Usize} {facts : Slice U16} {limit : Usize}
     (limitAt : base.bend.val[b.val]? = some limit) {cursor : BlockTypeCursor} {out : BlockTypeResult}
-    (run : loop (blockTypesBody input b facts) cursor = ok out) (only : EffsOnly base cursor.1)
+    (run : loop (blockTypesBody input b facts) cursor = ok out) (frame : EffsOnly base cursor.1)
     (success : out.1 = .Ok ()) :
     BlockLeft base input facts.val b.val limit.val cursor.1 out.2.1 cursor.2.1.val out.2.2.1.val
       cursor.2.2.1.val out.2.2.2.val cursor.2.2.2.1.slice cursor.2.2.2.2.1.val cursor.2.2.2.2.2 := by
   refine loop_relates (blockTypesBody input b facts) (fun cursor out => EffsOnly base cursor.1 → out.1 = .Ok () →
     BlockLeft base input facts.val b.val limit.val cursor.1 out.2.1 cursor.2.1.val out.2.2.1.val
       cursor.2.2.1.val out.2.2.2.val cursor.2.2.2.1.slice cursor.2.2.2.2.1.val cursor.2.2.2.2.2)
-    ?_ ?_ run only success
-  · rintro ⟨state, entries, work, types, i, falls⟩ next out step later only success
+    ?_ ?_ run frame success
+  · rintro ⟨state, entries, work, types, i, falls⟩ next out step later frame success
     simp only [blockTypesBody, FnLift.propagate_types_loop.body] at step
     obtain ⟨bound, readBound, step⟩ := (bind_eq_ok _ _ _).mp step
     have boundIs : bound = limit := by
       have at' := vec_read readBound
-      dsimp only at only
-      rw [only] at at'
+      have stateIs : state = { base with effs := state.effs } := frame
+      rw [stateIs] at at'
       exact Option.some.inj (at'.symm.trans limitAt)
     subst boundIs
     cases falls with
@@ -155,13 +155,13 @@ theorem block_loop {b : Usize} {facts : Slice U16} {limit : Usize}
           rw [bind_ok] at step
           obtain ⟨i', succ, step⟩ := (bind_eq_ok _ _ _).mp step
           obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
-          have next : i'.val = i.val + 1 := LiftF0Block.usize_add_val succ
+          have next : i'.val = i.val + 1 := LiftF0Rows.usize_add_val succ
           have below : i.val < bound.val := inside
-          have only1 : EffsOnly base state1 := EffsOnly.trans only (instruction_type_frame transfer)
+          have only1 : EffsOnly base state1 := EffsOnly.trans frame (instruction_type_frame transfer)
           have left := later only1 success
-          obtain ⟨grows, ⟨slot, row, total, slotIs, rowAt, written⟩, ⟨visit⟩⟩ := instruction_visit only transfer
+          obtain ⟨grows, ⟨slot, row, total, slotIs, rowAt, written⟩, ⟨visit⟩⟩ := instruction_visit frame transfer
           dsimp only at left ⊢
-          refine ⟨left.only, grows.trans left.grows, left.bare.trans (bare_set rowAt written), ?_, fun _ => ?_⟩
+          refine ⟨left.frame, grows.trans left.grows, left.bare.trans (bare_set rowAt written), ?_, fun _ => ?_⟩
           · intro j slot' outside slot'Is
             rw [left.kept j slot' (by omega) slot'Is, written]
             refine List.getElem?_set_ne fun same => ?_
@@ -184,20 +184,20 @@ theorem block_loop {b : Usize} {facts : Slice U16} {limit : Usize}
           obtain ⟨⟨_, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
           cases Result.ok_injective step
         · cases Result.ok_injective step
-  · rintro ⟨state, entries, work, types, i, falls⟩ out step only success
+  · rintro ⟨state, entries, work, types, i, falls⟩ out step frame success
     simp only [blockTypesBody, FnLift.propagate_types_loop.body] at step
     obtain ⟨bound, readBound, step⟩ := (bind_eq_ok _ _ _).mp step
     have boundIs : bound = limit := by
       have at' := vec_read readBound
-      dsimp only at only
-      rw [only] at at'
+      have stateIs : state = { base with effs := state.effs } := frame
+      rw [stateIs] at at'
       exact Option.some.inj (at'.symm.trans limitAt)
     subst boundIs
     cases falls with
     | false =>
       simp only [Bool.false_eq_true, ite_false, ite_self] at step
       obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
-      exact ⟨only, Grows.refl _ _, rfl, fun _ _ _ _ => rfl, fun off => by cases off⟩
+      exact ⟨frame, Grows.refl _ _, rfl, fun _ _ _ _ => rfl, fun off => by cases off⟩
     | true =>
       by_cases inside : i < bound
       · simp only [ite_eq_left inside, ite_true, lift, bind_ok, alloc.vec.Vec.deref_mut] at step
@@ -215,7 +215,7 @@ theorem block_loop {b : Usize} {facts : Slice U16} {limit : Usize}
           cases Result.ok_injective step
       · simp only [ite_eq_right inside, ite_true] at step
         obtain ⟨nextBlock, succ, step⟩ := (bind_eq_ok _ _ _).mp step
-        have next : nextBlock.val = b.val + 1 := LiftF0Block.usize_add_val succ
+        have next : nextBlock.val = b.val + 1 := LiftF0Rows.usize_add_val succ
         have past : bound.val ≤ i.val := Nat.le_of_not_lt inside
         split at step
         · obtain ⟨⟨entry, back⟩, slot, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -224,12 +224,12 @@ theorem block_loop {b : Usize} {facts : Slice U16} {limit : Usize}
           obtain ⟨atEntry, written⟩ := slice_mut slot
           obtain ⟨grows, enters⟩ := merge_grows merged atEntry
           rw [← written] at grows enters
-          refine ⟨only, grows, rfl, fun _ _ _ _ => rfl, fun _ => .exit past fun _ => ?_⟩
+          refine ⟨frame, grows, rfl, fun _ _ _ _ => rfl, fun _ => .exit past fun _ => ?_⟩
           rw [next] at enters
           exact enters
         · rename_i outside
           obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
-          refine ⟨only, Grows.refl _ _, rfl, fun _ _ _ _ => rfl, fun _ => .exit past fun insideNext => ?_⟩
+          refine ⟨frame, Grows.refl _ _, rfl, fun _ _ _ _ => rfl, fun _ => .exit past fun insideNext => ?_⟩
           refine absurd ?_ outside
           change nextBlock.val < _
           rw [next]
@@ -238,7 +238,7 @@ theorem block_loop {b : Usize} {facts : Slice U16} {limit : Usize}
 /-- **One visited block**: its rest holds from its first instruction with the entry it was visited with. -/
 theorem block_visit {state after : FnLift} {b : Usize} {facts : Slice U16} {entries entries' : GuardEntries}
     {work work' : GuardQueue} {limit : Usize} (limitAt : base.bend.val[b.val]? = some limit)
-    (only : EffsOnly base state)
+    (frame : EffsOnly base state)
     (run : FnLift.propagate_types state input b facts entries work = ok (.Ok (), after, entries', work')) :
     ∃ t first, entries.val[b.val]? = some (some t) ∧ base.bstart.val[b.val]? = some first ∧
       BlockLeft base input facts.val b.val limit.val state after entries.val entries'.val work.val work'.val
@@ -274,10 +274,11 @@ theorem block_visit {state after : FnLift} {b : Usize} {facts : Slice U16} {entr
     simp [listIs]
   subst copyIs
   have firstAt := vec_read readFirst
-  rw [only] at firstAt
+  have stateIs : state = { base with effs := state.effs } := frame
+  rw [stateIs] at firstAt
   unfold FnLift.propagate_types_loop at run
   change loop (blockTypesBody input b facts) (state, entries, work, copy, first, true) = _ at run
-  exact ⟨copy, first, by rw [slice_read readEntry, entryIs], firstAt, block_loop limitAt run only rfl⟩
+  exact ⟨copy, first, by rw [slice_read readEntry, entryIs], firstAt, block_loop limitAt run frame rfl⟩
 
 /-! ## The worklist -/
 
@@ -317,14 +318,14 @@ theorem erase_loop {state : FnLift} {out}
         if j < c.2.val then state.effs.val[j]?.map erasedRow else state.effs.val[j]?)
     (fun out => ∃ after, out = pruneFields after ∧ EffsOnly state after ∧
       after.effs.val = state.effs.val.map erasedRow) ?_ ?_ _ _ ⟨EffsOnly.refl _, rfl, fun j => by simp⟩ run
-  · rintro ⟨prior, i⟩ next ⟨only, length, rows⟩ step
+  · rintro ⟨prior, i⟩ next ⟨frame, length, rows⟩ step
     simp only [FnLift.prune_guard_failures_loop1_loop0.body] at step
     split at step
     · obtain ⟨⟨row, back⟩, slot, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨⟨edges, raises⟩, erased, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨i', succ, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
-      have next : i'.val = i.val + 1 := LiftF0Block.usize_add_val succ
+      have next : i'.val = i.val + 1 := LiftF0Rows.usize_add_val succ
       obtain ⟨atRow, written⟩ := vec_mut slot
       have inside : i.val < prior.effs.val.length := (List.getElem?_eq_some_iff.mp atRow).1
       have erasedIs : { row with edges := edges, raises := raises } = erasedRow row := by
@@ -336,8 +337,8 @@ theorem erase_loop {state : FnLift} {out}
         · rename_i total
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective erased)
           rw [if_neg total]
-      dsimp only at only length rows ⊢
-      refine ⟨EffsOnly.trans only rfl, by rw [written, List.length_set]; exact length, fun j => ?_⟩
+      dsimp only at frame length rows ⊢
+      refine ⟨EffsOnly.trans frame rfl, by rw [written, List.length_set]; exact length, fun j => ?_⟩
       rw [written, erasedIs, next]
       have here := rows i.val
       rw [if_neg (Nat.lt_irrefl _), atRow] at here
@@ -350,7 +351,7 @@ theorem erase_loop {state : FnLift} {out}
         · rw [if_pos before, if_pos (by omega)]
         · rw [if_neg before, if_neg (by omega)]
     · cases Result.ok_injective step
-  · rintro ⟨prior, i⟩ final ⟨only, length, rows⟩ step
+  · rintro ⟨prior, i⟩ final ⟨frame, length, rows⟩ step
     simp only [FnLift.prune_guard_failures_loop1_loop0.body] at step
     split at step
     · obtain ⟨⟨_, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -359,7 +360,7 @@ theorem erase_loop {state : FnLift} {out}
       cases Result.ok_injective step
     · rename_i finished
       obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
-      refine ⟨prior, rfl, only, List.ext_getElem? fun j => ?_⟩
+      refine ⟨prior, rfl, frame, List.ext_getElem? fun j => ?_⟩
       have past : prior.effs.val.length ≤ i.val := by
         simpa [alloc.vec.Vec.len] using finished
       dsimp only at length rows
@@ -372,7 +373,7 @@ theorem erase_loop {state : FnLift} {out}
 /-- The worklist invariant: every entered block is queued or settled. -/
 structure Working (base : FnLift) (input : LiftInput) (unknown : List U16) (start : Entries) (state : FnLift)
     (entries : Entries) (work : List Usize) (wi : Nat) : Prop where
-  only : EffsOnly base state
+  frame : EffsOnly base state
   bare : bareRows state.effs = bareRows base.effs
   length : entries.length = start.length
   started : ∀ b facts, Enters start b facts → Enters entries b facts
@@ -395,11 +396,12 @@ theorem Working.visit (ordered : BlocksOrdered base) {start : Entries} {state af
     obtain ⟨_, _, run'⟩ := (bind_eq_ok _ _ _).mp run'
     obtain ⟨first, readFirst, _⟩ := (bind_eq_ok _ _ _).mp run'
     have firstAt := vec_read readFirst
-    rw [working.only] at firstAt
+    have stateIs : state = { base with effs := state.effs } := working.frame
+    rw [stateIs] at firstAt
     exact ⟨first, firstAt⟩
   obtain ⟨_, firstAt'⟩ := firstRead
   obtain ⟨limit, limitAt⟩ := ordered.1 _ _ firstAt'
-  obtain ⟨t, first, entryAt, firstAt, left⟩ := block_visit limitAt working.only run
+  obtain ⟨t, first, entryAt, firstAt, left⟩ := block_visit limitAt working.frame run
   have rests := left.rest rfl
   have length := left.grows.1
   obtain ⟨more, workIs, back⟩ : ∃ more, work'.val = work.val ++ more ∧
@@ -408,7 +410,7 @@ theorem Working.visit (ordered : BlocksOrdered base) {start : Entries} {state af
     obtain ⟨-, more, workIs, back, -⟩ := left.grows
     exact ⟨more, workIs, back⟩
   have inside : wi < work.val.length := (List.getElem?_eq_some_iff.mp current).1
-  refine ⟨left.only, left.bare.trans working.bare, length.symm.trans working.length,
+  refine ⟨left.frame, left.bare.trans working.bare, length.symm.trans working.length,
     fun b facts entered => (working.started b facts entered).grows left.grows, fun b now nowAt => ?_⟩
   rcases back b now nowAt with old | ⟨u, member, same⟩
   · by_cases here : c.val = b
@@ -467,7 +469,7 @@ theorem worklist_solution (ordered : BlocksOrdered base) {facts : alloc.vec.Vec 
         change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _ at step
         rw [bind_ok] at step
         obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
-        have next : wi'.val = wi.val + 1 := LiftF0Block.usize_add_val succ
+        have next : wi'.val = wi.val + 1 := LiftF0Rows.usize_add_val succ
         have working' : Working base input (alloc.vec.Vec.deref facts).val start.val state entries.slice.val
             work.val wi.val := by
           rw [factsIs]
@@ -497,10 +499,10 @@ theorem worklist_solution (ordered : BlocksOrdered base) {facts : alloc.vec.Vec 
         cases Result.ok_injective step
     · rename_i finished
       obtain ⟨_, erased, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨after, rfl, only, rowsIs⟩ := erase_loop erased
+      obtain ⟨after, rfl, frame, rowsIs⟩ := erase_loop erased
       obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
       dsimp only at working
-      refine ⟨EffsOnly.trans working.only only, state.effs, entries.val,
+      refine ⟨EffsOnly.trans working.frame frame, state.effs, entries.val,
         ⟨working.bare, working.length, working.started, ?_⟩, rowsIs⟩
       intro b t entryAt
       rcases working.blocks b t entryAt with ⟨j, u, from', at', -⟩ | settled
@@ -530,7 +532,7 @@ theorem guard_scan {state : FnLift} {out} (run : FnLift.prune_guard_failures_loo
       · rename_i isNone
         obtain ⟨g', succ, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
-        have next : g'.val = g.val + 1 := LiftF0Block.usize_add_val succ
+        have next : g'.val = g.val + 1 := LiftF0Rows.usize_add_val succ
         intro j other before at'
         by_cases here : j = g.val
         · subst here
@@ -631,8 +633,8 @@ theorem pruned_solution {after : FnLift} (ordered : BlocksOrdered base)
           have none' : (alloc.vec.Vec.new Usize).val = [] := rfl
           rw [none', List.nil_append]
           exact List.getElem?_eq_getElem inside
-      obtain ⟨only, rows, entries, solution, rowsIs⟩ := worklist_solution ordered working run
-      refine .inr ⟨unknown.val, (back1 second').val, rows, entries, block, only, ?_, ?_, ?_,
+      obtain ⟨frame, rows, entries, solution, rowsIs⟩ := worklist_solution ordered working run
+      refine .inr ⟨unknown.val, (back1 second').val, rows, entries, block, frame, ?_, ?_, ?_,
         ⟨index, ins, arg, label, indexRun, vec_read readIns, ?_, labelRun, found⟩, enters1, solution, rowsIs⟩
       · intro x member
         rw [filled (inst := core.clone.CloneU16) rfl unknownRun] at member

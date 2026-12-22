@@ -30,13 +30,15 @@ theorem Has.trans {x y z : U16} (first : Has x y) (second : Has y z) : Has x z :
 
 theorem has_and_left (x y : U16) : Has (x &&& y) x := by
   intro k bit
-  rw [UScalar.bv_and, BitVec.getLsbD_and, Bool.and_eq_true] at bit
-  exact bit.1
+  have both : (x.bv &&& y.bv).getLsbD k = true := bit
+  rw [BitVec.getLsbD_and, Bool.and_eq_true] at both
+  exact both.1
 
 theorem has_and_right (x y : U16) : Has (x &&& y) y := by
   intro k bit
-  rw [UScalar.bv_and, BitVec.getLsbD_and, Bool.and_eq_true] at bit
-  exact bit.2
+  have both : (x.bv &&& y.bv).getLsbD k = true := bit
+  rw [BitVec.getLsbD_and, Bool.and_eq_true] at both
+  exact both.2
 
 /-- The analysis's test `types & ty == ty`. -/
 theorem has_of_test {x ty : U16} (test : x &&& ty = ty) : Has ty x := by
@@ -134,7 +136,7 @@ theorem merge_loop {incoming : Slice U16} {old new : alloc.vec.Vec U16} {changed
       have atX := vec_read readX
       have atY := slice_read readY
       obtain ⟨-, written⟩ := vec_mut slot
-      have next : r'.val = r.val + 1 := LiftF0Block.usize_add_val succ
+      have next : r'.val = r.val + 1 := LiftF0Rows.usize_add_val succ
       have inside : r.val < now.val.length := (List.getElem?_eq_some_iff.mp atX).1
       dsimp only at below joined same ⊢
       rw [written]
@@ -272,7 +274,7 @@ theorem merge_grows {old : Entries} {entry entry' : Option (alloc.vec.Vec U16)} 
       · exact ⟨t, by rw [List.getElem?_set_ne here]; exact atOld, Fewer.refl _⟩
     cases changed with
     | true =>
-      simp only [ite_true] at run
+      simp only [uncurry_apply_pair, ite_true] at run
       obtain ⟨queued, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
       refine ⟨⟨by simp, [block], vec_push pushed, ?_, down'⟩, joined, List.getElem?_set_self inside,
@@ -283,7 +285,7 @@ theorem merge_grows {old : Entries} {entry entry' : Option (alloc.vec.Vec U16)} 
       · rw [List.getElem?_set_ne here] at atNew
         exact .inl atNew
     | false =>
-      simp only [Bool.false_eq_true, ite_false] at run
+      simp only [uncurry_apply_pair, Bool.false_eq_true, ite_false] at run
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
       have equal : joined = before := alloc.vec.Vec.ext _ _ (same rfl)
       refine ⟨⟨by simp, [], (List.append_nil _).symm, ?_, down'⟩, joined, List.getElem?_set_self inside,
@@ -387,7 +389,7 @@ theorem instruction_loop {state : FnLift} {input : LiftInput} {i ei : Usize} {un
         obtain ⟨⟨entries1, work1⟩, joined, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨k', succ, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
-        have next : k'.val = k.val + 1 := LiftF0Block.usize_add_val succ
+        have next : k'.val = k.val + 1 := LiftF0Rows.usize_add_val succ
         have atLabel := vec_read readLabel
         cases total with
         | true =>
@@ -463,13 +465,16 @@ theorem instruction_loop {state : FnLift} {input : LiftInput} {i ei : Usize} {un
         rw [rowAt] at atOld
         obtain rfl := Option.some.inj atOld
         obtain rfl := core.result.Result.Ok.inj success
-        refine ⟨grows, written _, fun off label member => ?_,
-          fun y label isCatch some => by cases some, ?_, rfl⟩
+        refine ⟨grows, ?_, fun off label member => ?_,
+          fun y label isCatch impossible => (by cases impossible), ?_, by cases row.terminator <;> rfl⟩
+        · rw [← pushed]
+          exact written _
         · obtain ⟨j, inside, rfl⟩ := List.getElem_of_mem member
           have at' := List.getElem?_eq_getElem inside
           exact edges off j _ (all j _ at') at'
-        · rw [← pushed] at transfer
-          exact transfer
+        · first
+            | exact transfer
+            | (rw [← pushed] at transfer; exact transfer)
       | some item =>
         obtain ⟨y, label, isCatch⟩ := item
         simp only [pushed] at step
@@ -494,17 +499,20 @@ theorem instruction_loop {state : FnLift} {input : LiftInput} {i ei : Usize} {un
           rw [rowAt] at atOld
           obtain rfl := Option.some.inj atOld
           obtain rfl := core.result.Result.Ok.inj success
-          refine ⟨grows.trans more, written _, fun off label member => ?_,
-            fun y' label' isCatch' some => ?_, ?_, rfl⟩
+          refine ⟨grows.trans more, ?_, fun off label member => ?_,
+            fun y' label' isCatch' same => ?_, ?_, by cases row.terminator <;> rfl⟩
+          · rw [← pushed]
+            exact written _
           · obtain ⟨j, inside, rfl⟩ := List.getElem_of_mem member
             have at' := List.getElem?_eq_getElem inside
             obtain ⟨target', found', enters'⟩ := edges off j _ (all j _ at') at'
             exact ⟨target', found', enters'.grows more⟩
-          · have parts : y = y' ∧ label = label' ∧ isCatch = isCatch' := by simpa using some
+          · have parts : y = y' ∧ label = label' ∧ isCatch = isCatch' := by simpa using same
             obtain ⟨-, rfl, -⟩ := parts
             exact ⟨target, found, enters⟩
-          · rw [← pushed] at transfer
-            exact transfer
+          · first
+              | exact transfer
+              | (rw [← pushed] at transfer; exact transfer)
 
 /-- The copy of the facts the failure edge starts from. -/
 private theorem forgotten {row : GuardEffect} {types branch : Slice U16}
@@ -526,7 +534,7 @@ private theorem forgotten {row : GuardEffect} {types branch : Slice U16}
       apply Slice.ext
       change (alloc.vec.Vec.from _ _).val = _
       simp [listIs]
-    · cases copied
+    · exact (fail_not_ok copied).elim
   rw [same] at forgets
   exact ⟨after, forgets, by simp [alloc.vec.Vec.deref]; rfl⟩
 
@@ -534,7 +542,7 @@ private theorem forgotten {row : GuardEffect} {types branch : Slice U16}
 holds over the rows and entries it leaves. -/
 theorem instruction_visit {base state after : FnLift} {input : LiftInput} {i : Usize}
     {unknown types types' : Slice U16} {entries entries' : GuardEntries} {work work' : GuardQueue} {falls : Bool}
-    (only : EffsOnly base state)
+    (frame : EffsOnly base state)
     (run : FnLift.propagate_instruction_types state input i unknown types entries work =
       ok (.Ok falls, after, types', entries', work')) :
     Grows entries.val entries'.val work.val work'.val ∧
@@ -565,12 +573,12 @@ theorem instruction_visit {base state after : FnLift} {input : LiftInput} {i : U
       rwa [UScalar.cast_val_eq, Nat.mod_eq_of_lt (by have := r.hBounds; scalar_tac)] at at'
   obtain ⟨rfl, marked⟩ := test
   have rowAt := vec_read readRow
-  change Std.bind (loop (instructionTypesBody state input i unknown types slot row total branch)
-    (entries, work, 0#usize)) _ = _ at run
+  change Std.bind (loop (instructionTypesBody state input i unknown types slot
+    { row with bif_type := row.bif_type } total branch) (entries, work, 0#usize)) _ = _ at run
   obtain ⟨⟨status, rows', moved, entries1, work1⟩, loops, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := Result.ok_injective run
+  cases Result.ok_injective run
   obtain ⟨grows, written, edges, handler, transfer, fallsIs⟩ := instruction_loop rowAt loops
-  have stateIs : state = { base with effs := state.effs } := only
+  have stateIs : state = { base with effs := state.effs } := frame
   have start : state.fi.start = base.fi.start := by rw [stateIs]
   have labelIs : ∀ label, FnLift.block_of_label state input label i = FnLift.block_of_label base input label i := by
     intro label
@@ -585,7 +593,7 @@ theorem instruction_visit {base state after : FnLift} {input : LiftInput} {i : U
     by_cases noDefs : row.defs.val = []
     · by_cases noKills : row.kills.val = []
       · refine .inl ⟨noDefs, noKills, ?_⟩
-        simp [noDefs, noKills] at branched
+        simp [noDefs, noKills, some] at branched
         rw [branched]
       · simp [noDefs, noKills, some, lift] at branched
         exact .inr (forgotten branched)
@@ -596,8 +604,8 @@ theorem instruction_visit {base state after : FnLift} {input : LiftInput} {i : U
     slotIs := start ▸ slotIs
     row := { row with bif_total := total }
     rowAt := by
-      rw [written]
-      exact List.getElem?_set_self (List.getElem?_eq_some_iff.mp rowAt).1
+      exact (congrArg (·[slot.val]?) written).trans
+        (List.getElem?_set_self (List.getElem?_eq_some_iff.mp rowAt).1)
     marked := marked
     edges := fun off label member => ?_
     handler := fun y label isCatch pushed => ?_
