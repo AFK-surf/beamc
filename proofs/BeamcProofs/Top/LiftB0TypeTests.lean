@@ -256,7 +256,7 @@ theorem read_test_site {runtime : Runtime World} {source : LiftGuard.SourceProgr
     hstackAfter.trans (testedHstack.trans first.fields.2.2.2.2.1)
   have condType : site.fn.val_types.val[cond.val]? = some .Bool :=
     LiftMixed.types_kept_of_prefix typesKept cond .Bool (by rw [afterTypes, condNum]; simp)
-  exact LiftB0Arms.guard_arms site projected unique fits stopAt within found siteOther
+  exact LiftB0Arms.guard_arms (terms := [value]) site projected unique fits stopAt within found siteOther
     siteBif dispatch skipZero nextPc argsRead setting codeFits named' numbered' present
     (LiftB0Arms.edge_args_congr regs params edge) listed failPc readPrefix done
     (fun a small => grows.kept a small) first.types.length_le condNum appended noEdge closedAt contVal moved

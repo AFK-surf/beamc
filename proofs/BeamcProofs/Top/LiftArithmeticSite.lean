@@ -3,13 +3,14 @@ import BeamcProofs.Top.LiftErlangAtom
 import BeamcProofs.Top.LiftB0BifCaught
 import BeamcProofs.Top.LiftRecordFamily
 import BeamcProofs.Top.LiftF0Import
+import BeamcProofs.Sim.BeamToSsa.LiftF0Emit
 
 /-! # `erlang:'+'/2`, `'-'/2`, `'*'/2` without a failure edge (G4 `arith`, opcodes 11 and 125)
 
 `arithmetic_outcome`: a placed `bif2` / `gc_bif2` of these three with failure label 0, in a frame with no
 handler, continues at a continuing site or raises on both sides. `row_outcome` is the site of one fallible
 row without an edge after any operand reads. A nonzero label, and label 0 under a handler, are not covered:
-there the lifter emits the call of the BIF, not the arithmetic row.
+there the lifter emits the call of the BIF, not the arithmetic row (`LiftArithmeticEdge`).
 
 * `arithmetic_decoded`, `bif2_decoded`: what the front end read.
 * `operands_split`, `mfa_import`, `select_arithmetic`: what the lifter read, the same import by the same name
@@ -231,8 +232,8 @@ theorem select_arithmetic {state ready : FnLift} {input : LiftInput} {m f : U32}
     rw [Std.Array.getElem?_Usize_eq, show (0#usize : Usize).val = 0 from rfl, erlang]
   simp only [noEdge, len, first, ↓reduceIte, bind_ok, lift] at run
   obtain ⟨atom, atomAt, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨text, deref, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ atomAt
+  obtain ⟨text, deref, run⟩ := (bind_eq_ok _ _ _).mp run
   have nameIs : input.atoms.val[(UScalar.cast .Usize f).val] = arithmeticName kind := by
     have e : input.atoms.val[(UScalar.cast .Usize f).val]? = some (arithmeticName kind) := by
       rw [BeamcProofs.Ssa.cast_usize]; exact named
@@ -284,13 +285,14 @@ theorem mfa_import {s t : Frame} (setting : Setting runtime core real lifted fol
   · obtain ⟨g, modAt, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨h, funAt, run⟩ := (bind_eq_ok _ _ _).mp run
     have same := Result.ok_injective run
-    simp only [core.result.Result.Ok.injEq, Prod.mk.injEq] at same
+    simp only [Aeneas.Std.core.result.Result.Ok.injEq, Prod.mk.injEq] at same
     obtain ⟨rfl, rfl⟩ := same
     obtain ⟨inside, imIs⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ imAt
     have found := List.getElem?_eq_getElem inside
     rw [← imIs, castEq, eAt] at found
     obtain rfl := Option.some.inj found
-    have mapped {local' : U32} {id : U32} (at_ : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32)
+    have mapped {local' : U32} {id : U32}
+        (at_ : alloc.vec.Vec.index (Aeneas.Std.core.slice.index.SliceIndexUsizeSlice U32)
         site.lifted.input.mc.atom_map (UScalar.cast .Usize local') = ok id) :
         site.lifted.input.mc.atom_map.val[local'.val]? = some id := by
       obtain ⟨inside, idIs⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ at_
@@ -519,7 +521,7 @@ theorem arithmetic_outcome (gc : Bool)
   obtain rfl := LiftB0Bif.select_state choose
   -- the same import
   have wide : ids.val.length = 2 := by
-    rw [LiftF0Emit.read_list_length _ _ _ _ _ readRun ids rfl, operandsVal]; rfl
+    rw [LiftF0Rows.read_list_length _ _ _ _ _ readRun ids rfl, operandsVal]; rfl
   obtain ⟨lhs, rhs, order⟩ := List.length_eq_two.mp wide
   obtain ⟨rfl, rfl⟩ := mfa_import p.setting p.site mfaRun imported
   obtain ⟨names, nodup, erlang, erlangAt, erlangNamed⟩ := LiftErlangAtom.placed_tables p.setting p.site

@@ -2240,18 +2240,21 @@ theorem matched_bif_import_raise {runtime : Runtime World} {core : ssa.SsaProgra
 
 /-- **A BIF call inside a `try`/`catch` (`CallBif … (some handler)`).** The source instruction
 `.exec (.callBif m f) args [dst] none` calls the BIF directly; its frame has the protecting handler
-on top. The target runs the silent operand prefix, then the linked row
+on top. Any source primitive `sop` that runs as that call does (`runs`) will do: the decoder reads `erlang:'+'/2`
+as `.add`. The target runs the silent operand prefix, then the linked row
 `caughtCall (callImport m f operands (.keep slot)) edge`, which reaches the same `Runtime.callBif`
 through the `.builtin` export (`LiftSsaExt.caught_export_builtin`). A returned value is written on
 both sides; a raised exception lands on the paired handler (`PendingLanding`). -/
 theorem matched_bif_import_caught {runtime : Runtime World} {core : ssa.SsaProgram}
     [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t ready : State World}
-    {events : Trace} {m f dst slot : Nat} {args : List FullBeam.Src}
+    {events : Trace} {sop : Prim} {m f dst slot : Nat} {args : List FullBeam.Src}
     {operands : List FullSsa.Operand} {values : List FullVal} {outcome : BifOutcome} {world : World}
     {bifTrace : Trace} {edge : LiftSsaExt.ExceptionTarget} {handler : Handler} {outer : List Handler}
-    (sourceAt : source.fetch s.frame.point = some (.reference (.exec (.callBif m f) args [dst] none)))
+    (sourceAt : source.fetch s.frame.point = some (.reference (.exec sop args [dst] none)))
     (sourceRead : args.mapM (FullBeam.Src.read s.frame.regs) = some values)
+    (runs : sop.eval runtime s.currentModule s.process values =
+      (Prim.callBif m f).eval runtime s.currentModule s.process values)
     (setup : LiftBranchTrace.Prefix runtime program t ready events)
     (targetAt : program.fetch ready.frame.point =
       some (.caughtCall (.callImport m f operands (.keep slot)) edge))
@@ -2281,19 +2284,25 @@ theorem matched_bif_import_caught {runtime : Runtime World} {core : ssa.SsaProgr
   cases outcome with
   | returned value =>
     obtain ⟨sourceRegs, written, frameOk⟩ := resume value rfl
+    have sourceEval : sop.eval runtime s.currentModule s.process values =
+        .values [value] { s.process with world } bifTrace := by
+      rw [runs]; simp only [Prim.eval, sourceCall]
     let sourceNext : State World := { s.advance.withRegs sourceRegs with process := { s.process with world } }
     let targetNext : State World :=
       { ready.advance.withRegs (ready.frame.regs.write slot value) with
         process := { (ready.charge runtime 1).2.process with world } }
     have beam : LiftGuard.sourceStep runtime source s = .next bifTrace sourceNext := by
       rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
-      simp [FullBeam.exec, sourceRead, Prim.eval, sourceCall, written, sourceNext]
+      simp [FullBeam.exec, sourceRead, sourceEval, written, sourceNext]
     have ran : LiftSsaExt.step runtime program ready = .next ((ready.charge runtime 1).1 ++ bifTrace) targetNext := by
       simpa only [List.append_nil] using ssa
     exact ⟨sourceNext, targetNext, beam,
       ObservedSteps.prefixed_target_charged_step beam setup.steps setup.silent ran,
       .before setup.steps setup.silent (.single ran), ⟨.inl frameOk, savedReady, processes⟩⟩
   | raised exception =>
+    have sourceEval : sop.eval runtime s.currentModule s.process values =
+        .failed exception { s.process with world } bifTrace := by
+      rw [runs]; simp only [Prim.eval, sourceCall]
     let sourceProcess : Process World := { s.process with world }
     let targetProcess : Process World := { (ready.charge runtime 1).2.process with world }
     let next : State World := ⟨LiftSsaExt.handlerLanding s.frame handler outer exception, s.stack, sourceProcess⟩
@@ -2308,7 +2317,7 @@ theorem matched_bif_import_caught {runtime : Runtime World} {core : ssa.SsaProgr
       have raw : LiftGuard.sourceStep runtime source s =
           (unwind sourceProcess exception s.frame s.stack).prepend bifTrace := by
         rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
-        simp [FullBeam.exec, sourceRead, Prim.eval, sourceCall, State.raise, sourceProcess]
+        simp [FullBeam.exec, sourceRead, sourceEval, State.raise, sourceProcess]
       rw [raw, unwound]
       simp only [TracedStep.prepend, List.append_nil]
     have ran : LiftSsaExt.step runtime program ready = .next ((ready.charge runtime 1).1 ++ bifTrace) arrived := by
@@ -5786,12 +5795,15 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       runtime.bifStep s.process.world s.currentModule m f values = (.raised exception, world, bifTrace) →
       runtime.isApply m f values.length = false →
       ContinuingSite runtime source program core s t
-  /-- **A BIF call inside a `try`/`catch`**, either outcome (`matched_bif_import_caught`). -/
-  | bifImportCaught {ready : State World} {events : Trace} {m f dst slot : Nat} {args : List FullBeam.Src}
-      {operands : List FullSsa.Operand} {values : List FullVal} {outcome : BifOutcome} {world : World}
+  /-- **A BIF call inside a `try`/`catch`**, either outcome (`matched_bif_import_caught`), or a primitive `sop`
+  that runs as the call does. -/
+  | bifImportCaught {ready : State World} {events : Trace} {sop : Prim} {m f dst slot : Nat}
+      {args : List FullBeam.Src} {operands : List FullSsa.Operand} {values : List FullVal} {outcome : BifOutcome} {world : World}
       {bifTrace : Trace} {edge : LiftSsaExt.ExceptionTarget} {handler : Handler} {outer : List Handler} :
-      source.fetch s.frame.point = some (.reference (.exec (.callBif m f) args [dst] none)) →
+      source.fetch s.frame.point = some (.reference (.exec sop args [dst] none)) →
       args.mapM (FullBeam.Src.read s.frame.regs) = some values →
+      sop.eval runtime s.currentModule s.process values =
+        (Prim.callBif m f).eval runtime s.currentModule s.process values →
       LiftBranchTrace.Prefix runtime program t ready events →
       program.fetch ready.frame.point = some (.caughtCall (.callImport m f operands (.keep slot)) edge) →
       operands.mapM (FullSsa.Operand.read ready.frame.regs) = some values →
@@ -6140,10 +6152,10 @@ theorem ContinuingSite.simulate_span {runtime : Runtime World} {source : LiftGua
     obtain ⟨raw, finish, observed, span, agrees⟩ := matched_bif_import_raise sourceAt sourceRead setup targetAt
       targetRead agreement sameModule targetBuiltin notApply sourceClear targetClear invoked step
     exact ⟨raw, finish, observed, .emitted span, agrees, trivial⟩
-  | bifImportCaught sourceAt sourceRead setup targetAt targetRead sameModule targetBuiltin sourceHandler
+  | bifImportCaught sourceAt sourceRead runs setup targetAt targetRead sameModule targetBuiltin sourceHandler
       targetClear kind invoked resume notApply =>
-    obtain ⟨_, next, ran, observed, span, agrees⟩ := matched_bif_import_caught sourceAt sourceRead setup
-      targetAt targetRead agreement sameModule targetBuiltin notApply sourceHandler targetClear kind invoked resume
+    obtain ⟨_, next, ran, observed, span, agrees⟩ := matched_bif_import_caught sourceAt sourceRead runs
+      setup targetAt targetRead agreement sameModule targetBuiltin notApply sourceHandler targetClear kind invoked resume
     rw [ran] at step
     cases step
     exact ⟨_, next, observed, .emitted span, agrees, trivial⟩

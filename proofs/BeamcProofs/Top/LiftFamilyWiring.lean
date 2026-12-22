@@ -1,7 +1,7 @@
 import BeamcProofs.Top.LiftTestOpcodes
 import BeamcProofs.Top.LiftDataOpcodes
 import BeamcProofs.Top.LiftArithOpcodes
-import BeamcProofs.Top.LiftArithmeticSite
+import BeamcProofs.Top.LiftArithmeticEdge
 import BeamcProofs.Top.LiftBitFamilySites
 import BeamcProofs.Top.LiftBitTests
 import BeamcProofs.Top.LiftBitGetSites
@@ -100,9 +100,8 @@ theorem bit_opcodes {op : Nat} (bit : op = 118 ∨ (138 ≤ op ∧ op ≤ 143)) 
 
 /-! ## What is left -/
 
-/-- The opcodes of `arith` without a theorem: `gc_bif` arithmetic (11, 125; proved without a failure edge,
-`LiftArithmeticSite.arithmetic_outcome`) and the `resume` form of `bs_start_match4` (170). -/
-def arithOpen : List Nat := [11, 125, 170]
+/-- The opcode of `arith` without a theorem: the `resume` form of `bs_start_match4` (170). -/
+def arithOpen : List Nat := [170]
 
 /-- The opcodes of `binary` without a theorem: `bit_size` / `byte_size` (10, 124), the binary and skip reads
 (119, 120; 119 is proved with a size operand, `LiftBitGetSites.get_binary_sized`), the string test (132), the
@@ -128,6 +127,10 @@ theorem arith_from_open (left : ∀ op ∈ arithOpen, OpcodeSites .arith op) : F
     · exact LiftTestOpcodes.unary_test_opcodes unary
     by_cases float_test : op = 46
     · exact float_test ▸ LiftTestOpcodes.float_test_opcode
+    by_cases bif2 : op = 11
+    · exact bif2 ▸ LiftArithmeticEdge.arithmetic_opcode false
+    by_cases gcBif2 : op = 125
+    · exact gcBif2 ▸ LiftArithmeticEdge.arithmetic_opcode true
     by_cases entry : op = 182
     · exact entry ▸ LiftArithOpcodes.match_entry_opcode
     have others : op = 17 ∨ op = 64 ∨ op = 65 ∨ op = 66 ∨ op = 69 ∨ op = 162 ∨ op = 163 ∨ op = 164 ∨ op = 169 ∨
