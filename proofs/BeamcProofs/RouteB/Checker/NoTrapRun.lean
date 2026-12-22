@@ -125,8 +125,10 @@ theorem noTrap_of_prop {s : MachEv.State World} {ops : List beamc_core.mach.Mach
     exact h
   obtain ⟨-, steps, ⟨last, hl, hret⟩, -⟩ := hc
   rcases Nat.lt_or_ge (j + 1) pcs.length with h | h
-  · have := steps j h
-    cases this <;> simp_all
+  · have hs := steps j h
+    generalize pcs[j] = p at hs hop
+    generalize pcs[j + 1] = q at hs
+    cases hs <;> simp_all
   · have e : pcs[j] = last := by
       rw [List.getLast?_eq_getElem?, show pcs.length - 1 = j by omega, List.getElem?_eq_getElem hj] at hl
       exact Option.some.inj hl
@@ -179,7 +181,7 @@ theorem between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk P st
     · obtain rfl : k = j := by omega
       left
       intro e
-      rcases MidState.tailAt_op hfn' tl with ⟨_, h⟩ | ⟨_, h⟩ <;>
+      rcases MidState.tailAt_op (X := P.X g) (by rw [hf]; exact hfn') tl with ⟨_, h⟩ | ⟨_, h⟩ <;>
         (have := h.symm.trans e; cases this)
 
 /-- **DEAD-NO-TRAP along a run**: at every position up to `n` the machine is at no `Trap`, given at every
