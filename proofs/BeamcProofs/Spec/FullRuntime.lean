@@ -449,13 +449,18 @@ theorem bitstringSizeArgs_matchCtx {address : Nat} {ctx : MatchCtx} (process : P
       [.bitstring ⟨ctx.slice.bits.drop ctx.position⟩] := by
   simp [bitstringSizeArgs, lookup]
 
-/-- The one argument of a size BIF, a tuple or a bitstring of more than `fixMax` elements or bits. It takes at
-least 2^56 bytes, and the user address space of every supported target is at most 2^56 bytes, which also hold
-the code and the heap. This is a fact about the hardware, not derived from the machine model. -/
+/-- The one argument of a `callSizeBif`, when no term is that value: a tuple or a bitstring of more than `fixMax`
+elements or bits, which takes at least 2^56 bytes, and the user address space of every supported target is at most
+2^56 bytes, which also hold the code and the heap (a fact about the hardware, not derived from the machine model);
+an integer past the bignum limit (`intFits`), where an operation raises `system_limit` instead of building it; a
+double that is not finite, which nothing makes a float term (`enif_make_double`, the external term format, binary
+matching and float arithmetic all refuse it). -/
 def oversized (process : Process World) (args : List FullVal) : Bool :=
   match bitstringSizeArgs process args with
   | [.tuple elems] => decide (fixMax < (elems.length : Int))
   | [.bitstring slice] => decide (fixMax < (slice.bits.length : Int))
+  | [.int n] => !intFits n
+  | [.floatBits bits] => decide (2047 ≤ Sim.F64.exponent (BitVec.ofNat 64 bits.toNat))
   | _ => false
 
 /-- The arguments a BIF call reads. `erlang:byte_size/1` and `bit_size/1` accept a match context, which

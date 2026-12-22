@@ -269,7 +269,8 @@ inductive Prim where
   | getRecordElements (keys : List Nat)
   | makeFun (target : FunRef)
   | callBif (modAtom funAtom : Nat)
-  /-- `erlang:tuple_size/1`, `byte_size/1` or `bit_size/1` called by a BIF instruction of a frame. -/
+  /-- `erlang:tuple_size/1`, `byte_size/1`, `bit_size/1`, `trunc/1`, `round/1`, `ceil/1` or `floor/1` called by a
+  BIF instruction of a frame: `.malformed` on a value that is no term (`oversized`). -/
   | callSizeBif (modAtom funAtom : Nat)
   | send
   | recvMarkerReserve
@@ -1307,6 +1308,87 @@ theorem Prim.callSizeBif_bitstring {runtime : Runtime World} {process : Process 
       simp only [Runtime.bifArgs, List.length_singleton, table, reads]
     exact ⟨_, by simp only [Prim.eval, Runtime.callBif_pure (args := [arg]) table, same, inlineBifOutcome,
       bitSizeOutcome, sizeOutcome_of_fits small]; rfl⟩
+
+private theorem mul_lt_two_pow {m k a b : Nat} (hm : m < 2 ^ a) (hk : k ≤ 2 ^ b) : m * k < 2 ^ (a + b) := by
+  rw [Nat.pow_add]
+  exact Nat.lt_of_le_of_lt (Nat.mul_le_mul_left m hk) (Nat.mul_lt_mul_of_pos_right hm (Nat.two_pow_pos b))
+
+private theorem trunc_bound {bits : BitVec 64} (finite : Sim.F64.exponent bits < 2047) :
+    (Sim.F64.trunc bits).natAbs < 2 ^ (53 + 971) := by
+  have low : Sim.F64.fraction bits < 2 ^ 52 := (bits.extractLsb' 0 52).isLt
+  have mantissa : (if Sim.F64.exponent bits = 0 then Sim.F64.fraction bits
+      else 2 ^ 52 + Sim.F64.fraction bits) < 2 ^ 53 := by split <;> omega
+  simp only [Sim.F64.trunc]
+  generalize (if Sim.F64.exponent bits = 0 then Sim.F64.fraction bits
+      else 2 ^ 52 + Sim.F64.fraction bits) = m at mantissa ⊢
+  have magnitude : (if Sim.F64.exponent bits < 1075 then m / 2 ^ (1075 - Sim.F64.exponent bits)
+      else m * 2 ^ (Sim.F64.exponent bits - 1075)) < 2 ^ (53 + 971) := by
+    split
+    · exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _)
+        (Nat.lt_of_lt_of_le mantissa (Nat.pow_le_pow_right (by decide) (Nat.le_add_right 53 971)))
+    · exact mul_lt_two_pow mantissa (Nat.pow_le_pow_right (by decide) (by omega))
+  split
+  · rw [Int.natAbs_neg, Int.natAbs_natCast]; exact magnitude
+  · rw [Int.natAbs_natCast]; exact magnitude
+
+/-- A finite double truncates to an integer that is a term. -/
+theorem intFits_trunc {bits : BitVec 64} (finite : Sim.F64.exponent bits < 2047) :
+    intFits (Sim.F64.trunc bits) = true :=
+  (intFits_iff _).mpr (Nat.lt_of_lt_of_le (trunc_bound finite) (pow64_le_bound (53 + 971) (by simp [bigArityMax])))
+
+/-- `trunc/1` returns on every number that is a term. -/
+theorem Prim.callSizeBif_trunc {runtime : Runtime World} {process : Process World}
+    {modAtom funAtom : Nat} {arg : FullVal}
+    (table : pureBif runtime.atomNames modAtom funAtom 1 = some .Trunc)
+    (number : (∃ n, arg = .int n) ∨ ∃ bits, arg = .floatBits bits)
+    (fits : oversized process [arg] = false) (caller : Nat) :
+    ∃ n : Int, Prim.eval runtime caller process (.callSizeBif modAtom funAtom) [arg] =
+      .values [.int n] process [] := by
+  have same : runtime.bifArgs process modAtom funAtom [arg] = [arg] :=
+    Runtime.bifArgs_of_no_ctx (by rcases number with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp) modAtom funAtom
+  rw [Prim.eval_callSizeBif_eq_callBif fits]
+  rcases number with ⟨n, rfl⟩ | ⟨bits, rfl⟩
+  · have term : intFits n = true := by simpa [oversized, bitstringSizeArgs] using fits
+    exact ⟨n, by simp only [Prim.eval, Runtime.callBif_pure (args := [.int n]) table, same,
+      inlineBifOutcome, truncOutcome, intOutcome, term, ↓reduceIte]⟩
+  · have finite : Sim.F64.exponent (BitVec.ofNat 64 bits.toNat) < 2047 := by
+      simpa [oversized, bitstringSizeArgs] using fits
+    exact ⟨_, by simp only [Prim.eval, Runtime.callBif_pure (args := [.floatBits bits]) table, same,
+      inlineBifOutcome, truncOutcome, intOutcome, finite, intFits_trunc finite, ↓reduceIte]; rfl⟩
+
+/-- `round/1`, `ceil/1` and `floor/1` return on every number that is a term. -/
+theorem Prim.callSizeBif_rounding {runtime : Runtime World} {process : Process World}
+    {modAtom funAtom : Nat} {arg : FullVal} {typed : TypedBif}
+    (table : pureTyped runtime.atomNames modAtom funAtom 1 = some typed)
+    (rounds : typed = .round ∨ typed = .ceil ∨ typed = .floor)
+    (number : (∃ n, arg = .int n) ∨ ∃ bits, arg = .floatBits bits)
+    (fits : oversized process [arg] = false) (caller : Nat) :
+    ∃ n : Int, Prim.eval runtime caller process (.callSizeBif modAtom funAtom) [arg] =
+      .values [.int n] process [] := by
+  rw [Prim.eval_callSizeBif_eq_callBif fits]
+  simp only [Prim.eval, Runtime.callBif_typed (args := [arg]) table]
+  rcases number with ⟨n, rfl⟩ | ⟨bits, rfl⟩
+  · exact ⟨n, by rcases rounds with rfl | rfl | rfl <;> rfl⟩
+  · have finite : Sim.F64.exponent (BitVec.ofNat 64 bits.toNat) < 2047 := by
+      simpa [oversized, bitstringSizeArgs] using fits
+    rcases rounds with rfl | rfl | rfl <;>
+      exact ⟨_, by simp only [typedBifOutcome, roundingOutcome_float _ finite]; rfl⟩
+
+/-- `map_size/1` returns on every map. -/
+theorem Prim.callBif_mapSize {runtime : Runtime World} {process : Process World} {modAtom funAtom : Nat}
+    (table : pureTyped runtime.atomNames modAtom funAtom 1 = some .mapSize)
+    (entries : List (FullVal × FullVal)) (caller : Nat) :
+    Prim.eval runtime caller process (.callBif modAtom funAtom) [.map entries] =
+      .values [.int entries.length] process [] := by
+  simp only [Prim.eval, Runtime.callBif_typed (args := [.map entries]) table, mapSizeOutcome_map]
+
+/-- `is_map_key/2` returns on every key and map. -/
+theorem Prim.callBif_isMapKey {runtime : Runtime World} {process : Process World} {modAtom funAtom : Nat}
+    (table : pureTyped runtime.atomNames modAtom funAtom 2 = some .isMapKey) (key : FullVal)
+    (entries : List (FullVal × FullVal)) (caller : Nat) :
+    Prim.eval runtime caller process (.callBif modAtom funAtom) [key, .map entries] =
+      .values [FullVal.ofBool true (entries.any fun entry => entry.1.exactEq key)] process [] := by
+  simp only [Prim.eval, Runtime.callBif_typed (args := [key, .map entries]) table, isMapKeyOutcome_map]
 
 /-- FullSSA forms of the deterministic expressions keyed by CoreSSA GVN.
 Literal definitions are represented by moves. Checked operations enter the

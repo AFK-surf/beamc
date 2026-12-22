@@ -75,7 +75,8 @@ def lowerBif (ctx : Context) (fail : Option Nat) (i : U64)
       if arity = 2 then
         (arithmetic modName funName).getD (.callBif modAtom funAtom)
       else if arity = 1 && modName == "erlang" &&
-          (funName == "bit_size" || funName == "byte_size" || funName == "tuple_size") then
+          (funName == "bit_size" || funName == "byte_size" || funName == "tuple_size" || funName == "trunc" ||
+            funName == "round" || funName == "ceil" || funName == "floor") then
         .callSizeBif modAtom funAtom
       else
         .callBif modAtom funAtom
