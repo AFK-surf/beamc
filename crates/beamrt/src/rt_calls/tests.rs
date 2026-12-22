@@ -1363,6 +1363,34 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "alias", |_| vec![Eterm::OK]),
     ("os", "system_time", |_| vec![crate::atom!("second")]),
     ("os", "system_time", |_| vec![Eterm::OK]),
+    ("maps", "remove", |p| {
+        let m = crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1)), (Eterm::TRUE, Eterm::small(2))]);
+        vec![Eterm::OK, m]
+    }),
+    ("maps", "remove", |p| {
+        let pairs: Vec<_> = (0..100).map(|i| (Eterm::small(i), Eterm::small(i))).collect();
+        vec![Eterm::small(50), crate::map::from_pairs(p, &pairs)]
+    }),
+    ("maps", "remove", |_| vec![Eterm::OK, Eterm::small(1)]),
+    ("ets", "insert", |p| vec![crate::atom!("commute_table"), heap::make_tuple(p, &[Eterm::OK, Eterm::small(7)])]),
+    ("ets", "insert", |_| vec![crate::atom!("commute_table"), Eterm::OK]),
+    ("ets", "member", |_| vec![crate::atom!("commute_table"), Eterm::OK]),
+    ("ets", "member", |_| vec![Eterm::OK, Eterm::OK]),
+    ("persistent_term", "put", |p| vec![Eterm::OK, heap::make_tuple(p, &[Eterm::OK, Eterm::small(7)])]),
+    // It replaces a value that no process has borrowed.
+    ("persistent_term", "put", |p| {
+        let old = heap::make_tuple(p, &[Eterm::OK, Eterm::small(1)]);
+        crate::ets::pterm::put_term(None, Eterm::OK, old, false);
+        vec![Eterm::OK, heap::make_tuple(p, &[Eterm::OK, Eterm::small(2)])]
+    }),
+    // One that the caller itself has borrowed.
+    ("persistent_term", "put", |p| {
+        let old = heap::make_tuple(p, &[Eterm::OK, Eterm::small(1)]);
+        crate::ets::pterm::put_term(None, Eterm::OK, old, false);
+        p.shared().literal_generation.store(crate::ets::pterm::generation(), std::sync::atomic::Ordering::SeqCst);
+        p.literal_borrower = true;
+        vec![Eterm::OK, heap::make_tuple(p, &[Eterm::OK, Eterm::small(3)])]
+    }),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),

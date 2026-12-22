@@ -316,7 +316,12 @@ impl Sweep {
     }
 }
 
-fn update(f: impl FnOnce(&Snapshot) -> Option<(Snapshot, Vec<Arc<PersistentSlab>>)>) -> bool {
+/// `caller`: the process that asks. If it has borrowed what is retired it is told directly, not by a signal: a
+/// builtin puts nothing into its caller's own queue.
+fn update(
+    caller: Option<&mut Process>,
+    f: impl FnOnce(&Snapshot) -> Option<(Snapshot, Vec<Arc<PersistentSlab>>)>,
+) -> bool {
     let s = store();
     let writer = s.writer.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: writers are serialized and this is the owning snapshot.
@@ -343,7 +348,7 @@ fn update(f: impl FnOnce(&Snapshot) -> Option<(Snapshot, Vec<Arc<PersistentSlab>
     drop(unsafe { Box::from_raw(old) });
     drop(removed);
     if wake {
-        crate::scheduler::wake_literal_readers(generation());
+        crate::scheduler::wake_literal_readers(generation(), caller);
         request_reap();
         reap();
     }
@@ -387,16 +392,16 @@ pub fn get_into(key: Term, out: &mut Heap) -> Option<Term> {
 }
 
 pub fn put(key: Term, value: Term) {
-    put_term(Eterm(key), Eterm(value), false);
+    put_term(None, Eterm(key), Eterm(value), false);
 }
 
 pub fn put_new(key: Term, value: Term) -> bool {
-    put_term(Eterm(key), Eterm(value), true)
+    put_term(None, Eterm(key), Eterm(value), true)
 }
 
-pub(crate) fn put_term(key: Eterm, value: Eterm, only_new: bool) -> bool {
+pub(crate) fn put_term(caller: Option<&mut Process>, key: Eterm, value: Eterm, only_new: bool) -> bool {
     let mut accepted = true;
-    update(|cur| {
+    update(caller, |cur| {
         let prev = cur.find(key);
         if let Some(old) = prev {
             if term::eq_exact(old.value, value) {
@@ -421,8 +426,8 @@ pub(crate) fn put_term(key: Eterm, value: Eterm, only_new: bool) -> bool {
     accepted
 }
 
-pub fn erase_all() {
-    update(|cur| {
+pub(crate) fn erase_all(caller: Option<&mut Process>) {
+    update(caller, |cur| {
         (!cur.is_empty()).then(|| {
             (
                 empty_snapshot(),
@@ -433,11 +438,11 @@ pub fn erase_all() {
 }
 
 pub fn erase(key: Term) -> bool {
-    erase_term(Eterm(key))
+    erase_term(None, Eterm(key))
 }
 
-pub(crate) fn erase_term(key: Eterm) -> bool {
-    update(|cur| {
+pub(crate) fn erase_term(caller: Option<&mut Process>, key: Eterm) -> bool {
+    update(caller, |cur| {
         let old = cur.find(key)?;
         let entries: Vec<SnapshotEntry> = cur
             .entries()
@@ -618,7 +623,7 @@ mod tests {
     fn assert_hibernating_reader_releases_retired_slabs(value: Eterm) {
         HIBERNATION_RESULT.store(0, Ordering::Release);
         let key = crate::atom::atom("persistent_slab_hibernation_test");
-        put_term(key, value, false);
+        put_term(None, key, value, false);
         let reader = scheduler::spawn_compiled(
             enter_hibernation as *const () as usize,
             &[key],
@@ -639,7 +644,7 @@ mod tests {
             process.sh.literal_generation.load(Ordering::Acquire),
             before
         );
-        assert!(erase_term(key));
+        assert!(erase_term(None, key));
         wait_for(&|| {
             RETIRED_COUNT.load(Ordering::Acquire) == 0
                 && process.sh.state.load(Ordering::Acquire) == ST_WAITING
@@ -662,7 +667,7 @@ mod tests {
         let bytes = vec![7; 4096];
         let binary = heap::make_binary(&mut heap, &bytes);
         let value = heap::make_tuple(&mut heap, &[binary, binary]);
-        put_term(key, value, false);
+        put_term(None, key, value, false);
         let source = get(key.0).unwrap();
         let (ready, arrivals) = mpsc::channel();
         let (done, collected) = mpsc::channel();
@@ -702,9 +707,9 @@ mod tests {
             arrivals.recv_timeout(wait).unwrap();
         }
         let before = generation();
-        put_term(key, value, false);
+        put_term(None, key, value, false);
         assert_eq!(generation(), before);
-        put_term(key, Eterm::small(1), false);
+        put_term(None, key, Eterm::small(1), false);
         assert_eq!(generation(), before + 1);
         assert_eq!(RETIRED_COUNT.load(Ordering::Acquire), 1);
         for reader in readers {
@@ -721,7 +726,7 @@ mod tests {
         assert!(term::eq_exact(Eterm(source.term()), value));
         assert!(put_new(key.0, Eterm::small(1).0));
         assert!(!put_new(key.0, Eterm::small(2).0));
-        assert!(erase_term(key));
+        assert!(erase_term(None, key));
         assert_hibernating_reader_releases_retired_slabs(value);
     }
 
@@ -802,8 +807,8 @@ mod tests {
         let key_bin = heap::make_binary(&mut frag, &vec![9; 1024]);
         let box_key = heap::make_tuple(&mut frag, &[box_key_tag, key_bin]);
 
-        put_term(val_key, val_term, false);
-        put_term(box_key, Eterm::small(42), false);
+        put_term(None, val_key, val_term, false);
+        put_term(None, box_key, Eterm::small(42), false);
 
         // Record the published slab addresses for zero-copy and post-sweep assertions.
         read(|snapshot| {
@@ -838,10 +843,10 @@ mod tests {
 
         let gen0 = generation();
         // Overwrite boxed-value entry -> must retire old slab.
-        put_term(val_key, Eterm::small(99), false);
+        put_term(None, val_key, Eterm::small(99), false);
         assert_eq!(generation(), gen0 + 1);
         // Erase boxed-key + immediate-value entry -> must ALSO retire its slab!
-        assert!(erase_term(box_key));
+        assert!(erase_term(None, box_key));
         assert_eq!(generation(), gen0 + 2);
 
         wait_for(&|| {
@@ -852,7 +857,7 @@ mod tests {
         wait_for(&|| GET_ALL_BORROW_RESULT.load(Ordering::Acquire) != 0);
         assert_eq!(GET_ALL_BORROW_RESULT.load(Ordering::Acquire), 1);
 
-        assert!(erase_term(val_key));
+        assert!(erase_term(None, val_key));
     }
 
     #[test]
@@ -925,8 +930,8 @@ mod tests {
         let mut frag = HeapFrag::new();
         let boxed_val = heap::make_tuple(&mut frag, &[Eterm::small(7), Eterm::small(8)]);
 
-        put_term(k1, Eterm::small(1), false);
-        put_term(k2, Eterm::small(2), false);
+        put_term(None, k1, Eterm::small(1), false);
+        put_term(None, k2, Eterm::small(2), false);
         read(|s| {
             let e1 = s.find(k1).unwrap();
             assert_eq!(e1.value, Eterm::small(1));
@@ -934,7 +939,7 @@ mod tests {
         });
 
         // Overwrite immediate with boxed value -> shares_value flips to true.
-        put_term(k1, boxed_val, false);
+        put_term(None, k1, boxed_val, false);
         read(|s| {
             let e1 = s.find(k1).unwrap();
             assert!(e1.shares_value);
@@ -942,11 +947,11 @@ mod tests {
         });
 
         // Erase k1 -> k2 remains intact with no tombstones.
-        assert!(erase_term(k1));
+        assert!(erase_term(None, k1));
         read(|s| {
             assert!(s.find(k1).is_none());
             assert_eq!(s.find(k2).map(|e| e.value), Some(Eterm::small(2)));
         });
-        assert!(erase_term(k2));
+        assert!(erase_term(None, k2));
     }
 }

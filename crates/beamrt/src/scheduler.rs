@@ -563,7 +563,7 @@ pub fn lookup(id: u64) -> Option<ProcRef> {
         .cloned()
 }
 
-pub(crate) fn wake_literal_readers(generation: u64) {
+pub(crate) fn wake_literal_readers(generation: u64, caller: Option<&mut Process>) {
     let Some(rt) = RT.get() else { return };
     let mut readers = Vec::new();
     for shard in &rt.registry {
@@ -578,8 +578,14 @@ pub(crate) fn wake_literal_readers(generation: u64) {
                 .cloned(),
         );
     }
+    let me = caller.as_ref().map(|p| p.id);
     for reader in readers {
-        push_signal(&reader, Signal::LiteralSweep, false);
+        if me != Some(reader.sh.id) {
+            push_signal(&reader, Signal::LiteralSweep, false);
+        }
+    }
+    if let Some(p) = caller {
+        p.literal_sweep_requested |= p.shared().literal_generation.load(Ordering::Acquire) < generation;
     }
 }
 
@@ -2558,6 +2564,11 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
             if p.hibernating {
                 p.heap.last_live = 0;
                 crate::gc::collect_at_suspend(p, true);
+            }
+            // `receive` has taken the signals, the request for a sweep among them: with an empty queue nothing
+            // would bring the process back to `prepare_slice`, and what it borrowed would stay for as long as it waits.
+            if p.literal_sweep_requested && p.pending_exit.is_none() {
+                crate::gc::sweep_at_suspend(p);
             }
             let timer = p.recv_timer;
             let exiting = p.pending_exit.is_some();
@@ -5502,6 +5513,65 @@ mod tests {
             assert!(!gc::idle_heap_gc_candidate(p));
             scheduler.collect_waiting_heap(pr.clone(), 1000);
             assert_eq!(unsafe { pr.proc_mut() }.heap.gc_count, 1);
+            finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
+        }
+    }
+
+    /// `receive` takes the signals itself, a `LiteralSweep` among them, before it waits: the process gives back what it
+    /// borrowed from `persistent_term` as it goes to sleep, not when a message next wakes it.
+    #[test]
+    fn a_process_that_waits_gives_back_a_replaced_persistent_term() {
+        use crate::gc::{self, CodeModule};
+        use beamc_core::abi::{GcLocKind, GcRootKind, StackMapEntry, StackMapRoot};
+
+        let code = Box::leak(Box::new([0u8; 16]));
+        let base = code.as_ptr() as usize;
+        gc::register_code_module(CodeModule {
+            name: Eterm::NIL,
+            base,
+            len: code.len(),
+            stack_maps: vec![StackMapEntry {
+                pc_offset: 8,
+                frame_size: 16,
+                roots: vec![StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: GcRootKind::TaggedTerm, reg_or_slot: 0 }],
+            }],
+            pcln: Vec::new(),
+        });
+        // Who replaces it: another process (the signal has come), or the process itself.
+        for own in [false, true] {
+            let (pr, _) = make_process(Entry::Compiled(base), &SpawnOpts::default(), None);
+            let p = unsafe { pr.proc_mut() };
+            p.started = true;
+            let key = crate::atom::atom("waiting_borrower_test");
+            let value = heap::make_tuple(p, &[Eterm::small(7), Eterm::small(8)]);
+            pterm::put_term(None, key, value, false);
+            let borrowed = pterm::get_for_process(p, key).unwrap();
+            assert!(p.literal_borrower && borrowed != value);
+            let before = pr.sh.literal_generation.load(Ordering::Acquire);
+            pterm::put_term(own.then_some(&mut *p), key, Eterm::small(1), false);
+
+            p.set_resume_fn(crate::exports::beamrt_recv_wait as *const () as usize);
+            p.resume_args[0] = Eterm::small(-1).0;
+            p.ctx.set_saved_pc(base + 8);
+            p.ctx.set_saved_sp(p.stack_hi() - 32);
+            let sp = p.ctx.saved_sp() as *mut u64;
+            // The borrowed term is live in the frame; zeros end the walk.
+            unsafe {
+                sp.write(borrowed.0);
+                sp.add(1).write(0);
+                sp.add(2).write(0);
+            }
+            assert_eq!(recv_wait_body(p, -1, false), BLOCK);
+            assert!(p.literal_sweep_requested && pr.sh.inbound.is_empty());
+            after_switch_out(pr.clone(), false, 0);
+
+            assert_eq!(pr.sh.state.load(Ordering::SeqCst), ST_WAITING);
+            let p = unsafe { pr.proc_mut() };
+            assert!(!p.literal_sweep_requested, "own {own}: what it borrowed stays while it waits");
+            assert!(pr.sh.literal_generation.load(Ordering::Acquire) > before);
+            let kept = Eterm(unsafe { sp.read() });
+            assert!(kept != borrowed && kept.tuple_elems() == [Eterm::small(7), Eterm::small(8)]);
+            pterm::erase_term(None, key);
             finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
         }
     }
