@@ -187,7 +187,7 @@ local macro "bounded_operand" h:ident : tactic => `(tactic|
    obtain ⟨inside, equal⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hba
    cases ba
    case Unsigned v =>
-     dsimp only at $h:ident
+     try dsimp only at $h:ident
      split at $h:ident
      · rename_i small
        exact ⟨v, by rw [← equal]; exact List.getElem?_eq_getElem inside, small⟩

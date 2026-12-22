@@ -18,7 +18,7 @@ it meets `PlainBytecode` (`records_bytecode`). The source is ours: the libraries
 67, 189 and 191, and that `erlc` was not seen to emit a 67, so 67 has no witness here.
 
 It does not build a `RealLift`, and says nothing of
-`RecordProgram`'s conditions on placements (`layouts`, `external`, `notTry`).
+`RecordProgram`'s `tabled` and `notTry`.
 -/
 
 namespace BeamcProofs.Top.LiftRecordWitness

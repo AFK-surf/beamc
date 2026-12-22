@@ -13,7 +13,7 @@ namespace BeamcProofs.Top.LiftRecordRows
 
 open Aeneas Aeneas.Std Result ControlFlow beamc_core BeamcCore.Opt
 open BeamcCore.Lift
-open BeamcProofs.Ssa (bind_eq_ok push_ok vidx_ok sidx_ok add1_ok)
+open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Opt.Escape (loop_success)
 open BeamcProofs.Sim.BeamToSsa.LiftLeafEncodings (LeafInt int_node_value)
 
@@ -94,7 +94,7 @@ theorem RowOf.grow {modAtom : U32} {map : List U32} {pool pool' : List ssa.LitNo
 private theorem pushed_node {old new : alloc.vec.Vec ssa.LitNode} {node : ssa.LitNode} {last : Usize}
     (push : alloc.vec.Vec.push old node = ok new) (sub : alloc.vec.Vec.len new - 1#usize = ok last) :
     old.val <+: new.val ∧ Placed new.val (UScalar.cast .U32 last) node := by
-  have grown := push_ok _ _ _ push
+  have grown := BeamcProofs.Ssa.push_ok _ _ _ push
   have e := UScalar.sub_equiv (alloc.vec.Vec.len new) 1#usize
   rw [sub] at e
   simp only [alloc.vec.Vec.len_val] at e
@@ -110,7 +110,7 @@ private theorem pushed_node {old new : alloc.vec.Vec ssa.LitNode} {node : ssa.Li
 private theorem map_read {map : alloc.vec.Vec U32} {a : U32} {g : U32}
     (read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) map (UScalar.cast .Usize a) = ok g) :
     map.val[a.val]? = some g := by
-  obtain ⟨inside, rfl⟩ := vidx_ok _ _ _ read
+  obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ read
   rw [← List.getElem?_eq_getElem inside, BeamcProofs.Ssa.cast_usize]
 
 theorem default_node_image {declared : Option beam.BeamArg} {mc : ssa.program.ModCtx}
@@ -172,7 +172,7 @@ theorem default_node_image {declared : Option beam.BeamArg} {mc : ssa.program.Mo
 
 private theorem push_get {α : Type} {xs ys : alloc.vec.Vec α} {x : α} (push : xs.push x = ok ys) {j : Nat} :
     (j < xs.val.length → ys.val[j]? = xs.val[j]?) ∧ (j = xs.val.length → ys.val[j]? = some x) := by
-  rw [push_ok _ _ _ push]
+  rw [BeamcProofs.Ssa.push_ok _ _ _ push]
   refine ⟨fun h => List.getElem?_append_left h, fun h => ?_⟩
   subst h
   rw [List.getElem?_append_right (le_refl _)]
@@ -192,10 +192,12 @@ theorem lower_record_image {declared : beam.NativeRecordDef} {mc : ssa.program.M
         declared.field_atoms.val[j]? = some key → declared.field_defaults.val[j]? = some value →
         ∃ atom id, mc.atom_map.val[key.val]? = some atom ∧ c.2.1.val[j]? = some atom ∧
           c.2.2.1.val[j]? = some id ∧ DefaultOf mc.atom_map.val c.1.val value id)
-    (fun (res : core.result.Result ssa.SsaRecordDef CompileError × alloc.vec.Vec ssa.LitNode) =>
+    (fun (res : core.result.Result ssa.SsaRecordDef beamc_core.CompileError × alloc.vec.Vec ssa.LitNode) =>
       ∀ row, res.1 = .Ok row → old.val <+: res.2.val ∧
         RowOf mc.mod_atom mc.atom_map.val res.2.val declared row)
-    ?_ ?_ _ _ ⟨List.prefix_rfl, by simp [alloc.vec.Vec.with_capacity], by simp [alloc.vec.Vec.with_capacity],
+    ?_ ?_ (old, alloc.vec.Vec.with_capacity U32 (alloc.vec.Vec.len declared.field_atoms),
+      alloc.vec.Vec.with_capacity (Option U32) (alloc.vec.Vec.len declared.field_defaults), 0#usize) _
+    ⟨List.prefix_rfl, by simp [alloc.vec.Vec.with_capacity], by simp [alloc.vec.Vec.with_capacity],
       by simp, by simp, fun j _ _ h => absurd h (by simp)⟩ run row rfl
   · rintro ⟨pool, atoms, defaults, k⟩ next ⟨grown, atomsLen, defaultsLen, inAtoms, inDefaults, fields⟩ step
     dsimp only at grown atomsLen defaultsLen inAtoms inDefaults fields
@@ -218,12 +220,12 @@ theorem lower_record_image {declared : beam.NativeRecordDef} {mc : ssa.program.M
           obtain ⟨k', advance, step⟩ := (bind_eq_ok _ _ _).mp step
           obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
           obtain ⟨more, default⟩ := default_node_image lowered
-          have k'Val := add1_ok _ _ advance
-          obtain ⟨keyIn, keyEq⟩ := vidx_ok _ _ _ keyRead
-          obtain ⟨valueIn, valueEq⟩ := vidx_ok _ _ _ valueRead
-          have aLen : atoms'.val.length = atoms.val.length + 1 := by rw [push_ok _ _ _ atomPush]; simp
+          have k'Val := BeamcProofs.Ssa.add1_ok _ _ advance
+          obtain ⟨keyIn, keyEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ keyRead
+          obtain ⟨valueIn, valueEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ valueRead
+          have aLen : atoms'.val.length = atoms.val.length + 1 := by rw [BeamcProofs.Ssa.push_ok _ _ _ atomPush]; simp
           have dLen : defaults'.val.length = defaults.val.length + 1 := by
-            rw [push_ok _ _ _ defaultPush]; simp
+            rw [BeamcProofs.Ssa.push_ok _ _ _ defaultPush]; simp
           refine ⟨grown.trans more, by dsimp only; omega, by dsimp only; omega, by dsimp only; omega,
             by dsimp only; omega, ?_⟩
           intro j key' value' small keyAt valueAt
@@ -249,14 +251,14 @@ theorem lower_record_image {declared : beam.NativeRecordDef} {mc : ssa.program.M
       row success
     dsimp only at grown atomsLen defaultsLen inAtoms inDefaults fields
     -- both exits build the row from the fields read so far, at the end of one of the two lists
-    have finish : ∀ name : U32,
+    have finish : ∀ nameId : U32,
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) mc.atom_map
-          (UScalar.cast .Usize declared.name_atom) = ok name →
+          (UScalar.cast .Usize declared.name_atom) = ok nameId →
         k.val = min declared.field_atoms.val.length declared.field_defaults.val.length →
-        out = (.Ok { mod_atom := mc.mod_atom, name_atom := name, exported := declared.exported,
+        out = (.Ok { mod_atom := mc.mod_atom, name_atom := nameId, exported := declared.exported,
           field_atoms := atoms, field_defaults := defaults }, pool) →
         old.val <+: out.2.val ∧ RowOf mc.mod_atom mc.atom_map.val out.2.val declared row := by
-      intro name nameRead ended e
+      intro nameId nameRead ended e
       subst e
       obtain rfl := core.result.Result.Ok.inj success
       refine ⟨grown, rfl, map_read nameRead, rfl, by dsimp only; omega, by dsimp only; omega, ?_⟩
@@ -288,14 +290,14 @@ theorem lower_record_image {declared : beam.NativeRecordDef} {mc : ssa.program.M
           cases Result.ok_injective step
       · rename_i outD
         simp only [lift, bind_ok] at step
-        obtain ⟨name, nameRead, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨nameId, nameRead, step⟩ := (bind_eq_ok _ _ _).mp step
         have : ¬ k.val < declared.field_defaults.val.length := outD
-        exact finish name nameRead (by omega) (ControlFlow.done.inj (Result.ok_injective step)).symm
+        exact finish nameId nameRead (by omega) (ControlFlow.done.inj (Result.ok_injective step)).symm
     · rename_i outA
       simp only [lift, bind_ok] at step
-      obtain ⟨name, nameRead, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨nameId, nameRead, step⟩ := (bind_eq_ok _ _ _).mp step
       have : ¬ k.val < declared.field_atoms.val.length := outA
-      exact finish name nameRead (by omega) (ControlFlow.done.inj (Result.ok_injective step)).symm
+      exact finish nameId nameRead (by omega) (ControlFlow.done.inj (Result.ok_injective step)).symm
 
 /-! ## A module's declarations -/
 
@@ -321,10 +323,10 @@ theorem lower_module_records_image {m : beam.BeamModule} {mc : ssa.program.ModCt
       old.val <+: c.1.val ∧ c.2.2.val ≤ m.records.val.length ∧ ∃ part, c.2.1.val = rows.val ++ part ∧
         part.length = c.2.2.val ∧ ∀ (j : Nat) declared, j < c.2.2.val → m.records.val[j]? = some declared →
           ∃ row, part[j]? = some row ∧ RowOf mc.mod_atom mc.atom_map.val c.1.val declared row)
-    (fun (res : core.result.Result Unit CompileError × alloc.vec.Vec ssa.LitNode ×
+    (fun (res : core.result.Result Unit beamc_core.CompileError × alloc.vec.Vec ssa.LitNode ×
         alloc.vec.Vec ssa.SsaRecordDef) => res.1 = .Ok () → old.val <+: res.2.1.val ∧
       ∃ part, res.2.2.val = rows.val ++ part ∧ PartOf mc.mod_atom mc.atom_map.val res.2.1.val m part)
-    ?_ ?_ _ _ ⟨List.prefix_rfl, by simp, [], by simp, by simp, fun j _ h => absurd h (by simp)⟩ run rfl
+    ?_ ?_ (old, rows, 0#usize) _ ⟨List.prefix_rfl, by simp, [], by simp, by simp, fun j _ h => absurd h (by simp)⟩ run rfl
   · rintro ⟨pool, acc, k⟩ next ⟨grown, within, part, accEq, width, image⟩ step
     dsimp only at grown within accEq width image
     simp only [ssa.program.lower_module_records_loop.body] at step
@@ -342,11 +344,11 @@ theorem lower_module_records_image {m : beam.BeamModule} {mc : ssa.program.ModCt
         obtain ⟨k', advance, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
         obtain ⟨more, rowImage⟩ := lower_record_image lowered
-        have k'Val := add1_ok _ _ advance
-        obtain ⟨inside, declaredEq⟩ := vidx_ok _ _ _ read
+        have k'Val := BeamcProofs.Ssa.add1_ok _ _ advance
+        obtain ⟨inside, declaredEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ read
         refine ⟨grown.trans more, by dsimp only; omega, part ++ [row], ?_, ?_, ?_⟩
         · dsimp only
-          rw [push_ok _ _ _ push, accEq, List.append_assoc]
+          rw [BeamcProofs.Ssa.push_ok _ _ _ push, accEq, List.append_assoc]
         · dsimp only
           rw [List.length_append, List.length_singleton]
           omega
@@ -401,8 +403,8 @@ theorem resolve_row_image {m : beam.BeamModule} {exports deferred : Slice (U64 �
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
     obtain ⟨⟨status, pool, acc⟩, lowered, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨e, tail⟩ := Prod.mk.inj (Result.ok_injective run)
-    obtain ⟨rfl, tail⟩ := Prod.mk.inj tail
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj tail
+    obtain ⟨rfl, tail'⟩ := Prod.mk.inj tail
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj tail'
     subst e
     obtain ⟨grown, part, accEq, image⟩ := lower_module_records_image lowered
     exact ⟨rfl, rfl, grown, part, accEq, image⟩
@@ -429,10 +431,10 @@ theorem resolve_tables_image {prog : BeamcCore.Lift.beam.BeamProgram} {exports d
         ∀ (k : Nat) m, k < c.2.2.2.val → prog.modules.val[k]? = some m →
           ∃ ctx part, c.1.val[k]? = some ctx ∧ parts[k]? = some part ∧
             PartOf ctx.mod_atom ctx.atom_map.val c.2.1.val m part)
-    (fun (res : core.result.Result (alloc.vec.Vec ssa.SsaRecordDef) CompileError ×
+    (fun (res : core.result.Result (alloc.vec.Vec ssa.SsaRecordDef) beamc_core.CompileError ×
         Slice ssa.program.ModCtx × alloc.vec.Vec ssa.LitNode) =>
       ∀ r, res.1 = .Ok r → TableOf prog.modules.val res.2.1.val res.2.2.val r.val)
-    ?_ ?_ _ _ ⟨by simp, [], by simp [alloc.vec.Vec.new], by simp, fun k _ h => absurd h (by simp)⟩ run
+    ?_ ?_ (mods, old, alloc.vec.Vec.new ssa.SsaRecordDef, 0#usize) _ ⟨by simp, [], by simp [alloc.vec.Vec.new], by simp, fun k _ h => absurd h (by simp)⟩ run
     records rfl
   · rintro ⟨current, pool, acc, mi⟩ next ⟨within, parts, accEq, width, image⟩ step
     dsimp only at within accEq width image
@@ -450,11 +452,11 @@ theorem resolve_tables_image {prog : BeamcCore.Lift.beam.BeamProgram} {exports d
         obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
         unfold Slice.index_mut_usize at indexed
         obtain ⟨before, fetched, indexed⟩ := (bind_eq_ok _ _ _).mp indexed
-        obtain ⟨ctxIn, ctxEq⟩ := sidx_ok _ _ _ fetched
+        obtain ⟨ctxIn, ctxEq⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ fetched
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective indexed)
         obtain ⟨sameAtom, sameMap, more, part, acc'Eq, partImage⟩ := resolve_row_image lowered
-        obtain ⟨moduleIn, moduleEq⟩ := vidx_ok _ _ _ moduleRead
-        have mi'Val := add1_ok _ _ advance
+        obtain ⟨moduleIn, moduleEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ moduleRead
+        have mi'Val := BeamcProofs.Ssa.add1_ok _ _ advance
         refine ⟨by dsimp only; omega, parts ++ [part], ?_, ?_, ?_⟩
         · dsimp only
           rw [acc'Eq, accEq, List.flatten_append]

@@ -1,6 +1,7 @@
 import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftRecordLiteral
 import BeamcProofs.Top.LiftRecordOpcode
+import BeamcProofs.Top.RecordTable
 import BeamcProofs.Top.LiftHopF0Stops
 
 /-! # The record instructions are continuing sites (G4 `record` family)
@@ -101,15 +102,14 @@ theorem record_shape {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} 
         simp [Frontend.Context.recordLayout] at group
     · exact .update hop hargs created
 
-/-- What the record sites need of the program, beyond the bytecode conditions every family shares
+/-- What the record sites need of the program, beyond the conditions every family shares
 (`LiftCleanEntry.PlainBytecode`). The clauses are about this program, not about every program: a
 program that breaks one is outside the theorem and does not make it vacuous. -/
 structure RecordProgram {core : ssa.SsaProgram} [ProgOf core] (real : RealLift core) : Prop
     extends LiftCleanEntry.PlainBytecode real.beam where
-  /-- `RECORD-LAYOUT` at this program's placements. -/
-  layouts : ∀ {s t : Frame} (site : FramePlacement core s t), RecordLayoutLinked site
-  /-- `RECORD-LAYOUT` for `{M, N}` creations: the program's record table is the source's. -/
-  external : ∀ {s t : Frame} (site : FramePlacement core s t), LiftRecordLiteral.ExternalLayoutLinked real site
+  /-- The modules' tables are in the certified build's shape (`first_untabled_module`): it gives both sides
+  one record table (`RecordTable.local_layout`, `external_layout`). -/
+  tabled : RecordTable.Tabled real.beam
   /-- `LABEL-NOT-TRY` for the failure labels of this program's record instructions. -/
   notTry : ∀ {s t : Frame} (site : FramePlacement core s t) (ins : beam.BeamInstr),
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins → RecordShape ins →
@@ -214,12 +214,12 @@ theorem record_family_outcomes : RecordOutcomes := by
           low head image fetched (nextOf (List.cons.inj e).2) process moves
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, e⟩ := LiftRecordDecode.lower_put_record_create op args low
         exact put_record_create_decoded setting codeFits site uncaught linked covered
-          (fits.layouts site) stopAt within found op args below xNarrow
+          (RecordTable.local_layout setting fits.tabled site) stopAt within found op args below xNarrow
           (fun label e' nz => notTry label (by simp [args, e']) nz) low head image fetched
           (nextOf (List.cons.inj e).2) process moves
       · obtain ⟨_, _, _, _, _, _, _, -, -, -, -, -, -, e⟩ := LiftRecordLiteral.lower_put_record_external op args low
         exact LiftRecordLiteral.put_record_external_decoded setting codeFits site uncaught linked covered
-          (fits.external site) stopAt within found op args below xNarrow
+          (RecordTable.external_layout setting fits.tabled site) stopAt within found op args below xNarrow
           (fun label e' nz => notTry label (by simp [args, e']) nz) low head image fetched
           (nextOf (List.cons.inj e).2) process moves
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, e⟩ := LiftRecordDecode.lower_put_record_update op args notNil low
