@@ -21,7 +21,7 @@ namespace BeamcProofs.CertCheck.CutWalk
 
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.PendPin (Rets)
-open BeamcProofs.SsaSym.Ext (src_term_edge src_term_raise src_term_bif)
+open BeamcProofs.SsaSym.Ext (src_term_bif)
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
@@ -41,27 +41,6 @@ section Walk
 
 variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
   {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
-
-/-- A `TailCallBif` that did not fail exits. -/
-theorem term_bif_exit {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certcheck_mach.path_check.P}
-    {b : Std.Usize} {arm : Std.U32} {w w' : Std.U64} {o : certcheck_mach.path_check.SrcOut}
-    {blk : BeamcCore.Opt.ssa.SsaBlock} {m fn args}
-    (h : certcheck_mach.path_check.src_term ar f px ps b arm w = ok (o, ar', ps', w'))
-    (nb : ∀ e, o ≠ .Bad e) (hb : f.blocks.val[b.val]? = some blk) (hbif : blk.term = .TailCallBif m fn args) :
-    ∃ ts, o = .Exit ts := by
-  cases o with
-  | Bad e => exact absurd rfl (nb e)
-  | Exit ts => exact ⟨ts, rfl⟩
-  | Edge t a =>
-    exfalso
-    have h2 := (src_term_edge h hb).2
-    rw [hbif] at h2
-    simp at h2
-  | Raise c r =>
-    exfalso
-    obtain ⟨_, _, _, h2, -⟩ := src_term_raise h hb
-    rw [hbif] at h2
-    cases h2
 
 /-- **From a `TailCallBif` the source walk does not go on.** -/
 theorem tail_step_ends {x y : WSt} (hs : ContStep (walkBody f px pc) x y) (nb1 : ∀ e, y.2.2.2.1 ≠ .Bad e)

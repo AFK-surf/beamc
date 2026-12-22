@@ -302,7 +302,7 @@ two stacks have the same height while the target runs its frame exit. `σ0` is t
 def SrcGone (X : CutCtx World) (σs : State World) (v : FullVal) : Prop :=
   (∃ evs, ∃ σ0 σ' : State World, FullSsa.step X.runtime X.code σs = .next evs σ' ∧ σ0.stack = σs.stack ∧
       returnValue σ0 v = .next [] σ') ∨
-    ∃ evs, FullSsa.step X.runtime X.code σs = .done evs (.returned v)
+    σs.stack = [] ∧ ∃ evs, FullSsa.step X.runtime X.code σs = .done (evs ++ [.evReturn v]) (.returned v)
 
 /-- **The word a tail BIF returned**: node `r` is pinned to a word that represents `v` in the machine's heap
 view. -/

@@ -24,6 +24,7 @@ namespace BeamcProofs.CertCheck.BifReturn
 
 open BeamcCore.CertCheck
 open BeamcProofs.Spec FullMachine FullSsa
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 open BeamcProofs.Sim
 open BeamcProofs.Sim.MachEv (Arch Abi Prog RowSem heapView ArgsRepr xWord ctxWord resolveMfa theNonValue)
 open BeamcProofs.CertCheck.SrcBif (Called charge_keeps)
@@ -111,6 +112,8 @@ theorem callImport_ret {runtime : Runtime World} {p : Program} {s : State World}
     (ret : (runtime.bifStep s.process.world s.currentModule modAtom funAtom args).1 = .returned v) :
     ∃ process tr tr', process.world = (runtime.bifStep s.process.world s.currentModule modAtom funAtom args).2.1 ∧
       process.mailbox = s.process.mailbox ∧ process.pid = s.process.pid ∧
+      (tr = (runtime.bifStep s.process.world s.currentModule modAtom funAtom args).2.2 ∧
+        eraseInternalEvents tr' = []) ∧
       execTerm runtime p s (.callImport modAtom funAtom ops mode) =
         ((returnCall { s with process } mode v).prepend tr).prepend tr' := by
   obtain ⟨c1, c2, c3, c4⟩ := charge_keeps s runtime 1
@@ -122,7 +125,9 @@ theorem callImport_ret {runtime : Runtime World} {p : Program} {s : State World}
       (.returned v, { (s.charge runtime 1).2.process with world := w }, tb) := by
     unfold Runtime.callBif
     rw [c1, hb]
-  refine ⟨{ (s.charge runtime 1).2.process with world := w }, tb, (s.charge runtime 1).1, rfl, c2, c3, ?_⟩
+  refine ⟨{ (s.charge runtime 1).2.process with world := w }, tb, (s.charge runtime 1).1, rfl, c2, c3, ⟨rfl, ?_⟩, ?_⟩
+  · simp only [State.charge, Spec.charge]
+    split <;> rfl
   simp only [execTerm, reads, callExt, invokeExport, notApply, Bool.false_eq_true, ↓reduceIte, invokeResolved,
     builtin]
   rw [show s.charge runtime 1 = ((s.charge runtime 1).1, (s.charge runtime 1).2) from rfl]
@@ -187,7 +192,7 @@ theorem callBif_lands {σ : State World} (rows : RowsAt X.names X.code X.m X.f X
     ∃ tr σ', FullSsa.step X.runtime X.code σ = .next tr σ' ∧
       SrcRet X.runtime X.code X.entry (.CallBif dst m fn args none) σ σ' ∧
       Called X.runtime σ σ' m.val fn.val vs ∧ σ'.frame.regs (slot X.entry dst) = some v := by
-  obtain ⟨process, tr, tr', w1, w2, w3, ex⟩ := callImport_ret (p := X.code) (.keep (slot X.entry dst)) reads
+  obtain ⟨process, tr, tr', w1, w2, w3, -, ex⟩ := callImport_ret (p := X.code) (.keep (slot X.entry dst)) reads
     notApply builtin ret
   have hs := (step_callBif rows hb md pc hk).trans ex
   have hs' : FullSsa.step X.runtime X.code σ = .next (tr' ++ (tr ++ []))
@@ -200,7 +205,8 @@ theorem callBif_lands {σ : State World} (rows : RowsAt X.names X.code X.m X.f X
   · simp [State.withRegs, RegFile.write]
 
 /-- **`TailCallBif`, the source's side of a returned call**: its step returns from the function with the answer, to
-the caller or as the end of the run. `pr` is the source's process after the call, in both cases. -/
+the caller or as the end of the run. `pr` is the source's process after the call, in both cases, and the step's events,
+those of the run's end left out, are the call's. -/
 theorem tailBif_leaves {σ : State World} (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
     (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
     (pc : σ.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length)
@@ -211,9 +217,12 @@ theorem tailBif_leaves {σ : State World} (rows : RowsAt X.names X.code X.m X.f 
     (builtin : X.code.exports m.val fn.val vs.length = .builtin)
     (ret : (X.runtime.bifStep σ.process.world σ.currentModule m.val fn.val vs).1 = .returned v) :
     SrcGone X σ v ∧ ∃ pr, Called X.runtime σ { σ with process := pr } m.val fn.val vs ∧
-      ((∃ tr σ', FullSsa.step X.runtime X.code σ = .next tr σ' ∧ σ'.process = pr) ∨
-        (σ.stack = [] ∧ ∃ evs, FullSsa.step X.runtime X.code σ = .done evs (.returned v))) := by
-  obtain ⟨process, tr, tr', w1, w2, w3, ex⟩ := callImport_ret (p := X.code) .tail reads notApply builtin ret
+      ((∃ tr σ', FullSsa.step X.runtime X.code σ = .next tr σ' ∧ σ'.process = pr ∧ eraseInternalEvents tr =
+          eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule m.val fn.val vs).2.2) ∨
+        (σ.stack = [] ∧ ∃ evs, FullSsa.step X.runtime X.code σ = .done (evs ++ [.evReturn v]) (.returned v) ∧
+          eraseInternalEvents evs =
+            eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule m.val fn.val vs).2.2)) := by
+  obtain ⟨process, tr, tr', w1, w2, w3, ⟨e1, e2⟩, ex⟩ := callImport_ret (p := X.code) .tail reads notApply builtin ret
   have hs := (step_tailBif rows hb md pc hbif).trans ex
   have hs' : FullSsa.step X.runtime X.code σ =
       ((returnValue ({ σ with process } : State World) v).prepend tr).prepend tr' := hs
@@ -229,18 +238,21 @@ theorem tailBif_leaves {σ : State World} (rows : RowsAt X.names X.code X.m X.f 
         · cases hr; exact ⟨rfl, rfl⟩
         · cases hr
     obtain ⟨rfl, hp⟩ := shape
-    exact ⟨.inl ⟨_, { σ with process }, σ', hn, rfl, hr⟩, process, ⟨w1, w2, w3⟩, .inl ⟨_, σ', hn, hp⟩⟩
+    exact ⟨.inl ⟨_, { σ with process }, σ', hn, rfl, hr⟩, process, ⟨w1, w2, w3⟩, .inl ⟨_, σ', hn, hp, by
+      rw [List.append_nil, eraseInternalEvents_append, e2, List.nil_append, e1]⟩⟩
   | done t o =>
     rw [hr] at hs'
     have hd : FullSsa.step X.runtime X.code σ = .done (tr' ++ (tr ++ t)) o := hs'
-    have shape : o = .returned v ∧ σ.stack = [] := by
+    have shape : o = .returned v ∧ σ.stack = [] ∧ t = [.evReturn v] := by
       unfold returnValue returnValues at hr
       split at hr
       · rename_i hst
-        cases hr; exact ⟨rfl, hst⟩
+        cases hr; exact ⟨rfl, hst, rfl⟩
       · split at hr <;> cases hr
-    obtain ⟨rfl, hst⟩ := shape
-    exact ⟨.inr ⟨_, hd⟩, process, ⟨w1, w2, w3⟩, .inr ⟨hst, _, hd⟩⟩
+    obtain ⟨rfl, hst, rfl⟩ := shape
+    rw [← List.append_assoc] at hd
+    exact ⟨.inr ⟨hst, _, hd⟩, process, ⟨w1, w2, w3⟩, .inr ⟨hst, _, hd, by
+      rw [eraseInternalEvents_append, e2, List.nil_append, e1]⟩⟩
   | stuck =>
     rw [hr] at hs'
     exact absurd hs' (BeamcProofs.SsaSym.Ext.safeFrom_now safe)
@@ -280,7 +292,8 @@ theorem callBif_both {σ : State World} {σt σt' : MachEv.State World}
   exact ⟨tr', σ', h1, h2, h3, v, h4, back.word⟩
 
 /-- **A paired `TailCallBif` that returned**: the source's next step returns a value
-(`SrcTail.srcLeft_of_row`'s `gone`), which the machine's result word represents. -/
+(`SrcTail.srcLeft_of_row`'s `gone`), which the machine's result word represents, with the events the machine's call
+showed. -/
 theorem tailBif_both {σ : State World} {σt σt' : MachEv.State World}
     (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
     (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
@@ -298,12 +311,20 @@ theorem tailBif_both {σ : State World} {σt σt' : MachEv.State World}
     ∃ pr, (∃ v, SrcGone X σ v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ ∧
         LaneRepr (heapView X.arch X.prog σt') .Term ret v) ∧
       Called X.runtime σ { σ with process := pr } m.val fn.val vs ∧
-      ((∃ tr σ', FullSsa.step X.runtime X.code σ = .next tr σ' ∧ σ'.process = pr) ∨
-        (σ.stack = [] ∧ ∃ evs v, FullSsa.step X.runtime X.code σ = .done evs (.returned v))) := by
+      ((∃ evs σ', FullSsa.step X.runtime X.code σ = .next evs σ' ∧ σ'.process = pr ∧
+          eraseInternalEvents evs = eraseInternalEvents tr) ∨
+        (σ.stack = [] ∧ ∃ evs v, FullSsa.step X.runtime X.code σ = .done (evs ++ [.evReturn v]) (.returned v) ∧
+          eraseInternalEvents evs = eraseInternalEvents tr)) := by
   obtain ⟨-, pending, f, -⟩ := ahead
-  obtain ⟨-, ans⟩ := back.answer fl adm f (hmod.trans md.symm) same
+  obtain ⟨heq, ans⟩ := back.answer fl adm f (hmod.trans md.symm) same
   obtain ⟨h1, pr, h2, h3⟩ := tailBif_leaves rows hb md pc safe hbif reads notApply builtin ans
-  exact ⟨pr, ⟨v, h1, safe, back.word⟩, h2, h3.imp_right fun ⟨a, evs, h⟩ => ⟨a, evs, v, h⟩⟩
+  have st := back.step
+  rw [hmod.trans md.symm, ← heq] at st
+  have e : (X.runtime.bifStep σ.process.world σ.currentModule m.val fn.val vs).2.2 = tr := by
+    rw [← X.runtime.bifStep_trace_of_outcome (w := σ.process.world) (w' := σt.proc.world)
+      (by rw [st, ans]), st]
+  rw [e] at h3
+  exact ⟨pr, ⟨v, h1, safe, back.word⟩, h2, h3.imp_right fun ⟨a, evs, h, he⟩ => ⟨a, evs, v, h, he⟩⟩
 
 end
 

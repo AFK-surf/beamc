@@ -25,7 +25,8 @@ open BeamcProofs.CertCheck.BarStepOnce (SegFwd)
 open BeamcProofs.RouteB.Cut.Word
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
 open BeamcProofs.SsaSym (Env EnvTyped NONE)
-open BeamcProofs.SsaSym.Ext (absArena absTermSym Log iteB_f iteB_t src_term_bif src_term_pair)
+open BeamcProofs.SsaSym.Ext (absArena absTermSym Log iteB_f iteB_t src_term_bif src_term_edge src_term_pair
+  src_term_raise)
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
@@ -61,17 +62,40 @@ theorem term_bif_arm {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   case true => exact absurd (iteB_t c1 h6) bad
   simpa using c1
 
-/-- **At a `TailCallBif`'s exit the src walk ends**: its last state is the one `src_term` leaves. -/
-theorem walk_exit_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+/-- A `TailCallBif` that did not fail exits. -/
+theorem term_bif_exit {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certcheck_mach.path_check.P}
+    {b : Std.Usize} {arm : Std.U32} {w w' : Std.U64} {o : certcheck_mach.path_check.SrcOut}
+    {blk : BeamcCore.Opt.ssa.SsaBlock} {m fn args}
+    (h : certcheck_mach.path_check.src_term ar f px ps b arm w = ok (o, ar', ps', w'))
+    (nb : ∀ e, o ≠ .Bad e) (hb : f.blocks.val[b.val]? = some blk) (hbif : blk.term = .TailCallBif m fn args) :
+    ∃ ts, o = .Exit ts := by
+  cases o with
+  | Bad e => exact absurd rfl (nb e)
+  | Exit ts => exact ⟨ts, rfl⟩
+  | Edge t a =>
+    exfalso
+    have h2 := (src_term_edge h hb).2
+    rw [hbif] at h2
+    simp at h2
+  | Raise c r =>
+    exfalso
+    obtain ⟨_, _, _, h2, -⟩ := src_term_raise h hb
+    rw [hbif] at h2
+    cases h2
+
+/-- **From a row at a `TailCallBif` the src walk ends at its exit**: its last state is the one `src_term` leaves. -/
+theorem walk_end_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {x xe : WSt}
     (ch : Relation.ReflTransGen (ContStep (walkBody f px pc)) x xe)
     {ye} (last : walkBody f px pc xe = ok (done ye)) (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e)
     {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
     (h2 : RowAt f px pc x b sb bu fr z) (hk : z.2.2.2.1.val = sb.instrs.val.length) {m fn args}
-    (hbif : sb.term = .TailCallBif m fn args) {arm : Std.U32} {ts : ssa_sym.ssa.TermSym}
-    {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps1 : certcheck_mach.path_check.P} {w' : Std.U64}
-    (hst : certcheck_mach.path_check.src_term z.1 f px z.2.1 bu arm z.2.2.1 = ok (.Exit ts, ar', ps1, w')) :
-    xe.1 = ar' ∧ xe.2.1.next_bar = ps1.next_bar ∧ xe.2.1.bars = ps1.bars := by
+    (hbif : sb.term = .TailCallBif m fn args) :
+    ∃ (arm : Std.U32) (ts : ssa_sym.ssa.TermSym) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena)
+      (ps1 : certcheck_mach.path_check.P) (w' : Std.U64),
+      certcheck_mach.path_check.src_term z.1 f px z.2.1 bu arm z.2.2.1 = ok (.Exit ts, ar', ps1, w') ∧
+      xe.1 = ar' ∧ xe.2.1.next_bar = ps1.next_bar ∧ xe.2.1.bars = ps1.bars ∧ xe.2.2.2.1 = .Exit ts := by
   have hbk := h2.blk
   rw [← h2.hbu] at hbk
   have hsb : f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
@@ -106,20 +130,34 @@ theorem walk_exit_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.c
   have hl : left = none := hzR.left
   rcases tl with ⟨h, -⟩ | ⟨-, -, ps4, st3, ⟨i2, -, ht⟩, -, rfl⟩
   · rw [hl] at h; cases h
-  have ea : i2 = arm := (term_bif_arm ht nb1 hsb hbif).trans
-    (term_bif_arm hst (fun e h => by cases h) hsb hbif).symm
-  subst ea
-  simp only at hst
-  rw [hst] at ht
-  simp only [Result.ok.injEq, Prod.mk.injEq] at ht
-  obtain ⟨rfl, rfl, rfl, rfl⟩ := ht
+  obtain ⟨ts, rfl⟩ := term_bif_exit ht nb1 hsb hbif
   rcases after with ⟨t, a, h, -⟩ | ⟨-, hm, rfl⟩
   · cases h
   · subst hm
     rcases Relation.ReflTransGen.cases_head rest with e | ⟨x2, h2, -⟩
-    · rw [← e]; exact ⟨rfl, rfl, rfl⟩
+    · rw [← e]; exact ⟨i2, ts, _, _, _, ht, rfl, rfl, rfl, rfl⟩
     · have := (walk_cont h2).1
       cases this
+
+/-- **At a `TailCallBif`'s exit the src walk ends**: its last state is the one `src_term` leaves. -/
+theorem walk_exit_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {x xe : WSt}
+    (ch : Relation.ReflTransGen (ContStep (walkBody f px pc)) x xe)
+    {ye} (last : walkBody f px pc xe = ok (done ye)) (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e)
+    {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
+    (h2 : RowAt f px pc x b sb bu fr z) (hk : z.2.2.2.1.val = sb.instrs.val.length) {m fn args}
+    (hbif : sb.term = .TailCallBif m fn args) {arm : Std.U32} {ts : ssa_sym.ssa.TermSym}
+    {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps1 : certcheck_mach.path_check.P} {w' : Std.U64}
+    (hst : certcheck_mach.path_check.src_term z.1 f px z.2.1 bu arm z.2.2.1 = ok (.Exit ts, ar', ps1, w')) :
+    xe.1 = ar' ∧ xe.2.1.next_bar = ps1.next_bar ∧ xe.2.1.bars = ps1.bars := by
+  have hsb : f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
+  obtain ⟨arm', ts', _, _, _, ht, e1, e2, e3, -⟩ := walk_end_tail ch last nb h2 hk hbif
+  obtain rfl : arm' = arm := (term_bif_arm ht (fun e h => by cases h) hsb hbif).trans
+    (term_bif_arm hst (fun e h => by cases h) hsb hbif).symm
+  rw [hst] at ht
+  simp only [Result.ok.injEq, Prod.mk.injEq] at ht
+  obtain ⟨-, rfl, rfl, -⟩ := ht
+  exact ⟨e1, e2, e3⟩
 
 variable {X : CutCtx World} {pi : Std.Usize}
 

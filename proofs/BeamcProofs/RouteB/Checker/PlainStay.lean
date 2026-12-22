@@ -9,7 +9,8 @@ import BeamcProofs.RouteB.Checker.StackRun
 /-!
 # `StepW`'s `.plain` clause where the source stays (SRC-MOVE; LV)
 
-At a plain step of a listed path that goes on, at no paired call, the source stays (`plain_stay`):
+At a plain step of a listed path that goes on, at no paired call, the source stays (`stay_next`; `plain_stay` in
+`StepW`'s form, `LeftArm.plain_left` while it waits at a tail BIF):
 
 * the step shows no event and the machine stays some fetches ahead (`kept_next`, by the walk's step, `walk_step`:
   `AheadStay`'s cases; the op of a silent step's call falls through or moves the frame, P4's `SilentOp.silent_op`);
@@ -168,10 +169,11 @@ variable {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} (hRB : R.B = B 
     (R.T.st k.1).m.pc = cl.pos.val + 3 → B P R.T.st (k.1 + 1))
 include hRB h0 hz thunk htbl hP Sh hg F T E0 sf hop hI hp hx hl hsrc runs stub sil bnd
 
-/-- **A step at which the source stays keeps the two sides together.** -/
-theorem kept_next (run : k.2 = R.E k.1 → BranchRun P R.T.st k.1)
-    (ahead : Ahead P.runtime P.arch P.prog σs (R.T.st k.1)) (np : (R.T.st k.1).proc.pendingExit = none) :
-    Kept P σs (R.T.st k.1) ev (R.T.st k'.1) := by
+/-- **A step at which the source stays keeps the two sides together.** `σa`: the source state the machine is ahead of
+(`σs` itself, or, at a tail BIF, `σs` with the process its owed step leads to). -/
+theorem kept_next {σa : State World} (run : k.2 = R.E k.1 → BranchRun P R.T.st k.1)
+    (ahead : Ahead P.runtime P.arch P.prog σa (R.T.st k.1)) (np : (R.T.st k.1).proc.pendingExit = none) :
+    Kept P σa (R.T.st k.1) ev (R.T.st k'.1) := by
   by_cases he : k.2 = R.E k.1
   swap
   · exact kept_empty hop he ahead np
@@ -277,6 +279,81 @@ theorem kept_next (run : k.2 = R.E k.1 → BranchRun P R.T.st k.1)
 
 end Run
 
+/-- **A plain step where the source stays**, before the path's end: silent, the next position, the invariant and the
+stack relation there. `σa`: the source state the stack relation is at (`kept_next`). -/
+theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi}
+    (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
+    (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
+    (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
+    {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf)
+    (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    (hP : ProducerOf P) (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) (T : TableOf P g) (E0 : EntryLabel P g)
+    (no : (P.W g).arF.overflow = false) (lk : (P.X g).LinkOk) (lf : (P.X g).LitFacts)
+    (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
+    {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') {k0 c i : Nat}
+    (stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1) (trav : R.Trav g c k0 i k) {π : Nat → Nat}
+    (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k) {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
+    (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
+      (R.T.st k.1))
+    (pre : ∀ pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
+      (P.W g).arF.nodes.val <+: y.1.nodes.val)
+    {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hl : i + 1 < p.shape.len) (hsrc : p.shape.src i = false)
+    (arm : k.2 = R.E k.1 → OnArm (P.X g) eC pin c π i p (R.T.st k.1))
+    (runs : StayRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
+      (R.T.st k.1) (R.T.st k'.1))
+    (stub : StubStays R k.1)
+    (bnd : ∀ (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (R.T.st k.1) d y →
+      (R.T.st k.1).m.pc = cl.pos.val + 3 → B P R.T.st (k.1 + 1))
+    (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
+      ¬ InProp P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
+    {σa : State World} {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi row ks σa (R.T.st k.1))
+    (own : k.2 = R.E k.1 → ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s →
+      CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1)) :
+    (semW P mabi R).erase ev = [] ∧ wdepthT R k' ≤ wdepthT R k ∧
+      (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length) ∧
+      EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k' ∧
+      BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
+        (push π i (p.choice i)) (i + 1) σs (R.T.st k'.1) ∧
+      StackR P mabi row ks σa (R.T.st k'.1) := by
+  obtain ⟨⟨run, np⟩, sk, ahead⟩ := stack
+  have K := kept_next hRB h0 hz thunk htbl hP Sh hg (fn g hg) T E0 sf hop hI hp hx hl hsrc runs stub
+    (SilentOp.silent_op hRB hC hE h0 hz thunk (fn g hg) T E0 hop ep hI (fun j hj => push_same j hj)
+      fun he => (mac he).1) bnd
+    (fun he => (mac he).1) ahead np
+  have own' : ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) →
+      CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1) := by
+    rcases id hop with ⟨-, hk, -⟩ | ⟨he, -⟩
+    · rw [hk]
+      exact fun _ _ h => h
+    · exact own he
+  obtain ⟨n1, n2⟩ := (plain_next fn hRB hC hE h0 hz thunk abs hg T (cutLabels_of (fn g hg) E0) no sf stubB trav ep hI
+    pre hop hp hx arm fun he => by
+      obtain ⟨m1, m2, m3, m4, m5⟩ := mac he
+      refine ⟨m1, m2, m3, by rw [K.frames], m4, m5, fun ci cl d y h _ fl => ?_⟩
+      obtain ⟨k, e⟩ := k
+      obtain ⟨k', e'⟩ := k'
+      rcases hop with ⟨h, -⟩ | ⟨-, -, hlt, -, nB, hlen, -⟩
+      · exact absurd he (Nat.ne_of_lt h)
+      have hlt : k < k' := hlt
+      have hin : InLen R.T.len k' := fun n h => by
+        have := hlen (k' - 1) (by show k' - 1 < k'; omega) n h
+        omega
+      rw [hRB] at nB
+      exact TailCut.tail_notCut (τ := trajOf R) (fn g hg) hlt hin nB
+        (by
+          obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
+          obtain ⟨y, ch, htp, -⟩ := EmptySel.at_inv hI (pi := pi) (ci := ci) (ar0 := ar0) (w0 := w0) (tr := tr)
+            ⟨hr.1, hr.2.1, hr.2.2.1, by have := hr.2.2.2.1; omega,
+              fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)⟩
+          exact htp.1.trans (Sh g hg).2.2.2.2.2) h fl (bnd cl d y h)).2 hl
+  refine ⟨K.quiet, Nat.le_of_eq ?_, n1, n2,
+    inv_stay reads0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 lk lf (fn g hg).paths hp hx hsrc hI runs,
+    ⟨⟨K.outcome.trans run, K.alive⟩, CalleeRun.stackK_keep sk rfl K.frames own', K.ahead⟩⟩
+  unfold wdepthT wdepth
+  rw [K.frames, K.outcome]
+
 /-- **`StepW`'s `.plain` clause at a step where the source stays**, before the path's end, at `StackR`. -/
 theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi}
     (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
@@ -320,45 +397,12 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
           StackR P mabi row ks σs' (R.T.st k'.1)
        else R.Cut k' ∧ ∃ eC' pin', CutContract (P.X g) eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
           StackR P mabi row ks σs' (R.T.st k'.1)) := by
-  obtain ⟨⟨run, np⟩, sk, ahead⟩ := stack
-  have K := kept_next hRB h0 hz thunk htbl hP Sh hg (fn g hg) T E0 sf hop hI hp hx hl hsrc runs stub
-    (SilentOp.silent_op hRB hC hE h0 hz thunk (fn g hg) T E0 hop ep hI (fun j hj => push_same j hj)
-      fun he => (mac he).1) bnd
-    (fun he => (mac he).1) ahead np
-  have own' : ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) →
-      CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1) := by
-    rcases id hop with ⟨-, hk, -⟩ | ⟨he, -⟩
-    · rw [hk]
-      exact fun _ _ h => h
-    · exact own he
-  obtain ⟨n1, n2⟩ := (plain_next fn hRB hC hE h0 hz thunk abs hg T (cutLabels_of (fn g hg) E0) no sf stubB trav ep hI
-    pre hop hp hx arm fun he => by
-      obtain ⟨m1, m2, m3, m4, m5⟩ := mac he
-      refine ⟨m1, m2, m3, by rw [K.frames], m4, m5, fun ci cl d y h _ fl => ?_⟩
-      obtain ⟨k, e⟩ := k
-      obtain ⟨k', e'⟩ := k'
-      rcases hop with ⟨h, -⟩ | ⟨-, -, hlt, -, nB, hlen, -⟩
-      · exact absurd he (Nat.ne_of_lt h)
-      have hlt : k < k' := hlt
-      have hin : InLen R.T.len k' := fun n h => by
-        have := hlen (k' - 1) (by show k' - 1 < k'; omega) n h
-        omega
-      rw [hRB] at nB
-      exact TailCut.tail_notCut (τ := trajOf R) (fn g hg) hlt hin nB
-        (by
-          obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
-          obtain ⟨y, ch, htp, -⟩ := EmptySel.at_inv hI (pi := pi) (ci := ci) (ar0 := ar0) (w0 := w0) (tr := tr)
-            ⟨hr.1, hr.2.1, hr.2.2.1, by have := hr.2.2.2.1; omega,
-              fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)⟩
-          exact htp.1.trans (Sh g hg).2.2.2.2.2) h fl (bnd cl d y h)).2 hl
-  refine ⟨σs, [], K.quiet.symm, ?_, ?_⟩
+  obtain ⟨q, hd, n1, n2, hI', st'⟩ := stay_next fn hRB hC hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf hop stubB
+    trav ep hI pre hp hx hl hsrc arm runs stub bnd mac stack own
+  refine ⟨σs, [], q.symm, ?_, ?_⟩
   · rw [if_neg (by rw [hsrc]; exact Bool.false_ne_true)]
-    refine ⟨rfl, rfl, Nat.le_of_eq ?_⟩
-    unfold wdepthT wdepth
-    rw [K.frames, K.outcome]
+    exact ⟨rfl, rfl, hd⟩
   · rw [if_pos hl]
-    exact ⟨n1, n2, BeamcProofs.CertCheck.CallMove.leftNone_stay (fn g hg).paths hp hx hsrc hno, eC, pin,
-      inv_stay reads0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 lk lf (fn g hg).paths hp hx hsrc hI runs,
-      ⟨⟨K.outcome.trans run, K.alive⟩, CalleeRun.stackK_keep sk rfl K.frames own', K.ahead⟩⟩
+    exact ⟨n1, n2, BeamcProofs.CertCheck.CallMove.leftNone_stay (fn g hg).paths hp hx hsrc hno, eC, pin, hI', st'⟩
 
 end BeamcProofs.RouteB.Checker.PlainStay
