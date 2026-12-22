@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.EndReady
 import BeamcProofs.CertCheck.SegprodGoto
+import BeamcProofs.CertCheck.SegEnds
 import BeamcProofs.RouteB.Checker.MidState
 
 /-!
@@ -14,7 +15,8 @@ next iteration stops at `Unreachable` (`iter_at_end`), which the source excludes
 that `MidState` moves it to. The states inside a resolver's window, a cold stub or the propagation code are at
 ops of a fixed shape, none a `Trap` (MACRO-FACTS).
 
-Named premise: `ends` (**SEG-ENDS**, P4): a segment's recorded end of a step is the one its call pushed.
+`ends`: the call table's segment ends (`EndsInv`), which come out of the producer with the table itself
+(`SegLink`, SEG-ENDS, P4).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -33,11 +35,6 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 
 variable {World : Type}
-
-/-- **SEG-ENDS** (named premise; SEGPROD, P4): the end `end_of` reads for a step is the one the step's call pushed. -/
-def SegEnds (W : SegCalls) (ci : Std.Usize) (s : opt_verify.seg.Segment) : Prop :=
-  ∀ (step : Std.U32) (c : Call W.mf W.sigs W.atoms) (e : opt_verify.seg.SegEnd), W.C ci step.val = some c →
-    c.pA.ends.val = c.pB.ends.val ++ [(step, e)] → certcheck_mach.end_of s step = ok (some e)
 
 /-- **A `Trap`'s call pushes one step**, the `End` whose segment end is `Unreachable`. -/
 theorem trap_call {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (Std.U32 × Std.U32)}
@@ -192,7 +189,8 @@ theorem no_trap_here (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.Rets} {W : SegCalls}
     {σs : State World} {σt : MachEv.State World}
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT) (fa : Facts y.1)
-    (ends : ∀ hs : ci.val < X.segs.val.length, SegEnds W ci X.segs.val[ci.val])
+    (ends : ∀ hs : ci.val < X.segs.val.length, BeamcProofs.CertCheck.SegprodTrace.EndsInv (W.C ci)
+      X.segs.val[ci.val].steps.val X.segs.val[ci.val].ends.val)
     (lk : X.LinkOk) (lf : X.LitFacts)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr (MachEv.heapView X.arch X.prog σt) .Term w v → valLane v = .Term)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es)
@@ -209,7 +207,7 @@ theorem no_trap_here (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hb
     exact h
   obtain ⟨hs, cl, stp, hc, hst, hk, hen⟩ := trap_current hpcT hop
-  have he := ends hs _ cl _ hc hen
+  have he := BeamcProofs.CertCheck.SegEnds.end_of_call (ends hs) hc hen
   -- the accepted walk goes on from here
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, _, hstart, -⟩ := src_walk_end hA
   obtain ⟨hpc, hsg, arE, stE, curE, stpE, e, psE, run, -⟩ := tgt_rest R ht hy hstart

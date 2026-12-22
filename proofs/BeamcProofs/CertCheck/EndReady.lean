@@ -275,7 +275,7 @@ theorem rows_pair_le {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BStat
       · exact absurd (blk_cont h2).2.1 (by simp)
 
 /-- A block's terminator and its edge do not lower the pair counter. -/
-theorem tail_pair_le {bi : Std.Usize} {ar ar1 arR : BeamcCore.Opt.ssa_sym.sym.Arena}
+theorem tail_pair_le {bi : Std.Usize} {ar1 arR : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps1 psR ps2 : certcheck_mach.path_check.P} {w1 wR : Std.U64} {o : certcheck_mach.path_check.SrcOut}
     {more : Bool} {left : Option certcheck_mach.path_check.SrcOut} {bu : Std.Usize}
     {sb : BeamcCore.Opt.ssa.SsaBlock} {arm nfail : Std.U32} {Q : Prop} (nb1 : ∀ e, o ≠ .Bad e)
