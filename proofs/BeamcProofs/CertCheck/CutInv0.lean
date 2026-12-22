@@ -137,7 +137,9 @@ def StartLift (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
 /-- **What the start's epoch is** (START-SIDE): the entry view reads the constant area, the machine's
 memory holds the off-heap words, the run's memory of the start's epoch is the machine's, and the start
 contract's alive nodes (`start_alive`) are in the arena, no pending result, and live in any valuation
-that covers the start's state and literals. -/
+that covers the start's state and literals: `val_expr` builds a single leaf for a location's value, and
+the checked contract names no location twice (`locs_sorted`), so the start state holds each of them. A
+`val_expr` form that builds an operation would need the leaves below it live too. -/
 structure StartSide (X : CutCtx World) (c : Nat) (pin : EntryPin)
     (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
     (σt : BeamcProofs.Sim.MachEv.State World) : Prop where
