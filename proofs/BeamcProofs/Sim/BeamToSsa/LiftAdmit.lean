@@ -54,10 +54,11 @@ theorem F0CmpSrc.src {a : beam.BeamArg} (h : F0CmpSrc a) : F0Src a := by
   cases a <;> simp_all [F0CmpSrc, F0Src]
 
 /-- A scalar operand of an F0 instruction: `u`, an atom, `[]`, an integer, a plain x or y register,
-a label or a module literal (no float or typed register: `compute_layout` counts x and y registers
-only). -/
+a label, a module literal or an x register with a type hint (no float register: `compute_layout`
+counts x and y registers only; a typed y register waits for the frame family). -/
 def F0Leaf : beam.BeamArg → Prop
   | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .YReg _ | .Label _ | .LiteralRef _ => True
+  | .TypedReg _ isY _ => isY = false
   | _ => False
 
 /-- An operand of an F0 instruction: a scalar operand, or a list of them (`make_fun3`'s free
@@ -164,7 +165,7 @@ comparison operands (`narrow_instr`'s 43 branch). -/
 def eqExactShape (ins : beam.BeamInstr) : Prop :=
   ∃ (l : U32) (a b : beam.BeamArg), ins.args.val = [.Label l, a, b] ∧ l.val ≠ 0 ∧ F0CmpSrc a ∧ F0CmpSrc b
 
-/-- A `select_val` key of the table path (`switch_key_shape`): an atom, a small integer, or an
+/-- A `select_val` / `select_tuple_arity` key of the table path (`switch_key_shape`): an atom, a small integer, or an
 unsigned below `2 ^ 59`. -/
 def F0SwitchKey : beam.BeamArg → Prop
   | .Atom _ => True
@@ -172,12 +173,28 @@ def F0SwitchKey : beam.BeamArg → Prop
   | .Unsigned n => n.val < 2 ^ 59
   | _ => False
 
-/-- `select_val Src Fail [Key, Label, ...]`: an x register subject, a non-zero fail label, and an
+/-- `a` is x register `r`, plain or with a type hint: a select's subject (`x_subject`). -/
+def XSubject (a : beam.BeamArg) (r : U32) : Prop :=
+  a = .XReg r ∨ ∃ hint, a = .TypedReg r false hint
+
+theorem XSubject.f0Arg {a : beam.BeamArg} {r : U32} (h : XSubject a r) : F0Arg a := by
+  rcases h with rfl | ⟨hint, rfl⟩ <;> simp [F0Arg, LiftF0Rows.F0Leaf]
+
+/-- The lifter reads a hinted x register as the register. -/
+theorem XSubject.read_eq {a : beam.BeamArg} {r : U32} (h : XSubject a r)
+    (s : BeamcCore.Lift.ssa.lift.FnLift) (input : BeamcCore.Lift.ssa.lift.LiftInput) (at' : Usize) :
+    BeamcCore.Lift.ssa.lift.FnLift.read s input a at' =
+      BeamcCore.Lift.ssa.lift.FnLift.read s input (.XReg r) at' := by
+  rcases h with rfl | ⟨hint, rfl⟩
+  · rfl
+  · simp [BeamcCore.Lift.ssa.lift.FnLift.read, BeamcCore.Lift.ssa.lift.FnLift.rid]
+
+/-- `select_val` / `select_tuple_arity Src Fail [Key, Label, ...]`: an x register subject (`XSubject`), a non-zero fail label, and an
 even list of at least two pairs, each a table key (`F0SwitchKey`) and a non-zero label
 (`select_val_narrow`; a one-pair `select_val` lowers by its fallthrough pc, scope `SELECT-ONE-PAIR`). -/
 def selectValShape (ins : beam.BeamInstr) : Prop :=
-  ∃ (r f : U32) (items : alloc.vec.Vec beam.BeamArg), ins.args.val = [.XReg r, .Label f, .List items] ∧
-    f.val ≠ 0 ∧ items.val.length % 2 = 0 ∧ 4 ≤ items.val.length ∧
+  ∃ (a : beam.BeamArg) (r f : U32) (items : alloc.vec.Vec beam.BeamArg),
+    ins.args.val = [a, .Label f, .List items] ∧ XSubject a r ∧ f.val ≠ 0 ∧ items.val.length % 2 = 0 ∧ 4 ≤ items.val.length ∧
     ∀ (k : Nat) (hk : k < items.val.length),
       (k % 2 = 0 → F0SwitchKey items.val[k]) ∧ (k % 2 = 1 → ∃ l : U32, items.val[k] = .Label l ∧ l.val ≠ 0)
 
@@ -206,6 +223,7 @@ def specSwap : OpSpec := ⟨169, swapShape⟩
 def specGetHd : OpSpec := ⟨162, getHdShape⟩
 def specEqExact : OpSpec := ⟨43, eqExactShape⟩
 def specSelectVal : OpSpec := ⟨59, selectValShape⟩
+def specSelectArity : OpSpec := ⟨60, selectValShape⟩
 
 /-- `nif_start` (no operands), a `-nifs` stub's check. **Not in `admittedSpecs`** (lead's ruling
 12-19, (b)): its five fields are proved (`width_nifStart`, `proj_nifStart`, `lowers_nifStart`,
@@ -222,13 +240,13 @@ def admittedSpecs : List OpSpec :=
   [specLabel, specFuncInfo, specIntCodeEnd, specCall, specCallLast, specCallOnly, specReturn, specMove,
     specCallExtOnly, specLine, specTestHeap, specCallFun, specMakeFun, specCallFun2, specJump,
     specAllocate, specAllocateHeap, specDeallocate, specInitYregs, specSwap, specGetHd, specEqExact,
-    specSelectVal]
+    specSelectVal, specSelectArity]
 
 /-- **The admitted opcodes the reference front end does not lower** (`Frontend.lowerInstruction` is
 `none` on them): `swap` lowers only through `LiftGuard.decodeData` to a `.data` source instruction,
-`select_val` only through `LiftGuard.decodeSelect` to a `.select` one. Every other admitted opcode
+`select_val` and `select_tuple_arity` only through `LiftGuard.decodeSelect` to a `.select` one. Every other admitted opcode
 lowers through the reference front end (`LiftHopF0Lowered.f0_lowered_reference`). -/
-def dataOpcodes : List Nat := [169, 59]
+def dataOpcodes : List Nat := [169, 59, 60]
 
 theorem mem_label : specLabel ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_funcInfo : specFuncInfo ∈ admittedSpecs := by simp [admittedSpecs]
@@ -253,6 +271,7 @@ theorem mem_swap : specSwap ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_getHd : specGetHd ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_eqExact : specEqExact ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_selectVal : specSelectVal ∈ admittedSpecs := by simp [admittedSpecs]
+theorem mem_selectArity : specSelectArity ∈ admittedSpecs := by simp [admittedSpecs]
 
 /-- **An admitted instruction (replaces `F0Instr`).** -/
 def Admitted (ins : beam.BeamInstr) : Prop :=
@@ -267,15 +286,16 @@ theorem forall_spec {P : OpSpec → Prop} (label : P specLabel) (funcInfo : P sp
     (callFun : P specCallFun) (makeFun : P specMakeFun) (callFun2 : P specCallFun2)
     (jump : P specJump) (allocate : P specAllocate) (allocateHeap : P specAllocateHeap)
     (deallocate : P specDeallocate) (initYregs : P specInitYregs)
-    (swap : P specSwap) (getHd : P specGetHd) (eqExact : P specEqExact) (selectVal : P specSelectVal) :
+    (swap : P specSwap) (getHd : P specGetHd) (eqExact : P specEqExact) (selectVal : P specSelectVal)
+    (selectArity : P specSelectArity) :
     ∀ s ∈ admittedSpecs, P s := by
   intro s mem
   simp only [admittedSpecs, List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> assumption
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> assumption
 
 theorem opcodes_eq : admittedSpecs.map OpSpec.opcode =
-    [1, 2, 3, 4, 5, 6, 19, 64, 78, 153, 16, 75, 171, 178, 61, 12, 13, 18, 172, 169, 162, 43, 59] := rfl
+    [1, 2, 3, 4, 5, 6, 19, 64, 78, 153, 16, 75, 171, 178, 61, 12, 13, 18, 172, 169, 162, 43, 59, 60] := rfl
 
 theorem opcodes_nodup : (admittedSpecs.map OpSpec.opcode).Nodup := by
   rw [opcodes_eq]; decide
@@ -284,7 +304,7 @@ theorem opcodes_small : ∀ s ∈ admittedSpecs, s.opcode < 2 ^ 16 :=
   forall_spec (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide)
+    (by decide) (by decide)
 
 /-- Two entries with one opcode are one entry. -/
 theorem spec_eq {s t : OpSpec} (hs : s ∈ admittedSpecs) (ht : t ∈ admittedSpecs)
@@ -311,11 +331,11 @@ theorem shape_of (h : Admitted ins) {s : OpSpec} (mem : s ∈ admittedSpecs) (op
 
 /-- The admitted opcodes as `u16` literals, for opcode-only facts (`rw` then `decide`). -/
 theorem opcode_cases (h : Admitted ins) :
-    ins.opcode = 1#u16 ∨ ins.opcode = 2#u16 ∨ ins.opcode = 3#u16 ∨ ins.opcode = 4#u16 ∨ ins.opcode = 5#u16 ∨ ins.opcode = 6#u16 ∨ ins.opcode = 19#u16 ∨ ins.opcode = 64#u16 ∨ ins.opcode = 78#u16 ∨ ins.opcode = 153#u16 ∨ ins.opcode = 16#u16 ∨ ins.opcode = 75#u16 ∨ ins.opcode = 171#u16 ∨ ins.opcode = 178#u16 ∨ ins.opcode = 61#u16 ∨ ins.opcode = 12#u16 ∨ ins.opcode = 13#u16 ∨ ins.opcode = 18#u16 ∨ ins.opcode = 172#u16 ∨ ins.opcode = 169#u16 ∨ ins.opcode = 162#u16 ∨ ins.opcode = 43#u16 ∨ ins.opcode = 59#u16 := by
+    ins.opcode = 1#u16 ∨ ins.opcode = 2#u16 ∨ ins.opcode = 3#u16 ∨ ins.opcode = 4#u16 ∨ ins.opcode = 5#u16 ∨ ins.opcode = 6#u16 ∨ ins.opcode = 19#u16 ∨ ins.opcode = 64#u16 ∨ ins.opcode = 78#u16 ∨ ins.opcode = 153#u16 ∨ ins.opcode = 16#u16 ∨ ins.opcode = 75#u16 ∨ ins.opcode = 171#u16 ∨ ins.opcode = 178#u16 ∨ ins.opcode = 61#u16 ∨ ins.opcode = 12#u16 ∨ ins.opcode = 13#u16 ∨ ins.opcode = 18#u16 ∨ ins.opcode = 172#u16 ∨ ins.opcode = 169#u16 ∨ ins.opcode = 162#u16 ∨ ins.opcode = 43#u16 ∨ ins.opcode = 59#u16 ∨ ins.opcode = 60#u16 := by
   have member := h.opcode_mem
   rw [opcodes_eq] at member
   simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
+  rcases member with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
   · exact .inl (UScalar.eq_of_val_eq (by simp [h]))
   · exact .inr (.inl (UScalar.eq_of_val_eq (by simp [h])))
   · exact .inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))
@@ -338,7 +358,8 @@ theorem opcode_cases (h : Admitted ins) :
   · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))))))))))))))))
   · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))))))))))))))))))
   · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))))))))))))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (UScalar.eq_of_val_eq (by simp [h])))))))))))))))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))))))))))))))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (UScalar.eq_of_val_eq (by simp [h]))))))))))))))))))))))))
 
 theorem move (h : Admitted ins) (op : ins.opcode.val = 64) : moveShape ins :=
   h.shape_of mem_move op
@@ -399,6 +420,9 @@ theorem eqExact (h : Admitted ins) (op : ins.opcode = 43#u16) : eqExactShape ins
 
 theorem selectVal (h : Admitted ins) (op : ins.opcode = 59#u16) : selectValShape ins :=
   h.shape_of mem_selectVal (by simp [op, specSelectVal])
+
+theorem selectArity (h : Admitted ins) (op : ins.opcode = 60#u16) : selectValShape ins :=
+  h.shape_of mem_selectArity (by simp [op, specSelectArity])
 
 end Admitted
 
