@@ -1,0 +1,142 @@
+import BeamcProofs.Top.LiftTestOpcodes
+import BeamcProofs.Top.LiftBitFamilySites
+
+/-! # What is left of the families `arith` and `binary` (G4)
+
+The float instructions (F3), `set_tuple_element` (F4) and the bit instructions (F5) as `OpcodeSites`, and the
+two families from the opcodes that have no such theorem yet:
+
+* `arith_from_open`: `FamilySites .arith` from the opcodes `arithOpen`;
+* `binary_from_open`: `FamilySites .binary` from the opcodes `binaryOpen` and the pieces of `bs_match`.
+
+An opcode leaves its list when its `OpcodeSites` is proved. Neither family is proved here.
+-/
+
+namespace BeamcProofs.Top.LiftFamilyWiring
+
+open Aeneas Aeneas.Std beamc_core BeamcCore.Opt Result Spec FullMachine
+open BeamcProofs.Sim.BeamToSsa
+open BeamcProofs.Sim.BeamToSsa.LiftMixed
+open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftFamilySites
+open BeamcProofs.Top.LiftOpcodeSites
+open BeamcProofs.Top.LiftOpcodeOrigin (InstrOrigin Origin lowered_origin)
+
+set_option maxHeartbeats 2000000
+
+/-- **The float instructions** (F3): `fmove`, `fconv`, `fadd`, `fsub`, `fmul`, `fdiv`, `fnegate`. -/
+theorem float_opcodes {op : Nat} (float : 96 ≤ op ∧ op ≤ 102) : OpcodeSites .arith op := by
+  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+  have opcode := p.opcode
+  have source : LiftFloatFamilySites.FloatSource instruction := by
+    rcases arith_lowered p.lowered family with ⟨f, l, rfl, low, _, _⟩ | ⟨_, _, decoded, _⟩ | ⟨_, _, decoded, _⟩
+    · have origin := lowered_origin low (first := f) rfl
+      cases f with
+      | exec prim a w fl =>
+        cases prim
+        all_goals first
+          | exact trivial
+          | (exfalso; cases family; done)
+          | exact False.elim origin
+          | (exfalso; simp only [InstrOrigin, Origin] at origin; omega)
+      | _ => cases family
+    · have := guard_opcode decoded
+      omega
+    · have := data_opcode decoded
+      omega
+  exact LiftFloatFamilySites.float_family_sites runtime core real lifted folded entry p.setting
+    p.shape.toPlainBytecode p.clean s t s' events instruction p.reached p.fetched source p.agree moves
+
+/-- **`set_tuple_element`** (F4, 67). -/
+theorem tuple_set_opcode : OpcodeSites .arith 67 := by
+  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+  have opcode := p.opcode
+  rcases arith_lowered p.lowered family with ⟨f, l, rfl, low, _, _⟩ | ⟨_, _, decoded, _⟩ | ⟨_, _, decoded, _⟩
+  · have origin := lowered_origin low (first := f) rfl
+    cases f with
+    | exec prim a w fl =>
+      cases prim
+      all_goals first
+        | exact LiftTupleSetFamily.tuple_set_sites runtime core real lifted folded entry p.setting
+            p.shape.toPlainBytecode p.clean s t s' events p.reached p.fetched p.agree moves
+        | (exfalso; cases family; done)
+        | exact False.elim origin
+        | (exfalso; simp only [InstrOrigin, Origin] at origin; omega)
+    | _ => cases family
+  · have := guard_opcode decoded
+    omega
+  · have := data_opcode decoded
+    omega
+
+/-- **`bs_init_writable`** (F5, 133): its source instruction is a `move`. -/
+theorem init_writable_opcode : OpcodeSites .arith 133 := by
+  intro World runtime core _ real lifted folded entry s t s' events instruction p _ _
+  exact LiftBitFamilySites.init_writable_sites p.setting p.site p.found p.opcode p.agree.process
+
+/-- **The UTF and float reads** (F5): 118 and 138–143. -/
+theorem bit_opcodes {op : Nat} (bit : op = 118 ∨ (138 ≤ op ∧ op ≤ 143)) : OpcodeSites .binary op := by
+  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+  have opcode := p.opcode
+  have source : LiftBitFamilySites.BitSource instruction := by
+    obtain ⟨f, l, rfl, low, _, _⟩ := binary_lowered p.lowered family
+    have origin := lowered_origin low (first := f) rfl
+    cases f with
+    | exec prim a w fl =>
+      cases prim
+      all_goals first
+        | exact trivial
+        | (exfalso; cases family; done)
+        | exact False.elim origin
+        | (exfalso; simp only [InstrOrigin, Origin] at origin; omega)
+    | _ => cases family
+  exact LiftBitFamilySites.bit_family_sites runtime core real lifted folded entry p.setting
+    { toPlainBytecode := p.shape.toPlainBytecode, tries := p.shape.tries } p.clean s t s' events instruction
+    p.reached p.fetched source p.agree moves
+
+/-! ## What is left -/
+
+/-- The opcodes of `arith` without a theorem: `gc_bif` arithmetic (11, 125), `move` and the moves of other
+instructions (17, 64, 170, 182), `is_float` (46), the cons and tuple data (65, 66, 69, 162–164) and `swap` (169). -/
+def arithOpen : List Nat := [11, 17, 46, 64, 65, 66, 69, 125, 162, 163, 164, 169, 170, 182]
+
+/-- The opcodes of `binary` without a theorem: `bit_size` / `byte_size` (10, 124), the integer, binary and skip
+reads (117, 119, 120), the tail and string tests (121, 131, 132), the match-context instructions (165–168, 170)
+and `bs_create_bin` (177). -/
+def binaryOpen : List Nat := [10, 117, 119, 120, 121, 124, 131, 132, 165, 166, 167, 168, 170, 177]
+
+/-- **`FamilySites .arith` from the opcodes left.** -/
+theorem arith_from_open (left : ∀ op ∈ arithOpen, OpcodeSites .arith op) : FamilySites .arith := by
+  apply arith_of_opcodes
+  intro op inside
+  by_cases isOpen : op ∈ arithOpen
+  · exact left op isOpen
+  · simp only [arithOpcodes, arithReferenceOpcodes, arithOpen, List.cons_append, List.nil_append, List.mem_cons,
+      List.not_mem_nil, or_false] at inside isOpen
+    by_cases compared : 39 ≤ op ∧ op ≤ 44
+    · exact LiftTestOpcodes.comparison_opcodes compared
+    by_cases float : 96 ≤ op ∧ op ≤ 102
+    · exact float_opcodes float
+    by_cases guards : op = 48 ∨ op = 52 ∨ op = 56 ∨ op = 57 ∨ op = 58
+    · exact LiftTestOpcodes.type_guard_opcodes guards
+    by_cases unary : op = 45 ∨ op = 47 ∨ op = 49 ∨ op = 50 ∨ op = 51 ∨ op = 53 ∨ op = 55 ∨ op = 77 ∨ op = 114 ∨
+        op = 129 ∨ op = 186
+    · exact LiftTestOpcodes.unary_test_opcodes unary
+    have others : op = 67 ∨ op = 115 ∨ op = 133 ∨ op = 159 ∨ op = 187 ∨ op = 190 := by omega
+    rcases others with rfl | rfl | rfl | rfl | rfl | rfl
+    · exact tuple_set_opcode
+    · exact LiftTestOpcodes.function_arity_opcode
+    · exact init_writable_opcode
+    · exact LiftTestOpcodes.tagged_tuple_opcode
+    · exact LiftTestOpcodes.native_record_opcode
+    · exact LiftTestOpcodes.record_accessible_opcode
+
+/-- **`FamilySites .binary` from the opcodes left and the pieces of `bs_match`.** -/
+theorem binary_from_open (left : ∀ op ∈ binaryOpen, OpcodeSites .binary op) (pieces : PieceSites) :
+    FamilySites .binary := by
+  refine binary_of_opcodes (fun op inside => ?_) pieces
+  by_cases isOpen : op ∈ binaryOpen
+  · exact left op isOpen
+  · simp only [binaryOpcodes, binaryOpen, List.mem_cons, List.not_mem_nil, or_false] at inside isOpen
+    exact bit_opcodes (by omega)
+
+end BeamcProofs.Top.LiftFamilyWiring
