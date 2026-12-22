@@ -270,31 +270,6 @@ def RecordSites : Prop :=
       LiftGuard.sourceStep runtime folded s = .next events s' →
       ∃ width, ContinuingSite runtime folded lifted core s t width
 
-/-- A `record` instruction is lowered by `lowerInstruction`: the other pieces of `lowerSource`
-(guards, data, selects, raises, trims) are in other families. -/
-theorem record_lowered {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core} {point : Point}
-    {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} {first : LiftGuard.SourceInstruction}
-    {rest : List LiftGuard.SourceInstruction} {instruction : LiftGuard.SourceInstruction}
-    (lowered : LiftGuard.lowerSource ctx pc ins = some (first :: rest))
-    (image : SourceImage real point first instruction) (family : instrFamily instruction = .record) :
-    ∃ l, Frontend.lowerInstruction ctx pc ins = some l ∧ first :: rest = l.map .reference := by
-  unfold LiftGuard.lowerSource at lowered
-  split at lowered
-  · rename_i l hl
-    exact ⟨l, hl, (Option.some.inj lowered).symm⟩
-  · exfalso
-    repeat' split at lowered
-    all_goals
-      first
-      | (obtain ⟨rfl, -⟩ := List.cons.inj (Option.some.inj lowered))
-      | (simp only [Option.map_eq_some_iff] at lowered
-         obtain ⟨_, -, e⟩ := lowered
-         obtain ⟨rfl, -⟩ := List.cons.inj e)
-    all_goals
-      simp only [SourceImage, LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction] at image
-      subst image
-      simp [LiftIndirect.foldInstruction, instrFamily] at family
-
 /-- **The record instructions are continuing sites** (C3). -/
 theorem record_family_sites : RecordSites := by
   intro World runtime core _ real lifted folded entry setting fits clean s t s' events instruction reached
