@@ -204,7 +204,7 @@ theorem argRun_node {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.
   obtain ⟨⟨vn, arA⟩, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   simp only [uncurry_apply_pair] at h
   split at h
-  · cases Result.ok_injective h; exact absurd rfl ne
+  · exact absurd (Prod.mk.inj (Result.ok_injective h)).1.symm ne
   · rename_i vne
     obtain ⟨al, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨now, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -446,5 +446,26 @@ theorem bifArgs_writes {p : mach_verify.segprod.Prod} {s : Std.I64} {ar ar' : Ar
   have g : Grows b ar' := tail (args.length - (j + 1)) (by omega) b (by
     rw [show args.length - (args.length - (j + 1)) = j + 1 by omega]; exact hb)
   exact ⟨ra, hra, (reg_writes hr).2 T wf (g.1.trans pre) (ovf_of_grows g no) sm E ρ m pv pin⟩
+
+/-- **`words` at `CallBifDirect`**: argument node `j` of the barrier holds the word of C argument `2 + j`, the
+`argWord` of `BifReturn.bifDirect_back`. `hri`: the producer's argument registers are the machine's
+(`CutArgLoc.reg_info_args`). -/
+theorem bifDirect_words {arch : BeamcProofs.Sim.MachEv.Arch} {p : mach_verify.segprod.Prod} {s : Std.I64}
+    {arP arP' : Arena} {xs : Slice Std.U32} (hb : BeamcProofs.RouteB.E2.BifArgs p s arP arP' xs.val)
+    (hri : p.ri.args.val.map (fun x : Std.U8 => x.val) = arch.cArgs)
+    {Zn : BeamcProofs.CertCheck.Region.Zones} {ar ar' : Arena} {st st' : certcheck_mach.MState}
+    {args : alloc.vec.Vec Std.U32} (h : certcheck_mach.resolve_all ar st xs = ok (args, ar', st'))
+    (ne : ∀ j (hj : j < args.val.length), args.val[j] ≠ ssa_sym.sym.NONE) (wf : WFC ar')
+    (pre : arP'.nodes.val <+: ar'.nodes.val) (no : arP'.overflow = false)
+    (sm : ar'.nodes.val.length ≤ 4294967295) {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    {m : BeamcProofs.Sim.MState} (hc : Coh Zn (Reads.ofState m) ar' st' E ρ φ) (pin : PinInv p E m s) :
+    ∀ j (hj : j < args.val.length), ρ args.val[j].val = arch.arg m (2 + j) := by
+  refine words_of (Reads.ofState m) h ne hc (argWord := fun j => arch.arg m (2 + j)) fun j hj => ?_
+  obtain ⟨ra, hra, wr⟩ := bifArgs_writes hb wf pre no sm hc.pv pin j hj
+  have hr : arch.cArgs[2 + j]? = some ra.val := by rw [← hri, List.getElem?_map, hra]; rfl
+  have e : arch.arg m (2 + j) = m.regs ra.val := by unfold BeamcProofs.Sim.MachEv.Arch.arg; rw [hr]
+  show Writes _ _ _ _ (arch.arg m (2 + j))
+  rw [e]
+  exact wr
 
 end BeamcProofs.CertCheck.SameArgs
