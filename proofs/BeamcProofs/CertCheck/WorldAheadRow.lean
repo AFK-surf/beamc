@@ -180,27 +180,37 @@ theorem Ahead.row {runtime : Runtime World} {arch : Arch} {abi : Abi} {prog : Pr
 
 /-! ## The machine side of `EffectAhead`, read off the row -/
 
-/-- **The one builtin call a row made** from `s`: its arguments are the values of the words `argWord`, and it
-answered `outcome`, with the row's world `w₁` and trace `tr`. -/
+/-- **The one builtin call `modAtom:funAtom/arity` a row made** from `s`: its arguments are the values of the words
+`argWord`, and it answered `outcome`, with the row's world `w₁` and trace `tr`. -/
 def BifCalled (arch : Arch) (prog : Prog) (runtime : Runtime World) (s : MachEv.State World) (tr : Trace)
-    (w₁ : World) (argWord : Nat → BitVec 64) (modAtom funAtom : Nat) : Prop :=
-  ∃ args outcome, F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) args.length ∧
-    ArgsRepr (heapView arch prog s) ((List.range args.length).map argWord) args ∧
+    (w₁ : World) (argWord : Nat → BitVec 64) (modAtom funAtom arity : Nat) : Prop :=
+  ∃ args outcome, args.length = arity ∧ F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity ∧
+    ArgsRepr (heapView arch prog s) ((List.range arity).map argWord) args ∧
     runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom args = (outcome, w₁, tr)
+
+/-- **The words that name a resolver call's `M:F/A`**, by row: the packed word (`ApplyMfaPacked`), the two atom
+terms and the arity (`ApplyMfa`), the export fun (`ApplyFun`). -/
+def MfaNamed (arch : Arch) (prog : Prog) (s : MachEv.State World) (modAtom funAtom arity : Nat) : RowSem → Prop
+  | .applyMfa (.packed unpack) _ => unpack (arch.arg s.m 1) = some (modAtom, funAtom, arity)
+  | .applyMfa .terms _ =>
+    FullRepr (heapView arch prog s) (arch.arg s.m 1) (.atom modAtom) ∧
+      FullRepr (heapView arch prog s) (arch.arg s.m 2) (.atom funAtom) ∧ (arch.arg s.m 3).toNat = arity
+  | .applyFun _ =>
+    ∃ caps, FullRepr (heapView arch prog s) (arch.arg s.m 1) (.fn (.exported modAtom funAtom arity) caps) ∧
+      (arch.arg s.m 2).toNat = arity
+  | _ => False
 
 /-- The resolver's own effect on the world: none, or one admitted builtin call on the x registers. -/
 theorem resolveMfa_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime World}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s s' : MachEv.State World} {tr : Trace} {w₁ : World}
     {modAtom funAtom arity : Nat}
     (h : resolveMfa arch abi prog runtime exportOf s tr w₁ s' modAtom funAtom arity) :
-    w₁ = s.proc.world ∨ BifCalled arch prog runtime s tr w₁ (fun i => xWord abi s i) modAtom funAtom := by
+    w₁ = s.proc.world ∨ BifCalled arch prog runtime s tr w₁ (fun i => xWord abi s i) modAtom funAtom arity := by
   obtain ⟨-, -, h⟩ := h
   split at h
   · rename_i adm
     obtain ⟨vals, outcome, repr, step, -⟩ := h
-    have len : vals.length = arity := by simpa using (List.Forall₂.length_eq repr).symm
-    subst len
-    exact .inr ⟨vals, outcome, adm, repr, step⟩
+    exact .inr ⟨vals, outcome, by simpa using (List.Forall₂.length_eq repr).symm, adm, repr, step⟩
   · split at h
     · exact .inl h.2.1
     · exact .inl h.2.1
@@ -214,9 +224,10 @@ theorem holds_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W
     w₁ = s.proc.world ∨
       -- `CallBifDirect`: the key names the builtin, the arguments are the C argument registers after it.
       (∃ modAtom funAtom arity, prog.bifOfKey (arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) ∧
-        BifCalled arch prog runtime s tr w₁ (fun i => arch.arg s.m (2 + i)) modAtom funAtom) ∨
+        BifCalled arch prog runtime s tr w₁ (fun i => arch.arg s.m (2 + i)) modAtom funAtom arity) ∨
       -- The resolver (`ApplyMfaPacked`, `ApplyMfa`, `ApplyFun` of an export): the x registers.
-      ∃ modAtom funAtom, BifCalled arch prog runtime s tr w₁ (fun i => xWord abi s i) modAtom funAtom := by
+      ∃ modAtom funAtom arity, MfaNamed arch prog s modAtom funAtom arity sem ∧
+        BifCalled arch prog runtime s tr w₁ (fun i => xWord abi s i) modAtom funAtom arity := by
   cases sem with
   | yield => exact .inl h.2
   | raise => exact .inl h.2.1
@@ -226,25 +237,24 @@ theorem holds_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W
   | termCmp => exact .inl h.2.1
   | bifDirect =>
     obtain ⟨modAtom, funAtom, arity, vals, outcome, key, -, adm, repr, step, -⟩ := h
-    have len : vals.length = arity := by simpa using (List.Forall₂.length_eq repr).symm
-    subst len
-    exact .inr (.inl ⟨modAtom, funAtom, _, key, vals, outcome, adm, repr, step⟩)
+    exact .inr (.inl ⟨modAtom, funAtom, arity, key, vals, outcome,
+      by simpa using (List.Forall₂.length_eq repr).symm, adm, repr, step⟩)
   | applyMfa src exportOf =>
     cases src with
     | packed unpack =>
-      obtain ⟨m, f, a, -, h⟩ := h
+      obtain ⟨m, f, a, named, h⟩ := h
       split at h
-      · exact (resolveMfa_world h).imp id fun c => .inr ⟨_, _, c⟩
+      · exact (resolveMfa_world h).imp id fun c => .inr ⟨m, f, a, named, c⟩
       · exact .inl h.2.1
     | terms =>
-      obtain ⟨vm, vf, -, -, h⟩ := h
+      obtain ⟨vm, vf, rm, rf, h⟩ := h
       split at h
       · split at h
-        · exact (resolveMfa_world h).imp id fun c => .inr ⟨_, _, c⟩
+        · exact (resolveMfa_world h).imp id fun c => .inr ⟨_, _, _, ⟨rm, rf, rfl⟩, c⟩
         · exact .inl h.2.1
       · exact .inl h.2.1
   | applyFun exportOf =>
-    obtain ⟨fv, vals, -, -, -, -, h⟩ := h
+    obtain ⟨fv, vals, rfun, len, -, -, h⟩ := h
     split at h
     · split at h
       · split at h
@@ -252,7 +262,8 @@ theorem holds_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W
         · exact .inl h.2.1
       · exact .inl h.2.1
     · split at h
-      · exact (resolveMfa_world h).imp id fun c => .inr ⟨_, _, c⟩
+      · rename_i eq
+        exact (resolveMfa_world h).imp id fun c => .inr ⟨_, _, _, ⟨_, rfun, len.trans eq.symm⟩, c⟩
       · exact .inl h.2.1
     · exact h.elim
     · exact .inl h.2.1
