@@ -1,4 +1,6 @@
-import BeamcProofs.RouteB.Checker.MacroEnds
+import BeamcProofs.RouteB.Checker.CutWholeRuns
+import BeamcProofs.RouteB.Checker.MacroBounds
+import BeamcProofs.RouteB.Checker.MacroEmit
 import BeamcProofs.CertCheck.SegprodGcStubRun
 import BeamcProofs.CertCheck.SegprodGcSiteDispatch
 
@@ -21,8 +23,6 @@ open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeRuns
 open BeamcProofs.RouteB.Checker.MacroBounds
-open BeamcProofs.RouteB.Checker.MacroFacts
-open BeamcProofs.RouteB.Checker.MacroWindow
 open BeamcProofs.Top
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
@@ -30,6 +30,10 @@ open BeamcProofs.CertCheck.SegprodGcStub (GoesOnAt)
 open BeamcProofs.CertCheck.SegprodGcStubRun
 
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World}
+
+/-- Each function's ops are the ones the producer read (`MacroWindow.ProducerOf.ops`). -/
+def OpsOf (P : WProg World) : Prop :=
+  ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val
 
 /-- What the producer's labels owe the program's. -/
 structure StubsOf (P : WProg World) : Prop where
@@ -43,14 +47,14 @@ def FallsAt (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Prop
     GoesOnAt (P.W (st i).func).mf.ops.val (st i).m.pc sb.back
 
 /-- The function a state's op is in, and its ops. -/
-theorem ops_at (hP : ProducerOf P) {s : MachEv.State World} {op : beamc_core.mach.MachOp}
+theorem ops_at (hP : OpsOf P) {s : MachEv.State World} {op : beamc_core.mach.MachOp}
     (h : opOf P s = some op) :
     P.prog.funcs[s.func]? = some (P.W s.func).mf.ops.val ∧
       (P.W s.func).mf.ops.val[s.m.pc]? = some op := by
   cases hf : P.prog.funcs[s.func]? with
   | none => simp [opOf, MachEv.Prog.opAt, hf] at h
   | some ops =>
-    have e := hP.ops _ _ hf
+    have e := hP _ _ hf
     subst e
     refine ⟨rfl, ?_⟩
     simpa [opOf, MachEv.Prog.opAt, hf] using h
@@ -63,7 +67,7 @@ variable {thunkOf : Nat → Option MachEv.ThunkKind}
 
 /-- A position inside the stub of the branch at `i` is at one of the stub's ops. -/
 theorem inside_op (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf)
-    (hP : ProducerOf P) (hS : StubsOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat}
+    (hP : OpsOf P) (hS : StubsOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat}
     {sb : BeamcCore.CertCheck.mach_verify.segprod.Stub}
     (hin : InLen τ.len j) (h : InStubAt P τ.st i j sb) (out : ¬ InStub P τ.st i)
     (falls : FallsAt P τ.st i) :
@@ -91,7 +95,7 @@ theorem inside_op (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf
 /-- **No cold stub branches to a cold stub**: a position at a stub's branch is in no stub. It uses
 `FallsAt` at the positions before it. -/
 theorem branch_outside (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf)
-    (hP : ProducerOf P) (hS : StubsOf P) {τ : Traj (edgeW P mabi) s0} :
+    (hP : OpsOf P) (hS : StubsOf P) {τ : Traj (edgeW P mabi) s0} :
     ∀ i, InLen τ.len i → (∀ k, k < i → FallsAt P τ.st k) → ∀ sb, AtStub P (τ.st i) sb →
       ¬ InStub P τ.st i := by
   intro i
@@ -107,7 +111,7 @@ theorem branch_outside (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exp
 /-- **A cold stub's runtime call is quiet**, at position `j` (`macroFacts_of`'s `stubQuiet`), from
 `FallsAt` at the positions before `j`. -/
 theorem stubQuiet_at (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf)
-    (hP : ProducerOf P) (hS : StubsOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat}
+    (hP : OpsOf P) (hS : StubsOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat}
     (falls : ∀ k, k < j → FallsAt P τ.st k) {c : MachEv.Callee} (hin : InLen τ.len j)
     (h : InStub P τ.st j)
     (hc : P.tbl.calleeAt P.prog (τ.st j).func (τ.st j).m.pc = some c) : MacroEmit.QuietCallee c := by
@@ -124,7 +128,7 @@ theorem stubQuiet_at (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack expor
 /-- **An infinite run comes back from the cold stub at `i`** (`macroFacts_of`'s `back`), from
 `FallsAt` at `i` alone. -/
 theorem back_at (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf)
-    (hP : ProducerOf P) (hS : StubsOf P) {τ : Traj (edgeW P mabi) s0} (hinf : τ.len = none)
+    (hP : OpsOf P) (hS : StubsOf P) {τ : Traj (edgeW P mabi) s0} (hinf : τ.len = none)
     {i : Nat} (falls : FallsAt P τ.st i) (out : ¬ InStub P τ.st i)
     {sb : BeamcCore.CertCheck.mach_verify.segprod.Stub} (hat : AtStub P (τ.st i) sb) :
     ∃ j, i < j ∧ AtBack P (τ.st j) sb := by
@@ -146,7 +150,7 @@ theorem back_at (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf)
 
 /-- `macroFacts_of`'s `stubQuiet`, from `FallsAt` along the run. -/
 theorem stubQuiet_of (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf)
-    (hP : ProducerOf P) (hS : StubsOf P) {τ : Traj (edgeW P mabi) s0}
+    (hP : OpsOf P) (hS : StubsOf P) {τ : Traj (edgeW P mabi) s0}
     (falls : ∀ i, InLen τ.len i → FallsAt P τ.st i) :
     ∀ i c, InLen τ.len i → InStub P τ.st i →
       P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some c → MacroEmit.QuietCallee c :=
@@ -154,7 +158,7 @@ theorem stubQuiet_of (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack expor
 
 /-- `macroFacts_of`'s `back`, from `FallsAt` along the run. -/
 theorem back_of (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf)
-    (hP : ProducerOf P) (hS : StubsOf P) {τ : Traj (edgeW P mabi) s0}
+    (hP : OpsOf P) (hS : StubsOf P) {τ : Traj (edgeW P mabi) s0}
     (falls : ∀ i, InLen τ.len i → FallsAt P τ.st i) :
     τ.len = none → ∀ i sb, AtStub P (τ.st i) sb → ∃ j, i < j ∧ AtBack P (τ.st j) sb := by
   intro hinf i sb hat
