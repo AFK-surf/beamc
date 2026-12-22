@@ -86,6 +86,28 @@ try:
     extra["atoms_program_len"] = at + field(box, "length").bitpos // 8
 except Exception as e:
     extra["atoms_error"] = str(e)
+# The runtime's two global stores (xprobe.py, `tables`): how many entries each map of the ETS registry
+# (`ets.rs` `Registry`) and the persistent_term snapshot (`pterm.rs` `Store.ptr`) hold. Each sits in
+# a function's `OnceLock`, whose bytes are 0 until it is first used: no entry, a null snapshot. The names after the crate's (its hash differs between the
+# two builds), with the size, so that a static the optimizer split is not read at the whole one's offsets.
+def static_sym(name):
+    s = gdb.lookup_static_symbol(name) or gdb.lookup_global_symbol(name)
+    if s is None:
+        raise SystemExit("layout: no static %s" % name)
+    return s
+reg = static_sym("beamrt::ets::registry::R")
+r = find_path(reg.type, lambda t: t.name == "beamrt::ets::Registry")
+extra["ets_sym"], extra["ets_bytes"] = reg.linkage_name.split("6beamrt", 1)[1], reg.type.sizeof
+for k in ("by_tid", "by_name", "by_owner"):
+    f = field(r[2], k)
+    m = find_path(f.type, lambda t: t.name is not None and t.name.endswith("raw::RawTableInner"))
+    extra["ets_" + k] = r[1] + f.bitpos // 8 + m[1] + field(m[2], "items").bitpos // 8
+sto = static_sym("beamrt::ets::pterm::store::STORE")
+r = find_path(sto.type, lambda t: t.name == "beamrt::ets::pterm::Store")
+f = field(r[2], "ptr")
+extra["pterm_sym"], extra["pterm_bytes"] = sto.linkage_name.split("6beamrt", 1)[1], sto.type.sizeof
+extra["pterm_ptr"] = r[1] + f.bitpos // 8 + find_path(f.type, lambda t: t.code == gdb.TYPE_CODE_PTR)[1]
+extra["pterm_len"] = field(gdb.lookup_type("beamrt::ets::pterm::Snapshot"), "len").bitpos // 8
 # C28 (R-RT-NC-VIEW): the rest of `proc.off` the heap view reads, and the binaries. The old
 # block's allocated top, the fragment chains (each a `HeapFrag`, one `tail` pointer of a circular
 # list of `MbufHeader`s), the survivor fragments (`Vec<HeapFrag>`) and the MSO list

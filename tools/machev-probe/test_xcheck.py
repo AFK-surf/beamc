@@ -1,14 +1,14 @@
 """Negative control of the x-entry check (xprobe.py, xcheck.py): xcheck's exit code on written records,
 and heap_walk's `xsep` on a small memory. No gdb: `python3 tools/machev-probe/test_xcheck.py` (xrun.sh runs
 it first)."""
-import json, os, struct, subprocess, sys, tempfile, types
+import glob, json, os, re, struct, subprocess, sys, tempfile, types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HEAP = ("youngHp", "args", "entered_valid", "fresh", "offMem", "literalsMem", "offSep", "binsMem", "binsSep", "xsep", "world",
         "peekedNone", "mailbox")
 
 
-def xcheck(change):
+def xcheck(change, tables=(), opts=(), **fields):
     checks = {c: True for c in HEAP + ("noExit", "stack_exact")}
     for k, v in change.items():
         if v == "absent":
@@ -16,11 +16,13 @@ def xcheck(change):
         else:
             checks[k] = v
     row = {"entry": "beamx.m.f", "arity": 1, "caller": "boot_entry", "sp": 0, "region": [0, 0], "stack_limit": 0, "heap": [0, 0],
-           "checks": checks}
+           "checks": checks, **fields}
     with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as f:
+        for t in tables:
+            f.write(json.dumps({"error": "x"} if t is None else {"tables": t, "entry": "beamx.m.f", "caller": "boot_entry"}) + "\n")
         f.write(json.dumps(row) + "\n")
         f.flush()
-        p = subprocess.run([sys.executable, os.path.join(HERE, "xcheck.py"), f.name, "--expect-layout", "--expect-heap"],
+        p = subprocess.run([sys.executable, os.path.join(HERE, "xcheck.py"), f.name, "--expect-layout", "--expect-heap", *opts],
                            stdout=subprocess.PIPE, text=True)
     return p.returncode
 
@@ -46,8 +48,35 @@ def heap_walk():
     return env["heap_walk"], mem
 
 
+def users(files):
+    """The functions of beamrt's source that name `call_xentry` or `beamrt_call_xentry`: `file:function`, by
+    the nearest `fn` above. The probe tells a spawn by its trampoline, which any native entry function that
+    ends in `call_xentry` would show, so which functions there are is read here."""
+    found = set()
+    for name, text in files.items():
+        fn = "-"
+        for line in text.split("\n"):
+            line = line.split("//")[0]
+            m = re.search(r"\bfn (\w+)", line)
+            fn = m.group(1) if m else fn
+            if re.search(r"\b(beamrt_)?call_xentry\b", line):
+                found.add("%s:%s" % (name, fn))
+    return found
+
+
+# the three start paths, the two definitions, and two functions of exports.rs's tests
+USERS = {"exports.rs:apply_entry", "exports.rs:boot_entry", "stdio.rs:user_entry", "exports.rs:call_xentry",
+         "asm_ctx.rs:beamrt_call_xentry", "exports.rs:resume", "exports.rs:restart_enters_like_boot"}
+
+
 def main():
     bad = 0
+    src = os.path.join(HERE, "../../crates/beamrt/src")
+    files = {os.path.relpath(p, src): open(p, encoding="utf-8").read() for p in glob.glob(src + "/**/*.rs", recursive=True)}
+    more = {**files, "new.rs": 'extern "C" fn fourth(ctx: *mut C) -> u64 {\n    unsafe { crate::exports::call_xentry(ctx, 0) }\n}\n'}
+    for name, got, want in (("the source", users(files), USERS), ("a fourth function", users(more), USERS | {"new.rs:fourth"})):
+        if got != want:
+            print("FAIL callers of call_xentry, %s: %s" % (name, sorted(got ^ want))); bad += 1
     cases = [("every clause held", {}, 0)]
     for c in ("xsep", "peekedNone", "args"):
         cases += [("%s failed" % c, {c: False}, 3), ("%s undecided" % c, {c: None}, 1)]
@@ -56,6 +85,29 @@ def main():
         got = xcheck(change)
         if got != want:
             print("FAIL %s: exit %d, not %d" % (name, got, want)); bad += 1
+    # the counts of the global stores: at the first entry, then at a later one
+    none, some = dict.fromkeys(("ets_by_tid", "ets_by_name", "ets_by_owner", "pterm"), 0), {"ets_by_tid": 2, "ets_by_name": 1, "ets_by_owner": 1, "pterm": 3}
+    stores = [("nothing first, all later", [none, some], 0, 0), ("nothing at any entry", [none, none], 0, 1), ("no entry read", [], 1, 1),
+              ("an error first", [None, none, some], 1, 1)]
+    stores += [("%s at the first entry" % k, [dict(none, **{k: 1}), some], 4, 4) for k in none]
+    stores += [("%s never" % k, [none, dict(some, **{k: 0})], 0, 1) for k in none]
+    for name, seen, want, used in stores:
+        for opt, w in (("--expect-tables", want), ("--expect-tables-used", used)):
+            got = xcheck({}, seen, [opt])
+            if got != w:
+                print("FAIL %s (%s): exit %d, not %d" % (name, opt, got, w)); bad += 1
+    # how the run was started, and what could not be decided of it
+    clo = [{"code": 0, "module": 0, "name": 0, "num_free": 0, "index": 0}]
+    starts = [("the program's entry", {}, 0), ("a spawn", {"caller": "beamrt_process_trampoline"}, 0),
+              ("a request to the I/O server", {"caller": "beamrt::stdio::user_entry"}, 0), ("another path", {"caller": "beamrt::nif::call"}, 4),
+              ("an arity the symbols do not give", {"arity": None}, 1), ("a closure and no fun table", {"closures": clo}, 1)]
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+        f.write(json.dumps({"rows": None, "why": "none"}))
+        f.flush()
+        for name, fields, want in starts:
+            got = xcheck({}, opts=["--expect-starts", "--funtab", f.name], **fields)
+            if got != want:
+                print("FAIL %s: exit %d, not %d" % (name, got, want)); bad += 1
     # young [0x1000, 0x2000), the buffer [0x8000, 0x8780), the stack [0x8780, 0x9000), ctx at 0xa000
     walk, mem = heap_walk()
     small = 0x1F
@@ -77,7 +129,7 @@ def main():
             print("FAIL %s: %s" % (name, got)); bad += 1
     if bad:
         sys.exit(1)
-    print("test_xcheck: %d exit codes, 7 heap layouts" % len(cases))
+    print("test_xcheck: %d exit codes, %d of the global stores, %d of the starts, 7 heap layouts, the %d functions that name call_xentry" % (len(cases), 2 * len(stores), len(starts), len(USERS)))
 
 
 if __name__ == "__main__":
