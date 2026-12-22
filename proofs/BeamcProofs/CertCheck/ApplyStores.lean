@@ -21,6 +21,8 @@ open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.SubstState
 open BeamcProofs.CertCheck.ApplyWrites
+open BeamcProofs.CertCheck.EvalStable (MachTree)
+open BeamcProofs.SsaSym.W (Reads)
 
 local macro "okc " h:ident : tactic =>
   `(tactic| first
