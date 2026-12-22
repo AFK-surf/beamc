@@ -84,8 +84,7 @@ theorem branch_first {c : Call mf sigs atoms} {cond : beamc_core.mach.Cond} {l :
     · obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl⟩⟩ := hx ho <;>
         (rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
          have := (List.getElem?_eq_some_iff.mp hkj).1
-         simp at this
-         omega)
+         simp at this <;> omega)
     · rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
       generalize hn : j - c.pB.steps.val.length = n at hkj
       match n with
@@ -167,7 +166,7 @@ theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi
   have hpcT : TgtPc (P.X g) (P.W g) pin ci (R.T.st k) y := by
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hb
     exact h
-  obtain ⟨hf, -, c, d, -, I, hc, arm, -⟩ := hpcT
+  obtain ⟨hf, _, c, d, -, I, hc, arm, -⟩ := hpcT
   have hfg := hf.trans F.func
   have small := I.cap
   have hCB : ∀ x, R.Cut x → R.B x.1 ∧ x.2 ≤ R.E x.1 := by
