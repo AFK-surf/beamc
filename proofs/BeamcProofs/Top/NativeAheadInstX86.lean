@@ -142,7 +142,8 @@ theorem ahead_instX86 {World : Type} {obj : Image}
       entryLink_of_compileSpec cs mirror cs.functionIds (selId_of_compileSpec cs cert)
         (CertBridge.exportArity_of_strict strict) ⟨_, built⟩ entered hg (certOf_at mirror (lowOf st) hlt)⟩
   have hxr := XRetFactsX86.xret_facts (certified_layout_same _ _ _ _ hv) st.mach.functions.val.length
-  exact Narrow.guardAhead_of_call archOk_x86 (Or.inl rfl) hxr.1 built chk terms hxr.2 applyFree exportsFree entered
-    safe init entryLink boot.argsRepr boot.world boot.mailbox
+  exact fun k tr m' path => GuardHop.of_guard
+    (Narrow.guardAhead_of_call archOk_x86 (Or.inl rfl) hxr.1 built chk terms hxr.2 applyFree exportsFree entered
+      safe init entryLink boot.argsRepr boot.world boot.mailbox k tr m' path)
 
 end BeamcProofs.Top.General
