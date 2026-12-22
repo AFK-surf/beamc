@@ -393,7 +393,110 @@ pub(crate) fn call(p: &mut Process, thunk: *const (), args: [u64; 3]) -> u64 {
 /// [`call`], and what the caller did not get back as it was.
 fn call_and_compare(p: &mut Process, thunk: *const (), args: [u64; 3]) -> (u64, Vec<String>) {
     let result = unsafe { call_thunk(p.ctx_ptr(), thunk, args[0], args[1], args[2]) };
-    (result, std::mem::take(&mut *BROKEN.lock().unwrap()))
+    let mut broken = std::mem::take(&mut *BROKEN.lock().unwrap());
+    broken.extend(HeapParts::now(p).overlaps(p));
+    (result, broken)
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The heap outside the young generation
+// ---------------------------------------------------------------------------------------------------
+
+/// Where a process keeps terms but for the young heap (`proc.off`, `proc.bins`), with what is there: the old
+/// block, the fragments of its heap and of the messages in its queue; the binaries that these refer to.
+pub(crate) struct HeapParts {
+    /// What it is, where it starts, its words.
+    words: Vec<(&'static str, usize, Vec<u64>)>,
+    /// Where the `RcBinary` and its bytes are, and the bytes.
+    binaries: Vec<(usize, usize, Vec<u8>)>,
+}
+
+impl HeapParts {
+    pub(crate) fn now(p: &Process) -> Self {
+        let heap = &p.heap;
+        let mut words = Vec::new();
+        // SAFETY (here and below): the running process's own heap, in use up to these ends.
+        let mut add = |what, start: usize, end: usize| {
+            words.push((what, start, unsafe { core::slice::from_raw_parts(start as *const u64, (end - start) / 8) }.to_vec()));
+        };
+        if let Some(old) = &heap.old {
+            add("the old heap", old.start() as usize, heap.old_top);
+        }
+        let queued = p.mbox.fragments();
+        let own = [("a heap fragment", &heap.frags), ("an overflow fragment", &heap.overflow)];
+        let survivors = heap.survivors.iter().map(|frag| ("a fragment of survivors", frag));
+        let fragments: Vec<_> = own.into_iter().chain(survivors).chain(queued.map(|frag| ("a queued message", frag))).collect();
+        let mut objects = [&heap.mso[..], &heap.old_mso[..]].concat();
+        for (what, frag) in fragments {
+            frag.ranges().for_each(|(start, end)| add(what, start, end));
+            objects.extend(frag.mso_objects());
+        }
+        let mut binaries: Vec<_> = objects
+            .into_iter()
+            .filter_map(|object| crate::binary::root_rc_binary(Eterm::make_boxed(object)))
+            .map(|rc| unsafe {
+                let (data, len) = ((*rc).data(), (*rc).len());
+                (rc as usize, data as usize, core::slice::from_raw_parts(data, len).to_vec())
+            })
+            .collect();
+        binaries.sort();
+        binaries.dedup();
+        HeapParts { words, binaries }
+    }
+
+    pub(crate) fn kinds(&self) -> Vec<&'static str> {
+        let mut kinds: Vec<_> = self.words.iter().filter(|(_, _, words)| !words.is_empty()).map(|(what, ..)| *what).collect();
+        kinds.extend(self.binaries.first().map(|_| "a binary"));
+        kinds.sort();
+        kinds.dedup();
+        kinds
+    }
+
+    /// A word of each part, with the name `lost_since` calls the part by. (An immediate term, not a word that
+    /// says where something else is.)
+    #[cfg(test)]
+    pub(crate) fn places(&self) -> Vec<(&'static str, usize)> {
+        let immediate = |words: &[u64]| words.iter().rposition(|&word| Eterm(word).is_immed());
+        let words = self.words.iter().filter_map(|(what, start, words)| Some((*what, start + 8 * immediate(words)?)));
+        words.chain(self.binaries.iter().map(|(_, data, _)| ("a binary", data.next_multiple_of(8)))).collect()
+    }
+
+    /// What was there `before` and is not there any more, or other than it was.
+    pub(crate) fn lost_since(&self, before: &Self) -> Vec<String> {
+        let mut lost = Vec::new();
+        for (what, at, words) in &before.words {
+            let kept = self.words.iter().any(|(_, start, now)| start == at && now.starts_with(words));
+            lost.extend((!kept).then(|| format!("{what} at {at:#x}")));
+        }
+        for binary in &before.binaries {
+            let kept = self.binaries.contains(binary);
+            lost.extend((!kept).then(|| format!("a binary at {:#x}", binary.0)));
+        }
+        lost
+    }
+
+    /// `Separated`, `OffSeparated`, `BinsSeparated`: the young heap up to its limit, the stack with the
+    /// overflow registers below it, `ctx`, and all of these lie apart; and the heap top is where it can be.
+    fn overlaps(&self, p: &Process) -> Vec<String> {
+        let (young, top, limit) = (p.heap.young.start() as usize, p.ctx.heap_top as usize, p.ctx.heap_limit() as usize);
+        let ctx = &p.ctx as *const ProcessCtx as usize;
+        let mut ranges = vec![
+            ("the young heap", young, limit.max(top)),
+            ("the stack", p.stack_lo().min(p.ctx.x_extra() as usize), p.stack_hi()),
+            ("ctx", ctx, ctx + core::mem::size_of::<ProcessCtx>()),
+        ];
+        ranges.extend(self.words.iter().map(|(what, start, words)| (*what, *start, start + 8 * words.len())));
+        for (rc, data, bytes) in &self.binaries {
+            ranges.push(("the header of a binary", *rc, rc + 40));
+            ranges.push(("the bytes of a binary", *data, data + bytes.len()));
+        }
+        ranges.retain(|(_, start, end)| start != end);
+        ranges.sort_by_key(|range| range.1);
+        let apart = |pair: &&[(&str, usize, usize)]| pair[0].2 > pair[1].1;
+        let mut wrong: Vec<_> = ranges.windows(2).filter(apart).map(|pair| format!("{} over {}", pair[0].0, pair[1].0)).collect();
+        wrong.extend((top < young || top > limit || top % 8 != 0).then(|| "heap top".to_owned()));
+        wrong
+    }
 }
 
 /// What the callee-saved registers hold in a call (`Arch.csrs`: rbx, rbp, r12; x19 to x25): terms, since
@@ -416,12 +519,14 @@ unsafe extern "C" fn before_call(ctx: *mut ProcessCtx, sp: *const u64) {
     *STACK.lock().unwrap() = unsafe { stack_above(ctx, sp) }.to_vec();
 }
 
-/// `RowSat.13` and `.14.else` for a caller that no stack map speaks of: no call, collecting or not, may
+/// `RowSat.1` (`.next`), `.13` and `.14.else` for a caller that no stack map speaks of: the call comes back to
+/// where it was made, with the stack pointer it was made with; and no call, collecting or not, may
 /// change a word of its stack or one of its callee-saved registers.
 unsafe extern "C" fn after_call(ctx: *mut ProcessCtx, sp: *const u64, regs: *const [u64; N_KEPT]) {
     let (regs, after) = unsafe { (*regs, stack_above(ctx, sp)) };
     let before = std::mem::take(&mut *STACK.lock().unwrap());
     let mut broken = Vec::new();
+    broken.extend((before.len() != after.len()).then(|| "stack pointer".to_owned()));
     broken.extend((0..N_KEPT).filter(|&i| regs[i] != KEPT[i]).map(|i| format!("callee-saved register {i}")));
     broken.extend((0..after.len()).filter(|&i| before.get(i) != Some(&after[i])).map(|i| format!("stack word {:p}", &after[i])));
     *BROKEN.lock().unwrap() = broken;

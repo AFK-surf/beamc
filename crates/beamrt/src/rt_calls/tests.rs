@@ -234,12 +234,13 @@ fn quiet(p: &mut Process, key: &str, thunk: *const (), args: [u64; 3], events: &
         (start, unsafe { core::slice::from_raw_parts(start as *const u64, (top - start) / 8) }.to_vec())
     };
     let top = p.ctx.heap_top as usize;
-    let young = heap(p, top);
+    let (young, parts) = (heap(p, top), HeapParts::now(p));
     let (result, seen) = observe_naming(p, |p| call(p, thunk, args));
     if !row.collects {
         assert_eq!(p.heap.young.start() as usize, young.0, "{key} collects nothing and has another young heap");
         assert!(p.ctx.heap_top as usize >= top);
         assert!(heap(p, top) == young, "{key} collects nothing and changed the young heap");
+        assert_eq!(HeapParts::now(p).lost_since(&parts), [""; 0], "{key} collects nothing");
     }
     for item in &seen.changed {
         if !changed.contains(item) {
@@ -527,6 +528,33 @@ fn receiving_does_nothing_else() {
                 scan(p, 0, 0);
             }
         }
+        // With messages on both lanes, those of the one looked at already, and a marker between them: only the
+        // cursor of the message's own lane goes on, and taking it sets both back and keeps the marker.
+        clear_mailbox(p);
+        let two = heap::make_tuple(p, &[Eterm::small(2)]);
+        p.mbox.push(OwnedTerm::immediate(Eterm::small(10)), true);
+        p.mbox.push(OwnedTerm::immediate(Eterm::small(1)), false);
+        let marker = p.mbox.marker_reserve();
+        p.mbox.push(OwnedTerm::immediate(Eterm::small(11)), true);
+        p.mbox.push(OwnedTerm::copy_of(two), false);
+        for i in [10, 11] {
+            assert_eq!(p.mbox.peek(), Some(Eterm::small(i)));
+            p.mbox.advance();
+        }
+        let scan = |p: &Process, at: (usize, usize), peeked: u32| {
+            let markers = [(marker, 0, (1, 1))];
+            assert_eq!(p.mbox.scan_position(), format!("{at:?} {peeked} {markers:?} {}", marker + 1));
+        };
+        assert_eq!(p.mbox.peek(), Some(Eterm::small(1)));
+        scan(p, (2, 0), 1);
+        assert_eq!(quiet(p, "recvNext", beamrt_recv_next_thunk as *const (), [0; 3], &[], &["mailbox_scan"]), 0);
+        scan(p, (2, 1), 0);
+        let looked_at = p.mbox.peek().unwrap();
+        let received = [Event::Received("{2}".into())];
+        let taken = quiet(p, "RecvRemove", beamrt_recv_remove_thunk as *const (), [0; 3], &received, &["mailbox", "mailbox_scan"]);
+        assert_eq!(taken, looked_at.0);
+        scan(p, (0, 0), 0);
+        assert_eq!(p.mbox.terms().collect::<Vec<_>>(), [10, 11, 1].map(Eterm::small));
         // Going on to the next message leaves the timer to end the wait it was set for.
         clear_mailbox(p);
         let wait = beamrt_recv_wait_thunk as *const ();
@@ -1088,6 +1116,97 @@ fn a_pending_exit_stays() {
     });
 }
 
+/// A heap that has all of its parts: an old block, fragments attached and queued, an overflow fragment,
+/// survivors of a collection that did not fit, and binaries of each.
+fn every_part(p: &mut Process) {
+    let gc = beamrt_gc_alloc_thunk as *const ();
+    let binary = |p: &mut Process, byte| heap::make_binary(p, &[byte; 300]);
+    let old = [binary(p, 1), Eterm::small(1)];
+    let old = heap::make_list(p, &old);
+    p.dict.put(crate::atom!("old"), old);
+    for _ in 0..3 {
+        call(p, gc, [p.heap_free() as u64 + 1, 0, 0]);
+    }
+    for (i, key) in [(2, crate::atom!("message")), (3, crate::atom!("queued"))] {
+        let message = [binary(p, i), Eterm::small(i.into())];
+        let message = heap::make_tuple(p, &message);
+        if i == 2 {
+            let OwnedTerm { term, frag } = OwnedTerm::copy_of(message);
+            p.attach_frag(frag);
+            p.dict.put(key, term);
+        } else {
+            p.mbox.push(OwnedTerm::copy_of(message), false);
+        }
+    }
+    let room = p.heap_free();
+    let list = heap::make_list(p, &vec![Eterm::NIL; room / 2 + 1]);
+    p.dict.put(crate::atom!("overflow"), list);
+}
+
+/// `ReprKept` and `HeapView.Le` of `RowSat.14.else` outside the young heap, and `RowSat.19`, `.20`: a call that
+/// does not collect leaves every word of the old block and of the fragments, and every byte of the binaries;
+/// and after any call all of these lie apart from the young heap, the stack and `ctx` (`call` looks).
+#[test]
+fn a_call_that_does_not_collect_keeps_the_heap() {
+    in_a_process_alone("rt_calls::tests::a_call_that_does_not_collect_keeps_the_heap", |p| {
+        let other = furnish(p);
+        signals_waiting(p, other);
+        every_part(p);
+        let kinds = ["a binary", "a heap fragment", "a queued message", "an overflow fragment", "the old heap"];
+        assert_eq!(HeapParts::now(p).kinds(), kinds);
+        // Each part changed by itself is the one reported.
+        let whole = HeapParts::now(p);
+        for (what, at) in whole.places() {
+            let word = at as *mut u64;
+            // SAFETY: a word of the process's heap, or of the bytes of a binary; it is put back.
+            unsafe { *word ^= 1 << 40 };
+            let lost = HeapParts::now(p).lost_since(&whole);
+            unsafe { *word ^= 1 << 40 };
+            assert_eq!(lost.len(), 1, "{what}: {lost:?}");
+            assert!(lost[0].starts_with(what), "{what}: {lost:?}");
+        }
+        assert_eq!(HeapParts::now(p).lost_since(&whole), [""; 0]);
+        let limit = p.ctx.heap_limit();
+        p.ctx.set_heap_limit(usize::MAX as *mut u64);
+        assert!(!whole.overlaps(p).is_empty());
+        p.ctx.set_heap_limit(limit);
+
+        let queued = p.mbox.peek().unwrap();
+        let held = p.dict.get(crate::atom!("old")).unwrap();
+        type Call<'a> = (&'a str, *const (), [u64; 3], &'a [Event], &'a [&'a str]);
+        let sent = [Event::Sent(show(other), show(held))];
+        let received = [Event::Received(show(queued))];
+        let calls: [Call; 7] = [
+            ("Raise", beamrt_raise_thunk as *const (), [abi::EXC_ERROR, held.0, 0], &[], &[]),
+            ("grow", beamrt_grow_stack_thunk as *const (), [100_000, 0, 0], &[], &[]),
+            ("BifCmp", beamrt_bif_cmp_thunk as *const (), [held.0, queued.0, 0], &[], &[]),
+            ("Send", beamrt_send_thunk as *const (), [other.0, held.0, 0], &sent, &["processes"]),
+            ("RecvPeek", beamrt_recv_peek_thunk as *const (), [0; 3], &[], &[]),
+            ("RecvRemove", beamrt_recv_remove_thunk as *const (), [0; 3], &received, &["mailbox", "mailbox_scan"]),
+            ("recvNext", beamrt_recv_next_thunk as *const (), [0; 3], &[], &[]),
+        ];
+        let mut keep: Vec<_> = lean_rows().into_iter().filter(|row| !row.collects).map(|row| row.key).collect();
+        keep.sort();
+        let mut called: Vec<_> = calls.iter().map(|call| call.0).collect();
+        called.sort();
+        assert_eq!(called, keep);
+        for (key, thunk, args, events, changed) in calls {
+            quiet(p, key, thunk, args, events, changed);
+        }
+        raised(p);
+        // A collection moves what it finds in all of them, and leaves it apart.
+        let before = show(held);
+        for major in [false, true] {
+            every_part(p);
+            p.heap.minor_since_major = if major { p.heap.fullsweep_after } else { 0 };
+            let words = p.heap_free() as u64 + 1;
+            quiet(p, "GcAlloc", beamrt_gc_alloc_thunk as *const (), [words, 0, 0], &[], &[]);
+            assert_eq!(show(p.dict.get(crate::atom!("old")).unwrap()), before);
+            clear_mailbox(p);
+        }
+    });
+}
+
 /// The per-row exit clause of `RowSat.17`, where a call takes the exit itself: it does not return with it, the
 /// process ends inside. (MakeFun and ApplyFun neither fetch nor collect before they return: `quiet` has a
 /// killing signal wait in every call and finds no exit pending afterwards. `RecvPeek` with a message to look at does
@@ -1464,6 +1583,17 @@ fn an_arrival_is_all_that_looking_and_waiting_bring() {
         assert_eq!(p.mbox.terms().map(show).collect::<Vec<_>>(), ["8", "5", "6", "7"]);
         assert_eq!(p.pending_exit.take().unwrap().term, crate::atom!("killed"));
         p.aliases.clear();
+        // One that is no immediate term is the term that was sent, on the lane it was sent on.
+        clear_signals(p);
+        let bytes = heap::make_binary(p, &[9; 100]);
+        let sent = heap::make_tuple(p, &[bytes, Eterm::small(1)]);
+        p.aliases.push((1, true));
+        scheduler::send(None, p.pid(), sent, false).ok().unwrap();
+        scheduler::push_signal(&me, Signal::PrioMsg { alias: 1, msg: OwnedTerm::copy_of(bytes) }, true);
+        let (found, _) = look(p, peek, [0; 3]);
+        assert_eq!(show(Eterm(found)), show(bytes));
+        assert_eq!(p.mbox.terms().map(show).collect::<Vec<_>>(), [show(bytes), show(sent)]);
+        p.aliases.clear();
         // One that arrives while the process waits ends the wait.
         clear_signals(p);
         let me = p.pid();
@@ -1474,6 +1604,66 @@ fn an_arrival_is_all_that_looking_and_waiting_bring() {
         assert_eq!(seen.after.0["mailbox"], "[\"4\"]");
         // The sender is no more, and the timer runs until the message is taken.
         assert_eq!(seen.changed, ["mailbox", "processes", "recv_timer", "timer_wheel", "wait_generation"]);
+    });
+}
+
+/// `RowSem.recvWait` that waits and polls again (`Resume.poll`): what its timeout says, and what a message that
+/// comes meanwhile does to a wait that listens and to one that does not.
+#[test]
+fn a_wait_polls_again_as_it_was_asked() {
+    in_a_process_alone("rt_calls::tests::a_wait_polls_again_as_it_was_asked", |p| {
+        furnish(p);
+        let wait = |p: &mut Process, timeout: u64, ignore| {
+            let me = p.pid();
+            // (The sender before is to have ended.)
+            yield_slice(p);
+            // It runs once this process has switched out, that is while it waits.
+            scheduler::spawn_rust(move |_| scheduler::send(None, me, Eterm::small(4), false).ok().unwrap(), SpawnOpts::default(), None);
+            observe_naming(p, |p| call(p, beamrt_recv_wait_thunk as *const (), [timeout, ignore, 0]))
+        };
+        let out = || Event::SwitchedOut(crate::process::Y_WAIT);
+        // Two messages, both looked at.
+        let looked_at = |p: &mut Process| {
+            clear_mailbox(p);
+            for i in [1, 2] {
+                p.mbox.push(OwnedTerm::immediate(Eterm::small(i)), false);
+                assert_eq!(p.mbox.peek(), Some(Eterm::small(i)));
+                p.mbox.advance();
+            }
+            assert!(p.mbox.scan_position().starts_with("(0, 2) 0 "));
+        };
+        // Once unseen: the runtime makes an atom at the end of the first sender.
+        looked_at(p);
+        wait(p, crate::atom!("infinity").0, 0);
+        // Without a time, by either word for it, no timer is set: the message ends the wait, and the scan goes
+        // on from where it was.
+        for timeout in [abi::TERM_THE_NON_VALUE, crate::atom!("infinity").0] {
+            looked_at(p);
+            let (answer, seen) = wait(p, timeout, 0);
+            assert_eq!((answer, seen.events), (0, vec![out()]));
+            assert_eq!(seen.changed, ["mailbox", "processes"]);
+            assert!(p.mbox.scan_position().starts_with("(0, 2) 0 "));
+            assert_eq!(p.mbox.peek(), Some(Eterm::small(4)));
+        }
+        // One that does not listen is not ended by it, and its time is not counted anew: one timer is set and is
+        // over, as in a wait that nothing comes to. The message is there, and the scan back at the start.
+        let generations = |seen: &Seen| {
+            let set = |world: &World| world.0["wait_generation"].split(' ').next().unwrap().parse::<u64>().unwrap();
+            set(&seen.after) - set(&seen.before)
+        };
+        looked_at(p);
+        let time = Eterm::small(60).0;
+        let (_, undisturbed) = observe_naming(p, |p| call(p, beamrt_recv_wait_thunk as *const (), [time, 1, 0]));
+        looked_at(p);
+        let start = std::time::Instant::now();
+        let (answer, seen) = wait(p, time, 1);
+        assert!(start.elapsed().as_millis() >= 60);
+        assert_eq!((answer, &seen.events), (1, &vec![out(), out()]));
+        assert_eq!(generations(&seen), generations(&undisturbed));
+        // (The sender ends meanwhile: `spawned` has the number of living processes, too.)
+        assert_eq!(seen.changed, ["mailbox", "mailbox_scan", "processes", "spawned", "wait_generation"]);
+        assert!(p.mbox.scan_position().starts_with("(0, 0) 0 "));
+        assert_eq!(p.mbox.terms().collect::<Vec<_>>(), [1, 2, 4].map(Eterm::small));
     });
 }
 
