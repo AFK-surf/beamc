@@ -724,6 +724,9 @@ theorem produce_orig {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
       simp only [Prod.mk.injEq] at e
       cases e.1
     · rw [if_neg hn] at h
+      -- the first test by hand: `split` on the whole body exceeds `simp`'s step limit
+      rw [ite_eq_iff] at h
+      rcases h with ⟨_, h⟩ | ⟨_, h⟩
       repeat' (first
         | (have e := Result.ok_injective h
            simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
