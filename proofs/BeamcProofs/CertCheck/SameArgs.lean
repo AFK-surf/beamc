@@ -3,6 +3,8 @@ import BeamcProofs.RouteB.Checker.Rule6Args
 import BeamcProofs.CertCheck.BarrierReady
 import BeamcProofs.CertCheck.BifCmpEff
 import BeamcProofs.SsaSym.Typed
+import BeamcProofs.RouteB.E2.Barrier
+import BeamcProofs.CertCheck.SegprodSound
 
 /-!
 # The source's arguments are what the machine's argument words represent (SAME-REQUEST; LV)
@@ -295,7 +297,7 @@ theorem stop_args {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {ar ar'
   obtain ⟨rfl, rfl, -, ⟨-, -, -, rfl⟩, -⟩ := e
   have hbf' : b = false := by simpa using hbf
   subst hbf'
-  exact ⟨hr, anyNone_false hb⟩
+  exact ⟨hr, fun j hj => anyNone_false hb j hj⟩
 
 /-- **`words`**: the barrier's resolved argument nodes hold the words `argWord` that the producer's argument nodes
 are written with at the machine. -/
@@ -313,5 +315,50 @@ theorem words_of (R : Reads) {Zn : BeamcProofs.CertCheck.Region.Zones} {ar ar' :
   have hx : j < xs.val.length := hl ▸ hj
   rw [BeamcProofs.CertCheck.Rebuild.good_word (hg j hj hx (ne j hj)) (wr j hx).tree (nf j hx) hc]
   exact (wr j hx).eval hc.pv
+
+/-! ## `words` at a direct builtin call -/
+
+open BeamcProofs.CertCheck.AddSound (Grows grows_refl)
+open BeamcProofs.CertCheck.LiveWalk (grows_trans ovf_of_grows)
+open BeamcProofs.CertCheck.SegprodSound (WFC PinInv reg_writes)
+open BeamcProofs.RouteB.Checker.MachStepEffect (Writes)
+
+/-- A node with a word is not the flags leaf. -/
+theorem writes_notFlags {A : WArena} {E : WEnv} {R : Reads} {x : Std.U32} {v : BitVec 64} (h : Writes A E R x v) :
+    isFlagsLeaf (A[x.val]?) = false := by
+  cases hf : isFlagsLeaf (A[x.val]?)
+  · rfl
+  · have hn := BeamcProofs.CertCheck.DenoteEval.isFlagsLeaf_some hf
+    have d := h.den
+    cases d <;> simp_all [isValueNode]
+
+/-- **The argument nodes of `call_bif_direct`** are written with the words of the argument registers `2, 3, …`. -/
+theorem bifArgs_writes {p : mach_verify.segprod.Prod} {s : Std.I64} {ar ar' : Arena} {args : List Std.U32}
+    (h : BeamcProofs.RouteB.E2.BifArgs p s ar ar' args) {T : Arena} (wf : WFC T)
+    (pre : ar'.nodes.val <+: T.nodes.val) (no : ar'.overflow = false) (sm : T.nodes.val.length ≤ 4294967295)
+    {E : WEnv} {ρ : Nat → BitVec 64} {m : BeamcProofs.Sim.MState} (pv : PathVal (wArena T) E ρ)
+    (pin : PinInv p E m s) : ∀ j (hj : j < args.length), ∃ ra, p.ri.args.val[2 + j]? = some ra ∧
+      Writes (wArena T) E (Reads.ofState m) args[j] (m.regs ra.val) := by
+  obtain ⟨arenas, -, -, hlast, step⟩ := h
+  have tail : ∀ n, n ≤ args.length → ∀ a, arenas[args.length - n]? = some a → Grows a ar' := by
+    intro n
+    induction n with
+    | zero =>
+      intro _ a ha
+      rw [Nat.sub_zero, hlast] at ha
+      cases ha
+      exact grows_refl _
+    | succ n ih =>
+      intro hn a ha
+      obtain ⟨ra, a', b, -, ha', hb, hr⟩ := step (args.length - (n + 1)) (by omega)
+      obtain rfl : a' = a := Option.some.inj (ha'.symm.trans ha)
+      have e : args.length - (n + 1) + 1 = args.length - n := by omega
+      rw [e] at hb
+      exact grows_trans (reg_writes hr).1 (ih (by omega) b hb)
+  intro j hj
+  obtain ⟨ra, a, b, hra, -, hb, hr⟩ := step j hj
+  have g : Grows b ar' := tail (args.length - (j + 1)) (by omega) b (by
+    rw [show args.length - (args.length - (j + 1)) = j + 1 by omega]; exact hb)
+  exact ⟨ra, hra, (reg_writes hr).2 T wf (g.1.trans pre) (ovf_of_grows g no) sm E ρ m pv pin⟩
 
 end BeamcProofs.CertCheck.SameArgs
