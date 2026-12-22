@@ -117,7 +117,8 @@ theorem xreg_word_writes {ar ar' : XA} {i : Usize} {w : U32} (hi16 : i.val < 16)
   have hlt : w.val < T.nodes.val.length := (List.getElem?_eq_some_iff.mp hnode).1
   have lt : a.val < w.val := by
     have := wf _ _ hw
-    simpa using this
+    simp at this
+    exact this
   exact BeamcProofs.RouteB.Checker.MachStepEffect.Writes.inMem (w := ⟨BitVec.ofNat 8 8⟩)
     (R := Reads.ofState m) (ne_none_of_lt hlt sm) hw lt (.inr (.inr (.inr rfl))) Wa
 
