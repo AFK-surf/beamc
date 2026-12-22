@@ -6394,7 +6394,7 @@ def opt_verify.cut.dead_ok
 /-- [beamc_core::opt_verify::cut::{impl core::cmp::PartialEq<beamc_core::opt_verify::cut::PathEnd> for beamc_core::opt_verify::cut::PathEnd}::eq]:
     Source: 'crates/beamc-core/src/opt_verify/cut.rs'
     Visibility: public -/
-def opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq
+def BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq
   (self : BeamcCore.Opt.opt_verify.cut.PathEnd) (other : BeamcCore.Opt.opt_verify.cut.PathEnd) :
   Result Bool
   := do
@@ -6418,11 +6418,11 @@ def opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq
 /-- Trait implementation: [beamc_core::opt_verify::cut::{impl core::cmp::PartialEq<beamc_core::opt_verify::cut::PathEnd> for beamc_core::opt_verify::cut::PathEnd}]
     Source: 'crates/beamc-core/src/opt_verify/cut.rs' -/
 @[reducible]
-impl_def opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd :
+impl_def BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd :
   core.cmp.PartialEq BeamcCore.Opt.opt_verify.cut.PathEnd BeamcCore.Opt.opt_verify.cut.PathEnd := {
-  eq := opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq
+  eq := BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq
   ne := core.cmp.PartialEq.ne.trait_default
-    opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd
+    BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd
 }
 
 /-- [beamc_core::opt_verify::cut::mark_dead]:
@@ -6434,7 +6434,7 @@ def opt_verify.cut.mark_dead
   := do
   let b ←
     core.cmp.PartialEq.ne.trait_default
-      opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd q.end
+      BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd q.end
       BeamcCore.Opt.opt_verify.cut.PathEnd.Infeasible
   if b
   then ok (dead, slots)
@@ -6870,7 +6870,7 @@ def opt_verify.cut.path_ok
       then ok opt_verify.cut.REJECT_PATH
       else
         let b1 ←
-          opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq p.end
+          BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq p.end
             BeamcCore.Opt.opt_verify.cut.PathEnd.Infeasible
         if b1
         then opt_verify.cut.infeasible_ok g eg p gt
@@ -16875,7 +16875,7 @@ def certcheck.path
     match go with
     | certcheck.Out.Edge t a =>
       let b ←
-        opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq p.end
+        BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq p.end
           BeamcCore.Opt.opt_verify.cut.PathEnd.Infeasible
       if b
       then certcheck.infeasible ar2 f g st4 cert ci p px
@@ -17148,7 +17148,7 @@ def certcheck.path
           | certcheck.Out.Bad x => ok (x, ar3, st6)
     | certcheck.Out.Fail t =>
       let b ←
-        opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq p.end
+        BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq p.end
           BeamcCore.Opt.opt_verify.cut.PathEnd.Infeasible
       if b
       then certcheck.infeasible ar2 f g st4 cert ci p px
@@ -17418,7 +17418,7 @@ def certcheck.path
           | certcheck.Out.Bad x => ok (x, ar3, st5)
     | certcheck.Out.Exit =>
       let b ←
-        opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq p.end
+        BeamcCore.Opt.opt_verify.cut.PathEnd.Insts.CoreCmpPartialEqPathEnd.eq p.end
           BeamcCore.Opt.opt_verify.cut.PathEnd.Infeasible
       if b
       then certcheck.infeasible ar2 f g st4 cert ci p px
@@ -36300,18 +36300,18 @@ def certcheck_mach.path_check.val_expr
 /-- [beamc_core::certcheck_mach::path_check::start_val]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.start_val
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (mng : certfmt.LocMeaning) :
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (mng : BeamcCore.Opt.certfmt.LocMeaning) :
   Result (Std.U32 × BeamcCore.Opt.ssa_sym.sym.Arena)
   := do
   match mng with
-  | certfmt.LocMeaning.Val _ e => certcheck_mach.path_check.val_expr ar f e
-  | certfmt.LocMeaning.EntryWord _ => ok (ssa_sym.sym.NONE, ar)
+  | BeamcCore.Opt.certfmt.LocMeaning.Val _ e => certcheck_mach.path_check.val_expr ar f e
+  | BeamcCore.Opt.certfmt.LocMeaning.EntryWord _ => ok (ssa_sym.sym.NONE, ar)
 
 /-- [beamc_core::certcheck_mach::path_check::start_alive]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
 def certcheck_mach.path_check.start_alive_loop.body
-  (f : BeamcCore.Opt.ssa.SsaFunction) (k : certfmt.ContractExt) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+  (f : BeamcCore.Opt.ssa.SsaFunction) (k : BeamcCore.Opt.certfmt.ContractExt) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
   (out : alloc.vec.Vec Std.U32) (i : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32) ×
     Std.Usize) ((alloc.vec.Vec Std.U32) × BeamcCore.Opt.ssa_sym.sym.Arena))
@@ -36321,7 +36321,7 @@ def certcheck_mach.path_check.start_alive_loop.body
   then
     let (_, lm) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        (certfmt.MachLoc × certfmt.LocMeaning)) k.mach_locs i
+        (BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning)) k.mach_locs i
     let (v, ar1) ← certcheck_mach.path_check.start_val ar f lm
     let out1 ←
       if v != ssa_sym.sym.NONE
@@ -36335,7 +36335,7 @@ def certcheck_mach.path_check.start_alive_loop.body
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop]
 def certcheck_mach.path_check.start_alive_loop
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (k : certfmt.ContractExt)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (k : BeamcCore.Opt.certfmt.ContractExt)
   (out : alloc.vec.Vec Std.U32) (i : Std.Usize) :
   Result ((alloc.vec.Vec Std.U32) × BeamcCore.Opt.ssa_sym.sym.Arena)
   := do
@@ -36348,7 +36348,7 @@ def certcheck_mach.path_check.start_alive_loop
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[reducible]
 def certcheck_mach.path_check.start_alive
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (k : certfmt.ContractExt) :
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (k : BeamcCore.Opt.certfmt.ContractExt) :
   Result ((alloc.vec.Vec Std.U32) × BeamcCore.Opt.ssa_sym.sym.Arena)
   := do
   certcheck_mach.path_check.start_alive_loop ar f k (alloc.vec.Vec.new Std.U32)
@@ -36642,19 +36642,19 @@ def certcheck_mach.path_check.gc_step_alive
 /-- [beamc_core::certcheck_mach::path_check::loc_node]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.loc_node
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (l : certfmt.MachLoc) :
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (l : BeamcCore.Opt.certfmt.MachLoc) :
   Result ((Option (Std.U32 × Std.U8)) × BeamcCore.Opt.ssa_sym.sym.Arena)
   := do
   match l with
-  | certfmt.MachLoc.Reg _ => ok (none, ar)
-  | certfmt.MachLoc.Slot off =>
+  | BeamcCore.Opt.certfmt.MachLoc.Reg _ => ok (none, ar)
+  | BeamcCore.Opt.certfmt.MachLoc.Slot off =>
     let (sp, ar1) ← ssa_sym.sym.Arena.intern ar BeamcCore.Opt.ssa_sym.sym.Node.SpEntry
     let i ← lift (IScalar.cast .I64 off)
     let i1 ← lift (IScalar.hcast .U64 i)
     let (k, ar2) ← ssa_sym.sym.Arena.imm ar1 i1
     let (i2, ar3) ← ssa_sym.sym.Arena.add ar2 sp k false
     ok (some (i2, 8#u8), ar3)
-  | certfmt.MachLoc.CtxWord off =>
+  | BeamcCore.Opt.certfmt.MachLoc.CtxWord off =>
     let (c, ar1) ← ssa_sym.sym.Arena.intern ar BeamcCore.Opt.ssa_sym.sym.Node.Ctx
     let i ← lift (UScalar.cast .U64 off)
     let (k, ar2) ← ssa_sym.sym.Arena.imm ar1 i
@@ -36750,7 +36750,7 @@ def certcheck_mach.path_check.mark_readable
 /-- [beamc_core::certfmt::{impl core::cmp::Ord for beamc_core::certfmt::MachLoc}::cmp]:
     Source: 'crates/beamc-core/src/certfmt.rs'
     Visibility: public -/
-def certfmt.MachLoc.Insts.CoreCmpOrd.cmp
+def BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpOrd.cmp
   (self : BeamcCore.Opt.certfmt.MachLoc) (other : BeamcCore.Opt.certfmt.MachLoc) : Result Ordering := do
   match self with
   | BeamcCore.Opt.certfmt.MachLoc.Reg __self_0 =>
@@ -36793,17 +36793,17 @@ def certfmt.MachLoc.Insts.CoreCmpOrd.cmp
 /-- [beamc_core::certfmt::{impl core::cmp::PartialOrd<beamc_core::certfmt::MachLoc> for beamc_core::certfmt::MachLoc}::partial_cmp]:
     Source: 'crates/beamc-core/src/certfmt.rs'
     Visibility: public -/
-def certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp
+def BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp
   (self : BeamcCore.Opt.certfmt.MachLoc) (other : BeamcCore.Opt.certfmt.MachLoc) :
   Result (Option Ordering)
   := do
-  let o ← certfmt.MachLoc.Insts.CoreCmpOrd.cmp self other
+  let o ← BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpOrd.cmp self other
   ok (some o)
 
 /-- [beamc_core::certfmt::{impl core::cmp::PartialEq<beamc_core::certfmt::MachLoc> for beamc_core::certfmt::MachLoc}::eq]:
     Source: 'crates/beamc-core/src/certfmt.rs'
     Visibility: public -/
-def certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq
+def BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq
   (self : BeamcCore.Opt.certfmt.MachLoc) (other : BeamcCore.Opt.certfmt.MachLoc) : Result Bool := do
   let self1 := read_discriminant self
   let other1 := read_discriminant other
@@ -36833,22 +36833,22 @@ def certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq
 /-- Trait implementation: [beamc_core::certfmt::{impl core::cmp::PartialEq<beamc_core::certfmt::MachLoc> for beamc_core::certfmt::MachLoc}]
     Source: 'crates/beamc-core/src/certfmt.rs' -/
 @[reducible]
-impl_def certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc : core.cmp.PartialEq
+impl_def BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc : core.cmp.PartialEq
   BeamcCore.Opt.certfmt.MachLoc BeamcCore.Opt.certfmt.MachLoc := {
-  eq := certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq
+  eq := BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq
   ne := core.cmp.PartialEq.ne.trait_default
-    certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc
+    BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc
 }
 
 /-- Trait implementation: [beamc_core::certfmt::{impl core::cmp::PartialOrd<beamc_core::certfmt::MachLoc> for beamc_core::certfmt::MachLoc}]
     Source: 'crates/beamc-core/src/certfmt.rs' -/
 @[reducible]
-impl_def certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc : core.cmp.PartialOrd
+impl_def BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc : core.cmp.PartialOrd
   BeamcCore.Opt.certfmt.MachLoc BeamcCore.Opt.certfmt.MachLoc := {
-  partialEqInst := certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc
-  partial_cmp := certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp
+  partialEqInst := BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc
+  partial_cmp := BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc.partial_cmp
   ge := core.cmp.PartialOrd.ge.trait_default
-    certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc
+    BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc
 }
 
 /-- [beamc_core::certcheck_mach::path_check::locs_sorted]: loop body 0:
@@ -36870,7 +36870,7 @@ def certcheck_mach.path_check.locs_sorted_loop.body
         (BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning)) k.mach_locs i
     let b ←
       core.cmp.PartialOrd.ge.trait_default
-        certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc ml ml1
+        BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialOrdMachLoc ml ml1
     let ok2 ← if b
                 then ok false
                 else ok ok1
@@ -37017,7 +37017,7 @@ def certcheck_mach.path_check.entry_ok_loop0_loop0.body
         let ml ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
             BeamcCore.Opt.certfmt.MachLoc) v j
-        let b ← certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq ml l
+        let b ← BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq ml l
         if b
         then ok true
         else ok found
@@ -37090,7 +37090,7 @@ def certcheck_mach.path_check.entry_ok_loop0.body
           ok (cont (false, i2))
       | BeamcCore.Opt.certfmt.LocMeaning.EntryWord reg =>
         let «at» ←
-          certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq l
+          BeamcCore.Opt.certfmt.MachLoc.Insts.CoreCmpPartialEqMachLoc.eq l
             (BeamcCore.Opt.certfmt.MachLoc.Reg reg)
         let i2 ← i + 1#usize
         ok (cont ((reg < 256#u32) && «at», i2))
@@ -46145,8 +46145,8 @@ def certcheck_mach.path_check.join_cond
 /-- [beamc_core::certcheck_mach::path_check::branch_join_step]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.branch_join_step
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
-  (ps : certcheck_mach.path_check.P) (d : certfmt.Decision) (b : Std.Usize)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
+  (ps : certcheck_mach.path_check.P) (d : BeamcCore.Opt.certfmt.Decision) (b : Std.Usize)
   (edges : Slice (BeamcCore.Opt.ssa.BlockId × (alloc.vec.Vec Std.U32))) (arm : Std.U32)
   (done1 : Bool) (work : Std.U64) :
   Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × Std.U64)
@@ -46335,7 +46335,7 @@ def certcheck_mach.path_check.bar_args_ok
 /-- [beamc_core::certcheck_mach::path_check::pair_barrier]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.pair_barrier
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
   (ps : certcheck_mach.path_check.P)
   (key : (Std.U32 × (alloc.vec.Vec Std.U64) × (alloc.vec.Vec BeamcCore.Opt.ssa.ValId)))
   (work : Std.U64) :
@@ -46393,7 +46393,7 @@ def certcheck_mach.path_check.pair_barrier
 /-- [beamc_core::certcheck_mach::path_check::src_term]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.src_term
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
   (ps : certcheck_mach.path_check.P) (b : Std.Usize) (arm : Std.U32)
   (work : Std.U64) :
   Result (certcheck_mach.path_check.SrcOut × BeamcCore.Opt.ssa_sym.sym.Arena ×
