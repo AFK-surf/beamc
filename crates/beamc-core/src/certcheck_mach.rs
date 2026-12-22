@@ -791,7 +791,8 @@ fn memo_put(memo: &mut Vec<(u32, u32)>, x: u32, r: u32) {
 /// end in one linear pass: (1) every operand of node `i` is `NONE` or `< i` (children below
 /// their parent, not just below the arena's length); (2) the keys of the `Fresh` nodes are
 /// pairwise distinct (a bitmap over the keys; a key above `MAX_NODES` is refused, the
-/// arena's counter never gets there); (3) `len <= MAX_NODES`.
+/// arena's counter never gets there); (3) `len <= MAX_NODES`; (4) the keys of the `Val` nodes are
+/// pairwise distinct (`val_keys_distinct`).
 #[allow(clippy::slow_vector_initialization)] // `Vec::resize`: in the Aeneas stdlib, `vec!` is not.
 pub fn arena_facts_ok(ar: &Arena) -> bool {
     use crate::ssa_sym::sym::MAX_NODES;
@@ -819,6 +820,41 @@ pub fn arena_facts_ok(ar: &Arena) -> bool {
             j += 1;
         }
         if let Node::Fresh(key) = n {
+            let kk = key as usize;
+            if kk > MAX_NODES {
+                ok = false;
+            } else {
+                let w = kk / 64;
+                let m = 1u64 << (kk % 64);
+                if bits[w] & m != 0 {
+                    ok = false;
+                } else {
+                    bits[w] |= m;
+                }
+            }
+        }
+        i += 1;
+    }
+    if ok {
+        val_keys_distinct(ar)
+    } else {
+        false
+    }
+}
+
+/// No two `Val` nodes of the arena have one key (`arena_facts_ok` (4)), so the node a start
+/// location binds is the node `start_alive` lists for the same value (WORD-ALIVE, B3
+/// `ALIVE-LIVE`). Hash-consing gives it for every arena `intern` built; it is checked because the
+/// hash table's probe is not proved. A bitmap over the keys; a key above `MAX_NODES` is refused.
+#[allow(clippy::slow_vector_initialization)] // `Vec::resize`: in the Aeneas stdlib, `vec!` is not.
+fn val_keys_distinct(ar: &Arena) -> bool {
+    use crate::ssa_sym::sym::MAX_NODES;
+    let mut bits: Vec<u64> = Vec::new();
+    bits.resize(MAX_NODES / 64 + 1, 0);
+    let mut ok = true;
+    let mut i = 0usize;
+    while i < ar.nodes.len() && ok {
+        if let Node::Val(key) = ar.nodes[i] {
             let kk = key as usize;
             if kk > MAX_NODES {
                 ok = false;
@@ -2518,6 +2554,21 @@ mod tests {
         let (mut far, _) = built();
         far.nodes.push(Node::Fresh(u32::MAX));
         assert!(!arena_facts_ok(&far));
+
+        // Two `Val` nodes with one key; `intern` returns the node it made before, also after the
+        // table grew.
+        let (mut vals, _) = built();
+        let v = vals.val(7);
+        for k in 0..3000 {
+            vals.val(k);
+        }
+        assert_eq!(vals.val(7), v);
+        assert!(!vals.overflow && arena_facts_ok(&vals));
+        vals.nodes.push(Node::Val(7));
+        assert!(!arena_facts_ok(&vals));
+        let (mut far_val, _) = built();
+        far_val.nodes.push(Node::Val(u32::MAX));
+        assert!(!arena_facts_ok(&far_val));
 
         // A slot the shape reads may not be `NONE` (LV, P1 12-16 04:10; Lean `Arena.WF`).
         let (mut half_add, a) = built();
