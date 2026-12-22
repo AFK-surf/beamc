@@ -10,6 +10,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftExecOutcome
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
@@ -90,7 +91,7 @@ theorem label_effect_site (argsRead : EdgeArgsRead)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
     (safe : sop.eval runtime s.currentModule s.process values ≠ .malformed) :
-    ∃ width, ContinuingSite runtime source program core s t width := by
+    ExecOutcome runtime source program core s t := by
   have fits := site.lifted.rows
   have none32 : ssa.verify.NONE.val < 2 ^ 32 := by with_unfolding_all decide
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
@@ -245,7 +246,7 @@ theorem label_effect_site (argsRead : EdgeArgsRead)
       ⟨site.advance stopAt within dispatch nextWidth afterActive nextAt (by rw [nextWidth, skipZero]; exact nextPc)
         rfl targetPcA (done.registers.transport (by rw [regsA]) layoutA) sizedA
         (LiftPrimDispatchSites.handlers_advance handlersReady stackA)⟩
-    exact ⟨_, .placed site (.fallibleValues fetched srcsRead outcome rfl setup readyAt
+    exact .ofValues fetched srcsRead outcome rfl ⟨_, .placed site (.fallibleValues fetched srcsRead outcome rfl setup readyAt
       (.inl ⟨_, .reference _ _ _ _⟩) targetRead evalT rfl processOut
       (by simp [FullSsa.bindResults, writes]) resume)⟩
   · -- the primitive fails: the fail label
@@ -263,7 +264,7 @@ theorem label_effect_site (argsRead : EdgeArgsRead)
       simp only at hh hc modEq
       subst hh hc modEq
       rfl
-    exact ⟨_, .placed site (.fallibleJump fetched srcsRead outcome setup readyAt
+    exact .ofJump fetched srcsRead outcome ⟨_, .placed site (.fallibleJump fetched srcsRead outcome setup readyAt
       (.reference _ _ _ _) targetRead evalT rfl processOut (frameEq ▸ landingPath) (.inr pending))⟩
   · exact absurd outcome safe
 
