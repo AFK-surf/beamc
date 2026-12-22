@@ -214,25 +214,32 @@ theorem emptyPos_arrive
   · exact .inr (.inr (.inl ⟨h, edge pi ci ar0 w0 tr hr hs y ch v a _ hpc hstep ha hc hc' lt h hb⟩))
   · exact (gone pi ci ar0 w0 tr hr y ch hpc hstep _ hc lc h).elim
 
+omit hI same in
 /-- **`EmptyPos` past a `Barrier`** (a call with its return, a runtime call): no `Jcc` pushes one, and it is no call's
-empty first step. -/
+empty first step. It reads the producer's table and the path's trace alone, so it also serves where a callee returned
+and no invariant of the caller is at hand (`WContract.resume`). -/
 theorem emptyPos_barrier
+    (tbl : ∀ (ci : Usize) (hs : ci.val < X.segs.val.length),
+      BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci))
     (bar : ∀ pi ci ar0 w0 tr, RunAt X c π' i pi ci ar0 w0 tr → ∀ (hs : ci.val < X.segs.val.length) n ch a,
       tr[i]? = some (n, ch) → X.segs.val[ci.val].steps.val[n]? = some a → ∃ x r1 r2 v, a.kind = .Barrier x r1 r2 v) :
     EmptyPos X W Cut c π' (i + 1) (k', 0) := by
-  refine emptyPos_arrive hI same ne sf ?_ ?_
-  · intro pi ci ar0 w0 tr hr y ch hpc hstep cl hc lc hn
-    obtain ⟨-, hs, _, _, -, I, -⟩ := hpc
-    obtain ⟨a, ha⟩ : ∃ a, X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a :=
-      ⟨_, List.getElem?_eq_getElem (I.lt hc)⟩
-    obtain ⟨_, _, _, _, hk⟩ := bar pi ci ar0 w0 tr hr hs _ ch a hstep ha
-    exact lead_notBarrier I (ne ci hs) lc ha hc hn _ _ _ _ hk
-  · intro pi ci ar0 w0 tr hr hs y ch v a cl hpc hstep ha hc hc' lt es _
-    exfalso
-    obtain ⟨_, _, _, _, hk⟩ := bar pi ci ar0 w0 tr hr hs _ ch a hstep ha
-    obtain ⟨-, _, _, _, -, I, -⟩ := hpc
-    obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := es
-    exact jcc_notBarrier I hop ha hc _ _ _ _ hk
+  intro pi ci ar0 w0 tr hr n' ch' cl' h' hc'
+  refine ⟨fun _ => ?_, fun h => absurd rfl h⟩
+  have hr' := hr
+  obtain ⟨-, -, ⟨_, hs, r⟩, hlt, -⟩ := hr'
+  have I := tbl ci hs
+  obtain ⟨⟨n, ch⟩, hstep⟩ : ∃ q, tr[i]? = some q := ⟨_, List.getElem?_eq_getElem (by omega)⟩
+  obtain ⟨a0, ha0, -⟩ := armRun_succ r hstep h'
+  obtain ⟨cl, hc, -⟩ := I.get n a0 ha0
+  obtain ⟨a, ha, lt, h⟩ := next_step I (ne ci hs) (sf ci hs) r hstep h' hc hc'
+  obtain ⟨_, _, _, _, hk⟩ := bar pi ci ar0 w0 tr hr hs n ch a hstep ha
+  rcases h with ⟨-, h⟩ | ⟨rfl, hb, h | h | ⟨lc, h⟩⟩
+  · exact .inr (.inl h)
+  · exact .inr (.inr (.inr h))
+  · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := h
+    exact (jcc_notBarrier I hop ha hc _ _ _ _ hk).elim
+  · exact (lead_notBarrier I (ne ci hs) lc ha hc h _ _ _ _ hk).elim
 
 end Walk
 
@@ -447,7 +454,8 @@ theorem notCut_macro
     {tr : List (Nat × Nat)} (hr : RunAt (P.X g) c π' i pi ci ar0 w0 tr)
     (fr : (τ.st k').frames.length ≤ (τ.st k).frames.length) (np : ¬ InProp P τ.st k') (win : ¬ InWindow P τ.st k')
     (tail : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (τ.st k) d y →
-      (P.W g).C ci y.2.2.1.step.val = some cl → ¬ AtCut P (τ.st k')) : ¬ CutAt P τ.st (k', 0) := by
+      (P.W g).C ci y.2.2.1.step.val = some cl → y.2.2.1.step.val = cl.pB.steps.val.length + 1 →
+        ¬ AtCut P (τ.st k')) : ¬ CutAt P τ.st (k', 0) := by
   rintro ⟨hcut, h1⟩
   have na : ¬ Arrived P τ.st k' := fun h => by
     have h2 : (0 : Nat) = arr P τ.st k' := h1
@@ -470,7 +478,18 @@ theorem notCut_macro
   have ha0 : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) cl.entry := by
     rcases pos with ⟨h, -⟩ | h | h
     · exact h
-    · exact (tail ci cl d y h hc hcut.1).elim
+    · -- a tail resolver's `Float`: its `End Return` ends the path
+      refine (tail ci cl d y h hc ?_ hcut.1).elim
+      obtain ⟨-, -, -, a', ha', hk⟩ :=
+        tail_steps I hc (tailCall_of_tailRes h.1)
+      rw [ha] at ha'
+      obtain rfl := Option.some.inj ha'
+      rcases h.2 with ⟨h', -⟩ | ⟨h', -⟩
+      · exact h'
+      · rcases hk with ⟨e, -⟩ | ⟨e, -⟩ | ⟨-, e⟩
+        · omega
+        · omega
+        · exact (nE e).elim
     · exact (nE (edge_end I ha h.1 hc)).elim
   obtain ⟨j, hkj, hjk, hsj⟩ := reach_op h0 hz thunk T CL hlt hin R (fun h => notB_of_passed R hlt h hB) hf0 nl ha0
   have hfj : (τ.st j).func = g := by rw [hsj]; exact hf0

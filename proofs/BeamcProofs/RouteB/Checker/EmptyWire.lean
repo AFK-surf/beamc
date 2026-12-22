@@ -10,7 +10,8 @@ make, `step_macro` the last two at a macro step on the machine's arm; where a ca
 `EmptyArrive.notCut_ret` and `emptyPos_barrier`.
 
 Named premises of `step_macro`: `nst` (T6: the boundary after it is inside no cold stub), `fn'` and `fr` (the step stays
-in the function's frame: no `call` step), `np` (UNW-BOUNDARY), `win` (MACRO-FACTS) and `tail` (TAIL-LAND's `bnd`).
+in the function's frame: no `call` step), `np` (UNW-BOUNDARY), `win` (MACRO-FACTS) and `tail` (`TailCut.tail_notCut`,
+from TAIL-LAND's `bnd`).
 `pre`, of both: the walk's arena extends the producer's (ON-ARM).
 -/
 
@@ -165,36 +166,17 @@ theorem step_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
     ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, trav, hA, ht, by omega, hT, hy, fa, hb⟩ hs
     (pre pi ci ar0 w0 y psT lits hA hT) eC _
 
-/-- **At a macro step** on the machine's arm that stays in the function's frame, a path that goes on is at no cut
-point, and `EmptyPos` holds there. -/
-theorem step_macro {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
+/-- **Back from a cold stub**: at a `Jcc` whose label is a cold stub's the macro step goes on to the label the stub jumps
+back to, when its end is inside no cold stub (`nst`, T6). Also the `AtBack` half of `EventTgt.tgtPc_event`'s `stub`. -/
+theorem atBack_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
-    (hg : g < P.nfun) (F : FnFacts P g) (T : TableOf P g) (CL : CutLabels P g)
-    (no : (P.W g).arF.overflow = false) {k k' : Nat} (hlt : k < k') (hin : InLen τ.len k') (hB : B P τ.st k')
-    (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j) (R : BranchRun P τ.st k)
-    {cm : Usize → Nat → Nat → Option Memory} {ma : Usize → Nat → Option Memory}
-    {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets}
-    (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin cm ma pw (P.W g) c π i σs (τ.st k))
-    (ep : EmptyPos (P.X g) (P.W g) (CutAt P τ.st) c π i (k, E P τ.st τ.len k))
-    (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
-    (oa : OnArm (P.X g) eC pin c π i p (τ.st k))
-    (pre : ∀ pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
-      (P.W g).arF.nodes.val <+: y.1.nodes.val)
-    (nst : ¬ InStub P τ.st k') (fn' : (τ.st k').func = g) (fr : (τ.st k').frames.length ≤ (τ.st k).frames.length)
-    (np : ¬ InProp P τ.st k') (win : ¬ InWindow P τ.st k')
-    (tail : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (τ.st k) d y →
-      (P.W g).C ci y.2.2.1.step.val = some cl → ¬ AtCut P (τ.st k'))
-    {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {tr : List (Nat × Nat)}
-    (hr : RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr) :
-    ¬ CutAt P τ.st (k', 0) ∧
-      EmptyPos (P.X g) (P.W g) (CutAt P τ.st) c (push π i (p.choice i)) (i + 1) (k', 0) := by
-  refine ⟨notCut_macro h0 hz thunk hg F T CL hlt hin hB nB R hI push_same hr fr np win tail,
-    emptyPos_macro h0 hz thunk hg F T CL hlt hin hB nB R hI ep push_same sf (fun _ => nst)
-      (arm_of_onArm T no hI oa pre) ?_⟩
-  -- the run is back from the cold stub at the next boundary
-  intro ci n cl cond l sb y hpc hn hc hne nE hop hst
-  subst hn
-  refine ⟨?_, fn'⟩
+    (F : FnFacts P g) (T : TableOf P g) (CL : CutLabels P g) {k k' : Nat} (hlt : k < k') (hin : InLen τ.len k')
+    (hB : B P τ.st k') (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j) (R : BranchRun P τ.st k) (nst : ¬ InStub P τ.st k')
+    {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState} {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    {cond : beamc_core.mach.Cond} {l : U32} {sb : mach_verify.segprod.Stub}
+    (hpc : TgtPc (P.X g) (P.W g) pin ci (τ.st k) y) (hc : (P.W g).C ci y.2.2.1.step.val = some cl)
+    (nE : ∀ d, ¬ EdgeAt (P.W g) cl (τ.st k) d y) (hop : cl.op = .Jcc cond l)
+    (hst : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb)) : AtBack P (τ.st k') sb := by
   obtain ⟨hf, hs, c1, d, -, I, hc1, pos, -⟩ := hpc
   rw [hc] at hc1
   cases hc1
@@ -221,5 +203,36 @@ theorem step_macro {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.
   rcases Nat.lt_or_ge (Nat.find ex) k' with h | h
   · exact nB _ (by omega) h (.inr (.inl ⟨j, sb, hsp.1, hat, hsp.2, fun m' a b h' => Nat.find_min ex b ⟨a, h'⟩⟩))
   · exact hb (by rw [show k' = Nat.find ex by omega]; exact hsp.2)
+
+/-- **At a macro step** on the machine's arm that stays in the function's frame, a path that goes on is at no cut
+point, and `EmptyPos` holds there. -/
+theorem step_macro {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
+    (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
+    (hg : g < P.nfun) (F : FnFacts P g) (T : TableOf P g) (CL : CutLabels P g)
+    (no : (P.W g).arF.overflow = false) {k k' : Nat} (hlt : k < k') (hin : InLen τ.len k') (hB : B P τ.st k')
+    (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j) (R : BranchRun P τ.st k)
+    {cm : Usize → Nat → Nat → Option Memory} {ma : Usize → Nat → Option Memory}
+    {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets}
+    (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin cm ma pw (P.W g) c π i σs (τ.st k))
+    (ep : EmptyPos (P.X g) (P.W g) (CutAt P τ.st) c π i (k, E P τ.st τ.len k))
+    (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
+    (oa : OnArm (P.X g) eC pin c π i p (τ.st k))
+    (pre : ∀ pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
+      (P.W g).arF.nodes.val <+: y.1.nodes.val)
+    (nst : ¬ InStub P τ.st k') (fn' : (τ.st k').func = g) (fr : (τ.st k').frames.length ≤ (τ.st k).frames.length)
+    (np : ¬ InProp P τ.st k') (win : ¬ InWindow P τ.st k')
+    (tail : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (τ.st k) d y →
+      (P.W g).C ci y.2.2.1.step.val = some cl → y.2.2.1.step.val = cl.pB.steps.val.length + 1 → ¬ AtCut P (τ.st k'))
+    {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {tr : List (Nat × Nat)}
+    (hr : RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr) :
+    ¬ CutAt P τ.st (k', 0) ∧
+      EmptyPos (P.X g) (P.W g) (CutAt P τ.st) c (push π i (p.choice i)) (i + 1) (k', 0) := by
+  refine ⟨notCut_macro h0 hz thunk hg F T CL hlt hin hB nB R hI push_same hr fr np win tail,
+    emptyPos_macro h0 hz thunk hg F T CL hlt hin hB nB R hI ep push_same sf (fun _ => nst)
+      (arm_of_onArm T no hI oa pre) ?_⟩
+  -- the run is back from the cold stub at the next boundary
+  intro ci n cl cond l sb y hpc hn hc hne nE hop hst
+  subst hn
+  exact ⟨atBack_of h0 hz thunk F T CL hlt hin hB nB R nst hpc hc nE hop hst, fn'⟩
 
 end BeamcProofs.RouteB.Checker.EmptyWire
