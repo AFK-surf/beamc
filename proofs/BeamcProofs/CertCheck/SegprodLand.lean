@@ -651,7 +651,7 @@ theorem absorb_endOp {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {y : SegprodTrace.Pt} (a : SegprodTrace.Absorb mf sigs atoms p0 x y) : y = x := by
   cases a with
   | refl => rfl
-  | goto c0 hx0 hr0 _ _ _ =>
+  | goto c0 hx0 hr0 _ _ _ _ =>
     exfalso
     have hp : c0.pos.val = x.1 := by rw [← hx0]; rfl
     have hop : c0.op = op := by

@@ -45,7 +45,7 @@ theorem reach_call {st : Nat → MachEv.State World} {g : Nat} (step : AbsorbedS
       (∃ i, k ≤ i ∧ (st i).func = g ∧ (st i).m.pc = y.1) ∨ ∃ i, k ≤ i ∧ UnwindJump P (st i) := by
   induction a with
   | refl x => exact fun k hf hp => .inl ⟨k, Nat.le_refl k, hf, hp⟩
-  | goto ca hx hr np lp rest ih =>
+  | goto ca hx hr np lp nc rest ih =>
     intro k hf hp
     subst hx
     rcases step k ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu

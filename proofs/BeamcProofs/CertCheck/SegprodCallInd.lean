@@ -925,8 +925,8 @@ theorem free_none {pos : Nat} (h : mf.ops.val[pos]? = none) : Free mf pos :=
     fun cc l' q r n a v h1 _ _ _ => by (rw [h] at h1; cases h1)⟩
 
 variable (mf) in
-theorem free_nopos : Free mf mach_verify.segprod.NOPOS.val := by
-  refine free_none (List.getElem?_eq_none_iff.mpr ?_)
+theorem ops_nopos : mf.ops.val[mach_verify.segprod.NOPOS.val]? = none := by
+  refine List.getElem?_eq_none_iff.mpr ?_
   have h := mf.ops.property
   have e : mach_verify.segprod.NOPOS.val = Usize.max := by
     unfold mach_verify.segprod.NOPOS
@@ -935,6 +935,9 @@ theorem free_nopos : Free mf mach_verify.segprod.NOPOS.val := by
       | (simp [core.num.Usize.MAX, UScalar.max_USize_eq]; done)
       | scalar_tac
   omega
+
+variable (mf) in
+theorem free_nopos : Free mf mach_verify.segprod.NOPOS.val := free_none (ops_nopos mf)
 
 variable (mf) in
 theorem free_zero : Free mf 0 :=

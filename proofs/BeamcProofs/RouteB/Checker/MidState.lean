@@ -88,7 +88,7 @@ theorem tgtPc_head {pin : EntryPin} {ci : Std.Usize} {σt : MachEv.State World}
   | refl =>
     left
     exact ⟨c, hc, (congrArg Prod.fst hx).symm⟩
-  | goto ca hca hr np lp rest =>
+  | goto ca hca hr np lp nc rest =>
     right; left
     subst hx
     have hpos : ca.pos.val = σt.m.pc := congrArg Prod.fst hca

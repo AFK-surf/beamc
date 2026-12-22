@@ -76,7 +76,7 @@ theorem reach_upto {st : Nat → MachEv.State World} {g j : Nat}
         (((st i).func = g ∧ (st i).m.pc = y.1) ∨ (i < j ∧ UnwindJump P (st i))) := by
   induction a with
   | refl x => exact fun k hk hf hp => .inr ⟨k, Nat.le_refl k, hk, .inl ⟨hf, hp⟩⟩
-  | goto ca hx hr np lp rest ih =>
+  | goto ca hx hr np lp nc rest ih =>
     intro k hk hf hp
     subst hx
     rcases Nat.lt_or_ge k j with hlt | hge

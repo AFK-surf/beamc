@@ -528,6 +528,7 @@ structure TaskOK (p p' : Prod') (op : beamc_core.mach.MachOp) (pos : Usize) (sp 
   pos : ∃ cond label, op = .Jcc cond label ∧
     t.pos.val = if t.fix_then then labelAt p label else pos.val + 1
   ne : t.fix_step ≠ opt_verify.seg.NONE
+  start : t.start = mach_verify.segprod.NOPOS
 
 /-- A call after which the walk goes on (`Goto`, or `Step`, before the walk pushes its step) pushed
 nothing and keeps the pending step and the first one, or hands back one of its own steps as the
@@ -916,7 +917,7 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
               have hi2v : i2.val = pos.val + 1 := by
                 have := UScalar.add_equiv pos 1#usize
                 rw [hi2] at this; simp at this; omega
-              refine ⟨hb1, ?_, rfl, ⟨cond, label, rfl, ?_⟩, hbN⟩
+              refine ⟨hb1, ?_, rfl, ⟨cond, label, rfl, ?_⟩, hbN, rfl⟩
               · show b.val < (back _).val.length
                 obtain ⟨-, -, hset⟩ := index_mut_elem hidx
                 simp only [hset, List.length_set]; omega
@@ -938,8 +939,8 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
             intro t ht
             simp only [List.mem_append, List.mem_singleton] at ht
             rcases ht with rfl | rfl
-            · exact ⟨hb1, by dsimp only; omega, rfl, ⟨cond, label, rfl, by simp [htpv]⟩, hbN⟩
-            · exact ⟨hb1, by dsimp only; omega, rfl, ⟨cond, label, rfl, by simp [hi1v]⟩, hbN⟩
+            · exact ⟨hb1, by dsimp only; omega, rfl, ⟨cond, label, rfl, by simp [htpv]⟩, hbN, rfl⟩
+            · exact ⟨hb1, by dsimp only; omega, rfl, ⟨cond, label, rfl, by simp [hi1v]⟩, hbN, rfl⟩
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_lk_Jcc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}

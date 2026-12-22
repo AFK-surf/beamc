@@ -386,7 +386,7 @@ theorem run_absorbed {n k0 : Nat} (hin : InLen τ.len n)
   | refl x =>
     intro k _ hk hist out hf hp
     exact .inl ⟨k, Nat.le_refl k, hk, rfl, by rw [← hp]; rfl, out, hist, fun m h1 h2 => by omega⟩
-  | goto ca hx hr np ok' rest ih =>
+  | goto ca hx hr np ok' nc rest ih =>
     intro k hk0 hk hist out hf hp
     subst hx
     have hgo : OnGoto P (τ.st k) := by

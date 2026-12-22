@@ -142,7 +142,7 @@ theorem trap_current {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : St
         have := BeamcProofs.CertCheck.SegprodTrace.call_opAt c hfn' hp
         rw [hop] at this
         exact (Option.some.inj this).symm
-      | goto ca hx' hr np lp rest =>
+      | goto ca hx' hr np lp nc rest =>
         exfalso
         have hp : σt.m.pc = ca.pos.val := congrArg Prod.fst (hx.trans hx'.symm)
         have := BeamcProofs.CertCheck.SegprodTrace.call_opAt ca hfn' hp

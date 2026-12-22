@@ -44,14 +44,16 @@ inductive AbsorbLJ : Pt → Pt → Prop
   | refl (x : Pt) : AbsorbLJ x x
   | goto (c : Call mf sigs atoms) {x y : Pt} {q : Usize} (hx : c.entry = x)
       (hr : c.r = .Ok (.Goto q)) (np : c.pA.steps.val.length = c.pB.steps.val.length)
-      (ok : CallOk p0 c) (lj : (∃ l, c.op = .Label l) ∨ (∃ l, c.op = .Jmp l))
+      (ok : CallOk p0 c)
+      (nc : ∀ l, mf.ops.val[q.val]? = some (.Label l) → IsCut p0 l → y = (q.val, c.sp'))
+      (lj : (∃ l, c.op = .Label l) ∨ (∃ l, c.op = .Jmp l))
       (rest : AbsorbLJ (q.val, c.sp') y) : AbsorbLJ x y
 
 theorem AbsorbLJ.absorb {p0 : mach_verify.segprod.Prod} {x y : Pt}
     (a : AbsorbLJ mf sigs atoms p0 x y) : Absorb mf sigs atoms p0 x y := by
   induction a with
   | refl x => exact .refl x
-  | goto c hx hr np ok _ _ ih => exact .goto c hx hr np ok ih
+  | goto c hx hr np ok nc _ _ ih => exact .goto c hx hr np ok nc ih
 
 /-- **A `Label` / `Jmp` absorption is silent** (`AbsorbS`): each call's machine step is
 `absorb_label_step` / `absorb_jmp_step`, the `Jmp`'s landing by `labelPosOK_of_lp` (labels below
@@ -64,7 +66,7 @@ theorem AbsorbLJ.silent {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch} {abi : B
     ∃ n, AbsorbS arch abi prog tbl runtime mf sigs atoms x y n := by
   induction a with
   | refl x => exact ⟨0, .refl x⟩
-  | @goto c x y q hx hr np ok lj rest ih =>
+  | @goto c x y q hx hr np ok nc lj rest ih =>
     obtain ⟨n, h⟩ := ih
     have e := c.eq
     rw [hr] at e
