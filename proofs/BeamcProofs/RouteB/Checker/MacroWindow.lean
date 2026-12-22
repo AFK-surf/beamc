@@ -28,6 +28,7 @@ theorem op_at {α} {v : alloc.vec.Vec α} {pos k i : Usize} {x : α} (hi : pos +
     rw [hi] at this; simp at this; exact this.2.1
   rw [← e]; exact List.getElem?_eq_getElem lt
 
+set_option maxHeartbeats 2000000 in
 /-- The three ops after a resolver the producer took for a call (`resolver_call_at`). -/
 theorem resolver_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {pos : Usize} (h : mach_verify.segprod.resolver_call_at p mf pos = ok true) :
@@ -48,7 +49,9 @@ theorem resolver_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
   obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨call, hcall, h⟩ := (bind_eq_ok _ _ _).mp h
   have hc : cmp = true ∧ jcc = true ∧ call = true := by
-    cases cmp <;> cases jcc <;> cases call <;> simp_all
+    clear hcmp hjcc hcall hmo hmo1 hmo2 hi hi2 hi3
+    revert h
+    cases cmp <;> cases jcc <;> cases call <;> simp
   obtain ⟨rfl, rfl, rfl⟩ := hc
   have e1 := op_at hi2 hmo
   have e2 := op_at hi3 hmo1
@@ -80,6 +83,7 @@ theorem resolver_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
   subst c1
   exact ⟨l, n, e1, e2, e3⟩
 
+set_option maxHeartbeats 2000000 in
 /-- The ops after a resolver of a tail call (`tail_mfa_at`). -/
 theorem tail_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {pos : Usize} (h : mach_verify.segprod.tail_mfa_at p mf pos = ok true) :
@@ -104,7 +108,9 @@ theorem tail_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMa
   obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨d, hd, h⟩ := (bind_eq_ok _ _ _).mp h
   have all : a = true ∧ b = true ∧ c = true ∧ d = true := by
-    cases a <;> cases b <;> cases c <;> cases d <;> simp_all
+    clear ha hb hc hd hmo hmo1 hmo2 hmo3 hi hi2 hi3 hi4
+    revert h
+    cases a <;> cases b <;> cases c <;> cases d <;> simp
   obtain ⟨rfl, rfl, rfl, rfl⟩ := all
   have e1 := op_at hi2 hmo
   have e2 := op_at hi3 hmo1
