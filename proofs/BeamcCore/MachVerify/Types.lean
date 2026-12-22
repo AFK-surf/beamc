@@ -187,6 +187,7 @@ inductive mach_verify.linear.table.Form where
 | MakeFun : mach_verify.linear.table.Form
 | TailFun : mach_verify.linear.table.Form
 | ConstLit : mach_verify.linear.table.Form
+| ConsGet : mach_verify.linear.table.Form
 
 /-- [beamc_core::mach_verify::linear::matcher::Site]
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
@@ -239,7 +240,7 @@ structure mach_verify.linear.matcher.Mx where
   steps : Std.U64
   budget : Std.U64
   templates : Std.U64
-  uses : Array Std.U32 16#usize
+  uses : Array Std.U32 17#usize
   absent : Array Std.U32 2#usize
   scratch : alloc.vec.Vec Bool
   seen : alloc.vec.Vec Bool
@@ -327,6 +328,7 @@ inductive mach_verify.linear.table.Pat where
 | RetNonValue : mach_verify.linear.table.Pat
 | TailJmpIndResult : mach_verify.linear.table.Pat
 | LeaLit : mach_verify.linear.table.Pat
+| LoadCons : mach_verify.linear.table.Pat
 | TailJmpFunc : mach_verify.linear.table.Pat
 | Edge : mach_verify.linear.table.Pat
 | Barrier : mach_verify.linear.table.Pat
@@ -369,7 +371,7 @@ structure mach_verify.linear.table.Template where
 structure mach_verify.linear.LinearStats where
   steps : Std.U64
   templates : Std.U64
-  uses : Array Std.U32 16#usize
+  uses : Array Std.U32 17#usize
   absent : Array Std.U32 2#usize
 
 /-- [beamc_core::mach_verify::linear::LinearVerdict]

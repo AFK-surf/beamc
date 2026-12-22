@@ -585,7 +585,8 @@ theorem wait_renamed {rename : Rename} {runtime : Runtime World}
   simp only [waitTimeout, parsed]
   cases timeoutValue runtime timeout with
   | none =>
-    exact raise_renamed rename s ⟨.error, .tuple [.atom runtime.timeoutValueAtom, timeout], .nil⟩
+    exact raise_renamed rename { s with process := { s.process with mailbox := s.process.mailbox.reset } }
+      ⟨.error, .atom runtime.timeoutValueAtom, .nil⟩
   | some duration =>
     dsimp only
     by_cases noWait : duration = some 0

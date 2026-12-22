@@ -82,6 +82,11 @@ def CmpTyped (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
     BeamcCore.Opt.ssa.SsaInstr.Prim dsts (.Cmp k) args none ∈ b.instrs.val →
     ∃ d, dsts.val = [d] ∧ f.val_types.val[d.val]? = some .Bool
 
+/-- Every switch has at least two cases (the narrow build's fail-closed check, `SELECT-ONE-PAIR`). -/
+def SwitchTwo (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
+  ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ v k cases d args,
+    b.term = .Switch v k cases d args → 2 ≤ cases.val.length
+
 /-- Every module literal's constant (`ConstLiteral`, the lift of `move {literal, i}`) writes a
 `Term` value of a literal the program's link resolves. -/
 def LiteralsLinked (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
@@ -101,7 +106,7 @@ compaction it is `CoreToFullSsa.program`'s (`programExt_eq_program_of_noRaise`).
 def ReferenceF0 : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Functions real →
     DirectTailsLinked core → DirectCallsLinked core → MakeFunsLinked core real.funTable → ConstTyped core →
-    LiteralsLinked core → PrimRows core → CmpTyped core →
+    LiteralsLinked core → PrimRows core → CmpTyped core → SwitchTwo core →
     ∀ f ∈ core.functions.val, CoreToFullSsa.RefFunctionNif (CoreToFullSsa.programLink core real.funTable) f
 
 theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -116,8 +121,8 @@ theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
     cases Result.ok_injective verified
 
 /-- A verified function whose rows are F0 output rows is accepted by the full-form translation: the
-reference translation's rows, the `-nifs` stub's query rows, the comparison rows (`CmpRow`), and
-the `func_info` block's raise of class `error`. -/
+reference translation's rows, the `-nifs` stub's query rows, the comparison rows (`CmpRow`), the switches of at
+least two cases (`SwitchTerm`), and the `func_info` block's raise of class `error`. -/
 theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.SsaFunction}
     (verified : BeamcCore.Opt.ssa.verify.verify_code f = ok 0#u8)
     (rows : ∀ b ∈ f.blocks.val, (∀ ins ∈ b.instrs.val, LiftF0Compact.F0Emit (fun _ _ => True) (fun _ _ => True) ins) ∧
@@ -139,7 +144,9 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
         CoreToFullSsa.NifStartQuery f (.Prim d op args exc) ∨ ((∃ k, op = .Cmp k) ∧ exc = none))
     (cmps : ∀ b ∈ f.blocks.val, ∀ dsts k args,
       BeamcCore.Opt.ssa.SsaInstr.Prim dsts (.Cmp k) args none ∈ b.instrs.val →
-      ∃ d, dsts.val = [d] ∧ f.val_types.val[d.val]? = some .Bool) :
+      ∃ d, dsts.val = [d] ∧ f.val_types.val[d.val]? = some .Bool)
+    (switches : ∀ b ∈ f.blocks.val, ∀ v k cases d args, b.term = .Switch v k cases d args →
+      2 ≤ cases.val.length) :
     CoreToFullSsa.RefFunctionNif link f := by
   obtain ⟨⟨nonempty, _⟩, blocksOk⟩ := BeamcProofs.Ssa.verify_struct f verified
   refine ⟨List.ne_nil_of_length_pos nonempty, fun b member => ⟨?_, ?_⟩⟩
@@ -171,10 +178,17 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
     rw [(List.getElem?_eq_some_iff.mp atK).2] at termOk
     have out := (rows b member).2
     have nd := direct b member
-    generalize b.term = t at out termOk nd
-    cases t <;> simp only [LiftF0Compact.F0TermOut] at out <;>
-      simp only [CoreToFullSsa.RefTermExt, CoreToFullSsa.RefTerm, reduceCtorEq, exists_false, or_false,
-        true_or, false_or]
+    have two := switches b member
+    generalize b.term = t at out termOk nd two
+    cases t <;> simp only [LiftF0Compact.F0TermOut] at out
+    case Switch v kind cs d da =>
+      obtain ⟨cok, ⟨htd, arityd, _⟩⟩ := termOk
+      refine .inr ⟨two v kind cs d da rfl, fun c m => ?_, _, List.getElem?_eq_getElem htd, arityd⟩
+      obtain ⟨ht, arity, _⟩ := cok c m
+      exact ⟨_, List.getElem?_eq_getElem ht, arity⟩
+    all_goals refine .inl ?_
+    all_goals simp only [CoreToFullSsa.RefTermExt, CoreToFullSsa.RefTerm, reduceCtorEq, exists_false,
+      or_false, true_or, false_or]
     case Jump target args =>
       obtain ⟨ht, arity, _⟩ := termOk
       exact ⟨_, List.getElem?_eq_getElem ht, arity⟩
@@ -186,7 +200,7 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
 
 /-- **`REFERENCE-F0`, proved.** -/
 theorem referenceF0 : ReferenceF0 := by
-  intro core real shapes direct calls makeFuns typed literals prims cmps f member
+  intro core real shapes direct calls makeFuns typed literals prims cmps switches f member
   obtain ⟨i, atI⟩ := List.getElem?_of_mem member
   obtain ⟨plan, prepared, planProg, lifted, _⟩ := LiftProgram.lift_program_tables real.lifts
   obtain rfl : plan = real.plan := by
@@ -206,7 +220,7 @@ theorem referenceF0 : ReferenceF0 := by
   have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run
   exact refFunctionNif_of_rows (verify_code_of_function verified) rows (direct f member)
     (calls f member) (makeFuns f member) (typed f member) (literals f member) (prims f member)
-    (cmps f member)
+    (cmps f member) (switches f member)
 
 end LiftHopGeneric
 

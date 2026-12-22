@@ -524,14 +524,16 @@ noncomputable def Production.compileProgram (prod : Production) (mode : Std.U64)
 /-- **The linked local fun rows were checked against the FunT** (`compile_program_with` after
 `finish_checked`, FUNINDEX-OF-IMAGE / IMAGE-FUNS, fail closed): the FunT index and free-count tables
 of the Mach program's functions (`fun_keys`, `fun_index_table` on the lifted beam program) and
-`check_linked_indices` of `out`'s rows against them returned `true`. -/
+`check_linked_indices` of `out`'s rows against them returned `true`; and `check_linked_keys_unique`
+(CLOSURE-KEY-UNIQUE: no two rows carry the same module atom and FunT index) returned `true`. -/
 def LinkedRowsChecked (beam : BeamcCore.Lift.beam.BeamProgram)
     (mach : BeamcCore.Mach.mach.PhysMachProgram) (out : BeamcCore.Verify.encode.CompiledProgram) :
     Prop :=
   ∃ keys fi ff, BeamcCore.Orch.fun_keys mach = ok keys ∧
     BeamcCore.Orch.ssa.program.fun_index_table beam (alloc.vec.Vec.deref keys) = ok (.Ok (fi, ff)) ∧
     BeamcCore.Orch.closure_rows.check_linked_indices out (alloc.vec.Vec.deref fi)
-      (alloc.vec.Vec.deref ff) = ok true
+      (alloc.vec.Vec.deref ff) = ok true ∧
+    BeamcCore.Orch.closure_rows.check_linked_keys_unique out = ok true
 
 /-- The end of a `compile_program_with` run in build mode `mode` at the production ends, from the
 ends' state `eR` after every module: `finish_checked` (the ends' encoding of `mach`, validated by

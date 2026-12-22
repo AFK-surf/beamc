@@ -636,7 +636,9 @@ theorem PcLayout.waitTimeout (layout : PcLayout) (runtime : Runtime World) (stat
       (layout.advance { state with process } adjacent)
   simp only [FullMachine.waitTimeout, sameWait]
   cases FullMachine.timeoutValue runtime timeout with
-  | none => exact layout.raise state _
+  | none =>
+    exact layout.raise
+      { state with process := { state.process with mailbox := state.process.mailbox.reset } } _
   | some duration =>
     by_cases immediate : duration = some 0
     · simp only [ite_eq_left immediate]

@@ -322,8 +322,9 @@ theorem push_end_ok {p p' : mach_verify.segprod.Prod} {e : opt_verify.seg.SegEnd
 
 /-! ## `Ext`: what a producer call keeps -/
 
-/-- **A producer call only appends ends**, one per `End` step it pushes: the new ends' steps are
-new steps, in increasing order. -/
+/-- **A producer call only appends ends**, at most one per step it pushes: the new ends' steps are
+new steps, in strictly increasing order. (That such a step is an `End`, and that every `End` step has
+an end, is true of the Rust and not stated here.) -/
 def EndsExt (p p' : mach_verify.segprod.Prod) : Prop :=
   ∃ new, p'.ends.val = p.ends.val ++ new ∧
     (∀ x ∈ new, p.steps.val.length ≤ x.1.val ∧ x.1.val < p'.steps.val.length) ∧

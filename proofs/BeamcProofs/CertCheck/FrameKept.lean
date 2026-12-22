@@ -91,6 +91,10 @@ theorem frameKept_addr {ar : Arena} {st : MState} {i : Usize} {a : U32} {w : U8}
     split at h
     · simp at h
     rename_i hk
+    -- CarryAligned: `k % 8 != 0` is refused
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · simp at h
     obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
@@ -216,12 +220,16 @@ def RowKeepsFrame (P : WEnv → Prop) (Zn : BeamcProofs.CertCheck.Region.Zones) 
           BeamcProofs.CertCheck.Region.Sep (E.spEntry + j.bv).toNat 8 (E.ctx + off.bv).toNat 8) →
         R'.mem.read64 (E.spEntry + j.bv) = R.mem.read64 (E.spEntry + j.bv)
 
-/-- **FRAME-CARRY-ALIGNED** (named premise; V1b 12-21: `Sim/BifCmpStackKept.lean`'s stack rule is
-stated on 8-byte aligned words): every carried write is at an 8-aligned offset from `SpEntry`.
-Closed by a fail-closed check in `frame_write_kept` (carry only `k % 8 = 0`, V1b), after which
-`frameKept_addr` gives it. -/
+/-- **FRAME-CARRY-ALIGNED** (`Sim/BifCmpStackKept.lean`'s stack rule is stated on 8-byte aligned
+words): every carried write is at an 8-aligned offset from `SpEntry`. -/
 def CarryAligned (A : Arena) (carry : alloc.vec.Vec (U32 × U8 × U32)) : Prop :=
   ∀ e ∈ carry.val, ∀ b k, certcheck_mach.base_off A e.1 = ok (b, k) → k.val % 8 = 0
+
+/-- `frame_write_kept` carries only `k % 8 = 0` (`BifCmpWalk.frameCarry_aligned`). -/
+theorem carryAligned_of {A : Arena} {S : MState} {op : U32} {args : Slice U32}
+    {carry : alloc.vec.Vec (U32 × U8 × U32)}
+    (h : certcheck_mach.noncollect_frame_carry A S op args = ok carry) : CarryAligned A carry :=
+  frameCarry_aligned h
 
 /-- **BIFCMP-SP-ARG** (named premise, the bridge from the producer to the machine; B 12-21 on
 #2105): the barrier's 4th argument (`segprod`'s `sp_node`, which the checker only checks to be
@@ -241,7 +249,6 @@ separate the stack from `ctx` (`RegionFacts.stack`, `RegionFacts.ctx`, `Zones.st
 theorem kept_of_row {P : WEnv → Prop} {R R' : Reads} {spR : Nat} {A : Arena} {S : MState} {args : Slice U32}
     {carry : alloc.vec.Vec (U32 × U8 × U32)}
     (row : RowKeepsFrame P Zn R R' spR A S) (spArg : SpArg P Zn R R' spR A S args)
-    (align : CarryAligned A carry)
     (hcar : certcheck_mach.noncollect_frame_carry A { S with flags := ssa_sym.sym.NONE }
       mach_verify.segprod.B_BIFCMP args = ok carry) :
     ∀ E ρ φ, Coh Zn { R' with mem := R.mem } A S E ρ φ → P E → ∀ e ∈ carry.val,
@@ -280,7 +287,7 @@ theorem kept_of_row {P : WEnv → Prop} {R R' : Reads} {spR : Nat} {A : Arena} {
         BeamcProofs.CertCheck.Region.Sep (E.spEntry + k.bv).toNat 8 (E.ctx + off.bv).toNat 8 :=
       fun off ho => Zn.stack_ctx _ _ _ _ hz (hc.region.ctx off ho).2
     rw [eaddr]
-    exact row E ρ φ hc hP sk (spArg E ρ φ hc hP i1 sb sk h3 hsb hsbn) k hsk hk0 (align e he b k hb) hz hzz.1 apart
+    exact row E ρ φ hc hP sk (spArg E ρ φ hc hP i1 sb sk h3 hsb hsbn) k hsk hk0 (carryAligned_of hcar e he b k hb) hz hzz.1 apart
   · cases hc'
   · exact absurd rfl hne
 
@@ -317,11 +324,6 @@ theorem cohAtP_bifcmp_row {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads
       certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
       SpArg P Zn R R' spR A S (alloc.vec.Vec.deref args))
-    (align : ∀ a A0 S0 A S carry,
-      certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
-      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
-      certcheck_mach.noncollect_frame_carry A { S with flags := ssa_sym.sym.NONE }
-        mach_verify.segprod.B_BIFCMP (alloc.vec.Vec.deref args) = ok carry → CarryAligned A carry)
     (memOpen : ma st'.epoch.val = some R'.mem)
     (siaW : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
@@ -329,7 +331,6 @@ theorem cohAtP_bifcmp_row {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads
     CohAtP P Zn R' hv cm ma vn pin lits (ar', st') :=
   cohAtP_bifcmp hP R R' s choices stp h hstp hk c fa sia nnv nobad eff regs1 swf cmp
     (fun a A0 S0 A S carry hr hw hcar =>
-      kept_of_row (row a A0 S0 A S hr hw) (spArg a A0 S0 A S hr hw)
-        (align a A0 S0 A S carry hr hw hcar) hcar) memOpen siaW
+      kept_of_row (row a A0 S0 A S hr hw) (spArg a A0 S0 A S hr hw) hcar) memOpen siaW
 
 end BeamcProofs.CertCheck.FrameKept

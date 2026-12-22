@@ -3,7 +3,7 @@ import BeamcProofs.CertCheck.SegprodLinkWalk
 /-! # The end a call pushes is the one the checker reads at its step (SEG-ENDS, SEGPROD, P4)
 
 The checker's walk reads a step's end with `certcheck_mach.end_of`: the last entry of `seg.ends` for
-that step. The producer pushes one entry per `End` step, in step order, and a later call only appends
+that step. The producer records at most one entry per step, in step order, and a later call only appends
 (`SegprodTrace.EndsInv`, carried with the steps' calls `C` by `SegLink`). So the entry a call of `C`
 pushed is the one `end_of` reads. -/
 

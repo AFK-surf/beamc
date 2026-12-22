@@ -1,0 +1,26 @@
+{"true",[],[{exit,normal}],open,false}
+{"true",[eof],[eof],open,true}
+{"true",[exit_status],[{exit_status,0},{exit,normal}],open,false}
+{"true",[exit_status,eof],[{exit_status,0},eof],open,true}
+{"true",[eof,exit_status,in],[{exit_status,0},eof],open,true}
+{"false",[],[{exit,normal}],open,false}
+{"false",[eof],[eof],open,true}
+{"false",[exit_status],[{exit_status,1},{exit,normal}],open,false}
+{"false",[exit_status,eof],[{exit_status,1},eof],open,true}
+{"false",[eof,exit_status,in],[{exit_status,1},eof],open,true}
+{"echo hi",[],[{data,"hi\n"},{exit,normal}],open,false}
+{"echo hi",[eof],[{data,"hi\n"},eof],open,true}
+{"echo hi",[exit_status],[{data,"hi\n"},{exit_status,0},{exit,normal}],open,false}
+{"echo hi",[exit_status,eof],[{data,"hi\n"},{exit_status,0},eof],open,true}
+{"echo hi",[eof,exit_status,in],[{data,"hi\n"},{exit_status,0},eof],open,true}
+{"sh -c 'exec 1>&-; sleep 0.2; exit 3'",[],[{exit,normal}],open,false}
+{"sh -c 'exec 1>&-; sleep 0.2; exit 3'",[eof],[eof],open,true}
+{"sh -c 'exec 1>&-; sleep 0.2; exit 3'",[exit_status],[{exit_status,3},{exit,normal}],open,false}
+{"sh -c 'exec 1>&-; sleep 0.2; exit 3'",[exit_status,eof],[{exit_status,3},eof],open,true}
+{"sh -c 'exec 1>&-; sleep 0.2; exit 3'",[eof,exit_status,in],[{exit_status,3},eof],open,true}
+{"sh -c '(sleep 0.2; echo late) & exit 5'",[],[{data,"late\n"},{exit,normal}],open,false}
+{"sh -c '(sleep 0.2; echo late) & exit 5'",[eof],[{data,"late\n"},eof],open,true}
+{"sh -c '(sleep 0.2; echo late) & exit 5'",[exit_status],[{data,"late\n"},{exit_status,5},{exit,normal}],open,false}
+{"sh -c '(sleep 0.2; echo late) & exit 5'",[exit_status,eof],[{data,"late\n"},{exit_status,5},eof],open,true}
+{"sh -c '(sleep 0.2; echo late) & exit 5'",[eof,exit_status,in],[{data,"late\n"},{exit_status,5},eof],open,true}
+done

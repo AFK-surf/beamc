@@ -105,6 +105,8 @@ structure AtWalk (P : WProg World) (st : Nat → MachEv.State World) (n k : Nat)
       ∃ e, e < (P.X g).cert.cut.cuts.val.length ∧ c.pos.val = cutPc (P.X g) e) ∧
     -- `moved`
     (∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l) ∧
+    -- `notEdge`
+    (∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (st k) d y) ∧
     -- `tail`
     (∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (st k) d y →
       k < n → B P st (k + 1))
@@ -138,13 +140,15 @@ theorem noTrap_of_prop {s : MachEv.State World} {ops : List beamc_core.mach.Mach
 /-- **From a walk boundary, before the next one**: at no `Trap`, inside a stub, or inside a resolver's call. -/
 theorem between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk P st n k) (hj : j ≤ n)
     (hk : k ≤ j) (no : NoB P st k j) : NoTrap P (st j) ∨ InStub P st j ∨ InWindow P st j := by
-  obtain ⟨⟨g, pin, ci, y, hlt, hg, hpr, hfn, ht, step, hnt, cutLabel, moved, tail⟩⟩ := h
+  obtain ⟨⟨g, pin, ci, y, hlt, hg, hpr, hfn, ht, step, hnt, cutLabel, moved, notEdge, tail⟩⟩ := h
   have hs : ci.val < (P.X g).segs.val.length := ht.2.1
   have hI : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0
       (P.X g).segs.val[ci.val].steps.val (P.W g).arF ((P.W g).C ci) := by
     obtain ⟨_, _, _, _, _, hI, _⟩ := ht
     exact hI
-  obtain ⟨hf, -, c, d, hfn', -, hc, ha | tl, -⟩ := ht
+  obtain ⟨hf, -, c, d, hfn', -, hc, ⟨ha, -⟩ | tl | ed, -⟩ := ht
+  rotate_right
+  · exact absurd ed (notEdge c d hc)
   · rcases reach_upto hfn (fun i hi => step i (by omega)) ha k hk (hf.trans hg) rfl with
       h | ⟨i, hki, hij, ⟨hfi, hp⟩ | ⟨hlt', hu⟩⟩
     · exact .inl h

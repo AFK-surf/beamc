@@ -47,9 +47,9 @@ function head's `func_info`) raises, with class `error`, and a direct tail call 
 `fun _ _ => True`. -/
 def F0TermOk (direct : ssa.FuncId → Nat → Prop) (avoid here : Nat) : ssa.SsaTerm → Prop
   | .TailCallDirect c args => direct c args.val.length
-  | .Return _ | .Jump _ _ | .Branch _ _ _ _ _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .TailCallFun _ _ | .Unreachable => True
+  | .Return _ | .Jump _ _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .TailCallFun _ _ | .Unreachable => True
+  | .Branch _ _ _ _ _ | .Switch _ _ _ _ _ => True
   | .Raise cls _ => here = avoid ∧ cls = beamc_core.abi.EXC_ERROR
-  | _ => False
 
 /-- Every row of the lifter's output before compaction has the F0 shape. -/
 def RowsOk (direct made : ssa.FuncId → Nat → Prop) (avoid : Nat) (blocks : List ssa.SsaBlock) : Prop :=
@@ -104,10 +104,9 @@ private theorem remap_instrs_f0 {map : alloc.vec.Vec U32} {instrs result : alloc
 wherever compaction placed the `func_info` block. -/
 def F0TermOut (direct : ssa.FuncId → Nat → Prop) : ssa.SsaTerm → Prop
   | .TailCallDirect c args => direct c args.val.length
-  | .Return _ | .Jump _ _ | .Branch _ _ _ _ _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .TailCallFun _ _
-  | .Unreachable => True
+  | .Return _ | .Jump _ _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .TailCallFun _ _ | .Unreachable => True
+  | .Branch _ _ _ _ _ | .Switch _ _ _ _ _ => True
   | .Raise cls _ => cls = beamc_core.abi.EXC_ERROR
-  | _ => False
 
 /-- Remapping keeps the terminator's kind, so an F0 terminator stays one. -/
 theorem remap_term_out {avoid here : Nat} {t moved : ssa.SsaTerm} {map : Slice U32}
@@ -152,7 +151,13 @@ theorem remap_term_out {avoid here : Nat} {t moved : ssa.SsaTerm} {map : Slice U
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain rfl := Result.ok_injective run
     trivial
-  | Switch _ _ _ _ _ => exact allowed.elim
+  | Switch _ _ _ _ _ =>
+    simp only [ssa.verify.remap_term] at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := Result.ok_injective run
+    trivial
   | TailCallFun _ _ =>
     simp only [ssa.verify.remap_term] at run
     obtain rfl := Result.ok_injective run

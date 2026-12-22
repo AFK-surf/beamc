@@ -65,18 +65,23 @@ theorem tailAt_op {σt : MachEv.State World} {c : Call W.mf W.sigs W.atoms} {d :
   · exact .inr ⟨c.pB.ri.cret, by simp [MachEv.Prog.opAt, hf, hp, h4]⟩
 
 /-- **Where the machine is before the current call's op is done**: at that op, or at an absorbed
-call `ca` whose `Goto`, keeping the stack offset, keeps `TgtPc`, or in a tail resolver's exit (`TailAt`). -/
+call `ca` whose `Goto`, keeping the stack offset, keeps `TgtPc`, or in a tail resolver's exit (`TailAt`),
+or at the cut a `Jcc` went to, before the walk took the call's `End Edge` (`EdgeAt`). -/
 theorem tgtPc_head {pin : EntryPin} {ci : Std.Usize} {σt : MachEv.State World}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} (h : TgtPc X W pin ci σt y) :
     (∃ c, W.C ci y.2.2.1.step.val = some c ∧ c.pos.val = σt.m.pc) ∨
       (∃ (ca : Call W.mf W.sigs W.atoms) (q : Std.Usize), ca.pos.val = σt.m.pc ∧
         ca.r = .Ok (.Goto q) ∧ LP W.mf ca.pB.label_pos ∧
         (ca.sp' = ca.sp → TgtPc X W pin ci (movePc σt q.val) y)) ∨
-      ∃ c d, W.C ci y.2.2.1.step.val = some c ∧ TailAt W c σt d y := by
+      (∃ c d, W.C ci y.2.2.1.step.val = some c ∧ TailAt W c σt d y) ∨
+      ∃ c d, W.C ci y.2.2.1.step.val = some c ∧ EdgeAt W c σt d y := by
   obtain ⟨hfn, hs, c, d, hf, hI, hc, ha, hctx, hsp, hen, hun⟩ := h
   by_cases tl : TailAt W c σt d y
-  · exact .inr (.inr ⟨c, d, hc, tl⟩)
-  replace ha := ha.resolve_right tl
+  · exact .inr (.inr (.inl ⟨c, d, hc, tl⟩))
+  replace ha := ha.imp_right fun h => h.resolve_left tl
+  rcases ha with ⟨ha, ent⟩ | ed
+  rotate_left
+  · exact .inr (.inr (.inr ⟨c, d, hc, ed⟩))
   replace hun := (or_assoc.mpr hun).resolve_right tl
   generalize hx : (σt.m.pc, d) = x at ha
   cases ha with
@@ -90,7 +95,7 @@ theorem tgtPc_head {pin : EntryPin} {ci : Std.Usize} {σt : MachEv.State World}
     have hd : ca.sp = d := congrArg Prod.snd hca
     refine ⟨ca, _, hpos, hr, lp, fun hsp' => ?_⟩
     rw [hsp', hd] at rest
-    refine ⟨hfn, hs, c, d, hf, hI, hc, .inl rest, hctx, hsp, hen, ?_⟩
+    refine ⟨hfn, hs, c, d, hf, hI, hc, .inl ⟨rest, ent⟩, hctx, hsp, hen, ?_⟩
     rcases hun with h | h
     exacts [.inl h, .inr (.inl h)]
 
@@ -105,6 +110,7 @@ theorem invBody_labelJmp {mabi : MachEv.Abi} {entryCsr : Nat → BitVec 64} {pin
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
     (step : MachEvStep X.arch mabi X.prog X.tbl X.runtime σt tr σt')
     (notCall : ∀ c, W.C ci y.2.2.1.step.val = some c → c.pos.val ≠ σt.m.pc)
+    (notEdge : ∀ c d, W.C ci y.2.2.1.step.val = some c → ¬ EdgeAt W c σt d y)
     (lj : (∃ l, X.prog.opAt σt.func σt.m.pc = some (.Label l)) ∨
       ∃ l, X.prog.opAt σt.func σt.m.pc = some (.Jmp l))
     (below : LabelsBelow W.mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique W.mf.ops.val) :
@@ -112,8 +118,10 @@ theorem invBody_labelJmp {mabi : MachEv.Abi} {entryCsr : Nat → BitVec 64} {pin
   obtain ⟨-, -, -, -, -, -, -, -, -, htp⟩ := id hb
   have hfn : X.prog.funcs[σt.func]? = some W.mf.ops.val := by
     rw [htp.1]; exact htp.2.choose_spec.choose_spec.choose_spec.1
-  rcases tgtPc_head htp with ⟨c, hc, hp⟩ | ⟨ca, q, hp, hr, lp, next⟩ | ⟨c, d, -, tl⟩
+  rcases tgtPc_head htp with ⟨c, hc, hp⟩ | ⟨ca, q, hp, hr, lp, next⟩ | ⟨c, d, -, tl⟩ | ⟨c, d, hc, ed⟩
   · exact absurd hp (notCall c hc)
+  rotate_right
+  · exact absurd ed (notEdge c d hc)
   rotate_left
   · -- in a tail resolver's exit the machine is at its `FrameExit` / `TailJmpInd`
     exfalso

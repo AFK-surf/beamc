@@ -364,7 +364,7 @@ op gives its plan (`other`). -/
 theorem runningPlan_of {inv C : State W → Prop}
     (closed : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b → inv b)
     (guardNext : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b →
-      Guard Arch.x86 mabi prog tbl b)
+      GuardHop Arch.x86 mabi prog tbl b)
     (labelAddr : ∀ f pc l, prog.opAt f pc = some (.Label l) →
       opAddrOf prog f (pc + 1) = opAddrOf prog f pc)
     (labelDep : ∀ f pc l, prog.opAt f pc = some (.Label l) → dep f (pc + 1) = dep f pc)
@@ -375,7 +375,7 @@ theorem runningPlan_of {inv C : State W → Prop}
     (other : ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
       ms.proc.pendingExit = none → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true →
-      t.world = ms.proc.world → inv ms → Guard Arch.x86 mabi prog tbl ms → C ms →
+      t.world = ms.proc.world → inv ms → GuardHop Arch.x86 mabi prog tbl ms → C ms →
       (∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) →
       ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u) :
@@ -385,7 +385,7 @@ theorem runningPlan_of {inv C : State W → Prop}
       ms.outcome = .running → ms.proc.pendingExit = none →
       IsaMachEvRelX86 mabi prog ms t.cpu → TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true →
       t.world = ms.proc.world → inv ms →
-      Guard Arch.x86 mabi prog tbl ms → C ms → ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+      GuardHop Arch.x86 mabi prog tbl ms → C ms → ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u from
     main _ ms (Nat.le_add_left _ _) running pending rel top facts starts hw hinv guard ch
   intro N
@@ -409,7 +409,7 @@ theorem runningPlan_of {inv C : State W → Prop}
           (fun _ _ => rfl) rfl
       have top' : TopRet mabi dep prog { ms with m := ms.m.adv } :=
         top.keep rfl rfl (labelDep _ _ _ hl)
-      have guard' : Guard Arch.x86 mabi prog tbl { ms with m := ms.m.adv } :=
+      have guard' : GuardHop Arch.x86 mabi prog tbl { ms with m := ms.m.adv } :=
         guardNext hinv edge
       have ch' : C { ms with m := ms.m.adv } := cLabel hf hop ch
       exact plan_prefix edge (ih { ms with m := ms.m.adv }

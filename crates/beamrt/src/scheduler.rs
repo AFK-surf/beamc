@@ -512,6 +512,16 @@ impl Runtime {
         #[cfg(not(target_arch = "wasm32"))]
         return self.start.elapsed().as_millis() as u64;
     }
+    /// [`Self::now_ms`] rounded up: what a timer's time is counted from, and what is left of it, when
+    /// asked for, counted to. From the time rounded down a timer would be over up to a millisecond
+    /// early, which OTP's never is. (On Wasm the clock is the host's, in milliseconds: there is nothing to
+    /// round, and a timer may be over that much early.)
+    pub(crate) fn now_ms_up(&self) -> u64 {
+        #[cfg(target_arch = "wasm32")]
+        return self.now_ms();
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.start.elapsed().as_nanos().div_ceil(1_000_000) as u64;
+    }
     /// Nanoseconds since the runtime started (never 0 once running).
     pub fn now_ns(&self) -> u64 {
         #[cfg(target_arch = "wasm32")]
@@ -553,7 +563,7 @@ pub fn lookup(id: u64) -> Option<ProcRef> {
         .cloned()
 }
 
-pub(crate) fn wake_literal_readers(generation: u64) {
+pub(crate) fn wake_literal_readers(generation: u64, caller: Option<&mut Process>) {
     let Some(rt) = RT.get() else { return };
     let mut readers = Vec::new();
     for shard in &rt.registry {
@@ -568,8 +578,14 @@ pub(crate) fn wake_literal_readers(generation: u64) {
                 .cloned(),
         );
     }
+    let me = caller.as_ref().map(|p| p.id);
     for reader in readers {
-        push_signal(&reader, Signal::LiteralSweep, false);
+        if me != Some(reader.sh.id) {
+            push_signal(&reader, Signal::LiteralSweep, false);
+        }
+    }
+    if let Some(p) = caller {
+        p.literal_sweep_requested |= p.shared().literal_generation.load(Ordering::Acquire) < generation;
     }
 }
 
@@ -2549,6 +2565,11 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
                 p.heap.last_live = 0;
                 crate::gc::collect_at_suspend(p, true);
             }
+            // `receive` has taken the signals, the request for a sweep among them: with an empty queue nothing
+            // would bring the process back to `prepare_slice`, and what it borrowed would stay for as long as it waits.
+            if p.literal_sweep_requested && p.pending_exit.is_none() {
+                crate::gc::sweep_at_suspend(p);
+            }
             let timer = p.recv_timer;
             let exiting = p.pending_exit.is_some();
             #[cfg(not(target_arch = "wasm32"))]
@@ -3438,7 +3459,7 @@ pub fn send_with(
     let sent = send_untraced(from, dest, msg, priority, connect);
     #[cfg(all(test, not(target_arch = "wasm32")))]
     let sent = sent.inspect(|_| {
-        let event = || crate::rt_calls::Event::Sent(crate::rt_calls::show(msg));
+        let event = || crate::rt_calls::Event::Sent(crate::rt_calls::show(dest), crate::rt_calls::show(msg));
         pid.map(|pid| crate::rt_calls::happened(pid, event)).unwrap_or(())
     });
     #[allow(clippy::let_and_return)] // tests record it in between
@@ -4019,37 +4040,39 @@ fn handle_signal(p: &mut Process, s: Signal) {
         Signal::SystemTask(task) => p.system_tasks.push(task),
         Signal::LiteralSweep => p.literal_sweep_requested = true,
         Signal::RequestComplete => {}
-        Signal::Msg(m) => {
-            if p.pending_exit.is_none() {
-                p.enqueue_msg(m, false)
-            }
-        }
+        // The process has ended for whoever sent a signal after the one that ends it, though it may still
+        // look at the messages it has: no message, and no change that the message would have told of.
+        Signal::Msg(_)
+        | Signal::InlineMsg(_)
+        | Signal::MsgBatch { .. }
+        | Signal::AliasMsg { .. }
+        | Signal::PrioMsg { .. }
+        | Signal::MonitorDown { .. }
+        | Signal::Exit { .. }
+            if p.pending_exit.is_some() => {}
+        Signal::Msg(m) => p.enqueue_msg(m, false),
         Signal::InlineMsg(msg) => {
-            if p.pending_exit.is_none() {
-                let avail = (p.ctx.heap_limit() as usize).saturating_sub(p.ctx.heap_top() as usize);
-                let words = msg.words();
-                let owned = if p.mbox.data() == MessageQueueData::OnHeap
-                    && p.max_heap.size() == 0
-                    && words * size_of::<u64>() <= avail
-                {
-                    OwnedTerm::on_receiver_heap(msg.materialize(p))
-                } else {
-                    OwnedTerm::build_with_capacity(words, |frag| msg.materialize(frag))
-                };
-                p.enqueue_msg(owned, false);
-            }
+            let avail = (p.ctx.heap_limit() as usize).saturating_sub(p.ctx.heap_top() as usize);
+            let words = msg.words();
+            let owned = if p.mbox.data() == MessageQueueData::OnHeap
+                && p.max_heap.size() == 0
+                && words * size_of::<u64>() <= avail
+            {
+                OwnedTerm::on_receiver_heap(msg.materialize(p))
+            } else {
+                OwnedTerm::build_with_capacity(words, |frag| msg.materialize(frag))
+            };
+            p.enqueue_msg(owned, false);
         }
         Signal::MsgBatch { frag, terms } => {
-            if p.pending_exit.is_none() {
-                if p.mbox.data() == crate::mailbox::MessageQueueData::OnHeap {
-                    p.attach_frag(frag);
-                    for term in terms {
-                        p.enqueue_msg(OwnedTerm::on_receiver_heap(term), false);
-                    }
-                } else {
-                    for term in terms {
-                        p.enqueue_msg(OwnedTerm::copy_of(term), false);
-                    }
+            if p.mbox.data() == crate::mailbox::MessageQueueData::OnHeap {
+                p.attach_frag(frag);
+                for term in terms {
+                    p.enqueue_msg(OwnedTerm::on_receiver_heap(term), false);
+                }
+            } else {
+                for term in terms {
+                    p.enqueue_msg(OwnedTerm::copy_of(term), false);
                 }
             }
         }
@@ -4072,10 +4095,13 @@ fn handle_signal(p: &mut Process, s: Signal) {
             p.shared().inbound.push(signal);
         }
         Signal::Remote(signal)
-            if p.pending_exit.is_some() && matches!(*signal, RemoteSignal::Link { .. }) =>
+            if p.pending_exit.is_some()
+                && matches!(*signal, RemoteSignal::Link { .. } | RemoteSignal::SpawnReply { .. }) =>
         {
             p.shared().inbound.push(Signal::Remote(signal));
         }
+        Signal::Remote(signal)
+            if p.pending_exit.is_some() && matches!(*signal, RemoteSignal::Exit { .. }) => {}
         Signal::Link { from } => {
             if from.is_local_port() && !p.ports.contains(&from.port_id()) {
                 p.ports.push(from.port_id());
@@ -4642,6 +4668,7 @@ pub(crate) fn pause_recv_timer(process: &mut Process) {
         process.paused_recv_ms = Some(
             process
                 .recv_timer_deadline
+                // (Rounded down: the time that has not been waited is still to be waited.)
                 .saturating_sub(runtime().now_ms()),
         );
     }
@@ -4682,7 +4709,7 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64, ignore_msgs: bool) -> u6
                 }
                 let g = sh.wait_gen.fetch_add(1, Ordering::SeqCst) + 1;
                 p.recv_timer = Some(g);
-                let deadline = runtime().now_ms().saturating_add(timeout);
+                let deadline = runtime().now_ms_up().saturating_add(timeout);
                 #[cfg(target_arch = "wasm32")]
                 let deadline = deadline.min(NO_TIMER_DEADLINE - 1);
                 p.recv_timer_deadline = deadline;
@@ -4716,10 +4743,12 @@ pub(crate) fn send_after_with_id(tref: u64, ms: u64, dest: Eterm, msg: OwnedTerm
             .contains_key(&tref),
         "send_after_with_id called with duplicate tref {tref}"
     );
+    // 0 is over at once, not at the next millisecond (`get_timeout_pos` of OTP's `erl_hl_timer.c`).
+    let now = if ms == 0 { rt.now_ms() } else { rt.now_ms_up() };
     #[cfg(target_arch = "wasm32")]
-    let deadline = rt.now_ms().saturating_add(ms).min(NO_TIMER_DEADLINE - 1);
+    let deadline = now.saturating_add(ms).min(NO_TIMER_DEADLINE - 1);
     #[cfg(not(target_arch = "wasm32"))]
-    let deadline = rt.now_ms() + ms;
+    let deadline = now + ms;
     let cur = SCHED_ID.with(|s| s.get());
     let idx = if cur < rt.schedulers.len() {
         cur
@@ -4739,7 +4768,7 @@ pub fn cancel_timer(tref: u64) -> Option<u64> {
         .unwrap_or_else(|e| e.into_inner())
         .remove(&tref)?;
     rt.schedulers[timer.scheduler].remove_send_timer(timer.node, tref);
-    timer.remaining(rt.now_ms())
+    timer.remaining(rt.now_ms_up())
 }
 
 pub fn read_timer(tref: u64) -> Option<u64> {
@@ -4749,7 +4778,7 @@ pub fn read_timer(tref: u64) -> Option<u64> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(&tref)?;
-    timer.remaining(rt.now_ms())
+    timer.remaining(rt.now_ms_up())
 }
 
 // ------------------------------------------------------------------------------------------
@@ -5489,6 +5518,65 @@ mod tests {
             assert!(!gc::idle_heap_gc_candidate(p));
             scheduler.collect_waiting_heap(pr.clone(), 1000);
             assert_eq!(unsafe { pr.proc_mut() }.heap.gc_count, 1);
+            finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
+        }
+    }
+
+    /// `receive` takes the signals itself, a `LiteralSweep` among them, before it waits: the process gives back what it
+    /// borrowed from `persistent_term` as it goes to sleep, not when a message next wakes it.
+    #[test]
+    fn a_process_that_waits_gives_back_a_replaced_persistent_term() {
+        use crate::gc::{self, CodeModule};
+        use beamc_core::abi::{GcLocKind, GcRootKind, StackMapEntry, StackMapRoot};
+
+        let code = Box::leak(Box::new([0u8; 16]));
+        let base = code.as_ptr() as usize;
+        gc::register_code_module(CodeModule {
+            name: Eterm::NIL,
+            base,
+            len: code.len(),
+            stack_maps: vec![StackMapEntry {
+                pc_offset: 8,
+                frame_size: 16,
+                roots: vec![StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: GcRootKind::TaggedTerm, reg_or_slot: 0 }],
+            }],
+            pcln: Vec::new(),
+        });
+        // Who replaces it: another process (the signal has come), or the process itself.
+        for own in [false, true] {
+            let (pr, _) = make_process(Entry::Compiled(base), &SpawnOpts::default(), None);
+            let p = unsafe { pr.proc_mut() };
+            p.started = true;
+            let key = crate::atom::atom("waiting_borrower_test");
+            let value = heap::make_tuple(p, &[Eterm::small(7), Eterm::small(8)]);
+            pterm::put_term(None, key, value, false);
+            let borrowed = pterm::get_for_process(p, key).unwrap();
+            assert!(p.literal_borrower && borrowed != value);
+            let before = pr.sh.literal_generation.load(Ordering::Acquire);
+            pterm::put_term(own.then_some(&mut *p), key, Eterm::small(1), false);
+
+            p.set_resume_fn(crate::exports::beamrt_recv_wait as *const () as usize);
+            p.resume_args[0] = Eterm::small(-1).0;
+            p.ctx.set_saved_pc(base + 8);
+            p.ctx.set_saved_sp(p.stack_hi() - 32);
+            let sp = p.ctx.saved_sp() as *mut u64;
+            // The borrowed term is live in the frame; zeros end the walk.
+            unsafe {
+                sp.write(borrowed.0);
+                sp.add(1).write(0);
+                sp.add(2).write(0);
+            }
+            assert_eq!(recv_wait_body(p, -1, false), BLOCK);
+            assert!(p.literal_sweep_requested && pr.sh.inbound.is_empty());
+            after_switch_out(pr.clone(), false, 0);
+
+            assert_eq!(pr.sh.state.load(Ordering::SeqCst), ST_WAITING);
+            let p = unsafe { pr.proc_mut() };
+            assert!(!p.literal_sweep_requested, "own {own}: what it borrowed stays while it waits");
+            assert!(pr.sh.literal_generation.load(Ordering::Acquire) > before);
+            let kept = Eterm(unsafe { sp.read() });
+            assert!(kept != borrowed && kept.tuple_elems() == [Eterm::small(7), Eterm::small(8)]);
+            pterm::erase_term(None, key);
             finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
         }
     }
@@ -7291,7 +7379,8 @@ mod tests {
             })),
             Signal::Remote(Box::new(RemoteSignal::SpawnReply {
                 ref_id: 73,
-                result: OwnedTerm::immediate(pid(5)),
+                // (Of another node, as every spawn that is answered by a signal.)
+                result: OwnedTerm::build(|f| crate::term::make_ext_pid(f, crate::atom::atom("other@nohost"), 5, 0, 1)),
                 link: true,
                 monitor: true,
                 monitor_requested: true,
@@ -7365,9 +7454,29 @@ mod tests {
     /// variant on its inbound queue (`fetch_local_signals`): the call leaves the process as it
     /// was (nothing fetched: the queue, mailbox, group leader, flags, suspensions, system tasks,
     /// links, monitors and pending exit unchanged), `fetch_signals` then changes it, and a second
-    /// call answers the same. Each signal takes effect, but for the remote link when an earlier
-    /// signal kills the process (no `trap_exit`): that one waits for the exit.
+    /// call answers the same. Each signal takes effect, but for those after one that kills the
+    /// process (no `trap_exit`): the remote link and the spawn reply wait for its exit, the other
+    /// exit signals are dropped.
     fn fetch_local_differential(idx: usize, args: &[Eterm], trap_exit: bool) -> Result<(), String> {
+        fetch_local_differential_by(idx, args, trap_exit, same_answer)
+    }
+
+    /// Two answers of a builtin that returns a fresh reference (`erlang:alias/1`): both are local
+    /// references and differ, or the same exception.
+    fn same_fresh_ref(a: &crate::bif::BifResult, b: &crate::bif::BifResult) -> bool {
+        match (a, b) {
+            (Ok(x), Ok(y)) => x.is_local_ref() && y.is_local_ref() && !crate::term::eq(*x, *y),
+            _ => same_answer(a, b),
+        }
+    }
+
+    /// `fetch_local_differential` with the comparison of the two answers given.
+    fn fetch_local_differential_by(
+        idx: usize,
+        args: &[Eterm],
+        trap_exit: bool,
+        same: fn(&crate::bif::BifResult, &crate::bif::BifResult) -> bool,
+    ) -> Result<(), String> {
         let cell = local_message_test_cell();
         let p = unsafe { cell.proc_mut() };
         let signals = fetch_local_signals(p, trap_exit);
@@ -7389,9 +7498,9 @@ mod tests {
         }
         fetch_signals(p);
         let drained_state = fetch_local_state(p);
-        // The remote link comes after the exit signal: a process it kills leaves the link queued,
-        // for its exit to answer `noproc`.
-        assert_eq!(drained_state.inbound, usize::from(!trap_exit));
+        // The remote link and the spawn reply come after the exit signal: a process it kills leaves
+        // them queued, for its exit to answer (`noproc`; the spawned process's link and monitor).
+        assert_eq!(drained_state.inbound, 2 * usize::from(!trap_exit));
         assert!(drained_state.mailbox > 0);
         assert_eq!(drained_state.group_leader, Some(990_102));
         assert_eq!(drained_state.save_calls, Some(4));
@@ -7402,7 +7511,7 @@ mod tests {
         assert_ne!(drained_state.monitors, queued.monitors);
         assert_eq!(drained_state.pending_exit, !trap_exit);
         let drained = crate::bif::call(p, idx, args);
-        if !same_answer(&undrained, &drained) {
+        if !same(&undrained, &drained) {
             return Err(format!("answers differ: {undrained:?} before the drain, {drained:?} after"));
         }
         Ok(())
@@ -7433,12 +7542,17 @@ mod tests {
                 ("nif_error", 1) => vec![Eterm::small(7)],
                 ("exit", 1) => vec![Eterm::small(7)],
                 ("monotonic_time", 1) => vec![crate::atom::atom("not_a_unit")],
+                ("whereis", 1) => vec![crate::atom::atom("not_a_table")],
+                ("safe_fixtable", 2) => vec![crate::atom::atom("not_a_table"), Eterm::TRUE],
+                ("alias", 1) => vec![Eterm::NIL],
+                ("system_time", 1) => vec![crate::atom::atom("not_a_unit")],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
             };
             let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)
                 .unwrap_or_else(|| panic!("{}:{}/{} not in the BIF table", row.module, row.function, row.arity));
             for trap_exit in [true, false] {
-                if let Err(e) = fetch_local_differential(idx, &args, trap_exit) {
+                let same = if row.function == "alias" { same_fresh_ref } else { same_answer };
+                if let Err(e) = fetch_local_differential_by(idx, &args, trap_exit, same) {
                     panic!("{}:{}/{} (trap_exit {trap_exit}): {e}", row.module, row.function, row.arity);
                 }
             }

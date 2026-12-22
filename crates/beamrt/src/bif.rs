@@ -5924,6 +5924,7 @@ mod tests {
             snap.alloc_bytes("eheap_alloc")
                 + snap.alloc_bytes("binary_alloc")
                 + snap.alloc_bytes("ets_alloc")
+                + snap.alloc_bytes("literal_alloc")
                 + snap.alloc_bytes("sl_alloc"),
             snap.total
         );

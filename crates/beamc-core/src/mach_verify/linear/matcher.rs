@@ -434,8 +434,8 @@ impl Mx {
     fn live_at(&self, low: &LowFunction, b: usize, k: usize) -> Vec<ValId> {
         let f = &low.ssa;
         let mut uses = term_uses(&f.blocks[b].term);
-        // Operands of the block's instructions from `k` on (`MakeFun`'s free variables; the
-        // other instructions of the table read none).
+        // Operands of the block's instructions from `k` on (`MakeFun`'s free variables, the list
+        // of `ConsHead` / `ConsTail`; the other instructions of the table read none).
         let ins = &f.blocks[b].instrs;
         let mut j = k;
         while j < ins.len() {
@@ -447,6 +447,7 @@ impl Mx {
                         q += 1;
                     }
                 }
+                SsaInstr::ConsHead { list, .. } | SsaInstr::ConsTail { list, .. } => uses.push(*list),
                 _ => {}
             }
             j += 1;
@@ -1774,6 +1775,27 @@ impl Mx {
                 w.st.regs[*d as usize] = Av::Val(v);
                 Ok(())
             }
+            (Pat::LoadCons, MachOp::Load { dst: d, base, off }) => {
+                // The form's `ConsHead` / `ConsTail { dst, list }`: the cell word of the list
+                // `base` holds, into `d`; that `list` is a cons is the source's (the instruction
+                // is stuck otherwise).
+                let (v, list, want) = match &f.blocks[site.b as usize].instrs[site.k as usize] {
+                    SsaInstr::ConsHead { dst, list } => (dst.0, *list, -(crate::abi::TAG_PRIMARY_LIST as i32)),
+                    SsaInstr::ConsTail { dst, list } => (dst.0, *list, 8 - (crate::abi::TAG_PRIMARY_LIST as i32)),
+                    _ => return Err(fail("cons load for another instruction", w)),
+                };
+                if *off != want {
+                    return Err(fail("cons load at another offset", w));
+                }
+                if !self.holds(w.st.regs[*base as usize & 63], list) {
+                    return Err(fail("cons load from a register not holding the list", w));
+                }
+                if !self.movable(*d) {
+                    return Err(fail("cons load into a pinned or FP register", w));
+                }
+                w.st.regs[*d as usize] = Av::Val(v);
+                Ok(())
+            }
             (Pat::TailJmpIndResult, MachOp::TailJmpInd { reg }) => {
                 self.exit_ok(w)?;
                 if *reg != self.ri.cret || w.st.regs[self.ri.cret as usize] != Av::Res {
@@ -2539,6 +2561,8 @@ fn straight_instr(ins: &SsaInstr) -> bool {
         | SsaInstr::ConstAtom { .. }
         | SsaInstr::ConstNil { .. }
         | SsaInstr::ConstLiteral { .. }
+        | SsaInstr::ConsHead { .. }
+        | SsaInstr::ConsTail { .. }
         | SsaInstr::Line { .. }
         | SsaInstr::RedsCheck { .. } => true,
         _ => false,
@@ -2609,6 +2633,13 @@ pub fn classify_instr(f: &SsaFunction, ins: &SsaInstr) -> Option<Form> {
         SsaInstr::ConstLiteral { dst, .. } => {
             if f.val_types[dst.0 as usize] == ValType::Term {
                 Some(Form::ConstLit)
+            } else {
+                None
+            }
+        }
+        SsaInstr::ConsHead { dst, list } | SsaInstr::ConsTail { dst, list } => {
+            if f.val_types[dst.0 as usize] == ValType::Term && f.val_types[list.0 as usize] == ValType::Term {
+                Some(Form::ConsGet)
             } else {
                 None
             }

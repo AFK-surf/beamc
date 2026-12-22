@@ -59,15 +59,17 @@ where another segment starts, if that is what the step's call is), or to an unwi
 theorem reach_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hg : (P.X g).func = g)
     (step : AbsorbedStep P st g) {pin : EntryPin} {ci : Usize}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {k : Nat}
-    (h : TgtPc (P.X g) (P.W g) pin ci (st k) y) :
+    (h : TgtPc (P.X g) (P.W g) pin ci (st k) y)
+    (notEdge : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (st k) d y) :
     (∃ i c, k ≤ i ∧ (st i).func = g ∧ (P.W g).C ci y.2.2.1.step.val = some c ∧
         (st i).m.pc = c.pos.val) ∨ (∃ i, k ≤ i ∧ UnwindJump P (st i)) ∨
       ∃ c d, (P.W g).C ci y.2.2.1.step.val = some c ∧ TailAt (P.W g) c (st k) d y := by
-  obtain ⟨hf, -, c, d, -, -, hc, ha | tl, -⟩ := h
+  obtain ⟨hf, -, c, d, -, -, hc, ⟨ha, -⟩ | tl | ed, -⟩ := h
   · rcases reach_call step ha k (hf.trans hg) rfl with ⟨i, hi, hfi, hp⟩ | h
     · exact .inl ⟨i, c, hi, hfi, hc, hp⟩
     · exact .inr (.inl h)
   · exact .inr (.inr ⟨c, d, hc, tl⟩)
+  · exact absurd ed (notEdge c d hc)
 
 /-- A `Jcc` whose condition is undefined does not step. -/
 theorem jcc_none_stuck {mabi : MachEv.Abi} {s s' : MachEv.State World} {tr : BeamcProofs.Spec.Trace}
@@ -192,6 +194,8 @@ theorem later_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hlt : g < P.
       ∃ e, e < (P.X g).cert.cut.cuts.val.length ∧ c.pos.val = cutPc (P.X g) e)
     (moved : ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (st k).m.pc = c.pos.val →
       ∀ l, c.op ≠ .Label l)
+    -- nor is it a `Jcc`'s cut edge (EMPTY-STEPS)
+    (notEdge : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (st k) d y)
     -- in a tail resolver's exit the next state is a boundary: past the `FrameExit`, `AfterWindow` at `i + 4`;
     -- past the `TailJmpInd`, the activation's end (`b_of_end`). MACRO-FACTS, LV; also P4's `tailLand_of`
     (tail : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (st k) d y → B P st (k + 1)) :
@@ -201,7 +205,7 @@ theorem later_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hlt : g < P.
       (P.X g).segs.val[ci.val].steps.val (P.W g).arF ((P.W g).C ci) := by
     obtain ⟨_, _, _, _, _, hI, _⟩ := h
     exact hI
-  rcases reach_of_tgtPc hg step h with ⟨i, c, hi, hfi, hc, hp⟩ | ⟨i, hi, hu⟩ | ⟨c, d, hc, tl⟩
+  rcases reach_of_tgtPc hg step h notEdge with ⟨i, c, hi, hfi, hc, hp⟩ | ⟨i, hi, hu⟩ | ⟨c, d, hc, tl⟩
   · by_cases hl : ∃ l, c.op = .Label l
     · obtain ⟨l, hl⟩ := hl
       have hne : i ≠ k := by

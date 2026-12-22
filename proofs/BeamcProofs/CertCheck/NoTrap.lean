@@ -124,15 +124,17 @@ theorem trap_end {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.Us
   obtain rfl : i = y.2.2.1.step := UScalar.eq_of_val_eq hi
   exact ⟨hs, _, List.getElem?_eq_getElem hlt, hk, hen⟩
 
-/-- **At a `Trap` the walk's current step is its `End`.** -/
+/-- **At a `Trap` the walk's current step is its `End`.** `notEdge`: the walk has no `Jcc`'s cut edge left to take
+(EMPTY-STEPS), where the machine is already at the cut's `Label`. -/
 theorem trap_current {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.Usize}
     {σt : MachEv.State World} {y : BeamcProofs.RouteB.Checker.Walk.WState} (h : TgtPc X W pin ci σt y)
-    (hop : X.prog.opAt σt.func σt.m.pc = some .Trap) :
+    (hop : X.prog.opAt σt.func σt.m.pc = some .Trap)
+    (notEdge : ∀ c d, W.C ci y.2.2.1.step.val = some c → ¬ EdgeAt W c σt d y) :
     ∃ c : Call W.mf W.sigs W.atoms, W.C ci y.2.2.1.step.val = some c ∧ c.op = .Trap := by
   obtain ⟨hf, hs, c, d, hfn, hI, hc, ha, -⟩ := h
   have hfn' : X.prog.funcs[σt.func]? = some W.mf.ops.val := by rw [hf]; exact hfn
   have hct : c.op = .Trap := by
-    rcases ha with ha | tl
+    rcases ha with ⟨ha, -⟩ | tl | ed
     · generalize hx : (σt.m.pc, d) = x at ha
       cases ha with
       | refl =>
@@ -151,6 +153,7 @@ theorem trap_current {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : St
     · exfalso
       rcases BeamcProofs.RouteB.Checker.MidState.tailAt_op hfn' tl with ⟨n, h⟩ | ⟨r, h⟩ <;>
         (rw [hop] at h; cases h)
+    · exact absurd ed (notEdge c d hc)
   exact ⟨c, hc, hct⟩
 
 set_option maxHeartbeats 1000000 in
@@ -259,13 +262,14 @@ theorem no_trap_here (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     (ends : ∀ hs : ci.val < X.segs.val.length, BeamcProofs.CertCheck.SegprodTrace.EndsInv (W.C ci)
       X.segs.val[ci.val].steps.val X.segs.val[ci.val].ends.val)
     (lk : X.LinkOk) (lf : X.LitFacts)
-    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es) :
+    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es)
+    (notEdge : ∀ c d, W.C ci y.2.2.1.step.val = some c → ¬ EdgeAt W c σt d y) :
     X.prog.opAt σt.func σt.m.pc ≠ some .Trap := by
   intro hop
   have hpcT : TgtPc X W pin ci σt y := by
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hb
     exact h
-  obtain ⟨cl, hc, hct⟩ := trap_current hpcT hop
+  obtain ⟨cl, hc, hct⟩ := trap_current hpcT hop notEdge
   exact no_trap_call R gcG hA ht hy hb fa ends lk lf stat cl hc hct
 
 end BeamcProofs.CertCheck.CutWalk

@@ -21,8 +21,8 @@ state after it is the next row's boundary, where `MachRel` holds with the source
 **Named premises** (`MakeFunLink`, all of the existing row `FUNINDEX-OF-IMAGE`: what the image's
 FunT and x-entries say about the lowered closure): the callee's x-entry symbol resolves to the
 callee (`funcAt`), the callee's module is the closure's, and its FunT index (`Prog.funIndexAt`) is
-the lowered closure's key. The admission of `MakeFun` (`CERTIFIED_RT_THUNKS`) stays closed
-(`U-LOAD-CLOSURE-KEY`, `U-RT-FUN-ROWS`); this file is the Lean row its admission needs.
+the lowered closure's key. `MakeFun` is not admitted (`CERTIFIED_RT_THUNKS`; the closure identity
+gate is `Top/ClosureKeyUnique.lean`, `U-RT-FUN-ROWS` is open); this file is the Lean row its admission needs.
 -/
 import BeamcProofs.Sim.F0.ColdCollect
 import BeamcProofs.Sim.F0.Return

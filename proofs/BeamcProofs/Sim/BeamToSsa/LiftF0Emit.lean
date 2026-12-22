@@ -2,6 +2,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftF0Compact
 import BeamcProofs.Sim.BeamToSsa.LiftF0Split
 import BeamcProofs.Sim.BeamToSsa.LiftAdmit
 import BeamcProofs.Opt.Extracted.LiftCompare
+import BeamcProofs.Sim.BeamToSsa.LiftSwitchKeys
 
 /-! The lifter's emitters on instructions of the F0 fragment: they append only
 F0 rows, write only `Return`, tail-call, `Raise` (at `func_info`) or jump
@@ -2036,12 +2037,140 @@ theorem emit_eqExact : EmitOk specEqExact := by
     · exact cb.src) _ guardRun
   forward_state <;> exact step
 
+/-- `select_val` (59, `lift_select`) on table keys: the subject read (an x register), then the row
+closes with one `Switch` (an F0 terminator); the compare-chain fallback is never taken, every key
+having a table shape (`LiftB0Select.switch_cases_keys`). -/
+theorem lift_select_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx : Usize)
+    (ins : beam.BeamInstr) (atIdx : input.m.code.val[idx.val]? = some ins) (shape : selectValShape ins)
+    (good : Good direct made avoid rows s) :
+    Post (FnLift.lift_select s input idx) (fun out => Lifted direct made avoid rows s out.2) := by
+  obtain ⟨r, f, items, args, _, _, _, pairs⟩ := shape
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_select at run
+  obtain ⟨bi, biAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨biInside, biEq⟩ := vidx_ok _ _ _ biAt
+  obtain rfl : ins = bi :=
+    Option.some.inj (atIdx.symm.trans (by rw [biEq]; exact List.getElem?_eq_getElem biInside))
+  have argAt : ∀ (k : Usize) (a : beam.BeamArg),
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) ins.args k = ok a →
+      ins.args.val[k.val]? = some a := fun k a indexed => by
+    obtain ⟨inside, value⟩ := vidx_ok _ _ _ indexed
+    rw [List.getElem?_eq_getElem inside, value]
+  obtain ⟨ba, baAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  have baIs : ba = .XReg r := by
+    have := argAt _ _ baAt
+    rw [args] at this
+    simpa using this.symm
+  subst baIs
+  obtain ⟨⟨r0, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have first := read_f0 s input (.XReg r) idx trivial good _ readRun
+  obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases r0 with
+  | Err _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact first.lifted
+  | Ok val =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    obtain ⟨ba1, ba1At, run⟩ := (bind_eq_ok _ _ _).mp run
+    have ba1Is : ba1 = .List items := by
+      have := argAt _ _ ba1At
+      rw [args] at this
+      simpa using this.symm
+    subst ba1Is
+    obtain ⟨l, listed, run⟩ := (bind_eq_ok _ _ _).mp run
+    have lVal : l.val = items.val := by
+      simp only [ssa.lift.list_of] at listed
+      rw [← Result.ok_injective listed]
+      exact BeamcProofs.Ssa.deref_val items
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨r1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨cf1, cf1Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases r1 with
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+      obtain rfl := Result.ok_injective cf1Run
+      reduce_at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact first.lifted
+    | Ok val1 =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+      obtain rfl := Result.ok_injective cf1Run
+      reduce_at run
+      obtain ⟨r2, switched, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨cf2, cf2Run, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases r2 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf2Run
+        obtain rfl := Result.ok_injective cf2Run
+        reduce_at run
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact first.lifted
+      | Ok val2 =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf2Run
+        obtain rfl := Result.ok_injective cf2Run
+        reduce_at run
+        obtain ⟨cases, allKeys⟩ := val2
+        have keys : BeamcProofs.Top.LiftB0Select.SwitchKeys l.val := by
+          intro m a even _ found
+          rw [lVal] at found
+          obtain ⟨hm, rfl⟩ := List.getElem?_eq_some_iff.mp found
+          have key := (pairs m hm).1 even
+          cases h : items.val[m] <;> rw [h] at key <;>
+            simp_all [F0SwitchKey, BeamcProofs.Top.LiftB0Select.SwitchKeyShape]
+        obtain ⟨allTrue, _, _⟩ := BeamcProofs.Top.LiftB0Select.switch_cases_keys keys switched
+        subst allTrue
+        simp only [↓reduceIte] at run
+        obtain ⟨kind, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        simp only [lift, bind_ok] at run
+        obtain ⟨⟨s2, o⟩, finRun, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        unfold ssa.lift.finish_switch at finRun
+        obtain ⟨goodOut, closed⟩ := close_steps first.1 _ (fun _ _ => by simp [F0TermOk]) finRun
+        exact ⟨goodOut, first.2.1, .inl closed⟩
+
+theorem emit_selectVal : EmitOk specSelectVal := by
+  emit_start
+  have h : ins.opcode = 59#u16 := UScalar.eq_of_val_eq (by simpa [specSelectVal] using op)
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, guardRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step : Lifted direct made avoid rows s s1 := by
+    unfold FnLift.lift_guard at guardRun
+    reduce_at guardRun
+    obtain ⟨⟨r', s1'⟩, selRun, guardRun⟩ := (bind_eq_ok _ _ _).mp guardRun
+    have inner := lift_select_f0 s input idx ins atIdx shape good _ selRun
+    obtain ⟨cf, cfRun, guardRun⟩ := (bind_eq_ok _ _ _).mp guardRun
+    cases r' with
+    | Ok _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      reduce_at guardRun
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective guardRun)
+      exact inner
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      reduce_at guardRun
+      obtain ⟨_, _, guardRun⟩ := (bind_eq_ok _ _ _).mp guardRun
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective guardRun)
+      exact inner
+  forward_state <;> exact step
+
 /-- **The `emits` field of every entry.** -/
 theorem emits_all : ∀ spec ∈ admittedSpecs, EmitOk spec :=
   forall_spec emit_label emit_funcInfo emit_intCodeEnd emit_call emit_callLast emit_callOnly emit_return
     emit_move emit_callExtOnly emit_line emit_testHeap
     emit_callFun emit_makeFun emit_callFun2 emit_jump emit_allocate emit_allocateHeap emit_deallocate
-    emit_initYregs emit_swap emit_getHd emit_eqExact
+    emit_initYregs emit_swap emit_getHd emit_eqExact emit_selectVal
 
 /-- One admitted instruction keeps the rows good and the frame. Only `func_info` raises, and only
 where the caller allows it. -/

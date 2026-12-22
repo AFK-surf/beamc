@@ -19,7 +19,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink
 open Aeneas Aeneas.Std BeamcCore.Opt Spec FullMachine
 open BeamcProofs.Opt.Extracted
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (RefInstr RefTerm RefTermExt RefFunctionExt RefInstrNif
-  RefFunctionNif NifStartQuery CmpRow)
+  RefFunctionNif NifStartQuery CmpRow RefTermNif SwitchTerm)
 open private block moduleCode extendedProgram from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 open CoreToFullSsa.Internal (placeFunctions moduleLayout)
 
@@ -142,33 +142,74 @@ theorem body_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : N
     rw [hr, hrows]
     rfl
 
-/-- The terminator row: the same `FullSsa` row on both sides, `.reference` on the lift side. -/
+private theorem mapM_some_len {α β : Type} {g : α → Option β} :
+    ∀ {l : List α} {r : List β}, l.mapM g = some r → r.length = l.length
+  | [], r, h => by
+    simp at h
+    subst h
+    rfl
+  | a :: l, r, h => by
+    rw [List.mapM_cons] at h
+    cases ga : g a with
+    | none => simp [ga] at h
+    | some b =>
+      cases gl : l.mapM g with
+      | none => simp [ga, gl] at h
+      | some bs =>
+        simp [ga, gl] at h
+        subst h
+        simp [mapM_some_len gl]
+
+/-- The terminator row: the same `FullSsa` row on both sides (`.reference` on the lift side), or
+for a switch of at least two cases the lift's `.select`, which lowers to the extended `select` at
+every pc (`lowerSelect_many`). -/
 theorem termBlock_pair {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
-    {link : CoreToFullSsa.Link} {t : ssa.SsaTerm} (pc : Nat) (ok : RefTermExt link f t) :
-    ∃ tail, CoreToFullSsa.termBlockExt f base entry t link pc = some tail ∧
-      LiftSsaExt.termBlock f base entry t link = some (R tail) := by
-  rcases ok with ref | ⟨reason, rfl⟩
+    {link : CoreToFullSsa.Link} {t : ssa.SsaTerm} (pc : Nat) (ok : RefTermNif link f t) :
+    ∃ tail ltail, CoreToFullSsa.termBlockExt f base entry t link pc = some tail ∧
+      LiftSsaExt.termBlock f base entry t link = some ltail ∧ Lo ltail tail := by
+  rcases ok with (ref | ⟨reason, rfl⟩) | sw
   · obtain ⟨t', run⟩ := Option.isSome_iff_exists.mp
       (CoreToFullSsa.term_isSome (base := base) (entry := entry) (localEntry := fun _ => none)
         (link := link) ref)
-    exact ⟨_, CoreToFullSsa.termBlockExt_of_term run,
-      LiftSsaExt.termBlock_reference (LiftSsaExt.term_reference run)⟩
-  · refine ⟨_, CoreToFullSsa.termBlockExt_raise CoreToFullSsa.exceptionClass_error, ?_⟩
+    exact ⟨_, _, CoreToFullSsa.termBlockExt_of_term run,
+      LiftSsaExt.termBlock_reference (LiftSsaExt.term_reference run), lo_reference _⟩
+  · refine ⟨_, R _, CoreToFullSsa.termBlockExt_raise CoreToFullSsa.exceptionClass_error, ?_, lo_reference _⟩
     simp [LiftSsaExt.termBlock, CoreToFullSsa.liftTerm_eq, CoreToFullSsa.termExt,
       CoreToFullSsa.exceptionClass_error]
+  · cases t <;> simp only [SwitchTerm] at sw
+    rename_i value kind cs target args
+    obtain ⟨two, caseOk, b, atB, arB⟩ := sw
+    obtain ⟨lowered, hl⟩ := CoreToFullSsa.mapM_isSome
+      (g := fun c : ssa.SwitchCase => (CoreToFullSsa.edge f base entry c.target c.args.val).map
+        (CoreToFullSsa.switchKey c.key, ·))
+      (xs := cs.val) (fun c m => by
+        obtain ⟨b', h1, h2⟩ := caseOk c m
+        simp [CoreToFullSsa.edge, h1, h2])
+    obtain ⟨fb, hfb⟩ : ∃ e, CoreToFullSsa.edge f base entry target args.val = some e :=
+      Option.isSome_iff_exists.mp (by simp [CoreToFullSsa.edge, atB, arB])
+    have len : 2 ≤ lowered.length := by rw [mapM_some_len hl]; exact two
+    refine ⟨CoreToFullSsa.lowerSelect (CoreToFullSsa.selectKind kind) (CoreToFullSsa.operand entry value)
+      lowered fb pc, .select kind (CoreToFullSsa.operand entry value) lowered fb, ?_, ?_, ?_⟩
+    · simp only [CoreToFullSsa.termBlockExt, hl, hfb]
+      rfl
+    · simp only [LiftSsaExt.termBlock, hl, hfb]
+      rfl
+    · intro pc'
+      simp only [LiftVertical.lowerBlock, CoreToFullSsa.operand,
+        CoreToFullSsa.lowerSelect_many pc' len, CoreToFullSsa.lowerSelect_many pc len]
 
 /-- A block: `blockExt`'s rows, and lift rows lowering to them. -/
 theorem block_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {b : ssa.SsaBlock} (index : Nat)
     (noHandler : ∀ e, CoreToFullSsa.handlerAt f e = none)
-    (instrs : ∀ ins ∈ b.instrs.val, RefInstrNif link f ins) (last : RefTermExt link f b.term) :
+    (instrs : ∀ ins ∈ b.instrs.val, RefInstrNif link f ins) (last : RefTermNif link f b.term) :
     ∃ rows ls, CoreToFullSsa.blockExt names f base entry link b index = some rows ∧
       block names f base entry link b = some ls ∧ List.Forall₂ Lo ls rows := by
   obtain ⟨body, lbody, bodyExtRun, liftRun, lo⟩ := body_pair (names := names) (base := base)
     (entry := entry) (link := link) noHandler (CoreToFullSsa.resumeEdge f base entry b.term) b.instrs.val instrs
-  obtain ⟨tail, tailExt, tailLift⟩ := termBlock_pair (base := base) (entry := entry)
+  obtain ⟨tail, ltail, tailExt, tailLift, tailLo⟩ := termBlock_pair (base := base) (entry := entry)
     (CoreToFullSsa.blockPc f base index + b.instrs.val.length) last
-  refine ⟨body ++ [tail], lbody ++ [R tail], ?_, ?_, forall₂_append lo (.cons (lo_reference tail) .nil)⟩
+  refine ⟨body ++ [tail], lbody ++ [ltail], ?_, ?_, forall₂_append lo (.cons tailLo .nil)⟩
   · simp [CoreToFullSsa.blockExt, bodyExtRun, tailExt]
   · simp [block, liftRun, tailLift]
 
@@ -176,7 +217,7 @@ theorem zipIdx_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base :
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
     (noHandler : ∀ e, CoreToFullSsa.handlerAt f e = none) :
     ∀ (xs : List ssa.SsaBlock) (n : Nat),
-      (∀ b ∈ xs, (∀ ins ∈ b.instrs.val, RefInstrNif link f ins) ∧ RefTermExt link f b.term) →
+      (∀ b ∈ xs, (∀ ins ∈ b.instrs.val, RefInstrNif link f ins) ∧ RefTermNif link f b.term) →
       ∃ rs ls, (xs.zipIdx n).mapM (fun bi => CoreToFullSsa.blockExt names f base entry link bi.1 bi.2) = some rs ∧
         xs.mapM (block names f base entry link) = some ls ∧ List.Forall₂ (List.Forall₂ Lo) ls rs
   | [], _, _ => ⟨[], [], rfl, rfl, .nil⟩

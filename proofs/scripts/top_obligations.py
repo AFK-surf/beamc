@@ -675,7 +675,7 @@ E2E_PINNED = [
 # change a witness unseen; anything else fails. Library imports (Aeneas, Mathlib, the extracted
 # `BeamcCore`) are not project modules. Kinds:
 # * "generated": written by `scripts/f0-rundata.sh` from the Rust run and compared by its
-#   `--check` (every health check);
+#   `--check` (the merge train, when beamc-core, the extracted model or the extraction tools change);
 # * "proofs": imported for theorems and properties only: the script checks that no def / abbrev /
 #   structure / inductive / instance the module declares is named in a pinned file's def / abbrev
 #   bodies;

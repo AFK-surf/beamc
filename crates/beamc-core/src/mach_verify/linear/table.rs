@@ -61,7 +61,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 8;
+pub const ADMITTED_COUNT: usize = 12;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -95,6 +95,19 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     // Reads the monotonic clock, converted to the unit asked for (`b_monotonic_time`).
     Admitted { module: "erlang", function: "monotonic_time", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Reads the named-table registry (`ets_whereis`).
+    Admitted { module: "ets", function: "whereis", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Checks the table and the flag, fixes nothing (`ets_safe_fixtable`).
+    Admitted { module: "ets", function: "safe_fixtable", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Records a new alias on the calling process and returns its reference (`b_alias`,
+    // `scheduler::alias`).
+    Admitted { module: "erlang", function: "alias", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Reads the system clock, converted to the unit asked for (`b_system_time`).
+    Admitted { module: "os", function: "system_time", arity: 1, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
 ];
 
@@ -525,9 +538,14 @@ pub enum Form {
     /// lit)`; its value is B3's `LitWordRepr`). Kinds the value proof does not cover (a map, an
     /// exported fun, a native record reachable from `lit`) are refused by the certificate check.
     ConstLit,
+    /// `ConsHead { dst, list }` / `ConsTail { dst, list }` (`Term`): a run of moves, then
+    /// `Load d, [r, off]` with `r` holding `list` and `off` the cell word's offset from the
+    /// tagged pointer (`-TAG_PRIMARY_LIST` for the head, `8 - TAG_PRIMARY_LIST` for the tail),
+    /// `dst` = `d`.
+    ConsGet,
 }
 
-pub const FORM_COUNT: usize = 16;
+pub const FORM_COUNT: usize = 17;
 
 pub fn form_index(f: Form) -> usize {
     match f {
@@ -547,6 +565,7 @@ pub fn form_index(f: Form) -> usize {
         Form::MakeFun => 13,
         Form::TailFun => 14,
         Form::ConstLit => 15,
+        Form::ConsGet => 16,
     }
 }
 
@@ -567,7 +586,8 @@ pub fn form_label(i: usize) -> &'static str {
         12 => "tail_direct",
         13 => "make_fun",
         14 => "tail_fun",
-        _ => "const_lit",
+        15 => "const_lit",
+        _ => "cons_get",
     }
 }
 
@@ -665,6 +685,9 @@ pub enum Pat {
     TailJmpIndResult,
     /// `LeaSym d (Literal lit)` of the form's `ConstLiteral { dst, lit }`: `d` = `dst`.
     LeaLit,
+    /// `Load d, [r, off]` of the form's `ConsHead` / `ConsTail { dst, list }`: `r` holds `list`,
+    /// `off` the cell word's; `d` = `dst`.
+    LoadCons,
     /// `TailJmpFunc callee` with `A(i) ~ arg i`, `CTX` pinned, the frame left and the unsaved
     /// callee-saved registers intact.
     TailJmpFunc,
@@ -878,6 +901,11 @@ pub static TABLE: [Template; FORM_COUNT] = [
         elems: &[e(Pat::Moves), e(Pat::LeaLit)],
         note: "LeaSym d (Literal lit); after: d = dst (a pointer literal's linked address)",
     },
+    Template {
+        form: Form::ConsGet,
+        elems: &[e(Pat::Moves), e(Pat::LoadCons)],
+        note: "Load d, [r ~ list, -1 (head) | 7 (tail)]; after: d = dst",
+    },
 ];
 
 /// Frame slots the runtime row behind a call pattern writes (MachEv `writtenSlots`). Every
@@ -934,6 +962,7 @@ fn pat_text(p: Pat) -> &'static str {
         Pat::RetNonValue => "Ret [R(0) = THE_NON_VALUE]",
         Pat::TailJmpIndResult => "TailJmpInd CRET",
         Pat::LeaLit => "LeaSym d,Literal(lit)",
+        Pat::LoadCons => "Load d,[r ~ list, -1 | 7]",
         Pat::TailJmpFunc => "TailJmpFunc callee",
         Pat::Edge => "Edge",
         Pat::Barrier => "Trap*",

@@ -230,6 +230,8 @@ Checked against OTP 29.1.2 by calling each function with every combination of a 
 | `ets:new(T, [compressed])` | objects are stored compressed | stored as they are; `ets:info(T, compressed)` is `true` |
 | traversal of a `set`, `bag` or `duplicate_bag` (`first`, `next`, `tab2list`, `select`, ...) | ERTS's hash order | another order; ETS leaves it open |
 | `ets:info(T, memory)` | ERTS's allocation | beamrt's own |
+| `ets:safe_fixtable(T, true)`, then `ets:info(T, fixed)` | `true` | `false`: no fixation is recorded (tables are never rehashed under a traversal) |
+| `ets:safe_fixtable(T, true)` on another process's `private` table | `badarg` | `true`: access is not checked |
 | `ets:info/1,2` of a reference that never was a table | `badarg`; `undefined` for a deleted table | `undefined` for both |
 | `binary:compile_pattern/1` of one pattern | `{bm, Reference}` | `{bm, Pattern}`; the type is opaque |
 | `binary:referenced_byte_size/1` of a binary that was appended to | the size of the allocation | the bytes in use |
@@ -494,12 +496,16 @@ memory exhaustion, with the line
 
 ## Exit signals of ports
 
-A port that ends `normal`, however it ends, tells the linked processes that trap exits. A message a port does not take leaves it open and sends its connected process the exit signal `badsig`. Both as OTP 29.1.2 (`e2e_port_signals.erl`).
+A port that ends `normal`, however it ends, tells the linked processes that trap exits. A message a port does not take leaves it open and sends its connected process the exit signal `badsig`. Both as OTP 29.1.2 (`e2e_port_signals.erl`), and so is what a port says when its program ends: `{exit_status, N}`, then `eof` (`e2e_port_eof.erl`).
 
 **Known differences:**
 
 - **The program's first process** gets `{'EXIT', Port, normal}` without trapping exits, unless it closed the port itself with `port_close/1`. OTP runs a program's entry (`erl -s`, `-run`) in a process that traps exits; beamrt's first process does not, so that the failure of a linked process ends the program. Programs that read an input port to its end, such as CLBG's `regexredux`, wait for the message.
 - **A command with data that is no iodata** is dropped with `badsig`; OTP also logs `Bad value on output port`.
+
+## A message after a timeout
+
+When the timer of a `receive ... after T` is over and a message arrives before the process has run again, beamrt looks at the message first, and takes it if it matches. OTP 29.1.2 takes the `after` branch and leaves the message in the queue. **Known difference:** a program cannot tell it from a message that arrived a moment sooner (`a_message_goes_before_a_timer_that_is_over`).
 
 ## Busy ports on the Wasm reactor
 

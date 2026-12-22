@@ -1,7 +1,9 @@
 %% R-RT-FETCH-LOCAL differential (TCB_UNTESTED U-RT-FETCH-LOCAL): every admitted builtin
 %% (`mach_verify::linear::table::ADMITTED`, all `fetch_local = true`) answers the same, and changes
 %% the world the same, with and without an early drain of the inbound queue (`monotonic_time/1`'s
-%% answer changes between calls: its case compares the answer's kind). For each case the
+%% and `os:system_time/1`'s answers change between calls and `erlang:alias/1` returns a fresh
+%% reference each time: their cases compare the answer's kind). The ETS cases run against the named
+%% table `e2e_fl_tab`. For each case the
 %% process first puts signals on its own inbound queue (messages to itself are delivered there and
 %% wait for a fetch), calls the builtin (signals not drained), then drains (`receive` with no
 %% matching clause and `after 0` fetches the signals into the mailbox and leaves them there) and
@@ -30,12 +32,21 @@ main() ->
         {exit_1, fun() -> erlang:exit(id({reason, 2})) end},
         {monotonic_time_1, fun() -> is_integer(erlang:monotonic_time(id(nanosecond))) end},
         {monotonic_time_1_badarg, fun() -> erlang:monotonic_time(id(not_a_unit)) end},
+        {ets_whereis_1, fun() -> is_reference(ets:whereis(id(e2e_fl_tab))) end},
+        {ets_whereis_1_undefined, fun() -> ets:whereis(id(not_a_table)) end},
+        {ets_safe_fixtable_2, fun() -> ets:safe_fixtable(id(e2e_fl_tab), true) end},
+        {ets_safe_fixtable_2_badarg, fun() -> ets:safe_fixtable(id(not_a_table), true) end},
+        {alias_1, fun() -> is_reference(erlang:alias(id([]))) end},
+        {alias_1_badarg, fun() -> erlang:alias(id([not_an_option])) end},
+        {os_system_time_1, fun() -> is_integer(os:system_time(id(millisecond))) end},
+        {os_system_time_1_badarg, fun() -> os:system_time(id(not_a_unit)) end},
         %% argument rows (`ARG_ADMITTED`, K2 #1772): process_flag/2 of trap_exit and of
         %% message_queue_data (the latter moves the queue off the heap with signals still on the
         %% inbound queue); each case puts the flag back to what it was, so both calls answer {Old, Value}
         {process_flag_2_trap_exit, fun() -> flag_and_back(trap_exit, true) end},
         {process_flag_2_message_queue_data, fun() -> flag_and_back(message_queue_data, off_heap) end}
     ],
+    e2e_fl_tab = ets:new(e2e_fl_tab, [named_table, public, set]),
     run(Cases, 0).
 
 run([], N) ->

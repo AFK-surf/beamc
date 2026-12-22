@@ -989,10 +989,34 @@ fn decode_beam_stdin() {
     }
 }
 
+/// `orch-trace <module.beam>...`: the certified build of these modules as one program, once as it is and
+/// once with each change to what the ends hand back: `CASE <change>`, then one `<FIELD> <Debug>`
+/// line per part of the run (`beamc_core::orch_trace::OrchTrace`).
+fn orch_trace(paths: &[String]) {
+    use beamc_core::orch_trace::{trace_certified, CHANGES};
+    let raws: Vec<Vec<u8>> = paths.iter().map(|p| fs::read(p).unwrap_or_else(|e| panic!("{p}: {e}"))).collect();
+    let refs: Vec<&[u8]> = raws.iter().map(Vec::as_slice).collect();
+    for change in CHANGES {
+        let t = trace_certified(&refs, change);
+        println!("CASE {change:?}");
+        println!("RECORDED {:?}", t.recorded);
+        println!("EXTRA {:?}", t.extra);
+        println!("MACH {:?}", t.mach);
+        println!("ENCODED {:?}", t.encoded);
+        println!("VALIDATED {:?}", t.validated);
+        println!("REFLECTED {:?}", t.reflected);
+        println!("RESULT {:?}", t.result);
+        // a program refused before the encoder has nothing to change
+        if t.encoded.is_none() {
+            break;
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("usage: beamc-fuzz-helper <emit-x86|emit-a64> <count> <seed> | decode-beam | f0-trace [path]");
+        eprintln!("usage: beamc-fuzz-helper <emit-x86|emit-a64> <count> <seed> | decode-beam | f0-trace [path] | orch-trace <module.beam>...");
         std::process::exit(2);
     }
     match args[1].as_str() {
@@ -1010,6 +1034,8 @@ fn main() {
         "f0-trace" => {
             f0_trace::f0_trace(args.get(2).map_or("tests/fixtures/f0/f0.beam", String::as_str))
         }
+        // one case per program and change, for scripts/orch-diff.py
+        "orch-trace" => orch_trace(&args[2..]),
         other => {
             eprintln!("unknown subcommand: {}", other);
             std::process::exit(2);

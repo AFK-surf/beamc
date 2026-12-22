@@ -80,13 +80,15 @@ theorem reach_upto {st : Nat → MachEv.State World} {g j : Nat}
 /-- **From a walk boundary, before the next one** (`NoTrapRun.between`). -/
 theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk P st n k) (hj : j ≤ n)
     (hk : k ≤ j) (no : NoB P st k j) : Pos P st j := by
-  obtain ⟨⟨g, pin, ci, y, hlt, hg, hpr, hfn, ht, step, -, cutLabel, moved, tail⟩⟩ := h
+  obtain ⟨⟨g, pin, ci, y, hlt, hg, hpr, hfn, ht, step, -, cutLabel, moved, notEdge, tail⟩⟩ := h
   have hs : ci.val < (P.X g).segs.val.length := ht.2.1
   have hI : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0
       (P.X g).segs.val[ci.val].steps.val (P.W g).arF ((P.W g).C ci) := by
     obtain ⟨_, _, _, _, _, hI, _⟩ := ht
     exact hI
-  obtain ⟨hf, -, c, d, hfn', -, hc, ha | tl, -⟩ := ht
+  obtain ⟨hf, -, c, d, hfn', -, hc, ⟨ha, -⟩ | tl | ed, -⟩ := ht
+  rotate_right
+  · exact absurd ed (notEdge c d hc)
   · rcases reach_upto hfn (fun i hi => step i (by omega)) ha k hk (hf.trans hg) rfl with
       h | ⟨i, hki, hij, ⟨hfi, hp⟩ | ⟨hlt', hu⟩⟩
     · exact .inl h
@@ -133,8 +135,8 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
 theorem later_of_atWalk {st : Nat → MachEv.State World} {k : Nat} (h : AtWalk P st (k + 1) k)
     (step : ∀ g, g < P.nfun → AbsorbedStep P st g)
     (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb) : ∃ k', k < k' ∧ B P st k' := by
-  obtain ⟨⟨g, pin, ci, y, hlt, hg, -, -, ht, -, -, cutLabel, moved, tail⟩⟩ := h
-  exact later_of_tgtPc hlt hg (step g hlt) back ht cutLabel moved
+  obtain ⟨⟨g, pin, ci, y, hlt, hg, -, -, ht, -, -, cutLabel, moved, notEdge, tail⟩⟩ := h
+  exact later_of_tgtPc hlt hg (step g hlt) back ht cutLabel moved notEdge
     fun c d hc tl => tail c d hc tl (Nat.lt_succ_self k)
 
 /-- **Where a run is at every position up to `n`**, given at every boundary a walk position, or an op of a propagation

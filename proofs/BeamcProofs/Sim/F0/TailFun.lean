@@ -52,8 +52,8 @@ program's: `General.applyNamesAgree_of_table`), `capsFit` (a local closure of th
 at most `CTX_X_MAX_ARGS` arguments and captures: no `system_limit`, which the source has no step
 for), `xSmall` (`abi.xRegs < 2 ^ 32`, decided on a concrete ABI), `FullReprFunctional`, and the
 closure's function being the source's (`FUNINDEX-OF-IMAGE`, consumed by the x-entry hop that
-follows). `ApplyFun`'s admission (`CERTIFIED_RT_THUNKS`) stays closed (`U-LOAD-CLOSURE-KEY`,
-`U-RT-FUN-ROWS`).
+follows). `ApplyFun` is not admitted (`CERTIFIED_RT_THUNKS`; the closure identity gate is
+`Top/ClosureKeyUnique.lean`, `U-RT-FUN-ROWS` is open).
 -/
 import BeamcProofs.Sim.F0.TailMfa
 import BeamcProofs.Sim.F0.MakeFun

@@ -19,6 +19,7 @@ the program defines to that function's entry, `programExt_exports_callee`).
 -/
 import BeamcProofs.Sim.F0.HopRows
 import BeamcProofs.Sim.F0.ConstLit
+import BeamcProofs.Sim.F0.ConsGet
 import Batteries.Tactic.OpenPrivate
 
 open Aeneas Aeneas.Std
@@ -30,7 +31,7 @@ open BeamcCore.Opt
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand programLink programExt termBlockExt termExt
   term term_tailCallDirect)
 open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal (callee exportId findEntry moduleLayout)
-open private directCall from BeamcProofs.Opt.Extracted.CoreToFullSsa
+open private directCall operation from BeamcProofs.Opt.Extracted.CoreToFullSsa
 open MachEv MachRel
 
 variable {W : Type}
@@ -180,6 +181,32 @@ def LitRowCert (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) 
   ∃ (dst : ssa.ValId) (lit : Std.U32), fc.InstrAt pc (.ConstLiteral dst lit) ∧
     LitRowOk arch abi prog g fc pc dst lit.val ∧ LitWords W arch abi prog cert p g lit
 
+/-- The SSA instruction of a `cons_get` row. -/
+def consInstr (tail : Bool) (dst list : ssa.ValId) : ssa.SsaInstr :=
+  if tail then .ConsTail dst list else .ConsHead dst list
+
+theorem lowered_cons {names : BeamcProofs.Opt.Extracted.CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction}
+    {base : Nat} {entry : List ssa.ValId} {link : Opt.Extracted.CoreToFullSsa.Link}
+    {resume : Option FullSsa.Edge} {blk : FullSsa.Block} {tail : Bool} {dst list : ssa.ValId}
+    (h : BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt names f base entry (consInstr tail dst list)
+      link resume = some blk) :
+    blk = .prim ⟨consPrim tail, [operand entry list],
+      [BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry dst], none⟩ := by
+  have e : BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt names f base entry
+      (consInstr tail dst list) link resume = some (.prim ⟨consPrim tail, [operand entry list],
+        [BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry dst], none⟩) := by
+    cases tail <;> first | rfl |
+      simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt,
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge, BeamcProofs.Opt.Extracted.CoreToFullSsa.instr,
+        consInstr, consPrim, operation]
+  rw [e] at h
+  exact (Option.some.inj h).symm
+
+/-- **A certified `ConsHead` / `ConsTail` row** (`cons_row`): its SSA form and `ConsRowOk`. -/
+def ConsRowCert (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : FuncCert) (pc : Nat) : Prop :=
+  ∃ (dst list : ssa.ValId) (tail : Bool), fc.InstrAt pc (consInstr tail dst list) ∧
+    ConsRowOk arch abi prog g fc pc dst list tail
+
 /-! ## The rows with tail calls -/
 
 /-- **Every certified boundary is an F0 row** (`RowCert`) **or, when `tails`, a local tail call**
@@ -189,7 +216,8 @@ def F0RowsT (tails : Prop) (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTab
     (cert : Cert) : Prop :=
   ∀ g fc, cert.funcs g = some fc → ∃ rank : Nat → Nat, ∀ pc k, fc.opAt pc = some k →
     RowCert arch abi prog tbl unpack code g fc rank pc ∨
-      (tails ∧ TailRowCert arch abi prog tbl p cert g fc pc) ∨ LitRowCert W arch abi prog cert p g fc pc
+      (tails ∧ TailRowCert arch abi prog tbl p cert g fc pc) ∨ LitRowCert W arch abi prog cert p g fc pc ∨
+      ConsRowCert arch abi prog g fc pc
 
 /-- **The premises of the hop with tail rows**: `HopCore`, the rows `F0RowsT tails`, and, when
 there are tail rows, the program is the closed-world lowering `programExt p e` (for some imports

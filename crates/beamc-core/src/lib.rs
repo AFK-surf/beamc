@@ -582,6 +582,10 @@ pub mod certfmt;
 /// Where the certified build refused (`compile_program_certified`'s error messages).
 mod certified_site;
 
+/// A certified run's data at the production ends, for `scripts/orch-diff.py`.
+#[doc(hidden)]
+pub mod orch_trace;
+
 #[cfg(test)]
 mod certified_build_tests {
     use super::*;

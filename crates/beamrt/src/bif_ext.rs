@@ -1047,24 +1047,24 @@ pub fn pt_get_all(p: &mut Process, _: &[Eterm]) -> BifResult {
 
 pub fn pt_put(p: &mut Process, x: &[Eterm]) -> BifResult {
     charge(p, heap::size_of_term(x[1]));
-    ets::pterm::put_term(x[0], x[1], false);
+    ets::pterm::put_term(Some(p), x[0], x[1], false);
     Ok(Eterm::OK)
 }
 
-pub fn pt_erase(_: &mut Process, x: &[Eterm]) -> BifResult {
-    Ok(bool_term(ets::pterm::erase_term(x[0])))
+pub fn pt_erase(p: &mut Process, x: &[Eterm]) -> BifResult {
+    Ok(bool_term(ets::pterm::erase_term(Some(p), x[0])))
 }
 
-pub fn pt_put_new(_: &mut Process, x: &[Eterm]) -> BifResult {
-    if ets::pterm::put_term(x[0], x[1], true) {
+pub fn pt_put_new(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if ets::pterm::put_term(Some(p), x[0], x[1], true) {
         Ok(Eterm::OK)
     } else {
         Err(Exc::badarg())
     }
 }
 
-pub fn pt_erase_all(_: &mut Process, _: &[Eterm]) -> BifResult {
-    ets::pterm::erase_all();
+pub fn pt_erase_all(p: &mut Process, _: &[Eterm]) -> BifResult {
+    ets::pterm::erase_all(Some(p));
     Ok(Eterm::OK)
 }
 

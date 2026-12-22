@@ -174,6 +174,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
   have outer := PrefixX86.nativeMachEvConcl_prefix (dataAddr := model.link.dataAddr) (relocs := (Image.ofProgram final).relocs)
     hextra inner
   rw [← hpad, ← hrel] at outer
-  exact outer
+  -- the headline's guard gives the first hop's
+  exact outer.mono fun _ _ h => GuardHopLC.of_guardLC h
 
 end BeamcProofs.Top.General

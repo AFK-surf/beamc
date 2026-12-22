@@ -125,7 +125,7 @@ fn every_event_is_recorded() {
         let one = |p: &mut Process, what: &dyn Fn(&mut Process), event: Event| {
             assert_eq!(observe(p, what).1.events, [event]);
         };
-        one(p, &|p| assert!(scheduler::send(Some(p), other, Eterm::small(5), false).is_ok()), Event::Sent("5".into()));
+        one(p, &|p| assert!(scheduler::send(Some(p), other, Eterm::small(5), false).is_ok()), Event::Sent(show(other), "5".into()));
         let own_pid = bif::lookup(crate::atom!("erlang"), crate::atom!("self"), 0).unwrap();
         one(p, &|p| assert!(bif::call(p, own_pid, &[]).is_ok()), Event::Builtin("erlang:self/0".into()));
         p.mbox.push(OwnedTerm::immediate(Eterm::small(6)), false);
@@ -147,8 +147,8 @@ fn every_event_is_recorded() {
 /// what asks whether an atom is there, or how many there are, tells, and none of it is admitted. Any other new atom
 /// counts.
 fn observe_naming<R>(p: &mut Process, f: impl FnOnce(&mut Process) -> R) -> (R, Seen) {
-    const OWN_WORDS: [&str; 10] =
-        ["-fun-", "apply", "erl_erts_errors", "error_info", "infinity", "line", "module", "noproc", "process", "DOWN"];
+    const OWN_WORDS: [&str; 11] =
+        ["badsig", "-fun-", "apply", "erl_erts_errors", "error_info", "infinity", "line", "module", "noproc", "process", "DOWN"];
     let before = crate::atom::count();
     let (result, mut seen) = observe(p, f);
     let own = |id| {
@@ -170,6 +170,7 @@ struct Row {
     key: String,
     world: bool,
     mailbox: bool,
+    collects: bool,
     suspends: bool,
     may_exit: bool,
 }
@@ -192,6 +193,7 @@ fn lean_rows() -> Vec<Row> {
             key: before[0].split('.').next_back().unwrap().to_owned(),
             world: before[2].contains("fpWorld"),
             mailbox: before[2].contains("fpMailbox"),
+            collects: bool(before[3]),
             suspends: bool(after[2]),
             may_exit: bool(after[1]),
         }
@@ -225,7 +227,20 @@ fn quiet(p: &mut Process, key: &str, thunk: *const (), args: [u64; 3], events: &
         assert!(if receive { row.mailbox } else { row.world }, "{key} has no such footprint: {item}");
     }
     let waiting = p.shared().inbound.pending();
+    // The young heap, from its start to the top the call finds.
+    let heap = |p: &Process, top: usize| {
+        let start = p.heap.young.start() as usize;
+        // SAFETY: allocated words of the running process's heap.
+        (start, unsafe { core::slice::from_raw_parts(start as *const u64, (top - start) / 8) }.to_vec())
+    };
+    let top = p.ctx.heap_top as usize;
+    let young = heap(p, top);
     let (result, seen) = observe_naming(p, |p| call(p, thunk, args));
+    if !row.collects {
+        assert_eq!(p.heap.young.start() as usize, young.0, "{key} collects nothing and has another young heap");
+        assert!(p.ctx.heap_top as usize >= top);
+        assert!(heap(p, top) == young, "{key} collects nothing and changed the young heap");
+    }
     for item in &seen.changed {
         if !changed.contains(item) {
             println!("{item}: {:?} -> {:?}", seen.before.0.get(item), seen.after.0.get(item));
@@ -245,6 +260,43 @@ fn raised(p: &mut Process) -> (u64, String) {
     p.ctx.exc_trace = Eterm::NIL.0;
     p.raw_trace.clear();
     exception
+}
+
+/// `call` compares every word of the caller's stack and every callee-saved register: a routine that writes
+/// the word given, and one that changes the last of the registers, are noticed, each as itself.
+#[test]
+fn a_call_that_does_not_keep_is_noticed() {
+    #[unsafe(naked)]
+    unsafe extern "C" fn writes() {
+        #[cfg(target_arch = "x86_64")]
+        core::arch::naked_asm!("mov [rsi], rdx", "ret");
+        #[cfg(target_arch = "aarch64")]
+        core::arch::naked_asm!("str x2, [x1]", "ret");
+    }
+    #[unsafe(naked)]
+    unsafe extern "C" fn clobbers() {
+        #[cfg(target_arch = "x86_64")]
+        core::arch::naked_asm!("mov r12, rsi", "ret");
+        #[cfg(target_arch = "aarch64")]
+        core::arch::naked_asm!("mov x25, x1", "ret");
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join("proofs/BeamcProofs/Sim/MachEv.lean");
+    let text = std::fs::read_to_string(path).unwrap();
+    let arch = if cfg!(target_arch = "x86_64") { "def Arch.x86 : Arch where" } else { "def Arch.a64 : Arch where" };
+    let csrs = text.split_once(arch).unwrap().1.split_once("csrs := [").unwrap().1.split_once(']').unwrap().0;
+    assert_eq!(csrs, if cfg!(target_arch = "x86_64") { "3, 5, 12" } else { "19, 20, 21, 22, 23, 24, 25" });
+    in_a_process_alone("rt_calls::tests::a_call_that_does_not_keep_is_noticed", |p| {
+        for word in [&callers_frame()[0], &callers_frame()[511]] {
+            let was = word.load(Ordering::SeqCst);
+            let (_, broken) = call_and_compare(p, writes as *const (), [word.as_ptr() as u64, was, 0]);
+            assert_eq!(broken, [""; 0]);
+            let (_, broken) = call_and_compare(p, writes as *const (), [word.as_ptr() as u64, was + 1, 0]);
+            assert_eq!(broken, [format!("stack word {:p}", word.as_ptr())]);
+            word.store(was, Ordering::SeqCst);
+        }
+        let (_, broken) = call_and_compare(p, clobbers as *const (), [1, 0, 0]);
+        assert_eq!(broken, [format!("callee-saved register {}", N_KEPT - 1)]);
+    });
 }
 
 /// `RowSem.raise`: with a class it records the exception, with class 0 it keeps the pending one.
@@ -371,7 +423,7 @@ fn make_fun_does_nothing_else() {
 }
 
 /// `RowSem.applyFun`: a closure, too many arguments and captures, a wrong arity, no fun; an export fun of
-/// another arity.
+/// another arity, of its own (`resolveMfa`: with an entry, and with none), and of a builtin.
 #[test]
 fn apply_fun_does_nothing_else() {
     in_a_process_alone("rt_calls::tests::apply_fun_does_nothing_else", |p| {
@@ -391,6 +443,17 @@ fn apply_fun_does_nothing_else() {
         assert!(raised(p).1.starts_with("{badarity,"));
         assert_eq!(quiet(p, "ApplyFun", apply, [Eterm::small(7).0, 1, 0], &[], &[]), 0);
         assert_eq!(raised(p), (abi::EXC_ERROR, "{badfun,7}".into()));
+        exports::register_export(crate::atom!("lists"), crate::atom!("map"), 2, 0x3000);
+        for _ in 0..2 {
+            assert_eq!(quiet(p, "ApplyFun", apply, [export.0, 2, 0], &[], &[]), 0x3000);
+        }
+        let none = heap::make_export(p, crate::atom!("lists"), crate::atom!("map"), 3);
+        assert_eq!(quiet(p, "ApplyFun", apply, [none.0, 3, 0], &[], &[]), 0);
+        assert_eq!(raised(p), (abi::EXC_ERROR, "undef".into()));
+        let exit = heap::make_export(p, crate::atom!("erlang"), crate::atom!("exit"), 1);
+        p.set_x(0, Eterm::small(6));
+        assert_eq!(quiet(p, "ApplyFun", apply, [exit.0, 1, 0], &[Event::Builtin("erlang:exit/1".into())], &[]), 0);
+        assert_eq!(raised(p), (abi::EXC_EXIT, "6".into()));
     });
 }
 
@@ -437,7 +500,16 @@ fn receiving_does_nothing_else() {
                 p.mbox.push(OwnedTerm::immediate(Eterm::small(1)), priority);
                 p.mbox.push(OwnedTerm::copy_of(two), priority);
                 p.mbox.peek();
+                // One further in the lane of the message, and nothing else of the scan: not the other lane's
+                // cursor, no marker.
+                let at = |lane: usize| if priority { (lane, 0) } else { (0, lane) };
+                let markers = p.mbox.scan_position().rsplit(' ').next().unwrap().to_owned();
+                let scan = |p: &Process, lane, peeked: u32| {
+                    assert_eq!(p.mbox.scan_position(), format!("{:?} {peeked} [] {markers}", at(lane)));
+                };
+                scan(p, 0, 1 + priority as u32);
                 assert_eq!(quiet(p, "recvNext", beamrt_recv_next_thunk as *const (), [0; 3], &[], &["mailbox_scan"]), 0);
+                scan(p, 1, 0);
                 assert_eq!(p.recv_timer.is_some(), timer);
                 p.mbox.peek();
                 let changed: &[&str] = if timer {
@@ -447,7 +519,12 @@ fn receiving_does_nothing_else() {
                 };
                 let taken = quiet(p, "RecvRemove", beamrt_recv_remove_thunk as *const (), [0; 3], &[Event::Received("{2}".into())], changed);
                 assert_eq!(show(Eterm(taken)), "{2}");
+                scan(p, 0, 0);
                 assert_eq!(p.mbox.terms().collect::<Vec<_>>(), [Eterm::small(1)]);
+                // With no message looked at there is none to go on from, and none to take.
+                assert_eq!(quiet(p, "recvNext", beamrt_recv_next_thunk as *const (), [0; 3], &[], &[]), 0);
+                assert_eq!(quiet(p, "RecvRemove", beamrt_recv_remove_thunk as *const (), [0; 3], &[], &[]), abi::TERM_THE_NON_VALUE);
+                scan(p, 0, 0);
             }
         }
         // Going on to the next message leaves the timer to end the wait it was set for.
@@ -469,8 +546,7 @@ fn receiving_does_nothing_else() {
         call(p, beamrt_recv_remove_thunk as *const (), [0; 3]);
         let start = std::time::Instant::now();
         assert_eq!(call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(150).0, 1, 0]), 1);
-        // Not when the old one would have been over. (To the millisecond is another test's business.)
-        assert!(start.elapsed().as_millis() >= 100, "{:?}", start.elapsed());
+        assert!(start.elapsed().as_millis() >= 150, "{:?}", start.elapsed());
     });
 }
 
@@ -810,11 +886,27 @@ fn send_sends_and_does_nothing_else() {
         signals_waiting(p, other);
         let send = beamrt_send_thunk as *const ();
         let message = heap::make_tuple(p, &[Eterm::OK, Eterm::small(1)]);
-        let sent = || Event::Sent("{ok,1}".into());
-        assert_eq!(quiet(p, "Send", send, [other.0, message.0, 0], &[sent()], &["processes"]), message.0);
+        let sent = |dest| Event::Sent(show(dest), "{ok,1}".into());
+        assert_eq!(quiet(p, "Send", send, [other.0, message.0, 0], &[sent(other)], &["processes"]), message.0);
         let dead = Eterm::from_pid(u64::MAX >> 10);
-        assert_eq!(quiet(p, "Send", send, [dead.0, message.0, 0], &[sent()], &[]), message.0);
+        assert_eq!(quiet(p, "Send", send, [dead.0, message.0, 0], &[sent(dead)], &[]), message.0);
+        // To a name the event is to the name.
+        let name = crate::atom!("rt_calls_name");
+        assert!(scheduler::register_name(name, other));
+        assert_eq!(quiet(p, "Send", send, [name.0, message.0, 0], &[sent(name)], &["processes"]), message.0);
+        // What is sent to oneself waits in one's own queue, and so does what a port has to say of a message
+        // it does not take.
+        let port = Eterm::from_port(p.ports[0]);
+        for dest in [p.pid(), port] {
+            let (answer, seen) = observe_naming(p, |p| call(p, send, [dest.0, message.0, 0]));
+            assert_eq!((answer, seen.events), (message.0, vec![sent(dest)]));
+            assert_eq!(seen.changed, ["signals"], "{}", show(dest));
+        }
         assert_eq!(quiet(p, "Send", send, [Eterm::OK.0, message.0, 0], &[], &[]), abi::TERM_THE_NON_VALUE);
+        // The trace is raw: where the call was made, in `call_thunk`, and no frame of compiled code above.
+        assert_eq!(Eterm(p.ctx.exc_trace), Eterm::NIL);
+        let [at] = p.raw_trace[..] else { panic!("{:x?}", p.raw_trace) };
+        assert!((1..400).contains(&at.wrapping_sub(call_thunk as *const () as usize)), "{at:#x}");
         assert_eq!(raised(p), (abi::EXC_ERROR, "badarg".into()));
         let received = scheduler::lookup(other.pid_id()).unwrap();
         clear_signals(p);
@@ -822,7 +914,7 @@ fn send_sends_and_does_nothing_else() {
             yield_slice(p);
         }
         // SAFETY: the only scheduler runs this process.
-        assert_eq!(unsafe { received.proc_mut() }.mbox.terms().map(show).collect::<Vec<_>>(), ["{ok,1}"]);
+        assert_eq!(unsafe { received.proc_mut() }.mbox.terms().map(show).collect::<Vec<_>>(), ["{ok,1}", "{ok,1}"]);
     });
 }
 
@@ -913,8 +1005,23 @@ fn a_pending_exit_stays() {
         let ((), seen) = observe(p, scheduler::fetch_signals);
         assert_eq!((seen.events.as_slice(), seen.changed.as_slice()), ([].as_slice(), ["exit", "signals"].as_slice()));
         let later = crate::mailbox::ExitKind::Direct { kill_self_on_normal: false };
-        scheduler::push_signal(&me, Signal::Exit { from: other, reason: OwnedTerm::immediate(Eterm::OK), kind: later }, false);
+        // Nor does anything that comes after it become a message: to its senders the process has ended.
+        p.trap_exit = true;
+        p.aliases.push((1, true));
+        p.monitor_aliases.push((1, crate::process::AliasMode::Reply));
+        p.monitors.push(MonEntry::Out { ref_id: 3, target: other, registered_name: None, priority: false });
+        let term = || OwnedTerm::immediate(Eterm::OK);
+        scheduler::push_signal(&me, Signal::Exit { from: other, reason: term(), kind: later }, false);
+        scheduler::push_signal(&me, Signal::AliasMsg { alias: 1, msg: term() }, false);
+        scheduler::push_signal(&me, Signal::PrioMsg { alias: 1, msg: term() }, true);
+        scheduler::push_signal(&me, Signal::MonitorDown { ref_id: 3, reason: term() }, false);
+        scheduler::send(None, p.pid(), Eterm::OK, false).ok().unwrap();
         scheduler::fetch_signals(p);
+        assert_eq!(p.mbox.terms().map(show).collect::<Vec<_>>(), [""; 0]);
+        // Nor is anything gone that such a message would have told of: the monitor, an alias.
+        assert!(p.monitors.iter().any(|m| matches!(m, MonEntry::Out { ref_id: 3, .. })));
+        assert_eq!(p.aliases, [(1, true)]);
+        p.trap_exit = false;
         for i in 0..2 {
             p.mbox.push(OwnedTerm::immediate(Eterm::small(i)), false);
         }
@@ -927,7 +1034,7 @@ fn a_pending_exit_stays() {
             ("BifCmp", beamrt_bif_cmp_thunk as *const (), [one, one, 0], &[], &[]),
             ("recvNext", beamrt_recv_next_thunk as *const (), [0; 3], &[], &["mailbox_scan"]),
             ("RecvRemove", beamrt_recv_remove_thunk as *const (), [0; 3], &[Event::Received("1".into())], &["mailbox", "mailbox_scan"]),
-            ("Send", beamrt_send_thunk as *const (), [other.0, one, 0], &[Event::Sent("1".into())], &["processes"]),
+            ("Send", beamrt_send_thunk as *const (), [other.0, one, 0], &[Event::Sent(show(other), "1".into())], &["processes"]),
         ];
         let mut stay: Vec<_> = lean_rows().into_iter().filter(|row| !row.may_exit).map(|row| row.key).collect();
         stay.sort();
@@ -945,9 +1052,179 @@ fn a_pending_exit_stays() {
     });
 }
 
+/// `ArrivalsOk.exitFetched`: an exit signal that ends the process is what the next fetch makes pending, with its
+/// reason, whichever way it came; a message sent before it is taken, one that comes after it is not. (Not
+/// here: signals of another node.)
+#[test]
+fn an_exit_that_has_arrived_is_what_the_next_fetch_brings() {
+    use crate::mailbox::ExitKind::{Alias, Direct, Link, PortClosed};
+    in_a_process_alone("rt_calls::tests::an_exit_that_has_arrived_is_what_the_next_fetch_brings", |p| {
+        let other = furnish(p);
+        let me = scheduler::lookup(p.id).unwrap();
+        scheduler::alias(p, false, false);
+        let alias = p.aliases.last().unwrap().0;
+        let (peer, port) = (Eterm::from_pid(990_001), Eterm::from_port(990_002));
+        let direct = |kill_self_on_normal| Direct { kill_self_on_normal };
+        let boom = heap::make_tuple(p, &[crate::atom!("boom"), Eterm::small(1)]);
+        let (kill, killed, own) = (Eterm::KILL, "killed", p.pid());
+        let mut check = |trap: bool, from: Eterm, reason: Eterm, kind: crate::mailbox::ExitKind, want: Option<&str>| {
+            let linked = matches!(kind, Link | PortClosed);
+            if linked {
+                p.add_link(from, None);
+            }
+            p.trap_exit = trap;
+            let push = |signal| scheduler::push_signal(&me, signal, false);
+            push(Signal::Msg(OwnedTerm::immediate(Eterm::small(1))));
+            push(Signal::Exit { from, reason: OwnedTerm::copy_of(reason), kind });
+            push(Signal::Msg(OwnedTerm::immediate(Eterm::small(2))));
+            push(Signal::Exit { from: other, reason: OwnedTerm::immediate(crate::atom!("second")), kind: direct(false) });
+            push(Signal::Msg(OwnedTerm::immediate(Eterm::small(3))));
+            let ((), seen) = observe(p, scheduler::fetch_signals);
+            assert_eq!(seen.events, []);
+            assert_eq!(seen.changed.contains(&"links"), linked, "{:?}", seen.changed);
+            let pending = p.pending_exit.take().map(|exit| show(exit.term));
+            let messages: Vec<_> = p.mbox.terms().map(show).collect();
+            clear_signals(p);
+            // Where the first does not end the process it is ignored or, trapping exits, a message; the second is
+            // then the one that does, or a message too.
+            match (want, trap) {
+                // (Of what comes after the one that ends it nothing becomes a message, the second exit included.)
+                (Some(want), _) => assert_eq!((pending.as_deref(), messages), (Some(want), vec!["1".to_owned()])),
+                (None, false) => assert_eq!((pending.as_deref(), messages.len()), (Some("second"), 2)),
+                (None, true) => assert_eq!((pending, messages.len()), (None, 5)),
+            }
+        };
+        let to_alias = || Alias { id: alias, priority: false };
+        check(false, peer, boom, Link, Some("{boom,1}"));
+        check(false, peer, kill, Link, Some("kill")); // a link hands `kill` on as any reason
+        check(false, port, boom, Link, Some("{boom,1}"));
+        check(false, port, boom, PortClosed, Some("{boom,1}"));
+        check(false, peer, boom, direct(false), Some("{boom,1}"));
+        check(false, own, Eterm::NORMAL, direct(true), Some("normal"));
+        check(false, peer, boom, to_alias(), Some("{boom,1}"));
+        for trap in [false, true] {
+            check(trap, peer, kill, direct(false), Some(killed));
+            check(trap, peer, kill, to_alias(), Some(killed));
+        }
+        check(false, peer, Eterm::NORMAL, Link, None);
+        check(false, peer, Eterm::NORMAL, direct(false), None);
+        for kind in [Link, direct(false), direct(true), to_alias()] {
+            check(true, peer, boom, kind, None);
+        }
+        check(true, peer, kill, Link, None); // and to one that traps exits it is a message like any
+    });
+}
+
+/// OTP's timers are never early. Each is set just before the runtime's clock comes to the next millisecond,
+/// where one counted from the millisecond that is ending is over most of a millisecond early; the scheduler
+/// looks at its timers after that and before the time is up.
+#[test]
+fn a_timer_is_never_early() {
+    in_a_process_alone("rt_calls::tests::a_timer_is_never_early", |p| {
+        let spin = |until: &dyn Fn() -> bool| {
+            while !until() {
+                std::hint::spin_loop();
+            }
+        };
+        let mut looked = [0; 2];
+        for ms in [1u8, 2, 5].repeat(1000) {
+            let full = std::time::Duration::from_millis(ms.into());
+            let kind = usize::from(looked[0] > looked[1]);
+            spin(&|| scheduler::runtime().start.elapsed().subsec_nanos() % 1_000_000 >= 800_000);
+            let start = std::time::Instant::now();
+            if kind == 0 {
+                scheduler::recv_wait_body(p, ms.into(), true);
+            } else {
+                scheduler::send_after(ms.into(), p.pid(), OwnedTerm::immediate(Eterm::OK));
+            }
+            spin(&|| start.elapsed() >= full - std::time::Duration::from_micros(500));
+            call(p, beamrt_yield_thunk as *const (), [0; 3]);
+            scheduler::fetch_signals(p);
+            let over = match p.recv_timer {
+                Some(timer) => p.shared().timed_out.load(Ordering::SeqCst) == timer,
+                None => p.mbox.peek().is_some(),
+            };
+            // (Not if this thread was kept from running meanwhile.)
+            if start.elapsed() < full {
+                assert!(!over, "{} {ms} is over after {:?}", ["receive after", "send_after"][kind], start.elapsed());
+                looked[kind] += 1;
+            }
+            // Over in the end, and gone before the next.
+            if kind == 0 {
+                assert_eq!(call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(ms.into()).0, 1, 0]), 1);
+            } else {
+                assert_eq!(call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(600_000).0, 0, 0]), 0);
+                assert_eq!(p.mbox.peek(), Some(Eterm::OK));
+                call(p, beamrt_recv_remove_thunk as *const (), [0; 3]);
+            }
+            assert!(start.elapsed() >= full);
+            // A timer for a point in time: not over before it, and not a millisecond after.
+            spin(&|| scheduler::runtime().start.elapsed().subsec_nanos() % 1_000_000 >= 800_000);
+            let before = scheduler::runtime().now_ms_up();
+            let abs = heap::make_tuple(p, &[crate::atom!("abs"), Eterm::TRUE]);
+            let opts = heap::make_list(p, &[abs]);
+            let (at, me) = (Eterm::small(before as i64 + 60_000), p.pid());
+            let timer = crate::bif_apps::send_after4(p, &[at, me, Eterm::OK, opts]).ok().unwrap();
+            let left = scheduler::cancel_timer(timer.word(0)).unwrap();
+            assert!(left <= 60_000 && left + scheduler::runtime().now_ms_up() >= before + 60_000, "{left}");
+            // Suspended early in a millisecond: what has been waited and what is left are all of the time.
+            spin(&|| scheduler::runtime().start.elapsed().subsec_nanos() % 1_000_000 >= 800_000);
+            let start = std::time::Instant::now();
+            scheduler::recv_wait_body(p, 50, true);
+            spin(&|| scheduler::runtime().start.elapsed().subsec_nanos() % 1_000_000 < 300_000);
+            scheduler::pause_recv_timer(p);
+            let left = std::time::Duration::from_millis(p.paused_recv_ms.take().unwrap());
+            assert!(start.elapsed() + left >= std::time::Duration::from_millis(50), "{:?} and {left:?}", start.elapsed());
+            if looked.iter().all(|&n| n >= 5) {
+                return;
+            }
+        }
+        panic!("the machine never let the timers be looked at in time: {looked:?}");
+    });
+}
+
+/// A wait whose time is over looks for messages first: one the `receive` has not looked at is looked at,
+/// and only when there is none is the wait over, with the scan back at the start. A `receive` without
+/// clauses has no use for messages. (OTP 29.1.2 takes the timeout: `docs/OTP29_CONFORMANCE.md`, A message
+/// after a timeout.)
+#[test]
+fn a_message_goes_before_a_timer_that_is_over() {
+    in_a_process_alone("rt_calls::tests::a_message_goes_before_a_timer_that_is_over", |p| {
+        furnish(p);
+        let wait = beamrt_recv_wait_thunk as *const ();
+        let over = |p: &mut Process, ignore_msgs| {
+            clear_mailbox(p);
+            scheduler::recv_wait_body(p, 1, ignore_msgs);
+            let timer = p.recv_timer.unwrap();
+            while p.shared().timed_out.load(Ordering::SeqCst) != timer {
+                call(p, beamrt_yield_thunk as *const (), [0; 3]);
+            }
+        };
+        let arrive = |p: &mut Process| scheduler::send(None, p.pid(), Eterm::small(7), false).ok().unwrap();
+        let look = |p: &mut Process, ignore_msgs, changed: &[&str]| {
+            let (answer, seen) = observe_naming(p, |p| call(p, wait, [Eterm::small(1).0, ignore_msgs, 0]));
+            assert_eq!((seen.events.as_slice(), seen.changed.as_slice()), (&[][..], changed));
+            answer
+        };
+        let ended = &["mailbox_scan", "recv_timer", "wait_generation"];
+        over(p, false);
+        arrive(p);
+        assert_eq!(look(p, 0, &["mailbox", "signals"]), 0);
+        assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
+        p.mbox.advance();
+        assert_eq!(look(p, 0, ended), 1);
+        assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
+        over(p, true);
+        arrive(p);
+        let taken = &["mailbox", "recv_timer", "signals", "wait_generation"];
+        assert_eq!(look(p, 1, taken), 1);
+        assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
+    });
+}
+
 /// `RowSem.recvPeek` and `RowSem.recvWait` with nothing arriving: looking is no event and moves the scan
-/// alone; a wait gives the slice up once if it has to wait, and is no event if it need not. (What an
-/// arrival does to the queue is machev-probe C34's.)
+/// alone; a wait gives the slice up once if it has to wait, and is no event if it need not. (With
+/// one arriving: the next test.)
 #[test]
 fn looking_and_waiting_do_nothing_else() {
     in_a_process_alone("rt_calls::tests::looking_and_waiting_do_nothing_else", |p| {
@@ -981,6 +1258,75 @@ fn looking_and_waiting_do_nothing_else() {
             assert_eq!(quiet(p, "RecvWait", wait, short, &waited, &["mailbox_scan", "wait_generation"]), 1);
             assert_eq!(p.mbox.peek(), Some(Eterm::small(1)));
         }
+    });
+}
+
+/// The two again, with a signal there to take: they are the runtime's door for signals, and what has arrived
+/// is all that changes. A look takes ordinary signals only when it finds nothing in the queue, a wait always.
+#[test]
+fn an_arrival_is_all_that_looking_and_waiting_bring() {
+    in_a_process_alone("rt_calls::tests::an_arrival_is_all_that_looking_and_waiting_bring", |p| {
+        furnish(p);
+        let (peek, wait) = (beamrt_recv_peek_thunk as *const (), beamrt_recv_wait_thunk as *const ());
+        let arrive = |p: &mut Process, i| scheduler::send(None, p.pid(), Eterm::small(i), false).ok().unwrap();
+        let look = |p: &mut Process, thunk, args: [u64; 3]| observe_naming(p, |p| call(p, thunk, args));
+        arrive(p, 1);
+        let (found, seen) = look(p, peek, [0; 3]);
+        assert_eq!(found, Eterm::small(1).0);
+        assert_eq!((seen.events, seen.changed), (vec![], vec!["mailbox", "mailbox_scan", "signals"]));
+        assert_eq!(seen.after.0["mailbox"], "[\"1\"]");
+        // The queue has a message to look at: the next stays where it is.
+        arrive(p, 2);
+        let (found, seen) = look(p, peek, [0; 3]);
+        assert_eq!((found, seen.events, seen.changed), (Eterm::small(1).0, vec![], vec![]));
+        p.mbox.advance();
+        for ignore in [0, 1] {
+            // Either ends a wait that listens before it starts, and neither one that does not.
+            let (answer, seen) = look(p, wait, [Eterm::small(30).0, ignore, 0]);
+            let taken: &[&str] = if ignore == 0 { &["mailbox", "signals"] } else { &["mailbox", "mailbox_scan", "signals", "wait_generation"] };
+            let waited = [Event::SwitchedOut(crate::process::Y_WAIT)];
+            assert_eq!(answer, ignore);
+            assert_eq!(seen.events, waited[..ignore as usize]);
+            assert_eq!(seen.changed, taken);
+            arrive(p, 3);
+        }
+        assert_eq!(p.mbox.terms().map(show).collect::<Vec<_>>(), ["1", "2", "3"]);
+        // Everything there is comes in one look, in its order.
+        clear_signals(p);
+        for i in [5, 6, 7] {
+            arrive(p, i);
+        }
+        let (found, seen) = look(p, peek, [0; 3]);
+        assert_eq!((found, seen.events), (Eterm::small(5).0, vec![]));
+        assert_eq!(seen.changed, ["mailbox", "mailbox_scan", "signals"]);
+        assert_eq!(seen.after.0["mailbox"], "[\"5\", \"6\", \"7\"]");
+        // A priority message is fetched although there is one to look at, and found before it; one to an
+        // alias that is no more is dropped. An exit signal stays pending, as there is a message to look at, and
+        // what comes after it is dropped. (With no message the process ends, and the look does not return.)
+        p.aliases.push((1, true));
+        let me = scheduler::lookup(p.id).unwrap();
+        for alias in [2, 1] {
+            let msg = OwnedTerm::immediate(Eterm::small(7 + alias as i64));
+            scheduler::push_signal(&me, Signal::PrioMsg { alias, msg }, true);
+        }
+        scheduler::push_signal(&me, killing(p.pid()), false);
+        arrive(p, 9);
+        let (found, seen) = look(p, peek, [0; 3]);
+        assert_eq!((found, seen.events), (Eterm::small(8).0, vec![]));
+        assert_eq!(seen.changed, ["exit", "mailbox", "mailbox_scan", "signals"]);
+        assert_eq!(p.mbox.terms().map(show).collect::<Vec<_>>(), ["8", "5", "6", "7"]);
+        assert_eq!(p.pending_exit.take().unwrap().term, crate::atom!("killed"));
+        p.aliases.clear();
+        // One that arrives while the process waits ends the wait.
+        clear_signals(p);
+        let me = p.pid();
+        scheduler::spawn_rust(move |_| scheduler::send(None, me, Eterm::small(4), false).ok().unwrap(), SpawnOpts::default(), None);
+        let (answer, seen) = look(p, wait, [Eterm::small(600_000).0, 0, 0]);
+        assert_eq!(answer, 0);
+        assert_eq!(seen.events, [Event::SwitchedOut(crate::process::Y_WAIT)]);
+        assert_eq!(seen.after.0["mailbox"], "[\"4\"]");
+        // The sender is no more, and the timer runs until the message is taken.
+        assert_eq!(seen.changed, ["mailbox", "processes", "recv_timer", "timer_wheel", "wait_generation"]);
     });
 }
 
@@ -1031,5 +1377,270 @@ fn every_row_is_called() {
         let quiet = [format!("(p, \"{}\",", row.key), format!("(\"{}\", beamrt_", row.key)];
         let called = quiet.iter().any(|call| text.contains(call)) || row.key == "Yield";
         assert!(called, "{}", row.key);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Taking the signals that wait before a builtin, or after it (`FETCH-LOCAL`, CUT-WORLD-AHEAD)
+// ---------------------------------------------------------------------------------------------------
+
+/// The builtins certified code may call, and those next to be admitted, by their arguments; then the controls,
+/// which the order is not to leave alone.
+type Arguments = fn(&mut Process) -> Vec<Eterm>;
+const COMMUTE: &[(&str, &str, Arguments)] = &[
+    ("erlang", "get_module_info", |_| vec![Eterm::OK]),
+    ("erlang", "get_module_info", |_| vec![Eterm::OK, crate::atom!("module")]),
+    ("erlang", "display", |p| vec![heap::make_tuple(p, &[Eterm::OK, Eterm::small(7)])]),
+    ("erlang", "halt", |_| vec![Eterm::OK, Eterm::NIL]),
+    ("erlang", "load_nif", |_| vec![Eterm::OK, Eterm::NIL]),
+    // What `load_nif/2` does in a module that has one of the libraries beamrt carries.
+    ("a library", "prim_tty", |_| vec![]),
+    ("a library", "erl_tracer", |_| vec![]),
+    ("a library", "prim_socket", |_| vec![]),
+    ("a library", "prim_net", |_| vec![]),
+    ("a library", "prim_file", |_| vec![]),
+    ("a library", "prim_buffer", |_| vec![]),
+    ("a library", "zlib", |_| vec![]),
+    ("erlang", "nif_error", |_| vec![Eterm::small(5)]),
+    ("erlang", "exit", |_| vec![Eterm::small(6)]),
+    ("erlang", "monotonic_time", |_| vec![crate::atom!("second")]),
+    ("erlang", "monotonic_time", |_| vec![Eterm::OK]),
+    ("ets", "whereis", |_| vec![crate::atom!("commute_table")]),
+    ("ets", "whereis", |_| vec![Eterm::OK]),
+    ("ets", "whereis", |_| vec![Eterm::small(1)]),
+    ("ets", "safe_fixtable", |_| vec![crate::atom!("commute_table"), Eterm::TRUE]),
+    ("ets", "safe_fixtable", |_| vec![Eterm::OK, Eterm::OK]),
+    ("erlang", "alias", |_| vec![Eterm::NIL]),
+    ("erlang", "alias", |p| vec![heap::make_list(p, &[crate::atom!("reply")])]),
+    ("erlang", "alias", |p| vec![heap::make_list(p, &[crate::atom!("priority")])]),
+    ("erlang", "alias", |_| vec![Eterm::OK]),
+    ("os", "system_time", |_| vec![crate::atom!("second")]),
+    ("os", "system_time", |_| vec![Eterm::OK]),
+    ("maps", "remove", |p| {
+        let m = crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1)), (Eterm::TRUE, Eterm::small(2))]);
+        vec![Eterm::OK, m]
+    }),
+    ("maps", "remove", |p| {
+        let pairs: Vec<_> = (0..100).map(|i| (Eterm::small(i), Eterm::small(i))).collect();
+        vec![Eterm::small(50), crate::map::from_pairs(p, &pairs)]
+    }),
+    ("maps", "remove", |_| vec![Eterm::OK, Eterm::small(1)]),
+    ("ets", "insert", |p| vec![crate::atom!("commute_table"), heap::make_tuple(p, &[Eterm::OK, Eterm::small(7)])]),
+    ("ets", "insert", |_| vec![crate::atom!("commute_table"), Eterm::OK]),
+    ("ets", "insert", |p| {
+        let rows = [1, 2].map(|i| heap::make_tuple(p, &[Eterm::small(i), Eterm::OK]));
+        vec![crate::atom!("commute_table"), heap::make_list(p, &rows)]
+    }),
+    ("ets", "member", |_| vec![crate::atom!("commute_table"), Eterm::OK]),
+    ("ets", "member", |_| vec![Eterm::OK, Eterm::OK]),
+    ("ets", "member", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK]),
+    // A set, a table with several rows of a key, an ordered one; a key that is not there, no table.
+    ("ets", "lookup", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK]),
+    ("ets", "lookup", |p| vec![rows(p, crate::ets::TableType::Bag), Eterm::OK]),
+    ("ets", "lookup", |p| vec![rows(p, crate::ets::TableType::OrderedSet), Eterm::OK]),
+    ("ets", "lookup", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::TRUE]),
+    ("ets", "lookup", |_| vec![Eterm::OK, Eterm::OK]),
+    ("ets", "lookup_element", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK, Eterm::small(2)]),
+    ("ets", "lookup_element", |p| vec![rows(p, crate::ets::TableType::Bag), Eterm::OK, Eterm::small(2)]),
+    ("ets", "lookup_element", |p| vec![rows(p, crate::ets::TableType::OrderedSet), Eterm::OK, Eterm::small(2)]),
+    ("ets", "lookup_element", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK, Eterm::small(9)]),
+    ("ets", "lookup_element", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::TRUE, Eterm::small(2)]),
+    // A value that lies in the term itself, one that is borrowed, one more once something is borrowed; none.
+    ("persistent_term", "get", |_| vec![Eterm::OK]),
+    ("persistent_term", "get", |p| vec![stored(p, 1)]),
+    ("persistent_term", "get", |p| {
+        let key = stored(p, 1);
+        crate::ets::pterm::get_for_process(p, key).unwrap();
+        vec![stored(p, 2)]
+    }),
+    ("persistent_term", "get", |_| vec![Eterm::TRUE]),
+    ("persistent_term", "get", |p| vec![stored(p, 1), Eterm::FALSE]),
+    ("persistent_term", "get", |_| vec![Eterm::TRUE, Eterm::FALSE]),
+    ("persistent_term", "put", |p| vec![Eterm::OK, heap::make_tuple(p, &[Eterm::OK, Eterm::small(7)])]),
+    // It replaces a value that no process has borrowed.
+    ("persistent_term", "put", |p| {
+        let old = heap::make_tuple(p, &[Eterm::OK, Eterm::small(1)]);
+        crate::ets::pterm::put_term(None, Eterm::OK, old, false);
+        vec![Eterm::OK, heap::make_tuple(p, &[Eterm::OK, Eterm::small(2)])]
+    }),
+    // One that the caller itself has borrowed.
+    ("persistent_term", "put", |p| {
+        let old = heap::make_tuple(p, &[Eterm::OK, Eterm::small(1)]);
+        crate::ets::pterm::put_term(None, Eterm::OK, old, false);
+        crate::ets::pterm::get_for_process(p, Eterm::OK).unwrap();
+        assert!(p.literal_borrower);
+        vec![Eterm::OK, heap::make_tuple(p, &[Eterm::OK, Eterm::small(3)])]
+    }),
+    // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
+    // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
+    ("control: answer", "group_leader", |_| vec![]),
+    ("control: messages", "unalias", |p| {
+        let id = p.aliases[0].0;
+        vec![heap::make_ref(p, id, p.id)]
+    }),
+    ("control: messages, if it was on", "process_flag", |_| vec![crate::atom!("trap_exit"), Eterm::FALSE]),
+    ("control: messages, if it was off", "process_flag", |_| vec![crate::atom!("trap_exit"), Eterm::TRUE]),
+    ("control: own queue", "send", |p| vec![p.pid(), Eterm::small(8)]),
+];
+const ORDER: &str = "BEAMRT_COMMUTE";
+
+/// A table of the caller's with rows `{ok, {ok, 1}}` and (where a key may have several) `{ok, 2}`.
+fn rows(p: &mut Process, ty: crate::ets::TableType) -> Eterm {
+    let name = crate::atom!("commute_rows");
+    let opts = crate::ets::TableOpts { named_table: true, ty, ..Default::default() };
+    crate::ets::new_table(name.0, opts, p.pid().0).unwrap();
+    let value = heap::make_tuple(p, &[Eterm::OK, Eterm::small(1)]);
+    let rows = [Eterm::small(2), value].map(|v| heap::make_tuple(p, &[Eterm::OK, v]).0);
+    crate::ets::whereis(name.0).unwrap().insert(p.pid().0, &rows).unwrap();
+    name
+}
+
+/// A key of `persistent_term` whose value `{ok, i}` a process borrows.
+fn stored(p: &mut Process, i: i64) -> Eterm {
+    let value = heap::make_tuple(p, &[Eterm::OK, Eterm::small(i)]);
+    crate::ets::pterm::put_term(None, Eterm::small(i), value, false);
+    Eterm::small(i)
+}
+
+/// A signal of every kind but those that end the process (`FETCH-LOCAL` speaks of fetches without an exit; with
+/// `trap`, exit signals become messages, without it these are ignored), or ask it to do what only a builtin that is not
+/// admitted can ask for, but one: `group_leader/3`'s.
+fn all_signals(p: &mut Process, other: Eterm, trap: bool) {
+    let own = |i| OwnedTerm::immediate(Eterm::small(i));
+    scheduler::alias(p, false, true); // aliases[0]: gone with its first message
+    scheduler::alias(p, true, false);
+    let (once, prio) = (p.aliases[0].0, p.aliases[1].0);
+    p.add_link(Eterm::from_pid(990_001), None);
+    p.add_link(Eterm::from_pid(990_002), None);
+    p.trap_exit = trap;
+    p.monitors.push(MonEntry::Out { ref_id: 70, target: other, registered_name: None, priority: false });
+    p.monitors.push(MonEntry::In { ref_id: 71, watcher: other, priority: false });
+    let me = scheduler::lookup(p.id).unwrap();
+    let push = |signal| scheduler::push_signal(&me, signal, false);
+    scheduler::send(None, p.pid(), Eterm::small(1), false).ok().unwrap();
+    push(Signal::AliasMsg { alias: once, msg: own(2) });
+    push(Signal::AliasMsg { alias: once, msg: own(3) }); // dropped
+    push(Signal::PrioMsg { alias: prio, msg: own(4) });
+    push(Signal::Link { from: other });
+    push(Signal::Unlink { from: Eterm::from_pid(990_001) });
+    push(Signal::Monitor { from: other, ref_id: 72, priority: false });
+    push(Signal::Demonitor { from: other, ref_id: 71 });
+    push(Signal::MonitorDown { ref_id: 70, reason: OwnedTerm::immediate(Eterm::NORMAL) });
+    let exit = |from, reason, kind| push(Signal::Exit { from: Eterm::from_pid(from), reason: OwnedTerm::immediate(reason), kind });
+    exit(990_002, if trap { Eterm::OK } else { Eterm::NORMAL }, crate::mailbox::ExitKind::Link);
+    exit(990_003, Eterm::OK, crate::mailbox::ExitKind::Link); // no such link
+    exit(990_004, Eterm::NORMAL, crate::mailbox::ExitKind::Direct { kill_self_on_normal: false });
+    push(Signal::ProcessRequest(crate::process_request::Request::group_leader(other)));
+    push(Signal::LiteralSweep);
+    let reference = heap::make_ref(p, 1, 0);
+    let asker = scheduler::lookup(other.pid_id()).unwrap();
+    // SAFETY: the only scheduler runs this process.
+    crate::process_request::is_process_alive(unsafe { asker.proc_mut() }, &[p.pid(), reference]).unwrap();
+    scheduler::send(None, p.pid(), Eterm::small(5), false).ok().unwrap();
+}
+
+/// One case in one order, in a process of the operating system of its own: what came of it, item by item.
+fn commute_body(p: &mut Process) {
+    let order = std::env::var(ORDER).unwrap();
+    let (case, fetch_first, trap) = (order[2..].parse::<usize>().unwrap(), order.starts_with('f'), &order[1..2] == "t");
+    let (module, name, args) = COMMUTE[case];
+    bif::link_all_bif_families();
+    let other = furnish(p);
+    let opts = crate::ets::TableOpts { named_table: true, ..Default::default() };
+    crate::ets::new_table(crate::atom!("commute_table").0, opts, p.pid().0).unwrap();
+    all_signals(p, other, trap);
+    let args = args(p);
+    for (i, arg) in args.iter().enumerate() {
+        p.set_x(i, *arg);
+    }
+    if fetch_first {
+        scheduler::fetch_signals(p);
+    }
+    let waiting = p.shared().inbound.pending();
+    let answer = if module == "a library" {
+        let loaded = crate::nif::load_nif(name, "", Eterm::NIL.0).is_ok();
+        assert!(loaded, "{name}");
+        loaded.to_string()
+    } else {
+        let m = crate::atom::atom(if module.starts_with("control") { "erlang" } else { module });
+        let thunk = beamrt_apply_mfa_thunk as *const ();
+        let status = call(p, thunk, [m.0, crate::atom::atom(name).0, args.len() as u64]);
+        let returned = status == exports::xret_addr() as u64;
+        assert!(returned || status == 0, "{status:#x}");
+        let value = if !returned {
+            "raised".to_owned()
+        } else if name.ends_with("_time") {
+            format!("a number: {}", p.x(0).is_small()) // two runs are two moments
+        } else {
+            show(p.x(0))
+        };
+        let trace = show(Eterm(p.ctx.exc_trace)); // `raised` takes it away
+        format!("{value} {:?} {trace}", raised(p))
+    };
+    let queued = p.shared().inbound.pending() - waiting;
+    if !fetch_first {
+        scheduler::fetch_signals(p);
+    }
+    println!("commute: arity = {}", args.len());
+    println!("commute: answer = {answer}");
+    println!("commute: put into its own queue = {queued}");
+    let borrowed = p.shared().literal_generation.load(std::sync::atomic::Ordering::SeqCst);
+    println!("commute: borrows from persistent_term = {} {borrowed}", p.literal_borrower);
+    for (item, value) in World::now(p).0 {
+        // (The numbers of this run's pipes, and the order itself.)
+        if !["descriptors", "environment"].contains(&item) {
+            println!("commute: {item} = {}", value.replace('\n', " "));
+        }
+    }
+}
+
+/// `FETCH-LOCAL` and its other half: whether the signals that wait are taken before an admitted builtin or
+/// after it, the answer is the same, the messages come in the same order, all there is to tell is the same; and the
+/// builtin puts nothing into its caller's queue. A table that admits a builtin for certain arguments only has to
+/// be walked here as well: `process_flag(trap_exit, true)`, a control, is one that must not be in it.
+#[test]
+fn an_admitted_builtin_and_the_signals_that_wait_commute() {
+    const TEST: &str = "rt_calls::tests::an_admitted_builtin_and_the_signals_that_wait_commute";
+    if std::env::var_os(ORDER).is_some() {
+        return in_a_process_alone(TEST, commute_body);
+    }
+    let admitted = beamc_core::mach_verify::linear::table::ADMITTED;
+    let mut seen = std::collections::BTreeSet::new();
+    let cases = COMMUTE.iter().enumerate().flat_map(|(case, row)| ["t", "n"].map(|trap| (case, row, trap)));
+    for (case, (module, name, _), trap) in cases {
+        if module.ends_with("on") && trap == "n" || module.ends_with("off") && trap == "t" {
+            continue; // the flag stays as it is
+        }
+        let run = |first: &str| -> Vec<String> {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
+                .envs([("BEAMRT_RT_CALLS_CHILD", "1"), ("BEAMRT_SCHEDULERS", "1"), (ORDER, &format!("{first}{trap}{case}"))])
+                .output()
+                .unwrap();
+            let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert!(out.status.success() && text.contains("body done"), "{module}:{name}\n{text}");
+            text.lines().filter_map(|line| line.split_once("commute: ").map(|(_, item)| item.to_owned())).collect()
+        };
+        let (called, fetched) = (run("c"), run("f"));
+        assert!(called.len() > 60 && called.len() == fetched.len(), "{}", called.len());
+        let differ: Vec<_> = called.iter().zip(&fetched).filter(|(a, b)| a != b).collect();
+        let item = |k: &str| called.iter().find_map(|line| line.strip_prefix(&format!("{k} = "))).unwrap();
+        println!("{module}:{name} (trap_exit {trap}): answer {}; own queue +{}; mailbox {}", item("answer"), item("put into its own queue"), item("mailbox"));
+        match *module {
+            "control: answer" => assert!(differ.iter().any(|(a, _)| a.starts_with("answer = ")), "{differ:#?}"),
+            _ if module.starts_with("control: messages") => assert!(differ.iter().any(|(a, _)| a.starts_with("mailbox = ")), "{differ:#?}"),
+            "control: own queue" => assert_eq!(item("put into its own queue"), "1"),
+            _ => {
+                assert!(differ.is_empty(), "{module}:{name}: {differ:#?}");
+                assert_eq!(item("put into its own queue"), "0", "{module}:{name}");
+                // What the caller gets of a stored term is the term itself, not a copy.
+                assert!((*module, *name) != ("persistent_term", "get") || !item("answer").starts_with("{ok,") || item("borrows from persistent_term").starts_with("true"));
+                seen.insert((*module, *name, item("arity").to_owned()));
+            }
+        }
+    }
+    for row in admitted.iter() {
+        let key = (row.module, row.function, row.arity.to_string());
+        assert!(seen.contains(&key), "{key:?} has no case");
     }
 }

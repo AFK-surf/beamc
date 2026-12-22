@@ -202,7 +202,7 @@ pub fn encode_program_witness_plain(
 }
 
 /// How the encoder grouped each function's Mach ops (untrusted; see `verify`).
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct EncodeWitness {
     pub steps: Vec<Vec<verify::Step>>,
     prims: PrimTable,

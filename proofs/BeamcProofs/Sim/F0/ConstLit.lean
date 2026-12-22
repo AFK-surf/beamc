@@ -5,7 +5,7 @@ Certificate row `lit_row` (`crates/beamc-core/src/mach_verify/cert.rs`, `LitRowO
 moves, then `LeaSym d (Literal lit)` into a general register that is not pinned, and the next row
 right after it, where `dst` (if located) is in `d` and every other value the next row locates is where the
 moves put it from this row's location, not in `d`. The literal is a pointer literal of covered
-kinds (`lit_admitted`: reasons 78, 81, 82, 83; `LitKindsCovered`, B3's `Top/LitRepr.lean`).
+kinds (`lit_admitted`: reasons 78, 81, 82, 83, 89; `LitKindsCovered`, B3's `Top/LitRepr.lean`).
 
 `LeaSym d (Literal lit)` writes the function constant `env.syms (.Literal lit)`
 (`MachToIsa.lean`, `MachStep.leaSym`); on the headline that constant is the linked address of

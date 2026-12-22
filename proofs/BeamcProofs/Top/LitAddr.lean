@@ -5,8 +5,8 @@ import BeamcProofs.Top.LitSeesRun
 
 `litAddr st dataAddr n` is the address of literal `n` for the literals the selected program's code
 takes the address of (`LeaLit`: some `LeaSym _ (Literal n)`, its kinds covered), `none` for every
-other: a literal no code names has no symbol in the image. It is what the cut route's `CutEnv.litAddr`
-is instantiated with; `(litAddr st dataAddr n).isSome` is then `CutCtx.linked`.
+other: a literal no code names has no symbol in the image. It is what `CutCtx.litAddr` is instantiated
+with on the cut route.
 
 From `LitSeesOfRun` (`litSees_of_spec`, any certified mode):
 * `litAddr_isSome`: every such literal has an address;
@@ -66,7 +66,8 @@ theorem litAddr_some {st : Stages} {dataAddr : String → Option (BitVec 64)} {n
   · unfold litAddr at h
     rw [dif_neg he] at h; cases h
 
-/-- Only a literal-pool index has an address. -/
+/-- An index with an address is the value of a `U32` (that it is in the literal pool is not stated
+here: `litAddr_some` gives the `LeaSym` that names it). -/
 theorem litAddr_lt {st : Stages} {dataAddr : String → Option (BitVec 64)} {n : Nat}
     (h : (litAddr st dataAddr n).isSome = true) : ∃ l : Std.U32, l.val = n := by
   by_cases he : ∃ l : Std.U32, l.val = n ∧ LeaLit st l

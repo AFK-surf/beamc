@@ -23,9 +23,9 @@ variable {W : Type} {code : List Std.U8} {relocs : List Reloc} {abi : EventABI X
   {runtime : Runtime W} {reds : RedsBackend X86St} {costs : Nat → Option Nat} {mabi : Abi}
   {prog : Prog} {tbl : AbiTable W} {ret : Nat} {dep : Nat → Nat → Bool}
 
-/-- The first hop's invariant: every `MachEv` path from the state ends guarded. -/
+/-- The first hop's invariant: every `MachEv` path from the state ends guarded (`GuardHop`). -/
 abbrev X86Ahead (mabi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime W) : State W → Prop :=
-  GuardAhead (MachEvStep Arch.x86 mabi prog tbl runtime) (Guard Arch.x86 mabi prog tbl)
+  GuardAhead (MachEvStep Arch.x86 mabi prog tbl runtime) (GuardHop Arch.x86 mabi prog tbl)
 
 /-- The first hop's block invariant: every path ends guarded (`X86Ahead`). -/
 abbrev X86Inv (mabi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime W) (ms : State W) :
@@ -107,7 +107,7 @@ noncomputable def x86FirstHopNative {mask : Nat → Nat} {sym : Callee → Strin
     (noSite : costs ret = none) :
     RankedSimulationRel (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi)
       (MachEvStep Arch.x86 mabi prog tbl runtime) (EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (GuardLC Arch.x86 mabi prog tbl rows) :=
+      (GuardHopLC Arch.x86 mabi prog tbl rows) :=
   x86FirstHop (start := fun _ _ => true) (X86Inv mabi prog tbl runtime)
     (fun ha e => X86Inv.step ha e)
     (x86RunningPlan quiet pcOf hreds D P F hthunk (x86Restart D) leaSym)
@@ -213,7 +213,7 @@ theorem x86FirstHopNative_live {mask : Nat → Nat} {sym : Callee → String}
     {t : EventState X86St W} {m : State W} {owed : Trace}
     (related : (x86FirstHopNative quiet pcOf hreds D P F hthunk leaSym land
       noSite).related t m owed)
-    (guarded : GuardLC Arch.x86 mabi prog tbl rows m)
+    (guarded : GuardHopLC Arch.x86 mabi prog tbl rows m)
     (noFault : ∀ k tr m', RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) m k tr m' →
       m'.outcome ≠ .fault) :
     (∃ out v, X86Edge code relocs dataAddr abi runtime reds costs t out v) ∨

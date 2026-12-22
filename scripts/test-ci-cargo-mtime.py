@@ -373,6 +373,9 @@ class UnitIncrementalTest(unittest.TestCase):
             self.assertFalse((debug / "incremental").exists())
 
 
+WASM_BUILD_STEP = "Start compiler and runtime builds"
+
+
 class WorkflowContractTest(unittest.TestCase):
     """Every job that saves a Cargo target directory restores and records the source mtimes
     around it, and cache-prune.yml keeps only the newest of each of its main caches."""
@@ -451,7 +454,7 @@ class WorkflowContractTest(unittest.TestCase):
                 # Wasm scopes the wrapper to three commands, never the gates.
                 for step in job["steps"]:
                     self.assertNotIn("RUSTC_WRAPPER", step.get("env", {}))
-                    if job_id != "wasm" or step.get("name") != "Build compiler and runtimes":
+                    if job_id != "wasm" or step.get("name") != WASM_BUILD_STEP:
                         self.assertNotIn("RUSTC_WRAPPER", step.get("run", ""))
                 self.assertNotIn("RUSTC_WRAPPER", env)
                 continue
@@ -468,7 +471,18 @@ class WorkflowContractTest(unittest.TestCase):
         restore = next(s["with"] for s in steps if s.get("id") == "wasm-cargo-cache")
         for key in [restore["key"], *restore["restore-keys"].splitlines()]:
             self.assertTrue(key.startswith("ci-wasm-v5-"), key)
-        build = next(s["run"] for s in steps if s.get("name") == "Build compiler and runtimes")
+        start, = [i for i, step in enumerate(steps) if step.get("name") == WASM_BUILD_STEP]
+        join, = [i for i, step in enumerate(steps) if step.get("name") == "Build compiler and runtimes"]
+        self.assertLess(start, join)
+        for step in (steps[start], steps[join]):
+            self.assertEqual(step["if"], "steps.wasm-paths.outputs.skip != 'true'")
+        collect = steps[join]["run"]
+        self.assertIn("for name in rust apt npm playwright", collect)
+        self.assertLess(collect.index('flock "$dir/lock"'), collect.index('cat "$dir/status"'))
+        self.assertLess(collect.index('[[ $status == 0 ]]'), collect.index('[[ $failed == 0 ]]'))
+        self.assertLess(collect.index('[[ $failed == 0 ]]'), collect.index("target/runtime/libbeamrt.a"))
+        build = steps[start]["run"]
+        self.assertIn('bash "$RUNNER_TEMP/wasm-start" rust', build)
         self.assertIn('incremental=(env CARGO_INCREMENTAL=1 RUSTC_WRAPPER="$GITHUB_WORKSPACE/scripts/'
                       + WRAPPER.name + '")', build)
         commands = [line for line in build.replace("\\\n", " ").splitlines()
@@ -477,8 +491,10 @@ class WorkflowContractTest(unittest.TestCase):
         for command in commands:
             self.assertIn('"${incremental[@]}"', command)
         self.assertLess(build.index("ci-prune-cargo-target.sh mark target wasm"), build.index('"${incremental[@]}"'))
-        save = next(s["run"] for s in steps if "ci-cargo-mtime.py save" in s.get("run", ""))
-        self.assertIn("ci-prune-cargo-target.sh prune target wasm", save)
+        record, = steps_with(steps, "ci-cargo-mtime.py save")
+        self.assertLess(join, record)
+        save = steps[record]["run"]
+        self.assertLess(save.index("ci-prune-cargo-target.sh prune target wasm"), save.index("ci-cargo-mtime.py save"))
 
     def test_prune_groups_every_cargo_cache(self) -> None:
         for wf, job_id, job, steps, r, _ in self.cargo_caches():

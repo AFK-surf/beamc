@@ -1,0 +1,1646 @@
+import BeamcProofs.RouteB.E2.RtStub
+import BeamcProofs.CertCheck.SegprodGcInline
+import BeamcProofs.CertCheck.SegprodTrace
+
+/-!
+# E2 T6, the cold stubs: the producer side (G7, T6a)
+
+`segprod::jcc` on a `Jcc cond L` whose target `L` is an out-of-line runtime stub (`stub_at` finds
+one, `segprod.rs` `stub_at` / `jcc`): one Float clobber step (`push_rt_clobbers`, keeping the
+stub's saved registers, or the argument registers for a stack growth), then one
+`Gc{stub.sp, roots, [], room}` step with no writes, then the segment end at `stub.back` or the walk
+going on at `stub.back`'s position. This file states what that arm produces:
+
+* `jcc_stub_gc`: the `Gc` step's kind exactly, its `room` the one `heap_room` computes on the
+  producer's register roles, and its `roots`:
+  - a stack growth (`stub.sp = NONE`): `gc_roots NONE` (`SegprodGcInline.gc_roots_args` at
+    offset 0);
+  - a safepoint: every root is a stub-saved register `Reg r` (`r ∈ stub.regs`) or one of the roots
+    `gc_roots stub.sp` builds (`SegprodGcInline.gc_roots_row`); every stub-saved register is a root.
+
+The machine side (the stub's saves → runtime call → restores as one `GcSite`, `e2_gcStubProd`,
+GCSITE-COLLECT-HOMEKEEP) is T6b.
+-/
+
+open Aeneas Aeneas.Std Result
+
+namespace BeamcProofs.CertCheck.SegprodGcStub
+
+open BeamcCore.CertCheck
+open BeamcProofs.Ssa (bind_eq_ok loop_ind vidx_ok push_ok add1_ok)
+open BeamcProofs.RouteB.E2
+open BeamcProofs.CertCheck.SegprodTrace (Ext push_rt_clobbers_ext push_step_ext link_ext)
+open BeamcProofs.CertCheck.SegprodGcInline (cast_usize_u32)
+
+/-- What the `jcc` stub arm leaves, with the `Gc` step's fields: the Float step `push_rt_clobbers`
+pushed (at the old length of `p.steps`) has `next` the returned `prev'`, a step of kind
+`Gc stub.sp roots [] room`, `room` what `heap_room` gives on `p`'s register roles. -/
+def StubGc (p p' : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction)
+    (pos : Std.Usize) (stub : mach_verify.segprod.Stub) (roots : alloc.vec.Vec opt_verify.seg.Loc)
+    (prev' : Std.U32) : Prop :=
+  ∃ q : Std.U32, q.val = p.steps.val.length ∧
+    (∃ st : opt_verify.seg.SymStep, p'.steps.val[q.val]? = some st ∧
+      st.kind = .Float ∧ st.next = prev') ∧
+    ∃ sg : opt_verify.seg.SymStep, p'.steps.val[prev'.val]? = some sg ∧
+      ∃ room, mach_verify.segprod.heap_room p mf pos stub = ok room ∧
+        sg.kind = .Gc stub.sp roots (alloc.vec.Vec.new _) room
+
+/-- `heap_room` reads only the producer's register roles. -/
+theorem heap_room_ri {p p1 : mach_verify.segprod.Prod} (hri : p1.ri = p.ri)
+    (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Std.Usize) (stub : mach_verify.segprod.Stub) :
+    mach_verify.segprod.heap_room p1 mf pos stub = mach_verify.segprod.heap_room p mf pos stub := by
+  unfold mach_verify.segprod.heap_room
+  rw [hri]
+
+theorem loc_clone (l : opt_verify.seg.Loc) : opt_verify.seg.Loc.Insts.CoreCloneClone.clone l = ok l := by
+  cases l <;> simp [opt_verify.seg.Loc.Insts.CoreCloneClone.clone, bind_ok, lift,
+    core.clone.impls.CloneU32.clone, core.clone.impls.CloneU8.clone]
+
+/-! ## The roots: the stub's registers, then the safepoint's other roots -/
+
+/-- `jcc`'s first loop: the stub's saved registers as `Reg` roots, in order. -/
+theorem jcc_loop0_spec {v : alloc.vec.Vec Std.U32} {y : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : mach_verify.segprod.jcc_loop0 v (alloc.vec.Vec.new _) 0#usize = ok y) :
+    y.val = v.val.map opt_verify.seg.Loc.Reg := by
+  unfold mach_verify.segprod.jcc_loop0 at h
+  refine loop_ind _ (fun x => v.val.length - x.2.val)
+    (fun x => x.1.val = (v.val.take x.2.val).map opt_verify.seg.Loc.Reg ∧ x.2.val ≤ v.val.length)
+    (fun y => y.val = v.val.map opt_verify.seg.Loc.Reg) ?_ _ _ ⟨by simp, by simp⟩ h
+  rintro ⟨rs, i⟩ ⟨hr, hi⟩
+  dsimp only at hr hi ⊢
+  unfold mach_verify.segprod.jcc_loop0.body
+  simp only [alloc.vec.Vec.len]
+  constructor
+  · intro y hy
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      simp at hy
+    · rename_i hn
+      have := Result.ok_injective hy
+      simp only [ControlFlow.done.injEq] at this
+      subst this
+      have : i.val = v.val.length := by
+        have : ¬ i.val < v.val.length := by simpa using hn
+        omega
+      rw [hr, this, List.take_length]
+  · intro x' hx
+    split at hx
+    · rename_i hlt
+      have hlt' : i.val < v.val.length := by simpa using hlt
+      obtain ⟨i2, h2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨_, rfl⟩ := vidx_ok _ _ _ h2
+      obtain ⟨r1, h4, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨i4, h5, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have := Result.ok_injective hx
+      simp only [ControlFlow.cont.injEq] at this
+      subst this
+      have e4 := add1_ok _ _ h5
+      refine ⟨⟨?_, by simp only; omega⟩, by simp only; omega⟩
+      simp only
+      rw [push_ok _ _ _ h4, hr, e4, List.take_succ_eq_append_getElem hlt', List.map_append]
+      rfl
+    · simp at hx
+
+/-- `has_u32 v x = ok false`: `x` is not in `v`. -/
+theorem has_u32_false {v : Slice Std.U32} {x : Std.U32}
+    (h : mach_verify.segprod.has_u32 v x = ok false) : x ∉ v.val := by
+  unfold mach_verify.segprod.has_u32 mach_verify.segprod.has_u32_loop at h
+  refine loop_ind _ (fun z => v.val.length - z.2.val)
+    (fun z => z.2.val ≤ v.val.length ∧ (z.1 = false → ∀ k (hk : k < z.2.val) (hk' : k < v.val.length),
+      v.val[k] ≠ x))
+    (fun z => z = false → x ∉ v.val) ?_ _ _ ⟨by simp, fun _ k hk => absurd hk (by simp)⟩ h rfl
+  rintro ⟨fd, i⟩ ⟨hi, hI⟩
+  dsimp only at hi hI ⊢
+  unfold mach_verify.segprod.has_u32_loop.body
+  constructor
+  · intro y hy
+    dsimp only at hy
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      simp at hy
+    · rename_i hn
+      have := Result.ok_injective hy
+      simp only [ControlFlow.done.injEq] at this
+      subst this
+      intro hf hm
+      obtain ⟨k, hk, hkx⟩ := List.getElem_of_mem hm
+      have : ¬ i.val < v.val.length := by simpa [Slice.len] using hn
+      exact hI hf k (by omega) hk hkx
+  · intro z' hz
+    dsimp only at hz
+    split at hz
+    · rename_i hlt
+      have hlt' : i.val < v.val.length := by simpa [Slice.len] using hlt
+      obtain ⟨y, hy, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      obtain ⟨_, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hy
+      obtain ⟨f1, hf1, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      obtain ⟨i3, hi3, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      have := Result.ok_injective hz
+      simp only [ControlFlow.cont.injEq] at this
+      subst this
+      have e3 := add1_ok _ _ hi3
+      refine ⟨⟨by simp only; omega, fun hf k hk hk' => ?_⟩, by simp only; omega⟩
+      dsimp only at hf hk
+      split at hf1
+      · cases Result.ok_injective hf1; simp at hf
+      · rename_i hne
+        cases Result.ok_injective hf1
+        by_cases hki : k = i.val
+        · subst hki; exact hne
+        · exact hI hf k (by omega) hk'
+    · simp at hz
+
+/-- `jcc`'s merge loop (the safepoint's roots after the stub's registers, without the registers
+already listed, without the save slots' own addresses `addrs` and without duplicates): every root
+it adds is one of `more` and not a save slot's, and it drops none of `rs`. -/
+theorem jcc_loop2_spec {v : alloc.vec.Vec Std.U32} {rs more y : alloc.vec.Vec opt_verify.seg.Loc}
+    {addrs : alloc.vec.Vec Std.U32}
+    (h : mach_verify.segprod.jcc_loop2 v rs more addrs 0#usize = ok y) :
+    (∀ l ∈ y.val, l ∈ rs.val ∨ (l ∈ more.val ∧ ∀ a w, l = .Mem a w → a ∉ addrs.val)) ∧
+      ∀ l ∈ rs.val, l ∈ y.val := by
+  unfold mach_verify.segprod.jcc_loop2 at h
+  refine loop_ind _ (fun x => more.val.length - x.2.val)
+    (fun x => (∀ l ∈ x.1.val, l ∈ rs.val ∨ (l ∈ more.val ∧ ∀ a w, l = .Mem a w → a ∉ addrs.val)) ∧
+      ∀ l ∈ rs.val, l ∈ x.1.val)
+    (fun y => (∀ l ∈ y.val, l ∈ rs.val ∨ (l ∈ more.val ∧ ∀ a w, l = .Mem a w → a ∉ addrs.val)) ∧
+      ∀ l ∈ rs.val, l ∈ y.val) ?_ _ _
+    ⟨fun l hl => .inl hl, fun l hl => hl⟩ h
+  rintro ⟨rs1, j⟩ ⟨hr, hk⟩
+  dsimp only at hr hk ⊢
+  unfold mach_verify.segprod.jcc_loop2.body
+  simp only [alloc.vec.Vec.len]
+  constructor
+  · intro y hy
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      split at hy
+      · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy; simp at hy
+      · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        simp at hy
+    · have := Result.ok_injective hy
+      simp only [ControlFlow.done.injEq] at this
+      subst this
+      exact ⟨hr, hk⟩
+  · intro x' hx
+    split at hx
+    · rename_i hlt
+      have hlt' : j.val < more.val.length := by simpa using hlt
+      obtain ⟨l, hl, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hl
+      obtain ⟨skip, hskip, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      split at hx
+      · obtain ⟨j1, h5, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        have := Result.ok_injective hx
+        simp only [ControlFlow.cont.injEq] at this
+        subst this
+        have e4 := add1_ok _ _ h5
+        exact ⟨⟨hr, hk⟩, by simp only; omega⟩
+      · rename_i hsk
+        obtain ⟨dup, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨rs2, hrs2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨j1, h5, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        have := Result.ok_injective hx
+        simp only [ControlFlow.cont.injEq] at this
+        subst this
+        have e4 := add1_ok _ _ h5
+        have notslot : ∀ a w, more.val[j.val] = .Mem a w → a ∉ addrs.val := by
+          intro a w hm
+          rw [hm] at hskip
+          simp only at hskip
+          have hf : skip = false := by simpa using hsk
+          subst hf
+          have := has_u32_false hskip
+          simpa using this
+        refine ⟨⟨?_, ?_⟩, by simp only; omega⟩
+        · split at hrs2
+          · cases Result.ok_injective hrs2; exact hr
+          · obtain ⟨l1, hl1, hrs2⟩ := (bind_eq_ok _ _ _).mp hrs2
+            obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hl1
+            obtain ⟨l2, hl2, hrs2⟩ := (bind_eq_ok _ _ _).mp hrs2
+            rw [loc_clone] at hl2
+            cases Result.ok_injective hl2
+            intro l hm
+            rw [push_ok _ _ _ hrs2] at hm
+            rcases List.mem_append.mp hm with hm | hm
+            · exact hr l hm
+            · rw [List.mem_singleton.mp hm]
+              exact .inr ⟨List.getElem_mem _, notslot⟩
+        · split at hrs2
+          · cases Result.ok_injective hrs2; exact hk
+          · obtain ⟨l1, -, hrs2⟩ := (bind_eq_ok _ _ _).mp hrs2
+            obtain ⟨l2, -, hrs2⟩ := (bind_eq_ok _ _ _).mp hrs2
+            intro l hm
+            rw [push_ok _ _ _ hrs2]
+            exact List.mem_append_left _ (hk l hm)
+    · simp at hx
+
+theorem jcc_loop3_eq : @mach_verify.segprod.jcc_loop3 = @mach_verify.segprod.jcc_loop0 := by
+  funext v rs i
+  unfold mach_verify.segprod.jcc_loop3 mach_verify.segprod.jcc_loop0
+  rfl
+
+theorem jcc_loop4_eq : @mach_verify.segprod.jcc_loop4 = @mach_verify.segprod.jcc_loop1 := by
+  funext ar s v sa q
+  unfold mach_verify.segprod.jcc_loop4 mach_verify.segprod.jcc_loop1
+  rfl
+
+theorem jcc_loop5_eq : @mach_verify.segprod.jcc_loop5 = @mach_verify.segprod.jcc_loop2 := by
+  funext v rs more sa j
+  unfold mach_verify.segprod.jcc_loop5 mach_verify.segprod.jcc_loop2
+  rfl
+
+set_option maxHeartbeats 1000000 in
+/-- The stub arm of `jcc` from `push_rt_clobbers` on (`RtStub.stub_tail` with the `Gc` step's
+fields kept): the `Gc` step is `Gc stub.sp roots [] room`, `room` from `heap_room` on `p`. -/
+theorem stub_tail_gc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {pos : Std.Usize} {stub : mach_verify.segprod.Stub} {first prev : Std.U32}
+    {s1 : Slice Std.U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {s : Std.I64}
+    {sub : alloc.vec.Vec mach_verify.segprod.Task} {o p' ar' first' prev' sub'}
+    (h : (do
+            let (r, p1, first1, prev1) ←
+              mach_verify.segprod.push_rt_clobbers p first prev s1
+            let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+            match cf with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              let room ← mach_verify.segprod.heap_room p1 mf pos stub
+              let (r1, p2) ←
+                mach_verify.segprod.push_step p1 (opt_verify.seg.StepKind.Gc
+                  stub.sp roots (alloc.vec.Vec.new opt_verify.seg.Loc) room)
+                  (alloc.vec.Vec.new opt_verify.seg.Write)
+              let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+              match cf1 with
+              | core.ops.control_flow.ControlFlow.Continue val =>
+                let (p3, first2) ←
+                  mach_verify.segprod.link p2 first1 prev1 val
+                let c ← mach_verify.segprod.cut_of p3 stub.back
+                if c != opt_verify.seg.NONE
+                then
+                  let (r2, p4) ← mach_verify.segprod.push_edge p3 mf c s
+                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                  match cf2 with
+                  | core.ops.control_flow.ControlFlow.Continue val1 =>
+                    let (p5, first3) ←
+                      mach_verify.segprod.link p4 first2 val val1
+                    ok (core.result.Result.Ok mach_verify.segprod.Op.Done, p5,
+                      ar1, first3, val, sub)
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r3 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                        residual
+                    ok (r3, p4, ar1, first2, val, sub)
+                else
+                  let «at» ← mach_verify.segprod.label_at p3 stub.back
+                  if «at» = mach_verify.segprod.NOPOS
+                  then
+                    ok (core.result.Result.Err
+                      mach_verify.segprod.ERR_MISSING_LABEL, p3, ar1, first2,
+                      val, sub)
+                  else
+                    ok (core.result.Result.Ok (mach_verify.segprod.Op.Goto
+                      «at»), p3, ar1, first2, val, sub)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r2 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                    residual
+                ok (r2, p2, ar1, first1, prev1, sub)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r1 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                  residual
+              ok (r1, p1, ar1, first1, prev1, sub)) =
+        ok (.Ok o, p', ar', first', prev', sub')) :
+    StubGc p p' mf pos stub roots prev' ∧ ar' = ar1 := by
+  obtain ⟨⟨r, p1, f1, q1⟩, hpr, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases branch_cases hcf with ⟨v, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+  · cases v
+    dsimp only at h
+    obtain ⟨room, hroom, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hroomp : mach_verify.segprod.heap_room p mf pos stub = ok room := by
+      rw [← heap_room_ri (push_rt_clobbers_ext hpr).rest.ri]; exact hroom
+    obtain ⟨⟨r1, p2⟩, hps, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
+    rcases branch_cases hcf1 with ⟨g, rfl, rfl⟩ | ⟨c1, rfl, rfl⟩
+    · dsimp only at h
+      obtain ⟨⟨p3, f3⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨st, h1, h2, h3⟩, sg, h4, h5⟩ := float_gc_pair hpr hps hl
+      obtain ⟨hq, -, st0, hst0, -⟩ := push_rt_clobbers_ok hpr
+      obtain ⟨-, hg, -, -⟩ := push_step_ok hps
+      have hqg : q1.val ≠ g.val := by
+        have := (List.getElem?_eq_some_iff.mp hst0).1
+        omega
+      obtain ⟨c, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · obtain ⟨⟨r2, p4⟩, hpe, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨cf2, hcf2, h⟩ := (bind_eq_ok _ _ _).mp h
+        rcases branch_cases hcf2 with ⟨e, rfl, rfl⟩ | ⟨c2, rfl, rfl⟩
+        · dsimp only at h
+          obtain ⟨⟨p5, f5⟩, hl2, h⟩ := (bind_eq_ok _ _ _).mp h
+          have e := Result.ok_injective h
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨-, rfl, rfl, -, rfl, -⟩ := e
+          have pre := push_end_prefix (push_edge_ok_end hpe)
+          refine ⟨⟨q1, hq, ⟨st, ?_, h2, h3⟩, ?_⟩, rfl⟩
+          · rw [link_ne hl2 _ hqg]; exact pre _ _ h1
+          · obtain ⟨sg', hsg', hk'⟩ := link_kind hl2 _ _ (pre _ _ h4)
+            exact ⟨sg', hsg', room, hroomp, by rw [hk', h5]⟩
+        · dsimp only at h
+          obtain ⟨r3, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨c', rfl⟩ := residual_err hr
+          simp at h
+      · obtain ⟨a, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · simp at h
+        · have e := Result.ok_injective h
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨-, rfl, rfl, -, rfl, -⟩ := e
+          exact ⟨⟨q1, hq, ⟨st, h1, h2, h3⟩, sg, h4, room, hroomp, h5⟩, rfl⟩
+    · dsimp only at h
+      obtain ⟨r2, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨c', rfl⟩ := residual_err hr
+      simp at h
+  · dsimp only at h
+    obtain ⟨r1, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨c', rfl⟩ := residual_err hr
+    simp at h
+
+/-- What the roots of the stub's `Gc` step are (`roots`, built in `ar` up to `ar'`): for a stack
+growth (`NONE`) `gc_roots NONE`; for a safepoint the stub's saved registers, all of them, and
+otherwise only roots `gc_roots stub.sp` built (in `ar1`) that are no save slot's address (`addrs`,
+the stub's slots `sp_node (s + off)` built from `ar1` to `ar'`): the stub overwrites its save slots,
+so no word is carried there (STUB-SLOT). -/
+def StubRoots (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction)
+    (ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena) (s : Std.I64) (stub : mach_verify.segprod.Stub)
+    (roots : alloc.vec.Vec opt_verify.seg.Loc) : Prop :=
+  (stub.sp = opt_verify.seg.NONE ∧
+      mach_verify.segprod.gc_roots p mf ar opt_verify.seg.NONE s = ok (roots, ar')) ∨
+  (stub.sp ≠ opt_verify.seg.NONE ∧ ∃ more ar1 addrs,
+    mach_verify.segprod.gc_roots p mf ar stub.sp s = ok (more, ar1) ∧
+    mach_verify.segprod.jcc_loop1 ar1 s stub.slots (alloc.vec.Vec.new _) 0#usize = ok (ar', addrs) ∧
+    (∀ l ∈ roots.val, (∃ r ∈ stub.regs.val, l = .Reg r) ∨
+      (l ∈ more.val ∧ ∀ a w, l = .Mem a w → a ∉ addrs.val)) ∧
+    ∀ r ∈ stub.regs.val, opt_verify.seg.Loc.Reg r ∈ roots.val)
+
+theorem stubRoots_of_loops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {s : Std.I64} {stub : mach_verify.segprod.Stub}
+    {rs more roots : alloc.vec.Vec opt_verify.seg.Loc} {addrs : alloc.vec.Vec Std.U32}
+    (hn : stub.sp ≠ opt_verify.seg.NONE)
+    (hrs : mach_verify.segprod.jcc_loop0 stub.regs (alloc.vec.Vec.new _) 0#usize = ok rs)
+    (hm : mach_verify.segprod.gc_roots p mf ar stub.sp s = ok (more, ar1))
+    (ha : mach_verify.segprod.jcc_loop1 ar1 s stub.slots (alloc.vec.Vec.new _) 0#usize = ok (ar', addrs))
+    (hro : mach_verify.segprod.jcc_loop2 stub.regs rs more addrs 0#usize = ok roots) :
+    StubRoots p mf ar ar' s stub roots := by
+  have e0 := jcc_loop0_spec hrs
+  obtain ⟨h1, h2⟩ := jcc_loop2_spec hro
+  refine .inr ⟨hn, more, ar1, addrs, hm, ha, fun l hl => ?_, fun r hr => h2 _ ?_⟩
+  · rcases h1 l hl with h | h
+    · rw [e0] at h
+      obtain ⟨r, hr, rfl⟩ := List.mem_map.mp h
+      exact .inl ⟨r, hr, rfl⟩
+    · exact .inr h
+  · rw [e0]; exact List.mem_map_of_mem hr
+
+/-- **Where a branch not taken goes on** (`falls_to`): the op right after `pos` is `Label l`, or
+`Jmp l` (left by tail merging). -/
+def GoesOnAt (ops : List beamc_core.mach.MachOp) (pos : Nat) (l : Std.U32) : Prop :=
+  ops[pos + 1]? = some (.Label l) ∨ ops[pos + 1]? = some (.Jmp l)
+
+theorem falls_to_true {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std.Usize} {l : Std.U32}
+    (h : mach_verify.segprod.falls_to mf pos l = ok true) : GoesOnAt mf.ops.val pos.val l := by
+  unfold mach_verify.segprod.falls_to at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have iv : i.val = pos.val + 1 := by
+    have := UScalar.add_equiv pos 1#usize; rw [hi] at this; simp at this; omega
+  try dsimp only at h
+  split at h
+  · obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hlt, rfl⟩ := vidx_ok _ _ _ hmo
+    have hget : mf.ops.val[pos.val + 1]? = some mf.ops.val[i.val] := by
+      rw [← iv]; exact List.getElem?_eq_getElem hlt
+    unfold GoesOnAt
+    rw [hget]
+    cases hm : mf.ops.val[i.val] <;> rw [hm] at h <;> (try (simp at h; done))
+    · rename_i x
+      have e := Result.ok_injective h
+      exact .inl (by rw [show x = l by simpa using e])
+    · rename_i x
+      have e := Result.ok_injective h
+      exact .inr (by rw [show x = l by simpa using e])
+  · simp at h
+
+set_option maxHeartbeats 3000000 in
+/-- **T6, the `jcc` stub arm** (`segprod.rs` `jcc`, `stub_at` finds a stub at `label`): when `jcc`
+returns `Ok`, a collecting stub has an in-range safepoint, the stub's slots passed `stub_slots_ok`
+(below the CSR save slots, and each safepoint slot root is a save slot or apart from all), the
+branch not taken goes on at `stub.back`, where the stub jumps back to (`GoesOnAt`, `falls_to`; at
+both exits of the arm), and the producer emitted one Float clobber step followed
+by `Gc{stub.sp, roots, [], room}` (`StubGc`), `room` from `heap_room` and `roots` as `StubRoots`
+says, the returned arena the one the roots were built in. -/
+theorem jcc_stub_gc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64}
+    {cond : beamc_core.mach.Cond} {label : Std.U32} {on_path : alloc.vec.Vec Std.U32}
+    {first prev : Std.U32} {sub : alloc.vec.Vec mach_verify.segprod.Task}
+    {stub : mach_verify.segprod.Stub} {o p' ar' first' prev' sub'}
+    (hst : mach_verify.segprod.stub_at p mf label = ok (some stub))
+    (h : mach_verify.segprod.jcc p mf ar pos s cond label on_path first prev sub =
+      ok (.Ok o, p', ar', first', prev', sub')) :
+    ∃ roots, StubGc p p' mf pos stub roots prev' ∧ StubRoots p mf ar ar' s stub roots ∧
+      mach_verify.segprod.stub_slots_ok mf stub = ok true ∧
+      (stub.collects = true → stub.sp ≠ opt_verify.seg.NONE ∧ stub.sp.val < mf.safepoints.val.length) ∧
+      GoesOnAt mf.ops.val pos.val stub.back := by
+  unfold mach_verify.segprod.jcc at h
+  obtain ⟨o0, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hst] at ho
+  cases Result.ok_injective ho
+  dsimp only at h
+  by_cases hn : stub.sp = opt_verify.seg.NONE
+  · by_cases hc : stub.collects = true
+    · rw [if_pos hc, if_pos hn] at h; simp at h
+    · rw [if_neg hc] at h
+      obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases b with
+      | false => simp at h
+      | true =>
+        simp only [↓reduceIte] at h
+        obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases b1
+        · simp at h
+        replace hb1 := falls_to_true hb1
+        simp only [↓reduceIte] at h
+        rw [if_pos hn] at h
+        obtain ⟨⟨roots, ar1⟩, hg, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨hs, rfl⟩ := stub_tail_gc h
+        exact ⟨roots, hs, .inl ⟨hn, hg⟩, hb, fun e => (hc e).elim, hb1⟩
+  · by_cases hc : stub.collects = true
+    · rw [if_pos hc, if_neg hn] at h
+      obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+      try dsimp only at h
+      split at h
+      · simp at h
+      · rename_i hlt
+        obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases b with
+        | false => simp at h
+        | true =>
+          simp only [↓reduceIte] at h
+          obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+          cases b1
+          · simp at h
+          replace hb1 := falls_to_true hb1
+          simp only [↓reduceIte] at h
+          try rw [if_neg hn] at h
+          obtain ⟨rs, hrs, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨more, ar1⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨ar2, addrs⟩, ha, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨roots, hro, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨hs, rfl⟩ := stub_tail_gc h
+          refine ⟨roots, hs, stubRoots_of_loops hn hrs hm ha hro, hb, fun _ => ⟨hn, ?_⟩, hb1⟩
+          have e' : i.val = stub.sp.val := by
+            have := (Result.ok_injective hi).symm
+            rw [this]; exact cast_usize_u32 stub.sp
+          have : ¬ i.val ≥ mf.safepoints.val.length := by
+            simpa [GE.ge, UScalar.le_equiv, alloc.vec.Vec.len] using hlt
+          omega
+    · rw [if_neg hc] at h
+      obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases b with
+      | false => simp at h
+      | true =>
+        simp only [↓reduceIte] at h
+        obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases b1
+        · simp at h
+        replace hb1 := falls_to_true hb1
+        simp only [↓reduceIte] at h
+        rw [if_neg hn] at h
+        obtain ⟨rs, hrs, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨more, ar1⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨ar2, addrs⟩, ha, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨roots, hro, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨hs, rfl⟩ := stub_tail_gc h
+        rw [jcc_loop3_eq] at hrs
+        rw [jcc_loop4_eq] at ha
+        rw [jcc_loop5_eq] at hro
+        exact ⟨roots, hs, stubRoots_of_loops hn hrs hm ha hro, hb, fun e => (hc e).elim, hb1⟩
+
+theorem cast_i64_val' (x : Std.I32) : (IScalar.cast .I64 x).val = x.val := by
+  rw [IScalar.cast_val_eq]
+  have h1 := BitVec.two_mul_toInt_lt (x := I32.bv x)
+  have h2 := BitVec.le_two_mul_toInt (x := I32.bv x)
+  have hv : x.val = (I32.bv x).toInt := rfl
+  simp only [IScalarTy.I64_numBits_eq, IScalarTy.I32_numBits_eq] at *
+  rw [hv, show Min.min 64 32 = 32 from rfl]
+  apply Int.bmod_eq_of_le <;> simp <;> omega
+
+/-! ## E2-ROOM: the room the stub's `Gc` step guarantees -/
+
+/-- **E2-ROOM, the producer side** (`segprod.rs` `heap_room`): a nonzero `room` comes only from a
+`GcAlloc` stub asking for `w` words (`alloc_words = some w`) behind the exact inline heap check
+`Lea t, [heap + off]; Load l, [ctx + lim]; CmpRR t, l; Jcc Ugt _` at `pos - 3 .. pos`, with `lim`
+the context's `HEAP_LIMIT` offset, `0 < off`, `off = 8 w` (`saturating_mul`, so with no saturation
+below `2^31`) and `room` the `u32` cast of the unchecked `8 w` (which did not overflow). -/
+theorem heap_room_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {pos : Std.Usize} {stub : mach_verify.segprod.Stub} {room : Std.U32}
+    (h : mach_verify.segprod.heap_room p mf pos stub = ok room) (hne : room ≠ 0#u32) :
+    ∃ w : Std.U64, stub.alloc_words = some w ∧ 3 ≤ pos.val ∧
+    ∃ (t l : Std.U8) (off lim : Std.I32) (lab : Std.U32),
+      mf.ops.val[pos.val - 3]? = some (.Lea t p.ri.heap off) ∧
+      mf.ops.val[pos.val - 2]? = some (.Load l p.ri.ctx lim) ∧
+      mf.ops.val[pos.val - 1]? = some (.CmpRR t l) ∧
+      mf.ops.val[pos.val]? = some (.Jcc .Ugt lab) ∧
+      lim.val = abi.CTX_OFF_HEAP_LIMIT.val ∧ 0 < off.val ∧
+      core.num.U64.saturating_mul w 8#u64 = ok (IScalar.hcast .U64 off) ∧
+      ∃ n : Std.U64, w * 8#u64 = ok n ∧ room = UScalar.cast .U32 n := by
+  unfold mach_verify.segprod.heap_room at h
+  split at h
+  · exact (hne (Result.ok_injective h).symm).elim
+  · rename_i w hw
+    split at h
+    · exact (hne (Result.ok_injective h).symm).elim
+    · rename_i hp
+      have hp3 : 3 ≤ pos.val := by
+        have : ¬ pos.val < 3 := by simpa using hp
+        omega
+      obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨ok1, hok, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases ok1 with
+      | false => exact (hne (Result.ok_injective h).symm).elim
+      | true =>
+        simp only [↓reduceIte] at h
+        obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hroom := Result.ok_injective h
+        have iv : i.val = pos.val - 3 := by
+          have := UScalar.sub_equiv pos 3#usize; rw [hi] at this; simp at this; omega
+        obtain ⟨hlt, rfl⟩ := vidx_ok _ _ _ hmo
+        cases hm : mf.ops.val[i.val] <;> rw [hm] at hok <;> (try (simp at hok; done))
+        rename_i t base off
+        obtain ⟨j, hj, hok⟩ := (bind_eq_ok _ _ _).mp hok
+        obtain ⟨mo1, hmo1, hok⟩ := (bind_eq_ok _ _ _).mp hok
+        obtain ⟨hlt1, rfl⟩ := vidx_ok _ _ _ hmo1
+        have jv : j.val = pos.val - 2 := by
+          have := UScalar.sub_equiv pos 2#usize; rw [hj] at this; simp at this; omega
+        cases hm1 : mf.ops.val[j.val] <;> rw [hm1] at hok <;> (try (simp at hok; done))
+        rename_i l c lim
+        obtain ⟨k, hk, hok⟩ := (bind_eq_ok _ _ _).mp hok
+        obtain ⟨mo2, hmo2, hok⟩ := (bind_eq_ok _ _ _).mp hok
+        obtain ⟨hlt2, rfl⟩ := vidx_ok _ _ _ hmo2
+        have kv : k.val = pos.val - 1 := by
+          have := UScalar.sub_equiv pos 1#usize; rw [hk] at this; simp at this; omega
+        cases hm2 : mf.ops.val[k.val] <;> rw [hm2] at hok <;> (try (simp at hok; done))
+        rename_i a b
+        obtain ⟨mo3, hmo3, hok⟩ := (bind_eq_ok _ _ _).mp hok
+        obtain ⟨hlt3, rfl⟩ := vidx_ok _ _ _ hmo3
+        cases hm3 : mf.ops.val[pos.val] <;> rw [hm3] at hok <;> (try (simp at hok; done))
+        rename_i c1 lab
+        cases c1 <;> (try (simp at hok; done))
+        simp only [↓reduceIte] at hok
+        split at hok
+        · rename_i hb
+          split at hok
+          · rename_i hc
+            obtain ⟨i3, hi3, hok⟩ := (bind_eq_ok _ _ _).mp hok
+            obtain ⟨i4, hi4, hok⟩ := (bind_eq_ok _ _ _).mp hok
+            split at hok
+            · rename_i hl
+              split at hok
+              · rename_i ha
+                split at hok
+                · rename_i hbl
+                  split at hok
+                  · rename_i hoff
+                    obtain ⟨i5, hi5, hok⟩ := (bind_eq_ok _ _ _).mp hok
+                    obtain ⟨i6, hi6, hok⟩ := (bind_eq_ok _ _ _).mp hok
+                    have he : i5 = i6 := by simpa using hok
+                    subst hb hc ha hbl
+                    refine ⟨w, hw, hp3, a, b, off, lim, lab, ?_, ?_, ?_, ?_, ?_, ?_, ?_, i1, hi1, hroom.symm⟩
+                    · rw [← iv, List.getElem?_eq_getElem hlt, hm]
+                    · rw [← jv, List.getElem?_eq_getElem hlt1, hm1]
+                    · rw [← kv, List.getElem?_eq_getElem hlt2, hm2]
+                    · rw [List.getElem?_eq_getElem hlt3, hm3]
+                    · have e3 : i3 = IScalar.cast .I64 lim := by simpa [lift] using hi3.symm
+                      have e4 : i4 = IScalar.cast .I64 abi.CTX_OFF_HEAP_LIMIT := by
+                        simpa [lift] using hi4.symm
+                      have := congrArg (fun x : Std.I64 => x.val) hl
+                      simp only [e3, e4, cast_i64_val'] at this
+                      exact this
+                    · scalar_tac
+                    · have e5 : i5 = IScalar.hcast .U64 off := by simpa [lift] using hi5.symm
+                      rw [hi6, ← he, e5]
+                  · simp at hok
+                · simp at hok
+              · simp at hok
+            · simp at hok
+          · simp at hok
+        · simp at hok
+
+/-! ## The stub scan, one op at a time -/
+
+/-- The fields of the stub scan an op leaves alone: all but `i`, `steps` and `ok`, as a record. -/
+structure ScanKeep (sc sc' : mach_verify.segprod.StubScan) : Prop where
+  hopped : sc'.hopped = sc.hopped
+  called : sc'.called = sc.called
+  gc_alloc : sc'.gc_alloc = sc.gc_alloc
+  collects : sc'.collects = sc.collects
+  has_words : sc'.has_words = sc.has_words
+  words : sc'.words = sc.words
+  sp : sc'.sp = sc.sp
+  back : sc'.back = sc.back
+  saves : sc'.saves = sc.saves
+  loads : sc'.loads = sc.loads
+
+/-- **What one accepted op of the stub scan is** (`segprod.rs` `stub_scan_op`), `sc → sc'`: before the
+runtime call (`called = false`) a non-cut `Label`, a move into an argument register (`MovRI` into
+the second one records the words a `GcAlloc` asks for; either sets `moved`), or a save
+`Store r, [sp + off]` with the slot inside the frame and no argument move before it (`moved = false`); the call itself, `CallRt Yield | GcAlloc` (its safepoint) or `GrowStack`
+(`NONE`); after it a non-cut `Label`, a restore `Load r, [sp + off]`, or `Jmp`: into another stub's
+shared restore tail once (no restore yet, a non-cut label with a position: the scan goes on after
+that label) or back to `label` (`back`). Every other op is refused. -/
+def ScanOp (p : mach_verify.segprod.Prod) (frame : Std.I64) (op : beamc_core.mach.MachOp)
+    (sc sc' : mach_verify.segprod.StubScan) : Prop :=
+  match op with
+  | .Label x => mach_verify.segprod.cut_of p x = ok opt_verify.seg.NONE ∧ ScanKeep sc sc' ∧
+      sc'.i.val = sc.i.val + 1 ∧ sc'.moved = sc.moved
+  | .MovRR dst _ => sc.called = false ∧ mach_verify.segprod.is_arg_reg p dst = ok true ∧
+      ScanKeep sc sc' ∧ sc'.i.val = sc.i.val + 1 ∧ sc'.moved = true
+  | .MovRI dst imm => sc.called = false ∧ mach_verify.segprod.is_arg_reg p dst = ok true ∧
+      (∃ a1, p.ri.args.val[1]? = some a1 ∧
+        (dst = a1 → sc'.has_words = true ∧ sc'.words = imm) ∧
+        (dst ≠ a1 → sc'.has_words = sc.has_words ∧ sc'.words = sc.words)) ∧
+      sc'.hopped = sc.hopped ∧ sc'.called = sc.called ∧ sc'.gc_alloc = sc.gc_alloc ∧
+      sc'.collects = sc.collects ∧ sc'.sp = sc.sp ∧ sc'.back = sc.back ∧
+      sc'.saves = sc.saves ∧ sc'.loads = sc.loads ∧ sc'.i.val = sc.i.val + 1 ∧ sc'.moved = true
+  | .Store src base off => sc.called = false ∧ base = p.ri.sp ∧ 0 ≤ off.val ∧
+      off.val + 8 ≤ frame.val ∧
+      sc'.saves.val = sc.saves.val ++ [(UScalar.cast .U32 src, off)] ∧
+      sc'.hopped = sc.hopped ∧ sc'.called = sc.called ∧ sc'.gc_alloc = sc.gc_alloc ∧
+      sc'.collects = sc.collects ∧ sc'.has_words = sc.has_words ∧ sc'.words = sc.words ∧
+      sc'.sp = sc.sp ∧ sc'.back = sc.back ∧ sc'.loads = sc.loads ∧ sc'.i.val = sc.i.val + 1 ∧
+      sc.moved = false ∧ sc'.moved = sc.moved
+  | .Load dst base off => sc.called = true ∧ base = p.ri.sp ∧
+      sc'.loads.val = sc.loads.val ++ [(UScalar.cast .U32 dst, off)] ∧
+      sc'.hopped = sc.hopped ∧ sc'.called = sc.called ∧ sc'.gc_alloc = sc.gc_alloc ∧
+      sc'.collects = sc.collects ∧ sc'.has_words = sc.has_words ∧ sc'.words = sc.words ∧
+      sc'.sp = sc.sp ∧ sc'.back = sc.back ∧ sc'.saves = sc.saves ∧ sc'.i.val = sc.i.val + 1 ∧
+      sc'.moved = sc.moved
+  | .CallRt sym safepoint => sc.called = false ∧
+      (mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq sym .Yield = ok true ∨
+        mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq sym .GcAlloc = ok true) ∧ sc'.called = true ∧
+      mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq sym .GcAlloc = ok sc'.gc_alloc ∧
+      sc'.collects = true ∧ sc'.sp = safepoint ∧
+      sc'.hopped = sc.hopped ∧ sc'.has_words = sc.has_words ∧ sc'.words = sc.words ∧
+      sc'.back = sc.back ∧ sc'.saves = sc.saves ∧ sc'.loads = sc.loads ∧ sc'.i.val = sc.i.val + 1 ∧
+      sc'.moved = sc.moved
+  | .GrowStack _ => sc.called = false ∧ sc'.called = true ∧ sc'.sp = opt_verify.seg.NONE ∧
+      sc'.hopped = sc.hopped ∧ sc'.gc_alloc = sc.gc_alloc ∧ sc'.collects = sc.collects ∧
+      sc'.has_words = sc.has_words ∧ sc'.words = sc.words ∧
+      sc'.back = sc.back ∧ sc'.saves = sc.saves ∧ sc'.loads = sc.loads ∧ sc'.i.val = sc.i.val + 1 ∧
+      sc'.moved = sc.moved
+  | .Jmp label => sc.called = true ∧ sc'.moved = sc.moved ∧
+      sc'.called = sc.called ∧ sc'.gc_alloc = sc.gc_alloc ∧ sc'.collects = sc.collects ∧
+      sc'.has_words = sc.has_words ∧ sc'.words = sc.words ∧ sc'.sp = sc.sp ∧
+      sc'.saves = sc.saves ∧ sc'.loads = sc.loads ∧
+      ((sc.hopped = false ∧ sc.loads.val = [] ∧
+          mach_verify.segprod.cut_of p label = ok opt_verify.seg.NONE ∧
+          ∃ tgt, mach_verify.segprod.label_at p label = ok tgt ∧ tgt ≠ mach_verify.segprod.NOPOS ∧
+            sc'.i.val = tgt.val + 1 ∧ sc'.hopped = true ∧ sc'.back = sc.back) ∨
+        (sc'.i.val = sc.i.val + 1 ∧ sc'.hopped = sc.hopped ∧ sc'.back = label))
+  | _ => False
+
+
+theorem vec_is_empty {α} (v : alloc.vec.Vec α) {b : Bool} (h : alloc.vec.Vec.is_empty v = ok b)
+    (hb : b = true) : v.val = [] := by
+  subst hb
+  simp [alloc.vec.Vec.is_empty] at h
+  exact List.eq_nil_of_length_eq_zero (by simpa using h)
+
+set_option maxHeartbeats 3000000 in
+/-- **One op of the stub scan** that leaves it accepting (`ok`): the op is
+in range, one more step is counted, and the op is one `ScanOp` allows (the scan's loop calls it
+only on an accepting scan). -/
+theorem stub_scan_op_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {frame : Std.I64} {sc sc' : mach_verify.segprod.StubScan}
+    (h : mach_verify.segprod.stub_scan_op p mf frame sc = ok sc') (hok : sc'.ok = true) :
+    sc'.steps.val = sc.steps.val + 1 ∧
+      ∃ op, mf.ops.val[sc.i.val]? = some op ∧ ScanOp p frame op sc sc' := by
+  unfold mach_verify.segprod.stub_scan_op at h
+  obtain ⟨st, hst, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨op, hop, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [clone_op] at hop
+  cases Result.ok_injective hop
+  obtain ⟨hlt, rfl⟩ := vidx_ok _ _ _ hmo
+  obtain ⟨⟨i1, b, b1, b2, b3, b4, b5, b6, i2, i3, i4, v, v1⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases Result.ok_injective h
+  have e5 := add1_ok _ _ hi5
+  have est : st.val = sc.steps.val + 1 := by
+    have := UScalar.add_equiv sc.steps 1#u32; rw [hst] at this; simp at this; omega
+  simp only at hok
+  subst hok
+  refine ⟨est, _, List.getElem?_eq_getElem hlt, ?_⟩
+  · generalize mf.ops.val[sc.i.val] = op at hm ⊢
+    have e1 : i5.val = i1.val + 1 := e5
+    clear e5 hi5 hst hmo
+    cases op with
+    | Label x =>
+      obtain ⟨c, hc, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      obtain ⟨b6, hb6, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      have hm := Result.ok_injective hm
+      simp only [Prod.mk.injEq] at hm
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hm
+      split at hb6
+      · simp at hb6
+      · rename_i hne
+        have : c = opt_verify.seg.NONE := UScalar.eq_of_val_eq (by simpa [bne_iff_ne] using hne)
+        subst this
+        exact ⟨hc, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, e1, rfl⟩
+    | MovRR dst src =>
+      obtain ⟨b6, hb6, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      have hm := Result.ok_injective hm
+      simp only [Prod.mk.injEq] at hm
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hm
+      split at hb6
+      · simp at hb6
+      · rename_i hc
+        obtain ⟨b7, hb7, hb6⟩ := (bind_eq_ok _ _ _).mp hb6
+        split at hb6
+        · rename_i h7
+          subst h7
+          exact ⟨by simpa using hc, hb7, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, e1, rfl⟩
+        · simp at hb6
+    | MovRI dst imm =>
+      obtain ⟨b6, hb6, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      obtain ⟨a1, ha1, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      obtain ⟨⟨b7, i6⟩, hb7, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      have hm := Result.ok_injective hm
+      simp only [Prod.mk.injEq] at hm
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hm
+      obtain ⟨hl1, rfl⟩ := vidx_ok _ _ _ ha1
+      split at hb6
+      · simp at hb6
+      · rename_i hc
+        obtain ⟨b8, hb8, hb6⟩ := (bind_eq_ok _ _ _).mp hb6
+        split at hb6
+        · rename_i h8
+          subst h8
+          refine ⟨by simpa using hc, hb8, ⟨_, List.getElem?_eq_getElem hl1, fun e => ?_, fun e => ?_⟩,
+            rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, e1, rfl⟩
+          · rw [if_pos e] at hb7
+            have := Result.ok_injective hb7
+            simp only [Prod.mk.injEq] at this
+            try exact ⟨this.1.symm, this.2.symm⟩
+          · rw [if_neg e] at hb7
+            have := Result.ok_injective hb7
+            simp only [Prod.mk.injEq] at this
+            try exact ⟨this.1.symm, this.2.symm⟩
+        · simp at hb6
+    | Load dst base off =>
+      obtain ⟨⟨b6, v2⟩, hb6, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      have hm := Result.ok_injective hm
+      simp only [Prod.mk.injEq] at hm
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hm
+      split at hb6
+      · rename_i hc
+        split at hb6
+        · simp at hb6
+        · rename_i hb
+          obtain ⟨i6, hi6, hb6⟩ := (bind_eq_ok _ _ _).mp hb6
+          obtain ⟨v3, hv3, hb6⟩ := (bind_eq_ok _ _ _).mp hb6
+          have e := Result.ok_injective hb6
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨-, rfl⟩ := e
+          have e6 : i6 = UScalar.cast .U32 dst := by simpa [lift] using hi6.symm
+          subst e6
+          exact ⟨hc, UScalar.eq_of_val_eq (by simpa [bne_iff_ne] using hb), push_ok _ _ _ hv3, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+            rfl, e1, rfl⟩
+      · simp at hb6
+    | Store src base off =>
+      obtain ⟨i6, hi6, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      obtain ⟨inf, hinf, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      obtain ⟨⟨b6, v2⟩, hb6, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      have hm := Result.ok_injective hm
+      simp only [Prod.mk.injEq] at hm
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hm
+      have e6 : i6 = IScalar.cast .I64 off := by simpa [lift] using hi6.symm
+      subst e6
+      split at hb6
+      · simp at hb6
+      · rename_i hc
+        split at hb6
+        · simp at hb6
+        · rename_i hmv
+          split at hb6
+          · simp at hb6
+          · rename_i hb
+            split at hb6
+            · rename_i hin
+              subst hin
+              obtain ⟨i7, hi7, hb6⟩ := (bind_eq_ok _ _ _).mp hb6
+              obtain ⟨v3, hv3, hb6⟩ := (bind_eq_ok _ _ _).mp hb6
+              have e := Result.ok_injective hb6
+              simp only [Prod.mk.injEq] at e
+              obtain ⟨-, rfl⟩ := e
+              have e7 : i7 = UScalar.cast .U32 src := by simpa [lift] using hi7.symm
+              subst e7
+              split at hinf
+              · rename_i hge
+                obtain ⟨i8, hi8, hinf1⟩ := (bind_eq_ok _ _ _).mp hinf
+                obtain ⟨i9, hi9, hinf2⟩ := (bind_eq_ok _ _ _).mp hinf1
+                have hle : i9.val ≤ frame.val := by simpa using hinf2
+                have e8 : i8 = IScalar.cast .I64 off := by simpa [lift] using hi8.symm
+                subst e8
+                have c0 := cast_i64_val' off
+                have a9 := IScalar.add_equiv (IScalar.cast .I64 off) 8#i64
+                rw [hi9] at a9
+                try simp only at a9
+                refine ⟨by simpa using hc, UScalar.eq_of_val_eq (by simpa [bne_iff_ne] using hb), ?_, ?_,
+                  push_ok _ _ _ hv3,
+                  rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, e1, by simpa using hmv, rfl⟩
+                · have : (0 : Int) ≤ (IScalar.cast .I64 off).val := by scalar_tac
+                  omega
+                · have : i9.val = (IScalar.cast .I64 off).val + 8 := by
+                    have := a9.2.1; simpa using this
+                  omega
+              · simp at hinf
+            · simp at hb6
+    | CallRt sym safepoint =>
+      obtain ⟨b6, hb6, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      obtain ⟨rt, hrt, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      obtain ⟨⟨b7, b8, b9, b10, i6⟩, hb7, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      have hm := Result.ok_injective hm
+      simp only [Prod.mk.injEq] at hm
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hm
+      split at hb7
+      · simp at hb7
+      · rename_i hc
+        split at hb7
+        · rename_i hrt1
+          obtain ⟨b11, hb11, hb7⟩ := (bind_eq_ok _ _ _).mp hb7
+          obtain ⟨b12, hb12, hb7⟩ := (bind_eq_ok _ _ _).mp hb7
+          have e := Result.ok_injective hb7
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨-, rfl, rfl, rfl, rfl⟩ := e
+          cases b6 with
+          | true =>
+            simp only [↓reduceIte] at hb12
+            cases Result.ok_injective hb12
+            exact ⟨by simpa using hc, .inl hb6, rfl, hb11, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, e1, rfl⟩
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hb12 hrt
+            cases Result.ok_injective hb12
+            rw [hrt1] at hrt
+            rw [hrt] at hb11
+            cases Result.ok_injective hb11
+            exact ⟨by simpa using hc, .inr hrt, rfl, hrt, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, e1, rfl⟩
+        · simp at hb7
+    | GrowStack fr =>
+      obtain ⟨⟨b6, b7, i6⟩, hb6, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      have hm := Result.ok_injective hm
+      simp only [Prod.mk.injEq] at hm
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hm
+      split at hb6
+      · simp at hb6
+      · rename_i hc
+        have e := Result.ok_injective hb6
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, rfl, rfl⟩ := e
+        exact ⟨by simpa using hc, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, e1, rfl⟩
+    | Jmp label =>
+      obtain ⟨tgt, htgt, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      obtain ⟨⟨i6, b6, b7, i7⟩, hj, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      have hm := Result.ok_injective hm
+      simp only [Prod.mk.injEq] at hm
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hm
+      split at hj
+      · rename_i hc
+        obtain ⟨⟨i8, b8, i9⟩, hh, hj⟩ := (bind_eq_ok _ _ _).mp hj
+        have e := Result.ok_injective hj
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -, rfl⟩ := e
+        refine ⟨hc, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
+        split at hh
+        · have e := Result.ok_injective hh
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl, rfl⟩ := e
+          exact .inr ⟨e1, rfl, rfl⟩
+        · rename_i hhop
+          obtain ⟨b9, hb9, hh⟩ := (bind_eq_ok _ _ _).mp hh
+          split at hh
+          · rename_i hb9t
+            obtain ⟨c9, hc9, hh⟩ := (bind_eq_ok _ _ _).mp hh
+            split at hh
+            · rename_i hcn
+              split at hh
+              · rename_i htn
+                have e := Result.ok_injective hh
+                simp only [Prod.mk.injEq] at e
+                obtain ⟨rfl, rfl, rfl⟩ := e
+                subst hcn
+                exact .inl ⟨by simpa using hhop, vec_is_empty _ hb9 hb9t, hc9, tgt, htgt,
+                  by simpa [bne_iff_ne] using htn, e1, rfl, rfl⟩
+              · have e := Result.ok_injective hh
+                simp only [Prod.mk.injEq] at e
+                obtain ⟨rfl, rfl, rfl⟩ := e
+                exact .inr ⟨e1, rfl, rfl⟩
+            · have e := Result.ok_injective hh
+              simp only [Prod.mk.injEq] at e
+              obtain ⟨rfl, rfl, rfl⟩ := e
+              exact .inr ⟨e1, rfl, rfl⟩
+          · have e := Result.ok_injective hh
+            simp only [Prod.mk.injEq] at e
+            obtain ⟨rfl, rfl, rfl⟩ := e
+            exact .inr ⟨e1, rfl, rfl⟩
+      · simp at hj
+    | _ =>
+      have hm := Result.ok_injective hm
+      simp only [Prod.mk.injEq] at hm
+      simp at hm
+
+/-- Every op of the stub scan counts one step. -/
+theorem stub_scan_op_steps {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {frame : Std.I64} {sc sc' : mach_verify.segprod.StubScan}
+    (h : mach_verify.segprod.stub_scan_op p mf frame sc = ok sc') :
+    sc'.steps.val = sc.steps.val + 1 := by
+  unfold mach_verify.segprod.stub_scan_op at h
+  obtain ⟨st, hst, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases Result.ok_injective h
+  show st.val = sc.steps.val + 1
+  have := UScalar.add_equiv sc.steps 1#u32; rw [hst] at this; simp at this; omega
+
+/-! ## The stub scan, the whole run -/
+
+/-- One accepted step of the stub scan: the scan has not reached its `Jmp back` yet and the op at
+`sc.i` is one `ScanOp` allows. -/
+def ScanStep (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction)
+    (frame : Std.I64) (sc sc' : mach_verify.segprod.StubScan) : Prop :=
+  sc.back = opt_verify.seg.NONE ∧ ∃ op, mf.ops.val[sc.i.val]? = some op ∧ ScanOp p frame op sc sc'
+
+/-- **The stub scan's loop** (`stub_at`'s `while`): when it ends accepting (`ok`), the state it
+ends in was reached from the start by accepted steps (`ScanStep`), and the loop's results are that
+state's fields. -/
+theorem stub_at_loop0_run {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {frame : Std.I64} {sc0 : mach_verify.segprod.StubScan}
+    {ok1 gc_alloc collects hw : Bool} {words : Std.U64} {sp back : Std.U32}
+    {saves loads : alloc.vec.Vec (Std.U32 × Std.I32)}
+    (h : mach_verify.segprod.stub_at_loop0 p.ri p.label_pos p.cut_of p.frame p.steps p.ends
+      p.resolved p.resolver_pos p.last_callind p.exc_branches mf frame sc0 =
+        ok (ok1, gc_alloc, collects, hw, words, sp, back, saves, loads))
+    (hok : ok1 = true) :
+    ∃ sc, Relation.ReflTransGen (ScanStep p mf frame) sc0 sc ∧ sc.ok = true ∧
+      sc.gc_alloc = gc_alloc ∧ sc.collects = collects ∧ sc.has_words = hw ∧ sc.words = words ∧
+      sc.sp = sp ∧ sc.back = back ∧ sc.saves = saves ∧ sc.loads = loads := by
+  unfold mach_verify.segprod.stub_at_loop0 at h
+  refine loop_ind _ (fun x => 64 - x.steps.val)
+    (fun x => x.ok = true → Relation.ReflTransGen (ScanStep p mf frame) sc0 x)
+    (fun y => y.1 = true → ∃ sc, Relation.ReflTransGen (ScanStep p mf frame) sc0 sc ∧ sc.ok = true ∧
+      sc.gc_alloc = y.2.1 ∧ sc.collects = y.2.2.1 ∧ sc.has_words = y.2.2.2.1 ∧
+      sc.words = y.2.2.2.2.1 ∧ sc.sp = y.2.2.2.2.2.1 ∧ sc.back = y.2.2.2.2.2.2.1 ∧
+      sc.saves = y.2.2.2.2.2.2.2.1 ∧ sc.loads = y.2.2.2.2.2.2.2.2) ?_ _ _
+    (fun _ => Relation.ReflTransGen.refl) h hok
+  intro x hx
+  unfold mach_verify.segprod.stub_at_loop0.body
+  simp only [alloc.vec.Vec.len]
+  constructor
+  · intro y hy
+    split at hy <;> (try split at hy) <;> (try split at hy) <;> (try split at hy) <;> first
+      | (obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy; simp at hy)
+      | (have e := Result.ok_injective hy
+         simp only [ControlFlow.done.injEq] at e
+         subst e
+         intro hy1
+         exact ⟨x, hx hy1, hy1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+  · intro x' hx'
+    split at hx'
+    · rename_i hxo
+      split at hx'
+      · rename_i hb
+        split at hx'
+        · split at hx'
+          · rename_i hs
+            obtain ⟨sc1, hsc1, hx'⟩ := (bind_eq_ok _ _ _).mp hx'
+            have := Result.ok_injective hx'
+            simp only [ControlFlow.cont.injEq] at this
+            subst this
+            have hs' : x.steps.val < 64 := by simpa using hs
+            refine ⟨fun hok' => ?_, ?_⟩
+            · obtain ⟨-, op, hop, hso⟩ := stub_scan_op_ok hsc1 hok'
+              exact Relation.ReflTransGen.tail (hx hxo) ⟨hb, op, hop, hso⟩
+            · have := stub_scan_op_steps hsc1
+              omega
+          · simp at hx'
+        · simp at hx'
+      · simp at hx'
+    · simp at hx'
+
+/-! ## The saves and the restores -/
+
+/-- `PartialEq` on `(u32, i32)` is equality. -/
+theorem pair_eq_i32 {p q : Std.U32 × Std.I32} {b : Bool}
+    (h : Pair.Insts.CoreCmpPartialEqPair.eq core.cmp.PartialEqU32 core.cmp.PartialEqI32 p q = ok b) :
+    b = true → p = q := by
+  intro hb
+  subst hb
+  unfold Pair.Insts.CoreCmpPartialEqPair.eq at h
+  obtain ⟨f, hf, h⟩ := (bind_eq_ok _ _ _).mp h
+  simp only [core.cmp.PartialEqU32, liftFun2] at hf
+  split at h
+  · simp only [core.cmp.PartialEqI32, liftFun2] at h
+    have e1 := Result.ok_injective hf
+    have e2 := Result.ok_injective h
+    obtain ⟨p1, p2⟩ := p
+    obtain ⟨q1, q2⟩ := q
+    simp_all
+  · simp at h
+
+/-- `stub_at`'s inner matching loop for save `s`: either it marks one restore `k` not used yet
+with the same register and slot (`hit`), or it changes nothing. -/
+theorem stub_at_loop2_loop0_spec {saves loads : alloc.vec.Vec (Std.U32 × Std.I32)}
+    {used u' : alloc.vec.Vec Bool} {s : Std.Usize} {hit : Bool}
+    (h : mach_verify.segprod.stub_at_loop2_loop0 saves loads used s false 0#usize = ok (u', hit)) :
+    (hit = true → ∃ k, ∃ hk : k < used.val.length, used.val[k] = false ∧
+      loads.val[k]? = saves.val[s.val]? ∧ u'.val = used.val.set k true) ∧
+    (hit = false → u' = used) := by
+  unfold mach_verify.segprod.stub_at_loop2_loop0 at h
+  refine loop_ind _ (fun x => loads.val.length - x.2.2.val)
+    (fun x => (x.2.1 = true → ∃ k, ∃ hk : k < used.val.length, used.val[k] = false ∧
+      loads.val[k]? = saves.val[s.val]? ∧ x.1.val = used.val.set k true) ∧
+      (x.2.1 = false → x.1 = used))
+    (fun y => (y.2 = true → ∃ k, ∃ hk : k < used.val.length, used.val[k] = false ∧
+      loads.val[k]? = saves.val[s.val]? ∧ y.1.val = used.val.set k true) ∧
+      (y.2 = false → y.1 = used)) ?_ _ _ ⟨by simp, fun _ => rfl⟩ h
+  rintro ⟨u, ht, t⟩ ⟨h1, h2⟩
+  dsimp only at h1 h2 ⊢
+  unfold mach_verify.segprod.stub_at_loop2_loop0.body
+  simp only [alloc.vec.Vec.len]
+  constructor
+  · intro y hy
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      simp at hy
+    · have := Result.ok_injective hy
+      simp only [ControlFlow.done.injEq] at this
+      subst this
+      exact ⟨h1, h2⟩
+  · intro x' hx
+    split at hx
+    · rename_i hlt
+      obtain ⟨⟨u1, hit1⟩, hu1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨t1, ht1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have := Result.ok_injective hx
+      simp only [ControlFlow.cont.injEq] at this
+      subst this
+      have e1 := add1_ok _ _ ht1
+      have hlt' : t.val < loads.val.length := by simpa using hlt
+      refine ⟨?_, by simp only; omega⟩
+      dsimp only
+      split at hu1
+      · rename_i hh
+        cases Result.ok_injective hu1
+        exact ⟨h1, h2⟩
+      · rename_i hh
+        have hh' : ht = false := by simpa using hh
+        have eu := h2 hh'
+        subst eu
+        obtain ⟨b, hb, hu1⟩ := (bind_eq_ok _ _ _).mp hu1
+        obtain ⟨hbl, rfl⟩ := vidx_ok _ _ _ hb
+        split at hu1
+        · cases Result.ok_injective hu1
+          exact ⟨fun e => (hh (by simpa using e)).elim, fun _ => rfl⟩
+        · rename_i hbf
+          obtain ⟨q, hq, hu1⟩ := (bind_eq_ok _ _ _).mp hu1
+          obtain ⟨hql, rfl⟩ := vidx_ok _ _ _ hq
+          obtain ⟨q1, hq1, hu1⟩ := (bind_eq_ok _ _ _).mp hu1
+          obtain ⟨hq1l, rfl⟩ := vidx_ok _ _ _ hq1
+          obtain ⟨b1, hb1, hu1⟩ := (bind_eq_ok _ _ _).mp hu1
+          split at hu1
+          · rename_i hb1t
+            have heq := pair_eq_i32 hb1 hb1t
+            obtain ⟨⟨z, back⟩, hz, hu1⟩ := (bind_eq_ok _ _ _).mp hu1
+            obtain ⟨hzl, -, hset⟩ := BeamcProofs.CertCheck.SegprodTrace.index_mut_elem hz
+            have e := Result.ok_injective hu1
+            simp only [Prod.mk.injEq] at e
+            obtain ⟨rfl, rfl⟩ := e
+            refine ⟨fun _ => ⟨t.val, hzl, by simpa using hbf, ?_, hset true⟩, fun e => by simp at e⟩
+            rw [List.getElem?_eq_getElem hql, List.getElem?_eq_getElem hq1l, heq]
+          · cases Result.ok_injective hu1
+            exact ⟨fun e => (hh (by simpa using e)).elim, fun _ => rfl⟩
+    · simp at hx
+
+theorem count_set_true {l : List Bool} {k : Nat} (hk : k < l.length) (hf : l[k] = false) :
+    (l.set k true).count true = l.count true + 1 := by
+  induction l generalizing k with
+  | nil => simp at hk
+  | cons a l ih =>
+    cases k with
+    | zero =>
+      simp only [List.getElem_cons_zero] at hf
+      subst hf
+      simp [List.count_cons]
+    | succ k =>
+      simp only [List.getElem_cons_succ] at hf
+      simp only [List.set_cons_succ, List.count_cons]
+      rw [ih (by simpa using hk) hf]
+      omega
+
+/-- **`stub_at`'s matching** of the saves against the restores (its second loop, from
+`ok1 = true`, no restore used, no register yet): when it accepts, the registers are the saves'
+registers in order, every save has a restore with the same register and slot, and (as many
+restores as saves) every restore is one of the saves. -/
+theorem stub_at_loop2_spec {saves loads : alloc.vec.Vec (Std.U32 × Std.I32)}
+    {used : alloc.vec.Vec Bool} {regs : alloc.vec.Vec Std.U32} {ok2 : Bool}
+    (hused : used.val = List.replicate loads.val.length false)
+    (hlen : saves.val.length = loads.val.length)
+    (h : mach_verify.segprod.stub_at_loop2 true saves loads used (alloc.vec.Vec.new _) 0#usize =
+      ok (ok2, regs))
+    (hok : ok2 = true) :
+    regs.val = saves.val.map Prod.fst ∧ (∀ x ∈ saves.val, x ∈ loads.val) ∧
+      ∀ y ∈ loads.val, y ∈ saves.val := by
+  unfold mach_verify.segprod.stub_at_loop2 at h
+  refine loop_ind _ (fun x => saves.val.length - x.2.2.2.val)
+    (fun x => x.1 = true → x.2.1.val.length = loads.val.length ∧
+      (∀ t (ht : t < loads.val.length), x.2.1.val[t]? = some true → loads.val[t] ∈ saves.val) ∧
+      x.2.1.val.count true = x.2.2.2.val ∧
+      (∀ k (hk : k < x.2.2.2.val) (hk' : k < saves.val.length), saves.val[k] ∈ loads.val) ∧
+      x.2.2.1.val = (saves.val.take x.2.2.2.val).map Prod.fst ∧ x.2.2.2.val ≤ saves.val.length)
+    (fun y => y.1 = true → y.2.val = saves.val.map Prod.fst ∧ (∀ x ∈ saves.val, x ∈ loads.val) ∧
+      ∀ y ∈ loads.val, y ∈ saves.val) ?_ _ _ ?_ h hok
+  · rintro ⟨o, u, rg, si⟩ hI
+    dsimp only at hI ⊢
+    unfold mach_verify.segprod.stub_at_loop2.body
+    simp only [alloc.vec.Vec.len]
+    constructor
+    · intro y hy
+      split at hy
+      · split at hy
+        · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          simp at hy
+        · have := Result.ok_injective hy
+          simp only [ControlFlow.done.injEq] at this
+          subst this
+          intro e; simp_all
+      · rename_i hge
+        have := Result.ok_injective hy
+        simp only [ControlFlow.done.injEq] at this
+        subst this
+        intro ho
+        obtain ⟨hul, hmark, hcnt, hsv, hrg, hsl⟩ := hI ho
+        have hs : si.val = saves.val.length := by
+          have : ¬ si.val < saves.val.length := by simpa using hge
+          omega
+        refine ⟨by rw [hrg, hs, List.take_length], fun x hx => ?_, fun z hz => ?_⟩
+        · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hx
+          exact hsv k (by omega) hk
+        · obtain ⟨t, ht, rfl⟩ := List.getElem_of_mem hz
+          have hall : ∀ b ∈ u.val, true = b := by
+            rw [← List.count_eq_length]; omega
+          have htu : t < u.val.length := by omega
+          exact hmark t ht (by rw [List.getElem?_eq_getElem htu, ← hall _ (List.getElem_mem _)])
+    · intro x' hx
+      split at hx
+      · rename_i hlt
+        split at hx
+        · rename_i ho
+          obtain ⟨hul, hmark, hcnt, hsv, hrg, hsl⟩ := hI ho
+          obtain ⟨⟨u1, hit⟩, hu1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨⟨ok3, rg1⟩, hr1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨s1, hs1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          have := Result.ok_injective hx
+          simp only [ControlFlow.cont.injEq] at this
+          subst this
+          have e1 := add1_ok _ _ hs1
+          have hlt' : si.val < saves.val.length := by simpa using hlt
+          refine ⟨fun ho3 => ?_, by simp only; omega⟩
+          dsimp only at ho3 ⊢
+          obtain ⟨hy1, -⟩ := stub_at_loop2_loop0_spec hu1
+          split at hr1
+          · rename_i hh
+            obtain ⟨k, hk, hkf, hkl, hku⟩ := hy1 hh
+            obtain ⟨⟨r0, o0⟩, hq, hr1⟩ := (bind_eq_ok _ _ _).mp hr1
+            obtain ⟨hql, hqe⟩ := vidx_ok _ _ _ hq
+            obtain ⟨rg2, hrg2, hr1⟩ := (bind_eq_ok _ _ _).mp hr1
+            have e := Result.ok_injective hr1
+            simp only [Prod.mk.injEq] at e
+            obtain ⟨rfl, rfl⟩ := e
+            have hkl' : k < loads.val.length := by omega
+            have hsave : loads.val[k] = saves.val[si.val] := by
+              have := hkl
+              rw [List.getElem?_eq_getElem hkl', List.getElem?_eq_getElem hlt'] at this
+              simpa using this
+            refine ⟨by rw [hku, List.length_set]; exact hul, fun t ht hm => ?_, ?_, fun j hj hj' => ?_, ?_,
+              by omega⟩
+            · rw [hku] at hm
+              by_cases htk : t = k
+              · subst htk
+                rw [hsave]; exact List.getElem_mem _
+              · rw [List.getElem?_set_ne (Ne.symm htk)] at hm
+                exact hmark t ht hm
+            · rw [hku, count_set_true hk hkf, hcnt, e1]
+            · by_cases hjs : j < si.val
+              · exact hsv j hjs hj'
+              · have : j = si.val := by omega
+                subst this
+                rw [← hsave]; exact List.getElem_mem _
+            · rw [push_ok _ _ _ hrg2, hrg, e1, List.take_succ_eq_append_getElem hlt', List.map_append]
+              rw [show saves.val[si.val] = (r0, o0) from hqe.symm]; rfl
+          · have e := Result.ok_injective hr1
+            simp only [Prod.mk.injEq] at e
+            rw [← e.1] at ho3
+            simp at ho3
+        · simp at hx
+      · simp at hx
+  · intro _
+    refine ⟨by rw [hused]; simp, fun t ht hm => ?_, by rw [hused]; simp [List.count_replicate],
+      fun k hk => absurd hk (by simp), by simp, by simp⟩
+    simp [hused, List.getElem?_replicate] at hm
+
+/-! ## The save slots apart, and their list -/
+
+/-- `slot_overlaps a b = ok false`: the 8-byte slots at `a` and `b` are apart. -/
+theorem slot_overlaps_false {a b : Std.I64} (h : mach_verify.segprod.slot_overlaps a b = ok false) :
+    8 ≤ a.val - b.val ∨ 8 ≤ b.val - a.val := by
+  unfold mach_verify.segprod.slot_overlaps at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have ei := IScalar.sub_equiv a b
+  rw [hi] at ei
+  try simp only at ei
+  have hv : i.val = a.val - b.val := ei.2.1
+  split at h
+  · rename_i hlt
+    obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have ei1 := IScalar.sub_equiv b a
+    rw [hi1] at ei1
+    try simp only at ei1
+    have hv1 : i1.val = b.val - a.val := ei1.2.1
+    have : ¬ i1.val < 8 := by
+      intro hc
+      have := Result.ok_injective h
+      simp only [decide_eq_false_iff_not] at this
+      exact this (by scalar_tac)
+    right; omega
+  · rename_i hge
+    left
+    have : ¬ i.val < 8 := fun hc => hge (by scalar_tac)
+    omega
+
+/-- Two saves `a < b` of the stub are apart: their slots do not overlap (`slot_overlaps` is false). -/
+def SavesApart (saves : alloc.vec.Vec (Std.U32 × Std.I32)) : Prop :=
+  ∀ (a b : Nat) (x y : Std.U32 × Std.I32), a < b → saves.val[a]? = some x → saves.val[b]? = some y →
+    mach_verify.segprod.slot_overlaps (IScalar.cast .I64 x.2) (IScalar.cast .I64 y.2) = ok false
+
+/-- `stub_at`'s pairwise loop for save `a` (from `b = a + 1`, accepting): it ends accepting only if
+save `a` is apart from every later save. -/
+theorem stub_at_loop1_loop0_spec {saves : alloc.vec.Vec (Std.U32 × Std.I32)} {a b : Std.Usize}
+    {r : Bool} (h : mach_verify.segprod.stub_at_loop1_loop0 true saves a b = ok r) (hr : r = true) :
+    ∀ (b' : Nat) (x y : Std.U32 × Std.I32), b.val ≤ b' → saves.val[a.val]? = some x →
+      saves.val[b']? = some y →
+      mach_verify.segprod.slot_overlaps (IScalar.cast .I64 x.2) (IScalar.cast .I64 y.2) = ok false := by
+  unfold mach_verify.segprod.stub_at_loop1_loop0 at h
+  refine loop_ind _ (fun z => saves.val.length - z.2.val)
+    (fun z => z.1 = true → b.val ≤ z.2.val ∧ ∀ (b' : Nat) (x y : Std.U32 × Std.I32), b.val ≤ b' →
+      b' < z.2.val → saves.val[a.val]? = some x → saves.val[b']? = some y →
+      mach_verify.segprod.slot_overlaps (IScalar.cast .I64 x.2) (IScalar.cast .I64 y.2) = ok false)
+    (fun z => z = true → ∀ (b' : Nat) (x y : Std.U32 × Std.I32), b.val ≤ b' →
+      saves.val[a.val]? = some x → saves.val[b']? = some y →
+      mach_verify.segprod.slot_overlaps (IScalar.cast .I64 x.2) (IScalar.cast .I64 y.2) = ok false)
+    ?_ _ _ (fun _ => ⟨le_refl _, fun b' x y h1 h2 => absurd h2 (by dsimp only; omega)⟩) h hr
+  rintro ⟨o, c⟩ hI
+  dsimp only at hI ⊢
+  unfold mach_verify.segprod.stub_at_loop1_loop0.body
+  simp only [alloc.vec.Vec.len]
+  constructor
+  · intro y hy
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      simp at hy
+    · rename_i hge
+      have := Result.ok_injective hy
+      simp only [ControlFlow.done.injEq] at this
+      subst this
+      intro ho b' x y hb' hx hy'
+      obtain ⟨-, hall⟩ := hI ho
+      have : b' < saves.val.length := (List.getElem?_eq_some_iff.mp hy').1
+      have : ¬ c.val < saves.val.length := by simpa using hge
+      exact hall b' x y hb' (by omega) hx hy'
+  · intro z' hz
+    split at hz
+    · rename_i hlt
+      have hlt' : c.val < saves.val.length := by simpa using hlt
+      obtain ⟨⟨u1, i1⟩, hp, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      obtain ⟨i2, hi2, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      obtain ⟨⟨u3, i3⟩, hq, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      obtain ⟨i4, hi4, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      obtain ⟨b1, hb1, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      obtain ⟨o2, ho2, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      obtain ⟨c1, hc1, hz⟩ := (bind_eq_ok _ _ _).mp hz
+      have := Result.ok_injective hz
+      simp only [ControlFlow.cont.injEq] at this
+      subst this
+      have e1 := add1_ok _ _ hc1
+      obtain ⟨hpa, hpe⟩ := vidx_ok _ _ _ hp
+      obtain ⟨hqa, hqe⟩ := vidx_ok _ _ _ hq
+      have e2 : i2 = IScalar.cast .I64 i1 := by simpa [lift] using hi2.symm
+      have e4 : i4 = IScalar.cast .I64 i3 := by simpa [lift] using hi4.symm
+      subst e2 e4
+      refine ⟨fun ho => ?_, by simp only; omega⟩
+      dsimp only at ho ⊢
+      have hb1f : b1 = false := by
+        cases b1 <;> simp_all
+      have hok : o = true := by
+        cases b1 <;> simp_all
+      obtain ⟨hbc, hall⟩ := hI hok
+      refine ⟨by omega, fun b' x y hb' hlt2 hx hy => ?_⟩
+      by_cases hbe : b' = c.val
+      · subst hbe
+        rw [List.getElem?_eq_getElem hpa] at hx
+        rw [List.getElem?_eq_getElem hlt'] at hy
+        have ex := Option.some.inj hx
+        have ey := Option.some.inj hy
+        rw [← ex, ← ey, ← hpe, ← hqe]
+        simp only
+        rw [← hb1f]; exact hb1
+      · exact hall b' x y hb' (by omega) hx hy
+    · simp at hz
+
+/-- `stub_at`'s pairwise loop (from `a = 0`, accepting): when it ends accepting, the saves are
+pairwise apart (`SavesApart`). -/
+theorem stub_at_loop1_spec {saves : alloc.vec.Vec (Std.U32 × Std.I32)} {r : Bool}
+    (h : mach_verify.segprod.stub_at_loop1 true saves 0#usize = ok r) (hr : r = true) :
+    SavesApart saves := by
+  unfold mach_verify.segprod.stub_at_loop1 at h
+  refine loop_ind _ (fun z => saves.val.length - z.2.val)
+    (fun z => z.1 = true → ∀ (a b : Nat) (x y : Std.U32 × Std.I32), a < z.2.val → a < b →
+      saves.val[a]? = some x → saves.val[b]? = some y →
+      mach_verify.segprod.slot_overlaps (IScalar.cast .I64 x.2) (IScalar.cast .I64 y.2) = ok false)
+    (fun z => z = true → SavesApart saves) ?_ _ _
+    (fun _ a b x y ha => absurd ha (by simp)) h hr
+  rintro ⟨o, c⟩ hI
+  dsimp only at hI ⊢
+  unfold mach_verify.segprod.stub_at_loop1.body
+  simp only [alloc.vec.Vec.len]
+  constructor
+  · intro y hy
+    split at hy
+    · split at hy
+      · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        simp at hy
+      · have := Result.ok_injective hy
+        simp only [ControlFlow.done.injEq] at this
+        subst this
+        intro e; simp_all
+    · rename_i hge
+      have := Result.ok_injective hy
+      simp only [ControlFlow.done.injEq] at this
+      subst this
+      intro ho a b x y hab hx hy'
+      have : a < saves.val.length := by
+        have := (List.getElem?_eq_some_iff.mp hy').1; omega
+      have : ¬ c.val < saves.val.length := by simpa using hge
+      exact hI ho a b x y (by omega) hab hx hy'
+  · intro z' hz
+    split at hz
+    · rename_i hlt
+      split at hz
+      · rename_i ho
+        obtain ⟨b, hb, hz⟩ := (bind_eq_ok _ _ _).mp hz
+        obtain ⟨o2, ho2, hz⟩ := (bind_eq_ok _ _ _).mp hz
+        obtain ⟨c1, hc1, hz⟩ := (bind_eq_ok _ _ _).mp hz
+        have := Result.ok_injective hz
+        simp only [ControlFlow.cont.injEq] at this
+        subst this
+        have eb := add1_ok _ _ hb
+        have ec := add1_ok _ _ hc1
+        have hlt' : c.val < saves.val.length := by simpa using hlt
+        refine ⟨fun ho2t => ?_, by simp only; omega⟩
+        dsimp only at ho2t ⊢
+        rw [ho] at ho2
+        have hin := stub_at_loop1_loop0_spec ho2 ho2t
+        intro a b' x y ha hab hx hy
+        by_cases hac : a = c.val
+        · subst hac
+          exact hin b' x y (by omega) hx hy
+        · exact hI ho a b' x y (by omega) hab hx hy
+      · simp at hz
+    · simp at hz
+
+/-- `stub_at`'s slot list: the saves' slots, in order. -/
+theorem stub_at_loop3_spec {saves : alloc.vec.Vec (Std.U32 × Std.I32)} {slots : alloc.vec.Vec Std.I32}
+    (h : mach_verify.segprod.stub_at_loop3 saves (alloc.vec.Vec.new _) 0#usize = ok slots) :
+    slots.val = saves.val.map Prod.snd := by
+  unfold mach_verify.segprod.stub_at_loop3 at h
+  refine loop_ind _ (fun x => saves.val.length - x.2.val)
+    (fun x => x.1.val = (saves.val.take x.2.val).map Prod.snd ∧ x.2.val ≤ saves.val.length)
+    (fun y => y.val = saves.val.map Prod.snd) ?_ _ _ ⟨by simp, by simp⟩ h
+  rintro ⟨rs, i⟩ ⟨hr, hi⟩
+  dsimp only at hr hi ⊢
+  unfold mach_verify.segprod.stub_at_loop3.body
+  simp only [alloc.vec.Vec.len]
+  constructor
+  · intro y hy
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      simp at hy
+    · rename_i hn
+      have := Result.ok_injective hy
+      simp only [ControlFlow.done.injEq] at this
+      subst this
+      have : i.val = saves.val.length := by
+        have : ¬ i.val < saves.val.length := by simpa using hn
+        omega
+      rw [hr, this, List.take_length]
+  · intro x' hx
+    split at hx
+    · rename_i hlt
+      have hlt' : i.val < saves.val.length := by simpa using hlt
+      obtain ⟨⟨u, i1⟩, h2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨_, he⟩ := vidx_ok _ _ _ h2
+      obtain ⟨r1, h4, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨i4, h5, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have := Result.ok_injective hx
+      simp only [ControlFlow.cont.injEq] at this
+      subst this
+      have e4 := add1_ok _ _ h5
+      refine ⟨⟨?_, by simp only; omega⟩, by simp only; omega⟩
+      simp only
+      rw [push_ok _ _ _ h4, hr, e4, List.take_succ_eq_append_getElem hlt', List.map_append, ← he]
+      rfl
+    · simp at hx
+
+theorem clone_pairs (v : alloc.vec.Vec (Std.U32 × Std.I32)) :
+    alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.I32)) v = ok v := by
+  obtain ⟨slice, copied, same⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+    (Slice.clone_spec (s := v.slice) (clone := (BuiltinClone (Std.U32 × Std.I32)).clone) (fun _ _ => rfl))
+  subst slice
+  unfold alloc.vec.CloneVec.clone
+  change Std.bind (Slice.clone (BuiltinClone (Std.U32 × Std.I32)).clone v.slice) _ = _
+  rw [copied, bind_ok]
+
+theorem resize_new_false {n : Std.Usize} {v : alloc.vec.Vec Bool}
+    (ran : alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) n false = ok v) :
+    v.val = List.replicate n.val false := by
+  have spec := alloc.vec.Vec.resize_spec core.clone.CloneBool (alloc.vec.Vec.new Bool) n false rfl
+  rw [ran] at spec
+  simpa [List.resize] using (WP.spec_ok v).mp spec
+
+/-- The stub scan's start at `at + 1`, just after the stub's label. -/
+def scan0 (i : Std.Usize) : mach_verify.segprod.StubScan :=
+  { i := i, steps := 0#u32, hopped := false, ok := true, called := false, moved := false,
+    gc_alloc := false,
+    collects := false, has_words := false, words := 0#u64, sp := opt_verify.seg.NONE,
+    back := opt_verify.seg.NONE, saves := alloc.vec.Vec.new _, loads := alloc.vec.Vec.new _ }
+
+/-- **T6, the stub `stub_at` finds at label `l`** (`segprod.rs` `stub_at`): `l` has a position
+`pos0`; from just after it the scan runs by accepted steps (`ScanStep`, each op one `ScanOp` allows,
+in the frame `p.frame` gives) to a state that ends at `Jmp stub.back`; the stub's safepoint, whether
+it collects and its registers are that state's (the registers are the saves' registers, in order),
+a `GcAlloc` stub's words are the last `MovRI` into the second argument register, every save is
+also a restore and every restore also a save (as `(register, slot)` pairs), and there are as many
+restores as saves (membership both ways and equal lengths, not a multiset equality); the saves are
+pairwise apart (`SavesApart`), and `stub.slots` lists their slots in order. -/
+theorem stub_at_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {l : Std.U32} {stub : mach_verify.segprod.Stub}
+    (h : mach_verify.segprod.stub_at p mf l = ok (some stub)) :
+    ∃ pos0 : Std.Usize, p.label_pos.val[l.val]? = some pos0 ∧ pos0 ≠ mach_verify.segprod.NOPOS ∧
+    ∃ frame : Std.I64, (p.frame = none → frame = 0#i64) ∧
+      (∀ f, p.frame = some f → frame = UScalar.hcast .I64 f) ∧
+    ∃ i0 sc, pos0 + 1#usize = ok i0 ∧ Relation.ReflTransGen (ScanStep p mf frame) (scan0 i0) sc ∧
+      sc.ok = true ∧ sc.back = stub.back ∧ stub.back ≠ opt_verify.seg.NONE ∧ sc.sp = stub.sp ∧
+      sc.collects = stub.collects ∧
+      stub.alloc_words = (if sc.gc_alloc then (if sc.has_words then some sc.words else none) else none) ∧
+      stub.regs.val = sc.saves.val.map Prod.fst ∧ sc.saves.val.length = sc.loads.val.length ∧
+      (∀ x ∈ sc.saves.val, x ∈ sc.loads.val) ∧ (∀ y ∈ sc.loads.val, y ∈ sc.saves.val) ∧
+      SavesApart sc.saves ∧ stub.slots.val = sc.saves.val.map Prod.snd := by
+  unfold mach_verify.segprod.stub_at at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hiv : i.val = l.val := by
+    have := (Result.ok_injective hi).symm
+    rw [this]; exact cast_usize_u32 l
+  obtain ⟨pos0, hat, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at hat
+  · rename_i hlt
+    obtain ⟨i2, hi2, hat⟩ := (bind_eq_ok _ _ _).mp hat
+    have hi2v : i2.val = l.val := by
+      have := (Result.ok_injective hi2).symm
+      rw [this]; exact cast_usize_u32 l
+    obtain ⟨hl2, rfl⟩ := vidx_ok _ _ _ hat
+    split at h
+    · simp at h
+    · rename_i hnp
+      obtain ⟨⟨o, frame⟩, hof, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hop : o = p.frame ∧ (p.frame = none → frame = 0#i64) ∧
+          (∀ f, p.frame = some f → frame = UScalar.hcast .I64 f) := by
+        split at hof
+        · rename_i hn
+          have e := Result.ok_injective hof
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl⟩ := e
+          exact ⟨hn.symm, fun _ => rfl, fun f hf => by rw [hn] at hf; cases hf⟩
+        · rename_i f hf
+          obtain ⟨f1, hf1, hof⟩ := (bind_eq_ok _ _ _).mp hof
+          have e := Result.ok_injective hof
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl⟩ := e
+          refine ⟨rfl, fun hn => (by rw [hn] at hf; cases hf), fun g hg => ?_⟩
+          rw [hf] at hg; cases hg
+          simpa [lift] using hf1.symm
+      obtain ⟨rfl, hfn, hfs⟩ := hop
+      obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨ok1, gc_alloc, collects, b, i4, sp, back, v, v1⟩, hl0, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨saves, hsv, h⟩ := (bind_eq_ok _ _ _).mp h
+      rw [clone_pairs] at hsv
+      cases Result.ok_injective hsv
+      obtain ⟨loads, hld, h⟩ := (bind_eq_ok _ _ _).mp h
+      rw [clone_pairs] at hld
+      cases Result.ok_injective hld
+      obtain ⟨words, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · rename_i hok1
+        split at h
+        · simp at h
+        · rename_i hbk
+          simp only [alloc.vec.Vec.len] at h
+          split at h
+          · simp at h
+          · rename_i hlen
+            have hlen' : v.val.length = v1.val.length := by
+              simpa [bne_iff_ne] using hlen
+            obtain ⟨okp, hlp, h⟩ := (bind_eq_ok _ _ _).mp h
+            by_cases hokp : okp = true
+            · simp only [hokp, ↓reduceIte] at h
+              rw [hok1] at hlp
+              have hap := stub_at_loop1_spec hlp hokp
+              obtain ⟨used, hused, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨⟨ok2, regs⟩, hl1, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨slots, hsl3, h⟩ := (bind_eq_ok _ _ _).mp h
+              have hslots := stub_at_loop3_spec hsl3
+              have hu := resize_new_false hused
+              by_cases hok2 : ok2 = true
+              · simp only [hok2, ↓reduceIte] at h
+                try rw [hokp] at hl1
+                obtain ⟨hrg, hsl, hls⟩ := stub_at_loop2_spec hu hlen' hl1 hok2
+                obtain ⟨sc, hrun, hsok, hga, hco, hhw, hwd, hsp, hbk', hsv', hld'⟩ :=
+                  stub_at_loop0_run hl0 hok1
+                have common : stub.back = back ∧ stub.sp = sp ∧ stub.collects = collects ∧
+                    stub.regs = regs ∧ stub.slots = slots ∧
+                    stub.alloc_words = (if gc_alloc then words else none) := by
+                  by_cases hg : gc_alloc = true
+                  · simp only [hg, ↓reduceIte] at h
+                    cases Result.ok_injective h
+                    simp [hg]
+                  · simp only [hg, Bool.false_eq_true, ↓reduceIte] at h
+                    cases Result.ok_injective h
+                    simp [hg]
+                obtain ⟨eb, esp, eco, erg, esl, eaw⟩ := common
+                refine ⟨_, by rw [← hi2v]; exact List.getElem?_eq_getElem hl2, hnp, frame, hfn, hfs, i3, sc, hi3,
+                  hrun, hsok, by rw [hbk', eb], by rw [eb]; simpa using hbk, by rw [hsp, esp],
+                  by rw [hco, eco], ?_, by rw [erg, hrg, hsv'], by rw [hsv', hld']; exact hlen',
+                  by rw [hsv', hld']; exact hsl, by rw [hsv', hld']; exact hls, by rw [hsv']; exact hap,
+                  by rw [esl, hslots, hsv']⟩
+                rw [eaw, hga, hhw, hwd]
+                split at hw
+                · rename_i hb
+                  cases Result.ok_injective hw
+                  simp [hb]
+                · rename_i hb
+                  cases Result.ok_injective hw
+                  simp [hb]
+              · simp [hok2] at h
+            · simp [hokp] at h
+      · simp at h
+  · cases Result.ok_injective hat
+    split at h
+    · simp at h
+    · rename_i hn; exact (hn rfl).elim
+
+end BeamcProofs.CertCheck.SegprodGcStub

@@ -7,6 +7,7 @@ The extracted `check_row` returning `ok (Ok ())` implies the mirror's `checkRow`
 -/
 import BeamcProofs.Sim.F0.CertBridgeRows
 import BeamcProofs.Sim.F0.CertBridgeLit
+import BeamcProofs.Sim.F0.CertBridgeCons
 
 open Aeneas Aeneas.Std
 
@@ -143,6 +144,7 @@ theorem check_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
     cases ins <;> first
       | exact reds_row_ok ar asc hsmall h
       | exact (lit_row_ok ar asc hsmall h).1
+      | exact cons_row_ok ar asc hsmall h
       | exact silent_row_ok asc h
   · -- the terminator
     rename_i hk

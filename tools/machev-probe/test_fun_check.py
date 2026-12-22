@@ -97,6 +97,7 @@ MUTATIONS = [
      lambda e: fo(e)["excReason"][1][1][1][1].__setitem__(1, ["int", 7]), "C17 applyFun export badarity"),
     ("export badarity class throw", "export_badarity", lambda e: fo(e).__setitem__("excClass", 1),
      "C17 applyFun export badarity class"),
+    ("export applied with 257 arguments", "export", lambda e: fi(e).__setitem__("a2", 257), "C17 applyFun arity past xMax"),
     ("export undef class exit", "export_undef", lambda e: fo(e).__setitem__("excClass", 3), "C17 applyFun export raise class"),
 ]
 
@@ -153,7 +154,6 @@ if not st[("rt.MakeFun", "funidx-undecided")] or st[("rt.MakeFun", "funidx-check
 COUNTED = [
     ("export cell with arity word 300", "export", lambda e: fi(e)["fun"].__setitem__("arity_word", (300 << 4) | 0xF),
      "c17-export-no-repr-row-not-covered"),
-    ("export applied with 257 arguments", "export", lambda e: fi(e).__setitem__("a2", 257), "c17-beyond-max-args"),
     ("admitted builtin raising", "export_builtin",
      lambda e: (fo(e).__setitem__("rax", 0), fo(e).__setitem__("excClass", 1)), "c17-export-builtin-raised"),
     ("builtin outside ADMITTED", "export_builtin",

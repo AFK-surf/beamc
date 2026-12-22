@@ -168,6 +168,8 @@ pub fn why_text(why: u16) -> &'static str {
         87 => "tail_bif_direct frame exit",
         88 => "tail_bif_direct template",
         89 => "const_lit: a map reachable from the literal whose keys are not checked to be in beamrt's order",
+        90 => "cons_get: not moves then a load of the list's cell word",
+        91 => "cons_get: a location after the load",
         _ => "unknown",
     }
 }
@@ -2272,6 +2274,73 @@ fn lit_loc_ok(fx: &Fx, i: usize, k: usize, m1: usize, d: u8, dst: ValId, e: LocE
     }
 }
 
+/// `ConsRowOk` (Lean: `Sim/F0/ConsGet.lean`): `ConsHead` / `ConsTail { dst, list }` of `Term`
+/// values is a run of moves, then `Load d, [r, off]` with `r` holding `list` after the moves and
+/// `off` the cell word's offset from the list pointer (`-TAG_PRIMARY_LIST` for the head,
+/// `8 - TAG_PRIMARY_LIST` for the tail), into a general register that is not pinned, and the
+/// next row right after it, where `dst` is in `d` and every other value is where the moves put
+/// it, not in `d` (`lit_loc_ok`'s rule).
+fn cons_row(fx: &Fx, i: usize, dst: ValId, list: ValId, tail: bool) -> Result<(), u16> {
+    if !fx.ty_is(dst, ValType::Term) || !fx.ty_is(list, ValType::Term) {
+        return Err(90);
+    }
+    let want = cons_off(tail);
+    let k = fx.op_at(i) as usize;
+    // The load is the row's last op (a `Load` is a move by shape; `moves_ok` refuses one from a
+    // base other than SP / CTX, so the moves before it are data moves).
+    let n = fx.op_at(i + 1) as usize;
+    if n <= k || n > fx.mf.ops.len() {
+        return Err(90);
+    }
+    let m1 = n - 1;
+    let (d, b) = match fx.op(m1) {
+        Some(MachOp::Load { dst: d, base: b, off }) => {
+            if off == want {
+                (d, b)
+            } else {
+                return Err(90);
+            }
+        }
+        _ => return Err(90),
+    };
+    if !(is_gpr(d) && is_gpr(b) && !pinned(&fx.a, d) && fx.src_ok(Src::Reg(b)) && fx.moves_ok(k, m1)) {
+        return Err(90);
+    }
+    let base_ok = match fx.loc(i, list.0) {
+        Some(l) => fx.msrc(k, m1, Src::Reg(b)) == src_of_vloc(l),
+        None => false,
+    };
+    if !base_ok {
+        return Err(90);
+    }
+    let r2 = match fx.row(i + 1) {
+        Some(r) => r,
+        None => return Err(91),
+    };
+    let mut j = 0;
+    let mut ok = true;
+    while j < r2.loc.len() {
+        if !lit_loc_ok(fx, i, k, m1, d, dst, r2.loc[j]) {
+            ok = false;
+        }
+        j += 1;
+    }
+    if ok {
+        Ok(())
+    } else {
+        Err(91)
+    }
+}
+
+/// The offset of a cons cell's head (`false`) or tail (`true`) word from the list pointer.
+fn cons_off(tail: bool) -> i32 {
+    if tail {
+        8 - (crate::abi::TAG_PRIMARY_LIST as i32)
+    } else {
+        -(crate::abi::TAG_PRIMARY_LIST as i32)
+    }
+}
+
 /// The row's form (`RowCert`, `TailRowCert`) and the `Cert.WellFormed` fields at the row.
 fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result<(), u16> {
     let blk = &fx.f.blocks[b];
@@ -2302,6 +2371,7 @@ fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result
         // `flowInstr`: values other than the row's destination live at the next row are live here.
         let dst = match ins {
             SsaInstr::ConstLiteral { dst, .. } => Some(*dst),
+            SsaInstr::ConsHead { dst, .. } | SsaInstr::ConsTail { dst, .. } => Some(*dst),
             _ => const_dst(ins),
         };
         let r2 = match fx.row(i + 1) {
@@ -2326,6 +2396,8 @@ fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result
         match ins {
             SsaInstr::RedsCheck { .. } => reds_row(fx, i),
             SsaInstr::ConstLiteral { dst, lit } => lit_row(fx, prog, i, *dst, *lit),
+            SsaInstr::ConsHead { dst, list } => cons_row(fx, i, *dst, *list, false),
+            SsaInstr::ConsTail { dst, list } => cons_row(fx, i, *dst, *list, true),
             _ => silent_row(fx, i, ins),
         }
     } else {
@@ -2418,7 +2490,7 @@ pub fn check_func_cert(
     }
     // A literal-pool address (`LeaSym _ (Literal _)`) is admitted on x86-64 only, where the
     // headline carries its value (LIT-VALUE-FROM-VERIFY: `lit_row` checks the row and refuses the
-    // kinds the certified build refuses, 78 / 81 / 82 / 83) and its data relocation
+    // kinds the certified build refuses, 78 / 81 / 82 / 83 / 89) and its data relocation
     // (ISA-DATA-RELOC); the other targets still refuse it.
     if !literal_lea_ok(prog, target, mf) {
         return Err(CertReject { why: 69, row: 0 });

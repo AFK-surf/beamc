@@ -50,7 +50,7 @@ open BeamcProofs.Opt.FullPassSound (StepFn Segment)
 variable {World : Type} {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
   {model : NativeModel isa.St World} {obj : Image} {st : Stages} {lowered : FullSsa.Program}
 
-/-- K2's first hop in instance `i` (`NativeHop`). -/
+/-- K2's first hop in instance `i` (`NativeHopAt`). -/
 abbrev FirstHopI (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World) (obj : Image) (i : MachEvInst)
     (guard : MachEv.State World → Prop) :=

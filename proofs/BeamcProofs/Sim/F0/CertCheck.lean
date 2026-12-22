@@ -1000,6 +1000,88 @@ theorem litRowOk_of (fits : Fits fx prog g) {i : Nat} {dst : ssa.ValId} {lit : N
     · cases hlocs
   · cases h
 
+/-! ## `cons_get` -/
+
+/-- `cons_row`: moves, then `Load d, [b, consOff tail]` as the row's last op, `b` holding the list
+after the moves, and the next row's locations as `lit_loc_ok` (the load's `d` for the `Load`'s). -/
+def consRow (fx : Fx) (i : Nat) (dst list : ssa.ValId) (tail : Bool) : Bool :=
+  fx.tyIs dst .Term && fx.tyIs list .Term &&
+    decide (fx.opAtR i < fx.opAtR (i + 1)) && decide (fx.opAtR (i + 1) ≤ fx.ops.length) &&
+    match fx.ops[fx.opAtR (i + 1) - 1]? with
+    | some (.Load d b off) =>
+      decide (off.val = consOff tail) && decide (d.val < 32) && decide (b.val < 32) &&
+        !pinnedB fx.arch d.val && srcOkB fx.frame fx.save (.reg b.val) &&
+        fx.movesOk (fx.opAtR i) (fx.opAtR (i + 1) - 1) &&
+        (match fx.loc i list with
+          | some l => decide (fx.msrc (fx.opAtR i) (fx.opAtR (i + 1) - 1) (.reg b.val) = Src.ofVLoc l)
+          | none => false) &&
+        (match fx.row (i + 1) with
+          | some r2 => r2.loc.all (litLocOk fx i (fx.opAtR i) (fx.opAtR (i + 1) - 1) d.val dst)
+          | none => false)
+    | _ => false
+
+theorem consRowOk_of (fits : Fits fx prog g) {i : Nat} {dst list : ssa.ValId} {tail : Bool}
+    (hk : fx.opAtR i ≠ NONE) (h : consRow fx i dst list tail = true) :
+    ConsRowOk fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) (base + i) dst
+      list tail := by
+  simp only [consRow, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨hty, -⟩, hlt⟩, hle⟩, h⟩ := h
+  refine ⟨?_⟩
+  split at h
+  · rename_i d b off hload
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨hoff, hgd⟩, hgb⟩, hpin⟩, hsrcB⟩, hmo⟩, hbase⟩, hlocs⟩ := h
+    obtain ⟨hl, mok⟩ := movesOk_of fits.frame fits.save hmo
+    have hkm : fx.opAtR i ≤ fx.opAtR (i + 1) - 1 := by omega
+    have len := seg_length hkm hl
+    have hk1 : fx.opAtR (i + 1) ≠ NONE := by
+      have := fits.small; omega
+    have hend : fx.opAtR i + (fx.opAtR (i + 1) - 1 - fx.opAtR i) = fx.opAtR (i + 1) - 1 := by omega
+    split at hbase
+    · rename_i lL hlL
+      simp only [decide_eq_true_eq] at hbase
+      split at hlocs
+      · rename_i r2 hr2
+        simp only [List.all_eq_true] at hlocs
+        refine ⟨fx.ops, fx.opAtR i, seg fx.ops (fx.opAtR i) (fx.opAtR (i + 1) - 1), d, b, off,
+          fits.hops, opAt_cert hk, seg_laid, mok,
+          by rw [len, hend]; exact hload, hoff, hgd, hgb, not_pinned hpin,
+          srcOk_of fits.frame fits.save hsrcB, ?_, ⟨lL, by rw [loc_cert]; exact hlL, hbase⟩,
+          tyIs_of (modAtom := modAtom) (base := base) (entry := entry) hty, ?_, ?_⟩
+        · rw [show base + i + 1 = base + (i + 1) by omega, opAt_cert hk1, len]
+          congr 1; omega
+        · intro l' hl'
+          rw [show base + i + 1 = base + (i + 1) by omega, loc_cert] at hl'
+          simp only [Fx.loc, Fx.row] at hl' hr2
+          rw [hr2] at hl'
+          obtain ⟨e, he, hid, hloc⟩ := findLoc_mem hl'
+          subst hloc
+          have hc := hlocs e he
+          have hb : (e.id.val == dst.val) = true := by simp [hid]
+          simp only [litLocOk, hb, cond_true, litLocDst, decide_eq_true_eq] at hc
+          exact src_ofVLoc_reg hc
+        · intro id l' hne hl'
+          rw [show base + i + 1 = base + (i + 1) by omega, loc_cert] at hl'
+          simp only [Fx.loc, Fx.row] at hl' hr2
+          rw [hr2] at hl'
+          obtain ⟨e, he, hid, hloc⟩ := findLoc_mem hl'
+          have hid' : e.id = id := UScalar.eq_of_val_eq hid
+          subst hid' hloc
+          have hc := hlocs e he
+          have hne' : ¬ e.id.val = dst.val := fun x => hne (UScalar.eq_of_val_eq x)
+          have hb : (e.id.val == dst.val) = false := by simp [hne']
+          simp only [litLocOk, hb, cond_false, litLocOther, Bool.and_eq_true, Bool.not_eq_true',
+            decide_eq_false_iff_not] at hc
+          obtain ⟨⟨hsrc, hnd⟩, hc⟩ := hc
+          split at hc
+          · rename_i l hl
+            simp only [decide_eq_true_eq] at hc
+            exact ⟨srcOk_of fits.frame fits.save hsrc, hnd, l, hc, by rw [loc_cert]; exact hl⟩
+          · cases hc
+      · cases hlocs
+    · cases hbase
+  · cases h
+
 def rankFn (fx : Fx) (base : Nat) (pc : Nat) : Nat := fx.rank (pc - base)
 
 /-! ## `jump` -/
@@ -2409,6 +2491,8 @@ def rowShape (fx : Fx) (r : RowC) : Bool :=
 /-- The destination `check_row`'s flow check exempts: a constant's, a literal's. -/
 def rowDst : ssa.SsaInstr → Option ssa.ValId
   | .ConstLiteral d _ => some d
+  | .ConsHead d _ => some d
+  | .ConsTail d _ => some d
   | ins => constDst ins
 
 /-- `flowInstr`'s loop (`r2` the next row). -/
@@ -2447,6 +2531,8 @@ def checkRow (fx : Fx) (atoms : List String) (fns : List ssa.SsaFunction) (b k i
           (match ins with
             | ssa.SsaInstr.RedsCheck _ => redsRow fx i
             | ssa.SsaInstr.ConstLiteral dst lit => litRow fx i dst lit.val
+            | ssa.SsaInstr.ConsHead dst list => consRow fx i dst list false
+            | ssa.SsaInstr.ConsTail dst list => consRow fx i dst list true
             | _ => silentRow fx i ins)
       | none =>
         usesTermOk fx i blk.term &&
@@ -2585,6 +2671,8 @@ theorem checkRow_sound {W : Type} {thunkOf : Nat → Option ThunkKind}
       LocalTail fx fns prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) g
         (toFuncCert fx.f modAtom base entry fx.rows) (blockPc fx.f base b + k) ∨
       LitRowShape fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows)
+        (blockPc fx.f base b + k) ∨
+      ConsRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows)
         (blockPc fx.f base b + k) := by
   have hpc : blockPc fx.f base b + k = base + (blockPc fx.f 0 b + k) := by
     rw [blockPc_add]; omega
@@ -2613,7 +2701,13 @@ theorem checkRow_sound {W : Type} {thunkOf : Nat → Option ThunkKind}
         exact rank he
       · rename_i dst lit
         obtain ⟨lok, -⟩ := litRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits hk0 h
-        exact .inr (.inr ⟨dst, lit, instrAt, lok⟩)
+        exact .inr (.inr (.inl ⟨dst, lit, instrAt, lok⟩))
+      · rename_i dst list
+        exact .inr (.inr (.inr ⟨dst, list, false, instrAt,
+          consRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits hk0 h⟩))
+      · rename_i dst list
+        exact .inr (.inr (.inr ⟨dst, list, true, instrAt,
+          consRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits hk0 h⟩))
       · obtain ⟨sok, rank, typed⟩ := silentRowOk_of (modAtom := modAtom) (base := base) (entry := entry) h
         have rank' : rankFn fx base (base + i + 1) < rankFn fx base (base + i) := by
           rw [show base + i + 1 = base + (i + 1) by omega, rankFn_at, rankFn_at]; exact rank
@@ -2713,12 +2807,25 @@ theorem checkRow_shape {atoms : List String} {fns : List ssa.SsaFunction} {b k i
     exact ⟨blk, r, hb, hr, h.1⟩
   · cases h
 
+theorem consRow_loc {i : Nat} {dst list : ssa.ValId} {tail : Bool}
+    (h : consRow fx i dst list tail = true) : (fx.loc i list).isSome := by
+  simp only [consRow, Bool.and_eq_true] at h
+  obtain ⟨-, h⟩ := h
+  split at h
+  · simp only [Bool.and_eq_true] at h
+    obtain ⟨⟨-, hb⟩, -⟩ := h
+    split at hb
+    · rename_i l hl; simp [hl]
+    · cases hb
+  · cases h
+
 /-- `check_row` at an instruction: the flow check and the instruction's form. -/
 theorem checkRow_instr {atoms : List String} {fns : List ssa.SsaFunction} {b k i : Nat}
     {blk : ssa.SsaBlock} {ins : ssa.SsaInstr} (hb : fx.f.blocks.val[b]? = some blk)
     (hins : blk.instrs.val[k]? = some ins) (h : checkRow fx atoms fns b k i = true) :
     (∃ r2, fx.row (i + 1) = some r2 ∧ flowInstrOk fx i ins r2 = true) ∧
       ((∃ c, ins = .RedsCheck c) ∨ (∃ d l, ins = .ConstLiteral d l) ∨
+        (∃ d l, (ins = .ConsHead d l ∨ ins = .ConsTail d l) ∧ (fx.loc i l).isSome) ∨
         (isLine ins || (constDst ins).isSome) = true) := by
   cases hr : fx.row i with
   | none => simp [checkRow, hb, hr] at h
@@ -2732,7 +2839,9 @@ theorem checkRow_instr {atoms : List String} {fns : List ssa.SsaFunction} {b k i
     · split at h3
       · rename_i c; exact .inl ⟨c, rfl⟩
       · rename_i d l; exact .inr (.inl ⟨d, l, rfl⟩)
-      · simp only [silentRow, Bool.and_eq_true] at h3; exact .inr (.inr h3.1.1.1.1)
+      · rename_i d l; exact .inr (.inr (.inl ⟨d, l, .inl rfl, consRow_loc h3⟩))
+      · rename_i d l; exact .inr (.inr (.inl ⟨d, l, .inr rfl, consRow_loc h3⟩))
+      · simp only [silentRow, Bool.and_eq_true] at h3; exact .inr (.inr (.inr h3.1.1.1.1))
 
 /-- The terminators `check_row` accepts. -/
 def termAccepted : ssa.SsaTerm → Bool
@@ -2775,6 +2884,8 @@ theorem rowDst_dests {ins : ssa.SsaInstr} {d : ssa.ValId} (h : rowDst ins = some
     d ∈ instrDests ins := by
   cases ins with
   | ConstLiteral d' l => simp only [rowDst, Option.some.injEq] at h; subst h; simp [instrDests]
+  | ConsHead d' l => simp only [rowDst, Option.some.injEq] at h; subst h; simp [instrDests]
+  | ConsTail d' l => simp only [rowDst, Option.some.injEq] at h; subst h; simp [instrDests]
   | _ => exact constDst_dests (by simpa [rowDst] using h)
 
 /-- **Every certificate row was checked**, at its block position. -/
@@ -2858,11 +2969,14 @@ theorem checkFunc_wf {atoms : List String} {fns : List ssa.SsaFunction} (fits : 
       subst this
       exact .inr ⟨blk.term, b, blk, hb, rfl, hpc⟩
   · intro pc ins hat id hid
-    obtain ⟨b, blk, k, hb, hins, -, hc⟩ := atInstr pc ins hat
+    obtain ⟨b, blk, k, hb, hins, hpcI, hc⟩ := atInstr pc ins hat
     obtain ⟨-, hform⟩ := checkRow_instr hb hins hc
-    rcases hform with ⟨c, rfl⟩ | ⟨d, l, rfl⟩ | hf
+    rcases hform with ⟨c, rfl⟩ | ⟨d, l, rfl⟩ | ⟨d, l, hcons, hloc⟩ | hf
     · simp [instrOperands] at hid
     · simp [instrOperands] at hid
+    · show ((toFuncCert fx.f modAtom base entry fx.rows).loc pc id).isSome
+      rw [hpcI, loc_cert]
+      rcases hcons with rfl | rfl <;> simp [instrOperands] at hid <;> (subst hid; exact hloc)
     · rcases silent_forms hf with ⟨n, rfl⟩ | ⟨d, n, rfl⟩ | ⟨d, a, rfl⟩ | ⟨d, rfl⟩ <;>
         simp [instrOperands] at hid
   · intro pc term hat id hid
@@ -2928,9 +3042,10 @@ theorem checkFunc_wf {atoms : List String} {fns : List ssa.SsaFunction} (fits : 
   · intro pc ins hat
     obtain ⟨b, blk, k, hb, hins, -, hc⟩ := atInstr pc ins hat
     obtain ⟨-, hform⟩ := checkRow_instr hb hins hc
-    rcases hform with ⟨c, rfl⟩ | ⟨d, l, rfl⟩ | hf
+    rcases hform with ⟨c, rfl⟩ | ⟨d, l, rfl⟩ | ⟨d, l, hcons, -⟩ | hf
     · rfl
     · rfl
+    · rcases hcons with rfl | rfl <;> rfl
     · rcases silent_forms hf with ⟨n, rfl⟩ | ⟨d, n, rfl⟩ | ⟨d, a, rfl⟩ | ⟨d, rfl⟩ <;> rfl
   · intro pc id l hl
     obtain ⟨i, r, -, hr, hx⟩ := row_of_bind (fx := fx) (base := base) hl
@@ -3019,7 +3134,8 @@ theorem checkFunc_sound {W : Type}
             (toFuncCert fx.f modAtom base entry fx.rows) (rankFn fx base) pc ∨
           LocalTail fx fns prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) g
             (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
-          LitRowShape fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc := by
+          LitRowShape fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
+          ConsRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc := by
   obtain ⟨bnd, noRet, usesI, usesT, flowI, flowE, noCall, locs, noAcross, par, -⟩ :=
     checkFunc_wf (modAtom := modAtom) (base := base) (entry := entry) fits h
   have hent : entryCert fx = true := by
@@ -3059,7 +3175,8 @@ theorem checkFunc_sound_local {W : Type} {thunkOf : Nat → Option ThunkKind}
             (toFuncCert fx.f modAtom base entry fx.rows) (rankFn fx base) pc ∨
           LocalTail fx fns prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) g
             (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
-          LitRowShape fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc) ∧
+          LitRowShape fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
+          ConsRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc) ∧
       EntryCert fx.arch abiReal prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) g
         (toFuncCert fx.f modAtom base entry fx.rows) := by
   have hent : entryCert fx = true := by

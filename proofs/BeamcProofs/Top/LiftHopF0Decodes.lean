@@ -159,14 +159,13 @@ theorem folded_fetch_eq (selected : Point → Bool) (source : LiftGuard.SourcePr
       rw [Array.getElem?_mapIdx]
       simp [LiftGuard.SourceProgram.fetch]
 
-/-- **The placed module's source.** Under `Setting` and `F0Only`, the folded source fetches, at the
+/-- **The placed module's source.** Under `Setting`, the folded source fetches, at the
 placement's module atom and any PC, the image of the placed module's flattened source pieces. -/
-theorem placement_module_source {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+theorem placement_module_pieces {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
     [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program}
     {folded : LiftGuard.SourceProgram} {s t : Frame}
-    (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (setting : Setting runtime core real lifted folded)
     (site : LiftMixed.FramePlacement core s t) :
-    (∀ ins ∈ site.lifted.input.m.code.val, LiftAdmit.Admitted ins) ∧
     site.context.module = site.lifted.input.m ∧
     site.context.offsets = Frontend.instructionOffsets site.lifted.input.m ∧
     site.context.modAtom = site.lifted.input.mc.mod_atom.val ∧
@@ -224,12 +223,28 @@ theorem placement_module_source {World : Type} {runtime : Runtime World} {core :
       rw [ha] at ha'
       exact (Option.some.inj ha').symm
     obtain ⟨pieces, piecesRun, fetchEq⟩ := projectSource_fetch_eq srcProjected ctxRun
-    refine ⟨allowed _ (List.mem_of_getElem? atM), moduleContext_module ctxRun, moduleContext_offsets ctxRun,
+    refine ⟨moduleContext_module ctxRun, moduleContext_offsets ctxRun,
       ctxAtom, pieces, piecesRun, fun pc => ?_⟩
     rw [setting.fold, RealLift.folded, folded_fetch_eq, RealLift.canonical, LiftSourceNames.canonical_fetch,
       ctxAtom, rawFetch, ← ctxAtom, fetchEq]
     cases pieces.flatten[pc]? <;> rfl
   · cases prepared
+
+/-- `placement_module_pieces` on an F0 program, whose placed instructions are all admitted. -/
+theorem placement_module_source {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+    [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program}
+    {folded : LiftGuard.SourceProgram} {s t : Frame}
+    (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (site : LiftMixed.FramePlacement core s t) :
+    (∀ ins ∈ site.lifted.input.m.code.val, LiftAdmit.Admitted ins) ∧
+    site.context.module = site.lifted.input.m ∧
+    site.context.offsets = Frontend.instructionOffsets site.lifted.input.m ∧
+    site.context.modAtom = site.lifted.input.mc.mod_atom.val ∧
+    ∃ pieces, LiftGuard.sourcePieces site.context = some pieces ∧
+      ∀ pc, folded.fetch ⟨site.context.modAtom, pc⟩ = (pieces.flatten[pc]?).map (fun p =>
+        LiftIndirect.foldInstruction real.canonical real.tailSites ⟨site.context.modAtom, pc⟩
+          (LiftSourceNames.canonicalInstruction real.names (LiftSourceNames.resolveRecords real.records p))) :=
+  ⟨allowed _ (placement_module_mem setting site), placement_module_pieces setting site⟩
 
 /-- **The placed module's closure names**: the real lift's name table at the placement's module atom
 is the placed module's `closureNames`. -/

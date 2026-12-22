@@ -570,6 +570,53 @@ jobs:
           done < "$changed"
           echo "skip=true" >> "$GITHUB_OUTPUT"
           echo "All changed paths are outside Wasm CI. Skipping build and tests."
+      - name: Start Playwright image pull and Wasm prerequisites
+        if: steps.wasm-paths.outputs.skip != 'true'
+        run: |
+          # Take the lock before returning to the runner. Only the supervisor keeps fd 9
+          # until it publishes the result, never the tools or their descendants.
+          cat > "$RUNNER_TEMP/wasm-start" <<'START'
+          set -eu
+          dir="$RUNNER_TEMP/wasm-$1"
+          mkdir -p "$dir"
+          rm -f "$dir/status"
+          cat > "$dir/run"
+          exec 9>"$dir/lock"
+          flock 9
+          nohup setsid bash -c '
+            dir=$1
+            rc=0
+            bash -eo pipefail "$dir/run" 9>&- < /dev/null || rc=$?
+            echo "$rc" > "$dir/status"
+          ' bash "$dir" < /dev/null > "$dir/log" 2>&1 &
+          START
+          bash "$RUNNER_TEMP/wasm-start" playwright <<'WORK'
+          docker pull --quiet "$PLAYWRIGHT_IMAGE"
+          WORK
+          bash "$RUNNER_TEMP/wasm-start" apt <<'WORK'
+          if ! clang --print-targets 2>/dev/null | grep -q wasm32 || ! command -v llvm-ar >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends clang llvm
+          fi
+          WORK
+      - uses: actions/setup-node@v4
+        if: steps.wasm-paths.outputs.skip != 'true'
+        with:
+          node-version: 22
+      - name: Keep Node 22 for the JS host package
+        if: steps.wasm-paths.outputs.skip != 'true'
+        run: echo "NODE22=$(command -v node)" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        if: steps.wasm-paths.outputs.skip != 'true'
+        with:
+          node-version: 24
+      - name: Start installing JS host tools
+        if: steps.wasm-paths.outputs.skip != 'true'
+        run: |
+          bash "$RUNNER_TEMP/wasm-start" npm <<'WORK'
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/js-tools" \
+            workerd@1.20261129.1 playwright-core@1.65.1 esbuild@0.28.2
+          WORK
       - id: rust
         uses: dtolnay/rust-toolchain@stable
         if: steps.wasm-paths.outputs.skip != 'true'
@@ -593,27 +640,6 @@ jobs:
       - name: Restore the mtimes of sources unchanged since the cache
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/ci-cargo-mtime.py restore
-      - uses: actions/setup-node@v4
-        if: steps.wasm-paths.outputs.skip != 'true'
-        with:
-          node-version: 22
-      - name: Keep Node 22 for the JS host package
-        if: steps.wasm-paths.outputs.skip != 'true'
-        run: echo "NODE22=$(command -v node)" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v4
-        if: steps.wasm-paths.outputs.skip != 'true'
-        with:
-          node-version: 24
-      - uses: oven-sh/setup-bun@v2
-        if: steps.wasm-paths.outputs.skip != 'true'
-        with:
-          bun-version: 1.4.4
-      - uses: erlef/setup-beam@v1
-        if: steps.wasm-paths.outputs.skip != 'true'
-        with:
-          otp-version: '29.1.2'
-          gleam-version: '1.19.2'
-          version-type: strict
       - name: Set up Wasm toolchain
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
@@ -621,24 +647,11 @@ jobs:
           rust_root="$(rustc --print sysroot)"
           rust_host="$(rustc -vV | sed -n 's/^host: //p')"
           echo "WASM_LD=$rust_root/lib/rustlib/$rust_host/bin/gcc-ld/wasm-ld" >> "$GITHUB_ENV"
-      - name: Build compiler and runtimes
+      - name: Start compiler and runtime builds
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
+          bash "$RUNNER_TEMP/wasm-start" rust <<'WORK'
           bash scripts/ci-prune-cargo-target.sh mark target wasm
-          # Install clang/llvm and fetch the JS host package's tools and browser image while the compiler builds.
-          (
-            if ! clang --print-targets 2>/dev/null | grep -q wasm32 || ! command -v llvm-ar >/dev/null 2>&1; then
-              sudo apt-get update -qq
-              sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends clang llvm
-            fi
-          ) > "$RUNNER_TEMP/wasm-apt.log" 2>&1 &
-          apt=$!
-          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/js-tools" \
-            workerd@1.20261129.1 playwright-core@1.65.1 esbuild@0.28.2 \
-            > "$RUNNER_TEMP/js-tools.log" 2>&1 &
-          npm_pid=$!
-          docker pull --quiet "$PLAYWRIGHT_IMAGE" > "$RUNNER_TEMP/playwright.log" 2>&1 &
-          image_pid=$!
           # The compiler (release), the runtimes (runtime, per target) and the beamc-wasm check
           # (dev, wasm32-unknown-unknown) build side by side: each profile and target has its
           # own build directory, so no build waits on another's lock. The runtimes are the
@@ -663,6 +676,7 @@ jobs:
             --target "$rust_host" \
             --target wasm32-wasip1 \
             --target wasm32-unknown-unknown || runtime_status=$?
+          echo "runtime build (exit $runtime_status):"
           compiler_status=0
           wait "$compiler" || compiler_status=$?
           echo "compiler build (exit $compiler_status):"
@@ -671,20 +685,32 @@ jobs:
           wait "$wasm_check" || wasm_check_status=$?
           echo "beamc-wasm check for wasm32-unknown-unknown (exit $wasm_check_status):"
           cat "$RUNNER_TEMP/beamc-wasm-check.log"
-          apt_status=0
-          wait "$apt" || apt_status=$?
-          echo "apt (exit $apt_status):"
-          cat "$RUNNER_TEMP/wasm-apt.log"
-          npm_status=0
-          wait "$npm_pid" || npm_status=$?
-          echo "npm install (exit $npm_status):"
-          cat "$RUNNER_TEMP/js-tools.log"
-          image_status=0
-          wait "$image_pid" || image_status=$?
-          echo "docker pull (exit $image_status):"
-          cat "$RUNNER_TEMP/playwright.log"
-          [[ $runtime_status -eq 0 && $compiler_status -eq 0 && $wasm_check_status -eq 0 &&
-             $apt_status -eq 0 && $npm_status -eq 0 && $image_status -eq 0 ]]
+          [[ $runtime_status == 0 && $compiler_status == 0 && $wasm_check_status == 0 ]]
+          WORK
+      - uses: oven-sh/setup-bun@v2
+        if: steps.wasm-paths.outputs.skip != 'true'
+        with:
+          bun-version: 1.4.4
+      - uses: erlef/setup-beam@v1
+        if: steps.wasm-paths.outputs.skip != 'true'
+        with:
+          otp-version: '29.1.2'
+          gleam-version: '1.19.2'
+          version-type: strict
+      - name: Build compiler and runtimes
+        if: steps.wasm-paths.outputs.skip != 'true'
+        run: |
+          failed=0
+          for name in rust apt npm playwright; do
+            dir="$RUNNER_TEMP/wasm-$name"
+            flock "$dir/lock" true || failed=1
+            status=$(cat "$dir/status") || status=missing
+            echo "$name (exit $status):"
+            cat "$dir/log" || failed=1
+            [[ $status == 0 ]] || failed=1
+          done
+          [[ $failed == 0 ]]
+          rust_host="$(rustc -vV | sed -n 's/^host: //p')"
           mkdir -p target/runtime
           ln -f "target/$rust_host/runtime/libbeamrt.a" target/runtime/libbeamrt.a \
             || cp -f "target/$rust_host/runtime/libbeamrt.a" target/runtime/libbeamrt.a

@@ -20,7 +20,7 @@ theorem linked_switch {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {id : ssa.ValId} {kind : ssa.SwitchKind} {cases : alloc.vec.Vec ssa.SwitchCase}
     {defaultTarget : U32} {defaultArgs : alloc.vec.Vec ssa.ValId}
     (installed : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
-    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (atRow : f.blocks.val[row]? = some block)
     (switch : block.term = .Switch id kind cases defaultTarget defaultArgs) :
     ∃ (entry : ssa.SsaBlock) (edges : List (FullVal × FullSsa.Edge)) (fallback : FullSsa.Edge),
@@ -50,7 +50,7 @@ theorem compacted_switch_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa
     {id : ssa.ValId} {kind : ssa.SwitchKind} {cases : alloc.vec.Vec ssa.SwitchCase}
     {defaultTarget : U32} {args : alloc.vec.Vec ssa.ValId}
     (placed : CoreToFullSsa.ModuleFunctionAt core f base)
-    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (fits : lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (atRow : lifted.emitted.blocks.val[i]? = some original)
     (reachable : LiftReachability.Reachable lifted.emitted.blocks i)

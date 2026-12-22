@@ -11,14 +11,35 @@ states through:
 
 Compares every bit of GPRs, FP regs, defined condition flags, and 256-byte scratch
 memory, reporting exact coverage by instruction category and any mismatches.
+
+The two sides of the x86-64 run may be on different machines: `--x86-record FILE` runs only the
+CPU side (needs no Lean) and `--x86-replay FILE` compares a recorded run with the Lean runner.
+
+Every constructor of `ExecX86` / `ExecA64` (read from the Lean source) has to be run by matched cases:
+each case is marked with the rules it runs, and a mark is checked against the case's bytes. The `emit_*` and
+`*_multi` cases are not marked.
+
+exit: 0 every case compared or excused below, every rule covered; 3 a mismatch; 2 not measured (a rule
+without a case, nothing matched, too many reruns); anything else: the run failed.
+Excused, on AArch64 hardware only, and listed by kind: a case marked as accessing memory through SP, with SP
+not a multiple of 16, that ends in SIGBUS (`sp_align_faults`). Neither the model (TCB-ISA) nor QEMU has that
+check; such a case that does not fault is a mismatch.
+On macOS a difference that looks like an x18 the kernel zeroed (x18 reads 0, or a memory fault) is run again,
+alone (`DARWIN_RERUNS`): only one that is there every time counts, and the first differences of the others are
+in the report (`reruns`).
+Not compared: the register that holds the harness's context (AArch64 x17 / x18), flags the model leaves
+undefined, the upper halves of the vector registers, and the relocation-aware machines (x86LTSR / a64LTSR).
 """
 
 import argparse
 import collections
 import concurrent.futures
+import hashlib
 import json
 import os
 import random
+import re
+import signal
 import struct
 import subprocess
 import sys
@@ -195,7 +216,7 @@ def rand_scratch(rng: random.Random) -> bytes:
 
 
 # =============================================================================
-# x86-64 Instruction Encoders (covering EVERY ExecX86 constructor)
+# x86-64 Instruction Encoders
 # =============================================================================
 
 def x86_rex(w: int, r: int, x: int, b: int, force: bool = False) -> bytes:
@@ -221,6 +242,22 @@ def x86_modrm_mem(reg: int, base: int, disp: int) -> bytes:
         return bytes([0x80 | (r3 << 3) | b3]) + sib + struct.pack("<i", disp)
 
 
+def x86_modrm_idx(reg: int, base: int, index: int, disp: int) -> bytes:
+    """[base + index + disp], scale 1; `index` is not RSP (that SIB means no index)."""
+    sib = bytes([((index & 7) << 3) | (base & 7)])
+    r3 = (reg & 7) << 3
+    if disp == 0 and base & 7 != 5:
+        return bytes([r3 | 4]) + sib
+    if -128 <= disp <= 127:
+        return bytes([0x40 | r3 | 4]) + sib + struct.pack("<b", disp)
+    return bytes([0x80 | r3 | 4]) + sib + struct.pack("<i", disp)
+
+
+def s64(v: int) -> int:
+    v &= 0xFFFF_FFFF_FFFF_FFFF
+    return v - (1 << 64) if v >> 63 else v
+
+
 X86_MODELED_CCS = [0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15]
 X86_INT_CCS = [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15]
 
@@ -241,7 +278,13 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
         "allow_nan_xmms": set(),
         "call_stack_slot": None,
         "expect_stuck": False,
+        "code_regs": set(),  # registers that end up holding a code address (the model's code is at 0)
+        "cf_undefined": False,  # IDIV leaves CF undefined; the runner's mask always has it
+        "rules": [], "branch": None,
     }
+
+    def use(*rules):
+        meta["rules"] += rules
 
     # First 5 targeted adversarial / regression cases
     if idx == 0:
@@ -340,8 +383,8 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
                     gprs[i] = 0x7FFF_FFFF_FFFF_FC00  # max int64 that rounds < 2^63
         return code, gprs, xmms, flags, scratch, meta
 
-    # 60% direct comprehensive ISA generator covering every ExecX86 constructor
-    cat = rng.randrange(20)
+    # 60% direct ISA generator: every ExecX86 constructor (`check_coverage`)
+    cat = rng.randrange(27)
     code = bytearray()
 
     if cat == 0:
@@ -350,12 +393,15 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
         for _ in range(rng.randint(1, 3)):
             d, r = rng.randrange(16), rng.randrange(16)
             if rng.randint(0, 1) == 0:
+                use("movRR")
                 code += x86_rex(1, r, 0, d) + bytes([0x89]) + x86_modrm_rr(r, d)
             else:
+                use("movzx8")
                 code += x86_rex(1, d, 0, r) + bytes([0x0F, 0xB6]) + x86_modrm_rr(d, r)
     elif cat == 1:
         # movRI (all 3 encodings: u32 zero-ext, i32 sign-ext C7 /0, movabs imm64)
         meta["kind"] = "isa_mov_ri"
+        use("movRI")
         d = rng.randrange(16)
         form = rng.randrange(3)
         if form == 0:
@@ -370,6 +416,7 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
     elif cat == 2:
         # aluRR (Add/Sub/And/Or/Xor)
         meta["kind"] = "isa_alu_rr"
+        use("aluRR")
         op = rng.choice([0x01, 0x29, 0x21, 0x09, 0x31])
         d, r = rng.randrange(16), rng.randrange(16)
         code += x86_rex(1, r, 0, d) + bytes([op]) + x86_modrm_rr(r, d)
@@ -381,11 +428,13 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
         if rng.randint(0, 1) == 0:
             code += x86_rex(1, d, 0, r) + bytes([0x0F, 0xAF]) + x86_modrm_rr(d, r)
         else:
+            use("imulRI")
             imm32 = rng.choice([0, 1, -1, 2, -2, 3, -2147483648, 2147483647, rng.randint(-2**31, 2**31 - 1)])
             code += x86_rex(1, d, 0, r) + bytes([0x69]) + x86_modrm_rr(d, r) + struct.pack("<i", imm32)
     elif cat == 4:
         # aluRI (0x83 imm8 and 0x81 imm32)
         meta["kind"] = "isa_alu_ri"
+        use("aluRI")
         dig = rng.choice([0, 1, 4, 5, 6])
         d = rng.randrange(16)
         if rng.randint(0, 1) == 0:
@@ -397,6 +446,7 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
     elif cat == 5:
         # shift (Shl=4, Shr=5, Sar=7, including amt=0, 1, 2..63, >=64)
         meta["kind"] = "isa_shift"
+        use("shift")
         dig = rng.choice([4, 5, 7])
         d = rng.randrange(16)
         amt = rng.choice([0, 1, 1, 1, 2, 3, 7, 15, 31, 32, 62, 63, 64, 65, 127, 255])
@@ -406,16 +456,21 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
         meta["kind"] = "isa_cmp_setcc"
         a, b = rng.randrange(16), rng.randrange(16)
         if rng.randint(0, 1) == 0:
+            use("cmpRR")
             code += x86_rex(1, b, 0, a) + bytes([0x39]) + x86_modrm_rr(b, a)
         elif rng.randint(0, 2) == 0:
             # testRR (0x85 /r): `test rax, rax` is the CmpRI r0 0 setup-site encoding
+            use("testRR")
             code += x86_rex(1, b, 0, a) + bytes([0x85]) + x86_modrm_rr(b, a)
         elif rng.randint(0, 1) == 0:
+            use("cmpRI")
             imm8 = rng.randint(-128, 127)
             code += x86_rex(1, 0, 0, a) + bytes([0x83]) + x86_modrm_rr(7, a) + struct.pack("<b", imm8)
         else:
+            use("cmpRI")
             imm32 = rng.randint(-2**31, 2**31 - 1)
             code += x86_rex(1, 0, 0, a) + bytes([0x81]) + x86_modrm_rr(7, a) + struct.pack("<i", imm32)
+        use("setCC")
         cc = rng.choice(X86_INT_CCS)
         d = rng.randrange(16)
         force_rex = (4 <= d < 8)
@@ -423,6 +478,7 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
     elif cat == 7:
         # load64 / store64 / lea64 with all 16 base regs (especially RSP=4, RBP=5, R12=12, R13=13)
         meta["kind"] = "isa_mem64"
+        use("store64", "load64", "lea64")
         base = rng.choice([0, 3, 4, 5, 12, 13, rng.randrange(16)])
         disp = rng.choice([0, 8, -8, 120, -128, 128, -256, 4096, -4096])
         slot = rng.randrange(0, SCRATCH_SIZE - 8, 8)
@@ -437,6 +493,7 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
     elif cat == 8:
         # loadSD / storeSD
         meta["kind"] = "isa_mem_sd"
+        use("storeSD", "loadSD")
         base = rng.choice([0, 4, 5, 12, 13, rng.randrange(16)])
         disp = rng.choice([0, 8, -8, 127, -128, 512, -512])
         slot = rng.randrange(0, SCRATCH_SIZE - 8, 8)
@@ -448,6 +505,7 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
     elif cat in (9, 10):
         # floatSD (addsd=58, subsd=5C, mulsd=59, divsd=5E) on finite extreme values
         meta["kind"] = "isa_float_bin"
+        use("floatSD")
         op2 = rng.choice([0x58, 0x5C, 0x59, 0x5E])
         d, r = rng.randrange(16), rng.randrange(16)
         xmms[d] = rand_f64(rng, F64_FINITE_EXTREMES)
@@ -458,6 +516,7 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
     elif cat == 11:
         # subSDNonfiniteSelf (subsd xmm, xmm on ±Inf / qNaN / sNaN)
         meta["kind"] = "isa_subsd_nonfinite"
+        use("subSDNonfiniteSelf")
         d = rng.randrange(16)
         xmms[d] = rng.choice(F64_NONFINITE)
         meta["allow_nan_xmms"].add(d)
@@ -465,12 +524,14 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
     elif cat == 12:
         # sqrtSD on positive finite & ±0.0 & subnormals & odd negative exponents
         meta["kind"] = "isa_sqrtsd"
+        use("sqrtSD")
         d, r = rng.randrange(16), rng.randrange(16)
         xmms[r] = rand_f64(rng, F64_POS_FINITE)
         code += bytes([0xF2]) + x86_rex(0, d, 0, r) + bytes([0x0F, 0x51]) + x86_modrm_rr(d, r)
     elif cat == 13:
         # ucomisd (all combinations including ±0.0, ±Inf, qNaN, sNaN, subnormals) + setCC/jcc
         meta["kind"] = "isa_ucomisd"
+        use("ucomisd", "setCC")
         a, b = rng.randrange(16), rng.randrange(16)
         xmms[a] = rand_f64(rng, F64_ALL_EXTREMES)
         xmms[b] = rand_f64(rng, F64_ALL_EXTREMES)
@@ -481,6 +542,7 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
     elif cat == 14:
         # cvtsi2sd + cvttsd2si (distinct f1 != f2 so cvtsi2sd(INT64_MAX)->2^63 doesn't clobber f2)
         meta["kind"] = "isa_float_conv"
+        use("cvtsi2sd", "cvttsd2si")
         g1, g2 = rng.randrange(16), rng.randrange(16)
         f1 = rng.randrange(16)
         f2 = (f1 + rng.randint(1, 15)) % 16
@@ -490,6 +552,7 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
     elif cat == 15:
         # xorpsSelf + movaps + movqFG + movqGF
         meta["kind"] = "isa_fp_moves"
+        use("xorpsSelf", "movqFG", "movaps", "movqGF")
         f1, f2 = rng.randrange(16), rng.randrange(16)
         g1, g2 = rng.randrange(16), rng.randrange(16)
         code += x86_rex(0, f1, 0, f1) + bytes([0x0F, 0x57]) + x86_modrm_rr(f1, f1)
@@ -503,9 +566,11 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
         d = rng.randrange(16)
         body = x86_rex(1, 0, 0, d) + bytes([0x83]) + x86_modrm_rr(0, d) + bytes([1])
         code += bytes([0x0F, 0x80 | cc]) + struct.pack("<i", len(body)) + body
+        meta["branch"] = (d, 1, "jccNot", "jccTaken")
     elif cat == 17:
         # call + ret (local helper subroutine using RSP inside scratch!)
         meta["kind"] = "isa_call_ret"
+        use("call", "jmp", "aluRI", "ret")
         slot = rng.randrange(16, SCRATCH_SIZE - 16, 8)
         gprs[4] = scratch_base + slot  # RSP
         meta["call_stack_slot"] = slot - 8
@@ -515,6 +580,121 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
         jmp_end = bytes([0xE9]) + struct.pack("<i", len(helper))
         call_helper = bytes([0xE8]) + struct.pack("<i", len(jmp_end))
         code += call_helper + jmp_end + helper
+    elif cat == 20:
+        # loadIdx64 / loadIdx32 / movzxIdx8 / movzxIdx16: [base + index + disp], scale 1
+        meta["kind"] = "isa_mem_idx"
+        base = rng.choice([4, 5, 12, 13, rng.randrange(16)])
+        index = rng.choice([i for i in range(16) if i not in (4, base)])
+        disp = rng.choice([0, 8, -8, 1, 127, -128, 128, 4096, -4096])
+        gprs[index] = rng.choice([0, 1, 8, -8, 4096, rand_u64(rng)]) & 0xFFFF_FFFF_FFFF_FFFF
+        slot = rng.randrange(0, SCRATCH_SIZE - 8)
+        gprs[base] = (scratch_base + slot - disp - gprs[index]) & 0xFFFF_FFFF_FFFF_FFFF
+        d = rng.randrange(16)
+        rule, w, op = rng.choice([("loadIdx64", 1, b"\x8B"), ("loadIdx32", 0, b"\x8B"),
+                                  ("movzxIdx8", 0, b"\x0F\xB6"), ("movzxIdx16", 0, b"\x0F\xB7")])
+        use(rule)
+        code += x86_rex(w, d, index, base) + op + x86_modrm_idx(d, base, index, disp)
+    elif cat == 21:
+        # ror (C1 /1) and bswap (0F C8+r, both widths)
+        meta["kind"] = "isa_ror_bswap"
+        d = rng.randrange(16)
+        if rng.randint(0, 1) == 0:
+            use("ror")
+            amt = rng.choice([0, 1, 1, 2, 31, 32, 63, 64, 65, rng.randrange(256)])
+            code += x86_rex(1, 0, 0, d) + bytes([0xC1]) + x86_modrm_rr(1, d) + bytes([amt])
+        else:
+            w = rng.randint(0, 1)
+            use("bswap", "bswap w=1" if w else "bswap w=0")
+            code += x86_rex(w, 0, 0, d) + bytes([0x0F, 0xC8 | (d & 7)])
+    elif cat == 22:
+        # push / pop, RSP itself included, RSP inside scratch
+        meta["kind"] = "isa_push_pop"
+        gprs[4] = scratch_base + rng.randrange(16, SCRATCH_SIZE - 16, 8)
+        r1, r2 = rng.choice([4, rng.randrange(16)]), rng.choice([4, rng.randrange(16)])
+        form = rng.randrange(3)
+        if form != 1:
+            use("push")
+            code += x86_rex(0, 0, 0, r1) + bytes([0x50 | (r1 & 7)])
+        if form != 0:
+            use("pop")
+            code += x86_rex(0, 0, 0, r2) + bytes([0x58 | (r2 & 7)])
+    elif cat == 23:
+        # cqo + idiv, or idiv of a full 128-bit dividend; a zero divisor and an overflow raise #DE,
+        # which has no step in the model
+        meta["kind"] = "isa_idiv"
+        meta["cf_undefined"] = True
+        use("idiv")
+        r = rng.choice([i for i in range(16) if i not in (0, 2)])
+        div = s64(rng.choice([1, -1, 2, -2, 3, 7, 10, -10, 1 << 31, s64(rand_u64(rng)), s64(rand_u64(rng)) >> 40])) or 5
+        if rng.randint(0, 1) == 0:
+            use("cqo")
+            if s64(gprs[0]) == -2**63 and div == -1:
+                div = -3
+            code += bytes([0x48, 0x99])
+        else:
+            quo = s64(rng.choice([0, 1, -1, 2**63 - 1, -2**63, rand_u64(rng)]))
+            rem = rng.choice([0, abs(div) - 1, rng.randrange(abs(div))])
+            if quo * div < 0 or (quo == 0 and rng.randint(0, 1)):
+                rem = -rem
+            dividend = quo * div + rem
+            gprs[0] = dividend & 0xFFFF_FFFF_FFFF_FFFF
+            gprs[2] = (dividend >> 64) & 0xFFFF_FFFF_FFFF_FFFF
+        gprs[r] = div & 0xFFFF_FFFF_FFFF_FFFF
+        code += x86_rex(1, 0, 0, r) + bytes([0xF7]) + x86_modrm_rr(7, r)
+    elif cat == 24:
+        # leaRip, alone or as the target of jmpReg / callReg
+        meta["kind"] = "isa_rip_indirect"
+        t = rng.choice([i for i in range(16) if i != 4])
+        d = rng.choice([i for i in range(16) if i not in (4, t)])
+        meta["code_regs"].add(t)
+        use("leaRip")
+
+        def lea(disp):
+            return x86_rex(1, t, 0, 0) + bytes([0x8D, ((t & 7) << 3) | 5]) + struct.pack("<i", disp)
+        add = x86_rex(1, 0, 0, d) + bytes([0x83]) + x86_modrm_rr(0, d)
+        form = rng.randrange(3)
+        if form == 0:
+            code += lea(rng.choice([0, 1, -1, 2**31 - 1, -2**31, rng.randint(-2**31, 2**31 - 1)]))
+        elif form == 1:
+            use("jmpReg")
+            jump = x86_rex(0, 0, 0, t) + bytes([0xFF]) + x86_modrm_rr(4, t)
+            code += lea(len(jump) + 4) + jump + add + bytes([1])
+        else:
+            use("callReg", "ret")
+            gprs[4] = scratch_base + rng.randrange(16, SCRATCH_SIZE - 16, 8)
+            meta["call_stack_slot"] = gprs[4] - scratch_base - 8
+            helper = add + bytes([7, 0xC3])
+            jmp_end = bytes([0xE9]) + struct.pack("<i", len(helper))
+            call = x86_rex(0, 0, 0, t) + bytes([0xFF]) + x86_modrm_rr(2, t)
+            code += lea(len(call) + len(jmp_end)) + call + jmp_end + helper
+    elif cat == 25:
+        # pcmpeqd / psllq / xorpd (their low lane, which is all the model keeps)
+        meta["kind"] = "isa_fp_bits"
+        d, r = rng.randrange(16), rng.randrange(16)
+        form = rng.randrange(3)
+        if form == 0:
+            use("pcmpeqd")
+            if rng.randint(0, 1) == 0:  # one half equal
+                xmms[r] = xmms[d] ^ (rng.getrandbits(32) << rng.choice([0, 32]))
+            code += b"\x66" + x86_rex(0, d, 0, r) + b"\x0F\x76" + x86_modrm_rr(d, r)
+        elif form == 1:
+            use("psllq")
+            amt = rng.choice([0, 1, 52, 63, 64, 65, 255, rng.randrange(256)])
+            code += b"\x66" + x86_rex(0, 0, 0, r) + b"\x0F\x73" + x86_modrm_rr(6, r) + bytes([amt])
+        else:
+            use("xorpd")
+            code += b"\x66" + x86_rex(0, d, 0, r) + b"\x0F\x57" + x86_modrm_rr(d, r)
+    elif cat == 26:
+        # jcc rel8 / jmp rel8 (what x86_relax emits) over an add
+        meta["kind"] = "isa_jump8"
+        d = rng.randrange(16)
+        body = x86_rex(1, 0, 0, d) + bytes([0x83]) + x86_modrm_rr(0, d) + bytes([1])
+        if rng.randrange(4) == 0:
+            use("jmp8")
+            code += bytes([0xEB, len(body)]) + body
+        else:
+            code += bytes([0x70 | rng.choice(X86_MODELED_CCS), len(body)]) + body
+            meta["branch"] = (d, 1, "jcc8Not", "jcc8Taken")
     else:
         # Multi-instruction random straight-line sequence (3-7 instructions)
         meta["kind"] = "isa_multi"
@@ -545,7 +725,7 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
 
 
 # =============================================================================
-# AArch64 Instruction Encoders (covering EVERY ExecA64 + A64NativeStep ctor)
+# AArch64 Instruction Encoders
 # =============================================================================
 
 # Valid 13-bit N:immr:imms bitmask encodings across all element sizes (2,4,8,16,32,64)
@@ -592,7 +772,22 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
         "kind": "",
         "allow_nan_ds": set(),
         "expect_stuck": False,
+        "sp_access": False,  # an instruction of the case accesses memory through SP
+        "rules": [], "branch": None,
     }
+
+    def use(*rules):
+        meta["rules"] += rules
+
+    def pick_slot(off: int, base: int, sizes=8) -> int:
+        """A scratch slot for an access at `base + off`. Through SP, mostly one that leaves SP a multiple
+        of 16: the CPU faults on the others (`sp_align_faults`), so nothing is compared there."""
+        slot = rng.randrange(0, SCRATCH_SIZE - 8, sizes)
+        if base == 31:
+            meta["sp_access"] = True
+            if rng.randrange(32):
+                slot = rng.randrange(off % 16, SCRATCH_SIZE - 8, 16)
+        return slot
 
     def pick_gpr(allow_31: bool = False) -> int:
         while True:
@@ -652,7 +847,7 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
         code = bytes.fromhex(sl_hex)
         meta["kind"] = f"emit_{sl_kind}"
         if base_reg == 31:
-            slot = rng.randrange(0, SCRATCH_SIZE - 8, 8)
+            slot = pick_slot(mem_off, 31)
             sp = (scratch_base + slot - mem_off) & 0xFFFF_FFFF_FFFF_FFFF
         elif base_reg >= 0:
             slot = rng.randrange(0, SCRATCH_SIZE - 8, 8)
@@ -671,13 +866,14 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
                     xs[i] = 0x7FFF_FFFF_FFFF_FC00
         return save_reg, code, xs, sp, ds, nzcv, scratch, meta
 
-    # 60% direct comprehensive AArch64 ISA generator covering every ExecA64 constructor
-    cat = rng.randrange(21)
+    # 60% direct ISA generator: every ExecA64 constructor (`check_coverage`)
+    cat = rng.randrange(27)
     code = bytearray()
 
     if cat == 0:
         # movWide: movz (2), movn (0), movk (3)
         meta["kind"] = "isa_mov_wide"
+        use("movWide")
         for _ in range(rng.randint(1, 4)):
             opc = rng.choice([0, 2, 3])
             rd = pick_gpr(allow_31=True)
@@ -687,6 +883,7 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
     elif cat == 1:
         # addSubImm (including SP as rn/rd when flags=0, XZR as rd when flags=1)
         meta["kind"] = "isa_add_sub_imm"
+        use("addSubImm")
         sub = rng.randint(0, 1)
         flags = rng.randint(0, 1)
         lsl = rng.randint(0, 1)
@@ -697,6 +894,7 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
     elif cat == 2:
         # addSubReg (sh=0 LSL, 1 LSR, 2 ASR)
         meta["kind"] = "isa_add_sub_reg"
+        use("addSubReg")
         sub = rng.randint(0, 1)
         flags = rng.randint(0, 1)
         sh = rng.randrange(3)
@@ -708,6 +906,7 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
     elif cat == 3:
         # addExt (add Xd|SP, Xn|SP, Xm, uxtx)
         meta["kind"] = "isa_add_ext"
+        use("addExt")
         rd = pick_gpr(allow_31=True)
         rn = pick_gpr(allow_31=True)
         rm = pick_gpr(allow_31=True)
@@ -715,6 +914,7 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
     elif cat == 4:
         # logicReg (and/orr/eor/ands, sh=0..3 including ROR!)
         meta["kind"] = "isa_logic_reg"
+        use("logicReg")
         opc = rng.randrange(4)
         sh = rng.randrange(4)
         amt = rng.choice([0, 1, 16, 32, 63, rng.randrange(64)])
@@ -725,6 +925,7 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
     elif cat == 5:
         # logicImm (all valid 13-bit bitmasks, SP vs XZR for rd=31!)
         meta["kind"] = "isa_logic_imm"
+        use("logicImm")
         opc = rng.randrange(4)
         rd = pick_gpr(allow_31=True)
         rn = pick_gpr(allow_31=True)
@@ -738,13 +939,16 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
         rm = pick_gpr(allow_31=True)
         ra = pick_gpr(allow_31=True)
         if rng.randint(0, 1) == 0:
+            use("mulAdd")
             sub = rng.randint(0, 1)
             code += w32(0x9B000000 | (rm << 16) | (sub << 15) | (ra << 10) | (rn << 5) | rd)
         else:
+            use("smulh")
             code += w32(0x9B407C00 | (rm << 16) | (rn << 5) | rd)
     elif cat == 7:
         # csinc (all 16 condition codes!)
         meta["kind"] = "isa_csinc"
+        use("csinc")
         rd = pick_gpr(allow_31=True)
         rn = pick_gpr(allow_31=True)
         rm = pick_gpr(allow_31=True)
@@ -761,19 +965,22 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
         while rt2 == rn:
             rt2 = pick_gpr()
         mode = rng.randrange(3)
-        slot = rng.randrange(0, SCRATCH_SIZE - 8, 8)
         if mode == 0:
             imm12 = rng.choice([0, 1, 2, 15, 100, 4095])
             off = imm12 * 8
+            slot = pick_slot(off, rn)
+            use("ldStImm")
             if rn == 31: sp = (scratch_base + slot - off) & 0xFFFF_FFFF_FFFF_FFFF
             else: xs[rn] = (scratch_base + slot - off) & 0xFFFF_FFFF_FFFF_FFFF
             code += w32(0xF9000000 | (imm12 << 10) | (rn << 5) | rt1)  # str
             code += w32(0xF9400000 | (imm12 << 10) | (rn << 5) | rt2)  # ldr
         elif mode == 1:
             simm9 = rng.choice([0, 8, -8, 120, -128, 248, -256])
+            slot = pick_slot(simm9, rn)
             if rn == 31: sp = (scratch_base + slot - simm9) & 0xFFFF_FFFF_FFFF_FFFF
             else: xs[rn] = (scratch_base + slot - simm9) & 0xFFFF_FFFF_FFFF_FFFF
             u9 = simm9 & 0x1FF
+            use("ldStUnscaled")
             code += w32(0xF8000000 | (u9 << 12) | (rn << 5) | rt1)  # stur
             code += w32(0xF8400000 | (u9 << 12) | (rn << 5) | rt2)  # ldur
         else:
@@ -782,6 +989,8 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
                 rm = pick_gpr()
             off = rng.choice([0, 8, -8, 40000, -40000])
             xs[rm] = off & 0xFFFF_FFFF_FFFF_FFFF
+            slot = pick_slot(off, rn)
+            use("ldStReg")
             if rn == 31: sp = (scratch_base + slot - off) & 0xFFFF_FFFF_FFFF_FFFF
             else: xs[rn] = (scratch_base + slot - off) & 0xFFFF_FFFF_FFFF_FFFF
             code += w32(0xF8206800 | (rm << 16) | (rn << 5) | rt1)  # str reg
@@ -792,19 +1001,22 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
         rn = 31 if rng.randrange(4) == 0 else pick_gpr()
         dt1, dt2 = rng.randrange(32), rng.randrange(32)
         mode = rng.randrange(3)
-        slot = rng.randrange(0, SCRATCH_SIZE - 8, 8)
         if mode == 0:
             imm12 = rng.choice([0, 1, 16, 4095])
             off = imm12 * 8
+            slot = pick_slot(off, rn)
+            use("ldStImmD")
             if rn == 31: sp = (scratch_base + slot - off) & 0xFFFF_FFFF_FFFF_FFFF
             else: xs[rn] = (scratch_base + slot - off) & 0xFFFF_FFFF_FFFF_FFFF
             code += w32(0xFD000000 | (imm12 << 10) | (rn << 5) | dt1)
             code += w32(0xFD400000 | (imm12 << 10) | (rn << 5) | dt2)
         elif mode == 1:
             simm9 = rng.choice([0, 8, -8, 248, -256])
+            slot = pick_slot(simm9, rn)
             if rn == 31: sp = (scratch_base + slot - simm9) & 0xFFFF_FFFF_FFFF_FFFF
             else: xs[rn] = (scratch_base + slot - simm9) & 0xFFFF_FFFF_FFFF_FFFF
             u9 = simm9 & 0x1FF
+            use("ldStUnscaledD")
             code += w32(0xFC000000 | (u9 << 12) | (rn << 5) | dt1)
             code += w32(0xFC400000 | (u9 << 12) | (rn << 5) | dt2)
         else:
@@ -813,6 +1025,8 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
                 rm = pick_gpr()
             off = rng.choice([0, 8, -8, 40000, -40000])
             xs[rm] = off & 0xFFFF_FFFF_FFFF_FFFF
+            slot = pick_slot(off, rn)
+            use("ldStRegD")
             if rn == 31: sp = (scratch_base + slot - off) & 0xFFFF_FFFF_FFFF_FFFF
             else: xs[rn] = (scratch_base + slot - off) & 0xFFFF_FFFF_FFFF_FFFF
             code += w32(0xFC206800 | (rm << 16) | (rn << 5) | dt1)
@@ -820,6 +1034,7 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
     elif cat in (10, 11):
         # fpBin (fmul=0, fdiv=1, fadd=2, fsub=3) on finite extreme doubles
         meta["kind"] = "isa_fp_bin"
+        use("fpBin")
         opc = rng.randrange(4)
         rd, rn, rm = rng.randrange(32), rng.randrange(32), rng.randrange(32)
         ds[rn] = rand_f64(rng, F64_FINITE_EXTREMES)
@@ -830,6 +1045,7 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
     elif cat == 12:
         # fsubNonfiniteSelf
         meta["kind"] = "isa_fsub_nonfinite"
+        use("fsubNonfiniteSelf")
         rd, rn = rng.randrange(32), rng.randrange(32)
         ds[rn] = rng.choice(F64_NONFINITE)
         meta["allow_nan_ds"].add(rd)
@@ -837,12 +1053,14 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
     elif cat == 13:
         # fsqrt on positive finite & ±0.0 & subnormals & odd negative exponents
         meta["kind"] = "isa_fsqrt"
+        use("fsqrt")
         rd, rn = rng.randrange(32), rng.randrange(32)
         ds[rn] = rand_f64(rng, F64_POS_FINITE)
         code += w32(0x1E61C000 | (rn << 5) | rd)
     elif cat == 14:
         # fcmp (all values including ±0.0, ±Inf, qNaN, sNaN) + csinc
         meta["kind"] = "isa_fcmp"
+        use("fcmp", "csinc")
         rn, rm = rng.randrange(32), rng.randrange(32)
         ds[rn] = rand_f64(rng, F64_ALL_EXTREMES)
         ds[rm] = rand_f64(rng, F64_ALL_EXTREMES)
@@ -853,6 +1071,7 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
     elif cat == 15:
         # scvtf + fcvtzs + fmovDD + fmovDX + fmovXD (distinct d1 != d2)
         meta["kind"] = "isa_fp_conv_mov"
+        use("scvtf", "fcvtzs", "fmovDD", "fmovXD", "fmovDX")
         g1, g2 = pick_gpr(allow_31=True), pick_gpr(allow_31=True)
         d1 = rng.randrange(32)
         d2 = (d1 + rng.randint(1, 31)) % 32
@@ -871,6 +1090,7 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
         rn = pick_gpr(allow_31=True)
         n = rng.choice([0, 1, 2, 7, 15, 31, 32, 62, 63])
         form = rng.randrange(3)
+        use("bitfieldLsl" if form == 0 else "bitfieldRight")
         if form == 0:  # LSL #n: ubfm rd, rn, (-n mod 64), (63-n)
             immr = (-n) & 63
             imms = 63 - n
@@ -898,6 +1118,9 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
             code += w32(0x14000003)
             code += w32(0x91000400 | (rd << 5) | rd)
             code += w32(0x14000003)
+            use("branch")
+            meta["branch"] = (rd, 1, "cbzTaken", "cbzNot") if meta["kind"] == "isa_cbz_back" else \
+                (rd, 1, "tbzTaken", "tbzNot")
             if meta["kind"] == "isa_cbz_back":
                 code += w32(0xB4000000 | (nz << 24) | (((-2) & 0x7FFFF) << 5) | rt)
             else:
@@ -907,15 +1130,19 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
             code += w32(0xD503201F)
         else:
             # <branch> +8; add rd, rd, #1; nop
+            use("nop")
             if form == 0:
+                meta["branch"] = (rd, 1, "bcondNot", "bcondTaken")
                 code += w32(0x54000000 | (2 << 5) | cond)
             elif form == 1:
                 # cbz / cbnz Xt (64-bit, as a64_pairs emits); Xt = 0 half the time
                 meta["kind"] = "isa_cbz"
+                meta["branch"] = (rd, 1, "cbzNot", "cbzTaken")
                 code += w32(0xB4000000 | (nz << 24) | (2 << 5) | rt)
             else:
                 # tbz / tbnz Rt, #bit (bit 0..63, b5:b40)
                 meta["kind"] = "isa_tbz"
+                meta["branch"] = (rd, 1, "tbzNot", "tbzTaken")
                 bit = rng.randrange(64)
                 code += w32(0x36000000 | ((bit >> 5) << 31) | (nz << 24) | ((bit & 31) << 19)
                             | (2 << 5) | rt)
@@ -924,6 +1151,7 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
     elif cat == 18:
         # branchLink (bl) + ret
         meta["kind"] = "isa_bl_ret"
+        use("branchLink", "branch", "addSubImm", "ret")
         rd = pick_gpr()
         while rd == 30:
             rd = pick_gpr()
@@ -935,6 +1163,101 @@ def gen_a64_case(idx: int, rng: random.Random, scratch_base: int, ctx_addr: int,
         code += w32(0x14000003)
         code += w32(0x91001C00 | (rd << 5) | rd)
         code += w32(0xD65F03C0)
+    elif cat == 21:
+        # ldrRegNarrow: ldrb / ldrh / ldr Wt, [Xn|SP, Xm]
+        meta["kind"] = "isa_ldr_narrow"
+        use("ldrRegNarrow")
+        size = rng.randrange(3)
+        rn = 31 if rng.randrange(4) == 0 else pick_gpr()
+        rm = pick_gpr()
+        while rm == rn:
+            rm = pick_gpr()
+        off = rng.choice([0, 1, 8, -8, 40000, -40001])
+        slot = pick_slot(off, rn, 1)
+        xs[rm] = off & 0xFFFF_FFFF_FFFF_FFFF
+        if rn == 31: sp = (scratch_base + slot - off) & 0xFFFF_FFFF_FFFF_FFFF
+        else: xs[rn] = (scratch_base + slot - off) & 0xFFFF_FFFF_FFFF_FFFF
+        code += w32(0x38606800 | (size << 30) | (rm << 16) | (rn << 5) | pick_gpr(allow_31=True))
+    elif cat == 22:
+        # rev (both widths), extr Xd, Xn, Xn (ror), fneg (NaNs included)
+        meta["kind"] = "isa_rev_ror_fneg"
+        form = rng.randrange(4)
+        rd, rn = pick_gpr(allow_31=True), pick_gpr(allow_31=True)
+        if form == 0:
+            use("rev", "rev wide=1")
+            code += w32(0xDAC00C00 | (rn << 5) | rd)
+        elif form == 1:
+            use("rev", "rev wide=0")
+            code += w32(0x5AC00800 | (rn << 5) | rd)
+        elif form == 2:
+            use("extrRor")
+            lsb = rng.choice([0, 1, 31, 32, 63, rng.randrange(64)])
+            code += w32(0x93C00000 | (rn << 16) | (lsb << 10) | (rn << 5) | rd)
+        else:
+            use("fneg")
+            fd, fn = rng.randrange(32), rng.randrange(32)
+            ds[fn] = rand_f64(rng, F64_ALL_EXTREMES)
+            code += w32(0x1E614000 | (fn << 5) | fd)
+    elif cat == 23:
+        # sdiv, zero divisors and MIN / -1 included
+        meta["kind"] = "isa_sdiv"
+        use("sdiv")
+        rd, rn, rm = pick_gpr(allow_31=True), pick_gpr(allow_31=True), pick_gpr(allow_31=True)
+        if rm < 31 and rng.randint(0, 1) == 0:
+            xs[rm] = rng.choice([0, 1, -1, 2, -2, 3, 10, -10]) & 0xFFFF_FFFF_FFFF_FFFF
+        if rn < 31 and rng.randrange(4) == 0:
+            xs[rn] = rng.choice([1 << 63, (1 << 63) - 1, 0, 0xFFFF_FFFF_FFFF_FFFF])
+        code += w32(0x9AC00C00 | (rm << 16) | (rn << 5) | rd)
+    elif cat == 24:
+        # adr / adrp (the runner has the code at the CPU's address)
+        meta["kind"] = "isa_adr"
+        page = rng.randint(0, 1)
+        use("adr", "adr page=1" if page else "adr page=0")
+        imm = rng.choice([0, 1, -1, (1 << 20) - 1, -(1 << 20), rng.randint(-(1 << 20), (1 << 20) - 1)]) & 0x1FFFFF
+        code += w32(0x10000000 | (page << 31) | ((imm & 3) << 29) | ((imm >> 2) << 5) | pick_gpr(allow_31=True))
+    elif cat == 25:
+        # blr / br to an adr'd address; `blr x30` reads its target before it writes the link
+        meta["kind"] = "isa_blr_br"
+        t = rng.choice([30, pick_gpr()])
+        rd = pick_gpr()
+        while rd in (30, t):
+            rd = pick_gpr()
+        if rng.randint(0, 1) == 0:
+            # 0: adr t, 12   4: blr t   8: b +12 (to 20)   12: add rd, rd, #7   16: ret
+            use("adr", "blr", "branch", "ret")
+            code += w32(0x10000060 | t) + w32(0xD63F0000 | (t << 5)) + w32(0x14000003)
+            code += w32(0x91001C00 | (rd << 5) | rd) + w32(0xD65F03C0)
+        else:
+            # 0: adr t, 12   4: br t   8: add rd, rd, #1   12: nop
+            use("adr", "br", "nop")
+            code += w32(0x10000060 | t) + w32(0xD61F0000 | (t << 5)) + w32(0x91000400 | (rd << 5) | rd)
+            code += w32(0xD503201F)
+    elif cat == 26:
+        # stp, then ldp: offset form on any base, pre- and post-index on SP (what the model has)
+        meta["kind"] = "isa_pair"
+        use("pair")
+        rn = 31 if rng.randint(0, 1) == 0 else pick_gpr()
+        rts = [i for i in range(31) if i not in (rn, save_reg)] + [31]
+        cur = None
+        for load in (0, 1):
+            mode = rng.choice([1, 2, 3]) if rn == 31 else 2  # post-index, offset, pre-index
+            slot = rng.randrange(0, SCRATCH_SIZE - 15, 16)
+            if cur is None:
+                imm = rng.choice([0, 16, -16, 240, -256])
+                cur = slot if mode == 1 else slot - imm
+                start = (scratch_base + cur) & 0xFFFF_FFFF_FFFF_FFFF
+                if rn == 31: sp = start
+                else: xs[rn] = start
+            else:
+                if mode == 1 and not 0 <= cur <= SCRATCH_SIZE - 16:
+                    mode = 2
+                imm = rng.choice([0, 16, -512, 496]) if mode == 1 else slot - cur
+            use(f"pair load={load} mode={mode}")
+            a, b = rng.sample(rts, 2)
+            code += w32(0xA8000000 | (mode << 23) | (load << 22) | (((imm // 8) & 0x7F) << 15) | (b << 10) | (rn << 5) | a)
+            if mode != 2:
+                cur += imm
+        meta["sp_access"] = rn == 31
     else:
         # Multi-instruction random sequence
         meta["kind"] = "isa_multi"
@@ -980,15 +1303,177 @@ def run_batch(cmd: list, lines: list, workers: int) -> list:
     return flat
 
 
-def fuzz_x86(count: int, seed: int, workers: int, x86_harness: Path, x86_lean: Path, helper: Path):
+# =============================================================================
+# What was compared
+# =============================================================================
+
+ISA_RULES = {  # inductive: its file under proofs/BeamcProofs/Sim/MachToIsa, and the forms of a rule asked for one by one
+    "ExecX86": ("X86Isa.lean", ["bswap w=0", "bswap w=1"]),
+    "ExecA64": ("A64Isa.lean", ["rev wide=0", "rev wide=1", "adr page=0", "adr page=1"]
+                + [f"pair load={load} mode={mode}" for load in (0, 1) for mode in (1, 2, 3)]),
+}
+# Coverage is asked of a run of this many cases, this many matched cases a rule.
+COVER_CASES, COVER_MIN = 5000, 10
+
+REX = rb"[\x40-\x4F]?"
+X86_SIGNATURES = {  # rule: its bytes (an optional REX, then the opcode; `R` is a register-form ModRM)
+    "movRR": rb"\x89R", "ucomisd": rb"\x66~\x0F\x2ER", "subSDNonfiniteSelf": rb"\xF2~\x0F\x5CR",
+    "floatSD": rb"\xF2~\x0F[\x58\x59\x5C\x5E]R", "sqrtSD": rb"\xF2~\x0F\x51R", "pcmpeqd": rb"\x66~\x0F\x76R",
+    "psllq": rb"\x66~\x0F\x73[\xF0-\xF7]", "xorpd": rb"\x66~\x0F\x57R", "xorpsSelf": rb"^~\x0F\x57R",
+    "cvtsi2sd": rb"\xF2~\x0F\x2AR", "cvttsd2si": rb"\xF2~\x0F\x2CR", "movaps": rb"\x0F\x28R",
+    "movqFG": rb"\x66~\x0F\x6ER", "movqGF": rb"\x66~\x0F\x7ER", "movRI": rb"~([\xB8-\xBF]|\xC7[\xC0-\xC7])",
+    "aluRR": rb"~[\x01\x29\x21\x09\x31]R", "aluRI": rb"~[\x81\x83][\xC0-\xCF\xE0-\xF7]", "imulRI": rb"~\x69R",
+    "cmpRR": rb"~\x39R", "testRR": rb"~\x85R", "cmpRI": rb"~[\x81\x83][\xF8-\xFF]", "setCC": rb"~\x0F[\x90-\x9F]R",
+    "movzx8": rb"~\x0F\xB6R", "loadIdx64": rb"[\x48-\x4F]\x8B[^\xC0-\xFF]", "loadIdx32": rb"^[\x40-\x47]?\x8B[^\xC0-\xFF]",
+    "movzxIdx8": rb"^[\x40-\x47]?\x0F\xB6[^\xC0-\xFF]", "movzxIdx16": rb"^[\x40-\x47]?\x0F\xB7[^\xC0-\xFF]",
+    "load64": rb"~\x8B[^\xC0-\xFF]", "store64": rb"~\x89[^\xC0-\xFF]", "loadSD": rb"\xF2~\x0F\x10[^\xC0-\xFF]",
+    "storeSD": rb"\xF2~\x0F\x11[^\xC0-\xFF]", "lea64": rb"~\x8D[^\xC0-\xFF]", "shift": rb"~\xC1[\xE0-\xEF\xF8-\xFF]",
+    "ror": rb"~\xC1[\xC8-\xCF]", "bswap": rb"~\x0F[\xC8-\xCF]", "bswap w=0": rb"^\x41?\x0F[\xC8-\xCF]",
+    "bswap w=1": rb"^[\x48\x49]\x0F[\xC8-\xCF]", "push": rb"^\x41?[\x50-\x57]", "pop": rb"\x41?[\x58-\x5F]$",
+    "cqo": rb"^\x48\x99", "idiv": rb"[\x48\x49]\xF7[\xF8-\xFF]$",
+    "leaRip": rb"^[\x48\x4C]\x8D[\x05\x0D\x15\x1D\x25\x2D\x35\x3D]", "jmpReg": rb"\xFF[\xE0-\xE7]",
+    "callReg": rb"\xFF[\xD0-\xD7]", "call": rb"^\xE8", "ret": rb"\xC3$", "jmp": rb"\xE9", "jmp8": rb"^\xEB",
+    "jcc8Taken": rb"^[\x70-\x7F]", "jcc8Not": rb"^[\x70-\x7F]", "jccTaken": rb"^\x0F[\x80-\x8F]", "jccNot": rb"^\x0F[\x80-\x8F]",
+}
+X86_SIGNATURES = {k: re.compile(v.replace(b"~", REX).replace(b"R", rb"[\xC0-\xFF]"), re.S) for k, v in X86_SIGNATURES.items()}
+A64_SIGNATURES = {  # rule: (mask, bits) of its instruction words
+    "movWide": [(0x9F800000, 0x92800000)], "addSubImm": [(0x9F000000, 0x91000000)], "addSubReg": [(0x9F200000, 0x8B000000)],
+    "addExt": [(0xFFE0FC00, 0x8B206000)], "logicReg": [(0x9F200000, 0x8A000000)], "logicImm": [(0x9F800000, 0x92000000)],
+    "mulAdd": [(0xFFE00000, 0x9B000000)], "smulh": [(0xFFE0FC00, 0x9B407C00)], "csinc": [(0xFFE00C00, 0x9A800400)],
+    "ldStImm": [(0xFF800000, 0xF9000000)], "ldStUnscaled": [(0xFFA00C00, 0xF8000000)], "ldStReg": [(0xFFA0FC00, 0xF8206800)],
+    "ldrRegNarrow": [(0xFFE0FC00, 0x38606800 | size << 30) for size in (0, 1, 2)],
+    "ldStImmD": [(0xFF800000, 0xFD000000)], "ldStUnscaledD": [(0xFFA00C00, 0xFC000000)], "ldStRegD": [(0xFFA0FC00, 0xFC206800)],
+    "fcmp": [(0xFFE0FC1F, 0x1E602000)], "fsubNonfiniteSelf": [(0xFFE0FC00, 0x1E603800)], "fpBin": [(0xFFE0CC00, 0x1E600800)],
+    "fneg": [(0xFFFFFC00, 0x1E614000)], "fsqrt": [(0xFFFFFC00, 0x1E61C000)], "scvtf": [(0xFFFFFC00, 0x9E620000)],
+    "fcvtzs": [(0xFFFFFC00, 0x9E780000)], "fmovDD": [(0xFFFFFC00, 0x1E604000)], "fmovDX": [(0xFFFFFC00, 0x9E670000)],
+    "fmovXD": [(0xFFFFFC00, 0x9E660000)], "bitfieldLsl": [(0xFFC00000, 0xD3400000)], "bitfieldRight": [(0xBFC0FC00, 0x9340FC00)],
+    "rev": [(0xFFFFFC00, 0xDAC00C00), (0xFFFFFC00, 0x5AC00800)], "rev wide=1": [(0xFFFFFC00, 0xDAC00C00)],
+    "rev wide=0": [(0xFFFFFC00, 0x5AC00800)], "extrRor": [(0xFFE00000, 0x93C00000)], "sdiv": [(0xFFE0FC00, 0x9AC00C00)],
+    "adr": [(0x1F000000, 0x10000000)], "adr page=0": [(0x9F000000, 0x10000000)], "adr page=1": [(0x9F000000, 0x90000000)],
+    "br": [(0xFFFFFC1F, 0xD61F0000)], "blr": [(0xFFFFFC1F, 0xD63F0000)], "branch": [(0xFC000000, 0x14000000)],
+    "branchLink": [(0xFC000000, 0x94000000)], "ret": [(0xFFFFFFFF, 0xD65F03C0)], "nop": [(0xFFFFFFFF, 0xD503201F)],
+    "bcondTaken": [(0xFF000010, 0x54000000)], "bcondNot": [(0xFF000010, 0x54000000)],
+    "cbzTaken": [(0xFE000000, 0xB4000000)], "cbzNot": [(0xFE000000, 0xB4000000)],
+    "tbzTaken": [(0x7E000000, 0x36000000)], "tbzNot": [(0x7E000000, 0x36000000)], "pair": [(0xFE000000, 0xA8000000)],
+    **{f"pair load={load} mode={mode}": [(0xFFC00000, 0xA8000000 | mode << 23 | load << 22)]
+       for load in (0, 1) for mode in (1, 2, 3)},
+}
+
+
+def is_encoded(inductive: str, rule: str, code: bytes) -> bool:
+    """Does the case hold an instruction with the bytes of `rule`: a check of the generator's marks"""
+    if inductive == "ExecX86":
+        return X86_SIGNATURES[rule].search(code) is not None
+    return any(w & mask == bits for (w,) in struct.iter_unpack("<I", code) for mask, bits in A64_SIGNATURES[rule])
+
+
+def rules_of(inductive: str) -> list:
+    """The constructors of the model's inductive, read from its source: a rule added there without a case
+    here fails the run."""
+    path = Path(__file__).resolve().parents[2] / "proofs/BeamcProofs/Sim/MachToIsa" / ISA_RULES[inductive][0]
+    body = path.read_text(encoding="utf-8").split(f"\ninductive {inductive} ", 1)[1]
+    body = re.split(r"\n(?=\S)", body, maxsplit=1)[0]
+    rules = re.findall(r"^  \| (\w+)", body, re.M)
+    assert len(rules) > 40, f"{path}: only {len(rules)} constructors of {inductive} found"
+    return rules + ISA_RULES[inductive][1]
+
+
+class Tally:
+    """The outcomes of a run, and how many matched cases ran each rule of the model."""
+
+    def __init__(self, inductive: str, metas: list, lines: list, codes: list, reg0: int):
+        self.inductive, self.metas, self.lines, self.codes, self.reg0 = inductive, metas, lines, codes, reg0
+        self.outcomes = collections.Counter()
+        self.unexpected_stuck = 0
+        self.mismatches, self.mismatch_kinds = [], collections.Counter()
+        self.sp_align_kinds = collections.Counter()
+        self.rerun_matched = []  # what differed the first time (macOS)
+        self.rules = collections.Counter({rule: 0 for rule in rules_of(inductive)})
+        self.matched_ids = []
+
+    def add(self, idx, hw_line, lean_line, outcome, reason, entry):
+        meta = self.metas[idx]
+        self.outcomes[outcome] += 1
+        if outcome == "mismatch":
+            self.unexpected_stuck += lean_line.startswith("STUCK") and not meta["expect_stuck"]
+            self.mismatch_kinds[(meta["kind"], reason)] += 1
+            if len(self.mismatches) < 25:
+                self.mismatches.append(entry)
+        elif outcome == "sp_align_fault":
+            self.sp_align_kinds[meta["kind"]] += 1
+        elif outcome == "matched":
+            self.matched_ids.append(idx)
+            ran = set(meta["rules"])
+            if meta["branch"]:  # which way it went shows in a register one path adds to
+                reg, delta, added, not_added = meta["branch"]
+                before = int(self.lines[idx].split()[self.reg0 + reg], 16)
+                after = int(hw_line.split()[3 + reg], 16)
+                ran.add(added if (after - before) & 0xFFFF_FFFF_FFFF_FFFF == delta else not_added)
+            code = bytes.fromhex(self.codes[idx])
+            for rule in ran:
+                assert is_encoded(self.inductive, rule, code), f"case {idx} ({meta['kind']}): no {rule} in {self.codes[idx]}"
+                self.rules[rule] += 1
+
+    def report(self) -> dict:
+        return {
+            "matched": self.outcomes["matched"],
+            "expected_stuck_ok": self.outcomes["expected_stuck"],
+            "unexpected_stuck": self.unexpected_stuck,
+            "mismatch_count": self.outcomes["mismatch"],
+            "mismatches": self.mismatches,
+            "mismatch_kinds": {f"{k} {r}": v for (k, r), v in sorted(self.mismatch_kinds.items())},
+            "sp_align_faults": self.outcomes["sp_align_fault"],
+            "sp_align_kinds": dict(sorted(self.sp_align_kinds.items())),
+            "rerun_matched": len(self.rerun_matched),
+            "reruns": self.rerun_matched,
+            "rules": dict(sorted(self.rules.items())),
+        }
+
+
+def controls(tally: Tally, compare, hw_lines: list, lean_lines: list, reg_col: int, sp_misaligned=None):
+    """In every run: a wrong answer has to be a mismatch. The comparison is given a register off by one
+    bit, a stuck model, and, on AArch64 hardware, the faults that are not the SP alignment check."""
+    if len(hw_lines) < COVER_CASES:
+        return
+    def refused(what, idx, hw_line, lean_line):
+        assert compare(idx, hw_line, lean_line)[0] == "mismatch", f"control: {what} passes (case {idx})"
+    idx = next(i for i in tally.matched_ids if hw_lines[i].startswith("OK") and not tally.metas[i].get("code_regs"))
+    wrong = lean_lines[idx].split()
+    wrong[reg_col] = f"{int(wrong[reg_col], 16) ^ 1:016x}"
+    refused("a register off by one bit", idx, hw_lines[idx], " ".join(wrong))
+    refused("a stuck model", idx, hw_lines[idx], f"STUCK {idx}")
+    refused("a fault of the CPU", idx, f"FAULT {idx} {int(signal.SIGILL)}", lean_lines[idx])
+    if sp_misaligned:
+        off = next(i for i in range(len(hw_lines)) if sp_misaligned(i) and hw_lines[i].startswith("FAULT"))
+        refused("an illegal instruction at a misaligned SP", off, f"FAULT {off} {int(signal.SIGILL)}", lean_lines[off])
+        refused("SIGBUS at an aligned SP", idx, f"FAULT {idx} {int(signal.SIGBUS)}", lean_lines[idx])
+
+
+def cpu_name() -> str:
+    if sys.platform == "darwin":
+        return subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
+    info = Path("/proc/cpuinfo").read_text() if Path("/proc/cpuinfo").exists() else ""
+    return next((l.split(":", 1)[1].strip() for l in info.splitlines() if l.startswith("model name")), "unknown")
+
+
+def fuzz_x86(count: int, seed: int, workers: int, x86_harness: Path, x86_lean: Path, helper: Path,
+             record: Path = None, replay: Path = None):
     t0 = time.time()
-    base_parts = subprocess.check_output([str(x86_harness), "--print-base"], text=True).strip().split()
+    recorded = json.loads(replay.read_text()) if replay else None
+    if recorded:
+        count, seed = recorded["count"], recorded["seed"]
+        base_parts = recorded["base"]
+        cpu = recorded["cpu"]
+    else:
+        base_parts = subprocess.check_output([str(x86_harness), "--print-base"], text=True).strip().split()
+        cpu = cpu_name()
     scratch_base = int(base_parts[1], 16)
     code_base = int(base_parts[2], 16)
 
     # Generate real beamc-core emit_ops slices
     slice_count = max(200, count // 2)
     slice_out = subprocess.check_output([str(helper), "emit-x86", str(slice_count), str(seed)], text=True)
+    assert not recorded or recorded["slices"] == slice_out, "the recorded run is of another encoder's bytes"
     emitted_slices = []
     for line in slice_out.splitlines():
         p = line.split()
@@ -1015,53 +1500,39 @@ def fuzz_x86(count: int, seed: int, workers: int, x86_harness: Path, x86_lean: P
         )
         lines.append(line)
 
-    hw_lines = run_batch([str(x86_harness)], lines, workers)
+    # the cases themselves: a replay by a changed generator must not compare other cases
+    cases = hashlib.sha256("".join(lines).encode()).hexdigest()
+    if recorded:
+        assert recorded["cases_sha256"] == cases, "the recorded run is of other cases (the generator changed)"
+        hw_lines = recorded["hw_lines"]
+    else:
+        hw_lines = run_batch([str(x86_harness)], lines, workers)
+    if record:
+        assert len(hw_lines) == count, f"line count mismatch: hw={len(hw_lines)} expected={count}"
+        record.write_text(json.dumps({"count": count, "seed": seed, "cpu": cpu, "base": base_parts, "slices": slice_out,
+                                      "cases_sha256": cases, "hw_lines": hw_lines}))
+        return None
     lean_lines = run_batch([str(x86_lean), f"{scratch_base:016x}"], lines, workers)
 
     assert len(hw_lines) == count and len(lean_lines) == count, (
         f"line count mismatch: hw={len(hw_lines)} lean={len(lean_lines)} expected={count}"
     )
 
-    matched = 0
-    expected_stuck_ok = 0
-    unexpected_stuck = 0
-    mismatch_total = 0
-    mismatches = []
-
-    for idx in range(count):
+    def compare(idx: int, hw_line: str, lean_line: str):
+        """("matched" | "expected_stuck", None, None) or ("mismatch", reason, entry)"""
         meta = metas[idx]
-        hp = hw_lines[idx].split()
-        lp = lean_lines[idx].split()
+        hp = hw_line.split()
+        lp = lean_line.split()
+        case = {"id": idx, "kind": meta["kind"], "code": codes[idx]}
 
         if meta["expect_stuck"]:
             if lp[0] == "STUCK":
-                expected_stuck_ok += 1
-            else:
-                mismatch_total += 1
-                if len(mismatches) < 25:
-                    mismatches.append({
-                        "id": idx, "kind": meta["kind"], "code": codes[idx],
-                        "reason": "expected_lean_stuck_but_accepted",
-                        "lean": lean_lines[idx][:200], "hw": hw_lines[idx][:200],
-                    })
-            continue
+                return "expected_stuck", None, None
+            return "mismatch", "expected_stuck", {**case, "reason": "expected_lean_stuck_but_accepted"}
 
         if lp[0] != "OK" or hp[0] != "OK":
-            mismatch_total += 1
-            if lp[0] == "STUCK":
-                unexpected_stuck += 1
-                if len(mismatches) < 25:
-                    mismatches.append({
-                        "id": idx, "kind": meta["kind"], "code": codes[idx],
-                        "reason": f"lean_stuck_hw_{hp[0]}",
-                    })
-            else:
-                if len(mismatches) < 25:
-                    mismatches.append({
-                        "id": idx, "kind": meta["kind"], "code": codes[idx],
-                        "reason": f"status_mismatch lean={lp[0]} hw={hp[0]}",
-                    })
-            continue
+            reason = f"status_mismatch lean={lp[0]} hw={hp[0]}"
+            return "mismatch", reason, {**case, "reason": reason, "hw": hw_line[:80]}
 
         hw_code_base = int(hp[2], 16)
         hw_gprs = [int(x, 16) for x in hp[3:19]]
@@ -1072,10 +1543,13 @@ def fuzz_x86(count: int, seed: int, workers: int, x86_harness: Path, x86_lean: P
         ln_gprs = [int(x, 16) for x in lp[3:19]]
         ln_xmms = [int(x, 16) for x in lp[19:35]]
         ln_flags = int(lp[35], 16)
-        # Exact defined-flags bitmask exported directly from Lean's X86Flags
-        fmask = int(lp[36], 16)
+        # The defined flags, from Lean's X86Flags; CF is in it always
+        fmask = int(lp[36], 16) & (~1 if meta["cf_undefined"] else ~0)
         ln_scratch = bytes.fromhex(lp[37])
 
+        # The model runs the code at address 0: a code address differs by the CPU's code base
+        for r in meta["code_regs"]:
+            ln_gprs[r] = (ln_gprs[r] + hw_code_base) & 0xFFFF_FFFF_FFFF_FFFF
         diffs = []
         for r in range(16):
             if hw_gprs[r] != ln_gprs[r]:
@@ -1085,47 +1559,43 @@ def fuzz_x86(count: int, seed: int, workers: int, x86_harness: Path, x86_lean: P
                 if r in meta["allow_nan_xmms"] and is_nan_f64(hw_xmms[r]) and is_nan_f64(ln_xmms[r]):
                     continue
                 diffs.append(f"XMM[{r}]: hw={hw_xmms[r]:016x} lean={ln_xmms[r]:016x}")
-
         if (hw_flags & fmask) != (ln_flags & fmask):
             diffs.append(f"RFLAGS(mask={fmask:04x}): hw={hw_flags & fmask:04x} lean={ln_flags & fmask:04x}")
-
-        # Scratch memory comparison (normalizing return address pushed by call+ret)
+        slot = meta["call_stack_slot"]
+        if slot is not None:  # the return address the call pushed
+            adj = bytearray(ln_scratch)
+            ret = struct.unpack_from("<Q", ln_scratch, slot)[0]
+            struct.pack_into("<Q", adj, slot, (ret + hw_code_base) & 0xFFFF_FFFF_FFFF_FFFF)
+            ln_scratch = bytes(adj)
         if hw_scratch != ln_scratch:
-            if meta["call_stack_slot"] is not None:
-                s = meta["call_stack_slot"]
-                hw_ret = struct.unpack_from("<Q", hw_scratch, s)[0]
-                ln_ret = struct.unpack_from("<Q", ln_scratch, s)[0]
-                adj = bytearray(ln_scratch)
-                struct.pack_into("<Q", adj, s, (ln_ret + hw_code_base) & 0xFFFF_FFFF_FFFF_FFFF)
-                if hw_scratch != bytes(adj):
-                    diffs.append(f"SCRATCH(call_slot={s}): hw_ret={hw_ret:x} ln_ret+base={(ln_ret+hw_code_base):x}")
-            else:
-                diffs.append("SCRATCH mismatch")
-
+            diffs.append("SCRATCH mismatch")
         if diffs:
-            mismatch_total += 1
-            if len(mismatches) < 25:
-                mismatches.append({
-                    "id": idx, "kind": meta["kind"], "code": codes[idx],
-                    "diffs": diffs[:6],
-                })
-        else:
-            matched += 1
+            return "mismatch", "state_diff", {**case, "diffs": diffs[:6]}
+        return "matched", None, None
+
+    tally = Tally("ExecX86", metas, lines, codes, reg0=2)
+    for idx in range(count):
+        tally.add(idx, hw_lines[idx], lean_lines[idx], *compare(idx, hw_lines[idx], lean_lines[idx]))
+    controls(tally, compare, hw_lines, lean_lines, reg_col=3)
 
     elapsed = time.time() - t0
     return {
         "isa": "x86-64",
+        "cpu": cpu,
+        "seed": seed,
         "total": count,
-        "matched": matched,
-        "expected_stuck_ok": expected_stuck_ok,
-        "unexpected_stuck": unexpected_stuck,
-        "mismatch_count": mismatch_total,
-        "mismatches": mismatches,
+        **tally.report(),
         "categories": dict(sorted(cat_counts.items())),
         "elapsed_sec": round(elapsed, 2),
         "scratch_base": f"{scratch_base:016x}",
         "code_base": f"{code_base:016x}",
     }
+
+
+# A case that differs on macOS is run again this many times (see `fuzz_a64`).
+DARWIN_RERUNS = 5
+# More than this share of a run matched only by that: not a measurement.
+RERUN_MAX = 0.005
 
 
 def fuzz_a64(count: int, seed: int, workers: int, a64_harness: Path, a64_lean: Path, helper: Path,
@@ -1182,48 +1652,31 @@ def fuzz_a64(count: int, seed: int, workers: int, a64_harness: Path, a64_lean: P
         f"line count mismatch: hw={len(hw_lines)} lean={len(lean_lines)} expected={count}"
     )
 
-    matched = 0
-    expected_stuck_ok = 0
-    unexpected_stuck = 0
-    mismatch_total = 0
-    mismatches = []
-    mismatch_kinds = collections.Counter()
+    def sp_misaligned(idx: int) -> bool:
+        return native and metas[idx]["sp_access"] and int(lines[idx].split()[34], 16) % 16 != 0
 
-    for idx in range(count):
+    def compare(idx: int, hw_line: str, lean_line: str):
+        """As in `fuzz_x86`, and "sp_align_fault" """
         meta = metas[idx]
-        hp = hw_lines[idx].split()
-        lp = lean_lines[idx].split()
+        hp = hw_line.split()
+        lp = lean_line.split()
+        case = {"id": idx, "kind": meta["kind"], "code": codes[idx]}
 
         if meta.get("expect_stuck"):
             if lp[0] == "STUCK":
-                expected_stuck_ok += 1
-            else:
-                mismatch_total += 1
-                mismatch_kinds[(meta["kind"], "expected_stuck")] += 1
-                if len(mismatches) < 25:
-                    mismatches.append({
-                        "id": idx, "kind": meta["kind"], "code": codes[idx],
-                        "reason": "expected_lean_stuck_but_accepted",
-                    })
-            continue
+                return "expected_stuck", None, None
+            return "mismatch", "expected_stuck", {**case, "reason": "expected_lean_stuck_but_accepted"}
 
         if lp[0] != "OK" or hp[0] != "OK":
-            mismatch_total += 1
-            if lp[0] == "STUCK":
-                unexpected_stuck += 1
+            # Hardware SP alignment check: an access through an SP that is not a multiple of 16 is a
+            # SIGBUS. Not modelled (TCB-ISA); QEMU user mode does not do it.
+            if sp_misaligned(idx) and lp[0] == "OK" and hp[0] == "FAULT" and int(hp[2]) == signal.SIGBUS:
+                return "sp_align_fault", None, None
             reason = f"status_mismatch lean={lp[0]} hw={hp[0]}"
-            # Hardware SP alignment check (SP-based access with SP % 16 != 0 faults with SIGBUS):
-            # not modelled (TCB-ISA); QEMU user mode does not enforce it.
-            if lp[0] == "OK" and hp[0] == "FAULT" and int(lines[idx].split()[34], 16) % 16 != 0:
-                reason = "hw_fault_sp_misaligned"
-            mismatch_kinds[(meta["kind"], reason)] += 1
-            if len(mismatches) < 25 and reason != "hw_fault_sp_misaligned":
-                mismatches.append({
-                    "id": idx, "kind": meta["kind"], "code": codes[idx],
-                    "reason": reason,
-                })
-            continue
+            return "mismatch", reason, {**case, "reason": reason, "hw": hw_line[:80]}
 
+        if sp_misaligned(idx):
+            return "mismatch", "no_sp_align_fault", {**case, "reason": "no_sp_align_fault"}
         hw_xs = [int(x, 16) for x in hp[3:34]]
         hw_sp = int(hp[34], 16)
         hw_ds = [int(x, 16) for x in hp[35:67]]
@@ -1251,28 +1704,41 @@ def fuzz_a64(count: int, seed: int, workers: int, a64_harness: Path, a64_lean: P
             diffs.append(f"NZCV: hw={hw_nzcv:08x} lean={ln_nzcv:08x}")
         if hw_scratch != ln_scratch:
             diffs.append("SCRATCH mismatch")
-
         if diffs:
-            mismatch_total += 1
-            mismatch_kinds[(meta["kind"], "state_diff")] += 1
-            if len(mismatches) < 25:
-                mismatches.append({
-                    "id": idx, "kind": meta["kind"], "code": codes[idx],
-                    "diffs": diffs[:6],
-                })
-        else:
-            matched += 1
+            return "mismatch", "state_diff", {**case, "diffs": diffs[:6]}
+        return "matched", None, None
+
+    def lost_x18(idx: int, hw_line: str, entry: dict) -> bool:
+        """Does the difference look like an x18 the kernel zeroed: it reads 0, or a memory fault"""
+        hp = hw_line.split()
+        if hp[0] == "FAULT":
+            return lean_lines[idx].startswith("OK") and int(hp[2]) in (signal.SIGSEGV, signal.SIGBUS)
+        return any(d.startswith("X[18]: hw=0000000000000000 ") for d in entry.get("diffs", []))
+
+    tally = Tally("ExecA64", metas, lines, codes, reg0=3)
+    for idx in range(count):
+        hw_line = hw_lines[idx]
+        result = compare(idx, hw_line, lean_lines[idx])
+        if result[0] == "mismatch" and native and sys.platform == "darwin" and lost_x18(idx, hw_line, result[2]):
+            # macOS reserves x18 and may zero it when it switches the thread out (x18 holds the
+            # harness's own context in the `emit_*` cases). The case is a fixed input: it is run again,
+            # alone, and only a difference that is there every time is one of the model.
+            for _ in range(DARWIN_RERUNS):
+                again = run_batch(run + [str(a64_harness)], [lines[idx]], 1)[0]
+                if compare(idx, again, lean_lines[idx])[0] == "matched":
+                    tally.rerun_matched.append(result[2])
+                    hw_line, result = again, ("matched", None, None)
+                    break
+        tally.add(idx, hw_line, lean_lines[idx], *result)
+    controls(tally, compare, hw_lines, lean_lines, reg_col=3, sp_misaligned=sp_misaligned if native else None)
 
     elapsed = time.time() - t0
     return {
         "isa": "aarch64",
+        "cpu": cpu_name() if native else "qemu-aarch64",
+        "seed": seed,
         "total": count,
-        "matched": matched,
-        "expected_stuck_ok": expected_stuck_ok,
-        "unexpected_stuck": unexpected_stuck,
-        "mismatch_count": mismatch_total,
-        "mismatches": mismatches,
-        "mismatch_kinds": {f"{k} {r}": v for (k, r), v in sorted(mismatch_kinds.items())},
+        **tally.report(),
         "categories": dict(sorted(cat_counts.items())),
         "elapsed_sec": round(elapsed, 2),
         "scratch_base": f"{scratch_base:016x}",
@@ -1291,7 +1757,13 @@ def main():
     ap.add_argument("--json-out", type=Path, default=None)
     ap.add_argument("--a64-native", action="store_true",
                     help="run a64_harness directly (AArch64 hardware) instead of under qemu-aarch64")
+    ap.add_argument("--x86-record", type=Path, metavar="FILE",
+                    help="with --isa x86: run only the CPU side and write it to FILE")
+    ap.add_argument("--x86-replay", type=Path, metavar="FILE",
+                    help="with --isa x86: compare the CPU run in FILE (its count and seed) with the Lean runner")
     args = ap.parse_args()
+    if (args.x86_record or args.x86_replay) and (args.isa != "x86" or (args.x86_record and args.x86_replay)):
+        ap.error("--x86-record / --x86-replay: one of them, with --isa x86")
 
     x86_harness = args.build_dir / "x86_harness"
     a64_harness = args.build_dir / "a64_harness"
@@ -1301,12 +1773,16 @@ def main():
 
     reports = []
     if args.isa in ("x86", "both"):
-        rep = fuzz_x86(args.count, args.seed, args.workers, x86_harness, x86_lean, helper)
+        rep = fuzz_x86(args.count, args.seed, args.workers, x86_harness, x86_lean, helper,
+                       args.x86_record, args.x86_replay)
+        if rep is None:
+            print(f"[x86-64] CPU side of {args.count} cases, seed {args.seed}, recorded in {args.x86_record}")
+            return
         reports.append(rep)
         print(
-            f"[x86-64] total={rep['total']} matched={rep['matched']} "
+            f"[x86-64] seed={rep['seed']} total={rep['total']} matched={rep['matched']} "
             f"expected_stuck={rep['expected_stuck_ok']} mismatches={rep['mismatch_count']} "
-            f"({rep['elapsed_sec']}s)"
+            f"({rep['elapsed_sec']}s) on {rep['cpu']}"
         )
         for m in rep["mismatches"][:10]:
             print("  MISMATCH:", json.dumps(m))
@@ -1316,8 +1792,10 @@ def main():
                        args.a64_native)
         reports.append(rep)
         print(
-            f"[aarch64] total={rep['total']} matched={rep['matched']} "
-            f"mismatches={rep['mismatch_count']} ({rep['elapsed_sec']}s)"
+            f"[aarch64] seed={rep['seed']} total={rep['total']} matched={rep['matched']} "
+            f"expected_stuck={rep['expected_stuck_ok']} sp_align_faults={rep['sp_align_faults']} "
+            f"rerun_matched={rep['rerun_matched']} "
+            f"mismatches={rep['mismatch_count']} ({rep['elapsed_sec']}s) on {rep['cpu']}"
         )
         for m in rep["mismatches"][:10]:
             print("  MISMATCH:", json.dumps(m))
@@ -1325,8 +1803,27 @@ def main():
     if args.json_out:
         args.json_out.write_text(json.dumps(reports, indent=2))
 
-    total_mismatches = sum(r["mismatch_count"] for r in reports)
-    sys.exit(1 if total_mismatches > 0 else 0)
+    unmeasured = []
+    for r in reports:
+        done = r["matched"] + r["expected_stuck_ok"] + r["mismatch_count"] + r["sp_align_faults"]
+        assert done == r["total"], f"{r['isa']}: {done} cases accounted for of {r['total']}"
+        if not r["matched"]:
+            unmeasured.append(f"{r['isa']}: no case matched")
+        if r["rerun_matched"] > r["total"] * RERUN_MAX:
+            unmeasured.append(f"{r['isa']}: {r['rerun_matched']} cases matched only when run again")
+        rare = {rule: n for rule, n in r["rules"].items() if n < COVER_MIN}
+        if r["total"] < COVER_CASES:
+            print(f"[{r['isa']}] coverage is not asked of {r['total']} cases")
+        elif rare:
+            unmeasured.append(f"{r['isa']}: rules with fewer than {COVER_MIN} matched cases: {rare}")
+        else:
+            least = min(r["rules"], key=r["rules"].get)
+            print(f"[{r['isa']}] every rule of the model compared: {len(r['rules'])}, the least {least} in {r['rules'][least]} cases")
+    for what in unmeasured:
+        print("NOT MEASURED:", what)
+    if any(r["mismatch_count"] for r in reports):
+        sys.exit(3)
+    sys.exit(2 if unmeasured else 0)
 
 
 if __name__ == "__main__":

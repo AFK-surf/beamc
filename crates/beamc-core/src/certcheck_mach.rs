@@ -1925,7 +1925,7 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                     }
                 }
                 StepKind::Barrier { op, imm, args, .. } => {
-                    if *op == crate::mach_verify::segprod::B_BIFCMP {
+                    if barrier_is_boundary(*op) {
                         // A target-only epoch boundary (BIFCMP-FLOAT-NOT-BARRIER): the runtime's
                         // comparison runs on the scheduler's OS stack and may write the process
                         // context (`MachEv.osBodyRow`), but does not collect. Its writes (`cret` the
@@ -2017,19 +2017,56 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
     ev
 }
 
+/// The runtime-entry row a target-only barrier stands for (BIFCMP-ROW-TRUSTED (a)): `B_BIFCMP`
+/// is the call `CallRt BifCmp`, row `NativeThunk::BifCmp` of `RT_ENTRIES` (its checked mirror
+/// `MachEv.entryOf (.rt .BifCmp)`). Every other barrier pairs with a source event and has none
+/// here. The checker reads its facts from this row, not from the barrier's code.
+pub(crate) fn barrier_rt_row(op: u32) -> Option<crate::mach_verify::linear::table::RtEntry> {
+    if op == crate::mach_verify::segprod::B_BIFCMP {
+        crate::mach_verify::linear::table::rt_row(crate::abi_names::native_thunk::NativeThunk::BifCmp)
+    } else {
+        None
+    }
+}
+
+/// Does row `e` describe a target-only, non-collecting epoch boundary (BIFCMP-ROW-TRUSTED 1-3,
+/// read from the row)? Its kind is `SpecSign` (`RowSem.termCmp`: a function of the operands and
+/// the raw memory, no trace event and the world unchanged), it does not collect, suspend, write
+/// the heap or leave through a pending exit, and its source footprint is empty. Every row
+/// `MachEv.osBodyRow` builds writes no frame slot (`writtenSlots = []`, R-RT-OSBODY), so such a
+/// row keeps the frame (NONCOLLECT-FRAME-CARRY) and moves no value (BIFCMP-EPOCH-CARRY).
+fn row_is_boundary(e: crate::mach_verify::linear::table::RtEntry) -> bool {
+    if e.kind != crate::mach_verify::linear::table::RtKind::SpecSign {
+        return false;
+    }
+    if e.collects || e.suspends || e.may_exit || e.writes_heap {
+        return false;
+    }
+    e.footprint == 0
+}
+
+/// Is barrier `op` a target-only, non-collecting epoch boundary: no source event pairs with it,
+/// no value moves, the frame is kept? Read from its runtime row (`barrier_rt_row`,
+/// `row_is_boundary`); a barrier with no row, or whose row says otherwise, is not (fail-closed:
+/// it then needs a paired source event). Today only `B_BIFCMP` (R-RT-BifCmp).
+pub fn barrier_is_boundary(op: u32) -> bool {
+    match barrier_rt_row(op) {
+        Some(e) => row_is_boundary(e),
+        None => false,
+    }
+}
+
 /// The barriers whose runtime row neither collects nor writes a frame slot
-/// (`MachEv.osBodyRow` with `collects = false`: `writtenSlots = []`, R-RT-OSBODY). Today only
-/// `B_BIFCMP` (R-RT-BifCmp). Keyed by the barrier today (BIFCMP-ROW-TRUSTED 2): this is the place
-/// to switch to the row (`osBodyRow { collects = false, writtenSlots = [] }`) once it is in the tree
-/// (NONCOLLECT-FRAME-CARRY).
+/// (`MachEv.osBodyRow` with `collects = false`: `writtenSlots = []`, R-RT-OSBODY), read from the
+/// row (`barrier_is_boundary`, BIFCMP-ROW-TRUSTED 2). Today only `B_BIFCMP` (R-RT-BifCmp).
 pub fn barrier_keeps_frame(op: u32) -> bool {
-    !barrier_collects(op) && op == crate::mach_verify::segprod::B_BIFCMP
+    barrier_is_boundary(op)
 }
 
 /// NONCOLLECT-FRAME-CARRY: the stack writes a barrier that keeps the frame (`barrier_keeps_frame`)
 /// carries into its new epoch as entry-memory facts (`mem_facts`). A write is carried when its
 /// address is `SpEntry`-based, in the stack region (`region_of`), at or above the stack pointer at
-/// the call (`args[3]`, `SpEntry + sp`) and below `SpEntry + 8`, and no later write of the epoch
+/// the call (`args[3]`, `SpEntry + sp`), at an 8-aligned offset, and below `SpEntry + 8`, and no later write of the epoch
 /// may overlap it (`disjoint_in`, region-aware). Writes to the process context, the heap or below the stack pointer
 /// are dropped, as is everything for any other barrier.
 pub fn noncollect_frame_carry(ar: &Arena, st: &MState, op: u32, args: &[u32]) -> Vec<(u32, u8, u32)> {
@@ -2076,6 +2113,12 @@ fn frame_write_kept(ar: &Arena, st: &MState, i: usize, a: u32, w: u8, v: u32, sk
     if k < sk {
         return false;
     }
+    // CarryAligned (#2105, P1 12-21): only an 8-aligned offset from `SpEntry` is carried, the
+    // words BifCmp's row keeps (`bifCmp_stack_kept`: aligned stack words); compiled frame slots
+    // are aligned, so this drops nothing the producer emits (fail-closed otherwise).
+    if k % 8 != 0 {
+        return false;
+    }
     if k.saturating_add(w as i64) > 8 {
         return false;
     }
@@ -2092,9 +2135,13 @@ fn frame_write_kept(ar: &Arena, st: &MState, i: usize, a: u32, w: u8, v: u32, sk
 /// compiled function (T7), a BIF reached through the `CallBifDirect` thunk (the thunk itself
 /// collects, `collect_wanted_at_call`) or through apply, an indirect call, a send. Without the
 /// runtime-entry table (K2's `RT_ENTRIES`) nothing is known not to collect, so every barrier
-/// does (fail-closed); a barrier that does not collect must carry no roots.
+/// does (fail-closed); a barrier that does not collect must carry no roots. A barrier with a
+/// runtime row (`barrier_rt_row`) collects as its row says (BIFCMP-ROW-TRUSTED 1).
 pub fn barrier_collects(op: u32) -> bool {
-    op != crate::mach_verify::segprod::B_BIFCMP
+    match barrier_rt_row(op) {
+        Some(e) => e.collects,
+        None => true,
+    }
 }
 
 /// `finish_barrier`'s collection rule for barrier step `kind` writing `ws`: a barrier that may
@@ -2716,6 +2763,46 @@ mod tests {
         assert!(noncollect_frame_carry(&ar, &st, bif, &[r, r, r]).is_empty());
         assert!(barrier_keeps_frame(bif));
         assert!(!barrier_keeps_frame(crate::mach_verify::segprod::B_SEND));
+        // CarryAligned: a frame write at an offset that is not 8-aligned is not carried.
+        let s4 = at(&mut ar, sp, -4);
+        let v7 = ar.val(8);
+        st.mem = alloc::vec![(s16, 8, v1), (s4, 4, v7)];
+        let kept = noncollect_frame_carry(&ar, &st, bif, &[r, r, r, sp_call]);
+        assert_eq!(kept, alloc::vec![(s16, 8, v1)]);
+    }
+
+    /// BIFCMP-ROW-TRUSTED (a): the boundary facts come from BifCmp's `RT_ENTRIES` row, not from
+    /// the barrier's code. A row that collects, suspends, may exit, writes the heap, has a
+    /// footprint or is not `SpecSign` is no boundary, and the barrier then collects as its row says.
+    #[test]
+    fn boundary_facts_come_from_the_runtime_row() {
+        use crate::mach_verify::linear::table::RtKind;
+        let bif = crate::mach_verify::segprod::B_BIFCMP;
+        let row = barrier_rt_row(bif).expect("B_BIFCMP has the BifCmp row");
+        assert_eq!(row.key, crate::abi_names::native_thunk::NativeThunk::BifCmp);
+        assert!(row_is_boundary(row));
+        assert!(barrier_is_boundary(bif) && !barrier_collects(bif));
+        assert!(barrier_rt_row(crate::mach_verify::segprod::B_SEND).is_none());
+        assert!(!barrier_is_boundary(crate::mach_verify::segprod::B_SEND));
+        assert!(barrier_collects(crate::mach_verify::segprod::B_SEND));
+        let mut r = row;
+        r.collects = true;
+        assert!(!row_is_boundary(r));
+        let mut r = row;
+        r.suspends = true;
+        assert!(!row_is_boundary(r));
+        let mut r = row;
+        r.may_exit = true;
+        assert!(!row_is_boundary(r));
+        let mut r = row;
+        r.writes_heap = true;
+        assert!(!row_is_boundary(r));
+        let mut r = row;
+        r.footprint = 1;
+        assert!(!row_is_boundary(r));
+        let mut r = row;
+        r.kind = RtKind::Resolver;
+        assert!(!row_is_boundary(r));
     }
 
     #[test]
@@ -6125,13 +6212,13 @@ mod path_check {
         }
     }
 
-    /// Is step `i` of `seg` the `B_BIFCMP` boundary (non-collecting, BIFCMP-FLOAT-NOT-BARRIER)?
+    /// Is step `i` of `seg` a target-only, non-collecting boundary (`barrier_is_boundary`: `B_BIFCMP`, BIFCMP-FLOAT-NOT-BARRIER)?
     fn bifcmp_step(seg: &Segment, i: u32) -> bool {
         if (i as usize) >= seg.steps.len() {
             return false;
         }
         match &seg.steps[i as usize].kind {
-            StepKind::Barrier { op, .. } => *op == crate::mach_verify::segprod::B_BIFCMP,
+            StepKind::Barrier { op, .. } => barrier_is_boundary(*op),
             _ => false,
         }
     }

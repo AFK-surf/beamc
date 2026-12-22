@@ -199,7 +199,8 @@ def Primitive.eval (runtime : Runtime World) (caller : Nat) (process : Process W
     (Spec.Prim.bsTestTail width).eval runtime caller process args
   | .checkTimeout, [value] =>
     if (timeoutValue runtime value).isSome then .values [] process
-    else .failed ⟨.error, .tuple [.atom runtime.timeoutValueAtom, value], .nil⟩ process
+    else .failed ⟨.error, .atom runtime.timeoutValueAtom, .nil⟩
+      { process with mailbox := process.mailbox.reset }
   | .raise kind, [reason] => .failed ⟨kind, reason, .nil⟩ process []
   -- The same test as `FullSsa.ExtPrim.test`: one definition.
   | .test op boxed, args => (FullSsa.ExtPrim.test op boxed).eval runtime caller process args

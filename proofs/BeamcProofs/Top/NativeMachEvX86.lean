@@ -6,7 +6,8 @@ import BeamcProofs.Sim.MachToIsa.X86RelatedStarts
 /-!
 # `Stmt.nativeMachEv` on x86-64 from the engine's inputs (owner K2)
 
-`nativeMachEvConcl_x86_of` assembles the x86-64 conclusion `NativeMachEvConcl` of one run from an
+`nativeMachEvConcl_x86_of` assembles the x86-64 conclusion `NativeMachEvConclAt` of one run, under the
+first hop's own guard `GuardHopLC` (the headline and a CUT run both take it from here), from an
 instance `i` of the run and the inputs of the first-hop engine (`Top/NativeFirstHopX86.lean`), the
 boot clause from G1 (`Top/NativeBootX86.lean`):
 
@@ -106,7 +107,8 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
       MachBoot i st call process s0 →
       X86Ahead i.abi i.prog (i.tbl World) model.runtime s0) :
     PrefixX86.NativeMachEvConclX86In code relocs dataAddr qtext.length model .LinuxX86_64
-      st img obj bootRet literals := by
+      st img obj bootRet literals
+      (fun i => GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) := by
   have quiet : CodeQuietX86 code model.abi := fun s hs => hq s (Nat.lt_of_lt_of_le hs hcode)
   have harch : i.arch = Arch.x86 := inst.arch
   have habi : i.abi = Sim.F0.AbiWitness.abiReal := inst.abi

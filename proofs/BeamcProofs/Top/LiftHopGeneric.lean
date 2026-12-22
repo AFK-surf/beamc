@@ -366,7 +366,7 @@ any frame placement (no reachability premise: the placement fixes the function, 
 index and its source PC), the folded source instruction at `s` is the image
 of the first piece that the reference front end lowers from the bytecode instruction at the
 placement's index. Every family uses it to turn `folded.fetch` into the bytecode instruction the
-lifter emitted from. Families take it as a premise (`FamilySites`) until it is proved. -/
+lifter emitted from. It is a theorem for every program: `PlacementFacts`. -/
 def PlacementDecodes : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)

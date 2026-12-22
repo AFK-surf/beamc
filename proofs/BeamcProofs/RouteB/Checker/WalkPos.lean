@@ -200,6 +200,7 @@ theorem atWalk_of {R : WRun P mabi} (fn : ∀ g, g < P.nfun → FnFacts P g) {n 
     {g : Nat} {pin : EntryPin} {ci : Std.Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState} {e : Nat}
     (h : OnWalk R g pin ci y (k, e))
     (moved : ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (R.T.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l)
+    (notEdge : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (R.T.st k) d y)
     (tail : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (R.T.st k) d y →
       k < n → B P R.T.st (k + 1)) : AtWalk P R.T.st n k := by
   obtain ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, -, hA, ht, -, hT, hr, fa, hb⟩ := h
@@ -211,7 +212,7 @@ theorem atWalk_of {R : WRun P mabi} (fn : ∀ g, g < P.nfun → FnFacts P g) {n 
   exact ⟨⟨g, pin, ci, y, hg, F.func, F.prog, F.code, hpcT, absorbed g hg,
     no_trap_call ⟨fun _ => 0, fun _ => 0, none, none, none⟩ CutStepGlue.gcGrows hA hT hr hb fa (F.ends ci) F.link
       F.lits F.stat,
-    fun c l hc hl => F.cutLabel ci hs _ c l hc hl, moved, tail⟩⟩
+    fun c l hc hl => F.cutLabel ci hs _ c l hc hl, moved, notEdge, tail⟩⟩
 
 /-- **At every boundary of a run the whole-program instance follows**, up to a running position `n`: a walk position,
 or an op of a propagation code. Named premises: `absorbed`, `tail` (MACRO-FACTS), `moved` (EMPTY-STEPS), `unwB`
@@ -229,6 +230,8 @@ theorem atB_run {R : WRun P mabi} {Stack : List (Kont World) → State World →
     (absorbed : ∀ g, g < P.nfun → ∀ i, i < n → AbsorbedAt P R.T.st g i)
     (moved : ∀ k, k ≤ n → B P R.T.st k → ∀ g pin ci y, OnWalk R g pin ci y (k, R.E k) →
       ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (R.T.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l)
+    (notEdge : ∀ k, k ≤ n → B P R.T.st k → ∀ g pin ci y, OnWalk R g pin ci y (k, R.E k) →
+      ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (R.T.st k) d y)
     (tail : ∀ k, k < n → B P R.T.st k → ∀ g pin ci y, OnWalk R g pin ci y (k, R.E k) →
       ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (R.T.st k) d y → B P R.T.st (k + 1)) :
     ∀ k, k ≤ n → B P R.T.st k →
@@ -242,7 +245,7 @@ theorem atB_run {R : WRun P mabi} {Stack : List (Kont World) → State World →
       AtWalk P R.T.st n k ∨ (OnProp P (R.T.st k) ∧ (k < n → B P R.T.st (k + 1))) := by
     intro c π i hI hex
     rcases onWalk_or_prop fn len lastNoCall hI hex with ⟨g, pin, ci, y, h⟩ | ⟨L, j, σ1, hu⟩
-    · exact .inl (atWalk_of fn absorbed h (moved k hk hb g pin ci y h)
+    · exact .inl (atWalk_of fn absorbed h (moved k hk hb g pin ci y h) (notEdge k hk hb g pin ci y h)
         (fun c d hc ht hlt => tail k hlt hb g pin ci y h c d hc ht))
     · refine .inr ⟨?_, fun hlt => unwB L j σ1 k hlt hu⟩
       obtain ⟨_, ops, pcs, hj, -, -, hf, hcode, hp, -⟩ := unw _ _ _ _ hu
@@ -268,6 +271,10 @@ structure BoundaryOwes {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ
   moved : ∀ k, k ≤ n → B P τ.st k → ∀ g pin ci y,
     OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) g pin ci y (k, F.E k) →
     ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (τ.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l
+  /-- EMPTY-STEPS: past the last empty step the walk has no `Jcc`'s cut edge left to take. -/
+  notEdge : ∀ k, k ≤ n → B P τ.st k → ∀ g pin ci y,
+    OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) g pin ci y (k, F.E k) →
+    ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (τ.st k) d y
   /-- MACRO-FACTS. -/
   tail : ∀ k, k < n → B P τ.st k → ∀ g pin ci y,
     OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) g pin ci y (k, F.E k) →
@@ -310,7 +317,7 @@ theorem atB_followed {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) 
       obtain ⟨_, _, σ, _, _, -, ⟨x, hx, -, -⟩, -⟩ :=
         F.boundaries.settled k (by rw [hF.bounds]; exact hb) (hin.le hk)
       exact ⟨x, σ, hx⟩)
-    runs unw h.unwB h.absorbed h.moved h.tail k hk hb with hw | hp
+    runs unw h.unwB h.absorbed h.moved h.notEdge h.tail k hk hb with hw | hp
   · exact .inl ⟨hw.walk⟩
   · exact .inr hp
 

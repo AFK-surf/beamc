@@ -775,6 +775,7 @@ theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {tar
     (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
   have typed := NarrowFacts.constTyped_of_narrow narrow
   have cmps := NarrowFacts.cmpTyped_of_narrow narrow
+  have switches := NarrowFacts.switchTwo_of_narrow narrow
   intro f member
   obtain ⟨i, atI⟩ := List.getElem?_of_mem member
   obtain ⟨plan', prepared', -, lifted, -⟩ := LiftProgram.lift_program_tables spec.lifted
@@ -800,7 +801,7 @@ theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {tar
   exact LiftHopGeneric.refFunctionNif_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
     (directTails f member) (directCalls f member) (makeFuns f member) (typed f member)
     (NarrowLiterals.literalsLinked_of_narrow narrow f member) (NarrowFacts.primRows_of_narrow narrow f member)
-    (cmps f member)
+    (cmps f member) (switches f member)
 
 /-- **The lift link at a certified run** (`REFERENCE-F0-RAISE`): `LIFT-LINK`, G1 and `LIFT-PROJECT`
 at once, under the run's FunT index table and any external table (`LiftF0ExtLink.f0_ext_link`). -/
@@ -812,8 +813,8 @@ theorem ext_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Tar
       LiftVertical.Representable lifted ∧ LiftVertical.project lifted = input :=
   LiftF0ExtLink.f0_ext_link_nif (refFunctions_of_run run)
 
-/-- Where no `func_info` raise survives compaction and no primitive row is kept (no `-nifs` query row and
-no comparison row: the reference translation has neither), the conclusion is
+/-- Where no `func_info` raise survives compaction, no primitive row is kept (no `-nifs` query row and no
+comparison row) and no switch is lifted (the reference translation has none of them), the conclusion is
 `main`'s: the reference translation is defined and `programExt` is it
 (`programExt_eq_program_of_noRaise`). -/
 theorem reference_of_run_noRaise {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
@@ -821,11 +822,13 @@ theorem reference_of_run_noRaise {prod : Production} {raw : List (Slice Std.U8)}
     (run : CertifiedRun prod raw target witness st img) (external : Exports)
     (noRaise : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ cls reason, b.term ≠ .Raise cls reason)
     (noQuery : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
-      BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∉ b.instrs.val) :
+      BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∉ b.instrs.val)
+    (noSwitch : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ v k cases d args,
+      b.term ≠ .Switch v k cases d args) :
     ∃ std, CoreToFullSsa.program st.core external (some st.funIndex) = some std ∧
       CoreToFullSsa.programExt st.core external (some st.funIndex) = some std :=
   CoreToFullSsa.programExt_eq_program_of_noRaise external
-    (fun f member => (refFunctions_of_run run f member).ext (noQuery f member)) noRaise
+    (fun f member => (refFunctions_of_run run f member).ext (noQuery f member) (noSwitch f member)) noRaise
 
 /-- **`LIFT-LINK` for every certified run** (narrow build): the lifter's linked program exists
 under the run's FunT index table (`ext_of_run`), under any linkage. -/
