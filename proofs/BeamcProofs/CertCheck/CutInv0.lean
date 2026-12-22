@@ -13,7 +13,7 @@ invariant from one preamble run: the tgt valuation (`inv0_tgt`'s `cohAtE_grow` a
 (`ValLink`): the preamble's value nodes keep their meaning in the src walk's arena, which
 extends the tgt walk's (`walkRun_grow`).
 
-`Facts y.1` (the tgt walk's arena at the index) is an antecedent of `Inv` itself, as in
+`Facts y.1` and `ValUniq y.1` (the tgt walk's arena at the index) are antecedents of `Inv` itself, as in
 `CutContract`: `arena_facts_ok` checks only the final arena of one `check_mach` run, so the
 user supplies it for that run's arenas by prefix (`facts_back`), not for every accepted `ar0`.
 Named premises: `srcStartBlock` (R3 #1707, for paths accepted at cut `c`), `gcG` (V2
@@ -140,11 +140,10 @@ def StartLiftOb (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
 
 /-- **What the start's epoch is** (START-SIDE): the entry view reads the constant area, the machine's
 memory holds the off-heap words, and the run's memory of the start's epoch is the machine's. From `sorted`
-(the contract names no location twice) and `uniq` (no value has two leaves) the start's alive nodes
+(the contract names no location twice) and `Inv`'s `Facts` and `ValUniq` the start's alive nodes
 (`start_alive`) are in the arena, no pending result, and live (`AliveStart.aliveNode_start`, B3): the start
 state holds each of them.
-Owners: `uniq` B3 (VAL-UNIQ: `arena_facts_ok` checks it from the re-extraction with `val_keys_distinct` on),
-`sorted` the acceptance of the contracts (`check_mach_listed`), `sees` / `off` / `mem` the composition. -/
+Owners: `sorted` the acceptance of the contracts (`check_mach_listed`), `sees` / `off` / `mem` the composition. -/
 structure StartSide (X : CutCtx World) (c : Nat) (pin : EntryPin)
     (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
     (σt : BeamcProofs.Sim.MachEv.State World) : Prop where
@@ -153,8 +152,6 @@ structure StartSide (X : CutCtx World) (c : Nat) (pin : EntryPin)
   mem : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
     TgtAt X pi ci ar0 w0 0 y psT lits → ma pi y.2.1.epoch.val = some σt.m.mem
   sorted : ∀ k, X.cert.contracts.val[c]? = some k → certcheck_mach.path_check.locs_sorted k = ok true
-  uniq : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
-    TgtAt X pi ci ar0 w0 0 y psT lits → Facts y.1 → BeamcProofs.CertCheck.Walk.ValUniq y.1
 
 /-- **`Inv` at index 0** (`StartOb`). -/
 theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat} {π : Nat → Nat}
@@ -178,14 +175,13 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
     -- the returned values of the run are of their SSA values' types
     (pwT : ∀ pi, BeamcProofs.CertCheck.PendFreeStart.RetsTyped X.f (pw pi)):
     Inv X entryCsr pin cm ma pw W c π 0 σs σt := by
-  intro pi ci ar0 w0 tr hci hacc _ _ _ y psT lits ht fa _
+  intro pi ci ar0 w0 tr hci hacc _ _ _ y psT lits ht fa huq _
   have htpc := tpc pi ci ar0 w0 y psT lits hci hacc ht
   have hpf := BeamcProofs.CertCheck.PendFreeStart.pendFree_start sr pi ci ar0 w0 y psT lits hci hacc ht
   have hsm := sd.mem pi ci ar0 w0 y psT lits hci hacc ht
   have hls : ∀ hk : ci.val < X.cert.contracts.val.length,
       certcheck_mach.path_check.locs_sorted X.cert.contracts.val[ci.val] = ok true :=
     fun hk => sd.sorted _ (by rw [← hci]; exact List.getElem?_eq_getElem hk)
-  have huq := sd.uniq pi ci ar0 w0 y psT lits hci hacc ht fa
   have hsa : BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch :=
     BeamcProofs.CertCheck.AliveStart.aliveNode_start hls ht fa huq hpf.1
   have hsl : ∀ L : Nat → Prop, BeamcProofs.CertCheck.LiveWalk.Cov L y.1 y.2.1 →

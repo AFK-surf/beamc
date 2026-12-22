@@ -268,7 +268,9 @@ abbrev InvPath (X : CutCtx World) (c : Nat) (π : Nat → Nat) (i : Nat) (pi ci 
   ci.val = c ∧ Accepted X pi ci ar0 w0 ∧ PathTrace X pi ci tr ∧ i < tr.length ∧
     ∀ j < i, choiceAt tr j = π j
 
-/-- **The cut walk invariant**, for the run's prophecies `cm` / `ma` / `pw` (per path). -/
+/-- **The cut walk invariant**, for the run's prophecies `cm` / `ma` / `pw` (per path). `Facts` and `ValUniq`
+(no value has two leaves) are antecedents: `arena_facts_ok` checks them on the final arena of one
+`check_mach` run, so they hold of that run's arenas (`ValUniq.of_prefix`), not of every start arena `ar0`. -/
 def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
     (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
     (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
@@ -277,7 +279,7 @@ def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
   ∀ pi ci ar0 w0 tr, ci.val = c → Accepted X pi ci ar0 w0 → PathTrace X pi ci tr →
     i < tr.length → (∀ j < i, choiceAt tr j = π j) →
     ∀ y psT lits, TgtAt X pi ci ar0 w0 i y psT lits →
-      BeamcProofs.CertCheck.Walk.Facts y.1 → y.2.2.2.2 = true →
+      BeamcProofs.CertCheck.Walk.Facts y.1 → BeamcProofs.CertCheck.Walk.ValUniq y.1 → y.2.2.2.2 = true →
       InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT
 
 end BeamcProofs.CertCheck.CutWalk
