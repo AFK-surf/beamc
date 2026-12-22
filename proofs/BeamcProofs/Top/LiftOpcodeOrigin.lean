@@ -4,7 +4,7 @@ import BeamcProofs.Top.LiftHopGeneric
 /-! # Which opcodes start with a primitive of a G4 group
 
 `lowered_origin`: in the reference front end, a lowering that starts with a primitive of the families `arith`,
-`binary` or `record` comes from the opcodes `Origin` names, and some primitives of those families (the
+`binary`, `map` or `record` comes from the opcodes `Origin` names, and some primitives of those families (the
 optimizer's) start none. So a condition on those opcodes' operands is a condition on the bytecode, not on
 placements. One walk over the front end serves them all.
 -/
@@ -47,6 +47,10 @@ def Origin (op : Nat) : Prim → Prop
   | .bsSetPosition => op = 168
   | .bsCreateBin .. => op = 177
   | .callSizeBif .. => op = 10 ∨ op = 124
+  | .putMapAssoc => op = 154
+  | .putMapExact => op = 155
+  | .hasMapFields => op = 156 ∨ op = 157
+  | .getMapElements => op = 158
   | .discard | .intDiv .. | .intRem .. | .isFloat .. | .boxI64 | .unboxI64 | .floatUnbox | .checkedI64 ..
   | .wrapI64 .. | .cmpI64Lt | .cmpI64Eq | .cmpI64LtTerm | .cmpI64EqTerm | .fixnumChecked ..
   | .bsEnsureAtLeast .. | .bsTestTail .. => False
@@ -191,7 +195,8 @@ theorem traced_lowerStructured (ctx : Frontend.Context) (op : Nat) (args : List 
     | (refine traced_some ?_; origin_leaf; done)
     | exact traced_pure (createExternal_origin ctx _ _ _)
     | (refine traced_bind fun _ => ?_)
-    | (refine traced_pure ?_; show Origin _ (if _ then _ else _); split <;> exact trivial)
+    | (refine traced_pure ?_; show Origin _ (if _ then _ else _)
+       split <;> first | (exfalso; omega) | exact rfl | (simp only [Origin]; omega))
     | split
     | (dsimp only)
 

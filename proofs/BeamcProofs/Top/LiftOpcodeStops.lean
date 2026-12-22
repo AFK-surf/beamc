@@ -91,19 +91,23 @@ theorem pending_stop {World : Type} {runtime : Runtime World} {core : ssa.SsaPro
 
 /-! ## The end of a run at one opcode -/
 
-/-- An instruction of the family `arith` or `binary` is a primitive, a type guard or a data instruction. -/
+/-- The families whose instructions are primitives, type guards and data instructions: of these only a primitive
+can end a run. -/
+abbrev PrimFamily (fam : Family) : Prop := fam = .arith ∨ fam = .binary ∨ fam = .map ∨ fam = .bif
+
+/-- An instruction of a `PrimFamily` is a primitive, a type guard or a data instruction. -/
 theorem primitive_or_quiet {instruction : LiftGuard.SourceInstruction}
-    (family : instrFamily instruction = .arith ∨ instrFamily instruction = .binary) :
+    (family : PrimFamily (instrFamily instruction)) :
     (∃ op a w fl, instruction = .reference (.exec op a w fl)) ∨ (∃ g, instruction = .guard g) ∨
       ∃ d, instruction = .data d := by
   cases instruction with
   | reference f =>
     cases f with
     | exec op a w fl => exact .inl ⟨op, a, w, fl, rfl⟩
-    | _ => rcases family with h | h <;> cases h
+    | _ => rcases family with h | h | h | h <;> cases h
   | guard g => exact .inr (.inl ⟨g, rfl⟩)
   | data d => exact .inr (.inr ⟨d, rfl⟩)
-  | _ => rcases family with h | h <;> cases h
+  | _ => rcases family with h | h | h | h <;> cases h
 
 /-- A type guard continues or is stuck. -/
 theorem guard_runs_on {World : Type} (runtime : Runtime World) (s : State World) (guard : LiftGuard.SourceGuard) :
@@ -127,14 +131,13 @@ theorem data_runs_on {World : Type} (s : State World) (data : LiftGuard.SourceDa
   · exact .inr ⟨_, _, rfl⟩
   · exact .inl rfl
 
-/-- **Where a placed instruction of `arith` or `binary` has no continuing step, it is a primitive that ends the
-run.** -/
+/-- **Where an instruction of a `PrimFamily` has no continuing step, it is a primitive that ends the run.** -/
 theorem placed_ends {World : Type} {runtime : Runtime World} {folded : LiftGuard.SourceProgram}
     {entry s : State World} {instruction : LiftGuard.SourceInstruction}
     (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
     (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
     (fetched : folded.fetch s.frame.point = some instruction)
-    (family : instrFamily instruction = .arith ∨ instrFamily instruction = .binary)
+    (family : PrimFamily (instrFamily instruction))
     (noNext : ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') :
     ∃ op a w fl tr final, instruction = .reference (.exec op a w fl) ∧
       LiftGuard.sourceStep runtime folded s = .done tr final := by
@@ -155,7 +158,7 @@ theorem placed_ends {World : Type} {runtime : Runtime World} {folded : LiftGuard
 
 /-- **An opcode whose site holds for every step that is not stuck stops as its source does.** -/
 theorem _root_.BeamcProofs.Top.LiftOpcodeSites.OpcodeRuns.stops {fam : Family} {op : Nat}
-    (runs : OpcodeRuns fam op) (known : fam = .arith ∨ fam = .binary) : OpcodeStops fam op := by
+    (runs : OpcodeRuns fam op) (known : PrimFamily fam) : OpcodeStops fam op := by
   intro World runtime core _ real lifted folded entry s t instruction p family noNext
   have notStuck := LiftF0Sites.safe_not_stuck p.safe p.reached
   obtain ⟨width, site⟩ := runs runtime core real lifted folded entry s t instruction p family notStuck
@@ -243,7 +246,7 @@ theorem binary_stops_of_opcodes (each : ∀ op ∈ binaryOpcodes, OpcodeStops .b
   · obtain ⟨_, _, _, _, _, inside⟩ := binary_lowered placed.lowered family
     rw [placed.opcode] at inside
     exact each op inside runtime core real lifted folded entry s t instruction placed family noNext
-  · obtain ⟨prim, a, w, fl, tr, final, rfl, ends⟩ := placed_ends safe reached fetched (.inr family) noNext
+  · obtain ⟨prim, a, w, fl, tr, final, rfl, ends⟩ := placed_ends safe reached fetched (.inr (.inl family)) noNext
     rw [ends]
     exact pending_stop setting shape clean reached agree fetched ends (.matchPiece piece)
 

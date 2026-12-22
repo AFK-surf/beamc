@@ -81,20 +81,20 @@ theorem binary_stops_from_totals (totals : ∀ gc, LiftBitSizeSite.TotalSizeRetu
   have others : op = 10 ∨ op = 124 ∨ op = 117 ∨ op = 119 ∨ op = 120 ∨ op = 121 ∨ op = 131 ∨ op = 132 ∨ op = 165 ∨
       op = 166 ∨ op = 167 ∨ op = 168 ∨ op = 170 ∨ op = 177 := by omega
   rcases others with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  · exact OpcodeRuns.stops (op := 10) (LiftBitSizeSite.size_opcode false (totals false)) (.inr rfl)
-  · exact OpcodeRuns.stops (op := 124) (LiftBitSizeSite.size_opcode true (totals true)) (.inr rfl)
-  · exact LiftBitGetSites.get_integer_opcode.stops (.inr rfl)
-  · exact LiftBitAllSite.get_binary_opcode.stops (.inr rfl)
-  · exact LiftBitSkipSite.skip_bits_opcode.stops (.inr rfl)
-  · exact LiftBitTests.test_tail_opcode.stops (.inr rfl)
-  · exact LiftBitTests.test_unit_opcode.stops (.inr rfl)
-  · exact LiftBitStringSite.match_string_opcode.stops (.inr rfl)
-  · exact OpcodeRuns.stops (op := 165) (LiftBitPositionSites.get_position_opcode true) (.inr rfl)
-  · exact LiftBitGetSites.start_match_opcode.stops (.inr rfl)
-  · exact OpcodeRuns.stops (op := 167) (LiftBitPositionSites.get_position_opcode false) (.inr rfl)
-  · exact LiftBitPositionSites.set_position_opcode.stops (.inr rfl)
-  · exact LiftBitPositionSites.start_match4_opcode.stops (.inr rfl)
-  · exact LiftBitCreateSite.create_bin_opcode.stops (.inr rfl)
+  · exact OpcodeRuns.stops (op := 10) (LiftBitSizeSite.size_opcode false (totals false)) (.inr (.inl rfl))
+  · exact OpcodeRuns.stops (op := 124) (LiftBitSizeSite.size_opcode true (totals true)) (.inr (.inl rfl))
+  · exact LiftBitGetSites.get_integer_opcode.stops (.inr (.inl rfl))
+  · exact LiftBitAllSite.get_binary_opcode.stops (.inr (.inl rfl))
+  · exact LiftBitSkipSite.skip_bits_opcode.stops (.inr (.inl rfl))
+  · exact LiftBitTests.test_tail_opcode.stops (.inr (.inl rfl))
+  · exact LiftBitTests.test_unit_opcode.stops (.inr (.inl rfl))
+  · exact LiftBitStringSite.match_string_opcode.stops (.inr (.inl rfl))
+  · exact OpcodeRuns.stops (op := 165) (LiftBitPositionSites.get_position_opcode true) (.inr (.inl rfl))
+  · exact LiftBitGetSites.start_match_opcode.stops (.inr (.inl rfl))
+  · exact OpcodeRuns.stops (op := 167) (LiftBitPositionSites.get_position_opcode false) (.inr (.inl rfl))
+  · exact LiftBitPositionSites.set_position_opcode.stops (.inr (.inl rfl))
+  · exact LiftBitPositionSites.start_match4_opcode.stops (.inr (.inl rfl))
+  · exact LiftBitCreateSite.create_bin_opcode.stops (.inr (.inl rfl))
 
 /-- **`FamilyStops .binary`**, given that a marked call of each name of `openNames` returns. -/
 theorem binary_stops_of_rest (rest : ∀ {World : Type} (runtime : Runtime World), ∀ called ∈ LiftMarkedBif.openNames,
