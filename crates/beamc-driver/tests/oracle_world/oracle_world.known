@@ -1,0 +1,40 @@
+# What beamrt answers otherwise than OTP 29.1.2 (oracle_world.expected), one record a line:
+# Kind<TAB>Key<TAB>beamrt's lines, joined with ⏎<TAB>Reason
+# scope: by design, named in TCB-ORACLE's text.  bug: to be fixed, U-ORACLE-BEAMRT stays open while there is one.
+scope	{"erlang:get_module_info/2",functions,s}	{r,[]}	not kept in the image on purpose; the functions nothing calls are not in it either
+scope	{"erlang:get_module_info/2",functions,t}	{r,[]}	not kept in the image on purpose; the functions nothing calls are not in it either
+scope	{"erlang:get_module_info/2",functions,a}	{r,[]}	not kept in the image on purpose; the functions nothing calls are not in it either
+scope	{"erlang:load_nif/2",path_atom,a}	{error,badarg}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
+scope	{"erlang:load_nif/2",path_binary,a}	{r,{error,{load_failed,true}}}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
+scope	{"erlang:load_nif/2",path_improper,a}	{error,badarg}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
+scope	{"erlang:load_nif/2",path_of_atoms,a}	{error,badarg}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
+scope	{"erlang:load_nif/2",no_file,a}	{r,{error,{load_failed,true}}}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
+scope	{"erlang:load_nif/2",load_fails,a}	{r,{error,{load,true}}}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
+scope	{"erlang:load_nif/2",reload,a}	{r,{error,{reload,true}}}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
+bug	{wait,{illegal,negative,empty},all}	{{error,{timeout_value,-1}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,negative,other_messages},all}	{{error,{timeout_value,-1}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160; and the receive that raised leaves the messages it looked at out of the next one
+bug	{wait,{illegal,negative,sleep},all}	{{error,{timeout_value,-1}},left,[a]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,too_big,empty},all}	{{error,{timeout_value,4294967296}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,too_big,other_messages},all}	{{error,{timeout_value,4294967296}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160; and the receive that raised leaves the messages it looked at out of the next one
+bug	{wait,{illegal,too_big,sleep},all}	{{error,{timeout_value,4294967296}},left,[a]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,big,empty},all}	{{error,{timeout_value,1208925819614629174706176}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,big,other_messages},all}	{{error,{timeout_value,1208925819614629174706176}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160; and the receive that raised leaves the messages it looked at out of the next one
+bug	{wait,{illegal,big,sleep},all}	{{error,{timeout_value,1208925819614629174706176}},left,[a]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,neg_big,empty},all}	{{error,{timeout_value,-1208925819614629174706176}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,neg_big,other_messages},all}	{{error,{timeout_value,-1208925819614629174706176}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160; and the receive that raised leaves the messages it looked at out of the next one
+bug	{wait,{illegal,neg_big,sleep},all}	{{error,{timeout_value,-1208925819614629174706176}},left,[a]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,atom,empty},all}	{{error,{timeout_value,never}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,atom,other_messages},all}	{{error,{timeout_value,never}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160; and the receive that raised leaves the messages it looked at out of the next one
+bug	{wait,{illegal,atom,sleep},all}	{{error,{timeout_value,never}},left,[a]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,float,empty},all}	{{error,{timeout_value,1.000000e+00}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,float,other_messages},all}	{{error,{timeout_value,1.000000e+00}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160; and the receive that raised leaves the messages it looked at out of the next one
+bug	{wait,{illegal,float,sleep},all}	{{error,{timeout_value,1.000000e+00}},left,[a]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,nil,empty},all}	{{error,{timeout_value,[]}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,nil,other_messages},all}	{{error,{timeout_value,[]}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160; and the receive that raised leaves the messages it looked at out of the next one
+bug	{wait,{illegal,nil,sleep},all}	{{error,{timeout_value,[]}},left,[a]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,string,empty},all}	{{error,{timeout_value,"1"}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,string,other_messages},all}	{{error,{timeout_value,"1"}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160; and the receive that raised leaves the messages it looked at out of the next one
+bug	{wait,{illegal,string,sleep},all}	{{error,{timeout_value,"1"}},left,[a]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,tuple,empty},all}	{{error,{timeout_value,{1}}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160
+bug	{wait,{illegal,tuple,other_messages},all}	{{error,{timeout_value,{1}}},left,[]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160; and the receive that raised leaves the messages it looked at out of the next one
+bug	{wait,{illegal,tuple,sleep},all}	{{error,{timeout_value,{1}}},left,[a]}	the reason should be the atom timeout_value; the Lean model has the tuple too, both change in #2160

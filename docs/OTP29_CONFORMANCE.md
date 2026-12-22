@@ -492,6 +492,15 @@ even after a second attempt that asks for an address at the bound, the instance 
 memory exhaustion, with the line
 `beamrt: fatal: a process stack was mapped at <address>, below the lowest address compiled code supports (<bound>)`.
 
+## Exit signals of ports
+
+A port that ends `normal`, however it ends, tells the linked processes that trap exits. A message a port does not take leaves it open and sends its connected process the exit signal `badsig`. Both as OTP 29.1.2 (`e2e_port_signals.erl`).
+
+**Known differences:**
+
+- **The program's first process** gets `{'EXIT', Port, normal}` without trapping exits, unless it closed the port itself with `port_close/1`. OTP runs a program's entry (`erl -s`, `-run`) in a process that traps exits; beamrt's first process does not, so that the failure of a linked process ends the program. Programs that read an input port to its end, such as CLBG's `regexredux`, wait for the message.
+- **A command with data that is no iodata** is dropped with `badsig`; OTP also logs `Bad value on output port`.
+
 ## Busy ports on the Wasm reactor
 
 A reactor host port is busy when the host answers `HOST_BUSY` (`docs/wasm-host-contract.md`).

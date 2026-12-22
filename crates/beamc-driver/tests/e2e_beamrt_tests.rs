@@ -570,6 +570,16 @@ fn e2e_bif_arguments_answer_as_otp() {
     assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
 }
 
+/// Which exit signals a port sends (`e2e_port_signals.erl`): a normal end to linked processes that
+/// trap exits only, `badsig` to the connected process for a message that is no request of its.
+/// Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_port_signals_are_otps() {
+    let exe = build_exe("e2e_port_signals", &[e2e_fixture("e2e_port_signals.beam")], "e2e_port_signals", true);
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_port_signals.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
 /// ETS at the edges of its arguments: which specs `ets:select_replace/2` takes, options, default
 /// objects, absent keys, a heir with and without data. Expected = OTP 29.1.2 `erl`.
 #[test]

@@ -1,0 +1,345 @@
+%% beamrt against OTP 29.1.2 for the oracles `Runtime.invokeBif`, `send` and `wait` (TCB-ORACLE,
+%% `U-ORACLE-BEAMRT`): the builtins certified code may call (`mach_verify::linear::table::ADMITTED`),
+%% every kind of destination of a send, every kind of timeout of a wait.
+%%
+%% Prints records: `{'case',Key}` and then what was observed, on lines of its own. A builtin's key is
+%% {"Module:Function/Arity", Label, Form}, the form of the call:
+%%   s  the call is written at the call site and its result used;   t  the same in tail position;
+%%   a  `apply/3` with the module and function known only at run time.
+%% `oracle_world.expected` is what OTP 29.1.2 prints (`scripts/specfuzz/oracle-world.sh`), compared
+%% record by record (`oracle_world_tests.rs`). With ORACLE_HALT=N only the N-th halt case runs: it ends
+%% the program, so its exit status and output are the record.
+-module(oracle_world).
+-export([main/0, id/1]).
+
+main() ->
+    case os:getenv("ORACLE_HALT") of
+        false ->
+            %% not in the first process: OTP's traps exits
+            {P, Ref} = spawn_monitor(fun() ->
+                                             module_info_cases(), display_cases(), halt_badarg_cases(), load_nif_cases(),
+                                             nif_error_cases(), exit_cases(), monotonic_time_cases(), send_cases(), wait_cases()
+                                     end),
+            receive {'DOWN', Ref, process, P, normal} -> erlang:display({'case', 'end'}) end;
+        N -> erlang:display(before_halt), halt_case(list_to_integer(N))
+    end.
+
+id(X) -> X.
+
+%% ---- the three forms
+
+bif(F, As, s) -> R = s(F, As), {r, R};
+bif(F, As, t) -> {r, t(F, As)};
+bif(F, As, a) -> {r, apply(id(erlang), id(F), As)}.
+
+s(get_module_info, [M]) -> R = erlang:get_module_info(M), id(R);
+s(get_module_info, [M, I]) -> R = erlang:get_module_info(M, I), id(R);
+s(display, [T]) -> R = erlang:display(T), id(R);
+s(halt, [S, O]) -> R = erlang:halt(S, O), id(R);
+s(nif_error, [T]) -> R = erlang:nif_error(T), id(R);
+s(exit, [T]) -> R = erlang:exit(T), id(R);
+s(monotonic_time, [U]) -> R = erlang:monotonic_time(U), id(R).
+
+t(get_module_info, [M]) -> erlang:get_module_info(M);
+t(get_module_info, [M, I]) -> erlang:get_module_info(M, I);
+t(display, [T]) -> erlang:display(T);
+t(halt, [S, O]) -> erlang:halt(S, O);
+t(nif_error, [T]) -> erlang:nif_error(T);
+t(exit, [T]) -> erlang:exit(T);
+t(monotonic_time, [U]) -> erlang:monotonic_time(U).
+
+%% `{r, Result}` or `{Class, Reason}`
+try_(F) -> try F() catch C:R -> {C, R} end.
+
+record(Key, F) -> erlang:display({'case', Key}), erlang:display(try_(F)).
+
+bifs(Name, F, Cases) ->
+    [record({Name, Label, Form}, fun() -> bif(F, As, Form) end) || {Label, As} <- Cases, Form <- [s, t, a]].
+
+%% ---- ADMITTED
+
+module_info_cases() ->
+    M = oracle_world_info,
+    {1, [1]} = M:f(), %% OTP loads a module when it is first called
+    %% OTP lists the exports in the order of its export table, which depends on what was called before
+    [record({"erlang:get_module_info/1", loaded, Form},
+            fun() -> {r, L} = bif(get_module_info, [M], Form), {r, [case I of {exports, Es} -> {exports, sort(Es)}; _ -> I end || I <- L]} end)
+     || Form <- [s, t, a]],
+    [record({"erlang:get_module_info/2", exports, Form}, fun() -> {r, Es} = bif(get_module_info, [M, exports], Form), {r, sort(Es)} end)
+     || Form <- [s, t, a]],
+    bifs("erlang:get_module_info/1", get_module_info,
+         [{not_loaded, [no_such_module]}, {integer, [1]}, {string, ["lists"]}]),
+    bifs("erlang:get_module_info/2", get_module_info,
+         [{I, [M, I]} || I <- [module, functions, attributes, compile, md5, nifs, native_addresses, no_such_item]]
+         ++ [{item_integer, [M, 1]}, {not_loaded, [no_such_module, exports]}, {module_integer, [1, exports]}]).
+
+display_cases() ->
+    bifs("erlang:display/1", display,
+         [{atom, [hello]}, {quoted, ['Hello world']}, {escaped, ['a\n\t\'\\']}, {empty_atom, ['']}, {reserved, ['end']},
+          {small, [-42]}, {big, [1 bsl 100]}, {neg_big, [-(1 bsl 64)]},
+          {float, [1.5]}, {neg_zero, [-0.0]}, {float_small, [1.0e-10]}, {float_big, [1.7976931348623157e308]},
+          {nil, [[]]}, {list, [[1, [2, a], {3}]]}, {improper, [[a, b | c]]}, {string, ["hi \"there\"\n"]}, {not_string, [[104, 105, 7]]},
+          {tuple, [{}]}, {tuple_nested, [{a, {b, "c"}, <<"d">>}]}, {binary, [<<"bin\"ary">>]}, {binary_bytes, [<<0, 200, 10>>]},
+          {empty_binary, [<<>>]}, {bits, [<<1, 5:3>>]}, {map, [#{1 => a, 2 => "b"}]}, {empty_map, [#{}]},
+          {export_fun, [fun lists:map/2]}, {long, [[{I, I * I} || I <- seq(1, 300)]]}, {deep, [deep(2000, x)]}]).
+
+halt_badarg_cases() ->
+    bifs("erlang:halt/2", halt,
+         [{negative, [-1, []]}, {neg_big, [-(1 bsl 70), []]}, {atom, [stop, []]}, {float, [1.0, []]}, {tuple, [{0}, []]},
+          {improper_slogan, [[$a | b], []]}, {slogan_of_atoms, [[a], []]}, {options_atom, [0, flush]}, {option_atom, [0, [flush]]},
+          {flush_integer, [0, [{flush, 1}]]}, {unknown_option, [0, [{wait, true}]]}, {improper_options, [0, [{flush, true} | x]]}]).
+
+halt_case(N) ->
+    As = element(N, {[0, []], [1, []], [255, []], [256, []], [(1 bsl 64) + 5, []], [7, [{flush, true}]], [8, [{flush, false}]],
+                     [9, [{flush, false}, {flush, true}]], ["slogan", []], ["", []], [abort, []]}),
+    %% every form in turn: 1..11 s, 101.. t, 201.. a would triple the runs; the form follows the number
+    bif(halt, As, element(1 + N rem 3, {s, t, a})),
+    erlang:display(after_halt).
+
+load_nif_cases() ->
+    Dir = case os:getenv("ORACLE_NIF_DIR") of false -> "/nonexistent"; D -> D end,
+    N = "erlang:load_nif/2",
+    %% the text of an error is the platform's
+    Kind = fun({error, {K, Text}}) when is_atom(K) -> {r, {error, {K, is_list(Text)}}}; (X) -> {r, X} end,
+    R = fun(Label, F) -> record({N, Label, all}, F) end,
+    L = fun(Label, Form, Path, Info) -> record({N, Label, Form}, fun() -> Kind(oracle_world_nif:load(Form, Path, Info)) end) end,
+    [L(Label, Form, Path, 0)
+     || Form <- [s, t, a], {Label, Path} <- [{path_atom, not_a_path}, {path_binary, <<"x">>}, {path_improper, [$a | b]}, {path_of_atoms, [a]}]],
+    %% the stub raises until a load succeeds
+    R(nifs_item_before, fun() -> erlang:get_module_info(oracle_world_nif, nifs) end),
+    R(stub_before, fun() -> oracle_world_nif:answer(1) end),
+    [L(no_file, Form, "/nonexistent/oracle_world_nif", 0) || Form <- [s, t, a]],
+    [L(load_fails, Form, Dir ++ "/oracle_world_nif", fail) || Form <- [s, t, a]],
+    [L(other_module, Form, Dir ++ "/oracle_world_other", 0) || Form <- [s, t, a]],
+    R(stub_after_failures, fun() -> oracle_world_nif:answer(1) end),
+    L(loads, s, Dir ++ "/oracle_world_nif", 41),
+    R(nifs_item, fun() -> erlang:get_module_info(oracle_world_nif, nifs) end),
+    R(nif_after, fun() -> {oracle_world_nif:answer(1), oracle_world_nif:local_answer(2), apply(id(oracle_world_nif), id(answer), [3])} end),
+    S = self(),
+    spawn(fun() -> S ! {other_process, try_(fun() -> oracle_world_nif:answer(4) end)} end),
+    R(nif_in_another_process, fun() -> receive {other_process, X} -> X end end),
+    [L(reload, Form, Dir ++ "/oracle_world_nif", 50) || Form <- [s, t, a]],
+    R(nif_after_reload, fun() -> oracle_world_nif:answer(1) end).
+
+nif_error_cases() ->
+    Big = seq(1, 1000),
+    [begin
+         Key = {"erlang:nif_error/1", Label, Form},
+         record(Key, fun() -> bif(nif_error, [T], Form) end),
+         %% the reason is the argument, and the call is on top of the trace
+         erlang:display(try bif(nif_error, [T], Form) catch error:T2:Trace -> top(T, T2, Trace) end)
+     end || {Label, T} <- [{atom, undef}, {tuple, {not_loaded, [{line, 1}]}}, {string, "text"}, {big_list, Big}], Form <- [s, t, a]].
+
+top(T, Reason, [{M, F, As, Info} | _]) -> {Reason =:= T, M, F, As =:= [T], Info}.
+
+exit_cases() ->
+    N = "erlang:exit/1",
+    Reasons = [{atom, bye}, {normal, normal}, {kill, kill}, {shutdown, {shutdown, 1}}, {error_like, {badarg, []}}, {list, [1, 2]}],
+    [begin
+         record({N, {caught, Label}, Form}, fun() -> bif(exit, [T], Form) end),
+         record({N, {'after', Label}, Form}, fun() -> S = self(), R = try_(fun() -> try bif(exit, [T], Form) after S ! cleanup end end), {R, flush()} end),
+         %% what a monitor and a link of the process see
+         record({N, {uncaught, Label}, Form},
+                fun() ->
+                        process_flag(trap_exit, true),
+                        P = spawn_link(fun() -> receive go -> bif(exit, [T], Form) end end),
+                        Ref = monitor(process, P),
+                        P ! go,
+                        Down = receive {'DOWN', Ref, process, P, R1} -> R1 end,
+                        Exit = receive {'EXIT', P, R2} -> R2 end,
+                        process_flag(trap_exit, false),
+                        {down, Down, exit, Exit, alive, is_process_alive(P)}
+                end)
+     end || {Label, T} <- Reasons, Form <- [s, t, a]].
+
+%% The time itself is not comparable: that it is an integer, does not go back, and is the same clock in
+%% every unit (within the calls around it).
+monotonic_time_cases() ->
+    N = "erlang:monotonic_time/1",
+    M = fun(U, Form) -> {r, X} = bif(monotonic_time, [U], Form), X end,
+    [record({N, {unit, U}, Form},
+            fun() ->
+                    A = M(nanosecond, Form), X = M(U, Form), B = M(nanosecond, Form),
+                    Lo = erlang:convert_time_unit(A, nanosecond, U), Hi = erlang:convert_time_unit(B, nanosecond, U),
+                    {is_integer(X), Lo =< X, X =< Hi, rising(fun() -> M(U, Form) end, X, 1000)}
+            end)
+     || U <- [second, millisecond, microsecond, nanosecond, native, 1, 10, 1000, 1000000007], Form <- [s, t, a]],
+    record({N, advances, all}, fun() -> A = M(millisecond, s), receive after 20 -> ok end, M(millisecond, s) - A >= 20 end),
+    bifs(N, monotonic_time, [{bad_atom, [fortnight]}, {zero, [0]}, {negative, [-1]}, {float, [1.0]}, {string, ["second"]}, {neg_big, [-(1 bsl 70)]}]).
+
+rising(_, _, 0) -> true;
+rising(F, X, N) -> case F() of Y when Y >= X -> rising(F, Y, N - 1); Y -> {went_back, X, Y} end.
+
+%% ---- send
+
+send(D, M, s) -> R = (D ! M), {r, R};
+send(D, M, t) -> {r, send_tail(D, M)};
+send(D, M, a) -> {r, apply(id(erlang), id(send), [D, M])}.
+send_tail(D, M) -> D ! M.
+
+sends(Label, F) -> [record({send, Label, Form}, fun() -> F(Form) end) || Form <- [s, t, a]].
+
+send_cases() ->
+    S = self(),
+    Dead = dead(),
+    Remote = binary_to_term(<<131, 88, 119, 3, "a@b", 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 1>>),
+    sends(self, fun(X) -> {send(S, {m, X}, X), flush()} end),
+    sends(other, fun(X) -> P = collector(), {send(P, {m, X}, X), collected(P)} end),
+    sends(dead, fun(X) -> {send(Dead, m, X), flush()} end),
+    sends(remote_pid, fun(X) -> {send(Remote, m, X), flush()} end),
+    sends(registered_self, fun(X) -> register(oracle_name, S), R = send(oracle_name, m, X), unregister(oracle_name), {R, flush()} end),
+    sends(registered_other, fun(X) -> P = collector(), register(oracle_name, P), R = send(oracle_name, m, X), {R, collected(P)} end),
+    sends(unregistered, fun(X) -> send(no_such_name, m, X) end),
+    sends(name_at_node, fun(X) -> P = collector(), register(oracle_name, P), R = send({oracle_name, node()}, m, X), {R, collected(P)} end),
+    sends(unregistered_at_node, fun(X) -> {send({no_such_name, node()}, m, X), flush()} end),
+    sends(name_at_other_node, fun(X) -> {send({no_such_name, 'a@b'}, m, X), flush()} end),
+    [sends({bad, L}, fun(X) -> send(D, m, X) end)
+     || {L, D} <- [{integer, 1}, {float, 1.5}, {nil, []}, {string, "name"}, {binary, <<"name">>}, {map, #{}}, {tuple1, {a}}, {tuple3, {a, b, c}},
+                   {name_integer, {1, node()}}, {node_integer, {a, 1}}, {undefined, undefined}, {'fun', fun lists:map/2}]],
+    sends(plain_reference, fun(X) -> {send(make_ref(), m, X), flush()} end),
+    sends(alias, fun(X) -> A = alias(), R = send(A, m, X), unalias(A), {R, send(A, late, X), flush()} end),
+    sends(alias_reply, fun(X) -> A = alias([reply]), {send(A, m1, X), send(A, m2, X), flush()} end),
+    sends(alias_of_other, fun(X) -> P = collector(), P ! {alias, S}, A = receive {its_alias, Y} -> Y end, {send(A, m, X), collected(P)} end),
+    sends(port, fun(X) ->
+                        P = open_port({spawn, "cat"}, []),
+                        R1 = send(P, {S, {command, "hi\n"}}, X), Data = receive {P, {data, D}} -> D after 5000 -> none end,
+                        R2 = send(P, {S, close}, X), Closed = receive {P, closed} -> closed after 5000 -> none end,
+                        {strip(R1, S), Data, strip(R2, S), Closed, send(P, m, X), flush()}
+                end),
+    sends(port_bad_message, fun(X) ->
+                                    {Pid, Ref} = spawn_monitor(fun() -> P = open_port({spawn, "cat"}, []), S ! {returned, send(P, not_a_request, X)},
+                                                                        receive after 6000 -> ok end end),
+                                    R = receive {returned, Y} -> Y after 5000 -> none end,
+                                    {R, receive {'DOWN', Ref, process, Pid, Why} -> Why after 4000 -> alive end}
+                            end),
+    %% the message is the term sent, whatever it is, and the result is it too
+    Terms = [a, 1, 1 bsl 80, 1.5, [], [1 | 2], "string", {}, {a, {b}}, <<"bin">>, binary:copy(<<"x">>, 1000), <<1:3>>, #{}, #{a => [1]},
+             maps:from_list([{I, I} || I <- seq(1, 100)]), fun lists:map/2, fun id/1, S, make_ref(), seq(1, 2000), deep(5000, y)],
+    sends(contents_self, fun(X) -> [begin {r, R} = send(S, T, X), R =:= T andalso flush() =:= [T] end || T <- Terms] end),
+    sends(contents_other, fun(X) -> P = collector(), Rs = [begin {r, R} = send(P, T, X), R =:= T end || T <- Terms], {Rs, collected(P) =:= Terms} end),
+    sends(order_self, fun(X) -> [send(S, I, X) || I <- seq(1, 500)], flush() =:= seq(1, 500) end),
+    sends(order_other, fun(X) -> P = collector(), [send(P, I, X) || I <- seq(1, 500)], collected(P) =:= seq(1, 500) end),
+    %% every sender's messages arrive in its order, whatever the others do
+    sends(order_many_senders,
+          fun(X) ->
+                  P = collector(),
+                  Ps = [spawn_monitor(fun() -> [send(P, {W, I}, X) || I <- seq(1, 200)] end) || W <- [1, 2, 3, 4]],
+                  [receive {'DOWN', Ref, process, Pid, Why} -> Why end || {Pid, Ref} <- Ps],
+                  Got = collected(P),
+                  {len(Got), [[I || {W1, I} <- Got, W1 =:= W] =:= seq(1, 200) || W <- [1, 2, 3, 4]]}
+          end),
+    %% a message overtakes nothing sent before it by the same process
+    sends(order_with_exit, fun(X) ->
+                                   P = spawn(fun() -> process_flag(trap_exit, true), S ! ready, loop([]) end),
+                                   receive ready -> ok end,
+                                   send(P, first, X), exit(P, signal), send(P, last, X),
+                                   [case M of {'EXIT', F, Why} when F =:= S -> {'EXIT', Why}; _ -> M end || M <- collected(P)]
+                           end).
+
+strip({r, {P, X}}, P) -> {r, X}.
+
+collector() -> spawn(fun() -> loop([]) end).
+loop(Ms) ->
+    receive
+        {collect, From, Ref} -> From ! {Ref, reverse(Ms)};
+        {alias, From} -> From ! {its_alias, alias()}, loop(Ms);
+        M -> loop([M | Ms])
+    end.
+collected(P) -> Ref = make_ref(), P ! {collect, self(), Ref}, receive {Ref, Ms} -> Ms end.
+
+dead() -> {P, M} = spawn_monitor(fun() -> ok end), receive {'DOWN', M, process, P, _} -> P end.
+
+%% ---- wait
+
+%% `F` runs in a process of its own with the messages `Ms` in its mailbox: its answer, then the mailbox.
+wait(Label, Ms, F) ->
+    record({wait, Label, all},
+           fun() ->
+                   S = self(),
+                   {P, Ref} = spawn_monitor(fun() ->
+                                                    [self() ! M || M <- Ms],
+                                                    R = try_(F),
+                                                    S ! {answer, self(), R, flush()}
+                                            end),
+                   R = receive {answer, P, Answer, Left} -> {Answer, left, Left}; {'DOWN', Ref, process, P, Why} -> {died, Why} end,
+                   demonitor(Ref, [flush]),
+                   R
+           end).
+
+later(Ms) -> later(20, Ms).
+later(T, Ms) -> S = self(), spawn(fun() -> receive after T -> [S ! M || M <- Ms] end end).
+%% each message 20 ms after the one before
+in_pieces(Ms) -> S = self(), spawn(fun() -> [begin receive after 20 -> ok end, S ! M end || M <- Ms] end).
+
+ms() -> erlang:monotonic_time(millisecond).
+
+w(T) -> receive {want, X} -> {got, X} after T -> timeout end.
+
+wait_cases() ->
+    %% there already
+    [wait({there, L}, Ms, fun() -> w(T) end)
+     || T <- [0, 50, infinity],
+        {L, Ms} <- [{{first, T}, [{want, 1}, b, c]}, {{later, T}, [a, {want, 1}, b, {want, 2}]}, {{last, T}, [a, b, {want, 1}]}]],
+    %% never
+    wait({zero, empty}, [], fun() -> w(0) end),
+    wait({zero, other_messages}, [a, b], fun() -> w(0) end),
+    wait({zero, literal}, [a, b], fun() -> receive {want, X} -> X after 0 -> timeout end end),
+    wait({finite, empty}, [], fun() -> A = ms(), R = w(30), {R, ms() - A >= 30} end),
+    wait({finite, other_messages}, [a, b], fun() -> A = ms(), R = w(30), {R, ms() - A >= 30} end),
+    wait({finite, literal}, [a], fun() -> A = ms(), R = receive {want, X} -> X after 30 -> timeout end, {R, ms() - A >= 30} end),
+    %% arrivals that do not match neither end the wait nor start it again
+    wait({finite, others_arrive}, [a], fun() -> later(10, [b, c]), A = ms(), R = w(60), T = ms() - A, settle([b, c]), {R, T >= 60} end),
+    %% arrives while waiting
+    [wait({arrives, T}, [], fun() -> later([{want, 1}]), w(T) end) || T <- [5000, infinity, (1 bsl 32) - 1]],
+    [wait({arrives_among_others, T}, [a], fun() -> later([b, {want, 1}, c]), R = w(T), settle([c]), R end) || T <- [5000, infinity]],
+    wait({arrives, no_after}, [a], fun() -> later([b, {want, 1}]), receive {want, X} -> {got, X} end end),
+    wait({arrives, in_pieces}, [], fun() -> in_pieces([b, c, {want, 1}]), w(5000) end),
+    %% no clauses: the mailbox does not matter
+    wait({sleep, zero}, [a, b], fun() -> receive after 0 -> slept end end),
+    wait({sleep, finite}, [a, b], fun() -> A = ms(), receive after 30 -> {slept, ms() - A >= 30} end end),
+    wait({sleep, variable}, [a, b], fun() -> T = id(30), A = ms(), receive after T -> {slept, ms() - A >= 30} end end),
+    wait({sleep, arrivals}, [], fun() -> later(10, [a, b]), A = ms(), receive after 60 -> T = ms() - A, settle([a, b]), {slept, T >= 60} end end),
+    %% one receive after the other: each looks at the mailbox from its start
+    wait({twice, order}, [b, a, b, a], fun() -> [receive a -> a after 0 -> none end, receive b -> b after 0 -> none end, receive X -> X after 0 -> none end] end),
+    wait({twice, after_timeout}, [a], fun() -> R = w(10), {R, receive a -> a after 0 -> none end} end),
+    wait({all, order}, seq(1, 200), fun() -> flush() =:= seq(1, 200) end),
+    %% a reply to a new reference, behind many messages
+    wait({reference, reply}, seq(1, 100), fun() -> S = self(), Ref = make_ref(), spawn(fun() -> S ! {Ref, reply} end), R = receive {Ref, X} -> X after 5000 -> timeout end, {R, flush() =:= seq(1, 100)} end),
+    %% a guard that fails for a message leaves it
+    wait({guard, skips}, [1, x, 3], fun() -> receive N when N > 2, is_integer(N) -> N after 0 -> none end end),
+    %% an exception in the body: the message is gone
+    wait({body, raises}, [a, b], fun() -> receive a -> erlang:error(raised) after 0 -> none end end),
+    %% a priority message goes before the ordinary ones, and stays behind earlier priority ones
+    wait({priority, order}, [a, b], fun() -> A = alias([priority]), erlang:send(A, p1, [priority]), erlang:send(A, p2, [priority]), self() ! c, flush() end),
+    wait({priority, select}, [a], fun() -> A = alias([priority]), erlang:send(A, {want, p}, [priority]), self() ! {want, o}, {w(0), w(0)} end),
+    %% illegal timeouts matter only when the wait is reached
+    [begin
+         wait({illegal, L, empty}, [], fun() -> w(T) end),
+         wait({illegal, L, other_messages}, [a], fun() -> w(T) end),
+         wait({illegal, L, match_there}, [a, {want, 1}], fun() -> w(T) end),
+         wait({illegal, L, sleep}, [a], fun() -> receive after T -> slept end end)
+     end || {L, T} <- [{negative, -1}, {too_big, 1 bsl 32}, {big, 1 bsl 80}, {neg_big, -(1 bsl 80)}, {atom, never}, {float, 1.0}, {nil, []}, {string, "1"}, {tuple, {1}}]].
+
+%% until the messages `Ms` are there too (they come from another process), leaving the mailbox as it is
+settle(Ms) ->
+    {messages, All} = process_info(self(), messages),
+    case [M || M <- Ms, not member(M, All)] of [] -> ok; _ -> receive after 1 -> settle(Ms) end end.
+
+%% ---- no other module is linked
+
+flush() -> receive M -> [M | flush()] after 0 -> [] end.
+seq(N, M) when N > M -> [];
+seq(N, M) -> [N | seq(N + 1, M)].
+reverse(L) -> reverse(L, []).
+reverse([H | T], A) -> reverse(T, [H | A]);
+reverse([], A) -> A.
+sort([]) -> [];
+sort([P | T]) -> sort([X || X <- T, X < P]) ++ [P | sort([X || X <- T, X >= P])].
+len(L) -> len(L, 0).
+len([_ | T], N) -> len(T, N + 1);
+len([], N) -> N.
+member(X, [X | _]) -> true;
+member(X, [_ | T]) -> member(X, T);
+member(_, []) -> false.
+deep(0, T) -> T;
+deep(N, T) -> deep(N - 1, {T}).

@@ -51,8 +51,8 @@ The runtime services the programs use, all in `beamrt` (Track 8A):
   retried, `EPIPE` closes the port with reason `epipe`); with `in`, a reader thread delivers
   `{Port, {data, ...}}` framed as `binary` / `{line, N}` (`{eol, L}` / `{noeol, L}`, `\r\n`
   stripped, unterminated last line as `noeol`) / `{packet, N}`, then `{Port, eof}` (with `eof`)
-  or closes the port: the owner gets `{'EXIT', Port, normal}` even without `trap_exit`, as in
-  ERTS (regexredux waits for exactly that message).
+  or closes the port: an owner that traps exits gets `{'EXIT', Port, normal}`, and so does the
+  program's first process, which OTP runs trapping exits (regexredux waits for exactly that message).
 - **Process lifetime** (`beamrt/src/scheduler.rs`, G5): after `main/1` returns, the executable
   keeps running while non-system processes work, like `erl -noshell -run`; `halt/0,1` exits
   at once. It exits when no non-system process is left, or when all are blocked in `receive`

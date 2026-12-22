@@ -2853,6 +2853,7 @@ impl Boot {
     /// has no `erl_init` and runs the same steps of it for the modules it links (see
     /// [`ERL_INIT_ON_LOADS`]), then its compiler-linked on-load functions, then its entry.
     pub(crate) fn advance(&mut self, p: &mut Process, mut result: u64) -> BootAction {
+        FIRST_PROCESS.store(p.id, std::sync::atomic::Ordering::Relaxed);
         if let Some(module) = self.on_load_module.take() {
             if !on_load_succeeded(p, result) {
                 return on_load_failed(p, module, result);
@@ -3014,6 +3015,17 @@ extern "C" fn boot_entry(ctx: *mut ProcessCtx) -> u64 {
         }
     }
 }
+
+/// The process that runs the program's entry. OTP runs a program's entry (`erl -s`, `-run`) in
+/// `init`'s boot process, which traps exits; this one does not (a linked process that fails ends the
+/// program), but as there it is told that a port ended (`scheduler::handle_exit`): CLBG's `regexredux`
+/// reads its input port until `{'EXIT', Port, normal}`.
+pub(crate) fn is_first_process(p: &Process) -> bool {
+    p.id == FIRST_PROCESS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The id of the process [`Boot`] runs in.
+static FIRST_PROCESS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 
 /// Program entry called by the `main` that `beamc-driver` links into every standalone
 /// executable: registers the compiled program (atoms first, so program atom ids are

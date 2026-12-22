@@ -3041,7 +3041,7 @@ fn path_text(t: Eterm) -> Option<String> {
 /// `erlang:load_nif(Path, LoadInfo)` for the calling module (found from the caller's
 /// return address): `ok` or `{error, {Reason, Text}}` like ERTS.
 fn b_load_nif(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let Some(path) = path_text(a[0]) else {
+    let Some(path) = path_text(a[0]).filter(|_| !a[0].is_atom()) else {
         return Err(Exc::badarg());
     };
     let Some(module) = crate::program::module_at(p.ctx.saved_pc()) else {
@@ -3475,7 +3475,19 @@ fn b_get_module_info(p: &mut Process, a: &[Eterm]) -> BifResult {
                     heap::make_list(p, &exports)
                 }
                 Some("native") => Eterm::FALSE,
-                Some("functions" | "native_addresses" | "nifs") => Eterm::NIL,
+                // The functions of a loaded library: none before `erlang:load_nif/2` succeeds.
+                Some("nifs") => {
+                    let library = crate::atom::name(id).and_then(crate::nif::loaded_module);
+                    let nifs: Vec<_> = library
+                        .iter()
+                        .flat_map(|library| library.exports())
+                        .map(|nif| heap::make_tuple(p, &[Eterm::from_atom(nif.name), Eterm::small(i64::from(nif.arity))]))
+                        .collect();
+                    heap::make_list(p, &nifs)
+                }
+                // Not kept in the image on purpose; it lacks the functions nothing calls too.
+                // (`native_addresses` is `[]` in OTP 29.1.2.)
+                Some("functions" | "native_addresses") => Eterm::NIL,
                 _ => return Err(Exc::badarg()),
             },
         )

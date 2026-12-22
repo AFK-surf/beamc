@@ -65,7 +65,8 @@ fn fd_port_line_mode_input_then_exit_normal_message() {
         let port = call(p, "erlang", "open_port", &[name, opts]);
         assert!(port.is_port());
         // OTP 29: "ab" eol; "cdefgh\r\n" -> noeol "cdef", eol "gh"; trailing "xy" at EOF is
-        // noeol; then {'EXIT', Port, normal} although the owner does not trap exits.
+        // noeol; then {'EXIT', Port, normal}, as the owner traps exits.
+        call(p, "erlang", "process_flag", &[a("trap_exit"), a("true")]);
         w.write_all(b"ab\ncdefgh\r\nxy").unwrap();
         drop(w);
         let ps = s(port);
