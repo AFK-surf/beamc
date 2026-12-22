@@ -457,7 +457,7 @@ theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {
     subst e
     simp at hc
   rw [if_neg hc] at h
-  have hi3 : i3 = opt_verify.VALID := by simpa using hc
+  have hi3 : i3 = opt_verify.VALID := UScalar.eq_of_val_eq (by simpa using hc)
   subst hi3
   obtain ⟨leas, hleas, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
