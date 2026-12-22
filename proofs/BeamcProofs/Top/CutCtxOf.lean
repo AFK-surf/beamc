@@ -593,6 +593,12 @@ noncomputable def cutCtxOf (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
   mabi := BeamcProofs.Sim.F0.AbiWitness.abiReal
   litAddr := E.litAddr
 
+/-- **TAIL-MABI**: `X_g`'s ABI, the one `CutInv.seen` reads the result with, is the run's: both are
+`abiReal` (`TailFloat.eff_tail`'s `hab`, at a run `MTrace X_g abiReal`). -/
+theorem mabi_cutCtxOf (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
+    (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) (g : Nat) (d : CutFnData) :
+    (cutCtxOf E p t g d).mabi = BeamcProofs.Sim.F0.AbiWitness.abiReal := rfl
+
 /-- The function record of a lowered function on the CUT build: its module and base as `certOf`
 gives them, its entry parameters; no row maps (the cut walk does not read them). -/
 noncomputable def cutFuncCert (p : BeamcCore.Opt.ssa.SsaProgram) (f : BeamcCore.Opt.ssa.SsaFunction) :

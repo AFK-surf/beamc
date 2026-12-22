@@ -40,7 +40,8 @@ the `Float` of a tail resolver call, has that step's writes `ws` as its effect.
   an arena the walk's extends (the tail `one_op` inversion, #2108);
 * `hpc`, `hsp`: the machine is at the call's `FrameExit`, SP at the entry's plus `d` (`TgtPc`'s
   `TailAt`), and `hE` the valuation's entry SP is the activation's (`WalkEnv`);
-* `hsv`, `room`, `hret`: the function's saved CSRs, in the frame, the return register not among them. -/
+* `hsv`, `saved`, `room`, `hret`: the function's saved CSRs, the program's list of them the producer's,
+  in the frame, the return register not among them. -/
 theorem tail_eff {X : CutCtx World} {W : SegCalls} {ci : Std.Usize} {pin : EntryPin}
     (harch : X.arch = Arch.x86) {σt σt' : BeamcProofs.Sim.MachEv.State World}
     {tr : BeamcProofs.Spec.Trace}
