@@ -17,7 +17,7 @@ open Aeneas Aeneas.Std Result
 namespace BeamcProofs.CertCheck.FactVal
 
 open BeamcCore.CertCheck
-open BeamcProofs.Sim
+open BeamcProofs.Sim (boolWord)
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.SsaSym.W
@@ -75,8 +75,7 @@ theorem cond_eq {ar : Arena} {E : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (
       ρ p.val = ρ q.val := by
     rintro i1 h1 rfl rfl
     have r := pv.setCC _ _ _ _ _ _ hw (BeamcProofs.CertCheck.SegprodSound.cond_code_ok h1).1 rfl
-    have := bw _ _ (lt.symm.trans r)
-    simpa using this.symm
+    exact not_not.mp (of_decide_eq_false (bw _ _ (lt.symm.trans r)).symm)
   have viaNe : ((do
         let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Ne
         if cc = i1 then ok (¬ taken : Bool) else ok false : Result Bool) = ok true) → ρ p.val = ρ q.val := by
@@ -92,9 +91,7 @@ theorem cond_eq {ar : Arena} {E : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (
     split at he
     · rename_i t
       have r := pv.setCC _ _ _ _ _ _ hw ci rfl
-      have := bw _ _ (lt.symm.trans r)
-      rw [t] at this
-      simpa using this.symm
+      exact of_decide_eq_true ((bw _ _ (lt.symm.trans r)).symm.trans t)
     · exact viaNe he
   · exact viaNe he
 
