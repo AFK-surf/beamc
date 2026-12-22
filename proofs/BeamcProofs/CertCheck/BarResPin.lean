@@ -175,7 +175,14 @@ theorem barrierGc_regsFrom (R : Reads) {ar ar1 : Arena} {st st1 : MState}
     try dsimp only at h
     obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
-    · obtain ⟨sv, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      swap
+      · have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, -, rfl⟩ := e
+        exact fun _ _ hr => .inl hr
+      obtain ⟨sv, -, h⟩ := (bind_eq_ok _ _ _).mp h
       exact gcBoundary_regsFrom R h ba no
     · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h <;>

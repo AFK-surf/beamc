@@ -49,7 +49,7 @@ structure FrameCert (arch : MachEv.Arch) (prog : MachEv.Prog) : Prop where
   /-- Every register root of a StackMap row is a CSR its function saves. The selection does keep
   `Term`s in callee-saved registers across calls (`mach::record_value_root`, `GcLocKind::PhysReg`), and
   computes the mask from every location it uses; on the cut route it is
-  reason 115 of CUT-STRUCT-UNCHECKED (`reg_roots_saved`, V1b, with #1933; not on main yet). -/
+  reason 115 of CUT-STRUCT-UNCHECKED (`cert::reg_roots_saved`, #1933). -/
   regs : ∀ g p rs, prog.stackRoots g p = some rs → ∀ r, FLoc.reg r ∈ rs → r ∈ prog.saved arch g
 
 /-- **The save area's layout**: one 8-byte slot per saved CSR, at the top of the frame. -/

@@ -10378,7 +10378,7 @@ fn x64_rt_allows_zero_frame(sym: RtSym) -> bool {
 ///   records a stackmap/trace anchor needing `*(sp + frame - 8)`.
 /// - x86-64: any BEAM call, indirect call, `GrowStack`, or process-stack helper needing
 ///   16-byte `rsp` alignment requires a frame; `x64_rt_allows_zero_frame` helpers do not.
-fn op_needs_frame(target: Target, op: &MachOp) -> bool {
+pub(crate) fn op_needs_frame(target: Target, op: &MachOp) -> bool {
     match target {
         Target::LinuxAArch64 | Target::MacOSAArch64 => match op {
             MachOp::CallFunc { .. }
