@@ -120,7 +120,7 @@ theorem left_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat} (
       (push π i (p.choice i)) (i + 1) σ1 (R.T.st k'.1))
     (la : LeftAll (P.X g) c (push π i (p.choice i)) (i + 1)) {pr : Process World} (step : TailStep (P.X g) σ1 pr trc)
     (hev : eraseInternalEvents (ev : Trace) = eraseInternalEvents trc)
-    (hs : Stack ks { σ1 with process := pr } (R.T.st k'.1)) :
+    (hs : Stack ks { σ1 with process := pr } (R.T.st k'.1)) (ent : EntryCsr P mabi eC ks) :
     ∃ b σs' evs, ((b = true ∧ (semW P mabi R).SrcPlus σs evs σs') ∨
         (b = false ∧ σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k)) ∧
       eraseInternalEvents (ev : Trace) = eraseInternalEvents (List.append evs (oweL P σs')) ∧
@@ -148,7 +148,7 @@ theorem left_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat} (
   show WContract P R Stack (wc (.left g c (chOf p (i + 1)) b)) σ1 k'
   simp only [WContract, dec_wc]
   refine ⟨mem_lefts.mpr ⟨g, hg, p, hp, i + 1, ?_, by omega, hret, b, by rw [hx.1]⟩, k0, eC, pin, ks, h2, h3, ?_,
-    stackL_of Sh hg step hs, ?_⟩
+    ⟨stackL_of Sh hg step hs, ent⟩, ?_⟩
   · exact List.mem_cons_of_mem _ (List.mem_map.mpr
       ⟨i, List.mem_filter.mpr ⟨List.mem_range.mpr (by omega), by simp [hk]⟩, rfl⟩)
   · rw [chOf_length]
@@ -189,6 +189,7 @@ theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
       ¬ InProp P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
     (segs : SegsOk P g) (la : LeftAll (P.X g) c π i)
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackL P (StackR P mabi row) ks σs (R.T.st k.1))
+    (ent : EntryCsr P mabi eC ks)
     (own : k.2 = R.E k.1 → ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s →
       CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1)) :
     P.kind g p (nextEnd P g p i) = .ret ∧
@@ -198,7 +199,7 @@ theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
       LeftAll (P.X g) c (push π i (p.choice i)) (i + 1) ∧
       ∃ eC' pin', BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
           (push π i (p.choice i)) (i + 1) σs (R.T.st k'.1) ∧
-        StackL P (StackR P mabi row) ks σs (R.T.st k'.1) := by
+        Stacked P mabi (StackL P (StackR P mabi row)) eC' ks σs (R.T.st k'.1) := by
   have F := fn g hg
   have hret := left_ret R0 gcG F T tro segs hp hx la
   have hl : i + 1 < p.shape.len := by
@@ -214,7 +215,7 @@ theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
   obtain ⟨pr, st, hpr⟩ := stack
   obtain ⟨q, hd, n1, n2, hI', st'⟩ := PlainStay.stay_next fn hRB hC hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf
     hop stubB trav ep hI pre hp hx hl hsrc arm runs stub bnd mac st own
-  exact ⟨hret, q, hd, n1, n2, leftAll_stay F.paths hp hx hsrc la, eC, pin, hI', pr, st', hpr⟩
+  exact ⟨hret, q, hd, n1, n2, leftAll_stay F.paths hp hx hsrc la, eC, pin, hI', ⟨pr, st', hpr⟩, ent⟩
 
 /-! ## The return -/
 
@@ -272,7 +273,8 @@ theorem left_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Ab
     (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc) {k : Nat × Nat} {kr : Nat} (ret : R.Returns K.kc kr)
     (np : ¬ InProp P R.T.st kr) {ks : List (Kont World)} {σs : State World} {v : FullVal}
     {ev : List (semM P mabi).Ev} (quiet : eraseInternalEvents (ev : Trace) = [])
-    (hs : StackL P (StackR P mabi row) (K :: ks) σs (R.T.st k.1)) (gone : SrcGone (P.X g) σs v)
+    (hs : StackL P (StackR P mabi row) (K :: ks) σs (R.T.st k.1)) (ent : EntryCsr P mabi K.entryCsr ks)
+    (gone : SrcGone (P.X g) σs v)
     (hv : FullRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) v)
     (hf : (R.T.st k.1).func = g) (rt : (P.X g).f.ret_types.val = [.Term])
     (lims : (R.T.st kr).stackTop = (R.T.st k.1).stackTop ∧ (R.T.st kr).stackLo = (R.T.st k.1).stackLo)
@@ -292,7 +294,7 @@ theorem left_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Ab
   obtain ⟨evs, σ', rest, hlow, ho, sb, tb, rty, res, st⟩ := left_back Sh hg hs gone hf rt lims exit call
     noexit world mbox pid view
   refine ⟨σ', evs, ⟨σ', evs, [], hlow, .refl _, (List.append_nil _).symm⟩, _, res.1,
-    StepArm.return_arm nr tr hC res segs T sf trav ret np sb rty tb (.cons hv .nil) st, ?_⟩
+    StepArm.return_arm nr tr hC res segs T sf trav ret np sb rty tb (.cons hv .nil) st ent, ?_⟩
   exact (eraseInternalEvents_append (oweL P σs) ev).trans (by rw [quiet, List.append_nil, ho])
 
 /-- **`StepL`'s `.ret` clause in the run's outermost function**: the source's step ends the run with the value the

@@ -144,7 +144,8 @@ theorem ret_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Abi
     (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc) {k : Nat × Nat} {kr : Nat} (ret : R.Returns K.kc kr)
     (np : ¬ InProp P R.T.st kr) {ks : List (Kont World)} {σs σ1 : State World} {vs : List FullVal}
     {ev : List (semM P mabi).Ev} (quiet : eraseInternalEvents (ev : Trace) = [])
-    (hs : StackR P mabi row (K :: ks) σs (R.T.st k.1)) (hf : (R.T.st k.1).func = g) {Q : State World → Prop}
+    (hs : StackR P mabi row (K :: ks) σs (R.T.st k.1)) (ent : EntryCsr P mabi K.entryCsr ks)
+    (hf : (R.T.st k.1).func = g) {Q : State World → Prop}
     {tr1 : Trace} (run : ResVia Q (P.X g).runtime (P.X g).code σs tr1 σ1) (er : eraseInternalEvents tr1 = [])
     (pk : ProcKeep σs σ1) (hst : σ1.stack = σs.stack)
     (step : FullSsa.step (P.X g).runtime (P.X g).code σ1 = returnValues σ1 vs) (ns : returnValues σ1 vs ≠ .stuck)
@@ -170,7 +171,7 @@ theorem ret_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Abi
   obtain ⟨-, -, -, e1, e2, -⟩ := Sh g hg
   rw [e1, e2] at run
   refine ⟨σ', _, srcPlus_snoc run hlow, _, res.1,
-    StepArm.return_arm nr tr hC res segs T sf trav ret np sb rty tb hv st, ?_⟩
+    StepArm.return_arm nr tr hC res segs T sf trav ret np sb rty tb hv st ent, ?_⟩
   show eraseInternalEvents (List.append tr1 []) = eraseInternalEvents (ev : Trace)
   exact (eraseInternalEvents_append tr1 []).trans (by rw [er, quiet]; rfl)
 
