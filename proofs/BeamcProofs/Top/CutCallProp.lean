@@ -12,7 +12,7 @@ raise, or its exception leaves the function. `callProp_of_cut` reads it off the 
 * `CallProp.checked`: every op passes `call_checked`. At a `CallFunc` (`callFunc_inv`): the callee is in
   `nt`, or the call is `call_bif_direct` and its answer is returned as it is (`returnedAsIs_inv`), or the
   exception check follows (`checkFollows_inv`). Whichever holds, an answer compared with the exception
-  value is one term (`callFunc_compared`): the producer folds the comparison away.
+  value is one term (`callFunc_compared`, `callFunc_compared_ret`): the producer folds the comparison away.
 
 How `mach_nothrow` computes `nt` is not read: only `nothrow_closed`'s answer is. The stack invariant that
 uses these facts is P4's (`RouteB/Checker/CallChecks.lean`: `NtSet` from `closed`, `site` from `checked`).
@@ -697,5 +697,77 @@ theorem callFunc_compared {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice
     rw [e] at hb2
     exact hb2
   · simp at h
+
+private theorem eqTerm {t : BeamcCore.Opt.ssa.ValType}
+    (h : ssa.ValType.Insts.CoreCmpPartialEqValType.eq t BeamcCore.Opt.ssa.ValType.Term = ok true) :
+    t = BeamcCore.Opt.ssa.ValType.Term := by
+  cases t
+  case Term => rfl
+  all_goals
+    exfalso
+    revert h
+    simp [ssa.ValType.Insts.CoreCmpPartialEqValType.eq, read_discriminant,
+      BeamcCore.Opt.ssa.ValType.read_discriminant] <;> decide
+
+private theorem oneTerm_eq {tys : Slice BeamcCore.Opt.ssa.ValType}
+    (h : mach_verify.segprod.one_term tys = ok true) : tys.val = [BeamcCore.Opt.ssa.ValType.Term] := by
+  unfold mach_verify.segprod.one_term at h
+  dsimp only at h
+  split at h
+  · rename_i hl
+    have hl1 : tys.val.length = 1 := by
+      have e := slen_val tys
+      rw [hl] at e
+      simpa using e.symm
+    obtain ⟨t, ht⟩ := List.length_eq_one_iff.mp hl1
+    obtain ⟨vt, hvt, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := sget hvt
+    rw [ht] at e
+    have e' : t = vt := by simpa using e
+    rw [ht, e', eqTerm h]
+  · simp at h
+
+/-- `term_result` accepting a call of a function of the program: it returns one term. (A thunk is not in
+`low.functions`, and `term_result` says nothing of it.) -/
+theorem termResult_ret {low : BeamcCore.Mach.lower_rt.LowProgram} {f n : Std.U32}
+    (h : mach_verify.segprod.term_result low (.CallFunc f n) = ok true)
+    {lf : BeamcCore.Mach.lower_rt.LowFunction} (hf : low.functions.val[f.val]? = some lf) :
+    lf.ssa.ret_types.val = [BeamcCore.Opt.ssa.ValType.Term] := by
+  unfold mach_verify.segprod.term_result at h
+  dsimp only at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have ei : i.val = f.val := by
+    have e := Result.ok_injective (show lift (UScalar.cast .Usize f) = ok i from hi)
+    rw [← e, u32_usize]
+  have hlt : f.val < low.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
+  try dsimp only at h
+  split at h
+  · obtain ⟨j, hj, h⟩ := (bind_eq_ok _ _ _).mp h
+    have ej : j.val = f.val := by
+      have e := Result.ok_injective (show lift (UScalar.cast .Usize f) = ok j from hj)
+      rw [← e, u32_usize]
+    obtain ⟨lf', hlf, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hin, e⟩ := vidx_ok _ _ _ hlf
+    have e2 : low.functions.val[j.val]? = some lf' := by
+      rw [List.getElem?_eq_getElem hin, e]
+    rw [ej, hf] at e2
+    cases e2
+    rw [← deref_val]
+    exact oneTerm_eq h
+  · rename_i hn
+    exact absurd (lt_vlen.mpr (by rw [ei]; exact hlt)) hn
+
+/-- `callFunc_compared` for a callee of the program, on its type: it returns one term. -/
+theorem callFunc_compared_ret {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
+    {ops : Slice beamc_core.mach.MachOp} {labels : Slice Std.Usize} {nb : Std.Usize} {cret : Std.U8}
+    {frame : Std.U32} {k : Std.Usize} {f n : Std.U32} {v : Std.U64} {op1 : beamc_core.mach.MachOp}
+    (h : mach_verify.segprod.call_checked low nt ops labels nb cret frame k = ok true)
+    (hop : ops.val[k.val]? = some (.CallFunc f n))
+    (hv : mach_verify.segprod.exc_value (.CallFunc f n) = ok (some v))
+    (h1 : ops.val[k.val + 1]? = some op1)
+    (hc : mach_verify.segprod.is_cmp_value op1 cret v = ok true) :
+    ∀ lf, low.functions.val[f.val]? = some lf →
+      lf.ssa.ret_types.val = [BeamcCore.Opt.ssa.ValType.Term] :=
+  fun _ hf => termResult_ret (callFunc_compared h hop hv h1 hc) hf
 
 end BeamcProofs.Top.CutCallProp
