@@ -49,9 +49,9 @@ successor `s'` of `ms1` under `c`'s row represents it, at its op (a row resuming
 at the restarted function's x-entry (`A64RtRestartAt`). **The per-row exit clause** (ENV-END v4
 P1-2, lifts the AArch64 half of `NO-EXIT-SIGNAL`, as `X86RtReturn`; `U-RT-ROW-EXIT`): it returns
 with no exit pending if none was pending at the call: an exit fetched during the call ends the
-process inside it (`RowSat`'s clause). The certified callees are `Yield`, `Raise` and
-`ApplyMfaPacked` (CERT-RT-RELOCS); `RecvPeek`, whose fast path returns with an exit pending, is not
-one. -/
+process inside it (`RowSat`'s clause). The certified callees are `Yield`, `Raise`,
+`CallBifDirect`, `ApplyMfaPacked` and `GrowStack` (CERT-RT-RELOCS); `RecvPeek`, whose fast path
+returns with an exit pending, is not one. -/
 def A64RtReturn (mabi : Abi) (prog : Prog) (runtime : Runtime W) (tbl : AbiTable W) (c : Callee)
     (ms1 : State W) (out : Trace) (v : EventState A64St W) : Prop :=
   ∃ tr s', RowSat Arch.a64 mabi prog runtime tbl.signals (tbl.row c) ms1 tr s' ∧

@@ -1941,7 +1941,7 @@ fn rt_entries_match_the_lean_table() {
 
 /// The table's own invariants (v2.1): keys are distinct; every footprint is within the certified
 /// one; a `Spec` kind does not suspend; an admitted row is one the certified templates call
-/// (today exactly `Yield`, `Raise`, `ApplyMfaPacked`).
+/// (today exactly `Yield`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`).
 #[test]
 fn rt_entries_invariants() {
     use super::table::*;
