@@ -359,10 +359,12 @@ theorem heapReg_step {s s' : MachEv.State World} {tr : Trace}
   | tailFunc _ _ _ _ hpost => exact .inr (.inr (hpost.1 _ hv))
   | tailInd _ _ _ _ hpost hx => exact .inr (.inr ((entry hx).trans (hpost.1 _ hv)))
   | xret _ _ _ _ _ _ hpost =>
-    exact .inr (.inr ((hpost.2.1 _ hv sp).trans (Function.update_of_ne ret _ _)))
+    exact .inr (.inr ((hpost.2.1 _ hv sp).trans
+      (Function.update_of_ne ret (ctxWord abiReal s (.xReg 0)) s.m.regs)))
   | xretTop => exact .inr (.inr rfl)
   | callXret _ _ _ _ _ hpost hret =>
-    exact .inr (.inr (((hret.2.1 _ hv sp).trans (Function.update_of_ne ret _ _)).trans
+    exact .inr (.inr (((hret.2.1 _ hv sp).trans
+      (Function.update_of_ne ret (ctxWord abiReal s (.xReg 0)) _)).trans
       (hpost.2.2.1 _ hv sp ra)))
   | frameNop => exact .inr (.inr rfl)
   | frameEnter _ _ _ _ hpost => exact .inr (.inr (hpost.2.1 _ sp))
