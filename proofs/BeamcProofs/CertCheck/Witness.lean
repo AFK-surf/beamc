@@ -235,8 +235,8 @@ theorem bitmap_new (n : Std.Usize) (hn : 0 < n.val) :
   simp only [hlen, Nat.not_lt_zero, ↓reduceIte, hcl, Bind.bind, bind_ok]
   apply congrArg ok
   apply alloc.vec.Vec.ext
-  change (alloc.vec.Vec.new Std.U64).val.resize n.val 0#u64 = 0#u64 :: List.replicate m 0#u64
-  rw [hval, hm]
+  simp only [alloc.vec.Vec.from_val, hval, hm]
+  change ([] : List Std.U64).resize (m + 1) 0#u64 = 0#u64 :: List.replicate m 0#u64
   simp [List.resize, List.replicate_succ]
 
 section Facts
@@ -249,7 +249,6 @@ theorem valKeys_32 (h : System.Platform.numBits = 32) :
   conv_lhs => cbv
   rw [hb]
   conv_lhs => cbv
-  rfl
 
 theorem valKeys_64 (h : System.Platform.numBits = 64) :
     certcheck_mach.val_keys_distinct arEnd = ok true := by
@@ -258,7 +257,6 @@ theorem valKeys_64 (h : System.Platform.numBits = 64) :
   conv_lhs => cbv
   rw [hb]
   conv_lhs => cbv
-  rfl
 
 attribute [local cbv_opaque] certcheck_mach.val_keys_distinct
 
