@@ -37,7 +37,7 @@ theorem tgtAt_fine (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y
 theorem grow_of_accepted (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits) :
     X.arP.nodes.val <+: y.1.nodes.val := by
   have fy := tgtAt_fine hA ht
-  obtain ⟨_, _, _, _, hP⟩ := hA
+  obtain ⟨_, _, _, _, hP, -⟩ := hA
   unfold TgtAt at ht
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, -, hpr, htr, hbf, hw⟩ := ht
   obtain ⟨homes, ar1, hch, -⟩ := BeamcProofs.CertCheck.HomesStart.startRun_homes hsr

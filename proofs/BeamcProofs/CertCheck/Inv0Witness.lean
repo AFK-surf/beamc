@@ -230,15 +230,23 @@ theorem valid_eq : opt_verify.VALID = 0#u8 := by simp [opt_verify.VALID]
 
 variable {World : Type}
 
+theorem cutOf0 : certcheck_mach.path_check.path_of_cut maxCert.cut 0#usize 0#usize = ok true := by
+  certcheck_eval
+
+theorem cutOf1 : certcheck_mach.path_check.path_of_cut maxCert.cut 1#usize 0#usize = ok true := by
+  certcheck_eval
+
 /-- **Both paths of cut 0 are accepted.** -/
 theorem accepted {X : CutCtx World} (hX : IsMax X) {pi : Std.Usize}
     (hpi : pi = 0#usize ∨ pi = 1#usize) : ∃ ar0, Accepted X pi 0#usize ar0 0#u64 := by
   obtain ⟨hf, hc, ha, hs, hb, hP⟩ := hX
-  unfold Accepted
+  unfold Accepted CutOfPath
   rw [hf, hc, ha, hs, hb, hP]
   rcases hpi with rfl | rfl
-  · exact ⟨arPre, arEnd, 7#u64, by rw [accepted0, valid_eq], endFacts_arEnd _, List.prefix_refl _⟩
-  · exact ⟨arEnd, arEnd, 7#u64, by rw [accepted1, valid_eq], endFacts_arEnd _, arEnd.nodes.val.drop 5, rfl⟩
+  · exact ⟨arPre, arEnd, 7#u64, by rw [accepted0, valid_eq], endFacts_arEnd _, List.prefix_refl _, cutOf0,
+      by simp⟩
+  · exact ⟨arEnd, arEnd, 7#u64, by rw [accepted1, valid_eq], endFacts_arEnd _,
+      ⟨arEnd.nodes.val.drop 5, rfl⟩, cutOf1, by simp⟩
 
 /-- **An accepted path has a walk state at index 0.** -/
 theorem tgtAt0 {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}

@@ -290,7 +290,8 @@ theorem acc_of_checkMach (gcG : GcGrows) {X : BeamcProofs.CertCheck.CutWalk.CutC
     BeamcProofs.CertCheck.PathGrows.endFacts_down fr
       ⟨fa, by omega, typed, BeamcProofs.CertCheck.ValKeys.valUniq_of_check hfa, lin⟩, ?_⟩
   · rw [hbifs]; exact hrun
-  · rw [hP]
+  · refine ⟨?_, hpoc, by rw [hcx]; exact Nat.lt_of_lt_of_le hci hseg⟩
+    rw [hP]
     exact nodes_of_fr fr0 ((BeamcProofs.CertCheck.PathGrows.path_fr gcG hrun).trans fr) no (by omega)
 
 end BeamcProofs.CertCheck.CheckMachAll

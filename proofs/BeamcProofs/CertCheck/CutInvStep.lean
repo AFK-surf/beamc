@@ -343,7 +343,8 @@ point at the slot, and `CmpProphecyRun.cmOf` is defined to be the memory there. 
 def SlotOpens (X : CutCtx World) (c : Nat) (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm) (π : Nat → Nat)
     (i : Nat) (σt' : BeamcProofs.Sim.MachEv.State World) : Prop :=
   ∀ pi ci ar0 w0 tr, InvPath X c π (i + 1) pi ci ar0 w0 tr → ∀ y psT lits y' psT' lits',
-    TgtAt X pi ci ar0 w0 i y psT lits → TgtAt X pi ci ar0 w0 (i + 1) y' psT' lits' → y'.2.2.2.2 = true →
+    TgtAt X pi ci ar0 w0 i y psT lits → TgtAt X pi ci ar0 w0 (i + 1) y' psT' lits' → y.2.2.2.2 = true →
+    y'.2.2.2.2 = true →
     slotOf y'.2.1 ≠ slotOf y.2.1 → SlotMem (cm pi ar0 w0) y'.2.1 σt'
 
 /-- **A silent step keeps `Inv`'s conclusion** (the same `σs`, the tgt valuation moved by the step). -/
@@ -466,7 +467,7 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
           (frameStable_walkEnvS _ _ _ _ _ _ _ _ _) (fun _ h => h.1) htp hco hzi
           (BeamcProofs.CertCheck.SlotRun.iter_slot_of (Reads.ofState σt.m) hi
             fun hf => by rw [hrun'] at hf; cases hf).1 e)
-      · exact opens pi ci ar0 w0 tr path y psT' lits y' psT' lits ht hT' hrun' e
+      · exact opens pi ci ar0 w0 tr path y psT' lits y' psT' lits ht hT' hy hrun' e
     exact invBody_silent (List.getElem?_eq_getElem hsg) hrun' g.1
       (iter_silent_terms (Reads.ofState σt.m) hi hrun' (fun _ => ba) fa'.2.2.1) hep hb
       h0
@@ -497,6 +498,6 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     have fa : Facts y.1 := facts_back' (grow_trans g gEv) fa'
     have hb := hI pi ci ar0 w0 tr hci hacc htr hlt0 hpre0 y ps lits ht fa (vu'.of_prefix (grow_trans g gEv).1) hy
     exact event pi ci ar0 w0 tr path hpc hsg y ps lits ar st1 cur ev psT' ar2 st2 cur2 ht hb hi' hte fa'
-      fun e => opens pi ci ar0 w0 tr path y ps lits _ psT' lits ht hT' hrun' e
+      fun e => opens pi ci ar0 w0 tr path y ps lits _ psT' lits ht hT' hy hrun' e
 
 end BeamcProofs.CertCheck.CutWalk

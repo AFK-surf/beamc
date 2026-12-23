@@ -62,7 +62,8 @@ def SrcStay (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
           X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ev' ar2 st2 cur2
 
 /-- **Before a path's last step, at a paired call** (named premise): each path's target half (`CallTgt`: BAR-TGT,
-OPEN-SIDE, SRC-ROW-AT-DST) and the call's row (`call_move`'s `ret`; CUT-WORLD-AHEAD's `AheadX` after it). -/
+OPEN-SIDE, SRC-ROW-AT-DST), the prophecy `cm` at the slot the call opens (`SlotOpens`) and the call's row
+(`call_move`'s `ret`; CUT-WORLD-AHEAD's `AheadX` after it). -/
 def SrcCall (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X mabi)
     (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (W : SegCalls)
     (cm : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
@@ -85,6 +86,7 @@ def SrcCall (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
       ∃ RR H, pw k0 pi = pwOf X RR H ci pi ∧
         H (i + 1) = BeamcProofs.Sim.MachEv.heapView X.arch X.prog (T.st k'.1) ∧
         RR ar0 w0 (i + 1) = Reads.ofState (seen X W ci (T.st k'.1) (restart ar2 st2 cur2)).m) ∧
+    SlotOpens X c (cm k0) (push π i (p.choice i)) i (T.st k'.1) ∧
     ∀ (σ1 : State World) (tr1 : BeamcProofs.Spec.Trace),
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 → AtBarrier X.f X.base σ1 → ProcKeep σs σ1 →
       ∃ e σ', BeamcProofs.Top.resumeStep (FullSsa.step X.runtime X.code) σ1 = .next e σ' ∧
@@ -325,9 +327,9 @@ theorem srcMove_of (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat
         exact eventPrem_stay R0 gcG hP hp hext hsrc hr hpc hs ht hb hi hte fa
           (prem pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 ht hb hi hte fa)
     | true =>
-      obtain ⟨prem, ret⟩ := call k0 entryCsr pin c π i σs k ev k' p htv hat hI hp hext harm hA hstep hlt hsrc
+      obtain ⟨prem, opn, ret⟩ := call k0 entryCsr pin c π i σs k ev k' p htv hat hI hp hext harm hA hstep hlt hsrc
       obtain ⟨σ1, tr1, σ', run, er1, -, ⟨e, hres, her, hA'⟩, evt⟩ :=
-        call_at (Q := Moved X (T.st k'.1) ev) R0 gcG S hP acc hp hext hlt hsrc hI ⟨prem, fun σ1 tr1 h1 h2 h3 => by
+        call_at (Q := Moved X (T.st k'.1) ev) R0 gcG S hP acc hp hext hlt hsrc hI ⟨prem, opn, fun σ1 tr1 h1 h2 h3 => by
           obtain ⟨e, σ', a, b, c, d⟩ := ret σ1 tr1 h1 h2 h3
           exact ⟨σ', ⟨e, a, b, c⟩, d⟩⟩
       have her : eraseInternalEvents (tr1 ++ e) = eraseInternalEvents ev := by
