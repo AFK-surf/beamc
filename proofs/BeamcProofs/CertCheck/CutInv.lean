@@ -441,15 +441,15 @@ abbrev CutEnvV (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
 /-- **`Inv`'s conclusion at one walk state** `y` (record `psT`) of path `pi`, with the literals the
 record holds (`psT.lits`: those the branches taken so far gave, less the ones a collection dropped; the
 start contract's own are empty on an accepted certificate, `check_mach_listed` refuses facts):
-P1's `CohAtP` at `CutEnv` (the full `CohAt` of #1806 at the activation's frame and the run's constants `X.syms`, with the run's prophecies `cm pi` / `ma pi` of path `pi`
-as parameters, lead ruling (b) 12-19 14:03; the value meaning `vn` and the node pins `npin` per
-hop), the pending paired results pinned to the run's prophecy words `(pw pi ar0 w0).word` (`PendPinned`,
+P1's `CohAtP` at `CutEnv` (the full `CohAt` of #1806 at the activation's frame and the run's constants `X.syms`, with
+the run's prophecies `cm pi ar0 w0` / `ma pi ar0 w0` of path `pi` from the start arena `ar0`, as parameters, lead ruling
+(b) 12-19 14:03; the value meaning `vn` and the node pins `npin` per hop), the pending paired results pinned to the run's prophecy words `(pw pi ar0 w0).word` (`PendPinned`,
 BAR-RES-REPR, LV / P1), no state node or literal reaching a pending result (`PendFree`, LV; P1's
 `PendOK` at a collection) and none alive (`AliveIn`), the zones the machine's (`ZonesIn`) and the pinned `ctx` word its `ctx`
 address, the src side reading the same `vn`, whose lane tags are the values' own (`VnLane`, P1), and the machine position (`TgtPc`, last). -/
 abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
-    (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
-    (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls)
     (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) (pi ci : Std.Usize)
     (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
@@ -457,8 +457,9 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
   ∃ (Zn : BeamcProofs.CertCheck.Region.Zones)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (npin : Nat → Option (BitVec 64)),
-    BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr pin (ma pi) Zn npin y psT) Zn (Reads.ofState (seen X W ci σt y).m)
-      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin psT.lits
+    BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn npin y psT) Zn
+        (Reads.ofState (seen X W ci σt y).m)
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi ar0 w0) (ma pi ar0 w0) vn npin psT.lits
       (y.1, y.2.1) ∧
     BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn ∧
     (pin.ctx = σt.proc.ctxAddr ∧ BeamcProofs.CertCheck.VnLane.VnLane vn) ∧
@@ -479,8 +480,8 @@ abbrev InvPath (X : CutCtx World) (c : Nat) (π : Nat → Nat) (i : Nat) (pi ci 
 (no value has two leaves) are antecedents: `arena_facts_ok` checks them on the final arena of one
 `check_mach` run, so they hold of that run's arenas (`ValUniq.of_prefix`), not of every start arena `ar0`. -/
 def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
-    (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
-    (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls) (c : Nat) (π : Nat → Nat) (i : Nat)
     (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) : Prop :=
   ∀ pi ci ar0 w0 tr, ci.val = c → Accepted X pi ci ar0 w0 → PathTrace X pi ci tr →

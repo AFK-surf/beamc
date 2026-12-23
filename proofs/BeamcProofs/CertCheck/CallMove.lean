@@ -108,8 +108,8 @@ structure CallStat (X : CutCtx World) : Prop where
 /-- **What one accepted path gives at a paired barrier, besides the source's side** (`EventPrem`'s target half), with
 SRC-ROW-AT-DST's two facts of its source walk (`own`, `fresh`). -/
 structure CallPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
-    (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
-    (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls)
     (σs : State World) (σt σt' : BeamcProofs.Sim.MachEv.State World) (pi ci : Std.Usize)
     (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64) (s : opt_verify.seg.Segment)
@@ -121,7 +121,7 @@ structure CallPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entr
   nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar)
   nnv2 : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2)
   tgt : BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
-    X entryCsr pin W ci (cm pi) (ma pi) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
+    X entryCsr pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
   own : ∀ (hpx : pi.val < X.cert.paths.val.length) sb bu fr (z z' : BState),
     ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr (alloc.vec.Vec.len sb.instrs)) z z' →
     z'.2.1.next_pair.val = z.2.1.next_pair.val + 1 →
@@ -144,8 +144,8 @@ structure CallPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entr
 /-- **One path's `EventPrem` when the paired call has returned** (`back`): `srcPart_barrier_back` gives the source's
 half, whatever the valuation. `pwE`: the run's prophecy is the one read off the target's run. -/
 theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat X) {entryCsr : Nat → BitVec 64}
-    {pin : EntryPin} {c : Nat} {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {pin : EntryPin} {c : Nat} {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs σ1 σ' : State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {w0 : Std.U64} {tr : List (Nat × Nat)} (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X pi ci tr) {i : Nat}
@@ -237,8 +237,8 @@ the call's row `σ1`. `ret` says where the source is when the call has returned:
 (`Moved`), or still at a tail BIF's, its step owed (`σ' = σ1`). Every path's event premises hold there, and every path
 agrees with the source on whether the barrier is a tail BIF's. -/
 theorem call_move (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat X) {entryCsr : Nat → BitVec 64}
-    {pin : EntryPin} {c : Nat} {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {pin : EntryPin} {c : Nat} {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {π π' : Nat → Nat} {i : Nat}
     {Q : State World → State World → Prop}

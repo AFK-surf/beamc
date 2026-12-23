@@ -32,8 +32,8 @@ open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type} {X : CutCtx World} {paths : List CPath} {p : CPath} {c : Nat} {π : Nat → Nat} {i : Nat}
-  {entryCsr : Nat → BitVec 64} {pin : EntryPin} {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-  {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory} {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets}
+  {entryCsr : Nat → BitVec 64} {pin : EntryPin} {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+  {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa} {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets}
   {W : SegCalls} {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
 
 /-- **An accepted run of the step the source moves at**, stopped at its paired call. -/

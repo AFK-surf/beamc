@@ -305,7 +305,7 @@ theorem silent_op {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} (hRB :
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     {g : Nat} (F : FnFacts P g) (T : TableOf P g) (E0 : EntryLabel P g) {k k' : Nat × Nat}
     {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') {eC : Nat → BitVec 64} {pin : EntryPin}
-    {cm : Usize → Nat → Nat → Option Memory} {ma : Usize → Nat → Option Memory}
+    {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm} {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {c : Nat} {π π' : Nat → Nat} {i : Nat} {σs : State World}
     (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k)
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin cm ma pw (P.W g) c π i σs (R.T.st k.1))

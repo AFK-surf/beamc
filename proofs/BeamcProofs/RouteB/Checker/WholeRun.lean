@@ -73,8 +73,8 @@ theorem desc_of {g : Nat} (F : WalkPos.FnFacts P g) (s : MachEv.State World) {p 
     cutRankOf (P.X g) p.shape.endCut < cutRankOf (P.X g) p.shape.startCut := by
   obtain ⟨M, hM⟩ := exists_above (fun p : CPath => p.shape.len) (P.paths g)
   exact (rank_of_pathsOf (T := still (P.X g) mabi s) (B := fun _ => False) (Cut := fun _ => False) (E := fun _ => 0)
-    (W := P.W g) (cm := fun _ _ _ _ => none) (ma := fun _ _ _ => none) (pw := P.pw g) (Exit := fun _ _ => False)
-    F.paths F.acc hM p hp).2 hno
+    (W := P.W g) (cm := fun _ _ _ _ _ _ => none) (ma := fun _ _ _ _ _ => none)
+    (pw := P.pw g) (Exit := fun _ _ => False) F.paths F.acc hM p hp).2 hno
 
 /-- **Two listed paths that agree on their choices up to a step agree on it.** -/
 theorem det_of {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) {g : Nat} (hg : g < P.nfun)
@@ -84,9 +84,10 @@ theorem det_of {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs
     p.shape.src i = q.shape.src i ∧ (i + 1 = p.shape.len ↔ i + 1 = q.shape.len) ∧
       (i + 1 = p.shape.len → p.shape.endCut = q.shape.endCut) :=
   determined_of_pathsOf (M := 0) (cutRank := fun _ => 0) (T := still (P.X g) mabi s) (B := fun _ => False)
-    (Cut := fun _ => False) (E := fun _ => 0) (W := P.W g) (cm := fun _ _ _ _ => none) (ma := fun _ _ _ => none)
-    (pw := P.pw g) (Exit := fun _ _ => False) (S.facts g hg).paths (S.fn g hg).good p.shape.startCut p.choice i
-    (p.choice i) p q hp hq ⟨rfl, hpl, fun _ _ => rfl⟩ ⟨hc.symm, hql, fun j hj => (same j (Nat.le_of_lt hj)).symm⟩ rfl
+    (Cut := fun _ => False) (E := fun _ => 0) (W := P.W g) (cm := fun _ _ _ _ _ _ => none)
+    (ma := fun _ _ _ _ _ => none) (pw := P.pw g) (Exit := fun _ _ => False) (S.facts g hg).paths
+    (S.fn g hg).good p.shape.startCut p.choice i (p.choice i) p q hp hq ⟨rfl, hpl, fun _ _ => rfl⟩
+    ⟨hc.symm, hql, fun j hj => (same j (Nat.le_of_lt hj)).symm⟩ rfl
     (same i (Nat.le_refl i)).symm
 
 /-! ## The start of a path -/

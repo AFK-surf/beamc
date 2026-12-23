@@ -106,7 +106,8 @@ variable {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World}
   {σs : FullMachine.State World} {g : Nat}
 
 /-- **`OnArm` read at the machine's flags**: at a `Branch` the path's choice is the `Jcc`'s condition. -/
-theorem arm_of_onArm {cm : Usize → Nat → Nat → Option Memory} {ma : Usize → Nat → Option Memory}
+theorem arm_of_onArm {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {σt : MachEv.State World}
     (T : TableOf P g) (no : (P.W g).arF.overflow = false)
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin cm ma pw (P.W g) c π i σs σt)
@@ -211,7 +212,7 @@ theorem step_macro {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.
     (hg : g < P.nfun) (F : FnFacts P g) (T : TableOf P g) (CL : CutLabels P g)
     (no : (P.W g).arF.overflow = false) {k k' : Nat} (hlt : k < k') (hin : InLen τ.len k') (hB : B P τ.st k')
     (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j) (R : BranchRun P τ.st k)
-    {cm : Usize → Nat → Nat → Option Memory} {ma : Usize → Nat → Option Memory}
+    {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm} {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets}
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin cm ma pw (P.W g) c π i σs (τ.st k))
     (ep : EmptyPos (P.X g) (P.W g) (CutAt P τ.st) c π i (k, E P τ.st τ.len k))

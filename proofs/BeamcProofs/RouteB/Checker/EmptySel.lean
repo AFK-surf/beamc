@@ -165,7 +165,7 @@ variable {World : Type}
 
 /-- **An accepted run at `i` has a walk state there**, at its trace's step, with the machine where `TgtPc` says. -/
 theorem at_inv {X : CutCtx World} {W : SegCalls} {eC : Nat → BitVec 64} {pin : EntryPin}
-    {cm : Usize → Nat → Nat → Option Memory} {ma : Usize → Nat → Option Memory}
+    {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm} {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {c : Nat} {π : Nat → Nat} {i : Nat}
     {σs : FullMachine.State World} {σt : MachEv.State World}
     (hI : BeamcProofs.CertCheck.CutWalk.Inv X eC pin cm ma pw W c π i σs σt) {pi ci : Usize}
@@ -361,8 +361,9 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
       · exact (nc a h).elim
       · exact (lead_notTail lc h).elim
 
-variable {eC : Nat → BitVec 64} {pin : EntryPin} {cm : Usize → Nat → Nat → Option Memory}
-  {ma : Usize → Nat → Option Memory} {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {π π' : Nat → Nat}
+variable {eC : Nat → BitVec 64} {pin : EntryPin} {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+  {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa} {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets}
+      {π π' : Nat → Nat}
   {σs : FullMachine.State World}
   (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin cm ma pw (P.W g) c π i σs (R.T.st k))
   (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i (k, e)) (same : ∀ j < i, π' j = π j)

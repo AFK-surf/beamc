@@ -149,8 +149,8 @@ structure RunStat (R : WRun P mabi) : Prop where
   abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ MacroBounds.B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i
   stub : ∀ m, InLen R.T.len m → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧ StubLike op
 
-/-- **What a macro step asks of the boundary `k` it starts at** (`BranchRun`, without the clause on propagation code, which
-the traversal says). -/
+/-- **What a macro step asks of the boundary `k` it starts at** (`BranchRun`, without the clause on propagation
+code, which the traversal says). -/
 structure StepRun (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop where
   res : ∀ op, opOf P (st k) = some op → (∀ f, op ≠ .FrameExit f) → ¬ InRes P st k
   stub : ¬ InStub P st k

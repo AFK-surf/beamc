@@ -101,8 +101,8 @@ theorem entryCutOf_spec {X : CutCtx World} (h : ∃ e, EntryCut X e) : EntryCut 
 of each traversal. -/
 structure RunData where
   ulens : List Nat
-  cm : Nat → Nat → Usize → Nat → Nat → Option Memory
-  ma : Nat → Nat → Usize → Nat → Option Memory
+  cm : Nat → Nat → Usize → BeamcProofs.CertCheck.PendPin.PathCm
+  ma : Nat → Nat → Usize → BeamcProofs.CertCheck.PendPin.PathMa
   pw : Nat → Nat → Usize → BeamcProofs.CertCheck.PendPin.PathRets
 
 /-- `wprog` without its unwinding relation (which reads the rest of the program). -/

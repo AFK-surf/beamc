@@ -33,12 +33,12 @@ def PairedWords (X : CutCtx World) (c : Nat) (pw : Std.Usize → BeamcProofs.Cer
 
 /-- **`inv0`'s `lift`**, from the run's prophecies. -/
 theorem startLift_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
-    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {σt : BeamcProofs.Sim.MachEv.State World}
     -- the run's memory of the start's epoch is the machine's (`StartSide.mem`)
     (hma : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
-      TgtAt X pi ci ar0 w0 0 y psT lits → ma pi y.2.1.epoch.val = some σt.m.mem)
+      TgtAt X pi ci ar0 w0 0 y psT lits → ma pi ar0 w0 y.2.1.epoch.val = some σt.m.mem)
     (pwAll : PairedWords X c pw) :
     StartLiftOb X entryCsr pin c cm ma pw σt := by
   intro pi ci ar0 w0 y psT lits hci hacc ht fa pf Zn E ρ φ hco hcsr hsp hctx hsy hvw
@@ -56,7 +56,7 @@ theorem startLift_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : En
   exact BeamcProofs.CertCheck.StartLift.cohAtP_start
     (P := fun E' => WalkEnv entryCsr pin.sp pin.ctx X.syms E' ∧ E'.view = E.view)
     (fun E1 E2 a h => ⟨frameStable_walkEnv entryCsr pin.sp pin.ctx X.syms E1 E2 a h.1, a.2.1.trans h.2⟩)
-    (cm pi) (ma pi) _ (pw pi ar0 w0).word hco fa sh pf
+    (cm pi ar0 w0) (ma pi ar0 w0) _ (pw pi ar0 w0).word hco fa sh pf
     (fun v ⟨e, he, _, u, hu, hv⟩ => hv ▸ vals e he u hu) words hm
     (fun k wa wb _ => by rw [hsy.2.1]; rfl) hvw ⟨⟨⟨hcsr, hsp, hctx⟩, hsy⟩, rfl⟩
 
@@ -115,8 +115,8 @@ theorem srcStartBlock_of {X : CutCtx World} {pi ci : Std.Usize}
 /-- **`Inv` at index 0**, its `lift`, `srcStartBlock` and `pf0` proved: from the contract, the producer's machine
 position (`tpc`), the preamble's reads (`StartReads`) and the run's prophecies. -/
 theorem inv0_start {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
-    {π : Nat → Nat} {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {π : Nat → Nat} {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
     {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
     (hC : CutContract X entryCsr pin c σs σt) (R : Reads) (gcG : GcGrows)

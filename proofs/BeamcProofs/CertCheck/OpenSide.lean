@@ -163,8 +163,8 @@ theorem gc_event_kind {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {y 
 
 /-- **`OpenPrem` after a `Gc` event** of an accepted path. -/
 theorem openPrem_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin}
-    {c : Nat} {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {c : Nat} {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {w0 : Std.U64} {i : Nat} {y : WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
@@ -197,8 +197,8 @@ theorem openPrem_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr : N
 /-- **What the machine and the source's walk owe one path at a paired barrier** (`CallPrem` less what the target's walk
 gives by itself). -/
 structure CallTgt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
-    (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
-    (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls)
     (σs : State World) (σt σt' : BeamcProofs.Sim.MachEv.State World) (pi ci : Std.Usize)
     (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64) (s : opt_verify.seg.Segment)
@@ -208,7 +208,7 @@ structure CallTgt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entry
   ctxAddr : σt'.proc.ctxAddr = σt.proc.ctxAddr
   pc : TgtPc X W pin ci σt' (restart ar2 st2 cur2)
   tgt : BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
-    X entryCsr pin W ci (cm pi) (ma pi) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
+    X entryCsr pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
   own : ∀ (hpx : pi.val < X.cert.paths.val.length) sb bu fr (z z' : BState),
     ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr (alloc.vec.Vec.len sb.instrs)) z z' →
     z'.2.1.next_pair.val = z.2.1.next_pair.val + 1 →
@@ -230,8 +230,8 @@ structure CallTgt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entry
 
 /-- **`CallPrem` at a paired barrier**, before an accepted path's last step. -/
 theorem callPrem_of (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin}
-    {c : Nat} {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {c : Nat} {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {w0 : Std.U64} {tr : List (Nat × Nat)} (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X pi ci tr) {i : Nat}

@@ -194,7 +194,7 @@ theorem facts_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
 
 /-- **The target's half of `CallRuns`**, at every accepted run of the call's step, the machine back at `σt'`. -/
 def TgtRuns (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
-    (cm : Usize → Nat → Nat → Option Memory) (ma : Usize → Nat → Option Memory)
+    (cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm) (ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls) (π' : Nat → Nat) (i : Nat)
     (σs : State World) (σt σt' : MachEv.State World) : Prop :=
   ∀ pi ci ar0 w0 tr, RunAt X c π' i pi ci ar0 w0 tr →

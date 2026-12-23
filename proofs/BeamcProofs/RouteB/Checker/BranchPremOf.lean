@@ -37,7 +37,7 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State
 /-- **The choice the walk took is the machine's** (`branchHop_event`'s `arm`), where the flags define the condition. -/
 theorem choice_of_armTaken {g : Nat} (T : TableOf P g) (no : (P.W g).arF.overflow = false)
     {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
-    {cm : Usize → Nat → Nat → Option Memory} {ma : Usize → Nat → Option Memory}
+    {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm} {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {σs : FullMachine.State World} {σt : MachEv.State World}
     {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
@@ -89,7 +89,7 @@ theorem branchPrem_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : 
     (chk : opt_verify.seg.check_segment arC (P.X g).segs.val[ci.val] = ok true)
     -- the invariant before the event, and the event
     {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
-    {cm : Usize → Nat → Nat → Option Memory} {ma : Usize → Nat → Option Memory}
+    {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm} {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {σs : FullMachine.State World}
     (hb : InvBody (P.X g) entryCsr pin c cm ma pw (P.W g) σs (τ.st k) pi ci ar0 w0 y psT)
     {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
@@ -100,9 +100,11 @@ theorem branchPrem_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : 
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) (fa : Facts ar2)
     (arm : ArmTaken (P.X g) entryCsr pin (τ.st k) (P.X g).segs.val[ci.val]
       (alloc.vec.Vec.deref (P.X g).cert.cut.paths.val[pi.val].g_arms) y)
-    (facts : BranchFactsAt (P.X g) entryCsr pin c (P.W g) (cm pi) (ma pi) (pw pi ar0 w0) pi ci ar0 w0 σs (τ.st k) y
+    (facts : BranchFactsAt (P.X g) entryCsr pin c (P.W g) (cm pi ar0 w0) (ma pi ar0 w0) (pw pi ar0 w0) pi ci ar0 w0 σs
+        (τ.st k) y
       psT cc taken st2) :
-    BranchPrem (P.X g) entryCsr pin c (cm pi) (ma pi) (pw pi ar0 w0) (P.W g) pi ci ar0 w0 σs σs (τ.st k) (τ.st k')
+    BranchPrem (P.X g) entryCsr pin c (cm pi ar0 w0) (ma pi ar0 w0) (pw pi ar0 w0) (P.W g) pi ci ar0 w0 σs σs (τ.st k)
+        (τ.st k')
       (P.X g).segs.val[ci.val] (alloc.vec.Vec.deref (P.X g).cert.cut.paths.val[pi.val].g_arms) y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) psT cc taken := by
   obtain ⟨n1, n2⟩ := BeamcProofs.CertCheck.NoNewValue.event_noNew (Reads.ofState (τ.st k).m) hA ct hi1 ht hpc hs hi hte

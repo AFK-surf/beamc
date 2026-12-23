@@ -252,8 +252,8 @@ The walk's place in its call agrees with the position's empty steps (`EmptyPos`)
 Every index but the exit also relates the two sides' worlds (`AheadX`, CUT-WORLD-AHEAD; `CutContract` does not say it). -/
 def cutChecked (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (paths : List CPath)
     (M : Nat) (cutRank : Nat → Nat) (T : MTrace X mabi) (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (W : SegCalls)
-    (cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
-    (ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (cm : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets)
     (Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop) :
     Checked (semOfTrace X mabi T B E) where
@@ -317,8 +317,9 @@ def OnArm (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c 
 walk step `i` of every accepted run with `p`'s choice at `i` (`inv_step`'s `hop`), on the machine's arm
 (`OnArm`). Before the path's end the walk's place in its call agrees with the position again (`EmptyPos`). -/
 def StepHop (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X mabi)
-    (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (W : SegCalls) (cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
-    (ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (W : SegCalls)
+        (cm : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (paths : List CPath) : Prop :=
   ∀ k0 entryCsr pin c π i σs k ev k', T.ATrav B Cut E k0 i k → EmptyPos X W Cut c π i k →
     Inv X entryCsr pin (cm k0) (ma k0) (pw k0) W c π i σs (T.st k.1) →
@@ -343,8 +344,9 @@ in `InvBody` (`inv_step`'s `silent` / `event`). The two sides' worlds stay relat
 a whole call with its return (`MTrace.astep`), and then the relation after it is a premise the whole program hands
 back from its `Stack` (Fable 12-22). -/
 def StepSrc (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X mabi)
-    (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (W : SegCalls) (cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
-    (ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (W : SegCalls)
+        (cm : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (paths : List CPath)
     (Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop) : Prop :=
   ∀ k0 entryCsr pin c π i σs k ev k' (p : CPath), T.ATrav B Cut E k0 i k → EmptyPos X W Cut c π i k →
@@ -380,8 +382,8 @@ def StepSrc (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
 
 /-- `Inv` at `i` reads the choices before `i` only. -/
 theorem inv_congr {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
-    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {π π' : Nat → Nat} {i : Nat} {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
     (h : Inv X entryCsr pin cm ma pw W c π i σs σt) (same : ∀ j < i, π' j = π j) :
     Inv X entryCsr pin cm ma pw W c π' i σs σt := by
@@ -391,8 +393,8 @@ theorem inv_congr {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
 /-- **step_glue**: the step obligation of the cut hop from its three sources and `inv_step`. -/
 theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths : List CPath}
     {M : Nat} {cutRank : Nat → Nat} {T : MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : SegCalls}
-    {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (gcG : GcGrows) (pfI : PendFreeIter X) (hCB : ∀ x, Cut x → B x.1 ∧ x.2 ≤ E x.1) (hop : StepHop X mabi T B Cut E W cm ma pw paths)

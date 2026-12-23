@@ -130,8 +130,8 @@ end
 (prophecies, boundaries, cut points, empty steps, propagation codes, the stack relation), and what holds of it. -/
 structure Followed (P : WProg World) (mabi : MachEv.Abi) {s0 : MachEv.State World}
     (σ0 : State World) (τ : Traj (edgeW P mabi) s0) where
-  cm : Nat → Nat → Aeneas.Std.Usize → Nat → Nat → Option Memory
-  ma : Nat → Nat → Aeneas.Std.Usize → Nat → Option Memory
+  cm : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm
+  ma : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa
   pw : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets
   B : Nat → Prop
   Cut : Nat × Nat → Prop

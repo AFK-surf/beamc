@@ -141,8 +141,8 @@ theorem hop_mem {X : CutCtx World} {W : SegCalls} {ci : Std.Usize}
 /-- **One step of the run that keeps the slot keeps the machine memory**: `inv` is the invariant at
 `y`, `hop` its silent hop and `br` its hop at a branch, as `inv_step` and `invBody_branch` take them. -/
 theorem next_mem (R : Reads) {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
-    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hs : ci.val < X.segs.val.length)
@@ -150,7 +150,7 @@ theorem next_mem (R : Reads) {X : CutCtx World} {entryCsr : Nat → BitVec 64} {
     (hn : Next X.segs.val[ci.val] choices y psT z ps1)
     (inv : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
     (hop : Iter X.segs.val[ci.val] choices y z → z.2.2.2.2 = true →
-      ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi) (ma pi) X.segs.val[ci.val] choices y z)
+      ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi ar0 w0) (ma pi ar0 w0) X.segs.val[ci.val] choices y z)
     (br : ∀ ar st cur step cc taken,
       Iter X.segs.val[ci.val] choices y (ar, st, cur, .Branch step cc taken, false) →
       BranchHop X W pin ci σt σt' y z)
@@ -193,8 +193,8 @@ theorem next_mem (R : Reads) {X : CutCtx World} {entryCsr : Nat → BitVec 64} {
 /-- **`SLOT-MEM-SAME`** along the run up to `i`: the reads are the walk's (`seen`). `inv`, `hop`, `br` are
 asked at each point before `i` as the step proof has them there. -/
 theorem slotMemSame_run (R : Reads) {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
-    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hs : ci.val < X.segs.val.length)
     {choices : Slice Std.U32} {x0 : WState} {ps0 : certcheck_mach.path_check.P} {i : Nat}
@@ -203,7 +203,8 @@ theorem slotMemSame_run (R : Reads) {X : CutCtx World} {entryCsr : Nat → BitVe
     {σs : Nat → State World} {σ : Nat → BeamcProofs.Sim.MachEv.State World}
     (inv : ∀ j < i, InvBody X entryCsr pin c cm ma pw W (σs j) (σ j) pi ci ar0 w0 (ys j) (pss j))
     (hop : ∀ j < i, Iter X.segs.val[ci.val] choices (ys j) (ys (j + 1)) → (ys (j + 1)).2.2.2.2 = true →
-      ∀ Zn, Hop X W ci (σ j) (σ (j + 1)) Zn (pss j).lits (pss j) (cm pi) (ma pi) X.segs.val[ci.val] choices
+      ∀ Zn, Hop X W ci (σ j) (σ (j + 1)) Zn (pss j).lits (pss j) (cm pi ar0 w0) (ma pi ar0 w0) X.segs.val[ci.val]
+          choices
         (ys j) (ys (j + 1)))
     (br : ∀ j < i, ∀ ar st cur step cc taken,
       Iter X.segs.val[ci.val] choices (ys j) (ar, st, cur, .Branch step cc taken, false) →

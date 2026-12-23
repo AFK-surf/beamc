@@ -50,8 +50,9 @@ theorem macro_at (fn : ∀ g, g < P.nfun → FnFacts P g) (hB : R.B = B P R.T.st
     (stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
     (trav : R.Trav g c k0 i k) (hop : R.T.hop R.B R.E k ev k')
-    {eC : Nat → BitVec 64} {pin : EntryPin} {cm : Usize → Nat → Nat → Option Memory}
-    {ma : Usize → Nat → Option Memory} {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {π : Nat → Nat}
+    {eC : Nat → BitVec 64} {pin : EntryPin} {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa} {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets}
+        {π : Nat → Nat}
     {σs : State World}
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin cm ma pw (P.W g) c π i σs (R.T.st k.1))
     (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}

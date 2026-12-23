@@ -29,15 +29,15 @@ variable {World : Type}
 /-- **What the machine owes at a step where the source stays**, over the step's accepted runs: each one's silent step is
 realized (`hop`), and each one's event has its target half (`event`). -/
 structure StayRuns (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
-    (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
-    (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls) (π' : Nat → Nat) (i : Nat)
     (σs : State World) (σt σt' : BeamcProofs.Sim.MachEv.State World) : Prop where
   hop : ∀ pi ci ar0 w0 tr, RunAt X c π' i pi ci ar0 w0 tr →
     ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
     TgtAt X pi ci ar0 w0 i y psT lits →
     Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' → Facts y'.1 →
-    y'.2.2.2.2 = true → ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi) (ma pi) X.segs.val[ci.val]
+    y'.2.2.2.2 = true → ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi ar0 w0) (ma pi ar0 w0) X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y'
   event : ∀ pi ci ar0 w0 tr, RunAt X c π' i pi ci ar0 w0 tr →
     ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
@@ -53,8 +53,8 @@ structure StayRuns (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entr
 theorem inv_stay (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World} (lk : X.LinkOk)
     (lf : X.LitFacts) {paths : List CPath} (hP : PathsOf X paths) {p : CPath} (hp : p ∈ paths) {c : Nat}
     {π : Nat → Nat} {i : Nat} (hext : Extends p c π i) (hsrc : p.shape.src i = false) {entryCsr : Nat → BitVec 64}
-    {pin : EntryPin} {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {pin : EntryPin} {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} (hI : Inv X entryCsr pin cm ma pw W c π i σs σt)
     (runs : StayRuns X entryCsr pin c cm ma pw W (push π i (p.choice i)) i σs σt σt') :

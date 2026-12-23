@@ -226,8 +226,8 @@ structure WProg (World : Type) where
   /-- Each function's walk prophecies, per traversal (`CutWalk.Inv`'s `cm` / `ma` / `pw` at the
   traversal's start `k0`, as `cutChecked` reads them: #1989, reviewer B P1): `cm g k0` are the
   memories of the walk of `g`'s path traversal that starts at boundary `k0` of the run. -/
-  cm : Nat → Nat → Aeneas.Std.Usize → Nat → Nat → Option Memory
-  ma : Nat → Nat → Aeneas.Std.Usize → Nat → Option Memory
+  cm : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm
+  ma : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa
   pw : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets
   /-- Each function's segment calls (`CutWalk.Inv`'s `W`). -/
   W : Nat → SegCalls

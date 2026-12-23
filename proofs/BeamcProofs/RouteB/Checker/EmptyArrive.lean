@@ -171,7 +171,7 @@ end Producer
 
 section Walk
 variable {X : CutCtx World} {W : SegCalls} {eC : Nat → BitVec 64} {pin : EntryPin}
-  {cm : Usize → Nat → Nat → Option Memory} {ma : Usize → Nat → Option Memory}
+  {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm} {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa}
   {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {c : Nat} {π π' : Nat → Nat} {i : Nat}
   {σs : FullMachine.State World} {σt : MachEv.State World}
   (hI : BeamcProofs.CertCheck.CutWalk.Inv X eC pin cm ma pw W c π i σs σt)
@@ -362,8 +362,8 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
       exact hfi
     exact (edgeAt_atCut F hg hs I hf' hcy (EdgeAtPc.edgeAt_taken F hs I ha' hk' hcy hop hf' hstep hopi hcd hst0)).1
 
-variable {eC : Nat → BitVec 64} {pin : EntryPin} {cm : Usize → Nat → Nat → Option Memory}
-  {ma : Usize → Nat → Option Memory} {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {c : Nat}
+variable {eC : Nat → BitVec 64} {pin : EntryPin} {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+  {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa} {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {c : Nat}
   {π π' : Nat → Nat} {i : Nat} {σs : FullMachine.State World}
 
 include hg F in
