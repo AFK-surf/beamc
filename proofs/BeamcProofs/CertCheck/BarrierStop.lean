@@ -1,5 +1,4 @@
 import BeamcProofs.CertCheck.CallReturned
-import BeamcProofs.CertCheck.Inv0Max
 import BeamcProofs.CertCheck.LeftAt
 
 /-!
@@ -37,8 +36,7 @@ def AtTail (X : CutCtx World) (σ : State World) : Prop :=
 /-- **The source runs silently to the barrier's row**, a tail BIF's exactly when the path says so, its world,
 mailbox and process id kept. -/
 theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci : Std.Usize}
-    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0)
-    (hheap : X.abi.heap_reg = ssa_sym.sym.NONE) {i : Nat}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
@@ -76,7 +74,7 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
   have pre : y.1.nodes.val <+: ar.nodes.val :=
     rtg_grow R gcG (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
-  obtain ⟨arS0, psS0, wS0, hs⟩ := BeamcProofs.CertCheck.Inv0Max.srcStart_of hA hheap
+  obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
   obtain ⟨-, -, -, hnb0, ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
     ⟨link, vin⟩, pend, eps, reach, safe⟩ |

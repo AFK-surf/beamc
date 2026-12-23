@@ -99,7 +99,6 @@ theorem valUniq_next {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt
 structure CallStat (X : CutCtx World) : Prop where
   lk : X.LinkOk
   lf : X.LitFacts
-  heap : X.abi.heap_reg = ssa_sym.sym.NONE
   fwd : ∀ (ci : Nat) (h : ci < X.segs.val.length), SegFwd X.segs.val[ci]
   stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es
   sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, X.f.blocks.val[b]? = some sb →
@@ -308,7 +307,7 @@ theorem call_move (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat 
     have faR : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2
     obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
     rw [hbars, List.length_append, List.length_singleton]
-    exact barrier_stop R0 gcG hr.2.1 S.heap ht hpc hsg hi hte src coh faR S.lk S.lf al
+    exact barrier_stop R0 gcG hr.2.1 ht hpc hsg hi hte src coh faR S.lk S.lf al
       P.nnv (BeamcProofs.CertCheck.BootShape.termLane) S.stat
   obtain ⟨hci, hA, ct, hlt, hpre⟩ := id hr
   obtain ⟨y, psT, lits, ar, st, cur, step, op, imm, args, ar2, st2, cur2, ps', ht, hrun, fa, vu, hi, hte, fa2⟩ :=
