@@ -235,8 +235,8 @@ theorem onWalk_or_prop {R : WRun P mabi} {Stack : List (Kont World) → State Wo
 
 /-- **Past the empty steps of a boundary** of a running state the relation still holds. -/
 theorem rel_full {R : WRun P mabi} {C : Checked (semW P mabi R)}
-    (ob : CutDepth.ObligationsD C (wdepthT R) (oweW P)) {k : Nat} (run : (R.T.st k).outcome = .running) :
-    ∀ d e, e + d = R.E k → ∀ {x : Idx} {σ : State World}, RelI C x σ (k, e) →
+    (ob : CutDepth.ObligationsD C (wdepthT R) (oweW P)) {k : Nat} (run : (R.T.st k).outcome = .running)
+    (hin : InLen R.T.len k) : ∀ d e, e + d = R.E k → ∀ {x : Idx} {σ : State World}, RelI C x σ (k, e) →
       ∃ x' σ', RelI C x' σ' (k, R.E k) := by
   intro d
   induction d with
@@ -247,7 +247,7 @@ theorem rel_full {R : WRun P mabi} {C : Checked (semW P mabi R)}
   | succ d ih =>
     intro e he x σ hx
     obtain ⟨_, _, σ1, x1, -, hx1, -, -⟩ :=
-      hop_path (t' := (k, e + 1)) (ev := []) ob hx (.inl ⟨by show e < R.E k; omega, rfl, rfl, run⟩)
+      hop_path (t' := (k, e + 1)) (ev := []) ob hx (.inl ⟨by show e < R.E k; omega, rfl, rfl, run, hin⟩)
     exact ih (e + 1) (by omega) hx1
 
 /-- **An `OnWalk` boundary is an `AtWalk`** of `NoTrapRun`. -/
@@ -294,7 +294,7 @@ theorem atB_run {R : WRun P mabi} {Stack : List (Kont World) → State World →
       AtWalk P R.T.st n k ∨ (OnProp P (R.T.st k) ∧ (k < n → B P R.T.st (k + 1))) := by
   intro k hk hb
   obtain ⟨x, σ, hx⟩ := rel k hk hb
-  obtain ⟨x', σ', hx'⟩ := rel_full ob (run k hk) (R.E k) 0 (Nat.zero_add _) hx
+  obtain ⟨x', σ', hx'⟩ := rel_full ob (run k hk) (hin.le hk) (R.E k) 0 (Nat.zero_add _) hx
   have key : ∀ {c : Nat} {π : Nat → Nat} {i : Nat},
       (wholeChecked P mabi R Stack).Inv c π i σ' (k, R.E k) →
       (∃ p ∈ (wholeChecked P mabi R Stack).paths, Extends p c π i) →

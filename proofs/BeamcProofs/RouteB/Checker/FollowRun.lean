@@ -12,7 +12,8 @@ Premises:
 
 * `S` (`ProgStat`): the program, at any prophecies (`Top/CutProg.progStat_of` gives it at any `RunData`);
 * `RunOwes`: what is asked of the run `selfRun τ`: `start`, the preamble's reads (START-NODES); `run`,
-  `step`, `left`, `stepW_of`'s and `stepL_of`'s premises; `abs` and `stub`, `RunStat`'s two that are no definition;
+  `step`, `left`, `stepW_of`'s and `stepL_of`'s premises; `abs`, `stub` and `mem`, `RunStat`'s three that are no
+  definition;
 * `Boot`: the boot state, its contract (`CutWholeBoot.BootX`), the relation of the worlds (CUT-WORLD-AHEAD) and one
   returned term (WHOLE-STACK).
 -/
@@ -98,12 +99,13 @@ structure RunOwes (row : MachEv.AbiRow) (τ : Traj (edgeW P mabi) s0) : Prop whe
   steps : StepsOwe (selfRun τ) row
   abs : ∀ g, g < P.nfun → ∀ i, InLen τ.len (i + 1) → ¬ MacroBounds.B P τ.st (i + 1) → AbsorbedAt P τ.st g i
   stub : ∀ m, InLen τ.len m → InStub P τ.st m → ∃ op, opOf P (τ.st m) = some op ∧ StubLike op
+  mem : ∀ m, InLen τ.len m → MemHere P.arch mabi P.prog (τ.st m)
 
 /-- **The run's definitions** are `MacroBounds`' and `EmptySteps`'. -/
 theorem runStat_self {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen τ.len (i + 1) → ¬ MacroBounds.B P τ.st (i + 1) → AbsorbedAt P τ.st g i)
-    (stub : ∀ m, InLen τ.len m → InStub P τ.st m → ∃ op, opOf P (τ.st m) = some op ∧ StubLike op) :
-    RunStat (selfRun τ) where
+    (stub : ∀ m, InLen τ.len m → InStub P τ.st m → ∃ op, opOf P (τ.st m) = some op ∧ StubLike op)
+    (mem : ∀ m, InLen τ.len m → MemHere P.arch mabi P.prog (τ.st m)) : RunStat (selfRun τ) where
   B := rfl
   Cut := rfl
   E := rfl
@@ -118,6 +120,7 @@ theorem runStat_self {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
     exact hz
   abs := abs
   stub := stub
+  mem := mem
 
 /-- **The whole-program obligations of a run with its own prophecies.** -/
 theorem obl_self (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
@@ -126,7 +129,7 @@ theorem obl_self (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
     (hne : ∃ L, L ∈ P.ulens) :
     WholeObligations (selfProg τ) mabi (selfRun τ)
       (wholeChecked (selfProg τ) mabi (selfRun τ) (StackR (selfProg τ) mabi (selfRun τ) row)) := by
-  have r := runStat_self h0 hz h.abs h.stub
+  have r := runStat_self h0 hz h.abs h.stub h.mem
   refine WholeRun.whole_of R0 (S _ _ _) r (fun x hx => EmptySteps.cutB (P := P) (len := τ.len) x hx) ?_
     (stepW_of R0 (S _ _ _) r h.steps.run h.steps.step) (stepL_of R0 (S _ _ _) r h.steps.runL h.steps.left) ulens hne
   intro g eC pin c σs k hg hk hs
@@ -144,6 +147,8 @@ structure Boot (P : WProg World) (mabi : MachEv.Abi) (cert : MachRel.Cert) (s0 :
   ahead : BeamcProofs.CertCheck.WorldAhead.Ahead P.runtime P.arch P.prog σ0 s0
   /-- The function booted returns one term. -/
   ret : (P.X s0.func).f.ret_types.val = [.Term]
+  /-- The heap register is a multiple of 8 (`BootEntered.hpAlign`). -/
+  al8 : (s0.m.regs P.arch.heapReg).toNat % 8 = 0
 
 /-- **The boot's stack is empty.** -/
 theorem Boot.stack {cert : MachRel.Cert} {σ0 : State World} (h : Boot P mabi cert s0 σ0) {R : WRun P mabi}
@@ -185,7 +190,7 @@ noncomputable def follow_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
   cut0 := EmptySteps.cut0 (b.cut hX hcert (fun g hg => ((S P.cm P.ma P.pw).shared g hg).2.2.2.2.2) τ)
   start := by
     have hc := b.cut hX hcert (fun g hg => ((S P.cm P.ma P.pw).shared g hg).2.2.2.2.2) τ
-    have b' : Boot (selfProg τ) mabi cert s0 σ0 := ⟨b.boot, b.ahead, b.ret⟩
+    have b' : Boot (selfProg τ) mabi cert s0 σ0 := ⟨b.boot, b.ahead, b.ret, b.al8⟩
     obtain ⟨f, fc, process, args, init, hfc, boot, e, safe⟩ := b.boot
     subst e
     exact bootRun (selfProg τ) mabi (selfRun τ) _ (bootX_withProph _ _ _ hX) hcert

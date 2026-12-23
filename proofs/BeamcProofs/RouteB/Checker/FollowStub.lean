@@ -1,4 +1,5 @@
 import BeamcProofs.RouteB.Checker.FollowRun
+import BeamcProofs.RouteB.Checker.HeapRun
 import BeamcProofs.RouteB.Checker.MacroRun
 
 /-!
@@ -13,8 +14,9 @@ the stub ops below `m` (`stubOps_run`).
 * `falls_all`: at a branch to a cold stub the branch not taken goes on where the stub jumps back to (`MacroStub.FallsAt`);
 * `macroFacts_all`: MACRO-FACTS of every such run.
 
-Premises, of the program and of every run from the boot state (`RunsOwe`): `start`, `steps` (`FollowRun`); `xret`, what a
-packed resolver that returned gave; `inside`, `quiet` and `back`, the run of a cold stub (T6: `MacroStub.inside_op`,
+Premises, of the program and of every run from the boot state (`RunsOwe`): `start`, `steps` (`FollowRun`); `writes` and
+`moves`, where a step writes and how it moves the heap register (`memHere_run`: the memory of every state); `xret`, what
+a packed resolver that returned gave; `inside`, `quiet` and `back`, the run of a cold stub (T6: `MacroStub.inside_op`,
 `stubQuiet_at`, `back_at`; G7).
 -/
 
@@ -35,7 +37,7 @@ open BeamcProofs.RouteB.Checker.WalkReach (AbsorbedAt)
 open BeamcProofs.RouteB.Checker.WholeStep
 open BeamcProofs.SsaSym (Sigs)
 open BeamcProofs.SsaSym.W (Reads)
-open BeamcProofs.Top (Traj InLen)
+open BeamcProofs.Top (Traj InLen RelSeg)
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 
@@ -62,6 +64,15 @@ structure RunsOwe (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (s
   /-- The preamble's reads (START-NODES); of the program, not of a run. -/
   start : ∀ g, g < P.nfun → ∀ c : Nat, BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c
   steps : ∀ τ : Traj (edgeW P mabi) s0, StubOps τ → StepsOwe (selfRun τ) row
+  /-- A step from a reachable running state whose regions are apart writes only what may be written. -/
+  writes : ∀ u k tr, RelSeg (edgeW P mabi) s0 k tr u → u.outcome = .running → MachEv.OffSeparated mabi P.prog u →
+    MachEv.BinsSeparated mabi u → MachEv.XExtraSep mabi P.prog u → MachEv.StepWritesKeep P.arch mabi P.prog u
+  /-- HEAP-BUMP-8: a run's last step, unless a runtime row, keeps the heap register or moves it to an aligned word of
+  the young generation, given `HeapHere` at every state before it. -/
+  moves : ∀ (τ : Traj (edgeW P mabi) s0) n, τ.len = some (n + 1) →
+    (∀ k, k ≤ n → HeapRun.HeapHere P.arch mabi (τ.st k)) →
+    (¬ ∃ c, MachEv.RowSat P.arch mabi P.prog P.runtime P.tbl.signals (P.tbl.row c) (τ.st n) (τ.ev n) (τ.st (n + 1))) →
+    HeapRun.HeapMoves P.arch mabi (τ.st n) (τ.st (n + 1))
   /-- `ResolverOk.xret`. -/
   xret : ∀ (τ : Traj (edgeW P mabi) s0) i, InLen τ.len (i + 1) → Resolved P τ.st i →
     (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret
@@ -95,12 +106,40 @@ theorem abs_run (τ : Traj (edgeW P mabi) s0) : ∀ g, g < P.nfun → ∀ i, InL
   exact AbsorbedOf.absorbed_inside S0.prod init.2.2.1 init.2.1 (n := 0)
     ⟨S0.thunk, S0.xret, fun i h => absurd h (Nat.not_lt_zero i)⟩ (S0.fn g hg).table hi nb
 
+include b O in
+/-- **The memory of every state of a run** (`RunStat.mem`): from the boot, by the steps' writes. -/
+theorem memHere_run (τ : Traj (edgeW P mabi) s0) : ∀ m, InLen τ.len m → MemHere P.arch mabi P.prog (τ.st m) := by
+  intro m hin
+  obtain ⟨_, _, _, _, init, -⟩ := b.boot
+  have i := init
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, om, os, bm, bsp, hx⟩ := i
+  obtain ⟨tr, p⟩ := HeapRun.path_traj τ m hin
+  have h := HeapRun.reach_knot (Q := fun u => HeapRun.HeapHere P.arch mabi u ∧
+      (MachEv.OffInMem P.prog u ∧ MachEv.OffSeparated mabi P.prog u) ∧
+      (MachEv.BinsInMem u ∧ MachEv.BinsSeparated mabi u) ∧ MachEv.XExtraSep mabi P.prog u)
+    (fun τ' n hl before => by
+      cases n with
+      | zero =>
+        rw [τ'.start]
+        exact ⟨HeapRun.heapHere_init init b.al8, ⟨om, os⟩, ⟨bm, bsp⟩, hx⟩
+      | succ n =>
+        have hin' : InLen τ'.len (n + 1) := fun j e => by rw [hl] at e; cases e; exact Nat.le_refl _
+        obtain ⟨tr', q⟩ := HeapRun.path_traj τ' n (hin'.le (Nat.le_succ n))
+        obtain ⟨h1, h2, h3, h4⟩ := before n (Nat.lt_succ_self n)
+        have w := O.writes _ _ _ q (running_of_step hin') h2.2 h3.2 h4
+        have st := τ'.step n hin'
+        exact ⟨HeapRun.heapHere_step st w (O.moves τ' n hl fun k hk => (before k (Nat.lt_succ_of_le hk)).1) h1,
+          MachEv.machEvStep_off st w h2 h4, MachEv.machEvStep_bins st w h3 h4, MachEv.machEvStep_xsep st w h3.2 h4⟩)
+    m tr _ p
+  exact ⟨h.1.sep, h.2.1.2, h.2.1.1, h.1.al8⟩
+
 include S b O in
 theorem runOwes_of (τ : Traj (edgeW P mabi) s0) (so : StubOps τ) : RunOwes row τ where
   start := O.start
   steps := O.steps τ so
   abs := abs_run S b τ
   stub := so
+  mem := memHere_run b O τ
 
 /-- The run followed, its stub ops given. -/
 noncomputable def followSo (τ : Traj (edgeW P mabi) s0) (so : StubOps τ) : Followed P mabi σ0 τ :=

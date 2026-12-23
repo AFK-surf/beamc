@@ -116,7 +116,8 @@ theorem hops (ob : ObligationsD C (wdepthT R) (oweW P)) {k k' : Nat} (hk : k < k
         cases h <;> assumption
       exact run s
     obtain ⟨K1, tr1, σ1, x1, p1, hx1, e1, m1⟩ :=
-      hop_path (t' := (k, e + 1)) (ev := []) ob hx (.inl ⟨by show e < R.E k; omega, rfl, rfl, running⟩)
+      hop_path (t' := (k, e + 1)) (ev := []) ob hx (.inl ⟨by show e < R.E k; omega, rfl, rfl, running,
+        fun n hn => Nat.le_of_lt (Nat.lt_of_lt_of_le hk (hin n hn))⟩)
     obtain ⟨K2, tr2, σ2, x2, p2, hx2, e2, m2⟩ := ih (e + 1) (by omega) hx1
     refine ⟨K1 + K2, tr1 ++ tr2, σ2, x2, p1.append p2, hx2, ?_, fun h => ?_⟩
     · rw [List.append_nil] at e1

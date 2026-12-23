@@ -80,7 +80,7 @@ def CutHeap (prog : MachEv.Prog) (view : HeapView) (σt : MachEv.State World) : 
 
 /-- A machine whose regions are apart reads every literal in its own heap view. -/
 theorem heapView_literal {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog} {s : MachEv.State World}
-    (sep : MachEv.Separated arch abi s) (off : MachEv.OffSeparated abi prog s) {x : Nat} {w : BitVec 64}
+    (sep : MachEv.Separated arch abi s) (off : MachEv.OffSeparated abi prog s) {x : Nat} {w : UInt64}
     (h : prog.literals x = some w) : (MachEv.heapView arch prog s).stable x = some w := by
   have hl : (prog.literals x).isSome = true := by rw [h]; rfl
   have hoff : s.proc.off x = none := by

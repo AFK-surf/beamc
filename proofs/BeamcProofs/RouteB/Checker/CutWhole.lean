@@ -278,11 +278,23 @@ def WTrace.macro {P : WProg World} {mabi : MachEv.Abi} (T : WTrace P mabi) (B : 
   k < k' ∧ B k' ∧ (∀ j, k < j → j < k' → ¬ B j) ∧ (∀ j, j < k' → ∀ n, T.len = some n → j < n) ∧
     evs = T.evs k (k' - k)
 
-/-- One target step (`MTrace.hop`): an empty step below `E k`, a macro step at `E k`. -/
+/-- One target step (`MTrace.hop`): an empty step below `E k`, a macro step at `E k`. An empty step too is at a
+position within the run's length: a trace leaves the states past it free, and the step premises would be asked there. -/
 def WTrace.hop {P : WProg World} {mabi : MachEv.Abi} (T : WTrace P mabi) (B : Nat → Prop)
     (E : Nat → Nat) (x : Nat × Nat) (evs : List (semM P mabi).Ev) (x' : Nat × Nat) : Prop :=
-  (x.2 < E x.1 ∧ x' = (x.1, x.2 + 1) ∧ evs = [] ∧ (T.st x.1).outcome = .running) ∨
+  (x.2 < E x.1 ∧ x' = (x.1, x.2 + 1) ∧ evs = [] ∧ (T.st x.1).outcome = .running ∧ ∀ n, T.len = some n → x.1 ≤ n) ∨
   (x.2 = E x.1 ∧ x'.2 = 0 ∧ T.macro B x.1 evs x'.1)
+
+/-- A step is between two states of the run: within its length. -/
+theorem WTrace.hop_in {P : WProg World} {mabi : MachEv.Abi} {T : WTrace P mabi} {B : Nat → Prop}
+    {E : Nat → Nat} {x x' : Nat × Nat} {evs : List (semM P mabi).Ev} (h : T.hop B E x evs x') :
+    (∀ n, T.len = some n → x.1 ≤ n) ∧ ∀ n, T.len = some n → x'.1 ≤ n := by
+  rcases h with ⟨-, rfl, -, -, hin⟩ | ⟨-, -, hlt, -, -, hlen, -⟩
+  · exact ⟨hin, hin⟩
+  · have hlt : x.1 < x'.1 := hlt
+    refine ⟨fun n hn => Nat.le_of_lt (hlen x.1 hlt n hn), fun n hn => ?_⟩
+    have := hlen (x'.1 - 1) (by omega) n hn
+    omega
 
 /-- **The run the whole-program instance is on**: the trajectory and its prophecies, as for
 `cutChecked` (`B`: the walk boundaries, `Cut`: the cut points, `E`: the empty steps), and the positions in a
@@ -844,7 +856,7 @@ theorem exitFinal_whole (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
   apply hx.1
   have hs' : R.T.hop R.B R.E k ev k' := hs
   unfold WTrace.hop at hs'
-  rcases hs' with ⟨-, -, -, hrun⟩ | ⟨-, -, hlt, -, -, hlen, -⟩
+  rcases hs' with ⟨-, -, -, hrun, -⟩ | ⟨-, -, hlt, -, -, hlen, -⟩
   · exact hrun
   have running : ∀ {a : MachEv.State World} {e b}, (semM P mabi).tgtStep a e b →
       a.outcome = .running := by
