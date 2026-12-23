@@ -194,6 +194,11 @@ theorem CutCtx.LinkOk.literal {X : CutCtx World} (h : X.LinkOk) {E : WEnv} (hE :
 argument). -/
 def CutCtx.linked (X : CutCtx World) (n : Nat) : Prop := (X.litAddr n).isSome = true
 
+/-- **The source environment's names and `Fresh` keys**: the program's atom names, and no meaning for a `Fresh` node
+(`Wexpand.SrcFreshNone`: `Es` is the boot's or the last cut's, and no hop gives a key one). The end checks' word rules
+read it (END-WORDS). -/
+def CutCtx.SrcNames (X : CutCtx World) (Es : Env) : Prop := Es.names = X.names.names ∧ ∀ n, Es.fresh n = none
+
 /-- The src block of cut `c` (`cuts[c].1` is its label in the machine code, `CutCert.cuts`' g block). -/
 def cutBlock (X : CutCtx World) (c : Nat) : Nat := ((X.cert.cut.cuts.val[c]?).map (·.2.val)).getD 0
 
@@ -249,7 +254,7 @@ def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
       (∀ ps : certcheck_mach.path_check.P, ps.env = env → ps.readable = rd →
         BeamcProofs.SsaSym.Ext.EnvDenote (absArena ar) Es X.f X.entry ps σs.frame.regs
           (cutBlock X c, 0)) ∧
-      EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
+      EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
       (ValLink ar ar Ew Es ∧ BeamcProofs.CertCheck.VnLane.VnLane Ew.valNode) ∧ Ew.csr = (fun i => some (entryCsr i)) ∧
       Ew.spEntry = pin.sp ∧ Ew.ctx = pin.ctx ∧ Ew.view = pin.view ∧
       -- the run's value meanings only grow (P1 12-15 19:07): nothing beyond the preamble yet

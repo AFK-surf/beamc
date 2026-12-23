@@ -1,0 +1,231 @@
+import BeamcProofs.CertCheck.SegprodOrigin
+import BeamcProofs.CertCheck.SegprodEvent
+
+/-!
+# A refused runtime or function call has a nonzero code (OPEN-SIDE, SEGPROD, P4)
+
+`walk` and `run_tasks` keep a refusal in `err` and return it when `err != 0`. So on a produced segment a recorded call
+was refused with code 0 at most (`SegprodLinkWalk.NoErr`), and `one_op` refuses a `CallRt` other than `Raise`, a
+`GrowStack` and a `CallFunc` with an `ERR_*` constant, none of them 0: `one_op_nz_CallRt`, `one_op_nz_GrowStack`,
+`one_op_nz_CallFunc`. Hence no event step's call was refused (`EventTgt.rt_step`).
+-/
+
+open Aeneas Aeneas.Std Result ControlFlow
+
+namespace BeamcProofs.CertCheck.SegprodTrace
+
+open BeamcCore.CertCheck
+open BeamcProofs.Ssa (bind_eq_ok)
+
+/-- A refusal's code is not 0. -/
+abbrev ErrNZ {T : Type} (r : core.result.Result T U16) : Prop := ∀ e, r = .Err e → e ≠ 0#u16
+
+theorem errNZ_err {T : Type} {c : U16} (h : c ≠ 0#u16) : ErrNZ (.Err c : core.result.Result T U16) := by
+  intro e he
+  cases he
+  exact h
+
+/-- `?` hands the code on. -/
+theorem ErrNZ.residual {S T : Type} {r : core.result.Result S U16} {res : core.result.Result Never U16}
+    {r' : core.result.Result T U16}
+    (hb : core.result.Result.Insts.CoreOpsTry.branch r = ok (.Break res))
+    (h : core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual T
+      (core.convert.FromSame U16) res = ok r') (n : ErrNZ r) : ErrNZ r' := by
+  cases r with
+  | Ok v =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at hb
+    cases Result.ok_injective hb
+  | Err c =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at hb
+    have e := Result.ok_injective hb
+    simp only [core.ops.control_flow.ControlFlow.Break.injEq] at e
+    subst e
+    simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at h
+    obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+    have ev : c = v := Result.ok_injective hv
+    subst ev
+    rw [← Result.ok_injective h]
+    exact errNZ_err (n _ rfl)
+
+set_option hygiene false in
+/-- A leaf of a peeled body: `Ok`, an `ERR_*` constant, a callee's `?`, or a callee's result. -/
+macro "nz_leaf" : tactic => `(tactic| (
+  first
+    | (have e := ok_fst h
+       subst e)
+    | (have e := Result.ok_injective h
+       subst e)
+  first
+    | (intro _ h0
+       cases h0
+       done)
+    | exact ErrNZ.residual (by assumption) (by assumption) (by assumption)
+    | assumption
+    | (refine errNZ_err fun h0 => ?_
+       have h1 := congrArg UScalar.val h0
+       simp [mach_verify.segprod.ERR_SEGMENT_SIZE, mach_verify.segprod.ERR_ARGS_BEYOND_X,
+         mach_verify.segprod.ERR_RETS_IN_CTX, mach_verify.segprod.ERR_DIRECT_BIF_KEY,
+         mach_verify.segprod.ERR_DIRECT_BIF_ID, mach_verify.segprod.ERR_DIRECT_BIF_ATOM,
+         mach_verify.segprod.ERR_GC_ROOTS, mach_verify.segprod.ERR_CALLRT,
+         mach_verify.segprod.ERR_BIFCMP_EXACT, mach_verify.segprod.ERR_PACKED_MFA,
+         mach_verify.segprod.ERR_PACKED_MFA_TAIL, mach_verify.segprod.ERR_PACKED_MFA_NONTAIL,
+         mach_verify.segprod.ERR_FRAME, mach_verify.segprod.ERR_CALLIND_UNRESOLVED,
+         mach_verify.segprod.ERR_NATIVE_THUNK, mach_verify.segprod.ERR_CALLEE_UNKNOWN] at h1
+       done)))
+
+set_option hygiene false in
+/-- Peel a body, with what is known of each callee's result. -/
+macro "nz_auto" : tactic => `(tactic| (
+  repeat' (first
+    | nz_leaf
+    | (rw [bind_eq_ok] at h
+       obtain ⟨x, hx, h2⟩ := h
+       (first
+         | (have hz := push_step_nz hx)
+         | (have hz := push_end_nz hx)
+         | (have hz := push_rt_clobbers_nz hx)
+         | (have hz := xreg_words_nz hx)
+         | (have hz := arg_words_nz hx)
+         | (have hz := ret_regs_nz hx)
+         | (have hz := direct_bif_fun_nz hx)
+         | (have hz := call_bif_direct_nz hx)
+         | (have hz := prim_query_call_nz hx)
+         | (have hz := rt_row_call_nz hx)
+         | skip)
+       (try simp only [uncurry_eq] at h2)
+       (try simp only at h2)
+       have h := h2
+       clear h2)
+    | (split at h <;> try subst_vars)
+    | (simp only [uncurry_eq] at h)
+    | (simp only at h)
+    | (dsimp only at h))))
+
+theorem push_step_nz {p : Prod'} {kind : StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    {x : core.result.Result U32 U16 × Prod'} (hx : mach_verify.segprod.push_step p kind ws = ok x) : ErrNZ x.1 := by
+  obtain ⟨r, p'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.push_step at h
+  nz_auto
+
+theorem push_end_nz {p : Prod'} {e : opt_verify.seg.SegEnd} {x : core.result.Result U32 U16 × Prod'}
+    (hx : mach_verify.segprod.push_end p e = ok x) : ErrNZ x.1 := by
+  obtain ⟨r, p'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.push_end at h
+  nz_auto
+
+theorem push_rt_clobbers_nz {p : Prod'} {first prev : U32} {keep : Slice U32}
+    {x : core.result.Result Unit U16 × Prod' × U32 × U32}
+    (hx : mach_verify.segprod.push_rt_clobbers p first prev keep = ok x) : ErrNZ x.1 := by
+  obtain ⟨r, p', f, v⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.push_rt_clobbers at h
+  nz_auto
+
+theorem xreg_words_nz {ar : XA} {n : U32} {x : core.result.Result (alloc.vec.Vec U32) U16 × XA}
+    (hx : mach_verify.segprod.xreg_words ar n = ok x) : ErrNZ x.1 := by
+  obtain ⟨r, ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.xreg_words at h
+  nz_auto
+
+theorem arg_words_nz {p : Prod'} {ar : XA} {n : U32} {sp : I64}
+    {x : core.result.Result (alloc.vec.Vec U32) U16 × XA}
+    (hx : mach_verify.segprod.arg_words p ar n sp = ok x) : ErrNZ x.1 := by
+  obtain ⟨r, ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.arg_words at h
+  nz_auto
+
+theorem ret_regs_nz {p : Prod'} {n : U32} {x : core.result.Result (alloc.vec.Vec U32) U16}
+    (hx : mach_verify.segprod.ret_regs p n = ok x) : ErrNZ x := by
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.ret_regs at h
+  nz_auto
+
+theorem direct_bif_fun_nz {atoms : Slice String} {key : U32} {x : core.result.Result (U32 × U32 × U8) U16}
+    (hx : mach_verify.segprod.direct_bif_fun atoms key = ok x) : ErrNZ x := by
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.direct_bif_fun at h
+  nz_auto
+
+set_option maxHeartbeats 1000000 in
+theorem call_bif_direct_nz {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {atoms : Slice String} {ar : XA}
+    {pos : Usize} {s : I64} {x : core.result.Result mach_verify.segprod.Op U16 × XA}
+    (hx : mach_verify.segprod.call_bif_direct p mf atoms ar pos s = ok x) : ErrNZ x.1 := by
+  obtain ⟨r, ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.call_bif_direct at h
+  nz_auto
+
+set_option maxHeartbeats 1000000 in
+theorem prim_query_call_nz {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar : XA}
+    {pos : Usize} {s : I64} {row : mach_verify.linear.table.AdmittedPrim} {key : alloc.vec.Vec U64}
+    {n : U32} {x : core.result.Result mach_verify.segprod.Op U16 × XA}
+    (hx : mach_verify.segprod.prim_query_call p mf ar pos s row key n = ok x) : ErrNZ x.1 := by
+  obtain ⟨r, ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.prim_query_call at h
+  nz_auto
+
+set_option maxHeartbeats 2000000 in
+theorem rt_row_call_nz {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {ar : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
+    {x : core.result.Result mach_verify.segprod.Op U16 × Prod' × XA}
+    (hx : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok x) : ErrNZ x.1 := by
+  obtain ⟨r, p', ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.rt_row_call at h
+  nz_auto
+
+section Ops
+variable {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+  {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+  {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+  {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+  {r : core.result.Result mach_verify.segprod.Op U16}
+
+set_option maxHeartbeats 2000000 in
+/-- A refused `CallRt` other than `Raise`. -/
+theorem one_op_nz_CallRt {sym : beamc_core.mach.RtSym} {k} (hs : sym ≠ .Raise)
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt sym k) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : ErrNZ r := by
+  unfold mach_verify.segprod.one_op at h
+  cases sym with
+  | Raise => exact absurd rfl hs
+  | _ =>
+    try simp only at h
+    nz_auto
+
+set_option maxHeartbeats 1000000 in
+/-- A refused `GrowStack`. -/
+theorem one_op_nz_GrowStack {n}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.GrowStack n) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : ErrNZ r := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  nz_auto
+
+set_option maxHeartbeats 3000000 in
+/-- A refused `CallFunc`. -/
+theorem one_op_nz_CallFunc {f n}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc f n) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : ErrNZ r := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  nz_auto
+
+end Ops
+
+end BeamcProofs.CertCheck.SegprodTrace

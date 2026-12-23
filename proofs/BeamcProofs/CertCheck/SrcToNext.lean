@@ -518,7 +518,7 @@ theorem src_to_next {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.
         q.next_pair.val < psE.next_pair.val := by
       intro q hq
       have h1 := hsyn.2 h0
-      have h2 : psE.bars = psS0'.bars := congrArg (·.1) hsyn.1
+      have h2 : psE.bars = psS0'.bars := congrArg (·.1) hsyn.log
       have h3 : psE.next_bar.val = psS0'.bars.val.length := by rw [hbar, h2]; rfl
       simp only at h1
       rw [hq]; omega

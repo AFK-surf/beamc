@@ -35,7 +35,7 @@ theorem kept_of_edge {s t : State W} (hfr : t.frames = frameOf arch s :: s.frame
       t.m.mem.read64 (BitVec.ofNat 64 a) = s.m.mem.read64 (BitVec.ofNat 64 a))
     (slots : ∀ i x b, i ≤ s.frames.length → x ∈ rowAt prog s i →
       lvlLoc arch prog s 0 i x = .slot b → t.m.mem.read64 b = s.m.mem.read64 b)
-    (slim : StackLim abi s t) : Kept arch abi prog s t := by
+    (slim : StackLim abi s t) (lims : t.stackTop = s.stackTop ∧ t.stackLo = s.stackLo) : Kept arch abi prog s t := by
   have hup : upOf arch s t = false := by simp [upOf, hsp]
   have hview : frameView (upOf arch s t) t = t := by
     rw [hup]
@@ -43,7 +43,7 @@ theorem kept_of_edge {s t : State W} (hfr : t.frames = frameOf arch s :: s.frame
     simp only at ten
     subst ten
     rfl
-  refine ⟨hfr, SoFar.kept ?_⟩
+  refine ⟨hfr, SoFar.kept ?_, lims⟩
   rw [hview]
   have hback : s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush + BitVec.ofNat 64 arch.raPush =
       s.m.regs arch.spReg := BitVec.sub_add_cancel _ _
@@ -175,7 +175,7 @@ theorem kept_callFunc {s : State W} {f : Nat} {m' : MState} (sen : FrameUp arch 
     · exact .inr (le_trans top h)
   refine kept_of_edge (by simp [frameOf, hsp]) rfl hsp sen rfl
     (fun r h => hreg r (h.elim .inl fun h => .inr (h.elim .inl fun h => .inr (.inr h)))) ?_
-    (fun a ha _ => ?_) (fun i x b hi hx hl => ?_) (fun h => ?_)
+    (fun a ha _ => ?_) (fun i x b hi hx hl => ?_) (fun h => ?_) ⟨rfl, rfl⟩
   · cases hr : arch.raReg with
     | some r =>
       rw [hr] at hmem

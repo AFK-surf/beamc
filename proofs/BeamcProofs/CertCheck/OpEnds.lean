@@ -1,0 +1,451 @@
+import BeamcProofs.CertCheck.SegEnds
+import BeamcProofs.CertCheck.SegprodBranch
+import BeamcProofs.CertCheck.TailFirst
+
+/-!
+# The ops whose call pushes an `End Edge` (EMPTY-STEPS; LV)
+
+The producer pushes an `End` with an `Edge` entry at a cut `Label`, at a `Jmp` and at a `Jcc` only: every other call's
+`End` is a return, a tail call, a raise or unreachable (`op_ends`). So, with the segment's ends in the call table
+(`EndsInv`), a produced `End` step is of one of the three, or `end_of` reads no `Edge` there (`end_ops`).
+
+The producer half is `NoEdge`, as `SegprodBranch.New`: a call keeps the old steps, and every `End` it adds comes with an
+entry that is no `Edge`.
+-/
+
+open Aeneas Aeneas.Std Result ControlFlow
+
+namespace BeamcProofs.CertCheck.SegprodTrace
+
+open BeamcCore.CertCheck
+open BeamcProofs.Ssa (bind_eq_ok)
+
+/-! ## New `End` steps -/
+
+/-- Not an `End`. -/
+def NotEnd : StepKind → Prop
+  | .End => False
+  | _ => True
+
+/-- **A producer call's new `End`s are no `Edge`s**: each has an entry of another sort. -/
+structure NoEdge (p p' : mach_verify.segprod.Prod) : Prop where
+  ext : Ext p p'
+  new : ∀ j b, p.steps.val.length ≤ j → p'.steps.val[j]? = some b → b.kind = .End →
+    ∃ v e, (v, e) ∈ p'.ends.val ∧ v.val = j ∧ ∀ c ws, e ≠ .Edge c ws
+
+theorem NoEdge.of_new {p p' : mach_verify.segprod.Prod} (h : New NotEnd p p') : NoEdge p p' := by
+  refine ⟨h.ext, fun j b hj hb hk => ?_⟩
+  have q := (h.new j b hj hb).2
+  rw [hk] at q
+  exact (show False from q).elim
+
+theorem NoEdge.refl (p : mach_verify.segprod.Prod) : NoEdge p p := .of_new (.refl p)
+
+theorem NoEdge.trans {p1 p2 p3 : mach_verify.segprod.Prod} (h1 : NoEdge p1 p2) (h2 : NoEdge p2 p3) :
+    NoEdge p1 p3 := by
+  refine ⟨h1.ext.trans h2.ext, fun j b hj hb hk => ?_⟩
+  by_cases h : p2.steps.val.length ≤ j
+  · exact h2.new j b h hb hk
+  · obtain ⟨b2, hb2⟩ : ∃ b2, p2.steps.val[j]? = some b2 := ⟨_, List.getElem?_eq_getElem (by omega)⟩
+    obtain ⟨b', hb', s⟩ := h2.ext.mono.get j b2 hb2
+    rw [hb] at hb'
+    cases hb'
+    have s1 := s.1
+    rw [hk] at s1
+    obtain ⟨v, e, hm, hv, he⟩ := h1.new j b2 hj hb2 (kind_of_skel s1.symm fun _ _ _ h => by cases h)
+    obtain ⟨new, hn, -, -⟩ := h2.ext.ends
+    exact ⟨v, e, by rw [hn]; exact List.mem_append_left _ hm, hv, he⟩
+
+theorem push_end_noEdge {p p' : mach_verify.segprod.Prod} {e : opt_verify.seg.SegEnd}
+    {r : core.result.Result U32 U16} (h : mach_verify.segprod.push_end p e = ok (r, p'))
+    (he : ∀ c ws, e ≠ .Edge c ws) : NoEdge p p' := by
+  rcases push_end_ok h with ⟨-, rfl⟩ | ⟨i, -, hi, hs, -, hn⟩
+  · exact .refl _
+  · refine ⟨push_end_ext h, fun j b hj hb _ => ⟨i, e, by rw [hn]; simp, ?_, he⟩⟩
+    have hlt := (List.getElem?_eq_some_iff.mp hb).1
+    rw [hs] at hlt
+    simp only [List.length_append, List.length_singleton] at hlt
+    omega
+
+theorem push_rt_clobbers_noEdge {p p' : mach_verify.segprod.Prod} {first prev first' prev' : U32}
+    {keep : Slice U32} {r : core.result.Result Unit U16}
+    (h : mach_verify.segprod.push_rt_clobbers p first prev keep = ok (r, p', first', prev')) : NoEdge p p' := by
+  unfold mach_verify.segprod.push_rt_clobbers at h
+  obtain ⟨ws, -, h1⟩ := (bind_eq_ok _ _ _).mp h
+  clear h
+  obtain ⟨w, -, h2⟩ := (bind_eq_ok _ _ _).mp h1
+  obtain ⟨ws1, -, h3⟩ := (bind_eq_ok _ _ _).mp h2
+  obtain ⟨⟨r1, p1⟩, hp1, h4⟩ := (bind_eq_ok _ _ _).mp h3
+  clear h1 h2 h3
+  have e1 : New NotEnd p p1 := push_step_new hp1 trivial
+  refine .of_new ?_
+  rcases push_step_ok hp1 with ⟨er, -⟩ | ⟨i, er, -⟩
+  · subst er
+    obtain ⟨cf, hcf, h4a⟩ := (bind_eq_ok _ _ _).mp h4
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+    have hcf' := Result.ok_injective hcf
+    subst hcf'
+    obtain ⟨_, _, h5⟩ := (bind_eq_ok _ _ _).mp h4a
+    rw [← ok_snd h5]
+    exact e1
+  · subst er
+    obtain ⟨cf, hcf, h4a⟩ := (bind_eq_ok _ _ _).mp h4
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+    have hcf' := Result.ok_injective hcf
+    subst hcf'
+    obtain ⟨⟨p2, f2⟩, hp2, h5⟩ := (bind_eq_ok _ _ _).mp h4a
+    rw [← ok_snd h5]
+    exact e1.trans (link_new hp2)
+
+/-! ## `oe_auto`: `new_auto` for `NoEdge` -/
+
+set_option hygiene false in
+macro "oe_step" : tactic => `(tactic| (
+  first
+    | refine (NoEdge.of_new (push_step_new hx trivial)).trans ?_
+    | refine (push_end_noEdge hx (fun _ _ he => by cases he)).trans ?_
+    | refine (NoEdge.of_new (link_new hx)).trans ?_
+    | refine (push_rt_clobbers_noEdge hx).trans ?_
+    | refine (NoEdge.of_new (excb_new hx)).trans ?_
+    | refine (NoEdge.of_new ((New.of_len (Ext.resolved _ _) rfl).trans (push_step_new hx trivial))).trans ?_
+    | refine (NoEdge.of_new ((New.of_len (Ext.resolvedPos _ _ _) rfl).trans (push_step_new hx trivial))).trans ?_
+    | refine (NoEdge.of_new (rt_row_call_new hx)).trans ?_
+    | refine (NoEdge.of_new (call_ind_new hx)).trans ?_
+    | skip))
+
+set_option hygiene false in
+macro "oe_peel" : tactic => `(tactic| (
+  rw [bind_eq_ok] at h
+  obtain ⟨x, hx, h2⟩ := h
+  try simp only [uncurry_eq] at h2
+  (try (split at hx <;> (have ehx := Result.ok_injective hx; subst ehx))) <;>
+    (oe_step
+     have h := h2
+     clear h2)))
+
+set_option hygiene false in
+macro "oe_leaf" : tactic => `(tactic| (
+  have e := ok_snd h
+  subst e
+  first
+    | exact NoEdge.refl _
+    | exact .of_new (New.of_len (Ext.resolved _ _) rfl)
+    | exact .of_new (New.of_len (Ext.resolvedPos _ _ _) rfl)
+    | exact .of_new (New.of_len (Ext.excBranches _ _) rfl)))
+
+set_option hygiene false in
+macro "oe_auto" : tactic => `(tactic| (
+  repeat' (first
+    | oe_leaf
+    | oe_peel
+    | (split at h <;> try subst_vars)
+    | (simp only [uncurry_eq] at h)
+    | (simp only at h)
+    | (dsimp only at h))))
+
+/-! ## The step a call hands back is no `End` -/
+
+/-- The step a call hands back to the walk (`Step kind ws`) is no `End`. -/
+abbrev StepNEnd (r : core.result.Result mach_verify.segprod.Op U16) : Prop :=
+  ∀ k ws, r = .Ok (.Step k ws) → NotEnd k
+
+set_option hygiene false in
+macro "se_step" : tactic => `(tactic| (
+  first
+    | (have hso := float_un_nEnd hx)
+    | (have hso := call_bif_direct_nEnd hx)
+    | (have hso := prim_query_call_nEnd hx)
+    | (have hso := rt_row_call_nEnd hx)
+    | (rcases call_ind_cases hx with ⟨e0, rfl⟩ | ⟨i0, rfl⟩)
+    | skip))
+
+set_option hygiene false in
+macro "se_leaf" : tactic => `(tactic| (
+  have e := ok_fst h
+  subst e
+  intro k ws hk
+  first
+    | (cases hk; done)
+    | exact absurd hk (from_residual_ne ‹_› _)
+    | exact (‹StepNEnd _›) k ws hk
+    | (cases hk; trivial)))
+
+set_option hygiene false in
+macro "se_auto" : tactic => `(tactic| (
+  repeat' (first
+    | se_leaf
+    | (rw [bind_eq_ok] at h
+       obtain ⟨x, hx, h2⟩ := h
+       se_step <;>
+         (try simp only [uncurry_eq] at h2
+          try simp only at h2
+          have h := h2
+          clear h2))
+    | (split at h <;> try subst_vars)
+    | (simp only [uncurry_eq] at h)
+    | (simp only at h)
+    | (dsimp only at h))))
+
+set_option hygiene false in
+macro "se_base" : tactic => `(tactic| (
+  repeat' (first
+    | se_leaf
+    | (rw [bind_eq_ok] at h
+       obtain ⟨x, hx, h⟩ := h
+       try simp only [uncurry_eq] at h)
+    | (split at h <;> try subst_vars)
+    | (simp only [uncurry_eq] at h)
+    | (simp only at h)
+    | (dsimp only at h))))
+
+theorem float_un_nEnd {p : Prod'} {ar : XA} {code : U32} {dst src : U8} {s : I64}
+    {x : core.result.Result mach_verify.segprod.Op U16 × XA}
+    (hx : mach_verify.segprod.float_un p ar code dst src s = ok x) : StepNEnd x.1 := by
+  obtain ⟨r, ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.float_un at h
+  se_base
+
+set_option maxHeartbeats 1000000 in
+theorem call_bif_direct_nEnd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {atoms : Slice String} {ar : XA} {pos : Usize} {s : I64}
+    {x : core.result.Result mach_verify.segprod.Op U16 × XA}
+    (hx : mach_verify.segprod.call_bif_direct p mf atoms ar pos s = ok x) : StepNEnd x.1 := by
+  obtain ⟨r, ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.call_bif_direct at h
+  se_base
+
+set_option maxHeartbeats 1000000 in
+theorem prim_query_call_nEnd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar : XA}
+    {pos : Usize} {s : I64} {row : mach_verify.linear.table.AdmittedPrim} {key : alloc.vec.Vec U64}
+    {n : U32} {x : core.result.Result mach_verify.segprod.Op U16 × XA}
+    (hx : mach_verify.segprod.prim_query_call p mf ar pos s row key n = ok x) : StepNEnd x.1 := by
+  obtain ⟨r, ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.prim_query_call at h
+  se_base
+
+set_option maxHeartbeats 2000000 in
+theorem rt_row_call_nEnd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {ar : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
+    {x : core.result.Result mach_verify.segprod.Op U16 × Prod' × XA}
+    (hx : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok x) : StepNEnd x.1 := by
+  unfold mach_verify.segprod.rt_row_call at hx
+  repeat' (first
+    | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
+    | (split at hx)
+    | (simp only [uncurry_eq] at hx))
+  all_goals first
+    | (simp at hx; done)
+    | (cases Result.ok_injective hx
+       dsimp only
+       exact prim_query_call_nEnd ‹_›)
+    | (cases Result.ok_injective hx
+       dsimp only
+       exact fun k ws hk => (by first
+         | exact absurd hk (from_residual_ne ‹_› _)
+         | (cases hk <;> trivial)))
+
+/-! ## Every op but `Label`, `Jmp` and `Jcc` -/
+
+/-- **A call of `op` adds no `End Edge`** and hands back no `End`. -/
+def OpEnds (op : beamc_core.mach.MachOp) : Prop :=
+  ∀ {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
+    {atoms : Slice String} {ar ar' : XA} {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16},
+    mach_verify.segprod.one_op p mf sigs atoms ar op pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub') → NoEdge p p' ∧ StepNEnd r
+
+set_option hygiene false in
+macro "op_ends" : tactic => `(tactic| (
+  unfold OpEnds
+  intro p p' mf sigs atoms ar ar' pos start sp sp' onPath onPath' first prev first' prev' sub sub' r h
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  constructor
+  · oe_auto
+  · se_auto))
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_MovRR {x0} {x1} : OpEnds (.MovRR x0 x1) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_MovRI {x0} {x1} : OpEnds (.MovRI x0 x1) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_Load {x0} {x1} {x2} : OpEnds (.Load x0 x1 x2) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_Store {x0} {x1} {x2} : OpEnds (.Store x0 x1 x2) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_Lea {x0} {x1} {x2} : OpEnds (.Lea x0 x1 x2) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_AluRR {x0} {x1} {x2} : OpEnds (.AluRR x0 x1 x2) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_AluRI {x0} {x1} {x2} : OpEnds (.AluRI x0 x1 x2) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_MulOvf {x0} {x1} : OpEnds (.MulOvf x0 x1) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_Shift {x0} {x1} {x2} : OpEnds (.Shift x0 x1 x2) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_CmpRR {x0} {x1} : OpEnds (.CmpRR x0 x1) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_CmpRI {x0} {x1} : OpEnds (.CmpRI x0 x1) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_SetCC {x0} {x1} : OpEnds (.SetCC x0 x1) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_DivRem {x0} : OpEnds (.DivRem x0) := by op_ends
+
+set_option maxHeartbeats 3000000 in
+theorem opEnds_CallFunc {x0} {x1} : OpEnds (.CallFunc x0 x1) := by op_ends
+
+set_option maxHeartbeats 3000000 in
+theorem opEnds_CallRt {x0} {x1} : OpEnds (.CallRt x0 x1) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_TailJmpFunc {x0} : OpEnds (.TailJmpFunc x0) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_GrowStack {x0} : OpEnds (.GrowStack x0) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_FrameEnter {x0} : OpEnds (.FrameEnter x0) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_FrameExit {x0} : OpEnds (.FrameExit x0) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_Ret : OpEnds .Ret := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_Trap : OpEnds .Trap := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_LeaSym {x0} {x1} : OpEnds (.LeaSym x0 x1) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_PrimDesc {x0} {x1} : OpEnds (.PrimDesc x0 x1) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_CallInd {x0} {x1} : OpEnds (.CallInd x0 x1) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_TailJmpInd {x0} : OpEnds (.TailJmpInd x0) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_LoadIdx {x0} {x1} {x2} {x3} : OpEnds (.LoadIdx x0 x1 x2 x3) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_Bswap {x0} {x1} : OpEnds (.Bswap x0 x1) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_RorRI {x0} {x1} : OpEnds (.RorRI x0 x1) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_FloatBin {x0} {x1} {x2} {x3} : OpEnds (.FloatBin x0 x1 x2 x3) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_FloatSqrt {x0} {x1} : OpEnds (.FloatSqrt x0 x1) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_FloatNeg {x0} {x1} : OpEnds (.FloatNeg x0 x1) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_IntToFloat {x0} {x1} : OpEnds (.IntToFloat x0 x1) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_FloatToInt {x0} {x1} : OpEnds (.FloatToInt x0 x1) := by op_ends
+
+set_option maxHeartbeats 1000000 in
+theorem opEnds_FloatCmp {x0} {x1} : OpEnds (.FloatCmp x0 x1) := by op_ends
+
+/-- **`one_op`'s `End Edge`s are a cut `Label`'s, a `Jmp`'s or a `Jcc`'s.** -/
+theorem op_ends {op : beamc_core.mach.MachOp} (nl : ∀ l, op ≠ .Label l) (nj : ∀ l, op ≠ .Jmp l)
+    (nc : ∀ cond l, op ≠ .Jcc cond l) : OpEnds op := by
+  cases op
+  · exact (nl _ rfl).elim
+  · exact opEnds_MovRR
+  · exact opEnds_MovRI
+  · exact opEnds_Load
+  · exact opEnds_Store
+  · exact opEnds_Lea
+  · exact opEnds_AluRR
+  · exact opEnds_AluRI
+  · exact opEnds_MulOvf
+  · exact opEnds_Shift
+  · exact opEnds_CmpRR
+  · exact opEnds_CmpRI
+  · exact opEnds_SetCC
+  · exact (nj _ rfl).elim
+  · exact (nc _ _ rfl).elim
+  · exact opEnds_DivRem
+  · exact opEnds_CallFunc
+  · exact opEnds_CallRt
+  · exact opEnds_TailJmpFunc
+  · exact opEnds_GrowStack
+  · exact opEnds_FrameEnter
+  · exact opEnds_FrameExit
+  · exact opEnds_Ret
+  · exact opEnds_Trap
+  · exact opEnds_LeaSym
+  · exact opEnds_PrimDesc
+  · exact opEnds_CallInd
+  · exact opEnds_TailJmpInd
+  · exact opEnds_LoadIdx
+  · exact opEnds_Bswap
+  · exact opEnds_RorRI
+  · exact opEnds_FloatBin
+  · exact opEnds_FloatSqrt
+  · exact opEnds_FloatNeg
+  · exact opEnds_IntToFloat
+  · exact opEnds_FloatToInt
+  · exact opEnds_FloatCmp
+
+variable {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+  {p0 : mach_verify.segprod.Prod} {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf sigs atoms)}
+
+/-- **A produced `End` step is of a `Label`, a `Jmp` or a `Jcc`**, or its entry is no `Edge`. -/
+theorem end_ops (I : Inv mf sigs atoms p0 steps ar C) {ends : List (U32 × opt_verify.seg.SegEnd)}
+    (en : EndsInv C steps ends) {j : Nat} {a : SymStep} (ha : steps[j]? = some a) (hk : a.kind = .End)
+    {c : Call mf sigs atoms} (hc : C j = some c) :
+    ((∃ l, c.op = .Label l) ∨ (∃ l, c.op = .Jmp l) ∨ ∃ cond l, c.op = .Jcc cond l) ∨
+      ∃ v e, (v, e) ∈ ends ∧ v.val = j ∧ ∀ b ws, e ≠ .Edge b ws := by
+  by_cases nl : ∃ l, c.op = .Label l
+  · exact .inl (.inl nl)
+  by_cases nj : ∃ l, c.op = .Jmp l
+  · exact .inl (.inr (.inl nj))
+  by_cases nc : ∃ cond l, c.op = .Jcc cond l
+  · exact .inl (.inr (.inr nc))
+  refine .inr ?_
+  obtain ⟨ne, ns⟩ := op_ends (fun l h => nl ⟨l, h⟩) (fun l h => nj ⟨l, h⟩) (fun d l h => nc ⟨d, l, h⟩) c.eq
+  obtain ⟨c1, hc1, o, -⟩ := I.get j a ha
+  rw [hc] at hc1
+  cases hc1
+  cases o with
+  | @stepped kind ws hr hj same pre =>
+    have s := same.1
+    rw [hk] at s
+    have h1 : kind = .End := kind_of_skel s.symm fun _ _ _ h => by cases h
+    subst h1
+    exact (show False from ns _ ws hr).elim
+  | @inCall lo b hb same pre =>
+    have s := same.1
+    rw [hk] at s
+    obtain ⟨v, e, hm, hv, he⟩ := ne.new j b lo hb (kind_of_skel s.symm fun _ _ _ h => by cases h)
+    exact ⟨v, e, (en.calls j c hc).subset hm, hv, he⟩
+
+end BeamcProofs.CertCheck.SegprodTrace

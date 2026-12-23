@@ -267,7 +267,7 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       σs.currentModule = X.m ∧ σs.frame.point.pc = blockPc X.f X.base (cutBlock X c) + 0 ∧
       BeamcProofs.SsaSym.Ext.EnvDenote (absArena arS0) Es X.f X.entry psS0 σs.frame.regs
         (cutBlock X c, 0) ∧
-      EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
+      EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (cutBlock X c, 0) ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs := by
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur, tend, mem,

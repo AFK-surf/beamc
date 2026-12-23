@@ -99,9 +99,9 @@ theorem bootRun (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
   unfold WContract
   rw [dec_wc]
   show f < P.nfun ∧ R.Cut (0, 0) ∧ ∃ eC pin ks, CertCheck.CutWalk.CutContract (P.X f) eC pin e _ (R.T.st 0) ∧
-    Stack ks _ (R.T.st 0)
+    Stacked P mabi Stack eC ks _ (R.T.st 0)
   rw [hR.st]
-  exact ⟨hf, hR.cut, eC, pin, [], hc, hst init boot⟩
+  exact ⟨hf, hR.cut, eC, pin, [], hc, hst init boot, trivial⟩
 
 /-- **`bootRun` at the concrete stack relation** `StackW`. -/
 theorem bootRun_stackW (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv.AbiRow)
@@ -113,10 +113,10 @@ theorem bootRun_stackW (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (
     (boot : Sim.F0.BootOk P.arch mabi P.prog P.runtime s0 fc process args)
     (safe : SafeFrom (FullSsa.step P.runtime P.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
-    ∃ x, RelI (wholeChecked P mabi R (StackW P mabi row)) x
+    ∃ x, RelI (wholeChecked P mabi R (StackW P mabi R row)) x
         (State.initial ⟨fc.modAtom, fc.base⟩ process args) (0, 0) ∧
       oweW P (CutDepth.cutOf x) (State.initial ⟨fc.modAtom, fc.base⟩ process args) (0, 0) = [] :=
-  bootRun P mabi R (StackW P mabi row) hX hcert hR init hfc boot safe
+  bootRun P mabi R (StackW P mabi R row) hX hcert hR init hfc boot safe
     fun i _ => stackW_nil rfl i.2.2.1
 
 end BeamcProofs.RouteB.Checker.CutWholeBootRun

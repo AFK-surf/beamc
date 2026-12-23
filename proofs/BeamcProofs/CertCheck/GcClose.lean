@@ -158,7 +158,7 @@ theorem srcPart_event {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : 
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS → psS.next_pair.val = psT.bars.val.length →
       EnvTyped X.f Es → Es.literal = X.link.literal → ValLinkV arS arS vn Es →
       EpsOk X.linked X.f Es arS psS ep → EpsOk X.linked X.f Es arS psS ep')
-    -- the same where the source has left (`SrcLeft`)
+    -- the same where the source waits at its tail BIF (`SrcLeft`)
     (epsL : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ arS psS Es, ArOK arS →
       arS0.nodes.val <+: arS.nodes.val → Log psS = Log psS0 → BeamcProofs.SsaSym.TypedOps X.f (absArena arS) →
       EnvTyped X.f Es → Es.literal = X.link.literal → ValLinkV arS arS vn Es →

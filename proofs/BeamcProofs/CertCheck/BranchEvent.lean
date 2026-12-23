@@ -46,7 +46,7 @@ local macro "other_ev " h:ident : tactic =>
   `(tactic| (exfalso; have e := Result.ok_injective $h; simp at e))
 
 /-- **What an iteration that stops at a `Branch` event did**: the step at the cursor is a branch, the
-literal's node is its condition's substitution, and the polarity the choice's. -/
+literal's node is its condition's substitution, the polarity the choice's, and the walk goes on at that arm. -/
 theorem iter_branch_event {s : opt_verify.seg.Segment} {choices : Slice U32}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
     {cur cur' : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {step c : U32} {taken : Bool}
@@ -55,7 +55,7 @@ theorem iter_branch_event {s : opt_verify.seg.Segment} {choices : Slice U32}
     ∃ stp cond th el ch ar1 st1, s.steps.val[cur.step.val]? = some stp ∧ stp.kind = .Branch cond th el ∧
       choices.val[cur.choice.val]? = some ch ∧ certcheck_mach.subst ar st cond = ok (c, ar1, st1) ∧
       c ≠ ssa_sym.sym.NONE ∧ certcheck_mach.branch_facts ar1 st1 c taken = ok (ar', st') ∧
-      taken = decide (ch.val = 0) := by
+      taken = decide (ch.val = 0) ∧ cur'.step = if taken then th else el := by
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
   split at h
@@ -154,13 +154,17 @@ theorem iter_branch_event {s : opt_verify.seg.Segment} {choices : Slice U32}
     have hd : decide (i8 = 0#u32) = decide (i8.val = 0) := by
       have : i8 = 0#u32 ↔ i8.val = 0 := ⟨fun e => by rw [e]; rfl, fun e => UScalar.eq_of_val_eq e⟩
       simp only [this]
-    have fin : ar2 = ar' ∧ st2 = st' ∧ cc = c ∧ decide (i8 = 0#u32) = taken := by
+    have fin : ar2 = ar' ∧ st2 = st' ∧ cc = c ∧ decide (i8 = 0#u32) = taken ∧
+        cur'.step = if taken then th else el := by
       by_cases h80 : i8 = 0#u32 <;> simp only [h80, ↓reduceIte] at h <;>
       · have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq, certcheck_mach.Ev.Branch.injEq] at e
-        exact ⟨e.1, e.2.1, e.2.2.2.1.2.1, by simpa [h80] using e.2.2.2.1.2.2⟩
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := fin
-    exact ⟨stp, cond, th, el, i8, ar1, st1, hstp, hk, hci, hs, hne, hb, hd⟩
+        have et : decide (i8 = 0#u32) = taken := by simpa [h80] using e.2.2.2.1.2.2
+        refine ⟨e.1, e.2.1, e.2.2.2.1.2.1, et, ?_⟩
+        rw [← et, ← e.2.2.1]
+        simp [h80]
+    obtain ⟨rfl, rfl, rfl, rfl, hcs⟩ := fin
+    exact ⟨stp, cond, th, el, i8, ar1, st1, hstp, hk, hci, hs, hne, hb, hd, hcs⟩
   case h_6 hk =>
     obtain ⟨⟨b, ar1, st1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     change (if b = true then _ else _) = _ at h
@@ -247,7 +251,8 @@ theorem cohAtP_branch_lit {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.F
 /-- **What `InvBody` knows of its own value map and pins** at `y`: the source side reads `vn` (`ValLinkV`, so a
 value node means its source value) and the pending results are pinned to the words their calls return. An
 arbitrary `vn` a coherent valuation admits is no use at a moving collection: `Coh` leaves the lanes free, and
-one that calls every value node a raw word has no valuation after it (`ValNodeFree.gcMach_fixes`; P3). -/
+one that calls every value node a raw word has no valuation after it (`ValNodeFree.gcMach_fixes`; P3). `ValLinkV`
+fixes a node's value, not its lane tag; `VnLane` does (reviewer B, 12-22: `TermLane` at a collection reads it). -/
 def ValOf (X : CutCtx World) (c : Nat) (σs : State World) (hv : BeamcProofs.Sim.HeapView) (pi ci : Std.Usize)
     (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64) (pw : BeamcProofs.CertCheck.PendPin.Rets)
     (y : BeamcProofs.RouteB.Checker.Walk.WState) (psT : certcheck_mach.path_check.P)
@@ -256,7 +261,8 @@ def ValOf (X : CutCtx World) (c : Nat) (σs : State World) (hv : BeamcProofs.Sim
     BeamcProofs.CertCheck.PendPin.PendPinned pw.word y.1 psT npin ∧
     -- the value map at the pending results: `PendVal`'s half, from either case of `SrcPart`
     ((∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0) → ∀ x, Pend psT x → ∃ k,
-      vn x = (pw.val k).map fun v => (valLane v, v))
+      vn x = (pw.val k).map fun v => (valLane v, v)) ∧
+    BeamcProofs.CertCheck.VnLane.VnLane vn
 
 /-- `InvBody`'s own value map and pins satisfy `ValOf`. -/
 theorem valOf_of {X : CutCtx World} {c : Nat} {σs : State World} {hv : BeamcProofs.Sim.HeapView}
@@ -265,9 +271,10 @@ theorem valOf_of {X : CutCtx World} {c : Nat} {σs : State World} {hv : BeamcPro
     {psT : certcheck_mach.path_check.P} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     {npin : Nat → Option (BitVec 64)}
     (src : SrcPart X c σs pi ci ar0 w0 psT vn pw y.2.1.epoch.val (LeftWord hv npin))
-    (pp : BeamcProofs.CertCheck.PendPin.PendPinned pw.word y.1 psT npin) :
+    (pp : BeamcProofs.CertCheck.PendPin.PendPinned pw.word y.1 psT npin)
+    (vnl : BeamcProofs.CertCheck.VnLane.VnLane vn) :
     ValOf X c σs hv pi ci ar0 w0 pw y psT vn npin := by
-  refine ⟨src, pp, ?_⟩
+  refine ⟨src, pp, ?_, vnl⟩
   rintro ⟨arS0, psS0, wS0, hs⟩ x hx
   rcases src arS0 psS0 wS0 hs with ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, pv, -⟩ |
     ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, pv, -⟩
@@ -278,7 +285,7 @@ theorem valOf_of {X : CutCtx World} {c : Nat} {σs : State World} {hv : BeamcPro
 
 /-- **BRANCH-FACTS at a branch event** (B, Fable 12-22): the new state's tag and size facts are true where the
 literal is, asked of the walk's own valuations only: over the machine's zones `Zn`, at `InvBody`'s value map and
-pins (`ValOf`, `VnLane`), in an environment of the walk (`CutEnvV`: the zone holds the epoch's view, and each base
+pins (`ValOf`), in an environment of the walk (`CutEnvV`: the zone holds the epoch's view, and each base
 in `st.terms` is a `Term` value's leaf or a node pinned to a term's word), live at the state's nodes and at the
 literal's. The shape of P1's `StepPrem.branch`. -/
 def BranchFactsAt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
@@ -289,8 +296,7 @@ def BranchFactsAt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entry
     (st2 : certcheck_mach.MState) : Prop :=
   ∀ cond ar1 st1, certcheck_mach.subst y.1 y.2.1 cond = ok (cc, ar1, st1) → ∀ Zn vn npin,
     BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn →
-    ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 pw y psT vn npin →
-    BeamcProofs.CertCheck.VnLane.VnLane vn → ∀ E ρ φ,
+    ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 pw y psT vn npin → ∀ E ρ φ,
       Coh Zn (Reads.ofState (seen X W ci σt y).m) ar1 st1 E ρ φ →
       LitTrue ρ cc.val taken → RL E.live ar1 cc.val → CutEnvV X entryCsr pin ma Zn npin y psT E →
       BeamcProofs.CertCheck.Walk.Pinned npin ar1.nodes.val.length ρ → E.valNode = vn → E.cmpMem = cm →
@@ -346,7 +352,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
   obtain ⟨ay, sy, cy, ey, run⟩ := y
   simp only at hrun
   subst hrun
-  obtain ⟨stp, cond, th, el, ch, ar1, st1, hstp, hk, hch, hs, hne, hbf, rfl⟩ := iter_branch_event hi
+  obtain ⟨stp, cond, th, el, ch, ar1, st1, hstp, hk, hch, hs, hne, hbf, rfl, -⟩ := iter_branch_event hi
   obtain ⟨mt, nf⟩ := cnd stp cond th el hstp hk
   -- the event: the literal is pushed, the rest of the record stays
   unfold certcheck_mach.path_check.tgt_event at hte
@@ -371,7 +377,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
   have co := cohAtP_branch_lit (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) _
     hs hne hbf hlv hco fa nnv mt nf
     (fun E ρ φ hc hp => (arm stp ch hstp hch Zn E ρ φ hc hp.1).1 cond th el hk)
-    (facts cond ar1 st1 hs Zn vn npin hzi (valOf_of hsrc hpp) vnl)
+    (facts cond ar1 st1 hs Zn vn npin hzi (valOf_of hsrc hpp vnl))
   have pend : ∀ x, Pend { psT with lits := l, lit_at := v } x ↔ Pend psT x := fun x => Iff.rfl
   -- no state node or literal reaches a pending result
   have pf : PendFree { psT with lits := l, lit_at := v } l (ar, st) := by

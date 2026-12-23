@@ -4,14 +4,14 @@ import BeamcProofs.CertCheck.EndReady
 /-!
 # The source after a tail BIF (SRC-TAIL-LEFT; LV)
 
-A barrier paired with a `TailCallBif`: the source is at the block's terminator (`barrier_ready`), and the call's
-return leaves the function. `srcLeft_of_row` is the src side of the walk's invariant after it (`CutInv.SrcLeft`):
-the accepted src walk ends at that terminator (`walk_exit_tail`), so its arena is the path's last one, in bounds
-and typed, and every barrier pair is consumed.
+A barrier paired with a `TailCallBif`: the source is at the block's terminator (`barrier_ready`), and the call's step
+returns from the function, owed until the target's own `Return`. `srcLeft_of_row` is the src side of the walk's
+invariant after it (`CutInv.SrcLeft`): the accepted src walk ends at that terminator (`walk_exit_tail`), so its arena
+is the path's last one, in bounds and typed, and every barrier pair is consumed.
 
 Named premises: `fresh` (**SRC-ROW-AT-DST**: the call's result is a `Fresh` node, since the pairing names the
-terminator, which defines no value) and `gone` (the call's return: the source has returned `v`, and the pinned
-result word represents it).
+terminator, which defines no value) and `gone` (the call's return: the source's next step returns `v`, and the
+pinned result word represents it).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -25,7 +25,8 @@ open BeamcProofs.CertCheck.BarStepOnce (SegFwd)
 open BeamcProofs.RouteB.Cut.Word
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
 open BeamcProofs.SsaSym (Env EnvTyped NONE)
-open BeamcProofs.SsaSym.Ext (absArena absTermSym Log iteB_f iteB_t src_term_bif src_term_pair)
+open BeamcProofs.SsaSym.Ext (absArena absTermSym Log iteB_f iteB_t src_term_bif src_term_edge src_term_pair
+  src_term_raise)
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
@@ -61,17 +62,40 @@ theorem term_bif_arm {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   case true => exact absurd (iteB_t c1 h6) bad
   simpa using c1
 
-/-- **At a `TailCallBif`'s exit the src walk ends**: its last state is the one `src_term` leaves. -/
-theorem walk_exit_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+/-- A `TailCallBif` that did not fail exits. -/
+theorem term_bif_exit {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certcheck_mach.path_check.P}
+    {b : Std.Usize} {arm : Std.U32} {w w' : Std.U64} {o : certcheck_mach.path_check.SrcOut}
+    {blk : BeamcCore.Opt.ssa.SsaBlock} {m fn args}
+    (h : certcheck_mach.path_check.src_term ar f px ps b arm w = ok (o, ar', ps', w'))
+    (nb : ∀ e, o ≠ .Bad e) (hb : f.blocks.val[b.val]? = some blk) (hbif : blk.term = .TailCallBif m fn args) :
+    ∃ ts, o = .Exit ts := by
+  cases o with
+  | Bad e => exact absurd rfl (nb e)
+  | Exit ts => exact ⟨ts, rfl⟩
+  | Edge t a =>
+    exfalso
+    have h2 := (src_term_edge h hb).2
+    rw [hbif] at h2
+    simp at h2
+  | Raise c r =>
+    exfalso
+    obtain ⟨_, _, _, h2, -⟩ := src_term_raise h hb
+    rw [hbif] at h2
+    cases h2
+
+/-- **From a row at a `TailCallBif` the src walk ends at its exit**: its last state is the one `src_term` leaves. -/
+theorem walk_end_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {x xe : WSt}
     (ch : Relation.ReflTransGen (ContStep (walkBody f px pc)) x xe)
     {ye} (last : walkBody f px pc xe = ok (done ye)) (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e)
     {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
     (h2 : RowAt f px pc x b sb bu fr z) (hk : z.2.2.2.1.val = sb.instrs.val.length) {m fn args}
-    (hbif : sb.term = .TailCallBif m fn args) {arm : Std.U32} {ts : ssa_sym.ssa.TermSym}
-    {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps1 : certcheck_mach.path_check.P} {w' : Std.U64}
-    (hst : certcheck_mach.path_check.src_term z.1 f px z.2.1 bu arm z.2.2.1 = ok (.Exit ts, ar', ps1, w')) :
-    xe.1 = ar' ∧ xe.2.1.next_bar = ps1.next_bar ∧ xe.2.1.bars = ps1.bars := by
+    (hbif : sb.term = .TailCallBif m fn args) :
+    ∃ (arm : Std.U32) (ts : ssa_sym.ssa.TermSym) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena)
+      (ps1 : certcheck_mach.path_check.P) (w' : Std.U64),
+      certcheck_mach.path_check.src_term z.1 f px z.2.1 bu arm z.2.2.1 = ok (.Exit ts, ar', ps1, w') ∧
+      xe.1 = ar' ∧ xe.2.1.next_bar = ps1.next_bar ∧ xe.2.1.bars = ps1.bars ∧ xe.2.2.2.1 = .Exit ts := by
   have hbk := h2.blk
   rw [← h2.hbu] at hbk
   have hsb : f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
@@ -106,20 +130,34 @@ theorem walk_exit_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.c
   have hl : left = none := hzR.left
   rcases tl with ⟨h, -⟩ | ⟨-, -, ps4, st3, ⟨i2, -, ht⟩, -, rfl⟩
   · rw [hl] at h; cases h
-  have ea : i2 = arm := (term_bif_arm ht nb1 hsb hbif).trans
-    (term_bif_arm hst (fun e h => by cases h) hsb hbif).symm
-  subst ea
-  simp only at hst
-  rw [hst] at ht
-  simp only [Result.ok.injEq, Prod.mk.injEq] at ht
-  obtain ⟨rfl, rfl, rfl, rfl⟩ := ht
+  obtain ⟨ts, rfl⟩ := term_bif_exit ht nb1 hsb hbif
   rcases after with ⟨t, a, h, -⟩ | ⟨-, hm, rfl⟩
   · cases h
   · subst hm
     rcases Relation.ReflTransGen.cases_head rest with e | ⟨x2, h2, -⟩
-    · rw [← e]; exact ⟨rfl, rfl, rfl⟩
+    · rw [← e]; exact ⟨i2, ts, _, _, _, ht, rfl, rfl, rfl, rfl⟩
     · have := (walk_cont h2).1
       cases this
+
+/-- **At a `TailCallBif`'s exit the src walk ends**: its last state is the one `src_term` leaves. -/
+theorem walk_exit_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {x xe : WSt}
+    (ch : Relation.ReflTransGen (ContStep (walkBody f px pc)) x xe)
+    {ye} (last : walkBody f px pc xe = ok (done ye)) (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e)
+    {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
+    (h2 : RowAt f px pc x b sb bu fr z) (hk : z.2.2.2.1.val = sb.instrs.val.length) {m fn args}
+    (hbif : sb.term = .TailCallBif m fn args) {arm : Std.U32} {ts : ssa_sym.ssa.TermSym}
+    {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps1 : certcheck_mach.path_check.P} {w' : Std.U64}
+    (hst : certcheck_mach.path_check.src_term z.1 f px z.2.1 bu arm z.2.2.1 = ok (.Exit ts, ar', ps1, w')) :
+    xe.1 = ar' ∧ xe.2.1.next_bar = ps1.next_bar ∧ xe.2.1.bars = ps1.bars := by
+  have hsb : f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
+  obtain ⟨arm', ts', _, _, _, ht, e1, e2, e3, -⟩ := walk_end_tail ch last nb h2 hk hbif
+  obtain rfl : arm' = arm := (term_bif_arm ht (fun e h => by cases h) hsb hbif).trans
+    (term_bif_arm hst (fun e h => by cases h) hsb hbif).symm
+  rw [hst] at ht
+  simp only [Result.ok.injEq, Prod.mk.injEq] at ht
+  obtain ⟨-, rfl, rfl, -⟩ := ht
+  exact ⟨e1, e2, e3⟩
 
 variable {X : CutCtx World} {pi : Std.Usize}
 
@@ -191,7 +229,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     rcases src_term_pair hst hsb (fun e h => by cases h) with h | ⟨a, b, c, -⟩
     · have := congrArg UScalar.val (kept_pair h)
       omega
-    · exact ⟨a, b, c, trivial, trivial⟩
+    · exact ⟨a, b, congrArg (·.1) c, trivial, trivial⟩
   -- the walk ends here
   obtain ⟨_, _, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, hall⟩ := src_walk_of_accepted hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
@@ -222,7 +260,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
   refine ⟨hpx, bu, sb, z.1, arE, z.2.1, ps1, arm, z.2.2.1, w', rs, r, Es, v, hsb, ?_, hst, hrs, by omega, ?_,
     by omega, finE, preZ.trans n01, lg.trans logZ, typed1, fresh _ r hbar' hr, ⟨st2.epoch.val, le_rfl, fun _ =>
       hrv _ r hbar' hr⟩, hgone, envT, hlit, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, safe⟩
-  · rw [h2.hbu, ← hk]; exact syZ
+  · exact ⟨by rw [h2.hbu, ← hk]; exact syZ, ⟨m, fn, cargs, hbif⟩, fun _ => hne⟩
   · have e4 : ps1.next_bar.val = ps1.bars.val.length := by
       rw [← e2, hbarE, ← e3]; rfl
     omega
