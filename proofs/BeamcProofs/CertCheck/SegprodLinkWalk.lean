@@ -260,6 +260,289 @@ theorem produce_label_lp {mf : BeamcCore.Mach.mach.PhysMachFunction} {nb i nl n1
       obtain ⟨l', hl', he⟩ := s1.2 l y hy hne
       exact ⟨l', hl', .inl he⟩⟩
 
+/-- **The producer's cut table** (`segprod.rs` `produce`; `nl`, block 0's own id, past every label the
+function can bind), against its label table `lp`: a cut label other than the entry's `0` has the
+position of its own `Label`, or is `nl` and has that of `Label 0`; and what `cut_of` gives for a label
+is the cut label of its `Label`. -/
+structure CutTab (mf : BeamcCore.Mach.mach.PhysMachFunction) (nl : Nat) (lp : List Usize)
+    (co cl : List U32) : Prop where
+  below : mf.num_labels.val ≤ nl
+  pos : ∀ l ∈ cl, l.val ≠ 0 → ∃ (x : Usize) (l' : U32), lp[l.val]? = some x ∧
+    mf.ops.val[x.val]? = some (.Label l') ∧ (l'.val = l.val ∨ (l.val = nl ∧ l'.val = 0))
+  of : ∀ (l : Nat) (c : U32), co[l]? = some c → c ≠ opt_verify.seg.NONE →
+    c ∈ cl ∧ c.val ≠ 0 ∧ (c.val = l ∨ (c.val = nl ∧ l = 0))
+
+/-- The cuts loop's invariant (`produce_loop1`): every cut label but `0` is a bound label below the
+block count, and `cut_of` maps a label to itself. -/
+def CutsI (nb : Nat) (lp : List Usize) (co cl : List U32) : Prop :=
+  (∀ l ∈ cl, l.val = 0 ∨ (l.val < nb ∧ ∃ x, lp[l.val]? = some x ∧ x ≠ mach_verify.segprod.NOPOS)) ∧
+    ∀ (l : Nat) (c : U32), co[l]? = some c → c ≠ opt_verify.seg.NONE → c ∈ cl ∧ c.val ≠ 0 ∧ c.val = l
+
+theorem cast_u32_val {a : Usize} {b : U32} (h : lift (UScalar.cast .U32 a) = ok b)
+    (ha : a.val < 2 ^ 32) : b.val = a.val := by
+  simp only [lift] at h
+  rw [← Result.ok_injective h]
+  exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by simpa [UScalarTy.numBits] using ha)
+
+/-- **One iteration of the cuts loop** adds label `b` when it is bound. -/
+theorem produce_loop1_body_cuts {nb b : Usize} {lp : alloc.vec.Vec Usize}
+    {co cl cb : alloc.vec.Vec U32}
+    {x' : alloc.vec.Vec U32 × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Usize}
+    (hnb : nb.val < 2 ^ 32) (inv : CutsI nb.val lp.val co.val cl.val) (hb0 : b.val ≠ 0)
+    (h : mach_verify.segprod.produce_loop1.body nb lp co cl cb b = ok (cont x')) :
+    CutsI nb.val lp.val x'.1.val x'.2.1.val ∧ x'.2.2.2.val ≠ 0 := by
+  unfold mach_verify.segprod.produce_loop1.body at h
+  by_cases hc : b < nb
+  · rw [if_pos hc] at h
+    have hbn : b.val < nb.val := hc
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hlt, hiv⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi
+    obtain ⟨y, hy, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨co1, cl1, cb1⟩ := y
+    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [ControlFlow.cont.injEq] at e
+    subst e
+    have hb1v : b1.val = b.val + 1 := by
+      have := UScalar.add_equiv b 1#usize
+      rw [hb1] at this
+      simp at this
+      omega
+    refine ⟨?_, by show b1.val ≠ 0; omega⟩
+    show CutsI nb.val lp.val co1.val cl1.val
+    split at hy
+    · rename_i hne
+      have hne' : i ≠ mach_verify.segprod.NOPOS := by simpa using hne
+      obtain ⟨pr, hpr, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨-, hset⟩ := vec_index_mut_ok hpr
+      obtain ⟨a, back⟩ := pr
+      dsimp only at hy hset
+      obtain ⟨i1, hi1, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨i2, hi2, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨cl2, hcl2, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨i3, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨cb2, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      have e := Result.ok_injective hy
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, -⟩ := e
+      have h1v := cast_u32_val hi1 (by omega)
+      have h2v := cast_u32_val hi2 (by omega)
+      have h12 : i1 = i2 := UScalar.eq_of_val_eq (h1v.trans h2v.symm)
+      have hv := vec_push_ok hcl2
+      refine ⟨fun l hl => ?_, fun l c hl hcn => ?_⟩
+      · rw [hv] at hl
+        rcases List.mem_append.mp hl with hl | hl
+        · exact inv.1 l hl
+        · rw [List.mem_singleton.mp hl]
+          refine .inr ⟨by omega, i, ?_, hne'⟩
+          rw [h2v, hiv]
+          exact List.getElem?_eq_getElem hlt
+      · rw [hset i1] at hl
+        by_cases hlb : b.val = l
+        · subst hlb
+          have hlen : b.val < co.val.length := by
+            have := (List.getElem?_eq_some_iff.mp hl).1
+            simpa using this
+          rw [List.getElem?_set_self hlen] at hl
+          obtain rfl := Option.some.inj hl
+          exact ⟨by rw [hv, h12]; simp, by omega, h1v⟩
+        · rw [List.getElem?_set_ne hlb] at hl
+          obtain ⟨m, h1, h2⟩ := inv.2 l c hl hcn
+          exact ⟨by rw [hv]; exact List.mem_append_left _ m, h1, h2⟩
+    · have e := Result.ok_injective hy
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, -⟩ := e
+      exact inv
+  · rw [if_neg hc] at h
+    cases Result.ok_injective h
+
+/-- **The cuts loop** (`produce_loop1`) keeps `CutsI`. -/
+theorem produce_loop1_cuts {nb b : Usize} {lp : alloc.vec.Vec Usize}
+    {co cl cb : alloc.vec.Vec U32} {y : alloc.vec.Vec U32 × alloc.vec.Vec U32 × alloc.vec.Vec U32}
+    (hnb : nb.val < 2 ^ 32) (inv : CutsI nb.val lp.val co.val cl.val) (hb0 : b.val ≠ 0)
+    (h : mach_verify.segprod.produce_loop1 nb lp co cl cb b = ok y) :
+    CutsI nb.val lp.val y.1.val y.2.1.val := by
+  unfold mach_verify.segprod.produce_loop1 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : alloc.vec.Vec U32 × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Usize) =>
+      mach_verify.segprod.produce_loop1.body nb lp x.1 x.2.1 x.2.2.1 x.2.2.2)
+    (fun x => CutsI nb.val lp.val x.1.val x.2.1.val ∧ x.2.2.2.val ≠ 0)
+    (fun y => CutsI nb.val lp.val y.1.val y.2.1.val) ?_ ?_ (co, cl, cb, b) y ⟨inv, hb0⟩ h
+  · rintro ⟨a1, a2, a3, a4⟩ x' ⟨ha, h0⟩ hs
+    exact produce_loop1_body_cuts hnb ha h0 hs
+  · rintro ⟨a1, a2, a3, a4⟩ y ⟨ha, -⟩ hs
+    dsimp only at hs ha
+    unfold mach_verify.segprod.produce_loop1.body at hs
+    split at hs
+    · obtain ⟨_, _, hs⟩ := (bind_eq_ok _ _ _).mp hs
+      obtain ⟨⟨_, _, _⟩, _, hs⟩ := (bind_eq_ok _ _ _).mp hs
+      obtain ⟨_, _, hs⟩ := (bind_eq_ok _ _ _).mp hs
+      cases Result.ok_injective hs
+    · have e := Result.ok_injective hs
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      exact ha
+
+/-- `produce`'s copies of the cuts loop (one per path of its extraction) are the loop. -/
+theorem produce_loop5_eq : mach_verify.segprod.produce_loop5 = mach_verify.segprod.produce_loop1 := by
+  funext nb lp co cl cb b
+  unfold mach_verify.segprod.produce_loop5 mach_verify.segprod.produce_loop1
+    mach_verify.segprod.produce_loop5.body mach_verify.segprod.produce_loop1.body
+  rfl
+
+theorem produce_loop9_eq : mach_verify.segprod.produce_loop9 = mach_verify.segprod.produce_loop1 := by
+  funext nb lp co cl cb b
+  unfold mach_verify.segprod.produce_loop9 mach_verify.segprod.produce_loop1
+    mach_verify.segprod.produce_loop9.body mach_verify.segprod.produce_loop1.body
+  rfl
+
+theorem produce_loop13_eq :
+    mach_verify.segprod.produce_loop13 = mach_verify.segprod.produce_loop1 := by
+  funext nb lp co cl cb b
+  unfold mach_verify.segprod.produce_loop13 mach_verify.segprod.produce_loop1
+    mach_verify.segprod.produce_loop13.body mach_verify.segprod.produce_loop1.body
+  rfl
+
+/-- `resize` of an empty vector with `NONE` holds only `NONE`. -/
+theorem resize_none {n : Usize} {v : alloc.vec.Vec U32}
+    (h : alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new U32) n
+      opt_verify.seg.NONE = ok v) : ∀ x ∈ v.val, x = opt_verify.seg.NONE := by
+  have spec := alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new U32) n
+    opt_verify.seg.NONE rfl
+  rw [h] at spec
+  have content : v.val = List.replicate n.val opt_verify.seg.NONE := by
+    simpa [List.resize] using (WP.spec_ok v).mp spec
+  intro x hx
+  rw [content] at hx
+  exact List.eq_of_mem_replicate hx
+
+/-- **`produce`'s cut table** (`CutTab`), for a block count that fits a `u32` (a verified function's,
+`VerifyBuildSegments`): the scan, the cuts loop, then block 0's label under the fresh id `nl`. -/
+theorem produce_cut_tab {mf : BeamcCore.Mach.mach.PhysMachFunction} {nb i nl n1 i3 : Usize}
+    {lp0 lp1 : alloc.vec.Vec Usize} {co0 cl0 : alloc.vec.Vec U32}
+    {y : alloc.vec.Vec U32 × alloc.vec.Vec U32 × alloc.vec.Vec U32}
+    {x : alloc.vec.Vec Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32 × alloc.vec.Vec U32}
+    (h0 : ¬ nb = 0#usize)
+    (h1 : lift (UScalar.cast .Usize mf.num_labels) = ok i)
+    (h2 : (if i > nb then ok (UScalar.cast .Usize mf.num_labels) else ok nb) = ok nl)
+    (h3 : nl + 1#usize = ok n1)
+    (h4 : alloc.vec.Vec.resize core.clone.CloneUsize (alloc.vec.Vec.new Usize) n1
+      mach_verify.segprod.NOPOS = ok lp0)
+    (h5 : mach_verify.segprod.produce_loop0 mf.ops lp0 0#usize = ok lp1)
+    (hco : alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new U32) (alloc.vec.Vec.len lp1)
+      opt_verify.seg.NONE = ok co0)
+    (hcl : alloc.vec.Vec.push (alloc.vec.Vec.new U32) 0#u32 = ok cl0)
+    (hl1 : mach_verify.segprod.produce_loop1 nb lp1 co0 cl0 cl0 1#usize = ok y)
+    (h6 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Usize) lp1 0#usize = ok i3)
+    (h7 : (if (i3 != mach_verify.segprod.NOPOS) = true then do
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) y.1 0#usize
+        let i4 ← lift (UScalar.cast .U32 nl)
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Usize) lp1 nl
+        let i5 ← lift (UScalar.cast .U32 nl)
+        let cut_labels3 ← alloc.vec.Vec.push y.2.1 i5
+        let cut_blocks2 ← alloc.vec.Vec.push y.2.2 0#u32
+        let label_pos3 := index_mut_back1 i3
+        let cut_of3 := index_mut_back i4
+        ok (label_pos3, cut_of3, cut_labels3, cut_blocks2)
+      else ok (lp1, y.1, y.2.1, y.2.2)) = ok x)
+    (hnb : nb.val < 2 ^ 32) :
+    CutTab mf nl.val x.1.val x.2.1.val x.2.2.1.val := by
+  have hn0 : nb.val ≠ 0 := fun h => h0 (UScalar.eq_of_val_eq (by simpa using h))
+  have hiv : i.val = mf.num_labels.val := by
+    simp only [lift] at h1
+    rw [← Result.ok_injective h1]
+    exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  have hnl32 : mf.num_labels.val < 2 ^ 32 := by
+    have := mf.num_labels.hBounds
+    simpa [UScalarTy.numBits] using this
+  have hnl : mf.num_labels.val ≤ nl.val ∧ nb.val ≤ nl.val ∧ nl.val < 2 ^ 32 := by
+    split at h2
+    · rename_i hg
+      have hg' : nb.val < i.val := hg
+      rw [← Result.ok_injective h2]
+      have : (UScalar.cast UScalarTy.Usize mf.num_labels).val = mf.num_labels.val :=
+        UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+      omega
+    · rename_i hg
+      have hg' : ¬ nb.val < i.val := hg
+      rw [← Result.ok_injective h2]
+      omega
+  obtain ⟨hn1, hn2, hn3⟩ := hnl
+  have s0 : LPs mf.ops n1.val lp0 :=
+    ⟨resize_len h4, fun l y hy hne => absurd ((resize_nopos h4) y (List.mem_of_getElem? hy)) hne⟩
+  have s1 := produce_loop0_lp s0 h5
+  have c0 : CutsI nb.val lp1.val co0.val cl0.val := by
+    refine ⟨fun l hl => ?_, fun l c hl hc => ?_⟩
+    · rw [vec_push_ok hcl] at hl
+      left
+      have hl' : l = 0#u32 := by simpa [alloc.vec.Vec.new] using hl
+      rw [hl']
+      rfl
+    · exact absurd (resize_none hco c (List.mem_of_getElem? hl)) hc
+  obtain ⟨p1, p2⟩ := produce_loop1_cuts hnb c0 (by simp) hl1
+  obtain ⟨hlt0, hi3⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h6
+  have z0 : (0#usize : Usize).val = 0 := by simp
+  split at h7
+  · rename_i hne
+    have hne' : i3 ≠ mach_verify.segprod.NOPOS := by simpa using hne
+    obtain ⟨pr, hpr, h7⟩ := (bind_eq_ok _ _ _).mp h7
+    obtain ⟨-, hset1⟩ := vec_index_mut_ok hpr
+    obtain ⟨a, f⟩ := pr
+    dsimp only at h7 hset1
+    obtain ⟨i4, hi4, h7⟩ := (bind_eq_ok _ _ _).mp h7
+    obtain ⟨pr2, hpr2, h7⟩ := (bind_eq_ok _ _ _).mp h7
+    obtain ⟨hnlt, hset⟩ := vec_index_mut_ok hpr2
+    obtain ⟨a2, f2⟩ := pr2
+    dsimp only at h7 hset
+    obtain ⟨i5, hi5, h7⟩ := (bind_eq_ok _ _ _).mp h7
+    obtain ⟨cl3, hcl3, h7⟩ := (bind_eq_ok _ _ _).mp h7
+    obtain ⟨cb2, -, h7⟩ := (bind_eq_ok _ _ _).mp h7
+    have e := Result.ok_injective h7
+    subst e
+    have h4v := cast_u32_val hi4 hn3
+    have h5v := cast_u32_val hi5 hn3
+    have h45 : i4 = i5 := UScalar.eq_of_val_eq (h4v.trans h5v.symm)
+    have hv := vec_push_ok hcl3
+    refine ⟨hn1, fun l hl hl0 => ?_, fun l c hl hc => ?_⟩
+    · show ∃ (x : Usize) (l' : U32), (f2 i3).val[l.val]? = some x ∧ _
+      change l ∈ cl3.val at hl
+      rw [hset i3]
+      rw [hv] at hl
+      rcases List.mem_append.mp hl with hl | hl
+      · rcases p1 l hl with h | ⟨hlb, x, hx, hxn⟩
+        · exact absurd h hl0
+        · obtain ⟨l', hl', he⟩ := s1.2 l.val x hx hxn
+          exact ⟨x, l', by rw [List.getElem?_set_ne (by omega)]; exact hx, hl', .inl he⟩
+      · rw [List.mem_singleton.mp hl]
+        obtain ⟨l', hl', he⟩ := s1.2 0 i3 (by
+          rw [hi3]; exact List.getElem?_eq_getElem hlt0) hne'
+        exact ⟨i3, l', by rw [h5v]; exact List.getElem?_set_self hnlt, hl', .inr ⟨h5v, he⟩⟩
+    · change (f i4).val[l]? = some c at hl
+      show c ∈ cl3.val ∧ _
+      rw [hset1 i4] at hl
+      by_cases hlz : (0#usize : Usize).val = l
+      · subst hlz
+        have hlen : (0#usize : Usize).val < y.1.val.length := by
+          have := (List.getElem?_eq_some_iff.mp hl).1
+          simpa using this
+        rw [List.getElem?_set_self hlen] at hl
+        obtain rfl := Option.some.inj hl
+        exact ⟨by rw [hv, h45]; simp, by omega, .inr ⟨h4v, z0⟩⟩
+      · rw [List.getElem?_set_ne hlz] at hl
+        obtain ⟨m, q1, q2⟩ := p2 l c hl hc
+        exact ⟨by rw [hv]; exact List.mem_append_left _ m, q1, .inl q2⟩
+  · have e := Result.ok_injective h7
+    subst e
+    refine ⟨hn1, fun l hl hl0 => ?_, fun l c hl hc => ?_⟩
+    · rcases p1 l hl with h | ⟨-, x, hx, hxn⟩
+      · exact absurd h hl0
+      · obtain ⟨l', hl', he⟩ := s1.2 l.val x hx hxn
+        exact ⟨x, l', hx, hl', .inl he⟩
+    · obtain ⟨m, q1, q2⟩ := p2 l c hl hc
+      exact ⟨m, q1, .inl q2⟩
+
 /-- A walk point: an op position and the stack offset there. -/
 abbrev Pt := Nat × I64
 
@@ -1887,16 +2170,18 @@ theorem link_pack {target : BeamcCore.Opt.Target} {p0 : mach_verify.segprod.Prod
         SegsAt mf sigs atoms p0 segs arF (alloc.vec.Vec.deref stV) (alloc.vec.Vec.deref spV)))
     (hst : StartsOf p0.label_pos.val cl fr stV.val spV.val) (hfr : FramedOf mf p0 fr)
     (hri : ∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
-      mach_verify.segprod.regs_of ri = ok p0.ri) :
+      mach_verify.segprod.regs_of ri = ok p0.ri)
+    {nb : Usize} (htab : nb.val < 2 ^ 32 → ∃ nl, CutTab mf nl p0.label_pos.val p0.cut_of.val cl) :
     ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
       (∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
         mach_verify.segprod.regs_of ri = ok p0.ri) ∧
       FramedOf mf p0 fr ∧ StartsOf p0.label_pos.val cl fr starts.val sps.val ∧
       SegsSome mf sigs atoms p0 segs arF starts sps ∧
-      (segs.length = cl.length → SegsAt mf sigs atoms p0 segs arF starts sps) :=
+      (segs.length = cl.length → SegsAt mf sigs atoms p0 segs arF starts sps) ∧
+      (nb.val < 2 ^ 32 → ∃ nl, CutTab mf nl p0.label_pos.val p0.cut_of.val cl) :=
   ⟨p0, alloc.vec.Vec.deref stV, alloc.vec.Vec.deref spV, fr, hri, hfr,
     by rw [vec_deref_val, vec_deref_val]; exact hst, hsg.1,
-    fun e => hsg.2 (by rw [vec_deref_val]; exact e.trans hst.1.symm)⟩
+    fun e => hsg.2 (by rw [vec_deref_val]; exact e.trans hst.1.symm), htab⟩
 
 set_option maxHeartbeats 3000000 in
 /-- **Layer 3 (`segSound_link`)**: every segment the producer returns assigns each step the
@@ -1908,7 +2193,7 @@ segment's first step's call is reached from a cut's start, the starts being `pro
 `p0.label_pos[l]` at the framed offset `fr`, `FramedOf`): every segment from some cut's start
 (`SegsSome`), and segment `k` from cut `k`'s when there are as many segments as cuts (`SegsAt`;
 `all_segs` stops at the first refused cut, so fewer segments than cuts means a refusal). -/
-theorem produce_link {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
+theorem produce_link_tab {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
     {out : mach_verify.segprod.SegOut}
     (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF)) :
     ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
@@ -1917,7 +2202,8 @@ theorem produce_link {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
       FramedOf mf p0 fr ∧ StartsOf p0.label_pos.val out.cut_labels.val fr starts.val sps.val ∧
       SegsSome mf sigs atoms p0 out.segs.val arF starts sps ∧
       (out.segs.val.length = out.cut_labels.val.length →
-        SegsAt mf sigs atoms p0 out.segs.val arF starts sps) := by
+        SegsAt mf sigs atoms p0 out.segs.val arF starts sps) ∧
+      (nb.val < 2 ^ 32 → ∃ nl, CutTab mf nl p0.label_pos.val p0.cut_of.val out.cut_labels.val) := by
   unfold mach_verify.segprod.produce at h
   rw [bind_eq_ok] at h
   obtain ⟨b, -, h⟩ := h
@@ -1933,6 +2219,9 @@ theorem produce_link {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
       simp only [Prod.mk.injEq] at e
       cases e.1
     · rw [if_neg hn] at h
+      -- the first test by hand: `split` on the whole body exceeds `simp`'s step limit
+      rw [ite_eq_iff] at h
+      rcases h with ⟨_, h⟩ | ⟨_, h⟩
       repeat' (first
         | (have e := Result.ok_injective h
            simp only [Prod.mk.injEq] at e
@@ -1972,5 +2261,31 @@ theorem produce_link {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
             | (rw [← produce_loop8_eq]; assumption)
             | (rw [← produce_loop12_eq]; assumption)) ‹_› ‹_›
         have hsg := all_segs_link_out ‹_› (branch_continue ‹_›) ⟨hlp, Rest.refl _⟩
-        exact link_pack hsg hs3 hfr ⟨_, ‹_›, ‹_›⟩
+        have htab := produce_cut_tab hn ‹_› ‹_› ‹_› ‹_› (by
+          first
+            | assumption
+            | (rw [← produce_loop4_eq]; assumption)
+            | (rw [← produce_loop8_eq]; assumption)
+            | (rw [← produce_loop12_eq]; assumption)) ‹_› ‹_› (by
+          first
+            | assumption
+            | (rw [← produce_loop5_eq]; assumption)
+            | (rw [← produce_loop9_eq]; assumption)
+            | (rw [← produce_loop13_eq]; assumption)) ‹_› ‹_›
+        exact link_pack hsg hs3 hfr ⟨_, ‹_›, ‹_›⟩ (fun hlt => ⟨_, htab hlt⟩)
+
+/-- `produce_link_tab` without the cut table. -/
+theorem produce_link {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
+    {out : mach_verify.segprod.SegOut}
+    (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF)) :
+    ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
+      (∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
+        mach_verify.segprod.regs_of ri = ok p0.ri) ∧
+      FramedOf mf p0 fr ∧ StartsOf p0.label_pos.val out.cut_labels.val fr starts.val sps.val ∧
+      SegsSome mf sigs atoms p0 out.segs.val arF starts sps ∧
+      (out.segs.val.length = out.cut_labels.val.length →
+        SegsAt mf sigs atoms p0 out.segs.val arF starts sps) := by
+  obtain ⟨p0, starts, sps, fr, h1, h2, h3, h4, h5, -⟩ := produce_link_tab h
+  exact ⟨p0, starts, sps, fr, h1, h2, h3, h4, h5⟩
+
 end BeamcProofs.CertCheck.SegprodTrace

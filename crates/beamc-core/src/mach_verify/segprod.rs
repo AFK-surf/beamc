@@ -108,6 +108,10 @@ pub const ERR_PACKED_MFA_TAIL: u16 = 26;
 /// A `CallRt Raise` not followed by a `Jmp` to the propagation block: what runs after the
 /// runtime call returns is not the exception's exit.
 pub const ERR_RAISE_TAIL: u16 = 27;
+/// Op 0 is a `Label` that is no cut. The entry's cut is at op 0, so a jump back there would leave
+/// the machine at a cut point the walk goes over (CUT-LABELS). Merging a tail that starts at op 0
+/// of a frameless function makes one (`peephole.rs` `shared_tail_label`).
+pub const ERR_ENTRY_LABEL: u16 = 28;
 
 /// A short name of refusal `c` (census tables).
 pub fn err_name(c: u16) -> &'static str {
@@ -137,6 +141,7 @@ pub fn err_name(c: u16) -> &'static str {
         ERR_PACKED_MFA_TAIL => "packed-mfa-tail-not-admitted",
         ERR_RAISE_TAIL => "raise-tail",
         ERR_REG_ROLE => "write-outside-reg-roles",
+        ERR_ENTRY_LABEL => "entry-label-not-a-cut",
         _ => "op",
     }
 }
@@ -305,6 +310,9 @@ pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: u
         cut_labels.push(nl as u32);
         cut_blocks.push(0);
     }
+    if entry_label_uncut(mf, &cut_of) {
+        return Err(ERR_ENTRY_LABEL);
+    }
     let mut frame: Option<u32> = None;
     let mut k = 0;
     while k < mf.ops.len() && frame.is_none() {
@@ -344,6 +352,23 @@ pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: u
     };
     let (segs, excs) = all_segs(&mut p, mf, sigs, atoms, ar, &starts, &sps)?;
     Ok(SegOut { cut_labels, cut_blocks, segs, exc_branches: excs })
+}
+
+/// Op 0 is a `Label` the cut table `cut_of` has no cut for.
+fn entry_label_uncut(mf: &PhysMachFunction, cut_of: &[u32]) -> bool {
+    if mf.ops.is_empty() {
+        return false;
+    }
+    match mf.ops[0] {
+        MachOp::Label(l) => {
+            if (l as usize) < cut_of.len() {
+                cut_of[l as usize] == NONE
+            } else {
+                true
+            }
+        }
+        _ => false,
+    }
 }
 
 /// Every segment, in cut order: segment `c` starts at op `starts[c]` with stack offset `sps[c]`.
@@ -2473,6 +2498,22 @@ mod tests {
         assert_eq!(run(&bif_cmp_fn(Some(2))).err(), Some(ERR_BIFCMP_EXACT));
     }
 
+    /// A `Label` at op 0 without a cut is refused; block 0's own label there has one.
+    #[test]
+    fn entry_label_without_a_cut_is_refused() {
+        let at0 = |l: u32| {
+            mf(
+                alloc::vec![MachOp::Label(l), MachOp::MovRR { dst: 0, src: 7 }, MachOp::Jmp { label: l }],
+                0,
+                1,
+                Vec::new(),
+            )
+        };
+        assert_eq!(run(&at0(5)).err(), Some(ERR_ENTRY_LABEL));
+        assert_eq!(run(&at0(100)).err(), Some(ERR_ENTRY_LABEL));
+        assert_eq!(run(&at0(0)).unwrap().cut_labels, alloc::vec![0, 8]);
+    }
+
     /// Block 0's label after the prologue is its own cut (fresh id `num_labels`, block 0),
     /// apart from the entry at op 0: the entry segment ends there, and a jump back to label 0
     /// (a self tail call) ends at the same cut, not at the entry.
@@ -3647,8 +3688,8 @@ mod tests {
         let m = mf(alloc::vec![MachOp::Ret], 0, 0, Vec::new());
         let mut ar = Arena::new();
         assert!(matches!(produce(&mut ar, &m, Target::LinuxAArch64, 1, &[], &[]), Err(ERR_TARGET)));
-        // A label met twice on one path.
-        let lp = mf(alloc::vec![MachOp::Label(3), MachOp::MovRR { dst: 0, src: 7 }, MachOp::Jmp { label: 3 }], 0, 1, Vec::new());
+        // A label met twice on one path (not at op 0, where it is refused as an entry label).
+        let lp = mf(alloc::vec![MachOp::MovRR { dst: 1, src: 6 }, MachOp::Label(3), MachOp::MovRR { dst: 0, src: 7 }, MachOp::Jmp { label: 3 }], 0, 1, Vec::new());
         assert!(matches!(run(&lp), Err(ERR_INTERNAL_LOOP)));
         // An unknown runtime call.
         let rt = mf(alloc::vec![MachOp::CallRt { sym: RtSym::ApplyMfa, safepoint: 0 }, MachOp::Ret], 0, 0, Vec::new());

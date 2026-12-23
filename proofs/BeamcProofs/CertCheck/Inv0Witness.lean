@@ -1,5 +1,7 @@
 import BeamcProofs.CertCheck.Witness
 import BeamcProofs.CertCheck.CutInv0
+import BeamcProofs.CertCheck.ArenaFactsOk
+import BeamcProofs.SsaSym.SrcLanes
 
 /-!
 # R10 witness for `inv0`, certificate half (`max(a, b)`, hand-written)
@@ -8,7 +10,8 @@ On the certificate of `Witness.lean` (`max(a, b)` on `I64`, one segment, two pat
 `CutCtx` carrying it (`IsMax`: P3's `BootMax.Xmax`, which adds the lowered code and the boot
 contract `boot_max`):
 
-* both paths are accepted by `path` from the arena `run` interns, evaluated by `cbv`;
+* both paths are accepted by `path`, path 0 from the arena of the segment's nodes (`Witness.arPre`) and path 1
+  from where path 0 ends (`Witness.arEnd`), evaluated by `cbv`, and that end arena has `EndFacts`;
 * at walk index 0 each accepted path has a target walk state (`TgtAt … 0`) and an arm trace (`PathTrace`) of
   positive length, so `Inv … 0`'s antecedents are met (it is not vacuously true);
 * `srcStartBlock` holds (both paths' src walks start at block 0, the block of cut 0);
@@ -25,25 +28,9 @@ open scoped BeamcProofs.CertCheck.Eval
 open BeamcProofs.CertCheck.Witness
 open BeamcProofs.CertCheck.CutWalk
 
-set_option maxRecDepth 16384
+set_option maxRecDepth 131072
 set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 20000000
-
-/-- `run`'s interning: the nodes `r0, r1, cmp, cond` and the arena. -/
-def pre : Result (Std.U32 × Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa_sym.sym.Arena) := do
-  let (r0, ar) ← ssa_sym.sym.Arena.intern ar0 inReg0
-  let (r1, ar) ← ssa_sym.sym.Arena.intern ar inReg1
-  let (cmp, ar) ← ssa_sym.sym.Arena.intern ar (.Sub r0 r1)
-  let (fl, ar) ← ssa_sym.sym.Arena.intern ar inFlags
-  let (cond, ar) ← ssa_sym.sym.Arena.intern ar (.SetCC 2#u8 fl fl)
-  ok (r0, r1, cmp, cond, ar)
-
-/-- `run`'s segment. -/
-def segsMax : Slice opt_verify.seg.Segment :=
-  Slice.from [maxSeg 0#u32 1#u32 2#u32 4#u32] (by scalar_tac)
-
-/-- No BIF keys. -/
-def bifsMax : Slice (Std.U32 × Std.U32 × Std.Usize) := Slice.from [] (by scalar_tac)
 
 /-- A `CutCtx` carrying `max`'s certificate. -/
 structure IsMax {World : Type} (X : CutCtx World) : Prop where
@@ -53,32 +40,192 @@ structure IsMax {World : Type} (X : CutCtx World) : Prop where
   segs : X.segs = segsMax
   bifs : X.bifs = bifsMax
 
-/-- Path `pi` of cut 0 from `run`'s arena, its verdict. -/
-def accR (pi : Std.Usize) : Result Std.U8 := do
-  let (_, _, _, _, ar) ← pre
-  let (c, _, _) ← certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
-    Witness.abi 0#u64
-  ok c
+/-- `LaneFits` as a test. -/
+def fitsB : Option BeamcCore.Opt.ssa.ValType → Option BeamcCore.Opt.ssa.ValType → Bool
+  | none, _ => true
+  | some t, some s => BeamcProofs.SsaSym.valTypeCode s == BeamcProofs.SsaSym.valTypeCode t
+  | some _, none => false
 
-theorem accR0 : accR 0#usize = ok 0#u8 := by
-  unfold accR pre
+/-- The operands `a`, `b` have the lanes of operation code `o`, as a test. -/
+def opB (f : BeamcCore.Opt.ssa.SsaFunction) (A : BeamcProofs.SsaSym.Arena) (o a b : Nat) : Bool :=
+  match BeamcProofs.SsaSym.opSig o with
+  | some ([x], _) => fitsB x (BeamcProofs.SsaSym.laneOf f A a) && b == BeamcProofs.SsaSym.NONE
+  | some ([x, y], _) => fitsB x (BeamcProofs.SsaSym.laneOf f A a) &&
+      (b == BeamcProofs.SsaSym.NONE || fitsB y (BeamcProofs.SsaSym.laneOf f A b))
+  | _ => false
+
+/-- One node of `TypedOps`, as a test. -/
+def nodeB (f : BeamcCore.Opt.ssa.SsaFunction) (A : BeamcProofs.SsaSym.Arena) : BeamcProofs.SsaSym.Node → Bool
+  | .op o a b => opB f A o a b
+  | .fails o a b => opB f A o a b
+  | _ => true
+
+/-- `TypedOps` as a test. -/
+def typedB (f : BeamcCore.Opt.ssa.SsaFunction) (A : BeamcProofs.SsaSym.Arena) : Bool := A.all (nodeB f A)
+
+theorem fitsB_sound {x a : Option BeamcCore.Opt.ssa.ValType} (h : fitsB x a = true) :
+    BeamcProofs.SsaSym.LaneFits x a := by
+  cases x with
+  | none => trivial
+  | some t =>
+    cases a with
+    | none => cases h
+    | some s =>
+      have e : BeamcProofs.SsaSym.valTypeCode s = BeamcProofs.SsaSym.valTypeCode t := by
+        simpa [fitsB] using h
+      simp [BeamcProofs.SsaSym.LaneFits, e]
+
+theorem opB_sound {f : BeamcCore.Opt.ssa.SsaFunction} {A : BeamcProofs.SsaSym.Arena} {o a b : Nat}
+    (h : opB f A o a b = true) : BeamcProofs.SsaSym.Ext.OpFits o (BeamcProofs.SsaSym.laneOf f A a)
+      (BeamcProofs.SsaSym.laneOf f A b) (b = BeamcProofs.SsaSym.NONE) := by
+  unfold opB at h
+  split at h
+  · rename_i x out hs
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    exact ⟨[x], out, hs, fitsB_sound h.1, h.2⟩
+  · rename_i x y out hs
+    simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+    exact ⟨[x, y], out, hs, fitsB_sound h.1, h.2.imp id fitsB_sound⟩
+  · cases h
+
+theorem typedB_sound {f : BeamcCore.Opt.ssa.SsaFunction} {A : BeamcProofs.SsaSym.Arena}
+    (h : typedB f A = true) : BeamcProofs.SsaSym.TypedOps f A := by
+  rw [BeamcProofs.SsaSym.Ext.typedOps_iff]
+  intro j o a b hj
+  have all := List.all_eq_true.mp h
+  rcases hj with hj | hj
+  · exact opB_sound (all _ (List.mem_of_getElem? hj))
+  · exact opB_sound (all _ (List.mem_of_getElem? hj))
+
+/-- No value of `l` is in `seen` or has two leaves, as a test. -/
+def valsB : List BeamcCore.Opt.ssa_sym.sym.Node → List Nat → Bool
+  | [], _ => true
+  | .Val k :: t, seen => !seen.contains k.val && valsB t (k.val :: seen)
+  | _ :: t, seen => valsB t seen
+
+theorem valsB_sound : ∀ (l : List BeamcCore.Opt.ssa_sym.sym.Node) (seen : List Nat), valsB l seen = true →
+    (∀ (i : Nat) (k : Std.U32), l[i]? = some (.Val k) → k.val ∉ seen) ∧
+    ∀ (i j : Nat) (k : Std.U32), l[i]? = some (.Val k) → l[j]? = some (.Val k) → i = j := by
+  intro l
+  induction l with
+  | nil => exact fun seen _ => ⟨fun i k h => by simp at h, fun i j k h => by simp at h⟩
+  | cons n t ih =>
+    intro seen h
+    by_cases hn : ∃ k, n = .Val k
+    · obtain ⟨k0, rfl⟩ := hn
+      simp only [valsB, Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at h
+      obtain ⟨h0, h1⟩ := h
+      obtain ⟨a, b⟩ := ih _ h1
+      refine ⟨fun i k hi => ?_, fun i j k hi hj => ?_⟩
+      · cases i with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq,
+            BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at hi
+          subst hi; exact h0
+        | succ i => exact fun hm => a i k (by simpa using hi) (List.mem_cons_of_mem _ hm)
+      · cases i with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq,
+            BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at hi
+          subst hi
+          cases j with
+          | zero => rfl
+          | succ j => exact (a j _ (by simpa using hj) (List.mem_cons_self ..)).elim
+        | succ i =>
+          cases j with
+          | zero =>
+            simp only [List.getElem?_cons_zero, Option.some.injEq,
+              BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at hj
+            subst hj
+            exact (a i _ (by simpa using hi) (List.mem_cons_self ..)).elim
+          | succ j => rw [b i j k (by simpa using hi) (by simpa using hj)]
+    · have ht : valsB t seen = true := by
+        cases n <;> first | exact h | exact (hn ⟨_, rfl⟩).elim
+      obtain ⟨a, b⟩ := ih _ ht
+      have h0 : ∀ k, (n :: t)[0]? ≠ some (BeamcCore.Opt.ssa_sym.sym.Node.Val k) := by
+        intro k e
+        exact hn ⟨k, by simpa using e⟩
+      refine ⟨fun i k hi => ?_, fun i j k hi hj => ?_⟩
+      · cases i with
+        | zero => exact (h0 k hi).elim
+        | succ i => exact a i k (by simpa using hi)
+      · cases i with
+        | zero => exact (h0 k hi).elim
+        | succ i =>
+          cases j with
+          | zero => exact (h0 k hj).elim
+          | succ j => rw [b i j k (by simpa using hi) (by simpa using hj)]
+
+/-- No literal address among the nodes, as a test. -/
+def noLitB : List BeamcCore.Opt.ssa_sym.sym.Node → Bool
+  | [] => true
+  | .Literal _ :: _ => false
+  | _ :: t => noLitB t
+
+theorem noLitB_sound : ∀ l, noLitB l = true → ∀ (i : Nat) (n : Std.U32),
+    l[i]? ≠ some (BeamcCore.Opt.ssa_sym.sym.Node.Literal n)
+  | [], _, _, _, e => by simp at e
+  | x :: t, h, 0, n, e => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at e
+    subst e
+    exact Bool.false_ne_true h
+  | x :: t, h, i + 1, n, e => by
+    have ht : noLitB t = true := by
+      cases x <;> first | exact h | exact (Bool.false_ne_true h).elim
+    exact noLitB_sound t ht i n (by simpa using e)
+
+/-! ## The two paths, and the arena both end in (`Witness.arEnd`)
+
+One declaration per path and host width, so that each evaluation has its own heartbeat budget. -/
+
+theorem accepted0_32 (h : System.Platform.numBits = 32) :
+    certcheck_mach.path_check.path arPre maxFn segsMax maxCert 0#usize 0#usize bifsMax
+      Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) := by
+  conv_lhs => cbv
+  rfl
+
+theorem accepted0_64 (h : System.Platform.numBits = 64) :
+    certcheck_mach.path_check.path arPre maxFn segsMax maxCert 0#usize 0#usize bifsMax
+      Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) := by
+  conv_lhs => cbv
+  rfl
+
+theorem accepted1_32 (h : System.Platform.numBits = 32) :
+    certcheck_mach.path_check.path arEnd maxFn segsMax maxCert 1#usize 0#usize bifsMax
+      Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) := by
+  conv_lhs => cbv
+  rfl
+
+theorem accepted1_64 (h : System.Platform.numBits = 64) :
+    certcheck_mach.path_check.path arEnd maxFn segsMax maxCert 1#usize 0#usize bifsMax
+      Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) := by
+  conv_lhs => cbv
+  rfl
+
+theorem accepted0 : certcheck_mach.path_check.path arPre maxFn segsMax maxCert 0#usize 0#usize bifsMax
+    Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) :=
+  System.Platform.numBits_eq.elim accepted0_32 accepted0_64
+
+theorem accepted1 : certcheck_mach.path_check.path arEnd maxFn segsMax maxCert 1#usize 0#usize bifsMax
+    Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) :=
+  System.Platform.numBits_eq.elim accepted1_32 accepted1_64
+
+theorem typedB_arEnd : typedB maxFn (BeamcProofs.SsaSym.Ext.absArena arEnd) = true := by
   certcheck_eval
 
-theorem accR1 : accR 1#usize = ok 0#u8 := by
-  unfold accR pre
+theorem valsB_arEnd : valsB arEnd.nodes.val [] = true := by
   certcheck_eval
+
+theorem noLitB_arEnd : noLitB arEnd.nodes.val = true := by
+  certcheck_eval
+
+/-- **The end arena has `EndFacts`**, for any set `S` of linked literals: it has no literal address. -/
+theorem endFacts_arEnd (S : Nat → Prop) : EndFacts maxFn S arEnd := by
+  obtain ⟨fa, len⟩ := BeamcProofs.CertCheck.ArenaFactsOk.facts_of_ok arenaFacts_ok rfl
+  exact ⟨fa, by omega, typedB_sound typedB_arEnd, (valsB_sound _ _ valsB_arEnd).2,
+    fun i n hi => (noLitB_sound _ noLitB_arEnd i n hi).elim⟩
 
 theorem valid_eq : opt_verify.VALID = 0#u8 := by simp [opt_verify.VALID]
-
-theorem path_of_accR {pi : Std.Usize} (h : accR pi = ok 0#u8) :
-    ∃ ar a w, certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
-      Witness.abi 0#u64 = ok (opt_verify.VALID, a, w) := by
-  unfold accR at h
-  obtain ⟨⟨_, _, _, _, ar⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨c, a, w⟩, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have hc : c = 0#u8 := Result.ok_injective h
-  subst hc
-  exact ⟨ar, a, w, by rw [hp, valid_eq]⟩
 
 variable {World : Type}
 
@@ -89,20 +236,18 @@ theorem accepted {X : CutCtx World} (hX : IsMax X) {pi : Std.Usize}
   unfold Accepted
   rw [hf, hc, ha, hs, hb]
   rcases hpi with rfl | rfl
-  · obtain ⟨ar, a, w, h⟩ := path_of_accR accR0
-    exact ⟨ar, a, w, h⟩
-  · obtain ⟨ar, a, w, h⟩ := path_of_accR accR1
-    exact ⟨ar, a, w, h⟩
+  · exact ⟨arPre, arEnd, 7#u64, by rw [accepted0, valid_eq], endFacts_arEnd _⟩
+  · exact ⟨arEnd, arEnd, 7#u64, by rw [accepted1, valid_eq], endFacts_arEnd _⟩
 
 /-- **An accepted path has a walk state at index 0.** -/
 theorem tgtAt0 {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) :
     ∃ y psT lits, TgtAt X pi ci ar0 w0 0 y psT lits ∧ y.2.2.2.2 = true := by
-  obtain ⟨a, w, h⟩ := hA
+  obtain ⟨a, w, h, -⟩ := hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
-    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, hsr, -, -, -, -, hbf, hpr, htr, -⟩ :=
+    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, hsr, hal, -, -, -, -, hbf, hpr, htr, -⟩ :=
     path_valid_start h
-  exact ⟨_, _, lits, ⟨hpc, hpx, hseg, w1, ar3, st, env, rd, ar4, br, bf, trs, hsr, hpr, htr, hbf, .refl⟩,
+  exact ⟨_, _, lits, ⟨hpc, hpx, hseg, w1, ar3, st, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, htr, hbf, .refl⟩,
     rfl⟩
 
 /-- An arm trace is never empty. -/

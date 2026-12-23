@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.WorldAhead
 import BeamcProofs.CertCheck.CutInvStep
 import BeamcProofs.RouteB.Checker.MachSim
 
@@ -14,10 +15,10 @@ the activation's entry CSRs and pin existentially bound (they are the same along
 a named premise with its owner:
 
 * **`StepHop`** (segprod / E2, V2 / L1): a target step from a state satisfying `Inv` at
-  `(c, π, i)` takes the arm of some listed path `p` extending `(c, π, i)`, and realizes walk step
-  `i` of every accepted run of a path extending `(c, π, i)` with `p`'s choice at `i`
+  `(c, π, i)` takes the arm of some listed path `p` extending `(c, π, i)` (`OnArm`), and realizes walk
+  step `i` of every accepted run of a path extending `(c, π, i)` with `p`'s choice at `i`
   (`inv_step`'s `hop`);
-* **`StepSrc`** (rule 8 P2, rule 6 P1, rule 9 B3; the composition LV): with `p`, the src moves as
+* **`StepSrc`** (rule 8 P2, rule 6 P1, rule 9 B3; the composition LV): with such a `p`, the src moves as
   `p.shape.src i` says, its events erase to the target's, a silent walk step leaves the src in
   place and an event restart lands in `InvBody` (`inv_step`'s `silent` / `event`);
 * **`StepEnd`** (rule 11 `EndLoc`, rule 10 `ExitWords`; LV): at the path's last index the end
@@ -34,6 +35,8 @@ open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Checker
 open BeamcProofs.RouteB.CutRank
 open BeamcProofs.CertCheck.CutWalk
+open BeamcProofs.CertCheck.EvalStable (evalC)
+open BeamcProofs.RouteB.Checker.MachInv (wArena)
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
@@ -70,7 +73,8 @@ def MTrace.macro {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} (T : MTr
 target state is `(k, e)`, boundary `k` of `T` after `e` empty steps there. `E k` (a prophecy, like
 `cm` / `ma`, fixed by the caller from the walk) is the number of walk steps at boundary `k` that no
 machine op produces: a fall-through `Edge` pushed by the cut `Label` itself (`segprod.rs` `one_op`
-`Label`), or a later step of a call that pushes several (`OriginAt.inCall`). The state decides the
+`Label`), or a later step of a call that pushes several (`OriginAt.inCall`). At a cut the steps left of the path
+that arrives there come first, then those the path that starts there begins with (`Cut` says where the one ends). The state decides the
 step: below `E k` only an **empty step** (no machine step, no event, a running machine: an exit
 takes no step, `exitFinal_cut`), at `E k` only a **macro step** to the next boundary. So a walk step
 that needs the machine to move never meets an empty step, and one that needs it to stay never meets
@@ -80,23 +84,6 @@ def MTrace.hop {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} (T : MTrac
     Prop :=
   (x.2 < E x.1 ∧ x' = (x.1, x.2 + 1) ∧ evs = [] ∧ (T.st x.1).outcome = .running) ∨
   (x.2 = E x.1 ∧ x'.2 = 0 ∧ T.macro B x.1 evs x'.1)
-
-/-- **The traversal from `k0`** (reviewer B P1 on #1989, round 2): boundary `k` of `T` is reached
-from the boundary `k0` (`B k0`: the cut is a walk boundary) by `i` hops. It binds the traversal
-index `k0` of the prophecies to the trajectory: every predecessor of `k` is a boundary (`B k0` for
-the first, `macro`'s `B k'` after), and `macro` leaves no boundary in between (reviewer B P2). -/
-def MTrace.trav {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} (T : MTrace X mabi)
-    (B : Nat → Prop) (E : Nat → Nat) (k0 : Nat) : Nat → Nat × Nat → Prop
-  | 0, x => x.1 = k0 ∧ B k0
-  | i + 1, x => ∃ xm evs, T.trav B E k0 i xm ∧ T.hop B E xm evs x
-
-/-- **The traversal from the cut point `k0`** (`trav`, with `Cut`: the indices where the machine
-is at a cut point of the activation, a subset of `B`): `k0` is a cut point and none is passed
-after it up to `k`. With empty steps `trav` alone does not fix `k0`, but `k0` is the last cut
-point at or before `k`, so it is unique (reviewer B P1 / P2 on #1989). -/
-def MTrace.Trav {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} (T : MTrace X mabi)
-    (B Cut : Nat → Prop) (E : Nat → Nat) (k0 i : Nat) (k : Nat × Nat) : Prop :=
-  T.trav B E k0 i k ∧ Cut k0 ∧ ∀ j, k0 < j → j ≤ k.1 → ¬ Cut j
 
 /-- **A call that returns** (LV / P4 12-21, the pause–resume of the activation): from the boundary
 `x` (at its macro step, `x.2 = E x.1`) the machine runs a callee and first comes back to the call's
@@ -118,17 +105,93 @@ def MTrace.astep {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} (T : MTr
   T.hop B E x evs x' ∨ ∃ kr, T.Returns B E x kr ∧ x' = (kr, 0) ∧ evs = T.evs x.1 (kr - x.1)
 
 /-- **The activation's traversal from the cut point `k0`** (LV / P4 12-21, replaces `Trav` for
-`cutChecked`; lead ruling 15:35 on #2100): `i` steps of the activation from `k0`, a macro hop
+`cutChecked`; lead ruling 15:35 on #2100): `i` steps of the activation from `k0`, a hop
 passing no cut point, or a call with its return (`Returns`: the callee's run lies in between;
-`B` / `Cut` are this activation's boundaries and cut points, and no callee state is either). The prophecies `cm k0` / `ma k0` stay the caller's across the call. -/
+`B` / `Cut` are this activation's boundaries and cut points, and no callee state is either).
+**A cut point is a position** `(k, e)`, not a boundary (P4 / Fable / LV 12-22): the machine is at the cut and the `e` empty
+steps of the path that arrived there are done. So after a fall-through into a cut `Label`, a `Jcc` to one, or a call
+returning just before one, the path still takes its `End Edge` at `(k, 0)` and ends at the cut point `(k, 1)`; after a `Jmp`
+to one, or from a cut `Label` straight into the next, the `End Edge` is the macro step and the cut point is `(k, 0)`; and a path
+may begin with empty steps of its own (a stub's `Jcc` right after the `Label`), up to `(k, E k)`. The prophecies `cm k0` / `ma k0` stay the caller's across the call. -/
 inductive MTrace.ATrav {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} (T : MTrace X mabi)
-    (B Cut : Nat → Prop) (E : Nat → Nat) (k0 : Nat) : Nat → Nat × Nat → Prop
-  | start {x : Nat × Nat} : x.1 = k0 → Cut k0 → B k0 → MTrace.ATrav T B Cut E k0 0 x
+    (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (k0 : Nat) : Nat → Nat × Nat → Prop
+  | start {x : Nat × Nat} : x.1 = k0 → Cut x → B k0 → MTrace.ATrav T B Cut E k0 0 x
   | hop {i : Nat} {x x' : Nat × Nat} {evs : List (semOf X mabi).Ev} :
-      MTrace.ATrav T B Cut E k0 i x → T.hop B E x evs x' → (x.1 < x'.1 → ¬ Cut x'.1) →
+      MTrace.ATrav T B Cut E k0 i x → T.hop B E x evs x' → ¬ Cut x' →
       MTrace.ATrav T B Cut E k0 (i + 1) x'
   | call {i kr : Nat} {x : Nat × Nat} :
-      MTrace.ATrav T B Cut E k0 i x → T.Returns B E x kr → MTrace.ATrav T B Cut E k0 (i + 1) (kr, 0)
+      MTrace.ATrav T B Cut E k0 i x → T.Returns B E x kr → ¬ Cut (kr, 0) →
+      MTrace.ATrav T B Cut E k0 (i + 1) (kr, 0)
+
+/-- **Where a traversal is**: at its start's boundary, or past it, with no cut point after the start up to where it is. -/
+theorem MTrace.ATrav.shape {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {T : MTrace X mabi}
+    {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} (hCB : ∀ x, Cut x → B x.1 ∧ x.2 ≤ E x.1)
+    (callee : ∀ x kr, T.Returns B E x kr → ∀ j e, x.1 < j → j < kr → ¬ Cut (j, e)) {k0 i : Nat} {x : Nat × Nat}
+    (h : T.ATrav B Cut E k0 i x) :
+    ∃ a, Cut (k0, a) ∧ ((x.1 = k0 ∧ a ≤ x.2) ∨
+      (k0 < x.1 ∧ (∀ j e, k0 < j → j < x.1 → ¬ Cut (j, e)) ∧ ∀ e ≤ x.2, ¬ Cut (x.1, e))) := by
+  induction h with
+  | @start x h1 hc _ => subst h1; exact ⟨x.2, hc, .inl ⟨rfl, Nat.le_refl _⟩⟩
+  | @hop i x x' evs _ hs hw ih =>
+    obtain ⟨a, hc, ih⟩ := ih
+    refine ⟨a, hc, ?_⟩
+    rcases hs with ⟨lt, rfl, -, -⟩ | ⟨he, h0, hlt, -, none, -⟩
+    · rcases ih with ⟨h1, h2⟩ | ⟨h1, h2, h3⟩
+      · exact .inl ⟨h1, Nat.le_succ_of_le h2⟩
+      · refine .inr ⟨h1, h2, fun e he => ?_⟩
+        rcases Nat.lt_or_eq_of_le he with h | h
+        · exact h3 e (Nat.le_of_lt_succ h)
+        · have h' : e = x.2 + 1 := h
+          subst h'; exact hw
+    · refine .inr ⟨?_, fun j e h1 h2 hj => ?_, fun e he' => ?_⟩
+      · rcases ih with ⟨h1, -⟩ | ⟨h1, -⟩ <;> omega
+      · rcases Nat.lt_trichotomy j x.1 with h | h | h
+        · rcases ih with ⟨h3, -⟩ | ⟨-, h3, -⟩
+          · omega
+          · exact h3 j e h1 h hj
+        · subst h
+          rcases ih with ⟨h3, -⟩ | ⟨-, -, h3⟩
+          · omega
+          · exact h3 e (by rw [he]; exact (hCB _ hj).2) hj
+        · exact none j h h2 (hCB _ hj).1
+      · obtain rfl : e = 0 := by omega
+        rw [← h0]; exact hw
+  | @call i kr x _ hr hw ih =>
+    obtain ⟨a, hc, ih⟩ := ih
+    have he : x.2 = E x.1 := hr.1
+    have hlt : x.1 + 1 < kr := hr.2.1
+    refine ⟨a, hc, .inr ⟨?_, fun j e h1 h2 hj => ?_, fun e he' => ?_⟩⟩
+    · show k0 < kr
+      rcases ih with ⟨h1, -⟩ | ⟨h1, -⟩ <;> omega
+    · rcases Nat.lt_trichotomy j x.1 with h | h | h
+      · rcases ih with ⟨h3, -⟩ | ⟨-, h3, -⟩
+        · omega
+        · exact h3 j e h1 h hj
+      · subst h
+        rcases ih with ⟨h3, -⟩ | ⟨-, -, h3⟩
+        · omega
+        · exact h3 e (by rw [he]; exact (hCB _ hj).2) hj
+      · exact callee _ _ hr j e h h2 hj
+    · have h' : e ≤ 0 := he'
+      obtain rfl : e = 0 := by omega
+      exact hw
+
+/-- **The traversal's start is determined by the position** (reviewer B on #1989; Fable 12-22), when no callee state
+is a cut point of the activation. -/
+theorem MTrace.ATrav.unique {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {T : MTrace X mabi}
+    {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} (hCB : ∀ x, Cut x → B x.1 ∧ x.2 ≤ E x.1)
+    (callee : ∀ x kr, T.Returns B E x kr → ∀ j e, x.1 < j → j < kr → ¬ Cut (j, e)) {k0 k0' i i' : Nat}
+    {x : Nat × Nat} (h : T.ATrav B Cut E k0 i x) (h' : T.ATrav B Cut E k0' i' x) : k0 = k0' := by
+  obtain ⟨a, hc, h⟩ := h.shape hCB callee
+  obtain ⟨a', hc', h'⟩ := h'.shape hCB callee
+  rcases h with ⟨h1, h2⟩ | ⟨h1, h2, h3⟩ <;> rcases h' with ⟨h1', h2'⟩ | ⟨h1', h2', h3'⟩
+  · exact h1.symm.trans h1'
+  · exact absurd (h1 ▸ hc) (h3' a h2)
+  · exact absurd (h1' ▸ hc') (h3 a' h2')
+  · rcases Nat.lt_trichotomy k0 k0' with h | h | h
+    · exact absurd hc' (h2 _ _ h h1')
+    · exact h
+    · exact absurd hc (h2' _ _ h h1)
 
 /-- **The fixed-trace semantics**: the lowered source against the walk boundaries of `T`. -/
 def semOfTrace (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X mabi)
@@ -142,25 +205,32 @@ def semOfTrace (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrac
   erase_nil := (semOf X mabi).erase_nil
   erase_append := (semOf X mabi).erase_append
 
+/-- **The machine is some signal fetches ahead of the source** (CUT-WORLD-AHEAD), at the cut's runtime and program. -/
+abbrev AheadX (X : CutCtx World) (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) : Prop :=
+  BeamcProofs.CertCheck.WorldAhead.Ahead X.runtime X.arch X.prog σs σt
+
 /-- **The cut hop's `Checked` instance** on the trajectory `T` with its prophecies `cm` / `ma`
 (the run's `cmOf` / `memAtOf`, fixed by the caller: lead ruling 12-19 14:09), indexed by the
 traversal and the path: `cm k0 pi` / `ma k0 pi` are the memories of the traversal of path `pi` that
 starts at boundary `k0` of `T` (a path is traversed once per loop iteration, each time from a
 different memory; reviewer B P1 on #1989). The walk's `Inv` binds `k0` with the entry CSRs and the
-pin (`inv_step` keeps all three), and ties it to `T`: the current boundary is `i` macro steps from
-`k0` (`MTrace.trav`, reviewer B's second P1), so `k0` is the start of this traversal. -/
+pin (`inv_step` keeps all three), and ties it to `T`: the current position is `i` steps of the activation from
+`k0` (`MTrace.ATrav`, reviewer B's second P1), so `k0` is the start of this traversal.
+A cut's contract holds at a cut point only (`Cut k`: the path that arrived there is over).
+Every index but the exit also relates the two sides' worlds (`AheadX`, CUT-WORLD-AHEAD; `CutContract` does not say it). -/
 def cutChecked (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (paths : List CPath)
-    (M : Nat) (cutRank : Nat → Nat) (T : MTrace X mabi) (B Cut : Nat → Prop) (E : Nat → Nat) (W : SegCalls)
+    (M : Nat) (cutRank : Nat → Nat) (T : MTrace X mabi) (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (W : SegCalls)
     (cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
     (ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
-    (pw : Nat → Std.Usize → Nat → Option (BitVec 64))
+    (pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets)
     (Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop) :
     Checked (semOfTrace X mabi T B E) where
   paths := paths
   cutRank := cutRank
   M := M
-  Contract c σs k := ∃ entryCsr pin, CutContract X entryCsr pin c σs (T.st k.1)
-  Inv c π i σs k := ∃ k0 entryCsr pin, T.ATrav B Cut E k0 i k ∧ Inv X entryCsr pin (cm k0) (ma k0) (pw k0) W c π i σs (T.st k.1)
+  Contract c σs k := Cut k ∧ ∃ entryCsr pin, CutContract X entryCsr pin c σs (T.st k.1) ∧ AheadX X σs (T.st k.1)
+  Inv c π i σs k := ∃ k0 entryCsr pin, T.ATrav B Cut E k0 i k ∧ Inv X entryCsr pin (cm k0) (ma k0) (pw k0) W c π i σs (T.st k.1) ∧
+    AheadX X σs (T.st k.1)
   Exit σs k := Exit σs (T.st k.1)
 
 /-- `CutCompose.StepOb`, for the cut hop's `Checked` instance (stated here to keep this file
@@ -179,43 +249,78 @@ abbrev RunAt (X : CutCtx World) (c : Nat) (π' : Nat → Nat) (i : Nat) (pi ci :
     (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64) (tr : List (Nat × Nat)) : Prop :=
   InvPath X c π' (i + 1) pi ci ar0 w0 tr
 
+/-- **The arm the walk takes is the machine's** (reviewer B, 12-22): at walk state `y` whose next choice
+is `ch`, the step's condition, read in the machine's state `σt`, has the polarity `ch` names (`next_event`:
+`0` takes a branch / passes a `Float`'s failure test, `1` the other way). The condition is the segment's
+own node, evaluated as `StepPrem.eff` evaluates the step's writes: under every coherent valuation of the
+activation. A step with no condition asks nothing. -/
+def ArmTaken (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
+    (σt : BeamcProofs.Sim.MachEv.State World) (s : opt_verify.seg.Segment) (choices : Slice Std.U32)
+    (y : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
+  ∀ stp ch, s.steps.val[y.2.2.1.step.val]? = some stp → choices.val[y.2.2.1.choice.val]? = some ch →
+    ∀ Zn E ρ φ, BeamcProofs.CertCheck.Coh.Coh Zn (BeamcProofs.SsaSym.W.Reads.ofState σt.m) y.1 y.2.1 E ρ φ →
+      BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms E →
+      (∀ cond th el, stp.kind = .Branch cond th el →
+        evalC (wArena y.1) E ρ (BeamcProofs.SsaSym.W.Reads.ofState σt.m) cond.val =
+          BeamcProofs.Sim.boolWord (decide (ch.val = 0))) ∧
+      (stp.kind = .Float → stp.fails ≠ ssa_sym.sym.NONE →
+        evalC (wArena y.1) E ρ (BeamcProofs.SsaSym.W.Reads.ofState σt.m) stp.fails.val =
+          BeamcProofs.Sim.boolWord (decide (ch.val = 1)))
+
+/-- **Path `p` takes the machine's arm at `i`**: every accepted run with the choices `π` up to `i` and
+`p`'s at `i` is, at walk step `i`, on the machine's arm (`ArmTaken`). `StepHop` gives it for the path it
+finds; `StepSrc` is asked only for such a path (a path listed for the arm not taken has no `InvBody`
+after a branch: neither its position nor its literal is the machine's). -/
+def OnArm (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat) (π : Nat → Nat)
+    (i : Nat) (p : CPath) (σt : BeamcProofs.Sim.MachEv.State World) : Prop :=
+  ∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
+    ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits,
+      TgtAt X pi ci ar0 w0 i y psT lits → y.2.2.2.2 = true →
+      ArmTaken X entryCsr pin σt X.segs.val[ci.val]
+        (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+
 /-- **`StepHop`** (named premise; segprod / E2, owners V2 / L1): a target step from `Inv` at
 `(c, π, i)` follows the arm of a listed path `p` extending `(c, π, i)`, and is the machine hop of
-walk step `i` of every accepted run with `p`'s choice at `i` (`inv_step`'s `hop`). -/
+walk step `i` of every accepted run with `p`'s choice at `i` (`inv_step`'s `hop`), on the machine's arm
+(`OnArm`). -/
 def StepHop (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X mabi)
-    (B Cut : Nat → Prop) (E : Nat → Nat) (W : SegCalls) (cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
+    (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (W : SegCalls) (cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
     (ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
-    (pw : Nat → Std.Usize → Nat → Option (BitVec 64)) (paths : List CPath) : Prop :=
+    (pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (paths : List CPath) : Prop :=
   ∀ k0 entryCsr pin c π i σs k ev k', T.ATrav B Cut E k0 i k → Inv X entryCsr pin (cm k0) (ma k0) (pw k0) W c π i σs (T.st k.1) →
     (∃ p ∈ paths, Extends p c π i) →
     (semOfTrace X mabi T B E).tgtStep k ev k' →
     ∃ p ∈ paths, Extends p c π i ∧
       -- no cut point is passed before the path's end (SEGPROD: a cut label ends a segment)
-      (i + 1 < p.shape.len → k.1 < k'.1 → ¬ Cut k'.1) ∧
+      (i + 1 < p.shape.len → ¬ Cut k') ∧
+      OnArm X entryCsr pin c π i p (T.st k.1) ∧
       ∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
         ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
           y psT lits y',
         TgtAt X pi ci ar0 w0 i y psT lits → BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
           (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
-        BeamcProofs.CertCheck.Walk.Facts y'.1 → ∀ Zn, Hop X W ci (T.st k.1) (T.st k'.1) Zn lits psT (cm k0 pi) (ma k0 pi) X.segs.val[ci.val]
+        BeamcProofs.CertCheck.Walk.Facts y'.1 → ∀ Zn, Hop X W ci (T.st k.1) (T.st k'.1) Zn psT.lits psT (cm k0 pi) (ma k0 pi) X.segs.val[ci.val]
           (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y'
 
 /-- **`StepSrc`** (named premise; rules 6 / 8 / 9, owners P1 / P2 / B3, composition LV): for the
-path `p` the target step follows, the src state `σs'` and events: they erase to the target's, the
+path `p` the target step follows (`OnArm`), the src state `σs'` and events: they erase to the target's, the
 src moves as `p.shape.src i` says, a silent walk step leaves it in place and an event restart lands
-in `InvBody` (`inv_step`'s `silent` / `event`). -/
+in `InvBody` (`inv_step`'s `silent` / `event`). The two sides' worlds stay related (`AheadX`): a step here may be
+a whole call with its return (`MTrace.astep`), and then the relation after it is a premise the whole program hands
+back from its `Stack` (Fable 12-22). -/
 def StepSrc (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X mabi)
-    (B Cut : Nat → Prop) (E : Nat → Nat) (W : SegCalls) (cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
+    (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) (W : SegCalls) (cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
     (ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
-    (pw : Nat → Std.Usize → Nat → Option (BitVec 64)) (paths : List CPath)
+    (pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (paths : List CPath)
     (Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop) : Prop :=
   ∀ k0 entryCsr pin c π i σs k ev k' (p : CPath), T.ATrav B Cut E k0 i k →
     Inv X entryCsr pin (cm k0) (ma k0) (pw k0) W c π i σs (T.st k.1) → p ∈ paths →
-    Extends p c π i → (semOfTrace X mabi T B E).tgtStep k ev k' →
+    Extends p c π i → OnArm X entryCsr pin c π i p (T.st k.1) → AheadX X σs (T.st k.1) →
+    (semOfTrace X mabi T B E).tgtStep k ev k' →
     ∃ σs' evs, (semOfTrace X mabi T B E).erase evs = (semOfTrace X mabi T B E).erase ev ∧
       (if p.shape.src i then (semOfTrace X mabi T B E).SrcPlus σs evs σs'
        else σs' = σs ∧ evs = []) ∧
-      (i + 1 < p.shape.len →
+      (i + 1 < p.shape.len → AheadX X σs' (T.st k'.1) ∧
         (∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
           ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
             y psT lits y',
@@ -226,23 +331,24 @@ def StepSrc (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
           ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
             y psT lits ar st cur ev' ps' ar2 st2 cur2,
           TgtAt X pi ci ar0 w0 i y psT lits →
-          InvBody X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs (T.st k.1) pi ci ar0 w0 y psT lits →
+          InvBody X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs (T.st k.1) pi ci ar0 w0 y psT →
           BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
             (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, ev', false) →
           certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev' =
             ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
           BeamcProofs.CertCheck.Walk.Facts ar2 →
           InvBody X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs' (T.st k'.1) pi ci ar0 w0
-            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' lits)) ∧
+            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')) ∧
       (¬ i + 1 < p.shape.len →
-        (∃ entryCsr' pin', CutContract X entryCsr' pin' p.shape.endCut σs' (T.st k'.1)) ∨
+        (Cut k' ∧ ∃ entryCsr' pin', CutContract X entryCsr' pin' p.shape.endCut σs' (T.st k'.1) ∧
+            AheadX X σs' (T.st k'.1)) ∨
         Exit σs' (T.st k'.1))
 
 /-- `Inv` at `i` reads the choices before `i` only. -/
 theorem inv_congr {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → Nat → Option (BitVec 64)} {W : SegCalls} {π π' : Nat → Nat} {i : Nat} {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {π π' : Nat → Nat} {i : Nat} {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
     (h : Inv X entryCsr pin cm ma pw W c π i σs σt) (same : ∀ j < i, π' j = π j) :
     Inv X entryCsr pin cm ma pw W c π' i σs σt := by
   intro pi ci ar0 w0 tr hci hacc htr hlt hpre
@@ -250,31 +356,31 @@ theorem inv_congr {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
 
 /-- **step_glue**: the step obligation of the cut hop from its three sources and `inv_step`. -/
 theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths : List CPath}
-    {M : Nat} {cutRank : Nat → Nat} {T : MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat} {W : SegCalls}
+    {M : Nat} {cutRank : Nat → Nat} {T : MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : SegCalls}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Nat → Std.Usize → Nat → Option (BitVec 64)}
+    {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
-    (gcG : GcGrows) (pfI : PendFreeIter X) (hCB : ∀ j, Cut j → B j) (hop : StepHop X mabi T B Cut E W cm ma pw paths)
+    (gcG : GcGrows) (pfI : PendFreeIter X) (hCB : ∀ x, Cut x → B x.1 ∧ x.2 ≤ E x.1) (hop : StepHop X mabi T B Cut E W cm ma pw paths)
     (src : StepSrc X mabi T B Cut E W cm ma pw paths Exit) :
     StepOb (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw Exit) := by
-  rintro c π i σs k ev k' ⟨k0, eC, pin, htv, hI⟩ hex hstep
-  obtain ⟨p, hp, hext, hnc, hhop⟩ := hop k0 eC pin c π i σs k ev k' htv hI hex hstep
-  obtain ⟨σs', evs, her, hsrc, hnext, hend⟩ := src k0 eC pin c π i σs k ev k' p htv hI hp hext hstep
+  rintro c π i σs k ev k' ⟨k0, eC, pin, htv, hI, hA⟩ hex hstep
+  obtain ⟨p, hp, hext, hnc, harm, hhop⟩ := hop k0 eC pin c π i σs k ev k' htv hI hex hstep
+  obtain ⟨σs', evs, her, hsrc, hnext, hend⟩ := src k0 eC pin c π i σs k ev k' p htv hI hp hext harm hA hstep
   refine ⟨p, hp, hext, σs', evs, her, hsrc, ?_⟩
   by_cases hlt : i + 1 < p.shape.len
   · rw [if_pos hlt]
-    obtain ⟨sil, evt⟩ := hnext hlt
+    obtain ⟨hA', sil, evt⟩ := hnext hlt
     have hI' : Inv X eC pin (cm k0) (ma k0) (pw k0) W c (push π i (p.choice i)) i σs (T.st k.1) :=
       inv_congr hI (fun j hj => by unfold push; rw [if_neg (by omega)])
     have hm : T.astep B E k ev k' := hstep
-    refine ⟨k0, eC, pin, ?_, inv_step hI' gcG pfI hhop sil evt⟩
+    refine ⟨k0, eC, pin, ?_, inv_step hI' gcG pfI hhop sil evt, hA'⟩
     rcases hm with hm | ⟨kr, hr, rfl, -⟩
     · exact .hop htv hm (hnc hlt)
-    · exact .call htv hr
+    · exact .call htv hr (hnc hlt)
   · rw [if_neg hlt]
-    rcases hend hlt with ⟨e, q, hc⟩ | hx
-    · exact .inl ⟨e, q, hc⟩
+    rcases hend hlt with ⟨he, e, q, hc⟩ | hx
+    · exact .inl ⟨he, e, q, hc⟩
     · exact .inr hx
 
 end BeamcProofs.CertCheck.CutChecked
