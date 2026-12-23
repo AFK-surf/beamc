@@ -222,7 +222,7 @@ theorem codeStatic_of_progStruct (h : ProgStruct low mach) (hin : ProgIn mach P)
     (len : low.functions.val.length = mach.functions.val.length)
     (small : mach.functions.val.length ≤ 2 ^ 32 - 25)
     (roots : ∀ g k, P.stackRoots g k = machStackRoots Arch.x86.csrs mach g k)
-    (params : ∀ g, P.nparams g ≤ 256) (xret : P.funcAt P.xret = none)
+    (xret : P.funcAt P.xret = none)
     (env : ∀ g, (P.consts g).logicFlags = true ∧ (P.consts g).shiftFlags = true) :
     ∃ dep fl, CodeStatic P (abiTable (W := World) Arch.x86 reservedThunk unpack exportOf) dep fl := by
   obtain ⟨dep, hd, up, callRt, spStore⟩ := h.depthTable hin
@@ -243,8 +243,7 @@ theorem codeStatic_of_progStruct (h : ProgStruct low mach) (hin : ProgIn mach P)
         pushRoots := fun g k hk => ?_
         rowRoots := fun g k c hc hcol => ?_
         noPoll := noPoll_abiTable (h.noWait hin)
-        tail := fun g k r hop => ?_
-        params := params }
+        tail := fun g k r hop => ?_ }
     · have := h.frameless hin g ops k op hf h0 hk
       cases op <;> first | exact this | trivial
     · rcases hk with ⟨f, n, hop, -⟩ | ⟨r, n, hop⟩

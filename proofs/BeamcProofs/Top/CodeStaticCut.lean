@@ -7,8 +7,8 @@ import BeamcProofs.Top.ProgCheckedStrict
 
 `RunGuard.CodeStatic`, the static facts of the code that `guardRuns_of_walk` takes, from an accepted
 `check_program_cut` on x86-64 (`CodeStaticOf.codeStatic_of_progStruct`), for any program `P` whose
-functions, frames, masks, StackMap rows and parameter counts are the selected program's
-(`Top/NativeInstX86.instX86`'s are, by `rfl`).
+functions, frames, masks and StackMap rows are the selected program's (`InstanceOf`'s fields;
+`Top/NativeInstX86.instX86`'s are, by `rfl`).
 
 Left as premises: at most `2 ^ 32 - 25` functions (`NativeOpFactsX86Cert.verify_certified_nfuncs`),
 `beamc_xret` is no function entry (`InstanceOf.xretNotEntry`), and the flags of logic ops and shifts
@@ -71,16 +71,11 @@ theorem codeStatic_of_cut {World : Type} {low : BeamcCore.Mach.lower_rt.LowProgr
     (hframe : ∀ g, P.frameSize g = ((mach.functions.val[g]?).map (·.frame_size.val)).getD 0)
     (hmask : ∀ g, P.savedCsrMask g = ((mach.functions.val[g]?).map (·.saved_csr_mask.val)).getD 0)
     (hroots : ∀ g k, P.stackRoots g k = machStackRoots Arch.x86.csrs mach g k)
-    (hnp : ∀ g, P.nparams g = ((mach.functions.val[g]?).map (·.nparams.val)).getD 0)
     (small : mach.functions.val.length ≤ 2 ^ 32 - 25) (xret : P.funcAt P.xret = none)
     (env : ∀ g, (P.consts g).logicFlags = true ∧ (P.consts g).shiftFlags = true) :
     ∃ dep fl, CodeStatic P (abiTable (W := World) Arch.x86 reservedThunk unpack exportOf) dep fl := by
-  refine BeamcProofs.RouteB.Checker.CodeStaticOf.codeStatic_of_progStruct (progStruct_of_cut h)
-    (progIn_of_fields hfuncs hframe hmask hroots) (funcs_length_of_cut h) small hroots (fun g => ?_)
+  exact BeamcProofs.RouteB.Checker.CodeStaticOf.codeStatic_of_progStruct (progStruct_of_cut h)
+    (progIn_of_fields hfuncs hframe hmask hroots) (funcs_length_of_cut h) small hroots
     xret env
-  rw [hnp]
-  cases e : mach.functions.val[g]? with
-  | none => exact Nat.zero_le _
-  | some fn => exact nparams_le_max_of_cut h g fn e
 
 end BeamcProofs.Top.CodeStaticCut
