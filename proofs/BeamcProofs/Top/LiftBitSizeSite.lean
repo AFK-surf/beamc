@@ -10,8 +10,8 @@ those of a BIF call: the label's trampoline for a nonzero label, the caught call
 edge-free call for label 0 without one.
 
 The fourth case is a call whose operand the lifter's type analysis knows to be a tuple, a bit string or a number
-(`bif_total`): the lifter drops the edge. The call must then return, and that is the premise `TotalSizeReturns`, which
-`LiftTotalSize` reduces to the BIFs whose calls are not yet shown to return.
+(`bif_total`): the lifter drops the edge. The call must then return, and that is the premise `TotalSizeReturns`
+(`LiftTotalSize.total_size_returns`).
 -/
 
 namespace BeamcProofs.Top.LiftBitSizeSite

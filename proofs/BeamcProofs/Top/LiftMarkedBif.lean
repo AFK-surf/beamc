@@ -8,8 +8,8 @@ import BeamcProofs.Top.LiftTypedStep
 name, and the operand register is the source register at that position.
 
 So `LiftTypedStep.MarkedReturns` needs one fact for each BIF name, `CallReturns`: the call does not fail on an operand
-of the type. It holds for every name but `bnot` (`calls_of_rest`), whose call can raise `system_limit`: the lifter is
-to keep its edge. -/
+of the type. It holds for each name of `Operand` (`calls_return`). `bnot` is none of them: at the bignum limit it raises
+`system_limit`, and the lifter keeps its edge. -/
 
 set_option maxHeartbeats 3000000
 
@@ -42,8 +42,7 @@ def Operand (called : String) (arity pos : Nat) (ty : U16) : Prop :=
     ((called = "map_size" ∧ ty = 1#u16) ∨ (called = "tuple_size" ∧ ty = 2#u16) ∨
       ((called = "hd" ∨ called = "tl") ∧ ty = 12#u16) ∨
       ((called = "bit_size" ∨ called = "byte_size") ∧ ty = 16#u16) ∨
-      ((called = "round" ∨ called = "trunc" ∨ called = "ceil" ∨ called = "floor") ∧ ty = 64#u16) ∨
-      (called = "bnot" ∧ ty = 192#u16))) ∨
+      ((called = "round" ∨ called = "trunc" ∨ called = "ceil" ∨ called = "floor") ∧ ty = 64#u16))) ∨
     (arity = 2 ∧ pos = 1 ∧ called = "is_map_key" ∧ ty = 1#u16)
 
 private theorem bytes_erlang : (toStr "erlang").val = beamc_core.utf8Bytes "erlang" := by
@@ -65,7 +64,6 @@ private theorem bytes_trunc : (toStr "trunc").val = beamc_core.utf8Bytes "trunc"
 private theorem bytes_ceil : (toStr "ceil").val = beamc_core.utf8Bytes "ceil" := by first | rfl | decide +kernel
 private theorem bytes_floor : (toStr "floor").val = beamc_core.utf8Bytes "floor" := by
   first | rfl | decide +kernel
-private theorem bytes_bnot : (toStr "bnot").val = beamc_core.utf8Bytes "bnot" := by first | rfl | decide +kernel
 private theorem bytes_is_map_key : (toStr "is_map_key").val = beamc_core.utf8Bytes "is_map_key" := by
   first | rfl | decide +kernel
 
@@ -182,8 +180,8 @@ theorem operand_type {self : FnLift} {input : LiftInput} {imported : beam.BeamAr
         have unary : ∀ {c : U16}, ((called = "map_size" ∧ c = 1#u16) ∨ (called = "tuple_size" ∧ c = 2#u16) ∨
             ((called = "hd" ∨ called = "tl") ∧ c = 12#u16) ∨
             ((called = "bit_size" ∨ called = "byte_size") ∧ c = 16#u16) ∨
-            ((called = "round" ∨ called = "trunc" ∨ called = "ceil" ∨ called = "floor") ∧ c = 64#u16) ∨
-            (called = "bnot" ∧ c = 192#u16)) → Operand called args.val.length (0#usize : Usize).val c :=
+            ((called = "round" ∨ called = "trunc" ∨ called = "ceil" ∨ called = "floor") ∧ c = 64#u16)) →
+            Operand called args.val.length (0#usize : Usize).val c :=
           fun row => .inl ⟨width, rfl, row⟩
         rcases word_test viewIs bytes_map_size run with ⟨is, run⟩ | ⟨_, run⟩
         · rw [ty_map] at run
@@ -205,19 +203,16 @@ theorem operand_type {self : FnLift} {input : LiftInput} {imported : beam.BeamAr
           exact done (unary (.inr (.inr (.inr (.inl ⟨.inr is, rfl⟩))))) (register_operand run)
         rcases word_test viewIs bytes_round run with ⟨is, run⟩ | ⟨_, run⟩
         · rw [ty_number, bind_ok] at run
-          exact done (unary (.inr (.inr (.inr (.inr (.inl ⟨.inl is, rfl⟩)))))) (register_operand run)
+          exact done (unary (.inr (.inr (.inr (.inr ⟨.inl is, rfl⟩))))) (register_operand run)
         rcases word_test viewIs bytes_trunc run with ⟨is, run⟩ | ⟨_, run⟩
         · rw [ty_number, bind_ok] at run
-          exact done (unary (.inr (.inr (.inr (.inr (.inl ⟨.inr (.inl is), rfl⟩)))))) (register_operand run)
+          exact done (unary (.inr (.inr (.inr (.inr ⟨.inr (.inl is), rfl⟩))))) (register_operand run)
         rcases word_test viewIs bytes_ceil run with ⟨is, run⟩ | ⟨_, run⟩
         · rw [ty_number, bind_ok] at run
-          exact done (unary (.inr (.inr (.inr (.inr (.inl ⟨.inr (.inr (.inl is)), rfl⟩)))))) (register_operand run)
+          exact done (unary (.inr (.inr (.inr (.inr ⟨.inr (.inr (.inl is)), rfl⟩))))) (register_operand run)
         rcases word_test viewIs bytes_floor run with ⟨is, run⟩ | ⟨_, run⟩
         · rw [ty_number, bind_ok] at run
-          exact done (unary (.inr (.inr (.inr (.inr (.inl ⟨.inr (.inr (.inr is)), rfl⟩)))))) (register_operand run)
-        rcases word_test viewIs bytes_bnot run with ⟨is, run⟩ | ⟨_, run⟩
-        · rw [ty_int, bind_ok] at run
-          exact done (unary (.inr (.inr (.inr (.inr (.inr ⟨is, rfl⟩)))))) (register_operand run)
+          exact done (unary (.inr (.inr (.inr (.inr ⟨.inr (.inr (.inr is)), rfl⟩))))) (register_operand run)
         cases Result.ok_injective run
       · rw [if_neg one] at run
         by_cases two : Slice.len args = 2#usize
@@ -587,7 +582,7 @@ def CallReturns (runtime : Runtime World) (called : String) : Prop :=
       .failed exc process' trace
 
 /-- **A marked call returns**, from the fact for each name. -/
-theorem marked_returns {runtime : Runtime World} (names : runtime.atomNames = real.link.names)
+theorem marked_of_calls {runtime : Runtime World} (names : runtime.atomNames = real.link.names)
     (calls : ∀ called, CallReturns runtime called) : MarkedReturns runtime real := by
   intro point P F u _ e0 r ty prim srcs dsts fail spot fn covers here _ run _ typeIs fetched process regs values read
     kinds exc process' trace
@@ -600,9 +595,6 @@ theorem marked_returns {runtime : Runtime World} (names : runtime.atomNames = re
   rw [primIs]
   exact calls called m n pos ty point.modAtom process values v (by rw [names]; exact modAt)
     (by rw [names]; exact funAt) operand valueAt (fun k on => kinds k slot v on slotIs readV) exc process' trace
-
-/-- The names whose call is not yet shown to return: `bnot` of an integer at the bignum limit raises. -/
-def openNames : List String := ["bnot"]
 
 private theorem one_value {values : List FullVal} {v : FullVal} (one : values.length = 1)
     (found : values[0]? = some v) : values = [v] := by
@@ -631,13 +623,9 @@ private theorem size_returns {runtime : Runtime World} {m n caller : Nat} {proce
     rw [ran] at failed
     cases failed
 
-/-- **Every marked call but `bnot`'s returns** on an operand of its type, so only the calls of `openNames` are left. -/
-theorem calls_of_rest {runtime : Runtime World} (rest : ∀ called ∈ openNames, CallReturns runtime called) :
-    ∀ called, CallReturns runtime called := by
-  intro called m n pos ty caller process values v modAt funAt operand found kinds
-  by_cases left : called ∈ openNames
-  · exact rest called left m n pos ty caller process values v modAt funAt operand found kinds
-  have noBnot : called ≠ "bnot" := fun is => left (by rw [is]; exact List.mem_singleton.mpr rfl)
+/-- **Every call that the analysis can mark returns** on an operand of its type. -/
+theorem calls_return {runtime : Runtime World} (called : String) : CallReturns runtime called := by
+  intro m n pos ty caller process values v modAt funAt operand found kinds
   rcases operand with ⟨one, posIs, row⟩ | ⟨two, posIs, is, tyIs⟩
   swap
   · -- `is_map_key`
@@ -662,7 +650,7 @@ theorem calls_of_rest {runtime : Runtime World} (rest : ∀ called ∈ openNames
   rw [posIs] at found
   have valuesIs := one_value one found
   rw [valuesIs, List.length_singleton]
-  rcases row with ⟨is, tyIs⟩ | ⟨is, tyIs⟩ | ⟨is, tyIs⟩ | ⟨is, tyIs⟩ | ⟨is, tyIs⟩ | ⟨is, _⟩
+  rcases row with ⟨is, tyIs⟩ | ⟨is, tyIs⟩ | ⟨is, tyIs⟩ | ⟨is, tyIs⟩ | ⟨is, tyIs⟩
   · -- `map_size`
     rw [is] at funAt ⊢
     rw [tyIs] at kinds
@@ -757,6 +745,9 @@ theorem calls_of_rest {runtime : Runtime World} (rest : ∀ called ∈ openNames
       simp [pureBifByName, pureUnaryByName]
     · exact rounding .ceil (by rw [is]; simp [pureTypedByName]) (.inr (.inl rfl))
     · exact rounding .floor (by rw [is]; simp [pureTypedByName]) (.inr (.inr rfl))
-  · exact absurd is noBnot
+
+/-- **A marked call returns.** -/
+theorem marked_returns {runtime : Runtime World} (names : runtime.atomNames = real.link.names) :
+    MarkedReturns runtime real := marked_of_calls names calls_return
 
 end BeamcProofs.Top.LiftMarkedBif

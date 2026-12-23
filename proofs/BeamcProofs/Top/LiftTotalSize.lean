@@ -7,8 +7,7 @@ import BeamcProofs.Top.LiftMarkedBif
 fail. The placement and the typed registers of the source (`LiftTypedStep.typed_reachable`) speak of one row
 (`Spot.row_of`), so the registers have the types the lifter found before it dropped the edge.
 
-`total_size_returns` is `LiftBitSizeSite.TotalSizeReturns` from it, given `CallReturns` for the names of
-`LiftMarkedBif.openNames`. -/
+`total_size_returns` is `LiftBitSizeSite.TotalSizeReturns` from it. -/
 
 set_option maxHeartbeats 3000000
 
@@ -190,14 +189,12 @@ theorem placed_marked (p : PlacedAt runtime core real lifted folded entry s t op
     (fun k slot v on slotIs readV => whole first r.val k ⟨x, typeAt, has k on⟩ (fun none' => none') slot slotIs v
       readV) exc process' trace
 
-/-- **`TotalSizeReturns`**, given that the calls of `openNames` return. -/
-theorem total_size_returns
-    (rest : ∀ {World : Type} (runtime : Runtime World), ∀ called ∈ openNames, CallReturns runtime called) (gc : Bool) :
-    LiftBitSizeSite.TotalSizeReturns gc := by
+/-- **`TotalSizeReturns`.** -/
+theorem total_size_returns (gc : Bool) : LiftBitSizeSite.TotalSizeReturns gc := by
   intro World runtime core _ real lifted folded entry s t instruction p m n src dsts fail x effect is read row total
     exc raised
   have marked : MarkedReturns runtime real :=
-    marked_returns p.setting.atoms.names (calls_of_rest (rest runtime))
+    marked_returns p.setting.atoms.names
   have fetched : folded.fetch s.frame.point = some (.reference (.exec (.callSizeBif m n) [src] dsts fail)) := by
     rw [p.fetched, is]
   have runs := LiftBitSizeSite.runs_as_call fetched read (LiftF0Sites.safe_not_stuck p.safe p.reached)

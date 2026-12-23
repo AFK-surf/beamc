@@ -4,8 +4,7 @@ import BeamcProofs.Top.LiftOpcodeStops
 /-! # The stop cases of `arith` and `binary` (G5)
 
 * `arith_family_stops`: `FamilyStops .arith`;
-* `binary_stops_from_totals` and `binary_stops_of_rest`: `FamilyStops .binary`, from the premises of
-  `LiftFamilyWiring.binary_from_totals` and `binary_of_rest`.
+* `binary_family_stops`: `FamilyStops .binary`.
 
 The opcodes that can end a run have their stop from their site (`OpcodeRuns.stops`), except the float
 instructions (F3), `set_tuple_element` (F4) and the UTF and float reads (F5), which have stop theorems of their own.
@@ -96,9 +95,7 @@ theorem binary_stops_from_totals (totals : ∀ gc, LiftBitSizeSite.TotalSizeRetu
   · exact LiftBitPositionSites.start_match4_opcode.stops (.inr (.inl rfl))
   · exact LiftBitCreateSite.create_bin_opcode.stops (.inr (.inl rfl))
 
-/-- **`FamilyStops .binary`**, given that a marked call of each name of `openNames` returns. -/
-theorem binary_stops_of_rest (rest : ∀ {World : Type} (runtime : Runtime World), ∀ called ∈ LiftMarkedBif.openNames,
-    LiftMarkedBif.CallReturns runtime called) : FamilyStops .binary :=
-  binary_stops_from_totals (LiftTotalSize.total_size_returns rest)
+/-- **`FamilyStops .binary`.** -/
+theorem binary_family_stops : FamilyStops .binary := binary_stops_from_totals LiftTotalSize.total_size_returns
 
 end BeamcProofs.Top.LiftFamilyStops
