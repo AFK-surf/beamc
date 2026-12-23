@@ -37973,6 +37973,66 @@ def certcheck_mach.path_check.locs_sorted
   (k : BeamcCore.Opt.certfmt.ContractExt) : Result Bool := do
   certcheck_mach.path_check.locs_sorted_loop k true 1#usize
 
+/-- [beamc_core::certcheck_mach::path_check::mean_named]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.mean_named
+  (n : Std.Usize) (mng : BeamcCore.Opt.certfmt.LocMeaning) : Result Bool := do
+  match mng with
+  | BeamcCore.Opt.certfmt.LocMeaning.Val _ ve =>
+    match ve with
+    | BeamcCore.Opt.opt_verify.cut.ValExpr.Val u =>
+      let i ← lift (UScalar.cast .Usize u)
+      ok (i < n)
+    | BeamcCore.Opt.opt_verify.cut.ValExpr.UnboxI64 _ => ok false
+    | BeamcCore.Opt.opt_verify.cut.ValExpr.BoxI64 _ => ok false
+    | BeamcCore.Opt.opt_verify.cut.ValExpr.UnboxF64 _ => ok false
+    | BeamcCore.Opt.opt_verify.cut.ValExpr.BoxF64 _ => ok false
+    | BeamcCore.Opt.opt_verify.cut.ValExpr.Const _ => ok false
+    | BeamcCore.Opt.opt_verify.cut.ValExpr.TupleField _ _ => ok false
+    | BeamcCore.Opt.opt_verify.cut.ValExpr.Pure _ => ok false
+    | BeamcCore.Opt.opt_verify.cut.ValExpr.MatchCtx _ => ok false
+  | BeamcCore.Opt.certfmt.LocMeaning.EntryWord _ => ok true
+
+/-- [beamc_core::certcheck_mach::path_check::locs_named]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.locs_named_loop.body
+  (k : BeamcCore.Opt.certfmt.ContractExt) (n : Std.Usize) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len k.mach_locs
+  if i < i1
+  then
+    if ok1
+    then
+      let (_, lm) ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          (BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning)) k.mach_locs i
+      let ok2 ← certcheck_mach.path_check.mean_named n lm
+      let i2 ← i + 1#usize
+      ok (cont (ok2, i2))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::certcheck_mach::path_check::locs_named]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.locs_named_loop
+  (k : BeamcCore.Opt.certfmt.ContractExt) (n : Std.Usize) (ok1 : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => certcheck_mach.path_check.locs_named_loop.body k n ok2
+      i1)
+    (ok1, i)
+
+/-- [beamc_core::certcheck_mach::path_check::locs_named]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.locs_named
+  (f : BeamcCore.Opt.ssa.SsaFunction) (k : BeamcCore.Opt.certfmt.ContractExt) : Result Bool := do
+  let n := alloc.vec.Vec.len f.val_types
+  certcheck_mach.path_check.locs_named_loop k n true 0#usize
+
 /-- [beamc_core::certcheck_mach::path_check::is_entry_param]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
@@ -60640,28 +60700,44 @@ def certcheck_mach.path_check.check_mach_listed_loop0.body
                   let b2 ← certcheck_mach.path_check.locs_sorted ce
                   if b2
                   then
-                    if i5 = 0#u32
+                    let b3 ←
+                      certcheck_mach.path_check.locs_named
+                        {
+                          id := fi,
+                          mod_atom := i,
+                          fun_atom := i1,
+                          arity := i2,
+                          conv := cc,
+                          param_types := v,
+                          ret_types := v1,
+                          blocks := v2,
+                          val_types := v3
+                        } ce
+                    if b3
                     then
-                      if i4 != 0#u32
+                      if i5 = 0#u32
                       then
-                        let b3 ←
-                          certcheck_mach.path_check.label0_ok
-                            {
-                              id := fi,
-                              mod_atom := i,
-                              fun_atom := i1,
-                              arity := i2,
-                              conv := cc,
-                              param_types := v,
-                              ret_types := v1,
-                              blocks := v2,
-                              val_types := v3
-                            } ce
-                        if b3
-                        then ok code
-                        else ok certcheck.CC_FORMAT
+                        if i4 != 0#u32
+                        then
+                          let b4 ←
+                            certcheck_mach.path_check.label0_ok
+                              {
+                                id := fi,
+                                mod_atom := i,
+                                fun_atom := i1,
+                                arity := i2,
+                                conv := cc,
+                                param_types := v,
+                                ret_types := v1,
+                                blocks := v2,
+                                val_types := v3
+                              } ce
+                          if b4
+                          then ok code
+                          else ok certcheck.CC_FORMAT
+                        else ok code
                       else ok code
-                    else ok code
+                    else ok certcheck.CC_FORMAT
                   else ok certcheck.CC_FORMAT
                 else ok certcheck.CC_STRUCTURE
               else ok certcheck.CC_FORMAT
@@ -60683,28 +60759,44 @@ def certcheck_mach.path_check.check_mach_listed_loop0.body
                 let b2 ← certcheck_mach.path_check.locs_sorted ce
                 if b2
                 then
-                  if i5 = 0#u32
+                  let b3 ←
+                    certcheck_mach.path_check.locs_named
+                      {
+                        id := fi,
+                        mod_atom := i,
+                        fun_atom := i1,
+                        arity := i2,
+                        conv := cc,
+                        param_types := v,
+                        ret_types := v1,
+                        blocks := v2,
+                        val_types := v3
+                      } ce
+                  if b3
                   then
-                    if i4 != 0#u32
+                    if i5 = 0#u32
                     then
-                      let b3 ←
-                        certcheck_mach.path_check.label0_ok
-                          {
-                            id := fi,
-                            mod_atom := i,
-                            fun_atom := i1,
-                            arity := i2,
-                            conv := cc,
-                            param_types := v,
-                            ret_types := v1,
-                            blocks := v2,
-                            val_types := v3
-                          } ce
-                      if b3
-                      then ok code
-                      else ok certcheck.CC_FORMAT
+                      if i4 != 0#u32
+                      then
+                        let b4 ←
+                          certcheck_mach.path_check.label0_ok
+                            {
+                              id := fi,
+                              mod_atom := i,
+                              fun_atom := i1,
+                              arity := i2,
+                              conv := cc,
+                              param_types := v,
+                              ret_types := v1,
+                              blocks := v2,
+                              val_types := v3
+                            } ce
+                        if b4
+                        then ok code
+                        else ok certcheck.CC_FORMAT
+                      else ok code
                     else ok code
-                  else ok code
+                  else ok certcheck.CC_FORMAT
                 else ok certcheck.CC_FORMAT
               else ok certcheck.CC_STRUCTURE
             else ok certcheck.CC_FORMAT
@@ -77132,7 +77224,13 @@ def certcheck_mach.path_check.cut_header_fn_ok
   (f : BeamcCore.Opt.ssa.SsaFunction) (mf : BeamcCore.Mach.mach.PhysMachFunction) : Result Bool := do
   let b ← ssa.FuncId.Insts.CoreCmpPartialEqFuncId.eq mf.id f.id
   if b
-  then ok (mf.arity = f.arity)
+  then
+    if mf.arity = f.arity
+    then
+      let i ← lift (UScalar.cast .Usize mf.nrets)
+      let i1 := alloc.vec.Vec.len f.ret_types
+      ok (i = i1)
+    else ok false
   else ok false
 
 /-- [beamc_core::certcheck_mach::path_check::export_arity_ok]:
