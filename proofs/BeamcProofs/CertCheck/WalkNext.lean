@@ -146,7 +146,7 @@ theorem tgtAt_next {X : CutCtx World} {pi ci : Std.Usize}
     ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) (z : WState),
       Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y z ∧
         Fine z := by
-  obtain ⟨ar', w', hp⟩ := acc
+  obtain ⟨ar', w', hp, -⟩ := acc
   obtain ⟨hpc, hpx, hs, hk, ar4, w1, st, env, rd, lits1, bf, ar3, br, ar5, w2, st3, ps, cur, tend,
     mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, hst, hal, hloop, -, -, -, hbf, hbr, htr, -⟩ :=
     path_valid_start hp
