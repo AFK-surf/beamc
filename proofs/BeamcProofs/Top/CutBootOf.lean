@@ -123,7 +123,8 @@ theorem bootContract_cutCtxOf
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ e eC pin, CutContract (cutCtxOf E p t g d) eC pin e
         (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 ∧
-      ∀ W, BeamcProofs.CertCheck.CutFrame.CutFrame (cutCtxOf E p t g d) W pin e s0 := by
+      (∀ W, BeamcProofs.CertCheck.CutFrame.CutFrame (cutCtxOf E p t g d) W pin e s0) ∧
+      BeamcProofs.CertCheck.CutFrame.CutHeap (cutCtxOf E p t g d).prog pin.view s0 := by
   have hl := hd.listed
   have hc : E.arch.cArgs = BeamcProofs.CertCheck.CutArgLoc.regArgs .LinuxX86_64 := by
     rw [harch]; rfl
@@ -141,10 +142,14 @@ theorem bootContract_cutCtxOf
       rw [hhi, harch]; decide
     · show E.arch.raPush ≤ 8
       rw [harch]; decide
-  obtain ⟨e, -, -, ⟨l, hl', h0⟩, eC, pin, ⟨hsp, hctx⟩, h⟩ := bootContract_ctx (X := cutCtxOf E p t g d) hl rfl init
-    (fcLink_cutCtxOf hd E p t hfc) (entryAbiCtx_cutCtxOf hd E p t ver fits hc) boot hbc safe hrg
-  exact ⟨e, eC, pin, h, fun W => BeamcProofs.CertCheck.CutFrame.cutFrame_entry hl' h0
-    (init.2.2.2.2.2.2.2.1.trans hctx.symm) hsp.symm init.2.2.2.2.1⟩
+  obtain ⟨e, -, -, ⟨l, hl', h0⟩, eC, pin, ⟨hsp, hctx, hview⟩, h⟩ :=
+    bootContract_ctx (X := cutCtxOf E p t g d) hl rfl init (fcLink_cutCtxOf hd E p t hfc)
+      (entryAbiCtx_cutCtxOf hd E p t ver fits hc) boot hbc safe hrg
+  obtain ⟨-, -, -, -, hent, -, -, hcr, -, -, -, -, -, -, -, sep, omem, osep, -⟩ := id init
+  refine ⟨e, eC, pin, h, fun W => BeamcProofs.CertCheck.CutFrame.cutFrame_entry hl' h0 (hcr.trans hctx.symm) hsp.symm
+    hent, ?_⟩
+  rw [hview]
+  exact BeamcProofs.CertCheck.CutFrame.cutHeap_of sep osep omem
 
 /-- **Rule 12 at `X_g`** (x86-64): the boot state of function `g` enters `X_g`'s entry cut
 (`bootContract_cutCtxOf`, on a walk trace `T` that is at `s0` at `k`). -/

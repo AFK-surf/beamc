@@ -16,8 +16,8 @@ both sides enter the callee in the place of the running function: the callee's e
 * `tail_arm`: the clause.
 
 Named premises: `down` (the stack pointer is at the entry's at a tail jump; the cut route's structural check,
-`cert.rs` `TailJmpFunc => !d`, #1933, and `RunFrames.FrInv`), `hrg` (the zones at the callee's entry; CUT-P-ENDS), the
-callee's signature (`sig`: `sigs` is the program's) and its entry's facts (`EntryCut`, `EntryAbiCtx`), and what
+`cert.rs` `TailJmpFunc => !d`, #1933, and `RunFrames.FrInv`), `hrg` (the zones at the callee's entry; CUT-P-ENDS), `heap`
+(its regions there), the callee's signature (`sig`: `sigs` is the program's) and its entry's facts (`EntryCut`, `EntryAbiCtx`), and what
 `TailVals.tail_run` asks of the link (`callee`, `export_`).
 -/
 
@@ -26,7 +26,7 @@ namespace BeamcProofs.RouteB.Checker.TailArm
 open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.CutArgLoc (ctxOffXRegs)
-open BeamcProofs.CertCheck.CutFrame (cutFrame_entry)
+open BeamcProofs.CertCheck.CutFrame (cutFrame_entry cutHeap_of)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.CertCheck.TailVals (argAt entered charge_erase)
@@ -229,7 +229,9 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     (repr : ∀ j (h1 : j < ps.length) (h3 : j < vs.length),
       LaneRepr (MachEv.heapView P.arch P.prog (R.T.st k.1)) ps[j] (argAt c.pB.ri.args.val pin (R.T.st k.1).m j) vs[j])
     (csrs : ∀ r ∈ P.arch.csrs, (R.T.st k.1).m.regs r = eC r)
-    (hrg : EntryRegions (P.X f.val) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg) (R.T.st k'.1).proc.ctxAddr) :
+    (hrg : EntryRegions (P.X f.val) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg) (R.T.st k'.1).proc.ctxAddr)
+    (heap : MachEv.Separated P.arch mabi (R.T.st k'.1) ∧ MachEv.OffSeparated mabi P.prog (R.T.st k'.1) ∧
+      MachEv.OffInMem P.prog (R.T.st k'.1)) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
       (wholeChecked P mabi R (StackR P mabi R row)).Contract (wc (.cut f.val (P.entry f.val))) σs' k' := by
   obtain ⟨hs, hcs, pend⟩ := hs
@@ -246,7 +248,7 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
   obtain ⟨pregs, pmem, ppc, -⟩ := post
   rw [hsi] at hs' pregs pmem
   have pend' := pend_hop nr hRB hop (Nat.le_of_eq (congrArg (fun s => s.frames.length) hs').symm) pend
-  generalize R.T.st k'.1 = s' at hs' hrg hcsr fin ⊢
+  generalize R.T.st k'.1 = s' at hs' hrg heap hcsr fin ⊢
   generalize R.T.st k.1 = σt at *
   have hfn : s'.func = f.val := by rw [hs']
   have hproc : s'.proc = σt.proc := by rw [hs']
@@ -274,7 +276,8 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
       (by rw [x1, x2]; exact repr) (hfn.trans x6.symm) hpc (by rw [x4, x5]; exact safe') (by rw [x1]; exact hrg),
       cutFrame_entry (List.getElem?_eq_getElem ec.lt) (ec.pc _)
         (by rw [x1]; exact ((hregs _ (ck _ (.inr (.inl rfl))).1).trans (hcx.trans hctx)).trans (by rw [hproc])) rfl
-        (by rw [hs'])⟩
+        (by rw [hs']),
+      by rw [x1, x2]; exact cutHeap_of heap.1 heap.2.1 heap.2.2⟩
     ⟨⟨by rw [hs']; exact hrunning, by rw [hproc]; exact noexit⟩, ?_, ?_, by rw [hfn]; exact retChain_of hrt rc⟩
     hcsr pend'⟩
   · show eraseInternalEvents (List.append tr1 tr2) = eraseInternalEvents ([] : Trace)

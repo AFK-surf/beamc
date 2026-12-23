@@ -15,7 +15,7 @@ contract (`TailArm.entered_contract`), and the caller resumes with what `CallRes
 * `call_arm`: the clause.
 
 Named premises besides `TailArm.tail_arm`'s: `rs` (`CallPush.RunSite`: the frames at the call, CALLEE-FRAME-GEO), `sep`
-(the machine is separated at the call) and `resume` (`resume_ok`).
+(the machine is separated at the call), `heap` (its regions at the callee's entry) and `resume` (`resume_ok`).
 -/
 
 namespace BeamcProofs.RouteB.Checker.CallArm
@@ -24,7 +24,7 @@ open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.CallVals (callCont)
 open BeamcProofs.CertCheck.CutArgLoc (ctxOffXRegs)
-open BeamcProofs.CertCheck.CutFrame (cutFrame_entry)
+open BeamcProofs.CertCheck.CutFrame (cutFrame_entry cutHeap_of)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.CertCheck.TailVals (argAt entered)
@@ -189,7 +189,9 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     {cc k0 : Nat} {ch : List Nat} (trav : R.Trav g cc k0 (ch.length - 1) k)
     (resume : ResumeOk P mabi R row ⟨g, cc, ch, eC, pin, k0, k, movePc (R.T.st k.1) c.pos.val,
       callCont σ1 (ds.map (slot (P.X g).entry))⟩)
-    (hrg : EntryRegions (P.X f.val) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg) (R.T.st k'.1).proc.ctxAddr) :
+    (hrg : EntryRegions (P.X f.val) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg) (R.T.st k'.1).proc.ctxAddr)
+    (heap : MachEv.Separated P.arch mabi (R.T.st k'.1) ∧ MachEv.OffSeparated mabi P.prog (R.T.st k'.1) ∧
+      MachEv.OffInMem P.prog (R.T.st k'.1)) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
       (wholeChecked P mabi R (StackR P mabi R row)).Contract (wc (.cut f.val (P.entry f.val))) σs' k' := by
   obtain ⟨hs, hcs, pend⟩ := hs
@@ -207,7 +209,7 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
       callCont σ1 (ds.map (slot (P.X g).entry))⟩ :: ks) k'.1 :=
     pend_call nr hRB hop he hk' (congrArg (fun s => s.frames.length) hsi)
       (Nat.lt_of_lt_of_eq (Nat.lt_succ_self _) (congrArg (fun s => s.frames.length) hs').symm) rfl hg trav rfl pend
-  generalize R.T.st k'.1 = s' at e hs' hrg fin ⊢
+  generalize R.T.st k'.1 = s' at e hs' hrg heap fin ⊢
   generalize hσt : R.T.st k.1 = σt at *
   have hregs : ∀ r, r ∉ P.arch.havoc ∧ r ≠ P.arch.spReg ∧ P.arch.raReg ≠ some r → s'.m.regs r = σt.m.regs r :=
     fun r hr => by rw [hs']; exact post.2.2.1 r hr.1 hr.2.1 hr.2.2
@@ -248,7 +250,8 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
       (by rw [x1, x2]; exact repr) (hfn.trans x6.symm) hpc (by rw [x4, x5]; exact safe') (by rw [x1]; exact hrg),
       cutFrame_entry (List.getElem?_eq_getElem ec.lt) (ec.pc _)
         (by rw [x1]; exact ((hregs _ (ck _ (.inr (.inl rfl)))).trans (hcx.trans hctx)).trans (by rw [hproc])) rfl
-        (by rw [hs'])⟩
+        (by rw [hs']),
+      by rw [x1, x2]; exact cutHeap_of heap.1 heap.2.1 heap.2.2⟩
     ⟨⟨by rw [hs']; exact hrunning, by rw [hproc]; exact noexit⟩, ?_, ?_, ?_⟩ hcsr pend'⟩
   · show eraseInternalEvents (List.append tr1 tr2) = eraseInternalEvents ([] : Trace)
     exact (eraseInternalEvents_append tr1 tr2).trans (by rw [er, er2]; rfl)

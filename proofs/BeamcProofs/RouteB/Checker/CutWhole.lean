@@ -750,11 +750,13 @@ def Stacked (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (ks : List (Kont World)) (σs : State World) (k : Nat × Nat) : Prop :=
   Stack ks σs (R.T.st k.1) ∧ EntryCsr P mabi eC ks ∧ Pend P R ks k.1
 
-/-- **Cut `c` of function `g` on both sides**: the cut's contract, and the machine's frame there, which is a fact of the
-run that the contract does not say and the first step of a path from the cut reads (`CutFrame.tgtPc_start`). -/
+/-- **Cut `c` of function `g` on both sides**: the cut's contract, and two facts of the run that the contract does not
+say and the start of a path from the cut reads: the machine's frame there (`CutFrame.tgtPc_start`), and its heap, with
+the literals in the pinned view (`StartSide.sees`, `off`). -/
 def CutStart (P : WProg World) (g : Nat) (eC : Nat → BitVec 64) (pin : EntryPin) (c : Nat) (σs : State World)
     (σt : MachEv.State World) : Prop :=
-  CutContract (P.X g) eC pin c σs σt ∧ BeamcProofs.CertCheck.CutFrame.CutFrame (P.X g) (P.W g) pin c σt
+  CutContract (P.X g) eC pin c σs σt ∧ BeamcProofs.CertCheck.CutFrame.CutFrame (P.X g) (P.W g) pin c σt ∧
+    BeamcProofs.CertCheck.CutFrame.CutHeap (P.X g).prog pin.view σt
 
 /-- The whole-program `Contract` (`wholeChecked`'s), at the machine state `R.T.st k.1`. -/
 def WContract {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)

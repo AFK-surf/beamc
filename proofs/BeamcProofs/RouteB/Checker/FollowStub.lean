@@ -59,7 +59,8 @@ def StubOps (τ : Traj (edgeW P mabi) s0) : Prop :=
 
 /-- **What every run from the boot state owes** (named premises). -/
 structure RunsOwe (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (s0 : MachEv.State World) : Prop where
-  start : ∀ τ : Traj (edgeW P mabi) s0, StartOwes P τ.st
+  /-- The preamble's reads (START-NODES); of the program, not of a run. -/
+  start : ∀ g, g < P.nfun → ∀ c : Nat, BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c
   steps : ∀ τ : Traj (edgeW P mabi) s0, StubOps τ → StepsOwe (selfRun τ) row
   /-- `ResolverOk.xret`. -/
   xret : ∀ (τ : Traj (edgeW P mabi) s0) i, InLen τ.len (i + 1) → Resolved P τ.st i →
@@ -96,7 +97,7 @@ theorem abs_run (τ : Traj (edgeW P mabi) s0) : ∀ g, g < P.nfun → ∀ i, InL
 
 include S b O in
 theorem runOwes_of (τ : Traj (edgeW P mabi) s0) (so : StubOps τ) : RunOwes row τ where
-  start := O.start τ
+  start := O.start
   steps := O.steps τ so
   abs := abs_run S b τ
   stub := so

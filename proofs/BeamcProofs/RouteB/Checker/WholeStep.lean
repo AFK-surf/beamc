@@ -99,6 +99,9 @@ structure FnStat (P : WProg World) (mabi : MachEv.Abi) (sigs : Sigs) (g : Nat) :
   good : ∀ ci, ci < (P.X g).segs.val.length → BeamcProofs.CertCheck.TgtCover.CutGood (P.X g).segs (P.X g).cert.cut ci
   /-- The checker starts from the producer's last arena. -/
   arP : (P.X g).arP = (P.W g).arF
+  /-- Every contract's locations are sorted. -/
+  sorted : ∀ (c : Nat) (ct : BeamcCore.Opt.certfmt.ContractExt), (P.X g).cert.contracts.val[c]? = some ct →
+    certcheck_mach.path_check.locs_sorted ct = ok true
   /-- Every cut has a segment. -/
   cuts : (P.X g).cert.cut.cuts.val.length ≤ (P.X g).segs.val.length
 
@@ -187,9 +190,13 @@ structure ExitFacts (R : WRun P mabi) (g c k0 : Nat) (π : Nat → Nat) (i : Nat
 structure StepFacts (R : WRun P mabi) (row : MachEv.AbiRow) (g c k0 : Nat) (π : Nat → Nat) (i : Nat) (p : CPath)
     (eC : Nat → BitVec 64) (pin : EntryPin) (ks : List (Kont World)) (σs : State World) (k : Nat × Nat) (ev : Trace)
     (k' : Nat × Nat) : Prop extends ExitFacts R g c k0 π i p eC pin ks σs k k' where
-  /-- At a path's end the heap and the off-heap areas stay apart. -/
+  /-- At a path's end the heap and the off-heap areas stay apart, and the off-heap words are in memory. -/
   sep : P.kind g p i = .plain → ¬ i + 1 < p.shape.len → MachEv.Separated (P.X g).arch (P.X g).mabi (R.T.st k'.1)
   osep : P.kind g p i = .plain → ¬ i + 1 < p.shape.len → MachEv.OffSeparated (P.X g).mabi (P.X g).prog (R.T.st k'.1)
+  omem : P.kind g p i = .plain → ¬ i + 1 < p.shape.len → MachEv.OffInMem (P.X g).prog (R.T.st k'.1)
+  /-- The same at a callee's entry. -/
+  heap : P.kind g p i = .call ∨ P.kind g p i = .tail → MachEv.Separated P.arch mabi (R.T.st k'.1) ∧
+    MachEv.OffSeparated mabi P.prog (R.T.st k'.1) ∧ MachEv.OffInMem P.prog (R.T.st k'.1)
   /-- At a call or a tail call: the context register, and the callee's entry regions. -/
   ctx : P.kind g p i = .call ∨ P.kind g p i = .tail → pin.ctx = (R.T.st k.1).proc.ctxAddr
   regions : P.kind g p i = .call ∨ P.kind g p i = .tail → ∀ f, f < P.nfun → (R.T.st k'.1).func = f →
@@ -262,16 +269,18 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
     · have hl : ¬ i + 1 < p.shape.len := Nat.not_lt.mpr hl
       exact EdgeArm.plain_edge R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared hg
         G.table CL F.link F.lits G.ri G.edge G.fwd S.trace G.segs hop A.stubB trav ep hI hno br hp hx hl hk
-        (by rw [(S.shared g hg).1]; exact A.al8) (A.sep hk hl) (A.osep hk hl) hs.1 hs.2.1
+        (by rw [(S.shared g hg).1]; exact A.al8) (A.sep hk hl) (A.osep hk hl) (A.omem hk hl) hs.1 hs.2.1
         S.ret.nr hs.2.2 (A.own hk)
   · rcases hk with hk | hk
     · exact CallClause.call_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
         S.trace S.ret.nr S.call hg G.table G.segs CL G.call G.edge G.ri G.callees G.room G.args
         (fun ci n cl h => (G.rets ci n cl h).imp fun _ h => ⟨h.1, h.2.1⟩) G.tie hop A.stubB trav ep hI (G.grow i)
         br hp hx hk hs (A.ctx (.inl hk)) (A.site hk) (A.callSep hk) (A.resume hk) (A.regions (.inl hk))
+        (A.heap (.inl hk))
     · exact TailClause.tail_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
         S.trace S.ret.nr S.tail hg G.table G.segs G.fwd CL F.link F.lits G.edge G.ri G.callees G.room G.args hop A.stubB
         trav ep hI hno (G.grow i) br hp hx hk A.al8 hs (A.down hk) (A.ctx (.inr hk)) (A.regions (.inr hk))
+        (A.heap (.inr hk))
   · exact RetClause.ret_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
       S.trace S.ret (fun g hg => ⟨(S.fn g hg).table, (S.fn g hg).segs, (S.fn g hg).fwd⟩) hg CL F.link F.lits G.edge
       G.room G.rets G.mabi S.xret hop A.stubB trav ep hI hno (G.grow i) br hp hx hk A.al8 hs (A.xret hk)

@@ -119,7 +119,7 @@ theorem start_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, hw⟩ := hy
     obtain ⟨rfl, -⟩ := WalkRun.zero hw rfl
     rfl
-  exact BeamcProofs.CertCheck.CutFrame.tgtPc_start h.2 h.1.2.2.2.1 h.1.2.2.2.2.1 (by rw [Sh.1]; exact G.ri)
+  exact BeamcProofs.CertCheck.CutFrame.tgtPc_start h.2.1 h.1.2.2.2.1 h.1.2.2.2.2.1 (by rw [Sh.1]; exact G.ri)
     (by rw [F.prog, F.func]; exact F.code) hci hs (G.table.inv ci hs) hb h0 ha hy0
 
 /-! ## The run -/

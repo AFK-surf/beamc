@@ -12,7 +12,7 @@ event (`EmptyEnd.plain_end`), at the certificate's cut (`EdgeLand.edge_pc`), whi
 block, and the cut's contract holds (`EdgeCut.edge_cut`), in the cut's frame (`EdgeLand.cutFrame_edge`);
 the stack relation is kept (`plain_edge`).
 
-Named premises: `EdgeStat` (the certificate's shape, ABI table); `al8` (HEAP-BUMP-8); `sep`, `osep`;
+Named premises: `EdgeStat` (the certificate's shape, ABI table); `al8` (HEAP-BUMP-8); `sep`, `osep`, `omem`;
 `own` as `stay_next`'s.
 -/
 
@@ -109,6 +109,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
     (al8 : ((R.T.st k.1).m.regs (P.X g).arch.heapReg).toNat % 8 = 0)
     (sep : MachEv.Separated (P.X g).arch (P.X g).mabi (R.T.st k'.1))
     (osep : MachEv.OffSeparated (P.X g).mabi (P.X g).prog (R.T.st k'.1))
+    (omem : MachEv.OffInMem (P.X g).prog (R.T.st k'.1))
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σs (R.T.st k.1))
     (ent : EntryCsr P mabi eC ks) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1)
     (own : k.2 = R.E k.1 → ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s →
@@ -192,7 +193,8 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
       · rw [hk]
         exact fun _ _ h => h
       · exact own he
-    refine ⟨hcut, eC, _, ⟨con, frame⟩, ⟨⟨by rw [hst]; exact run0, by rw [hst]; exact np⟩,
+    refine ⟨hcut, eC, _, ⟨con, frame, BeamcProofs.CertCheck.CutFrame.cutHeap_of sep osep omem⟩,
+      ⟨⟨by rw [hst]; exact run0, by rw [hst]; exact np⟩,
       CalleeRun.stackK_keep sk pk.stack (by rw [hst] <;> rfl) own', ?_, by rw [hst]; exact rc⟩, ent,
       pend_hop nr hRB hop (by rw [hst]) pend⟩
     rw [hst]

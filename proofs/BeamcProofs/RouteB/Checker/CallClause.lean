@@ -237,7 +237,9 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       TgtRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1)
         (R.T.st kr))
     (hrg : ∀ f, f < P.nfun → (R.T.st k'.1).func = f →
-      EntryRegions (P.X f) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg) (R.T.st k'.1).proc.ctxAddr) :
+      EntryRegions (P.X f) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg) (R.T.st k'.1).proc.ctxAddr)
+    (heap : MachEv.Separated P.arch mabi (R.T.st k'.1) ∧ MachEv.OffSeparated mabi P.prog (R.T.st k'.1) ∧
+      MachEv.OffInMem P.prog (R.T.st k'.1)) :
     ∃ h σs' evs, h < P.nfun ∧ (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
       (semW P mabi R).SrcPlus σs evs σs' ∧
       (wholeChecked P mabi R (StackR P mabi R row)).Contract (wc (.cut h (P.entry h))) σs' k' := by
@@ -300,7 +302,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (br he) hfn ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr (rs _ f n at_) (sep _ f n at_) hctx
     (ctx_at hpos H.call hri) run er
     (BeamcProofs.CertCheck.TailVals.charge_erase σ1 1) pk (hstep.trans hex) safe hps hrets tyd one hlen hle repr
-    (by rw [chOf_length]; exact trav) res (hrg _ hf' hfunc)
+    (by rw [chOf_length]; exact trav) res (hrg _ hf' hfunc) heap
   exact ⟨f.val, σs', evs, hf', h1, h2, h3⟩
 
 end BeamcProofs.RouteB.Checker.CallClause

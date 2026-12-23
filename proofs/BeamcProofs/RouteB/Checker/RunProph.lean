@@ -362,8 +362,9 @@ theorem running_zero {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa
   obtain ⟨rfl, -⟩ := WalkRun.zero hw rfl
   rfl
 
-/-- **`StartFacts` of a run with its own prophecies.** Left: what the entry view reads (`sees`), the off-heap words
-(`off`), the contract's locations (`sorted`) and the preamble's reads (`reads`, START-NODES). -/
+/-- **`StartFacts` of a run with its own prophecies.** What the entry view reads (`sees`) and the off-heap words
+(`off`) are the cut's (`CutFrame.CutHeap`), the contract's locations (`sorted`) the acceptance's. Left: the preamble's
+reads (`reads`, START-NODES). -/
 theorem startFacts_run (R : WRun P mabi) {g c k : Nat} {pin : EntryPin}
     (sees : ∀ x w, (P.X g).prog.literals x = some w → pin.view.stable x = some w)
     (off : MachEv.OffInMem (P.X g).prog (R.T.st k))

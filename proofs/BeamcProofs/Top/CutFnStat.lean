@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.CheckMachAll
 import BeamcProofs.CertCheck.ListedCuts
+import BeamcProofs.CertCheck.LocsSorted
 import BeamcProofs.RouteB.Checker.WholeStep
 import BeamcProofs.Top.CutNoTrap
 
@@ -12,6 +13,7 @@ import BeamcProofs.Top.CutNoTrap
 
 * the register roles (`args`, `rets`) and the heap register: `mach::reg_info`'s x86-64 row;
 * `fwd`, `EdgeStat.params`: `check_mach_listed`'s first loop (`ListedCuts`) and `entry_ok`;
+* `sorted`: that loop too (`LocsSorted`);
 * `good`: `check_mach`'s last check, `tgt_cover`;
 * `room`: the arena only grows along `check_mach`, whose last arena did not overflow;
 * `EdgeStat.wf`, `sig`, `callee`: `check_program`'s acceptance of the lowered program.
@@ -343,6 +345,11 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
     mabi := by rw [hX]; rfl
     good := by rw [hX]; exact (BeamcProofs.CertCheck.TgtCover.tgt_cover_sound (checkMach_cover hd.checked)).2
     arP := by rw [hX, harF]; rfl
+    sorted := by
+      rw [hX]
+      intro c ct h
+      obtain ⟨hc, rfl⟩ := List.getElem?_eq_some_iff.mp h
+      exact BeamcProofs.CertCheck.LocsSorted.checkMach_locsSorted hd.listed c hc
     cuts := by
       obtain ⟨-, h, -⟩ := checkMachListed_meta hd.listed
       rw [hX]

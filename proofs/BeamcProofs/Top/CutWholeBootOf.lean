@@ -47,9 +47,9 @@ theorem bootX_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram}
   rw [hPa, hPp] at init
   rw [hPa, hPp, hPr] at boot
   rw [hPr, hPc] at safe
-  obtain ⟨e, eC, pin, h, fr⟩ :=
+  obtain ⟨e, eC, pin, h, fr, hp⟩ :=
     bootContract_cutCtxOf (hd g hg) E p t harch (ver g hg) (fits g hg) init hfc boot safe
-  exact ⟨e, eC, pin, h, fr _⟩
+  exact ⟨e, eC, pin, h, fr _, hp⟩
 
 /-- `CutWholeBootRun.bootRun`'s `hcert`: `certCut` has a record only for the lowered program's
 functions, so `hcert` holds at `nfun = |low.functions|`. -/

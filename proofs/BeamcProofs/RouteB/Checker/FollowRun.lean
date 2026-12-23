@@ -11,7 +11,7 @@ codes are `MacroBounds`' and `EmptySteps`' of `τ`'s own states, the prophecies 
 Premises:
 
 * `S` (`ProgStat`): the program, at any prophecies (`Top/CutProg.progStat_of` gives it at any `RunData`);
-* `RunOwes`: what is asked of the run `selfRun τ`: `start`, the start of every traversal beside the prophecies; `run`,
+* `RunOwes`: what is asked of the run `selfRun τ`: `start`, the preamble's reads (START-NODES); `run`,
   `step`, `left`, `stepW_of`'s and `stepL_of`'s premises; `abs` and `stub`, `RunStat`'s two that are no definition;
 * `Boot`: the boot state, its contract (`CutWholeBoot.BootX`), the relation of the worlds (CUT-WORLD-AHEAD) and one
   returned term (WHOLE-STACK).
@@ -91,22 +91,10 @@ structure StepsOwe (R : WRun P mabi) (row : MachEv.AbiRow) : Prop where
     R.T.hop R.B R.E k ev k' → ∀ p ∈ P.paths g, Extends p c π i → OnArm (P.X g) eC pin c π i p (R.T.st k.1) →
       LeftFacts R g c k0 π i p eC pin ks σs k k'
 
-/-- **What the start of a traversal asks beside the run's prophecies** (`startFacts_run`), at a cut point where the cut's
-contract and frame hold: the entry view reads the literals, the off-heap words are in memory, the contract's locations
-are sorted, and the preamble's reads (START-NODES). -/
-structure StartOwes (P : WProg World) (st : Nat → MachEv.State World) : Prop where
-  sees : ∀ g eC pin c σs k, g < P.nfun → Cut P st k → CutStart P g eC pin c σs (st k) →
-    ∀ x w, (P.X g).prog.literals x = some w → pin.view.stable x = some w
-  off : ∀ g eC pin c σs k, g < P.nfun → Cut P st k → CutStart P g eC pin c σs (st k) →
-    MachEv.OffInMem (P.X g).prog (st k)
-  sorted : ∀ g, g < P.nfun → ∀ (c : Nat) (ct : BeamcCore.Opt.certfmt.ContractExt),
-    (P.X g).cert.contracts.val[c]? = some ct →
-    certcheck_mach.path_check.locs_sorted ct = ok true
-  reads : ∀ g, g < P.nfun → ∀ c : Nat, BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c
-
 /-- **What is asked of the run `τ`.** -/
 structure RunOwes (row : MachEv.AbiRow) (τ : Traj (edgeW P mabi) s0) : Prop where
-  start : StartOwes P τ.st
+  /-- The preamble's reads (START-NODES). -/
+  start : ∀ g, g < P.nfun → ∀ c : Nat, BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c
   steps : StepsOwe (selfRun τ) row
   abs : ∀ g, g < P.nfun → ∀ i, InLen τ.len (i + 1) → ¬ MacroBounds.B P τ.st (i + 1) → AbsorbedAt P τ.st g i
   stub : ∀ m, InLen τ.len m → InStub P τ.st m → ∃ op, opOf P (τ.st m) = some op ∧ StubLike op
@@ -142,11 +130,7 @@ theorem obl_self (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
   refine WholeRun.whole_of R0 (S _ _ _) r (fun x hx => EmptySteps.cutB (P := P) (len := τ.len) x hx) ?_
     (stepW_of R0 (S _ _ _) r h.steps.run h.steps.step) (stepL_of R0 (S _ _ _) r h.steps.runL h.steps.left) ulens hne
   intro g eC pin c σs k hg hk hs
-  have hk' : Cut P τ.st k.1 := by
-    have h' : CutAt P τ.st k := hk
-    exact h'.1
-  exact startFacts_run (baseRun τ) (h.start.sees g eC pin c σs k.1 hg hk' hs)
-    (h.start.off g eC pin c σs k.1 hg hk' hs) (h.start.sorted g hg c) (h.start.reads g hg c)
+  exact startFacts_run (baseRun τ) hs.2.2.1 hs.2.2.2 (((S P.cm P.ma P.pw).fn g hg).sorted c) (h.start g hg c)
 
 /-! ## The boot -/
 
