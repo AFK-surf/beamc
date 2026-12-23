@@ -262,22 +262,23 @@ theorem endOp_at (hpc : TgtPc X W pin ci σt y) (hc : W.C ci y.2.2.1.step.val = 
   plainOp_at hpc hc fun f k h => by
     rcases hop with h1 | ⟨_, h1⟩ <;> (rw [h] at h1; cases h1)
 
-/-- **The words of an end's register locations hold the machine's registers**, in the end checks' valuation `ρ`. -/
-theorem end_regs (R : Reads) {rs : List U8} {xs vals : alloc.vec.Vec U32}
-    (runs : ∀ j (hj : j < xs.val.length), LocRun c.pB rs c.sp c.arA j xs.val[j]) (gr : Grows c.arA W.arF)
+/-- **The words of an end's register locations hold the machine's registers**, in the end checks' valuation `ρ`;
+`sp` is the stack offset the words were read at. -/
+theorem end_regs (R : Reads) {rs : List U8} {sp : I64} {xs vals : alloc.vec.Vec U32}
+    (runs : ∀ j (hj : j < xs.val.length), LocRun c.pB rs sp c.arA j xs.val[j]) (gr : Grows c.arA W.arF)
     (hr : certcheck_mach.resolve_all y.1 y.2.1 (alloc.vec.Vec.deref xs) = ok (vals, arE, stE))
     (ne : ∀ j (hj : j < vals.val.length), vals.val[j] ≠ ssa_sym.sym.NONE) (ia : InArena (y.1, y.2.1))
     (no : W.arF.overflow = false) (pre : W.arF.nodes.val <+: arE.nodes.val)
     {hreg : U32} {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {st4 : certcheck_mach.MState}
     {psS0 : certcheck_mach.path_check.P} (er : EndRead hreg arE stE arS0 st4 psS0) (fa0 : Facts arS0)
     {m : BeamcProofs.Sim.MState} {ρ : Nat → BitVec 64} (ec : EndCoh (AtEntry pin) (Reads.ofState m) arS0 st4 ρ)
-    (hctx : m.regs c.pB.ri.ctx.val = pin.ctx) (hsp : m.regs c.pB.ri.sp.val = pin.sp + c.sp.bv) :
+    (hctx : m.regs c.pB.ri.ctx.val = pin.ctx) (hsp : m.regs c.pB.ri.sp.val = pin.sp + sp.bv) :
     vals.val.length = xs.val.length ∧ ∀ j (hj : j < vals.val.length) (hr : j < rs.length),
       ρ vals.val[j].val = m.regs rs[j].val := by
   obtain ⟨Zn, E0, ρ0, φ0, ⟨hE1, hE2⟩, coh, old⟩ := ec
   have ss := er.step.1
   have faE : Facts arE := BeamcProofs.CertCheck.Walk.facts_back ss fa0
-  obtain ⟨hl, hw⟩ := locs_reg (p := c.pB) (rs := rs) (sp := c.sp) (arP := c.arA) runs hr ne ss fa0.1
+  obtain ⟨hl, hw⟩ := locs_reg (p := c.pB) (rs := rs) (sp := sp) (arP := c.arA) runs hr ne ss fa0.1
     ((gr.1.trans pre).trans ss.1.1) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr no) fa0.2.2.2.1 coh
     ⟨hctx.trans hE1.symm, by rw [hsp, hE2]⟩
   refine ⟨hl, fun j hj hr' => ?_⟩

@@ -10,7 +10,8 @@ Where the machine stands at a `Ret` with the source in the function (no tail BIF
 type (`ret_vals`): the walk's end is the `Return` of the register's word (`RetAt.ret_end_at`, `end_regs`), `exit_ok`
 compared it with the source's node (`PathWords.path_exit`), and the node's lane is the operand's type, which
 `check_function` made the function's result type (`WfTyped`). At most one value: a call has at most one destination
-(`CutWhole.ResTys`, `RetChain`). The consumer is `StepW`'s `.ret` clause (`RetRepr`).
+(`CutWhole.ResTys`, `RetChain`). `exit_vals` is the part a tail resolver's exit shares (`XretVals`). The consumer is
+`StepW`'s `.ret` clause (`RetRepr`).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -99,9 +100,80 @@ theorem walk_exit (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y 
     obtain ⟨arF, wF, h, hF⟩ := hp
     exact ⟨hpx, arS0, psS0, wS0, ts, arE, psE, wE, arF, wF, hs, hwalk, h, hF, hcsr ts rfl⟩
 
+/-- **At a path's `Return` the source returns the values the word `w` represents**, where the walk's end returns nodes
+whose first holds `w` (`hw`, in the end checks' valuation). `one`: at most one result (`RetChain`). -/
+theorem exit_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length) {vals : alloc.vec.Vec U32}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .End stp (.Return vals), false))
+    {entryCsr : Nat → BitVec 64} {pin : EntryPin}
+    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
+    {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
+    (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
+    (nl : ¬ LeftAt X c pi ci ar0 w0 psT.bars.val.length) (fa : Facts y.1)
+    (lk : X.LinkOk) (lf : X.LitFacts)
+    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
+    (lin : ∀ a, EndFacts X.f X.linked a → LitsIn X.linked a)
+    (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
+    (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) {w : BitVec 64}
+    (hw : ∀ (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (st4 : certcheck_mach.MState) (psS0 : certcheck_mach.path_check.P)
+      (ρ : Nat → BitVec 64), y.1.nodes.val <+: ar.nodes.val → EndRead X.abi.heap_reg ar st arS0 st4 psS0 → Facts arS0 →
+      EndCoh (AtEntry pin) (Reads.ofState (seen X W ci σt y).m) arS0 st4 ρ →
+      ∀ h0 : 0 < vals.val.length, ρ vals.val[0].val = w)
+    {sigs : Sigs} (wf : WfTyped sigs X.f) (one : X.f.ret_types.val.length ≤ 1)
+    (csrs : ∀ r ∈ X.arch.csrs, r ∈ ([3, 5, 12] : List Nat) ∧ r ≠ X.arch.retReg) :
+    ∃ (σ1 : State World) (tr : BeamcProofs.Spec.Trace) (vs : List FullVal),
+      ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1 ∧
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = [] ∧ ProcKeep σs σ1 ∧
+      FullSsa.step X.runtime X.code σ1 = returnValues σ1 vs ∧
+      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1 ∧
+      List.Forall₂ (fun t v => BeamcProofs.Sim.LaneRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) t w v)
+        X.f.ret_types.val vs ∧
+      ∀ r ∈ X.arch.csrs, σt.m.regs r = entryCsr r := by
+  obtain ⟨hpx, arS0, psS0, wS0, ts, arE, psE, wE, arF, wF, hs, hwalk, hex, fF, hcsr⟩ :=
+    walk_exit hA ht hpc hsg hi (fun _ _ h => by cases h) (fun _ _ h => by cases h)
+  obtain ⟨npin, Es, arT, σ1, tr, t, st4, E, ρ, envT, run, er1, pk, hstep, safe, frT, finE, preF, sound, ety, er, ev, ec,
+    hm⟩ := path_exit R gcG hA ht hpc hsg hi hb nl fa lk lf stat hs hpx hwalk hex fF (lin _ fF) hreg hret al8
+  cases hm with
+  | @ret ss _ wr =>
+    obtain ⟨svals, den, hrv⟩ := src_return hstep safe sound
+    obtain ⟨b, sb, hsb, -, hety⟩ := ety
+    obtain ⟨us, ss', hterm, hss, ty⟩ : ∃ us ss', sb.term = .Return us ∧ ssa_sym.ssa.TermSym.Return ss = .Return ss' ∧
+        NodesTyped X.f Es (absArena arT) us.val (ss'.val.map (·.val)) := by
+      rcases hety with h | ⟨_, _, _, _, h, -⟩ | ⟨-, h⟩
+      · exact h
+      · cases h
+      · cases h
+    cases hss
+    have tys : List.Forall₂ (TyIs X.f) us.val X.f.ret_types.val := by
+      have h := (wf.2 b sb hsb).2
+      rw [hterm] at h
+      exact h
+    have leT : absArena arT <+: absArena arF := (frT.2 finE.1 (by have := finE.2.1; omega)).trans preF
+    obtain ⟨l1, l2, key⟩ := repr_typed ty tys den leT wr
+    have g0 : Fr arS0 arF := (PathGrows.gt_src_walk _ hwalk).trans (PathGrows.gt_exit_ok _ hex)
+    have fa0 : Facts arS0 := (PathGrows.endFacts_down g0 fF).1
+    have bdF : (absArena arF).length < BeamcProofs.SsaSym.NONE := by
+      simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
+      have := fF.2.1; omega
+    refine ⟨σ1, tr, svals, run, er1, pk, hrv, safe, ?_, fun r hr => ?_⟩
+    swap
+    · obtain ⟨hr3, hne⟩ := csrs r hr
+      rw [← seen_reg (W := W) (ci := ci) (y := y) (σ := σt) hne]
+      exact CsrWords.exit_csrs R gcG ht hpc hsg hi hcsr (.inl ⟨_, rfl⟩) er fa0
+        (BeamcProofs.SsaSym.Ext.ext_prefix (g0.2 fF.1.2.2.1 bdF)) ev hr3
+    obtain ⟨-, -, -, -, preY, -⟩ := src_end_st R gcG ht hs hpc hsg hi
+    refine List.forall₂_iff_get.mpr ⟨l2.symm, fun j h1 h2 => ?_⟩
+    obtain rfl : j = 0 := by omega
+    have h3 : 0 < vals.val.length := by omega
+    have k := key 0 h1 h3 h2
+    rw [hw arS0 st4 psS0 ρ preY er fa0 ec h3] at k
+    exact k
+
 /-- **At the machine's `Ret` the source returns the values the return register represents.** `rets0`: the producer's
-first return register is the architecture's (its register roles, `regs_of`); `one`: at most one result (`RetChain`);
-`pre`: the walk's arena extends the producer's (ON-ARM). -/
+first return register is the architecture's (its register roles, `regs_of`); `pre`: the walk's arena extends the producer's (ON-ARM). -/
 theorem ret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
@@ -134,52 +206,16 @@ theorem ret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         (σt.m.regs X.arch.retReg) v) X.f.ret_types.val vs ∧
       ∀ r ∈ X.arch.csrs, σt.m.regs r = entryCsr r := by
   obtain ⟨xs, vals, rfl, hrw, gr, hres, nn⟩ := ret_end_at hsg I en hc hop hy hi
-  obtain ⟨hpx, arS0, psS0, wS0, ts, arE, psE, wE, arF, wF, hs, hwalk, hex, fF, hcsr⟩ :=
-    walk_exit hA ht hpc hsg hi (fun _ _ h => by cases h) (fun _ _ h => by cases h)
-  obtain ⟨npin, Es, arT, σ1, tr, t, st4, E, ρ, envT, run, er1, pk, hstep, safe, frT, finE, preF, sound, ety, er, ev, ec,
-    hm⟩ := path_exit R gcG hA ht hpc hsg hi hb nl fa lk lf stat hs hpx hwalk hex fF (lin _ fF) hreg hret al8
   obtain ⟨hseen, hctx, hsp⟩ := endOp_at hT hc (.inl hop)
+  refine exit_vals R gcG hA ht hpc hsg hi hb nl fa lk lf stat lin hreg hret al8
+    (fun arS0 st4 psS0 ρ preY er fa0 ec h0 => ?_) wf one csrs
   rw [hseen] at ec
-  cases hm with
-  | @ret ss _ wr =>
-    obtain ⟨svals, den, hrv⟩ := src_return hstep safe sound
-    obtain ⟨b, sb, hsb, -, hety⟩ := ety
-    obtain ⟨us, ss', hterm, hss, ty⟩ : ∃ us ss', sb.term = .Return us ∧ ssa_sym.ssa.TermSym.Return ss = .Return ss' ∧
-        NodesTyped X.f Es (absArena arT) us.val (ss'.val.map (·.val)) := by
-      rcases hety with h | ⟨_, _, _, _, h, -⟩ | ⟨-, h⟩
-      · exact h
-      · cases h
-      · cases h
-    cases hss
-    have tys : List.Forall₂ (TyIs X.f) us.val X.f.ret_types.val := by
-      have h := (wf.2 b sb hsb).2
-      rw [hterm] at h
-      exact h
-    have leT : absArena arT <+: absArena arF := (frT.2 finE.1 (by have := finE.2.1; omega)).trans preF
-    obtain ⟨l1, l2, key⟩ := repr_typed ty tys den leT wr
-    have g0 : Fr arS0 arF := (PathGrows.gt_src_walk _ hwalk).trans (PathGrows.gt_exit_ok _ hex)
-    have fa0 : Facts arS0 := (PathGrows.endFacts_down g0 fF).1
-    have bdF : (absArena arF).length < BeamcProofs.SsaSym.NONE := by
-      simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
-      have := fF.2.1; omega
-    refine ⟨σ1, tr, svals, run, er1, pk, hrv, safe, ?_, fun r hr => ?_⟩
-    swap
-    · obtain ⟨hr3, hne⟩ := csrs r hr
-      rw [← seen_reg (W := W) (ci := ci) (y := y) (σ := σt) hne]
-      exact CsrWords.exit_csrs R gcG ht hpc hsg hi hcsr (.inl ⟨_, rfl⟩) er fa0
-        (BeamcProofs.SsaSym.Ext.ext_prefix (g0.2 fF.1.2.2.1 bdF)) ev hr3
-    obtain ⟨-, runs⟩ := retWords_runs hrw
-    have ia : InArena (y.1, y.2.1) :=
-      (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R gcG ht (.inl hy) fa).1
-    obtain ⟨-, -, -, -, preY, -⟩ := src_end_st R gcG ht hs hpc hsg hi
-    obtain ⟨-, regs⟩ := end_regs R runs gr hres nn ia no (pre.trans preY) er fa0 ec hctx hsp
-    obtain ⟨r, hr, hr'⟩ := rets0
-    obtain ⟨hr0, hr⟩ := List.getElem?_eq_some_iff.mp hr
-    refine List.forall₂_iff_get.mpr ⟨l2.symm, fun j h1 h2 => ?_⟩
-    obtain rfl : j = 0 := by omega
-    have h3 : 0 < vals.val.length := by omega
-    have k := key 0 h1 h3 h2
-    rw [regs 0 h3 hr0, hr, hr'] at k
-    exact k
+  obtain ⟨-, runs⟩ := retWords_runs hrw
+  have ia : InArena (y.1, y.2.1) :=
+    (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R gcG ht (.inl hy) fa).1
+  obtain ⟨-, regs⟩ := end_regs R runs gr hres nn ia no (pre.trans preY) er fa0 ec hctx hsp
+  obtain ⟨r, hr, hr'⟩ := rets0
+  obtain ⟨hr0, hr⟩ := List.getElem?_eq_some_iff.mp hr
+  rw [regs 0 h0 hr0, hr, hr']
 
 end BeamcProofs.CertCheck.RetVals
