@@ -174,21 +174,22 @@ theorem keepsSyms_Ex (A : WArena) (n0 : Nat) (E : WEnv) (ρ : Nat → BitVec 64)
 
 /-- **What a non-collecting walk step keeps of the environment** (LV, CutWalk `Inv` step): the
 value layer's meanings (`valNode`, the global `V`), the heap view, the entry sp / ctx, every
-known CSR word, and the run's constants (`KeepsSyms`). -/
+known CSR word, the run's constants (`KeepsSyms`), and the epoch. -/
 def Keeps (E E' : WEnv) : Prop :=
   E'.valNode = E.valNode ∧ E'.view = E.view ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧
-    (∀ k v, E.csr k = some v → E'.csr k = some v) ∧ KeepsSyms E E'
+    (∀ k v, E.csr k = some v → E'.csr k = some v) ∧ KeepsSyms E E' ∧ E'.epoch = E.epoch
 
 theorem Keeps.refl (E : WEnv) : Keeps E E :=
-  ⟨rfl, rfl, rfl, rfl, fun _ _ h => h, KeepsSyms.refl E⟩
+  ⟨rfl, rfl, rfl, rfl, fun _ _ h => h, KeepsSyms.refl E, rfl⟩
 
 theorem Keeps.trans {E E' E'' : WEnv} (h1 : Keeps E E') (h2 : Keeps E' E'') : Keeps E E'' :=
   ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.1.trans h1.2.2.1, h2.2.2.2.1.trans h1.2.2.2.1,
-    fun k v h => h2.2.2.2.2.1 k v (h1.2.2.2.2.1 k v h), h1.2.2.2.2.2.trans h2.2.2.2.2.2⟩
+    fun k v h => h2.2.2.2.2.1 k v (h1.2.2.2.2.1 k v h),
+    h1.2.2.2.2.2.1.trans h2.2.2.2.2.2.1, h2.2.2.2.2.2.2.trans h1.2.2.2.2.2.2⟩
 
 theorem keeps_Ex (A : WArena) (n0 : Nat) (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState)
     (fv : Nat → BitVec 64) (flv : Nat → FlagState) : Keeps E (Ex A n0 E ρ φ fv flv) :=
-  ⟨rfl, rfl, rfl, rfl, fun k v h => by simp [Ex, h], keepsSyms_Ex A n0 E ρ φ fv flv⟩
+  ⟨rfl, rfl, rfl, rfl, fun k v h => by simp [Ex, h], keepsSyms_Ex A n0 E ρ φ fv flv, rfl⟩
 
 variable {A : WArena} {n0 : Nat} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
   {fv : Nat → BitVec 64} {flv : Nat → FlagState}

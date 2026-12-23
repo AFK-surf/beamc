@@ -4,7 +4,7 @@ import BeamcProofs.Sim.OffKeep
 /-!
 # The walk's zones are the machine's (`ZonesIn`)
 
-The cut walk's invariant carries its zones `Zn` existentially (`CohAtW Zn …`), so a region fact
+The cut walk's invariant carries its zones `Zn` existentially (`CohAtP P Zn …`), so a region fact
 (`RegionFacts`) says a range lies in `Zn` and nothing about the machine's addresses. `ZonesIn abi s
 Zn` ties them: the stack and `ctx` zones are the machine's (`stackZ s`, `ctxZ abi s`), and the
 allocation zone lies in the young generation from some opening heap top `top` up to
@@ -59,6 +59,25 @@ theorem zonesIn_zonesOf {arch : Arch} {abi : Abi} {prog : Prog} {s : State W}
     {htop : s.proc.youngLo.toNat ≤ top} {htop2 : top ≤ (ctxWord abi s .heapLimit).toNat} :
     ZonesIn abi s (zonesOf arch abi prog s sep osep top htop htop2) :=
   ⟨rfl, rfl, top, htop, htop2, fun _ _ h => h⟩
+
+/-- Every word the machine's heap view reads lies in the heap zone of the machine's zones, when the zone reaches
+the heap register: below it in the young generation, or a word of the off-heap / constant area. -/
+theorem heapView_heapZ {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {top : Nat}
+    (hreg : (s.m.regs arch.heapReg).toNat ≤ top) {a : Nat} {x : UInt64}
+    (h : (heapView arch prog s).stable a = some x) : heapZ abi prog s top a 8 := by
+  refine ⟨by omega, ?_⟩
+  simp only [heapView] at h
+  split at h
+  · rename_i hy
+    exact .inl ⟨hy.1, by omega⟩
+  · exact .inr ⟨a, by rw [h]; rfl, le_refl _, le_refl _⟩
+
+/-- **The zones where an epoch opens**: the machine's (`ZonesIn`), and the heap zone has every word the
+machine's heap view reads there. So it covers every object a term of that moment names, which a branch's tag
+or size fact later in the epoch speaks of (BRANCH-FACTS); the walk's environment keeps it (`EpochEnv.zone`). -/
+structure ZonesAt (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (Zn : Zones) : Prop where
+  zin : ZonesIn abi s Zn
+  view : ∀ a x, (heapView arch prog s).stable a = some x → Zn.heap a 8
 
 /-- `ZonesIn` reads the stack bounds, `ctxAddr`, `youngLo` and the `ctx.heap_limit` word only. -/
 theorem ZonesIn.congr {abi : Abi} {s s' : State W} {Zn : Zones} (h : ZonesIn abi s Zn)

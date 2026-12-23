@@ -109,30 +109,52 @@ theorem tgtEvent_bars {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_veri
     peel_bind h
     peel_bind h
     peel_bind h
-    peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, vals⟩ with h0
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vals⟩ with h0
+    obtain ⟨hb3, -⟩ := BeamcProofs.CertCheck.EventBarrier.loop0_ps h0
+    dsimp only at hb3
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩
+    change (Std.bind _ _) = _ at h
+    peel_bind h as prev
     change (Std.bind _ _) = _ at h
     peel_bind h as terms
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨b, ar3, st1, cur1⟩
-    change (if b = true then _ else _) = _ at h
-    split at h
-    · peel_bind h
-      peel_bind h as ⟨st3, l1, gce⟩
-      peel_bind h as v11 with hpush
-      ok_inj h
-      obtain ⟨-, -, -, rfl, -⟩ := h
-      obtain ⟨hb3, -⟩ := BeamcProofs.CertCheck.EventBarrier.loop0_ps h0
-      dsimp only at hb3
-      have hv11 := BeamcProofs.Ssa.push_ok _ _ _ hpush
-      intro bb hb
-      have hm : bb ∈ v11.val := hb
-      rw [hv11, hb3] at hm
+    have fin : ∀ {v11 : alloc.vec.Vec certcheck_mach.path_check.Bar} {e : Std.U32},
+        alloc.vec.Vec.push v3 ({ step, op, imm, args, results := res, epoch := e } :
+          certcheck_mach.path_check.Bar) = ok v11 →
+        ∀ bb ∈ v11.val, bb ∈ ps.bars.val ∨ ∃ step' op' imm' args',
+          certcheck_mach.Ev.Barrier step op imm args = .Barrier step' op' imm' args' ∧ bb.step = step' := by
+      intro v11 e hpush bb hm
+      rw [BeamcProofs.Ssa.push_ok _ _ _ hpush, hb3] at hm
       rcases List.mem_append.mp hm with hm | hm
       · exact .inl hm
       · simp only [List.mem_singleton] at hm
         exact .inr ⟨step, op, imm, args, rfl, by rw [hm]⟩
+    change (ite _ _ _) = _ at h
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · peel_bind h
+      peel_bind h
+      peel_bind h as b1
+      change (ite _ _ _) = _ at h
+      rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · peel_bind h
+        peel_bind h
+        peel_bind h
+        peel_bind h
+        peel_bind h as v11 with hpush
+        ok_inj h
+        obtain ⟨-, -, -, rfl, -⟩ := h
+        exact fin hpush
+      · peel_bind h
+        peel_bind h
+        peel_bind h
+        peel_bind h as v11 with hpush
+        ok_inj h
+        obtain ⟨-, -, -, rfl, -⟩ := h
+        exact fin hpush
     · ok_inj h
       exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
   | Branch step cond taken =>
@@ -154,18 +176,19 @@ theorem tgtEvent_bars {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_veri
       obtain ⟨-, -, -, rfl, -⟩ := h
       exact fun b hb => .inl hb
   | Gc _ =>
-    simp only at h
+    try simp only at h
     peel_bind h
     peel_bind h
-    rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · ok_inj h
-      obtain ⟨-, -, -, rfl, -⟩ := h
-      exact fun b hb => .inl hb
-    · peel_bind h
-      ok_inj h
-      obtain ⟨-, -, -, rfl, -⟩ := h
-      exact fun b hb => .inl hb
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    ok_inj h
+    obtain ⟨-, -, -, rfl, -⟩ := h
+    exact fun b hb => .inl hb
   | End _ e =>
     simp only at h; ok_inj h; simp at h
   | Bad x =>
