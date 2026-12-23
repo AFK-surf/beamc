@@ -32,7 +32,7 @@ open BeamcProofs.RouteB.Checker.BranchHopOf
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutPathsOf (cpathOf)
 open BeamcProofs.RouteB.Checker.CutWholeRuns (edgeW)
-open BeamcProofs.RouteB.Checker.EmptyCall (SegsOk)
+open BeamcProofs.RouteB.Checker.EmptyCall (SegsOk np_step)
 open BeamcProofs.RouteB.Checker.EmptyMoved
 open BeamcProofs.RouteB.Checker.EmptySel
 open BeamcProofs.RouteB.Checker.EmptySteps
@@ -187,8 +187,9 @@ theorem after_passed {k : Nat} (out : ¬ InRes P τ.st k) (hf : (τ.st k).func =
     have nr : ¬ ((∃ reg n, ca.op = .CallInd reg n) ∨ ∃ reg imm, ca.op = .CmpRI reg imm) := fun h =>
       out0 (inRes_of h0 hz thunk T hin hf0 hp hr ok' h)
     obtain ⟨-, e1, -⟩ := absorbed_silent h0 hz thunk T hin out0 h.nu hf0 hp hr np ok'
-    refine ⟨by rw [show k + (d + 1) = k + d + 1 from rfl, e1]; exact hf0, not_inRes_succ out0 h.call, fun _ => ?_⟩
-    rw [show k + (d + 1) = k + d + 1 from rfl, e1]
+    have e2 : τ.st (k + (d + 1)) = movePc (τ.st (k + d)) q.val := e1
+    refine ⟨by rw [e2]; exact hf0, not_inRes_succ out0 h.call, fun _ => ?_⟩
+    rw [e2]
     exact afterGoto_of hr np ok' nr
 
 omit h0 hz thunk CL in
