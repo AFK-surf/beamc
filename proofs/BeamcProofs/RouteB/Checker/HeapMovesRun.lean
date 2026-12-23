@@ -395,9 +395,6 @@ structure MoveStat (P : WProg World) (g : Nat) : Prop where
   /-- `check_segment` accepts each segment in the producer's arena. -/
   chk : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length),
     opt_verify.seg.check_segment (P.W g).arF (P.X g).segs.val[ci.val] = ok true
-  /-- The walk's writes are fewer than `rebuild` counts (TERMCMP-COUNT-U32, P1). -/
-  short : ∀ pi ci ar0 w0 i y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
-    y.2.2.2.2 = true → y.2.1.mem.val.length < 4294967296
   logic : (P.prog.consts g).logicFlags = true
   /-- A `SetCC` the producer returned a step for has a compare condition (#2077, P3). -/
   setcc : ∀ (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) kind ws, cl.r = .Ok (.Step kind ws) →
@@ -452,7 +449,7 @@ theorem moves_at_walk {g : Nat} (F : FnFacts P g) (S : FnStat P mabi sigs g) (G 
       have wf0 : BeamcProofs.SsaSym.W.Arena.WF (wArena (P.W g).arF) := fun a n h =>
         fa.1 a n (BeamcProofs.CertCheck.AddSound.prefix_getElem? pr h)
       exact SegWF.mono pr (BeamcProofs.CertCheck.SegCheckSound.segWF_of_check_segment wf0 (G.chk ci h) hstp))
-    (fun _ _ _ _ => G.short pi ci ar0 w0 i y psT lits hA hT hr) hops' step
+    hops' step
     (fun cl hc dat hop E we => by
       exact
         { hop := hop
