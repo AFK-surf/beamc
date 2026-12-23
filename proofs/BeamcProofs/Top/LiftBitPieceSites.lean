@@ -1,0 +1,33 @@
+import BeamcProofs.Top.LiftOpcodeSites
+import BeamcProofs.Top.LiftHop.BsMatchDispatch
+import BeamcProofs.Top.LiftHopF0Closed
+
+/-! # The later pieces of `bs_match` (G4 `binary`, 182)
+
+`PieceSites`: after its entry (`LiftArithOpcodes.match_entry_opcode`), a `bs_match` runs one source piece for
+each command, between two placements (`MatchPiecePlacement`). Every one is a continuing site
+(`MatchPiecePlacement.continuing`), its premises read from the program's shape and the clean entry.
+-/
+
+namespace BeamcProofs.Top.LiftBitPieceSites
+
+open Aeneas Aeneas.Std beamc_core BeamcCore.Opt Result Spec FullMachine
+open BeamcProofs.Sim.BeamToSsa
+open BeamcProofs.Sim.BeamToSsa.LiftMixed
+open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Top.LiftOpcodeSites
+
+set_option maxHeartbeats 1000000
+
+/-- **The pieces of `bs_match`** (182). -/
+theorem match_pieces : PieceSites := by
+  intro World runtime core _ real lifted folded entry s t s' events instruction setting shape clean _ reached _ _
+    agree piece _
+  have layout := LiftCleanEntry.placed_layout setting shape.toPlainBytecode piece.site
+  exact ⟨none, piece.continuing placementPieces inBlockWidth placementInsideAll uniqueIds placementFits
+    registersBelow placementEntered setting shape.codeFits agree layout.2.1
+    (LiftCleanEntry.placed_immediates setting shape.recordFree piece.site)
+    (shape.untyped _ layout.1 _ (List.mem_of_getElem? piece.fetched) piece.opcode)
+    (LiftCleanEntry.caughtInv_reachable setting clean reached)⟩
+
+end BeamcProofs.Top.LiftBitPieceSites

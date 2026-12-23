@@ -106,6 +106,21 @@ def OpcodeSites (fam : Family) (op : Nat) : Prop :=
     LiftGuard.sourceStep runtime folded s = .next events s' →
     ∃ width, ContinuingSite runtime folded lifted core s t width
 
+/-- **The stronger form of `OpcodeSites`**: every placed instruction with this opcode that is not stuck, whether
+its step continues or ends the run. It gives the continuing steps (`OpcodeRuns.sites`). -/
+def OpcodeRuns (fam : Family) (op : Nat) : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry s t : State World)
+    (instruction : LiftGuard.SourceInstruction),
+    PlacedAt runtime core real lifted folded entry s t op instruction →
+    instrFamily instruction = fam →
+    LiftGuard.sourceStep runtime folded s ≠ .stuck →
+    ∃ width, ContinuingSite runtime folded lifted core s t width
+
+theorem OpcodeRuns.sites {fam : Family} {op : Nat} (runs : OpcodeRuns fam op) : OpcodeSites fam op := by
+  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+  exact runs runtime core real lifted folded entry s t instruction p family (by rw [moves]; intro h; cases h)
+
 /-- **The obligation of the later pieces of a `bs_match` (182)**: they run between two placements
 (`MatchPiecePlacement`). -/
 def PieceSites : Prop :=
@@ -184,7 +199,7 @@ end PlacedAt
 /-- The opcodes that lower to a reference instruction of the family `arith`. -/
 def arithReferenceOpcodes : List Nat :=
   [11, 17, 39, 40, 41, 42, 43, 44, 45, 46, 47, 49, 50, 51, 53, 55, 64, 66, 67, 77, 96, 97, 98, 99, 100, 101, 102,
-    114, 115, 125, 129, 133, 159, 162, 163, 164, 170, 182, 186, 187, 190]
+    114, 115, 125, 129, 133, 159, 162, 163, 164, 182, 186, 187, 190]
 
 /-- The opcodes that lower to an instruction of the family `arith`: the reference ones, the decoded type
 guards and the decoded data instructions. -/

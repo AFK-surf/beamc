@@ -8,8 +8,8 @@ the `continuing` part of the coverage from all of them.
 The entry is a booted call's (`CleanEntry`). An entry pair that already carries a caught exception unrelated
 to the program agrees without a placement (`PendingLanding`), so the claim fails there.
 
-`ProgramShape` is what the sites proved so far (`record`) need of the program: its size, its literals, its
-tables and its labels. Another family may need more of what `check_narrow` checks without looking at an opcode
+`ProgramShape` is what the sites proved so far need of the program: its size, its literals, its tables, its
+labels and the operands of `bs_match`. Another family may need more of what `check_narrow` checks without looking at an opcode
 (function extents, distinct atoms, refused functions, ...); it is added here when that family's proof needs it.
 `check_narrow` gives it (`programShape_of_narrow`), but it refuses no opcode itself: a family is not true just
 because the certified build refuses its instructions today.
@@ -24,16 +24,22 @@ open BeamcProofs.Top.LiftHopGeneric
 open BeamcProofs.Top.LiftCleanEntry (CleanEntry PlainBytecode plain_of_narrow)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
 
-/-- The size, literals, tables and labels of an accepted program. -/
+/-- The size, literals, tables, labels and `bs_match` operands of an accepted program. -/
 structure ProgramShape (prog : BeamcCore.Lift.beam.BeamProgram) : Prop extends PlainBytecode prog where
   tabled : RecordTable.Tabled prog
   tries : LabelNotTryBlock.TryLabels prog
+  /-- No `bs_match` (182) command list names a typed register (`registers_narrow`, scoreboard `BSM-CMD-UNTYPED`). -/
+  untyped : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, ins.opcode = 182#u16 →
+    ∀ items : alloc.vec.Vec beamc_core.beam.BeamArg, .List items ∈ ins.args.val →
+      ∀ b ∈ items.val, ∀ r isY ty, b ≠ .TypedReg r isY ty
 
 theorem programShape_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) : ProgramShape prog where
   toPlainBytecode := plain_of_narrow narrow
   tabled := RecordTable.tabled_of_narrow narrow
   tries := LabelNotTryBlock.tryLabels_of_narrow narrow
+  untyped := fun m member =>
+    NarrowRegisters.bsMatchUntyped_of_registers (NarrowRegisters.registers_of_narrow narrow m member)
 
 /-- **The G4 obligation of one family.** From a safe booted entry `entry`, every reachable state that agrees
 with a target state, whose source instruction is in family `fam` and which takes a continuing step, is a
