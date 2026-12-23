@@ -463,6 +463,29 @@ fn e2e_bs_ensure_at_least_subtracts_bits_before_unit_check() {
     }
 }
 
+/// The lifter drops the failure edge of a BIF that succeeds on its operand's type. `bnot` of an integer
+/// is not one: at the bignum limit it raises `system_limit`, in a `try` and in a guard.
+#[test]
+fn e2e_bnot_at_the_bignum_limit_takes_the_failure_edge() {
+    let expected = [
+        "{caught_max,{error,system_limit}}",
+        "{caught_min,non_negative}",
+        "{caught_small,negative}",
+        "{guard_max,failed}",
+        "{guard_min,non_negative}",
+        "{guard_small,negative}",
+    ];
+    for oracle in [false, true] {
+        let exe = build_exe(
+            &format!("bnot_limit_{oracle}"),
+            &[e2e_fixture("e2e_bnot_limit.beam")],
+            "e2e_bnot_limit",
+            oracle,
+        );
+        assert_eq!(lines(&run_exe(&exe, &[])), expected);
+    }
+}
+
 #[test]
 fn e2e_clauseless_receive_sleep_ignores_messages() {
     let expected = [
