@@ -10,6 +10,8 @@ import BeamcProofs.CertCheck.GcClose
 
 A barrier paired with a `TailCallBif` leaves the source out of the function (`SrcLeft`): `SrcTail.srcLeft_of_row`
 (SRC-TAIL-LEFT).
+
+A barrier paired with a `CallBif` that raised is out of scope: `noRaise`, `NoRaisedRow` (U1-RAISED-ROW).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -41,6 +43,8 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
+    -- scope limit U1-RAISED-ROW
+    (noRaise : NoRaisedRow X pi ci ar0 w0)
     (sf : SegFwd X.segs.val[ci.val]) {tr : List (Nat × Nat)} (ct : PathTrace X pi ci tr)
     {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
     {cur cur2 : certcheck_mach.Cursor} {ps' : certcheck_mach.path_check.P} {step op imm args}
@@ -149,8 +153,10 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   obtain ⟨⟨nov, bd, -⟩, -⟩ := src_sync_facts_of hA hs syZ hnb0 (fun _ he => absurd he hne)
   have gz : arS.nodes.val <+: z.1.nodes.val := BeamcProofs.SsaSym.Ext.ext_prefix (g.2 nov (by omega))
   obtain ⟨link', vin'⟩ := ValLinkV.grow gz vin link
-  rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, ar', ps1, w', m, fn, args, hterm, hst, hnp1⟩
-  swap
+  rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, ar', ps1, w', m, fn, args, hterm, hst, hnp1⟩ | hr
+  rotate_left 2
+  · exact (noRaise arS0 psS0 wS0 hs hpc hpx x' b' sb bu fr z h1 h2 hr).elim
+  rotate_left
   · exact .inr (srcLeft_of_row R gcG hA ht hpc hsg sf ct hi hte no2 hs envT hlit h1 h2 hidx hterm hst hnp1 hn at1
       link' vin' (pend.of_push gz rfl fun _ hb => hb)
       (fresh arS0 psS0 wS0 hs hpx x' b' sb bu fr z arm ts ar' ps1 w' m fn args h1 h2 hidx hterm hst hn)

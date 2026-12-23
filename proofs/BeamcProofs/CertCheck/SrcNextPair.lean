@@ -111,7 +111,8 @@ theorem blk_stop {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {ar ps w k left}
   · rw [if_neg hk]
 
 /-- **The rows of a block from a row on**: a row that consumes a pair is met silently; or the block's
-end is, with no pair consumed; or the taken failure row is. -/
+end is, with no pair consumed; or the taken failure row is, which consumes a pair only when it is a `CallBif`
+decided raised. -/
 theorem rows_to_pair {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BState}
     (lt : b.val < f.blocks.val.length)
     (ch : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) x y) (gR : RowFr f px) (fin : ArOK y.1)
@@ -123,8 +124,10 @@ theorem rows_to_pair {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BStat
     (y.2.2.2.2 = none ∧ y.2.1.next_pair = x.2.1.next_pair ∧
       Sil f px b.val x.2.2.2.1.val (x.1, x.2.1, x.2.2.1) b.val y.2.2.2.1.val (y.1, y.2.1, y.2.2.1)) ∨
     ∃ (z : BState) (t : Std.U32) (a : alloc.vec.Vec Std.U32) (ps1 : certcheck_mach.path_check.P)
-      (st1 : Std.U32), y.2.2.2.2 = some (.Edge t a) ∧ y.2.1 = { ps1 with step := st1 } ∧
-      y.2.1.next_pair = x.2.1.next_pair ∧
+      (st1 : Std.U32), Relation.ReflTransGen (ContStep (blkBody f px b fr n)) x z ∧
+      ContStep (blkBody f px b fr n) z y ∧ z.2.2.2.2 = none ∧ z.2.1.next_pair = x.2.1.next_pair ∧
+      y.2.2.2.2 = some (.Edge t a) ∧ y.2.1 = { ps1 with step := st1 } ∧
+      (y.2.1.next_pair = x.2.1.next_pair ∨ y.2.1.next_pair.val = x.2.1.next_pair.val + 1) ∧
       certcheck_mach.path_check.src_row z.1 f px z.2.1 b z.2.2.2.1 true z.2.2.1 =
         ok (.Left t a, y.1, ps1, y.2.2.1) ∧
       Sil f px b.val x.2.2.2.1.val (x.1, x.2.1, x.2.2.1) b.val z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) := by
@@ -158,10 +161,14 @@ theorem rows_to_pair {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BStat
               Sil f px b.val k.val (ar, ps, w) b.val k' st' := fun h =>
             .row b k st1 lt hrow np ok1 (hk1v ▸ h)
           rcases ih rfl with ⟨z, z', c1, c2, l1, l2, hsil, e1, e2⟩ | ⟨l, e, hsil⟩ |
-              ⟨z, t, a, p1, s1, e1, e2, e3, e4, hsil⟩
+              ⟨z, t, a, p1, s1, c1, c2, l, hz, e1, e2, e3, e4, hsil⟩
           · exact .inl ⟨z, z', .head hs0 c1, c2, l1, l2, step hsil, e1.trans np, e2⟩
           · exact .inr (.inl ⟨l, e.trans np, step hsil⟩)
-          · exact .inr (.inr ⟨z, t, a, p1, s1, e1, e2, e3.trans np, e4, step hsil⟩)
+          · refine .inr (.inr ⟨z, t, a, p1, s1, .head hs0 c1, c2, l, hz.trans np, e1, e2,
+              e3.imp (fun h => h.trans np) (fun h => ?_), e4, step hsil⟩)
+            have np' : ps1.next_pair = ps.next_pair := np
+            simp only at h ⊢
+            rw [← np']; exact h
         · exact .inl ⟨_, _, .refl, hs0, rfl, rfl, .refl _ _ _, rfl, np⟩
     | Left t a =>
       cases takes with
@@ -171,8 +178,8 @@ theorem rows_to_pair {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BStat
         subst hleft
         have e := stop (by simp)
         subst e
-        exact .inr (.inr ⟨(ar, ps, w, k, none), t, a, ps1, st1, rfl, rfl,
-          (Prod.mk.inj (src_taken_keep hrow)).1, hrow,
+        exact .inr (.inr ⟨(ar, ps, w, k, none), t, a, ps1, st1, .refl, hs0, rfl, rfl, rfl, rfl,
+          (src_taken_keep hrow).imp (fun h => (Prod.mk.inj h).1) (fun h => h.1), hrow,
           .refl _ _ _⟩)
     | Bad e =>
       simp only [certcheck_mach.path_check.row_left, Result.ok.injEq] at hleft
@@ -386,8 +393,16 @@ structure RowAt (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.
     (x.1, x.2.1, x.2.2.1, 0#usize, none) z
   left : z.2.2.2.2 = none
 
+/-- **The row at `z` is a raised `CallBif`**: it leaves for its handler landing and consumes a pair
+(`exc_decide` = `EXC_RAISED`; any other taken row consumes none, `src_taken_keep`). -/
+def RaisedAt (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
+    (sb : BeamcCore.Opt.ssa.SsaBlock) (bu : Std.Usize) (fr : Std.U32) (z : BState) : Prop :=
+  ∃ (z' : BState) (t : Std.U32) (a : alloc.vec.Vec Std.U32),
+    ContStep (blkBody f px bu fr (alloc.vec.Vec.len sb.instrs)) z z' ∧
+      z'.2.2.2.2 = some (.Edge t a) ∧ z'.2.1.next_pair.val = z.2.1.next_pair.val + 1
+
 /-- **The next pairing**: the row after `z` consumes a pair, or `z` is at a `TailCallBif` whose
-barrier does. -/
+barrier does, or at a `CallBif` that raised (`RaisedAt`). -/
 def PairsAt (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     (sb : BeamcCore.Opt.ssa.SsaBlock) (bu : Std.Usize) (fr : Std.U32) (z : BState) : Prop :=
   (∃ z' : BState, ContStep (blkBody f px bu fr (alloc.vec.Vec.len sb.instrs)) z z' ∧
@@ -395,7 +410,8 @@ def PairsAt (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.Path
   (z.2.2.2.1.val = sb.instrs.val.length ∧ ∃ arm ts ar' ps' w' m fn args,
       sb.term = .TailCallBif m fn args ∧
       certcheck_mach.path_check.src_term z.1 f px z.2.1 bu arm z.2.2.1 = ok (.Exit ts, ar', ps', w') ∧
-      ps'.next_pair.val = z.2.1.next_pair.val + 1)
+      ps'.next_pair.val = z.2.1.next_pair.val + 1) ∨
+  RaisedAt f px sb bu fr z
 
 /-- **From a row of the src walk to the next pairing**, given that the accepted walk consumes another
 pair after it. -/
@@ -514,7 +530,8 @@ theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
           (by simp only [hpp]; exact hlt)
       exact ⟨x', b', sb', bu', fr', z', .head hs0 c1, c2, hsil c3, c4.trans hpp, c5⟩
     rcases rows_to_pair ltb chz gR finR nbR hzR.left with
-      ⟨z1, z2, c1, c2, l1, l2, hsil, e1, e2⟩ | ⟨hl, hp, hsil⟩ | ⟨z1, t, a, p1, s1, hl, e2, hp, hrow, hsil⟩
+      ⟨z1, z2, c1, c2, l1, l2, hsil, e1, e2⟩ | ⟨hl, hp, hsil⟩ |
+        ⟨z1, t, a, p1, s1, c1, c2, l1, hz1, hl, e2, hp, hrow, hsil⟩
     · exact ⟨_, _, sb, bu, fr, z1, .refl,
         ⟨hzR.going, hzR.blk, hzR.hbu, hzR.hsb, hzR.harm, hzR.rows.trans c1, l1⟩, hsil, e1, .inl ⟨z2, c2, l2, e2⟩⟩
     · -- the terminator
@@ -559,8 +576,14 @@ theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
           exact .term bu st3 i2 hsb het hterm h3 fin1 h
       · refine ⟨_, _, sb, bu, fr, (arR, psR, wR, k1, none), .refl,
           ⟨hzR.going, hzR.blk, hzR.hbu, hzR.hsb, hzR.harm, chR, rfl⟩, hsil, hp,
-          .inr ⟨hk, i2, ts, _, _, _, m, fn, args, hbif, ho ▸ hterm, hq⟩⟩
+          .inr (.inl ⟨hk, i2, ts, _, _, _, m, fn, args, hbif, ho ▸ hterm, hq⟩)⟩
     · -- the taken failure row
+      rcases hp with hp | hp
+      swap
+      · -- a raised `CallBif`: it consumes the pair
+        exact ⟨_, _, sb, bu, fr, z1, .refl,
+          ⟨hzR.going, hzR.blk, hzR.hbu, hzR.hsb, hzR.harm, hzR.rows.trans c1, l1⟩, hsil, hz1,
+          .inr (.inr ⟨_, t, a, c2, hl, by rw [hz1]; exact hp⟩)⟩
       simp only at hl e2 hp hrow
       subst hl
       rcases tl with ⟨ho, rfl, rfl, rfl⟩ | ⟨h, -⟩
@@ -576,8 +599,11 @@ theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
           · cases e; exact h
           · rw [hm] at h; cases h
           · rw [hm] at h; cases h
+        have np1 : p1.next_pair = z1.2.1.next_pair := by
+          rw [e2] at hp
+          exact hp.trans hz1.symm
         rw [e2] at h3
-        exact goOn t a rfl hm hp (fun h => hsil.trans (.taken bu z1.2.2.2.1 s1 ltb hrow h3 finR h))
+        exact goOn t a rfl hm hp (fun h => hsil.trans (.taken bu z1.2.2.2.1 s1 ltb hrow np1 h3 finR h))
 
 /-! ## The two pairing cursors agree -/
 

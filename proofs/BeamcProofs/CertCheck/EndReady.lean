@@ -465,7 +465,8 @@ theorem walk_to_end (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
       · exact absurd (stopE hm) (by simp)
       · rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
     rcases rows_to_pair ltb chz gR finR nbR hzR.left with
-      ⟨z1, z2, c1, c2, l1, l2, hsil, e1, e2⟩ | ⟨hl, hp, hsil⟩ | ⟨z1, t, a, p1, s1, hl, e2, hp, hrow, hsil⟩
+      ⟨z1, z2, c1, c2, l1, l2, hsil, e1, e2⟩ | ⟨hl, hp, hsil⟩ |
+        ⟨z1, t, a, p1, s1, -, -, -, hz1, hl, e2, hp, hrow, hsil⟩
     · -- a pair consumed after `z` is one too many
       exfalso
       have le2 := rows_pair_le (rtg_to_last (c1.tail c2) chz (blk_stop stop)) nbR
@@ -532,6 +533,12 @@ theorem walk_to_end (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
         rw [hps2] at hb
         exact .term bu st3 i2 hsb het hterm hb fin1 h
     · -- the taken failure row
+      rcases hp with hp | hp
+      swap
+      · -- a raised `CallBif` consumes a pair: one too many
+        exfalso
+        simp only at hp
+        omega
       simp only at hl e2 hp hrow
       subst hl
       rcases tl with ⟨ho, rfl, rfl, rfl⟩ | ⟨h, -⟩
@@ -539,8 +546,11 @@ theorem walk_to_end (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
       · cases h
       have ho' : o = .Edge t a := (Option.some.inj ho).symm
       refine goOn t a ho' hp (fun hb h => hsil.trans ?_)
+      have np1 : p1.next_pair = z1.2.1.next_pair := by
+        rw [e2] at hp
+        exact hp.trans hz1.symm
       rw [e2] at hb
-      exact .taken bu z1.2.2.2.1 s1 ltb hrow hb finR h
+      exact .taken bu z1.2.2.2.1 s1 ltb hrow np1 hb finR h
 
 /-- **At a block's terminator the walk goes on through it**: some `src_term` of it gives the walk's result, or an
 edge. -/

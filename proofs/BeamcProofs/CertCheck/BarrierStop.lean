@@ -31,6 +31,8 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
+    -- scope limit U1-RAISED-ROW
+    (noRaise : NoRaisedRow X pi ci ar0 w0)
     {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
     {cur cur2 : certcheck_mach.Cursor} {ps' : certcheck_mach.path_check.P} {step op imm args}
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
@@ -83,8 +85,10 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt nnv termL hs sy hnp
       hmod hpcσ env S link eps reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
   refine ⟨σ1, tr1, st1, er1, ?_, pk⟩
-  rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, -, -, -, -, -, m, fn, args, hterm, -⟩
-  swap
+  rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, -, -, -, -, -, m, fn, args, hterm, -⟩ | hr
+  rotate_left 2
+  · exact (noRaise arS0 psS0 wS0 hs hpc hpx x' b' sb bu fr z h1 h2 hr).elim
+  rotate_left
   · exact ⟨b', sb, h2.hsb, .inr ⟨by rw [at1.pc, hidx], m, fn, args, hterm⟩⟩
   have hleft := h2.left
   have hsb := h2.hsb
