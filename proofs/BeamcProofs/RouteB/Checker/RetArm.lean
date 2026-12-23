@@ -150,6 +150,7 @@ theorem ret_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Abi
     (np : ¬ InProp P R.T.st kr) {ks : List (Kont World)} {σs σ1 : State World} {vs : List FullVal}
     {ev : List (semM P mabi).Ev} (quiet : eraseInternalEvents (ev : Trace) = [])
     (hs : StackR P mabi R row (K :: ks) σs (R.T.st k.1)) (ent : EntryCsr P mabi K.entryCsr ks)
+    (pend : Pend P R ks kr)
     (hf : (R.T.st k.1).func = g) {Q : State World → Prop}
     {tr1 : Trace} (run : ResVia Q (P.X g).runtime (P.X g).code σs tr1 σ1) (er : eraseInternalEvents tr1 = [])
     (pk : ProcKeep σs σ1)
@@ -179,7 +180,7 @@ theorem ret_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Abi
   obtain ⟨-, -, -, e1, e2, -⟩ := Sh g hg
   rw [e1, e2] at run safe'
   refine ⟨σ', _, srcPlus_snoc run hlow, _, res.1,
-    StepArm.return_arm nr tr hC res segs T sf trav ret np sb safe' rty tb hv st ent, ?_⟩
+    StepArm.return_arm nr tr hC res segs T sf trav ret np sb safe' rty tb hv st ent pend, ?_⟩
   show eraseInternalEvents (List.append tr1 []) = eraseInternalEvents (ev : Trace)
   exact (eraseInternalEvents_append tr1 []).trans (by rw [er, quiet]; rfl)
 

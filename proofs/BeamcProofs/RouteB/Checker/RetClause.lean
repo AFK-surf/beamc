@@ -213,12 +213,10 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
       (P.W g).arF.nodes.val <+: y.1.nodes.val)
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
     (hk : P.kind g p i = .ret) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0) {ks : List (Kont World)}
-    (hs : Stacked P mabi (StackR P mabi R row) eC ks σs (R.T.st k.1))
+    (hs : Stacked P mabi R (StackR P mabi R row) eC ks σs k)
     (xr : ∀ m n r, (R.T.st k.1).m.pc = m + 1 → P.prog.opAt (R.T.st k.1).func m = some (.FrameExit n) →
       P.prog.opAt (R.T.st k.1).func (R.T.st k.1).m.pc = some (.TailJmpInd r) →
-      (R.T.st k.1).m.regs r.val = P.prog.xret)
-    (back : ∀ K ∈ ks.head?, K.g < P.nfun ∧ R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc ∧
-      ∀ kr, k' = (kr, 0) → R.Returns K.kc kr ∧ ¬ InProp P R.T.st kr) :
+      (R.T.st k.1).m.regs r.val = P.prog.xret) :
     RetGoal P mabi R (StackR P mabi R row) σs k ev k' := by
   have F := fn g hg
   obtain ⟨T, segs, sf⟩ := prog g hg
@@ -249,10 +247,10 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
       obtain ⟨σs', evs, h1, h2⟩ := XretMach.xret_last Sh hRB hg hop he hfn at_ hs run er pk step hv
       exact ⟨σs', evs, h1, .inl h2⟩
     | cons K ks =>
-      obtain ⟨hKg, hKt, bk⟩ := back K rfl
+      have hKg : K.g < P.nfun := hs.2.2.1.1
       obtain ⟨TK, segsK, sfK⟩ := prog K.g hKg
-      obtain ⟨σs', evs, h1, h2⟩ := XretMach.xret_caller Sh hRB A.row A.lay A.fc A.rk A.rs A.rh A.nr tr hC hg hop he hfn
-        at_ segsK TK sfK hKt bk hs run er pk step safe hv hcsr
+      obtain ⟨σs', evs, h1, h2⟩ := XretMach.xret_caller Sh hRB A.row A.lay A.fc A.rk A.rs A.rh A.nr tr hC hg hop he
+        (br he) hfn at_ segsK TK sfK hs run er pk step safe hv hcsr
       exact ⟨σs', evs, .inl h1, .inr (.inr h2)⟩
   · exact (BeamcProofs.CertCheck.CutWalk.no_trap_call R0 gcG H.path.2.1 H.tgt H.run H.body H.facts (F.ends ci) lk lf
       S.stat cl H.call ht).elim
@@ -278,10 +276,10 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
       step hv
     exact ⟨σs', evs, h1, .inl h2⟩
   | cons K ks =>
-    obtain ⟨hKg, hKt, bk⟩ := back K rfl
+    have hKg : K.g < P.nfun := hs.2.2.1.1
     obtain ⟨TK, segsK, sfK⟩ := prog K.g hKg
     obtain ⟨σs', evs, h1, h2⟩ := RetMach.ret_caller Sh hRB h0 hz thunk A.row A.lay A.fc A.rk A.rs A.rh A.nr tr hC hg T
-      CL hop he (br he) hfn ab hret segsK TK sfK hKt bk hs run er pk step safe hv hcsr
+      CL hop he (br he) hfn ab hret segsK TK sfK hs run er pk step safe hv hcsr
     exact ⟨σs', evs, .inl h1, .inr (.inr h2)⟩
 
 end BeamcProofs.RouteB.Checker.RetClause

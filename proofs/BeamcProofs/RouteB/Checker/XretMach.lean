@@ -29,6 +29,8 @@ open BeamcProofs.RouteB.Checker.CalleeRun (CalleeRow)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.EmptySteps (CutAt)
 open BeamcProofs.RouteB.Checker.MacroBounds
+open BeamcProofs.RouteB.Checker.BranchHopOf (BranchRun)
+open BeamcProofs.RouteB.Checker.Pending
 open BeamcProofs.RouteB.Checker.RetMach
 open BeamcProofs.RouteB.Checker.RowStep
 open BeamcProofs.RouteB.Checker.StackRun
@@ -181,14 +183,13 @@ theorem xret_caller (Sh : P.Shared) (hRB : R.B = B P R.T.st) {row : MachEv.AbiRo
     (rs : P.arch.spReg ≠ P.arch.retReg) (rh : P.arch.retReg ∉ P.arch.havoc)
     (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tro : P.TraceOk) (hC : R.Cut = CutAt P R.T.st)
     {g : Nat} (hg : g < P.nfun) {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k')
-    (he : k.2 = R.E k.1) (hf : (R.T.st k.1).func = g) {r : U8} (A : AtXret P (R.T.st k.1) r) {K : Kont World}
+    (he : k.2 = R.E k.1) (br : BranchRun P R.T.st k.1) (hf : (R.T.st k.1).func = g) {r : U8}
+    (A : AtXret P (R.T.st k.1) r) {K : Kont World}
     (segs : EmptyCall.SegsOk P K.g) (TK : TableOf P K.g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X K.g).segs.val.length),
       BeamcProofs.CertCheck.BarStepOnce.SegFwd (P.X K.g).segs.val[ci.val])
-    (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc)
-    (back : ∀ kr, k' = (kr, 0) → R.Returns K.kc kr ∧ ¬ InProp P R.T.st kr)
     {eC : Nat → BitVec 64} {ks : List (Kont World)} {σs σ1 : State World} {vs : List FullVal}
-    (hs : Stacked P mabi (StackR P mabi R row) eC (K :: ks) σs (R.T.st k.1)) {Q : State World → Prop} {tr1 : Trace}
+    (hs : Stacked P mabi R (StackR P mabi R row) eC (K :: ks) σs k) {Q : State World → Prop} {tr1 : Trace}
     (run : BeamcProofs.SsaSym.Ext.ResVia Q (P.X g).runtime (P.X g).code σs tr1 σ1)
     (er : BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = [])
     (pk : BeamcProofs.SsaSym.Ext.ProcKeep σs σ1)
@@ -200,11 +201,13 @@ theorem xret_caller (Sh : P.Shared) (hRB : R.B = B P R.T.st) {row : MachEv.AbiRo
     ∃ σs' evs, (semW P mabi R).SrcPlus σs evs σs' ∧
       ∃ w ∈ resumes P, (wholeChecked P mabi R (StackR P mabi R row)).Contract (wc w) σs' k' ∧
         (semW P mabi R).erase evs = (semW P mabi R).erase ev := by
-  obtain ⟨hs, hcsr, ent⟩ := hs
+  obtain ⟨hs, ⟨hcsr, ent⟩, pend⟩ := hs
   obtain ⟨rfl, rfl, e⟩ := xret_hop hRB hop he A.op
   obtain ⟨hev, m⟩ := xret_into hr lay fc rk rs rh A e hs fun r hr hn => (csrs r hr).trans (hcsr r hr hn)
-  obtain ⟨ret, np⟩ := back _ rfl
-  exact RetArm.ret_return Sh hg nr tro hC segs TK sf trav ret np (by rw [hev]; rfl) hs ent hf run er pk step safe
+  obtain ⟨-, trav, ret, pend'⟩ := pend_ret nr hRB hop he (congrArg List.length m.frames) pend
+  have np := np_ret hRB hop he br.prop (xret_off A.op) (fun l h => by cases A.op.symm.trans h) fun l h => by
+    cases A.op.symm.trans h
+  exact RetArm.ret_return Sh hg nr tro hC segs TK sf trav ret np (by rw [hev]; rfl) hs ent pend' hf run er pk step safe
     (by rw [m.view, m.ret]; exact hv) m.lims m.exit m.call (by rw [m.proc]; exact hs.1.2) (by rw [m.proc])
     (by rw [m.proc]) (by rw [m.proc]) (by rw [m.view]; exact viewLe_refl _)
 
@@ -212,7 +215,7 @@ theorem xret_caller (Sh : P.Shared) (hRB : R.B = B P R.T.st) {row : MachEv.AbiRo
 theorem xret_last (Sh : P.Shared) (hRB : R.B = B P R.T.st) {row : MachEv.AbiRow} {g : Nat} (hg : g < P.nfun)
     {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') (he : k.2 = R.E k.1)
     (hf : (R.T.st k.1).func = g) {r : U8} (A : AtXret P (R.T.st k.1) r) {eC : Nat → BitVec 64}
-    {σs σ1 : State World} {vs : List FullVal} (hs : Stacked P mabi (StackR P mabi R row) eC [] σs (R.T.st k.1))
+    {σs σ1 : State World} {vs : List FullVal} (hs : Stacked P mabi R (StackR P mabi R row) eC [] σs k)
     {Q : State World → Prop} {tr1 : Trace}
     (run : BeamcProofs.SsaSym.Ext.ResVia Q (P.X g).runtime (P.X g).code σs tr1 σ1)
     (er : BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = [])

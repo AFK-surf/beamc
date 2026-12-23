@@ -156,7 +156,8 @@ theorem walk_exit_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.c
     (term_bif_arm hst (fun e h => by cases h) hsb hbif).symm
   rw [hst] at ht
   simp only [Result.ok.injEq, Prod.mk.injEq] at ht
-  obtain ⟨rfl, rfl, rfl, -⟩ := ht
+  obtain ⟨h0, rfl, rfl, -⟩ := ht
+  cases h0
   exact ⟨e1, e2, e3, e4⟩
 
 variable {X : CutCtx World} {pi : Std.Usize}

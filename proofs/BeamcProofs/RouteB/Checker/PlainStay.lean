@@ -3,6 +3,7 @@ import BeamcProofs.CertCheck.StayAt
 import BeamcProofs.RouteB.Checker.AheadStay
 import BeamcProofs.RouteB.Checker.CutStepGlue
 import BeamcProofs.RouteB.Checker.EmptyWire
+import BeamcProofs.RouteB.Checker.Pending
 import BeamcProofs.RouteB.Checker.SilentOp
 import BeamcProofs.RouteB.Checker.StackRun
 
@@ -49,6 +50,7 @@ open BeamcProofs.RouteB.Checker.EmptyWire
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroWindow (ProducerOf)
 open BeamcProofs.RouteB.Checker.OpenTgtOf
+open BeamcProofs.RouteB.Checker.Pending
 open BeamcProofs.RouteB.Checker.StackRun
 open BeamcProofs.RouteB.Checker.Walk (WState Iter)
 open BeamcProofs.RouteB.Checker.WalkPos (FnFacts tgtAt_facts)
@@ -388,7 +390,7 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
       ¬ InProp P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σs (R.T.st k.1))
-    (ent : EntryCsr P mabi eC ks)
+    (ent : EntryCsr P mabi eC ks) (pend : Pend P R ks k.1)
     (own : k.2 = R.E k.1 → ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s →
       CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1)) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
@@ -400,15 +402,16 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
         BeamcProofs.CertCheck.CutWalk.LeftNone (P.X g) c (push π i (p.choice i)) (i + 1) ∧
         ∃ eC' pin', BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
             (push π i (p.choice i)) (i + 1) σs' (R.T.st k'.1) ∧
-          Stacked P mabi (StackR P mabi R row) eC' ks σs' (R.T.st k'.1)
+          Stacked P mabi R (StackR P mabi R row) eC' ks σs' k'
        else R.Cut k' ∧ ∃ eC' pin', CutContract (P.X g) eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
-          Stacked P mabi (StackR P mabi R row) eC' ks σs' (R.T.st k'.1)) := by
+          Stacked P mabi R (StackR P mabi R row) eC' ks σs' k') := by
   obtain ⟨q, hd, n1, n2, hI', st'⟩ := stay_next fn hRB hC hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf hop stubB
     trav ep hI pre hp hx hl hsrc arm runs stub bnd mac stack own
   refine ⟨σs, [], q.symm, ?_, ?_⟩
   · rw [if_neg (by rw [hsrc]; exact Bool.false_ne_true)]
     exact ⟨rfl, rfl, hd⟩
   · rw [if_pos hl]
-    exact ⟨n1, n2, BeamcProofs.CertCheck.CallMove.leftNone_stay (fn g hg).paths hp hx hsrc hno, eC, pin, hI', st', ent⟩
+    exact ⟨n1, n2, BeamcProofs.CertCheck.CallMove.leftNone_stay (fn g hg).paths hp hx hsrc hno, eC, pin, hI', st', ent,
+      pend_hop (noRestart htbl) hRB hop n1.2.ge pend⟩
 
 end BeamcProofs.RouteB.Checker.PlainStay

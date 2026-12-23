@@ -204,7 +204,8 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
-    (Sh : P.Shared) (tr : P.TraceOk) {row : MachEv.AbiRow} (A : CallAbi P mabi) {g : Nat} (hg : g < P.nfun)
+    (Sh : P.Shared) (tr : P.TraceOk) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart)
+    {row : MachEv.AbiRow} (A : CallAbi P mabi) {g : Nat} (hg : g < P.nfun)
     (T : TableOf P g) (segs : SegsOk P g) (CL : CutLabels P g) (CS : CallStat (P.X g)) {sigs : Sigs}
     (S : EdgeStat (P.X g) sigs) (L : Callees P mabi sigs g) (no : (P.W g).arF.overflow = false)
     (args0 : ∀ ci n (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci n = some cl →
@@ -222,7 +223,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       (P.W g).arF.nodes.val <+: y.1.nodes.val)
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
     (hk : P.kind g p i = .call) {ks : List (Kont World)}
-    (hs : Stacked P mabi (StackR P mabi R row) eC ks σs (R.T.st k.1))
+    (hs : Stacked P mabi R (StackR P mabi R row) eC ks σs k)
     (hctx : pin.ctx = (R.T.st k.1).proc.ctxAddr)
     (rs : ∀ q f n, AtDirect P g (R.T.st k.1) q f n → RunSite P.arch P.prog (movePc (R.T.st k.1) q))
     (sep : ∀ q f n, AtDirect P g (R.T.st k.1) q f n → MachEv.Separated P.arch mabi (movePc (R.T.st k.1) q))
@@ -291,9 +292,9 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
         rw [tie f np nr rts h hrets, ← tyd.length_eq]
         exact one) (rets0 _ _ _ H.call) (tgt _ f n _ at_)
   obtain ⟨σs', evs, h1, h2, h3⟩ := call_arm Sh hRB hC h0 hz thunk A.lay A.fc A.ck A.push A.ah A.hoff A.xr hg T CL hop he
-    (br he) hfn ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs (rs _ f n at_) (sep _ f n at_) hctx run er
-    (BeamcProofs.CertCheck.TailVals.charge_erase σ1 1) pk (hstep.trans hex) safe hps hrets tyd one hlen hle repr res
-    (hrg _ hf' hfunc)
+    (br he) hfn ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr (rs _ f n at_) (sep _ f n at_) hctx run er
+    (BeamcProofs.CertCheck.TailVals.charge_erase σ1 1) pk (hstep.trans hex) safe hps hrets tyd one hlen hle repr
+    (by rw [chOf_length]; exact trav) res (hrg _ hf' hfunc)
   exact ⟨f.val, σs', evs, hf', h1, h2, h3⟩
 
 end BeamcProofs.RouteB.Checker.CallClause

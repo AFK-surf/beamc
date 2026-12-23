@@ -34,6 +34,7 @@ open BeamcProofs.RouteB.Checker.EmptySteps (CutAt)
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MidState (movePc)
 open BeamcProofs.RouteB.Checker.OpenTgtOf
+open BeamcProofs.RouteB.Checker.Pending
 open BeamcProofs.RouteB.Checker.RowStep
 open BeamcProofs.RouteB.Checker.StackRun
 open BeamcProofs.Top (InLen)
@@ -88,6 +89,7 @@ structure RetInto (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (K
     Callee.AtCall P.arch P.prog s K.call → CalleeRun.SiteOk P.arch mabi P.prog K.call →
     CallBack P.arch mabi P.prog row K.call s' → StackLim mabi K.call s' →
     s'.stackTop = K.call.stackTop ∧ s'.stackLo = K.call.stackLo → CalleeRun.Kept P.arch mabi P.prog s s'
+  frames : s'.frames = K.call.frames
   proc : s'.proc = σt.proc
   view : MachEv.heapView P.arch P.prog s' = MachEv.heapView P.arch P.prog σt
   ret : s'.m.regs P.arch.retReg = w
@@ -130,7 +132,7 @@ theorem into_of {row : MachEv.AbiRow} (hr : CalleeRow row) (lay : SaveLayout P.a
   rw [fr] at hf
   cases hf
   have hpc : s'.m.pc = K.call.m.pc + 1 := hpc
-  refine ⟨lims, fun kp st => ?_, fun _ kp ss at_ st cb sl lm => ?_, hproc, ?_, ret⟩
+  refine ⟨lims, fun kp st => ?_, fun _ kp ss at_ st cb sl lm => ?_, hf', hproc, ?_, ret⟩
   · exact CalleeRun.kept_exit_site hr fc rk rs st (kept_move (q := q) kp) csrBack e hf' hpc
   · exact CalleeRun.kept_call_site hr.collects hr.noSlots lay fc ss kp at_ st cb sl lm
   · exact MachEv.heapView_congr mem hproc heap
@@ -177,8 +179,8 @@ theorem ret_out {row : MachEv.AbiRow} {σt s s' : MachEv.State World} {q : Nat} 
 section Clause
 
 /-- **`StepW`'s `.ret` clause where the function has a caller**, from the walk's position at the `Ret` (`a`) and what
-`RetVals.ret_vals` gives there: `run` … `csrs`. `back`: the hop is the caller's return, and no propagation code
-follows it. -/
+`RetVals.ret_vals` gives there: `run` … `csrs`. The
+hop is the caller's return (`Pend`), and no propagation code follows it (`np_ret`). -/
 theorem ret_caller (Sh : P.Shared) (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
@@ -192,10 +194,8 @@ theorem ret_caller (Sh : P.Shared) (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fra
     (hc : c.op = .Ret) {K : Kont World} (segs : EmptyCall.SegsOk P K.g) (TK : TableOf P K.g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X K.g).segs.val.length),
       BeamcProofs.CertCheck.BarStepOnce.SegFwd (P.X K.g).segs.val[ci.val])
-    (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc)
-    (back : ∀ kr, k' = (kr, 0) → R.Returns K.kc kr ∧ ¬ InProp P R.T.st kr)
     {eC : Nat → BitVec 64} {ks : List (Kont World)} {σs σ1 : State World} {vs : List FullVal}
-    (hs : Stacked P mabi (StackR P mabi R row) eC (K :: ks) σs (R.T.st k.1)) {Q : State World → Prop} {tr1 : Trace}
+    (hs : Stacked P mabi R (StackR P mabi R row) eC (K :: ks) σs k) {Q : State World → Prop} {tr1 : Trace}
     (run : BeamcProofs.SsaSym.Ext.ResVia Q (P.X g).runtime (P.X g).code σs tr1 σ1)
     (er : BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = [])
     (pk : BeamcProofs.SsaSym.Ext.ProcKeep σs σ1)
@@ -207,11 +207,13 @@ theorem ret_caller (Sh : P.Shared) (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fra
     ∃ σs' evs, (semW P mabi R).SrcPlus σs evs σs' ∧
       ∃ w ∈ resumes P, (wholeChecked P mabi R (StackR P mabi R row)).Contract (wc w) σs' k' ∧
         (semW P mabi R).erase evs = (semW P mabi R).erase ev := by
-  obtain ⟨hs, hcsr, ent⟩ := hs
+  obtain ⟨hs, ⟨hcsr, ent⟩, pend⟩ := hs
   obtain ⟨i, rfl, rfl, hsi, hopi, e⟩ := ret_hop hRB h0 hz thunk T CL hop he br hf a hc
   obtain ⟨hev, m⟩ := ret_into hr lay fc rk rs rh hsi hopi e hs fun r hr hn => (csrs r hr).trans (hcsr r hr hn)
-  obtain ⟨ret, np⟩ := back _ rfl
-  exact RetArm.ret_return Sh hg nr tro hC segs TK sf trav ret np (by rw [hev]; rfl) hs ent hf run er pk step safe
+  obtain ⟨-, trav, ret, pend'⟩ := pend_ret nr hRB hop he (congrArg List.length m.frames) pend
+  have np := np_ret hRB hop he br.prop (ret_off hopi) (fun l h => by cases hopi.symm.trans h) fun l h => by
+    cases hopi.symm.trans h
+  exact RetArm.ret_return Sh hg nr tro hC segs TK sf trav ret np (by rw [hev]; rfl) hs ent pend' hf run er pk step safe
     (by rw [m.view, m.ret]; exact hv) m.lims m.exit m.call (by rw [m.proc]; exact hs.1.2) (by rw [m.proc])
     (by rw [m.proc]) (by rw [m.proc]) (by rw [m.view]; exact viewLe_refl _)
 
@@ -223,7 +225,7 @@ theorem ret_last (Sh : P.Shared) (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frame
     (hf : (R.T.st k.1).func = g) {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64}
     (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) c.entry)
     (hc : c.op = .Ret) {eC : Nat → BitVec 64} {σs σ1 : State World} {vs : List FullVal}
-    (hs : Stacked P mabi (StackR P mabi R row) eC [] σs (R.T.st k.1)) {Q : State World → Prop} {tr1 : Trace}
+    (hs : Stacked P mabi R (StackR P mabi R row) eC [] σs k) {Q : State World → Prop} {tr1 : Trace}
     (run : BeamcProofs.SsaSym.Ext.ResVia Q (P.X g).runtime (P.X g).code σs tr1 σ1)
     (er : BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = []) 
     (pk : BeamcProofs.SsaSym.Ext.ProcKeep σs σ1)

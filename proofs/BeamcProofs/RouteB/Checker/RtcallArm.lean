@@ -111,7 +111,7 @@ theorem rtcall_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat}
       (R.T.st k.1))
     (runs : CallRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
       (R.T.st k.1) (R.T.st k'.1) (Answered (P.X g) Stack ks (R.T.st k'.1) ev))
-    (ent : EntryCsr P mabi eC ks) :
+    (ent : EntryCsr P mabi eC ks) (pend : Pend P R ks k'.1) :
     (∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
       (wholeChecked P mabi R Stack).Contract (wc (.resume g c (chOf p (i + 1)))) σs' k') ∨
     ∃ b σs' evs, ((b = true ∧ (semW P mabi R).SrcPlus σs evs σs') ∨
@@ -125,8 +125,9 @@ theorem rtcall_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat}
   rw [e1, e2] at run'
   rcases hQ with ⟨nt, ⟨e, hs, he⟩, st⟩ | ⟨at_, rfl, pr, trc, step, he, st⟩
   · refine .inl ⟨σ', tr1 ++ e, ?_, srcPlus_snoc (srcSteps_of run') (low_next Sh hg hs),
-      StepArm.resume_arm hg hp hx hk trav hop nx hI' ⟨st, ent⟩ (ln nt)⟩
+      StepArm.resume_arm hg hp hx hk trav hop nx hI' ⟨st, ent, pend⟩ (ln nt)⟩
     exact (eraseInternalEvents_append tr1 e).trans (by rw [er, List.nil_append]; exact he)
-  · exact .inr (left_arm R0 gcG Sh hg F T tr segs hp hx hl hk trav hop nx running run' er hI' (la at_) step he st ent)
+  · exact .inr (left_arm R0 gcG Sh hg F T tr segs hp hx hl hk trav hop nx running run' er hI' (la at_) step he st ent
+      pend)
 
 end BeamcProofs.RouteB.Checker.RtcallArm

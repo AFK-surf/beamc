@@ -38,6 +38,7 @@ open BeamcProofs.RouteB.Checker.EmptySteps
 open BeamcProofs.RouteB.Checker.LastIter
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MidState (movePc)
+open BeamcProofs.RouteB.Checker.Pending
 open BeamcProofs.RouteB.Checker.RetArm (srcSteps_of)
 open BeamcProofs.RouteB.Checker.StackRun
 open BeamcProofs.RouteB.Checker.WalkPos (FnFacts)
@@ -108,7 +109,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
       ∀ v i, N v → (envOf psF)[v]? = some i → i ≠ BeamcProofs.SsaSym.NONE →
         ∃ x, denote (absArena arE) Es i = some x)
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σs (R.T.st k.1))
-    (ent : EntryCsr P mabi eC ks)
+    (ent : EntryCsr P mabi eC ks) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1)
     (own : k.2 = R.E k.1 → ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s →
       CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1)) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
@@ -120,9 +121,9 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
         LeftNone (P.X g) c (push π i (p.choice i)) (i + 1) ∧
         ∃ eC' pin', BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
             (push π i (p.choice i)) (i + 1) σs' (R.T.st k'.1) ∧
-          Stacked P mabi (StackR P mabi R row) eC' ks σs' (R.T.st k'.1)
+          Stacked P mabi R (StackR P mabi R row) eC' ks σs' k'
        else R.Cut k' ∧ ∃ eC' pin', CutContract (P.X g) eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
-          Stacked P mabi (StackR P mabi R row) eC' ks σs' (R.T.st k'.1)) := by
+          Stacked P mabi R (StackR P mabi R row) eC' ks σs' k') := by
   obtain ⟨hcut, hev, pi, ci, ar0, w0, t, hs, hpx, n, ch, a, cl, l', q, ip, hpe, hlen, hn, ha, hkE, hc, het, hst⟩ :=
     plain_end fn hRB hC hE h0 hz thunk abs hg T CL sf tr segs stubB trav hop hI ep run hp hx hl hk
   obtain ⟨hci, hA, ht, hit, hch⟩ := id ip
@@ -183,7 +184,8 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
         exact fun _ _ h => h
       · exact own he
     refine ⟨hcut, eC, _, con, ⟨⟨by rw [hst]; exact run0, by rw [hst]; exact np⟩,
-      CalleeRun.stackK_keep sk pk.stack (by rw [hst] <;> rfl) own', ?_, by rw [hst]; exact rc⟩, ent⟩
+      CalleeRun.stackK_keep sk pk.stack (by rw [hst] <;> rfl) own', ?_, by rw [hst]; exact rc⟩, ent,
+      pend_hop nr hRB hop (by rw [hst]; exact Nat.le_refl _) pend⟩
     rw [hst]
     exact ahead.keep pk.world pk.mailbox pk.pid rfl rfl rfl (viewLe_refl _)
 

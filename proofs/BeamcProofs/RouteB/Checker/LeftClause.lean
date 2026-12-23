@@ -31,6 +31,7 @@ open BeamcProofs.RouteB.Checker.EmptyCall (SegsOk)
 open BeamcProofs.RouteB.Checker.EmptySteps
 open BeamcProofs.RouteB.Checker.EndKind
 open BeamcProofs.RouteB.Checker.MacroBounds
+open BeamcProofs.RouteB.Checker.Pending
 open BeamcProofs.RouteB.Checker.RetClause
 open BeamcProofs.RouteB.Checker.RetMach
 open BeamcProofs.RouteB.Checker.StackRun
@@ -72,16 +73,16 @@ theorem goal_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Ab
     (tr : P.TraceOk) (hC : R.Cut = CutAt P R.T.st) {K : Kont World} (segs : SegsOk P K.g) (T : TableOf P K.g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X K.g).segs.val.length), SegFwd (P.X K.g).segs.val[ci.val])
     (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc) {k : Nat × Nat} {kr : Nat}
-    (back : R.Returns K.kc kr ∧ ¬ InProp P R.T.st kr) {eC : Nat → BitVec 64} {ks : List (Kont World)}
+    (ret : R.Returns K.kc kr) (np : ¬ InProp P R.T.st kr) {eC : Nat → BitVec 64} {ks : List (Kont World)}
     {σs : State World} {v : FullVal} {w : BitVec 64} {ev : List (semM P mabi).Ev} (hev : ev = [])
-    (hs : Stacked P mabi (StackL P (StackR P mabi R row)) eC (K :: ks) σs (R.T.st k.1))
+    (hs : Stacked P mabi R (StackL P (StackR P mabi R row)) eC (K :: ks) σs k) (pend : Pend P R ks kr)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) σs) (gone : SrcGone (P.X g) σs v)
     (hv : FullRepr (MachEv.heapView P.arch P.prog (R.T.st k.1)) w v) (hf : (R.T.st k.1).func = g)
     (rt : (P.X g).f.ret_types.val = [.Term]) (m : RetInto P mabi row K (R.T.st k.1) (R.T.st kr) w) :
     LeftGoal P mabi R (StackR P mabi R row) σs k ev (kr, 0) := by
-  obtain ⟨hs, -, ent⟩ := hs
-  obtain ⟨σs', evs, h1, h2⟩ := LeftArm.left_return Sh hg A.nr tr hC segs T sf trav back.1 back.2 (by rw [hev]; rfl) hs
-    ent safe gone (by rw [m.view, m.ret]; exact hv) hf rt m.lims m.exit m.call
+  obtain ⟨hs, ⟨-, ent⟩, -⟩ := hs
+  obtain ⟨σs', evs, h1, h2⟩ := LeftArm.left_return Sh hg A.nr tr hC segs T sf trav ret np (by rw [hev]; rfl) hs
+    ent pend safe gone (by rw [m.view, m.ret]; exact hv) hf rt m.lims m.exit m.call
     (by rw [m.proc]; obtain ⟨_, h, -⟩ := hs; exact h.1.2) (by rw [m.proc]) (by rw [m.proc]) (by rw [m.proc])
     (by rw [m.view]; exact viewLe_refl _)
   exact ⟨σs', evs, .inl h1, .inr h2⟩
@@ -110,12 +111,10 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
     (hk : P.kind g p i = .ret) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0)
     (rt : (P.X g).f.ret_types.val = [.Term]) {ks : List (Kont World)}
-    (hs : Stacked P mabi (StackL P (StackR P mabi R row)) eC ks σs (R.T.st k.1))
+    (hs : Stacked P mabi R (StackL P (StackR P mabi R row)) eC ks σs k)
     (xr : ∀ m n r, (R.T.st k.1).m.pc = m + 1 → P.prog.opAt (R.T.st k.1).func m = some (.FrameExit n) →
       P.prog.opAt (R.T.st k.1).func (R.T.st k.1).m.pc = some (.TailJmpInd r) →
-      (R.T.st k.1).m.regs r.val = P.prog.xret)
-    (back : ∀ K ∈ ks.head?, K.g < P.nfun ∧ R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc ∧
-      ∀ kr, k' = (kr, 0) → R.Returns K.kc kr ∧ ¬ InProp P R.T.st kr) :
+      (R.T.st k.1).m.regs r.val = P.prog.xret) :
     LeftGoal P mabi R (StackR P mabi R row) σs k ev k' := by
   have F := fn g hg
   obtain ⟨T, segs, sf⟩ := prog g hg
@@ -147,12 +146,15 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       obtain ⟨hev, out, fr, view⟩ := xret_out at_ hst hs0
       exact goal_stop Sh hg hev hs.1 gone out fr view hv
     | cons K ks =>
-      obtain ⟨hKg, hKt, bk⟩ := back K rfl
+      have hKg : K.g < P.nfun := hs.2.2.1.1
       obtain ⟨TK, segsK, sfK⟩ := prog K.g hKg
       obtain ⟨_, hs0, -⟩ := hs.1
       obtain ⟨hev, m⟩ := xret_into A.row A.lay A.fc A.rk A.rs A.rh at_ hst hs0
-        fun r hr hn => (hcsr r hr).trans (hs.2.1 r hr hn)
-      exact goal_return Sh hg A tr hC segsK TK sfK hKt (bk _ rfl) hev hs safe gone hv hfn rt m
+        fun r hr hn => (hcsr r hr).trans (hs.2.1.1 r hr hn)
+      obtain ⟨-, hKt, ret, pend⟩ := pend_ret A.nr hRB hop he (congrArg List.length m.frames) hs.2.2
+      have np := np_ret hRB hop he (br he).prop (xret_off at_.op) (fun l h => by cases at_.op.symm.trans h)
+        fun l h => by cases at_.op.symm.trans h
+      exact goal_return Sh hg A tr hC segsK TK sfK hKt ret np hev hs pend safe gone hv hfn rt m
   · exact (BeamcProofs.CertCheck.CutWalk.no_trap_call R0 gcG H.path.2.1 H.tgt H.run H.body H.facts (F.ends ci) lk lf
       S.stat cl H.call ht).elim
   have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .Ret → False := fun h hn => hn (h.symm.trans hret)
@@ -174,11 +176,14 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     obtain ⟨hev, out, fr, view⟩ := ret_out hsj hopj hst hs0
     exact goal_stop Sh hg hev hs.1 gone out fr view hv
   | cons K ks =>
-    obtain ⟨hKg, hKt, bk⟩ := back K rfl
+    have hKg : K.g < P.nfun := hs.2.2.1.1
     obtain ⟨TK, segsK, sfK⟩ := prog K.g hKg
     obtain ⟨_, hs0, -⟩ := hs.1
     obtain ⟨hev, m⟩ := ret_into A.row A.lay A.fc A.rk A.rs A.rh hsj hopj hst hs0
-      fun r hr hn => (hcsr r hr).trans (hs.2.1 r hr hn)
-    exact goal_return Sh hg A tr hC segsK TK sfK hKt (bk _ rfl) hev hs safe gone hv hfn rt m
+      fun r hr hn => (hcsr r hr).trans (hs.2.1.1 r hr hn)
+    obtain ⟨-, hKt, ret, pend⟩ := pend_ret A.nr hRB hop he (congrArg List.length m.frames) hs.2.2
+    have np := np_ret hRB hop he (br he).prop (ret_off hopj) (fun l h => by cases hopj.symm.trans h) fun l h => by
+      cases hopj.symm.trans h
+    exact goal_return Sh hg A tr hC segsK TK sfK hKt ret np hev hs pend safe gone hv hfn rt m
 
 end BeamcProofs.RouteB.Checker.LeftClause

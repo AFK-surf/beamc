@@ -722,11 +722,27 @@ def EntryCsr (P : WProg World) (mabi : MachEv.Abi) : (Nat → BitVec 64) → Lis
       MachEv.Loc.reg r ∉ MachEv.machRoots P.arch mabi P.prog k.call (k.call.m.pc + 1) 0 (fun _ => true) →
         eC r = k.call.m.regs r) ∧ EntryCsr P mabi k.entryCsr ks
 
-/-- **The stack relation of an activation with entry words `eC`.** -/
-def Stacked (P : WProg World) (mabi : MachEv.Abi)
+/-- **The call step at the walk boundary `x` is still running at `k`**: `WRun.Returns` up to now. The machine took the
+ops the producer absorbs up to the call at `kc` and is deeper at every index since. -/
+def WRun.Open {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (x : Nat × Nat) (k : Nat) : Prop :=
+  x.2 = R.E x.1 ∧ ∃ kc, x.1 ≤ kc ∧ kc < k ∧
+    (∀ j, x.1 < j → j ≤ kc → ¬ R.B j ∧ (R.T.st j).frames.length = (R.T.st x.1).frames.length) ∧
+    ∀ j, kc < j → j ≤ k → (R.T.st x.1).frames.length < (R.T.st j).frames.length
+
+/-- **Where on the run the pending calls are** (WHOLE-STACK): at position `k` the innermost one is a call step of its
+caller's traversal, still running (`WRun.Open`), and so on outward, each from the call step above it. The stack
+relation is of states and cannot say it: a run may come back to a state, and a continuation names the index its
+prophecies are at. -/
+def Pend (P : WProg World) {mabi : MachEv.Abi} (R : WRun P mabi) : List (Kont World) → Nat → Prop
+  | [], _ => True
+  | K :: ks, k => (K.g < P.nfun ∧ R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc ∧
+      K.call.frames.length = (R.T.st K.kc.1).frames.length ∧ R.Open K.kc k) ∧ Pend P R ks K.kc.1
+
+/-- **The stack relation of an activation with entry words `eC`**, at position `k` of the run. -/
+def Stacked (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) (eC : Nat → BitVec 64)
-    (ks : List (Kont World)) (σs : State World) (σt : MachEv.State World) : Prop :=
-  Stack ks σs σt ∧ EntryCsr P mabi eC ks
+    (ks : List (Kont World)) (σs : State World) (k : Nat × Nat) : Prop :=
+  Stack ks σs (R.T.st k.1) ∧ EntryCsr P mabi eC ks ∧ Pend P R ks k.1
 
 /-- The whole-program `Contract` (`wholeChecked`'s), at the machine state `R.T.st k.1`. -/
 def WContract {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
@@ -735,13 +751,13 @@ def WContract {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
   match dec n with
   | some (.cut g c) =>
       g < P.nfun ∧ R.Cut k ∧
-        ∃ eC pin ks, CutContract (P.X g) eC pin c σs (R.T.st k.1) ∧ Stacked P mabi Stack eC ks σs (R.T.st k.1)
+        ∃ eC pin ks, CutContract (P.X g) eC pin c σs (R.T.st k.1) ∧ Stacked P mabi R Stack eC ks σs k
   | some (.resume g c ch) =>
       WCut.resume g c ch ∈ resumes P ∧
       ∃ k0 eC pin ks, R.Trav g c k0 ch.length k ∧
         EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch (fun _ => 0)) ch.length k ∧
         Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
-          (shiftCh ch (fun _ => 0)) ch.length σs (R.T.st k.1) ∧ Stacked P mabi Stack eC ks σs (R.T.st k.1) ∧
+          (shiftCh ch (fun _ => 0)) ch.length σs (R.T.st k.1) ∧ Stacked P mabi R Stack eC ks σs k ∧
         LeftNone (P.X g) c (shiftCh ch (fun _ => 0)) ch.length
   | some (.unwind L) => L ∈ P.ulens ∧ P.unw L 0 σs (R.T.st k.1) ∧ R.UnwPos L 0 k.1
   | some (.left g c ch b) =>
@@ -750,7 +766,7 @@ def WContract {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
         EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch (fun _ => 0)) ch.length k ∧
         Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
           (shiftCh ch (fun _ => 0)) ch.length σs (R.T.st k.1) ∧
-        Stacked P mabi (StackL P Stack) eC ks σs (R.T.st k.1) ∧
+        Stacked P mabi R (StackL P Stack) eC ks σs k ∧
         LeftAll (P.X g) c (shiftCh ch (fun _ => 0)) ch.length
   | none => False
 
@@ -763,17 +779,17 @@ def WInv {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
   match dec n with
   | some (.cut g c) => ∃ k0 eC pin ks, R.Trav g c k0 i k ∧ EmptyPos (P.X g) (P.W g) R.Cut c π i k ∧
       Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs (R.T.st k.1) ∧
-      Stacked P mabi Stack eC ks σs (R.T.st k.1) ∧ LeftNone (P.X g) c π i
+      Stacked P mabi R Stack eC ks σs k ∧ LeftNone (P.X g) c π i
   | some (.resume g c ch) => ∃ k0 eC pin ks, R.Trav g c k0 (ch.length + i) k ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch π) (ch.length + i) k ∧
       Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c (shiftCh ch π)
-        (ch.length + i) σs (R.T.st k.1) ∧ Stacked P mabi Stack eC ks σs (R.T.st k.1) ∧
+        (ch.length + i) σs (R.T.st k.1) ∧ Stacked P mabi R Stack eC ks σs k ∧
       LeftNone (P.X g) c (shiftCh ch π) (ch.length + i)
   | some (.unwind L) => P.unw L i σs (R.T.st k.1) ∧ R.UnwPos L i k.1
   | some (.left g c ch _) => ∃ k0 eC pin ks, R.Trav g c k0 (ch.length + i) k ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch π) (ch.length + i) k ∧
       Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c (shiftCh ch π)
-        (ch.length + i) σs (R.T.st k.1) ∧ Stacked P mabi (StackL P Stack) eC ks σs (R.T.st k.1) ∧
+        (ch.length + i) σs (R.T.st k.1) ∧ Stacked P mabi R (StackL P Stack) eC ks σs k ∧
       LeftAll (P.X g) c (shiftCh ch π) (ch.length + i)
   | none => False
 
@@ -1625,7 +1641,7 @@ def StepW (P : WProg World) (mabi : MachEv.Abi)
   ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → R.Trav g c k0 i k → EmptyPos (P.X g) (P.W g) R.Cut c π i k →
     Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs (R.T.st k.1) →
     LeftNone (P.X g) c π i →
-    Stacked P mabi Stack eC ks σs (R.T.st k.1) → (∃ p ∈ P.paths g, Extends p c π i) →
+    Stacked P mabi R Stack eC ks σs k → (∃ p ∈ P.paths g, Extends p c π i) →
     (semW P mabi R).tgtStep k ev k' →
     ∃ p ∈ P.paths g, Extends p c π i ∧
       (P.kind g p i = .plain → ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
@@ -1637,9 +1653,9 @@ def StepW (P : WProg World) (mabi : MachEv.Abi)
           LeftNone (P.X g) c (push π i (p.choice i)) (i + 1) ∧
           ∃ eC' pin', Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
               (push π i (p.choice i)) (i + 1) σs' (R.T.st k'.1) ∧
-            Stacked P mabi Stack eC' ks σs' (R.T.st k'.1)
+            Stacked P mabi R Stack eC' ks σs' k'
          else R.Cut k' ∧ ∃ eC' pin', CutContract (P.X g) eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
-            Stacked P mabi Stack eC' ks σs' (R.T.st k'.1))) ∧
+            Stacked P mabi R Stack eC' ks σs' k')) ∧
       (P.kind g p i = .call ∨ P.kind g p i = .tail → ∃ h σs' evs, h < P.nfun ∧
         (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
         (wholeChecked P mabi R Stack).Contract (wc (.cut h (P.entry h))) σs' k') ∧
@@ -1672,7 +1688,7 @@ def StepL (P : WProg World) (mabi : MachEv.Abi)
   ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → R.Trav g c k0 i k → EmptyPos (P.X g) (P.W g) R.Cut c π i k →
     Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs (R.T.st k.1) →
     LeftAll (P.X g) c π i →
-    Stacked P mabi (StackL P Stack) eC ks σs (R.T.st k.1) → (∃ p ∈ P.paths g, Extends p c π i) →
+    Stacked P mabi R (StackL P Stack) eC ks σs k → (∃ p ∈ P.paths g, Extends p c π i) →
     (semW P mabi R).tgtStep k ev k' →
     ∃ p ∈ P.paths g, Extends p c π i ∧ P.kind g p (nextEnd P g p i) = .ret ∧
       (P.kind g p i = .plain → (semW P mabi R).erase ev = [] ∧ wdepthT R k' ≤ wdepthT R k ∧
@@ -1681,7 +1697,7 @@ def StepL (P : WProg World) (mabi : MachEv.Abi)
         LeftAll (P.X g) c (push π i (p.choice i)) (i + 1) ∧
         ∃ eC' pin', Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
             (push π i (p.choice i)) (i + 1) σs (R.T.st k'.1) ∧
-          Stacked P mabi (StackL P Stack) eC' ks σs (R.T.st k'.1)) ∧
+          Stacked P mabi R (StackL P Stack) eC' ks σs k') ∧
       (P.kind g p i = .ret → ∃ σs' evs,
         ((semW P mabi R).SrcPlus σs evs σs' ∨
           (σs' = σs ∧ evs = [] ∧ wdepthT R k' < wdepthT R k)) ∧
@@ -1804,7 +1820,7 @@ theorem whole_inv_iff (P : WProg World) (mabi : MachEv.Abi)
         EmptyPos (P.X g) (P.W g) R.Cut p0.shape.startCut (splice p0 s π) (s + m) k ∧
         Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) p0.shape.startCut
           (splice p0 s π) (s + m) σs (R.T.st k.1) ∧
-        Stacked P mabi Stack eC ks σs (R.T.st k.1) ∧
+        Stacked P mabi R Stack eC ks σs k ∧
         LeftNone (P.X g) p0.shape.startCut (splice p0 s π) (s + m) := by
   show WInv P R Stack (startOf g p0 s) π m σs k ↔ _
   unfold startOf
@@ -1823,7 +1839,7 @@ theorem left_inv_iff (P : WProg World) (mabi : MachEv.Abi)
         EmptyPos (P.X g) (P.W g) R.Cut p0.shape.startCut (splice p0 s π) (s + m) k ∧
         Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) p0.shape.startCut
           (splice p0 s π) (s + m) σs (R.T.st k.1) ∧
-        Stacked P mabi (StackL P Stack) eC ks σs (R.T.st k.1) ∧
+        Stacked P mabi R (StackL P Stack) eC ks σs k ∧
         LeftAll (P.X g) p0.shape.startCut (splice p0 s π) (s + m) := by
   show WInv P R Stack _ π m σs k ↔ _
   simp only [WInv, dec_wc, shiftCh_splice, chOf_length]
@@ -2207,7 +2223,7 @@ theorem stepOb_whole (P : WProg World) (mabi : MachEv.Abi)
   have nextInv : ∀ σs' b eC' pin', b = p.choice (s + i) →
       Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) p0.shape.startCut
         (push (splice p0 s π) (s + i) (p.choice (s + i))) (s + i + 1) σs' (R.T.st σt'.1) →
-      Stacked P mabi Stack eC' ks σs' (R.T.st σt'.1) →
+      Stacked P mabi R Stack eC' ks σs' σt' →
       (¬ R.Cut σt' ∧ (R.T.st σt'.1).frames.length = (R.T.st σt.1).frames.length) →
       EmptyPos (P.X g) (P.W g) R.Cut p0.shape.startCut
         (push (splice p0 s π) (s + i) (p.choice (s + i))) (s + i + 1) σt' →

@@ -75,7 +75,8 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
-    (Sh : P.Shared) (tr : P.TraceOk) {row : MachEv.AbiRow} (A : TailAbi P mabi) {g : Nat} (hg : g < P.nfun)
+    (Sh : P.Shared) (tr : P.TraceOk) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart)
+    {row : MachEv.AbiRow} (A : TailAbi P mabi) {g : Nat} (hg : g < P.nfun)
     (T : TableOf P g) (segs : SegsOk P g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
     (CL : CutLabels P g) (lk : (P.X g).LinkOk) (lf : (P.X g).LitFacts) {sigs : Sigs} (S : EdgeStat (P.X g) sigs)
@@ -91,7 +92,7 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       (P.W g).arF.nodes.val <+: y.1.nodes.val)
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
     (hk : P.kind g p i = .tail) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0) {ks : List (Kont World)}
-    (hs : Stacked P mabi (StackR P mabi R row) eC ks σs (R.T.st k.1))
+    (hs : Stacked P mabi R (StackR P mabi R row) eC ks σs k)
     (down : ∀ K ∈ ks.head?, upOf P.arch K.call (R.T.st k.1) = false)
     (hctx : pin.ctx = (R.T.st k.1).proc.ctxAddr)
     (hrg : ∀ f, f < P.nfun → (R.T.st k'.1).func = f →
@@ -137,7 +138,7 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     obtain ⟨-, m', -, hs'⟩ := BeamcProofs.Sim.F0.step_tailFunc hopi e
     rw [hs']
   obtain ⟨σs', evs, h1, h2, h3⟩ := tail_arm Sh hRB hC h0 hz thunk A.fc A.ck A.sph A.ah A.hoff hg T CL hop he (br he) hfn
-    ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs down hctx run er
+    ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr down hctx run er
     (BeamcProofs.CertCheck.TailVals.charge_erase σ1 1) pk (hstep.trans hex) safe hps hrets hlen hle repr hcsr
     (hrg _ hf' hfunc)
   exact ⟨f.val, σs', evs, hf', h1, h2, h3⟩

@@ -41,6 +41,7 @@ open BeamcProofs.RouteB.Checker.EmptySteps (CutAt)
 open BeamcProofs.RouteB.Checker.EntryCsrOf
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MidState (movePc)
+open BeamcProofs.RouteB.Checker.Pending
 open BeamcProofs.RouteB.Checker.RowStep
 open BeamcProofs.RouteB.Checker.StackRun
 open BeamcProofs.SsaSym (TyIs WfTyped Sigs)
@@ -211,7 +212,7 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     (sigr : sigs.rets f = some (P.X f.val).f.ret_types.val)
     (hrs : c.pB.ri.args.val.map (·.val) = P.arch.cArgs)
     {eC : Nat → BitVec 64} {pin : EntryPin} {ks : List (Kont World)} {σs σ1 : State World} {vs : List FullVal}
-    (hs : Stacked P mabi (StackR P mabi R row) eC ks σs (R.T.st k.1))
+    (hs : Stacked P mabi R (StackR P mabi R row) eC ks σs k) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart)
     (down : ∀ K ∈ ks.head?, upOf P.arch K.call (R.T.st k.1) = false)
     (hctx : pin.ctx = (R.T.st k.1).proc.ctxAddr) {Q : State World → Prop} {tr1 tr2 : Trace}
     (run : ResVia Q (P.X g).runtime (P.X g).code σs tr1 σ1) (er : eraseInternalEvents tr1 = [])
@@ -228,6 +229,7 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     (hrg : EntryRegions (P.X f.val) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg) (R.T.st k'.1).proc.ctxAddr) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
       (wholeChecked P mabi R (StackR P mabi R row)).Contract (wc (.cut f.val (P.entry f.val))) σs' k' := by
+  obtain ⟨hs, hcs, pend⟩ := hs
   obtain ⟨rfl, hcut, ⟨i, hki, hk', hin, hsi⟩, fin⟩ := StepArm.enter_arm (Stack := StackR P mabi R row) hRB hC h0 hz
     thunk T CL hop he br hf a (.inr hc) nt hf' ⟨ec.lt, ec.pc0⟩
   have hopi : P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some (.TailJmpFunc f) := by
@@ -236,10 +238,11 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     exact h
   have e := R.T.step i hin
   rw [← hk'] at e
-  have hcsr := entryCsr_tail (P := P) (mabi := mabi) (fun r hr => (ck r (.inl hr)).1) hsi hopi e csrs hs.2
+  have hcsr := entryCsr_tail (P := P) (mabi := mabi) (fun r hr => (ck r (.inl hr)).1) hsi hopi e csrs hcs
   obtain ⟨-, m', post, hs'⟩ := F0.step_tailFunc hopi e
   obtain ⟨pregs, pmem, ppc, -⟩ := post
   rw [hsi] at hs' pregs pmem
+  have pend' := pend_hop nr hRB hop (Nat.le_of_eq (congrArg (fun s => s.frames.length) hs').symm) pend
   generalize R.T.st k'.1 = s' at hs' hrg hcsr fin ⊢
   generalize R.T.st k.1 = σt at *
   have hfn : s'.func = f.val := by rw [hs']
@@ -259,15 +262,15 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
   have hrt : (P.X g).f.ret_types.val = (P.X f.val).f.ret_types.val := Option.some.inj sigr
   have hlow := BeamcProofs.Top.resumeStep_next step
   have safe' := BeamcProofs.SsaSym.Ext.safeFrom_next safe hlow
-  obtain ⟨⟨⟨hrunning, noexit⟩, sk, ahead, rc⟩, -⟩ := hs
+  obtain ⟨⟨hrunning, noexit⟩, sk, ahead, rc⟩ := hs
   rw [hf] at rc
   refine ⟨_, _, ?_, RetArm.srcPlus_snoc run hlow, fin _ _ ks _
     (entered_contract (rs := c.pB.ri.args.val) (pin := pin) (σt := σt) ec ea wf x4 (by rw [x1]; exact hrs) hoff hlen hle
       (by rw [x1, x2]; exact hview) (fun r hr => hregs r (ah r (x1 ▸ hr))) (hctx.trans (by rw [hproc]))
       (fun _ _ => by rw [hmem])
       (by rw [x1, x2]; exact repr) (hfn.trans x6.symm) hpc (by rw [x4, x5]; exact safe') (by rw [x1]; exact hrg))
-    ⟨⟨⟨by rw [hs']; exact hrunning, by rw [hproc]; exact noexit⟩, ?_, ?_, by rw [hfn]; exact retChain_of hrt rc⟩,
-      hcsr⟩⟩
+    ⟨⟨by rw [hs']; exact hrunning, by rw [hproc]; exact noexit⟩, ?_, ?_, by rw [hfn]; exact retChain_of hrt rc⟩
+    hcsr pend'⟩
   · show eraseInternalEvents (List.append tr1 tr2) = eraseInternalEvents ([] : Trace)
     exact (eraseInternalEvents_append tr1 tr2).trans (by rw [er, er2]; rfl)
   · refine ⟨stackW_keep sk.1 pk.stack hfr, ?_⟩

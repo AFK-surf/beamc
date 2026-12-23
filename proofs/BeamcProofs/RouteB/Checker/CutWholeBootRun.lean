@@ -99,9 +99,13 @@ theorem bootRun (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
   unfold WContract
   rw [dec_wc]
   show f < P.nfun ∧ R.Cut (0, 0) ∧ ∃ eC pin ks, CertCheck.CutWalk.CutContract (P.X f) eC pin e _ (R.T.st 0) ∧
-    Stacked P mabi Stack eC ks _ (R.T.st 0)
-  rw [hR.st]
-  exact ⟨hf, hR.cut, eC, pin, [], hc, hst init boot, trivial⟩
+    Stacked P mabi R Stack eC ks _ (0, 0)
+  refine ⟨hf, hR.cut, eC, pin, [], ?_, ?_, trivial, trivial⟩
+  · rw [hR.st]
+    exact hc
+  · show Stack [] _ (R.T.st 0)
+    rw [hR.st]
+    exact hst init boot
 
 /-- **`bootRun` at the concrete stack relation** `StackW`. -/
 theorem bootRun_stackW (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv.AbiRow)
