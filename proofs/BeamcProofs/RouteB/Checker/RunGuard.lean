@@ -305,6 +305,19 @@ theorem runInv {f : Nat} {s0 : MachEv.State World} (cs : CodeStatic prog tbl dep
   exact go seg ⟨0, [], .nil s0⟩ init.2.2.2.1 ⟨frInv_init cs.run init, .init cs.flags init, p0,
     .zero init.2.1, .init cs.run init, m0⟩ run
 
+/-- **What a step from a reachable running state writes** (`FollowStub.RunsOwe.writes`), from the walk's facts. -/
+theorem writes_of_walk {f : Nat} {s0 : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
+    (tf : TblFacts tbl) (lf : LimFacts tbl) (pr : PackedRow tbl unpack exportOf) (entry : f < prog.funcs.length)
+    (init : MachEv.Init Arch.x86 abiReal prog f s0)
+    (walk : ∀ t, ReachFromM Arch.x86 abiReal prog tbl runtime s0 t → t.outcome = .running →
+      WalkFacts prog tbl dep unpack t) (u : MachEv.State World) (k : Nat) (tr : Trace)
+    (seg : RelSeg (MachEvStep Arch.x86 abiReal prog tbl runtime) s0 k tr u) (run : u.outcome = .running)
+    (os : OffSeparated abiReal prog u) (bs : BinsSeparated abiReal u) (xs : XExtraSep abiReal prog u) :
+    StepWritesKeep Arch.x86 abiReal prog u := by
+  have reach : ReachFromM Arch.x86 abiReal prog tbl runtime s0 u := ⟨k, tr, seg⟩
+  have R := runInv cs tf lf pr entry init walk reach run
+  exact stepWritesKeep_of_walk cs R.frames R.probe (walk u reach run) os bs xs
+
 /-- **The call-site condition** (GUARD-SITE). -/
 theorem callSiteOk_of {s : MachEv.State World} (st : RunStatic prog tbl dep) (tf : TblFacts tbl)
     (I : FrInv abiReal prog tbl dep s) {c : Callee} (hc : tbl.calleeAt prog s.func s.m.pc = some c)
