@@ -63,7 +63,7 @@ theorem stop_sstep (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice Std
   · rename_i stp hs
     split at hb
     · rename_i op0 imm0 xs ro hk
-      have hres := (BeamcProofs.CertCheck.SameArgs.stop_args hi hs hk).1
+      have hres := (BeamcProofs.CertCheck.SameArgs.stop_args hi hs hk).2.1
       exact BeamcProofs.CertCheck.CovIter.sstep_resolveAll R hres
     · cases hb
   · cases hb

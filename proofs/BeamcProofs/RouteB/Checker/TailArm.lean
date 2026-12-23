@@ -16,8 +16,8 @@ both sides enter the callee in the place of the running function: the callee's e
 * `tail_arm`: the clause.
 
 Named premises: `down` (the stack pointer is at the entry's at a tail jump; the cut route's structural check,
-`cert.rs` `TailJmpFunc => !d`, #1933, and `RunFrames.FrInv`), `hrg` (the zones at the callee's entry; CUT-P-ENDS), the callee's
-signature (`sig`: `sigs` is the program's) and its entry's facts (`EntryCut`, `EntryAbiCtx`), and what
+`cert.rs` `TailJmpFunc => !d`, #1933, and `RunFrames.FrInv`), `hrg` (the zones at the callee's entry; CUT-P-ENDS), the
+callee's signature (`sig`: `sigs` is the program's) and its entry's facts (`EntryCut`, `EntryAbiCtx`), and what
 `TailVals.tail_run` asks of the link (`callee`, `export_`).
 -/
 
@@ -139,7 +139,8 @@ theorem EntryCut.pc0 {X : CutCtx World} {e : Nat} (h : EntryCut X e) : cutPc X e
   simp [cutPc, labelStart, List.getElem?_eq_getElem h.lt, h.pc h.lt]
 
 /-- **The callee's contract at a machine that has just entered it**, with its arguments' words as the caller's machine
-had them (`argAt` at `σt`): `regs` and `xs` carry them over the call edge. -/
+had them (`argAt` at `σt`): `regs` and `xw` carry them over the edge, a call's (its return address may be in memory)
+or a tail jump's. -/
 theorem entered_contract {X : CutCtx World} {e : Nat} (ec : EntryCut X e) (ea : EntryAbiCtx X mabi) {sigs : Sigs}
     (wf : WfTyped sigs X.f) {runtime : Runtime World} (hrun : X.runtime = runtime) {rs : List U8} {pin : EntryPin}
     (hrs : rs.map (·.val) = X.arch.cArgs)
@@ -148,7 +149,8 @@ theorem entered_contract {X : CutCtx World} {e : Nat} (ec : EntryCut X e) (ea : 
     (hlen : vs.length = X.f.param_types.val.length) (hle : vs.length ≤ rs.length + 16)
     (view : MachEv.heapView X.arch X.prog s0 = MachEv.heapView X.arch X.prog σt)
     (regs : ∀ r ∈ X.arch.cArgs, s0.m.regs r = σt.m.regs r) (hctx : pin.ctx = s0.proc.ctxAddr)
-    (mem : s0.m.mem = σt.m.mem)
+    (xw : ∀ i, i < 16 → s0.m.mem.read64 (s0.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) =
+      σt.m.mem.read64 (s0.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))))
     (repr : ∀ j (h1 : j < X.f.param_types.val.length) (h3 : j < vs.length),
       LaneRepr (MachEv.heapView X.arch X.prog σt) X.f.param_types.val[j] (argAt rs pin σt.m j) vs[j])
     (hf : s0.func = X.func) (ht : s0.m.pc = 0)
@@ -184,7 +186,7 @@ theorem entered_contract {X : CutCtx World} {e : Nat} (ec : EntryCut X e) (ea : 
   · rw [dif_neg hlt] at r
     rw [if_neg (by omega)]
     show LaneRepr _ _ (s0.m.mem.read64 (s0.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff (.xReg _)))) _
-    rw [hoff _ (by omega), mem, ← hctx, hcl]
+    rw [xw _ (by omega), hoff _ (by omega), ← hctx, hcl]
     exact r
 
 /-! ## The clause -/
@@ -226,8 +228,8 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     (hrg : EntryRegions (P.X f.val) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg) (R.T.st k'.1).proc.ctxAddr) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
       (wholeChecked P mabi R (StackR P mabi R row)).Contract (wc (.cut f.val (P.entry f.val))) σs' k' := by
-  obtain ⟨rfl, hcut, ⟨i, hki, hk', hin, hsi⟩, fin⟩ := StepArm.enter_arm (Stack := StackR P mabi R row) hRB hC h0 hz thunk
-    T CL hop he br hf a (.inr hc) nt hf' ⟨ec.lt, ec.pc0⟩
+  obtain ⟨rfl, hcut, ⟨i, hki, hk', hin, hsi⟩, fin⟩ := StepArm.enter_arm (Stack := StackR P mabi R row) hRB hC h0 hz
+    thunk T CL hop he br hf a (.inr hc) nt hf' ⟨ec.lt, ec.pc0⟩
   have hopi : P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some (.TailJmpFunc f) := by
     have h : opOf P (R.T.st i) = some c.op := call_opAt c (by rw [hsi]; exact hf ▸ T.code) (by rw [hsi]; rfl)
     rw [hc] at h
@@ -261,7 +263,8 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
   rw [hf] at rc
   refine ⟨_, _, ?_, RetArm.srcPlus_snoc run hlow, fin _ _ ks _
     (entered_contract (rs := c.pB.ri.args.val) (pin := pin) (σt := σt) ec ea wf x4 (by rw [x1]; exact hrs) hoff hlen hle
-      (by rw [x1, x2]; exact hview) (fun r hr => hregs r (ah r (x1 ▸ hr))) (hctx.trans (by rw [hproc])) hmem
+      (by rw [x1, x2]; exact hview) (fun r hr => hregs r (ah r (x1 ▸ hr))) (hctx.trans (by rw [hproc]))
+      (fun _ _ => by rw [hmem])
       (by rw [x1, x2]; exact repr) (hfn.trans x6.symm) hpc (by rw [x4, x5]; exact safe') (by rw [x1]; exact hrg))
     ⟨⟨⟨by rw [hs']; exact hrunning, by rw [hproc]; exact noexit⟩, ?_, ?_, by rw [hfn]; exact retChain_of hrt rc⟩,
       hcsr⟩⟩

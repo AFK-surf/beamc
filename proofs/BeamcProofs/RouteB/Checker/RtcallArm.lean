@@ -5,8 +5,8 @@ import BeamcProofs.RouteB.Checker.LeftArm
 
 `rtcall_arm`: at a paired runtime call before a listed path's end the source runs silently to the call's row
 (`CallAt.inv_call`) and either makes its step, both sides then at the caller's `resume` point (`StepArm.resume_arm`),
-or, at a `TailCallBif`, waits there (`LeftArm.left_arm`, TAIL-BIF-LAST). Which of the two is the row's own; every accepted
-path agrees with it (`left_call`).
+or, at a `TailCallBif`, waits there (`LeftArm.left_arm`, TAIL-BIF-LAST). Which of the two is the row's own; every
+accepted path agrees with it (`left_call`).
 
 Named premises: `runs` (`CallRuns`, per accepted run: BAR-TGT and the call's row, `BifReturn.callBif_both` /
 `tailBif_both`; its `Q` is `Answered`), `nx` (the next position, `EmptyWire.plain_next`) and `S` (`CallStat`, the static
@@ -58,9 +58,11 @@ theorem barrierAt_rtcall {s : opt_verify.seg.Segment} {n : Nat} (h : kindOfStep 
       split at h <;> cases h
     | _ => simp only [hk] at h; cases h
 
-/-- **At a runtime call of a listed path the source moves.** -/
-theorem src_rtcall {g : Nat} (F : FnFacts P g) (tr : P.TraceOk) (segs : SegsOk P g) {p : CPath} (hp : p ∈ P.paths g)
-    {i : Nat} (hl : i < p.shape.len) (hk : P.kind g p i = .rtcall) : p.shape.src i = true := by
+/-- **At a listed path's step of a kind that is a barrier the source moves.** -/
+theorem src_of_kind {g : Nat} (F : FnFacts P g) (tr : P.TraceOk) (segs : SegsOk P g) {p : CPath} (hp : p ∈ P.paths g)
+    {i : Nat} (hl : i < p.shape.len) {kd : StepKind} (hk : P.kind g p i = kd)
+    (bar : ∀ {s : opt_verify.seg.Segment} {n : Nat}, kindOfStep s n = kd →
+      BeamcProofs.CertCheck.CutShape.barrierAt s n = true) : p.shape.src i = true := by
   obtain ⟨xp, c', hxp, hsg, t, hpo, harm, hpe⟩ := (F.paths p).mp hp
   have lenp : p.shape.len = t.length := by rw [hpe]; rfl
   have hit : i < t.length := by omega
@@ -70,7 +72,12 @@ theorem src_rtcall {g : Nat} (F : FnFacts P g) (tr : P.TraceOk) (segs : SegsOk P
   rw [e]
   unfold BeamcProofs.CertCheck.CutShape.srcAt
   rw [List.getElem?_eq_getElem hit]
-  simp only [Option.map_some, Option.getD_some, barrierAt_rtcall (k.symm.trans hk), Bool.true_or]
+  simp only [Option.map_some, Option.getD_some, bar (k.symm.trans hk), Bool.true_or]
+
+/-- **At a runtime call of a listed path the source moves.** -/
+theorem src_rtcall {g : Nat} (F : FnFacts P g) (tr : P.TraceOk) (segs : SegsOk P g) {p : CPath} (hp : p ∈ P.paths g)
+    {i : Nat} (hl : i < p.shape.len) (hk : P.kind g p i = .rtcall) : p.shape.src i = true :=
+  src_of_kind F tr segs hp hl hk barrierAt_rtcall
 
 /-- **Where the source is when a runtime call has returned** with the events `ev`, the machine at `σt'`: past the
 call's row, or still at it, a tail BIF's, its step owed. -/
