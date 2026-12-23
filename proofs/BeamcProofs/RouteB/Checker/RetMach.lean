@@ -10,7 +10,7 @@ import BeamcProofs.RouteB.Checker.RowStep
 `RetArm.ret_return` and `ret_stop` ask what the machine's `Ret` does. Here that is read off the step itself:
 
 * `ret_hop`: the macro step at a `Ret` ends right after it, at a boundary;
-* `ret_into`: with a caller, everything `ret_return` asks of the machine, from the callee's registers at the `Ret`
+* `into_of`, `ret_into`: with a caller, everything `ret_return` asks of the machine, from the callee's registers there
   (`csrBack`: the saved registers hold what they held at the call; the end check's, `EndReady.ExitCsr`);
 * `ret_out`: in the outermost function the run ends with the return register;
 * `ret_caller`, `ret_last`: `StepW`'s `.ret` clause over these.
@@ -78,9 +78,9 @@ theorem ret_off {g pc : Nat} (hop : P.prog.opAt g pc = some .Ret) : P.tbl.callee
   | none => rfl
   | some c => rcases callee_op hop h with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases e
 
-/-- **What `RetArm.ret_return` asks of the machine's `Ret`** at `s`, `σt` with its pc moved. -/
+/-- **What `RetArm.ret_return` asks of the machine's return** at `σt`, `w` the word it hands back. -/
 structure RetInto (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (K : Kont World)
-    (σt s' : MachEv.State World) : Prop where
+    (σt s' : MachEv.State World) (w : BitVec 64) : Prop where
   lims : s'.stackTop = σt.stackTop ∧ s'.stackLo = σt.stackLo
   exit : CalleeRun.Kept P.arch mabi P.prog K.call σt → CalleeRun.SiteOk P.arch mabi P.prog K.call →
     CallBack P.arch mabi P.prog row K.call s' ∧ StackLim mabi K.call s'
@@ -90,7 +90,50 @@ structure RetInto (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (K
     s'.stackTop = K.call.stackTop ∧ s'.stackLo = K.call.stackLo → CalleeRun.Kept P.arch mabi P.prog s s'
   proc : s'.proc = σt.proc
   view : MachEv.heapView P.arch P.prog s' = MachEv.heapView P.arch P.prog σt
-  ret : s'.m.regs P.arch.retReg = σt.m.regs P.arch.retReg
+  ret : s'.m.regs P.arch.retReg = w
+
+/-- The caller's frame is on top. -/
+theorem top_frame {row : MachEv.AbiRow} {σt : MachEv.State World} {K : Kont World} {ks : List (Kont World)}
+    {σs : State World} (h : StackR P mabi R row (K :: ks) σs σt) :
+    σt.frames = CalleeRun.frameOf P.arch K.call :: K.call.frames := by
+  have k := h.2.1.2
+  cases k with
+  | cons top _ _ _ => exact top.frames
+
+/-- In the outermost function there is no frame. -/
+theorem no_frames {row : MachEv.AbiRow} {σt : MachEv.State World} {σs : State World}
+    (h : StackR P mabi R row [] σs σt) : σt.frames = [] := by
+  have k := h.2.1.1
+  unfold StackW at k
+  generalize σt.frames = fs at k ⊢
+  generalize σs.stack = cs at k
+  cases k
+  rfl
+
+/-- **A return edge into the caller**, at `σt` with its pc moved: a `Ret`'s, or that of a tail jump to `beamc_xret`. -/
+theorem into_of {row : MachEv.AbiRow} (hr : CalleeRow row) (lay : SaveLayout P.arch) (fc : FrameCert P.arch P.prog)
+    (rk : RetKeeps P.arch) (rs : P.arch.spReg ≠ P.arch.retReg) {σt s s' : MachEv.State World} {q : Nat} {tr : Trace}
+    (hs : s = movePc σt q) (off : P.tbl.calleeAt P.prog s.func s.m.pc = none)
+    (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') {K : Kont World} {ks : List (Kont World)}
+    {σs : State World} (h : StackR P mabi R row (K :: ks) σs σt) {f : MachEv.MachFrame} {rest : List MachEv.MachFrame}
+    (hf : s.frames = f :: rest) (hf' : s'.frames = rest) (hpc : s'.m.pc = f.retOp) (mem : s'.m.mem = σt.m.mem)
+    (heap : s'.m.regs P.arch.heapReg = σt.m.regs P.arch.heapReg) {w : BitVec 64}
+    (ret : s'.m.regs P.arch.retReg = w)
+    (csrBack : ∀ r ∈ P.arch.csrs,
+      MachEv.Loc.reg r ∉ MachEv.machRoots P.arch mabi P.prog K.call (K.call.m.pc + 1) 0 (fun _ => true) →
+        σt.m.regs r = K.call.m.regs r) : RetInto P mabi row K σt s' w := by
+  have fr := top_frame h
+  have hproc := AheadStay.proc_off e off
+  have lims := Callee.stack_step e
+  subst hs
+  have hf : σt.frames = f :: rest := hf
+  rw [fr] at hf
+  cases hf
+  have hpc : s'.m.pc = K.call.m.pc + 1 := hpc
+  refine ⟨lims, fun kp st => ?_, fun _ kp ss at_ st cb sl lm => ?_, hproc, ?_, ret⟩
+  · exact CalleeRun.kept_exit_site hr fc rk rs st (kept_move (q := q) kp) csrBack e hf' hpc
+  · exact CalleeRun.kept_call_site hr.collects hr.noSlots lay fc ss kp at_ st cb sl lm
+  · exact MachEv.heapView_congr mem hproc heap
 
 /-- **A `Ret` into the caller.** -/
 theorem ret_into {row : MachEv.AbiRow} (hr : CalleeRow row) (lay : SaveLayout P.arch) (fc : FrameCert P.arch P.prog)
@@ -101,33 +144,22 @@ theorem ret_into {row : MachEv.AbiRow} (hr : CalleeRow row) (lay : SaveLayout P.
     (csrBack : ∀ r ∈ P.arch.csrs,
       MachEv.Loc.reg r ∉ MachEv.machRoots P.arch mabi P.prog K.call (K.call.m.pc + 1) 0 (fun _ => true) →
         σt.m.regs r = K.call.m.regs r) :
-    tr = [] ∧ RetInto P mabi row K σt s' := by
-  have fr : σt.frames = CalleeRun.frameOf P.arch K.call :: K.call.frames := by
-    have k := h.2.1.2
-    cases k with
-    | cons top _ _ _ => exact top.frames
-  have hproc := AheadStay.proc_off e (ret_off hop)
-  have lims := Callee.stack_step e
+    tr = [] ∧ RetInto P mabi row K σt s' (σt.m.regs P.arch.retReg) := by
+  have fr := top_frame h
   obtain ⟨rfl, h1⟩ := PProp.step_ret e hop
-  subst hs
   rcases h1 with ⟨f, rest, hf, hf', -, post⟩ | ⟨-, out⟩
-  swap
+  · have hh := rk P.arch.heapReg (.inr (.inr rfl))
+    refine ⟨rfl, into_of hr lay fc rk rs hs (ret_off hop) e h hf hf' post.2.2.2.1 ?_ ?_ ?_ csrBack⟩ <;> subst hs
+    · exact post.2.2.1
+    · exact post.2.1 _ hh.1 hh.2.1
+    · exact post.2.1 _ rh rs.symm
   · exfalso
+    subst hs
     cases e with
     | retTop _ _ h0 => rw [show (movePc σt q).frames = σt.frames from rfl, fr] at h0; cases h0
     | ret _ _ _ _ _ _ => rw [show (movePc σt q).outcome = σt.outcome from rfl, h.1.1] at out; cases out
     | rtCall _ hc => rw [ret_off hop] at hc; cases hc
     | _ => simp_all
-  have hf : σt.frames = f :: rest := hf
-  rw [fr] at hf
-  cases hf
-  have hpc : s'.m.pc = K.call.m.pc + 1 := post.2.2.2.1
-  refine ⟨rfl, lims, fun kp st => ?_, fun _ kp ss at_ st cb sl lm => ?_, hproc, ?_, ?_⟩
-  · exact CalleeRun.kept_exit_site hr fc rk rs st (kept_move (q := q) kp) csrBack e hf' hpc
-  · exact CalleeRun.kept_call_site hr.collects hr.noSlots lay fc ss kp at_ st cb sl lm
-  · have hh := rk P.arch.heapReg (.inr (.inr rfl))
-    exact MachEv.heapView_congr post.2.2.1 hproc (post.2.1 _ hh.1 hh.2.1)
-  · exact post.2.1 _ rh rs.symm
 
 /-- **A `Ret` of the outermost function** ends the run with the return register. -/
 theorem ret_out {row : MachEv.AbiRow} {σt s s' : MachEv.State World} {q : Nat} {tr : Trace} (hs : s = movePc σt q)
@@ -135,13 +167,7 @@ theorem ret_out {row : MachEv.AbiRow} {σt s s' : MachEv.State World} {q : Nat} 
     {σs : State World} (h : StackR P mabi R row [] σs σt) :
     tr = [] ∧ s'.outcome = .returned (σt.m.regs P.arch.retReg) ∧ s'.frames = σt.frames ∧
       MachEv.heapView P.arch P.prog s' = MachEv.heapView P.arch P.prog σt := by
-  have h0 : σt.frames = [] := by
-    have k := h.2.1.1
-    unfold StackW at k
-    generalize σt.frames = fs at k ⊢
-    generalize σs.stack = cs at k
-    cases k
-    rfl
+  have h0 : σt.frames = [] := no_frames h
   subst hs
   obtain ⟨rfl, rfl⟩ := (F0.step_retTop (running_of_step e) hop h0).1 _ _ e
   exact ⟨rfl, rfl, rfl, rfl⟩
