@@ -447,9 +447,17 @@ fn apply_fun_does_nothing_else() {
         assert_eq!((0..3).map(|i| p.x(2 + i)).collect::<Vec<_>>(), [0, 1, 2].map(Eterm::small));
         assert_eq!(quiet(p, "ApplyFun", apply, [fun.0, 1, 0], &[], &[]), 0);
         assert!(raised(p).1.starts_with("{badarity,"));
-        let wide = closure(p, 0x2000, 100, 200);
-        assert_eq!(quiet(p, "ApplyFun", apply, [wide.0, 100, 0], &[], &[]), 0);
-        assert_eq!(raised(p), (abi::EXC_ERROR, "system_limit".into()));
+        // The arguments and the captures fill the registers, and are one too many. (`quiet` sets the arguments
+        // past the sixteenth.)
+        let full = closure(p, 0x2000, 56, 200);
+        assert_eq!(quiet(p, "ApplyFun", apply, [full.0, 56, 0], &[], &[]), 0x2000);
+        let filled = (16..56).chain(0..200).map(Eterm::small).collect::<Vec<_>>();
+        assert_eq!((16..abi::CTX_X_MAX_ARGS).map(|i| p.x(i)).collect::<Vec<_>>(), filled);
+        for arity in [57, 100] {
+            let wide = closure(p, 0x2000, arity, 200);
+            assert_eq!(quiet(p, "ApplyFun", apply, [wide.0, arity, 0], &[], &[]), 0);
+            assert_eq!(raised(p), (abi::EXC_ERROR, "system_limit".into()));
+        }
         let export = heap::make_export(p, crate::atom!("lists"), crate::atom!("map"), 2);
         assert_eq!(quiet(p, "ApplyFun", apply, [export.0, 1, 0], &[], &[]), 0);
         assert!(raised(p).1.starts_with("{badarity,"));
