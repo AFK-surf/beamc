@@ -45,6 +45,7 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 open BeamcProofs.Top.CutCtxOf
 open BeamcProofs.Top.CutCalls
+open BeamcProofs.Top.General (entryOf baseOf baseOf_spec)
 
 variable {World : Type}
 
@@ -207,7 +208,7 @@ theorem params_of (hd : d.Accepts low target mach' certs sigs g) (E : CutEnv Wor
     rfl
   rw [hent]
   obtain ⟨l, lane, u', hin, rfl⟩ := hu
-  have hin : (l, .Val lane (.Val u')) ∈ k.mach_locs.val := by rw [hk']; exact hin
+  have hink : (l, .Val lane (.Val u')) ∈ k.mach_locs.val := by rw [hk']; exact hin
   by_cases hz : c.1.val = 0
   · obtain ⟨-, e', hle, hz', -, hke, hok⟩ := BeamcProofs.CertCheck.BootAccept.checkMach_entry hd.listed
     have h1 := cut_zero R hc hz
@@ -215,11 +216,11 @@ theorem params_of (hd : d.Accepts low target mach' certs sigs g) (E : CutEnv Wor
     subst h1
     subst h2
     rw [← hk'] at hok
-    rcases BeamcProofs.CertCheck.BootEntry.entry_ok_spec hb0 hok _ hin with ⟨_, u1, hm, j, hj, -⟩ | ⟨_, hm, -⟩
+    rcases BeamcProofs.CertCheck.BootEntry.entry_ok_spec hb0 hok _ hink with ⟨_, u1, hm, j, hj, -⟩ | ⟨_, hm, -⟩
     · cases hm
       exact ⟨_, List.mem_of_getElem? hj, rfl⟩
     · cases hm
-  · exact is_entry_param_spec hb0 (label0_ok_spec (hl hb hz) _ hin lane u' rfl)
+  · exact is_entry_param_spec hb0 (label0_ok_spec (hl hb hz) _ hink lane u' rfl)
 
 /-- **`EdgeStat` of an accepted function** on x86-64, of a lowered program `check_program` accepted. -/
 theorem edgeStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutEnv World)
@@ -317,8 +318,9 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
       rw [hpaths] at hq
       obtain ⟨_, ci, _, hs, _, -, -, e⟩ := (pathsOf_spec (P.X g) q).mp hq
       have hc : q.shape.startCut = ci := by rw [e]; rfl
-      have h := List.getElem?_eq_getElem hs
-      rw [← hc] at h
+      have h : (P.X g).segs.val[q.shape.startCut]? = some (P.X g).segs.val[ci] := by
+        rw [hc]
+        exact List.getElem?_eq_getElem hs
       rw [hseg q _ h]
       exact h
     fwd := fun ci hs => fwd ci.val hs

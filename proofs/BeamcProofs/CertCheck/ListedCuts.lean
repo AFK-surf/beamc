@@ -229,9 +229,11 @@ theorem loop0_cutRow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.s
   · rintro ⟨i, code⟩ ⟨i', code'⟩ hinv step
     dsimp only at step hinv ⊢
     unfold certcheck_mach.path_check.check_mach_listed_loop0.body at step
-    split at step
-    · split at step
-      · rename_i hlt hcode
+    -- `by_cases`, not `split`: `split`'s `simp` runs out of steps on this body
+    by_cases hlt : i < n
+    · rw [if_pos hlt] at step
+      by_cases hcode : code = opt_verify.VALID
+      · rw [if_pos hcode] at step
         peel_bind step as ⟨i1, i2⟩ with hcut
         peel_bind step as i6 with hcast
         peel_bind step as code1 with hc1
@@ -249,9 +251,9 @@ theorem loop0_cutRow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.s
           fun e => absurd (Result.ok_injective e) (valid_ne (.inl rfl))
         obtain ⟨hil, ecut⟩ := vidx_ok _ _ _ hcut
         have hcast' : i6 = UScalar.cast .Usize i2 := (Result.ok_injective hcast).symm
-        split at hc1
-        · exact nf hc1
-        rename_i hbig
+        by_cases hbig : i6 ≥ alloc.vec.Vec.len f.blocks
+        · rw [if_pos hbig] at hc1; exact nf hc1
+        rw [if_neg hbig] at hc1
         have hblk : i2.val < f.blocks.val.length := by
           have h1 : ¬ (alloc.vec.Vec.len f.blocks).val ≤ i6.val := hbig
           rw [hcast', SegprodGcInline.cast_usize_u32] at h1
@@ -262,14 +264,14 @@ theorem loop0_cutRow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.s
             CutRow ar f segs cs cuts i.val := fun hp s k ht =>
           ⟨(i1, i2), s, k, by rw [ecut]; exact List.getElem?_eq_getElem hil, ht.1, ht.2.1, hblk, ht.2.2.1, hp,
             ht.2.2.2⟩
-        split at hc1
-        · rename_i hpos
+        by_cases hpos : i > 0#usize
+        · rw [if_pos hpos] at hc1
           peel_bind hc1 as i8 with h8
           peel_bind hc1 as ⟨i9, x9⟩ with h9
           change (if i9 ≥ i1 then _ else _) = _ at hc1
-          split at hc1
-          · exact nf hc1
-          rename_i hord
+          by_cases hord : i9 ≥ i1
+          · rw [if_pos hord] at hc1; exact nf hc1
+          rw [if_neg hord] at hc1
           obtain ⟨s, k, ht⟩ := tail_ok (f := f) hc1
           obtain ⟨h8l, e9⟩ := vidx_ok _ _ _ h9
           have e8 : i8.val + 1 = i.val := by
@@ -283,30 +285,34 @@ theorem loop0_cutRow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.s
             rw [e9]; exact List.getElem?_eq_getElem h8l
           · have h1 : ¬ i1.val ≤ i9.val := hord
             exact Nat.lt_of_not_le h1
-        · rename_i hz
+        · have hz := hpos
+          rw [if_neg hz] at hc1
           obtain ⟨s, k, ht⟩ := tail_ok (f := f) hc1
           refine row (fun j hj => absurd ?_ hz) s k ht
           show (0#usize : Usize).val < i.val
           simp
           omega
-      · ok_inj step
-    · ok_inj step
+      · rw [if_neg hcode] at step; ok_inj step
+    · rw [if_neg hlt] at step; ok_inj step
   · rintro ⟨i, code⟩ y hinv step
     dsimp only at step hinv
     unfold certcheck_mach.path_check.check_mach_listed_loop0.body at step
-    split at step
-    · split at step
-      · peel_bind step as ⟨i1, i2⟩
+    by_cases hlt : i < n
+    · rw [if_pos hlt] at step
+      by_cases hcode : code = opt_verify.VALID
+      · rw [if_pos hcode] at step
+        peel_bind step as ⟨i1, i2⟩
         peel_bind step
         peel_bind step
         peel_bind step
         ok_inj step
-      · rename_i hlt hcode
+      · rw [if_neg hcode] at step
         ok_inj step
         subst step
         intro hv
         exact absurd hv hcode
-    · rename_i hge
+    · have hge := hlt
+      rw [if_neg hlt] at step
       ok_inj step
       subst step
       intro hv j hj
