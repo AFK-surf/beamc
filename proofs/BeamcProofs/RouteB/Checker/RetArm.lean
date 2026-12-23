@@ -114,7 +114,12 @@ theorem exit_of {σs : State World} {σt : MachEv.State World} {evs : Trace} {v 
     unfold preOf
     rw [h]
     simp only [List.dropLast_concat]
-  refine ⟨⟨by rw [out]; simp, fun output final he => ?_⟩, hpre⟩
+  have land : MachEv.LandingVal P.arch mabi P.prog σt := by
+    intro w' h' _
+    rw [out] at h'
+    cases h'
+    exact ⟨fun _ => ⟨v, hw⟩, fun e _ => absurd (e ▸ hw) FullRepr.not_theNonValue⟩
+  refine ⟨⟨by rw [out]; simp, land, fun output final he => ?_⟩, hpre⟩
   have key : output = [.evReturn v] ∧ final = .returned v := by
     cases he with
     | returned h1 _ h2 =>
