@@ -189,7 +189,7 @@ theorem cursor_position_after_edge (runtime : Runtime World) (state : State Worl
   have heap := (execEdge_preserves_context runtime state edge takes).2
   change (match after.process.heap[address]?.map (address, ·) with
     | some (_, context) => PrimOutcome.values [.int context.position] after.process []
-    | none => .failed badarg after.process []) = _
+    | none => .malformed) = _
   simp [heap, live]
 
 end BeamcProofs.Opt.FullPassSound
