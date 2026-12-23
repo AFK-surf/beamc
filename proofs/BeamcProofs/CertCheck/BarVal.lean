@@ -28,7 +28,7 @@ variable {World : Type}
 theorem endFacts_sync {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     (hA : Accepted X pi ci ar0 w0) {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena}
     {psS0 psS : certcheck_mach.path_check.P} {wS0 : Std.U64} (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
-    {b0 b k : Nat} (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS) : EndFacts X.f arS := by
+    {b0 b k : Nat} (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS) : EndFacts X.f X.linked arS := by
   obtain ⟨hpc, hpx, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, -⟩ := src_walk_of_accepted hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
   have nb : ∀ e, fo ≠ .Bad e := by
@@ -48,7 +48,7 @@ theorem bar_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     {ma : Nat → Option BeamcProofs.Sim.Memory}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {npin : Nat → Option (BitVec 64)}
     (coh : CohAtP P Zn RT hv cm ma vn npin psT.lits (ar, st)) (fa : Facts ar) (pre : ar.nodes.val <+: a.nodes.val)
-    (fF : EndFacts X.f a) (lin : LitsIn X.linked a)
+    (fF : EndFacts X.f X.linked a) (lin : LitsIn X.linked a)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
     (side : ∀ E, P E → E.epoch = st.epoch.val ∧ EnvSide X.linked Es E ∧
       ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv → ∀ u ∈ alv.val,

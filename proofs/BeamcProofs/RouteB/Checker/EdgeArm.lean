@@ -58,7 +58,7 @@ variable {World : Type}
 and return registers, and the shape the checker asks of a cut's contract (CUT-POS, CUT-P-START). -/
 structure EdgeStat (X : CutCtx World) (sigs : BeamcProofs.SsaSym.Sigs) : Prop where
   stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es
-  lin : ∀ a, BeamcProofs.CertCheck.CutWalk.EndFacts X.f a → LitsIn X.linked a
+  lin : ∀ a, BeamcProofs.CertCheck.CutWalk.EndFacts X.f X.linked a → LitsIn X.linked a
   heap : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg
   ret : X.arch.heapReg ≠ X.arch.retReg
   entry : ∀ blk0, X.f.blocks.val[0]? = some blk0 → X.entry = blk0.params.val
@@ -128,7 +128,8 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
   obtain ⟨hcut, hev, pi, ci, ar0, w0, t, hs, hpx, n, ch, a, cl, l', q, ip, hpe, hlen, hn, ha, hkE, hc, het, hst⟩ :=
     plain_end fn hRB hC hE h0 hz thunk abs hg T CL sf tr segs stubB trav hop hI ep run hp hx hl hk
   obtain ⟨hci, hA, ht, hit, hch⟩ := id ip
-  obtain ⟨hpc, hsg, y, psT, lits, ar, st, cur, stp, e, hT, hy, fa, vu, hi, rfl, hcy, hlast, e0, he0, _, _, _, _, hres⟩ :=
+  obtain ⟨hpc, hsg, y, psT, lits, ar, st, cur, stp, e, hT, hy, fa, vu, hi, rfl, hcy, hlast, e0, he0, _, _, _, _,
+    hres⟩ :=
     last_iter hA ht hlen
   obtain ⟨rfl, rfl⟩ : n = y.2.2.1.step.val ∧ ch = 0 := by
     rw [hn] at hcy

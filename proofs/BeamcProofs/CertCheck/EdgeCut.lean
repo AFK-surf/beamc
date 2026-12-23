@@ -16,9 +16,9 @@ activation's stack, context and entry words and the heap view of that moment:
 * `edge_words`: every location holds its meaning's word, and the word of a named value represents what the source's
   registers hold (`EdgeEnd` at the end checks' valuation `PathWords.path_val`).
 
-That the locations of one value hold one word (`OneWord`) and that a named value is bound or readable are the end checks'
-own (CUT-ONE-WORD, CUT-NAMED-DEFINED; `EndLocs`). Named premises: `defd` (a bound node denotes) and `typd` (a named
-value has a declared type) are the source walk's and the verifier's.
+That the locations of one value hold one word (`OneWord`) and that a named value is bound or readable are the end
+checks' own (CUT-ONE-WORD, CUT-NAMED-DEFINED; `EndLocs`). Named premises: `defd` (a bound node denotes) and `typd` (a
+named value has a declared type) are the source walk's and the verifier's.
 
 Consumer: `StepW`'s `.plain` clause at a path's last step.
 -/
@@ -123,8 +123,8 @@ theorem edge_words {X : CutCtx World} {Es : Env} {hv : BeamcProofs.Sim.HeapView}
     {E : WEnv} {ρ : Nat → BitVec 64} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {t : U32}
     {σs σ1 : State World} {tr : BeamcProofs.Spec.Trace}
     {locs : List (BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning)}
-    (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f arF) (hep : st4.epoch = psF.epoch)
-    {wd : U32 → U32} (h : EndLocs.EndLocs X.f psF wd locs arE st4 arF)
+    (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f X.linked arF)
+    (hep : st4.epoch = psF.epoch) {wd : U32 → U32} (h : EndLocs.EndLocs X.f psF wd locs arE st4 arF)
     (S : SrcAtEdge X vn arE psF t (Named locs) Es σs σ1 tr)
     (hk : ∀ x ∈ locs, SimpleMean x.2)
     (defd : ∀ v i, Named locs v → (envOf psF)[v]? = some i → i ≠ BeamcProofs.SsaSym.NONE →
@@ -220,7 +220,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
     (nl : ¬ LeftAt X c pi ci ar0 w0 psT.bars.val.length) (fa : Facts y.1) (lk : X.LinkOk) (lf : X.LitFacts)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
-    (lin : ∀ a, EndFacts X.f a → LitsIn X.linked a)
+    (lin : ∀ a, EndFacts X.f X.linked a → LitsIn X.linked a)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hentry : ∀ blk0, X.f.blocks.val[0]? = some blk0 → X.entry = blk0.params.val)

@@ -196,7 +196,7 @@ theorem walk_raise {vc vr : U32} (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi
       certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (.Raise cl r, arE, psE, wE) ∧
       certcheck_mach.path_check.raise_ok arE psE cl r (.Raise vc vr) wE = ok (opt_verify.VALID, arF, wF) ∧
-      EndFacts X.f arF := by
+      EndFacts X.f X.linked arF := by
   obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e', hs, hwalk, hte, hp, -⟩ := src_walk_end hA
   obtain rfl := hte.of_iter ht hpc hsg hi
   cases fo with
@@ -232,7 +232,7 @@ theorem raise_vals (R : Reads) (gcG : GcGrows) {e : opt_verify.seg.SegEnd} (hA :
     (nl : ¬ LeftAt X c pi ci ar0 w0 psT.bars.val.length) (fa : Facts y.1) (hy : y.2.2.2.2 = true)
     (lk : X.LinkOk) (lf : X.LitFacts)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
-    (lin : ∀ a, EndFacts X.f a → LitsIn X.linked a)
+    (lin : ∀ a, EndFacts X.f X.linked a → LitsIn X.linked a)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (I : Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci))

@@ -104,7 +104,7 @@ walk's last state. For the callee's contract at its return (`CalleeKept`'s `csrB
 def ExitCsr (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
     (e : opt_verify.seg.SegEnd) (ts : ssa_sym.ssa.TermSym) : Prop :=
   ∃ arT stT ar6 st6 arC ar7 st7, TgtEndAt X pi ci ar0 w0 e arT stT ∧ EndSt X arT stT ar6 st6 ∧ Fr ar6 arC ∧
-    certcheck_mach.path_check.csr_exit_ok arC st6 ts = ok (opt_verify.VALID, ar7, st7) ∧ EndFacts X.f ar7
+    certcheck_mach.path_check.csr_exit_ok arC st6 ts = ok (opt_verify.VALID, ar7, st7) ∧ EndFacts X.f X.linked ar7
 
 /-- **A cut's end, checked** (rule 11): the segment end's block is the cut `ec`, whose source block `t` the src walk's
 edge goes to; `v16` binds `t`'s parameters to the edge's arguments, and every location of the cut's contract holds its
@@ -122,18 +122,18 @@ def EdgeCheck (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sy
     X.cert.contracts.val[ec.val]? = some ek ∧
     TgtEndAt X pi ci ar0 w0 e arT stT ∧ EndSt X arT stT ar6 st6 ∧ Fr ar6 arE ∧
     (∃ wd, BeamcProofs.CertCheck.EndLocs.EndLocs X.f { psE with env := v16 } wd ek.mach_locs.val arE st6 arF) ∧
-    EndFacts X.f arF
+    EndFacts X.f X.linked arF
 
 /-- **`path`'s last check**: what the src walk returned, against the segment end. The arena an exit's words were
 compared in has the facts of the path's last one (`EndFacts`). -/
-def EndPairs (f : BeamcCore.Opt.ssa.SsaFunction) (arE : BeamcCore.Opt.ssa_sym.sym.Arena)
+def EndPairs (f : BeamcCore.Opt.ssa.SsaFunction) (S : Nat → Prop) (arE : BeamcCore.Opt.ssa_sym.sym.Arena)
     (psE : certcheck_mach.path_check.P) (wE : Std.U64) (e : opt_verify.seg.SegEnd) :
     certcheck_mach.path_check.SrcOut → Prop
   | .Edge _ _ => ∃ b a, e = .Edge b a
   | .Exit t => ∃ ar w, certcheck_mach.path_check.exit_ok arE psE t e wE = ok (opt_verify.VALID, ar, w) ∧
-      EndFacts f ar
+      EndFacts f S ar
   | .Raise c r => ∃ ar w, certcheck_mach.path_check.raise_ok arE psE c r e wE = ok (opt_verify.VALID, ar, w) ∧
-      EndFacts f ar
+      EndFacts f S ar
   | .Bad _ => True
 
 set_option maxHeartbeats 2000000 in
@@ -147,7 +147,7 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
       SrcStart X pi ci ar0 w0 arS0 psS0 wS0 ∧
       certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) ∧
-      TgtEnd X pi ci ar0 w0 e ∧ EndPairs X.f arE psE wE e fo ∧
+      TgtEnd X pi ci ar0 w0 e ∧ EndPairs X.f X.linked arE psE wE e fo ∧
       (∀ ts, fo = .Exit ts → ExitCsr X pi ci ar0 w0 e ts) ∧
       ∀ t a, fo = .Edge t a → EdgeCheck X pi ci ar0 w0 e arE psE t a := by
   obtain ⟨a, w, h, hE⟩ := hA

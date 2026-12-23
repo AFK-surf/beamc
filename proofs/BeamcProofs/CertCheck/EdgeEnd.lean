@@ -91,13 +91,13 @@ variable {X : CutCtx World} {Es : Env} {hv : BeamcProofs.Sim.HeapView} {RT : Rea
   {ma : Nat → Option BeamcProofs.Sim.Memory} {npin : Nat → Option (BitVec 64)} {entryCsr : Nat → BitVec 64}
   {st4 : certcheck_mach.MState} {arF : Arena} {psF : certcheck_mach.path_check.P} {E : WEnv} {ρ : Nat → BitVec 64}
 
-theorem bound_of (fF : EndFacts X.f arF) : (absArena arF).length < BeamcProofs.SsaSym.NONE := by
+theorem bound_of (fF : EndFacts X.f X.linked arF) : (absArena arF).length < BeamcProofs.SsaSym.NONE := by
   simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
   have := fF.2.1; omega
 
 /-- **An accepted read**: the location holds the wanted node's word, and the state is kept. A register the state does
 not hold is refused: its read answers with a node younger than the wanted one. -/
-theorem endRead_word (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f arF)
+theorem endRead_word (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f X.linked arF)
     {ar1 ar2 : Arena} {st2 : certcheck_mach.MState} {l : MachLoc} {want : U32}
     (h : BeamcProofs.RouteB.Checker.EndLoc.EndRead ar1 st4 l want ar2 st2) (hin : In ar1 want)
     (ne : want ≠ ssa_sym.sym.NONE) (g : Fr ar2 arF) :
@@ -139,7 +139,7 @@ theorem endRead_word (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) 
       exact hmr
 
 /-- **Every location of an accepted end contract holds its meaning's word**, and that is one word per named value. -/
-theorem endLocs_words (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f arF)
+theorem endLocs_words (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f X.linked arF)
     {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach.path_check.P} {wd : U32 → U32}
     {locs : List (MachLoc × LocMeaning)} {ar ar' : Arena} (h : EndLocs f ps wd locs ar st4 ar') (g : Fr ar' arF) :
     ∀ e ∈ locs, ∃ a a1 w w1 want, Fr ar a ∧
@@ -237,7 +237,7 @@ theorem src_val_named {ar a arA : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {ps
     · rw [hr] at hr'; cases hr'
 
 /-- **A named value's word represents it** through the machine's heap view. -/
-theorem want_word_val (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f arF)
+theorem want_word_val (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f X.linked arF)
     (hep : st4.epoch = psF.epoch) {ar a a1 : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} (hf : f = X.f)
     {vx : BeamcCore.Opt.ssa.ValId → Option BeamcProofs.Spec.FullVal} {N : Nat → Prop}
     (S : SrcVals Es ar psF vx N) {u w : U32} (hN : N u.val) (br : BoundOrReadable psF u.val) (g : Fr ar a)
@@ -252,7 +252,7 @@ theorem want_word_val (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ)
     ev.vsem ev.lt ev.vle ev.asound ev.ws
 
 /-- **An entry word's location** holds the activation's entry word. -/
-theorem want_word_entry (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f arF)
+theorem want_word_entry (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f X.linked arF)
     {a a1 : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach.path_check.P} {reg ep w : U32}
     {k k1 : U64} (h : certcheck_mach.path_check.want_word a f ps (.EntryWord reg) ep k = ok (w, a1, k1))
     (fin : Fr a1 arF) : ρ w.val = entryCsr (UScalar.cast .U8 reg).val := by
@@ -292,7 +292,7 @@ theorem alloc_word_val {ar a1 : Arena} {ps : certcheck_mach.path_check.P} {v d w
 
 /-- **A readable value the contract names is defined**: the word of its `Val` leaf exists only when the leaf is alive,
 and an alive leaf has a value. -/
-theorem want_word_defined (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f arF)
+theorem want_word_defined (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f X.linked arF)
     (hep : st4.epoch = psF.epoch) {a a1 : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {u w : U32}
     (he : (envOf psF)[u.val]? = some BeamcProofs.SsaSym.NONE) (hr : psF.readable.val[u.val]? = some true)
     {lane : U8} {k k1 : U64}

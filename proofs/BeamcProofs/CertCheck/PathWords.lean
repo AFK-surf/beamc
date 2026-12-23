@@ -74,7 +74,7 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     (hwalk : certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE)) (nb : ∀ e, fo ≠ .Bad e)
     {psF : certcheck_mach.path_check.P} (hF : Held psF = Held psE)
-    (g : Fr arE arF) (fF : EndFacts X.f arF) (lin : LitsIn X.linked arF)
+    (g : Fr arE arF) (fF : EndFacts X.f X.linked arF) (lin : LitsIn X.linked arF)
     {Es : Env} (envT : EnvTyped X.f Es) (hlit : Es.literal = X.link.literal) (hnames : X.SrcNames Es)
     (link : ValLinkV arE arE vn Es) (vin : VnIn arE vn)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
@@ -148,7 +148,7 @@ theorem path_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi c
     (hwalk : certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (.Exit ts, arE, psE, wE))
     (hex : certcheck_mach.path_check.exit_ok arE psE ts e wE = ok (opt_verify.VALID, arF, wF))
-    (fF : EndFacts X.f arF) (lin : LitsIn X.linked arF)
+    (fF : EndFacts X.f X.linked arF) (lin : LitsIn X.linked arF)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) :
     ∃ (npin : Nat → Option (BitVec 64)) (Es : Env) (arT : BeamcCore.Opt.ssa_sym.sym.Arena) (σ1 : State World)
