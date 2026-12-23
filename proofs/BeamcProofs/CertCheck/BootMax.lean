@@ -8,7 +8,7 @@ import BeamcProofs.Sim.MachToIsa.AbiReal
 
 `Xmax` is the checked-function context of `Witness.maxFn` / `Witness.maxCert` (cut 0 = block 0 /
 pc 0): its code is `maxFn` lowered at base 0 (`maxCode`, `maxCode_lowered`), in module 0; no link,
-no names. `XmaxW` takes `segs` / `bifs` from LV's `Inv0Witness` (`xmaxW_isMax`).
+no names. `XmaxW` takes `segs` / `bifs` from `Witness` (`xmaxW_isMax`).
 
 `maxSafe`: the source run of `max` on two `I64` arguments compares, branches forward and returns,
 never stuck (`SafeFrom`).
@@ -179,7 +179,7 @@ theorem max_regionFacts {E : BeamcProofs.SsaSym.W.WEnv} {ρ : Nat → BitVec 64}
 
 /-! ## The context and the contract -/
 
-/-- **`Xmax`**: `max`'s checked-function context. `segs` / `bifs` are LV's (`Inv0Witness`). -/
+/-- **`Xmax`**: `max`'s checked-function context. `segs` / `bifs` are `Witness`'s. -/
 def Xmax (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
     (bifs : Slice (Std.U32 × Std.U32 × Std.Usize)) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) :
     CutWalk.CutCtx World where
@@ -336,9 +336,9 @@ theorem boot_max (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
       rw [List.getElem?_eq_none (by simp)] at hx
       cases hx
 
-/-- `Xmax` with LV's segments and BIF keys (`Inv0Witness`). -/
+/-- `Xmax` with `Witness`'s segments and BIF keys. -/
 def XmaxW (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) : CutWalk.CutCtx World :=
-  Xmax runtime Inv0Witness.segsMax Inv0Witness.bifsMax arch prog tbl
+  Xmax runtime Witness.segsMax Witness.bifsMax arch prog tbl
 
 theorem xmaxW_isMax (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) : Inv0Witness.IsMax (XmaxW runtime arch prog tbl) :=
   ⟨rfl, rfl, rfl, rfl, rfl⟩

@@ -8,7 +8,7 @@ On the certificate of `Witness.lean` (`max(a, b)` on `I64`, one segment, two pat
 `CutCtx` carrying it (`IsMax`: P3's `BootMax.Xmax`, which adds the lowered code and the boot
 contract `boot_max`):
 
-* both paths are accepted by `path` from the arena `run` interns, evaluated by `cbv`;
+* both paths are accepted by `path`, each from the arena `run` hands it, evaluated by `cbv`;
 * at walk index 0 each accepted path has a target walk state (`TgtAt … 0`) and an arm trace (`PathTrace`) of
   positive length, so `Inv … 0`'s antecedents are met (it is not vacuously true);
 * `srcStartBlock` holds (both paths' src walks start at block 0, the block of cut 0);
@@ -29,22 +29,6 @@ set_option maxRecDepth 16384
 set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 20000000
 
-/-- `run`'s interning: the nodes `r0, r1, cmp, cond` and the arena. -/
-def pre : Result (Std.U32 × Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa_sym.sym.Arena) := do
-  let (r0, ar) ← ssa_sym.sym.Arena.intern ar0 inReg0
-  let (r1, ar) ← ssa_sym.sym.Arena.intern ar inReg1
-  let (cmp, ar) ← ssa_sym.sym.Arena.intern ar (.Sub r0 r1)
-  let (fl, ar) ← ssa_sym.sym.Arena.intern ar inFlags
-  let (cond, ar) ← ssa_sym.sym.Arena.intern ar (.SetCC 2#u8 fl fl)
-  ok (r0, r1, cmp, cond, ar)
-
-/-- `run`'s segment. -/
-def segsMax : Slice opt_verify.seg.Segment :=
-  Slice.from [maxSeg 0#u32 1#u32 2#u32 4#u32] (by scalar_tac)
-
-/-- No BIF keys. -/
-def bifsMax : Slice (Std.U32 × Std.U32 × Std.Usize) := Slice.from [] (by scalar_tac)
-
 /-- A `CutCtx` carrying `max`'s certificate. -/
 structure IsMax {World : Type} (X : CutCtx World) : Prop where
   f : X.f = maxFn
@@ -53,52 +37,45 @@ structure IsMax {World : Type} (X : CutCtx World) : Prop where
   segs : X.segs = segsMax
   bifs : X.bifs = bifsMax
 
-/-- Path `pi` of cut 0 from `run`'s arena, its verdict. -/
-def accR (pi : Std.Usize) : Result Std.U8 := do
-  let (_, _, _, _, ar) ← pre
-  let (c, _, _) ← certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
-    Witness.abi 0#u64
-  ok c
+/-! Each path of cut 0 on its own (`w0 = 0`), from the arena `run` hands it, with its explicit end
+arena. One declaration per path and host width, so that each evaluation has its own heartbeat
+budget. -/
 
--- One declaration per host width, so that each evaluation has its own heartbeat budget.
-theorem accR032 (h : System.Platform.numBits = 32) : accR 0#usize = ok 0#u8 := by
-  unfold accR pre
+theorem accepted0_32 (h : System.Platform.numBits = 32) :
+    certcheck_mach.path_check.path arPre maxFn segsMax maxCert 0#usize 0#usize bifsMax
+      Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) := by
   conv_lhs => cbv
   rfl
 
-theorem accR064 (h : System.Platform.numBits = 64) : accR 0#usize = ok 0#u8 := by
-  unfold accR pre
+theorem accepted0_64 (h : System.Platform.numBits = 64) :
+    certcheck_mach.path_check.path arPre maxFn segsMax maxCert 0#usize 0#usize bifsMax
+      Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) := by
   conv_lhs => cbv
   rfl
 
-theorem accR0 : accR 0#usize = ok 0#u8 :=
-  System.Platform.numBits_eq.elim accR032 accR064
+theorem accepted0 :
+    certcheck_mach.path_check.path arPre maxFn segsMax maxCert 0#usize 0#usize bifsMax
+      Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) :=
+  System.Platform.numBits_eq.elim accepted0_32 accepted0_64
 
--- One declaration per host width, so that each evaluation has its own heartbeat budget.
-theorem accR132 (h : System.Platform.numBits = 32) : accR 1#usize = ok 0#u8 := by
-  unfold accR pre
+theorem accepted1_32 (h : System.Platform.numBits = 32) :
+    certcheck_mach.path_check.path arEnd maxFn segsMax maxCert 1#usize 0#usize bifsMax
+      Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) := by
   conv_lhs => cbv
   rfl
 
-theorem accR164 (h : System.Platform.numBits = 64) : accR 1#usize = ok 0#u8 := by
-  unfold accR pre
+theorem accepted1_64 (h : System.Platform.numBits = 64) :
+    certcheck_mach.path_check.path arEnd maxFn segsMax maxCert 1#usize 0#usize bifsMax
+      Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) := by
   conv_lhs => cbv
   rfl
 
-theorem accR1 : accR 1#usize = ok 0#u8 :=
-  System.Platform.numBits_eq.elim accR132 accR164
+theorem accepted1 :
+    certcheck_mach.path_check.path arEnd maxFn segsMax maxCert 1#usize 0#usize bifsMax
+      Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) :=
+  System.Platform.numBits_eq.elim accepted1_32 accepted1_64
 
 theorem valid_eq : opt_verify.VALID = 0#u8 := by simp [opt_verify.VALID]
-
-theorem path_of_accR {pi : Std.Usize} (h : accR pi = ok 0#u8) :
-    ∃ ar a w, certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
-      Witness.abi 0#u64 = ok (opt_verify.VALID, a, w) := by
-  unfold accR at h
-  obtain ⟨⟨_, _, _, _, ar⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨c, a, w⟩, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have hc : c = 0#u8 := Result.ok_injective h
-  subst hc
-  exact ⟨ar, a, w, by rw [hp, valid_eq]⟩
 
 variable {World : Type}
 
@@ -109,10 +86,8 @@ theorem accepted {X : CutCtx World} (hX : IsMax X) {pi : Std.Usize}
   unfold Accepted
   rw [hf, hc, ha, hs, hb]
   rcases hpi with rfl | rfl
-  · obtain ⟨ar, a, w, h⟩ := path_of_accR accR0
-    exact ⟨ar, a, w, h⟩
-  · obtain ⟨ar, a, w, h⟩ := path_of_accR accR1
-    exact ⟨ar, a, w, h⟩
+  · exact ⟨arPre, arEnd, 7#u64, by rw [accepted0, valid_eq]⟩
+  · exact ⟨arEnd, arEnd, 7#u64, by rw [accepted1, valid_eq]⟩
 
 /-- **An accepted path has a walk state at index 0.** -/
 theorem tgtAt0 {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
