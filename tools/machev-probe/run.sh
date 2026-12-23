@@ -32,7 +32,7 @@ fi
 [ "${1:-}" = "--build-only" ] && exit 0
 beamc=$target/release/beamc
 rt=$rt_target/runtime/libbeamrt.a
-# The 20 checker self-tests (+ nc_rows.py) and orc/calltypes.sh (writing only under $out/calltypes)
+# The 21 checker self-tests (+ nc_rows.py) and orc/calltypes.sh (writing only under $out/calltypes)
 # share no inputs or outputs with the sfrows / sfstatic / sfrecv probes below; start them once
 # $beamc and $rt are built, keep their logs separate, and print/check them in order after wait.
 pytests_pid=""
@@ -78,6 +78,7 @@ rm -f "$out/pytests.log" "$out/calltypes.txt"
   set -euo pipefail
   # C16 / C17 negative control on recorded events (no gdb, seconds)
   python3 "$here/test_fun_check.py"
+  python3 "$here/test_exporttab.py"
   python3 "$here/test_c18_check.py"
   python3 "$here/test_c5_check.py"
   python3 "$here/test_c24_check.py"
@@ -136,6 +137,10 @@ LAYOUT_OUT="$out/layout.json" gdb -q -batch -x "$here/layout.py" "$out/sfrows-dw
 # C11 / rt-rows: the probed executable's global counters (beamrt::atom::TABLE, pterm RETIRED_GEN,
 # ets NEXT_TID; addresses relative to beamc_code_start) and its static atom table (MFA names)
 python3 "$here/globals.py" "$out/sfrows.exe" "$out/globals.json" "$out/atoms.bin"
+# C17 / C26 `exportOf`: every row of the image's export table is its own function's x-entry, and every
+# exported x-entry of the executable has a row (4: a wrong row, 2: not read)
+python3 "$here/exporttab.py" "$out/sfrows.exe" "$out/globals.json" "$out/atoms.bin" | tee "$out/exporttab.txt" || {
+  rc=$?; echo "::error title=MachEv row check::exporttab.py: $(tail -1 "$out/exporttab.txt")"; exit "$rc"; }
 python3 "$here/sm-extract.py" "$out/sfrows.exe" "$out/sm.bin" > /dev/null
 # C16 / C17 index clause: the image's local fun table, read from the executable (not the runtime)
 python3 "$here/funtab-extract.py" "$out/sfrows.exe" "$out/funtab.json"
