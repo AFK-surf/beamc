@@ -81,7 +81,7 @@ def main():
                 runtime = corpus.runtime_archive(target_dir, target, "release")
                 subprocess.run(
                     [host / "beamc", *flags, "--emit", "exe", "--entry", f"{entry}:main/0",
-                     "--runtime", runtime, "--cache-dir", corpus.cas_dir(scratch), "-o", out, *beams],
+                     "--runtime", runtime, "--cache-dir", scratch / "cas", "-o", out, *beams],
                     cwd=ROOT, check=True, timeout=600, stdout=subprocess.DEVNULL,
                 )
                 command = [out] if target == "host" else [

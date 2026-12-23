@@ -70,7 +70,7 @@ def main():
              "--keep-boot", root / "bin/start_clean.boot", "--keep-module", "bif_errors",
              "--boot-arg", "-noshell", "--boot-arg", "-run", "--boot-arg", "bif_errors", "--boot-arg", "main",
              "--runtime", corpus.runtime_archive(target_dir, "host", "release"),
-             "--cache-dir", corpus.cas_dir(scratch), "-o", exe, scratch / "bif_errors.beam", *beams],
+             "--cache-dir", scratch / "cas", "-o", exe, scratch / "bif_errors.beam", *beams],
             cwd=ROOT, check=True, timeout=900, stdout=subprocess.DEVNULL)
         run = subprocess.run([exe], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
         if run.returncode != 0 or run.stdout != want or run.stderr or not want:

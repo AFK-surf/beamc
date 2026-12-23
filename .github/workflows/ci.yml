@@ -730,7 +730,6 @@ jobs:
         if: steps.wasm-paths.outputs.skip != 'true'
         env:
           CARGO_PROFILE_RELEASE_LTO: off
-          BEAMC_CAS_DIR: ${{ runner.temp }}/wasm-cas
         run: |
           logs="$RUNNER_TEMP/wasm-gates"
           mkdir -p "$logs"
@@ -751,7 +750,7 @@ jobs:
           # without a serial tail.
           gate otp-boot python3 scripts/test-beamc-otp-boot.py --no-build
           gate js-host-shared python3 scripts/test-beamc-wasm-js.py --no-build --phase shared \
-            --guest-wasm "$RUNNER_TEMP/js-host-suite.wasm" --esbuild "$esbuild" --jobs 2 \
+            --guest-wasm "$RUNNER_TEMP/js-host-suite.wasm" --esbuild "$esbuild" --jobs 3 \
             --node node --node "$NODE22" --browser-runner "$runner" \
             --bun "$(command -v bun)" --workerd "$tools/node_modules/.bin/workerd" \
             --browser chromium="$tools/node_modules/playwright-core" \
@@ -764,15 +763,15 @@ jobs:
           gate corpus-a python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
             --case 'wasm_emitter_*' --case wasm_input_order --case 'clbg_mandelbrot'
           gate standard-error python3 scripts/test-beamc-standard-error.py --no-build
+          gate host-abi python3 scripts/test-beamc-wasm-host-abi.py --no-build
+          gate on-load python3 scripts/test-beamc-on-load.py --no-build
           gate crypto python3 scripts/test-beamc-wasm-crypto.py --no-build --require-gleam \
             --defer-soft-rt "$RUNNER_TEMP/crypto-soft-rt"
-          gate host-abi python3 scripts/test-beamc-wasm-host-abi.py --no-build
           gate dist-kill python3 scripts/test-beamc-dist-kill.py --no-build
-          gate on-load python3 scripts/test-beamc-on-load.py --no-build
           gate on-load-nif-window python3 scripts/test-beamc-on-load-nif-window.py --no-build
           gate bif-errors python3 scripts/test-beamc-bif-errors.py --no-build
-          gate runtime-fixtures bash scripts/test-beamrt-wasm.sh --release --no-build
           gate out-of-memory python3 scripts/test-beamc-out-of-memory.py --no-build
+          gate runtime-fixtures bash scripts/test-beamrt-wasm.sh --release --no-build
           wait
           failed=()
           cpu_total=0

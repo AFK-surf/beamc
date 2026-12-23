@@ -10,13 +10,16 @@
    js/beamc-wasm/test/suite.mjs on each runtime given: Node (--node, repeatable), Bun (--bun),
    workerd as a stateless Worker and a Durable Object (--workerd), and browsers through
    Playwright (--browser NAME=PLAYWRIGHT_CORE_DIR, on the main thread and in a Worker).
-   With --jobs N, up to N of these runtimes run at once; each one's output is printed, in the
-   order above, when all are done. The suite's timing case (LATENCY_CASE, a p90 bound) never
-   shares the machine: it is skipped in that round and then run alone on each runtime in turn.
+   With --jobs N, up to N of these runtimes run at once (a batched browser container counts as
+   one slot, and runs its browsers side by side with --parallel during non-timing phases); each
+   one's output is printed, in the order above, when all are done. The suite's timing case
+   (LATENCY_CASE, a p90 bound) never shares the machine: it is skipped in that round and then
+   run alone on each runtime in turn (with browsers run one after another).
 4. Runs the ingress app over real HTTP (test/run-e2e.mjs) on Node, Bun and workerd, sampling
    the server's RSS (and on Node and Bun its live memory) during 700 MB of uploads and of
    downloads. One server at a time, with nothing else running.
-5. Runs examples/wasm-workers on Node and, with workerd, as a Durable Object.
+5. Runs examples/wasm-workers on Node and, with workerd, as a Durable Object (overlapped with
+   the shared runtime suites when --jobs > 1).
 
 A runtime that is not available is skipped with a message, unless --require names it
 (node22, node24, bun, workerd, chromium, webkit, firefox). This script never installs
@@ -109,6 +112,12 @@ def import_hygiene(scratch, esbuild=ESBUILD):
           "bundle for the browser without platform modules")
 
 
+def prepare_package(scratch, esbuild):
+    run(["npm", "ci", "--no-audit", "--no-fund"], cwd=PACKAGE)
+    run(["npm", "run", "build"], cwd=PACKAGE)
+    import_hygiene(scratch, esbuild)
+
+
 def build_guest(scratch, host, target_dir, erlc, env):
     guest = scratch / "guest"
     guest.mkdir()
@@ -186,13 +195,15 @@ def free_port():
         return s.getsockname()[1]
 
 
-def example_on_workerd(scratch, workerd, esbuild=ESBUILD):
+def example_on_workerd(scratch, workerd, esbuild=ESBUILD, suite=None):
     """The Durable Object example, bundled as Wrangler would, answers a POST."""
+    exec_run = suite.run if suite is not None else run
+    say = suite.say if suite is not None else print
     work = scratch / "example-workerd"
     work.mkdir()
-    run([*esbuild, EXAMPLE / "worker.mjs", "--bundle", "--format=esm", "--platform=browser",
-         "--conditions=workerd,worker", "--external:./guest.wasm", "--external:cloudflare:*", "--log-level=warning",
-         f"--outfile={work / 'worker.js'}"])
+    exec_run([*esbuild, EXAMPLE / "worker.mjs", "--bundle", "--format=esm", "--platform=browser",
+              "--conditions=workerd,worker", "--external:./guest.wasm", "--external:cloudflare:*", "--log-level=warning",
+              f"--outfile={work / 'worker.js'}"])
     shutil.copy(EXAMPLE / "guest.wasm", work / "guest.wasm")
     port = free_port()
     (work / "config.capnp").write_text(f"""using Workerd = import "/workerd/workerd.capnp";
@@ -235,7 +246,7 @@ const example :Workerd.Worker = (
     accepted = re.findall(r"guest accepted (\w+)", text)
     if statuses != [202, 202] or accepted != ["Hi", "again"]:
         raise SystemExit(f"example on workerd: statuses {statuses}, accepted {accepted}\n{text[-3000:]}")
-    print("ok examples/wasm-workers as a Durable Object on workerd: two POSTs accepted by one reactor")
+    say("ok examples/wasm-workers as a Durable Object on workerd: two POSTs accepted by one reactor")
 
 
 def main():
@@ -285,9 +296,6 @@ def main():
             raise SystemExit(f"--guest-wasm not found: {args.guest_wasm}")
         if not (PACKAGE / "dist/index.js").is_file():
             raise SystemExit(f"built package missing: {PACKAGE / 'dist/index.js'}")
-    else:
-        run(["npm", "ci", "--no-audit", "--no-fund"], cwd=PACKAGE)
-        run(["npm", "run", "build"], cwd=PACKAGE)
 
     with TemporaryDirectory(prefix="beamc-wasm-js-") as temp:
         scratch = Path(temp)
@@ -295,9 +303,9 @@ def main():
             wasm = args.guest_wasm.resolve()
         else:
             with ThreadPoolExecutor(max_workers=2) as pool:
-                hygiene_future = pool.submit(import_hygiene, scratch, esbuild)
+                package_future = pool.submit(prepare_package, scratch, esbuild)
                 guest_future = pool.submit(build_guest, scratch, host, target_dir, erlc, env)
-                hygiene_future.result()
+                package_future.result()
                 wasm = guest_future.result()
             if args.guest_wasm is not None:
                 args.guest_wasm.parent.mkdir(parents=True, exist_ok=True)
@@ -380,13 +388,33 @@ def main():
             and len({directory for _, directory in browser_specs}) == 1
         )
 
+        def run_example(suite=None):
+            exec_run = suite.run if suite is not None else run
+            say = suite.say if suite is not None else print
+            exec_run(["npm", "install", "--no-package-lock", "--no-audit", "--no-fund"], cwd=EXAMPLE)
+            exec_run([erlc, "+deterministic", "-o", EXAMPLE, EXAMPLE / "guest.erl"])
+            exec_run([host / "beamc", "--target", "wasm32-unknown-unknown", "--emit", "exe", "--entry", "guest:main/0",
+                      "--runtime", target_dir / "wasm32-unknown-unknown/runtime/libbeamrt.a",
+                      "--cache-dir", scratch / "example-cas",
+                      "-o", EXAMPLE / "guest.wasm", EXAMPLE / "guest.beam"],
+                     env={**env, "BEAMC_WASM_MAX_MEMORY": str(MAX_MEMORY)})
+            say("ok " + exec_run(["node", EXAMPLE / "test.mjs"]).stdout.decode().strip())
+            if workerd:
+                example_on_workerd(scratch, workerd, esbuild, suite=suite)
+
         def run_browser_batch(selection):
             # When multiple browsers share a Playwright directory and container runner, run
-            # them sequentially inside one container invocation to avoid redundant startup.
+            # them inside one container invocation to avoid redundant startup. Only pass
+            # --parallel during non-timing phases with --jobs > 1.
             directory = browser_specs[0][1]
             browser_flags = [arg for name, _ in browser_specs for arg in ("--browser", name)]
+            parallel_flags = (
+                ["--parallel"]
+                if (selection is not alone and jobs > 1 and args.phase != "timing")
+                else []
+            )
             out = run([*shlex.split(args.browser_runner), "node", PACKAGE / "test/run-browser.mjs", wasm,
-                       *browser_flags, "--playwright", directory, *selection], check=False)
+                       *browser_flags, "--playwright", directory, *parallel_flags, *selection], check=False)
             logs = [(out.stderr or b"").decode(errors="replace")]
             by_name = {}
             for line in out.stdout.decode(errors="replace").splitlines():
@@ -413,15 +441,34 @@ def main():
                 batch_failed.extend(name for name, _ in browser_specs)
             return batch_passed, batch_failed, "".join(logs)
 
+        example_ran = False
+        # Longest first (by CI 51318409588 wall times) so shorter suites fill freed worker slots;
+        # output is still printed in the original suites order.
+        shared_order = {"chromium": -1, "webkit": -1, "firefox": -1,
+                        "node22": 0, "workerd": 1, "bun": 2, "node24": 3}
+
         def run_shared_all():
-            if not batched_browsers:
+            nonlocal example_ran
+            run_example_in_pool = jobs > 1 and args.phase in ("all", "shared")
+            if not batched_browsers and not run_example_in_pool:
                 return run_suites(suites, jobs, shared)
-            # Run non-browser runtimes and the single multi-browser container side by side.
+            display_suites = non_browser_suites if batched_browsers else suites
             suite_passed, suite_failed = [], []
             with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-                browser_future = pool.submit(run_browser_batch, shared)
-                running = [(Suite(name), function) for name, function in non_browser_suites]
-                futures = [pool.submit(function, suite, shared) for suite, function in running]
+                browser_future = pool.submit(run_browser_batch, shared) if batched_browsers else None
+                running = [(Suite(name), function) for name, function in display_suites]
+                submit_indices = sorted(
+                    range(len(running)),
+                    key=lambda idx: (shared_order.get(running[idx][0].name, 99), idx),
+                )
+                futures = [None] * len(running)
+                for idx in submit_indices:
+                    suite, function = running[idx]
+                    futures[idx] = pool.submit(function, suite, shared)
+                example_suite = Suite("example") if run_example_in_pool else None
+                example_future = pool.submit(run_example, example_suite) if run_example_in_pool else None
+                if run_example_in_pool:
+                    example_ran = True
                 for (suite, _), future in zip(running, futures):
                     try:
                         future.result()
@@ -432,11 +479,23 @@ def main():
                     sys.stdout.write("".join(suite.log))
                     sys.stdout.flush()
                     (suite_passed if ok else suite_failed).append(suite.name)
-                batch_passed, batch_failed, batch_log = browser_future.result()
-                sys.stdout.write(batch_log)
-                sys.stdout.flush()
-                suite_passed.extend(batch_passed)
-                suite_failed.extend(batch_failed)
+                if browser_future is not None:
+                    batch_passed, batch_failed, batch_log = browser_future.result()
+                    sys.stdout.write(batch_log)
+                    sys.stdout.flush()
+                    suite_passed.extend(batch_passed)
+                    suite_failed.extend(batch_failed)
+                if example_future is not None:
+                    try:
+                        example_future.result()
+                        example_ok = True
+                    except (Exception, SystemExit) as error:
+                        example_suite.say(f"not ok example: {error}")
+                        example_ok = False
+                    sys.stdout.write("".join(example_suite.log))
+                    sys.stdout.flush()
+                    if not example_ok:
+                        suite_failed.append("example")
             return suite_passed, suite_failed
 
         def run_alone_all():
@@ -508,15 +567,8 @@ def main():
             if e2e_failures:
                 raise SystemExit(f"end to end failed on {', '.join(e2e_failures)}")
 
-        if args.phase in ("all", "shared"):
-            run(["npm", "install", "--no-package-lock", "--no-audit", "--no-fund"], cwd=EXAMPLE)
-            run([erlc, "+deterministic", "-o", EXAMPLE, EXAMPLE / "guest.erl"])
-            run([host / "beamc", "--target", "wasm32-unknown-unknown", "--emit", "exe", "--entry", "guest:main/0",
-                 "--runtime", target_dir / "wasm32-unknown-unknown/runtime/libbeamrt.a", "--cache-dir", scratch / "cas",
-                 "-o", EXAMPLE / "guest.wasm", EXAMPLE / "guest.beam"], env={**env, "BEAMC_WASM_MAX_MEMORY": str(MAX_MEMORY)})
-            print("ok " + run(["node", EXAMPLE / "test.mjs"]).stdout.decode().strip())
-            if workerd:
-                example_on_workerd(scratch, workerd, esbuild)
+        if args.phase in ("all", "shared") and not example_ran:
+            run_example()
 
     missing = sorted(required - passed)
     if missing:

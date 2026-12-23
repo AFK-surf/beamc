@@ -339,14 +339,6 @@ def runtime_archive(target_dir, target, profile):
     return under / runtime_profile(profile) / "libbeamrt.a"
 
 
-def cas_dir(scratch):
-    """Return $BEAMC_CAS_DIR when set (non-empty), otherwise a private directory under scratch."""
-    override = os.environ.get("BEAMC_CAS_DIR")
-    path = Path(override).resolve() if override else scratch / "cas"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
 def build(profile):
     flags = ["--release"] if profile == "release" else []
     archive = ["--profile", "runtime"] if profile == "release" else []
@@ -435,7 +427,7 @@ def run_case(case, args, root, abi, target_dir):
                 if tier is not None:
                     compile_env["BEAMC_WASM_TIER"] = tier
                 result = run([beamc, *target_flags, *extra_flags, "--emit", "exe", "--entry", case.entry,
-                              "--runtime", runtime, "--cache-dir", cas_dir(root), *case.flags,
+                              "--runtime", runtime, "--cache-dir", root / "cas", *case.flags,
                               "-o", artifact, *case.beams], args.timeout,
                              env=compile_env)
                 check_status(result, 0, b"")
