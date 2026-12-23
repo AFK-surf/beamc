@@ -8,7 +8,8 @@ import BeamcProofs.CertCheck.TailFirst
 The producer makes a `Barrier` at a `CallFunc` and a `CallRt` only (`bar_from`), and one of operation `B_CALL_DIRECT` at
 a `CallFunc` of a compiled function only (`direct_from`): a `CallFunc` of a thunk makes a `B_CALL_BIF` or is refused,
 and no runtime call's barrier has that number. So the op of the walk's current call is read off the step's barrier
-there: `RouteB/Checker/CallClause.lean` reads it off `StepW`'s step kinds `.call` and `.rtcall`.
+there: `CallClause.lean` (`.call`) and `RtcallClause.lean` (`.rtcall`) in `RouteB/Checker` read it off `StepW`'s step
+kinds. An inline collection point makes none (`bar_not_gc`).
 
 As in `SegprodBranch`: a call keeps the old steps, and `New Q` says what kinds the steps it adds are of.
 -/
@@ -560,5 +561,49 @@ theorem direct_from (I : Inv mf sigs atoms p0 steps ar C) {j : Nat} {a : SymStep
     have q := (ne.new j b' lo hb).2
     rw [s] at q
     exact (q rfl).elim
+
+/-! ## A runtime call's barrier -/
+
+set_option maxHeartbeats 3000000 in
+/-- **A `CallRt` pushes no barrier** before the step it hands back. -/
+theorem callRt_newBar {x0 : beamc_core.mach.RtSym} {x1 : U32} {p p' : mach_verify.segprod.Prod}
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32} {first prev first' prev' : U32}
+    {sub sub' : alloc.vec.Vec mach_verify.segprod.Task} {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : New NotBar p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  ba_auto
+
+/-- **An inline collection point (`CallRt Yield | GcAlloc`) makes no barrier**: its steps are a `Float` and a `Gc`. -/
+theorem bar_not_gc (I : Inv mf sigs atoms p0 steps ar C) {j : Nat} {a : SymStep} (ha : steps[j]? = some a)
+    {b : U32} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    (hk : a.kind = .Barrier b imm args roots) {c : Call mf sigs atoms} (hc : C j = some c)
+    {sym : beamc_core.mach.RtSym} {n : U32} (hop : c.op = .CallRt sym n) : sym ≠ .Yield ∧ sym ≠ .GcAlloc := by
+  have e := c.eq
+  rw [hop] at e
+  have ne : New NotBar c.pB c.pA := callRt_newBar e
+  have gc : ¬ SegprodGcInline.GcSym sym := by
+    intro hs
+    obtain ⟨c1, hc1, o, -⟩ := I.get j a ha
+    rw [hc] at hc1
+    cases hc1
+    cases o with
+    | @stepped kind ws hr hj same pre =>
+      have s : skel kind = skel a.kind := same.1
+      rw [hk] at s
+      have h1 : kind = .Barrier b imm args roots := kind_of_skel s.symm fun _ _ _ h => by cases h
+      subst h1
+      rw [hr] at e
+      obtain ⟨_, _, -, -, -, h, -⟩ := SegprodGcInline.one_op_callRtGc hs e
+      cases h
+    | @inCall lo b' hb same pre =>
+      have s := same.1
+      rw [hk] at s
+      have q := (ne.new j b' lo hb).2
+      rw [s] at q
+      exact q
+  exact ⟨fun h => gc (by subst h; trivial), fun h => gc (by subst h; trivial)⟩
 
 end BeamcProofs.CertCheck.SegprodTrace
