@@ -167,6 +167,7 @@ def primFamily : Prim → Family
   | .rawRaise => .try
   | .buildStacktrace => .try
   | .bsStartMatch => .binary
+  | .bsStartMatchNoFail => .binary
   | .bsEnsure .. => .binary
   | .bsEnsureAtLeast .. => .binary
   | .bsTestTail .. => .binary

@@ -109,7 +109,7 @@ private theorem heap_reader {op : Prim} (reader : HeapReader op)
   case matchCtx address =>
     change HeapOutcome process.heap (match process.heap[address]?.map (address, ·) with
       | some (_, ctx) => .values [.int ctx.position] process
-      | none => .failed _ process)
+      | none => .malformed)
     cases process.heap[address]? <;> simp [HeapOutcome]
 
 private theorem evaluated_heap {runtime : Runtime World} {caller : Nat} {op : Prim}
