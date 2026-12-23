@@ -24,7 +24,8 @@
 # the process's regions and proc.off at the first beamrt_call_xentry and at every probed return.
 # exit: 0 both rows measured, all agree; 3 a disagreement (or a gate clause of check.py failed); 4 unreached (the certified build
 #       refuses the program, or the image has no literal symbol / an empty area); 1 the gate
-#       failed; 2 the probe could not run.
+#       failed; 2 the probe could not run. twinlit and twinbif have to compare the return of the thunk they
+#       call (A1); hello88 and f0 do not, their 0 says nothing of A1 unless c30-check.txt counts a return.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
