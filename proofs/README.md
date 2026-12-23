@@ -292,7 +292,7 @@ Reservations, each with its row:
    says such a signal has reached the process: pending, or delivered by a fetch the call makes,
    queued at its entry or arriving while the process is suspended in it (Fable 12-18 P1-A: the
    call that ends the process fetches it itself), and the runtime ends the process. A certified
-   runtime call (Yield, Raise, ApplyMfaPacked) does so inside the call: it never returns to compiled
+   runtime call (Yield, CallBifDirect, ApplyMfaPacked; Raise and GrowStack fetch none) does so inside the call: it never returns to compiled
    code with an exit it fetched (THUNK-RETURN-EXIT, a clause of RT-COLLECT-CONTRACT: `RowSat`,
    `RtCollectSem`, `X86RtReturn`; probed by machev-probe A1, #2056), so the hops keep "no exit pending" as a
    proved invariant. Only `RecvPeek`'s fast path returns with one pending (not certified); the

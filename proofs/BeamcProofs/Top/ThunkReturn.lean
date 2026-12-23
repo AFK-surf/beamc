@@ -96,8 +96,8 @@ function's x-entry (`X86RtRestartAt`). **The per-row exit clause** (ENV-END v4 P
 `NO-EXIT-SIGNAL` on x86-64; probed by A1, #2056): it returns with no exit pending if none was pending
 at the call: an exit fetched during the call ends the process inside it (`RowSat`'s clause, with the
 beamrt lines there). Quantified over the relocated callees only, which in a certified image are
-`Yield`, `Raise` and `ApplyMfaPacked` (CERT-RT-RELOCS); `RecvPeek`, whose fast path returns with an
-exit pending, is not one. -/
+`Yield`, `Raise`, `CallBifDirect`, `ApplyMfaPacked` and `GrowStack` (CERT-RT-RELOCS); `RecvPeek`,
+whose fast path returns with an exit pending, is not one. -/
 def X86RtReturn (mabi : Abi) (prog : Prog) (runtime : Runtime W) (tbl : AbiTable W) (c : Callee)
     (ms1 : State W) (out : Trace) (v : EventState X86St W) : Prop :=
   ∃ tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms1 tr s' ∧
@@ -138,7 +138,8 @@ def ThunkReturnX86 (code : List Std.U8) (relocs : List Reloc) (dataAddr : String
       -- `pending`): no exit pending, the function's constants loaded, SP word aligned
       -- (with `pendingExit = none`, the end clause below says the runtime never ends the process
       -- here: `Ends` at a running state is `exited`, which needs a pending exit; sound while no
-      -- signal delivers an exit and no admitted row's body ends the process, THUNK-NO-INCALL-EXIT)
+      -- signal delivers an exit, THUNK-NO-INCALL-EXIT; an admitted row's body that ends the process,
+      -- `GrowStack`'s on stack exhaustion, is marked `envEndAt .stackExhausted`, not `exitAt`)
       ms1.proc.pendingExit = none → ms1.m.env = prog.consts ms1.func →
       (ms1.m.regs Arch.x86.spReg).toNat % 8 = 0 →
       ((tbl.row c).collects = true →
