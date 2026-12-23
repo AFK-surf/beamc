@@ -2947,6 +2947,45 @@ theorem vec_deref_val {α : Type} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref 
   unfold alloc.vec.Vec.deref
   exact Slice.from_val _ _
 
+/-- **Op 0 is no `Label` the cut table has no cut for** (CUT-LABELS). -/
+def EntryCutLabel (mf : BeamcCore.Mach.mach.PhysMachFunction) (co : List U32) : Prop :=
+  ∀ l : U32, mf.ops.val[0]? = some (.Label l) → ∃ c, co[l.val]? = some c ∧ c ≠ opt_verify.seg.NONE
+
+/-- `produce` refuses the others (`ERR_ENTRY_LABEL`). -/
+theorem entry_cut_label {co : alloc.vec.Vec U32} {b : Bool}
+    (h : mach_verify.segprod.entry_label_uncut mf (alloc.vec.Vec.deref co) = ok b) (hb : ¬ b = true) :
+    EntryCutLabel mf co.val := by
+  intro l hl
+  obtain ⟨h0, e0⟩ := List.getElem?_eq_some_iff.mp hl
+  unfold mach_verify.segprod.entry_label_uncut at h
+  obtain ⟨e, he, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hne : ¬ e = true := by
+    intro et
+    subst et
+    unfold alloc.vec.Vec.is_empty at he
+    have he := Result.ok_injective he
+    have hnil : mf.ops.val = [] := by simpa using he
+    rw [hnil] at h0
+    exact absurd h0 (Nat.not_lt_zero _)
+  rw [if_neg hne] at h
+  obtain ⟨op, hop, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, eo⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hop
+  have eop : op = .Label l := by rw [eo, ← e0]; rfl
+  subst eop
+  have hv : (UScalar.cast .Usize l : Usize).val = l.val :=
+    UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  simp only [lift, bind_ok] at h
+  split at h
+  · obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hlt, ec⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hc
+    refine ⟨c, ?_, fun e => hb ?_⟩
+    · have h1 := List.getElem?_eq_getElem hlt
+      rw [← ec, vec_deref_val, hv] at h1
+      exact h1
+    · rw [← Result.ok_injective h]
+      simpa using e
+  · exact absurd (Result.ok_injective h).symm hb
+
 /-- Packing `produce_link`'s conclusion from `all_segs`' and the starts loop's. -/
 theorem link_pack {target : BeamcCore.Opt.Target} {p0 : mach_verify.segprod.Prod}
     {stV : alloc.vec.Vec Usize} {spV : alloc.vec.Vec I64} {fr : I64}
@@ -2958,7 +2997,8 @@ theorem link_pack {target : BeamcCore.Opt.Target} {p0 : mach_verify.segprod.Prod
     (hri : ∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
       mach_verify.segprod.regs_of ri = ok p0.ri)
     {nb : Usize} (htab : nb.val < 2 ^ 32 →
-      ∃ nl, (nl = mf.num_labels.val ∨ nl = nb.val) ∧ CutTab mf nl p0.label_pos.val p0.cut_of.val cl) :
+      ∃ nl, (nl = mf.num_labels.val ∨ nl = nb.val) ∧ CutTab mf nl p0.label_pos.val p0.cut_of.val cl)
+    (hel : EntryCutLabel mf p0.cut_of.val) :
     ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
       (∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
         mach_verify.segprod.regs_of ri = ok p0.ri) ∧
@@ -2966,10 +3006,11 @@ theorem link_pack {target : BeamcCore.Opt.Target} {p0 : mach_verify.segprod.Prod
       SegsSome mf sigs atoms p0 segs arF starts sps ∧
       (segs.length = cl.length → SegsAt mf sigs atoms p0 segs arF starts sps) ∧
       (nb.val < 2 ^ 32 →
-        ∃ nl, (nl = mf.num_labels.val ∨ nl = nb.val) ∧ CutTab mf nl p0.label_pos.val p0.cut_of.val cl) :=
+        ∃ nl, (nl = mf.num_labels.val ∨ nl = nb.val) ∧ CutTab mf nl p0.label_pos.val p0.cut_of.val cl) ∧
+      EntryCutLabel mf p0.cut_of.val :=
   ⟨p0, alloc.vec.Vec.deref stV, alloc.vec.Vec.deref spV, fr, hri, hfr,
     by rw [vec_deref_val, vec_deref_val]; exact hst, hsg.1,
-    fun e => hsg.2 (by rw [vec_deref_val]; exact e.trans hst.1.symm), htab⟩
+    fun e => hsg.2 (by rw [vec_deref_val]; exact e.trans hst.1.symm), htab, hel⟩
 
 set_option maxHeartbeats 3000000 in
 /-- **Layer 3 (`segSound_link`)**: every segment the producer returns assigns each step the
@@ -2992,7 +3033,8 @@ theorem produce_link_tab {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usi
       (out.segs.val.length = out.cut_labels.val.length →
         SegsAt mf sigs atoms p0 out.segs.val arF starts sps) ∧
       (nb.val < 2 ^ 32 →
-        ∃ nl, (nl = mf.num_labels.val ∨ nl = nb.val) ∧ CutTab mf nl p0.label_pos.val p0.cut_of.val out.cut_labels.val) := by
+        ∃ nl, (nl = mf.num_labels.val ∨ nl = nb.val) ∧ CutTab mf nl p0.label_pos.val p0.cut_of.val out.cut_labels.val) ∧
+      EntryCutLabel mf p0.cut_of.val := by
   unfold mach_verify.segprod.produce at h
   rw [bind_eq_ok] at h
   obtain ⟨b, -, h⟩ := h
@@ -3063,6 +3105,7 @@ theorem produce_link_tab {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usi
             | (rw [← produce_loop9_eq]; assumption)
             | (rw [← produce_loop13_eq]; assumption)) ‹_› ‹_›
         exact link_pack hsg hs3 hfr ⟨_, ‹_›, ‹_›⟩ (fun hlt => ⟨_, htab hlt⟩)
+          (entry_cut_label ‹_› ‹_›)
 
 /-- `produce_link_tab` without the cut table. -/
 theorem produce_link {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}

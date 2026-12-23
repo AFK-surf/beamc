@@ -18,7 +18,8 @@ import BeamcProofs.Top.CutCtxOf
 * `edgeCut` / `edgePc`: a label the producer has a cut for is bound at that cut, and the producer's position of it is
   the position of its `Label` (EDGE-AT-PC);
 * `cutAt`: a cut not at op 0 is at a `Label` the producer has a cut for (CUT-LABELS);
-* `noErr`: no call of it was refused.
+* `noErr`: no call of it was refused;
+* `entryLabel`: op 0 is no `Label` the producer has no cut for (CUT-LABELS; `produce` refuses the others).
 
 Premises: `ops`, the machine program's code of the function is the producer's; `below` / `uniq`, its labels are
 below its label count and bound once (E2-SEGSOUND-PREMISES (1) and (2)); `small` / `smallL`, fewer than
@@ -62,6 +63,7 @@ structure CallsOf (X : CutCtx World) (target : BeamcCore.Opt.Target) (W : SegCal
   cutAt : ∀ e, e < X.cert.cut.cuts.val.length → cutPc X e ≠ 0 →
     ∃ l, W.mf.ops.val[cutPc X e]? = some (.Label l) ∧ IsCut W.p0 l
   noErr : ∀ (ci : Usize), ci.val < X.segs.val.length → NoErr (W.C ci)
+  entryLabel : ∀ l, W.mf.ops.val[0]? = some (.Label l) → IsCut W.p0 l
 
 /-- **An accepted function has the producer's call table**, over the arena the producer left (`d.arP`), with calls of
 its own segments only. -/
@@ -78,7 +80,7 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
   classical
   obtain ⟨_, out, -, hprod, hsegs, hmatch⟩ := hd.segs
   obtain ⟨hcuts, hlen, -⟩ := checkMachListed_meta hd.listed
-  obtain ⟨p0, starts, sps, fr, hri, hfr, hst, -, hat, htab⟩ := produce_link_tab hprod
+  obtain ⟨p0, starts, sps, fr, hri, hfr, hst, -, hat, htab, hel⟩ := produce_link_tab hprod
   obtain ⟨nl, hor, tab⟩ := htab (by omega)
   have hnl : nl ≠ opt_verify.seg.NONE.val := by
     have hN := seg_none_u32
@@ -120,7 +122,7 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
     fun ci h j c l cc r hc hcc hn hf hr => ?_,
     fun e he h0 => BeamcProofs.CertCheck.CutPos.cut_label_at (X := cutCtxOf E p t g d) hopsX below uniq tab hnl labels
       he h0,
-    fun ci h => ?_⟩
+    fun ci h => ?_, fun l hl => ?_⟩
   · obtain ⟨_, _, -, -, I, -, -⟩ := hC ci h
     exact I
   · obtain ⟨_, _, -, -, -, -, en, -⟩ := hC ci h
@@ -156,5 +158,7 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
         (I.ok _ _ hc).pb.2 hcc hn hy rfl
   · obtain ⟨_, _, -, -, -, -, -, ne⟩ := hC ci h
     exact ne
+  · obtain ⟨_, h1, h2⟩ := hel l hl
+    exact BeamcProofs.CertCheck.CutPos.isCut_of_get h1 h2
 
 end BeamcProofs.Top.CutCalls

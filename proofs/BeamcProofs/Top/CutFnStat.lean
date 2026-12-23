@@ -16,8 +16,8 @@ import BeamcProofs.Top.CutNoTrap
 * `room`: the arena only grows along `check_mach`, whose last arena did not overflow;
 * `EdgeStat.wf`, `sig`, `callee`: `check_program`'s acceptance of the lowered program.
 
-Named premises, each with its row in `RULES.md`: `stat` / `link` / `lits` as in `CutNoTrap.fnFacts_of`; `entry`
-(CUT-LABELS); `names` (CUT-CONTRACT-NAMES) and `tie` (CUT-NRETS), which the next extraction's checks give; `sendT`
+Named premises, each with its row in `RULES.md`: `stat` / `link` / `lits` as in `CutNoTrap.fnFacts_of`;
+`names` (CUT-CONTRACT-NAMES) and `tie` (CUT-NRETS), which the next extraction's checks give; `sendT`
 (SEND-TYPE); `callees` (the other functions' entries, `ProgStat`'s supplier).
 -/
 
@@ -33,7 +33,6 @@ open BeamcProofs.CertCheck.ListedCuts
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.CertCheck.StartCoh (Named)
 open BeamcProofs.RouteB.Checker
-open BeamcProofs.RouteB.Checker.BranchHopOf (EntryLabel)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.EdgeArm (EdgeStat)
 open BeamcProofs.RouteB.Checker.EmptyCall (SegsOk)
@@ -297,7 +296,7 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
     (sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, (P.X g).f.blocks.val[b]? = some sb →
       BeamcCore.Opt.ssa.SsaInstr.Send dst dest msg reds ∈ sb.instrs.val →
       (valType (P.X g).f msg).map valTypeCode = (valType (P.X g).f dst).map valTypeCode)
-    (entry : EntryLabel P g) (callees : Callees P BeamcProofs.Sim.F0.AbiWitness.abiReal (sigsOf p) g)
+    (callees : Callees P BeamcProofs.Sim.F0.AbiWitness.abiReal (sigsOf p) g)
     (tie : ∀ (f np nr : U32) rs, (P.W g).sigs.val[f.val]? = some (np, nr) → (sigsOf p).rets f = some rs →
       nr.val = rs.length) :
     FnStat P BeamcProofs.Sim.F0.AbiWitness.abiReal (sigsOf p) g := by
@@ -324,7 +323,7 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
       rw [hseg q _ h]
       exact h
     fwd := fun ci hs => fwd ci.val hs
-    entry := entry
+    entry := hW.entryLabel
     edge := by
       revert names stat
       rw [hX]
