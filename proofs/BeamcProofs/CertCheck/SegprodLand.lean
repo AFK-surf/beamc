@@ -884,10 +884,21 @@ theorem sil_of_lj {World : Type} {X : CutWalk.CutCtx World} {mabi : MachEv.Abi} 
     ∃ n, SegprodTrace.AbsorbS X.arch mabi X.prog X.tbl X.runtime W.mf W.sigs W.atoms x y n :=
   lj.silent below uniq
 
+/-- **A macro step's run to its call** (named premise): if the machine at boundary `k` reaches call
+`c`'s op over absorbed ops, it does so silently (`AbsorbS`, `n` steps), with no boundary on the way and
+one just past the call's op. One `n` is given, not every one an `AbsorbS` could have. -/
+def SilentRun {World : Type} (X : CutWalk.CutCtx World) (mabi : MachEv.Abi) (W : CutWalk.SegCalls)
+    (T : CutChecked.MTrace X mabi) (B : Nat → Prop) (k : Nat) (d : I64)
+    (c : SegprodTrace.Call W.mf W.sigs W.atoms) : Prop :=
+  SegprodTrace.Absorb W.mf W.sigs W.atoms W.p0 ((T.st k).m.pc, d) c.entry →
+    ∃ n, SegprodTrace.AbsorbS X.arch mabi X.prog X.tbl X.runtime W.mf W.sigs W.atoms
+        ((T.st k).m.pc, d) c.entry n ∧
+      (∀ j, k < j → j ≤ k + n → ¬ B j) ∧ B (k + n + 1)
+
 /-- **`CallLand` at a macro step of `T`**: the macro step from boundary `k` to `k'` runs the
 absorbed prefix and the call (`land_call`), its steps inside the trajectory (`macro`'s bound) once
-the boundaries are where the producer's walk puts them (`brun`: none inside the absorbed run, one
-just past the call; named premise, discharged with `B`'s definition at the top). -/
+the boundaries are where the producer's walk puts them (`run`, `SilentRun`; named premise,
+discharged with `B`'s definition at the top). -/
 theorem callLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
     {mabi : MachEv.Abi} {T : CutChecked.MTrace X mabi} {B : Nat → Prop} {k k' : Nat} {evs}
     {pin : CutWalk.EntryPin} {ci : Usize} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
@@ -898,20 +909,13 @@ theorem callLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
     (ok : ∀ (j : Nat) op, W.mf.ops.val[j]? = some op →
       BeamcProofs.Sim.F0.CertCheck.writesConfig op = false ∧
       ∀ d, BeamcProofs.Sim.F0.CertCheck.localDst op = some d → d ∉ P)
-    (sil : ∀ c d, W.C ci y.2.2.1.step.val = some c →
-      SegprodTrace.Absorb W.mf W.sigs W.atoms W.p0 ((T.st k).m.pc, d) c.entry →
-      ∃ n, SegprodTrace.AbsorbS X.arch mabi X.prog X.tbl X.runtime W.mf W.sigs W.atoms
-        ((T.st k).m.pc, d) c.entry n)
     (sel : CutWalk.MoveSel W ci y y')
-    (brun : ∀ c d n, W.C ci y.2.2.1.step.val = some c →
-      SegprodTrace.AbsorbS X.arch mabi X.prog X.tbl X.runtime W.mf W.sigs W.atoms ((T.st k).m.pc, d) c.entry n →
-      (∀ j, k < j → j ≤ k + n → ¬ B j) ∧ B (k + n + 1)) :
+    (run : ∀ c d, W.C ci y.2.2.1.step.val = some c → SilentRun X mabi W T B k d c) :
     CutWalk.CallLand X W pin ci y y' (T.st k) (T.st k') := by
   intro c c' d e hc hc' hfunX hfx ha hctx hsp hen hun hx
   have pr := prem c hc
   obtain ⟨kind, ws, hr⟩ := pr.step
-  obtain ⟨n, aN⟩ := sil c d hc ha
-  obtain ⟨nb, bb⟩ := brun c d n hc aN
+  obtain ⟨n, aN, nb, bb⟩ := run c d hc ha
   have hk' : k' = k + n + 1 := macro_end hm bb nb
   subst hk'
   have hstep : ∀ j, j ≤ n → MachEvStep X.arch mabi X.prog X.tbl X.runtime (T.st (k + j))
@@ -978,8 +982,8 @@ one more of the current call's (`staySel_of`), at `E k` it is another call's, re
 the current call leaves the walk (`moveSel_of`), and the machine lands there (`callLand_of`). `E`'s
 truth to the walk (`same` / `diff`) and `callLand_of`'s premises are named premises, fixed with `E`
 / `W` / `B` at the top, except `RiConst`, which the producer's invariant gives (`riConst_of_inv`);
-the silent step's absorbed prefix is silent (`AbsorbS`) by `sil_of_lj`, from the inversion `lj`
-(E2-SEGSOUND-PREMISES (7): its absorbed calls are `Label` / `Jmp` only, `AbsorbLJ`; owed only for
+the silent step's absorbed prefix is silent (`run`'s `AbsorbS`) by `sil_of_lj`, from the inversion `lj`
+(E2-SEGSOUND-PREMISES (7): its absorbed calls are `Label` / `Jmp` only, `AbsorbLJ`; no premise here, the supplier of `run` takes it; owed only for
 the silent steps outside the window after a barrier call, `CUT-P-BARRIER`'s per lead ruling (i)
 12-21 15:14, since the `CmpRI` before a folded `Jcc` is a silent step whose successor absorbs
 them; the `CmpRI` after a packed resolver's call is no step: that call's barrier absorbs it, #2108)
@@ -1003,13 +1007,7 @@ theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
     (ok : ∀ (j : Nat) op, W.mf.ops.val[j]? = some op →
       BeamcProofs.Sim.F0.CertCheck.writesConfig op = false ∧
       ∀ d, BeamcProofs.Sim.F0.CertCheck.localDst op = some d → d ∉ P)
-    (lj : ∀ c d, W.C ci y.2.2.1.step.val = some c →
-      SegprodTrace.Absorb W.mf W.sigs W.atoms W.p0 ((T.st k.1).m.pc, d) c.entry →
-      SegprodTrace.AbsorbLJ W.mf W.sigs W.atoms W.p0 ((T.st k.1).m.pc, d) c.entry)
-    (below : SegprodTrace.LabelsBelow W.mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique W.mf.ops.val)
-    (brun : ∀ c d n, W.C ci y.2.2.1.step.val = some c →
-      SegprodTrace.AbsorbS X.arch mabi X.prog X.tbl X.runtime W.mf W.sigs W.atoms ((T.st k.1).m.pc, d) c.entry n →
-      (∀ j, k.1 < j → j ≤ k.1 + n → ¬ B j) ∧ B (k.1 + n + 1))
+    (run : k.2 = E k.1 → ∀ c d, W.C ci y.2.2.1.step.val = some c → SilentRun X mabi W T B k.1 d c)
     (notail : k.2 < E k.1 → ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ CutWalk.TailRes W c)
     (noedge : k.2 < E k.1 → ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ CutWalk.EdgeStep W c y'.2.2.1.step.val)
     (pin : CutWalk.EntryPin)
@@ -1028,7 +1026,6 @@ theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
   refine .inl ⟨ms, ?_⟩
   rcases hop with ⟨hlt, -⟩ | ⟨-, -, hm⟩
   · omega
-  · exact callLand_of hm (riConst_of_inv I) prem ok
-      (fun c d hc ha => sil_of_lj (X := X) (mabi := mabi) (lj c d hc ha) below uniq) ms brun
+  · exact callLand_of hm (riConst_of_inv I) prem ok ms (run heq)
 
 end BeamcProofs.CertCheck.SegprodLand
