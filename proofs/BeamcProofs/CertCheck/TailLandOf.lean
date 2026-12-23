@@ -62,28 +62,24 @@ theorem mev_frameExit_pins {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {t
   · obtain ⟨-, h1, -, h2, h3, h4⟩ := mev_frameExit h hop hf
     exact ⟨h1, h2, h3, h4⟩
 
-/-- **`TailLand` from the producer's table**: at a silent step of a tail resolver call (its
-`Float`), the macro step is the `FrameExit` alone (`bnd`: MACRO-FACTS puts a boundary at the
-`TailJmpInd`), and the position after it is the `TailJmpInd`'s, the walk at the call's `End`.
-`reg` follows from `produce` (x86-64): `landPrem_ri` and `landPrem_sv`. -/
-theorem tailLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
-    {mabi : MachEv.Abi} {T : CutChecked.MTrace X mabi} {B : Nat → Prop} {k k' : Nat} {evs}
+/-- **A silent step of a tail resolver call is its `Float`**: the machine is at the call's `FrameExit`,
+SP at the entry's plus the call's offset (`-frame_size`), and the walk goes on to the call's `End`. -/
+theorem tail_float_pos {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
     {pin : CutWalk.EntryPin} {ci : Usize} {s : opt_verify.seg.Segment} {choices : Slice U32}
-    {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
-    (hm : T.macro B k evs k')
+    {y y' : BeamcProofs.RouteB.Checker.Walk.WState} {σt : MachEv.State World}
     (I : SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 s.steps.val W.arF (W.C ci))
     (sf : BarStepOnce.SegFwd s)
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y y') (hr : y'.2.2.2.2 = true)
     (hnx : y'.2.2.1.step ≠ opt_verify.seg.NONE)
-    (bnd : ∀ c, W.C ci y.2.2.1.step.val = some c → CutWalk.TailRes W c →
-      (T.st k).m.pc = c.pos.val + 3 → B (k + 1))
-    (reg : ∀ c, W.C ci y.2.2.1.step.val = some c →
-      c.pB.ri.sp.val = X.arch.spReg ∧ c.pB.ri.ctx.val ≠ X.arch.spReg ∧
-        c.pB.ri.ctx.val ∉ X.prog.saved X.arch X.func ∧
-        ∀ lr slot, X.arch.lr = some (lr, slot) → c.pB.ri.ctx.val ≠ lr) :
-    CutWalk.TailLand X W pin ci y y' (T.st k) (T.st k') := by
-  intro c hc htr htp
-  obtain ⟨hf, hs, c0, d, hops, hinv, hc0, ha, hctx, hsp, -, -⟩ := htp
+    {c : SegprodTrace.Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some c)
+    (htr : CutWalk.TailRes W c) (htp : CutWalk.TgtPc X W pin ci σt y) :
+    ∃ stp, s.steps.val[y.2.2.1.step.val]? = some stp ∧ stp.kind = .Float ∧
+      y.2.2.1.step.val = c.pB.steps.val.length + 1 ∧
+      W.C ci y'.2.2.1.step.val = some c ∧ y'.2.2.1.step.val = c.pB.steps.val.length + 2 ∧
+      W.mf.ops.val[c.pos.val + 3]? = some (.FrameExit W.mf.frame_size) ∧
+      c.sp.val = -(W.mf.frame_size.val : Int) ∧ σt.m.pc = c.pos.val + 3 ∧
+      σt.m.regs c.pB.ri.sp.val = pin.sp + c.sp.bv := by
+  obtain ⟨-, -, c0, d, -, -, hc0, ha, -, hsp, -, -⟩ := htp
   rw [hc] at hc0
   obtain rfl := Option.some.inj hc0
   -- the walk's step is the call's `Float`
@@ -110,7 +106,7 @@ theorem tailLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
     · exact e
     · omega
   -- the machine is at the `FrameExit`
-  obtain ⟨hpc, hd⟩ : (T.st k).m.pc = c.pos.val + 3 ∧ d = c.sp := by
+  obtain ⟨hpc, hd⟩ : σt.m.pc = c.pos.val + 3 ∧ d = c.sp := by
     rcases ha with ⟨-, h⟩ | ⟨-, ⟨-, h1, h2⟩ | ⟨h, -⟩⟩ | ⟨⟨-, ⟨_, _, hj⟩, -⟩, -⟩
     · have := h htr; omega
     · exact ⟨h1, h2⟩
@@ -136,18 +132,45 @@ theorem tailLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
     obtain ⟨-, -, -, _, -, h⟩ :=
       SegprodTrace.tail_steps I hc2 (CutWalk.tailCall_of_tailRes htr)
     rcases h with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ <;> omega
+  exact ⟨stp, hstp, hfl, hj1, hc2, hj2, hfe, hspv, hpc, hsp⟩
+
+/-- **`TailLand` from the producer's table**: at a silent step of a tail resolver call (its
+`Float`), the macro step is the `FrameExit` alone (`bnd`: MACRO-FACTS puts a boundary at the
+`TailJmpInd`), and the position after it is the `TailJmpInd`'s, the walk at the call's `End`.
+`reg` follows from `produce` (x86-64): `landPrem_ri` and `landPrem_sv`. -/
+theorem tailLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
+    {mabi : MachEv.Abi} {T : CutChecked.MTrace X mabi} {B : Nat → Prop} {k k' : Nat} {evs}
+    {pin : CutWalk.EntryPin} {ci : Usize} {s : opt_verify.seg.Segment} {choices : Slice U32}
+    {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
+    (hm : T.macro B k evs k')
+    (I : SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 s.steps.val W.arF (W.C ci))
+    (sf : BarStepOnce.SegFwd s)
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y y') (hr : y'.2.2.2.2 = true)
+    (hnx : y'.2.2.1.step ≠ opt_verify.seg.NONE)
+    (bnd : ∀ c, W.C ci y.2.2.1.step.val = some c → CutWalk.TailRes W c →
+      (T.st k).m.pc = c.pos.val + 3 → B (k + 1))
+    (reg : ∀ c, W.C ci y.2.2.1.step.val = some c →
+      c.pB.ri.sp.val = X.arch.spReg ∧ c.pB.ri.ctx.val ≠ X.arch.spReg ∧
+        c.pB.ri.ctx.val ∉ X.prog.saved X.arch X.func ∧
+        ∀ lr slot, X.arch.lr = some (lr, slot) → c.pB.ri.ctx.val ≠ lr) :
+    CutWalk.TailLand X W pin ci y y' (T.st k) (T.st k') := by
+  intro c hc htr htp
+  obtain ⟨hf, hs, c0, d, hops, hinv, hc0, -, hctx, -, -, -⟩ := id htp
+  rw [hc] at hc0
+  obtain rfl := Option.some.inj hc0
+  obtain ⟨-, -, -, -, hc2, hj2, hfe, hspv, hpc, hsp⟩ := tail_float_pos I sf hi hr hnx hc htr htp
   -- the macro step is the `FrameExit`
-  have hk' : k' = k + 0 + 1 := macro_end (n := 0) hm (bnd c' hc htr hpc) (fun j h1 h2 => by omega)
+  have hk' : k' = k + 0 + 1 := macro_end (n := 0) hm (bnd c hc htr hpc) (fun j h1 h2 => by omega)
   subst hk'
   have hstep : MachEvStep X.arch mabi X.prog X.tbl X.runtime (T.st k) (T.ev k) (T.st (k + 1)) :=
     T.step k (fun L hL => hm.2.2.2.1 k (by omega) L hL)
   have hop : X.prog.opAt (T.st k).func (T.st k).m.pc = some (.FrameExit W.mf.frame_size) := by
     rw [Prog.opAt, hf, hops, hpc]; exact hfe
   obtain ⟨h1, h2, h3, h4⟩ := mev_frameExit_pins hstep hop
-  obtain ⟨rsp, rctx, rsv, rlr⟩ := reg c' hc
-  have tail : CutWalk.TailAt W c' (T.st (k + 0 + 1)) 0#i64 y' :=
+  obtain ⟨rsp, rctx, rsv, rlr⟩ := reg c hc
+  have tail : CutWalk.TailAt W c (T.st (k + 0 + 1)) 0#i64 y' :=
     ⟨htr, .inr ⟨hj2, by show (T.st (k + 1)).m.pc = _; rw [h2, hpc], by simp⟩⟩
-  refine ⟨by show (T.st (k + 1)).func = _; rw [h1, hf], hs, c', 0#i64, hops, hinv, hc2, .inr (.inl tail),
+  refine ⟨by show (T.st (k + 1)).func = _; rw [h1, hf], hs, c, 0#i64, hops, hinv, hc2, .inr (.inl tail),
     ?_, ?_, ?_, .inr (.inr tail)⟩
   · show (T.st (k + 1)).m.regs _ = _
     rw [h4 _ rctx (by rw [hf]; exact rsv) rlr]
