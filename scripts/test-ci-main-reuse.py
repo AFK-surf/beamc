@@ -289,9 +289,15 @@ class TestLandedPR(unittest.TestCase):
         skip = "steps.pr-state.outputs.skip == 'true' || steps.same-tree-check.outputs.skip == 'true'"
         for workflow, names in [(mod.CI_WORKFLOW, ("check", "check-aarch64", "wasm")),
                                 (mod.BENCH_WORKFLOW, ("bench",)),
-                                (mod.MACHEV_WORKFLOW, ("machev-probe", "linkrest-aarch64"))]:
+                                (mod.MACHEV_WORKFLOW, ("machev-probe",)),
+                                (mod.LINKREST_WORKFLOW, ("linkrest-aarch64",))]:
             doc = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())
             self.assertEqual(doc["permissions"]["pull-requests"], "read")
+            if workflow in (mod.MACHEV_WORKFLOW, mod.LINKREST_WORKFLOW):
+                conc = doc["concurrency"]
+                self.assertIn("github.event_name == 'pull_request'", conc["group"])
+                self.assertIn("github.event.pull_request.number", conc["group"])
+                self.assertEqual(conc["cancel-in-progress"], "${{ github.ref != 'refs/heads/main' }}")
             for name in names:
                 with self.subTest(job=name):
                     job = doc["jobs"][name]
@@ -319,13 +325,7 @@ class TestLandedPR(unittest.TestCase):
                         if name == "machev-probe":
                             paths = rest.pop(0)
                             self.assertEqual(paths["id"], "paths")
-                            self.assertIn("steps.paths.outputs.hv_only != 'true'", rest[0]["if"])
-                            self.assertIn("hv_probe --check", rest[1]["name"])
-                            self.assertEqual(rest[1]["if"], "steps.reuse.outputs.skip != 'true'")
-                            # reads proofs/ (BeamcCore/Orch/FunsExternal.lean): runs on an hv-only change too
-                            self.assertIn("orch-glue-check", rest[2]["name"])
-                            self.assertEqual(rest[2]["if"], "steps.reuse.outputs.skip != 'true'")
-                            for step in rest[3:]:
+                            for step in rest:
                                 self.assertIn("steps.paths.outputs.hv_only != 'true'", step["if"])
                         elif name == "linkrest-aarch64":
                             paths = rest.pop(0)
@@ -349,6 +349,14 @@ class TestLandedPR(unittest.TestCase):
                         cond = step["if"]
                         if not cond.startswith(("github.ref == 'refs/heads/main'", "github.event_name == 'push'")):
                             self.assertIn(guard, cond, step.get("name"))
+        proofs_split = (ROOT / ".github/workflows/proofs-split.yml").read_text()
+        self.assertIn("python3 tools/machev-probe/hv_probe.py --check", proofs_split)
+        self.assertIn("python3 scripts/orch-glue-check.py && python3 scripts/orch-diff.py --self-test", proofs_split)
+        bench_doc = yaml.safe_load((ROOT / ".github/workflows" / mod.BENCH_WORKFLOW).read_text())
+        self.assertIn("!crates/**/tests.rs", bench_doc[True]["push"]["paths"])
+        self.assertIn("!crates/**/tests.rs", bench_doc[True]["pull_request"]["paths"])
+        # Main bench job must still run on cache miss to populate bench-base-bin-v2 and bench-v4.
+        self.assertNotIn("needs.plan.outputs", bench_doc["jobs"]["bench"]["if"])
 
     def test_machev_paths(self) -> None:
         try:
@@ -382,10 +390,18 @@ class TestLandedPR(unittest.TestCase):
             check(base)
             check("missing")
             for path in ("docs/a", "README.md", ".github/workflows/other.yml", "crates/a.rs", "crates/a.md",
+                         "crates/beamrt/tests/runtime_tests.rs", "crates/beamrt/src/rt_calls/tests.rs",
+                         "crates/beamc-core/src/mach_verify/linear/tests.rs", "scripts/stage-diff.py",
+                         "scripts/orch-check.sh", "scripts/headline/hello88.txt",
                          "tools/machev-probe/probe.py", "scripts/a.md", "Cargo.lock", "unknown",
                          ".github/workflows/machev-probe.yml"):
                 git("reset", "--hard", proof)
-                check(commit(path), path in ("docs/a", "README.md", ".github/workflows/other.yml"))
+                check(commit(path), path in (
+                    "docs/a", "README.md", ".github/workflows/other.yml",
+                    "crates/beamrt/tests/runtime_tests.rs", "crates/beamrt/src/rt_calls/tests.rs",
+                    "crates/beamc-core/src/mach_verify/linear/tests.rs",
+                    "scripts/stage-diff.py", "scripts/orch-check.sh",
+                ))
             git("reset", "--hard", proof)
             git("mv", "crates/old.rs", "proofs/old.rs")
             git("commit", "-qm", "rename")
@@ -427,24 +443,31 @@ class TestLandedPR(unittest.TestCase):
             import yaml
         except ImportError:
             self.skipTest("PyYAML not installed")
-        steps = yaml.safe_load((ROOT / ".github/workflows" / mod.MACHEV_WORKFLOW).read_text())["jobs"]["linkrest-aarch64"]["steps"]
+        steps = yaml.safe_load((ROOT / ".github/workflows" / mod.LINKREST_WORKFLOW).read_text())["jobs"]["linkrest-aarch64"]["steps"]
         script = next(s["run"] for s in steps if s.get("id") == "paths")
 
         for path, should_skip in (
             ("proofs/BeamcCore/extract-inputs.json", True),
             ("proofs/BeamcProofs/Sim/MachEv.lean", True),
             ("scripts/orch-diff.py", True),
+            ("scripts/orch-check.sh", True),
+            ("scripts/stage-diff.py", True),
             ("scripts/image-diff.py", True),
             ("scripts/rust_debug.py", True),
+            ("scripts/headline/hello88.txt", False),
             ("crates/beamc-bench/src/bin/sm-dump.rs", True),
+            ("crates/beamrt/tests/runtime_tests.rs", True),
+            ("crates/beamrt/src/rt_calls/tests.rs", True),
+            ("crates/beamc-core/src/mach_verify/linear/tests.rs", True),
             ("README.md", True),
             (".github/workflows/other.yml", True),
+            (".github/workflows/machev-probe.yml", True),
             ("crates/beamrt/src/gc.rs", False),
             ("crates/beamc-core/src/abi.rs", False),
             ("crates/beamc-driver/src/link.rs", False),
             ("crates/a.md", False),
             ("tools/machev-probe/linkrest-a64.sh", False),
-            (".github/workflows/machev-probe.yml", False),
+            (".github/workflows/linkrest-a64.yml", False),
             ("Cargo.lock", False),
             ("scripts/ci-main-reuse.py", False),
             ("unknown/file", False),
@@ -467,7 +490,42 @@ class TestLandedPR(unittest.TestCase):
         git("init", "-q")
         base = commit("crates/old.rs")
 
-        # PR path filter keeps existing skip/run semantics.
+        # Trigger path coverage: push.paths keeps machev-probe.yml's wide coverage on main while
+        # pull_request.paths stays narrow (plus tools/machev-probe/check.py, imported by linkimage.py).
+        wfpaths_spec = importlib.util.spec_from_file_location("wfpaths", ROOT / "scripts/check-workflow-paths.py")
+        wfpaths = importlib.util.module_from_spec(wfpaths_spec)
+        wfpaths_spec.loader.exec_module(wfpaths)
+        lr_triggers = wfpaths.triggers(mod.LINKREST_WORKFLOW)
+        for p in (
+            "crates/beamrt/src/gc.rs",
+            "crates/beamrt/src/rt_calls.rs",
+            "crates/beamc-core/src/encode/mod.rs",
+            "tools/machev-probe/check.py",
+        ):
+            self.assertTrue(wfpaths.matches(p, lr_triggers["push"]), p)
+        for p in ("crates/beamrt/tests/runtime_tests.rs", "crates/beamrt/src/rt_calls/tests.rs"):
+            self.assertFalse(wfpaths.matches(p, lr_triggers["push"]), p)
+        for p in (
+            "tools/machev-probe/check.py",
+            "tools/machev-probe/linkrest-a64.sh",
+            "crates/beamc-core/src/abi/foo.rs",
+        ):
+            self.assertTrue(wfpaths.matches(p, lr_triggers["pull_request"]), p)
+        for p in (
+            "crates/beamrt/src/gc.rs",
+            "crates/beamrt/src/rt_calls.rs",
+            "crates/beamc-core/src/encode/mod.rs",
+            "crates/beamrt/src/scheduler/tests.rs",
+        ):
+            self.assertFalse(wfpaths.matches(p, lr_triggers["pull_request"]), p)
+
+        # image-diff self-test runs in proofs-split.yml, not machev-probe.yml or linkrest-a64.yml.
+        ps_text = (ROOT / ".github/workflows/proofs-split.yml").read_text(encoding="utf-8")
+        self.assertIn("scripts/image-diff.py --self-test", ps_text)
+        self.assertNotIn("image-diff.py --self-test", (ROOT / ".github/workflows/machev-probe.yml").read_text(encoding="utf-8"))
+        self.assertNotIn("image-diff.py --self-test", (ROOT / ".github/workflows/linkrest-a64.yml").read_text(encoding="utf-8"))
+
+        # PR path filter keeps existing skip/run semantics, and runs on check.py changes.
         git("checkout", "-qb", "pr-rt", base)
         rt_head = commit("crates/beamrt/src/gc.rs")
         git("checkout", "-qb", "lr-base", base)
@@ -479,17 +537,23 @@ class TestLandedPR(unittest.TestCase):
         git("checkout", "-q", "lr-base")
         git("merge", "--no-ff", "-qm", "merge pr-lr", lr_head)
         self.assertEqual(self.outputs(script, BASE_SHA=base, HEAD_SHA=lr_head, GITHUB_EVENT_NAME="pull_request"), [])
+        git("reset", "--hard", base)
+        git("checkout", "-qb", "pr-chk", base)
+        chk_head = commit("tools/machev-probe/check.py")
+        git("checkout", "-q", "lr-base")
+        git("merge", "--no-ff", "-qm", "merge pr-chk", chk_head)
+        self.assertEqual(self.outputs(script, BASE_SHA=base, HEAD_SHA=chk_head, GITHUB_EVENT_NAME="pull_request"), [])
 
         # Reuse requires the full linkrest-aarch64 step, not a skipped PR run.
         spec = mod.LINKREST_JOB_SPECS["skip"]
         ok_job = make_job(spec["job_name"], {s: "success" for s in spec["required_steps"]})
         skipped_job = make_job(spec["job_name"], {mod.EXACT_TREE_STEP: "success", mod.LINKREST_RUN_STEP: "skipped"})
         api_ok = FakeGitHubAPI({
-            "/repos/AFK-surf/beamc/actions/workflows/machev-probe.yml/runs": {"workflow_runs": [make_run(701)]},
+            "/repos/AFK-surf/beamc/actions/workflows/linkrest-a64.yml/runs": {"workflow_runs": [make_run(701)]},
             "/repos/AFK-surf/beamc/actions/runs/701/jobs": {"total_count": 1, "jobs": [ok_job]},
         })
         api_skip = FakeGitHubAPI({
-            "/repos/AFK-surf/beamc/actions/workflows/machev-probe.yml/runs": {"workflow_runs": [make_run(702)]},
+            "/repos/AFK-surf/beamc/actions/workflows/linkrest-a64.yml/runs": {"workflow_runs": [make_run(702)]},
             "/repos/AFK-surf/beamc/actions/runs/702/jobs": {"total_count": 1, "jobs": [skipped_job]},
         })
         self.assertEqual(mod.plan_reuse("linkrest", REPO, TREE_A, api_ok), {"skip": True})
@@ -498,8 +562,8 @@ class TestLandedPR(unittest.TestCase):
         # Push path skip compares against the newest completed push: main run that
         # actually ran LINKREST_RUN_STEP (not event.before), so concurrency-cancelled
         # intermediate pushes are never skipped.
-        pr_list = "/repos/AFK-surf/beamc/actions/workflows/machev-probe.yml/runs?event=pull_request&status=success&per_page=50"
-        push_list = "/repos/AFK-surf/beamc/actions/workflows/machev-probe.yml/runs?branch=main&event=push&status=success&per_page=20"
+        pr_list = "/repos/AFK-surf/beamc/actions/workflows/linkrest-a64.yml/runs?event=pull_request&status=success&per_page=50"
+        push_list = "/repos/AFK-surf/beamc/actions/workflows/linkrest-a64.yml/runs?branch=main&event=push&status=success&per_page=20"
         c0 = "0" * 40
         c2 = "2" * 40
         c3 = "3" * 40
@@ -733,6 +797,14 @@ class TestCiMainReuse(unittest.TestCase):
         for path in ("scripts/ci-prune-cargo-target.sh", "scripts/ci-rustc-unit-incremental.sh"):
             self.assertFalse(next(skip for pat, skip in arms if fnmatch.fnmatchcase(path, pat)), path)
 
+        for sample in ("crates/beamrt/src/rt_calls/tests.rs", "crates/beamc-core/src/mach_verify/linear/tests.rs"):
+            self.assertTrue(mod.outside_wasm(sample), sample)
+            self.assertTrue(next(skip for pat, skip in arms if fnmatch.fnmatchcase(sample, pat)), sample)
+        for sample in ("crates/beamrt/tests/wasm/crypto_host.mjs", "crates/beamrt/tests/otp_diff/bif_errors.erl"):
+            self.assertFalse(mod.outside_wasm(sample), sample)
+            self.assertFalse(next(skip for pat, skip in arms if fnmatch.fnmatchcase(sample, pat)), sample)
+            self.assertTrue(mod.is_rust_input(sample, "wasm"), sample)
+
         # Exercise the planner's own literals and shared prefixes, without
         # keeping a third allowlist. Include nested names for directory globs.
         body = ast.parse(inspect.getsource(mod.outside_wasm)).body[0].body[-1]
@@ -838,6 +910,8 @@ class TestCiMainReuse(unittest.TestCase):
                 f"{COMPARE}{CACHED_SHA}...{HEAD_SHA}": compare_payload(
                     "tests/fixtures/foo.erl", "scripts/test-beamc-wasm.py", "js/beamc-wasm/README.md",
                     "proofs/BeamcProofs/Top.lean", ".github/workflows/ci.yml", "docs/ci.md",
+                    "scripts/stage-diff.py", "scripts/orch-check.sh",
+                    ".github/workflows/f0-trace.yml", ".github/workflows/linkrest-a64.yml",
                 ),
             }
         )
@@ -886,6 +960,8 @@ class TestCiMainReuse(unittest.TestCase):
             "crates/beamc-core/tests/backend_tests.rs",
             "crates/beamc-oracle/tests/oracle.rs",
             "crates/beamc-wasm-abi/tests/js_constants.rs",
+            "crates/beamrt/src/rt_calls/tests.rs",
+            "crates/beamc-core/src/mach_verify/linear/tests.rs",
             "js/beamc-wasm/src/abi.ts",
             "tests/fixtures/f0/f0.beam",
         ):
@@ -1466,7 +1542,7 @@ class TestCiMainReuse(unittest.TestCase):
             (mod.CI_WORKFLOW, mod.CI_JOB_SPECS),
             (mod.BENCH_WORKFLOW, mod.BENCH_JOB_SPECS),
             (mod.MACHEV_WORKFLOW, mod.MACHEV_JOB_SPECS),
-            (mod.MACHEV_WORKFLOW, mod.LINKREST_JOB_SPECS),
+            (mod.LINKREST_WORKFLOW, mod.LINKREST_JOB_SPECS),
         ):
             doc = yaml.safe_load((wf_dir / wf_file).read_text(encoding="utf-8"))
             jobs = doc["jobs"]
@@ -1491,6 +1567,39 @@ class TestCiMainReuse(unittest.TestCase):
                         all_step_names_by_job[job_name],
                         f"{wf_file} job {job_name} missing step {req_step!r}",
                     )
+
+    def test_dual_trigger_workflows_isolate_pr_concurrency_from_main(self) -> None:
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML not installed")
+
+        wf_dir = ROOT / ".github" / "workflows"
+        checked = []
+        for path in sorted(p for p in wf_dir.iterdir() if p.suffix in (".yml", ".yaml")):
+            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+            on = doc.get(True) if True in doc else doc.get("on", {})
+            if not isinstance(on, dict) or "push" not in on or "pull_request" not in on:
+                continue
+            push = on["push"]
+            if isinstance(push, dict) and "branches" in push and "main" not in push["branches"]:
+                continue
+            checked.append(path.name)
+            with self.subTest(workflow=path.name):
+                conc = doc["concurrency"]
+                self.assertIn("github.event_name == 'pull_request'", conc["group"])
+                self.assertIn("github.event.pull_request.number", conc["group"])
+                self.assertEqual(conc["cancel-in-progress"], "${{ github.ref != 'refs/heads/main' }}")
+        for req in (
+            "bench.yml",
+            "ci.yml",
+            "extract-inputs.yml",
+            "f0-trace.yml",
+            "linkrest-a64.yml",
+            "machev-probe.yml",
+            "proofs-split.yml",
+        ):
+            self.assertIn(req, checked)
 
 
 if __name__ == "__main__":

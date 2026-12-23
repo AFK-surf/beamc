@@ -14,6 +14,7 @@ on:
       - "!crates/beamc-oracle/tests/**"
       - "!crates/beamc-wasm-abi/tests/**"
       - "!crates/beamrt/tests/**"
+      - "!crates/**/tests.rs"
       - "!crates/beamc-driver/tests/**"
       - "crates/beamc-driver/tests/popular_apps_fixtures/eunit/*.beam"
       - "crates/beamc-driver/tests/popular_apps_fixtures/otp/*.beam"
@@ -43,6 +44,7 @@ on:
       - "!crates/beamc-oracle/tests/**"
       - "!crates/beamc-wasm-abi/tests/**"
       - "!crates/beamrt/tests/**"
+      - "!crates/**/tests.rs"
       - "!crates/beamc-driver/tests/**"
       - "crates/beamc-driver/tests/popular_apps_fixtures/eunit/*.beam"
       - "crates/beamc-driver/tests/popular_apps_fixtures/otp/*.beam"
@@ -168,7 +170,7 @@ jobs:
           TARGET_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.sha }}
         run: |
           set -euo pipefail
-          base_sha="$(git log -1 --format=%H "${TARGET_REF}" -- crates ':(exclude)crates/beamc-bench' ':(exclude)crates/beamc-core/tests' ':(exclude)crates/beamc-oracle/tests' ':(exclude)crates/beamc-wasm-abi/tests' ':(exclude)crates/beamrt/tests' ':(exclude)crates/beamc-driver/tests' Cargo.toml Cargo.lock ':(glob)rust-toolchain*' .cargo ':(glob)tests/fixtures/*.beam' scripts/ci-bench.py ':(glob)scripts/bench-*' .github/workflows/bench.yml)"
+          base_sha="$(git log -1 --format=%H "${TARGET_REF}" -- crates ':(exclude)crates/beamc-bench' ':(exclude)crates/beamc-core/tests' ':(exclude)crates/beamc-oracle/tests' ':(exclude)crates/beamc-wasm-abi/tests' ':(exclude)crates/beamrt/tests' ':(exclude)crates/**/tests.rs' ':(exclude)crates/beamc-driver/tests' Cargo.toml Cargo.lock ':(glob)rust-toolchain*' .cargo ':(glob)tests/fixtures/*.beam' scripts/ci-bench.py ':(glob)scripts/bench-*' .github/workflows/bench.yml)"
           fix_sha="$(git log -1 --format=%H "${TARGET_REF}" -- ':(glob)crates/beamc-driver/tests/popular_apps_fixtures/eunit/*.beam' ':(glob)crates/beamc-driver/tests/popular_apps_fixtures/otp/*.beam' ':(glob)crates/beamc-driver/tests/clbg_fixtures/*.beam' ':(glob)crates/beamc-driver/tests/clbg_fixtures/otp29/*.beam' 'crates/beamc-driver/tests/clbg_fixtures/shim/rpc.beam' ':(glob)crates/beamc-driver/tests/clbg_fixtures/expected/*.out' ':(glob)crates/beamc-driver/tests/clbg_fixtures/*-input.txt' ':(glob)crates/beamc-driver/tests/t10a_fixtures/*.beam' 'crates/beamc-driver/tests/warm_fixtures/base/warm_mod.beam' 'crates/beamc-driver/tests/warm_fixtures/body/warm_mod.beam')"
           if [[ -z "${base_sha}" ]]; then
             bench_sha="${fix_sha:-${TARGET_REF}}"

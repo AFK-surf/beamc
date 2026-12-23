@@ -48,6 +48,7 @@ import urllib.request
 CI_WORKFLOW = "ci.yml"
 BENCH_WORKFLOW = "bench.yml"
 MACHEV_WORKFLOW = "machev-probe.yml"
+LINKREST_WORKFLOW = "linkrest-a64.yml"
 
 EXACT_TREE_STEP = "Exact PR head tree on main"
 
@@ -138,7 +139,7 @@ MODE_SPECS: dict[str, tuple[str, dict[str, dict[str, Any]]]] = {
     "ci": (CI_WORKFLOW, CI_JOB_SPECS),
     "bench": (BENCH_WORKFLOW, BENCH_JOB_SPECS),
     "machev": (MACHEV_WORKFLOW, MACHEV_JOB_SPECS),
-    "linkrest": (MACHEV_WORKFLOW, LINKREST_JOB_SPECS),
+    "linkrest": (LINKREST_WORKFLOW, LINKREST_JOB_SPECS),
 }
 
 # What a change must touch to make a job's Cargo cache stale: the workspace sources and
@@ -301,21 +302,30 @@ def job_verified(jobs: Any, job_name: str, required_steps: tuple[str, ...],
 WASM_PATH_STEP = "Check whether the PR needs Wasm tests"
 
 
+def is_unit_test_rs(path: str) -> bool:
+    """Strictly #[cfg(test)] unit-test modules (`crates/**/tests.rs`)."""
+    return path.startswith("crates/") and path.endswith("/tests.rs")
+
+
 def outside_wasm(path: str) -> bool:
     """Conservative subset of wasm-paths. Unknown files (including new scripts) run."""
+    if is_unit_test_rs(path):
+        return True
     return path.startswith((*WASM_IGNORED_PREFIXES, "tools/machev-probe/", "docs/", "proofs/",
-                            "tests/fixtures/f0/")) or path in {
-        ".github/workflows/machev-probe.yml", ".github/workflows/bench.yml",
-        ".github/workflows/release.yml", ".github/workflows/crater.yml",
+                            "tests/fixtures/f0/", "scripts/stage-")) or path in {
+        ".github/workflows/machev-probe.yml", ".github/workflows/linkrest-a64.yml",
+        ".github/workflows/bench.yml", ".github/workflows/release.yml",
+        ".github/workflows/crater.yml", ".github/workflows/f0-trace.yml",
         "scripts/ci-main-reuse.py", "scripts/test-ci-main-reuse.py", "scripts/ci-bench.py",
         "scripts/test-ci-cargo-mtime.py", "scripts/check-aeneas-subset.sh",
-        "scripts/check-beamrt-ssot.sh", "scripts/pr-conflict-dispatch.py",
+        "scripts/check-beamrt-ssot.sh", "scripts/orch-check.sh",
+        "scripts/pr-conflict-dispatch.py",
     }
 
 
 def is_rust_input(path: str, inputs: str) -> bool:
     """Whether a change to `path` makes the `inputs` ("check" or "wasm") Cargo cache stale."""
-    if inputs == "wasm" and path.startswith(WASM_IGNORED_PREFIXES):
+    if inputs == "wasm" and (path.startswith(WASM_IGNORED_PREFIXES) or is_unit_test_rs(path)):
         return False
     if path.startswith(RUST_INPUT_PREFIXES) or path in RUST_INPUT_FILES:
         return True
@@ -428,15 +438,15 @@ def outside_linkrest(path: str) -> bool:
     """Conservative: only known non-input paths skip linkrest-aarch64 on push: main."""
     if not path:
         return False
-    if path.startswith(("crates/beamc-bench/", "proofs/", "docs/")):
+    if is_unit_test_rs(path) or path.startswith(("crates/beamc-bench/", "crates/beamrt/tests/", "proofs/", "docs/", "scripts/stage-")):
         return True
-    if path in ("scripts/image-diff.py", "scripts/rust_debug.py"):
+    if path in ("scripts/image-diff.py", "scripts/rust_debug.py", "scripts/orch-check.sh"):
         return True
     if path.startswith("scripts/orch-") and path.endswith(".py"):
         return True
     if path.startswith(("crates/", "tools/machev-probe/", "scripts/", "Cargo.")):
         return False
-    if path == ".github/workflows/machev-probe.yml":
+    if path == ".github/workflows/linkrest-a64.yml":
         return False
     if path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml")):
         return True
@@ -458,7 +468,7 @@ def plan_linkrest_push_paths(
         log("linkrest push paths: missing or invalid head_sha; fail-open")
         return False
     runs_path = (
-        f"/repos/{repo}/actions/workflows/{urllib.parse.quote(MACHEV_WORKFLOW, safe='')}/runs"
+        f"/repos/{repo}/actions/workflows/{urllib.parse.quote(LINKREST_WORKFLOW, safe='')}/runs"
         f"?branch=main&event=push&status=success&per_page={max_push_runs}"
     )
     try:

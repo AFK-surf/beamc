@@ -25,7 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 # Not bench.yml (it compares with the base binary, a PR-only path) nor extract-inputs.yml (its
 # jobs do not run on pull requests).
-TARGETS = ['ci.yml', 'f0-trace.yml', 'machev-probe.yml', 'proofs-split.yml']
+TARGETS = ['ci.yml', 'f0-trace.yml', 'proofs-split.yml', 'machev-probe.yml', 'linkrest-a64.yml']
 MERGEABLE_WAIT_SECS = 90  # re-read every 10 s while GitHub has not computed it (null)
 
 spec = importlib.util.spec_from_file_location('wfpaths', ROOT / 'scripts/check-workflow-paths.py')
@@ -79,14 +79,24 @@ def main():
         print(f'{len(files)} changed files (the compare API stops at 300): starting every workflow')
         files = None
     ref = pr['head']['ref']
+    failed = []
     for wf in TARGETS:
         paths = wfpaths.triggers(wf).get('pull_request')
         if files is not None and paths and not any(wfpaths.matches(f, paths) for f in files):
             print(f'{wf}: none of the {len(files)} changed files is in its paths, not started')
             continue
         if not dry_run:
-            api(f'repos/{repo}/actions/workflows/{wf}/dispatches', '-X', 'POST', '-f', f'ref={ref}')
+            try:
+                api(f'repos/{repo}/actions/workflows/{wf}/dispatches', '-X', 'POST', '-f', f'ref={ref}')
+            except subprocess.CalledProcessError as e:
+                detail = (e.stderr or '').strip() or str(e)
+                print(f'{wf}: failed to start on {ref} (#{number} in conflict, head {head[:8]}): {detail}')
+                failed.append(wf)
+                continue
         print(f'{wf}: {"would start" if dry_run else "started"} on {ref} (#{number} in conflict, head {head[:8]})')
+    if failed:
+        print(f'failed to dispatch: {", ".join(failed)}')
+        sys.exit(1)
 
 
 if __name__ == '__main__':

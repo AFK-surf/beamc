@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: proofs-split-${{ github.ref }}
+  group: proofs-split-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -54,9 +54,22 @@ jobs:
           targets() {
             bash proofs/scripts/r12-targets.sh "$BASE" "$HEAD_SHA" > "$logs/r12.txt"
           }
+          hv_probe() {
+            python3 tools/machev-probe/hv_probe.py --check > /dev/null || {
+              python3 tools/machev-probe/hv_probe.py --check | tail -3
+              echo "::error title=hv_probe::a trusted assertion has no valid verdict (tools/machev-probe/hv_probe.py VERDICTS)"
+              return 1
+            }
+          }
+          orch_glue() {
+            python3 scripts/orch-glue-check.py && python3 scripts/orch-diff.py --self-test
+          }
           start split-roots python3 proofs/scripts/split-roots.py --check
           start workflow-paths python3 scripts/check-workflow-paths.py
           start jsonl-id python3 proofs/scripts/test_jsonl_id_merge.py
+          start hv-probe hv_probe
+          start orch-glue orch_glue
+          start image-diff python3 scripts/image-diff.py --self-test
           start funindex funindex
           start obligations obligations
           if [[ $GITHUB_EVENT_NAME == pull_request ]]; then

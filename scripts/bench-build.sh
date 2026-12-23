@@ -13,7 +13,7 @@ unchanged() {
     [[ -n "$other" ]] && git diff --quiet --no-ext-diff "$other" HEAD -- \
         Cargo.toml Cargo.lock ':(glob)rust-toolchain*' .cargo \
         crates/beamc-core crates/beamc-wasm-abi \
-        ':(exclude)crates/beamc-core/tests' ':(exclude)crates/beamc-wasm-abi/tests' "$@"
+        ':(exclude)crates/beamc-core/tests' ':(exclude)crates/beamc-wasm-abi/tests' ':(exclude)crates/**/tests.rs' "$@"
 }
 
 case "$arm" in

@@ -3,7 +3,9 @@
 
 - Every file of the extraction tooling (`proofs/scripts/extract-inputs.py tooling-files`, the one
   list the input digests cover) is matched by the `paths` of `extract-inputs.yml`.
-- Each workflow lists the same `paths` for `push` and `pull_request`.
+- Each workflow lists the same `paths` for `push` and `pull_request`, except `PR_NARROWER_THAN_PUSH`
+  (`linkrest-a64.yml` keeps `machev-probe.yml`'s wide `push` coverage on `main` while filtering PRs
+  narrowly), where every positive PR pattern must be covered by `push` and exclusions stay aligned.
 """
 import re
 import subprocess
@@ -14,6 +16,15 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 WF = ROOT / '.github/workflows'
+PR_NARROWER_THAN_PUSH = {'linkrest-a64.yml'}
+
+
+def representative_paths(pattern):
+    """Concrete paths matching a workflow glob pattern (used to check subset coverage)."""
+    return (
+        pattern.replace('**', 'a/b').replace('*', 'x').replace('?', 'x'),
+        pattern.replace('**', 'x').replace('*', 'x').replace('?', 'x'),
+    )
 
 
 def glob_re(pattern):
@@ -57,7 +68,22 @@ def main():
     for wf in sorted(WF.glob('*.yml')):
         t = triggers(wf.name)
         if 'push' in t and 'pull_request' in t and t['push'] != t['pull_request']:
-            bad.append(f'{wf.name}: push and pull_request list different paths')
+            if wf.name not in PR_NARROWER_THAN_PUSH:
+                bad.append(f'{wf.name}: push and pull_request list different paths')
+                continue
+            push, pr = t['push'], t['pull_request']
+            if not push or not pr:
+                bad.append(f'{wf.name}: push and pull_request paths must both be non-empty')
+                continue
+            for p in pr:
+                if p.startswith('!'):
+                    if p not in push:
+                        bad.append(f'{wf.name}: pull_request exclusion {p} missing from push')
+                elif p not in push and not all(matches(rep, push) for rep in representative_paths(p)):
+                    bad.append(f'{wf.name}: pull_request pattern {p} is not covered by push paths')
+            for p in push:
+                if p.startswith('!') and any(matches(rep, push) for rep in representative_paths(p[1:])):
+                    bad.append(f'{wf.name}: push exclusion {p} is overridden by a later pattern')
     inputs = triggers('extract-inputs.yml')['pull_request']
     tooling = subprocess.check_output(
         [sys.executable, str(ROOT / 'proofs/scripts/extract-inputs.py'), 'tooling-files'], text=True).split()

@@ -2,7 +2,9 @@ name: PR conflict CI
 
 # GitHub runs no `pull_request` workflow while a pull request is in conflict with its base (no
 # merge ref), so a head pushed then would have no check run and stall the merge gate. On every
-# push to a branch other than main this job finds the open pull requests into main whose head is
+# push to a branch other than main (ignoring `gh-readonly-queue/**`, `wip/gate-*`,
+# `wip/*-on-gate-queue`, and `wip/*-queue` temporary gate/queue branches) this job finds the open
+# pull requests into main whose head is
 # that branch, waits for GitHub's mergeability and, only when one is in conflict, starts the PR
 # workflows on the head branch with `workflow_dispatch` (scripts/pr-conflict-dispatch.py).
 # `pull_request_target` cannot do it here: its runs end in startup_failure in this repository
@@ -12,7 +14,12 @@ name: PR conflict CI
 # request in conflict with its own base still gets no checks.
 on:
   push:
-    branches-ignore: [main, 'gh-readonly-queue/**']
+    branches-ignore:
+      - main
+      - 'gh-readonly-queue/**'
+      - 'wip/gate-*'
+      - 'wip/*-on-gate-queue'
+      - 'wip/*-queue'
 
 concurrency:
   group: pr-conflict-ci-${{ github.ref }}
@@ -28,7 +35,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Find open non-draft pull requests into main for this branch
+        id: lookup
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          prs=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f base=main -f "head=${GITHUB_REPOSITORY%%/*}:$BRANCH" --jq '[.[] | select(.draft | not) | .number] | join(" ")')
+          echo "prs=$prs" >> "$GITHUB_OUTPUT"
+          [ -n "$prs" ] || echo "no open non-draft pull request into main from $BRANCH"
       - uses: actions/checkout@v4
+        if: steps.lookup.outputs.prs != ''
         with:
           ref: main
           persist-credentials: false
@@ -38,12 +56,11 @@ jobs:
             .github/workflows
           sparse-checkout-cone-mode: false
       - name: Start the PR workflows on the head if its pull request is in conflict
+        if: steps.lookup.outputs.prs != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          BRANCH: ${{ github.ref_name }}
           HEAD_SHA: ${{ github.sha }}
+          PRS: ${{ steps.lookup.outputs.prs }}
         run: |
-          prs=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f base=main -f "head=${GITHUB_REPOSITORY%%/*}:$BRANCH" --jq '.[].number')
-          [ -n "$prs" ] || { echo "no open pull request into main from $BRANCH"; exit 0; }
-          for n in $prs; do python3 scripts/pr-conflict-dispatch.py "$n" "$HEAD_SHA"; done
+          for n in $PRS; do python3 scripts/pr-conflict-dispatch.py "$n" "$HEAD_SHA"; done

@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: f0-trace-${{ github.ref }}
+  group: f0-trace-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:

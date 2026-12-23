@@ -2,7 +2,7 @@ name: Prune Actions caches
 
 on:
   workflow_run:
-    workflows: ["CI", "Benchmark", "MachEv row check", "Extraction inputs", "F0 trace"]
+    workflows: ["CI", "Benchmark", "MachEv row check"]
     types: [completed]
     branches: [main]
   schedule:
@@ -22,7 +22,7 @@ permissions:
 
 concurrency:
   group: ci-cache-prune
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   prune:
