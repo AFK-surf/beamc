@@ -386,14 +386,14 @@ theorem walk_pair_le {x xe : WSt} (ch : Relation.ReflTransGen (ContStep (walkBod
 
 /-! ## The src walk's end -/
 
-/-- **The src walk leaves the function at `z`**: the block's terminator, no `TailCallBif`, exits with `ts`; its
-arena is one the walk's last extends. -/
+/-- **The src walk leaves the function at `z`**: the block's terminator, no `TailCallBif`, exits or raises, as the
+walk's result `fo` says; its arena is one the walk's last extends. -/
 def ExitsAt (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     (sb : BeamcCore.Opt.ssa.SsaBlock) (bu : Std.Usize) (z : BState) (arE : BeamcCore.Opt.ssa_sym.sym.Arena)
-    (ts : ssa_sym.ssa.TermSym) : Prop :=
+    (fo : certcheck_mach.path_check.SrcOut) : Prop :=
   z.2.2.2.1.val = sb.instrs.val.length ∧ (∀ m fn a, sb.term ≠ .TailCallBif m fn a) ∧
     ∃ arm ar' ps' w', certcheck_mach.path_check.src_term z.1 f px z.2.1 bu arm z.2.2.1 =
-      ok (.Exit ts, ar', ps', w') ∧ Fr ar' arE
+      ok (fo, ar', ps', w') ∧ Fr ar' arE
 
 /-- A walk state whose block runs, as the walk's last state, is absurd: it would go on. -/
 theorem last_not_going {xe : WSt} {ye} (last : walkBody f px pc xe = ok (done ye)) {b : Nat}
@@ -435,11 +435,11 @@ theorem rowAt_block {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.
     subst e4
     exact h
 
-/-- **From a row of the src walk to its exit**, given that the accepted walk consumes no pair after it. -/
+/-- **From a row of the src walk to its exit or raise**, given that the accepted walk consumes no pair after it. -/
 theorem walk_to_end (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
     (ch : Relation.ReflTransGen (ContStep (walkBody f px pc)) x xe)
-    {ye} (last : walkBody f px pc xe = ok (done ye)) (fin : ArOK xe.1) {ts : ssa_sym.ssa.TermSym}
-    (hx : xe.2.2.2.1 = .Exit ts) :
+    {ye} (last : walkBody f px pc xe = ok (done ye)) (fin : ArOK xe.1) {fo : certcheck_mach.path_check.SrcOut}
+    (hx : xe.2.2.2.1 = fo) (nbad : ∀ e, fo ≠ .Bad e) (nedge : ∀ t a, fo ≠ .Edge t a) :
     ∀ (z : BState) (b : Nat), x.2.2.2.2.2 = true →
       (pc.f_blocks.val[x.2.2.2.2.1.val]?.map (·.val)) = some b →
       (z = (x.1, x.2.1, x.2.2.1, 0#usize, none) ∨ ∃ sb bu fr, RowAt f px pc x b sb bu fr z) →
@@ -447,8 +447,8 @@ theorem walk_to_end (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
       ∃ x' b' sb bu fr z', Relation.ReflTransGen (ContStep (walkBody f px pc)) x x' ∧
         RowAt f px pc x' b' sb bu fr z' ∧
         Sil f px b z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) b' z'.2.2.2.1.val (z'.1, z'.2.1, z'.2.2.1) ∧
-        z'.2.1.next_pair = z.2.1.next_pair ∧ ExitsAt f px sb bu z' xe.1 ts := by
-  have nb : ∀ e, xe.2.2.2.1 ≠ .Bad e := by rw [hx]; intro e h; cases h
+        z'.2.1.next_pair = z.2.1.next_pair ∧ ExitsAt f px sb bu z' xe.1 fo := by
+  have nb : ∀ e, xe.2.2.2.1 ≠ .Bad e := by rw [hx]; exact nbad
   induction ch using Relation.ReflTransGen.head_induction_on with
   | refl => exact fun z b hg hbk _ _ => (last_not_going last hg hbk).elim
   | @head x x1 hs rest ih =>
@@ -487,7 +487,7 @@ theorem walk_to_end (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
       · rw [he] at hl; cases hl
     have leT : psR.next_pair.val ≤ xe.2.1.next_pair.val := (tail_pair_le nb1 hsb tl after).trans leE
     -- a block that ends the walk hands over its own result
-    have stopE : more = false → o = .Exit ts := by
+    have stopE : more = false → o = fo := by
       intro hm
       subst hm
       rcases Relation.ReflTransGen.cases_head rest with e | ⟨x2, h2, -⟩
@@ -503,7 +503,7 @@ theorem walk_to_end (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
             (ar, ps, w, out, bi, going) x' ∧ RowAt f px pc x' b' sb bu' fr z' ∧
           Sil f px bu.val z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) b' z'.2.2.2.1.val
             (z'.1, z'.2.1, z'.2.2.1) ∧
-          z'.2.1.next_pair = z.2.1.next_pair ∧ ExitsAt f px sb bu' z' xe.1 ts := by
+          z'.2.1.next_pair = z.2.1.next_pair ∧ ExitsAt f px sb bu' z' xe.1 fo := by
       intro t a ho hp hsil
       subst ho
       rcases after with ⟨t', a', e, ⟨hm, h1, h2, h3⟩ | ⟨hm, -⟩⟩ | ⟨h, -⟩
@@ -515,7 +515,7 @@ theorem walk_to_end (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
             (by simp only [hbi1v]; rw [List.getElem?_eq_getElem h1, h2]; rfl) (.inl rfl)
             (by simp only [hpp]; exact heq)
         exact ⟨x', b', sb', bu', fr', z', .head hs0 c1, c2, hsil h3 c3, c4.trans hpp, c5⟩
-      · exact absurd (stopE hm) (by simp)
+      · exact absurd (stopE hm).symm (nedge _ _)
       · rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
     rcases rows_to_pair ltb chz gR finR nbR hzR.left with
       ⟨z1, z2, c1, c2, l1, l2, hsil, e1, e2⟩ | ⟨hl, hp, hsil⟩ | ⟨z1, t, a, p1, s1, hl, e2, hp, hrow, hsil⟩
@@ -547,13 +547,21 @@ theorem walk_to_end (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
         · rw [bind_params_pair hbp]
         · exact le_rfl
         · exact le_rfl
-      have nbif : ∀ m fn a, o = .Exit ts → sb.term ≠ .TailCallBif m fn a := by
+      have nbif : ∀ m fn a, o = fo → sb.term ≠ .TailCallBif m fn a := by
         intro m fn a ho hbif
         subst ho
-        obtain ⟨ar2, imm, res, r, hpb, -⟩ := src_term_bif hterm hsb hbif
-        have := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb
-        rw [hp] at this
-        omega
+        cases o with
+        | Bad e => exact nbad e rfl
+        | Edge t a => exact nedge t a rfl
+        | Raise c r =>
+          obtain ⟨_, _, _, h, -⟩ := BeamcProofs.SsaSym.Ext.src_term_raise hterm hsb
+          rw [hbif] at h
+          cases h
+        | Exit ts =>
+          obtain ⟨ar2, imm, res, r, hpb, -⟩ := src_term_bif hterm hsb hbif
+          have := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb
+          rw [hp] at this
+          omega
       rcases src_term_pair hterm hsb nb1 with hq | ⟨hq, -⟩
       swap
       · exfalso
@@ -749,17 +757,18 @@ theorem ok_at_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
 /-! ## Both sides at the end -/
 
 /-- **The source at its exit.** At a target step that raises the walk's `End`, with the source in the function
-and the accepted src walk exiting with `ts`: the source runs, with no observable event, to the terminator that
-exits, no `TailCallBif`, where the walk's position and `Ok` hold. -/
+and the accepted src walk ending in an exit or a raise `fo`: the source runs, with no observable event, to the
+terminator that leaves, no `TailCallBif`, where the walk's position and `Ok` hold. -/
 theorem end_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
     {arS0 arE : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 psE : certcheck_mach.path_check.P} {wS0 wE : Std.U64}
-    {ts : ssa_sym.ssa.TermSym} (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
+    {fo : certcheck_mach.path_check.SrcOut} (nb : ∀ e, fo ≠ .Bad e) (nedge : ∀ t a, fo ≠ .Edge t a)
+    (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hwalk : certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
-        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (.Exit ts, arE, psE, wE))
+        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE))
     (hsg : ci.val < X.segs.val.length) {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor} {stp : Std.U32} {e : opt_verify.seg.SegEnd}
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
@@ -788,7 +797,7 @@ theorem end_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
     ∃ (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (bu : Std.Usize) (z : BState) (σ1 : State World)
       (tr : BeamcProofs.Spec.Trace),
       bu.val = b' ∧ X.f.blocks.val[b']? = some sb ∧
-      ExitsAt X.f X.cert.paths.val[pi.val] sb bu z arE ts ∧ ArOK arE ∧
+      ExitsAt X.f X.cert.paths.val[pi.val] sb bu z arE fo ∧ ArOK arE ∧
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1 ∧
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = [] ∧
       SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1 ∧
@@ -796,16 +805,17 @@ theorem end_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
   obtain ⟨hlog, -, -, hnb⟩ := end_epochs R ht hs hpc hsg hi
   have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
     intro he
-    rcases BeamcProofs.RouteB.Checker.CutPathsOf.src_walk_empty hwalk he with ⟨_, _, h, -⟩ | ⟨_, h, -⟩ <;> cases h
+    rcases BeamcProofs.RouteB.Checker.CutPathsOf.src_walk_empty hwalk he with ⟨_, _, h, -⟩ | ⟨_, h, -⟩
+    · exact nedge _ _ h
+    · exact nb _ h
   have ok0 := ok_at_end R gcG hA ht hs hpc hsg hi coh fa termL sy hne side aliveLt S.envT link eps typed
   have finE := fin_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
   -- every barrier was paired when the walk ended
-  obtain ⟨_, _, arS0', psS0', wS0', fo, arE', psE', wE', hs', hwalk', -, hall⟩ := src_walk_of_accepted hA
+  obtain ⟨_, _, arS0', psS0', wS0', fo', arE', psE', wE', hs', hwalk', -, hall⟩ := src_walk_of_accepted hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
   have ew := Result.ok_injective (hwalk.symm.trans hwalk')
   simp only [Prod.mk.injEq] at ew
   obtain ⟨rfl, rfl, rfl, rfl⟩ := ew
-  have nb : ∀ e, (certcheck_mach.path_check.SrcOut.Exit ts) ≠ .Bad e := by intro e h; cases h
   obtain ⟨hbar, -⟩ := hall nb
   obtain ⟨biE, gE, chE, last⟩ := src_walk_trace hwalk nb hne
   have hsyn := walk_cursors chE nb
@@ -828,7 +838,7 @@ theorem end_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
     · exact ⟨wS, kk, rfl, .inr ⟨sb, bu, fr, ⟨rfl, hbk, hbu, hsb, ⟨arm, harm, hfr⟩, chR, rfl⟩⟩⟩
   subst hkk
   obtain ⟨x', b', sb, bu, fr, z, -, h2, h3, -, h5⟩ :=
-    walk_to_end (rowFr _ _) (termFr _ _) rest last finE rfl (arS, psS, wS, kk, none) b rfl hbk hz hend
+    walk_to_end (rowFr _ _) (termFr _ _) rest last finE rfl nb nedge (arS, psS, wS, kk, none) b rfl hbk hz hend
   obtain ⟨σ1, tr, st1, er1, at1, pk1⟩ := sil_quiet S h3 σs ⟨hmod, hpcσ, env, reach, ok0, safe⟩
   exact ⟨b', sb, bu, z, σ1, tr, h2.hbu, h2.hsb, h5, finE, st1, er1, at1, pk1⟩
 
@@ -931,8 +941,8 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi)
       (Vw := ViewFacts X.f Zn npin y.1 y.2.1) rfl al (List.prefix_refl _) hlit
     obtain ⟨b', sb, bu, z, σ1, tr, hbu, hsb, ⟨hk, nbif, arm, ar', ps', w', hterm, -⟩, -, -, -, at1, -⟩ :=
-      end_ready R gcG hA ht hs hpc hpx hwalk hsg hi coh fa termL side aliveLt sy hnp hmod hpcσ env S link eps
-        reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
+      end_ready R gcG hA ht (fun _ h => by cases h) (fun _ _ h => by cases h) hs hpc hpx hwalk hsg hi coh fa termL
+        side aliveLt sy hnp hmod hpcσ env S link eps reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
     subst hbu
     obtain ⟨uses, ops, -, -, -, -, hts, -, hsh⟩ := src_term_exit hterm hsb nbif
     have hrt : sb.term = .Unreachable := by

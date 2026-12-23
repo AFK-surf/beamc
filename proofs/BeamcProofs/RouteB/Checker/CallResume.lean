@@ -16,8 +16,9 @@ from the invariant at the call and no fact of the callee.
 
 `ResumeOk` speaks of any return, a callee that raised included: with no destination (`ts = []`) `RetRepr` says nothing
 of the returned word, so `Inv` is proved there too, from the target's half alone. `tgt` is that half at each return
-(`CallRuns.tgt`: BAR-TGT), under `TgtBack`. Other named premises: `one` (the producer's signature table has at most one
-result: `sigr`), `rets0` (the ABI table).
+(`CallRuns.tgt`: BAR-TGT), under `TgtBack` and what `ResumeOk` says of the returned word (`RetRepr`: the walk's result
+register holds the returned value; a callee that raised hands back the non-value, which is no term). Other named
+premises: `one` (the producer's signature table has at most one result: `sigr`), `rets0` (the ABI table).
 -/
 
 namespace BeamcProofs.RouteB.Checker.CallResume
@@ -269,6 +270,8 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
     (tgt : ∀ kr, R.Returns k kr → R.Trav g c k0 (i + 1) (kr, 0) →
       TgtBack P mabi row ⟨g, c, chOf p (i + 1), eC, pin, k0, k, call, callCont σ1 (ds.val.map (slot (P.X g).entry))⟩
         (R.T.st kr) →
+      ∀ ts vs, ResTys P ⟨g, c, chOf p (i + 1), eC, pin, k0, k, call, callCont σ1 (ds.val.map (slot (P.X g).entry))⟩ ts →
+      RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
       TgtRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1)
         (R.T.st kr)) :
     ResumeOk P mabi R row
@@ -295,10 +298,10 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
   refine ⟨by have := mem_resumes hg hp (by omega : i < p.shape.len) (.inl hk); rwa [hx.1] at this,
     leftNone_congr ln same, ?_⟩
   intro kr hret trav rest ts vs σs' back safe tb rt repr
+  have TG := tgt kr hret trav tb ts vs rt repr
   obtain ⟨regs, hw, hframe, -⟩ := back
   obtain ⟨ds', one', hds, tys⟩ := rt
   obtain rfl : ds.val = ds' := dests_uniq hds
-  have TG := tgt kr hret trav tb
   have runs : CallRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
       (R.T.st k.1) (R.T.st kr) (fun _ σ' => σ' = σs') := by
     refine ⟨TG, fun σ2 tr2 run2 stop2 _ => ⟨σs', rfl, ?_⟩⟩
