@@ -68,7 +68,7 @@ def still (X : CutCtx World) (mabi : MachEv.Abi) (s : MachEv.State World) : MTra
   step k h := absurd (h 0 rfl) (Nat.not_lt_zero k)
 
 /-- **A path without a source block goes down in rank.** -/
-theorem desc_of {g : Nat} (F : WalkPos.FnFacts P g) (s : MachEv.State World) {p : CPath} (hp : p ∈ P.paths g)
+theorem desc_of (mabi : MachEv.Abi) {g : Nat} (F : WalkPos.FnFacts P g) (s : MachEv.State World) {p : CPath} (hp : p ∈ P.paths g)
     (hno : ∀ j, j < p.shape.len → p.shape.src j = false) :
     cutRankOf (P.X g) p.shape.endCut < cutRankOf (P.X g) p.shape.startCut := by
   obtain ⟨M, hM⟩ := exists_above (fun p : CPath => p.shape.len) (P.paths g)
@@ -133,7 +133,7 @@ theorem whole_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
     (ulens : ∀ L ∈ P.ulens, 0 < L) (hne : ∃ L, L ∈ P.ulens) :
     WholeObligations P mabi R (wholeChecked P mabi R (StackR P mabi R row)) := by
   refine cutPremises_of_trace P mabi R (StackR P mabi R row) S.trace
-    (fun g p hg hp => desc_of (mabi := mabi) (S.facts g hg) (R.T.st 0) hp)
+    (fun g p hg hp => desc_of mabi (S.facts g hg) (R.T.st 0) hp)
     (fun g p q i hg hp hq => det_of S hg (R.T.st 0) hp hq) cutE
     (fun g eC pin c σs k hg hk h π => start_of R0 S hg h (start g eC pin c σs k hg hk h) π)
     (fun g eC pin c σs σt hg h => leave_of S hg h) hW hL (unwStep_at S r _) ulens hne
