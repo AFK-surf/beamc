@@ -71,6 +71,7 @@ tests/fixtures/stage/cv_lit_b.beam
 tests/fixtures/stage/cv_map.beam
 tests/fixtures/stage/cv_num.beam
 tests/fixtures/stage/cv_num_i.beam
+crates/beamc-driver/tests/e2e_fixtures/e2e_bnot_limit.beam
 tests/fixtures/stage/cv_rec.beam
 tests/fixtures/stage/cv_sel.beam
 tests/fixtures/stage/cv_sel_e.beam
