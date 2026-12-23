@@ -60,22 +60,24 @@ theorem is_map_source_step (runtime : Runtime World) (source : LiftGuard.SourceP
       nilPrepend, State.withRegs, State.advance, State.atPc]
 
 /-- **A test site from its rows.** The source step decided by `passes`, the target's test row and
-branch, and the chosen arm's landing give the continuing site. -/
-theorem guard_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+branch, and the chosen arm's landing give the continuing site. The test may update the process when it
+holds (`sourceProcess`, `targetProcess`); `processes` keeps the two sides equal up to `reds`. -/
+theorem guard_site_process {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t ready : State World}
     {events : Trace} (site : FramePlacement core s.frame t.frame)
     {op : LiftSsaExt.Primitive} {inputs : List FullSsa.Operand} {terms : List FullVal}
     {dst failure : Nat} {yes no : FullSsa.Edge} {passes : Bool} {test : LiftSsaExt.Block}
     {values : List (Nat × FullVal)} {landing : Frame} {count : Nat}
+    {sourceProcess targetProcess : Process World}
     (setup : LiftBranchTrace.Prefix runtime program t ready events)
     (beamStep : LiftGuard.sourceStep runtime source s =
-      if passes then .next [] s.advance else jump runtime s failure)
+      if passes then .next [] { s.advance with process := sourceProcess } else jump runtime s failure)
     (testAt : program.fetch ready.frame.point = some test)
     (testShape : LiftSsaExt.PrimitiveBlock op inputs [dst] none test)
     (branchAt : program.fetch ready.advance.frame.point =
       some (.reference (.control (.condBr (.param (dst + 1)) yes no))))
     (readInputs : inputs.mapM (FullSsa.Operand.read ready.frame.regs) = some terms)
-    (eval : op.eval runtime ready.currentModule ready.process terms = .values [.bool passes] ready.process [])
+    (eval : op.eval runtime ready.currentModule ready.process terms = .values [.bool passes] targetProcess [])
     (readEdge : (if passes then yes else no).arguments.mapM (fun (slot, operand) =>
       (operand.read (ready.frame.regs.write dst (.bool passes))).map (slot, ·)) = some values)
     (path : LandingPrefixAt program
@@ -83,10 +85,13 @@ theorem guard_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
         (ready.frame.regs.write dst (.bool passes)))).atPc (if passes then yes else no).target).frame
       landing count)
     (destination : FrameSite core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
-      PendingBlockLabel core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing) :
+      PendingBlockLabel core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing)
+    (processes : ({ s.process with reds := 0 } : Process World) = { t.process with reds := 0 } →
+      ({ (if passes then sourceProcess else s.process) with reds := 0 } : Process World) =
+        { targetProcess with reds := 0 }) :
     ∃ width, ContinuingSite runtime source program core s t width :=
   ⟨none, .placed site (.guardToLabel setup beamStep testAt testShape branchAt readInputs eval readEdge path
-    destination)⟩
+    destination processes)⟩
 
 /-- **The dispatch's final state fits.** A placed in-block dispatch ends with at most as many rows as
 the emitted function (fewer than `NONE`) and fewer than `2 ^ 32` value types. -/

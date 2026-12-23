@@ -256,14 +256,152 @@ theorem extended_row {lowered : LiftSsaExt.Block → Prop} {op : LiftSsaExt.Prim
   rw [row body is]
   exact .extended _ _ _ _
 
+/-- **The fail arm of a placed test.** The dispatch at the placement read its operands up to the read point `ready`
+(`ReadDone`, silent target prefix `setup`), appended one test row `instruction` into the fresh boolean `cond` and
+closed the row with `Branch cond cont [] failure failureArgs`, `cont` a fresh row (it may hold further rows of the same
+instruction). When the linked test row answers `false` and the source jumps to the label, the target enters the fail
+label's block (`EDGE-LABEL-LANDING`, from the fail-label facts `named` … `listed`). -/
+theorem guard_fail_arm {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame) {external : Exports}
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (within : site.bytecode < stop)
+    {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (siteOther : LiftEffectFields.handlerOpcode ins.opcode = false)
+    (siteBif : LiftBifFields.bifOpcode ins.opcode = false)
+    {skip : Usize} {after : FnLift}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (argsRead : LiftHopGeneric.EdgeArgsRead)
+    {real : LiftHopGeneric.RealLift core} (setting : LiftHopGeneric.Setting runtime core real program source)
+    (codeFits : LiftHopGeneric.F0CodeFits real)
+    -- the fail label
+    {label : U32} {failure : Nat} {dest : Usize} {failureB : ssa.BlockId}
+    {failureArgs : alloc.vec.Vec ssa.ValId}
+    (named : LiftHandlerAnalysis.LabelBlock site.state label dest)
+    (numbered : site.state.ssa_of.val[dest.val]? = some failureB)
+    (present : failureB ≠ BeamcCore.Lift.ssa.program.NONE)
+    (edgeS : FnLift.edge_args site.state site.lifted.input dest none site.bytecode = ok (.Ok failureArgs))
+    (listed : ∀ (st : FnLift) (e0 : Eff), FnLift.effect_of st site.lifted.input site.bytecode = ok (.Ok e0) →
+      label ∈ e0.edges.val)
+    (failPc : site.context.pc label.val = some failure)
+    -- the read point
+    {readState : FnLift} {readRow : ssa.SsaBlock} {ready : State World} {events : Trace}
+    (setup : LiftBranchTrace.Prefix runtime program t ready events)
+    (done : LiftReadPrefix.ReadDone site readState readRow ready)
+    (readKept : ∀ a : ssa.ValId, a.val < site.state.val_types.val.length →
+      ready.frame.regs (CoreToFullSsa.slot site.entry.params.val a) =
+        t.frame.regs (CoreToFullSsa.slot site.entry.params.val a))
+    (typesGrow : site.state.val_types.val.length ≤ readState.val_types.val.length)
+    -- the test row and the branch
+    {cond : ssa.ValId} (condNum : cond.val = readState.val_types.val.length)
+    {instruction : ssa.SsaInstr} {instrs : alloc.vec.Vec ssa.SsaInstr} {cont : U32}
+    (appended : instrs.val = readRow.instrs.val ++ [instruction])
+    (noEdge : ssa.verify.instr_edge instruction = ok none)
+    (closedAt : after.blocks.val[site.current.val]? = some ({ readRow with
+      instrs := instrs,
+      term := .Branch cond cont (alloc.vec.Vec.new ssa.ValId) failureB failureArgs } : ssa.SsaBlock))
+    (contVal : cont.val = readState.blocks.val.length) (moved : after.cur = some cont)
+    {contRow : ssa.SsaBlock} (contAt : after.blocks.val[cont.val]? = some contRow)
+    -- the linked test and the source step
+    {op : LiftSsaExt.Primitive} {inputs : List FullSsa.Operand} {terms : List FullVal}
+    {targetProcess : Process World}
+    (lowers : ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
+      (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body →
+      LiftSsaExt.PrimitiveBlock op inputs [CoreToFullSsa.slot site.entry.params.val cond] none body)
+    (targetRead : inputs.mapM (FullSsa.Operand.read ready.frame.regs) = some terms)
+    (eval : op.eval runtime ready.currentModule ready.process terms = .values [.bool false] targetProcess [])
+    (sourceStep : LiftGuard.sourceStep runtime source s = jump runtime s failure)
+    (processes : ({ s.process with reds := 0 } : Process World) = { t.process with reds := 0 } →
+      ({ s.process with reds := 0 } : Process World) = { targetProcess with reds := 0 }) :
+    ∃ width, ContinuingSite runtime source program core s t width := by
+  have freshRow : cont ≠ site.current := by
+    intro same
+    have := (List.getElem?_eq_some_iff.mp done.rowAt).1
+    rw [same] at contVal
+    omega
+  obtain ⟨body, yes, no, _, lowered, testAt, branchAt, rawTerm, ⟨newYes, newYesRank, yesShape⟩, newNo,
+    noRank, noEdge⟩ :=
+    LiftB0Test.guard_target site projected unique fits stopAt within dispatch moved freshRow
+      done.grows closedAt appended noEdge contAt
+  have shape := lowers body lowered
+  have testReady : program.fetch ready.frame.point = some body := by
+    rw [done.point]; exact testAt
+  have branchReady : program.fetch ready.advance.frame.point = some (.reference (.control
+      (.condBr (CoreToFullSsa.operand site.entry.params.val cond) yes no))) := by
+    show program.fetch { ready.frame.point with pc := ready.frame.point.pc + 1 } = _
+    rw [done.point]; exact branchAt
+  -- the fail arm: the shared label landing (`EDGE-LABEL-LANDING`)
+  let dst := CoreToFullSsa.slot site.entry.params.val cond
+  let regsW := ready.frame.regs.write dst (.bool false)
+  have keptRegs : ∀ a : ssa.ValId, a.val < site.state.val_types.val.length →
+      regsW (CoreToFullSsa.slot site.entry.params.val a) =
+        t.frame.regs (CoreToFullSsa.slot site.entry.params.val a) := by
+    intro a small
+    have away : dst ≠ CoreToFullSsa.slot site.entry.params.val a := by
+      intro same
+      have eq := CoreToFullSsa.slot_injective _ same
+      rw [← eq, condNum] at small
+      omega
+    show (ready.frame.regs.write dst (.bool false)) _ = _
+    unfold RegFile.write
+    rw [if_neg away, readKept a small]
+  obtain ⟨pc, destination, final, dense, writes, pcAt, destRow, reached, denseRank, finalAt, finalParams, _,
+    writesRead, landingAll, pending⟩ :=
+    LiftHopGeneric.edge_label_landing argsRead LiftHopGeneric.placementEntered setting codeFits site stopAt
+      within found siteOther siteBif named numbered present edgeS listed (k := 1) (by rw [rawTerm]; rfl)
+      regsW keptRegs
+  have newNoEq : newNo.val = dense.val := (noRank _ destRow reached).trans denseRank.symm
+  have noShape : no = ⟨CoreToFullSsa.blockPc site.fn site.base dense.val,
+      (final.params.val.zip failureArgs.val).map (fun (d, a) =>
+        (CoreToFullSsa.slot site.entry.params.val d, CoreToFullSsa.operand site.entry.params.val a))⟩ := by
+    unfold CoreToFullSsa.edge at noEdge
+    obtain ⟨b, bAt, h⟩ := Option.bind_eq_some_iff.mp noEdge
+    rw [newNoEq, finalAt] at bAt
+    obtain rfl := Option.some.inj bAt
+    split at h
+    · obtain rfl := Option.some.inj h
+      rw [newNoEq]
+    · cases h
+  have readEdge : (if false then yes else no).arguments.mapM (fun (slot, operand) =>
+      (operand.read (ready.frame.regs.write dst (.bool false))).map (slot, ·)) = some writes := by
+    simp only [Bool.false_eq_true, ite_false]
+    rw [noShape]
+    rw [finalParams]
+    exact writesRead
+  have pcEq : pc = failure := Option.some.inj (pcAt.symm.trans failPc)
+  subst pcEq
+  obtain ⟨readHandlers, readCaught⟩ := done.handlersTarget
+  have start : ((ready.withRegs (writes.foldl (fun rs (slot, v) => rs.write slot v) regsW)).atPc
+      (if false then yes else no).target).frame.point =
+      ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val⟩ := by
+    simp only [Bool.false_eq_true, ite_false, State.atPc, State.withRegs]
+    rw [noShape, done.point, site.targetPc]
+  have path := landingAll _ start
+  have destination' : PendingBlockLabel core (s.atPc pc).frame
+      { ((ready.withRegs (writes.foldl (fun rs (slot, v) => rs.write slot v) regsW)).atPc
+          (if false then yes else no).target).frame with
+        point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
+          (final.instrs.val.length - destination.instrs.val.length)⟩ } := by
+    have sourceEq : (s.atPc pc).frame = { s.frame with point := ⟨s.frame.point.modAtom, pc⟩ } := rfl
+    rw [sourceEq]
+    convert pending using 2
+    all_goals first | exact readHandlers | exact readCaught | rfl
+  exact LiftB0Test.guard_site_process (passes := false) (sourceProcess := s.process) site setup
+    (sourceStep.trans (if_neg Bool.false_ne_true).symm) testReady shape branchReady
+    targetRead eval readEdge path (.inr destination') processes
+
 /-- **Both arms of a placed test, closed** (the shared tail of every test-and-branch site). The
 dispatch at the placement read its operands up to the read point `ready` (`ReadDone`, silent target
 prefix `setup`), appended one test row `instruction` into the fresh boolean `cond` and closed the
 row with `Branch cond cont [] failure failureArgs`, `cont` a fresh empty row. The linked test row is
 the primitive `op` on `inputs`, deciding `passes` as the source step does. The pass arm enters the
 continuation row (`fresh_row`), the fail arm the fail label's block (`EDGE-LABEL-LANDING`, from the
-fail-label facts `named` … `listed`). -/
-theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+fail-label facts `named` … `listed`). The test may update the process when it holds (`sourceProcess`,
+`targetProcess`), the two sides equal up to `reds` (`processes`). -/
+theorem guard_arms_process {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
     (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
@@ -304,28 +442,33 @@ theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {instruction : ssa.SsaInstr} {instrs : alloc.vec.Vec ssa.SsaInstr} {cont : U32}
     (appended : instrs.val = readRow.instrs.val ++ [instruction])
     (noEdge : ssa.verify.instr_edge instruction = ok none)
-    (closedAt : after.blocks.val[site.current.val]? = some ({ readRow with instrs := instrs, term := .Branch cond cont (alloc.vec.Vec.new ssa.ValId) failureB failureArgs } : ssa.SsaBlock))
+    (closedAt : after.blocks.val[site.current.val]? = some ({ readRow with
+      instrs := instrs,
+      term := .Branch cond cont (alloc.vec.Vec.new ssa.ValId) failureB failureArgs } : ssa.SsaBlock))
     (contVal : cont.val = readState.blocks.val.length) (moved : after.cur = some cont)
     {contRow : ssa.SsaBlock} (contAt : after.blocks.val[cont.val]? = some contRow)
     (contEmpty : contRow.instrs.val = [])
     (afterRegs : after.regs = site.state.regs) (afterHstack : after.hstack = site.state.hstack)
     -- the linked test and the source step
     {op : LiftSsaExt.Primitive} {inputs : List FullSsa.Operand} {terms : List FullVal} {passes : Bool}
+    {sourceProcess targetProcess : Process World}
     (lowers : ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
       (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body →
       LiftSsaExt.PrimitiveBlock op inputs [CoreToFullSsa.slot site.entry.params.val cond] none body)
     (targetRead : inputs.mapM (FullSsa.Operand.read ready.frame.regs) = some terms)
-    (eval : op.eval runtime ready.currentModule ready.process terms = .values [.bool passes] ready.process [])
+    (eval : op.eval runtime ready.currentModule ready.process terms = .values [.bool passes] targetProcess [])
     (sourceStep : LiftGuard.sourceStep runtime source s =
-      if passes then .next [] s.advance else jump runtime s failure) :
+      if passes then .next [] { s.advance with process := sourceProcess } else jump runtime s failure)
+    (processes : ({ s.process with reds := 0 } : Process World) = { t.process with reds := 0 } →
+      ({ (if passes then sourceProcess else s.process) with reds := 0 } : Process World) =
+        { targetProcess with reds := 0 }) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   have freshRow : cont ≠ site.current := by
     intro same
     have := (List.getElem?_eq_some_iff.mp done.rowAt).1
     rw [same] at contVal
     omega
-  obtain ⟨body, yes, no, _, lowered, testAt, branchAt, rawTerm, ⟨newYes, newYesRank, yesShape⟩, newNo,
-    noRank, noEdge⟩ :=
+  obtain ⟨body, yes, no, _, lowered, testAt, branchAt, rawTerm, ⟨newYes, newYesRank, yesShape⟩, _⟩ :=
     LiftB0Test.guard_target site projected unique fits stopAt within dispatch moved freshRow
       done.grows closedAt appended noEdge contAt
   have shape := lowers body lowered
@@ -339,62 +482,9 @@ theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
   cases passes with
   | false =>
     -- the fail arm: the shared label landing (`EDGE-LABEL-LANDING`)
-    let dst := CoreToFullSsa.slot site.entry.params.val cond
-    let regsW := ready.frame.regs.write dst (.bool false)
-    have keptRegs : ∀ a : ssa.ValId, a.val < site.state.val_types.val.length →
-        regsW (CoreToFullSsa.slot site.entry.params.val a) = t.frame.regs (CoreToFullSsa.slot site.entry.params.val a) := by
-      intro a small
-      have away : dst ≠ CoreToFullSsa.slot site.entry.params.val a := by
-        intro same
-        have eq := CoreToFullSsa.slot_injective _ same
-        rw [← eq, condNum] at small
-        omega
-      show (ready.frame.regs.write dst (.bool false)) _ = _
-      unfold RegFile.write
-      rw [if_neg away, readKept a small]
-    obtain ⟨pc, destination, final, dense, writes, pcAt, destRow, reached, denseRank, finalAt, finalParams, _,
-      writesRead, landingAll, pending⟩ :=
-      LiftHopGeneric.edge_label_landing argsRead LiftHopGeneric.placementEntered setting codeFits site stopAt
-        within found siteOther siteBif named numbered present edgeS listed (k := 1) (by rw [rawTerm]; rfl)
-        regsW keptRegs
-    have newNoEq : newNo.val = dense.val := (noRank _ destRow reached).trans denseRank.symm
-    have noShape : no = ⟨CoreToFullSsa.blockPc site.fn site.base dense.val,
-        (final.params.val.zip failureArgs.val).map (fun (d, a) =>
-          (CoreToFullSsa.slot site.entry.params.val d, CoreToFullSsa.operand site.entry.params.val a))⟩ := by
-      unfold CoreToFullSsa.edge at noEdge
-      obtain ⟨b, bAt, h⟩ := Option.bind_eq_some_iff.mp noEdge
-      rw [newNoEq, finalAt] at bAt
-      obtain rfl := Option.some.inj bAt
-      split at h
-      · obtain rfl := Option.some.inj h
-        rw [newNoEq]
-      · cases h
-    have readEdge : (if false then yes else no).arguments.mapM (fun (slot, operand) =>
-        (operand.read (ready.frame.regs.write dst (.bool false))).map (slot, ·)) = some writes := by
-      simp only [Bool.false_eq_true, ite_false]
-      rw [noShape]
-      rw [finalParams]
-      exact writesRead
-    have pcEq : pc = failure := Option.some.inj (pcAt.symm.trans failPc)
-    subst pcEq
-    obtain ⟨readHandlers, readCaught⟩ := done.handlersTarget
-    have start : ((ready.withRegs (writes.foldl (fun rs (slot, v) => rs.write slot v) regsW)).atPc
-        (if false then yes else no).target).frame.point =
-        ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val⟩ := by
-      simp only [Bool.false_eq_true, ite_false, State.atPc, State.withRegs]
-      rw [noShape, done.point, site.targetPc]
-    have path := landingAll _ start
-    have destination' : PendingBlockLabel core (s.atPc pc).frame
-        { ((ready.withRegs (writes.foldl (fun rs (slot, v) => rs.write slot v) regsW)).atPc
-            (if false then yes else no).target).frame with
-          point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
-            (final.instrs.val.length - destination.instrs.val.length)⟩ } := by
-      have sourceEq : (s.atPc pc).frame = { s.frame with point := ⟨s.frame.point.modAtom, pc⟩ } := rfl
-      rw [sourceEq]
-      convert pending using 2
-      all_goals first | exact readHandlers | exact readCaught | rfl
-    exact LiftB0Test.guard_site site setup sourceStep testReady shape branchReady
-      targetRead eval readEdge path (.inr destination')
+    exact guard_fail_arm site projected unique fits stopAt within found siteOther siteBif dispatch argsRead setting
+      codeFits named numbered present edgeS listed failPc setup done readKept typesGrow condNum appended noEdge
+      closedAt contVal moved contAt lowers targetRead eval (sourceStep.trans (if_neg Bool.false_ne_true)) processes
   | true =>
     -- the pass arm: the fresh continuation row (`fresh_row`)
     let dst := CoreToFullSsa.slot site.entry.params.val cond
@@ -464,8 +554,79 @@ theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
       have tPoint := site.targetPc
       simp only [State.atPc, State.withRegs, List.foldl_nil, ite_true, u]
       rw [point, tPoint]
-    exact LiftB0Test.guard_site site setup sourceStep testReady shape branchReady
-      targetRead eval readEdge (by rw [landingFrame]; exact path) (.inl (by simpa using destination))
+    exact LiftB0Test.guard_site_process site setup sourceStep testReady shape branchReady
+      targetRead eval readEdge (by rw [landingFrame]; exact path) (.inl (by simpa using destination)) processes
+
+/-- `guard_arms_process` for a test that keeps the process. -/
+theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame) {external : Exports}
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (within : site.bytecode < stop)
+    {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (siteOther : LiftEffectFields.handlerOpcode ins.opcode = false)
+    (siteBif : LiftBifFields.bifOpcode ins.opcode = false)
+    {skip : Usize} {after : FnLift}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (skipZero : skip = 0#usize)
+    (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
+    (argsRead : LiftHopGeneric.EdgeArgsRead)
+    {real : LiftHopGeneric.RealLift core} (setting : LiftHopGeneric.Setting runtime core real program source)
+    (codeFits : LiftHopGeneric.F0CodeFits real)
+    -- the fail label
+    {label : U32} {failure : Nat} {dest : Usize} {failureB : ssa.BlockId}
+    {failureArgs : alloc.vec.Vec ssa.ValId}
+    (named : LiftHandlerAnalysis.LabelBlock site.state label dest)
+    (numbered : site.state.ssa_of.val[dest.val]? = some failureB)
+    (present : failureB ≠ BeamcCore.Lift.ssa.program.NONE)
+    (edgeS : FnLift.edge_args site.state site.lifted.input dest none site.bytecode = ok (.Ok failureArgs))
+    (listed : ∀ (st : FnLift) (e0 : Eff), FnLift.effect_of st site.lifted.input site.bytecode = ok (.Ok e0) →
+      label ∈ e0.edges.val)
+    (failPc : site.context.pc label.val = some failure)
+    -- the read point
+    {readState : FnLift} {readRow : ssa.SsaBlock} {ready : State World} {events : Trace}
+    (setup : LiftBranchTrace.Prefix runtime program t ready events)
+    (done : LiftReadPrefix.ReadDone site readState readRow ready)
+    (readKept : ∀ a : ssa.ValId, a.val < site.state.val_types.val.length →
+      ready.frame.regs (CoreToFullSsa.slot site.entry.params.val a) =
+        t.frame.regs (CoreToFullSsa.slot site.entry.params.val a))
+    (typesGrow : site.state.val_types.val.length ≤ readState.val_types.val.length)
+    -- the test row and the branch
+    {cond : ssa.ValId} (condNum : cond.val = readState.val_types.val.length)
+    {instruction : ssa.SsaInstr} {instrs : alloc.vec.Vec ssa.SsaInstr} {cont : U32}
+    (appended : instrs.val = readRow.instrs.val ++ [instruction])
+    (noEdge : ssa.verify.instr_edge instruction = ok none)
+    (closedAt : after.blocks.val[site.current.val]? = some ({ readRow with
+      instrs := instrs,
+      term := .Branch cond cont (alloc.vec.Vec.new ssa.ValId) failureB failureArgs } : ssa.SsaBlock))
+    (contVal : cont.val = readState.blocks.val.length) (moved : after.cur = some cont)
+    {contRow : ssa.SsaBlock} (contAt : after.blocks.val[cont.val]? = some contRow)
+    (contEmpty : contRow.instrs.val = [])
+    (afterRegs : after.regs = site.state.regs) (afterHstack : after.hstack = site.state.hstack)
+    -- the linked test and the source step
+    {op : LiftSsaExt.Primitive} {inputs : List FullSsa.Operand} {terms : List FullVal} {passes : Bool}
+    (lowers : ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
+      (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body →
+      LiftSsaExt.PrimitiveBlock op inputs [CoreToFullSsa.slot site.entry.params.val cond] none body)
+    (targetRead : inputs.mapM (FullSsa.Operand.read ready.frame.regs) = some terms)
+    (eval : op.eval runtime ready.currentModule ready.process terms = .values [.bool passes] ready.process [])
+    (sourceStep : LiftGuard.sourceStep runtime source s =
+      if passes then .next [] s.advance else jump runtime s failure) :
+    ∃ width, ContinuingSite runtime source program core s t width := by
+  have keeps : ({ s.process with reds := 0 } : Process World) = { t.process with reds := 0 } →
+      ({ (if passes then s.process else s.process) with reds := 0 } : Process World) =
+        { ready.process with reds := 0 } := by
+    intro same
+    have readySame : ({ s.process with reds := 0 } : Process World) = { ready.process with reds := 0 } := by
+      rw [same, setup.process]
+    cases passes <;> exact readySame
+  exact guard_arms_process (sourceProcess := s.process) (targetProcess := ready.process) site projected unique fits
+    stopAt within found siteOther siteBif dispatch skipZero nextPc argsRead setting codeFits named numbered present
+    edgeS listed failPc setup done readKept typesGrow condNum appended noEdge closedAt contVal moved contAt contEmpty
+    afterRegs afterHstack lowers targetRead eval sourceStep keeps
 
 /-- **L6, closed: a term comparison guard (opcodes 39–44; `is_eq_exact` is 43) at a frame placement.** The
 lifter reads both operands (`read_step`: a register emits nothing, an immediate one silent `move`),
