@@ -156,7 +156,8 @@ theorem path_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi c
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1 ∧
       Fr arT arE ∧ ArOK arE ∧ absArena arE <+: absArena arF ∧
       BeamcProofs.SsaSym.TermSound X.runtime X.code σ1 X.f X.base X.entry (absArena arT) Es (absTermSym ts) t ∧
-      ExitTyped X.f Es (absArena arT) ts ∧
+      ExitTyped X.f Es (absArena arT) (fun s => σ1.currentModule = X.m ∧
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt X.f X.base X.entry s X.link = some t) ts ∧
       EndRead X.abi.heap_reg ar st arS0 st4 psS0 ∧
       EndVal X Es (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (Reads.ofState (seen X W ci σt y).m) (ma pi)
         npin entryCsr st4 arF psE E ρ ∧

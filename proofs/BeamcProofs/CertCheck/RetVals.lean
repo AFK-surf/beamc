@@ -142,7 +142,7 @@ theorem ret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
   cases hm with
   | @ret ss _ wr =>
     obtain ⟨svals, den, hrv⟩ := src_return hstep safe sound
-    obtain ⟨b, sb, hsb, hety⟩ := ety
+    obtain ⟨b, sb, hsb, -, hety⟩ := ety
     obtain ⟨us, ss', hterm, hss, ty⟩ : ∃ us ss', sb.term = .Return us ∧ ssa_sym.ssa.TermSym.Return ss = .Return ss' ∧
         NodesTyped X.f Es (absArena arT) us.val (ss'.val.map (·.val)) := by
       rcases hety with h | ⟨_, _, _, _, h, -⟩ | ⟨-, h⟩

@@ -84,10 +84,11 @@ def NodesTyped (f : BeamcCore.Opt.ssa.SsaFunction) (Es : Env) (A : BeamcProofs.S
     BeamcProofs.SsaSym.LaneValue t v) us ss
 
 /-- **What the exit's nodes are**: the terminator the walk ended at is the `Return`, the direct `TailCall` or the
-`Unreachable` that `ts` says, and each operand's node denotes a value of the operand's type. -/
+`Unreachable` that `ts` says, and each operand's node denotes a value of the operand's type. `Q`: what else is known
+of the terminator (`src_exit`: it is the row the source stands at). -/
 def ExitTyped (f : BeamcCore.Opt.ssa.SsaFunction) (Es : Env) (A : BeamcProofs.SsaSym.Arena)
-    (ts : ssa_sym.ssa.TermSym) : Prop :=
-  ∃ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock), f.blocks.val[b]? = some sb ∧
+    (Q : BeamcCore.Opt.ssa.SsaTerm → Prop) (ts : ssa_sym.ssa.TermSym) : Prop :=
+  ∃ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock), f.blocks.val[b]? = some sb ∧ Q sb.term ∧
     ((∃ us ss, sb.term = .Return us ∧ ts = .Return ss ∧ NodesTyped f Es A us.val (ss.val.map (·.val))) ∨
       (∃ c us ss, sb.term = .TailCallDirect c us ∧ ts = .TailCall c ss ∧
         NodesTyped f Es A us.val (ss.val.map (·.val))) ∨
@@ -105,7 +106,8 @@ theorem exitTyped_of {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.cer
     {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
     (env : BeamcProofs.SsaSym.Ext.EnvDenote (absArena ar) Es f entry ps regs pos)
     (bound : (absArena ar').length < NONE) (nbif : ∀ m fn a, blk.term ≠ .TailCallBif m fn a) (envT : EnvTyped f Es)
-    (tyA : BeamcProofs.SsaSym.TypedOps f (absArena ar')) : ExitTyped f Es (absArena ar') ts := by
+    (tyA : BeamcProofs.SsaSym.TypedOps f (absArena ar')) {Q : BeamcCore.Opt.ssa.SsaTerm → Prop} (q : Q blk.term) :
+    ExitTyped f Es (absArena ar') Q ts := by
   obtain ⟨uses, ops, hu, hs, nov1, hn, hts, -, hsh⟩ := BeamcProofs.SsaSym.Ext.src_term_exit term hb nbif
   have hrt := BeamcProofs.SsaSym.Ext.exit_shape hts hsh
   have huses := BeamcProofs.SsaSym.Ext.term_uses_rt hrt hu
@@ -134,7 +136,7 @@ theorem exitTyped_of {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.cer
       rw [hln] at hl
       obtain rfl := valTypeCode_inj (by simpa using hl)
       exact BeamcProofs.SsaSym.denote_laneValue envT tyA _ _ _ hln hv
-  refine ⟨b.val, blk, hb, ?_⟩
+  refine ⟨b.val, blk, hb, q, ?_⟩
   rcases hrt with ⟨us, h⟩ | ⟨c, us, h⟩ | h <;> rw [h] at teq typed
   · have ty := typed us.val rfl
     simp only [BeamcProofs.SsaSym.termSym] at teq
@@ -192,7 +194,8 @@ theorem src_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
       FullSsa.step X.runtime X.code σ1 = FullSsa.execTerm X.runtime X.code σ1 t ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1 ∧
       BeamcProofs.SsaSym.TermSound X.runtime X.code σ1 X.f X.base X.entry (absArena arT) Es (absTermSym ts) t ∧
-      ExitTyped X.f Es (absArena arT) ts := by
+      ExitTyped X.f Es (absArena arT) (fun s => σ1.currentModule = X.m ∧
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt X.f X.base X.entry s X.link = some t) ts := by
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
     ⟨link, vin⟩, -, eps, reach, safe⟩ | hleft
   swap
@@ -224,7 +227,8 @@ theorem src_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   refine ⟨Es, arT, σ1, tr, t, envT, hlit, hnames, linkE, vinE, st1, er1, pk1, frT, finE, ?_, at1.safe,
     BeamcProofs.SsaSym.Ext.src_exit_rows X.runtime X.code X.names rows hsb low hterm env1
       (finZ.2.2 _ (List.prefix_refl _)).2.1 (by have := finT.2.1; omega)
-      S.pterm reach1 nbif, exitTyped_of hsb hterm env1 (by have := finT.2.1; omega) nbif envT tyT⟩
+      S.pterm reach1 nbif, exitTyped_of hsb hterm env1 (by have := finT.2.1; omega) nbif envT tyT
+        ⟨at1.md, low⟩⟩
   exact BeamcProofs.SsaSym.Ext.step_at (by rw [at1.md, at1.pc, hk]; exact row)
 
 theorem forall₂_denoteAll {ar : BeamcProofs.SsaSym.Arena} {E : Env} : ∀ {l : List Nat} {vals : List FullVal},

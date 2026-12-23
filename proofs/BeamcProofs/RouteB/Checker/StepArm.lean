@@ -90,7 +90,8 @@ theorem enter_arm (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st) (h0 : (
     (hcall : (∃ n, c.op = .CallFunc f n) ∨ c.op = .TailJmpFunc f) (nt : P.tbl.thunkOf f.val = none)
     (hf' : f.val < P.nfun)
     (ent : P.entry f.val < (P.X f.val).cert.cut.cuts.val.length ∧ cutPc (P.X f.val) (P.entry f.val) = 0) :
-    ev = [] ∧ R.Cut k' ∧ (∃ i, k.1 ≤ i ∧ k'.1 = i + 1 ∧ R.T.st i = movePc (R.T.st k.1) c.pos.val) ∧
+    ev = [] ∧ R.Cut k' ∧ (∃ i, k.1 ≤ i ∧ k'.1 = i + 1 ∧ InLen R.T.len (i + 1) ∧
+        R.T.st i = movePc (R.T.st k.1) c.pos.val) ∧
       ∀ eC pin ks σs', CutContract (P.X f.val) eC pin (P.entry f.val) σs' (R.T.st k'.1) →
         Stacked P mabi Stack eC ks σs' (R.T.st k'.1) →
         (wholeChecked P mabi R Stack).Contract (wc (.cut f.val (P.entry f.val))) σs' k' := by
@@ -114,7 +115,7 @@ theorem enter_arm (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st) (h0 : (
     (fun l h => by rcases hcall with ⟨_, e⟩ | e <;> cases h.symm.trans e)
     fun i _ hin hsi out nst _ => .inl (cut hin hsi out nst).1
   have hcut : R.Cut (i + 1, 0) := by rw [hC]; exact cut hin hsi out nst
-  refine ⟨silent_off (R.T.step i hin) ?_, hcut, ⟨i, hki, rfl, hsi⟩, fun eC pin ks σs' h1 h2 => ?_⟩
+  refine ⟨silent_off (R.T.step i hin) ?_, hcut, ⟨i, hki, rfl, hin, hsi⟩, fun eC pin ks σs' h1 h2 => ?_⟩
   · rcases opi hsi with ⟨n, h⟩ | h <;> (unfold opOf at h; simp [MachEv.AbiTable.calleeAt, h, nt])
   · show WContract P R Stack (wc (.cut f.val (P.entry f.val))) σs' (i + 1, 0)
     simp only [WContract, dec_wc]
