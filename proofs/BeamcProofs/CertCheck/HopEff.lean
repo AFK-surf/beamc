@@ -198,16 +198,14 @@ theorem writes_eq {W : CutWalk.SegCalls} {ci : Usize} {steps : List opt_verify.s
     rw [e] at hlt
     omega
 
-/-- **The machine at the call's op**: the hop runs the absorbed prefix, which moves only the pc, and
-then one `MachEv` step at the call's op, with SP and `ctx` the entry words moved by its offset. -/
+/-- **The machine at the call's op** (`OneStep`), with SP and `ctx` the entry words moved by its offset. -/
 theorem at_call {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
-    {mabi : Abi} {T : CutChecked.MTrace X mabi} {B : Nat → Prop} {k k' : Nat} {evs}
+    {mabi : Abi} {T : CutChecked.MTrace X mabi} {k k' : Nat}
     {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {c : SegprodTrace.Call W.mf W.sigs W.atoms}
     {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
-    (hm : T.macro B k evs k')
     (hc : W.C ci y.2.2.1.step.val = some c) (hr : c.r = .Ok (.Step kind ws))
-    (run : ∀ d, SegprodLand.SilentRun X mabi W T B k d c)
+    (one : SegprodLand.OneStep X mabi W (T.st k) (T.st k') c)
     {pin : CutWalk.EntryPin} (tp : CutWalk.TgtPc X W pin ci (T.st k) y) :
     ∃ (σ : BeamcProofs.Sim.MachEv.State World) (tr : BeamcProofs.Spec.Trace),
       MachEvStep X.arch mabi X.prog X.tbl X.runtime σ tr (T.st k') ∧
@@ -222,32 +220,20 @@ theorem at_call {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
     · exact h
     · exact absurd (h.1.1.symm.trans hr) (by simp)
     · exact absurd (h.1.1.symm.trans hr) (by simp)
-  obtain ⟨n, aN, nb, bb⟩ := run d ha
-  obtain rfl : k' = k + n + 1 := SegprodLand.macro_end hm bb nb
-  have hstep : ∀ j, j ≤ n → MachEvStep X.arch mabi X.prog X.tbl X.runtime (T.st (k + j))
-      (T.ev (k + j)) (T.st (k + j + 1)) := fun j hj =>
-    T.step (k + j) (fun L hL => hm.2.2.2.1 (k + j) (by omega) L hL)
-  have hfun : X.prog.funcs[(T.st k).func]? = some W.mf.ops.val := by rw [hfx]; exact hops
-  obtain ⟨-, hd, hst⟩ :=
-    SegprodTrace.absorb_run aN T.st T.ev k (fun j hj => hstep j (by omega)) hfun rfl
-  have hd' : d = c.sp := hd
-  subst hd'
-  exact ⟨_, _, hstep n le_rfl, by rw [hst]; exact hfx, by rw [hst]; exact hfun,
-    by rw [hst]; first | done | rfl,
-    by rw [hst]; exact hctx, by rw [hst]; exact hsp⟩
+  obtain ⟨rfl, tr, h⟩ := one d ha
+  exact ⟨_, tr, h, hfx, by rw [hfx]; exact hops, rfl, hctx, hsp⟩
 
 /-- **`eff` at a silent data step** (`HopMach.eff`, EFF-ENV-FIXED (c)): in every environment
 coherent with the walk's state that holds the activation's constants, the step's writes are the
-effect of the hop on the machine as the walk reads it. Premises of the composition: `run`
-(as `callLand_of`'s: the absorbed prefix is silent and the boundary is just past the call), `grow`
+effect of the hop on the machine as the walk reads it. Premises of the composition: `one`
+(`OneStep`: the hop is the call's one machine step over absorbed ops), `grow`
 (the walk's arena extends the producer's), `env` / `logic` (the state runs with its function's
 constants, whose logic ops set the flags: x86), and `setcc` / `idx` (#2077). -/
 theorem eff_data {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
-    {mabi : Abi} {T : CutChecked.MTrace X mabi} {B : Nat → Prop} {k k' : Nat} {evs}
+    {mabi : Abi} {T : CutChecked.MTrace X mabi} {k k' : Nat}
     {ci : Usize} {s : opt_verify.seg.Segment} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
     {stp : opt_verify.seg.SymStep} {c : SegprodTrace.Call W.mf W.sigs W.atoms}
     {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
-    (hm : T.macro B k evs k')
     (I : SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 s.steps.val W.arF (W.C ci))
     (hstp : s.steps.val[y.2.2.1.step.val]? = some stp)
     (hc : W.C ci y.2.2.1.step.val = some c)
@@ -255,7 +241,7 @@ theorem eff_data {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls
     (ms : CutWalk.MoveSel W ci y y')
     (fa : BeamcProofs.SsaSym.W.Arena.WF (wArena y.1))
     (swf : BeamcProofs.CertCheck.Walk.SegWF (wArena y.1) (alloc.vec.Vec.deref stp.writes))
-    (run : ∀ d, SegprodLand.SilentRun X mabi W T B k d c)
+    (one : SegprodLand.OneStep X mabi W (T.st k) (T.st k') c)
     (grow : BeamcProofs.CertCheck.AddSound.Grows W.arF y.1)
     (env : (T.st k).m.env = X.prog.consts X.func)
     (logic : (X.prog.consts X.func).logicFlags = true)
@@ -273,7 +259,7 @@ theorem eff_data {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls
       (Reads.ofState (CutWalk.seen X W ci (T.st k') y').m) (alloc.vec.Vec.deref stp.writes).val := by
   rw [seen_step hc hr, seen_move ms hc]
   obtain rfl := writes_eq I hstp hc hr (one_op_data_same dat c.eq)
-  obtain ⟨σ, tr, hs, hfx, hfun, hm0, hctx, hsp⟩ := at_call hm hc hr run tp
+  obtain ⟨σ, tr, hs, hfx, hfun, hm0, hctx, hsp⟩ := at_call hc hr one tp
   have hpc : σ.m.pc = c.pos.val := by simp [hm0]
   have st := mev_local hs hfun (SegprodTrace.call_opAt c hfun hpc) dat
   have envN : σ.m.env = X.prog.consts X.func := by rw [hm0]; exact env
@@ -414,11 +400,10 @@ structure FrameFacts {World : Type} (X : CutWalk.CutCtx World) (W : CutWalk.SegC
 /-- **`eff` at a silent frame step** (`HopMach.eff`): as `eff_data`, for a `FrameEnter` or a
 `FrameExit` outside a tail resolver's call; SP moves and no write says so (`StepEffectPin`). -/
 theorem eff_frame {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
-    {mabi : Abi} {T : CutChecked.MTrace X mabi} {B : Nat → Prop} {k k' : Nat} {evs}
+    {mabi : Abi} {T : CutChecked.MTrace X mabi} {k k' : Nat}
     {ci : Usize} {s : opt_verify.seg.Segment} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
     {stp : opt_verify.seg.SymStep} {c : SegprodTrace.Call W.mf W.sigs W.atoms}
     {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
-    (hm : T.macro B k evs k')
     (I : SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 s.steps.val W.arF (W.C ci))
     (hstp : s.steps.val[y.2.2.1.step.val]? = some stp)
     (hc : W.C ci y.2.2.1.step.val = some c)
@@ -427,7 +412,7 @@ theorem eff_frame {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
     (ff : FrameFacts X W c frame)
     (ms : CutWalk.MoveSel W ci y y')
     (fa : BeamcProofs.SsaSym.W.Arena.WF (wArena y.1))
-    (run : ∀ d, SegprodLand.SilentRun X mabi W T B k d c)
+    (one : SegprodLand.OneStep X mabi W (T.st k) (T.st k') c)
     (grow : BeamcProofs.CertCheck.AddSound.Grows W.arF y.1)
     (entryCsr : Nat → BitVec 64) (pin : CutWalk.EntryPin)
     (tp : CutWalk.TgtPc X W pin ci (T.st k) y)
@@ -440,7 +425,7 @@ theorem eff_frame {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
       (Reads.ofState (CutWalk.seen X W ci (T.st k') y').m) (alloc.vec.Vec.deref stp.writes).val
       c.pB.ri.sp.val c.pB.ri.ctx.val := by
   rw [seen_step hc hr, seen_move ms hc]
-  obtain ⟨σ, tr, hs, hfx, hfun, hm0, hctx, hsp⟩ := at_call hm hc hr run tp
+  obtain ⟨σ, tr, hs, hfx, hfun, hm0, hctx, hsp⟩ := at_call hc hr one tp
   have hpc : σ.m.pc = c.pos.val := by simp [hm0]
   have hopN := SegprodTrace.call_opAt c hfun hpc
   have reads : Reads.ofState σ.m = Reads.ofState (T.st k).m := by rw [hm0]; rfl
