@@ -14,7 +14,7 @@ indirect-call registers and the frame fits. On the certified build they come fro
 checker's acceptance (`selFactsX86_of_compileSpec`, through the `*_of_strict` lemmas); on the CUT
 build the strict checker does not run: the parameter count comes from `check_program_cut`
 (`CutNparams.nparams_le_max_of_compileSpec`), the rest (`SelStructX86`) from the common structural
-check both modes call (`CUT-STRUCT-UNCHECKED`, V1b; until it lands a named premise of the CUT hop).
+check both modes call (`selStructX86_of_run`, `Top/SelStructCut.lean`).
 
 None of these facts is about selection equivalence (which `checkFunc` / the linear verdict decide,
 read only by F0's `progChecked`): `SelFactsX86` is a property of `st.mach` alone.
