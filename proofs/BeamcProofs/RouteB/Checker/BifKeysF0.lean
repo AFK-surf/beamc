@@ -12,6 +12,11 @@ terminator's (`BifKeysOrigin.key_origin`); a `CallBif` row has no certified row 
 so there is none, and a `TailCallBif` row's certified shapes are `tail_mfa` and `tail_bif_direct`,
 which both carry `F0Builtin`. The list itself (`bif_first`, the whole BIF-first table) is wider than `f0Builtins`:
 the fact is the certificate's, at each site.
+
+**Scope**: both premises come from the strict linear checker's acceptance (Narrow's `Checked`), which a
+CUT build (`--certified --cut-switch`) does not run, although `bif_keys` is the CUT checker's own
+function. So `f0Builtin_of_hasKey` does not apply to a CUT run as is: there the fact has to be derived
+from `check_program_cut`'s acceptance.
 -/
 
 open Aeneas Aeneas.Std Result

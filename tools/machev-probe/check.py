@@ -1026,33 +1026,36 @@ def c26_packed_check(e, key, rax, cls, reason, stats, fail, atoms, exc_error, ex
 
 def entry_check(e, sem, word, stats, fail, dbif, admitted, atoms, certified):
     """C35 (`RowSem.bifDirect.1` / `.3`, `resolveMfa.2`): what compiled code hands the two builtin thunks.
-    `word` is the call's key or packed MFA. On any image a direct key's id is a row of direct_bif.rs and
-    its module atom is that row's module (`prog.bifOfKey`). On a certified image (`--certified-image`) the
-    builtin is admitted (`F0Builtin`), and no `erlang:apply/2,3` reaches the resolver; other images hold
-    neither, so there both are only counted. Without the atom table a call is undecided."""
+    `word` is the call's key or packed MFA. On any image a direct key's id is a row of direct_bif.rs and its
+    module atom is that row's module. On a certified image (`--certified-image`) the row's function name is an
+    atom of the image, too (`prog.bifOfKey`), the builtin is admitted (`F0Builtin`), and no `erlang:apply/2,3`
+    reaches the resolver; other images hold none of these three, so there they are only counted. Without the
+    atom table a call is undecided."""
     c = e["callee"]
     if sem == "bifDirect":
-        key = word & 0xFFFFFFFF
-        mfa, mod = dbif.get(key >> 20), key & 0xFFFFF
+        # the whole register, as `directBifKeyOf` reads it: a high bit set is an id past the table
+        mfa, mod = dbif.get(word >> 20), word & 0xFFFFF
         if mfa is None:
-            fail("C35 GATE direct key", "id %d is no row of direct_bif.rs" % (key >> 20))
+            fail("C35 GATE direct key", "id %d is no row of direct_bif.rs" % (word >> 20))
             return
         if not atoms:
             stats[(c, "c35-undecided")] += 1
             return
         if mod >= len(atoms) or atoms[mod] != mfa.split(":")[0]:
             fail("C35 GATE direct key", "%s with the module atom %s" % (mfa, atoms[mod] if mod < len(atoms) else mod))
-        bad = mfa not in admitted
+        # the runtime goes by the id; the model and the certified checker (segprod.rs direct_bif_fun) want the name's atom, too
+        why = "not admitted" if mfa not in admitted else "its function's name is no atom of the image"
+        bad = mfa not in admitted or mfa.split(":")[1].rsplit("/", 1)[0] not in atoms
     else:
         m, f, n = word & 0xFFFF, (word >> 16) & 0xFFFF, (word >> 32) & 0xFFFF
         if not atoms or m >= len(atoms) or f >= len(atoms):
             stats[(c, "c35-undecided")] += 1
             return
         mfa = "%s:%s/%d" % (atoms[m], atoms[f], n)
-        bad = mfa in ("erlang:apply/2", "erlang:apply/3")
+        why, bad = "at the resolver", mfa in ("erlang:apply/2", "erlang:apply/3")
     stats[(c, "c35")] += 1
     if bad and certified:
-        fail("C35 GATE certified call", "%s: %s" % (mfa, "not admitted" if sem == "bifDirect" else "at the resolver"))
+        fail("C35 GATE certified call", "%s: %s" % (mfa, why))
     stats[(c, "c35-outside")] += bad
 
 MQ_NIL, NON_VALUE = 0xFFFFFFFF, 0x13
@@ -2472,10 +2475,10 @@ def main():
         "not as a certified image has them (red)" if "--certified-image" in sys.argv else "not as a certified image would have them (counted)",
         c35("c35-outside"), sum(len(v) for k, v in fails.items() if k[1].startswith("C35"))))
     if "--certified-image" in sys.argv:  # its value: the thunk the program is there to call, or `any`
-        want = sys.argv[sys.argv.index("--certified-image") + 1]
-        seen = c35("c35") if want == "any" else stats[({"direct": "thunk.bifDirect", "packed": "thunk.applyMfaPacked"}[want], "c35")]
+        entry = sys.argv[sys.argv.index("--certified-image") + 1]
+        seen = c35("c35") if entry == "any" else stats[({"direct": "thunk.bifDirect", "packed": "thunk.applyMfaPacked"}[entry], "c35")]
         if not seen or c35("c35-undecided"):
-            print("C35 not observed: probe error (%s entry: decided %d; undecided %d)" % (want, seen, c35("c35-undecided")))
+            print("C35 not observed: probe error (%s entry: decided %d; undecided %d)" % (entry, seen, c35("c35-undecided")))
     # C34 (the receive rows): sfrecv (`--recv-rows`) must reach every case of C34_NEED, none undecided
     print("- C34 receive rows (queue moved as MailboxW's operation, result): %s; undecided %d, failures %d" % (
         ", ".join("%s %d" % (r[3:], stats[(r, "c34")]) for r in ("rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait")),
@@ -2695,7 +2698,11 @@ def main():
                          (c, xc[(c, "checked")], xc[(c, "ended-in-call")], xc[(c, "killed-in-call")], xc[(c, "entered-pending")], xc[(c, "unread")]) for c in EXIT_ROWS),
                sum(v for (c, k), v in xc.items() if k == "returned-pending")))
     # sfrows (`--entity-rows`) returns from every row but RecvNext, sfrecv (`--recv-rows`) from the receive rows
-    blind = exit_blind(xc, want - {"rt.RecvPeek"}) if want else []
+    # a certified image: the thunk its program is there to call returns to compiled code (halt/2 of twinlit does, too)
+    certified = "--certified-image" in sys.argv
+    if certified:
+        want = want | {"direct": {"thunk.bifDirect"}, "packed": {"thunk.applyMfaPacked"}}.get(sys.argv[sys.argv.index("--certified-image") + 1], set())
+    blind = exit_blind(xc, want - {"rt.RecvPeek"}) if want or certified else []
     if blind:
         print("A1 not observed: probe error (%s)" % "; ".join(blind))
     for k in sorted(k for k in fails if k[0] == "exit"):

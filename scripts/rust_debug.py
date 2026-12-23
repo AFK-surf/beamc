@@ -8,12 +8,17 @@ ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "0": "\0", "\\": "\\", '"': '"', "'"
 
 
 def struct_names():
-    """The struct names of beamc-core: `{:?}` prints a struct and an enum variant alike."""
-    names = set()
+    """The struct names of beamc-core: `{:?}` prints a struct and an enum variant alike. A name that is both
+    is read as the variant, which is what the compared values hold, but for `encode::verify::Step`. (Read
+    the wrong way, a value differs from Lean's.)"""
+    structs, variants = set(), set()
     for p in glob.glob(os.path.join(ROOT, "crates/beamc-core/src/**/*.rs"), recursive=True):
-        src = open(p).read()
-        names.update(re.findall(r"^\s*(?:pub(?:\([a-z]+\))? )?struct (\w+)", src, re.M))
-    return names
+        src = re.sub(r"//[^\n]*", "", open(p).read())
+        structs.update(re.findall(r"^\s*(?:pub(?:\([a-z]+\))? )?struct (\w+)", src, re.M))
+        structs.update(re.findall(r"^\s*table_record!\((\w+),", src, re.M))
+        for body in re.findall(r"^( *)(?:pub(?:\([a-z]+\))? )?enum \w+[^{;]*\{\n(.*?)^\1\}", src, re.M | re.S):
+            variants.update(re.findall(rf"^{body[0]}    ([A-Z]\w*)", body[1], re.M))
+    return structs - (variants - {"Step"})
 
 
 def parse(text, structs):

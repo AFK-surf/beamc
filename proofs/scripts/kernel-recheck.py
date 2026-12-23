@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The headline theorem's whole proof, checked again by two kernels that are not Lean's C++ one
-(`U-LEAN-RECHECK`, `TCB-LEAN`). `#print axioms` does not do this: it reports no axiom for a false theorem put into the
+(`TCB-LEAN`). `#print axioms` does not do this: it reports no axiom for a false theorem put into the
 environment without the kernel (`scripts/kernel-recheck-controls.lean.txt`).
 
   cd proofs && lake build <the module that declares the theorem>

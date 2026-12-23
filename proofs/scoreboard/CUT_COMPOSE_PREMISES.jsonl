@@ -1,6 +1,6 @@
 # What a CUT build's headline (Stmt.endToEndCut, Top/CutStmt.lean, #1923) still lacks to hold unconditionally, one counted row per
 # named item, none counted twice (lead 12-18 10:25 / 10:28). Stmt.endToEndCut follows from CutObligations = front + compose
-# (endToEndCut_of_obligations, proved). compose is composeCut_of (Top/ComposeCut.lean:36, #1932 cfbd6e769, LV), proved from three
+# (endToEndCut_of_obligations, proved); front is proved (openCut_all, Top/CutFront.lean). compose is composeCut_of (Top/ComposeCut.lean:36, #1932 cfbd6e769, LV), proved from three
 # premises: hsel (SelFactsX86: CUT-STRUCT-UNCHECKED, CUT-HEAP-BUMP, CUT-NPARAMS), hahead (CUT-AHEAD, merged into CUT-P-GUARD), hselhop (CUT-SELHOP). CUT-SELHOP
 # is the whole-program composition of #1663's machSim_cut_run_of (a9c3c9d08), proved from CutPremises; its open fields are rows
 # CUT-P-* below (rank / determined proved there from the composition's inputs; step proved for the cut instance
