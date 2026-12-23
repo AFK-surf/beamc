@@ -62,7 +62,7 @@ theorem callee_of_stubOp {tbl : AbiTable W} {s : State W} {op : beamc_core.mach.
     · subst h; cases hc; exact .inl rfl
     · subst h; cases hc; exact .inr (.inl rfl)
     · cases hc; exact .inr (.inr rfl)
-  · rcases h with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> cases hc
+  · rcases h with ⟨_, rfl⟩ | ⟨_, _, rfl, -⟩ | ⟨_, rfl⟩ <;> cases hc
 
 /-- **One step at a stub's op** stays in the function: the machine's own step, or the runtime call,
 which resumes at the next op. -/
@@ -97,7 +97,7 @@ theorem stub_step {s s' : State W} {tr : Trace} {ops : List beamc_core.mach.Mach
         rcases h with ⟨sym, rfl, -⟩ | ⟨⟨_, rfl⟩, -⟩
         · exact .inl ⟨_, _, rfl⟩
         · exact .inr ⟨_, rfl⟩
-      · rcases h with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> simp
+      · rcases h with ⟨_, rfl⟩ | ⟨_, _, rfl, -⟩ | ⟨_, rfl⟩ <;> simp
     obtain ⟨hc, n1, n2, n3, n4, n5, n6, n7, n8⟩ := hc
     refine ⟨?_, fun _ => ?_, fun h => absurd h hcall⟩
     all_goals

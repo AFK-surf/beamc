@@ -38,68 +38,7 @@ open BeamcProofs.CertCheck.SegprodTrace (Call)
 
 variable {W : Type}
 
-set_option maxHeartbeats 1000000 in
-/-- **`segSound_gc_callRt`** (E2, T6 inline): a `Gc{safepoint, roots, kept, room}` step pushed by a
-`one_op` call on `CallRt Yield | GcAlloc` at the machine's `pc` is a `GcSite` of the machine's
-collecting step, in any well-formed checker arena extending the call's. `kept` is empty, the
-stack offset unchanged, no writes. Named premises: the row (`RowSat`, collecting, resuming at the
-next op, writing no slot), `MfIn`, `safepoint ≠ NONE` and `Reg NONE ∉ roots` (checker), and
-`gcSite_collect`'s `pin` / `heapZone` / `homeKeep` / zones. -/
-theorem segSound_gc_callRt {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
-    {atoms : Slice String} (c : Call mf sigs atoms) {kind : opt_verify.seg.StepKind}
-    {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step kind ws))
-    {sym : beamc_core.mach.RtSym} {safepoint : U32} (hop : c.op = .CallRt sym safepoint)
-    (hs : GcSym sym)
-    {sp0 room : U32} {roots kept : alloc.vec.Vec opt_verify.seg.Loc}
-    (hk : kind = .Gc sp0 roots kept room) :
-    sp0 = safepoint ∧ kept.val = [] ∧ room = 0#u32 ∧ ws.val = [] ∧ c.sp' = c.sp ∧
-      BeamcProofs.CertCheck.AddSound.Grows c.arB c.arA ∧
-      ∀ {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W}
-        {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
-          List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop}
-        {row : AbiRow} {s s' : State W} {tr : BeamcProofs.Spec.Trace},
-        RowSat Arch.x86 abi P runtime signals row s tr s' →
-        row.collects = true → row.resumes = .next → row.writtenSlots s.m = [] →
-        (row.TouchesBuf abi s.m → XExtraSep abi P s) →
-        MfIn Arch.x86.csrs P s.func mf → s.m.pc = c.pos.val →
-        safepoint ≠ opt_verify.seg.NONE → opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ roots.val →
-        ∀ {Zn Zn' : Zones} {ar1 : Arena} {st1 st' : Coh.MState},
-        WFC ar1 → c.arA.nodes.val <+: ar1.nodes.val → c.arA.overflow = false →
-        (∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ →
-          s.m.regs Arch.x86.spReg = E.spEntry + c.sp.bv) →
-        (∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ →
-          BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
-          ∀ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) →
-          (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
-            (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) (s.read l) v) →
-              s'.read l = g (s.read l)) →
-          HeapZone Zn' ar1 st' E ρ g) →
-        (∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → ∀ e ∈ st'.mem.val, ∀ k,
-          (wArena ar1)[e.2.2.val]? = some (.Csr k) →
-            (Reads.ofState s'.m).mem.read64 (ρ e.1.val) = (Reads.ofState s.m).mem.read64 (ρ e.1.val)) →
-        Zn'.stack = Zn.stack → Zn'.ctx = Zn.ctx →
-        GcSite Zn Zn' (Reads.ofState s.m) (Reads.ofState s'.m) (heapView Arch.x86 P s)
-          (heapView Arch.x86 P s') (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref kept) ar1 st1 st' := by
-  have h := c.eq
-  rw [hr] at h
-  have atOp := c.atOp
-  generalize c.op = op at h hop atOp
-  subst hop
-  obtain ⟨roots0, hk0, hw, hsp, hg, -, hrow, href⟩ := e2_gcCallRt hs h
-  rw [hk] at hk0
-  cases hk0
-  refine ⟨rfl, rfl, rfl, hw, hsp, hg, ?_⟩
-  intro abi P runtime signals row s s' tr sat hc hres hws xg hin hpc hn noNone
-    Zn Zn' ar1 st1 st' wf pre no pin heapZone homeKeep zStack zCtx
-  have refused : ¬ (roots.val = [.Reg opt_verify.seg.NONE]) := by
-    intro e; rw [e] at noNone; exact noNone (List.mem_singleton_self _)
-  have hf : Framed mf safepoint c.sp := by
-    by_contra hf; exact refused (href (.inl hf)).1
-  have hl : safepoint.val < mf.safepoints.val.length := by
-    by_contra hl; exact refused (href (.inr ⟨hn, by omega⟩)).1
-  have hop' : mf.ops.val[s.m.pc]? = some (.CallRt sym safepoint) := hpc ▸ atOp
-  exact gcSite_collect sat hc hres hws xg hin hop' hn hl (by simpa [alloc.vec.Vec.deref] using hrow hl hn hf) (by simpa [alloc.vec.Vec.deref] using noNone) (by simp [alloc.vec.Vec.deref]) wf pre no pin
-    heapZone homeKeep zStack zCtx
+/-! `segSound_gc_callRt` / `segSound_gc_stub` are left out of this branch (on the `GcSite` before CSR-PHYSREG-ROOT). -/
 
 
 open BeamcProofs.Ssa (bind_eq_ok) in
@@ -185,11 +124,11 @@ theorem offOK_exit {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
 
 open BeamcProofs.CertCheck.SegprodTrace in
 theorem offOK_absorb {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
-    {atoms : Slice String} {x y : Pt} (a : Absorb mf sigs atoms x y) (h : OffOK mf x.2) :
+    {atoms : Slice String} {p0 : mach_verify.segprod.Prod} {x y : Pt} (a : Absorb mf sigs atoms p0 x y) (h : OffOK mf x.2) :
     OffOK mf y.2 := by
   induction a with
   | refl x => exact h
-  | goto c hx hr np lp rest ih =>
+  | goto c hx hr np lp nc rest ih =>
     apply ih
     have : c.sp = _ := congrArg Prod.snd hx
     exact offOK_call c hr (this ▸ h)
@@ -197,18 +136,18 @@ theorem offOK_absorb {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (
 open BeamcProofs.CertCheck.SegprodTrace in
 /-- **`OffOK` along a link** (`LinkAt`'s `next`): the following call reads `OffOK`. -/
 theorem offOK_follows {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
-    {atoms : Slice String} {c c' : Call mf sigs atoms} (f : Follows c c')
+    {atoms : Slice String} {p0 : mach_verify.segprod.Prod} {c c' : Call mf sigs atoms} (f : Follows p0 c c')
     (h : OffOK mf c.sp) : OffOK mf c'.sp := by
-  rcases f with rfl | ⟨e, he, a⟩
+  rcases f with rfl | ⟨e, he, a, -⟩
   · exact h
   · exact offOK_absorb a (offOK_exit c he h)
 
 open BeamcProofs.CertCheck.SegprodTrace in
 /-- **`OffOK` along a branch arm** (`LinkAt`'s `Branch`): a `Jcc` keeps the offset on both arms. -/
 theorem offOK_armFollows {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
-    {atoms : Slice String} {c c' : Call mf sigs atoms} {th : Bool}
-    (f : ArmFollows c th c') (h : OffOK mf c.sp) : OffOK mf c'.sp := by
-  rcases f with rfl | ⟨e, he, a⟩
+    {atoms : Slice String} {p0 : mach_verify.segprod.Prod} {c c' : Call mf sigs atoms} {th : Bool}
+    (f : ArmFollows p0 c th c') (h : OffOK mf c.sp) : OffOK mf c'.sp := by
+  rcases f with ⟨-, rfl⟩ | ⟨e, he, a, -⟩
   · exact h
   · apply offOK_absorb a
     unfold Call.armExit at he
@@ -405,153 +344,6 @@ theorem scan_before_back {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
       · exact absurd (h.trans hb) hF
       · exact ⟨scE, hrun, by rw [h]; exact hop, hb, hc, hsv, hld⟩
     | _ => exact hso.elim
-
-set_option maxHeartbeats 3000000 in
-/-- **`segSound_gc_stub`** (E2, T6 cold stub): a `one_op` call on `Jcc cond label` that returned `Ok`,
-`label` a collecting stub's (`stub_at`), pushed a `Gc{stub.sp, roots, kept, room}` step at `prev'`.
-The stub's scan up to its `Jmp back` (`scan0 i0 →* scE`, in frame `frame`) is exposed for the machine's run; for any run
-of the machine through the stub in lock step with it (`PreRun` / the call / `PostRun`) whose call
-`s → s'` satisfies a collecting row, the step is a `GcSite` from the stub's label (`m0`) to its
-`Jmp back` (`mF`), in any well-formed checker arena extending the call's. Producer premises:
-x86-64's register roles (`hri`: `regs_of (reg_info target)` with `target = LinuxX86_64`, which `produce` alone accepts, `ERR_TARGET`), the label table
-(`hlp`: `Inv.lp`), `frame_fits` (`frame_fits_of_produce`), the walk's offset (`hoff`: `OffOK`,
-which gives `spo = -frame`); program premises (the certificate checker's `ProgOk.labels`):
-`LabelsBelow`, F0's `LabelsUnique`; the checker's `Reg NONE ∉ roots` and its CSR homes
-(`hcarryHome`, `csr_home_nodes`); and the machine's own facts (the run through the stub, the
-collecting row, the frame and stack layout, `heapZone` / `homeIn` / `homeNotRoot`). -/
-theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
-    {atoms : Slice String} (c : Call mf sigs atoms) {o : mach_verify.segprod.Op}
-    (hr : c.r = .Ok o) {cond : beamc_core.mach.Cond} {label : U32}
-    (hop : c.op = .Jcc cond label) {stub : mach_verify.segprod.Stub}
-    (hst : mach_verify.segprod.stub_at c.pB mf label = ok (some stub)) (hcolS : stub.collects = true)
-    (hff : mach_verify.segprod.frame_fits mf = ok true) (hoff : OffOK mf c.sp)
-    (hri : mach_verify.segprod.regs_of beamc_core.mach.X86_REGS = ok c.pB.ri)
-    (hlp : BeamcProofs.CertCheck.SegprodTrace.LP mf c.pB.label_pos)
-    (below : BeamcProofs.CertCheck.SegprodTrace.LabelsBelow mf)
-    (uniq : BeamcProofs.Sim.F0.LabelsUnique mf.ops.val) :
-    ∃ (roots kept : alloc.vec.Vec opt_verify.seg.Loc) (room : U32) (sg : opt_verify.seg.SymStep)
-      (frame : I64) (i0 : Usize) (scE : mach_verify.segprod.StubScan),
-      c.pA.steps.val[c.prev'.val]? = some sg ∧ sg.kind = .Gc stub.sp roots kept room ∧
-      (∀ j (b : opt_verify.seg.SymStep), c.pB.steps.val.length ≤ j → c.pA.steps.val[j]? = some b →
-        IsGc b.kind → j = c.prev'.val) ∧
-      c.sp' = c.sp ∧ stub.sp ≠ opt_verify.seg.NONE ∧ stub.sp.val < mf.safepoints.val.length ∧
-      Relation.ReflTransGen (ScanStep c.pB mf frame) (scan0 i0) scE ∧
-      mf.ops.val[scE.i.val]? = some (.Jmp stub.back) ∧ scE.back = opt_verify.seg.NONE ∧
-      scE.called = true ∧
-      ∀ {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W}
-        {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
-          List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop}
-        {row : AbiRow} {s s' : State W} {tr : BeamcProofs.Spec.Trace},
-        RowSat Arch.x86 abi P runtime signals row s tr s' →
-        row.collects = true → row.resumes = .next → row.writtenSlots s.m = [] →
-        (row.TouchesBuf abi s.m → XExtraSep abi P s) →
-        ∀ {a b : mach_verify.segprod.StubScan} {m0 mF : BeamcProofs.Sim.MState},
-        m0.pc = (scan0 i0).i.val → PreRun c.pB mf frame (scan0 i0) m0 a s.m →
-        ScanStep c.pB mf frame a b → b.called = true → PostRun c.pB mf frame b s'.m scE mF →
-        s'.m.pc = b.i.val →
-        MfIn Arch.x86.csrs P s.func mf →
-        ∀ {sym : beamc_core.mach.RtSym}, mf.ops.val[s.m.pc]? = some (.CallRt sym stub.sp) →
-        ((s.m.regs Arch.x86.spReg).toNat : Int) + frame.val ≤ s.stackTop.toNat →
-        (s.m.regs Arch.x86.spReg).toNat % 8 = 0 →
-        (∀ l ∈ callerRoots Arch.x86 P s, ∀ a, l = Loc.slot a →
-          (a.toNat : Int) + 8 ≤ (s.m.regs Arch.x86.spReg).toNat ∨
-            ((s.m.regs Arch.x86.spReg).toNat : Int) + frame.val ≤ a.toNat) →
-        Separated Arch.x86 abi s → s.stackLo.toNat ≤ (s.m.regs Arch.x86.spReg).toNat →
-        opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ roots.val →
-        ∀ {Zn Zn' : Zones} {ar1 : Arena} {st1 st' : Coh.MState},
-        WFC ar1 → c.arA.nodes.val <+: ar1.nodes.val → c.arA.overflow = false →
-        (∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ →
-          s.m.regs Arch.x86.spReg = E.spEntry + c.sp.bv) →
-        (∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ →
-          BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
-          ∀ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) →
-          (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
-            (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) (s.read l) v) →
-              s'.read l = g (s.read l)) →
-          HeapZone Zn' ar1 st' E ρ g) →
-        (∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ → ∀ e ∈ st'.mem.val, ∀ k,
-          (wArena ar1)[e.2.2.val]? = some (.Csr k) →
-          InStack Arch.x86 s (ρ e.1.val).toNat ∧ (ρ e.1.val).toNat % 8 = 0) →
-        (∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ →
-          ∀ e ∈ st'.mem.val, ∀ k, (wArena ar1)[e.2.2.val]? = some (.Csr k) →
-          Loc.slot (ρ e.1.val) ∉ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites) →
-        (∀ e ∈ st'.mem.val, ∀ k, (wArena ar1)[e.2.2.val]? = some (.Csr k) →
-          ∃ r, (r, e.1) ∈ st1.csr_homes.val) →
-        ∀ {arH0 arS : BeamcCore.Opt.ssa_sym.sym.Arena} {slotsV : alloc.vec.Vec (U32 × I64)}
-          {homes : alloc.vec.Vec (U32 × U32)},
-        certcheck_mach.csr_home_nodes arH0 (alloc.vec.Vec.deref slotsV) = ok (homes, arS) →
-        st1.csr_homes = homes → arS.nodes.val <+: ar1.nodes.val → arS.overflow = false →
-        slotsV.val.map (fun p => (p.1.val, p.2.val)) =
-          BeamcProofs.RouteB.E2.CsrSlots.slotsSpec [3, 5, 12] mf.saved_csr_mask.val →
-        Zn'.stack = Zn.stack → Zn'.ctx = Zn.ctx →
-        GcSite Zn Zn' (Reads.ofState m0) (Reads.ofState mF) (heapView Arch.x86 P s)
-          (heapView Arch.x86 P s') (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref kept) ar1 st1 st' := by
-  have h := c.eq
-  rw [hr] at h
-  generalize c.op = op at h hop
-  subst hop
-  obtain ⟨hj, hsp, -⟩ := one_op_jcc h
-  obtain ⟨roots, kept, hgc, hroots, hok, hcs, -⟩ := jcc_stub_gc hst hj
-  obtain ⟨hn, hl⟩ := hcs hcolS
-  obtain ⟨q, -, -, sg, hsg, room, -, hk, huniq⟩ := hgc
-  obtain ⟨rr, hsplitEq, -, hbr⟩ := hroots
-  obtain ⟨more, hmoreEq, hsub, -, hnoneR⟩ : ∃ more,
-      mach_verify.segprod.stub_row_roots mf c.arB stub.sp c.sp stub.slots = ok (more, c.arA) ∧
-      (∀ l ∈ roots.val, l ∈ rr.val ∨ l ∈ more.val) ∧ (∀ l ∈ rr.val, l ∈ roots.val) ∧
-      (opt_verify.seg.NONE ∉ stub.regs.val → opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∈ more.val →
-        opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∈ roots.val) := by
-    rcases hbr with ⟨e, -⟩ | ⟨-, hb⟩
-    · exact absurd e hn
-    · exact hb
-  obtain ⟨-, hmore⟩ := stub_row_roots_spec hmoreEq
-  obtain ⟨frame, i0, scF, hrunF, hback, hbne, -, hfin, hls, hsl, hreg, hslots, hnn, hslotF, hnc,
-    hsplit, hkeptNR, hokRow, hbelow, hfit⟩ := stub_prod_facts hst hsplitEq hok hff
-  obtain ⟨scE, hrun, hjmp, hbE, hcE, hsv, hld⟩ := scan_before_back hrunF rfl (by rw [hback]; exact hbne)
-  rw [hback] at hjmp
-  rw [hsv] at hfin hls hsl hreg hslots hnn hslotF hnc
-  rw [hld] at hls hsl
-  refine ⟨roots, kept, room, sg, frame, i0, scE, hsg, hk, huniq, hsp, hn, hl, hrun, hjmp, hbE, hcE, ?_⟩
-  intro abi P runtime signals row s s' tr sat hcol hres hws xg a b m0 mF hpc0
-    hpre hab hbc hpost hpcB hin sym hopS hframeIn hsp8 hcallers hsep hlo noNone
-    Zn Zn' ar1 st1 st' wf pre no pin heapZone homeIn homeNotRoot hcarryHome arH0 arS slotsV homes
-    hstartH hst1 hpreS hnoS hslotsV zStack zCtx
-  -- `spo = -frame`: a stub at an unframed offset has the root `Reg NONE` (refused); framed with a
-  -- safepoint, the offset is nonzero or the frame empty, and `OffOK` leaves `-frame`.
-  have hspR : Arch.x86.spReg = c.pB.ri.sp.val := (ri_x86 hri).2.1.symm
-  have hargs : ArgsApart c.pB := argsApart_x86 hri
-  have hla : LabelsAgree c.pB mf.ops.val := labelsAgree_of hlp below uniq
-  have hnone : NoLabelNone mf.ops.val := noLabelNone_of below
-  have argsNotCsr : ∀ d : U8, mach_verify.segprod.is_arg_reg c.pB d = ok true →
-      d.val ≠ 3 ∧ d.val ≠ 5 ∧ d.val ≠ 12 := fun d hd => by
-    obtain ⟨-, -, h3, h5, h12⟩ := args_x86 hri hd
-    exact ⟨h3, h5, h12⟩
-  have hregsNone : opt_verify.seg.NONE ∉ stub.regs.val := by
-    rw [hreg]
-    intro hm
-    obtain ⟨x, hx, hx1⟩ := List.mem_map.mp hm
-    have h256 := scan_saves_small hrun rfl x hx
-    rw [hx1] at h256
-    have upper : opt_verify.seg.NONE.val = 2 ^ 32 - 1 := by
-      unfold opt_verify.seg.NONE core.num.U32.MAX
-      rfl
-    omega
-  have hspo : c.sp.val = -(mf.frame_size.val : Int) := by
-    have hf : Framed mf stub.sp c.sp := by
-      by_contra hf
-      have hin' := hnoneR hregsNone (stub_row_roots_unframed hmoreEq hf)
-      exact noNone hin'
-    unfold Framed at hf
-    simp only [hn, ↓reduceIte] at hf
-    rcases hoff with h0 | h0
-    · rcases hf with hne | hz
-      · exact absurd (IScalar.eq_of_val_eq (by simpa using h0)) hne
-      · rw [h0, hz]; simp
-    · exact h0
-  exact e2_gcStubProd (roots := alloc.vec.Vec.deref roots) (kept := alloc.vec.Vec.deref kept) sat hcol hres hws xg hspR hargs hla hnone rfl rfl rfl rfl hpc0 hpre hab hbc
-    hpost hpcB hfin hls hsl hreg hslots hsplit (by simp [alloc.vec.Vec.deref]) (fun l hm => hsub l (by simpa [alloc.vec.Vec.deref] using hm)) hin hopS hn hl hnn hkeptNR
-    hslotF hframeIn hsp8 hcallers hsep hlo (hmore hl) (hokRow hn hl) (by simpa [alloc.vec.Vec.deref] using noNone) argsNotCsr hnc wf pre no
-    pin heapZone homeIn homeNotRoot hbelow hcarryHome hstartH hst1 hpreS hnoS hslotsV rfl hfit hspo
-    rfl zStack zCtx
 
 end stub
 
