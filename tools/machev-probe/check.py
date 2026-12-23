@@ -590,13 +590,17 @@ def sep_check(e, stats, add_fail):
     """C20 (R-RT-SEPARATED: RowSat's Separated and OffInMem for the blocks): at the call's return the
     young words [young start, heap_limit), the old block, the stack reservation [stack_lo, stack_hi)
     and the ctx words are pairwise apart, heap_limit + 2^31 does not pass 2^64
-    (`Separated.limitRoom`), and the old block is readable. Undecided without the layout (no young /
-    stack bounds)."""
-    g = (e.get("post") or {}).get("regions")
-    if not g or "young" not in g or "stack" not in g:
+    (`Separated.limitRoom`), and the old block is readable; and every other block of
+    `proc.off` (`off`, probe.py `off_chunks`: fragment chunks, queued messages, the persistent_term
+    slabs the process may have borrowed from) lies apart from all four and is readable. Undecided
+    without the layout (no young / stack bounds), or where `off` was asked for and not read."""
+    post = e.get("post") or {}
+    g = post.get("regions")
+    if not g or "young" not in g or "stack" not in g or post.get("off", []) is None:
         stats[(e["callee"], "c20-undecided")] += 1
         return
     stats[(e["callee"], "c20")] += 1
+    stats[(e["callee"], "c20-no-off")] += "off" not in post
     y = [g["young"][0], max(g["young"][0], g.get("young_limit", g["young"][1]))]
     parts = {"young": y, "stack": g["stack"], "ctx": g["ctx"]}
     if g.get("old"):
@@ -611,6 +615,16 @@ def sep_check(e, stats, add_fail):
         add_fail("C20 Separated", "heap_limit %#x + 2^31 > 2^64" % y[1])
     if g.get("old_readable") is False:
         add_fail("C20 OffInMem", "old block [%#x, %#x) not readable" % tuple(g["old"]))
+    for kind, lo, hi, readable in post.get("off", []):
+        if kind == "old":
+            continue
+        stats[(e["callee"], "c20-off-" + kind)] += 1
+        for a in names:
+            a0, a1 = parts[a]
+            if a0 < a1 and lo < a1 and a0 < hi:
+                add_fail("C20 OffSeparated", "%s chunk [%#x, %#x) overlaps %s [%#x, %#x)" % (kind, lo, hi, a, a0, a1))
+        if not readable:
+            add_fail("C20 OffInMem", "%s chunk [%#x, %#x) not readable" % (kind, lo, hi))
 
 def c30_check(lit, regions, off, stats, add_fail, callee):
     """C30 (U-RT-SEPARATED-LITERALS, `MachEv.OffSeparated`'s constant-area conjuncts): every word
@@ -624,7 +638,7 @@ def c30_check(lit, regions, off, stats, add_fail, callee):
         return
     stats[(callee, "c30")] += 1
     y = [regions["young"][0], max(regions["young"][1], regions.get("young_limit", regions["young"][1]))]
-    parts = [("young", y), ("stack", regions["stack"]), ("ctx", regions["ctx"])] + [(k, [lo, hi]) for k, lo, hi in off]
+    parts = [("young", y), ("stack", regions["stack"]), ("ctx", regions["ctx"])] + [(k, [lo, hi]) for k, lo, hi, _ in off]
     stats[(callee, "c30-off-blocks")] += len(off)
     for k, (lo, hi) in sorted(lit.items()):
         if not lo < hi <= 1 << 64:
@@ -633,6 +647,27 @@ def c30_check(lit, regions, off, stats, add_fail, callee):
         for name, (b0, b1) in parts:
             if b0 < b1 and not (hi <= b0 or b1 <= lo):
                 add_fail("C30 GATE literal area apart", "%s [%#x, %#x) overlaps %s [%#x, %#x)" % (k, lo, hi, name, b0, b1))
+
+def place_check(word, regions, top, off, lit, stats, add_fail, callee):
+    """C9 on the word `persistent_term:get/1,2` returns, which can point into memory other processes
+    see: a cons or boxed word points into what the model reads for this process, the young words up to
+    the heap top `top`, a block of `proc.off` (`off`, probe.py `off_chunks`) or a literal area. So a
+    value that is lent and not recorded, which no walk of `proc.off` would list, is red. Undecided
+    when the regions or `off` were not read."""
+    if word & 3 not in (1, 2):
+        return
+    if off is None or not regions or "young" not in regions:
+        stats[(callee, "c9-place-undecided")] += 1
+        return
+    at = word & ~3
+    places = [("young", regions["young"][0], top)] + [(k, lo, hi) for k, lo, hi, _ in off] + \
+        [("literal", lo, hi) for lo, hi in (lit or {}).values()]
+    place = next((k for k, lo, hi in places if lo <= at < hi), None)
+    if place is None:
+        add_fail("C9 result place", "%#x lies in no block of the process: %s" % (
+            word, ", ".join("%s [%#x, %#x)" % p for p in places)))
+    else:
+        stats[(callee, "c9-place-" + place)] += 1
 
 def c31_check(regions, bins, stats, add_fail, callee):
     """C31 (U-RT-SEPARATED, `RowSat`'s `BinsInMem s' ∧ BinsSeparated abi s'`): at a return, every
@@ -1830,7 +1865,8 @@ def c28_check(e, stats, add_fail):
     call reads the same after it, and every binary keeps its published bytes. Before the call the
     view is the young words [young start, heap register) and `proc.off` as the runtime lists it
     (gc.rs apart assertion): the old block up to `old_top`, the chunks of `frags`, `overflow`,
-    `survivors` and every queued message's fragment; the binaries are the refc binaries of
+    `survivors`, every queued message's fragment and the persistent_term slabs the process may have
+    borrowed from, also those replaced or erased since (probe.py `pterm_tails`); the binaries are the refc binaries of
     `heap.mso`, `heap.old_mso` and every chunk's MSO, each to its published length
     `RcBinary.used` (probe.py `nc_view`). After it: the young start is the same and the heap
     register not lower (else young words leave the view), the old block starts at the same
@@ -1851,7 +1887,8 @@ def c28_check(e, stats, add_fail):
     stats[(c, "c28-words")] += sum(r[2] for r in a["ranges"]) // 8
     stats[(c, "c28-bins")] += len(a["bins"])
     stats[(c, "c28-bin-bytes")] += sum(x[2] for x in a["bins"])
-    stats[(c, "c28-msg-chunks")] += sum(1 for r in a["ranges"] if r[0] == "message")
+    for k, kind in (("c28-msg-chunks", "message"), ("c28-pterm", "pterm"), ("c28-pterm-retired", "pterm-retired")):
+        stats[(c, k)] += sum(1 for r in a["ranges"] if r[0] == kind)
     for k, n in (a.get("mso_src") or {}).items():
         stats[(c, "c28-mso-" + k)] += n
     if b["hp"] != a["hp"]:
@@ -1976,17 +2013,17 @@ GATED = frozenset("A1 B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C27 
 SELF = frozenset("A1 B1 C2 C4 C5 C25 C29 C30 C31 C33 C34 F1".split())
 OBSERVED = {
     "C6": (("c6",), ()),
-    "C9": (("c9-args", "c9-checked", "c9-send"), ("c9-args-undecided", "c9-undecided", "c9-send-undecided")),
+    "C9": (("c9-args", "c9-checked", "c9-send", "c9-place-pterm"), ("c9-args-undecided", "c9-undecided", "c9-send-undecided", "c9-place-undecided")),
     "C16": (("c16-checked", "c16-lit-apart"), ("c16-module-undecided", "c16-caps-undecided")),
     "C17": (("c17-checked", "c17-export-addr", "c17-lit-apart"), ("c17-export-addr-undecided", "c17-export-listed-undef", "fun-undecided", "fun-regions-incomplete", "c17-caps-undecided", "c17-args-undecided")),
-    "C20": (("c20",), ("c20-undecided",)),
+    "C20": (("c20", "c20-off-pterm", "c20-off-pterm-retired"), ("c20-undecided",)),
     "C22": (("c22",), ("c22-undecided",)),
     "C23": (("c23",), ("c23-undecided",)),
     "C24": (("c24",), ()),
     "C26": (("c26-packed", "c26-checked", "c26-export-addr"), ("c26-export-addr-undecided", "c26-packed-export-addr-undecided", "c26-undecided", "c26-packed-none-undecided", "c26-none-undecided",
                                               "c26-packed-export-args-undecided", "c26-export-listed-undef", "c26-packed-listed-undef")),
     "C27": (("c27",), ("c27-undecided",)),
-    "C28": (("c28",), ("c28-undecided",)),
+    "C28": (("c28", "c28-pterm", "c28-pterm-retired", "c28-mso-pterm"), ("c28-undecided",)),
     "C35": (("c35",), ("c35-undecided",)),
     "C36": (("c36", *("c36-moved:" + k for k in procroots.LISTS)), ("c36-undecided",)),
 }
@@ -2451,6 +2488,12 @@ def main():
             if which is not None:
                 stats[(e["callee"], "c9-checked")] += 1
                 d = dec[which]
+                if which != "excReason" and c32_mfa in ("persistent_term:get/1", "persistent_term:get/2"):
+                    if "off" in e["post"]:
+                        place_check(b[ret] if which == "rax" else cw(cb, which), e["post"].get("regions"), b[heapr],
+                                    e["post"]["off"], c30e["lit"] if c30e else None, stats, fail, e["callee"])
+                    else:
+                        stats[(e["callee"], "c9-place-not-asked")] += 1
                 c32_side(e, which, c32_mfa, c32_adm, d, fail)
                 if d["truncated"]:
                     stats[(e["callee"], "c9-undecided")] += 1
@@ -2631,10 +2674,18 @@ def main():
     if reprk:
         print("- ROW-REPR fun-row terms without FullRepr (row / captures or arguments / kind): " +
               ", ".join("%s %s %s %d" % (c, t, k, v) for (c, t, k), v in sorted(reprk.items())))
+    cs = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
     c20n = sum(v for (c, k), v in stats.items() if k == "c20")
     c20u = sum(v for (c, k), v in stats.items() if k == "c20-undecided")
-    print("- C20 separation checked at %d returns (undecided %d: no layout)" % (c20n, c20u))
-    cs = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
+    offs = {k[1][8:]: 0 for k in stats if k[1].startswith("c20-off-")}
+    for (c, k), v in stats.items():
+        if k.startswith("c20-off-"):
+            offs[k[8:]] += v
+    print("- C20 separation checked at %d returns (undecided %d: no layout); chunks of proc.off beside the old block: %s%s" % (
+        c20n, c20u, ", ".join("%s %d" % kv for kv in sorted(offs.items())) or "none",
+        "; proc.off not read at %d returns (no PROBE_LITAREAS)" % cs("c20-no-off") if cs("c20-no-off") else ""))
+    print("- C9 where persistent_term:get/1,2 pointed: %s; undecided %d, proc.off not read %d" % (
+        ", ".join("%s %d" % (k, cs("c9-place-" + k)) for k in ("pterm", "young", "old", "literal")), cs("c9-place-undecided"), cs("c9-place-not-asked")))
     print("- C22 x_extra pin and buffer frame checked at %d calls (undecided %d); C23 gcAlloc room checked at %d returns (undecided %d)" %
           (cs("c22"), cs("c22-undecided"), cs("c23"), cs("c23-undecided")))
     print("- C27 RowSat pid kept checked at %d returns (undecided %d: no layout id)" % (cs("c27"), cs("c27-undecided")))
@@ -2715,10 +2766,11 @@ def main():
         for c in sorted(set(k[0] for k in stats) - {"c10-restore"})))
     nc = sorted({k for k, v in R.items() if not v["collects"]} | NC_EXTRA)
     for c in nc:
-        print("- C28 nc-view %-10s calls %d, checked %d (undecided %d), heap register moved %d, view words compared %d, binaries %d (%d bytes), message chunks %d, MSO entries heap %d / old %d / chunk %d (boxed-Vec chunks %d), failures %d" % (
+        print("- C28 nc-view %-10s calls %d, checked %d (undecided %d), heap register moved %d, view words compared %d, binaries %d (%d bytes), message chunks %d, persistent_term slabs %d (retired %d), MSO entries heap %d / old %d / chunk %d / slab %d (boxed-Vec chunks %d), failures %d" % (
             c, stats[(c, "events")], stats[(c, "c28")], stats[(c, "c28-undecided")], stats[(c, "c28-hp-moved")],
             stats[(c, "c28-words")], stats[(c, "c28-bins")], stats[(c, "c28-bin-bytes")], stats[(c, "c28-msg-chunks")],
-            stats[(c, "c28-mso-heap")], stats[(c, "c28-mso-old")], stats[(c, "c28-mso-chunk")], stats[(c, "c28-mso-chunk_many")],
+            stats[(c, "c28-pterm")] + stats[(c, "c28-pterm-retired")], stats[(c, "c28-pterm-retired")],
+            stats[(c, "c28-mso-heap")], stats[(c, "c28-mso-old")], stats[(c, "c28-mso-chunk")], stats[(c, "c28-mso-pterm")], stats[(c, "c28-mso-chunk_many")],
             len(fails.get((c, "C28 GATE nc-view"), []))))
     # C30 (U-RT-SEPARATED-LITERALS): the literal areas at the first beamrt_call_xentry (measured
     # words, apart) and at every probed return; with --litareas a run that measured no literal word,

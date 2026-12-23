@@ -20,7 +20,7 @@ main() ->
                                              module_info_cases(), display_cases(), halt_badarg_cases(), load_nif_cases(),
                                              nif_error_cases(), exit_cases(), monotonic_time_cases(),
                                              table_cases(), alias_cases(), system_time_cases(),
-                                             remove_cases(), insert_cases(), member_cases(), put_cases(), lookup_cases(), send_cases(), wait_cases()
+                                             remove_cases(), insert_cases(), member_cases(), put_cases(), lookup_cases(), get_cases(), send_cases(), wait_cases()
                                      end),
             receive {'DOWN', Ref, process, P, normal} -> erlang:display({'case', 'end'}) end;
         N -> erlang:display(before_halt), halt_case(list_to_integer(N))
@@ -41,6 +41,7 @@ module(remove) -> maps;
 module(insert) -> ets;
 module(member) -> ets;
 module(lookup) -> ets;
+module(get) -> persistent_term;
 module(lookup_element) -> ets;
 module(put) -> persistent_term;
 module(_) -> erlang.
@@ -61,7 +62,9 @@ s(insert, [T, O]) -> R = ets:insert(T, O), id(R);
 s(member, [T, K]) -> R = ets:member(T, K), id(R);
 s(put, [K, V]) -> R = persistent_term:put(K, V), id(R);
 s(lookup, [T, K]) -> R = ets:lookup(T, K), id(R);
-s(lookup_element, [T, K, P]) -> R = ets:lookup_element(T, K, P), id(R).
+s(lookup_element, [T, K, P]) -> R = ets:lookup_element(T, K, P), id(R);
+s(get, [K]) -> R = persistent_term:get(K), id(R);
+s(get, [K, D]) -> R = persistent_term:get(K, D), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
 t(get_module_info, [M, I]) -> erlang:get_module_info(M, I);
@@ -79,7 +82,9 @@ t(insert, [T, O]) -> ets:insert(T, O);
 t(member, [T, K]) -> ets:member(T, K);
 t(put, [K, V]) -> persistent_term:put(K, V);
 t(lookup, [T, K]) -> ets:lookup(T, K);
-t(lookup_element, [T, K, P]) -> ets:lookup_element(T, K, P).
+t(lookup_element, [T, K, P]) -> ets:lookup_element(T, K, P);
+t(get, [K]) -> persistent_term:get(K);
+t(get, [K, D]) -> persistent_term:get(K, D).
 
 %% `{r, Result}` or `{Class, Reason}`
 try_(F) -> try F() catch C:R -> {C, R} end.
@@ -388,6 +393,41 @@ lookup_cases() ->
     bifs(E, lookup_element, [{key, [T, k, 1]}, {short_row, [T, k, 3]}, {zero, [T, k, 0]}, {negative, [T, k, -1]}, {atom, [T, k, a]}, {float, [T, k, 1.0]}, {large, [T, k, 1 bsl 70]},
                              {none, [T, x, 1]}, {none_bad_position, [T, x, 0]}, {no_table, [no_such_table, k, 1]}, {private, [Private, k, 1]}, {protected, [Protected, k, 2]}]),
     ets:delete(T), Owner ! stop.
+
+%% What is stored comes back equal under its own key alone, and what was got stays as it was when another
+%% process replaces it, erases it and stores more, before and after a collection.
+get_cases() ->
+    N1 = "persistent_term:get/1", N2 = "persistent_term:get/2", Self = self(), Fun = fun(X) -> {X, Self} end,
+    Values = [a, 1.5, -0.0, 1 bsl 70, <<0:800>>, <<5:3>>, "text", {}, map(40, #{}), #{k => [map(3, #{})]}, Fun, fun erlang:display/1, Self, make_ref()],
+    [record({N1, {key, I}, Form},
+            fun() ->
+                    K = {oracle_get, nth(I, table_keys())}, V = {I, nth(I, Values)},
+                    persistent_term:put(K, V),
+                    try
+                        %% (get/1 of a key not stored raises: each call has a try of its own)
+                        Got = [try bif(get, [{oracle_get, X}], Form) of {r, V} -> same; {r, _} -> other catch error:E -> E end || X <- table_keys()],
+                        Default = [case bif(get, [{oracle_get, X}, {no, X}], Form) of {r, V} -> same; {r, {no, X}} -> default; {r, _} -> other end || X <- table_keys()],
+                        {r, {Got, Default}}
+                    after
+                        persistent_term:erase(K)
+                    end
+            end)
+     || I <- [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], Form <- [s, t, a]],
+    [record({N, {borrowed, I}, Form},
+            fun() ->
+                    V = nth(I, Values), W = {V, [V]}, K = oracle_borrowed,
+                    persistent_term:put(K, W),
+                    {r, B} = bif(get, case N of N1 -> [K]; N2 -> [K, none] end, Form),
+                    {P, M} = spawn_monitor(fun() -> persistent_term:put(K, other), persistent_term:erase(K),
+                                                    [persistent_term:put({K, X}, map(40, #{x => X})) || X <- [1, 2, 3]],
+                                                    [persistent_term:erase({K, X}) || X <- [1, 2, 3]] end),
+                    receive {'DOWN', M, process, P, Why} -> ok end,
+                    Before = B =:= W, erlang:garbage_collect(),
+                    {r, {Why, Before, B =:= W, bif(get, [K, gone], Form)}}
+            end)
+     || N <- [N1, N2], I <- [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], Form <- [s, t, a]],
+    bifs(N1, get, [{none, [oracle_no_key]}, {none_map, [map(40, #{})]}]),
+    bifs(N2, get, [{none, [oracle_no_key, {d, 1}]}, {none_map, [map(40, #{}), map(3, #{})]}]).
 
 %% ---- send
 
