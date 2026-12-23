@@ -67,9 +67,10 @@ def CmpWrites (A : WArena) (ws : List SegWrite) : Prop :=
 
 /-- **What a write of a term comparison needs of the path's prophecy** (`CMPMEM-PROPHECY` at the
 point, `TermCmpWalk.CmpProphecyAt`): the entry of the current epoch and number of writes is the
-point's memory, and that number fits the 32 bits `rebuild` counts it in (TERMCMP-COUNT-U32). -/
+point's memory. `rebuild` refuses a number of writes at or above `TERM_CMP_WRITES` before it casts it
+to 32 bits (TERMCMP-COUNT-U32), so no bound on it is asked here. -/
 def CmpAt (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (R : Reads) (st : MState) : Prop :=
-  cm st.epoch.val st.mem.val.length = some R.mem ∧ st.mem.val.length < 4294967296
+  cm st.epoch.val st.mem.val.length = some R.mem
 
 /-- A substitution moves neither the epoch nor the writes. -/
 theorem CmpAt.step {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {R : Reads}
@@ -109,7 +110,7 @@ section
 variable (G : Arena → MState → U32 → U32 → Prop)
 
 /-- **What `subst` returns for a segment comparison**: the path code of the state's epoch and
-number of writes (counted in 32 bits), over operands related by `G`. -/
+number of writes, over operands related by `G`. -/
 def CmpSub (ar : Arena) (st : MState) (i r : U32) : Prop :=
   i.val < ar.nodes.val.length ∧
     ∀ (c a b : U32) (x : Nat), (wArena ar)[i.val]? = some (.Opaque c a b) →
@@ -117,9 +118,8 @@ def CmpSub (ar : Arena) (st : MState) (i r : U32) : Prop :=
       ∃ c' a' b' : U32,
         (ar.overflow = false → ar.nodes.val[r.val]? = some (.Opaque c' a' b')) ∧
         G ar st a a' ∧ G ar st b b' ∧
-        (st.mem.val.length < 4294967296 → st.epoch.val < termCmpEpochs ∧
-          st.mem.val.length < termCmpWrites ∧
-          u c' = termCmpCode st.epoch.val st.mem.val.length x)
+        st.epoch.val < termCmpEpochs ∧ st.mem.val.length < termCmpWrites ∧
+          u c' = termCmpCode st.epoch.val st.mem.val.length x
 
 variable {G}
 
@@ -205,20 +205,32 @@ theorem rebuild_cmp
         have h3 : c.val ≠ i.val := fun e => hne' (UScalar.eq_of_val_eq e)
         omega
   simp only [core.option.Option.is_some, ho2, if_true] at h
-  obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
-  have hn1v : st.mem.val.length < 4294967296 → n1.val = st.mem.val.length := fun hl => by
-    have e := Result.ok_injective hn1
-    rw [← e]
-    exact castLen hl _ (by simp [alloc.vec.Vec.len_val, alloc.vec.Vec.length])
   have hE := termCmpEpochs_eq
   have hW := termCmpWrites_eq
   have hP := opqTermCmp_eq
   split at h
   · okc h; exact absurd rfl hr
   rename_i he
+  obtain ⟨w1, hw1, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · okc h; exact absurd rfl hr
   rename_i hw'
+  have hlw : st.mem.val.length < termCmpWrites := by
+    have e := Result.ok_injective hw1
+    have ev : w1.val = certcheck_mach.TERM_CMP_WRITES.val := by
+      rw [← e]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    have hl : (alloc.vec.Vec.len st.mem).val = st.mem.val.length := by
+      simp
+    have hlt : (alloc.vec.Vec.len st.mem).val < w1.val :=
+      Nat.lt_of_not_le fun hle => hw' ((UScalar.le_equiv _ _).mpr hle)
+    rw [hW, ← ev, ← hl]
+    exact hlt
+  obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hn1v : n1.val = st.mem.val.length := by
+    have e := Result.ok_injective hn1
+    rw [← e]
+    exact castLen (lt_of_lt_of_le hlw (by simp [termCmpWrites])) _
+      (by simp [alloc.vec.Vec.len_val, alloc.vec.Vec.length])
   have he' : st.epoch.val < termCmpEpochs := by rw [hE]; scalar_tac
   obtain ⟨i1, h1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i2, h2, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -231,11 +243,9 @@ theorem rebuild_cmp
   obtain ⟨x1, ar1, hint, h⟩ := bind2 h
   okc h
   have kd' := kd _ (Array.make 3#usize [a, b, ssa_sym.sym.NONE]) hn rfl
-  refine ⟨k, a', b', fun no => ?_, ?_, ?_, fun hl => ⟨he', ?_, ?_⟩⟩
+  refine ⟨k, a', b', fun no => ?_, ?_, ?_, he', hlw, ?_⟩
   rotate_left 3
-  · rw [hW, ← hn1v hl]; scalar_tac
   · -- the code
-    replace hn1v := hn1v hl
     have hS : certcheck_mach.OPQ_TERM_CMP_SEG.val = 2080374784 := by
       simp [certcheck_mach.OPQ_TERM_CMP_SEG]
     show k.val = _

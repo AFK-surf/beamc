@@ -92,16 +92,12 @@ theorem cohAtP_bifcmp_at_step {World : Type} {W : CutWalk.SegCalls} {ci : Usize}
     -- the other rows
     (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
     (cmp : BeamcProofs.CertCheck.TermCmpSubst.CmpAt cm (Reads.ofState (st (k + n)).m) ms)
-    (memOpen : ma ms'.epoch.val = some (Reads.ofState m'.m).mem)
-    (siaW : ∀ a A0 S0 A S,
-      certcheck_mach.resolve_all ar ms (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
-      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
-      InArena (A, S)) :
+    (memOpen : ma ms'.epoch.val = some (Reads.ofState m'.m).mem) :
     CohAtP (WalkEnv entryCsr pin.sp pin.ctx Y) Zn (Reads.ofState m'.m) hv cm ma vn npin lits
       (ar', ms') := by
   obtain ⟨⟨kc, hone, -⟩, g, hreg, hsp', hctx', ent⟩ :=
     BifCmpStep.bifcmp_step_prem I hsp0 gw hstp hk hc hop st ev k n run hfun hfs a hctx hsp inv
   exact FrameKeptBridge.cohAtP_bifcmp_producer_row s choices stp h hstp hk co fa sia nnv nobad hone g
-    hrow hz hreg fits ent low al hY hctx' hsp' hret hargs h3 hin hW hL keep swf cmp memOpen siaW
+    hrow hz hreg fits ent low al hY hctx' hsp' hret hargs h3 hin hW hL keep swf cmp memOpen
 
 end BeamcProofs.CertCheck.BifCmpStepRow

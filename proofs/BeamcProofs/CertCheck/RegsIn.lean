@@ -260,12 +260,12 @@ theorem rebuild_keys {ar ar' : Arena} {st st' : MState} {memo : Slice (U32 × U3
       try dsimp only at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
-      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      · split at h
+        · stok h
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         split at h
         · stok h
-        split at h
-        · stok h
-        iterate 8 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        iterate 9 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨_, _, -, h⟩ := bind2 h
         stok h
       · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h

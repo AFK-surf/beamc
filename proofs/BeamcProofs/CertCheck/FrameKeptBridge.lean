@@ -209,10 +209,7 @@ theorem cohAtP_bifcmp_producer_row {m m' : BeamcProofs.Sim.MachEv.State W}
     -- the other rows
     (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
     (cmp : BeamcProofs.CertCheck.TermCmpSubst.CmpAt cm (Reads.ofState m.m) st)
-    (memOpen : ma st'.epoch.val = some (Reads.ofState m'.m).mem)
-    (siaW : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
-      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
-      InArena (A, S)) :
+    (memOpen : ma st'.epoch.val = some (Reads.ofState m'.m).mem) :
     CohAtP (WalkEnv entryCsr spE ctxE Y) Zn (Reads.ofState m'.m) hv cm ma vn pin lits (ar', st') := by
   obtain ⟨w₁, row⟩ := row_of_rowSat hrow rfl
   obtain ⟨a, A0, S0, S1, hr, hw⟩ := bifcmp_inv h hstp hk nobad
@@ -221,7 +218,7 @@ theorem cohAtP_bifcmp_producer_row {m m' : BeamcProofs.Sim.MachEv.State W}
     (BeamcProofs.CertCheck.RegsIn.ks_resolveAll (fun _ => True) (Reads.ofState m.m) hr).1
   have hle := hle_of_offset fits (by rw [← hreg]; exact hsp) ent low
   refine cohAtP_bifcmp_producer s choices stp h hstp hk c fa sia nnv nobad hone g row hY hctx hsp
-    hret hargs h3 hin hW hL keep swf cmp ?_ memOpen siaW
+    hret hargs h3 hin hW hL keep swf cmp ?_ memOpen
   intro a' A' S' A S carry hr' hw' hcar
   rw [hr] at hr'
   have e := Result.ok_injective hr'
