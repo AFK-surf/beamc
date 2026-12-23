@@ -168,10 +168,8 @@ structure CutCtx (World : Type) where
   litAddr : Nat → Option (BitVec 64)
 
 /-- **The linked program's facts the cut walk does not check** (`CUTCTX-LINK`, owner V5): the
-compiled function's defining module is the cut's module. The BIF-key half is stated where the
-machine call is related to its segment barrier, `Hop.bifKey` (`CutInvStep`); it has no certified
-consumer on the cut route yet (Route A's `tail_bif_direct` reads the keys through
-`ProgFits.bifOfKey`, INST-BIFKEY). -/
+compiled function's defining module is the cut's module. The BIF-key half is a fact of the barrier
+step, row BIF-KEY (V5, CUT-P-STEP-SRC). -/
 structure CutCtx.LinkOk (X : CutCtx World) : Prop where
   modm : X.prog.modAtom X.func = X.m
   /-- **BOOT-LITERAL's link half** (owner LV, given by the composition, `Top/CutCtxOf`): the literal

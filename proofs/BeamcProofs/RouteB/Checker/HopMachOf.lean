@@ -324,7 +324,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st k'.1)) ∧
       ∀ pin, TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y → TgtPc (P.X g) (P.W g) pin ci (R.T.st k'.1) y' by
     obtain ⟨⟨mac, stay, one, bnd⟩, quiet, view, tgt⟩ := key
-    refine hop_of_hopMach hi fa' (fun pin _ => tgt pin) ⟨fun _ => ?_, fun _ => quiet, ?_⟩
+    refine hop_of_hopMach hi fa' (fun pin _ => tgt pin) ⟨fun _ => ?_, fun _ => quiet⟩
     · refine ⟨stp, hstp, sia, swf, nnv, P.arch.spReg, P.arch.ctxReg, G.nw ci hs _ stp hstp,
         G.free pi ci ar0 w0 (i + 1) y' psT lits hA hT' hy', fun entryCsr pin tp _ E ρ φ co we => ?_, fun _ => cmp, ?_⟩
       · have h := eff mac stay one bnd entryCsr pin tp E ρ φ co we
@@ -332,11 +332,6 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         exact h
       · rw [eA, eP]
         exact view
-    · intro stp' op imm args roots h hk'
-      rw [hstp] at h
-      cases h
-      rw [hk'] at hk
-      exact hk.elim
   by_cases he : k.2 = R.E k.1
   swap
   · -- an empty step: the machine stays

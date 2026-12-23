@@ -8,7 +8,7 @@ import BeamcProofs.CertCheck.FrameCoh
 
 `StepHop` (`CutChecked.lean`) asks, for a target step from `Inv` at `(c, π, i)`, a listed path the
 step follows on the machine's arm and, for every accepted run of it, a `Hop` (`CutInvStep.lean`) for
-walk step `i`. Everything `Hop` asks but the BIF key is asked of a **silent** step (`y'` running).
+walk step `i`. Everything `Hop` asks is asked of a **silent** step (`y'` running).
 
 A silent iteration is a write step (`Float` without a failure, `Stutter`, `Join`; `iter_run_kind`)
 and does exactly `apply_writes` of its step (`silent_writes`). So a collection, the `B_BIFCMP`
@@ -31,8 +31,7 @@ What is still owed is `HopMach`, the machine half of one silent step:
   of any other step it asks nothing;
 * `vle`: the machine's heap view only grows (VIEW-PIN, STORE-REGION, owner RC);
 * `quiet`: the hop is a run of machine steps at no runtime call that keep the `ctx.heap_limit` word
-  (`HopZones.QuietStep`; `limit_kept`, K2), which gives the zones and the `ctx` address;
-* `bifKey` (V5, `CUTCTX-LINK`): of a barrier step, not a silent one.
+  (`HopZones.QuietStep`; `limit_kept`, K2), which gives the zones and the `ctx` address.
 
 and `HopSel`, the path half (P4): the path the step follows, on the machine's arm (`OnArm`,
 `CutArmSel.onArm_select`), no cut point before its end, and the machine position (`TgtSel`; a call
@@ -174,13 +173,6 @@ structure HopMach (X : CutCtx World) (W : SegCalls) (ci : Std.Usize)
     (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt).Le
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
   quiet : y'.2.2.2.2 = true → ∃ k tr, BeamcProofs.Top.RelSeg (QuietStep X) σt k tr σt'
-  bifKey : ∀ (stp : opt_verify.seg.SymStep)
-    (op : Std.U32) (imm : alloc.vec.Vec Std.U64) (args : alloc.vec.Vec Std.U32) roots,
-    s.steps.val[y.2.2.1.step.val]? = some stp → stp.kind = .Barrier op imm args roots →
-    op = certcheck_mach.path_check.B_CALL_BIF →
-    X.tbl.calleeAt X.prog σt.func σt.m.pc = some (.thunk .bifDirect) →
-    ∃ ma fa : Std.U64, imm.val = [ma, fa] ∧
-      X.prog.bifOfKey (X.arch.arg σt.m 1).toNat = some (ma.val, fa.val, args.val.length)
 
 /-- **`Hop` from the machine half of the step** (WALK-COH): a silent step's writes carry the coherent
 valuation (`cohAtP_write'`), over the same zones and with every pin kept. -/
@@ -196,7 +188,7 @@ theorem hop_of_hopMach {X : CutCtx World} {W : SegCalls} {ci : Std.Usize}
     (m : HopMach X W ci cm σt σt' s y y') :
     Hop X W ci σt σt' Zn lits psT cm ma s choices y y' := by
   have hrun := BeamcProofs.RouteB.Checker.Walk.iter_running h
-  refine ⟨fun hr => ?_, fun vn npin entryCsr pin P hP hW hr tp c z => ?_, fun hr => ?_, tgt, m.bifKey⟩
+  refine ⟨fun hr => ?_, fun vn npin entryCsr pin P hP hW hr tp c z => ?_, fun hr => ?_, tgt⟩
   · obtain ⟨stp, hstp, -, swf, -, _, _, -, -, -, -, vle⟩ := m.silent hr
     refine ⟨stp, hstp, swf, fun cond th el hk => ?_, vle⟩
     obtain ⟨ar, st, cur, ev, run⟩ := y
