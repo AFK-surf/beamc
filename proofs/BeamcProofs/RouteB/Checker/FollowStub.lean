@@ -145,8 +145,9 @@ theorem stubOps_run (τ : Traj (edgeW P mabi) s0) : StubOps τ := by
     have hi : InLen τ.len i := hin.le (Nat.le_of_lt hlt)
     have so : StubOps (upto τ i hi) := fun m' hm' hs' =>
       ih m' (Nat.lt_of_le_of_lt (hm' i rfl) hlt) (hi.le (hm' i rfl)) hs'
+    have run : (τ.st i).outcome = .running := running_of_step (τ := τ) (hin.le hlt)
     have falls := fallsSo R0 S ulens hne hX hcert b O (upto τ i hi) so (inLen_upto i)
-      (running_of_step (hin.le hlt)) (sb := sb) h.2.1
+      run (sb := sb) h.2.1
     exact O.inside τ i m sb hin h (branch_out (τ := upto τ i hi) (inLen_upto i) so h.2.1) falls
 
 /-! ## Every run -/
