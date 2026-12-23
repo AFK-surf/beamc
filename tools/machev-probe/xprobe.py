@@ -2,7 +2,9 @@
 Every x-entry the runtime enters through beamrt_call_xentry: the machine state at the entry's
 first instruction, checked against the mechanically decidable clauses of BootEnteredCore /
 ExportBoot.entered_* (proofs/BeamcProofs/Sim/MachToIsa/BootEntered.lean, Top/Boot.lean)."""
-import gdb, json, os, struct, re, collections
+import gdb, json, os, struct, re, collections, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from statics import static_at  # noqa: E402  (beamrt's statics)
 OUT = open(os.environ.get("XPROBE_OUT", "xentry.jsonl"), "w")
 MASK = (1 << 64) - 1
 # ProcessCtx offsets and the stack guard as Lean has them (rows.json, RowExport.lean: abiReal).
@@ -402,20 +404,6 @@ class Entry(gdb.Breakpoint):
         return False
 
 TABLES = ("ets_by_tid", "ets_by_name", "ets_by_owner", "pterm")
-
-STATICS = {}
-
-def static_at(path, size):
-    """The address of beamrt's static `path` (mangled, after the crate's name): one symbol, of the type's size."""
-    if path not in STATICS:
-        import subprocess
-        exe = gdb.current_progspace().filename
-        hits = [l.split() for l in subprocess.run(["nm", "-S", exe], capture_output=True, text=True).stdout.splitlines()
-                if l.endswith("6beamrt" + path)]
-        if len(hits) != 1 or len(hits[0]) != 4 or int(hits[0][1], 16) != size:
-            raise RuntimeError("static %s of %d bytes: the image has %s" % (path, size, hits))
-        STATICS[path] = int(gdb.parse_and_eval("&'%s'" % hits[0][3]).cast(gdb.lookup_type("long")))
-    return STATICS[path]
 
 def tables():
     """The entries in each map of the ETS registry and in the persistent_term snapshot (layout.py)."""

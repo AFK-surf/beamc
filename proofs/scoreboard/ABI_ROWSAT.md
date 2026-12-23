@@ -52,7 +52,7 @@ Scope clauses used below (not gaps of a row, recorded once):
     only while an exit is pending, excluded by `NO-EXIT-SIGNAL`). Old words were relocated by the
     suspend's collection before the fetch; a later collection in the same resume (a system task
     `Collect` a `garbage_collect/1,2` request queued, run at `scheduler.rs:2336`; a literal sweep,
-    unreachable in a certified image) moves old and new words alike, which Yield (`collects`) allows.
+    asked for when a `persistent_term` value the process has borrowed is replaced or erased) moves old and new words alike, which Yield (`collects`) allows.
     The fetch's process requests (`process_request.rs`: `process_info`, `group_leader`,
     `suspend_process` / `resume_process`, `garbage_collect`, `is_process_alive`) read this process
     or change fields outside the ctx, stack and heap words (world), except the collection above.

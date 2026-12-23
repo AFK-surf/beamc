@@ -4,6 +4,7 @@ one JSON line per call with the registers, ProcessCtx words and stack top before
 import collections, gdb, json, os, re, struct, traceback, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import keycanon  # noqa: E402  (map keys as values, `ks.Nodup`; no gdb, unit-tested)
+from statics import static_at  # noqa: E402  (beamrt's statics)
 import cmpval  # noqa: E402  (C29: BifCmp operands as values, compareTerm / exactEq; no gdb, unit-tested)
 # C15 decodes bignums up to the 65535-limb limit (~1.26M decimal digits)
 if hasattr(sys, "set_int_max_str_digits"):
@@ -1203,6 +1204,53 @@ def c28_chain(tail_addr):
         cur = rd64(cur + LAYOUT["mbuf_next"])
     return None
 
+def pterm_tails(ctx):
+    """[kind, address of the storage's `tail` word] of every persistent_term slab the process may hold
+    a borrowed term of (`pterm.rs` `borrowable`): none before it has borrowed one; then the slabs of
+    the current snapshot whose key or value lies in the slab itself ("pterm"), and those retired since
+    the generation it recorded ("pterm-retired"). None when a part is unreadable, or a thread is
+    changing the store or the retired slabs at this stop (what it took out may be in neither)."""
+    b = rd(ctx + LAYOUT["literal_borrower"], 1)
+    if b is None or b[0] > 1:
+        return None
+    if not b[0]:
+        return []
+    sto = static_at(LAYOUT["pterm_sym"], LAYOUT["pterm_bytes"])
+    ret = static_at(LAYOUT["pterm_retired_sym"], LAYOUT["pterm_retired_static_bytes"])
+    if rd(sto + LAYOUT["pterm_writer"], 4) != bytes(4) or rd(ret + LAYOUT["pterm_retired_lock"], 4) != bytes(4):
+        return None
+    seen, snap = rd64(ctx + LAYOUT["literal_generation"]), rd64(sto + LAYOUT["pterm_ptr"])
+    if seen is None or not snap:
+        return None
+    n, entries = rd64(snap + LAYOUT["pterm_slots_len"]), rd64(snap + LAYOUT["pterm_len"])
+    sz = LAYOUT["pterm_slot_bytes"]
+    if n is None or n > C28_MAX:
+        return None
+    t = rd(rd64(snap + LAYOUT["pterm_slots_ptr"]), n * sz) if n else b""
+    if t is None:
+        return None
+    tags = t[LAYOUT["pterm_slot_tag"]::sz]
+    arcs = [("pterm", struct.unpack_from("<Q", t, i * sz + LAYOUT["pterm_slot_slab"])[0]) for i, tag in enumerate(tags) if tag < 2]
+    if len(arcs) != entries or any(tag > 2 for tag in tags):
+        return None
+    m, sz = rd64(ret + LAYOUT["pterm_retired_len"]), LAYOUT["pterm_retired_bytes"]
+    if m is None or m > C28_MAX:
+        return None
+    t = rd(rd64(ret + LAYOUT["pterm_retired_ptr"]), m * sz) if m else b""
+    if t is None:
+        return None
+    word = lambda i, k: struct.unpack_from("<Q", t, i * sz + LAYOUT[k])[0]
+    arcs += [("pterm-retired", word(i, "pterm_retired_slab")) for i in range(m) if word(i, "pterm_retired_gen_of") > seen]
+    out = []
+    for kind, a in arcs:
+        slab = a + LAYOUT["pterm_arc_data"]
+        key, value, lo, hi = [rd64(slab + LAYOUT["pslab_" + k]) for k in ("key", "value", "lo", "hi")]
+        if None in (key, value, lo, hi):
+            return None
+        if any(w & 3 in (1, 2) and lo <= w & ~3 < hi for w in (key, value)):
+            out.append([kind, slab + LAYOUT["pslab_tail"]])
+    return out
+
 def mbox_frag_tails(ctx):
     """The `frags` slot address of every queued message (`MsgQueue::visit_messages`: both lanes
     from their head nodes, skipping THE_NON_VALUE markers); None when unreadable."""
@@ -1280,23 +1328,24 @@ def nc_view(ctx, hp):
     tails = [("frags", ctx + LAYOUT["frags"]), ("overflow", ctx + LAYOUT["overflow"])]
     sv = c28_vec(ctx + LAYOUT["survivors_ptr"], ctx + LAYOUT["survivors_len"])
     mt = mbox_frag_tails(ctx)
+    pt = pterm_tails(ctx)
     heap_mso = c28_vec(ctx + LAYOUT["mso_ptr"], ctx + LAYOUT["mso_len"])
     old_mso = c28_vec(ctx + LAYOUT["old_mso_ptr"], ctx + LAYOUT["old_mso_len"])
-    if sv is None or mt is None or heap_mso is None or old_mso is None:
+    if sv is None or mt is None or heap_mso is None or old_mso is None or pt is None:
         return None
     # survivors is a Vec<HeapFrag>: each element is one fragment's `tail` word
     sp = rd64(ctx + LAYOUT["survivors_ptr"])
-    tails += [("survivor", sp + 8 * i) for i in range(len(sv))] + [("message", t) for t in mt]
+    tails += [("survivor", sp + 8 * i) for i in range(len(sv))] + [("message", t) for t in mt] + pt
     mso = heap_mso + old_mso
     # where the MSO entries came from (check.py reports it: which paths a run reached)
-    v["mso_src"] = {"heap": len(heap_mso), "old": len(old_mso), "chunk": 0, "chunk_many": 0}
+    v["mso_src"] = {"heap": len(heap_mso), "old": len(old_mso), "chunk": 0, "pterm": 0, "chunk_many": 0}
     for kind, t in tails:
         ch = c28_chain(t)
         if ch is None:
             return None
         v["ranges"] += [[kind, a, n] for a, n in ch[0]]
         mso += ch[1]
-        v["mso_src"]["chunk"] += len(ch[1])
+        v["mso_src"]["pterm" if kind.startswith("pterm") else "chunk"] += len(ch[1])
         v["mso_src"]["chunk_many"] += ch[2]
     rcs = {}
     for e in mso:
@@ -1365,33 +1414,35 @@ def lit_words(rg):
 
 def off_chunks(ctx):
     """`proc.off`'s blocks as the runtime lists them (gc.rs apart assertion, as C28's walk): the
-    old block, the chunks of `frags`, `overflow`, every `survivors` fragment and every queued
-    message's fragment, [kind, lo, hi]; None when any part is unreadable."""
+    old block, the chunks of `frags`, `overflow`, every `survivors` fragment, every queued message's
+    fragment and every persistent_term slab it may have borrowed from, [kind, lo, hi, first and last word readable]; None when any part is unreadable."""
     if LAYOUT is None or "mbox_nodes_ptr" not in LAYOUT:
         return None
+    ends = lambda lo, hi: hi <= lo or (rd64(lo) is not None and rd64(hi - 8) is not None)
     out = []
     hb = heap_bounds(ctx)
     if hb is None:
         return None
     if hb[1] is not None:
-        out.append(["old", hb[1][0], hb[1][1]])
+        out.append(["old", hb[1][0], hb[1][1], ends(*hb[1])])
     sv = c28_vec(ctx + LAYOUT["survivors_ptr"], ctx + LAYOUT["survivors_len"])
     mt = mbox_frag_tails(ctx)
-    if sv is None or mt is None:
+    pt = pterm_tails(ctx)
+    if sv is None or mt is None or pt is None:
         return None
     sp = rd64(ctx + LAYOUT["survivors_ptr"])
     tails = [("frags", ctx + LAYOUT["frags"]), ("overflow", ctx + LAYOUT["overflow"])] + \
-        [("survivor", sp + 8 * i) for i in range(len(sv))] + [("message", t) for t in mt]
+        [("survivor", sp + 8 * i) for i in range(len(sv))] + [("message", t) for t in mt] + pt
     for kind, t in tails:
         ch = c28_chain(t)
         if ch is None:
             return None
-        out += [[kind, lo, lo + n] for lo, n in ch[0] if n]
+        out += [[kind, lo, lo + n, ends(lo, lo + n)] for lo, n in ch[0] if n]
     return out
 
 # C31 (U-RT-SEPARATED, `RowSat`'s BinsInMem / BinsSeparated): the off-heap binaries the process
 # reaches, as the runtime lists them (the MSO walk of C28: `heap.mso`, `heap.old_mso` and every
-# fragment chunk's `CompactFragMso`), each [rc, data, used, static, header readable, payload's
+# fragment and persistent_term chunk's `CompactFragMso`), each [rc, data, used, static, header readable, payload's
 # first and last byte readable]; `static`: the payload lies inside the executable's own mapping
 # (`EXE_MAP`), which only `RcBinary::from_static` (an embedded file, `prim_file` static_binary)
 # makes. None when the walk could not be read.
@@ -1414,11 +1465,12 @@ def bins_state(ctx):
     old_mso = c28_vec(ctx + LAYOUT["old_mso_ptr"], ctx + LAYOUT["old_mso_len"])
     sv = c28_vec(ctx + LAYOUT["survivors_ptr"], ctx + LAYOUT["survivors_len"])
     mt = mbox_frag_tails(ctx)
-    if heap_mso is None or old_mso is None or sv is None or mt is None:
+    pt = pterm_tails(ctx)
+    if heap_mso is None or old_mso is None or sv is None or mt is None or pt is None:
         return None
     mso = heap_mso + old_mso
     sp = rd64(ctx + LAYOUT["survivors_ptr"])
-    for t in [ctx + LAYOUT["frags"], ctx + LAYOUT["overflow"]] + [sp + 8 * i for i in range(len(sv))] + mt:
+    for t in [ctx + LAYOUT["frags"], ctx + LAYOUT["overflow"]] + [sp + 8 * i for i in range(len(sv))] + mt + [t for _, t in pt]:
         ch = c28_chain(t)
         if ch is None:
             return None

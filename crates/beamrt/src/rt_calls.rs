@@ -399,8 +399,9 @@ pub(crate) fn call<const N: usize>(p: &mut Process, thunk: *const (), args: [u64
 }
 
 /// How many things another thread has begun and ended (`rt_calls::tests::while_another_sends`), and which of them
-/// it did while the last thunk ran: begun after the call was made, ended before it was back.
-pub(crate) static MEANWHILE: [std::sync::atomic::AtomicUsize; 4] = [const { std::sync::atomic::AtomicUsize::new(0) }; 4];
+/// it did while the last thunk ran: how many had begun when the call was made, how many had ended when it was back;
+/// then how many had ended when it was made, and begun when it was back.
+pub(crate) static MEANWHILE: [std::sync::atomic::AtomicUsize; 6] = [const { std::sync::atomic::AtomicUsize::new(0) }; 6];
 
 /// [`call`], and what the caller did not get back as it was.
 fn call_and_compare<const N: usize>(p: &mut Process, thunk: *const (), args: [u64; N]) -> (u64, Vec<String>) {
@@ -411,8 +412,10 @@ fn call_and_compare<const N: usize>(p: &mut Process, thunk: *const (), args: [u6
     const { assert!(N <= 4) };
     let arg = |i: usize| args.get(i).copied().unwrap_or(0);
     look(0, 2);
+    look(1, 4);
     let result = unsafe { call_thunk(p.ctx_ptr(), thunk, arg(0), arg(1), arg(2), arg(3)) };
     look(1, 3);
+    look(0, 5);
     let mut broken = std::mem::take(&mut *BROKEN.lock().unwrap());
     broken.extend(HeapParts::now(p).overlaps(p));
     (result, broken)
