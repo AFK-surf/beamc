@@ -76,7 +76,7 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (pf : BeamcProofs.CertCheck.PendPin.PendFree ps' ps'.lits (ar2, st2))
     (al : AliveIn ar2 ps' st2.epoch)
     (zi : BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn') (hpc : pin.ctx = σt'.proc.ctxAddr)
-    (vnl : BeamcProofs.CertCheck.VnLane.VnLane vn)
+    (vnl : BeamcProofs.CertCheck.VnLane.VnLane vn) (sm : SlotMem (cm pi ar0 w0) st2 σt')
     (tpc : TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) :
     InvBody X entryCsr pin c cm ma pw W σs' σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' :=
@@ -87,7 +87,7 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
       (pendStable_walkEnvS fun _ h => h.2.2) prem) (fun x w hx => by
         by_cases hp : BeamcProofs.CertCheck.PendPin.Pend ps' x
         · exact .inl (by simp only [hp, ↓reduceIte]; rw [← keepP x hp]; exact hx)
-        · exact .inr (forced x w hp hx)), zi, ⟨hpc, vnl⟩,
+        · exact .inr (forced x w hp hx)), zi, ⟨hpc, vnl, sm⟩,
     pp.of_push (tgt_event_grow (fun _ _ _ _ _ _ _ _ _ _ h => finishBarrier_grow bgc h) h).1
       hps.1 hps.2 (fun y hy => by
       obtain ⟨_, w, -, -, hw⟩ := pp y (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hy)

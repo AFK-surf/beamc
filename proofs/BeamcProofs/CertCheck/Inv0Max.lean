@@ -59,7 +59,8 @@ theorem inv0_max (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) 
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     (lift : StartLiftOb (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k) ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ 0 cm ma pw σt)
-    (sd : StartSide (XmaxW runtime arch prog tbl) 0 ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ma σt)
+    (sd : StartSide (XmaxW runtime arch prog tbl) 0 ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr,
+        BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ cm ma σt)
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
       TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits → TgtPc (XmaxW runtime arch prog tbl) W ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ci σt y)
     (sr : BeamcProofs.CertCheck.PendFreeStart.StartReads (XmaxW runtime arch prog tbl) 0)
@@ -78,7 +79,8 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     (lift : StartLiftOb (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k) ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ 0 cm ma pw σt)
-    (sd : StartSide (XmaxW runtime arch prog tbl) 0 ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ma σt)
+    (sd : StartSide (XmaxW runtime arch prog tbl) 0 ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr,
+        BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ cm ma σt)
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
       TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits → TgtPc (XmaxW runtime arch prog tbl) W ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ci σt y)
     (sr : BeamcProofs.CertCheck.PendFreeStart.StartReads (XmaxW runtime arch prog tbl) 0)

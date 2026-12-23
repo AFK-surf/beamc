@@ -120,7 +120,7 @@ theorem inv0_start {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entr
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
     {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
     (hC : CutContract X entryCsr pin c σs σt) (R : Reads) (gcG : GcGrows)
-    (sd : StartSide X c pin ma σt) (pwAll : PairedWords X c pw)
+    (sd : StartSide X c pin cm ma σt) (pwAll : PairedWords X c pw)
     (pwT : ∀ pi ar0 w0, BeamcProofs.CertCheck.PendFreeStart.RetsTyped X.f (pw pi ar0 w0))
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
       TgtAt X pi ci ar0 w0 0 y psT lits → TgtPc X W pin ci σt y)

@@ -192,12 +192,13 @@ theorem facts_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
     (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hr0
   exact ⟨fa0, vu0, fa'⟩
 
-/-- **The target's half of `CallRuns`**, at every accepted run of the call's step, the machine back at `σt'`. -/
+/-- **The target's half of `CallRuns`**, at every accepted run of the call's step, the machine back at `σt'`; and the
+prophecy `cm` right at the slot the call opens. -/
 def TgtRuns (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm) (ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls) (π' : Nat → Nat) (i : Nat)
     (σs : State World) (σt σt' : MachEv.State World) : Prop :=
-  ∀ pi ci ar0 w0 tr, RunAt X c π' i pi ci ar0 w0 tr →
+  (∀ pi ci ar0 w0 tr, RunAt X c π' i pi ci ar0 w0 tr →
     ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits ar st cur
       step op imm args ps' ar2 st2 cur2, TgtAt X pi ci ar0 w0 i y psT lits →
     InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT →
@@ -208,7 +209,8 @@ def TgtRuns (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (
     CallTgt X entryCsr pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val] y psT ps' ar st cur step
       ar2 st2 cur2 ∧
     ∃ RR H, pw pi = pwOf X RR H ci pi ∧ H (i + 1) = MachEv.heapView X.arch X.prog σt' ∧
-      RR ar0 w0 (i + 1) = Reads.ofState (seen X W ci σt' (restart ar2 st2 cur2)).m
+      RR ar0 w0 (i + 1) = Reads.ofState (seen X W ci σt' (restart ar2 st2 cur2)).m) ∧
+  SlotOpens X c cm π' i σt'
 
 /-- **After a call of a compiled function the walk reads the machine itself** (a tail resolver alone is read
 otherwise). -/
@@ -298,13 +300,13 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
   refine ⟨by have := mem_resumes hg hp (by omega : i < p.shape.len) (.inl hk); rwa [hx.1] at this,
     leftNone_congr ln same, ?_⟩
   intro kr hret trav rest ts vs σs' back safe tb rt repr
-  have TG := tgt kr hret trav tb ts vs rt repr
+  obtain ⟨TG, opens⟩ := tgt kr hret trav tb ts vs rt repr
   obtain ⟨regs, hw, hframe, -⟩ := back
   obtain ⟨ds', one', hds, tys⟩ := rt
   obtain rfl : ds.val = ds' := dests_uniq hds
   have runs : CallRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
       (R.T.st k.1) (R.T.st kr) (fun _ σ' => σ' = σs') := by
-    refine ⟨TG, fun σ2 tr2 run2 stop2 _ => ⟨σs', rfl, ?_⟩⟩
+    refine ⟨TG, opens, fun σ2 tr2 run2 stop2 _ => ⟨σs', rfl, ?_⟩⟩
     obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run2 run stop2 stop
     intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hi hte bar hbar
     obtain ⟨fa, vu, fa2⟩ := facts_next hr hpc hs ht hi hte

@@ -96,7 +96,7 @@ theorem det_of {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs
 at the start (`StartSide`), a word for every paired result (PW-WORDS), of its type (RETS-TYPED), and the preamble's
 reads (START-NODES). -/
 structure StartFacts (R : WRun P mabi) (g c : Nat) (pin : EntryPin) (k : Nat) : Prop where
-  side : StartSide (P.X g) c pin (P.ma g k) (R.T.st k)
+  side : StartSide (P.X g) c pin (P.cm g k) (P.ma g k) (R.T.st k)
   words : PairedWords (P.X g) c (P.pw g k)
   typed : ∀ pi ar0 w0, BeamcProofs.CertCheck.PendFreeStart.RetsTyped (P.X g).f (P.pw g k pi ar0 w0)
   reads : BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c

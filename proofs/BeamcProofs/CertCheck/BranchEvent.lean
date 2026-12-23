@@ -341,10 +341,11 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     (facts : BranchFactsAt X entryCsr pin c W (cm pi ar0 w0) (ma pi ar0 w0)
         (pw pi ar0 w0) pi ci ar0 w0 σs σt y psT cc taken st2)
     (hop : BranchHop X W pin ci σt σt' y
-      (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) :
+      (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
+    (sm : SlotMem (cm pi ar0 w0) st2 σt') :
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' := by
-  obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpc, vnl⟩, hpp, ⟨hfr, hal⟩, hsrc, -⟩ := hb
+  obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpc, vnl, -⟩, hpp, ⟨hfr, hal⟩, hsrc, -⟩ := hb
   have here := hop.here
   rw [here] at hco
   unfold BranchFactsAt at facts
@@ -394,7 +395,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     rw [hep]
     intro alv ha x hx
     exact hal.mono pre alv ((BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha) x hx
-  refine ⟨Zn, vn, npin, ?_, hop.zones Zn hzi, ⟨hpc.trans hop.ctxAddr.symm, vnl⟩, hpp.keep pre fun _ _ => rfl,
+  refine ⟨Zn, vn, npin, ?_, hop.zones Zn hzi, ⟨hpc.trans hop.ctxAddr.symm, vnl, sm⟩, hpp.keep pre fun _ _ => rfl,
     ⟨pf, al'⟩, ?_, hop.tgt⟩
   · rw [hop.reads]
     refine BeamcProofs.CertCheck.Walk.CohAtP.viewMono hop.view (co.imp fun E h => ⟨h.1, ?_⟩)

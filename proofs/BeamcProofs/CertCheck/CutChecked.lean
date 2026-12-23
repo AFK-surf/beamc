@@ -329,6 +329,8 @@ def StepHop (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
       -- no cut point is passed before the path's end (SEGPROD: a cut label ends a segment)
       (i + 1 < p.shape.len → ¬ Cut k' ∧ EmptyPos X W Cut c (push π i (p.choice i)) (i + 1) k') ∧
       OnArm X entryCsr pin c π i p (T.st k.1) ∧
+      -- the run's prophecy `cm` is right at a slot the step opens
+      SlotOpens X c (cm k0) (push π i (p.choice i)) i (T.st k'.1) ∧
       ∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
         ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
           y psT lits y',
@@ -373,6 +375,8 @@ def StepSrc (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
           certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev' =
             ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
           BeamcProofs.CertCheck.Walk.Facts ar2 →
+          (BeamcProofs.CertCheck.CmpProphecyRun.slotOf st2 ≠ BeamcProofs.CertCheck.CmpProphecyRun.slotOf y.2.1 →
+            SlotMem (cm k0 pi ar0 w0) st2 (T.st k'.1)) →
           InvBody X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs' (T.st k'.1) pi ci ar0 w0
             (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')) ∧
       (¬ i + 1 < p.shape.len →
@@ -401,7 +405,7 @@ theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths
     (src : StepSrc X mabi T B Cut E W cm ma pw paths Exit) :
     StepOb (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw Exit) := by
   rintro c π i σs k ev k' ⟨k0, eC, pin, htv, hat, hI, hA⟩ hex hstep
-  obtain ⟨p, hp, hext, hnc, harm, hhop⟩ := hop k0 eC pin c π i σs k ev k' htv hat hI hex hstep
+  obtain ⟨p, hp, hext, hnc, harm, opens, hhop⟩ := hop k0 eC pin c π i σs k ev k' htv hat hI hex hstep
   obtain ⟨σs', evs, her, hsrc, hnext, hend⟩ := src k0 eC pin c π i σs k ev k' p htv hat hI hp hext harm hA hstep
   refine ⟨p, hp, hext, σs', evs, her, hsrc, ?_⟩
   by_cases hlt : i + 1 < p.shape.len
@@ -412,7 +416,7 @@ theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths
     have hm : T.astep B E k ev k' := hstep
     refine ⟨k0, eC, pin, ?_, (hnc hlt).2, inv_step hI' gcG pfI
       (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi fa _ => hhop pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi fa)
-      sil evt, hA'⟩
+      sil opens evt, hA'⟩
     rcases hm with hm | ⟨kr, hr, rfl, -⟩
     · exact .hop htv hm (hnc hlt).1
     · exact .call htv hr (hnc hlt).1

@@ -438,6 +438,12 @@ abbrev CutEnvV (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
     (psT : certcheck_mach.path_check.P) : WEnv → Prop :=
   CutEnv X entryCsr pin ma (ViewFacts X.f Zn npin y.1 y.2.1) y psT
 
+/-- **The memory prophecy is right at the walk's slot** (SLOT-MEM-SAME, CMPMEM-PROPHECY): `cm`'s entry at the epoch and
+the number of writes of `st` is the machine's memory. -/
+def SlotMem (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (st : certcheck_mach.MState)
+    (σt : BeamcProofs.Sim.MachEv.State World) : Prop :=
+  cm st.epoch.val st.mem.val.length = some σt.m.mem
+
 /-- **`Inv`'s conclusion at one walk state** `y` (record `psT`) of path `pi`, with the literals the
 record holds (`psT.lits`: those the branches taken so far gave, less the ones a collection dropped; the
 start contract's own are empty on an accepted certificate, `check_mach_listed` refuses facts):
@@ -446,7 +452,8 @@ the run's prophecies `cm pi ar0 w0` / `ma pi ar0 w0` of path `pi` from the start
 (b) 12-19 14:03; the value meaning `vn` and the node pins `npin` per hop), the pending paired results pinned to the run's prophecy words `(pw pi ar0 w0).word` (`PendPinned`,
 BAR-RES-REPR, LV / P1), no state node or literal reaching a pending result (`PendFree`, LV; P1's
 `PendOK` at a collection) and none alive (`AliveIn`), the zones the machine's (`ZonesIn`) and the pinned `ctx` word its `ctx`
-address, the src side reading the same `vn`, whose lane tags are the values' own (`VnLane`, P1), and the machine position (`TgtPc`, last). -/
+address, the src side reading the same `vn`, whose lane tags are the values' own (`VnLane`, P1), the prophecy `cm` right
+at the state's own slot (`SlotMem`), and the machine position (`TgtPc`, last). -/
 abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
     (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
@@ -462,7 +469,7 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi ar0 w0) (ma pi ar0 w0) vn npin psT.lits
       (y.1, y.2.1) ∧
     BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn ∧
-    (pin.ctx = σt.proc.ctxAddr ∧ BeamcProofs.CertCheck.VnLane.VnLane vn) ∧
+    (pin.ctx = σt.proc.ctxAddr ∧ BeamcProofs.CertCheck.VnLane.VnLane vn ∧ SlotMem (cm pi ar0 w0) y.2.1 σt) ∧
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin ∧
     (BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) ∧
       BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch) ∧

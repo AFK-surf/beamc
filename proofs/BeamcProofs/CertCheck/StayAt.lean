@@ -48,6 +48,8 @@ structure StayRuns (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entr
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) → Facts ar2 → (∀ a b d e, ev ≠ .Barrier a b d e) →
     StayTgt X entryCsr pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ev ar2 st2 cur2
+  /-- The prophecy `cm` is right at a slot the step opens. -/
+  opens : SlotOpens X c cm π' i σt'
 
 /-- **`Inv` after a step at which the source stays**, before the listed path's last step. -/
 theorem inv_stay (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World} (lk : X.LinkOk)
@@ -60,11 +62,12 @@ theorem inv_stay (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCt
     (runs : StayRuns X entryCsr pin c cm ma pw W (push π i (p.choice i)) i σs σt σt') :
     Inv X entryCsr pin cm ma pw W c (push π i (p.choice i)) (i + 1) σs σt' := by
   refine inv_step (inv_congr hI fun j hj => by unfold push; rw [if_neg (by omega)]) gcG
-    (BeamcProofs.CertCheck.PendFreeIter.pendFree_iter X) runs.hop (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => rfl) ?_
-  intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa
+    (BeamcProofs.CertCheck.PendFreeIter.pendFree_iter X) runs.hop (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => rfl)
+    runs.opens ?_
+  intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa sm
   have e := eventPrem_stay R0 gcG hP hp hext hsrc hr hpc hs ht hb hi hte fa
     (runs.event pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa)
   exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail lk lf
-    BeamcProofs.CertCheck.BootShape.termLane e.br e.op e.gc e.bar
+    BeamcProofs.CertCheck.BootShape.termLane sm e.br e.op e.gc e.bar
 
 end BeamcProofs.CertCheck.CallMove

@@ -227,6 +227,8 @@ structure CallRuns (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entr
       ar2 st2 cur2 ∧
     ∃ RR H, pw pi = pwOf X RR H ci pi ∧ H (i + 1) = BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt' ∧
       RR ar0 w0 (i + 1) = Reads.ofState (seen X W ci σt' (restart ar2 st2 cur2)).m
+  /-- The prophecy `cm` is right at the slot the call opens. -/
+  opens : SlotOpens X c cm π' i σt'
   ret : ∀ (σ1 : State World) (tr1 : BeamcProofs.Spec.Trace),
     ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 → AtBarrier X.f X.base σ1 → ProcKeep σs σ1 →
     ∃ σ', Q σ1 σ' ∧
