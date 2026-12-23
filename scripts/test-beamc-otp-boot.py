@@ -73,7 +73,7 @@ def main():
                     [beamc, *flags, "--emit", "exe", "--entry", "init:boot/1",
                      "--keep-boot", boot, "--keep-module", "otp_boot_hello",
                      "--boot-arg", "-noshell", "--boot-arg", "-run", "--boot-arg", "otp_boot_hello",
-                     "--boot-arg", "main", "--cache-dir", scratch / "cas",
+                     "--boot-arg", "main", "--cache-dir", corpus.cas_dir(scratch),
                      "-o", out, scratch / "otp_boot_hello.beam", *beams],
                     cwd=ROOT, check=True, timeout=900, stdout=subprocess.DEVNULL,
                 )

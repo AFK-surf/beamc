@@ -1040,16 +1040,18 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       }
       ctl.send('kill');
       await ctl.expect('killed');
-      const started = Date.now();
-      let now = await stats();
-      while (now.tcp !== base && Date.now() - started < 3000) {
-        await sleep(20);
-        now = await stats();
-      }
       // workerd cannot close a socket in the middle of a TLS handshake: close() neither
       // settles nor closes it, and the request's end frees it (README, TCP).
       const kept = platform.closesDuringTls === false;
-      if (!kept) check(now.tcp === base, `after the port was killed: ${now.tcp} connections open, ${base} before`);
+      if (!kept) {
+        const started = Date.now();
+        let now = await stats();
+        while (now.tcp !== base && Date.now() - started < 3000) {
+          await sleep(20);
+          now = await stats();
+        }
+        check(now.tcp === base, `after the port was killed: ${now.tcp} connections open, ${base} before`);
+      }
       ctl.send('go');
       await ctl.expect('net-abort:ok');
       await exitsWith(reactor, 0);

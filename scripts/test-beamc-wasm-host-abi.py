@@ -56,7 +56,7 @@ def main():
             return subprocess.run(
                 [host / "beamc", "--target", target, "--emit", "exe", "--entry", entry,
                  "--runtime", corpus.runtime_archive(target_dir, target, "release"),
-                 "--cache-dir", scratch / "cas", "-o", output, beam],
+                 "--cache-dir", corpus.cas_dir(scratch), "-o", output, beam],
                 cwd=ROOT, env={**env, **(extra_env or {})}, timeout=300,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )

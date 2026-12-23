@@ -59,7 +59,7 @@ def main():
         def link(flags, runtime, output, env=None):
             subprocess.run([host / "beamc", *flags, "--emit", "exe", "--tree-shake",
                             "--entry", "out_of_memory:main/0", "--runtime", runtime,
-                            "--cache-dir", scratch / "cas", "-o", output, *program],
+                            "--cache-dir", corpus.cas_dir(scratch), "-o", output, *program],
                            cwd=ROOT, check=True, timeout=300, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, env={**os.environ, **(env or {})})
 

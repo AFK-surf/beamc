@@ -71,7 +71,7 @@ def main():
         subprocess.run([beamc, "--emit", "exe", "--entry", "init:boot/1", "--keep-boot", boot,
                         "--keep-module", "e2e_onl_main", "--keep-module", "e2e_onl_nif",
                         "--boot-arg", "-noshell", "--runtime", runtime,
-                        "--cache-dir", scratch / "cas", "-o", exe,
+                        "--cache-dir", corpus.cas_dir(scratch), "-o", exe,
                         scratch / "e2e_onl_main.beam", scratch / "e2e_onl_nif.beam", *beams],
                        check=True)
         release = subprocess.run([erl, "-noshell", "-eval", 'io:format("~n~s~n", [erlang:system_info(otp_release)]), halt().'],

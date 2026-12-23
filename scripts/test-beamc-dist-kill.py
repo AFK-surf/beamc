@@ -80,7 +80,7 @@ def main():
         exe = scratch / "e2e_dist_kill"
         subprocess.run([beamc, "--emit", "exe", "--entry", "init:boot/1", "--keep-boot", boot,
                         "--keep-module", "e2e_dist_kill", "--boot-arg", "-noshell",
-                        "--runtime", runtime, "--cache-dir", scratch / "cas", "-o", exe,
+                        "--runtime", runtime, "--cache-dir", corpus.cas_dir(scratch), "-o", exe,
                         scratch / "e2e_dist_kill.beam", *beams], check=True)
         # The mixed pairings compare against OTP 29.1.2's own behaviour; with another OTP they
         # are skipped, and the skip is printed, never passed silently.

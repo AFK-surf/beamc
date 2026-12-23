@@ -79,7 +79,7 @@ def main():
                 subprocess.run(
                     [host / "beamc", *flags, "--emit", "exe", "--tree-shake",
                      "--entry", f"stderr_io:{function}/0", "--runtime", runtime,
-                     "--cache-dir", scratch / "cas", "-o", out, beam, *stdlib, *extra],
+                     "--cache-dir", corpus.cas_dir(scratch), "-o", out, beam, *stdlib, *extra],
                     cwd=ROOT, check=True, timeout=600, stdout=subprocess.DEVNULL,
                 )
                 command = [out] if target == "host" else [

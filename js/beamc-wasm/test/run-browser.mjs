@@ -95,6 +95,10 @@ try {
       const ok = main.ok && worker.ok;
       if (!ok) allOk = false;
       console.log(JSON.stringify({ browser: browserName, version, ok, page: main, worker }));
+    } catch (error) {
+      allOk = false;
+      console.error(`[${browserName}] ${error}`);
+      console.log(JSON.stringify({ browser: browserName, version: browser?.version() ?? null, ok: false, error: String(error) }));
     } finally {
       await browser?.close();
     }

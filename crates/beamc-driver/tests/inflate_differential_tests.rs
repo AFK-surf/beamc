@@ -35,40 +35,57 @@ impl Rng {
     }
 }
 
-/// The zlib stream at the start of `bytes`: its length and its output (Adler-32 checked).
-fn stream_at(bytes: &[u8]) -> Option<(usize, Vec<u8>)> {
-    let [cmf, flg] = *bytes.first_chunk()?;
-    if cmf & 0x0f != 8
-        || cmf >> 4 > 7
-        || (u32::from(cmf) * 256 + u32::from(flg)) % 31 != 0
-        || flg & 0x20 != 0
-    {
-        return None;
+/// Reusable `miniz_oxide` scanner state so false zlib header hits avoid reallocating the
+/// decompressor and output buffer on every candidate offset.
+struct StreamScanner {
+    decomp: DecompressorOxide,
+    buf: Vec<u8>,
+}
+
+impl StreamScanner {
+    fn new() -> Self {
+        Self {
+            decomp: DecompressorOxide::new(),
+            buf: vec![0u8; 1 << 12],
+        }
     }
-    let flags = inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER
-        | inflate_flags::TINFL_FLAG_COMPUTE_ADLER32
-        | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
-    let mut size = 1 << 12;
-    loop {
-        let mut out = vec![0u8; size];
-        let (status, used, written) =
-            decompress(&mut DecompressorOxide::new(), bytes, &mut out, 0, flags);
-        match status {
-            TINFLStatus::Done => {
-                out.truncate(written);
-                return Some((used, out));
+
+    /// The zlib stream at the start of `bytes`: its length and its output (Adler-32 checked).
+    fn stream_at(&mut self, bytes: &[u8]) -> Option<(usize, Vec<u8>)> {
+        let [cmf, flg] = *bytes.first_chunk()?;
+        if cmf & 0x0f != 8
+            || cmf >> 4 > 7
+            || (u32::from(cmf) * 256 + u32::from(flg)) % 31 != 0
+            || flg & 0x20 != 0
+        {
+            return None;
+        }
+        let flags = inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER
+            | inflate_flags::TINFL_FLAG_COMPUTE_ADLER32
+            | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+        let mut size = self.buf.len().max(1 << 12);
+        loop {
+            if self.buf.len() < size {
+                self.buf.resize(size, 0);
             }
-            TINFLStatus::HasMoreOutput if size < 1 << 28 => size *= 8,
-            _ => return None,
+            self.decomp.init();
+            let (status, used, written) =
+                decompress(&mut self.decomp, bytes, &mut self.buf[..size], 0, flags);
+            match status {
+                TINFLStatus::Done => return Some((used, self.buf[..written].to_vec())),
+                TINFLStatus::HasMoreOutput if size < 1 << 28 => size *= 8,
+                _ => return None,
+            }
         }
     }
 }
 
 /// Every zlib stream in `bytes`, in order. A false header match cannot pass the Adler-32.
 fn streams(bytes: &[u8]) -> Vec<(&[u8], Vec<u8>)> {
+    let mut scanner = StreamScanner::new();
     let (mut at, mut found) = (0, Vec::new());
     while at < bytes.len() {
-        match stream_at(&bytes[at..]) {
+        match scanner.stream_at(&bytes[at..]) {
             Some((used, out)) => {
                 found.push((&bytes[at..at + used], out));
                 at += used;
@@ -140,7 +157,7 @@ fn damage(rng: &mut Rng, stream: &[u8], len: usize, tally: &mut BTreeMap<&'stati
     }
 }
 
-fn check_image(name: &str, bytes: &[u8]) -> BTreeMap<&'static str, usize> {
+fn check_image(name: &str, bytes: &[u8]) -> (BTreeMap<&'static str, usize>, String) {
     let found = streams(bytes);
     let (mut types, mut raw) = (BTreeMap::new(), 0);
     let mut rng = Rng(0x1951_1950_dead_beef);
@@ -153,12 +170,12 @@ fn check_image(name: &str, bytes: &[u8]) -> BTreeMap<&'static str, usize> {
             damage(&mut rng, stream, out.len(), &mut tally);
         }
     }
-    println!(
+    let summary = format!(
         "{name}: {} streams {types:?}, {} bytes -> {raw}; damaged (inputs, core accepts, a site accepts) {tally:?}",
         found.len(),
         found.iter().map(|(s, _)| s.len()).sum::<usize>(),
     );
-    types
+    (types, summary)
 }
 
 /// The object the driver writes for a program of every repository fixture that compiles (OTP
@@ -177,18 +194,37 @@ fn beamrt_decodes_every_written_stream_as_the_core_decoder_does() {
         })
         .collect();
     let refs: Vec<&[u8]> = raws.iter().map(Vec::as_slice).collect();
-    for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
-        let mut p = beamc_driver::compile_beams(&refs, target, false).expect("build");
-        let x = beamc_driver::entry_xentry_symbol(&p, "e2e_f2", "main", 0).expect("entry");
-        beamc_driver::append_entry_glue(&mut p, &x, 0).expect("glue");
-        let obj = beamc_driver::write_object(&p).expect("object");
-        println!("{target:?}: {} modules, line table (packed, delta) {:?}, stack maps (packed, compact, deflated) {:?}", refs.len(), objtab::pcln_mode_of(&obj), objtab::mode_of(&obj));
-        assert!(objtab::pcln_mode_of(&obj).0, "{target:?}: line table not packed");
-        assert!(objtab::mode_of(&obj).2, "{target:?}: stack maps not deflated");
-        let types = check_image(&format!("{target:?}"), &obj);
-        // a lower bound on the total only (the kinds of table are not told apart): finding none, or
-        // hardly any (a changed header, say), must not pass
-        assert!(types.values().sum::<usize>() >= 4, "{target:?}: too few streams found: {types:?}");
+    let targets = [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64];
+    let reports: Vec<String> = std::thread::scope(|s| {
+        let handles: Vec<_> = targets
+            .into_iter()
+            .map(|target| {
+                let refs = &refs;
+                s.spawn(move || {
+                    let mut p = beamc_driver::compile_beams(refs, target, false).expect("build");
+                    let x = beamc_driver::entry_xentry_symbol(&p, "e2e_f2", "main", 0).expect("entry");
+                    beamc_driver::append_entry_glue(&mut p, &x, 0).expect("glue");
+                    let obj = beamc_driver::write_object(&p).expect("object");
+                    let header = format!(
+                        "{target:?}: {} modules, line table (packed, delta) {:?}, stack maps (packed, compact, deflated) {:?}",
+                        refs.len(),
+                        objtab::pcln_mode_of(&obj),
+                        objtab::mode_of(&obj),
+                    );
+                    assert!(objtab::pcln_mode_of(&obj).0, "{target:?}: line table not packed");
+                    assert!(objtab::mode_of(&obj).2, "{target:?}: stack maps not deflated");
+                    let (types, summary) = check_image(&format!("{target:?}"), &obj);
+                    // a lower bound on the total only (the kinds of table are not told apart): finding none, or
+                    // hardly any (a changed header, say), must not pass
+                    assert!(types.values().sum::<usize>() >= 4, "{target:?}: too few streams found: {types:?}");
+                    format!("{header}\n{summary}")
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().expect("target check thread")).collect()
+    });
+    for report in reports {
+        println!("{report}");
     }
 }
 
@@ -198,7 +234,8 @@ fn beamrt_decodes_an_executables_streams_as_the_core_decoder_does() {
         eprintln!("BEAMC_INFLATE_IMAGE not set: no executable compared");
         return;
     };
-    let types = check_image(&path.to_string_lossy(), &std::fs::read(&path).unwrap());
+    let (types, summary) = check_image(&path.to_string_lossy(), &std::fs::read(&path).unwrap());
+    println!("{summary}");
     assert!(!types.is_empty(), "no zlib stream in the image");
 }
 

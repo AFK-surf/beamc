@@ -730,6 +730,7 @@ jobs:
         if: steps.wasm-paths.outputs.skip != 'true'
         env:
           CARGO_PROFILE_RELEASE_LTO: off
+          BEAMC_CAS_DIR: ${{ runner.temp }}/wasm-cas
         run: |
           logs="$RUNNER_TEMP/wasm-gates"
           mkdir -p "$logs"

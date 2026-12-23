@@ -119,7 +119,7 @@ def main():
         def link(beams, entry, target, output):
             out = run([host / "beamc", "--target", target, "--emit", "exe", "--entry", entry,
                        "--runtime", corpus.runtime_archive(target_dir, target, "release"),
-                       "--cache-dir", scratch / "cas", "-o", output, *beams], env=env)
+                       "--cache-dir", corpus.cas_dir(scratch), "-o", output, *beams], env=env)
             return out.stderr.decode()
 
         def wasm(target, file, *guest_args, extra_env=None):
@@ -216,7 +216,7 @@ def main():
         machine = {"x86_64": "x86_64", "amd64": "x86_64", "arm64": "aarch64", "aarch64": "aarch64"}[
             platform.machine().lower()]
         native_target = f"{'macos' if sys.platform == 'darwin' else sys.platform.rstrip('0123456789')}-{machine}"
-        out = run([host / "beamc", "--target", native_target, "--emit", "obj", "--cache-dir", scratch / "cas",
+        out = run([host / "beamc", "--target", native_target, "--emit", "obj", "--cache-dir", corpus.cas_dir(scratch),
                    "-o", scratch / "crypto_outside.o", scratch / "crypto_outside.beam"], env=env)
         assert "crypto subset" not in out.stderr.decode(), out.stderr
         print(f"ok {native_target} links the same module without the Wasm crypto note")
