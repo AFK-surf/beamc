@@ -31,7 +31,7 @@ variable {World : Type} {P : WProg World}
 def AbsorbedAt (P : WProg World) (st : Nat → MachEv.State World) (g i : Nat) : Prop :=
   ∀ (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize), (st i).func = g →
     (st i).m.pc = ca.pos.val → ca.r = .Ok (.Goto q) →
-    ca.pA.steps.val.length = ca.pB.steps.val.length → LP (P.W g).mf ca.pB.label_pos →
+    ca.pA.steps.val.length = ca.pB.steps.val.length → CallOk (P.W g).p0 ca →
     ((st (i + 1)).func = g ∧ (st (i + 1)).m.pc = q.val) ∨ UnwindJump P (st i)
 
 /-- **One absorbed op's step** along the run `st` in function `g`. -/
@@ -40,12 +40,12 @@ def AbsorbedStep (P : WProg World) (st : Nat → MachEv.State World) (g : Nat) :
 
 /-- **Over the absorbed ops the run comes to where they lead**, or to an unwinding jump. -/
 theorem reach_call {st : Nat → MachEv.State World} {g : Nat} (step : AbsorbedStep P st g)
-    {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms x y) :
+    {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
     ∀ k, (st k).func = g → (st k).m.pc = x.1 →
       (∃ i, k ≤ i ∧ (st i).func = g ∧ (st i).m.pc = y.1) ∨ ∃ i, k ≤ i ∧ UnwindJump P (st i) := by
   induction a with
   | refl x => exact fun k hf hp => .inl ⟨k, Nat.le_refl k, hf, hp⟩
-  | goto ca hx hr np lp rest ih =>
+  | goto ca hx hr np lp nc rest ih =>
     intro k hf hp
     subst hx
     rcases step k ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu
@@ -85,18 +85,21 @@ theorem jcc_none_stuck {mabi : MachEv.Abi} {s s' : MachEv.State World} {tr : Bea
 
 /-- **`AbsorbedAt` where the run steps** (a finite run too): `Label` and `Jmp` go where the producer goes on; a folded
 check goes on when it is not taken and is an unwinding jump when it is; no other op but a
-resolver's `CmpRI` and `CallInd` is absorbed (`goto_op`). `indirect`: the function's `CallInd`s come back at the
-next op (each is the last op of a resolver's call, so its target is `beamc_xret`); `folded`: no
-segment pushed a step at a folded check. -/
+resolver's `CmpRI` and `CallInd` is absorbed (`goto_op`). `indirect`: an absorbed `CallInd` comes back at the
+next op (it is the last op of a resolver's call, so its target is `beamc_xret`); `folded`: no
+segment pushed a step at a folded check. Both from the producer's table: `AbsorbedOf`. -/
 theorem absorbedAt_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
     {τ : BeamcProofs.Top.Traj (BeamcProofs.RouteB.Checker.CutWholeRuns.edgeW P mabi) s0} {g : Nat}
     {i : Nat} (hin : BeamcProofs.Top.InLen τ.len (i + 1)) (hfn : P.prog.funcs[g]? = some (P.W g).mf.ops.val)
     (below : LabelsBelow (P.W g).mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val)
-    (indirect : ∀ reg n, (τ.st i).func = g → opOf P (τ.st i) = some (.CallInd reg n) →
+    (indirect : ∀ (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize) reg n,
+      (τ.st i).func = g → (τ.st i).m.pc = ca.pos.val → ca.r = .Ok (.Goto q) → CallOk (P.W g).p0 ca →
+      ca.op = .CallInd reg n →
       (τ.st (i + 1)).func = g ∧ (τ.st (i + 1)).m.pc = (τ.st i).m.pc + 1)
     (folded : ∀ (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize) c l,
       (τ.st i).func = g → (τ.st i).m.pc = ca.pos.val → ca.r = .Ok (.Goto q) →
-      ca.pA.steps.val.length = ca.pB.steps.val.length → ca.op = .Jcc c l → ¬ Produced P (τ.st i)) :
+      ca.pA.steps.val.length = ca.pB.steps.val.length → CallOk (P.W g).p0 ca → ca.op = .Jcc c l →
+      ¬ Produced P (τ.st i)) :
     AbsorbedAt P τ.st g i := by
   intro ca q hf hp hr np lp
   have hst := τ.step i hin
@@ -107,7 +110,7 @@ theorem absorbedAt_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
     left
     rw [e]
     exact ⟨hf, rfl⟩
-  · obtain ⟨-, e, -⟩ := absorb_jmp_step ca hr hl (labelPosOK_of_lp lp below l) uniq hfn' hst hop
+  · obtain ⟨-, e, -⟩ := absorb_jmp_step ca hr hl (labelPosOK_of_lp lp.pb.1 below l) uniq hfn' hst hop
     left
     rw [e]
     exact ⟨hf, rfl⟩
@@ -125,9 +128,8 @@ theorem absorbedAt_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
         rw [e]
         exact ⟨hf, by simp [MState.adv, hp, hq]⟩
       | true =>
-        exact .inr (.inl ⟨l, hop, folded ca q _ l hf hp hr np hl, hcond⟩)
-  · rw [hl] at hop
-    obtain ⟨h1, h2⟩ := indirect reg n hf hop
+        exact .inr (.inl ⟨l, hop, folded ca q _ l hf hp hr np lp hl, hcond⟩)
+  · obtain ⟨h1, h2⟩ := indirect ca q reg n hf hp hr lp hl
     exact .inl ⟨h1, by rw [h2, hp, callInd_goto ca hr hl]⟩
   · rw [hl] at hop
     obtain ⟨-, e⟩ := BeamcProofs.RouteB.E2.step_cmpRI hop hst
@@ -140,11 +142,14 @@ theorem absorbedStep_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
     {τ : BeamcProofs.Top.Traj (BeamcProofs.RouteB.Checker.CutWholeRuns.edgeW P mabi) s0} {g : Nat}
     (hinf : τ.len = none) (hfn : P.prog.funcs[g]? = some (P.W g).mf.ops.val)
     (below : LabelsBelow (P.W g).mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val)
-    (indirect : ∀ i reg n, (τ.st i).func = g → opOf P (τ.st i) = some (.CallInd reg n) →
+    (indirect : ∀ i (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize) reg n,
+      (τ.st i).func = g → (τ.st i).m.pc = ca.pos.val → ca.r = .Ok (.Goto q) → CallOk (P.W g).p0 ca →
+      ca.op = .CallInd reg n →
       (τ.st (i + 1)).func = g ∧ (τ.st (i + 1)).m.pc = (τ.st i).m.pc + 1)
     (folded : ∀ i (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize) c l,
       (τ.st i).func = g → (τ.st i).m.pc = ca.pos.val → ca.r = .Ok (.Goto q) →
-      ca.pA.steps.val.length = ca.pB.steps.val.length → ca.op = .Jcc c l → ¬ Produced P (τ.st i)) :
+      ca.pA.steps.val.length = ca.pB.steps.val.length → CallOk (P.W g).p0 ca → ca.op = .Jcc c l →
+      ¬ Produced P (τ.st i)) :
     AbsorbedStep P τ.st g := fun i =>
   absorbedAt_of (by rw [hinf]; intro n hn; cases hn) hfn below uniq (indirect i) (folded i)
 

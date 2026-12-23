@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.CutFrame
 import BeamcProofs.Top.CutCtxOf
 import BeamcProofs.RouteB.Checker.CutBootNative
 
@@ -121,7 +122,8 @@ theorem bootContract_cutCtxOf
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step E.runtime E.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ e eC pin, CutContract (cutCtxOf E p t g d) eC pin e
-      (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 := by
+        (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 ∧
+      ∀ W, BeamcProofs.CertCheck.CutFrame.CutFrame (cutCtxOf E p t g d) W pin e s0 := by
   have hl := hd.listed
   have hc : E.arch.cArgs = BeamcProofs.CertCheck.CutArgLoc.regArgs .LinuxX86_64 := by
     rw [harch]; rfl
@@ -139,9 +141,10 @@ theorem bootContract_cutCtxOf
       rw [hhi, harch]; decide
     · show E.arch.raPush ≤ 8
       rw [harch]; decide
-  obtain ⟨e, -, -, eC, pin, h⟩ := bootContract_ctx (X := cutCtxOf E p t g d) hl rfl init
+  obtain ⟨e, -, -, ⟨l, hl', h0⟩, eC, pin, ⟨hsp, hctx⟩, h⟩ := bootContract_ctx (X := cutCtxOf E p t g d) hl rfl init
     (fcLink_cutCtxOf hd E p t hfc) (entryAbiCtx_cutCtxOf hd E p t ver fits hc) boot hbc safe hrg
-  exact ⟨e, eC, pin, h⟩
+  exact ⟨e, eC, pin, h, fun W => BeamcProofs.CertCheck.CutFrame.cutFrame_entry hl' h0
+    (init.2.2.2.2.2.2.2.1.trans hctx.symm) hsp.symm init.2.2.2.2.1⟩
 
 /-- **Rule 12 at `X_g`** (x86-64): the boot state of function `g` enters `X_g`'s entry cut
 (`bootContract_cutCtxOf`, on a walk trace `T` that is at `s0` at `k`). -/
@@ -167,8 +170,8 @@ theorem bootAt_cutCtxOf
       (State.initial ⟨fc.modAtom, fc.base⟩ process args))
     {T : MTrace (cutCtxOf E p t g d) BeamcProofs.Sim.F0.AbiWitness.abiReal} {B : Nat → Prop} {Cut : Nat × Nat → Prop}
     {Ep : Nat → Nat} {W : SegCalls}
-    {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {k : Nat × Nat} (hT : T.st k.1 = s0)
     -- the run is at a cut point there
     (he0 : Cut k)
@@ -176,7 +179,7 @@ theorem bootAt_cutCtxOf
     (ahead : AheadX (cutCtxOf E p t g d) (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0) :
     ∃ x, RelI (cutChecked (cutCtxOf E p t g d) BeamcProofs.Sim.F0.AbiWitness.abiReal paths M
       cutRank T B Cut Ep W cm ma pw Exit) x (State.initial ⟨fc.modAtom, fc.base⟩ process args) k := by
-  obtain ⟨e, eC, pin, h⟩ := bootContract_cutCtxOf hd E p t harch ver fits init hfc boot safe
+  obtain ⟨e, eC, pin, h, -⟩ := bootContract_cutCtxOf hd E p t harch ver fits init hfc boot safe
   refine ⟨.atCut e, ?_⟩
   show _ ∧ ∃ entryCsr pin, CutContract (cutCtxOf E p t g d) entryCsr pin e _ (T.st k.1) ∧
     AheadX (cutCtxOf E p t g d) _ (T.st k.1)

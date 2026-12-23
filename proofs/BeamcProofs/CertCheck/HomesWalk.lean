@@ -4,13 +4,14 @@ import BeamcProofs.CertCheck.SlotAddrNoVal
 import BeamcProofs.CertCheck.CutEndLabel
 
 /-!
-# The CSR homes along the target walk (`CSR-HOME-STABLE` / `SLOT-ADDR-NOVAL` wiring, LV)
+# The CSR homes and the stack window along the target walk (`CSR-HOME-STABLE` / `SLOT-ADDR-NOVAL` wiring, LV)
 
 `csr_homes` is set once, at the path start (`csr_home_nodes`), and every later move of the target
 walk keeps it: a `Step` (`Step.homes`), `apply_writes` (only registers, memory and flags), a
 collection (`gcState` keeps it, `ApplyGcSpec`), `new_epoch`, `finish_barrier` and `tgt_event`.
 
-* `walkRun_homes`: a `WalkRun` keeps `csr_homes` from its start to every state it passes;
+* `walkRun_fixed`: a `WalkRun` keeps `csr_homes`, `stack_lo` and `stack_hi` (`fixedPart`) from its start to every
+  state it passes (`walkRun_homes`, `walkRun_window`);
 * `homesInv_run`: with `walkRun_grow`, P3's `HomesSp.HomesInv` at the run's start holds at every
   state the run passes (running, or a stop the path accepts);
 * `homesStable_run` / `addrNoVal_run`: at such a state without overflow, `GcPremPin`'s
@@ -31,12 +32,17 @@ open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Live
 open BeamcProofs.CertCheck.YoungBelowHeap0 (newEpoch_shape)
 
-theorem step_homes {a b : Arena × MState} (h : Step a b) : b.2.csr_homes = a.2.csr_homes :=
-  BeamcProofs.CertCheck.ApplyGcMem.Step.homes h
+/-- What the walk never changes in the state after a path's start: the CSR home slots and the stack window. -/
+abbrev fixedPart (st : MState) : alloc.vec.Vec (U32 × U32) × Std.I64 × Std.I64 :=
+  (st.csr_homes, st.stack_lo, st.stack_hi)
+
+theorem step_fixed {a b : Arena × MState} (h : Step a b) : fixedPart b.2 = fixedPart a.2 :=
+  have rs := h.2.2.2.2.2
+  Prod.ext rs.2.2.2.2.2.2.2.2.2.2.1 (Prod.ext rs.1 rs.2.1)
 
 /-- `reg_set` changes only the register table. -/
-theorem regSet_homes {st st' : MState} {r x : U32} (h : certcheck_mach.reg_set st r x = ok st') :
-    st'.csr_homes = st.csr_homes := by
+theorem regSet_fixed {st st' : MState} {r x : U32} (h : certcheck_mach.reg_set st r x = ok st') :
+    fixedPart st' = fixedPart st := by
   unfold certcheck_mach.reg_set at h
   obtain ⟨i, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   try dsimp only at h
@@ -51,23 +57,31 @@ theorem regSet_homes {st st' : MState} {r x : U32} (h : certcheck_mach.reg_set s
   · obtain ⟨w, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     rw [← Result.ok_injective h]
 
-/-- `new_epoch` keeps the homes. -/
-theorem newEpoch_homes {st st' : MState} (h : certcheck_mach.new_epoch st = ok st') :
-    st'.csr_homes = st.csr_homes := by
+/-- A move keeps the CSR home slots. -/
+theorem step_homes {a b : Arena × MState} (h : Step a b) : b.2.csr_homes = a.2.csr_homes :=
+  congrArg Prod.fst (step_fixed h)
+
+/-- `reg_set` keeps the CSR home slots. -/
+theorem regSet_homes {st st' : MState} {r x : U32} (h : certcheck_mach.reg_set st r x = ok st') :
+    st'.csr_homes = st.csr_homes := congrArg Prod.fst (regSet_fixed h)
+
+/-- `new_epoch` keeps the fixed part. -/
+theorem newEpoch_fixed {st st' : MState} (h : certcheck_mach.new_epoch st = ok st') :
+    fixedPart st' = fixedPart st := by
   unfold certcheck_mach.new_epoch at h
   peel_bind h
   peel_bind h
   ok_inj h
   rw [← h]
 
-/-- Loop 1 of `apply_writes` keeps the homes. -/
-theorem loop1_homes {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc.vec.Vec U32}
+/-- Loop 1 of `apply_writes` keeps the fixed part. -/
+theorem loop1_fixed {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc.vec.Vec U32}
     {ok1 : Bool} (h : certcheck_mach.apply_writes_loop1 st1 ws vals addrs ok1 0#usize = ok st2) :
-    st2.csr_homes = st1.csr_homes := by
+    fixedPart st2 = fixedPart st1 := by
   unfold certcheck_mach.apply_writes_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun x : MState × Usize => x.1.csr_homes = st1.csr_homes)
-    (fun st => st.csr_homes = st1.csr_homes) ?cont ?done _ _ rfl h
+    (fun x : MState × Usize => fixedPart x.1 = fixedPart st1)
+    (fun st => fixedPart st = fixedPart st1) ?cont ?done _ _ rfl h
   case done =>
     rintro ⟨st, i⟩ y hinv hb
     unfold certcheck_mach.apply_writes_loop1.body at hb
@@ -92,14 +106,14 @@ theorem loop1_homes {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc
         obtain ⟨i2, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
         ok_inj hb
         subst hb
-        show st3.csr_homes = _
+        show fixedPart st3 = _
         rw [← hinv]
         cases hloc : w.loc with
         | Reg rr =>
           rw [hloc] at hst3
           simp only at hst3
           obtain ⟨x, -, hst3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst3
-          exact regSet_homes hst3
+          exact regSet_fixed hst3
         | Mem an wd =>
           rw [hloc] at hst3
           simp only at hst3
@@ -119,44 +133,44 @@ theorem loop1_homes {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc
       · ok_inj hb
     · ok_inj hb
 
-/-- `apply_writes` keeps the homes. -/
-theorem applyWrites_homes (R : BeamcProofs.SsaSym.W.Reads) {ar ar' : Arena} {st st' : MState}
+/-- `apply_writes` keeps the fixed part. -/
+theorem applyWrites_fixed (R : BeamcProofs.SsaSym.W.Reads) {ar ar' : Arena} {st st' : MState}
     {ws : Slice SegWrite} {b : Bool} (h : certcheck_mach.apply_writes ar st ws = ok (b, ar', st')) :
-    st'.csr_homes = st.csr_homes := by
+    fixedPart st' = fixedPart st := by
   unfold certcheck_mach.apply_writes at h
   obtain ⟨⟨ar1, st1, vals, addrs, ok1⟩, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨st2, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq] at e
   obtain ⟨-, -, rfl⟩ := e
-  have e1 : st1.csr_homes = st.csr_homes :=
-    step_homes (a := (ar, st)) (b := (ar1, st1)) (BeamcProofs.CertCheck.ApplyWrites.loop0_sstep R h0).1
-  exact (loop1_homes h1).trans e1
+  have e1 : fixedPart st1 = fixedPart st :=
+    step_fixed (a := (ar, st)) (b := (ar1, st1)) (BeamcProofs.CertCheck.ApplyWrites.loop0_sstep R h0).1
+  exact (loop1_fixed h1).trans e1
 
-/-- An accepted collection keeps the homes (`gcState`). -/
-theorem applyGc_homes (R : BeamcProofs.SsaSym.W.Reads) {ar arF : Arena} {st stF : MState}
+/-- An accepted collection keeps the fixed part (`gcState`). -/
+theorem applyGc_fixed (R : BeamcProofs.SsaSym.W.Reads) {ar arF : Arena} {st stF : MState}
     {roots kept : Slice opt_verify.seg.Loc} {room : U32} {en : Bool}
     (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF)) :
-    stF.csr_homes = st.csr_homes := by
+    fixedPart stF = fixedPart st := by
   obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, -, -, hst2, -, ch, -, -, -, -,
     -, -, -, -, -, -, -, hfin⟩ :=
     BeamcProofs.CertCheck.ApplyGcSpec.apply_gc_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h
-  have eh1 : st1.csr_homes = st.csr_homes := step_homes (a := (ar, st)) (b := (ar1, st1)) ch.1
+  have eh1 : fixedPart st1 = fixedPart st := step_fixed (a := (ar, st)) (b := (ar1, st1)) ch.1
   subst hst2
   rcases hfin with ⟨rfl, rfl⟩ | ⟨-, -, i6, st4, hg, -, rfl⟩
   · exact eh1
-  · have e4 := step_homes (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).1
+  · have e4 := step_fixed (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).1
     exact e4.trans eh1
 
-/-- `finish_barrier`'s write loop keeps the homes. -/
-theorem finishBarrierLoop2_homes {ws : alloc.vec.Vec opt_verify.seg.Write}
+/-- `finish_barrier`'s write loop keeps the fixed part. -/
+theorem finishBarrierLoop2_fixed {ws : alloc.vec.Vec opt_verify.seg.Write}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState} {ok1 ok2 : Bool}
     {j : Std.Usize}
     (h : certcheck_mach.finish_barrier_loop2 ar st ws ok1 j = ok (ar', st', ok2)) :
-    st'.csr_homes = st.csr_homes := by
+    fixedPart st' = fixedPart st := by
   unfold certcheck_mach.finish_barrier_loop2 at h
-  refine BeamcProofs.Opt.Escape.loop_success _ (fun x => x.2.1.csr_homes = st.csr_homes)
-    (fun y => y.2.1.csr_homes = st.csr_homes) ?_ ?_ _ _ rfl h
+  refine BeamcProofs.Opt.Escape.loop_success _ (fun x => fixedPart x.2.1 = fixedPart st)
+    (fun y => fixedPart y.2.1 = fixedPart st) ?_ ?_ _ _ rfl h
   · rintro ⟨a, s, o, k⟩ x' hp step
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
@@ -170,12 +184,12 @@ theorem finishBarrierLoop2_homes {ws : alloc.vec.Vec opt_verify.seg.Write}
         peel_bind step as ⟨s1, o2⟩ with hm
         peel_bind step as j1
         ok_inj step; subst step
-        have g : s1.csr_homes = s.csr_homes := by
+        have g : fixedPart s1 = fixedPart s := by
           split at hm
           · peel_bind hm as s2 with hs2
             ok_inj hm
             obtain ⟨rfl, -⟩ := hm
-            exact regSet_homes hs2
+            exact regSet_fixed hs2
           · ok_inj hm
             obtain ⟨rfl, -⟩ := hm
             rfl
@@ -201,11 +215,11 @@ theorem finishBarrierLoop2_homes {ws : alloc.vec.Vec opt_verify.seg.Write}
       · ok_inj step; subst step; exact hp
     · ok_inj step; subst step; exact hp
 
-/-- A barrier's collection step (`barrier_gc_step`, `gc_boundary` or none) keeps the homes. -/
-theorem barrierGcStep_homes (R : BeamcProofs.SsaSym.W.Reads) {ar ar1 : Arena} {st st1 : MState}
+/-- A barrier's collection step (`barrier_gc_step`, `gc_boundary` or none) keeps the fixed part. -/
+theorem barrierGcStep_fixed (R : BeamcProofs.SsaSym.W.Reads) {ar ar1 : Arena} {st st1 : MState}
     {kind : opt_verify.seg.StepKind} {ws : Slice opt_verify.seg.Write} {o}
     (hbg : certcheck_mach.barrier_gc_step ar st kind ws = ok (o, ar1, st1)) :
-    st1.csr_homes = st.csr_homes := by
+    fixedPart st1 = fixedPart st := by
   unfold certcheck_mach.barrier_gc_step at hbg
   cases kind with
   | Barrier op imm args roots =>
@@ -224,7 +238,7 @@ theorem barrierGcStep_homes (R : BeamcProofs.SsaSym.W.Reads) {ar ar1 : Arena} {s
           (lits := ⟨alloc.vec.Vec.new _⟩) R hbg with
         ⟨-, -, rfl⟩ | ⟨-, -, arA, stA, -, v, T, G, Z, rfl, -, ch, -⟩
       · rfl
-      · exact step_homes (a := (ar, st)) (b := (arA, stA)) ch.1
+      · exact step_fixed (a := (ar, st)) (b := (arA, stA)) ch.1
     · obtain ⟨b1, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
       split at hbg <;>
       (have e := Result.ok_injective hbg
@@ -238,13 +252,13 @@ theorem barrierGcStep_homes (R : BeamcProofs.SsaSym.W.Reads) {ar ar1 : Arena} {s
     obtain ⟨-, -, rfl⟩ := e
     rfl
 
-/-- **`finish_barrier` keeps the homes.** -/
-theorem finishBarrier_homes (R : BeamcProofs.SsaSym.W.Reads)
+/-- **`finish_barrier` keeps the fixed part.** -/
+theorem finishBarrier_fixed (R : BeamcProofs.SsaSym.W.Reads)
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_verify.seg.Segment}
     {st st' : certcheck_mach.MState} {step : Std.U32} {results terms : Slice Std.U32}
     {cur cur' : certcheck_mach.Cursor} {b : Bool}
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (b, ar', st', cur')) :
-    st'.csr_homes = st.csr_homes := by
+    fixedPart st' = fixedPart st := by
   unfold certcheck_mach.finish_barrier at h
   peel_bind h as i
   peel_bind h as stp
@@ -259,7 +273,7 @@ theorem finishBarrier_homes (R : BeamcProofs.SsaSym.W.Reads)
     · rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
       · peel_bind h as ⟨o, ar1, st1⟩ with hg
-        have g1 := barrierGcStep_homes R hg
+        have g1 := barrierGcStep_fixed R hg
         rcases o with _ | c
         · have e := Result.ok_injective h
           simp only [Prod.mk.injEq] at e
@@ -272,30 +286,30 @@ theorem finishBarrier_homes (R : BeamcProofs.SsaSym.W.Reads)
           peel_bind h as v1
           ok_inj h
           obtain ⟨-, -, rfl, -⟩ := h
-          exact (finishBarrierLoop2_homes hl).trans ((newEpoch_homes hne).trans g1)
+          exact (finishBarrierLoop2_fixed hl).trans ((newEpoch_fixed hne).trans g1)
       · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; rfl
     · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; rfl
   · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; rfl
 
 set_option maxHeartbeats 3000000 in
-/-- **One walk iteration keeps the homes** (a collection by `applyGc_homes`; `B_BIFCMP`'s writes
+/-- **One walk iteration keeps the fixed part** (a collection by `applyGc_fixed`; `B_BIFCMP`'s writes
 and `new_epoch`; every other step along `Step` and `apply_writes`). -/
-theorem iter_homes (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
+theorem iter_fixed (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
     (choices : Slice U32) {ar ar' : Arena} {st st' : MState} {cur cur' : certcheck_mach.Cursor}
     {ev ev' : certcheck_mach.Ev} {run' : Bool} (stp : opt_verify.seg.SymStep)
     (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
       ok (ControlFlow.cont (ar', st', cur', ev', run')))
     (hstp : s.steps.val[cur.step.val]? = some stp)
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k) :
-    st'.csr_homes = st.csr_homes := by
+    fixedPart st' = fixedPart st := by
   have viaStep : ∀ {a : Arena} {t : MState}, Step (ar, st) (a, t) → a = ar' → t = st' →
-      st'.csr_homes = st.csr_homes := by
+      fixedPart st' = fixedPart st := by
     intro a t hs ea et
     subst ea et
-    exact step_homes hs
+    exact step_fixed hs
   by_cases hgc : ∃ k ro ke rm, stp.kind = .Gc k ro ke rm
   · obtain ⟨k, ro, ke, rm, hk⟩ := hgc
-    exact applyGc_homes R
+    exact applyGc_fixed R
       (BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h hstp nobad hk)
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
@@ -312,7 +326,7 @@ theorem iter_homes (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
     rw [List.getElem?_eq_getElem hlt] at e2; exact Option.some.inj e2
   rw [est] at h
   have viaWrites : ∀ {ws : Slice SegWrite}, certcheck_mach.apply_writes ar st ws = ok (true, ar', st') →
-      st'.csr_homes = st.csr_homes := fun hw => applyWrites_homes R hw
+      fixedPart st' = fixedPart st := fun hw => applyWrites_fixed R hw
   split at h
   case h_1 hk =>
     -- Float
@@ -343,7 +357,7 @@ theorem iter_homes (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
           simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
           obtain ⟨rfl, rfl, -, -, -⟩ := e
           have s1 := (substS R hs).1
-          exact (applyWrites_homes R hw).trans (step_homes s1.1)
+          exact (applyWrites_fixed R hw).trans (step_fixed s1.1)
         · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     · obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
@@ -351,7 +365,7 @@ theorem iter_homes (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
       · have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, -, -⟩ := e
-        exact applyWrites_homes R hw
+        exact applyWrites_fixed R hw
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_2 hk =>
     -- Stutter
@@ -361,7 +375,7 @@ theorem iter_homes (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
     · have e := Result.ok_injective h
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, -, -⟩ := e
-      exact applyWrites_homes R hw
+      exact applyWrites_fixed R hw
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
@@ -382,7 +396,7 @@ theorem iter_homes (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, -, -⟩ := e
         have s0 := (BeamcProofs.CertCheck.Walk.chain_resolveAll (lits := ⟨alloc.vec.Vec.new _⟩) R hr).1
-        exact (newEpoch_homes hne).trans ((applyWrites_homes R hw).trans (step_homes s0))
+        exact (newEpoch_fixed hne).trans ((applyWrites_fixed R hw).trans (step_fixed s0))
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -420,7 +434,7 @@ theorem iter_homes (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
     obtain ⟨rfl, rfl⟩ := fin
     obtain ⟨e21, t, z, rfl⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
     subst e21
-    exact step_homes (substS R hs).1.1
+    exact step_fixed (substS R hs).1.1
   case h_6 hk =>
     -- Join
     obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -429,7 +443,7 @@ theorem iter_homes (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
     · have e := Result.ok_injective h
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, -, -⟩ := e
-      exact applyWrites_homes R hw
+      exact applyWrites_fixed R hw
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_7 hk =>
     -- End
@@ -448,15 +462,15 @@ theorem iter_homes (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
     obtain ⟨e1, e2, -, -, -⟩ := e
     exact viaStep (BeamcProofs.CertCheck.Walk.chain_resolveEnd (lits := ⟨alloc.vec.Vec.new _⟩) R hr).1 e1 e2
 
-/-- **An accepted event keeps the homes** (a barrier: `finish_barrier`; every other event keeps
+/-- **An accepted event keeps the fixed part** (a barrier: `finish_barrier`; every other event keeps
 the state). -/
-theorem tgt_event_homes (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+theorem tgt_event_fixed (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {seg : opt_verify.seg.Segment} {st st2 : certcheck_mach.MState}
     {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor}
     {ev : certcheck_mach.Ev}
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur ev =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
-    st2.csr_homes = st.csr_homes := by
+    fixedPart st2 = fixedPart st := by
   unfold certcheck_mach.path_check.tgt_event at h
   cases ev with
   | Barrier step op imm args =>
@@ -495,7 +509,7 @@ theorem tgt_event_homes (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
           peel_bind h as v16
           exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).2 |> fun e => (Prod.mk.inj e).1
       rw [← est]
-      exact finishBarrier_homes R hf
+      exact finishBarrier_fixed R hf
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>
@@ -526,14 +540,14 @@ theorem tgt_event_homes (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
   | Bad x => simp only at h; ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; rfl
 
 open BeamcProofs.CertCheck.CutWalk in
-/-- **The target walk keeps the homes**: from its start to every state of the run that is running
+/-- **The target walk keeps the fixed part**: from its start to every state of the run that is running
 or whose stop the path accepts. -/
-theorem walkRun_homes (R : BeamcProofs.SsaSym.W.Reads) {s : opt_verify.seg.Segment}
+theorem walkRun_fixed (R : BeamcProofs.SsaSym.W.Reads) {s : opt_verify.seg.Segment}
     {choices : Slice Std.U32} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps : certcheck_mach.path_check.P} (h : WalkRun s choices x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
-    y.2.1.csr_homes = x0.2.1.csr_homes := by
+    fixedPart y.2.1 = fixedPart x0.2.1 := by
   induction h with
   | refl => rfl
   | @iter n y z ps hw hi ih =>
@@ -547,7 +561,7 @@ theorem walkRun_homes (R : BeamcProofs.SsaSym.W.Reads) {s : opt_verify.seg.Segme
     rcases hs : s.steps.val[cur.step.val]? with _ | stp
     · obtain ⟨-, rfl⟩ := iter_nostep hi hs
       rfl
-    · refine iter_homes R s choices stp hi hs ?_
+    · refine iter_fixed R s choices stp hi hs ?_
       intro hf k hk
       subst hk
       rcases hy with hy | hy
@@ -561,7 +575,28 @@ theorem walkRun_homes (R : BeamcProofs.SsaSym.W.Reads) {s : opt_verify.seg.Segme
       simp only at ht
       ok_inj ht
       first | exact ht.1.1 | exact ht.1
-    exact (tgt_event_homes R ht).trans (ih (.inr hb))
+    exact (tgt_event_fixed R ht).trans (ih (.inr hb))
+
+open BeamcProofs.CertCheck.CutWalk in
+/-- **The target walk keeps the CSR home slots** (`walkRun_fixed`). -/
+theorem walkRun_homes (R : BeamcProofs.SsaSym.W.Reads) {s : opt_verify.seg.Segment}
+    {choices : Slice Std.U32} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices x0 ps0 n y ps)
+    (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
+    y.2.1.csr_homes = x0.2.1.csr_homes :=
+  congrArg Prod.fst (walkRun_fixed R h hy)
+
+open BeamcProofs.CertCheck.CutWalk in
+/-- **The target walk keeps the stack window** (`walkRun_fixed`). -/
+theorem walkRun_window (R : BeamcProofs.SsaSym.W.Reads) {s : opt_verify.seg.Segment}
+    {choices : Slice Std.U32} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices x0 ps0 n y ps)
+    (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
+    y.2.1.stack_lo = x0.2.1.stack_lo ∧ y.2.1.stack_hi = x0.2.1.stack_hi :=
+  have e := congrArg Prod.snd (walkRun_fixed R h hy)
+  ⟨congrArg Prod.fst e, congrArg Prod.snd e⟩
 
 /-! ## `HomesInv` along the run, and the `Gc` premises it gives -/
 

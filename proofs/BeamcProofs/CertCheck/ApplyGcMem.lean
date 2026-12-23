@@ -154,12 +154,16 @@ theorem cohGrow_env (R : Reads) {ar ar' : Arena} {st : MState} {E : WEnv}
   · simp [BeamcProofs.CertCheck.Extend.Ex, hk]
 
 set_option maxHeartbeats 3000000 in
-/-- **An 8-byte `mem_read`'s word is the reads' memory at the address.** -/
-theorem mem_read_word (R : Reads) {ar ar1 : Arena} {st : MState} {a : U32} {wd : U8} {x1 : U32}
-    (h : certcheck_mach.mem_read ar st a wd = ok (x1, ar1)) (hne : x1 ≠ ssa_sym.sym.NONE)
-    (h8 : wd = 8#u8) :
-    ∀ {Zn} E ρ φ, Coh Zn R ar1 st E ρ φ → R.mem.read64 (ρ a.val) = ρ x1.val := by
-  intro _ E ρ φ hc
+/-- **An 8-byte `mem_read`'s word is the memory at the address**: the epoch's entry memory `M` with the state's writes,
+at a valuation of the read's arena whose regions lie apart. -/
+theorem mem_read_val {ar ar1 : Arena} {st : MState} {a : U32} {wd : U8} {x1 : U32}
+    (h : certcheck_mach.mem_read ar st a wd = ok (x1, ar1)) (hne : x1 ≠ ssa_sym.sym.NONE) (h8 : wd = 8#u8)
+    {E : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar1) E ρ) (ov : ar1.overflow = false)
+    (apart : BeamcProofs.CertCheck.Region.RegionApartE E ρ st) (mem8 : ∀ x ∈ st.mem.val, x.2.1 = 8#u8)
+    {M : BeamcProofs.Sim.Memory} (hM : E.memAt st.epoch.val = some M)
+    (facts : ∀ j (hj : j < st.mem.val.length), j < st.mem_facts.val →
+      M.read64 (ρ st.mem.val[j].1.val) = ρ st.mem.val[j].2.2.val) :
+    (BeamcProofs.RouteB.Checker.MachInv.applyWrites ρ M st.mem.val).read64 (ρ a.val) = ρ x1.val := by
   have g := mem_read_grows h
   unfold certcheck_mach.mem_read at h
   obtain ⟨bm, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -170,28 +174,36 @@ theorem mem_read_word (R : Reads) {ar ar1 : Arena} {st : MState} {a : U32} {wd :
   · okc h; exact absurd rfl hne
   obtain ⟨out, dn, hloop, h⟩ := BeamcProofs.CertCheck.Rebuild.bind2 h
   have hwd : wd.val = 1 ∨ wd.val = 2 ∨ wd.val = 4 ∨ wd.val = 8 := by subst h8; right; right; right; rfl
-  obtain ⟨M, hM, hmem⟩ := hc.hm.mem
   have sem := BeamcProofs.CertCheck.MemReadSem.mem_read_sem_w
-    (BeamcProofs.CertCheck.MemLeaf.addrVal_of_pathVal g.1 hc.pv)
-    (BeamcProofs.CertCheck.Region.regionApart_of g.1 hc.pv
-      (BeamcProofs.CertCheck.MemLeaf.addrVal_of_pathVal g.1 hc.pv) hc.region.apart) hloop hc.mem8 hwd M (hc.hm.facts.2 M hM)
+    (BeamcProofs.CertCheck.MemLeaf.addrVal_of_pathVal g.1 pv)
+    (BeamcProofs.CertCheck.Region.regionApart_of g.1 pv
+      (BeamcProofs.CertCheck.MemLeaf.addrVal_of_pathVal g.1 pv) apart) hloop mem8 hwd M facts
   split at h
   · rename_i hdn
     okc h
-    obtain ⟨-, hrd⟩ := sem.1 (by simpa using hdn) hne
-    rw [hmem]; exact hrd
+    exact (sem.1 (by simpa using hdn) hne).2
   · rename_i hdn
     obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨e, ar2, himm, h⟩ := BeamcProofs.CertCheck.Rebuild.bind2 h
     obtain ⟨-, -, hnode⟩ := BeamcProofs.CertCheck.ArenaFacts.intern_ok h
-    have hx := BeamcProofs.CertCheck.PathValBridge.w_of (hnode hc.noOvf)
+    have hx := BeamcProofs.CertCheck.PathValBridge.w_of (hnode ov)
     simp only [ofExtractedLeaf, decodeLeaf, Option.getD, ofExtracted] at hx
     have hrd := sem.2 (by simpa using hdn)
     subst h8
     have e8 : ((8#u8 : U8) : Nat) = 8 := rfl
     rw [e8] at hrd
-    rw [hmem, hc.pv.load x1.val a st.epoch M hx hM]
+    rw [pv.load x1.val a st.epoch M hx hM]
     exact hrd
+
+/-- `mem_read_val` at the walk's coherence: the word is the reads' memory at the address. -/
+theorem mem_read_word (R : Reads) {ar ar1 : Arena} {st : MState} {a : U32} {wd : U8} {x1 : U32}
+    (h : certcheck_mach.mem_read ar st a wd = ok (x1, ar1)) (hne : x1 ≠ ssa_sym.sym.NONE)
+    (h8 : wd = 8#u8) :
+    ∀ {Zn} E ρ φ, Coh Zn R ar1 st E ρ φ → R.mem.read64 (ρ a.val) = ρ x1.val := by
+  intro _ E ρ φ hc
+  obtain ⟨M, hM, hmem⟩ := hc.hm.mem
+  rw [hmem]
+  exact mem_read_val h hne h8 hc.pv hc.noOvf hc.region.apart hc.mem8 hM (hc.hm.facts.2 M hM)
 
 /-! ## Loop 0: the root slots -/
 

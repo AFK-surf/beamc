@@ -399,6 +399,47 @@ theorem gc_table {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MState}
   refine ⟨now, prev, rfl, rfl, ?_, hnow, push_val h3, rfl⟩
   rw [← hprev]; exact (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).symm
 
+/-- **No `Fresh` node is alive after a collecting `Gc` step** (`boundary_alive`): an earlier barrier's result has no
+word from there on. -/
+theorem gc_fresh_dead {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MState}
+    {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor} {k}
+    (h : certcheck_mach.path_check.tgt_event ar s st ps cur (.Gc k) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) {stp : opt_verify.seg.SymStep}
+    (hstp : s.steps.val[k.val]? = some stp) {sp rm : U32} {ro ke : alloc.vec.Vec opt_verify.seg.Loc}
+    (hk : stp.kind = .Gc sp ro ke rm) {r e : U32} {alv : alloc.vec.Vec U32}
+    (hf : ∃ f, ar2.nodes.val[r.val]? = some (.Fresh f)) (he : e.val = st2.epoch.val)
+    (ha : certcheck_mach.path_check.alive_at ps1 e = ok alv) : r ∉ alv.val := by
+  obtain ⟨ep, -, -, hep, -⟩ := BeamcProofs.CertCheck.AliveStep.gc_alive h
+  obtain ⟨nw, prev, e1, e2, hp, hnw, hal, -⟩ := gc_table h hep
+  obtain rfl := UScalar.eq_of_val_eq he
+  unfold certcheck_mach.path_check.gc_step_alive at hnw
+  peel_bind hnw as b with hb
+  have hb0 : b = false := by
+    unfold certcheck_mach.path_check.bifcmp_step at hb
+    simp only [lift, bind_ok] at hb
+    split at hb
+    · exact (Result.ok_injective hb).symm
+    obtain ⟨ss, hidx, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+    obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+    have hcv : (UScalar.cast .Usize k).val = k.val :=
+      UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    have e3 : s.steps.val[(UScalar.cast .Usize k).val]? = some stp := by rw [hcv]; exact hstp
+    have est : s.steps.val[(UScalar.cast .Usize k).val] = stp := by
+      rw [List.getElem?_eq_getElem hlt] at e3; exact Option.some.inj e3
+    rw [est, hk] at hb
+    exact (Result.ok_injective hb).symm
+  rw [hb0, if_neg (by simp)] at hnw
+  peel_bind hnw as s1 with hs1
+  have hs0 : s1.val = [] := by
+    rw [← Result.ok_injective hs1]; first | rfl | simp [Std.Array.empty]
+  intro hr
+  rw [BeamcProofs.CertCheck.AliveStep.alive_at_push hal ha] at hr
+  rcases boundaryAlive_spec hnw r hr with ⟨-, kk, hkk, -⟩ | hx
+  · obtain ⟨f, hf⟩ := hf
+    rw [e1, hkk] at hf
+    cases hf
+  · rw [hs0] at hx; cases hx
+
 /-- **ALIVE-LIVE at `B_BIFCMP`**: the new epoch's alive value nodes are the old one's. -/
 theorem aliveVal_bifcmp {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MState}
     {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor} {k}
