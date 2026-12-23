@@ -7,8 +7,8 @@
 %% {error, {port_exit, Reason}} instead of hanging.
 -module(beamc_wasm_port).
 
--export([open/1, monitor/1, command/2, grant/2, received/3, frame_cost/1, credit/1, add_credit/2, take_credit/2,
-         await_credit/2, finish/2, close/1, deadline/1, remaining/1]).
+-export([open/1, monitor/1, unmonitor/1, command/2, grant/2, received/3, frame_cost/1, credit/1, add_credit/2, take_credit/2,
+         await_credit/2, await_credit/3, ended/2, finish/2, close/1, deadline/1, remaining/1]).
 
 -define(MONITOR(Port), {?MODULE, monitor, Port}).
 -define(CREDIT(Port), {?MODULE, credit, Port}).
@@ -33,6 +33,15 @@ monitor(Port) ->
     case get(?MONITOR(Port)) of
         undefined -> put(?MONITOR(Port), erlang:monitor(port, Port));
         _ -> ok
+    end,
+    ok.
+
+%% Drops the monitor and its 'DOWN'.
+-spec unmonitor(port()) -> ok.
+unmonitor(Port) ->
+    case erase(?MONITOR(Port)) of
+        undefined -> ok;
+        Ref -> erlang:demonitor(Ref, [flush])
     end,
     ok.
 
@@ -105,17 +114,25 @@ take_credit(Port, Wanted) ->
 %% frame comes or the port ends first. Other frames stay in the mailbox.
 -spec await_credit(port(), timeout()) -> {ok, pos_integer()} | timeout | {error, term()}.
 await_credit(Port, Timeout) ->
+    await_credit(Port, Timeout, fun(Error) -> finish(Port, Error) end).
+
+%% As await_credit/2, for a caller with state of its own to drop, or whose exchange can end with
+%% more than an ERROR frame: answers Ended(Error) where await_credit/2 cleans up and answers
+%% Error. When the port ended, what the host sent before is still in the mailbox.
+-spec await_credit(port(), timeout(), fun(({error, term()}) -> Result)) ->
+          {ok, pos_integer()} | timeout | {error, term()} | Result.
+await_credit(Port, Timeout, Ended) ->
     case credit(Port) of
         0 ->
             receive
                 {Port, {data, <<?CREDIT_TO_GUEST, Bytes:32>>}} ->
                     add_credit(Port, Bytes),
-                    await_credit(Port, Timeout);
+                    await_credit(Port, Timeout, Ended);
                 %% The host gave up on the exchange: its terminal error, then its exit.
                 {Port, {data, <<?ERROR, Body/binary>>}} ->
-                    finish(Port, {error, beamc_wasm_frame:decode_error(Body)});
+                    Ended({error, beamc_wasm_frame:decode_error(Body)});
                 {'DOWN', _, port, Port, Reason} ->
-                    finish(Port, {error, {port_exit, Reason}})
+                    Ended({error, {port_exit, Reason}})
             after Timeout ->
                 timeout
             end;
@@ -123,13 +140,22 @@ await_credit(Port, Timeout) ->
             {ok, Credit}
     end.
 
+%% Why the host ended a port that takes no more frames. It may end one while this process still
+%% has credit: command/2 then says only badarg, and the reason is the ERROR frame that came
+%% before the port ended. Answers that frame's error, or Error if there is none. Ask before
+%% finish/2, which drops every message of the port.
+-spec ended(port(), {error, term()}) -> {error, term()}.
+ended(Port, Error) ->
+    receive
+        {Port, {data, <<?ERROR, Body/binary>>}} -> {error, beamc_wasm_frame:decode_error(Body)}
+    after 0 ->
+        Error
+    end.
+
 %% Drops the monitor, the credit and every message of this port, then returns Result.
 -spec finish(port(), Result) -> Result.
 finish(Port, Result) ->
-    case erase(?MONITOR(Port)) of
-        undefined -> ok;
-        Ref -> erlang:demonitor(Ref, [flush])
-    end,
+    unmonitor(Port),
     erase(?CREDIT(Port)),
     flush(Port),
     Result.
