@@ -78,7 +78,7 @@ theorem macro_at (fn : ∀ g, g < P.nfun → FnFacts P g) (hB : R.B = B P R.T.st
   · exact nj cond l h
 
 /-- **`StepW`'s `.call` / `.tail` clause, the machine's half**: at a call or tail call of the function `f` the hop is
-silent and ends at `f`'s entry, a cut point, one step after the call; there the callee's contract is its `CutContract`
+silent and ends at `f`'s entry, a cut point, one step after the call; there the callee's contract is its `CutStart`
 with a stack. `ent`: `f`'s entry cut is at op 0 (`BootAccept.checkMach_entry`). -/
 theorem enter_arm (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
     (hU : R.U = InProp P R.T.st) (h0 : (R.T.st 0).frames = [])
@@ -93,7 +93,7 @@ theorem enter_arm (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
     (ent : P.entry f.val < (P.X f.val).cert.cut.cuts.val.length ∧ cutPc (P.X f.val) (P.entry f.val) = 0) :
     ev = [] ∧ R.Cut k' ∧ (∃ i, k.1 ≤ i ∧ k'.1 = i + 1 ∧ InLen R.T.len (i + 1) ∧
         R.T.st i = movePc (R.T.st k.1) c.pos.val) ∧
-      ∀ eC pin ks σs', CutContract (P.X f.val) eC pin (P.entry f.val) σs' (R.T.st k'.1) →
+      ∀ eC pin ks σs', CutStart P f.val eC pin (P.entry f.val) σs' (R.T.st k'.1) →
         Stack ks σs' (R.T.st k'.1) → EntryCsr P mabi eC ks → Pend P R ks k'.1 →
         (wholeChecked P mabi R Stack).Contract (wc (.cut f.val (P.entry f.val))) σs' k' := by
   have opi : ∀ {i}, R.T.st i = movePc (R.T.st k.1) c.pos.val →

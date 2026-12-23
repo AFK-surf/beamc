@@ -58,11 +58,24 @@ theorem fnFacts_of {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCor
   edgeCut := hW.edgeCut
   edgePc := hW.edgePc
   cutOf := hW.cutOf
+  cutNum b r h hne := by
+    obtain ⟨hcuts, -⟩ := checkMachListed_meta hd.listed
+    rw [hX] at h ⊢
+    have hcuts : d.cert.cut.cuts.val.length ≤ 2 ^ 32 := hcuts
+    rcases BeamcProofs.CertCheck.BootAccept.find_cut_some
+        (by rw [BeamcProofs.CertCheck.SegprodTrace.vec_deref_val]; exact hcuts) h with h1 | ⟨t, ht⟩
+    · exact absurd h1 hne
+    · exact ⟨t, by rw [← BeamcProofs.CertCheck.SegprodTrace.vec_deref_val]; exact ht⟩
   cutAt := hW.cutAt
   start ci h := by
-    obtain ⟨_, -, hs⟩ := hW.start
-    obtain ⟨_, b, c0, -, -, -, h0, ha, hl⟩ := hs ci h
-    exact ⟨b, c0, h0, ha, hl⟩
+    obtain ⟨fr, hfr, hs⟩ := hW.start
+    obtain ⟨l, b, c0, hc, hb0, hb1, h0, ha, hl⟩ := hs ci h
+    refine ⟨b, c0, ?_, h0, ha, hl⟩
+    by_cases hz : l.1.val = 0
+    · rw [hb0 hz]
+      exact BeamcProofs.CertCheck.CutFrame.cutOff_entry hc hz
+    · rw [hb1 hz]
+      exact BeamcProofs.CertCheck.CutFrame.cutOff_framed hc hz hfr
   link := link
   lits := lits
   stat := stat

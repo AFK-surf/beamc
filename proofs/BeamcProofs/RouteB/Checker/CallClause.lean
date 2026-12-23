@@ -46,7 +46,7 @@ open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MachInv (wArena)
 open BeamcProofs.RouteB.Checker.MidState (movePc)
 open BeamcProofs.RouteB.Checker.StackRun
-open BeamcProofs.RouteB.Checker.TailClause (Callees)
+open BeamcProofs.RouteB.Checker.TailClause (Callees ctx_at)
 open BeamcProofs.RouteB.Checker.Walk (WState Iter)
 open BeamcProofs.RouteB.Checker.WalkPos (FnFacts)
 open BeamcProofs.RouteB.Checker.WalkReach (AbsorbedAt)
@@ -208,7 +208,9 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (Sh : P.Shared) (tr : P.TraceOk) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart)
     {row : MachEv.AbiRow} (A : CallAbi P mabi) {g : Nat} (hg : g < P.nfun)
     (T : TableOf P g) (segs : SegsOk P g) (CL : CutLabels P g) (CS : CallStat (P.X g)) {sigs : Sigs}
-    (S : EdgeStat (P.X g) sigs) (L : Callees P mabi sigs g) (no : (P.W g).arF.overflow = false)
+    (S : EdgeStat (P.X g) sigs)
+    (hri : (P.W g).p0.ri.sp.val = P.arch.spReg ∧ (P.W g).p0.ri.ctx.val = P.arch.ctxReg)
+    (L : Callees P mabi sigs g) (no : (P.W g).arF.overflow = false)
     (args0 : ∀ ci n (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci n = some cl →
       cl.pB.ri.args.val.map (·.val) = P.arch.cArgs)
     (rets0 : ∀ ci n (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci n = some cl →
@@ -295,7 +297,8 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
         exact one) (rets0 _ _ _ H.call) (tgt _ f n _ at_)
   obtain ⟨σs', evs, h1, h2, h3⟩ :=
     call_arm Sh hRB hC hU h0 hz thunk A.lay A.fc A.ck A.push A.ah A.hoff A.xr hg T CL hop he
-    (br he) hfn ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr (rs _ f n at_) (sep _ f n at_) hctx run er
+    (br he) hfn ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr (rs _ f n at_) (sep _ f n at_) hctx
+    (ctx_at hpos H.call hri) run er
     (BeamcProofs.CertCheck.TailVals.charge_erase σ1 1) pk (hstep.trans hex) safe hps hrets tyd one hlen hle repr
     (by rw [chOf_length]; exact trav) res (hrg _ hf' hfunc)
   exact ⟨f.val, σs', evs, hf', h1, h2, h3⟩

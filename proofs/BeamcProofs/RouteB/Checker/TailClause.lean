@@ -69,6 +69,17 @@ structure TailAbi (P : WProg World) (mabi : MachEv.Abi) : Prop where
   hoff : ∀ i, i < 16 → mabi.ctxOff (.xReg i) = ctxOffXRegs + 8 * i
   csrs : ∀ r ∈ P.arch.csrs, r ∈ ([3, 5, 12] : List Nat) ∧ r ≠ P.arch.retReg
 
+/-- The context register at the walk's position is the pinned word. -/
+theorem ctx_at {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Usize} {σt : MachEv.State World}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} (h : TgtPc X W pin ci σt y) {cl : Call W.mf W.sigs W.atoms}
+    (hc : W.C ci y.2.2.1.step.val = some cl) {rs rc : Nat} (hri : W.p0.ri.sp.val = rs ∧ W.p0.ri.ctx.val = rc) :
+    σt.m.regs rc = pin.ctx := by
+  obtain ⟨-, _, _, _, -, I, hc', -, hctx, -⟩ := h
+  rw [hc] at hc'
+  cases hc'
+  rw [← hri.2, ← (I.lp _ _ hc).2.ri]
+  exact hctx
+
 /-- **`StepW`'s `.tail` clause** at `StackR`. -/
 theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st)
     (hC : R.Cut = CutAt P R.T.st)
@@ -81,6 +92,7 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (T : TableOf P g) (segs : SegsOk P g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
     (CL : CutLabels P g) (lk : (P.X g).LinkOk) (lf : (P.X g).LitFacts) {sigs : Sigs} (S : EdgeStat (P.X g) sigs)
+    (hri : (P.W g).p0.ri.sp.val = P.arch.spReg ∧ (P.W g).p0.ri.ctx.val = P.arch.ctxReg)
     (L : Callees P mabi sigs g) (no : (P.W g).arF.overflow = false)
     (args0 : ∀ ci n (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci n = some cl →
       cl.pB.ri.args.val.map (·.val) = P.arch.cArgs)
@@ -141,7 +153,7 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     rw [hs']
   obtain ⟨σs', evs, h1, h2, h3⟩ :=
     tail_arm Sh hRB hC hU h0 hz thunk A.fc A.ck A.sph A.ah A.hoff hg T CL hop he (br he) hfn
-    ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr down hctx run er
+    ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr down hctx (ctx_at H.pos H.call hri) run er
     (BeamcProofs.CertCheck.TailVals.charge_erase σ1 1) pk (hstep.trans hex) safe hps hrets hlen hle repr hcsr
     (hrg _ hf' hfunc)
   exact ⟨f.val, σs', evs, hf', h1, h2, h3⟩

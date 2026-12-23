@@ -21,7 +21,8 @@ producer's. `progStat_of` proves `ProgStat` of it, from:
 Named premises, by owner: `LinkedX86` (the linked program is the selected one, `Top/MachEvInst.lean` `InstanceOf`);
 `FnOwes`, per function: `typed` (SRC-TYPED), `ver` / `fits` (the optimizer's checks), `link` / `lits` / `stat` (the
 linked program's facts), `names` (CUT-CONTRACT-NAMES), `sendT` (SEND-TYPE), `small` (fewer than `2 ^ 32 - 1` blocks
-and labels); `tie` (CUT-NRETS); `exports` (EXPORTS-NOT-BUILTIN); `hp` (the program is the lowered `ssa`), `ids`
+and labels: P4, with #2071's label check, `ERR_LABELS`); `tie` (CUT-NRETS); `exports` (EXPORTS-NOT-BUILTIN);
+`hp` (the program is the lowered `ssa`), `ids`
 (`FunctionIds`) and `wf` (`check_program`), of the source program; `pos` of `exists_data` (the program has a function);
 `hr : CalleeRow row`, of the summary row the caller names. `RunData` (`ulens`, `cm`, `ma`, `pw`) is any: the theorem
 that builds the run picks it, from the run's own states, and nothing here depends on the choice.

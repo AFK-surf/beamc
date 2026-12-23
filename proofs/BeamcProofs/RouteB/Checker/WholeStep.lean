@@ -91,12 +91,16 @@ structure FnStat (P : WProg World) (mabi : MachEv.Abi) (sigs : Sigs) (g : Nat) :
     cl.pB.ri.args.val.map (·.val) = P.arch.cArgs
   rets : ∀ ci n (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci n = some cl →
     ∃ r, cl.pB.ri.rets.val[0]? = some r ∧ r.val = P.arch.retReg ∧ r ≠ cl.pB.ri.ctx ∧ r ≠ cl.pB.ri.sp
+  /-- SP and the context register are the machine's. -/
+  ri : (P.W g).p0.ri.sp.val = P.arch.spReg ∧ (P.W g).p0.ri.ctx.val = P.arch.ctxReg
   tie : ∀ (f np nr : U32) rs, (P.W g).sigs.val[f.val]? = some (np, nr) → sigs.rets f = some rs → nr.val = rs.length
   mabi : (P.X g).mabi = mabi
   /-- Every sibling arm of a listed path is listed (rule 4). -/
   good : ∀ ci, ci < (P.X g).segs.val.length → BeamcProofs.CertCheck.TgtCover.CutGood (P.X g).segs (P.X g).cert.cut ci
   /-- The checker starts from the producer's last arena. -/
   arP : (P.X g).arP = (P.W g).arF
+  /-- Every cut has a segment. -/
+  cuts : (P.X g).cert.cut.cuts.val.length ≤ (P.X g).segs.val.length
 
 /-- The producer's nodes are in every arena of the target walk. -/
 theorem FnStat.grow {sigs : Sigs} {g : Nat} (F : FnStat P mabi sigs g) (i : Nat) :
@@ -246,16 +250,16 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
         (fun he => ⟨br he, A.next hk hl he⟩) hs.1 hs.2.1 hs.2.2 (A.own hk)
     · have hl : ¬ i + 1 < p.shape.len := Nat.not_lt.mpr hl
       exact EdgeArm.plain_edge R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared hg
-        G.table CL F.link F.lits G.edge G.fwd S.trace G.segs hop A.stubB trav ep hI hno br hp hx hl hk
+        G.table CL F.link F.lits G.ri G.edge G.fwd S.trace G.segs hop A.stubB trav ep hI hno br hp hx hl hk
         (by rw [(S.shared g hg).1]; exact A.al8) (A.sep hk hl) (A.osep hk hl) hs.1 hs.2.1
         S.ret.nr hs.2.2 (A.own hk)
   · rcases hk with hk | hk
     · exact CallClause.call_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
-        S.trace S.ret.nr S.call hg G.table G.segs CL G.call G.edge G.callees G.room G.args
+        S.trace S.ret.nr S.call hg G.table G.segs CL G.call G.edge G.ri G.callees G.room G.args
         (fun ci n cl h => (G.rets ci n cl h).imp fun _ h => ⟨h.1, h.2.1⟩) G.tie hop A.stubB trav ep hI (G.grow i)
         br hp hx hk hs (A.ctx (.inl hk)) (A.site hk) (A.callSep hk) (A.resume hk) (A.regions (.inl hk))
     · exact TailClause.tail_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
-        S.trace S.ret.nr S.tail hg G.table G.segs G.fwd CL F.link F.lits G.edge G.callees G.room G.args hop A.stubB
+        S.trace S.ret.nr S.tail hg G.table G.segs G.fwd CL F.link F.lits G.edge G.ri G.callees G.room G.args hop A.stubB
         trav ep hI hno (G.grow i) br hp hx hk A.al8 hs (A.down hk) (A.ctx (.inr hk)) (A.regions (.inr hk))
   · exact RetClause.ret_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
       S.trace S.ret (fun g hg => ⟨(S.fn g hg).table, (S.fn g hg).segs, (S.fn g hg).fwd⟩) hg CL F.link F.lits G.edge

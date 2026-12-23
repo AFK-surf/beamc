@@ -49,7 +49,7 @@ theorem edgeAt_at {l' : U32} (hel : EdgeLabel (P.W g) c l l') (hop : opOf P σt 
     EdgeAt (P.W g) c σt c.sp y := by
   refine edgeAt_of I ha hk hc ho fun l1 h1 => ?_
   obtain ⟨lo, b, hb, hbk⟩ := inCall_end I ha hk hc ho
-  obtain ⟨-, l2, _, e, _, hl, -, -, -, hcc, hne, -, -⟩ := jcc_end c ho lo hb hbk
+  obtain ⟨-, l2, _, e, _, hl, -, -, -, hcc, ⟨hne, -⟩, -, -⟩ := jcc_end c ho lo hb hbk
   have h2 : EdgeLabel (P.W g) c l l2 := by
     rcases hl with ⟨h1, h2, -⟩ | ⟨sb, h1, h2, -⟩
     · exact .inl ⟨h1, h2⟩

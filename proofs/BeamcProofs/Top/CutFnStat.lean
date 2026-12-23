@@ -58,9 +58,10 @@ theorem x86_rets : beamc_core.mach.X86_REGS.rets.val = [0#u8, 2#u8, 1#u8, 6#u8, 
 theorem x86_roles {ri : beamc_core.mach.RegInfo} {r : mach_verify.segprod.Regs}
     (hri : mach.reg_info .LinuxX86_64 = ok ri) (h : mach_verify.segprod.regs_of ri = ok r) :
     r.args.val.map (fun x : U8 => x.val) = MachEv.Arch.x86.cArgs ∧
-      ∃ r0, r.rets.val[0]? = some r0 ∧ r0.val = MachEv.Arch.x86.retReg ∧ r0 ≠ r.ctx ∧ r0 ≠ r.sp := by
+      ∃ r0, r.rets.val[0]? = some r0 ∧ r0.val = MachEv.Arch.x86.retReg ∧ r0 ≠ r.ctx ∧ r0 ≠ r.sp ∧
+        r.sp.val = MachEv.Arch.x86.spReg ∧ r.ctx.val = MachEv.Arch.x86.ctxReg := by
   obtain ⟨ha, hsp, hctx⟩ := BeamcProofs.CertCheck.SegprodGcSite.regs_of_fields h
-  refine ⟨by rw [ha]; exact BeamcProofs.CertCheck.CutArgLoc.reg_info_args hri, 0#u8, ?_, rfl, ?_, ?_⟩
+  refine ⟨by rw [ha]; exact BeamcProofs.CertCheck.CutArgLoc.reg_info_args hri, 0#u8, ?_, rfl, ?_, ?_, ?_⟩
   · simp only [mach.reg_info, BeamcCore.Mach.mach.reg_info, Result.ok.injEq] at hri
     subst hri
     unfold mach_verify.segprod.regs_of at h
@@ -84,6 +85,10 @@ theorem x86_roles {ri : beamc_core.mach.RegInfo} {r : mach_verify.segprod.Regs}
     have hv := congrArg (fun x : U8 => x.val) e
     simp only [hsp, BeamcProofs.CertCheck.SegprodGcSite.x86_regs_arch.2.1] at hv
     simp [MachEv.Arch.x86] at hv
+  · simp only [mach.reg_info, BeamcCore.Mach.mach.reg_info, Result.ok.injEq] at hri
+    subst hri
+    rw [hsp, hctx]
+    exact BeamcProofs.CertCheck.SegprodGcSite.x86_regs_arch.2
 
 /-- **`cut_abi`'s heap register on x86-64** is `Arch.x86`'s. -/
 theorem cut_abi_x86_heap {names : Slice String} {fs : U32} {np : Usize} {mask : U8}
@@ -307,7 +312,7 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
     rw [hX]
     exact hdom
   obtain ⟨ri, hri, hregs⟩ := hW.ri
-  obtain ⟨hargs, r0, hr0, hret, hctx, hsp⟩ := x86_roles hri hregs
+  obtain ⟨hargs, r0, hr0, hret, hctx, hsp, hri2⟩ := x86_roles hri hregs
   have hB : ∀ ci n (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci n = some cl →
       cl.pB.ri = (P.W g).p0.ri := fun ci n cl hc => ((hW.inv ci (hdom' ci n cl hc)).lp _ _ hc).2.ri
   exact {
@@ -333,10 +338,15 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
     room := by rw [harF]; exact room_of hd
     args := fun ci n cl hc => by rw [hB ci n cl hc, hP]; exact hargs
     rets := fun ci n cl hc => by rw [hB ci n cl hc, hP]; exact ⟨r0, hr0, hret, hctx, hsp⟩
+    ri := by rw [hP]; exact hri2
     tie := tie
     mabi := by rw [hX]; rfl
     good := by rw [hX]; exact (BeamcProofs.CertCheck.TgtCover.tgt_cover_sound (checkMach_cover hd.checked)).2
-    arP := by rw [hX, harF]; rfl }
+    arP := by rw [hX, harF]; rfl
+    cuts := by
+      obtain ⟨-, h, -⟩ := checkMachListed_meta hd.listed
+      rw [hX]
+      exact Nat.le_of_eq h.symm }
 
 end
 

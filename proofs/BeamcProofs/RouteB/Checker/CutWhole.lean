@@ -2,6 +2,7 @@ import BeamcProofs.RouteB.Checker.CutExitGlue
 import BeamcProofs.RouteB.Checker.CutDepth
 import BeamcProofs.RouteB.Checker.CutPathsOf
 import BeamcProofs.RouteB.Checker.CallContract
+import BeamcProofs.CertCheck.CutFrame
 import BeamcProofs.CertCheck.LeftAt
 import BeamcProofs.Sim.MachEvLanding
 import Mathlib.Logic.Equiv.List
@@ -17,7 +18,8 @@ stopped `Exit`). This file builds the one instance `CutPremises` takes, from the
 pieces (`X g`, G7's `Top/CutCtxOf.cutCtxOf`, and the per-function paths, `PathsOf (X g)`).
 
 **Index.** `Checked`'s cuts are `Nat`; the whole-program cut `WCut` is encoded (`Encodable`):
-* `cut g c`: cut `c` of function `g`; its contract is `CutContract (X g)` with the stack;
+* `cut g c`: cut `c` of function `g`; its contract is `CutContract (X g)` with the machine's frame there
+  (`CutStart`) and the stack;
 * `resume g c ch`: back in a caller after a call returned; `ch` are the caller's choices from cut
   `c` through the call step (inclusive). Its contract is the caller's `Inv` at index `|ch|`.
 * `left g c ch b`: the target's builtin of a tail BIF has returned into `g`'s frame, whose exit and `Ret` are left; the
@@ -748,6 +750,12 @@ def Stacked (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (ks : List (Kont World)) (σs : State World) (k : Nat × Nat) : Prop :=
   Stack ks σs (R.T.st k.1) ∧ EntryCsr P mabi eC ks ∧ Pend P R ks k.1
 
+/-- **Cut `c` of function `g` on both sides**: the cut's contract, and the machine's frame there, which is a fact of the
+run that the contract does not say and the first step of a path from the cut reads (`CutFrame.tgtPc_start`). -/
+def CutStart (P : WProg World) (g : Nat) (eC : Nat → BitVec 64) (pin : EntryPin) (c : Nat) (σs : State World)
+    (σt : MachEv.State World) : Prop :=
+  CutContract (P.X g) eC pin c σs σt ∧ BeamcProofs.CertCheck.CutFrame.CutFrame (P.X g) (P.W g) pin c σt
+
 /-- The whole-program `Contract` (`wholeChecked`'s), at the machine state `R.T.st k.1`. -/
 def WContract {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) (n : Nat)
@@ -755,7 +763,7 @@ def WContract {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
   match dec n with
   | some (.cut g c) =>
       g < P.nfun ∧ (R.Cut k ∧ ¬ R.U k.1) ∧
-        ∃ eC pin ks, CutContract (P.X g) eC pin c σs (R.T.st k.1) ∧ Stacked P mabi R Stack eC ks σs k
+        ∃ eC pin ks, CutStart P g eC pin c σs (R.T.st k.1) ∧ Stacked P mabi R Stack eC ks σs k
   | some (.resume g c ch) =>
       WCut.resume g c ch ∈ resumes P ∧
       ∃ k0 eC pin ks, R.Trav g c k0 ch.length k ∧
@@ -1050,7 +1058,7 @@ theorem startInv_whole (P : WProg World) (mabi : MachEv.Abi)
     (R : WRun P mabi) (Stack : List (Kont World) → State World → MachEv.State World → Prop)
     (hCB : ∀ x, R.Cut x → R.B x.1 ∧ x.2 ≤ R.E x.1)
     (hstart : ∀ g eC pin c σs (k : Nat × Nat), g < P.nfun → R.Cut k →
-      CutContract (P.X g) eC pin c σs (R.T.st k.1) →
+      CutStart P g eC pin c σs (R.T.st k.1) →
       ∀ π, Inv (P.X g) eC pin (P.cm g k.1) (P.ma g k.1) (P.pw g k.1) (P.W g) c π 0 σs (R.T.st k.1))
     (n : Nat) (σs : State World) (k : Nat × Nat)
     (hc : (wholeChecked P mabi R Stack).Contract n σs k) (π : Nat → Nat) :
@@ -1066,7 +1074,7 @@ theorem startInv_whole (P : WProg World) (mabi : MachEv.Abi)
     cases w with
     | cut g c =>
       rintro ⟨hg, ⟨hcut, hnu⟩, eC, pin, ks, h, hk⟩
-      exact ⟨k.1, eC, pin, ks, ⟨.start rfl hcut (hCB _ hcut).1, h.2.2.2.2.1, hnu⟩, emptyPos_start hcut,
+      exact ⟨k.1, eC, pin, ks, ⟨.start rfl hcut (hCB _ hcut).1, h.1.2.2.2.2.1, hnu⟩, emptyPos_start hcut,
         hstart g eC pin c σs k hg hcut h π, hk, leftNone_start _ _ _⟩
     | resume g c ch =>
       rintro ⟨-, k0, eC, pin, ks, ha, hat, h, hk, hl⟩
@@ -1551,9 +1559,9 @@ theorem startOb_whole (P : WProg World) (mabi : MachEv.Abi)
     (lastNoCall : ∀ g p, p ∈ P.paths g → (P.kind g p (p.shape.len - 1) ≠ .call ∧ P.kind g p (p.shape.len - 1) ≠ .rtcall))
     (hCB : ∀ x, R.Cut x → R.B x.1 ∧ x.2 ≤ R.E x.1)
     (hstart : ∀ g eC pin c σs (k : Nat × Nat), g < P.nfun → R.Cut k →
-      CutContract (P.X g) eC pin c σs (R.T.st k.1) →
+      CutStart P g eC pin c σs (R.T.st k.1) →
       ∀ π, Inv (P.X g) eC pin (P.cm g k.1) (P.ma g k.1) (P.pw g k.1) (P.W g) c π 0 σs (R.T.st k.1))
-    (hleave : ∀ g eC pin c σs σt, g < P.nfun → CutContract (P.X g) eC pin c σs σt →
+    (hleave : ∀ g eC pin c σs σt, g < P.nfun → CutStart P g eC pin c σs σt →
       ∃ p ∈ P.paths g, p.shape.startCut = c)
     (ulens : ∀ L ∈ P.ulens, 0 < L) (hne : ∃ L, L ∈ P.ulens) :
     StartOb (wholeChecked P mabi R Stack) := by
@@ -1658,7 +1666,7 @@ def StepW (P : WProg World) (mabi : MachEv.Abi)
           ∃ eC' pin', Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
               (push π i (p.choice i)) (i + 1) σs' (R.T.st k'.1) ∧
             Stacked P mabi R Stack eC' ks σs' k'
-         else (R.Cut k' ∧ ¬ R.U k'.1) ∧ ∃ eC' pin', CutContract (P.X g) eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
+         else (R.Cut k' ∧ ¬ R.U k'.1) ∧ ∃ eC' pin', CutStart P g eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
             Stacked P mabi R Stack eC' ks σs' k')) ∧
       (P.kind g p i = .call ∨ P.kind g p i = .tail → ∃ h σs' evs, h < P.nfun ∧
         (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
@@ -2503,9 +2511,9 @@ theorem cutPremises_whole (P : WProg World) (mabi : MachEv.Abi)
         (i + 1 = p.shape.len → p.shape.endCut = q.shape.endCut))
     (hCB : ∀ x, R.Cut x → R.B x.1 ∧ x.2 ≤ R.E x.1)
     (hstart : ∀ g eC pin c σs (k : Nat × Nat), g < P.nfun → R.Cut k →
-      CutContract (P.X g) eC pin c σs (R.T.st k.1) →
+      CutStart P g eC pin c σs (R.T.st k.1) →
       ∀ π, Inv (P.X g) eC pin (P.cm g k.1) (P.ma g k.1) (P.pw g k.1) (P.W g) c π 0 σs (R.T.st k.1))
-    (hleave : ∀ g eC pin c σs σt, g < P.nfun → CutContract (P.X g) eC pin c σs σt →
+    (hleave : ∀ g eC pin c σs σt, g < P.nfun → CutStart P g eC pin c σs σt →
       ∃ p ∈ P.paths g, p.shape.startCut = c)
     (hW : StepW P mabi R Stack) (hL : StepL P mabi R Stack) (hU : UnwStep P mabi R Stack)
     (ulens : ∀ L ∈ P.ulens, 0 < L) (hne : ∃ L, L ∈ P.ulens)
@@ -2794,9 +2802,9 @@ theorem cutPremises_of_trace (P : WProg World) (mabi : MachEv.Abi)
         (i + 1 = p.shape.len → p.shape.endCut = q.shape.endCut))
     (hCB : ∀ x, R.Cut x → R.B x.1 ∧ x.2 ≤ R.E x.1)
     (hstart : ∀ g eC pin c σs (k : Nat × Nat), g < P.nfun → R.Cut k →
-      CutContract (P.X g) eC pin c σs (R.T.st k.1) →
+      CutStart P g eC pin c σs (R.T.st k.1) →
       ∀ π, Inv (P.X g) eC pin (P.cm g k.1) (P.ma g k.1) (P.pw g k.1) (P.W g) c π 0 σs (R.T.st k.1))
-    (hleave : ∀ g eC pin c σs σt, g < P.nfun → CutContract (P.X g) eC pin c σs σt →
+    (hleave : ∀ g eC pin c σs σt, g < P.nfun → CutStart P g eC pin c σs σt →
       ∃ p ∈ P.paths g, p.shape.startCut = c)
     (hW : StepW P mabi R Stack) (hL : StepL P mabi R Stack) (hU : UnwStep P mabi R Stack)
     (ulens : ∀ L ∈ P.ulens, 0 < L) (hne : ∃ L, L ∈ P.ulens)

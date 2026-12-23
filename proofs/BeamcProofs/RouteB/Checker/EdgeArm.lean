@@ -9,7 +9,8 @@ import BeamcProofs.RouteB.Checker.RetArm
 A plain last step is the edge to the path's end cut: the machine comes to the cut's label with its pc alone moved and no
 event (`EmptyEnd.plain_end`), at the certificate's cut (`EdgeLand.edge_pc`), which is the listed path's
 (`CutEndLabel.endCutOfTrace`); the source runs to the cut's block, with at least one step when the path has a source
-block, and the cut's contract holds (`EdgeCut.edge_cut`); the stack relation is kept (`plain_edge`).
+block, and the cut's contract holds (`EdgeCut.edge_cut`), in the cut's frame (`EdgeLand.cutFrame_edge`);
+the stack relation is kept (`plain_edge`).
 
 Named premises: `EdgeStat` (the certificate's shape, ABI table); `al8` (HEAP-BUMP-8); `sep`, `osep`;
 `own` as `stay_next`'s.
@@ -22,6 +23,7 @@ open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.BarStepOnce (SegFwd)
 open BeamcProofs.CertCheck.CutChecked (EmptyPos)
 open BeamcProofs.CertCheck.CutShape (barrierAt srcAt)
+open BeamcProofs.CertCheck.CutFrame (CutFrame)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.EdgeCut
 open BeamcProofs.CertCheck.StartCoh (Named)
@@ -92,7 +94,9 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
     (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) (T : TableOf P g) (CL : CutLabels P g) (lk : (P.X g).LinkOk)
-    (lf : (P.X g).LitFacts) {sigs : BeamcProofs.SsaSym.Sigs} (S : EdgeStat (P.X g) sigs)
+    (lf : (P.X g).LitFacts)
+    (hri : (P.W g).p0.ri.sp.val = P.arch.spReg ∧ (P.W g).p0.ri.ctx.val = P.arch.ctxReg)
+    {sigs : BeamcProofs.SsaSym.Sigs} (S : EdgeStat (P.X g) sigs)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
     (tr : P.TraceOk) (segs : SegsOk P g) {k k' : Nat × Nat} {ev : List (semM P mabi).Ev}
     (hop : R.T.hop R.B R.E k ev k') {k0 c i : Nat} (stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1)
@@ -119,7 +123,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
         ∃ eC' pin', BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
             (push π i (p.choice i)) (i + 1) σs' (R.T.st k'.1) ∧
           Stacked P mabi R (StackR P mabi R row) eC' ks σs' k'
-       else (R.Cut k' ∧ ¬ R.U k'.1) ∧ ∃ eC' pin', CutContract (P.X g) eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
+       else (R.Cut k' ∧ ¬ R.U k'.1) ∧ ∃ eC' pin', CutStart P g eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
           Stacked P mabi R (StackR P mabi R row) eC' ks σs' k') := by
   obtain ⟨hcut, hev, pi, ci, ar0, w0, t, hs, hpx, n, ch, a, cl, l', q, ip, hpe, hlen, hn, ha, hkE, hc, het, hst⟩ :=
     plain_end fn hRB hC hU hE h0 hz thunk abs hg T CL sf tr segs stubB trav hop hI ep run hp hx hl hk
@@ -132,7 +136,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
     exact Prod.mk.inj (Option.some.inj hcy)
   have F := fn g hg
   have I := T.inv ci hs
-  obtain ⟨b, ws, rfl, -⟩ := edge_end_at hs I (F.ends ci hs) hc het hy hi
+  obtain ⟨b, ws, rfl, -, -, hoff⟩ := edge_end_at hs I (F.ends ci hs) hc het hy hi
   obtain ⟨args, rfl⟩ := BeamcProofs.CertCheck.CutEndLabel.resolveEnd_edge hres
   have hb := hI pi ci ar0 w0 t hci hA ht hit hch y psT lits hT fa vu hy
   have nl := hno pi ci ar0 w0 t hci hA ht hit hch y psT lits hT hy
@@ -145,6 +149,14 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
     (seen_edge hc het) (by rw [hst] <;> rfl) (by rw [hst]) (by rw [hst] <;> rfl) (by rw [hst] <;> rfl)
     (by rw [hst]; exact hf) sep osep
   have hq := edge_pc F hs I hc het hy hi hfc hne
+  have frame : CutFrame (P.X g) (P.W g) pin ec.val (R.T.st k'.1) := by
+    obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := id hb
+    obtain ⟨tb, htb⟩ := F.cutNum b ec hfc (by simpa only [opt_verify.cut.NONE, ssa_sym.sym.NONE] using hne)
+    refine cutFrame_edge h hc ?_ (by rw [(Sh g hg).1]; exact hri) htb hoff (by rw [hst] <;> rfl) (by rw [hst] <;> rfl)
+    rcases het with ⟨e, -⟩ | ⟨e, -⟩ | ⟨cond, l, e, -⟩
+    · exact .inl ⟨_, e⟩
+    · exact .inr (.inl ⟨_, e⟩)
+    · exact .inr (.inr ⟨cond, l, e⟩)
   obtain ⟨σ1, tr1, -, er, pk, plus, con⟩ := out (by rw [hst]; exact hq)
   have hend : p.shape.endCut = ec.val := by
     rw [hpe]
@@ -180,7 +192,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
       · rw [hk]
         exact fun _ _ h => h
       · exact own he
-    refine ⟨hcut, eC, _, con, ⟨⟨by rw [hst]; exact run0, by rw [hst]; exact np⟩,
+    refine ⟨hcut, eC, _, ⟨con, frame⟩, ⟨⟨by rw [hst]; exact run0, by rw [hst]; exact np⟩,
       CalleeRun.stackK_keep sk pk.stack (by rw [hst] <;> rfl) own', ?_, by rw [hst]; exact rc⟩, ent,
       pend_hop nr hRB hop (by rw [hst]) pend⟩
     rw [hst]

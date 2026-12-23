@@ -117,14 +117,18 @@ structure FnFacts (P : WProg World) (g : Nat) : Prop where
     (P.W g).C ci j = some c → mach_verify.segprod.cut_of c.pB l = ok cc → cc ≠ opt_verify.seg.NONE →
       opt_verify.cut.find_cut (alloc.vec.Vec.deref (P.X g).cert.cut.cuts) cc = ok r → r ≠ opt_verify.cut.NONE →
       BeamcProofs.CertCheck.SegprodTrace.labelAt c.pB l = cutPc (P.X g) r.val
+  /-- The certificate's cut found by a number has that number. -/
+  cutNum : ∀ (b r : Std.U32), opt_verify.cut.find_cut (alloc.vec.Vec.deref (P.X g).cert.cut.cuts) b = ok r →
+    r ≠ opt_verify.cut.NONE → ∃ t, (P.X g).cert.cut.cuts.val[r.val]? = some (b, t)
   /-- A cut not at op 0 is at a `Label` the producer has a cut for. -/
   cutAt : ∀ e, e < (P.X g).cert.cut.cuts.val.length → cutPc (P.X g) e ≠ 0 →
     ∃ l, (P.W g).mf.ops.val[cutPc (P.X g) e]? = some (.Label l) ∧
       BeamcProofs.CertCheck.SegprodTrace.IsCut (P.W g).p0 l
-  /-- The first step's call is reached from the cut, and is not the cut's own `Label`. -/
+  /-- The first step's call is reached from the cut, at the stack offset its segment starts at, and is not the cut's
+  own `Label`. -/
   start : ∀ (ci : Std.Usize), ci.val < (P.X g).segs.val.length →
     ∃ (b : Std.I64) (c0 : BeamcProofs.CertCheck.SegprodTrace.Call (P.W g).mf (P.W g).sigs (P.W g).atoms),
-      (P.W g).C ci 0 = some c0 ∧
+      BeamcProofs.CertCheck.CutFrame.CutOff (P.X g) (P.W g) ci.val b ∧ (P.W g).C ci 0 = some c0 ∧
       BeamcProofs.CertCheck.SegprodTrace.Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0
         (cutPc (P.X g) ci.val, b) c0.entry ∧ ∀ l, c0.op = .Label l → c0.pos.val ≠ cutPc (P.X g) ci.val
   link : (P.X g).LinkOk
@@ -135,8 +139,8 @@ structure FnFacts (P : WProg World) (g : Nat) : Prop where
 /-- The prophecies are read by none of them. -/
 theorem FnFacts.withProph {P : WProg World} {g : Nat} (h : FnFacts P g) (cm ma pw) :
     FnFacts (withProph P cm ma pw) g :=
-  ⟨h.func, h.prog, h.code, h.paths, h.acc, h.ends, h.cutLabel, h.edgeCut, h.edgePc, h.cutOf, h.cutAt,
-    h.start,
+  ⟨h.func, h.prog, h.code, h.paths, h.acc, h.ends, h.cutLabel, h.edgeCut, h.edgePc, h.cutOf, h.cutNum,
+    h.cutAt, h.start,
     h.link, h.lits, h.stat⟩
 
 /-! ## The whole program -/

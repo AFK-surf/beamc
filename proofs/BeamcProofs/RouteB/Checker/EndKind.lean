@@ -71,7 +71,7 @@ theorem kind_edge {ci : Usize}
   have heq := c.eq
   -- the edge of a call that pushed one step
   have one : ∀ {l : U32}, (∀ kind ws, c.r ≠ .Ok (.Step kind ws)) ∧
-      (c.pB.steps.val.length < c.pA.steps.val.length → EdgePushed c.pB c.pA l) → kindOfStep s n = .plain := by
+      (c.pB.steps.val.length < c.pA.steps.val.length → EdgePushed c.pB c.pA W.mf c.sp l) → kindOfStep s n = .plain := by
     rintro l ⟨np, hp⟩
     obtain ⟨c1, hc1, o, -⟩ := I.get n a ha
     rw [hc] at hc1
@@ -80,7 +80,7 @@ theorem kind_edge {ci : Usize}
     | stepped hr _ _ _ => exact absurd hr (np _ _)
     | @inCall lo b hb same pre =>
       have hlt := (List.getElem?_eq_some_iff.mp hb).1
-      obtain ⟨cc, -, -, i, hi, hl, he⟩ := hp (by omega)
+      obtain ⟨cc, -, -, -, i, hi, hl, he⟩ := hp (by omega)
       exact kind_of_entry en.sorted ha hE ((en.calls n c hc).subset
         (by rw [he]; exact List.mem_append_right _ (List.mem_singleton_self _))) (by omega)
   rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩

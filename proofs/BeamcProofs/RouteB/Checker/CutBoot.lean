@@ -454,13 +454,15 @@ theorem bootContract_ctx {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args))
     (hrg : EntryRegions X s0 (s0.m.regs X.arch.spReg) s0.proc.ctxAddr) :
-    ∃ e, cutBlock X e = 0 ∧ cutPc X e = 0 ∧ ∃ entryCsr pin,
-      CutContract X entryCsr pin e (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 := by
+    ∃ e, cutBlock X e = 0 ∧ cutPc X e = 0 ∧ (∃ l, X.cert.cut.cuts.val[e]? = some l ∧ l.1.val = 0) ∧ ∃ entryCsr pin,
+      (pin.sp = s0.m.regs X.arch.spReg ∧ pin.ctx = s0.proc.ctxAddr) ∧
+        CutContract X entryCsr pin e (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 := by
   obtain ⟨hfacts, e, he, hpc0, hb0e, hkl, hok⟩ :=
     BeamcProofs.CertCheck.BootAccept.checkMach_entry acc
   obtain ⟨hfn, hent, hmod, hbase⟩ := link
   refine ⟨e, by simp [cutBlock, List.getElem?_eq_getElem he, hb0e],
-    by simp [cutPc, labelStart, List.getElem?_eq_getElem he, hpc0], _, _,
+    by simp [cutPc, labelStart, List.getElem?_eq_getElem he, hpc0],
+    ⟨_, List.getElem?_eq_getElem he, hpc0⟩, _, _, ⟨rfl, rfl⟩,
     entry_contract hfacts he hb0e hpc0 hkl hok ea (args := args) hmod hbase rfl (init.1.trans hf) init.2.1
       (boot.count.trans (by rw [hent])) (fun j id v hj hv => ?_) safe hrg⟩
   have hjf : fc.entry[j]? = some id := by rw [hent]; exact hj
@@ -502,7 +504,7 @@ theorem bootAt_cut_ctx {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     (ahead : AheadX X (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0) :
     ∃ x, RelI (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw Exit) x
       (State.initial ⟨fc.modAtom, fc.base⟩ process args) k := by
-  obtain ⟨e, -, -, eC, pin, hc⟩ :=
+  obtain ⟨e, -, -, -, eC, pin, -, hc⟩ :=
     bootContract_ctx acc hf init link ea boot bootCtx safe hrg
   refine ⟨.atCut e, ?_⟩
   show _ ∧ ∃ entryCsr pin, CutContract X entryCsr pin e _ (T.st k.1) ∧ AheadX X _ (T.st k.1)

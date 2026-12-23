@@ -405,7 +405,7 @@ theorem lead_first (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv
       ((P.W g).C ci)) (hp : (st k).m.pc = cutPc (P.X g) ci.val) (hl : Leads P st len k) :
     ∃ c0, (P.W g).C ci 0 = some c0 ∧ LeadCall c0 := by
   have F := fn g hg
-  obtain ⟨b, c0, h0, ha, nl⟩ := F.start ci hs
+  obtain ⟨b, c0, -, h0, ha, nl⟩ := F.start ci hs
   obtain ⟨-, j, hkj, hin, no, hst, hw, hop⟩ := hl
   refine ⟨c0, h0, ?_⟩
   rcases reach_upto (k0 := k) F.code (fun i h1 h2 => abs g hg i (hin.le h2) (no (i + 1) (by omega) h2)) ha k
@@ -457,7 +457,7 @@ theorem at_cut (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : 
     exact h
   obtain ⟨hf, hs, _, _, -, I, -⟩ := hpcT
   obtain ⟨rfl, hi⟩ := at_start hB hC hE hk trav
-  obtain ⟨b, c0, h0, -, nl⟩ := F.start ci hs
+  obtain ⟨b, c0, -, h0, -, nl⟩ := F.start ci hs
   have small := I.cap
   have hstep : ∃ ch, tr[i]? = some (y.2.2.1.step.val, ch) := by
     rcases step_of_trace hT ht hr with h | h
@@ -536,7 +536,7 @@ theorem edgeAt_atCut {g : Nat} (F : FnFacts P g) (hg : g < P.nfun) {ci : Usize}
     cases o with
     | stepped hr _ _ _ => rw [hd] at hr; cases hr
     | inCall lo _ _ _ => exact lo
-  obtain ⟨-, l2, ks, e, v, hl2, -, hj, -, hcc, hne, -⟩ :=
+  obtain ⟨-, l2, ks, e, v, hl2, -, hj, -, hcc, ⟨hne, -⟩, -⟩ :=
     BeamcProofs.CertCheck.JccSteps.jcc_end c hop lo hb' hk
   have hll : l2 = l' ∧ 0 < ks.length := by
     rcases hl2 with ⟨h1, h2, _, _, _, h3⟩ | ⟨sb, h1, h2, _, _, _, _, h3⟩ <;>

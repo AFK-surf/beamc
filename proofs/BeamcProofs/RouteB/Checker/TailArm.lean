@@ -26,6 +26,7 @@ namespace BeamcProofs.RouteB.Checker.TailArm
 open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.CutArgLoc (ctxOffXRegs)
+open BeamcProofs.CertCheck.CutFrame (cutFrame_entry)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.CertCheck.TailVals (argAt entered charge_erase)
@@ -215,7 +216,8 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     {eC : Nat → BitVec 64} {pin : EntryPin} {ks : List (Kont World)} {σs σ1 : State World} {vs : List FullVal}
     (hs : Stacked P mabi R (StackR P mabi R row) eC ks σs k) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart)
     (down : ∀ K ∈ ks.head?, upOf P.arch K.call (R.T.st k.1) = false)
-    (hctx : pin.ctx = (R.T.st k.1).proc.ctxAddr) {Q : State World → Prop} {tr1 tr2 : Trace}
+    (hctx : pin.ctx = (R.T.st k.1).proc.ctxAddr) (hcx : (R.T.st k.1).m.regs P.arch.ctxReg = pin.ctx)
+    {Q : State World → Prop} {tr1 tr2 : Trace}
     (run : ResVia Q (P.X g).runtime (P.X g).code σs tr1 σ1) (er : eraseInternalEvents tr1 = [])
     (er2 : eraseInternalEvents tr2 = []) (pk : ProcKeep σs σ1)
     (step : FullSsa.step (P.X g).runtime (P.X g).code σ1 =
@@ -266,10 +268,13 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
   obtain ⟨⟨hrunning, noexit⟩, sk, ahead, rc⟩ := hs
   rw [hf] at rc
   refine ⟨_, _, ?_, RetArm.srcPlus_snoc run hlow, fin _ _ ks _
-    (entered_contract (rs := c.pB.ri.args.val) (pin := pin) (σt := σt) ec ea wf x4 (by rw [x1]; exact hrs) hoff hlen hle
+    ⟨entered_contract (rs := c.pB.ri.args.val) (pin := pin) (σt := σt) ec ea wf x4 (by rw [x1]; exact hrs) hoff hlen hle
       (by rw [x1, x2]; exact hview) (fun r hr => hregs r (ah r (x1 ▸ hr))) (hctx.trans (by rw [hproc]))
       (fun _ _ => by rw [hmem])
-      (by rw [x1, x2]; exact repr) (hfn.trans x6.symm) hpc (by rw [x4, x5]; exact safe') (by rw [x1]; exact hrg))
+      (by rw [x1, x2]; exact repr) (hfn.trans x6.symm) hpc (by rw [x4, x5]; exact safe') (by rw [x1]; exact hrg),
+      cutFrame_entry (List.getElem?_eq_getElem ec.lt) (ec.pc _)
+        (by rw [x1]; exact ((hregs _ (ck _ (.inr (.inl rfl))).1).trans (hcx.trans hctx)).trans (by rw [hproc])) rfl
+        (by rw [hs'])⟩
     ⟨⟨by rw [hs']; exact hrunning, by rw [hproc]; exact noexit⟩, ?_, ?_, by rw [hfn]; exact retChain_of hrt rc⟩
     hcsr pend'⟩
   · show eraseInternalEvents (List.append tr1 tr2) = eraseInternalEvents ([] : Trace)
