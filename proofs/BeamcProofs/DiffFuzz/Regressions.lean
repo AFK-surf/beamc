@@ -27,7 +27,11 @@ theorem rex_x_sib_counterexample_indexed :
 /-- With `REX.X = 1` a SIB byte never decodes as the no-index form. -/
 theorem rex_x_sib_modrm_indexed (s : BitVec 8) (reg b : BitVec 4) (d : BitVec 32)
     (rest : List (BitVec 8)) : modrm 0xA#4 [0x04#8, s] ≠ some (reg, .mem b d, rest) := by
-  by_cases hs : s &&& 0xC0#8 = 0#8 <;> simp (config := {decide := true}) [modrm, hs] <;> split <;> simp
+  by_cases hs : s &&& 0xC0#8 = 0#8
+  · simp (config := {decide := true}) [modrm, hs] <;> split <;> simp
+  · by_cases hs4 : s &&& 0xC0#8 = 0x80#8
+    · simp (config := {decide := true}) [modrm, hs4] <;> split <;> simp
+    · simp (config := {decide := true}) [modrm, hs, hs4]
 
 /-! ## Regression 2: `mod = 00`, `r/m = 100` (SIB), `SIB.base = 5` (`[disp32]`, no base)
 

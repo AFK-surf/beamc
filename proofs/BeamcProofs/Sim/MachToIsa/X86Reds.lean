@@ -33,6 +33,7 @@ inductive X86Writes : Inst → BitVec 4 → Prop where
   | loadIdx32 {d b i off} : X86Writes ⟨0, false, [0x8B], d, some (.memIdx b i off), []⟩ d
   | movzxIdx8 {d b i off} : X86Writes ⟨0, false, [0x0F, 0xB6], d, some (.memIdx b i off), []⟩ d
   | movzxIdx16 {d b i off} : X86Writes ⟨0, false, [0x0F, 0xB7], d, some (.memIdx b i off), []⟩ d
+  | movsxdIdx4 {d b i off} : X86Writes ⟨0, true, [0x63], d, some (.memIdx4 b i off), []⟩ d
 
 private theorem write_keep_reds (s : X86St) (d : BitVec 4) (v : BitVec 64) (hd : d ≠ 14) :
     (s.write d v).r 14 = s.r 14 := by
@@ -120,6 +121,10 @@ private theorem exec_keep_reds {n s i s'} (he : ExecX86 n s i s') (hi : ¬ X86Wr
     apply write_keep_reds
     rintro rfl
     exact hi .movzxIdx16
+  | movsxdIdx4 =>
+    apply write_keep_reds
+    rintro rfl
+    exact hi .movsxdIdx4
   | push => simp [X86St.push, X86St.adv, X86St.write, Function.update]
   | cqo => simp [X86St.adv, X86St.write, Function.update]
   | idiv => simp [X86St.adv, X86St.write, Function.update]

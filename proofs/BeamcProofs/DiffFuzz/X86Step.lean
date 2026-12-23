@@ -389,6 +389,12 @@ private def execX86Pfx0W1 (n : Nat) (s : X86St) (op : List (BitVec 8))
             (BitVec.ofInt 64 (s.dividend.tmod (s.r r.toNat).toInt))).adv n)
         else none
       | _, _, _ => none
+    else if opcode = 0x63#8 then
+      match rm, imm with
+      | some (.memIdx4 b x off), [] =>
+        some ((s.write reg
+          (((s.mem.read32 (s.addrIdx4 b x off)).setWidth 32).signExtend 64)).adv n)
+      | _, _ => none
     else
       match rm, imm with
       | some (.reg d), [] =>
@@ -776,6 +782,13 @@ private theorem execX86Pfx0W1_sound {n : Nat} {s s' : X86St} {op : List (BitVec 
         · cases h
       · cases h
     rw [ite_eq_right hf7] at h
+    by_cases h63 : opcode = 0x63#8
+    · rw [ite_eq_left h63] at h
+      subst h63
+      split at h
+      · cases h; exact ExecX86.movsxdIdx4
+      · cases h
+    rw [ite_eq_right h63] at h
     split at h
     · next d =>
       cases ha : decodeAluRROp [opcode] with

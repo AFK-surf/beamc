@@ -91,6 +91,10 @@ def X86St.writeXmm (s : X86St) (r : BitVec 4) (v : BitVec 64) : X86St :=
 def X86St.addrIdx (s : X86St) (base index : BitVec 4) (disp : BitVec 32) : BitVec 64 :=
   s.r base.toNat + s.r index.toNat + disp.signExtend 64
 
+/-- `[base + 4*index + disp]`, the scaled index computed modulo `2^64` (SDM vol. 1, §3.7.5). -/
+def X86St.addrIdx4 (s : X86St) (base index : BitVec 4) (disp : BitVec 32) : BitVec 64 :=
+  s.r base.toNat + 4#64 * s.r index.toNat + disp.signExtend 64
+
 /-- Low lane of `PCMPEQD`: each doubleword all ones when equal, zero otherwise. -/
 def pcmpeqdLow (a b : BitVec 64) : BitVec 64 :=
   (if a.extractLsb' 32 32 = b.extractLsb' 32 32 then BitVec.allOnes 32 else 0) ++
@@ -263,6 +267,12 @@ inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
   | movzxIdx16 {n s d b i off} :
       ExecX86 n s ⟨0, false, [0x0F, 0xB7], d, some (.memIdx b i off), []⟩
         ((s.write d (s.mem.read16 (s.addrIdx b i off))).adv n)
+  /-- `MOVSXD r64, dword [base + 4*index + disp]` (`REX.W 63 /r`, SDM vol. 2B, MOVSX/MOVSXD):
+  the doubleword sign-extended to 64 bits; flags are unchanged. Only this SIB scale-4 form, the one
+  `emit_jump_table` emits, has a rule. -/
+  | movsxdIdx4 {n s d b i off} :
+      ExecX86 n s ⟨0, true, [0x63], d, some (.memIdx4 b i off), []⟩
+        ((s.write d (((s.mem.read32 (s.addrIdx4 b i off)).setWidth 32).signExtend 64)).adv n)
   | load64 {n s d b off} :
       ExecX86 n s ⟨0, true, [0x8B], d, some (.mem b off), []⟩
         ((s.write d (s.mem.read64 (s.addr b off))).adv n)
