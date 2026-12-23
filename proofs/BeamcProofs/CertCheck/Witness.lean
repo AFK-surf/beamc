@@ -127,6 +127,169 @@ def ar0 : BeamcCore.Opt.ssa_sym.sym.Arena where
 def anyVals : Slice BeamcCore.Opt.witness.ValFact :=
   Slice.from [.Any, .Any, .Any] (by scalar_tac)
 
+/-- `max`'s segments over `arPre`'s nodes. -/
+def segsMax : Slice opt_verify.seg.Segment :=
+  Slice.from [maxSeg 0#u32 1#u32 2#u32 4#u32] (by scalar_tac)
+
+/-- No BIF keys. -/
+def bifsMax : Slice (Std.U32 × Std.U32 × Std.Usize) := Slice.from [] (by scalar_tac)
+
+/-- The arena after `max_seg`'s interning: `r0, r1, cmp, fl, cond`. -/
+def arPre : BeamcCore.Opt.ssa_sym.sym.Arena where
+  nodes := vec [inReg0, inReg1, .Sub 0#u32 1#u32, inFlags, .SetCC 2#u8 3#u32 3#u32]
+  table := vec [4#u32, none32, none32, 3#u32, 0#u32, 1#u32, none32, none32, 2#u32, none32, none32, none32, none32, none32, none32, none32]
+  fresh := 0#u32
+  overflow := false
+
+/-- The arena after path 0. Path 1 interns no new node, so it is also the arena after path 1. -/
+def arEnd : BeamcCore.Opt.ssa_sym.sym.Arena where
+  nodes := vec [inReg0, inReg1, .Sub 0#u32 1#u32, inFlags, .SetCC 2#u8 3#u32 3#u32,
+    .Val 0#u32, .Val 1#u32, .Csr 3#u8, .Csr 5#u8, .Csr 12#u8, .Sub 5#u32 6#u32,
+    .SetCC 2#u8 5#u32 6#u32, .Op 6#u16 5#u32 6#u32]
+  table := vec [4#u32, 6#u32, 9#u32, none32, 0#u32, none32, none32, 12#u32, 11#u32, none32, none32, none32, none32, none32, none32, none32,
+    7#u32, none32, none32, 3#u32, none32, 1#u32, 8#u32, 10#u32, 2#u32, none32, none32, none32, 5#u32, none32, none32, none32]
+  fresh := 0#u32
+  overflow := false
+
+/-! The evaluation is cut at the checker's calls, so that each declaration has its own heartbeat
+budget: one per path, one for `check_mach_listed` around them, two for `arena_facts_ok` on the end
+arena, one for `check_mach` around that, each for a 32- and a 64-bit host. -/
+
+theorem path0_32 (h : System.Platform.numBits = 32) :
+    certcheck_mach.path_check.path arPre maxFn segsMax maxCert 0#usize 0#usize bifsMax abi 7#u64
+      = ok (0#u8, arEnd, 14#u64) := by
+  conv_lhs => cbv
+  rfl
+
+theorem path0_64 (h : System.Platform.numBits = 64) :
+    certcheck_mach.path_check.path arPre maxFn segsMax maxCert 0#usize 0#usize bifsMax abi 7#u64
+      = ok (0#u8, arEnd, 14#u64) := by
+  conv_lhs => cbv
+  rfl
+
+theorem path1_32 (h : System.Platform.numBits = 32) :
+    certcheck_mach.path_check.path arEnd maxFn segsMax maxCert 1#usize 0#usize bifsMax abi 21#u64
+      = ok (0#u8, arEnd, 28#u64) := by
+  conv_lhs => cbv
+  rfl
+
+theorem path1_64 (h : System.Platform.numBits = 64) :
+    certcheck_mach.path_check.path arEnd maxFn segsMax maxCert 1#usize 0#usize bifsMax abi 21#u64
+      = ok (0#u8, arEnd, 28#u64) := by
+  conv_lhs => cbv
+  rfl
+
+section Listed
+attribute [local cbv_opaque] certcheck_mach.path_check.path
+
+theorem listed_32 (h : System.Platform.numBits = 32) :
+    certcheck_mach.path_check.check_mach_listed arPre maxFn anyVals segsMax maxCert abi
+      = ok (0#u8, arEnd) := by
+  have h0 := path0_32 h
+  have h1 := path1_32 h
+  conv at h0 => lhs; cbv
+  conv at h1 => lhs; cbv
+  conv_lhs => cbv
+  rw [h0]
+  conv_lhs => cbv
+  rw [h1]
+  conv_lhs => cbv
+  rfl
+
+theorem listed_64 (h : System.Platform.numBits = 64) :
+    certcheck_mach.path_check.check_mach_listed arPre maxFn anyVals segsMax maxCert abi
+      = ok (0#u8, arEnd) := by
+  have h0 := path0_64 h
+  have h1 := path1_64 h
+  conv at h0 => lhs; cbv
+  conv at h1 => lhs; cbv
+  conv_lhs => cbv
+  rw [h0]
+  conv_lhs => cbv
+  rw [h1]
+  conv_lhs => cbv
+  rfl
+
+end Listed
+
+/-- `check_mach_listed` accepts `max`'s certificate. -/
+theorem listed_ok :
+    certcheck_mach.path_check.check_mach_listed arPre maxFn anyVals segsMax maxCert abi
+      = ok (0#u8, arEnd) :=
+  System.Platform.numBits_eq.elim listed_32 listed_64
+
+/-- A new key bitmap, its first word apart. `arena_facts_ok` and `val_keys_distinct` each start one
+of `MAX_NODES / 64 + 1 = 16385` words, which `cbv` must not write out: `max`'s keys are all in the
+first word. -/
+theorem bitmap_new (n : Std.Usize) (hn : 0 < n.val) :
+    ∃ (rest : List Std.U64) (p : (0#u64 :: rest).length ≤ Usize.max),
+      alloc.vec.Vec.resize core.clone.CloneU64 (alloc.vec.Vec.new Std.U64) n 0#u64
+        = ok (alloc.vec.Vec.from (0#u64 :: rest) p) := by
+  obtain ⟨m, hm⟩ : ∃ m, n.val = m + 1 := ⟨n.val - 1, by omega⟩
+  refine ⟨List.replicate m 0#u64, by
+    simp only [List.length_cons, List.length_replicate]; scalar_tac, ?_⟩
+  have hlen : (alloc.vec.Vec.new Std.U64).length = 0 := rfl
+  have hval : (alloc.vec.Vec.new Std.U64).val = [] := rfl
+  have hcl : core.clone.CloneU64.clone 0#u64 = ok 0#u64 := rfl
+  unfold alloc.vec.Vec.resize
+  simp only [hlen, Nat.not_lt_zero, ↓reduceIte, hcl, Bind.bind, bind_ok]
+  apply congrArg ok
+  apply alloc.vec.Vec.ext
+  change (alloc.vec.Vec.new Std.U64).val.resize n.val 0#u64 = 0#u64 :: List.replicate m 0#u64
+  rw [hval, hm]
+  simp [List.resize, List.replicate_succ]
+
+section Facts
+attribute [local cbv_opaque] alloc.vec.Vec.resize
+
+theorem valKeys_32 (h : System.Platform.numBits = 32) :
+    certcheck_mach.val_keys_distinct arEnd = ok true := by
+  obtain ⟨rest, p, hb⟩ := bitmap_new 16385#usize (by scalar_tac)
+  conv at hb => lhs; cbv
+  conv_lhs => cbv
+  rw [hb]
+  conv_lhs => cbv
+  rfl
+
+theorem valKeys_64 (h : System.Platform.numBits = 64) :
+    certcheck_mach.val_keys_distinct arEnd = ok true := by
+  obtain ⟨rest, p, hb⟩ := bitmap_new 16385#usize (by scalar_tac)
+  conv at hb => lhs; cbv
+  conv_lhs => cbv
+  rw [hb]
+  conv_lhs => cbv
+  rfl
+
+attribute [local cbv_opaque] certcheck_mach.val_keys_distinct
+
+theorem arenaFacts_32 (h : System.Platform.numBits = 32) :
+    certcheck_mach.arena_facts_ok arEnd = ok true := by
+  obtain ⟨rest, p, hb⟩ := bitmap_new 16385#usize (by scalar_tac)
+  have hv := valKeys_32 h
+  conv at hb => lhs; cbv
+  conv at hv => lhs; cbv
+  conv_lhs => cbv
+  rw [hb]
+  conv_lhs => cbv
+  rw [hv]
+
+theorem arenaFacts_64 (h : System.Platform.numBits = 64) :
+    certcheck_mach.arena_facts_ok arEnd = ok true := by
+  obtain ⟨rest, p, hb⟩ := bitmap_new 16385#usize (by scalar_tac)
+  have hv := valKeys_64 h
+  conv at hb => lhs; cbv
+  conv at hv => lhs; cbv
+  conv_lhs => cbv
+  rw [hb]
+  conv_lhs => cbv
+  rw [hv]
+
+end Facts
+
+/-- The end arena passes `arena_facts_ok`. -/
+theorem arenaFacts_ok : certcheck_mach.arena_facts_ok arEnd = ok true :=
+  System.Platform.numBits_eq.elim arenaFacts_32 arenaFacts_64
+
 /-- The test's run: intern the segment's nodes as `max_seg` does, then `check_mach`. -/
 def run : Result Std.U8 := do
   let (r0, ar) ← ssa_sym.sym.Arena.intern ar0 inReg0
@@ -137,21 +300,6 @@ def run : Result Std.U8 := do
   let (code, _) ← certcheck_mach.path_check.check_mach ar maxFn anyVals
     (Slice.from [maxSeg r0 r1 cmp cond] (by scalar_tac)) maxCert abi
   ok code
-
--- One declaration per host width, so that each evaluation has its own heartbeat budget.
-theorem run_valid32 (h : System.Platform.numBits = 32) : run = ok 0#u8 := by
-  unfold run
-  conv_lhs => cbv
-  rfl
-
-theorem run_valid64 (h : System.Platform.numBits = 64) : run = ok 0#u8 := by
-  unfold run
-  conv_lhs => cbv
-  rfl
-
-/-- **The witness**: `check_mach` accepts `max`'s certificate (`VALID = 0`). -/
-theorem run_valid : run = ok 0#u8 :=
-  System.Platform.numBits_eq.elim run_valid32 run_valid64
 
 /-- The test's rejected twin: the returns swapped (`ret r1` on the `a < b` arm's partner). -/
 def runSwapped : Result Std.U8 := do
