@@ -203,23 +203,23 @@ listed below. C16 / C17 / C26: `tools/machev-probe/README.md`; `rt_calls`: `crat
 | `makeFun`: `arity < 2^32`, `nfree <= 256` | `make_fun_impl` truncates the arity to `u32` and clamps `nfree` to 256, and returns | outside the row; the `pre` has both; `nfree > 256` counted |
 | `makeFun`: `funIndexAt f = some index` | a miss of `(x-entry, nfree)` interns index 0 and returns | outside the row; the `pre` is KNOWN INCOMPLETE until `funFreeAt`; C16 image index red on a miss |
 | `makeFun`: collects, may exit | neither path collects (a full heap spills into a fragment): the row allows more than the runtime does | C10 / C21 |
-| `applyFun`: not a fun, then arity, then arguments + captures past 256 (`badfun`, `badarity`, `system_limit`) | the same order in `resolve_call` / `resolve_local_fun`; the fast path leaves each of them to it | C17, `rt_calls` `apply_fun_does_nothing_else` |
+| `applyFun`: not a fun, then arity, then arguments + captures past 256 (`badfun`, `badarity`, `system_limit`) | the same order in `resolve_call` / `resolve_local_fun`; the fast path leaves each of them to it | C17, `rt_calls` `apply_fun_does_nothing_else` (exactly 256 called, 257 and 300 `system_limit`) |
 | `applyFun`: a closure of that arity: captures to `x[Arity..)` in order, arguments kept, the descriptor's code returned | fast path when `nfree <= 16` and `arity + nfree <= 16`, else `set_x`; neither allocates nor collects | C17 (registers, heap top, collection count) |
 | `applyFun`: an export fun of that arity is `resolveMfa` | the fast path tail-jumps into `beamrt_apply_mfa_thunk` with the cell's atoms; nothing of the cell is read after it, so the collection there needs no root for it | C17 export arm |
-| `resolveMfa`: `exportOf` is the image's export table | `Exports::lookup` asks the `dynamic` table first; it is filled only by `register_export` (its callers are tests; linked C code could call `beamrt_register_export`) and by an image without code offsets, so a beamc image answers from its own rows; per-scheduler caches are dropped with `EXPORT_GENERATION` | `exporttab.py`: every row; C17 / C26 export entry address: every answer |
+| `resolveMfa`: `exportOf` is the image's export table | `Exports::lookup` asks the `dynamic` table first; it is filled only by `register_export` (its callers are tests; linked C code could call `beamrt_register_export`) and by an image without code offsets, so a beamc image answers from its own rows; per-scheduler caches are dropped with `EXPORT_GENERATION` | `exporttab.py`: every row; C17 / C26 export entry address: every answer that returned an export entry; a row in the table answered `undef` is red |
 | `OffSeparated` of the descriptor | a leaked `Box`, never freed or written | C16 / C17: young, old, stack, ctx, literal areas |
 | no event, the world unchanged | as `rt_calls` compares it | `rt_calls` `make_fun_does_nothing_else`, `apply_fun_does_nothing_else` |
 
 Not covered: (a) `erlang:apply/2,3`, an installed NIF, a builtin outside `ADMITTED`, a descriptor
 with code 0 (the cells above); (b) a pending `nif_call` / `apply_resume` answers before the
-arguments are read (`resolve_call`): the row does not name that state; both are set only when a
-builtin blocks and taken when the same call is retried, by reading, no probe; (c) exactly 256
-arguments and captures, and 257: `rt_calls` has 300, erlc emits at most 255 (a case in `rt_calls`: owner RC); (d) the AArch64 fast
-paths: C16 / C17 run on x86-64, AArch64 has `rt_calls` only;
-(e) the image index clause on an image with compact export rows (sfxx, an OTP boot: every closure
+arguments are read (`resolve_call`): the row does not name that state. `apply_resume` is set only when
+a builtin blocks, `nif_call` when a NIF goes to a dirty thread, comes back from one or schedules its
+next step (`nif_bridge.rs`); both are taken when the same call is retried, by reading, no probe; (c) the AArch64
+fast paths: C16 / C17 run on x86-64, AArch64 has `rt_calls` only;
+(d) the image index clause on an image with compact export rows (sfxx, an OTP boot: every closure
 `funidx-undecided`; sfrows decides all of them).
 
-Measured (CI run 51175696026, x86-64): `exporttab.py` sfrows 21 rows, sfxx 5,140, each its own
+Measured (CI run 51200891856, x86-64): `exporttab.py` sfrows 21 rows, sfxx 5,140, each its own
 function's x-entry and no exported x-entry without a row; entries returned against their row: sfrows
 2, sfxx 243 (`ApplyFun` 40, `ApplyMfa` 124, packed 79), none wrong, none undecided; descriptors apart
 from the literal areas: 88 on sfrows.

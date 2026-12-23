@@ -1374,7 +1374,7 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None, expor
         if not apart(fe["addr"], 40, fo["regions"]):
             fail(cl + " OffSeparated", "FunEntry %#x meets %r" % (fe["addr"], fo["regions"]))
         if fo.get("lit"):
-            stats[(c, "fun-lit-apart")] += 1
+            stats[(c, cl.lower() + "-lit-apart")] += 1
             if not apart(fe["addr"], 40, fo["lit"]):
                 fail(cl + " OffSeparated constant area", "FunEntry %#x meets %r" % (fe["addr"], fo["lit"]))
     if c == "rt.ApplyMfa":
@@ -1649,14 +1649,14 @@ SELF = frozenset("A1 B1 C2 C4 C5 C25 C29 C30 C31 C33 C34 F1".split())
 OBSERVED = {
     "C6": (("c6",), ()),
     "C9": (("c9-args", "c9-checked", "c9-send"), ("c9-args-undecided", "c9-undecided", "c9-send-undecided")),
-    "C16": (("c16-checked",), ("c16-module-undecided", "c16-caps-undecided")),
-    "C17": (("c17-checked", "c17-export-addr"), ("c17-export-addr-undecided", "fun-undecided", "fun-regions-incomplete", "c17-caps-undecided", "c17-args-undecided")),
+    "C16": (("c16-checked", "c16-lit-apart"), ("c16-module-undecided", "c16-caps-undecided")),
+    "C17": (("c17-checked", "c17-export-addr", "c17-lit-apart"), ("c17-export-addr-undecided", "c17-export-listed-undef", "fun-undecided", "fun-regions-incomplete", "c17-caps-undecided", "c17-args-undecided")),
     "C20": (("c20",), ("c20-undecided",)),
     "C22": (("c22",), ("c22-undecided",)),
     "C23": (("c23",), ("c23-undecided",)),
     "C24": (("c24",), ()),
     "C26": (("c26-packed", "c26-checked", "c26-export-addr"), ("c26-export-addr-undecided", "c26-packed-export-addr-undecided", "c26-undecided", "c26-packed-none-undecided", "c26-none-undecided",
-                                              "c26-packed-export-args-undecided")),
+                                              "c26-packed-export-args-undecided", "c26-export-listed-undef", "c26-packed-listed-undef")),
     "C27": (("c27",), ("c27-undecided",)),
     "C28": (("c28",), ("c28-undecided",)),
     "C35": (("c35",), ("c35-undecided",)),
@@ -2440,7 +2440,7 @@ def main():
         cs("c26-packed-export-entry"), cs("c26-packed-export-args-undecided"), cs("c26-packed-undefined-function")))
     # sfxx (`--packed-args`): the packed export arm, entry and every argument
     c25u = {k: cs(k) for k in ("c25-undecided", "c25-x-undecided", "c25-root-undecided", "c26-packed-export-args-undecided", "c26-packed-listed-undef",
-                                "c17-export-addr-undecided", "c26-export-addr-undecided", "c26-packed-export-addr-undecided")}
+                                "c17-export-listed-undef", "c26-export-listed-undef", "c17-export-addr-undecided", "c26-export-addr-undecided", "c26-packed-export-addr-undecided")}
     if "--packed-args" in sys.argv and (any(c25u.values()) or not cs("c25-export") or not cs("c26-packed-export-entry")):
         print("C25 not observed: probe error (export arm %d, entries compared %d; %s)" % (
             cs("c25-export"), cs("c26-packed-export-entry"), ", ".join("%s %d" % kv for kv in c25u.items())))
