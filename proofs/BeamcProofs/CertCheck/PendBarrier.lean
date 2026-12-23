@@ -89,6 +89,32 @@ theorem named_boundary {ar ar1 ar2 : Arena} {st st1 st2 : MState} {roots saved :
   · exact (c1 _ (.inl (.inr (.inr (.inl ⟨e, (hG e he).1, rfl⟩))))).mono g2
   · exact (c1 _ (.inl (.inr (.inr (.inr (.inr ⟨t, (hT t ht).1, rfl⟩)))))).mono g2
 
+/-- **A non-collecting barrier's `barrier_gc_step`** carries nothing and moves nothing. -/
+theorem barrierGc_nc {ar ar1 : Arena} {st st1 : MState} {kind : opt_verify.seg.StepKind}
+    {ws : Slice SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)}
+    (h : certcheck_mach.barrier_gc_step ar st kind ws = ok (some c, ar1, st1))
+    (nc : ∀ op imm args roots, kind = .Barrier op imm args roots →
+      certcheck_mach.barrier_collects op = ok false) :
+    c.val = [] ∧ ar1 = ar ∧ st1 = st := by
+  unfold certcheck_mach.barrier_gc_step at h
+  cases kind with
+  | Barrier op imm args roots =>
+    obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    rw [nc op imm args roots rfl] at hb
+    cases Result.ok_injective hb
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
+    · have e := Result.ok_injective h
+      simp only [Option.some.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl⟩ := e
+      exact ⟨rfl, rfl, rfl⟩
+    · have e := Result.ok_injective h
+      simp at e
+  | _ =>
+    have e := Result.ok_injective h
+    simp at e
+
 /-- **`barrier_gc_step`, accepted**: a collecting boundary, or nothing changes. -/
 theorem barrierGc_cases (R : Reads) {ar ar1 : Arena} {st st1 : MState} {kind : opt_verify.seg.StepKind}
     {ws : Slice SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)}
@@ -112,7 +138,7 @@ theorem barrierGc_cases (R : Reads) {ar ar1 : Arena} {st st1 : MState} {kind : o
   · obtain ⟨op, imm, args, roots, sv, -, -, hgb⟩ := BeamcProofs.CertCheck.FinishBarrierCollect.barrierGc_c h hc
     obtain ⟨arB, stB, out⟩ := BeamcProofs.CertCheck.FinishBarrierCollect.gcBoundary_some R hgb
     exact .inl ⟨_, _, arB, stB, out⟩
-  · exact .inr (BeamcProofs.CertCheck.FinishBarrierWalk.barrierGc_nc h hc)
+  · exact .inr (barrierGc_nc h hc)
 
 /-- `barrier_gc_step` grows the arena. -/
 theorem barrierGc_grows (R : Reads) {ar ar1 : Arena} {st st1 : MState} {kind : opt_verify.seg.StepKind}
