@@ -14,7 +14,7 @@ register represents the values it gives back) and both sides leave the function:
 
 `LeftArm`'s returns after a tail BIF are the same two over `stack_back` and `exit_of`. Named premises: the machine's
 `Ret` (`lims`, `exit`, `call`: the callee kept its caller, as `CalleeRun.stackK_pop`'s; `noexit`, `world`, `mbox`,
-`pid`, `view`: it touches no process and no heap value) and that the source's silent run keeps its stack (`hst`).
+`pid`, `view`: it touches no process and no heap value).
 -/
 
 namespace BeamcProofs.RouteB.Checker.RetArm
@@ -72,7 +72,7 @@ theorem srcPlus_snoc {Q : State World → Prop} {σs σ1 σ' : State World} {tr 
 its stack, world, mailbox and pid. -/
 theorem stack_back {row : MachEv.AbiRow} {K : Kont World} {ks : List (Kont World)} {σ0 σ1 : State World}
     {σt σt' : MachEv.State World} {vs : List FullVal} (hs : StackR P mabi row (K :: ks) σ0 σt)
-    (hst : σ1.stack = σ0.stack) (pk : ProcKeep σ0 σ1) (ns : returnValues σ1 vs ≠ .stuck)
+    (pk : ProcKeep σ0 σ1) (ns : returnValues σ1 vs ≠ .stuck)
     (lims : σt'.stackTop = σt.stackTop ∧ σt'.stackLo = σt.stackLo)
     (exit : CalleeRun.Kept P.arch mabi P.prog K.call σt → CalleeRun.SiteOk P.arch mabi P.prog K.call →
       CallBack P.arch mabi P.prog row K.call σt' ∧ StackLim mabi K.call σt')
@@ -93,7 +93,7 @@ theorem stack_back {row : MachEv.AbiRow} {K : Kont World} {ks : List (Kont World
     generalize σ0.stack = cs at h ⊢
     cases h with
     | cons _ _ _ e _ _ => exact ⟨_, by rw [e]⟩
-  have h1 : σ1.stack = K.cont :: cts := hst.trans h0
+  have h1 : σ1.stack = K.cont :: cts := pk.stack.trans h0
   unfold returnValues at ns ⊢
   rw [h1] at ns ⊢
   simp only at ns ⊢
@@ -147,7 +147,7 @@ theorem ret_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Abi
     (hs : StackR P mabi row (K :: ks) σs (R.T.st k.1)) (ent : EntryCsr P mabi K.entryCsr ks)
     (hf : (R.T.st k.1).func = g) {Q : State World → Prop}
     {tr1 : Trace} (run : ResVia Q (P.X g).runtime (P.X g).code σs tr1 σ1) (er : eraseInternalEvents tr1 = [])
-    (pk : ProcKeep σs σ1) (hst : σ1.stack = σs.stack)
+    (pk : ProcKeep σs σ1)
     (step : FullSsa.step (P.X g).runtime (P.X g).code σ1 = returnValues σ1 vs) (ns : returnValues σ1 vs ≠ .stuck)
     (hv : RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg)
       (P.X g).f.ret_types.val vs)
@@ -165,7 +165,7 @@ theorem ret_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Abi
     ∃ σs' evs, (semW P mabi R).SrcPlus σs evs σs' ∧
       ∃ w ∈ resumes P, (wholeChecked P mabi R (StackR P mabi row)).Contract (wc w) σs' (kr, 0) ∧
         (semW P mabi R).erase evs = (semW P mabi R).erase ev := by
-  obtain ⟨σ', rest, hr, sb, tb, rty, res, st⟩ := stack_back hs hst pk ns lims exit call noexit world mbox pid view
+  obtain ⟨σ', rest, hr, sb, tb, rty, res, st⟩ := stack_back hs pk ns lims exit call noexit world mbox pid view
   rw [hf] at rty
   have hlow := low_next Sh hg (step.trans hr)
   obtain ⟨-, -, -, e1, e2, -⟩ := Sh g hg
@@ -182,7 +182,7 @@ theorem ret_stop (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiRo
     (quiet : eraseInternalEvents (ev : Trace) = []) (hs : StackR P mabi row [] σs (R.T.st k.1))
     (hf : (R.T.st k.1).func = g) {Q : State World → Prop} {tr1 : Trace}
     (run : ResVia Q (P.X g).runtime (P.X g).code σs tr1 σ1) (er : eraseInternalEvents tr1 = [])
-    (hst : σ1.stack = σs.stack) (step : FullSsa.step (P.X g).runtime (P.X g).code σ1 = returnValues σ1 vs)
+    (pk : ProcKeep σs σ1) (step : FullSsa.step (P.X g).runtime (P.X g).code σ1 = returnValues σ1 vs)
     (hv : RetRepr (MachEv.heapView P.arch P.prog (R.T.st k'.1)) w (P.X g).f.ret_types.val vs)
     (out : (R.T.st k'.1).outcome = .returned w) (fr : (R.T.st k'.1).frames = (R.T.st k.1).frames) :
     ∃ σs' evs, ((semW P mabi R).SrcPlus σs evs σs' ∨ (σs' = σs ∧ evs = [] ∧ wdepthT R k' < wdepthT R k)) ∧
@@ -206,7 +206,7 @@ theorem ret_stop (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiRo
   have hd : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .done ([] ++ [.evReturn v]) (.returned v) := by
     rw [step]
     unfold returnValues
-    rw [hst, h0]
+    rw [pk.stack, h0]
     rfl
   obtain ⟨hex, hpre⟩ := exit_of (P := P) (mabi := mabi) (low_done Sh hg hd) out hw
   have hdep : wdepthT R k' < wdepthT R k := by
