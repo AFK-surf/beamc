@@ -162,7 +162,7 @@ theorem _root_.BeamcProofs.CertCheck.CutWalk.CutOfPath.unique {X : CutCtx World}
     rw [Nat.mod_eq_of_lt l, Nat.mod_eq_of_lt l'] at v
     exact UScalar.eq_of_val_eq v
   · rw [if_neg h1] at h
-    cases h
+    cases Result.ok_injective h
 
 /-- **One running state for each index of a path's target walk.** -/
 theorem tgtAt_det {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {i : Nat}
@@ -385,8 +385,14 @@ theorem startFacts_run (R : WRun P mabi) {g c k : Nat} {pin : EntryPin}
       unfold cmRun
       exact Eq.trans (firstMem_eq (i := 0) (y := y) ⟨running_zero h, ci, ps, l, hc, h⟩ rfl
         fun j hj => absurd hj (Nat.not_lt_zero j)) (by rw [stateAt_zero]) }
-  words := fun pi _ ar0 w0 _ _ _ _ _ _ _ n _ _ => pwOf_some _ _ _ _ pi ar0 w0 n.val
-  typed := fun pi ar0 w0 => retsTyped_pwOf _ _ _ _ pi ar0 w0
+  words := fun pi _ ar0 w0 _ _ _ _ _ _ _ n _ _ => by
+    show ∃ w, (pwRun R g k pi ar0 w0).word n.val = some w
+    unfold pwRun
+    exact pwOf_some _ _ _ _ pi ar0 w0 n.val
+  typed := fun pi ar0 w0 => by
+    show BeamcProofs.CertCheck.PendFreeStart.RetsTyped (P.X g).f (pwRun R g k pi ar0 w0)
+    unfold pwRun
+    exact retsTyped_pwOf _ _ _ _ pi ar0 w0
   reads := reads
 
 /-- The cut points of a run are one per boundary (`EmptySteps.CutAt`). -/
