@@ -2,6 +2,7 @@ import BeamcProofs.RouteB.Checker.RunStep
 import BeamcProofs.RouteB.Checker.RunInd
 import BeamcProofs.RouteB.Checker.RunProbe
 import BeamcProofs.RouteB.Checker.CutGuardOf
+import BeamcProofs.RouteB.Checker.HeapRun
 import BeamcProofs.Sim.MachEvXShiftReal
 
 /-!
@@ -317,6 +318,76 @@ theorem writes_of_walk {f : Nat} {s0 : MachEv.State World} (cs : CodeStatic prog
   have reach : ReachFromM Arch.x86 abiReal prog tbl runtime s0 u := ⟨k, tr, seg⟩
   have R := runInv cs tf lf pr entry init walk reach run
   exact stepWritesKeep_of_walk cs R.frames R.probe (walk u reach run) os bs xs
+
+/-- A saved register is a callee-saved one. -/
+private theorem mem_csrs_of_saved : ∀ (l : List Nat) (mask r : Nat), r ∈ savedCsrs l mask → r ∈ l
+  | [], _, _, h => h
+  | a :: l, mask, r, h => by
+    rcases List.mem_append.mp (show r ∈ (if mask % 2 = 1 then [a] else []) ++ savedCsrs l (mask / 2) from h) with
+      h | h
+    · split at h
+      · rw [List.mem_singleton.mp h]; exact List.mem_cons_self
+      · cases h
+    · exact List.mem_cons_of_mem _ (mem_csrs_of_saved l _ _ h)
+
+/-- **Only a local op or a runtime row moves the heap register** (x86-64): a call, a return, a tail jump and the frame
+ops keep it. `nd`: a `TailJmpInd` is no dense table's dispatch (`RunFrames.noDense`). -/
+theorem heapReg_step {s s' : MachEv.State World} {tr : Trace}
+    (nd : ∀ r, prog.opAt s.func s.m.pc = some (.TailJmpInd r) → prog.denseAt s.func s.m.pc = none)
+    (h : MachEvStep Arch.x86 abiReal prog tbl runtime s tr s') :
+    (∃ c, RowSat Arch.x86 abiReal prog runtime tbl.signals (tbl.row c) s tr s') ∨
+    (∃ ops m', prog.funcs[s.func]? = some ops ∧ MachStep ops s.m m' ∧ s' = { s with m := m' }) ∨
+    s'.m.regs Arch.x86.heapReg = s.m.regs Arch.x86.heapReg := by
+  have hv : Arch.x86.heapReg ∉ Arch.x86.havoc := by decide
+  have sp : Arch.x86.heapReg ≠ Arch.x86.spReg := by decide
+  have ra : Arch.x86.raReg ≠ some Arch.x86.heapReg := by decide
+  have ret : Arch.x86.heapReg ≠ Arch.x86.retReg := by decide
+  have args : Arch.x86.heapReg ∉ Arch.x86.cArgs := by decide
+  have s1 : Arch.x86.heapReg ≠ Arch.x86.xScratch := by decide
+  have s2 : Arch.x86.heapReg ≠ Arch.x86.xScratch2 := by decide
+  have entry : ∀ {ctxA xeA : BitVec 64} {xs : Nat → BitVec 64} {n : Nat} {m m' : MState},
+      XEntryPost Arch.x86 abiReal ctxA xeA xs n m m' →
+      m'.regs Arch.x86.heapReg = m.regs Arch.x86.heapReg := fun hx =>
+    hx.2.2.1 _ (fun hm => args (List.mem_of_mem_take hm)) (fun _ => s1) (fun _ => s2)
+  cases h with
+  | localOp _ hf hstep => exact .inr (.inl ⟨_, _, hf, hstep, rfl⟩)
+  | rtCall _ _ _ hrow => exact .inl ⟨_, hrow⟩
+  | callFunc _ _ _ _ _ hpost => exact .inr (.inr (hpost.2.2.1 _ hv sp ra))
+  | callInd _ _ _ _ _ hpost hx => exact .inr (.inr ((entry hx).trans (hpost.2.2.1 _ hv sp ra)))
+  | ret _ _ _ _ _ hpost => exact .inr (.inr (hpost.2.1 _ hv sp))
+  | retTop => exact .inr (.inr rfl)
+  | tailFunc _ _ _ _ hpost => exact .inr (.inr (hpost.1 _ hv))
+  | tailInd _ _ _ _ hpost hx => exact .inr (.inr ((entry hx).trans (hpost.1 _ hv)))
+  | xret _ _ _ _ _ _ hpost =>
+    exact .inr (.inr ((hpost.2.1 _ hv sp).trans (Function.update_of_ne ret _ _)))
+  | xretTop => exact .inr (.inr rfl)
+  | callXret _ _ _ _ _ hpost hret =>
+    exact .inr (.inr (((hret.2.1 _ hv sp).trans (Function.update_of_ne ret _ _)).trans
+      (hpost.2.2.1 _ hv sp ra)))
+  | frameNop => exact .inr (.inr rfl)
+  | frameEnter _ _ _ _ hpost => exact .inr (.inr (hpost.2.1 _ sp))
+  | frameExit _ _ _ hpost =>
+    refine .inr (.inr (hpost.2.2.2.1 _ sp (fun hm => ?_) (fun lr slot e => by simp [Arch.x86] at e)))
+    have hc : Arch.x86.heapReg ∈ Arch.x86.csrs := mem_csrs_of_saved _ _ _ hm
+    exact absurd hc (by decide)
+  | trap => exact .inr (.inr rfl)
+  | jumpTable _ hop hd _ _ _ _ _ =>
+    rw [nd _ hop] at hd
+    cases hd
+
+/-- **The heap register's move at a step that is no runtime row** (`FollowStub.RunsOwe.moves`, HEAP-BUMP-8), from its
+move at a local op: every other op of a CUT build keeps it. What is left (`loc`) is the walk's
+(`HeapWalk.heapMoves_iter`). -/
+theorem moves_of_walk {s s' : MachEv.State World} {tr : Trace} (st : RunStatic prog tbl dep)
+    (loc : ∀ ops m', prog.funcs[s.func]? = some ops → MachStep ops s.m m' → s' = { s with m := m' } →
+      HeapRun.HeapMoves Arch.x86 abiReal s s')
+    (h : MachEvStep Arch.x86 abiReal prog tbl runtime s tr s')
+    (nr : ¬ ∃ c, RowSat Arch.x86 abiReal prog runtime tbl.signals (tbl.row c) s tr s') :
+    HeapRun.HeapMoves Arch.x86 abiReal s s' := by
+  rcases heapReg_step (fun r ho => noDense st ho) h with hr | ⟨ops, m', hf, hs, e⟩ | e
+  · exact absurd hr nr
+  · exact loc ops m' hf hs e
+  · exact .inl e
 
 /-- **The call-site condition** (GUARD-SITE). -/
 theorem callSiteOk_of {s : MachEv.State World} (st : RunStatic prog tbl dep) (tf : TblFacts tbl)
