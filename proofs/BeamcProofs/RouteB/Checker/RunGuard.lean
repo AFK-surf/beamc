@@ -101,8 +101,8 @@ theorem noPoll_abiTable {arch : Arch} {thunkOf : Nat → Option ThunkKind}
   · cases hc
 
 /-- **The static facts of a CUT build's program** (x86-64): named premise CUT-STRUCT-UNCHECKED (V1b),
-from the acceptance of `check_func_struct` for every function; `RunStatic.params` from `cut_args_fit`,
-and `StepStatic.xret`, the thunk clause of `StepStatic.tail` and `FlagStatic.env` from the instance. -/
+from the acceptance of `check_func_struct` for every function;
+`StepStatic.xret`, the thunk clause of `StepStatic.tail` and `FlagStatic.env` from the instance. -/
 structure CodeStatic (prog : Prog) (tbl : AbiTable World) (dep : Nat → Nat → Bool)
     (fl : Nat → Nat → mach.Cond → Bool) : Prop where
   run : RunStatic prog tbl dep
@@ -201,8 +201,8 @@ theorem store_of_walk {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
 
 /-- **What a step writes may be written** (`StepWritesKeep`). -/
 theorem stepWritesKeep_of_walk {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
-    (I : FrInv abiReal prog tbl dep s) (P : ProbeInv prog tbl dep s) (w : WalkFacts prog tbl dep unpack s) (os : OffSeparated abiReal prog s)
-    (bs : BinsSeparated abiReal s) (xs : XExtraSep abiReal prog s) :
+    (I : FrInv abiReal prog tbl dep s) (J : IndInv prog tbl s) (P : ProbeInv prog tbl dep s)
+    (w : WalkFacts prog tbl dep unpack s) (os : OffSeparated abiReal prog s) (bs : BinsSeparated abiReal s) :
     StepWritesKeep Arch.x86 abiReal prog s := by
   have hs := (s.m.regs Arch.x86.spReg).isLt
   have ap : CtxApart abiReal s := I.ctxOut
@@ -214,7 +214,7 @@ theorem stepWritesKeep_of_walk {s : MachEv.State World} (cs : CodeStatic prog tb
     intro n hn
     rw [BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
   refine ⟨⟨fun r b off ho => (store_of_walk cs I P w os bs r b off ho).keeps,
-    fun rem ho => absurd ho (cs.noDiv rem)⟩, fun hop _ => ?_, fun frame ho p hp => ?_, fun f _ j hj => ?_⟩
+    fun rem ho => absurd ho (cs.noDiv rem)⟩, fun hop _ => ?_, fun frame ho p hp => ?_, fun f xe _ _ => ?_⟩
   · have lo := (sp_window (P.window cs.probe)).1
     have e := sub 8 (by omega)
     show WordKeeps abiReal prog s (s.m.regs Arch.x86.spReg - BitVec.ofNat 64 8)
@@ -223,41 +223,10 @@ theorem stepWritesKeep_of_walk {s : MachEv.State World} (cs : CodeStatic prog tb
     have ef := cs.run.frameOp _ _ _ (.inl ho)
     have e := sub frame.val (by omega)
     exact byteKeeps_frame ap os bs (by omega) (by omega) hp
-  · have hn := cs.run.params f
-    have e6 : Arch.x86.cArgs.length = 6 := rfl
-    by_cases hx : j < 16
-    · have e : xAddr abiReal s.proc.ctxAddr (ctxWord abiReal s .xExtra) j =
-          s.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff (.xReg j)) := ite_eq_left hx
-      have real : CtxReal abiReal (.xReg j) := hx
-      have n1 := (ap _ real).1
-      have n2 := (ap .heapLimit trivial).1
-      have n3 := (ap .xExtra trivial).1
-      have n4 := (ap .stackLimit trivial).1
-      have e1 : abiReal.ctxOff (.xReg j) = 0x68 + 8 * j := rfl
-      have e2 : abiReal.ctxOff .heapLimit = 0x08 := rfl
-      have e3 : abiReal.ctxOff .xExtra = 0xe8 := rfl
-      have e4 : abiReal.ctxOff .stackLimit = 0x10 := rfl
-      rw [e]
-      refine wordKeeps_ctx ap os bs real ?_ ?_ ?_
-      · rw [e1, e2] at *
-        simp only [BitVec.toNat_add, BitVec.toNat_ofNat] at *
-        omega
-      · rw [e1, e3] at *
-        simp only [BitVec.toNat_add, BitVec.toNat_ofNat] at *
-        omega
-      · rw [e1, e4] at *
-        simp only [BitVec.toNat_add, BitVec.toNat_ofNat] at *
-        omega
-    · have e : xAddr abiReal s.proc.ctxAddr (ctxWord abiReal s .xExtra) j =
-          ctxWord abiReal s .xExtra + BitVec.ofNat 64 (8 * (j - 16)) := ite_eq_right hx
-      have pin : (ctxWord abiReal s .xExtra).toNat + 8 * 240 = s.stackLo.toNat := xs.1
-      have hst := s.stackLo.isLt
-      have ea : (ctxWord abiReal s .xExtra + BitVec.ofNat 64 (8 * (j - 16))).toNat =
-          (ctxWord abiReal s .xExtra).toNat + 8 * (j - 16) := by
-        rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := 8 * (j - 16)) (by omega),
-          Nat.mod_eq_of_lt (by omega)]
-      rw [e]
-      exact wordKeeps_xbuf ap os xs (by omega) (by omega)
+  · -- an indirect call or jump goes to `beamc_xret`, which is no function entry
+    obtain ⟨-, ⟨r, n, hop, hf⟩ | ⟨r, hop, hf⟩⟩ := xe
+    · rw [J.target cs.ind (.inl ⟨n, hop⟩), cs.step.xret] at hf; cases hf
+    · rw [J.target cs.ind (.inr hop), cs.step.xret] at hf; cases hf
 
 /-- **Every running state a run from boot reaches has its frames and its separations.** -/
 theorem runInv {f : Nat} {s0 : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
@@ -282,7 +251,7 @@ theorem runInv {f : Nat} {s0 : MachEv.State World} (cs : CodeStatic prog tbl dep
         | cons step2 _ => exact running_of_step step2
       have w := walk a reach run
       obtain ⟨mo, mb, mx⟩ := m
-      have k := stepWritesKeep_of_walk cs I P w mo.2 mb.2 mx
+      have k := stepWritesKeep_of_walk cs I J P w mo.2 mb.2
       have m' : InMem abiReal prog b :=
         ⟨machEvStep_off step k mo mx, machEvStep_bins step k mb mx, machEvStep_xsep step k mb.2 mx⟩
       obtain ⟨k0, tr0, seg0⟩ := reach
@@ -356,7 +325,7 @@ theorem guardRuns_of_walk (ro : RowsOf prog rows) {f : Nat} {s0 : MachEv.State W
   by_cases run : t.outcome = .running
   · obtain ⟨I, F, inside, J, P, mo, mb, mx⟩ := runInv cs tf lf pr entry init walk reach run
     have w := walk t reach run
-    have k := stepWritesKeep_of_walk cs I P w mo.2 mb.2 mx
+    have k := stepWritesKeep_of_walk cs I J P w mo.2 mb.2
     exact {
       site := fun c hc => callSiteOk_of cs.run tf I hc (sp_window (P.window cs.probe)).1
       step := canStep_of_run cs.run cs.step cs.flags I F inside (fun _ h => J.target cs.ind h)
@@ -367,7 +336,7 @@ theorem guardRuns_of_walk (ro : RowsOf prog rows) {f : Nat} {s0 : MachEv.State W
       landing := landing t reach
       limit := limitOk_of_probe P mx
       pre := fun _ => w.pre
-      writes := fun _ os bs xs => stepWritesKeep_of_walk cs I P w os bs xs
+      writes := fun _ os bs _ => stepWritesKeep_of_walk cs I J P w os bs
       tail := fun _ r => cs.run.tail _ _ r
       frames := fun _ => ⟨entrySlot prog dep t, I.chain,
         fun c hc col => ⟨(cs.run.rowRoots _ _ _ hc col).1, (body_of_callee cs.run hc (by
