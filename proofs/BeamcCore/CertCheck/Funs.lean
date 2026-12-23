@@ -77135,6 +77135,70 @@ def certcheck_mach.path_check.cut_header
       else ok («at», certcheck_mach.path_check.CUT_EXPORT_ARITY)
     else ok (fi, certcheck_mach.path_check.CUT_HEADER)
 
+/-- [beamc_core::mach_verify::segprod::is_cmp_value]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.is_cmp_value
+  (op : beamc_core.mach.MachOp) (r : Std.U8) (k : Std.U64) : Result Bool := do
+  match op with
+  | beamc_core.mach.MachOp.Label _ => ok false
+  | beamc_core.mach.MachOp.MovRR _ _ => ok false
+  | beamc_core.mach.MachOp.MovRI _ _ => ok false
+  | beamc_core.mach.MachOp.Load _ _ _ => ok false
+  | beamc_core.mach.MachOp.Store _ _ _ => ok false
+  | beamc_core.mach.MachOp.Lea _ _ _ => ok false
+  | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
+  | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
+  | beamc_core.mach.MachOp.MulOvf _ _ => ok false
+  | beamc_core.mach.MachOp.Shift _ _ _ => ok false
+  | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+  | beamc_core.mach.MachOp.CmpRI a imm =>
+    if a = r
+    then
+      let i ← lift (IScalar.cast .I64 imm)
+      let i1 ← lift (IScalar.hcast .U64 i)
+      ok (i1 = k)
+    else ok false
+  | beamc_core.mach.MachOp.SetCC _ _ => ok false
+  | beamc_core.mach.MachOp.Jmp _ => ok false
+  | beamc_core.mach.MachOp.Jcc _ _ => ok false
+  | beamc_core.mach.MachOp.DivRem _ => ok false
+  | beamc_core.mach.MachOp.CallFunc _ _ => ok false
+  | beamc_core.mach.MachOp.CallRt _ _ => ok false
+  | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
+  | beamc_core.mach.MachOp.GrowStack _ => ok false
+  | beamc_core.mach.MachOp.FrameEnter _ => ok false
+  | beamc_core.mach.MachOp.FrameExit _ => ok false
+  | beamc_core.mach.MachOp.Ret => ok false
+  | beamc_core.mach.MachOp.Trap => ok false
+  | beamc_core.mach.MachOp.LeaSym _ _ => ok false
+  | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
+  | beamc_core.mach.MachOp.CallInd _ _ => ok false
+  | beamc_core.mach.MachOp.TailJmpInd _ => ok false
+  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
+  | beamc_core.mach.MachOp.Bswap _ _ => ok false
+  | beamc_core.mach.MachOp.RorRI _ _ => ok false
+  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
+  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
+  | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
+  | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
+  | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
+  | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+
+/-- [beamc_core::mach_verify::segprod::compared_next]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.compared_next
+  (ops : Slice beamc_core.mach.MachOp) (cret : Std.U8) (k : Std.U64) («at» : Std.Usize)
+  :
+  Result Bool
+  := do
+  let i ← «at» + 1#usize
+  let i1 := Slice.len ops
+  if i >= i1
+  then ok false
+  else
+    let mo ← Slice.index_usize ops i
+    mach_verify.segprod.is_cmp_value mo cret k
+
 /-- [beamc_core::mach_verify::segprod::one_term]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.one_term (tys : Slice BeamcCore.Opt.ssa.ValType) : Result Bool := do
@@ -77660,55 +77724,6 @@ def mach_verify.segprod.eq_target (op : beamc_core.mach.MachOp) : Result Std.U32
   | beamc_core.mach.MachOp.FloatToInt _ _ => ok opt_verify.seg.NONE
   | beamc_core.mach.MachOp.FloatCmp _ _ => ok opt_verify.seg.NONE
 
-/-- [beamc_core::mach_verify::segprod::is_cmp_value]:
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-def mach_verify.segprod.is_cmp_value
-  (op : beamc_core.mach.MachOp) (r : Std.U8) (k : Std.U64) : Result Bool := do
-  match op with
-  | beamc_core.mach.MachOp.Label _ => ok false
-  | beamc_core.mach.MachOp.MovRR _ _ => ok false
-  | beamc_core.mach.MachOp.MovRI _ _ => ok false
-  | beamc_core.mach.MachOp.Load _ _ _ => ok false
-  | beamc_core.mach.MachOp.Store _ _ _ => ok false
-  | beamc_core.mach.MachOp.Lea _ _ _ => ok false
-  | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
-  | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
-  | beamc_core.mach.MachOp.MulOvf _ _ => ok false
-  | beamc_core.mach.MachOp.Shift _ _ _ => ok false
-  | beamc_core.mach.MachOp.CmpRR _ _ => ok false
-  | beamc_core.mach.MachOp.CmpRI a imm =>
-    if a = r
-    then
-      let i ← lift (IScalar.cast .I64 imm)
-      let i1 ← lift (IScalar.hcast .U64 i)
-      ok (i1 = k)
-    else ok false
-  | beamc_core.mach.MachOp.SetCC _ _ => ok false
-  | beamc_core.mach.MachOp.Jmp _ => ok false
-  | beamc_core.mach.MachOp.Jcc _ _ => ok false
-  | beamc_core.mach.MachOp.DivRem _ => ok false
-  | beamc_core.mach.MachOp.CallFunc _ _ => ok false
-  | beamc_core.mach.MachOp.CallRt _ _ => ok false
-  | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
-  | beamc_core.mach.MachOp.GrowStack _ => ok false
-  | beamc_core.mach.MachOp.FrameEnter _ => ok false
-  | beamc_core.mach.MachOp.FrameExit _ => ok false
-  | beamc_core.mach.MachOp.Ret => ok false
-  | beamc_core.mach.MachOp.Trap => ok false
-  | beamc_core.mach.MachOp.LeaSym _ _ => ok false
-  | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
-  | beamc_core.mach.MachOp.CallInd _ _ => ok false
-  | beamc_core.mach.MachOp.TailJmpInd _ => ok false
-  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
-  | beamc_core.mach.MachOp.Bswap _ _ => ok false
-  | beamc_core.mach.MachOp.RorRI _ _ => ok false
-  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
-  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
-  | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
-  | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
-  | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
-  | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
-
 /-- [beamc_core::mach_verify::segprod::check_follows]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.check_follows
@@ -78115,20 +78130,6 @@ def mach_verify.segprod.quiet_op
   | beamc_core.mach.MachOp.IntToFloat _ _ => mach_verify.segprod.plain_op op
   | beamc_core.mach.MachOp.FloatToInt _ _ => mach_verify.segprod.plain_op op
   | beamc_core.mach.MachOp.FloatCmp _ _ => mach_verify.segprod.plain_op op
-
-/-- [beamc_core::mach_verify::segprod::compared_next]:
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-def mach_verify.segprod.compared_next
-  (ops : Slice beamc_core.mach.MachOp) (cret : Std.U8) (k : Std.U64) («at» : Std.Usize) :
-  Result Bool
-  := do
-  let i ← «at» + 1#usize
-  let i1 := Slice.len ops
-  if i >= i1
-  then ok false
-  else
-    let mo ← Slice.index_usize ops i
-    mach_verify.segprod.is_cmp_value mo cret k
 
 /-- [beamc_core::mach_verify::segprod::call_checked]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
