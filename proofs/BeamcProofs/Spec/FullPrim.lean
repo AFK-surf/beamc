@@ -1143,7 +1143,8 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
     | .raised exc => .failed exc updated trace
   -- The lifter gives a size BIF no failure edge where the operand's type is known (`bif_operand_type`,
   -- `lift.rs`): it always succeeds on an object that exists. `sizeOutcome` raises on a size past `fixMax`,
-  -- which only an object no 64-bit address space holds has. `.malformed` there: no run of the machine has it.
+  -- which only an object that does not fit a supported target's user address space has (`oversized`).
+  -- `.malformed` there: no run of the machine has it.
   | .callSizeBif modAtom funAtom =>
     if oversized process args then .malformed
     else
@@ -1258,7 +1259,7 @@ theorem Prim.eval_callSizeBif (runtime : Runtime World) (caller : Nat)
       else Prim.eval runtime caller process (.callBif modAtom funAtom) args :=
   rfl
 
-/-- On an argument an address space holds, `callSizeBif` is the call. -/
+/-- On an argument that is not `oversized`, `callSizeBif` is the call. -/
 theorem Prim.eval_callSizeBif_eq_callBif {runtime : Runtime World} {process : Process World}
     {args : List FullVal} (fits : oversized process args = false) (caller modAtom funAtom : Nat) :
     Prim.eval runtime caller process (.callSizeBif modAtom funAtom) args =
@@ -1270,7 +1271,7 @@ theorem sizeOutcome_of_fits {n : Nat} (fits : (n : Int) ≤ fixMax) :
   have low : fixMin ≤ (n : Int) := by simp only [fixMin]; omega
   simp only [sizeOutcome, intOutcome, if_pos fits, intFits_of_fixnum low fits, ↓reduceIte]
 
-/-- `tuple_size/1` returns on every tuple an address space holds. -/
+/-- `tuple_size/1` returns on every tuple that is not `oversized`. -/
 theorem Prim.callSizeBif_tuple {runtime : Runtime World} {process : Process World}
     {modAtom funAtom : Nat} {elems : List FullVal}
     (table : pureBif runtime.atomNames modAtom funAtom 1 = some .TupleSize)
@@ -1284,7 +1285,7 @@ theorem Prim.callSizeBif_tuple {runtime : Runtime World} {process : Process Worl
   simp only [Prim.eval, Runtime.callBif_pure (args := [.tuple elems]) table, same, inlineBifOutcome,
     tupleSizeOutcome, sizeOutcome_of_fits small]
 
-/-- `byte_size/1` and `bit_size/1` return on every bitstring, or match context, an address space holds. -/
+/-- `byte_size/1` and `bit_size/1` return on every bitstring, or match context, that is not `oversized`. -/
 theorem Prim.callSizeBif_bitstring {runtime : Runtime World} {process : Process World}
     {modAtom funAtom : Nat} {arg : FullVal} {slice : BitSlice}
     (table : pureBif runtime.atomNames modAtom funAtom 1 = some .ByteSize ∨

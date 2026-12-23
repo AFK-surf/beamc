@@ -449,8 +449,9 @@ theorem bitstringSizeArgs_matchCtx {address : Nat} {ctx : MatchCtx} (process : P
       [.bitstring ⟨ctx.slice.bits.drop ctx.position⟩] := by
   simp [bitstringSizeArgs, lookup]
 
-/-- The one argument of a size BIF, a tuple or a bitstring of more than `fixMax` elements or bits. No 64-bit
-address space holds such an object. -/
+/-- The one argument of a size BIF, a tuple or a bitstring of more than `fixMax` elements or bits. It takes at
+least 2^56 bytes, and the user address space of every supported target is at most 2^56 bytes, which also hold
+the code and the heap. This is a fact about the hardware, not derived from the machine model. -/
 def oversized (process : Process World) (args : List FullVal) : Bool :=
   match bitstringSizeArgs process args with
   | [.tuple elems] => decide (fixMax < (elems.length : Int))

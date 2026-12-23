@@ -187,7 +187,7 @@ theorem term_arith_no_fail {o : Nat} (code : o = 1 ∨ o = 2 ∨ o = 13) (a b : 
   have fs : Spec.intFits (a - b) = true := Spec.intFits_op_of_bounded .sub ha hb
   have fm : Spec.intFits (a * b) = true := Spec.intFits_op_of_bounded .mul ha hb
   rcases code with rfl | rfl | rfl <;>
-    simp [failsOp, opRow, pureEval, pureArith, mixedArithmetic, pureArithOutcome, fa, fs, fm]
+    simp [failsOp, opRow, pureEval, SsaSym.pureArith, mixedArithmetic, pureArithOutcome, fa, fs, fm]
 
 /-- **Branch folding, raw condition.** A raw boolean whose fact is the atom `id` is
 `id = 1` (`ATOM_TRUE = 1`). -/
