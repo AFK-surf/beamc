@@ -18,6 +18,9 @@ const HANDOFF_IDLE: u8 = 0;
 const HANDOFF_WAITING: u8 = 1;
 const HANDOFF_CLAIMED: u8 = 2;
 const HANDOFF_READY: u8 = 3;
+/// The waiting worker gives its CPU away between looks: no job may be put in the slot, and no
+/// other worker may start to wait. Only that worker sets it, and only that worker ends it.
+const HANDOFF_YIELDING: u8 = 4;
 
 struct HandoffSlot<T> {
     state: AtomicU8,
@@ -79,6 +82,10 @@ pub(crate) struct DirtyQueue<T> {
     has_work: CachePadded<AtomicBool>,
     /// Lock-free single-slot direct handoff for the sole spinning dirty worker, avoiding
     /// mutex lock/unlock traffic on both producer and consumer during hot dirty NIF calls.
+    /// A job put here is for that worker alone, so the slot takes one only while the worker spins
+    /// without giving its CPU away; before it yields between looks it sets [`HANDOFF_YIELDING`].
+    /// It yields with the slot still held only in `HANDOFF_CLAIMED`, once in 64 looks, while the
+    /// producer that claimed the slot writes the job.
     handoff: CachePadded<HandoffSlot<T>>,
     spin_enabled: bool,
     #[cfg(test)]
@@ -141,8 +148,8 @@ impl<T> DirtyQueue<T> {
             if state.jobs.len() == 1 {
                 self.has_work.store(true, Ordering::SeqCst);
             }
-            // The lock-free handoff above already absorbed any idle spinner, so a
-            // fallback enqueue wakes a sleeping peer whenever one is parked.
+            // The lock-free handoff above takes care of a hot spinner. A yielding one may be
+            // off the CPU, so a fallback enqueue wakes a sleeping peer whenever one is parked.
             state.sleepers != 0
         };
         if notify {
@@ -247,6 +254,18 @@ impl<T> DirtyQueue<T> {
                             }
                             if !yield_phase && elapsed >= HOT_SPIN_LIMIT {
                                 yield_phase = true;
+                                // `yield_now()` may keep this worker off the CPU for a whole time
+                                // slice, and a job in the slot would wait for it. From here a
+                                // producer queues its job and wakes a parked peer; this worker
+                                // still sees it through `has_work`. If a producer has claimed the
+                                // slot already, the job is this worker's: look again.
+                                let _ = self.handoff.state.compare_exchange(
+                                    HANDOFF_WAITING,
+                                    HANDOFF_YIELDING,
+                                    Ordering::AcqRel,
+                                    Ordering::Acquire,
+                                );
+                                continue;
                             }
                         }
                         if yield_phase {
@@ -262,7 +281,9 @@ impl<T> DirtyQueue<T> {
                             }
                         }
                     }
-                    if !handoff_hit
+                    if self.handoff.state.load(Ordering::Acquire) == HANDOFF_YIELDING {
+                        self.handoff.state.store(HANDOFF_IDLE, Ordering::Release);
+                    } else if !handoff_hit
                         && self
                             .handoff
                             .state
@@ -768,6 +789,43 @@ mod tests {
         queue.push(99);
         assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), 99);
         worker.join().unwrap();
+    }
+
+    /// A worker in the yielding part of its spin may be off the CPU: a job pushed then must go to a
+    /// parked peer. The spinning worker stands still in its clock until the peer has run the job.
+    #[test]
+    fn dirty_yield_phase_leaves_the_handoff_slot_to_peers() {
+        let queue = Arc::new(DirtyQueue::<usize>::new(true));
+        let (tx, rx) = mpsc::channel();
+        let peer = {
+            let queue = Arc::clone(&queue);
+            thread::spawn(move || tx.send(queue.pop(&mut DirtyWorker::default())).unwrap())
+        };
+        wait_until_parked(&queue);
+        let t0 = Instant::now();
+        let mut worker = DirtyWorker { last_job: Some((t0, MAX_SPIN)), backoff_until: None };
+        let start = t0 + Duration::from_micros(10);
+        let mut step = 0usize;
+        let q_ref = Arc::clone(&queue);
+        let clock = move || {
+            step += 1;
+            match step {
+                1 => start,
+                2 => start + HOT_SPIN_LIMIT + Duration::from_micros(5),
+                3 => {
+                    q_ref.push(1);
+                    assert_eq!(rx.recv_timeout(TIMEOUT), Ok(1), "the job waits for a yielding worker");
+                    q_ref.push(2);
+                    start + HOT_SPIN_LIMIT + Duration::from_micros(10)
+                }
+                _ => start + HOT_SPIN_LIMIT + Duration::from_micros(15),
+            }
+        };
+        let job = queue.pop_with_oversub_clock(&mut worker, false, || {}, clock);
+        assert_eq!(job, 2, "the yielding worker still finds queued work itself");
+        assert_eq!(queue.spin_entries(), 1);
+        assert_eq!(queue.handoff.state.load(Ordering::Acquire), HANDOFF_IDLE);
+        peer.join().unwrap();
     }
 
     #[test]
