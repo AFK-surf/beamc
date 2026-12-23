@@ -104,6 +104,13 @@ theorem callClobbers_covers {p : mach_verify.segprod.Prod} {ar ar' : BeamcCore.O
       exact ⟨w, p13.subset hw, hl⟩,
     c2.mono p3⟩
 
+/-- What `segprod::reg_roles` lists of the producer's register conventions: neither `sp` nor `ctx` (#2071). -/
+def Listed (ri : mach_verify.segprod.Regs) (r : U32) : Prop :=
+  (∃ x ∈ ri.pool.val, r = UScalar.cast .U32 x) ∨ (∃ x ∈ ri.falloc.val, r = UScalar.cast .U32 x) ∨
+  r = UScalar.cast .U32 ri.s0 ∨ r = UScalar.cast .U32 ri.s1 ∨
+  r = UScalar.cast .U32 ri.fs0 ∨ r = UScalar.cast .U32 ri.fs1 ∨
+  r = UScalar.cast .U32 ri.heap ∨ r = UScalar.cast .U32 ri.reds
+
 /-- A role register of the producer's register conventions (`segprod::is_role_reg`,
 `segprod::reg_roles`), or `sp` / `ctx` (which `reg_roles` does not list, #2071). -/
 def RoleOf (ri : mach_verify.segprod.Regs) (r : U32) : Prop :=
@@ -202,13 +209,13 @@ theorem rr_loop1_eq :
     mach_verify.segprod.reg_roles_loop1.body mach_verify.segprod.reg_roles_loop0.body
   rfl
 
-/-- **`segprod::reg_roles` lists role registers** of `regs_of (reg_info target)`. -/
-theorem regRoles_role {target : BeamcCore.Opt.Target} {ri : beamc_core.mach.RegInfo}
+/-- **What `segprod::reg_roles` lists** (`Listed`) of `regs_of (reg_info target)`. -/
+theorem regRoles_listed {target : BeamcCore.Opt.Target} {ri : beamc_core.mach.RegInfo}
     {rg : mach_verify.segprod.Regs} {v : alloc.vec.Vec U32}
     (hri : BeamcCore.CertCheck.mach.reg_info target = ok ri)
     (hrg : mach_verify.segprod.regs_of ri = ok rg)
     (hv : mach_verify.segprod.reg_roles target = ok v) :
-    ∀ r ∈ v.val, RoleOf rg r := by
+    ∀ r ∈ v.val, Listed rg r := by
   unfold mach_verify.segprod.regs_of at hrg
   obtain ⟨v0, h0, hrg⟩ := (bind_eq_ok _ _ _).mp hrg
   obtain ⟨v1, h1, hrg⟩ := (bind_eq_ok _ _ _).mp hrg
@@ -244,7 +251,7 @@ theorem regRoles_role {target : BeamcCore.Opt.Target} {ri : beamc_core.mach.RegI
     vec_push_ok ho4, vec_push_ok ho3, vec_push_ok ho2]
   intro r hr
   simp only [List.mem_append, List.mem_singleton, List.append_assoc] at hr
-  unfold RoleOf
+  unfold Listed
   simp only [e0, e1]
   rcases hr with hr | hr | hr | hr | hr | hr | hr
   · rcases g1 r hr with hr | ⟨y, hy, rfl⟩
@@ -253,6 +260,19 @@ theorem regRoles_role {target : BeamcCore.Opt.Target} {ri : beamc_core.mach.RegI
       · exact .inl ⟨y, hy, rfl⟩
     · exact .inr (.inl ⟨y, hy, rfl⟩)
   all_goals (subst hr; simp)
+
+/-- **`segprod::reg_roles` lists role registers** of `regs_of (reg_info target)`. -/
+theorem regRoles_role {target : BeamcCore.Opt.Target} {ri : beamc_core.mach.RegInfo}
+    {rg : mach_verify.segprod.Regs} {v : alloc.vec.Vec U32}
+    (hri : BeamcCore.CertCheck.mach.reg_info target = ok ri)
+    (hrg : mach_verify.segprod.regs_of ri = ok rg)
+    (hv : mach_verify.segprod.reg_roles target = ok v) :
+    ∀ r ∈ v.val, RoleOf rg r := by
+  intro r hr
+  have h := regRoles_listed hri hrg hv r hr
+  unfold Listed at h
+  unfold RoleOf
+  rcases h with h | h | h | h | h | h | h | h <;> simp only [h, true_or, or_true]
 
 /-! ### `keepW` at a `call_clobbers` barrier -/
 
