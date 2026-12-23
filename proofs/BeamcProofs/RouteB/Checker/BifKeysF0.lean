@@ -118,37 +118,39 @@ theorem tailCallBif_f0 {g : Nat} {fc : FuncCert} {rank : Nat → Nat} {pc : Nat}
   · cases term_unique ht h; exact f0
 
 /-- A BIF site's certified boundary is not a local tail call row (`TailRowCert`: its terminator is
-`TailCallDirect`), a literal row (`LitRowCert`: its instruction is `ConstLiteral`) or a cons row
-(`ConsRowCert`: its instruction is `ConsHead` or `ConsTail`). -/
+`TailCallDirect`), a literal row (`LitRowCert`: its instruction is `ConstLiteral`), a cons row
+(`ConsRowCert`: its instruction is `ConsHead` or `ConsTail`) or a switch row (`SwitchRowCert`). -/
 private theorem site_f0 {tails : Prop} {p : ssa.SsaProgram} {g : Nat} {fc : FuncCert}
     {rank : Nat → Nat} {pc : Nat}
     (row : RowCert arch abi prog tbl unpack code g fc rank pc ∨
       (tails ∧ TailRowCert arch abi prog tbl p cert g fc pc) ∨
       LitRowCert W arch abi prog cert p g fc pc ∨
-      ConsRowCert arch abi prog g fc pc)
+      ConsRowCert arch abi prog g fc pc ∨ SwitchRowCert arch abi prog g fc pc)
     {m f args} (ht : fc.TermAt pc (.TailCallBif m f args)) :
     F0Builtin (prog.atomName m.val) (prog.atomName f.val) args.val.length := by
   rcases row with row | ⟨-, _, _, _, _, -, tat, -⟩ | ⟨_, _, lit, -⟩ |
-      ⟨_, _, tail, cons, -⟩
+      ⟨_, _, tail, cons, -⟩ | ⟨_, _, _, _, sw, -⟩
   · exact tailCallBif_f0 row ht
   · cases term_unique ht tat
   · exact (instr_not_term lit ht).elim
   · exact (instr_not_term cons ht).elim
+  · cases term_unique ht sw
 
 private theorem site_noCallBif {tails : Prop} {p : ssa.SsaProgram} {g : Nat} {fc : FuncCert}
     {rank : Nat → Nat} {pc : Nat}
     (row : RowCert arch abi prog tbl unpack code g fc rank pc ∨
       (tails ∧ TailRowCert arch abi prog tbl p cert g fc pc) ∨
       LitRowCert W arch abi prog cert p g fc pc ∨
-      ConsRowCert arch abi prog g fc pc)
+      ConsRowCert arch abi prog g fc pc ∨ SwitchRowCert arch abi prog g fc pc)
     {d m f args e} (hi : fc.InstrAt pc (.CallBif d m f args e)) : False := by
   rcases row with row | ⟨-, _, _, _, _, -, tat, -⟩ | ⟨_, _, lit, -⟩ |
-      ⟨_, _, tail, cons, -⟩
+      ⟨_, _, tail, cons, -⟩ | ⟨_, _, _, _, sw, -⟩
   · exact no_callBif row hi
   · exact instr_not_term hi tat
   · cases instr_unique hi lit
   · have := instr_unique hi cons
     cases tail <;> simp [consInstr] at this
+  · exact instr_not_term hi sw
 
 /-- **`TAILMFA-U1` cell 4**: a key `has_key` finds in a covered certified function's BIF keys
 (`ps.bifs = bif_keys fc.fn abi`) names an F0 builtin. Stated over the rows with tail calls

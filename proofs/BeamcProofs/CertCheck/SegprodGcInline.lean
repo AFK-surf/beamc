@@ -24,7 +24,7 @@ namespace BeamcProofs.CertCheck.SegprodGcInline
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
-open BeamcProofs.Ssa (bind_eq_ok loop_ind vidx_ok push_ok add1_ok)
+open BeamcProofs.Ssa (bind_eq_ok loop_ind vidx_ok add1_ok)
 open BeamcProofs.CertCheck.SegprodSound
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.SsaSym.W
@@ -182,7 +182,7 @@ theorem args_loop_spec (p : mach_verify.segprod.Prod)
       have e4 := add1_ok _ _ h5
       refine ⟨⟨?_, by simp only; omega⟩, by simp only; omega⟩
       simp only
-      rw [push_ok _ _ _ h4, hr, e4, List.take_succ_eq_append_getElem hlt', List.map_append]
+      rw [Ssa.push_ok _ _ _ h4, hr, e4, List.take_succ_eq_append_getElem hlt', List.map_append]
       rfl
     · simp at hx
 
@@ -241,7 +241,7 @@ theorem gc_roots_refused {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl⟩ := e
-    exact ⟨by rw [push_ok _ _ _ hr]; rfl, rfl⟩
+    exact ⟨by rw [Ssa.push_ok _ _ _ hr]; rfl, rfl⟩
   · rw [cwf_false hf] at h
     simp only [bind_ok] at h
     rw [if_neg (by simp)] at h
@@ -249,7 +249,7 @@ theorem gc_roots_refused {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl⟩ := e
-    exact ⟨by rw [push_ok _ _ _ hr]; rfl, rfl⟩
+    exact ⟨by rw [Ssa.push_ok _ _ _ hr]; rfl, rfl⟩
 
 /-- **A stack growth at offset 0**: the roots are the argument registers, the arena is
 unchanged. -/
@@ -391,7 +391,7 @@ theorem root_step {sp : I64} {rs : List beamc_core.abi.StackMapRoot} {x : beamc_
         obtain ⟨i5, h5, hv⟩ := (bind_eq_ok _ _ _).mp hv
         obtain ⟨hi5, rfl⟩ := aidx_ok _ _ _ h5
         intro l hl
-        rw [push_ok _ _ _ hv] at hl
+        rw [Ssa.push_ok _ _ _ hv] at hl
         rcases List.mem_append.mp hl with hl | hl
         · exact .inl hl
         · right
@@ -401,13 +401,13 @@ theorem root_step {sp : I64} {rs : List beamc_core.abi.StackMapRoot} {x : beamc_
           rw [← hu]
           exact csr_idx _ hi5
       · intro l hl
-        rw [push_ok _ _ _ hv] at hl
+        rw [Ssa.push_ok _ _ _ hv] at hl
         rcases List.mem_append.mp hl with hl | hl
         · exact .inl hl
         · simp only [List.mem_singleton] at hl; subst hl; exact .inr (.inl rfl)
     · rw [if_neg hc] at hv
       intro l hl
-      rw [push_ok _ _ _ hv] at hl
+      rw [Ssa.push_ok _ _ _ hv] at hl
       rcases List.mem_append.mp hl with hl | hl
       · exact .inl hl
       · simp only [List.mem_singleton] at hl; subst hl; exact .inr (.inl rfl)
@@ -419,7 +419,7 @@ theorem root_step {sp : I64} {rs : List beamc_core.abi.StackMapRoot} {x : beamc_
       simp only [Prod.mk.injEq] at e
       obtain ⟨rfl, rfl⟩ := e
       refine ⟨grows_refl' _, fun l hl => ?_⟩
-      rw [push_ok _ _ _ hr2] at hl
+      rw [Ssa.push_ok _ _ _ hr2] at hl
       rcases List.mem_append.mp hl with hl | hl
       · exact .inl hl
       · simp only [List.mem_singleton] at hl; subst hl; exact .inr (.inl rfl)
@@ -437,7 +437,7 @@ theorem root_step {sp : I64} {rs : List beamc_core.abi.StackMapRoot} {x : beamc_
       simp only [Prod.mk.injEq] at e
       obtain ⟨rfl, rfl⟩ := e
       refine ⟨(sp_node_at ha).1, fun l hl => ?_⟩
-      rw [push_ok _ _ _ hr2] at hl
+      rw [Ssa.push_ok _ _ _ hr2] at hl
       rcases List.mem_append.mp hl with hl | hl
       · exact .inl hl
       · simp only [List.mem_singleton] at hl

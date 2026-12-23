@@ -8,7 +8,8 @@ use super::{linear_check, LinearVerdict};
 use crate::lower_rt::{lower_function, LowProgram};
 use crate::mach::{negate_cond, select_function, MachOp, PhysMachFunction};
 use crate::ssa::{
-    BlockId, CallConv, FuncId, LitNode, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType,
+    BlockId, CallConv, FuncId, LitNode, SsaBlock, SsaFunction, SsaInstr, SsaTerm, SwitchCase, SwitchKey, SwitchKind,
+    ValId, ValType,
 };
 use crate::Target;
 use alloc::string::String;
@@ -359,8 +360,8 @@ fn every_template_is_exercised() {
         // `tail_direct` is exercised by `local_tail_calls_are_accepted`.
         // `make_fun` / `tail_fun`: reachable once their rows are admitted (`U-RT-FUN-ROWS`);
         // `const_lit` by `pointer_literals_are_walked` (a literal program).
-        // `cons_get` by `cons_cells_are_read` (a cons program).
-        if l != "cold_grow" && l != "tail_bif_direct" && l != "tail_direct" && l != "make_fun" && l != "tail_fun" && l != "const_lit" && l != "cons_get" {
+        // `cons_get` by `cons_cells_are_read` (a cons program), `switch` by `switches_are_walked`.
+        if l != "cold_grow" && l != "tail_bif_direct" && l != "tail_direct" && l != "make_fun" && l != "tail_fun" && l != "const_lit" && l != "cons_get" && l != "switch" {
             assert!(used[k] > 0, "template {} unused", super::table::form_label(k));
         }
     }
@@ -863,8 +864,8 @@ fn unsaved_callee_saved_registers_are_not_spilled_across_calls() {
 
 /// No cycle of edges without code is accepted: the Lean side's `RowCert.rank`
 /// (`proofs/BeamcProofs/Sim/F0/HopRows.lean`) orders the rows whose Mach instance is empty, and a
-/// cycle of them would leave the op at its boundary matched by no template. An edge without code
-/// enters only an unlabelled block not yet walked (`edge`, `walk_labelled`). Here SSA
+/// cycle of them would leave the op at its boundary matched by no template. The certificate checks
+/// the rank (`cert.rs`, reasons 4, 7 and 16); the matcher refuses the cycles below before that. SSA
 /// `b0: jump b1; b1: jump b1` is rejected as selected (its loop check's cold fragment jumps to a
 /// block), with the back edge's code removed (block 1 then has no label), and without the
 /// loop's reduction check (the liveness / safepoint certificate rejects a loop without one).
@@ -914,7 +915,7 @@ fn empty_instance_cycles_are_rejected() {
         // Each variant is rejected for its own reason, not the base's.
         let v = linear_check(&lowered, 0, t, &g, &no_mctx(&lowered));
         assert!(
-            matches!(v, LinearVerdict::Mismatch { why: "control falls off the end of the function", .. }),
+            matches!(v, LinearVerdict::Mismatch { why: "jump target code not found", .. }),
             "{t:?}: {v:?}\n{:#?}",
             g.ops
         );
@@ -2174,6 +2175,336 @@ fn cons_load_mutants_are_rejected() {
         tried += 1;
     }
     assert!(tried > 0);
+}
+
+fn case(key: SwitchKey, target: u32, args: Vec<ValId>) -> SwitchCase {
+    SwitchCase { key, target: BlockId(target), args }
+}
+
+fn atom_block(id: u32, dst: u32, atom_id: u32) -> SsaBlock {
+    block(id, vec![], vec![SsaInstr::ConstAtom { dst: ValId(dst), atom_id }], SsaTerm::Return(vec![ValId(dst)]))
+}
+
+/// Switches on parameter 0: two atoms; seven keys, atoms and integers, unsorted, two to one block;
+/// edges with arguments (moves on the edges, and one block taken from two edges); a repeated key;
+/// a value that lives across the switch; one case.
+fn switch_program(kind: SwitchKind) -> LowProgram {
+    let reds = SsaInstr::RedsCheck { cost: 1 };
+    let (a, s) = (SwitchKey::Atom, SwitchKey::Small);
+    let (x, y) = (ValId(0), ValId(1));
+    let sw = |cases: Vec<SwitchCase>, default: u32, default_args: Vec<ValId>| SsaTerm::Switch {
+        val: x,
+        kind,
+        cases,
+        default: BlockId(default),
+        default_args,
+    };
+    let entry = |ps: Vec<ValId>, t: SsaTerm| block(0, ps, vec![reds.clone()], t);
+    let keys = |ks: Vec<SwitchKey>| if kind == SwitchKind::Exact { ks } else { (0..ks.len() as i64).map(s).collect() };
+    let k2 = keys(vec![a(6), a(7)]);
+    let k7 = keys(vec![a(6), s(-3), a(2), s(900), a(5), s(0), a(1)]);
+    let fs = [
+        func(0, vec![x], 3, vec![
+            entry(vec![x], sw(vec![case(k2[0], 2, vec![]), case(k2[1], 1, vec![])], 3, vec![])),
+            atom_block(1, 1, 6),
+            atom_block(2, 2, 7),
+            block(3, vec![], vec![], SsaTerm::Return(vec![x])),
+        ]),
+        func(1, vec![x], 4, vec![
+            entry(vec![x], sw(
+                vec![
+                    case(k7[0], 1, vec![]), case(k7[1], 2, vec![]), case(k7[2], 1, vec![]), case(k7[3], 3, vec![]),
+                    case(k7[4], 2, vec![]), case(k7[5], 3, vec![]), case(k7[6], 1, vec![]),
+                ], 4, vec![])),
+            atom_block(1, 1, 6),
+            atom_block(2, 2, 7),
+            atom_block(3, 3, 5),
+            block(4, vec![], vec![], SsaTerm::Return(vec![x])),
+        ]),
+        func(2, vec![x, y], 4, vec![
+            entry(vec![x, y], sw(
+                vec![case(k2[0], 1, vec![y, x]), case(k2[1], 1, vec![x, y])], 2, vec![])),
+            block(1, vec![ValId(2), ValId(3)], vec![], SsaTerm::TailCallBif { mod_atom: 1, fun_atom: 2, args: vec![ValId(2), ValId(3)] }),
+            block(2, vec![], vec![], SsaTerm::Return(vec![y])),
+        ]),
+        func(3, vec![x], 4, vec![
+            entry(vec![x], sw(
+                vec![case(k2[0], 1, vec![]), case(if kind == SwitchKind::Exact { k2[0] } else { k2[1] }, 2, vec![]), case(s(4), 3, vec![])], 3, vec![])),
+            atom_block(1, 1, 6),
+            atom_block(2, 2, 7),
+            atom_block(3, 3, 5),
+        ]),
+        func(4, vec![x, y], 5, vec![
+            entry(vec![x, y], sw(vec![case(k2[0], 1, vec![y]), case(k2[1], 2, vec![])], 1, vec![x])),
+            block(1, vec![ValId(2)], vec![reds.clone()], SsaTerm::Return(vec![ValId(2)])),
+            block(2, vec![], vec![], SsaTerm::Return(vec![y])),
+        ]),
+        func(5, vec![x], 2, vec![
+            entry(vec![x], sw(vec![case(k2[0], 1, vec![])], 2, vec![])),
+            atom_block(1, 1, 7),
+            block(2, vec![], vec![], SsaTerm::Return(vec![x])),
+        ]),
+    ];
+    let functions = fs.iter().map(|f| lower_function(f).expect("lower switch function")).collect();
+    LowProgram { atom_table: atoms(), functions, exports: vec![], literals: vec![], on_load: vec![], records: vec![] }
+}
+
+/// Selected as the certified build does: no jump or value tables.
+fn select_certified(prog: &LowProgram, i: usize, t: Target) -> PhysMachFunction {
+    let nothrow = vec![false; prog.functions.len()];
+    crate::mach::select_function_mode(prog, i, t, &[], &nothrow, false, 0, true).expect("select")
+}
+
+/// The comparisons of the selector: (op index of the `CmpRI`, its immediate).
+fn key_compares(mf: &PhysMachFunction) -> Vec<(usize, i32)> {
+    let mut out = Vec::new();
+    for k in 1..mf.ops.len() {
+        if let (MachOp::CmpRI { imm, .. }, MachOp::Jcc { cond, .. }) = (&mf.ops[k - 1], &mf.ops[k]) {
+            // (no key's word is 0: `CmpRI CRET, 0` is a tail call's)
+            if matches!(cond, crate::mach::Cond::Eq | crate::mach::Cond::Ne) && *imm != 0 {
+                out.push((k - 1, *imm));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn switches_are_walked() {
+    use super::table::{form_index, Form};
+    let prog = switch_program(SwitchKind::Exact);
+    for t in TARGETS {
+        for i in 0..prog.functions.len() {
+            let mf = select_certified(&prog, i, t);
+            match linear_check(&prog, i, t, &mf, &no_mctx(&prog)) {
+                LinearVerdict::Accepted(st) => assert!(st.uses[form_index(Form::Switch)] >= 1, "{i} {t:?}"),
+                other => panic!("{i} {t:?}: {other:?}\n{:#?}", mf.ops),
+            }
+            let c = super::linear_check_certified(&prog, i, t, &mf, &no_mctx(&prog));
+            assert!(c.accepted(), "{i} {t:?}: {c:?}\n{:#?}", mf.ops);
+        }
+    }
+}
+
+/// The reason `check_func_cert` gives for `mf` with the certificate of the selected function.
+fn switch_why(prog: &LowProgram, i: usize, t: Target, good: &PhysMachFunction, mf: &PhysMachFunction) -> Result<(), u16> {
+    let mut cert = None;
+    let v = super::linear_check_cert(prog, i, t, good, &no_mctx(prog), &mut cert);
+    assert!(v.accepted(), "{i} {t:?}: {v:?}");
+    crate::mach_verify::cert::check_func_cert(prog, i, t, mf, &cert.unwrap()).map_err(|e| e.why)
+}
+
+#[test]
+fn switch_mutants_are_rejected() {
+    let prog = switch_program(SwitchKind::Exact);
+    for t in TARGETS {
+        for i in 0..prog.functions.len() {
+            let mf = select_certified(&prog, i, t);
+            let cmps = key_compares(&mf);
+            assert!(!cmps.is_empty(), "{i} {t:?}");
+            for (n, (k, imm)) in cmps.iter().enumerate() {
+                let refused = |what: &str, m: &PhysMachFunction, first: u16| {
+                    let direct = super::linear_check_certified(&prog, i, t, m, &no_mctx(&prog));
+                    assert!(!direct.accepted(), "{what} {n}: {i} {t:?}\n{:#?}", m.ops);
+                    let why = switch_why(&prog, i, t, &mf, m);
+                    // The first comparison also names the selector's register.
+                    assert!(why == Err(95) || why == Err(first), "{what} {n}: {i} {t:?}: {why:?}");
+                };
+                // another key; another register; a branch on another condition; no comparison
+                let mut a = mf.clone();
+                if let MachOp::CmpRI { imm: x, .. } = &mut a.ops[*k] {
+                    *x = imm + 64;
+                }
+                refused("key", &a, 95);
+                let mut b = mf.clone();
+                if let MachOp::CmpRI { a: r, .. } = &mut b.ops[*k] {
+                    *r = if *r == 1 { 2 } else { 1 };
+                }
+                refused("register", &b, 93);
+                let mut c = mf.clone();
+                if let MachOp::Jcc { cond, .. } = &mut c.ops[k + 1] {
+                    *cond = crate::mach::Cond::Le;
+                }
+                refused("condition", &c, 95);
+                let mut d = mf.clone();
+                d.ops[*k] = MachOp::MovRI { dst: 2, imm: 0 };
+                refused("no comparison", &d, 93);
+                // the two sides exchanged: an edge to the wrong block, or the chain lost (the last key
+                // of function 3 goes where the default goes: exchanging its sides changes nothing)
+                if i == 3 && n + 1 == cmps.len() {
+                    continue;
+                }
+                let mut e = mf.clone();
+                if let MachOp::Jcc { cond, .. } = &mut e.ops[k + 1] {
+                    *cond = negate_cond(*cond);
+                }
+                assert!(!super::linear_check_certified(&prog, i, t, &e, &no_mctx(&prog)).accepted(), "sides {n}: {i} {t:?}");
+                assert!(switch_why(&prog, i, t, &mf, &e).is_err(), "sides {n}: {i} {t:?}");
+            }
+        }
+        // Function 1: the first case's branch taken to the second case's block.
+        let mf = select_certified(&prog, 1, t);
+        let cmps = key_compares(&mf);
+        let mut m = mf.clone();
+        m.ops[cmps[0].0 + 1] = mf.ops[cmps[1].0 + 1].clone();
+        assert!(!super::linear_check_certified(&prog, 1, t, &m, &no_mctx(&prog)).accepted(), "target {t:?}");
+        assert_eq!(switch_why(&prog, 1, t, &mf, &m), Err(14), "target {t:?}");
+        // Two cases compared in the other order: refused (the chain is the source's order).
+        let mut m = mf.clone();
+        m.ops.swap(cmps[0].0, cmps[1].0);
+        m.ops.swap(cmps[0].0 + 1, cmps[1].0 + 1);
+        assert_eq!(switch_why(&prog, 1, t, &mf, &m), Err(95), "order {t:?}");
+    }
+}
+
+/// An edge's moves are checked: a register that an edge of function 2 or 4 leaves with another
+/// argument is a refused location.
+#[test]
+fn switch_edge_move_mutants_are_rejected() {
+    let prog = switch_program(SwitchKind::Exact);
+    let mut tried = 0;
+    for t in TARGETS {
+        for i in [2usize, 4] {
+            let mf = select_certified(&prog, i, t);
+            let last = key_compares(&mf).last().expect("a comparison").0;
+            for k in last + 2..mf.ops.len() {
+                let MachOp::MovRR { dst, src } = mf.ops[k] else { continue };
+                if dead_write(&mf.ops, k, t) || dst == src {
+                    continue;
+                }
+                let mut m = mf.clone();
+                m.ops[k] = MachOp::MovRI { dst, imm: 0 };
+                assert!(!super::linear_check_certified(&prog, i, t, &m, &no_mctx(&prog)).accepted(), "op {k}: {i} {t:?}\n{:#?}", mf.ops);
+                tried += 1;
+            }
+        }
+    }
+    assert!(tried > 0);
+}
+
+/// Switches whose arms end alike, so the selected code shares their tails: two blocks that return the
+/// same value, one of them entered twice (its own label is gone); an arm that a tail call ends after
+/// a value stayed where its edge left it.
+fn shared_tail_program() -> LowProgram {
+    let reds = SsaInstr::RedsCheck { cost: 1 };
+    let (x, y, z) = (ValId(0), ValId(1), ValId(2));
+    let ps = vec![x, y, z];
+    let key = SwitchKey::Atom;
+    let sw = |cases: Vec<SwitchCase>, default: u32| SsaTerm::Switch {
+        val: x,
+        kind: SwitchKind::Exact,
+        cases,
+        default: BlockId(default),
+        default_args: vec![],
+    };
+    let ret = |id: u32, v: ValId| block(id, vec![], vec![], SsaTerm::Return(vec![v]));
+    let call = |id: u32, callee: u32, args: Vec<ValId>| block(id, vec![], vec![], SsaTerm::TailCallDirect { callee: FuncId(callee), args });
+    let entry = |t: SsaTerm| block(0, ps.clone(), vec![reds.clone()], t);
+    let c = |a: u32, b: u32| case(key(a), b, vec![]);
+    program_of(&[
+        func(0, ps.clone(), 3, vec![entry(sw(vec![c(6, 1), c(7, 2), c(5, 1)], 3)), ret(1, y), ret(2, y), ret(3, z)]),
+        func(1, ps.clone(), 3, vec![
+            entry(sw(vec![c(6, 1), c(7, 2), c(5, 3)], 4)),
+            call(1, 2, vec![z, y, x]),
+            call(2, 2, vec![z, y, x]),
+            ret(3, y),
+            ret(4, y),
+        ]),
+        func(2, ps.clone(), 3, vec![entry(sw(vec![c(6, 1), c(7, 2)], 2)), ret(1, z), call(2, 0, vec![y, z, x])]),
+    ])
+}
+
+/// Shared tails are walked, on every path that comes to them: a move whose result is used cannot be
+/// changed.
+#[test]
+fn shared_tails_are_walked() {
+    let prog = shared_tail_program();
+    let (mut merged, mut tried) = (0, 0);
+    for t in TARGETS {
+        for i in 0..prog.functions.len() {
+            let mf = select_certified(&prog, i, t);
+            let v = super::linear_check_certified(&prog, i, t, &mf, &no_mctx(&prog));
+            assert!(v.accepted(), "{i} {t:?}: {v:?}\n{:#?}", mf.ops);
+            let blocks = prog.functions[i].ssa.blocks.len() as u32;
+            merged += (1..blocks).filter(|b| !mf.ops.contains(&MachOp::Label(*b))).count();
+            for k in 0..mf.ops.len() {
+                let MachOp::MovRR { dst, src } = mf.ops[k] else { continue };
+                if dead_write(&mf.ops, k, t) || dst == src {
+                    continue;
+                }
+                let mut m = mf.clone();
+                m.ops[k] = MachOp::MovRI { dst, imm: 0 };
+                assert!(!super::linear_check_certified(&prog, i, t, &m, &no_mctx(&prog)).accepted(), "op {k}: {i} {t:?}\n{:#?}", mf.ops);
+                // (the argument of the cold `Yield` call is the matcher's to check, not the certificate's)
+                if !matches!(mf.ops.get(k + 1), Some(MachOp::CallRt { .. })) {
+                    assert!(switch_why(&prog, i, t, &mf, &m).is_err(), "op {k}: {i} {t:?}\n{:#?}", mf.ops);
+                    tried += 1;
+                }
+            }
+        }
+    }
+    assert!(merged > 0 && tried > 0, "{merged} {tried}");
+}
+
+/// `SwitchKind::TupleArity` is refused by the matcher and, whatever certificate it is given, by the
+/// certificate checker: the word compared is a header's, of a value nothing shows is a tuple.
+#[test]
+fn tuple_arity_switches_are_refused() {
+    let exact = switch_program(SwitchKind::Exact);
+    let tuple = switch_program(SwitchKind::TupleArity);
+    for t in TARGETS {
+        for i in 0..tuple.functions.len() {
+            let mf = select_certified(&tuple, i, t);
+            let v = linear_check(&tuple, i, t, &mf, &no_mctx(&tuple));
+            assert_eq!(v, LinearVerdict::Uncovered("Switch(TupleArity)"), "{i} {t:?}");
+            // The exact switch's ops and certificate against the same switch read as an arity one.
+            let good = select_certified(&exact, i, t);
+            let mut cert = None;
+            assert!(super::linear_check_cert(&exact, i, t, &good, &no_mctx(&exact), &mut cert).accepted());
+            let mut arity = exact.clone();
+            for b in &mut arity.functions[i].ssa.blocks {
+                if let SsaTerm::Switch { kind, .. } = &mut b.term {
+                    *kind = SwitchKind::TupleArity;
+                }
+            }
+            let r = crate::mach_verify::cert::check_func_cert(&arity, i, t, &good, &cert.unwrap());
+            assert_eq!(r.map_err(|e| e.why), Err(92), "{i} {t:?}");
+        }
+    }
+}
+
+/// An exact switch outside the rule: no case, a key too wide for `CmpRI`, a selector that is no
+/// `Term`. The matcher names it uncovered; the certificate checker refuses it whatever it is given.
+#[test]
+fn switches_outside_the_rule_are_refused() {
+    let good_prog = switch_program(SwitchKind::Exact);
+    for t in TARGETS {
+        let good = select_certified(&good_prog, 0, t);
+        let mut cert = None;
+        assert!(super::linear_check_cert(&good_prog, 0, t, &good, &no_mctx(&good_prog), &mut cert).accepted());
+        let cert = cert.unwrap();
+        for (what, why) in [("no case", 92), ("selector", 47), ("wide key", 95), ("bignum key", 94)] {
+            let mut p = good_prog.clone();
+            let f = &mut p.functions[0].ssa;
+            let SsaTerm::Switch { val, cases, .. } = &mut f.blocks[0].term else { panic!("{what}") };
+            match what {
+                "no case" => cases.clear(),
+                // Another value: an entry parameter that is no `Term` is refused before any row. This one
+                // is refused by `usesTerm`, which comes before the rows too.
+                "selector" => {
+                    *val = ValId(f.val_types.len() as u32);
+                    f.val_types.push(ValType::I64);
+                }
+                "wide key" => cases[0].key = SwitchKey::Small(1 << 40),
+                _ => cases[0].key = SwitchKey::Small(i64::MAX),
+            }
+            let v = linear_check(&p, 0, t, &good, &no_mctx(&p));
+            assert_eq!(v, LinearVerdict::Uncovered("Switch(non-Term, no case or wide key)"), "{what} {t:?}");
+            let r = crate::mach_verify::cert::check_func_cert(&p, 0, t, &good, &cert);
+            let r = r.expect_err(what);
+            assert_eq!(r.why, why, "{what} {t:?}: {r:?}");
+        }
+    }
 }
 
 /// META-LOAD trusts that the runtime builds no local fun naming a function outside the program.
