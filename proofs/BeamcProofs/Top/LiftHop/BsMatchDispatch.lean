@@ -1321,12 +1321,11 @@ open private MatchCommand MatchCommand.ensure MatchCommand.get MatchCommand.skip
 open private bitsFlags from BeamcProofs.Frontend.DecodeInstructions in
 /-- **A `bs_match` piece is a continuing site** (`ContinuingSite.piece`). The shared G4 inputs give
 the placement facts (`PlacementPieces`, `InBlockWidth`, `PlacementInsideAll`, `UniqueIds`, `PlacementFits`,
-`PlacementImmediates`, `RegistersBelow`, `PlacementEntered`, `F0CodeFits`), and the register window of
-the placed module (`registersNarrow`, from the certified build's `check_narrow` by
-`NarrowRegisters.placedRegisters_of_narrow`) gives the plain destination registers
-(`NarrowRegisters.bsMatchUntyped_of_registers`, `BSM-DST-PLAIN`). The premise is the register clause
-only, not `check_narrow` itself, whose opcode allow list refuses 182 today and would make this theorem
-vacuous. A literal flag list is read through the program's literal link (`literal_flags`,
+`RegistersBelow`, `PlacementEntered`, `F0CodeFits`), the placed function's immediates are linked (`linked`),
+and the command list names no typed register (`untyped`, `BSM-DST-PLAIN`; the certified build's
+`check_narrow` gives it by `NarrowRegisters.bsMatchUntyped_of_registers`), so the destinations are plain
+registers. The premise is that clause only, not `check_narrow` itself, whose opcode allow list refuses 182
+today and would make this theorem vacuous. A literal flag list is read through the program's literal link (`literal_flags`,
 `BSM-LITERAL-FLAGS`). The remaining premises are `M1-X-NARROW`, the state invariant
 `CAUGHT-AT-HEAD` (`caughtInv`, which every state of a source run keeps,
 `LiftCaughtAtHead.segment_inv`; it gives nothing caught at the piece, `uncaught_of_inv`). A caught
@@ -1334,7 +1333,6 @@ vacuous. A literal flag list is read through the program's literal link (`litera
 has none (`LiftSsaExt.reference_no_handler`, F-B #1632), so the program is the extended one. -/
 theorem MatchPiecePlacement.continuing (piecesDecode : PlacementPieces) (inBlock : InBlockWidth)
     (insideAll : PlacementInsideAll) (uniqueIds : UniqueIds) (placementFits : PlacementFits)
-    (immediates : BeamcProofs.Top.LiftHopGeneric.PlacementImmediates)
     (registersAll : BeamcProofs.Top.LiftHopGeneric.RegistersBelow)
     (enteredAll : BeamcProofs.Top.LiftHopGeneric.PlacementEntered)
     {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
@@ -1342,7 +1340,9 @@ theorem MatchPiecePlacement.continuing (piecesDecode : PlacementPieces) (inBlock
     (setting : Setting runtime core real program folded) (codeFits : BeamcProofs.Top.LiftHopGeneric.F0CodeFits real)
     {s t : State World} (agree : StatesAgree core program s t) (piece : MatchPiecePlacement core s.frame t.frame)
     (xNarrow : piece.site.state.lay.nx.val ≤ 1024)
-    (registersNarrow : ∀ ins ∈ piece.site.lifted.input.m.code.val, BeamcProofs.Top.NarrowRegisters.RegistersNarrow ins)
+    (linked : ImmediatesLinked core piece.site.context piece.site.lifted.input piece.site.lifted.emitted)
+    (untyped : ∀ items : alloc.vec.Vec beam.BeamArg, .List items ∈ piece.instruction.args.val →
+      ∀ b ∈ items.val, ∀ r isY ty, b ≠ .TypedReg r isY ty)
     (caughtInv : LiftCaughtAtHead.CaughtInv folded s)
     :
     ContinuingSite runtime folded program core s t none := by
@@ -1358,14 +1358,7 @@ theorem MatchPiecePlacement.continuing (piecesDecode : PlacementPieces) (inBlock
     have mem : dstArg ∈ items.val := by
       rw [← itemsIs]
       exact at_.elim List.mem_of_getElem? List.mem_of_getElem?
-    exact BeamcProofs.Top.NarrowRegisters.bsMatchUntyped_of_registers registersNarrow
-      piece.instruction (List.mem_of_getElem? piece.fetched) piece.opcode items
-      (by simp [piece.arguments, argIs]) dstArg mem r isY ty
-  have linked : ImmediatesLinked core piece.site.context piece.site.lifted.input piece.site.lifted.emitted :=
-    ⟨(immediates runtime core real program folded ⟨piece.sourceStart, s.stack, s.process⟩
-        ⟨piece.targetStart, t.stack, t.process⟩ setting piece.site).1,
-      (immediates runtime core real program folded ⟨piece.sourceStart, s.stack, s.process⟩
-        ⟨piece.targetStart, t.stack, t.process⟩ setting piece.site).2, piece.site.lifted.pushed⟩
+    exact untyped items (by simp [piece.arguments, argIs]) dstArg mem r isY ty
   have literalFlags := piece.literal_flags setting linked.literals
   exact .piece (.matchPiece piece) (piece.command_step piecesDecode setting (uniqueIds core real)
     (placementFits runtime core real program folded _ _ setting piece.site) stopAt within
