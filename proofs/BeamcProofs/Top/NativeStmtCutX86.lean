@@ -16,10 +16,10 @@ Proved here from the run's own check (`CompileSpec.cutChecked`, `check_program_c
 * `LitKindsX86` and `LitSeesOfRun`: an accepted program has no literal `LeaSym`
   (`NoLiteralLeaCut.noLiteralLea_of_cut`), so both hold with nothing to show.
 
-The three named premises left:
+The three premises:
 
-* `sel : SelStructX86 st.mach`: the other structural facts (`CUT-STRUCT-UNCHECKED`, V1b: the common
-  structural check both modes call). Its field `pinned` asks only that
+* `sel : SelStructX86 st.mach`: the other structural facts, proved at every CUT run from the common
+  structural check both modes call (`selStructX86_of_run`, `Top/SelStructCut.lean`). Its field `pinned` asks only that
   no local op write SP or `ctx` (`pinnedX86Cut`).
 * `guard : GuardRunsX86 …`: the first hop's guard along the runs from every boot state
   (`CUT-P-GUARD`; K2's `CutGuard.GuardRuns`). It gives the boot guard `AheadX86`
@@ -81,7 +81,7 @@ theorem litSeesOfRun_of_cut {prod : Production} {raw : List (Slice Std.U8)}
   exact absurd hop (noLiteralLea_of_cutSpec cs certified_cutMode cutSwitch_cutMode g mf hmf k d lit)
 
 /-- **The selected program's facts of a CUT run**: the parameter count from `check_program_cut`, the
-rest the named premise `SelStructX86`. -/
+rest `SelStructX86`, which every CUT run gives (`selStructX86_of_run`, `Top/SelStructCut.lean`). -/
 theorem selFactsX86_of_cut {prod : Production} {raw : List (Slice Std.U8)}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
     (run : CertifiedRunCut prod raw .LinuxX86_64 witness st img) (sel : SelStructX86 st.mach) :
@@ -124,7 +124,8 @@ theorem aheadX86_of_guardRuns {World : Type} {obj : Image}
       ⟨k, tr, path⟩).1.1
 
 /-- **The x86-64 native hop from a CUT run** (`CUT-NATIVE`), given the selected program's structural
-facts, the guard and the heap register's bound along its runs (named premises, see the module doc). -/
+facts (proved at every CUT run), the guard and the heap register's bound along its runs (named premises,
+see the module doc). -/
 theorem nativeMachEv_x86_cut {World : Type} {obj : Image}
     {model : NativeModel (X86StOf obj.text obj.relocs) World} {prod : Production}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages}

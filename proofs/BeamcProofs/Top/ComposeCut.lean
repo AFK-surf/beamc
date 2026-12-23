@@ -1,5 +1,6 @@
 import BeamcProofs.Top.ComposeX86Narrow
 import BeamcProofs.Top.NativeStmtCutX86
+import BeamcProofs.Top.SelStructCut
 
 /-!
 # `Stmt.composeCut` from its named rows (`CUT-COMPOSE`, LV; rebased and wired by P2)
@@ -8,7 +9,7 @@ import BeamcProofs.Top.NativeStmtCutX86
 native simulation. As on the certified build (`compose_all` / `compose_x86_first`), it is two hops:
 
 * **the native hop** (`CUT-NATIVE`): `nativeMachEv_x86_cut`, from the selected program's structural
-  facts (`hsel`: `CUT-STRUCT-UNCHECKED`; the parameter count is proved, `CutNparams`), the guard along
+  facts (proved: `selStructX86_of_run`, and `CutNparams` for the parameter count), the guard along
   the runs from a boot state (`hguard`: `CUT-P-GUARD`, which gives `CUT-AHEAD`) and the heap
   register's bound along them (`hheap`: `CUT-HEAP-BUMP`);
 * **the selection hop** (`CUT-SELHOP`): `MachSimAtBoot` at every instance of a CUT run, under the
@@ -16,7 +17,7 @@ native simulation. As on the certified build (`compose_all` / `compose_x86_first
   checker accepts). On the certified build it is `machSimAtBoot_glc` (F0); on the CUT build it is
   Route B's whole-program composition from `CompileSpec.cutChecked`.
 
-`composeCut_of` proves `Stmt.composeCut` from these four premises, each a named row of
+`composeCut_of` proves `Stmt.composeCut` from these three premises, each a named row of
 `scoreboard/CUT_COMPOSE_PREMISES.jsonl`. None is proved for every CUT run yet.
 -/
 
@@ -29,9 +30,6 @@ open BeamcProofs.Top BeamcProofs.Top.General
 
 /-- **`Stmt.composeCut` from its named rows** (see the module doc). -/
 theorem composeCut_of
-    (hsel : ∀ (prod : Production) (raw : List (Slice Std.U8))
-      (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
-      CertifiedRunCut prod raw .LinuxX86_64 witness st img → SelStructX86 st.mach)
     (hguard : ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
       (model : NativeModel (X86StOf obj.text obj.relocs) World)
@@ -61,7 +59,7 @@ theorem composeCut_of
     Stmt.composeCut := by
   intro World prod raw witness st img obj model funs bootRet literals run parts env agrees coherent
   obtain ⟨i, inst, ret, -, progOf, litSees, outer, boot, local_⟩ :=
-    nativeMachEv_x86_cut run (hsel prod raw witness st img run)
+    nativeMachEv_x86_cut run (selStructX86_of_run run)
       (hguard World prod raw witness st img obj model funs bootRet literals run env agrees coherent)
       (hheap World prod raw witness st img obj model funs bootRet literals run env agrees coherent)
       agrees env.booting env.marks env.thunkReturn env.arrivals
