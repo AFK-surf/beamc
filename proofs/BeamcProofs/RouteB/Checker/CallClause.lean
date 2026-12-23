@@ -261,7 +261,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   -- the source at its call
   obtain ⟨σ1, tr1, b, j, sb, ds, us, tm, ps, rts, run, er, pk, md, stop, hpcs, hsb, hins, low, hstep, safe, hps, hrets,
     tyd, one, reads⟩ := BeamcProofs.CertCheck.CallVals.call_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs H.iter H.event
-      H.body H.facts H.noNew CS.lk CS.lf S.stat S.lin (T.inv ci H.hs) (T.noErr ci H.hs) no
+      H.body H.facts H.noNew CS.lk CS.lf S.stat (T.inv ci H.hs) (T.noErr ci H.hs) no
       (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.call hf H.direct S.wf
   obtain ⟨cf, pc, vs, hcal, -, hread, hex⟩ := BeamcProofs.CertCheck.CallVals.call_run low (md.trans L.self)
     (fun m n a id cf pc h1 h2 => by rw [e4, e5]; exact L.export_ m n a id cf pc h1 h2)

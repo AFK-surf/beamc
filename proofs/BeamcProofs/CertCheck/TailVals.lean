@@ -29,7 +29,6 @@ open BeamcProofs.CertCheck.Walk (Facts InArena)
 open BeamcProofs.RouteB.Checker.ExitWords (WordsRepr ExitMatch)
 open BeamcProofs.RouteB.Checker.MachInv (FlagState)
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
-open BeamcProofs.RouteB.Cut.Wexpand (LitsIn)
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.SsaSym (Env EnvTyped denote denoteAll TyIs WfTyped Sigs callArgs TermSound)
 open BeamcProofs.SsaSym.W
@@ -266,7 +265,6 @@ theorem tail_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     (nl : ¬ LeftAt X c pi ci ar0 w0 psT.bars.val.length) (fa : Facts y.1) (hy : y.2.2.2.2 = true)
     (lk : X.LinkOk) (lf : X.LitFacts)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
-    (lin : ∀ a, EndFacts X.f X.linked a → LitsIn X.linked a)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (I : Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci))
@@ -293,7 +291,7 @@ theorem tail_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   obtain ⟨hpx, arS0, psS0, wS0, ts, arE, psE, wE, arF, wF, hs, hwalk, hex, fF, hcsr⟩ :=
     walk_exit hA ht hpc hsg hi (fun _ _ h => by cases h) (fun _ _ h => by cases h)
   obtain ⟨npin, Es, arT, σ1, tr, t, st4, E, ρ, envT, run, er1, pk, hstep, safe, frT, finE, preF, sound, ety, er, ev, ec,
-    hm⟩ := path_exit R gcG hA ht hpc hsg hi hb nl fa lk lf stat hs hpx hwalk hex fF (lin _ fF) hreg hret al8
+    hm⟩ := path_exit R gcG hA ht hpc hsg hi hb nl fa lk lf stat hs hpx hwalk hex fF hreg hret al8
   obtain ⟨hseen, hctx, hsp⟩ := endOp_at hT hc (.inr ⟨_, hop⟩)
   rw [hseen] at ec
   cases hm with

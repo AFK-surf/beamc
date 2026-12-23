@@ -35,7 +35,6 @@ open BeamcProofs.RouteB.Checker.MachInv (wArena)
 open BeamcProofs.RouteB.Checker.RetSiteOf (packed_ok hands_barrier)
 open BeamcProofs.RouteB.Checker.Rule6Args (ArgRun fr_down gt_arg_word arg_word_sound imm_eq_of_ne_false)
 open BeamcProofs.RouteB.Cut.Word (WexpandSound)
-open BeamcProofs.RouteB.Cut.Wexpand (LitsIn)
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Sim (LaneRepr)
 open BeamcProofs.SsaSym (Env EnvTyped TypedOps denote laneOf valType valTypeCode TyIs WfTyped Sigs valLane)
@@ -433,7 +432,6 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT) (fa : Facts ar)
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar)) (lk : X.LinkOk) (lf : X.LitFacts)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
-    (lin : ∀ a, EndFacts X.f X.linked a → LitsIn X.linked a)
     (I : Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci)) (ne : NoErr (W.C ci))
     (no : W.arF.overflow = false) (pre : W.arF.nodes.val <+: y.1.nodes.val)
     {cl : Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some cl) {func n : U32}
@@ -573,7 +571,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey⟩⟩, at1.pc, hsb, hins, hdc, hstepS, at1.safe,
     hps, hrs, tyd, hd1, fun vs reads => ?_⟩
   -- the words
-  obtain ⟨E, Ew, ρ0, ρ, φ, hP, cohE, old, vle, snd⟩ := bar_val coh1 fa preA fF (lin _ fF)
+  obtain ⟨E, Ew, ρ0, ρ, φ, hP, cohE, old, vle, snd⟩ := bar_val coh1 fa preA fF
     BeamcProofs.CertCheck.BootShape.termLane side aliveLt envT hnames.2
     (fun j t v hj h => (ValLinkV.grow preS vin link).1 j t v (lt_of_lt_of_le hj preA.length_le) h)
   obtain ⟨-, rec2, rec3⟩ := id (hrec psz logZ)

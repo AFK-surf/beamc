@@ -26,7 +26,6 @@ open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.CertCheck.Walk (Facts InArena)
 open BeamcProofs.RouteB.Checker.ExitWords (WordsRepr ExitMatch)
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
-open BeamcProofs.RouteB.Cut.Wexpand (LitsIn)
 open BeamcProofs.SsaSym (Env EnvTyped denote TyIs WfTyped Sigs)
 open BeamcProofs.SsaSym.W
 open BeamcProofs.SsaSym.Ext (absArena ResVia Quiet absTermSym ProcKeep)
@@ -115,7 +114,6 @@ theorem exit_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     (nl : ¬ LeftAt X c pi ci ar0 w0 psT.bars.val.length) (fa : Facts y.1)
     (lk : X.LinkOk) (lf : X.LitFacts)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
-    (lin : ∀ a, EndFacts X.f X.linked a → LitsIn X.linked a)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) {w : BitVec 64}
     (hw : ∀ (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (st4 : certcheck_mach.MState) (psS0 : certcheck_mach.path_check.P)
@@ -135,7 +133,7 @@ theorem exit_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   obtain ⟨hpx, arS0, psS0, wS0, ts, arE, psE, wE, arF, wF, hs, hwalk, hex, fF, hcsr⟩ :=
     walk_exit hA ht hpc hsg hi (fun _ _ h => by cases h) (fun _ _ h => by cases h)
   obtain ⟨npin, Es, arT, σ1, tr, t, st4, E, ρ, envT, run, er1, pk, hstep, safe, frT, finE, preF, sound, ety, er, ev, ec,
-    hm⟩ := path_exit R gcG hA ht hpc hsg hi hb nl fa lk lf stat hs hpx hwalk hex fF (lin _ fF) hreg hret al8
+    hm⟩ := path_exit R gcG hA ht hpc hsg hi hb nl fa lk lf stat hs hpx hwalk hex fF hreg hret al8
   cases hm with
   | @ret ss _ wr =>
     obtain ⟨svals, den, hrv⟩ := src_return hstep safe sound
@@ -173,7 +171,8 @@ theorem exit_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     exact k
 
 /-- **At the machine's `Ret` the source returns the values the return register represents.** `rets0`: the producer's
-first return register is the architecture's (its register roles, `regs_of`); `pre`: the walk's arena extends the producer's (ON-ARM). -/
+first return register is the architecture's (its register roles, `regs_of`); `pre`: the walk's arena extends the
+producer's (ON-ARM). -/
 theorem ret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
@@ -187,7 +186,6 @@ theorem ret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     (nl : ¬ LeftAt X c pi ci ar0 w0 psT.bars.val.length) (fa : Facts y.1) (hy : y.2.2.2.2 = true)
     (lk : X.LinkOk) (lf : X.LitFacts)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
-    (lin : ∀ a, EndFacts X.f X.linked a → LitsIn X.linked a)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (I : Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci))
@@ -207,7 +205,7 @@ theorem ret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       ∀ r ∈ X.arch.csrs, σt.m.regs r = entryCsr r := by
   obtain ⟨xs, vals, rfl, hrw, gr, hres, nn⟩ := ret_end_at hsg I en hc hop hy hi
   obtain ⟨hseen, hctx, hsp⟩ := endOp_at hT hc (.inl hop)
-  refine exit_vals R gcG hA ht hpc hsg hi hb nl fa lk lf stat lin hreg hret al8
+  refine exit_vals R gcG hA ht hpc hsg hi hb nl fa lk lf stat hreg hret al8
     (fun arS0 st4 psS0 ρ preY er fa0 ec h0 => ?_) wf one csrs
   rw [hseen] at ec
   obtain ⟨-, runs⟩ := retWords_runs hrw

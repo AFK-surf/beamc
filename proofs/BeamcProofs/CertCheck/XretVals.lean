@@ -24,7 +24,6 @@ open BeamcProofs.CertCheck.RetVals
 open BeamcProofs.CertCheck.RetWords
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.CertCheck.Walk (Facts InArena)
-open BeamcProofs.RouteB.Cut.Wexpand (LitsIn)
 open BeamcProofs.SsaSym (Env EnvTyped WfTyped Sigs)
 open BeamcProofs.SsaSym.W
 open BeamcProofs.SsaSym.Ext (ResVia Quiet ProcKeep)
@@ -121,7 +120,6 @@ theorem xret_vals {c : Nat} {pi : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     (nl : ¬ LeftAt X c pi ci ar0 w0 psT.bars.val.length) (fa : Facts y.1) (hy : y.2.2.2.2 = true)
     (lk : X.LinkOk) (lf : X.LitFacts)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
-    (lin : ∀ a, EndFacts X.f X.linked a → LitsIn X.linked a)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (I : BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci))
@@ -143,7 +141,7 @@ theorem xret_vals {c : Nat} {pi : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
   obtain ⟨r, hr, hr', nctx, nsp⟩ := rets0
   obtain ⟨xs, vals, rfl, runs, gr, hres, nn⟩ := xret_end_at hsg I en hc tl last hy hi hr nctx nsp
   obtain ⟨-, hctx, hsp⟩ := xret_at hT hc tl last
-  refine exit_vals R gcG hA ht hpc hsg hi hb nl fa lk lf stat lin hreg hret al8
+  refine exit_vals R gcG hA ht hpc hsg hi hb nl fa lk lf stat hreg hret al8
     (fun arS0 st4 psS0 ρ preY er fa0 ec h0 => ?_) wf one csrs
   have ia : InArena (y.1, y.2.1) :=
     (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R gcG ht (.inl hy) fa).1

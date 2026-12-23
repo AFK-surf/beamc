@@ -36,7 +36,6 @@ open BeamcProofs.CertCheck.StartWords (SimpleMean)
 open BeamcProofs.CertCheck.Walk (Facts CohAtP AliveIn)
 open BeamcProofs.CertCheck.ZonesIn (ZonesAt)
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
-open BeamcProofs.RouteB.Cut.Wexpand (LitsIn)
 open BeamcProofs.RouteB.Cut.Word
 open BeamcProofs.SsaSym (Env EnvTyped LaneValue valLane denote laneOf valType valTypeCode WfTyped)
 open BeamcProofs.SsaSym.W
@@ -220,7 +219,6 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
     (nl : ¬ LeftAt X c pi ci ar0 w0 psT.bars.val.length) (fa : Facts y.1) (lk : X.LinkOk) (lf : X.LitFacts)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
-    (lin : ∀ a, EndFacts X.f X.linked a → LitsIn X.linked a)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hentry : ∀ blk0, X.f.blocks.val[0]? = some blk0 → X.entry = blk0.params.val)
@@ -292,7 +290,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   -- the end checks' valuation
   have g : Fr arE arF := EdgeEnd.endLocs_fr hl
   obtain ⟨st4, E, ρ, er, ev, -, esp, ectx⟩ := path_val R gcG ht hpc hsg hi coh zin al lk lf hs hwalk
-    (fun _ h => by cases h) (psF := { psE with env := v16 }) rfl g fF (lin _ fF) S.envT S.lit S.names S.link S.vin
+    (fun _ h => by cases h) (psF := { psE with env := v16 }) rfl g fF S.envT S.lit S.names S.link S.vin
     hreg hret al8
   obtain ⟨-, rfl⟩ := EdgeEnd.endRead_of_endSt hes er
   have hep : st6.epoch = psE.epoch := by

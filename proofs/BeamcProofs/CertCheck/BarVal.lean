@@ -18,7 +18,7 @@ open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.Walk (Facts CohAtP)
 open BeamcProofs.RouteB.Checker.MachInv (wArena FlagState)
 open BeamcProofs.RouteB.Cut.Word
-open BeamcProofs.RouteB.Cut.Wexpand (LitsIn SrcFreshNone)
+open BeamcProofs.RouteB.Cut.Wexpand (SrcFreshNone)
 open BeamcProofs.SsaSym (Env EnvTyped valLane)
 open BeamcProofs.SsaSym.W
 
@@ -48,7 +48,7 @@ theorem bar_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     {ma : Nat → Option BeamcProofs.Sim.Memory}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {npin : Nat → Option (BitVec 64)}
     (coh : CohAtP P Zn RT hv cm ma vn npin psT.lits (ar, st)) (fa : Facts ar) (pre : ar.nodes.val <+: a.nodes.val)
-    (fF : EndFacts X.f X.linked a) (lin : LitsIn X.linked a)
+    (fF : EndFacts X.f X.linked a)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
     (side : ∀ E, P E → E.epoch = st.epoch.val ∧ EnvSide X.linked Es E ∧
       ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv → ∀ u ∈ alv.val,
@@ -80,7 +80,7 @@ theorem bar_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
   refine ⟨?_, fun u hu => (al' alv ha u (dv ▸ hu)).1⟩
   refine BeamcProofs.RouteB.Cut.Wexpand.wexpandSoundThm X.f Es E' ρ' a ls _ st.epoch fF.1.2.2.1 pv' hep' vs
     (fun p hp => (one p (hls ▸ hp)).1) wf' ?_
-  exact BeamcProofs.RouteB.Cut.Wexpand.wexpandSideAt_of pv' fF.1.2.2.2.1 fF.1.2.2.1 es' lin src hep'
+  exact BeamcProofs.RouteB.Cut.Wexpand.wexpandSideAt_of pv' fF.1.2.2.2.1 fF.1.2.2.1 es' fF.2.2.2.2 src hep'
     (fun p hp => (one p (hls ▸ hp)).2.2.2) _
 
 end BeamcProofs.CertCheck.CutWalk
