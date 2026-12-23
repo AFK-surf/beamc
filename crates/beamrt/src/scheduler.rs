@@ -7309,7 +7309,8 @@ mod tests {
     }
 
     /// Which `Signal` variant `s` is: the match has no wildcard, so a new variant fails to compile
-    /// here until `fetch_local_signals` queues one of it.
+    /// here until `fetch_local_signals` queues one of it. Give `nth_signal` in `rt_calls/tests.rs` one as well (and
+    /// raise its `KINDS`): nothing else checks that it has every kind.
     fn signal_variant(s: &Signal) -> &'static str {
         match s {
             Signal::Msg(_) => "Msg",

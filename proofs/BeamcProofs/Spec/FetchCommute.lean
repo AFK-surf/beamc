@@ -47,7 +47,9 @@ message for the side that has not fetched it yet; `unlink/1`, `demonitor/1,2` an
   advance time, so the two sides read the same;
 * only worlds a certified image can be in: no process has sent this one a `process_flag(Pid,
   save_calls, N)` request, whose place in the order would show in the call log of every BIF (nothing
-  admitted sends one);
+  admitted sends one), nor asked for its `process_info/1,2` or `process_display/2`, whose answer or
+  printed stack tells how far the process has got: its memory, reductions, place in the code, last
+  calls, and whether it has a priority alias yet (`alias/1` makes one). None of the three is admitted;
 * nobody names a reference beamrt has not given out yet (`list_to_ref/1` and `binary_to_term` are not
   admitted): a signal for the alias an `alias/1` call makes is sent after that call, so its batch
   cannot be fetched before the call and is never in `msgs` (an admitted BIF drains nowhere inside);
