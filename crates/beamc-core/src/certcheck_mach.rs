@@ -4972,6 +4972,30 @@ mod path_check {
         ok
     }
 
+    /// CUT-CONTRACT-NAMES: every location of a cut's contract means a source value `Val(u)` of `f`
+    /// or an entry word. A path that ends at the cut (`end_named`) and the entry (`entry_ok`) are
+    /// held to it already; here it holds of every contract, so a path that starts at a cut may
+    /// read it whichever way the run came there.
+    fn locs_named(f: &SsaFunction, k: &ContractExt) -> bool {
+        let n = f.val_types.len();
+        let mut ok = true;
+        let mut i = 0;
+        while i < k.mach_locs.len() && ok {
+            ok = mean_named(n, &k.mach_locs[i].1);
+            i += 1;
+        }
+        ok
+    }
+
+    /// The meaning is an entry word or a value below `n`.
+    fn mean_named(n: usize, mng: &LocMeaning) -> bool {
+        match mng {
+            LocMeaning::Val { e: ValExpr::Val(u), .. } => (*u as usize) < n,
+            LocMeaning::Val { .. } => false,
+            LocMeaning::EntryWord { .. } => true,
+        }
+    }
+
     /// Entry cut: parameter `i` sits in `abi.arg_locs[i]` as `Val(param i)`; every other entry
     /// location is the `EntryWord` of its own register (only `Reg(r)` holds `r`'s entry word at
     /// entry; a slot or another register does not), `r < 256` (its node is `Csr(r as u8)`).
@@ -5405,6 +5429,7 @@ mod path_check {
             } else if !check_segment(ar, &segs[i]) {
                 code = CC_STRUCTURE;
             } else if !locs_sorted(&cert.contracts[i])
+                || !locs_named(f, &cert.contracts[i])
                 || (c.cuts[i].1 == 0 && c.cuts[i].0 != 0 && !label0_ok(f, &cert.contracts[i]))
             {
                 code = CC_FORMAT;
@@ -8577,6 +8602,33 @@ mod path_check {
             let k = |m: Vec<(MachLoc, LocMeaning)>| contract(m);
             assert!(label0_ok(&f, &k(alloc::vec![(MachLoc::Reg(2), val(0)), (MachLoc::Reg(3), val(1))])));
             assert!(!label0_ok(&f, &k(alloc::vec![(MachLoc::Reg(2), val(0)), (MachLoc::Reg(3), val(7))])));
+        }
+
+        /// CUT-CONTRACT-NAMES: a contract names only values of the function and entry words, at a cut
+        /// no path ends at too.
+        #[test]
+        fn a_contract_names_values_and_entry_words() {
+            let f = self_loop_fn(0, alloc::vec![1, 0]);
+            let n = f.val_types.len() as u32;
+            let named = |m: LocMeaning| locs_named(&f, &contract(alloc::vec![(MachLoc::Reg(2), val(0)), (MachLoc::Reg(3), m)]));
+            assert!(named(val(n - 1)));
+            assert!(named(LocMeaning::EntryWord { reg: 3 }));
+            assert!(!named(val(n)));
+            assert!(!named(LocMeaning::Val { lane: 0, e: ValExpr::Const(0) }));
+            assert!(!named(LocMeaning::Val { lane: 0, e: ValExpr::UnboxI64(0) }));
+            // Through `check_mach`: the contract of a cut that no path starts or ends at.
+            let run = |m: LocMeaning| {
+                let mut ar = Arena::new();
+                let segs = [self_loop_seg(&mut ar, true), self_loop_seg(&mut ar, true)];
+                let mut cert = self_loop_cert();
+                cert.cut.cuts.push((1, 0));
+                cert.cut.inv.push(CutInv { eqs: Vec::new(), facts: Vec::new() });
+                cert.cut_rank.push(0);
+                cert.contracts.push(contract(alloc::vec![(MachLoc::Reg(2), m)]));
+                check_mach_listed(&mut ar, &f, &any_facts(&f), &segs, &cert, &abi())
+            };
+            assert_eq!(run(LocMeaning::Val { lane: 0, e: ValExpr::Const(0) }), CC_FORMAT);
+            assert_eq!(run(val(0)), VALID);
         }
 
         /// The self tail call's edge replaces the frame: a src path that walks on past it into
