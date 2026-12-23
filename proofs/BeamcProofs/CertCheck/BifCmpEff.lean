@@ -431,8 +431,8 @@ once stated so that no real step met it): `cret` takes the comparison of two reg
 other write has no value, the flags are clobbered. For the reads `R` before the call and the
 runtime's comparison `tcw` there are reads `R'` after it such that `eff` holds in **every**
 environment with that comparison (what `Walk.WalkEnv` fixes), `swf` holds, every register the step
-does not write is kept, and a prophecy that takes the point's memory meets `cmp` at a state with
-fewer than `2^32` writes. The operands are register leaves, as at every step of the producer: it reads
+does not write is kept, and a prophecy that takes the point's memory meets `cmp` at every state. The
+operands are register leaves, as at every step of the producer: it reads
 arguments 1 and 2 with `reg`, which gives another node only for the `ctx` and `sp` registers. -/
 theorem bifcmp_prems_sat {A : WArena} {R : Reads}
     {tcw : BitVec 64 → BeamcProofs.Sim.Memory → BitVec 64 → BitVec 64 → BitVec 64}
@@ -446,7 +446,7 @@ theorem bifcmp_prems_sat {A : WArena} {R : Reads}
         StepEffect A E R (callReads ws.val R R') ws.val) ∧
       BeamcProofs.CertCheck.Walk.SegWF A ws ∧
       (∀ r, ¬ WritesReg ws.val r → R'.reg r = R.reg r) ∧ R'.flags = none ∧
-      ∀ st : MState, st.mem.val.length < 4294967296 →
+      ∀ st : MState,
         BeamcProofs.CertCheck.TermCmpSubst.CmpAt (fun _ _ => some R.mem) R st := by
   have mt : ∀ {z r : U32}, A[z.val]? = some (.InReg r) → MachTree A z.val := fun h =>
     .mk h (by simp [allowedW]) (by simp [flagsPlaced, kidsW]) (by simp [kidsW]) (by simp [kidsW])
@@ -462,7 +462,7 @@ theorem bifcmp_prems_sat {A : WArena} {R : Reads}
   refine ⟨{ R with
     reg := Function.update R.reg c.val (tcw (BitVec.ofNat 64 j) R.mem (R.reg r1.val) (R.reg r2.val))
     flags := none, xflags := none, mulOverflow := none }, ?_, ⟨?_, ?_, ?_, ?_⟩, ?_, rfl,
-    fun st hl => ⟨rfl, hl⟩⟩
+    fun st => rfl⟩
   · intro E ρ hE pv
     refine stepEffect_call hws ht fun ρ' _ => ?_
     have leaf : ∀ {z r : U32}, A[z.val]? = some (.InReg r) → z.val < i4.val →
@@ -599,8 +599,8 @@ set_option maxHeartbeats 2000000 in
 /-- **BIFCMP-WALK at the producer's step**: an accepted `B_BIFCMP` iteration on the step `one_op`
 makes of `CallRt BifCmp` keeps `CohAtP (WalkEnv …)` from the reads before the runtime's comparison to
 those after it. `cohAtP_bifcmp` with `eff` (`eff_bifCmp`) and `regs1` (`regs1_of_roles`) discharged.
-What is left, by row: `swf` (`segWF_of_check_segment`), `cmp` (CMPMEM-PROPHECY, TERMCMP-COUNT-U32),
-`kept` (FRAME-KEPT, BIFCMP-SP-ARG), `memOpen` (`cohAtP_bifcmp_run`), `siaW` (STATE-IN-ARENA),
+What is left, by row: `swf` (`segWF_of_check_segment`), `cmp` (CMPMEM-PROPHECY),
+`kept` (FRAME-KEPT, BIFCMP-SP-ARG), `memOpen` (`cohAtP_bifcmp_run`),
 `h3` (`const_before`'s constant is in its register at the call: a fact of the straight-line run into
 it), the register roles (`hin`: `RegsIn` along the walk, `BarNcKeepRun.regsIn_checkMach` / `sIn_start`;
 `hW`: `RegRoles.checkMach_segWrites`; `hL`: `RegRoles.checkMach_leaves`), and the machine's facts at
@@ -660,10 +660,7 @@ theorem cohAtP_bifcmp_producer {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch}
           { Reads.ofState m'.m with mem := (Reads.ofState m.m).mem } A S E ρ φ →
         WalkEnv entryCsr spE ctxE Y E → ∀ e ∈ carry.val,
         (Reads.ofState m'.m).mem.read64 (ρ e.1.val) = (Reads.ofState m.m).mem.read64 (ρ e.1.val))
-    (memOpen : ma st'.epoch.val = some (Reads.ofState m'.m).mem)
-    (siaW : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
-      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
-      InArena (A, S)) :
+    (memOpen : ma st'.epoch.val = some (Reads.ofState m'.m).mem) :
     CohAtP (WalkEnv entryCsr spE ctxE Y) Zn (Reads.ofState m'.m) hv cm ma vn pin lits (ar', st') := by
   obtain ⟨a, A0, S0, S1, hr, hw⟩ := bifcmp_inv h hstp hk nobad
   have g2 := applyWrites_grows (Reads.ofState m.m) hw
@@ -672,7 +669,7 @@ theorem cohAtP_bifcmp_producer {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch}
   have g1 : Grows ar A0 :=
     (BeamcProofs.CertCheck.RegsIn.ks_resolveAll (fun _ => True) (Reads.ofState m.m) hr).1
   refine cohAtP_bifcmp (frameStable_walkEnv entryCsr spE ctxE Y) (Reads.ofState m.m)
-    (Reads.ofState m'.m) s choices stp h hstp hk c fa sia nnv nobad ?_ ?_ swf cmp kept memOpen siaW
+    (Reads.ofState m'.m) s choices stp h hstp hk c fa sia nnv nobad ?_ ?_ swf cmp kept memOpen
   · rintro Zn' A S ⟨a', A', S', hr', rfl, rfl⟩ E ρ φ hc ⟨⟨-, hsE, hcE⟩, hYE⟩
     rw [hr] at hr'
     have e := Result.ok_injective hr'
