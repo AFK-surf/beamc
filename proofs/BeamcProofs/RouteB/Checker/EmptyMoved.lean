@@ -574,13 +574,20 @@ theorem notEdge_of (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
 variable {s0 : MachEv.State World} {σ0 : State World}
 
 /-- **`BoundaryOwes` of a followed run** whose empty steps are EMPTY-STEPS' (`EmptySteps.E`): left is T6's
-`stubB`. -/
+`stubB`, outside the propagation codes. -/
 theorem boundaryOwes_empty (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ)
-    (hB : F.B = B P τ.st) (hC : F.Cut = CutAt P τ.st) (hE : F.E = E P τ.st τ.len)
+    (hB : F.B = B P τ.st) (hC : F.Cut = CutAt P τ.st) (hE : F.E = E P τ.st τ.len) (hU : F.U = InProp P τ.st)
     (h0 : s0.frames = []) (hz : s0.m.pc = 0) {n : Nat} (hin : InLen τ.len n)
     (R : AbsorbedOf.ResolverOk P τ.st n)
     (fn : ∀ g, g < P.nfun → FnFacts P g) (T : ∀ g, g < P.nfun → AbsorbedOf.TableOf P g)
-    (stubB : ∀ k, k ≤ n → B P τ.st k → AtCut P (τ.st k) → ¬ InStub P τ.st k) : BoundaryOwes F n := by
+    (stubB : ∀ k, k ≤ n → B P τ.st k → ¬ InProp P τ.st k → AtCut P (τ.st k) → ¬ InStub P τ.st k) :
+    BoundaryOwes F n := by
+  have np : ∀ {k g pin ci y}, OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) g pin ci y (k, F.E k) →
+      ¬ InProp P τ.st k := by
+    rintro k g pin ci y ⟨-, _, _, _, _, _, _, _, _, _, _, trav, -⟩ h
+    have h' : ¬ F.U k := trav.2.2
+    rw [hU] at h'
+    exact h' h
   have abs : ∀ g, g < P.nfun → ∀ i, InLen τ.len (i + 1) →
       ¬ B P τ.st (i + 1) → AbsorbedAt P τ.st g i := fun g hg i hi nb =>
     AbsorbedOf.absorbed_inside hP h0 hz R (T g hg) hi nb
@@ -588,8 +595,8 @@ theorem boundaryOwes_empty (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P m
     fun g hg => (fn g hg).withProph _ _ _
   refine AbsorbedOf.boundaryOwes_of hP F h0 hz hin R (fun g hg => (fn g hg).func) T ?_ ?_
   · intro k hk hb g pin ci y h c hc hp
-    exact moved_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hB hC hE abs (stubB k hk hb) h hc hp
+    exact moved_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hB hC hE abs (stubB k hk hb (np h)) h hc hp
   · intro k hk hb g pin ci y h c d hc
-    exact notEdge_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hB hC hE abs (stubB k hk hb) h hc
+    exact notEdge_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hB hC hE abs (stubB k hk hb (np h)) h hc
 
 end BeamcProofs.RouteB.Checker.EmptyMoved
