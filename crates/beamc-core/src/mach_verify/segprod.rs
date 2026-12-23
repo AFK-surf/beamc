@@ -2673,12 +2673,27 @@ fn one_term(tys: &[crate::ssa::ValType]) -> bool {
     tys.len() == 1 && tys[0] == crate::ssa::ValType::Term
 }
 
+/// The op after the call at `at` compares the answer with `k`: with a `Jcc Eq` next, the producer folds
+/// the two away as the call's exception check (T11), whatever the callee.
+fn compared_next(ops: &[MachOp], cret: u8, k: u64, at: usize) -> bool {
+    if at + 1 >= ops.len() {
+        return false;
+    }
+    is_cmp_value(&ops[at + 1], cret, k)
+}
+
 /// The call at `at` (if `ops[at]` is one) cannot raise, or its exception leaves the function.
 fn call_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, frame: u32, at: usize) -> bool {
     match exc_value(&ops[at]) {
         None => true,
         Some(k) => {
-            if quiet_op(&ops[at], nt) || returned_as_is(ops, frame, at) {
+            if quiet_op(&ops[at], nt) {
+                if compared_next(ops, cret, k, at) {
+                    term_result(low, &ops[at])
+                } else {
+                    true
+                }
+            } else if returned_as_is(ops, frame, at) {
                 true
             } else {
                 term_result(low, &ops[at]) && check_follows(ops, labels, nblocks, cret, frame, k, at)
@@ -2703,7 +2718,8 @@ fn fn_calls_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], mf: &PhysMac
 /// exception does not leave it; the number of functions when there is none, 0 when the nothrow
 /// set is not closed (`nothrow_closed`) or the programs differ in length. At each call:
 /// 1. the folded check follows (`check_follows`), and the callee's result is one term; or
-/// 2. the callee is in `mach_nothrow`; or
+/// 2. the callee is in `mach_nothrow`, and its result is one term or not compared with the exception
+///    value (`compared_next`: the producer would fold the comparison away, and it could hold); or
 /// 3. the call is `call_bif_direct` and its answer is returned as it is (`returned_as_is`).
 ///
 /// 1 and 3 say where the exception goes in a call with no handler; the source walk refuses a call with
@@ -4268,7 +4284,8 @@ mod tests {
     }
 
     /// A callee whose result is not a term can answer the word `THE_NON_VALUE` with nothing raised: the
-    /// comparison is no check of it. One that cannot raise needs none.
+    /// comparison is no check of it. One that cannot raise needs none, and may not have one: the
+    /// producer would fold it.
     #[test]
     fn a_result_that_is_not_a_term_is_not_checked_by_value() {
         let quiet = alloc::vec![MachOp::MovRI { dst: 0, imm: 139 }, MachOp::Ret];
@@ -4277,6 +4294,15 @@ mod tests {
             calls_checked(&low, &mach, Target::LinuxX86_64)
         };
         assert_eq!(go(ok_after(check(NV)), raiser()), 0);
-        assert_eq!(go(ok_after(Vec::new()), quiet), 2);
+        assert_eq!(go(ok_after(Vec::new()), quiet.clone()), 2);
+        assert_eq!(go(ok_after(check(NV)), quiet), 0);
+    }
+
+    /// A callee that cannot raise and answers one term may have a check: a term is never the word.
+    #[test]
+    fn a_check_after_a_term_that_cannot_raise_is_accepted() {
+        let quiet = alloc::vec![MachOp::MovRI { dst: 0, imm: 139 }, MachOp::Ret];
+        let (low, mach) = call_prog(alloc::vec![caller(call(1), ok_after(check(NV))), quiet], crate::ssa::ValType::Term);
+        assert_eq!(calls_checked(&low, &mach, Target::LinuxX86_64), 2);
     }
 }

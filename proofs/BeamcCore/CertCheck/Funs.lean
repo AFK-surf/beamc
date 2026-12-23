@@ -75352,6 +75352,20 @@ def mach_verify.segprod.quiet_op
   | beamc_core.mach.MachOp.FloatToInt _ _ => mach_verify.segprod.plain_op op
   | beamc_core.mach.MachOp.FloatCmp _ _ => mach_verify.segprod.plain_op op
 
+/-- [beamc_core::mach_verify::segprod::compared_next]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.compared_next
+  (ops : Slice beamc_core.mach.MachOp) (cret : Std.U8) (k : Std.U64) («at» : Std.Usize) :
+  Result Bool
+  := do
+  let i ← «at» + 1#usize
+  let i1 := Slice.len ops
+  if i >= i1
+  then ok false
+  else
+    let mo ← Slice.index_usize ops i
+    mach_verify.segprod.is_cmp_value mo cret k
+
 /-- [beamc_core::mach_verify::segprod::call_checked]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.call_checked
@@ -75367,7 +75381,11 @@ def mach_verify.segprod.call_checked
   | some k =>
     let b ← mach_verify.segprod.quiet_op mo nt
     if b
-    then ok true
+    then
+      let b1 ← mach_verify.segprod.compared_next ops cret k «at»
+      if b1
+      then mach_verify.segprod.term_result low mo
+      else ok true
     else
       let b1 ← mach_verify.segprod.returned_as_is ops frame «at»
       if b1

@@ -11,7 +11,8 @@ raise, or its exception leaves the function. `callProp_of_cut` reads it off the 
   runtime call that leaves no exception, no indirect call or jump, or an op that is no call);
 * `CallProp.checked`: every op passes `call_checked`. At a `CallFunc` (`callFunc_inv`): the callee is in
   `nt`, or the call is `call_bif_direct` and its answer is returned as it is (`returnedAsIs_inv`), or the
-  exception check follows (`checkFollows_inv`).
+  exception check follows (`checkFollows_inv`). Whichever holds, an answer compared with the exception
+  value is one term (`callFunc_compared`): the producer folds the comparison away.
 
 How `mach_nothrow` computes `nt` is not read: only `nothrow_closed`'s answer is. The stack invariant that
 uses these facts is P4's (`RouteB/Checker/CallChecks.lean`: `NtSet` from `closed`, `site` from `checked`).
@@ -627,6 +628,74 @@ theorem checkFollows_inv {ops : Slice beamc_core.mach.MachOp} {labels : Slice St
     have e2 := sget hmo1
     rw [add_val hi] at e2
     exact ⟨mo, mo1, l, e1, e2, hb, hl, h⟩
+  · simp at h
+
+private theorem comparedNext_of {ops : Slice beamc_core.mach.MachOp} {cret : Std.U8} {v : Std.U64}
+    {k : Std.Usize} {op1 : beamc_core.mach.MachOp} {b : Bool} (h1 : ops.val[k.val + 1]? = some op1)
+    (hc : mach_verify.segprod.is_cmp_value op1 cret v = ok true)
+    (h : mach_verify.segprod.compared_next ops cret v k = ok b) : b = true := by
+  unfold mach_verify.segprod.compared_next at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hi' := add1_ok _ _ hi
+  dsimp only at h
+  split at h
+  · rename_i hge
+    have hlt := (List.getElem?_eq_some_iff.mp h1).1
+    have hle : (Slice.len ops).val ≤ i.val := hge
+    rw [slen_val] at hle
+    omega
+  · obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := sget hmo
+    rw [hi', h1] at e
+    cases e
+    rw [hc] at h
+    exact (Result.ok_injective h).symm
+
+/-- **An answer compared with the exception value is one term**, whichever arm the call passed by. The
+producer folds that comparison (T11) for every callee, and a result of another type can be the word
+with nothing raised. -/
+theorem callFunc_compared {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
+    {ops : Slice beamc_core.mach.MachOp} {labels : Slice Std.Usize} {nb : Std.Usize} {cret : Std.U8}
+    {frame : Std.U32} {k : Std.Usize} {f n : Std.U32} {v : Std.U64} {op1 : beamc_core.mach.MachOp}
+    (h : mach_verify.segprod.call_checked low nt ops labels nb cret frame k = ok true)
+    (hop : ops.val[k.val]? = some (.CallFunc f n))
+    (hv : mach_verify.segprod.exc_value (.CallFunc f n) = ok (some v))
+    (h1 : ops.val[k.val + 1]? = some op1)
+    (hc : mach_verify.segprod.is_cmp_value op1 cret v = ok true) :
+    mach_verify.segprod.term_result low (.CallFunc f n) = ok true := by
+  unfold mach_verify.segprod.call_checked at h
+  obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := sget hmo
+  rw [hop] at e
+  cases e
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hv] at ho
+  cases Result.ok_injective ho
+  dsimp only at h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · exact h
+    · rename_i hn
+      exact absurd (comparedNext_of h1 hc hb1) hn
+  obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · rename_i e
+    rw [e] at hb1
+    obtain ⟨-, hl⟩ := returnedAsIs_inv hb1
+    unfold Leaves at hl
+    exfalso
+    rcases hl with (⟨-, hr⟩ | ⟨-, hr, -⟩) | ⟨⟨l, hr⟩, -⟩ <;>
+      · rw [h1] at hr
+        cases hr
+        unfold mach_verify.segprod.is_cmp_value at hc
+        simp at hc
+  obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · rename_i e
+    rw [e] at hb2
+    exact hb2
   · simp at h
 
 end BeamcProofs.Top.CutCallProp
