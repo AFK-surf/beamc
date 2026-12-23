@@ -472,10 +472,27 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
           exact (ok_fst hp2).symm
       · rw [if_neg c1] at hp1
         exact (ok_fst hp1).symm
+    have em : x.2.1 = mf := by
+      obtain ⟨p1, mf1, fold⟩ := x
+      by_cases c1 : pos > 0#usize
+      · rw [if_pos c1] at hp1
+        obtain ⟨b, -, hp2⟩ := (bind_eq_ok _ _ _).mp hp1
+        by_cases c2 : b = true
+        · rw [if_pos c2] at hp2
+          obtain ⟨_, -, hp3⟩ := (bind_eq_ok _ _ _).mp hp2
+          obtain ⟨mo, -, hp4⟩ := (bind_eq_ok _ _ _).mp hp3
+          obtain ⟨⟨p2, b1⟩, -, hp5⟩ := (bind_eq_ok _ _ _).mp hp4
+          exact (congrArg (fun z => z.2.1) (Result.ok_injective hp5)).symm
+        · rw [if_neg c2] at hp2
+          exact (congrArg (fun z => z.2.1) (Result.ok_injective hp2)).symm
+      · rw [if_neg c1] at hp1
+        exact (congrArg (fun z => z.2.1) (Result.ok_injective hp1)).symm
     obtain ⟨p1, mf1, fold⟩ := x
-    simp only at e1
+    simp only at e1 em
     have e1' : p = p1 := e1.symm
     subst e1'
+    have em' : mf = mf1 := em.symm
+    subst em'
     clear hp1
     simp only [uncurry_eq] at h3
     by_cases hf : fold = true

@@ -953,7 +953,7 @@ theorem rankOb_whole (P : WProg World) (mabi : MachEv.Abi)
     (R : WRun P mabi) (Stack : List (Kont World) → State World → MachEv.State World → Prop)
     (len : ∀ g p, p ∈ P.paths g → 0 < p.shape.len)
     (lastNoCall : ∀ g p, p ∈ P.paths g → (P.kind g p (p.shape.len - 1) ≠ .call ∧ P.kind g p (p.shape.len - 1) ≠ .rtcall))
-    (desc : ∀ g p, p ∈ P.paths g → (∀ j, j < p.shape.len → p.shape.src j = false) →
+    (desc : ∀ g p, g < P.nfun → p ∈ P.paths g → (∀ j, j < p.shape.len → p.shape.src j = false) →
       CutPathsOf.cutRankOf (P.X g) p.shape.endCut < CutPathsOf.cutRankOf (P.X g) p.shape.startCut)
     (ulens : ∀ L ∈ P.ulens, 0 < L) :
     RankOb (wholeChecked P mabi R Stack) := by
@@ -980,7 +980,7 @@ theorem rankOb_whole (P : WProg World) (mabi : MachEv.Abi)
     intro hall
     have := hall (L - 1) (by show L - 1 < L; omega)
     simp [upath, show L - 1 + 1 = L by omega] at this
-  obtain ⟨g, -, hq⟩ := List.mem_flatMap.mp hqW
+  obtain ⟨g, hgn, hq⟩ := List.mem_flatMap.mp hqW
   obtain ⟨p, hp, hq⟩ := List.mem_flatMap.mp hq
   obtain ⟨s, hs, hq⟩ := List.mem_flatMap.mp hq
   have slt := start_lt P hs (len g p hp) (lastNoCall g p hp)
@@ -1041,7 +1041,7 @@ theorem rankOb_whole (P : WProg World) (mabi : MachEv.Abi)
     · subst s0
       simp only [startOf, if_true, wrank_cut]
       apply Nat.succ_lt_succ
-      apply desc g p hp
+      apply desc g p (List.mem_range.mp hgn) hp
       intro j hj
       have := hall j (by simp [sub]; omega)
       simpa [sub] using this
@@ -1348,7 +1348,7 @@ theorem determinedOb_whole (P : WProg World) (mabi : MachEv.Abi)
     (kindDet : ∀ g p q i, p ∈ P.paths g → q ∈ P.paths g → p.shape.startCut = q.shape.startCut →
       i < p.shape.len → i < q.shape.len → (∀ j < i, p.choice j = q.choice j) →
       P.kind g p i = P.kind g q i)
-    (det : ∀ g p q i, p ∈ P.paths g → q ∈ P.paths g → p.shape.startCut = q.shape.startCut →
+    (det : ∀ g p q i, g < P.nfun → p ∈ P.paths g → q ∈ P.paths g → p.shape.startCut = q.shape.startCut →
       i < p.shape.len → i < q.shape.len → (∀ j ≤ i, p.choice j = q.choice j) →
       p.shape.src i = q.shape.src i ∧ (i + 1 = p.shape.len ↔ i + 1 = q.shape.len) ∧
         (i + 1 = p.shape.len → p.shape.endCut = q.shape.endCut)) :
@@ -1399,7 +1399,7 @@ theorem determinedOb_whole (P : WProg World) (mabi : MachEv.Abi)
     have h2 : (upath L1 k2).choice i = contCode k2 := by
       show (if i + 1 = L1 then contCode k2 else 0) = _; rw [if_pos hl']
     rw [contCode_inj (h1.symm.trans (hpb.trans (hqb.symm.trans h2)))]
-  obtain ⟨g, -, hp⟩ := List.mem_flatMap.mp hp
+  obtain ⟨g, hgn, hp⟩ := List.mem_flatMap.mp hp
   obtain ⟨p0, hp0, hp⟩ := List.mem_flatMap.mp hp
   obtain ⟨s, hs, hp⟩ := List.mem_flatMap.mp hp
   obtain ⟨g', -, hq⟩ := List.mem_flatMap.mp hq
@@ -1453,7 +1453,7 @@ theorem determinedOb_whole (P : WProg World) (mabi : MachEv.Abi)
       by_cases hjl : j < s + i
       · exact hpre' j hjl
       · rw [show j = s + i by omega, ← cp, ← cq, hpb, hqb]
-    obtain ⟨da, db, dc⟩ := det g p0 q0 (s + i) hp0 hq0 hc0 klp klq hpre''
+    obtain ⟨da, db, dc⟩ := det g p0 q0 (s + i) (List.mem_range.mp hgn) hp0 hq0 hc0 klp klq hpre''
     -- a plain step's src is the per-function one
     have sp : p.shape.src i = p0.shape.src (s + i) := by
       rw [psrc i]
@@ -2502,9 +2502,9 @@ theorem cutPremises_whole (P : WProg World) (mabi : MachEv.Abi)
     (kindDet : ∀ g p q i, p ∈ P.paths g → q ∈ P.paths g →
       p.shape.startCut = q.shape.startCut → i < p.shape.len → i < q.shape.len →
       (∀ j < i, p.choice j = q.choice j) → P.kind g p i = P.kind g q i)
-    (desc : ∀ g p, p ∈ P.paths g → (∀ j, j < p.shape.len → p.shape.src j = false) →
+    (desc : ∀ g p, g < P.nfun → p ∈ P.paths g → (∀ j, j < p.shape.len → p.shape.src j = false) →
       CutPathsOf.cutRankOf (P.X g) p.shape.endCut < CutPathsOf.cutRankOf (P.X g) p.shape.startCut)
-    (det : ∀ g p q i, p ∈ P.paths g → q ∈ P.paths g →
+    (det : ∀ g p q i, g < P.nfun → p ∈ P.paths g → q ∈ P.paths g →
       p.shape.startCut = q.shape.startCut → i < p.shape.len → i < q.shape.len →
       (∀ j ≤ i, p.choice j = q.choice j) →
       p.shape.src i = q.shape.src i ∧ (i + 1 = p.shape.len ↔ i + 1 = q.shape.len) ∧
@@ -2793,9 +2793,9 @@ theorem kindDet_of {P : WProg World} (h : P.TraceOk) :
 theorem cutPremises_of_trace (P : WProg World) (mabi : MachEv.Abi)
     (R : WRun P mabi) (Stack : List (Kont World) → State World → MachEv.State World → Prop)
     (trace : P.TraceOk)
-    (desc : ∀ g p, p ∈ P.paths g → (∀ j, j < p.shape.len → p.shape.src j = false) →
+    (desc : ∀ g p, g < P.nfun → p ∈ P.paths g → (∀ j, j < p.shape.len → p.shape.src j = false) →
       CutPathsOf.cutRankOf (P.X g) p.shape.endCut < CutPathsOf.cutRankOf (P.X g) p.shape.startCut)
-    (det : ∀ g p q i, p ∈ P.paths g → q ∈ P.paths g →
+    (det : ∀ g p q i, g < P.nfun → p ∈ P.paths g → q ∈ P.paths g →
       p.shape.startCut = q.shape.startCut → i < p.shape.len → i < q.shape.len →
       (∀ j ≤ i, p.choice j = q.choice j) →
       p.shape.src i = q.shape.src i ∧ (i + 1 = p.shape.len ↔ i + 1 = q.shape.len) ∧

@@ -149,6 +149,17 @@ structure RunStat (R : WRun P mabi) : Prop where
   abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ MacroBounds.B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i
   stub : ∀ m, InLen R.T.len m → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧ StubLike op
 
+/-- **What a macro step asks of the boundary `k` it starts at** (`BranchRun`, without the clause on propagation code, which
+the traversal says). -/
+structure StepRun (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop where
+  res : ∀ op, opOf P (st k) = some op → (∀ f, op ≠ .FrameExit f) → ¬ InRes P st k
+  stub : ¬ InStub P st k
+  unw : ¬ UnwindJump P (st k)
+
+theorem StepRun.branch (r : RunStat R) {g c k0 i : Nat} {k : Nat × Nat} (trav : R.Trav g c k0 i k)
+    (h : StepRun P R.T.st k.1) : BranchRun P R.T.st k.1 :=
+  ⟨h.res, h.stub, by rw [← r.U]; exact trav.2.2, h.unw⟩
+
 /-- **What a plain step and a return ask of one step** `k → k'` of the run, whether or not the source waits at a tail
 BIF: position `(c, π, i)` of function `g`'s traversal from `k0`, on the listed path `p`. -/
 structure ExitFacts (R : WRun P mabi) (g c k0 : Nat) (π : Nat → Nat) (i : Nat) (p : CPath) (eC : Nat → BitVec 64)
@@ -223,7 +234,7 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
       BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
         (R.T.st k.1) →
       LeftNone (P.X g) c π i → Stacked P mabi R (StackR P mabi R row) eC ks σs k →
-      R.T.hop R.B R.E k ev k' → k.2 = R.E k.1 → BranchRun P R.T.st k.1)
+      R.T.hop R.B R.E k ev k' → k.2 = R.E k.1 → StepRun P R.T.st k.1)
     (at_ : ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → R.Trav g c k0 i k →
       EmptyPos (P.X g) (P.W g) R.Cut c π i k →
       BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
@@ -237,7 +248,7 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
   have F := S.facts g hg
   have G := S.fn g hg
   have CL := cutLabels_of F G.entry
-  have br := run g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hop
+  have br := fun he => StepRun.branch r trav <| run g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hop he
   obtain ⟨p, hp, hx, arm⟩ := ArmPath.arm_path S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs hg G.table CL G.room
     G.good G.fwd hop br trav hI (G.grow i) hpx
   have A := at_ g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hop p hp hx arm
@@ -281,7 +292,7 @@ theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
       BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
         (R.T.st k.1) →
       LeftAll (P.X g) c π i → Stacked P mabi R (StackL P (StackR P mabi R row)) eC ks σs k →
-      R.T.hop R.B R.E k ev k' → k.2 = R.E k.1 → BranchRun P R.T.st k.1)
+      R.T.hop R.B R.E k ev k' → k.2 = R.E k.1 → StepRun P R.T.st k.1)
     (at_ : ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → R.Trav g c k0 i k →
       EmptyPos (P.X g) (P.W g) R.Cut c π i k →
       BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
@@ -294,7 +305,7 @@ theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
   have hop : R.T.hop R.B R.E k ev k' := hstep
   have F := S.facts g hg
   have G := S.fn g hg
-  have br := run g eC pin c π i σs k ev k' ks k0 hg trav ep hI la hs hop
+  have br := fun he => StepRun.branch r trav <| run g eC pin c π i σs k ev k' ks k0 hg trav ep hI la hs hop he
   obtain ⟨p, hp, hx, arm⟩ := ArmPath.arm_path S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs hg G.table
     (cutLabels_of F G.entry) G.room G.good G.fwd hop br trav hI (G.grow i) hpx
   have A := at_ g eC pin c π i σs k ev k' ks k0 hg trav ep hI la hs hop p hp hx arm
