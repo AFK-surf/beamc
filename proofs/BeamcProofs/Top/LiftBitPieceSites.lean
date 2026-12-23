@@ -21,8 +21,8 @@ set_option maxHeartbeats 1000000
 
 /-- **The pieces of `bs_match`** (182). -/
 theorem match_pieces : PieceSites := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction setting shape clean _ reached _ _
-    agree piece _
+  intro World runtime core _ real lifted folded entry s t s' events instruction setting shape _ clean _ reached
+    _ _ agree piece _
   have layout := LiftCleanEntry.placed_layout setting shape.toPlainBytecode piece.site
   exact ⟨none, piece.continuing placementPieces inBlockWidth placementInsideAll uniqueIds placementFits
     registersBelow placementEntered setting shape.codeFits agree layout.2.1
