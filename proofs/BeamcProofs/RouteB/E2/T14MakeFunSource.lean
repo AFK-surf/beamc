@@ -90,6 +90,7 @@ theorem t14_makeFun_source {W : Type} {safepoint} {t : BeamcCore.Opt.Target} {ar
     (args : arch.cArgs = BeamcProofs.CertCheck.CutArgLoc.regArgs t)
     (src : SigsOf low sigs.val) :
     ∃ (f : Std.U32) (n : Std.U64) (j : Nat), j < pos.val ∧
+      Straight mf.ops.val j pos.val ∧
       (∃ words ar1, mach_verify.segprod.xreg_words ar (UScalar.cast .U32 n) = ok (.Ok words, ar1) ∧
         ∃ ws roots imm, imm.val = [UScalar.cast .U64 f] ∧
           o = .Step (.Barrier mach_verify.linear.table.BAR_MAKE_FUN imm words roots) ws) ∧
@@ -112,9 +113,9 @@ theorem t14_makeFun_source {W : Type} {safepoint} {t : BeamcCore.Opt.Target} {ar
             ArgsRepr (heapView arch prog s) ((List.range n.val).map (fun i => xWord abi s i)) caps ∧
             FullRepr (heapView arch prog s') (s'.m.regs arch.retReg)
               (.fn (.local lf.ssa.mod_atom.val index (lf.ssa.param_types.val.length - n.val)) caps) := by
-  obtain ⟨f, n, np, fv, j, hj, hsig, hnp, hbar, hcall⟩ :=
+  obtain ⟨f, n, np, fv, j, hj, hst, hsig, hnp, hbar, hcall⟩ :=
     t14_makeFun_call (W := W) (abi := abi) (prog := prog) (runtime := runtime) h ri args
-  refine ⟨f, n, j, hj, hbar, ?_⟩
+  refine ⟨f, n, j, hj, hst, hbar, ?_⟩
   intro sp0 table lf id caller index fs base entry d free hlf ver ms hfree
   -- the checker's count is the source function's declared parameter count
   have harity : np.val = lf.ssa.param_types.val.length := by
