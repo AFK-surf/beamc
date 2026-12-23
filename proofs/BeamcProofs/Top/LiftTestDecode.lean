@@ -177,6 +177,17 @@ theorem lower_unary {ctx : Frontend.Context} {op : Nat} {args : List beam.BeamAr
        rw [registerOperand_same operand] at low
        exact unary_of (X := .AnyNativeRecord) low rfl rfl)
 
+/-- **`is_float` (46).** -/
+theorem lower_float_test {ctx : Frontend.Context} {args : List beam.BeamArg} {i : FullBeam.Instr}
+    (low : lowerFrameAndTypes ctx 46 args = some i) :
+    ∃ fail src sv pc, args = [fail, src] ∧ ctx.src src = some sv ∧ ctx.jumpTarget fail = some pc ∧
+      i = .exec (.typeTest .float) [sv] [] (some pc) := by
+  unfold lowerFrameAndTypes at low
+  split at low <;> first | omega | (cases low; done) | skip
+  obtain ⟨srcs, pc, hs, target, e⟩ := typeTest_parts low
+  obtain ⟨sv, source, rfl⟩ := one_src hs
+  exact ⟨_, _, sv, pc, rfl, source, target, e⟩
+
 /-- **`is_function2` (115).** -/
 theorem lower_function_arity {ctx : Frontend.Context} {args : List beam.BeamArg} {i : FullBeam.Instr}
     (low : lowerFrameAndTypes ctx 115 args = some i) :

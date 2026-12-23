@@ -379,6 +379,23 @@ fn record_borrow(p: &mut Process) {
     }
 }
 
+/// Every slab `p` may hold a borrowed term of, by what it has recorded: the current ones, and those retired
+/// since. Each with its words, and its objects off the heap.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn borrowable(p: &Process) -> Vec<((usize, usize), Vec<*mut u64>)> {
+    if !p.literal_borrower {
+        return Vec::new();
+    }
+    let seen = p.shared().literal_generation.load(Ordering::SeqCst);
+    // No writer is between the new snapshot and the retirement of what it left out.
+    let _writer = store().writer.lock().unwrap_or_else(|e| e.into_inner());
+    let part = |slab: &PersistentSlab| (slab.range, slab.storage.mso_objects());
+    let mut parts: Vec<_> = read(|s| s.entries().filter(|e| e.slab.shares_storage()).map(|e| part(&e.slab)).collect());
+    let retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
+    parts.extend(retired.iter().filter(|entry| entry.generation > seen).map(|entry| part(&entry.slab)));
+    parts
+}
+
 /// Compatibility entry point for native users without a BEAM process.
 pub fn get(key: Term) -> Option<Arc<PersistentSlab>> {
     read(|s| s.find(Eterm(key)).map(|entry| Arc::clone(&entry.slab)))

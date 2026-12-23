@@ -185,9 +185,9 @@ theorem machSim_narrow_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.Cor
   obtain ⟨hop, start, rel, dead⟩ := machSim_narrow_live_lcl (runtime := runtime) archOk abiOk
     (.inl rfl) xretNotEntry chk xretNe linked applyFree exportsFree traces init hfc boot one safe
   refine ⟨hop, start, fun {m s owed} related => ?_, dead⟩
-  obtain ⟨g, -, hereF, -, om, bm, xs, lv⟩ := rel related
+  obtain ⟨g, -, hereF, -, om, bm, xs, lim, lv⟩ := rel related
   refine ⟨⟨g, lv⟩, ?_, fun running ops hops c hc =>
-    preHere_of_related hop (fun r => (rel r).2.2.2.1) _ related ops hops rfl running c hc, om, bm, xs⟩
+    preHere_of_related hop (fun r => (rel r).2.2.2.1) _ related ops hops rfl running c hc, ⟨om, bm, xs⟩, lim⟩
   refine chainHere_of_chainHereF agree entryNoRow rfl noCmp
     (collectsAt_of_related hop (fun r => (rel r).1) safepointOf related)
     (hereF rfl) (fun q rs hq off hoff => ?_)

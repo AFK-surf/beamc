@@ -1,5 +1,10 @@
 import BeamcProofs.Top.LiftTestOpcodes
+import BeamcProofs.Top.LiftDataOpcodes
+import BeamcProofs.Top.LiftArithOpcodes
+import BeamcProofs.Top.LiftArithmeticSite
 import BeamcProofs.Top.LiftBitFamilySites
+import BeamcProofs.Top.LiftBitTests
+import BeamcProofs.Top.LiftBitGetSites
 
 /-! # What is left of the families `arith` and `binary` (G4)
 
@@ -95,14 +100,14 @@ theorem bit_opcodes {op : Nat} (bit : op = 118 ∨ (138 ≤ op ∧ op ≤ 143)) 
 
 /-! ## What is left -/
 
-/-- The opcodes of `arith` without a theorem: `gc_bif` arithmetic (11, 125), `move` and the moves of other
-instructions (17, 64, 170, 182), `is_float` (46), the cons and tuple data (65, 66, 69, 162–164) and `swap` (169). -/
-def arithOpen : List Nat := [11, 17, 46, 64, 65, 66, 69, 125, 162, 163, 164, 169, 170, 182]
+/-- The opcodes of `arith` without a theorem: `gc_bif` arithmetic (11, 125; proved without a failure edge,
+`LiftArithmeticSite.arithmetic_outcome`) and the `resume` form of `bs_start_match4` (170). -/
+def arithOpen : List Nat := [11, 125, 170]
 
-/-- The opcodes of `binary` without a theorem: `bit_size` / `byte_size` (10, 124), the integer, binary and skip
-reads (117, 119, 120), the tail and string tests (121, 131, 132), the match-context instructions (165–168, 170)
-and `bs_create_bin` (177). -/
-def binaryOpen : List Nat := [10, 117, 119, 120, 121, 124, 131, 132, 165, 166, 167, 168, 170, 177]
+/-- The opcodes of `binary` without a theorem: `bit_size` / `byte_size` (10, 124), the binary and skip reads
+(119, 120; 119 is proved with a size operand, `LiftBitGetSites.get_binary_sized`), the string test (132), the
+match-context instructions (165, 167, 168, 170) and `bs_create_bin` (177). -/
+def binaryOpen : List Nat := [10, 119, 120, 124, 132, 165, 167, 168, 170, 177]
 
 /-- **`FamilySites .arith` from the opcodes left.** -/
 theorem arith_from_open (left : ∀ op ∈ arithOpen, OpcodeSites .arith op) : FamilySites .arith := by
@@ -121,8 +126,22 @@ theorem arith_from_open (left : ∀ op ∈ arithOpen, OpcodeSites .arith op) : F
     by_cases unary : op = 45 ∨ op = 47 ∨ op = 49 ∨ op = 50 ∨ op = 51 ∨ op = 53 ∨ op = 55 ∨ op = 77 ∨ op = 114 ∨
         op = 129 ∨ op = 186
     · exact LiftTestOpcodes.unary_test_opcodes unary
-    have others : op = 67 ∨ op = 115 ∨ op = 133 ∨ op = 159 ∨ op = 187 ∨ op = 190 := by omega
-    rcases others with rfl | rfl | rfl | rfl | rfl | rfl
+    by_cases float_test : op = 46
+    · exact float_test ▸ LiftTestOpcodes.float_test_opcode
+    by_cases entry : op = 182
+    · exact entry ▸ LiftArithOpcodes.match_entry_opcode
+    have others : op = 17 ∨ op = 64 ∨ op = 65 ∨ op = 66 ∨ op = 69 ∨ op = 162 ∨ op = 163 ∨ op = 164 ∨ op = 169 ∨
+        op = 67 ∨ op = 115 ∨ op = 133 ∨ op = 159 ∨ op = 187 ∨ op = 190 := by omega
+    rcases others with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    · exact LiftDataOpcodes.init_opcode
+    · exact LiftDataOpcodes.move_opcode
+    · exact LiftDataOpcodes.split_cons_opcode
+    · exact LiftDataOpcodes.tuple_get_opcode
+    · exact LiftDataOpcodes.make_cons_opcode
+    · exact LiftDataOpcodes.cons_get_opcode true
+    · exact LiftDataOpcodes.cons_get_opcode false
+    · exact LiftDataOpcodes.make_tuple_opcode
+    · exact LiftDataOpcodes.swap_opcode
     · exact tuple_set_opcode
     · exact LiftTestOpcodes.function_arity_opcode
     · exact init_writable_opcode
@@ -137,6 +156,14 @@ theorem binary_from_open (left : ∀ op ∈ binaryOpen, OpcodeSites .binary op) 
   by_cases isOpen : op ∈ binaryOpen
   · exact left op isOpen
   · simp only [binaryOpcodes, binaryOpen, List.mem_cons, List.not_mem_nil, or_false] at inside isOpen
+    by_cases tail : op = 121
+    · exact tail ▸ LiftBitTests.test_tail_opcode
+    by_cases unit : op = 131
+    · exact unit ▸ LiftBitTests.test_unit_opcode
+    by_cases getInteger : op = 117
+    · exact getInteger ▸ LiftBitGetSites.get_integer_opcode
+    by_cases startMatch : op = 166
+    · exact startMatch ▸ LiftBitGetSites.start_match_opcode
     exact bit_opcodes (by omega)
 
 end BeamcProofs.Top.LiftFamilyWiring

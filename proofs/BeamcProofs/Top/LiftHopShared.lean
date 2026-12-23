@@ -137,18 +137,6 @@ def LayoutWide : Prop :=
     (site : LiftMixed.FramePlacement core s t) →
     3 ≤ site.state.lay.nx.val
 
-/-- **`FramePlacement.layoutBelow` (G4-bsmatch).** The X area has at most `MAX_REG + 2 = 1026`
-slots (the cap of `compute_layout`) and the Y area at most 1024: validated Y operands are below
-`MAX_REG` and `allocate*` sizes at most `MAX_REG` (`validate.rs:244-251`). So the reference
-snapshot slot 2048 = 1024 + 1024 is never a mapped X or Y register. -/
-def LayoutBelow : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
-    (real : RealLift core)
-    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
-    Setting runtime core real lifted folded →
-    (site : LiftMixed.FramePlacement core s t) →
-    site.state.lay.nx.val ≤ 1026 ∧ site.state.lay.ny.val ≤ 1024
-
 /-- **`RealLift.uniqueIds` (G4-try).** The functions of a real lifter output have distinct ids. -/
 def UniqueIds : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core], RealLift core → (core.functions.val.map (·.id.val)).Nodup

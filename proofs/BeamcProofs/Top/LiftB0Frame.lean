@@ -12,7 +12,7 @@ independent of the F0 allowlist: whoever opens the switch for these opcodes call
   slot's id, the target stutters (`RegisterStepSite.move`), for any of x→x, x→y, y→x, y→y.
 
 A Y destination needs the X area below the reference Y window (`nx ≤ 1024`, so the X slots never
-reach slot `1024 + i`); this is the premise `xNarrow` (G3b `LayoutBelow` only caps `nx` at 1026). -/
+reach slot `1024 + i`); this is the premise `xNarrow` (`compute_layout` only caps `nx` at 1026). -/
 
 namespace BeamcProofs.Top.LiftB0Frame
 

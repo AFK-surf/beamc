@@ -188,7 +188,7 @@ def HomeNone (st : MState) (r : U32) (en : Bool) : Prop :=
 
 /-- Why a register keeps its node (`reg_keeps`, #1754): an entry word `Csr(r)` still in `r` with
 no home slot; a root holding a value node (`is_term_value`) or an immediate word; a `saved`
-location (`kept` and the CSRs) holding a GC-stable word. -/
+location (`kept` and the CSRs) that is no root, holding a GC-stable word. -/
 def Keep (ar : Arena) (ep : Nat) (st : MState) (en : Bool) (roots saved : Slice Loc)
     (e : U32 × U32) : Prop :=
   (∃ k, (wArena ar)[e.2.val]? = some (.Csr k) ∧ e.1 = UScalar.cast .U32 k ∧ HomeNone st e.1 en ∧
@@ -197,29 +197,30 @@ def Keep (ar : Arena) (ep : Nat) (st : MState) (en : Bool) (roots saved : Slice 
     ∃ w, (wArena ar)[e.2.val]? = some w ∧ isValueNode w = true) ∨
   (certcheck_mach.loc_in roots (.Reg e.1) = ok true ∧
     ∃ c, (wArena ar)[e.2.val]? = some (.Imm c) ∧ c &&& abi.TAG_PRIMARY_MASK = abi.TAG_PRIMARY_IMMED) ∨
-  (certcheck_mach.loc_in saved (.Reg e.1) = ok true ∧ Stable (wArena ar) ep (ubS st) e.2.val)
+  (certcheck_mach.loc_in saved (.Reg e.1) = ok true ∧ certcheck_mach.loc_in roots (.Reg e.1) = ok false ∧
+    Stable (wArena ar) ep (ubS st) e.2.val)
 
 theorem Keep.mono {ar ar' : Arena} {ep : Nat} {st : MState} {en : Bool} {roots saved : Slice Loc}
     {e : U32 × U32} (pre : ar.nodes.val <+: ar'.nodes.val) (h : Keep ar ep st en roots saved e) :
     Keep ar' ep st en roots saved e := by
   have preW := BeamcProofs.CertCheck.Coh.wArena_prefix pre
-  rcases h with ⟨k, hk, h1, h2⟩ | ⟨hl, w, hw, hv⟩ | ⟨hl, c, hc, hi⟩ | ⟨hl, hs⟩
+  rcases h with ⟨k, hk, h1, h2⟩ | ⟨hl, w, hw, hv⟩ | ⟨hl, c, hc, hi⟩ | ⟨hl, hn, hs⟩
   · exact .inl ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hk, h1, h2⟩
   · exact .inr (.inl ⟨hl, w, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, hv⟩)
   · exact .inr (.inr (.inl ⟨hl, c, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hc, hi⟩))
-  · exact .inr (.inr (.inr ⟨hl, Stable.up preW hs⟩))
+  · exact .inr (.inr (.inr ⟨hl, hn, Stable.up preW hs⟩))
 
 /-- `Keep` reads only the state's `csr_homes` and `unboxed`. -/
 theorem Keep.congr {ar : Arena} {ep : Nat} {st st' : MState} {en : Bool} {roots saved : Slice Loc}
     {e : U32 × U32} (hh : st.csr_homes = st'.csr_homes) (hu : st.unboxed = st'.unboxed)
     (h : Keep ar ep st en roots saved e) : Keep ar ep st' en roots saved e := by
-  rcases h with ⟨k, hk, h1, h2, h3⟩ | h | h | ⟨hl, hs⟩
+  rcases h with ⟨k, hk, h1, h2, h3⟩ | h | h | ⟨hl, hn, hs⟩
   · refine .inl ⟨k, hk, h1, ?_, h3⟩
     unfold HomeNone at h2 ⊢
     rw [← csr_home_slot_congr hh]; exact h2
   · exact .inr (.inl h)
   · exact .inr (.inr (.inl h))
-  · refine .inr (.inr (.inr ⟨hl, ?_⟩))
+  · refine .inr (.inr (.inr ⟨hl, hn, ?_⟩))
     unfold ubS; rw [← hu]; exact hs
 
 /-- **`reg_keeps` keeps only `Keep` registers** (and only reads the arena). -/
@@ -275,7 +276,10 @@ theorem regKeeps_spec {ar ar1 : Arena} {st : MState} {roots saved : Slice Loc} {
       · rename_i h3; subst h3
         exact .inr (.inl ⟨hb1, termValue_of hb3⟩)
       · exact .inr (.inr (.inl ⟨hb1, isImm_node hb2⟩))
-    · obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+    · rename_i hbf
+      have hbf' : b1 = false := by simpa using hbf
+      subst hbf'
+      obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
       · rename_i hbt
         subst hbt
@@ -283,7 +287,7 @@ theorem regKeeps_spec {ar ar1 : Arena} {st : MState} {roots saved : Slice Loc} {
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
-        exact ⟨rfl, fun hb => by subst hb; exact .inr (.inr (.inr ⟨hb2, gc_stable_sound hb3⟩))⟩
+        exact ⟨rfl, fun hb => by subst hb; exact .inr (.inr (.inr ⟨hb2, hb1, gc_stable_sound hb3⟩))⟩
       · have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨rfl, rfl⟩ := e

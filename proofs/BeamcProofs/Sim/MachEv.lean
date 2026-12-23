@@ -1414,9 +1414,9 @@ and beamrt does not return either. Two kinds. `bifDirect`, a key outside `F0Buil
 certificate gives `F0Builtin`, `TailBifDirect.lean`). If #1772's argument-admitted BIF rows (`certified.rs` `ARG_ADMITTED`) land,
 beamrt returns at such keys outside `F0Builtin` (ARG-ROW-NOT-IN-ROWSEM, triggered by #1772 landing): this arm then admits
 them (C2's #1790 interface), K2's #1864; #1772 must not land before #1864 (or lands in the same train). `grow`, no room for the frame: the **process**
-ends with `system_limit` (`exports.rs:952-962` `grow_stack_impl` → `stack_exhausted`), which is not
-a modelled terminal yet (OPEN STACK-EXIT / THUNK-RETURN-GROW-STACKEXIT; grow is refused in the
-certified build, CERTIFIED-NO-GROW). Every other row: `True`. `holds` implies `pre ∧ gate`
+ends with `system_limit` (`exports.rs:952-962` `grow_stack_impl` → `stack_exhausted`), the modelled
+end `StackExit`, which THUNK-RETURN's grow clause marks `envEndAt .stackExhausted` (STACK-EXIT
+closed). Every other row: `True`. `holds` implies `pre ∧ gate`
 (`RowSem.dom_of_holds`); except for the debts marked in `pre`'s makeFun / applyFun arms, `pre ∧ gate`
 is the part of `holds` that reads the calling state only. -/
 def RowSem.gate (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → Prop
@@ -1893,7 +1893,7 @@ def entryOf : Callee → Option RtEntry
     some ⟨.thunk .bifDirect, .oracleValue, fpWorld, true, excFields, false, true, true⟩
   | .thunk .applyMfaPacked =>
     some ⟨.thunk .applyMfaPacked, .oracleXRet, fpWorld, true, excFields, false, true, true⟩
-  | .grow => some ⟨.grow, .rtGrow, 0, false, [.stackLimit, .savedSp], false, false, false⟩
+  | .grow => some ⟨.grow, .rtGrow, 0, false, [.stackLimit, .savedSp], false, false, true⟩
   -- R-RT-MakeFun / R-RT-ApplyFun (Front B, #1631): collects / mayExit / ctxWrites are #1631's row
   -- (`osBodyRow true true [] / excFields`). The columns #1631 did not state: kind `resolver` (both
   -- return through the resolver selectors `sel_make_fun` / `sel_dyn_call`, README rows); footprint 0
@@ -2447,7 +2447,7 @@ def MachEv.Halts {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : Mach
 `system_limit` (`evExit abi.growExit`) and the instance continues. The source language has no stack
 limit, so this terminal has no `FullSsa` counterpart: the top-level conclusion lists it explicitly
 (V5), scoped to `GrowStack` sites whose reservation is exhausted. Not an `Ends`, not a `Halts`.
-`trace` describes the exit; the native side emits no event at `EventABI.stackExitAt`, and the
+`trace` describes the exit; the native side emits no event at `envEndAt .stackExhausted`, and the
 trace takes no part in the `prefixes` comparison (the source has no such event). -/
 def MachEv.StackExit {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
     (tbl : MachEv.AbiTable W) (s : MachEv.State W) (trace : Trace) : Prop :=

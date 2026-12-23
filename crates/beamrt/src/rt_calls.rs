@@ -411,7 +411,8 @@ fn call_and_compare(p: &mut Process, thunk: *const (), args: [u64; 3]) -> (u64, 
 // ---------------------------------------------------------------------------------------------------
 
 /// Where a process keeps terms but for the young heap (`proc.off`, `proc.bins`), with what is there: the old
-/// block, the fragments of its heap and of the messages in its queue; the binaries that these refer to.
+/// block, the fragments of its heap and of the messages in its queue, the slabs of `persistent_term` it may have
+/// borrowed from; the binaries that these refer to.
 pub(crate) struct HeapParts {
     /// What it is, where it starts, its words.
     words: Vec<(&'static str, usize, Vec<u64>)>,
@@ -438,6 +439,11 @@ impl HeapParts {
         for (what, frag) in fragments {
             frag.ranges().for_each(|(start, end)| add(what, start, end));
             objects.extend(frag.mso_objects());
+        }
+        // SAFETY: a slab stays until the process that may have borrowed from it has collected.
+        for ((start, end), mso) in crate::ets::pterm::borrowable(p) {
+            add("a persistent term", start, end);
+            objects.extend(mso);
         }
         let mut binaries: Vec<_> = objects
             .into_iter()

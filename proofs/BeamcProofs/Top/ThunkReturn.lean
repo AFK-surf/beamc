@@ -3,6 +3,7 @@ import BeamcProofs.Sim.MachToIsa.X86CallEmit
 import BeamcProofs.Sim.MachEvXEntry
 import BeamcProofs.Sim.MachEvXShift
 import BeamcProofs.Sim.MachEvFrameChain
+import BeamcProofs.Sim.LimitKeep
 
 /-!
 # The runtime at a thunk entry (`NativeModel.ThunkReturn`, x86-64)
@@ -127,6 +128,9 @@ def ThunkReturnX86 (code : List Std.U8) (relocs : List Reloc) (dataAddr : String
       -- the state invariants every call site holds (`IsaMachEvRelX86`'s `MachEv` part, the guard,
       -- the heap the runtime reads in memory): the runtime is trusted only in such states
       Separated Arch.x86 mabi ms1 → ms1.m.regs Arch.x86.ctxReg = ms1.proc.ctxAddr →
+      -- the stack limit above the guard (THUNK-RETURN-GROW-GUARD): `grow_stack_impl` gives
+      -- `RowSem.grow` only from such a state (`exports.rs:952-962`)
+      LimitOk mabi ms1 →
       ms1.stackLo.toNat ≤ (ms1.m.regs Arch.x86.spReg).toNat →
       (ms1.m.regs Arch.x86.spReg).toNat ≤ ms1.stackTop.toNat →
       Guard Arch.x86 mabi prog tbl ms1 → InMem mabi prog ms1 →
@@ -151,7 +155,11 @@ def ThunkReturnX86 (code : List Std.U8) (relocs : List Reloc) (dataAddr : String
         (∃ out final, EventFinal abi ⟨t, ms1.proc.world⟩ out final) ∨ abi.failStopAt t ∨
         -- the per-row exit clause: the runtime may end the process inside the call (an exit
         -- fetched there, `EnvEndScope`'s `killed`): no edge, no end
-        ∃ e, abi.envEndAt t ms1.proc.world e)
+        ∃ e, abi.envEndAt t ms1.proc.world e) ∧
+      -- STACK-EXIT, the anti-vacuity direction: a stack exhaustion is marked only at a grow entry, and
+      -- there only where the reservation cannot fit the frame (`grow_stack_impl` → `stack_exhausted`)
+      (abi.envEndAt t ms1.proc.world .stackExhausted → c = .grow ∧
+        ∃ tr, MachEv.StackExit Arch.x86 mabi prog tbl ms1 tr)
 
 variable {code : List Std.U8} {relocs : List Reloc} {abi : EventABI X86St W}
   {runtime : Runtime W} {reds : RedsBackend X86St} {costs : Nat → Option Nat} {mabi : Abi}
@@ -174,6 +182,7 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
     (csok : CallSiteOk Arch.x86 mabi prog (tbl.row c) c ms)
     (pre : (tbl.row c).sem.pre Arch.x86 mabi prog ms)
     (guard : Guard Arch.x86 mabi prog tbl ms) (inm : InMem mabi prog ms)
+    (limit : LimitOk mabi ms)
     (chain : (tbl.row c).collects = true →
       GcChain Arch.x86 prog rows ms.m.pc ms ∧ RootsInStack Arch.x86 prog ms ∧
         CurRootsInStack Arch.x86 prog ms.m.pc ms)
@@ -190,7 +199,7 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
         ⟨x, ms.proc.world⟩ u ∧
       X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   refine ⟨n, ⟨u, ms.proc.world⟩, lane_of_quiet (runtime := runtime) run _, ?_⟩
-  obtain ⟨returns, noReturn, ends, live⟩ := hthunk c off hrel u ms atThunk running hc csok pre rel.sep rel.ctx rel.stackLo rel.stackTop guard inm
+  obtain ⟨returns, noReturn, ends, live, -⟩ := hthunk c off hrel u ms atThunk running hc csok pre rel.sep rel.ctx limit rel.stackLo rel.stackTop guard inm
     pending facts.1 facts.2.2 chain enter
   refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl live⟩
   · obtain ⟨tr, s', rs, erased, hvw, hexit, hret⟩ := returns out v stepped

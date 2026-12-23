@@ -84,7 +84,7 @@ fi
 # Build beamc-fuzz-helper (uses real beamc-core emit_ops + decode_module + decode_etf)
 if [ ! -x "$BUILD/helper-target/release/beamc-fuzz-helper" ] || \
    [ "$TOOLS/beamc-fuzz-helper/src/main.rs" -nt "$BUILD/helper-target/release/beamc-fuzz-helper" ]; then
-  "${CARGO_CMD[@]}" build --release \
+  "${CARGO_CMD[@]}" build --locked --release \
     --manifest-path "$TOOLS/beamc-fuzz-helper/Cargo.toml" \
     --target-dir "$BUILD/helper-target" >/dev/null
 fi

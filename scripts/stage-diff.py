@@ -49,9 +49,9 @@ CONTROL_DIFFERS = {"cert.x86.select", "cert.x86.verify", "cert.a64.select", "pro
 
 # What the list has to have compared, unless `--partial`: every stage with a value (or accepted) at least once, and what only
 # answers yes or no also refused at least once.
-ODD_SELECTS = ["key_unsigned_wide", "key_int_wide", "key_literal", "label_zero", "label_kind", "no_pair", "one_pair", "odd_items", "fail_zero", "subject_y", "no_list", "two_operands"]
+ODD_SELECTS = ["key_unsigned_wide", "key_int_wide", "key_literal", "label_zero", "label_kind", "no_pair", "one_pair", "odd_items", "fail_zero", "subject_y", "subject_typed_y", "no_list", "two_operands"]
 ISAS = [f"{route}.{isa}" for route in ("cert", "prod") for isa in ("x86", "a64")]
-ACCEPTS = ["bif_table", "inflate", "cert.macho.tables", "library_ints", "library_texts", "library_pairs", "sort", "strict_table", "object_tables", "object_tables_deflated", "cert.x86.packed_tables", "cert.x86.plain_verify", "prod.x86.plain_verify", "cert.ssa_lift", "cert.ssa_verify", "cert.ssa_wf", "cert.ssa_narrow", "cert.ssa_lower", "cert.ssa_prod_lower", "cert.odd_select.key_unsigned", "cert.ssa_made.x86.select", "cert.ssa_made.x86.strict", "cert.ssa_changed.x86.select",
+ACCEPTS = ["bif_table", "inflate", "cert.macho.tables", "library_ints", "library_texts", "library_pairs", "sort", "strict_table", "object_tables", "object_tables_deflated", "cert.x86.packed_tables", "cert.x86.plain_verify", "prod.x86.plain_verify", "cert.ssa_lift", "cert.ssa_verify", "cert.ssa_wf", "cert.ssa_narrow", "cert.ssa_lower", "cert.ssa_prod_lower", "cert.odd_select.key_unsigned", "cert.odd_select.subject_typed", "cert.ssa_made.x86.select", "cert.ssa_made.x86.strict", "cert.ssa_changed.x86.select",
            "cert.x86.glued_tables", "cert.x86.glued_literals", "decode", "strip", "fragment", "cert.lift", "cert.narrow", "cert.wf", "cert.lower", "prod.lift", "prod.optimize", "prod.lower",
            "cert.x86.match_ctx", "cert.a64.match_ctx", "cert.x86.strict", "cert.a64.strict", "cert.x86.cut", "cert.x86.verify",
            *(f"{i}.{s}" for i in ISAS for s in ("select", "tables", "literals"))]
@@ -107,7 +107,7 @@ def make_case(helper, line, structs, cases, rust):
 
 
 def make_cases(a):
-    subprocess.run(["cargo", "build", "-q", "--release", "--features", "stages", "--target-dir", os.path.abspath(a.target_dir)], check=True, cwd=HELPER)
+    subprocess.run(["cargo", "build", "--locked", "-q", "--release", "--features", "stages", "--target-dir", os.path.abspath(a.target_dir)], check=True, cwd=HELPER)
     helper = os.path.join(a.target_dir, "release/beamc-fuzz-helper")
     structs = struct_names()
     os.makedirs(a.dir, exist_ok=True)

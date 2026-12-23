@@ -9,7 +9,7 @@ if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)
 here = os.path.dirname(os.path.abspath(__file__))
 repo = os.path.abspath(os.path.join(here, "../../.."))
-ATOMS = ["erlang", "apply", "byte_size", "self", "tuple_to_list", "true", "atom_to_list", "node", "length", "map_keys", "maps", "keys", "halt"]
+ATOMS = ["erlang", "apply", "byte_size", "self", "tuple_to_list", "true", "atom_to_list", "node", "length", "map_keys", "maps", "keys", "halt", "spawn_monitor"]
 A = {n: i for i, n in enumerate(ATOMS)}
 
 
@@ -50,6 +50,9 @@ CASES = [  # (name, records, ana's exit, r1's exit)
     ("byte_size answers an atom", add(b("erlang", "byte_size", [BIN], ATOM("true"))), 0, 4),
     ("byte_size answers a negative integer", add(b("erlang", "byte_size", [BIN], ["int", -1])), 0, 4),
     ("self answers a reference", add(b("erlang", "self", [], ["ref"])), 0, 4),
+    ("spawn_monitor answers a pid and a reference", add(b("erlang", "spawn_monitor", [ATOM("maps"), ATOM("keys"), lst(INT)], ["tuple", [["pid"], ["ref"]]])), 0, 0),
+    ("spawn_monitor answers them swapped", add(b("erlang", "spawn_monitor", [ATOM("maps"), ATOM("keys"), lst(INT)], ["tuple", [["ref"], ["pid"]]])), 0, 4),
+    ("spawn_monitor answers an integer for the pid", add(b("erlang", "spawn_monitor", [ATOM("maps"), ATOM("keys"), lst(INT)], ["tuple", [INT, ["ref"]]])), 0, 4),
     ("tuple_to_list answers a tuple", add(b("erlang", "tuple_to_list", [["tuple", [INT]]], ["tuple", [INT]])), 0, 4),
     ("atom_to_list answers a binary", add(b("erlang", "atom_to_list", [ATOM("true")], BIN)), 0, 4),
     ("a dynamic call's wrong answer", add({"t": "B", "k": "P", "key": [w("erlang"), w("byte_size"), 1], "args": [BIN], "res": BIN}), 0, 4),

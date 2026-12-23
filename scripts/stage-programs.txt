@@ -74,6 +74,7 @@ tests/fixtures/stage/cv_num_i.beam
 tests/fixtures/stage/cv_rec.beam
 tests/fixtures/stage/cv_sel.beam
 tests/fixtures/stage/cv_sel_e.beam
+tests/fixtures/stage/cv_arity.beam
 tests/fixtures/stage/cv_send.beam
 tests/fixtures/stage/nr.beam
 tests/fixtures/stage/nr2.beam

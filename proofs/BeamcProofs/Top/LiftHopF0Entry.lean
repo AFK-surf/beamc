@@ -142,7 +142,7 @@ theorem linked_lift_entry {core : ssa.SsaProgram}
       (by show lits.val ++ emitted.new_lits.val <+: core.literals.val; rw [← pushed]; exact pooled),
     fun prog' named' => by
       obtain rfl := Option.some.inj (named'.symm.trans progNamed)
-      exact ⟨plan, prepared, rfl, begun, List.IsPrefix.trans (List.prefix_append _ _) pooled⟩⟩,
+      exact ⟨plan, prepared, rfl, rfl, begun, List.IsPrefix.trans (List.prefix_append _ _) pooled⟩⟩,
     entry, initialized, params, args, before, scheduled, total, allocated, arguments, installedParams, planned, jump,
     rfl, info, by rw [sameId]; exact infoAt, readyFi, moduleAt⟩
 

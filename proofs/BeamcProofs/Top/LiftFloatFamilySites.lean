@@ -100,7 +100,7 @@ theorem placed_pool
       root.val < site.lifted.input.lits.val.length) ∧
     ∀ {k : Nat} {node : ssa.LitNode}, site.lifted.input.lits.val[k]? = some node →
       core.literals.val[k]? = some node := by
-  obtain ⟨plan, prepared, -, begun, inCore⟩ := site.lifted.pool _ setting.prog
+  obtain ⟨plan, prepared, -, -, begun, inCore⟩ := site.lifted.pool _ setting.prog
   have samePlan : plan = real.plan := by
     have h := prepared.symm.trans real.prepares
     have e := Result.ok_injective h

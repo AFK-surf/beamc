@@ -232,15 +232,20 @@ theorem stepWritesKeep_of_walk {s : MachEv.State World} (cs : CodeStatic prog tb
       have n1 := (ap _ real).1
       have n2 := (ap .heapLimit trivial).1
       have n3 := (ap .xExtra trivial).1
+      have n4 := (ap .stackLimit trivial).1
       have e1 : abiReal.ctxOff (.xReg j) = 0x68 + 8 * j := rfl
       have e2 : abiReal.ctxOff .heapLimit = 0x08 := rfl
       have e3 : abiReal.ctxOff .xExtra = 0xe8 := rfl
+      have e4 : abiReal.ctxOff .stackLimit = 0x10 := rfl
       rw [e]
-      refine wordKeeps_ctx ap os bs real ?_ ?_
+      refine wordKeeps_ctx ap os bs real ?_ ?_ ?_
       · rw [e1, e2] at *
         simp only [BitVec.toNat_add, BitVec.toNat_ofNat] at *
         omega
       · rw [e1, e3] at *
+        simp only [BitVec.toNat_add, BitVec.toNat_ofNat] at *
+        omega
+      · rw [e1, e4] at *
         simp only [BitVec.toNat_add, BitVec.toNat_ofNat] at *
         omega
     · have e : xAddr abiReal s.proc.ctxAddr (ctxWord abiReal s .xExtra) j =
@@ -332,6 +337,11 @@ theorem callSiteOk_of {s : MachEv.State World} (st : RunStatic prog tbl dep) (tf
         (body_of_callee st hc hg).2.imp_left I.entered
       cases c <;> first | exact h | exact absurd rfl hg
 
+/-- **`LimitOk` from the stack check's floor** (`ProbeInv.floor`) and the overflow buffer's place. -/
+theorem limitOk_of_probe {s : MachEv.State World} (P : ProbeInv prog tbl dep s)
+    (xs : XExtraSep abiReal prog s) : LimitOk abiReal s :=
+  ⟨P.floor, xs.1⟩
+
 /-- **`GuardRuns` from the walk's facts**: the guard's six K2 facts, with SITE, STEP, FRAMES
 and DENSE discharged from static facts. `landing` (LV) is owed of stopped states too. -/
 theorem guardRuns_of_walk (ro : RowsOf prog rows) {f : Nat} {s0 : MachEv.State World}
@@ -355,6 +365,7 @@ theorem guardRuns_of_walk (ro : RowsOf prog rows) {f : Nat} {s0 : MachEv.State W
           have h := (sp_window (P.window cs.probe)).2 (cs.run.depth.enter _ _ _ ho).1
           rw [cs.run.frameOp _ _ _ (.inl ho)]; omega) k.1
       landing := landing t reach
+      limit := limitOk_of_probe P mx
       pre := fun _ => w.pre
       writes := fun _ os bs xs => stepWritesKeep_of_walk cs I P w os bs xs
       tail := fun _ r => cs.run.tail _ _ r
@@ -375,6 +386,10 @@ theorem guardRuns_of_walk (ro : RowsOf prog rows) {f : Nat} {s0 : MachEv.State W
       site := by rw [e]; exact site
       step := fun h => absurd h run
       landing := landing t reach
+      limit := by
+        have R := runInv cs tf lf pr entry init walk ru hu
+        have lim : LimitOk abiReal u := limitOk_of_probe R.probe R.mem.2.2
+        rw [e]; exact lim
       pre := fun h => absurd h run
       writes := fun h => absurd h run
       tail := fun h => absurd h run

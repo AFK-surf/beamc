@@ -784,7 +784,7 @@ pub fn beam(p: &BeamProgram, seed: u64) -> BeamProgram {
 }
 
 /// `p` with its first `select_val` changed in one place, for what `ssa::program::select_val_narrow` and `select_pairs_narrow` ask: each
-/// by the condition it breaks, and `key_unsigned`, which breaks none.
+/// by the condition it breaks, and `key_unsigned` and `subject_typed`, which break none.
 pub fn odd_selects(p: &BeamProgram) -> Vec<(String, BeamProgram)> {
     let places = p.modules.iter().enumerate().flat_map(|(m, x)| (0..x.code.len()).map(move |i| (m, i)));
     let Some((m, i)) = places.into_iter().find(|(m, i)| p.modules[*m].code[*i].opcode == 59) else { return Vec::new() };
@@ -811,6 +811,8 @@ pub fn odd_selects(p: &BeamProgram) -> Vec<(String, BeamProgram)> {
         list("odd_items", &|l| l.truncate(5)),
         with("fail_zero", &|args| args[1] = BeamArg::Label(0)),
         with("subject_y", &|args| args[0] = BeamArg::YReg(0)),
+        with("subject_typed", &|args| args[0] = BeamArg::TypedReg { reg: 0, is_y: false, type_idx: 0 }),
+        with("subject_typed_y", &|args| args[0] = BeamArg::TypedReg { reg: 0, is_y: true, type_idx: 0 }),
         with("no_list", &|args| args[2] = BeamArg::Atom(1)),
         with("two_operands", &|args| args.truncate(2)),
     ]

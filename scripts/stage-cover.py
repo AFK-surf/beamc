@@ -120,7 +120,7 @@ def trees():
 def build(a):
     env = {**os.environ, "CARGO_TARGET_DIR": f"{a.dir}/target", "RUSTFLAGS": "-C instrument-coverage --cfg coverage_run",
            "LLVM_PROFILE_FILE": f"{a.dir}/build.profraw"}  # the build scripts are instrumented too
-    subprocess.run(["cargo", "build", "-q", "--release", "--features", "stages"], check=True, env=env, cwd=os.path.join(ROOT, "tools/diff-fuzz/beamc-fuzz-helper"))
+    subprocess.run(["cargo", "build", "--locked", "-q", "--release", "--features", "stages"], check=True, env=env, cwd=os.path.join(ROOT, "tools/diff-fuzz/beamc-fuzz-helper"))
     return f"{a.dir}/target/release/beamc-fuzz-helper"
 
 

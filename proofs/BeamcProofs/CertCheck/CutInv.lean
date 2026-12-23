@@ -209,6 +209,32 @@ def TailAt (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.si
     ((y.2.2.1.step.val = c.pB.steps.val.length + 1 ∧ σt.m.pc = c.pos.val + 3 ∧ d = c.sp) ∨
       (y.2.2.1.step.val = c.pB.steps.val.length + 2 ∧ σt.m.pc = c.pos.val + 4 ∧ d.val = 0))
 
+/-- Where the cut edge a `Jcc` to `l` pushes in its own call leads (`segprod.rs` `jcc`): `l` itself, or
+for a cold stub at `l` (T6) the label the stub jumps back to. -/
+def EdgeLabel (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms)
+    (l l' : Std.U32) : Prop :=
+  (mach_verify.segprod.stub_at c.pB W.mf l = ok none ∧ l' = l) ∨
+    ∃ sb, mach_verify.segprod.stub_at c.pB W.mf l = ok (some sb) ∧ l' = sb.back
+
+/-- **Step `j` is the `End Edge` a `Jcc` call pushed**: the branch's label, or a cold stub's `back`,
+is a cut, so the call pushes the edge after its `Branch` or its `Gc`, and returns `Done`. -/
+def EdgeStep (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms)
+    (j : Nat) : Prop :=
+  c.r = .Ok .Done ∧ (∃ cond l, c.op = .Jcc cond l) ∧
+    ∃ b, c.pA.steps.val[j]? = some b ∧ b.kind = .End
+
+/-- **The machine past a `Jcc` whose cut edge is still to walk** (EMPTY-STEPS, LV / P4 12-22): the
+branch was taken to a cut, or the run is past a cold stub whose `back` is one: back from the stub, or on
+the hot path, where the call's `Gc` is walked too and the ops go on at `pos + 1` with `Label back` or
+`Jmp back` (`segprod.rs` `falls_to`). The machine is at the cut's `Label` (so the step that comes here
+has run that `Jmp`: `pos + 1` is no boundary then), the walk at the `End Edge` of the same call, at the
+call's offset. -/
+def EdgeAt (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms)
+    (σt : BeamcProofs.Sim.MachEv.State World) (d : Std.I64)
+    (y : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
+  EdgeStep W c y.2.2.1.step.val ∧ d = c.sp ∧ ∃ cond l l', c.op = .Jcc cond l ∧ EdgeLabel W c l l' ∧
+    σt.m.pc = BeamcProofs.CertCheck.SegprodTrace.labelAt c.pB l'
+
 /-- **The machine side of the walk position** (SEGPROD, P4; lead ruling (A) 12-19 13:48): `σt`
 runs `X`'s compiled function; its op reaches, over ops the producer absorbs (`Absorb`: a cut
 `Label`, a non-splitting `Jmp`, a `Goto`-returning call), the call that produced the walk's
@@ -219,7 +245,10 @@ segments are the producer's (`segprod.produce` on the function's ops) by `cutChe
 premise.
 After a tail resolver's call (`TailAt`, LV / P4 12-22) the position is instead its `FrameExit`
 (the walk at the call's `Float`) or its `TailJmpInd` (at its `End Return`): the machine past the
-window MACRO-FACTS makes one hop. -/
+window MACRO-FACTS makes one hop. Before the call the walk is at its `Barrier`, the call's first
+step (`SegprodTrace.Inv.ent`: another call's step links to no later one).
+After a `Jcc` to a cut, or past a cold stub whose `back` is one (the stub run or not), the walk still
+has the call's `End Edge` to take, with the machine at the cut's `Label` (`EdgeAt`). -/
 def TgtPc (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
     (σt : BeamcProofs.Sim.MachEv.State World) (y : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
   σt.func = X.func ∧ ∃ (hs : ci.val < X.segs.val.length)
@@ -227,8 +256,9 @@ def TgtPc (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
     X.prog.funcs[X.func]? = some W.mf.ops.val ∧
     BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci) ∧
     W.C ci y.2.2.1.step.val = some c ∧
-    (BeamcProofs.CertCheck.SegprodTrace.Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry ∨
-      TailAt W c σt d y) ∧
+    ((BeamcProofs.CertCheck.SegprodTrace.Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry ∧
+        (TailRes W c → y.2.2.1.step.val = c.pB.steps.val.length)) ∨
+      TailAt W c σt d y ∨ EdgeAt W c σt d y) ∧
     σt.m.regs c.pB.ri.ctx.val = pin.ctx ∧ σt.m.regs c.pB.ri.sp.val = pin.sp + d.bv ∧
     BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val σt d.val ∧
     (BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val ∨ EndOp c.op ∨

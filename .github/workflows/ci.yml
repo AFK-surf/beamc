@@ -288,7 +288,7 @@ jobs:
         run: |
           cargo nextest run --workspace --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1'
           # Pre-build the standalone F0 trace helper while doctests and clippy run (separate target/).
-          cargo build -q --manifest-path tools/diff-fuzz/beamc-fuzz-helper/Cargo.toml > "$RUNNER_TEMP/f0-build.log" 2>&1 &
+          cargo build --locked -q --manifest-path tools/diff-fuzz/beamc-fuzz-helper/Cargo.toml > "$RUNNER_TEMP/f0-build.log" 2>&1 &
           f0_build=$!
           status=0
           cargo test --workspace --doc --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' || status=$?
@@ -305,7 +305,7 @@ jobs:
         if: steps.check-paths.outputs.skip != 'true'
         run: |
           python3 proofs/scripts/f0-rundata-text.py
-          cargo run -q --manifest-path tools/diff-fuzz/beamc-fuzz-helper/Cargo.toml -- f0-trace \
+          cargo run --locked -q --manifest-path tools/diff-fuzz/beamc-fuzz-helper/Cargo.toml -- f0-trace \
             | diff -u tests/fixtures/f0/f0-trace.txt -
       - name: verify_encoded mutation check (fixtures, x86-64 / AArch64 / macOS AArch64; any escape fails)
         if: steps.check-paths.outputs.skip != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
