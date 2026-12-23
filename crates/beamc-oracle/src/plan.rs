@@ -586,6 +586,49 @@ pub fn sroa_returns(p: &SsaProgram) -> Vec<SroaReturnPlan> {
     sroa_returns_with_rec(p, &recursive)
 }
 
+/// Value-use sentinel for [`summarize_tuple_uses`]: value appears in a non-`TupleGet`
+/// instruction or in any terminator, so `sroa::only_tuple_gets` is `false` for every arity.
+const TUPLE_USE_BAD: u64 = u64::MAX;
+
+/// Summarize `sroa::only_tuple_gets` for every value in `g` in one linear pass:
+/// `req[v]` is `0` if unused, `max(idx) + 1` if used only by `TupleGet`, or `TUPLE_USE_BAD`.
+/// Thus `sroa::only_tuple_gets(g, v, arity)` equals `req[v] <= arity as u64`.
+fn summarize_tuple_uses(g: &beamc_core::ssa::SsaFunction) -> Vec<u64> {
+    let mut req = vec![0u64; g.val_types.len()];
+    let mut uses = Vec::new();
+    for blk in &g.blocks {
+        for ins in &blk.instrs {
+            match ins {
+                SsaInstr::TupleGet { tuple, idx, .. } => {
+                    if let Some(slot) = req.get_mut(tuple.0 as usize) {
+                        let need = (*idx as u64) + 1;
+                        if *slot < need {
+                            *slot = need;
+                        }
+                    }
+                }
+                other => {
+                    uses.clear();
+                    ir::instr_uses(other, &mut uses);
+                    for &u in &uses {
+                        if let Some(slot) = req.get_mut(u.0 as usize) {
+                            *slot = TUPLE_USE_BAD;
+                        }
+                    }
+                }
+            }
+        }
+        uses.clear();
+        ir::term_uses(&blk.term, &mut uses);
+        for &u in &uses {
+            if let Some(slot) = req.get_mut(u.0 as usize) {
+                *slot = TUPLE_USE_BAD;
+            }
+        }
+    }
+    req
+}
+
 /// [`sroa_returns`] reusing a caller-computed [`callgraph::recursive_set`] so the driver does not
 /// run Tarjan's SCC over the whole call graph twice (once here and once in `begin_prepare`).
 pub fn sroa_returns_with_rec(
@@ -621,10 +664,12 @@ pub fn sroa_returns_with_rec(
     if cands.is_empty() {
         return Vec::new();
     }
-    // Collect `(caller_idx, block_idx, dst)` only for calls targeting a candidate function.
-    let per_caller: Vec<Vec<(u32, u32, u32, ValId)>> = crate::parallel::par_map_n(nf, |gi| {
+    // Evaluate callers in parallel: summarize `only_tuple_gets` and `natural_loops` at most once
+    // per caller (previously both ran once per call site, causing O(sites * caller_size) blowup
+    // inside large callers).
+    let accepted_per_caller: Vec<Vec<u32>> = crate::parallel::par_map_n(nf, |gi| {
         let g = &p.functions[gi];
-        let mut hits = Vec::new();
+        let mut hits: Vec<(u32, u32, ValId)> = Vec::new();
         for (bi, b) in g.blocks.iter().enumerate() {
             for i in &b.instrs {
                 if let SsaInstr::CallDirect { callee, dsts, .. } = i {
@@ -632,44 +677,58 @@ pub fn sroa_returns_with_rec(
                     if c < nf && dsts.len() == 1 {
                         let slot = cand_slot[c];
                         if slot != u32::MAX {
-                            hits.push((slot, gi as u32, bi as u32, dsts[0]));
+                            hits.push((slot, bi as u32, dsts[0]));
                         }
                     }
                 }
             }
         }
-        hits
+        if hits.is_empty() {
+            return Vec::new();
+        }
+        let tuple_req = (hits.len() >= 2).then(|| summarize_tuple_uses(g));
+        let caller_rec = recursive.contains(gi);
+        let mut loops: Option<cfg::Loops> = None;
+        let mut accepted = Vec::new();
+        for (slot, bi, dst) in hits {
+            let (_, size, arity) = cands[slot as usize];
+            let only_gets = match &tuple_req {
+                Some(req) => match req.get(dst.0 as usize) {
+                    Some(&need) => need <= arity as u64,
+                    None => sroa::only_tuple_gets(g, dst, arity),
+                },
+                None => sroa::only_tuple_gets(g, dst, arity),
+            };
+            if !only_gets {
+                continue;
+            }
+            if size <= SROA_SMALL || caller_rec {
+                accepted.push(slot);
+                continue;
+            }
+            let lp = loops.get_or_insert_with(|| cfg::natural_loops(g, &cfg::build(g)));
+            if lp.depth[bi as usize] > 0 {
+                accepted.push(slot);
+            }
+        }
+        accepted
     });
-    let mut callers_of: Vec<Vec<(u32, u32, ValId)>> =
-        (0..cands.len()).map(|_| Vec::new()).collect();
-    for hits in per_caller {
-        for (slot, gi, bi, dst) in hits {
-            callers_of[slot as usize].push((gi, bi, dst));
+    let mut used = vec![false; cands.len()];
+    for slots in accepted_per_caller {
+        for slot in slots {
+            used[slot as usize] = true;
         }
     }
-    // Evaluate candidates in parallel, preserving function order.
-    crate::parallel::par_map_n(cands.len(), |ci| {
-        let (fi, size, arity) = cands[ci];
-        let sites = &callers_of[ci];
-        let used = sites.iter().any(|&(gi, bi, dst)| {
-            let caller = &p.functions[gi as usize];
-            if !sroa::only_tuple_gets(caller, dst, arity) {
-                return false;
-            }
-            if size <= SROA_SMALL || recursive.contains(gi as usize) {
-                return true;
-            }
-            let loops = cfg::natural_loops(caller, &cfg::build(caller));
-            loops.depth[bi as usize] > 0
-        });
-        used.then_some(SroaReturnPlan {
-            func: p.functions[fi].id,
-            arity,
+    cands
+        .into_iter()
+        .zip(used)
+        .filter_map(|((fi, _, arity), u)| {
+            u.then_some(SroaReturnPlan {
+                func: p.functions[fi].id,
+                arity,
+            })
         })
-    })
-    .into_iter()
-    .flatten()
-    .collect()
+        .collect()
 }
 
 fn tuple_arity(f: &beamc_core::ssa::SsaFunction) -> Option<u32> {
@@ -936,6 +995,111 @@ mod tests {
         assert!(
             inline_sites(&prog, &inf).is_empty(),
             "22-instr generic exported callee must not be inlined into self-rec loop or exit"
+        );
+    }
+
+    #[test]
+    fn sroa_tuple_use_summary_matches_only_tuple_gets_edge_cases() {
+        let caller = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term; 9],
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: vec![
+                    // v1: valid TupleGet idx 0 and 1 (ok for arity >= 2, rejected for arity <= 1)
+                    SsaInstr::CallDirect { dsts: vec![ValId(1)], callee: FuncId(1), args: vec![ValId(0)], exc: None },
+                    SsaInstr::TupleGet { dst: ValId(2), tuple: ValId(1), idx: 0 },
+                    SsaInstr::TupleGet { dst: ValId(3), tuple: ValId(1), idx: 1 },
+                    // v4: TupleGet idx u32::MAX (must fail every u32 arity)
+                    SsaInstr::CallDirect { dsts: vec![ValId(4)], callee: FuncId(2), args: vec![ValId(0)], exc: None },
+                    SsaInstr::TupleGet { dst: ValId(5), tuple: ValId(4), idx: u32::MAX },
+                    // v6: used in terminator (must fail every arity)
+                    SsaInstr::CallDirect { dsts: vec![ValId(6)], callee: FuncId(3), args: vec![ValId(0)], exc: None },
+                    // v7: used in non-TupleGet instr (must fail every arity)
+                    SsaInstr::CallDirect { dsts: vec![ValId(7)], callee: FuncId(4), args: vec![ValId(0)], exc: None },
+                    SsaInstr::MakeTuple { dst: ValId(8), elems: vec![ValId(7)], stack_alloc: false },
+                ],
+                term: SsaTerm::Return(vec![ValId(6)]),
+            }],
+        };
+        let req = summarize_tuple_uses(&caller);
+        for v in [ValId(1), ValId(4), ValId(6), ValId(7)] {
+            for arity in [0u32, 1, 2, 3, u32::MAX] {
+                assert_eq!(
+                    req[v.0 as usize] <= arity as u64,
+                    sroa::only_tuple_gets(&caller, v, arity),
+                    "mismatch for val={:?} arity={}",
+                    v,
+                    arity
+                );
+            }
+        }
+        let prog = SsaProgram {
+            atom_table: vec!["m".into(), "c".into(), "f1".into(), "f2".into(), "f3".into(), "f4".into()],
+            functions: vec![
+                caller,
+                dummy_func(1, 2, true),
+                dummy_func(2, 2, true),
+                dummy_func(3, 2, true),
+                dummy_func(4, 2, true),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            sroa_returns(&prog),
+            vec![SroaReturnPlan { func: FuncId(1), arity: 2 }]
+        );
+    }
+
+    #[test]
+    fn sroa_large_callee_checks_caller_loop_depth_once_per_caller() {
+        let caller = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term; 6],
+            blocks: vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0)],
+                    instrs: vec![
+                        // Cold call to large Func 1 (60 adds)
+                        SsaInstr::CallDirect { dsts: vec![ValId(1)], callee: FuncId(1), args: vec![ValId(0)], exc: None },
+                        SsaInstr::TupleGet { dst: ValId(2), tuple: ValId(1), idx: 0 },
+                    ],
+                    term: SsaTerm::Jump { target: BlockId(1), args: vec![ValId(2)] },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![ValId(3)],
+                    instrs: vec![
+                        // Hot in-loop call to large Func 2 (60 adds)
+                        SsaInstr::CallDirect { dsts: vec![ValId(4)], callee: FuncId(2), args: vec![ValId(3)], exc: None },
+                        SsaInstr::TupleGet { dst: ValId(5), tuple: ValId(4), idx: 1 },
+                    ],
+                    term: SsaTerm::Jump { target: BlockId(1), args: vec![ValId(5)] },
+                },
+            ],
+        };
+        let prog = SsaProgram {
+            atom_table: vec!["m".into(), "caller".into(), "cold".into(), "hot".into()],
+            functions: vec![caller, dummy_func(1, 60, true), dummy_func(2, 60, true)],
+            ..Default::default()
+        };
+        assert_eq!(
+            sroa_returns(&prog),
+            vec![SroaReturnPlan { func: FuncId(2), arity: 2 }]
         );
     }
 }
