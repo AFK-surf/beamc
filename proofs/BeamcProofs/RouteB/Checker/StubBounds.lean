@@ -205,7 +205,8 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State
 /-- **At a branch to a cold stub outside the cold stubs** the branch not taken goes on at the label the stub jumps back
 to (`MacroStub.FallsAt`), from where the run is. -/
 theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P g)
-    (lp : ∀ g, LP (P.W g).mf (P.W g).p0.label_pos) (below : ∀ g, LabelsBelow (P.W g).mf)
+    (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf (P.W g).p0.label_pos)
+    (below : ∀ g ops, P.prog.funcs[g]? = some ops → LabelsBelow (P.W g).mf)
     {τ : Traj (edgeW P mabi) s0} {i : Nat} (hin : InLen τ.len i) (h : Pos P τ.st i) (out : ¬ InStub P τ.st i)
     {sb : mach_verify.segprod.Stub} (hat : AtStub P (τ.st i) sb) :
     GoesOnAt (P.W (τ.st i).func).mf.ops.val (τ.st i).m.pc sb.back := by
@@ -226,7 +227,7 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
     have ho : (P.W (τ.st i).func).mf.ops.val[pcs[j]]? = some (.Jcc cc l) := by
       rw [← hp]
       simpa [opOf, MachEv.Prog.opAt, hf] using hop
-    exact (noStub_of_code hc (lp _) (below _) hj ho hst).elim
+    exact (noStub_of_code hc (lp _ _ hf) (below _ _ hf) hj ho hst).elim
   · exact absurd h out
   · -- the check after a resolver
     exfalso

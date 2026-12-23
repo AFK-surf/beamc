@@ -133,7 +133,8 @@ theorem resolver_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hR
     (h0 : pcs[0]? = some (s.m.pc + 1)) (hpend : s.proc.pendingExit = none)
     (hfr : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
-    (lp : ∀ g, LP (P.W g).mf (P.W g).p0.label_pos) (below : ∀ g, LabelsBelow (P.W g).mf)
+    (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf (P.W g).p0.label_pos)
+    (below : ∀ g ops, P.prog.funcs[g]? = some ops → LabelsBelow (P.W g).mf)
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {r : U8}
     {imm : I32} (hcmp : ops[s.m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0)
     (hload : Loads ops pcs 0) (fold : ¬ StepAt P s.func (s.m.pc + 2))
