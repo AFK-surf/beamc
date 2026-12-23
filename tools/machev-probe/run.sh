@@ -32,7 +32,7 @@ fi
 [ "${1:-}" = "--build-only" ] && exit 0
 beamc=$target/release/beamc
 rt=$rt_target/runtime/libbeamrt.a
-# The 21 checker self-tests (+ nc_rows.py) and orc/calltypes.sh (writing only under $out/calltypes)
+# The 22 self-tests (+ nc_rows.py) and orc/calltypes.sh (writing only under $out/calltypes)
 # share no inputs or outputs with the sfrows / sfstatic / sfrecv probes below; start them once
 # $beamc and $rt are built, keep their logs separate, and print/check them in order after wait.
 pytests_pid=""
@@ -98,6 +98,7 @@ rm -f "$out/pytests.log" "$out/calltypes.txt"
   python3 "$here/test_frame_check.py"
   python3 "$here/test_b1_check.py"
   python3 "$here/test_hv_events.py"
+  python3 "$here/test_probe_fastpath.py"
   # C28: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
   python3 "$here/nc_rows.py" || exit 2
 ) > "$out/pytests.log" 2>&1 &

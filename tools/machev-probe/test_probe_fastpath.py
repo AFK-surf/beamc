@@ -369,6 +369,65 @@ class ProbeFastpathTest(unittest.TestCase):
                 elif r < 0.65 and mem:
                     mem.pop(rng.choice(list(mem)))
 
+    def _list_with(self, w64, first, n):
+        """A list of `n` immediates at BASE after the element `first`: at least 2 * n + 3 nodes."""
+        tl = 0x3F  # any immediate ends the list
+        for i in range(n):
+            w64(BASE + 16 * i, (i << 4) | 15)
+            w64(BASE + 16 * i + 8, tl)
+            tl = BASE + 16 * i + 1
+        w64(BASE + 16 * n, first)
+        w64(BASE + 16 * n + 8, tl)
+        return BASE + 16 * n + 1
+
+    def test_span_cache_hit_reads_every_word_again(self):
+        # A term kept in `_FP_SPAN_CACHE` is hit while its memory is the same, and is walked again
+        # after one changed word: a head in a page of the walk, or a byte of a binary's data in a
+        # page the walk itself never read.
+        mem, rd, rd64, _wr, w64, alloc_heap = _make_mem()
+        g = _load_probe(rd, rd64)
+        alloc_heap(16)
+        verify, hits = g["_fp_span_verify"], []
+
+        def counted(*args):
+            res = verify(*args)
+            hits.append(res is not None)
+            return res
+
+        g["_fp_span_verify"] = counted
+        bin_at = BASE + 8 * 4096
+        w64(bin_at, (1 + 1000) << 6 | 0x24)
+        w64(bin_at + 8, 64000)
+        lst = self._list_with(w64, bin_at + 2, 600)
+        fp = lambda: g["fingerprint"](lst, g["term_reader"](), {})
+        first = fp()
+        self.assertIn(lst, g["_FP_SPAN_CACHE"])
+        self.assertTrue(g["_FP_SPAN_CACHE"][lst][2], "the binary's data is kept as a read of its own")
+        self.assertEqual(fp(), first)
+        self.assertEqual(hits, [False, True])
+        for addr in (BASE + 16 * 300, bin_at + 16 + 5000):
+            before = fp()
+            hits.clear()
+            w64(addr, rd64(addr) ^ 0x100)
+            after = fp()
+            self.assertEqual(hits, [False], hex(addr))
+            self.assertNotEqual(after, before, hex(addr))
+            self.assertEqual(after, _ref_fingerprint(lst, rd, rd64, g["DEC_LIMIT"]), hex(addr))
+        mem.pop((bin_at + 5000) >> 12)
+        self.assertIsNone(fp())
+
+    def test_list_nodes_count_to_the_limit(self):
+        # n + 1 cells, n + 1 heads and the end of the list are 2 * n + 3 nodes: none is free.
+        _mem, rd, rd64, _wr, w64, alloc_heap = _make_mem()
+        g = _load_probe(rd, rd64)
+        alloc_heap(4)
+        lst = self._list_with(w64, 15, 20)
+        for lim in range(1, 50):
+            g["DEC_LIMIT"] = lim
+            got = g["fingerprint"](lst, g["term_reader"](), {})
+            self.assertEqual(got, _ref_fingerprint(lst, rd, rd64, lim), lim)
+            self.assertEqual(got is None, lim < 43, lim)
+
     def test_walk_frame_chain_random_and_c18_leave_parity(self):
         rng = random.Random(227901)
         mem, rd, rd64, _wr, w64, alloc_heap = _make_mem()
@@ -512,11 +571,26 @@ class ProbeFastpathTest(unittest.TestCase):
         br = g["bulk_word_reader"](addrs, g["term_reader"]())
         for a in addrs:
             self.assertEqual(br(a), rd64(a))
+        # More than one chunk: every word comes from its own chunk's bytes, none from the fallback.
+        chunk = g["_BULK_CHUNK"]
+        alloc_heap(2 * chunk // 4096 + 2)
+        wide = [BASE + 8, BASE + chunk - 8, BASE + chunk + 24, BASE + 2 * chunk + 40]
+        for i, a in enumerate(wide):
+            w64(a, 0x5678_0000 + i)
+
+        def no_fallback(addr):
+            raise AssertionError("word %#x read apart" % addr)
+
+        br_wide = g["bulk_word_reader"](wide, no_fallback)
+        for a in wide:
+            self.assertEqual(br_wide(a), rd64(a))
         # Over the 64 MiB span cap: must fall back cleanly without scanning 64+ MiB.
         far = BASE + (65 << 20)
         mem[far >> 12] = bytearray(4096)
         w64(far, 0xCAFE_BABE)
-        br_far = g["bulk_word_reader"]([addrs[0], far], g["term_reader"]())
+        word = g["term_reader"]()
+        br_far = g["bulk_word_reader"]([addrs[0], far], word)
+        self.assertIs(br_far, word)
         self.assertEqual(br_far(addrs[0]), rd64(addrs[0]))
         self.assertEqual(br_far(far), 0xCAFE_BABE)
 
