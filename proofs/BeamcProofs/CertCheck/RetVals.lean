@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.CsrWords
 import BeamcProofs.CertCheck.RetAt
 import BeamcProofs.SsaSym.Typed
 
@@ -122,18 +123,19 @@ theorem ret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     (no : W.arF.overflow = false) (pre : W.arF.nodes.val <+: y.1.nodes.val) (hT : TgtPc X W pin ci σt y)
     {cl : Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some cl) (hop : cl.op = .Ret)
     (rets0 : ∃ r, cl.pB.ri.rets.val[0]? = some r ∧ r.val = X.arch.retReg)
-    {sigs : Sigs} (wf : WfTyped sigs X.f) (one : X.f.ret_types.val.length ≤ 1) :
+    {sigs : Sigs} (wf : WfTyped sigs X.f) (one : X.f.ret_types.val.length ≤ 1)
+    (csrs : ∀ r ∈ X.arch.csrs, r ∈ ([3, 5, 12] : List Nat) ∧ r ≠ X.arch.retReg) :
     ∃ (σ1 : State World) (tr : BeamcProofs.Spec.Trace) (vs : List FullVal),
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1 ∧
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = [] ∧ ProcKeep σs σ1 ∧
       FullSsa.step X.runtime X.code σ1 = returnValues σ1 vs ∧ returnValues σ1 vs ≠ .stuck ∧
       List.Forall₂ (fun t v => BeamcProofs.Sim.LaneRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) t
         (σt.m.regs X.arch.retReg) v) X.f.ret_types.val vs ∧
-      ∃ ts, ExitCsr X pi ci ar0 w0 e ts := by
+      ∀ r ∈ X.arch.csrs, σt.m.regs r = entryCsr r := by
   obtain ⟨xs, vals, rfl, hrw, gr, hres, nn⟩ := ret_end_at hsg I en hc hop hy hi
   obtain ⟨hpx, arS0, psS0, wS0, ts, arE, psE, wE, arF, wF, hs, hwalk, hex, fF, hcsr⟩ :=
     walk_exit hA ht hpc hsg hi (fun _ _ h => by cases h) (fun _ _ h => by cases h)
-  obtain ⟨npin, Es, arT, σ1, tr, t, st4, E, ρ, envT, run, er1, pk, hstep, safe, frT, finE, preF, sound, ety, er, -, ec,
+  obtain ⟨npin, Es, arT, σ1, tr, t, st4, E, ρ, envT, run, er1, pk, hstep, safe, frT, finE, preF, sound, ety, er, ev, ec,
     hm⟩ := path_exit R gcG hA ht hpc hsg hi hb nl fa lk lf stat hs hpx hwalk hex fF (lin _ fF) hreg hret al8
   obtain ⟨hseen, hctx, hsp⟩ := endOp_at hT hc (.inl hop)
   rw [hseen] at ec
@@ -154,11 +156,19 @@ theorem ret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       exact h
     have leT : absArena arT <+: absArena arF := (frT.2 finE.1 (by have := finE.2.1; omega)).trans preF
     obtain ⟨l1, l2, key⟩ := repr_typed ty tys den leT wr
-    refine ⟨σ1, tr, svals, run, er1, pk, hrv,
-      fun h => BeamcProofs.SsaSym.Ext.safeFrom_now safe (hrv.trans h), ?_, _, hcsr⟩
-    obtain ⟨-, runs⟩ := retWords_runs hrw
     have g0 : Fr arS0 arF := (PathGrows.gt_src_walk _ hwalk).trans (PathGrows.gt_exit_ok _ hex)
     have fa0 : Facts arS0 := (PathGrows.endFacts_down g0 fF).1
+    have bdF : (absArena arF).length < BeamcProofs.SsaSym.NONE := by
+      simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
+      have := fF.2.1; omega
+    refine ⟨σ1, tr, svals, run, er1, pk, hrv,
+      fun h => BeamcProofs.SsaSym.Ext.safeFrom_now safe (hrv.trans h), ?_, fun r hr => ?_⟩
+    swap
+    · obtain ⟨hr3, hne⟩ := csrs r hr
+      rw [← seen_reg (W := W) (ci := ci) (y := y) (σ := σt) hne]
+      exact CsrWords.exit_csrs R gcG ht hpc hsg hi hcsr (.inl ⟨_, rfl⟩) er fa0
+        (BeamcProofs.SsaSym.Ext.ext_prefix (g0.2 fF.1.2.2.1 bdF)) ev hr3
+    obtain ⟨-, runs⟩ := retWords_runs hrw
     have ia : InArena (y.1, y.2.1) :=
       (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R gcG ht (.inl hy) fa).1
     obtain ⟨-, -, -, -, preY, -⟩ := src_end_st R gcG ht hs hpc hsg hi
