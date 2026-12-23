@@ -121,14 +121,31 @@ def flagEndian (flags : U32) : Endian :=
   | 2 | 6 => .little
   | n => if n.testBit 1 || n.testBit 4 then .little else .big
 
-/-- Integer, float and binary descriptors read a value and a size. String
+/-- Whether a binary segment takes its whole value: production marks a literal size `all` in the flag word
+(`BS_FLAG_DEFAULT_SIZE`, bit 8), as OTP's loader does (`BSC_BINARY_ALL`), and the runtime does not read the
+size operand of a marked segment (`beamrt::binary`). -/
+def wholeBinary (flags : U32) : Bool :=
+  -- The usual flag words first, so that they reduce by evaluation.
+  match flags.val with
+  | 0 | 2 | 4 | 6 => false
+  | n => n.testBit 8
+
+theorem wholeBinary_eq (flags : U32) : wholeBinary flags = flags.val.testBit 8 := by
+  unfold wholeBinary
+  split <;> rename_i h <;> (try rw [h]) <;> rfl
+
+/-- Integer, float and binary descriptors read a value and a size, except that a
+binary descriptor marked `wholeBinary` ignores the size it reads. String
 descriptors carry their bytes in the table. The length must fit the
 serialized u32, and the bits must be a multiple of the runtime's normalized
 unit. -/
 def createBinSegment (segment : ssa.BsSegment) : Option BinSegment :=
   match segment.kind with
   | .Integer => some (.integer (.fromOperand segment.unit.val) (flagEndian segment.flags))
-  | .Binary => some (.bits (.fromOperand segment.unit.val))
+  | .Binary =>
+    some (.bits (match wholeBinary segment.flags with
+      | true => .wholeFromOperand segment.unit.val
+      | false => .fromOperand segment.unit.val))
   | .Append | .PrivateAppend => some (.bits (.wholeFromOperand segment.unit.val))
   | .Float => some (.float (.fromOperand segment.unit.val) (flagEndian segment.flags))
   | .String =>
