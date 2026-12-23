@@ -14,7 +14,7 @@ indirect-call registers and the frame fits. On the certified build they come fro
 checker's acceptance (`selFactsX86_of_compileSpec`, through the `*_of_strict` lemmas); on the CUT
 build the strict checker does not run: the parameter count comes from `check_program_cut`
 (`CutNparams.nparams_le_max_of_compileSpec`), the rest (`SelStructX86`) from the common structural
-check both modes call (`CUT-STRUCT-UNCHECKED`, V1b; until it lands a named premise of the CUT hop).
+check both modes call (`selStructX86_of_run`, `Top/SelStructCut.lean`).
 
 None of these facts is about selection equivalence (which `checkFunc` / the linear verdict decide,
 read only by F0's `progChecked`): `SelFactsX86` is a property of `st.mach` alone.
@@ -58,8 +58,8 @@ structure SelStructX86 (mach : BeamcCore.Mach.mach.PhysMachProgram) : Prop where
     mach.functions.val[i]? = some f → f.ops.val[k]? = some (.LeaSym d sym) → d.val < 16
   /-- Frame depth along the program's ops. -/
   depth : ∀ {P : Prog}, P.funcs = mach.functions.val.map (·.ops.val) → ∃ dep, FrameDepth P dep
-  /-- No local op writes SP or `ctx` (`pinnedX86Cut`; the cut form of `PINNED-SAFE` V1b plans,
-  `CUT-STRUCT-UNCHECKED`). The heap
+  /-- No local op writes SP or `ctx` (`pinnedX86Cut`; the cut form of `PINNED-SAFE`,
+  checked by `check_func_struct`, `CUT-STRUCT-UNCHECKED`). The heap
   register is not here (`CUT-HEAP-BUMP`): a CUT program bumps it after an inline allocation; the
   first hop asks only that every local step keep it between `youngLo` and the heap limit (`X86HeapAhead`, from
   the heap check's room, `heap_bump_ok`). -/
