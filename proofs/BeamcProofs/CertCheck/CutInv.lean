@@ -52,12 +52,13 @@ def EndFacts (f : BeamcCore.Opt.ssa.SsaFunction) (S : Nat → Prop) (a : BeamcCo
     BeamcProofs.SsaSym.TypedOps f (absArena a) ∧ BeamcProofs.CertCheck.Walk.ValUniq a ∧
     BeamcProofs.RouteB.Cut.Wexpand.LitsIn S a
 
-/-- Certificate path `pi`, started at cut `ci`, is accepted from arena `ar0` and work `w0`, and the arena it ends
+/-- Certificate path `pi`, started at cut `ci`, is accepted from arena `ar0` and work `w0`, `ar0` grew out of the
+producer's arena (`X.arP`, in which the segments' nodes are: `check_mach` starts from it), and the arena it ends
 in is well formed, in bounds and typed, with linked literals only (`EndFacts`). -/
 def Accepted (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (w0 : Std.U64) : Prop :=
   ∃ ar' w', certcheck_mach.path_check.path ar0 X.f X.segs X.cert pi ci X.bifs X.abi w0 =
-    ok (opt_verify.VALID, ar', w') ∧ EndFacts X.f X.linked ar'
+    ok (opt_verify.VALID, ar', w') ∧ EndFacts X.f X.linked ar' ∧ X.arP.nodes.val <+: ar0.nodes.val
 
 /-- The path's arm trace (rule 3, `ArmsReach.ArmRun`): its step index and choice per step. -/
 def PathTrace (X : CutCtx World) (pi ci : Std.Usize) (tr : List (Nat × Nat)) : Prop :=

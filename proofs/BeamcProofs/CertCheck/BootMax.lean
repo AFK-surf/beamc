@@ -196,6 +196,7 @@ def Xmax (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
   abi := Witness.abi
   segs := segs
   bifs := bifs
+  arP := Witness.arPre
   func := 0
   arch := arch
   prog := prog
@@ -344,7 +345,7 @@ def XmaxW (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog :
   Xmax runtime Witness.segsMax Witness.bifsMax arch prog tbl
 
 theorem xmaxW_isMax (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) : Inv0Witness.IsMax (XmaxW runtime arch prog tbl) :=
-  ⟨rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **The entry contract of `max` on `XmaxW`** (R10, LV's `inv0` input), pinned at the boot SP and
 `ctx`. -/

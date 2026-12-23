@@ -215,7 +215,8 @@ theorem iter_gc_step (s : opt_verify.seg.Segment) (choices : Slice Std.U32)
   rw [est, hk] at h
   dsimp only at h
   obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', .Gc k, run')) at h
+  change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur',
+    certcheck_mach.Ev.Gc k, run')) at h
   split at h
   · have e := Result.ok_injective h
     simp only [ControlFlow.cont.injEq, Prod.mk.injEq, certcheck_mach.Ev.Gc.injEq] at e

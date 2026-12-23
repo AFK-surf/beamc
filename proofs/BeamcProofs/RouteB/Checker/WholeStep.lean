@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.AccGrow
 import BeamcProofs.RouteB.Checker.CallClause
 import BeamcProofs.RouteB.Checker.LeftClause
 import BeamcProofs.RouteB.Checker.PlainStay
@@ -88,8 +89,17 @@ structure FnStat (P : WProg World) (mabi : MachEv.Abi) (sigs : Sigs) (g : Nat) :
     ∃ r, cl.pB.ri.rets.val[0]? = some r ∧ r.val = P.arch.retReg ∧ r ≠ cl.pB.ri.ctx ∧ r ≠ cl.pB.ri.sp
   tie : ∀ (f np nr : U32) rs, (P.W g).sigs.val[f.val]? = some (np, nr) → sigs.rets f = some rs → nr.val = rs.length
   mabi : (P.X g).mabi = mabi
-  grow : ∀ i pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
-    (P.W g).arF.nodes.val <+: y.1.nodes.val
+  /-- The checker starts from the producer's last arena. -/
+  arP : (P.X g).arP = (P.W g).arF
+
+/-- The producer's nodes are in every arena of the target walk. -/
+theorem FnStat.grow {sigs : Sigs} {g : Nat} (F : FnStat P mabi sigs g) (i : Nat) :
+    ∀ pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
+      (P.W g).arF.nodes.val <+: y.1.nodes.val := by
+  intro _ _ _ _ _ _ _ hA ht
+  have h := grow_of_accepted CutStepGlue.gcGrows hA ht
+  rw [F.arP] at h
+  exact h
 
 /-- **The program, its ABI table and its runtime.** -/
 structure ProgStat (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (sigs : Sigs) : Prop where

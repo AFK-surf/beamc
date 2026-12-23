@@ -105,7 +105,7 @@ theorem src_walk_of_acceptedE {X : CutCtx World} {pi ci : Std.Usize}
       ((∀ e, fo ≠ .Bad e) → psE.next_bar = alloc.vec.Vec.len psE.bars ∧
         psE.next_pair = alloc.vec.Vec.len (X.cert.paths.val[pi.val]).pairs) ∧
       EndFacts X.f X.linked arE := by
-  obtain ⟨a, w, h, hE⟩ := hA
+  obtain ⟨a, w, h, hE, -⟩ := hA
   have h0 := h
   obtain ⟨hpcl, hpxl, hsegl, hkl, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
     tend, mem, -, -, -, -, -, -, -, -, trs, al, hsr, hal, hloop, -, -, -, hbf, hpr, htr, hmem, -⟩ :=

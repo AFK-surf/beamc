@@ -147,6 +147,8 @@ structure CutCtx (World : Type) where
   /-- The checked segments (one per cut) and the BIF keys `check_mach_listed` passes to `path`. -/
   segs : Slice opt_verify.seg.Segment
   bifs : Slice (Std.U32 × Std.U32 × Std.Usize)
+  /-- The arena the producer left, which `check_mach` starts from: the nodes `segs` names are in it. -/
+  arP : BeamcCore.Opt.ssa_sym.sym.Arena
   /-- The `MachEv` function index of the compiled `f`. -/
   func : Nat
   /-- The target's architecture and linked program (the heap view `heapView arch prog` reads). -/

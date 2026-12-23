@@ -150,7 +150,7 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
       TgtEnd X pi ci ar0 w0 e ∧ EndPairs X.f X.linked arE psE wE e fo ∧
       (∀ ts, fo = .Exit ts → ExitCsr X pi ci ar0 w0 e ts) ∧
       ∀ t a, fo = .Edge t a → EdgeCheck X pi ci ar0 w0 e arE psE t a := by
-  obtain ⟨a, w, h, hE⟩ := hA
+  obtain ⟨a, w, h, hE, -⟩ := hA
   have h0 := h
   obtain ⟨hpcl, hpxl, hsegl, hkl, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
     tend, mem, -, -, -, -, -, -, -, -, trs, al, hsr, hal, hloop, -, -, -, hbf, hpr, htr, hmem, -⟩ :=
