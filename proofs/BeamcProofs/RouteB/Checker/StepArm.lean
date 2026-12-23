@@ -151,12 +151,13 @@ theorem resume_arm {g c k0 i : Nat} {π : Nat → Nat} {p : CPath} {k k' : Nat �
 /-- **`StepW`'s `.ret` clause where the callee returned into the caller `K`** (CALLPOST): the caller's `resume`
 contract, from its pending activation (`ResumeOk`), its traversal to the call and the return. -/
 theorem return_arm {row : MachEv.AbiRow} (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.TraceOk)
-    (hC : R.Cut = CutAt P R.T.st) {K : Kont World} (hr : ResumeOk P mabi row K) (segs : SegsOk P K.g)
+    (hC : R.Cut = CutAt P R.T.st) {K : Kont World} (hr : ResumeOk P mabi R row K) (segs : SegsOk P K.g)
     (T : TableOf P K.g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X K.g).segs.val.length), SegFwd (P.X K.g).segs.val[ci.val])
     (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc) {kr : Nat} (ret : R.Returns K.kc kr)
     (np : ¬ InProp P R.T.st kr) {rest : List Continuation} {ts : List BeamcCore.Opt.ssa.ValType}
-    {vs : List FullVal} {σs' : State World} (hs : SrcBack K rest vs σs') (tys : ResTys P K ts)
+    {vs : List FullVal} {σs' : State World} (hs : SrcBack K rest vs σs')
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) σs') (tys : ResTys P K ts)
     (ht : TgtBack P mabi row K (R.T.st kr))
     (hv : RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs)
     {ks : List (Kont World)} (st : Stack ks σs' (R.T.st kr))
@@ -165,6 +166,7 @@ theorem return_arm {row : MachEv.AbiRow} (nr : ∀ c, (P.tbl.row c).resumes ≠ 
   obtain ⟨h1, h2⟩ := resume_pos nr tr hC hr.1 segs T sf trav ret np
   show WContract P R Stack (wc (.resume K.g K.c K.ch)) σs' (kr, 0)
   simp only [WContract, dec_wc]
-  exact ⟨hr.1, K.k0, K.entryCsr, K.pin, ks, h1, h2, hr.2.2 rest ts vs σs' _ hs ht tys hv, ⟨st, ent⟩, hr.2.1⟩
+  exact ⟨hr.1, K.k0, K.entryCsr, K.pin, ks, h1, h2, hr.2.2 kr ret h1 rest ts vs σs' hs safe ht tys hv, ⟨st, ent⟩,
+    hr.2.1⟩
 
 end BeamcProofs.RouteB.Checker.StepArm

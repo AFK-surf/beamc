@@ -2532,48 +2532,52 @@ def RetChain (P : WProg World) : List (Kont World) → Nat → Prop
 /-- **CALLPOST for one pending activation** (CUT-P-CALLEE's CALLPOST part, LV): its resume point
 is the program's, and back at the op after its call on both sides with the returned word
 representing the returned value (`RetRepr`: none, or one of its type's lane), the caller's `Inv` holds at the resume
-index. The call is no tail BIF (`LeftNone`: a
+index. It is asked where the run returns only (`WRun.Returns` from the call step `kc`): `Inv` is at the prophecies of
+the run's traversal from `k0`, which name the machine's memory and result word there; and of a source that is safe, as
+`Inv` says of its state. The call is no tail BIF (`LeftNone`: a
 pushed continuation is a source call that comes back). The exceptional
 return (a raised outcome: the caller's exception arm, or, for a caller without a handler, a source
 that unwinds past it while the target returns frame by frame) is EXC-UNWIND-MULTI, open: it is the
 second disjunct `CalleeOk` already allows and is not covered here yet. -/
-def ResumeOk (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (k : Kont World) : Prop :=
+def ResumeOk (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv.AbiRow) (k : Kont World) : Prop :=
   WCut.resume k.g k.c k.ch ∈ resumes P ∧ LeftNone (P.X k.g) k.c (shiftCh k.ch (fun _ => 0)) k.ch.length ∧
-  ∀ rest ts vs σs' σt', SrcBack k rest vs σs' → TgtBack P mabi row k σt' → ResTys P k ts →
-    RetRepr (MachEv.heapView P.arch P.prog σt') (σt'.m.regs P.arch.retReg) ts vs →
+  ∀ kr, R.Returns k.kc kr → R.Trav k.g k.c k.k0 k.ch.length (kr, 0) →
+  ∀ rest ts vs σs', SrcBack k rest vs σs' → SafeFrom (FullSsa.step P.runtime P.code) σs' →
+    TgtBack P mabi row k (R.T.st kr) → ResTys P k ts →
+    RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
     Inv (P.X k.g) k.entryCsr k.pin (P.cm k.g k.k0) (P.ma k.g k.k0) (P.pw k.g k.k0) (P.W k.g) k.c
-      (shiftCh k.ch (fun _ => 0)) k.ch.length σs' σt'
+      (shiftCh k.ch (fun _ => 0)) k.ch.length σs' (R.T.st kr)
 
 /-- **The stack relation, frame by frame**: the pending activations `ks` are the target's frames
 (each pushed by its call: the caller's function and the op after the call, the frames below as at
 the call) and the source's continuations (each the one its call pushed), and each resumes
 (`ResumeOk`). -/
-inductive StackRel (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) :
+inductive StackRel (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv.AbiRow) :
     List (Kont World) → List MachFrame → List Continuation → Prop where
-  | nil : StackRel P mabi row [] [] []
+  | nil : StackRel P mabi R row [] [] []
   | cons {k : Kont World} {ks fr frs ct cts} :
       fr.func = k.call.func → fr.retOp = k.call.m.pc + 1 → k.call.frames = frs → k.cont = ct →
-      ResumeOk P mabi row k → StackRel P mabi row ks frs cts →
-      StackRel P mabi row (k :: ks) (fr :: frs) (ct :: cts)
+      ResumeOk P mabi R row k → StackRel P mabi R row ks frs cts →
+      StackRel P mabi R row (k :: ks) (fr :: frs) (ct :: cts)
 
 /-- **The concrete `Stack`** of the whole-program instance. -/
-def StackW (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (ks : List (Kont World))
+def StackW (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv.AbiRow) (ks : List (Kont World))
     (σs : State World) (σt : MachEv.State World) : Prop :=
-  StackRel P mabi row ks σt.frames σs.stack
+  StackRel P mabi R row ks σt.frames σs.stack
 
 /-- A step that keeps both sides' frames keeps the stack (`StepW`'s plain clause). -/
-theorem stackW_keep {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow}
+theorem stackW_keep {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} {row : MachEv.AbiRow}
     {ks : List (Kont World)} {σs σs' : State World} {σt σt' : MachEv.State World}
-    (h : StackW P mabi row ks σs σt) (hs : σs'.stack = σs.stack) (ht : σt'.frames = σt.frames) :
-    StackW P mabi row ks σs' σt' := by
+    (h : StackW P mabi R row ks σs σt) (hs : σs'.stack = σs.stack) (ht : σt'.frames = σt.frames) :
+    StackW P mabi R row ks σs' σt' := by
   unfold StackW at h ⊢
   rw [hs, ht]
   exact h
 
 /-- The top-level run has no pending activation. -/
-theorem stackW_nil {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow}
+theorem stackW_nil {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} {row : MachEv.AbiRow}
     {σs : State World} {σt : MachEv.State World} (hs : σs.stack = []) (ht : σt.frames = []) :
-    StackW P mabi row [] σs σt := by
+    StackW P mabi R row [] σs σt := by
   unfold StackW
   rw [hs, ht]
   exact .nil

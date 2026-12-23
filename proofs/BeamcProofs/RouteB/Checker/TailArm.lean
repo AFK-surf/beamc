@@ -16,7 +16,7 @@ both sides enter the callee in the place of the running function: the callee's e
 * `tail_arm`: the clause.
 
 Named premises: `down` (the stack pointer is at the entry's at a tail jump; the cut route's structural check,
-`cert.rs` `Ret` / `TailJmpFunc => !d`, #1933), `hrg` (the zones at the callee's entry; CUT-P-CALLEE), the callee's
+`cert.rs` `TailJmpFunc => !d`, #1933, and `RunFrames.FrInv`), `hrg` (the zones at the callee's entry; CUT-P-ENDS), the callee's
 signature (`sig`: `sigs` is the program's) and its entry's facts (`EntryCut`, `EntryAbiCtx`), and what
 `TailVals.tail_run` asks of the link (`callee`, `export_`).
 -/
@@ -209,7 +209,7 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     (sigr : sigs.rets f = some (P.X f.val).f.ret_types.val)
     (hrs : c.pB.ri.args.val.map (·.val) = P.arch.cArgs)
     {eC : Nat → BitVec 64} {pin : EntryPin} {ks : List (Kont World)} {σs σ1 : State World} {vs : List FullVal}
-    (hs : Stacked P mabi (StackR P mabi row) eC ks σs (R.T.st k.1))
+    (hs : Stacked P mabi (StackR P mabi R row) eC ks σs (R.T.st k.1))
     (down : ∀ K ∈ ks.head?, upOf P.arch K.call (R.T.st k.1) = false)
     (hctx : pin.ctx = (R.T.st k.1).proc.ctxAddr) {Q : State World → Prop} {tr1 tr2 : Trace}
     (run : ResVia Q (P.X g).runtime (P.X g).code σs tr1 σ1) (er : eraseInternalEvents tr1 = [])
@@ -225,9 +225,9 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     (csrs : ∀ r ∈ P.arch.csrs, (R.T.st k.1).m.regs r = eC r)
     (hrg : EntryRegions (P.X f.val) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg) (R.T.st k'.1).proc.ctxAddr) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
-      (wholeChecked P mabi R (StackR P mabi row)).Contract (wc (.cut f.val (P.entry f.val))) σs' k' := by
-  obtain ⟨rfl, hcut, ⟨i, hki, hk', hin, hsi⟩, fin⟩ := StepArm.enter_arm (Stack := StackR P mabi row) hRB hC h0 hz thunk T
-    CL hop he br hf a (.inr hc) nt hf' ⟨ec.lt, ec.pc0⟩
+      (wholeChecked P mabi R (StackR P mabi R row)).Contract (wc (.cut f.val (P.entry f.val))) σs' k' := by
+  obtain ⟨rfl, hcut, ⟨i, hki, hk', hin, hsi⟩, fin⟩ := StepArm.enter_arm (Stack := StackR P mabi R row) hRB hC h0 hz thunk
+    T CL hop he br hf a (.inr hc) nt hf' ⟨ec.lt, ec.pc0⟩
   have hopi : P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some (.TailJmpFunc f) := by
     have h : opOf P (R.T.st i) = some c.op := call_opAt c (by rw [hsi]; exact hf ▸ T.code) (by rw [hsi]; rfl)
     rw [hc] at h

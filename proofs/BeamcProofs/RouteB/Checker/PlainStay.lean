@@ -308,7 +308,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
       (R.T.st k.1).m.pc = cl.pos.val + 3 → B P R.T.st (k.1 + 1))
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
       ¬ InProp P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
-    {σa : State World} {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi row ks σa (R.T.st k.1))
+    {σa : State World} {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σa (R.T.st k.1))
     (own : k.2 = R.E k.1 → ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s →
       CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1)) :
     (semW P mabi R).erase ev = [] ∧ wdepthT R k' ≤ wdepthT R k ∧
@@ -316,7 +316,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
       EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k' ∧
       BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
         (push π i (p.choice i)) (i + 1) σs (R.T.st k'.1) ∧
-      StackR P mabi row ks σa (R.T.st k'.1) := by
+      StackR P mabi R row ks σa (R.T.st k'.1) := by
   obtain ⟨⟨run, np⟩, sk, ahead, rc⟩ := stack
   have K := kept_next hRB h0 hz thunk htbl hP Sh hg (fn g hg) T E0 sf hop hI hp hx hl hsrc runs stub
     (SilentOp.silent_op hRB hC hE h0 hz thunk (fn g hg) T E0 hop ep hI (fun j hj => push_same j hj)
@@ -387,7 +387,7 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
       (R.T.st k.1).m.pc = cl.pos.val + 3 → B P R.T.st (k.1 + 1))
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
       ¬ InProp P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
-    {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi row ks σs (R.T.st k.1))
+    {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σs (R.T.st k.1))
     (ent : EntryCsr P mabi eC ks)
     (own : k.2 = R.E k.1 → ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s →
       CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1)) :
@@ -400,9 +400,9 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
         BeamcProofs.CertCheck.CutWalk.LeftNone (P.X g) c (push π i (p.choice i)) (i + 1) ∧
         ∃ eC' pin', BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
             (push π i (p.choice i)) (i + 1) σs' (R.T.st k'.1) ∧
-          Stacked P mabi (StackR P mabi row) eC' ks σs' (R.T.st k'.1)
+          Stacked P mabi (StackR P mabi R row) eC' ks σs' (R.T.st k'.1)
        else R.Cut k' ∧ ∃ eC' pin', CutContract (P.X g) eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
-          Stacked P mabi (StackR P mabi row) eC' ks σs' (R.T.st k'.1)) := by
+          Stacked P mabi (StackR P mabi R row) eC' ks σs' (R.T.st k'.1)) := by
   obtain ⟨q, hd, n1, n2, hI', st'⟩ := stay_next fn hRB hC hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf hop stubB
     trav ep hI pre hp hx hl hsrc arm runs stub bnd mac stack own
   refine ⟨σs, [], q.symm, ?_, ?_⟩

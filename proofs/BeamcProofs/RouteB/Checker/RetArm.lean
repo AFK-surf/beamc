@@ -71,7 +71,7 @@ theorem srcPlus_snoc {Q : State World → Prop} {σs σ1 σ' : State World} {tr 
 /-- **A return pops the caller on both sides.** The stack relation is at `σ0`; the source returns from `σ1`, which has
 its stack, world, mailbox and pid. -/
 theorem stack_back {row : MachEv.AbiRow} {K : Kont World} {ks : List (Kont World)} {σ0 σ1 : State World}
-    {σt σt' : MachEv.State World} {vs : List FullVal} (hs : StackR P mabi row (K :: ks) σ0 σt)
+    {σt σt' : MachEv.State World} {vs : List FullVal} (hs : StackR P mabi R row (K :: ks) σ0 σt)
     (pk : ProcKeep σ0 σ1) (ns : returnValues σ1 vs ≠ .stuck)
     (lims : σt'.stackTop = σt.stackTop ∧ σt'.stackLo = σt.stackLo)
     (exit : CalleeRun.Kept P.arch mabi P.prog K.call σt → CalleeRun.SiteOk P.arch mabi P.prog K.call →
@@ -84,7 +84,7 @@ theorem stack_back {row : MachEv.AbiRow} {K : Kont World} {ks : List (Kont World
     (mbox : σt'.proc.mbox = σt.proc.mbox) (pid : σt'.proc.pid = σt.proc.pid)
     (view : (MachEv.heapView P.arch P.prog σt).Le (MachEv.heapView P.arch P.prog σt')) :
     ∃ σ' rest, returnValues σ1 vs = .next [] σ' ∧ SrcBack K rest vs σ' ∧ TgtBack P mabi row K σt' ∧
-      ResTys P K (P.X σt.func).f.ret_types.val ∧ ResumeOk P mabi row K ∧ StackR P mabi row ks σ' σt' := by
+      ResTys P K (P.X σt.func).f.ret_types.val ∧ ResumeOk P mabi R row K ∧ StackR P mabi R row ks σ' σt' := by
   obtain ⟨-, sk, ahead, rc⟩ := hs
   obtain ⟨cts, h0⟩ : ∃ cts, σ0.stack = K.cont :: cts := by
     have h := sk.1
@@ -135,7 +135,7 @@ theorem exit_of {σs : State World} {σt : MachEv.State World} {evs : Trace} {v 
 
 /-! ## The clause -/
 
-/-- **`StepW`'s `.ret` clause where the function has a caller**: `run`, `er`, `pk`, `step`, `ns`, `hv` are
+/-- **`StepW`'s `.ret` clause where the function has a caller**: `run`, `er`, `pk`, `step`, `safe`, `hv` are
 `RetVals.ret_vals`'s, `hv` in the view after the `Ret`. -/
 theorem ret_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiRow}
     (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.TraceOk) (hC : R.Cut = CutAt P R.T.st) {K : Kont World}
@@ -144,11 +144,12 @@ theorem ret_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Abi
     (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc) {k : Nat × Nat} {kr : Nat} (ret : R.Returns K.kc kr)
     (np : ¬ InProp P R.T.st kr) {ks : List (Kont World)} {σs σ1 : State World} {vs : List FullVal}
     {ev : List (semM P mabi).Ev} (quiet : eraseInternalEvents (ev : Trace) = [])
-    (hs : StackR P mabi row (K :: ks) σs (R.T.st k.1)) (ent : EntryCsr P mabi K.entryCsr ks)
+    (hs : StackR P mabi R row (K :: ks) σs (R.T.st k.1)) (ent : EntryCsr P mabi K.entryCsr ks)
     (hf : (R.T.st k.1).func = g) {Q : State World → Prop}
     {tr1 : Trace} (run : ResVia Q (P.X g).runtime (P.X g).code σs tr1 σ1) (er : eraseInternalEvents tr1 = [])
     (pk : ProcKeep σs σ1)
-    (step : FullSsa.step (P.X g).runtime (P.X g).code σ1 = returnValues σ1 vs) (ns : returnValues σ1 vs ≠ .stuck)
+    (step : FullSsa.step (P.X g).runtime (P.X g).code σ1 = returnValues σ1 vs)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1)
     (hv : RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg)
       (P.X g).f.ret_types.val vs)
     (lims : (R.T.st kr).stackTop = (R.T.st k.1).stackTop ∧ (R.T.st kr).stackLo = (R.T.st k.1).stackLo)
@@ -163,15 +164,17 @@ theorem ret_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Abi
     (mbox : (R.T.st kr).proc.mbox = (R.T.st k.1).proc.mbox) (pid : (R.T.st kr).proc.pid = (R.T.st k.1).proc.pid)
     (view : (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st kr))) :
     ∃ σs' evs, (semW P mabi R).SrcPlus σs evs σs' ∧
-      ∃ w ∈ resumes P, (wholeChecked P mabi R (StackR P mabi row)).Contract (wc w) σs' (kr, 0) ∧
+      ∃ w ∈ resumes P, (wholeChecked P mabi R (StackR P mabi R row)).Contract (wc w) σs' (kr, 0) ∧
         (semW P mabi R).erase evs = (semW P mabi R).erase ev := by
+  have ns : returnValues σ1 vs ≠ .stuck := fun h => BeamcProofs.SsaSym.Ext.safeFrom_now safe (step.trans h)
   obtain ⟨σ', rest, hr, sb, tb, rty, res, st⟩ := stack_back hs pk ns lims exit call noexit world mbox pid view
   rw [hf] at rty
   have hlow := low_next Sh hg (step.trans hr)
+  have safe' := BeamcProofs.SsaSym.Ext.safeFrom_next safe (BeamcProofs.Top.resumeStep_next (step.trans hr))
   obtain ⟨-, -, -, e1, e2, -⟩ := Sh g hg
-  rw [e1, e2] at run
+  rw [e1, e2] at run safe'
   refine ⟨σ', _, srcPlus_snoc run hlow, _, res.1,
-    StepArm.return_arm nr tr hC res segs T sf trav ret np sb rty tb hv st ent, ?_⟩
+    StepArm.return_arm nr tr hC res segs T sf trav ret np sb safe' rty tb hv st ent, ?_⟩
   show eraseInternalEvents (List.append tr1 []) = eraseInternalEvents (ev : Trace)
   exact (eraseInternalEvents_append tr1 []).trans (by rw [er, quiet]; rfl)
 
@@ -179,14 +182,14 @@ theorem ret_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Abi
 next step ends the run with the value the machine stopped with. -/
 theorem ret_stop (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiRow} {k k' : Nat × Nat}
     {σs σ1 : State World} {vs : List FullVal} {w : BitVec 64} {ev : List (semM P mabi).Ev}
-    (quiet : eraseInternalEvents (ev : Trace) = []) (hs : StackR P mabi row [] σs (R.T.st k.1))
+    (quiet : eraseInternalEvents (ev : Trace) = []) (hs : StackR P mabi R row [] σs (R.T.st k.1))
     (hf : (R.T.st k.1).func = g) {Q : State World → Prop} {tr1 : Trace}
     (run : ResVia Q (P.X g).runtime (P.X g).code σs tr1 σ1) (er : eraseInternalEvents tr1 = [])
     (pk : ProcKeep σs σ1) (step : FullSsa.step (P.X g).runtime (P.X g).code σ1 = returnValues σ1 vs)
     (hv : RetRepr (MachEv.heapView P.arch P.prog (R.T.st k'.1)) w (P.X g).f.ret_types.val vs)
     (out : (R.T.st k'.1).outcome = .returned w) (fr : (R.T.st k'.1).frames = (R.T.st k.1).frames) :
     ∃ σs' evs, ((semW P mabi R).SrcPlus σs evs σs' ∨ (σs' = σs ∧ evs = [] ∧ wdepthT R k' < wdepthT R k)) ∧
-      (wholeChecked P mabi R (StackR P mabi row)).Exit σs' k' ∧
+      (wholeChecked P mabi R (StackR P mabi R row)).Exit σs' k' ∧
       eraseInternalEvents (ev : Trace) = eraseInternalEvents (List.append evs (preOf P σs')) := by
   obtain ⟨⟨runT, -⟩, sk, -, rc⟩ := hs
   have h0 : σs.stack = [] := by

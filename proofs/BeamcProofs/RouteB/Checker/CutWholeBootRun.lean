@@ -113,10 +113,10 @@ theorem bootRun_stackW (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (
     (boot : Sim.F0.BootOk P.arch mabi P.prog P.runtime s0 fc process args)
     (safe : SafeFrom (FullSsa.step P.runtime P.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
-    ∃ x, RelI (wholeChecked P mabi R (StackW P mabi row)) x
+    ∃ x, RelI (wholeChecked P mabi R (StackW P mabi R row)) x
         (State.initial ⟨fc.modAtom, fc.base⟩ process args) (0, 0) ∧
       oweW P (CutDepth.cutOf x) (State.initial ⟨fc.modAtom, fc.base⟩ process args) (0, 0) = [] :=
-  bootRun P mabi R (StackW P mabi row) hX hcert hR init hfc boot safe
+  bootRun P mabi R (StackW P mabi R row) hX hcert hR init hfc boot safe
     fun i _ => stackW_nil rfl i.2.2.1
 
 end BeamcProofs.RouteB.Checker.CutWholeBootRun

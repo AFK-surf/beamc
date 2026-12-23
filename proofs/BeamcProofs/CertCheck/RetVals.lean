@@ -128,7 +128,8 @@ theorem ret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     ∃ (σ1 : State World) (tr : BeamcProofs.Spec.Trace) (vs : List FullVal),
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1 ∧
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = [] ∧ ProcKeep σs σ1 ∧
-      FullSsa.step X.runtime X.code σ1 = returnValues σ1 vs ∧ returnValues σ1 vs ≠ .stuck ∧
+      FullSsa.step X.runtime X.code σ1 = returnValues σ1 vs ∧
+      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1 ∧
       List.Forall₂ (fun t v => BeamcProofs.Sim.LaneRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) t
         (σt.m.regs X.arch.retReg) v) X.f.ret_types.val vs ∧
       ∀ r ∈ X.arch.csrs, σt.m.regs r = entryCsr r := by
@@ -161,8 +162,7 @@ theorem ret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     have bdF : (absArena arF).length < BeamcProofs.SsaSym.NONE := by
       simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
       have := fF.2.1; omega
-    refine ⟨σ1, tr, svals, run, er1, pk, hrv,
-      fun h => BeamcProofs.SsaSym.Ext.safeFrom_now safe (hrv.trans h), ?_, fun r hr => ?_⟩
+    refine ⟨σ1, tr, svals, run, er1, pk, hrv, safe, ?_, fun r hr => ?_⟩
     swap
     · obtain ⟨hr3, hne⟩ := csrs r hr
       rw [← seen_reg (W := W) (ci := ci) (y := y) (σ := σt) hne]

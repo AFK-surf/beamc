@@ -353,19 +353,19 @@ theorem kept_exit_site (hr : CalleeRow row) (c : FrameCert arch prog) (k : RetKe
 open BeamcProofs.RouteB.Checker.CutWhole in
 /-- **A return edge pops the stack relation** (`stackK_pop` with its `exit` and `call` proved): what is
 left of a return is the source's step and the outcome. -/
-theorem stackK_return {P : WProg World} {mabi : MachEv.Abi} (hr : CalleeRow row)
+theorem stackK_return {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} (hr : CalleeRow row)
     (lay : SaveLayout P.arch) (c : FrameCert P.arch P.prog) (rk : RetKeeps P.arch)
     (rs : P.arch.spReg ≠ P.arch.retReg) {k : Kont World} {ks : List (Kont World)}
     {σs σs' : BeamcProofs.Spec.FullMachine.State World} {σt σt' : MachEv.State World} {tr : Trace}
-    (h : StackK P mabi row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) (k :: ks) σs σt)
+    (h : StackK P mabi R row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) (k :: ks) σs σt)
     (hs : σs.stack = k.cont :: σs'.stack)
     (csrBack : ∀ r ∈ P.arch.csrs,
       Loc.reg r ∉ machRoots P.arch mabi P.prog k.call (k.call.m.pc + 1) 0 (fun _ => true) →
         σt.m.regs r = k.call.m.regs r)
     (e : MachEvStep P.arch mabi P.prog tbl runtime σt tr σt') (hf : σt'.frames = k.call.frames)
     (hpc : σt'.m.pc = k.call.m.pc + 1) :
-    TgtBack P mabi row k σt' ∧ ResumeOk P mabi row k ∧
-      StackK P mabi row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) ks σs' σt' :=
+    TgtBack P mabi row k σt' ∧ ResumeOk P mabi R row k ∧
+      StackK P mabi R row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) ks σs' σt' :=
   stackK_pop h hs (stack_step e) (fun kp st => kept_exit_site hr c rk rs st kp csrBack e hf hpc)
     (fun _ kp ss at_ st cb sl lm => kept_call_site hr.collects hr.noSlots lay c ss kp at_ st cb sl lm)
 
