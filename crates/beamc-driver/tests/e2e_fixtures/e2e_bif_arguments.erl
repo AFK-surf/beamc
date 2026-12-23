@@ -24,6 +24,10 @@ main() ->
                          A <- [0, 1, 1 bsl 32, (1 bsl 32) + 1, 1 bsl 70, -1, -(1 bsl 70), 1.0]]),
     row(is_function_guard, [if is_function(F, A) -> yes; true -> no end
                             || F <- [fun lists:append/1, fun() -> S end], A <- [0, 1, 1 bsl 32, (1 bsl 32) + 1, -1]]),
+    %% With the arity known to be a non-negative integer the compiler emits `is_function2`, not the guard BIF.
+    row(is_function2, [if is_integer(A), A >= 0, is_function(F, A) -> yes; true -> no end
+                       || F <- [fun lists:append/1, fun() -> S end, fun(X) -> [X | S] end],
+                          A <- [0, 1, 1 bsl 32, (1 bsl 32) + 1, 1 bsl 70, -1]]),
     row(is_record_3, [call(erlang, is_record, [T, G, N])
                       || T <- [{a, 1}, {b, 1}, x], {G, N} <- [{a, 2}, {a, 1}, {a, -1}, {a, b}, {a, 1 bsl 70}, {a, 2.0}, {1, 2}]]),
     row(is_record_2, [call(erlang, is_record, [T, G]) || T <- [{a, 1}, {}, x, {1}], G <- [a, 1]]),

@@ -4387,7 +4387,7 @@ mod tests {
 
 pub use path_check::{
     barrier_key, bif_first, check_function_cut, check_mach, check_mach_listed, check_program_cut, csr_slots_of, cut_abi, cut_arg_loc,
-    cut_args_fit, cut_header, instr_sym as instr_sym_mach, Abi, CUT_ABI, CUT_EXPORT_ARITY, CUT_HEADER, CUT_LITERAL_LEA, CUT_LITERAL_UNLINKED, CUT_MAX_FUNCS, CUT_NO_CERT,
+    cut_args_fit, cut_header, instr_sym as instr_sym_mach, Abi, CUT_ABI, CUT_CALL_PROP, CUT_EXPORT_ARITY, CUT_HEADER, CUT_LITERAL_LEA, CUT_LITERAL_UNLINKED, CUT_MAX_FUNCS, CUT_NO_CERT,
     CUT_NO_SEGMENTS,
 };
 
@@ -5127,6 +5127,11 @@ mod path_check {
     /// it with an arity other than its entry block's parameter count (the strict route's reason 68,
     /// ENTRY-LINK).
     pub const CUT_EXPORT_ARITY: u8 = 76;
+    /// Refusal code of `check_program_cut` when a call's exception may not leave the function that
+    /// made it: no folded check after the call, a callee that may raise, and not a BIF's answer
+    /// returned as it is (`mach_verify::segprod::calls_checked`, CALL-PROP-CHECK). Read over the whole
+    /// program, after every function is accepted. 77 is taken (`CUT_LITERAL_UNLINKED`).
+    pub const CUT_CALL_PROP: u8 = 78;
     /// `check_program_cut` refuses programs of this many functions or more (`CUT_HEADER`): the
     /// first function id reserved for the native runtime thunks
     /// (`abi_names::native_thunk::NativeThunk::FIRST_FUNC_ID`), so no program function id is a
@@ -5192,7 +5197,7 @@ mod path_check {
     ///
     /// `(fi, code)` of the first function refused (`code` a `check_mach` code or one of
     /// `CUT_LITERAL_LEA` / `CUT_LITERAL_UNLINKED` / `CUT_STRUCT` / `CUT_NO_SEGMENTS` / `CUT_NO_CERT` / `CUT_ABI` / `CUT_HEADER` /
-    /// `CUT_EXPORT_ARITY`); `(n, VALID)` when all `n` are accepted.
+    /// `CUT_EXPORT_ARITY` / `CUT_CALL_PROP`); `(n, VALID)` when all `n` are accepted.
     pub fn check_program_cut(
         low: &crate::lower_rt::LowProgram,
         target: crate::Target,
@@ -5233,7 +5238,21 @@ mod path_check {
                 fi += 1;
             }
         }
-        (fi, code)
+        if code != VALID {
+            return (fi, code);
+        }
+        cut_calls(low, target, mach)
+    }
+
+    /// `check_program_cut`'s last check, CALL-PROP-CHECK: `(n, VALID)`, or the first function with a
+    /// call whose exception may not leave it (`CUT_CALL_PROP`).
+    pub fn cut_calls(low: &crate::lower_rt::LowProgram, target: crate::Target, mach: &crate::mach::PhysMachProgram) -> (usize, u8) {
+        let fi = crate::mach_verify::segprod::calls_checked(low, mach, target);
+        if fi < mach.functions.len() {
+            (fi, CUT_CALL_PROP)
+        } else {
+            (fi, VALID)
+        }
     }
 
     /// `check_program_cut`'s program header checks, all fail-closed: fewer than `CUT_MAX_FUNCS`
