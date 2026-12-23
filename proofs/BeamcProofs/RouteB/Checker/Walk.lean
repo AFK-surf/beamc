@@ -113,10 +113,12 @@ structure StepPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
   vle : (∀ k ro ke rm, stp.kind ≠ .Gc k ro ke rm) → hv.Le hv'
   /-- A collection: the machine half at the collection's states (`WalkGcStep.GcPremPin`:
   the walk's pins before it, its value map and `P`). At `P := True` it asks
-  about environments the walk never has: a discharge must use `WalkEnv`. -/
+  about environments the walk never has: a discharge must use `WalkEnv`. Before and after are one
+  `P`: with entry CSR words fixed in it, no collection that moves a caller's register root meets it;
+  the entry words per epoch are LV's half of CSR-PHYSREG-ROOT. -/
   gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm →
     BeamcProofs.CertCheck.WalkGcStep.GcPremPin Zn Zn' R R' hv hv' ma pin vn lits x.1 x.2.1
-      (alloc.vec.Vec.deref ro) (alloc.vec.Vec.deref ke) rm (k != ssa_sym.sym.NONE) x'.1 x'.2.1 P
+      (alloc.vec.Vec.deref ro) (alloc.vec.Vec.deref ke) rm (k != ssa_sym.sym.NONE) x'.1 x'.2.1 P P
   /-- **`TERMCMP-OPERAND-WORDS`**: every pin after the step is an old pin kept by a step without a
   collection, or a word every coherent valuation after the step has (`Walk.Forced`). -/
   pins : ∀ x w, pin' x = some w →
@@ -154,7 +156,7 @@ theorem cohAtP_iter {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {s :
   subst hr
   exact cohAtP_step hP R R' s choices stp h p.hstp c fa p.sia p.nnv p.nobad p.eff p.swf cmp
     (fun k => p.keep ⟨k.1, k.2.1, k.2.2.1, k.2.2.2.1⟩) p.failR
-    p.branch (fun k ro ke rm hk => CohAtP.repin (BeamcProofs.CertCheck.WalkGcStep.cohAtP_applyGc_pin hP R R'
+    p.branch (fun k ro ke rm hk => CohAtP.repin (BeamcProofs.CertCheck.WalkGcStep.cohAtP_applyGc_pin hP hP R R'
       (BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h p.hstp p.nobad hk) c fa p.nnv
       p.sia
       (p.gc k ro ke rm hk)) (fun y w hy => by

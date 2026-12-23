@@ -55,6 +55,7 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (prem : CPrem (Zn := Zn) (hv := hv) (BeamcProofs.CertCheck.PendPin.Pend ps') R (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) Zn'
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (ma pi) vn npin fz lits ar
       seg st psT cur step ar2 st2 cur2
+      (BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms)
       (BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms))
     (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi) ar psT npin)
     (src : SrcPart X c σs' pi ci ar0 w0 ps' vn)
@@ -65,7 +66,8 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
   open Classical in
   have hps := tgtEvent_barrier_ps h
   ⟨Zn', vn, fun x => if BeamcProofs.CertCheck.PendPin.Pend ps' x then (npin x).or (fz x) else none,
-    cohAtW_event_barrier_c entryCsr pin.sp pin.ctx bgc R _ h coh fa sia nnvR fz _ prem,
+    cohAtW_event_barrier_c entryCsr entryCsr pin.sp pin.ctx bgc R _ h coh fa sia nnvR fz _
+      (fun _ _ _ _ _ hf => hf) prem,
     pp.of_push (tgt_event_grow (fun _ _ _ _ _ _ _ _ _ _ h => finishBarrier_grow bgc h) h).1
       hps.1 hps.2 (fun y hy => by
       obtain ⟨_, w, -, -, hw⟩ := pp y (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hy)
