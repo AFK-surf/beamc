@@ -53,7 +53,7 @@ the reds template (`AluRI Sub`) and is `RedsContract`'s (lead ruling 12-12 09:34
 def pinnedX86 : List Nat := [4, 13, 15]
 
 /-- **The cut route's pinned registers on x86-64** (`CUT-HEAP-BUMP`; the cut form of
-`PINNED-SAFE` V1b plans under `CUT-STRUCT-UNCHECKED`, no Rust check yet):
+`PINNED-SAFE`, checked by `check_func_struct` under reason 62, `CUT-STRUCT-UNCHECKED`):
 `rsp` and `r15` (`ctx`). The heap top `r13` is the cut checker's (`heap_bump_ok`): a local op may
 write it, and the first hop asks only that it stay between `youngLo` and the heap limit (`HeapRegOk`). -/
 def pinnedX86Cut : List Nat := [4, 15]
