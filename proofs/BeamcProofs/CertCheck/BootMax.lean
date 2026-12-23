@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.ZonesInBoot
 import BeamcProofs.CertCheck.BootGlue
 import BeamcProofs.CertCheck.Witness
 import BeamcProofs.CertCheck.Inv0Witness
@@ -253,23 +254,27 @@ theorem max_hk : ∀ (hc : 0 < Witness.maxCert.contracts.val.length),
   · exact .inr (.inl ⟨12#u32, rfl, rfl, by decide⟩)
 
 /-- **The entry contract of `max`** (R10): the boot state of `max a b`, with `a`, `b` the words
-of registers `0`, `1`, and any boot `MachEv` state at `func` 0, pc 0. -/
+of registers `0`, `1`, and any boot `MachEv` state of function 0 (`Init` on the real ABI), pinned at
+its SP and `ctx`. -/
 theorem boot_max (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
     (bifs : Slice (Std.U32 × Std.U32 × Std.Usize)) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) (process : Process World)
     (σt : BeamcProofs.Sim.MachEv.State World) (view : BeamcProofs.Sim.HeapView)
     (hview : view.Le (BeamcProofs.Sim.MachEv.heapView arch prog σt))
-    (spE ctxW : BitVec 64) (hctxW : ctxW.toNat + 8 ≤ 2 ^ 63)
-    (hf : σt.func = 0) (hpc : σt.m.pc = 0) :
-    CutWalk.CutContract (Xmax runtime segs bifs arch prog tbl) (fun k => σt.m.regs k) ⟨spE, ctxW, view⟩ 0
+    (init : BeamcProofs.Sim.MachEv.Init arch BeamcProofs.Sim.F0.AbiWitness.abiReal prog 0 σt)
+    (hyh : σt.proc.youngLo.toNat ≤ (σt.m.regs arch.heapReg).toNat) (hra : arch.raPush ≤ 8) :
+    CutWalk.CutContract (Xmax runtime segs bifs arch prog tbl) (fun k => σt.m.regs k)
+      ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, view⟩ 0
       (s0 process (argOf σt 0) (argOf σt 1)) σt := by
+  have hf : σt.func = 0 := init.1
+  have hpc : σt.m.pc = 0 := init.2.1
   have hk := max_hk
   have hfacts : ∀ (hi : 0 < Witness.maxCert.cut.inv.val.length),
       (Witness.maxCert.cut.inv.val[0]).facts.val = [] := fun _ => rfl
   refine BeamcProofs.CertCheck.BootContract.boot_contract
     (show 0 < Witness.maxCert.cut.cuts.val.length by decide) rfl
-    ⟨rfl, rfl, hf, by rw [hpc]; rfl⟩ (maxSafe runtime process _ _) hview ?_
+    ⟨rfl, rfl, hf, by rw [hpc]; rfl⟩ (maxSafe runtime process _ _) hview rfl ?_
   refine BeamcProofs.CertCheck.BootContract.boot_run (ps := [(0#u32 : Std.U32), (1#u32 : Std.U32)])
-    (pin := ⟨spE, ctxW, view⟩) (w := fun u => σt.m.regs u) hk hfacts ?_ ?_
+    (pin := ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, view⟩) (w := fun u => σt.m.regs u) hk hfacts ?_ ?_
     (fun u j off hj hr => by rcases j with _ | _ | j <;> (try simp at hj) <;> cases hr)
     (fun _ _ => rfl) ?_ rfl ?_ ?_
     (fun _ _ h => by cases h)
@@ -291,12 +296,10 @@ theorem boot_max (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
     · simp at hj
   · -- hrg
     intro ar0 work work1 ar st env rd lits h _
-    obtain ⟨es, tt, hlo, hhi⟩ := BeamcProofs.CertCheck.BootRun.startRun_entry' hk hfacts h
-    refine max_regionFacts es.room ?_ hlo hhi hctxW
-    apply List.eq_nil_iff_forall_not_mem.mpr
-    intro t ht
-    obtain ⟨u, -, hn, -⟩ := tt t ht
-    exact maxFn_noTerm u.val hn
+    obtain ⟨es, -, hlo, hhi⟩ := BeamcProofs.CertCheck.BootRun.startRun_entry' hk hfacts h
+    exact BeamcProofs.CertCheck.ZonesIn.entry_regionFacts_zonesIn init hyh
+      init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.1 (le_refl _) rfl rfl es.room es.tags
+      (by rw [hlo]; exact le_refl (0 : Int)) (by rw [hhi]; exact Int.natCast_nonneg _) hra
   · -- hcr: no constant row
     intro blk ins v n hb hi hr _
     change blk ∈ Witness.maxFn.blocks.val at hb
@@ -336,30 +339,22 @@ theorem boot_max (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
       rw [List.getElem?_eq_none (by simp)] at hx
       cases hx
 
-/-- `Xmax` with LV's segments and BIF keys (`Inv0Witness`). -/
+/-- `Xmax` with the witness's segments and BIF keys (`Witness`). -/
 def XmaxW (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) : CutWalk.CutCtx World :=
-  Xmax runtime Inv0Witness.segsMax Inv0Witness.bifsMax arch prog tbl
+  Xmax runtime Witness.segsMax Witness.bifsMax arch prog tbl
 
 theorem xmaxW_isMax (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) : Inv0Witness.IsMax (XmaxW runtime arch prog tbl) :=
   ⟨rfl, rfl, rfl, rfl, rfl⟩
 
-/-- **The entry contract of `max` on `XmaxW`**, at any entry stack pointer and `ctx` word below
-`2^63 - 8` (the walk's `SpEntry` / `Ctx` bases). -/
-theorem boot_maxW_at (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) (process : Process World)
-    (σt : BeamcProofs.Sim.MachEv.State World) (view : BeamcProofs.Sim.HeapView)
-    (hview : view.Le (BeamcProofs.Sim.MachEv.heapView arch prog σt))
-    (spE ctxW : BitVec 64) (hctxW : ctxW.toNat + 8 ≤ 2 ^ 63)
-    (hf : σt.func = 0) (hpc : σt.m.pc = 0) :
-    CutWalk.CutContract (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k) ⟨spE, ctxW, view⟩ 0
-      (s0 process (argOf σt 0) (argOf σt 1)) σt :=
-  boot_max runtime _ _ arch prog tbl process σt view hview spE ctxW hctxW hf hpc
-
-/-- **The entry contract of `max` on `XmaxW`** (R10, LV's `inv0` input). -/
+/-- **The entry contract of `max` on `XmaxW`** (R10, LV's `inv0` input), pinned at the boot SP and
+`ctx`. -/
 theorem boot_maxW (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) (process : Process World)
-    (σt : BeamcProofs.Sim.MachEv.State World) (hf : σt.func = 0) (hpc : σt.m.pc = 0) :
+    (σt : BeamcProofs.Sim.MachEv.State World)
+    (init : BeamcProofs.Sim.MachEv.Init arch BeamcProofs.Sim.F0.AbiWitness.abiReal prog 0 σt)
+    (hyh : σt.proc.youngLo.toNat ≤ (σt.m.regs arch.heapReg).toNat) (hra : arch.raPush ≤ 8) :
     CutWalk.CutContract (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k)
-      ⟨0, 0, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ 0
+      ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ 0
       (s0 process (argOf σt 0) (argOf σt 1)) σt :=
-  boot_maxW_at runtime arch prog tbl process σt _ (CutWalk.viewLe_refl _) 0 0 (by decide) hf hpc
+  boot_max runtime _ _ arch prog tbl process σt _ (CutWalk.viewLe_refl _) init hyh hra
 
 end BeamcProofs.CertCheck.BootMax

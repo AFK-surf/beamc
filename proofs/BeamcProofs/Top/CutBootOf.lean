@@ -122,7 +122,7 @@ theorem bootContract_cutCtxOf
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ e eC pin, CutContract (cutCtxOf E p t g d) eC pin e
       (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 := by
-  obtain ⟨ar, vals, ar', hl⟩ := hd.listed
+  have hl := hd.listed
   have hc : E.arch.cArgs = BeamcProofs.CertCheck.CutArgLoc.regArgs .LinuxX86_64 := by
     rw [harch]; rfl
   obtain ⟨hlo0, hhi⟩ := cut_abi_stack_x86 hd.abi
@@ -132,9 +132,9 @@ theorem bootContract_cutCtxOf
     show args.length ≤ E.arch.cArgs.length + 16
     rw [hc]
     exact args_fit_of_accepts hd hfc boot.count
-  have hrg : EntryRegions (cutCtxOf E p t g d)
+  have hrg : EntryRegions (cutCtxOf E p t g d) s0
       (s0.m.regs (cutCtxOf E p t g d).arch.spReg) s0.proc.ctxAddr := by
-    refine entryRegions_real (X := cutCtxOf E p t g d) init hlo0 ?_ ?_
+    refine entryRegions_real (X := cutCtxOf E p t g d) init hlo0 ?_ ?_ rfl
     · show d.abi.stack_hi.val ≤ E.arch.raPush
       rw [hhi, harch]; decide
     · show E.arch.raPush ≤ 8
@@ -165,17 +165,22 @@ theorem bootAt_cutCtxOf
       process args)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step E.runtime E.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args))
-    {T : MTrace (cutCtxOf E p t g d) BeamcProofs.Sim.F0.AbiWitness.abiReal} {B Cut : Nat → Prop}
+    {T : MTrace (cutCtxOf E p t g d) BeamcProofs.Sim.F0.AbiWitness.abiReal} {B : Nat → Prop} {Cut : Nat × Nat → Prop}
     {Ep : Nat → Nat} {W : SegCalls}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Nat → Std.Usize → Nat → Option (BitVec 64)} {k : Nat × Nat} (hT : T.st k.1 = s0) :
+    {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {k : Nat × Nat} (hT : T.st k.1 = s0)
+    -- the run is at a cut point there
+    (he0 : Cut k)
+    -- the two sides' worlds at the start (CUT-WORLD-AHEAD)
+    (ahead : AheadX (cutCtxOf E p t g d) (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0) :
     ∃ x, RelI (cutChecked (cutCtxOf E p t g d) BeamcProofs.Sim.F0.AbiWitness.abiReal paths M
       cutRank T B Cut Ep W cm ma pw Exit) x (State.initial ⟨fc.modAtom, fc.base⟩ process args) k := by
   obtain ⟨e, eC, pin, h⟩ := bootContract_cutCtxOf hd E p t harch ver fits init hfc boot safe
   refine ⟨.atCut e, ?_⟩
-  show ∃ entryCsr pin, CutContract (cutCtxOf E p t g d) entryCsr pin e _ (T.st k.1)
+  show _ ∧ ∃ entryCsr pin, CutContract (cutCtxOf E p t g d) entryCsr pin e _ (T.st k.1) ∧
+    AheadX (cutCtxOf E p t g d) _ (T.st k.1)
   rw [hT]
-  exact ⟨eC, pin, h⟩
+  exact ⟨he0, eC, pin, h, ahead⟩
 
 end BeamcProofs.Top.CutBootOf

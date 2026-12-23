@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.StartNodes
 import BeamcProofs.CertCheck.PendFreeStart
+import BeamcProofs.CertCheck.SrcToNext
 
 /-!
 # `Inv` at index 0 with its `lift` proved (`CUT-P-START`; P1)
@@ -24,37 +25,44 @@ variable {World : Type}
 
 /-- The call prophecy `pw`, keyed by the source value, has a word for the value of every paired result
 of every path of cut `c`. -/
-def PairedWords (X : CutCtx World) (c : Nat) (pw : Std.Usize → Nat → Option (BitVec 64)) : Prop :=
+def PairedWords (X : CutCtx World) (c : Nat) (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) : Prop :=
   ∀ (pi ci : Std.Usize) ar0 w0 (y : BeamcProofs.RouteB.Checker.Walk.WState) psT lits, ci.val = c →
     Accepted X pi ci ar0 w0 → TgtAt X pi ci ar0 w0 0 y psT lits →
     ∀ v (k : Std.U32), BeamcProofs.CertCheck.PendPin.Pend psT v → y.1.nodes.val[v]? = some (.Val k) →
-      ∃ w, pw pi k.val = some w
+      ∃ w, (pw pi ar0 w0).word k.val = some w
 
 /-- **`inv0`'s `lift`**, from the run's prophecies. -/
 theorem startLift_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → Nat → Option (BitVec 64)} {σt : BeamcProofs.Sim.MachEv.State World}
-    (hma : ∀ pi, ma pi 0 = some σt.m.mem) (pwAll : PairedWords X c pw) :
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {σt : BeamcProofs.Sim.MachEv.State World}
+    -- the run's memory of the start's epoch is the machine's (`StartSide.mem`)
+    (hma : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
+      TgtAt X pi ci ar0 w0 0 y psT lits → ma pi y.2.1.epoch.val = some σt.m.mem)
+    (pwAll : PairedWords X c pw) :
     StartLiftOb X entryCsr pin c cm ma pw σt := by
   intro pi ci ar0 w0 y psT lits hci hacc ht fa pf Zn E ρ φ hco hcsr hsp hctx hsy hvw
   have words := pwAll pi ci ar0 w0 y psT lits hci hacc ht
+  have hm := hma pi ci ar0 w0 y psT lits hci hacc ht
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, hsr, hpr, htr, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
   obtain ⟨rfl, rfl⟩ := WalkRun.zero hw rfl
   have no : ar4.overflow = false := fa.2.2.1
-  have vals := BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr)
+  have vals := BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al)
     rfl hpr no
+  have sh := BeamcProofs.CertCheck.StartNodes.startShape_of_startRun hsr (paired_results_grow hpr) no
+  simp only at hm
+  rw [sh.epoch] at hm
   exact BeamcProofs.CertCheck.StartLift.cohAtP_start
-    (frameStable_walkEnv entryCsr pin.sp pin.ctx X.syms) (cm pi) (ma pi) _ (pw pi) hco fa
-    (BeamcProofs.CertCheck.StartNodes.startShape_of_startRun hsr (paired_results_grow hpr) no) pf
-    (fun v ⟨e, he, _, u, hu, hv⟩ => hv ▸ vals e he u hu) words (hma pi)
-    (fun k wa wb _ => by rw [hsy.2.1]; rfl) hvw ⟨⟨hcsr, hsp, hctx⟩, hsy⟩
+    (P := fun E' => WalkEnv entryCsr pin.sp pin.ctx X.syms E' ∧ E'.view = E.view)
+    (fun E1 E2 a h => ⟨frameStable_walkEnv entryCsr pin.sp pin.ctx X.syms E1 E2 a h.1, a.2.1.trans h.2⟩)
+    (cm pi) (ma pi) _ (pw pi ar0 w0).word hco fa sh pf
+    (fun v ⟨e, he, _, u, hu, hv⟩ => hv ▸ vals e he u hu) words hm
+    (fun k wa wb _ => by rw [hsy.2.1]; rfl) hvw ⟨⟨⟨hcsr, hsp, hctx⟩, hsy⟩, rfl⟩
 
 /-- `src_walk` starts at the start cut's src block, or refuses (`CC_FORMAT`; R3 #1707). -/
 theorem src_walk_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {cert : BeamcCore.Opt.certfmt.Cert} {ci : Std.Usize}
-    {px : BeamcCore.Opt.certfmt.PathExt} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
+    {cert : BeamcCore.Opt.certfmt.Cert} {ci : Std.Usize} {px : BeamcCore.Opt.certfmt.PathExt} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
     {ps : certcheck_mach.path_check.P} {w : Std.U64}
     {fo : certcheck_mach.path_check.SrcOut} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps' : certcheck_mach.path_check.P} {w' : Std.U64}
@@ -100,13 +108,8 @@ theorem srcStartBlock_of {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     (hpc : pi.val < X.cert.cut.paths.val.length) (hacc : Accepted X pi ci ar0 w0) (b : Std.U32)
     (hb : X.cert.cut.paths.val[pi.val].f_blocks.val[0]? = some b) : b.val = cutBlock X ci.val := by
-  obtain ⟨ar', w', h⟩ := hacc
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, fo, _, _, _, _,
-    -, -, -, -, -, -, -, -, -, hsrc, out⟩ := path_valid_start h
-  obtain ⟨p, hp, e⟩ := src_walk_start hsrc (fun c hc => by
-    subst hc
-    rcases out with ⟨_, e⟩ | ⟨_, _, e⟩ | e | ⟨_, _, e, -⟩ <;> cases e
-    rfl) hb
+  obtain ⟨_, _, _, _, _, fo, _, _, _, _, hwalk, good, _⟩ := src_walk_of_accepted hacc
+  obtain ⟨p, hp, e⟩ := src_walk_start hwalk good hb
   simp [cutBlock, hp, e]
 
 /-- **`Inv` at index 0**, its `lift`, `srcStartBlock` and `pf0` proved: from the contract, the producer's machine
@@ -114,16 +117,17 @@ position (`tpc`), the preamble's reads (`StartReads`) and the run's prophecies. 
 theorem inv0_start {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {π : Nat → Nat} {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Std.Usize → Nat → Option (BitVec 64)} {W : SegCalls}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
     {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
     (hC : CutContract X entryCsr pin c σs σt) (R : Reads) (gcG : GcGrows)
-    (hma : ∀ pi, ma pi 0 = some σt.m.mem) (pwAll : PairedWords X c pw)
+    (sd : StartSide X c pin ma σt) (pwAll : PairedWords X c pw)
+    (pwT : ∀ pi ar0 w0, BeamcProofs.CertCheck.PendFreeStart.RetsTyped X.f (pw pi ar0 w0))
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
       TgtAt X pi ci ar0 w0 0 y psT lits → TgtPc X W pin ci σt y)
     (reads : BeamcProofs.CertCheck.PendFreeStart.StartReads X c) :
     Inv X entryCsr pin cm ma pw W c π 0 σs σt :=
   inv0 hC R gcG (fun _ _ _ _ hpc hci hacc b hb => by
-    rw [← hci]; exact srcStartBlock_of hpc hacc b hb) (startLift_of hma pwAll) tpc
-    (BeamcProofs.CertCheck.PendFreeStart.pendFree_start reads)
+    rw [← hci]; exact srcStartBlock_of hpc hacc b hb) sd
+    (startLift_of sd.mem pwAll) tpc reads pwT
 
 end BeamcProofs.CertCheck.CutWalk

@@ -116,7 +116,7 @@ theorem cohAtP_sstep {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) {ar ar
     fun p hp => lt_of_lt_of_le (lb p hp) ss.1.1.1.length_le, E', ρ', φ', hc', opq', cv'.monoL hl,
     lt.extend lb ρold, fun p hp => ((ll p hp).mono ss.1.1).monoL hl, hvw ▸ vw, hci ci, hcm.trans ecm,
     hma.trans ema, hkp.1.trans evn, pn.mono ss.1.1.1.length_le ρold,
-    hP _ _ (FrameAgree.of_keeps hkp) hp⟩
+    hP _ _ (FrameAgree.of_keeps hkp hma hl) hp⟩
 
 theorem chain_grows (R : Reads) {ar ar1 : Arena} {st : MState} (g : Grows ar ar1) :
     Chain R lits (ar, st) (ar1, st) :=
