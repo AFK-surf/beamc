@@ -114,11 +114,11 @@ family of the source instruction (`instrFamily`, a total classification), one ob
 | `frame` | `redsCheck`, `gcSafepoint`, `nilFill`, `SourceTrim` | Front C |
 | `try` | try / catch enter, end, case, `raise`, `reRaise`, `rawRaise`, `buildStacktrace`, `SourceRaise` | G4-try |
 | `receive` | `waitTimeout`, `send`, the receive markers, `loopRec`, `recvNext`, `removeMessage`, `recvTimeout` | C2 |
-| `binary` | `bs*`, `callSizeBif` | C3 |
+| `binary` | `bs*`, `callSizeBif` (`tuple_size`, `byte_size`, `bit_size`, `trunc`, `round`, `ceil`, `floor`) | C3 |
 | `map` | `putMapAssoc`, `putMapExact`, `getMapElements`, `hasMapFields` | F-A |
 | `select` | `SourceSelect` (`select_val`, `select_tuple_arity`) | F-A |
 | `record` | native records (`putRecord`, `updateRecord`, `getRecordElements`, `getRecordField`, …) | F-B |
-| `bif` | `callBif` | F-B |
+| `bif` | `callBif` (every other BIF) | F-B |
 
 `nif_start` (#1248) becomes its own family `nif` (F-B) when #1248 lands.
 

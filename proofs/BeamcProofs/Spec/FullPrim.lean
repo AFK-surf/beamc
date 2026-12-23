@@ -1142,10 +1142,11 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
     match outcome with
     | .returned val => .values [val] updated trace
     | .raised exc => .failed exc updated trace
-  -- The lifter gives a size BIF no failure edge where the operand's type is known (`bif_operand_type`,
-  -- `lift.rs`): it always succeeds on an object that exists. `sizeOutcome` raises on a size past `fixMax`,
-  -- which only an object that does not fit a supported target's user address space has (`oversized`).
-  -- `.malformed` there: no run of the machine has it.
+  -- The lifter gives `tuple_size`, `byte_size`, `bit_size`, `trunc`, `round`, `ceil` and `floor` no failure edge
+  -- where the operand's type is known (`bif_operand_type`, `lift.rs`): they always succeed on a term of that type.
+  -- The outcomes of `Spec/PureBif` raise on a size past `fixMax`, on an integer past the bignum limit and on a
+  -- double that is not finite, and no term is such a value (`oversized` says why). `.malformed` there: no run of the
+  -- machine has it.
   | .callSizeBif modAtom funAtom =>
     if oversized process args then .malformed
     else
