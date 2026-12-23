@@ -33,7 +33,7 @@ open BeamcProofs.CertCheck.YoungBelowHeap0
 open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal applyWrites RegHolds)
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
 open BeamcProofs.RouteB.Cut.Word
-open BeamcProofs.RouteB.Cut.Wexpand (WexpandSideAt LitsIn SrcFreshNone)
+open BeamcProofs.RouteB.Cut.Wexpand (WexpandSideAt SrcFreshNone)
 open BeamcProofs.RouteB.Checker.ExitWords (AllocWordSound WSide)
 open BeamcProofs.SsaSym (Env EnvTyped valLane denote)
 open BeamcProofs.SsaSym.W
@@ -276,7 +276,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {npin : Nat → Option (BitVec 64)}
     (coh : CohAtP P Zn RT hv cm ma vn npin psT.lits (arS0, st4)) (fa0 : Facts arS0)
-    (pre : arS0.nodes.val <+: arF.nodes.val) (fF : EndFacts X.f X.linked arF) (lin : LitsIn X.linked arF)
+    (pre : arS0.nodes.val <+: arF.nodes.val) (fF : EndFacts X.f X.linked arF)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
     (side : ∀ E, P E → E.epoch = st.epoch.val ∧ EnvSide X.linked Es E ∧
       ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv → ∀ u ∈ alv.val,
@@ -329,7 +329,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       show (Slice.from alv.val alv.property).val = alv.val
       rw [Slice.from_val]
     refine ⟨?_, fun u hu => (al' alv ha u (dv ▸ hu)).1⟩
-    refine BeamcProofs.RouteB.Cut.Wexpand.wexpandSideAt_of pv' fF.1.2.2.2.1 fF.1.2.2.1 es' lin src hepE' ?_ _
+    refine BeamcProofs.RouteB.Cut.Wexpand.wexpandSideAt_of pv' fF.1.2.2.2.1 fF.1.2.2.1 es' fF.2.2.2.2 src hepE' ?_ _
     rw [lts]; exact fun p hp => (one p hp).2.2.2
   obtain ⟨M, hM, hMr⟩ := hc.hm.mem
   have hMe : ma psE.epoch.val = some M := by rw [ep, ← e4, ← ema]; exact hM

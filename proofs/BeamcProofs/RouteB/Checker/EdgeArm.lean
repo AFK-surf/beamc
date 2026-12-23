@@ -46,7 +46,6 @@ open BeamcProofs.RouteB.Cut.Word (ResPlus)
 open BeamcProofs.SsaSym (Env EnvTyped denote WfTyped)
 open BeamcProofs.SsaSym.Ext (absArena envOf)
 open BeamcProofs.SsaSym.W (Reads)
-open BeamcProofs.RouteB.Cut.Wexpand (LitsIn)
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open BeamcProofs.Top (InLen)
 open BeamcProofs.Spec FullMachine
@@ -58,7 +57,6 @@ variable {World : Type}
 and return registers, and the shape the checker asks of a cut's contract (CUT-POS, CUT-P-START). -/
 structure EdgeStat (X : CutCtx World) (sigs : BeamcProofs.SsaSym.Sigs) : Prop where
   stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es
-  lin : ∀ a, BeamcProofs.CertCheck.CutWalk.EndFacts X.f X.linked a → LitsIn X.linked a
   heap : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg
   ret : X.arch.heapReg ≠ X.arch.retReg
   entry : ∀ blk0, X.f.blocks.val[0]? = some blk0 → X.entry = blk0.params.val
@@ -145,7 +143,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := id hb
     exact h.1
   obtain ⟨ec, hfc, hne, out⟩ := edge_cut (σt' := R.T.st k'.1) (pc' := q) R0 gcG hci hA hT hpc hsg hi hb nl fa lk lf
-    S.stat S.lin S.heap S.ret al8 S.entry S.callee S.wf S.sig S.mean S.facts S.params S.typed (S.contracts _ hsg)
+    S.stat S.heap S.ret al8 S.entry S.callee S.wf S.sig S.mean S.facts S.params S.typed (S.contracts _ hsg)
     (seen_edge hc het) (by rw [hst] <;> rfl) (by rw [hst]) (by rw [hst] <;> rfl) (by rw [hst] <;> rfl)
     (by rw [hst]; exact hf) sep osep defd
   have hq := edge_pc F hs I hc het hy hi hfc hne

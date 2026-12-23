@@ -36,7 +36,6 @@ open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
 open BeamcProofs.RouteB.Checker.ExitWords (raise_ok_run raise_ok_sound exit_ok_run)
 open BeamcProofs.RouteB.Checker.MachInv (wArena)
 open BeamcProofs.RouteB.Checker.MachStepEffect (Writes)
-open BeamcProofs.RouteB.Cut.Wexpand (LitsIn)
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Sim (FullRepr)
 open BeamcProofs.SsaSym (Env EnvTyped denote WfTyped Sigs)
@@ -232,7 +231,6 @@ theorem raise_vals (R : Reads) (gcG : GcGrows) {e : opt_verify.seg.SegEnd} (hA :
     (nl : ¬ LeftAt X c pi ci ar0 w0 psT.bars.val.length) (fa : Facts y.1) (hy : y.2.2.2.2 = true)
     (lk : X.LinkOk) (lf : X.LitFacts)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
-    (lin : ∀ a, EndFacts X.f X.linked a → LitsIn X.linked a)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (I : Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci))
@@ -262,7 +260,7 @@ theorem raise_vals (R : Reads) (gcG : GcGrows) {e : opt_verify.seg.SegEnd} (hA :
     have := fF.2.1; omega
   obtain ⟨st4, E, ρ, er, ev, ec, -⟩ := path_val R gcG ht hpc hsg hi coh zin al lk lf hs hwalk (fun _ h => by cases h)
     rfl g fF
-    (lin _ fF) A.envT A.lit A.names A.link A.vin hreg hret al8
+    A.envT A.lit A.names A.link A.vin hreg hret al8
   -- the two words are the registers'
   obtain ⟨hseen, -, -⟩ := plainOp_at hT hc (fun f k h => by rw [hop] at h; cases h)
   rw [hseen] at ec

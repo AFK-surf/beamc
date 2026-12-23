@@ -213,7 +213,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   have rc := hs.1.2.2.2
   rw [hfn] at rc
   obtain ⟨σ1, tr1, vs, run, er, pk, step, safe, hv, hcsr⟩ := BeamcProofs.CertCheck.RetVals.ret_vals R0 gcG H.path.2.1
-    H.tgt H.hpc H.hs H.iter H.body H.none H.facts H.run lk lf S.stat S.lin S.heap S.ret (by rw [e1]; exact al8)
+    H.tgt H.hpc H.hs H.iter H.body H.none H.facts H.run lk lf S.stat S.heap S.ret (by rw [e1]; exact al8)
     (T.inv ci H.hs) en no (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call hret
     (by rw [e1]; exact rets0 _ _ _ H.call)
     S.wf (rets_le rc) (by rw [e1]; exact A.csrs)

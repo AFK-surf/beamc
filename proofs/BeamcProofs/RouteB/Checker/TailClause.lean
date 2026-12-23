@@ -114,7 +114,7 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   have hfn : (R.T.st k.1).func = g := H.pos.1.trans e6
   obtain ⟨σ1, tr1, tm, us, args, vs, ps, run, er, pk, md, hstep, safe, low, hca, hread, hps, hrets, hlen, hle, repr,
     hcsr⟩ := BeamcProofs.CertCheck.TailVals.tail_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs H.iter H.body H.none H.facts
-    H.run lk lf S.stat S.lin S.heap S.ret (by rw [e1]; exact al8) (T.inv ci H.hs) en no
+    H.run lk lf S.stat S.heap S.ret (by rw [e1]; exact al8) (T.inv ci H.hs) en no
     (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call hf S.wf (by rw [e1]; exact A.csrs)
   rw [e1, e2] at repr
   rw [e1] at hcsr

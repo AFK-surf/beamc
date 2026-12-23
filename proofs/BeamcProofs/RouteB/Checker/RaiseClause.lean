@@ -101,7 +101,7 @@ theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   obtain ⟨e1, e2, -, -, -, -⟩ := Sh g hg
   obtain ⟨σ1, tr1, a1, a2, xc, cls, o, x, run, er, pk, row, read, h1, h2, hcls, hw, hx'⟩ :=
     BeamcProofs.CertCheck.RaiseVals.raise_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs H.iter H.body H.none H.facts H.run lk
-      lf S.stat S.lin S.heap S.ret (by rw [e1]; exact al8) (T.inv ci H.hs) en no
+      lf S.stat S.heap S.ret (by rw [e1]; exact al8) (T.inv ci H.hs) en no
       (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call hr S.wf
   rw [e1, e2] at hx'
   have hopc : P.prog.opAt g cl.pos.val = some (.CallRt .Raise n) := by
