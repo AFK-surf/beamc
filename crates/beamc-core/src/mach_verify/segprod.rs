@@ -2161,7 +2161,13 @@ fn float_un(p: &Prod, ar: &mut Arena, code: u32, dst: u8, src: u8, s: i64) -> Re
 /// `call_direct` (T8): key in `args[1]` (a constant), operands from `args[2]`, result in `cret`.
 fn call_bif_direct(p: &Prod, mf: &PhysMachFunction, atoms: &[String], ar: &mut Arena, pos: usize, s: i64) -> Result<Op, u16> {
     let key = match const_before(mf, pos, p.ri.args[1]) {
-        Some(k) => k as u32,
+        Some(k) => {
+            // The machine reads the key from the whole register: a wider constant is no key.
+            if k > u32::MAX as u64 {
+                return Err(ERR_DIRECT_BIF_KEY);
+            }
+            k as u32
+        }
         None => return Err(ERR_DIRECT_BIF_KEY),
     };
     let (m, f, n) = direct_bif_fun(atoms, key)?;
@@ -2183,8 +2189,12 @@ fn call_bif_direct(p: &Prod, mf: &PhysMachFunction, atoms: &[String], ar: &mut A
 /// The direct-BIF key `key`'s `(module atom, function atom, arity)`: the module atom from the
 /// key, and the first atom `f` and arity `n` that `abi_names::direct_bif::lookup` maps, with
 /// that module, to the key's id (the `MFAS` entry `id`, found through the table lookup the Mach
-/// side already uses rather than through its strings).
+/// side already uses rather than through its strings). An atom table with an index at or above
+/// `NONE` is refused, so `f` is the index itself.
 pub fn direct_bif_fun(atoms: &[String], key: u32) -> Result<(u32, u32, u8), u16> {
+    if atoms.len() > NONE as usize {
+        return Err(ERR_DIRECT_BIF_ATOM);
+    }
     let limit = crate::abi_names::direct_bif::MODULE_LIMIT;
     let m = key & (limit - 1);
     let id = key / limit;
@@ -3683,5 +3693,30 @@ mod tests {
         assert!(matches!(run(&with(alloc::vec![MachOp::Label(0), MachOp::Label(0), MachOp::Ret], 8)), Err(ERR_LABELS)));
         // A label count that reaches `NONE`: refused before the tables are allocated.
         assert!(matches!(run(&with(alloc::vec![MachOp::Label(0), MachOp::Ret], NONE)), Err(ERR_LABELS)));
+    }
+
+    #[test]
+    fn direct_bif_key_wider_than_u32_refused() {
+        let row = crate::abi_names::direct_bif::MFA_ROWS[0];
+        let atoms = [String::from(row.module), String::from(row.function)];
+        let run = |key: u64| {
+            let m = mf(
+                alloc::vec![
+                    MachOp::FrameEnter { frame: 16 },
+                    MachOp::MovRI { dst: 6, imm: key },
+                    MachOp::CallFunc { func: THUNK_CALL_BIF_DIRECT, safepoint: 0 },
+                    MachOp::FrameExit { frame: 16 },
+                    MachOp::Ret,
+                ],
+                16,
+                1,
+                Vec::new(),
+            );
+            produce(&mut Arena::new(), &m, Target::LinuxX86_64, 1, &[(0, 1)], &atoms)
+        };
+        // Module atom 0, entry 0 of the table: the same low 32 bits with a high bit set are refused.
+        assert!(run(0).is_ok());
+        assert!(matches!(run(1 << 32), Err(ERR_DIRECT_BIF_KEY)));
+        assert!(matches!(run(u64::MAX << 32), Err(ERR_DIRECT_BIF_KEY)));
     }
 }
