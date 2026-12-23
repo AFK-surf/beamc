@@ -19,6 +19,10 @@
 #    at the gate.
 # 3. Post-build: declarations in the loaded project modules may only depend on `propext`, `Classical.choice`,
 #    `Quot.sound` (`Lean.collectAxioms`, the machinery behind `#print axioms`).
+# 0. Before all of it, `check-deps.py`: the installed Mathlib & co., `.deps/aeneas` and the manifest are
+#    the pinned ones, file by file (`--static`, which needs none of them installed: only that the
+#    recorded values are those of `lake-manifest.json` and `setup-aeneas.sh`). The build of a full
+#    audit hashes every artifact again (`--rehash`) instead of believing the `.hash` files beside them.
 #
 # R10 witness exceptions (allow-list; each entry is a ruling, add one only with it): a witness of a
 # Top premise on a real compiled object may evaluate with `cbv` when the kernel cannot reduce the
@@ -52,6 +56,12 @@ for a in "$@"; do
   esac
 done
 
+python3 "$HERE/scripts/check-deps.py" --selftest >/dev/null
+if [ "$MODE" = static ]; then
+  python3 "$HERE/scripts/check-deps.py" --static "$HERE"
+else
+  python3 "$HERE/scripts/check-deps.py" "$HERE"
+fi
 python3 - "$HERE" "$MODE" ${modules[@]+"${modules[@]}"} <<'PY'
 import json, os, pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
@@ -171,10 +181,10 @@ python3 "$HERE/scripts/funindex-explicit.py"
 
 if [ "${#modules[@]}" -eq 0 ]; then
   # Every proof module: the default root plus everything `BeamcProofsExtra` globs.
-  if [ "$MODE" = full ]; then lake build BeamcProofs BeamcProofsExtra >/dev/null; fi
+  if [ "$MODE" = full ]; then lake build --rehash BeamcProofs BeamcProofsExtra >/dev/null; fi
   modules=(BeamcProofs $(cd "$HERE" && find BeamcProofs -name '*.lean' | sed 's/\.lean$//; s|/|.|g' | sort))
 elif [ "$MODE" = full ]; then
-  lake build "${modules[@]}" >/dev/null
+  lake build --rehash "${modules[@]}" >/dev/null
 fi
 mkdir -p .lake/audit
 # BSD mktemp (macOS) only substitutes trailing X's, so make a unique directory instead.
