@@ -336,4 +336,21 @@ theorem labelPos_of {mf : BeamcCore.Mach.mach.PhysMachFunction} {labels t0 t tf 
 theorem final_of_set {t : List Usize} {nl : Nat} {x : Usize} : ∀ l, l < nl → (t.set nl x)[l]? = t[l]? :=
   fun l hl => List.getElem?_set_ne (by omega)
 
+/-- **Both read a label at one op**, of the producer's own table (`produce_link_scan`). -/
+theorem labelPos_of_scan {mf : BeamcCore.Mach.mach.PhysMachFunction} {labels lp : alloc.vec.Vec Usize}
+    (hl : mach_verify.segprod.label_table (alloc.vec.Vec.deref mf.ops) (UScalar.cast .Usize mf.num_labels) = ok labels)
+    (S : BeamcProofs.CertCheck.SegprodTrace.ScanTab mf lp.val) :
+    ∀ (l : U32) (x : Usize), labels.val[l.val]? = some x → lp.val[l.val]? = some x := by
+  obtain ⟨nl, n1, t0, t, hnl, hn1, h0, hs, final⟩ := S
+  exact labelPos_of hl h0 hs hn1 hnl final
+
+/-- **No label the table has is `NONE`**: there are at most `num_labels`, a `u32`. -/
+theorem labelTable_small {mf : BeamcCore.Mach.mach.PhysMachFunction} {labels : alloc.vec.Vec Usize}
+    (hl : mach_verify.segprod.label_table (alloc.vec.Vec.deref mf.ops) (UScalar.cast .Usize mf.num_labels) = ok labels) :
+    labels.val.length ≤ opt_verify.seg.NONE.val := by
+  have e := u32_usize mf.num_labels
+  have h := (labelTable_table hl (by rw [e]; scalar_tac)).1
+  rw [h, e, none_val]
+  scalar_tac
+
 end BeamcProofs.RouteB.Checker.LabelTables

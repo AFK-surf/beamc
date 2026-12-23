@@ -1,0 +1,143 @@
+import BeamcProofs.RouteB.Checker.NtDefsStub
+import BeamcProofs.RouteB.Checker.CheckFollows
+import BeamcProofs.RouteB.Checker.FrameScan
+import BeamcProofs.RouteB.Checker.LabelTables
+import BeamcProofs.Top.CutCallProp
+
+/-!
+# The premises `nt` and `site` of `CallChecks.stackOk_of`, from an accepted CUT build (P4)
+
+`CutCallProp.CallProp` is what `cut_calls` accepting says of the program's calls. `NT` is the set of functions with
+their bit in its `nt`:
+
+* `ntSet_of`: `NT` is closed (`CallChecks.NtSet`), from `CallProp.closed`;
+* `site_of`: a call of a compiled function goes to a function of `NT` or has the check after it, from
+  `CallProp.checked`. The third way to pass, a builtin's answer returned as it is, is a thunk's.
+
+Named premises: `code`, `P`'s machine code is the program's; `free`, a function's index is no thunk id; `hbif`,
+`call_bif_direct`'s id is one; `chk`, an accepted `check_follows` is a `Ck` (`checkAt_of_follows`).
+-/
+
+open Aeneas Aeneas.Std Result
+
+namespace BeamcProofs.RouteB.Checker.NtOfCallProp
+
+open BeamcCore.CertCheck
+open BeamcProofs.RouteB.Checker.CallChecks
+open BeamcProofs.RouteB.Checker.CutWhole
+open BeamcProofs.RouteB.Checker.CheckFollows (check_of_follows)
+open BeamcProofs.RouteB.Checker.RetSiteOf (CheckAt)
+open BeamcProofs.Top.CutCallProp
+
+variable {World : Type} {P : WProg World} {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
+  {prog : BeamcCore.Mach.mach.PhysMachProgram} {nt : Slice Bool} {cret : Std.U8}
+
+/-- The functions with their bit in `nt`. -/
+def NtIn (nt : Slice Bool) (g : Nat) : Prop := nt.val[g]? = some true
+
+/-- `P`'s machine code is `prog`'s. -/
+def CodeOf (P : WProg World) (prog : BeamcCore.Mach.mach.PhysMachProgram) : Prop :=
+  ∀ g pc op, P.prog.opAt g pc = some op →
+    ∃ mf, prog.functions.val[g]? = some mf ∧ mf.ops.val[pc]? = some op
+
+/-- **`NT` is closed on the machine code.** -/
+theorem ntSet_of (C : CallProp low target prog nt cret) (code : CodeOf P prog)
+    (free : ∀ f, f < prog.functions.val.length → P.tbl.thunkOf f = none) : NtSet P (NtIn nt) := by
+  have callee : ∀ f : Std.U32, nt.val[f.val]? = some true → P.tbl.thunkOf f.val = none ∧ NtIn nt f.val :=
+    fun f h => ⟨free _ (C.ntLen ▸ (List.getElem?_eq_some_iff.mp h).1), h⟩
+  intro g hg pc op hop
+  obtain ⟨mf, hmf, ho⟩ := code g pc op hop
+  obtain ⟨h1, h2, h3, h4, h5⟩ := quietOp_inv (C.closed g mf hmf hg pc op ho)
+  cases op with
+  | CallFunc f n => exact callee f (h1 f n rfl)
+  | TailJmpFunc f => exact callee f (h2 f rfl)
+  | CallRt s n => rcases rtQuiet_inv (h3 s n rfl) with rfl | rfl | rfl | rfl | rfl <;> trivial
+  | CallInd r n => exact absurd rfl (h4 r n)
+  | TailJmpInd r => exact absurd rfl (h5 r)
+  | _ => trivial
+
+/-- **A call of a compiled function has its check, or its callee is in `NT`.** -/
+theorem site_of {Ck : Nat → Nat → Prop} (C : CallProp low target prog nt cret) (code : CodeOf P prog)
+    (hbif : ∀ f, mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok f → P.tbl.thunkOf f.val ≠ none)
+    (chk : ∀ g lf mf labels (k : Std.Usize) f n v, low.functions.val[g]? = some lf →
+      prog.functions.val[g]? = some mf →
+      mach_verify.segprod.label_table (alloc.vec.Vec.deref mf.ops) (UScalar.cast .Usize mf.num_labels) = ok labels →
+      mf.ops.val[k.val]? = some (.CallFunc f n) →
+      mach_verify.segprod.exc_value (.CallFunc f n) = ok (some v) →
+      mach_verify.segprod.check_follows (alloc.vec.Vec.deref mf.ops) (alloc.vec.Vec.deref labels)
+        (alloc.vec.Vec.len lf.ssa.blocks) cret mf.frame_size v k = ok true → Ck g (k.val + 1)) :
+    ∀ g pc f sf, P.prog.opAt g pc = some (.CallFunc f sf) → P.tbl.thunkOf f.val = none →
+      Ck g (pc + 1) ∨ NtIn nt f.val := by
+  intro g pc f sf hop ht
+  obtain ⟨mf, hmf, ho⟩ := code g pc _ hop
+  obtain ⟨lf, mf', labels, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
+  rw [hmf] at hmf'
+  cases hmf'
+  obtain ⟨k, rfl, hk⟩ := hall pc (List.getElem?_eq_some_iff.mp ho).1
+  rcases callFunc_inv hk (by rw [deref_val]; exact ho) with h | h | ⟨v, hv, h⟩
+  · exact .inr h
+  · obtain ⟨⟨f', n', ho', hb⟩, -⟩ := returnedAsIs_inv h
+    rw [deref_val, ho] at ho'
+    cases ho'
+    exact absurd ht (hbif _ hb)
+  · exact .inl (chk g lf mf labels k f sf v hlf hmf hlab ho hv h)
+
+/-! ## An accepted `check_follows` is a `CheckAt` -/
+
+theorem checkAt_of_follows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {labels : Slice Usize} {nb : Usize} {frame : U32} {q : Usize} {f n : U32} {v : U64}
+    (hop : mf.ops.val[q.val]? = some (.CallFunc f n))
+    (hv : mach_verify.segprod.exc_value (.CallFunc f n) = ok (some v))
+    (h : mach_verify.segprod.check_follows (alloc.vec.Vec.deref mf.ops) labels nb p.ri.cret frame v q = ok true)
+    (small : labels.val.length ≤ opt_verify.seg.NONE.val)
+    (cut : ∀ l : U32, nb.val ≤ l.val → mach_verify.segprod.cut_of p l = ok opt_verify.seg.NONE)
+    (pos : ∀ (l : U32) (x : Usize), labels.val[l.val]? = some x → p.label_pos.val[l.val]? = some x)
+    (fr : p.frame = if frame = 0#u32 then none else some frame) : ∃ l, CheckAt p mf q l := by
+  obtain ⟨l, hp, hj, imm, hc, hi, he⟩ := check_of_follows hop hv h small cut pos fr
+  exact ⟨l, hp, hj, imm, v, hc, hi, fun p' _ _ => he p'⟩
+
+/-- `cut_of` of a label past the blocks, from the producer's table (`produce_link_scan`). -/
+theorem cutOf_high {p : mach_verify.segprod.Prod} {nb : Usize}
+    (H : ∀ (l : Nat) (c : U32), nb.val ≤ l → p.cut_of.val[l]? = some c → c = opt_verify.seg.NONE) (l : U32)
+    (hl : nb.val ≤ l.val) : mach_verify.segprod.cut_of p l = ok opt_verify.seg.NONE := by
+  have hv : (UScalar.cast .Usize l : Usize).val = l.val :=
+    UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  unfold mach_verify.segprod.cut_of
+  simp only [lift, bind_ok]
+  split
+  · rename_i hlt
+    have hlt' : (UScalar.cast .Usize l : Usize).val < p.cut_of.val.length := by
+      simpa [alloc.vec.Vec.len] using hlt
+    have hg := List.getElem?_eq_getElem hlt'
+    rw [alloc.vec.Vec.index_slice_index]
+    unfold alloc.vec.Vec.index_usize
+    split
+    · rename_i h0
+      first
+        | (simp [hg] at h0; done)
+        | (simp at h0; omega)
+    · rename_i y hy
+      have hy' : p.cut_of.val[(UScalar.cast .Usize l : Usize).val]? = some y := by simpa using hy
+      rw [H _ y (by rw [hv]; exact hl) hy']
+  · rfl
+
+/-- **`checkAt_of_follows` on what `produce` accepting gives** (`SegprodTrace.produce_link_scan`): the label table is
+the scan's and the frame the first `FrameEnter`'s, no label past the blocks has a cut, and
+labels are fewer than `NONE`. So all four premises hold in a function `check_func_struct` accepts. -/
+theorem checkAt_of_scan {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {x : BeamcCore.MachVerify.mach_verify.cert.Fx} {labels : alloc.vec.Vec Usize} {nb q : Usize} {f n : U32} {v : U64}
+    (A : BeamcProofs.CertCheck.StructFacts.StructAcc target mf x)
+    (hl : mach_verify.segprod.label_table (alloc.vec.Vec.deref mf.ops) (UScalar.cast .Usize mf.num_labels) = ok labels)
+    (S : BeamcProofs.CertCheck.SegprodTrace.ScanTab mf p.label_pos.val)
+    (F : mach_verify.segprod.produce_loop2 mf.ops none 0#usize = ok p.frame)
+    (hop : mf.ops.val[q.val]? = some (.CallFunc f n))
+    (hv : mach_verify.segprod.exc_value (.CallFunc f n) = ok (some v))
+    (h : mach_verify.segprod.check_follows (alloc.vec.Vec.deref mf.ops) (alloc.vec.Vec.deref labels) nb p.ri.cret
+      mf.frame_size v q = ok true)
+    (H : ∀ (l : Nat) (c : U32), nb.val ≤ l → p.cut_of.val[l]? = some c → c = opt_verify.seg.NONE) :
+    ∃ l, CheckAt p mf q l :=
+  checkAt_of_follows hop hv h (by rw [deref_val]; exact LabelTables.labelTable_small hl) (cutOf_high H)
+    (fun l y hy => LabelTables.labelPos_of_scan hl S l y (by rwa [deref_val] at hy))
+    (FrameScan.frame_of_call A F hop)
+
+end BeamcProofs.RouteB.Checker.NtOfCallProp
