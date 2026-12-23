@@ -43,13 +43,14 @@ variable {World : Type}
 structure StartsAt {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi)
     (s0 : MachEv.State World) : Prop where
   st : R.T.st 0 = s0
-  cut : R.Cut 0
+  /-- At the entry cut; no path arrives there, so no empty step comes before it. -/
+  cut : R.Cut (0, 0)
 
 /-- `P` with other prophecies (the memories of a run's traversals). -/
 def withProph (P : WProg World)
     (cm : Nat → Nat → Aeneas.Std.Usize → Nat → Nat → Option Memory)
     (ma : Nat → Nat → Aeneas.Std.Usize → Nat → Option Memory)
-    (pw : Nat → Nat → Aeneas.Std.Usize → Nat → Option (BitVec 64)) : WProg World :=
+    (pw : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) : WProg World :=
   { P with cm := cm, ma := ma, pw := pw }
 
 /-- **A run of `P` as a run of `P` with other prophecies**: the same trajectory, boundaries, cut
@@ -97,7 +98,7 @@ theorem bootRun (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
   show WContract P R Stack (wc (.cut f e)) _ (0, 0)
   unfold WContract
   rw [dec_wc]
-  show f < P.nfun ∧ R.Cut 0 ∧ ∃ eC pin ks, CertCheck.CutWalk.CutContract (P.X f) eC pin e _ (R.T.st 0) ∧
+  show f < P.nfun ∧ R.Cut (0, 0) ∧ ∃ eC pin ks, CertCheck.CutWalk.CutContract (P.X f) eC pin e _ (R.T.st 0) ∧
     Stack ks _ (R.T.st 0)
   rw [hR.st]
   exact ⟨hf, hR.cut, eC, pin, [], hc, hst init boot⟩

@@ -332,9 +332,11 @@ theorem tgt_event_grow (bar : BarGrows) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Aren
     peel_bind h as i
     peel_bind h as ss
     peel_bind h as nres
-    peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩ with hl
+    change (Std.bind _ _) = _ at h
+    peel_bind h as prev
     change (Std.bind _ _) = _ at h
     peel_bind h as terms
     change (Std.bind _ _) = _ at h
@@ -345,15 +347,23 @@ theorem tgt_event_grow (bar : BarGrows) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Aren
     · generalize hr : (((opt_verify.VALID, none), ar2, st2, ps1, cur2) :
           (Std.U8 × Option opt_verify.seg.SegEnd) × BeamcCore.Opt.ssa_sym.sym.Arena ×
             certcheck_mach.MState × certcheck_mach.path_check.P × certcheck_mach.Cursor) = rr at h
+      peel_bind h
+      peel_bind h
       peel_bind h as b1
-      peel_bind h as ⟨st2', l1⟩
-      peel_bind h as v9
-      ok_inj h
-      subst h
-      obtain rfl : ar2 = ar3 := (Prod.mk.inj (Prod.mk.inj hr).2).1
-      subst hb
-      have g := grow_trans (tgt_event_loop1_grow (st := st) hl) (bar _ _ _ _ _ _ _ _ _ _ hf)
-      exact ⟨g.1, g.2⟩
+      have fin : ar2 = ar3 → Grow (ar, st) (ar2, st2) := by
+        intro e; subst e
+        subst hb
+        have g := grow_trans (tgt_event_loop1_grow (st := st) hl) (bar _ _ _ _ _ _ _ _ _ _ hf)
+        exact ⟨g.1, g.2⟩
+      change (ite _ _ _) = _ at h
+      rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h
+        ok_inj h; subst h
+        exact fin (Prod.mk.inj (Prod.mk.inj hr).2).1
+      · peel_bind h; peel_bind h; peel_bind h; peel_bind h
+        ok_inj h; subst h
+        exact fin (Prod.mk.inj (Prod.mk.inj hr).2).1
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>
@@ -370,13 +380,16 @@ theorem tgt_event_grow (bar : BarGrows) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Aren
       (ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ⟨List.prefix_refl _, id⟩)
   | Gc _ =>
     try simp only at h
+    peel_bind h
+    peel_bind h
     peel_bind h as l
     peel_bind h as b
-    rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
-    · peel_bind h as v
-      ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
+    peel_bind h as v
+    peel_bind h as i
+    peel_bind h as prev
+    peel_bind h as now
+    peel_bind h as v1
+    ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
   | End _ e => simp only at h; ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
   | Bad x => simp only at h; ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h; exact ⟨List.prefix_refl _, id⟩
 

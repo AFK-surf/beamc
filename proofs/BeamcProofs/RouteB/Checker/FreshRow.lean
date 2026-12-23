@@ -46,9 +46,9 @@ def FreshEffect (T : Arena) (E : WEnv) (V : BeamcProofs.SsaSym.Env) : Prop :=
 
 /-- **The `Fresh` row from the effect correspondence.** -/
 theorem rowSem_fresh_of {T : Arena} {E : WEnv} {V : BeamcProofs.SsaSym.Env} {ρ : Nat → BitVec 64}
-    (hp : PathVal (wArena T) E ρ) (h : FreshEffect T E V) {lits : certcheck_word.Lits} {epoch : U32} :
-    @RowSem T E V ρ lits epoch IsFresh := by
-  intro ar memo top r ar' n hn hP hrow _ _ _
+    (hp : PathVal (wArena T) E ρ) (h : FreshEffect T E V) {lits : certcheck_word.Lits} {alive : Slice U32} {epoch : U32} :
+    @RowSem T E V ρ lits alive epoch IsFresh := by
+  intro ar memo top r ar' n hn hP hrow hr _ _
   cases n <;> simp only [IsFresh] at hP
   rename_i k
   unfold certcheck_word.row at hrow
@@ -56,7 +56,13 @@ theorem rowSem_fresh_of {T : Arena} {E : WEnv} {V : BeamcProofs.SsaSym.Env} {ρ 
   have hn' := BeamcProofs.CertCheck.ArenaOk.get_ok hn1
   rw [hn] at hn'
   cases hn'
-  dsimp only at hrow; ok_inj hrow; obtain ⟨rfl, rfl⟩ := hrow
+  dsimp only at hrow
+  obtain ⟨i, hi, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+  ok_inj hrow; obtain ⟨rfl, rfl⟩ := hrow
+  rcases alive_leaf_cases hi with e | e
+  swap
+  · exact absurd e hr
+  subst i
   intro hg _ v hv
   have hT : T.nodes.val[top.val]? = some (.Fresh k) := prefix_get hg.1 hn
   have hw : (wArena T)[top.val]? = some (.Fresh k) := by rw [wArena_get, hT]; rfl
@@ -70,7 +76,8 @@ has no `Fresh` meanings at all, `V.fresh = fun _ => none` (`SsaSym.Env.fresh`'s 
 every key, not only the arena's: the target's `Fresh` keys are `ar.fresh()` counters, and a `V` that
 gave meanings to some numeric keys (the SSA → SSA checker's `Role::G` outputs) could collide with them
 (reviewer B P2 on #1997). The cut route needs none: its source values, paired barrier results
-included, are `Val u` (meaning `V.val u`). -/
+included, are `Val u` (meaning `V.val u`), and the result of a tail BIF, a `Fresh` node, is known by its pinned
+word instead (`CutInv.SrcLeft`, `LeftWord`). -/
 def SrcFreshNone (V : BeamcProofs.SsaSym.Env) : Prop :=
   ∀ n, V.fresh n = none
 
@@ -84,16 +91,16 @@ theorem freshEffect_of_srcFreshNone {T : Arena} {E : WEnv} {V : BeamcProofs.SsaS
 /-- **`WexpandSideAt`'s `Fresh` row on a run of the cut route.** -/
 theorem rowSem_fresh_of_run {T : Arena} {E : WEnv} {V : BeamcProofs.SsaSym.Env}
     {ρ : Nat → BitVec 64} (hp : PathVal (wArena T) E ρ) (h : SrcFreshNone V)
-    {lits : certcheck_word.Lits} {epoch : U32} : @RowSem T E V ρ lits epoch IsFresh :=
+    {lits : certcheck_word.Lits} {alive : Slice U32} {epoch : U32} : @RowSem T E V ρ lits alive epoch IsFresh :=
   rowSem_fresh_of hp (freshEffect_of_srcFreshNone h)
 
 /-- **A run's `WexpandSideAt` from its other three side facts** (WEXPAND-SIDE-AT): on the cut route
 the `Fresh` row is `rowSem_fresh_of_run`, so only LITC, LOAD and NOOVF stay owed. -/
 theorem wexpandSideAt_of_run {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
-    {E : WEnv} {ρ : Nat → BitVec 64} {T : Arena} {lits : certcheck_word.Lits} {ep : U32}
+    {E : WEnv} {ρ : Nat → BitVec 64} {T : Arena} {lits : certcheck_word.Lits} {alive : Slice U32} {ep : U32}
     (hp : PathVal (wArena T) E ρ) (h : SrcFreshNone V)
-    (litc : @RowSem T E V ρ lits ep IsLitC) (load : @RowSem T E V ρ lits ep IsLoadOp)
-    (novf : @NoOvfSem T E ρ lits) : WexpandSideAt f V E ρ T lits ep :=
+    (litc : @RowSem T E V ρ lits alive ep IsLitC) (load : @RowSem T E V ρ lits alive ep IsLoadOp)
+    (novf : @NoOvfSem T E ρ lits) : WexpandSideAt f V E ρ T lits alive ep :=
   ⟨litc, rowSem_fresh_of_run hp h, load, novf⟩
 
 end BeamcProofs.RouteB.Cut.Wexpand

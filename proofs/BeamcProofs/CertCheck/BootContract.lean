@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.VnLane
 import BeamcProofs.CertCheck.BootSrc
 import BeamcProofs.CertCheck.CutStartOb
 
@@ -114,7 +115,8 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
     (hrg : ∀ ar0 work work1 ar st env rd lits,
       StartRun X.f X.cert X.abi X.bifs c ar0 work work1 ar st env rd lits → Walk.Facts ar →
       ∃ Zn, Region.RegionFacts Zn (runE X σs σt ps pin.view w entryCsr pin.sp pin.ctx ar)
-        (runρ X σs σt ps pin.view w entryCsr pin.sp pin.ctx ar) st)
+        (runρ X σs σt ps pin.view w entryCsr pin.sp pin.ctx ar) st ∧
+        BeamcProofs.CertCheck.ZonesIn.ZonesAt X.arch X.mabi X.prog σt Zn)
     (hcb : cutBlock X c = 0)
     (hcr : BeamcProofs.SsaSym.Ext.ConstRegs X.f
       (bootEs σs.frame.regs X.entry X.link.literal X.names.names) X.entry σs.frame.regs (0, 0))
@@ -128,11 +130,12 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
       ∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Es : Env) (Ew : WEnv) (ρ : Nat → BitVec 64)
         (φ : Nat → FlagState),
         CohAtE Zn (Reads.ofState σt.m) lits (ar, st) Ew ρ φ ∧
+        BeamcProofs.CertCheck.ZonesIn.ZonesAt X.arch X.mabi X.prog σt Zn ∧
         (∀ ps : certcheck_mach.path_check.P, ps.env = env → ps.readable = rd →
           BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena ar) Es X.f X.entry ps
             σs.frame.regs (cutBlock X c, 0)) ∧
         EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
-        ValLink ar ar Ew Es ∧ Ew.csr = (fun i => some (entryCsr i)) ∧
+        (ValLink ar ar Ew Es ∧ BeamcProofs.CertCheck.VnLane.VnLane Ew.valNode) ∧ Ew.csr = (fun i => some (entryCsr i)) ∧
         Ew.spEntry = pin.sp ∧ Ew.ctx = pin.ctx ∧ Ew.view = pin.view ∧
         (∀ i, Ew.live i → i < ar.nodes.val.length) ∧
         (∀ i, ar.nodes.val.length ≤ i → Ew.valNode i = none) ∧
@@ -152,7 +155,7 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
   let ρ0 : Nat → BitVec 64 := fun _ => 0
   let φ0 : Nat → FlagState := fun _ => (none, none)
   let d := R.reg X.abi.heap_reg.val
-  obtain ⟨Zn, hz⟩ := hrg ar0 work work1 ar st env rd lits hsr fa
+  obtain ⟨Zn, hz, hzi⟩ := hrg ar0 work work1 ar st env rd lits hsr fa
   have coh := boot_cohAtE_entry (Zn := Zn) (R := R) (E := E) (ρ := ρ0) (φ := φ0) (w := w) (d := d)
     (flv := φ0) (vn := vn) es fa bootE_opqFree rfl (vnOf_hP hP) hw hwc
     (fun k hk => by show some (entryCsr k) = some (R.reg k); rw [hcsr k hk]) rfl rfl hz
@@ -166,7 +169,8 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
       have hv := Classical.choose_spec h
       exact hty _ t x (by rw [hv]; exact ht) hx
     · cases hx
-  refine ⟨Zn, Es, _, _, _, coh, ?_, htyp, rfl, rfl, boot_valLink (by rfl), Eb_csr rfl, rfl, rfl, rfl, ?_, ?_,
+  refine ⟨Zn, Es, _, _, _, coh, hzi, ?_, htyp, rfl, rfl, ⟨boot_valLink (by rfl),
+      BeamcProofs.CertCheck.VnLane.vnLane_boot (BeamcProofs.CertCheck.VnLane.vnLane_vnOf htyp)⟩, Eb_csr rfl, rfl, rfl, rfl, ?_, ?_,
     ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
   · intro p he _
     rw [hcb]
@@ -190,26 +194,28 @@ theorem boot_contract {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} 
       σt.func = X.func ∧ σt.m.pc = cutPc X c)
     (hsafe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs)
     (hview : pin.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt))
+    (hpctx : pin.ctx = σt.proc.ctxAddr)
     (hrun : ∀ ar0 work work1 ar st env rd lits,
       StartRun X.f X.cert X.abi X.bifs c ar0 work work1 ar st env rd lits → Walk.Facts ar →
       ∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Es : Env) (Ew : WEnv) (ρ : Nat → BitVec 64)
         (φ : Nat → FlagState),
         CohAtE Zn (Reads.ofState σt.m) lits (ar, st) Ew ρ φ ∧
+        BeamcProofs.CertCheck.ZonesIn.ZonesAt X.arch X.mabi X.prog σt Zn ∧
         (∀ ps : certcheck_mach.path_check.P, ps.env = env → ps.readable = rd →
           BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena ar) Es X.f X.entry ps
             σs.frame.regs (cutBlock X c, 0)) ∧
         EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
-        ValLink ar ar Ew Es ∧ Ew.csr = (fun i => some (entryCsr i)) ∧
+        (ValLink ar ar Ew Es ∧ BeamcProofs.CertCheck.VnLane.VnLane Ew.valNode) ∧ Ew.csr = (fun i => some (entryCsr i)) ∧
         Ew.spEntry = pin.sp ∧ Ew.ctx = pin.ctx ∧ Ew.view = pin.view ∧
         (∀ i, Ew.live i → i < ar.nodes.val.length) ∧
         (∀ i, ar.nodes.val.length ≤ i → Ew.valNode i = none) ∧
         X.syms.Of Ew) :
     CutContract X entryCsr pin c σs σt := by
   obtain ⟨hm, hp, hf, ht⟩ := hpos
-  refine ⟨hc, hm, by rw [hcb]; exact hp, hf, ht, by rw [hcb]; exact Relation.ReflTransGen.refl, hsafe, hview,
+  refine ⟨hc, hm, by rw [hcb]; exact hp, hf, ht, by rw [hcb]; exact Relation.ReflTransGen.refl, hsafe, hview, hpctx,
     fun ar0 work work1 ar st env rd lits hsr fa => ?_⟩
-  obtain ⟨Zn, Es, Ew, ρ, φ, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13⟩ :=
+  obtain ⟨Zn, Es, Ew, ρ, φ, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ :=
     hrun ar0 work work1 ar st env rd lits hsr fa
-  exact ⟨Zn, Es, Ew, ρ, φ, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13⟩
+  exact ⟨Zn, Es, Ew, ρ, φ, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩
 
 end BeamcProofs.CertCheck.BootContract

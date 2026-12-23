@@ -328,48 +328,75 @@ def CohAt (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (hv : BeamcProof
 def Frame (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) (E : WEnv) : Prop :=
   E.csr = (fun k => some (entryCsr k)) ∧ E.spEntry = sp ∧ E.ctx = ctx
 
-/-- The fields an environment step keeps: `spEntry`, `ctx`, every known CSR word, the run's
-constants (`KeepsSyms`)
-(`Extend.Keeps`, `Extend.Ex`, `Collect.EnvAgree` each give it). -/
-def FrameAgree (E E' : WEnv) : Prop :=
+/-- The words of an environment that every change of it on a path keeps, a new epoch's too: `spEntry`,
+`ctx`, every known CSR word, the run's constants (`KeepsSyms`). -/
+def WordAgree (E E' : WEnv) : Prop :=
   E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧ (∀ k w, E.csr k = some w → E'.csr k = some w) ∧
     BeamcProofs.CertCheck.Extend.KeepsSyms E E'
 
-theorem FrameAgree.refl (E : WEnv) : FrameAgree E E :=
+/-- What an environment step inside an epoch keeps: the words (`WordAgree`), the heap view, the epoch
+and its memory; and the live value nodes only grow (`Extend.Keeps`, `Extend.Ex`). What opens an epoch
+(a collection, a barrier, `B_BIFCMP`) goes from one predicate to the next instead (`cohAtP_*`'s
+`P` and `P'`). -/
+def FrameAgree (E E' : WEnv) : Prop :=
+  WordAgree E E' ∧ E'.view = E.view ∧ E'.epoch = E.epoch ∧ E'.memAt = E.memAt ∧
+    ∀ i, E.live i → E'.live i
+
+theorem WordAgree.refl (E : WEnv) : WordAgree E E :=
   ⟨rfl, rfl, fun _ _ h => h, BeamcProofs.CertCheck.Extend.KeepsSyms.refl E⟩
 
-theorem FrameAgree.trans {E E' E'' : WEnv} (h1 : FrameAgree E E') (h2 : FrameAgree E' E'') :
-    FrameAgree E E'' :=
+theorem WordAgree.trans {E E' E'' : WEnv} (h1 : WordAgree E E') (h2 : WordAgree E' E'') :
+    WordAgree E E'' :=
   ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, fun k w h => h2.2.2.1 k w (h1.2.2.1 k w h),
     h1.2.2.2.trans h2.2.2.2⟩
 
-theorem FrameAgree.of_keeps {E E' : WEnv} (h : BeamcProofs.CertCheck.Extend.Keeps E E') :
-    FrameAgree E E' :=
-  ⟨h.2.2.1, h.2.2.2.1, h.2.2.2.2⟩
-
-/-- An extension (`Extend.Ex`) keeps the frame fields. -/
-theorem FrameAgree.ex {E : WEnv} {A : WArena} {n0 : Nat} {ρ : Nat → BitVec 64}
+/-- An extension (`Extend.Ex`) keeps the words. -/
+theorem WordAgree.ex {E : WEnv} {A : WArena} {n0 : Nat} {ρ : Nat → BitVec 64}
     {φ : Nat → FlagState} {fv : Nat → BitVec 64} {flv : Nat → FlagState} :
-    FrameAgree E (BeamcProofs.CertCheck.Extend.Ex A n0 E ρ φ fv flv) :=
+    WordAgree E (BeamcProofs.CertCheck.Extend.Ex A n0 E ρ φ fv flv) :=
   ⟨rfl, rfl, fun k w h => by
     show some ((E.csr k).getD 0) = some w
     rw [h]; rfl, BeamcProofs.CertCheck.Extend.keepsSyms_Ex A n0 E ρ φ fv flv⟩
 
+theorem FrameAgree.refl (E : WEnv) : FrameAgree E E :=
+  ⟨WordAgree.refl E, rfl, rfl, rfl, fun _ h => h⟩
+
+theorem FrameAgree.trans {E E' E'' : WEnv} (h1 : FrameAgree E E') (h2 : FrameAgree E' E'') :
+    FrameAgree E E'' :=
+  ⟨h1.1.trans h2.1, h2.2.1.trans h1.2.1, h2.2.2.1.trans h1.2.2.1, h2.2.2.2.1.trans h1.2.2.2.1,
+    fun i h => h2.2.2.2.2 i (h1.2.2.2.2 i h)⟩
+
+theorem FrameAgree.of_keeps {E E' : WEnv} (h : BeamcProofs.CertCheck.Extend.Keeps E E')
+    (hm : E'.memAt = E.memAt) (hl : ∀ i, E.live i → E'.live i) : FrameAgree E E' :=
+  ⟨⟨h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1⟩, h.2.1, h.2.2.2.2.2.2, hm, hl⟩
+
+/-- An extension (`Extend.Ex`) is a step inside an epoch. -/
+theorem FrameAgree.ex {E : WEnv} {A : WArena} {n0 : Nat} {ρ : Nat → BitVec 64}
+    {φ : Nat → FlagState} {fv : Nat → BitVec 64} {flv : Nat → FlagState} :
+    FrameAgree E (BeamcProofs.CertCheck.Extend.Ex A n0 E ρ φ fv flv) :=
+  ⟨.ex, rfl, rfl, rfl, fun _ h => Or.inl h⟩
+
+/-- A predicate on environments that reads only their words (`WordAgree`): a new epoch keeps it. -/
+def WordStable (P : WEnv → Prop) : Prop := ∀ E E', WordAgree E E' → P E → P E'
+
 /-- A predicate on environments kept by every step's environment change (`FrameAgree`). -/
 def FrameStable (P : WEnv → Prop) : Prop := ∀ E E', FrameAgree E E' → P E → P E'
+
+theorem WordStable.frame {P : WEnv → Prop} (h : WordStable P) : FrameStable P :=
+  fun E E' a => h E E' a.1
+
+theorem wordStable_true : WordStable (fun _ => True) := fun _ _ _ _ => trivial
 
 theorem frameStable_true : FrameStable (fun _ => True) := fun _ _ _ _ => trivial
 
 /-- `Frame` is kept: every entry CSR word is known, so a kept known word is the same word. -/
-theorem frameStable_frame (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) :
-    FrameStable (Frame entryCsr sp ctx) := fun E E' h f =>
+theorem wordStable_frame (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) :
+    WordStable (Frame entryCsr sp ctx) := fun E E' h f =>
   ⟨funext fun k => h.2.2.1 k _ (by rw [f.1]), h.1.trans f.2.1, h.2.1.trans f.2.2⟩
 
 /-- **The run's constants fixed** (EFF-ENV-FIXED): the words `Coh` leaves free that a step's writes
 read, each the run's own: the comparison's function (the runtime's, TERMCMP-ENV-WORD), the
-uninterpreted operations, `xret`, and every literal, entry and descriptor word. Three more leaves a
-machine tree may hold are not fixed here: `CallRet`, `CallExc`, and a `Fresh` a register write reads.
-`check_segment` does not refuse them; the producer (`segprod.rs`) writes none. -/
+uninterpreted operations, `xret`, and every literal, entry and descriptor word. -/
 structure Syms where
   termCmpWord : BitVec 64 → BeamcProofs.Sim.Memory → BitVec 64 → BitVec 64 → BitVec 64
   opaqueOp : Nat → BitVec 64 → BitVec 64 → Option (BitVec 64)
@@ -385,7 +412,7 @@ def Syms.Of (Y : Syms) (E : WEnv) : Prop :=
     E.primDesc = fun n => some (Y.primDesc n)
 
 /-- The constants are kept: every word is known, so a kept known word is the same word. -/
-theorem frameStable_syms (Y : Syms) : FrameStable Y.Of := fun E E' h f => by
+theorem wordStable_syms (Y : Syms) : WordStable Y.Of := fun E E' h f => by
   obtain ⟨-, -, -, k1, k2, k3, k4, k5, k6⟩ := h
   obtain ⟨f1, f2, f3, f4, f5, f6⟩ := f
   exact ⟨k1.trans f1, k2.trans f2, k3.trans f3, funext fun n => k4 n _ (by rw [f4]),
@@ -399,9 +426,12 @@ theorem FrameStable.and {P Q : WEnv → Prop} (hP : FrameStable P) (hQ : FrameSt
 def WalkEnv (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) (Y : Syms) (E : WEnv) : Prop :=
   Frame entryCsr sp ctx E ∧ Y.Of E
 
+theorem wordStable_walkEnv (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) (Y : Syms) :
+    WordStable (WalkEnv entryCsr sp ctx Y) := fun E E' h p =>
+  ⟨wordStable_frame entryCsr sp ctx E E' h p.1, wordStable_syms Y E E' h p.2⟩
+
 theorem frameStable_walkEnv (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) (Y : Syms) :
-    FrameStable (WalkEnv entryCsr sp ctx Y) :=
-  (frameStable_frame entryCsr sp ctx).and (frameStable_syms Y)
+    FrameStable (WalkEnv entryCsr sp ctx Y) := (wordStable_walkEnv entryCsr sp ctx Y).frame
 
 /-- **`CohAt` with a predicate `P` on its environment**: the steps keep `P` when it is
 `FrameStable` (`cohAtP_*`), so one proof serves `CohAt` (`P := True`) and `CohAtW`. -/
@@ -552,7 +582,7 @@ theorem cohAtP_substR {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) {ar a
     fun p hp => lt_of_lt_of_le (lb p hp) ss.1.1.1.length_le, E', ρ', φ', hc', opq', cv'.monoL hl,
     lt.extend lb ρold, fun p hp => ((ll p hp).mono ss.1.1).monoL hl, hvw ▸ vw, hci ci,
     hcm.trans ecm, hma.trans ema, hkp.1.trans evn, pn.mono ss.1.1.1.length_le ρold, fun hr T g no sm wf mt y hy hv => hl y (rr hr T g no sm wf mt y hy hv),
-    hP _ _ (FrameAgree.of_keeps hkp) hp⟩
+    hP _ _ (FrameAgree.of_keeps hkp hma hl) hp⟩
 
 /-- **A substitution keeps `CohAt`** (given the facts of the arena it ends in). -/
 theorem cohAt_substR (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
@@ -597,7 +627,7 @@ theorem cohAtP_subst {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) {ar ar
     fun p hp => lt_of_lt_of_le (lb p hp) ss.1.1.1.length_le, E', ρ', φ', hc', opq', cv'.monoL hl,
     lt.extend lb ρold, fun p hp => ((ll p hp).mono ss.1.1).monoL hl, hvw ▸ vw, hci ci,
     hcm.trans ecm, hma.trans ema, hkp.1.trans evn, pn.mono ss.1.1.1.length_le ρold,
-    hP _ _ (FrameAgree.of_keeps hkp) hp⟩
+    hP _ _ (FrameAgree.of_keeps hkp hma hl) hp⟩
 
 /-- **`resolve_all` keeps `CohAt`**: each argument is a substitution. -/
 theorem cohAt_resolveAll (R : Reads) {ar : Arena} {st : MState} {xs : Slice U32}
@@ -693,7 +723,7 @@ theorem cohAtP_write {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) {ar
       (fun k hk an wd hl => (mta k hk an wd hl).1)).monoL hl,
     lt.extend lb ρold, fun p hp => ((ll p hp).mono g).monoL hl, hvw ▸ vw,
     BeamcProofs.CertCheck.TermCmpCoh.cmpInv_extend wf (wArena_prefix g.1) (by simp [wArena]) ci,
-    ecm, hma.trans ema, hkp.1.trans evn, pn.mono g.1.length_le ρold, hP _ _ (FrameAgree.of_keeps hkp) hp⟩
+    ecm, hma.trans ema, hkp.1.trans evn, pn.mono g.1.length_le ρold, hP _ _ (FrameAgree.of_keeps hkp hma hl) hp⟩
 
 /-- **An accepted `apply_writes` (a machine step) keeps `CohAt`**, the step's `StepEffect` given
 for every coherent environment (P1 12-14 23:40). -/
@@ -767,14 +797,20 @@ theorem branchFacts_shape {ar ar' : Arena} {st st' : MState} {c : U32} {taken : 
         dsimp only at h
         obtain ⟨⟨w, off⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         change (if off = (-2)#i64 then _ else _) = ok (ar', st') at h
-        split at h
-        · obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-          split at h
-          · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-            obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-            obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-            obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-            exact fin st.tags v h
+        rcases ite_eq_iff.mp h with ⟨-, h⟩ | ⟨-, h⟩
+        · rcases ite_eq_iff.mp h with ⟨-, h⟩ | ⟨-, h⟩
+          · obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            rcases ite_eq_iff.mp h with ⟨-, h⟩ | ⟨-, h⟩
+            · try dsimp only at h
+              obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              rcases ite_eq_iff.mp h with ⟨-, h⟩ | ⟨-, h⟩
+              · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                exact fin st.tags v h
+              · exact triv h
+            · exact triv h
           · exact triv h
         · exact triv h
       all_goals exact triv h

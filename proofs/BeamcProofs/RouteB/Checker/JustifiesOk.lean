@@ -24,6 +24,8 @@ open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Checker.JustifiesFrame (GTW FrW wordGrow_justifies gtw_derive_decision)
 open BeamcProofs.SsaSym.Ext (absArena)
 
+variable {S : Nat → Prop}
+
 /-- `KidsIn` holds of every prefix (LV 12-19 02:00: `Fin` downward closed). -/
 theorem KidsIn.of_prefix {a a' : BeamcCore.Opt.ssa_sym.sym.Arena} (pre : a.nodes.val <+: a'.nodes.val)
     (k : KidsIn a') : KidsIn a := by
@@ -77,7 +79,7 @@ theorem justOk_of
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
     {px : BeamcCore.Opt.certfmt.PathExt} {d : BeamcCore.Opt.certfmt.Decision} {node : Std.U32} {holds b : Bool} {w w' : Std.U64}
     (h : certcheck_mach.path_check.justifies ar ps px d node holds w = ok (b, ar', w'))
-    (kids : KidsIn ar') (wf : ArenaWF ar') (hok : Ok f V ar ps) : Ok f V ar' ps := by
+    (kids : KidsIn ar') (wf : ArenaWF ar') (hok : Ok S f V ar ps) : Ok S f V ar' ps := by
   have fr : FrW ar ar' := wordGrow_justifies gtw_derive_decision h
   exact Ok.growWords ⟨fr.1.1, fr.2⟩ kids wf hok
 
@@ -86,7 +88,7 @@ theorem justOk_forall
     {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env} :
     ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
-      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' → Ok f V ar ps → Ok f V ar' ps :=
+      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' → Ok S f V ar ps → Ok S f V ar' ps :=
   fun _ _ _ _ _ _ _ _ _ h _ fin o => justOk_of h fin.1 fin.2 o
 
 /-- The `jframe` hypothesis of `okStep_src` and its siblings, unchanged in shape: the accepted

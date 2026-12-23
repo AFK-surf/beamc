@@ -4,6 +4,7 @@ import BeamcProofs.RouteB.Checker.Walk
 import BeamcProofs.SsaSym.SrcWalk
 import BeamcProofs.Sim.MachEv
 import BeamcProofs.CertCheck.MachSyms
+import BeamcProofs.CertCheck.ZonesIn
 
 /-! # The cut contract (rule 11, LV; rule 12 `start_sound` is stated against it, G7)
 
@@ -32,6 +33,12 @@ asks for them back at the return. The `Checked` instance of an activation is tak
 `entryCsr`. -/
 
 open Aeneas Aeneas.Std Result
+
+/-- **The value map's lane tag is its value's** (UNBOXED-LANE, P1): `ValLink` fixes the value a node means,
+not the lane tag beside it. -/
+def BeamcProofs.CertCheck.VnLane.VnLane
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) : Prop :=
+  ∀ i t v, vn i = some (t, v) → t = BeamcProofs.SsaSym.valLane v
 
 namespace BeamcProofs.CertCheck.CutWalk
 
@@ -69,13 +76,15 @@ def StartRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : BeamcCore.Opt.certfmt.C
     certcheck_mach.MState.new = ok st0 ∧
     certcheck_mach.path_check.unboxed_lanes f = ok vub ∧
     certcheck_mach.csr_home_nodes ar0 (alloc.vec.Vec.deref abi.csr_slots) = ok (homes, ar1) ∧
-    certcheck_mach.path_check.path_loop0 ar1 f work cert.contracts.val[c]
+    (∃ (alive0 : alloc.vec.Vec Std.U32) (arA : BeamcCore.Opt.ssa_sym.sym.Arena),
+      certcheck_mach.path_check.start_alive ar1 f cert.contracts.val[c] = ok (alive0, arA) ∧
+      certcheck_mach.path_check.path_loop0 arA f work cert.contracts.val[c]
         { st0 with stack_lo := abi.stack_lo, stack_hi := abi.stack_hi, unboxed := vub,
                    heap_reg := abi.heap_reg, csr_homes := homes }
-        opt_verify.VALID 0#usize =
+        alive0 opt_verify.VALID 0#usize =
       Result.ok (ar2, work1, cert.contracts.val[c].copies, cert.contracts.val[c].claims,
         cert.contracts.val[c].pending, cert.contracts.val[c].avail, cert.contracts.val[c].live,
-        cert.contracts.val[c].mach, cert.contracts.val[c].mach_locs, st1, opt_verify.VALID) ∧
+        cert.contracts.val[c].mach, cert.contracts.val[c].mach_locs, st1, opt_verify.VALID)) ∧
     (if abi.heap_reg != ssa_sym.sym.NONE then
         (do let (_, a, s) ← certcheck_mach.reg_get ar2
               { st1 with mem_facts := alloc.vec.Vec.len st1.mem } abi.heap_reg
@@ -151,7 +160,7 @@ structure CutCtx (World : Type) where
   mabi : BeamcProofs.Sim.MachEv.Abi
   /-- **The literal table's link addresses** (BOOT-LITERAL, lead 12-19 00:48): `litAddr n` is the
   word `LeaSym r (.Literal n)` puts in `r`, the linked data address of literal `n`'s symbol (B3's
-  `Top/LitValue.litAddr link prog n` at the composition; a bare function here so `CertCheck/` does
+  `Top.General.litAddr st dataAddr n` (`Top/LitAddr.lean`) at the composition; a bare function here so `CertCheck/` does
   not import `Top/`). It agrees with the function's machine constants (`LinkOk.lit`), which the boot
   environment's `literal` is (`CutCtx.syms`, `bootE`). -/
   litAddr : Nat → Option (BitVec 64)
@@ -181,11 +190,29 @@ theorem CutCtx.LinkOk.literal {X : CutCtx World} (h : X.LinkOk) {E : WEnv} (hE :
     (BeamcProofs.CertCheck.MachSyms.ofNat32 n.val))) = _
   rw [BeamcProofs.CertCheck.MachSyms.ofNat32_val, h.lit n a ha]
 
-/-- The src block of cut `c` (`cuts[c].1` is its tgt position). -/
+/-- **The linked literals**: those the image has an address for (`EnvSide`'s `S`, `Ok`'s first
+argument). -/
+def CutCtx.linked (X : CutCtx World) (n : Nat) : Prop := (X.litAddr n).isSome = true
+
+/-- The src block of cut `c` (`cuts[c].1` is its label in the machine code, `CutCert.cuts`' g block). -/
 def cutBlock (X : CutCtx World) (c : Nat) : Nat := ((X.cert.cut.cuts.val[c]?).map (·.2.val)).getD 0
 
-/-- The tgt position of cut `c`. -/
-def cutPc (X : CutCtx World) (c : Nat) : Nat := ((X.cert.cut.cuts.val[c]?).map (·.1.val)).getD 0
+/-- The position of label `l` in `ops`: its last `Label` op's (`segprod.rs` `produce`'s `label_pos`). -/
+def labelIx (ops : List beamc_core.mach.MachOp) (l : Nat) : Option Nat :=
+  (List.range ops.length).reverse.find? fun i =>
+    match ops[i]? with
+    | some (.Label x) => decide (x.val = l)
+    | _ => false
+
+/-- **The op a cut label `l` starts at** (`produce`'s `starts`; P4, 12-22: a cut's first component is a label, not
+a position): op 0 for the entry (`0`), else the label's op; the id past every label is block 0's own label, after
+the prologue. -/
+def labelStart (ops : List beamc_core.mach.MachOp) (l : Nat) : Nat :=
+  if l = 0 then 0 else ((labelIx ops l).orElse fun _ => labelIx ops 0).getD 0
+
+/-- The tgt position of cut `c` in the function's compiled code. -/
+def cutPc (X : CutCtx World) (c : Nat) : Nat :=
+  labelStart ((X.prog.funcs[X.func]?).getD []) (((X.cert.cut.cuts.val[c]?).map (·.1.val)).getD 0)
 
 /-- **The activation's entry pins** (P3 12-16 00:45): the entry stack pointer, the `ctx` word and
 the heap view the walk's valuation fixes at the cut, as `entryCsr` for the CSRs. Downstream: E2's
@@ -208,6 +235,8 @@ def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
   -- the pinned heap view is below `σt`'s (VIEW-PIN): a value's representation read through it
   -- stays readable in `σt`
   pin.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) ∧
+  -- the pinned `ctx` word is the machine's
+  pin.ctx = σt.proc.ctxAddr ∧
   -- every preamble run starts a coherent walk on both sides
   ∀ ar0 work work1 ar st env rd lits,
     StartRun X.f X.cert X.abi X.bifs c ar0 work work1 ar st env rd lits →
@@ -215,11 +244,13 @@ def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
     ∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Es : Env) (Ew : WEnv) (ρ : Nat → BitVec 64)
       (φ : Nat → FlagState),
       CohAtE Zn (Reads.ofState σt.m) lits (ar, st) Ew ρ φ ∧
+      -- the walk's zones are the machine's, the heap zone with every word its view reads
+      BeamcProofs.CertCheck.ZonesIn.ZonesAt X.arch X.mabi X.prog σt Zn ∧
       (∀ ps : certcheck_mach.path_check.P, ps.env = env → ps.readable = rd →
         BeamcProofs.SsaSym.Ext.EnvDenote (absArena ar) Es X.f X.entry ps σs.frame.regs
           (cutBlock X c, 0)) ∧
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
-      ValLink ar ar Ew Es ∧ Ew.csr = (fun i => some (entryCsr i)) ∧
+      (ValLink ar ar Ew Es ∧ BeamcProofs.CertCheck.VnLane.VnLane Ew.valNode) ∧ Ew.csr = (fun i => some (entryCsr i)) ∧
       Ew.spEntry = pin.sp ∧ Ew.ctx = pin.ctx ∧ Ew.view = pin.view ∧
       -- the run's value meanings only grow (P1 12-15 19:07): nothing beyond the preamble yet
       (∀ i, Ew.live i → i < ar.nodes.val.length) ∧

@@ -67,7 +67,12 @@ def GcOut (R : Reads) (lits : certcheck_word.Lits) (ar : Arena) (st : MState)
     (roots kept : Slice Loc) (room : U32) (en : Bool) (saved : Slice Loc) (ar1 : Arena)
     (st1 : MState) (ar2 : Arena) (st2 : MState) (arF : Arena) (stF : MState) : Prop :=
   ∃ sv carry v ep er T G Z,
-    certcheck_mach.with_csrs kept = ok sv ∧ saved = alloc.vec.Vec.deref sv ∧
+    (certcheck_mach.with_csrs kept = ok sv ∧
+      -- the base keeps the walk's cover for any predicate (`PendFree` at the base), and `Below`
+      ∀ L : Nat → Prop, (ar.overflow = false → BeamcProofs.CertCheck.SubstState.Below (ar, st)) →
+        BeamcProofs.CertCheck.LiveWalk.Cov L ar st →
+        (ar1.overflow = false → BeamcProofs.CertCheck.SubstState.Below (ar1, st1)) ∧
+          BeamcProofs.CertCheck.LiveWalk.Cov L ar1 st1) ∧ saved = alloc.vec.Vec.deref sv ∧
     st2 = gcState st1 v carry ep er T G Z ∧
     -- the register loop (it pins the registers)
     certcheck_mach.gc_boundary_loop2 ar1 st1.regs st1.flags st1.mem st1.epoch st1.epoch_regs
@@ -178,7 +183,12 @@ theorem apply_gc_spec (R : Reads) {ar arF : Arena} {st stF : MState}
   have hepv : ep.val = st1.epoch.val + 1 := by
     have := UScalar.add_equiv st1.epoch 1#u32
     rw [hep] at this; simp at this; omega
-  refine ⟨_, ar2, st1, ar3, gcState st1 v8 c ep er T G Z, sv, c, v8, ep, er, T, G, Z, hsv, rfl,
+  refine ⟨_, ar2, st1, ar3, gcState st1 v8 c ep er T G Z, sv, c, v8, ep, er, T, G, Z,
+    ⟨hsv, fun L ba cv => by
+      obtain ⟨ba1, cv1⟩ := loop0_cov R h0 ba cv
+      exact ⟨BeamcProofs.CertCheck.LiveWalk.below_next ba1
+        (BeamcProofs.CertCheck.SubstState.sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows g1) rfl),
+        BeamcProofs.CertCheck.LiveWalk.Cov.mono g1 cv1⟩⟩, rfl,
     rfl, h2', ch, hep1, hub1, hcar, fg, hlen, hreg, fun e he => ?_, fun e he => ?_,
     fun e he => ?_, herv, hepv, ?_⟩
   · simpa [BeamcProofs.Ssa.deref_val] using fG e he

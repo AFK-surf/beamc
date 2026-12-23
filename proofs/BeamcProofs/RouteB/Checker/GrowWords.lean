@@ -305,7 +305,7 @@ end extend
 
 /-! ## `Ok` across word growth -/
 
-variable {a a' : BeamcCore.Opt.ssa_sym.sym.Arena}
+variable {a a' : BeamcCore.Opt.ssa_sym.sym.Arena} {S : Nat → Prop}
 
 /-- `a'` extends `a` by machine-word (non-value) nodes only. -/
 structure WordGrow (a a' : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop where
@@ -458,9 +458,9 @@ theorem LiveSub.growW (g : WordGrow a a') (k : KidsIn a) (bd : a'.nodes.val.leng
 every machine child earlier (`KidsIn a'`, from `arena_facts_ok`) and well formed, keeps `Ok`. -/
 theorem Ok.growWords {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     {q : certcheck_mach.path_check.P} (g : WordGrow a a') (kids : KidsIn a') (wf : ArenaWF a')
-    (h : Ok f V a q) : Ok f V a' q := by
-  refine ⟨kids, wf, fun step0 lit0 pol0 ep e => ?_⟩
-  obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, lslt, inner⟩ := h.2.2 step0 lit0 pol0 ep e
+    (h : Ok S f V a q) : Ok S f V a' q := by
+  refine ⟨kids, wf, fun step0 lit0 pol0 ep e bn => ?_⟩
+  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner⟩ := h.2.2 step0 lit0 pol0 ep e bn
   have hn : (wArena a).length = a.nodes.val.length := by simp [wArena]
   have bdw : (wArena a').length ≤ 4294967295 := by simpa [wArena] using wf.2
   have pv' := PathVal.extend g.wpre bdw kids pv
@@ -469,13 +469,20 @@ theorem Ok.growWords {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym
       extV (wArena a') Ew ρ a.nodes.val.length x = ρ x := fun x hx => extV_old (.inl hx)
   have len := g.pre.length_le
   have bdN : a'.nodes.val.length ≤ BeamcProofs.SsaSym.NONE := wf.2
+  have flag : ∀ {l : Nat}, l < a.nodes.val.length → LitFlag (wArena a) ρ l →
+      LitFlag (wArena a') (extV (wArena a') Ew ρ a.nodes.val.length) l := fun hl =>
+    LitFlag.grow g.wpre bdw kids (fun x hx => extV_old (by rwa [hn] at hx)) (by rw [hn]; exact hl)
   refine ⟨extEnv Ew a.nodes.val.length, extV (wArena a') Ew ρ a.nodes.val.length, pv', hep,
     ValSem.growW g vs (typedOps_wordGrow g wf.1 wf.2 vs.typed),
-    BeamcProofs.RouteB.Checker.MachInv.LitsTrue.extend lt lslt hold,
-    fun p hp => LiveSub.growW g h.1 bdN (lslt p hp) (ll p hp),
-    fun p hp => Nat.lt_of_lt_of_le (lslt p hp) len, fun st l p e2 => ?_⟩
-  obtain ⟨l1, ls, litlt⟩ := inner st l p e2
-  refine ⟨?_, LiveSub.growW g h.1 bdN litlt ls, Nat.lt_of_lt_of_le litlt len⟩
+    (es.keep rfl rfl rfl (fun n w h => congrArg some (getD_of_some h))),
+    al.grow len (fun _ h hi => ⟨h, hi⟩),
+    fun now hn => ?_, fun st l p e2 => ?_⟩
+  · obtain ⟨lt, ll, lslt, lf⟩ := lts now hn
+    exact ⟨BeamcProofs.RouteB.Checker.MachInv.LitsTrue.extend lt lslt hold,
+      fun p hp => LiveSub.growW g h.1 bdN (lslt p hp) (ll p hp),
+      fun p hp => Nat.lt_of_lt_of_le (lslt p hp) len, fun p hp => flag (lslt p hp) (lf p hp)⟩
+  obtain ⟨l1, ls, litlt, lf⟩ := inner st l p e2
+  refine ⟨?_, LiveSub.growW g h.1 bdN litlt ls, Nat.lt_of_lt_of_le litlt len, flag litlt lf⟩
   unfold LitTrue; rw [hold _ litlt]; exact l1
 
 
