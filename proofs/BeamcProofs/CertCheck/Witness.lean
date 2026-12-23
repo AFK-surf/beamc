@@ -288,16 +288,86 @@ end Facts
 theorem arenaFacts_ok : certcheck_mach.arena_facts_ok arEnd = ok true :=
   System.Platform.numBits_eq.elim arenaFacts_32 arenaFacts_64
 
-/-- The test's run: intern the segment's nodes as `max_seg` does, then `check_mach`. -/
-def run : Result Std.U8 := do
+/-- `max_seg`'s interning: the nodes `r0`, `r1`, `cmp`, `cond` and the arena. -/
+def maxPre : Result (Std.U32 × Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa_sym.sym.Arena) := do
   let (r0, ar) ← ssa_sym.sym.Arena.intern ar0 inReg0
   let (r1, ar) ← ssa_sym.sym.Arena.intern ar inReg1
   let (cmp, ar) ← ssa_sym.sym.Arena.intern ar (.Sub r0 r1)
   let (fl, ar) ← ssa_sym.sym.Arena.intern ar inFlags
   let (cond, ar) ← ssa_sym.sym.Arena.intern ar (.SetCC 2#u8 fl fl)
+  ok (r0, r1, cmp, cond, ar)
+
+theorem maxPre_32 (h : System.Platform.numBits = 32) :
+    maxPre = ok (0#u32, 1#u32, 2#u32, 4#u32, arPre) := by
+  unfold maxPre
+  conv_lhs => cbv
+  rfl
+
+theorem maxPre_64 (h : System.Platform.numBits = 64) :
+    maxPre = ok (0#u32, 1#u32, 2#u32, 4#u32, arPre) := by
+  unfold maxPre
+  conv_lhs => cbv
+  rfl
+
+theorem maxPre_ok : maxPre = ok (0#u32, 1#u32, 2#u32, 4#u32, arPre) :=
+  System.Platform.numBits_eq.elim maxPre_32 maxPre_64
+
+/-- The test's run: intern the segment's nodes as `max_seg` does, then `check_mach`. -/
+def run : Result Std.U8 := do
+  let (r0, r1, cmp, cond, ar) ← maxPre
   let (code, _) ← certcheck_mach.path_check.check_mach ar maxFn anyVals
     (Slice.from [maxSeg r0 r1 cmp cond] (by scalar_tac)) maxCert abi
   ok code
+
+section Check
+attribute [local cbv_opaque] certcheck_mach.path_check.check_mach_listed
+  certcheck_mach.arena_facts_ok
+
+theorem check_32 (h : System.Platform.numBits = 32) :
+    certcheck_mach.path_check.check_mach arPre maxFn anyVals segsMax maxCert abi
+      = ok (0#u8, arEnd) := by
+  have hl := listed_ok
+  have hf := arenaFacts_ok
+  conv at hl => lhs; cbv
+  conv at hf => lhs; cbv
+  conv_lhs => cbv
+  rw [hl]
+  conv_lhs => cbv
+  rw [hf]
+  conv_lhs => cbv
+  rfl
+
+theorem check_64 (h : System.Platform.numBits = 64) :
+    certcheck_mach.path_check.check_mach arPre maxFn anyVals segsMax maxCert abi
+      = ok (0#u8, arEnd) := by
+  have hl := listed_ok
+  have hf := arenaFacts_ok
+  conv at hl => lhs; cbv
+  conv at hf => lhs; cbv
+  conv_lhs => cbv
+  rw [hl]
+  conv_lhs => cbv
+  rw [hf]
+  conv_lhs => cbv
+  rfl
+
+end Check
+
+/-- `check_mach` accepts `max`'s certificate. -/
+theorem check_ok : certcheck_mach.path_check.check_mach arPre maxFn anyVals segsMax maxCert abi
+    = ok (0#u8, arEnd) :=
+  System.Platform.numBits_eq.elim check_32 check_64
+
+/-- **The witness**: the test's run accepts `max`'s certificate (`VALID = 0`). -/
+theorem run_valid : run = ok 0#u8 := by
+  unfold run
+  rw [maxPre_ok]
+  refine (Aeneas.Std.bind_ok _ _).trans ?_
+  change Aeneas.Std.bind
+    (certcheck_mach.path_check.check_mach arPre maxFn anyVals segsMax maxCert abi)
+    (fun r => ok r.1) = _
+  rw [check_ok]
+  exact Aeneas.Std.bind_ok _ _
 
 /-- The test's rejected twin: the returns swapped (`ret r1` on the `a < b` arm's partner). -/
 def runSwapped : Result Std.U8 := do
