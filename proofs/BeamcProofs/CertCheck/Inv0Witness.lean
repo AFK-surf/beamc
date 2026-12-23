@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.Witness
 import BeamcProofs.CertCheck.CutInv0
 import BeamcProofs.CertCheck.ArenaFactsOk
+import BeamcProofs.CertCheck.RegRoles
 import BeamcProofs.SsaSym.SrcLanes
 
 /-!
@@ -236,6 +237,15 @@ theorem cutOf0 : certcheck_mach.path_check.path_of_cut maxCert.cut 0#usize 0#usi
 theorem cutOf1 : certcheck_mach.path_check.path_of_cut maxCert.cut 1#usize 0#usize = ok true := by
   certcheck_eval
 
+/-- **Every register the end arena reads is a role**: `check_mach` accepted it (`Witness.check_ok`). -/
+theorem leaves_arEnd : BeamcProofs.CertCheck.RegsIn.LeavesIn
+    (fun r => ∃ q ∈ (alloc.vec.Vec.deref Witness.abi.reg_roles).val, q.val = r) arEnd := by
+  have h : certcheck_mach.path_check.check_mach arPre maxFn anyVals segsMax maxCert Witness.abi =
+      ok (opt_verify.VALID, arEnd) := by
+    rw [valid_eq]
+    exact check_ok
+  exact fun i n r hn hl => ⟨r, BeamcProofs.CertCheck.RegRoles.checkMach_leaves h i n r hn hl, rfl⟩
+
 /-- **Both paths of cut 0 are accepted.** -/
 theorem accepted {X : CutCtx World} (hX : IsMax X) {pi : Std.Usize}
     (hpi : pi = 0#usize ∨ pi = 1#usize) : ∃ ar0, Accepted X pi 0#usize ar0 0#u64 := by
@@ -243,10 +253,10 @@ theorem accepted {X : CutCtx World} (hX : IsMax X) {pi : Std.Usize}
   unfold Accepted CutOfPath
   rw [hf, hc, ha, hs, hb, hP]
   rcases hpi with rfl | rfl
-  · exact ⟨arPre, arEnd, 7#u64, by rw [accepted0, valid_eq], endFacts_arEnd _, List.prefix_refl _, cutOf0,
-      by simp⟩
+  · exact ⟨arPre, arEnd, 7#u64, by rw [accepted0, valid_eq], endFacts_arEnd _, List.prefix_refl _, ⟨cutOf0,
+      by simp⟩, leaves_arEnd⟩
   · exact ⟨arEnd, arEnd, 7#u64, by rw [accepted1, valid_eq], endFacts_arEnd _,
-      ⟨arEnd.nodes.val.drop 5, rfl⟩, cutOf1, by simp⟩
+      ⟨arEnd.nodes.val.drop 5, rfl⟩, ⟨cutOf1, by simp⟩, leaves_arEnd⟩
 
 /-- **An accepted path has a walk state at index 0.** -/
 theorem tgtAt0 {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}

@@ -3,6 +3,7 @@ import BeamcProofs.CertCheck.TgtCover
 import BeamcProofs.CertCheck.PathGrows
 import BeamcProofs.CertCheck.ArenaFactsOk
 import BeamcProofs.CertCheck.ValKeys
+import BeamcProofs.CertCheck.RegRoles
 
 /-! # `CHECKMACH-ALL-PATHS` (LV, `cut_sound` rank): every listed path has an accepted run
 
@@ -266,7 +267,8 @@ accepted on `X`'s data (its BIF keys `X.bifs`) and at most `2 ^ 32` segments (cu
 so each run's end is well formed and no value has two leaves there (`ValKeys.valUniq_of_check`), and each run starts
 in an arena that grew out of the producer's (`hP`). `typed`, the
 named premise SRC-TYPED (`EndFacts`), asks of that one arena that its operation nodes be typed, and `lin`
-(LITS-IN) that its literal addresses be linked ones. -/
+(LITS-IN) that its literal addresses be linked ones. `hreg`: every register it reads is a role
+(`RegRoles.checkMach_leaves`, from the whole `check_mach`). -/
 theorem acc_of_checkMach (gcG : GcGrows) {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {bv : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)}
     {vals : Slice BeamcCore.Opt.witness.ValFact}
@@ -276,6 +278,8 @@ theorem acc_of_checkMach (gcG : GcGrows) {X : BeamcProofs.CertCheck.CutWalk.CutC
     (hfa : certcheck_mach.arena_facts_ok ar' = ok true)
     (typed : BeamcProofs.SsaSym.TypedOps X.f (BeamcProofs.SsaSym.Ext.absArena ar'))
     (lin : BeamcProofs.RouteB.Cut.Wexpand.LitsIn X.linked ar')
+    (hreg : BeamcProofs.CertCheck.RegsIn.LeavesIn
+      (fun r => ∃ q ∈ (alloc.vec.Vec.deref X.abi.reg_roles).val, q.val = r) ar')
     (hbifs : X.bifs = alloc.vec.Vec.deref bv) (hseg : X.segs.val.length ≤ 2 ^ 32) :
     ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
@@ -290,7 +294,8 @@ theorem acc_of_checkMach (gcG : GcGrows) {X : BeamcProofs.CertCheck.CutWalk.CutC
     BeamcProofs.CertCheck.PathGrows.endFacts_down fr
       ⟨fa, by omega, typed, BeamcProofs.CertCheck.ValKeys.valUniq_of_check hfa, lin⟩, ?_⟩
   · rw [hbifs]; exact hrun
-  · refine ⟨?_, hpoc, by rw [hcx]; exact Nat.lt_of_lt_of_le hci hseg⟩
+  · refine ⟨?_, ⟨hpoc, by rw [hcx]; exact Nat.lt_of_lt_of_le hci hseg⟩,
+      hreg.of_prefix (nodes_of_fr fr (Fr.refl _) no (by omega))⟩
     rw [hP]
     exact nodes_of_fr fr0 ((BeamcProofs.CertCheck.PathGrows.path_fr gcG hrun).trans fr) no (by omega)
 

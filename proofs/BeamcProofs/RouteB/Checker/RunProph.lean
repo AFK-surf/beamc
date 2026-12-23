@@ -299,7 +299,7 @@ theorem slotOpens_run (R0 : Reads) (one : OneCut R) (h' : R.ATrav k0 (i + 1) k')
     SlotOpens (P.X g) c (cmRun R g k0) π' i (R.T.st k'.1) := by
   intro pi ci ar0 w0 tr hp y ps l y' ps' l' h h1 r r' ne
   have hc : CutOfPath (P.X g) pi ci := by
-    obtain ⟨-, ⟨_, _, _, _, _, hc⟩, -⟩ := hp
+    obtain ⟨-, ⟨_, _, _, _, _, hc, -⟩, -⟩ := hp
     exact hc
   unfold SlotMem cmRun
   refine Eq.trans (firstMem_eq (i := i + 1) (y := y') ⟨r', ci, ps', l', hc, h1⟩ rfl fun j hj z hz e => ?_)
@@ -318,7 +318,7 @@ theorem epochOpens_run (R0 : Reads) (one : OneCut R) (h' : R.ATrav k0 (i + 1) k'
     (lt : y.2.1.epoch.val < y'.2.1.epoch.val) :
     maRun R g k0 pi ar0 w0 y'.2.1.epoch.val = some (R.T.st k'.1).m.mem := by
   have hc : CutOfPath (P.X g) pi ci := by
-    obtain ⟨_, _, _, _, _, hc⟩ := hA
+    obtain ⟨_, _, _, _, _, hc, -⟩ := hA
     exact hc
   unfold maRun
   refine Eq.trans (firstMem_eq (i := i + 1) (y := y') ⟨r', ci, ps', l', hc, h1⟩ rfl fun j hj z hz e => ?_)
@@ -338,7 +338,7 @@ theorem pw_run (one : OneCut R) (h' : R.ATrav k0 (i + 1) k') {pi ci : Usize} {ar
       H (i + 1) = MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k'.1) ∧
       RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k'.1) y').m := by
   have hc : CutOfPath (P.X g) pi ci := by
-    obtain ⟨_, _, _, _, _, hc⟩ := hA
+    obtain ⟨_, _, _, _, _, hc, -⟩ := hA
     exact hc
   refine ⟨readAt R g k0 pi ci, fun i => MachEv.heapView (P.X g).arch (P.X g).prog (stateAt R k0 i), ?_, ?_, ?_⟩
   · unfold pwRun
@@ -375,13 +375,13 @@ theorem startFacts_run (R : WRun P mabi) {g c k : Nat} {pin : EntryPin}
     off := off
     sorted := sorted
     mem := fun pi ci ar0 w0 y ps l _ hA h => by
-      obtain ⟨_, _, _, _, _, hc⟩ := hA
+      obtain ⟨_, _, _, _, _, hc, -⟩ := hA
       show maRun R g k pi ar0 w0 y.2.1.epoch.val = some (R.T.st k).m.mem
       unfold maRun
       exact Eq.trans (firstMem_eq (i := 0) (y := y) ⟨running_zero h, ci, ps, l, hc, h⟩ rfl
         fun j hj => absurd hj (Nat.not_lt_zero j)) (by rw [stateAt_zero])
     slot := fun pi ci ar0 w0 y ps l _ hA h => by
-      obtain ⟨_, _, _, _, _, hc⟩ := hA
+      obtain ⟨_, _, _, _, _, hc, -⟩ := hA
       show cmRun R g k pi ar0 w0 y.2.1.epoch.val y.2.1.mem.val.length = some (R.T.st k).m.mem
       unfold cmRun
       exact Eq.trans (firstMem_eq (i := 0) (y := y) ⟨running_zero h, ci, ps, l, hc, h⟩ rfl

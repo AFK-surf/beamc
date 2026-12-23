@@ -4,6 +4,7 @@ import BeamcProofs.CertCheck.SegprodLinkWalk
 import BeamcProofs.RouteB.E2.Unentered
 import BeamcProofs.CertCheck.PendPin
 import BeamcProofs.CertCheck.WalkSide
+import BeamcProofs.CertCheck.RegsIn
 import BeamcProofs.RouteB.Checker.EpochOk
 import BeamcProofs.RouteB.Checker.SrcSilent
 import BeamcProofs.RouteB.Checker.SideOf
@@ -60,12 +61,14 @@ def CutOfPath (X : CutCtx World) (pi ci : Std.Usize) : Prop :=
 
 /-- Certificate path `pi`, started at its cut `ci`, is accepted from arena `ar0` and work `w0`, `ar0` grew out of the
 producer's arena (`X.arP`, in which the segments' nodes are: `check_mach` starts from it), and the arena it ends
-in is well formed, in bounds and typed, with linked literals only (`EndFacts`). -/
+in is well formed, in bounds and typed, with linked literals only (`EndFacts`), every register it reads being a role
+(`reg_leaves_ok` on `check_mach`'s last arena). -/
 def Accepted (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (w0 : Std.U64) : Prop :=
   ∃ ar' w', certcheck_mach.path_check.path ar0 X.f X.segs X.cert pi ci X.bifs X.abi w0 =
     ok (opt_verify.VALID, ar', w') ∧ EndFacts X.f X.linked ar' ∧ X.arP.nodes.val <+: ar0.nodes.val ∧
-    CutOfPath X pi ci
+    CutOfPath X pi ci ∧
+    BeamcProofs.CertCheck.RegsIn.LeavesIn (fun r => ∃ q ∈ (alloc.vec.Vec.deref X.abi.reg_roles).val, q.val = r) ar'
 
 /-- The path's arm trace (rule 3, `ArmsReach.ArmRun`): its step index and choice per step. -/
 def PathTrace (X : CutCtx World) (pi ci : Std.Usize) (tr : List (Nat × Nat)) : Prop :=
