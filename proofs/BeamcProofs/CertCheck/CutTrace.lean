@@ -177,6 +177,7 @@ theorem walk_body_done {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     exact ⟨rfl, h.symm⟩
   · exact absurd ⟨r, rfl⟩ (walk_body_running _ h)
 
+set_option maxHeartbeats 1000000 in
 /-- `tgt_event` ends the walk only at an `End` event, which it leaves unchanged. -/
 theorem tgt_event_some {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
     {st : certcheck_mach.MState} {ps : certcheck_mach.path_check.P} {cur : certcheck_mach.Cursor}
@@ -450,10 +451,10 @@ theorem finishBarrier_grow (bgc : BarrierGcGrowsP) {ar ar' : BeamcCore.Opt.ssa_s
 theorem tgt_event_loop0_fields {ps : certcheck_mach.path_check.P} {step : Std.U32}
     {vals : alloc.vec.Vec Std.U32} {j : Std.Usize} {r}
     (h : certcheck_mach.path_check.tgt_event_loop0 ps step vals j = ok r) :
-    r.1 = ps.env ∧ r.2.1 = ps.readable ∧ r.2.2.2.2.2.2.1 = ps.next_pair := by
+    r.1 = ps.env ∧ r.2.1 = ps.readable ∧ r.2.2.2.2.2.2.2.1 = ps.next_pair := by
   unfold certcheck_mach.path_check.tgt_event_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
-    (fun r => r.1 = ps.env ∧ r.2.1 = ps.readable ∧ r.2.2.2.2.2.2.1 = ps.next_pair)
+    (fun r => r.1 = ps.env ∧ r.2.1 = ps.readable ∧ r.2.2.2.2.2.2.2.1 = ps.next_pair)
     (fun _ _ _ _ => trivial) ?_ _ _ trivial h
   rintro ⟨v, k⟩ y - step
   unfold certcheck_mach.path_check.tgt_event_loop0.body at step
@@ -481,12 +482,14 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     peel_bind h as i
     peel_bind h as ss
     peel_bind h as nres
-    peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩ with h0
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩ with h0
     have k := tgt_event_loop0_fields h0
     simp only at k
     obtain ⟨rfl, rfl, rfl⟩ := k
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩
+    change (Std.bind _ _) = _ at h
+    peel_bind h as prev
     change (Std.bind _ _) = _ at h
     peel_bind h as terms
     change (Std.bind _ _) = _ at h
@@ -494,10 +497,23 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · peel_bind h as b1
-      peel_bind h as ⟨st2, l1⟩
-      peel_bind h as v9
-      ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
+    · peel_bind h
+      peel_bind h
+      peel_bind h as b1
+      change (ite _ _ _) = _ at h
+      rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · peel_bind h as l1
+        peel_bind h as v11
+        peel_bind h as now
+        peel_bind h as v12
+        peel_bind h as v13
+        ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
+      · peel_bind h as now
+        peel_bind h as now1
+        peel_bind h as v11
+        peel_bind h as v12
+        ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
     · ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
   | Branch step cond taken =>
     simp only at h
@@ -512,13 +528,16 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩)
   | Gc _ =>
     try simp only at h
+    peel_bind h
+    peel_bind h
     peel_bind h as l
     peel_bind h as b
-    rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
-    · peel_bind h as v
-      ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
+    peel_bind h as v
+    peel_bind h as i
+    peel_bind h as prev
+    peel_bind h as now
+    peel_bind h as v1
+    ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
   | End _ e => simp only at h; ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
   | Bad x => simp only at h; ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
 

@@ -266,14 +266,6 @@ theorem exitGeo {s t : State W} (hfr : s.frames = []) : ExitGeo Arch.x86 wprog s
   · simp [Arch.x86]
   · rw [rowAt_nil hfr] at hi; simp at hi
 
-theorem outcome_95 {t : State W} (h : t.m.regs 0 = 95) : Outcome Arch.x86 wprog abiReal t := by
-  refine .inl ⟨by simp [Arch.x86, h, theNonValue], .int 5, ?_⟩
-  have e : t.m.regs Arch.x86.retReg = BitVec.ofNat 64 (BeamcProofs.Spec.encodeSmall 5).toNat := by
-    rw [show Arch.x86.retReg = 0 from rfl, h]; decide
-  rw [e]
-  exact fullRepr_small (by simp only [BeamcProofs.Spec.IsFixnum, BeamcProofs.Spec.fixMin,
-    BeamcProofs.Spec.fixMax]; omega)
-
 theorem obligations :
     CalleeObligations Arch.x86 abiReal wprog (wtbl (W := W)) runtime calleeRow Pre Up WalkAt where
   entry := by
@@ -380,25 +372,7 @@ theorem obligations :
       obtain ⟨m', -, rfl⟩ := step_pc2 hf h2 hfr e
       rw [hfr] at hfr'; simp at hfr'
   call := fun inv _ site => (not_callSite inv.2.2.1 site).elim
-  exit := by
-    intro s t tr t' inv pre e hf' _
-    have hsfr : s.frames = [] := pre.2.2.2.1
-    obtain ⟨hfr, -, hf, -, -, -, -, -, -, hpc⟩ := inv
-    refine ⟨rfl, exitGeo hsfr, ?_⟩
-    rw [hsfr] at hfr
-    rcases hpc with h0 | h1 | ⟨h2, hrax⟩
-    · exfalso
-      have r := step_pc0 hf h0 e
-      rw [wtbl_row_grow] at r; unfold RowSat at r
-      have := r.1.2.2.1
-      rw [hf', hfr, hsfr] at this; simp at this
-    · exfalso
-      obtain ⟨-, rfl⟩ := step_pc1 hf h1 e
-      rw [hfr, hsfr] at hf'; simp at hf'
-    · obtain ⟨m', post, rfl⟩ := step_pc2 hf h2 hfr e
-      apply outcome_95
-      show m'.regs 0 = 95
-      rw [post.2.1 0 (by simp [Arch.x86]) (by simp [Arch.x86])]; exact hrax
+  exit := fun _ pre _ _ _ => ⟨rfl, exitGeo pre.2.2.2.1⟩
 
 /-- **Every premise of `frameInv_of_obligations` at once**, hence the callee contract at every
 call site whose caller meets `Pre`. -/
@@ -740,8 +714,7 @@ theorem nondegenerate (w : W) :
     ∃ s s₁ tr s', CallSite wprog (wtbl (W := W)) s ∧ Pre s ∧
       MachEvStep Arch.x86 abiReal wprog wtbl runtime s [] s₁ ∧
       Within Arch.x86 abiReal wprog wtbl runtime s.frames.length 3 s₁ tr s' ∧ BackAt s s' ∧
-      (CallBack Arch.x86 abiReal wprog calleeRow s s' ∧ StackLim abiReal s s' ∧
-        Outcome Arch.x86 wprog abiReal s') ∧
+      (CallBack Arch.x86 abiReal wprog calleeRow s s' ∧ StackLim abiReal s s') ∧
       (ctxWord abiReal s' .stackLimit).toNat < (ctxWord abiReal s .stackLimit).toNat := by
   have run : Within Arch.x86 abiReal wprog (wtbl (W := W)) runtime (s0 w).frames.length 3 (s1 w)
       ([] ++ ([] ++ ([] ++ []))) (s4 w) :=
@@ -749,9 +722,9 @@ theorem nondegenerate (w : W) :
       (.step (by simp [s0, s3]) (step34 w)
       (.refl _)))
   have back : BackAt (s0 w) (s4 w) := ⟨rfl, rfl, rfl⟩
-  obtain ⟨cb, sl, out⟩ := calleeOk_pre (runtime := runtime) (site_s0 w) (pre_s0 w) 3 _ _ _
+  obtain ⟨cb, sl⟩ := calleeOk_pre (runtime := runtime) (site_s0 w) (pre_s0 w) 3 _ _ _
     (step01 w) run back
-  refine ⟨s0 w, s1 w, _, s4 w, site_s0 w, pre_s0 w, step01 w, run, back, ⟨cb, sl, out⟩, ?_⟩
+  refine ⟨s0 w, s1 w, _, s4 w, site_s0 w, pre_s0 w, step01 w, run, back, ⟨cb, sl⟩, ?_⟩
   show (mem2.read64 (CTX + BitVec.ofNat 64 16)).toNat < (mem0.read64 (CTX + BitVec.ofNat 64 16)).toNat
   rw [show CTX + BitVec.ofNat 64 16 = CTX + 16 from rfl, read_mem2_lim]
   unfold mem0

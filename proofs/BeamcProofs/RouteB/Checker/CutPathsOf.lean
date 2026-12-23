@@ -68,10 +68,10 @@ def PathsOf (X : CutCtx World) (paths : List CPath) : Prop :=
 
 /-- **Rule 3 (a)(b)(c) for the cut hop**: the listed paths are prefix-determined. -/
 theorem determined_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
-    {paths : List CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
+    {paths : List CPath} {M : Nat} {cutRank : Nat → Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Nat → Std.Usize → Nat → Option (BitVec 64)}
+    {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets}
     {Exit : BeamcProofs.Spec.FullMachine.State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (hP : PathsOf X paths) (good : ∀ ci, ci < X.segs.val.length → CutGood X.segs X.cert.cut ci) :
     CutCompose.DeterminedOb (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw Exit) := by
@@ -165,10 +165,10 @@ run (`CHECKMACH-ALL-PATHS`: `CheckMachAll.acc_of_checkMach`, from `check_mach_li
 composition's choice). The end cut is the checker's own (`find_cut` of the walk's end label, which
 `walk_end` ties to the trace's last step), so no uniqueness of a src block's cut is needed. -/
 theorem rank_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
-    {paths : List CPath} {M : Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B Cut : Nat → Prop} {E : Nat → Nat} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
+    {paths : List CPath} {M : Nat} {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop} {Cut : Nat × Nat → Prop} {E : Nat → Nat} {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Nat → Std.Usize → Nat → Option (BitVec 64)}
+    {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets}
     {Exit : BeamcProofs.Spec.FullMachine.State World → BeamcProofs.Sim.MachEv.State World → Prop}
     (hP : PathsOf X paths)
     (acc : ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
@@ -183,9 +183,9 @@ theorem rank_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   have hm := BeamcProofs.CertCheck.CutShape.moves_false_of_src r hsrc
   have he : (X.cert.cut.paths.val[x]).f_blocks.val = [] := by
     simpa [movesOf] using hm
-  obtain ⟨pi, ci', ar0, w0, rfl, rfl, ar', w', hacc⟩ := acc _ _ hs po
+  obtain ⟨pi, ci', ar0, w0, rfl, rfl, ar', w', hacc, -⟩ := acc _ _ hs po
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2,
-    st3, ps, cur, tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, hloop, -, -, -, -, -, -, -, hsw,
+    st3, ps, cur, tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, hloop, -, -, -, -, -, -, -, hsw,
     hend⟩ := BeamcProofs.CertCheck.PathRank.path_valid hacc
   rcases src_walk_empty hsw he with ⟨tb, a, rfl, hblk⟩ | ⟨c, rfl, hc⟩
   · rcases hend with ⟨_, he'⟩ | ⟨_, _, he'⟩ | he' |

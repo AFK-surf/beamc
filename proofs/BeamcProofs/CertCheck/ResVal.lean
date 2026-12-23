@@ -44,13 +44,16 @@ theorem tgtEvent_barRes {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
   | Gc _ =>
     unfold certcheck_mach.path_check.tgt_event at h
     try simp only at h
-    peel_bind h as l
-    peel_bind h as b
-    rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · ok_inj h; obtain ⟨-, -, -, rfl, -⟩ := h; rfl
-    · peel_bind h as v
-      ok_inj h; obtain ⟨-, -, -, rfl, -⟩ := h; rfl
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    ok_inj h; obtain ⟨-, -, -, rfl, -⟩ := h; rfl
   | End _ e =>
     unfold certcheck_mach.path_check.tgt_event at h
     simp only at h; ok_inj h; obtain ⟨-, -, -, rfl, -⟩ := h; rfl

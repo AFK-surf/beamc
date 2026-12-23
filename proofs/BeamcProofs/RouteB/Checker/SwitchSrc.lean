@@ -23,6 +23,8 @@ open BeamcProofs.Spec BeamcProofs.Spec.FullMachine BeamcProofs.Spec.FullSsa
 open BeamcProofs.Opt.Extracted.CoreToFullSsa
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
+variable {S : Nat → Prop}
+
 /-- `src_term` on a `Switch` block: the terminator's uses symbolised (no `NONE`), then
 `src_switch`. -/
 theorem src_term_switch {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -147,14 +149,14 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false)
     (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
-      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' → Ok f E ar ps → Ok f E ar' ps)
-    (just : JustifiesFails E (Ok f E)) (fin : FinUnder ar') (okA : Ok f E ar ps)
+      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' → Ok S f E ar ps → Ok S f E ar' ps)
+    (just : JustifiesFails E (Ok S f E)) (fin : FinUnder ar') (okA : Ok S f E ar ps)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       eraseInternalEvents tr = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
-      BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ Ok f E ar' ps'' := by
+      BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ Ok S f E ar' ps'' ∧ ProcKeep s s' := by
   obtain ⟨uses, ops, ar1, hu, hs, nov1, hsw1⟩ := src_term_switch hterm hb hsw
   have hk : kind = .Exact := (src_switch_edge hsw1).1
   have hnone : certcheck_mach.path_check.has_none a.deref = ok false := by
@@ -166,7 +168,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
   have g01 : SGrow f ar ar1 := by
     unfold certcheck_mach.path_check.syms at hs
     exact syms_loop_grow ar _ _ _ _ _ (SGrow.refl f ar) hs
-  have ok1 : (absArena ar1).length < NONE → Ok f E ar1 ps := fun bd => by
+  have ok1 : (absArena ar1).length < NONE → Ok S f E ar1 ps := fun bd => by
     obtain ⟨p01, ns01, w01⟩ := g01 nov1 bd
     exact Ok.grow (SrcGrowW.of_abs p01 ns01) (w01 wf).1 (by simp [absArena] at bd; omega) okA
       (w01 wf).2 envT
@@ -282,7 +284,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
   | none => simp [hvals, htb] at nost
   | some tb =>
   simp only [hvals, htb] at ts
-  obtain ⟨tr, s', hj', er, pc', regs', md'⟩ := jump_ok runtime
+  obtain ⟨tr, s', hj', er, pc', regs', md', pk⟩ := jump_ok runtime
     (s.withRegs (((tb.params.val.map (slot entry)).zip vals).foldl
       (fun regs (dv : Nat × FullVal) => match dv with | (d, v) => regs.write d v) s.frame.regs))
     (blockPc f base t.val)
@@ -308,7 +310,8 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
   have pedge : BeamcProofs.Opt.Extracted.Sroa.PosEdge f (b.val, blk.instrs.val.length) (t.val, 0) :=
     ⟨blk, hb, Or.inr (Or.inr ⟨rfl, harm, rfl, (List.getElem?_eq_some_iff.mp ht).1⟩)⟩
   refine ⟨s', tr, hres, er, by rw [md']; exact at_.1, pc', ?_, wfE,
-    Relation.ReflTransGen.tail reach pedge, Ok.lits (by rw [bl]) (by rw [bla]) okE⟩
+    Relation.ReflTransGen.tail reach pedge, Ok.lits (by rw [bl]) (by rw [bla]) okE,
+    ⟨pk.world, pk.mailbox, pk.pid⟩⟩
   rw [regs']
   refine envDenote_edge envL pLE pedge ht uniq ?_ ?_ br
   · intro wv hw

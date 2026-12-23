@@ -112,7 +112,8 @@ theorem cohAtP_start {P : WEnv → Prop} (hP : FrameStable P)
       ∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k))
     (pwAll : ∀ y (k : U32), Pend ps y → ar.nodes.val[y]? = some (.Val k) → ∃ w, pw k.val = some w)
     (hma : ma 0 = some R.mem) (opf : BeamcProofs.CertCheck.TermCmpCoh.TermCmpOpqFree E)
-    (vw : E.view.Le hv) (hp : P E) :
+    (vw : E.view.Le hv)
+    (hp : P { startEnvP E cm ma with live := fun i => E.live i ∧ ¬ Pend ps i }) :
     ∃ npin, CohAtP P Zn R hv cm ma E.valNode npin lits (ar, st) ∧ PendPinned pw ar ps npin := by
   obtain ⟨ba, bm, rb, lb, hco, opq, cv, lt, ll⟩ := hc
   obtain ⟨wf, fu, no, sm, -⟩ := fa
@@ -139,11 +140,9 @@ theorem cohAtP_start {P : WEnv → Prop} (hP : FrameStable P)
     obtain ⟨w, hw, nl, he⟩ := rf y hy
     exact ⟨w, hw, nl, fun hv1 => fvN y (np x y w h hy hw hv1), he⟩
   have ag := envAgree_startEnvP (wArena ar) 0 E cm ma (fun e he => absurd he (Nat.not_lt_zero _))
-  -- the start keeps the entry words: `startEnvP` changes only the compares' and the epochs' memories
-  have csr : ∀ x, CsrAgree (wArena ar) E (startEnvP E cm ma) x := fun _ _ _ _ _ => rfl
   have ev : ∀ x, StableFv (wArena ar) 0 (startFv ps (pwAt ar pw) ρ) ρ x →
-      collectVal (wArena ar) (startEnvP E cm ma) ρ φ (startFv ps (pwAt ar pw) ρ) x = ρ x := fun x hx =>
-    stableFv_eval (List.prefix_refl _) wf hco.pv hco.fv ag hfv (fun _ => rfl) x hx (csr x)
+      collectVal (wArena ar) (startEnvP E cm ma) ρ φ (startFv ps (pwAt ar pw) ρ) x = ρ x := fun x h =>
+    stableFv_eval (List.prefix_refl _) wf hco.pv hco.fv ag hfv (fun _ => rfl) x h (fun _ _ _ _ => rfl)
   have evN : ∀ x, StateNodeF st x →
       collectVal (wArena ar) (startEnvP E cm ma) ρ φ (startFv ps (pwAt ar pw) ρ) x = ρ x := fun x hx =>
     ev x (sfv x (sh.named x hx).readFree (pf.1 x hx))
@@ -161,11 +160,10 @@ theorem cohAtP_start {P : WEnv → Prop} (hP : FrameStable P)
       wf fu no sm (ep := 0) (startEnvP E cm ma) ag opq (startFv ps (pwAt ar pw) ρ)
       (fun i => E.live i ∧ ¬ Pend ps i) hfv ?hub ?hval ?regs sh.flags ?memEnv ?mem ?region
       (le_of_eq sh.facts) ⟨ba, bm, rb⟩ ?live lb lt
-      (fun p hp' => ⟨sfv _ (sh.lits p hp') (pf.2 p hp'), csr _⟩)
+      (fun p hp' => ⟨sfv _ (sh.lits p hp') (pf.2 p hp'), fun _ _ _ _ => rfl⟩)
       (fun p hp' T g no' sm' wf' y hy hv1 =>
         ⟨ll p hp' T g no' sm' wf' y hy hv1, pf.2 p hp' T g no' sm' wf' y hy hv1⟩)
-      vw opf rfl rfl rfl
-      (hP E _ ⟨rfl, rfl, fun _ _ h => h, BeamcProofs.CertCheck.Extend.KeepsSyms.refl E⟩ hp) ?pin, fun y hy => ?_⟩
+      vw opf rfl rfl rfl hp ?pin, fun y hy => ?_⟩
   case hub =>
     intro i w hw hu
     refine fvN i fun hy => ?_
