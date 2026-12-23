@@ -5,11 +5,11 @@ import BeamcProofs.CertCheck.BootMax
 /-!
 # `bootAt_cut`'s certificate, ABI and link premises are jointly satisfiable: `max(a, b)` (G7, rule 12)
 
-On the hand-written `max` certificate (`Witness.lean`; P3's `BootMax.XmaxW`, LV's
-`Inv0Witness` segments), every premise of `bootAt_cut` that is about the certificate, the
+On the hand-written `max` certificate (`Witness.lean`; P3's `BootMax.XmaxW`), every premise of `bootAt_cut` that is about the certificate, the
 checker ABI or the link holds:
 
-* `check_mach_listed` accepts `max`'s certificate on `run`'s arena (`listed_valid`, by `cbv`);
+* `check_mach_listed` accepts `max`'s certificate from the arena of the segment's nodes (`listed_valid`, from
+  `Witness.listed_ok`);
 * `FcLink` for the function record `fcMax`, `EntryAbi` on AArch64 (the fixture's argument
   registers `0`, `1` are AArch64's `x0`, `x1`; on x86-64 they are `rdi`, `rsi` = `7`, `6`, which
   the fixture does not use);
@@ -42,37 +42,10 @@ set_option maxRecDepth 16384
 set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 20000000
 
-/-- `check_mach_listed` on `max`'s certificate, from `run`'s arena. -/
-def listedR : Result Std.U8 := do
-  let (_, _, _, _, ar) ← BeamcProofs.CertCheck.Inv0Witness.pre
-  let (c, _) ← certcheck_mach.path_check.check_mach_listed ar maxFn anyVals
-    BeamcProofs.CertCheck.Inv0Witness.segsMax maxCert BeamcProofs.CertCheck.Witness.abi
-  ok c
-
--- One declaration per host width, so that each evaluation has its own heartbeat budget.
-theorem listedR_valid32 (h : System.Platform.numBits = 32) : listedR = ok 0#u8 := by
-  unfold listedR BeamcProofs.CertCheck.Inv0Witness.pre
-  conv_lhs => cbv
-  rfl
-
-theorem listedR_valid64 (h : System.Platform.numBits = 64) : listedR = ok 0#u8 := by
-  unfold listedR BeamcProofs.CertCheck.Inv0Witness.pre
-  conv_lhs => cbv
-  rfl
-
-theorem listedR_valid : listedR = ok 0#u8 :=
-  System.Platform.numBits_eq.elim listedR_valid32 listedR_valid64
-
-/-- **`check_mach_listed` accepts `max`'s certificate.** -/
+/-- **`check_mach_listed` accepts `max`'s certificate** (`Witness.listed_ok`). -/
 theorem listed_valid : ∃ ar ar', certcheck_mach.path_check.check_mach_listed ar maxFn anyVals
-    BeamcProofs.CertCheck.Inv0Witness.segsMax maxCert BeamcProofs.CertCheck.Witness.abi = ok (opt_verify.VALID, ar') := by
-  have h := listedR_valid
-  unfold listedR at h
-  obtain ⟨⟨_, _, _, _, ar⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨c, ar'⟩, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have hc : c = 0#u8 := Result.ok_injective h
-  subst hc
-  exact ⟨ar, ar', by rw [hp, BeamcProofs.CertCheck.Inv0Witness.valid_eq]⟩
+    segsMax maxCert BeamcProofs.CertCheck.Witness.abi = ok (opt_verify.VALID, ar') :=
+  ⟨arPre, arEnd, by rw [listed_ok, BeamcProofs.CertCheck.Inv0Witness.valid_eq]⟩
 
 variable {World : Type}
 

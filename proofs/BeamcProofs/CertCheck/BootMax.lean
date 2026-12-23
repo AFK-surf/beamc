@@ -339,9 +339,9 @@ theorem boot_max (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
       rw [List.getElem?_eq_none (by simp)] at hx
       cases hx
 
-/-- `Xmax` with LV's segments and BIF keys (`Inv0Witness`). -/
+/-- `Xmax` with the witness's segments and BIF keys (`Witness`). -/
 def XmaxW (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) : CutWalk.CutCtx World :=
-  Xmax runtime Inv0Witness.segsMax Inv0Witness.bifsMax arch prog tbl
+  Xmax runtime Witness.segsMax Witness.bifsMax arch prog tbl
 
 theorem xmaxW_isMax (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) : Inv0Witness.IsMax (XmaxW runtime arch prog tbl) :=
   ⟨rfl, rfl, rfl, rfl, rfl⟩

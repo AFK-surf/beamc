@@ -10,7 +10,8 @@ On the certificate of `Witness.lean` (`max(a, b)` on `I64`, one segment, two pat
 `CutCtx` carrying it (`IsMax`: P3's `BootMax.Xmax`, which adds the lowered code and the boot
 contract `boot_max`):
 
-* both paths are accepted by `path` from the arena `run` interns, evaluated by `cbv`;
+* both paths are accepted by `path`, path 0 from the arena of the segment's nodes (`Witness.arPre`) and path 1
+  from where path 0 ends (`Witness.arEnd`), evaluated by `cbv`, and that end arena has `EndFacts`;
 * at walk index 0 each accepted path has a target walk state (`TgtAt … 0`) and an arm trace (`PathTrace`) of
   positive length, so `Inv … 0`'s antecedents are met (it is not vacuously true);
 * `srcStartBlock` holds (both paths' src walks start at block 0, the block of cut 0);
@@ -30,22 +31,6 @@ open BeamcProofs.CertCheck.CutWalk
 set_option maxRecDepth 131072
 set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 20000000
-
-/-- `run`'s interning: the nodes `r0, r1, cmp, cond` and the arena. -/
-def pre : Result (Std.U32 × Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa_sym.sym.Arena) := do
-  let (r0, ar) ← ssa_sym.sym.Arena.intern ar0 inReg0
-  let (r1, ar) ← ssa_sym.sym.Arena.intern ar inReg1
-  let (cmp, ar) ← ssa_sym.sym.Arena.intern ar (.Sub r0 r1)
-  let (fl, ar) ← ssa_sym.sym.Arena.intern ar inFlags
-  let (cond, ar) ← ssa_sym.sym.Arena.intern ar (.SetCC 2#u8 fl fl)
-  ok (r0, r1, cmp, cond, ar)
-
-/-- `run`'s segment. -/
-def segsMax : Slice opt_verify.seg.Segment :=
-  Slice.from [maxSeg 0#u32 1#u32 2#u32 4#u32] (by scalar_tac)
-
-/-- No BIF keys. -/
-def bifsMax : Slice (Std.U32 × Std.U32 × Std.Usize) := Slice.from [] (by scalar_tac)
 
 /-- A `CutCtx` carrying `max`'s certificate. -/
 structure IsMax {World : Type} (X : CutCtx World) : Prop where
@@ -189,58 +174,58 @@ theorem noLitB_sound : ∀ l, noLitB l = true → ∀ (i : Nat) (n : Std.U32),
       cases x <;> first | exact h | exact (Bool.false_ne_true h).elim
     exact noLitB_sound t ht i n (by simpa using e)
 
-/-- Path `pi` of cut 0 from `run`'s arena: its verdict, and of the arena it ends in `arena_facts_ok`, no
-overflow, `TypedOps`, `ValUniq` and no literal address. -/
-def accR (pi : Std.Usize) : Result (Std.U8 × Bool × Bool × Bool × Bool × Bool) := do
-  let (_, _, _, _, ar) ← pre
-  let (c, a, _) ← certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
-    Witness.abi 0#u64
-  let b ← certcheck_mach.arena_facts_ok a
-  ok (c, b, a.overflow, typedB maxFn (BeamcProofs.SsaSym.Ext.absArena a), valsB a.nodes.val [], noLitB a.nodes.val)
+/-! ## The two paths, and the arena both end in (`Witness.arEnd`)
 
--- One declaration per host width, so that each evaluation has its own heartbeat budget.
-theorem accR032 (h : System.Platform.numBits = 32) : accR 0#usize = ok (0#u8, true, false, true, true, true) := by
-  unfold accR pre
+One declaration per path and host width, so that each evaluation has its own heartbeat budget. -/
+
+theorem accepted0_32 (h : System.Platform.numBits = 32) :
+    certcheck_mach.path_check.path arPre maxFn segsMax maxCert 0#usize 0#usize bifsMax
+      Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) := by
   conv_lhs => cbv
   rfl
 
-theorem accR064 (h : System.Platform.numBits = 64) : accR 0#usize = ok (0#u8, true, false, true, true, true) := by
-  unfold accR pre
+theorem accepted0_64 (h : System.Platform.numBits = 64) :
+    certcheck_mach.path_check.path arPre maxFn segsMax maxCert 0#usize 0#usize bifsMax
+      Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) := by
   conv_lhs => cbv
   rfl
 
-theorem accR132 (h : System.Platform.numBits = 32) : accR 1#usize = ok (0#u8, true, false, true, true, true) := by
-  unfold accR pre
+theorem accepted1_32 (h : System.Platform.numBits = 32) :
+    certcheck_mach.path_check.path arEnd maxFn segsMax maxCert 1#usize 0#usize bifsMax
+      Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) := by
   conv_lhs => cbv
   rfl
 
-theorem accR164 (h : System.Platform.numBits = 64) : accR 1#usize = ok (0#u8, true, false, true, true, true) := by
-  unfold accR pre
+theorem accepted1_64 (h : System.Platform.numBits = 64) :
+    certcheck_mach.path_check.path arEnd maxFn segsMax maxCert 1#usize 0#usize bifsMax
+      Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) := by
   conv_lhs => cbv
   rfl
 
-theorem accR0 : accR 0#usize = ok (0#u8, true, false, true, true, true) :=
-  System.Platform.numBits_eq.elim accR032 accR064
+theorem accepted0 : certcheck_mach.path_check.path arPre maxFn segsMax maxCert 0#usize 0#usize bifsMax
+    Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) :=
+  System.Platform.numBits_eq.elim accepted0_32 accepted0_64
 
-theorem accR1 : accR 1#usize = ok (0#u8, true, false, true, true, true) :=
-  System.Platform.numBits_eq.elim accR132 accR164
+theorem accepted1 : certcheck_mach.path_check.path arEnd maxFn segsMax maxCert 1#usize 0#usize bifsMax
+    Witness.abi 0#u64 = ok (0#u8, arEnd, 7#u64) :=
+  System.Platform.numBits_eq.elim accepted1_32 accepted1_64
+
+theorem typedB_arEnd : typedB maxFn (BeamcProofs.SsaSym.Ext.absArena arEnd) = true := by
+  certcheck_eval
+
+theorem valsB_arEnd : valsB arEnd.nodes.val [] = true := by
+  certcheck_eval
+
+theorem noLitB_arEnd : noLitB arEnd.nodes.val = true := by
+  certcheck_eval
+
+/-- **The end arena has `EndFacts`**, for any set `S` of linked literals: it has no literal address. -/
+theorem endFacts_arEnd (S : Nat → Prop) : EndFacts maxFn S arEnd := by
+  obtain ⟨fa, len⟩ := BeamcProofs.CertCheck.ArenaFactsOk.facts_of_ok arenaFacts_ok rfl
+  exact ⟨fa, by omega, typedB_sound typedB_arEnd, (valsB_sound _ _ valsB_arEnd).2,
+    fun i n hi => (noLitB_sound _ noLitB_arEnd i n hi).elim⟩
 
 theorem valid_eq : opt_verify.VALID = 0#u8 := by simp [opt_verify.VALID]
-
-theorem path_of_accR (S : Nat → Prop) {pi : Std.Usize}
-    (h : accR pi = ok (0#u8, true, false, true, true, true)) :
-    ∃ ar a w, certcheck_mach.path_check.path ar maxFn segsMax maxCert pi 0#usize bifsMax
-      Witness.abi 0#u64 = ok (opt_verify.VALID, a, w) ∧ EndFacts maxFn S a := by
-  unfold accR at h
-  obtain ⟨⟨_, _, _, _, ar⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨c, a, w⟩, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have e := Result.ok_injective h
-  simp only [Prod.mk.injEq] at e
-  obtain ⟨rfl, rfl, no, ty, vu, nl⟩ := e
-  obtain ⟨fa, len⟩ := BeamcProofs.CertCheck.ArenaFactsOk.facts_of_ok hb no
-  exact ⟨ar, a, w, by rw [hp, valid_eq], fa, by omega, typedB_sound ty, (valsB_sound _ _ vu).2,
-    fun i n hi => (noLitB_sound _ nl i n hi).elim⟩
 
 variable {World : Type}
 
@@ -251,10 +236,8 @@ theorem accepted {X : CutCtx World} (hX : IsMax X) {pi : Std.Usize}
   unfold Accepted
   rw [hf, hc, ha, hs, hb]
   rcases hpi with rfl | rfl
-  · obtain ⟨ar, a, w, h⟩ := path_of_accR X.linked accR0
-    exact ⟨ar, a, w, h⟩
-  · obtain ⟨ar, a, w, h⟩ := path_of_accR X.linked accR1
-    exact ⟨ar, a, w, h⟩
+  · exact ⟨arPre, arEnd, 7#u64, by rw [accepted0, valid_eq], endFacts_arEnd _⟩
+  · exact ⟨arEnd, arEnd, 7#u64, by rw [accepted1, valid_eq], endFacts_arEnd _⟩
 
 /-- **An accepted path has a walk state at index 0.** -/
 theorem tgtAt0 {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
