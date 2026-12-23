@@ -106,7 +106,8 @@ alpn(Port) ->
     {_, Alpn} = get(?INFO(Port)),
     Alpn.
 
-%% Sends data within the host's credit, waiting for credit as needed.
+%% Sends data within the host's credit, waiting for credit as needed. A connection that has
+%% ended is {error, closed}, or the host's {error, {Reason, Message}}.
 -spec send(port(), iodata()) -> ok | timeout | {error, term()}.
 send(Port, Data) ->
     send(Port, Data, infinity).
@@ -117,7 +118,8 @@ send(Port, Data, Timeout) ->
 
 send_chunks(_Port, <<>>, _Deadline) -> ok;
 send_chunks(Port, Data, Deadline) ->
-    case beamc_wasm_port:await_credit(Port, beamc_wasm_port:remaining(Deadline)) of
+    case beamc_wasm_port:await_credit(Port, beamc_wasm_port:remaining(Deadline),
+                                      fun(Error) -> ended(Port, Error) end) of
         {ok, _} ->
             N = beamc_wasm_port:take_credit(Port, min(?CHUNK, byte_size(Data))),
             <<Chunk:N/binary, Rest/binary>> = Data,
@@ -132,7 +134,15 @@ send_chunks(Port, Data, Deadline) ->
 command(Port, Frame) ->
     case beamc_wasm_port:command(Port, Frame) of
         ok -> ok;
-        {error, Reason} -> finish(Port, {error, Reason})
+        Error -> ended(Port, Error)
+    end.
+
+%% The host has ended the port: the answer is how the connection ended, if it said so.
+ended(Port, Error) ->
+    receive
+        {Port, {data, <<?CLOSED>>}} -> finish(Port, {error, closed})
+    after 0 ->
+        finish(Port, beamc_wasm_port:ended(Port, Error))
     end.
 
 %% Received data, eof once the peer sends no more, or closed once both directions ended.
@@ -159,6 +169,7 @@ recv_loop(Port, Deadline, On) ->
             true ->
                 case ask_read(Port) of
                     ok -> recv_wait(Port, Deadline, On);
+                    {error, closed} -> closed;
                     Error -> Error
                 end;
             false ->

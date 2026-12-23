@@ -525,6 +525,22 @@ scenario("ws-none") ->
     {error, enotsup} = beamc_wasm_ws:connect("ws://example.com/", #{}),
     send(ctl(), <<"ws-none:ok">>);
 
+scenario("ended") ->
+    %% Hosts that end the port at the first frame (suite.mjs): all they sent is in the mailbox
+    %% when the guest sends more. With "credit" the guest then finds a closed port, with
+    %% "none" it waits for credit; either way it learns how the exchange ended.
+    process_flag(trap_exit, true),
+    Ctl = ctl(),
+    State = lists:sort(get()),
+    [begin
+         ended(Credit),
+         %% Nothing is left behind: no frame, 'DOWN' or 'EXIT', and no connection's state.
+         receive Left -> exit({left, Left}) after 0 -> ok end,
+         State = lists:sort(get()),
+         send(Ctl, [<<"ended:">>, Credit])
+     end || Credit <- ["credit", "none"]],
+    send(Ctl, <<"ended:ok">>);
+
 scenario("overrun") ->
     %% A guest that bypasses beamc_wasm_ws and beamc_wasm_tcp and sends past its credit,
     %% against a peer that never drains (the test's transports): the host fails the port.
@@ -634,6 +650,59 @@ active_next(S) ->
             end
     after 5000 ->
         error(stalled)
+    end.
+
+ended(Credit) ->
+    Name = fun(Kind, End) -> lists:append(["test:", Kind, "-", End, "-", Credit]) end,
+    Gone = case Credit of "credit" -> badarg; "none" -> {port_exit, eio} end,
+    Ws = fun(End) ->
+                 {ok, W} = beamc_wasm_ws:connect("ws://fake.example/", #{port_name => Name("ws", End)}),
+                 W
+         end,
+    {error, {<<"enomem">>, <<"why">>}} = beamc_wasm_ws:send(Ws("error"), {binary, <<"x">>}),
+    {error, {<<"enomem">>, <<"why">>}} = beamc_wasm_ws:send(Ws("error"), {binary, <<>>}),
+    {error, {<<"enomem">>, <<"why">>}} = beamc_wasm_ws:close(Ws("error"), 1000, <<>>),
+    {error, {closed, 4001, <<"bye">>, true}} = beamc_wasm_ws:send(Ws("end"), {text, <<"x">>}),
+    {error, Gone} = beamc_wasm_ws:send(Ws("exit"), {text, <<"x">>}),
+    Tcp = fun(End) ->
+                  {ok, T} = beamc_wasm_tcp:connect("fake.example", 1, #{port_name => Name("tcp", End)}),
+                  T
+          end,
+    {error, {<<"enomem">>, <<"why">>}} = beamc_wasm_tcp:send(Tcp("error"), <<"x">>),
+    {error, {<<"enomem">>, <<"why">>}} = beamc_wasm_tcp:shutdown(Tcp("error")),
+    {error, closed} = beamc_wasm_tcp:send(Tcp("end"), <<"x">>),
+    {error, Gone} = beamc_wasm_tcp:send(Tcp("exit"), <<"x">>),
+    %% HTTP: the whole response before the body was sent ends the upload, and is read as usual.
+    Body = pattern(100000),
+    Request = fun(End) ->
+                      beamc_wasm_http:request("POST", "http://fake.example/", [], Body, #{port_name => Name("http", End)})
+              end,
+    {error, {<<"enomem">>, <<"why">>}} = Request("error"),
+    {ok, 413, [], <<"early">>} = Request("end"),
+    {error, Gone} = Request("exit"),
+    Http = fun(End) ->
+                   {ok, H} = beamc_wasm_http:open("POST", "http://fake.example/", [],
+                                                  #{port_name => Name("http", End), stream_body => true}),
+                   %% open/4 does not wait for the host as connect does: let it end the port.
+                   port_ended(H),
+                   H
+           end,
+    {error, {<<"enomem">>, <<"why">>}} = beamc_wasm_http:send_body(Http("error"), Body, 5000),
+    {error, {<<"enomem">>, <<"why">>}} = beamc_wasm_http:finish_body(Http("error")),
+    {error, Gone} = beamc_wasm_http:send_body(Http("exit"), Body, 5000),
+    Up = Http("end"),
+    %% However much is still to send, past the 1 MiB of credit too: no send waits for more.
+    [ok = beamc_wasm_http:send_body(Up, Body, 5000) || _ <- lists:seq(1, 20)],
+    ok = beamc_wasm_http:finish_body(Up),
+    {response, 413, _, []} = beamc_wasm_http:recv(Up, 5000),
+    {data, <<"early">>} = beamc_wasm_http:recv(Up, 5000),
+    eof = beamc_wasm_http:recv(Up, 5000),
+    ok.
+
+port_ended(Port) ->
+    case erlang:port_info(Port) of
+        undefined -> ok;
+        _ -> receive after 1 -> port_ended(Port) end
     end.
 
 ctl() ->

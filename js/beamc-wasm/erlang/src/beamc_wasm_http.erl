@@ -100,7 +100,7 @@ upload(Port, Data, Deadline) ->
                 {Port, {data, <<?ERROR, Body/binary>>}} ->
                     beamc_wasm_port:finish(Port, {error, beamc_wasm_frame:decode_error(Body)});
                 {'DOWN', _, port, Port, Reason} ->
-                    beamc_wasm_port:finish(Port, {error, {port_exit, Reason}})
+                    ended(Port, {error, {port_exit, Reason}})
             after beamc_wasm_port:remaining(Deadline) ->
                 close(Port),
                 {error, timeout}
@@ -110,7 +110,7 @@ upload(Port, Data, Deadline) ->
             <<Chunk:N/binary, Rest/binary>> = Data,
             case beamc_wasm_port:command(Port, [?BODY, Chunk]) of
                 ok -> upload(Port, Rest, Deadline);
-                {error, Reason} -> beamc_wasm_port:finish(Port, {error, Reason})
+                Error -> ended(Port, Error)
             end
     end.
 
@@ -153,20 +153,28 @@ open(Method, Url, Headers, Options) ->
             Error
     end.
 
-%% Sends upload data within the host's credit, waiting for credit as needed.
+%% Sends upload data within the host's credit, waiting for credit as needed. ok as well when
+%% the whole response came first: the rest of the body is dropped, and recv/2 reads the response.
 -spec send_body(port(), iodata(), timeout()) -> ok | timeout | {error, error_reason()}.
 send_body(Port, Data, Timeout) ->
     send_chunks(Port, iolist_to_binary(Data), beamc_wasm_port:deadline(Timeout)).
 
 send_chunks(_Port, <<>>, _Deadline) -> ok;
 send_chunks(Port, Data, Deadline) ->
-    case beamc_wasm_port:await_credit(Port, beamc_wasm_port:remaining(Deadline)) of
+    case answered(Port) of
+        true -> ok;
+        false -> send_chunk(Port, Data, Deadline)
+    end.
+
+send_chunk(Port, Data, Deadline) ->
+    case beamc_wasm_port:await_credit(Port, beamc_wasm_port:remaining(Deadline),
+                                      fun(Error) -> ended(Port, Error) end) of
         {ok, _} ->
             N = beamc_wasm_port:take_credit(Port, min(?CHUNK, byte_size(Data))),
             <<Chunk:N/binary, Rest/binary>> = Data,
             case beamc_wasm_port:command(Port, [?BODY, Chunk]) of
                 ok -> send_chunks(Port, Rest, Deadline);
-                {error, Reason} -> beamc_wasm_port:finish(Port, {error, Reason})
+                Error -> ended(Port, Error)
             end;
         Other ->
             Other
@@ -177,7 +185,29 @@ send_chunks(Port, Data, Deadline) ->
 finish_body(Port) ->
     case beamc_wasm_port:command(Port, <<?END>>) of
         ok -> ok;
-        {error, Reason} -> beamc_wasm_port:finish(Port, {error, Reason})
+        Error -> ended(Port, Error)
+    end.
+
+%% The host has ended the port. With the whole response sent that is ok, as for send_body/3.
+%% Else the answer is the host's error, or Error if it gave none.
+ended(Port, Error) ->
+    case answered(Port) of
+        true -> ok;
+        false -> beamc_wasm_port:finish(Port, beamc_wasm_port:ended(Port, Error))
+    end.
+
+%% Whether the host has sent the whole response and so ended the port: it has no use for the
+%% rest of the body, and grants no more credit to wait for. The response stays in the mailbox
+%% for recv/2.
+answered(Port) ->
+    receive
+        {Port, {data, <<?RESPONSE_END>>}} = End ->
+            %% Last again, and without a 'DOWN' before it for recv/2 to take first.
+            beamc_wasm_port:unmonitor(Port),
+            self() ! End,
+            true
+    after 0 ->
+        false
     end.
 
 %% The next part of the response. Body data grants its size back to the host as credit.
