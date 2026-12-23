@@ -2936,7 +2936,8 @@ mod tests {
             )
         };
         assert_eq!(run(&at0(5)).err(), Some(ERR_ENTRY_LABEL));
-        assert_eq!(run(&at0(100)).err(), Some(ERR_ENTRY_LABEL));
+        // A label out of range: refused by the labels check, before the cut table.
+        assert_eq!(run(&at0(100)).err(), Some(ERR_LABELS));
         assert_eq!(run(&at0(0)).unwrap().cut_labels, alloc::vec![0, 8]);
     }
 
