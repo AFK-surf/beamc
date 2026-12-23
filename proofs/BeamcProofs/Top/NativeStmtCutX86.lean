@@ -16,10 +16,10 @@ Proved here from the run's own check (`CompileSpec.cutChecked`, `check_program_c
 * `LitKindsX86` and `LitSeesOfRun`: an accepted program has no literal `LeaSym`
   (`NoLiteralLeaCut.noLiteralLea_of_cut`), so both hold with nothing to show.
 
-The three named premises left:
+The three premises:
 
-* `sel : SelStructX86 st.mach`: the other structural facts (`CUT-STRUCT-UNCHECKED`, V1b: the common
-  structural check both modes call). Its field `pinned` asks only that
+* `sel : SelStructX86 st.mach`: the other structural facts, proved at every CUT run from the common
+  structural check both modes call (`selStructX86_of_run`, `Top/SelStructCut.lean`). Its field `pinned` asks only that
   no local op write SP or `ctx` (`pinnedX86Cut`).
 * `guard : GuardRunsX86 …`: the first hop's guard along the runs from every boot state
   (`CUT-P-GUARD`; K2's `CutGuard.GuardRuns`). It gives the boot guard `AheadX86`
