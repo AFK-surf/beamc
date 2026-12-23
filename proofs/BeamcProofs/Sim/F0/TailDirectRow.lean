@@ -20,6 +20,7 @@ the program defines to that function's entry, `programExt_exports_callee`).
 import BeamcProofs.Sim.F0.HopRows
 import BeamcProofs.Sim.F0.ConstLit
 import BeamcProofs.Sim.F0.ConsGet
+import BeamcProofs.Sim.F0.Switch
 import Batteries.Tactic.OpenPrivate
 
 open Aeneas Aeneas.Std
@@ -207,6 +208,13 @@ def ConsRowCert (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : FuncCert
   ∃ (dst list : ssa.ValId) (tail : Bool), fc.InstrAt pc (consInstr tail dst list) ∧
     ConsRowOk arch abi prog g fc pc dst list tail
 
+/-- **A certified `Switch` row** (`switch_row`): its SSA form, exact, and `SwitchRowOk`. -/
+def SwitchRowCert (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : FuncCert) (pc : Nat) :
+    Prop :=
+  ∃ (val : ssa.ValId) (cases : alloc.vec.Vec ssa.SwitchCase) (d : ssa.BlockId)
+    (da : alloc.vec.Vec ssa.ValId), fc.TermAt pc (.Switch val .Exact cases d da) ∧
+    SwitchRowOk arch abi prog g fc pc val cases.val d da.val
+
 /-! ## The rows with tail calls -/
 
 /-- **Every certified boundary is an F0 row** (`RowCert`) **or, when `tails`, a local tail call**
@@ -217,7 +225,7 @@ def F0RowsT (tails : Prop) (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTab
   ∀ g fc, cert.funcs g = some fc → ∃ rank : Nat → Nat, ∀ pc k, fc.opAt pc = some k →
     RowCert arch abi prog tbl unpack code g fc rank pc ∨
       (tails ∧ TailRowCert arch abi prog tbl p cert g fc pc) ∨ LitRowCert W arch abi prog cert p g fc pc ∨
-      ConsRowCert arch abi prog g fc pc
+      ConsRowCert arch abi prog g fc pc ∨ SwitchRowCert arch abi prog g fc pc
 
 /-- **The premises of the hop with tail rows**: `HopCore`, the rows `F0RowsT tails`, and, when
 there are tail rows, the program is the closed-world lowering `programExt p e` (for some imports

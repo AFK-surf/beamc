@@ -188,6 +188,7 @@ inductive mach_verify.linear.table.Form where
 | TailFun : mach_verify.linear.table.Form
 | ConstLit : mach_verify.linear.table.Form
 | ConsGet : mach_verify.linear.table.Form
+| Switch : mach_verify.linear.table.Form
 
 /-- [beamc_core::mach_verify::linear::matcher::Site]
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
@@ -213,6 +214,29 @@ structure mach_verify.linear.matcher.Regs where
   cret : Std.U8
   stack_slack : Std.I32
 
+/-- [beamc_core::mach_verify::linear::matcher::Walk]
+    Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
+    Visibility: public -/
+structure mach_verify.linear.matcher.Walk where
+  pc : Std.Usize
+  st : mach_verify.linear.matcher.AState
+  b : Std.U32
+  k : Std.U32
+  hops : Std.U32
+  rejoin : Std.U32
+  join_state : Option mach_verify.linear.matcher.AState
+  done : Bool
+  fall : Std.U32
+  follow : Bool
+
+/-- [beamc_core::mach_verify::linear::matcher::Arm]
+    Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
+    Visibility: public -/
+structure mach_verify.linear.matcher.Arm where
+  walk : mach_verify.linear.matcher.Walk
+  ovr_pc : Std.Usize
+  ovr_st : Option mach_verify.linear.matcher.AState
+
 /-- [beamc_core::mach_verify::linear::matcher::Mx]
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
     Visibility: public -/
@@ -231,6 +255,8 @@ structure mach_verify.linear.matcher.Mx where
   konst_ok : alloc.vec.Vec Bool
   «alias» : alloc.vec.Vec Std.U32
   walked : alloc.vec.Vec Bool
+  through : alloc.vec.Vec Bool
+  entries : alloc.vec.Vec Std.U32
   sp_base : alloc.vec.Vec Std.U32
   sp_pairs : alloc.vec.Vec (Std.U32 × Std.U32)
   slot_limit : Std.I32
@@ -240,7 +266,7 @@ structure mach_verify.linear.matcher.Mx where
   steps : Std.U64
   budget : Std.U64
   templates : Std.U64
-  uses : Array Std.U32 17#usize
+  uses : Array Std.U32 18#usize
   absent : Array Std.U32 2#usize
   scratch : alloc.vec.Vec Bool
   seen : alloc.vec.Vec Bool
@@ -250,22 +276,12 @@ structure mach_verify.linear.matcher.Mx where
   seq : Std.U32
   ovr_pc : Std.Usize
   ovr_st : Option mach_verify.linear.matcher.AState
+  hop_pc : Std.Usize
+  hop_st : Option mach_verify.linear.matcher.AState
+  shared_at : alloc.vec.Vec Std.U32
   arities : alloc.vec.Vec Std.U32
-
-/-- [beamc_core::mach_verify::linear::matcher::Walk]
-    Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
-    Visibility: public -/
-structure mach_verify.linear.matcher.Walk where
-  pc : Std.Usize
-  st : mach_verify.linear.matcher.AState
-  b : Std.U32
-  k : Std.U32
-  hops : Std.U32
-  rejoin : Std.U32
-  join_state : Option mach_verify.linear.matcher.AState
-  done : Bool
-  fall : Std.U32
-  follow : Bool
+  arms : alloc.vec.Vec mach_verify.linear.matcher.Arm
+  next_arm : Std.Usize
 
 /-- [beamc_core::mach_verify::linear::table::Cold]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
@@ -330,6 +346,7 @@ inductive mach_verify.linear.table.Pat where
 | LeaLit : mach_verify.linear.table.Pat
 | LoadCons : mach_verify.linear.table.Pat
 | TailJmpFunc : mach_verify.linear.table.Pat
+| Arms : mach_verify.linear.table.Pat
 | Edge : mach_verify.linear.table.Pat
 | Barrier : mach_verify.linear.table.Pat
 
@@ -371,7 +388,7 @@ structure mach_verify.linear.table.Template where
 structure mach_verify.linear.LinearStats where
   steps : Std.U64
   templates : Std.U64
-  uses : Array Std.U32 17#usize
+  uses : Array Std.U32 18#usize
   absent : Array Std.U32 2#usize
 
 /-- [beamc_core::mach_verify::linear::LinearVerdict]

@@ -8,6 +8,7 @@ The extracted `check_row` returning `ok (Ok ())` implies the mirror's `checkRow`
 import BeamcProofs.Sim.F0.CertBridgeRows
 import BeamcProofs.Sim.F0.CertBridgeLit
 import BeamcProofs.Sim.F0.CertBridgeCons
+import BeamcProofs.Sim.F0.CertBridgeSwitch
 
 open Aeneas Aeneas.Std
 
@@ -39,6 +40,24 @@ theorem uses_term_ok_ok (asc : RowsAscending x) {i : Usize} {t : ssa.SsaTerm} {b
     have hl := loc_ok' (arch := arch) asc ho
     rw [← Result.ok_injective h, ← hl]
     cases o <;> rfl
+  case Switch v kind cases d da =>
+    obtain ⟨o, ho, h⟩ := bind_ok_iff.mp h
+    rw [← loc_ok' (arch := arch) asc ho]
+    cases o with
+    | none =>
+      rw [ite_eq_right (by simp [core.option.Option.is_some])] at h
+      rw [← Result.ok_injective h]; rfl
+    | some l =>
+      rw [ite_eq_left (by simp [core.option.Option.is_some])] at h
+      obtain ⟨b1, hb1, h⟩ := bind_ok_iff.mp h
+      have hb1' := all_located_ok (arch := arch) asc hb1
+      rw [BeamcProofs.Ssa.deref_val] at hb1'
+      rw [← hb1']
+      cases b1
+      · rw [ite_eq_right Bool.false_ne_true] at h
+        rw [← Result.ok_injective h]; rfl
+      · rw [ite_eq_left rfl] at h
+        rw [cases_located_ok (arch := arch) asc h, BeamcProofs.Ssa.deref_val]; rfl
 
 /-- **`check_row` accepts row `i`** (position `k` of block `b`) only when the mirror's `checkRow`
 does. `hsmall` is the bound the Rust check guarantees (#1324's `jump_row` /
@@ -224,7 +243,11 @@ theorem check_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
       all_goals (first | rfl | simp)
     | Branch _ _ _ _ _ => rw [ht] at h; simp at h
     | Unreachable => rw [ht] at h; simp at h
-    | Switch _ _ _ _ _ => rw [ht] at h; simp at h
+    | Switch v kind cases d da =>
+      rw [ht] at h
+      simp only at h
+      have := switch_row_ok ar asc h
+      rwa [BeamcProofs.Ssa.deref_val, BeamcProofs.Ssa.deref_val] at this
     | TailCallApply _ _ _ => rw [ht] at h; simp at h
     | TailCallFun _ _ => rw [ht] at h; simp at h
 

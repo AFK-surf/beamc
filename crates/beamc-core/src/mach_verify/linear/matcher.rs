@@ -1,12 +1,12 @@
 //! The generic matcher: walks `table::TABLE` over the final `PhysMachFunction`.
 //!
-//! Every SSA block is matched once, from its label (or from the single fall-through edge
-//! that enters an unlabelled block), starting from the block-entry contract `E(b)` (every
-//! live-in value and parameter in its validated regalloc location, unsaved callee-saved
-//! registers holding their entry words, `CTX` pinned). Each instruction selects one template
-//! (`classify`), whose elements consume the ops at the cursor. Cold fragments are matched at
-//! the `Jcc` that reaches them, from a copy of the state, and rejoin with a meet. Edges into
-//! labelled blocks compare the state with `E(target)`; they never enumerate paths.
+//! Every SSA block is matched once. One entered by a single edge is walked on from that edge, in
+//! the state it brings; any other from its label, in the block-entry contract `E(b)` (live-in
+//! values and parameters in their validated regalloc locations, unsaved callee-saved registers
+//! holding their entry words, `CTX` pinned), which each edge into it is compared with. An
+//! instruction selects one template (`classify`), whose elements consume the ops at the cursor.
+//! Cold fragments are matched at the `Jcc` that reaches them, from a copy of the state, and rejoin
+//! with a meet. No walk enumerates paths.
 //!
 //! Cost: each op is consumed by one element of one template, except the ops of shared
 //! tails (`Jmp` to an internal label, bounded by `MAX_HOPS` per walk) and of cold fragments
@@ -36,9 +36,9 @@ use crate::abi::{
 use crate::abi_names::native_thunk::{NativeThunk, LEAF_MAX_FRAME_NO_GROW};
 use crate::lower_rt::{LowFunction, Liveness};
 use crate::mach::{
-    csr_regs, AluOp, LocTable, MachOp, PhysMachFunction, RegInfo, RtSym, SymRef, NO_SAFEPOINT,
+    csr_regs, AluOp, Cond, LocTable, MachOp, PhysMachFunction, RegInfo, RtSym, SymRef, NO_SAFEPOINT,
 };
-use crate::ssa::{CallConv, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+use crate::ssa::{CallConv, SsaFunction, SsaInstr, SsaTerm, SwitchCase, SwitchKey, SwitchKind, ValId, ValType};
 use crate::witness::PhysLoc;
 use crate::Target;
 use alloc::vec::Vec;
@@ -173,10 +173,14 @@ pub struct Mx {
     /// Constant word of each constant-defined value (`konst_ok` false otherwise).
     pub konst: Vec<u64>,
     pub konst_ok: Vec<bool>,
-    /// Parameter of an unlabelled (single-entry) block -> the edge argument it equals.
+    /// Parameter of a block walked on from its only edge -> the edge argument it equals.
     pub alias: Vec<u32>,
     /// Blocks already matched (or being matched).
     pub walked: Vec<bool>,
+    /// Labelled blocks walked from their only entry (`edge_to`), not from their contract.
+    pub through: Vec<bool>,
+    /// Edges of the function that lead to each block (one more for the entry block).
+    pub entries: Vec<u32>,
     /// First `low.safepoints` index of each block.
     pub sp_base: Vec<u32>,
     /// (machine safepoint, LowerRt safepoint) of every call matched.
@@ -207,8 +211,26 @@ pub struct Mx {
     /// no such moves): the next rows start there.
     pub ovr_pc: usize,
     pub ovr_st: Option<AState>,
+    /// Where the last label skipped or `Jmp` followed among those moves led, and the state there:
+    /// the first row of a block entered by this edge starts there.
+    pub hop_pc: usize,
+    pub hop_st: Option<AState>,
+    /// Where the code of an unlabelled block with several entries starts (`NONE`: not known yet).
+    pub shared_at: Vec<u32>,
     /// Parameter count of every program function (a `MakeFun` row's `arity - n` argument).
     pub arities: Vec<u32>,
+    /// `Switch` arms that continue into their block, still to be walked (from `next_arm` on).
+    pub arms: Vec<Arm>,
+    pub next_arm: usize,
+}
+
+/// A path that leaves a `Switch` into a block it alone enters: its cursor, and where the moves of its
+/// edge began (`Mx::ovr_pc`, `Mx::ovr_st`).
+#[derive(Debug, Clone)]
+pub struct Arm {
+    pub walk: Walk,
+    pub ovr_pc: usize,
+    pub ovr_st: Option<AState>,
 }
 
 /// Work allowed per op of the function (plus a constant): linear cost, fail closed beyond.
@@ -227,7 +249,7 @@ pub struct Walk {
     pub join_state: Option<AState>,
     /// The walk ended (unconditional transfer or edge into a labelled block).
     pub done: bool,
-    /// The path continues into this unlabelled block (its only, fall-through entry).
+    /// The path continues into this block, which no other edge enters.
     pub fall: u32,
     /// Follow `Jmp` to internal labels (off in rejoining cold fragments, whose final `Jmp`
     /// is the rejoin itself).
@@ -383,6 +405,8 @@ impl Mx {
             konst_ok: Vec::new(),
             alias: Vec::new(),
             walked: Vec::new(),
+            through: Vec::new(),
+            entries: Vec::new(),
             sp_base: Vec::new(),
             sp_pairs: Vec::new(),
             slot_limit,
@@ -402,11 +426,19 @@ impl Mx {
             seq: 0,
             ovr_pc: 0,
             ovr_st: None,
+            hop_pc: 0,
+            hop_st: None,
+            shared_at: Vec::new(),
             arities: Vec::new(),
+            arms: Vec::new(),
+            next_arm: 0,
         };
         mx.root_slot.resize(nslots, false);
         mx.covered.resize(mf.ops.len(), false);
         mx.walked.resize(low.ssa.blocks.len(), false);
+        mx.through.resize(low.ssa.blocks.len(), false);
+        mx.entries.resize(low.ssa.blocks.len(), 0);
+        mx.shared_at.resize(low.ssa.blocks.len(), NONE);
         mx.konst.resize(low.ssa.val_types.len(), 0);
         mx.konst_ok.resize(low.ssa.val_types.len(), false);
         mx.alias.resize(low.ssa.val_types.len(), NONE);
@@ -458,7 +490,31 @@ impl Mx {
         let at = target_or(t, n, b);
         let li = self.lv.live_in(at);
         let live = merge_live(uses, li, t < n);
+        let live = self.switch_live(&f.blocks[b].term, n, live);
         not_defined_from(f, b, k, &live)
+    }
+
+    /// `live` joined with the live-in values of every target of a `Switch`.
+    fn switch_live(&self, t: &SsaTerm, n: usize, live: Vec<ValId>) -> Vec<ValId> {
+        match t {
+            SsaTerm::Switch { cases, default, .. } => {
+                let mut out = live;
+                let d = default.0 as usize;
+                if d < n {
+                    out = crate::lower_rt::union_sorted(&out, self.lv.live_in(d));
+                }
+                let mut j = 0;
+                while j < cases.len() {
+                    let c = cases[j].target.0 as usize;
+                    if c < n {
+                        out = crate::lower_rt::union_sorted(&out, self.lv.live_in(c));
+                    }
+                    j += 1;
+                }
+                out
+            }
+            _ => live,
+        }
     }
 
     /// Where the state keeps `v`: an immediate for a constant, else its home, a GPR, a slot.
@@ -553,7 +609,16 @@ impl Mx {
         let mut loc = Vec::new();
         let mut j = 0;
         while j < live.len() {
-            if let Some(l) = self.cert_loc(&st, live[j]) {
+            let read = if k == low.ssa.blocks[b].instrs.len() {
+                self.read_loc(mf, &low.ssa.blocks[b].term, &st, pc, live[j])
+            } else {
+                None
+            };
+            let found = match read {
+                Some(l) => Some(l),
+                None => self.cert_loc(&st, live[j]),
+            };
+            if let Some(l) = found {
                 loc.push(crate::mach_verify::cert::LocEntry { id: live[j].0, loc: l });
             }
             j += 1;
@@ -562,6 +627,41 @@ impl Mx {
         self.cert_rows[i].loc = loc;
         self.cert_rows[i].rank = NONE - 1 - self.seq;
         self.seq += 1;
+    }
+
+    /// Where the code of the terminator `t` from `pc` reads `v` when it returns or passes it: a
+    /// value can be in two places, and a path that goes on through a block's label reads any.
+    fn read_loc(&self, mf: &PhysMachFunction, t: &SsaTerm, st: &AState, pc: usize, v: ValId) -> Option<crate::mach_verify::cert::VLoc> {
+        use crate::mach_verify::cert::{arch_of, arg_src, moves_end, moves_src, Src, VLoc};
+        let a = arch_of(self.target);
+        let out = match t {
+            SsaTerm::Return(vs) => {
+                if vs.len() == 1 && vs[0].0 == v.0 {
+                    Src::Reg(a.ret)
+                } else {
+                    Src::None
+                }
+            }
+            SsaTerm::TailCallDirect { args, .. } => {
+                let j = position(args, v);
+                if j < args.len() {
+                    arg_src(&a, j)
+                } else {
+                    Src::None
+                }
+            }
+            _ => Src::None,
+        };
+        match moves_src(&a, &mf.ops, pc, moves_end(&mf.ops, pc), out) {
+            Src::Reg(r) => {
+                if r < 32 && self.holds(st.regs[r as usize & 63], v) {
+                    Some(VLoc::Reg(r))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
     }
 
     /// Every value of `live` is at its home in `st` (`cert_loc`).
@@ -610,6 +710,7 @@ impl Mx {
             }
             b += 1;
         }
+        count_entries(&mut self.entries, f);
         self.sp_base.resize(f.blocks.len() + 1, 0);
         let sps = &low.safepoints;
         let mut i = 0;
@@ -1293,12 +1394,7 @@ impl Mx {
                             res = Err(fail("branch to an unbound label", w));
                             going = false;
                         } else {
-                            // `Trap`s right after the `Jmp` are dead barriers of this transfer.
-                            let mut t = w.pc + 1;
-                            while t < mf.ops.len() && mf.ops[t] == MachOp::Trap {
-                                self.covered[t] = true;
-                                t += 1;
-                            }
+                            self.barriers(mf, w.pc + 1);
                             w.hops += 1;
                             self.steps += 1;
                             self.drop_scratch(&mut w.st);
@@ -1313,9 +1409,30 @@ impl Mx {
         res
     }
 
+    /// The `Trap`s from `t` on, right after a `Jmp` the walk follows, are dead barriers of it.
+    fn barriers(&mut self, mf: &PhysMachFunction, t: usize) {
+        let mut t = t;
+        while t < mf.ops.len() && mf.ops[t] == MachOp::Trap {
+            self.covered[t] = true;
+            t += 1;
+        }
+    }
+
+    /// The next row starts at the cursor: no moves before it are pending.
+    pub fn no_moves(&mut self) {
+        self.ovr_st = None;
+        self.hop_st = None;
+    }
+
+    /// Control came to the cursor through a label or a `Jmp`.
+    fn hopped(&mut self, w: &Walk) {
+        self.hop_pc = w.pc;
+        self.hop_st = Some(w.st.clone());
+    }
+
     /// Consume the op at the cursor.
     fn take(&mut self, mf: &PhysMachFunction, w: &mut Walk) -> MachOp {
-        self.ovr_st = None;
+        self.no_moves();
         self.covered[w.pc] = true;
         self.steps += 1;
         let op = mf.ops[w.pc].clone();
@@ -1452,6 +1569,7 @@ impl Mx {
                 w.join_state = None;
                 Ok(())
             }
+            Pat::Arms => self.switch_arms(low, mf, atoms, w, site),
             Pat::Edge => self.edge(low, mf, w, site),
             _ => {
                 self.settle(mf, w)?;
@@ -1461,7 +1579,7 @@ impl Mx {
                 self.steps += 1;
                 // A fixed op ends the run of moves before it: a later row starts after it (a call
                 // inside a block, `MakeFun`, is followed by more rows of the same block).
-                self.ovr_st = None;
+                self.no_moves();
                 // Flags live from one fixed op to the next only: every fixed op clobbers them
                 // unless it sets them (`RedsSub`, `ProbeCmp`, `CmpCretZero`).
                 let flags_in = w.st.flags;
@@ -1484,12 +1602,16 @@ impl Mx {
         let mut res = Ok(());
         let mut any = false;
         while going {
+            let at = w.pc;
             match self.settle(mf, w) {
                 Err(e) => {
                     res = Err(e);
                     going = false;
                 }
                 Ok(()) => {
+                    if w.pc != at {
+                        self.hopped(w);
+                    }
                     let op = mf.ops[w.pc].clone();
                     let before = w.st.clone();
                     match self.try_move(&mut w.st, &op) {
@@ -2078,8 +2200,82 @@ impl Mx {
     fn edge(&mut self, low: &LowFunction, mf: &PhysMachFunction, w: &mut Walk, site: Site) -> Result<(), Fail> {
         match &low.ssa.blocks[site.b as usize].term {
             SsaTerm::Jump { target, args } => self.edge_to(low, mf, w, target.0 as usize, args),
+            SsaTerm::Switch { default, default_args, .. } => {
+                self.edge_to(low, mf, w, default.0 as usize, default_args)
+            }
             _ => Err(fail("edge for a non-jump terminator", w)),
         }
+    }
+
+    /// The comparison chain of a `Switch` (`Pat::Arms`), case by case in source order.
+    fn switch_arms(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &mut Walk, site: Site) -> Result<(), Fail> {
+        match &low.ssa.blocks[site.b as usize].term {
+            SsaTerm::Switch { val, cases, .. } => {
+                self.settle(mf, w)?;
+                // The register the first comparison reads holds the selector; the chain writes none.
+                let key = match &mf.ops[w.pc] {
+                    MachOp::CmpRI { a, .. } => *a,
+                    _ => return Err(fail("switch without a comparison", w)),
+                };
+                if !self.holds(self.read_reg(&w.st, key), *val) {
+                    return Err(fail("switch compares a register that is not its selector", w));
+                }
+                let n = cases.len();
+                let mut j = 0;
+                let mut res: Result<(), Fail> = Ok(());
+                while j < n {
+                    let r = self.switch_arm(low, mf, atoms, w, site, key, &cases[j]);
+                    if let Err(e) = r {
+                        res = Err(e);
+                        j = n;
+                    } else {
+                        j += 1;
+                    }
+                }
+                self.no_moves();
+                res
+            }
+            _ => Err(fail("switch pattern for another terminator", w)),
+        }
+    }
+
+    /// One comparison of the chain: the equal side is walked as the case's edge, `w` continues on
+    /// the other.
+    fn switch_arm(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &mut Walk, site: Site, key: u8, case: &SwitchCase) -> Result<(), Fail> {
+        let word = match crate::mach_verify::cert::switch_key_word(case.key) {
+            Some(x) => x,
+            None => return Err(fail("switch key outside the small integers", w)),
+        };
+        self.settle(mf, w)?;
+        let cmp = self.take(mf, w);
+        if !crate::mach_verify::cert::compares(&cmp, key, word) || w.pc >= mf.ops.len() {
+            return Err(fail("switch comparison of another register or key", w));
+        }
+        let (cond, label) = match self.take(mf, w) {
+            MachOp::Jcc { cond, label } => (cond, label),
+            _ => return Err(fail("switch comparison without its branch", w)),
+        };
+        if (label as usize) >= self.label_at.len() || self.label_at[label as usize] == NONE {
+            return Err(fail("branch to an unbound label", w));
+        }
+        let taken = self.label_at[label as usize] as usize;
+        w.st.flags = Flags::None;
+        let mut arm = w.clone();
+        self.steps += w.st.slots.len() as u64;
+        match cond {
+            Cond::Eq => arm.pc = taken,
+            Cond::Ne => w.pc = taken,
+            _ => return Err(fail("switch branch on another condition", w)),
+        }
+        self.moves(mf, &mut arm)?;
+        self.edge_to(low, mf, &mut arm, case.target.0 as usize, &case.args)?;
+        if arm.fall != NONE {
+            self.arms.push(Arm { walk: arm, ovr_pc: self.ovr_pc, ovr_st: self.ovr_st.clone() });
+        } else if !arm.done {
+            self.match_pat(low, mf, atoms, &mut arm, Pat::Barrier, site)?;
+        }
+        self.no_moves();
+        Ok(())
     }
 
     fn edge_to(&mut self, low: &LowFunction, mf: &PhysMachFunction, w: &mut Walk, target: usize, args: &[ValId]) -> Result<(), Fail> {
@@ -2091,6 +2287,18 @@ impl Mx {
         let labelled = self.is_labelled(target);
         let jmp_to = jmp_label(&mf.ops[w.pc]) as usize == target;
         let label_here = bound_label(&mf.ops[w.pc]) as usize == target;
+        // The block's only entry: the path goes on through its label with the state it has (the
+        // selected code may read a value where the edge left it, not at its home).
+        if labelled && (jmp_to || label_here) && !self.walked[target] && self.entries[target] == 1 {
+            if jmp_to {
+                self.take(mf, w);
+                self.barriers(mf, w.pc);
+                w.pc = self.label_at[target] as usize;
+            }
+            self.take(mf, w);
+            self.through[target] = true;
+            return self.enter(f, w, target, args);
+        }
         if (jmp_to || label_here) && !self.contract_holds(low, &w.st, target, args) {
             return Err(fail("block-entry contract does not hold on an edge", w));
         }
@@ -2102,28 +2310,107 @@ impl Mx {
             // Fall-through into a labelled block: matched from its label.
             w.done = true;
             Ok(())
-        } else {
-            {
-                if labelled || self.walked[target] {
-                    return Err(fail("jump target code not found", w));
-                }
-                // Unlabelled block entered by its only (fall-through) predecessor: the same
-                // path continues there (the preceding `Moves` may already be the target's). This
-                // edge is the block's only entry, so each parameter equals its argument.
-                self.walked[target] = true;
-                if f.blocks[target].params.len() != args.len() {
-                    return Err(fail("jump argument count mismatch", w));
-                }
-                self.alias_params(&f.blocks[target].params, args);
-                w.fall = target as u32;
-                w.done = true;
-                Ok(())
+        } else if labelled {
+            Err(fail("jump target code not found", w))
+        } else if self.entries[target] == 1 {
+            // Unlabelled block entered by its only predecessor: the same path continues there. The
+            // preceding `Moves` may already be the target's: its first row starts where the last
+            // label or `Jmp` among them led, or with them.
+            self.follow_shared(mf, w);
+            if let Some(st) = self.hop_st.clone() {
+                self.ovr_pc = self.hop_pc;
+                self.ovr_st = Some(st);
             }
+            self.enter(f, w, target, args)
+        } else {
+            self.join(low, mf, w, target, args)
         }
     }
 
-    /// Match block `w.b` and the unlabelled blocks it falls into.
+    /// The code of an unlabelled block can be that of another block (equal tails are merged): go
+    /// to it through the other block's label.
+    fn follow_shared(&mut self, mf: &PhysMachFunction, w: &mut Walk) {
+        let l = jmp_label(&mf.ops[w.pc]);
+        if (l as usize) < self.label_at.len() && self.label_at[l as usize] != NONE {
+            self.covered[w.pc] = true;
+            self.barriers(mf, w.pc + 1);
+            w.pc = self.label_at[l as usize] as usize;
+        }
+        if bound_label(&mf.ops[w.pc]) != NONE && w.pc + 1 < mf.ops.len() {
+            self.covered[w.pc] = true;
+            w.pc += 1;
+            self.hopped(w);
+        }
+    }
+
+    /// An edge into the unlabelled block `target`, which has other entries: its code starts at the
+    /// label the path came through, is the same for every entry, and is matched from the block's
+    /// contract.
+    fn join(&mut self, low: &LowFunction, mf: &PhysMachFunction, w: &mut Walk, target: usize, args: &[ValId]) -> Result<(), Fail> {
+        self.follow_shared(mf, w);
+        let (pc, st) = match &self.hop_st {
+            Some(st) => (self.hop_pc, st.clone()),
+            None => return Err(fail("jump target code not found", w)),
+        };
+        let known = self.shared_at[target];
+        if known != NONE && known as usize != pc {
+            return Err(fail("jump target code not found", w));
+        }
+        if !self.contract_holds(low, &st, target, args) {
+            return Err(fail("block-entry contract does not hold on an edge", w));
+        }
+        if known == NONE {
+            self.shared_at[target] = pc as u32;
+            self.walked[target] = true;
+            let mut walk = self.new_walk(pc, self.block_state(low, target), target as u32);
+            walk.fall = target as u32;
+            self.arms.push(Arm { walk, ovr_pc: pc, ovr_st: None });
+        }
+        w.done = true;
+        Ok(())
+    }
+
+    /// The path goes on into block `target`, whose only entry is this edge: each parameter equals
+    /// its argument.
+    fn enter(&mut self, f: &SsaFunction, w: &mut Walk, target: usize, args: &[ValId]) -> Result<(), Fail> {
+        self.walked[target] = true;
+        if f.blocks[target].params.len() != args.len() {
+            return Err(fail("jump argument count mismatch", w));
+        }
+        self.alias_params(&f.blocks[target].params, args);
+        w.fall = target as u32;
+        w.done = true;
+        Ok(())
+    }
+
+    /// Match block `w.b`, the unlabelled blocks it falls into, and those its `Switch` arms continue into.
     pub fn walk_chain(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], funcs: &[LowFunction], mctx: &[u64], w: &mut Walk) -> Result<(), Fail> {
+        let mut res = self.walk_fall(low, mf, atoms, funcs, mctx, w);
+        let mut go = res.is_ok();
+        while go && self.next_arm < self.arms.len() {
+            let r = self.walk_arm(low, mf, atoms, funcs, mctx);
+            if let Err(e) = r {
+                res = Err(e);
+                go = false;
+            }
+        }
+        res
+    }
+
+    /// Match the blocks the next pending `Switch` arm continues into.
+    fn walk_arm(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], funcs: &[LowFunction], mctx: &[u64]) -> Result<(), Fail> {
+        let arm = self.arms[self.next_arm].clone();
+        self.next_arm += 1;
+        let mut w = arm.walk;
+        self.no_moves();
+        self.ovr_pc = arm.ovr_pc;
+        self.ovr_st = arm.ovr_st;
+        fall_into(&mut w);
+        self.walk_fall(low, mf, atoms, funcs, mctx, &mut w)
+    }
+
+    /// Match block `w.b` and the unlabelled blocks it falls into.
+    fn walk_fall(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], funcs: &[LowFunction], mctx: &[u64], w: &mut Walk) -> Result<(), Fail> {
         let mut res = self.walk_body(low, mf, atoms, funcs, mctx, w);
         let mut go = res.is_ok() & (w.fall != NONE);
         while go {
@@ -2308,7 +2595,75 @@ fn term_uses(t: &SsaTerm) -> Vec<ValId> {
             vs.push(*fun_val);
             args_sorted(&vs)
         }
+        SsaTerm::Switch { val, cases, default_args, .. } => {
+            let mut vs = default_args.clone();
+            vs.push(*val);
+            let mut j = 0;
+            while j < cases.len() {
+                push_vals(&mut vs, &cases[j].args);
+                j += 1;
+            }
+            args_sorted(&vs)
+        }
         _ => Vec::new(),
+    }
+}
+
+/// Add to `out` how many edges of `f` lead to each block, the function's entry counted as one to
+/// block 0.
+fn count_entries(out: &mut [u32], f: &SsaFunction) {
+    count_edge(out, 0);
+    let mut i = 0;
+    while i < f.blocks.len() {
+        count_edges(out, &f.blocks[i].term);
+        i += 1;
+    }
+}
+
+fn count_edges(out: &mut [u32], t: &SsaTerm) {
+    match t {
+        SsaTerm::Jump { target, .. } => count_edge(out, target.0),
+        SsaTerm::Branch { then_bb, else_bb, .. } => {
+            count_edge(out, then_bb.0);
+            count_edge(out, else_bb.0);
+        }
+        SsaTerm::Switch { cases, default, .. } => {
+            count_edge(out, default.0);
+            let mut j = 0;
+            while j < cases.len() {
+                count_edge(out, cases[j].target.0);
+                j += 1;
+            }
+        }
+        _ => {}
+    }
+}
+
+fn count_edge(out: &mut [u32], b: u32) {
+    let b = b as usize;
+    if b < out.len() {
+        out[b] = out[b].wrapping_add(1);
+    }
+}
+
+/// The first position of `v` in `vs` (`vs.len()`: none).
+fn position(vs: &[ValId], v: ValId) -> usize {
+    let mut at = vs.len();
+    let mut i = 0;
+    while i < vs.len() {
+        if at == vs.len() && vs[i].0 == v.0 {
+            at = i;
+        }
+        i += 1;
+    }
+    at
+}
+
+fn push_vals(out: &mut Vec<ValId>, vs: &[ValId]) {
+    let mut i = 0;
+    while i < vs.len() {
+        out.push(vs[i]);
+        i += 1;
     }
 }
 
@@ -2594,15 +2949,35 @@ fn first_unclassified(f: &SsaFunction, instrs: &[SsaInstr]) -> usize {
     bad
 }
 
-/// Block `b` is call-free and leaves by a return, a raise or a forward jump.
+/// Block `b` is call-free and leaves by a return, a raise, a forward jump or a forward switch.
 fn forward_straight_block(f: &SsaFunction, b: usize) -> bool {
     let ok = all_straight(&f.blocks[b].instrs);
     let fwd = match &f.blocks[b].term {
         SsaTerm::Return(_) | SsaTerm::Raise { .. } => true,
         SsaTerm::Jump { target, .. } => (target.0 as usize) > b,
+        SsaTerm::Switch { cases, default, .. } => switch_forward(cases, default.0 as usize, b),
         _ => false,
     };
     ok && fwd
+}
+
+/// Every case and the default (block `d`) lead to blocks after `b`.
+fn switch_forward(cases: &[SwitchCase], d: usize, b: usize) -> bool {
+    let fwd = cases_forward(cases, b);
+    fwd & (d > b)
+}
+
+/// Every case leads to a block after `b`.
+fn cases_forward(cases: &[SwitchCase], b: usize) -> bool {
+    let mut j = 0;
+    let mut ok = true;
+    while j < cases.len() {
+        if cases[j].target.0 as usize <= b {
+            ok = false;
+        }
+        j += 1;
+    }
+    ok
 }
 
 /// The F0 form of an instruction (`None`: outside the table).
@@ -2656,6 +3031,24 @@ pub fn classify_instr(f: &SsaFunction, ins: &SsaInstr) -> Option<Form> {
             }
         }
         _ => None,
+    }
+}
+
+/// Every case's key is an immediate of `CmpRI`.
+fn keys_fit(cases: &[SwitchCase]) -> bool {
+    let mut ok = true;
+    let mut j = 0;
+    while ok && j < cases.len() {
+        ok = key_fits(cases[j].key);
+        j += 1;
+    }
+    ok
+}
+
+fn key_fits(key: SwitchKey) -> bool {
+    match crate::mach_verify::cert::switch_key_word(key) {
+        Some(w) => w as i32 as i64 as u64 == w,
+        None => false,
     }
 }
 
@@ -2818,6 +3211,15 @@ pub fn classify_term(
             }
         }
         SsaTerm::Jump { .. } => Some(Form::Jump),
+        // `TupleArity` reads the tuple's header: outside the table until an `is_tuple` decision
+        // before it is checked (E, `select_tuple_arity`).
+        SsaTerm::Switch { val, kind: SwitchKind::Exact, cases, .. } => {
+            if f.val_types[val.0 as usize] == ValType::Term && !cases.is_empty() && keys_fit(cases) {
+                Some(Form::Switch)
+            } else {
+                None
+            }
+        }
         SsaTerm::TailCallFun { fun_val, args } => {
             if f.val_types[fun_val.0 as usize] == ValType::Term
                 && args.len() <= CTX_X_REG_COUNT
@@ -2943,7 +3345,8 @@ pub fn term_name(t: &SsaTerm) -> &'static str {
         SsaTerm::Return(_) => "Return(multi/non-Term)",
         SsaTerm::Jump { .. } => "Jump",
         SsaTerm::Branch { .. } => "Branch",
-        SsaTerm::Switch { .. } => "Switch",
+        SsaTerm::Switch { kind: SwitchKind::TupleArity, .. } => "Switch(TupleArity)",
+        SsaTerm::Switch { .. } => "Switch(non-Term, no case or wide key)",
         SsaTerm::TailCallDirect { .. } => "TailCallDirect",
         SsaTerm::TailCallApply { .. } | SsaTerm::TailCallFun { .. } => "TailCallApply/Fun",
         SsaTerm::TailCallBif { .. } => "TailCallBif(non-F0 builtin, inline or unpackable)",

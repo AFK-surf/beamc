@@ -25,7 +25,9 @@ use crate::abi::{
 use crate::abi_names::native_thunk::NativeThunk;
 use crate::lower_rt::LowProgram;
 use crate::mach::{AluOp, Cond, MachOp, PhysMachFunction, RtSym, SymRef, A64_CSR, X86_CSR};
-use crate::ssa::{CallConv, LitNode, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+use crate::ssa::{
+    BlockId, CallConv, LitNode, SsaFunction, SsaInstr, SsaTerm, SwitchCase, SwitchKey, SwitchKind, ValId, ValType,
+};
 use crate::Target;
 
 /// No boundary / no return point.
@@ -173,6 +175,10 @@ pub fn why_text(why: u16) -> &'static str {
         89 => "const_lit: a map reachable from the literal whose keys are not checked to be in beamrt's order",
         90 => "cons_get: not moves then a load of the list's cell word",
         91 => "cons_get: a location after the load",
+        92 => "switch: not an exact switch on a term with a case",
+        93 => "switch: not moves then a comparison of the selector",
+        94 => "switch: a case's integer key that is not a small one",
+        95 => "switch: not the comparison and branch of the next case",
         _ => "unknown",
     }
 }
@@ -470,7 +476,7 @@ fn is_move(op: &MachOp) -> bool {
 }
 
 /// The end of the maximal run of moves from op `k`.
-fn moves_end(ops: &[MachOp], k: usize) -> usize {
+pub fn moves_end(ops: &[MachOp], k: usize) -> usize {
     let mut i = k;
     let mut run = true;
     while i < ops.len() && run {
@@ -1369,6 +1375,188 @@ fn jump_row(fx: &Fx, i: usize, target: usize, args: &[ValId]) -> Result<(), u16>
     }
 }
 
+/// The word of a switch key (`None`: an integer that is not a small one).
+pub fn switch_key_word(key: SwitchKey) -> Option<u64> {
+    match key {
+        SwitchKey::Small(v) => encode_small(v),
+        SwitchKey::Atom(a) => Some(encode_atom(a)),
+    }
+}
+
+/// `CmpRI key, imm` with `imm` (sign-extended) the word `word`.
+pub fn compares(op: &MachOp, key: u8, word: u64) -> bool {
+    match op {
+        MachOp::CmpRI { a, imm } => *a == key && sext(*imm) == word,
+        _ => false,
+    }
+}
+
+/// `CmpAt` (Lean: `Sim/F0/Switch.lean`): at `p` the comparison of `key` with `word` and its
+/// branch: where control continues when the words are equal, and when they differ.
+fn switch_cmp(fx: &Fx, p: usize, key: u8, word: u64) -> Option<(usize, usize)> {
+    let cmp = match fx.op(p) {
+        Some(op) => compares(&op, key, word),
+        None => false,
+    };
+    if !cmp {
+        return None;
+    }
+    match fx.op(p + 1) {
+        Some(MachOp::Jcc { cond, label }) => {
+            let q = fx.label_pos(label);
+            if q == NONE || !matches!(fx.op(q as usize), Some(MachOp::Label(_))) {
+                return None;
+            }
+            match cond {
+                Cond::Eq => Some((q as usize + 1, p + 2)),
+                Cond::Ne => Some((p + 2, q as usize + 1)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// A location at the target's first row of an edge that starts at `s` after the row's moves
+/// `[k, c)`: as `jump_loc_ok`, through both runs of moves.
+fn arm_loc_ok(
+    fx: &Fx, i: usize, target: usize, (k, c): (usize, usize), (s, m): (usize, usize), args: &[ValId], e: LocEntry,
+) -> bool {
+    let l2 = src_of_vloc(e.loc);
+    let l1 = fx.msrc(s, m, l2);
+    if !(fx.src_ok(l2) && fx.src_ok(l1)) {
+        return false;
+    }
+    let src = fx.msrc(k, c, l1);
+    let at = index_of(&fx.f.blocks[target].params, e.id);
+    let id = if at == NONE {
+        e.id
+    } else if (at as usize) < args.len() {
+        args[at as usize].0
+    } else {
+        return false;
+    };
+    match fx.loc(i, id) {
+        Some(l) => src == src_of_vloc(l),
+        None => false,
+    }
+}
+
+/// `ArmOk`: the ops from `s` are the edge to `target` with `args` (a run of moves, then `EdgeOps`),
+/// entered with the registers and slots as the row's moves `[k, c)` left them.
+fn arm_row(fx: &Fx, i: usize, (k, c): (usize, usize), s: usize, target: usize, args: &[ValId]) -> Result<(), u16> {
+    if target >= fx.f.blocks.len() {
+        return Err(10);
+    }
+    if fx.f.blocks[target].params.len() != args.len()
+        || fx.f.blocks[target].params.len() >= NONE as usize
+        || !nodup(&fx.f.blocks[target].params)
+    {
+        return Err(11);
+    }
+    let mut j = 0;
+    let mut typed = true;
+    while j < args.len() {
+        if !arg_typed(fx, target, j, args[j]) {
+            typed = false;
+        }
+        j += 1;
+    }
+    if !typed {
+        return Err(12);
+    }
+    let tpc = fx.block_row[target] as usize;
+    let kt = fx.op_at(tpc);
+    if kt == NONE {
+        return Err(13);
+    }
+    let kt = kt as usize;
+    let mend = moves_end(&fx.mf.ops, s);
+    // The moves: the maximal run, or (fall-through into the target) up to its boundary.
+    let m = if kt >= s && kt <= mend { kt } else { mend };
+    if edge_ops(fx, m, kt).is_none() {
+        return Err(14);
+    }
+    if !fx.moves_ok(s, m) {
+        return Err(15);
+    }
+    let r2 = match fx.row(tpc) {
+        Some(r) => r,
+        None => return Err(17),
+    };
+    let mut j = 0;
+    let mut ok = true;
+    while j < r2.loc.len() {
+        if !arm_loc_ok(fx, i, target, (k, c), (s, m), args, r2.loc[j]) {
+            ok = false;
+        }
+        j += 1;
+    }
+    if ok {
+        Ok(())
+    } else {
+        Err(18)
+    }
+}
+
+/// Case `case` of the chain at `p`: where the chain goes on, and the reason it is refused
+/// (`0`: none).
+fn switch_case(fx: &Fx, i: usize, (k, c): (usize, usize), key: u8, p: usize, case: &SwitchCase) -> (usize, u16) {
+    let word = match switch_key_word(case.key) {
+        Some(w) => w,
+        None => return (p, 94),
+    };
+    match switch_cmp(fx, p, key, word) {
+        Some((eq, ne)) => match arm_row(fx, i, (k, c), eq, case.target.0 as usize, &case.args) {
+            Ok(()) => (ne, 0),
+            Err(why) => (p, why),
+        },
+        None => (p, 95),
+    }
+}
+
+/// `SwitchRowOk` (Lean: `Sim/F0/Switch.lean`): `Switch { val, Exact, cases, default }` of a `Term`
+/// is a run of moves, then for each case in source order the comparison of `val`'s word with the
+/// key's word, whose equal side is the case's edge and whose other side is the rest of the chain,
+/// and at the end of the chain the default edge.
+fn switch_row(
+    fx: &Fx, i: usize, val: ValId, kind: SwitchKind, cases: &[SwitchCase], default: BlockId, default_args: &[ValId],
+) -> Result<(), u16> {
+    let exact = match kind {
+        SwitchKind::Exact => true,
+        SwitchKind::TupleArity => false,
+    };
+    if !exact || !fx.ty_is(val, ValType::Term) || cases.is_empty() {
+        return Err(92);
+    }
+    let k = fx.op_at(i) as usize;
+    let c = moves_end(&fx.mf.ops, k);
+    let key = match fx.op(c) {
+        Some(MachOp::CmpRI { a, .. }) => a,
+        _ => return Err(93),
+    };
+    let held = match fx.loc(i, val.0) {
+        Some(l) => fx.msrc(k, c, Src::Reg(key)) == src_of_vloc(l),
+        None => false,
+    };
+    if !(held && is_gpr(key) && fx.moves_ok(k, c)) {
+        return Err(93);
+    }
+    let mut p = c;
+    let mut why = 0u16;
+    let mut j = 0;
+    while j < cases.len() && why == 0 {
+        let (p2, w) = switch_case(fx, i, (k, c), key, p, &cases[j]);
+        p = p2;
+        why = w;
+        j += 1;
+    }
+    if why != 0 {
+        return Err(why);
+    }
+    arm_row(fx, i, (k, c), p, default.0 as usize, default_args)
+}
+
 /// `ReturnRowOk` (`Return.lean`).
 fn return_row(fx: &Fx, i: usize, vs: &[ValId]) -> Result<(), u16> {
     if vs.len() != 1 || !fx.ty_is(vs[0], ValType::Term) {
@@ -1823,8 +2011,21 @@ fn uses_term_ok(fx: &Fx, i: usize, t: &SsaTerm) -> bool {
         SsaTerm::Raise { reason, .. } => fx.loc(i, reason.0).is_some(),
         SsaTerm::TailCallBif { args, .. } => all_located(fx, i, args),
         SsaTerm::TailCallDirect { args, .. } => all_located(fx, i, args),
+        SsaTerm::Switch { val, cases, default_args, .. } => {
+            fx.loc(i, val.0).is_some() && all_located(fx, i, default_args) && cases_located(fx, i, cases)
+        }
         _ => true,
     }
+}
+
+fn cases_located(fx: &Fx, i: usize, cases: &[SwitchCase]) -> bool {
+    let mut j = 0;
+    let mut ok = true;
+    while j < cases.len() {
+        ok &= all_located(fx, i, &cases[j].args);
+        j += 1;
+    }
+    ok
 }
 
 fn all_located(fx: &Fx, i: usize, vs: &[ValId]) -> bool {
@@ -2453,6 +2654,9 @@ fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result
                     return Err(49);
                 }
                 jump_row(fx, i, tb, args)
+            }
+            SsaTerm::Switch { val, kind, cases, default, default_args } => {
+                switch_row(fx, i, *val, *kind, cases, *default, default_args)
             }
             SsaTerm::Return(vs) => return_row(fx, i, vs),
             SsaTerm::Raise { class, reason } => raise_row(fx, i, *class, *reason),

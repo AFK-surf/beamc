@@ -544,9 +544,13 @@ pub enum Form {
     /// tagged pointer (`-TAG_PRIMARY_LIST` for the head, `8 - TAG_PRIMARY_LIST` for the tail),
     /// `dst` = `d`.
     ConsGet,
+    /// `Switch { val, Exact, cases, default }` on a `Term`: a run of moves, one comparison per case
+    /// in source order (`CmpRI r, ENC(key)` with `r` holding `val`, then `Jcc Eq L` to the case's
+    /// edge or `Jcc Ne L` around it), then the default edge. (`TupleArity` is outside the table.)
+    Switch,
 }
 
-pub const FORM_COUNT: usize = 17;
+pub const FORM_COUNT: usize = 18;
 
 pub fn form_index(f: Form) -> usize {
     match f {
@@ -567,6 +571,7 @@ pub fn form_index(f: Form) -> usize {
         Form::TailFun => 14,
         Form::ConstLit => 15,
         Form::ConsGet => 16,
+        Form::Switch => 17,
     }
 }
 
@@ -588,7 +593,8 @@ pub fn form_label(i: usize) -> &'static str {
         13 => "make_fun",
         14 => "tail_fun",
         15 => "const_lit",
-        _ => "cons_get",
+        16 => "cons_get",
+        _ => "switch",
     }
 }
 
@@ -692,7 +698,11 @@ pub enum Pat {
     /// `TailJmpFunc callee` with `A(i) ~ arg i`, `CTX` pinned, the frame left and the unsaved
     /// callee-saved registers intact.
     TailJmpFunc,
-    /// The block edge of a `Jump` (or of a self tail call, to block 0): `Jmp target`, or
+    /// The comparison chain of a `Switch`: per case `CmpRI r, ENC(key)` (`r ~ val`) and
+    /// `Jcc Eq | Ne L`. The side where the words are equal is matched as the case's edge (`Moves`,
+    /// `Edge`, `Barrier`); the other side continues the chain.
+    Arms,
+    /// The block edge of a `Jump`, or the default edge of a `Switch`: `Jmp target`, or
     /// fall-through into the target's code.
     Edge,
     /// `Trap`s after an unconditional transfer (straight-line-speculation barriers, dead).
@@ -907,6 +917,11 @@ pub static TABLE: [Template; FORM_COUNT] = [
         elems: &[e(Pat::Moves), e(Pat::LoadCons)],
         note: "Load d, [r ~ list, -1 (head) | 7 (tail)]; after: d = dst",
     },
+    Template {
+        form: Form::Switch,
+        elems: &[e(Pat::Moves), e(Pat::Arms), e(Pat::Moves), e(Pat::Edge), e(Pat::Barrier)],
+        note: "per case j in order: r ~ val, imm = ENC(key j), equal side is case j's edge; then the default edge (each edge as jump)",
+    },
 ];
 
 /// Frame slots the runtime row behind a call pattern writes (MachEv `writtenSlots`). Every
@@ -958,6 +973,7 @@ fn pat_text(p: Pat) -> &'static str {
         Pat::CmpCretZero => "CmpRI CRET,0",
         Pat::GrowStack => "GrowStack g (g >= FRAME)",
         Pat::JmpRejoin => "Jmp back",
+        Pat::Arms => "(CmpRI r,ENC(key j); Jcc Eq|Ne -> edge j | rest)*",
         Pat::RetOperand => "Ret [R(0) ~ v]",
         Pat::RetResult => "Ret [R(0) = result]",
         Pat::RetNonValue => "Ret [R(0) = THE_NON_VALUE]",

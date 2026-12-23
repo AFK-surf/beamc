@@ -389,6 +389,8 @@ type PathEnd = ((MachOp, Vec<(u8, u32)>, Vec<((u32, i32), u32)>, Vec<u32>), BTre
 #[derive(Clone)]
 struct PathState {
     pc: usize,
+    /// The ops run so far.
+    steps: usize,
     regs: BTreeMap<u8, u32>,
     mem: BTreeMap<(u32, i32), u32>,
     flags: Option<u32>,
@@ -498,7 +500,7 @@ impl PathState {
 /// Every path of `f` from its entry, run symbolically. `None` when an op outside the modelled
 /// set is met (moves, `LeaSym`, loads, stores, ALU and compares, labels, jumps, frame enter / exit, the
 /// `Yield` and `Raise` runtime calls, the `CallBifDirect` thunk call with an immediate key, and the terminators `Ret`, `TailJmpFunc`, `Trap`), a load or store may
-/// alias another slot, or the function has too many paths or steps (a loop).
+/// alias another slot, or the function has a loop or too many paths.
 fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner) -> Result<BTreeMap<Vec<bool>, PathEnd>, String> {
     use beamc_core::mach::{AluOp, RtSym};
     let ri = &mach::reg_info(t);
@@ -530,19 +532,25 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
     let mut x_extra: BTreeSet<u32> = BTreeSet::new();
     let mut frames: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
     let mut out = BTreeMap::new();
-    let mut work = vec![St { pc: 0, regs: BTreeMap::new(), mem: BTreeMap::new(), flags: None, trace: vec![], calls: 0, dec: vec![], loaded: BTreeSet::new() }];
+    let mut work = vec![St { pc: 0, steps: 0, regs: BTreeMap::new(), mem: BTreeMap::new(), flags: None, trace: vec![], calls: 0, dec: vec![], loaded: BTreeSet::new() }];
     for &r in ri.args.iter().take(f.nparams as usize) {
         let v = it.node(format!("init{r}"), vec![]);
         it.terms.insert(v);
     }
-    let mut steps = 0usize;
+    // The bound on the paths grows with the function, so that a wide `Switch` (one path per clause)
+    // is run whole.
+    let max_paths = f.ops.len().max(64);
     let pinned = [ri.sp, ri.ctx, ri.reds, ri.heap];
     while let Some(mut st) = work.pop() {
+        if out.len() > max_paths {
+            return Err("too many paths".into());
+        }
         loop {
-            steps += 1;
-            if steps > 20_000 || out.len() > 64 {
-                return Err("too many steps or paths".into());
+            // A path that runs more ops than there are has met one twice: a loop.
+            if st.steps == f.ops.len() {
+                return Err("a loop".into());
             }
+            st.steps += 1;
             let get = |it: &mut Interner, st: &St, r: u8| -> u32 { st.get(it, r) };
             let op = f.ops.get(st.pc).ok_or("ran off the end")?.clone();
             let framed = frames.contains_key(&get(it, &st, ri.sp));

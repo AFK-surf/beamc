@@ -294,34 +294,35 @@ theorem jump_mach {tbl : AbiTable W} {runtime : Runtime W}
       · obtain ⟨m2, first, rest⟩ := viaRuns (.inl hm)
         exact ⟨m2, (fun h => nomatch h), fun _ => first, rest⟩
 
-/-- **`jump`.** The source steps with no language-level events to the target block's first row,
-whose parameters hold the arguments; the Mach state runs the template without events to the
-target's boundary, and `MachRel` holds there. -/
-theorem jump_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
-    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
+/-- **An edge taken.** The source writes the target's parameters from the arguments, read together,
+and steps to the target's first row; a Mach state at the target's boundary that kept what
+`machRel_after` asks and holds every value located there in its source's word is related to it. -/
+theorem edge_rel (runtime : Runtime W)
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (fits : prog.FrameFits arch)
+    (rel : MachRel arch abi prog cert runtime bootSp s t)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
     {params args : List ssa.ValId} {tpc : Nat}
-    {empty : Bool} (ok : JumpRowOk arch abi prog s.func fc t.frame.point.pc params args tpc empty)
     (paramsNodup : params.Nodup) (sameLen : params.length = args.length)
     (typedEdge : List.Forall₂ (fun a p => ∃ ty, SsaSym.TyIs fc.fn a ty ∧ SsaSym.TyIs fc.fn p ty)
       args params)
-    (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
-      some (.control (.condBr (.constant (.bool true))
-        ⟨tpc, (params.zip args).map (fun q => (slot fc.entry q.1, operand fc.entry q.2))⟩
-        ⟨tpc, (params.zip args).map (fun q => (slot fc.entry q.1, operand fc.entry q.2))⟩)))
-    (defined : ∀ a ∈ args, ∃ v, (operand fc.entry a).read t.frame.regs = some v) :
-    ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseInternalEvents tr = [] ∧
+    (defined : ∀ a ∈ args, ∃ v, (operand fc.entry a).read t.frame.regs = some v) {m2 : MState}
+    (hkt : fc.opAt tpc = some m2.pc) (keep2 : ∀ r ∈ pinned arch, m2.regs r = s.m.regs r)
+    (view2 : heapView arch prog { s with m := m2 } = heapView arch prog s)
+    (untouched2 : ∀ a, Untouched arch abi prog s a → m2.mem.read64 a = s.m.mem.read64 a)
+    (env2 : m2.env = s.m.env)
+    (locs : ∀ id l', fc.loc tpc id = some l' → ∃ l,
+      vlocWord arch { s with m := m2 } l' = vlocWord arch s l ∧
+        ((id ∉ params ∧ fc.loc t.frame.point.pc id = some l) ∨
+          (∃ (j : Nat) (a : ssa.ValId), params[j]? = some id ∧ args[j]? = some a ∧
+            fc.loc t.frame.point.pc a = some l))) :
+    ∃ tr t', execEdge runtime t
+        ⟨tpc, (params.zip args).map (fun q => (slot fc.entry q.1, operand fc.entry q.2))⟩ =
+          .next tr t' ∧ eraseInternalEvents tr = [] ∧
       t'.frame.point = { t.frame.point with pc := tpc } ∧ t'.stack = t.stack ∧
-      ∃ s', (empty = true → s' = s) ∧
-        (empty = false → ∃ s₁, MachEvStep arch abi prog tbl runtime s [] s₁ ∧
-          Det arch abi prog tbl runtime s [] s₁ ∧ Run arch abi prog tbl runtime s₁ [] s') ∧
-        MachRel arch abi prog cert runtime bootSp s' t' := by
-  obtain ⟨ops, k, moves, kt, hops, hk, laid, movesOk, edgeOps, hkt, hE, hN, locs⟩ := ok.ops
-  obtain ⟨fc', hfc', -, hop, -, vals, typed⟩ := rel.here
+      MachRel arch abi prog cert runtime bootSp { s with m := m2 } t' := by
+  obtain ⟨fc', hfc', -, -, -, vals, typed⟩ := rel.here
   have efc : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)
   subst fc'
-  obtain rfl : k = s.m.pc := Option.some.inj (hk.symm.trans hop)
   -- The source step.
   set qs := (params.zip args).map (fun q => (slot fc.entry q.1, operand fc.entry q.2)) with hqs
   have qsDefined : ∀ q ∈ qs, ∃ v, q.2.read t.frame.regs = some v := by
@@ -336,11 +337,7 @@ theorem jump_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     t.frame.regs with hregs'
   obtain ⟨tr, t', hjump, htr, hpoint, hregs, hhand, hcaught, hstack, hworld, hmail⟩ :=
     jump_spec runtime (t.withRegs regs') tpc
-  have step : FullSsa.step runtime code t = .next tr t' := by
-    rw [← hjump]
-    show _ = FullMachine.jump runtime (t.withRegs regs') (Edge.target ⟨tpc, qs⟩)
-    rw [← hedge]
-    simp only [FullSsa.step, State.currentModule, row, exec, execTerm, Operand.read, if_true]
+  have step : execEdge runtime t ⟨tpc, qs⟩ = .next tr t' := by rw [← hjump]; exact hedge
   -- What the step does to the registers.
   have hw : ∀ (r : RegFile) (p : Nat × FullVal),
       (fun (r : RegFile) (p : Nat × FullVal) => r.write p.1 p.2) r p = r.write p.1 p.2 :=
@@ -385,23 +382,14 @@ theorem jump_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     show regs' (slot fc.entry id) = _
     rw [← h1, hregs', foldl_write_in _ hw pairs t.frame.regs slotsNodup _ (List.getElem_mem hjp)]
     exact h2.symm
-  -- The Mach side.
-  obtain ⟨m2, hEm, hNe, pc2, keep2, view2, untouched2, env2, words2⟩ :=
-    jump_mach (tbl := tbl) (runtime := runtime) archOk abiOk hv pok rel hops laid movesOk edgeOps
-      hE hN
-  refine ⟨tr, t', step, htr, by rw [hpoint]; rfl, hstack, { s with m := m2 },
-    fun h => by rw [hEm h], hNe, ?_⟩
+  refine ⟨tr, t', step, htr, by rw [hpoint]; rfl, hstack, ?_⟩
   apply machRel_after archOk abiOk fits rel top hfc keep2 untouched2 view2 env2
     (by rw [hpoint]; rfl) hstack hhand hcaught hworld hmail
-  · rw [hpoint]; show fc.opAt tpc = some m2.pc; rw [pc2]; exact hkt
+  · rw [hpoint]; exact hkt
   · -- Values at the target.
     rw [hregs, hpoint]
     intro id x l' read hl'
-    obtain ⟨l, srcOk, hsrc, cases⟩ := locs id l' hl'
-    have word : vlocWord arch { s with m := m2 } l' = vlocWord arch s l := by
-      rw [← srcWord_ofVLoc, ← srcWord_ofVLoc]
-      show srcWord arch m2 _ = _
-      rw [words2 _ srcOk (by rw [hsrc]; exact ofVLoc_ne_none l), hsrc]
+    obtain ⟨l, word, cases⟩ := locs id l' hl'
     rw [word]
     rcases cases with ⟨notParam, hl⟩ | ⟨j, a, hid, ha, hl⟩
     · have read0 : (operand fc.entry id).read t.frame.regs = some x := by
@@ -439,5 +427,51 @@ theorem jump_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     · change (operand fc.entry id).read regs' = some x at read
       rw [regsOut id isParam] at read
       exact typed id x read
+
+/-- **`jump`.** The source steps with no language-level events to the target block's first row,
+whose parameters hold the arguments; the Mach state runs the template without events to the
+target's boundary, and `MachRel` holds there. -/
+theorem jump_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
+    (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
+    {params args : List ssa.ValId} {tpc : Nat}
+    {empty : Bool} (ok : JumpRowOk arch abi prog s.func fc t.frame.point.pc params args tpc empty)
+    (paramsNodup : params.Nodup) (sameLen : params.length = args.length)
+    (typedEdge : List.Forall₂ (fun a p => ∃ ty, SsaSym.TyIs fc.fn a ty ∧ SsaSym.TyIs fc.fn p ty)
+      args params)
+    (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
+      some (.control (.condBr (.constant (.bool true))
+        ⟨tpc, (params.zip args).map (fun q => (slot fc.entry q.1, operand fc.entry q.2))⟩
+        ⟨tpc, (params.zip args).map (fun q => (slot fc.entry q.1, operand fc.entry q.2))⟩)))
+    (defined : ∀ a ∈ args, ∃ v, (operand fc.entry a).read t.frame.regs = some v) :
+    ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseInternalEvents tr = [] ∧
+      t'.frame.point = { t.frame.point with pc := tpc } ∧ t'.stack = t.stack ∧
+      ∃ s', (empty = true → s' = s) ∧
+        (empty = false → ∃ s₁, MachEvStep arch abi prog tbl runtime s [] s₁ ∧
+          Det arch abi prog tbl runtime s [] s₁ ∧ Run arch abi prog tbl runtime s₁ [] s') ∧
+        MachRel arch abi prog cert runtime bootSp s' t' := by
+  obtain ⟨ops, k, moves, kt, hops, hk, laid, movesOk, edgeOps, hkt, hE, hN, locs⟩ := ok.ops
+  obtain ⟨fc', hfc', -, hop, -, -, -⟩ := rel.here
+  have efc : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)
+  subst fc'
+  obtain rfl : k = s.m.pc := Option.some.inj (hk.symm.trans hop)
+  -- The Mach side.
+  obtain ⟨m2, hEm, hNe, pc2, keep2, view2, untouched2, env2, words2⟩ :=
+    jump_mach (tbl := tbl) (runtime := runtime) archOk abiOk hv pok rel hops laid movesOk edgeOps
+      hE hN
+  -- The source step.
+  obtain ⟨tr, t', hedge, htr, hpoint, hstack, rel'⟩ :=
+    edge_rel runtime archOk abiOk fits rel hfc top paramsNodup sameLen typedEdge defined
+      (tpc := tpc) (by rw [pc2]; exact hkt) keep2 view2 untouched2 env2 (fun id l' hl' => by
+        obtain ⟨l, srcOk, hsrc, cases⟩ := locs id l' hl'
+        refine ⟨l, ?_, cases⟩
+        rw [← srcWord_ofVLoc, ← srcWord_ofVLoc]
+        show srcWord arch m2 _ = _
+        rw [words2 _ srcOk (by rw [hsrc]; exact ofVLoc_ne_none l), hsrc])
+  have step : FullSsa.step runtime code t = .next tr t' := by
+    rw [← hedge]
+    simp only [FullSsa.step, State.currentModule, row, exec, execTerm, Operand.read, if_true]
+  exact ⟨tr, t', step, htr, hpoint, hstack, { s with m := m2 }, fun h => by rw [hEm h], hNe, rel'⟩
 
 end BeamcProofs.Sim.F0
