@@ -479,4 +479,29 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
 
 end Run
 
+/-- **`StayRuns.hop` where `StepsOwe.step` / `.left` are asked**: from their premises, the step's `StepRun`
+(`StepsOwe.run` / `.runL`), `stubB` (`ExitFacts`) and the named `SegStat` / `HopRun`. -/
+theorem stay_hop (R0 : Reads) {row : MachEv.AbiRow} {sigs : BeamcProofs.SsaSym.Sigs}
+    (S : BeamcProofs.RouteB.Checker.WholeStep.ProgStat P mabi row sigs) {R : WRun P mabi}
+    (r : BeamcProofs.RouteB.Checker.WholeStep.RunStat R) {g : Nat} (hg : g < P.nfun) (G : SegStat P g)
+    {eC : Nat → BitVec 64} {pin : EntryPin} {c : Nat} {π : Nat → Nat} {i : Nat} {σs : FullMachine.State World}
+    {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} {k0 : Nat} (trav : R.Trav g c k0 i k)
+    (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k)
+    (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
+      (R.T.st k.1))
+    (hop : R.T.hop R.B R.E k ev k')
+    (run : k.2 = R.E k.1 → BeamcProofs.RouteB.Checker.WholeStep.StepRun P R.T.st k.1)
+    (stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1) (H : HopRun R g k k') (b : Nat) :
+    ∀ pi ci ar0 w0 tr, RunAt (P.X g) c (BeamcProofs.RouteB.Checker.push π i b) i pi ci ar0 w0 tr →
+    ∀ (hpc : pi.val < (P.X g).cert.cut.paths.val.length) (hs : ci.val < (P.X g).segs.val.length) y psT lits y',
+    TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
+    Iter (P.X g).segs.val[ci.val] (alloc.vec.Vec.deref (P.X g).cert.cut.paths.val[pi.val].g_arms) y y' →
+    Facts y'.1 → y'.2.2.2.2 = true → ∀ Zn, Hop (P.X g) (P.W g) ci (R.T.st k.1) (R.T.st k'.1) Zn psT.lits psT
+      (P.cm g k0 pi ar0 w0) (P.ma g k0 pi ar0 w0) (P.X g).segs.val[ci.val]
+      (alloc.vec.Vec.deref (P.X g).cert.cut.paths.val[pi.val].g_arms) y y' :=
+  fun _ _ _ _ _ hr hpc hs _ _ _ _ hT hi fa hy Zn =>
+    hop_of_run S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs S.prod S.shared hg (S.fn g hg) G hop stubB trav ep hI
+      (fun j hj => by unfold BeamcProofs.RouteB.Checker.push; rw [if_neg (by omega)])
+      (fun he => BeamcProofs.RouteB.Checker.WholeStep.StepRun.branch r trav (run he)) H R0 hr hpc hs hT hi fa hy Zn
+
 end BeamcProofs.RouteB.Checker.HopMachOf
