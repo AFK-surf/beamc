@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.MachEvLanding
+import BeamcProofs.Sim.LimitKeep
 
 /-!
 # The stack walk beamrt's collector makes (owner K2; preservation G4-try / P1)
@@ -113,7 +114,8 @@ heap the landing reads in memory. -/
 def GuardLC (arch : Arch) (mabi : Abi) (prog : Prog) (tbl : AbiTable W)
     (rows : Nat → Option (Nat × List FLoc)) (s : State W) : Prop :=
   GuardL arch mabi prog tbl s ∧
-    (ChainHere arch prog tbl rows s ∧ PreHere arch mabi prog tbl s ∧ InMem mabi prog s)
+    (ChainHere arch prog tbl rows s ∧ PreHere arch mabi prog tbl s ∧ InMem mabi prog s ∧
+      LimitOk mabi s)
 
 /-- **`GuardLC` with the first hop's guard** (`GuardHop`, no ban on `CallInd`): what the x86-64 first
 hop is stated with (CUT-CALLXRET-PLAN). The narrow build's `GuardLC` gives it; a CUT run, whose
@@ -121,7 +123,8 @@ hop is stated with (CUT-CALLXRET-PLAN). The narrow build's `GuardLC` gives it; a
 def GuardHopLC (arch : Arch) (mabi : Abi) (prog : Prog) (tbl : AbiTable W)
     (rows : Nat → Option (Nat × List FLoc)) (s : State W) : Prop :=
   GuardHopL arch mabi prog tbl s ∧
-    (ChainHere arch prog tbl rows s ∧ PreHere arch mabi prog tbl s ∧ InMem mabi prog s)
+    (ChainHere arch prog tbl rows s ∧ PreHere arch mabi prog tbl s ∧ InMem mabi prog s ∧
+      LimitOk mabi s)
 
 theorem GuardHopLC.of_guardLC {arch : Arch} {mabi : Abi} {prog : Prog} {tbl : AbiTable W}
     {rows : Nat → Option (Nat × List FLoc)} {s : State W} (h : GuardLC arch mabi prog tbl rows s) :

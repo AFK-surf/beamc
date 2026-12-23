@@ -18,6 +18,8 @@ open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 
 variable {W : Type}
 
+/-- `CodeQuietX86` from Q1, and from Q5 (a stack exhaustion only at a thunk entry `externPc off`,
+past every text address below `2 ^ 64`) that none is marked in the text. -/
 theorem codeQuietX86_of {code : List Aeneas.Std.U8} {abi : EventABI X86St W}
     {runtime : Runtime W} {reloc : Nat → String → Prop}
     (Q : CodeQuiet x86View abi code.length) (E : EnvEndScope x86View abi runtime reloc)

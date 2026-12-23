@@ -9,9 +9,9 @@ import BeamcProofs.RouteB.Checker.RunGuard
 functions (`ProgIn`) whose StackMap rows are the selected ones (`machStackRoots`), under the concrete
 runtime table.
 
-What `check_func_struct` does not say stays a hypothesis: the parameter bound (`cut_args_fit`), and the
-instance's facts (`beamc_xret` is no function entry; logic ops and shifts set the flags; the reserved
-thunk ids are free).
+What `check_func_struct` does not say stays a hypothesis: the instance's facts
+(`beamc_xret` is no function entry; logic ops and shifts set the flags; the reserved thunk ids are
+free).
 -/
 
 open Aeneas Aeneas.Std
