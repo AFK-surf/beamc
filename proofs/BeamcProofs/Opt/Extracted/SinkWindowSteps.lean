@@ -12,28 +12,26 @@ namespace BeamcProofs.Opt.Extracted.SinkSimulation
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open Spec FullMachine FullSsa ProgramSimulation
 
-/-- The outcome of a moved form: its value read, a malformed call, or a failure
-that keeps the process. -/
+/-- The outcome of a moved form: its value read or a malformed call. -/
 theorem moved_eval_cases {op : Prim} (moved : op = .boxI64 ∨ op = .floatBox ∨ op = .bsGetPosition)
     (runtime : Runtime World) (caller : Nat) (process : Process World) (args : List FullVal) :
     (∃ value, ReadValue process op args value ∧ op.eval runtime caller process args = .values [value] process []) ∨
-      op.eval runtime caller process args = .malformed ∨
-      ∃ exc, op.eval runtime caller process args = .failed exc process [] := by
+      op.eval runtime caller process args = .malformed := by
   rcases moved with rfl | rfl | rfl
   · rcases args with _ | ⟨a, _ | ⟨b, rest⟩⟩
-    · exact .inr (.inl rfl)
+    · exact .inr rfl
     · cases a
       case i64 value => exact .inl ⟨_, .integer value, rfl⟩
-      all_goals exact .inr (.inl rfl)
-    · exact .inr (.inl (by cases a <;> rfl))
+      all_goals exact .inr rfl
+    · exact .inr (by cases a <;> rfl)
   · rcases args with _ | ⟨a, _ | ⟨b, rest⟩⟩
-    · exact .inr (.inl rfl)
+    · exact .inr rfl
     · cases a
       case f64 bits => exact .inl ⟨_, .float bits, rfl⟩
-      all_goals exact .inr (.inl rfl)
-    · exact .inr (.inl (by cases a <;> rfl))
+      all_goals exact .inr rfl
+    · exact .inr (by cases a <;> rfl)
   · rcases args with _ | ⟨a, _ | ⟨b, rest⟩⟩
-    · exact .inr (.inl rfl)
+    · exact .inr rfl
     · cases a
       case matchCtx address =>
         cases live : process.heap[address]? with
@@ -41,51 +39,13 @@ theorem moved_eval_cases {op : Prim} (moved : op = .boxI64 ∨ op = .floatBox �
           refine .inl ⟨_, .position live, ?_⟩
           exact (ReadValue.position live).eval runtime caller
         | none =>
-          refine .inr (.inr ⟨badarg, ?_⟩)
+          refine .inr ?_
           change (match process.heap[address]?.map (address, ·) with
             | some (_, found) => PrimOutcome.values [.int found.position] process []
-            | none => .failed badarg process []) = _
+            | none => .malformed) = _
           simp [live]
-      all_goals exact .inr (.inr ⟨_, rfl⟩)
-    · exact .inr (.inl rfl)
-
-/-- An exception that the current frame does not catch drops at least one caller. -/
-theorem unwind_handlerless_stack {process : Process World} {exc : Exception} {frame : Frame}
-    {stack : List Continuation} {trace : Trace} {after : State World}
-    (empty : frame.handlers = []) (resumed : unwind process exc frame stack = .next trace after) :
-    after.stack.length < stack.length := by
-  induction stack generalizing frame with
-  | nil =>
-    rw [unwind.eq_def] at resumed
-    dsimp only at resumed
-    rw [empty] at resumed
-    cases resumed
-  | cons caller rest ih =>
-    rw [unwind.eq_def] at resumed
-    dsimp only at resumed
-    rw [empty] at resumed
-    dsimp only at resumed
-    cases edge : caller.callHandler with
-    | some handler =>
-      rw [edge] at resumed
-      simp only [TracedStep.next.injEq] at resumed
-      obtain ⟨_, rfl⟩ := resumed
-      simp
-    | none =>
-    rw [edge] at resumed
-    dsimp only at resumed
-    cases callerHandlers : caller.frame.handlers with
-    | nil =>
-      have := ih callerHandlers resumed
-      simp only [List.length_cons]
-      omega
-    | cons handler others =>
-      rw [unwind.eq_def] at resumed
-      dsimp only at resumed
-      rw [callerHandlers] at resumed
-      simp only [TracedStep.next.injEq] at resumed
-      obtain ⟨_, rfl⟩ := resumed
-      simp
+      all_goals exact .inr rfl
+    · exact .inr rfl
 
 /-- **A moved form that steps read its value.** A local step of a lowered
 box, float box or position read reads its operands, finds a correctly typed
@@ -93,11 +53,11 @@ value and writes it to its destination. -/
 theorem moved_step {runtime : Runtime World} {program : Program} {s first : State World} {trace : Trace}
     {op : Prim} {operands : List Operand} {dst : Nat}
     (code : (program.blocks s.currentModule)[s.frame.point.pc]? = some (.prim ⟨op, operands, [dst], none⟩))
-    (moved : op = .boxI64 ∨ op = .floatBox ∨ op = .bsGetPosition) (handlers : s.frame.handlers = [])
+    (moved : op = .boxI64 ∨ op = .floatBox ∨ op = .bsGetPosition)
     (takes : FullPassSound.ssaLocalStep runtime program s = .next trace first) :
     ∃ args value, operands.mapM (Operand.read s.frame.regs) = some args ∧ ReadValue s.process op args value ∧
       first = s.advance.withRegs (s.frame.regs.write dst value) := by
-  obtain ⟨full, _, sameStack, _⟩ := FullPassSound.scopedStep_next.mp takes
+  obtain ⟨full, _, _, _⟩ := FullPassSound.scopedStep_next.mp takes
   change (match (program.blocks s.currentModule)[s.frame.point.pc]? with
     | none => TracedStep.stuck
     | some block => exec runtime program s block) = _ at full
@@ -106,24 +66,12 @@ theorem moved_step {runtime : Runtime World} {program : Program} {s first : Stat
   | none => simp [exec, execPrim, readArgs] at full
   | some args =>
     rcases moved_eval_cases moved runtime s.currentModule s.process args with
-      ⟨value, read, evaluated⟩ | malformed | ⟨exc, failed⟩
+      ⟨value, read, evaluated⟩ | malformed
     · refine ⟨args, value, rfl, read, ?_⟩
       simp [exec, execPrim, readArgs, evaluated, bindResults, State.withRegs, State.advance] at full
       rw [← full.2]
       rfl
     · simp [exec, execPrim, readArgs, malformed] at full
-    · simp only [exec, execPrim, readArgs, failed, TracedStep.prepend] at full
-      change (State.raise { s with process := s.process } exc).prepend [] = _ at full
-      cases raised : State.raise { s with process := s.process } exc with
-      | next tr st =>
-        rw [raised] at full
-        simp only [TracedStep.prepend, TracedStep.next.injEq] at full
-        obtain ⟨_, rfl⟩ := full
-        have shorter := unwind_handlerless_stack (frame := s.frame) handlers raised
-        rw [← sameStack] at shorter
-        exact absurd shorter (Nat.lt_irrefl _)
-      | _ => rw [raised] at full; simp [TracedStep.prepend] at full
-
 
 /-- Primitives that keep the heap, as in `SinkPositions`. -/
 def HeapReader : Prim → Prop
@@ -231,7 +179,7 @@ theorem heap_reader {op : Prim} (reader : HeapReader op)
   case matchCtx address =>
     change HeapOutcome process.heap (match process.heap[address]?.map (address, ·) with
       | some (_, ctx) => .values [.int ctx.position] process
-      | none => .failed _ process)
+      | none => .malformed)
     cases process.heap[address]? <;> simp [HeapOutcome]
 
 /-- Unwinding keeps the process. -/
