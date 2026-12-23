@@ -143,7 +143,8 @@ theorem exit_of {σs : State World} {σt : MachEv.State World} {evs : Trace} {v 
 /-- **`StepW`'s `.ret` clause where the function has a caller**: `run`, `er`, `pk`, `step`, `safe`, `hv` are
 `RetVals.ret_vals`'s, `hv` in the view after the `Ret`. -/
 theorem ret_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiRow}
-    (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.TraceOk) (hC : R.Cut = CutAt P R.T.st) {K : Kont World}
+    (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.TraceOk) (hC : R.Cut = CutAt P R.T.st)
+    (hU : R.U = InProp P R.T.st) {K : Kont World}
     (segs : SegsOk P K.g) (T : TableOf P K.g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X K.g).segs.val.length), SegFwd (P.X K.g).segs.val[ci.val])
     (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc) {k : Nat × Nat} {kr : Nat} (ret : R.Returns K.kc kr)
@@ -180,7 +181,7 @@ theorem ret_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Abi
   obtain ⟨-, -, -, e1, e2, -⟩ := Sh g hg
   rw [e1, e2] at run safe'
   refine ⟨σ', _, srcPlus_snoc run hlow, _, res.1,
-    StepArm.return_arm nr tr hC res segs T sf trav ret np sb safe' rty tb hv st ent pend, ?_⟩
+    StepArm.return_arm nr tr hC hU res segs T sf trav ret np sb safe' rty tb hv st ent pend, ?_⟩
   show eraseInternalEvents (List.append tr1 []) = eraseInternalEvents (ev : Trace)
   exact (eraseInternalEvents_append tr1 []).trans (by rw [er, quiet]; rfl)
 

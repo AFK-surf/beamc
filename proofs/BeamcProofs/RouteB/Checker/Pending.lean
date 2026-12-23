@@ -138,26 +138,10 @@ theorem np_ret (hRB : R.B = B P R.T.st) {k : Nat × Nat} {i e : Nat} {ev : List 
     (nj : ∀ l, P.prog.opAt (R.T.st i).func (R.T.st i).m.pc ≠ some (.Jmp l)) : ¬ InProp P R.T.st (i + 1) := by
   rcases hop with ⟨h, -⟩ | ⟨-, -, hlt, -, nB, -⟩
   · exact absurd he (Nat.ne_of_lt h)
-  have hlt : k.1 < i + 1 := hlt
-  have npi : ¬ InProp P R.T.st i := by
-    rcases Nat.lt_or_ge k.1 i with h | h
-    · intro hi
-      refine nB i h (Nat.lt_succ_self i) ?_
-      rw [hRB]
-      exact .inr (.inr (.inr (.inl hi)))
-    · obtain rfl : i = k.1 := by omega
-      exact np
-  rintro (⟨m, hm, hj, ch⟩ | ⟨m, hm, h2, hr, z⟩)
-  · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hm) with h | rfl
-    · exact npi (.inl ⟨m, h, hj, fun q h1 h2 => (ch q h1 (by omega)).elim .inl fun h => by
-        have := h.2
-        omega⟩)
-    · rcases hj with (⟨l, h, -⟩ | ⟨l, _, _, h, -⟩) | ⟨c, h, -⟩
-      · exact nc l h
-      · exact nj l h
-      · cases off.symm.trans h
-  · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hm) with h | rfl
-    · exact npi (.inr ⟨m, h, by omega, hr, z⟩)
-    · cases off.symm.trans hr.1
+  rw [hRB] at nB
+  refine np_step hlt nB np off ?_
+  rintro (⟨l, h, -⟩ | ⟨l, _, _, h, -⟩)
+  · exact nc l h
+  · exact nj l h
 
 end BeamcProofs.RouteB.Checker.Pending

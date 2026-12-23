@@ -192,7 +192,8 @@ theorem rets_le {ks : List (Kont World)} {g : Nat} (h : RetChain P ks g) : (P.X 
 
 /-- **`StepW`'s `.ret` clause** at `StackR`. -/
 theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st)
-    (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
+    (hC : R.Cut = CutAt P R.T.st)
+    (hU : R.U = InProp P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -249,7 +250,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     | cons K ks =>
       have hKg : K.g < P.nfun := hs.2.2.1.1
       obtain ⟨TK, segsK, sfK⟩ := prog K.g hKg
-      obtain ⟨σs', evs, h1, h2⟩ := XretMach.xret_caller Sh hRB A.row A.lay A.fc A.rk A.rs A.rh A.nr tr hC hg hop he
+      obtain ⟨σs', evs, h1, h2⟩ := XretMach.xret_caller Sh hRB A.row A.lay A.fc A.rk A.rs A.rh A.nr tr hC hU hg hop he
         (br he) hfn at_ segsK TK sfK hs run er pk step safe hv hcsr
       exact ⟨σs', evs, .inl h1, .inr (.inr h2)⟩
   · exact (BeamcProofs.CertCheck.CutWalk.no_trap_call R0 gcG H.path.2.1 H.tgt H.run H.body H.facts (F.ends ci) lk lf
@@ -278,7 +279,8 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   | cons K ks =>
     have hKg : K.g < P.nfun := hs.2.2.1.1
     obtain ⟨TK, segsK, sfK⟩ := prog K.g hKg
-    obtain ⟨σs', evs, h1, h2⟩ := RetMach.ret_caller Sh hRB h0 hz thunk A.row A.lay A.fc A.rk A.rs A.rh A.nr tr hC hg T
+    obtain ⟨σs', evs, h1, h2⟩ :=
+      RetMach.ret_caller Sh hRB h0 hz thunk A.row A.lay A.fc A.rk A.rs A.rh A.nr tr hC hU hg T
       CL hop he (br he) hfn ab hret segsK TK sfK hs run er pk step safe hv hcsr
     exact ⟨σs', evs, .inl h1, .inr (.inr h2)⟩
 

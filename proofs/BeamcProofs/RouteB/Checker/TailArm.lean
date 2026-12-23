@@ -196,7 +196,8 @@ variable {R : WRun P mabi}
 
 /-- **`StepW`'s `.tail` clause**, from the walk's position at the `TailJmpFunc` (`a`) and what `TailVals.tail_vals` and
 `tail_run` give there: `run` … `csrs`. -/
-theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st) (h0 : (R.T.st 0).frames = [])
+theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
+    (hU : R.U = InProp P R.T.st) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     {row : MachEv.AbiRow} (fc : FrameCert P.arch P.prog) (ck : CallKeeps P.arch)
@@ -230,7 +231,7 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
       (wholeChecked P mabi R (StackR P mabi R row)).Contract (wc (.cut f.val (P.entry f.val))) σs' k' := by
   obtain ⟨hs, hcs, pend⟩ := hs
-  obtain ⟨rfl, hcut, ⟨i, hki, hk', hin, hsi⟩, fin⟩ := StepArm.enter_arm (Stack := StackR P mabi R row) hRB hC h0 hz
+  obtain ⟨rfl, hcut, ⟨i, hki, hk', hin, hsi⟩, fin⟩ := StepArm.enter_arm (Stack := StackR P mabi R row) hRB hC hU h0 hz
     thunk T CL hop he br hf a (.inr hc) nt hf' ⟨ec.lt, ec.pc0⟩
   have hopi : P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some (.TailJmpFunc f) := by
     have h : opOf P (R.T.st i) = some c.op := call_opAt c (by rw [hsi]; exact hf ▸ T.code) (by rw [hsi]; rfl)

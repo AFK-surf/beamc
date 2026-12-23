@@ -103,7 +103,7 @@ theorem rtcall_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat}
     (lf : (P.X g).LitFacts) {π : Nat → Nat} {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
     (hl : i + 1 < p.shape.len) (hk : P.kind g p i = .rtcall) {k k' : Nat × Nat} {ev : List (semM P mabi).Ev}
     (trav : R.Trav g c k0 i k) (hop : R.T.hop R.B R.E k ev k')
-    (nx : (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length) ∧
+    (nx : (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k')
     (running : (R.T.st k.1).outcome = .running) {eC : Nat → BitVec 64} {pin : EntryPin} {ks : List (Kont World)}
     {σs : State World}

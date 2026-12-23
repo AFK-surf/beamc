@@ -111,7 +111,7 @@ theorem left_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat} (
     (T : TableOf P g) (tr : P.TraceOk) (segs : SegsOk P g) {π : Nat → Nat} {p : CPath} (hp : p ∈ P.paths g)
     (hx : Extends p c π i) (hl : i + 1 < p.shape.len) (hk : P.kind g p i = .rtcall) {k k' : Nat × Nat}
     {ev : List (semM P mabi).Ev} (trav : R.Trav g c k0 i k) (hop : R.T.hop R.B R.E k ev k')
-    (nx : (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length) ∧
+    (nx : (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k')
     (running : (R.T.st k.1).outcome = .running) {eC : Nat → BitVec 64} {pin : EntryPin} {ks : List (Kont World)}
     {σs σ1 : State World} {Q : State World → Prop} {tr1 trc : Trace}
@@ -129,7 +129,7 @@ theorem left_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat} (
       (wholeChecked P mabi R Stack).Contract (wc (.left g c (chOf p (i + 1)) b)) σs' k' := by
   have hd : wdepthT R k' ≤ wdepthT R k := by
     unfold wdepthT wdepth
-    rw [nx.1.2, running]
+    rw [nx.1.2.1, running]
     split <;> omega
   obtain ⟨b, evs, mv, e0⟩ := left_move (R := R) run er hd
   refine ⟨b, σ1, evs, mv, ?_, ?_⟩
@@ -163,7 +163,8 @@ theorem left_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat} (
 /-- **`StepL`'s `.plain` clause**: the source stays at its row, the machine a step nearer to its return. -/
 theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
     (fn : ∀ g, g < P.nfun → FnFacts P g)
-    (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
+    (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
+    (hU : R.U = InProp P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
@@ -196,7 +197,7 @@ theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
       CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1)) :
     P.kind g p (nextEnd P g p i) = .ret ∧
     (semW P mabi R).erase ev = [] ∧ wdepthT R k' ≤ wdepthT R k ∧
-      (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length) ∧
+      (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k' ∧
       LeftAll (P.X g) c (push π i (p.choice i)) (i + 1) ∧
       ∃ eC' pin', BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
@@ -215,10 +216,10 @@ theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
       cases hret
   have hsrc := src_plain F tro segs hp hl hk
   obtain ⟨pr, st, hpr⟩ := stack
-  obtain ⟨q, hd, n1, n2, hI', st'⟩ := PlainStay.stay_next fn hRB hC hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf
+  obtain ⟨q, hd, n1, n2, hI', st'⟩ := PlainStay.stay_next fn hRB hC hU hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf
     hop stubB trav ep hI pre hp hx hl hsrc arm runs stub bnd mac st own
   exact ⟨hret, q, hd, n1, n2, leftAll_stay F.paths hp hx hsrc la, eC, pin, hI', ⟨pr, st', hpr⟩, ent,
-    pend_hop (noRestart htbl) hRB hop n1.2.ge pend⟩
+    pend_hop (noRestart htbl) hRB hop n1.2.1.ge pend⟩
 
 /-! ## The return -/
 
@@ -270,7 +271,8 @@ theorem left_back (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiR
 /-- **`StepL`'s `.ret` clause where the function has a caller**: the source makes its step, and both sides are at the
 caller's resume point (`StepArm.return_arm`). -/
 theorem left_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiRow}
-    (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.TraceOk) (hC : R.Cut = CutAt P R.T.st) {K : Kont World}
+    (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.TraceOk) (hC : R.Cut = CutAt P R.T.st)
+    (hU : R.U = InProp P R.T.st) {K : Kont World}
     (segs : SegsOk P K.g) (T : TableOf P K.g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X K.g).segs.val.length), SegFwd (P.X K.g).segs.val[ci.val])
     (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc) {k : Nat × Nat} {kr : Nat} (ret : R.Returns K.kc kr)
@@ -298,7 +300,7 @@ theorem left_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Ab
   obtain ⟨evs, σ', rest, hlow, ho, sb, tb, rty, res, st⟩ := left_back Sh hg hs gone hf rt lims exit call
     noexit world mbox pid view
   refine ⟨σ', evs, ⟨σ', evs, [], hlow, .refl _, (List.append_nil _).symm⟩, _, res.1,
-    StepArm.return_arm nr tr hC res segs T sf trav ret np sb (BeamcProofs.SsaSym.Ext.safeFrom_next safe hlow) rty tb
+    StepArm.return_arm nr tr hC hU res segs T sf trav ret np sb (BeamcProofs.SsaSym.Ext.safeFrom_next safe hlow) rty tb
       (.cons hv .nil) st ent pend, ?_⟩
   exact (eraseInternalEvents_append (oweL P σs) ev).trans (by rw [quiet, List.append_nil, ho])
 

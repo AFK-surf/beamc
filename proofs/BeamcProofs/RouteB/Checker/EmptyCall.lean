@@ -170,14 +170,16 @@ theorem notCut_returns (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) {R : WRu
   cases h2
 
 /-- **The caller's position when its callee has returned**: the traversal and `EmptyPos` of `WContract`'s `.resume`. -/
-theorem resume_pos (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.TraceOk) {R : WRun P mabi} (hC : R.Cut = CutAt P R.T.st) {g c k0 kr : Nat} {ch : List Nat}
+theorem resume_pos (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.TraceOk) {R : WRun P mabi}
+    (hC : R.Cut = CutAt P R.T.st)
+    (hU : R.U = InProp P R.T.st) {g c k0 kr : Nat} {ch : List Nat}
     {x : Nat × Nat} (h : WCut.resume g c ch ∈ resumes P) (segs : SegsOk P g) (T : TableOf P g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
     (trav : R.Trav g c k0 (ch.length - 1) x) (ret : R.Returns x kr)
     (np : ¬ InProp P R.T.st kr) :
     R.Trav g c k0 ch.length (kr, 0) ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch (fun _ => 0)) ch.length (kr, 0) := by
-  refine ⟨⟨?_, trav.2⟩, emptyPos_resume tr h segs T sf _ kr⟩
+  refine ⟨⟨?_, trav.2.1, by rw [hU]; exact np⟩, emptyPos_resume tr h segs T sf _ kr⟩
   have h1 := atrav_resume R trav.1 ret (notCut_returns nr hC ret np)
   obtain ⟨-, p, -, i, -, rfl, -⟩ := resume_path h
   rw [chOf_length] at h1 ⊢
@@ -188,18 +190,44 @@ the step. -/
 theorem rtcall_next {R : WRun P mabi} {g c k0 i : Nat} {π : Nat → Nat} {p : CPath} {k k' : Nat × Nat}
     {ev : List (semM P mabi).Ev} (hg : g < P.nfun) (hp : p ∈ P.paths g) (hx : Extends p c π i)
     (hk : P.kind g p i = .rtcall) (trav : R.Trav g c k0 i k) (hop : R.T.hop R.B R.E k ev k')
-    (nx : (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length) ∧
+    (nx : (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k') :
     WCut.resume g c (chOf p (i + 1)) ∈ resumes P ∧ R.Trav g c k0 (chOf p (i + 1)).length k' ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh (chOf p (i + 1)) (fun _ => 0)) (chOf p (i + 1)).length k' := by
   obtain ⟨rfl, hi, hch⟩ := hx
   rw [chOf_length]
-  refine ⟨mem_resumes hg hp hi (.inr hk), ⟨.hop trav.1 hop nx.1.1 nx.1.2, trav.2⟩, emptyPos_congr nx.2 fun j hj => ?_⟩
+  refine ⟨mem_resumes hg hp hi (.inr hk), ⟨.hop trav.1 hop nx.1.1 nx.1.2.1, trav.2.1, nx.1.2.2⟩,
+    emptyPos_congr nx.2 fun j hj => ?_⟩
   rw [shiftCh_chOf hj]
   unfold push
   split
   · next h => rw [h]
   · exact hch j (by omega)
+
+/-! ## Propagation codes -/
+
+/-- **A macro step enters no propagation code** (UNW-BOUNDARY), from outside one, by a last op, at `i`, that is neither
+a call nor an unwinding jump: the positions between are no boundary, so in none either. -/
+theorem np_step {st : Nat → MachEv.State World} {k i : Nat} (hlt : k < i + 1)
+    (nB : ∀ j, k < j → j < i + 1 → ¬ B P st j) (np : ¬ InProp P st k)
+    (off : P.tbl.calleeAt P.prog (st i).func (st i).m.pc = none) (nu : ¬ UnwindJump P (st i)) :
+    ¬ InProp P st (i + 1) := by
+  have npi : ¬ InProp P st i := by
+    rcases Nat.lt_or_ge k i with h | h
+    · exact fun hi => nB i h (Nat.lt_succ_self i) (.inr (.inr (.inr (.inl hi))))
+    · obtain rfl : i = k := by omega
+      exact np
+  rintro (⟨m, hm, hj, ch⟩ | ⟨m, hm, h2, hr, z⟩)
+  · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hm) with h | rfl
+    · exact npi (.inl ⟨m, h, hj, fun q h1 h2 => (ch q h1 (by omega)).elim .inl fun h => by
+        have := h.2
+        omega⟩)
+    · rcases hj with h | ⟨c, h, -⟩
+      · exact nu h
+      · cases off.symm.trans h
+  · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hm) with h | rfl
+    · exact npi (.inr ⟨m, h, by omega, hr, z⟩)
+    · cases off.symm.trans hr.1
 
 /-! ## A callee's entry -/
 

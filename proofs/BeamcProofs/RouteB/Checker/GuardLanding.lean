@@ -48,10 +48,10 @@ theorem landing_followed {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 
   obtain ⟨_, _, σ, _, _, -, ⟨x, hx, -, -⟩, -⟩ := F.boundaries.settled n hb hin
   by_cases hxe : x = .exit
   · subst hxe
-    have h : WExit (withProph P F.cm F.ma F.pw) mabi (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) σ (n, 0) := hx
+    have h : WExit (withProph P F.cm F.ma F.pw) mabi (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) σ (n, 0) := hx
     exact h.2.1 w hw hp
   · have hr : (τ.st n).outcome = .running :=
-      (related_running (P := withProph P F.cm F.ma F.pw) (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E)
+      (related_running (P := withProph P F.cm F.ma F.pw) (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U)
         stack unw x σ (n, 0) hx hxe).1
     rw [hw] at hr
     cases hr

@@ -182,6 +182,7 @@ theorem xret_caller (Sh : P.Shared) (hRB : R.B = B P R.T.st) {row : MachEv.AbiRo
     (lay : SaveLayout P.arch) (fc : FrameCert P.arch P.prog) (rk : RetKeeps P.arch)
     (rs : P.arch.spReg ≠ P.arch.retReg) (rh : P.arch.retReg ∉ P.arch.havoc)
     (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tro : P.TraceOk) (hC : R.Cut = CutAt P R.T.st)
+    (hU : R.U = InProp P R.T.st)
     {g : Nat} (hg : g < P.nfun) {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k')
     (he : k.2 = R.E k.1) (br : BranchRun P R.T.st k.1) (hf : (R.T.st k.1).func = g) {r : U8}
     (A : AtXret P (R.T.st k.1) r) {K : Kont World}
@@ -207,7 +208,8 @@ theorem xret_caller (Sh : P.Shared) (hRB : R.B = B P R.T.st) {row : MachEv.AbiRo
   obtain ⟨-, trav, ret, pend'⟩ := pend_ret nr hRB hop he (congrArg List.length m.frames) pend
   have np := np_ret hRB hop he br.prop (xret_off A.op) (fun l h => by cases A.op.symm.trans h) fun l h => by
     cases A.op.symm.trans h
-  exact RetArm.ret_return Sh hg nr tro hC segs TK sf trav ret np (by rw [hev]; rfl) hs ent pend' hf run er pk step safe
+  exact RetArm.ret_return Sh hg nr tro hC hU segs TK sf trav ret np
+    (by rw [hev]; rfl) hs ent pend' hf run er pk step safe
     (by rw [m.view, m.ret]; exact hv) m.lims m.exit m.call (by rw [m.proc]; exact hs.1.2) (by rw [m.proc])
     (by rw [m.proc]) (by rw [m.proc]) (by rw [m.view]; exact viewLe_refl _)
 

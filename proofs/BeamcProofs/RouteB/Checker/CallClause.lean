@@ -200,7 +200,8 @@ structure CallAbi (P : WProg World) (mabi : MachEv.Abi) : Prop where
 
 /-- **`StepW`'s `.call` clause** at `StackR`. -/
 theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st)
-    (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
+    (hC : R.Cut = CutAt P R.T.st)
+    (hU : R.U = InProp P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -275,7 +276,8 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   rw [hm] at hex
   -- the machine is in the callee after the call
   have hfunc : (R.T.st k'.1).func = f.val := by
-    obtain ⟨-, -, ⟨m, -, hk', hin, hsi⟩, -⟩ := StepArm.enter_arm (Stack := StackR P mabi R row) hRB hC h0 hz thunk T CL
+    obtain ⟨-, -, ⟨m, -, hk', hin, hsi⟩, -⟩ :=
+      StepArm.enter_arm (Stack := StackR P mabi R row) hRB hC hU h0 hz thunk T CL
       hop he (br he) hfn ab (.inl ⟨n, hf⟩) nt hf' ⟨ec.lt, ec.pc0⟩
     have hopi : P.prog.opAt (R.T.st m).func (R.T.st m).m.pc = some (.CallFunc f n) := by
       have h : opOf P (R.T.st m) = some cl.op := call_opAt cl (by rw [hsi]; exact hfn ▸ T.code) (by rw [hsi]; rfl)
@@ -291,7 +293,8 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       H.call hf H.direct (fun np nr h => by
         rw [tie f np nr rts h hrets, ← tyd.length_eq]
         exact one) (rets0 _ _ _ H.call) (tgt _ f n _ at_)
-  obtain ⟨σs', evs, h1, h2, h3⟩ := call_arm Sh hRB hC h0 hz thunk A.lay A.fc A.ck A.push A.ah A.hoff A.xr hg T CL hop he
+  obtain ⟨σs', evs, h1, h2, h3⟩ :=
+    call_arm Sh hRB hC hU h0 hz thunk A.lay A.fc A.ck A.push A.ah A.hoff A.xr hg T CL hop he
     (br he) hfn ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr (rs _ f n at_) (sep _ f n at_) hctx run er
     (BeamcProofs.CertCheck.TailVals.charge_erase σ1 1) pk (hstep.trans hex) safe hps hrets tyd one hlen hle repr
     (by rw [chOf_length]; exact trav) res (hrg _ hf' hfunc)

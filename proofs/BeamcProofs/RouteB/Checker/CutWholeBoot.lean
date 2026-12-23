@@ -52,7 +52,8 @@ def BootObW (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) (cert : MachRel.Cert) :
     Prop :=
   ∀ (k : Nat × Nat) (s0 : MachEv.State World) (f : Nat) (fc : MachRel.FuncCert)
-    (process : Process World) (args : List FullVal), R.T.st k.1 = s0 → R.Cut k → f < P.nfun →
+    (process : Process World) (args : List FullVal), R.T.st k.1 = s0 → R.Cut k → ¬ R.U k.1 →
+    f < P.nfun →
     MachEv.Init P.arch mabi P.prog f s0 → cert.funcs s0.func = some fc →
     Sim.F0.BootOk P.arch mabi P.prog P.runtime s0 fc process args →
     SafeFrom (FullSsa.step P.runtime P.code) (State.initial ⟨fc.modAtom, fc.base⟩ process args) →
@@ -64,7 +65,7 @@ boot function and `e` the cut `BootX` gives; nothing is owed there (`oweW_cut`).
 theorem bootOb_whole (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) {cert : MachRel.Cert}
     (hX : BootX P mabi cert) : BootObW P mabi R Stack cert := by
-  intro k s0 f fc process args hT hcut hf init hfc boot safe hst
+  intro k s0 f fc process args hT hcut hnu hf init hfc boot safe hst
   subst hT
   have hfun : (R.T.st k.1).func = f := init.1
   rw [hfun] at hfc
@@ -73,7 +74,7 @@ theorem bootOb_whole (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
   show WContract P R Stack (wc (.cut f e)) _ k
   unfold WContract
   rw [dec_wc]
-  exact ⟨hf, hcut, eC, pin, [], hc, hst, trivial, trivial⟩
+  exact ⟨hf, ⟨hcut, hnu⟩, eC, pin, [], hc, hst, trivial, trivial⟩
 
 /-- At the boot index nothing is owed (`oweW_cut`): the boot is `BootObD`'s, owing nothing. -/
 theorem bootOb_whole_owes (P : WProg World) (f e : Nat) (σs : State World) (σt : Nat × Nat) :

@@ -2,6 +2,7 @@ import BeamcProofs.CertCheck.CsrSiteMach
 import BeamcProofs.RouteB.Checker.CalleeFrameCut
 import BeamcProofs.Top.CodeStaticCut
 import BeamcProofs.Top.CutFnStat
+import BeamcProofs.Top.CutHeader
 
 /-!
 # The whole program of an accepted `check_program_cut` (WHOLE-STEP; LV)
@@ -20,7 +21,10 @@ producer's. `progStat_of` proves `ProgStat` of it, from:
 Named premises, by owner: `LinkedX86` (the linked program is the selected one, `Top/MachEvInst.lean` `InstanceOf`);
 `FnOwes`, per function: `typed` (SRC-TYPED), `ver` / `fits` (the optimizer's checks), `link` / `lits` / `stat` (the
 linked program's facts), `names` (CUT-CONTRACT-NAMES), `sendT` (SEND-TYPE), `small` (fewer than `2 ^ 32 - 1` blocks
-and labels); `tie` (CUT-NRETS); `exports` (EXPORTS-NOT-BUILTIN).
+and labels); `tie` (CUT-NRETS); `exports` (EXPORTS-NOT-BUILTIN); `hp` (the program is the lowered `ssa`), `ids`
+(`FunctionIds`) and `wf` (`check_program`), of the source program; `pos` of `exists_data` (the program has a function);
+`hr : CalleeRow row`, of the summary row the caller names. `RunData` (`ulens`, `cm`, `ma`, `pw`) is any: the theorem
+that builds the run picks it, from the run's own states, and nothing here depends on the choice.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -407,7 +411,7 @@ theorem callees_of (len : low.functions.val.length = mach'.functions.val.length)
 
 /-- **`ProgStat` of an accepted program** on x86-64. `row` is any summary row of a compiled callee. -/
 theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
-      ok (k, opt_verify.VALID)) (L : LinkedX86 E mach') (cnt : mach'.functions.val.length ≤ 2 ^ 32 - 25)
+      ok (k, opt_verify.VALID)) (L : LinkedX86 E mach')
     (A : ProgData low mach' certs sigs E p t D W) (hp : p.functions.val = low.functions.val.map (·.ssa))
     (ids : Opt.FullPassSound.Gvn.FunctionIds p) (wf : BeamcCore.Opt.opt.wf.check_program p = ok (.Ok ()))
     (owes : ∀ g, g < mach'.functions.val.length → FnOwes E p t g (D g))
@@ -420,7 +424,8 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     {row : MachEv.AbiRow} (hr : CalleeRow row) :
     ProgStat (wprog E p t mach'.functions.val.length D W rd) abiReal row (sigsOf p) := by
   have st := progStruct_of_cut h
-  have len := CodeStaticCut.funcs_length_of_cut h
+  obtain ⟨lt, len, -⟩ := CutHeader.cut_header_of_cut h rfl
+  have cnt : mach'.functions.val.length ≤ 2 ^ 32 - 25 := by omega
   have fc := frameCert_of st L
   obtain ⟨unpack, exportOf, htbl⟩ := L.tbl
   have ha : (wprog E p t mach'.functions.val.length D W rd).arch = MachEv.Arch.x86 := L.arch

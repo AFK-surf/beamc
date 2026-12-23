@@ -390,6 +390,7 @@ inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
 /-- **`StepW`'s `.rtcall` clause.** -/
 theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFacts P g) (hP : P.unw = unwW P mabi)
     (hA : UnwArch P.arch P.prog) (hW : ProducerOf P) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
+    (hU : R.U = InProp P R.T.st)
     (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -440,7 +441,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
   rw [e4, e5] at run
   rcases O with ⟨land, runs⟩ | site | site
   · -- the call returned
-    have nx := (EmptyWire.plain_next fn hRB hC hE h0 hz thunk abs hg T (CL g hg) no
+    have nx := (EmptyWire.plain_next fn hRB hC hU hE h0 hz thunk abs hg T (CL g hg) no
       (fun ci h => CS.fwd ci.val h) stubB trav ep hI pre hop hp hx
       (fun _ => onArm_barrier F hp hx hsrc fun ci hs => (T.inv ci hs).cap) fun _ =>
       ⟨br he, land.stub, land.func, land.frames, land.prop, land.window, fun ci cl d y h _ fl => by
@@ -455,7 +456,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
         rw [hRB] at nB
         exact TailCut.tail_notCut (τ := EmptyWire.trajOf R) F hlt hin nB hfg h fl (bnd cl d y h)⟩).2 hl
     rcases rtcall_arm R0 gcG Sh hg F T tr segs CS CS.lk CS.lf hp hx hl hk trav hop nx running hI runs ent
-      (pend_hop nr hRB hop nx.1.2.ge pend) with h | h
+      (pend_hop nr hRB hop nx.1.2.1.ge pend) with h | h
     · exact .inl h
     · exact .inr (.inr h)
   · -- a builtin raised

@@ -139,6 +139,7 @@ structure RunStat (R : WRun P mabi) : Prop where
   B : R.B = B P R.T.st
   Cut : R.Cut = CutAt P R.T.st
   E : R.E = E P R.T.st R.T.len
+  U : R.U = InProp P R.T.st
   frames : (R.T.st 0).frames = []
   pc : (R.T.st 0).m.pc = 0
   abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ MacroBounds.B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i
@@ -239,31 +240,31 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
   obtain ⟨_, _, _, htbl⟩ := S.tbl
   refine ⟨p, hp, hx, fun hk => ?_, fun hk => ?_, fun hk => ?_, fun hk => ?_, fun hk => ?_⟩
   · rcases Nat.lt_or_ge (i + 1) p.shape.len with hl | hl
-    · exact PlainStay.plain_stay S.facts r.B r.Cut r.E r.frames r.pc S.thunk htbl r.abs S.prod S.shared hg G.table
+    · exact PlainStay.plain_stay S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk htbl r.abs S.prod S.shared hg G.table
         G.entry G.room F.link F.lits G.fwd hop A.stubB trav ep hI hno (G.grow i) hp hx hl
         (LeftEnd.src_plain F S.trace G.segs hp hl hk) (fun _ => arm) (A.runs hk hl) (A.stub hk hl) A.bnd
         (fun he => ⟨br he, A.next hk hl he⟩) hs.1 hs.2.1 hs.2.2 (A.own hk)
     · have hl : ¬ i + 1 < p.shape.len := Nat.not_lt.mpr hl
-      exact EdgeArm.plain_edge R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs S.shared hg
+      exact EdgeArm.plain_edge R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared hg
         G.table CL F.link F.lits G.edge G.fwd S.trace G.segs hop A.stubB trav ep hI hno br hp hx hl hk
         (by rw [(S.shared g hg).1]; exact A.al8) (A.sep hk hl) (A.osep hk hl) hs.1 hs.2.1
         S.ret.nr hs.2.2 (A.own hk)
   · rcases hk with hk | hk
-    · exact CallClause.call_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs S.shared
+    · exact CallClause.call_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
         S.trace S.ret.nr S.call hg G.table G.segs CL G.call G.edge G.callees G.room G.args
         (fun ci n cl h => (G.rets ci n cl h).imp fun _ h => ⟨h.1, h.2.1⟩) G.tie hop A.stubB trav ep hI (G.grow i)
         br hp hx hk hs (A.ctx (.inl hk)) (A.site hk) (A.callSep hk) (A.resume hk) (A.regions (.inl hk))
-    · exact TailClause.tail_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs S.shared
+    · exact TailClause.tail_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
         S.trace S.ret.nr S.tail hg G.table G.segs G.fwd CL F.link F.lits G.edge G.callees G.room G.args hop A.stubB
         trav ep hI hno (G.grow i) br hp hx hk A.al8 hs (A.down hk) (A.ctx (.inr hk)) (A.regions (.inr hk))
-  · exact RetClause.ret_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs S.shared
+  · exact RetClause.ret_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
       S.trace S.ret (fun g hg => ⟨(S.fn g hg).table, (S.fn g hg).segs, (S.fn g hg).fwd⟩) hg CL F.link F.lits G.edge
       G.room G.rets G.mabi S.xret hop A.stubB trav ep hI hno (G.grow i) br hp hx hk A.al8 hs (A.xret hk)
   · exact RaiseClause.raise_step R0 CutStepGlue.gcGrows S.facts S.unw S.arch S.prod r.B r.Cut r.E r.frames r.pc S.thunk
       r.abs S.shared S.trace S.keep S.exc hg G.table G.segs G.fwd
       (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) F.link F.lits G.edge G.room G.args hop A.stubB trav
       ep hI hno (G.grow i) br hp hx hk A.al8 (A.raise hk) (A.handlers hk)
-  · exact RtcallClause.rtcall_clause R0 CutStepGlue.gcGrows S.facts S.unw S.arch S.prod r.B r.Cut r.E r.frames r.pc
+  · exact RtcallClause.rtcall_clause R0 CutStepGlue.gcGrows S.facts S.unw S.arch S.prod r.B r.Cut r.U r.E r.frames r.pc
       S.thunk r.abs S.shared S.trace S.keep S.exc0 (fun g ops h => S.lp g (S.all g ops h))
       (fun g ops h => S.below g (S.all g ops h)) hg G.table G.segs
       (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) G.call G.room hop A.stubB trav ep hI (G.grow i)
@@ -304,11 +305,11 @@ theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
         cases hret
       · rw [show nextEnd P g p i = i by omega, hk] at hret
         cases hret
-    exact (LeftArm.plain_left R0 CutStepGlue.gcGrows S.trace S.facts r.B r.Cut r.E r.frames r.pc S.thunk htbl r.abs
+    exact (LeftArm.plain_left R0 CutStepGlue.gcGrows S.trace S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk htbl r.abs
       S.prod S.shared hg G.table G.entry G.room F.link F.lits G.fwd hop A.stubB trav ep hI (G.grow i) hp hx hk
       (fun _ => arm) (A.runs hk hl) (A.stub hk hl) A.bnd (fun he => ⟨br he, A.next hk hl he⟩) G.segs la hs.1 hs.2.1
       hs.2.2 (A.own hk)).2
-  · exact LeftClause.left_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs S.shared
+  · exact LeftClause.left_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
       S.trace S.ret (fun g hg => ⟨(S.fn g hg).table, (S.fn g hg).segs, (S.fn g hg).fwd⟩) hg
       (cutLabels_of F G.entry) F.link F.lits G.edge G.room G.rets G.mabi S.xret hop A.stubB trav ep hI la (G.grow i)
       br hp hx hk A.al8 (A.ret hk) hs (A.xret hk)

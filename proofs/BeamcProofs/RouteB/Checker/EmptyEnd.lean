@@ -84,6 +84,7 @@ structure Over (P : WProg World) (st : Nat → MachEv.State World) (m : Nat) : P
   goto : OnGoto P (st m)
   np : ¬ Produced P (st m)
   call : P.tbl.calleeAt P.prog (st m).func (st m).m.pc = none
+  nu : ¬ UnwindJump P (st m)
 
 /-- **Over ops the producer goes over nothing is left of a path**: no stub's label and no resolver's call's end is
 met, and no op with a step. -/
@@ -125,7 +126,7 @@ theorem run_to {n k0 : Nat} (hin : InLen τ.len n) {x y : Nat × I64}
   | refl x =>
     intro k _ hk hist _ _ _ hp
     exact .inl ⟨k, Nat.le_refl k, hk, by rw [← hp]; rfl, fun m h1 h2 =>
-      ⟨(hist m h1 h2).goto, (hist m h1 h2).np, (hist m h1 h2).call⟩⟩
+      ⟨(hist m h1 h2).goto, (hist m h1 h2).np, (hist m h1 h2).call, (hist m h1 h2).nu⟩⟩
   | @goto ca x y q hx hr np ok' nc rest ih =>
     intro k hk0 hk hist out hnu hf hp
     subst hx
@@ -152,9 +153,9 @@ theorem run_to {n k0 : Nat} (hin : InLen τ.len n) {x y : Nat × I64}
       obtain ⟨l, hl, hc⟩ := hcl
       refine .inl ⟨k + 1, Nat.le_succ k, hlt, by rw [e1, nc l hl hc], fun m h1 h2 => ?_⟩
       rcases Nat.lt_or_ge m k with h | h
-      · exact ⟨(hist m h1 h).goto, (hist m h1 h).np, (hist m h1 h).call⟩
+      · exact ⟨(hist m h1 h).goto, (hist m h1 h).np, (hist m h1 h).call, (hist m h1 h).nu⟩
       · obtain rfl : m = k := by omega
-        exact ⟨hgo, npk, hnc⟩
+        exact ⟨hgo, npk, hnc, hnu hgo⟩
     have cut : ¬ AtCut P (τ.st (k + 1)) :=
       not_atCut_of CL hf1 af fun l hl hc => hcl ⟨l, by rw [← hp1]; exact hl, hc⟩
     have hist' : ∀ m, k0 ≤ m → m < k + 1 → Passed P τ.st m := by
@@ -168,6 +169,44 @@ theorem run_to {n k0 : Nat} (hin : InLen τ.len n) {x y : Nat × I64}
     · exact .inl ⟨i, by omega, h2, by rw [h3, e1]; rfl, h4⟩
     · exact .inr h
 
+omit CL in
+/-- **After ops the producer goes over** the run is in the function, among no resolver's ops, and just after an op of
+theirs. -/
+theorem after_passed {k : Nat} (out : ¬ InRes P τ.st k) (hf : (τ.st k).func = g) :
+    ∀ d, InLen τ.len (k + d) → (∀ m, k ≤ m → m < k + d → Passed P τ.st m) →
+      (τ.st (k + d)).func = g ∧ ¬ InRes P τ.st (k + d) ∧
+        (0 < d → AfterGoto (P.W g).mf.ops.val (τ.st (k + d)).m.pc)
+  | 0, _, _ => ⟨hf, out, fun h => absurd h (Nat.lt_irrefl _)⟩
+  | d + 1, hin, pass => by
+    obtain ⟨hf0, out0, -⟩ := after_passed out hf d (hin.le (by omega)) fun m a b => pass m a (by omega)
+    have h := pass (k + d) (by omega) (by omega)
+    have hgo := h.goto
+    unfold OnGoto at hgo
+    rw [hf0] at hgo
+    obtain ⟨-, ca, q, hp, hr, np, ok'⟩ := hgo
+    have nr : ¬ ((∃ reg n, ca.op = .CallInd reg n) ∨ ∃ reg imm, ca.op = .CmpRI reg imm) := fun h =>
+      out0 (inRes_of h0 hz thunk T hin hf0 hp hr ok' h)
+    obtain ⟨-, e1, -⟩ := absorbed_silent h0 hz thunk T hin out0 h.nu hf0 hp hr np ok'
+    refine ⟨by rw [show k + (d + 1) = k + d + 1 from rfl, e1]; exact hf0, not_inRes_succ out0 h.call, fun _ => ?_⟩
+    rw [show k + (d + 1) = k + d + 1 from rfl, e1]
+    exact afterGoto_of hr np ok' nr
+
+omit h0 hz thunk CL in
+/-- A `Jmp` just after an op the producer goes over follows no `CallRt Raise`: it is no unwinding jump. -/
+theorem jmp_notUnwind {s : MachEv.State World} (hf : s.func = g) {l : U32}
+    (hop : P.prog.opAt s.func s.m.pc = some (.Jmp l)) (af : AfterGoto (P.W g).mf.ops.val s.m.pc) :
+    ¬ UnwindJump P s := by
+  have at_ : ∀ j, P.prog.opAt s.func j = (P.W g).mf.ops.val[j]? := by
+    intro j
+    simp [MachEv.Prog.opAt, hf, T.code]
+  rintro (⟨l', h, -⟩ | ⟨l', p, sf, -, hpc, hcall⟩)
+  · cases hop.symm.trans h
+  · rw [at_] at hop hcall
+    rcases af with ⟨l2, h⟩ | ⟨p', hp', h⟩
+    · cases hop.symm.trans h
+    · obtain rfl : p' = p := by omega
+      rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases hcall.symm.trans h
+
 variable (hg : g < P.nfun) (F : FnFacts P g) {k k' : Nat} (hlt : k < k') (hin : InLen τ.len k') (hB : B P τ.st k')
   (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j) (R : BranchRun P τ.st k) (hf : (τ.st k).func = g) {ci : Usize}
   (hs : ci.val < (P.X g).segs.val.length) {n : Nat} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
@@ -179,7 +218,8 @@ include hg F hlt hin hB nB R hf hs hc ha
 the `Label` yet. -/
 theorem macro_label {l : U32} (hop : c.op = .Label l) (ne : c.pos.val ≠ (τ.st k).m.pc) :
     CutAt P τ.st (k', 0) ∧ τ.st k' = movePc (τ.st k) c.pos.val ∧
-      ∀ m, k ≤ m → m < k' → P.tbl.calleeAt P.prog (τ.st m).func (τ.st m).m.pc = none := by
+      ∀ m, k ≤ m → m < k' → P.tbl.calleeAt P.prog (τ.st m).func (τ.st m).m.pc = none ∧
+        ¬ UnwindJump P (τ.st m) := by
   have out : ¬ InRes P τ.st k := R.out hf T.code ha fun f h => by rw [hop] at h; cases h
   rcases run_to h0 hz thunk T CL (k0 := k) hin ha k (Nat.le_refl k) (Nat.le_of_lt hlt) (fun m h1 h2 => by omega) out
     (fun _ => R.unw) hf rfl with ⟨i, h1, h2, h3, over⟩ | h
@@ -203,7 +243,7 @@ theorem macro_label {l : U32} (hop : c.op = .Label l) (ne : c.pos.val ≠ (τ.st
     · exact h
   obtain ⟨m, rfl⟩ : ∃ m, i = m + 1 := ⟨i - 1, by omega⟩
   have om := over m (by omega) (Nat.lt_succ_self m)
-  refine ⟨⟨hcut, (arr_absorbed hsb haw om.np ?_).symm⟩, h3, fun m a b => (over m a b).call⟩
+  refine ⟨⟨hcut, (arr_absorbed hsb haw om.np ?_).symm⟩, h3, fun m a b => ⟨(over m a b).call, (over m a b).nu⟩⟩
   rintro ⟨op, h4, he⟩
   obtain ⟨hfn, ca, q, hpc, hr, -⟩ := om.goto
   have h5 : opOf P (τ.st m) = some ca.op := call_opAt ca hfn hpc
@@ -215,7 +255,8 @@ theorem macro_label {l : U32} (hop : c.op = .Label l) (ne : c.pos.val ≠ (τ.st
 theorem macro_jmp {l : U32} (hop : c.op = .Jmp l) (hcc : ∃ cc, mach_verify.segprod.cut_of c.pB l = ok cc ∧
     cc ≠ opt_verify.seg.NONE) :
     CutAt P τ.st (k', 0) ∧ τ.st k' = movePc (τ.st k) (labelAt c.pB l) ∧
-      ∀ m, k ≤ m → m < k' → P.tbl.calleeAt P.prog (τ.st m).func (τ.st m).m.pc = none := by
+      ∀ m, k ≤ m → m < k' → P.tbl.calleeAt P.prog (τ.st m).func (τ.st m).m.pc = none ∧
+        ¬ UnwindJump P (τ.st m) := by
   have nx : ∀ f, c.op ≠ .FrameExit f := fun f h => by rw [hop] at h; cases h
   have out := R.out hf T.code ha nx
   obtain ⟨i, hki, hik, -, hsi, hri, pass⟩ := reach_call h0 hz thunk T CL (Nat.le_of_lt hlt) hin
@@ -250,9 +291,13 @@ theorem macro_jmp {l : U32} (hop : c.op = .Jmp l) (hcc : ∃ cc, mach_verify.seg
   refine ⟨⟨hcut, (arr_jmp ?_ ?_ hopi).symm⟩, by rw [e, hsi, hq']; rfl, fun m a b => ?_⟩
   rotate_right
   · rcases Nat.lt_or_ge m i with h | h
-    · exact (pass m a h).call
+    · exact ⟨(pass m a h).call, (pass m a h).nu⟩
     · obtain rfl : m = i := by omega
-      exact cali
+      refine ⟨cali, ?_⟩
+      rcases Nat.lt_or_eq_of_le hki with h | rfl
+      · obtain ⟨d, rfl⟩ : ∃ d, m = k + d := ⟨m - k, by omega⟩
+        exact jmp_notUnwind T hfi hopi ((after_passed h0 hz thunk T out hf d (hin.le (by omega)) pass).2.2 (by omega))
+      · exact R.unw
   · rintro ⟨i0, sb, hi0, hat, -, nobk⟩
     rcases Nat.lt_or_ge i0 k with h | h
     · exact R.stub ⟨i0, sb, h, hat, fun m a b => nobk m a (by omega)⟩
@@ -324,6 +369,7 @@ theorem evs_silent (T : WTrace P mabi) : ∀ n k, InLen T.len (k + n) →
 event, and nothing of the machine changes but the pc, which is then the position of the label the edge leads to
 (`EdgeTo`). `run`: at a macro step only. -/
 theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
+    (hU : R.U = InProp P R.T.st)
     (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -339,7 +385,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
     (ha : (P.X g).segs.val[ci.val].steps.val[n]? = some a) (hk : a.kind = .End)
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci n = some cl)
     (ops : (∃ l, cl.op = .Label l) ∨ (∃ l, cl.op = .Jmp l) ∨ ∃ cond l, cl.op = .Jcc cond l) :
-    R.Cut k' ∧ ev = [] ∧ ∃ l' q, EdgeTo (P.W g) cl l' q ∧ R.T.st k'.1 = movePc (R.T.st k.1) q := by
+    (R.Cut k' ∧ ¬ R.U k'.1) ∧ ev = [] ∧ ∃ l' q, EdgeTo (P.W g) cl l' q ∧ R.T.st k'.1 = movePc (R.T.st k.1) q := by
   have I : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 (P.X g).segs.val[ci.val].steps.val (P.W g).arF
     ((P.W g).C ci) := T.inv ci hs
   obtain ⟨y, ch', ow, hpc, hstep⟩ := onWalk_at hg trav hI hp
@@ -365,7 +411,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
     cases hc1
     rcases h with ⟨lc, hf1, -⟩ | ⟨-, h, at'⟩
     swap
-    · refine ⟨h, hev, ?_⟩
+    · refine ⟨⟨h, trav.2.2⟩, hev, ?_⟩
       rcases at' with ⟨l, h1, h2⟩ | ⟨d, -, -, cond, l, l', h1, h2, h3⟩
       · exact ⟨l, _, .inl ⟨h1, h2.symm⟩, rfl⟩
       · exact ⟨l', _, .inr (.inr ⟨cond, l, h1, h2, h3⟩), rfl⟩
@@ -418,15 +464,23 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
       exact (nJ cond l h).elim
   rw [hRB] at hB nB
   rw [hC]
-  have quiet : (∀ m, k ≤ m → m < k' →
-      P.tbl.calleeAt P.prog ((trajOf R).st m).func ((trajOf R).st m).m.pc = none) → ev = [] := fun h => by
+  have quiet : (∀ m, k ≤ m → m < k' → P.tbl.calleeAt P.prog ((trajOf R).st m).func ((trajOf R).st m).m.pc = none ∧
+      ¬ UnwindJump P ((trajOf R).st m)) → ev = [] := fun h => by
     have hlt' : k < k' := hlt
     have e : k + (k' - k) = k' := by omega
-    exact hev.trans (evs_silent R.T _ _ (by rw [e]; exact hin) fun m a b => h m a (by omega))
+    exact hev.trans (evs_silent R.T _ _ (by rw [e]; exact hin) fun m a b => (h m a (by omega)).1)
+  have npx : (∀ m, k ≤ m → m < k' → P.tbl.calleeAt P.prog ((trajOf R).st m).func ((trajOf R).st m).m.pc = none ∧
+      ¬ UnwindJump P ((trajOf R).st m)) → ¬ R.U k' := fun h => by
+    have hlt' : k < k' := hlt
+    obtain ⟨m, rfl⟩ : ∃ m, k' = m + 1 := ⟨k' - 1, by omega⟩
+    have hm := h m (by omega) (Nat.lt_succ_self m)
+    rw [hU]
+    exact np_step hlt' nB rk.prop hm.1 hm.2
   rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩
   · suffices hm : CutAt P R.T.st (k', 0) ∧ R.T.st k' = movePc (R.T.st k) cl.pos.val ∧ ∀ m, k ≤ m → m < k' →
-        P.tbl.calleeAt P.prog ((trajOf R).st m).func ((trajOf R).st m).m.pc = none from
-      ⟨hm.1, quiet hm.2.2, l, _, .inl ⟨h, rfl⟩, hm.2.1⟩
+        P.tbl.calleeAt P.prog ((trajOf R).st m).func ((trajOf R).st m).m.pc = none ∧
+          ¬ UnwindJump P ((trajOf R).st m) from
+      ⟨⟨hm.1, npx hm.2.2⟩, quiet hm.2.2, l, _, .inl ⟨h, rfl⟩, hm.2.1⟩
     refine macro_label (τ := trajOf R) h0 hz thunk T CL hg (fn g hg) hlt hin hB nB rk hfg hs hc ab h fun hpe => ?_
     have hcut : Cut P R.T.st k := by
       obtain ⟨e, he, hpe'⟩ := (fn g hg).cutLabel ci hs _ cl l hc h
@@ -438,9 +492,10 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
     rcases atc hcut with ⟨-, h4⟩ | ⟨h4, -⟩
     · exact h4 l h hpe
     · exact h4 l h
-  · suffices hm : CutAt P R.T.st (k', 0) ∧ R.T.st k' = movePc (R.T.st k) (labelAt cl.pB l) ∧ ∀ m, k ≤ m →
-        m < k' → P.tbl.calleeAt P.prog ((trajOf R).st m).func ((trajOf R).st m).m.pc = none from
-      ⟨hm.1, quiet hm.2.2, l, _, .inr (.inl ⟨h, rfl⟩), hm.2.1⟩
+  · suffices hm : CutAt P R.T.st (k', 0) ∧ R.T.st k' = movePc (R.T.st k) (labelAt cl.pB l) ∧ ∀ m, k ≤ m → m < k' →
+        P.tbl.calleeAt P.prog ((trajOf R).st m).func ((trajOf R).st m).m.pc = none ∧
+          ¬ UnwindJump P ((trajOf R).st m) from
+      ⟨⟨hm.1, npx hm.2.2⟩, quiet hm.2.2, l, _, .inr (.inl ⟨h, rfl⟩), hm.2.1⟩
     refine macro_jmp (τ := trajOf R) h0 hz thunk T CL hg (fn g hg) hlt hin hB nB rk hfg hs hc ab h (jmp_cut h ?_)
     -- the call pushed the `End`
     obtain ⟨c1, hc1, o, -⟩ := I.get _ a ha
@@ -576,6 +631,7 @@ theorem path_last (F : FnFacts P g) (T : TableOf P g) (tr : P.TraceOk) (segs : S
 the position there; no event; and the accepted run, its last step and the label its edge leads to, where the machine is, moved in
 the pc only. `run`: at a macro step only. -/
 theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
+    (hU : R.U = InProp P R.T.st)
     (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -588,7 +644,8 @@ theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.
       (R.T.st k.1)) (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k)
     (run : k.2 = R.E k.1 → BranchRun P R.T.st k.1) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
     (hl : ¬ i + 1 < p.shape.len) (hk : P.kind g p i = .plain) :
-    R.Cut k' ∧ ev = [] ∧ ∃ (pi ci : Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64) (t : List (Nat × Nat))
+    (R.Cut k' ∧ ¬ R.U k'.1) ∧ ev = [] ∧
+    ∃ (pi ci : Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64) (t : List (Nat × Nat))
       (hs : ci.val < (P.X g).segs.val.length) (hpx : pi.val < (P.X g).cert.cut.paths.val.length) (n ch : Nat)
       (a : SymStep)
       (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (l' : U32) (q : Nat),
@@ -608,7 +665,7 @@ theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.
     · obtain ⟨b, ws, rfl⟩ := entry_edge hk1 ha hkE hm hv (F.ends ci hsg).sorted
       exact absurd rfl (hne b ws)
   obtain ⟨hcut, hev, l', q, het, hst⟩ :=
-    cut_end fn hRB hC hE h0 hz thunk abs hg T CL sf stubB trav hop hI ep run ip hsg hn ha hkE hc ops
+    cut_end fn hRB hC hU hE h0 hz thunk abs hg T CL sf stubB trav hop hI ep run ip hsg hn ha hkE hc ops
   exact ⟨hcut, hev, pi, ci, ar0, w0, t, hsg, hxp, n, ch, a, cl, l', q, ip, hpe, hlen, hn, ha, hkE, hc, het, hst⟩
 
 end BeamcProofs.RouteB.Checker.EmptyEnd

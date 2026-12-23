@@ -71,7 +71,8 @@ structure TailAbi (P : WProg World) (mabi : MachEv.Abi) : Prop where
 
 /-- **`StepW`'s `.tail` clause** at `StackR`. -/
 theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st)
-    (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
+    (hC : R.Cut = CutAt P R.T.st)
+    (hU : R.U = InProp P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -127,7 +128,8 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   rw [hm] at hex
   -- the machine is in the callee after the jump
   have hfunc : (R.T.st k'.1).func = f.val := by
-    obtain ⟨-, -, ⟨i, -, hk', hin, hsi⟩, -⟩ := StepArm.enter_arm (Stack := StackR P mabi R row) hRB hC h0 hz thunk T CL
+    obtain ⟨-, -, ⟨i, -, hk', hin, hsi⟩, -⟩ :=
+      StepArm.enter_arm (Stack := StackR P mabi R row) hRB hC hU h0 hz thunk T CL
       hop he (br he) hfn ab (.inr hf) nt hf' ⟨ec.lt, ec.pc0⟩
     have hopi : P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some (.TailJmpFunc f) := by
       have h : opOf P (R.T.st i) = some cl.op := call_opAt cl (by rw [hsi]; exact hfn ▸ T.code) (by rw [hsi]; rfl)
@@ -137,7 +139,8 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     rw [← hk'] at e
     obtain ⟨-, m', -, hs'⟩ := BeamcProofs.Sim.F0.step_tailFunc hopi e
     rw [hs']
-  obtain ⟨σs', evs, h1, h2, h3⟩ := tail_arm Sh hRB hC h0 hz thunk A.fc A.ck A.sph A.ah A.hoff hg T CL hop he (br he) hfn
+  obtain ⟨σs', evs, h1, h2, h3⟩ :=
+    tail_arm Sh hRB hC hU h0 hz thunk A.fc A.ck A.sph A.ah A.hoff hg T CL hop he (br he) hfn
     ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr down hctx run er
     (BeamcProofs.CertCheck.TailVals.charge_erase σ1 1) pk (hstep.trans hex) safe hps hrets hlen hle repr hcsr
     (hrg _ hf' hfunc)

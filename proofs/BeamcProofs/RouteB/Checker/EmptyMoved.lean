@@ -450,7 +450,7 @@ theorem at_cut (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hB : 
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci y.2.2.1.step.val = some c) :
     (y.2.2.1.step.val = 0 ∧ ∀ l, c.op = .Label l → c.pos.val ≠ (R.T.st k).m.pc) ∨
       ((∀ l, c.op ≠ .Label l) ∧ ¬ EdgeStep (P.W g) c y.2.2.1.step.val) := by
-  obtain ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, ⟨trav, hp⟩, -, ht, -, hT, hr, -, hb⟩ := h
+  obtain ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, ⟨trav, hp, -⟩, -, ht, -, hT, hr, -, hb⟩ := h
   have F := fn g hg
   have hpcT : TgtPc (P.X g) (P.W g) pin ci (R.T.st k) y := by
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hb
@@ -588,8 +588,8 @@ theorem boundaryOwes_empty (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P m
     fun g hg => (fn g hg).withProph _ _ _
   refine AbsorbedOf.boundaryOwes_of hP F h0 hz hin R (fun g hg => (fn g hg).func) T ?_ ?_
   · intro k hk hb g pin ci y h c hc hp
-    exact moved_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) fn' hB hC hE abs (stubB k hk hb) h hc hp
+    exact moved_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hB hC hE abs (stubB k hk hb) h hc hp
   · intro k hk hb g pin ci y h c d hc
-    exact notEdge_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) fn' hB hC hE abs (stubB k hk hb) h hc
+    exact notEdge_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hB hC hE abs (stubB k hk hb) h hc
 
 end BeamcProofs.RouteB.Checker.EmptyMoved

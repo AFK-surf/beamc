@@ -86,7 +86,8 @@ theorem seen_edge {X : CutCtx World} {W : SegCalls} {ci : Usize} {σ : MachEv.St
 /-- **`StepW`'s `.plain` clause at a path's last step**, at `StackR`: the edge to the path's end cut. -/
 theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv.Abi}
     (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi}
-    (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len)
+    (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
+    (hU : R.U = InProp P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -112,16 +113,16 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
       (if p.shape.src i then (semW P mabi R).SrcPlus σs evs σs'
        else σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k) ∧
       (if i + 1 < p.shape.len then
-        (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length) ∧
+        (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
         EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k' ∧
         LeftNone (P.X g) c (push π i (p.choice i)) (i + 1) ∧
         ∃ eC' pin', BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
             (push π i (p.choice i)) (i + 1) σs' (R.T.st k'.1) ∧
           Stacked P mabi R (StackR P mabi R row) eC' ks σs' k'
-       else R.Cut k' ∧ ∃ eC' pin', CutContract (P.X g) eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
+       else (R.Cut k' ∧ ¬ R.U k'.1) ∧ ∃ eC' pin', CutContract (P.X g) eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
           Stacked P mabi R (StackR P mabi R row) eC' ks σs' k') := by
   obtain ⟨hcut, hev, pi, ci, ar0, w0, t, hs, hpx, n, ch, a, cl, l', q, ip, hpe, hlen, hn, ha, hkE, hc, het, hst⟩ :=
-    plain_end fn hRB hC hE h0 hz thunk abs hg T CL sf tr segs stubB trav hop hI ep run hp hx hl hk
+    plain_end fn hRB hC hU hE h0 hz thunk abs hg T CL sf tr segs stubB trav hop hI ep run hp hx hl hk
   obtain ⟨hci, hA, ht, hit, hch⟩ := id ip
   obtain ⟨hpc, hsg, y, psT, lits, ar, st, cur, stp, e, hT, hy, fa, vu, hi, rfl, hcy, hlast, e0, he0, _, _, _, _,
     hres⟩ :=

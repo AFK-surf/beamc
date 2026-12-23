@@ -319,15 +319,15 @@ structure BoundaryOwes {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ
   absorbed : ∀ g, g < P.nfun → ∀ i, i < n → AbsorbedAt P τ.st g i
   /-- EMPTY-STEPS. -/
   moved : ∀ k, k ≤ n → B P τ.st k → ∀ g pin ci y,
-    OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) g pin ci y (k, F.E k) →
+    OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) g pin ci y (k, F.E k) →
     ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (τ.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l
   /-- EMPTY-STEPS: past the last empty step the walk has no `Jcc`'s cut edge left to take. -/
   notEdge : ∀ k, k ≤ n → B P τ.st k → ∀ g pin ci y,
-    OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) g pin ci y (k, F.E k) →
+    OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) g pin ci y (k, F.E k) →
     ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (τ.st k) d y
   /-- MACRO-FACTS. -/
   tail : ∀ k, k < n → B P τ.st k → ∀ g pin ci y,
-    OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) g pin ci y (k, F.E k) →
+    OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) g pin ci y (k, F.E k) →
     ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (τ.st k) d y → B P τ.st (k + 1)
 
 /-- A run's state that steps is running. -/
@@ -361,7 +361,7 @@ theorem atB_followed {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) 
     · exact run
   intro k hk hb
   rcases atB_run (P := withProph P F.cm F.ma F.pw)
-    (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) (Stack := F.Stack) F.obl.obl
+    (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) (Stack := F.Stack) F.obl.obl
     (fun g hg => (fn g hg).withProph _ _ _) len lastNoCall
     (fun k hk hb => by
       obtain ⟨_, _, σ, _, _, -, ⟨x, hx, -, -⟩, -⟩ :=

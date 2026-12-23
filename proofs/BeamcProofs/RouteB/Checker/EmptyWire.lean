@@ -266,7 +266,8 @@ theorem runAt_of (F : FnFacts P g) (hp : p ∈ P.paths g) (hx : Extends p c π i
 `StepHop` ask of a path `p` on the machine's arm that goes on. `mac`: the premises of `step_macro`, at a macro step
 only; `arm`: `OnArm` there (at an empty step it holds of every path, `step_empty`). -/
 theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hRB : R.B = B P R.T.st)
-    (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
+    (hC : R.Cut = CutAt P R.T.st)
+    (hU : R.U = InProp P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -289,7 +290,7 @@ theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
           ¬ AtCut P (R.T.st k'.1)) :
     OnArm (P.X g) eC pin c π i p (R.T.st k.1) ∧
       (i + 1 < p.shape.len →
-        (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length) ∧
+        (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
           EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k') := by
   obtain ⟨k, e⟩ := k
   obtain ⟨k', e'⟩ := k'
@@ -299,7 +300,7 @@ theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
     refine ⟨oa, fun hl => ?_⟩
     obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
     obtain ⟨a, b⟩ := nx pi ci ar0 w0 tr hr
-    exact ⟨⟨a, rfl⟩, b⟩
+    exact ⟨⟨a, rfl, trav.2.2⟩, b⟩
   · obtain rfl : e' = 0 := h2
     refine ⟨arm he, fun hl => ?_⟩
     obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
@@ -316,6 +317,6 @@ theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
     obtain ⟨a, b⟩ := step_macro (τ := trajOf R) h0 hz thunk hg (fn g hg) T CL no hlt hin hB nB run hI ep' sf
       (arm he) pre nst fn' (Nat.le_of_eq fr) np win tail hr
     rw [hC]
-    exact ⟨⟨a, fr⟩, b⟩
+    exact ⟨⟨a, fr, by rw [hU]; exact np⟩, b⟩
 
 end BeamcProofs.RouteB.Checker.EmptyWire

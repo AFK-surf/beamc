@@ -175,7 +175,7 @@ theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi
     (ha : (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a) :
     ∀ cd t el, a.kind ≠ .Branch cd t el := by
   intro cd t el hk
-  obtain ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, ⟨trav, hp⟩, -, ht, -, hT, hr, -, hb⟩ := h
+  obtain ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, ⟨trav, hp, -⟩, -, ht, -, hT, hr, -, hb⟩ := h
   have F := fn g hg
   have hpcT : TgtPc (P.X g) (P.W g) pin ci (R.T.st k) y := by
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hb

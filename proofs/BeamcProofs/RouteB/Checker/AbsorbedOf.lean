@@ -317,7 +317,7 @@ theorem tail_owed (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (F : Followe
     (func : ∀ g, g < P.nfun → (P.X g).func = g)
     (code : ∀ g, g < P.nfun → P.prog.funcs[g]? = some (P.W g).mf.ops.val) :
     ∀ k, k < n → B P τ.st k → ∀ g pin ci y,
-      OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) g pin ci y (k, F.E k) →
+      OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) g pin ci y (k, F.E k) →
       ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (τ.st k) d y →
         B P τ.st (k + 1) := by
   intro k hk _ g pin ci y h c d hc tl
@@ -333,10 +333,10 @@ theorem boundaryOwes_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (F : F
     (h0 : s0.frames = []) (hz : s0.m.pc = 0) {n : Nat} (hin : InLen τ.len n) (R : ResolverOk P τ.st n)
     (func : ∀ g, g < P.nfun → (P.X g).func = g) (T : ∀ g, g < P.nfun → TableOf P g)
     (moved : ∀ k, k ≤ n → B P τ.st k → ∀ g pin ci y,
-      OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) g pin ci y (k, F.E k) →
+      OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) g pin ci y (k, F.E k) →
       ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (τ.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l)
     (notEdge : ∀ k, k ≤ n → B P τ.st k → ∀ g pin ci y,
-      OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) g pin ci y (k, F.E k) →
+      OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) g pin ci y (k, F.E k) →
       ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (τ.st k) d y) :
     BeamcProofs.RouteB.Checker.WalkPos.BoundaryOwes F n where
   absorbed := absorbed_owed hP h0 hz hin R T

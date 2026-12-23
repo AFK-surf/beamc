@@ -251,7 +251,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
           ((∃ l, cl.op = .Label l ∧ cl.pos.val = (R.T.st k).m.pc) ∨
             ∃ d, EdgeAt (P.W g) cl (R.T.st k) d y))) := by
   subst hci
-  obtain ⟨trav, hp⟩ := trav
+  obtain ⟨trav, hp, -⟩ := trav
   have F := fn g hg
   obtain ⟨hf, hs, c, d, -, I, hc, arm, -⟩ := hpc
   have hfg := hf.trans F.func
