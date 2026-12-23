@@ -37,7 +37,7 @@ variable {World : Type} {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci :
 theorem xret_at (hT : TgtPc X W pin ci σt y) (hc : W.C ci y.2.2.1.step.val = some cl) (tl : TailRes W cl)
     (last : y.2.2.1.step.val = cl.pB.steps.val.length + 2) :
     σt.m.pc = cl.pos.val + 4 ∧ σt.m.regs cl.pB.ri.ctx.val = pin.ctx ∧
-      σt.m.regs cl.pB.ri.sp.val = pin.sp + (0#i64).bv := by
+      σt.m.regs cl.pB.ri.sp.val = pin.sp + ((0#i64).bv : BitVec 64) := by
   obtain ⟨-, -, c1, d, -, -, hc1, pos, hctx, hsp, -⟩ := hT
   rw [hc] at hc1
   cases hc1

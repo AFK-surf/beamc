@@ -62,7 +62,7 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
 
 /-- **The walk at the `End` of an accepted run**, and the machine at the call that pushed it. -/
 structure EndHere (P : WProg World) (g c k0 : Nat) (π : Nat → Nat) (i : Nat) (eC : Nat → BitVec 64) (pin : EntryPin)
-    (σs : State World) (σt : MachEv.State World) (kd : StepKind) (pi ci : Usize)
+    (σs : State World) (σt : MachEv.State World) (kd : CutWhole.StepKind) (pi ci : Usize)
     (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64) (t : List (Nat × Nat)) (y : WState)
     (psT : certcheck_mach.path_check.P) (lits : certcheck_word.Lits) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
     (st : certcheck_mach.MState) (stp : U32) (e : opt_verify.seg.SegEnd) (a : SymStep)
@@ -103,7 +103,7 @@ theorem end_here {g c k0 i : Nat} (F : FnFacts P g) (T : TableOf P g) (tr : P.Tr
 
 section Here
 variable {g c k0 i : Nat} {π : Nat → Nat} {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
-  {σt : MachEv.State World} {kd : StepKind} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
+  {σt : MachEv.State World} {kd : CutWhole.StepKind} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
   {t : List (Nat × Nat)} {y : WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
   {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {stp : U32} {e : opt_verify.seg.SegEnd}
   {a : SymStep} {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}

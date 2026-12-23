@@ -115,7 +115,7 @@ theorem into_of {row : MachEv.AbiRow} (hr : CalleeRow row) (lay : SaveLayout P.a
     (rk : RetKeeps P.arch) (rs : P.arch.spReg ≠ P.arch.retReg) {σt s s' : MachEv.State World} {q : Nat} {tr : Trace}
     (hs : s = movePc σt q) (off : P.tbl.calleeAt P.prog s.func s.m.pc = none)
     (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') {K : Kont World} {ks : List (Kont World)}
-    {σs : State World} (h : StackR P mabi R row (K :: ks) σs σt) {f : MachEv.MachFrame} {rest : List MachEv.MachFrame}
+    {σs : State World} (h : StackR P mabi R row (K :: ks) σs σt) {f : MachFrame} {rest : List MachFrame}
     (hf : s.frames = f :: rest) (hf' : s'.frames = rest) (hpc : s'.m.pc = f.retOp) (mem : s'.m.mem = σt.m.mem)
     (heap : s'.m.regs P.arch.heapReg = σt.m.regs P.arch.heapReg) {w : BitVec 64}
     (ret : s'.m.regs P.arch.retReg = w)

@@ -28,7 +28,7 @@ open BeamcProofs.Sim
 /-! ## The kind and the segment's end -/
 
 /-- **The step kind of a segment's end.** -/
-def kindOfEnd : opt_verify.seg.SegEnd → StepKind
+def kindOfEnd : opt_verify.seg.SegEnd → CutWhole.StepKind
   | .Return _ => .ret
   | .TailCall _ _ _ => .tail
   | .Raise _ _ => .raise
@@ -81,8 +81,8 @@ theorem kind_edge {ci : Usize}
     | @inCall lo b hb same pre =>
       have hlt := (List.getElem?_eq_some_iff.mp hb).1
       obtain ⟨cc, -, -, i, hi, hl, he⟩ := hp (by omega)
-      exact kind_of_entry en.sorted ha hE ((en.calls n c hc).subset (by rw [he]; exact
-        List.mem_append_right _ (List.mem_singleton_self _))) (by omega)
+      exact kind_of_entry en.sorted ha hE ((en.calls n c hc).subset
+        (by rw [he]; exact List.mem_append_right _ (List.mem_singleton_self _))) (by omega)
   rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩
   · rw [h] at heq
     exact one (label_pushed heq)
@@ -90,8 +90,8 @@ theorem kind_edge {ci : Usize}
     exact one (jmp_pushed heq)
   · obtain ⟨lo, b1, hb, hbk⟩ := inCall_end I ha hE hc h
     obtain ⟨-, l2, _, e1, v, -, -, -, -, -, -, hv, he⟩ := jcc_end c h lo hb hbk
-    exact kind_of_entry en.sorted ha hE ((en.calls n c hc).subset (by rw [he]; exact
-      List.mem_append_right _ (List.mem_singleton_self _))) hv
+    exact kind_of_entry en.sorted ha hE ((en.calls n c hc).subset
+      (by rw [he]; exact List.mem_append_right _ (List.mem_singleton_self _))) hv
 
 /-- **An `End` step that is no edge**: its entry is the one its op makes. -/
 theorem end_entry {ci : Usize}
