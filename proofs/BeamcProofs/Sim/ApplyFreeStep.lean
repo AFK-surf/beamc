@@ -309,15 +309,16 @@ theorem bifStep_ok {runtime : Runtime World}
     (htr : TraceOk names (runtime.bifStep world callerMod m f args).2.2) :
     (runtime.bifStep world callerMod m f args).1.ApplyFree names ∧
       ok (runtime.bifStep world callerMod m f args).2.1 := by
-  by_cases hn : pureBif runtime.atomNames m f args.length = none
-  · refine h.builtin world callerMod m f args hok ?_ ha
+  cases hp : pureOutcome runtime.atomNames m f args with
+  | none =>
+    refine h.builtin world callerMod m f args hok ?_ ha
     unfold Runtime.bifStep at htr
-    simp only [hn] at htr
+    simp only [hp] at htr
     exact htr _ (List.mem_singleton_self _)
-  · obtain ⟨i, hi⟩ := Option.ne_none_iff_exists'.mp hn
+  | some outcome =>
     unfold Runtime.bifStep
-    simp only [hi]
-    exact ⟨inlineBifOutcome_applyFree _ ha, hok⟩
+    simp only [hp]
+    exact ⟨pureOutcome_applyFree ha hp, hok⟩
 
 theorem mailbox_enqueue {mb : Mailbox} (h : mb.ApplyFree names) (prio : Bool) {v : FullVal}
     (hv : v.ApplyFree names) : (mb.enqueue prio v).ApplyFree names := by

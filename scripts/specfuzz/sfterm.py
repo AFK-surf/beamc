@@ -1,6 +1,7 @@
 """Text term format shared by the generator, the OTP driver, the Lean runner and the comparer.
 
   I<dec>            integer            F<16 hex>        float, IEEE-754 binary64 bits
+  P<k>:<d>          integer 2^k + d, k > 0 (arguments only, inlinebif_gen.py)
   A<hex>            atom (UTF-8 hex)   N                []
   L(h,t)            [h|t]              T(e1,...)        tuple
   M(k1,v1,...)      map                B<bits>:<hex>    bitstring, padded with zero bits

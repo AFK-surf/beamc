@@ -628,7 +628,7 @@ theorem bifStep_gmi {m f : Nat} (hm : objF0.atoms[m]? = some "erlang")
     rw [hm, hf]
     decide
   unfold Runtime.bifStep
-  rw [hp]
+  rw [pureOutcome_eq_none hp (pureArith_of_arity (by simp))]
   rfl
 
 theorem bifStep_callerMod {m f : Nat} (w : Unit) (a b : Nat) (v : FullVal) :

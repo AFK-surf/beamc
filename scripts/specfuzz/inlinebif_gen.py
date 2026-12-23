@@ -1,4 +1,4 @@
-"""Cases for spec_fuzz `inlineBif`: the bif_answers.txt answers of the 16 inline BIFs plus
+"""Cases for spec_fuzz `inlineBif`: the bif_answers.txt answers of the 16 inline BIFs and of + - * plus
 success and error edge cases, each evaluated by OTP (ibev.erl).
 usage: inlinebif_gen.py <bif_answers.txt> <OTP root> <out dir>  (writes cases.tsv, expect.tsv)"""
 import sys, os, subprocess, glob
@@ -9,7 +9,7 @@ if vers != ['29.1.2']:
     print(f"{ERL}: OTP_VERSION is {vers or 'missing'}, need 29.1.2", file=sys.stderr); sys.exit(2)
 os.makedirs(OUT, exist_ok=True); os.chdir(OUT)
 ARITY = {'element':2,'tuple_size':1,'hd':1,'tl':1,'byte_size':1,'bit_size':1,'trunc':1,
-         'rem':2,'div':2,'band':2,'bor':2,'bxor':2,'bsl':2,'bsr':2,'bnot':1}
+         'rem':2,'div':2,'band':2,'bor':2,'bxor':2,'bsl':2,'bsr':2,'bnot':1,'+':2,'-':2,'*':2}
 cases = []   # (name, argtext, expected)
 for l in open(ANS):
     if l.startswith('#') or not l.strip(): continue
@@ -38,6 +38,19 @@ for op in ['bsl','bsr']:
     gen += [(op, [str(x), str(4194239 if op == 'bsl' else -4194239)]) for x in [0, 1, -1, 2, -2]]
 gen += [('bnot', [str(x)]) for x in ints]
 vals = [str(x) for x in ints] + others
+# erlang:'+'/2, '-'/2, '*'/2 as calls: integers around the fixnum, 64-bit and bignum limits, mixed
+# integer / float operands, non-finite results, integers without a double, and the size limit.
+for op in ['+','-','*']:
+    gen += [(op, [str(x), str(y)]) for x in ints for y in ints]
+    gen += [(op, [x, y]) for x in others for y in others]
+    gen += [(op, a) for x in ints for o in others for a in ([str(x), o], [o, str(x)])]
+# The size limit: 2^4194240 - 1 is the largest integer term (Spec.intFits). {'2^',K,D} is 2^K + D (ibev.erl).
+top, half, last = "{'2^',4194240,-1}", "{'2^',2097120,0}", "{'2^',4194239,0}"
+for op, a in [('+', [top, '0']), ('+', [top, '1']), ('+', ['1', top]), ('+', [last, last]), ('+', [top, '-1']),
+              ('-', [top, '-1']), ('-', ['0', top]), ('-', ['-1', top]), ('-', [top, top]),
+              ('*', [half, half]), ('*', [half, "{'2^',2097119,0}"]), ('*', [last, '2']), ('*', [last, '-2']),
+              ('*', [last, '-1']), ('*', ['0', top]), ('+', [last, '1.0']), ('-', ['1.0', last]), ('*', [last, 'foo'])]:
+    gen.append((op, a))
 for op in ['band','bor','bxor','bsl','bsr','div','rem']:
     for o in others: gen += [(op, ['1', o]), (op, [o, '1'])]
 for op in ['bnot','tuple_size','hd','tl','byte_size','bit_size','trunc','sqrt']:

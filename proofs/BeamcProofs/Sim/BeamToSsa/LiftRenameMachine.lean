@@ -296,6 +296,34 @@ theorem inlineBifOutcome_rename (rename : Rename) (b : BeamcCore.Opt.ssa.InlineB
     | (cases a <;> cases a2 <;> simp [elementOutcome, intBinOutcome, value, values_map, hErr, hInt,
         hShift, hRem, hDiv] <;> (try split) <;> simp_all [List.getElem?_map, bifOutcome]; done)
 
+private theorem arithBifOutcome_rename (rename : Rename) (op : I64Op) (args : List FullVal) :
+    arithBifOutcome op (values rename args) = bifOutcome rename (arithBifOutcome op args) := by
+  have number : ∀ a, numberDouble (value rename a) = numberDouble a := by
+    intro a; cases a <;> simp [numberDouble, value]
+  have float : ∀ a b, mixedFloat op.floatOp (value rename a) (value rename b) = mixedFloat op.floatOp a b := by
+    intro a b; simp only [mixedFloat, number]
+  rw [values_map]
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
+  case cons.cons.nil =>
+    simp only [List.map_cons, List.map_nil, arithBifOutcome]
+    by_cases ints : ∃ x y, a = .int x ∧ b = .int y
+    · obtain ⟨x, y, rfl, rfl⟩ := ints
+      cases fits : intFits (op.eval x y) <;>
+        simp only [value, mixedArithmetic, arithClass, fits, Bool.false_eq_true, ↓reduceIte] <;>
+        simp [bifOutcome, exception, value]
+    · have ints' : ¬ ∃ x y, value rename a = .int x ∧ value rename b = .int y := by
+        rintro ⟨x, y, ha, hb⟩
+        cases a <;> simp [value] at ha
+        cases b <;> simp [value] at hb
+        exact ints ⟨_, _, rfl, rfl⟩
+      rw [mixedArithmetic_float ints', mixedArithmetic_float ints, float]
+      cases h : mixedFloat op.floatOp a b with
+      | none => simp [arithClass, bifOutcome, exception, value]
+      | some v =>
+        obtain ⟨⟨bits, rfl⟩, -⟩ := mixedFloat_some h
+        simp [arithClass, bifOutcome, value]
+  all_goals exact (bifError_rename rename _).symm
+
 theorem call_bif_renamed {rename : Rename} {runtime : Runtime World}
     (compat : EncodingCompatible rename runtime worldMap) (p : Process World) (caller m f : Nat) (args : List FullVal) :
     let (result, updated, emitted) := runtime.callBif p caller m f args
@@ -308,8 +336,16 @@ theorem call_bif_renamed {rename : Rename} {runtime : Runtime World}
     rw [Runtime.callBif_pure hp, Runtime.callBif_pure hp']
     simp only [inlineBifOutcome_rename, trace, List.map_nil]
   | none =>
-    have hp' : pureBif runtime.atomNames m f (values rename args).length = none := by
-      rw [values_length]; exact hp
+    cases ha : pureArith runtime.atomNames m f args.length with
+    | some op =>
+      have ha' : pureArith runtime.atomNames m f (values rename args).length = some op := by
+        rw [values_length]; exact ha
+      rw [Runtime.callBif_arith ha, Runtime.callBif_arith ha']
+      simp only [arithBifOutcome_rename, trace, List.map_nil]
+    | none =>
+    have hp := pureOutcome_eq_none hp ha
+    have hp' : pureOutcome runtime.atomNames m f (values rename args) = none :=
+      pureOutcome_eq_none (by rw [values_length]; assumption) (by rw [values_length]; exact ha)
     let before := BifRequest.at runtime.atoms caller m f args
     let after := BifRequest.at runtime.atoms caller m f (values rename args)
     rw [Runtime.callBif_oracle hp, Runtime.callBif_oracle hp']

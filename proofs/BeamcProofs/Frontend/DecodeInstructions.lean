@@ -49,6 +49,22 @@ private def arithmetic (modName funName : String) : Option Prim :=
     | "*" => some .mul
     | _ => none
 
+/-- The decoder's `+ - *` are exactly the calls `Runtime.bifStep` evaluates as `arithBifOutcome`. -/
+theorem arithmetic_eq_pureArith (modName funName : String) :
+    arithmetic modName funName = (pureArithByName modName funName 2).map I64Op.boxedPrim := by
+  unfold arithmetic pureArithByName
+  by_cases erlang : modName = "erlang"
+  · subst modName
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, and_self]
+    split
+    · rfl
+    · rfl
+    · rfl
+    · rename_i plus minus times
+      rw [ite_eq_right plus, ite_eq_right minus, ite_eq_right times]
+      rfl
+  · simp [erlang]
+
 def lowerBif (ctx : Context) (fail : Option Nat) (i : U64)
     (args : List BeamArg) (dst : BeamArg) : Option FullBeam.Instr := do
   let (modAtom, funAtom, arity) ← ctx.import i.val

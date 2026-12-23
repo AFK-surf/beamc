@@ -139,7 +139,7 @@ structure Runtime (World : Type) where
   novalueAtom : Nat := 0
   /-- The linked atom table, by which `callBif` reads the pure-BIF table (`Spec/PureBif.lean`).
   Agreement with the loader's table is the premise `InternedAtomsAgree`. The default serves only
-  programs that call no table MFA. -/
+  programs that call no pure MFA (`pureOutcome`). -/
   atomNames : List String := []
   invokeBif : BifOracle World
   /-- The environment resolves pids, ports, registered names and remote destinations. -/
@@ -214,14 +214,14 @@ structure Runtime (World : Type) where
   `EnvEndScope` reads it for the `killed` end. Default: none. -/
   pendingExit : World → Option FullVal := fun _ => none
 
-/-- A BIF call on the world. A table MFA (`pureBif`) is a value: its outcome is
-`inlineBifOutcome`, the world is unchanged and no event is emitted. Every other call asks the
+/-- A BIF call on the world. A pure MFA (`pureOutcome`: the table `pureBif`, and `erlang:'+'/2`, `'-'/2`,
+`'*'/2`) is a value: the world is unchanged and no event is emitted. Every other call asks the
 oracle and emits one `evBif`. The one door to `invokeBif`: FullSsa / source (`callBif`), MachEv's
 BIF rows and the native event edge all call it. -/
 def Runtime.bifStep (runtime : Runtime World) (world : World)
     (callerMod modAtom funAtom : Nat) (args : List FullVal) : BifOutcome × World × Trace :=
-  match pureBif runtime.atomNames modAtom funAtom args.length with
-  | some intrinsic => (inlineBifOutcome intrinsic args, world, [])
+  match pureOutcome runtime.atomNames modAtom funAtom args with
+  | some outcome => (outcome, world, [])
   | none =>
     let request := BifRequest.at runtime.atoms callerMod modAtom funAtom args
     let (outcome, next) := runtime.invokeBif world request
@@ -323,7 +323,7 @@ theorem Runtime.bifStep_trace_of_outcome (runtime : Runtime World) {w w' : World
     (runtime.bifStep w' callerMod modAtom funAtom args).2.2 =
       (runtime.bifStep w callerMod modAtom funAtom args).2.2 := by
   unfold Runtime.bifStep at h ⊢
-  cases hp : pureBif runtime.atomNames modAtom funAtom args.length with
+  cases hp : pureOutcome runtime.atomNames modAtom funAtom args with
   | some i => rfl
   | none =>
     rcases e1 : runtime.invokeBif w' (BifRequest.at runtime.atoms callerMod modAtom funAtom args)
@@ -376,7 +376,7 @@ theorem Runtime.arrivalWitness_arrivalsOk {admitted : Nat → Nat → Nat → Pr
   fetchLocal := by
     intro pid w w' msgs callerMod modAtom funAtom args _ _
     unfold Runtime.bifStep
-    cases hp : pureBif Runtime.arrivalWitness.atomNames modAtom funAtom args.length <;> rfl
+    cases hp : pureOutcome Runtime.arrivalWitness.atomNames modAtom funAtom args <;> rfl
 
 /-- ... and that runtime is not `OneProcess`: `ArrivalsOk` is strictly weaker than the premise
 it replaced. -/
@@ -416,7 +416,7 @@ theorem Runtime.exitWitness_arrivalsOk {admitted : Nat → Nat → Nat → Prop}
   fetchLocal := by
     intro pid w w' msgs callerMod modAtom funAtom args _ _
     unfold Runtime.bifStep
-    cases hp : pureBif Runtime.exitWitness.atomNames modAtom funAtom args.length <;> rfl
+    cases hp : pureOutcome Runtime.exitWitness.atomNames modAtom funAtom args <;> rfl
 
 theorem Runtime.exitWitness_delivers (pid : EntityId) :
     (Runtime.exitWitness.fetch 0 pid).1.exit = some .nil := rfl
@@ -444,7 +444,7 @@ theorem Runtime.callBif_of_bifStep {runtime : Runtime World} {process : Process 
     runtime.callBif process callerMod modAtom funAtom args = (outcome, { process with world }, trace) := by
   rw [Runtime.callBif_bifStep, h]
 
-/-- A BIF call emits nothing (a pure-BIF table MFA) or its `evBif`. -/
+/-- A BIF call emits nothing (a pure MFA) or its `evBif`. -/
 theorem Runtime.bifStep_trace_of {runtime : Runtime World} {world next : World}
     {callerMod modAtom funAtom : Nat} {args : List FullVal} {outcome : BifOutcome} {trace : Trace}
     (h : runtime.bifStep world callerMod modAtom funAtom args = (outcome, next, trace)) :
@@ -463,12 +463,19 @@ theorem Runtime.callBif_pure {runtime : Runtime World} {process : Process World}
     runtime.callBif process callerMod modAtom funAtom args =
       (inlineBifOutcome intrinsic args, process, []) := by
   unfold Runtime.callBif Runtime.bifStep
-  rw [h]
-  try rfl
+  rw [pureOutcome_of_pureBif h]
+
+/-- `erlang:'+'/2`, `'-'/2` and `'*'/2` are values: no event, the process unchanged. -/
+theorem Runtime.callBif_arith {runtime : Runtime World} {process : Process World}
+    {callerMod modAtom funAtom : Nat} {args : List FullVal} {op : I64Op}
+    (h : pureArith runtime.atomNames modAtom funAtom args.length = some op) :
+    runtime.callBif process callerMod modAtom funAtom args = (arithBifOutcome op args, process, []) := by
+  unfold Runtime.callBif Runtime.bifStep
+  rw [pureOutcome_of_pureArith h]
 
 theorem Runtime.callBif_oracle {runtime : Runtime World} {process : Process World}
     {callerMod modAtom funAtom : Nat} {args : List FullVal}
-    (h : pureBif runtime.atomNames modAtom funAtom args.length = none) :
+    (h : pureOutcome runtime.atomNames modAtom funAtom args = none) :
     runtime.callBif process callerMod modAtom funAtom args =
       let request := BifRequest.at runtime.atoms callerMod modAtom funAtom args
       let (outcome, world) := runtime.invokeBif process.world request
@@ -510,7 +517,7 @@ theorem Runtime.callBif_refines (runtime : Runtime World) (process : Process Wor
     (callerMod modAtom funAtom : Nat) (args : List FullVal)
     {contract : World → BifRequest → BifOutcome → World → Prop}
     (h : OracleRefines runtime.invokeBif contract)
-    (notPure : pureBif runtime.atomNames modAtom funAtom args.length = none) :
+    (notPure : pureOutcome runtime.atomNames modAtom funAtom args = none) :
     let request := BifRequest.at runtime.atoms callerMod modAtom funAtom args
     let result := runtime.callBif process callerMod modAtom funAtom args
     contract process.world request result.1 result.2.1.world ∧
