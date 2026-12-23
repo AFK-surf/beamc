@@ -280,7 +280,6 @@ theorem endLocs_of_loop {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach
       refine ⟨fun u => if h : ∃ w, (u, w) ∈ held1.val then h.choose else ssa_sym.sym.NONE,
         inv _ _ (fun p hm => ?_) ?_⟩
       · have hex : ∃ w, (p.1, w) ∈ held1.val := ⟨p.2, hm⟩
-        dsimp only
         rw [dif_pos hex]
         exact hok.2 _ hex.choose_spec _ hm rfl
       · have : ek.mach_locs.val.length ≤ i.val := by

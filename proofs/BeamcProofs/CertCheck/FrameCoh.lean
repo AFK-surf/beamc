@@ -112,7 +112,6 @@ with SP / `ctx` put back, and a state after it that holds no node in SP or `ctx`
 theorem cohAtP_iterPin (hP : FrameStable P) {s : opt_verify.seg.Segment} {choices : Slice U32}
     {x x' : BeamcProofs.RouteB.Checker.Walk.WState} {stp : opt_verify.seg.SymStep}
     (h : BeamcProofs.RouteB.Checker.Walk.Iter s choices x x') {spR ctxR : Nat}
-    (hG : (∃ k ro ke rm, stp.kind = .Gc k ro ke rm) → WordStable P)
     (p : BeamcProofs.RouteB.Checker.Walk.StepPrem Zn Zn' R (pinned R R' spR ctxR) hv hv' ma pin pin'
       vn lits s x x' stp P) (fa : Facts x'.1)
     (cmp : BeamcProofs.CertCheck.TermCmpSubst.CmpWrites (wArena x.1)
@@ -121,7 +120,7 @@ theorem cohAtP_iterPin (hP : FrameStable P) {s : opt_verify.seg.Segment} {choice
     (free : BeamcProofs.CertCheck.RegsIn.RegsIn (fun r => r ≠ spR ∧ r ≠ ctxR) x'.2.1)
     (c : CohAtP P Zn R hv cm ma vn pin lits (x.1, x.2.1)) :
     CohAtP P Zn' R' hv' cm ma vn pin' lits (x'.1, x'.2.1) :=
-  CohAtP.unpin (BeamcProofs.RouteB.Checker.Walk.cohAtP_iter hP h hG p fa cmp c) free
+  CohAtP.unpin (BeamcProofs.RouteB.Checker.Walk.cohAtP_iter hP h p fa cmp c) free
 
 /-! ## The `FrameExit`'s writes -/
 
