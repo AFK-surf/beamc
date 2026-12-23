@@ -253,12 +253,12 @@ theorem onArm_select {X : CutCtx World} {W : SegCalls} {paths : List CPath}
     {entryCsr : Nat → BitVec 64} {pin : EntryPin} {σt : BeamcProofs.Sim.MachEv.State World}
     (hP : PathsOf X paths)
     (good : ∀ ci, ci < X.segs.val.length → CutGood X.segs X.cert.cut ci)
-    (sf : ∀ (ci : Nat) (hs : ci < X.segs.val.length), BarStepOnce.SegFwd X.segs.val[ci])
+    (sf : ∀ (ci : Std.Usize) (hs : ci.val < X.segs.val.length), BarStepOnce.SegFwd X.segs.val[ci.val])
     (I : ∀ (ci : Std.Usize) (hs : ci.val < X.segs.val.length),
       SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci))
     (no : W.arF.overflow = false) {p : CPath} {c i : Nat} {π : Nat → Nat} (hp : p ∈ paths)
     (he : Extends p c π i)
-    (pre : ∀ pi ci ar0 w0 y psT lits, TgtAt X pi ci ar0 w0 i y psT lits →
+    (pre : ∀ pi ci ar0 w0 y psT lits, Accepted X pi ci ar0 w0 → TgtAt X pi ci ar0 w0 i y psT lits →
       W.arF.nodes.val <+: y.1.nodes.val)
     (def_ : ∀ pi ci ar0 w0 tr, InvPath X c π i pi ci ar0 w0 tr → ∀ (hs : ci.val < X.segs.val.length),
       ∀ y psT lits, TgtAt X pi ci ar0 w0 i y psT lits → y.2.2.2.2 = true →
@@ -286,7 +286,7 @@ theorem onArm_select {X : CutCtx World} {W : SegCalls} {paths : List CPath}
       simp only [opt_verify.seg.NONE, ssa_sym.sym.NONE]
     exact absurd ((SegprodTrace.step_fails_none (I ci hs) hstp).trans e) hf
   obtain ⟨cl, cond, l, hC, hop, hw⟩ := SegprodTrace.branch_evalC (I ci hs) no hstp hk
-    (pre pi ci ar0 w0 y psT lits ht)
+    (pre pi ci ar0 w0 y psT lits hrun.2.1 ht)
   obtain ⟨hci, hacc, hT, hlt, hcs⟩ := hrun
   have hu := tgtAt_arm ht hT hr hpc hs (sf _ hs) hstp hk hch
   obtain ⟨b, hb⟩ := def_ pi ci ar0 w0 tr ⟨hci, hacc, hT, by omega, fun j hj => by

@@ -12,6 +12,7 @@ import BeamcProofs.Top.CutNoTrap
 
 * the register roles (`args`, `rets`) and the heap register: `mach::reg_info`'s x86-64 row;
 * `fwd`, `EdgeStat.params`: `check_mach_listed`'s first loop (`ListedCuts`) and `entry_ok`;
+* `good`: `check_mach`'s last check, `tgt_cover`;
 * `room`: the arena only grows along `check_mach`, whose last arena did not overflow;
 * `EdgeStat.wf`, `sig`, `callee`: `check_program`'s acceptance of the lowered program.
 
@@ -119,6 +120,55 @@ section
 variable {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
   {mach' : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert}
   {sigs : Slice (U32 × U32)} {g : Nat} {d : CutFnData}
+
+/-- **`check_mach`'s last check, `tgt_cover`**, accepted. -/
+theorem checkMach_cover {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {vals : Slice BeamcCore.Opt.witness.ValFact} {segs : Slice opt_verify.seg.Segment}
+    {cert : BeamcCore.Opt.certfmt.Cert} {abi : certcheck_mach.path_check.Abi}
+    (h : certcheck_mach.path_check.check_mach ar f vals segs cert abi = ok (opt_verify.VALID, ar')) :
+    certcheck_mach.path_check.tgt_cover segs cert = ok opt_verify.VALID := by
+  have ne : opt_verify.REJECT_SIZE ≠ opt_verify.VALID := by
+    unfold opt_verify.REJECT_SIZE opt_verify.VALID
+    decide
+  unfold certcheck_mach.path_check.check_mach at h
+  obtain ⟨⟨code, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  change (if (code != opt_verify.VALID) = true then _ else _) = _ at h
+  by_cases hc : (code != opt_verify.VALID) = true
+  · rw [if_pos hc] at h
+    have e : code = opt_verify.VALID := congrArg Prod.fst (Result.ok_injective h)
+    simp [e] at hc
+  rw [if_neg hc] at h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b with
+  | false =>
+    rw [if_neg (by simp)] at h
+    exact absurd (congrArg Prod.fst (Result.ok_injective h)) ne
+  | true =>
+  rw [if_pos rfl] at h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b with
+  | false =>
+    rw [if_neg (by simp)] at h
+    exact absurd (congrArg Prod.fst (Result.ok_injective h)) ne
+  | true =>
+  rw [if_pos rfl] at h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b with
+  | false =>
+    rw [if_neg (by simp)] at h
+    exact absurd (congrArg Prod.fst (Result.ok_injective h)) ne
+  | true =>
+  rw [if_pos rfl] at h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b with
+  | false =>
+    rw [if_neg (by simp)] at h
+    exact absurd (congrArg Prod.fst (Result.ok_injective h)) ne
+  | true =>
+  rw [if_pos rfl] at h
+  obtain ⟨code1, hcov, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e : code1 = opt_verify.VALID := congrArg Prod.fst (Result.ok_injective h)
+  rw [hcov, e]
 
 /-- Every segment of an accepted function moves forward. -/
 theorem fwd_of (hd : d.Accepts low target mach' certs sigs g) (ci : Nat) (h : ci < d.segs.val.length) :
@@ -284,6 +334,7 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
     rets := fun ci n cl hc => by rw [hB ci n cl hc, hP]; exact ⟨r0, hr0, hret, hctx, hsp⟩
     tie := tie
     mabi := by rw [hX]; rfl
+    good := by rw [hX]; exact (BeamcProofs.CertCheck.TgtCover.tgt_cover_sound (checkMach_cover hd.checked)).2
     arP := by rw [hX, harF]; rfl }
 
 end
