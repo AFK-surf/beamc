@@ -16,7 +16,8 @@ T8's non-tail packed-MFA resolver (`segprod` T8, `CallFunc ApplyMfaPacked` not f
   resolver on every straight-line run from `j`;
 * the call shape `resolver; CmpRI cret, 0; Jcc Eq; CallInd cret` (`resolver_call_at`), not a
   `TailMfa` (`tail_mfa_at`), and an admitted builtin target (`f0_builtin` of the atoms `m`, `f`
-  and arity `n`): the model's builtin branch of `RowSem.applyMfa`.
+  and arity `n`): the model's builtin branch of `RowSem.applyMfa`;
+* its writes are `call_clobbers` with the one return register `ri.rets[0]`.
 
 With `ApplyMfaRun.lean` (the machine half: the resolver row is the call's only event, and
 `CmpRI` / untaken `Jcc` / `callXret` land at the op after the `CallInd` emitting nothing), the
@@ -158,7 +159,8 @@ theorem one_op_applyMfaPacked_barrier {func k0 op : Std.U32} {imm : alloc.vec.Ve
         alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
         alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
         mach_verify.linear.table.f0_builtin dm df (UScalar.cast .Usize n) = ok true) ∧
-      (∃ ar1, mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1)) ∧
+      (∃ ar1 r0 ar2 rs, mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1) ∧ p.ri.rets.val[0]? = some r0 ∧
+        rs.val = [UScalar.cast .U32 r0] ∧ mach_verify.segprod.call_clobbers p' ar1 rs = ok (ws, ar2)) ∧
       op = mach_verify.segprod.B_CALL_BIF ∧
       imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] := by
   unfold mach_verify.segprod.one_op at h
@@ -300,14 +302,16 @@ theorem one_op_applyMfaPacked_barrier {func k0 op : Std.U32} {imm : alloc.vec.Ve
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
     opt_verify.seg.StepKind.Barrier.injEq, and_assoc] at e
-  obtain ⟨eop, eimm, eargs, -, -, ep, -, esp, -⟩ := e
-  subst eargs ep esp
+  obtain ⟨eop, eimm, eargs, -, ews, ep, -, esp, -⟩ := e
+  subst eargs ews ep esp
   have e16 := lift_eq hi16
   have e17 := lift_eq hi17
+  have er := lift_eq hr0
+  have es := lift_eq hs4
   subst e16 e17
   refine ⟨a1, k, m, f, n, vidx_some ha1, hk, const_before_sound hk, dec, rfl, rfl, hb,
     (by rw [hb1t] at hb1; exact hb1), admitted_builtin_ok (by rw [hb2t] at hb2; exact hb2),
-    ⟨ar1, hx⟩, eop.symm, ?_⟩
+    ⟨ar1, i15, ar2, s4, hx, vidx_some hi15, (by rw [← es, ← er]; rfl), hws⟩, eop.symm, ?_⟩
   rw [← eimm]
   exact two_val hv
 

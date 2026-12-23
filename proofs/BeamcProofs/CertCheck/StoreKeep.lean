@@ -485,7 +485,7 @@ theorem storeZone_of_segStep {Zn : BeamcProofs.CertCheck.Region.Zones} (R R' : R
   obtain ⟨wf, fu, no, sm, -⟩ := fa
   obtain ⟨E', ρ', φ', ⟨-, -, -, -, -, -, keeps, -⟩, st1, vals, addrs, h0, coh1⟩ :=
     SegStep.segStep_full R R' hc ba bm rb h eff mtv cmp nfv mta nfr wf fu opq no sm nnv
-  have fr := BeamcProofs.CertCheck.Walk.FrameAgree.of_keeps keeps
+  have fr : E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx := ⟨keeps.2.2.1, keeps.2.2.2.1⟩
   have ok1 := stores_ok R h0 rfl k hk
   have pre : wArena ar <+: wArena ar' := wArena_prefix (loop0_sstep R h0).1.1.1
   obtain ⟨mt, nf⟩ := mta k hk an _ hl
@@ -496,10 +496,10 @@ theorem storeZone_of_segStep {Zn : BeamcProofs.CertCheck.Region.Zones} (R R' : R
     rw [List.getElem?_eq_getElem hnl] at nf; exact nf
   have z := storeZone_of_storeOk ok1 coh1 hl (MachTree.mono pre mt) nf'
   have e : BeamcProofs.CertCheck.EvalStable.evalC (wArena ar') E' ρ' R an.val = v :=
-    word E' ρ' coh1.pv fr.1 fr.2.1
+    word E' ρ' coh1.pv fr.1 fr.2
   rw [e] at z
   unfold StoreKeep.StoreZone StoreKeep.FrameWord at z ⊢
-  rw [fr.1, fr.2.1] at z
+  rw [fr.1, fr.2] at z
   exact z
 
 end BeamcProofs.CertCheck.ApplyStores

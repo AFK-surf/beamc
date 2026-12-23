@@ -5,11 +5,11 @@ import BeamcProofs.CertCheck.BootMax
 /-!
 # `bootAt_cut`'s certificate, ABI and link premises are jointly satisfiable: `max(a, b)` (G7, rule 12)
 
-On the hand-written `max` certificate (`Witness.lean`; P3's `BootMax.XmaxW`, LV's
-`Inv0Witness` segments), every premise of `bootAt_cut` that is about the certificate, the
+On the hand-written `max` certificate (`Witness.lean`; P3's `BootMax.XmaxW`), every premise of `bootAt_cut` that is about the certificate, the
 checker ABI or the link holds:
 
-* `check_mach_listed` accepts `max`'s certificate on `run`'s arena (`listed_valid`, by `cbv`);
+* `check_mach_listed` accepts `max`'s certificate from the arena of the segment's nodes (`listed_valid`, from
+  `Witness.listed_ok`);
 * `FcLink` for the function record `fcMax`, `EntryAbi` on AArch64 (the fixture's argument
   registers `0`, `1` are AArch64's `x0`, `x1`; on x86-64 they are `rdi`, `rsi` = `7`, `6`, which
   the fixture does not use);
@@ -42,27 +42,10 @@ set_option maxRecDepth 16384
 set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 20000000
 
-/-- `check_mach_listed` on `max`'s certificate, from `run`'s arena. -/
-def listedR : Result Std.U8 := do
-  let (_, _, _, _, ar) ← BeamcProofs.CertCheck.Inv0Witness.pre
-  let (c, _) ← certcheck_mach.path_check.check_mach_listed ar maxFn anyVals
-    BeamcProofs.CertCheck.Inv0Witness.segsMax maxCert BeamcProofs.CertCheck.Witness.abi
-  ok c
-
-theorem listedR_valid : listedR = ok 0#u8 := by
-  unfold listedR BeamcProofs.CertCheck.Inv0Witness.pre
-  certcheck_eval
-
-/-- **`check_mach_listed` accepts `max`'s certificate.** -/
+/-- **`check_mach_listed` accepts `max`'s certificate** (`Witness.listed_ok`). -/
 theorem listed_valid : ∃ ar ar', certcheck_mach.path_check.check_mach_listed ar maxFn anyVals
-    BeamcProofs.CertCheck.Inv0Witness.segsMax maxCert BeamcProofs.CertCheck.Witness.abi = ok (opt_verify.VALID, ar') := by
-  have h := listedR_valid
-  unfold listedR at h
-  obtain ⟨⟨_, _, _, _, ar⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨c, ar'⟩, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have hc : c = 0#u8 := Result.ok_injective h
-  subst hc
-  exact ⟨ar, ar', by rw [hp, BeamcProofs.CertCheck.Inv0Witness.valid_eq]⟩
+    segsMax maxCert BeamcProofs.CertCheck.Witness.abi = ok (opt_verify.VALID, ar') :=
+  ⟨arPre, arEnd, by rw [listed_ok, BeamcProofs.CertCheck.Inv0Witness.valid_eq]⟩
 
 variable {World : Type}
 
@@ -134,11 +117,15 @@ theorem bootAt_max (runtime : Runtime World) (prog : BeamcProofs.Sim.MachEv.Prog
     {process : Process World} {a b : _root_.Int64}
     (boot : BeamcProofs.Sim.F0.BootOk BeamcProofs.Sim.MachEv.Arch.a64
       BeamcProofs.Sim.F0.AbiWitness.abiReal prog runtime s0 fcMax process [.i64 a, .i64 b])
-    {T : MTrace (Xa runtime prog tbl) BeamcProofs.Sim.F0.AbiWitness.abiReal} {B Cut : Nat → Prop}
+    {T : MTrace (Xa runtime prog tbl) BeamcProofs.Sim.F0.AbiWitness.abiReal} {B : Nat → Prop} {Cut : Nat × Nat → Prop}
     {E : Nat → Nat} {W : SegCalls}
     {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
-    {pw : Nat → Std.Usize → Nat → Option (BitVec 64)} {k : Nat × Nat} (hT : T.st k.1 = s0) :
+    {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {k : Nat × Nat} (hT : T.st k.1 = s0)
+    -- the run is at a cut point there
+    (he0 : Cut k)
+    -- the two sides' worlds at the start (CUT-WORLD-AHEAD)
+    (ahead : AheadX (Xa runtime prog tbl) (BeamcProofs.CertCheck.BootMax.s0 process a b) s0) :
     ∃ x, RelI (cutChecked (Xa runtime prog tbl) BeamcProofs.Sim.F0.AbiWitness.abiReal paths M
       cutRank T B Cut E W cm ma pw Exit) x (BeamcProofs.CertCheck.BootMax.s0 process a b) k := by
   obtain ⟨ar, ar', acc⟩ := listed_valid
@@ -147,6 +134,6 @@ theorem bootAt_max (runtime : Runtime World) (prog : BeamcProofs.Sim.MachEv.Prog
   have hra : (Xa runtime prog tbl).arch.raPush ≤ 8 := by simp [Xa, BeamcProofs.CertCheck.BootMax.XmaxW, BeamcProofs.CertCheck.BootMax.Xmax, BeamcProofs.CertCheck.Witness.abi, BeamcProofs.CertCheck.Witness.maxCert, BeamcProofs.CertCheck.Witness.vec, BeamcProofs.Sim.MachEv.Arch.a64]
   exact bootAt_cut (X := Xa runtime prog tbl) acc rfl init hT (fcLink_max runtime prog tbl)
     (entryAbi_max runtime prog tbl) boot (BeamcProofs.CertCheck.BootMax.maxSafe runtime process a b)
-    (entryRegions_real init hlo0 hhi hra)
+    (entryRegions_real init hlo0 hhi hra rfl) he0 ahead
 
 end BeamcProofs.RouteB.Checker.CutBootMax

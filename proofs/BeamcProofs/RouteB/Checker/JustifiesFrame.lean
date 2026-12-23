@@ -1052,9 +1052,9 @@ theorem gtw_no_ovf {ar : Arena} {lits : certcheck_word.Lits} {a b : U32} {neg : 
   wcrawl
 
 set_option maxHeartbeats 3000000 in
-theorem gtw_row {ar : Arena} {lits : certcheck_word.Lits}
+theorem gtw_row {ar : Arena} {lits : certcheck_word.Lits} {alive : Slice U32}
     {memo : Slice (U32 × U32)} {n epoch : U32} :
-    GTW ar (certcheck_word.row ar lits memo n epoch) (fun x => x.2) := by
+    GTW ar (certcheck_word.row ar lits alive memo n epoch) (fun x => x.2) := by
   have jw0 := @gtw_imm
   have jw1 := @gtw_add
   have jw2 := @gtw_is_small
@@ -1065,10 +1065,10 @@ theorem gtw_row {ar : Arena} {lits : certcheck_word.Lits}
   unfold certcheck_word.row
   wcrawl
 
-theorem gtw_wl0 {ar : Arena} {lits : certcheck_word.Lits} {epoch : U32}
+theorem gtw_wl0 {ar : Arena} {lits : certcheck_word.Lits} {alive : Slice U32} {epoch : U32}
     {work : U64} {memo : alloc.vec.Vec (U32 × U32)} {stack : alloc.vec.Vec U32} {len : Usize}
     {bad : Bool} {visits : Usize} :
-    GTW ar (certcheck_word.wexpand_loop0 ar lits epoch work memo stack len bad visits)
+    GTW ar (certcheck_word.wexpand_loop0 ar lits alive epoch work memo stack len bad visits)
       (fun x => x.1) := by
   have jw0 := @gtw_row
   unfold certcheck_word.wexpand_loop0
@@ -1081,9 +1081,9 @@ theorem gtw_wl0 {ar : Arena} {lits : certcheck_word.Lits} {epoch : U32}
   unfold certcheck_word.wexpand_loop0.body
   wcrawl
 
-theorem gtw_wexpand {ar : Arena} {lits : certcheck_word.Lits} {n ep : U32}
+theorem gtw_wexpand {ar : Arena} {lits : certcheck_word.Lits} {alive : Slice U32} {n ep : U32}
     {work : U64} :
-    GTW ar (certcheck_word.wexpand ar lits n ep work) (fun x => x.2.1) := by
+    GTW ar (certcheck_word.wexpand ar lits alive n ep work) (fun x => x.2.1) := by
   have jw0 := @gtw_wl0
   unfold certcheck_word.wexpand
   wcrawl

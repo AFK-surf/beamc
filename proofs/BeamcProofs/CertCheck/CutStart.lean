@@ -44,15 +44,57 @@ results `br` and their term results `tr`). -/
 def startP (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool) (lits : certcheck_word.Lits)
     (bf : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
     (br : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32))
-    (tr : alloc.vec.Vec Std.U32) : certcheck_mach.path_check.P :=
+    (tr : alloc.vec.Vec Std.U32) (al : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)) :
+    certcheck_mach.path_check.P :=
   { env := env, readable := rd, lits := lits,
     lit_at := alloc.vec.Vec.new (Std.U32 × Std.U32 × Bool × Std.U32),
+    lits_ep := alloc.vec.Vec.new (Std.U32 × alloc.vec.Vec (Std.U32 × Bool)),
     bars := alloc.vec.Vec.new certcheck_mach.path_check.Bar,
     next_bar := 0#usize, next_pair := 0#usize, next_dec := 0#usize, step := 0#u32,
     epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
     heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, room := 0#i64, bar_res := br,
     decided := alloc.vec.Vec.new (Std.U32 × Bool), term_res := tr,
-    gc_epochs := alloc.vec.Vec.new Std.U32 }
+    gc_epochs := alloc.vec.Vec.new Std.U32, alive := al }
+
+/-- **The walk's initial alive table** (WORD-ALIVE, #1818): `path` computes the start contract's
+leaves (`start_alive`, after `csr_home_nodes`) and the walk starts with them as epoch 0's entry. -/
+def AliveRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : BeamcCore.Opt.certfmt.Cert)
+    (abi : certcheck_mach.path_check.Abi) (c : Nat) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (al : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)) : Prop :=
+  ∃ (hk : c < cert.contracts.val.length) (homes : alloc.vec.Vec (Std.U32 × Std.U32))
+    (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (alive0 : alloc.vec.Vec Std.U32)
+    (arA : BeamcCore.Opt.ssa_sym.sym.Arena),
+    certcheck_mach.csr_home_nodes ar0 (alloc.vec.Vec.deref abi.csr_slots) = ok (homes, ar1) ∧
+    certcheck_mach.path_check.start_alive ar1 f cert.contracts.val[c] = ok (alive0, arA) ∧
+    alloc.vec.Vec.push (alloc.vec.Vec.new (Std.U32 × alloc.vec.Vec Std.U32)) (0#u32, alive0) = ok al
+
+/-- `AliveRun` is a function of its inputs. -/
+theorem AliveRun.det {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert}
+    {abi : certcheck_mach.path_check.Abi} {c : Nat} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {al al' : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
+    (h1 : AliveRun f cert abi c ar0 al) (h2 : AliveRun f cert abi c ar0 al') : al' = al := by
+  obtain ⟨hk, homes, ar1, a0, arA, e1, e2, e3⟩ := h1
+  obtain ⟨hk', homes', ar1', a0', arA', e1', e2', e3'⟩ := h2
+  rw [e1] at e1'
+  simp only [Result.ok.injEq, Prod.mk.injEq] at e1'
+  obtain ⟨rfl, rfl⟩ := e1'
+  rw [e2] at e2'
+  simp only [Result.ok.injEq, Prod.mk.injEq] at e2'
+  obtain ⟨rfl, rfl⟩ := e2'
+  rw [e3] at e3'
+  exact (Result.ok_injective e3').symm
+
+/-- The initial table is of epoch 0. -/
+theorem AliveRun.epoch_le {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert}
+    {abi : certcheck_mach.path_check.Abi} {c : Nat} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {al : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)} (h : AliveRun f cert abi c ar0 al) {e : Nat} :
+    ∀ x ∈ al.val, x.1.val ≤ e := by
+  obtain ⟨-, homes, ar1, a0, arA, -, -, h3⟩ := h
+  rw [BeamcProofs.Ssa.push_ok _ _ _ h3]
+  intro x hx
+  simp at hx
+  subst hx
+  simp
 
 theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert} {pi ci : Std.Usize}
@@ -73,10 +115,12 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
         (tend : Option opt_verify.seg.SegEnd) (mem : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32))
         (heap heap0 : Std.U32) (room : Std.I64) (ar7 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (fo : certcheck_mach.path_check.SrcOut) (ar8 : BeamcCore.Opt.ssa_sym.sym.Arena)
-        (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64) (tr : alloc.vec.Vec Std.U32),
+        (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64) (tr : alloc.vec.Vec Std.U32)
+        (al : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)),
       StartRun f cert abi bifs ci.val ar work w1 ar3 st env rd lits ∧
+      AliveRun f cert abi ci.val ar al ∧
       certcheck_mach.path_check.path_loop1 ar4 w1 cert.cut.paths.val[pi.val] segs.val[ci.val] st
-          opt_verify.VALID (startP env rd lits bf br tr)
+          opt_verify.VALID (startP env rd lits bf br tr al)
           { step := 0#u32, choice := 0#u32 } none true =
         ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
       UScalar.cast .Usize cur.choice = alloc.vec.Vec.len cert.cut.paths.val[pi.val].g_arms ∧
@@ -113,6 +157,7 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   pb h as st0 with hst0
   pb h as vub with hvub
   pb h as ⟨homes, ar1⟩ with hhomes
+  pb h as ⟨alive0, ar1a⟩ with hal0
   pb h as ⟨ar2, work1, v5, v6, v7, v8, v9, mc, v10, st1, code⟩ with h1
   obtain ⟨_, _, _, _, e1⟩ := path_loop0_k h1
   simp only [Prod.mk.injEq] at e1
@@ -126,6 +171,7 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   pb h as v11 with hv11
   pb h as l with hl
   pb h as v12 with hv12
+  pb h as al with hal
   pb h as v13 with hv13
   pb h as v14 with hv14
   pb h as v15 with hv15
@@ -160,9 +206,9 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   have hstart : StartRun f cert abi bifs ci.val ar work work1 ar40 { st2 with epoch_regs := v11 }
       v13 v15 l1 :=
     ⟨hkl, hil, st0, st1, st2, ar1, ar2, ar3, vub, homes, v11, v14, l, v12, hst0, hvub, hhomes,
-      h1, hheap, hv11, rfl, hl, hv12, hv13, hv14, hv15, hsf⟩
+      ⟨alive0, ar1a, hal0, h1⟩, hheap, hv11, rfl, hl, hv12, hv13, hv14, hv15, hsf⟩
   refine ⟨_, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, hpv,
-    hp0, rm, ar7, fo, ar8, ps1, work3, tr, hstart, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr,
+    hp0, rm, ar7, fo, ar8, ps1, work3, tr, al, hstart, ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal⟩, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr,
     hv16, hsrc, ?_⟩
   rcases fo with ⟨t, a⟩ | ⟨t⟩ | ⟨c, r⟩ | ⟨x⟩
   · -- `Edge t a`

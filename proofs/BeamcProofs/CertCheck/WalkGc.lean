@@ -132,8 +132,9 @@ theorem cohAtP_collect_pin {P : WEnv → Prop} (hP : FrameStable P) {R R' : Read
       (fun k wa wb hk => by rw [ag.opaqueOp]; exact opf k wa wb hk)).congr rfl rfl rfl, ecm, ema, evn,
     hpin,
     hP _ _ (show FrameAgree { E0 with live := live' } (collectEnv (wArena ar') E0 ρ φ fv live') from
-        ⟨rfl, rfl, fun k w hk => by show some ((E0.csr k).getD 0) = some w; rw [hk]; rfl,
-          BeamcProofs.CertCheck.Extend.keepsSyms_Ex (wArena ar') 0 E0 ρ φ fv φ⟩) hp⟩
+        ⟨⟨rfl, rfl, fun k w hk => by show some ((E0.csr k).getD 0) = some w; rw [show E0.csr k = _ from hk]; rfl,
+          BeamcProofs.CertCheck.Extend.keepsSyms_Ex (wArena ar') 0 E0 ρ φ fv φ⟩, rfl, rfl, rfl,
+          fun _ h => h⟩) hp⟩
 
 /-- **A collection keeps `CohAtP P`** (`P` of the environment `E0` after the collection with its live set `live'`,
 `FrameStable`: it reaches `collectEnv` through `Ex`; the entry CSR words may differ from `E`'s, CSR-PHYSREG-ROOT): `cohCollect`'s premises, the new state's

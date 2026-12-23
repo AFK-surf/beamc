@@ -37,7 +37,7 @@ abbrev edgeW (P : WProg World) (mabi : MachEv.Abi) :=
 
 /-- The run `τ` as a `WRun`, with the prophecies, boundaries, cut points and empty steps given. -/
 def runOn (P : WProg World) (mabi : MachEv.Abi) {s0 : MachEv.State World}
-    (τ : Traj (edgeW P mabi) s0) (cm ma pw) (B Cut : Nat → Prop) (E : Nat → Nat) :
+    (τ : Traj (edgeW P mabi) s0) (cm ma pw) (B : Nat → Prop) (Cut : Nat × Nat → Prop) (E : Nat → Nat) :
     WRun (withProph P cm ma pw) mabi where
   T := { st := τ.st, ev := τ.ev, len := τ.len, step := fun k h => τ.step k h }
   B := B
@@ -130,13 +130,13 @@ structure Followed (P : WProg World) (mabi : MachEv.Abi) {s0 : MachEv.State Worl
     (σ0 : State World) (τ : Traj (edgeW P mabi) s0) where
   cm : Nat → Nat → Aeneas.Std.Usize → Nat → Nat → Option Memory
   ma : Nat → Nat → Aeneas.Std.Usize → Nat → Option Memory
-  pw : Nat → Nat → Aeneas.Std.Usize → Nat → Option (BitVec 64)
+  pw : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets
   B : Nat → Prop
-  Cut : Nat → Prop
+  Cut : Nat × Nat → Prop
   E : Nat → Nat
   Stack : List (Kont World) → State World → MachEv.State World → Prop
-  cutB : ∀ j, Cut j → B j
-  cut0 : Cut 0
+  cutB : ∀ x, Cut x → B x.1 ∧ x.2 ≤ E x.1
+  cut0 : Cut (0, 0)
   /-- The boot at position `0` (`CutWholeBootRun.bootRun`). -/
   start : ∃ x, RelI (wholeChecked (withProph P cm ma pw) mabi (runOn P mabi τ cm ma pw B Cut E) Stack)
     x σ0 (0, 0) ∧ oweW (withProph P cm ma pw) (cutOf x) σ0 (0, 0) = []
@@ -158,7 +158,7 @@ def Followed.boundaries {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State
     w = (wdepthT (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) (k, 0),
       (wholeChecked (withProph P F.cm F.ma F.pw) mabi
         (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E) F.Stack).μ x)
-  zero := F.cutB 0 F.cut0
+  zero := (F.cutB (0, 0) F.cut0).1
   start := by
     obtain ⟨x, hx, ho⟩ := F.start
     exact ⟨_, x, hx, ho.symm, rfl⟩
