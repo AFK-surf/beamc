@@ -306,7 +306,7 @@ theorem runInv {f : Nat} {s0 : MachEv.State World} (cs : CodeStatic prog tbl dep
   exact go seg ⟨0, [], .nil s0⟩ init.2.2.2.1 ⟨frInv_init cs.run init, .init cs.flags init, p0,
     .zero init.2.1, .init cs.run init, m0⟩ run
 
-/-- **What a step from a reachable running state writes** (`FollowStub.RunsOwe.writes`), from the walk's facts. -/
+/-- **What a step from a reachable running state writes** (`FollowStub.MemOwe.writes`), from the walk's facts. -/
 theorem writes_of_walk {f : Nat} {s0 : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
     (tf : TblFacts tbl) (lf : LimFacts tbl) (pr : PackedRow tbl unpack exportOf) (entry : f < prog.funcs.length)
     (init : MachEv.Init Arch.x86 abiReal prog f s0)
@@ -377,7 +377,7 @@ theorem heapReg_step {s s' : MachEv.State World} {tr : Trace}
     rw [nd _ hop] at hd
     cases hd
 
-/-- **The heap register's move at a step that is no runtime row** (`FollowStub.RunsOwe.moves`, HEAP-BUMP-8), from its
+/-- **The heap register's move at a step that is no runtime row** (`FollowStub.MemOwe.moves`, HEAP-BUMP-8), from its
 move at a local op: every other op of a CUT build keeps it. What is left (`loc`) is the walk's
 (`HeapWalk.heapMoves_iter`). -/
 theorem moves_of_walk {s s' : MachEv.State World} {tr : Trace} (st : RunStatic prog tbl dep)
