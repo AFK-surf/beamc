@@ -9474,7 +9474,7 @@ mod path_check {
         #[test]
         fn tuple_arity_switch_after_is_tuple() {
             use crate::abi::{HDR_MAP, HDR_TUPLE};
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             let f = arity_switch_fn();
             let mut ar = Arena::new();
             let seg = arity_switch_seg(&mut ar, HDR_TUPLE, 2, 3);
