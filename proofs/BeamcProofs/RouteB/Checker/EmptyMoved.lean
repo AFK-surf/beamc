@@ -110,7 +110,7 @@ theorem LeadCall.float {c : Call mf sigs atoms} (h : LeadCall c) {o : mach_verif
     -- a stub's `Gc` is pushed after its `Float`
     have sh := BeamcProofs.CertCheck.JccSteps.call_shape c hop
     have hlen : c.pB.steps.val.length + 1 = c.pA.steps.val.length := by omega
-    rcases sh with ⟨-, -, hx⟩ | ⟨-, l', ks, ⟨_, _, k1, -⟩, ⟨h2, -⟩ | ⟨_, -, -, hks⟩⟩
+    rcases sh with ⟨-, -, hx⟩ | ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨h2, -⟩ | ⟨_, -, -, hks⟩⟩
     · obtain ⟨ks, k1, ⟨_, _, _, _, rfl⟩ | ⟨⟨_, h2⟩, -⟩⟩ := hx.1 ⟨_, hst⟩
       · have := congrArg List.length k1
         simp [BeamcProofs.CertCheck.JccSteps.kinds_length] at this
@@ -141,7 +141,7 @@ theorem LeadCall.no_branch {c : Call mf sigs atoms} (h : LeadCall c) {cond : bea
     rw [k1, List.getElem?_append_right lo'] at hkj
     exact List.mem_of_getElem? hkj
   rcases BeamcProofs.CertCheck.JccSteps.call_shape c hop with
-    ⟨-, -, hx⟩ | ⟨-, l', ks, ⟨_, _, k1, -⟩, ⟨h2, -⟩ | ⟨_, -, -, _, _, _, _, rfl⟩⟩
+    ⟨-, -, hx⟩ | ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨h2, -⟩ | ⟨_, -, -, _, _, _, _, rfl⟩⟩
   · obtain ⟨ks, k1, ⟨_, _, _, _, rfl⟩ | ⟨-, rfl | rfl⟩⟩ := hx.1 hst <;> have := key _ k1 <;> simp at this
   · obtain ⟨_, hs⟩ := hst
     rw [hs] at h2

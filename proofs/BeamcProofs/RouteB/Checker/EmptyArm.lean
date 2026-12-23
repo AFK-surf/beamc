@@ -80,7 +80,7 @@ theorem branch_first {c : Call mf sigs atoms} {cond : beamc_core.mach.Cond} {l :
   | some sb => exact absurd (.inr (.inr (.inr ⟨cond, l, sb, hop, ho⟩))) nl
   | none =>
     rcases BeamcProofs.CertCheck.JccSteps.call_shape c hop with
-      ⟨-, -, -, hx⟩ | ⟨-, l', ks, ⟨_, _, k1, -⟩, ⟨-, -, _, _, _, rfl⟩ | ⟨_, h2, -⟩⟩
+      ⟨-, -, -, hx⟩ | ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨-, -, _, _, _, rfl⟩ | ⟨_, h2, -⟩⟩
     · obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl⟩⟩ := hx ho <;>
         (rw [k1, List.getElem?_append_right lo', BeamcProofs.CertCheck.JccSteps.kinds_length] at hkj
          have := (List.getElem?_eq_some_iff.mp hkj).1

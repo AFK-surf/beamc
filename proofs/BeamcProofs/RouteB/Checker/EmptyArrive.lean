@@ -81,7 +81,7 @@ theorem jcc_notBarrier {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jc
     exact h _ (List.mem_of_getElem? hm) _ _ _ _ hbk
   obtain ⟨o, hst⟩ := jcc_stub c hop
   rcases call_shape c hop with ⟨-, -, h3, h4⟩ |
-    ⟨-, l', ks, ⟨_, _, k1, -⟩, ⟨-, -, _, _, _, rfl⟩ | ⟨_, -, -, _, _, _, _, rfl⟩⟩
+    ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨-, -, _, _, _, rfl⟩ | ⟨_, -, -, _, _, _, _, rfl⟩⟩
   · cases o with
     | some sb =>
       obtain ⟨ks, k1, ⟨_, _, _, _, rfl⟩ | ⟨-, rfl | rfl⟩⟩ := h3 ⟨sb, hst⟩ <;> exact no k1 (by simp)
@@ -125,7 +125,7 @@ theorem edge_before {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc c
   obtain ⟨lo, b, hb, same⟩ := pushed_step I (jcc_noStep hop) ha hc
   obtain ⟨lo', b', hb', -⟩ := pushed_step I (jcc_noStep hop) (List.getElem?_eq_getElem (I.lt hc')) hc'
   rcases call_shape c hop with ⟨-, -, -, h4⟩ |
-    ⟨-, l', ks, ⟨_, _, k1, -⟩, ⟨-, -, x, t, e, rfl⟩ | ⟨_, h, -⟩⟩
+    ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨-, -, x, t, e, rfl⟩ | ⟨_, h, -⟩⟩
   · exfalso
     obtain ⟨ks, k1, h⟩ := h4 hst
     obtain ⟨m', hj', hm'⟩ := kind_at lo' hb' k1

@@ -65,7 +65,7 @@ theorem inner_jcc {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc con
     rw [h] at h1
     exact edgeStep_of I ha' (kind_of_skel h1 fun _ _ _ e => by cases e) hc' hop
   obtain ⟨o, ho⟩ := jcc_stub c hop
-  rcases sh with ⟨-, -, h3, h4⟩ | ⟨-, l', ks, ⟨e, v, k1, -⟩, hl⟩
+  rcases sh with ⟨-, -, h3, h4⟩ | ⟨-, l', ks, ⟨e, v, ⟨k1, -⟩, -⟩, hl⟩
   · cases o with
     | none =>
       exfalso

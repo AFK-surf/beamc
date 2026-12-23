@@ -201,7 +201,7 @@ theorem jcc_event (sf : SegFwd s) {cond : beamc_core.mach.Cond} {l : U32} (ho : 
   cases o with
   | none =>
     exfalso
-    rcases sh with ⟨-, -, -, h4⟩ | ⟨-, l', ks, ⟨e, v, k1, -⟩, hl⟩
+    rcases sh with ⟨-, -, -, h4⟩ | ⟨-, l', ks, ⟨e, v, ⟨k1, -⟩, -⟩, hl⟩
     · obtain ⟨ks, k1, rfl | ⟨x, t, e, rfl⟩⟩ := h4 ho'
       · exact no k1 (by simp)
       · exact no k1 (by simpa using pB x t e)
@@ -215,7 +215,7 @@ theorem jcc_event (sf : SegFwd s) {cond : beamc_core.mach.Cond} {l : U32} (ho : 
         cases Result.ok_injective h
   | some sb =>
     refine ⟨sb, ho', ?_⟩
-    rcases sh with ⟨-, -, h3, -⟩ | ⟨hr, l', ks, ⟨e, v, k1, -⟩, hl⟩
+    rcases sh with ⟨-, -, h3, -⟩ | ⟨hr, l', ks, ⟨e, v, ⟨k1, -⟩, -⟩, hl⟩
     · left
       obtain ⟨ks, k1, ⟨x1, x2, x3, x4, rfl⟩ | ⟨-, rfl | rfl⟩⟩ := h3 ⟨sb, ho'⟩
       · -- the `Gc` is the call's last step, so the walk leaves the call

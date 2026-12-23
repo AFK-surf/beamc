@@ -42,7 +42,7 @@ theorem bootX_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram}
       BeamcProofs.Opt.FullPassSound.Gvn.instructionCount (d g).lf.ssa.blocks.val < 2 ^ 32) :
     BootX P BeamcProofs.Sim.F0.AbiWitness.abiReal (certCut low p) := by
   intro g s0 fc process args hg init hfc boot safe
-  unfold CutWhole.CutStart
+  unfold CutStart
   rw [hX g hg]
   rw [hPa, hPp] at init
   rw [hPa, hPp, hPr] at boot

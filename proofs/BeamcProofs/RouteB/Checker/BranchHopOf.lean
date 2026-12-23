@@ -191,7 +191,7 @@ theorem branch_then {j : Nat} {b : SymStep} (lo : c.pB.steps.val.length ≤ j)
     fun k1 h => h _ (List.mem_of_getElem? (at_ k1 lo hb)) _ _ _ hk
   obtain ⟨o, hst⟩ := jcc_stub c ho
   rcases call_shape c ho with ⟨-, -, hs, hn⟩ |
-    ⟨-, l', ks, ⟨_, _, k1, -⟩, ⟨h0, -, _, _, _, rfl⟩ | ⟨_, -, -, _, _, _, _, rfl⟩⟩
+    ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨h0, -, _, _, _, rfl⟩ | ⟨_, -, -, _, _, _, _, rfl⟩⟩
   · cases o with
     | some sb =>
       exfalso

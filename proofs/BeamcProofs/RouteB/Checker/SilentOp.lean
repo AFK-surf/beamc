@@ -197,7 +197,7 @@ theorem jcc_first {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc con
       exact absurd s (h k (List.mem_of_getElem? hm))
   obtain ⟨o, hst⟩ := jcc_stub c hop
   rcases call_shape c hop with ⟨-, -, h3, h4⟩ |
-    ⟨-, l', ks, ⟨_, _, k1, -⟩, ⟨-, -, _, _, _, rfl⟩ | ⟨sb, hs, -, _, _, _, _, rfl⟩⟩
+    ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨-, -, _, _, _, rfl⟩ | ⟨sb, hs, -, _, _, _, _, rfl⟩⟩
   · cases o with
     | none =>
       obtain ⟨ks, k1, rfl | ⟨_, _, _, rfl⟩⟩ := h4 hst
