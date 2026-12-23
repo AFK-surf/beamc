@@ -2,10 +2,13 @@
 //! string is the `~p` output OTP 29.1.2 printed for the same call, as
 //! `try {ok, F()} catch error:R -> {error, R} end`.
 
+mod common;
+
 use beamrt::atom::atom;
 use beamrt::bif::BifResult;
 use beamrt::term::Eterm as E;
-use beamrt::{spawn_and_wait, Proc, SpawnOpts};
+use beamrt::{Proc, SpawnOpts};
+use common::spawn_and_wait;
 
 fn run(test: impl FnOnce(&mut Proc) + Send + 'static) {
     beamrt::bif::link_all_bif_families();

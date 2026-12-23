@@ -1,10 +1,13 @@
 //! Debug, trace and closed-world contracts through the public runtime BIF registry.
 
+mod common;
+
 use beamrt::atom::atom;
 use beamrt::bif::{BifResult, Exc};
 use beamrt::heap::TermAlloc;
 use beamrt::term::{self, Eterm as E};
-use beamrt::{spawn_and_wait, Proc, SpawnOpts};
+use beamrt::{Proc, SpawnOpts};
+use common::{checked, spawn_and_wait};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
@@ -255,10 +258,10 @@ fn sequential_trace_print_reaches_the_tracer_and_sessions_follow_resource_lifeti
     let _guard = TRACE_GLOBALS.lock().unwrap_or_else(|err| err.into_inner());
     run(|p| {
         let pid = p.pid();
-        let tracer = p.spawn(move |q| {
+        let tracer = p.spawn(checked(pid, move |q| {
             let event = recv(q);
             q.send(pid, event);
-        });
+        }));
         assert_eq!(
             erlang(p, "system_flag", &[atom("sequential_tracer"), tracer]),
             E::FALSE

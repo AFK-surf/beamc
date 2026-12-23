@@ -2,12 +2,14 @@
 //! several MiB each runs in many 4000-reduction slices (one BEAM quantum) and still
 //! returns OTP 29's result, whatever byte offset its binaries start at.
 
+mod common;
+
 use beamrt::atom;
 use beamrt::bif;
 use beamrt::binary;
 use beamrt::heap;
 use beamrt::process::Proc;
-use beamrt::scheduler::{self, SpawnOpts};
+use beamrt::scheduler::SpawnOpts;
 use beamrt::term::Eterm;
 
 const MIB: usize = 1 << 20;
@@ -16,7 +18,7 @@ const PATTERN: &[u8] = b"0123456789abcdef";
 fn run(f: impl FnOnce(&mut Proc) + Send + 'static) {
     static INIT: std::sync::Once = std::sync::Once::new();
     INIT.call_once(bif::link_all_bif_families);
-    let r = scheduler::spawn_and_wait(f, SpawnOpts::default());
+    let r = common::spawn_and_wait(f, SpawnOpts::default());
     assert_eq!(format!("{}", r.term), "normal");
 }
 

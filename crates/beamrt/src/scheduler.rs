@@ -274,7 +274,8 @@ pub struct Runtime {
     pub spawned: AtomicU64,
     #[cfg(not(target_arch = "wasm32"))]
     sleepers: AtomicUsize,
-    /// Idle schedulers currently in their busy-wait window.
+    /// Idle schedulers currently in their busy-wait window. Work is left for the holder of a slot
+    /// to find (`wake_spinner`), so none is held by a thread that gives its CPU away.
     #[cfg(not(target_arch = "wasm32"))]
     spinners: AtomicUsize,
     /// Runtime-wide oversubscription backoff state shared across schedulers.
@@ -1895,7 +1896,8 @@ impl Scheduler {
         let rt = runtime();
         let mut idle_parked = false;
         // Holds one `Runtime::spinners` slot: from entering the busy-wait window (or being
-        // woken by `wake_spinner`) until it finds work or gives up and parks.
+        // woken by `wake_spinner`) until it finds work, starts to yield its CPU, or gives up and
+        // parks.
         let mut spinning = false;
         let mut spin_deadline_ns = 0u64;
         let mut spin_misses = 0u8;
@@ -2121,20 +2123,21 @@ impl Scheduler {
             == SpinOutcome::FoundWork
     }
 
-    /// Busy-waits up to `budget_ns` for runnable work; returns `FoundWork` when some was found
-    /// (the caller then still holds its spinner slot, released by [`Scheduler::stop_spinning`]
-    /// once it picks the work up), `TimedOut` only when a non-zero normal spin ran to its
-    /// deadline without finding work, and `Skipped` when spinning was bypassed (cooldown, zero
-    /// budget, spinner cap, or mid-spin OS preemption). Without a slot it first takes one,
-    /// Go-style: at most half of the schedulers spin, and spinners stay fewer than half of the
-    /// schedulers not parked, so an idle runtime with one busy scheduler keeps a single spinner
-    /// instead of a herd. When a short (`<= DIRTY_SHORT_JOB_LIMIT_NS`) dirty-CPU job is actively
-    /// in flight, at most `dirty_cpu.in_flight` spinners extend their wait up to
-    /// `DIRTY_HANDOFF_SPIN_NS` (switching to cooperative `yield_now()` after
+    /// Busy-waits up to `budget_ns` for runnable work; returns `FoundWork` when some was found (the
+    /// caller then still holds its spinner slot, if `spinning`, released by
+    /// [`Scheduler::stop_spinning`] once it picks the work up), `TimedOut` only when a non-zero
+    /// normal spin ran to its deadline without finding work, and `Skipped` when spinning was
+    /// bypassed (cooldown, zero budget, spinner cap, or mid-spin OS preemption). Without a slot it
+    /// first takes one, Go-style: at most half of the schedulers spin, and spinners stay fewer than
+    /// half of the schedulers not parked, so an idle runtime with one busy scheduler keeps a single
+    /// spinner instead of a herd. Those that yield (below) hold no slot and come on top, at most
+    /// one per dirty-CPU job in flight. When a short (`<= DIRTY_SHORT_JOB_LIMIT_NS`) dirty-CPU job
+    /// is actively in flight, at most `dirty_cpu.in_flight` spinners extend their wait up to
+    /// `DIRTY_HANDOFF_SPIN_NS` (switching to cooperative `yield_now()`, without a slot, after
     /// `DIRTY_HANDOFF_HOT_SPIN_NS`) and exit early once `in_flight` drains past the base
-    /// `budget_ns` window. If a single hot-spin step jumps by `> SPIN_PREEMPT_THRESHOLD_NS`, or
-    /// a cooperative `yield_phase` step (including on the `FoundWork` hit exit) jumps by
-    /// `> YIELD_CONTENTION_THRESHOLD_NS`, spinning activates the runtime-wide
+    /// `budget_ns` window. If a single hot-spin step jumps by `> SPIN_PREEMPT_THRESHOLD_NS`, or a
+    /// cooperative `yield_phase` step (including on the `FoundWork` hit exit) jumps by `>
+    /// YIELD_CONTENTION_THRESHOLD_NS`, spinning activates the runtime-wide
     /// `SPIN_BACKOFF_COOLDOWN_NS` cooldown (and aborts spinning on miss).
     #[cfg(not(target_arch = "wasm32"))]
     fn spin_for_work_budget(
@@ -2328,6 +2331,15 @@ impl Scheduler {
                 }
                 if !yield_phase && hot_deadline.is_some_and(|h| cur >= h) {
                     yield_phase = true;
+                    // `yield_now()` may keep this thread off the CPU for a whole time slice (10 ms
+                    // on a loaded macOS host), and no enqueue wakes a sleeper while a slot is held.
+                    if std::mem::take(spinning) {
+                        *spin_deadline_ns = 0;
+                        self.stop_spinning(rt);
+                    }
+                    // Look again before the first yield: work queued while the slot was still held
+                    // woke nobody.
+                    continue;
                 }
             }
             if yield_phase {
@@ -2343,9 +2355,10 @@ impl Scheduler {
                 }
             }
         }
-        *spinning = false;
+        if std::mem::take(spinning) {
+            rt.spinners.fetch_sub(1, Ordering::SeqCst);
+        }
         *spin_deadline_ns = 0;
-        rt.spinners.fetch_sub(1, Ordering::SeqCst);
         if !preempted && budget_ns > 0 && prev_ns >= base_deadline {
             SpinOutcome::TimedOut
         } else {
@@ -2353,14 +2366,20 @@ impl Scheduler {
         }
     }
 
-    /// Releases this scheduler's spinner slot after it found work. The last spinner to leave
-    /// hands the search on (Go's `resetspinning`): if more work is still queued or stealable,
-    /// it wakes one parked peer as the new spinner, so parallelism ramps up one wake at a time
-    /// while there is a backlog instead of one wake per enqueue.
+    /// Releases this scheduler's spinner slot after it found work, or before it yields its CPU
+    /// while it waits for a dirty job. The last spinner to leave hands the search on (Go's
+    /// `resetspinning`): if more work is still queued or stealable, it wakes one parked peer as the
+    /// new spinner, so parallelism ramps up one wake at a time while there is a backlog instead of
+    /// one wake per enqueue.
     #[cfg(not(target_arch = "wasm32"))]
     fn stop_spinning(&self, rt: &Runtime) {
-        if rt.spinners.fetch_sub(1, Ordering::SeqCst) == 1 && self.work_available(rt) {
-            wake_spinner(rt);
+        if rt.spinners.fetch_sub(1, Ordering::SeqCst) == 1 {
+            // Pairs with an enqueue that pushes (`SeqCst` `len`) and then reads `spinners`: either
+            // it sees the slot free, or the (partly weaker) loads below see its work.
+            std::sync::atomic::fence(Ordering::SeqCst);
+            if self.work_available(rt) {
+                wake_spinner(rt);
+            }
         }
     }
 
@@ -6871,6 +6890,7 @@ mod tests {
             if spinning {
                 rt.spinners.fetch_sub(1, Ordering::SeqCst);
             }
+            assert!(!spinning, "yield_phase must not hold a spinner slot");
             assert!(step >= 3, "Subcase C must enter yield_phase and hit-exit");
             assert_eq!(outcome, SpinOutcome::FoundWork);
             assert!(

@@ -3,12 +3,15 @@
 //! Heavy tests take `HEAVY` so that latency/memory measurements are not disturbed by other
 //! tests in the same binary.
 
+mod common;
+
 use beamrt::atom;
 use beamrt::heap;
 use beamrt::process::{Priority, Proc};
 use beamrt::scheduler::{self, SpawnOpts};
 use beamrt::term::Eterm;
 use beamrt::Eterm as E;
+use common::checked;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -26,12 +29,31 @@ fn init_bif_families() {
 
 fn run(f: impl FnOnce(&mut Proc) + Send + 'static) -> String {
     init_bif_families();
-    let r = scheduler::spawn_and_wait(f, SpawnOpts::default());
+    let r = common::spawn_and_wait(f, SpawnOpts::default());
     format!("{}", r.term)
 }
 
 fn a(s: &str) -> E {
     atom::atom(s)
+}
+
+/// The harness itself: an assertion that fails in a process fails its test, not the program.
+#[test]
+fn a_failed_assertion_in_a_process_reaches_the_test() {
+    let failure = |f: fn(&mut Proc)| {
+        let panic = std::panic::catch_unwind(|| run(f)).expect_err("the assertion failed");
+        *panic.downcast::<&str>().expect("a literal message")
+    };
+    assert_eq!(failure(|_| panic!("own")), "own");
+    // The test's process would wait forever for the one it started.
+    let started = failure(|p| {
+        let me = p.pid();
+        p.spawn(checked(me, |_| panic!("started")));
+        p.receive_any(None);
+    });
+    assert_eq!(started, "started");
+    // An exit is not a failure.
+    assert_eq!(run(|p| p.exit(a("boom"))), "boom");
 }
 
 #[test]
@@ -325,7 +347,7 @@ fn gc_stress_concurrent_processes() {
                 ..Default::default()
             };
             p.spawn_opt(
-                move |q| {
+                checked(me, move |q| {
                     // Live window kept in x0 as a list of the newest WINDOW items (rest is garbage).
                     q.set_x(0, Eterm::NIL);
                     let mut window_len = 0usize;
@@ -357,7 +379,7 @@ fn gc_stress_concurrent_processes() {
                     }
                     let done = q.tuple(&[a("done"), Eterm::small(w as i64)]);
                     q.send(me, done);
-                },
+                }),
                 link,
             );
         }
@@ -1938,41 +1960,58 @@ fn links_monitors_and_exit_signals() {
 // 8. Dirty schedulers, preemptible BIFs, timers
 // ------------------------------------------------------------------------------------------
 
+/// As many dirty jobs as there are normal schedulers, each holding its thread until a normal
+/// process has run ten times since all of them started: were they on the normal schedulers, that
+/// process could not run. No time window, which a late timer of a busy host would miss (a 1 ms
+/// timer takes 2.5 to 7 ms on an idle macOS host); the deadline only ends a failing run.
 #[test]
 fn dirty_scheduler_does_not_block_normal_schedulers() {
-    // Measures normal-scheduler progress: must not share the cores with the CPU floods.
     let _g = heavy();
     let r = run(|p| {
         let me = p.pid();
+        let jobs = scheduler::runtime().schedulers.len();
+        let held = Arc::new(AtomicUsize::new(0));
         let ticks = Arc::new(AtomicUsize::new(0));
-        let t2 = ticks.clone();
+        let hold = {
+            let (held, ticks) = (held.clone(), ticks.clone());
+            move || {
+                held.fetch_add(1, Ordering::SeqCst);
+                let deadline = Instant::now() + Duration::from_secs(30);
+                while ticks.load(Ordering::SeqCst) < 10 {
+                    if Instant::now() > deadline {
+                        return 0;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                7
+            }
+        };
+        for _ in 0..jobs {
+            let hold = hold.clone();
+            p.spawn(move |q| {
+                let ran = q.run_dirty(false, move |_| hold());
+                q.send(me, Eterm::small(ran as i64));
+            });
+        }
         let ticker = p.spawn(move |q| loop {
             if q.receive_any(Some(Duration::from_millis(1))).is_some() {
                 return;
             }
-            t2.fetch_add(1, Ordering::Relaxed);
+            if held.load(Ordering::SeqCst) > jobs {
+                ticks.fetch_add(1, Ordering::SeqCst);
+            }
         });
-        let before = ticks.load(Ordering::Relaxed);
-        let t0 = Instant::now();
-        let r = p.run_dirty(true, |_proc| {
-            // Blocking work (I/O-like) on a dirty I/O thread.
-            std::thread::sleep(Duration::from_millis(60));
-            7
-        });
-        let dt = t0.elapsed();
-        assert_eq!(r, 7);
-        assert!(dt >= Duration::from_millis(60));
-        let during = ticks.load(Ordering::Relaxed) - before;
-        assert!(
-            during >= 10,
-            "normal schedulers kept running while dirty work blocked ({during} ticks)"
-        );
+        // Blocking work (I/O-like) on a dirty I/O thread, with every dirty CPU thread held.
+        let stalled = "no normal process ran while dirty work blocked";
+        assert_eq!(p.run_dirty(true, move |_| hold()), 7, "{stalled}");
+        for _ in 0..jobs {
+            assert_eq!(p.receive_any(None), Some(Eterm::small(7)), "{stalled}");
+        }
         let cpu = p.run_dirty(false, |_proc| {
             (0..1_000_000u64).fold(0, |a, b| a ^ b.wrapping_mul(3))
         });
         assert_eq!(cpu, (0..1_000_000u64).fold(0, |a, b| a ^ b.wrapping_mul(3)));
         p.send(ticker, a("stop"));
-        let _ = me;
     });
     assert_eq!(r, "normal");
     let rt = scheduler::runtime();
@@ -2374,11 +2413,13 @@ fn dirty_nif_migrates_process_and_keeps_normal_schedulers_responsive() {
     let calls = Arc::new(AtomicUsize::new(0));
     let in_nif = Arc::new(AtomicUsize::new(0));
     let peak = Arc::new(AtomicUsize::new(0));
+    let failed = Arc::new(AtomicUsize::new(0));
     let cpu0 = rt.dirty_cpu.executed.load(Ordering::Relaxed);
     let io0 = rt.dirty_io.executed.load(Ordering::Relaxed);
     for i in 0..BLOCKERS {
         let (stop, calls, in_nif, peak) =
             (stop.clone(), calls.clone(), in_nif.clone(), peak.clone());
+        let failed = failed.clone();
         scheduler::spawn_rust(
             move |p| {
                 let f = if i % 2 == 0 { "cpu_block" } else { "io_block" };
@@ -2387,8 +2428,8 @@ fn dirty_nif_migrates_process_and_keeps_normal_schedulers_responsive() {
                     peak.fetch_max(n, Ordering::SeqCst);
                     let r = call_dirty_nif(p, f, Eterm::small(BLOCK_MS));
                     in_nif.fetch_sub(1, Ordering::SeqCst);
-                    assert!(r.is_ok());
-                    calls.fetch_add(1, Ordering::Relaxed);
+                    let count = if r.is_ok() { &calls } else { &failed };
+                    count.fetch_add(1, Ordering::Relaxed);
                 }
             },
             SpawnOpts::default(),
@@ -2421,9 +2462,15 @@ fn dirty_nif_migrates_process_and_keeps_normal_schedulers_responsive() {
         None,
     );
     rx.recv().unwrap();
+    // The host's own share: a plain thread woken in the same loop.
+    let (wake, woken) = std::sync::mpsc::channel::<Instant>();
+    let control = std::thread::spawn(move || {
+        woken.iter().map(|sent| sent.elapsed().as_nanos() as u64).collect::<Vec<_>>()
+    });
     for _ in 0..N {
         let ts = base.elapsed().as_nanos() as i64;
         scheduler::send_external(ping, |f| heap::make_int(f, ts));
+        wake.send(Instant::now()).unwrap();
         let jitter = (ts as u64 / 7) % 400;
         std::thread::sleep(Duration::from_micros(600 + jitter));
     }
@@ -2441,9 +2488,11 @@ fn dirty_nif_migrates_process_and_keeps_normal_schedulers_responsive() {
         percentile(&mut v, 0.999),
     );
     let max = *v.iter().max().unwrap();
+    drop(wake);
+    let control_p99 = percentile(&mut control.join().unwrap(), 0.99);
     let ncalls = calls.load(Ordering::Relaxed);
     eprintln!(
-        "dirty_softrt: {} normal schedulers, {BLOCKERS} procs in {BLOCK_MS} ms dirty NIFs (peak {} in flight, {ncalls} calls in {:.2} s, dirty cpu/io runs {}/{}); high-prio wake latency p50 {:.1} us, p99 {:.1} us, p99.9 {:.1} us, max {:.1} us",
+        "dirty_softrt: {} normal schedulers, {BLOCKERS} procs in {BLOCK_MS} ms dirty NIFs (peak {} in flight, {ncalls} calls in {:.2} s, dirty cpu/io runs {}/{}); high-prio wake latency p50 {:.1} us, p99 {:.1} us, p99.9 {:.1} us, max {:.1} us; plain thread p99 {:.1} us",
         rt.schedulers.len(),
         peak.load(Ordering::SeqCst),
         elapsed.as_secs_f64(),
@@ -2452,8 +2501,10 @@ fn dirty_nif_migrates_process_and_keeps_normal_schedulers_responsive() {
         p50 as f64 / 1e3,
         p99 as f64 / 1e3,
         p999 as f64 / 1e3,
-        max as f64 / 1e3
+        max as f64 / 1e3,
+        control_p99 as f64 / 1e3
     );
+    assert_eq!(failed.load(Ordering::Relaxed), 0, "dirty NIF calls raised");
     assert_eq!(peak.load(Ordering::SeqCst), BLOCKERS);
     // The dirty jobs ran on the scheduler's dirty pools (migration, not a blocked caller).
     assert!(rt.dirty_cpu.executed.load(Ordering::Relaxed) > cpu0);
@@ -2461,10 +2512,18 @@ fn dirty_nif_migrates_process_and_keeps_normal_schedulers_responsive() {
     // Never stalled behind a 20 ms dirty NIF (a blocked normal scheduler shows up as
     // multi-millisecond latencies; with every scheduler blocked the pinger never runs). The
     // bounds leave room for OS noise on loaded CI hosts; an idle 8-vCPU host measures
-    // p99 ~0.15-0.4 ms.
+    // p99 ~0.15-0.4 ms. A host loaded by other programs wakes any thread late (p99 9-13 ms for
+    // the plain one with two busy processes per core on macOS): that is not the runtime's stall.
+    // Where that would let the bound reach the length of a dirty call, p99 cannot tell the two
+    // apart, and only p50 is judged.
+    let bound = (5_000_000).max(2 * control_p99);
+    let decided = bound < BLOCK_MS as u64 * 1_000_000;
+    if !decided {
+        eprintln!("dirty_softrt: host too loaded to judge p99");
+    }
     assert!(
-        p50 < 1_000_000 && p99 < 5_000_000,
-        "p50 {p50} ns / p99 {p99} ns: normal schedulers stalled by dirty NIFs"
+        p50 < 1_000_000 && (p99 < bound || !decided),
+        "p50 {p50} ns / p99 {p99} ns (bound {bound} ns): normal schedulers stalled by dirty NIFs"
     );
     // Let the blockers finish their last call and exit.
     std::thread::sleep(Duration::from_millis(3 * BLOCK_MS as u64));
@@ -2738,14 +2797,14 @@ fn bifs_ets_ownership_and_exit_cleanup() {
         let me = p.pid();
         // A protected table owned by a child: readable, not writable by others, deleted
         // when the owner exits.
-        let child = p.spawn(move |q| {
+        let child = p.spawn(checked(me, move |q| {
             let opts = q.list(&[a("named_table"), a("protected")]);
             q.call_bif("ets", "new", &[a("t6d_owned"), opts]).unwrap();
             let o = q.tuple(&[a("k"), Eterm::small(1)]);
             q.call_bif("ets", "insert", &[a("t6d_owned"), o]).unwrap();
             q.send(me, a("ready"));
             let _ = q.receive_any(None);
-        });
+        }));
         assert_eq!(p.receive_any(None).unwrap(), a("ready"));
         assert_eq!(ok(p, "ets", "lookup", &[a("t6d_owned"), a("k")]), "[{k,1}]");
         let o = p.tuple(&[a("k"), Eterm::small(2)]);
@@ -2823,7 +2882,7 @@ fn bifs_persistent_term_atomics_counters() {
         assert!(ok(p, "atomics", "info", &[at]).contains("size"));
         // Shared with another process (the magic ref survives copying and GC).
         let me = p.pid();
-        let child = p.spawn(move |q| {
+        let child = p.spawn(checked(me, move |q| {
             let at = q.receive_any(None).unwrap();
             for _ in 0..1000 {
                 q.call_bif("atomics", "add", &[at, Eterm::small(2), Eterm::small(1)])
@@ -2831,7 +2890,7 @@ fn bifs_persistent_term_atomics_counters() {
             }
             q.gc(true);
             q.send(me, a("done"));
-        });
+        }));
         p.send(child, at);
         let slot = p.push_root(at);
         p.gc(true);
@@ -3461,7 +3520,7 @@ fn resources_and_magic_refs_survive_ets_persistent_term_gc_and_owner_exit() {
         p.call_bif("ets", "new", &[a("t6d_res"), opts]).unwrap();
         // The creator stores atomics / counters / a C resource in persistent_term and ETS,
         // sends copies to us, collects its heap and exits.
-        let child = p.spawn(move |q| {
+        let child = p.spawn(checked(me, move |q| {
             let none = q.list(&[]);
             let at = q
                 .call_bif("atomics", "new", &[Eterm::small(2), none])
@@ -3483,7 +3542,7 @@ fn resources_and_magic_refs_survive_ets_persistent_term_gc_and_owner_exit() {
             let msg = q.tuple(&[at, c, res]);
             q.send(me, msg);
             q.gc(true);
-        });
+        }));
         let mref = p.monitor(child);
         let msg = p.receive_any(None).unwrap();
         let slot = p.push_root(msg);

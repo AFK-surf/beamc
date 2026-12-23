@@ -1,7 +1,10 @@
 //! Runtime-side tests for the native inet port lifecycle and fd readiness.
 
+mod common;
+
 use beamrt::atom::atom;
 use beamrt::{scheduler, Eterm, Proc, SpawnOpts};
+use common::checked;
 use std::io::Write as _;
 use std::net::TcpStream;
 use std::time::Duration;
@@ -15,10 +18,11 @@ static NODE_IDENTITY: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 const MAGIC: i64 = 0x03f1_a300;
 
-/// CI diagnostics for an intermittent abort of this test process (run 48959000773): a panic
-/// in a runtime process body ends the program (`scheduler::rust_entry`), and the test harness
-/// captures the panic's text with the test's output, so it never reaches the log. This hook
-/// writes the panic, its thread and a backtrace straight to file descriptor 2 first.
+/// CI diagnostics for an intermittent abort of this test process (run 48959000773): a panic in
+/// a runtime process body ends the program (`scheduler::rust_entry`) unless `common` runs it,
+/// and the test harness captures the panic's text with the test's output, so it never reaches
+/// the log. This hook writes the panic, its thread and a backtrace straight to file descriptor
+/// 2 first.
 fn report_panics_to_stderr() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
@@ -86,7 +90,7 @@ fn inet_accept_timeout_and_fd_cleanup_on_owner_exit() {
         use std::io::Read as _;
         assert_eq!(stream.read(&mut buf).unwrap(), 0);
     });
-    let result = scheduler::spawn_and_wait(
+    let result = common::spawn_and_wait(
         move |p| {
             let protocol = p.binary(b"tcp_inet");
             let name = p.tuple(&[atom("spawn_driver"), protocol]);
@@ -130,7 +134,7 @@ fn inet_accept_timeout_and_fd_cleanup_on_owner_exit() {
 fn port_monitor_reference_survives_driver_etf() {
     report_panics_to_stderr();
     let _node_identity = NODE_IDENTITY.read().unwrap_or_else(|e| e.into_inner());
-    let result = scheduler::spawn_and_wait(
+    let result = common::spawn_and_wait(
         |p| {
             let driver = p.binary(b"tcp_inet");
             let name = p.tuple(&[atom("spawn_driver"), driver]);
@@ -276,7 +280,7 @@ fn distribution_process_controller_io_and_generation() {
     use beamrt::term::eq_exact;
 
     let _node_identity = NODE_IDENTITY.write().unwrap_or_else(|e| e.into_inner());
-    let outcome = scheduler::spawn_and_wait(
+    let outcome = common::spawn_and_wait(
         |p| {
             let who = p.pid();
             let local = atom("local_fixture@localhost");
@@ -488,7 +492,7 @@ fn distribution_spawn_request_links_and_monitors_the_requester() {
     use beamrt::term::{eq_exact, ext_pid_parts};
 
     let _node_identity = NODE_IDENTITY.write().unwrap_or_else(|e| e.into_inner());
-    let outcome = scheduler::spawn_and_wait(
+    let outcome = common::spawn_and_wait(
         |p| {
             let who = p.pid();
             let local = atom("spawn_local@localhost");
@@ -860,7 +864,7 @@ fn distribution_tcp_port_uses_inet_packet_four() {
         assert_eq!(stream.read(&mut header).unwrap(), 0);
     });
 
-    let result = scheduler::spawn_and_wait(
+    let result = common::spawn_and_wait(
         move |p| {
             p.call_bif("erlang", "process_flag", &[atom("trap_exit"), Eterm::TRUE])
                 .unwrap();
@@ -947,7 +951,7 @@ fn link_bystander(p: &mut Proc, port: Eterm) -> Eterm {
         ..SpawnOpts::default()
     };
     let pid = scheduler::spawn_rust(
-        move |q| {
+        checked(parent, move |q| {
             q.call_bif("erlang", "link", &[port]).unwrap();
             let me = q.pid();
             let linked = q.tuple(&[atom("linked"), me]);
@@ -960,7 +964,7 @@ fn link_bystander(p: &mut Proc, port: Eterm) -> Eterm {
                 .expect("the port's exit");
             let report = q.tuple(&[atom("bystander"), me, exit.tuple_elems()[2]]);
             q.call_bif("erlang", "send", &[parent, report]).unwrap();
-        },
+        }),
         opts,
         None,
     );
@@ -1009,7 +1013,7 @@ fn tcp_read_error_ends_the_port_with_the_error() {
         assert_eq!(set, 0);
         drop(stream);
     });
-    let result = scheduler::spawn_and_wait(
+    let result = common::spawn_and_wait(
         move |p| {
             p.call_bif("erlang", "process_flag", &[atom("trap_exit"), Eterm::TRUE])
                 .unwrap();
@@ -1094,7 +1098,7 @@ fn distribution_tcp_port_bad_frame_kills_the_controller() {
         stream.read_to_end(&mut rest).unwrap();
     });
 
-    let result = scheduler::spawn_and_wait(
+    let result = common::spawn_and_wait(
         move |p| {
             p.call_bif("erlang", "process_flag", &[atom("trap_exit"), Eterm::TRUE])
                 .unwrap();
@@ -1185,7 +1189,7 @@ fn otp29_beamfile_metadata_parity() {
     let output = String::from_utf8(reference.stdout).unwrap();
     let expected = output.lines().last().unwrap().to_owned();
     let contents = std::fs::read(beam).unwrap();
-    let result = scheduler::spawn_and_wait(
+    let result = common::spawn_and_wait(
         move |p| {
             let beam = p.binary(&contents);
             let digest = p
@@ -1222,7 +1226,7 @@ fn otp29_beamfile_metadata_parity() {
 #[test]
 fn process_info_for_an_unnamed_process_matches_otp() {
     report_panics_to_stderr();
-    let result = scheduler::spawn_and_wait(
+    let result = common::spawn_and_wait(
         |p| {
             let pid = p.pid();
             let name = atom("registered_name");
@@ -1382,7 +1386,7 @@ fn queued_output_after_owner_end(f: Flush) -> PeerRead {
     let end = f.end;
     match end {
         OwnerEnd::Normal | OwnerEnd::KillPort => {
-            let result = scheduler::spawn_and_wait(
+            let result = common::spawn_and_wait(
                 move |p| {
                     if end == OwnerEnd::KillPort {
                         // The port's `killed` exit signal must not end the owner here.
@@ -1400,18 +1404,18 @@ fn queued_output_after_owner_end(f: Flush) -> PeerRead {
             assert_eq!(result.term, Eterm::NORMAL, "{}", result.term);
         }
         OwnerEnd::Shutdown => {
-            let result = scheduler::spawn_and_wait(
+            let result = common::spawn_and_wait(
                 move |p| {
                     let parent = p.pid();
                     let owner = p.spawn(
-                        move |q| {
+                        checked(parent, move |q| {
                             owner_body(q);
                             let me = q.pid();
                             let sent = q.tuple(&[atom("sent"), me]);
                             q.call_bif("erlang", "send", &[parent, sent]).unwrap();
                             // Returns once the exit signal is pending; the body then ends with it.
                             while q.receive_any_or_exit().is_some() {}
-                        },
+                        }),
                     );
                     p.call_bif("erlang", "monitor", &[atom("process"), owner])
                         .unwrap();
