@@ -119,6 +119,7 @@ theorem vword_fresh {a a1 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mac
   · rw [if_pos (by simpa using h0)] at h
     cases Result.ok_injective h
     obtain ⟨rfl, hm⟩ := BeamcProofs.RouteB.Cut.Wexpand.wexpand_fresh hw h0 ⟨u, hvW⟩
+    simp only [alloc.vec.Vec.deref, Slice.from_val] at hm
     exact ⟨rfl, alive, hal, hm⟩
 
 variable {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
@@ -176,9 +177,10 @@ theorem left_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   cases exit_ok_run hex with
   | ret hrun =>
     obtain ⟨-, hl, runs⟩ := words_equal_runs hrun
+    simp only [alloc.vec.Vec.deref, Slice.from_val] at hl runs
     have hl : rs.val.length = vals.val.length := hl
     have h0 : 0 < rs.val.length := by rw [hrs]; exact Nat.zero_lt_one
-    obtain ⟨-, hv0, a0, a1, w1, w2, f0, run, ne, f1⟩ := runs 0 h0
+    obtain ⟨_, hv0, a0, a1, w1, w2, f0, run, ne, f1⟩ := runs 0 h0
     have hv0 : 0 < vals.val.length := hv0
     have run : certcheck_mach.path_check.vword a0 psE rs.val[0] w1 = ok (vals.val[0], a1, w2) := run
     have hr0 : rs.val[0] = r := by simp [hrs]

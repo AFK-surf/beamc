@@ -41,6 +41,7 @@ open BeamcProofs.RouteB.Checker.AbsorbedOf (TableOf)
 open BeamcProofs.RouteB.Checker.AheadStay (StubStays)
 open BeamcProofs.RouteB.Checker.BranchHopOf
 open BeamcProofs.RouteB.Checker.CallClause (AtDirect CallAbi)
+open BeamcProofs.RouteB.Checker.CallResume (TgtRuns)
 open BeamcProofs.RouteB.Checker.CalleeRun (RunSite upOf)
 open BeamcProofs.RouteB.Checker.CutBoot
 open BeamcProofs.RouteB.Checker.CutCompose (low)
@@ -133,7 +134,7 @@ structure RunStat (R : WRun P mabi) : Prop where
   E : R.E = E P R.T.st R.T.len
   frames : (R.T.st 0).frames = []
   pc : (R.T.st 0).m.pc = 0
-  abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i
+  abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ MacroBounds.B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i
   stub : ∀ m, InLen R.T.len m → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧ StubLike op
 
 /-- **What a plain step and a return ask of one step** `k → k'` of the run, whether or not the source waits at a tail

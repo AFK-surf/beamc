@@ -185,7 +185,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
       · exact own he
     refine ⟨hcut, eC, _, con, ⟨⟨by rw [hst]; exact run0, by rw [hst]; exact np⟩,
       CalleeRun.stackK_keep sk pk.stack (by rw [hst] <;> rfl) own', ?_, by rw [hst]; exact rc⟩, ent,
-      pend_hop nr hRB hop (by rw [hst]; exact Nat.le_refl _) pend⟩
+      pend_hop nr hRB hop (by rw [hst]) pend⟩
     rw [hst]
     exact ahead.keep pk.world pk.mailbox pk.pid rfl rfl rfl (viewLe_refl _)
 

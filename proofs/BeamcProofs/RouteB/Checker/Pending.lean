@@ -42,7 +42,7 @@ include nr hRB hop
 theorem frames_mono {a b : Nat} (ha : k.1 ≤ a) (hab : a ≤ b) (hb : b < k'.1) :
     (R.T.st a).frames.length ≤ (R.T.st b).frames.length := by
   rcases hop with ⟨-, hk, -⟩ | ⟨-, -, -, -, nB, hlen, -⟩
-  · have h : k'.1 = k.1 := congrArg Prod.fst hk
+  · have h : k'.1 = k.1 := by rw [hk]
     omega
   induction b, hab using Nat.le_induction with
   | base => exact Nat.le_refl _

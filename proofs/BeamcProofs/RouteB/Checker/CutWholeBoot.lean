@@ -65,15 +65,15 @@ theorem bootOb_whole (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) {cert : MachRel.Cert}
     (hX : BootX P mabi cert) : BootObW P mabi R Stack cert := by
   intro k s0 f fc process args hT hcut hf init hfc boot safe hst
-  have hfun : s0.func = f := init.1
+  subst hT
+  have hfun : (R.T.st k.1).func = f := init.1
   rw [hfun] at hfc
-  obtain ⟨e, eC, pin, hc⟩ := hX f s0 fc process args hf init hfc boot safe
+  obtain ⟨e, eC, pin, hc⟩ := hX f _ fc process args hf init hfc boot safe
   refine ⟨.atCut (wc (.cut f e)), ?_⟩
   show WContract P R Stack (wc (.cut f e)) _ k
   unfold WContract
   rw [dec_wc]
-  rw [hT]
-  exact ⟨hf, hcut, eC, pin, [], hc, hst, trivial⟩
+  exact ⟨hf, hcut, eC, pin, [], hc, hst, trivial, trivial⟩
 
 /-- At the boot index nothing is owed (`oweW_cut`): the boot is `BootObD`'s, owing nothing. -/
 theorem bootOb_whole_owes (P : WProg World) (f e : Nat) (σs : State World) (σt : Nat × Nat) :

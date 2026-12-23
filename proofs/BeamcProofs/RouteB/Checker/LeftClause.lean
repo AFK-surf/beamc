@@ -65,7 +65,7 @@ theorem goal_stop (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiR
     (view : MachEv.heapView P.arch P.prog (R.T.st k'.1) = MachEv.heapView P.arch P.prog (R.T.st k.1))
     (hw : FullRepr (MachEv.heapView P.arch P.prog (R.T.st k.1)) w v) :
     LeftGoal P mabi R (StackR P mabi R row) σs k ev k' := by
-  obtain ⟨hd, hx, he⟩ := LeftArm.left_stop Sh hg (by rw [hev]; rfl) hs gone out fr (by rw [view]; exact hw)
+  obtain ⟨hd, hx, he⟩ := LeftArm.left_stop (ev := ev) Sh hg (by subst hev; rfl) hs gone out fr (by rw [view]; exact hw)
   exact ⟨σs, [], .inr ⟨rfl, rfl, hd⟩, .inl ⟨hx, he⟩⟩
 
 /-- The return into the caller: `LeftArm.left_return` from what the machine's return leaves (`RetInto`). -/
@@ -81,8 +81,8 @@ theorem goal_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Ab
     (rt : (P.X g).f.ret_types.val = [.Term]) (m : RetInto P mabi row K (R.T.st k.1) (R.T.st kr) w) :
     LeftGoal P mabi R (StackR P mabi R row) σs k ev (kr, 0) := by
   obtain ⟨hs, ⟨-, ent⟩, -⟩ := hs
-  obtain ⟨σs', evs, h1, h2⟩ := LeftArm.left_return Sh hg A.nr tr hC segs T sf trav ret np (by rw [hev]; rfl) hs
-    ent pend safe gone (by rw [m.view, m.ret]; exact hv) hf rt m.lims m.exit m.call
+  obtain ⟨σs', evs, h1, h2⟩ := LeftArm.left_return (ev := ev) Sh hg A.nr tr hC segs T sf trav ret np
+    (by subst hev; rfl) hs ent pend safe gone (by rw [m.view, m.ret]; exact hv) hf rt m.lims m.exit m.call
     (by rw [m.proc]; obtain ⟨_, h, -⟩ := hs; exact h.1.2) (by rw [m.proc]) (by rw [m.proc]) (by rw [m.proc])
     (by rw [m.view]; exact viewLe_refl _)
   exact ⟨σs', evs, .inl h1, .inr h2⟩
