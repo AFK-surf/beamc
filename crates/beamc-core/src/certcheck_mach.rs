@@ -9468,6 +9468,74 @@ mod path_check {
             assert!(resolve_end(&mut ar, &mut st, &SegEnd::Return { vals: alloc::vec![r1] }).is_some());
         }
 
+        /// A path's src state in epoch 0, before any step.
+        fn start_p(env: Vec<u32>, readable: Vec<bool>) -> P {
+            P {
+                env,
+                readable,
+                lits: Lits::new(),
+                lit_at: Vec::new(),
+                lits_ep: Vec::new(),
+                bars: Vec::new(),
+                next_bar: 0,
+                next_pair: 0,
+                next_dec: 0,
+                step: 0,
+                epoch: 0,
+                bifs: Vec::new(),
+                mem: Vec::new(),
+                heap: NONE,
+                heap0: NONE,
+                room: 0,
+                bar_res: Vec::new(),
+                decided: Vec::new(),
+                term_res: Vec::new(),
+                gc_epochs: Vec::new(),
+                alive: Vec::new(),
+            }
+        }
+
+        /// `end_loc` asks both rules: a value already held as another node is `CC_END`
+        /// (CUT-ONE-WORD), a constant whose row the path did not run and the start contract does not
+        /// name is `CC_UNDEF` though its register holds the constant's word (CUT-NAMED-DEFINED).
+        #[test]
+        fn end_loc_asks_one_word_and_named_defined() {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::ConstAtom { dst: ValId(1), atom_id: 3 }],
+                term: SsaTerm::Return(alloc::vec![ValId(0)]),
+            };
+            let f = func(alloc::vec![b0], alloc::vec![ValType::Term, ValType::Term]);
+            let mut ar = Arena::new();
+            let mut work = 0u64;
+            let x = ar.val(0);
+            // `x` is alive at the path's start, as `start_alive` has every named value.
+            let mut ps = start_p(alloc::vec![NONE, NONE], alloc::vec![true, false]);
+            ps.alive.push((0, alloc::vec![x]));
+            let c = const_node(&mut ar, &f, 1);
+            assert!(c != NONE);
+            let mut st = MState::new();
+            reg_set(&mut st, 3, x);
+            reg_set(&mut st, 4, x);
+            let at = |r: u32, u: u32| (MachLoc::Reg(r), LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) });
+            let mut held: Vec<(u32, u32)> = Vec::new();
+            assert_eq!(end_loc(&mut ar, &f, &ps, &mut st, &at(3, 0), &mut held, &mut work), VALID);
+            assert_eq!(end_loc(&mut ar, &f, &ps, &mut st, &at(4, 0), &mut held, &mut work), VALID);
+            assert_eq!(held, alloc::vec![(0, x)]);
+            let mut other = alloc::vec![(0u32, c)];
+            assert_eq!(end_loc(&mut ar, &f, &ps, &mut st, &at(3, 0), &mut other, &mut work), CC_END);
+            // The register holds the word the end contract would want of `u1`, had its row run.
+            let mut ran = start_p(alloc::vec![NONE, c], alloc::vec![true, false]);
+            ran.alive.push((0, alloc::vec![x]));
+            let w = want_word(&mut ar, &f, &ran, &at(5, 1).1, 0, &mut work);
+            reg_set(&mut st, 5, w);
+            let mut held: Vec<(u32, u32)> = Vec::new();
+            assert_eq!(end_loc(&mut ar, &f, &ran, &mut st, &at(5, 1), &mut held, &mut work), VALID);
+            let mut held: Vec<(u32, u32)> = Vec::new();
+            assert_eq!(end_loc(&mut ar, &f, &ps, &mut st, &at(5, 1), &mut held, &mut work), CC_UNDEF);
+        }
+
         /// CUT-ONE-WORD: two locations of one end contract that name the same value hold one node;
         /// another node is refused, whatever lies between them. Other values and entry words are not
         /// compared.
@@ -9492,29 +9560,7 @@ mod path_check {
         fn end_contract_names_defined_values() {
             let val = |u: u32| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
             let cst = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Const(0) };
-            let ps = P {
-                env: alloc::vec![7, NONE, NONE],
-                readable: alloc::vec![false, true, false],
-                lits: Lits::new(),
-                lit_at: Vec::new(),
-                lits_ep: Vec::new(),
-                bars: Vec::new(),
-                next_bar: 0,
-                next_pair: 0,
-                next_dec: 0,
-                step: 0,
-                epoch: 0,
-                bifs: Vec::new(),
-                mem: Vec::new(),
-                heap: NONE,
-                heap0: NONE,
-                room: 0,
-                bar_res: Vec::new(),
-                decided: Vec::new(),
-                term_res: Vec::new(),
-                gc_epochs: Vec::new(),
-                alive: Vec::new(),
-            };
+            let ps = start_p(alloc::vec![7, NONE, NONE], alloc::vec![false, true, false]);
             assert!(end_named(&ps, &val(0)));
             assert!(end_named(&ps, &val(1)));
             assert!(!end_named(&ps, &val(2)));
