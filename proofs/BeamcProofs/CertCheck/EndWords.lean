@@ -48,8 +48,8 @@ variable {World : Type}
 structure EndRead (hreg : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState)
     (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (st4 : certcheck_mach.MState) (psS0 : certcheck_mach.path_check.P) :
     Prop where
-  read : (arS0 = ar ∧ st4 = st) ∨
-    certcheck_mach.reg_get ar st hreg = ok (psS0.heap, arS0, st4)
+  read : (hreg = ssa_sym.sym.NONE ∧ arS0 = ar ∧ st4 = st) ∨
+    (hreg ≠ ssa_sym.sym.NONE ∧ certcheck_mach.reg_get ar st hreg = ok (psS0.heap, arS0, st4))
   heap : psS0.heap0 ≠ ssa_sym.sym.NONE → hreg ≠ ssa_sym.sym.NONE ∧ psS0.heap0 = st4.heap0 ∧
     psS0.room = st4.room ∧ st4.room > 0#i64 ∧ RegHolds st4 hreg.val psS0.heap.val
 
@@ -57,7 +57,7 @@ structure EndRead (hreg : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : 
 theorem EndRead.step {hreg : Std.U32} {ar arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st4 : certcheck_mach.MState} {psS0 : certcheck_mach.path_check.P} (h : EndRead hreg ar st arS0 st4 psS0) :
     BeamcProofs.CertCheck.SubstState.SStep (ar, st) (arS0, st4) := by
-  rcases h.read with ⟨rfl, rfl⟩ | h
+  rcases h.read with ⟨-, rfl, rfl⟩ | ⟨-, h⟩
   · exact BeamcProofs.CertCheck.SubstState.sstep_refl _
   · exact BeamcProofs.CertCheck.WalkGcStep.sstep_regGet h
 
@@ -78,14 +78,14 @@ theorem endRead_of {hreg : Std.U32} {ar arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     have e1 := Result.ok_injective h1
     have e2 := Result.ok_injective h2
     simp only [Prod.mk.injEq] at e1 e2
-    exact ⟨.inl ⟨e1.1.symm, e1.2.1.symm⟩, fun h => absurd e2.2.symm h⟩
+    exact ⟨.inl ⟨hn, e1.1.symm, e1.2.1.symm⟩, fun h => absurd e2.2.symm h⟩
   rw [if_neg hn] at h1 h2
   obtain ⟨⟨i8, ar8, st8⟩, hg, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
   have e1 := Result.ok_injective h1
   simp only [Prod.mk.injEq] at e1
   obtain ⟨rfl, rfl, e1⟩ := e1
   subst e1
-  refine ⟨.inr hg, fun h => ?_⟩
+  refine ⟨.inr ⟨hn, hg⟩, fun h => ?_⟩
   obtain ⟨i7, h7, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
   have e2 := Result.ok_injective h2
   simp only [Prod.mk.injEq] at e2
@@ -187,7 +187,7 @@ theorem coh_end_st (R : Reads) {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
   have c := chain_resolveEnd (lits := lits) R hres
   have c1 := c.2.2 faA nn hP coh
   refine ⟨c1, ?_, BeamcProofs.CertCheck.Coh.step_trans _ _ _ c.1 ss.1⟩
-  rcases er.read with ⟨rfl, rfl⟩ | hg
+  rcases er.read with ⟨-, rfl, rfl⟩ | ⟨-, hg⟩
   · exact c1
   refine BeamcProofs.CertCheck.ApplyGcMem.cohAtP_sstep hP R ss c1 fa ?_
   rcases (BeamcProofs.CertCheck.RegFile.reg_get_spec c1.1.1 hg).2 with ⟨rfl, -, -⟩ | ⟨hf, -, -, -⟩

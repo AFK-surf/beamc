@@ -12,8 +12,8 @@ for a slot / ctx word), and accepts only when they are the **same node**.
 This file reads off an accepted `end_loc`:
 * `end_loc_run`: the wanted node is not `NONE`, and the location's read returned that node
   (`EndRead`);
-* `want_val_sound`: for a `Val(Val u)` meaning, the wanted word represents the value of src value
-  `u` (its register under `EnvDenote`), in the last epoch through `vword` (`ExitWords.vword_sound`,
+* `want_val_sound`: for a `Val(Val u)` meaning, the wanted word represents the value `src_val`'s node of
+  `u` denotes, in the last epoch through `vword` (`ExitWords.vword_sound`,
   hence `W-ALLOC-SOUND`), in an earlier one through `wexpand` (`WexpandSoundThm`);
 * `want_entry_run`: an `EntryWord reg` meaning wants the interned `Csr reg` node.
 
@@ -108,8 +108,8 @@ theorem end_loc_run {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Op
           cases Result.ok_injective hm
           exact .inr ⟨rfl, a, wd, ar3, hl, hg⟩
 
-/-- **The wanted word of a `Val(Val u)` meaning represents `u`'s value** (its register under
-`EnvDenote`), in any view `hv` above the epoch's view. -/
+/-- **The wanted word of a `Val(Val u)` meaning represents `u`'s value** `vx`, the value `src_val`'s node
+denotes (`sv`), in any view `hv` above the epoch's view. -/
 theorem want_val_sound {Side : SideT} (wsound : WexpandSoundThm Side)
     {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     {ar ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
@@ -118,13 +118,15 @@ theorem want_val_sound {Side : SideT} (wsound : WexpandSoundThm Side)
       ok (w, ar1, work1))
     (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr ar1 ar') (nov : ar'.overflow = false)
     (bd : (absArena ar').length < NONE)
-    {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
-    (env : EnvDenote (absArena ar) V f entry ps regs pos) (dom : DefDominates f u pos)
+    {vx : Option BeamcProofs.Spec.FullVal}
+    (sv : ∀ arA vn, certcheck_mach.path_check.src_val ar f ps u = ok (vn, arA) → arA.overflow = false →
+      (absArena arA).length < NONE → vn.val ≠ NONE →
+      vn.val < (absArena arA).length ∧ denote (absArena arA) V vn.val = vx)
     {Ew : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar') Ew ρ) (hep : Ew.epoch = ep.val)
     (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits)
     {hv : HeapView} (vle : Ew.view.Le hv) (asound : AllocWordSound V Ew ps ρ ar' hv)
     (ws : WSide Side f V Ew ρ ar' ps ep) :
-    ∀ x, regs (slot entry u) = some x → LaneRepr hv (valLane x) (ρ w.val) x := by
+    ∀ x, vx = some x → LaneRepr hv (valLane x) (ρ w.val) x := by
   unfold certcheck_mach.path_check.want_word at h
   dsimp only at h
   obtain ⟨⟨arA, vn⟩, hv0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -145,7 +147,7 @@ theorem want_val_sound {Side : SideT} (wsound : WexpandSoundThm Side)
     have bdA : (absArena arA).length < NONE := Nat.lt_of_le_of_lt preA.length_le bd
     have vne' : vn.val ≠ NONE := fun e =>
       vne (UScalar.eq_of_val_eq (by rw [e, BeamcProofs.SsaSym.Ext.none_val]))
-    obtain ⟨-, inA, den⟩ := src_val_sound hs novA bdA env dom vne'
+    obtain ⟨inA, den⟩ := sv _ _ hs novA bdA vne'
     intro x hx
     have dx : denote (absArena ar') V vn.val = some x := by
       rw [denote_prefix V preA vn.val inA, den, hx]
