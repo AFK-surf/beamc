@@ -23,7 +23,7 @@ open BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
 open BeamcProofs.Top
 open BeamcProofs.Ssa (bind_eq_ok)
 
-variable {World : Type}
+variable {World : Type} {funIndex : Option CoreToFullSsa.FunIndexTable}
 
 open private extended_guard_dispatch_fields extendGuard readGuardArg readGuardAtom
   from BeamcProofs.Sim.BeamToSsa.LiftLiteral
@@ -115,7 +115,7 @@ arity is `n` (it fits `u32`, `arityFits`) and its tag is the module atom's globa
 theorem is_tagged_tuple_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
@@ -217,7 +217,7 @@ theorem is_tagged_tuple_site {runtime : Runtime World} {source : LiftGuard.Sourc
   have condType : site.fn.val_types.val[cond.val]? = some .Bool :=
     LiftMixed.types_kept_of_prefix typesKept cond .Bool (by rw [afterTypes, condNum]; simp)
   have lowers : ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
-      (CoreToFullSsa.programLink core none) = some body →
+      (CoreToFullSsa.programLink core funIndex) = some body →
       body = .primitive (.test (.typeTest (.taggedTuple n.val tag)) false)
         [CoreToFullSsa.operand site.entry.params.val subject] [CoreToFullSsa.slot site.entry.params.val cond] none := by
     intro body lowered
