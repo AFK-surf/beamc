@@ -20,9 +20,9 @@ collection did there:
 * `savedKeep_of_row`: `SavedKeep` across a collecting row: a callee-saved register that is no root
   of this frame's row and holds a GC-stable word is no machine root, so the row keeps it. It needs
   **CSR-HOMES-HELD** (`CsrHomesHeld`): a register that is the home of its CSR holds `Csr(r)`.
-  The checker does not enforce this yet: a callee-saved register the function never saves, read
-  before a collection, gets a `Fresh` node, which is GC-stable and is kept, while the collector may
-  move the register. The check `csr_homes_ok` before each collection gives it (V1b, #1933);
+  Without it a callee-saved register the function never saves, read before a collection, gets a
+  `Fresh` node, which is GC-stable and is kept, while the collector may move the register. The
+  checker's `csr_homes_ok` before each collection gives it (V1b, #1933);
 * `savedKeep_of_keep`: the same across a row that does not collect (no premise on the homes).
 
 That a CSR which is no root of the caller keeps its entry word is not needed here; it is
@@ -100,8 +100,8 @@ theorem homesAt_nosave {arch : Arch} {P : Prog} {s : State W} (en : Bool) {Zn : 
     exact absurd (Result.ok_injective hr).symm hne
 
 /-- **CSR-HOMES-HELD**, the register half (what `SavedKeep` reads): a bound callee-saved register
-that is the home of its CSR holds the entry word `Csr(r)`. The producer's functions satisfy it; the
-checker does not enforce it until `csr_homes_ok` lands. -/
+that is the home of its CSR holds the entry word `Csr(r)`. The checker's `csr_homes_ok` enforces it
+before each collection. -/
 def CsrHomesHeld (arch : Arch) (ar1 : Arena) (st1 : Coh.MState) (en : Bool) : Prop :=
   ∀ e ∈ st1.regs.val, e.1.val ∈ arch.csrs → HomeNone st1 e.1 en →
     ∃ k, (wArena ar1)[e.2.val]? = some (.Csr k)
