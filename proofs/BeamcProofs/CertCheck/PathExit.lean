@@ -77,6 +77,80 @@ theorem src_sync_fr {X : CutCtx World} {pi ci : Std.Usize} {arS0 arS arE : Beamc
   · exact row_fr rest last nb (arS, psS, wS, kk, none) b rfl hbk
       (.inr ⟨sb, bu, fr, ⟨rfl, hbk, hbu, hsb, ⟨arm, harm, hfr⟩, chR, rfl⟩⟩)
 
+/-- Each node denotes, if anything, a value of its operand's type. -/
+def NodesTyped (f : BeamcCore.Opt.ssa.SsaFunction) (Es : Env) (A : BeamcProofs.SsaSym.Arena)
+    (us : List BeamcCore.Opt.ssa.ValId) (ss : List Nat) : Prop :=
+  List.Forall₂ (fun u s => ∀ t v, BeamcProofs.SsaSym.TyIs f u t → BeamcProofs.SsaSym.denote A Es s = some v →
+    BeamcProofs.SsaSym.LaneValue t v) us ss
+
+/-- **What the exit's nodes are**: the terminator the walk ended at is the `Return`, the direct `TailCall` or the
+`Unreachable` that `ts` says, and each operand's node denotes a value of the operand's type. -/
+def ExitTyped (f : BeamcCore.Opt.ssa.SsaFunction) (Es : Env) (A : BeamcProofs.SsaSym.Arena)
+    (ts : ssa_sym.ssa.TermSym) : Prop :=
+  ∃ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock), f.blocks.val[b]? = some sb ∧
+    ((∃ us ss, sb.term = .Return us ∧ ts = .Return ss ∧ NodesTyped f Es A us.val (ss.val.map (·.val))) ∨
+      (∃ c us ss, sb.term = .TailCallDirect c us ∧ ts = .TailCall c ss ∧
+        NodesTyped f Es A us.val (ss.val.map (·.val))) ∨
+      sb.term = .Unreachable ∧ ts = .Unreachable)
+
+theorem valTypeCode_inj {t t' : BeamcCore.Opt.ssa.ValType}
+    (h : BeamcProofs.SsaSym.valTypeCode t = BeamcProofs.SsaSym.valTypeCode t') : t = t' := by
+  cases t <;> cases t' <;> first | rfl | exact absurd h (by decide)
+
+/-- An accepted `Exit`'s nodes are typed (`syms_lanes`, `denote_laneValue`). -/
+theorem exitTyped_of {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize}
+    {arm : Std.U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64}
+    {ts : ssa_sym.ssa.TermSym} {Es : Env} {blk : BeamcCore.Opt.ssa.SsaBlock} (hb : f.blocks.val[b.val]? = some blk)
+    (term : certcheck_mach.path_check.src_term ar f px ps b arm w = ok (.Exit ts, ar', ps', w'))
+    {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
+    (env : BeamcProofs.SsaSym.Ext.EnvDenote (absArena ar) Es f entry ps regs pos)
+    (bound : (absArena ar').length < NONE) (nbif : ∀ m fn a, blk.term ≠ .TailCallBif m fn a) (envT : EnvTyped f Es)
+    (tyA : BeamcProofs.SsaSym.TypedOps f (absArena ar')) : ExitTyped f Es (absArena ar') ts := by
+  obtain ⟨uses, ops, hu, hs, nov1, hn, hts, -, hsh⟩ := BeamcProofs.SsaSym.Ext.src_term_exit term hb nbif
+  have hrt := BeamcProofs.SsaSym.Ext.exit_shape hts hsh
+  have huses := BeamcProofs.SsaSym.Ext.term_uses_rt hrt hu
+  obtain ⟨-, hlen, lanes⟩ := BeamcProofs.SsaSym.Ext.syms_lanes hs nov1 bound hn
+    (fun v j hv ne => (env.1 v j hv ne).1) env.2.2.2
+    (fun ins d n hr => BeamcProofs.SsaSym.Ext.dstSafe f ins [] d _ (.inl (BeamcProofs.SsaSym.Ext.const_recipe hr [])))
+  have ed : (alloc.vec.Vec.deref uses).val = uses.val := by simp [alloc.vec.Vec.deref]
+  have eo : (alloc.vec.Vec.deref ops).val = ops.val := by simp [alloc.vec.Vec.deref]
+  rw [ed, huses] at hlen lanes
+  have teq := BeamcProofs.SsaSym.Ext.term_sym_eq hts
+  rw [eo] at teq
+  have typed : ∀ us : List BeamcCore.Opt.ssa.ValId, BeamcProofs.SsaSym.termOperands blk.term = us →
+      NodesTyped f Es (absArena ar') us (BeamcProofs.SsaSym.take (ops.val.map (·.val)) 0 us.length) := by
+    rintro us rfl
+    unfold NodesTyped BeamcProofs.SsaSym.take
+    rw [List.forall₂_iff_get]
+    refine ⟨by simp, fun j h1 h2 t v ht hv => ?_⟩
+    simp only [List.get_eq_getElem, List.getElem_map, List.getElem_range, Nat.zero_add] at ht hv
+    have hl := lanes j _ (List.getElem?_eq_getElem h1)
+    unfold BeamcProofs.SsaSym.TyIs at ht
+    unfold BeamcProofs.SsaSym.valType at hl
+    rw [ht] at hl
+    cases hln : BeamcProofs.SsaSym.laneOf f (absArena ar') (BeamcProofs.SsaSym.arg (ops.val.map (·.val)) j) with
+    | none => rw [hln] at hl; simp at hl
+    | some t' =>
+      rw [hln] at hl
+      obtain rfl := valTypeCode_inj (by simpa using hl)
+      exact BeamcProofs.SsaSym.denote_laneValue envT tyA _ _ _ hln hv
+  refine ⟨b.val, blk, hb, ?_⟩
+  rcases hrt with ⟨us, h⟩ | ⟨c, us, h⟩ | h <;> rw [h] at teq typed
+  · have ty := typed us.val rfl
+    simp only [BeamcProofs.SsaSym.termSym] at teq
+    cases ts <;> simp only [absTermSym, reduceCtorEq, BeamcProofs.SsaSym.TermSym.ret.injEq] at teq
+    rename_i ss
+    exact .inl ⟨us, ss, h, rfl, by rw [teq]; exact ty⟩
+  · have ty := typed us.val rfl
+    simp only [BeamcProofs.SsaSym.termSym] at teq
+    cases ts <;> simp only [absTermSym, reduceCtorEq, BeamcProofs.SsaSym.TermSym.tailCall.injEq] at teq
+    rename_i c' ss
+    obtain rfl : c' = c := UScalar.eq_of_val_eq teq.1
+    exact .inr (.inl ⟨c', us, ss, h, rfl, by rw [teq.2]; exact ty⟩)
+  · simp only [BeamcProofs.SsaSym.termSym] at teq
+    cases ts <;> simp only [absTermSym, reduceCtorEq] at teq
+    exact .inr (.inr ⟨h, rfl⟩)
+
 /-- **The source at the exit of an accepted path.** `ps1` is the src walk's state at its end, whose words `exit_ok`
 reads. -/
 theorem src_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci : Std.Usize}
@@ -117,7 +191,8 @@ theorem src_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
       Fr arT arE ∧ ArOK arE ∧
       FullSsa.step X.runtime X.code σ1 = FullSsa.execTerm X.runtime X.code σ1 t ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1 ∧
-      BeamcProofs.SsaSym.TermSound X.runtime X.code σ1 X.f X.base X.entry (absArena arT) Es (absTermSym ts) t := by
+      BeamcProofs.SsaSym.TermSound X.runtime X.code σ1 X.f X.base X.entry (absArena arT) Es (absTermSym ts) t ∧
+      ExitTyped X.f Es (absArena arT) ts := by
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
     ⟨link, vin⟩, -, eps, reach, safe⟩ | hleft
   swap
@@ -144,10 +219,12 @@ theorem src_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   have frS := src_sync_fr sy hwalk (fun _ h => by cases h)
   obtain ⟨linkE, vinE⟩ := ValLinkV.grow
     (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 (by have := finE.2.1; omega))) vin link
+  have tyT : BeamcProofs.SsaSym.TypedOps X.f (absArena arT) :=
+    (PathGrows.endFacts_down frT (end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk)).2.2.1
   refine ⟨Es, arT, σ1, tr, t, envT, hlit, hnames, linkE, vinE, st1, er1, pk1, frT, finE, ?_, at1.safe,
     BeamcProofs.SsaSym.Ext.src_exit_rows X.runtime X.code X.names rows hsb low hterm env1
       (finZ.2.2 _ (List.prefix_refl _)).2.1 (by have := finT.2.1; omega)
-      S.pterm reach1 nbif⟩
+      S.pterm reach1 nbif, exitTyped_of hsb hterm env1 (by have := finT.2.1; omega) nbif envT tyT⟩
   exact BeamcProofs.SsaSym.Ext.step_at (by rw [at1.md, at1.pc, hk]; exact row)
 
 theorem forall₂_denoteAll {ar : BeamcProofs.SsaSym.Arena} {E : Env} : ∀ {l : List Nat} {vals : List FullVal},

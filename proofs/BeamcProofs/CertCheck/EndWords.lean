@@ -242,6 +242,21 @@ structure EndVal (X : CutCtx World) (Es : Env) (hv : BeamcProofs.Sim.HeapView) (
   mem : ∃ M, ma psE.epoch.val = some M ∧ RT.mem = applyWrites ρ M psE.mem.val
   asound : AllocWordSound Es E psE ρ arF hv
 
+/-- **The coherence the end checks' valuation extends**: at the src walk's start `(arS0, st4)`, under a pinned
+environment `P`, with the same words on that arena's nodes. The registers' own words are read there
+(`RetWords.locs_reg`). -/
+def EndCoh (P : WEnv → Prop) (RT : Reads) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (st4 : certcheck_mach.MState)
+    (ρ : Nat → BitVec 64) : Prop :=
+  ∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (E0 : WEnv) (ρ0 : Nat → BitVec 64)
+    (φ0 : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState),
+    P E0 ∧ BeamcProofs.CertCheck.Coh.Coh Zn RT arS0 st4 E0 ρ0 φ0 ∧ ∀ x, x < arS0.nodes.val.length → ρ x = ρ0 x
+
+theorem EndCoh.mono {P Q : WEnv → Prop} {RT : Reads} {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st4 : certcheck_mach.MState} {ρ : Nat → BitVec 64} (h : EndCoh P RT arS0 st4 ρ) (hPQ : ∀ E, P E → Q E) :
+    EndCoh Q RT arS0 st4 ρ := by
+  obtain ⟨Zn, E0, ρ0, φ0, hP, hc, ho⟩ := h
+  exact ⟨Zn, E0, ρ0, φ0, hPQ _ hP, hc, ho⟩
+
 /-- **The end checks' valuation.** `coh` is the walk's coherence at the src walk's start (`coh_end_st`). Of the
 machine it asks that the heap view reads memory from `yl` up to the heap register (`stab`) and that the register is
 word aligned (`al8`); of the walk's state, where the heap register is (`HeapRegFrom`) and the epoch's allocation zone
@@ -269,7 +284,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     (al8 : X.abi.heap_reg ≠ ssa_sym.sym.NONE → (RT.reg X.abi.heap_reg.val).toNat % 8 = 0)
     (stab : X.abi.heap_reg ≠ ssa_sym.sym.NONE → ∀ a, yl ≤ a → a + 8 ≤ (RT.reg X.abi.heap_reg.val).toNat →
       hv.stable a = BeamcProofs.Sim.Memory.words RT.mem a) :
-    ∃ E ρ, EndVal X Es hv RT ma npin entryCsr st4 arF psE E ρ := by
+    ∃ E ρ, EndVal X Es hv RT ma npin entryCsr st4 arF psE E ρ ∧ EndCoh P RT arS0 st4 ρ := by
   have hs := er.step.1
   have hl : Log psE = Log psT := (congrArg Prod.fst held).trans hlog
   simp only [Held, Prod.mk.injEq] at held
@@ -313,8 +328,8 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
   obtain ⟨M, hM, hMr⟩ := hc.hm.mem
   have hMe : ma psE.epoch.val = some M := by rw [ep, ← e4, ← ema]; exact hM
   have hMr' : RT.mem = applyWrites ρ' M psE.mem.val := hMr.trans (memw M).symm
-  refine ⟨E', ρ', pv', hepE', vs, ltE, vle', ws, regs, fun k => csr' _ _ (csrE E hP k),
-    fun x w h => ?_, ⟨M, hMe, hMr'⟩, ?_⟩
+  refine ⟨E', ρ', ⟨pv', hepE', vs, ltE, vle', ws, regs, fun k => csr' _ _ (csrE E hP k),
+    fun x w h => ?_, ⟨M, hMe, hMr'⟩, ?_⟩, Zn, E, ρ, φ, hP, hc, old⟩
   · obtain ⟨h1, h2⟩ := pn x w h
     rw [old x h1]; exact h2
   intro a a1 v w work work1 run ne fr x hx

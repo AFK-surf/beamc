@@ -45,6 +45,9 @@ theorem seen_reg {X : CutCtx World} {W : SegCalls} {ci : Std.Usize} {σ : BeamcP
   · exact Function.update_of_ne ne _ _
   · rfl
 
+/-- The environment's stack and context words are the activation's (`EntryPin`). -/
+def AtEntry (pin : EntryPin) (E : WEnv) : Prop := E.ctx = pin.ctx ∧ E.spEntry = pin.sp
+
 /-- **The end checks' valuation at the walk invariant.** `arF` is any arena the end check of the accepted path ended
 in, `fo` what the src walk returned (an exit or a raise). -/
 theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize}
@@ -76,7 +79,8 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) :
     ∃ st4 E ρ, EndRead X.abi.heap_reg ar st arS0 st4 psS0 ∧
       EndVal X Es (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (Reads.ofState (seen X W ci σt y).m) ma npin
-        entryCsr st4 arF psE E ρ := by
+        entryCsr st4 arF psE E ρ ∧
+      EndCoh (AtEntry pin) (Reads.ofState (seen X W ci σt y).m) arS0 st4 ρ := by
   obtain ⟨st4, er, hepS, hmem, preY, nn⟩ := src_end_st R gcG ht hs hpc hsg hi
   obtain ⟨hlog, -, -, -⟩ := end_epochs R ht hs hpc hsg hi
   have g0 : Fr arS0 arF := (PathGrows.gt_src_walk _ hwalk).trans g
@@ -103,7 +107,7 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     obtain ⟨-, h4, h5⟩ := h3 a w hz
     exact ⟨h1.trans h4, lt_of_le_of_lt h5 (BitVec.isLt _)⟩
   have linkF := (ValLinkV.grow preE vin link).1
-  obtain ⟨E, ρ, ev⟩ := end_val er hepS hmem hlog (src_walk_held hwalk nb) coh4 fa0 pre0 fF lin
+  obtain ⟨E, ρ, ev, ec⟩ := end_val er hepS hmem hlog (src_walk_held hwalk nb) coh4 fa0 pre0 fF lin
     BeamcProofs.CertCheck.BootShape.termLane side aliveLt (fun E h k => congrFun h.1.1.1 k) envT hnames.2
     (fun j t v hj h => linkF j t v (lt_of_lt_of_le hj pre0.length_le) h) hH hA hhr
     (fun hn => by rw [hreg' hn]; exact al8)
@@ -113,7 +117,7 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
       rw [if_pos ⟨h1, h2⟩]
       show _ = BeamcProofs.Sim.Memory.words (seen X W ci σt y).m.mem a
       rw [seen_mem])
-  exact ⟨st4, E, ρ, er, ev⟩
+  exact ⟨st4, E, ρ, er, ev, ec.mono fun E h => ⟨h.1.1.2.2, h.1.1.2.1⟩⟩
 
 /-- **An accepted path's exit.** The source runs with no observable event to its exiting terminator, and the words
 `exit_ok` compared are the values its nodes denote there. -/
@@ -152,21 +156,23 @@ theorem path_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi c
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1 ∧
       Fr arT arE ∧ ArOK arE ∧ absArena arE <+: absArena arF ∧
       BeamcProofs.SsaSym.TermSound X.runtime X.code σ1 X.f X.base X.entry (absArena arT) Es (absTermSym ts) t ∧
+      ExitTyped X.f Es (absArena arT) ts ∧
       EndRead X.abi.heap_reg ar st arS0 st4 psS0 ∧
       EndVal X Es (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (Reads.ofState (seen X W ci σt y).m) (ma pi)
         npin entryCsr st4 arF psE E ρ ∧
+      EndCoh (AtEntry pin) (Reads.ofState (seen X W ci σt y).m) arS0 st4 ρ ∧
       ExitMatch Es arF ρ (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) ts e := by
   obtain ⟨Zn, vn, npin, coh, zin, -, -, ⟨-, al⟩, src, -⟩ := hb
-  obtain ⟨Es, arT, σ1, tr, t, envT, hlit, hnames, link, vin, st1, er1, pk1, frT, finE, hstep, safe, sound⟩ :=
+  obtain ⟨Es, arT, σ1, tr, t, envT, hlit, hnames, link, vin, st1, er1, pk1, frT, finE, hstep, safe, sound, ety⟩ :=
     src_exit R gcG hA ht hpc hsg hi coh al src nl fa lk lf BeamcProofs.CertCheck.BootShape.termLane stat hs hpx hwalk
   have g : Fr arE arF := PathGrows.gt_exit_ok _ hex
   have bdF : (absArena arF).length < BeamcProofs.SsaSym.NONE := by
     simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
     have := fF.2.1; omega
-  obtain ⟨st4, E, ρ, er, ev⟩ := path_val R gcG ht hpc hsg hi coh zin al lk lf hs hwalk (fun _ h => by cases h) g fF
+  obtain ⟨st4, E, ρ, er, ev, ec⟩ := path_val R gcG ht hpc hsg hi coh zin al lk lf hs hwalk (fun _ h => by cases h) g fF
     lin envT hlit hnames link vin hreg hret al8
   exact ⟨npin, Es, arT, σ1, tr, t, st4, E, ρ, envT, st1, er1, pk1, hstep, safe, frT, finE, g.2 fF.1.2.2.1 bdF, sound,
-    er, ev, exit_ok_sound BeamcProofs.RouteB.Cut.Wexpand.wexpandSoundThm hex fF.1.2.2.1 bdF ev.pv ev.hep ev.vsem
-      ev.lt ev.vle ev.asound ev.ws⟩
+    ety, er, ev, ec, exit_ok_sound BeamcProofs.RouteB.Cut.Wexpand.wexpandSoundThm hex fF.1.2.2.1 bdF ev.pv ev.hep
+      ev.vsem ev.lt ev.vle ev.asound ev.ws⟩
 
 end BeamcProofs.CertCheck.CutWalk
