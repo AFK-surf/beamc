@@ -101,7 +101,7 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       (wholeChecked P mabi R (StackR P mabi R row)).Contract (wc (.cut h (P.entry h))) σs' k' := by
   have F := fn g hg
   obtain ⟨pi, ci, ar0, w0, t, y, psT, lits, ar, st, stp, e, a, cl, H⟩ :=
-    end_here F T tr segs hI hno hp hx (.inr (.inl hk))
+    end_here F T tr segs hI hp hx (.inr (.inl hk))
   rw [hk] at H
   have en := F.ends ci H.hs
   obtain ⟨f, hf⟩ := op_tail (T.inv ci H.hs) en H.step H.isEnd H.call H.kind
@@ -113,8 +113,8 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   obtain ⟨e1, e2, -, e4, e5, e6⟩ := Sh g hg
   have hfn : (R.T.st k.1).func = g := H.pos.1.trans e6
   obtain ⟨σ1, tr1, tm, us, args, vs, ps, run, er, pk, md, hstep, safe, low, hca, hread, hps, hrets, hlen, hle, repr,
-    hcsr⟩ := BeamcProofs.CertCheck.TailVals.tail_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs H.iter H.body H.none H.facts
-    H.run lk lf S.stat S.heap S.ret (by rw [e1]; exact al8) (T.inv ci H.hs) en no
+    hcsr⟩ := BeamcProofs.CertCheck.TailVals.tail_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs H.iter H.body (H.none hno)
+    H.facts H.run lk lf S.stat S.heap S.ret (by rw [e1]; exact al8) (T.inv ci H.hs) en no
     (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call hf S.wf (by rw [e1]; exact A.csrs)
   rw [e1, e2] at repr
   rw [e1] at hcsr

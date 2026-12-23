@@ -318,13 +318,19 @@ def LeftWord (hv : BeamcProofs.Sim.HeapView) (npin : Nat → Option (BitVec 64))
     Prop :=
   ∃ w, npin r.val = some w ∧ BeamcProofs.Sim.LaneRepr hv .Term w v
 
-/-- **The src side after a barrier paired with a `TailCallBif`** (SRC-TAIL-LEFT): the walk is at its exit `Return r`,
-every barrier pair consumed, and the source waits at that `TailCallBif`, whose step returns `r`'s value `v`
-(`SrcGone`); the target still has its frame exit and return to run. A tail call's result has no SSA value, so `r` is a
-`Fresh` node, without a meaning in `Es` (`SrcFreshNone`); that its word represents `v` is `rv` (`LeftWord`), known
-while the epoch `eo` that the barrier opened lasts (a later collection may move the value; `r` is not alive after it,
-so the checker no longer accepts it). -/
-def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi : Std.Usize)
+/-- Node `r` is in the alive table of epoch `ep` (WORD-ALIVE): only then does a word rule read it. -/
+def AliveNode (ps : certcheck_mach.path_check.P) (ep : Nat) (r : Std.U32) : Prop :=
+  ∃ (e : Std.U32) (alv : alloc.vec.Vec Std.U32), e.val = ep ∧
+    certcheck_mach.path_check.alive_at ps e = ok alv ∧ r ∈ alv.val
+
+/-- **The src side after a barrier paired with a `TailCallBif`** (SRC-TAIL-LEFT): the walk is at its exit `Return r`
+(the accepted src walk's own end: `src_walk`'s answer and arena), every barrier pair consumed, and the source waits at
+that `TailCallBif`, whose step returns `r`'s value `v` (`SrcGone`); the target still has its frame exit and return to
+run. A tail call's result has no SSA value, so `r` is a `Fresh` node, without a meaning in `Es` (`SrcFreshNone`); that
+its word represents `v` is `rv` (`LeftWord`), known while `r` is alive: a barrier that does not collect keeps it, and
+after a collection (which may move the value) no `Fresh` node is alive (`gc_fresh_dead`), so the checker no longer
+accepts it. -/
+def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
     (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64)
     (psT : certcheck_mach.path_check.P)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (pw : BeamcProofs.CertCheck.PendPin.Rets)
@@ -343,11 +349,14 @@ def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi : Std.Usize)
     BeamcProofs.RouteB.Cut.Word.ArOK arS ∧ arS0.nodes.val <+: arS.nodes.val ∧
     BeamcProofs.SsaSym.Ext.Log psS = BeamcProofs.SsaSym.Ext.Log psS0 ∧
     BeamcProofs.SsaSym.TypedOps X.f (absArena arS) ∧
-    (∃ k, arS.nodes.val[r.val]? = some (.Fresh k)) ∧ (∃ eo, eo ≤ ep ∧ (ep = eo → rv r v)) ∧ SrcGone X σs v ∧
+    (∃ k, arS.nodes.val[r.val]? = some (.Fresh k)) ∧ (AliveNode psT ep r → rv r v) ∧ SrcGone X σs v ∧
     EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ (ValLinkV arS arS vn Es ∧ VnIn arS vn) ∧
     BeamcProofs.CertCheck.PendPin.PendVal pw arS psT vn Es ∧
     BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
-    BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs
+    BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧ X.SrcNames Es ∧
+    ∀ (hpc : pi.val < X.cert.cut.paths.val.length) fo arE psE wE,
+      certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]
+        psS0 wS0 = ok (fo, arE, psE, wE) → fo = .Exit (.Return rs) ∧ arE = arS
 
 /-- **The src side of `Inv`** for path `pi`'s run from `(ar0, w0)` whose tgt walk recorded the barrier pairs of `psT`,
 the tgt valuation `Ew`: the src walk is at the row boundary after those pairs, its environment denotes `σs`'s
@@ -372,7 +381,7 @@ abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usi
       BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs) ∨
-    SrcLeft X c σs pi arS0 psS0 wS0 psT vn pw ep rv
+    SrcLeft X c σs pi ci arS0 psS0 wS0 psT vn pw ep rv
 
 /-- `SrcPart` for a weaker reading of the left result's word. -/
 theorem SrcPart.mono_rv {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : Std.Usize}
@@ -385,7 +394,7 @@ theorem SrcPart.mono_rv {X : CutCtx World} {c : Nat} {σs : State World} {pi ci 
     g5, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩
   · exact .inl h
   · exact .inr ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, v, g1, g2, g3, g4, g5, g6, g7, g8, g9,
-      g10, g11, g12, g13.imp fun _ h => ⟨h.1, fun e => le r v (h.2 e)⟩, g14⟩
+      g10, g11, g12, fun a => le r v (g13 a), g14⟩
 
 /-- **What the walk knows of its epoch's heap view** `v` at the state `(ar, st)` (ZONE-ALLOC (2), BRANCH-FACTS):
 the heap zone has every word `v` reads, so every word of an object a term named when the epoch opened

@@ -245,7 +245,7 @@ theorem left_ahead {c n : Nat} (hA : Accepted X pi ci ar0 w0) {arS0 arS : BeamcC
 theorem SrcLeft.leftAt {c : Nat} {σs : State World} {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {psS0 psT : certcheck_mach.path_check.P} {wS0 : Std.U64} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     {pw : Rets} {ep : Nat} {rv : Std.U32 → FullVal → Prop} (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
-    (h : SrcLeft X c σs pi arS0 psS0 wS0 psT vn pw ep rv) : LeftAt X c pi ci ar0 w0 psT.bars.val.length := by
+    (h : SrcLeft X c σs pi ci arS0 psS0 wS0 psT vn pw ep rv) : LeftAt X c pi ci ar0 w0 psT.bars.val.length := by
   obtain ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, v, hsb, ⟨sy, ⟨m, fn, args, hbif⟩, hne⟩, hst, -,
     hn, -⟩ := h
   obtain ⟨_, _, _, _, hpb, -⟩ := src_term_bif hst hsb hbif
@@ -258,7 +258,7 @@ theorem srcPart_left {c : Nat} {σs : State World} {psT : certcheck_mach.path_ch
     (hA : Accepted X pi ci ar0 w0) (L : LeftAt X c pi ci ar0 w0 psT.bars.val.length)
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) :
-    SrcLeft X c σs pi arS0 psS0 wS0 psT vn pw ep rv := by
+    SrcLeft X c σs pi ci arS0 psS0 wS0 psT vn pw ep rv := by
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, -⟩ | h
   · have := left_ahead hA hs sy L
     omega
@@ -269,7 +269,7 @@ theorem srcPart_noLeft {c : Nat} {σs : State World} {psT : certcheck_mach.path_
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {ep : Nat} {rv : Std.U32 → FullVal → Prop}
     (nl : ¬ LeftAt X c pi ci ar0 w0 psT.bars.val.length)
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
-    (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) : ¬ SrcLeft X c σs pi arS0 psS0 wS0 psT vn pw ep rv :=
+    (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) : ¬ SrcLeft X c σs pi ci arS0 psS0 wS0 psT vn pw ep rv :=
   fun h => nl (h.leftAt hs)
 
 /-! ## At an index of a piece -/

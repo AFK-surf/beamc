@@ -149,15 +149,15 @@ theorem walk_exit_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.c
     (hbif : sb.term = .TailCallBif m fn args) {arm : Std.U32} {ts : ssa_sym.ssa.TermSym}
     {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps1 : certcheck_mach.path_check.P} {w' : Std.U64}
     (hst : certcheck_mach.path_check.src_term z.1 f px z.2.1 bu arm z.2.2.1 = ok (.Exit ts, ar', ps1, w')) :
-    xe.1 = ar' ∧ xe.2.1.next_bar = ps1.next_bar ∧ xe.2.1.bars = ps1.bars := by
+    xe.1 = ar' ∧ xe.2.1.next_bar = ps1.next_bar ∧ xe.2.1.bars = ps1.bars ∧ xe.2.2.2.1 = .Exit ts := by
   have hsb : f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
-  obtain ⟨arm', ts', _, _, _, ht, e1, e2, e3, -⟩ := walk_end_tail ch last nb h2 hk hbif
+  obtain ⟨arm', ts', _, _, _, ht, e1, e2, e3, e4⟩ := walk_end_tail ch last nb h2 hk hbif
   obtain rfl : arm' = arm := (term_bif_arm ht (fun e h => by cases h) hsb hbif).trans
     (term_bif_arm hst (fun e h => by cases h) hsb hbif).symm
   rw [hst] at ht
   simp only [Result.ok.injEq, Prod.mk.injEq] at ht
-  obtain ⟨-, rfl, rfl, -⟩ := ht
-  exact ⟨e1, e2, e3⟩
+  obtain ⟨rfl, rfl, rfl, -⟩ := ht
+  exact ⟨e1, e2, e3, e4⟩
 
 variable {X : CutCtx World} {pi : Std.Usize}
 
@@ -181,6 +181,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     {Es : Env} {pw : Rets} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (envT : EnvTyped X.f Es) (hlit : Es.literal = X.link.literal)
+    (hnames : X.SrcNames Es)
     -- the source at the terminator (`barrier_ready`)
     {hpx : pi.val < X.cert.paths.val.length}
     {x' : WSt} {b' : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
@@ -203,7 +204,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     -- the call's return
     (gone : ∃ v, SrcGone X σ' v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
       ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] → rv r v) :
-    SrcLeft X c σ' pi arS0 psS0 wS0 ps' vn pw st2.epoch.val rv := by
+    SrcLeft X c σ' pi ci arS0 psS0 wS0 ps' vn pw st2.epoch.val rv := by
   have hsb : X.f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
   have syZ : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 :=
     srcSync_row (hpc := hpc) (hpx := hpx) h1 h2
@@ -242,8 +243,8 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
   have finE := fin_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
   have endE := end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
   obtain ⟨biE, gE, chE, last⟩ := src_walk_trace hwalk nb hne
-  obtain ⟨e1, e2, e3⟩ := walk_exit_tail (rtg_to_last h1 chE last) last nb h2 hk hbif hst
-  simp only at e1 e2 e3
+  obtain ⟨e1, e2, e3, eo⟩ := walk_exit_tail (rtg_to_last h1 chE last) last nb h2 hk hbif hst
+  simp only at e1 e2 e3 eo
   subst e1
   have n01 : z.1.nodes.val <+: arE.nodes.val :=
     BeamcProofs.SsaSym.Ext.ext_prefix ((termFr _ _ _ _ _ _ _ _ _ _ _ hst).2 finE.1 (by have := finE.2.1; omega))
@@ -258,12 +259,17 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     obtain ⟨a, ha, hav⟩ := List.map_eq_singleton_iff.mp hts
     exact ⟨rs, rfl, by rw [ha, UScalar.eq_of_val_eq hav]⟩
   refine ⟨hpx, bu, sb, z.1, arE, z.2.1, ps1, arm, z.2.2.1, w', rs, r, Es, v, hsb, ?_, hst, hrs, by omega, ?_,
-    by omega, finE, preZ.trans n01, lg.trans logZ, typed1, fresh _ r hbar' hr, ⟨st2.epoch.val, le_rfl, fun _ =>
-      hrv _ r hbar' hr⟩, hgone, envT, hlit, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, safe⟩
+    by omega, finE, preZ.trans n01, lg.trans logZ, typed1, fresh _ r hbar' hr, fun _ =>
+      hrv _ r hbar' hr, hgone, envT, hlit, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, safe, hnames,
+    fun _ _ _ _ _ hw => ?_⟩
   · exact ⟨by rw [h2.hbu, ← hk]; exact syZ, ⟨m, fn, cargs, hbif⟩, fun _ => hne⟩
   · have e4 : ps1.next_bar.val = ps1.bars.val.length := by
       rw [← e2, hbarE, ← e3]; rfl
     omega
+  swap
+  · rw [hwalk] at hw
+    cases Result.ok_injective hw
+    exact ⟨eo, rfl⟩
   -- the epochs up to the barrier's
   intro s0 lit pol ep hle hlt
   simp only [Prod.mk.injEq] at lg

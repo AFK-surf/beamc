@@ -11,7 +11,7 @@ returns `x_regs[0]`. As `RetMach` for a `Ret`:
 * `tailRes_end`: a `CallFunc` whose step is an `End` is a tail resolver's, and the `End` its third step;
 * `step_xret`: the jump, with the return register's word `x_regs[0]`'s;
 * `xret_hop`: the macro step there is the jump alone (an op that ends the activation is followed by a boundary);
-* `xret_caller`, `xret_last`: the clause over these.
+* `xret_into`, `xret_out`: what the jump leaves; `xret_caller`, `xret_last`: the clause over these.
 
 Named premises: `hx`, the register holds `beamc_xret` (K2's `IndXret`, `RunStep`); `noEntry`, `beamc_xret` is no
 function entry (`StepStatic.xret`); and `RetMach`'s `back`.
@@ -141,6 +141,40 @@ structure AtXret (P : WProg World) (s : MachEv.State World) (r : U8) : Prop wher
   noEntry : P.prog.funcAt P.prog.xret = none
   noDense : P.prog.denseAt s.func s.m.pc = none
 
+/-- **A tail jump to `beamc_xret` into the caller** (`RetMach.ret_into`): it hands back `x_regs[0]`'s word. -/
+theorem xret_into {row : MachEv.AbiRow} (hr : CalleeRow row) (lay : SaveLayout P.arch) (fc : FrameCert P.arch P.prog)
+    (rk : RetKeeps P.arch) (rs : P.arch.spReg ≠ P.arch.retReg) (rh : P.arch.retReg ∉ P.arch.havoc)
+    {σt s' : MachEv.State World} {tr : Trace} {r : U8} (A : AtXret P σt r)
+    (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime σt tr s') {K : Kont World} {ks : List (Kont World)}
+    {σs : State World} (h : StackR P mabi R row (K :: ks) σs σt)
+    (csrBack : ∀ r ∈ P.arch.csrs,
+      MachEv.Loc.reg r ∉ MachEv.machRoots P.arch mabi P.prog K.call (K.call.m.pc + 1) 0 (fun _ => true) →
+        σt.m.regs r = K.call.m.regs r) :
+    tr = [] ∧ RetInto P mabi row K σt s' (MachEv.ctxWord mabi σt (.xReg 0)) := by
+  obtain ⟨rfl, h1⟩ := step_xret e A.op A.xret A.noEntry A.noDense
+  rcases h1 with ⟨f, rest, hfr, hfr', post⟩ | ⟨h0, -⟩
+  swap
+  · rw [top_frame h] at h0
+    cases h0
+  have hh := rk P.arch.heapReg (.inr (.inr rfl))
+  refine ⟨rfl, into_of (q := σt.m.pc) hr lay fc rk rs rfl (xret_off A.op) e h hfr hfr' post.2.2.2.1 post.2.2.1
+    ?_ ?_ csrBack⟩
+  · exact (post.2.1 _ hh.1 hh.2.1).trans (Function.update_of_ne hh.2.2 _ _)
+  · exact (post.2.1 _ rh rs.symm).trans (Function.update_self _ _ _)
+
+/-- **A tail jump to `beamc_xret` of the outermost function** (`RetMach.ret_out`) ends the run with `x_regs[0]`'s
+word. -/
+theorem xret_out {row : MachEv.AbiRow} {σt s' : MachEv.State World} {tr : Trace} {r : U8} (A : AtXret P σt r)
+    (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime σt tr s') {σs : State World}
+    (h : StackR P mabi R row [] σs σt) :
+    tr = [] ∧ s'.outcome = .returned (MachEv.ctxWord mabi σt (.xReg 0)) ∧ s'.frames = σt.frames ∧
+      MachEv.heapView P.arch P.prog s' = MachEv.heapView P.arch P.prog σt := by
+  obtain ⟨hev, h1⟩ := step_xret e A.op A.xret A.noEntry A.noDense
+  rcases h1 with ⟨f, rest, hfr, -⟩ | ⟨-, out⟩
+  · rw [no_frames h] at hfr
+    cases hfr
+  · exact ⟨hev, out⟩
+
 /-- **`StepW`'s `.ret` clause at a tail resolver's exit, where the function has a caller** (`RetMach.ret_caller`). -/
 theorem xret_caller (Sh : P.Shared) (hRB : R.B = B P R.T.st) {row : MachEv.AbiRow} (hr : CalleeRow row)
     (lay : SaveLayout P.arch) (fc : FrameCert P.arch P.prog) (rk : RetKeeps P.arch)
@@ -168,17 +202,7 @@ theorem xret_caller (Sh : P.Shared) (hRB : R.B = B P R.T.st) {row : MachEv.AbiRo
         (semW P mabi R).erase evs = (semW P mabi R).erase ev := by
   obtain ⟨hs, hcsr, ent⟩ := hs
   obtain ⟨rfl, rfl, e⟩ := xret_hop hRB hop he A.op
-  obtain ⟨hev, h1⟩ := step_xret e A.op A.xret A.noEntry A.noDense
-  rcases h1 with ⟨f, rest, hfr, hfr', post⟩ | ⟨h0, -⟩
-  swap
-  · rw [top_frame hs] at h0
-    cases h0
-  have hh := rk P.arch.heapReg (.inr (.inr rfl))
-  have m : RetInto P mabi row K (R.T.st k.1) (R.T.st (k.1 + 1)) (MachEv.ctxWord mabi (R.T.st k.1) (.xReg 0)) := by
-    refine into_of (q := (R.T.st k.1).m.pc) hr lay fc rk rs rfl (xret_off A.op) e hs hfr hfr' post.2.2.2.1 post.2.2.1
-      ?_ ?_ fun r hr hn => (csrs r hr).trans (hcsr r hr hn)
-    · exact (post.2.1 _ hh.1 hh.2.1).trans (Function.update_of_ne hh.2.2 _ _)
-    · exact (post.2.1 _ rh rs.symm).trans (Function.update_self _ _ _)
+  obtain ⟨hev, m⟩ := xret_into hr lay fc rk rs rh A e hs fun r hr hn => (csrs r hr).trans (hcsr r hr hn)
   obtain ⟨ret, np⟩ := back _ rfl
   exact RetArm.ret_return Sh hg nr tro hC segs TK sf trav ret np (by rw [hev]; rfl) hs ent hf run er pk step safe
     (by rw [m.view, m.ret]; exact hv) m.lims m.exit m.call (by rw [m.proc]; exact hs.1.2) (by rw [m.proc])
@@ -201,12 +225,8 @@ theorem xret_last (Sh : P.Shared) (hRB : R.B = B P R.T.st) {row : MachEv.AbiRow}
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents (ev : Trace) =
         BeamcProofs.Opt.FullPassSound.eraseInternalEvents (List.append evs (preOf P σs')) := by
   obtain ⟨rfl, rfl, e⟩ := xret_hop hRB hop he A.op
-  obtain ⟨hev, h1⟩ := step_xret e A.op A.xret A.noEntry A.noDense
-  have h0 := no_frames hs.1
-  rcases h1 with ⟨f, rest, hfr, -⟩ | ⟨-, out, fr, view⟩
-  · rw [h0] at hfr
-    cases hfr
-  · exact RetArm.ret_stop Sh hg (by rw [hev]; rfl) hs.1 hf run er pk step (by rw [view]; exact hv) out fr
+  obtain ⟨hev, out, fr, view⟩ := xret_out A e hs.1
+  exact RetArm.ret_stop Sh hg (by rw [hev]; rfl) hs.1 hf run er pk step (by rw [view]; exact hv) out fr
 
 end Clause
 

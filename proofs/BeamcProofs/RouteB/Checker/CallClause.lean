@@ -251,7 +251,8 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     exact h
   have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .CallFunc f n → False := fun h hn =>
     hn (h.symm.trans hf)
-  have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB (fun ci h => CS.fwd ci.val h) trav hop hI ep H.path hn H.call
+  have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB
+    (fun ci h => CS.fwd ci.val h) trav hop hI ep H.path hn H.call
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) fun h => by
       rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun
   obtain ⟨d, ab⟩ := absorb_direct hpos H.call hf H.direct

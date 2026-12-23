@@ -5,8 +5,8 @@ import BeamcProofs.RouteB.Checker.RetClause
 # `StepW`'s `.raise` clause, assembled (WHOLE-STEP; LV)
 
 At a `.raise` step the walk is at its path's `End` (`RetClause.end_here`) and the call that pushed it is a
-`CallRt Raise` (`EndKind.op_raise`). The source runs silently to its raise, whose class and reason the argument registers
-hold (`RaiseVals.raise_vals`); the machine unwinds to the first frame's propagation code (`RaiseArm.raise_clause`).
+`CallRt Raise` (`EndKind.op_raise`). The source runs silently to its raise, whose class and reason the argument
+registers hold (`RaiseVals.raise_vals`); the machine unwinds to the first frame's propagation code (`RaiseArm.raise_clause`).
 
 Named premises: `RetClause.ret_clause`'s; `RaiseSite`: the raise's row, the propagation block after it and the callers'
 return points at the machine's `CallRt Raise` (RAISE-PROP-CODE, SCOPE-LANDING-PENDING, R-RT-Raise, ABI table); `nh`: the
@@ -89,7 +89,7 @@ theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     RaiseTo P mabi R Stack σs k ev k' := by
   have F := fn g hg
   obtain ⟨pi, ci, ar0, w0, t, y, psT, lits, ar, st, stp, e, a, cl, H⟩ :=
-    end_here F T tr segs hI hno hp hx (.inr (.inr hk))
+    end_here F T tr segs hI hp hx (.inr (.inr hk))
   rw [hk] at H
   have en := F.ends ci H.hs
   obtain ⟨n, hr⟩ := op_raise (T.inv ci H.hs) en H.step H.isEnd H.call H.kind
@@ -100,8 +100,8 @@ theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
       rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun
   obtain ⟨e1, e2, -, -, -, -⟩ := Sh g hg
   obtain ⟨σ1, tr1, a1, a2, xc, cls, o, x, run, er, pk, row, read, h1, h2, hcls, hw, hx'⟩ :=
-    BeamcProofs.CertCheck.RaiseVals.raise_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs H.iter H.body H.none H.facts H.run lk
-      lf S.stat S.heap S.ret (by rw [e1]; exact al8) (T.inv ci H.hs) en no
+    BeamcProofs.CertCheck.RaiseVals.raise_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs H.iter H.body (H.none hno) H.facts
+      H.run lk lf S.stat S.heap S.ret (by rw [e1]; exact al8) (T.inv ci H.hs) en no
       (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call hr S.wf
   rw [e1, e2] at hx'
   have hopc : P.prog.opAt g cl.pos.val = some (.CallRt .Raise n) := by

@@ -81,13 +81,12 @@ structure EndHere (P : WProg World) (g c k0 : Nat) (π : Nat → Nat) (i : Nat) 
   call : (P.W g).C ci y.2.2.1.step.val = some cl
   kind : kindOfStep (P.X g).segs.val[ci.val] y.2.2.1.step.val = kd
   body : InvBody (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs σt pi ci ar0 w0 y psT
-  none : ¬ LeftAt (P.X g) c pi ci ar0 w0 psT.bars.val.length
 
 /-- **At a `.ret`, `.tail` or `.raise` step the walk is at its path's `End`.** -/
 theorem end_here {g c k0 i : Nat} (F : FnFacts P g) (T : TableOf P g) (tr : P.TraceOk) (segs : SegsOk P g)
     {π : Nat → Nat} {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World} {σt : MachEv.State World}
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
-    (hno : LeftNone (P.X g) c π i) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
+    {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
     (hk : P.kind g p i = .ret ∨ P.kind g p i = .tail ∨ P.kind g p i = .raise) :
     ∃ pi ci ar0 w0 t y psT lits ar st stp e a cl,
       EndHere P g c k0 π i eC pin σs σt (P.kind g p i) pi ci ar0 w0 t y psT lits ar st stp e a cl := by
@@ -99,7 +98,7 @@ theorem end_here {g c k0 i : Nat} (F : FnFacts P g) (T : TableOf P g) (tr : P.Tr
     rw [hn] at hcy
     exact Prod.mk.inj (Option.some.inj hcy)
   exact ⟨pi, ci, ar0, w0, t, y, psT, lits, ar, st, stp, e, a, cl, ip, hpc, hsg, hT, hy, fa, hi, hn, ha, hE, hc, hkd,
-    hI pi ci ar0 w0 t hci hA ht hit hch y psT lits hT fa vu hy, hno pi ci ar0 w0 t hci hA ht hit hch y psT lits hT hy⟩
+    hI pi ci ar0 w0 t hci hA ht hit hch y psT lits hT fa vu hy⟩
 
 section Here
 variable {g c k0 i : Nat} {π : Nat → Nat} {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
@@ -107,6 +106,17 @@ variable {g c k0 i : Nat} {π : Nat → Nat} {eC : Nat → BitVec 64} {pin : Ent
   {t : List (Nat × Nat)} {y : WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
   {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {stp : U32} {e : opt_verify.seg.SegEnd}
   {a : SymStep} {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+
+/-- Its source is in the function, or waits at a tail BIF, as every accepted path of the choices. -/
+theorem EndHere.none (H : EndHere P g c k0 π i eC pin σs σt kd pi ci ar0 w0 t y psT lits ar st stp e a cl)
+    (hno : LeftNone (P.X g) c π i) : ¬ LeftAt (P.X g) c pi ci ar0 w0 psT.bars.val.length := by
+  obtain ⟨hci, hA, ht, hit, hch⟩ := H.path
+  exact hno pi ci ar0 w0 t hci hA ht hit hch y psT lits H.tgt H.run
+
+theorem EndHere.left (H : EndHere P g c k0 π i eC pin σs σt kd pi ci ar0 w0 t y psT lits ar st stp e a cl)
+    (la : LeftAll (P.X g) c π i) : LeftAt (P.X g) c pi ci ar0 w0 psT.bars.val.length := by
+  obtain ⟨hci, hA, ht, hit, hch⟩ := H.path
+  exact la pi ci ar0 w0 t hci hA ht hit hch y psT lits H.tgt H.run
 
 /-- The machine side of the position. -/
 theorem EndHere.pos (H : EndHere P g c k0 π i eC pin σs σt kd pi ci ar0 w0 t y psT lits ar st stp e a cl) :
@@ -212,7 +222,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     RetGoal P mabi R (StackR P mabi R row) σs k ev k' := by
   have F := fn g hg
   obtain ⟨T, segs, sf⟩ := prog g hg
-  obtain ⟨pi, ci, ar0, w0, t, y, psT, lits, ar, st, stp, e, a, cl, H⟩ := end_here F T tr segs hI hno hp hx (.inl hk)
+  obtain ⟨pi, ci, ar0, w0, t, y, psT, lits, ar, st, stp, e, a, cl, H⟩ := end_here F T tr segs hI hp hx (.inl hk)
   rw [hk] at H
   have en := F.ends ci H.hs
   rcases op_ret (T.inv ci H.hs) en H.step H.isEnd H.call H.kind with hret | ⟨f, n, hf⟩ | ht
@@ -227,8 +237,8 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     have rc := hs.1.2.2.2
     rw [hfn] at rc
     obtain ⟨σ1, tr1, vs, run, er, pk, step, safe, hv, hcsr⟩ := BeamcProofs.CertCheck.XretVals.xret_vals R0 gcG
-      H.path.2.1 H.tgt H.hpc H.hs H.iter H.body H.none H.facts H.run lk lf S.stat S.heap S.ret (by rw [e1]; exact al8)
-      (T.inv ci H.hs) en no (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call tl last
+      H.path.2.1 H.tgt H.hpc H.hs H.iter H.body (H.none hno) H.facts H.run lk lf S.stat S.heap S.ret
+      (by rw [e1]; exact al8) (T.inv ci H.hs) en no (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call tl last
       (by rw [e1]; exact rets0 _ _ _ H.call) S.wf (rets_le rc) (by rw [e1]; exact A.csrs)
     rw [e1, e2, mb] at hv
     rw [e1] at hcsr
@@ -256,7 +266,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   have rc := hs.1.2.2.2
   rw [hfn] at rc
   obtain ⟨σ1, tr1, vs, run, er, pk, step, safe, hv, hcsr⟩ := BeamcProofs.CertCheck.RetVals.ret_vals R0 gcG H.path.2.1
-    H.tgt H.hpc H.hs H.iter H.body H.none H.facts H.run lk lf S.stat S.heap S.ret (by rw [e1]; exact al8)
+    H.tgt H.hpc H.hs H.iter H.body (H.none hno) H.facts H.run lk lf S.stat S.heap S.ret (by rw [e1]; exact al8)
     (T.inv ci H.hs) en no (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call hret
     (by rw [e1]; exact (rets0 _ _ _ H.call).imp fun _ h => ⟨h.1, h.2.1⟩)
     S.wf (rets_le rc) (by rw [e1]; exact A.csrs)
