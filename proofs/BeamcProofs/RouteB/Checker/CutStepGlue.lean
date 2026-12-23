@@ -85,7 +85,7 @@ theorem exitFinal_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   have hs' : T.astep B E σt ev σt' := hs
   rcases hs' with hs' | ⟨kr, ⟨-, hlt, -, -, -, hlen⟩, -, -⟩
   · unfold BeamcProofs.CertCheck.CutChecked.MTrace.hop at hs'
-    rcases hs' with ⟨-, -, -, hrun⟩ | ⟨-, -, hlt, -, -, hlen, -⟩
+    rcases hs' with ⟨-, -, -, hrun, -⟩ | ⟨-, -, hlt, -, -, hlen, -⟩
     · exact hrun
     exact running (T.step σt.1 (hlen σt.1 hlt))
   · exact running (T.step σt.1 (hlen σt.1 (by omega)))

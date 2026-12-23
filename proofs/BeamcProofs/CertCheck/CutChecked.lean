@@ -78,11 +78,13 @@ that arrives there come first, then those the path that starts there begins with
 step: below `E k` only an **empty step** (no machine step, no event, a running machine: an exit
 takes no step, `exitFinal_cut`), at `E k` only a **macro step** to the next boundary. So a walk step
 that needs the machine to move never meets an empty step, and one that needs it to stay never meets
-a macro step (the spurious choice S1 allowed, P4 18:25). -/
+a macro step (the spurious choice S1 allowed, P4 18:25). An empty step too is at a position within the run's length
+(`WTrace.hop`): a trace leaves the states past it free, and `StepHop` / `StepSrc` would be asked there. -/
 def MTrace.hop {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} (T : MTrace X mabi)
     (B : Nat → Prop) (E : Nat → Nat) (x : Nat × Nat) (evs : List (semOf X mabi).Ev) (x' : Nat × Nat) :
     Prop :=
-  (x.2 < E x.1 ∧ x' = (x.1, x.2 + 1) ∧ evs = [] ∧ (T.st x.1).outcome = .running) ∨
+  (x.2 < E x.1 ∧ x' = (x.1, x.2 + 1) ∧ evs = [] ∧ (T.st x.1).outcome = .running ∧
+    ∀ n, T.len = some n → x.1 ≤ n) ∨
   (x.2 = E x.1 ∧ x'.2 = 0 ∧ T.macro B x.1 evs x'.1)
 
 /-- **A call that returns** (LV / P4 12-21, the pause–resume of the activation): from the boundary
