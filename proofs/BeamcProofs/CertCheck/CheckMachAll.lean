@@ -134,7 +134,7 @@ theorem checkMach_allPaths (gcG : GcGrows) {f : BeamcCore.Opt.ssa.SsaFunction}
     (h : certcheck_mach.path_check.check_mach_listed ar f vals segs cert abi =
       ok (opt_verify.VALID, ar'))
     (hb : certcheck_mach.path_check.bif_keys f abi = ok bv) :
-    ar'.overflow = false ∧ ∀ q : Std.Usize, q.val < cert.cut.paths.val.length →
+    ar'.overflow = false ∧ Fr ar ar' ∧ ∀ q : Std.Usize, q.val < cert.cut.paths.val.length →
       PathAcc f segs cert (alloc.vec.Vec.deref bv) abi q ar ar' := by
   unfold certcheck_mach.path_check.check_mach_listed at h
   -- CUTS-U32 (main): more than `u32::MAX` cuts is refused
@@ -211,7 +211,7 @@ theorem checkMach_allPaths (gcG : GcGrows) {f : BeamcCore.Opt.ssa.SsaFunction}
         x.2.1 = opt_verify.VALID → Fr ar x.1 ∧ ∀ q : Std.Usize, q.val < x.2.2.2.val →
           PathAcc f segs cert (alloc.vec.Vec.deref bv) abi q ar x.1)
       (fun r : BeamcCore.Opt.ssa_sym.sym.Arena × Std.U8 =>
-        r.2 = opt_verify.VALID → ∀ q : Std.Usize, q.val < cert.cut.paths.val.length →
+        r.2 = opt_verify.VALID → Fr ar r.1 ∧ ∀ q : Std.Usize, q.val < cert.cut.paths.val.length →
           PathAcc f segs cert (alloc.vec.Vec.deref bv) abi q ar r.1)
       ?_ ?_ _ _ (fun _ => ⟨Fr.refl _, fun q hq => absurd hq (by simp)⟩) h3 rfl
     · rintro ⟨a1, c1, w1, p1⟩ y' inv step
@@ -255,8 +255,8 @@ theorem checkMach_allPaths (gcG : GcGrows) {f : BeamcCore.Opt.ssa.SsaFunction}
       · ok_inj step
         subst step
         rename_i hge
-        intro hv q hq
-        exact (inv hv).2 q (by simp only [alloc.vec.Vec.len, not_lt] at hge; scalar_tac)
+        intro hv
+        exact ⟨(inv hv).1, fun q hq => (inv hv).2 q (by simp only [alloc.vec.Vec.len, not_lt] at hge; scalar_tac)⟩
   · rw [if_neg hc] at h; (ok_inj h; exact absurd h.1 (by first | (unfold certcheck.CC_FORMAT opt_verify.VALID; decide) | (unfold certcheck.CC_ENTRY opt_verify.VALID; decide) | (unfold opt_verify.REJECT_SIZE opt_verify.VALID; decide)))
 
 
@@ -282,7 +282,7 @@ theorem acc_of_checkMach (gcG : GcGrows) {X : BeamcProofs.CertCheck.CutWalk.CutC
         pi.val = x ∧ ci'.val = ci ∧ BeamcProofs.CertCheck.CutWalk.Accepted X pi ci' ar0 w0 := by
   intro x ci hci hpo
   obtain ⟨hp, p', ci', hpx, hcx, hpoc⟩ := hpo
-  obtain ⟨no, all⟩ := checkMach_allPaths gcG h hb
+  obtain ⟨no, -, all⟩ := checkMach_allPaths gcG h hb
   obtain ⟨fa, len⟩ := BeamcProofs.CertCheck.ArenaFactsOk.facts_of_ok hfa no
   obtain ⟨ar0, w0, ar'', fr0, fr, H⟩ := all p' (by rw [hpx]; exact hp)
   obtain ⟨w'', hrun⟩ := H ci' hpoc (by rw [hcx]; exact lt_of_lt_of_le hci hseg)

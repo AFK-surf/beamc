@@ -63,7 +63,8 @@ structure CallsOf (X : CutCtx World) (target : BeamcCore.Opt.Target) (W : SegCal
     ∃ l, W.mf.ops.val[cutPc X e]? = some (.Label l) ∧ IsCut W.p0 l
   noErr : ∀ (ci : Usize), ci.val < X.segs.val.length → NoErr (W.C ci)
 
-/-- **An accepted function has the producer's call table.** -/
+/-- **An accepted function has the producer's call table**, over the arena the producer left (`d.arP`), with calls of
+its own segments only. -/
 theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert}
     {sigs : Slice (Std.U32 × Std.U32)} {g : Nat} {d : CutFnData} (hd : d.Accepts low target mach certs sigs g)
@@ -72,8 +73,8 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
     (ops : E.prog.funcs[g]? = some d.mf.ops.val) (below : LabelsBelow d.mf)
     (uniq : BeamcProofs.Sim.F0.LabelsUnique d.mf.ops.val)
     (small : (alloc.vec.Vec.len d.lf.ssa.blocks).val + 1 < 2 ^ 32) (smallL : d.mf.num_labels.val + 1 < 2 ^ 32) :
-    ∃ W : SegCalls, W.mf = d.mf ∧ W.sigs = sigs ∧ W.atoms = alloc.vec.Vec.deref low.atom_table ∧
-      CallsOf (cutCtxOf E p t g d) target W := by
+    ∃ W : SegCalls, W.mf = d.mf ∧ W.sigs = sigs ∧ W.atoms = alloc.vec.Vec.deref low.atom_table ∧ W.arF = d.arP ∧
+      (∀ ci n c, W.C ci n = some c → ci.val < d.segs.val.length) ∧ CallsOf (cutCtxOf E p t g d) target W := by
   classical
   obtain ⟨_, out, -, hprod, hsegs, hmatch⟩ := hd.segs
   obtain ⟨hcuts, hlen, -⟩ := checkMachListed_meta hd.listed
@@ -108,7 +109,12 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
     rw [e]
     exact ⟨_, _, hs.1, hs.2.1, hs.2.2.choose_spec⟩
   have hopsX : (cutCtxOf E p t g d).prog.funcs[(cutCtxOf E p t g d).func]? = some d.mf.ops.val := ops
-  refine ⟨⟨d.mf, sigs, alloc.vec.Vec.deref low.atom_table, d.arP, p0, C⟩, rfl, rfl, rfl, ?_⟩
+  have hdom : ∀ ci n c, C ci n = some c → ci.val < d.segs.val.length := by
+    intro ci n c hc
+    by_contra hn
+    rw [show C ci = fun _ => none from dif_neg hn] at hc
+    cases hc
+  refine ⟨⟨d.mf, sigs, alloc.vec.Vec.deref low.atom_table, d.arP, p0, C⟩, rfl, rfl, rfl, rfl, hdom, ?_⟩
   refine ⟨hri, fun ci h => ?_, fun ci h => ?_, ⟨fr, hfr, fun ci h => ?_⟩, fun ci h j c l hc hop => ?_,
     fun ci h j c l cc hc hcc hn => ?_, fun ci h j c l cc k hc hcc hn hk => ?_,
     fun ci h j c l cc r hc hcc hn hf hr => ?_,
