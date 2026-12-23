@@ -69,16 +69,22 @@ check(M, F, Args, Ret, A) ->
             end
     catch _:_ -> bump(Key, types_error, A)
     end.
-%% make_type_from_value/1 gives `any` for identifiers; their types are the atoms pid / reference / port,
-%% also inside a tuple (spawn_monitor/3's {Pid, Ref})
+%% beam_types:make_type_from_value/1, which gives `any` for identifiers at every depth, with their types: the
+%% atoms pid / reference / port. Tuples, lists and maps are typed as it types them (`mtfv_1`).
 vtype('$any_argument') -> any;
 vtype(V) when is_pid(V) -> pid;
 vtype(V) when is_reference(V) -> reference;
 vtype(V) when is_port(V) -> port;
 vtype(V) when is_tuple(V) ->
-    {t_tuple, N, true, Es} = beam_types:make_type_from_value(V),
-    {t_tuple, N, true, lists:foldl(fun({I, X}, A) -> beam_types:set_tuple_element(I, vtype(X), A) end, Es, lists:enumerate(tuple_to_list(V)))};
+    {_, Es} = lists:foldl(fun(E, {I, Es0}) -> {I + 1, beam_types:set_tuple_element(I, vtype(E), Es0)} end, {1, #{}}, tuple_to_list(V)),
+    {t_tuple, tuple_size(V), true, Es};
+vtype([_ | _] = V) -> vcons(V, none);
+vtype(V) when is_map(V) ->
+    {K, E} = maps:fold(fun(K, E, {Ks, Es}) -> {beam_types:join(vtype(K), Ks), beam_types:join(vtype(E), Es)} end, {none, none}, V),
+    {t_map, K, E};
 vtype(V) -> beam_types:make_type_from_value(V).
+vcons([H | T], Type) -> vcons(T, beam_types:join(vtype(H), Type));
+vcons(T, Type) -> {t_cons, Type, vtype(T)}.
 bump(Key, What, A) -> maps:update_with({Key, What}, fun(N) -> N + 1 end, 1, A).
 local('$float', [Bits]) -> <<F:64/float>> = <<Bits:64>>, F;
 %% opaque values: distinct each time, so two of them as map keys stay two entries
