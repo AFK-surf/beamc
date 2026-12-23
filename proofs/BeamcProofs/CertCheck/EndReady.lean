@@ -33,7 +33,7 @@ open BeamcProofs.Ssa (vidx_ok)
 open BeamcProofs.SsaSym (Env EnvTyped valLane NONE)
 open BeamcProofs.SsaSym.W
 open BeamcProofs.SsaSym.Ext (absArena Log ResVia Quiet src_row_pair src_row_taken_ne_next src_row_not_left
-  src_taken_keep src_term_edge src_term_pair src_term_bif src_term_exit)
+  src_taken_cursors src_term_edge src_term_pair src_term_bif src_term_exit)
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
@@ -271,10 +271,7 @@ theorem rows_pair_le {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BStat
     | Left t a =>
       cases takes with
       | false => exact absurd hrow src_row_not_left
-      | true =>
-        have e := kept_pair (src_taken_keep hrow)
-        simp only
-        rw [e]
+      | true => exact (cursors_le (src_taken_cursors hrow) : ps.next_pair.val ≤ ps1.next_pair.val)
     | Bad e =>
       simp only [certcheck_mach.path_check.row_left, Result.ok.injEq] at hleft
       subst hleft

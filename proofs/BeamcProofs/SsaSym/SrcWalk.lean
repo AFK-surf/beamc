@@ -1735,6 +1735,25 @@ def TakenExc (f : ssa.SsaFunction) (px : BeamcCore.CertCheck.certfmt.PathExt)
     BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar3 ps1 px r.deref t true w1 =
       ok (BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED, ar', ps2, w') ∧ Cleared ps2 ps'
 
+/-- A raised `CallBif` consumes one barrier pair. -/
+theorem takenExc_next {f : ssa.SsaFunction} {px : BeamcCore.CertCheck.certfmt.PathExt}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64} {ins : ssa.SsaInstr}
+    {s3 : ssa_sym.ssa.InstrSym} {ar2 ar' : ssa_sym.sym.Arena} {t : U32}
+    (h : TakenExc f px ps w ins s3 ar2 ar' ps' w' t) : ps'.next_pair.val = ps.next_pair.val + 1 := by
+  obtain ⟨-, -, key, r, ar3, ps1, w1, ps2, -, hp, -, -, hex, ⟨⟨env, rd, rfl⟩, -⟩⟩ := h
+  have h1 := pair_barrier_next hp
+  have h2 := congrArg (·.val) (exc_decide_pair hex)
+  simp only at h2 ⊢
+  omega
+
+theorem takenExc_pairs {f : ssa.SsaFunction} {px : BeamcCore.CertCheck.certfmt.PathExt}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64} {ins : ssa.SsaInstr}
+    {s3 : ssa_sym.ssa.InstrSym} {ar2 ar' : ssa_sym.sym.Arena} {t : U32}
+    (h : TakenExc f px ps w ins s3 ar2 ar' ps' w' t) (e : ps'.next_pair = ps.next_pair) : False := by
+  have h1 := takenExc_next h
+  rw [e] at h1
+  omega
+
 theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
     {args : alloc.vec.Vec U32} {w w' : U64} {t : U32} {a : alloc.vec.Vec U32}
@@ -3822,17 +3841,19 @@ theorem src_row_quiet {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   · exact sym_nokey hq nov2
       (Nat.lt_of_le_of_lt (just _ _ _ _ _ _ _ _ _ hj nov' bound).1.length_le bound) (.inr (.inr k3))
 
-/-- A taken failure row has no barrier key. -/
+/-- A taken failure row that pairs no barrier has no barrier key. -/
 theorem src_taken_quiet {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize} {w w' : U64} {E : Env}
     {t : U32} {a : alloc.vec.Vec U32}
     (row : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k true w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Left t a, ar', ps', w'))
+    (noPair : ps'.next_pair = ps.next_pair)
     {Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop}
     (just : JustifiesFails E Ok) (bound : (absArena ar').length < NONE) :
     ∃ blk ins, f.blocks.val[b.val]? = some blk ∧ blk.instrs.val[k.val]? = some ins ∧
       BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok none := by
   obtain ⟨blk, ins, uses, args, ar1, hb, hk, -, -, -, -, -, s3, ar2, hq, nov2, tk, -⟩ :=
     src_row_taken row
+  replace tk := tk.resolve_right (fun e => takenExc_pairs e noPair)
   obtain ⟨k3, vi, i1, d, ps1, -, -, hj, nov', -⟩ := tk
   exact ⟨blk, ins, hb, hk, sym_nokey hq nov2
     (Nat.lt_of_le_of_lt (just _ _ _ _ _ _ _ _ _ hj nov' bound).1.length_le bound) (.inr (.inr k3))⟩
@@ -5172,8 +5193,7 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
     (at_ : s.currentModule = m ∧ s.frame.point.pc = blockPc f base b.val + k.val)
     (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, k.val))
     (wf : (absArena ar).WF) (bound : (absArena ar').length + 4 < NONE)
-    (noCaught : ∀ blk ins, f.blocks.val[b.val]? = some blk → ins ∈ blk.instrs.val →
-      NoCaughtEdge f base ins)
+    (hec : BeamcCore.CertCheck.certcheck_mach.path_check.handler_edge_unrelated f ins = ok false)
     (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f) (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k.val))
     (frame : ∀ key r ar3 ps1 w1 ps2,
       BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar2 f px ps key w = ok (some r, ar3, ps1, w1) →
@@ -5225,7 +5245,7 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
   have hat := hcode k.val rw' hrw
   have hstep : FullSsa.step runtime code s = exec runtime code s rw' :=
     step_at (by rw [at_.1, at_.2]; exact hat)
-  have nc := noCaught blk _ hb (List.mem_of_getElem? hk)
+  have nc := noCaught_of_edge (base := base) hec
   obtain ⟨tblk, ht, hpl, br, -, -, -, bothers, -⟩ := bind_params_spec bind
   have nop : tblk.params.val = [] := by
     have : a.val.length = 0 := by rw [ha]; rfl
@@ -5261,7 +5281,7 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
       [slot entry dd], some (blockPc f base t.val)⟩) =
       (jump runtime { s with process } (blockPc f base t.val)).prepend trace := by
     simp [FullSsa.exec, FullSsa.execPrim, hrd, Prim.eval, hcb]
-  obtain ⟨tr, s', hj', er, pc', regs', md'⟩ := jump_ok runtime { s with process } (blockPc f base t.val)
+  obtain ⟨tr, s', hj', er, pc', regs', md', -⟩ := jump_ok runtime { s with process } (blockPc f base t.val)
   have hres : BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next (trace ++ tr) s' :=
     BeamcProofs.Top.resumeStep_next (by rw [hstep, ex, hj']; rfl)
   have edge : BeamcProofs.Opt.Extracted.Sroa.PosEdge f (b.val, k.val) (t.val, 0) :=
@@ -5283,7 +5303,9 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
 
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 /-- **Rule 8, a taken failure row** (`src_row … takes = Left t []`, then `bind_params` with no
-arguments): one step to row 0 of the parameterless failure block `t`. -/
+arguments) that consumes no barrier pair: one step to row 0 of the parameterless failure block `t`.
+The row that consumes one (a `CallBif` whose exception check decided it raised) is
+`src_taken_exc_sound`. -/
 theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
     {px : BeamcCore.Opt.certfmt.PathExt} {b k : Usize}
@@ -5291,6 +5313,7 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
     {t : U32} {a : alloc.vec.Vec U32} {E : Env} {s : State World}
     (rows : RowsAt names code m f base entry link b.val)
     (row : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k true w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Left t a, ar', ps', w'))
+    (noPair : ps'.next_pair = ps.next_pair)
     (bind : BeamcCore.CertCheck.certcheck_mach.path_check.bind_params f ps' t a.deref = ok (true, ps''))
     (at_ : s.currentModule = m ∧ s.frame.point.pc = blockPc f base b.val + k.val)
     (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, k.val))
@@ -5299,46 +5322,15 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
     (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f) (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k.val))
     {Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (just : JustifiesFails E Ok) (okLits : OkLits Ok)
     (okT : Ok ar' ps)
-    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s)
-    -- U1 (a BIF call whose exception check decided it raised), `src_taken_exc_sound`: the arena
-    -- frame of the barrier pairing and the check (`RouteB/Checker/U1Frame.lean` `u1frame_of`, P1),
-    -- the end arena's WF (from the final arena's `arena_facts_ok`, RULES §238), and rule 6's
-    -- `raised` outcome (P1).
-    (u1frame : ∀ (ar2 : ssa_sym.sym.Arena) key r ar3 ps1 w1 ps2,
-      BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar2 f px ps key w = ok (some r, ar3, ps1, w1) →
-      BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar3 ps1 px r.deref t true w1 =
-        ok (BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED, ar', ps2, w') →
-      (absArena ar').length + 4 < NONE → absArena ar2 <+: absArena ar')
-    (u1wf : (absArena ar').WF)
-    (u1raised : ∀ blk dst ma fa (xs : alloc.vec.Vec ssa.ValId) (ar2 : ssa_sym.sym.Arena) key r ar3 ps1 w1 ps2 vs,
-      f.blocks.val[b.val]? = some blk →
-      blk.instrs.val[k.val]? = some (.CallBif dst ma fa xs (some t)) →
-      BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar2 f px ps key w = ok (some r, ar3, ps1, w1) →
-      BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar3 ps1 px r.deref t true w1 =
-        ok (BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED, ar', ps2, w') →
-      (xs.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs →
-      ∃ exc process trace,
-        runtime.callBif s.process s.currentModule ma.val fa.val vs = (.raised exc, process, trace)) :
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
-      (eraseInternalEvents tr = [] ∨
-        ∃ blk dst ma fa, ∃ xs : alloc.vec.Vec ssa.ValId, ∃ vs exc process trace, f.blocks.val[b.val]? = some blk ∧
-          blk.instrs.val[k.val]? = some (.CallBif dst ma fa xs (some t)) ∧
-          (xs.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
-          runtime.callBif s.process s.currentModule ma.val fa.val vs = (.raised exc, process, trace) ∧
-          eraseInternalEvents tr = eraseInternalEvents trace) ∧
+      eraseInternalEvents tr = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ ProcKeep s s' := by
   obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, hec, s3, ar2, hq, nov2, tk, ha⟩ :=
     src_row_taken row
-  rcases tk with tk | tk
-  case inr =>
-    obtain ⟨s', tr, h1, ⟨dst, ma, fa, xs, vs, exc, process, trace, hins, hrd, hcb, her⟩, rest⟩ :=
-      src_taken_exc_sound runtime code names rows hb hk hu hs nov1 hn hq nov2 tk ha bind at_ env
-      wf bound noCaught uniq pscope reach (u1frame ar2) u1wf safe
-      (fun dst ma fa xs key r ar3 ps1 w1 ps2 vs he => u1raised blk dst ma fa xs ar2 key r ar3 ps1 w1 ps2 vs hb
-        (he ▸ hk))
-    exact ⟨s', tr, h1, .inr ⟨blk, dst, ma, fa, xs, vs, exc, process, trace, hb, hins ▸ hk, hrd, hcb, her⟩, rest⟩
+  replace tk := tk.resolve_right (fun e => takenExc_pairs e noPair)
   obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, _, rfl⟩ := tk
   have huses : uses.val = symOperands ins := cc_uses_eq hu
   obtain ⟨n, rfl⟩ := next_dec_shape hnd
@@ -5410,7 +5402,7 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
   have hside := recipe_fallible_exit hrc
   have edge : BeamcProofs.Opt.Extracted.Sroa.PosEdge f (b.val, k.val) (t.val, 0) :=
     ⟨blk, hb, Or.inr (Or.inl ⟨ins, t, hk, hside, rfl, (List.getElem?_eq_some_iff.mp ht).1⟩)⟩
-  refine ⟨s', tr, hres, .inl er, by rw [md']; exact at_.1, pc', ?_, wfup (realized_wf_of rel wf1
+  refine ⟨s', tr, hres, er, by rw [md']; exact at_.1, pc', ?_, wfup (realized_wf_of rel wf1
     (List.Forall₂.length_eq ops) inS (by simp [absInstrSym, absKind, hk'])
     (by simp [absInstrSym, absKind, hk'])), Relation.ReflTransGen.tail reach edge, pk⟩
   rw [regs']

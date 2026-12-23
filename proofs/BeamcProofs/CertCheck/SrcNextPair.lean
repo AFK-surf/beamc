@@ -24,7 +24,7 @@ open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Cut.Word (ArOK Sil EdgeTerm FinUnder)
 open BeamcProofs.SsaSym (NONE)
 open BeamcProofs.SsaSym.Ext (absArena ext_prefix src_row_pair src_row_taken_ne_next src_row_not_left
-  src_taken_keep src_term_edge src_term_pair)
+  src_taken_keep src_taken_cursors src_term_edge src_term_pair)
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
 
 /-- The rest of a deterministic loop from a state it reached. -/
@@ -631,7 +631,7 @@ theorem rows_cursors {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BStat
     | Left t a =>
       cases takes with
       | false => exact absurd hrow src_row_not_left
-      | true => exact (kept_step (src_taken_keep hrow) : Sync2 ps ps1)
+      | true => exact (cursors_step (src_taken_cursors hrow) : Sync2 ps ps1)
     | Bad e =>
       simp only [certcheck_mach.path_check.row_left, Result.ok.injEq] at hleft
       subst hleft
