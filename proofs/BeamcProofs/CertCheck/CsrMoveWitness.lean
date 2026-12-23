@@ -14,11 +14,15 @@ collection at the frame whose entry word of `rbx` is `new` (`caller_root_moves`)
 `gcMach_of_site` and `cohAtP_applyGc_pin`. With the entry words kept, as before this change, the
 state after has no coherent valuation (`old_frame_fails`): its save slot holds `new`.
 
-A hand-written checker state (the interned nodes of one save slot) on `Reads`; it exercises the
-collection lemmas, not a machine row. The callee's own root list is empty and the move function of
-`GcSite.move` is `id`: the example does not show the slot's word moving by that function, only that
-the entry word follows the slot. The cut walk's `InvBody` needs the entry words per epoch
-(LV's half).
+`rbp` and `r12` hold their entry words in place, so each callee-saved register's `Csr` leaf has a
+home at the collection (`csr_homes_ok`): `rbx` in its slot, the other two in registers. Both
+branches of `CsrSite` have an instance; only the slot's word moves.
+
+A hand-written checker state (the interned nodes of one save slot and two registers) on `Reads`; it
+exercises the collection lemmas, not a machine row. The callee's own root list is empty and the
+move function of `GcSite.move` is `id`: the example does not show the slot's word moving by that
+function, only that the entry word follows the slot. The cut walk's `InvBody` needs the entry words
+per epoch (LV's half).
 -/
 
 namespace BeamcProofs.CertCheck.CsrMoveWitness
@@ -37,22 +41,23 @@ set_option maxRecDepth 131072
 set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 20000000
 
-/-- `SpEntry`, `Imm 16`, `SpEntry + 16` (the save slot's address), `Csr(rbx)`, with the hash table
-`intern` builds for them. -/
+/-- `SpEntry`, `Imm 16`, `SpEntry + 16` (the save slot's address), `Csr(rbx)`, `Csr(rbp)`,
+`Csr(r12)`, with the hash table `intern` builds for them. -/
 def ar : Arena where
-  nodes := vec [.SpEntry, .Imm 16#u64, .Add 0#u32 1#u32, .Csr 3#u8]
-  table := vec [3#u32, none32, none32, 2#u32, 0#u32, none32, none32, 1#u32, none32, none32, none32,
+  nodes := vec [.SpEntry, .Imm 16#u64, .Add 0#u32 1#u32, .Csr 3#u8, .Csr 5#u8, .Csr 12#u8]
+  table := vec [3#u32, 5#u32, none32, 2#u32, 0#u32, none32, 4#u32, 1#u32, none32, none32, none32,
     none32, none32, none32, none32, none32]
   fresh := 0#u32
   overflow := false
 
-/-- Inside the frame: `rbx`'s home is the save slot, which holds its entry word. -/
+/-- Inside the frame: `rbx`'s home is the save slot, which holds its entry word;
+`rbp` and `r12` still hold theirs. -/
 def st (ep : U32) : Coh.MState where
-  regs := vec []
+  regs := vec [(5#u32, 4#u32), (12#u32, 5#u32)]
   flags := none32
   mem := vec [(2#u32, 8#u8, 3#u32)]
   epoch := ep
-  epoch_regs := vec []
+  epoch_regs := vec [(5#u32, 4#u32), (12#u32, 5#u32)]
   stack_lo := 0#i64
   stack_hi := 0#i64
   terms := vec []
@@ -120,22 +125,24 @@ def ρ : Nat → BitVec 64
   | 0 => 0x1000#64
   | 1 => 16#64
   | 2 => 0x1010#64
-  | _ => old
+  | 3 => old
+  | _ => new
 
 def φ (_ : Nat) : FlagState := (none, some (.add 0x1000#64 16#64))
 
 def lits : certcheck_word.Lits := ⟨vec []⟩
 
-theorem w_ar : wArena ar = [.SpEntry, .Imm 16#u64, .Add 0#u32 1#u32, .Csr 3#u8] := rfl
+theorem w_ar : wArena ar =
+    [.SpEntry, .Imm 16#u64, .Add 0#u32 1#u32, .Csr 3#u8, .Csr 5#u8, .Csr 12#u8] := rfl
 
 theorem w_cases {i : Nat} {w : WNode} (h : (wArena ar)[i]? = some w) :
     (i = 0 ∧ w = .SpEntry) ∨ (i = 1 ∧ w = .Imm 16#u64) ∨ (i = 2 ∧ w = .Add 0#u32 1#u32) ∨
-      (i = 3 ∧ w = .Csr 3#u8) := by
+      (i = 3 ∧ w = .Csr 3#u8) ∨ (i = 4 ∧ w = .Csr 5#u8) ∨ (i = 5 ∧ w = .Csr 12#u8) := by
   rw [w_ar] at h
-  rcases i with _ | _ | _ | _ | i <;> simp_all
+  rcases i with _ | _ | _ | _ | _ | _ | i <;> simp_all
 
 theorem noVal {i : Nat} {w : WNode} (h : (wArena ar)[i]? = some w) : isValueNode w = false := by
-  rcases w_cases h with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> rfl
+  rcases w_cases h with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> rfl
 
 theorem pathVal : PathVal (wArena ar) E ρ := by
   constructor
@@ -146,36 +153,49 @@ theorem pathVal : PathVal (wArena ar) E ρ := by
   all_goals
     intros
     first
-    | (rename_i h; rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e <;> rfl)
-    | (rename_i h _; rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e)
-    | (rename_i h _ _; rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e)
-    | (rename_i h _ _ _ _; rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e)
+    | (rename_i h; rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ |
+          ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e <;> rfl)
+    | (rename_i h _; rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ |
+          ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e)
+    | (rename_i h _ _; rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ |
+          ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e)
+    | (rename_i h _ _ _ _; rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ |
+          ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e)
 
 theorem flagsVal : FlagsVal (wArena ar) ρ φ := by
   constructor
   · intro fl p q h
-    rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e
+    rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ |
+        ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e
   · intro fl p q h
-    rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e
+    rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ |
+        ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e
     rfl
   · intro i k ci fl c cond h
-    rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e
+    rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ |
+        ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e
 
 theorem facts : Facts ar := by
   refine ⟨?_, ?_, rfl, by simp [ar, vec], ?_⟩
   · intro i w h
-    rcases w_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [u]
+    rcases w_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
+        ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [u]
   · intro i j k h _
-    rcases w_cases h with ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ <;> cases e
+    rcases w_cases h with ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ <;> cases e
   · intro i o a b
-    have hn : ar.nodes.val = [.SpEntry, .Imm 16#u64, .Add 0#u32 1#u32, .Csr 3#u8] := rfl
+    have hn : ar.nodes.val =
+        [.SpEntry, .Imm 16#u64, .Add 0#u32 1#u32, .Csr 3#u8, .Csr 5#u8, .Csr 12#u8] := rfl
     rw [hn]
-    rcases i with _ | _ | _ | _ | i <;> simp
+    rcases i with _ | _ | _ | _ | _ | _ | i <;> simp
+
+theorem mem_regs {ep : U32} {e : U32 × U32} (h : e ∈ (st ep).regs.val) :
+    e = (5#u32, 4#u32) ∨ e = (12#u32, 5#u32) := by simpa [st, vec] using h
 
 theorem inArena (ep : U32) : InArena (ar, st ep) := by
-  refine ⟨⟨List.Pairwise.nil, ?_, .inl none_eq⟩, ?_,
+  refine ⟨⟨by simp [BeamcProofs.CertCheck.RegFile.Sorted, st, vec], ?_, .inl none_eq⟩, ?_,
     ⟨fun h => absurd h (show ¬ (0#i64 : I64) > 0#i64 by decide), ?_⟩⟩
-  · rintro r x ⟨e, he, -⟩; cases he
+  · rintro r x ⟨e, he, -, rfl⟩
+    rcases mem_regs he with rfl | rfl <;> simp [ar, vec]
   · intro e he
     have : e = (2#u32, 8#u8, 3#u32) := by simpa [st, vec] using he
     subst this
@@ -194,7 +214,8 @@ theorem before {Zn : BeamcProofs.CertCheck.Region.Zones}
       by simp [ar, vec], ?_, hz⟩, fun _ _ _ _ => rfl, ?_, fun p hp => (by cases hp),
     fun p hp => (by cases hp), BeamcProofs.Sim.HeapView.Le.refl _, ⟨?_, fun _ _ _ _ => rfl⟩, rfl, rfl,
     rfl, fun x w h => (by cases h), rfl, rfl, rfl⟩
-  · rintro r x ⟨e, he, -⟩; cases he
+  · rintro r x ⟨e, he, -, rfl⟩
+    rcases mem_regs he with rfl | rfl <;> rfl
   · refine (BeamcProofs.CertCheck.Collect.applyWrites_fixed _ _ _ fun e he => ?_).symm
     have : e = (2#u32, 8#u8, 3#u32) := by simpa [st, vec] using he
     subst this; exact read_m0 _
@@ -210,38 +231,38 @@ theorem before {Zn : BeamcProofs.CertCheck.Region.Zones}
     intro x hx T gT noT smT wfT y hy hv
     exfalso
     have preT := wArena_prefix gT.1
-    have back : ∀ y, BeamcProofs.CertCheck.Live.Reaches (wArena T) x y → y < 4 := by
-      have hx4 : x < 4 := by
-        rcases hx with (⟨e, he, -⟩ | ⟨e, he, h⟩ | ⟨e, he, -⟩ | ⟨e, he, -⟩ | ⟨e, he, -⟩) | ⟨h, -⟩
-        · cases he
+    have back : ∀ y, BeamcProofs.CertCheck.Live.Reaches (wArena T) x y → y < 6 := by
+      have hx6 : x < 6 := by
+        rcases hx with (⟨e, he, rfl⟩ | ⟨e, he, h⟩ | ⟨e, he, -⟩ | ⟨e, he, rfl⟩ | ⟨e, he, -⟩) | ⟨h, -⟩
+        · rcases mem_regs he with rfl | rfl <;> decide
         · have : e = (2#u32, 8#u8, 3#u32) := by simpa [st, vec] using he
           subst this
           rcases h with rfl | rfl <;> decide
         · cases he
-        · cases he
+        · rcases mem_regs (ep := 0#u32) he with rfl | rfl <;> decide
         · cases he
         · exact absurd none_eq h
       intro y hy
       induction hy with
-      | refl => exact hx4
+      | refl => exact hx6
       | tail _ k ih =>
         rename_i b c _
         obtain ⟨w, hw, -, kk, hk, rfl⟩ := k
         have hb : (wArena ar)[b]? = some w := by
           rw [← BeamcProofs.CertCheck.Extend.old_at preT (by rw [w_ar]; exact ih)]; exact hw
-        rcases w_cases hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;>
+        rcases w_cases hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;>
           simp [kidsW] at hk
         rcases hk with rfl | rfl <;> decide
-    have h4 := back y hy
+    have h6 := back y hy
     cases h : (wArena T)[y]? with
     | none => rw [h] at hv; cases hv
     | some w =>
       rw [h] at hv
       have hw : (wArena ar)[y]? = some w := by
-        rw [← BeamcProofs.CertCheck.Extend.old_at preT (by rw [w_ar]; exact h4)]; exact h
+        rw [← BeamcProofs.CertCheck.Extend.old_at preT (by rw [w_ar]; exact h6)]; exact h
       simp [noVal hw] at hv
   · intro i k a b e n x M h
-    rcases w_cases h with ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ <;> cases e
+    rcases w_cases h with ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ <;> cases e
 
 theorem home_sp : ∀ r a, (r, a) ∈ (st 0#u32).csr_homes.val → SpTerm (wArena ar) a.val := by
   intro r a hm
