@@ -2,6 +2,7 @@ import BeamcProofs.CertCheck.BifReturn
 import BeamcProofs.CertCheck.CallAt
 import BeamcProofs.RouteB.Checker.LeftEnd
 import BeamcProofs.RouteB.Checker.PlainStay
+import BeamcProofs.RouteB.Checker.RetArm
 import BeamcProofs.RouteB.Checker.StepArm
 
 /-!
@@ -43,6 +44,7 @@ open BeamcProofs.RouteB.Checker.EmptySteps
 open BeamcProofs.RouteB.Checker.LeftEnd
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroWindow (ProducerOf)
+open BeamcProofs.RouteB.Checker.RetArm
 open BeamcProofs.RouteB.Checker.StackRun
 open BeamcProofs.RouteB.Checker.WalkPos (FnFacts)
 open BeamcProofs.RouteB.Checker.WalkReach (AbsorbedAt)
@@ -64,18 +66,6 @@ def TailStep (X : CutCtx World) (σ : State World) (pr : Process World) (tr : Tr
       eraseInternalEvents evs = eraseInternalEvents tr) ∨
     (σ.stack = [] ∧ ∃ evs v, FullSsa.step X.runtime X.code σ = .done (evs ++ [.evReturn v]) (.returned v) ∧
       eraseInternalEvents evs = eraseInternalEvents tr)
-
-theorem low_next (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {σ σ' : State World} {evs : Trace}
-    (h : FullSsa.step (P.X g).runtime (P.X g).code σ = .next evs σ') : low P.runtime P.code σ = .next evs σ' := by
-  obtain ⟨-, -, -, e1, e2, -⟩ := Sh g hg
-  rw [e1, e2] at h
-  exact BeamcProofs.Top.resumeStep_next h
-
-theorem low_done (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {σ : State World} {evs : Trace} {fin : Final}
-    (h : FullSsa.step (P.X g).runtime (P.X g).code σ = .done evs fin) : low P.runtime P.code σ = .done evs fin := by
-  obtain ⟨-, -, -, e1, e2, -⟩ := Sh g hg
-  rw [e1, e2] at h
-  exact BeamcProofs.Top.resumeStep_done h
 
 /-- **What the source owes at the row is the builtin's call.** -/
 theorem oweL_of (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {σ : State World} {pr : Process World} {tr : Trace}
@@ -102,12 +92,6 @@ theorem stackL_of (Sh : P.Shared) {g : Nat} (hg : g < P.nfun)
     cases h1
 
 /-! ## The call -/
-
-theorem srcSteps_of {Q : State World → Prop} {σs σ1 : State World} {tr : Trace}
-    (run : ResVia Q P.runtime P.code σs tr σ1) : (semW P mabi R).SrcSteps σs tr σ1 := by
-  induction run with
-  | refl s => exact .refl _
-  | step _ h1 _ ih => exact Sem.SrcSteps.step (S := semW P mabi R) h1 ih
 
 /-- **The source's silent run to the row** is a move (`b`), or no step at all. -/
 theorem left_move {Q : State World → Prop} {σs σ1 : State World} {tr : Trace}
@@ -252,39 +236,32 @@ theorem left_back (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiR
     (view : (MachEv.heapView P.arch P.prog σt).Le (MachEv.heapView P.arch P.prog σt')) :
     ∃ evs σ' rest, low P.runtime P.code σs = .next evs σ' ∧ oweL P σs = evs ∧ SrcBack K rest [v] σ' ∧
       TgtBack P mabi row K σt' ∧ ResTys P K [.Term] ∧ ResumeOk P mabi row K ∧ StackR P mabi row ks σ' σt' := by
-  obtain ⟨pr, ⟨-, sk, ahead, rc⟩, hpr⟩ := hs
-  rw [hf] at rc
-  have rty : ResTys P K [.Term] := rt ▸ rc.1
-  obtain ⟨cts, hst⟩ : ∃ cts, σs.stack = K.cont :: cts := by
-    have h := sk.1
-    unfold StackW at h
-    simp only at h
-    generalize σt.frames = fs at h
-    generalize σs.stack = cs at h ⊢
-    cases h with
-    | cons _ _ _ e _ _ => exact ⟨_, by rw [e]⟩
+  obtain ⟨pr, hs, hpr⟩ := hs
   rcases gone with ⟨evs, σ0, σ', h, hs0, hr⟩ | ⟨h, -⟩
   swap
-  · rw [hst] at h
-    cases h
+  · have h1 := hs.2.1.1
+    unfold StackW at h1
+    simp only [h] at h1
+    generalize σt.frames = fs at h1
+    cases h1
   have hlow := low_next Sh hg h
   have hp := hpr _ _ hlow
-  unfold returnValue returnValues at hr
-  rw [hs0, hst] at hr
-  simp only at hr
-  split at hr
-  swap
-  · cases hr
-  rename_i regs hregs
-  simp only [TracedStep.next.injEq, true_and] at hr
-  subst hr
-  obtain ⟨tb, res, sk'⟩ := CalleeRun.stackK_pop (σs' := ⟨{ K.cont.frame with regs }, cts, σ0.process⟩) sk hst lims exit
-    call
-  refine ⟨evs, _, cts, hlow, ?_, ⟨regs, hregs, rfl, rfl⟩, tb, rty, res,
-    ⟨tb.2.1.running, noexit⟩, sk', ?_, by rw [tb.1.1]; exact rc.2⟩
-  · unfold oweL
-    rw [hlow]
-  · exact ahead.keep (by rw [hp]) (by rw [hp]) (by rw [hp]) world mbox pid view
+  have h0 : σ0.process = pr := by
+    unfold returnValue returnValues at hr
+    rw [← hp]
+    split at hr
+    · split at hr <;> cases hr
+    · split at hr
+      · cases hr; rfl
+      · cases hr
+  obtain ⟨σ2, rest, h2, sb, tb, rty, res, st⟩ := stack_back (σ1 := σ0) (vs := [v]) hs hs0
+    ⟨by rw [h0], by rw [h0], by rw [h0]⟩ (by rw [show returnValues σ0 [v] = _ from hr]; exact nofun) lims exit call
+    noexit world mbox pid view
+  cases (show returnValues σ0 [v] = _ from hr).symm.trans h2
+  rw [hf, rt] at rty
+  refine ⟨evs, _, rest, hlow, ?_, sb, tb, rty, res, st⟩
+  unfold oweL
+  rw [hlow]
 
 /-- **`StepL`'s `.ret` clause where the function has a caller**: the source makes its step, and both sides are at the
 caller's resume point (`StepArm.return_arm`). -/
@@ -312,7 +289,8 @@ theorem left_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Ab
     ∃ σs' evs, (semW P mabi R).SrcPlus σs evs σs' ∧
       ∃ w ∈ resumes P, (wholeChecked P mabi R (StackR P mabi row)).Contract (wc w) σs' (kr, 0) ∧
         eraseInternalEvents (List.append (oweL P σs) ev) = eraseInternalEvents (evs : Trace) := by
-  obtain ⟨evs, σ', rest, hlow, ho, sb, tb, rty, res, st⟩ := left_back Sh hg hs gone hf rt lims exit call noexit world mbox pid view
+  obtain ⟨evs, σ', rest, hlow, ho, sb, tb, rty, res, st⟩ := left_back Sh hg hs gone hf rt lims exit call
+    noexit world mbox pid view
   refine ⟨σ', evs, ⟨σ', evs, [], hlow, .refl _, (List.append_nil _).symm⟩, _, res.1,
     StepArm.return_arm nr tr hC res segs T sf trav ret np sb rty tb (.cons hv .nil) st, ?_⟩
   exact (eraseInternalEvents_append (oweL P σs) ev).trans (by rw [quiet, List.append_nil, ho])
@@ -342,37 +320,15 @@ theorem left_stop (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiR
     rw [hs0, hst] at hr
     cases hr
   have hlow := low_done Sh hg h
-  have hpre : preOf P σs = evs := by
-    unfold preOf
-    rw [hlow]
-    simp only [List.dropLast_concat]
+  obtain ⟨hex, hpre⟩ := exit_of (P := P) (mabi := mabi) hlow out hw
   have howe : oweL P σs = evs := by
     unfold oweL
     rw [hlow]
     simp only [List.dropLast_concat]
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, hex, ?_⟩
   · unfold wdepthT wdepth
     rw [fr, run, out]
     simp
-  · show ExitM P mabi σs (R.T.st k'.1)
-    refine ⟨by rw [out]; simp, fun output final he => ?_⟩
-    have key : output = [.evReturn v] ∧ final = .returned v := by
-      cases he with
-      | returned h1 _ h2 =>
-        rw [out] at h1
-        cases h1
-        obtain rfl := FullRepr.functional h2 hw
-        exact ⟨rfl, rfl⟩
-      | uncaught h1 _ _ _ =>
-        rw [out] at h1
-        cases h1
-        exact absurd hw FullRepr.not_theNonValue
-      | nonValueNormal h1 _ _ =>
-        rw [out] at h1
-        cases h1
-        exact absurd hw FullRepr.not_theNonValue
-    obtain ⟨rfl, rfl⟩ := key
-    exact ⟨0, [], σs, _, .nil σs, BeamcProofs.Top.EndsUpTo.exact hlow, by rw [hpre, List.nil_append]⟩
   · rw [hpre, howe]
     exact (eraseInternalEvents_append evs ev).trans (by rw [quiet, List.append_nil]; rfl)
 

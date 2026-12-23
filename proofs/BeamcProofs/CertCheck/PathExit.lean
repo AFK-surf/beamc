@@ -238,15 +238,13 @@ theorem forall₂_denoteAll {ar : BeamcProofs.SsaSym.Arena} {E : Env} : ∀ {l :
     obtain ⟨v, hv, vs, hvs, rfl⟩ := h
     exact .cons hv (forall₂_denoteAll hvs)
 
-/-- **At a `Return` end the source returns.** Its step gives back `vals`, what the walk's exit nodes `vs` denote where
-`exit_ok` reads them. -/
-theorem src_return {X : CutCtx World} {arT arE : BeamcCore.Opt.ssa_sym.sym.Arena} (fr : Fr arT arE) (fin : ArOK arE)
-    {Es : Env} {σ1 : State World} {t : FullSsa.Term}
-    (hstep : FullSsa.step X.runtime X.code σ1 = FullSsa.execTerm X.runtime X.code σ1 t)
+/-- **At a `Return` end the source returns.** Its step gives back `vals`, what the walk's exit nodes `vs` denote. -/
+theorem src_return {X : CutCtx World} {arT : BeamcCore.Opt.ssa_sym.sym.Arena} {Es : Env} {σ1 : State World}
+    {t : FullSsa.Term} (hstep : FullSsa.step X.runtime X.code σ1 = FullSsa.execTerm X.runtime X.code σ1 t)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1) {vs : alloc.vec.Vec Std.U32}
     (sound : BeamcProofs.SsaSym.TermSound X.runtime X.code σ1 X.f X.base X.entry (absArena arT) Es
       (absTermSym (.Return vs)) t) :
-    ∃ vals, List.Forall₂ (fun s v => BeamcProofs.SsaSym.denote (absArena arE) Es s = some v)
+    ∃ vals, List.Forall₂ (fun s v => BeamcProofs.SsaSym.denote (absArena arT) Es s = some v)
         (vs.val.map (·.val)) vals ∧
       FullSsa.step X.runtime X.code σ1 = returnValues σ1 vals := by
   have ns := BeamcProofs.SsaSym.Ext.safeFrom_now safe
@@ -256,9 +254,6 @@ theorem src_return {X : CutCtx World} {arT arE : BeamcCore.Opt.ssa_sym.sym.Arena
   | none => rw [hd] at sound; exact absurd (hstep.trans sound) ns
   | some vals =>
     rw [hd] at sound
-    refine ⟨vals, ?_, hstep.trans sound⟩
-    have pre := fr.2 fin.1 (by have := fin.2.1; omega)
-    refine (forall₂_denoteAll hd).imp fun s v h => ?_
-    exact (BeamcProofs.SsaSym.denote_prefix Es pre s (BeamcProofs.SsaSym.Ext.denote_lt h)).trans h
+    exact ⟨vals, forall₂_denoteAll hd, hstep.trans sound⟩
 
 end BeamcProofs.CertCheck.CutWalk
