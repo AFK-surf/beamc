@@ -5371,6 +5371,41 @@ mod tests {
         assert_eq!(b_list_to_integer(&mut p, &[improper]), Err(Exc::badarg()));
     }
 
+    /// `reverse/2` that gives up its slice again and again answers what it does in one, in the young heap and
+    /// past it: a slice leaves the heap top above the cells it wrote, and a collection asked for between two
+    /// slices waits, as the continuation's terms are no roots.
+    #[test]
+    fn reverse_answers_the_same_in_slices() {
+        let n = ELEMS_PER_RED * 40;
+        let elems: Vec<Eterm> = (0..n as i64).map(Eterm::small).collect();
+        for collect in [false, true] {
+            let stack = crate::asm_ctx::alloc_stack(64 * 1024);
+            let mut p = Process::new(1, crate::process::Entry::Rust(None), 8 * n, stack);
+            let list = heap::make_list(&mut p, &elems);
+            let mut slices = 0;
+            let reversed = loop {
+                p.ctx.reds_left = 1;
+                let top = p.ctx.heap_top() as usize;
+                match b_reverse2(&mut p, &[list, Eterm::NIL]) {
+                    Ok(reversed) => break reversed,
+                    Err(exception) => assert!(exception.is_trap()),
+                }
+                slices += 1;
+                let written = p.ctx.heap_top() as usize - top;
+                assert_eq!(written, if collect && slices > 1 { 0 } else { 16 * ELEMS_PER_RED });
+                if collect {
+                    let collections = p.heap.gc_count;
+                    assert!(!crate::gc::collect_at_suspend(&mut p, true));
+                    assert_eq!(p.heap.gc_count, collections);
+                    assert_eq!(p.ctx.heap_limit(), p.ctx.heap_top());
+                }
+            };
+            assert_eq!(slices, 39);
+            assert!(reversed.list_iter().eq(elems.iter().rev().copied()));
+            assert!(list.list_iter().eq(elems.iter().copied()));
+        }
+    }
+
     #[test]
     fn iolist_inline_spilled_and_trapped_paths_preserve_bytes() {
         let mut p = Process::new(
