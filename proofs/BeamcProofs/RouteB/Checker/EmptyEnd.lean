@@ -522,6 +522,56 @@ theorem entry_edge {s : opt_verify.seg.Segment} {st : Nat} (hk : kindOfStep s st
   | Edge b ws => exact ⟨b, ws, rfl⟩
   | _ => cases hk
 
+/-- **At a listed path's last step**: the accepted run, the segment's `End` there, its call, and its kind. -/
+theorem path_last (F : FnFacts P g) (T : TableOf P g) (tr : P.TraceOk) (segs : SegsOk P g) {p : CPath}
+    (hp : p ∈ P.paths g) (hx : Extends p c π i) (hl : ¬ i + 1 < p.shape.len) :
+    ∃ (pi ci : Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64) (t : List (Nat × Nat))
+      (hs : ci.val < (P.X g).segs.val.length) (hpx : pi.val < (P.X g).cert.cut.paths.val.length) (n ch : Nat)
+      (a : SymStep) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms),
+      InvPath (P.X g) c π i pi ci ar0 w0 t ∧
+      p = cpathOf (P.X g).cert.cut (P.X g).segs.val[ci.val] ((P.X g).cert.cut.paths.val[pi.val]) ci.val t ∧
+      i + 1 = t.length ∧ t[i]? = some (n, ch) ∧
+      (P.X g).segs.val[ci.val].steps.val[n]? = some a ∧ a.kind = .End ∧ (P.W g).C ci n = some cl ∧
+      kindOfStep (P.X g).segs.val[ci.val] n = P.kind g p i := by
+  obtain ⟨xp, c', hxp, hsg, t, hpo, harm, hpe⟩ := (F.paths p).mp hp
+  have lenp : p.shape.len = t.length := by rw [hpe]; rfl
+  have chp : ∀ j, p.choice j = choiceAt t j := fun j => by rw [hpe]; rfl
+  have cst : p.shape.startCut = c' := by rw [hpe]; rfl
+  obtain ⟨pi, ci, ar0, w0, hpi, hci, hA⟩ := F.acc xp c' hsg hpo
+  subst hpi hci
+  obtain ⟨hc0, hlt, hch⟩ := hx
+  have hit : i < t.length := by omega
+  have ip : InvPath (P.X g) c π i pi ci ar0 w0 t :=
+    ⟨cst.symm.trans hc0, hA, ⟨hxp, hsg, harm⟩, hit, fun j hj => by rw [← chp]; exact hch j hj⟩
+  obtain ⟨⟨n, ch⟩, hn⟩ : ∃ x, t[i]? = some x := ⟨_, List.getElem?_eq_getElem hit⟩
+  have r := harm
+  obtain ⟨⟨a1, r1⟩, hl1, hc1⟩ := tr.1 g p hp
+  have hseg : (P.X g).segs.val[ci.val] = P.seg g p := by
+    have h := segs p hp
+    rw [cst, List.getElem?_eq_getElem hsg] at h
+    exact Option.some.inj h
+  have hi1 : i < (P.trace g p).length := by omega
+  have same := armRun_det_fst r1 (hseg ▸ r) i hi1 hit fun j h1 h2 _ => by
+    have h3 : choiceAt t j = choiceAt (P.trace g p) j := by rw [← chp j, hc1 j]
+    simpa [choiceAt, List.getElem?_eq_getElem h1, List.getElem?_eq_getElem h2] using h3.symm
+  have hn1 : (t[i]).1 = n := by
+    rw [List.getElem?_eq_getElem hit] at hn
+    exact congrArg Prod.fst (Option.some.inj hn)
+  have hk1 : kindOfStep (P.X g).segs.val[ci.val] n = P.kind g p i := by
+    unfold WProg.kind kindOfTrace
+    rw [List.getElem?_eq_getElem hi1]
+    simp only [Option.map_some, Option.getD_some]
+    rw [hseg, ← hn1, ← same]
+  have I := T.inv ci hsg
+  obtain ⟨a, ha, he⟩ := armRun_last r i n ch (by omega) hn
+  have hkE : a.kind = .End := by
+    rcases he with h | h
+    · exact h
+    · refine absurd ((step_fails_none I ha).trans ?_) h
+      simp only [opt_verify.seg.NONE, ssa_sym.sym.NONE]
+  obtain ⟨cl, hc, -⟩ := I.get n a ha
+  exact ⟨pi, ci, ar0, w0, t, hsg, hxp, n, ch, a, cl, ip, hpe, by omega, hn, ha, hkE, hc, hk1⟩
+
 /-- **At a listed path's last step, when it is of the kind `plain`, the run comes to a cut point**: what `StepW` asks of
 the position there; no event; and the accepted run, its last step and the label its edge leads to, where the machine is, moved in
 the pc only. `run`: at a macro step only. -/
@@ -548,44 +598,10 @@ theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.
       (P.X g).segs.val[ci.val].steps.val[n]? = some a ∧ a.kind = .End ∧ (P.W g).C ci n = some cl ∧
       EdgeTo (P.W g) cl l' q ∧ R.T.st k'.1 = movePc (R.T.st k.1) q := by
   have F := fn g hg
-  obtain ⟨xp, c', hxp, hsg, t, hpo, harm, hpe⟩ := (F.paths p).mp hp
-  have lenp : p.shape.len = t.length := by rw [hpe]; rfl
-  have chp : ∀ j, p.choice j = choiceAt t j := fun j => by rw [hpe]; rfl
-  have cst : p.shape.startCut = c' := by rw [hpe]; rfl
-  obtain ⟨pi, ci, ar0, w0, hpi, hci, hA⟩ := F.acc xp c' hsg hpo
-  subst hpi hci
-  obtain ⟨hc0, hlt, hch⟩ := hx
-  have hit : i < t.length := by omega
-  have ip : InvPath (P.X g) c π i pi ci ar0 w0 t :=
-    ⟨cst.symm.trans hc0, hA, ⟨hxp, hsg, harm⟩, hit, fun j hj => by rw [← chp]; exact hch j hj⟩
-  obtain ⟨⟨n, ch⟩, hn⟩ : ∃ x, t[i]? = some x := ⟨_, List.getElem?_eq_getElem hit⟩
-  have r := harm
-  obtain ⟨⟨a1, r1⟩, hl1, hc1⟩ := tr.1 g p hp
-  have hseg : (P.X g).segs.val[ci.val] = P.seg g p := by
-    have h := segs p hp
-    rw [cst, List.getElem?_eq_getElem hsg] at h
-    exact Option.some.inj h
-  have hi1 : i < (P.trace g p).length := by omega
-  have same := armRun_det_fst r1 (hseg ▸ r) i hi1 hit fun j h1 h2 _ => by
-    have h3 : choiceAt t j = choiceAt (P.trace g p) j := by rw [← chp j, hc1 j]
-    simpa [choiceAt, List.getElem?_eq_getElem h1, List.getElem?_eq_getElem h2] using h3.symm
-  have hn1 : (t[i]).1 = n := by
-    rw [List.getElem?_eq_getElem hit] at hn
-    exact congrArg Prod.fst (Option.some.inj hn)
-  have hk1 : kindOfStep (P.X g).segs.val[ci.val] n = .plain := by
-    unfold WProg.kind kindOfTrace at hk
-    rw [List.getElem?_eq_getElem hi1] at hk
-    simp only [Option.map_some, Option.getD_some] at hk
-    rw [hseg, ← hn1, ← same]
-    exact hk
+  obtain ⟨pi, ci, ar0, w0, t, hsg, hxp, n, ch, a, cl, ip, hpe, hlen, hn, ha, hkE, hc, hk0⟩ :=
+    path_last F T tr segs hp hx hl
+  have hk1 := hk0.trans hk
   have I := T.inv ci hsg
-  obtain ⟨a, ha, he⟩ := armRun_last r i n ch (by omega) hn
-  have hkE : a.kind = .End := by
-    rcases he with h | h
-    · exact h
-    · refine absurd ((step_fails_none I ha).trans ?_) h
-      simp only [opt_verify.seg.NONE, ssa_sym.sym.NONE]
-  obtain ⟨cl, hc, -⟩ := I.get n a ha
   have ops : (∃ l, cl.op = .Label l) ∨ (∃ l, cl.op = .Jmp l) ∨ ∃ cond l, cl.op = .Jcc cond l := by
     rcases end_ops I (F.ends ci hsg) ha hkE hc with h | ⟨v, e, hm, hv, hne⟩
     · exact h
@@ -593,6 +609,6 @@ theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.
       exact absurd rfl (hne b ws)
   obtain ⟨hcut, hev, l', q, het, hst⟩ :=
     cut_end fn hRB hC hE h0 hz thunk abs hg T CL sf stubB trav hop hI ep run ip hsg hn ha hkE hc ops
-  exact ⟨hcut, hev, pi, ci, ar0, w0, t, hsg, hxp, n, ch, a, cl, l', q, ip, hpe, by omega, hn, ha, hkE, hc, het, hst⟩
+  exact ⟨hcut, hev, pi, ci, ar0, w0, t, hsg, hxp, n, ch, a, cl, l', q, ip, hpe, hlen, hn, ha, hkE, hc, het, hst⟩
 
 end BeamcProofs.RouteB.Checker.EmptyEnd
