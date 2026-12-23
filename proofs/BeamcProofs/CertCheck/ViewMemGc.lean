@@ -7,9 +7,9 @@ import BeamcProofs.CertCheck.Collect
 LV's `ViewMem Ew` (`RouteB/Checker/ViewMem.lean`) is established where an epoch opens from three
 inputs (`viewMem_of_heapView`). At a collection they are all at hand:
 
-* `E0.view.Le (heapView s')`: `GcMach`'s `E0.view.Le hv'` (from `GcSite.move`), the composition
+* `E0.view.Le (heapView s')`: `GcMachPin`'s `E0.view.Le hv'` (from `GcSite.move`), the composition
   taking `hv' := heapView s'`;
-* `E0.memAt ep = some s'.m.mem`: `GcMach`'s `E0.memAt st'.epoch = some R'.mem`, with `R'` the
+* `E0.memAt ep = some s'.m.mem`: `GcMachPin`'s `E0.memAt st'.epoch = some R'.mem`, with `R'` the
   reads of `s'` (with P1's memAt prophecy: the opening check `E.memAt st'.epoch = some R'.mem`);
 * `OffInMem prog s'`: the machine run invariant (`MachEv.Init`, kept by every row, `RowSat`).
 

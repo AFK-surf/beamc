@@ -92,6 +92,14 @@ class Toolchain:
     beamrt: Path
 
 
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def fmt_bytes(n: int) -> str:
     abs_n = abs(n)
     sign = "-" if n < 0 else ""
@@ -361,6 +369,9 @@ def measure_binary_sizes_parallel(
     arms: list[tuple[str, Toolchain]],
     corpora: dict[str, list[Path]],
     work_dir: Path,
+    *,
+    skip_cross_obj: bool = False,
+    skip_exe: bool = False,
 ) -> tuple[dict[str, Any], dict[str, dict[str, Path]]]:
     """Run all deterministic (0% noise) binary_size builds/verifications concurrently."""
     max_workers = min(4, max(1, os.cpu_count() or 1))
@@ -368,48 +379,63 @@ def measure_binary_sizes_parallel(
     clbg_futs: dict[tuple[str, str], concurrent.futures.Future[tuple[Path, dict[str, int]]]] = {}
     cross_futs: dict[tuple[str, str], concurrent.futures.Future[dict[str, int]]] = {}
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-        for arm, tc in arms:
-            pop_futs[arm] = pool.submit(
-                build_popular_exe,
-                tc,
-                corpora["popular_exe"],
-                work_dir / f"{arm}_popular_apps",
-            )
-            for target in CROSS_TARGETS:
-                cross_futs[(arm, target)] = pool.submit(
-                    measure_one_cross_obj_size,
-                    tc,
-                    target,
-                    corpora["corpus_40"],
-                    work_dir,
-                )
-            for task, check_arg, _, _ in CLBG_TASKS:
-                clbg_futs[(arm, task)] = pool.submit(
-                    build_and_verify_one_clbg,
-                    tc,
-                    task,
-                    check_arg,
-                    work_dir,
-                )
+    if not skip_cross_obj or not skip_exe:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+            for arm, tc in arms:
+                if not skip_exe:
+                    pop_futs[arm] = pool.submit(
+                        build_popular_exe,
+                        tc,
+                        corpora["popular_exe"],
+                        work_dir / f"{arm}_popular_apps",
+                    )
+                if not skip_cross_obj:
+                    for target in CROSS_TARGETS:
+                        cross_futs[(arm, target)] = pool.submit(
+                            measure_one_cross_obj_size,
+                            tc,
+                            target,
+                            corpora["corpus_40"],
+                            work_dir,
+                        )
+                if not skip_exe:
+                    for task, check_arg, _, _ in CLBG_TASKS:
+                        clbg_futs[(arm, task)] = pool.submit(
+                            build_and_verify_one_clbg,
+                            tc,
+                            task,
+                            check_arg,
+                            work_dir,
+                        )
 
     size_report: dict[str, Any] = {}
     clbg_exes: dict[str, dict[str, Path]] = {}
     for arm, _ in arms:
-        pop_sz = pop_futs[arm].result()
-        exes: dict[str, Path] = {}
-        clbg_sz: dict[str, dict[str, int]] = {}
-        for task, _, _, _ in CLBG_TASKS:
-            exe, sz = clbg_futs[(arm, task)].result()
-            exes[task] = exe
-            clbg_sz[task] = sz
+        if skip_exe:
+            pop_sz: dict[str, Any] = {"skipped": "identical_binaries"}
+            clbg_total: dict[str, Any] = {"skipped": "identical_binaries"}
+            clbg_sz: dict[str, Any] = {}
+            exes: dict[str, Path] = {}
+        else:
+            pop_sz = pop_futs[arm].result()
+            exes = {}
+            clbg_sz = {}
+            for task, _, _, _ in CLBG_TASKS:
+                exe, sz = clbg_futs[(arm, task)].result()
+                exes[task] = exe
+                clbg_sz[task] = sz
+            clbg_total = {
+                "file_bytes": sum(v["file_bytes"] for v in clbg_sz.values()),
+                "text_bytes": sum(v["text_bytes"] for v in clbg_sz.values()),
+                "rodata_bytes": sum(v["rodata_bytes"] for v in clbg_sz.values()),
+            }
         clbg_exes[arm] = exes
-        clbg_total = {
-            "file_bytes": sum(v["file_bytes"] for v in clbg_sz.values()),
-            "text_bytes": sum(v["text_bytes"] for v in clbg_sz.values()),
-            "rodata_bytes": sum(v["rodata_bytes"] for v in clbg_sz.values()),
-        }
-        cross_obj = {target: cross_futs[(arm, target)].result() for target in CROSS_TARGETS}
+        if skip_cross_obj:
+            cross_obj: dict[str, Any] = {
+                target: {"skipped": "identical_beamc"} for target in CROSS_TARGETS
+            }
+        else:
+            cross_obj = {target: cross_futs[(arm, target)].result() for target in CROSS_TARGETS}
         size_report[arm] = {
             "popular_exe": pop_sz,
             "clbg_total": clbg_total,
@@ -679,6 +705,13 @@ def evaluate_and_render(
         ))
 
     for label, h_rec, b_rec, key in size_rows:
+        if "skipped" in h_rec or (b_rec is not None and "skipped" in b_rec):
+            reason = h_rec.get("skipped") or (b_rec.get("skipped") if b_rec is not None else "skipped")
+            if is_ab:
+                lines.append(f"| {label} | — | — | — | — | SKIP ({reason}) |")
+            else:
+                lines.append(f"| {label} | — | — | SKIP ({reason}) |")
+            continue
         hv = h_rec[key]
         if is_ab:
             assert b_rec is not None
@@ -713,104 +746,112 @@ def evaluate_and_render(
     lines.append("### 2. Compile Speed")
     lines.append("")
     cs = report["compile_speed"]
-    compile_meta = [
-        ("cold_40mod", "Cold 40-mod closed-world (`--emit obj`)", COLD_CPU_FAIL_MED_PCT, COLD_CPU_FAIL_MIN_PCT),
-        ("warm_noop", "Warm 0-change rebuild (`--cache-dir`)", None, None),
-        ("warm_body_edit", "Warm 1-mod body edit (`--cache-dir`)", WARM_CPU_FAIL_MED_PCT, WARM_CPU_FAIL_MIN_PCT),
-    ]
-    if is_ab:
-        lines.append("| Workload | Base Wall (med) | Head Wall (med) | Wall % | Base CPU (med / min) | Head CPU (med / min) | CPU Med % | Status |")
-        lines.append("|---|---:|---:|---:|---:|---:|---:|---|")
+    if "skipped" in cs:
+        lines.append(f"Skipped (`{cs['skipped']}`): base and head `beamc` are byte-identical (`--emit obj` does not read `libbeamrt.a`).")
+        lines.append("")
     else:
-        lines.append("| Workload | Wall med (min..max) | CPU med (min..max) |")
-        lines.append("|---|---:|---:|")
-
-    for key, label, fail_med, fail_min in compile_meta:
-        h = cs[key]["head"]
+        compile_meta = [
+            ("cold_40mod", "Cold 40-mod closed-world (`--emit obj`)", COLD_CPU_FAIL_MED_PCT, COLD_CPU_FAIL_MIN_PCT),
+            ("warm_noop", "Warm 0-change rebuild (`--cache-dir`)", None, None),
+            ("warm_body_edit", "Warm 1-mod body edit (`--cache-dir`)", WARM_CPU_FAIL_MED_PCT, WARM_CPU_FAIL_MIN_PCT),
+        ]
         if is_ab:
-            b = cs[key]["base"]
-            w_pct = pct_delta(b["wall"]["median_ms"], h["wall"]["median_ms"])
-            c_med_pct = pct_delta(b["cpu"]["median_ms"], h["cpu"]["median_ms"])
-            c_min_pct = pct_delta(b["cpu"]["min_ms"], h["cpu"]["min_ms"])
-            status = "OK"
-            if fail_med is not None and fail_min is not None and c_med_pct > fail_med and c_min_pct > fail_min:
-                status = f"FAIL (med > +{fail_med:.0f}% & min > +{fail_min:.0f}%)"
-                failures.append(
-                    f"Compile speed regression: {label}: CPU med {b['cpu']['median_ms']:.1f} -> "
-                    f"{h['cpu']['median_ms']:.1f} ms ({fmt_pct(c_med_pct)}), min {fmt_pct(c_min_pct)}"
-                )
-            elif fail_med is not None and c_med_pct > fail_med * 0.5:
-                status = "WARN"
-                warnings.append(
-                    f"Compile speed warning: {label}: CPU med {fmt_pct(c_med_pct)} (min {fmt_pct(c_min_pct)})"
-                )
-            lines.append(
-                f"| {label} | {b['wall']['median_ms']:.1f} ms | {h['wall']['median_ms']:.1f} ms | "
-                f"{fmt_pct(w_pct)} | {b['cpu']['median_ms']:.1f} / {b['cpu']['min_ms']:.1f} ms | "
-                f"{h['cpu']['median_ms']:.1f} / {h['cpu']['min_ms']:.1f} ms | {fmt_pct(c_med_pct)} | {status} |"
-            )
+            lines.append("| Workload | Base Wall (med) | Head Wall (med) | Wall % | Base CPU (med / min) | Head CPU (med / min) | CPU Med % | Status |")
+            lines.append("|---|---:|---:|---:|---:|---:|---:|---|")
         else:
-            lines.append(
-                f"| {label} | {h['wall']['median_ms']:.1f} ms ({h['wall']['min_ms']:.1f}..{h['wall']['max_ms']:.1f}) | "
-                f"{h['cpu']['median_ms']:.1f} ms ({h['cpu']['min_ms']:.1f}..{h['cpu']['max_ms']:.1f}) |"
-            )
-    lines.append("")
+            lines.append("| Workload | Wall med (min..max) | CPU med (min..max) |")
+            lines.append("|---|---:|---:|")
+
+        for key, label, fail_med, fail_min in compile_meta:
+            h = cs[key]["head"]
+            if is_ab:
+                b = cs[key]["base"]
+                w_pct = pct_delta(b["wall"]["median_ms"], h["wall"]["median_ms"])
+                c_med_pct = pct_delta(b["cpu"]["median_ms"], h["cpu"]["median_ms"])
+                c_min_pct = pct_delta(b["cpu"]["min_ms"], h["cpu"]["min_ms"])
+                status = "OK"
+                if fail_med is not None and fail_min is not None and c_med_pct > fail_med and c_min_pct > fail_min:
+                    status = f"FAIL (med > +{fail_med:.0f}% & min > +{fail_min:.0f}%)"
+                    failures.append(
+                        f"Compile speed regression: {label}: CPU med {b['cpu']['median_ms']:.1f} -> "
+                        f"{h['cpu']['median_ms']:.1f} ms ({fmt_pct(c_med_pct)}), min {fmt_pct(c_min_pct)}"
+                    )
+                elif fail_med is not None and c_med_pct > fail_med * 0.5:
+                    status = "WARN"
+                    warnings.append(
+                        f"Compile speed warning: {label}: CPU med {fmt_pct(c_med_pct)} (min {fmt_pct(c_min_pct)})"
+                    )
+                lines.append(
+                    f"| {label} | {b['wall']['median_ms']:.1f} ms | {h['wall']['median_ms']:.1f} ms | "
+                    f"{fmt_pct(w_pct)} | {b['cpu']['median_ms']:.1f} / {b['cpu']['min_ms']:.1f} ms | "
+                    f"{h['cpu']['median_ms']:.1f} / {h['cpu']['min_ms']:.1f} ms | {fmt_pct(c_med_pct)} | {status} |"
+                )
+            else:
+                lines.append(
+                    f"| {label} | {h['wall']['median_ms']:.1f} ms ({h['wall']['min_ms']:.1f}..{h['wall']['max_ms']:.1f}) | "
+                    f"{h['cpu']['median_ms']:.1f} ms ({h['cpu']['min_ms']:.1f}..{h['cpu']['max_ms']:.1f}) |"
+                )
+        lines.append("")
 
     # 3. Runtime Speed
     lines.append("### 3. Runtime Speed (10 Official CLBG Benchmarks)")
     lines.append("")
     rt = report["runtime_speed"]
-    if is_ab:
-        lines.append("| Benchmark | Input | Base Med (min) | Head Med (min) | Med % | Min % | Status |")
-        lines.append("|---|---|---:|---:|---:|---:|---|")
+    if "skipped" in rt:
+        lines.append(f"Skipped (`{rt['skipped']}`): base and head `beamc` and `libbeamrt.a` are byte-identical.")
+        lines.append("")
     else:
-        lines.append("| Benchmark | Input | Wall Med (min..max) | CPU Med | Stripped Exe |")
-        lines.append("|---|---|---:|---:|---:|")
-
-    ratios: list[float] = []
-    for task, _, _, _ in CLBG_TASKS:
-        rec = rt[task]
-        h = rec["head"]
         if is_ab:
-            b = rec["base"]
-            m_pct = pct_delta(b["wall"]["median_ms"], h["wall"]["median_ms"])
-            min_pct = pct_delta(b["wall"]["min_ms"], h["wall"]["min_ms"])
-            if b["wall"]["median_ms"] > 0:
-                ratios.append(h["wall"]["median_ms"] / b["wall"]["median_ms"])
-            status = "OK"
-            if m_pct > RT_FAIL_MED_PCT and min_pct > RT_FAIL_MIN_PCT:
-                status = f"FAIL (med > +{RT_FAIL_MED_PCT:.0f}% & min > +{RT_FAIL_MIN_PCT:.0f}%)"
-                failures.append(
-                    f"Runtime regression: {task}({rec['arg']}): med {b['wall']['median_ms']:.1f} -> "
-                    f"{h['wall']['median_ms']:.1f} ms ({fmt_pct(m_pct)}), min {fmt_pct(min_pct)}"
-                )
-            elif m_pct > RT_FAIL_MED_PCT * 0.6:
-                status = "WARN"
-                warnings.append(
-                    f"Runtime warning: {task}({rec['arg']}): med {fmt_pct(m_pct)} (min {fmt_pct(min_pct)})"
-                )
-            lines.append(
-                f"| `{task}` | `{rec['arg']}` | {b['wall']['median_ms']:.1f} ms ({b['wall']['min_ms']:.1f}) | "
-                f"{h['wall']['median_ms']:.1f} ms ({h['wall']['min_ms']:.1f}) | "
-                f"{fmt_pct(m_pct)} | {fmt_pct(min_pct)} | {status} |"
-            )
+            lines.append("| Benchmark | Input | Base Med (min) | Head Med (min) | Med % | Min % | Status |")
+            lines.append("|---|---|---:|---:|---:|---:|---|")
         else:
-            exe_b = sz["head"]["clbg_each"][task]["file_bytes"]
-            lines.append(
-                f"| `{task}` | `{rec['arg']}` | {h['wall']['median_ms']:.1f} ms "
-                f"({h['wall']['min_ms']:.1f}..{h['wall']['max_ms']:.1f}) | "
-                f"{h['cpu']['median_ms']:.1f} ms | {fmt_bytes(exe_b)} |"
-            )
+            lines.append("| Benchmark | Input | Wall Med (min..max) | CPU Med | Stripped Exe |")
+            lines.append("|---|---|---:|---:|---:|")
 
-    if is_ab and ratios:
-        geomean = math.exp(sum(math.log(r) for r in ratios) / len(ratios))
-        geo_pct = (geomean - 1.0) * 100.0
-        geo_status = "OK"
-        if geo_pct > RT_GEOMEAN_FAIL_PCT:
-            geo_status = f"FAIL (> +{RT_GEOMEAN_FAIL_PCT:.0f}%)"
-            failures.append(f"Runtime geomean regression across 10 CLBG tasks: {fmt_pct(geo_pct)}")
-        lines.append(f"| **Geomean (10 CLBG)** | — | — | — | **{fmt_pct(geo_pct)}** | — | **{geo_status}** |")
-    lines.append("")
+        ratios: list[float] = []
+        for task, _, _, _ in CLBG_TASKS:
+            rec = rt[task]
+            h = rec["head"]
+            if is_ab:
+                b = rec["base"]
+                m_pct = pct_delta(b["wall"]["median_ms"], h["wall"]["median_ms"])
+                min_pct = pct_delta(b["wall"]["min_ms"], h["wall"]["min_ms"])
+                if b["wall"]["median_ms"] > 0:
+                    ratios.append(h["wall"]["median_ms"] / b["wall"]["median_ms"])
+                status = "OK"
+                if m_pct > RT_FAIL_MED_PCT and min_pct > RT_FAIL_MIN_PCT:
+                    status = f"FAIL (med > +{RT_FAIL_MED_PCT:.0f}% & min > +{RT_FAIL_MIN_PCT:.0f}%)"
+                    failures.append(
+                        f"Runtime regression: {task}({rec['arg']}): med {b['wall']['median_ms']:.1f} -> "
+                        f"{h['wall']['median_ms']:.1f} ms ({fmt_pct(m_pct)}), min {fmt_pct(min_pct)}"
+                    )
+                elif m_pct > RT_FAIL_MED_PCT * 0.6:
+                    status = "WARN"
+                    warnings.append(
+                        f"Runtime warning: {task}({rec['arg']}): med {fmt_pct(m_pct)} (min {fmt_pct(min_pct)})"
+                    )
+                lines.append(
+                    f"| `{task}` | `{rec['arg']}` | {b['wall']['median_ms']:.1f} ms ({b['wall']['min_ms']:.1f}) | "
+                    f"{h['wall']['median_ms']:.1f} ms ({h['wall']['min_ms']:.1f}) | "
+                    f"{fmt_pct(m_pct)} | {fmt_pct(min_pct)} | {status} |"
+                )
+            else:
+                exe_b = sz["head"]["clbg_each"][task]["file_bytes"]
+                lines.append(
+                    f"| `{task}` | `{rec['arg']}` | {h['wall']['median_ms']:.1f} ms "
+                    f"({h['wall']['min_ms']:.1f}..{h['wall']['max_ms']:.1f}) | "
+                    f"{h['cpu']['median_ms']:.1f} ms | {fmt_bytes(exe_b)} |"
+                )
+
+        if is_ab and ratios:
+            geomean = math.exp(sum(math.log(r) for r in ratios) / len(ratios))
+            geo_pct = (geomean - 1.0) * 100.0
+            geo_status = "OK"
+            if geo_pct > RT_GEOMEAN_FAIL_PCT:
+                geo_status = f"FAIL (> +{RT_GEOMEAN_FAIL_PCT:.0f}%)"
+                failures.append(f"Runtime geomean regression across 10 CLBG tasks: {fmt_pct(geo_pct)}")
+            lines.append(f"| **Geomean (10 CLBG)** | — | — | — | **{fmt_pct(geo_pct)}** | — | **{geo_status}** |")
+        lines.append("")
 
     if failures:
         lines.append("### Regression Gate: FAILED")
@@ -856,6 +897,11 @@ def main() -> int:
     ap.add_argument("--json-out", type=Path, default=None, help="Write structured JSON report here")
     ap.add_argument("--md-out", type=Path, default=None, help="Write Markdown summary here")
     ap.add_argument(
+        "--no-skip",
+        action="store_true",
+        help="Run all benchmarks even when base and head binaries are byte-identical",
+    )
+    ap.add_argument(
         "--allow-regression",
         action="store_true",
         default=os.environ.get("BEAMC_BENCH_ALLOW_REGRESSION") == "1",
@@ -874,33 +920,67 @@ def main() -> int:
     )
     is_ab = base_tc is not None
 
+    same_beamc = base_tc is not None and file_sha256(base_tc.beamc) == file_sha256(head_tc.beamc)
+    same_beamrt = base_tc is not None and file_sha256(base_tc.beamrt) == file_sha256(head_tc.beamrt)
+    skip_compile = is_ab and same_beamc and not args.no_skip
+    skip_runtime = is_ab and same_beamc and same_beamrt and not args.no_skip
+
     corpora = collect_corpora()
     with tempfile.TemporaryDirectory(prefix="beamc-ci-bench-") as tmp:
         work = Path(tmp)
 
         arms: list[tuple[str, Toolchain]] = ([("base", base_tc)] if base_tc else []) + [("head", head_tc)]
         t_size0 = time.perf_counter()
-        size_report, clbg_exes = measure_binary_sizes_parallel(arms, corpora, work)
+        size_report, clbg_exes = measure_binary_sizes_parallel(
+            arms,
+            corpora,
+            work,
+            skip_cross_obj=skip_compile,
+            skip_exe=skip_runtime,
+        )
         binary_size_s = time.perf_counter() - t_size0
 
-        compile_report, seed_caches_s, compile_speed_s = measure_compile_speed(
-            base_tc, head_tc, corpora["corpus_40"], work, args.pairs
-        )
+        if skip_compile:
+            compile_report: dict[str, Any] = {"skipped": "identical_beamc"}
+            seed_caches_s = 0.0
+            compile_speed_s = 0.0
+        else:
+            compile_report, seed_caches_s, compile_speed_s = measure_compile_speed(
+                base_tc, head_tc, corpora["corpus_40"], work, args.pairs
+            )
 
-        t_rt0 = time.perf_counter()
-        runtime_report = measure_runtime_speed(
-            clbg_exes.get("base"),
-            clbg_exes["head"],
-            work,
-            args.pairs,
-        )
-        runtime_speed_s = time.perf_counter() - t_rt0
+        if skip_runtime:
+            runtime_report: dict[str, Any] = {"skipped": "identical_binaries"}
+            runtime_speed_s = 0.0
+        else:
+            t_rt0 = time.perf_counter()
+            runtime_report = measure_runtime_speed(
+                clbg_exes.get("base"),
+                clbg_exes["head"],
+                work,
+                args.pairs,
+            )
+            runtime_speed_s = time.perf_counter() - t_rt0
 
+        skipped_parts: list[str] = []
+        if skip_compile:
+            skipped_parts.append("compile+cross_obj=identical_beamc")
+        if skip_runtime:
+            skipped_parts.append("exe+runtime=identical_binaries")
+        skip_suffix = f" skipped={','.join(skipped_parts)}" if skipped_parts else ""
         print(
             f"[ci-bench] binary_size={binary_size_s:.1f}s seed_caches={seed_caches_s:.1f}s "
-            f"compile_speed={compile_speed_s:.1f}s runtime_speed={runtime_speed_s:.1f}s",
+            f"compile_speed={compile_speed_s:.1f}s runtime_speed={runtime_speed_s:.1f}s{skip_suffix}",
             file=sys.stderr,
         )
+
+    head_version = beamc_version(head_tc.beamc)
+    if base_tc is None:
+        base_version = None
+    elif same_beamc:
+        base_version = head_version
+    else:
+        base_version = beamc_version(base_tc.beamc)
 
     report = {
         "host": {
@@ -908,8 +988,17 @@ def main() -> int:
             "arch": platform.machine(),
             "target": host_target_name(),
             "cpus": os.cpu_count() or 1,
-            "head_version": beamc_version(head_tc.beamc),
-            "base_version": beamc_version(base_tc.beamc) if base_tc else None,
+            "head_version": head_version,
+            "base_version": base_version,
+            **(
+                {
+                    "same_beamc": same_beamc,
+                    "same_beamrt": same_beamrt,
+                    **({"no_skip": True} if args.no_skip else {}),
+                }
+                if is_ab
+                else {}
+            ),
         },
         "binary_size": size_report,
         "compile_speed": compile_report,

@@ -230,7 +230,7 @@ jobs:
           flock 9
           nohup setsid bash > "$RUNNER_TEMP/planner/log" 2>&1 <<'WORK' &
             rc=0
-            CARGO_HOME="$RUNNER_TEMP/planner/home" python3 -m unittest -v scripts/test-ci-main-reuse.py scripts/test-ci-cargo-mtime.py scripts/test-ci-extract-inputs.py < /dev/null 9>&- || rc=$?
+            CARGO_HOME="$RUNNER_TEMP/planner/home" python3 -m unittest -v scripts/test-ci-main-reuse.py scripts/test-ci-cargo-mtime.py scripts/test-ci-extract-inputs.py scripts/test-ci-bench.py < /dev/null 9>&- || rc=$?
             echo "$rc" > "$RUNNER_TEMP/planner/status"
           WORK
       - name: Restore Cargo registry and build artifacts

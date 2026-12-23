@@ -35,7 +35,7 @@ open private exportEntries from BeamcProofs.Frontend.DecodeToFullBeam
 def EntriesExported : Prop :=
   ∀ (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
-    CertifiedRun prod raw target witness st img →
+    ∀ (bm : Std.U64) [CertMode bm], CertifiedRun prod raw target witness st img bm →
     ∀ m f a x, img.entries m f a = some x →
       ∃ row ∈ st.mach.exports.val, row.1.val = m ∧ row.2.1.val = f ∧ row.2.2.1.val = a
 
@@ -43,12 +43,12 @@ def EntriesExported : Prop :=
 def MachCoreExports : Prop :=
   ∀ (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
-    CertifiedRun prod raw target witness st img → st.mach.exports.val = st.core.exports.val
+    ∀ (bm : Std.U64) [CertMode bm], CertifiedRun prod raw target witness st img bm → st.mach.exports.val = st.core.exports.val
 
 /-- **`EntriesExported` (IMAGE-EXPORTS-AGREE, #1397).** `finish_checked` returned the image only
 after `check_exports` matched its export table with `mach.exports` (`finish_checked_exports`). -/
 theorem entriesExported : EntriesExported := by
-  intro prod raw target witness st img run m f a x found
+  intro prod raw target witness st img bm _ run m f a x found
   obtain ⟨eR, extra, e1, -, -, out, finished, rfl, -⟩ := run
   obtain ⟨row, member, key⟩ :=
     (BeamcProofs.Top.finish_checked_exports prod.ends eR e1 st.mach target _ out finished).2 m f a x found
@@ -58,7 +58,7 @@ theorem entriesExported : EntriesExported := by
 /-- **`MachCoreExports`.** The orchestration compares the selected program's export table with the
 core's, fail closed (`same_exports`), and `CompileSpec.exports` records it. -/
 theorem machCoreExports : MachCoreExports := by
-  intro prod raw target witness st img run
+  intro prod raw target witness st img bm _ run
   obtain ⟨_, _, _, spec, -, -⟩ := run
   exact spec.exports
 
@@ -67,12 +67,12 @@ distinct ids. -/
 def CoreIdsUnique : Prop :=
   ∀ (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
-    CertifiedRun prod raw target witness st img → (st.core.functions.val.map (·.id.val)).Nodup
+    ∀ (bm : Std.U64) [CertMode bm], CertifiedRun prod raw target witness st img bm → (st.core.functions.val.map (·.id.val)).Nodup
 
 /-- The modules of a certified run are decoded `.beam` modules (`CompileSpec.decoded`). -/
 theorem decoded_of_compiled {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) :
     ∀ m ∈ st.beam.modules.val, ∃ bytes d,
       beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d := by
   intro m member
@@ -122,13 +122,13 @@ theorem exportsNotBuiltin_narrow (unique : CoreIdsUnique) :
     ∀ (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)
       (link : Frontend.Linkage),
-      CertifiedRun prod raw target witness st img →
+      ∀ (bm : Std.U64) [CertMode bm], CertifiedRun prod raw target witness st img bm →
       link.names = st.core.atom_table.val →
       LiftVisibleExports.BifFirstExactN link link.names →
       ∀ m n a id, (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) st.core).exportId m n a = some id →
         link.builtin m n a = false := by
-  intro prod raw target witness st img link run linkNames exact m n a id hid
-  have unique := unique prod raw target witness st img run
+  intro prod raw target witness st img link bm _ run linkNames exact m n a id hid
+  have unique := unique prod raw target witness st img bm run
   obtain ⟨eR, extra, e1, compiled, -, -⟩ := run
   obtain ⟨plan, prepares, -⟩ := LiftProgram.lift_program_tables compiled.lifted
   have modFit : st.beam.modules.val.length ≤ 2 ^ 32 := by
@@ -136,7 +136,7 @@ theorem exportsNotBuiltin_narrow (unique : CoreIdsUnique) :
   obtain ⟨k, mod, mc, modAt, mcAt, mcAtom, named0, e, eMem, named, arity⟩ :=
     core_export_origin labelsUniqueF0 compiled.lifted prepares (decoded_of_compiled compiled) modFit linkNames
       unique hid
-  obtain ⟨q, -, hm, hn, ha, notShadowed⟩ := exportId_not_shadowed compiled.lifted hid
+  obtain ⟨q, -, hm, hn, ha, notShadowed⟩ := exportId_not_shadowed compiled.liftedCertified hid
   cases builtin : link.builtin m n a
   · rfl
   exfalso
@@ -161,7 +161,7 @@ theorem exportsNotBuiltin_narrow (unique : CoreIdsUnique) :
     · exact LiftExportShadowed.export_shadowed_mode_of_shadowed
         (LiftExportShadowed.export_shadowed_of_resolves resolves)
     · have narrow := compiled.narrow
-      rw [certified_certifiedMode] at narrow
+      rw [(CertMode.certified (mode := bm))] at narrow
       -- an OTP boot export-first name stays exported, and the linkage reads it as no builtin
       rcases LiftExportShadowed.override_shadowed_of_unshadowed_false
           (NarrowFacts.noOverrideExport_of_check narrow mod (List.mem_of_getElem? modAt)
@@ -175,7 +175,7 @@ theorem bootExported_narrow (unique : CoreIdsUnique) :
     ∀ (World : Type) (isa : Spec.Mach.LTS) (model : NativeModel isa.St World) (prod : Production)
       (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
       (st : Stages) (img obj : Image),
-      CertifiedRun prod raw target witness st img →
+      ∀ (bm : Std.U64) [CertMode bm], CertifiedRun prod raw target witness st img bm →
       DriverAgrees obj img →
       (∀ call process native, model.boot obj call process native →
         call.args.length ≤ maxEntryArgs ∧
@@ -187,21 +187,21 @@ theorem bootExported_narrow (unique : CoreIdsUnique) :
       ∀ source, SourceProgramOf model.link st.beam source →
         ∀ call process native, model.boot obj call process native →
           ∃ start, SourceBoot source call process start := by
-  intro World isa model prod raw target witness st img obj run agrees bootAtEntries linkNames
+  intro World isa model prod raw target witness st img obj bm _ run agrees bootAtEntries linkNames
     bifTable source sourceOf call process native booted
   have exportsNotBuiltin := exportsNotBuiltin_narrow unique prod raw target witness st img
-    model.link run linkNames bifTable
+    model.link bm run linkNames bifTable
   obtain ⟨_, entry, found⟩ := bootAtEntries call process native booted
   have imgFound : img.entries call.modAtom call.funAtom call.args.length = some entry := by
     rw [← agrees.2.2.1]; exact found
-  obtain ⟨row, member, hm, hn, ha⟩ := entriesExported prod raw target witness st img run _ _ _ _ imgFound
-  rw [machCoreExports prod raw target witness st img run] at member
+  obtain ⟨row, member, hm, hn, ha⟩ := entriesExported prod raw target witness st img bm run _ _ _ _ imgFound
+  rw [machCoreExports prod raw target witness st img bm run] at member
   obtain ⟨id, hid⟩ := exportId_of_row member hm hn ha
   obtain ⟨eR, extra, e1, compiled, _, _⟩ := run
   obtain ⟨plan, rawMods, names, prepares, projects, rfl⟩ := sourceOf
   have decoded := decoded_of_compiled compiled
-  obtain ⟨spc, exported⟩ := core_export_source labelsUniqueF0 compiled.lifted prepares decoded projects linkNames
-    (unique prod raw target witness st img ⟨eR, extra, e1, compiled, by assumption, by assumption⟩) hid
+  obtain ⟨spc, exported⟩ := core_export_source labelsUniqueF0 compiled.liftedCertified prepares decoded projects linkNames
+    (unique prod raw target witness st img bm ⟨eR, extra, e1, compiled, by assumption, by assumption⟩) hid
     (exportsNotBuiltin _ _ _ _ hid)
   exact ⟨_, spc, exported, rfl⟩
 

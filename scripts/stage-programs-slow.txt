@@ -1,0 +1,35 @@
+# The rest of the corpus of `scripts/stage-diff.py`: two minutes to an hour each in Lean, nearly all of it in selection.
+# Left out, over 90 minutes: p0_fixtures/repro_wide_map_match.beam, e2e_fixtures/e2e_f2.beam, e2e_fixtures/l4h/json.beam and gleam@list.beam.
+--cut tests/fixtures/data_ops.beam
+--cut crates/beamc-driver/tests/e2e_fixtures/e2e_cmp_thunk.beam
+crates/beamc-driver/tests/clbg_fixtures/revcomp.beam
+crates/beamc-driver/tests/p0_fixtures/repro_bs_start_match_live_bin.beam
+crates/beamc-driver/tests/clbg_fixtures/nbody.beam
+otp:random
+otp:xmerl_xsd_re
+crates/beamc-driver/tests/e2e_fixtures/entry_stubs.beam
+crates/beamc-driver/tests/float_fixtures/bitwise_bif.beam
+crates/beamc-driver/tests/clbg_fixtures/fannkuchredux.beam
+crates/beamc-driver/tests/clbg_fixtures/mandelbrot.beam
+crates/beamc-driver/tests/e2e_fixtures/e2e_newfun_etf.beam
+crates/beamc-driver/tests/e2e_fixtures/e2e_user_stdin_restart.beam
+crates/beamc-driver/tests/clbg_fixtures/spectralnorm.beam
+crates/beamc-driver/tests/e2e_fixtures/e2e_copy_shared_literals.beam
+crates/beamc-driver/tests/e2e_fixtures/e2e_map_loop_gc.beam
+crates/beamc-driver/tests/popular_apps_fixtures/eunit/ra_li.beam
+crates/beamc-driver/tests/float_fixtures/trunc_bif.beam
+crates/beamc-driver/tests/e2e_fixtures/l4h/gleam@bit_array.beam
+crates/beamc-driver/tests/float_fixtures/float_opt.beam
+crates/beamc-driver/tests/e2e_fixtures/embedded_files/beamc_inet_gethost.beam
+otp:log_mf_h
+crates/beamc-driver/tests/float_fixtures/bs_var.beam
+otp:erl_bifs
+otp:sys_core_bsm
+crates/beamc-driver/tests/p0_fixtures/repro_ets_mixed_boxed.beam
+crates/beamc-driver/tests/e2e_fixtures/e2e_bs_ensure_at_least.beam
+--cut otp:mnesia_snmp_hook
+--cut otp:diameter_callback
+--cut otp:eunit_server
+otp:orddict
+otp:shell_default
+crates/beamc-driver/tests/float_fixtures/inline_bif.beam

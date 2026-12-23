@@ -13,7 +13,7 @@ collection (`gcState` keeps it, `ApplyGcSpec`), `new_epoch`, `finish_barrier` an
 * `walkRun_homes`: a `WalkRun` keeps `csr_homes` from its start to every state it passes;
 * `homesInv_run`: with `walkRun_grow`, P3's `HomesSp.HomesInv` at the run's start holds at every
   state the run passes (running, or a stop the path accepts);
-* `homesStable_run` / `addrNoVal_run`: at such a state without overflow, `GcPrem`'s
+* `homesStable_run` / `addrNoVal_run`: at such a state without overflow, `GcPremPin`'s
   `HomesStable` (CSR-HOME-STABLE) and, at a collection the state starts, `gcMach_of_site`'s
   `addrNoVal` (SLOT-ADDR-NOVAL, `SlotAddrNoVal.addrNoVal_of_out`).
 -/
@@ -571,7 +571,7 @@ theorem homesInv_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_v
   exact BeamcProofs.CertCheck.AddReach.grows_trans' h0.2 ⟨g.1, g.2⟩
 
 open BeamcProofs.CertCheck.HomesSp (HomesInv homesStable_of_inv) in
-/-- **`GcPrem`'s `HomesStable`** (its second conjunct, CSR-HOME-STABLE): at a state with `HomesInv`
+/-- **`GcPremPin`'s `HomesStable`** (its second conjunct, CSR-HOME-STABLE): at a state with `HomesInv`
 whose arena did not overflow (`CohAt`'s `noOvf`). -/
 theorem gcPremHomes_of_inv {ar : Arena} {st : MState} {ar0 : Arena} (h : HomesInv ar0 (ar, st))
     (no : ar.overflow = false) : BeamcProofs.CertCheck.WalkGcStep.HomesStable ar st :=
