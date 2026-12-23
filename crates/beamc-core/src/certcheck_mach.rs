@@ -5237,7 +5237,7 @@ mod path_check {
     }
 
     /// `check_program_cut`'s program header checks, all fail-closed: fewer than `CUT_MAX_FUNCS`
-    /// functions; each selected function has its source function's id and arity (`CUT_HEADER`);
+    /// functions; each selected function has its source function's id, arity and number of results (`CUT_HEADER`);
     /// each export names a function of the program and has its entry block's parameter count as
     /// arity (`CUT_EXPORT_ARITY`). `(fi, code)` of the first refusal, `(0, VALID)` when all hold.
     pub fn cut_header(low: &crate::lower_rt::LowProgram, mach: &crate::mach::PhysMachProgram) -> (usize, u8) {
@@ -5282,9 +5282,10 @@ mod path_check {
         }
     }
 
-    /// The selected function `mf` has its source function `f`'s id and arity.
+    /// The selected function `mf` has its source function `f`'s id, arity and number of results (CUT-NRETS:
+    /// `nrets` is what the producer's `sigs` gives a call of it as results, else only the machine's claim).
     pub fn cut_header_fn_ok(f: &SsaFunction, mf: &crate::mach::PhysMachFunction) -> bool {
-        mf.id == f.id && mf.arity == f.arity
+        mf.id == f.id && mf.arity == f.arity && mf.nrets as usize == f.ret_types.len()
     }
 
     /// The number of parameters of `f`'s entry block (0 without blocks).
@@ -10642,7 +10643,7 @@ mod cut_tests {
     }
 
     /// The program header checks (`cut_header`, before any function is checked): a selected
-    /// function's id or arity other than its source's is `CUT_HEADER`; an export out of range or
+    /// function's id, arity or number of results other than its source's is `CUT_HEADER`; an export out of range or
     /// of an arity other than its function's entry parameter count is `CUT_EXPORT_ARITY`.
     #[test]
     fn program_header_is_the_lowered_programs() {
@@ -10659,6 +10660,10 @@ mod cut_tests {
 
         let mut mach = one_fn_mach();
         mach.functions[0].arity = 1;
+        assert_eq!(check_program_cut(&low, t, &mach, &[]), (0, CUT_HEADER));
+
+        let mut mach = one_fn_mach();
+        mach.functions[0].nrets = 2;
         assert_eq!(check_program_cut(&low, t, &mach, &[]), (0, CUT_HEADER));
 
         let mut bad_arity = one_fn_low(0);
