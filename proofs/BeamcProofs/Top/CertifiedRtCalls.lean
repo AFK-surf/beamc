@@ -172,23 +172,20 @@ set_option maxRecDepth 20000 in
 theorem bifCmp_toStr_val : (toStr "beamrt_bif_cmp_thunk").val = bifCmpBytes := by
   decide +kernel
 
-/-- **No op of a certified x86-64 program is `CallRt BifCmp`.** -/
-theorem certified_no_bifCmp_op {prod : Production} {raw : List (Slice Std.U8)}
-    {witness : witness.ProgramWitness} {st : Stages} {img : Image}
-    (run : General.CertifiedRun prod raw .LinuxX86_64 witness st img) :
-    ∀ (g k : Nat) (sp : Std.U32), g < st.mach.functions.val.length →
-      (BeamcProofs.Sim.fnOps st.mach g)[k]? ≠ some (beamc_core.mach.MachOp.CallRt .BifCmp sp) := by
+/-- **No op of a program whose x86-64 encoding the certified validator accepts is `CallRt BifCmp`**
+(at either selection check: only the validator is read). -/
+theorem no_bifCmp_op_of_layout {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {w : encode.EncodeWitness} {sites steps rets}
+    (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
+    (hv : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok (sites, steps, rets))) :
+    ∀ (g k : Nat) (sp : Std.U32), g < prog.functions.val.length →
+      (BeamcProofs.Sim.fnOps prog g)[k]? ≠ some (beamc_core.mach.MachOp.CallRt .BifCmp sp) := by
   intro g k sp hg hop
-  obtain ⟨eR, -, e1, -, -, final, hfin, -⟩ := run
-  rw [certified_certifiedMode] at hfin
-  obtain ⟨out, w, sites, steps, rets, hv, -, -, -, -, -, -, -, -, -, -, ht⟩ :=
-    finish_checked_ok _ _ _ _ _ _ _ hfin
-  simp only [ite_true] at hv
   obtain ⟨g', S, call, sym, -, ⟨r, hr, -, hrs, -, -⟩, -⟩ :=
     EncInX86.layout_rtCall_certified ht hv g hg k .BifCmp sp hop
   obtain ⟨rfl, fs⟩ := bifCmp_symbol call sym
-  have modeled := verify_certified_relocs st.mach out w _ hv r (List.mem_append_left _ hr)
-  have noThunk := verify_certified_noThunkNames st.mach out w _ hv
+  have modeled := verify_certified_relocs prog out w _ hv r (List.mem_append_left _ hr)
+  have noThunk := verify_certified_noThunkNames prog out w _ hv
   have hlen : (beamc_core.utf8Bytes r.symbol).length ≤ Usize.max := by
     have e : (beamc_core.utf8Bytes "beamrt_bif_cmp_thunk").length = 20 := by decide +kernel
     rw [hrs, e]; scalar_tac
@@ -203,25 +200,38 @@ theorem certified_no_bifCmp_op {prod : Production} {raw : List (Slice Std.U8)}
   · exact noThunk s hs n hn g' _ fs (by rw [bifCmp_toStr_val, hnv, nmVal])
   · exact bifCmp_not_certified nmVal cert
 
-/-- **No call site of a certified x86-64 program calls `CallRt BifCmp`** (the `noCmp` premise of
-`chainHere_of_chainHereF`, in K2's instance). -/
-theorem certified_noCmp {W : Type} {prod : Production} {raw : List (Slice Std.U8)}
-    {witness : witness.ProgramWitness} {st : Stages} {img : Image} {i : MachEvInst}
-    (run : General.CertifiedRun prod raw .LinuxX86_64 witness st img)
-    (inst : InstanceOf .LinuxX86_64 st img i) :
-    ∀ g k, (i.tbl W).calleeAt i.prog g k ≠ some (.rt .BifCmp) := by
+/-- **No op of a certified x86-64 program is `CallRt BifCmp`.** -/
+theorem certified_no_bifCmp_op {prod : Production} {raw : List (Slice Std.U8)}
+    {witness : witness.ProgramWitness} {st : Stages} {img : Image}
+    (run : General.CertifiedRun prod raw .LinuxX86_64 witness st img) :
+    ∀ (g k : Nat) (sp : Std.U32), g < st.mach.functions.val.length →
+      (BeamcProofs.Sim.fnOps st.mach g)[k]? ≠ some (beamc_core.mach.MachOp.CallRt .BifCmp sp) := by
+  obtain ⟨eR, -, e1, -, -, final, hfin, -⟩ := run
+  rw [certified_certifiedMode] at hfin
+  obtain ⟨out, w, sites, steps, rets, hv, -, -, -, -, -, -, -, -, -, -, ht⟩ :=
+    finish_checked_ok _ _ _ _ _ _ _ hfin
+  simp only [ite_true] at hv
+  exact no_bifCmp_op_of_layout ht hv
+
+/-- **No call site calls `CallRt BifCmp`** in a program of functions none of whose ops does. -/
+theorem noCmp_of_ops {W : Type} {prog : mach.PhysMachProgram} {P : BeamcProofs.Sim.MachEv.Prog}
+    {arch thunkOf unpack exportOf} (hfuncs : P.funcs = prog.functions.val.map (·.ops.val))
+    (h : ∀ (g k : Nat) (sp : Std.U32), g < prog.functions.val.length →
+      (BeamcProofs.Sim.fnOps prog g)[k]? ≠ some (beamc_core.mach.MachOp.CallRt .BifCmp sp)) :
+    ∀ g k, (abiTable (W := W) arch thunkOf unpack exportOf).calleeAt P g k ≠
+      some (.rt .BifCmp) := by
   intro g k hc
   unfold AbiTable.calleeAt at hc
   split at hc
   · rename_i s sp hop
     obtain rfl : s = .BifCmp := by cases hc; rfl
-    have hop' : (i.prog.funcs[g]?).bind (·[k]?) = some (.CallRt .BifCmp sp) := hop
-    rw [inst.funcs] at hop'
+    have hop' : (P.funcs[g]?).bind (·[k]?) = some (.CallRt .BifCmp sp) := hop
+    rw [hfuncs] at hop'
     obtain ⟨ops, hops, hk⟩ := Option.bind_eq_some_iff.mp hop'
-    have hg : g < st.mach.functions.val.length := by
+    have hg : g < prog.functions.val.length := by
       have := (List.getElem?_eq_some_iff.mp hops).1
       simpa using this
-    refine certified_no_bifCmp_op run g k sp hg ?_
+    refine h g k sp hg ?_
     unfold BeamcProofs.Sim.fnOps
     rw [hops]
     exact hk
@@ -231,5 +241,14 @@ theorem certified_noCmp {W : Type} {prod : Production} {raw : List (Slice Std.U8
     obtain ⟨_, _, e⟩ := hc
     cases e
   · cases hc
+
+/-- **No call site of a certified x86-64 program calls `CallRt BifCmp`** (the `noCmp` premise of
+`chainHere_of_chainHereF`, in K2's instance). -/
+theorem certified_noCmp {W : Type} {prod : Production} {raw : List (Slice Std.U8)}
+    {witness : witness.ProgramWitness} {st : Stages} {img : Image} {i : MachEvInst}
+    (run : General.CertifiedRun prod raw .LinuxX86_64 witness st img)
+    (inst : InstanceOf .LinuxX86_64 st img i) :
+    ∀ g k, (i.tbl W).calleeAt i.prog g k ≠ some (.rt .BifCmp) :=
+  noCmp_of_ops inst.funcs (certified_no_bifCmp_op run)
 
 end BeamcProofs.Top
