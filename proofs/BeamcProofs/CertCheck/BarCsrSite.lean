@@ -29,7 +29,7 @@ namespace BeamcProofs.CertCheck.BarCsrSite
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
-open BeamcProofs.Ssa (bind_eq_ok loop_ind vidx_ok sidx_ok push_ok add1_ok)
+open BeamcProofs.Ssa (bind_eq_ok loop_ind vidx_ok sidx_ok add1_ok)
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.RouteB.Checker.Callee (homeCsr)
 open BeamcProofs.RouteB.Checker.CallContract (CallBack)
@@ -139,7 +139,7 @@ theorem unwritten_regs_mem {st : Coh.MState} {ws : Slice opt_verify.seg.Write}
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte] at ho1
         show ∀ l ∈ o1.val, _
-        rw [push_ok _ _ _ ho1]
+        rw [Ssa.push_ok _ _ _ ho1]
         intro l hl
         rcases List.mem_append.mp hl with hl | hl
         · exact inv l hl
