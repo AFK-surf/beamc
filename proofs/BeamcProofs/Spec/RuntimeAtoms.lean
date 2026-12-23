@@ -25,7 +25,7 @@ structure RuntimeAtomsAgree {World : Type} (table : List String) (runtime : Runt
   all : AtomIdAgrees table runtime.allAtom "all"
   badfield : AtomIdAgrees table runtime.badfieldAtom "badfield"
   novalue : AtomIdAgrees table runtime.novalueAtom "novalue"
-  /-- The runtime reads the pure-BIF table (`Spec/PureBif.lean`) through `table`. -/
+  /-- The runtime reads `pureOutcome` (`Spec/PureBif.lean`) through `table`. -/
   names : runtime.atomNames = table
 
 end BeamcProofs.Spec
