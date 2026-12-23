@@ -70,13 +70,13 @@ theorem window_stays {st : Nat → MachEv.State World} {k i j : Nat} (h : InWind
 they lead, or to an unwinding jump. -/
 theorem reach_upto {st : Nat → MachEv.State World} {g j : Nat}
     (hfn : P.prog.funcs[g]? = some (P.W g).mf.ops.val) (step : ∀ i, i < j → AbsorbedAt P st g i)
-    {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms x y) :
+    {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
     ∀ k, k ≤ j → (st k).func = g → (st k).m.pc = x.1 →
       NoTrap P (st j) ∨ ∃ i, k ≤ i ∧ i ≤ j ∧
         (((st i).func = g ∧ (st i).m.pc = y.1) ∨ (i < j ∧ UnwindJump P (st i))) := by
   induction a with
   | refl x => exact fun k hk hf hp => .inr ⟨k, Nat.le_refl k, hk, .inl ⟨hf, hp⟩⟩
-  | goto ca hx hr np lp rest ih =>
+  | goto ca hx hr np lp nc rest ih =>
     intro k hk hf hp
     subst hx
     rcases Nat.lt_or_ge k j with hlt | hge
@@ -178,8 +178,7 @@ theorem between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk P st
             · exact (no (i + 1) (by omega) hij' (b_of_produced hprod h1 h2)).elim
       · obtain rfl : i = j := by omega
         exact .inl fun e => hnt c hc (Option.some.inj (hop.symm.trans e))
-    · exact (no (i + 1) (by omega) hlt' (.inr (.inr (.inr (.inl
-        ⟨i, Nat.lt_succ_self i, hu, fun m h1 h2 => by omega⟩))))).elim
+    · exact (no (i + 1) (by omega) hlt' (b_of_unwind hu)).elim
   · rcases Nat.lt_or_ge k j with h | h
     · exact (no (k + 1) (by omega) h (tail c d hc tl (by omega))).elim
     · obtain rfl : k = j := by omega

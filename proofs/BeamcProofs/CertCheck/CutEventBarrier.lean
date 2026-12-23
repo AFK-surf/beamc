@@ -42,8 +42,8 @@ open Classical in
 pending paired results (`PendPinned`, P1's `keepPend`). -/
 theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
-    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets}
     {W : SegCalls}
     {σs' : State World} {σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize}
@@ -56,16 +56,16 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {npin : Nat → Option (BitVec 64)}
     {P : WEnv → Prop} (hP : FrameStable P)
-    (coh : CohAtP P Zn R hv (cm pi) (ma pi) vn npin psT.lits (ar, st))
+    (coh : CohAtP P Zn R hv (cm pi ar0 w0) (ma pi ar0 w0) vn npin psT.lits (ar, st))
     (fa : Facts ar2) (sia : InArena (ar2, st2)) {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (nnvR : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2))
     (fz : Nat → Option (BitVec 64))
     -- the pins of the new valuation: the pending results' and any word the new state forces
     {npin' : Nat → Option (BitVec 64)}
     (prem : CPrem (Zn := Zn) (hv := hv) (BeamcProofs.CertCheck.PendPin.Pend ps') R (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) Zn'
-      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (ma pi) vn npin fz ps'.lits ar
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (ma pi ar0 w0) vn npin fz ps'.lits ar
       seg st psT cur step ar2 st2 cur2 P
-      (CutEnvV X entryCsr pin (ma pi) Zn' npin'
+      (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn' npin'
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps'))
     (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word ar psT npin)
     (keepP : ∀ x, BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = (npin x).or (fz x))
@@ -76,7 +76,7 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (pf : BeamcProofs.CertCheck.PendPin.PendFree ps' ps'.lits (ar2, st2))
     (al : AliveIn ar2 ps' st2.epoch)
     (zi : BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn') (hpc : pin.ctx = σt'.proc.ctxAddr)
-    (vnl : BeamcProofs.CertCheck.VnLane.VnLane vn)
+    (vnl : BeamcProofs.CertCheck.VnLane.VnLane vn) (sm : SlotMem (cm pi ar0 w0) st2 σt')
     (tpc : TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) :
     InvBody X entryCsr pin c cm ma pw W σs' σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' :=
@@ -87,7 +87,7 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
       (pendStable_walkEnvS fun _ h => h.2.2) prem) (fun x w hx => by
         by_cases hp : BeamcProofs.CertCheck.PendPin.Pend ps' x
         · exact .inl (by simp only [hp, ↓reduceIte]; rw [← keepP x hp]; exact hx)
-        · exact .inr (forced x w hp hx)), zi, ⟨hpc, vnl⟩,
+        · exact .inr (forced x w hp hx)), zi, ⟨hpc, vnl, sm⟩,
     pp.of_push (tgt_event_grow (fun _ _ _ _ _ _ _ _ _ _ h => finishBarrier_grow bgc h) h).1
       hps.1 hps.2 (fun y hy => by
       obtain ⟨_, w, -, -, hw⟩ := pp y (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hy)

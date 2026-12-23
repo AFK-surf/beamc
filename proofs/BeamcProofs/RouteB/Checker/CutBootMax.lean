@@ -119,8 +119,8 @@ theorem bootAt_max (runtime : Runtime World) (prog : BeamcProofs.Sim.MachEv.Prog
       BeamcProofs.Sim.F0.AbiWitness.abiReal prog runtime s0 fcMax process [.i64 a, .i64 b])
     {T : MTrace (Xa runtime prog tbl) BeamcProofs.Sim.F0.AbiWitness.abiReal} {B : Nat → Prop} {Cut : Nat × Nat → Prop}
     {E : Nat → Nat} {W : SegCalls}
-    {cm : Nat → Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Nat → Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {k : Nat × Nat} (hT : T.st k.1 = s0)
     -- the run is at a cut point there
     (he0 : Cut k)

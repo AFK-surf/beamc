@@ -45,11 +45,13 @@ structure StartsAt {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi)
   st : R.T.st 0 = s0
   /-- At the entry cut; no path arrives there, so no empty step comes before it. -/
   cut : R.Cut (0, 0)
+  /-- In no propagation code. -/
+  prop : ¬ R.U 0
 
 /-- `P` with other prophecies (the memories of a run's traversals). -/
 def withProph (P : WProg World)
-    (cm : Nat → Nat → Aeneas.Std.Usize → Nat → Nat → Option Memory)
-    (ma : Nat → Nat → Aeneas.Std.Usize → Nat → Option Memory)
+    (cm : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Nat → Nat → Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) : WProg World :=
   { P with cm := cm, ma := ma, pw := pw }
 
@@ -63,11 +65,12 @@ def runWithProph {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (cm ma 
   B := R.B
   Cut := R.Cut
   E := R.E
+  U := R.U
 
 /-- It starts where the run does. -/
 theorem startsAt_withProph {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
     {s0 : MachEv.State World} (cm ma pw) (h : StartsAt R s0) :
-    StartsAt (runWithProph R cm ma pw) s0 := ⟨h.st, h.cut⟩
+    StartsAt (runWithProph R cm ma pw) s0 := ⟨h.st, h.cut, h.prop⟩
 
 /-- The per-function boot does not read the prophecies. -/
 theorem bootX_withProph {P : WProg World} {mabi : MachEv.Abi} {cert : MachRel.Cert} (cm ma pw)
@@ -98,10 +101,14 @@ theorem bootRun (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
   show WContract P R Stack (wc (.cut f e)) _ (0, 0)
   unfold WContract
   rw [dec_wc]
-  show f < P.nfun ∧ R.Cut (0, 0) ∧ ∃ eC pin ks, CertCheck.CutWalk.CutContract (P.X f) eC pin e _ (R.T.st 0) ∧
-    Stack ks _ (R.T.st 0)
-  rw [hR.st]
-  exact ⟨hf, hR.cut, eC, pin, [], hc, hst init boot⟩
+  show f < P.nfun ∧ (R.Cut (0, 0) ∧ ¬ R.U 0) ∧ ∃ eC pin ks,
+    CutStart P f eC pin e _ (R.T.st 0) ∧ Stacked P mabi R Stack eC ks _ (0, 0)
+  refine ⟨hf, ⟨hR.cut, hR.prop⟩, eC, pin, [], ?_, ?_, trivial, trivial⟩
+  · rw [hR.st]
+    exact hc
+  · show Stack [] _ (R.T.st 0)
+    rw [hR.st]
+    exact hst init boot
 
 /-- **`bootRun` at the concrete stack relation** `StackW`. -/
 theorem bootRun_stackW (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv.AbiRow)
@@ -113,10 +120,10 @@ theorem bootRun_stackW (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (
     (boot : Sim.F0.BootOk P.arch mabi P.prog P.runtime s0 fc process args)
     (safe : SafeFrom (FullSsa.step P.runtime P.code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
-    ∃ x, RelI (wholeChecked P mabi R (StackW P mabi row)) x
+    ∃ x, RelI (wholeChecked P mabi R (StackW P mabi R row)) x
         (State.initial ⟨fc.modAtom, fc.base⟩ process args) (0, 0) ∧
       oweW P (CutDepth.cutOf x) (State.initial ⟨fc.modAtom, fc.base⟩ process args) (0, 0) = [] :=
-  bootRun P mabi R (StackW P mabi row) hX hcert hR init hfc boot safe
+  bootRun P mabi R (StackW P mabi R row) hX hcert hR init hfc boot safe
     fun i _ => stackW_nil rfl i.2.2.1
 
 end BeamcProofs.RouteB.Checker.CutWholeBootRun
