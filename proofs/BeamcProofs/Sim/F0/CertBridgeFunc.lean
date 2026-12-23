@@ -359,13 +359,12 @@ theorem ascending_of_rowLocOk {fx : Fx} {ls : List RLoc}
 
 variable {x : RFx} {arch : Arch}
 
-/-- **`check_row` accepting row `i` checks its ids ascending** (the location loop), with no
-premise on the other rows. -/
-theorem check_row_asc (ar : ArchRel x.a arch) {prog : BeamcCore.Mach.lower_rt.LowProgram}
-    {b k i : Usize} (h : mach_verify.cert.check_row x prog b k i = .ok (.Ok ())) :
+/-- `code_row` accepting row `i` checks its ids ascending (the location loop). -/
+theorem code_row_asc (ar : ArchRel x.a arch) {prog : BeamcCore.Mach.lower_rt.LowProgram}
+    {b k i : Usize} (h : mach_verify.cert.code_row x prog b k i = .ok (.Ok ())) :
     ∀ r, x.cert.rows.val[i.val]? = some r → Ascending r.loc.val := by
   intro r0 hr0
-  unfold mach_verify.cert.check_row at h
+  unfold mach_verify.cert.code_row at h
   obtain ⟨blk, hblk, h⟩ := bind_ok_iff.mp h
   obtain ⟨o, ho, h⟩ := bind_ok_iff.mp h
   have hraw := row_raw ho
@@ -396,6 +395,29 @@ theorem check_row_asc (ar : ArchRel x.a arch) {prog : BeamcCore.Mach.lower_rt.Lo
   simp only [Bool.true_and, List.all_eq_true, List.mem_range] at hall
   have := hall t (by simpa using ht)
   simpa using this
+
+/-- **`check_row` accepting row `i` checks its ids ascending**, with no premise on the other rows:
+a `Branch`'s row has no location. -/
+theorem check_row_asc (ar : ArchRel x.a arch) {prog : BeamcCore.Mach.lower_rt.LowProgram}
+    {b k i : Usize} (h : mach_verify.cert.check_row x prog b k i = .ok (.Ok ())) :
+    ∀ r, x.cert.rows.val[i.val]? = some r → Ascending r.loc.val := by
+  unfold mach_verify.cert.check_row at h
+  obtain ⟨blk, -, h⟩ := bind_ok_iff.mp h
+  obtain ⟨br, -, h⟩ := bind_ok_iff.mp h
+  split at h
+  · intro r0 hr0
+    obtain ⟨r, hr, hrow⟩ := branch_row_ok (arch := arch) h
+    have hr' : r = rowAbs r0 := by
+      have : (absFx x arch).row i.val = some (rowAbs r0) := by
+        simp [Fx.row, absFx, List.getElem?_map, hr0]
+      rw [hr] at this
+      exact Option.some.inj this
+    subst hr'
+    simp only [branchRow, Bool.and_eq_true, rowAbs, List.isEmpty_map, List.isEmpty_iff] at hrow
+    rw [hrow.1.1.2]
+    intro j hj
+    simp at hj
+  · exact code_row_asc ar h
 
 /-- Every row index below the row count is row `k` of some block `b`. -/
 theorem rows_covered (f : ssa.SsaFunction) :

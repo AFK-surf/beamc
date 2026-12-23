@@ -8,7 +8,7 @@ The extracted `check_row` returning `ok (Ok ())` implies the mirror's `checkRow`
 import BeamcProofs.Sim.F0.CertBridgeRows
 import BeamcProofs.Sim.F0.CertBridgeLit
 import BeamcProofs.Sim.F0.CertBridgeCons
-import BeamcProofs.Sim.F0.CertBridgeSwitch
+import BeamcProofs.Sim.F0.CertBridgeCmp
 
 open Aeneas Aeneas.Std
 
@@ -59,16 +59,18 @@ theorem uses_term_ok_ok (asc : RowsAscending x) {i : Usize} {t : ssa.SsaTerm} {b
       · rw [ite_eq_left rfl] at h
         rw [cases_located_ok (arch := arch) asc h, BeamcProofs.Ssa.deref_val]; rfl
 
-/-- **`check_row` accepts row `i`** (position `k` of block `b`) only when the mirror's `checkRow`
-does. `hsmall` is the bound the Rust check guarantees (#1324's `jump_row` /
+/-- **`code_row` accepts row `i`** (position `k` of block `b`, not a `Branch`) only when the mirror's
+`checkRow` does. `hsmall` is the bound the Rust check guarantees (#1324's `jump_row` /
 `entry_body` parameter bound, `Fits.small`). -/
-theorem check_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
+theorem code_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
     (hsmall : x.mf.ops.val.length + 3 ≤ NONE)
     {prog : BeamcCore.Mach.lower_rt.LowProgram} {b k i : Usize}
-    (h : mach_verify.cert.check_row x prog b k i = .ok (.Ok ())) :
+    (hnb : ∀ blk, x.f.blocks.val[b.val]? = some blk →
+      ¬ (k.val = blk.instrs.val.length ∧ isBranch blk.term = true))
+    (h : mach_verify.cert.code_row x prog b k i = .ok (.Ok ())) :
     checkRow (absFx x arch) prog.atom_table.val (prog.functions.val.map (·.ssa)) b.val k.val
       i.val = true := by
-  unfold mach_verify.cert.check_row at h
+  unfold mach_verify.cert.code_row at h
   obtain ⟨blk, hblk, h⟩ := bind_ok_iff.mp h
   obtain ⟨hbl, hblk'⟩ := vidx_ok _ _ _ hblk
   have hb : x.f.blocks.val[b.val]? = some blk := by rw [List.getElem?_eq_getElem hbl, hblk']
@@ -81,6 +83,7 @@ theorem check_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
   unfold checkRow
   rw [absFx_f, hb, ← hro, Option.map_some]
   dsimp only
+  rw [if_neg (hnb blk hb)]
   simp only [lift, bind_ok] at h
   split at h
   · simp at h
@@ -164,6 +167,7 @@ theorem check_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
       | exact reds_row_ok ar asc hsmall h
       | exact (lit_row_ok ar asc hsmall h).1
       | exact cons_row_ok ar asc hsmall h
+      | exact prim_row_ok ar asc h
       | exact silent_row_ok asc h
   · -- the terminator
     rename_i hk
@@ -250,6 +254,34 @@ theorem check_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
       rwa [BeamcProofs.Ssa.deref_val, BeamcProofs.Ssa.deref_val] at this
     | TailCallApply _ _ _ => rw [ht] at h; simp at h
     | TailCallFun _ _ => rw [ht] at h; simp at h
+
+/-- **`check_row` accepts row `i`** (position `k` of block `b`) only when the mirror's `checkRow`
+does. -/
+theorem check_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
+    (hsmall : x.mf.ops.val.length + 3 ≤ NONE)
+    {prog : BeamcCore.Mach.lower_rt.LowProgram} {b k i : Usize}
+    (h : mach_verify.cert.check_row x prog b k i = .ok (.Ok ())) :
+    checkRow (absFx x arch) prog.atom_table.val (prog.functions.val.map (·.ssa)) b.val k.val
+      i.val = true := by
+  unfold mach_verify.cert.check_row at h
+  obtain ⟨blk, hblk, h⟩ := bind_ok_iff.mp h
+  obtain ⟨hbl, hblk'⟩ := vidx_ok _ _ _ hblk
+  have hb : x.f.blocks.val[b.val]? = some blk := by rw [List.getElem?_eq_getElem hbl, hblk']
+  obtain ⟨br, hbr, h⟩ := bind_ok_iff.mp h
+  have hbr' := at_branch_ok hbr
+  split at h
+  · rename_i hbt
+    obtain ⟨r, hr, hrow⟩ := branch_row_ok (arch := arch) h
+    unfold checkRow
+    rw [absFx_f, hb, hr]
+    dsimp only
+    rw [if_pos (hbr'.mp hbt)]
+    exact hrow
+  · rename_i hbf
+    refine code_row_ok ar asc hsmall (fun blk' hblk'' hc => ?_) h
+    rw [hb] at hblk''
+    cases hblk''
+    exact hbf (hbr'.mpr hc)
 
 /-- **`check_block` accepts block `b`** only when the mirror's `checkBlock` does. -/
 theorem check_block_mirror (ar : ArchRel x.a arch) (asc : RowsAscending x)

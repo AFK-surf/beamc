@@ -2703,11 +2703,11 @@ theorem msrc_ok (ar : ArchRel x.a arch) {a b : Usize} {l s : RSrc}
   simp only [BeamcProofs.Ssa.deref_val]
   rfl
 
-/-! ## Row loops (P2): `check_row`'s location and flow loops -/
+/-! ## Row loops (P2): `code_row`'s location and flow loops -/
 
-/-- `check_row`'s first loop (the row's locations), on `x`'s fields. -/
+/-- `code_row`'s first loop (the row's locations), on `x`'s fields. -/
 abbrev locsLoop (x : RFx) (ls : alloc.vec.Vec RLoc) (j : Usize) (ok1 : Bool) : Result Bool :=
-  mach_verify.cert.check_row_loop0 x.a x.f.id x.f.mod_atom x.f.fun_atom x.f.arity x.f.conv
+  mach_verify.cert.code_row_loop0 x.a x.f.id x.f.mod_atom x.f.fun_atom x.f.arity x.f.conv
     x.f.param_types x.f.ret_types x.f.blocks x.f.val_types x.mf.id x.mf.mod_atom x.mf.fun_atom
     x.mf.arity x.mf.nparams x.mf.nrets x.mf.frame_size x.mf.saved_csr_mask x.mf.num_labels
     x.mf.ops x.mf.jump_tables x.mf.safepoints x.mf.regalloc x.mf.regalloc_source x.mf.prims
@@ -2723,7 +2723,7 @@ theorem locs_loop_ok (ar : ArchRel x.a arch) {ls : alloc.vec.Vec RLoc} :
   | zero =>
     intro j ok1 r hn h
     unfold locsLoop at h
-    rw [mach_verify.cert.check_row_loop0] at h
+    rw [mach_verify.cert.code_row_loop0] at h
     split at h
     · rename_i hj; have : j.val < ls.val.length := by simpa [alloc.vec.Vec.len] using hj
       omega
@@ -2731,7 +2731,7 @@ theorem locs_loop_ok (ar : ArchRel x.a arch) {ls : alloc.vec.Vec RLoc} :
   | succ n ih =>
     intro j ok1 r hn h
     unfold locsLoop at h
-    rw [mach_verify.cert.check_row_loop0] at h
+    rw [mach_verify.cert.code_row_loop0] at h
     split at h
     · rename_i hj
       have hj' : j.val < ls.val.length := by simpa [alloc.vec.Vec.len] using hj
@@ -2861,7 +2861,7 @@ theorem all_located_ok (asc : RowsAscending x) {i : Usize} {vs : Slice ssa.ValId
 /-- `check_row`'s second loop (the next row's locations against the instruction's result). -/
 abbrev flowLoop (x : RFx) (i : Usize) (dst : Option ssa.ValId) (r2 : RRow) (j : Usize) (ok1 : Bool) :
     Result Bool :=
-  mach_verify.cert.check_row_loop1 x.a x.f.id x.f.mod_atom x.f.fun_atom x.f.arity x.f.conv
+  mach_verify.cert.code_row_loop1 x.a x.f.id x.f.mod_atom x.f.fun_atom x.f.arity x.f.conv
     x.f.param_types x.f.ret_types x.f.blocks x.f.val_types x.mf.id x.mf.mod_atom x.mf.fun_atom
     x.mf.arity x.mf.nparams x.mf.nrets x.mf.frame_size x.mf.saved_csr_mask x.mf.num_labels
     x.mf.ops x.mf.jump_tables x.mf.safepoints x.mf.regalloc x.mf.regalloc_source x.mf.prims
@@ -2879,7 +2879,7 @@ theorem flow_loop_ok (asc : RowsAscending x) {i : Usize} {dst : Option ssa.ValId
   | zero =>
     intro j ok1 r hn h
     unfold flowLoop at h
-    rw [mach_verify.cert.check_row_loop1.eq_def] at h
+    rw [mach_verify.cert.code_row_loop1.eq_def] at h
     dsimp only at h
     split at h
     · rename_i hj; have : j.val < r2.loc.val.length := by simpa [alloc.vec.Vec.len] using hj
@@ -2889,7 +2889,7 @@ theorem flow_loop_ok (asc : RowsAscending x) {i : Usize} {dst : Option ssa.ValId
   | succ n ih =>
     intro j ok1 r hn h
     unfold flowLoop at h
-    rw [mach_verify.cert.check_row_loop1.eq_def] at h
+    rw [mach_verify.cert.code_row_loop1.eq_def] at h
     dsimp only at h
     split at h
     · rename_i hj
@@ -2942,7 +2942,7 @@ theorem flow_loop_ok (asc : RowsAscending x) {i : Usize} {dst : Option ssa.ValId
 
 /-- `check_row`'s third loop (the jump target's first row against the target's parameters). -/
 abbrev edgeLoop (x : RFx) (i tb : Usize) (tr : RRow) (j : Usize) (ok1 : Bool) : Result Bool :=
-  mach_verify.cert.check_row_loop2 x.a x.f.id x.f.mod_atom x.f.fun_atom x.f.arity x.f.conv
+  mach_verify.cert.code_row_loop2 x.a x.f.id x.f.mod_atom x.f.fun_atom x.f.arity x.f.conv
     x.f.param_types x.f.ret_types x.f.blocks x.f.val_types x.mf.id x.mf.mod_atom x.mf.fun_atom
     x.mf.arity x.mf.nparams x.mf.nrets x.mf.frame_size x.mf.saved_csr_mask x.mf.num_labels
     x.mf.ops x.mf.jump_tables x.mf.safepoints x.mf.regalloc x.mf.regalloc_source x.mf.prims
@@ -2960,7 +2960,7 @@ theorem edge_loop_ok (asc : RowsAscending x) {i tb : Usize} {tr : RRow} {tblk : 
   | zero =>
     intro j ok1 r hn h
     unfold edgeLoop at h
-    rw [mach_verify.cert.check_row_loop2.eq_def] at h
+    rw [mach_verify.cert.code_row_loop2.eq_def] at h
     dsimp only at h
     split at h
     · rename_i hj; have : j.val < tr.loc.val.length := by simpa [alloc.vec.Vec.len] using hj
@@ -2970,7 +2970,7 @@ theorem edge_loop_ok (asc : RowsAscending x) {i tb : Usize} {tr : RRow} {tblk : 
   | succ n ih =>
     intro j ok1 r hn h
     unfold edgeLoop at h
-    rw [mach_verify.cert.check_row_loop2.eq_def] at h
+    rw [mach_verify.cert.code_row_loop2.eq_def] at h
     dsimp only at h
     split at h
     · rename_i hj
