@@ -1136,7 +1136,8 @@ fn a_pending_exit_stays() {
 }
 
 /// A heap that has all of its parts: an old block, fragments attached and queued, an overflow fragment,
-/// survivors of a collection that did not fit, and binaries of each, one of them appended to in place.
+/// survivors of a collection that did not fit, and binaries of each, one of them appended to in place; and a
+/// term borrowed from `persistent_term`.
 fn every_part(p: &mut Process) {
     let binary = |p: &mut Process, byte| heap::make_binary(p, &[byte; 300]);
     let old = [binary(p, 1), Eterm::small(1)];
@@ -1175,6 +1176,18 @@ fn every_part(p: &mut Process) {
     let room = p.heap_free();
     let list = heap::make_list(p, &vec![Eterm::NIL; room / 2 + 1]);
     p.dict.put(crate::atom!("overflow"), list);
+    borrow(p, crate::atom!("borrowed"), 6);
+}
+
+/// Puts `{Binary, I}` into `persistent_term` and keeps, under the same key, the stored term itself.
+fn borrow(p: &mut Process, key: Eterm, i: u8) -> Eterm {
+    let value = [heap::make_binary(p, &[i; 300]), Eterm::small(i.into())];
+    let value = heap::make_tuple(p, &value);
+    crate::ets::pterm::put_term(None, key, value, false);
+    let borrowed = crate::ets::pterm::get_for_process(p, key).unwrap();
+    assert!(p.literal_borrower && borrowed != value);
+    p.dict.put(key, borrowed);
+    borrowed
 }
 
 fn whole_binary(value: Eterm) -> crate::binary::BsSegment {
@@ -1196,8 +1209,18 @@ fn a_call_that_does_not_collect_keeps_the_heap() {
         let other = furnish(p);
         signals_waiting(p, other);
         every_part(p);
-        let kinds = ["a binary", "a fragment of survivors", "a heap fragment", "a queued message", "an overflow fragment", "the old heap"];
+        let kinds = ["a binary", "a fragment of survivors", "a heap fragment", "a persistent term", "a queued message", "an overflow fragment", "the old heap"];
         assert_eq!(HeapParts::now(p).kinds(), kinds);
+        // Two more borrowed terms, which another process replaces and erases: they stay.
+        let lent = [("replaced", 7), ("erased", 8)].map(|(key, i)| (crate::atom::atom(key), i));
+        let borrowed = lent.map(|(key, i)| borrow(p, key, i));
+        let shown = borrowed.map(show);
+        let parts = HeapParts::now(p);
+        crate::ets::pterm::put_term(None, lent[0].0, Eterm::OK, false);
+        assert!(crate::ets::pterm::erase_term(None, lent[1].0));
+        crate::ets::pterm::request_reap();
+        crate::ets::pterm::reap();
+        assert_eq!(HeapParts::now(p).lost_since(&parts), [""; 0]);
         for i in abi::CTX_X_REG_COUNT..abi::CTX_X_MAX_ARGS {
             p.set_x(i, Eterm::small(i as i64));
         }
@@ -1260,8 +1283,20 @@ fn a_call_that_does_not_collect_keeps_the_heap() {
         assert!(seen.changed.contains(&"mailbox"), "{:?}", seen.changed);
         assert_eq!(HeapParts::now(p).lost_since(&parts), [""; 0]);
         signals_waiting(p, other);
+        // Through all of these calls the replaced and the erased term stayed where they were. A collection of the
+        // process itself copies them, and only then do they go.
+        assert_eq!(lent.map(|(key, _)| p.dict.get(key).unwrap()), borrowed);
+        assert_eq!(borrowed.map(show), shown);
+        let (before, parts) = (show(held), HeapParts::now(p));
+        let words = p.heap_free() as u64 + 1;
+        call(p, beamrt_gc_alloc_thunk as *const (), [words, 0, 0]); // (not `quiet`: it takes back the request to sweep)
+        crate::ets::pterm::reap();
+        let copies = lent.map(|(key, _)| p.dict.get(key).unwrap());
+        assert!(copies.iter().zip(borrowed).all(|(copy, borrowed)| *copy != borrowed));
+        assert_eq!(copies.map(show), shown);
+        let gone = HeapParts::now(p).lost_since(&parts);
+        assert_eq!(gone.iter().filter(|part| part.starts_with("a persistent term")).count(), 2);
         // A collection moves what it finds in all of them, and leaves it apart.
-        let before = show(held);
         for major in [false, true] {
             every_part(p);
             p.heap.minor_since_major = if major { p.heap.fullsweep_after } else { 0 };
