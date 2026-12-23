@@ -124,8 +124,10 @@ family of the source instruction (`instrFamily`, a total classification), one ob
 
 Each owner proves `FamilySites fam` (`Top/LiftFamilySites`) over every program of `ProgramShape`: the only
 premises are `Setting` (the program is a real lifter output inside the fragment, linked), that shape (its size,
-literals, tables and labels; it refuses no opcode), a booted entry, its safety and the facts of the step itself. The usual proof: case on the instruction; use `Setting` and the
-per-row lemmas of `LiftLinkedSites` (`LinkedLift.jump_site`, `.arithmetic_site`, `.frame_site`,
+literals, tables and labels; it refuses no opcode), the runtime's BIF table (`OtpBifTableN`, TCB row
+`R-RT-BIFTABLE`), a booted entry, its safety and the facts of the step itself. The usual proof: case on the
+instruction; use `Setting` and the per-row lemmas of `LiftLinkedSites` (`LinkedLift.jump_site`,
+`.arithmetic_site`, `.frame_site`,
 `linked_callee_entry`, …) to find the linked target rows at `t`; close with a constructor of
 `ContinuingSite` (most often `.placed site local`) or an existing builder
 (`PlacedDirectCall.continuing`, `ContinuingSite.indirectFault`, the try / catch landing
