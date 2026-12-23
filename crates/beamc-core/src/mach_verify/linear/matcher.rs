@@ -2363,7 +2363,9 @@ impl Mx {
             // preceding `Moves` may already be the target's: its first row starts where the last
             // label or `Jmp` among them led, or with them.
             // A block without code that jumps to the block labelled here ends at that label.
-            if !passes_to(&f.blocks[target], &mf.ops[w.pc]) {
+            if passes_to(&f.blocks[target], &mf.ops[w.pc]) {
+                self.start_past_label(low, mf, w);
+            } else {
                 self.follow_shared(mf, w);
             }
             if let Some(st) = self.hop_st.clone() {
@@ -2373,6 +2375,17 @@ impl Mx {
             self.enter(f, w, target, args)
         } else {
             self.join(low, mf, w, target, args)
+        }
+    }
+
+    /// The rows of the block without code entered at the cursor, a block's label, start past that
+    /// label: a branch to the label continues there. The labelled block's own rows, which start at
+    /// the same op, must be recorded later (ranks decrease along rows without code).
+    fn start_past_label(&mut self, low: &LowFunction, mf: &PhysMachFunction, w: &Walk) {
+        let l = bound_label(&mf.ops[w.pc]) as usize;
+        if l < low.ssa.blocks.len() && !self.walked[l] && self.ovr_st.is_none() && self.hop_st.is_none() {
+            self.ovr_pc = w.pc + 1;
+            self.ovr_st = Some(w.st.clone());
         }
     }
 

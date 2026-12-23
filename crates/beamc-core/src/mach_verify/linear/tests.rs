@@ -2557,7 +2557,7 @@ fn with_bools(mut f: SsaFunction, bools: &[u32]) -> SsaFunction {
 /// `x =:= immediate` as the last instruction of a block that branches on it: an atom; the blocks in
 /// the other order, against `[]`; edges with arguments (moves on both edges, into one block); two
 /// comparisons in a row, a small integer and an atom, with a value that lives across both; a block with
-/// no code on the way to a labelled one.
+/// no code on the way to a labelled one; two comparisons that branch through such blocks to one label.
 fn compare_functions() -> Vec<SsaFunction> {
     let reds = SsaInstr::RedsCheck { cost: 1 };
     let (x, y) = (ValId(0), ValId(1));
@@ -2590,6 +2590,16 @@ fn compare_functions() -> Vec<SsaFunction> {
             block(2, vec![ValId(6), ValId(7)], vec![], SsaTerm::TailCallBif { mod_atom: 1, fun_atom: 2, args: vec![ValId(6), ValId(7)] }),
             block(3, vec![], vec![atom(8, 7)], SsaTerm::Jump { target: BlockId(2), args: vec![x, ValId(8)] }),
         ]), &[3]),
+        // Blocks 3 and 4 have no code: both comparisons branch to block 5's label
+        // (`edoc_types:is_predefined/2`).
+        with_bools(func(5, vec![x, y], 8, vec![
+            block(0, vec![x, y], vec![SsaInstr::RedsCheck { cost: 1 }, atom(2, 6), exact(3, 0, 2)], branch(3, 3, vec![], 1, vec![])),
+            block(1, vec![], vec![atom(4, 7), exact(5, 1, 4)], branch(5, 4, vec![], 2, vec![])),
+            atom_block(2, 6, 5),
+            block(3, vec![], vec![], SsaTerm::Jump { target: BlockId(5), args: vec![] }),
+            block(4, vec![], vec![], SsaTerm::Jump { target: BlockId(5), args: vec![] }),
+            atom_block(5, 7, 7),
+        ]), &[3, 5]),
     ]
 }
 
@@ -2606,7 +2616,7 @@ fn compares_and_branches_are_walked() {
             let mf = select_certified(&prog, i, t);
             match super::linear_check_certified(&prog, i, t, &mf, &no_mctx(&prog)) {
                 LinearVerdict::Accepted(st) => {
-                    let n = if i == 3 { 2 } else { 1 };
+                    let n = if i == 3 || i == 5 { 2 } else { 1 };
                     assert_eq!(st.uses[super::table::form_index(super::table::Form::CmpBranch)], n, "{i} {t:?}");
                 }
                 v => panic!("{i} {t:?}: {v:?}\n{:#?}", mf.ops),
@@ -2623,7 +2633,7 @@ fn compare_mutants_are_rejected() {
         for i in 0..prog.functions.len() {
             let mf = select_certified(&prog, i, t);
             let cmps = key_compares(&mf);
-            assert_eq!(cmps.len(), if i == 3 { 2 } else { 1 }, "{i} {t:?}");
+            assert_eq!(cmps.len(), if i == 3 || i == 5 { 2 } else { 1 }, "{i} {t:?}");
             for (n, (k, imm)) in cmps.iter().enumerate() {
                 let refused = |what: &str, m: &PhysMachFunction, want: Option<u16>| {
                     let direct = super::linear_check_certified(&prog, i, t, m, &no_mctx(&prog));

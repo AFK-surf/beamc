@@ -399,6 +399,9 @@ struct PathState {
     dec: Vec<bool>,
     /// The addresses loaded through a base that is not known to be good (`loaded_addresses`).
     loaded: BTreeSet<(u32, i32)>,
+    /// The save area of each entered frame, by the stack pointer inside it: the callee-saved
+    /// registers of `saved_csr_mask` and the words `FrameExit` restores them from.
+    saved: BTreeMap<u32, Vec<(u8, u32)>>,
 }
 
 /// AArch64's link register (`x30`).
@@ -464,7 +467,7 @@ impl PathState {
                     ins.push(self.get(it, r));
                 }
                 // the caller's registers, saved by `FrameEnter`: a store there is not modelled
-                // (`run_paths` stops at one), so those words are the same in both runs
+                // (`run_paths` stops at one), and the words are values of this call below
                 GcLocKind::SavedCsrMask => {}
             }
         }
@@ -491,6 +494,10 @@ impl PathState {
                 _ => it.node(format!("word{o}@{n}"), vec![c, b, old]),
             };
             it.mark_if_terms(*v, &[old]);
+        }
+        // A saved register's word: what it held, moved if the collection moved it.
+        for (r, v) in self.saved.values_mut().flatten() {
+            *v = it.node(format!("saved{r}@{n}"), vec![c, *v]);
         }
         self.flags = None;
         Ok(())
@@ -532,7 +539,7 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
     let mut x_extra: BTreeSet<u32> = BTreeSet::new();
     let mut frames: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
     let mut out = BTreeMap::new();
-    let mut work = vec![St { pc: 0, steps: 0, regs: BTreeMap::new(), mem: BTreeMap::new(), flags: None, trace: vec![], calls: 0, dec: vec![], loaded: BTreeSet::new() }];
+    let mut work = vec![St { pc: 0, steps: 0, regs: BTreeMap::new(), mem: BTreeMap::new(), flags: None, trace: vec![], calls: 0, dec: vec![], loaded: BTreeSet::new(), saved: BTreeMap::new() }];
     for &r in ri.args.iter().take(f.nparams as usize) {
         let v = it.node(format!("init{r}"), vec![]);
         it.terms.insert(v);
@@ -675,15 +682,23 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                         (MachOp::FrameEnter { .. }, _) => {
                             let v = it.node(format!("enter{frame}"), vec![sp]);
                             frames.insert(v, (sp, frame));
+                            let words = csr
+                                .iter()
+                                .enumerate()
+                                .filter(|&(k, _)| f.saved_csr_mask >> k & 1 == 1)
+                                .map(|(_, &r)| (r, get(it, &st, r)))
+                                .collect();
+                            st.saved.insert(v, words);
                             v
                         }
                         // The frame is left: the stack pointer is what it was, and the frame's
                         // words are below it, where nothing reads them again (none is in the save
-                        // area, which `FrameExit` does read: a store there stops the run). (The callee-saved
-                        // registers `FrameExit` restores keep their inner values here: two runs
-                        // that differ there are called different, never the reverse.)
+                        // area, which `FrameExit` does read: a store there stops the run). The
+                        // callee-saved registers in `saved_csr_mask` get their saved words back; one
+                        // outside it keeps its inner value.
                         (_, Some(&(outer, size))) if size == frame => {
                             st.mem.retain(|&(b, o), _| !(b == sp && o >= 0 && o + 8 <= size as i32));
+                            st.regs.extend(st.saved.remove(&sp).unwrap_or_default());
                             outer
                         }
                         _ => it.node(format!("exit{frame}"), vec![sp]),
@@ -1507,6 +1522,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// `FrameExit` restores the callee-saved registers in `saved_csr_mask`, and no other: a last copy
+    /// into one is dead when it is saved and nothing reads it before the exit
+    /// (`mnesia_log:open_log/5`, whose copies cross two blocks).
+    #[test]
+    fn frame_exit_restores_the_saved_registers() {
+        use beamc_core::mach::{Cond, RtSym};
+        for t in [T, Target::LinuxAArch64] {
+            let ri = mach::reg_info(t);
+            let csr = mach::csr_regs(t);
+            let (a, b) = (ri.args[0], ri.args[1]);
+            for call in [false, true] {
+                let build = |mask: u8, frame: u32, read: bool| {
+                    let mut ops = vec![MachOp::FrameEnter { frame: 32 }];
+                    if call {
+                        ops.extend([MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 }]);
+                    }
+                    ops.extend([
+                        MachOp::CmpRI { a, imm: 11 }, MachOp::Jcc { cond: Cond::Eq, label: 1 },
+                        mv(csr[0], b), mv(csr[1], a), MachOp::Label(1),
+                        mv(a, if read { csr[0] } else { csr[1] }),
+                        MachOp::FrameExit { frame }, MachOp::TailJmpFunc { func: 0 }, MachOp::Trap,
+                    ]);
+                    let mut f = func(ops, 0);
+                    f.frame_size = 32;
+                    f.saved_csr_mask = mask;
+                    f
+                };
+                let j = if call { 4 } else { 3 };
+                let gone = |f: &PhysMachFunction| equivalent(f, &deleted(f, j), j, "delete.MovRR", t, &[1]);
+                let what = format!("{t:?}, call {call}");
+                assert_eq!(gone(&build(0b11, 32, false)), PATHS, "{what}: saved, not read");
+                assert_eq!(gone(&build(0b11, 32, true)), None, "{what}: read by the argument move");
+                assert_eq!(gone(&build(0b10, 32, false)), None, "{what}: not saved");
+                assert_eq!(gone(&build(0b11, 16, false)), None, "{what}: not the frame entered");
+            }
+        }
+    }
+
+    /// The restored value is the one held at `FrameEnter`: a register changed before it is not dead.
+    #[test]
+    fn a_change_before_frame_enter_is_restored() {
+        let c = mach::csr_regs(T)[0];
+        let mut f = func(vec![
+            mv(c, 6), MachOp::Label(1), MachOp::FrameEnter { frame: 32 }, mv(c, 7),
+            MachOp::FrameExit { frame: 32 }, MachOp::Ret,
+        ], 0);
+        f.frame_size = 32;
+        f.saved_csr_mask = 1;
+        assert_eq!(equivalent(&f, &deleted(&f, 0), 0, "delete.MovRR", T, &[]), None);
+        assert_eq!(equivalent(&f, &deleted(&f, 3), 3, "delete.MovRR", T, &[]), PATHS);
     }
 
     /// A runtime call saves no FP register: the same constant moved into one again is needed.
