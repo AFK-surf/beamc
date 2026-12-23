@@ -49,21 +49,16 @@ theorem rowsAgree_of_progOfImage {W : Type} {arch : Arch} {obj : Image} {literal
   rw [he, ← h.frameSize g k e safe he]
   rfl
 
-/-- **The boot landing has no stack-map row** (K2's `entryNoRow`): the object's rows are the
-certified encoding's, whose return points lie at or below the text's end (V5's
-`stackMapOf_in_text`), and the landing lies past the object's text (`BootsAtExports`' strict
-`text.length < bootRet`). -/
-theorem entryNoRow_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
-    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img obj : Image}
-    {arch : Arch} {bootRet : BitVec 64}
-    (run : CertifiedRun prod raw target witness st img) (agrees : DriverAgrees obj img)
-    (lt : obj.text.length < bootRet.toNat) : objRows arch obj bootRet.toNat = none := by
-  obtain ⟨eR, -, e1, -, -, final, hfin, rfl, -⟩ := run
-  rw [certified_certifiedMode] at hfin
-  obtain ⟨out, w, sites, steps, rets, hv, -, htext, -, -, -, -, -, -, hsm, -, -⟩ :=
-    finish_checked_ok prod.ends eR st.mach target true final e1 hfin
-  simp only [ite_true] at hv
-  have hv' := certified_layout_same _ _ _ _ hv
+/-- **The boot landing has no stack-map row**, at an encoding the validator accepts whose text and
+rows the object has: its return points lie at or below the text's end (V5's `stackMapOf_in_text`),
+and the landing lies past the object's text. -/
+theorem entryNoRow_of_layout {prog : mach.PhysMachProgram} {out final : BeamcCore.Verify.encode.CompiledProgram}
+    {w : BeamcCore.Verify.encode.EncodeWitness} {sites steps rets} {obj : Image} {arch : Arch} {bootRet : BitVec 64}
+    (hv : BeamcCore.Verify.encode.verify.verify_encoded_layout prog out w =
+      Result.ok (.Ok (sites, steps, rets)))
+    (htext : final.text = out.text) (hsm : final.stack_maps = out.stack_maps)
+    (agrees : DriverAgrees obj (Image.ofProgram final)) (lt : obj.text.length < bootRet.toNat) :
+    objRows arch obj bootRet.toNat = none := by
   obtain ⟨⟨pad, hpad⟩, hsmap, -⟩ := agrees
   unfold objRows
   rw [hsmap]
@@ -76,12 +71,26 @@ theorem entryNoRow_of_run {prod : Production} {raw : List (Slice Std.U8)} {targe
       unfold BeamcProofs.EncodeVerify.stackMapOf
       rw [← hsm, h]
       simp
-    have inText := BeamcProofs.EncodeVerify.Rows.stackMapOf_in_text st.mach out w sites steps rets
-      hv' _ hs
+    have inText := BeamcProofs.EncodeVerify.Rows.stackMapOf_in_text prog out w sites steps rets
+      hv _ hs
     have tl : (Image.ofProgram final).text.length = out.text.val.length := by
       simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, htext]
     rw [hpad, List.length_append] at lt
     omega
+
+/-- **The boot landing has no stack-map row** (K2's `entryNoRow`) in a certified run
+(`BootsAtExports`' strict `text.length < bootRet`). -/
+theorem entryNoRow_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img obj : Image}
+    {arch : Arch} {bootRet : BitVec 64}
+    (run : CertifiedRun prod raw target witness st img) (agrees : DriverAgrees obj img)
+    (lt : obj.text.length < bootRet.toNat) : objRows arch obj bootRet.toNat = none := by
+  obtain ⟨eR, -, e1, -, -, final, hfin, rfl, -⟩ := run
+  rw [certified_certifiedMode] at hfin
+  obtain ⟨out, w, sites, steps, rets, hv, -, htext, -, -, -, -, -, -, hsm, -, -⟩ :=
+    finish_checked_ok prod.ends eR st.mach target true final e1 hfin
+  simp only [ite_true] at hv
+  exact entryNoRow_of_layout (certified_layout_same _ _ _ _ hv) htext hsm agrees lt
 
 /-- **The StackMap slots of every function lie in its frame** (`RootsInFrame`), for an instance
 of a certified run: V2's function-level `roots_in_frame` (`FuncChecked.rootsInFrame`) over the
