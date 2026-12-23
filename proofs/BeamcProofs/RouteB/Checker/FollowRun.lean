@@ -45,7 +45,7 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State
 /-! ## The run -/
 
 /-- **The run `τ` at `MacroBounds`' boundaries and cut points**, with `P`'s prophecies. -/
-def baseRun (τ : Traj (edgeW P mabi) s0) : WRun P mabi where
+noncomputable def baseRun (τ : Traj (edgeW P mabi) s0) : WRun P mabi where
   T := { st := τ.st, ev := τ.ev, len := τ.len, step := fun k h => τ.step k h }
   B := B P τ.st
   Cut := CutAt P τ.st
@@ -99,9 +99,10 @@ structure StartOwes (P : WProg World) (st : Nat → MachEv.State World) : Prop w
     ∀ x w, (P.X g).prog.literals x = some w → pin.view.stable x = some w
   off : ∀ g eC pin c σs k, g < P.nfun → Cut P st k → CutStart P g eC pin c σs (st k) →
     MachEv.OffInMem (P.X g).prog (st k)
-  sorted : ∀ g, g < P.nfun → ∀ c ct, (P.X g).cert.contracts.val[c]? = some ct →
+  sorted : ∀ g, g < P.nfun → ∀ (c : Nat) (ct : BeamcCore.Opt.certfmt.ContractExt),
+    (P.X g).cert.contracts.val[c]? = some ct →
     certcheck_mach.path_check.locs_sorted ct = ok true
-  reads : ∀ g, g < P.nfun → ∀ c, BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c
+  reads : ∀ g, g < P.nfun → ∀ c : Nat, BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c
 
 /-- **What is asked of the run `τ`.** -/
 structure RunOwes (row : MachEv.AbiRow) (τ : Traj (edgeW P mabi) s0) : Prop where
@@ -141,8 +142,11 @@ theorem obl_self (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
   refine WholeRun.whole_of R0 (S _ _ _) r (fun x hx => EmptySteps.cutB (P := P) (len := τ.len) x hx) ?_
     (stepW_of R0 (S _ _ _) r h.steps.run h.steps.step) (stepL_of R0 (S _ _ _) r h.steps.runL h.steps.left) ulens hne
   intro g eC pin c σs k hg hk hs
-  exact startFacts_run (baseRun τ) (h.start.sees g eC pin c σs k.1 hg hk.1 hs)
-    (h.start.off g eC pin c σs k.1 hg hk.1 hs) (h.start.sorted g hg c) (h.start.reads g hg c)
+  have hk' : Cut P τ.st k.1 := by
+    have h' : CutAt P τ.st k := hk
+    exact h'.1
+  exact startFacts_run (baseRun τ) (h.start.sees g eC pin c σs k.1 hg hk' hs)
+    (h.start.off g eC pin c σs k.1 hg hk' hs) (h.start.sorted g hg c) (h.start.reads g hg c)
 
 /-! ## The boot -/
 
