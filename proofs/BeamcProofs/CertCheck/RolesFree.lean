@@ -1,0 +1,86 @@
+import BeamcProofs.CertCheck.BarNcKeepRun
+import BeamcProofs.CertCheck.CutInv
+import BeamcProofs.CertCheck.SegprodGcSite
+
+/-! # No step names SP or `ctx` (FRAME-STEP-PIN, P4)
+
+`FrameCoh.cohAtP_iterPin`'s two premises at a step of an accepted `check_mach`, from the checker's register roles
+(`Free`: no role is SP or `ctx`):
+
+* `nw_of_roles` (`nw`): no write of a step names either, by `seg_writes_ok`.
+* `free_tgtAt` (`free`): no state of a listed path's walk holds a node in either, by `RegsIn.regsIn_run`.
+  `leaves`: the register reads of the path's end arena `arE` name roles. `reg_leaves_ok` checks this on the arena
+  `check_mach` ends in; `CutWalk.Accepted` does not carry it.
+-/
+
+open Aeneas Aeneas.Std Result ControlFlow
+
+namespace BeamcProofs.CertCheck.RolesFree
+
+open BeamcCore.CertCheck
+open BeamcProofs.RouteB.Checker.MachInv
+open BeamcProofs.CertCheck.RegsIn
+open BeamcProofs.CertCheck.BarNcKeepRun
+
+/-- No register role is `spR` or `ctxR`. -/
+def Free (abi : certcheck_mach.path_check.Abi) (spR ctxR : Nat) : Prop :=
+  ∀ q ∈ (alloc.vec.Vec.deref abi.reg_roles).val, q.val ≠ spR ∧ q.val ≠ ctxR
+
+theorem Free.inRoles {abi : certcheck_mach.path_check.Abi} {spR ctxR r : Nat} (hf : Free abi spR ctxR)
+    (h : InRoles abi r) : r ≠ spR ∧ r ≠ ctxR := by
+  obtain ⟨q, hq, rfl⟩ := h
+  exact hf q hq
+
+/-- **`nw`**: no write of a step of an accepted segment names SP or `ctx`. -/
+theorem nw_of_roles {arA arA' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {vals : Slice BeamcCore.Opt.witness.ValFact}
+    {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert}
+    {abi : certcheck_mach.path_check.Abi}
+    (hcm : certcheck_mach.path_check.check_mach arA f vals segs cert abi = ok (opt_verify.VALID, arA'))
+    {spR ctxR : Nat} (hf : Free abi spR ctxR) {i : Nat} {s : opt_verify.seg.Segment} (hs : segs.val[i]? = some s)
+    {j : Nat} {stp : opt_verify.seg.SymStep} (hj : s.steps.val[j]? = some stp) :
+    ∀ r : U32, r.val = spR ∨ r.val = ctxR → NoWrite (alloc.vec.Vec.deref stp.writes).val (.Reg r) := by
+  intro r hr w hw hl
+  rw [BeamcProofs.Ssa.deref_val] at hw
+  obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hw
+  obtain ⟨h1, h2⟩ := hf r (BeamcProofs.CertCheck.RegRoles.checkMach_segWrites hcm hs j stp hj k hk r hl)
+  exact hr.elim h1 h2
+
+/-- **`free`**: a running state of a listed path's walk holds no node in SP or `ctx`. -/
+theorem free_tgtAt {World : Type} {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
+    {arA arA' : BeamcCore.Opt.ssa_sym.sym.Arena} {vals : Slice BeamcCore.Opt.witness.ValFact}
+    (hcm : certcheck_mach.path_check.check_mach arA X.f vals X.segs X.cert X.abi = ok (opt_verify.VALID, arA'))
+    {target : BeamcCore.Opt.Target} {names : Slice String} {fs : U32} {np : Usize} {mask : U8}
+    (habi : certcheck_mach.path_check.cut_abi target names fs np mask = ok X.abi)
+    {spR ctxR : Nat} (hf : Free X.abi spR ctxR)
+    {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {i : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    (hT : BeamcProofs.CertCheck.CutWalk.TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
+    {arE : BeamcCore.Opt.ssa_sym.sym.Arena} (leaves : LeavesIn (InRoles X.abi) arE)
+    (pre : y.1.nodes.val <+: arE.nodes.val) :
+    RegsIn (fun r => r ≠ spR ∧ r ≠ ctxR) y.2.1 := by
+  obtain ⟨hpc, hpx, hs, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hstart, -, -, -, -, hrun⟩ := hT
+  have hsg := List.getElem?_eq_getElem hs
+  have hW : SegWritesIn (InRoles X.abi) X.segs.val[ci.val] := fun j stp hj k hk rr hl =>
+    ⟨rr, BeamcProofs.CertCheck.RegRoles.checkMach_segWrites hcm hsg j stp hj k hk rr hl, rfl⟩
+  have h : RegsIn (InRoles X.abi) y.2.1 := (regsIn_run (InRoles X.abi) ⟨fun _ => 0, fun _ => 0, none, none, none⟩
+    hrun (.inl hy) hW (leaves.of_prefix pre) (sIn_start hcm habi hstart)).1
+  exact fun r n hr => hf.inRoles (h r n hr)
+
+/-- x86-64's listed registers (`mach.rs` `X86_REGS`) are neither `rsp` nor `r15`. -/
+theorem x86_listed_ne :
+    (∀ a ∈ beamc_core.mach.X86_REGS.alloc.val, a.val ≠ 4 ∧ a.val ≠ 15) ∧
+    (∀ a ∈ beamc_core.mach.X86_REGS.falloc.val, a.val ≠ 4 ∧ a.val ≠ 15) ∧
+    beamc_core.mach.X86_REGS.s0.val = 10 ∧ beamc_core.mach.X86_REGS.s1.val = 11 ∧
+    beamc_core.mach.X86_REGS.fs0.val = 46 ∧ beamc_core.mach.X86_REGS.fs1.val = 47 ∧
+    beamc_core.mach.X86_REGS.heap.val = 13 ∧ beamc_core.mach.X86_REGS.reds.val = 14 := by
+  unfold beamc_core.mach.X86_REGS beamc_core.mach.X86_ALLOC beamc_core.mach.X86_FALLOC
+  refine ⟨?_, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  · intro a ha
+    simp [Array.to_slice, Array.make] at ha
+    rcases ha with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+  · intro a ha
+    simp [Array.to_slice, Array.make] at ha
+    rcases ha with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+
+end BeamcProofs.CertCheck.RolesFree
