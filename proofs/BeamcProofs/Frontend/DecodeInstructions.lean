@@ -174,15 +174,22 @@ private def lowerBinSegments (ctx : Context) :
     return (segment :: tail, args ++ restArgs)
   | _ => none
 
+/-- `bs_start_match4` (170) with `no_fail` or `resume` is `bsStartMatchNoFail`. For `resume` OTP 29.1.2
+requires a match context (`beam_validator`), and on a context the start returns the context itself, as the
+move of the 64-bit loader and the `no_fail` of the 32-bit one (`ops.tab`) do. On a bitstring `resume` makes a
+new context here, as `no_fail` does. The 64-bit loader would move the bitstring, but the validator rejects
+that program. On any other operand the start is `.malformed`. -/
 private def lowerBits (ctx : Context) (op : Nat) (args : List BeamArg) : Option FullBeam.Instr :=
   match op, args with
   | 166, [fail, src, .Unsigned _, dst] => do
     return .exec .bsStartMatch [← ctx.src src] [← register dst] (← ctx.failTarget fail)
   | 170, [fail, .Unsigned _, src, dst] => do
-    let fail ← match fail with
-      | .Atom i => if ctx.module.atoms.val[i.val]? = some "no_fail" then some none else none
-      | _ => ctx.failTarget fail
-    return .exec .bsStartMatch [← ctx.src src] [← register dst] fail
+    match fail with
+    | .Atom i =>
+      if ctx.module.atoms.val[i.val]? = some "no_fail" ∨ ctx.module.atoms.val[i.val]? = some "resume" then
+        return .exec .bsStartMatchNoFail [← ctx.src src] [← register dst]
+      else none
+    | _ => return .exec .bsStartMatch [← ctx.src src] [← register dst] (← ctx.failTarget fail)
   | 117, [fail, ctxArg, .Unsigned _, size, .Unsigned unit, flags, dst] => do
     let (endian, signed) ← bitsFlags ctx flags
     return .exec (.bsGetInteger unit.val endian signed)
@@ -446,8 +453,7 @@ private def lowerFloat (ctx : Context) (op : Nat) (args : List BeamArg) :
 /-- OTP 29.1.2 `ops.tab` (emu and JIT): the UTF, float and writable-buffer
 match instructions take a real failure label (`Fail=f`) and a match context
 in an X or Y register. `bs_skip_utf*` read and discard. `bs_get_utf32` is a
-32-bit integer read followed by `i_bs_validate_unicode_retract`.
-`bs_start_match4 resume` is a move on 64-bit hosts. `bs_init_writable`
+32-bit integer read followed by `i_bs_validate_unicode_retract`. `bs_init_writable`
 replaces x0 with an empty writable bitstring, using x0 only as a size hint
 (`erts_bs_init_writable`, `erl_bits.c:2021`). -/
 private def lowerBitsExtra (ctx : Context) (op : Nat) (args : List BeamArg) :
@@ -478,9 +484,6 @@ private def lowerBitsExtra (ctx : Context) (op : Nat) (args : List BeamArg) :
     return .exec (.bsGetFloat unit.val endian) [← context ms, ← ctx.src size]
       [← register dst] (← realFail fail)
   | 133, [] => some (.exec .move [.lit (.bitstring ⟨[]⟩)] [0])
-  | 170, [.Atom i, .Unsigned _, src, dst] => do
-    if ctx.module.atoms.val[i.val]? ≠ some "resume" then none else
-    return .exec .move [← ctx.src src] [← register dst]
   | _, _ => none
 
 -- F-B: tuple and record group.

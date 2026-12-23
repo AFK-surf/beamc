@@ -25,7 +25,7 @@ def Origin (op : Nat) : Prim → Prop
   | .createRecord .. | .createRecordPending .. => op = 181 ∨ op = 188 ∨ op = 189 ∨ op = 191
   | .bsGetUtf .. | .bsGetFloat .. => op = 118 ∨ (138 ≤ op ∧ op ≤ 143)
   | .tupleSet .. => op = 67
-  | .move => op = 17 ∨ op = 64 ∨ op = 133 ∨ op = 170 ∨ op = 182
+  | .move => op = 17 ∨ op = 64 ∨ op = 133 ∨ op = 182
   | .add | .sub | .mul => op = 11 ∨ op = 125
   | .makeTuple => op = 164
   | .tupleGet .. => op = 66
@@ -36,6 +36,7 @@ def Origin (op : Nat) : Prim → Prop
   | .typeTest .. => (45 ≤ op ∧ op ≤ 47) ∨ (49 ≤ op ∧ op ≤ 51) ∨ op = 53 ∨ op = 55 ∨ op = 77 ∨ op = 114 ∨
       op = 115 ∨ op = 129 ∨ op = 159 ∨ op = 186 ∨ op = 187 ∨ op = 190
   | .bsStartMatch => op = 166 ∨ op = 170
+  | .bsStartMatchNoFail => op = 170
   | .bsGetInteger .. => op = 117
   | .bsGetBinary .. | .bsGetBinaryAll .. => op = 119
   | .bsSkip .. => op = 120
