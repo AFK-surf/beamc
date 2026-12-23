@@ -57,7 +57,7 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
   classical
   obtain ⟨_, out, -, hprod, hsegs, hmatch⟩ := hd.segs
   obtain ⟨-, hlen, -⟩ := checkMachListed_meta hd.listed
-  obtain ⟨p0, starts, sps, fr, hri, hfr, hst, -, hat, htab⟩ := produce_link_tab hprod
+  obtain ⟨-, p0, starts, sps, fr, hri, hfr, hst, -, hat, htab⟩ := produce_link_tab hprod
   obtain ⟨nl, tab⟩ := htab small
   obtain ⟨hcl, hlab⟩ := BeamcProofs.CertCheck.CutPos.cut_labels_match_ok hmatch
   rw [vec_deref_val, vec_deref_val] at hcl

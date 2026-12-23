@@ -112,6 +112,9 @@ pub const ERR_RAISE_TAIL: u16 = 27;
 /// the machine at a cut point the walk goes over (CUT-LABELS). Merging a tail that starts at op 0
 /// of a frameless function makes one (`peephole.rs` `shared_tail_label`).
 pub const ERR_ENTRY_LABEL: u16 = 28;
+/// A `Label` id at or above `num_labels` or bound twice, or a label count that reaches `NONE`
+/// (`produce`'s labels checks).
+pub const ERR_LABELS: u16 = 29;
 
 /// A short name of refusal `c` (census tables).
 pub fn err_name(c: u16) -> &'static str {
@@ -142,6 +145,7 @@ pub fn err_name(c: u16) -> &'static str {
         ERR_RAISE_TAIL => "raise-tail",
         ERR_REG_ROLE => "write-outside-reg-roles",
         ERR_ENTRY_LABEL => "entry-label-not-a-cut",
+        ERR_LABELS => "labels",
         _ => "op",
     }
 }
@@ -274,16 +278,29 @@ pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: u
         return Err(ERR_FRAME);
     }
     let nl = if (mf.num_labels as usize) > nblocks { mf.num_labels as usize } else { nblocks };
+    // Every label id, and block 0's fresh id `nl`, is a `u32` other than `NONE`.
+    if nl >= NONE as usize {
+        return Err(ERR_LABELS);
+    }
     let mut label_pos: Vec<usize> = Vec::new();
     label_pos.resize(nl + 1, NOPOS);
+    // `ProgOk.labels` on the cut route (fail-closed, as `cert::check_func_cert` why 54 on the
+    // linear route): every `Label l` is below `num_labels` and bound once (E2-SEGSOUND-PREMISES
+    // (1) `LabelsBelow`, (2) `LabelsUnique`; the cut route does not run `check_func_cert`).
+    let mut labels_ok = true;
     let mut i = 0;
     while i < mf.ops.len() {
         if let MachOp::Label(l) = mf.ops[i] {
-            if (l as usize) < label_pos.len() {
+            if (l as usize) >= (mf.num_labels as usize) || label_pos[l as usize] != NOPOS {
+                labels_ok = false;
+            } else {
                 label_pos[l as usize] = i;
             }
         }
         i += 1;
+    }
+    if !labels_ok {
+        return Err(ERR_LABELS);
     }
     let mut cut_of: Vec<u32> = Vec::new();
     cut_of.resize(label_pos.len(), NONE);
@@ -528,7 +545,9 @@ fn reg_write(p: &Prod, r: u8, v: u32) -> Result<Write, u16> {
 }
 
 /// The registers a segment may read or write on `target` (`certcheck_mach::Abi::reg_roles`, the
-/// checker's `reg_leaves_ok`): the register roles `is_role_reg` admits, and `sp` / `ctx`. One
+/// checker's `reg_leaves_ok`): the register roles `is_role_reg` admits. Not `sp` / `ctx`: a segment
+/// reads them as `SpEntry + d` / `Ctx` (`reg`) and never writes them (`ERR_WRITE_SP_CTX`), so the
+/// walk's register file holds no node in either, and a frame op may move `sp` unseen. One
 /// source with `is_role_reg`: `regs_of(reg_info(target))` copies these fields of `reg_info(target)`.
 pub fn reg_roles(target: Target) -> Vec<u32> {
     let ri = reg_info(target);
@@ -553,8 +572,6 @@ pub fn reg_roles(target: Target) -> Vec<u32> {
     out.push(ri.fs1 as u32);
     out.push(ri.heap as u32);
     out.push(ri.reds as u32);
-    out.push(ri.sp as u32);
-    out.push(ri.ctx as u32);
     out
 }
 
@@ -2169,7 +2186,13 @@ fn float_un(p: &Prod, ar: &mut Arena, code: u32, dst: u8, src: u8, s: i64) -> Re
 /// `call_direct` (T8): key in `args[1]` (a constant), operands from `args[2]`, result in `cret`.
 fn call_bif_direct(p: &Prod, mf: &PhysMachFunction, atoms: &[String], ar: &mut Arena, pos: usize, s: i64) -> Result<Op, u16> {
     let key = match const_before(mf, pos, p.ri.args[1]) {
-        Some(k) => k as u32,
+        Some(k) => {
+            // The machine reads the key from the whole register: a wider constant is no key.
+            if k > u32::MAX as u64 {
+                return Err(ERR_DIRECT_BIF_KEY);
+            }
+            k as u32
+        }
         None => return Err(ERR_DIRECT_BIF_KEY),
     };
     let (m, f, n) = direct_bif_fun(atoms, key)?;
@@ -2191,8 +2214,12 @@ fn call_bif_direct(p: &Prod, mf: &PhysMachFunction, atoms: &[String], ar: &mut A
 /// The direct-BIF key `key`'s `(module atom, function atom, arity)`: the module atom from the
 /// key, and the first atom `f` and arity `n` that `abi_names::direct_bif::lookup` maps, with
 /// that module, to the key's id (the `MFAS` entry `id`, found through the table lookup the Mach
-/// side already uses rather than through its strings).
+/// side already uses rather than through its strings). An atom table with an index at or above
+/// `NONE` is refused, so `f` is the index itself.
 pub fn direct_bif_fun(atoms: &[String], key: u32) -> Result<(u32, u32, u8), u16> {
+    if atoms.len() > NONE as usize {
+        return Err(ERR_DIRECT_BIF_ATOM);
+    }
     let limit = crate::abi_names::direct_bif::MODULE_LIMIT;
     let m = key & (limit - 1);
     let id = key / limit;
@@ -4345,5 +4372,40 @@ mod tests {
         let quiet = alloc::vec![MachOp::MovRI { dst: 0, imm: 139 }, MachOp::Ret];
         let (low, mach) = call_prog(alloc::vec![caller(call(1), ok_after(check(NV))), quiet], crate::ssa::ValType::Term);
         assert_eq!(calls_checked(&low, &mach, Target::LinuxX86_64), 2);
+    }
+
+    #[test]
+    fn labels_out_of_range_or_bound_twice_refused() {
+        let with = |ops: Vec<MachOp>, num_labels: u32| PhysMachFunction { num_labels, ..mf(ops, 0, 0, Vec::new()) };
+        assert!(run(&with(alloc::vec![MachOp::Label(0), MachOp::Label(7), MachOp::Ret], 8)).is_ok());
+        assert!(matches!(run(&with(alloc::vec![MachOp::Label(0), MachOp::Label(8), MachOp::Ret], 8)), Err(ERR_LABELS)));
+        assert!(matches!(run(&with(alloc::vec![MachOp::Label(0), MachOp::Label(0), MachOp::Ret], 8)), Err(ERR_LABELS)));
+        // A label count that reaches `NONE`: refused before the tables are allocated.
+        assert!(matches!(run(&with(alloc::vec![MachOp::Label(0), MachOp::Ret], NONE)), Err(ERR_LABELS)));
+    }
+
+    #[test]
+    fn direct_bif_key_wider_than_u32_refused() {
+        let row = crate::abi_names::direct_bif::MFA_ROWS[0];
+        let atoms = [String::from(row.module), String::from(row.function)];
+        let run = |key: u64| {
+            let m = mf(
+                alloc::vec![
+                    MachOp::FrameEnter { frame: 16 },
+                    MachOp::MovRI { dst: 6, imm: key },
+                    MachOp::CallFunc { func: THUNK_CALL_BIF_DIRECT, safepoint: 0 },
+                    MachOp::FrameExit { frame: 16 },
+                    MachOp::Ret,
+                ],
+                16,
+                1,
+                Vec::new(),
+            );
+            produce(&mut Arena::new(), &m, Target::LinuxX86_64, 1, &[(0, 1)], &atoms)
+        };
+        // Module atom 0, entry 0 of the table: the same low 32 bits with a high bit set are refused.
+        assert!(run(0).is_ok());
+        assert!(matches!(run(1 << 32), Err(ERR_DIRECT_BIF_KEY)));
+        assert!(matches!(run(u64::MAX << 32), Err(ERR_DIRECT_BIF_KEY)));
     }
 }

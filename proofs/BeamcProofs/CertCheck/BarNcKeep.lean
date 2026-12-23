@@ -104,8 +104,15 @@ theorem callClobbers_covers {p : mach_verify.segprod.Prod} {ar ar' : BeamcCore.O
       exact ⟨w, p13.subset hw, hl⟩,
     c2.mono p3⟩
 
-/-- A role register of the producer's register conventions (`segprod::is_role_reg`, with `sp` /
-`ctx`: `segprod::reg_roles`). -/
+/-- What `segprod::reg_roles` lists of the producer's register conventions: neither `sp` nor `ctx` (#2071). -/
+def Listed (ri : mach_verify.segprod.Regs) (r : U32) : Prop :=
+  (∃ x ∈ ri.pool.val, r = UScalar.cast .U32 x) ∨ (∃ x ∈ ri.falloc.val, r = UScalar.cast .U32 x) ∨
+  r = UScalar.cast .U32 ri.s0 ∨ r = UScalar.cast .U32 ri.s1 ∨
+  r = UScalar.cast .U32 ri.fs0 ∨ r = UScalar.cast .U32 ri.fs1 ∨
+  r = UScalar.cast .U32 ri.heap ∨ r = UScalar.cast .U32 ri.reds
+
+/-- A role register of the producer's register conventions (`segprod::is_role_reg`,
+`segprod::reg_roles`), or `sp` / `ctx` (which `reg_roles` does not list, #2071). -/
 def RoleOf (ri : mach_verify.segprod.Regs) (r : U32) : Prop :=
   (∃ x ∈ ri.pool.val, r = UScalar.cast .U32 x) ∨ (∃ x ∈ ri.falloc.val, r = UScalar.cast .U32 x) ∨
   r = UScalar.cast .U32 ri.s0 ∨ r = UScalar.cast .U32 ri.s1 ∨
@@ -202,13 +209,13 @@ theorem rr_loop1_eq :
     mach_verify.segprod.reg_roles_loop1.body mach_verify.segprod.reg_roles_loop0.body
   rfl
 
-/-- **`segprod::reg_roles` lists role registers** of `regs_of (reg_info target)`. -/
-theorem regRoles_role {target : BeamcCore.Opt.Target} {ri : beamc_core.mach.RegInfo}
+/-- **What `segprod::reg_roles` lists** (`Listed`) of `regs_of (reg_info target)`. -/
+theorem regRoles_listed {target : BeamcCore.Opt.Target} {ri : beamc_core.mach.RegInfo}
     {rg : mach_verify.segprod.Regs} {v : alloc.vec.Vec U32}
     (hri : BeamcCore.CertCheck.mach.reg_info target = ok ri)
     (hrg : mach_verify.segprod.regs_of ri = ok rg)
     (hv : mach_verify.segprod.reg_roles target = ok v) :
-    ∀ r ∈ v.val, RoleOf rg r := by
+    ∀ r ∈ v.val, Listed rg r := by
   unfold mach_verify.segprod.regs_of at hrg
   obtain ⟨v0, h0, hrg⟩ := (bind_eq_ok _ _ _).mp hrg
   obtain ⟨v1, h1, hrg⟩ := (bind_eq_ok _ _ _).mp hrg
@@ -238,26 +245,34 @@ theorem regRoles_role {target : BeamcCore.Opt.Target} {ri : beamc_core.mach.RegI
   obtain ⟨a4, ha4, hv⟩ := (bind_eq_ok _ _ _).mp hv
   obtain ⟨o6, ho6, hv⟩ := (bind_eq_ok _ _ _).mp hv
   obtain ⟨a5, ha5, hv⟩ := (bind_eq_ok _ _ _).mp hv
-  obtain ⟨o7, ho7, hv⟩ := (bind_eq_ok _ _ _).mp hv
-  obtain ⟨a6, ha6, hv⟩ := (bind_eq_ok _ _ _).mp hv
-  obtain ⟨o8, ho8, hv⟩ := (bind_eq_ok _ _ _).mp hv
-  obtain ⟨a7, ha7, hv⟩ := (bind_eq_ok _ _ _).mp hv
   rw [lift_eq ha0] at ho2; rw [lift_eq ha1] at ho3; rw [lift_eq ha2] at ho4
-  rw [lift_eq ha3] at ho5; rw [lift_eq ha4] at ho6; rw [lift_eq ha5] at ho7
-  rw [lift_eq ha6] at ho8; rw [lift_eq ha7] at hv
-  rw [vec_push_ok hv, vec_push_ok ho8, vec_push_ok ho7, vec_push_ok ho6, vec_push_ok ho5,
+  rw [lift_eq ha3] at ho5; rw [lift_eq ha4] at ho6; rw [lift_eq ha5] at hv
+  rw [vec_push_ok hv, vec_push_ok ho6, vec_push_ok ho5,
     vec_push_ok ho4, vec_push_ok ho3, vec_push_ok ho2]
   intro r hr
   simp only [List.mem_append, List.mem_singleton, List.append_assoc] at hr
-  unfold RoleOf
+  unfold Listed
   simp only [e0, e1]
-  rcases hr with hr | hr | hr | hr | hr | hr | hr | hr | hr
+  rcases hr with hr | hr | hr | hr | hr | hr | hr
   · rcases g1 r hr with hr | ⟨y, hy, rfl⟩
     · rcases g0 r hr with hr | ⟨y, hy, rfl⟩
       · simp at hr
       · exact .inl ⟨y, hy, rfl⟩
     · exact .inr (.inl ⟨y, hy, rfl⟩)
   all_goals (subst hr; simp)
+
+/-- **`segprod::reg_roles` lists role registers** of `regs_of (reg_info target)`. -/
+theorem regRoles_role {target : BeamcCore.Opt.Target} {ri : beamc_core.mach.RegInfo}
+    {rg : mach_verify.segprod.Regs} {v : alloc.vec.Vec U32}
+    (hri : BeamcCore.CertCheck.mach.reg_info target = ok ri)
+    (hrg : mach_verify.segprod.regs_of ri = ok rg)
+    (hv : mach_verify.segprod.reg_roles target = ok v) :
+    ∀ r ∈ v.val, RoleOf rg r := by
+  intro r hr
+  have h := regRoles_listed hri hrg hv r hr
+  unfold Listed at h
+  unfold RoleOf
+  rcases h with h | h | h | h | h | h | h | h <;> simp only [h, true_or, or_true]
 
 /-! ### `keepW` at a `call_clobbers` barrier -/
 
