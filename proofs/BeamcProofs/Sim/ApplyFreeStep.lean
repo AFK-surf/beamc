@@ -731,8 +731,9 @@ theorem prim_ok {runtime : Runtime World} (hbif : AdmittedBifsApplyFree runtime 
     (fun d m e w hd hm h => hsend _ _ d m e w hd hm h)
   intro m f hcall
   apply bifCall_ok hbif ha
-  rcases hcall with rfl | ⟨rfl, fits⟩
+  rcases hcall with rfl | ⟨rfl, fits⟩ | ⟨rfl, value, returned⟩
   on_goal 2 => rw [Prim.eval_callSizeBif_eq_callBif fits] at htr
+  on_goal 3 => rw [Prim.eval_callTotalBif_of_returned returned] at htr
   all_goals
     simp only [Prim.eval, Runtime.callBif_bifStep] at htr
     revert htr

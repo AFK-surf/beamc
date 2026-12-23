@@ -272,6 +272,9 @@ inductive Prim where
   /-- `erlang:tuple_size/1`, `byte_size/1`, `bit_size/1`, `trunc/1`, `round/1`, `ceil/1` or `floor/1` called by a
   BIF instruction of a frame: `.malformed` on a value that is no term (`oversized`). -/
   | callSizeBif (modAtom funAtom : Nat)
+  /-- `erlang:self/0` or `node/0` called by the instruction `bif0`, which cannot fail: `.malformed` where the
+  runtime answers with an exception. -/
+  | callTotalBif (modAtom funAtom : Nat)
   | send
   | recvMarkerReserve
   | recvMarkerBind
@@ -1154,6 +1157,13 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
       match outcome with
       | .returned val => .values [val] updated trace
       | .raised exc => .failed exc updated trace
+  -- `bif0` has no fail label, and OTP's loader accepts it for `self/0` and `node/0` only, as the instructions
+  -- `self` and `node` (`ops.tab`), which have no failure exit. An answer of the oracle that raises is no run of OTP.
+  | .callTotalBif modAtom funAtom =>
+    let (outcome, updated, trace) := runtime.callBif process caller modAtom funAtom args
+    match outcome with
+    | .returned val => .values [val] updated trace
+    | .raised _ => .malformed
   | _ => evalIndependent runtime process op args
 
 /-- A boxed `is_float` result has the boxed-term shape (`ReprOf .Term`). -/
@@ -1260,6 +1270,53 @@ theorem Prim.eval_callSizeBif (runtime : Runtime World) (caller : Nat)
       if oversized process args then .malformed
       else Prim.eval runtime caller process (.callBif modAtom funAtom) args :=
   rfl
+
+/-- `callTotalBif` is the call, stuck where it raises. -/
+theorem Prim.eval_callTotalBif (runtime : Runtime World) (caller : Nat)
+    (process : Process World) (modAtom funAtom : Nat) (args : List FullVal) :
+    Prim.eval runtime caller process (.callTotalBif modAtom funAtom) args =
+      match Prim.eval runtime caller process (.callBif modAtom funAtom) args with
+      | .failed _ _ _ => .malformed
+      | outcome => outcome := by
+  simp only [Prim.eval]
+  generalize runtime.callBif process caller modAtom funAtom args = reply
+  obtain ⟨outcome, updated, trace⟩ := reply
+  cases outcome <;> rfl
+
+/-- `callTotalBif` never fails. -/
+theorem Prim.callTotalBif_not_failed (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (modAtom funAtom : Nat) (args : List FullVal) (exc : Exception) (next : Process World) (trace : Trace) :
+    Prim.eval runtime caller process (.callTotalBif modAtom funAtom) args ≠ .failed exc next trace := by
+  rw [Prim.eval_callTotalBif]
+  split
+  · simp
+  · rename_i other
+    exact other exc next trace
+
+theorem Prim.eval_callTotalBif_of_returned {runtime : Runtime World} {caller : Nat} {process : Process World}
+    {modAtom funAtom : Nat} {args : List FullVal} {value : FullVal}
+    (returned : (runtime.bifCall process caller modAtom funAtom args).1 = .returned value) :
+    Prim.eval runtime caller process (.callTotalBif modAtom funAtom) args =
+      Prim.eval runtime caller process (.callBif modAtom funAtom) args := by
+  simp only [Prim.eval, Runtime.callBif_bifStep]
+  generalize runtime.bifCall process caller modAtom funAtom args = reply at returned ⊢
+  obtain ⟨outcome, updated, trace⟩ := reply
+  cases returned
+  rfl
+
+/-- Where `callTotalBif` is not stuck, the call returned, and it is that call. -/
+theorem Prim.callTotalBif_returned {runtime : Runtime World} {caller : Nat} {process : Process World}
+    {modAtom funAtom : Nat} {args : List FullVal}
+    (runs : Prim.eval runtime caller process (.callTotalBif modAtom funAtom) args ≠ .malformed) :
+    ∃ value, (runtime.bifCall process caller modAtom funAtom args).1 = .returned value ∧
+      Prim.eval runtime caller process (.callTotalBif modAtom funAtom) args =
+        Prim.eval runtime caller process (.callBif modAtom funAtom) args := by
+  simp only [Prim.eval, Runtime.callBif_bifStep] at runs ⊢
+  generalize runtime.bifCall process caller modAtom funAtom args = reply at runs ⊢
+  obtain ⟨outcome, updated, trace⟩ := reply
+  cases outcome with
+  | returned value => exact ⟨value, rfl, rfl⟩
+  | raised exc => exact absurd rfl runs
 
 /-- On an argument that is not `oversized`, `callSizeBif` is the call. -/
 theorem Prim.eval_callSizeBif_eq_callBif {runtime : Runtime World} {process : Process World}
@@ -1779,6 +1836,12 @@ protected theorem Prim.eval_heap_mono (runtime : Runtime World) (caller : Nat) (
         obtain ⟨o, u, t⟩ := r
         dsimp only at hh
         cases o <;> simp only [outcomeHeapMono, hh, Nat.le_refl]
+    · generalize hr : runtime.callBif proc caller _ _ _ = r
+      have hh := congrArg (fun r : BifOutcome × Process World × Trace => r.2.1.heap) hr
+      simp only [Runtime.callBif_heap] at hh
+      obtain ⟨o, u, t⟩ := r
+      dsimp only at hh
+      cases o <;> simp only [outcomeHeapMono, hh, Nat.le_refl]
     · exact evalIndependent_heap_mono_outcome runtime proc op args
   exact ⟨fun defs proc' tr h => by rw [h] at hmono; exact hmono,
     fun exc proc' tr h => by rw [h] at hmono; exact hmono⟩
@@ -2425,7 +2488,8 @@ private theorem evalIndependent_af (runtime : Runtime World) (proc : Process Wor
 theorem Prim.eval_applyFree (runtime : Runtime World) (caller : Nat) (process : Process World)
     (op : Prim) (args : List FullVal) (hop : op.ApplyFreeOp names)
     (hargs : ∀ a ∈ args, a.ApplyFree names) (hmb : process.mailbox.ApplyFree names)
-    (hbif : ∀ m f, (op = .callBif m f ∨ op = .callSizeBif m f ∧ oversized process args = false) →
+    (hbif : ∀ m f, (op = .callBif m f ∨ op = .callSizeBif m f ∧ oversized process args = false ∨
+        op = .callTotalBif m f ∧ ∃ value, (runtime.bifCall process caller m f args).1 = .returned value) →
       (runtime.bifCall process caller m f args).1.ApplyFree names)
     (hsend : ∀ d m e w, d.ApplyFree names → m.ApplyFree names →
       runtime.send process.world process.pid d m = (.raised e, w) →
@@ -2484,7 +2548,7 @@ theorem Prim.eval_applyFree (runtime : Runtime World) (caller : Nat) (process : 
     split
     · trivial
     · rename_i fits
-      have hb := hbif _ _ (.inr ⟨rfl, by simpa using fits⟩)
+      have hb := hbif _ _ (.inr (.inl ⟨rfl, by simpa using fits⟩))
       simp only [Runtime.callBif_bifStep]
       generalize runtime.bifCall process caller _ _ args = r at hb ⊢
       obtain ⟨o, w, t⟩ := r
@@ -2493,6 +2557,16 @@ theorem Prim.eval_applyFree (runtime : Runtime World) (caller : Nat) (process : 
       | returned v =>
         exact ⟨fun x hx => by simp only [List.mem_singleton] at hx; subst hx; exact hb, hmb⟩
       | raised e => exact ⟨hb, hmb⟩
+  · -- `callTotalBif`
+    have hb := fun returned => hbif _ _ (.inr (.inr ⟨rfl, returned⟩))
+    simp only [Runtime.callBif_bifStep]
+    generalize runtime.bifCall process caller _ _ args = r at hb ⊢
+    obtain ⟨o, w, t⟩ := r
+    dsimp only
+    cases o with
+    | returned v =>
+      exact ⟨fun x hx => by simp only [List.mem_singleton] at hx; subst hx; exact hb ⟨x, rfl⟩, hmb⟩
+    | raised e => trivial
   · exact evalIndependent_af runtime process op args hop hargs hmb hsend
 
 end ApplyFree
