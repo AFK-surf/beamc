@@ -5,8 +5,8 @@ import BeamcProofs.Top.LiftRecordFamilySites
 /-! # How the bit instructions of `lowerBits` decode
 
 `lower_bits_group`: these opcodes reach only their own group of the reference front end. One lemma for each
-instruction gives its operand shapes; the failure label may be `0` (the handler edge). `bs_start_match4` (170) is
-not here: its `resume` form is in another group.
+instruction gives its operand shapes; the failure label may be `0` (the handler edge). `bs_start_match4` (170) has
+no label with `no_fail` or `resume`.
 -/
 
 namespace BeamcProofs.Top.LiftBitDecode
@@ -20,10 +20,10 @@ set_option maxHeartbeats 2000000
 open private lowerBits lowerStructured lowerFrameAndTypes lowerFloat lowerBitsExtra lowerRecords lowerComparison
   lowerSingle bitsFlags atomName stringBytes from BeamcProofs.Frontend.DecodeInstructions
 
-/-- The opcodes of `lowerBits`, but 170. -/
+/-- The opcodes of `lowerBits`. -/
 def BitsOpcode (op : Nat) : Prop :=
   op = 117 ∨ op = 119 ∨ op = 120 ∨ op = 121 ∨ op = 131 ∨ op = 132 ∨ op = 165 ∨ op = 166 ∨ op = 167 ∨ op = 168 ∨
-    op = 177
+    op = 170 ∨ op = 177
 
 /-- These opcodes reach only their own group. -/
 theorem lower_bits_group {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} {l : List FullBeam.Instr}
@@ -38,38 +38,38 @@ theorem lower_bits_group {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamIns
     have cmp : lowerComparison ctx op args = none := by
       unfold lowerComparison
       split
-      · rcases range with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+      · rcases range with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
       · rfl
     have structured : lowerStructured ctx op args = none := by
       unfold lowerStructured
-      rcases range with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> split <;>
+      rcases range with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> split <;>
         first | rfl | omega | simp_all
     have float : lowerFloat ctx op args = none := by
       unfold lowerFloat
-      rcases range with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> split <;>
+      rcases range with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> split <;>
         first | rfl | omega | simp_all
     have extra : lowerBitsExtra ctx op args = none := by
       unfold lowerBitsExtra
-      rcases range with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> split <;>
+      rcases range with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> split <;>
         first | rfl | omega | simp_all
     have records : lowerRecords ctx op args = none := by
       unfold lowerRecords
-      rcases range with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> split <;>
+      rcases range with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> split <;>
         first | rfl | omega | simp_all
     have frame : lowerFrameAndTypes ctx op args = none := by
       unfold lowerFrameAndTypes
-      rcases range with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> split <;>
+      rcases range with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> split <;>
         first | rfl | omega | simp_all
     have chain : lowerSingle ctx pc op args = lowerBits ctx op args := by
       have groups : lowerSingle ctx pc op args = (lowerComparison ctx op args <|> lowerBits ctx op args <|>
           lowerStructured ctx op args <|> lowerFloat ctx op args <|> lowerBitsExtra ctx op args <|>
           lowerRecords ctx op args <|> lowerFrameAndTypes ctx op args) := by
-        rcases range with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+        rcases range with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
       rw [groups, cmp, structured, float, extra, records, frame, none_left]
       simp only [none_right]
     unfold Frontend.lowerInstruction
     rw [hop, hargs]
-    rcases range with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> split <;>
+    rcases range with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> split <;>
       first | omega | (rw [← chain])
   rw [single] at low
   obtain ⟨i, at_, rfl⟩ := Option.map_eq_some_iff.mp low
@@ -232,5 +232,82 @@ theorem lower_match_string {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamI
   obtain ⟨fl, hf, e⟩ := Option.bind_eq_some_iff.mp group
   obtain rfl := Option.some.inj e
   exact ⟨fail, ms, width, offset, bytes, sv, fl, rfl, hb, hs, hf, rfl⟩
+
+/-- **`bs_start_match4` (170)**: `no_fail` or `resume` (`.bsStartMatchNoFail`), or a failure label. -/
+theorem lower_start_match4 {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} {l : List FullBeam.Instr}
+    (op : ins.opcode.val = 170) (low : Frontend.lowerInstruction ctx pc ins = some l) :
+    ∃ (fail : beam.BeamArg) (live : U64) (src dst : beam.BeamArg) (sv : FullBeam.Src) (d : Nat),
+      ins.args.val = [fail, .Unsigned live, src, dst] ∧ ctx.src src = some sv ∧ Frontend.register dst = some d ∧
+      ((∃ i, fail = .Atom i ∧ l = [.exec .bsStartMatchNoFail [sv] [d]]) ∨
+        ∃ fl, ctx.failTarget fail = some fl ∧ l = [.exec .bsStartMatch [sv] [d] fl]) := by
+  obtain ⟨i, group, rfl⟩ := lower_bits_group (by unfold BitsOpcode; omega) low
+  rw [op] at group
+  generalize ins.args.val = args at group ⊢
+  unfold lowerBits at group
+  split at group
+  all_goals first
+    | omega
+    | cases group
+    | skip
+  rename_i fail live src dst _
+  split at group
+  · rename_i i'
+    split at group
+    · obtain ⟨sv, hs, group⟩ := Option.bind_eq_some_iff.mp group
+      obtain ⟨d, hd, e⟩ := Option.bind_eq_some_iff.mp group
+      obtain rfl := Option.some.inj e
+      exact ⟨_, live, src, dst, sv, d, rfl, hs, hd, .inl ⟨i', by first | rfl | assumption, rfl⟩⟩
+    · cases group
+  · obtain ⟨sv, hs, group⟩ := Option.bind_eq_some_iff.mp group
+    obtain ⟨d, hd, group⟩ := Option.bind_eq_some_iff.mp group
+    obtain ⟨fl, hf, e⟩ := Option.bind_eq_some_iff.mp group
+    obtain rfl := Option.some.inj e
+    exact ⟨_, live, src, dst, sv, d, rfl, hs, hd, .inr ⟨fl, hf, rfl⟩⟩
+
+/-- **`bs_get_tail` (165) and `bs_get_position` (167).** -/
+theorem lower_get_position {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} {l : List FullBeam.Instr}
+    (tail : Bool) (op : ins.opcode.val = if tail then 165 else 167)
+    (low : Frontend.lowerInstruction ctx pc ins = some l) :
+    ∃ (ms dst : beam.BeamArg) (live : U64) (sv : FullBeam.Src) (d : Nat),
+      ins.args.val = [ms, dst, .Unsigned live] ∧ ctx.src ms = some sv ∧ Frontend.register dst = some d ∧
+      l = [.exec (if tail then .bsGetTail else .bsGetPosition) [sv] [d]] := by
+  obtain ⟨i, group, rfl⟩ := lower_bits_group (by unfold BitsOpcode; cases tail <;> simp at op <;> omega) low
+  rw [op] at group
+  generalize ins.args.val = args at group ⊢
+  cases tail
+  all_goals
+    simp only [Bool.false_eq_true, ↓reduceIte] at group ⊢
+    unfold lowerBits at group
+    split at group
+    all_goals first
+      | omega
+      | cases group
+      | skip
+    rename_i ms dst live _
+    obtain ⟨sv, hs, group⟩ := Option.bind_eq_some_iff.mp group
+    obtain ⟨d, hd, e⟩ := Option.bind_eq_some_iff.mp group
+    obtain rfl := Option.some.inj e
+    exact ⟨ms, dst, live, sv, d, rfl, hs, hd, rfl⟩
+
+/-- **`bs_set_position` (168).** -/
+theorem lower_set_position {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr} {l : List FullBeam.Instr}
+    (op : ins.opcode.val = 168) (low : Frontend.lowerInstruction ctx pc ins = some l) :
+    ∃ (ms pos : beam.BeamArg) (sv posSrc : FullBeam.Src),
+      ins.args.val = [ms, pos] ∧ ctx.src ms = some sv ∧ ctx.src pos = some posSrc ∧
+      l = [.exec .bsSetPosition [sv, posSrc] []] := by
+  obtain ⟨i, group, rfl⟩ := lower_bits_group (by unfold BitsOpcode; omega) low
+  rw [op] at group
+  generalize ins.args.val = args at group ⊢
+  unfold lowerBits at group
+  split at group
+  all_goals first
+    | omega
+    | cases group
+    | skip
+  rename_i ms pos _
+  obtain ⟨sv, hs, group⟩ := Option.bind_eq_some_iff.mp group
+  obtain ⟨posSrc, hp, e⟩ := Option.bind_eq_some_iff.mp group
+  obtain rfl := Option.some.inj e
+  exact ⟨ms, pos, sv, posSrc, rfl, hs, hp, rfl⟩
 
 end BeamcProofs.Top.LiftBitDecode
