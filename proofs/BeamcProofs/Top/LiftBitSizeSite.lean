@@ -1,13 +1,15 @@
 import BeamcProofs.Top.LiftArithmeticEdge
 
-/-! # `erlang:tuple_size/1`, `byte_size/1` and `bit_size/1` (G4 `binary`, opcodes 10 and 124)
+/-! # `erlang`'s size and rounding BIFs (G4 `binary`, opcodes 10 and 124)
 
-The decoder reads the call as `.callSizeBif`, the lifter emits the call of the BIF. The two run alike on every object
-an address space holds (`Prim.eval_callSizeBif_eq_callBif`); on a larger one the source is stuck. So the sites are
+`tuple_size/1`, `byte_size/1`, `bit_size/1`, `trunc/1`, `round/1`, `ceil/1` and `floor/1`.
+
+The decoder reads the call as `.callSizeBif`, the lifter emits the call of the BIF. The two run alike on every value
+that is a term (`oversized`, `Prim.eval_callSizeBif_eq_callBif`); on another one the source is stuck. So the sites are
 those of a BIF call: the label's trampoline for a nonzero label, the caught call for label 0 under a handler, the
 edge-free call for label 0 without one.
 
-The fourth case is a call whose operand the lifter's type analysis knows to be a tuple or a bit string
+The fourth case is a call whose operand the lifter's type analysis knows to be a tuple, a bit string or a number
 (`bif_total`): the lifter drops the edge. The call must then return, and that is the premise `TotalSizeReturns`, which
 `LiftTotalSize` reduces to the BIFs whose calls are not yet shown to return.
 -/
@@ -35,17 +37,21 @@ set_option maxHeartbeats 2000000
 
 /-! ## The front end -/
 
-/-- The size BIFs. -/
+/-- The BIFs that the front end reads as `.callSizeBif`. -/
 inductive SizeBif where
-  | tuple | bytes | bits
+  | tuple | bytes | bits | trunc | round | ceil | floor
 
-/-- The name of the size BIF. -/
+/-- The name of the BIF. -/
 def sizeName : SizeBif → String
   | .tuple => "tuple_size"
   | .bytes => "byte_size"
   | .bits => "bit_size"
+  | .trunc => "trunc"
+  | .round => "round"
+  | .ceil => "ceil"
+  | .floor => "floor"
 
-/-- A one-argument BIF of the family `binary` is `erlang`'s `tuple_size`, `byte_size` or `bit_size`. -/
+/-- A one-argument BIF of the family `binary` is one of `SizeBif`, of the module `erlang`. -/
 theorem size_decoded {ctx : Frontend.Context} {f : Option Nat} {index : U64} {a c : beam.BeamArg}
     {i : FullBeam.Instr} (low : Frontend.lowerBif ctx f index [a] c = some i)
     (family : instrFamily (.reference i) = .binary) :
@@ -63,7 +69,8 @@ theorem size_decoded {ctx : Frontend.Context} {f : Option Nat} {index : U64} {a 
   obtain ⟨funName, hn, low⟩ := Option.bind_eq_some_iff.mp low
   have low : ([a].mapM ctx.src).bind (fun srcs => (Frontend.register c).bind fun d =>
       some (FullBeam.Instr.exec (if (decide ((1 : Nat) = 1) && modName == "erlang" &&
-        (funName == "bit_size" || funName == "byte_size" || funName == "tuple_size")) = true then .callSizeBif m n
+        (funName == "bit_size" || funName == "byte_size" || funName == "tuple_size" || funName == "trunc" ||
+          funName == "round" || funName == "ceil" || funName == "floor")) = true then .callSizeBif m n
         else .callBif m n) srcs [d] f)) = some i := low
   obtain ⟨srcs, hs, low⟩ := Option.bind_eq_some_iff.mp low
   obtain ⟨d, hd, low⟩ := Option.bind_eq_some_iff.mp low
@@ -75,13 +82,18 @@ theorem size_decoded {ctx : Frontend.Context} {f : Option Nat} {index : U64} {a 
       simp [ha] at hs
       exact ⟨sa, rfl, hs.symm⟩
   by_cases named : (decide ((1 : Nat) = 1) && modName == "erlang" &&
-      (funName == "bit_size" || funName == "byte_size" || funName == "tuple_size")) = true
+      (funName == "bit_size" || funName == "byte_size" || funName == "tuple_size" || funName == "trunc" ||
+        funName == "round" || funName == "ceil" || funName == "floor")) = true
   · rw [if_pos named] at family ⊢
     simp only [eq_self, decide_true, Bool.true_and, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at named
-    obtain ⟨rfl, (bits | bytes) | tuple⟩ := named
+    obtain ⟨rfl, (((((bits | bytes) | tuple) | trunc) | round) | ceil) | floor⟩ := named
     · exact ⟨.bits, m, n, sa, d, imp, hm, hn.trans (congrArg some bits), ha, hd, rfl⟩
     · exact ⟨.bytes, m, n, sa, d, imp, hm, hn.trans (congrArg some bytes), ha, hd, rfl⟩
     · exact ⟨.tuple, m, n, sa, d, imp, hm, hn.trans (congrArg some tuple), ha, hd, rfl⟩
+    · exact ⟨.trunc, m, n, sa, d, imp, hm, hn.trans (congrArg some trunc), ha, hd, rfl⟩
+    · exact ⟨.round, m, n, sa, d, imp, hm, hn.trans (congrArg some round), ha, hd, rfl⟩
+    · exact ⟨.ceil, m, n, sa, d, imp, hm, hn.trans (congrArg some ceil), ha, hd, rfl⟩
+    · exact ⟨.floor, m, n, sa, d, imp, hm, hn.trans (congrArg some floor), ha, hd, rfl⟩
   · rw [if_neg named] at family
     exact Family.noConfusion (show Family.bif = .binary from family)
 
@@ -226,7 +238,8 @@ theorem call_builtin {World : Type} {runtime : Runtime World} {core : ssa.SsaPro
 /-! ## The opcodes -/
 
 /-- **A size call the lifter emits without an edge because its type analysis marks it total returns.** The
-analysis is sound, so the operand is a tuple or a bit string, and the source is stuck on one larger than a fixnum. -/
+analysis is sound, so the operand is a tuple, a bit string or a number, and the source is stuck on a value that is no
+term (`oversized`). -/
 def TotalSizeReturns (gc : Bool) : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry s t : State World)
@@ -238,8 +251,8 @@ def TotalSizeReturns (gc : Bool) : Prop :=
     FnLift.eff p.site.state p.site.bytecode = ok effect → effect.bif_total = true →
     ∀ exc, (runtime.bifCall s.process s.currentModule m n [x]).1 ≠ .raised exc
 
-/-- **Opcodes 10 and 124 in the family `binary`**: `tuple_size`, `byte_size` and `bit_size` with any failure operand,
-under any handler. -/
+/-- **Opcodes 10 and 124 in the family `binary`**: the calls of `SizeBif` with any failure operand, under any
+handler. -/
 theorem size_opcode (gc : Bool) (totals : TotalSizeReturns gc) :
     OpcodeRuns .binary (if gc then 124 else 10) := by
   intro World runtime core _ real lifted folded entry s t instruction p family notStuck

@@ -8,7 +8,8 @@ import BeamcProofs.Top.LiftTypedStep
 name, and the operand register is the source register at that position.
 
 So `LiftTypedStep.MarkedReturns` needs one fact for each BIF name, `CallReturns`: the call does not fail on an operand
-of the type. It holds for `tuple_size`, `byte_size`, `bit_size`, `hd` and `tl` (`calls_of_rest`). -/
+of the type. It holds for every name but `bnot` (`calls_of_rest`), whose call can raise `system_limit`: the lifter is
+to keep its edge. -/
 
 set_option maxHeartbeats 3000000
 
@@ -353,7 +354,8 @@ theorem effect_type {self : FnLift} {input : LiftInput} {j : Usize} {ins : beam.
 def callPrim (arity : Nat) (modName funName : String) (m n : Nat) : Prim :=
   if arity = 2 then (arithmetic modName funName).getD (.callBif m n)
   else if (decide (arity = 1) && modName == "erlang" &&
-      (funName == "bit_size" || funName == "byte_size" || funName == "tuple_size")) = true then .callSizeBif m n
+      (funName == "bit_size" || funName == "byte_size" || funName == "tuple_size" || funName == "trunc" ||
+        funName == "round" || funName == "ceil" || funName == "floor")) = true then .callSizeBif m n
   else .callBif m n
 
 theorem call_decoded {ctx : Frontend.Context} {f : Option Nat} {index : U64} {args : List beam.BeamArg}
@@ -599,13 +601,20 @@ theorem marked_returns {runtime : Runtime World} (names : runtime.atomNames = re
   exact calls called m n pos ty point.modAtom process values v (by rw [names]; exact modAt)
     (by rw [names]; exact funAt) operand valueAt (fun k on => kinds k slot v on slotIs readV) exc process' trace
 
-/-- The names whose call is not yet shown to return. -/
-def openNames : List String := ["map_size", "is_map_key", "round", "trunc", "ceil", "floor", "bnot"]
+/-- The names whose call is not yet shown to return: `bnot` of an integer at the bignum limit raises. -/
+def openNames : List String := ["bnot"]
 
 private theorem one_value {values : List FullVal} {v : FullVal} (one : values.length = 1)
     (found : values[0]? = some v) : values = [v] := by
   obtain ⟨w, rfl⟩ := List.length_eq_one_iff.mp one
   rw [Option.some.inj found]
+
+private theorem map_of_kind {v : FullVal} (kind : Kind 0 v) : ∃ entries, v = .map entries := by
+  cases v <;> first | exact ⟨_, rfl⟩ | (exfalso; simp [Kind] at kind)
+
+private theorem number_of_kind {v : FullVal} (kind : Kind 6 v) :
+    (∃ n, v = .int n) ∨ ∃ bits, v = .floatBits bits := by
+  cases v <;> first | exact .inl ⟨_, rfl⟩ | exact .inr ⟨_, rfl⟩ | (exfalso; simp [Kind] at kind)
 
 private theorem size_returns {runtime : Runtime World} {m n caller : Nat} {process : Process World} {v : FullVal}
     (returns : oversized process [v] = false → ∃ size : Int,
@@ -622,23 +631,51 @@ private theorem size_returns {runtime : Runtime World} {m n caller : Nat} {proce
     rw [ran] at failed
     cases failed
 
-/-- **`tuple_size`, `byte_size`, `bit_size`, `hd` and `tl` return** on operands of their type, so only the calls of
-`openNames` are left. -/
+/-- **Every marked call but `bnot`'s returns** on an operand of its type, so only the calls of `openNames` are left. -/
 theorem calls_of_rest {runtime : Runtime World} (rest : ∀ called ∈ openNames, CallReturns runtime called) :
     ∀ called, CallReturns runtime called := by
   intro called m n pos ty caller process values v modAt funAt operand found kinds
   by_cases left : called ∈ openNames
   · exact rest called left m n pos ty caller process values v modAt funAt operand found kinds
-  simp only [openNames, List.mem_cons, List.not_mem_nil, or_false, not_or] at left
-  obtain ⟨noMapSize, noMapKey, noRound, noTrunc, noCeil, noFloor, noBnot⟩ := left
-  rcases operand with ⟨one, posIs, row⟩ | ⟨_, _, is, _⟩
+  have noBnot : called ≠ "bnot" := fun is => left (by rw [is]; exact List.mem_singleton.mpr rfl)
+  rcases operand with ⟨one, posIs, row⟩ | ⟨two, posIs, is, tyIs⟩
   swap
-  · exact absurd is noMapKey
+  · -- `is_map_key`
+    rw [posIs] at found
+    rw [is] at funAt ⊢
+    rw [tyIs] at kinds
+    obtain ⟨entries, vIs⟩ := map_of_kind (kinds 0 (show (1#16 : BitVec 16).getLsbD 0 = true by decide))
+    obtain ⟨key, w, valuesIs⟩ := List.length_eq_two.mp two
+    rw [valuesIs] at found ⊢
+    have wIs : w = .map entries := (Option.some.inj found).trans vIs
+    rw [wIs]
+    have table : pureTyped runtime.atomNames m n 2 = some .isMapKey := by
+      unfold pureTyped
+      rw [modAt, funAt]
+      simp [pureTypedByName]
+    intro exc process' trace failed
+    rw [show ([key, .map entries] : List FullVal).length = 2 from rfl,
+      show callPrim 2 "erlang" "is_map_key" m n = .callBif m n by
+        first | simp [callPrim, arithmetic] | rfl,
+      Prim.callBif_isMapKey table] at failed
+    cases failed
   rw [posIs] at found
   have valuesIs := one_value one found
   rw [valuesIs, List.length_singleton]
-  rcases row with ⟨is, _⟩ | ⟨is, tyIs⟩ | ⟨is, tyIs⟩ | ⟨is, tyIs⟩ | ⟨is, _⟩ | ⟨is, _⟩
-  · exact absurd is noMapSize
+  rcases row with ⟨is, tyIs⟩ | ⟨is, tyIs⟩ | ⟨is, tyIs⟩ | ⟨is, tyIs⟩ | ⟨is, tyIs⟩ | ⟨is, _⟩
+  · -- `map_size`
+    rw [is] at funAt ⊢
+    rw [tyIs] at kinds
+    obtain ⟨entries, vIs⟩ := map_of_kind (kinds 0 (show (1#16 : BitVec 16).getLsbD 0 = true by decide))
+    rw [vIs]
+    have table : pureTyped runtime.atomNames m n 1 = some .mapSize := by
+      unfold pureTyped
+      rw [modAt, funAt]
+      simp [pureTypedByName]
+    intro exc process' trace failed
+    rw [show callPrim 1 "erlang" "map_size" m n = .callBif m n by simp [callPrim],
+      Prim.callBif_mapSize table] at failed
+    cases failed
   · -- `tuple_size`
     rw [is] at funAt ⊢
     rw [tyIs] at kinds
@@ -698,11 +735,28 @@ theorem calls_of_rest {runtime : Runtime World} (rest : ∀ called ∈ openNames
     obtain ⟨size, ran⟩ := Prim.callSizeBif_bitstring (runtime := runtime) (process := process) (modAtom := m)
       (funAtom := n) table (slice := slice) rfl fits caller
     exact ⟨size, ran⟩
-  · rcases is with is | is | is | is
-    · exact absurd is noRound
-    · exact absurd is noTrunc
-    · exact absurd is noCeil
-    · exact absurd is noFloor
+  · -- `round`, `trunc`, `ceil` and `floor`
+    rw [tyIs] at kinds
+    have number := number_of_kind (kinds 6 (show (64#16 : BitVec 16).getLsbD 6 = true by decide))
+    rw [show callPrim 1 "erlang" called m n = .callSizeBif m n by
+      rcases is with is | is | is | is <;> rw [is] <;> simp [callPrim]]
+    refine size_returns fun fits => ?_
+    have rounding : ∀ typed, pureTypedByName "erlang" called 1 = some typed →
+        (typed = .round ∨ typed = .ceil ∨ typed = .floor) →
+        ∃ size : Int, (Prim.callSizeBif m n).eval runtime caller process [v] = .values [.int size] process [] := by
+      intro typed named rounds
+      refine Prim.callSizeBif_rounding ?_ rounds number fits caller
+      unfold pureTyped
+      rw [modAt, funAt]
+      exact named
+    rcases is with is | is | is | is
+    · exact rounding .round (by rw [is]; simp [pureTypedByName]) (.inl rfl)
+    · refine Prim.callSizeBif_trunc ?_ number fits caller
+      unfold pureBif
+      rw [modAt, funAt, is]
+      simp [pureBifByName, pureUnaryByName]
+    · exact rounding .ceil (by rw [is]; simp [pureTypedByName]) (.inr (.inl rfl))
+    · exact rounding .floor (by rw [is]; simp [pureTypedByName]) (.inr (.inr rfl))
   · exact absurd is noBnot
 
 end BeamcProofs.Top.LiftMarkedBif

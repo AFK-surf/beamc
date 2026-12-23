@@ -22,8 +22,8 @@ two families from the opcodes:
 * `arith_family`: `FamilySites .arith`;
 * `binary_from_totals`: `FamilySites .binary` from one premise, `LiftBitSizeSite.TotalSizeReturns`;
 * `binary_of_rest`: the same from what that premise is left with, `LiftMarkedBif.CallReturns` for the BIF names of
-  `LiftMarkedBif.openNames`. The type analysis can mark a call of each of them, and its facts are only right where a
-  marked call returns.
+  `LiftMarkedBif.openNames`, which is `bnot`. The type analysis can mark a call of it, and its facts are only right
+  where a marked call returns.
 -/
 
 namespace BeamcProofs.Top.LiftFamilyWiring
