@@ -21,7 +21,7 @@ lean() {
 }
 step python3 scripts/orch-glue-check.py
 step python3 scripts/orch-diff.py --self-test
-step cargo build --release -q --manifest-path "$helper/Cargo.toml"
+step cargo build --locked --release -q --manifest-path "$helper/Cargo.toml"
 step python3 scripts/orch-diff.py cases --helper "${CARGO_TARGET_DIR:-$helper/target}/release/beamc-fuzz-helper" --dir "$dir"
 step lean
 python3 scripts/orch-diff.py compare --dir "$dir"
