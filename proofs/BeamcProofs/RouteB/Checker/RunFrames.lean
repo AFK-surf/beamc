@@ -58,8 +58,6 @@ structure RunStatic (prog : Prog) (tbl : AbiTable W) (dep : Nat → Nat → Bool
   /-- An indirect tail jump follows a `FrameExit`. -/
   tail : ∀ g k r, prog.opAt g k = some (.TailJmpInd r) →
     ∃ j n, k = j + 1 ∧ prog.opAt g j = some (.FrameExit n)
-  /-- The parameters fit the x registers (`cut_args_fit`). -/
-  params : ∀ g, prog.nparams g ≤ 256
 
 /-- **The runtime table's facts**: no row writes a stack slot of its own, and the stack growth does
 not collect. -/
