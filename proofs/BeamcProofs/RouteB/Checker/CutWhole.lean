@@ -3,6 +3,7 @@ import BeamcProofs.RouteB.Checker.CutDepth
 import BeamcProofs.RouteB.Checker.CutPathsOf
 import BeamcProofs.RouteB.Checker.CallContract
 import BeamcProofs.CertCheck.LeftAt
+import BeamcProofs.Sim.MachEvLanding
 import Mathlib.Logic.Equiv.List
 
 /-!
@@ -776,11 +777,11 @@ def WInv {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
       LeftAll (P.X g) c (shiftCh ch π) (ch.length + i)
   | none => False
 
-/-- The exit relation on machine states: the machine has stopped and its ends are matched, what is
-owed first. -/
+/-- The exit relation on machine states: the machine has stopped, a returned word is a value or the non-value with an
+exception recorded (`LandingVal`, GUARD-LANDING), and its ends are matched, what is owed first. -/
 def ExitM (P : WProg World) (mabi : MachEv.Abi) (σs : State World) (σt : MachEv.State World) :
     Prop :=
-  σt.outcome ≠ .running ∧
+  σt.outcome ≠ .running ∧ MachEv.LandingVal P.arch mabi P.prog σt ∧
     ∀ output final, MachEv.Ends P.arch mabi P.prog P.tbl σt output final →
       ∃ k' before σs' last, RelSeg (stepEdge (low P.runtime P.code)) σs k' before σs' ∧
         EndsUpTo (stepEnds (low P.runtime P.code)) σs' last final ∧
@@ -2436,7 +2437,7 @@ theorem endsOb_whole (P : WProg World) (mabi : MachEv.Abi)
   intro x σs k output final hx he
   by_cases hxe : x = .exit
   · subst hxe
-    exact hx.2 output final he
+    exact hx.2.2 output final he
   · exact h x σs k output final hx hxe he
 
 /-- **What is owed is emitted** on the whole-program instance: it is `preOf`, a prefix of the

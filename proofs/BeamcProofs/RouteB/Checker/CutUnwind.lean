@@ -493,7 +493,12 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
       · intro fr' hfr'
         exact hfr fr' (by rw [hfrs]; exact List.mem_cons_of_mem _ hfr')
     · -- the last frame returns the non-value: the run ends as the source's
-      refine ⟨σs, [], .inr ⟨rfl, rfl, by simp [wdepth, hfrs, hrun]⟩, .inl ⟨⟨by simp, ?_⟩, erase_append_nil _⟩⟩
+      refine ⟨σs, [], .inr ⟨rfl, rfl, by simp [wdepth, hfrs, hrun]⟩, .inl ⟨⟨by simp, ?_, ?_⟩, erase_append_nil _⟩⟩
+      · intro w hw _
+        simp only at hw
+        cases hw
+        obtain ⟨e', hexc', -⟩ := hexc
+        exact ⟨fun h => absurd hret h, fun _ _ => ⟨e', (excOf_congr rfl rfl rfl).2 hexc'⟩⟩
       intro output final hE
       obtain ⟨pre, hpre⟩ := hsrc
       obtain ⟨e', hexc', hc₁, hc₂⟩ := hexc
