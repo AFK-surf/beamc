@@ -26,7 +26,7 @@ open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.RouteB.Checker.AbsorbedOf (TableOf)
 open BeamcProofs.RouteB.Checker.BranchHopOf
 open BeamcProofs.RouteB.Checker.Callee (FrameCert)
-open BeamcProofs.RouteB.Checker.CalleeRun (upOf)
+open BeamcProofs.RouteB.Checker.CalleeRun (CallKeeps upOf)
 open BeamcProofs.RouteB.Checker.CutBoot
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.EdgeArm (EdgeStat)
@@ -48,9 +48,11 @@ open BeamcProofs.Sim
 
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
 
-/-- **The functions a call of `g` names**: each is a function of the program, entered at its own entry cut, typed under
-the same signatures; an exported name is its entry in the source's export table and no `erlang:apply`. -/
+/-- **The functions a call of `g` names** (`self`: `g`'s module is its context's): each is a function of the
+program, entered at its own entry cut, typed under the same signatures; an exported name is its entry in the source's
+export table and no `erlang:apply`. -/
 structure Callees (P : WProg World) (mabi : MachEv.Abi) (sigs : Sigs) (g : Nat) : Prop where
+  self : (P.X g).m = (P.X g).f.mod_atom.val
   fn : ∀ (f : U32) cf pc, (P.X g).link.callee f = some (cf, pc) →
     f.val < P.nfun ∧ P.tbl.thunkOf f.val = none ∧ cf.mod_atom.val = (P.X f.val).m ∧ pc = (P.X f.val).base ∧
       EntryCut (P.X f.val) (P.entry f.val) ∧ EntryAbiCtx (P.X f.val) mabi ∧ WfTyped sigs (P.X f.val).f ∧
@@ -116,7 +118,7 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call hf S.wf (by rw [e1]; exact A.csrs)
   rw [e1, e2] at repr
   rw [e1] at hcsr
-  obtain ⟨cf, pc, hl, hex⟩ := BeamcProofs.CertCheck.TailVals.tail_run low md
+  obtain ⟨cf, pc, hl, hex⟩ := BeamcProofs.CertCheck.TailVals.tail_run low (md.trans L.self)
     (fun m n a id cf pc h1 h2 => by rw [e4, e5]; exact L.export_ m n a id cf pc h1 h2) hca hread
     (by rw [← hstep]; exact BeamcProofs.SsaSym.Ext.safeFrom_now safe)
   obtain ⟨hf', nt, hm, rfl, ec, ea, wf, sig, sigr⟩ := L.fn f cf pc hl
