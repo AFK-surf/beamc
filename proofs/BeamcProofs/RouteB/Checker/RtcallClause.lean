@@ -37,6 +37,7 @@ open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open BeamcProofs.RouteB.Checker.AbsorbedOf
 open BeamcProofs.RouteB.Checker.BranchHopOf
+open BeamcProofs.RouteB.Checker.CutCompose (low)
 open BeamcProofs.RouteB.Checker.CutUnwind
 open BeamcProofs.RouteB.Checker.CutUnwindEntry
 open BeamcProofs.RouteB.Checker.CutWhole
@@ -427,7 +428,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
   obtain ⟨pi, ci, ar0, w0, t, y, cl, ip, ⟨ch, hn⟩, A⟩ := rt_here F T tr segs hI hp hx hl hk
   obtain ⟨nl, nj, nc⟩ := A.plain
   have he : k.2 = R.E k.1 :=
-    StepArm.macro_at fn hRB hC hE abs hg (CL g hg) stubB CS.fwd trav hop hI ep ip hn A.call nl nj nc
+    StepArm.macro_at fn hRB hC hE abs hg (CL g hg) stubB (fun ci h => CS.fwd ci.val h) trav hop hI ep ip hn A.call nl nj nc
   obtain ⟨-, -, -, e4, e5, e6⟩ := Sh g hg
   have hfg : (R.T.st k.1).func = g := A.pos.1.trans e6
   obtain ⟨σ1, tr1, run, er, stop, pk, -⟩ := call_stops R0 gcG CS F.paths F.acc hp hx hl hsrc hI
@@ -435,7 +436,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
   rw [e4, e5] at run
   rcases O with ⟨land, runs⟩ | site | site
   · -- the call returned
-    have nx := (EmptyWire.plain_next fn hRB hC hE h0 hz thunk abs hg T (CL g hg) no CS.fwd stubB trav ep hI pre hop hp
+    have nx := (EmptyWire.plain_next fn hRB hC hE h0 hz thunk abs hg T (CL g hg) no (fun ci h => CS.fwd ci.val h) stubB trav ep hI pre hop hp
       hx (fun _ => onArm_barrier F hp hx hsrc fun ci hs => (T.inv ci hs).cap) fun _ =>
       ⟨br he, land.stub, land.func, land.frames, land.prop, land.window, fun ci cl d y h _ fl => by
         obtain ⟨k, e⟩ := k

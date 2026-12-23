@@ -72,7 +72,7 @@ theorem raise_pushed {k : U32}
   · have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -⟩ := e
-    exact ⟨fun _ _ e => by cases e, fun hl => absurd hl (Nat.lt_irrefl _)⟩
+    exact ⟨fun _ _ e => (by cases e), fun hl => absurd hl (Nat.lt_irrefl _)⟩
   obtain ⟨a1, ha1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨c1, hc1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h

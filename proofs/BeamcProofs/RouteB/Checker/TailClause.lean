@@ -118,7 +118,8 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call hf S.wf (by rw [e1]; exact A.csrs)
   rw [e1, e2] at repr
   rw [e1] at hcsr
-  obtain ⟨cf, pc, hl, hex⟩ := BeamcProofs.CertCheck.TailVals.tail_run low (md.trans L.self)
+  obtain ⟨cf, pc, hl, hex⟩ := BeamcProofs.CertCheck.TailVals.tail_run (runtime := (P.X g).runtime)
+      (code := (P.X g).code) low (md.trans L.self)
     (fun m n a id cf pc h1 h2 => by rw [e4, e5]; exact L.export_ m n a id cf pc h1 h2) hca hread
     (by rw [← hstep]; exact BeamcProofs.SsaSym.Ext.safeFrom_now safe)
   obtain ⟨hf', nt, hm, rfl, ec, ea, wf, sig, sigr⟩ := L.fn f cf pc hl

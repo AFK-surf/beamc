@@ -251,7 +251,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     exact h
   have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .CallFunc f n → False := fun h hn =>
     hn (h.symm.trans hf)
-  have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB CS.fwd trav hop hI ep H.path hn H.call
+  have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB (fun ci h => CS.fwd ci.val h) trav hop hI ep H.path hn H.call
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) fun h => by
       rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun
   obtain ⟨d, ab⟩ := absorb_direct hpos H.call hf H.direct
@@ -263,7 +263,8 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     tyd, one, reads⟩ := BeamcProofs.CertCheck.CallVals.call_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs H.iter H.event
       H.body H.facts H.noNew CS.lk CS.lf S.stat (T.inv ci H.hs) (T.noErr ci H.hs) no
       (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.call hf H.direct S.wf
-  obtain ⟨cf, pc, vs, hcal, -, hread, hex⟩ := BeamcProofs.CertCheck.CallVals.call_run low (md.trans L.self)
+  obtain ⟨cf, pc, vs, hcal, -, hread, hex⟩ := BeamcProofs.CertCheck.CallVals.call_run (runtime := (P.X g).runtime)
+      (code := (P.X g).code) low (md.trans L.self)
     (fun m n a id cf pc h1 h2 => by rw [e4, e5]; exact L.export_ m n a id cf pc h1 h2)
     (by rw [← hstep]; exact BeamcProofs.SsaSym.Ext.safeFrom_now safe)
   obtain ⟨hlen, hle, repr⟩ := reads vs hread
