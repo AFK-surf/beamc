@@ -12,7 +12,8 @@ machine and of the source:
 * `endRead_of_endSt`: the state the checks read is `path`'s state after the heap register's read;
 * `endLocs_words`: every location holds the word of its meaning's node, one node per named value;
 * `want_word_val` / `want_word_entry`: that word represents the named value, or is the activation's entry word;
-* `want_word_defined`: a value the contract names that the walk has not bound but that is readable is defined.
+* `want_word_leaf`: a value the contract names whose node is its own `Val` leaf is defined; `want_word_defined`: so is
+  one the walk has not bound but that is readable.
 
 Consumer: `StartCoh.cut_run`'s premises `hloc` and `hP` at a path's last step (`StepW`'s `.plain` clause).
 -/
@@ -167,7 +168,8 @@ theorem src_val_cases {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {ps :
     {u i : U32} (h : certcheck_mach.path_check.src_val ar f ps u = ok (i, ar')) (ne : i ≠ ssa_sym.sym.NONE) :
     ((envOf ps)[u.val]? = some i.val ∧ i.val ≠ BeamcProofs.SsaSym.NONE ∧ ar' = ar) ∨
       ((envOf ps)[u.val]? = some BeamcProofs.SsaSym.NONE ∧ ((ps.readable.val[u.val]? = some true ∧
-        ssa_sym.sym.Arena.intern ar (.Val u) = ok (i, ar')) ∨ ps.readable.val[u.val]? = some false)) := by
+        ssa_sym.sym.Arena.intern ar (.Val u) = ok (i, ar')) ∨
+        (ps.readable.val[u.val]? = some false ∧ certcheck_mach.path_check.const_node ar f u = ok (i, ar')))) := by
   have ne' : i.val ≠ BeamcProofs.SsaSym.NONE := fun e => ne (UScalar.eq_of_val_eq (by rw [e, none_val]))
   unfold certcheck_mach.path_check.src_val at h
   obtain ⟨iu, hiu, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -205,7 +207,7 @@ theorem src_val_cases {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {ps :
     · rename_i hr
       exact .inl ⟨by rw [getr, hr], h⟩
     · rename_i hr
-      exact .inr (by rw [getr]; simpa using hr)
+      exact .inr ⟨by rw [getr]; simpa using hr, h⟩
 
 /-- **The source's values where a path ends**: the node a value is bound to denotes it, in the walk's last arena; a
 readable value that is not bound is the environment's. `vx` is the source state's register of each value. -/
@@ -224,7 +226,7 @@ theorem src_val_named {ar a arA : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {ps
     (bd : (absArena arA).length < BeamcProofs.SsaSym.NONE) (ne : vn.val ≠ BeamcProofs.SsaSym.NONE) :
     vn.val < (absArena arA).length ∧ denote (absArena arA) Es vn.val = vx u := by
   have ne' : vn ≠ ssa_sym.sym.NONE := by rintro rfl; exact ne none_val
-  rcases src_val_cases h ne' with ⟨he, hne, rfl⟩ | ⟨he, ⟨hr, hi⟩ | hr⟩
+  rcases src_val_cases h ne' with ⟨he, hne, rfl⟩ | ⟨he, ⟨hr, hi⟩ | ⟨hr, -⟩⟩
   · obtain ⟨lt, d⟩ := S.bound u _ hN he hne
     have p := (fr_down g nov bd).2
     exact ⟨lt_of_lt_of_le lt p.length_le, by rw [BeamcProofs.SsaSym.denote_prefix Es p _ lt, d]⟩
@@ -290,14 +292,17 @@ theorem alloc_word_val {ar a1 : Arena} {ps : certcheck_mach.path_check.P} {v d w
   cases this
   exact none_of h
 
-/-- **A readable value the contract names is defined**: the word of its `Val` leaf exists only when the leaf is alive,
-and an alive leaf has a value. -/
-theorem want_word_defined (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f X.linked arF)
+/-- **A contract value whose node is its own `Val` leaf is defined**: the leaf's word exists only when the leaf is
+alive, and an alive leaf has a value. -/
+theorem want_word_leaf (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f X.linked arF)
     (hep : st4.epoch = psF.epoch) {a a1 : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {u w : U32}
-    (he : (envOf psF)[u.val]? = some BeamcProofs.SsaSym.NONE) (hr : psF.readable.val[u.val]? = some true)
     {lane : U8} {k k1 : U64}
     (h : certcheck_mach.path_check.want_word a f psF (.Val lane (.Val u)) st4.epoch k = ok (w, a1, k1))
-    (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr a1 arF) : ∃ x, Es.val u.val = some x := by
+    (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr a1 arF)
+    (leaf : ∀ (vn : U32) (arA : Arena), certcheck_mach.path_check.src_val a f psF u = ok (vn, arA) →
+      vn ≠ ssa_sym.sym.NONE → arA.overflow = false → (absArena arA).length < BeamcProofs.SsaSym.NONE →
+      arA.nodes.val[vn.val]? = some (.Val u)) :
+    ∃ x, Es.val u.val = some x := by
   have nov := fF.1.2.2.1
   have bd := bound_of fF
   obtain ⟨nov1, p1⟩ := fr_down fin nov bd
@@ -311,19 +316,11 @@ theorem want_word_defined (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E
   split at h
   · cases Result.ok_injective h; exact absurd rfl ne
   rename_i vne
-  -- `src_val` interned the value's leaf
-  have hi : ssa_sym.sym.Arena.intern a (.Val u) = ok (vn, arA) := by
-    rcases src_val_cases hs vne with ⟨h1, h2, -⟩ | ⟨-, ⟨-, hi⟩ | h2⟩
-    · rw [he] at h1; exact absurd (Option.some.inj h1).symm h2
-    · exact hi
-    · rw [hr] at h2; cases h2
   have fA : Fr arA a1 := PathGrows.gt_vword _ h
-  obtain ⟨novA, pA⟩ := fr_down fA nov1 (lt_of_le_of_lt p1.length_le bd)
+  have bd1 := lt_of_le_of_lt p1.length_le bd
+  obtain ⟨novA, pA⟩ := fr_down fA nov1 bd1
   have pA' : arA.nodes.val <+: a1.nodes.val := ext_prefix pA
-  have hn : arA.nodes.val[vn.val]? = some (.Val u) := by
-    rcases (ArenaOk.intern_ok hi).2.1 with o | n
-    · rw [novA] at o; cases o
-    · exact n
+  have hn := leaf vn arA hs vne novA (lt_of_le_of_lt pA.length_le bd1)
   -- its word came from `wexpand`, so the leaf is alive
   unfold certcheck_mach.path_check.vword certcheck_mach.path_check.vword_at at h
   obtain ⟨alive, hal, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -355,5 +352,20 @@ theorem want_word_defined (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E
       simp only [absArena, List.getElem?_map, hF, Option.map_some]; rfl
     rw [this] at hd
     exact hd
+
+/-- **A readable value the contract names is defined**: `src_val` interns its `Val` leaf. -/
+theorem want_word_defined (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f X.linked arF)
+    (hep : st4.epoch = psF.epoch) {a a1 : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {u w : U32}
+    (he : (envOf psF)[u.val]? = some BeamcProofs.SsaSym.NONE) (hr : psF.readable.val[u.val]? = some true)
+    {lane : U8} {k k1 : U64}
+    (h : certcheck_mach.path_check.want_word a f psF (.Val lane (.Val u)) st4.epoch k = ok (w, a1, k1))
+    (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr a1 arF) : ∃ x, Es.val u.val = some x := by
+  refine want_word_leaf ev fF hep h ne fin (fun vn arA hs vne nov _ => ?_)
+  rcases src_val_cases hs vne with ⟨h1, h2, -⟩ | ⟨-, ⟨-, hi⟩ | ⟨h2, -⟩⟩
+  · rw [he] at h1; exact absurd (Option.some.inj h1).symm h2
+  · rcases (ArenaOk.intern_ok hi).2.1 with o | n
+    · rw [nov] at o; cases o
+    · exact n
+  · rw [hr] at h2; cases h2
 
 end BeamcProofs.CertCheck.EdgeEnd

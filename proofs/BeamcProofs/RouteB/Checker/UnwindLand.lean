@@ -105,7 +105,8 @@ theorem bif_lands (nres : c ≠ .thunk .applyMfaPacked) (hj0 : ∀ l, ops[(R.T.s
   exact ⟨by rw [preOf_of hs]; exact he.symm,
     contract_unwind hP hL hu (unwPos_bif hP hA hRB hE ⟨c, hc, nres, hsem, hnv⟩ hL hu)⟩
 
-variable (lp : ∀ g, LP (P.W g).mf (P.W g).p0.label_pos) (below : ∀ g, LabelsBelow (P.W g).mf)
+variable (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf (P.W g).p0.label_pos)
+    (below : ∀ g ops, P.prog.funcs[g]? = some ops → LabelsBelow (P.W g).mf)
 include lp below
 
 /-- **A packed resolver whose builtin raised** (RAISE-RESOLVER), at the resolver's call. `fold`: the producer goes over

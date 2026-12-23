@@ -11,7 +11,7 @@ event (`EmptyEnd.plain_end`), at the certificate's cut (`EdgeLand.edge_pc`), whi
 (`CutEndLabel.endCutOfTrace`); the source runs to the cut's block, with at least one step when the path has a source
 block, and the cut's contract holds (`EdgeCut.edge_cut`); the stack relation is kept (`plain_edge`).
 
-Named premises: `EdgeStat` (the certificate's shape, ABI table); `al8` (HEAP-BUMP-8); `sep`, `osep`; `defd` (EnvDef);
+Named premises: `EdgeStat` (the certificate's shape, ABI table); `al8` (HEAP-BUMP-8); `sep`, `osep`;
 `own` as `stay_next`'s.
 -/
 
@@ -24,7 +24,6 @@ open BeamcProofs.CertCheck.CutChecked (EmptyPos)
 open BeamcProofs.CertCheck.CutShape (barrierAt srcAt)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.EdgeCut
-open BeamcProofs.CertCheck.EdgeSrc (SrcAtEdge)
 open BeamcProofs.CertCheck.StartCoh (Named)
 open BeamcProofs.CertCheck.StartWords (SimpleMean)
 open BeamcProofs.RouteB.Checker.AbsorbedOf (TableOf)
@@ -105,9 +104,6 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
     (al8 : ((R.T.st k.1).m.regs (P.X g).arch.heapReg).toNat % 8 = 0)
     (sep : MachEv.Separated (P.X g).arch (P.X g).mabi (R.T.st k'.1))
     (osep : MachEv.OffSeparated (P.X g).mabi (P.X g).prog (R.T.st k'.1))
-    (defd : ∀ vn arE psF t N Es σ1 tr, SrcAtEdge (P.X g) vn arE psF t N Es σs σ1 tr →
-      ∀ v i, N v → (envOf psF)[v]? = some i → i ≠ BeamcProofs.SsaSym.NONE →
-        ∃ x, denote (absArena arE) Es i = some x)
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σs (R.T.st k.1))
     (ent : EntryCsr P mabi eC ks) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1)
     (own : k.2 = R.E k.1 → ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s →
@@ -146,7 +142,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
   obtain ⟨ec, hfc, hne, out⟩ := edge_cut (σt' := R.T.st k'.1) (pc' := q) R0 gcG hci hA hT hpc hsg hi hb nl fa lk lf
     S.stat S.heap S.ret al8 S.entry S.callee S.wf S.sig S.mean S.facts S.params S.typed (S.contracts _ hsg)
     (seen_edge hc het) (by rw [hst] <;> rfl) (by rw [hst]) (by rw [hst] <;> rfl) (by rw [hst] <;> rfl)
-    (by rw [hst]; exact hf) sep osep defd
+    (by rw [hst]; exact hf) sep osep
   have hq := edge_pc F hs I hc het hy hi hfc hne
   obtain ⟨σ1, tr1, -, er, pk, plus, con⟩ := out (by rw [hst]; exact hq)
   have hend : p.shape.endCut = ec.val := by

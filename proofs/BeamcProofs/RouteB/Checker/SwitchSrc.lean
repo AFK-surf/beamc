@@ -179,7 +179,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     fun bd v i hv hn => by
       obtain ⟨p01, -, -⟩ := g01 nov1 bd
       have ilt := (env.1 v i hv hn).1
-      exact ⟨Nat.lt_of_lt_of_le ilt p01.length_le, by rw [laneOf_prefix p01 ilt]; exact env.2.2.2 v i hv hn⟩
+      exact ⟨Nat.lt_of_lt_of_le ilt p01.length_le, by rw [laneOf_prefix p01 ilt]; exact env.2.2.2.1 v i hv hn⟩
   obtain ⟨okE, wfE, pre1E, ⟨n, dvd, en⟩, a0, vsym, arv, av, alen, hsv, novv, vne, preVE, facts, targs, arL,
     hsel, wfL, pVL, novL, hea⟩ := ok_src_switch hsw1 nov bound lanes1 envT dsafe jframe justOk just fin ok1
   subst en
@@ -272,7 +272,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       (b.val, blk.instrs.val.length) :=
     envDenote_keep (envDenote_prefix env1 (p1V.trans pVL)) rfl rfl
   obtain ⟨pLE, -, -, argsD⟩ := syms_args hea nov (by omega) hnone envL domT wfL
-  have alanes := syms_lanes hea nov (by omega) hnone (fun v j hv ne => (envL.1 v j hv ne).1) envL.2.2.2
+  have alanes := syms_lanes hea nov (by omega) hnone (fun v j hv ne => (envL.1 v j hv ne).1) envL.2.2.2.1
     (fun ins d n hr => dsafe ins [] d _ (.inl (const_recipe hr [])))
   obtain ⟨-, alen', alanes⟩ := alanes
   have ts := execEdge_edge runtime s he argsD
@@ -313,7 +313,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     Relation.ReflTransGen.tail reach pedge, Ok.lits (by rw [bl]) (by rw [bla]) okE,
     ⟨pk.world, pk.mailbox, pk.pid, pk.stack⟩⟩
   rw [regs']
-  refine envDenote_edge envL pLE pedge ht uniq ?_ ?_ br
+  refine envDenote_edge envL pLE pedge ht uniq ?_ ?_ br ?_
   · intro wv hw
     obtain ⟨q, hq, rfl⟩ := List.getElem_of_mem hw
     have hq2 : q < a.val.length := by
@@ -338,5 +338,11 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     intro mm
     obtain ⟨x, hx, hxs⟩ := List.mem_map.mp mm
     exact hw (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot_injective entry hxs ▸ hx)
+  · intro wv hw
+    obtain ⟨q, hq, rfl⟩ := List.getElem_of_mem hw
+    have hq3 : q < vals.length := by rw [← hlenS]; simpa using hq
+    have := fw1 q (by simpa using hq) hq3
+    simp only [List.getElem_map] at this
+    exact ⟨_, this⟩
 
 end BeamcProofs.RouteB.Cut.Word

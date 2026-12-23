@@ -246,7 +246,7 @@ theorem envDenote_unbound {ar ar' : BeamcProofs.SsaSym.Arena} {E : BeamcProofs.S
     rw [hn x (List.mem_of_getElem? hx)]
     exact BeamcProofs.SsaSym.Ext.none_val
   exact ⟨fun v i hv ne => absurd (none v i hv) ne, env.2.1, env.2.2.1,
-    fun v i hv ne => absurd (none v i hv) ne⟩
+    fun v i hv ne => absurd (none v i hv) ne, fun v i hv ne => absurd (none v i hv) ne⟩
 
 /-- **`StartOb`, src side** (no `ValLink` yet: P1 12-15 13:15, `valNode` becomes a run-global
 `V`): the src walk of an accepted path of cut `c` starts at the sync point `0` of the cut's block,

@@ -68,7 +68,8 @@ def ConstRegs (f : ssa.SsaFunction) (E : Env) (entry : List ssa.ValId) (regs : R
 
 /-- **`EnvDenote`**: `src_val`'s three sources denote the registers: a value the walk has bound
 (`P.env[v] ≠ NONE`) by its symbol, a value readable from the start contract by `Val(v)`, any
-other value by its constant row (`ConstRegs`). -/
+other value by its constant row (`ConstRegs`). A bound value's register holds a value (last clause): the
+walk binds it at the row or the edge that wrote it. -/
 def EnvDenote (ar : Arena) (E : Env) (f : ssa.SsaFunction) (entry : List ssa.ValId)
     (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) (regs : RegFile) (pos : Nat × Nat) :
     Prop :=
@@ -78,7 +79,9 @@ def EnvDenote (ar : Arena) (E : Env) (f : ssa.SsaFunction) (entry : List ssa.Val
     E.val v.val = regs (slot entry v)) ∧
   ConstRegs f E entry regs pos ∧
   (∀ (v : ssa.ValId) (i : Nat), (envOf ps)[v.val]? = some i → i ≠ NONE →
-    (laneOf f ar i).map valTypeCode = (valType f v).map valTypeCode)
+    (laneOf f ar i).map valTypeCode = (valType f v).map valTypeCode) ∧
+  (∀ (v : ssa.ValId) (i : Nat), (envOf ps)[v.val]? = some i → i ≠ NONE →
+    ∃ x, regs (slot entry v) = some x)
 
 /-- Block `b` of `f` is lowered (`blockExt`) at `blockPc f base b` in module `m` of `code`. -/
 def RowsAt (names : ExtCtx) (code : Program) (m : Nat) (f : ssa.SsaFunction) (base : Nat)
@@ -689,10 +692,10 @@ theorem envDenote_prefix {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry
     {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {regs : RegFile} {pos : Nat × Nat}
     (env : EnvDenote ar E f entry ps regs pos) (pre : ar <+: ar') :
     EnvDenote ar' E f entry ps regs pos := by
-  refine ⟨fun v i hv ne => ?_, env.2.1, env.2.2.1, fun v i hv ne => ?_⟩
+  refine ⟨fun v i hv ne => ?_, env.2.1, env.2.2.1, fun v i hv ne => ?_, env.2.2.2.2⟩
   · obtain ⟨lt, d⟩ := env.1 v i hv ne
     exact ⟨Nat.lt_of_lt_of_le lt pre.length_le, by rw [denote_prefix E pre i lt]; exact d⟩
-  · rw [laneOf_prefix pre (env.1 v i hv ne).1]; exact env.2.2.2 v i hv ne
+  · rw [laneOf_prefix pre (env.1 v i hv ne).1]; exact env.2.2.2.1 v i hv ne
 
 /-- What `syms`'s loop keeps. -/
 def SymsInv (f : ssa.SsaFunction) (ar0 : ssa_sym.sym.Arena) (vs : List ssa.ValId) (E : Env)
@@ -841,7 +844,7 @@ theorem envDenote_define {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry
     (constOk : ∀ n, baseRecipe f ins [] = .pure dst (.leaf n) → denote [n] E 0 = some v)
     (hlane : (laneOf f ar' i).map valTypeCode = (valType f dst).map valTypeCode) :
     EnvDenote ar' E f entry ps' (regs.write (slot entry dst) v) (b, k + 1) := by
-  obtain ⟨e1, e2, e3, e4⟩ := env
+  obtain ⟨e1, e2, e3, e4, e5⟩ := env
   have wr : ∀ (w : ssa.ValId), w ≠ dst → (regs.write (slot entry dst) v) (slot entry w) = regs (slot entry w) := by
     intro w hw
     simp only [RegFile.write]
@@ -851,7 +854,14 @@ theorem envDenote_define {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry
     intro w hw
     rw [envUpd, List.getElem?_set_ne]
     intro e; exact hw (UScalar.eq_of_val_eq e).symm
-  refine ⟨fun w j hw nj => ?_, fun w hw r => ?_, ?_, fun w j hw nj => ?_⟩
+  refine ⟨fun w j hw nj => ?_, fun w hw r => ?_, ?_, fun w j hw nj => ?_, fun w j hw nj => ?_⟩
+  rotate_left 4
+  · by_cases hwd : w = dst
+    · subst hwd
+      exact ⟨v, wd⟩
+    · rw [get w hwd] at hw
+      rw [wr w hwd]
+      exact e5 w j hw nj
   rotate_left 3
   · by_cases hwd : w = dst
     · subst hwd
@@ -914,9 +924,9 @@ theorem envDenote_skip {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry :
     (dests : BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins = [])
     (keep : envOf ps' = envOf ps) (read : ps'.readable = ps.readable) :
     EnvDenote ar' E f entry ps' regs (b, k + 1) := by
-  obtain ⟨e1, e2, e3, e4⟩ := envDenote_prefix env pre
+  obtain ⟨e1, e2, e3, e4, e5⟩ := envDenote_prefix env pre
   refine ⟨fun w j hw nj => e1 w j (keep ▸ hw) nj, fun w hw r => e2 w (keep ▸ hw) (read ▸ r), ?_,
-    fun w j hw nj => e4 w j (keep ▸ hw) nj⟩
+    fun w j hw nj => e4 w j (keep ▸ hw) nj, fun w j hw nj => e5 w j (keep ▸ hw) nj⟩
   intro blk' ins' w n mb mi hr dom
   rcases defDominates_back hb hk dom with mem | back
   · rw [dests] at mem; simp at mem
@@ -1037,10 +1047,16 @@ theorem envDenote_edge {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry :
       (laneOf f ar' i).map valTypeCode = (valType f w).map valTypeCode)
     (others : ∀ w, w ∉ tblk.params.val →
       (envOf ps')[w.val]? = (envOf ps)[w.val]? ∧ regs' (slot entry w) = regs (slot entry w))
-    (read : ps'.readable = ps.readable) :
+    (read : ps'.readable = ps.readable)
+    (defined : ∀ w ∈ tblk.params.val, ∃ x, regs' (slot entry w) = some x) :
     EnvDenote ar' E f entry ps' regs' (t, 0) := by
-  obtain ⟨e1, e2, e3, e4⟩ := envDenote_prefix env pre
-  refine ⟨fun w j hw nj => ?_, fun w hw r => ?_, ?_, fun w j hw nj => ?_⟩
+  obtain ⟨e1, e2, e3, e4, e5⟩ := envDenote_prefix env pre
+  refine ⟨fun w j hw nj => ?_, fun w hw r => ?_, ?_, fun w j hw nj => ?_, fun w j hw nj => ?_⟩
+  rotate_left 4
+  · by_cases hp : w ∈ tblk.params.val
+    · exact defined w hp
+    · obtain ⟨g, rg⟩ := others w hp
+      rw [g] at hw; rw [rg]; exact e5 w j hw nj
   rotate_left 3
   · by_cases hp : w ∈ tblk.params.val
     · obtain ⟨i, hi, -, -, -, l⟩ := params w hp
@@ -2646,8 +2662,9 @@ theorem envDenote_keep {ar : Arena} {E : Env} {f : ssa.SsaFunction} {entry : Lis
     {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {regs : RegFile} {pos : Nat × Nat} (env : EnvDenote ar E f entry ps regs pos)
     (e1 : envOf ps' = envOf ps) (e2 : ps'.readable = ps.readable) :
     EnvDenote ar E f entry ps' regs pos := by
-  obtain ⟨a, b, c, d⟩ := env
-  exact ⟨fun v i h => a v i (e1 ▸ h), fun v h r => b v (e1 ▸ h) (e2 ▸ r), c, fun v i h => d v i (e1 ▸ h)⟩
+  obtain ⟨a, b, c, d, e⟩ := env
+  exact ⟨fun v i h => a v i (e1 ▸ h), fun v h r => b v (e1 ▸ h) (e2 ▸ r), c, fun v i h => d v i (e1 ▸ h),
+    fun v i h => e v i (e1 ▸ h)⟩
 
 /-- `EnvDenote` for a walk state with fewer readable values (BRANCH-JOIN: a join row's value is
 bound and unreadable). -/
@@ -2656,8 +2673,9 @@ theorem envDenote_unread {ar : Arena} {E : Env} {f : ssa.SsaFunction} {entry : L
     (env : EnvDenote ar E f entry ps regs pos) (e1 : envOf ps' = envOf ps)
     (e2 : ∀ v : Nat, ps'.readable.val[v]? = some true → ps.readable.val[v]? = some true) :
     EnvDenote ar E f entry ps' regs pos := by
-  obtain ⟨a, b, c, d⟩ := env
-  exact ⟨fun v i h => a v i (e1 ▸ h), fun v h r => b v (e1 ▸ h) (e2 _ r), c, fun v i h => d v i (e1 ▸ h)⟩
+  obtain ⟨a, b, c, d, e⟩ := env
+  exact ⟨fun v i h => a v i (e1 ▸ h), fun v h r => b v (e1 ▸ h) (e2 _ r), c, fun v i h => d v i (e1 ▸ h),
+    fun v i h => e v i (e1 ▸ h)⟩
 
 theorem arg_lt {args : List Nat} {k : Nat} (hin : ∀ a ∈ args, a < k) {j : Nat}
     (hj : j < args.length) : arg args j < k := by
@@ -2980,7 +2998,7 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
   have dchk : ∀ ins (d : ssa.ValId) n, baseRecipe f ins [] = .pure d (.leaf n) → DstChecked f ins :=
     fun ins d n hr => dsafe ins [] d _ (.inl (const_recipe hr []))
   have alanes := (syms_lanes hs nov1 bound1 hn (fun v j hv ne => (env.1 v j hv ne).1)
-    env.2.2.2 dchk).2.2
+    env.2.2.2.1 dchk).2.2
   rw [BeamcProofs.Ssa.deref_val, huses] at ops alanes
   rw [BeamcProofs.Ssa.deref_val] at rel
   have hlen : (symOperands ins).length = (args.val.map (·.val)).length := List.Forall₂.length_eq ops
@@ -3113,7 +3131,7 @@ theorem join_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx
   have dchk : ∀ ins (d : ssa.ValId) n, baseRecipe f ins [] = .pure d (.leaf n) → DstChecked f ins :=
     fun ins d n hr => dsafe ins [] d _ (.inl (const_recipe hr []))
   have alanes := (syms_lanes hs nov1 bound1 hn (fun v j hv ne => (env.1 v j hv ne).1)
-    env.2.2.2 dchk).2.2
+    env.2.2.2.1 dchk).2.2
   rw [BeamcProofs.Ssa.deref_val, huses] at ops alanes
   rw [BeamcProofs.Ssa.deref_val] at rel
   have hlen : (symOperands ins).length = (args.val.map (·.val)).length := List.Forall₂.length_eq ops
@@ -3773,9 +3791,11 @@ theorem envDenote_shape {ar : Arena} {E : Env} {f : ssa.SsaFunction} {entry : Li
     {ps0 ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {regs : RegFile} {pos : Nat × Nat}
     (env : EnvDenote ar E f entry ps0 regs pos) (sh : JoinShape ps0 ps) :
     EnvDenote ar E f entry ps regs pos := by
-  obtain ⟨a, b, c, d⟩ := env
+  obtain ⟨a, b, c, d, e⟩ := env
+  have e5 := e
+  clear e
   obtain ⟨r, e⟩ := sh
-  refine ⟨fun v i hv ne => ?_, fun v hv rv => ?_, c, fun v i hv ne => ?_⟩
+  refine ⟨fun v i hv ne => ?_, fun v hv rv => ?_, c, fun v i hv ne => ?_, fun v i hv ne => ?_⟩
   · rcases e v.val with e | ⟨e, -⟩
     · exact a v i (e ▸ hv) ne
     · rw [e] at hv; cases hv; exact absurd rfl ne
@@ -3784,6 +3804,9 @@ theorem envDenote_shape {ar : Arena} {E : Env} {f : ssa.SsaFunction} {entry : Li
     · exact absurd rv nr
   · rcases e v.val with e | ⟨e, -⟩
     · exact d v i (e ▸ hv) ne
+    · rw [e] at hv; cases hv; exact absurd rfl ne
+  · rcases e v.val with e | ⟨e, -⟩
+    · exact e5 v i (e ▸ hv) ne
     · rw [e] at hv; cases hv; exact absurd rfl ne
 
 
@@ -3959,7 +3982,7 @@ theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     have novmid := (src_row_prefix row noPair just (by omega)).2
     subst hk
     have okS := okStep _ _ _ _ _ _ _ row noPair wf
-      (fun v i hv ne => ⟨(env.1 v i hv ne).1, env.2.2.2 v i hv ne⟩) novmid bmid
+      (fun v i hv ne => ⟨(env.1 v i hv ne).1, env.2.2.2.1 v i hv ne⟩) novmid bmid
       (fin _ (BeamcProofs.SsaSym.Ext.ext_prefix pmid)) oks
     obtain ⟨s1, tr1, hstep, er1, md1, pc1, env1, wf1, rc1, pk1⟩ :=
       src_row_step runtime code names rows row noPair ⟨md, pc⟩ env wf novmid bmid literals hnames
@@ -4404,7 +4427,7 @@ theorem edge_core (runtime : Runtime World) (code : Program) (names : ExtCtx)
   obtain ⟨pre01, wf1, inA, ops'⟩ := syms_args hs nov1 bound1 hn env
     (fun u hu' => dom u (by simpa using hu')) wf
   rw [BeamcProofs.Ssa.deref_val, term_uses_jb hj hu] at ops'
-  have alanes := (syms_lanes hs nov1 bound1 hn (fun v j hv ne => (env.1 v j hv ne).1) env.2.2.2
+  have alanes := (syms_lanes hs nov1 bound1 hn (fun v j hv ne => (env.1 v j hv ne).1) env.2.2.2.1
     (fun ins d n hr => dsafe ins [] d _ (.inl (const_recipe hr [])))).2.2
   rw [BeamcProofs.Ssa.deref_val, term_uses_jb hj hu] at alanes
   have inS : ∀ x ∈ ops.val.map (·.val), x < (absArena ar1).length :=
@@ -4539,7 +4562,7 @@ theorem edge_core (runtime : Runtime World) (code : Program) (names : ExtCtx)
   · rw [regs']
     refine envDenote_edge (envP) (pre01.trans pre1)
       ⟨blk, hb, Or.inr (Or.inr ⟨rfl, harm, rfl, (List.getElem?_eq_some_iff.mp ht).1⟩)⟩
-      ht uniq ?_ ?_ br
+      ht uniq ?_ ?_ br ?_
     · intro wv hw
       obtain ⟨q, hq, rfl⟩ := List.getElem_of_mem hw
       have hq2 : q < e.2.val.length := by
@@ -4576,6 +4599,12 @@ theorem edge_core (runtime : Runtime World) (code : Program) (names : ExtCtx)
       intro m
       obtain ⟨x, hx, hxs⟩ := List.mem_map.mp m
       exact hw (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot_injective entry hxs ▸ hx)
+    · intro wv hw
+      obtain ⟨q, hq, rfl⟩ := List.getElem_of_mem hw
+      have hq3 : q < vals.length := by rw [← hlenS]; simpa using hq
+      have := fw1 q (by simpa using hq) hq3
+      simp only [List.getElem_map] at this
+      exact ⟨_, this⟩
   · exact Relation.ReflTransGen.tail reach
       ⟨blk, hb, Or.inr (Or.inr ⟨rfl, harm, rfl, (List.getElem?_eq_some_iff.mp ht).1⟩)⟩
 
@@ -4665,7 +4694,7 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     obtain ⟨p01, -, w01⟩ := g01 nov1 bound1
     have wf1 := (w01 wf).1
     have wf2 := wf12 wf1
-    have lanes0 : EnvLanes f ar ps := fun v i hv ne => ⟨(env.1 v i hv ne).1, env.2.2.2 v i hv ne⟩
+    have lanes0 : EnvLanes f ar ps := fun v i hv ne => ⟨(env.1 v i hv ne).1, env.2.2.2.1 v i hv ne⟩
     obtain ⟨-, wfL, -⟩ := join_loop0_wf dsafe hl0 wf2 (EnvLanes.grow (p01.trans p12) lanes0) boundL
     have wfA := wfJ (wLJ wfL).1
     have pre1' : absArena ar1 <+: absArena ar' := p12.trans (p2L.trans (pLJ.trans preJ))
@@ -4844,6 +4873,7 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
     rw [← List.length_eq_zero_iff]; simpa [BeamcProofs.Ssa.deref_val, this] using hpl
   refine envDenote_edge (envDenote_keep env rfl rfl) (pre01.trans (rel.1.trans pre2)) edge ht uniq
     (fun w hw => by rw [nop] at hw; cases hw) (fun w hw => ⟨by rw [bothers w hw]; rfl, rfl⟩) br
+    (fun w hw => by rw [nop] at hw; cases hw)
 
 theorem src_switch_not_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {val : ssa.ValId}

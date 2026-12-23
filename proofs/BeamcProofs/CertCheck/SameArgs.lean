@@ -213,7 +213,7 @@ theorem argRun_node {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.
     have bdA : (absArena arA).length < NONE := Nat.lt_of_le_of_lt preA.length_le bd
     have vne' : vn.val ≠ NONE := fun e => vne (UScalar.eq_of_val_eq (by rw [e, BeamcProofs.SsaSym.Ext.none_val]))
     obtain ⟨-, inA, den⟩ := src_val_sound hv novA bdA env0 dom vne'
-    obtain ⟨-, lane⟩ := src_val_lane hv novA bdA (fun w i hw hn => (env0.1 w i hw hn).1) env0.2.2.2
+    obtain ⟨-, lane⟩ := src_val_lane hv novA bdA (fun w i hw hn => (env0.1 w i hw hn).1) env0.2.2.2.1
       (fun ins' d n hr => dsafe ins' [] d _ (.inl (const_recipe hr []))) vne'
     exact ⟨vn.val, by rw [denote_prefix V preA vn.val inA, den], by rw [laneOf_prefix preA inA]; exact lane⟩
 

@@ -394,8 +394,10 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
     (Sh : P.Shared) (tr : P.TraceOk) (keep : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
-    (hz0 : mabi.excClassOf 0 = none) (lp : ∀ g, LP (P.W g).mf (P.W g).p0.label_pos)
-    (below : ∀ g, LabelsBelow (P.W g).mf) {g : Nat} (hg : g < P.nfun) (T : TableOf P g) (segs : SegsOk P g)
+    (hz0 : mabi.excClassOf 0 = none)
+    (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf (P.W g).p0.label_pos)
+    (below : ∀ g ops, P.prog.funcs[g]? = some ops → LabelsBelow (P.W g).mf)
+    {g : Nat} (hg : g < P.nfun) (T : TableOf P g) (segs : SegsOk P g)
     (CL : ∀ g, g < P.nfun → CutLabels P g) (CS : CallStat (P.X g)) (no : (P.W g).arF.overflow = false)
     {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') {k0 c i : Nat}
     (stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1) (trav : R.Trav g c k0 i k) {π : Nat → Nat}

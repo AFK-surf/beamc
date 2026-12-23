@@ -115,7 +115,7 @@ theorem exitTyped_of {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.cer
   have hrt := BeamcProofs.SsaSym.Ext.exit_shape hts hsh
   have huses := BeamcProofs.SsaSym.Ext.term_uses_rt hrt hu
   obtain ⟨-, hlen, lanes⟩ := BeamcProofs.SsaSym.Ext.syms_lanes hs nov1 bound hn
-    (fun v j hv ne => (env.1 v j hv ne).1) env.2.2.2
+    (fun v j hv ne => (env.1 v j hv ne).1) env.2.2.2.1
     (fun ins d n hr => BeamcProofs.SsaSym.Ext.dstSafe f ins [] d _ (.inl (BeamcProofs.SsaSym.Ext.const_recipe hr [])))
   have ed : (alloc.vec.Vec.deref uses).val = uses.val := by simp [alloc.vec.Vec.deref]
   have eo : (alloc.vec.Vec.deref ops).val = ops.val := by simp [alloc.vec.Vec.deref]
@@ -352,7 +352,7 @@ theorem src_raise {X : CutCtx World} {vn : Nat → Option (BeamcCore.Opt.ssa.Val
     unfold BeamcCore.Opt.ssa.verify.term_uses at hu
     simpa [alloc.vec.Vec.new] using BeamcProofs.Ssa.push_ok _ _ _ hu
   obtain ⟨-, -, lanes⟩ := BeamcProofs.SsaSym.Ext.syms_lanes hsy nov1 bd hn
-    (fun v j hv ne => (env1.1 v j hv ne).1) env1.2.2.2
+    (fun v j hv ne => (env1.1 v j hv ne).1) env1.2.2.2.1
     (fun ins d n hr => BeamcProofs.SsaSym.Ext.dstSafe X.f ins [] d _ (.inl (BeamcProofs.SsaSym.Ext.const_recipe hr [])))
   have ed : (alloc.vec.Vec.deref uses).val = uses.val := by simp [alloc.vec.Vec.deref]
   rw [ed, huses, hops] at lanes

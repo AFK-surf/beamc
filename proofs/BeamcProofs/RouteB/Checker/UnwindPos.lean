@@ -131,14 +131,17 @@ theorem code_taken (hu : unwW P mabi L j σs σt) {l : U32} (hop : opOf P σt = 
   simp [MState.condition, hflg l h, cmpCond]
 
 /-- **The code goes to no cold stub.** -/
-theorem code_noStub (hW : ProducerOf P) (lp : ∀ g, LP (P.W g).mf (P.W g).p0.label_pos)
-    (below : ∀ g, LabelsBelow (P.W g).mf) (hu : unwW P mabi L j σs σt) (sb : mach_verify.segprod.Stub) :
+theorem code_noStub (hW : ProducerOf P) (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf (P.W g).p0.label_pos)
+    (below : ∀ g ops, P.prog.funcs[g]? = some ops → LabelsBelow (P.W g).mf)
+    (hu : unwW P mabi L j σs σt) (sb : mach_verify.segprod.Stub) :
     ¬ AtStub P σt sb := by
   rintro ⟨cc, l, hop, hst⟩
   obtain ⟨_, ops, pcs, hjl, -, -, hops, hpc, hpcj, -⟩ := hu
+  have hlp := lp _ _ hops
+  have hbl := below _ _ hops
   have hmf := hW.ops _ _ hops
   subst hmf
-  refine noStub_of_code hpc (lp _) (below _) hjl ?_ hst (cond := cc)
+  refine noStub_of_code hpc hlp hbl hjl ?_ hst (cond := cc)
   rw [← hpcj]
   simpa [opOf, MachEv.Prog.opAt, hops] using hop
 
@@ -291,7 +294,8 @@ theorem unwPos_raise {L k p : Nat} {σs : State World} {l sf : U32} (hop : opOf 
   rintro sb ⟨_, _, h, -⟩
   cases hop.symm.trans h
 
-variable (lp : ∀ g, LP (P.W g).mf (P.W g).p0.label_pos) (below : ∀ g, LabelsBelow (P.W g).mf)
+variable (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf (P.W g).p0.label_pos)
+    (below : ∀ g ops, P.prog.funcs[g]? = some ops → LabelsBelow (P.W g).mf)
 include lp below
 
 /-- **At a call's failure check**: the `CmpRI`, then the folded `Jcc Eq`, an unwinding jump. `b1`: past the `CmpRI` is a

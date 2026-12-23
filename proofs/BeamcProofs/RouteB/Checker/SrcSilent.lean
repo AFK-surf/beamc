@@ -335,7 +335,7 @@ theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx
     have wf : (absArena ar).WF := hs.ok.2.1.1
     obtain ⟨q', bind', rfl⟩ := bind_params_step bind
     obtain ⟨ok1, -⟩ := ok_src_taken h wf nov bd
-      (fun v i hv ne => ⟨(hs.env.1 v i hv ne).1, hs.env.2.2.2 v i hv ne⟩) S.envT S.dsafe
+      (fun v i hv ne => ⟨(hs.env.1 v i hv ne).1, hs.env.2.2.2.1 v i hv ne⟩) S.envT S.dsafe
       jframe_forall justOk_forall fu hs.ok
     have lt1 : LitsEq ps ps1 := by
       obtain ⟨blk, ins, uses, args, ar1', -, -, -, -, -, -, -, s3, ar2, -, -, tk, -⟩ := src_row_taken h
@@ -360,7 +360,7 @@ theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx
     obtain ⟨tblk, -, -, -, bl, bq, -⟩ := bind_params_spec bind'
     rcases ht with hj | ⟨val, kind, cs, dflt, dargs, hsw⟩
     · obtain ⟨ok1, -⟩ := ok_src_goto hb hj h wf nov bd S.envT jframe_forall justOk_forall S.dsafe
-        (fun v i hv ne => ⟨(hs.env.1 v i hv ne).1, hs.env.2.2.2 v i hv ne⟩) jframe_any justOk_any fu
+        (fun v i hv ne => ⟨(hs.env.1 v i hv ne).1, hs.env.2.2.2.1 v i hv ne⟩) jframe_any justOk_any fu
         hs.ok
       have lt1 := goto_lits hb hj h
       obtain ⟨s1, e1, s0, es1, q1, st1, run1, er1, md1, pc1, env1, wf1, rc1, pk1⟩ := src_edge_sound runtime code names
@@ -396,7 +396,7 @@ theorem sil_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
     have okS : OkStep (Ok Ls f E) (fun a => KidsIn a ∧ ArenaWF a) f px bu :=
       okStep_src S.envT S.dsafe jframe_forall justOk_forall
     obtain ⟨-, ok1⟩ := okS _ _ _ _ _ _ _ h np wf
-      (fun v i hv ne => ⟨(hs.env.1 v i hv ne).1, hs.env.2.2.2 v i hv ne⟩) nov bd
+      (fun v i hv ne => ⟨(hs.env.1 v i hv ne).1, hs.env.2.2.2.1 v i hv ne⟩) nov bd
       (fu _ (List.prefix_refl _)) hs.ok
     obtain ⟨s1, tr1, st1, er1, md1, pc1, env1, wf1, rc1, pk1⟩ := src_rows_sound runtime code names
       (S.rows _ lt)

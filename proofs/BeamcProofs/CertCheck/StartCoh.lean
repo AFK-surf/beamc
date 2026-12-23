@@ -270,7 +270,7 @@ theorem cut_src {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt.
     rw [hnone x (List.mem_of_getElem? hx)]
     exact BeamcProofs.SsaSym.Ext.none_val
   exact ⟨fun v i hv ne => absurd (none v i hv) ne, fun v _ hr => cutEs_val v (hrd _ hr), hcr,
-    fun v i hv ne => absurd (none v i hv) ne⟩
+    fun v i hv ne => absurd (none v i hv) ne, fun v i hv ne => absurd (none v i hv) ne⟩
 
 theorem cutEs_typed {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt.ssa.ValId}
     {regs : RegFile} {lit : Nat → Option FullVal} {names : List String} {locs : List (MachLoc × LocMeaning)}

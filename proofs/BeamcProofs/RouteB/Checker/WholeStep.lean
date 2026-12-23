@@ -22,7 +22,9 @@ What the clauses ask is in three parts, each field with the clause it goes to:
 * `FnStat`, `ProgStat`: of the program and its accepted certificates, no run in them;
 * `RunStat`: of the run as a whole;
 * `ExitFacts`, `StepFacts`, `LeftFacts`: of one step, asked only where the invariant and the stack relation hold, and
-  each of its fields only at the kinds of step that use it.
+  each of its fields only at the kinds of step that use it. They are facts of the path the step follows, so the
+  premise `at_` gives that path with them (`CutArmSel.onArm_select`: the listed path that takes the machine's arm);
+  at a branch the other arm's path extends the same position and its `arm` does not hold.
 
 The fields are the open sub-items of WHOLE-STEP; the row in `RULES.md` names the owner and the source of each.
 -/
@@ -35,7 +37,6 @@ open BeamcProofs.CertCheck.BarStepOnce (SegFwd)
 open BeamcProofs.CertCheck.CallMove
 open BeamcProofs.CertCheck.CutChecked
 open BeamcProofs.CertCheck.CutWalk
-open BeamcProofs.CertCheck.EdgeSrc (SrcAtEdge)
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.RouteB.Checker.AbsorbedOf (TableOf)
 open BeamcProofs.RouteB.Checker.AheadStay (StubStays)
@@ -62,8 +63,8 @@ open BeamcProofs.RouteB.Checker.StubBounds (StubLike)
 open BeamcProofs.RouteB.Checker.TailClause (Callees TailAbi)
 open BeamcProofs.RouteB.Checker.WalkPos (FnFacts)
 open BeamcProofs.RouteB.Checker.WalkReach (AbsorbedAt)
-open BeamcProofs.SsaSym (Sigs denote)
-open BeamcProofs.SsaSym.Ext (absArena envOf ResVia Quiet AtBarrier ProcKeep)
+open BeamcProofs.SsaSym (Sigs)
+open BeamcProofs.SsaSym.Ext (ResVia Quiet AtBarrier ProcKeep)
 open BeamcProofs.SsaSym.W (Reads)
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open BeamcProofs.Top (InLen)
@@ -121,8 +122,10 @@ structure ProgStat (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (
   tail : TailAbi P mabi
   call : CallAbi P mabi
   xret : P.prog.funcAt P.prog.xret = none
-  lp : ∀ g, LP (P.W g).mf (P.W g).p0.label_pos
-  below : ∀ g, LabelsBelow (P.W g).mf
+  /-- Every function of the image has an accepted certificate. -/
+  all : ∀ g ops, P.prog.funcs[g]? = some ops → g < P.nfun
+  lp : ∀ g, g < P.nfun → LP (P.W g).mf (P.W g).p0.label_pos
+  below : ∀ g, g < P.nfun → LabelsBelow (P.W g).mf
 
 /-! ## The run -/
 
@@ -167,12 +170,9 @@ structure ExitFacts (R : WRun P mabi) (g c k0 : Nat) (π : Nat → Nat) (i : Nat
 structure StepFacts (R : WRun P mabi) (row : MachEv.AbiRow) (g c k0 : Nat) (π : Nat → Nat) (i : Nat) (p : CPath)
     (eC : Nat → BitVec 64) (pin : EntryPin) (ks : List (Kont World)) (σs : State World) (k : Nat × Nat) (ev : Trace)
     (k' : Nat × Nat) : Prop extends ExitFacts R g c k0 π i p eC pin ks σs k k' where
-  /-- At a path's end: the heap and the off-heap areas stay apart, and the values the end cut names are there. -/
+  /-- At a path's end the heap and the off-heap areas stay apart. -/
   sep : P.kind g p i = .plain → ¬ i + 1 < p.shape.len → MachEv.Separated (P.X g).arch (P.X g).mabi (R.T.st k'.1)
   osep : P.kind g p i = .plain → ¬ i + 1 < p.shape.len → MachEv.OffSeparated (P.X g).mabi (P.X g).prog (R.T.st k'.1)
-  defd : P.kind g p i = .plain → ¬ i + 1 < p.shape.len → ∀ vn arE psF t N Es σ1 tr,
-    SrcAtEdge (P.X g) vn arE psF t N Es σs σ1 tr → ∀ v i, N v → (envOf psF)[v]? = some i →
-      i ≠ BeamcProofs.SsaSym.NONE → ∃ x, denote (absArena arE) Es i = some x
   /-- At a call or a tail call: the context register, and the callee's entry regions. -/
   ctx : P.kind g p i = .call ∨ P.kind g p i = .tail → pin.ctx = (R.T.st k.1).proc.ctxAddr
   regions : P.kind g p i = .call ∨ P.kind g p i = .tail → ∀ f, f < P.nfun → (R.T.st k'.1).func = f →
@@ -212,17 +212,17 @@ structure LeftFacts (R : WRun P mabi) (g c k0 : Nat) (π : Nat → Nat) (i : Nat
 
 /-- **`StepW` at `StackR`.** -/
 theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
-    (at_ : ∀ g eC pin c π i σs k ev k' ks k0 p, g < P.nfun → R.Trav g c k0 i k →
+    (at_ : ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → R.Trav g c k0 i k →
       EmptyPos (P.X g) (P.W g) R.Cut c π i k →
       BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
         (R.T.st k.1) →
-      LeftNone (P.X g) c π i → Stacked P mabi R (StackR P mabi R row) eC ks σs k → p ∈ P.paths g →
-      Extends p c π i → R.T.hop R.B R.E k ev k' → StepFacts R row g c k0 π i p eC pin ks σs k ev k') :
+      LeftNone (P.X g) c π i → Stacked P mabi R (StackR P mabi R row) eC ks σs k →
+      (∃ p ∈ P.paths g, Extends p c π i) → R.T.hop R.B R.E k ev k' →
+      ∃ p ∈ P.paths g, Extends p c π i ∧ StepFacts R row g c k0 π i p eC pin ks σs k ev k') :
     StepW P mabi R (StackR P mabi R row) := by
   intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hpx hstep
-  obtain ⟨p, hp, hx⟩ := hpx
   have hop : R.T.hop R.B R.E k ev k' := hstep
-  have A := at_ g eC pin c π i σs k ev k' ks k0 p hg trav ep hI hno hs hp hx hop
+  obtain ⟨p, hp, hx, A⟩ := at_ g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hpx hop
   have F := S.facts g hg
   have G := S.fn g hg
   have CL := cutLabels_of F G.entry
@@ -236,7 +236,7 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
     · have hl : ¬ i + 1 < p.shape.len := Nat.not_lt.mpr hl
       exact EdgeArm.plain_edge R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs S.shared hg
         G.table CL F.link F.lits G.edge G.fwd S.trace G.segs hop A.stubB trav ep hI hno A.run hp hx hl hk
-        (by rw [(S.shared g hg).1]; exact A.al8) (A.sep hk hl) (A.osep hk hl) (A.defd hk hl) hs.1 hs.2.1
+        (by rw [(S.shared g hg).1]; exact A.al8) (A.sep hk hl) (A.osep hk hl) hs.1 hs.2.1
         S.ret.nr hs.2.2 (A.own hk)
   · rcases hk with hk | hk
     · exact CallClause.call_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs S.shared
@@ -254,23 +254,24 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
       (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) F.link F.lits G.edge G.room G.args hop A.stubB trav
       ep hI hno (G.grow i) A.run hp hx hk A.al8 (A.raise hk) (A.handlers hk)
   · exact RtcallClause.rtcall_clause R0 CutStepGlue.gcGrows S.facts S.unw S.arch S.prod r.B r.Cut r.E r.frames r.pc
-      S.thunk r.abs S.shared S.trace S.keep S.exc0 S.lp S.below hg G.table G.segs
+      S.thunk r.abs S.shared S.trace S.keep S.exc0 (fun g ops h => S.lp g (S.all g ops h))
+      (fun g ops h => S.below g (S.all g ops h)) hg G.table G.segs
       (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) G.call G.room hop A.stubB trav ep hI (G.grow i)
       A.run hs.1.1.1 A.bnd hp hx hk hs.2.1 S.ret.nr hs.2.2 (A.out hk)
 
 /-- **`StepL` at `StackR`.** -/
 theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
-    (at_ : ∀ g eC pin c π i σs k ev k' ks k0 p, g < P.nfun → R.Trav g c k0 i k →
+    (at_ : ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → R.Trav g c k0 i k →
       EmptyPos (P.X g) (P.W g) R.Cut c π i k →
       BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
         (R.T.st k.1) →
       LeftAll (P.X g) c π i → Stacked P mabi R (StackL P (StackR P mabi R row)) eC ks σs k →
-      p ∈ P.paths g → Extends p c π i → R.T.hop R.B R.E k ev k' → LeftFacts R g c k0 π i p eC pin ks σs k k') :
+      (∃ p ∈ P.paths g, Extends p c π i) → R.T.hop R.B R.E k ev k' →
+      ∃ p ∈ P.paths g, Extends p c π i ∧ LeftFacts R g c k0 π i p eC pin ks σs k k') :
     StepL P mabi R (StackR P mabi R row) := by
   intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI la hs hpx hstep
-  obtain ⟨p, hp, hx⟩ := hpx
   have hop : R.T.hop R.B R.E k ev k' := hstep
-  have A := at_ g eC pin c π i σs k ev k' ks k0 p hg trav ep hI la hs hp hx hop
+  obtain ⟨p, hp, hx, A⟩ := at_ g eC pin c π i σs k ev k' ks k0 hg trav ep hI la hs hpx hop
   have F := S.facts g hg
   have G := S.fn g hg
   obtain ⟨_, _, _, htbl⟩ := S.tbl
@@ -298,6 +299,7 @@ theorem unwStep_at {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row 
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) : UnwStep P mabi R Stack :=
   unwStep_of_M P mabi R Stack (unwStep_of P mabi S.unw S.arch)
     (UnwindPos.enter_of S.unw S.arch r.B r.E S.prod
-      (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) S.lp S.below r.stub)
+      (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) (fun g ops h => S.lp g (S.all g ops h))
+      (fun g ops h => S.below g (S.all g ops h)) r.stub)
 
 end BeamcProofs.RouteB.Checker.WholeStep

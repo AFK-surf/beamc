@@ -264,7 +264,7 @@ theorem src_term_selfTail (runtime : Runtime World) (code : Program) (names : Ex
     (fun u hu' => dom u (by simpa using hu')) wf
   have hops : uses.val = vs.val := by rw [term_uses_rt hrt hu, ht]; rfl
   rw [BeamcProofs.Ssa.deref_val, hops] at ops'
-  have alanes := (syms_lanes hs nov1 bound hn (fun v j hv ne => (env.1 v j hv ne).1) env.2.2.2
+  have alanes := (syms_lanes hs nov1 bound hn (fun v j hv ne => (env.1 v j hv ne).1) env.2.2.2.1
     (fun ins d n hr => dsafe ins [] d _ (.inl (const_recipe hr [])))).2.2
   rw [BeamcProofs.Ssa.deref_val, hops] at alanes
   have olen : (ops.val.map (·.val)).length = vs.val.length := (List.Forall₂.length_eq ops').symm

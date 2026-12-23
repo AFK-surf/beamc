@@ -17,8 +17,8 @@ activation's stack, context and entry words and the heap view of that moment:
   registers hold (`EdgeEnd` at the end checks' valuation `PathWords.path_val`).
 
 That the locations of one value hold one word (`OneWord`) and that a named value is bound or readable are the end
-checks' own (CUT-ONE-WORD, CUT-NAMED-DEFINED; `EndLocs`). Named premises: `defd` (a bound node denotes) and `typd` (a
-named value has a declared type) are the source walk's and the verifier's.
+checks' own (CUT-ONE-WORD, CUT-NAMED-DEFINED; `EndLocs`). That a named value has a value is the source walk's
+(`SrcAtEdge.defined`). Named premise: `typd` (a named value has a declared type), the verifier's.
 
 Consumer: `StepW`'s `.plain` clause at a path's last step.
 -/
@@ -126,8 +126,6 @@ theorem edge_words {X : CutCtx World} {Es : Env} {hv : BeamcProofs.Sim.HeapView}
     (hep : st4.epoch = psF.epoch) {wd : U32 → U32} (h : EndLocs.EndLocs X.f psF wd locs arE st4 arF)
     (S : SrcAtEdge X vn arE psF t (Named locs) Es σs σ1 tr)
     (hk : ∀ x ∈ locs, SimpleMean x.2)
-    (defd : ∀ v i, Named locs v → (envOf psF)[v]? = some i → i ≠ BeamcProofs.SsaSym.NONE →
-      ∃ x, denote (absArena arE) Es i = some x)
     (typd : ∀ v, Named locs v → ∃ t, X.f.val_types.val[v]? = some t) :
     LocHolds locs RT E.spEntry E.ctx (valWord locs RT E.spEntry E.ctx) entryCsr ∧
       ∀ u : BeamcCore.Opt.ssa.ValId, Named locs u.val →
@@ -161,7 +159,20 @@ theorem edge_words {X : CutCtx World} {Es : Env} {hv : BeamcProofs.Sim.HeapView}
       by_cases hb : ∃ i, (envOf psF)[u'.val]? = some i ∧ i ≠ BeamcProofs.SsaSym.NONE
       · obtain ⟨i, hi, hne⟩ := hb
         obtain ⟨lt, d⟩ := S.vals.bound u' i hu hi hne
-        obtain ⟨x, dx⟩ := defd _ i hu hi hne
+        obtain ⟨x, dx⟩ : ∃ x, denote (absArena arE) Es i = some x := by
+          rcases S.defined u' i hu hi hne with ⟨x, hx⟩ | leaf
+          · exact ⟨x, d.trans hx⟩
+          · -- bound to its own leaf: the leaf's word exists, so it is alive
+            obtain ⟨x, hx⟩ := EdgeEnd.want_word_leaf ev fF hep hw ne g1 (fun vn arA hs vne nov bd => by
+              rcases EdgeEnd.src_val_cases hs vne with ⟨h1, -, rfl⟩ | ⟨h1, -⟩
+              · rw [← Option.some.inj (hi.symm.trans h1)]
+                exact BeamcProofs.RouteB.Cut.Wexpand.prefix_get (BeamcProofs.SsaSym.Ext.ext_prefix (g.2 nov bd)) leaf
+              · exact absurd (Option.some.inj (hi.symm.trans h1)) hne)
+            have node : (absArena arE)[i]? = some (.val u'.val) := by
+              simp only [absArena, List.getElem?_map, leaf, Option.map_some]; rfl
+            refine ⟨x, ?_⟩
+            rw [denote.eq_def, node]
+            exact hx
         refine ⟨x, d.symm.trans dx, ?_⟩
         have pre : absArena arE <+: absArena arF :=
           ((g.trans (PathGrows.gt_want_word _ hw)).trans g1).2 fF.1.2.2.1 (EdgeEnd.bound_of fF)
@@ -237,10 +248,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     (hproc : σt'.proc = σt.proc) (hlo : σt'.stackLo = σt.stackLo) (htop : σt'.stackTop = σt.stackTop)
     (hfunc : σt'.func = X.func)
     (sep : BeamcProofs.Sim.MachEv.Separated X.arch X.mabi σt')
-    (osep : BeamcProofs.Sim.MachEv.OffSeparated X.mabi X.prog σt')
-    (defd : ∀ vn arE psF t N Es σ1 tr, SrcAtEdge X vn arE psF t N Es σs σ1 tr →
-      ∀ v i, N v → (envOf psF)[v]? = some i → i ≠ BeamcProofs.SsaSym.NONE →
-        ∃ x, denote (absArena arE) Es i = some x) :
+    (osep : BeamcProofs.Sim.MachEv.OffSeparated X.mabi X.prog σt') :
     ∃ ec : U32, opt_verify.cut.find_cut (alloc.vec.Vec.deref X.cert.cut.cuts) b = ok ec ∧ ec ≠ ssa_sym.sym.NONE ∧
       (σt'.m.pc = cutPc X ec.val → ∃ (σ1 : State World) (tr : BeamcProofs.Spec.Trace),
         ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1 ∧ eraseInternalEvents tr = [] ∧ ProcKeep σs σ1 ∧
@@ -306,7 +314,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   have hv : BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt = BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt' := by
     simp only [BeamcProofs.Sim.MachEv.heapView, hregs, hmem, hproc]
   rw [hR, hv] at ev
-  have words := edge_words ev fF hep hl S (hk _ hdc) (defd _ _ _ _ _ _ _ _ S) (typd _ hdc)
+  have words := edge_words ev fF hep hl S (hk _ hdc) (typd _ hdc)
   rw [esp, ectx] at words
   obtain ⟨hloc, hP⟩ := words
   have zin' : ZonesIn.ZonesIn X.mabi σt' Zn := zin.congr hlo htop (by rw [hproc]) (by rw [hproc])
