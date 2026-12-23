@@ -6,7 +6,7 @@
 # Rows the certified build refuses (SCOPE_REJECT) are b1's, not here; rows that only say the theorem
 # claims less (PER_PROCESS_GAPS, SCOPE) are not here unless their premise is false for hello.
 # Considered and not counted (no event of hello88's run falsifies them; SF 12-15 10:19): THUNK-RETURN-GROW-STACKEXIT
-# (grow called 4 times, all returned, no exhaustion; grow itself is refused by the certified build, CERTIFIED-NO-GROW: b1's),
+# (grow called 4 times, all returned, no exhaustion; closed with STACK-EXIT: GrowStack is admitted),
 # COHERENT-NONDEGENERATE (an unwitnessed trusted clause, not a false one), MACHEV-JUMP-TABLE (tables stay Uncovered: b1's).
 # An undecided row counts until a run shows it holds (fail closed).
 # Rules (lead 12-15 12:27, seat A): (1) fail closed: a trusted row (TCB-UNTESTED) or a model limit that no probe on hello88 has
