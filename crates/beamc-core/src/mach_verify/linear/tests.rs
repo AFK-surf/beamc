@@ -8,7 +8,7 @@ use super::{linear_check, LinearVerdict};
 use crate::lower_rt::{lower_function, LowProgram};
 use crate::mach::{negate_cond, select_function, MachOp, PhysMachFunction};
 use crate::ssa::{
-    BlockId, CallConv, FuncId, LitNode, SsaBlock, SsaFunction, SsaInstr, SsaTerm, SwitchCase, SwitchKey, SwitchKind,
+    BlockId, CallConv, CmpOp, FuncId, LitNode, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaTerm, SwitchCase, SwitchKey, SwitchKind,
     ValId, ValType,
 };
 use crate::Target;
@@ -360,8 +360,9 @@ fn every_template_is_exercised() {
         // `tail_direct` is exercised by `local_tail_calls_are_accepted`.
         // `make_fun` / `tail_fun`: reachable once their rows are admitted (`U-RT-FUN-ROWS`);
         // `const_lit` by `pointer_literals_are_walked` (a literal program).
-        // `cons_get` by `cons_cells_are_read` (a cons program), `switch` by `switches_are_walked`.
-        if l != "cold_grow" && l != "tail_bif_direct" && l != "tail_direct" && l != "make_fun" && l != "tail_fun" && l != "const_lit" && l != "cons_get" && l != "switch" {
+        // `cons_get` by `cons_cells_are_read` (a cons program), `switch` by `switches_are_walked`,
+        // `cmp_branch` by `compares_and_branches_are_walked`.
+        if l != "cold_grow" && l != "tail_bif_direct" && l != "tail_direct" && l != "make_fun" && l != "tail_fun" && l != "const_lit" && l != "cons_get" && l != "switch" && l != "cmp_branch" {
             assert!(used[k] > 0, "template {} unused", super::table::form_label(k));
         }
     }
@@ -2535,5 +2536,215 @@ fn nothing_that_makes_a_local_fun_is_admitted() {
     ];
     for (m, f, a) in decoders {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
+    }
+}
+
+fn exact(dst: u32, x: u32, k: u32) -> SsaInstr {
+    SsaInstr::Prim { dsts: vec![ValId(dst)], op: PrimOp::Cmp(CmpOp::EqExact), args: vec![ValId(x), ValId(k)], fail: None }
+}
+
+fn branch(cond: u32, then_bb: u32, then_args: Vec<ValId>, else_bb: u32, else_args: Vec<ValId>) -> SsaTerm {
+    SsaTerm::Branch { cond: ValId(cond), then_bb: BlockId(then_bb), then_args, else_bb: BlockId(else_bb), else_args }
+}
+
+fn with_bools(mut f: SsaFunction, bools: &[u32]) -> SsaFunction {
+    for b in bools {
+        f.val_types[*b as usize] = ValType::Bool;
+    }
+    f
+}
+
+/// `x =:= immediate` as the last instruction of a block that branches on it: an atom; the blocks in
+/// the other order, against `[]`; edges with arguments (moves on both edges, into one block); two
+/// comparisons in a row, a small integer and an atom, with a value that lives across both; a block with
+/// no code on the way to a labelled one.
+fn compare_functions() -> Vec<SsaFunction> {
+    let reds = SsaInstr::RedsCheck { cost: 1 };
+    let (x, y) = (ValId(0), ValId(1));
+    let atom = |dst: u32, a: u32| SsaInstr::ConstAtom { dst: ValId(dst), atom_id: a };
+    vec![
+        with_bools(func(0, vec![x], 5, vec![
+            block(0, vec![x], vec![reds.clone(), atom(1, 6), exact(2, 0, 1)], branch(2, 1, vec![], 2, vec![])),
+            atom_block(1, 3, 7),
+            block(2, vec![], vec![], SsaTerm::Return(vec![x])),
+        ]), &[2]),
+        with_bools(func(1, vec![x], 5, vec![
+            block(0, vec![x], vec![reds.clone(), SsaInstr::ConstNil { dst: ValId(1) }, exact(2, 0, 1)], branch(2, 2, vec![], 1, vec![])),
+            block(1, vec![], vec![], SsaTerm::Return(vec![x])),
+            atom_block(2, 3, 7),
+        ]), &[2]),
+        with_bools(func(2, vec![x, y], 6, vec![
+            block(0, vec![x, y], vec![reds.clone(), atom(2, 6), exact(3, 0, 2)], branch(3, 1, vec![y, x], 1, vec![x, y])),
+            block(1, vec![ValId(4), ValId(5)], vec![], SsaTerm::TailCallBif { mod_atom: 1, fun_atom: 2, args: vec![ValId(4), ValId(5)] }),
+        ]), &[3]),
+        with_bools(func(3, vec![x, y], 8, vec![
+            block(0, vec![x, y], vec![reds, SsaInstr::ConstSmall { dst: ValId(2), val: -3 }, exact(3, 0, 2)], branch(3, 2, vec![], 1, vec![])),
+            block(1, vec![], vec![atom(4, 7), exact(5, 1, 4)], branch(5, 2, vec![], 3, vec![])),
+            block(2, vec![], vec![], SsaTerm::Return(vec![y])),
+            atom_block(3, 6, 5),
+        ]), &[3, 5]),
+        // Block 1 has no code but its jump, whose moves end at block 2's label: the walk stops there.
+        with_bools(func(4, vec![x, y], 9, vec![
+            block(0, vec![x, y], vec![SsaInstr::RedsCheck { cost: 1 }, atom(2, 6), exact(3, 1, 2)], branch(3, 3, vec![], 1, vec![x, y])),
+            block(1, vec![ValId(4), ValId(5)], vec![], SsaTerm::Jump { target: BlockId(2), args: vec![ValId(5), ValId(4)] }),
+            block(2, vec![ValId(6), ValId(7)], vec![], SsaTerm::TailCallBif { mod_atom: 1, fun_atom: 2, args: vec![ValId(6), ValId(7)] }),
+            block(3, vec![], vec![atom(8, 7)], SsaTerm::Jump { target: BlockId(2), args: vec![x, ValId(8)] }),
+        ]), &[3]),
+    ]
+}
+
+fn compare_program(fs: &[SsaFunction]) -> LowProgram {
+    let functions = fs.iter().map(|f| lower_function(f).expect("lower compare function")).collect();
+    LowProgram { functions, ..program() }
+}
+
+#[test]
+fn compares_and_branches_are_walked() {
+    let prog = compare_program(&compare_functions());
+    for t in TARGETS {
+        for i in 0..prog.functions.len() {
+            let mf = select_certified(&prog, i, t);
+            match super::linear_check_certified(&prog, i, t, &mf, &no_mctx(&prog)) {
+                LinearVerdict::Accepted(st) => {
+                    let n = if i == 3 { 2 } else { 1 };
+                    assert_eq!(st.uses[super::table::form_index(super::table::Form::CmpBranch)], n, "{i} {t:?}");
+                }
+                v => panic!("{i} {t:?}: {v:?}\n{:#?}", mf.ops),
+            }
+            assert_eq!(switch_why(&prog, i, t, &mf, &mf), Ok(()), "{i} {t:?}");
+        }
+    }
+}
+
+#[test]
+fn compare_mutants_are_rejected() {
+    let prog = compare_program(&compare_functions());
+    for t in TARGETS {
+        for i in 0..prog.functions.len() {
+            let mf = select_certified(&prog, i, t);
+            let cmps = key_compares(&mf);
+            assert_eq!(cmps.len(), if i == 3 { 2 } else { 1 }, "{i} {t:?}");
+            for (n, (k, imm)) in cmps.iter().enumerate() {
+                let refused = |what: &str, m: &PhysMachFunction, want: Option<u16>| {
+                    let direct = super::linear_check_certified(&prog, i, t, m, &no_mctx(&prog));
+                    assert!(!direct.accepted(), "{what} {n}: {i} {t:?}\n{:#?}", m.ops);
+                    let why = switch_why(&prog, i, t, &mf, m);
+                    assert!(why.is_err() && (want.is_none() || why.err() == want), "{what} {n}: {i} {t:?}: {why:?}");
+                };
+                let mut a = mf.clone();
+                if let MachOp::CmpRI { imm: x, .. } = &mut a.ops[*k] {
+                    *x = imm + 64;
+                }
+                refused("immediate", &a, Some(98));
+                let mut b = mf.clone();
+                if let MachOp::CmpRI { a: r, .. } = &mut b.ops[*k] {
+                    *r = if *r == 1 { 2 } else { 1 };
+                }
+                refused("register", &b, Some(98));
+                let mut c = mf.clone();
+                if let MachOp::Jcc { cond, .. } = &mut c.ops[k + 1] {
+                    *cond = crate::mach::Cond::Le;
+                }
+                refused("condition", &c, Some(98));
+                let mut d = mf.clone();
+                d.ops[*k] = MachOp::MovRI { dst: 2, imm: 0 };
+                refused("no comparison", &d, Some(98));
+                let mut e = mf.clone();
+                if let MachOp::Jcc { cond, .. } = &mut e.ops[k + 1] {
+                    *cond = negate_cond(*cond);
+                }
+                refused("sides", &e, None);
+            }
+        }
+    }
+}
+
+/// The certificate is not trusted: the comparison's result with a location, the constant at another
+/// word (refused at the constant's own row, code 6) or at none, a `Branch` row that claims code or a
+/// location, are each refused.
+#[test]
+fn compare_certificates_are_checked() {
+    use crate::mach_verify::cert::{check_func_cert, LocEntry, VLoc};
+    let prog = compare_program(&compare_functions());
+    let (cmp, br) = (2usize, 3usize);
+    for t in TARGETS {
+        let mf = select_certified(&prog, 0, t);
+        let mut cert = None;
+        assert!(super::linear_check_cert(&prog, 0, t, &mf, &no_mctx(&prog), &mut cert).accepted());
+        let good = cert.unwrap();
+        let why = |c: &crate::mach_verify::cert::FuncCert| check_func_cert(&prog, 0, t, &mf, c).map_err(|e| e.why);
+        assert_eq!(why(&good), Ok(()));
+        let at = good.rows[cmp].loc.iter().position(|e| e.id == 1).expect("the constant's location");
+        let x = good.rows[cmp].loc.iter().find(|e| e.id == 0).expect("x's location").loc;
+
+        let mut c = good.clone();
+        // (at every row up to the comparison, or the row before is refused for the flow)
+        for r in &mut c.rows[..=cmp] {
+            r.loc.push(LocEntry { id: 2, loc: x });
+        }
+        assert_eq!(why(&c), Err(97), "result with a location {t:?}");
+        let mut c = good.clone();
+        c.rows[cmp].loc = good.rows[cmp].loc.iter().filter(|e| e.id != 1).copied().collect();
+        assert_eq!(why(&c), Err(97), "constant without a location {t:?}");
+        let mut c = good.clone();
+        c.rows[cmp].loc[at].loc = x;
+        assert_eq!(why(&c), Err(6), "constant in a register {t:?}");
+        let mut c = good.clone();
+        c.rows[cmp].loc[at].loc = VLoc::Imm(2);
+        assert_eq!(why(&c), Err(6), "a pointer's word {t:?}");
+        let mut c = good.clone();
+        c.rows[cmp].loc[at].loc = VLoc::Imm(crate::abi::encode_atom(7));
+        assert_eq!(why(&c), Err(6), "another atom's word {t:?}");
+        let mut c = good.clone();
+        c.rows[br].op_at = c.rows[cmp].op_at;
+        assert_eq!(why(&c), Err(96), "branch row with code {t:?}");
+        let mut c = good.clone();
+        c.rows[br].loc.push(LocEntry { id: 0, loc: x });
+        assert_eq!(why(&c), Err(96), "branch row with a location {t:?}");
+    }
+}
+
+/// What is not the one shape is outside the table, and is refused by the checker whatever the
+/// certificate: a constant on the left, no constant, a wide one, another comparison, a comparison
+/// that is not the block's last instruction, a second use of the result.
+#[test]
+fn compares_outside_the_rule_are_refused() {
+    let good_fs = compare_functions();
+    let good_prog = compare_program(&good_fs);
+    for what in ["left", "no constant", "wide", "not equal", "arith", "not last", "second use"] {
+        let mut f = good_fs[0].clone();
+        let last = f.blocks[0].instrs.len() - 1;
+        let mut reason = "Prim";
+        match what {
+            "left" => f.blocks[0].instrs[last] = exact(2, 1, 0),
+            "no constant" => f.blocks[0].instrs[last] = exact(2, 0, 0),
+            "wide" => f.blocks[0].instrs[1] = SsaInstr::ConstSmall { dst: ValId(1), val: 1 << 40 },
+            "not equal" | "arith" => {
+                let SsaInstr::Prim { op, .. } = &mut f.blocks[0].instrs[last] else { panic!() };
+                *op = PrimOp::Cmp(if what == "arith" { CmpOp::Eq } else { CmpOp::NeExact });
+            }
+            "not last" => f.blocks[0].instrs.push(SsaInstr::ConstNil { dst: ValId(4) }),
+            _ => {
+                f.blocks[2].term = branch(2, 1, vec![], 1, vec![]);
+                reason = "Branch";
+            }
+        }
+        let mut fs = good_fs.clone();
+        fs[0] = f;
+        let prog = compare_program(&fs);
+        for t in TARGETS {
+            let mf = select_certified(&prog, 0, t);
+            let v = super::linear_check_certified(&prog, 0, t, &mf, &no_mctx(&prog));
+            assert_eq!(v, LinearVerdict::Uncovered(reason), "{what} {t:?}");
+            if what == "wide" || what == "not last" {
+                continue; // (another constant, or another number of rows)
+            }
+            // The good function's ops and certificate against this source.
+            let good = select_certified(&good_prog, 0, t);
+            let mut cert = None;
+            assert!(super::linear_check_cert(&good_prog, 0, t, &good, &no_mctx(&good_prog), &mut cert).accepted());
+            let r = crate::mach_verify::cert::check_func_cert(&prog, 0, t, &good, &cert.unwrap());
+            assert!(r.is_err(), "{what} {t:?}");
+        }
     }
 }

@@ -645,7 +645,7 @@ E2E_SPLITS = {
 E2E_WITNESS_FILE = {
     "path": "BeamcProofs/Sim/F0/WitnessStF0.lean",
     "namespace": "BeamcProofs.Sim.F0.WitnessStF0",
-    "sha256": "b1324fd97ad3ef729d05e762499c907b550adb77f44431e8b6f4336fa673c1ef",  # nparams #1648 (L1/V2) on #2079: MovesOk with the x_extra pointer load and MachRel.xplace (lead 12-20 13:23); #2079 (lead approval 12-21 07:50): RowCert's tail row is TailMfaRowOk ∨ TailBifDirectRowOk, the witness's two tail rows wrapped in `.inl`. Before: FunT switch #1823 (C2 e7d1d8ec1)
+    "sha256": "32e1a32613a579f6b51d211f8571b31ca155cd510d7f38728bb11d1cfa3ffce5",  # cmp_branch (lead approval 12-23 06:10): usesTerm / flowEdge ask only for rows with a boundary, so the three certificates' two proofs each take one more, unused, premise; no definition changed. Before: nparams #1648 (L1/V2) on #2079: MovesOk with the x_extra pointer load and MachRel.xplace (lead 12-20 13:23); #2079 (lead approval 12-21 07:50): RowCert's tail row is TailMfaRowOk ∨ TailBifDirectRowOk, the witness's two tail rows wrapped in `.inl`. Before: FunT switch #1823 (C2 e7d1d8ec1)
     "imports": {"BeamcProofs.Top.F0.RunData", "BeamcProofs.Top.F0.LinksWitness",
                 "BeamcProofs.Sim.F0.Hop", "BeamcProofs.Sim.F0.AbiWitness",
                 "BeamcProofs.Sim.F0.RetAddr"},

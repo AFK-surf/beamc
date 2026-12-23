@@ -616,7 +616,7 @@ fn term_class(low: &beamc_core::lower_rt::LowProgram, f: &beamc_core::ssa::SsaFu
 /// Mirrors the coverage checks of `linear_check` (match-context parameters,
 /// `uncovered_reason`, binary match webs) but does not stop at the first one.
 fn all_reasons(low: &beamc_core::lower_rt::LowProgram, target: Target, selected: &[PhysMachFunction], mctx: &[u64]) {
-    use beamc_core::mach_verify::linear::matcher::{classify_instr, classify_term, instr_name, term_name};
+    use beamc_core::mach_verify::linear::matcher::{classify_instr, classify_term, const_words, fused_ok, instr_name, term_name};
     use beamc_core::mach_verify::linear::{linear_check_cert, LinearVerdict};
     use beamc_core::ssa::ValType;
     use std::collections::BTreeSet;
@@ -643,18 +643,24 @@ fn all_reasons(low: &beamc_core::lower_rt::LowProgram, target: Target, selected:
         if !f.blocks.is_empty() && f.blocks[0].params.len() > ri.args.len() {
             add("parameters beyond the argument registers", "ParamsBeyondArgRegs".into());
         }
-        for b in &f.blocks {
-            for ins in &b.instrs {
+        let words = const_words(f);
+        let mut fused_bools: BTreeSet<u32> = BTreeSet::new();
+        for (bi, b) in f.blocks.iter().enumerate() {
+            let fused = fused_ok(f, &words, bi);
+            if fused {
+                fused_bools.extend(beamc_core::mach_verify::cert::fused_compare(b).map(|(c, _, _)| c.0));
+            }
+            for ins in &b.instrs[..b.instrs.len() - fused as usize] {
                 if classify_instr(f, ins).is_none() {
                     add(instr_name(ins), instr_class(low, f, ins));
                 }
             }
-            if classify_term(f, &low.atom_table, &low.functions, mctx, &b.term).is_none() {
+            if !fused && classify_term(f, &low.atom_table, &low.functions, mctx, &b.term).is_none() {
                 add(term_name(&b.term), term_class(low, f, &b.term));
             }
         }
-        for t in &f.val_types {
-            if *t != ValType::Term && *t != ValType::I64 {
+        for (v, t) in f.val_types.iter().enumerate() {
+            if *t != ValType::Term && *t != ValType::I64 && !fused_bools.contains(&(v as u32)) {
                 add("value type outside Term/I64", format!("ValType.{:?}", t));
             }
         }

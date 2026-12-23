@@ -329,6 +329,90 @@ theorem chain_run {tbl : AbiTable W} {ops : List mach.MachOp}
 
 /-! ## The template -/
 
+/-- **The chosen edge, from the end of the comparisons** (`m2`, which changed no register or
+memory after the row's moves, `m1`): the machine runs the edge's moves and ops to the target's first
+row, the source takes the edge, and `MachRel` holds there. -/
+theorem arm_top (runtime : Runtime W) {tbl : AbiTable W}
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
+    (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
+    {ops pre : List mach.MachOp} (hops : prog.funcs[s.func]? = some ops) {m1 m2 : MState}
+    (env1 : m1.env = s.m.env) (keep1 : ∀ r ∈ pinned arch, m1.regs r = s.m.regs r)
+    (view1 : heapView arch prog { s with m := m1 } = heapView arch prog s)
+    (untouched1 : ∀ a, Untouched arch abi prog s a → m1.mem.read64 a = s.m.mem.read64 a)
+    (words1 : ∀ x, SrcOk arch abi prog s.func x → movesSrc arch pre x ≠ .none →
+      srcWord arch m1 x = srcWord arch s.m (movesSrc arch pre x))
+    (regs2 : m2.regs = m1.regs) (mem2 : m2.mem = m1.mem) (env2 : m2.env = m1.env)
+    {target : ssa.BlockId} {args : List ssa.ValId}
+    (arm : ArmOk arch abi prog s.func fc t.frame.point.pc ops pre m2.pc target args) {e : Edge}
+    (hedge : edge fc.fn fc.base fc.entry target args = some e)
+    (safe : execEdge runtime t e ≠ .stuck) :
+    ∃ tr t' m4, execEdge runtime t e = .next tr t' ∧ eraseInternalEvents tr = [] ∧
+      t'.stack = t.stack ∧
+      Run arch abi prog tbl runtime { s with m := m2 } [] { s with m := m4 } ∧
+      MachRel arch abi prog cert runtime bootSp { s with m := m4 } t' := by
+  have env0 := machRel_moveEnv rel
+  obtain ⟨b, moves, kt, hb, nodup, typedEdge, laid3, movesOk, edgeOps, hkt, locs⟩ := arm
+  have spP : arch.spReg ∈ pinned arch := by simp [pinned]
+  have ctxP : arch.ctxReg ∈ pinned arch := by simp [pinned]
+  have heapP : arch.heapReg ∈ pinned arch := by simp [pinned]
+  have keep2 : ∀ r ∈ pinned arch, m2.regs r = s.m.regs r := fun r hr => by
+    rw [regs2]; exact keep1 r hr
+  have env2' : MoveEnv arch abi prog ({ s with m := m2 } : MachEv.State W) _ :=
+    env0.with (keep2 _ spP) (keep2 _ ctxP) (keep2 _ heapP) (by
+      rw [mem2]
+      exact untouched1 _ (untouched_ctx abiOk env0 (f := .xExtra) (fun _ h => by cases h)))
+  obtain ⟨m3, run3, pc3, env3, keep3, view3, untouched3, words3⟩ :=
+    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok moves
+      ({ s with m := m2 } : MachEv.State W) rel.running hops laid3 movesOk env2'
+  rw [← show m3.pc = m2.pc + moves.length from pc3] at edgeOps
+  obtain ⟨m4, run4, pc4, regs4, mem4, env4⟩ :=
+    edge_run (s := s) (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime) pok
+      rel.running hops edgeOps
+  have view2 : heapView arch prog { s with m := m2 } = heapView arch prog s := by
+    rw [show heapView arch prog { s with m := m2 } = heapView arch prog { s with m := m1 } from
+      heapView_eq rfl (congrFun regs2 _) mem2]
+    exact view1
+  have view4 : heapView arch prog { s with m := m4 } = heapView arch prog s := by
+    rw [show heapView arch prog { s with m := m4 } = heapView arch prog { s with m := m3 } from
+      heapView_eq rfl (congrFun regs4 _) mem4]
+    exact Eq.trans view3 view2
+  have keep4 : ∀ r ∈ pinned arch, m4.regs r = s.m.regs r := fun r hr => by
+    rw [regs4]; exact (keep3 r hr).trans (keep2 r hr)
+  have untouched4 : ∀ a, Untouched arch abi prog s a → m4.mem.read64 a = s.m.mem.read64 a := by
+    intro a ha
+    have ha2 : Untouched arch abi prog ({ s with m := m2 } : MachEv.State W) a := by
+      unfold Untouched at ha ⊢
+      show _ ∧ (_ ≤ (m2.regs _).toNat ∨ (m2.regs _).toNat + _ ≤ _) ∧ _
+      rw [keep2 _ spP]; exact ha
+    rw [mem4, untouched3 a ha2]
+    show m2.mem.read64 a = _
+    rw [mem2]; exact untouched1 a ha
+  -- The chosen edge.
+  obtain ⟨sameLen, rfl⟩ := edge_shape hb hedge
+  have defined := zip_defined sameLen (execEdge_defined safe)
+  obtain ⟨tr, t', hexec, htr, -, hstack, rel'⟩ :=
+    edge_rel runtime archOk abiOk fits rel hfc top nodup sameLen typedEdge defined (m2 := m4)
+      (by rw [pc4]; exact hkt) keep4 view4 untouched4
+      (by rw [env4, env3]; show m2.env = _; rw [env2, env1]) (fun id l' hl' => by
+        obtain ⟨l, srcOk, srcOk', hsrc, origin⟩ := locs id l' hl'
+        refine ⟨l, ?_, origin⟩
+        have some' : movesSrc arch moves (Src.ofVLoc l') ≠ .none := by
+          intro h
+          rw [h, movesSrc_none] at hsrc
+          exact ofVLoc_ne_none l hsrc.symm
+        rw [← srcWord_ofVLoc, ← srcWord_ofVLoc]
+        show srcWord arch m4 _ = _
+        rw [show srcWord arch m4 (Src.ofVLoc l') = srcWord arch m3 (Src.ofVLoc l') by
+            cases Src.ofVLoc l' <;> simp [srcWord, regs4, mem4],
+          words3 _ srcOk some',
+          show srcWord arch m2 (movesSrc arch moves (Src.ofVLoc l')) =
+              srcWord arch m1 (movesSrc arch moves (Src.ofVLoc l')) by
+            cases movesSrc arch moves (Src.ofVLoc l') <;> simp [srcWord, regs2, mem2],
+          words1 _ srcOk' (by rw [hsrc]; exact ofVLoc_ne_none l), hsrc])
+  exact ⟨tr, t', m4, hexec, htr, hstack, by simpa only [List.nil_append] using run3.trans run4,
+    rel'⟩
+
 /-- **`switch`.** The source steps with no language-level events to the first row of the target
 that the selector chooses; the Mach state runs the moves, the comparisons and the edge's ops (a
 first step, then the rest) to that row's boundary, and `MachRel` holds there. -/
@@ -375,23 +459,9 @@ theorem switch_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
   obtain ⟨m2, run2, regs2, mem2, env2, arm, first2⟩ :=
     chain_run (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime) (s := s) pok
       rel.running hops reprV cases.val m1 (by rw [pc1]; exact chain) keyWord
-  obtain ⟨b, moves, kt, hb, nodup, typedEdge, laid3, movesOk, edgeOps, hkt, locs⟩ := arm
-  have spP : arch.spReg ∈ pinned arch := by simp [pinned]
-  have ctxP : arch.ctxReg ∈ pinned arch := by simp [pinned]
-  have heapP : arch.heapReg ∈ pinned arch := by simp [pinned]
-  have keep2 : ∀ r ∈ pinned arch, m2.regs r = s.m.regs r := fun r hr => by
-    rw [regs2]; exact keep1 r hr
-  have env2' : MoveEnv arch abi prog ({ s with m := m2 } : MachEv.State W) _ :=
-    env0.with (keep2 _ spP) (keep2 _ ctxP) (keep2 _ heapP) (by
-      rw [mem2]
-      exact untouched1 _ (untouched_ctx abiOk env0 (f := .xExtra) (fun _ h => by cases h)))
-  obtain ⟨m3, run3, pc3, env3, keep3, view3, untouched3, words3⟩ :=
-    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok moves
-      ({ s with m := m2 } : MachEv.State W) rel.running hops laid3 movesOk env2'
-  rw [← show m3.pc = m2.pc + moves.length from pc3] at edgeOps
-  obtain ⟨m4, run4, pc4, regs4, mem4, env4⟩ :=
-    edge_run (s := s) (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime) pok
-      rel.running hops edgeOps
+  obtain ⟨tr, t', m4, hexec, htr, hstack, run4, rel'⟩ :=
+    arm_top (tbl := tbl) runtime archOk abiOk hv pok fits rel hfc top hops env1 keep1 view1
+      untouched1 words1 regs2 mem2 env2 arm hedge (by rw [← step]; exact safe)
   -- A first step: the end of the row's moves or the first comparison is past the boundary.
   have start : ∃ s₁, MachEvStep arch abi prog tbl runtime s [] s₁ ∧
       Det arch abi prog tbl runtime s [] s₁ ∧
@@ -401,48 +471,7 @@ theorem switch_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     obtain ⟨s₁, e1, d1, r1⟩ := Run.first_step
       (by simpa only [List.nil_append] using run1.trans runc) (state_m_ne ne)
     refine ⟨s₁, e1, d1, ?_⟩
-    simpa only [List.nil_append] using ((r1.trans runr).trans run3).trans run4
-  have view2 : heapView arch prog { s with m := m2 } = heapView arch prog s := by
-    rw [show heapView arch prog { s with m := m2 } = heapView arch prog { s with m := m1 } from
-      heapView_eq rfl (congrFun regs2 _) mem2]
-    exact view1
-  have view4 : heapView arch prog { s with m := m4 } = heapView arch prog s := by
-    rw [show heapView arch prog { s with m := m4 } = heapView arch prog { s with m := m3 } from
-      heapView_eq rfl (congrFun regs4 _) mem4]
-    exact Eq.trans view3 view2
-  have keep4 : ∀ r ∈ pinned arch, m4.regs r = s.m.regs r := fun r hr => by
-    rw [regs4]; exact (keep3 r hr).trans (keep2 r hr)
-  have untouched4 : ∀ a, Untouched arch abi prog s a → m4.mem.read64 a = s.m.mem.read64 a := by
-    intro a ha
-    have ha2 : Untouched arch abi prog ({ s with m := m2 } : MachEv.State W) a := by
-      unfold Untouched at ha ⊢
-      show _ ∧ (_ ≤ (m2.regs _).toNat ∨ (m2.regs _).toNat + _ ≤ _) ∧ _
-      rw [keep2 _ spP]; exact ha
-    rw [mem4, untouched3 a ha2]
-    show m2.mem.read64 a = _
-    rw [mem2]; exact untouched1 a ha
-  -- The chosen edge.
-  obtain ⟨sameLen, rfl⟩ := edge_shape hb hedge
-  have defined := zip_defined sameLen (execEdge_defined (by rw [← step]; exact safe))
-  obtain ⟨tr, t', hexec, htr, -, hstack, rel'⟩ :=
-    edge_rel runtime archOk abiOk fits rel hfc top nodup sameLen typedEdge defined (m2 := m4)
-      (by rw [pc4]; exact hkt) keep4 view4 untouched4
-      (by rw [env4, env3]; show m2.env = _; rw [env2, env1]) (fun id l' hl' => by
-        obtain ⟨l, srcOk, srcOk', hsrc, origin⟩ := locs id l' hl'
-        refine ⟨l, ?_, origin⟩
-        have some' : movesSrc arch moves (Src.ofVLoc l') ≠ .none := by
-          intro h
-          rw [h, movesSrc_none] at hsrc
-          exact ofVLoc_ne_none l hsrc.symm
-        rw [← srcWord_ofVLoc, ← srcWord_ofVLoc]
-        show srcWord arch m4 _ = _
-        rw [show srcWord arch m4 (Src.ofVLoc l') = srcWord arch m3 (Src.ofVLoc l') by
-            cases Src.ofVLoc l' <;> simp [srcWord, regs4, mem4],
-          words3 _ srcOk some',
-          show srcWord arch m2 (movesSrc arch moves (Src.ofVLoc l')) =
-              srcWord arch m1 (movesSrc arch moves (Src.ofVLoc l')) by
-            cases movesSrc arch moves (Src.ofVLoc l') <;> simp [srcWord, regs2, mem2],
-          words1 _ srcOk' (by rw [hsrc]; exact ofVLoc_ne_none l), hsrc])
+    simpa only [List.nil_append] using (r1.trans runr).trans run4
   exact ⟨tr, t', step.trans hexec, htr, hstack, { s with m := m4 }, start, rel'⟩
 
 end BeamcProofs.Sim.F0

@@ -548,9 +548,14 @@ pub enum Form {
     /// in source order (`CmpRI r, ENC(key)` with `r` holding `val`, then `Jcc Eq L` to the case's
     /// edge or `Jcc Ne L` around it), then the default edge. (`TupleArity` is outside the table.)
     Switch,
+    /// `Prim { [c], Cmp(EqExact), [x, k] }` as the last instruction of a block that ends in
+    /// `Branch { c, .. }`, with `x`, `k` of type `Term` and `k` an immediate: a run of moves,
+    /// `CmpRI r, ENC(k)` with `r` holding `x`, `Jcc Eq L` to the `then` edge or `Jcc Ne L` around
+    /// it, then the `else` edge. One template for the two forms: `c` is never in a register.
+    CmpBranch,
 }
 
-pub const FORM_COUNT: usize = 18;
+pub const FORM_COUNT: usize = 19;
 
 pub fn form_index(f: Form) -> usize {
     match f {
@@ -572,6 +577,7 @@ pub fn form_index(f: Form) -> usize {
         Form::ConstLit => 15,
         Form::ConsGet => 16,
         Form::Switch => 17,
+        Form::CmpBranch => 18,
     }
 }
 
@@ -594,7 +600,8 @@ pub fn form_label(i: usize) -> &'static str {
         14 => "tail_fun",
         15 => "const_lit",
         16 => "cons_get",
-        _ => "switch",
+        17 => "switch",
+        _ => "cmp_branch",
     }
 }
 
@@ -699,10 +706,10 @@ pub enum Pat {
     /// callee-saved registers intact.
     TailJmpFunc,
     /// The comparison chain of a `Switch`: per case `CmpRI r, ENC(key)` (`r ~ val`) and
-    /// `Jcc Eq | Ne L`. The side where the words are equal is matched as the case's edge (`Moves`,
+    /// `Jcc Eq | Ne L`. (A fused comparison and `Branch`: a chain of one, its case the `then` edge.) The side where the words are equal is matched as the case's edge (`Moves`,
     /// `Edge`, `Barrier`); the other side continues the chain.
     Arms,
-    /// The block edge of a `Jump`, or the default edge of a `Switch`: `Jmp target`, or
+    /// The block edge of a `Jump`, the default edge of a `Switch` or the `else` edge of a `Branch`: `Jmp target`, or
     /// fall-through into the target's code.
     Edge,
     /// `Trap`s after an unconditional transfer (straight-line-speculation barriers, dead).
@@ -921,6 +928,11 @@ pub static TABLE: [Template; FORM_COUNT] = [
         form: Form::Switch,
         elems: &[e(Pat::Moves), e(Pat::Arms), e(Pat::Moves), e(Pat::Edge), e(Pat::Barrier)],
         note: "per case j in order: r ~ val, imm = ENC(key j), equal side is case j's edge; then the default edge (each edge as jump)",
+    },
+    Template {
+        form: Form::CmpBranch,
+        elems: &[e(Pat::Moves), e(Pat::Arms), e(Pat::Moves), e(Pat::Edge), e(Pat::Barrier)],
+        note: "r ~ x, imm = ENC(k), equal side is the then edge; then the else edge (each edge as jump)",
     },
 ];
 

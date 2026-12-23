@@ -38,7 +38,7 @@ use crate::lower_rt::{LowFunction, Liveness};
 use crate::mach::{
     csr_regs, AluOp, Cond, LocTable, MachOp, PhysMachFunction, RegInfo, RtSym, SymRef, NO_SAFEPOINT,
 };
-use crate::ssa::{CallConv, SsaFunction, SsaInstr, SsaTerm, SwitchCase, SwitchKey, SwitchKind, ValId, ValType};
+use crate::ssa::{CallConv, SsaBlock, SsaFunction, SsaInstr, SsaTerm, SwitchCase, SwitchKey, SwitchKind, ValId, ValType};
 use crate::witness::PhysLoc;
 use crate::Target;
 use alloc::vec::Vec;
@@ -467,7 +467,7 @@ impl Mx {
         let f = &low.ssa;
         let mut uses = term_uses(&f.blocks[b].term);
         // Operands of the block's instructions from `k` on (`MakeFun`'s free variables, the list
-        // of `ConsHead` / `ConsTail`; the other instructions of the table read none).
+        // of `ConsHead` / `ConsTail`, a comparison's; the other instructions of the table read none).
         let ins = &f.blocks[b].instrs;
         let mut j = k;
         while j < ins.len() {
@@ -480,6 +480,7 @@ impl Mx {
                     }
                 }
                 SsaInstr::ConsHead { list, .. } | SsaInstr::ConsTail { list, .. } => uses.push(*list),
+                SsaInstr::Prim { args, .. } => push_vals(&mut uses, args),
                 _ => {}
             }
             j += 1;
@@ -494,7 +495,7 @@ impl Mx {
         not_defined_from(f, b, k, &live)
     }
 
-    /// `live` joined with the live-in values of every target of a `Switch`.
+    /// `live` joined with the live-in values of every target of a `Switch` or a `Branch`.
     fn switch_live(&self, t: &SsaTerm, n: usize, live: Vec<ValId>) -> Vec<ValId> {
         match t {
             SsaTerm::Switch { cases, default, .. } => {
@@ -510,6 +511,18 @@ impl Mx {
                         out = crate::lower_rt::union_sorted(&out, self.lv.live_in(c));
                     }
                     j += 1;
+                }
+                out
+            }
+            SsaTerm::Branch { then_bb, else_bb, .. } => {
+                let mut out = live;
+                let y = then_bb.0 as usize;
+                if y < n {
+                    out = crate::lower_rt::union_sorted(&out, self.lv.live_in(y));
+                }
+                let z = else_bb.0 as usize;
+                if z < n {
+                    out = crate::lower_rt::union_sorted(&out, self.lv.live_in(z));
                 }
                 out
             }
@@ -608,8 +621,10 @@ impl Mx {
         }
         let mut loc = Vec::new();
         let mut j = 0;
+        // The rows of constants right before the terminator have its code, so its locations too.
+        let at_end = silent_from(&low.ssa.blocks[b].instrs, k);
         while j < live.len() {
-            let read = if k == low.ssa.blocks[b].instrs.len() {
+            let read = if at_end {
                 self.read_loc(mf, &low.ssa.blocks[b].term, &st, pc, live[j])
             } else {
                 None
@@ -656,6 +671,13 @@ impl Mx {
             Src::Reg(r) => {
                 if r < 32 && self.holds(st.regs[r as usize & 63], v) {
                     Some(VLoc::Reg(r))
+                } else {
+                    None
+                }
+            }
+            Src::Slot(o) => {
+                if st.framed && o < 8 * st.slots.len() as u64 && self.holds(slot_get(&st.slots, o as i32), v) {
+                    Some(VLoc::Slot(o as u32))
                 } else {
                     None
                 }
@@ -2203,6 +2225,9 @@ impl Mx {
             SsaTerm::Switch { default, default_args, .. } => {
                 self.edge_to(low, mf, w, default.0 as usize, default_args)
             }
+            SsaTerm::Branch { else_bb, else_args, .. } => {
+                self.edge_to(low, mf, w, else_bb.0 as usize, else_args)
+            }
             _ => Err(fail("edge for a non-jump terminator", w)),
         }
     }
@@ -2211,20 +2236,12 @@ impl Mx {
     fn switch_arms(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &mut Walk, site: Site) -> Result<(), Fail> {
         match &low.ssa.blocks[site.b as usize].term {
             SsaTerm::Switch { val, cases, .. } => {
-                self.settle(mf, w)?;
-                // The register the first comparison reads holds the selector; the chain writes none.
-                let key = match &mf.ops[w.pc] {
-                    MachOp::CmpRI { a, .. } => *a,
-                    _ => return Err(fail("switch without a comparison", w)),
-                };
-                if !self.holds(self.read_reg(&w.st, key), *val) {
-                    return Err(fail("switch compares a register that is not its selector", w));
-                }
+                let key = self.compared_reg(mf, w, *val)?;
                 let n = cases.len();
                 let mut j = 0;
                 let mut res: Result<(), Fail> = Ok(());
                 while j < n {
-                    let r = self.switch_arm(low, mf, atoms, w, site, key, &cases[j]);
+                    let r = self.switch_case(low, mf, atoms, w, site, key, &cases[j]);
                     if let Err(e) = r {
                         res = Err(e);
                         j = n;
@@ -2235,17 +2252,46 @@ impl Mx {
                 self.no_moves();
                 res
             }
+            SsaTerm::Branch { then_bb, then_args, .. } => {
+                let (x, k) = match crate::mach_verify::cert::fused_compare(&low.ssa.blocks[site.b as usize]) {
+                    Some((_, x, k)) => (x, k),
+                    None => return Err(fail("branch on another condition than its block's last comparison", w)),
+                };
+                if !self.konst_ok[k.0 as usize] {
+                    return Err(fail("comparison with a value that is not an immediate", w));
+                }
+                let word = self.konst[k.0 as usize];
+                let key = self.compared_reg(mf, w, x)?;
+                self.switch_arm(low, mf, atoms, w, site, key, word, then_bb.0 as usize, then_args)
+            }
             _ => Err(fail("switch pattern for another terminator", w)),
         }
     }
 
-    /// One comparison of the chain: the equal side is walked as the case's edge, `w` continues on
-    /// the other.
-    fn switch_arm(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &mut Walk, site: Site, key: u8, case: &SwitchCase) -> Result<(), Fail> {
+    /// The register the comparison at the cursor reads, which holds `v` (the chain writes none).
+    fn compared_reg(&mut self, mf: &PhysMachFunction, w: &mut Walk, v: ValId) -> Result<u8, Fail> {
+        self.settle(mf, w)?;
+        let key = match &mf.ops[w.pc] {
+            MachOp::CmpRI { a, .. } => *a,
+            _ => return Err(fail("switch without a comparison", w)),
+        };
+        if !self.holds(self.read_reg(&w.st, key), v) {
+            return Err(fail("switch compares a register that is not its selector", w));
+        }
+        Ok(key)
+    }
+
+    fn switch_case(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &mut Walk, site: Site, key: u8, case: &SwitchCase) -> Result<(), Fail> {
         let word = match crate::mach_verify::cert::switch_key_word(case.key) {
             Some(x) => x,
             None => return Err(fail("switch key outside the small integers", w)),
         };
+        self.switch_arm(low, mf, atoms, w, site, key, word, case.target.0 as usize, &case.args)
+    }
+
+    /// One comparison of the chain, with `word`: the equal side is walked as the edge to `target`
+    /// with `args`, `w` continues on the other.
+    fn switch_arm(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &mut Walk, site: Site, key: u8, word: u64, target: usize, args: &[ValId]) -> Result<(), Fail> {
         self.settle(mf, w)?;
         let cmp = self.take(mf, w);
         if !crate::mach_verify::cert::compares(&cmp, key, word) || w.pc >= mf.ops.len() {
@@ -2268,7 +2314,7 @@ impl Mx {
             _ => return Err(fail("switch branch on another condition", w)),
         }
         self.moves(mf, &mut arm)?;
-        self.edge_to(low, mf, &mut arm, case.target.0 as usize, &case.args)?;
+        self.edge_to(low, mf, &mut arm, target, args)?;
         if arm.fall != NONE {
             self.arms.push(Arm { walk: arm, ovr_pc: self.ovr_pc, ovr_st: self.ovr_st.clone() });
         } else if !arm.done {
@@ -2316,7 +2362,10 @@ impl Mx {
             // Unlabelled block entered by its only predecessor: the same path continues there. The
             // preceding `Moves` may already be the target's: its first row starts where the last
             // label or `Jmp` among them led, or with them.
-            self.follow_shared(mf, w);
+            // A block without code that jumps to the block labelled here ends at that label.
+            if !passes_to(&f.blocks[target], &mf.ops[w.pc]) {
+                self.follow_shared(mf, w);
+            }
             if let Some(st) = self.hop_st.clone() {
                 self.ovr_pc = self.hop_pc;
                 self.ovr_st = Some(st);
@@ -2440,7 +2489,10 @@ impl Mx {
     /// Match block `w.b` from instruction 0 at the cursor.
     pub fn walk_body(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], funcs: &[LowFunction], mctx: &[u64], w: &mut Walk) -> Result<(), Fail> {
         let b = w.b as usize;
-        let n = low.ssa.blocks[b].instrs.len();
+        // A comparison fused with the block's `Branch` is matched with it, at the comparison's row;
+        // the `Branch`'s own row has no code.
+        let fused = crate::mach_verify::cert::fused_compare(&low.ssa.blocks[b]).is_some();
+        let n = low.ssa.blocks[b].instrs.len() - fused as usize;
         let mut k = 0;
         let mut res: Result<(), Fail> = Ok(());
         while k < n {
@@ -2456,7 +2508,7 @@ impl Mx {
         w.k = n as u32;
         self.record(low, mf, w, b, n);
         let f = &low.ssa;
-        let form = match classify_term(f, atoms, funcs, mctx, &f.blocks[b].term) {
+        let form = match block_end_form(f, atoms, funcs, mctx, b, fused) {
             Some(fm) => fm,
             None => return Err(fail("terminator outside the table", w)),
         };
@@ -2590,6 +2642,12 @@ fn term_uses(t: &SsaTerm) -> Vec<ValId> {
         }
         SsaTerm::TailCallBif { args, .. } => args_sorted(args),
         SsaTerm::TailCallDirect { args, .. } => args_sorted(args),
+        // The condition is the block's last comparison's result, which has no location.
+        SsaTerm::Branch { then_args, else_args, .. } => {
+            let mut vs = then_args.clone();
+            push_vals(&mut vs, else_args);
+            args_sorted(&vs)
+        }
         SsaTerm::TailCallFun { fun_val, args } => {
             let mut vs = args.clone();
             vs.push(*fun_val);
@@ -2838,6 +2896,34 @@ fn jmp_label(op: &MachOp) -> u32 {
     }
 }
 
+/// Block `blk` has no code of its own and jumps to the block whose label `op` binds or jumps to.
+fn passes_to(blk: &SsaBlock, op: &MachOp) -> bool {
+    match &blk.term {
+        SsaTerm::Jump { target, .. } => {
+            let here = (jmp_label(op) == target.0) | (bound_label(op) == target.0);
+            here && silent_from(&blk.instrs, 0)
+        }
+        _ => false,
+    }
+}
+
+/// The instructions from `k` on have no code: lines and constants (materialised at their uses).
+fn silent_from(instrs: &[SsaInstr], k: usize) -> bool {
+    let mut ok = true;
+    let mut j = k;
+    while j < instrs.len() {
+        ok &= matches!(
+            &instrs[j],
+            SsaInstr::Line { .. }
+                | SsaInstr::ConstSmall { .. }
+                | SsaInstr::ConstAtom { .. }
+                | SsaInstr::ConstNil { .. }
+        );
+        j += 1;
+    }
+    ok
+}
+
 /// Label bound by a `Label` op (`NONE` for any other op).
 fn bound_label(op: &MachOp) -> u32 {
     match op {
@@ -2924,19 +3010,30 @@ fn straight_instr(ins: &SsaInstr) -> bool {
     }
 }
 
-fn all_straight(instrs: &[SsaInstr]) -> bool {
+/// The first `n` of `instrs` are straight.
+fn all_straight(instrs: &[SsaInstr], n: usize) -> bool {
     let mut ok = true;
     let mut k = 0;
-    while k < instrs.len() {
+    while k < n {
         ok &= straight_instr(&instrs[k]);
         k += 1;
     }
     ok
 }
 
-/// First instruction outside the table (`instrs.len()` when none).
-fn first_unclassified(f: &SsaFunction, instrs: &[SsaInstr]) -> usize {
-    let n = instrs.len();
+/// The number of instructions of block `b` that are matched one by one: all, or all but the last
+/// when it is a comparison fused with the block's `Branch` (`fused_ok`).
+fn plain_instrs(f: &SsaFunction, words: &[Option<u64>], b: usize) -> usize {
+    let n = f.blocks[b].instrs.len();
+    if fused_ok(f, words, b) {
+        n - 1
+    } else {
+        n
+    }
+}
+
+/// First of the first `n` instructions outside the table (`n` when none).
+fn first_unclassified(f: &SsaFunction, instrs: &[SsaInstr], n: usize) -> usize {
     let mut bad = n;
     let mut k = 0;
     while k < n {
@@ -2949,13 +3046,19 @@ fn first_unclassified(f: &SsaFunction, instrs: &[SsaInstr]) -> usize {
     bad
 }
 
-/// Block `b` is call-free and leaves by a return, a raise, a forward jump or a forward switch.
+/// Block `b` is call-free and leaves by a return, a raise, a forward jump, a forward switch or a
+/// forward branch on its last comparison (in a function of the table that comparison is with an
+/// immediate, so it calls nothing).
 fn forward_straight_block(f: &SsaFunction, b: usize) -> bool {
-    let ok = all_straight(&f.blocks[b].instrs);
+    let fused = crate::mach_verify::cert::fused_compare(&f.blocks[b]).is_some();
+    let ok = all_straight(&f.blocks[b].instrs, f.blocks[b].instrs.len() - fused as usize);
     let fwd = match &f.blocks[b].term {
         SsaTerm::Return(_) | SsaTerm::Raise { .. } => true,
         SsaTerm::Jump { target, .. } => (target.0 as usize) > b,
         SsaTerm::Switch { cases, default, .. } => switch_forward(cases, default.0 as usize, b),
+        SsaTerm::Branch { then_bb, else_bb, .. } => {
+            fused & (then_bb.0 as usize > b) & (else_bb.0 as usize > b)
+        }
         _ => false,
     };
     ok && fwd
@@ -3050,6 +3153,94 @@ fn key_fits(key: SwitchKey) -> bool {
         Some(w) => w as i32 as i64 as u64 == w,
         None => false,
     }
+}
+
+/// The word of every constant of `f`, by value (`const_word`).
+pub fn const_words(f: &SsaFunction) -> Vec<Option<u64>> {
+    let mut out: Vec<Option<u64>> = Vec::new();
+    out.resize(f.val_types.len(), None);
+    let mut b = 0;
+    while b < f.blocks.len() {
+        block_const_words(f, b, &mut out);
+        b += 1;
+    }
+    out
+}
+
+fn block_const_words(f: &SsaFunction, b: usize, out: &mut [Option<u64>]) {
+    let mut k = 0;
+    while k < f.blocks[b].instrs.len() {
+        if let Some((v, w)) = const_word(f, &f.blocks[b].instrs[k]) {
+            out[v.0 as usize] = Some(w);
+        }
+        k += 1;
+    }
+}
+
+/// Block `b` ends in a comparison and `Branch` that are one template (`Form::CmpBranch`): `=:=` of
+/// a `Term` that is no constant with an immediate of `CmpRI`, the `Bool` result tested by the
+/// `Branch`. A second use of the result needs no check here: every form that could read a `Bool`
+/// (an edge's argument, another block's `Branch`) is outside the table.
+pub fn fused_ok(f: &SsaFunction, words: &[Option<u64>], b: usize) -> bool {
+    match crate::mach_verify::cert::fused_compare(&f.blocks[b]) {
+        Some((c, x, k)) => {
+            f.val_types[c.0 as usize] == ValType::Bool
+                && f.val_types[x.0 as usize] == ValType::Term
+                && f.val_types[k.0 as usize] == ValType::Term
+                && words[x.0 as usize].is_none()
+                && immediate_fits(words[k.0 as usize])
+        }
+        None => false,
+    }
+}
+
+/// `w` is the word of an immediate term that `CmpRI` can name.
+fn immediate_fits(w: Option<u64>) -> bool {
+    match w {
+        Some(w) => crate::mach_verify::cert::is_immediate(w) && w as i32 as i64 as u64 == w,
+        None => false,
+    }
+}
+
+/// The form that ends block `b`: its terminator's, or `CmpBranch` when `fused`.
+fn block_end_form(
+    f: &SsaFunction,
+    atoms: &[alloc::string::String],
+    funcs: &[LowFunction],
+    mctx: &[u64],
+    b: usize,
+    fused: bool,
+) -> Option<Form> {
+    if fused {
+        Some(Form::CmpBranch)
+    } else {
+        classify_term(f, atoms, funcs, mctx, &f.blocks[b].term)
+    }
+}
+
+/// Every value is a `Term` or an `I64`, or the `Bool` result of a fused comparison.
+pub fn value_types_ok(f: &SsaFunction, words: &[Option<u64>]) -> bool {
+    let mut fused: Vec<bool> = Vec::new();
+    fused.resize(f.val_types.len(), false);
+    let mut b = 0;
+    while b < f.blocks.len() {
+        if fused_ok(f, words, b) {
+            if let Some((c, _, _)) = crate::mach_verify::cert::fused_compare(&f.blocks[b]) {
+                fused[c.0 as usize] = true;
+            }
+        }
+        b += 1;
+    }
+    let mut v = 0;
+    let mut ok = true;
+    while v < f.val_types.len() {
+        let t = f.val_types[v];
+        if t != ValType::Term && t != ValType::I64 && !fused[v] {
+            ok = false;
+        }
+        v += 1;
+    }
+    ok
 }
 
 fn all_term(f: &SsaFunction, vs: &[ValId]) -> bool {
@@ -3256,27 +3447,19 @@ pub fn uncovered_reason(
     if f.blocks[0].params.len() > CTX_X_MAX_ARGS {
         return Some("parameters beyond the x registers");
     }
+    let words = const_words(f);
     let mut b = 0;
     let mut bad = f.blocks.len();
     while b < f.blocks.len() {
-        if bad == f.blocks.len() && !block_covered(f, atoms, funcs, mctx, b) {
+        if bad == f.blocks.len() && !block_covered(f, &words, atoms, funcs, mctx, b) {
             bad = b;
         }
         b += 1;
     }
     if bad < f.blocks.len() {
-        return block_uncovered(f, atoms, funcs, mctx, bad);
+        return block_uncovered(f, &words, atoms, funcs, mctx, bad);
     }
-    let mut v = 0;
-    let mut types_ok = true;
-    while v < f.val_types.len() {
-        let t = f.val_types[v];
-        if t != ValType::Term && t != ValType::I64 {
-            types_ok = false;
-        }
-        v += 1;
-    }
-    if types_ok {
+    if value_types_ok(f, &words) {
         None
     } else {
         Some("value type outside Term/I64")
@@ -3285,24 +3468,28 @@ pub fn uncovered_reason(
 
 fn block_covered(
     f: &SsaFunction,
+    words: &[Option<u64>],
     atoms: &[alloc::string::String],
     funcs: &[LowFunction],
     mctx: &[u64],
     b: usize,
 ) -> bool {
-    first_unclassified(f, &f.blocks[b].instrs) == f.blocks[b].instrs.len()
-        && classify_term(f, atoms, funcs, mctx, &f.blocks[b].term).is_some()
+    let n = plain_instrs(f, words, b);
+    let fused = n < f.blocks[b].instrs.len();
+    first_unclassified(f, &f.blocks[b].instrs, n) == n
+        && block_end_form(f, atoms, funcs, mctx, b, fused).is_some()
 }
 
 fn block_uncovered(
     f: &SsaFunction,
+    words: &[Option<u64>],
     atoms: &[alloc::string::String],
     funcs: &[LowFunction],
     mctx: &[u64],
     b: usize,
 ) -> Option<&'static str> {
-    let n = f.blocks[b].instrs.len();
-    let bad = first_unclassified(f, &f.blocks[b].instrs);
+    let n = plain_instrs(f, words, b);
+    let bad = first_unclassified(f, &f.blocks[b].instrs, n);
     if bad < n {
         Some(instr_name(&f.blocks[b].instrs[bad]))
     } else if classify_term(f, atoms, funcs, mctx, &f.blocks[b].term).is_none() {

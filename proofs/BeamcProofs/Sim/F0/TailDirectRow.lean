@@ -21,6 +21,7 @@ import BeamcProofs.Sim.F0.HopRows
 import BeamcProofs.Sim.F0.ConstLit
 import BeamcProofs.Sim.F0.ConsGet
 import BeamcProofs.Sim.F0.Switch
+import BeamcProofs.Sim.F0.CmpBranch
 import Batteries.Tactic.OpenPrivate
 
 open Aeneas Aeneas.Std
@@ -215,6 +216,15 @@ def SwitchRowCert (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : FuncCe
     (da : alloc.vec.Vec ssa.ValId), fc.TermAt pc (.Switch val .Exact cases d da) ∧
     SwitchRowOk arch abi prog g fc pc val cases.val d da.val
 
+/-- **A certified comparison fused with its block's `Branch`** (`cmp_row`, `branch_row`): their SSA
+forms and `CmpRowOk`. -/
+def CmpRowCert (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : FuncCert) (pc : Nat) : Prop :=
+  ∃ (dsts args : alloc.vec.Vec ssa.ValId) (c x k : ssa.ValId) (yes : ssa.BlockId)
+    (ys : alloc.vec.Vec ssa.ValId) (no : ssa.BlockId) (ns : alloc.vec.Vec ssa.ValId),
+    fc.InstrAt pc (.Prim dsts (.Cmp .EqExact) args none) ∧ dsts.val = [c] ∧ args.val = [x, k] ∧
+    fc.TermAt (pc + 1) (.Branch c yes ys no ns) ∧
+    CmpRowOk arch abi prog g fc pc c x k yes ys.val no ns.val
+
 /-! ## The rows with tail calls -/
 
 /-- **Every certified boundary is an F0 row** (`RowCert`) **or, when `tails`, a local tail call**
@@ -225,7 +235,8 @@ def F0RowsT (tails : Prop) (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTab
   ∀ g fc, cert.funcs g = some fc → ∃ rank : Nat → Nat, ∀ pc k, fc.opAt pc = some k →
     RowCert arch abi prog tbl unpack code g fc rank pc ∨
       (tails ∧ TailRowCert arch abi prog tbl p cert g fc pc) ∨ LitRowCert W arch abi prog cert p g fc pc ∨
-      ConsRowCert arch abi prog g fc pc ∨ SwitchRowCert arch abi prog g fc pc
+      ConsRowCert arch abi prog g fc pc ∨ SwitchRowCert arch abi prog g fc pc ∨
+      CmpRowCert arch abi prog g fc pc
 
 /-- **The premises of the hop with tail rows**: `HopCore`, the rows `F0RowsT tails`, and, when
 there are tail rows, the program is the closed-world lowering `programExt p e` (for some imports

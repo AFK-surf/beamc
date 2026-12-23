@@ -12,10 +12,10 @@
 //! mutated in every way listed in `mutants` (deleted, one operand changed, a jump retargeted,
 //! swapped with the next op), one mutation per mutant, and each mutant is checked again. A
 //! mutant the checker still accepts is an escape, unless `equivalent` proves it has the same
-//! behaviour as the original by one of two rules: a `Trap` right after an unconditional
+//! behaviour as the original by one of three rules: a `Trap` right after an unconditional
 //! transfer deleted, or a mutated register move / symbol address (`LeaSym`) / load / store whose straight-line segment,
 //! run symbolically in both, ends with the same stores and the same registers (at `Ret`, the
-//! ones the caller can see), or, failing that, whose whole function, run symbolically on every
+//! ones the caller can see), or, failing that (and for every other mutation), whose whole function, run symbolically on every
 //! path (`same_paths`: moves, `LeaSym`, loads, stores, ALU, branches, frame, the `Yield`, `Raise` and
 //! `CallBifDirect` calls), ends every
 //! path with the same visible registers, memory and trace. A load's value is the address it reads (an unchanged base register
@@ -816,7 +816,8 @@ fn equivalent(f: &PhysMachFunction, g: &PhysMachFunction, j: usize, kind: &str, 
     if g_is_moves(kind) && same_segment(f, g, j, &ri) {
         return Some("same effect (straight-line moves run symbolically)");
     }
-    if g_is_moves(kind) && same_paths(f, g, t, params) {
+    // Whatever was mutated: both functions are run whole, and an op outside the model stops the run.
+    if same_paths(f, g, t, params) {
         return Some("same effect on every path (whole function run symbolically)");
     }
     None
@@ -1388,6 +1389,29 @@ mod tests {
             assert_eq!(equivalent(&f, &deleted(&f, j), j, "delete.MovRR", T, &[]), None, "op {j}");
         }
         assert_eq!(equivalent(&f, &deleted(&f, 3), 3, "delete.MovRR", T, &[]), PATHS);
+    }
+
+    /// A mutation that is not of a move is decided by the whole function: a comparison of another
+    /// register that holds the same value, or a `Ret` that falls through to the same `Ret`.
+    #[test]
+    fn whole_function_paths_decide_other_mutations() {
+        use beamc_core::mach::Cond;
+        let cmp = |a: u8| MachOp::CmpRI { a, imm: 31 };
+        // rax = rdi; if rax == 31 { return rsi } else { return rax }
+        let f = func(vec![
+            mv(0, 7), cmp(0), MachOp::Jcc { cond: Cond::Ne, label: 1 }, mv(0, 6), MachOp::Ret, MachOp::Label(1), MachOp::Ret,
+        ], 1);
+        assert_eq!(equivalent(&f, &replaced(&f, 1, cmp(7)), 1, "CmpRI.a", T, &[]), PATHS);
+        assert_eq!(equivalent(&f, &replaced(&f, 1, cmp(6)), 1, "CmpRI.a", T, &[]), None);
+        assert_eq!(equivalent(&f, &replaced(&f, 1, MachOp::CmpRI { a: 0, imm: 47 }), 1, "CmpRI.imm", T, &[]), None);
+        assert_eq!(equivalent(&f, &deleted(&f, 4), 4, "delete.Ret", T, &[]), PATHS);
+        let eq = MachOp::Jcc { cond: Cond::Eq, label: 1 };
+        assert_eq!(equivalent(&f, &replaced(&f, 2, eq), 2, "Jcc.cond", T, &[]), None);
+        // The `Ret` that is deleted falls into other code.
+        let f = func(vec![
+            cmp(7), MachOp::Jcc { cond: Cond::Ne, label: 1 }, mv(0, 6), MachOp::Ret, MachOp::Label(1), mv(0, 7), MachOp::Ret,
+        ], 1);
+        assert_eq!(equivalent(&f, &deleted(&f, 3), 3, "delete.Ret", T, &[]), None);
     }
 
     /// A load through a term commutes with a store to the context or the frame. Through an address

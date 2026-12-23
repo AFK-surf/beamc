@@ -188,7 +188,8 @@ theorem hopR_kept {tails : Prop} {cert : Cert} {p : ssa.SsaProgram}
     ⟨htails, callee, id, args, fc', hfc', tat, hl, boxed, rok⟩ |
     ⟨dst, lit, liat, lok, -⟩ |
     ⟨dst, list, tail, ciat, cok⟩ |
-    ⟨val, cases, d, da, stat, swok⟩
+    ⟨val, cases, d, da, stat, swok⟩ |
+    ⟨dsts, args, c, x, kv, yes, ys, no, ns, piat, hd, ha, btat, cmpok⟩
   · exact same sok.empty rk
   · exact same sok.empty rk
   · -- `reds_check`
@@ -278,6 +279,14 @@ theorem hopR_kept {tails : Prop} {cert : Cert} {p : ssa.SsaProgram}
     obtain rfl := funcs hops'
     obtain rfl : k = k' := (Option.some.inj (hk'.symm.trans hk)).symm
     obtain ⟨a, imm, hcmp⟩ := chain.first nonempty
+    refine boundaryOp_moves laid preOk (fun ne => ⟨.CmpRI a imm, ?_, .inl ?_⟩)
+    · subst ne; simpa using hcmp
+    · simp [PlainOp]
+  · -- `cmp_branch`
+    obtain ⟨ops', k', pre, key, w, eq, ne', hops', hk', laid, preOk, -, -, -, cmp, -, -⟩ := cmpok.ops
+    obtain rfl := funcs hops'
+    obtain rfl : k = k' := (Option.some.inj (hk'.symm.trans hk)).symm
+    obtain ⟨a, imm, -, -, -, -, hcmp, -⟩ := cmp
     refine boundaryOp_moves laid preOk (fun ne => ⟨.CmpRI a imm, ?_, .inl ?_⟩)
     · subst ne; simpa using hcmp
     · simp [PlainOp]

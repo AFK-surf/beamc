@@ -122,13 +122,16 @@ structure FuncCert.WellFormed (arch : Arch) (prog : Prog) (p : ssa.SsaProgram)
   boundaries : ∀ pc k, fc.opAt pc = some k → fc.RowAt pc
   returnPoints : ∀ pc k, fc.retOpAt pc = some k →
     0 < pc ∧ ∃ ins, fc.InstrAt (pc - 1) ins ∧ IsCall ins = true
-  /-- Completeness: values read at a row have a location there. -/
+  /-- Completeness: values read at a row have a location there. A `Branch` fused with the comparison
+  before it has no boundary (`opAt = none`): its reads and edges are the comparison row's. -/
   usesInstr : ∀ pc ins, fc.InstrAt pc ins → ∀ id ∈ instrOperands ins, (fc.loc pc id).isSome
-  usesTerm : ∀ pc term, fc.TermAt pc term → ∀ id ∈ termUses term, (fc.loc pc id).isSome
+  usesTerm : ∀ pc term, fc.TermAt pc term → (fc.opAt pc).isSome →
+    ∀ id ∈ termUses term, (fc.loc pc id).isSome
   /-- Completeness, backwards along the next row and along edges. -/
   flowInstr : ∀ pc ins, fc.InstrAt pc ins → ∀ id, id ∉ instrDests ins →
     (fc.loc (pc + 1) id).isSome → (fc.loc pc id).isSome
-  flowEdge : ∀ pc term, fc.TermAt pc term → ∀ target args, (target, args) ∈ termEdges term →
+  flowEdge : ∀ pc term, fc.TermAt pc term → (fc.opAt pc).isSome →
+    ∀ target args, (target, args) ∈ termEdges term →
     ∀ blk, fc.fn.blocks.val[target.val]? = some blk → ∀ id, id ∉ blk.params.val →
       (fc.loc (blockPc fc.fn fc.base target.val) id).isSome → (fc.loc pc id).isSome
   /-- Values live across a call have a location across it, and the call has a return point. -/

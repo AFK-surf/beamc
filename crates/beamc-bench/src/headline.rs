@@ -211,7 +211,7 @@ pub fn table_uncovered_all(
     fi: usize,
     match_ctx: &[u64],
 ) -> Vec<&'static str> {
-    use beamc_core::mach_verify::linear::matcher::{classify_instr, classify_term, instr_name, term_name};
+    use beamc_core::mach_verify::linear::matcher::{classify_instr, classify_term, const_words, fused_ok, instr_name, term_name, value_types_ok};
     use beamc_core::ssa::ValType;
     let f = &low.functions[fi].ssa;
     let nargs = beamc_core::abi::CTX_X_MAX_ARGS;
@@ -231,17 +231,19 @@ pub fn table_uncovered_all(
     if f.blocks[0].params.len() > nargs {
         add("parameters beyond the x registers");
     }
-    for blk in &f.blocks {
-        for ins in &blk.instrs {
+    let words = const_words(f);
+    for (b, blk) in f.blocks.iter().enumerate() {
+        let fused = fused_ok(f, &words, b);
+        for ins in &blk.instrs[..blk.instrs.len() - fused as usize] {
             if classify_instr(f, ins).is_none() {
                 add(instr_name(ins));
             }
         }
-        if classify_term(f, &low.atom_table, &low.functions, match_ctx, &blk.term).is_none() {
+        if !fused && classify_term(f, &low.atom_table, &low.functions, match_ctx, &blk.term).is_none() {
             add(term_name(&blk.term));
         }
     }
-    if f.val_types.iter().any(|t| *t != ValType::Term && *t != ValType::I64) {
+    if !value_types_ok(f, &words) {
         add("value type outside Term/I64");
     }
     out

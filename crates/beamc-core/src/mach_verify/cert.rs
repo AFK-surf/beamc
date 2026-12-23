@@ -26,7 +26,7 @@ use crate::abi_names::native_thunk::NativeThunk;
 use crate::lower_rt::LowProgram;
 use crate::mach::{AluOp, Cond, MachOp, PhysMachFunction, RtSym, SymRef, A64_CSR, X86_CSR};
 use crate::ssa::{
-    BlockId, CallConv, LitNode, SsaFunction, SsaInstr, SsaTerm, SwitchCase, SwitchKey, SwitchKind, ValId, ValType,
+    BlockId, CallConv, CmpOp, LitNode, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaTerm, SwitchCase, SwitchKey, SwitchKind, ValId, ValType,
 };
 use crate::Target;
 
@@ -179,6 +179,9 @@ pub fn why_text(why: u16) -> &'static str {
         93 => "switch: not moves then a comparison of the selector",
         94 => "switch: a case's integer key that is not a small one",
         95 => "switch: not the comparison and branch of the next case",
+        96 => "branch: a condition that is not its block's last comparison, or a row with code",
+        97 => "compare and branch: not a comparison of a term with an immediate",
+        98 => "compare and branch: not moves then the comparison of the term with the immediate and its branch",
         _ => "unknown",
     }
 }
@@ -1557,6 +1560,116 @@ fn switch_row(
     arm_row(fx, i, (k, c), p, default.0 as usize, default_args)
 }
 
+/// The comparison that block `blk`'s `Branch` tests: `(c, x, k)` when the block ends in
+/// `Prim { [c], Cmp(EqExact), [x, k] }` and `Branch { c, .. }`.
+pub fn fused_compare(blk: &SsaBlock) -> Option<(ValId, ValId, ValId)> {
+    let n = blk.instrs.len();
+    if n == 0 {
+        return None;
+    }
+    let cond = match &blk.term {
+        SsaTerm::Branch { cond, .. } => *cond,
+        _ => return None,
+    };
+    match exact_compare(&blk.instrs[n - 1]) {
+        Some((c, x, k)) => {
+            if c.0 == cond.0 {
+                Some((c, x, k))
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
+/// `Prim { [c], Cmp(EqExact), [x, k] }`, which has no failure edge.
+fn exact_compare(ins: &SsaInstr) -> Option<(ValId, ValId, ValId)> {
+    match ins {
+        SsaInstr::Prim { dsts, op: PrimOp::Cmp(CmpOp::EqExact), args, fail: None } => {
+            if dsts.len() == 1 && args.len() == 2 {
+                Some((dsts[0], args[0], args[1]))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `w` is the word of an immediate term: exact equality with it is equality of words.
+pub fn is_immediate(w: u64) -> bool {
+    w & crate::abi::TAG_PRIMARY_MASK == crate::abi::TAG_PRIMARY_IMMED
+}
+
+/// `CmpRowOk` (Lean: `Sim/F0/CmpBranch.lean`): the row of a comparison fused with its block's
+/// `Branch`, both source steps in one: a run of moves, the comparison of `x`'s word with the
+/// immediate `k`'s, whose equal side is the `then` edge and whose other side is the `else` edge.
+/// The result `c` has no location, so neither edge can hand it on.
+fn cmp_row(fx: &Fx, i: usize, (c, x, k): (ValId, ValId, ValId), t: &SsaTerm) -> Result<(), u16> {
+    let typed = fx.ty_is(c, ValType::Bool) && fx.ty_is(x, ValType::Term) && fx.ty_is(k, ValType::Term);
+    if !typed || fx.loc(i, c.0).is_some() {
+        return Err(97);
+    }
+    let word = match fx.loc(i, k.0) {
+        Some(VLoc::Imm(w)) => w,
+        _ => return Err(97),
+    };
+    if !is_immediate(word) {
+        return Err(97);
+    }
+    let from = fx.op_at(i) as usize;
+    let p = moves_end(&fx.mf.ops, from);
+    let key = match fx.op(p) {
+        Some(MachOp::CmpRI { a, .. }) => a,
+        _ => return Err(98),
+    };
+    let held = match fx.loc(i, x.0) {
+        Some(l) => fx.msrc(from, p, Src::Reg(key)) == src_of_vloc(l),
+        None => false,
+    };
+    if !(held && is_gpr(key) && fx.moves_ok(from, p)) {
+        return Err(98);
+    }
+    let (eq, ne) = match switch_cmp(fx, p, key, word) {
+        Some(sides) => sides,
+        None => return Err(98),
+    };
+    match t {
+        SsaTerm::Branch { then_bb, then_args, else_bb, else_args, .. } => {
+            arm_row(fx, i, (from, p), eq, then_bb.0 as usize, then_args)?;
+            arm_row(fx, i, (from, p), ne, else_bb.0 as usize, else_args)
+        }
+        _ => Err(96),
+    }
+}
+
+/// Instruction `k` of `blk`, a `Prim`: only the comparison the block's `Branch` tests.
+fn prim_row(fx: &Fx, i: usize, blk: &SsaBlock, k: usize) -> Result<(), u16> {
+    if k + 1 != blk.instrs.len() {
+        return Err(96);
+    }
+    match fused_compare(blk) {
+        Some(cmp) => cmp_row(fx, i, cmp, &blk.term),
+        None => Err(96),
+    }
+}
+
+/// A `Branch`'s own row: the comparison's row before it (`cmp_row`) covers it, so it has no code
+/// and no location.
+fn branch_row(fx: &Fx, i: usize, blk: &SsaBlock) -> Result<(), u16> {
+    let r = match fx.row(i) {
+        Some(r) => r,
+        None => return Err(41),
+    };
+    let bare = r.op_at == NONE && r.ret_op_at == NONE && r.loc.is_empty() && r.loc_across.is_empty();
+    if bare && fused_compare(blk).is_some() {
+        Ok(())
+    } else {
+        Err(96)
+    }
+}
+
 /// `ReturnRowOk` (`Return.lean`).
 fn return_row(fx: &Fx, i: usize, vs: &[ValId]) -> Result<(), u16> {
     if vs.len() != 1 || !fx.ty_is(vs[0], ValType::Term) {
@@ -2565,8 +2678,26 @@ fn cons_off(tail: bool) -> i32 {
     }
 }
 
-/// The row's form (`RowCert`, `TailRowCert`) and the `Cert.WellFormed` fields at the row.
+/// Row `k` of `blk` is its terminator's, a `Branch`.
+fn at_branch(blk: &SsaBlock, k: usize) -> bool {
+    if k != blk.instrs.len() {
+        return false;
+    }
+    matches!(blk.term, SsaTerm::Branch { .. })
+}
+
+/// Row `i`, position `k` of block `b`: a `Branch`'s row has no code, every other row has.
 fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result<(), u16> {
+    let blk = &fx.f.blocks[b];
+    if at_branch(blk, k) {
+        branch_row(fx, i, blk)
+    } else {
+        code_row(fx, prog, b, k, i)
+    }
+}
+
+/// The row's form (`RowCert`, `TailRowCert`) and the `Cert.WellFormed` fields at the row.
+fn code_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result<(), u16> {
     let blk = &fx.f.blocks[b];
     let r = match fx.row(i) {
         Some(r) => r,
@@ -2622,6 +2753,7 @@ fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result
             SsaInstr::ConstLiteral { dst, lit } => lit_row(fx, prog, i, *dst, *lit),
             SsaInstr::ConsHead { dst, list } => cons_row(fx, i, *dst, *list, false),
             SsaInstr::ConsTail { dst, list } => cons_row(fx, i, *dst, *list, true),
+            SsaInstr::Prim { .. } => prim_row(fx, i, blk, k),
             _ => silent_row(fx, i, ins),
         }
     } else {

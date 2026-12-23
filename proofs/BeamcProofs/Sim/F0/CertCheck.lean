@@ -2835,6 +2835,154 @@ theorem switchRow_flow {i : Nat} {val : ssa.ValId} {kind : ssa.SwitchKind}
     exact armRow_flow hs
   · cases h
 
+/-! ## `cmp_branch` -/
+
+/-- `exact_compare`. -/
+def exactCompare : ssa.SsaInstr → Option (ssa.ValId × ssa.ValId × ssa.ValId)
+  | .Prim dsts (.Cmp .EqExact) args none =>
+    match dsts.val, args.val with
+    | [c], [x, k] => some (c, x, k)
+    | _, _ => none
+  | _ => none
+
+/-- `fused_compare`: the comparison that the block's `Branch` tests, its last instruction. -/
+def fusedCompare (blk : ssa.SsaBlock) : Option (ssa.ValId × ssa.ValId × ssa.ValId) :=
+  match blk.term, blk.instrs.val[blk.instrs.val.length - 1]? with
+  | .Branch cond _ _ _ _, some ins =>
+    match exactCompare ins with
+    | some (c, x, k) => if c.val = cond.val then some (c, x, k) else none
+    | none => none
+  | _, _ => none
+
+/-- `cmp_row`. -/
+def cmpRow (fx : Fx) (i : Nat) (c x k : ssa.ValId) (yes : ssa.BlockId) (ys : List ssa.ValId)
+    (no : ssa.BlockId) (ns : List ssa.ValId) : Bool :=
+  fx.tyIs c .Bool && fx.tyIs x .Term && fx.tyIs k .Term && (fx.loc i c).isNone &&
+    match fx.loc i k with
+    | some (.imm w) => decide (w &&& 3#64 = 3#64) &&
+      match fx.ops[movesEnd fx.ops (fx.opAtR i)]? with
+      | some (.CmpRI key _) =>
+        (match fx.loc i x with
+          | some l => decide (fx.msrc (fx.opAtR i) (movesEnd fx.ops (fx.opAtR i)) (.reg key.val) =
+              Src.ofVLoc l)
+          | none => false) &&
+          decide (key.val < 32) && fx.movesOk (fx.opAtR i) (movesEnd fx.ops (fx.opAtR i)) &&
+          (match switchCmp fx.ops fx.labels (movesEnd fx.ops (fx.opAtR i)) key.val w with
+            | some (eq, ne) =>
+              armRow fx i (fx.opAtR i) (movesEnd fx.ops (fx.opAtR i)) eq yes ys &&
+                armRow fx i (fx.opAtR i) (movesEnd fx.ops (fx.opAtR i)) ne no ns
+            | none => false)
+      | _ => false
+    | _ => false
+
+/-- `prim_row`: instruction `k` of `blk`, a `Prim`, is the comparison the block's `Branch` tests. -/
+def primRow (fx : Fx) (i : Nat) (blk : ssa.SsaBlock) (k : Nat) : Bool :=
+  decide (k + 1 = blk.instrs.val.length) &&
+    match fusedCompare blk, blk.term with
+    | some (c, x, k'), .Branch _ yes ys no ns => cmpRow fx i c x k' yes ys.val no ns.val
+    | _, _ => false
+
+/-- `branch_row`: a `Branch`'s own row has no code and no location. -/
+def branchRow (r : RowC) (blk : ssa.SsaBlock) : Bool :=
+  decide (r.opAt = NONE) && decide (r.retOpAt = NONE) && r.loc.isEmpty && r.locAcross.isEmpty &&
+    (fusedCompare blk).isSome
+
+def isBranch : ssa.SsaTerm → Bool
+  | .Branch .. => true
+  | _ => false
+
+theorem exactCompare_some {ins : ssa.SsaInstr} {c x k : ssa.ValId}
+    (h : exactCompare ins = some (c, x, k)) : ∃ dsts args, ins = .Prim dsts (.Cmp .EqExact) args none ∧
+      dsts.val = [c] ∧ args.val = [x, k] := by
+  unfold exactCompare at h
+  split at h
+  · rename_i dsts args
+    split at h
+    · rename_i hd ha
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      exact ⟨dsts, args, rfl, hd, ha⟩
+    · cases h
+  · cases h
+
+theorem fusedCompare_some {blk : ssa.SsaBlock} {c x k : ssa.ValId}
+    (h : fusedCompare blk = some (c, x, k)) : ∃ dsts args yes ys no ns,
+      blk.instrs.val[blk.instrs.val.length - 1]? = some (.Prim dsts (.Cmp .EqExact) args none) ∧
+      dsts.val = [c] ∧ args.val = [x, k] ∧ blk.term = .Branch c yes ys no ns := by
+  unfold fusedCompare at h
+  split at h
+  · rename_i cond yes ys no ns ins ht hi
+    split at h
+    · rename_i c' x' k' he
+      split at h
+      · rename_i hc
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl, rfl⟩ := h
+        obtain rfl : c' = cond := UScalar.eq_of_val_eq hc
+        obtain ⟨dsts, args, rfl, hd, ha⟩ := exactCompare_some he
+        exact ⟨dsts, args, yes, ys, no, ns, hi, hd, ha, ht⟩
+      · cases h
+    · cases h
+  · cases h
+
+/-- `cmp_row` accepting, with a `Branch` row that has no boundary, is `CmpRowOk`. -/
+theorem cmpRowOk_of (fits : Fits fx prog g) {i : Nat} {c x k : ssa.ValId} {yes no : ssa.BlockId}
+    {ys ns : List ssa.ValId} (hk : fx.opAtR i ≠ NONE) (bare : fx.opAtR (i + 1) = NONE)
+    (h : cmpRow fx i c x k yes ys no ns = true) :
+    CmpRowOk fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) (base + i) c x k
+      yes ys no ns := by
+  simp only [cmpRow, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨tc, tx⟩, tk⟩, hnone⟩, h⟩ := h
+  split at h
+  · rename_i w hw
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨himm, h⟩ := h
+    split at h
+    · rename_i key imm hcmp
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨hheld, gpr⟩, hmo⟩, h⟩ := h
+      split at h
+      · rename_i eq ne hsw
+        simp only [Bool.and_eq_true] at h
+        obtain ⟨hl, mok⟩ := movesOk_of fits.frame fits.save hmo
+        have hkm := le_movesEnd fx.ops (fx.opAtR i)
+        refine ⟨tyIs_of tc, tyIs_of tx, tyIs_of tk, ?_, ?_, fx.ops, fx.opAtR i,
+          seg fx.ops (fx.opAtR i) (movesEnd fx.ops (fx.opAtR i)), key.val, w, eq, ne,
+          fits.hops, opAt_cert hk, seg_laid, mok, ?_, ?_, himm, ?_, armOk_of fits h.1,
+          armOk_of fits h.2⟩
+        · rw [loc_cert]; simpa using hnone
+        · rw [Nat.add_assoc, opAt_cert', bare]; simp [opt]
+        · split at hheld
+          · rename_i l hloc
+            simp only [decide_eq_true_eq] at hheld
+            exact ⟨l, by rw [loc_cert]; exact hloc, hheld⟩
+          · cases hheld
+        · rw [loc_cert]; exact hw
+        · rw [seg_length hkm hl, show fx.opAtR i + (movesEnd fx.ops (fx.opAtR i) - fx.opAtR i) =
+            movesEnd fx.ops (fx.opAtR i) by omega]
+          exact cmpAt_of fits.labels gpr hsw
+      · cases h
+    · cases h
+  · cases h
+
+theorem cmpRow_locs {i : Nat} {c x k : ssa.ValId} {yes no : ssa.BlockId} {ys ns : List ssa.ValId}
+    (h : cmpRow fx i c x k yes ys no ns = true) :
+    (fx.loc i x).isSome ∧ (fx.loc i k).isSome := by
+  simp only [cmpRow, Bool.and_eq_true] at h
+  obtain ⟨-, h⟩ := h
+  split at h
+  · rename_i w hw
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨-, h⟩ := h
+    split at h
+    · simp only [Bool.and_eq_true] at h
+      obtain ⟨⟨⟨hx, -⟩, -⟩, -⟩ := h
+      split at hx
+      · rename_i l hl; simp [hl, hw]
+      · cases hx
+    · cases h
+  · cases h
+
 /-- `all_located`. -/
 def allLocated (fx : Fx) (i : Nat) (vs : List ssa.ValId) : Bool := vs.all (fun v => (fx.loc i v).isSome)
 
@@ -2853,6 +3001,7 @@ def usesTermOk (fx : Fx) (i : Nat) : ssa.SsaTerm → Bool
 def checkRow (fx : Fx) (atoms : List String) (fns : List ssa.SsaFunction) (b k i : Nat) : Bool :=
   match fx.f.blocks.val[b]?, fx.row i with
   | some blk, some r =>
+    if k = blk.instrs.val.length ∧ isBranch blk.term = true then branchRow r blk else
     rowShape fx r &&
       match blk.instrs.val[k]? with
       | some ins =>
@@ -2864,6 +3013,7 @@ def checkRow (fx : Fx) (atoms : List String) (fns : List ssa.SsaFunction) (b k i
             | ssa.SsaInstr.ConstLiteral dst lit => litRow fx i dst lit.val
             | ssa.SsaInstr.ConsHead dst list => consRow fx i dst list false
             | ssa.SsaInstr.ConsTail dst list => consRow fx i dst list true
+            | ssa.SsaInstr.Prim _ _ _ _ => primRow fx i blk k
             | _ => silentRow fx i ins)
       | none =>
         usesTermOk fx i blk.term &&
@@ -2971,12 +3121,6 @@ theorem exceptionClass_of {tag : U64} (h : 1 ≤ tag.val ∧ tag.val ≤ 3) :
 theorem rankFn_at (i : Nat) : rankFn fx base (base + i) = fx.rank i := by
   simp [rankFn]
 
-theorem opAtR_of_row {i : Nat} {r : RowC} (hr : fx.row i = some r) (hs : rowShape fx r = true) :
-    fx.opAtR i ≠ NONE := by
-  simp only [rowShape, Bool.and_eq_true, decide_eq_true_eq] at hs
-  simp only [Fx.opAtR, hr]
-  exact hs.1.1.1.1
-
 /-- **A checked row is an F0 row** (`RowCert`) **or the local part of a tail call**. -/
 theorem checkRow_sound {W : Type} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
@@ -2984,7 +3128,9 @@ theorem checkRow_sound {W : Type} {thunkOf : Nat → Option ThunkKind}
     (fits : Fits fx prog g) (pf : ProgFits atoms prog thunkOf unpack) (ff : FuncsFit fns thunkOf)
     (hexp : ∀ m f n, F0Builtin (prog.atomName m) (prog.atomName f) n → code.exports m f n = .builtin)
     {b k : Nat} {blk : ssa.SsaBlock} (hb : fx.f.blocks.val[b]? = some blk)
-    (hk : k ≤ blk.instrs.val.length) (h : checkRow fx atoms fns b k (blockPc fx.f 0 b + k) = true) :
+    (hk : k ≤ blk.instrs.val.length) (ho : fx.opAtR (blockPc fx.f 0 b + k) ≠ NONE)
+    (bare : isBranch blk.term = true → fx.opAtR (blockPc fx.f 0 b + blk.instrs.val.length) = NONE)
+    (h : checkRow fx atoms fns b k (blockPc fx.f 0 b + k) = true) :
     RowCert fx.arch abiReal prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) unpack code g
         (toFuncCert fx.f modAtom base entry fx.rows) (rankFn fx base) (blockPc fx.f base b + k) ∨
       LocalTail fx fns prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) g
@@ -2994,17 +3140,26 @@ theorem checkRow_sound {W : Type} {thunkOf : Nat → Option ThunkKind}
       ConsRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows)
         (blockPc fx.f base b + k) ∨
       SwitchRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows)
+        (blockPc fx.f base b + k) ∨
+      CmpRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows)
         (blockPc fx.f base b + k) := by
   have hpc : blockPc fx.f base b + k = base + (blockPc fx.f 0 b + k) := by
     rw [blockPc_add]; omega
-  generalize hi : blockPc fx.f 0 b + k = i at h hpc
+  have bare' : isBranch blk.term = true → k + 1 = blk.instrs.val.length →
+      fx.opAtR (blockPc fx.f 0 b + k + 1) = NONE := fun hb' hk' => by
+    rw [Nat.add_assoc, hk']; exact bare hb'
+  generalize hi : blockPc fx.f 0 b + k = i at h hpc ho bare'
   rw [hpc]
   cases hr : fx.row i with
   | none => simp [checkRow, hb, hr] at h
   | some r =>
-    simp only [checkRow, hb, hr, Bool.and_eq_true] at h
-    obtain ⟨hs, h⟩ := h
-    have hk0 := opAtR_of_row hr hs
+    simp only [checkRow, hb, hr] at h
+    split at h
+    · simp only [branchRow, Bool.and_eq_true, decide_eq_true_eq] at h
+      exact absurd (by simp only [Fx.opAtR, hr]; exact h.1.1.1.1) ho
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨-, h⟩ := h
+    have hk0 := ho
     cases hins : blk.instrs.val[k]? with
     | some ins =>
       rw [hins] at h
@@ -3029,6 +3184,22 @@ theorem checkRow_sound {W : Type} {thunkOf : Nat → Option ThunkKind}
       · rename_i dst list
         exact .inr (.inr (.inr (.inl ⟨dst, list, true, instrAt,
           consRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits hk0 h⟩)))
+      · simp only [primRow, Bool.and_eq_true, decide_eq_true_eq] at h
+        obtain ⟨hlast, h⟩ := h
+        split at h
+        · rename_i c x k' cond yes ys no ns hfc hterm
+          obtain ⟨dsts, args, yes', ys', no', ns', hi', hd, ha, ht⟩ := fusedCompare_some hfc
+          rw [hterm] at ht; cases ht
+          rw [show blk.instrs.val.length - 1 = k by omega, hins] at hi'
+          cases hi'
+          have termAt : (toFuncCert fx.f modAtom base entry fx.rows).TermAt (base + i + 1)
+              (.Branch c yes ys no ns) :=
+            ⟨b, blk, hb, hterm, by
+              show base + i + 1 = blockPc fx.f base b + _; rw [blockPc_add]; omega⟩
+          exact .inr (.inr (.inr (.inr (.inr ⟨_, _, c, x, k', yes, ys, no, ns, instrAt, hd, ha,
+            termAt, cmpRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits hk0
+              (bare' (by rw [hterm]; rfl) hlast) h⟩))))
+        · cases h
       · obtain ⟨sok, rank, typed⟩ := silentRowOk_of (modAtom := modAtom) (base := base) (entry := entry) h
         have rank' : rankFn fx base (base + i + 1) < rankFn fx base (base + i) := by
           rw [show base + i + 1 = base + (i + 1) by omega, rankFn_at, rankFn_at]; exact rank
@@ -3103,7 +3274,7 @@ theorem checkRow_sound {W : Type} {thunkOf : Nat → Option ThunkKind}
       · rename_i v kind cases d da ht
         obtain ⟨rfl, sok⟩ := switchRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits
           hk0 h
-        exact .inr (.inr (.inr (.inr ⟨v, cases, d, da, termAt _ ht, sok⟩)))
+        exact .inr (.inr (.inr (.inr (.inl ⟨v, cases, d, da, termAt _ ht, sok⟩))))
       · cases h
 
 /-! ### The function: `Cert.WellFormed` -/
@@ -3121,15 +3292,26 @@ theorem row_of_bind {α : Type} {pc : Nat} {F : RowC → Option α} {x : α}
       exact ⟨pc - base, r, by omega, hr, h⟩
   · cases h
 
-/-- `check_row` passed: its row exists and has the shape. -/
+/-- `check_row` passed: its row exists, has no return point, nothing across and good locations; it
+is a boundary, or the row of a `Branch` (fused with the comparison before it). -/
 theorem checkRow_shape {atoms : List String} {fns : List ssa.SsaFunction} {b k i : Nat}
     (h : checkRow fx atoms fns b k i = true) : ∃ blk r, fx.f.blocks.val[b]? = some blk ∧
-      fx.row i = some r ∧ rowShape fx r = true := by
+      fx.row i = some r ∧ r.retOpAt = NONE ∧ r.locAcross = [] ∧
+      (∀ j < r.loc.length, rowLocOk fx r.loc j = true) ∧
+      (r.opAt ≠ NONE ∨ (r.opAt = NONE ∧ k = blk.instrs.val.length ∧ isBranch blk.term = true)) := by
   unfold checkRow at h
   split at h
   · rename_i blk r hb hr
-    simp only [Bool.and_eq_true] at h
-    exact ⟨blk, r, hb, hr, h.1⟩
+    split at h
+    · rename_i hbr
+      simp only [branchRow, Bool.and_eq_true, decide_eq_true_eq, List.isEmpty_iff] at h
+      obtain ⟨⟨⟨⟨ho, hret⟩, hloc⟩, hacr⟩, -⟩ := h
+      exact ⟨blk, r, hb, hr, hret, hacr, by simp [hloc], .inr ⟨ho, hbr⟩⟩
+    · simp only [Bool.and_eq_true] at h
+      obtain ⟨hs, -⟩ := h
+      simp only [rowShape, Bool.and_eq_true, decide_eq_true_eq, List.isEmpty_iff, List.all_eq_true,
+        List.mem_range] at hs
+      exact ⟨blk, r, hb, hr, hs.1.1.2, hs.1.2, hs.2, .inl hs.1.1.1.1⟩
   · cases h
 
 theorem consRow_loc {i : Nat} {dst list : ssa.ValId} {tail : Bool}
@@ -3151,11 +3333,15 @@ theorem checkRow_instr {atoms : List String} {fns : List ssa.SsaFunction} {b k i
     (∃ r2, fx.row (i + 1) = some r2 ∧ flowInstrOk fx i ins r2 = true) ∧
       ((∃ c, ins = .RedsCheck c) ∨ (∃ d l, ins = .ConstLiteral d l) ∨
         (∃ d l, (ins = .ConsHead d l ∨ ins = .ConsTail d l) ∧ (fx.loc i l).isSome) ∨
+        (∃ d args, ins = .Prim d (.Cmp .EqExact) args none ∧ ∀ id ∈ args.val, (fx.loc i id).isSome) ∨
         (isLine ins || (constDst ins).isSome) = true) := by
   cases hr : fx.row i with
   | none => simp [checkRow, hb, hr] at h
   | some r =>
-    simp only [checkRow, hb, hr, hins, Bool.and_eq_true] at h
+    have hlt := lt_of_get?_some hins
+    simp only [checkRow, hb, hr] at h
+    rw [if_neg (fun hx => by omega)] at h
+    simp only [hins, Bool.and_eq_true] at h
     obtain ⟨-, h2, h3⟩ := h
     refine ⟨?_, ?_⟩
     · split at h2
@@ -3166,7 +3352,23 @@ theorem checkRow_instr {atoms : List String} {fns : List ssa.SsaFunction} {b k i
       · rename_i d l; exact .inr (.inl ⟨d, l, rfl⟩)
       · rename_i d l; exact .inr (.inr (.inl ⟨d, l, .inl rfl, consRow_loc h3⟩))
       · rename_i d l; exact .inr (.inr (.inl ⟨d, l, .inr rfl, consRow_loc h3⟩))
-      · simp only [silentRow, Bool.and_eq_true] at h3; exact .inr (.inr (.inr h3.1.1.1.1))
+      · simp only [primRow, Bool.and_eq_true, decide_eq_true_eq] at h3
+        obtain ⟨hlast, h3⟩ := h3
+        split at h3
+        · rename_i c x k' cond yes ys no ns hfc hterm
+          obtain ⟨dsts, args, -, -, -, -, hi', -, ha, -⟩ := fusedCompare_some hfc
+          rw [show blk.instrs.val.length - 1 = k by omega, hins] at hi'
+          cases hi'
+          obtain ⟨lx, lk⟩ := cmpRow_locs h3
+          refine .inr (.inr (.inr (.inl ⟨_, _, rfl, fun id hid => ?_⟩)))
+          rw [ha] at hid
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hid
+          rcases hid with rfl | rfl
+          · exact lx
+          · exact lk
+        · cases h3
+      · simp only [silentRow, Bool.and_eq_true] at h3
+        exact .inr (.inr (.inr (.inr h3.1.1.1.1)))
 
 /-- The terminators `check_row` accepts. -/
 def termAccepted : ssa.SsaTerm → Bool
@@ -3176,7 +3378,8 @@ def termAccepted : ssa.SsaTerm → Bool
 /-- `check_row` at a terminator: the uses, the form, and the flow check of every edge. -/
 theorem checkRow_term {atoms : List String} {fns : List ssa.SsaFunction} {b k i : Nat}
     {blk : ssa.SsaBlock} (hb : fx.f.blocks.val[b]? = some blk)
-    (hins : blk.instrs.val[k]? = none) (h : checkRow fx atoms fns b k i = true) :
+    (hins : blk.instrs.val[k]? = none) (ho : fx.opAtR i ≠ NONE)
+    (h : checkRow fx atoms fns b k i = true) :
     usesTermOk fx i blk.term = true ∧ termAccepted blk.term = true ∧
       ∀ target args, (target, args) ∈ termEdges blk.term → ∃ tblk tr0 tr,
         fx.f.blocks.val[target.val]? = some tblk ∧ fx.blockRow[target.val]? = some tr0 ∧
@@ -3184,7 +3387,11 @@ theorem checkRow_term {atoms : List String} {fns : List ssa.SsaFunction} {b k i 
   cases hr : fx.row i with
   | none => simp [checkRow, hb, hr] at h
   | some r =>
-    simp only [checkRow, hb, hr, hins, Bool.and_eq_true] at h
+    simp only [checkRow, hb, hr] at h
+    split at h
+    · simp only [branchRow, Bool.and_eq_true, decide_eq_true_eq] at h
+      exact absurd (by simp only [Fx.opAtR, hr]; exact h.1.1.1.1) ho
+    simp only [hins, Bool.and_eq_true] at h
     obtain ⟨-, hu, h⟩ := h
     refine ⟨hu, ?_, ?_⟩
     · cases ht : blk.term <;> simp only [ht] at h ⊢ <;> first | rfl | simp at h
@@ -3241,11 +3448,12 @@ theorem checkFunc_wf {atoms : List String} {fns : List ssa.SsaFunction} (fits : 
     (∀ pc k, fc.opAt pc = some k → fc.RowAt pc) ∧
     (∀ pc k, fc.retOpAt pc ≠ some k) ∧
     (∀ pc ins, fc.InstrAt pc ins → ∀ id ∈ instrOperands ins, (fc.loc pc id).isSome) ∧
-    (∀ pc term, fc.TermAt pc term → ∀ id ∈ termUses term, (fc.loc pc id).isSome) ∧
+    (∀ pc term, fc.TermAt pc term → (fc.opAt pc).isSome →
+      ∀ id ∈ termUses term, (fc.loc pc id).isSome) ∧
     (∀ pc ins, fc.InstrAt pc ins → ∀ id, id ∉ instrDests ins →
       (fc.loc (pc + 1) id).isSome → (fc.loc pc id).isSome) ∧
-    (∀ pc term, fc.TermAt pc term → ∀ target args, (target, args) ∈ termEdges term →
-      ∀ blk, fc.fn.blocks.val[target.val]? = some blk → ∀ id, id ∉ blk.params.val →
+    (∀ pc term, fc.TermAt pc term → (fc.opAt pc).isSome →
+      ∀ target args, (target, args) ∈ termEdges term → ∀ blk, fc.fn.blocks.val[target.val]? = some blk → ∀ id, id ∉ blk.params.val →
         (fc.loc (blockPc fc.fn fc.base target.val) id).isSome → (fc.loc pc id).isSome) ∧
     (∀ pc ins, fc.InstrAt pc ins → IsCall ins = false) ∧
     (∀ pc id l, fc.loc pc id = some l → LocOk fx.arch prog g l) ∧
@@ -3282,10 +3490,13 @@ theorem checkFunc_wf {atoms : List String} {fns : List ssa.SsaFunction} (fits : 
     intro pc k hk
     obtain ⟨i, r, -, hr, hx⟩ := row_of_bind (fx := fx) (base := base) hk
     obtain ⟨b, blk, k', -, -, -, hc⟩ := all_rows fits h hr
-    obtain ⟨blk', r', -, hr', hs⟩ := checkRow_shape hc
+    obtain ⟨blk', r', -, hr', hret, -⟩ := checkRow_shape hc
     rw [hr] at hr'; cases hr'
-    simp only [rowShape, Bool.and_eq_true, decide_eq_true_eq] at hs
-    simp [opt, hs.1.1.2] at hx
+    simp [opt, hret] at hx
+  have boundary : ∀ i, (fc.opAt (base + i)).isSome → fx.opAtR i ≠ NONE := by
+    intro i hi he
+    rw [opAt_cert', he] at hi
+    simp [opt] at hi
   have locRow : ∀ i id, (fc.loc (base + i) id) = fx.loc i id := fun i id => loc_cert
   refine ⟨?bnd, noRet, ?usesI, ?usesT, ?flowI, ?flowE, ?call, ?locs, ?across, ?par, ?ff⟩
   · intro pc k hk
@@ -3305,17 +3516,20 @@ theorem checkFunc_wf {atoms : List String} {fns : List ssa.SsaFunction} (fits : 
   · intro pc ins hat id hid
     obtain ⟨b, blk, k, hb, hins, hpcI, hc⟩ := atInstr pc ins hat
     obtain ⟨-, hform⟩ := checkRow_instr hb hins hc
-    rcases hform with ⟨c, rfl⟩ | ⟨d, l, rfl⟩ | ⟨d, l, hcons, hloc⟩ | hf
+    rcases hform with ⟨c, rfl⟩ | ⟨d, l, rfl⟩ | ⟨d, l, hcons, hloc⟩ | ⟨d, args, rfl, hloc⟩ | hf
     · simp [instrOperands] at hid
     · simp [instrOperands] at hid
     · show ((toFuncCert fx.f modAtom base entry fx.rows).loc pc id).isSome
       rw [hpcI, loc_cert]
       rcases hcons with rfl | rfl <;> simp [instrOperands] at hid <;> (subst hid; exact hloc)
+    · show ((toFuncCert fx.f modAtom base entry fx.rows).loc pc id).isSome
+      rw [hpcI, loc_cert]
+      exact hloc id (by simpa [instrOperands] using hid)
     · rcases silent_forms hf with ⟨n, rfl⟩ | ⟨d, n, rfl⟩ | ⟨d, a, rfl⟩ | ⟨d, rfl⟩ <;>
         simp [instrOperands] at hid
-  · intro pc term hat id hid
+  · intro pc term hat ho id hid
     obtain ⟨b, blk, hb, rfl, hnone, rfl, hc⟩ := atTerm pc term hat
-    obtain ⟨hu, hacc, -⟩ := checkRow_term hb hnone hc
+    obtain ⟨hu, hacc, -⟩ := checkRow_term hb hnone (boundary _ ho) hc
     rw [locRow]
     cases ht : blk.term with
     | Switch v kind cases d da =>
@@ -3349,9 +3563,9 @@ theorem checkFunc_wf {atoms : List String} {fns : List ssa.SsaFunction} (fits : 
         exact absurd (rowDst_dests hdst) hnd
       · cases hd
     · exact hs
-  · intro pc term hat target args hedge tblk htb id hnp hloc
+  · intro pc term hat ho target args hedge tblk htb id hnp hloc
     obtain ⟨b, blk, hb, rfl, hnone, rfl, hc⟩ := atTerm pc term hat
-    obtain ⟨-, -, hedges⟩ := checkRow_term hb hnone hc
+    obtain ⟨-, -, hedges⟩ := checkRow_term hb hnone (boundary _ ho) hc
     obtain ⟨tblk', tr0, tr, htb', htr0, htr, hflow⟩ := hedges _ _ hedge
     have : tblk' = tblk := by
       have := htb'.symm.trans htb; exact Option.some.inj this
@@ -3379,29 +3593,28 @@ theorem checkFunc_wf {atoms : List String} {fns : List ssa.SsaFunction} (fits : 
   · intro pc ins hat
     obtain ⟨b, blk, k, hb, hins, -, hc⟩ := atInstr pc ins hat
     obtain ⟨-, hform⟩ := checkRow_instr hb hins hc
-    rcases hform with ⟨c, rfl⟩ | ⟨d, l, rfl⟩ | ⟨d, l, hcons, -⟩ | hf
+    rcases hform with ⟨c, rfl⟩ | ⟨d, l, rfl⟩ | ⟨d, l, hcons, -⟩ | ⟨d, args, rfl, -⟩ | hf
     · rfl
     · rfl
     · rcases hcons with rfl | rfl <;> rfl
+    · rfl
     · rcases silent_forms hf with ⟨n, rfl⟩ | ⟨d, n, rfl⟩ | ⟨d, a, rfl⟩ | ⟨d, rfl⟩ <;> rfl
   · intro pc id l hl
     obtain ⟨i, r, -, hr, hx⟩ := row_of_bind (fx := fx) (base := base) hl
     obtain ⟨b, blk, k', -, -, -, hc⟩ := all_rows fits h hr
-    obtain ⟨blk', r', -, hr', hs⟩ := checkRow_shape hc
+    obtain ⟨blk', r', -, hr', -, -, hs, -⟩ := checkRow_shape hc
     rw [hr] at hr'; cases hr'
-    simp only [rowShape, Bool.and_eq_true, List.all_eq_true, List.mem_range] at hs
     obtain ⟨e, he, -, rfl⟩ := findLoc_mem hx
     obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp he
-    have := hs.2 j (lt_of_get?_some hj)
+    have := hs j (lt_of_get?_some hj)
     simp only [rowLocOk, hj, Bool.and_eq_true] at this
     exact locOk_of fits this.1
   · intro pc id l hl
     obtain ⟨i, r, -, hr, hx⟩ := row_of_bind (fx := fx) (base := base) hl
     obtain ⟨b, blk, k', -, -, -, hc⟩ := all_rows fits h hr
-    obtain ⟨blk', r', -, hr', hs⟩ := checkRow_shape hc
+    obtain ⟨blk', r', -, hr', -, hs, -⟩ := checkRow_shape hc
     rw [hr] at hr'; cases hr'
-    simp only [rowShape, Bool.and_eq_true, List.isEmpty_iff] at hs
-    rw [hs.1.2] at hx
+    rw [hs] at hx
     simp [findLoc] at hx
   · rw [fits.frame]; exact hpar
   · have hs := fits.save
@@ -3426,13 +3639,16 @@ structure Placed (prog : Prog) (p : ssa.SsaProgram)
     (code.blocks fc.modAtom)[pc]? = some blk ∧
       termBlockExt fc.fn fc.base fc.entry term (programLink p funIndex) pc = some blk
 
-/-- **Every row is a certified boundary** (`CERT-TERM-COVER`, lead 12-17 03:11): `check_row`
-checks every row of every block, the terminator row (`blockPc + instrs.length`) included
-(`check_block`'s `k ≤ n`), and rejects one with `op_at = NONE` (`rowShape`, Rust why 42). -/
+/-- **Every row is a certified boundary, or a `Branch`'s** (`CERT-TERM-COVER`, lead 12-17 03:11):
+`check_row` checks every row of every block, the terminator row (`blockPc + instrs.length`) included
+(`check_block`'s `k ≤ n`), and rejects one with `op_at = NONE` (`rowShape`, Rust why 42) unless it is
+the row of a `Branch` fused with the comparison before it (`branch_row`), whose row covers both. -/
 theorem checkFunc_cover {atoms : List String} {fns : List ssa.SsaFunction} (fits : Fits fx prog g)
     (h : checkFunc fx atoms fns = true) :
     ∀ pc, (toFuncCert fx.f modAtom base entry fx.rows).RowAt pc →
-      ((toFuncCert fx.f modAtom base entry fx.rows).opAt pc).isSome := by
+      ((toFuncCert fx.f modAtom base entry fx.rows).opAt pc).isSome ∨
+        ∃ c yes ys no ns, (toFuncCert fx.f modAtom base entry fx.rows).TermAt pc
+          (.Branch c yes ys no ns) := by
   intro pc hrow
   have hall : (List.range fx.f.blocks.val.length).all (checkBlock fx atoms fns) = true := by
     simp only [checkFunc, Bool.and_eq_true] at h; exact h.1.2
@@ -3444,12 +3660,45 @@ theorem checkFunc_cover {atoms : List String} {fns : List ssa.SsaFunction} (fits
     · refine ⟨b, blk, _, hb, le_refl _, ?_⟩
       rw [hpc]; show blockPc fx.f base b + _ = _; rw [blockPc_add]; omega
   have hc := checked_at fits hall hb hk
-  obtain ⟨-, r, -, hr, hs⟩ := checkRow_shape hc
-  simp only [rowShape, Bool.and_eq_true, decide_eq_true_eq] at hs
-  simp only [Fx.row] at hr
+  obtain ⟨blk', r, hb', hr, -, -, -, hs⟩ := checkRow_shape hc
+  rw [hb] at hb'; cases hb'
   subst hpc
-  simp only [toFuncCert, Nat.le_add_right, if_true, Nat.add_sub_cancel_left, hr, Option.bind_some]
-  simp [opt, hs.1.1.1.1]
+  rcases hs with hs | ⟨-, rfl, hbr⟩
+  · left
+    simp only [Fx.row] at hr
+    simp only [toFuncCert, Nat.le_add_right, if_true, Nat.add_sub_cancel_left, hr, Option.bind_some]
+    simp [opt, hs]
+  · right
+    cases ht : blk.term with
+    | Branch c yes ys no ns =>
+      exact ⟨c, yes, ys, no, ns, b, blk, hb, ht, by
+        show _ = blockPc fx.f base b + _; rw [blockPc_add fx.f base b]; omega⟩
+    | _ => rw [ht] at hbr; cases hbr
+
+/-- A `Branch`'s row has no boundary. -/
+theorem checkFunc_bare {atoms : List String} {fns : List ssa.SsaFunction} (fits : Fits fx prog g)
+    (h : checkFunc fx atoms fns = true) {b : Nat} {blk : ssa.SsaBlock}
+    (hb : fx.f.blocks.val[b]? = some blk) (hbr : isBranch blk.term = true) :
+    fx.opAtR (blockPc fx.f 0 b + blk.instrs.val.length) = NONE := by
+  have hall : (List.range fx.f.blocks.val.length).all (checkBlock fx atoms fns) = true := by
+    simp only [checkFunc, Bool.and_eq_true] at h; exact h.1.2
+  have hc := checked_at fits hall hb (le_refl _)
+  unfold checkRow at hc
+  split at hc
+  · rename_i blk' r hb' hr
+    rw [hb] at hb'; cases hb'
+    rw [if_pos ⟨rfl, hbr⟩] at hc
+    simp only [branchRow, Bool.and_eq_true, decide_eq_true_eq] at hc
+    simp only [Fx.opAtR, hr]; exact hc.1.1.1.1
+  · cases hc
+
+/-- `opAt` at a row is its boundary. -/
+theorem opAtR_of_opAt {i k : Nat}
+    (h : (toFuncCert fx.f modAtom base entry fx.rows).opAt (base + i) = some k) :
+    fx.opAtR i ≠ NONE := by
+  intro he
+  rw [opAt_cert', he] at h
+  simp [opt] at h
 
 /-- **`check_func_cert` is sound** (mirror layer): a function the mirror accepts has a well-formed
 certificate, its entry template, and every certified boundary is an F0 row (`RowCert`) or the
@@ -3473,7 +3722,8 @@ theorem checkFunc_sound {W : Type}
             (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
           LitRowShape fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
           ConsRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
-          SwitchRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc := by
+          SwitchRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
+          CmpRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc := by
   obtain ⟨bnd, noRet, usesI, usesT, flowI, flowE, noCall, locs, noAcross, par, -⟩ :=
     checkFunc_wf (modAtom := modAtom) (base := base) (entry := entry) fits h
   have hent : entryCert fx = true := by
@@ -3494,7 +3744,8 @@ theorem checkFunc_sound {W : Type}
     obtain ⟨i, r, rfl, hr, -⟩ := row_of_bind (fx := fx) (base := base) hk
     obtain ⟨b, blk, k', hb, hk', rfl, hc⟩ := all_rows fits h hr
     have := checkRow_sound (W := W) (thunkOf := thunkOf) (exportOf := exportOf) (modAtom := modAtom)
-      (base := base) (entry := entry) fits pf ff hexp hb hk' hc
+      (base := base) (entry := entry) fits pf ff hexp hb hk' (opAtR_of_opAt hk)
+      (fun hbr => checkFunc_bare fits h hb hbr) hc
     rwa [blockPc_add fx.f base b, Nat.add_assoc] at this
 
 /-- **`check_func_cert` is sound, without placement** (mirror layer): every certified boundary is
@@ -3515,7 +3766,8 @@ theorem checkFunc_sound_local {W : Type} {thunkOf : Nat → Option ThunkKind}
             (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
           LitRowShape fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
           ConsRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
-          SwitchRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc) ∧
+          SwitchRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
+          CmpRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc) ∧
       EntryCert fx.arch abiReal prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) g
         (toFuncCert fx.f modAtom base entry fx.rows) := by
   have hent : entryCert fx = true := by
@@ -3524,7 +3776,8 @@ theorem checkFunc_sound_local {W : Type} {thunkOf : Nat → Option ThunkKind}
   obtain ⟨i, r, rfl, hr, -⟩ := row_of_bind (fx := fx) (base := base) hk
   obtain ⟨b, blk, k', hb, hk', rfl, hc⟩ := all_rows fits h hr
   have := checkRow_sound (W := W) (thunkOf := thunkOf) (exportOf := exportOf) (modAtom := modAtom)
-    (base := base) (entry := entry) fits pf ff hexp hb hk' hc
+    (base := base) (entry := entry) fits pf ff hexp hb hk' (opAtR_of_opAt hk)
+      (fun hbr => checkFunc_bare fits h hb hbr) hc
   rwa [blockPc_add fx.f base b, Nat.add_assoc] at this
 
 end

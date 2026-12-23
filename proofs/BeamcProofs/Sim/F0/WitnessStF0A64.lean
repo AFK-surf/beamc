@@ -505,7 +505,7 @@ theorem wfA : fcA.WellFormed Arch.a64 (progS er) pS none codeS 0 where
   returnPoints pc k h := by simp [fcA] at h
   usesInstr pc ins h id hid := by
     rcases rowsA_cases.1 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [instrOperands] at hid
-  usesTerm pc term h id hid := by
+  usesTerm pc term h _ id hid := by
     rcases rowsA_cases.2 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · simp [termUses] at hid
     · simp [termUses] at hid
@@ -518,7 +518,7 @@ theorem wfA : fcA.WellFormed Arch.a64 (progS er) pS none codeS 0 where
       split_ifs at hl with hc
       · exact absurd (by simp [instrDests, hc.2]) notDest
       · simp at hl
-  flowEdge pc term h target args hin blk hblk id notParam hl := by
+  flowEdge pc term h _ target args hin blk hblk id notParam hl := by
     rcases rowsA_cases.2 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · simp [termEdges] at hin
       obtain ⟨rfl, -⟩ := hin
@@ -561,7 +561,7 @@ theorem wfB : fcB.WellFormed Arch.a64 (progS er) pS none codeS 1 where
   returnPoints pc k h := by simp [fcB] at h
   usesInstr pc ins h id hid := by
     rcases rowsB_cases.1 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [instrOperands] at hid
-  usesTerm pc term h id hid := by
+  usesTerm pc term h _ id hid := by
     rcases rowsB_cases.2 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · simp [termUses] at hid
     · simp [termUses] at hid
@@ -574,7 +574,7 @@ theorem wfB : fcB.WellFormed Arch.a64 (progS er) pS none codeS 1 where
       split_ifs at hl with hc
       · exact absurd (by simp [instrDests, hc.2]) notDest
       · simp at hl
-  flowEdge pc term h target args hin blk hblk id notParam hl := by
+  flowEdge pc term h _ target args hin blk hblk id notParam hl := by
     rcases rowsB_cases.2 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · simp [termEdges] at hin
       obtain ⟨rfl, -⟩ := hin
@@ -620,7 +620,7 @@ theorem wfC : fcC.WellFormed Arch.a64 (progS er) pS none codeS 2 where
   returnPoints pc k h := by simp [fcC] at h
   usesInstr pc ins h id hid := by
     rcases rowsC_cases.1 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [instrOperands] at hid
-  usesTerm pc term h id hid := by
+  usesTerm pc term h _ id hid := by
     rcases rowsC_cases.2 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · simp [termUses, argsC] at hid
       subst hid
@@ -633,7 +633,7 @@ theorem wfC : fcC.WellFormed Arch.a64 (progS er) pS none codeS 2 where
       split_ifs at hl ⊢ <;> simp_all
     · simp only [fcC] at hl ⊢
       split_ifs at hl ⊢ <;> simp_all [instrDests]
-  flowEdge pc term h target args hin blk hblk id notParam hl := by
+  flowEdge pc term h _ target args hin blk hblk id notParam hl := by
     rcases rowsC_cases.2 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · simp [termEdges] at hin
       obtain ⟨rfl, -⟩ := hin

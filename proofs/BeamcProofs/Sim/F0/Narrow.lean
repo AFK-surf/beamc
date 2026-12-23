@@ -60,10 +60,12 @@ structure Checked (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cer
   /-- P2 `checkFunc_wf` (`feat/p2-cert-framefits`). -/
   fits : prog.FrameFits arch
   /-- `CERT-TERM-COVER` (`checkFunc_cover`): every row of a certified function, its terminator rows
-  included, is a certified boundary (`check_row` rejects `op_at = NONE`). Not in
+  included, is a certified boundary (`check_row` rejects `op_at = NONE`) or the row of a `Branch`,
+  which the comparison's row before it covers (`branch_row`). Not in
   `FuncCert.WellFormed`, so the pinned hand witnesses keep their certificates' fields (lead 12-17
   03:35, option (B)); consumer V5's `BifKeysF0.f0Builtin_of_hasKey`. -/
-  certCover : ∀ g fc, cert.funcs g = some fc → ∀ pc, fc.RowAt pc → (fc.opAt pc).isSome
+  certCover : ∀ g fc, cert.funcs g = some fc → ∀ pc, fc.RowAt pc → (fc.opAt pc).isSome ∨
+    ∃ c yes ys no ns, fc.TermAt pc (.Branch c yes ys no ns)
   /-- No dense jump-table dispatch (MACHEV-JUMP-TABLE): the strict check refuses a function with
   jump tables (`certify`), and the program's tables are the selected program's
   (`InstanceOf.denseTables`). -/

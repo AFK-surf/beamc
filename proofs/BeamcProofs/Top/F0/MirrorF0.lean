@@ -112,7 +112,7 @@ local macro "ck" : tactic => `(tactic| simp (config := {decide := true}) [Fx.row
   tyOf, entryCharged, isBoxed, tailDirectTyped,
   tailDirectArg, isTailJmpFunc, tailDirectRow, entryLocOk, entryFrom, entryBody, probeOk,
   stackGuard, entryCert, locOkB, rowLocOk, rowShape, flowInstrOk, flowEdgeOk, allLocated,
-  usesTermOk, checkRow, fxA, fxB, fxC, fxR, rc, opsA, opsB, opsC, vA, vB, vC, tA, tB, tC, pA0, pA1,
+  usesTermOk, checkRow, isBranch, fxA, fxB, fxC, fxR, rc, opsA, opsB, opsC, vA, vB, vC, tA, tB, tC, pA0, pA1,
   pB0, pB1, pC0, pC1, iA0, iA1, iB0, iB1, iC0, iC1, jA0, jB0, jC0, aC, WitnessStF0.blkA1,
   WitnessStF0.blkB1, WitnessStF0.blkC1, spsR, movesSrc, Src.ofVLoc, back, fa0, fa1,
   BeamcProofs.SsaSym.TyIs, ImmFor, decide_eq_true_eq, alloc.vec.Vec.new, alloc.vec.Vec.from_val,

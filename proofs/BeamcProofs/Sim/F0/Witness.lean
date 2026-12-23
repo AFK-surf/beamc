@@ -354,7 +354,7 @@ theorem wf0 : fc0.WellFormed Arch.x86 prog0 p0 none code0 0 where
   returnPoints pc k h := by simp [fc0] at h
   usesInstr pc ins h id hid := by
     rcases instrAt_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [instrOperands] at hid
-  usesTerm pc term h id hid := by
+  usesTerm pc term h _ id hid := by
     rcases termAt_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · simp [termUses] at hid
     · simp [termUses] at hid
@@ -367,7 +367,7 @@ theorem wf0 : fc0.WellFormed Arch.x86 prog0 p0 none code0 0 where
       split_ifs at hl with hc
       · exact absurd (by simp [instrDests, hc.2]) notDest
       · simp at hl
-  flowEdge pc term h target args hin blk hblk id notParam hl := by
+  flowEdge pc term h _ target args hin blk hblk id notParam hl := by
     rcases termAt_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · simp [termEdges] at hin
       obtain ⟨rfl, -⟩ := hin

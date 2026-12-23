@@ -119,38 +119,43 @@ theorem tailCallBif_f0 {g : Nat} {fc : FuncCert} {rank : Nat → Nat} {pc : Nat}
 
 /-- A BIF site's certified boundary is not a local tail call row (`TailRowCert`: its terminator is
 `TailCallDirect`), a literal row (`LitRowCert`: its instruction is `ConstLiteral`), a cons row
-(`ConsRowCert`: its instruction is `ConsHead` or `ConsTail`) or a switch row (`SwitchRowCert`). -/
+(`ConsRowCert`: its instruction is `ConsHead` or `ConsTail`) a switch row (`SwitchRowCert`) or a
+comparison row (`CmpRowCert`: its instruction is a `Prim`). -/
 private theorem site_f0 {tails : Prop} {p : ssa.SsaProgram} {g : Nat} {fc : FuncCert}
     {rank : Nat → Nat} {pc : Nat}
     (row : RowCert arch abi prog tbl unpack code g fc rank pc ∨
       (tails ∧ TailRowCert arch abi prog tbl p cert g fc pc) ∨
       LitRowCert W arch abi prog cert p g fc pc ∨
-      ConsRowCert arch abi prog g fc pc ∨ SwitchRowCert arch abi prog g fc pc)
+      ConsRowCert arch abi prog g fc pc ∨ SwitchRowCert arch abi prog g fc pc ∨
+      CmpRowCert arch abi prog g fc pc)
     {m f args} (ht : fc.TermAt pc (.TailCallBif m f args)) :
     F0Builtin (prog.atomName m.val) (prog.atomName f.val) args.val.length := by
   rcases row with row | ⟨-, _, _, _, _, -, tat, -⟩ | ⟨_, _, lit, -⟩ |
-      ⟨_, _, tail, cons, -⟩ | ⟨_, _, _, _, sw, -⟩
+      ⟨_, _, tail, cons, -⟩ | ⟨_, _, _, _, sw, -⟩ | ⟨_, _, _, _, _, _, _, _, _, cmp, -⟩
   · exact tailCallBif_f0 row ht
   · cases term_unique ht tat
   · exact (instr_not_term lit ht).elim
   · exact (instr_not_term cons ht).elim
   · cases term_unique ht sw
+  · exact (instr_not_term cmp ht).elim
 
 private theorem site_noCallBif {tails : Prop} {p : ssa.SsaProgram} {g : Nat} {fc : FuncCert}
     {rank : Nat → Nat} {pc : Nat}
     (row : RowCert arch abi prog tbl unpack code g fc rank pc ∨
       (tails ∧ TailRowCert arch abi prog tbl p cert g fc pc) ∨
       LitRowCert W arch abi prog cert p g fc pc ∨
-      ConsRowCert arch abi prog g fc pc ∨ SwitchRowCert arch abi prog g fc pc)
+      ConsRowCert arch abi prog g fc pc ∨ SwitchRowCert arch abi prog g fc pc ∨
+      CmpRowCert arch abi prog g fc pc)
     {d m f args e} (hi : fc.InstrAt pc (.CallBif d m f args e)) : False := by
   rcases row with row | ⟨-, _, _, _, _, -, tat, -⟩ | ⟨_, _, lit, -⟩ |
-      ⟨_, _, tail, cons, -⟩ | ⟨_, _, _, _, sw, -⟩
+      ⟨_, _, tail, cons, -⟩ | ⟨_, _, _, _, sw, -⟩ | ⟨_, _, _, _, _, _, _, _, _, cmp, -⟩
   · exact no_callBif row hi
   · exact instr_not_term hi tat
   · cases instr_unique hi lit
   · have := instr_unique hi cons
     cases tail <;> simp [consInstr] at this
   · exact instr_not_term hi sw
+  · cases instr_unique hi cmp
 
 /-- **`TAILMFA-U1` cell 4**: a key `has_key` finds in a covered certified function's BIF keys
 (`ps.bifs = bif_keys fc.fn abi`) names an F0 builtin. Stated over the rows with tail calls
@@ -159,7 +164,8 @@ private theorem site_noCallBif {tails : Prop} {p : ssa.SsaProgram} {g : Nat} {fc
 theorem f0Builtin_of_hasKey {tails : Prop} {p : ssa.SsaProgram}
     (rows : F0RowsT tails arch abi prog tbl unpack p code cert) {g : Nat}
     {fc : FuncCert} (hfc : cert.funcs g = some fc)
-    (cover : ∀ pc, fc.RowAt pc → (fc.opAt pc).isSome)
+    (cover : ∀ pc, fc.RowAt pc → (fc.opAt pc).isSome ∨
+      ∃ c yes ys no ns, fc.TermAt pc (.Branch c yes ys no ns))
     {pabi : certcheck_mach.path_check.Abi} {keys : alloc.vec.Vec Key}
     (hk : certcheck_mach.path_check.bif_keys fc.fn pabi = ok keys) {x : Key}
     (h : certcheck_mach.path_check.has_key (alloc.vec.Vec.deref keys) x = ok true) :
@@ -170,11 +176,13 @@ theorem f0Builtin_of_hasKey {tails : Prop} {p : ssa.SsaProgram}
   rcases hsite with ⟨c, hc, d, m, f, args, e, hins, rfl⟩ | ⟨m, f, args, hterm, rfl⟩
   · have hi : fc.InstrAt (blockPc fc.fn fc.base r + c) (.CallBif d m f args e) :=
       ⟨r, blk, c, hr, by rw [List.getElem?_eq_getElem hc, hins], rfl⟩
-    obtain ⟨k, hk'⟩ := Option.isSome_iff_exists.mp (cover _ (.inl ⟨_, hi⟩))
+    obtain ⟨k, hk'⟩ := Option.isSome_iff_exists.mp ((cover _ (.inl ⟨_, hi⟩)).resolve_right
+      (fun ⟨_, _, _, _, _, hbr⟩ => instr_not_term hi hbr))
     exact (site_noCallBif (hrow _ k hk') hi).elim
   · have ht : fc.TermAt (blockPc fc.fn fc.base r + blk.instrs.val.length) (.TailCallBif m f args) :=
       ⟨r, blk, hr, hterm, rfl⟩
-    obtain ⟨k, hk'⟩ := Option.isSome_iff_exists.mp (cover _ (.inr ⟨_, ht⟩))
+    obtain ⟨k, hk'⟩ := Option.isSome_iff_exists.mp ((cover _ (.inr ⟨_, ht⟩)).resolve_right
+      (fun ⟨_, _, _, _, _, hbr⟩ => by cases term_unique ht hbr))
     have := site_f0 (hrow _ k hk') ht
     simpa [alloc.vec.Vec.len] using this
 

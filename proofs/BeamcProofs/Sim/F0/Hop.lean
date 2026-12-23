@@ -141,6 +141,44 @@ theorem flight_switch (ok : HopCore W arch abi prog cert p funIndex code thunkOf
     ⟨1, tr ++ [], t', Nat.one_pos, seg, by rw [List.append_nil, htr]; rfl, rel', stk', safe'⟩
   exact MFlight.ofRunDone (fun h => (h rfl).elim) at_.kept 4 run rfl e d' done
 
+/-- **`cmp_branch`.** The Mach instance (the moves, the comparison and the edge) completes with two
+source steps: the comparison, and the branch to the chosen target. -/
+theorem flight_cmp (ok : HopCore W arch abi prog cert p funIndex code thunkOf unpack exportOf)
+    {s : MachEv.State W} {t : FullMachine.State W} {fc : FuncCert}
+    (at_ : At arch abi prog cert bootSp runtime code s t fc)
+    {dsts args : alloc.vec.Vec ssa.ValId} {c x k : ssa.ValId} {yes no : ssa.BlockId}
+    {ys ns : alloc.vec.Vec ssa.ValId} (hd : dsts.val = [c]) (ha : args.val = [x, k])
+    (cok : CmpRowOk arch abi prog s.func fc t.frame.point.pc c x k yes ys.val no ns.val)
+    {blk blk' : FullSsa.Block} {names : BeamcProofs.Opt.Extracted.CoreToFullSsa.ExtCtx}
+    {link link' : BeamcProofs.Opt.Extracted.CoreToFullSsa.Link} {resume : Option FullSsa.Edge}
+    (row : (code.blocks fc.modAtom)[t.frame.point.pc]? = some blk)
+    (lowered : BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt names fc.fn fc.base fc.entry
+      (.Prim dsts (.Cmp .EqExact) args none) link resume = some blk)
+    (row' : (code.blocks fc.modAtom)[t.frame.point.pc + 1]? = some blk')
+    (lowered' : BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt fc.fn fc.base fc.entry
+      (.Branch c yes ys no ns) link' (t.frame.point.pc + 1) = some blk') :
+    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (4, b) s t
+      [] := by
+  rw [← at_.mod] at row row'
+  have next : ∀ t1, FullSsa.step runtime code t = .next [] t1 →
+      FullSsa.step runtime code t1 ≠ .stuck := fun t1 step => by
+    have seg : Segment (resumeStep (FullSsa.step runtime code)) t 1 ([] ++ []) t1 :=
+      .cons (resumeStep_next step) (.nil t1)
+    exact safe_now (safe_after at_.safe seg)
+  obtain ⟨t1, tr, t', step1, step2, htr, hstack, s', ⟨s₁, e, d, run⟩, rel'⟩ :=
+    cmp_top (tbl := abiTable (W := W) arch thunkOf unpack exportOf) runtime code ok.archOk
+      ok.abiOk ok.hv ok.pok ok.fits at_.rel at_.hfc at_.top cok hd ha row lowered row' lowered'
+      (safe_now at_.safe) next
+  have stk' : t'.stack = [] := by rw [hstack]; exact at_.stk
+  have seg : Segment (resumeStep (FullSsa.step runtime code)) t 2 ([] ++ (tr ++ [])) t' :=
+    .cons (resumeStep_next step1) (.cons (resumeStep_next step2) (.nil t'))
+  have safe' := safe_after at_.safe seg
+  have done : Completes (FullSsa.step runtime code) (HopR arch abi prog cert bootSp runtime code)
+      t [] s' :=
+    ⟨2, [] ++ (tr ++ []), t', by omega, seg, by rw [List.nil_append, List.append_nil, htr]; rfl,
+      rel', stk', safe'⟩
+  exact MFlight.ofRunDone (fun h => (h rfl).elim) at_.kept 4 run rfl e d done
+
 /-- **Every boundary finishes.** -/
 theorem boundary_flight {tails : Prop}
     (ok : HopOkT tails W arch abi prog cert p funIndex code thunkOf unpack exportOf)
@@ -187,7 +225,8 @@ theorem boundary_flight {tails : Prop}
       ⟨htails, callee, id, args, fc', hfc', tat, hl, boxed, rok⟩ |
       ⟨dst, lit, liat, lok, words⟩ |
       ⟨dst, list, tail, ciat, cok⟩ |
-      ⟨val, cases, d, da, stat, swok⟩
+      ⟨val, cases, d, da, stat, swok⟩ |
+      ⟨dsts, args, c, x, k, yes, ys, no, ns, piat, hd, ha, btat, cmpok⟩
     · obtain ⟨blk, resume, row, lowered⟩ := wf.instr_row iat
       exact flight_line at_ ih row lowered sok rk
     · obtain ⟨blk, resume, row, lowered⟩ := wf.instr_row iat
@@ -217,6 +256,9 @@ theorem boundary_flight {tails : Prop}
       exact flight_cons ok.toHopCore at_ cok row lowered
     · obtain ⟨blk, row, lowered⟩ := wf.term_row stat
       exact flight_switch ok.toHopCore at_ swok row lowered
+    · obtain ⟨blk, resume, row, lowered⟩ := wf.instr_row piat
+      obtain ⟨blk', row', lowered'⟩ := wf.term_row btat
+      exact flight_cmp ok.toHopCore at_ hd ha cmpok row lowered row' lowered'
 
 /-- **The entry template finishes**, from the boot state to the first row's boundary. -/
 theorem init_flight {tails : Prop}
