@@ -989,6 +989,7 @@ theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
       SegprodTrace.AbsorbS X.arch mabi X.prog X.tbl X.runtime W.mf W.sigs W.atoms ((T.st k.1).m.pc, d) c.entry n →
       (∀ j, k.1 < j → j ≤ k.1 + n → ¬ B j) ∧ B (k.1 + n + 1))
     (notail : k.2 < E k.1 → ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ CutWalk.TailRes W c)
+    (noedge : k.2 < E k.1 → ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ CutWalk.EdgeStep W c y'.2.2.1.step.val)
     (pin : CutWalk.EntryPin)
     (diff : y'.2.2.2.2 = true → k.2 = E k.1 → (∀ c c', W.C ci y.2.2.1.step.val = some c →
         W.C ci y'.2.2.1.step.val = some c' → c' ≠ c) ∨
@@ -997,7 +998,7 @@ theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
     CutWalk.TgtSel X W T E pin ci k k' y y' := by
   intro hr
   refine ⟨fun hlt => ⟨CutWalk.staySel_of I hi hr (hnx hr) (same hlt),
-    fun c hc => ⟨notail hlt c hc, not_edgeStep I hi hr hc⟩⟩, fun heq => ?_⟩
+    fun c hc => ⟨notail hlt c hc, not_edgeStep I hi hr hc, noedge hlt c hc⟩⟩, fun heq => ?_⟩
   rcases diff hr heq with dne | tl
   swap
   · exact .inr tl

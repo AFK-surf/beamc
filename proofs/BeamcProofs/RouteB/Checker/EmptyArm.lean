@@ -240,7 +240,7 @@ theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi
         obtain ⟨-, x, hx, hpx⟩ := hat
         obtain ⟨g1, g2⟩ := CL x hx
         rw [← hpx] at g1 g2
-        rcases hst with ⟨land, stop⟩ | h0
+        rcases hst with ⟨land, stop⟩ | ⟨h0, -⟩
         · obtain ⟨l', hl'⟩ : ∃ l', (P.W g).mf.ops.val[(R.T.st k).m.pc]? = some (.Label l') := by
             by_cases hz : (R.T.st k).m.pc = 0
             · exact land hz

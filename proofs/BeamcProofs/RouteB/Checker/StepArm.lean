@@ -72,7 +72,7 @@ theorem macro_at (fn : ∀ g, g < P.nfun → FnFacts P g) (hB : R.B = B P R.T.st
   obtain ⟨rfl, -⟩ := Prod.mk.inj (Option.some.inj hstep)
   rw [hc] at hc'
   cases hc'
-  rcases h with ⟨h, -⟩ | ⟨-, -, ⟨l, h⟩ | ⟨cond, l, h⟩⟩
+  rcases h with ⟨h, -⟩ | ⟨-, -, ⟨l, h, -⟩ | ⟨_, ⟨-, ⟨cond, l, h⟩, -⟩, -⟩⟩
   · exact nc h
   · exact nl l h
   · exact nj cond l h

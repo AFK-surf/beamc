@@ -228,13 +228,14 @@ theorem tgtPc_stay {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
     {σt : BeamcProofs.Sim.MachEv.State World} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
     (ht : TgtPc X W pin ci σt y) (sel : StaySel W ci y y')
     (nt : ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ TailRes W c)
-    (ne : ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ EdgeStep W c y.2.2.1.step.val) :
+    (ne : ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ EdgeStep W c y.2.2.1.step.val)
+    (ne' : ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ EdgeStep W c y'.2.2.1.step.val) :
     TgtPc X W pin ci σt y' := by
   obtain ⟨hf, hs, c, d, hops, hinv, hc, ha, hctx, hsp, hen, hun⟩ := ht
   -- a tail resolver's steps are each one machine hop: no empty step stays in its call
   have tl : TailAt W c σt d y → TailAt W c σt d y' := fun h => absurd h.1 (nt c hc)
   exact ⟨hf, hs, c, d, hops, hinv, sel c hc,
-    ha.imp (fun h => ⟨h.1, fun ht => absurd ht (nt c hc), h.2.2⟩)
+    ha.imp (fun h => ⟨h.1, fun ht => absurd ht (nt c hc), h.2.2.imp_right fun h0 => ⟨h0.1, ne' c hc⟩⟩)
       (Or.imp tl fun h => absurd h.1 (ne c hc)), hctx, hsp, hen,
     hun.imp_right (Or.imp_right tl)⟩
 
@@ -342,7 +343,7 @@ def TgtSel (X : CutCtx World) (W : SegCalls) {mabi : BeamcProofs.Sim.MachEv.Abi}
   y'.2.2.2.2 = true →
     (k.2 < E k.1 → StaySel W ci y y' ∧
       ∀ c, W.C ci y.2.2.1.step.val = some c →
-        ¬ TailRes W c ∧ ¬ EdgeStep W c y.2.2.1.step.val) ∧
+        ¬ TailRes W c ∧ ¬ EdgeStep W c y.2.2.1.step.val ∧ ¬ EdgeStep W c y'.2.2.1.step.val) ∧
     (k.2 = E k.1 → (MoveSel W ci y y' ∧ CallLand X W pin ci y y' (T.st k.1) (T.st k'.1)) ∨
       ((∃ c, W.C ci y.2.2.1.step.val = some c ∧ TailRes W c) ∧
         TailLand X W pin ci y y' (T.st k.1) (T.st k'.1)))
@@ -359,7 +360,7 @@ theorem hop_tgt {X : CutCtx World} {W : SegCalls} {mabi : BeamcProofs.Sim.MachEv
   unfold CutChecked.MTrace.hop at hop
   rcases hop with ⟨hlt, rfl, -, -⟩ | ⟨heq, -, -⟩
   · obtain ⟨ss, nt⟩ := (sel pin hr).1 hlt
-    exact tgtPc_stay ht ss (fun c h => (nt c h).1) (fun c h => (nt c h).2)
+    exact tgtPc_stay ht ss (fun c h => (nt c h).1) (fun c h => (nt c h).2.1) (fun c h => (nt c h).2.2)
   · rcases (sel pin hr).2 heq with ⟨ms, land⟩ | ⟨⟨c, hc, htr⟩, tland⟩
     · exact tgtPc_move ht ms land
     · exact tland c hc htr ht

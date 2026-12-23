@@ -4565,7 +4565,8 @@ theorem edge_core (runtime : Runtime World) (code : Program) (names : ExtCtx)
 
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 /-- **Rule 8, the edge out of a block** (`src_term = Edge t a` on a `Jump` / `Branch`, then
-`bind_params`): one step to row 0 of block `t`, the parameters bound to the edge's symbols. -/
+`bind_params`): one step to row 0 of block `t` (through a join block: more steps), the
+parameters bound to the edge's symbols. The first step is explicit: the run is not empty. -/
 theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
     {px : BeamcCore.Opt.certfmt.PathExt} {b : Usize} {arm : U32}
@@ -4592,8 +4593,8 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
       BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar ps px d node holds w = ok (b, ar', w') →
       ar'.overflow = false → (absArena ar').length < NONE →
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF)) :
-    ∃ s' tr, ResVia (Quiet f base m) runtime code s tr s' ∧
-      eraseInternalEvents tr = [] ∧
+    ∃ s' e s1 es, Quiet f base m s ∧ BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next e s1 ∧
+      ResVia (Quiet f base m) runtime code s1 es s' ∧ eraseInternalEvents (e ++ es) = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ ProcKeep s s' := by
@@ -4605,7 +4606,7 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
   · obtain ⟨s', tr, h1, er, rest⟩ := edge_core runtime code names rows hb hj hu hs nov1 hn hts he het hav
       (bind_params_spec bind) at_ env env wf bound
       (List.prefix_refl _) id (fun h => absurd hc h) uniq pterm reach safe struct dsafe
-    exact ⟨s', tr ++ [], .step qs h1 (.refl _), by rw [List.append_nil]; exact er, rest⟩
+    exact ⟨s', tr, _, [], qs, h1, .refl _, by rw [List.append_nil]; exact er, rest⟩
   · obtain ⟨p, wk, -, dn⟩ := just _ _ _ _ _ _ _ _ _ hjs nov' (by omega)
     obtain ⟨n, rfl⟩ := next_dec_shape hnd
     obtain ⟨s', tr, h1, er, rest⟩ := edge_core runtime code names rows hb hj hu hs nov1 hn hts he het hav
@@ -4615,7 +4616,7 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
         · rw [denote_none_of_fails hf] at h; cases h
         · rw [h] at hd; simpa using hd)
       uniq pterm reach safe struct dsafe
-    exact ⟨s', tr ++ [], .step qs h1 (.refl _), by rw [List.append_nil]; exact er, rest⟩
+    exact ⟨s', tr, _, [], qs, h1, .refl _, by rw [List.append_nil]; exact er, rest⟩
   · -- BRANCH-JOIN (#1820): `cond` false goes straight to `t`; `cond` true goes through the true
     -- successor `tT` (join rows only), whose branch on `c2` (justified false) goes to `t` with the
     -- same argument symbols.
@@ -4700,8 +4701,8 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
           (envDenote_shape env2 shB) wfL' bound preJ (fun _ => wfA)
           (fun _ cb h => by rw [hcv cb h]; first | rfl | decide | simp)
           uniq pterm rch2 safe2 struct dsafe
-      refine ⟨s3, tr1 ++ (trR ++ tr3), .step qs h1 (R.trans (.one
-        (quiet_term htb ⟨md2, pc2⟩ (goto_not_bif (.inr hsbBr))) h3)), ?_, md3, pc3, env3, wf3, rch3,
+      refine ⟨s3, tr1, _, trR ++ tr3, qs, h1, R.trans (.one
+        (quiet_term htb ⟨md2, pc2⟩ (goto_not_bif (.inr hsbBr))) h3), ?_, md3, pc3, env3, wf3, rch3,
         pk1.trans (pk2.trans pk3)⟩
       rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
         BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, erR, er3]; rfl
@@ -4713,7 +4714,7 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
             have : cb ≠ true := fun e => hct (by rw [h, e])
             simpa using this)
           uniq pterm reach safe struct dsafe
-      exact ⟨s', tr ++ [], .step qs h1 (.refl _), by rw [List.append_nil]; exact er, md, pc, envD, wfD, rch, pk⟩
+      exact ⟨s', tr, _, [], qs, h1, .refl _, by rw [List.append_nil]; exact er, md, pc, envD, wfD, rch, pk⟩
 
 theorem recipe_fallible_exit {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat}
     {d : ssa.ValId} {t u : STree} {e : ssa.BlockId} (h : recipe f ins args = .fallible d t u e) :

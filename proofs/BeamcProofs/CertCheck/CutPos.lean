@@ -308,6 +308,23 @@ theorem cutLabel_pos {X : CutCtx World} (hops : X.prog.funcs[X.func]? = some mf.
     · exact .inl he.symm
     · exact .inr ⟨h1, h2⟩
 
+/-- **CUT-POS, the cut an edge leads to**: a label the producer has the cut `cc` for is bound at the `cutPc` of every
+cut of the certificate with that label. -/
+theorem cutEdge_at {X : CutCtx World} (hops : X.prog.funcs[X.func]? = some mf.ops.val)
+    (below : LabelsBelow mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique mf.ops.val)
+    {nl : Nat} {p0 p : mach_verify.segprod.Prod} {cl : List U32}
+    (tab : CutTab mf nl p0.label_pos.val p0.cut_of.val cl) (r : Rest p0 p) {l cc : U32}
+    (hcc : mach_verify.segprod.cut_of p l = ok cc) (hn : cc ≠ opt_verify.seg.NONE) {e : Nat} {q : U32 × U32}
+    (hcut : X.cert.cut.cuts.val[e]? = some q) (hq : q.1 = cc) : labelAt p l = cutPc X e := by
+  have hg : p0.cut_of.val[l.val]? = some cc := by
+    rw [← r.isCut]
+    exact cut_of_get hcc hn
+  obtain ⟨hm, h0, -, hlp⟩ := tab.of l.val cc hg hn
+  obtain ⟨x, l', hx, hop, he⟩ := tab.pos cc hm h0
+  rw [cutPc_eq hops hcut, hq, labelStart_eq below uniq tab.below h0 hop he]
+  unfold labelAt
+  rw [r.labelPos, hlp, hx]
+
 /-- **CUT-POS, the cut edges**: a label the producer has a cut for is bound at that cut's `cutPc`. -/
 theorem cutEdge_pos {X : CutCtx World} (hops : X.prog.funcs[X.func]? = some mf.ops.val)
     (below : LabelsBelow mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique mf.ops.val)

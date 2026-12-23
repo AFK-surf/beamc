@@ -30,6 +30,7 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.RouteB.Checker.AbsorbedOf (TableOf)
 open BeamcProofs.RouteB.Checker.BranchHopOf
 open BeamcProofs.RouteB.Checker.CutWhole
+open BeamcProofs.RouteB.Checker.CutPathsOf (cpathOf)
 open BeamcProofs.RouteB.Checker.CutWholeRuns (edgeW)
 open BeamcProofs.RouteB.Checker.EmptyCall (SegsOk)
 open BeamcProofs.RouteB.Checker.EmptyMoved
@@ -176,7 +177,9 @@ include hg F hlt hin hB nB R hf hs hc ha
 
 /-- **The macro step to a cut's `Label` over absorbed ops**: the `End Edge` is that step. `ne`: the machine is not at
 the `Label` yet. -/
-theorem macro_label {l : U32} (hop : c.op = .Label l) (ne : c.pos.val ≠ (τ.st k).m.pc) : CutAt P τ.st (k', 0) := by
+theorem macro_label {l : U32} (hop : c.op = .Label l) (ne : c.pos.val ≠ (τ.st k).m.pc) :
+    CutAt P τ.st (k', 0) ∧ τ.st k' = movePc (τ.st k) c.pos.val ∧
+      ∀ m, k ≤ m → m < k' → P.tbl.calleeAt P.prog (τ.st m).func (τ.st m).m.pc = none := by
   have out : ¬ InRes P τ.st k := R.out hf T.code ha fun f h => by rw [hop] at h; cases h
   rcases run_to h0 hz thunk T CL (k0 := k) hin ha k (Nat.le_refl k) (Nat.le_of_lt hlt) (fun m h1 h2 => by omega) out
     (fun _ => R.unw) hf rfl with ⟨i, h1, h2, h3, over⟩ | h
@@ -200,7 +203,7 @@ theorem macro_label {l : U32} (hop : c.op = .Label l) (ne : c.pos.val ≠ (τ.st
     · exact h
   obtain ⟨m, rfl⟩ : ∃ m, i = m + 1 := ⟨i - 1, by omega⟩
   have om := over m (by omega) (Nat.lt_succ_self m)
-  refine ⟨hcut, (arr_absorbed hsb haw om.np ?_).symm⟩
+  refine ⟨⟨hcut, (arr_absorbed hsb haw om.np ?_).symm⟩, h3, fun m a b => (over m a b).call⟩
   rintro ⟨op, h4, he⟩
   obtain ⟨hfn, ca, q, hpc, hr, -⟩ := om.goto
   have h5 : opOf P (τ.st m) = some ca.op := call_opAt ca hfn hpc
@@ -210,7 +213,9 @@ theorem macro_label {l : U32} (hop : c.op = .Label l) (ne : c.pos.val ≠ (τ.st
 
 /-- **The macro step of a `Jmp` to a cut**: the `End Edge` is that step. -/
 theorem macro_jmp {l : U32} (hop : c.op = .Jmp l) (hcc : ∃ cc, mach_verify.segprod.cut_of c.pB l = ok cc ∧
-    cc ≠ opt_verify.seg.NONE) : CutAt P τ.st (k', 0) := by
+    cc ≠ opt_verify.seg.NONE) :
+    CutAt P τ.st (k', 0) ∧ τ.st k' = movePc (τ.st k) (labelAt c.pB l) ∧
+      ∀ m, k ≤ m → m < k' → P.tbl.calleeAt P.prog (τ.st m).func (τ.st m).m.pc = none := by
   have nx : ∀ f, c.op ≠ .FrameExit f := fun f h => by rw [hop] at h; cases h
   have out := R.out hf T.code ha nx
   obtain ⟨i, hki, hik, -, hsi, hri, pass⟩ := reach_call h0 hz thunk T CL (Nat.le_of_lt hlt) hin
@@ -230,10 +235,10 @@ theorem macro_jmp {l : U32} (hop : c.op = .Jmp l) (hcc : ∃ cc, mach_verify.seg
     obtain rfl : i0 = i := by omega
     obtain ⟨cd', l', hop', -⟩ := hat
     cases hopi.symm.trans hop'
+  obtain ⟨cc, hcc, hne⟩ := hcc
+  have hq' : labelAt c.pB l = q := F.edgePc ci hs n c l cc q hc hcc hne hq
   have hcut : Cut P τ.st (i + 1) := by
-    obtain ⟨cc, hcc, hne⟩ := hcc
     obtain ⟨e', he, hpe⟩ := F.edgeCut ci hs n c l cc hc hcc hne
-    have hq' : labelAt c.pB l = q := F.edgePc ci hs n c l cc q hc hcc hne hq
     refine ⟨?_, hst⟩
     unfold AtCut
     rw [show (τ.st (i + 1)).func = g by rw [e]; exact hfi]
@@ -242,7 +247,12 @@ theorem macro_jmp {l : U32} (hop : c.op = .Jmp l) (hcc : ∃ cc, mach_verify.seg
     rcases Nat.lt_or_ge (i + 1) k' with h | h
     · exact absurd (cut_sub hcut) (nB _ (by omega) h)
     · omega
-  refine ⟨hcut, (arr_jmp ?_ ?_ hopi).symm⟩
+  refine ⟨⟨hcut, (arr_jmp ?_ ?_ hopi).symm⟩, by rw [e, hsi, hq']; rfl, fun m a b => ?_⟩
+  rotate_right
+  · rcases Nat.lt_or_ge m i with h | h
+    · exact (pass m a h).call
+    · obtain rfl : m = i := by omega
+      exact cali
   · rintro ⟨i0, sb, hi0, hat, -, nobk⟩
     rcases Nat.lt_or_ge i0 k with h | h
     · exact R.stub ⟨i0, sb, h, hat, fun m a b => nobk m a (by omega)⟩
@@ -265,6 +275,12 @@ theorem macro_jmp {l : U32} (hop : c.op = .Jmp l) (hcc : ∃ cc, mach_verify.seg
 end Run
 
 /-! ## The path's last step -/
+
+/-- **Where the edge a call pushed leads**: the label `l'` of a `Label`, a `Jmp` or a `Jcc` (a cold stub's way back),
+and the position `q` the run comes to: the `Label` itself, or the producer's position of `l'`. -/
+def EdgeTo (W : SegCalls) (c : Call W.mf W.sigs W.atoms) (l' : U32) (q : Nat) : Prop :=
+  (c.op = .Label l' ∧ q = c.pos.val) ∨ (c.op = .Jmp l' ∧ q = labelAt c.pB l') ∨
+    ∃ cond l, c.op = .Jcc cond l ∧ EdgeLabel W c l l' ∧ q = labelAt c.pB l'
 
 variable {R : WRun P mabi} {g k0 c i : Nat} {eC : Nat → BitVec 64} {pin : EntryPin} {π : Nat → Nat}
   {σs : State World}
@@ -291,8 +307,22 @@ theorem onWalk_at (hg : g < P.nfun) {x : Nat × Nat} (trav : R.Trav g c k0 i x)
     have := I.cap
     omega
 
-/-- **A path's last step comes to a cut point**, when its call is a `Label`, a `Jmp` or a `Jcc` (`ops`). `run`: at a
-macro step only. -/
+/-- Steps at no runtime call show no event. -/
+theorem evs_silent (T : WTrace P mabi) : ∀ n k, InLen T.len (k + n) →
+    (∀ m, k ≤ m → m < k + n → P.tbl.calleeAt P.prog (T.st m).func (T.st m).m.pc = none) → T.evs k n = []
+  | 0, _, _, _ => rfl
+  | n + 1, k, hin, h => by
+    have h1 := BeamcProofs.RouteB.Checker.MacroWindow.silent_off
+      (T.step k (hin.le (by omega))) (h k (Nat.le_refl k) (by omega))
+    have h2 := evs_silent T n (k + 1) (by rw [show k + 1 + n = k + (n + 1) by omega]; exact hin)
+      fun m a b => h m (by omega) (by omega)
+    show T.ev k ++ T.evs (k + 1) n = []
+    rw [h1, h2]
+    rfl
+
+/-- **A path's last step comes to a cut point**, when its call is a `Label`, a `Jmp` or a `Jcc` (`ops`), it shows no
+event, and nothing of the machine changes but the pc, which is then the position of the label the edge leads to
+(`EdgeTo`). `run`: at a macro step only. -/
 theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
     (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
@@ -308,7 +338,8 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
     {n ch : Nat} (hn : tr[i]? = some (n, ch)) {a : SymStep}
     (ha : (P.X g).segs.val[ci.val].steps.val[n]? = some a) (hk : a.kind = .End)
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci n = some cl)
-    (ops : (∃ l, cl.op = .Label l) ∨ (∃ l, cl.op = .Jmp l) ∨ ∃ cond l, cl.op = .Jcc cond l) : R.Cut k' := by
+    (ops : (∃ l, cl.op = .Label l) ∨ (∃ l, cl.op = .Jmp l) ∨ ∃ cond l, cl.op = .Jcc cond l) :
+    R.Cut k' ∧ ev = [] ∧ ∃ l' q, EdgeTo (P.W g) cl l' q ∧ R.T.st k'.1 = movePc (R.T.st k.1) q := by
   have I : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 (P.X g).segs.val[ci.val].steps.val (P.W g).arF
     ((P.W g).C ci) := T.inv ci hs
   obtain ⟨y, ch', ow, hpc, hstep⟩ := onWalk_at hg trav hI hp
@@ -322,7 +353,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
   have epk := ep pi ci ar0 w0 tr hp _ ch cl hn hc
   obtain ⟨k, e⟩ := k
   obtain ⟨k', e'⟩ := k'
-  rcases hop with ⟨he, hk1, -, -⟩ | ⟨he, h2, hlt, hB, nB, hlen, -⟩
+  rcases hop with ⟨he, hk1, hev, -⟩ | ⟨he, h2, hlt, hB, nB, hlen, hev⟩
   · -- an empty step: the machine is at the cut
     cases hk1
     obtain ⟨hcc, -, ht, -, -⟩ := hp
@@ -332,9 +363,12 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
       exact epk.1 (.inl h0)
     rw [hc] at hc1
     cases hc1
-    rcases h with ⟨lc, hf1, -⟩ | ⟨-, h, -⟩
+    rcases h with ⟨lc, hf1, -⟩ | ⟨-, h, at'⟩
     swap
-    · exact h
+    · refine ⟨h, hev, ?_⟩
+      rcases at' with ⟨l, h1, h2⟩ | ⟨d, -, -, cond, l, l', h1, h2, h3⟩
+      · exact ⟨l, _, .inl ⟨h1, h2.symm⟩, rfl⟩
+      · exact ⟨l', _, .inr (.inr ⟨cond, l, h1, h2, h3⟩), rfl⟩
     exfalso
     rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩
     · exact lc.not_label l h
@@ -384,8 +418,16 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
       exact (nJ cond l h).elim
   rw [hRB] at hB nB
   rw [hC]
+  have quiet : (∀ m, k ≤ m → m < k' →
+      P.tbl.calleeAt P.prog ((trajOf R).st m).func ((trajOf R).st m).m.pc = none) → ev = [] := fun h => by
+    have hlt' : k < k' := hlt
+    have e : k + (k' - k) = k' := by omega
+    exact hev.trans (evs_silent R.T _ _ (by rw [e]; exact hin) fun m a b => h m a (by omega))
   rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩
-  · refine macro_label (τ := trajOf R) h0 hz thunk T CL hg (fn g hg) hlt hin hB nB rk hfg hs hc ab h fun hpe => ?_
+  · suffices hm : CutAt P R.T.st (k', 0) ∧ R.T.st k' = movePc (R.T.st k) cl.pos.val ∧ ∀ m, k ≤ m → m < k' →
+        P.tbl.calleeAt P.prog ((trajOf R).st m).func ((trajOf R).st m).m.pc = none from
+      ⟨hm.1, quiet hm.2.2, l, _, .inl ⟨h, rfl⟩, hm.2.1⟩
+    refine macro_label (τ := trajOf R) h0 hz thunk T CL hg (fn g hg) hlt hin hB nB rk hfg hs hc ab h fun hpe => ?_
     have hcut : Cut P R.T.st k := by
       obtain ⟨e, he, hpe'⟩ := (fn g hg).cutLabel ci hs _ cl l hc h
       have hat : AtCut P (R.T.st k) := by
@@ -396,7 +438,10 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
     rcases atc hcut with ⟨-, h4⟩ | ⟨h4, -⟩
     · exact h4 l h hpe
     · exact h4 l h
-  · refine macro_jmp (τ := trajOf R) h0 hz thunk T CL hg (fn g hg) hlt hin hB nB rk hfg hs hc ab h (jmp_cut h ?_)
+  · suffices hm : CutAt P R.T.st (k', 0) ∧ R.T.st k' = movePc (R.T.st k) (labelAt cl.pB l) ∧ ∀ m, k ≤ m →
+        m < k' → P.tbl.calleeAt P.prog ((trajOf R).st m).func ((trajOf R).st m).m.pc = none from
+      ⟨hm.1, quiet hm.2.2, l, _, .inr (.inl ⟨h, rfl⟩), hm.2.1⟩
+    refine macro_jmp (τ := trajOf R) h0 hz thunk T CL hg (fn g hg) hlt hin hB nB rk hfg hs hc ab h (jmp_cut h ?_)
     -- the call pushed the `End`
     obtain ⟨c1, hc1, o, -⟩ := I.get _ a ha
     rw [hc] at hc1
@@ -478,7 +523,8 @@ theorem entry_edge {s : opt_verify.seg.Segment} {st : Nat} (hk : kindOfStep s st
   | _ => cases hk
 
 /-- **At a listed path's last step, when it is of the kind `plain`, the run comes to a cut point**: what `StepW` asks of
-the position there. `run`: at a macro step only. -/
+the position there; no event; and the accepted run, its last step and the label its edge leads to, where the machine is, moved in
+the pc only. `run`: at a macro step only. -/
 theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
     (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
@@ -491,7 +537,16 @@ theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
       (R.T.st k.1)) (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k)
     (run : k.2 = R.E k.1 → BranchRun P R.T.st k.1) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
-    (hl : ¬ i + 1 < p.shape.len) (hk : P.kind g p i = .plain) : R.Cut k' := by
+    (hl : ¬ i + 1 < p.shape.len) (hk : P.kind g p i = .plain) :
+    R.Cut k' ∧ ev = [] ∧ ∃ (pi ci : Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64) (t : List (Nat × Nat))
+      (hs : ci.val < (P.X g).segs.val.length) (hpx : pi.val < (P.X g).cert.cut.paths.val.length) (n ch : Nat)
+      (a : SymStep)
+      (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (l' : U32) (q : Nat),
+      InvPath (P.X g) c π i pi ci ar0 w0 t ∧
+      p = cpathOf (P.X g).cert.cut (P.X g).segs.val[ci.val] ((P.X g).cert.cut.paths.val[pi.val]) ci.val t ∧
+      i + 1 = t.length ∧ t[i]? = some (n, ch) ∧
+      (P.X g).segs.val[ci.val].steps.val[n]? = some a ∧ a.kind = .End ∧ (P.W g).C ci n = some cl ∧
+      EdgeTo (P.W g) cl l' q ∧ R.T.st k'.1 = movePc (R.T.st k.1) q := by
   have F := fn g hg
   obtain ⟨xp, c', hxp, hsg, t, hpo, harm, hpe⟩ := (F.paths p).mp hp
   have lenp : p.shape.len = t.length := by rw [hpe]; rfl
@@ -531,10 +586,13 @@ theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.
     · refine absurd ((step_fails_none I ha).trans ?_) h
       simp only [opt_verify.seg.NONE, ssa_sym.sym.NONE]
   obtain ⟨cl, hc, -⟩ := I.get n a ha
-  refine cut_end fn hRB hC hE h0 hz thunk abs hg T CL sf stubB trav hop hI ep run ip hsg hn ha hkE hc ?_
-  rcases end_ops I (F.ends ci hsg) ha hkE hc with h | ⟨v, e, hm, hv, hne⟩
-  · exact h
-  · obtain ⟨b, ws, rfl⟩ := entry_edge hk1 ha hkE hm hv (F.ends ci hsg).sorted
-    exact absurd rfl (hne b ws)
+  have ops : (∃ l, cl.op = .Label l) ∨ (∃ l, cl.op = .Jmp l) ∨ ∃ cond l, cl.op = .Jcc cond l := by
+    rcases end_ops I (F.ends ci hsg) ha hkE hc with h | ⟨v, e, hm, hv, hne⟩
+    · exact h
+    · obtain ⟨b, ws, rfl⟩ := entry_edge hk1 ha hkE hm hv (F.ends ci hsg).sorted
+      exact absurd rfl (hne b ws)
+  obtain ⟨hcut, hev, l', q, het, hst⟩ :=
+    cut_end fn hRB hC hE h0 hz thunk abs hg T CL sf stubB trav hop hI ep run ip hsg hn ha hkE hc ops
+  exact ⟨hcut, hev, pi, ci, ar0, w0, t, hsg, hxp, n, ch, a, cl, l', q, ip, hpe, by omega, hn, ha, hkE, hc, het, hst⟩
 
 end BeamcProofs.RouteB.Checker.EmptyEnd

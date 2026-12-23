@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.BootAccept
 import BeamcProofs.CertCheck.CutPos
 import BeamcProofs.Top.CutCtxOf
 
@@ -13,6 +14,7 @@ import BeamcProofs.Top.CutCtxOf
 * `start`: the first step's call is reached from the cut's own position `cutPc`, at offset 0 at the function's
   entry and at the framed offset elsewhere, and is no `Label` there (a segment does not end where it starts);
 * `cutLabel`: a call at a `Label` is at a cut's position (CUT-POS);
+* `cutOf`: the certificate's cut with the number the producer has for a label is at that label;
 * `edgeCut` / `edgePc`: a label the producer has a cut for is bound at that cut, and the producer's position of it is
   the position of its `Label` (EDGE-AT-PC);
 * `cutAt`: a cut not at op 0 is at a `Label` the producer has a cut for (CUT-LABELS);
@@ -53,6 +55,10 @@ structure CallsOf (X : CutCtx World) (target : BeamcCore.Opt.Target) (W : SegCal
   edgePc : ∀ (ci : Usize), ci.val < X.segs.val.length → ∀ (j : Nat) (c : Call W.mf W.sigs W.atoms) (l cc : U32) (k : Nat),
     W.C ci j = some c → mach_verify.segprod.cut_of c.pB l = ok cc → cc ≠ opt_verify.seg.NONE →
       W.mf.ops.val[k]? = some (.Label l) → labelAt c.pB l = k
+  cutOf : ∀ (ci : Usize), ci.val < X.segs.val.length → ∀ (j : Nat) (c : Call W.mf W.sigs W.atoms) (l cc r : U32),
+    W.C ci j = some c → mach_verify.segprod.cut_of c.pB l = ok cc → cc ≠ opt_verify.seg.NONE →
+      opt_verify.cut.find_cut (alloc.vec.Vec.deref X.cert.cut.cuts) cc = ok r → r ≠ opt_verify.cut.NONE →
+      labelAt c.pB l = cutPc X r.val
   cutAt : ∀ e, e < X.cert.cut.cuts.val.length → cutPc X e ≠ 0 →
     ∃ l, W.mf.ops.val[cutPc X e]? = some (.Label l) ∧ IsCut W.p0 l
   noErr : ∀ (ci : Usize), ci.val < X.segs.val.length → NoErr (W.C ci)
@@ -71,7 +77,7 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
   classical
   obtain ⟨ar, ar1, out, hprod, hsegs, hmatch⟩ := hd.segs
   obtain ⟨_, _, _, hl⟩ := hd.listed
-  obtain ⟨-, hlen, -⟩ := checkMachListed_meta hl
+  obtain ⟨hcuts, hlen, -⟩ := checkMachListed_meta hl
   obtain ⟨p0, starts, sps, fr, hri, hfr, hst, -, hat, htab⟩ := produce_link_tab hprod
   obtain ⟨nl, hor, tab⟩ := htab (by omega)
   have hnl : nl ≠ opt_verify.seg.NONE.val := by
@@ -106,6 +112,7 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
   refine ⟨⟨d.mf, sigs, alloc.vec.Vec.deref low.atom_table, ar1, p0, C⟩, rfl, rfl, rfl, ?_⟩
   refine ⟨hri, fun ci h => ?_, fun ci h => ?_, ⟨fr, hfr, fun ci h => ?_⟩, fun ci h j c l hc hop => ?_,
     fun ci h j c l cc hc hcc hn => ?_, fun ci h j c l cc k hc hcc hn hk => ?_,
+    fun ci h j c l cc r hc hcc hn hf hr => ?_,
     fun e he h0 => BeamcProofs.CertCheck.CutPos.cut_label_at (X := cutCtxOf E p t g d) hopsX below uniq tab hnl labels
       he h0,
     fun ci h => ?_⟩
@@ -136,6 +143,12 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
       (I.ok _ _ hc).pb.2 hcc hn
   · obtain ⟨_, _, -, -, I, -, -⟩ := hC ci h
     exact BeamcProofs.CertCheck.CutPos.edge_labelAt below uniq tab (I.ok _ _ hc).pb.2 hcc hn hk
+  · obtain ⟨_, _, -, -, I, -, -⟩ := hC ci h
+    rcases BeamcProofs.CertCheck.BootAccept.find_cut_some (by rw [vec_deref_val]; exact hcuts) hf with h1 | ⟨y, hy⟩
+    · exact absurd h1 hr
+    · rw [vec_deref_val] at hy
+      exact BeamcProofs.CertCheck.CutPos.cutEdge_at (X := cutCtxOf E p t g d) hopsX below uniq tab
+        (I.ok _ _ hc).pb.2 hcc hn hy rfl
   · obtain ⟨_, _, -, -, -, -, -, ne⟩ := hC ci h
     exact ne
 
