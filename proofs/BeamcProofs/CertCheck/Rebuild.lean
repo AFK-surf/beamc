@@ -581,14 +581,14 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
       try dsimp only at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
-      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      · split at h
+        · okv h
+          exact ⟨step_refl _, fun hr _ _ => absurd rfl hr⟩
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         split at h
         · okv h
           exact ⟨step_refl _, fun hr _ _ => absurd rfl hr⟩
-        split at h
-        · okv h
-          exact ⟨step_refl _, fun hr _ _ => absurd rfl hr⟩
-        iterate 8 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        iterate 9 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨⟨x1, ar1⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
         okv h
         have g := intern_grows hint
