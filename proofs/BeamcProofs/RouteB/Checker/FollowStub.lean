@@ -114,6 +114,7 @@ theorem owesSo (τ : Traj (edgeW P mabi) s0) (so : StubOps τ) {n : Nat} (hin : 
     ⟨S0.thunk, S0.xret, fun i hi hr => O.xret τ i (hin.le hi) hr⟩ S0.facts (fun g hg => (S0.fn g hg).table)
     fun k hk hb np _ => noStub_boundary S0.prod (hin.le hk) (fun m hm hs => so m (hin.le (hm.trans hk)) hs) hb np
 
+include R0 S ulens hne hX hcert b O in
 /-- **Where the run is**, its stub ops given, at every position up to a running one. -/
 theorem posSo (τ : Traj (edgeW P mabi) s0) (so : StubOps τ) {n : Nat} (hin : InLen τ.len n)
     (run : (τ.st n).outcome = .running) : ∀ j, j ≤ n → RunPos.Pos P τ.st j := by
@@ -123,6 +124,7 @@ theorem posSo (τ : Traj (edgeW P mabi) s0) (so : StubOps τ) {n : Nat} (hin : I
     (lastNoCall_of S0.trace) (fun _ _ _ _ h => by rw [S0.unw] at h; exact h) hin run
     (owesSo R0 S ulens hne hX hcert b O τ so hin)
 
+include R0 S ulens hne hX hcert b O in
 /-- At a branch to a cold stub, the stub ops given up to it. -/
 theorem fallsSo (τ : Traj (edgeW P mabi) s0) (so : StubOps τ) {i : Nat} (hin : InLen τ.len i)
     (run : (τ.st i).outcome = .running) {sb : mach_verify.segprod.Stub} (hat : AtStub P (τ.st i) sb) :
@@ -155,11 +157,11 @@ noncomputable def follow_all (τ : Traj (edgeW P mabi) s0) : Followed P mabi σ0
 
 theorem followedAt_all (τ : Traj (edgeW P mabi) s0) :
     MacroFacts.FollowedAt (follow_all R0 S ulens hne hX hcert b O τ) :=
-  followedAt_of R0 S ulens hne hX hcert b τ _
+  followedAt_of R0 S ulens hne hX hcert b τ (runOwes_of S b O τ (stubOps_run R0 S ulens hne hX hcert b O τ))
 
 theorem owes_all (τ : Traj (edgeW P mabi) s0) {n : Nat} (hin : InLen τ.len n) :
     BoundaryOwes (follow_all R0 S ulens hne hX hcert b O τ) n :=
-  owesSo R0 S ulens hne hX hcert b O τ _ hin
+  owesSo R0 S ulens hne hX hcert b O τ (stubOps_run R0 S ulens hne hX hcert b O τ) hin
 
 include R0 S ulens hne hX hcert b O in
 /-- **At a branch to a cold stub** of any run the branch not taken goes on where the stub jumps back to
