@@ -48,7 +48,8 @@ compares unequal; malformed maps, bitstrings and floats are rejected).
 `scripts/refsem-check.sh` runs both differentials with their `--known` lists (the spec side
 against `otp.txt`, and the module-level run below), checks that the OTP it uses is 29.1.2, and
 exits non-zero on any new, changed or fixed mismatch (it closed `U-REFSEM-CI`; first green run main `35de4c77`, tha-1).
-Nothing runs it by itself: not the merge gate, its main backstop or GitHub Actions. It is run by hand.
+V5's station health check runs it, at most once a day and when its inputs changed on main (first green
+run main `a2a07ed8c`, 12-23); the merge gate, its main backstop and GitHub Actions do not.
 Its third part, `bif`, runs the BIF differentials against beamrt below ("beamrt's BIFs").
 
 ## Inline-BIF outcomes

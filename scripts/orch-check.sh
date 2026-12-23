@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# U-ORCH-GLUE, the whole comparison (scripts/orch-diff.py): the certified build's orchestration as Lean has
+# META-EXTRACT-ORCH, the whole comparison (scripts/orch-diff.py): the certified build's orchestration as Lean has
 # it (DiffFuzzMain/OrchRunner.lean), run on the programs of scripts/orch-programs.txt, against the Rust one.
 # usage: scripts/orch-check.sh [dir]   (needs Rust, `erl` of OTP 29.1.2 and the Lean project; over an hour,
 # nearly all of it Lean; the files stay in dir when given)

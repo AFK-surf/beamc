@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The certified build's orchestration as Lean has it, run and compared with the Rust one (`U-ORCH-GLUE`,
-`META-EXTRACT-ORCH`). `proofs/DiffFuzzMain/OrchRunner.lean` runs the extracted `compile_program_with` with the
+"""The certified build's orchestration as Lean has it, run and compared with the Rust one (`META-EXTRACT-ORCH`;
+it closed `U-ORCH-GLUE`). `proofs/DiffFuzzMain/OrchRunner.lean` runs the extracted `compile_program_with` with the
 hand-written glue of `BeamcCore/Orch/FunsExternal.lean`; the production ends, which are not extracted,
 answer there with what they answered in the Rust run (`beamc-fuzz-helper orch-trace`).
 
