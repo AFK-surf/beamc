@@ -17,7 +17,7 @@ open BeamcCore.Opt
 open BeamcProofs.Sim.F0 BeamcProofs.Sim.F0.CertCheck
 open MachEv MachRel
 open BeamcCore.MachVerify
-open BeamcProofs.Ssa (bind_eq_ok vidx_ok sidx_ok add1_ok push_ok)
+open BeamcProofs.Ssa (bind_eq_ok vidx_ok sidx_ok add1_ok)
 open Result
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (blockPc)
 
@@ -87,7 +87,7 @@ theorem func_loop0_ok {f : ssa.SsaFunction} :
     · have hlt' : b.val < f.blocks.val.length := by simpa [alloc.vec.Vec.len] using hlt
       rcases ite_eq_iff.mp h with ⟨hok, h⟩ | ⟨hok, h⟩
       · obtain ⟨acc1, hacc1, h⟩ := (bind_eq_ok _ _ _).mp h
-        have hacc1v := push_ok _ _ _ hacc1
+        have hacc1v := Ssa.push_ok _ _ _ hacc1
         obtain ⟨sb, hsb, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨_, hsb'⟩ := vidx_ok _ _ _ hsb
         obtain ⟨st, hst, h⟩ := (bind_eq_ok _ _ _).mp h

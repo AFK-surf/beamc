@@ -187,7 +187,8 @@ theorem hopR_kept {tails : Prop} {cert : Cert} {p : ssa.SsaProgram}
     ⟨m, f, args, tat, rok, f0, builtin⟩) |
     ⟨htails, callee, id, args, fc', hfc', tat, hl, boxed, rok⟩ |
     ⟨dst, lit, liat, lok, -⟩ |
-    ⟨dst, list, tail, ciat, cok⟩
+    ⟨dst, list, tail, ciat, cok⟩ |
+    ⟨val, cases, d, da, stat, swok⟩
   · exact same sok.empty rk
   · exact same sok.empty rk
   · -- `reds_check`
@@ -271,6 +272,14 @@ theorem hopR_kept {tails : Prop} {cert : Cert} {p : ssa.SsaProgram}
     obtain rfl : k = k' := (Option.some.inj (hk'.symm.trans hk)).symm
     refine boundaryOp_moves laid movesOk (fun ne => ⟨.Load d b off, ?_, .inl ?_⟩)
     · subst ne; simpa using hload
+    · simp [PlainOp]
+  · -- `switch`
+    obtain ⟨ops', k', pre, key, hops', hk', laid, preOk, -, -, nonempty, chain⟩ := swok.ops
+    obtain rfl := funcs hops'
+    obtain rfl : k = k' := (Option.some.inj (hk'.symm.trans hk)).symm
+    obtain ⟨a, imm, hcmp⟩ := chain.first nonempty
+    refine boundaryOp_moves laid preOk (fun ne => ⟨.CmpRI a imm, ?_, .inl ?_⟩)
+    · subst ne; simpa using hcmp
     · simp [PlainOp]
 
 end BeamcProofs.Sim.F0

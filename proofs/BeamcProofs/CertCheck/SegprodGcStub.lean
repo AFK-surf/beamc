@@ -27,7 +27,7 @@ open Aeneas Aeneas.Std Result
 namespace BeamcProofs.CertCheck.SegprodGcStub
 
 open BeamcCore.CertCheck
-open BeamcProofs.Ssa (bind_eq_ok loop_ind vidx_ok push_ok add1_ok)
+open BeamcProofs.Ssa (bind_eq_ok loop_ind vidx_ok add1_ok)
 open BeamcProofs.RouteB.E2
 open BeamcProofs.CertCheck.SegprodTrace (Ext push_rt_clobbers_ext push_step_ext link_ext)
 open BeamcProofs.CertCheck.SegprodGcInline (cast_usize_u32)
@@ -99,7 +99,7 @@ theorem jcc_loop0_spec {v : alloc.vec.Vec Std.U32} {y : alloc.vec.Vec opt_verify
       have e4 := add1_ok _ _ h5
       refine ⟨⟨?_, by simp only; omega⟩, by simp only; omega⟩
       simp only
-      rw [push_ok _ _ _ h4, hr, e4, List.take_succ_eq_append_getElem hlt', List.map_append]
+      rw [Ssa.push_ok _ _ _ h4, hr, e4, List.take_succ_eq_append_getElem hlt', List.map_append]
       rfl
     · simp at hx
 
@@ -227,7 +227,7 @@ theorem jcc_loop2_spec {v : alloc.vec.Vec Std.U32} {rs more y : alloc.vec.Vec op
             rw [loc_clone] at hl2
             cases Result.ok_injective hl2
             intro l hm
-            rw [push_ok _ _ _ hrs2] at hm
+            rw [Ssa.push_ok _ _ _ hrs2] at hm
             rcases List.mem_append.mp hm with hm | hm
             · exact hr l hm
             · rw [List.mem_singleton.mp hm]
@@ -237,7 +237,7 @@ theorem jcc_loop2_spec {v : alloc.vec.Vec Std.U32} {rs more y : alloc.vec.Vec op
           · obtain ⟨l1, -, hrs2⟩ := (bind_eq_ok _ _ _).mp hrs2
             obtain ⟨l2, -, hrs2⟩ := (bind_eq_ok _ _ _).mp hrs2
             intro l hm
-            rw [push_ok _ _ _ hrs2]
+            rw [Ssa.push_ok _ _ _ hrs2]
             exact List.mem_append_left _ (hk l hm)
     · simp at hx
 
@@ -826,7 +826,7 @@ theorem stub_scan_op_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
           obtain ⟨-, rfl⟩ := e
           have e6 : i6 = UScalar.cast .U32 dst := by simpa [lift] using hi6.symm
           subst e6
-          exact ⟨hc, UScalar.eq_of_val_eq (by simpa [bne_iff_ne] using hb), push_ok _ _ _ hv3, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+          exact ⟨hc, UScalar.eq_of_val_eq (by simpa [bne_iff_ne] using hb), Ssa.push_ok _ _ _ hv3, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
             rfl, e1, rfl⟩
       · simp at hb6
     | Store src base off =>
@@ -869,7 +869,7 @@ theorem stub_scan_op_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
                 rw [hi9] at a9
                 try simp only at a9
                 refine ⟨by simpa using hc, UScalar.eq_of_val_eq (by simpa [bne_iff_ne] using hb), ?_, ?_,
-                  push_ok _ _ _ hv3,
+                  Ssa.push_ok _ _ _ hv3,
                   rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, e1, by simpa using hmv, rfl⟩
                 · have : (0 : Int) ≤ (IScalar.cast .I64 off).val := by scalar_tac
                   omega
@@ -1262,7 +1262,7 @@ theorem stub_at_loop2_spec {saves loads : alloc.vec.Vec (Std.U32 × Std.I32)}
               · have : j = si.val := by omega
                 subst this
                 rw [← hsave]; exact List.getElem_mem _
-            · rw [push_ok _ _ _ hrg2, hrg, e1, List.take_succ_eq_append_getElem hlt', List.map_append]
+            · rw [Ssa.push_ok _ _ _ hrg2, hrg, e1, List.take_succ_eq_append_getElem hlt', List.map_append]
               rw [show saves.val[si.val] = (r0, o0) from hqe.symm]; rfl
           · have e := Result.ok_injective hr1
             simp only [Prod.mk.injEq] at e
@@ -1493,7 +1493,7 @@ theorem stub_at_loop3_spec {saves : alloc.vec.Vec (Std.U32 × Std.I32)} {slots :
       have e4 := add1_ok _ _ h5
       refine ⟨⟨?_, by simp only; omega⟩, by simp only; omega⟩
       simp only
-      rw [push_ok _ _ _ h4, hr, e4, List.take_succ_eq_append_getElem hlt', List.map_append, ← he]
+      rw [Ssa.push_ok _ _ _ h4, hr, e4, List.take_succ_eq_append_getElem hlt', List.map_append, ← he]
       rfl
     · simp at hx
 

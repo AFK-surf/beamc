@@ -13,7 +13,7 @@ namespace BeamcProofs.CertCheck.GcRootsCover
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
-open BeamcProofs.Ssa (bind_eq_ok loop_ind vidx_ok push_ok add1_ok)
+open BeamcProofs.Ssa (bind_eq_ok loop_ind vidx_ok add1_ok)
 open BeamcProofs.CertCheck.SegprodSound
 open BeamcProofs.CertCheck.SegprodGcInline
 
@@ -78,7 +78,7 @@ theorem root_step_cover {sp : I64} {x : beamc_core.abi.StackMapRoot}
       IScalar.val_mod_pow_greater_numBits _ _ (by decide)
     have sub : ∀ {l0 : opt_verify.seg.Loc}, alloc.vec.Vec.push rts l0 = ok v →
         (∀ l ∈ rts.val, l ∈ v.val) ∧ l0 ∈ v.val := fun hp => by
-      rw [push_ok _ _ _ hp]
+      rw [Ssa.push_ok _ _ _ hp]
       exact ⟨fun l hl => List.mem_append_left _ hl, by simp⟩
     by_cases hc : IScalar.cast .I64 x.reg_or_slot ≥ 0#i64
     · rw [if_pos hc] at hv
@@ -127,7 +127,7 @@ theorem root_step_cover {sp : I64} {x : beamc_core.abi.StackMapRoot}
       simp only [Prod.mk.injEq] at e
       obtain ⟨rfl, rfl⟩ := e
       refine ⟨fun l hl => ?_, fun r hr => by rw [IsRegRoot, hk] at hr; cases hr.1⟩
-      rw [push_ok _ _ _ hr2]; exact List.mem_append_left _ hl
+      rw [Ssa.push_ok _ _ _ hr2]; exact List.mem_append_left _ hl
     · obtain ⟨i3, h3, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨a, ar3⟩, ha, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -135,7 +135,7 @@ theorem root_step_cover {sp : I64} {x : beamc_core.abi.StackMapRoot}
       simp only [Prod.mk.injEq] at e
       obtain ⟨rfl, rfl⟩ := e
       refine ⟨fun l hl => ?_, fun r hr => by rw [IsRegRoot, hk] at hr; cases hr.1⟩
-      rw [push_ok _ _ _ hr2]; exact List.mem_append_left _ hl
+      rw [Ssa.push_ok _ _ _ hr2]; exact List.mem_append_left _ hl
   · have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl⟩ := e

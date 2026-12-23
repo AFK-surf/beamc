@@ -496,7 +496,7 @@ fn entry_contract(
     mx.contract_holds(low, st, 0, params)
 }
 
-/// Walk block `b` from its contract if it is labelled (the body of `run`'s block loop).
+/// Walk block `b` from its contract if it is labelled and not walked from its only entry (the body of `run`'s block loop).
 fn walk_if_labelled(
     mx: &mut Mx,
     low: &LowFunction,
@@ -506,7 +506,7 @@ fn walk_if_labelled(
     mctx: &[u64],
     b: usize,
 ) -> Result<(), Fail> {
-    if mx.is_labelled(b) {
+    if mx.is_labelled(b) && !mx.through[b] {
         walk_labelled(mx, low, mf, atoms, funcs, mctx, b)
     } else {
         Ok(())
@@ -522,7 +522,7 @@ fn walk_labelled(
     mctx: &[u64],
     b: usize,
 ) -> Result<(), Fail> {
-    mx.ovr_st = None;
+    mx.no_moves();
     if mx.walked[b] {
         let w = mx.new_walk(mx.label_at[b] as usize, mx.block_state(low, b), b as u32);
         return Err(fail("block reached both by label and by fall-through", &w));

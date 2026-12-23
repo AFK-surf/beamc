@@ -27,7 +27,7 @@ namespace BeamcProofs.CertCheck.CsrHomesAt
 
 open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.CertCheck
-open BeamcProofs.Ssa (bind_eq_ok push_ok vidx_ok sidx_ok)
+open BeamcProofs.Ssa (bind_eq_ok vidx_ok sidx_ok)
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Coh
@@ -139,7 +139,7 @@ theorem csr_home_nodes_spec {ar ar' : XA} {slots : Slice (U32 × I64)}
           show ssa_sym.sym.Arena.add ar3 base k false = _
           rw [hadd, e.1, e.2]
       obtain ⟨g, hat⟩ := sp_node_at hsp
-      have hv1 := push_ok _ _ _ ho1
+      have hv1 := Ssa.push_ok _ _ _ ho1
       refine ⟨?_, ?_, ?_⟩
       · show o1.val.length = i1.val
         rw [hv1, hiv]; simp [hl]
@@ -511,7 +511,7 @@ theorem saved_csrs_length {mf : BeamcCore.Mach.mach.PhysMachFunction} {sv : allo
         split at ho
         · rename_i hc
           obtain ⟨i3, -, ho⟩ := (bind_eq_ok _ _ _).mp ho
-          rw [push_ok _ _ _ ho, ite_eq_left (hcond.mp hc)]; simp
+          rw [Ssa.push_ok _ _ _ ho, ite_eq_left (hcond.mp hc)]; simp
         · rename_i hc
           cases Result.ok_injective ho
           rw [ite_eq_right (fun h => hc (hcond.mpr h))]; rfl

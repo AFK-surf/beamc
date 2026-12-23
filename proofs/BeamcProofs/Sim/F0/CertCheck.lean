@@ -1129,6 +1129,22 @@ def argTyped (fx : Fx) (params : List ssa.ValId) (j : Nat) (a : ssa.ValId) : Boo
       | none => false)
   | none => false
 
+theorem args_typed_of {params args : List ssa.ValId} (hlen : params.length = args.length)
+    (htyped : ∀ j < args.length, (match args[j]? with
+      | some a => argTyped fx params j a
+      | none => false) = true) :
+    List.Forall₂ (fun a p => ∃ ty, SsaSym.TyIs fx.f a ty ∧ SsaSym.TyIs fx.f p ty) args params := by
+  rw [List.forall₂_iff_get]
+  refine ⟨hlen.symm, fun j h1 h2 => ?_⟩
+  have hj := htyped j h1
+  simp only [List.get_eq_getElem, List.getElem?_eq_getElem h1] at hj ⊢
+  simp only [argTyped, List.getElem?_eq_getElem h2] at hj
+  split at hj
+  · rename_i t ht
+    simp only [decide_eq_true_eq] at hj
+    exact ⟨t, ht, hj⟩
+  · cases hj
+
 /-- `jump_loc_ok`. -/
 def jumpLocOk (fx : Fx) (i k m : Nat) (params args : List ssa.ValId) (e : LocE) : Bool :=
   srcOkB fx.frame fx.save (Src.ofVLoc e.loc) &&
@@ -1242,16 +1258,7 @@ theorem jumpRowOk_of (fits : Fits fx prog g) {i tpc : Nat} {params args : List s
               exact .inr ⟨j, id', indexOf_some hj, hid', hl⟩
           · cases hc
         · cases hc
-      · rw [List.forall₂_iff_get]
-        refine ⟨hlen.symm, fun j h1 h2 => ?_⟩
-        have hj := htyped j h1
-        simp only [List.get_eq_getElem, List.getElem?_eq_getElem h1] at hj ⊢
-        simp only [argTyped, List.getElem?_eq_getElem h2] at hj
-        split at hj
-        · rename_i t ht
-          simp only [decide_eq_true_eq] at hj
-          exact ⟨t, ht, hj⟩
-        · cases hj
+      · exact args_typed_of hlen htyped
       · intro he
         simp only [decide_eq_true_eq] at he
         rcases hrank with hr | hr
@@ -2506,6 +2513,328 @@ def flowInstrOk (fx : Fx) (i : Nat) (ins : ssa.SsaInstr) (r2 : RowC) : Bool :=
 def flowEdgeOk (fx : Fx) (i : Nat) (params : List ssa.ValId) (tr : RowC) : Bool :=
   tr.loc.all (fun e => params.any (fun q => decide (q.val = e.id.val)) || (fx.loc i e.id).isSome)
 
+theorem blockPc_add (f : ssa.SsaFunction) (base b : Nat) : blockPc f base b = base + blockPc f 0 b := by
+  unfold blockPc
+  generalize f.blocks.val.take b = l
+  suffices h : ∀ acc, l.foldl (fun pc b => pc + b.instrs.val.length + 1) (base + acc) =
+      base + l.foldl (fun pc b => pc + b.instrs.val.length + 1) acc by simpa using h 0
+  induction l with
+  | nil => intro acc; rfl
+  | cons x xs ih =>
+    intro acc
+    simp only [List.foldl_cons]
+    rw [show base + acc + x.instrs.val.length + 1 = base + (acc + x.instrs.val.length + 1) by omega]
+    exact ih _
+
+/-! ## `switch` -/
+
+/-- `switch_key_word`. -/
+def switchWord : ssa.SwitchKey → Option (BitVec 64)
+  | .Small n =>
+    if fixMin ≤ n.val ∧ n.val ≤ fixMax then some (BitVec.ofNat 64 (encodeSmall n.val).toNat) else none
+  | .Atom a => some (BitVec.ofNat 64 (encodeAtom a.val).toNat)
+
+theorem switchWord_of {k : ssa.SwitchKey} {w : BitVec 64} (h : switchWord k = some w) :
+    KeyWord k w := by
+  cases k with
+  | Small n =>
+    simp only [switchWord] at h
+    split at h
+    · rename_i hn; cases h; exact ⟨hn, rfl⟩
+    · cases h
+  | Atom a => cases h; rfl
+
+/-- `switch_cmp`: where the chain continues when the words are equal, and when they differ. -/
+def switchCmp (ops : List mach.MachOp) (labels : List Nat) (p key : Nat) (w : BitVec 64) :
+    Option (Nat × Nat) :=
+  match ops[p]? with
+  | some (.CmpRI a imm) =>
+    if a.val = key ∧ imm.bv.signExtend 64 = w then
+      match ops[p + 1]? with
+      | some (.Jcc c l) =>
+        if labelPos labels l.val ≠ NONE then
+          match ops[labelPos labels l.val]? with
+          | some (.Label _) =>
+            (match c with
+              | .Eq => some (labelPos labels l.val + 1, p + 2)
+              | .Ne => some (p + 2, labelPos labels l.val + 1)
+              | _ => none)
+          | _ => none
+        else none
+      | _ => none
+    else none
+  | _ => none
+
+theorem cmpAt_of {ops : List mach.MachOp} {labels : List Nat} (hl : LabelsOf ops labels)
+    {p key : Nat} (gpr : key < 32) {w : BitVec 64} {eq ne : Nat}
+    (h : switchCmp ops labels p key w = some (eq, ne)) : CmpAt ops p key w eq ne := by
+  unfold switchCmp at h
+  split at h
+  · rename_i a imm hcmp
+    split at h
+    · rename_i hw
+      obtain ⟨rfl, himm⟩ := hw
+      split at h
+      · rename_i c l hjcc
+        split at h
+        · rename_i hq
+          obtain ⟨l', hv, hl'⟩ := hl.sound l.val _ rfl hq
+          obtain rfl : l' = l := UScalar.eq_of_val_eq hv
+          split at h
+          · split at h
+            · cases h
+              exact ⟨a, imm, .Eq, l', _, l', hcmp, rfl, gpr, himm, hjcc, hl', hl',
+                .inl ⟨rfl, rfl, rfl⟩⟩
+            · cases h
+              exact ⟨a, imm, .Ne, l', _, l', hcmp, rfl, gpr, himm, hjcc, hl', hl',
+                .inr ⟨rfl, rfl, rfl⟩⟩
+            · cases h
+          · cases h
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+/-- `arm_loc_ok`: `jump_loc_ok` through the row's moves `[k, c)` and the edge's `[s, m)`. -/
+def armLocOk (fx : Fx) (i k c s m : Nat) (params args : List ssa.ValId) (e : LocE) : Bool :=
+  srcOkB fx.frame fx.save (Src.ofVLoc e.loc) &&
+    srcOkB fx.frame fx.save (fx.msrc s m (Src.ofVLoc e.loc)) &&
+    match (match indexOf params e.id with
+        | none => some e.id
+        | some j => args[j]?) with
+    | some id => (match fx.loc i id with
+        | some l => decide (fx.msrc k c (fx.msrc s m (Src.ofVLoc e.loc)) = Src.ofVLoc l)
+        | none => false)
+    | none => false
+
+/-- `arm_row`'s moves' end: the target's boundary inside the maximal run, else the run's end. -/
+def armM (fx : Fx) (s kt : Nat) : Nat :=
+  if s ≤ kt ∧ kt ≤ movesEnd fx.ops s then kt else movesEnd fx.ops s
+
+/-- `arm_row`: the ops from `s`, after the row's moves `[k, c)`, are the edge to `target`. -/
+def armRow (fx : Fx) (i k c s : Nat) (target : ssa.BlockId) (args : List ssa.ValId) : Bool :=
+  match fx.f.blocks.val[target.val]?, fx.blockRow[target.val]? with
+  | some tblk, some tpc =>
+    nodupB tblk.params.val && decide (tblk.params.val.length = args.length) &&
+      (List.range args.length).all (fun j => match args[j]? with
+        | some a => argTyped fx tblk.params.val j a
+        | none => false) &&
+      decide (fx.opAtR tpc ≠ NONE) &&
+      (edgeOpsB fx.ops fx.labels (armM fx s (fx.opAtR tpc)) (fx.opAtR tpc)).isSome &&
+      fx.movesOk s (armM fx s (fx.opAtR tpc)) &&
+      (match fx.row tpc with
+        | some r2 =>
+          r2.loc.all (armLocOk fx i k c s (armM fx s (fx.opAtR tpc)) tblk.params.val args)
+        | none => false)
+  | _, _ => false
+
+/-- `switch_row`'s chain from op `p`: the cases, then the default. -/
+def chainRow (fx : Fx) (i k c key : Nat) (d : ssa.BlockId) (da : List ssa.ValId) :
+    List ssa.SwitchCase → Nat → Bool
+  | [], p => armRow fx i k c p d da
+  | x :: xs, p =>
+    match switchWord x.key with
+    | some w =>
+      (match switchCmp fx.ops fx.labels p key w with
+        | some (eq, ne) =>
+          armRow fx i k c eq x.target x.args.val && chainRow fx i k c key d da xs ne
+        | none => false)
+    | none => false
+
+/-- `switch_row`. -/
+def switchRow (fx : Fx) (i : Nat) (val : ssa.ValId) (kind : ssa.SwitchKind)
+    (cases : List ssa.SwitchCase) (d : ssa.BlockId) (da : List ssa.ValId) : Bool :=
+  (match kind with
+    | .Exact => true
+    | .TupleArity => false) && fx.tyIs val .Term && !cases.isEmpty &&
+    match fx.ops[movesEnd fx.ops (fx.opAtR i)]? with
+    | some (.CmpRI key _) =>
+      (match fx.loc i val with
+        | some l => decide (fx.msrc (fx.opAtR i) (movesEnd fx.ops (fx.opAtR i)) (.reg key.val) =
+            Src.ofVLoc l)
+        | none => false) &&
+        decide (key.val < 32) && fx.movesOk (fx.opAtR i) (movesEnd fx.ops (fx.opAtR i)) &&
+        chainRow fx i (fx.opAtR i) (movesEnd fx.ops (fx.opAtR i)) key.val d da cases
+          (movesEnd fx.ops (fx.opAtR i))
+    | _ => false
+
+theorem le_armM (fx : Fx) (s kt : Nat) : s ≤ armM fx s kt := by
+  unfold armM
+  split
+  · rename_i h; exact h.1
+  · exact le_movesEnd fx.ops s
+
+theorem armOk_of (fits : Fits fx prog g) {i k c s : Nat} {target : ssa.BlockId}
+    {args : List ssa.ValId} (h : armRow fx i k c s target args = true) :
+    ArmOk fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) (base + i) fx.ops
+      (seg fx.ops k c) s target args := by
+  unfold armRow at h
+  split at h
+  · rename_i tblk tpc htb htr
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨⟨hnd, hlen⟩, htyped⟩, hkt⟩, hedge⟩, hmo⟩, hlocs⟩ := h
+    simp only [List.all_eq_true, List.mem_range] at htyped
+    generalize hm : armM fx s (fx.opAtR tpc) = m at hedge hmo hlocs
+    have hsm : s ≤ m := hm ▸ le_armM fx s _
+    obtain ⟨e, he⟩ := Option.isSome_iff_exists.mp hedge
+    obtain ⟨hl, mok⟩ := movesOk_of fits.frame fits.save hmo
+    have len := seg_length hsm hl
+    have e0 : tpc = blockPc fx.f 0 target.val := by
+      have := fits.blockRow _ (lt_of_get?_some htb)
+      rw [htr] at this; exact Option.some.inj this
+    have ebp : blockPc (toFuncCert fx.f modAtom base entry fx.rows).fn
+        (toFuncCert fx.f modAtom base entry fx.rows).base target.val = base + tpc := by
+      show blockPc fx.f base target.val = _
+      rw [blockPc_add, e0]
+    split at hlocs
+    · rename_i r2 hr2
+      simp only [List.all_eq_true] at hlocs
+      refine ⟨tblk, seg fx.ops s m, fx.opAtR tpc, htb, nodup_of hnd,
+        args_typed_of hlen htyped, seg_laid, mok,
+        by rw [len, show s + (m - s) = m by omega]; exact (edgeOps_of fits.labels he).1,
+        by rw [ebp]; exact opAt_cert hkt, ?_⟩
+      intro id l' hl'
+      rw [ebp, loc_cert] at hl'
+      simp only [Fx.loc, hr2] at hl'
+      obtain ⟨e, he, hid, hloc⟩ := findLoc_mem hl'
+      have hid' : e.id = id := UScalar.eq_of_val_eq hid
+      subst hid' hloc
+      have hc := hlocs e he
+      simp only [armLocOk, Bool.and_eq_true] at hc
+      obtain ⟨⟨hsrc, hsrc'⟩, hc⟩ := hc
+      split at hc
+      · rename_i id' hid'
+        split at hc
+        · rename_i l hl
+          simp only [decide_eq_true_eq] at hc
+          refine ⟨l, srcOk_of fits.frame fits.save hsrc, srcOk_of fits.frame fits.save hsrc', hc, ?_⟩
+          simp only [loc_cert]
+          split at hid'
+          · rename_i hnone
+            cases hid'
+            exact .inl ⟨indexOf_none hnone, hl⟩
+          · rename_i j hj
+            exact .inr ⟨j, id', indexOf_some hj, hid', hl⟩
+        · cases hc
+      · cases hc
+    · cases hlocs
+  · cases h
+
+theorem chainOk_of (fits : Fits fx prog g) {i k c key : Nat} (gpr : key < 32) {d : ssa.BlockId}
+    {da : List ssa.ValId} : ∀ (cases : List ssa.SwitchCase) (p : Nat),
+      chainRow fx i k c key d da cases p = true →
+      ChainOk fx.ops key (ArmOk fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows)
+        (base + i) fx.ops (seg fx.ops k c)) d da cases p
+  | [], _, h => armOk_of fits h
+  | x :: xs, p, h => by
+    simp only [chainRow] at h
+    split at h
+    · rename_i w hw
+      split at h
+      · rename_i eq ne hcmp
+        simp only [Bool.and_eq_true] at h
+        exact ⟨w, eq, ne, switchWord_of hw, cmpAt_of fits.labels gpr hcmp, armOk_of fits h.1,
+          chainOk_of fits gpr xs ne h.2⟩
+      · cases h
+    · cases h
+
+theorem switchRowOk_of (fits : Fits fx prog g) {i : Nat} {val : ssa.ValId} {kind : ssa.SwitchKind}
+    {cases : List ssa.SwitchCase} {d : ssa.BlockId} {da : List ssa.ValId}
+    (hk : fx.opAtR i ≠ NONE) (h : switchRow fx i val kind cases d da = true) :
+    kind = .Exact ∧ SwitchRowOk fx.arch abiReal prog g
+      (toFuncCert fx.f modAtom base entry fx.rows) (base + i) val cases d da := by
+  simp only [switchRow, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨hkind, hty⟩, hne⟩, h⟩ := h
+  refine ⟨by cases kind <;> simp_all, ?_⟩
+  split at h
+  · rename_i key imm hcmp
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨hheld, gpr⟩, hmo⟩, hchain⟩ := h
+    obtain ⟨hl, mok⟩ := movesOk_of fits.frame fits.save hmo
+    have hkm := le_movesEnd fx.ops (fx.opAtR i)
+    refine ⟨fx.ops, fx.opAtR i, seg fx.ops (fx.opAtR i) (movesEnd fx.ops (fx.opAtR i)), key.val,
+      fits.hops, opAt_cert hk, seg_laid, mok, ?_, tyIs_of hty, ?_, ?_⟩
+    · split at hheld
+      · rename_i l hloc
+        simp only [decide_eq_true_eq] at hheld
+        exact ⟨l, by rw [loc_cert]; exact hloc, hheld⟩
+      · cases hheld
+    · intro e; subst e; simp at hne
+    · rw [seg_length hkm hl, show fx.opAtR i + (movesEnd fx.ops (fx.opAtR i) - fx.opAtR i) =
+        movesEnd fx.ops (fx.opAtR i) by omega]
+      exact chainOk_of fits gpr cases _ hchain
+  · cases h
+
+/-- A checked edge: the target's row, and every value located there that is not a parameter is
+located at the switch. -/
+theorem armRow_flow {i k c s : Nat} {target : ssa.BlockId} {args : List ssa.ValId}
+    (h : armRow fx i k c s target args = true) : ∃ tblk tr0 tr,
+      fx.f.blocks.val[target.val]? = some tblk ∧ fx.blockRow[target.val]? = some tr0 ∧
+      fx.row tr0 = some tr ∧ flowEdgeOk fx i tblk.params.val tr = true := by
+  unfold armRow at h
+  split at h
+  · rename_i tblk tpc htb htr
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨-, hlocs⟩ := h
+    split at hlocs
+    · rename_i r2 hr2
+      refine ⟨tblk, tpc, r2, htb, htr, hr2, ?_⟩
+      simp only [flowEdgeOk, List.all_eq_true, Bool.or_eq_true] at hlocs ⊢
+      intro e he
+      have hc := hlocs e he
+      simp only [armLocOk, Bool.and_eq_true] at hc
+      obtain ⟨-, hc⟩ := hc
+      cases hidx : indexOf tblk.params.val e.id with
+      | none =>
+        right
+        rw [hidx] at hc
+        simp only at hc
+        split at hc
+        · rename_i l hl; simp [hl]
+        · cases hc
+      | some j =>
+        left
+        simp only [List.any_eq_true, decide_eq_true_eq]
+        exact ⟨e.id, List.mem_of_getElem? (indexOf_some hidx), rfl⟩
+    · cases hlocs
+  · cases h
+
+theorem chainRow_arms {i k c key : Nat} {d : ssa.BlockId} {da : List ssa.ValId} :
+    ∀ (cases : List ssa.SwitchCase) (p : Nat), chainRow fx i k c key d da cases p = true →
+      ∀ target args, (target, args) ∈
+          cases.map (fun c => (c.target, c.args.val)) ++ [(d, da)] →
+        ∃ s, armRow fx i k c s target args = true
+  | [], p, h, target, args, mem => by
+    simp only [List.map_nil, List.nil_append, List.mem_singleton, Prod.mk.injEq] at mem
+    obtain ⟨rfl, rfl⟩ := mem
+    exact ⟨p, h⟩
+  | x :: xs, p, h, target, args, mem => by
+    simp only [chainRow] at h
+    split at h
+    · split at h
+      · simp only [Bool.and_eq_true] at h
+        simp only [List.map_cons, List.cons_append, List.mem_cons, Prod.mk.injEq] at mem
+        rcases mem with ⟨rfl, rfl⟩ | mem
+        · exact ⟨_, h.1⟩
+        · exact chainRow_arms xs _ h.2 target args mem
+      · cases h
+    · cases h
+
+theorem switchRow_flow {i : Nat} {val : ssa.ValId} {kind : ssa.SwitchKind}
+    {cases : List ssa.SwitchCase} {d : ssa.BlockId} {da : List ssa.ValId}
+    (h : switchRow fx i val kind cases d da = true) {target : ssa.BlockId} {args : List ssa.ValId}
+    (mem : (target, args) ∈ cases.map (fun c => (c.target, c.args.val)) ++ [(d, da)]) :
+    ∃ tblk tr0 tr, fx.f.blocks.val[target.val]? = some tblk ∧
+      fx.blockRow[target.val]? = some tr0 ∧ fx.row tr0 = some tr ∧
+      flowEdgeOk fx i tblk.params.val tr = true := by
+  simp only [switchRow, Bool.and_eq_true] at h
+  obtain ⟨-, h⟩ := h
+  split at h
+  · simp only [Bool.and_eq_true] at h
+    obtain ⟨s, hs⟩ := chainRow_arms cases _ h.2 target args mem
+    exact armRow_flow hs
+  · cases h
+
 /-- `all_located`. -/
 def allLocated (fx : Fx) (i : Nat) (vs : List ssa.ValId) : Bool := vs.all (fun v => (fx.loc i v).isSome)
 
@@ -2516,6 +2845,8 @@ def usesTermOk (fx : Fx) (i : Nat) : ssa.SsaTerm → Bool
   | .Raise _ r => (fx.loc i r).isSome
   | .TailCallBif _ _ args => allLocated fx i args.val
   | .TailCallDirect _ args => allLocated fx i args.val
+  | .Switch v _ cases _ da => (fx.loc i v).isSome && allLocated fx i da.val &&
+    cases.val.all (fun c => allLocated fx i c.args.val)
   | _ => true
 
 /-- `check_row` (`b` the block, `k` the position in it, `i` the row). -/
@@ -2549,6 +2880,7 @@ def checkRow (fx : Fx) (atoms : List String) (fns : List ssa.SsaFunction) (b k i
           | ssa.SsaTerm.Raise tag reason => raiseRow fx i tag.val reason
           | ssa.SsaTerm.TailCallBif m f args => tailBifRow fx atoms i m.val f.val args.val
           | ssa.SsaTerm.TailCallDirect callee args => tailDirectRow fx fns i callee.val args.val
+          | ssa.SsaTerm.Switch v kind cases d da => switchRow fx i v kind cases.val d da.val
           | _ => false
   | _, _ => false
 
@@ -2576,19 +2908,6 @@ theorem checkFunc_rootsInFrame {fx : Fx} {atoms : List String} {fns : List ssa.S
   exact h.2
 
 /-! ### The row layout -/
-
-theorem blockPc_add (f : ssa.SsaFunction) (base b : Nat) : blockPc f base b = base + blockPc f 0 b := by
-  unfold blockPc
-  generalize f.blocks.val.take b = l
-  suffices h : ∀ acc, l.foldl (fun pc b => pc + b.instrs.val.length + 1) (base + acc) =
-      base + l.foldl (fun pc b => pc + b.instrs.val.length + 1) acc by simpa using h 0
-  induction l with
-  | nil => intro acc; rfl
-  | cons x xs ih =>
-    intro acc
-    simp only [List.foldl_cons]
-    rw [show base + acc + x.instrs.val.length + 1 = base + (acc + x.instrs.val.length + 1) by omega]
-    exact ih _
 
 theorem blockPc_succ (f : ssa.SsaFunction) {b : Nat} {blk : ssa.SsaBlock}
     (hb : f.blocks.val[b]? = some blk) :
@@ -2673,6 +2992,8 @@ theorem checkRow_sound {W : Type} {thunkOf : Nat → Option ThunkKind}
       LitRowShape fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows)
         (blockPc fx.f base b + k) ∨
       ConsRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows)
+        (blockPc fx.f base b + k) ∨
+      SwitchRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows)
         (blockPc fx.f base b + k) := by
   have hpc : blockPc fx.f base b + k = base + (blockPc fx.f 0 b + k) := by
     rw [blockPc_add]; omega
@@ -2703,11 +3024,11 @@ theorem checkRow_sound {W : Type} {thunkOf : Nat → Option ThunkKind}
         obtain ⟨lok, -⟩ := litRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits hk0 h
         exact .inr (.inr (.inl ⟨dst, lit, instrAt, lok⟩))
       · rename_i dst list
-        exact .inr (.inr (.inr ⟨dst, list, false, instrAt,
-          consRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits hk0 h⟩))
+        exact .inr (.inr (.inr (.inl ⟨dst, list, false, instrAt,
+          consRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits hk0 h⟩)))
       · rename_i dst list
-        exact .inr (.inr (.inr ⟨dst, list, true, instrAt,
-          consRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits hk0 h⟩))
+        exact .inr (.inr (.inr (.inl ⟨dst, list, true, instrAt,
+          consRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits hk0 h⟩)))
       · obtain ⟨sok, rank, typed⟩ := silentRowOk_of (modAtom := modAtom) (base := base) (entry := entry) h
         have rank' : rankFn fx base (base + i + 1) < rankFn fx base (base + i) := by
           rw [show base + i + 1 = base + (i + 1) by omega, rankFn_at, rankFn_at]; exact rank
@@ -2779,6 +3100,10 @@ theorem checkRow_sound {W : Type} {thunkOf : Nat → Option ThunkKind}
       · rename_i callee args ht
         exact .inr (.inl ⟨callee, args, termAt _ ht, fun fc' hfn hent =>
           tailDirectRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits ff hk0 hfn hent h⟩)
+      · rename_i v kind cases d da ht
+        obtain ⟨rfl, sok⟩ := switchRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits
+          hk0 h
+        exact .inr (.inr (.inr (.inr ⟨v, cases, d, da, termAt _ ht, sok⟩)))
       · cases h
 
 /-! ### The function: `Cert.WellFormed` -/
@@ -2845,15 +3170,15 @@ theorem checkRow_instr {atoms : List String} {fns : List ssa.SsaFunction} {b k i
 
 /-- The terminators `check_row` accepts. -/
 def termAccepted : ssa.SsaTerm → Bool
-  | .Jump .. | .Return .. | .Raise .. | .TailCallBif .. | .TailCallDirect .. => true
+  | .Jump .. | .Return .. | .Raise .. | .TailCallBif .. | .TailCallDirect .. | .Switch .. => true
   | _ => false
 
-/-- `check_row` at a terminator: the uses, the form, and a jump's flow check. -/
+/-- `check_row` at a terminator: the uses, the form, and the flow check of every edge. -/
 theorem checkRow_term {atoms : List String} {fns : List ssa.SsaFunction} {b k i : Nat}
     {blk : ssa.SsaBlock} (hb : fx.f.blocks.val[b]? = some blk)
     (hins : blk.instrs.val[k]? = none) (h : checkRow fx atoms fns b k i = true) :
     usesTermOk fx i blk.term = true ∧ termAccepted blk.term = true ∧
-      ∀ target args, blk.term = .Jump target args → ∃ tblk tr0 tr,
+      ∀ target args, (target, args) ∈ termEdges blk.term → ∃ tblk tr0 tr,
         fx.f.blocks.val[target.val]? = some tblk ∧ fx.blockRow[target.val]? = some tr0 ∧
         fx.row tr0 = some tr ∧ flowEdgeOk fx i tblk.params.val tr = true := by
   cases hr : fx.row i with
@@ -2863,18 +3188,27 @@ theorem checkRow_term {atoms : List String} {fns : List ssa.SsaFunction} {b k i 
     obtain ⟨-, hu, h⟩ := h
     refine ⟨hu, ?_, ?_⟩
     · cases ht : blk.term <;> simp only [ht] at h ⊢ <;> first | rfl | simp at h
-    · intro target args ht
-      rw [ht] at h
-      simp only at h
-      split at h
-      · rename_i tblk tr0 htb htr
-        simp only [Bool.and_eq_true] at h
-        obtain ⟨hf, -⟩ := h
-        split at hf
-        · rename_i tr htr'
-          exact ⟨tblk, tr0, tr, htb, htr, htr', hf⟩
-        · cases hf
-      · cases h
+    · intro target args mem
+      cases ht : blk.term with
+      | Jump t a =>
+        rw [ht] at h mem
+        simp only [termEdges, List.mem_singleton, Prod.mk.injEq] at mem
+        obtain ⟨rfl, rfl⟩ := mem
+        simp only at h
+        split at h
+        · rename_i tblk tr0 htb htr
+          simp only [Bool.and_eq_true] at h
+          obtain ⟨hf, -⟩ := h
+          split at hf
+          · rename_i tr htr'
+            exact ⟨tblk, tr0, tr, htb, htr, htr', hf⟩
+          · cases hf
+        · cases h
+      | Switch v kind cases d da =>
+        rw [ht] at h mem
+        exact switchRow_flow h mem
+      | Branch _ _ _ _ _ => rw [ht] at h; simp at h
+      | _ => rw [ht] at mem; simp [termEdges] at mem
 
 theorem constDst_dests {ins : ssa.SsaInstr} {d : ssa.ValId} (h : constDst ins = some d) :
     d ∈ instrDests ins := by
@@ -2983,8 +3317,17 @@ theorem checkFunc_wf {atoms : List String} {fns : List ssa.SsaFunction} (fits : 
     obtain ⟨b, blk, hb, rfl, hnone, rfl, hc⟩ := atTerm pc term hat
     obtain ⟨hu, hacc, -⟩ := checkRow_term hb hnone hc
     rw [locRow]
-    cases ht : blk.term <;> rw [ht] at hu hacc hid <;>
-      simp_all [termAccepted, usesTermOk, allLocated, termUses]
+    cases ht : blk.term with
+    | Switch v kind cases d da =>
+      rw [ht] at hu hid
+      simp only [usesTermOk, allLocated, Bool.and_eq_true, List.all_eq_true] at hu
+      simp only [termUses, List.mem_append, List.mem_cons, List.mem_flatMap] at hid
+      obtain ⟨⟨hv, hda⟩, hcs⟩ := hu
+      rcases hid with (rfl | ⟨c, hc', hid⟩) | hid
+      · exact hv
+      · exact hcs c hc' id hid
+      · exact hda id hid
+    | _ => rw [ht] at hu hacc hid; simp_all [termAccepted, usesTermOk, allLocated, termUses]
   · intro pc ins hat id hnd hnext
     obtain ⟨b, blk, k, hb, hins, rfl, hc⟩ := atInstr pc ins hat
     obtain ⟨⟨r2, hr2, hflow⟩, -⟩ := checkRow_instr hb hins hc
@@ -3008,37 +3351,31 @@ theorem checkFunc_wf {atoms : List String} {fns : List ssa.SsaFunction} (fits : 
     · exact hs
   · intro pc term hat target args hedge tblk htb id hnp hloc
     obtain ⟨b, blk, hb, rfl, hnone, rfl, hc⟩ := atTerm pc term hat
-    obtain ⟨-, hacc, hjump⟩ := checkRow_term hb hnone hc
-    cases ht : blk.term with
-    | Jump t a =>
-      rw [ht] at hedge
-      simp only [termEdges, List.mem_singleton, Prod.mk.injEq] at hedge
-      obtain ⟨rfl, rfl⟩ := hedge
-      obtain ⟨tblk', tr0, tr, htb', htr0, htr, hflow⟩ := hjump _ _ ht
-      have : tblk' = tblk := by
-        have := htb'.symm.trans htb; exact Option.some.inj this
+    obtain ⟨-, -, hedges⟩ := checkRow_term hb hnone hc
+    obtain ⟨tblk', tr0, tr, htb', htr0, htr, hflow⟩ := hedges _ _ hedge
+    have : tblk' = tblk := by
+      have := htb'.symm.trans htb; exact Option.some.inj this
+    subst this
+    have e0 : tr0 = blockPc fx.f 0 target.val := by
+      have := fits.blockRow _ (lt_of_get?_some htb')
+      rw [htr0] at this; exact Option.some.inj this
+    rw [locRow]
+    have hloc' : (fx.loc tr0 id).isSome := by
+      rw [e0, ← locRow]
+      have : blockPc fc.fn fc.base target.val = base + blockPc fx.f 0 target.val := blockPc_add _ _ _
+      rw [← this]; exact hloc
+    obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp hloc'
+    simp only [Fx.loc, htr] at hl
+    obtain ⟨e, he, hid, -⟩ := findLoc_mem hl
+    have hid' : e.id = id := UScalar.eq_of_val_eq hid
+    subst hid'
+    simp only [flowEdgeOk, List.all_eq_true, Bool.or_eq_true, List.any_eq_true,
+      decide_eq_true_eq] at hflow
+    rcases hflow e he with ⟨q, hq, hqv⟩ | hs
+    · have : q = e.id := UScalar.eq_of_val_eq hqv
       subst this
-      have e0 : tr0 = blockPc fx.f 0 target.val := by
-        have := fits.blockRow _ (lt_of_get?_some htb')
-        rw [htr0] at this; exact Option.some.inj this
-      rw [locRow]
-      have hloc' : (fx.loc tr0 id).isSome := by
-        rw [e0, ← locRow]
-        have : blockPc fc.fn fc.base target.val = base + blockPc fx.f 0 target.val := blockPc_add _ _ _
-        rw [← this]; exact hloc
-      obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp hloc'
-      simp only [Fx.loc, htr] at hl
-      obtain ⟨e, he, hid, -⟩ := findLoc_mem hl
-      have hid' : e.id = id := UScalar.eq_of_val_eq hid
-      subst hid'
-      simp only [flowEdgeOk, List.all_eq_true, Bool.or_eq_true, List.any_eq_true,
-        decide_eq_true_eq] at hflow
-      rcases hflow e he with ⟨q, hq, hqv⟩ | hs
-      · have : q = e.id := UScalar.eq_of_val_eq hqv
-        subst this
-        exact absurd hq hnp
-      · exact hs
-    | _ => rw [ht] at hedge hacc; simp [termEdges, termAccepted] at hedge hacc
+      exact absurd hq hnp
+    · exact hs
   · intro pc ins hat
     obtain ⟨b, blk, k, hb, hins, -, hc⟩ := atInstr pc ins hat
     obtain ⟨-, hform⟩ := checkRow_instr hb hins hc
@@ -3135,7 +3472,8 @@ theorem checkFunc_sound {W : Type}
           LocalTail fx fns prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) g
             (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
           LitRowShape fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
-          ConsRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc := by
+          ConsRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
+          SwitchRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc := by
   obtain ⟨bnd, noRet, usesI, usesT, flowI, flowE, noCall, locs, noAcross, par, -⟩ :=
     checkFunc_wf (modAtom := modAtom) (base := base) (entry := entry) fits h
   have hent : entryCert fx = true := by
@@ -3176,7 +3514,8 @@ theorem checkFunc_sound_local {W : Type} {thunkOf : Nat → Option ThunkKind}
           LocalTail fx fns prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) g
             (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
           LitRowShape fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
-          ConsRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc) ∧
+          ConsRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc ∨
+          SwitchRowCert fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) pc) ∧
       EntryCert fx.arch abiReal prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) g
         (toFuncCert fx.f modAtom base entry fx.rows) := by
   have hent : entryCert fx = true := by

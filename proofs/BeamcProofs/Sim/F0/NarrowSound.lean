@@ -131,7 +131,8 @@ theorem checked_of_prog {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullS
             (rankFn fx base) pc' ∨
           LocalTail fx fns prog (abiTable (W := W) arch thunkOf unpack exportOf) g fc pc' ∨
           LitRowShape arch AbiWitness.abiReal prog g fc pc' ∨
-          ConsRowCert arch AbiWitness.abiReal prog g fc pc' := by
+          ConsRowCert arch AbiWitness.abiReal prog g fc pc' ∨
+          SwitchRowCert arch AbiWitness.abiReal prog g fc pc' := by
     intro g fc hfc
     obtain ⟨fx, modAtom, base, entry, rfl, harch, fits, hc, hentry, member, placed, hmod, hpm⟩ :=
       pc.funcs g fc hfc
@@ -155,12 +156,13 @@ theorem checked_of_prog {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullS
     intro g fc hfc
     obtain ⟨fx, harch, -, base, -, -, rows⟩ := sound g fc hfc
     refine ⟨rankFn fx base, fun pc' k hk => ?_⟩
-    rcases rows pc' k hk with r | lt | ⟨dst, lit, iat, lok⟩ | cons
+    rcases rows pc' k hk with r | lt | ⟨dst, lit, iat, lok⟩ | cons | switch
     · exact .inl r
     · exact .inr (.inl ⟨trivial,
         tailRowCert_of_local harch (fun id args tat => pc.callees g fc pc' id args hfc tat) lt⟩)
     · exact .inr (.inr (.inl ⟨dst, lit, iat, lok, pc.litWords W g fc pc' dst lit hfc iat lok⟩))
-    · exact .inr (.inr (.inr cons))
+    · exact .inr (.inr (.inr (.inl cons)))
+    · exact .inr (.inr (.inr (.inr switch)))
   · intro g ops hops
     have hg : g < prog.funcs.length := (List.getElem?_eq_some_iff.mp hops).1
     obtain ⟨fc, hfc⟩ := pc.total g hg
