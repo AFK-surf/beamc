@@ -1,7 +1,7 @@
 import BeamcProofs.Top.LiftTotalSize
 import BeamcProofs.Top.LiftErlangAtom
 
-/-! # The BIF calls with operands (G4 `bif`, opcodes 10, 11, 124, 125, 152 and 185)
+/-! # The BIF calls (G4 `bif`, opcodes 9, 10, 11, 124, 125, 152 and 185)
 
 `call_site`: a placed `bif1`-`bif3` or `gc_bif1`-`gc_bif3` that the front end reads as `.callBif`, with any operands,
 any failure label and any handler, is a continuing site (`LiftB0BifCaught.bif_site`). It has two premises:
@@ -12,7 +12,8 @@ any failure label and any handler, is a continuing site (`LiftB0BifCaught.bif_si
 * `LiftTypedStep.MarkedReturns`: a call that the type analysis marks total returns
   (`LiftMarkedBif.marked_returns`).
 
-`bif0` (9) is not covered: the lifter never gives it a failure edge.
+`bif0_opcode`: a placed `bif0`, with no premise. The front end reads it as `erlang:self/0` or `node/0` only. The lifter
+gives it no failure edge, and the source is stuck where the runtime raises (`Prim.callTotalBif`).
 -/
 
 namespace BeamcProofs.Top.LiftBifCallSite
@@ -59,7 +60,8 @@ theorem bif_lowered {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr}
       cases op
       all_goals first
         | (exfalso; cases family; done)
-        | exact origin
+        | exact List.mem_cons_of_mem _ origin
+        | exact List.mem_cons.mpr (.inl origin)
     | _ => cases family
   | _ => cases family
 
@@ -509,5 +511,73 @@ theorem call_site (imports : BifImports real.beam) (marked : LiftTypedStep.Marke
     refine LiftTotalSize.placed_marked p marked (by omega) (by omega) same srcsRead row total exc
       { s.process with world } trace ?_
     simp only [Prim.eval, Runtime.callBif_of_bifStep invoked]
+
+/-! ## `bif0` -/
+
+theorem bif0_decoded {ctx : Frontend.Context} {pc : Nat} {args : List beam.BeamArg} {i : FullBeam.Instr}
+    (at_ : lowerSingle ctx pc 9 args = some i) :
+    ∃ index c, args = [.Unsigned index, c] ∧ Frontend.lowerBif0 ctx index c = some i := by
+  match args, at_ with
+  | [u, c], at_ =>
+    cases u with
+    | Unsigned index => exact ⟨index, c, rfl, at_⟩
+    | _ => cases at_
+  | [], at_ => cases at_
+  | [u], at_ => cases u <;> cases at_
+  | u :: _ :: _ :: _, at_ => cases u <;> cases at_
+
+/-- `bif0` calls `erlang:self/0` or `erlang:node/0`. -/
+theorem bif0_fields {ctx : Frontend.Context} {index : U64} {c : beam.BeamArg} {i : FullBeam.Instr}
+    (low : Frontend.lowerBif0 ctx index c = some i) :
+    ∃ m n callee d, ctx.import index.val = some (m, n, 0) ∧ ctx.link.names[m]? = some "erlang" ∧
+      ctx.link.names[n]? = some callee ∧ (callee = "self" ∨ callee = "node") ∧ Frontend.register c = some d ∧
+      i = .exec (.callTotalBif m n) [] [d] none := by
+  unfold Frontend.lowerBif0 at low
+  obtain ⟨⟨m, n, arity⟩, imp, low⟩ := Option.bind_eq_some_iff.mp low
+  dsimp only at low
+  obtain ⟨modName, hm, low⟩ := Option.bind_eq_some_iff.mp low
+  obtain ⟨funName, hn, low⟩ := Option.bind_eq_some_iff.mp low
+  split at low
+  · rename_i named
+    obtain ⟨d, hd, last⟩ := Option.bind_eq_some_iff.mp low
+    obtain ⟨rfl, rfl, called⟩ := named
+    exact ⟨m, n, funName, d, imp, hm, hn, called, hd, (Option.some.inj last).symm⟩
+  · cases low
+
+/-- **G4 for `bif0`** (9). -/
+theorem bif0_opcode : OpcodeRuns .bif 9 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
+  obtain ⟨i, rest, same, low, restEq, -⟩ := bif_lowered p.lowered family
+  have opcode := p.opcode
+  obtain ⟨i', at_, shape⟩ := single_lowered (by omega) (by omega) low
+  obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+  have single : p.rest = [] := restEq
+  rw [opcode] at at_
+  obtain ⟨index, c, args, decoded⟩ := bif0_decoded at_
+  obtain ⟨m, n, callee, d, imported, modName, funName, called, dstDec, rfl⟩ := bif0_fields decoded
+  obtain ⟨reg, dstNames, rfl, dstRange, aliasFree⟩ := destination p dstDec (by rw [args]; simp)
+  have fetched := p.fetched.trans (congrArg some same)
+  have contextNames : p.site.context.link.names = real.link.names := p.linkNames.trans real.linkNames.symm
+  rw [contextNames] at modName funName
+  -- the call returns: the source is not stuck
+  have returns : (Prim.callTotalBif m n).eval runtime s.currentModule s.process [] ≠ .malformed := by
+    intro malformed
+    refine notStuck ?_
+    have srcs : ([] : List FullBeam.Src).mapM (FullBeam.Src.read s.frame.regs) = some [] := rfl
+    rw [LiftGuard.source_fetch_reference runtime folded s fetched]
+    simp only [FullBeam.exec, srcs, malformed]
+  obtain ⟨value, returned, -⟩ := Prim.callTotalBif_returned returns
+  rcases invoked : runtime.bifCall s.process s.currentModule m n [] with ⟨outcome, world, trace⟩
+  rw [invoked] at returned
+  obtain rfl : outcome = .returned value := returned
+  -- the linked program calls a builtin
+  have row : LiftBifSearch.rowFound ("erlang", callee, 0) = true := by
+    rcases called with rfl | rfl <;> decide +kernel
+  obtain ⟨-, -, notApply, _, _, arity, modBytes, funBytes, arityIs, isBif⟩ := LiftBifSearch.rowFound_spec row
+  have builtin := LiftBifTable.exports_builtin p.setting p.bifs modName funName modBytes funBytes isBif notApply
+  rw [arityIs] at builtin
+  exact LiftB0BifCaught.bif0_site p.setting p.site p.stopAt p.within p.found (UScalar.eq_of_val_eq opcode) dstNames
+    (by rw [args]; rfl) (by rw [args]; rfl) dstRange aliasFree fetched
+    (fun _ _ run => mfa_import p.setting p.site run imported) (p.next single) builtin invoked
 
 end BeamcProofs.Top.LiftBifCallSite

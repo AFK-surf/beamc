@@ -3,11 +3,9 @@ import BeamcProofs.Top.LiftOpcodeStops
 
 /-! # The family `bif` from its opcodes (G4 and G5 `bif`)
 
-`bif_family` and `bif_stops` are `FamilySites .bif` and `FamilyStops .bif`. They have two premises:
-
-* `imports`: the import a BIF instruction names is a BIF (`LiftBifCallSite.BifImports`), for every program that meets
-  `ProgramShape`;
-* `bif0`: the site of `bif0` (9), which the lifter gives no failure edge.
+`bif_family` and `bif_stops` are `FamilySites .bif` and `FamilyStops .bif`. They have one premise, `imports`: the
+import that a BIF instruction with operands names is a BIF (`LiftBifCallSite.BifImports`), for every program that meets
+`ProgramShape`.
 -/
 
 namespace BeamcProofs.Top.LiftBifFamily
@@ -27,33 +25,31 @@ theorem call_opcodes (imports : ∀ prog, ProgramShape prog → LiftBifCallSite.
   exact LiftBifCallSite.call_site (imports _ p.shape) marked p operandCall family notStuck
 
 /-- **Every opcode of the family `bif`.** -/
-theorem bif_opcodes (imports : ∀ prog, ProgramShape prog → LiftBifCallSite.BifImports prog)
-    (bif0 : OpcodeRuns .bif 9) (op : Nat) : OpcodeRuns .bif op := by
+theorem bif_opcodes (imports : ∀ prog, ProgramShape prog → LiftBifCallSite.BifImports prog) (op : Nat) :
+    OpcodeRuns .bif op := by
   by_cases zero : op = 9
   · subst zero
-    exact bif0
+    exact LiftBifCallSite.bif0_opcode
   · exact call_opcodes imports zero
 
 /-- **G4 for the `bif` family.** -/
-theorem bif_family (imports : ∀ prog, ProgramShape prog → LiftBifCallSite.BifImports prog)
-    (bif0 : OpcodeRuns .bif 9) : FamilySites .bif := by
+theorem bif_family (imports : ∀ prog, ProgramShape prog → LiftBifCallSite.BifImports prog) : FamilySites .bif := by
   intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t s'
     events instruction reached _ fetched family agree moves
   rcases placed_or_piece setting shape bifs clean exported safe reached agree fetched
       (.inr (.inr (.inr (.inr family)))) with ⟨op, ⟨placed⟩⟩ | ⟨isBinary, -⟩
-  · exact OpcodeRuns.sites (op := op) (bif_opcodes imports bif0 op) runtime core real lifted folded entry s t s'
+  · exact OpcodeRuns.sites (op := op) (bif_opcodes imports op) runtime core real lifted folded entry s t s'
       events instruction placed family moves
   · rw [family] at isBinary
     cases isBinary
 
 /-- **G5 for the `bif` family.** -/
-theorem bif_stops (imports : ∀ prog, ProgramShape prog → LiftBifCallSite.BifImports prog)
-    (bif0 : OpcodeRuns .bif 9) : FamilyStops .bif := by
+theorem bif_stops (imports : ∀ prog, ProgramShape prog → LiftBifCallSite.BifImports prog) : FamilyStops .bif := by
   intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t
     instruction reached _ fetched family agree noNext
   rcases placed_or_piece setting shape bifs clean exported safe reached agree fetched
       (.inr (.inr (.inr (.inr family)))) with ⟨op, ⟨placed⟩⟩ | ⟨isBinary, -⟩
-  · exact OpcodeRuns.stops (op := op) (bif_opcodes imports bif0 op) (.inr (.inr (.inr rfl))) runtime core real
+  · exact OpcodeRuns.stops (op := op) (bif_opcodes imports op) (.inr (.inr (.inr rfl))) runtime core real
       lifted folded entry s t instruction placed family noNext
   · rw [family] at isBinary
     cases isBinary

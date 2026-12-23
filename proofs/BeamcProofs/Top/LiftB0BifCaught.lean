@@ -533,10 +533,9 @@ theorem bif0_parts {state after : FnLift} {input : LiftInput} {args : Slice beam
       · have h : args.val[(1#usize).val]? = some ba1 := by rw [List.getElem?_eq_getElem inside1, val1]
         exact h
 
-/-- **A placed `bif0` (9) call is a continuing site.** The source calls the BIF with no operands
-(`lowerBif ctx none i []`); the target runs the linked import call at the placement itself
-(`LocalStepSite.bifImport`, or `ContinuingSite.bifImportRaise` with no handler). The lifter never
-gives `bif0` an edge, so a raise inside a `try` is excluded by the BIF-semantics gate (`raiseClear`). -/
+/-- **A placed `bif0` (9) call that returns is a continuing site.** The source calls the BIF with no operands
+(`lowerBif0`); the target runs the linked import call at the placement itself (`LocalStepSite.bifImport`). The
+lifter never gives `bif0` an edge; where the call raises, the source is stuck (`Prim.callTotalBif`). -/
 theorem bif0_site
     {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core]
@@ -547,18 +546,17 @@ theorem bif0_site
     (within : site.bytecode < stop)
     {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (opcode : ins.opcode = 9#u16)
-    {bifArg : beam.BeamArg} {dst : LiftFrame.Register}
-    (bifAt : ins.args.val[0]? = some bifArg) (dstAt : ins.args.val[1]? = some dst.operand)
+    {bifArg dstItem : beam.BeamArg} {dst : LiftFrame.Register} (dstNames : LiftDstNames.Names dstItem dst)
+    (bifAt : ins.args.val[0]? = some bifArg) (dstAt : ins.args.val[1]? = some dstItem)
     (dstRange : dst.inRange site.state) (aliasFree : dst.unaliased site.state)
     {m f : Nat}
-    (fetched : source.fetch s.frame.point = some (.reference (.exec (.callBif m f) [] [dst.beamSlot] none)))
+    (fetched : source.fetch s.frame.point = some (.reference (.exec (.callTotalBif m f) [] [dst.beamSlot] none)))
     (mfa : ∀ mg fg, FnLift.bif_mfa site.state site.lifted.input bifArg site.bytecode = ok (.Ok (mg, fg)) →
       mg.val = m ∧ fg.val = f)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (targetBuiltin : program.tables.exports m f 0 = .builtin)
-    {outcome : BifOutcome} {world : World} {bifTrace : Trace}
-    (invoked : runtime.bifCall s.process s.currentModule m f [] = (outcome, world, bifTrace))
-    (raiseClear : ∀ exc, outcome = .raised exc → s.frame.handlers = []) :
+    {value : FullVal} {world : World} {bifTrace : Trace}
+    (invoked : runtime.bifCall s.process s.currentModule m f [] = (.returned value, world, bifTrace)) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   have projected := setting.links
   have fits := site.lifted.rows
@@ -596,6 +594,7 @@ theorem bif0_site
     have w := site.registerWidth
     unfold LiftFrame.RegistersSized at w ⊢
     rw [emittedRegs, emittedLay]; exact w
+  rw [dstNames.write] at writeRun
   obtain ⟨writeShape, writeRegs⟩ := LiftF0Sites.write_register dstRangeE sizedE writeRun
   have afterTypes : after.val_types = allocated.val_types := by rw [writeShape, emitShape]
   have allocLen : allocated.val_types.val.length = site.state.val_types.val.length + 1 := by
@@ -649,12 +648,9 @@ theorem bif0_site
     rw [site.sourceMod, site.functionMod, site.targetPc]
   have srcsRead : ([] : List FullBeam.Src).mapM (FullBeam.Src.read s.frame.regs) = some [] := rfl
   have setup := LiftBranchTrace.Prefix.refl runtime program t
-  cases outcome
-  case raised exc =>
-    have sourceClear := raiseClear exc rfl
-    exact ⟨none, .bifImportRaise fetched srcsRead rfl setup targetAt targetRead sameModule targetBuiltin sourceClear
-      site.handlers.2.1 invoked (by simp [Runtime.isApply])⟩
-  rename_i value
+  have runs : (Prim.callTotalBif mg.val fg.val).eval runtime s.currentModule s.process [] =
+      (Prim.callBif mg.val fg.val).eval runtime s.currentModule s.process [] :=
+    Prim.eval_callTotalBif_of_returned (value := value) (by rw [invoked])
   have written : s.frame.regs.writeMany [dst.beamSlot] [value] = some (s.frame.regs.write dst.beamSlot value) := rfl
   have layoutA : after.lay = site.state.lay := by rw [writeShape]; exact emittedLay
   have liftSame : dst.liftSlot emitted = dst.liftSlot site.state := by
@@ -674,7 +670,7 @@ theorem bif0_site
     (LiftReadPrefix.ReadDone.start site) stopAt within dispatch nextIdx afterActive nextAt
     (by rw [nextIdx, ← skipped]; exact nextPc) targetPcA dstRange aliasFree layoutA writtenRegs stackA
     (by rw [dVal]) site.handlers
-  exact ⟨none, .placed site (.bifImport fetched srcsRead rfl setup targetAt targetRead sameModule targetBuiltin
+  exact ⟨none, .placed site (.bifImport fetched srcsRead runs setup targetAt targetRead sameModule targetBuiltin
     invoked written resume (by simp [Runtime.isApply]))⟩
 
 end BeamcProofs.Top.LiftB0BifCaught
