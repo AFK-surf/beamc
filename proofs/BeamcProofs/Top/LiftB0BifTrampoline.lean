@@ -1,6 +1,7 @@
 import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftB0Bif
 import BeamcProofs.Top.LiftB0MapSite
+import BeamcProofs.Top.LiftDstNames
 import BeamcProofs.Sim.BeamToSsa.LiftBifFailure
 
 /-! # BIF calls with a fail label `{f,L}`, lift side (the trampoline route)
@@ -238,7 +239,8 @@ theorem named_bif_failure {gc : Bool} {args : Slice beam.BeamArg} {failure bifAr
 placement.** The source reads the operands and calls the BIF, writing the result or jumping to `L`;
 the target runs the operand prefix and the BIF primitive with its trampoline as the failure exit:
 `fallibleValues` when the BIF returns, `fallibleJump` (then the trampoline's landing on `L`'s block)
-when it raises. -/
+when it raises. The source instruction may be any primitive `sop` that runs as that call does (`runs`): the
+decoder reads `erlang:'+'/2` as `.add`. -/
 theorem bif_trampoline_site (argsRead : EdgeArgsRead)
     {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core]
@@ -250,23 +252,24 @@ theorem bif_trampoline_site (argsRead : EdgeArgsRead)
     {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (opcode : LiftLiteral.NamedBifOpcode ins.opcode)
     {destLabel : U32} {bifArg : beam.BeamArg} {operandArgs : Slice beam.BeamArg} {dst : LiftFrame.Register}
+    {dstArg : beam.BeamArg} (dstNames : LiftDstNames.Names dstArg dst)
     (split : named_bif_operands (ins.opcode = 124#u16 || ins.opcode = 125#u16 || ins.opcode = 152#u16)
-      (alloc.vec.Vec.deref ins.args) = ok (.Label destLabel, bifArg, operandArgs, dst.operand))
+      (alloc.vec.Vec.deref ins.args) = ok (.Label destLabel, bifArg, operandArgs, dstArg))
     (nonzero : destLabel ≠ 0#u32)
     (linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
     (inRange : ∀ a ∈ operandArgs.val, LiftReadPrefix.ArgInRange site.state a)
     (dstRange : dst.inRange site.state) (aliasFree : dst.unaliased site.state)
-    {m f pc : Nat} {srcs : List FullBeam.Src} {values : List FullVal}
-    (fetched : source.fetch s.frame.point = some (.reference (.exec (.callBif m f) srcs [dst.beamSlot] (some pc))))
+    {sop : Prim} {m f pc : Nat} {srcs : List FullBeam.Src} {values : List FullVal}
+    (fetched : source.fetch s.frame.point = some (.reference (.exec sop srcs [dst.beamSlot] (some pc))))
     (failPc : site.context.pc destLabel.val = some pc)
     (sources : ∀ (i : Nat) (arg : beam.BeamArg), operandArgs.val[i]? = some arg →
       ∃ src x, site.context.src arg = some src ∧ src.read s.frame.regs = some x ∧ values[i]? = some x)
     (srcsRead : srcs.mapM (FullBeam.Src.read s.frame.regs) = some values)
+    (runs : sop.eval runtime s.currentModule s.process values =
+      (Prim.callBif m f).eval runtime s.currentModule s.process values)
     (width : values.length = operandArgs.val.length)
     (mfa : ∀ mg fg, FnLift.bif_mfa site.state site.lifted.input bifArg site.bytecode = ok (.Ok (mg, fg)) →
       mg.val = m ∧ fg.val = f)
-    (plain : ∀ st ready chosen (args : alloc.vec.Vec ssa.ValId) (edge : Option ssa.BlockId) (mg fg : U32),
-      select_bif_arithmetic st site.lifted.input mg fg args edge = ok (ready, chosen) → chosen = none)
     (partialCall : ∀ e, FnLift.eff site.state site.bytecode = ok e → e.bif_total = false)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (notTry : LabelNotTry site destLabel) -- `LABEL-NOT-TRY`: `site_label_not_try`
@@ -281,7 +284,7 @@ theorem bif_trampoline_site (argsRead : EdgeArgsRead)
   obtain ⟨skipZero, failure', bifArg', operandArgs', dst', split', lifted⟩ := bif_dispatch found opcode dispatch
   rw [split] at split'
   obtain ⟨rfl, rfl, rfl, rfl⟩ : .Label destLabel = failure' ∧ bifArg = bifArg' ∧ operandArgs = operandArgs' ∧
-      dst.operand = dst' := by
+      dstArg = dst' := by
     have := Result.ok_injective split'
     simp only [Prod.mk.injEq] at this
     exact this
@@ -305,7 +308,7 @@ theorem bif_trampoline_site (argsRead : EdgeArgsRead)
       cases total
     · exact fail_edge_label nonzero failRun
   obtain ⟨d, allocated, emitted, allocate, emitRun', writeRun⟩ :=
-    emit_bif_parts emitRun (fun st rd ch run => plain st rd ch vals (some fb) mg fg run)
+    emit_bif_parts emitRun (fun _ _ _ run => select_with_edge run)
   -- the operand reads
   unfold FnLift.read_list at readRun
   have readMono := LiftReadPrefix.read_list_loop_mono site.state _ _ _ _ _ operandArgs site.bytecode _ _
@@ -364,6 +367,7 @@ theorem bif_trampoline_site (argsRead : EdgeArgsRead)
     have w := site.registerWidth
     unfold LiftFrame.RegistersSized at w ⊢
     rw [emittedRegs, emittedLay]; exact w
+  rw [dstNames.write] at writeRun
   obtain ⟨writeShape, writeRegs⟩ := LiftF0Sites.write_register dstRangeE sizedE writeRun
   have afterTypes : after.val_types = allocated.val_types := by rw [writeShape, emitShape]
   have edgedTypes : edged.val_types = ready.val_types := by rw [edgedFields]
@@ -500,9 +504,9 @@ theorem bif_trampoline_site (argsRead : EdgeArgsRead)
     simpa using h
   cases outcome with
   | returned value =>
-    have sourceEval : Prim.eval runtime s.currentModule s.process (.callBif mg.val fg.val) values =
+    have sourceEval : sop.eval runtime s.currentModule s.process values =
         .values [value] { s.process with world } bifTrace := by
-      simp only [Prim.eval, sourceCall]
+      rw [runs]; simp only [Prim.eval, sourceCall]
     have targetEval : (LiftSsaExt.Primitive.reference (.callBif mg.val fg.val)).eval runtime readyT.currentModule
         readyT.process values = .values [value] { readyT.process with world } bifTrace := by
       simp only [LiftSsaExt.Primitive.eval, Prim.eval, targetCall]
@@ -534,9 +538,9 @@ theorem bif_trampoline_site (argsRead : EdgeArgsRead)
     exact .fallibleValues fetched srcsRead sourceEval rfl setup readyAt (.inl ⟨_, .reference _ _ _ _⟩) targetRead
       targetEval rfl processesAgree bound resume
   | raised exc =>
-    have sourceEval : Prim.eval runtime s.currentModule s.process (.callBif mg.val fg.val) values =
+    have sourceEval : sop.eval runtime s.currentModule s.process values =
         .failed exc { s.process with world } bifTrace := by
-      simp only [Prim.eval, sourceCall]
+      rw [runs]; simp only [Prim.eval, sourceCall]
     have targetEval : (LiftSsaExt.Primitive.reference (.callBif mg.val fg.val)).eval runtime readyT.currentModule
         readyT.process values = .failed exc { readyT.process with world } bifTrace := by
       simp only [LiftSsaExt.Primitive.eval, Prim.eval, targetCall]
