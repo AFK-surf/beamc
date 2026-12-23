@@ -1249,7 +1249,7 @@ theorem FramePlacement.literal_flag_word
     (decoded : bitsFlags site.context (.LiteralRef i) = some (endian, signed))
     (flagsRun : FnLift.bs_flags st site.lifted.input (.LiteralRef i) index = ok (.Ok flags)) :
     CoreToFullSsa.flagEndian flags = endian ∧ flags.val.testBit 2 = signed := by
-  obtain ⟨plan, prepared, atoms, begun, inCore⟩ := site.lifted.pool _ setting.prog
+  obtain ⟨plan, prepared, atoms, -, begun, inCore⟩ := site.lifted.pool _ setting.prog
   have samePlan : plan = real.plan := by
     have h := prepared.symm.trans real.prepares
     have e := Result.ok_injective h

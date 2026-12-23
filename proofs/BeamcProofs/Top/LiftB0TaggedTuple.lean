@@ -233,7 +233,8 @@ theorem is_tagged_tuple_site {runtime : Runtime World} {source : LiftGuard.Sourc
   exact LiftB0Arms.guard_arms site projected unique fits stopAt within found siteOther siteBif dispatch skipZero
     nextPc argsRead setting codeFits named' numbered' present (LiftB0Arms.edge_args_congr regs params edge)
     listed failPc readPrefix done (fun a small => grows.kept a small) first.types.length_le condNum appended
-    noEdge closedAt contVal moved contAt contEmpty afterRegs afterHstack lowers (by simp [subjectRead])
+    noEdge closedAt contVal moved contAt contEmpty afterRegs afterHstack
+    (LiftB0Arms.extended_row lowers) (by simp [subjectRead])
     (LiftB0TypeTests.type_test_eval runtime _ _ checked)
     (LiftB0TypeTests.type_test_source_step runtime source s fetched read checked)
 

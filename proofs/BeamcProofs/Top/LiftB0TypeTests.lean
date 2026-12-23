@@ -5,10 +5,12 @@ and the tuple-arity test (`liftUnaryGuard`: opcodes 45–58, 77, 114, 129, 156, 
 `LocalStepSite.guardToLabel`, both arms closed (`LiftB0Arms.guard_arms`).
 
 * `unary_edges`: the effect of a unary guard lists its fail label;
-* `unary_guard_site`: the general site, over the linked test primitive `P` and its answer;
+* `read_test_site`: the site of any test of one operand, over the linked test primitive `P` and its answer;
+* `unary_guard_site`: the same for a unary guard;
 * the families: `type_guard_site` (the decoded guards `is_atom`, `is_nil`, `is_nonempty_list`,
   `is_tuple`, `test_arity`, `LiftGuard.SourceGuard`), `type_test_site` (the reference `typeTest`
-  instructions `is_integer`, `is_list`, `is_binary`, …, linked as the raw-Boolean `test`) and
+  instructions `is_integer`, `is_list`, `is_binary`, …, linked as the raw-Boolean `test`),
+  `float_test_site` (`is_float`, linked as a reference primitive) and
   `is_map_site` (`is_map`, source `hasMapFields`). No `F0Only`, no opcode allowlist. -/
 
 namespace BeamcProofs.Top.LiftB0TypeTests
@@ -146,12 +148,12 @@ theorem unary_opcode_plain (kind : Option ssa.TypeTest) :
   case' some => cases test
   all_goals exact ⟨by decide, by decide⟩
 
-/-- **A unary type test at a frame placement, both arms closed.** The lifter reads the subject
-(`read_step`: a register emits nothing, an immediate one silent `move`), emits the test
-`guardPrimitive kind` on it into a fresh boolean and closes the row with `branch_on`. `lowers`
-links that test row to the primitive `P` on the subject, `agree` gives `P`'s answer `passes`, and
-`sourceStep` the source's step on the same answer. -/
-theorem unary_guard_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+/-- **A test of one operand at a frame placement, both arms closed.** The lifter reads the subject
+(`read_step`: a register emits nothing, an immediate one silent `move`), emits the test `op` on it into a
+fresh boolean and closes the row with `branch_on` (`readRun`, `tested`). `lowers` links that test row to
+the primitive `P` on the subject, `agree` gives `P`'s answer `passes`, and `sourceStep` the source's step
+on the same answer. -/
+theorem read_test_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
     (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
@@ -159,46 +161,41 @@ theorem unary_guard_site {runtime : Runtime World} {source : LiftGuard.SourcePro
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
     (within : site.bytecode < stop)
-    {ins : beam.BeamInstr} {kind : Option ssa.TypeTest} {failArg subjectArg : beam.BeamArg}
-    {rest : List beam.BeamArg}
-    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
-    (opcode : ins.opcode = LiftLiteral.unaryGuardOpcode kind)
-    (args : ins.args.val = failArg :: subjectArg :: rest)
+    {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (siteOther : LiftEffectFields.handlerOpcode ins.opcode = false)
+    (siteBif : LiftBifFields.bifOpcode ins.opcode = false)
+    {skip : Usize} {after : FnLift}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (skipZero : skip = 0#usize)
+    {subjectArg : beam.BeamArg} {subject : ssa.ValId} {readState : FnLift} {op : ssa.PrimOp} {label : U32}
+    (readRun : FnLift.read site.state site.lifted.input subjectArg site.bytecode = ok (.Ok subject, readState))
+    (tested : FnLift.test readState site.lifted.input op (LiftGuard.singletonArgument subject) label
+      site.bytecode = ok (.Ok (), after))
+    (listed : ∀ (st : FnLift) (e0 : Eff), FnLift.effect_of st site.lifted.input site.bytecode = ok (.Ok e0) →
+      label ∈ e0.edges.val)
     (linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
     (range : LiftReadPrefix.ArgInRange site.state subjectArg)
     {src : FullBeam.Src} {value : FullVal}
     (decoded : site.context.src subjectArg = some src) (read : src.read s.frame.regs = some value)
     {P : LiftSsaExt.Primitive} {passes : Bool} {failure : Nat}
-    (lowers : ∀ (op : ssa.PrimOp) (cond subject : ssa.ValId) (instruction : ssa.SsaInstr),
-      guardPrimitive kind (alloc.vec.Vec.deref ins.args) = ok op →
+    (lowers : ∀ (cond : ssa.ValId) (instruction : ssa.SsaInstr),
       ssa.lift.result_primitive cond op (LiftGuard.singletonArgument subject) none = ok instruction →
       site.fn.val_types.val[cond.val]? = some .Bool →
       ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
         (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body →
-      body = .primitive P [CoreToFullSsa.operand site.entry.params.val subject]
-        [CoreToFullSsa.slot site.entry.params.val cond] none)
-    (agree : ∀ (caller : Nat) (proc : Process World), P.eval runtime caller proc [value] = .values [.bool passes] proc [])
+      LiftSsaExt.PrimitiveBlock P [CoreToFullSsa.operand site.entry.params.val subject]
+        [CoreToFullSsa.slot site.entry.params.val cond] none body)
+    (agree : ∀ (caller : Nat) reds, P.eval runtime caller { t.process with reds } [value] =
+      .values [.bool passes] { t.process with reds } [])
     (sourceStep : LiftGuard.sourceStep runtime source s =
       if passes then .next [] s.advance else jump runtime s failure)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (argsRead : LiftHopGeneric.EdgeArgsRead)
     {real : LiftHopGeneric.RealLift core} (setting : LiftHopGeneric.Setting runtime core real program source)
     (codeFits : LiftHopGeneric.F0CodeFits real)
-    {label : U32} (labelOf : ssa.lift.label_of failArg = ok label)
     (failPc : site.context.pc label.val = some failure) :
     ∃ width, ContinuingSite runtime source program core s t width := by
-  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   obtain ⟨rowsFit, typesKept, litsKept, valuesFit⟩ := LiftB0Test.dispatch_bounds site fits stopAt within dispatch
-  obtain ⟨skipZero, guard⟩ := unary_guard_dispatch_fields found opcode dispatch
-  obtain ⟨arg, subject, readState, op, label', argAt, readRun, chosen, labelAt, tested⟩ :=
-    unary_guard_reads guard
-  have argIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 1#usize = ok subjectArg := by
-    simp [Slice.index_usize, alloc.vec.Vec.deref, args]
-  obtain rfl := Result.ok_injective (argAt.symm.trans argIs)
-  have labelIs : label' = label := by
-    simp [Slice.index_usize, alloc.vec.Vec.deref, args] at labelAt
-    exact Result.ok_injective (labelAt.symm.trans labelOf)
-  subst label'
   -- the read keeps the frame and only grows the active row
   have first := LiftReadPrefix.read_mono readRun site.active
   have readActive : readState.cur = some site.current := first.fields.2.2.1.trans site.active
@@ -253,21 +250,77 @@ theorem unary_guard_site {runtime : Runtime World} {source : LiftGuard.SourcePro
     obtain ⟨number, at_, ne, eq⟩ := named
     exact ⟨number, by rw [← labels]; exact at_, ne, eq⟩
   have numbered' : site.state.ssa_of.val[dest.val]? = some failureB := by rw [← numbers]; exact numbered
-  have listed : ∀ (st : FnLift) (e0 : Eff), FnLift.effect_of st site.lifted.input site.bytecode = ok (.Ok e0) →
-      label ∈ e0.edges.val := fun st e0 run => unary_edges found opcode run (by simp [args]) labelOf
-  have plain := unary_opcode_plain kind
   -- the register facts of the final state
   have afterRegs : after.regs = site.state.regs := regsAfter.trans regs
   have afterHstack : after.hstack = site.state.hstack :=
     hstackAfter.trans (testedHstack.trans first.fields.2.2.2.2.1)
   have condType : site.fn.val_types.val[cond.val]? = some .Bool :=
     LiftMixed.types_kept_of_prefix typesKept cond .Bool (by rw [afterTypes, condNum]; simp)
-  exact LiftB0Arms.guard_arms site projected unique fits stopAt within found (opcode ▸ plain.1)
-    (opcode ▸ plain.2) dispatch skipZero nextPc argsRead setting codeFits named' numbered' present
+  exact LiftB0Arms.guard_arms (terms := [value]) site projected unique fits stopAt within found siteOther
+    siteBif dispatch skipZero nextPc argsRead setting codeFits named' numbered' present
     (LiftB0Arms.edge_args_congr regs params edge) listed failPc readPrefix done
     (fun a small => grows.kept a small) first.types.length_le condNum appended noEdge closedAt contVal moved
-    contAt contEmpty afterRegs afterHstack (lowers op cond subject instruction chosen made condType)
-    (by simp [subjectRead]) (agree _ _) sourceStep
+    contAt contEmpty afterRegs afterHstack (lowers cond instruction made condType)
+    (by simp [subjectRead]) (by rw [readPrefix.process]; exact agree _ _) sourceStep
+
+/-- **A unary type test at a frame placement, both arms closed.** The lifter reads the subject
+(`read_step`: a register emits nothing, an immediate one silent `move`), emits the test
+`guardPrimitive kind` on it into a fresh boolean and closes the row with `branch_on`. `lowers`
+links that test row to the primitive `P` on the subject, `agree` gives `P`'s answer `passes`, and
+`sourceStep` the source's step on the same answer. -/
+theorem unary_guard_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame) {external : Exports}
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (within : site.bytecode < stop)
+    {ins : beam.BeamInstr} {kind : Option ssa.TypeTest} {failArg subjectArg : beam.BeamArg}
+    {rest : List beam.BeamArg}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = LiftLiteral.unaryGuardOpcode kind)
+    (args : ins.args.val = failArg :: subjectArg :: rest)
+    (linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
+    (range : LiftReadPrefix.ArgInRange site.state subjectArg)
+    {src : FullBeam.Src} {value : FullVal}
+    (decoded : site.context.src subjectArg = some src) (read : src.read s.frame.regs = some value)
+    {P : LiftSsaExt.Primitive} {passes : Bool} {failure : Nat}
+    (lowers : ∀ (op : ssa.PrimOp) (cond subject : ssa.ValId) (instruction : ssa.SsaInstr),
+      guardPrimitive kind (alloc.vec.Vec.deref ins.args) = ok op →
+      ssa.lift.result_primitive cond op (LiftGuard.singletonArgument subject) none = ok instruction →
+      site.fn.val_types.val[cond.val]? = some .Bool →
+      ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
+        (CoreToFullSsa.programLink (funIndex := funIndex) core) = some body →
+      LiftSsaExt.PrimitiveBlock P [CoreToFullSsa.operand site.entry.params.val subject]
+        [CoreToFullSsa.slot site.entry.params.val cond] none body)
+    (agree : ∀ (caller : Nat) (proc : Process World), P.eval runtime caller proc [value] = .values [.bool passes] proc [])
+    (sourceStep : LiftGuard.sourceStep runtime source s =
+      if passes then .next [] s.advance else jump runtime s failure)
+    (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
+    (argsRead : LiftHopGeneric.EdgeArgsRead)
+    {real : LiftHopGeneric.RealLift core} (setting : LiftHopGeneric.Setting runtime core real program source)
+    (codeFits : LiftHopGeneric.F0CodeFits real)
+    {label : U32} (labelOf : ssa.lift.label_of failArg = ok label)
+    (failPc : site.context.pc label.val = some failure) :
+    ∃ width, ContinuingSite runtime source program core s t width := by
+  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
+  obtain ⟨skipZero, guard⟩ := unary_guard_dispatch_fields found opcode dispatch
+  obtain ⟨arg, subject, readState, op, label', argAt, readRun, chosen, labelAt, tested⟩ :=
+    unary_guard_reads guard
+  have argIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 1#usize = ok subjectArg := by
+    simp [Slice.index_usize, alloc.vec.Vec.deref, args]
+  obtain rfl := Result.ok_injective (argAt.symm.trans argIs)
+  have labelIs : label' = label := by
+    simp [Slice.index_usize, alloc.vec.Vec.deref, args] at labelAt
+    exact Result.ok_injective (labelAt.symm.trans labelOf)
+  subst label'
+  have plain := unary_opcode_plain kind
+  exact read_test_site site projected unique fits stopAt within found (opcode ▸ plain.1) (opcode ▸ plain.2)
+    dispatch skipZero readRun tested (fun st e0 run => unary_edges found opcode run (by simp [args]) labelOf)
+    linked range decoded read
+    (fun cond instruction made condType => lowers op cond subject instruction chosen made condType)
+    (fun caller _ => agree caller _) sourceStep nextPc argsRead setting codeFits failPc
 
 /-! ### The families -/
 
@@ -313,7 +366,8 @@ theorem is_map_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     | extended tables code =>
       simp only [LiftSsaExt.Program.lowerInstr] at lowered
       rw [LiftB0Test.is_map_body made condType] at lowered
-      exact (Option.some.inj lowered).symm
+      rw [← Option.some.inj lowered]
+      exact .extended _ _ _ _
   · intro caller proc
     cases value <;> rfl
 
@@ -409,7 +463,74 @@ theorem type_test_site {runtime : Runtime World} {source : LiftGuard.SourceProgr
   | extended tables code =>
     simp only [LiftSsaExt.Program.lowerInstr] at lowered
     rw [type_test_body tested made condType] at lowered
-    exact (Option.some.inj lowered).symm
+    rw [← Option.some.inj lowered]
+    exact .extended _ _ _ _
+
+/-- The linked row of `is_float`: a reference primitive with the raw Boolean result. -/
+theorem float_test_body {program : LiftSsaExt.Program} {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction}
+    {base : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {cond subject : ssa.ValId}
+    {instruction : ssa.SsaInstr} {body : LiftSsaExt.Block}
+    (made : ssa.lift.result_primitive cond (.TypeTest .Float) (LiftGuard.singletonArgument subject) none =
+      ok instruction)
+    (condType : f.val_types.val[cond.val]? = some .Bool)
+    (lowered : program.lowerInstr names f base entry instruction link = some body) :
+    body = .reference (.prim ⟨.isFloat false, [CoreToFullSsa.operand entry subject],
+      [CoreToFullSsa.slot entry cond], none⟩) := by
+  have row := LiftControl.float_test_projection f base entry link cond subject _ instruction made
+    (singletonArgument_values subject)
+  have raw : CoreToFullSsa.boxedFor f [cond] = false := by simp [CoreToFullSsa.boxedFor, condType]
+  rw [raw] at row
+  obtain ⟨dsts, rfl, _⟩ := LiftControl.result_primitive_spec made
+  rw [LiftSsaExt.Program.lower_reference row rfl] at lowered
+  exact (Option.some.inj lowered).symm
+
+/-- `is_float`'s reference primitive answers as the source's test. -/
+theorem float_test_eval (runtime : Runtime World) (caller : Nat) (process : Process World) {value : FullVal}
+    {passes : Bool} (checked : BeamcProofs.Spec.TypeTest.float.check [value] = some passes) :
+    (LiftSsaExt.Primitive.reference (.isFloat false)).eval runtime caller process [value] =
+      .values [.bool passes] process [] := by
+  cases value <;> cases passes <;> first
+    | rfl
+    | (exfalso; simp [BeamcProofs.Spec.TypeTest.check, FullVal.typeTestOperand,
+        BeamcProofs.Spec.TypeTest.nonTermAnswer] at checked)
+
+/-- **`is_float` (46), closed**: the source's `typeTest float` and the linked reference row. -/
+theorem float_test_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame) {external : Exports}
+    (projected : LiftSsaExt.program (funIndex := funIndex) core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (within : site.bytecode < stop)
+    {ins : beam.BeamInstr} {failArg subjectArg : beam.BeamArg}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = 46#u16) (args : ins.args.val = [failArg, subjectArg])
+    (linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
+    (range : LiftReadPrefix.ArgInRange site.state subjectArg)
+    {src : FullBeam.Src} {value : FullVal} {passes : Bool} {failure : Nat}
+    (decoded : site.context.src subjectArg = some src) (read : src.read s.frame.regs = some value)
+    (fetched : source.fetch s.frame.point =
+      some (.reference (.exec (.typeTest .float) [src] [] (some failure))))
+    (checked : BeamcProofs.Spec.TypeTest.float.check [value] = some passes)
+    (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
+    (argsRead : LiftHopGeneric.EdgeArgsRead)
+    {real : LiftHopGeneric.RealLift core} (setting : LiftHopGeneric.Setting runtime core real program source)
+    (codeFits : LiftHopGeneric.F0CodeFits real)
+    {label : U32} (labelOf : ssa.lift.label_of failArg = ok label)
+    (failPc : site.context.pc label.val = some failure) :
+    ∃ width, ContinuingSite runtime source program core s t width := by
+  refine unary_guard_site site projected unique fits stopAt within (kind := some .Float) found opcode args
+    linked range decoded read (P := .reference (.isFloat false)) (passes := passes) ?_
+    (fun caller proc => float_test_eval runtime caller proc checked)
+    (type_test_source_step runtime source s fetched read checked) nextPc argsRead setting codeFits labelOf failPc
+  intro op cond subject instruction chosen made condType body lowered
+  have opIs : op = .TypeTest .Float := by
+    simp [guardPrimitive] at chosen
+    exact chosen.symm
+  subst opIs
+  rw [float_test_body made condType lowered]
+  exact .reference _ _ _ _
 
 /-- The lifter's test kind of a decoded type guard. -/
 def guardKind : LiftGuard.TypeGuard → Option ssa.TypeTest
@@ -485,7 +606,8 @@ theorem type_guard_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   | extended tables code =>
     simp only [LiftSsaExt.Program.lowerInstr] at lowered
     rw [LiftGuard.type_guard_instruction made condType] at lowered
-    exact (Option.some.inj lowered).symm
+    rw [← Option.some.inj lowered]
+    exact .extended _ _ _ _
 
 /-! ### L7: `has_map_fields` (157) -/
 
@@ -674,7 +796,8 @@ theorem map_fields_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     (by rw [opcode]; decide) dispatch skipZero nextPc argsRead setting codeFits named' numbered' present
     (LiftB0Arms.edge_args_congr regs params edge) listedEdges failPc keysRun keysDone keysKept
     grown.types.length_le condNum appended noEdge closedAt contVal moved contAt contEmpty afterRegs afterHstack
-    lowers targetRead (LiftB0Test.map_fields_eval runtime ready.currentModule ready.process m keys)
+    (LiftB0Arms.extended_row lowers) targetRead
+    (LiftB0Test.map_fields_eval runtime ready.currentModule ready.process m keys)
     (LiftB0Test.map_fields_source_step runtime source s fetched (src := .reg r.val) read keyValues)
 
 /-! ### `is_function2` (115) -/
@@ -900,7 +1023,7 @@ theorem function_arity_site {runtime : Runtime World} {source : LiftGuard.Source
     (by rw [opcode]; decide) dispatch skipZero nextPc argsRead setting codeFits named' numbered' present
     (LiftB0Arms.edge_args_congr regs params edge) listedEdges failPc (leftRun.append rightRun) rightDone
     readKept (firstMono.types.trans secondMono.types).length_le condNum appended noEdge closedAt contVal
-    moved contAt contEmpty afterRegs afterHstack lowers targetRead eval
+    moved contAt contEmpty afterRegs afterHstack (LiftB0Arms.extended_row lowers) targetRead eval
     (function_arity_source_step runtime source s fetched fValue nValue checked)
 
 end BeamcProofs.Top.LiftB0TypeTests

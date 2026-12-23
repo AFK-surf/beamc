@@ -11,9 +11,9 @@ reference lowering. `bsMatch_entry_site` assembles `LocalStepSite.movePiece` the
   grows it, `BsMatchCommands.grows`), which is a prefix of the installed function's
   (`dispatch_kept`);
 * `offsetsNext`: `InBlockWidth`, whose pieces are the reference lowering (`lowerSource_bsMatch`);
-* `layout`: `LayoutBelow` (`nx ≤ 1026`, `ny ≤ 1024`);
+* `layout`: a premise (`nx ≤ 1026`, `ny ≤ 1024`; for a decoded program `LiftArithOpcodes.snapshot_layout`);
 * `stopAt` / `within`: `PlacementInsideAll` (the snapshot is a `move`, not a `jump`);
-* `inRange`: `RegistersBelow`; `linked`: `PlacementImmediates`; `fits`: `PlacementFits`;
+* `inRange`: `RegistersBelow`; `linked`: a premise (`LiftCleanEntry.placed_immediates`); `fits`: `PlacementFits`;
   `unique`: `UniqueIds`;
 * the snapshot's source read: the source step (`exec_next_cases`).
 -/
@@ -30,11 +30,13 @@ the context read's silent prefix on the target, and then stands on the first com
 the next bytecode's placement for an empty command list (`matchPiece_start`). -/
 theorem bsMatch_entry_site (piecesDecode : PlacementPieces) (inBlock : InBlockWidth)
     (insideAll : PlacementInsideAll) (uniqueIds : UniqueIds) (placementFits : PlacementFits)
-    (immediates : PlacementImmediates) (registersAll : RegistersBelow) (layoutBelow : LayoutBelow)
+    (registersAll : RegistersBelow)
     {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
     {real : RealLift core} {program : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real program folded)
     {s t : State World} (site : FramePlacement core s.frame t.frame)
+    (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
+    (layout : site.state.lay.nx.val ≤ 1026 ∧ site.state.lay.ny.val ≤ 1024)
     {ins : beam.BeamInstr} (fetched : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (opcode : ins.opcode = 182#u16)
     {events : Trace} {s' : State World} (moves : LiftGuard.sourceStep runtime folded s = .next events s') :
@@ -96,14 +98,11 @@ theorem bsMatch_entry_site (piecesDecode : PlacementPieces) (inBlock : InBlockWi
       obtain ⟨suffix, whole⟩ := typesAll
       rw [← whole, List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).1]
       exact found
-  have linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted :=
-    ⟨(immediates runtime core real program folded s t setting site).1,
-      (immediates runtime core real program folded s t setting site).2, site.lifted.pushed⟩
   obtain ⟨ready, events', prefixRun, landed⟩ := matchPiece_start site setting.links (uniqueIds core real)
     (placementFits runtime core real program folded _ _ setting site) fetched opcode lowering
     (by rw [shape]; rfl) valueRead stopAt within offsetsNext
     (registersAll runtime core real program folded s t ins setting site stop stopAt within fetched)
-    (layoutBelow runtime core real program folded _ _ setting site) linked kept
+    layout linked kept
   exact .movePiece sourceAt valueRead prefixRun landed
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed

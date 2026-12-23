@@ -67,12 +67,61 @@ theorem not_malformed_of_step_at {runtime : Runtime World} {source : LiftGuard.S
   rw [LiftGuard.source_fetch_reference runtime source s fetched] at step
   cases fail <;> simp [FullBeam.exec, read, bad] at step
 
+/-! ### A primitive on two processes that agree -/
+
+/-- Two runs of one primitive on processes that differ in the reduction count only: the same `n`
+results or the same exception, no events, and processes that again differ in the count only. -/
+inductive OutcomeAgree (n : Nat) : PrimOutcome World → PrimOutcome World → Prop
+  | values (results : List FullVal) (p q : Process World) :
+      results.length = n → { p with reds := 0 } = { q with reds := 0 } →
+      OutcomeAgree n (.values results p []) (.values results q [])
+  | failed (exc : Exception) (p q : Process World) :
+      { p with reds := 0 } = { q with reds := 0 } → OutcomeAgree n (.failed exc p []) (.failed exc q [])
+  | malformed : OutcomeAgree n .malformed .malformed
+
+theorem OutcomeAgree.cases_one {left right : PrimOutcome World} (agree : OutcomeAgree 1 left right) :
+    (∃ v p q, left = .values [v] p [] ∧ right = .values [v] q [] ∧
+      ({ p with reds := 0 } : Process World) = { q with reds := 0 }) ∨
+    (∃ exc p q, left = .failed exc p [] ∧ right = .failed exc q [] ∧
+      ({ p with reds := 0 } : Process World) = { q with reds := 0 }) ∨ left = .malformed := by
+  cases agree with
+  | values results p q len same =>
+    obtain ⟨v, rfl⟩ := List.length_eq_one_iff.mp len
+    exact .inl ⟨v, p, q, rfl, rfl, same⟩
+  | failed exc p q same => exact .inr (.inl ⟨exc, p, q, rfl, rfl, same⟩)
+  | malformed => exact .inr (.inr rfl)
+
+/-- A primitive that neither reads nor changes the process. -/
+theorem OutcomeAgree.of_reprocess {eval : Process World → PrimOutcome World} {p : Process World}
+    (reproc : ∀ p q : Process World, eval q = reprocess q (eval p))
+    (outcomes : (∀ results proc trace, eval p = .values results proc trace → ∃ v, results = [v] ∧ trace = []) ∧
+      (∀ exc proc trace, eval p = .failed exc proc trace → trace = []))
+    (q : Process World) (same : { p with reds := 0 } = { q with reds := 0 }) :
+    OutcomeAgree 1 (eval p) (eval q) := by
+  have own := reproc p p
+  rw [reproc p q]
+  cases run : eval p with
+  | values results proc trace =>
+    obtain ⟨v, rfl, rfl⟩ := outcomes.1 _ _ _ run
+    rw [run] at own
+    simp only [reprocess, PrimOutcome.values.injEq, true_and, and_true] at own
+    subst own
+    exact .values [v] _ q rfl same
+  | failed exc proc trace =>
+    obtain rfl := outcomes.2 _ _ _ run
+    rw [run] at own
+    simp only [reprocess, PrimOutcome.failed.injEq, true_and, and_true] at own
+    subst own
+    exact .failed exc _ q same
+  | malformed => exact .malformed
+
 /-! ### A primitive on the handler edge -/
 
 /-- **A primitive with failure label `0` at a frame placement.** After the operand reads (`reads`,
 ending at `readState`), `fail_edge 0` is the handler edge and `primitiveWrite` emits the primitive
-row on it and writes `dst`. The source runs `sop` (`fetched`) with no failure label. -/
-theorem handler_prim_site
+row on it and writes `dst`. The source runs `sop` (`fetched`) with no failure label. The primitive may change
+the process when it returns (`agrees`): a bit read moves the match context. A failure keeps it (`failKeeps`). -/
+theorem handler_prim_site_process
     {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core]
     {real : RealLift core} {s t : State World}
@@ -108,11 +157,10 @@ theorem handler_prim_site
     {srcs : List FullBeam.Src} {values : List FullVal}
     (fetched : source.fetch s.frame.point = some (.reference (.exec sop srcs [dst.beamSlot] none)))
     (srcsRead : srcs.mapM (FullBeam.Src.read s.frame.regs) = some values)
-    (reproc : ∀ p q : Process World, sop.eval runtime s.currentModule q values =
-      reprocess q (sop.eval runtime s.currentModule p values))
-    (outcomes : (∀ results proc trace, sop.eval runtime s.currentModule s.process values = .values results proc trace →
-        ∃ v, results = [v] ∧ trace = []) ∧
-      (∀ exc proc trace, sop.eval runtime s.currentModule s.process values = .failed exc proc trace → trace = []))
+    (agrees : ∀ q : Process World, { s.process with reds := 0 } = { q with reds := 0 } →
+      OutcomeAgree 1 (sop.eval runtime s.currentModule s.process values) (sop.eval runtime s.currentModule q values))
+    (failKeeps : ∀ (q : Process World) exc proc trace,
+      sop.eval runtime s.currentModule q values = .failed exc proc trace → proc = q)
     (reads : ∀ readRow, readState.blocks.val[site.current.val]? = some readRow →
       readRow.instrs.val <+: site.original.instrs.val →
       readState.val_types.val <+: site.fn.val_types.val →
@@ -257,12 +305,10 @@ theorem handler_prim_site
   have targetAtPc : program.fetch ready.frame.point = some rowBody := by
     rw [done.point]; exact atCode
   have evalT : (LiftSsaExt.Primitive.reference sop).eval runtime ready.currentModule ready.process values =
-      reprocess ready.process (sop.eval runtime s.currentModule s.process values) := by
+      sop.eval runtime s.currentModule ready.process values := by
     simp only [LiftSsaExt.Primitive.eval]
-    rw [← sameModule]; exact reproc _ _
-  have evalS : sop.eval runtime s.currentModule s.process values =
-      reprocess s.process (sop.eval runtime s.currentModule s.process values) :=
-    reproc _ _
+    rw [← sameModule]
+  have agreed := (agrees ready.process processReady).cases_one
   -- a value resumes at the next bytecode
   have layoutA : after.lay = site.state.lay := by rw [writeShape]; exact emittedLay
   have liftSame : dst.liftSlot emitted = dst.liftSlot site.state := by
@@ -303,25 +349,16 @@ theorem handler_prim_site
     obtain rfl := set_instr_edge_prim_none step
     have shape := (lowerOf _ _ _ lowered).1 rfl
     rw [writes] at shape
-    rcases (show (∃ results trace, sop.eval runtime s.currentModule s.process values = .values results s.process trace) ∨
-        (∃ exc trace, sop.eval runtime s.currentModule s.process values = .failed exc s.process trace) by
-      revert evalS safe
-      cases sop.eval runtime s.currentModule s.process values with
-      | values results proc trace => intro _ evalS; exact .inl ⟨results, trace, evalS⟩
-      | failed exc proc trace => intro _ evalS; exact .inr ⟨exc, trace, evalS⟩
-      | malformed => intro safe _; exact absurd rfl safe) with
-      ⟨results, trace, outcome⟩ | ⟨exc, trace, outcome⟩
-    · obtain ⟨v, rfl, rfl⟩ := outcomes.1 _ _ _ outcome
-      rw [outcome] at evalT
-      simp only [reprocess] at evalT
-      exact .ofValues fetched srcsRead outcome rfl ⟨_, .placed site (.fallibleValues fetched srcsRead outcome rfl setup
-        targetAtPc (.inl ⟨none, shape⟩) targetRead evalT rfl processReady (by simp [FullSsa.bindResults]) (resume v))⟩
-    · obtain rfl := outcomes.2 _ _ _ outcome
-      rw [outcome] at evalT
-      simp only [reprocess] at evalT
+    rcases agreed with ⟨v, p, q, outcome, ran, same⟩ | ⟨exc, p, q, outcome, ran, _⟩ | bad
+    · exact .ofValues fetched srcsRead outcome rfl ⟨_, .placed site (.fallibleValues fetched srcsRead outcome rfl
+        setup targetAtPc (.inl ⟨none, shape⟩) targetRead (evalT.trans ran) rfl same (by simp [FullSsa.bindResults])
+        (resume v))⟩
+    · obtain rfl := failKeeps _ _ _ _ outcome
+      obtain rfl := failKeeps _ _ _ _ ran
       exact .raises (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
         (LiftBranchTrace.RaiseTarget.saved setup sourceClear site.handlers.2.1
-          (LiftBranchTrace.RaiseInstruction.primitive targetAtPc shape targetRead evalT))
+          (LiftBranchTrace.RaiseInstruction.primitive targetAtPc shape targetRead (evalT.trans ran)))
+    · exact absurd bad safe
   | some old =>
     -- a handler is active
     obtain ⟨handler, outer, sourceHandler⟩ : ∃ handler outer, s.frame.handlers = handler :: outer := by
@@ -354,77 +391,84 @@ theorem handler_prim_site
         (args.val.map (CoreToFullSsa.operand site.entry.params.val))
         [CoreToFullSsa.slot site.entry.params.val d] target) := by
       rw [targetAtPc, rowEq]
-    rcases (show (∃ results trace, sop.eval runtime s.currentModule s.process values = .values results s.process trace) ∨
-        (∃ exc trace, sop.eval runtime s.currentModule s.process values = .failed exc s.process trace) by
-      revert evalS safe
-      cases sop.eval runtime s.currentModule s.process values with
-      | values results proc trace => intro _ evalS; exact .inl ⟨results, trace, evalS⟩
-      | failed exc proc trace => intro _ evalS; exact .inr ⟨exc, trace, evalS⟩
-      | malformed => intro safe _; exact absurd rfl safe) with
-      ⟨results, trace, outcome⟩ | ⟨exc, trace, outcome⟩
-    · obtain ⟨v, rfl, rfl⟩ := outcomes.1 _ _ _ outcome
-      rw [outcome] at evalT
-      simp only [reprocess] at evalT
-      exact .ofValues fetched srcsRead outcome rfl ⟨_, .placed site (.fallibleValues fetched srcsRead outcome rfl setup
-        caughtAt (.inr ⟨target, rfl⟩) targetRead evalT rfl processReady (by simp [FullSsa.bindResults]) (resume v))⟩
-    · obtain rfl := outcomes.2 _ _ _ outcome
-      rw [outcome] at evalT
-      simp only [reprocess] at evalT
+    rcases agreed with ⟨v, p, q, outcome, ran, same⟩ | ⟨exc, p, q, outcome, ran, _⟩ | bad
+    · exact .ofValues fetched srcsRead outcome rfl ⟨_, .placed site (.fallibleValues fetched srcsRead outcome rfl
+        setup caughtAt (.inr ⟨target, rfl⟩) targetRead (evalT.trans ran) rfl same (by simp [FullSsa.bindResults])
+        (resume v))⟩
+    · obtain rfl := failKeeps _ _ _ _ outcome
+      obtain rfl := failKeeps _ _ _ _ ran
       exact .raises (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
         (LiftBranchTrace.RaiseTarget.current setup sourceHandler site.handlers.2.1
-          (LiftBranchTrace.RaiseInstruction.caught caughtAt targetRead evalT) kindEq)
+          (LiftBranchTrace.RaiseInstruction.caught caughtAt targetRead (evalT.trans ran)) kindEq)
+    · exact absurd bad safe
 
+/-- `handler_prim_site_process` for a primitive that neither reads nor changes the process. -/
+theorem handler_prim_site
+    {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {s t : State World}
+    (setting : Setting runtime core real program source) (codeFits : F0CodeFits real)
+    (site : FramePlacement core s.frame t.frame)
+    (uncaught : s.frame.caught = none)
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (within : site.bytecode < stop)
+    {skip : Usize} {after : FnLift}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (skipZero : skip = 0#usize)
+    {readState : FnLift} (mono : LiftReadPrefix.Mono site.current site.state readState)
+    (growsRead : LiftEmissionGrowth.Grows site.state readState)
+    (labelsR : readState.label_block = site.state.label_block)
+    {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
+    {operands : Slice beam.BeamArg} {destIndex : Usize} {dstArg : beam.BeamArg}
+    {dst : LiftFrame.Register} (argD : Slice.index_usize operands destIndex = ok dstArg) (names : LiftDstNames.Names dstArg dst)
+    (body : LiftLiteral.continueLift (FnLift.fail_edge readState site.lifted.input (.Label 0#u32) site.bytecode)
+      (fun edge ready => LiftLiteral.primitiveWrite ready site.lifted.input operands destIndex op args edge
+        site.bytecode) = ok (.Ok (), after))
+    (dstRange : dst.inRange site.state) (aliasFree : dst.unaliased site.state)
+    {sop : Prim}
+    (lowerOf : ∀ (dsts : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId) (rowBody : LiftSsaExt.Block),
+      program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
+        (.Prim dsts op args fail) (CoreToFullSsa.programLink core real.funTable) = some rowBody →
+      (fail = none → LiftSsaExt.PrimitiveBlock (.reference sop)
+        (args.val.map (CoreToFullSsa.operand site.entry.params.val))
+        (dsts.val.map (CoreToFullSsa.slot site.entry.params.val)) none rowBody) ∧
+      (∀ edge handler, fail = some edge → LiftSsaExt.exceptionTarget site.fn site.base edge = some handler →
+        rowBody = .caughtPrimitive (.reference sop)
+          (args.val.map (CoreToFullSsa.operand site.entry.params.val))
+          (dsts.val.map (CoreToFullSsa.slot site.entry.params.val)) handler))
+    {srcs : List FullBeam.Src} {values : List FullVal}
+    (fetched : source.fetch s.frame.point = some (.reference (.exec sop srcs [dst.beamSlot] none)))
+    (srcsRead : srcs.mapM (FullBeam.Src.read s.frame.regs) = some values)
+    (reproc : ∀ p q : Process World, sop.eval runtime s.currentModule q values =
+      reprocess q (sop.eval runtime s.currentModule p values))
+    (outcomes : (∀ results proc trace, sop.eval runtime s.currentModule s.process values = .values results proc trace →
+        ∃ v, results = [v] ∧ trace = []) ∧
+      (∀ exc proc trace, sop.eval runtime s.currentModule s.process values = .failed exc proc trace → trace = []))
+    (reads : ∀ readRow, readState.blocks.val[site.current.val]? = some readRow →
+      readRow.instrs.val <+: site.original.instrs.val →
+      readState.val_types.val <+: site.fn.val_types.val →
+      readState.new_lits.val <+: site.lifted.emitted.new_lits.val →
+      ∃ ready events, LiftBranchTrace.Prefix runtime program t ready events ∧
+        LiftReadPrefix.ReadDone site readState readRow ready ∧
+        (args.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM
+          (FullSsa.Operand.read ready.frame.regs) = some values)
+    (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
+    (process : { s.process with reds := 0 } = { t.process with reds := 0 })
+    (safe : sop.eval runtime s.currentModule s.process values ≠ .malformed) :
+    ExecOutcome runtime source program core s t :=
+  handler_prim_site_process setting codeFits site uncaught stopAt within dispatch skipZero mono growsRead labelsR
+    argD names body dstRange aliasFree lowerOf fetched srcsRead
+    (OutcomeAgree.of_reprocess (eval := fun p => sop.eval runtime s.currentModule p values) reproc outcomes)
+    (fun q exc proc trace run => by
+      have own := reproc q q
+      rw [run] at own
+      simpa only [reprocess, PrimOutcome.failed.injEq, true_and, and_true] using own)
+    reads nextPc process safe
 
 /-! ### The opcodes -/
 
 
 /-! ### A primitive on a failure label -/
-
-/-- Two runs of one primitive on processes that differ in the reduction count only: the same `n`
-results or the same exception, no events, and processes that again differ in the count only. -/
-inductive OutcomeAgree (n : Nat) : PrimOutcome World → PrimOutcome World → Prop
-  | values (results : List FullVal) (p q : Process World) :
-      results.length = n → { p with reds := 0 } = { q with reds := 0 } →
-      OutcomeAgree n (.values results p []) (.values results q [])
-  | failed (exc : Exception) (p q : Process World) :
-      { p with reds := 0 } = { q with reds := 0 } → OutcomeAgree n (.failed exc p []) (.failed exc q [])
-  | malformed : OutcomeAgree n .malformed .malformed
-
-theorem OutcomeAgree.cases_one {left right : PrimOutcome World} (agree : OutcomeAgree 1 left right) :
-    (∃ v p q, left = .values [v] p [] ∧ right = .values [v] q [] ∧
-      ({ p with reds := 0 } : Process World) = { q with reds := 0 }) ∨
-    (∃ exc p q, left = .failed exc p [] ∧ right = .failed exc q [] ∧
-      ({ p with reds := 0 } : Process World) = { q with reds := 0 }) ∨ left = .malformed := by
-  cases agree with
-  | values results p q len same =>
-    obtain ⟨v, rfl⟩ := List.length_eq_one_iff.mp len
-    exact .inl ⟨v, p, q, rfl, rfl, same⟩
-  | failed exc p q same => exact .inr (.inl ⟨exc, p, q, rfl, rfl, same⟩)
-  | malformed => exact .inr (.inr rfl)
-
-/-- A primitive that neither reads nor changes the process. -/
-theorem OutcomeAgree.of_reprocess {eval : Process World → PrimOutcome World} {p : Process World}
-    (reproc : ∀ p q : Process World, eval q = reprocess q (eval p))
-    (outcomes : (∀ results proc trace, eval p = .values results proc trace → ∃ v, results = [v] ∧ trace = []) ∧
-      (∀ exc proc trace, eval p = .failed exc proc trace → trace = []))
-    (q : Process World) (same : { p with reds := 0 } = { q with reds := 0 }) :
-    OutcomeAgree 1 (eval p) (eval q) := by
-  have own := reproc p p
-  rw [reproc p q]
-  cases run : eval p with
-  | values results proc trace =>
-    obtain ⟨v, rfl, rfl⟩ := outcomes.1 _ _ _ run
-    rw [run] at own
-    simp only [reprocess, PrimOutcome.values.injEq, true_and, and_true] at own
-    subst own
-    exact .values [v] _ q rfl same
-  | failed exc proc trace =>
-    obtain rfl := outcomes.2 _ _ _ run
-    rw [run] at own
-    simp only [reprocess, PrimOutcome.failed.injEq, true_and, and_true] at own
-    subst own
-    exact .failed exc _ q same
-  | malformed => exact .malformed
 
 /-- **A primitive with a nonzero failure label at a frame placement.** After the operand reads
 (`reads`, ending at `readState`), `fail_edge` is the label's trampoline and `primitiveWrite` emits
@@ -1194,6 +1238,92 @@ theorem fail_prim_site (argsRead : EdgeArgsRead)
   · exact label_prim_site argsRead setting codeFits site stopAt within found siteOther siteBif dispatch skipZero
       nonzero (listed nonzero) (notTry nonzero) mono growsRead labelsR tables argD names body dstRange aliasFree
       lowerLabel failPc fetched srcsRead reproc outcomes reads nextPc process safe
+
+/-- `fail_prim_site` for a primitive that may change the process when it returns. -/
+theorem fail_prim_site_process (argsRead : EdgeArgsRead)
+    {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {s t : State World}
+    (setting : Setting runtime core real program source) (codeFits : F0CodeFits real)
+    (site : FramePlacement core s.frame t.frame)
+    (uncaught : s.frame.caught = none)
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (within : site.bytecode < stop)
+    {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (siteOther : LiftEffectFields.handlerOpcode ins.opcode = false)
+    (siteBif : LiftBifFields.bifOpcode ins.opcode = false)
+    {skip : Usize} {after : FnLift}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (skipZero : skip = 0#usize)
+    {label : U32}
+    (listed : label ≠ 0#u32 → ∀ (st : FnLift) (e0 : BeamcCore.Lift.ssa.lift.Eff),
+      FnLift.effect_of st site.lifted.input site.bytecode = ok (.Ok e0) → label ∈ e0.edges.val)
+    (notTry : label ≠ 0#u32 → LabelNotTry site label) -- `LABEL-NOT-TRY`: `site_label_not_try`
+    {readState : FnLift} (mono : LiftReadPrefix.Mono site.current site.state readState)
+    (growsRead : LiftEmissionGrowth.Grows site.state readState)
+    (labelsR : readState.label_block = site.state.label_block)
+    (tables : LiftEmissionEffects.effectTable readState = LiftEmissionEffects.effectTable site.state)
+    {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
+    {operands : Slice beam.BeamArg} {destIndex : Usize} {dstArg : beam.BeamArg}
+    {dst : LiftFrame.Register} (argD : Slice.index_usize operands destIndex = ok dstArg) (names : LiftDstNames.Names dstArg dst)
+    (body : LiftLiteral.continueLift (FnLift.fail_edge readState site.lifted.input (.Label label) site.bytecode)
+      (fun edge ready => LiftLiteral.primitiveWrite ready site.lifted.input operands destIndex op args edge
+        site.bytecode) = ok (.Ok (), after))
+    (dstRange : dst.inRange site.state) (aliasFree : dst.unaliased site.state)
+    {sop : Prim}
+    (lowerOf : ∀ (dsts : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId) (rowBody : LiftSsaExt.Block),
+      program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
+        (.Prim dsts op args fail) (CoreToFullSsa.programLink core real.funTable) = some rowBody →
+      (fail = none → LiftSsaExt.PrimitiveBlock (.reference sop)
+        (args.val.map (CoreToFullSsa.operand site.entry.params.val))
+        (dsts.val.map (CoreToFullSsa.slot site.entry.params.val)) none rowBody) ∧
+      (∀ edge handler, fail = some edge → LiftSsaExt.exceptionTarget site.fn site.base edge = some handler →
+        rowBody = .caughtPrimitive (.reference sop)
+          (args.val.map (CoreToFullSsa.operand site.entry.params.val))
+          (dsts.val.map (CoreToFullSsa.slot site.entry.params.val)) handler))
+    (lowerLabel : ∀ (dsts : alloc.vec.Vec ssa.ValId) (new : U32) (row : ssa.SsaBlock) (rowBody : LiftSsaExt.Block),
+      site.fn.blocks.val[new.val]? = some row → row.params.val = [] →
+      LiftSsaExt.exceptionTarget site.fn site.base new = none →
+      program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
+        (.Prim dsts op args (some new)) (CoreToFullSsa.programLink core real.funTable) = some rowBody →
+      rowBody = .reference (.prim ⟨sop, args.val.map (CoreToFullSsa.operand site.entry.params.val),
+          dsts.val.map (CoreToFullSsa.slot site.entry.params.val),
+          some (CoreToFullSsa.blockPc site.fn site.base new.val)⟩))
+    {srcs : List FullBeam.Src} {values : List FullVal} {fail : Option Nat}
+    (failOf : (label = 0#u32 ∧ fail = none) ∨
+      (label ≠ 0#u32 ∧ ∃ pc, fail = some pc ∧ site.context.pc label.val = some pc))
+    (fetched : source.fetch s.frame.point = some (.reference (.exec sop srcs [dst.beamSlot] fail)))
+    (srcsRead : srcs.mapM (FullBeam.Src.read s.frame.regs) = some values)
+    (agrees : ∀ q : Process World, { s.process with reds := 0 } = { q with reds := 0 } →
+      OutcomeAgree 1 (sop.eval runtime s.currentModule s.process values) (sop.eval runtime s.currentModule q values))
+    (failKeeps : ∀ (q : Process World) exc proc trace,
+      sop.eval runtime s.currentModule q values = .failed exc proc trace → proc = q)
+    (reads : ∀ readRow, readState.blocks.val[site.current.val]? = some readRow →
+      readRow.instrs.val <+: site.original.instrs.val →
+      readState.val_types.val <+: site.fn.val_types.val →
+      readState.new_lits.val <+: site.lifted.emitted.new_lits.val →
+      ∃ ready events, LiftBranchTrace.Prefix runtime program t ready events ∧
+        LiftReadPrefix.ReadDone site readState readRow ready ∧
+        (args.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM
+          (FullSsa.Operand.read ready.frame.regs) = some values ∧
+        ∀ a : ssa.ValId, a.val < site.state.val_types.val.length →
+          ready.frame.regs (CoreToFullSsa.slot site.entry.params.val a) =
+            t.frame.regs (CoreToFullSsa.slot site.entry.params.val a))
+    (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
+    (process : { s.process with reds := 0 } = { t.process with reds := 0 })
+    (moves : LiftGuard.sourceStep runtime source s ≠ .stuck) :
+    ExecOutcome runtime source program core s t := by
+  have safe := not_malformed_of_step_at fetched srcsRead moves
+  rcases failOf with ⟨rfl, rfl⟩ | ⟨nonzero, pc, rfl, failPc⟩
+  · exact handler_prim_site_process setting codeFits site uncaught stopAt within dispatch skipZero mono growsRead
+      labelsR argD names body dstRange aliasFree lowerOf fetched srcsRead agrees failKeeps
+      (fun readRow h1 h2 h3 h4 => by
+        obtain ⟨ready, events, a, b, c, _⟩ := reads readRow h1 h2 h3 h4
+        exact ⟨ready, events, a, b, c⟩)
+      nextPc process safe
+  · exact label_prim_site_process argsRead setting codeFits site stopAt within found siteOther siteBif dispatch skipZero
+      nonzero (listed nonzero) (notTry nonzero) mono growsRead labelsR tables argD names body dstRange aliasFree
+      lowerLabel failPc fetched srcsRead agrees reads nextPc process safe
 
 /-! ### `put_record` (189) -/
 
@@ -2572,7 +2702,7 @@ theorem subject_guard_site {runtime : Runtime World} {source : LiftGuard.SourceP
     plainB dispatch skipZero nextPc argsRead setting codeFits named' numbered' present
     (LiftB0Arms.edge_args_congr regs params edge) listed failPc readPrefix done
     (fun a small => grows.kept a small) first.types.length_le condNum appended noEdge closedAt contVal moved
-    contAt contEmpty afterRegs afterHstack (lowers cond instruction made condType)
+    contAt contEmpty afterRegs afterHstack (LiftB0Arms.extended_row (lowers cond instruction made condType))
     (by simp [subjectRead]) (agree _ _) sourceStep
 
 /-- The linked row of a record type test (`IsNativeRecord`, `IsRecordAccessible`): a raw-Boolean

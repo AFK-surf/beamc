@@ -4,13 +4,11 @@ import BeamcProofs.Top.LiftB0TaggedTuple
 
 /-! # Type tests, type guards and comparisons, by opcode (G4 `arith`)
 
-`OpcodeSites .arith` for the reference type tests but `is_float` (`unary_test_opcodes`, `function_arity_opcode`,
+`OpcodeSites .arith` for the reference type tests (`unary_test_opcodes`, `float_test_opcode`, `function_arity_opcode`,
 `tagged_tuple_opcode`, `native_record_opcode`, `record_accessible_opcode`), the decoded type guards
 (`type_guard_opcodes`) and the term comparisons (`comparison_opcodes`). The sites are those of
 `LiftB0TypeTests`, `LiftB0TaggedTuple`, `LiftRecordFamily` and `LiftB0Arms`; here the operands come from the
 decoded bytecode, for any operand the front end accepts.
-
-`is_float` (46) is not here: its test links to a reference primitive, not to the raw-Boolean row of the others.
 -/
 
 namespace BeamcProofs.Top.LiftTestOpcodes
@@ -113,6 +111,17 @@ theorem unary_test_opcodes {op : Nat}
     p.within p.found (UScalar.eq_of_val_eq (by rw [p.opcode]; exact test.opcode.symm)) test.args test.tested
     p.linked (p.inRange (by rw [test.args]; simp)) test.source read p.fetched checked (p.next single) edgeArgsRead
     p.setting p.shape.codeFits (labelOf label) failPc
+
+/-- **`is_float`** (46): the test links to a reference primitive, not to the raw-Boolean row of the others. -/
+theorem float_test_opcode : OpcodeSites .arith 46 := by
+  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+  obtain ⟨i, rfl, single, group⟩ := placed_type_test p family (by unfold TypeTestOpcode; omega)
+  obtain ⟨fail, src, sv, pc, args, source, target, rfl⟩ := lower_float_test group
+  obtain ⟨label, rfl, failPc⟩ := jumpTarget_label target
+  obtain ⟨x, passes, read, checked⟩ := unary_runs p.fetched (ne_stuck_of_next moves)
+  exact LiftB0TypeTests.float_test_site p.site p.setting.links (uniqueIds core real) p.site.lifted.rows p.stopAt
+    p.within p.found (UScalar.eq_of_val_eq p.opcode) args p.linked (p.inRange (by rw [args]; simp)) source read
+    p.fetched checked (p.next single) edgeArgsRead p.setting p.shape.codeFits (labelOf label) failPc
 
 /-- **`is_function2`** (115). -/
 theorem function_arity_opcode : OpcodeSites .arith 115 := by
