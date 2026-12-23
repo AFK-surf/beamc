@@ -278,35 +278,30 @@ theorem produce_frame_ok {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (mf.frame_size ≠ 0#u32 → mach_verify.segprod.frame_fits mf = ok true) := by
   unfold mach_verify.segprod.produce at h
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
+  -- the tests by hand: `split` on the whole body exceeds `simp`'s step limit
+  rcases ite_eq_iff.mp h with ⟨-, h⟩ | ⟨-, h⟩
   · simp at h
-  · split at h
+  rcases ite_eq_iff.mp h with ⟨-, h⟩ | ⟨-, h⟩
+  · simp at h
+  rcases ite_eq_iff.mp h with ⟨-, h⟩ | ⟨hm, h⟩
+  · rcases ite_eq_iff.mp h with ⟨-, h⟩ | ⟨hf0, h⟩
     · simp at h
-    · split at h
-      · split at h
-        · simp at h
-        · rename_i hf0
-          split at h
-          · obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
-            split at h
-            · rename_i hb
-              subst hb
-              exact ⟨fun _ => hf0, fun _ => hb1⟩
-            · simp at h
-          · rename_i hne
-            exact absurd (UScalar.eq_of_val_eq (by simpa using hne)) hf0
-      · rename_i hm
-        have hm0 : mf.saved_csr_mask = 0#u8 := UScalar.eq_of_val_eq (by simpa using hm)
-        split at h
-        · obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
-          split at h
-          · rename_i hb
-            subst hb
-            exact ⟨fun hm' => absurd hm0 hm', fun _ => hb1⟩
-          · simp at h
-        · rename_i hne
-          have hf0 : mf.frame_size = 0#u32 := UScalar.eq_of_val_eq (by simpa using hne)
-          exact ⟨fun hm' => absurd hm0 hm', fun hf => absurd hf0 hf⟩
+    rcases ite_eq_iff.mp h with ⟨-, h⟩ | ⟨hne, -⟩
+    · obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+      rcases ite_eq_iff.mp h with ⟨hb, -⟩ | ⟨-, h⟩
+      · subst hb
+        exact ⟨fun _ => hf0, fun _ => hb1⟩
+      · simp at h
+    · exact absurd (UScalar.eq_of_val_eq (by simpa using hne)) hf0
+  · have hm0 : mf.saved_csr_mask = 0#u8 := UScalar.eq_of_val_eq (by simpa using hm)
+    rcases ite_eq_iff.mp h with ⟨-, h⟩ | ⟨hne, -⟩
+    · obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+      rcases ite_eq_iff.mp h with ⟨hb, -⟩ | ⟨-, h⟩
+      · subst hb
+        exact ⟨fun hm' => absurd hm0 hm', fun _ => hb1⟩
+      · simp at h
+    · have hf0 : mf.frame_size = 0#u32 := UScalar.eq_of_val_eq (by simpa using hne)
+      exact ⟨fun hm' => absurd hm0 hm', fun hf => absurd hf0 hf⟩
 
 /-- `produce_saved_framed`: a function `produce` accepts that saves CSRs has a frame. -/
 theorem produce_saved_framed {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}

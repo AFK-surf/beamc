@@ -126,6 +126,11 @@ theorem hamtPairs_shape {h : HeapView} {a : Nat} {es : List (FullVal × FullVal)
 termination_by structural r
 end
 
+/-- **TERM-LANE**: a value a `Term` word represents has the `Term` lane, at every heap view (`termL` of the
+cut walk's event theorems). -/
+theorem termLane {h : HeapView} : ∀ w v, LaneRepr h .Term w v → BeamcProofs.SsaSym.valLane v = .Term :=
+  fun _ _ r => BeamcProofs.SsaSym.termShape_valLane (fullRepr_shape r)
+
 /-- **A represented value has its lane.** -/
 theorem laneValue_of_laneRepr {h : HeapView} {t : BeamcCore.Opt.ssa.ValType} {w : BitVec 64}
     {x : FullVal} (r : LaneRepr h t w x) : BeamcProofs.SsaSym.LaneValue t x := by

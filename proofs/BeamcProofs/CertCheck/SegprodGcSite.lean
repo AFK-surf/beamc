@@ -15,8 +15,9 @@ producer's `Gc` step (`SegprodGcInline.e2_gcCallRt` / `e2_gcGrow`), with
 * `gcSite_keep`: a non-collecting row (`MachOp::GrowStack`, the `.grow` row): `g = id`,
   `view' = heapView s'` (`ReprKept`); the roots are the argument registers, which the row keeps.
 
-`kept` is empty (segprod's inline `Gc` step has `kept = []`). `GcSite.homeKeep` is taken as
-`homeKeep`; at a row resuming at the next op that writes no slot, `gcSite_homeKeep` below gives it.
+`saved` is `with_csrs kept`, the callee-saved registers here (segprod's inline `Gc` step has
+`kept = []`). `GcSite.keptReg` and `GcSite.csr` are taken as they are; `CsrSiteMach.lean` gives both
+at a row resuming at the next op.
 Named premises: `Reg NONE ∉ roots` (from `check_segment`'s acceptance by `roots_ok_noNone`:
 `roots_ok` refuses `Reg(NONE)`, which `gc_roots` makes for an out-of-range CSR index and a
 negative slot offset; a `RootOf` slot has a non-negative offset, `gc_roots_row`), `pin` (the producer's `PinInv`: SP is
@@ -39,6 +40,7 @@ open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.SegprodSound
 open BeamcProofs.CertCheck.SegprodGcInline
 open BeamcProofs.CertCheck.GcMachProd
+open BeamcProofs.CertCheck.WalkGcStep (SavedKeep)
 open BeamcProofs.CertCheck.Region (Zones TermWord)
 open BeamcProofs.CertCheck.EvalStable (evalC)
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
@@ -113,10 +115,12 @@ theorem FullRepr.imm {h h' : HeapView} :
 
 /-! ## The site -/
 
-/-- The zone clause of `GcSite.move` for a relocation `g` (HEAP-ZONE's conclusion). -/
-def HeapZone (Zn' : Zones) (ar1 : Arena) (st' : Coh.MState) (E : WEnv) (ρ : Nat → BitVec 64)
+/-- The zone clause of `GcSite.move` for a relocation `g` (HEAP-ZONE's conclusion), for the nodes the base
+state `st1` names: a barrier's new result is none of them (BAR-RES-NEW). -/
+def HeapZone (Zn' : Zones) (ar1 : Arena) (st1 st' : Coh.MState) (E : WEnv) (ρ : Nat → BitVec 64)
     (g : BitVec 64 → BitVec 64) : Prop :=
-  ∀ b k w, 0 < w.val → TermWord b k w st' → ((wArena ar1)[b.val]?.any isValueNode) = true →
+  ∀ b k w, 0 < w.val → TermWord b k w st' → BeamcProofs.CertCheck.Live.StateNode st1 b.val →
+    ((wArena ar1)[b.val]?.any isValueNode) = true →
     (relocW (wArena ar1) E g ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
     Zn'.heap (relocW (wArena ar1) E g ρ b.val + k.bv).toNat w.val
 
@@ -179,21 +183,20 @@ of that row (`machRoots` at `pc + 1`): its word before the event is `s.read l`, 
 than `s` / `s'`: at a T6 cold stub (G7, `e2_gcStubProd`) the `Gc` step spans
 saves → `CallRt` → restores, a register root `r` being carried by its save slot. `Coh` is taken
 on `R`. At an inline `CallRt` `R = Reads.ofState s.m`, `l` is the root itself
-(`gcSite_collect_mem`). `keptAt`: a `kept` register keeps its word from `R` to `R'` (at a cold
-stub, a saved register that is not a root of the safepoint row — an unboxed scalar — is restored
-unchanged, so the producer lists it in `kept`, not in `roots`) `homeKeep`: at an inline
-`CallRt` from `gcSite_homeKeep`; at a cold stub (`R` / `R'` around the saves and restores) the
-user proves that the stub writes no carried CSR home slot (RULES GCSITE-COLLECT-HOMEKEEP, G7). -/
+(`gcSite_collect_mem`). `keptReg` (`SavedKeep`) and `csr` (`CsrSite`, the entry CSR words after the
+event): at an inline `CallRt` from `CsrSiteMach.savedKeep_of_row` / `csrSite_homeCsr`; at a cold
+stub (`R` / `R'` around the saves and restores) the user's, for the stub's own saves and restores
+(RULES GCSITE-COLLECT-HOMEKEEP, G7). -/
 theorem gcSite_collect_at {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W}
     {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
       List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop} {row : AbiRow}
     {s s' : State W} {tr : BeamcProofs.Spec.Trace} (sat : RowSat Arch.x86 abi P runtime signals row s tr s')
     (hc : row.collects = true) (hres : row.resumes = .next) (hws : row.writtenSlots s.m = [])
     (xg : row.TouchesBuf abi s.m → XExtraSep abi P s)
-    {R R' : Reads} {roots kept : Slice opt_verify.seg.Loc}
-    (keptAt : ∀ r : U32, certcheck_mach.loc_in kept (.Reg r) = ok true → R'.reg r.val = R.reg r.val)
+    {R R' : Reads} {roots saved : Slice opt_verify.seg.Loc}
     {Zn Zn' : Zones} {ar1 : Arena} {st1 st' : Coh.MState}
-    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {PE : WEnv → Prop}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {PE PE' : WEnv → Prop}
+    {csrW : Nat → BitVec 64} {en : Bool}
     (regAt : ∀ r : U32, certcheck_mach.loc_in roots (.Reg r) = ok true →
       ∃ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
         R.reg r.val = s.read l ∧ R'.reg r.val = s'.read l)
@@ -203,27 +206,30 @@ theorem gcSite_collect_at {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Run
           R.mem.read64 (BeamcProofs.CertCheck.EvalStable.evalC (wArena ar1) E ρ R ad.val) = s.read l ∧
           R'.mem.read64 (BeamcProofs.CertCheck.EvalStable.evalC (wArena ar1) E ρ R ad.val) = s'.read l)
     (heapZone : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → PE E → E.valNode = vn →
-      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
+      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView Arch.x86 P s) →
       ∀ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) →
       (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
         (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) (s.read l) v) →
           s'.read l = g (s.read l)) →
-      HeapZone Zn' ar1 st' E ρ g)
-    (homeKeep : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → PE E → ∀ e ∈ st'.mem.val, ∀ k,
-      (wArena ar1)[e.2.2.val]? = some (.Csr k) → R'.mem.read64 (ρ e.1.val) = R.mem.read64 (ρ e.1.val))
+      HeapZone Zn' ar1 st1 st' E ρ g)
+    (keptReg : SavedKeep R R' roots saved ar1 st1)
+    (csr : CsrSite Zn R R' csrW en saved ar1 st1 st' PE)
+    (frame : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → PE E → E.valNode = vn →
+      PE' { E with view := heapView Arch.x86 P s', epoch := st'.epoch.val,
+                   csr := fun k => some (csrW k), live := GcLive R roots ar1 E ρ })
     (zStack : Zn'.stack = Zn.stack) (zCtx : Zn'.ctx = Zn.ctx) :
-    GcSite Zn Zn' R R' (heapView Arch.x86 P s) (heapView Arch.x86 P s') vn roots kept ar1 st1 st' PE := by
+    GcSite Zn Zn' R R' (heapView Arch.x86 P s) (heapView Arch.x86 P s') vn roots saved ar1 st1 st' csrW en PE PE' := by
   obtain ⟨-, -, -, -, -, hcol⟩ := rowSat_frame sat hres hws xg
   simp only [hc, ↓reduceIte] at hcol
   obtain ⟨hrel, hfn, -⟩ := hcol
   obtain ⟨hrep, -, -, -, -, -⟩ := hrel
   obtain ⟨g, gImm, gRoots⟩ := hfn
-  refine ⟨fun E ρ φ coh hP evn cv le => ?_, keptAt, homeKeep, zStack, zCtx⟩
+  refine ⟨fun E ρ φ coh hP evn cv le => ?_, keptReg, csr, zStack, zCtx⟩
   have guard : ∀ {x : BitVec 64}, (x &&& 3#64 = 3#64 ∨ ∃ v, FullRepr E.view x v) →
       (x &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) x v) :=
     fun h => h.imp_right fun ⟨v, hv⟩ => ⟨v, FullRepr.mono le hv⟩
-  refine ⟨g, heapView Arch.x86 P s', viewLe_refl' _, gImm, fun r hr => ?_, fun ad w hm => ?_,
-    fun w v t hv => FullRepr.imm t hv, heapZone E ρ φ coh hP evn cv g gImm gRoots⟩
+  refine ⟨g, heapView Arch.x86 P s', viewLe_refl' _, frame E ρ φ coh hP evn, gImm, fun r hr => ?_, fun ad w hm => ?_,
+    fun w v t hv => FullRepr.imm t hv, heapZone E ρ φ coh hP evn cv le g gImm gRoots⟩
   · obtain ⟨l, hm, e, e'⟩ := regAt r hr
     rw [e, e']
     exact ⟨fun h => gRoots _ hm (guard h), fun v hv => hrep _ hm v (FullRepr.mono le hv)⟩
@@ -242,9 +248,10 @@ theorem gcSite_collect_mem {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Ru
     {s s' : State W} {tr : BeamcProofs.Spec.Trace} (sat : RowSat Arch.x86 abi P runtime signals row s tr s')
     (hc : row.collects = true) (hres : row.resumes = .next) (hws : row.writtenSlots s.m = [])
     (xg : row.TouchesBuf abi s.m → XExtraSep abi P s)
-    {roots kept : Slice opt_verify.seg.Loc} (hkept : kept.val = [])
+    {roots saved : Slice opt_verify.seg.Loc}
     {Zn Zn' : Zones} {ar1 : Arena} {st1 st' : Coh.MState}
-    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {PE : WEnv → Prop}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {PE PE' : WEnv → Prop}
+    {csrW : Nat → BitVec 64} {en : Bool}
     (regIn : ∀ r : U32, certcheck_mach.loc_in roots (.Reg r) = ok true →
       Loc.reg r.val ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites)
     (slotIn : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E →
@@ -252,18 +259,21 @@ theorem gcSite_collect_mem {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Ru
         Loc.slot (BeamcProofs.CertCheck.EvalStable.evalC (wArena ar1) E ρ (Reads.ofState s.m) ad.val) ∈
           machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites)
     (heapZone : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
-      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
+      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView Arch.x86 P s) →
       ∀ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) →
       (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
         (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) (s.read l) v) →
           s'.read l = g (s.read l)) →
-      HeapZone Zn' ar1 st' E ρ g)
-    (homeKeep : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → ∀ e ∈ st'.mem.val, ∀ k,
-      (wArena ar1)[e.2.2.val]? = some (.Csr k) → (Reads.ofState s'.m).mem.read64 (ρ e.1.val) = (Reads.ofState s.m).mem.read64 (ρ e.1.val))
+      HeapZone Zn' ar1 st1 st' E ρ g)
+    (keptReg : SavedKeep (Reads.ofState s.m) (Reads.ofState s'.m) roots saved ar1 st1)
+    (csr : CsrSite Zn (Reads.ofState s.m) (Reads.ofState s'.m) csrW en saved ar1 st1 st' PE)
+    (frame : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
+      PE' { E with view := heapView Arch.x86 P s', epoch := st'.epoch.val,
+                   csr := fun k => some (csrW k), live := GcLive (Reads.ofState s.m) roots ar1 E ρ })
     (zStack : Zn'.stack = Zn.stack) (zCtx : Zn'.ctx = Zn.ctx) :
-    GcSite Zn Zn' (Reads.ofState s.m) (Reads.ofState s'.m) (heapView Arch.x86 P s) (heapView Arch.x86 P s') vn roots kept ar1 st1 st' PE :=
-  gcSite_collect_at sat hc hres hws xg (fun r h => (loc_in_nil hkept r h).elim) (fun r hr => ⟨_, regIn r hr, rfl, rfl⟩)
-    (fun E ρ φ coh hP ad w hm => ⟨_, slotIn E ρ φ coh hP ad w hm, rfl, rfl⟩) heapZone homeKeep zStack zCtx
+    GcSite Zn Zn' (Reads.ofState s.m) (Reads.ofState s'.m) (heapView Arch.x86 P s) (heapView Arch.x86 P s') vn roots saved ar1 st1 st' csrW en PE PE' :=
+  gcSite_collect_at sat hc hres hws xg (fun r hr => ⟨_, regIn r hr, rfl, rfl⟩)
+    (fun E ρ φ coh hP ad w hm => ⟨_, slotIn E ρ φ coh hP ad w hm, rfl, rfl⟩) heapZone keptReg csr frame zStack zCtx
 
 /-- **`GcSite` at a collecting inline `CallRt`** (`Yield`, `GcAlloc`): the machine's step
 satisfies a collecting row, and the producer's roots are `RootOf` the call's safepoint row
@@ -279,33 +289,36 @@ theorem gcSite_collect {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtim
     {sym : beamc_core.mach.RtSym} {safepoint : U32}
     (hop : mf.ops.val[s.m.pc]? = some (.CallRt sym safepoint))
     (hn : safepoint ≠ opt_verify.seg.NONE) (hl : safepoint.val < mf.safepoints.val.length)
-    {sp : I64} {ar : XA} {roots kept : Slice opt_verify.seg.Loc}
+    {sp : I64} {ar : XA} {roots saved : Slice opt_verify.seg.Loc}
     (hall : ∀ l ∈ roots.val, RootOf sp (mf.safepoints.val[safepoint.val]).roots.val ar l)
     (noNone : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ roots.val)
-    (hkept : kept.val = [])
     {Zn Zn' : Zones} {ar1 : Arena} {st1 st' : Coh.MState}
-    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {PE : WEnv → Prop}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {PE PE' : WEnv → Prop}
+    {csrW : Nat → BitVec 64} {en : Bool}
     (wf : WFC ar1) (pre : ar.nodes.val <+: ar1.nodes.val) (no : ar.overflow = false)
     (pin : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E →
       s.m.regs Arch.x86.spReg = E.spEntry + sp.bv)
     (heapZone : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
-      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
+      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView Arch.x86 P s) →
       ∀ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) →
       (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
         (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) (s.read l) v) →
           s'.read l = g (s.read l)) →
-      HeapZone Zn' ar1 st' E ρ g)
-    (homeKeep : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → ∀ e ∈ st'.mem.val, ∀ k,
-      (wArena ar1)[e.2.2.val]? = some (.Csr k) → (Reads.ofState s'.m).mem.read64 (ρ e.1.val) = (Reads.ofState s.m).mem.read64 (ρ e.1.val))
+      HeapZone Zn' ar1 st1 st' E ρ g)
+    (keptReg : SavedKeep (Reads.ofState s.m) (Reads.ofState s'.m) roots saved ar1 st1)
+    (csr : CsrSite Zn (Reads.ofState s.m) (Reads.ofState s'.m) csrW en saved ar1 st1 st' PE)
+    (frame : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
+      PE' { E with view := heapView Arch.x86 P s', epoch := st'.epoch.val,
+                   csr := fun k => some (csrW k), live := GcLive (Reads.ofState s.m) roots ar1 E ρ })
     (zStack : Zn'.stack = Zn.stack) (zCtx : Zn'.ctx = Zn.ctx) :
-    GcSite Zn Zn' (Reads.ofState s.m) (Reads.ofState s'.m) (heapView Arch.x86 P s) (heapView Arch.x86 P s') vn roots kept ar1 st1 st' PE :=
-  gcSite_collect_mem sat hc hres hws xg hkept
+    GcSite Zn Zn' (Reads.ofState s.m) (Reads.ofState s'.m) (heapView Arch.x86 P s) (heapView Arch.x86 P s') vn roots saved ar1 st1 st' csrW en PE PE' :=
+  gcSite_collect_mem sat hc hres hws xg
     (rootOf_reg_loc_in (abi := abi) (liveX := row.liveX s.m) (written := row.ctxWrites)
       hin hop hn hl hall noNone)
     (fun E ρ φ coh hP ad w hm =>
       rootOf_slot_evalC (abi := abi) (liveX := row.liveX s.m) (written := row.ctxWrites)
         hin hop hn hl (hall _ hm) wf pre no coh.small coh.pv (Reads.ofState s.m) (pin E ρ φ coh hP))
-    heapZone homeKeep zStack zCtx
+    heapZone keptReg csr frame zStack zCtx
 
 /-- **`GcSite` at an inline `MachOp::GrowStack`** (the `.grow` row, non-collecting): the
 producer's roots are the argument registers (`e2_gcGrow`), which the row keeps; `g = id`. -/
@@ -315,25 +328,29 @@ theorem gcSite_keep {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProofs.
     {s s' : State W} {tr : BeamcProofs.Spec.Trace} (sat : RowSat arch abi P runtime signals row s tr s')
     (hc : row.collects = false) (hres : row.resumes = .next) (hws : row.writtenSlots s.m = [])
     (xg : row.TouchesBuf abi s.m → XExtraSep abi P s)
-    {p : mach_verify.segprod.Prod} {roots kept : Slice opt_verify.seg.Loc}
+    {p : mach_verify.segprod.Prod} {roots saved : Slice opt_verify.seg.Loc}
     (hroots : roots.val = argLocs p) (hargs : ∀ r ∈ p.ri.args.val, r.val ∈ row.regsKept)
-    (hkept : kept.val = [])
     {Zn Zn' : Zones} {ar1 : Arena} {st1 st' : Coh.MState}
-    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {PE : WEnv → Prop}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {PE PE' : WEnv → Prop}
+    {csrW : Nat → BitVec 64} {en : Bool}
     (heapZone : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
-      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → HeapZone Zn' ar1 st' E ρ id)
-    (homeKeep : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → ∀ e ∈ st'.mem.val, ∀ k,
-      (wArena ar1)[e.2.2.val]? = some (.Csr k) → (Reads.ofState s'.m).mem.read64 (ρ e.1.val) = (Reads.ofState s.m).mem.read64 (ρ e.1.val))
+      BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView arch P s) →
+      HeapZone Zn' ar1 st1 st' E ρ id)
+    (keptReg : SavedKeep (Reads.ofState s.m) (Reads.ofState s'.m) roots saved ar1 st1)
+    (csr : CsrSite Zn (Reads.ofState s.m) (Reads.ofState s'.m) csrW en saved ar1 st1 st' PE)
+    (frame : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
+      PE' { E with view := heapView arch P s', epoch := st'.epoch.val,
+                   csr := fun k => some (csrW k), live := GcLive (Reads.ofState s.m) roots ar1 E ρ })
     (zStack : Zn'.stack = Zn.stack) (zCtx : Zn'.ctx = Zn.ctx) :
-    GcSite Zn Zn' (Reads.ofState s.m) (Reads.ofState s'.m) (heapView arch P s) (heapView arch P s') vn roots kept ar1 st1 st' PE := by
+    GcSite Zn Zn' (Reads.ofState s.m) (Reads.ofState s'.m) (heapView arch P s) (heapView arch P s') vn roots saved ar1 st1 st' csrW en PE PE' := by
   obtain ⟨-, -, hkr, -, -, hcol⟩ := rowSat_frame sat hres hws xg
   simp only [hc, Bool.false_eq_true, ↓reduceIte] at hcol
   have rk : ReprKept arch P s s' := hcol.2.2.1
   have keep := argLocs_kept hroots hargs hkr
-  refine ⟨fun E ρ φ coh hP evn cv le => ?_, fun r h => (loc_in_nil hkept r h).elim, homeKeep, zStack, zCtx⟩
-  refine ⟨id, heapView arch P s', viewLe_refl' _, fun _ _ => rfl, fun r hr => ?_,
+  refine ⟨fun E ρ φ coh hP evn cv le => ?_, keptReg, csr, zStack, zCtx⟩
+  refine ⟨id, heapView arch P s', viewLe_refl' _, frame E ρ φ coh hP evn, fun _ _ => rfl, fun r hr => ?_,
     fun ad w hm => (argLocs_no_mem hroots hm).elim,
-    fun w v t hv => FullRepr.imm t hv, heapZone E ρ φ coh hP evn cv⟩
+    fun w v t hv => FullRepr.imm t hv, heapZone E ρ φ coh hP evn cv le⟩
   have e : s'.m.regs r.val = s.m.regs r.val := keep r hr
   refine ⟨fun _ => e, fun v hv => ?_⟩
   show FullRepr _ (s'.m.regs r.val) v
@@ -388,45 +405,12 @@ theorem ri_x86 {r : mach_verify.segprod.Regs}
   obtain ⟨xa, xs, xc⟩ := x86_regs_arch
   exact ⟨fun a m => xa a (ha ▸ m), hs ▸ xs, hc ▸ xc⟩
 
-/-! ## CSR homes across a collection (`GcSite.homeKeep`, lead 12-17 07:10) -/
+/-! ## A CSR home's address (`CsrSiteMach.HomesAt.slot`) -/
 
-/-- **A carried CSR home slot keeps its word across a collecting row** (`GcSite.homeKeep`, for
-V2's `gc_sound`): the row resumes at the next op and writes no slot, so by `RowSat`'s stack
-clause every 8-aligned stack word at or above SP is unchanged unless it is a `machRoots` slot.
-Two named premises: `homeIn` (the home address is 8-aligned and in `[SP, stackTop)`; the CSR
-save-slot offsets, CHECKMACH-CSR-SLOTS) and `homeNotRoot`, asked only of a collecting row
-(it is not a `machRoots` slot:
-**CSR-SAVE-NOTROOT**, owner V2, from P-RA-CSR and the frame layout's save area being apart from
-the frame's StackSlot roots). -/
-theorem gcSite_homeKeep {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W}
-    {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
-      List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop} {row : AbiRow}
-    {s s' : State W} {tr : BeamcProofs.Spec.Trace} (sat : RowSat Arch.x86 abi P runtime signals row s tr s')
-    (hres : row.resumes = .next) (hws : row.writtenSlots s.m = [])
-    (xg : row.TouchesBuf abi s.m → XExtraSep abi P s)
-    {Zn : Zones} {ar1 : Arena} {st1 st' : Coh.MState}
-    {PE : WEnv → Prop}
-    (homeIn : ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → ∀ e ∈ st'.mem.val, ∀ k,
-      (wArena ar1)[e.2.2.val]? = some (.Csr k) →
-      InStack Arch.x86 s (ρ e.1.val).toNat ∧ (ρ e.1.val).toNat % 8 = 0)
-    (homeNotRoot : row.collects = true → ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E →
-      ∀ e ∈ st'.mem.val, ∀ k, (wArena ar1)[e.2.2.val]? = some (.Csr k) →
-      Loc.slot (ρ e.1.val) ∉ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites) :
-    ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → ∀ e ∈ st'.mem.val, ∀ k,
-      (wArena ar1)[e.2.2.val]? = some (.Csr k) →
-      (Reads.ofState s'.m).mem.read64 (ρ e.1.val) = (Reads.ofState s.m).mem.read64 (ρ e.1.val) := by
-  intro E ρ φ coh hP e he k hk
-  obtain ⟨-, -, -, -, hst, -⟩ := rowSat_frame sat hres hws xg
-  obtain ⟨hin, hal⟩ := homeIn E ρ φ coh hP e he k hk
-  rcases hst _ hin hal with h | ⟨hc, h⟩
-  · simpa only [Reads.ofState, BitVec.ofNat_toNat, BitVec.setWidth_eq] using h
-  · exact absurd (by simpa only [BitVec.ofNat_toNat, BitVec.setWidth_eq] using h)
-      (homeNotRoot hc E ρ φ coh hP e he k hk)
-
-/-- **A CSR home's address under `PathVal`** (K2 12-19 for CSR-SAVE-NOTROOT, the evaluation half
-of its `homeAddr`): a node `SpEntry + Imm c` (`WalkGcStep.SpImm`, the shape `csr_home_nodes`
-builds) has the word `E.spEntry + c`. That every `csr_homes` node has this shape with `c` the
-`slotsSpec` offset of its CSR is the other half, not stated here. -/
+/-- **A CSR home's address under `PathVal`** (K2 12-19, the evaluation half of
+`homeAddr`): a node `SpEntry + Imm c` (`WalkGcStep.SpImm`, the shape `csr_home_nodes`
+builds) has the word `E.spEntry + c`. The address of every `csr_homes` node, with its CSR's
+`slotsSpec` offset, is `CsrHomesAt.csr_home_nodes_spec`. -/
 theorem spImm_addr {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal A E ρ) {a : Nat}
     (h : BeamcProofs.CertCheck.WalkGcStep.SpImm A a) :
     ∃ c : U64, A[a]? ≠ none ∧ ρ a = E.spEntry + BitVec.ofNat 64 c.val ∧
@@ -439,9 +423,8 @@ theorem spImm_addr {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64} (pv : PathVa
   show ρ s.val + ρ i.val = _
   rw [e2, e3]
 
-/-- `spImm_addr` under `Coh` (lead 12-19 06:43, CSR-MEM-AT-HOME's evaluation half; the shape half,
-every `csr_homes` node is `SpImm` with `c` its CSR's `slotsSpec` offset, is K2's under
-CSR-SAVE-NOTROOT ② `homeNotRoot`): at a coherent step a `SpImm` node of the arena has the word
+/-- `spImm_addr` under `Coh` (lead 12-19 06:43, CSR-MEM-AT-HOME's evaluation half; that every
+`csr_homes` node has its CSR's save-slot address is `CsrHomesAt.csr_home_nodes_spec`): at a coherent step a `SpImm` node of the arena has the word
 `E.spEntry + c`. -/
 theorem spImm_addr_coh {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {ar : Arena}
     {st : Coh.MState} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}

@@ -154,7 +154,7 @@ theorem cohAtP_iter {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {s :
   subst hr
   exact cohAtP_step hP R R' s choices stp h p.hstp c fa p.sia p.nnv p.nobad p.eff p.swf cmp
     (fun k => p.keep ⟨k.1, k.2.1, k.2.2.1, k.2.2.2.1⟩) p.failR
-    p.branch (fun k ro ke rm hk => CohAtP.repin (BeamcProofs.CertCheck.WalkGcStep.cohAtP_applyGc_pin hP R R'
+    p.branch (fun k ro ke rm hk => CohAtP.repin (BeamcProofs.CertCheck.WalkGcStep.cohAtP_applyGc_pin hP hP R R'
       (BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h p.hstp p.nobad hk) c fa p.nnv
       p.sia
       (p.gc k ro ke rm hk)) (fun y w hy => by

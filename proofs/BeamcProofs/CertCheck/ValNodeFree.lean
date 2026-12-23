@@ -123,7 +123,7 @@ theorem gcMach_fixes {hv hv' : BeamcProofs.Sim.HeapView} {ma : Nat → Option Be
     {e : U32 × U32} (he : e ∈ st'.regs.val) {w : WNode} (hw : (wArena ar2)[e.2.val]? = some w)
     (hvn : isValueNode w = true) :
     R'.reg e.1.val = ρ e.2.val := by
-  obtain ⟨E0, fv, live', -, -, -, evn, -, -, -, -, hval, -, -, rMoved, -, liveV, -⟩ :=
+  obtain ⟨E0, fv, live', -, -, -, -, evn, -, -, -, -, hval, -, -, rMoved, -, liveV, -⟩ :=
     m fa ba rb (relane E ρ) ρ φ (coh_i64 h) ema opq cv lt ll vw
   obtain ⟨t, v, h1, h2⟩ := hval _ w hw hvn (liveV _ (.inl ⟨e, he, rfl⟩) w hw hvn)
   rw [evn] at h1

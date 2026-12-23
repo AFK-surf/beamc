@@ -464,9 +464,11 @@ theorem tgt_event_homes (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
     peel_bind h as i
     peel_bind h as ss
     peel_bind h as nres
-    peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vals⟩
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩ with hl
+    change (Std.bind _ _) = _ at h
+    peel_bind h as prev
     change (Std.bind _ _) = _ at h
     peel_bind h as terms
     change (Std.bind _ _) = _ at h
@@ -474,26 +476,25 @@ theorem tgt_event_homes (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨hb, h⟩ | ⟨-, h⟩
-    · generalize hr : (((opt_verify.VALID, none), ar2, st2, ps1, cur2) :
-          (Std.U8 × Option opt_verify.seg.SegEnd) × BeamcCore.Opt.ssa_sym.sym.Arena ×
-            certcheck_mach.MState × certcheck_mach.path_check.P × certcheck_mach.Cursor) = rr at h
+    · peel_bind h as L
+      peel_bind h as v13
       peel_bind h as b1
-      peel_bind h as ⟨st2', l1⟩ with hsl
-      peel_bind h as v9
-      ok_inj h
-      subst h
-      have est : st2' = st1 := by
-        split at hsl
-        · peel_bind hsl as l2
-          peel_bind hsl as v11
-          have e := Result.ok_injective hsl
-          simp only [Prod.mk.injEq] at e
-          exact e.1.symm
-        · have e := Result.ok_injective hsl
-          simp only [Prod.mk.injEq] at e
-          exact e.1.symm
-      have e2 : st2 = st2' := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj hr).2).2).1
-      rw [e2, est]
+      have est : st1 = st2 := by
+        change (ite _ _ _) = _ at h
+        rw [ite_eq_iff] at h
+        rcases h with ⟨-, h⟩ | ⟨-, h⟩
+        · peel_bind h as l1'
+          peel_bind h as v11
+          peel_bind h as now
+          peel_bind h as v12
+          peel_bind h as v16
+          exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).2 |> fun e => (Prod.mk.inj e).1
+        · peel_bind h as now
+          peel_bind h as now1
+          peel_bind h as v11
+          peel_bind h as v16
+          exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).2 |> fun e => (Prod.mk.inj e).1
+      rw [← est]
       exact finishBarrier_homes R hf
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
@@ -511,13 +512,16 @@ theorem tgt_event_homes (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
       (ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; rfl)
   | Gc _ =>
     try simp only at h
+    peel_bind h as ep
+    peel_bind h as L
+    peel_bind h as v1
     peel_bind h as l
     peel_bind h as b
-    rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; rfl
-    · peel_bind h as v
-      ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; rfl
+    peel_bind h as v
+    peel_bind h as prev
+    peel_bind h as now
+    peel_bind h as v3
+    ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; rfl
   | End _ e => simp only at h; ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; rfl
   | Bad x => simp only at h; ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; rfl
 

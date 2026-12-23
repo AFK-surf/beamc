@@ -16,6 +16,8 @@
 // Aeneas-subset style: plain `%`, explicit comparisons, `if` inside `match` arms.
 #![allow(clippy::manual_is_multiple_of, clippy::manual_range_contains, clippy::collapsible_match)]
 
+use alloc::vec::Vec;
+
 use crate::abi::{
     encode_atom, encode_small, CTX_OFF_STACK_LIMIT, CTX_OFF_X_EXTRA, CTX_OFF_X_REGS, CTX_X_EXTRA_COUNT,
     CTX_X_MAX_ARGS, CTX_X_REG_COUNT, TERM_NIL, TERM_THE_NON_VALUE,
@@ -748,6 +750,26 @@ pub fn no_literal_lea(mf: &PhysMachFunction) -> bool {
         k += 1;
     }
     ok
+}
+
+/// Push the literal whose address `op` takes (`LeaSym _ (Literal n)`), if it takes one.
+fn push_literal_lea(op: &MachOp, out: &mut Vec<u32>) {
+    if let MachOp::LeaSym { sym: SymRef::Literal(n), .. } = op {
+        out.push(*n);
+    }
+}
+
+/// The literals whose address `mf` takes, one entry per `LeaSym _ (Literal n)`: each has a symbol
+/// in the image (`encode::emit_data_tables` defines `beamc_lit_n` for these only). Route B's
+/// `certcheck_mach::lit_leaves_ok` reads it.
+pub fn literal_leas(mf: &PhysMachFunction) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::new();
+    let mut k = 0;
+    while k < mf.ops.len() {
+        push_literal_lea(&mf.ops[k], &mut out);
+        k += 1;
+    }
+    out
 }
 
 /// Reason 69 on `target`: on x86-64 (the headline's target) a literal-pool address is admitted

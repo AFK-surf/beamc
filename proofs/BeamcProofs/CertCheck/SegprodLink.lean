@@ -50,19 +50,22 @@ theorem Bare.arms {k : StepKind} (b : Bare k) (lo hi : Nat) : ArmsIn lo hi k := 
   exact ⟨.inl b.1, .inl b.2⟩
 
 /-- **The link discipline of one call**, from its start `(p0, f0, v0)` to `(p, f)`: the old steps
-keep their kinds and `next`s except that the pending step `v0` may now link to a new step; the new
-steps link and branch only to new steps; the first step is kept, or set to a new step. -/
+keep their kinds and `next`s except that the pending step `v0` may now link to the call's first new
+step; the new steps link and branch only to new steps; the first step is kept, or set to the call's
+first new step. So a call is entered at the first step it pushes (`Inv.ent`). -/
 structure Good (p0 : Prod') (f0 v0 : U32) (p : Prod') (f : U32) : Prop where
   len : p0.steps.val.length ≤ p.steps.val.length
   old : ∀ j b0, j < p0.steps.val.length → p0.steps.val[j]? = some b0 →
     ∃ b, p.steps.val[j]? = some b ∧ b.kind = b0.kind ∧
       (b.next = b0.next ∨
-        (j = v0.val ∧ v0 ≠ opt_verify.seg.NONE ∧ Tgt p0.steps.val.length p.steps.val.length b.next))
+        (j = v0.val ∧ v0 ≠ opt_verify.seg.NONE ∧ b.next.val = p0.steps.val.length ∧
+          p0.steps.val.length < p.steps.val.length))
   new : ∀ j b, p0.steps.val.length ≤ j → p.steps.val[j]? = some b →
     Tgt p0.steps.val.length p.steps.val.length b.next ∧
       ArmsIn p0.steps.val.length p.steps.val.length b.kind
   first : (f0 ≠ opt_verify.seg.NONE → f = f0) ∧
-    (f0 = opt_verify.seg.NONE → Tgt p0.steps.val.length p.steps.val.length f)
+    (f0 = opt_verify.seg.NONE → f = opt_verify.seg.NONE ∨
+      (f.val = p0.steps.val.length ∧ p0.steps.val.length < p.steps.val.length))
 
 /-- A pending step the call may hand back: the old one or a new one. -/
 def V (p0 : Prod') (v0 : U32) (p : Prod') (v : U32) : Prop :=
@@ -80,14 +83,14 @@ theorem Good.append {p0 p p' : Prod'} {f0 v0 f : U32} (g : Good p0 f0 v0 p f) {x
     Good p0 f0 v0 p' f := by
   have hl : p'.steps.val.length = p.steps.val.length + 1 := by rw [hs]; simp
   refine ⟨by have := g.len; omega, fun j b0 hj h => ?_, fun j b hj h => ?_, ⟨g.first.1, fun h =>
-    (g.first.2 h).mono (by omega)⟩⟩
+    (g.first.2 h).imp id fun t => ⟨t.1, by have := t.2; omega⟩⟩⟩
   · obtain ⟨b, hb', hk, hn'⟩ := g.old j b0 hj h
     refine ⟨b, ?_, hk, ?_⟩
     · rw [hs, List.getElem?_append_left (by have := (List.getElem?_eq_some_iff.mp hb').1; omega)]
       exact hb'
     · rcases hn' with e | ⟨e1, e0, e2⟩
       · exact .inl e
-      · exact .inr ⟨e1, e0, e2.mono (by omega)⟩
+      · exact .inr ⟨e1, e0, e2.1, by have := e2.2; omega⟩
   · by_cases hj' : j < p.steps.val.length
     · rw [hs, List.getElem?_append_left hj'] at h
       obtain ⟨t, a⟩ := g.new j b hj h
@@ -267,13 +270,13 @@ theorem good_push_step {p0 p p' : Prod'} {f0 v0 f : U32} {kind : StepKind}
     (hb : Bare kind) :
     Good p0 f0 v0 p' f ∧
       ((r = .Err mach_verify.segprod.ERR_SEGMENT_SIZE ∧ p' = p) ∨
-       (∃ i : U32, r = .Ok i ∧ p0.steps.val.length ≤ i.val ∧ i.val < p'.steps.val.length ∧
+       (∃ i : U32, r = .Ok i ∧ i.val = p.steps.val.length ∧ p0.steps.val.length ≤ i.val ∧ i.val < p'.steps.val.length ∧
          p'.steps.val.length = p.steps.val.length + 1 ∧ i ≠ opt_verify.seg.NONE)) := by
   have hN := push_step_none h
   rcases push_step_ok h with ⟨e1, e2⟩ | ⟨i, e1, hiv, hs, -, -⟩
   · subst e2
     exact ⟨g, .inl ⟨e1, rfl⟩⟩
-  · refine ⟨g.append hs rfl hb, .inr ⟨i, e1, by have := g.len; omega, ?_, ?_, hN i e1⟩⟩ <;>
+  · refine ⟨g.append hs rfl hb, .inr ⟨i, e1, by omega, by have := g.len; omega, ?_, ?_, hN i e1⟩⟩ <;>
       (rw [hs]; simp; try omega)
 
 /-- **`push_end`** keeps `Good`; on success the new index is fresh. -/
@@ -282,7 +285,7 @@ theorem good_push_end {p0 p p' : Prod'} {f0 v0 f : U32} {e : opt_verify.seg.SegE
     (g : Good p0 f0 v0 p f) (h : mach_verify.segprod.push_end p e = ok (r, p')) :
     Good p0 f0 v0 p' f ∧
       (((∀ x, r ≠ .Ok x) ∧ p' = p) ∨
-       (∃ i : U32, r = .Ok i ∧ p0.steps.val.length ≤ i.val ∧ i.val < p'.steps.val.length ∧
+       (∃ i : U32, r = .Ok i ∧ i.val = p.steps.val.length ∧ p0.steps.val.length ≤ i.val ∧ i.val < p'.steps.val.length ∧
          p'.steps.val.length = p.steps.val.length + 1 ∧ i ≠ opt_verify.seg.NONE)) := by
   have hN : ∀ i, r = .Ok i → i ≠ opt_verify.seg.NONE := by
     unfold mach_verify.segprod.push_end at h
@@ -309,27 +312,32 @@ theorem good_push_end {p0 p p' : Prod'} {f0 v0 f : U32} {e : opt_verify.seg.SegE
   rcases push_end_ok h with ⟨e1, e2⟩ | ⟨i, e1, hiv, hs, -, -⟩
   · subst e2
     exact ⟨g, .inl ⟨e1, rfl⟩⟩
-  · refine ⟨g.append hs rfl trivial, .inr ⟨i, e1, by have := g.len; omega, ?_, ?_, hN i e1⟩⟩ <;>
+  · refine ⟨g.append hs rfl trivial, .inr ⟨i, e1, by omega, by have := g.len; omega, ?_, ?_, hN i e1⟩⟩ <;>
       (rw [hs]; simp; try omega)
 
-/-- **`link`** of a pending step to a fresh one keeps `Good`. -/
+/-- **`link`** of a pending step to a fresh one keeps `Good`: a link from the step that was pending
+at the call's start, or one that sets the walk's first step, goes to the call's first new step
+(`hi0`, `hif`). -/
 theorem good_link {p0 p p' : Prod'} {f0 v0 f f' v i : U32}
     (g : Good p0 f0 v0 p f) (hv : V p0 v0 p v)
     (hi1 : p0.steps.val.length ≤ i.val) (hi2 : i.val < p.steps.val.length)
     (hiN : i ≠ opt_verify.seg.NONE)
+    (hi0 : v.val < p0.steps.val.length → i.val = p0.steps.val.length)
+    (hif : f = opt_verify.seg.NONE → i.val = p0.steps.val.length)
     (h : mach_verify.segprod.link p f v i = ok (p', f')) :
     Good p0 f0 v0 p' f' ∧ p'.steps.val.length = p.steps.val.length ∧ f' ≠ opt_verify.seg.NONE := by
   obtain ⟨hf, -, -, hn, hs⟩ := link_ok h
   have hfN : f' ≠ opt_verify.seg.NONE := by
     rw [hf]; split <;> assumption
   have hfirst : (f0 ≠ opt_verify.seg.NONE → f' = f0) ∧
-      (f0 = opt_verify.seg.NONE → Tgt p0.steps.val.length p.steps.val.length f') := by
+      (f0 = opt_verify.seg.NONE → f' = opt_verify.seg.NONE ∨
+        (f'.val = p0.steps.val.length ∧ p0.steps.val.length < p.steps.val.length)) := by
     refine ⟨fun c => ?_, fun c => ?_⟩
     · have e := g.first.1 c
       rw [hf, e, if_neg c]
     · rw [hf]
       by_cases c2 : f = opt_verify.seg.NONE
-      · rw [if_pos c2]; exact .inr ⟨hi1, hi2⟩
+      · rw [if_pos c2]; exact .inr ⟨hif c2, by omega⟩
       · rw [if_neg c2]; exact g.first.2 c
   by_cases hp : v = opt_verify.seg.NONE
   · have e := hn hp
@@ -349,7 +357,7 @@ theorem good_link {p0 p p' : Prod'} {f0 v0 f f' v i : U32}
         refine ⟨_, rfl, ?_, ?_⟩
         · rw [List.getElem?_eq_getElem hlt] at hb; cases hb; exact hk
         · rcases hv with hv | ⟨hv1, -⟩
-          · subst hv; exact .inr ⟨rfl, hp, by first | (simp only [List.length_set]; exact .inr ⟨hi1, hi2⟩) | (rw [hl]; exact .inr ⟨hi1, hi2⟩)⟩
+          · subst hv; exact .inr ⟨rfl, hp, hi0 hj, by first | (simp only [List.length_set]; omega) | (rw [hl]; omega) | omega⟩
           · omega
       · rw [e, List.getElem?_set_ne (Ne.symm hjv)]
         exact ⟨b, hb, hk, by first | (simp only [List.length_set]; exact hn') | (rw [hl]; exact hn') | exact hn'⟩
@@ -370,12 +378,16 @@ theorem V.mono {p0 p p' : Prod'} {v0 v : U32} (hv : V p0 v0 p v)
   · exact .inl e
   · exact .inr ⟨a, by omega⟩
 
-/-- **`push_rt_clobbers`** keeps `Good` and hands back a pending step. -/
+/-- **`push_rt_clobbers`** keeps `Good` and hands back a pending step, on success one it pushed. -/
 theorem good_rt_clobbers {p0 p p' : Prod'} {f0 v0 f f' v v' : U32} {keep : Slice U32}
     {r : core.result.Result Unit U16}
     (g : Good p0 f0 v0 p f) (hv : V p0 v0 p v)
+    (h0 : v.val < p0.steps.val.length → p.steps.val.length = p0.steps.val.length)
+    (hf0 : f = opt_verify.seg.NONE → p.steps.val.length = p0.steps.val.length)
     (h : mach_verify.segprod.push_rt_clobbers p f v keep = ok (r, p', f', v')) :
-    Good p0 f0 v0 p' f' ∧ V p0 v0 p' v' ∧ p.steps.val.length ≤ p'.steps.val.length := by
+    Good p0 f0 v0 p' f' ∧ V p0 v0 p' v' ∧ p.steps.val.length ≤ p'.steps.val.length ∧
+      (∀ u, r = .Ok u → p0.steps.val.length ≤ v'.val ∧ v'.val < p'.steps.val.length ∧
+        f' ≠ opt_verify.seg.NONE) := by
   unfold mach_verify.segprod.push_rt_clobbers at h
   obtain ⟨ws, -, h1⟩ := (bind_eq_ok _ _ _).mp h
   clear h
@@ -384,18 +396,18 @@ theorem good_rt_clobbers {p0 p p' : Prod'} {f0 v0 f f' v v' : U32} {keep : Slice
   obtain ⟨⟨r1, p1⟩, hp1, h4⟩ := (bind_eq_ok _ _ _).mp h3
   clear h1 h2 h3
   obtain ⟨g1, hr⟩ := good_push_step g hp1 trivial
-  rcases hr with ⟨er, ep⟩ | ⟨i, er, hi1, hi2, hl, hiN⟩
+  rcases hr with ⟨er, ep⟩ | ⟨i, er, hiv, hi1, hi2, hl, hiN⟩
   · subst er
     obtain ⟨cf, hcf, h4a⟩ := (bind_eq_ok _ _ _).mp h4
     simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
     have hcf' := Result.ok_injective hcf
     subst hcf'
-    obtain ⟨_, _, h5⟩ := (bind_eq_ok _ _ _).mp h4a
+    obtain ⟨r2, hr2, h5⟩ := (bind_eq_ok _ _ _).mp h4a
     have e := Result.ok_injective h5
     simp only [Prod.mk.injEq] at e
-    obtain ⟨-, rfl, rfl, rfl⟩ := e
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := e
     rw [ep] at g1 ⊢
-    exact ⟨g1, hv, le_refl _⟩
+    exact ⟨g1, hv, le_refl _, fun u hu => absurd hu (from_residual_ne hr2 u)⟩
   · subst er
     obtain ⟨cf, hcf, h4a⟩ := (bind_eq_ok _ _ _).mp h4
     simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
@@ -405,8 +417,9 @@ theorem good_rt_clobbers {p0 p p' : Prod'} {f0 v0 f f' v v' : U32} {keep : Slice
     have e := Result.ok_injective h5
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl, rfl⟩ := e
-    obtain ⟨g2, hl2, -⟩ := good_link g1 (hv.mono (by omega)) hi1 hi2 hiN hp2
-    exact ⟨g2, .inr ⟨hi1, by omega⟩, by omega⟩
+    obtain ⟨g2, hl2, hfN⟩ := good_link g1 (hv.mono (by omega)) hi1 hi2 hiN
+      (fun hv0 => hiv.trans (h0 hv0)) (fun hf => hiv.trans (hf0 hf)) hp2
+    exact ⟨g2, .inr ⟨hi1, by omega⟩, by omega, fun _ _ => ⟨hi1, by omega, hfN⟩⟩
 
 
 /-- The primitives' facts for a state given up to a field outside the steps. -/
@@ -416,7 +429,7 @@ theorem good_push_end' {p0 pg p p' : Prod'} {f0 v0 f : U32} {e : opt_verify.seg.
     (hs : p.steps = pg.steps) :
     Good p0 f0 v0 p' f ∧
       (((∀ x, r ≠ .Ok x) ∧ p' = p) ∨
-       (∃ i : U32, r = .Ok i ∧ p0.steps.val.length ≤ i.val ∧ i.val < p'.steps.val.length ∧
+       (∃ i : U32, r = .Ok i ∧ i.val = p.steps.val.length ∧ p0.steps.val.length ≤ i.val ∧ i.val < p'.steps.val.length ∧
          p'.steps.val.length = p.steps.val.length + 1 ∧ i ≠ opt_verify.seg.NONE)) :=
   good_push_end (g.steps_eq hs) h
 
@@ -427,7 +440,7 @@ theorem good_push_edge {p0 p p' : Prod'} {f0 v0 f : U32} {mf : BeamcCore.Mach.ma
     (g : Good p0 f0 v0 p f) (h : mach_verify.segprod.push_edge p mf block s = ok (r, p')) :
     Good p0 f0 v0 p' f ∧
       (((∀ x, r ≠ .Ok x) ∧ p' = p) ∨
-       (∃ i : U32, r = .Ok i ∧ p0.steps.val.length ≤ i.val ∧ i.val < p'.steps.val.length ∧
+       (∃ i : U32, r = .Ok i ∧ i.val = p.steps.val.length ∧ p0.steps.val.length ≤ i.val ∧ i.val < p'.steps.val.length ∧
          p'.steps.val.length = p.steps.val.length + 1 ∧ i ≠ opt_verify.seg.NONE)) := by
   unfold mach_verify.segprod.push_edge at h
   obtain ⟨i, -, h1⟩ := (bind_eq_ok _ _ _).mp h
@@ -444,7 +457,7 @@ theorem good_push_edge' {p0 pg p p' : Prod'} {f0 v0 f : U32} {mf : BeamcCore.Mac
     (hs : p.steps = pg.steps) :
     Good p0 f0 v0 p' f ∧
       (((∀ x, r ≠ .Ok x) ∧ p' = p) ∨
-       (∃ i : U32, r = .Ok i ∧ p0.steps.val.length ≤ i.val ∧ i.val < p'.steps.val.length ∧
+       (∃ i : U32, r = .Ok i ∧ i.val = p.steps.val.length ∧ p0.steps.val.length ≤ i.val ∧ i.val < p'.steps.val.length ∧
          p'.steps.val.length = p.steps.val.length + 1 ∧ i ≠ opt_verify.seg.NONE)) :=
   good_push_edge (g.steps_eq hs) h
 
@@ -454,7 +467,7 @@ theorem good_push_step' {p0 pg p p' : Prod'} {f0 v0 f : U32} {kind : StepKind}
     (hb : Bare kind) (hs : p.steps = pg.steps) :
     Good p0 f0 v0 p' f ∧
       ((r = .Err mach_verify.segprod.ERR_SEGMENT_SIZE ∧ p' = p) ∨
-       (∃ i : U32, r = .Ok i ∧ p0.steps.val.length ≤ i.val ∧ i.val < p'.steps.val.length ∧
+       (∃ i : U32, r = .Ok i ∧ i.val = p.steps.val.length ∧ p0.steps.val.length ≤ i.val ∧ i.val < p'.steps.val.length ∧
          p'.steps.val.length = p.steps.val.length + 1 ∧ i ≠ opt_verify.seg.NONE)) :=
   good_push_step (g.steps_eq hs) h hb
 
@@ -462,17 +475,23 @@ theorem good_link' {p0 pg p p' : Prod'} {f0 v0 f f' v i : U32}
     (g : Good p0 f0 v0 pg f) (h : mach_verify.segprod.link p f v i = ok (p', f'))
     (hs : p.steps = pg.steps) (hv : V p0 v0 p v)
     (hi1 : p0.steps.val.length ≤ i.val) (hi2 : i.val < p.steps.val.length)
-    (hiN : i ≠ opt_verify.seg.NONE) :
+    (hiN : i ≠ opt_verify.seg.NONE)
+    (hi0 : v.val < p0.steps.val.length → i.val = p0.steps.val.length)
+    (hif : f = opt_verify.seg.NONE → i.val = p0.steps.val.length) :
     Good p0 f0 v0 p' f' ∧ p'.steps.val.length = p.steps.val.length ∧ f' ≠ opt_verify.seg.NONE :=
-  good_link (g.steps_eq hs) hv hi1 hi2 hiN h
+  good_link (g.steps_eq hs) hv hi1 hi2 hiN hi0 hif h
 
 theorem good_rt_clobbers' {p0 pg p p' : Prod'} {f0 v0 f f' v v' : U32} {keep : Slice U32}
     {r : core.result.Result Unit U16}
     (g : Good p0 f0 v0 pg f)
     (h : mach_verify.segprod.push_rt_clobbers p f v keep = ok (r, p', f', v'))
-    (hs : p.steps = pg.steps) (hv : V p0 v0 p v) :
-    Good p0 f0 v0 p' f' ∧ V p0 v0 p' v' ∧ p.steps.val.length ≤ p'.steps.val.length :=
-  good_rt_clobbers (g.steps_eq hs) hv h
+    (hs : p.steps = pg.steps) (hv : V p0 v0 p v)
+    (h0 : v.val < p0.steps.val.length → p.steps.val.length = p0.steps.val.length)
+    (hf0 : f = opt_verify.seg.NONE → p.steps.val.length = p0.steps.val.length) :
+    Good p0 f0 v0 p' f' ∧ V p0 v0 p' v' ∧ p.steps.val.length ≤ p'.steps.val.length ∧
+      (∀ u, r = .Ok u → p0.steps.val.length ≤ v'.val ∧ v'.val < p'.steps.val.length ∧
+        f' ≠ opt_verify.seg.NONE) :=
+  good_rt_clobbers (g.steps_eq hs) hv h0 hf0 h
 
 /-! ## One `one_op` call -/
 
@@ -493,11 +512,13 @@ structure TaskOK (p p' : Prod') (op : beamc_core.mach.MachOp) (pos : Usize) (sp 
     t.pos.val = if t.fix_then then labelAt p label else pos.val + 1
   ne : t.fix_step ≠ opt_verify.seg.NONE
 
-/-- A call that moves the walk (`Goto`) pushed nothing and keeps the pending step, or hands back
-one of its own steps as the pending one (and then the first step is set). -/
+/-- A call after which the walk goes on (`Goto`, or `Step`, before the walk pushes its step) pushed
+nothing and keeps the pending step and the first one, or hands back one of its own steps as the
+pending one (and then the first step is set). -/
 abbrev GotoOk (p : Prod') (first prev : U32) (r : core.result.Result mach_verify.segprod.Op U16)
     (p' : Prod') (first' prev' : U32) : Prop :=
-  ∀ q, r = .Ok (.Goto q) → (p'.steps.val.length = p.steps.val.length ∧ prev' = prev) ∨
+  ∀ o, r = .Ok o → o ≠ .Done →
+    (p'.steps.val.length = p.steps.val.length ∧ prev' = prev ∧ first' = first) ∨
     (p.steps.val.length ≤ prev'.val ∧ prev'.val < p'.steps.val.length ∧
       first' ≠ opt_verify.seg.NONE)
 
@@ -525,7 +546,8 @@ macro "lk_step" : tactic => `(tactic| (
        refine fun (hx : mach_verify.segprod.push_end _ _ = _) => ?_
        obtain ⟨r0, p1⟩ := x
        obtain ⟨hg, hpr⟩ := good_push_end' hg hx rfl
-       rcases hpr with ⟨hr, hpe⟩ | ⟨i, hr, hi1, hi2, hl, hiN⟩ <;>
+       rcases hpr with ⟨hr, hpe⟩ | ⟨i, hr, hiv, hi1, hi2, hl, hiN⟩ <;>
+         (try dsimp only at hiv) <;>
          first
            | subst hr
            | (obtain ⟨e, rfl⟩ := err_of_ne_ok hr
@@ -534,7 +556,8 @@ macro "lk_step" : tactic => `(tactic| (
        refine fun (hx : mach_verify.segprod.push_edge _ _ _ _ = _) => ?_
        obtain ⟨r0, p1⟩ := x
        obtain ⟨hg, hpr⟩ := good_push_edge' hg hx rfl
-       rcases hpr with ⟨hr, hpe⟩ | ⟨i, hr, hi1, hi2, hl, hiN⟩ <;>
+       rcases hpr with ⟨hr, hpe⟩ | ⟨i, hr, hiv, hi1, hi2, hl, hiN⟩ <;>
+         (try dsimp only at hiv) <;>
          first
            | subst hr
            | (obtain ⟨e, rfl⟩ := err_of_ne_ok hr
@@ -543,17 +566,27 @@ macro "lk_step" : tactic => `(tactic| (
        refine fun (hx : mach_verify.segprod.push_step _ _ _ = _) => ?_
        obtain ⟨r0, p1⟩ := x
        obtain ⟨hg, hpr⟩ := good_push_step' hg hx (by first | trivial | exact And.intro rfl rfl) rfl
-       rcases hpr with ⟨hr, hpe⟩ | ⟨i, hr, hi1, hi2, hl, hiN⟩ <;>
+       rcases hpr with ⟨hr, hpe⟩ | ⟨i, hr, hiv, hi1, hi2, hl, hiN⟩ <;>
+         (try dsimp only at hiv) <;>
          (subst hr; try subst hpe))
     | (revert hx
        refine fun (hx : mach_verify.segprod.link _ _ _ _ = _) => ?_
        obtain ⟨p1, f1⟩ := x
        obtain ⟨hg, hl, hfN⟩ := good_link' hg hx rfl (by lk_vtac) (by (try dsimp only); omega)
-         (by (try dsimp only); omega) (by assumption))
+         (by (try dsimp only); omega) (by assumption) (by (try dsimp only); intro _; omega)
+         (by (try dsimp only)
+             intro h0
+             first | omega | exact absurd h0 (by assumption)))
     | (revert hx
        refine fun (hx : mach_verify.segprod.push_rt_clobbers _ _ _ _ = _) => ?_
        obtain ⟨r0, p1, f1, v1⟩ := x
-       obtain ⟨hg, hv1, hl⟩ := good_rt_clobbers' hg hx rfl (by lk_vtac))
+       obtain ⟨hg, hv1, hl, hok⟩ := good_rt_clobbers' hg hx rfl (by lk_vtac)
+         (by (try dsimp only); intro _; first | rfl | omega)
+         (by (try dsimp only); intro _; first | rfl | omega)
+       rcases r0 with u0 | e0 <;>
+         first
+           | (obtain ⟨hv2, hv3, hfN⟩ := hok _ rfl)
+           | skip)
     | (revert hx
        refine fun (hx : mach_verify.segprod.float_un _ _ _ _ _ _ = _) => ?_
        have hso := float_un_so hx)
@@ -594,12 +627,12 @@ macro "lk_leaf" : tactic => `(tactic| (
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
   refine ⟨hg.steps_eq rfl, ?_, ⟨[], by simp, by simp⟩, ?_, ?_⟩
   · lk_vtac
-  · intro q hq
+  · intro o hq hd
     first
       | (cases hq; done)
+      | (cases hq; exact absurd rfl hd)
       | exact absurd hq (from_residual_ne ‹_› _)
-      | exact absurd hq ((‹StepOnly _›).1 q)
-      | exact .inl ⟨rfl, rfl⟩
+      | exact .inl ⟨rfl, rfl, rfl⟩
       | exact .inr ⟨by omega, by omega, by assumption⟩
   · intro k ws hk
     first
@@ -627,12 +660,12 @@ macro "lk_leaf6" : tactic => `(tactic| (
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
   refine ⟨hg.steps_eq rfl, ?_, ⟨[], by simp, by simp⟩, ?_, ?_⟩
   · lk_vtac
-  · intro q hq
+  · intro o hq hd
     first
       | (cases hq; done)
+      | (cases hq; exact absurd rfl hd)
       | exact absurd hq (from_residual_ne ‹_› _)
-      | exact absurd hq ((‹StepOnly _›).1 q)
-      | exact .inl ⟨rfl, rfl⟩
+      | exact .inl ⟨rfl, rfl, rfl⟩
       | exact .inr ⟨by omega, by omega, by assumption⟩
   · intro k ws hk
     first
@@ -705,7 +738,7 @@ theorem good_setKind {p0 p : Prod'} {f0 v0 f : U32} (g : Good p0 f0 v0 p f) {i :
       exact ⟨t, ha⟩
     · rw [e, List.getElem?_set_ne (Ne.symm hj')] at h0
       exact g.new j b hj h0
-  · show _ ∧ (_ → Tgt _ (back _).val.length _)
+  · show _ ∧ (_ → _ ∨ (_ ∧ _ < (back _).val.length))
     rw [hl]; exact g.first
 
 set_option maxHeartbeats 3000000 in
@@ -784,7 +817,7 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
         simp only [uncurry_eq] at h9
         clear h3 h4 h5 h6 h7 h8
         obtain ⟨g2, hpr⟩ := good_push_step (good_refl p first prev) hp2 (And.intro rfl rfl)
-        rcases hpr with ⟨hr, hpe⟩ | ⟨b, hr, hb1, hb2, hl2, hbN⟩
+        rcases hpr with ⟨hr, hpe⟩ | ⟨b, hr, hb0, hb1, hb2, hl2, hbN⟩
         · subst hr
           rw [hpe] at h9
           have h := h9
@@ -805,7 +838,8 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
           have hl3 : p3.steps.val.length = p2.steps.val.length := by rw [hs3]
           obtain ⟨⟨p4, f4⟩, hp4, h12⟩ := (bind_eq_ok _ _ _).mp h11
           simp only [uncurry_eq] at h12
-          obtain ⟨g4, hl4, -⟩ := good_link g3 (Or.inl rfl) hb1 (by omega) hbN hp4
+          obtain ⟨g4, hl4, -⟩ := good_link g3 (Or.inl rfl) hb1 (by omega) hbN
+            (fun _ => hb0) (fun _ => hb0) hp4
           obtain ⟨bc, -, h13⟩ := (bind_eq_ok _ _ _).mp h12
           clear h9 h10 h11 h12
           by_cases hcut : (bc != opt_verify.seg.NONE) = true
@@ -813,7 +847,7 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
             obtain ⟨⟨r1, p5⟩, hp5, h14⟩ := (bind_eq_ok _ _ _).mp h13
             simp only [uncurry_eq] at h14
             obtain ⟨g5, hpr5⟩ := good_push_edge g4 hp5
-            rcases hpr5 with ⟨hr1, hpe5⟩ | ⟨e, hr1, he1, he2, hl5, -⟩
+            rcases hpr5 with ⟨hr1, hpe5⟩ | ⟨e, hr1, -, he1, he2, hl5, -⟩
             · subst hpe5
               cases r1 with
               | Ok i => exact absurd rfl (hr1 i)
@@ -827,7 +861,7 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
                 simp only [Prod.mk.injEq] at e
                 obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
                 exact ⟨g5, .inl rfl, ⟨[], by simp, by simp⟩,
-                  fun q hq => absurd hq (from_residual_ne hr3 _),
+                  fun q hq _ => absurd hq (from_residual_ne hr3 _),
                   fun k ws hk => absurd hk (from_residual_ne hr3 _)⟩
             · subst hr1
               obtain ⟨cf, hcf, h15⟩ := (bind_eq_ok _ _ _).mp h14
@@ -856,7 +890,7 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
                 cases k <;> simp only at hsk <;> (have e := Result.ok_injective hsk; subst e) <;>
                   simp only [ArmsIn] at ha0 ⊢ <;> first | trivial | exact ⟨.inr ⟨he1, he2⟩, ha0.2⟩
               refine ⟨good_setKind g5 hidx (by omega) ha, .inl rfl, ⟨_, vec_push_ok hsub1, ?_⟩,
-                fun q hq => (by cases hq), fun k ws hk => (by cases hk)⟩
+                fun q hq hd => (by cases hq; exact absurd rfl hd), fun k ws hk => (by cases hk)⟩
               intro t ht
               simp only [List.mem_singleton] at ht
               subst ht
@@ -881,7 +915,7 @@ theorem jcc_lk {p p' : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
               rw [hi1] at this; simp at this; omega
             have htpv := label_at_val htp c
             refine ⟨g4, .inl rfl, ⟨_, by rw [vec_push_ok hsub2, vec_push_ok hsub1]; exact List.append_assoc _ _ _, ?_⟩,
-              fun q hq => (by cases hq), fun k ws hk => (by cases hk)⟩
+              fun q hq hd => (by cases hq; exact absurd rfl hd), fun k ws hk => (by cases hk)⟩
             intro t ht
             simp only [List.mem_append, List.mem_singleton] at ht
             rcases ht with rfl | rfl

@@ -82,14 +82,9 @@ theorem cov_collect {ar ar' : Arena} {st' : MState} {live' : Nat → Prop} {ep :
     exact reachL_leaf (BeamcProofs.CertCheck.AddSound.prefix_getElem? (wArena_prefix g.1) hw)
       (by simp [isValueNode]) (by simp [kidsW])
 
-/-- `EnvAgree` keeps the frame fields. -/
-theorem _root_.BeamcProofs.CertCheck.Walk.FrameAgree.of_envAgree {A : WArena} {ep : Nat} {E E' : WEnv} (h : EnvAgree A ep E E') :
-    FrameAgree E E' :=
-  ⟨h.spEntry, h.ctx, h.csr, h.termCmpWord, h.opaqueOp, h.xret, h.literal, h.xentry, h.primDesc⟩
-
 /-- **A collection keeps `CohAtP P` with pins `pin'` true of the collected valuation** (`cohAtP_collect`
-with no pin; `cohAtP_collect_keepPend`) (`P` of the environment before, `FrameStable`: the frame
-fields reach `collectEnv` through `EnvAgree` and `Ex`): `cohCollect`'s premises, the new state's bookkeeping, and
+with no pin; `cohAtP_collect_keepPend`) (`P` of the environment `E0` after the collection with its live set `live'`, `FrameStable`: it
+reaches `collectEnv` through `Ex`; the entry CSR words may differ from `E`'s, CSR-PHYSREG-ROOT): `cohCollect`'s premises, the new state's bookkeeping, and
 what each node the new state names is (stable, a live root value node, or a `Fresh`). -/
 theorem cohAtP_collect_pin {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
     {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ)
@@ -121,10 +116,10 @@ theorem cohAtP_collect_pin {P : WEnv → Prop} (hP : FrameStable P) {R R' : Read
       ∃ w, (wArena ar')[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ (∃ k, w = .Fresh k) ∨
         ∃ k, w = .Csr k))
     {lits : certcheck_word.Lits} (lb : ∀ p ∈ lits.v.val, p.1.val < ar.nodes.val.length)
-    (hlt : LitsTrue ρ lits) (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) ep fv ρ p.1.val)
+    (hlt : LitsTrue ρ lits) (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) ep fv ρ p.1.val ∧ CsrAgree (wArena ar) E E0 p.1.val)
     (litsLive : LitsRL live' ar' lits) {hv' : BeamcProofs.Sim.HeapView} (vw : E0.view.Le hv')
     (opf : BeamcProofs.CertCheck.TermCmpCoh.TermCmpOpqFree E) (ecm : E0.cmpMem = cm)
-    (ema : E0.memAt = ma) (evn : E0.valNode = vn) (hp : P E) {pin' : Nat → Option (BitVec 64)}
+    (ema : E0.memAt = ma) (evn : E0.valNode = vn) (hp : P { E0 with live := live' }) {pin' : Nat → Option (BitVec 64)}
     (hpin : Pinned pin' ar'.nodes.val.length (collectVal (wArena ar') E0 ρ φ fv)) :
     CohAtP P Zn' R' hv' cm ma vn pin' lits (ar', st') :=
   ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) pre.length_le, _, _, _,
@@ -136,13 +131,13 @@ theorem cohAtP_collect_pin {P : WEnv → Prop} (hP : FrameStable P) {R R' : Read
     (BeamcProofs.CertCheck.TermCmpCoh.cmpInv_whole wf
       (fun k wa wb hk => by rw [ag.opaqueOp]; exact opf k wa wb hk)).congr rfl rfl rfl, ecm, ema, evn,
     hpin,
-    hP _ _ ((FrameAgree.of_envAgree ag).trans
-      (show FrameAgree E0 (collectEnv (wArena ar') E0 ρ φ fv live') from
-        ⟨rfl, rfl, fun k w hk => by show some ((E0.csr k).getD 0) = some w; rw [hk]; rfl,
-          BeamcProofs.CertCheck.Extend.keepsSyms_Ex (wArena ar') 0 E0 ρ φ fv φ⟩)) hp⟩
+    hP _ _ (show FrameAgree { E0 with live := live' } (collectEnv (wArena ar') E0 ρ φ fv live') from
+        ⟨⟨rfl, rfl, fun k w hk => by show some ((E0.csr k).getD 0) = some w; rw [show E0.csr k = _ from hk]; rfl,
+          BeamcProofs.CertCheck.Extend.keepsSyms_Ex (wArena ar') 0 E0 ρ φ fv φ⟩, rfl, rfl, rfl,
+          fun _ h => h⟩) hp⟩
 
-/-- **A collection keeps `CohAtP P`** (`P` of the environment before, `FrameStable`: the frame
-fields reach `collectEnv` through `EnvAgree` and `Ex`): `cohCollect`'s premises, the new state's
+/-- **A collection keeps `CohAtP P`** (`P` of the environment `E0` after the collection with its live set `live'`, `FrameStable`: it
+reaches `collectEnv` through `Ex`; the entry CSR words may differ from `E`'s, CSR-PHYSREG-ROOT): `cohCollect`'s premises, the new state's
 bookkeeping, and what each node the new state names is (stable, a live root value node, or a
 `Fresh`). `TERMCMP-OPERAND-WORDS`: a collection keeps no pin (the composer re-pins forced words). -/
 theorem cohAtP_collect {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
@@ -175,10 +170,10 @@ theorem cohAtP_collect {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {
       ∃ w, (wArena ar')[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ (∃ k, w = .Fresh k) ∨
         ∃ k, w = .Csr k))
     {lits : certcheck_word.Lits} (lb : ∀ p ∈ lits.v.val, p.1.val < ar.nodes.val.length)
-    (hlt : LitsTrue ρ lits) (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) ep fv ρ p.1.val)
+    (hlt : LitsTrue ρ lits) (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) ep fv ρ p.1.val ∧ CsrAgree (wArena ar) E E0 p.1.val)
     (litsLive : LitsRL live' ar' lits) {hv' : BeamcProofs.Sim.HeapView} (vw : E0.view.Le hv')
     (opf : BeamcProofs.CertCheck.TermCmpCoh.TermCmpOpqFree E) (ecm : E0.cmpMem = cm)
-    (ema : E0.memAt = ma) (evn : E0.valNode = vn) (hp : P E) :
+    (ema : E0.memAt = ma) (evn : E0.valNode = vn) (hp : P { E0 with live := live' }) :
     CohAtP P Zn' R' hv' cm ma vn (fun _ => none) lits (ar', st') :=
   cohAtP_collect_pin hP hc pre wf fu noOvf small E0 ag opq fv live' hfv hub hval regs flags memEnv mem
     region factsLen sia live lb hlt kept litsLive vw opf ecm ema evn hp (fun _ _ h => by cases h)
@@ -221,10 +216,10 @@ theorem cohAtP_collect_keepPend {P : WEnv → Prop} (hP : FrameStable P) {R R' :
       ∃ w, (wArena ar')[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ (∃ k, w = .Fresh k) ∨
         ∃ k, w = .Csr k))
     {lits : certcheck_word.Lits} (lb : ∀ p ∈ lits.v.val, p.1.val < ar.nodes.val.length)
-    (hlt : LitsTrue ρ lits) (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) ep fv ρ p.1.val)
+    (hlt : LitsTrue ρ lits) (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) ep fv ρ p.1.val ∧ CsrAgree (wArena ar) E E0 p.1.val)
     (litsLive : LitsRL live' ar' lits) {hv' : BeamcProofs.Sim.HeapView} (vw : E0.view.Le hv')
     (opf : BeamcProofs.CertCheck.TermCmpCoh.TermCmpOpqFree E) (ecm : E0.cmpMem = cm)
-    (ema : E0.memAt = ma) (evn : E0.valNode = vn) (hp : P E)
+    (ema : E0.memAt = ma) (evn : E0.valNode = vn) (hp : P { E0 with live := live' })
     {pin : Nat → Option (BitVec 64)} (Pend : Nat → Prop) [DecidablePred Pend]
     (pn : ∀ y w, Pend y → pin y = some w → y < ar.nodes.val.length ∧ ρ y = w)
     (pendVal : ∀ y, Pend y → ∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k))
@@ -278,7 +273,7 @@ theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEn
       ∃ w, (wArena ar')[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ (∃ k, w = .Fresh k) ∨
         ∃ k, w = .Csr k))
     {lits : certcheck_word.Lits} (lb : ∀ p ∈ lits.v.val, p.1.val < ar.nodes.val.length)
-    (hlt : LitsTrue ρ lits) (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) ep fv ρ p.1.val)
+    (hlt : LitsTrue ρ lits) (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) ep fv ρ p.1.val ∧ CsrAgree (wArena ar) E E0 p.1.val)
     (litsLive : LitsRL live' ar' lits) {hv' : BeamcProofs.Sim.HeapView} (vw : E0.view.Le hv')
     (opf : BeamcProofs.CertCheck.TermCmpCoh.TermCmpOpqFree E) (ecm : E0.cmpMem = cm)
     (ema : E0.memAt = ma) (evn : E0.valNode = vn) :
