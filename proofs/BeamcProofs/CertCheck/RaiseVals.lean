@@ -260,7 +260,8 @@ theorem raise_vals (R : Reads) (gcG : GcGrows) {e : opt_verify.seg.SegEnd} (hA :
   have bdF : (absArena arF).length < BeamcProofs.SsaSym.NONE := by
     simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
     have := fF.2.1; omega
-  obtain ⟨st4, E, ρ, er, ev, ec⟩ := path_val R gcG ht hpc hsg hi coh zin al lk lf hs hwalk (fun _ h => by cases h) g fF
+  obtain ⟨st4, E, ρ, er, ev, ec, -⟩ := path_val R gcG ht hpc hsg hi coh zin al lk lf hs hwalk (fun _ h => by cases h)
+    rfl g fF
     (lin _ fF) A.envT A.lit A.names A.link A.vin hreg hret al8
   -- the two words are the registers'
   obtain ⟨hseen, -, -⟩ := plainOp_at hT hc (fun f k h => by rw [hop] at h; cases h)

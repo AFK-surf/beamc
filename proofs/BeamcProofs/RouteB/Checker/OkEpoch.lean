@@ -210,7 +210,7 @@ theorem coh_extend {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEnv} {
       (∀ p ∈ lits.v.val, LitTrue ρ' p.1.val p.2 ∧ LiveSub E' a' p.1 ∧ p.1.val < a'.nodes.val.length ∧
         LitFlag (wArena a') ρ' p.1.val) ∧
       (∀ x < a.nodes.val.length, ρ' x = ρ x) ∧ E'.view = E.view ∧ E'.memAt = E.memAt ∧
-      ∀ r w, E.csr r = some w → E'.csr r = some w := by
+      (∀ r w, E.csr r = some w → E'.csr r = some w) ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx := by
   have hn : (wArena a).length = a.nodes.val.length := by simp [wArena]
   have bdw : (wArena a').length ≤ 4294967295 := by simpa [wArena] using wf'.2
   have pv' := PathVal.extend (wArena_pre pre) bdw kids' pv
@@ -244,7 +244,7 @@ theorem coh_extend {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEnv} {
   refine ⟨E', _, pvE, rfl, ⟨fun i t v hv => ?_, typed,
     BeamcProofs.SsaSym.denoteTyped_of_envTyped envT typed wf'.1⟩, ?_,
     al.grow len (fun _ h hi => ⟨h, hi⟩), one, hold, rfl, rfl,
-    fun _ _ h => congrArg some (getD_of_some h)⟩
+    fun _ _ h => congrArg some (getD_of_some h), rfl, rfl⟩
   · have hv' : (if (extEnv E a.nodes.val.length).live i ∧ ((wArena a')[i]?.any isValueNode) = true then
         (extEnv E a.nodes.val.length).valNode i else none) = some (t, v) := hv
     split at hv'
@@ -315,7 +315,7 @@ theorem coh_extend_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
       (∀ p ∈ lits.v.val, LitTrue ρ' p.1.val p.2 ∧ LiveSub E' a' p.1 ∧ p.1.val < a'.nodes.val.length ∧
         LitFlag (wArena a') ρ' p.1.val) ∧
       (∀ x < a.nodes.val.length, ρ' x = ρ x) ∧ E'.view = E.view ∧ E'.memAt = E.memAt ∧
-      ∀ r w, E.csr r = some w → E'.csr r = some w := by
+      (∀ r w, E.csr r = some w → E'.csr r = some w) ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx := by
   let E1 : WEnv := { E with
     live := fun i => E.live i ∨ ¬ ((wArena a)[i]?.any isValueNode) = true }
   have pv1 : PathVal (wArena a) E1 ρ :=

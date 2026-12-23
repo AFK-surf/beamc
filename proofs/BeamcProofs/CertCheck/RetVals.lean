@@ -77,7 +77,7 @@ theorem walk_exit (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y 
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (.Exit ts, arE, psE, wE) ∧
       certcheck_mach.path_check.exit_ok arE psE ts e wE = ok (opt_verify.VALID, arF, wF) ∧ EndFacts X.f arF ∧
       ExitCsr X pi ci ar0 w0 e ts := by
-  obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e', hs, hwalk, hte, hp, hcsr⟩ := src_walk_end hA
+  obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e', hs, hwalk, hte, hp, hcsr, -⟩ := src_walk_end hA
   obtain rfl := hte.of_iter ht hpc hsg hi
   cases fo with
   | Bad x =>

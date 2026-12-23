@@ -241,6 +241,11 @@ structure EndVal (X : CutCtx World) (Es : Env) (hv : BeamcProofs.Sim.HeapView) (
   pins : ∀ x w, npin x = some w → ρ x = w
   mem : ∃ M, ma psE.epoch.val = some M ∧ RT.mem = applyWrites ρ M psE.mem.val
   asound : AllocWordSound Es E psE ρ arF hv
+  sorted : BeamcProofs.CertCheck.RegFile.Sorted st4.regs.val
+  /-- An 8-byte read of the walk's memory is the machine's word at the address. -/
+  mread : ∀ {ar2 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena} {a x : Std.U32},
+    certcheck_mach.mem_read ar2 st4 a 8#u8 = ok (x, ar3) → x ≠ ssa_sym.sym.NONE →
+    ar3.nodes.val <+: arF.nodes.val → ar3.overflow = false → RT.mem.read64 (ρ a.val) = ρ x.val
 
 /-- **The coherence the end checks' valuation extends**: at the src walk's start `(arS0, st4)`, under a pinned
 environment `P`, with the same words on that arena's nodes. The registers' own words are read there
@@ -284,7 +289,8 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     (al8 : X.abi.heap_reg ≠ ssa_sym.sym.NONE → (RT.reg X.abi.heap_reg.val).toNat % 8 = 0)
     (stab : X.abi.heap_reg ≠ ssa_sym.sym.NONE → ∀ a, yl ≤ a → a + 8 ≤ (RT.reg X.abi.heap_reg.val).toNat →
       hv.stable a = BeamcProofs.Sim.Memory.words RT.mem a) :
-    ∃ E ρ, EndVal X Es hv RT ma npin entryCsr st4 arF psE E ρ ∧ EndCoh P RT arS0 st4 ρ := by
+    ∃ E ρ, EndVal X Es hv RT ma npin entryCsr st4 arF psE E ρ ∧ EndCoh P RT arS0 st4 ρ ∧
+      ∀ sp ctx, (∀ E0, P E0 → E0.spEntry = sp ∧ E0.ctx = ctx) → E.spEntry = sp ∧ E.ctx = ctx := by
   have hs := er.step.1
   have hl : Log psE = Log psT := (congrArg Prod.fst held).trans hlog
   simp only [Held, Prod.mk.injEq] at held
@@ -298,7 +304,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
   obtain ⟨hE, es, hlv⟩ := side E hP
   obtain ⟨kids, -⟩ := finPre_of_facts fa0 _ (List.prefix_refl _)
   obtain ⟨kids', wf'⟩ := finPre_of_facts fF.1 _ (List.prefix_refl _)
-  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', memAt', csr'⟩ :=
+  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', memAt', csr', spE, ctxE⟩ :=
     coh_extend_val (q := psT) (ep := st.epoch) (lits := psT.lits) pre kids kids' wf' fF.2.2.1 envT hc.pv hE
       (fun j t v hj hv => link j t v hj (by rw [evn] at hv; exact hv))
       (fun w v hr => termL w v (BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vw hr)) lt
@@ -329,9 +335,22 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
   have hMe : ma psE.epoch.val = some M := by rw [ep, ← e4, ← ema]; exact hM
   have hMr' : RT.mem = applyWrites ρ' M psE.mem.val := hMr.trans (memw M).symm
   refine ⟨E', ρ', ⟨pv', hepE', vs, ltE, vle', ws, regs, fun k => csr' _ _ (csrE E hP k),
-    fun x w h => ?_, ⟨M, hMe, hMr'⟩, ?_⟩, Zn, E, ρ, φ, hP, hc, old⟩
+    fun x w h => ?_, ⟨M, hMe, hMr'⟩, ?_, srt.1, ?_⟩, ⟨Zn, E, ρ, φ, hP, hc, old⟩,
+    fun sp ctx h => ?_⟩
   · obtain ⟨h1, h2⟩ := pn x w h
     rw [old x h1]; exact h2
+  rotate_left
+  · intro ar2 ar3 a x hr hx hpre ov
+    have pv3 := BeamcProofs.CertCheck.Coh.PathVal.of_prefix (BeamcProofs.CertCheck.Coh.wArena_prefix hpre) pv'
+    have ap := (hc.region.extend (E' := E') (ρ' := ρ') spE ctxE rb old
+      (BeamcProofs.CertCheck.Region.RegionSame.refl _)).apart
+    rw [hMr', mp]
+    refine BeamcProofs.CertCheck.ApplyGcMem.mem_read_val hr hx rfl pv3 ov ap hc.mem8 (by rw [memAt']; exact hM) ?_
+    intro j hj hf
+    have hb := bm _ (List.getElem_mem hj)
+    rw [old _ hb.1, old _ hb.2]
+    exact hc.hm.facts.2 M hM j hj hf
+  · exact ⟨spE.trans (h E hP).1, ctxE.trans (h E hP).2⟩
   intro a a1 v w work work1 run ne fr x hx
   have h0 : psS0.heap0 ≠ ssa_sym.sym.NONE := by rw [← hheap0]; exact alloc_word_heap0 run ne
   obtain ⟨hn, e0, er4, rpos, hold⟩ := er.heap h0
