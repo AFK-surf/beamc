@@ -13,7 +13,8 @@ subterm of `v` is either (`names`, an atom table such as `Prog.atomName`).
 
 APPLY-VIA-CALLFUN-MACH's derivation (`F0_HOP_PREMISES.jsonl`): (1) no literal is such a fun
 (`Top/NarrowLiterals.lean` `pool_no_apply_of_narrow`); (2) the trusted clause here,
-`AdmittedBifsApplyFree`: an admitted builtin called on such values returns or raises such values;
+`WorldStoreApplyFree`: an admitted builtin called on such values returns or raises such values, and
+so does every other oracle call, from a world whose invariant they keep;
 (3) every source step keeps the invariant over the whole state; (4) the initial state has it;
 (5) carried to `RowSem.applyFun`'s consumers (`tail_fun_top`'s `notApplyFun` / `notLegacy`).
 -/
@@ -34,8 +35,44 @@ def applyFreeBasis : List (String × String × Nat) :=
 /-- Every admitted builtin has an R-RT-BIF-APPLYFREE basis. -/
 theorem f0Builtins_sub_applyFreeBasis : ∀ b ∈ f0Builtins, b ∈ applyFreeBasis := by decide
 
-/-- **R-RT-BIF-APPLYFREE** (`TCB-ORACLE`, APPLY-VIA-CALLFUN-MACH step 2): a builtin of
-`applyFreeBasis` (which contains every admitted builtin, `F0Builtin`) called on `ApplyFree` arguments returns or raises
+/-- **R-RT-BIF-APPLYFREE** (`TCB-ORACLE`, APPLY-VIA-CALLFUN-MACH step 2), the clause: from an `ok`
+world and on `ApplyFree` arguments every oracle call answers `ApplyFree` values and leaves an `ok`
+world. It is trusted only with a start: `StartsApplyFree`.
+
+What `ok` means: no term the runtime keeps outside the model's registers, stack frames and mailbox
+(`State.ApplyFree` has those), and that a later request or fetch can hand to a process, holds an
+export fun naming `erlang:apply/2,3` or a `.legacy` fun. **This process's own dictionary is part of
+it**: the source `Process` has none, the world does (`Spec/WorldParts.lean`). Other examples, which do
+not bound the clause: every other process's dictionary, the terms in persistent_term and ETS, an ETS
+table's heir data, messages queued or in flight, a timer's message that is not due, a monitor's tag
+and a spawn request's, the reason of an exit not yet fetched or not yet sent.
+
+The world a call leaves may have other processes' writes to the shared stores (ETS, persistent_term)
+folded in, so the clause also says that every other writer keeps `ok`. The signals they send are not
+brought by a call: a world has them from the start, each in the fetch that will deliver it, and a call
+does not move one to another fetch (`Spec/FetchCommute.lean`, `Runtime.pendingExit`); `ok` speaks of
+them as of every message in flight. That half is a **closed-world multi-process premise**: Lean has no induction
+over all processes together. Its basis is who can build such a fun at all:
+* compiled code: no literal is one (`pool_no_apply_of_narrow`), its own closures are `.local`, and a
+  step hands over only what the process holds (`Sim.ApplyFree.step_ok`);
+* beamrt, outside tests: an export fun comes only from `heap::make_export`, called by
+  `erlang:make_fun/3` (not admitted) and by the decoder of external terms; a `.legacy` fun only from
+  `program::resolve_fun_entry`, called by that decoder. Services, ports and timers call neither (but for an inet port's reply, below): they
+  build other terms and pass on what a process gave them;
+* so what is left is who reaches the decoder (`dist/etf.rs`). `erlang:get_module_info/1,2` does, on
+  terms the certified build has checked (below). `binary_to_term/1,2` and `dist_ext_to_term/2` are
+  not admitted. A command to an inet port decodes the sender's tag and echoes it (`net/prim_inet.rs`,
+  what `prim_inet:send` uses; `Port ! {Pid, {command, Data}}` gets there too), and an inet port comes
+  only from `open_port/2`, `erlang`'s or `erts_internal`'s, not admitted. `enif_binary_to_term` is for a NIF's
+  code: a certified image binds only the libraries beamrt carries (N-CLOSED) and ends the instance at
+  a NIF that is not admitted. Another node's messages are decoded, but a certified image has no
+  connection to one: it needs a local node name (`set_local_node`: only `setnode/2`, and
+  `dist::Node::start*`, which nothing in beamrt or the driver calls) and a channel
+  (`create_dist_channel/3`, `dist_ctrl_put_data/2`), and none of these builtins is admitted.
+
+**Admitting any builtin or NIF named here changes this basis first.**
+
+A builtin of `applyFreeBasis` (which contains every admitted one, `F0Builtin`) returns or raises
 `ApplyFree` values. Per builtin (beamrt `bif.rs`): `erlang:get_module_info/1,2` returns atoms,
 lists, tuples, binaries and the decoded `Attr` / `CInf` terms, whose ETF the certified build
 accepts only of allowlisted tags, none of them `NEW_FUN_EXT` / `EXPORT_EXT` / `FUN_EXT`
@@ -56,20 +93,39 @@ on every admitted builtin's returned value and raised exception reason (no expor
 (`nif_error/1`'s frame holds only its argument, the other builtins add no frame with a fun).
 Admitting a builtin whose result may hold such a fun (`erlang:make_fun/3`, `binary_to_term/1,2`,
 a port family decoding external terms) needs this clause stated for it first. -/
-def AdmittedBifsApplyFree {World : Type} (runtime : Runtime World) (names : Nat → String) : Prop :=
-  ∀ world callerMod modAtom funAtom (args : List FullVal),
+structure WorldStoreApplyFree (names : Nat → String) (runtime : Runtime World)
+    (ok : World → Prop) : Prop where
+  builtin : ∀ world callerMod modAtom funAtom (args : List FullVal), ok world →
     (names modAtom, names funAtom, args.length) ∈ applyFreeBasis →
     (∀ a ∈ args, a.ApplyFree names) →
-    (runtime.bifStep world callerMod modAtom funAtom args).1.ApplyFree names
+    (runtime.bifStep world callerMod modAtom funAtom args).1.ApplyFree names ∧
+      ok (runtime.bifStep world callerMod modAtom funAtom args).2.1
+  send : ∀ world pid d m, ok world → d.ApplyFree names → m.ApplyFree names →
+    (∀ e, (runtime.send world pid d m).1 = .raised e → e.ApplyFree names) ∧
+      ok (runtime.send world pid d m).2
+  wait : ∀ world pid dur, ok world →
+    (∀ msgs, (runtime.wait world pid dur).1 = .arrived msgs → ∀ m ∈ msgs, m.2.ApplyFree names) ∧
+      ok (runtime.wait world pid dur).2
+  fetch : ∀ world pid, ok world →
+    (∀ m ∈ (runtime.fetch world pid).1.messages, m.2.ApplyFree names) ∧
+    (∀ e, (runtime.fetch world pid).1.exit = some e → e.ApplyFree names) ∧
+      ok (runtime.fetch world pid).2
+  pending : ∀ world e, ok world → runtime.pendingExit world = some e → e.ApplyFree names
 
-/-- R-RT-BIF-APPLYFREE at an admitted builtin (`F0Builtin`, through
-`f0Builtins_sub_applyFreeBasis`). -/
-theorem AdmittedBifsApplyFree.of_f0 {World : Type} {runtime : Runtime World} {names : Nat → String}
-    (h : AdmittedBifsApplyFree runtime names) {world : World} {callerMod modAtom funAtom : Nat}
-    {args : List FullVal} (f0 : F0Builtin (names modAtom) (names funAtom) args.length)
-    (free : ∀ a ∈ args, a.ApplyFree names) :
-    (runtime.bifStep world callerMod modAtom funAtom args).1.ApplyFree names :=
-  h world callerMod modAtom funAtom args (f0Builtins_sub_applyFreeBasis _ f0) free
+/-- **The premise a run takes** (R-RT-BIF-APPLYFREE): some invariant holds of the world it starts in
+and is kept by every call. One proposition, so that no statement can carry the clause without the
+start (`ok := False` meets the clause alone). It reads: from `world`, no sequence of requests on
+`ApplyFree` arguments gets a value that is not `ApplyFree`.
+
+It is asked of **every** `entered` state, a spawned process's and the user-I/O server's as much as the
+root's, whose stores other processes have written by then. Its basis has two steps. At system start
+beamrt itself has stored no such term: only `ets:new/2`, `persistent_term:put/2` and `put_new/2` create
+a table or write a persistent term, a program calls them, and a certified image has no `on_load` hook
+that could run first (read from the code, and both stores probed empty at the first entry; `TCB-ORACLE`). Every writer since then keeps it so (above).
+The arguments and the mailbox of a spawned or user-I/O start (`Top.ApplyFreeInit.boot_applyFree`) come
+from other processes too: the same trusted row and the same basis cover them. -/
+def StartsApplyFree (names : Nat → String) (runtime : Runtime World) (world : World) : Prop :=
+  ∃ ok, WorldStoreApplyFree names runtime ok ∧ ok world
 
 /-- An `ApplyFree` export fun of the call's arity names no `erlang:apply/2,3`, and no `ApplyFree`
 value is a `.legacy` fun: the two premises `tail_fun_top` asks of the applied fun
@@ -173,23 +229,6 @@ theorem inlineBifOutcome_applyFree (intrinsic : ssa.InlineBif) {args : List Full
       | (unfold bnotOutcome; split
          · exact intOutcome_applyFree _
          · exact bifError_applyFree _)
-
-/-- **A builtin call keeps `ApplyFree`** when it is a pure-table MFA (no event) or the trusted
-clause covers it. The trace says which: an oracle call emits its `evBif` (`bifStep_trace_of`). -/
-theorem bifStep_applyFree {World : Type} {runtime : Runtime World}
-    (hbif : AdmittedBifsApplyFree runtime names) {world : World} {callerMod modAtom funAtom : Nat}
-    {args : List FullVal} (h : ∀ a ∈ args, a.ApplyFree names)
-    (admitted : (pureBif runtime.atomNames modAtom funAtom args.length).isNone →
-      (names modAtom, names funAtom, args.length) ∈ applyFreeBasis) :
-    (runtime.bifStep world callerMod modAtom funAtom args).1.ApplyFree names := by
-  unfold Runtime.bifStep
-  split
-  · exact inlineBifOutcome_applyFree _ h
-  · rename_i hn
-    have := hbif world callerMod modAtom funAtom args (admitted (by simp [hn])) h
-    unfold Runtime.bifStep at this
-    simp only [hn] at this
-    exact this
 
 end PureBif
 
