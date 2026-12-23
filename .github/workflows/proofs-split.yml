@@ -68,6 +68,7 @@ jobs:
           start workflow-paths python3 scripts/check-workflow-paths.py
           start jsonl-id python3 proofs/scripts/test_jsonl_id_merge.py
           start hv-probe hv_probe
+          start hv-events python3 tools/machev-probe/test_hv_events.py
           start orch-glue orch_glue
           start image-diff python3 scripts/image-diff.py --self-test
           start funindex funindex

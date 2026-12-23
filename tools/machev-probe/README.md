@@ -298,6 +298,6 @@ clause that `.event` does not list (`test_hv_events.py`); `--tsv` writes
 the table. Conjuncts are split by Lean's precedence: a top-level `→` / `↔` / `∨` keeps the whole
 statement one assertion, and a conjunct starting with `if` / `match` / `∀` / `∃` / `fun` / `let` runs to
 the end. The counts by verdict are what `hv_probe.py` prints on the tree at hand (none is kept here:
-they move with every row that lands). The `machev-probe` workflow runs `--check` on every run (pure Python, no Lean;
-its paths include `Sim/MachEv.lean`, `Top/General.lean` and `proofs/scoreboard/*.jsonl`), so an
+they move with every row that lands). The `Proofs split` workflow runs `--check` and `test_hv_events.py` on
+every pull request and push to `main` (pure Python, no Lean; `run.sh` also runs `test_hv_events.py`), so an
 assertion without a valid verdict is red there.
