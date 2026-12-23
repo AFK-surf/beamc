@@ -1,0 +1,565 @@
+"""Self-contained deterministic unit tests for probe.py's fast paths (no gdb required).
+
+Covers:
+- `fingerprint` with cross-page objects, `_FP_SPAN_CACHE` invalidation on mutation/unmapped
+  pages, and byte accounting.
+- `bulk_word_reader` including spans above the 64 MiB bulk cap.
+- `walk_frame_chain`, `_csr_reg_roots_from_frames`, `_csr_caller_roots_from_frames`, `c18_enter`
+  and `c18_leave`, explicitly checking the `C18_DEPTH == FRAME_CAP + 1` (4097) boundary.
+- `Entry._stop` early tail-jump dedup calling `purge_restores(rsp, r15)` before returning.
+"""
+import hashlib
+import os
+import random
+import re
+import struct
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROBE_PATH = os.path.join(HERE, "probe.py")
+with open(PROBE_PATH, encoding="utf-8") as _f:
+    PROBE_SRC = _f.read()
+MASK = (1 << 64) - 1
+BASE = 0x10000
+CTX_ADDR = 0x5000000
+
+
+def _extract_fn(name):
+    m = re.search(rf"^def {name}\(.*?(?=^\S)", PROBE_SRC, re.S | re.M)
+    assert m, f"function {name} not found in probe.py"
+    return m.group(0)
+
+
+def _extract_class(name):
+    m = re.search(rf"^class {name}\b.*?(?=^\S)", PROBE_SRC, re.S | re.M)
+    assert m, f"class {name} not found in probe.py"
+    return m.group(0)
+
+
+def _make_mem():
+    mem = {}
+
+    def rd(addr, n):
+        out = bytearray()
+        end = addr + n
+        while addr < end:
+            page = mem.get(addr >> 12)
+            if page is None:
+                return None
+            off = addr & 4095
+            take = min(4096 - off, end - addr)
+            out.extend(page[off:off + take])
+            addr += take
+        return bytes(out)
+
+    def rd64(addr):
+        raw = rd(addr, 8)
+        return None if raw is None else struct.unpack("<Q", raw)[0]
+
+    def wr(addr, data):
+        for i, b in enumerate(data):
+            page = mem.get((addr + i) >> 12)
+            if page is not None:
+                page[(addr + i) & 4095] = b
+
+    def w64(addr, val):
+        wr(addr, struct.pack("<Q", val & MASK))
+
+    def alloc_heap(n_pages):
+        mem.clear()
+        for i in range(n_pages):
+            mem[(BASE >> 12) + i] = bytearray(4096)
+
+    return mem, rd, rd64, wr, w64, alloc_heap
+
+
+def _load_probe(rd, rd64):
+    g = dict(
+        struct=struct,
+        hashlib=hashlib,
+        rd=rd,
+        rd64=rd64,
+        MASK=MASK,
+        LAYOUT={"stack_lo": 0, "stack_hi": 8},
+        c18_pre={},
+        C18_DROP=False,
+        C18_MAX=1 << 20,
+        CODE_START=0,
+        SM={},
+        FRAME_CAP=4096,
+        C18_DEPTH=4096,
+        DEC_LIMIT=20000,
+    )
+    for line in re.findall(r"^(?:_IMM\w+|_FP_\w+|_BULK\w+) = .*$", PROBE_SRC, re.M):
+        exec(line, g)
+    for name in (
+        "_fp_coalesce_pages",
+        "_fp_span_store",
+        "_fp_span_verify",
+        "term_reader",
+        "bulk_word_reader",
+        "fingerprint",
+        "_csr_caller_roots_from_frames",
+        "_csr_reg_roots_from_frames",
+        "walk_frame_chain",
+        "csr_caller_roots",
+        "stack_root_slots",
+        "c18_enter",
+        "c18_leave",
+    ):
+        exec(_extract_fn(name), g)
+    return g
+
+
+# Self-contained reference implementations matching pre-optimization probe.py semantics.
+def _ref_fingerprint(w, rd, rd64, dec_limit):
+    def word(addr):
+        return rd64(addr)
+
+    h, work, n, opaque, ref = hashlib.sha256(), [w], 0, [False], [False]
+    while work:
+        w = work.pop()
+        n += 1
+        if n > dec_limit:
+            return None
+        t = w & 3
+        if t == 3 or t == 0:
+            h.update(b"I%x;" % w)
+            continue
+        p = w - t
+        if t == 1:
+            hd, tl = word(p), word(p + 8)
+            if hd is None or tl is None:
+                return None
+            h.update(b"C")
+            work += [tl, hd]
+            continue
+        hw = word(p)
+        if hw is None:
+            return None
+        sub, ar = hw & 0x3F, hw >> 6
+        if sub == 0x00:
+            if n + len(work) + ar > dec_limit:
+                return None
+            h.update(b"T%d" % ar)
+            es = [word(p + 8 + 8 * i) for i in range(ar)]
+            if any(e is None for e in es):
+                return None
+            work += reversed(es)
+        elif sub == 0x24:
+            bits = rd64(p + 8)
+            if bits is None:
+                return None
+            data = rd(p + 16, (bits + 7) // 8) if bits else b""
+            if data is None:
+                return None
+            h.update(b"B%d:" % bits + data)
+        elif sub == 0x20:
+            sz, rc = rd64(p + 8), rd64(p + 16)
+            h.update(b"R%d:%x" % (sz or 0, rc or 0))
+        elif sub == 0x28:
+            sz, off, orig = rd64(p + 8), rd64(p + 16), rd64(p + 24)
+            if orig is None:
+                return None
+            h.update(b"S%d:%d" % (sz or 0, off or 0))
+            work.append(orig)
+        elif sub == 0x10 and ar == 2:
+            ws = rd(p, 24)
+            if ws is None:
+                return None
+            h.update(b"F" + ws)
+            ref[0] = True
+        elif sub in (0x18, 0x08, 0x0C):
+            ws = rd(p, 8 * (1 + min(ar, 64)))
+            if ws is None:
+                return None
+            h.update(b"X" + ws)
+        else:
+            h.update(b"O%x:%d" % (sub, ar))
+            opaque[0] = True
+    return h.hexdigest()[:16] + ("r" if ref[0] else "") + ("~" if opaque[0] else "")
+
+
+def _ref_stack_slot_roots(sm, code_start, frame_cap, ra, stk_at, base):
+    out, pc, sp = [], ra - code_start, base
+    for depth in range(frame_cap + 1):
+        r = sm.get(pc)
+        if r is None:
+            break
+        if depth == frame_cap:
+            out.append((depth, None, -1))
+            break
+        for lk, rk, sl in r[2]:
+            if lk == 1:
+                out.append((depth, sp + sl, rk))
+        nra = stk_at(sp + r[1])
+        if nra is None:
+            break
+        pc, sp = nra - code_start, sp + r[1] + 8
+    return out
+
+
+def _ref_csr_reg_roots(sm, code_start, frame_cap, ra, stk_at, base):
+    frames, pc, sp = [], ra - code_start, base
+    for _ in range(frame_cap):
+        r = sm.get(pc)
+        if r is None:
+            break
+        mask = next((sl for lk, _rk, sl in r[2] if lk == 2), 0)
+        frames.append((r, sp, mask))
+        nra = stk_at(sp + r[1])
+        if nra is None:
+            break
+        pc, sp = nra - code_start, sp + r[1] + 8
+    out = set()
+    saved_mask = 0
+    for r, _bsp, mask in frames:
+        for lk, rk, k in r[2]:
+            if lk == 0 and not (saved_mask >> k & 1):
+                out.add((k, rk))
+        saved_mask |= mask
+    return sorted(out)
+
+
+def _ref_c18_enter(g, eid, s, ra):
+    rd, rd64 = g["rd"], g["rd64"]
+    layout = g["LAYOUT"]
+    rsp, ctx = s["regs"]["rsp"], s["regs"]["r15"]
+    lo, hi = rd64(ctx + layout["stack_lo"]), rd64(ctx + layout["stack_hi"])
+    base = rsp + 8
+    if lo is None or hi is None or not (lo <= base <= hi):
+        return {"undecided": "call SP outside [stack_lo, stack_hi)"}, None
+    n = min(hi - base, g["C18_MAX"])
+    raw = rd(base, n) if n else b""
+    if raw is None:
+        return {"undecided": "stack unreadable"}, None
+    roots, stop = g["stack_root_slots"](ra, lambda o: rd64(rsp + o), 8)
+    if roots is None:
+        return {"undecided": stop}, None
+    ci = {}
+    allowed = set(roots) | {
+        off for _k, off, _j, _ra in g["csr_caller_roots"](ra, lambda o: rd64(rsp + o), 8, g["C18_DEPTH"], ci)
+    }
+    if stop is None and not ci.get("complete"):
+        stop = "CSR save-slot walk incomplete"
+    out = {"base": base, "len": n, "truncated": n < hi - base, "chain": stop is None, "root_slots": len(allowed)}
+    if stop is not None:
+        out["chain_stop"] = stop
+    return out, (base, raw, allowed)
+
+
+def _ref_c18_leave(rd, c18_drop, pre, s):
+    base, raw, allowed = pre
+    if s["regs"]["rsp"] != base:
+        return {"undecided": "returned on another SP"}
+    now = rd(base, len(raw))
+    if now is None:
+        return {"undecided": "stack unreadable after"}
+    n8 = len(raw) - len(raw) % 8
+    bad, at_roots = [], 0
+    for o in range(0, n8, 8):
+        if raw[o:o + 8] != now[o:o + 8]:
+            if o + 8 in allowed and not (c18_drop and at_roots == 0 and not bad):
+                at_roots += 1
+            else:
+                bad.append([o + 8, raw[o:o + 8].hex(), now[o:o + 8].hex()])
+    return {"changed_roots": at_roots, "bad": bad[:16], "bad_count": len(bad)}
+
+
+class ProbeFastpathTest(unittest.TestCase):
+    def _build_random_heap(self, rng, w64, wr, size, objs):
+        p = BASE + rng.choice([0, 8, 4080, 4088])
+        ptrs = []
+        end = BASE + size
+        imm = lambda: (rng.getrandbits(rng.choice([4, 20, 58])) << 4) | rng.choice([15, 11, 3, 7])
+        val = lambda: (
+            rng.choice(ptrs[-6:]) if ptrs and rng.random() < 0.45
+            else (rng.choice(ptrs) if ptrs and rng.random() < 0.1 else imm())
+        )
+        if rng.random() < 0.6:
+            tl = imm()
+            for _ in range(rng.randrange(1, 600)):
+                if p + 16 >= end:
+                    break
+                w64(p, imm() if rng.random() < 0.97 else val())
+                w64(p + 8, tl)
+                tl = p + 1
+                p += 16
+            if tl & 3 in (1, 2):
+                ptrs.append(tl)
+        for _ in range(objs):
+            if p + 800 >= end:
+                break
+            k = rng.randrange(9)
+            if k < 3:
+                w64(p, val())
+                w64(p + 8, val())
+                ptrs.append(p + 1)
+                p += 16
+                continue
+            if k == 3:
+                a = rng.choice([0, 1, 2, 5, 40])
+                w64(p, a << 6)
+                for i in range(a):
+                    w64(p + 8 + 8 * i, val())
+                sz = 8 + 8 * a
+            elif k == 4:
+                b = rng.choice([0, 3, 8, 777, 4000])
+                w64(p, (1 + (b + 63) // 64) << 6 | 0x24)
+                w64(p + 8, b)
+                wr(p + 16, rng.randbytes((b + 7) // 8))
+                sz = 16 + (b + 63) // 64 * 8
+            elif k == 5:
+                w64(p, 3 << 6 | 0x20)
+                w64(p + 8, rng.randrange(999))
+                w64(p + 16, rng.randrange(9999))
+                sz = 32
+            elif k == 6:
+                w64(p, 3 << 6 | 0x28)
+                w64(p + 8, rng.randrange(99))
+                w64(p + 16, 3)
+                w64(p + 24, val())
+                sz = 32
+            elif k == 7:
+                w64(p, 2 << 6 | 0x10)
+                w64(p + 8, rng.getrandbits(50))
+                w64(p + 16, rng.getrandbits(50))
+                sz = 24
+            else:
+                a = rng.choice([1, 2, 9])
+                w64(p, a << 6 | rng.choice([0x18, 8, 0x0C, 0x14]))
+                for i in range(a):
+                    w64(p + 8 + 8 * i, rng.getrandbits(64))
+                sz = 8 + 8 * a
+            ptrs.append(p + 2)
+            p += sz
+        return ptrs, p
+
+    def test_fingerprint_and_span_cache_parity(self):
+        rng = random.Random(2279)
+        mem, rd, rd64, wr, w64, alloc_heap = _make_mem()
+        g = _load_probe(rd, rd64)
+        for _ in range(18):
+            npg = rng.choice([4, 12, 32])
+            alloc_heap(npg)
+            ptrs, top = self._build_random_heap(rng, w64, wr, npg * 4096, rng.choice([5, 40, 120]))
+            if not ptrs:
+                continue
+            lim = rng.choice([1, 2, 3, 7, 50, 511, 512, 1000, 20000])
+            g["DEC_LIMIT"] = lim
+            g["_FP_SPAN_CACHE"].clear()
+            g["_FP_SPAN_BYTES"][0] = 0
+            g["_FP_SPAN_MAX_TOTAL_BYTES"] = rng.choice([8192, 65536]) if rng.random() < 0.3 else 16 << 20
+            g["_FP_SPAN_MIN_NODES"] = rng.choice([1, 20, 512])
+            roots = rng.sample(ptrs, min(len(ptrs), 12)) + ptrs[-3:] + [(rng.getrandbits(60) << 4) | 15]
+            for _stop in range(4):
+                tw = g["term_reader"]()
+                cache = {}
+                for w in roots + roots[:3]:
+                    self.assertEqual(g["fingerprint"](w, tw, cache), _ref_fingerprint(w, rd, rd64, lim))
+                self.assertEqual(sum(e[3] for e in g["_FP_SPAN_CACHE"].values()), g["_FP_SPAN_BYTES"][0])
+                r = rng.random()
+                if r < 0.55 and top > BASE:
+                    for _ in range(rng.choice([1, 4])):
+                        a = (BASE + rng.randrange(0, top - BASE)) & ~7
+                        v = rd64(a)
+                        if v is not None and v & 3 == 3:
+                            w64(a, v ^ (1 << rng.randrange(4, 60)))
+                elif r < 0.65 and mem:
+                    mem.pop(rng.choice(list(mem)))
+
+    def test_walk_frame_chain_random_and_c18_leave_parity(self):
+        rng = random.Random(227901)
+        mem, rd, rd64, _wr, w64, alloc_heap = _make_mem()
+        g = _load_probe(rd, rd64)
+        for _ in range(40):
+            cap = rng.choice([64, 70, 90])
+            dep = rng.choice([1, 2, 8, 63, 64, 65, 70, 71, 72, 90, 91, 92, 100])
+            g["FRAME_CAP"] = cap
+            g["C18_DEPTH"] = dep
+            alloc_heap(40)
+            sp = BASE + 8 * rng.randrange(1, 40)
+            sm = {}
+            rows = []
+            for i in range(rng.choice([1, 2, 5, 30])):
+                mask = rng.choice([0, 0, rng.randrange(256)])
+                frame_sz = 8 * rng.randrange(8, 30)
+                rr = (
+                    ([(2, 0, mask)] if rng.random() < 0.8 else [])
+                    + [(1, rng.choice([0, 0, 1, 2]), 8 * rng.randrange(20)) for _ in range(rng.randrange(4))]
+                    + [(0, rng.choice([0, 0, 1]), rng.randrange(8)) for _ in range(rng.randrange(3))]
+                )
+                sm[100 + i] = (100 + i, frame_sz, rr)
+                rows.append(100 + i)
+            g["SM"] = sm
+            length = max(0, rng.choice([0, 1, 2, cap, cap + 1, dep - 1, dep, dep + 1, rng.randrange(130)]))
+            rsp = sp
+            ra = rng.choice(rows) if length else 5
+            pc = ra
+            x = 8
+            for i in range(length):
+                frame_sz = sm[pc][1]
+                nx = rng.choice(rows) if i + 1 < length else 5
+                w64(rsp + x + frame_sz, nx)
+                pc = nx
+                x += frame_sz + 8
+            hi = rsp + x + 64
+            if rng.random() < 0.15 and length:
+                mem.pop((rsp + rng.randrange(8, x)) >> 12, None)
+            mem[CTX_ADDR >> 12] = bytearray(4096)
+            w64(CTX_ADDR, BASE)
+            w64(CTX_ADDR + 8, hi)
+            at = lambda q: rd64(rsp + q)
+            tw = g["term_reader"]()
+            wk = g["walk_frame_chain"](ra, lambda q: tw(rsp + q), 8, max(cap + 1, dep))
+            fr = wk["frames"]
+            sl = (
+                [(d, s + l, rk) for d, (r, s, _m) in enumerate(fr[:cap]) for lk, rk, l in r[2] if lk == 1]
+                + ([(cap, None, -1)] if wk["c21_truncated"] else [])
+            )
+            self.assertEqual(sl, _ref_stack_slot_roots(sm, 0, cap, ra, at, 8), (cap, dep, length))
+            self.assertEqual(
+                g["_csr_reg_roots_from_frames"](fr[:cap]),
+                _ref_csr_reg_roots(sm, 0, cap, ra, at, 8),
+                (cap, dep, length),
+            )
+            self.assertEqual(
+                g["_csr_caller_roots_from_frames"](fr[:64]),
+                g["csr_caller_roots"](ra, at, 8),
+                (cap, dep, length),
+            )
+            s = {"regs": {"rsp": rsp, "r15": CTX_ADDR}}
+            g["c18_pre"].clear()
+            got = g["c18_enter"](1, s, ra, wk)
+            want, pre = _ref_c18_enter(g, 1, s, ra)
+            self.assertEqual(got, want, (cap, dep, length))
+            self.assertEqual(g["c18_pre"].get(1), pre, (cap, dep, length))
+            if 1 in g["c18_pre"]:
+                al = list(pre[2])
+                for _ in range(rng.choice([0, 1, 3, 20])):
+                    q = rng.choice(al) if al and rng.random() < 0.5 else 8 * rng.randrange(1, max(2, (hi - rsp) // 8))
+                    w64(rsp + q, rng.getrandbits(64))
+                g["C18_DROP"] = rng.random() < 0.3
+                s2 = {"regs": {"rsp": rsp + 8}}
+                self.assertEqual(g["c18_leave"](1, s2), _ref_c18_leave(rd, g["C18_DROP"], pre, s2))
+
+    def test_c18_depth_frame_cap_plus_one_boundary(self):
+        # Explicit regression test for C18_DEPTH == FRAME_CAP + 1 (both 65 and production 4097).
+        mem, rd, rd64, _wr, w64, alloc_heap = _make_mem()
+        g = _load_probe(rd, rd64)
+        for cap, dep in ((64, 65), (4096, 4097)):
+            for length, break_last_ra in ((cap, False), (cap + 1, False), (cap + 1, True), (cap + 2, False)):
+                frame_sz = 16
+                stride = frame_sz + 8  # 24 bytes per frame
+                n_pages = ((length + 8) * stride) // 4096 + 6
+                alloc_heap(n_pages)
+                sm = {100: (100, frame_sz, [(1, 0, 8)])}
+                g["SM"] = sm
+                g["FRAME_CAP"] = cap
+                g["C18_DEPTH"] = dep
+                # Align rsp so the final frame's saved return address sits at a page start;
+                # dropping that page leaves frame cap-1's return address readable.
+                last_ra_off = 8 + (length - 1) * stride + frame_sz
+                rsp = BASE + 4096 + ((4096 - (last_ra_off & 4095)) & 4095)
+                off = 8
+                for i in range(length):
+                    nx = 100 if i + 1 < length else 5
+                    w64(rsp + off + frame_sz, nx)
+                    off += stride
+                g["C18_MAX"] = 1 << 20
+                if break_last_ra:
+                    last_ra_addr = rsp + last_ra_off
+                    self.assertEqual(last_ra_addr & 4095, 0)
+                    mem.pop(last_ra_addr >> 12, None)
+                    # Keep c18_enter's stack snapshot strictly before the unmapped page so it
+                    # reaches the frame walk and reports the unreadable return address.
+                    g["C18_MAX"] = last_ra_off - 8
+                hi = rsp + off + 64
+                mem[CTX_ADDR >> 12] = bytearray(4096)
+                w64(CTX_ADDR, BASE)
+                w64(CTX_ADDR + 8, hi)
+                tw = g["term_reader"]()
+                wk = g["walk_frame_chain"](100, lambda q: tw(rsp + q), 8, max(cap + 1, dep))
+                at = lambda q: rd64(rsp + q)
+                sl = (
+                    [(d, s + l, rk) for d, (r, s, _m) in enumerate(wk["frames"][:cap]) for lk, rk, l in r[2] if lk == 1]
+                    + ([(cap, None, -1)] if wk["c21_truncated"] else [])
+                )
+                self.assertEqual(sl, _ref_stack_slot_roots(sm, 0, cap, 100, at, 8), (cap, dep, length, break_last_ra))
+                s = {"regs": {"rsp": rsp, "r15": CTX_ADDR}}
+                g["c18_pre"].clear()
+                got = g["c18_enter"](1, s, 100, wk)
+                want, pre = _ref_c18_enter(g, 1, s, 100)
+                self.assertEqual(got, want, (cap, dep, length, break_last_ra))
+                self.assertEqual(g["c18_pre"].get(1), pre, (cap, dep, length, break_last_ra))
+                if length >= cap + 1:
+                    self.assertTrue(wk["c21_truncated"])
+                    self.assertEqual(len(wk["frames"]), cap + 1)
+                    if break_last_ra:
+                        self.assertIn("return address unreadable", got["chain_stop"])
+                    else:
+                        self.assertIn(f"deeper than {dep} frames", got["chain_stop"])
+
+    def test_bulk_word_reader_including_over_cap(self):
+        mem, rd, rd64, _wr, w64, alloc_heap = _make_mem()
+        g = _load_probe(rd, rd64)
+        alloc_heap(8)
+        addrs = [BASE + 8, BASE + 4096 + 16, BASE + 7 * 4096]
+        for i, a in enumerate(addrs):
+            w64(a, 0x1234_0000 + i)
+        # Normal bulk path.
+        br = g["bulk_word_reader"](addrs, g["term_reader"]())
+        for a in addrs:
+            self.assertEqual(br(a), rd64(a))
+        # Over the 64 MiB span cap: must fall back cleanly without scanning 64+ MiB.
+        far = BASE + (65 << 20)
+        mem[far >> 12] = bytearray(4096)
+        w64(far, 0xCAFE_BABE)
+        br_far = g["bulk_word_reader"]([addrs[0], far], g["term_reader"]())
+        self.assertEqual(br_far(addrs[0]), rd64(addrs[0]))
+        self.assertEqual(br_far(far), 0xCAFE_BABE)
+
+    def test_entry_early_dedup_calls_purge_restores(self):
+        purged = []
+        mem, rd, rd64, _wr, w64, alloc_heap = _make_mem()
+        alloc_heap(2)
+        rsp = BASE + 0x100
+        ra = 0x401234
+        r15 = CTX_ADDR
+        w64(rsp, ra)
+
+        class FakeFrame:
+            def read_register(self, name):
+                return {"rsp": rsp, "r15": r15}[name]
+
+        class FakeGdb:
+            class Breakpoint:
+                pass
+
+            @staticmethod
+            def selected_frame():
+                return FakeFrame()
+
+        g = dict(
+            gdb=FakeGdb,
+            struct=struct,
+            rd=rd,
+            MASK=MASK,
+            counter=[0],
+            LIMIT=100,
+            SPEC_ROWS=set(),
+            pending={ra: [(7, "rt.Yield", r15, rsp + 8, {})]},
+            purge_restores=lambda s, c: purged.append((s, c)),
+            snap=lambda _fr: (_ for _ in ()).throw(AssertionError("snap() must not run on dedup hit")),
+        )
+        exec(_extract_class("Entry"), g)
+        entry = object.__new__(g["Entry"])
+        entry.callee = "rt.Yield"
+        self.assertFalse(entry._stop())
+        self.assertEqual(purged, [(rsp, r15)])
+        self.assertEqual(g["counter"], [0])
+
+
+if __name__ == "__main__":
+    unittest.main()

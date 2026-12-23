@@ -16,10 +16,13 @@ die() { echo "linkrest-a64.sh: $*"; exit 2; }
 [ "$(uname -sm)" = "Linux aarch64" ] || die "the host is $(uname -sm)"
 command -v ld.lld > /dev/null || die "no ld.lld"
 rm -rf "$out" && mkdir -p "$out/wd" "$out/ldmap"
-(cd "$root" && cargo build --release -q -p beamc-driver --bin beamc &&
-  CARGO_TARGET_DIR="$rt_target" cargo build --profile runtime -q -p beamrt-static &&
-  CARGO_PROFILE_RUNTIME_DEBUG=2 CARGO_PROFILE_RUNTIME_OPT_LEVEL=0 CARGO_PROFILE_RUNTIME_LTO=off CARGO_PROFILE_RUNTIME_CODEGEN_UNITS=16 \
-    cargo build --profile runtime -q -p beamrt-static --target-dir "$target/machev-dw") || die "the build failed"
+(cd "$root" && cargo build --release -q -p beamc-driver --bin beamc) & b1=$!
+(cd "$root" && CARGO_TARGET_DIR="$rt_target" cargo build --profile runtime -q -p beamrt-static) & b2=$!
+(cd "$root" && CARGO_PROFILE_RUNTIME_DEBUG=2 CARGO_PROFILE_RUNTIME_OPT_LEVEL=0 CARGO_PROFILE_RUNTIME_LTO=off CARGO_PROFILE_RUNTIME_CODEGEN_UNITS=16 \
+  cargo build --profile runtime -q -p beamrt-static --target-dir "$target/machev-dw") & b3=$!
+rc=0
+for p in $b1 $b2 $b3; do wait "$p" || rc=$?; done
+[ "$rc" -eq 0 ] || die "the build failed"
 otp=$(erl -noshell -eval 'io:format("~nOTPROOT=~s~n", [code:root_dir()]), halt().' | tr -d '\r' | sed -n 's/^OTPROOT=//p')
 [ -d "$otp/lib" ] || die "no OTP root ($otp)"
 erlc -o "$out/wd" "$here/xhello.erl" || die "erlc"
