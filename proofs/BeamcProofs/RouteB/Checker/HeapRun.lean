@@ -101,4 +101,22 @@ theorem reach_knot {T : Type} {edge : T → Trace → T → Prop} {s0 : T} {Q : 
     obtain ⟨tr', p'⟩ := path_traj τ k (fun m e => by rw [hl] at e; cases e; exact Nat.le_of_lt hk)
     exact ih k hk tr' _ p'
 
+/-- **`HeapHere` of every state a run from `s0` reaches.** `step`: at the last step of a finite run, with `HeapHere` at
+every state before it (so the run can be followed there), the step's writes keep the words `OffKeep` names and, unless
+a runtime row ran, it moved the heap register as the walk's writes do (`HeapWalk.heapMoves_iter`). -/
+theorem heapHere_reach {s0 : State W} (h0 : HeapHere arch abi s0)
+    (step : ∀ (τ : Traj (MachEvStep arch abi prog tbl runtime) s0) n, τ.len = some (n + 1) →
+      (∀ k, k ≤ n → HeapHere arch abi (τ.st k)) →
+      StepWritesKeep arch abi prog (τ.st n) ∧
+        ((¬ ∃ c, RowSat arch abi prog runtime tbl.signals (tbl.row c) (τ.st n) (τ.ev n) (τ.st (n + 1))) →
+          HeapMoves arch abi (τ.st n) (τ.st (n + 1)))) :
+    ∀ n tr t, RelSeg (MachEvStep arch abi prog tbl runtime) s0 n tr t → HeapHere arch abi t := by
+  refine reach_knot fun τ n hl before => ?_
+  cases n with
+  | zero => rw [τ.start]; exact h0
+  | succ n =>
+    have hin : InLen τ.len (n + 1) := fun m e => by rw [hl] at e; cases e; exact le_rfl
+    obtain ⟨w, mv⟩ := step τ n hl fun k hk => before k (Nat.lt_succ_of_le hk)
+    exact heapHere_step (τ.step n hin) w mv (before n (Nat.lt_succ_self n))
+
 end BeamcProofs.RouteB.Checker.HeapRun
