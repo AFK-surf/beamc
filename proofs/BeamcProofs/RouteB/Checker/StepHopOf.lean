@@ -24,7 +24,7 @@ What is still owed is `HopMach`, the machine half of one silent step:
   `ctx` are left out (`StepEffectPin`): a `FrameEnter` / `FrameExit` moves SP and no write says so;
 * `nw`, `free`: no write names SP or `ctx`, and the state after the step holds no node in them
   (owner P4: both from acceptance, `checkMach_segWrites` / `regsIn_checkMach`, once
-  `segprod::reg_roles` no longer lists the two, #2071), so the valuation does
+  `segprod::reg_roles` no longer lists the two, FRAME-STEP-PIN), so the valuation does
   not read them (`FrameCoh.CohAtP.unpin`);
 * `cmp`: a step that writes a term comparison (`TermCmp`) meets the path's prophecy of it (`CmpAt`,
   CMPMEM-PROPHECY, owner LV: `CmpProphecyRun.cmpProphecy_of_run`, on P2's SLOT-MONO / SLOT-MEM-SAME);
