@@ -183,12 +183,43 @@ fn check_image(name: &str, bytes: &[u8]) -> (BTreeMap<&'static str, usize>, Stri
 /// enough that each table the runtime inflates is written compressed.
 #[test]
 fn beamrt_decodes_every_written_stream_as_the_core_decoder_does() {
-    // a closed program holds a module once: the first fixture of each name
-    let mut seen = std::collections::BTreeSet::new();
     let raws: Vec<Vec<u8>> = objtab::corpus()
         .iter()
         .map(|p| std::fs::read(p).unwrap())
-        .filter(|r| beamc_driver::compile_beams(&[r], Target::LinuxX86_64, false).is_ok())
+        .collect();
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(8)
+        .min(raws.len().max(1));
+    let mut order: Vec<usize> = (0..raws.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(raws[i].len()));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let ok: Vec<std::sync::atomic::AtomicBool> = (0..raws.len())
+        .map(|_| std::sync::atomic::AtomicBool::new(false))
+        .collect();
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            let raws = &raws;
+            let order = &order;
+            let next = &next;
+            let ok = &ok;
+            s.spawn(move || {
+                beamc_driver::pipeline::with_serial_workers(|| {
+                    while let Some(&i) = order.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        if beamc_driver::compile_beams(&[&raws[i]], Target::LinuxX86_64, false).is_ok() {
+                            ok[i].store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
+                });
+            });
+        }
+    });
+    // a closed program holds a module once: the first fixture of each name
+    let mut seen = std::collections::BTreeSet::new();
+    let raws: Vec<Vec<u8>> = raws
+        .into_iter()
+        .zip(ok)
+        .filter_map(|(r, compiles)| compiles.into_inner().then_some(r))
         .filter(|r| {
             seen.insert(beamc_core::beam::decode_module(r).expect("a fixture that compiles").name)
         })
@@ -200,7 +231,7 @@ fn beamrt_decodes_every_written_stream_as_the_core_decoder_does() {
             .into_iter()
             .map(|target| {
                 let refs = &refs;
-                s.spawn(move || {
+                s.spawn(move || beamc_driver::pipeline::with_serial_workers(|| {
                     let mut p = beamc_driver::compile_beams(refs, target, false).expect("build");
                     let x = beamc_driver::entry_xentry_symbol(&p, "e2e_f2", "main", 0).expect("entry");
                     beamc_driver::append_entry_glue(&mut p, &x, 0).expect("glue");
@@ -218,7 +249,7 @@ fn beamrt_decodes_every_written_stream_as_the_core_decoder_does() {
                     // hardly any (a changed header, say), must not pass
                     assert!(types.values().sum::<usize>() >= 4, "{target:?}: too few streams found: {types:?}");
                     format!("{header}\n{summary}")
-                })
+                }))
             })
             .collect();
         handles.into_iter().map(|h| h.join().expect("target check thread")).collect()

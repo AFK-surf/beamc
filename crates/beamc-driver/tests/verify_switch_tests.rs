@@ -148,7 +148,7 @@ fn validator_on_and_off_produce_identical_objects() {
                 let in_tables = &in_tables;
                 let in_liveness = &in_liveness;
                 let planted = &planted;
-                workers.push(scope.spawn(move || {
+                workers.push(scope.spawn(move || beamc_driver::pipeline::with_serial_workers(|| {
                     let mut out = Vec::new();
                     while let Some(&k) = order.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                         let (i, target) = jobs[k];
@@ -220,7 +220,7 @@ fn validator_on_and_off_produce_identical_objects() {
                         out.push((k, (r, tables, liveness)));
                     }
                     out
-                }));
+                })));
             }
             for w in workers {
                 for (k, r) in w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)) {

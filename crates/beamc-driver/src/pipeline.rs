@@ -171,8 +171,17 @@ impl Timings {
 // Parallel helpers.
 // ---------------------------------------------------------------------------------------------
 
+/// Run `f` with worker-pool fan-out disabled on the current thread (see
+/// `beamc_oracle::parallel::with_serial`).
+pub fn with_serial_workers<R>(f: impl FnOnce() -> R) -> R {
+    beamc_oracle::parallel::with_serial(f)
+}
+
 /// Worker threads (`BEAMC_THREADS` overrides; default: all cores, cached via `OnceLock`).
 pub fn worker_threads() -> usize {
+    if beamc_oracle::parallel::is_serial() {
+        return 1;
+    }
     if let Some(n) = std::env::var("BEAMC_THREADS")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())

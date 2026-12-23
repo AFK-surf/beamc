@@ -12,10 +12,34 @@ use beamc_core::Target;
 
 use crate::regalloc;
 
+thread_local! {
+    static SERIAL_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether the current thread has disabled pool fan-out via [`with_serial`].
+pub fn is_serial() -> bool {
+    SERIAL_DEPTH.with(|d| d.get()) > 0
+}
+
+/// Run `f` with this thread's parallel fan-out disabled so callers that already parallelize
+/// across modules or targets do not oversubscribe the shared pool or spawn scoped fallback
+/// threads. Restores the previous depth even if `f` panics.
+pub fn with_serial<R>(f: impl FnOnce() -> R) -> R {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SERIAL_DEPTH.with(|d| d.set(d.get() - 1));
+        }
+    }
+    SERIAL_DEPTH.with(|d| d.set(d.get() + 1));
+    let _reset = Reset;
+    f()
+}
+
 /// Workers chosen for this program: at most one per core, but never more than the number
 /// of functions (tiny programs waste nothing on thread setup).
 fn worker_count(n_funcs: usize) -> usize {
-    if n_funcs <= 1 {
+    if n_funcs <= 1 || is_serial() {
         return 1;
     }
     let cores = std::thread::available_parallelism()
@@ -28,6 +52,9 @@ fn worker_count(n_funcs: usize) -> usize {
 /// Worker threads for the planner's per-function analyses (`BEAMC_THREADS` overrides, as
 /// in the driver; default: all cores).
 pub fn threads() -> usize {
+    if is_serial() {
+        return 1;
+    }
     if let Some(n) = std::env::var("BEAMC_THREADS")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
@@ -318,5 +345,23 @@ mod pool_tests {
         assert!(r.is_err());
         // The pool still works afterwards.
         assert_eq!(par_map_n(1000, |i| i).len(), 1000);
+    }
+
+    #[test]
+    fn with_serial_scopes_nested_and_panic() {
+        assert!(!is_serial());
+        with_serial(|| {
+            assert!(is_serial());
+            assert_eq!(threads(), 1);
+            let r = catch_unwind(AssertUnwindSafe(|| {
+                with_serial(|| {
+                    assert!(is_serial());
+                    panic!("inner");
+                });
+            }));
+            assert!(r.is_err());
+            assert!(is_serial(), "outer scope stays active after inner panic");
+        });
+        assert!(!is_serial());
     }
 }
