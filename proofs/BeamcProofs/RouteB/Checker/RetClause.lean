@@ -1,0 +1,234 @@
+import BeamcProofs.CertCheck.NoTrap
+import BeamcProofs.CertCheck.RetVals
+import BeamcProofs.RouteB.Checker.EdgeArm
+import BeamcProofs.RouteB.Checker.EndKind
+import BeamcProofs.RouteB.Checker.RetMach
+import BeamcProofs.RouteB.Checker.StepArm
+
+/-!
+# `StepW`'s `.ret` clause, assembled (WHOLE-STEP; LV)
+
+`end_here`: at a listed path's `.ret`, `.tail` or `.raise` step the walk of an accepted run is at its `End`, pushed by a
+call of the producer, with the machine at that call (`EmptyEnd.path_last`, `LastIter.last_iter`, the invariant).
+`ret_clause`: at a `.ret` step the call's op is a `Ret`, a tail resolver's call or a `Trap` (`EndKind.op_ret`). No
+accepted run comes to a `Trap` (`NoTrap.no_trap_call`). At a `Ret` the source runs silently to its `Return` and gives
+back what the return register represents (`RetVals.ret_vals`), so both sides are back in the caller, or the run ends
+(`RetMach.ret_caller`, `ret_last`). The resolver's exit is left to its own clause (`ResolverExit`): there the machine is
+at the `TailJmpInd` to `beamc_xret` and the word is `x_regs[0]`'s.
+
+Named premises: `EdgeStat` (the certificate's shape, the ABI table); `al8` (HEAP-BUMP-8); `pre` (ON-ARM); `br`
+(`BranchRun`); `rets0`, `csrs` (the producer's registers are the architecture's); `RetAbi` (the frame certificate and
+the architecture's register roles); `back`: the caller's continuation is the pending call's, and no propagation code
+follows the return.
+-/
+
+namespace BeamcProofs.RouteB.Checker.RetClause
+
+open Aeneas Aeneas.Std Result ControlFlow
+open BeamcCore.CertCheck
+open BeamcProofs.CertCheck.BarStepOnce (SegFwd)
+open BeamcProofs.CertCheck.CutChecked (EmptyPos)
+open BeamcProofs.CertCheck.CutWalk
+open BeamcProofs.CertCheck.SegprodTrace
+open BeamcProofs.CertCheck.Walk (Facts)
+open BeamcProofs.RouteB.Checker.AbsorbedOf (TableOf)
+open BeamcProofs.RouteB.Checker.BranchHopOf
+open BeamcProofs.RouteB.Checker.Callee (FrameCert RetKeeps SaveLayout)
+open BeamcProofs.RouteB.Checker.CalleeRun (CalleeRow)
+open BeamcProofs.RouteB.Checker.CutWhole
+open BeamcProofs.RouteB.Checker.EdgeArm (EdgeStat)
+open BeamcProofs.RouteB.Checker.EmptyCall (SegsOk)
+open BeamcProofs.RouteB.Checker.EmptyMoved (LeadCall)
+open BeamcProofs.RouteB.Checker.EmptySteps
+open BeamcProofs.RouteB.Checker.EndKind
+open BeamcProofs.RouteB.Checker.MacroBounds
+open BeamcProofs.RouteB.Checker.StackRun
+open BeamcProofs.RouteB.Checker.Walk (WState Iter)
+open BeamcProofs.RouteB.Checker.WalkPos (FnFacts)
+open BeamcProofs.RouteB.Checker.WalkReach (AbsorbedAt)
+open BeamcProofs.SsaSym.W (Reads)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
+open BeamcProofs.Top (InLen)
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim
+
+variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
+
+/-! ## The walk at the path's end -/
+
+/-- **The walk at the `End` of an accepted run**, and the machine at the call that pushed it. -/
+structure EndHere (P : WProg World) (g c k0 : Nat) (π : Nat → Nat) (i : Nat) (eC : Nat → BitVec 64) (pin : EntryPin)
+    (σs : State World) (σt : MachEv.State World) (kd : StepKind) (pi ci : Usize)
+    (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64) (t : List (Nat × Nat)) (y : WState)
+    (psT : certcheck_mach.path_check.P) (lits : certcheck_word.Lits) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (st : certcheck_mach.MState) (stp : U32) (e : opt_verify.seg.SegEnd) (a : SymStep)
+    (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) : Prop where
+  path : InvPath (P.X g) c π i pi ci ar0 w0 t
+  hpc : pi.val < (P.X g).cert.cut.paths.val.length
+  hs : ci.val < (P.X g).segs.val.length
+  tgt : TgtAt (P.X g) pi ci ar0 w0 i y psT lits
+  run : y.2.2.2.2 = true
+  facts : Facts y.1
+  iter : Iter (P.X g).segs.val[ci.val] (alloc.vec.Vec.deref (P.X g).cert.cut.paths.val[pi.val].g_arms) y
+    (ar, st, y.2.2.1, .End stp e, false)
+  here : t[i]? = some (y.2.2.1.step.val, 0)
+  step : (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a
+  isEnd : a.kind = .End
+  call : (P.W g).C ci y.2.2.1.step.val = some cl
+  kind : kindOfStep (P.X g).segs.val[ci.val] y.2.2.1.step.val = kd
+  body : InvBody (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs σt pi ci ar0 w0 y psT
+  none : ¬ LeftAt (P.X g) c pi ci ar0 w0 psT.bars.val.length
+
+/-- **At a `.ret`, `.tail` or `.raise` step the walk is at its path's `End`.** -/
+theorem end_here {g c k0 i : Nat} (F : FnFacts P g) (T : TableOf P g) (tr : P.TraceOk) (segs : SegsOk P g)
+    {π : Nat → Nat} {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World} {σt : MachEv.State World}
+    (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
+    (hno : LeftNone (P.X g) c π i) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
+    (hk : P.kind g p i = .ret ∨ P.kind g p i = .tail ∨ P.kind g p i = .raise) :
+    ∃ pi ci ar0 w0 t y psT lits ar st stp e a cl,
+      EndHere P g c k0 π i eC pin σs σt (P.kind g p i) pi ci ar0 w0 t y psT lits ar st stp e a cl := by
+  obtain ⟨pi, ci, ar0, w0, t, hs, hpx, n, ch, a, cl, ip, -, hlen, hn, ha, hE, hc, hkd⟩ :=
+    EmptyEnd.path_last F T tr segs hp hx (last_of_kind tr hp hk)
+  obtain ⟨hci, hA, ht, hit, hch⟩ := id ip
+  obtain ⟨hpc, hsg, y, psT, lits, ar, st, cur, stp, e, hT, hy, fa, vu, hi, rfl, hcy, -⟩ := LastIter.last_iter hA ht hlen
+  obtain ⟨rfl, rfl⟩ : n = y.2.2.1.step.val ∧ ch = 0 := by
+    rw [hn] at hcy
+    exact Prod.mk.inj (Option.some.inj hcy)
+  exact ⟨pi, ci, ar0, w0, t, y, psT, lits, ar, st, stp, e, a, cl, ip, hpc, hsg, hT, hy, fa, hi, hn, ha, hE, hc, hkd,
+    hI pi ci ar0 w0 t hci hA ht hit hch y psT lits hT fa vu hy, hno pi ci ar0 w0 t hci hA ht hit hch y psT lits hT hy⟩
+
+section Here
+variable {g c k0 i : Nat} {π : Nat → Nat} {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
+  {σt : MachEv.State World} {kd : StepKind} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
+  {t : List (Nat × Nat)} {y : WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+  {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {stp : U32} {e : opt_verify.seg.SegEnd}
+  {a : SymStep} {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+
+/-- The machine side of the position. -/
+theorem EndHere.pos (H : EndHere P g c k0 π i eC pin σs σt kd pi ci ar0 w0 t y psT lits ar st stp e a cl) :
+    TgtPc (P.X g) (P.W g) pin ci σt y := by
+  obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := H.body
+  exact h
+
+/-- **At an op that is no function call and no branch the machine is on the absorbed ops before it.** -/
+theorem absorb_here {X : CutCtx World} {W : SegCalls} {y : WState} (hT : TgtPc X W pin ci σt y)
+    {cl : Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some cl) (nf : ∀ f k, cl.op ≠ .CallFunc f k)
+    (nj : ∀ cond l, cl.op ≠ .Jcc cond l) :
+    ∃ d, Absorb W.mf W.sigs W.atoms W.p0 (σt.m.pc, d) cl.entry := by
+  obtain ⟨-, _, c0, d, -, -, hc0, ha, -⟩ := hT
+  rw [hc] at hc0
+  cases hc0
+  rcases ha with ⟨h, -⟩ | ⟨⟨-, f, k, _, _, -, hop, -⟩, -⟩ | ⟨⟨-, ⟨_, _, hop⟩, -⟩, -⟩
+  · exact ⟨d, h⟩
+  · exact (nf f k hop).elim
+  · exact (nj _ _ hop).elim
+
+end Here
+
+/-! ## The clause -/
+
+/-- **What `StepW` asks of a `.ret` step.** -/
+def RetGoal (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
+    (Stack : List (Kont World) → State World → MachEv.State World → Prop) (σs : State World) (k : Nat × Nat)
+    (ev : List (semM P mabi).Ev) (k' : Nat × Nat) : Prop :=
+  ∃ σs' evs, ((semW P mabi R).SrcPlus σs evs σs' ∨ (σs' = σs ∧ evs = [] ∧ wdepthT R k' < wdepthT R k)) ∧
+    (((wholeChecked P mabi R Stack).Exit σs' k' ∧
+        eraseInternalEvents (ev : Trace) = eraseInternalEvents (List.append evs (preOf P σs'))) ∨
+      (∃ L, (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs' k' ∧
+        eraseInternalEvents (ev : Trace) = eraseInternalEvents (List.append evs (preOf P σs'))) ∨
+      ∃ w ∈ resumes P, (wholeChecked P mabi R Stack).Contract (wc w) σs' k' ∧
+        (semW P mabi R).erase evs = (semW P mabi R).erase ev)
+
+/-- **The rows, the frame certificate and the register roles a return uses.** -/
+structure RetAbi (P : WProg World) (row : MachEv.AbiRow) : Prop where
+  row : CalleeRow row
+  lay : SaveLayout P.arch
+  fc : FrameCert P.arch P.prog
+  rk : RetKeeps P.arch
+  rs : P.arch.spReg ≠ P.arch.retReg
+  rh : P.arch.retReg ∉ P.arch.havoc
+  nr : ∀ c, (P.tbl.row c).resumes ≠ .restart
+  csrs : ∀ r ∈ P.arch.csrs, r ∈ ([3, 5, 12] : List Nat) ∧ r ≠ P.arch.retReg
+
+/-- **The walk is at a tail resolver's exit**: its `End Return` is the call's. -/
+def ResolverExit (P : WProg World) (g c k0 : Nat) (π : Nat → Nat) (i : Nat) (eC : Nat → BitVec 64) (pin : EntryPin)
+    (σs : State World) (σt : MachEv.State World) : Prop :=
+  ∃ pi ci ar0 w0 t y psT lits ar st stp e a cl,
+    EndHere P g c k0 π i eC pin σs σt .ret pi ci ar0 w0 t y psT lits ar st stp e a cl ∧ ∃ f n, cl.op = .CallFunc f n
+
+/-- A function's result types, by its caller's: at most one. -/
+theorem rets_le {ks : List (Kont World)} {g : Nat} (h : RetChain P ks g) : (P.X g).f.ret_types.val.length ≤ 1 := by
+  cases ks with
+  | nil => rw [show (P.X g).f.ret_types.val = [.Term] from h]; exact Nat.le_refl 1
+  | cons K ks =>
+    obtain ⟨⟨ds, hl, -, h2⟩, -⟩ := h
+    rw [← h2.length_eq]
+    exact hl
+
+/-- **`StepW`'s `.ret` clause** at `StackR`, but at a tail resolver's exit. -/
+theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st)
+    (hC : R.Cut = CutAt P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
+    (hz : (R.T.st 0).m.pc = 0)
+    (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
+    (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
+    (Sh : P.Shared) (tr : P.TraceOk) {row : MachEv.AbiRow} (A : RetAbi P row)
+    (prog : ∀ g, g < P.nfun → TableOf P g ∧ SegsOk P g ∧
+      ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
+    {g : Nat} (hg : g < P.nfun) (CL : CutLabels P g) (lk : (P.X g).LinkOk) (lf : (P.X g).LitFacts)
+    {sigs : BeamcProofs.SsaSym.Sigs} (S : EdgeStat (P.X g) sigs) (no : (P.W g).arF.overflow = false)
+    (rets0 : ∀ ci n (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci n = some cl →
+      ∃ r, cl.pB.ri.rets.val[0]? = some r ∧ r.val = P.arch.retReg)
+    {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') {k0 c i : Nat}
+    (stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1) (trav : R.Trav g c k0 i k) {π : Nat → Nat}
+    (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k) {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
+    (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
+      (R.T.st k.1)) (hno : LeftNone (P.X g) c π i)
+    (pre : ∀ pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
+      (P.W g).arF.nodes.val <+: y.1.nodes.val)
+    (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
+    (hk : P.kind g p i = .ret) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0) {ks : List (Kont World)}
+    (hs : Stacked P mabi (StackR P mabi R row) eC ks σs (R.T.st k.1))
+    (back : ∀ K ∈ ks.head?, K.g < P.nfun ∧ R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc ∧
+      ∀ kr, k' = (kr, 0) → R.Returns K.kc kr ∧ ¬ InProp P R.T.st kr) :
+    RetGoal P mabi R (StackR P mabi R row) σs k ev k' ∨
+      ResolverExit P g c k0 π i eC pin σs (R.T.st k.1) := by
+  have F := fn g hg
+  obtain ⟨T, segs, sf⟩ := prog g hg
+  obtain ⟨pi, ci, ar0, w0, t, y, psT, lits, ar, st, stp, e, a, cl, H⟩ := end_here F T tr segs hI hno hp hx (.inl hk)
+  rw [hk] at H
+  have en := F.ends ci H.hs
+  rcases op_ret (T.inv ci H.hs) en H.step H.isEnd H.call H.kind with hret | ⟨f, n, hf⟩ | ht
+  rotate_left
+  · exact .inr ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, H, f, n, hf⟩
+  · exact (BeamcProofs.CertCheck.CutWalk.no_trap_call R0 gcG H.path.2.1 H.tgt H.run H.body H.facts (F.ends ci) lk lf
+      S.stat cl H.call ht).elim
+  left
+  have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .Ret → False := fun h hn => hn (h.symm.trans hret)
+  have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB sf trav hop hI ep H.path H.here H.call
+    (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) fun h => by
+      rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun
+  obtain ⟨d, ab⟩ := absorb_here H.pos H.call (fun _ _ h => nop h nofun) fun _ _ h => nop h nofun
+  obtain ⟨e1, e2, -, -, -, e6⟩ := Sh g hg
+  have hfn : (R.T.st k.1).func = g := H.pos.1.trans e6
+  have rc := hs.1.2.2.2
+  rw [hfn] at rc
+  obtain ⟨σ1, tr1, vs, run, er, pk, step, safe, hv, hcsr⟩ := BeamcProofs.CertCheck.RetVals.ret_vals R0 gcG H.path.2.1
+    H.tgt H.hpc H.hs H.iter H.body H.none H.facts H.run lk lf S.stat S.lin S.heap S.ret (by rw [e1]; exact al8)
+    (T.inv ci H.hs) en no (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call hret
+    (by rw [e1]; exact rets0 _ _ _ H.call)
+    S.wf (rets_le rc) (by rw [e1]; exact A.csrs)
+  rw [e1, e2] at hv
+  rw [e1] at hcsr
+  cases ks with
+  | nil =>
+    obtain ⟨σs', evs, h1, h2⟩ := RetMach.ret_last Sh hRB h0 hz thunk hg T CL hop he (br he) hfn ab hret hs run er pk
+      step hv
+    exact ⟨σs', evs, h1, .inl h2⟩
+  | cons K ks =>
+    obtain ⟨hKg, hKt, bk⟩ := back K rfl
+    obtain ⟨TK, segsK, sfK⟩ := prog K.g hKg
+    obtain ⟨σs', evs, h1, h2⟩ := RetMach.ret_caller Sh hRB h0 hz thunk A.row A.lay A.fc A.rk A.rs A.rh A.nr tr hC hg T
+      CL hop he (br he) hfn ab hret segsK TK sfK hKt bk hs run er pk step safe hv hcsr
+    exact ⟨σs', evs, .inl h1, .inr (.inr h2)⟩
+
+end BeamcProofs.RouteB.Checker.RetClause
