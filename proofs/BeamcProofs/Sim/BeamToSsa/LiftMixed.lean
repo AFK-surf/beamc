@@ -2668,76 +2668,9 @@ theorem matched_jump_landing {runtime : Runtime World} {source : LiftGuard.Sourc
 landing of `matched_jump_landing`), after a silent target prefix (operand materialization): the
 target runs the prefix to `ready`, the test and the branch, the edge's target walks a silent
 `LandingPrefixAt` to `landing`, and the source's destination is placed there or is a pending
-label block. -/
-theorem matched_guard_landing (runtime : Runtime World) {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
-    (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
-    (s t : State World) {ready : State World} {events : Trace} {op : LiftSsaExt.Primitive}
-    {inputs : List FullSsa.Operand}
-    {terms : List FullVal} {dst failure : Nat} {yes no : FullSsa.Edge} {passes : Bool}
-    {values : List (Nat × FullVal)} {test : LiftSsaExt.Block} {landing : Frame} {count : Nat}
-    (setup : LiftBranchTrace.Prefix runtime program t ready events)
-    (beamStep : LiftGuard.sourceStep runtime source s =
-      if passes then .next [] s.advance else jump runtime s failure)
-    (testAt : program.fetch ready.frame.point = some test)
-    (testShape : LiftSsaExt.PrimitiveBlock op inputs [dst] none test)
-    (branchAt : program.fetch ready.advance.frame.point =
-      some (.reference (.control (.condBr (.param (dst + 1)) yes no))))
-    (readInputs : inputs.mapM (FullSsa.Operand.read ready.frame.regs) = some terms)
-    (eval : op.eval runtime ready.currentModule ready.process terms = .values [.bool passes] ready.process [])
-    (readEdge : (if passes then yes else no).arguments.mapM (fun (slot, operand) =>
-      (operand.read (ready.frame.regs.write dst (.bool passes))).map (slot, ·)) = some values)
-    (path : LandingPrefixAt program
-      ((ready.withRegs (values.foldl (fun rs (slot, value) => rs.write slot value)
-        (ready.frame.regs.write dst (.bool passes)))).atPc (if passes then yes else no).target).frame
-      landing count)
-    (destination : FrameSite core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
-      PendingLanding (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
-      PendingBlockLabel core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
-      PendingPieces core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing)
-    (agreement : StatesAgree core program s t) :
-    ∃ (left right : Trace) (s' t' : State World),
-      LiftGuard.sourceStep runtime source s = .next left s' ∧
-      ObservedSteps core runtime source program s t left right s' t' ∧
-      EmissionSpan (LiftSsaExt.step runtime program) t right t' ∧
-      StatesAgree core program s' t' := by
-  obtain ⟨left, right, s', t', beamRun, targetRun, observe, sourceStep, targetStep, span⟩ :=
-    guard_transfer runtime source program s ready beamStep testAt testShape branchAt readInputs eval readEdge
-  obtain ⟨targetFrame, targetStack, targetProcess⟩ := jump_state_fields runtime targetStep
-  have sourceFields :
-      s'.frame = (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame ∧
-      s'.stack = s.stack ∧ s'.process = { s.process with reds := s'.process.reds } := by
-    cases passes
-    · exact jump_state_fields runtime sourceStep
-    · subst s'
-      exact ⟨rfl, rfl, by cases s; rfl⟩
-  obtain ⟨sourceFrame, sourceStack, sourceProcess⟩ := sourceFields
-  obtain ⟨tail, finish, ran, silent, frameAt, stack, process⟩ :=
-    path.run runtime t' (by rw [targetFrame]; rfl)
-  refine ⟨left, events ++ (right ++ tail), s', finish, beamRun,
-    .ordinary ?_ (setup.steps.append (targetRun.append (steps_of_segment ran))) ?_,
-    .before setup.steps setup.silent (span.after (steps_of_segment ran) silent), ⟨?_, ?_, ?_⟩⟩
-  · simpa only [List.append_nil] using Steps.next beamRun (.refl _)
-  · rw [eraseInternalEvents_append, setup.silent, List.nil_append, eraseInternalEvents_append, silent,
-      List.append_nil]
-    exact observe
-  · rw [sourceFrame, frameAt]
-    exact destination
-  · have stackEq : finish.stack = t.stack := by
-      rw [stack, targetStack]
-      exact setup.stack
-    rw [sourceStack, stackEq]
-    exact agreement.saved
-  · have readyProcess : ({ ready.process with reds := 0 } : Process World) = { t.process with reds := 0 } := by
-      rw [setup.process]
-    rw [targetProcess] at process
-    rw [sourceProcess, process]
-    exact agreement.process.trans readyProcess.symm
-
-/-- **`matched_guard_landing` for a test that updates the process** (`=:=`'s `bsMatchBits`, which
-advances the match context when it holds). The same landing as `matched_guard_landing`; the only
-differences are the processes: the source advances on `sourceProcess` and the target's test returns
-`targetProcess`, which agree up to `reds` (the passing test's new match context on both sides; a
-failing test keeps the process). The saved frames are taken as given. -/
+label block. The test may update the process (`bsMatchBits` advances the match context when it
+holds): the source advances on `sourceProcess` and the target's test returns `targetProcess`, which
+agree up to `reds`; a failing test keeps the source's process. The saved frames are taken as given. -/
 theorem matched_guard_landing_process (runtime : Runtime World) {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
     (s t : State World) {ready : State World} {events : Trace} {op : LiftSsaExt.Primitive}
@@ -4689,11 +4622,12 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       FrameSite core (s.advance.withRegs sourceRegs).frame (ready.advance.withRegs targetRegs).frame →
       LocalStepSite runtime source program s t site
   /-- One primitive that fails to its fail label: the source jumps to `pc`, the target to its fail
-  block (the lifter's trampoline), then follows a landing path to the label's block. -/
+  block (the lifter's trampoline), then follows a landing path to the label's block. The two sides may
+  read different operand values, as in `fallibleValues`. -/
   | fallibleJump {op : Prim} {src : List FullBeam.Src} {dsts : List Nat} {pc : Nat}
       {ready : State World} {events : Trace} {top : LiftSsaExt.Primitive} {body : LiftSsaExt.Block}
       {operands : List FullSsa.Operand} {writes : List Nat}
-      {label : Nat} {args : List FullVal} {exc exc' : Exception} {left right : Trace}
+      {label : Nat} {args inputs : List FullVal} {exc exc' : Exception} {left right : Trace}
       {beamProcess ssaProcess : Process World} {landing : Frame} {count : Nat} :
       source.fetch s.frame.point = some (.reference (.exec op src dsts (some pc))) →
       src.mapM (FullBeam.Src.read s.frame.regs) = some args →
@@ -4701,8 +4635,8 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       LiftBranchTrace.Prefix runtime program t ready events →
       program.fetch ready.frame.point = some body →
       LiftSsaExt.PrimitiveBlock top operands writes (some label) body →
-      operands.mapM (FullSsa.Operand.read ready.frame.regs) = some args →
-      top.eval runtime ready.currentModule ready.process args = .failed exc' ssaProcess right →
+      operands.mapM (FullSsa.Operand.read ready.frame.regs) = some inputs →
+      top.eval runtime ready.currentModule ready.process inputs = .failed exc' ssaProcess right →
       eraseInternalEvents left = eraseInternalEvents right →
       { beamProcess with reds := 0 } = { ssaProcess with reds := 0 } →
       LandingPrefixAt program (ready.atPc label).frame landing count →
@@ -4769,19 +4703,23 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
   followed by a landing path, as `jumpToLabel`): the target first materializes the operands
   (`Prefix`), the arm's edge target runs a silent `LandingPrefixAt` to `landing`, where the
   source's destination (the next instruction or the fail label) is placed or is a pending label
-  block. A test whose fail label opens a label block (`is_map`, `is_eq_exact`, …) takes this
+  block. A test that updates the process when it holds (`bsMatchBits`) advances on `sourceProcess` and
+  returns `targetProcess`; the last premise carries the agreement of the processes over the test. A test
+  whose fail label opens a label block (`is_map`, `is_eq_exact`, …) takes this
   form. -/
   | guardToLabel {ready : State World} {events : Trace} {op : LiftSsaExt.Primitive}
       {inputs : List FullSsa.Operand} {terms : List FullVal}
       {dst failure : Nat} {yes no : FullSsa.Edge} {passes : Bool} {test : LiftSsaExt.Block}
-      {values : List (Nat × FullVal)} {landing : Frame} {count : Nat} :
+      {values : List (Nat × FullVal)} {landing : Frame} {count : Nat}
+      {sourceProcess targetProcess : Process World} :
       LiftBranchTrace.Prefix runtime program t ready events →
-      LiftGuard.sourceStep runtime source s = (if passes then .next [] s.advance else FullMachine.jump runtime s failure) →
+      LiftGuard.sourceStep runtime source s = (if passes then .next [] { s.advance with process := sourceProcess }
+        else FullMachine.jump runtime s failure) →
       program.fetch ready.frame.point = some test →
       LiftSsaExt.PrimitiveBlock op inputs [dst] none test →
       program.fetch ready.advance.frame.point = some (.reference (.control (.condBr (.param (dst + 1)) yes no))) →
       inputs.mapM (FullSsa.Operand.read ready.frame.regs) = some terms →
-      op.eval runtime ready.currentModule ready.process terms = .values [.bool passes] ready.process [] →
+      op.eval runtime ready.currentModule ready.process terms = .values [.bool passes] targetProcess [] →
       (if passes then yes else no).arguments.mapM (fun (slot, operand) =>
         (operand.read (ready.frame.regs.write dst (.bool passes))).map (slot, ·)) = some values →
       LandingPrefixAt program ((ready.withRegs (values.foldl (fun rs (slot, value) => rs.write slot value)
@@ -4789,6 +4727,9 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
         landing count →
       (FrameSite core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
         PendingBlockLabel core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing) →
+      (({ s.process with reds := 0 } : Process World) = { t.process with reds := 0 } →
+        ({ (if passes then sourceProcess else s.process) with reds := 0 } : Process World) =
+          { targetProcess with reds := 0 }) →
       LocalStepSite runtime source program s t site
   /-- **`init_yregs` (172, F-A).** The source fills the listed Y registers with `[]` in one step
   (`nilFill`); the target runs the lifter's `ConstNil` rows, a silent prefix, to the next
@@ -5064,7 +5005,7 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     change List.Forall₂ _ s.stack ready.stack
     rw [setup.stack]
     exact agreement.saved
-  | @fallibleJump op src dsts pc ready events top body operands writes label args exc exc' left right
+  | @fallibleJump op src dsts pc ready events top body operands writes label args inputs exc exc' left right
       beamProcess ssaProcess landing count sourceAt sourceRead sourceEval setup targetAt shape targetRead
       targetEval observe processes path destination =>
     obtain ⟨beamTrace, beamNext, beamJump, beamSilent, beamFrame, beamStack, beamProcessEq⟩ :=
@@ -5189,10 +5130,11 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     · exact ⟨[], _, .ordinary sourceRan setup.steps setup.silent.symm, .erased ⟨⟨_, sourceAt⟩, rfl⟩,
         agrees, trivial⟩
     · exact ⟨events, ready, .ordinary sourceRan setup.steps setup.silent.symm, .emitted span, agrees, trivial⟩
-  | guardToLabel setup beamStep testAt testShape branchAt readInputs eval readEdge path destination =>
+  | guardToLabel setup beamStep testAt testShape branchAt readInputs eval readEdge path destination processes =>
     obtain ⟨_, raw, _, next, ran, observed, span, agrees⟩ :=
-      matched_guard_landing runtime source program s t setup beamStep testAt testShape branchAt readInputs
-        eval readEdge path (destination.elim .inl (fun label => .inr (.inr (.inl label)))) agreement
+      matched_guard_landing_process runtime source program s t setup beamStep testAt testShape branchAt readInputs
+        eval readEdge path (destination.elim .inl (fun label => .inr (.inr (.inl label)))) agreement.saved
+        (processes agreement.process)
     rw [ran] at step
     cases step
     exact ⟨raw, next, observed, .emitted span, agrees, trivial⟩

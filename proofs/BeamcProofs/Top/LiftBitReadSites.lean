@@ -360,7 +360,11 @@ theorem skip_utf_decoded
     (LiftEmissionGrowth.grows_of_keeps fun _ held => (LiftEmissionGrowth.Worker.read _ _ _ _ held _ readRun).2.1)
     (congrArg (fun x => x.2.2.1) (LiftBoundsFields.Worker.read _ _ _ _ _ readRun))
     (LiftEmissionEffects.Worker.read _ _ _ _ _ readRun)
-    body lower_skip_utf_label failPc fetched srcsRead
+    (top := .reference _) body
+    (fun dsts new row rowBody found empty plain lowered => by
+      obtain rfl := lower_skip_utf_label dsts new row rowBody found empty plain lowered
+      exact .reference _ _ _ _)
+    failPc fetched srcsRead (fun _ => rfl)
     (fun q same => LiftBitReadPrims.utf_agree runtime _ _ true x same)
     (context_reads setting site linked readRun inRange (src_of_register msDec) value)
     (nextOf rfl) process (LiftRecordFamily.not_malformed_of_step_at fetched srcsRead moves)
