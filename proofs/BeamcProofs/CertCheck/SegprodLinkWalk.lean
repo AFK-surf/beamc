@@ -2973,7 +2973,7 @@ theorem entry_cut_label {co : alloc.vec.Vec U32} {b : Bool}
   have eop : op = .Label l := by rw [eo, ← e0]; rfl
   subst eop
   have hv : (UScalar.cast .Usize l : Usize).val = l.val :=
-    UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    BeamcProofs.Ssa.cast_usize l
   simp only [lift, bind_ok] at h
   split at h
   · obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h

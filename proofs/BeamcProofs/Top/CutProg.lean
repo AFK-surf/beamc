@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.CsrSiteMach
 import BeamcProofs.RouteB.Checker.CalleeFrameCut
 import BeamcProofs.Top.CodeStaticCut
 import BeamcProofs.Top.CutFnStat
@@ -258,8 +259,10 @@ theorem frameCert_of (st : ProgStruct low mach') {E : CutEnv World} (L : LinkedX
 theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
       ok (k, opt_verify.VALID)) {E : CutEnv World} (L : LinkedX86 E mach') (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) (pos : 0 < mach'.functions.val.length)
-    (small : ∀ g lf, low.functions.val[g]? = some lf → (alloc.vec.Vec.len lf.ssa.blocks).val + 1 < 2 ^ 32)
-    (smallL : ∀ g mf, mach'.functions.val[g]? = some mf → mf.num_labels.val + 1 < 2 ^ 32) :
+    (small : ∀ (g : Nat) (lf : BeamcCore.Mach.lower_rt.LowFunction), low.functions.val[g]? = some lf →
+      (alloc.vec.Vec.len lf.ssa.blocks).val + 1 < 2 ^ 32)
+    (smallL : ∀ (g : Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction), mach'.functions.val[g]? = some mf →
+      mf.num_labels.val + 1 < 2 ^ 32) :
     ∃ (sigs : Slice (U32 × U32)) (D : Nat → CutFnData) (W : Nat → SegCalls),
       BeamcProofs.RouteB.E2.SigsOf low.functions.val sigs.val ∧ ProgData low mach' certs sigs E p t D W := by
   obtain ⟨sigs, hsigs, hall⟩ := accepts_of_checkProgramCut h
@@ -354,7 +357,6 @@ theorem callee_row {f : BeamcCore.Opt.ssa.FuncId} {cf : BeamcCore.Opt.ssa.SsaFun
   have h : callee p f = some (cf, pc) := h
   unfold callee at h
   obtain ⟨g, hr, h⟩ := Option.bind_eq_some_iff.mp h
-  dsimp only at h
   split at h
   · cases h
   · obtain ⟨b, -, e⟩ := Option.bind_eq_some_iff.mp h
@@ -449,8 +451,9 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     fn := fun g hg => fnStat_of (A.acc g hg) E p t L.arch wf ids (row_of A hp hg) ha rfl rfl
       (fun q s hs => by
         show segOf _ q = s
+        have hs' : (cutCtxOf E p t g (D g)).segs.val[q.shape.startCut]? = some s := hs
         unfold segOf
-        rw [hs]
+        rw [hs']
         rfl)
       (A.calls g hg) (A.arF g hg) (A.dom g hg) (code g hg) (lab g hg).1 (lab g hg).2 (owes g hg).link
       (owes g hg).lits (owes g hg).names (owes g hg).stat (owes g hg).sendT
