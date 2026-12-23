@@ -210,6 +210,12 @@ never let one go missing:
 - On the guest side, monitor the port (`beamc_wasm_rpc` does) and treat a `DOWN` before the
   terminal frame as an error, so a host failure ends a wait whether or not the process traps
   exits.
+- The host may end a port while the guest is still sending on it. `port_command` then raises
+  only `badarg`, and the reason is the terminal frame already in the mailbox: look for it
+  before dropping the port's messages, as `beamc_wasm_ws`, `beamc_wasm_tcp` and
+  `beamc_wasm_http` do. Their sends answer `{error, {Reason, Message}}` for an ERROR,
+  `{error, {closed, Code, Reason, Clean}}` (ws) or `{error, closed}` (tcp) for a CLOSED, and
+  `badarg` or `{port_exit, Reason}` only when there was no terminal frame.
 
 ### Limits
 
@@ -353,7 +359,8 @@ eof = beamc_wasm_http:recv(Port, 5000).
 `request/4,5` returns `{ok, Status, Headers, Body}` or `{error, timeout | {Reason, Message} |
 {port_exit, Reason} | {badframe, Frame} | Reason}`; bodies above 32 KiB stream by themselves.
 For a streamed upload, open with `#{stream_body => true}` (without `body`: both is `badarg`)
-and call `send_body/3` (it waits for credit) and `finish_body/1`. `request/4,5` stops uploading
+and call `send_body/3` (it waits for credit) and `finish_body/1`; both answer `ok` when the whole
+response has come first, and `recv/2` then reads it. `request/4,5` stops uploading
 when the response comes first. Options: `port_name`, `window`, `redirect => manual`, `timeout`.
 
 The guest modules send data frames of up to 64 KiB, so they need `limits.maxFrameBytes` of at
@@ -470,7 +477,8 @@ A process that receives the connection's messages itself, as with `gen_tcp`'s ac
 process that traps exits gets it after the result that ended the connection: ignore it). It is the same frame handling as
 `recv/2`, which waits for messages and passes them to it. Calling it consumes the data and
 grants the host credit for more, so data still in the mailbox stays within the receive
-window; `send/2` in the same process takes only credit from the mailbox. Before a STARTTLS
+window; `send/2` in the same process takes only credit from the mailbox, unless the connection
+has ended: its error then ends the connection's messages too. Before a STARTTLS
 upgrade the host reads only when asked and `message/2` never asks: use `recv/2` until
 `starttls/2` has returned, or no data arrives. A connection's state is kept in the process that connected it, so
 use it there (a `gen_server` connects in `init/1`).

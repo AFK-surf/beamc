@@ -77,6 +77,7 @@ function ctlDriver() {
   const queue = [];
   const waiters = [];
   let opened;
+  let ended;
   const ctl = {
     port: undefined,
     opened: new Promise(resolve => {
@@ -90,21 +91,28 @@ function ctlDriver() {
     },
     command(_port, payload) {
       const waiter = waiters.shift();
-      if (waiter) waiter(payload);
+      if (waiter) waiter.resolve(payload);
       else queue.push(payload);
+    },
+    /** The guest is gone: whoever waits for a packet learns it now, not at the timeout. */
+    guestEnded(why) {
+      ended = new Failure(`the guest ended (${why}) without the control packet waited for`);
+      for (const waiter of waiters.splice(0)) waiter.reject(ended);
     },
     next(ms = CASE_TIMEOUT_MS) {
       if (queue.length) return Promise.resolve(queue.shift());
+      if (ended) return Promise.reject(ended);
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
-          waiters.splice(waiters.indexOf(settle), 1);
+          waiters.splice(waiters.indexOf(waiter), 1);
           reject(new Failure(`no control packet within ${ms} ms`));
         }, ms);
-        const settle = payload => {
+        const settle = how => value => {
           clearTimeout(timer);
-          resolve(payload);
+          how(value);
         };
-        waiters.push(settle);
+        const waiter = { resolve: settle(resolve), reject: settle(reject) };
+        waiters.push(waiter);
       });
     },
     async expect(expected) {
@@ -232,11 +240,16 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
     if (size === len) answers.push(answer);
     return answer;
   }, start);
-  const reactorFor = (scenario, options = {}) => createReactor(module, {
-    adapter: baseAdapter,
-    ...options,
-    env: { SCENARIO: scenario, ...options.env },
-  });
+  const reactorFor = async (scenario, options = {}) => {
+    const reactor = await createReactor(module, {
+      adapter: baseAdapter,
+      ...options,
+      env: { SCENARIO: scenario, ...options.env },
+    });
+    const ended = why => options.drivers?.forEach(driver => driver.guestEnded?.(why));
+    reactor.exited.then(status => ended(`exit status ${status}`), ended);
+    return reactor;
+  };
 
   return {
     async 'abi version check'() {
@@ -940,6 +953,51 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       const ctl = ctlDriver();
       const reactor = await reactorFor('ws-none', { drivers: [ctl, wsDriver()] });
       await ctl.expect('ws-none:ok');
+      await exitsWith(reactor, 0);
+    },
+
+    async 'a guest that dies fails the wait for its packet at once'() {
+      const ctl = ctlDriver();
+      await reactorFor('no such scenario', { drivers: [ctl] });
+      const started = Date.now();
+      const failure = await ctl.next().then(() => undefined, error => error);
+      check(/the guest ended \(exit status [1-9]/.test(failure?.message), `got ${failure}`);
+      check(Date.now() - started < CASE_TIMEOUT_MS / 2, 'the wait ran into its timeout');
+    },
+
+    async 'ws, tcp and http: a send into a port the host has ended says why it ended'() {
+      const ctl = ctlDriver();
+      const credit = new FrameWriter().u8(0x8f).u32(1 << 20).finish();
+      const kinds = {
+        ws: { first: [new FrameWriter().u8(0x81).str('').str('').finish()],
+          end: [new FrameWriter().u8(0x85).u16(4001).u8(1).rest(utf8.encode('bye')).finish()] },
+        tcp: { first: [new FrameWriter().u8(0x81).str('fake').str('').finish()], end: [Uint8Array.of(0x85)] },
+        http: { first: [],
+          end: [new FrameWriter().u8(0x81).u16(413).str('http://fake.example/').kv([]).finish(),
+            new FrameWriter().u8(0x82).rest(utf8.encode('early')).finish(), Uint8Array.of(0x83)] },
+      };
+      const drivers = [ctl];
+      for (const [kind, { first, end }] of Object.entries(kinds)) {
+        for (const granted of [true, false]) {
+          const lasts = { error: [errorFrame('enomem', 'why')], end, exit: [] };
+          for (const [how, last] of Object.entries(lasts)) {
+            drivers.push({
+              names: [`test:${kind}-${how}-${granted ? 'credit' : 'none'}`],
+              dataOps: [],
+              open() {},
+              // The answer, credit, the last frames and the exit, all before the guest runs on.
+              command(port) {
+                for (const frame of [...(granted ? [credit] : []), ...first, ...last]) port.deliver(frame);
+                port.exit(how === 'exit' ? 'eio' : 'normal');
+              },
+            });
+          }
+        }
+      }
+      const reactor = await reactorFor('ended', { drivers });
+      await ctl.expect('ended:credit');
+      await ctl.expect('ended:none');
+      await ctl.expect('ended:ok');
       await exitsWith(reactor, 0);
     },
 

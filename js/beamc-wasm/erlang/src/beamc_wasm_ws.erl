@@ -92,7 +92,9 @@ protocol(Port) ->
         Protocol -> Protocol
     end.
 
-%% Sends a message within the host's credit, waiting for credit as needed.
+%% Sends a message within the host's credit, waiting for credit as needed. A connection that
+%% has ended is an error that says how: {error, {closed, Code, Reason, Clean}}, or the host's
+%% {error, {Reason, Message}}.
 -spec send(port(), message()) -> ok | timeout | {error, term()}.
 send(Port, Message) ->
     send(Port, Message, infinity).
@@ -107,7 +109,7 @@ send_pieces(Port, Last, Data, Deadline) ->
     case Size =:= 0 of
         true ->
             %% An empty message is a frame too: it costs 1 of credit.
-            case beamc_wasm_port:await_credit(Port, beamc_wasm_port:remaining(Deadline)) of
+            case await_credit(Port, Deadline) of
                 {ok, _} ->
                     0 = beamc_wasm_port:take_credit(Port, 0),
                     command(Port, <<Last>>);
@@ -115,7 +117,7 @@ send_pieces(Port, Last, Data, Deadline) ->
                     Other
             end;
         false ->
-            case beamc_wasm_port:await_credit(Port, beamc_wasm_port:remaining(Deadline)) of
+            case await_credit(Port, Deadline) of
                 {ok, _} ->
                     N = beamc_wasm_port:take_credit(Port, min(?CHUNK, Size)),
                     <<Piece:N/binary, Rest/binary>> = Data,
@@ -133,7 +135,19 @@ send_pieces(Port, Last, Data, Deadline) ->
 command(Port, Frame) ->
     case beamc_wasm_port:command(Port, Frame) of
         ok -> ok;
-        {error, Reason} -> finish(Port, {error, Reason})
+        Error -> ended(Port, Error)
+    end.
+
+await_credit(Port, Deadline) ->
+    beamc_wasm_port:await_credit(Port, beamc_wasm_port:remaining(Deadline), fun(Error) -> ended(Port, Error) end).
+
+%% The host has ended the port: the answer is how the connection ended, if it said so.
+ended(Port, Error) ->
+    receive
+        {Port, {data, <<?CLOSED, Code:16, Clean, Reason/binary>>}} ->
+            finish(Port, {error, {closed, Code, Reason, Clean =:= 1}})
+    after 0 ->
+        finish(Port, beamc_wasm_port:ended(Port, Error))
     end.
 
 %% The next message, or how the connection ended. Reading grants the host credit for more.
