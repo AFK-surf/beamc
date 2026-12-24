@@ -3,8 +3,10 @@ import BeamcProofs.Top.LiftTypedRun
 /-! # The source machine keeps its registers typed
 
 `typed_reachable`: from a clean entry at an exported function, every state the folded source reaches holds
-registers of the analysed types (`LiftTypedRun.Held`), in the running frame and in every saved caller. One premise
-is left, `MarkedReturns`: a BIF call that the analysis marks returns on operands of the analysed type. -/
+registers of the analysed types (`LiftTypedRun.Held`), in the running frame and in every saved caller. Two premises
+are left, and `LiftMarkedBif.typed_of_shape` proves both: `Fits` (the program is plain bytecode and its functions
+have good ranges) and `MarkedReturns` (a BIF call that the analysis marks returns on operands of the analysed type).
+-/
 
 set_option maxHeartbeats 3000000
 
@@ -273,7 +275,8 @@ end
 /-! ## One instruction -/
 
 /-- **A marked BIF call returns.** Where the analysis marks a call as one that cannot fail, it does not fail on
-operands whose marked register has the recorded type. -/
+operands whose marked register has the recorded type. It rests on the specification of these BIFs: an operand that is
+no term (`oversized`) makes the call stuck, not failed. `LiftMarkedBif.marked_returns` proves it. -/
 def MarkedReturns (runtime : Runtime World) (real : RealLift program) : Prop :=
   ∀ (point : Point) (P : Place) (F : Analyses) (u : Usize) (e e0 : GuardEffect) (r : U32) (ty : U16) (prim : Prim)
     (srcs : List FullBeam.Src) (dsts : List Nat) (fail : Option Nat),
