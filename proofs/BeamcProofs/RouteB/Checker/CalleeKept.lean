@@ -159,7 +159,7 @@ theorem entry_back (hc : row.collects = true) (noW : ∀ m, row.writtenSlots m =
       exact ent.root i r v hi (regRoot_csr c hx) hx hl hv
   · obtain ⟨g', g3, gw⟩ := cb.move hc
     refine ⟨g', g3, fun i x hi hx hv => ?_⟩
-    have mem := lvlLoc_mem_machRoots (abi := abi) (k := t.m.pc + 1) (liveX := row.liveX t.m)
+    have mem := lvlLoc_mem_machRoots (arch := arch) (abi := abi) (k := t.m.pc + 1) (liveX := row.liveX t.m)
       (written := row.ctxWrites) h.frames hi hx
     replace hv : CutWhole.entryWord eC t (lvlLoc arch prog s 0 i x) &&& 3#64 = 3#64 ∨
       ∃ v, FullRepr (heapView arch prog t) (CutWhole.entryWord eC t (lvlLoc arch prog s 0 i x)) v := hv
