@@ -51,7 +51,7 @@ literal address in it is one of `S`, the literals the image has an address for (
 def EndFacts (f : BeamcCore.Opt.ssa.SsaFunction) (S : Nat → Prop) (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
   BeamcProofs.CertCheck.Walk.Facts a ∧ a.nodes.val.length + 4 < 4294967295 ∧
     BeamcProofs.SsaSym.TypedOps f (absArena a) ∧ BeamcProofs.CertCheck.Walk.ValUniq a ∧
-    BeamcProofs.RouteB.Cut.Wexpand.LitsIn S a
+    BeamcProofs.RouteB.Cut.Word.LitsIn S a
 
 /-- **Certificate path `pi` starts at cut `ci`** (rule 4: `path_of_cut`, the cut `find_cut` gives for its block).
 `path` itself takes `ci` as given; `check_mach` runs it at this one only, so a path has one cut and its run's
@@ -357,7 +357,7 @@ def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
       ok (.Exit (.Return rs), arS, psS, w') ∧ rs.val = [r] ∧
     psS.next_pair.val = psT.bars.val.length ∧ psS.next_pair.val = psS.bars.val.length ∧
     0 < psT.bars.val.length ∧
-    BeamcProofs.RouteB.Cut.Word.ArOK arS ∧ arS0.nodes.val <+: arS.nodes.val ∧
+    BeamcProofs.RouteB.Cut.Word.ArOK X.linked arS ∧ arS0.nodes.val <+: arS.nodes.val ∧
     BeamcProofs.SsaSym.Ext.Log psS = BeamcProofs.SsaSym.Ext.Log psS0 ∧
     BeamcProofs.SsaSym.TypedOps X.f (absArena arS) ∧
     (∃ k, arS.nodes.val[r.val]? = some (.Fresh k)) ∧ (AliveNode psT ep r → rv r v) ∧ SrcGone X σs v ∧

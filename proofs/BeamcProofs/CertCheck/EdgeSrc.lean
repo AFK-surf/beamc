@@ -451,7 +451,7 @@ structure SrcAtEdge (X : CutCtx World) (vn : Nat → Option (BeamcCore.Opt.ssa.V
   run : ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1
   er : eraseInternalEvents tr = []
   pk : ProcKeep σs σ1
-  fin : ArOK arE
+  fin : ArOK X.linked arE
   md : σ1.currentModule = X.m
   pc : σ1.frame.point.pc = blockPc X.f X.base t.val
   safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1
@@ -524,7 +524,7 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   · exact absurd hleft (srcPart_noLeft nl hs)
   have S := stat Es envT hlit hnames
   obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi ar0 w0)
-    (Vw := ViewFacts X.f Zn npin y.1 y.2.1) rfl al (List.prefix_refl _) hlit
+    (Vw := ViewFacts X.f Zn npin y.1 y.2.1) rfl al (List.prefix_refl _) hlit hnames
   have finE := fin_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
   have bdE : (absArena arE).length < NONE := by have := finE.2.1; omega
   have frS := src_sync_fr sy hwalk nb

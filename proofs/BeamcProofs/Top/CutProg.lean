@@ -20,8 +20,8 @@ producer's. `progStat_of` proves `ProgStat` of it, from:
 
 Named premises, by owner: `LinkedX86` (the linked program is the selected one, `Top/MachEvInst.lean` `InstanceOf`);
 `FnOwes`, per function: `typed` (SRC-TYPED), `ver` / `fits` (the optimizer's checks), `link` / `lits` / `stat` (the
-linked program's facts, and in `stat` rule 9's soundness, `SrcStatics.just`: DECIDE-SOUND, false as stated until `Ok`
-constrains `ps.decided`), `sendT` (SEND-TYPE); `exports` (EXPORTS-NOT-BUILTIN);
+linked program's facts, and in `stat` rule 9's soundness, `SrcStatics.just`: DECIDE-SOUND), `sendT` (SEND-TYPE);
+`exports` (EXPORTS-NOT-BUILTIN);
 `hp` (the program is the lowered `ssa`), `ids`
 (`FunctionIds`) and `wf` (`check_program`), of the source program; `pos` of `exists_data` (the program has a function);
 `hr : CalleeRow row`, of the summary row the caller names. `RunData` (`ulens`, `cm`, `ma`, `pw`) is any: the theorem

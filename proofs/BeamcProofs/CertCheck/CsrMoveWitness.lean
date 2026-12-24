@@ -279,7 +279,7 @@ theorem before {Zn : BeamcProofs.CertCheck.Region.Zones}
       have hw : (wArena ar)[y]? = some w := by
         rw [← BeamcProofs.CertCheck.Extend.old_at preT (by rw [w_ar]; exact h6)]; exact h
       simp [noVal hw] at hv
-  · intro i k a b e n x M h
+  · intro i k a b e n x h
     rcases w_cases h with ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ <;> cases e
 
 theorem home_sp : ∀ r a, (r, a) ∈ (st 0#u32).csr_homes.val → SpTerm (wArena ar) a.val := by
