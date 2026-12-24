@@ -799,7 +799,7 @@ theorem entry_stub {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core
   have hfk : (R.T.st k).func = (P.X g).func := A.func.trans eF.symm
   rcases branch_cases F.table A hin B.goes with ⟨⟨q, moved⟩, -⟩ | ⟨-, nl, lt, pl, hpl, at'⟩
   · rw [moved]
-    refine entryCsr_congr (fun r hr => homes r hr) ?_ ent
+    refine entryCsr_congr (fun r hr => homes r hr) S.ret.fc ?_ (fun _ _ => .of_mem rfl) ent
     exact viewLe_refl _
   obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
   rw [x86] at htbl
@@ -818,7 +818,7 @@ theorem entry_stub {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core
       rw [A.func]
       exact hcal) (by rw [htbl]; rfl) sat homes (fun _ => reg hn) stack ent
     rw [moved]
-    refine entryCsr_congr (fun _ _ => rfl) ?_ e
+    refine entryCsr_congr (fun _ _ => rfl) S.ret.fc ?_ (fun _ _ => .of_mem rfl) e
     exact viewLe_refl _
   · obtain ⟨frame0, i0, scE, K, sa, b, cop, mF, Sc, Ps⟩ := passed T hfk B.stub
     obtain ⟨rr, split, -⟩ := B.roots
@@ -849,8 +849,36 @@ theorem entry_stub {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core
         rcases hs' with rfl | rfl <;> rfl
       · -- a collecting stub has a row
         exact absurd (Sc.sp.symm.trans e) (B.row hc).1
+    -- no op before the call writes a slot root of the pending caller
+    have inner : ∀ j, j ≤ K → ∀ kt ∈ ks.head?,
+        Callee.SameRoots P.arch P.prog kt.call (R.T.st k) (R.T.st (i + 1 + j)) := by
+      intro j
+      induction j with
+      | zero =>
+        intro _ kt _
+        show Callee.SameRoots P.arch P.prog kt.call (R.T.st k) (R.T.st (i + 1))
+        rw [at']
+        exact .of_mem rfl
+      | succ j ih =>
+        intro hj kt hkt
+        refine (ih (by omega) kt hkt).trans ?_
+        obtain ⟨site, top⟩ := top_of_stack stack kt hkt
+        refine r.slots (i + 1 + j) (hin.le (by omega))
+          (stays i sb A.ge ⟨_, A.moved⟩ (i + 1 + j) ⟨by omega, A.stub, fun m a b => A.first m a (by omega)⟩
+            (hin.le (by omega))) (fun cal hcal => ?_) kt.call site
+          (callers_inside r A hin stays at' j (by omega) _ site top)
+        exfalso
+        obtain ⟨fj, fr, op, hop, hpo⟩ := Ps.quiet j (by omega)
+        have fj : (R.T.st (i + 1 + j)).func = g :=
+          (fj.trans (congrArg MachEv.State.func T.start)).trans A.func
+        have hop' : P.prog.opAt g (R.T.st (i + 1 + j)).m.pc = some op := by
+          simp only [MachEv.Prog.opAt, F.table.code, Option.bind_eq_bind, Option.bind_some]
+          exact hop
+        rw [fj] at hcal
+        simp only [MachEv.AbiTable.calleeAt, hop'] at hcal
+        rcases hpo with ⟨_, rfl⟩ | ⟨_, _, rfl, -⟩ | ⟨_, _, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> simp at hcal
     have e0 : EntryCsr P abiReal eC ks (R.T.st (i + 1 + K)) := by
-      refine entryCsr_congr (fun _ _ => rfl) ?_ ent
+      refine entryCsr_congr (fun _ _ => rfl) S.ret.fc ?_ (inner K (Nat.le_refl K)) ent
       have v0' : MachEv.heapView P.arch P.prog (R.T.st (i + 1 + K)) = MachEv.heapView P.arch P.prog (R.T.st k) := v0
       rw [v0']
       exact viewLe_refl _
@@ -858,7 +886,8 @@ theorem entry_stub {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core
       (fun r hr => ((hom r hr).1.trans (homes r hr))) (fun h => by rw [col] at h; cases h)
       (fun kt hkt => ⟨(top_of_stack stack kt hkt).1, callers_inside r A hin stays at' K (by omega) _
         (top_of_stack stack kt hkt).1 (top_of_stack stack kt hkt).2⟩) e0
-    refine entryCsr_congr (fun r hr => (hom r hr).2) ?_ e1
+    refine entryCsr_congr (fun r hr => (hom r hr).2) S.ret.fc ?_
+      (fun _ _ => .of_mem ((congrArg (fun s => s.m.mem) T.last).symm.trans Ps.postMem)) e1
     rw [v1]
     exact viewLe_refl _
 

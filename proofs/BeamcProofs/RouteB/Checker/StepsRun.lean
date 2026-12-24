@@ -13,6 +13,7 @@ The fields of `StepFacts` that hold at every position of a run whose steps are k
   is the innermost link of the frame chain (`FrInv.chain`), the limit is at or below the entry slot (`ProbeInv.entry`)
   and the guard below it (`ProbeInv.floor`); at op `0` the frame is down, so the entry slot is SP;
 * `keep_run`: a step that stays keeps the pending callers (`KeptStep.keeps_stay`, between the two positions' frames);
+* `slots_run`: one that is no collection's leaves their slot roots as they are (`KeptStep.slots_stay`);
 * `raise_run`: `StepFacts.raise` but for the producer's propagation code (RAISE-PROP-CODE);
 * `homes_run`: at a `.call` step the callee-saved registers' homes hold the entry words (`CallHomes.homes_call`).
 
@@ -23,7 +24,7 @@ namespace BeamcProofs.RouteB.Checker.StepsRun
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
-open BeamcProofs.RouteB.Checker.AheadStay (KeepsCallers StaysAt)
+open BeamcProofs.RouteB.Checker.AheadStay (KeepsCallers KeepsSlots NoMove StaysAt)
 open BeamcProofs.RouteB.Checker.CutBoot (EntryRegions entryRegions_at)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeRuns
@@ -92,8 +93,26 @@ theorem keep_run {mabi : MachEv.Abi} (real : mabi = abiReal) (b : Boot P mabi ce
     (store_run (τ := upto τ m hm) b S G cs x86 frame stub (inLen_upto m) (Nat.le_refl m) runs (so.cut hm)
       (so.before m hin) R) h q
 
-/-- **The raising row, the pending exit and the recorded trace of `RaiseSite`** at a `CallRt Raise` of a running function;
-`prop` and `callers` are the producer's (RAISE-PROP-CODE). -/
+/-- **`StepsOwe.slots`**, along a run from the boot. -/
+theorem slots_run {mabi : MachEv.Abi} (real : mabi = abiReal) (b : Boot P mabi cert s0 σ0)
+    (S : ProgStat P mabi row sigs) (G : ∀ g, g < P.nfun → MoveStat P g) (cs : CodeStatic P.prog P.tbl dep fl)
+    (x86 : P.arch = MachEv.Arch.x86) (frame : ∀ g, g < P.nfun → P.prog.frameSize g = (P.W g).mf.frame_size.val)
+    (stub : StubStore P dep σ0 s0) {τ : Traj (edgeW P mabi) s0} (so : SoFar σ0 τ) :
+    ∀ m, InLen τ.len (m + 1) → StaysAt P (τ.st m) (τ.st (m + 1)) → NoMove P (τ.st m) →
+      KeepsSlots P mabi (τ.st m) (τ.st (m + 1)) := by
+  subst real
+  intro m hin q nm
+  have hm : InLen τ.len m := hin.le (Nat.le_succ m)
+  have h : MachEvStep P.arch abiReal P.prog P.tbl P.runtime (τ.st m) (τ.ev m) (τ.st (m + 1)) := τ.step m hin
+  have runs : ∀ k, k ≤ m → ((upto τ m hm).st k).outcome = .running := fun k hk =>
+    running_of_step (τ := τ) (hin.le (Nat.succ_le_succ hk))
+  have R := hereAll b S G cs x86 frame stub so hm (runs m (Nat.le_refl m))
+  exact KeptStep.slots_stay S cs x86 R
+    (store_run (τ := upto τ m hm) b S G cs x86 frame stub (inLen_upto m) (Nat.le_refl m) runs (so.cut hm)
+      (so.before m hin) R) h q nm
+
+/-- **The raising row, the pending exit and the recorded trace of `RaiseSite`** at a `CallRt Raise` of a running
+function; `prop` and `callers` are the producer's (RAISE-PROP-CODE). -/
 theorem raise_run {mabi : MachEv.Abi} (real : mabi = abiReal) (S : ProgStat P mabi row sigs) {g : Nat}
     {s s' : MachEv.State World} {n : U32} (hf : s.func = g) (hop : P.prog.opAt g s.m.pc = some (.CallRt .Raise n))
     (quiet : s.proc.pendingExit = none)

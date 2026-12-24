@@ -110,12 +110,13 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
   have here : ∀ n, InLen τ.len n → (τ.st n).outcome = .running → RunHere P dep (τ.st n) :=
     fun n hin run => hereAll b S0 G cs x86 frame stub so hin run
   have keep := keep_run rfl b S0 G cs x86 frame stub so
+  have slots := slots_run rfl b S0 G cs x86 frame stub so
   obtain ⟨f0, _, _, _, init, -⟩ := b.boot
   have init0 : MachEv.Init P.arch abiReal P.prog f0 (τ.st 0) := by
     rw [τ.start]
     exact init
   have rs : RunStat (selfRun τ) := runStat_self R0 init.2.2.1 init.2.1 (abs_run S b τ) so.stub
-    (fun m hin => memHere_run b m hin (so.mem m hin)) so.xret keep
+    (fun m hin => memHere_run b m hin (so.mem m hin)) so.xret keep slots
   -- the static facts read none of the prophecies
   have G1 : ∀ g, g < P.nfun → MoveStat (selfProg τ) g := fun g hg =>
     ⟨(G g hg).hreg, (G g hg).chk, (G g hg).short, (G g hg).logic⟩
@@ -156,7 +157,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     exact StayRunsOf.runs_of S1 rs x86 hg (G1 g hg) (H1 g hg) (B1 g hg) (frame g hg) cs R0 (epochOpens_self R0 τ) init0
       hop trav ep hI hp hx hk hl arm (fun m hm r => here1 m (InLen.le hin' hm) r) stays (low k.1 hin run) stack
       (SS1 g hg) (hopRun_of b so.mem S0.shared hg hop (func hg hI ⟨p, hp, hx⟩))
-  refine ⟨keep, ?_, ?_⟩
+  refine ⟨keep, slots, ?_, ?_⟩
   · intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hop p hp hx arm
     obtain ⟨hin, hin'⟩ := WTrace.hop_in hop
     have stack := hs.1

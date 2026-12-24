@@ -339,8 +339,26 @@ theorem view_bif (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (st' : Stay
 include S r hg hop hs hb sT hk x86 here in
 /-- **`EntryCsr` across the comparison** (`ExitFacts.runs`): the entry words are unchanged. -/
 theorem entry_bif (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (st' : StayOp cl.op) {ks : List (Kont World)}
-    (ent : EntryCsr P abiReal eC ks (R.T.st k.1)) : EntryCsr P abiReal eC ks (R.T.st k'.1) :=
-  entryCsr_congr (fun _ _ => rfl) (view_bif S r x86 hg hop hs hb sT hk here he run st') ent
+    {σa : State World} (stack : CalleeRun.StackK P abiReal R row (CalleeRun.SiteOk P.arch abiReal P.prog)
+      (Callee.AtCall P.arch P.prog) ks σa (R.T.st k.1))
+    (ent : EntryCsr P abiReal eC ks (R.T.st k.1)) : EntryCsr P abiReal eC ks (R.T.st k'.1) := by
+  refine entryCsr_congr (fun _ _ => rfl) S.ret.fc (view_bif S r x86 hg hop hs hb sT hk here he run st')
+    (fun kt hkt => ?_) ent
+  obtain ⟨site, top⟩ := top_of_stack stack kt hkt
+  obtain ⟨kc, i', tr', -, -, -, -, -, -, sat⟩ := bif_row S r hg hop hs hb sT hk he run st'
+  have next : (P.tbl.row (.rt .BifCmp)).resumes = .next := by
+    obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
+    rw [htbl]
+    rfl
+  have hc : (P.tbl.row (.rt .BifCmp)).collects = false := by
+    obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
+    rw [htbl]
+    rfl
+  have fc := S.ret.fc
+  have top' := AheadStay.kept_move (q := cl.pos.val) top
+  rw [x86] at fc site top' sat ⊢
+  exact fun i x b hi hx hl =>
+    KeptStep.slots_row (StoreRun.tblFacts_of S) fc here.frames here.extra next hc sat site top' i x b hi hx hl
 
 include S r x86 hg G B frame hop hr hpc hs hT hb hi hte fa2 sT hk cs here in
 set_option maxHeartbeats 3000000 in

@@ -178,6 +178,15 @@ theorem post_view {s : State W} {m' : MState} {ops : List beamc_core.mach.MachOp
   · obtain ⟨k, -, e⟩ := step_jmp hop hm
     rw [e]; exact heapView_congr rfl rfl rfl
 
+/-- An op after the call writes no memory. -/
+theorem post_mem {m m' : MState} {ops : List beamc_core.mach.MachOp} {op : beamc_core.mach.MachOp}
+    (hop : ops[m.pc]? = some op) (h : PostOp p op) (hm : MachStep ops m m') : m'.mem = m.mem := by
+  rcases h with ⟨_, rfl⟩ | ⟨d, o, rfl, -⟩ | ⟨_, rfl⟩
+  · rw [step_label hop hm]; rfl
+  · rw [step_load hop hm]; rfl
+  · obtain ⟨k, -, e⟩ := step_jmp hop hm
+    rw [e]; rfl
+
 /-- An op before the call keeps the view: a save goes to this frame, apart from the young generation. -/
 theorem pre_view {s : State W} {m' : MState} {ops : List beamc_core.mach.MachOp} {op : beamc_core.mach.MachOp}
     (hpR : p.ri.heap.val = arch.heapReg)
@@ -246,6 +255,10 @@ structure Pass (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (tbl
     (st J).m.regs p.ri.ctx.val = (st (K + 1)).m.regs p.ri.ctx.val
   viewPre : heapView arch prog (st K) = heapView arch prog (st 0)
   viewPost : heapView arch prog (st J) = heapView arch prog (st (K + 1))
+  /-- The ops before the call. -/
+  quiet : ∀ j, j < K → (st j).func = (st 0).func ∧ ∃ fr op, mf.ops.val[(st j).m.pc]? = some op ∧ PreOp p fr op
+  /-- Nothing is written from the call on. -/
+  postMem : (st J).m.mem = (st (K + 1)).m.mem
 
 /-- **The run from a stub's label to its first return is a pass.** `st 0` is at the label, `l ≠ B`; where the
 stub saves a register the frame does not wrap and is apart from the young generation (`room`; a stack growth saves
@@ -356,19 +369,21 @@ theorem stub_pass (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.v
   have post : ∀ j, n1 + 2 + j ≤ J → st (n1 + 2 + j) = { st (n1 + 2) with m := (st (n1 + 2 + j)).m } ∧
       heapView arch prog (st (n1 + 2 + j)) = heapView arch prog (st (n1 + 2)) ∧
       (st (n1 + 2 + j)).m.regs p.ri.sp.val = (st (n1 + 2)).m.regs p.ri.sp.val ∧
-      (st (n1 + 2 + j)).m.regs p.ri.ctx.val = (st (n1 + 2)).m.regs p.ri.ctx.val := by
+      (st (n1 + 2 + j)).m.regs p.ri.ctx.val = (st (n1 + 2)).m.regs p.ri.ctx.val ∧
+      (st (n1 + 2 + j)).m.mem = (st (n1 + 2)).m.mem := by
     intro j
     induction j with
-    | zero => exact fun _ => ⟨rfl, rfl, rfl, rfl⟩
+    | zero => exact fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩
     | succ j ih =>
       intro hj
-      obtain ⟨i1, i2, i3, i4⟩ := ih (by omega)
+      obtain ⟨i1, i2, i3, i4, i5⟩ := ih (by omega)
       obtain ⟨op, hop, hpo, hkh⟩ := p3 (n1 + 2 + j) (by omega) (by omega) (by omega)
       obtain ⟨tr, e⟩ := hs (n1 + 2 + j) (by omega)
       obtain ⟨-, m', e', hm⟩ := stub_local (p := p) hops (hfn _ (by omega)) hop (.inr hpo) e
       have e2 : st (n1 + 2 + (j + 1)) = { st (n1 + 2 + j) with m := m' } := e'
       obtain ⟨k1, k2⟩ := post_keep (p := p) hop hpo hm
-      refine ⟨?_, ?_, by rw [e2]; exact k1.trans i3, by rw [e2]; exact k2.trans i4⟩
+      refine ⟨?_, ?_, by rw [e2]; exact k1.trans i3, by rw [e2]; exact k2.trans i4,
+        by rw [e2]; exact (post_mem (p := p) hop hpo hm).trans i5⟩
       · rw [show (st (n1 + 2 + (j + 1))).m = m' by rw [e2], e2]
         exact with_m i1
       · rw [e2, post_view (p := p) hpR hop hpo hkh hm]
@@ -402,8 +417,12 @@ theorem stub_pass (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.v
         · have hp : PreRun p mf frame (scan0 i0) (st 1).m a (st (n1 + 1)).m := (g2 (by omega)).1
           rw [pre_run_reg hr hp (g1 (by omega)).2, show (st 1).m = (st 0).m.adv from (g1 (by omega)).1]
           rfl
-      kept := q3
+      kept := ⟨q3.1, q3.2.1⟩
       viewPre := (pre _ (Nat.le_refl _)).2
-      viewPost := q2 }
+      viewPost := q2
+      quiet := fun j hj => by
+        obtain ⟨op, hop, hpo, -⟩ := p1 j (by omega) (by omega)
+        exact ⟨(hfn j (by omega)).trans hf0.symm, fr, op, hop, hpo⟩
+      postMem := q3.2.2 }
 
 end BeamcProofs.RouteB.Checker.StubPass
