@@ -3,8 +3,8 @@
 # running process (linkimage.py), every input section the link took from libbeamrt.a against the archive, and the
 # process against the file (linkrest.py), and the literal areas beamrt restored against the decoded ones
 # (linkdata.py); and the state at every entry into compiled code (xprobe.py, xcheck.py), on the three programs
-# xrun.sh has: OTP's boot, xuser.erl, xspawn.py; and C33, C34 and C35 at the runtime thunks compiled code calls
-# (aprobe.py, acheck.py), on run.sh's sfrows.erl and sfrecv.erl. The rest of the probe is x86-64's.
+# xrun.sh has: OTP's boot, xuser.erl, xspawn.py; and C1 to C5, C18, C33, C34 and C35 at the runtime thunks compiled
+# code calls (aprobe.py, acheck.py), on run.sh's sfrows.erl and sfrecv.erl. The rest of the probe is x86-64's.
 # usage: tools/machev-probe/linkrest-a64.sh   (from the repository root, on Linux AArch64; needs ld.lld, gdb, erl)
 # exit: 0 the same; 3 a difference; 2 not compared.
 set -uo pipefail
@@ -13,11 +13,13 @@ root=$(cd "$here/../.." && pwd)
 target=${CARGO_TARGET_DIR:-$root/target}
 rt_target=${MACHEV_RUNTIME_TARGET_DIR:-$target}
 out=${MACHEV_PROBE_OUT:-$target/machev-probe}/a64
-die() { echo "linkrest-a64.sh: $*"; exit 2; }
+die() { echo "linkrest-a64.sh: $*"; echo "::error title=linkrest-a64.sh::${*//$'\n'/; }"; exit 2; }
 [ "$(uname -sm)" = "Linux aarch64" ] || die "the host is $(uname -sm)"
 command -v ld.lld > /dev/null || die "no ld.lld"
 rm -rf "$out" && mkdir -p "$out/wd" "$out/ldmap"
-(cd "$root" && cargo build --release -q -p beamc-driver --bin beamc) & b1=$!
+(cd "$root" && cargo build --release -q -p beamc-driver --bin beamc -p beamc-core --lib &&
+  rustc --edition=2021 -O -C lto=thin crates/beamc-bench/src/bin/sm-dump.rs \
+    --extern beamc_core="$target/release/libbeamc_core.rlib" -o "$target/release/sm-dump") & b1=$!
 (cd "$root" && CARGO_TARGET_DIR="$rt_target" cargo build --profile runtime -q -p beamrt-static) & b2=$!
 (cd "$root" && CARGO_PROFILE_RUNTIME_DEBUG=2 CARGO_PROFILE_RUNTIME_OPT_LEVEL=0 CARGO_PROFILE_RUNTIME_LTO=off CARGO_PROFILE_RUNTIME_CODEGEN_UNITS=16 \
   cargo build --profile runtime -q -p beamrt-static --target-dir "$target/machev-dw") & b3=$!
@@ -46,6 +48,7 @@ LAYOUT_OUT="$out/layout.json" gdb -q -batch -x "$here/layout.py" "$out/dw.exe" >
 python3 "$here/test_xcheck.py" || die "test_xcheck.py failed"
 python3 "$here/test_linkrest.py" || die "test_linkrest.py failed"
 python3 "$here/test_acheck.py" || die "test_acheck.py failed"
+python3 "$here/test_frames.py" || die "test_frames.py failed"
 python3 "$here/xspawn.py" "$out/wd" && erlc -o "$out/wd" "$here/xuser.erl" "$out/wd/xspawn.erl" || die "erlc"
 for m in xuser xspawn; do
   "$target/release/beamc" --target aarch64-linux --emit exe --keep-symbols --entry $m:main/0 \
@@ -61,13 +64,30 @@ entries() { # program, xcheck.py's options for it
   python3 "$here/xcheck.py" "$out/$m.jsonl" --expect-layout --expect-heap --expect-starts --funtab "$out/$m-funtab.json" "$@" > "$out/$m-xcheck.txt" 2>&1 || rc=$?
   return $rc
 }
+aprobe() { # program, the record's name
+  APROBE_OUT="$out/$2.jsonl" APROBE_LAYOUT="$out/layout.json" APROBE_SM="$out/$1-sm.json" APROBE_DECODE_LIMIT=450000 PROBE_C18_MAX=$((1 << 28)) PROBE_C18_DEPTH=$((1 << 24)) \
+    timeout 1200 gdb -q -batch -x "$here/aprobe.py" --args "$out/$1.exe" > "$out/$2.gdb" 2>&1
+}
 thunks() { # program, acheck.py's option for it
   local m=$1; shift
   erlc -o "$out/wd" "$here/$m.erl" && "$target/release/beamc" --target aarch64-linux --emit exe --keep-symbols --entry $m:main/0 \
     --runtime "$rt_target/runtime/libbeamrt.a" -o "$out/$m.exe" "$out/wd/$m.beam" > "$out/$m.build" 2>&1 || { tail -5 "$out/$m.build"; return 2; }
   python3 "$here/globals.py" "$out/$m.exe" "$out/$m-globals.json" "$out/$m-atoms.bin" || return 2
   timeout 120 "$out/$m.exe" > "$out/$m.out" 2>&1 || { tail -c 600 "$out/$m.out"; return 2; }
-  APROBE_OUT="$out/$m.jsonl" APROBE_LAYOUT="$out/layout.json" timeout 1200 gdb -q -batch -x "$here/aprobe.py" --args "$out/$m.exe" > "$out/$m.gdb" 2>&1 || return 2
+  python3 "$here/sm-extract.py" "$out/$m.exe" "$out/$m-sm.bin" > /dev/null && "$target/release/sm-dump" "$out/$m-sm.bin" > "$out/$m-sm.json" || return 2
+  if [ "$m" = sfrows ]; then
+    # C18's negative control: one root slot of each call is not allowed, so a collection's write there must be red
+    MACHEV_PROBE_C18_DROP_ROOT=1 aprobe sfrows sfrows-drop & local dp=$!
+  fi
+  aprobe "$m" "$m" || return 2
+  if [ "$m" = sfrows ]; then
+    wait "$dp" || return 2
+    python3 "$here/acheck.py" "$out/sfrows-drop.jsonl" --atoms "$out/$m-atoms.bin" > "$out/sfrows-drop-acheck.txt" 2>&1
+    [ $? -eq 3 ] && [ "$(sed -n 's/^FAIL \(C[0-9]*\).*/\1/p' "$out/sfrows-drop-acheck.txt" | sort -u)" = C18 ] || {
+      echo "C18's negative control: a root's slot left out must turn C18 red, and nothing else"
+      cut -c1-1200 "$out/sfrows-drop-acheck.txt"; return 2; }
+    grep "^FAIL" "$out/sfrows-drop-acheck.txt" | sed 's/^FAIL/C18 negative control, red as it must be:/' | cut -c1-400
+  fi
   python3 "$here/acheck.py" "$out/$m.jsonl" --atoms "$out/$m-atoms.bin" "$@" > "$out/$m-acheck.txt" 2>&1
 }
 thunks sfrows --rows & tp1=$!
@@ -85,7 +105,8 @@ done
 for m in sfrows:$tp1 sfrecv:$tp2; do
   wait "${m#*:}"; rc=$?; m=${m%:*}
   echo "== the runtime calls of $m: status $rc"; cut -c1-1200 "$out/$m-acheck.txt"
-  case "$rc" in 0) ;; 3) estatus=3;; *) tail -5 "$out/$m.gdb"; die "the runtime calls of $m were not checked (status $rc)";; esac
+  grep "^FAIL" "$out/$m-acheck.txt" | head -5 | cut -c1-400 | sed "s/^/::error title=$m::/"
+  case "$rc" in 0) ;; 3) estatus=3;; *) tail -5 "$out/$m.gdb"; die "the runtime calls of $m were not checked (status $rc): $(grep "^not measured" "$out/$m-acheck.txt" | head -5 | cut -c1-300)";; esac
 done
 timeout 1800 python3 "$here/linkimage.py" --object-only --obj "$out/boot.o" --map "$out/boot.map" --exe "$out/boot.exe" \
   --runtime "$rt_target/runtime/libbeamrt.a" --layout "$out/layout.json" -o "$out/linkimage.json" > "$out/linkimage.txt" 2>&1 &

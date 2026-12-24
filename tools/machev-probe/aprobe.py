@@ -1,22 +1,28 @@
-"""gdb -q -batch -x aprobe.py --args <exe built with --keep-symbols>   (env APROBE_OUT, APROBE_LAYOUT)
-The runtime thunks compiled code calls, on AArch64: one JSON line per call with what C33, C34 and C35 read
-(acheck.py), at the thunk's first instruction and where the call returns. probe.py is x86-64's.
+"""gdb -q -batch -x aprobe.py --args <exe built with --keep-symbols>   (env APROBE_OUT, APROBE_LAYOUT, APROBE_SM)
+The runtime thunks compiled code calls, on AArch64: one JSON line per call with what C1 to C5, C18, C33, C34 and
+C35 read (acheck.py), at the thunk's first instruction and where the call returns. probe.py is x86-64's; the frames
+of the stack (frames.py) and the terms' values (termfp.py) are read by one code on both.
 
 At a thunk's first instruction nothing has moved yet: SP is the process's, x28 its ProcessCtx, x30 where the
 call returns, x1 and on the arguments (`compiled_thunks!`, asm_ctx.rs). A return has the same SP (a call
 pushes nothing) and its result in x0. A process has one call in flight, so a call is known by its ctx, and
-ends where it returns (x30, SP) or, unreturned, when its ctx makes another: an exit, a raise, a restart, or
-another process at the same address. ApplyMfaPacked and ApplyFun jump on to the thunk of ApplyMfa, with SP and
+ends where compiled code runs on at its x30 with its ctx or its SP: the other of the two is then C1's or C2's to
+judge. Unreturned, it ends when its ctx makes another: an exit, a raise, a restart, or another process at the same
+address (`Process.id` tells). ApplyMfaPacked and ApplyFun jump on to the thunk of ApplyMfa, with SP and
 x30 as they were: the same call, not another."""
-import collections, gdb, hashlib, json, os, struct, sys, traceback
+import collections, gdb, hashlib, json, os, re, struct, subprocess, sys, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import cmpval, mqstate  # noqa: E402  (no gdb)
+import cmpval, frames, mqstate, termfp  # noqa: E402  (no gdb)
 from acheck import thunks  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = open(os.environ["APROBE_OUT"], "w")
 LAYOUT = json.load(open(os.environ["APROBE_LAYOUT"]))
-ROWS = json.load(open(os.path.join(HERE, "rows.json")))
+ROWS = json.load(open(os.path.join(HERE, "rows-a64.json")))
+ROW = {**ROWS["rows"], **ROWS["others"]}
+COLLECTING = {c for c, row in ROW.items() if row["collects"]}
+CSRS, CTXOFF = ROWS["arch"]["csrs"], ROWS["abi"]["ctxOff"]
+REGS = ["x%d" % i for i in range(31)]
 NON_VALUE, MASK = int(ROWS["consts"]["theNonValue"], 0), (1 << 64) - 1
 LIMIT = int(os.environ.get("APROBE_LIMIT", "200000"))
 NODES, MESSAGES = 20000, 1 << 20
@@ -24,7 +30,7 @@ RECV = {"rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"}
 GOES_ON = {"thunk.applyMfaPacked", "rt.ApplyFun"}
 inf = None
 pending, waiting, returns, symbols = {}, collections.Counter(), {}, {}
-n, ended, errors = [0], collections.Counter(), []
+n, ended, errors, collections_of = [0], collections.Counter(), [], collections.Counter()
 
 
 def rd(a, k):
@@ -67,18 +73,46 @@ def where(pc):
 
 
 def snap(callee, ctx, sp, names):
+    """`ctx`: the call's own, which x28 is again at the return if C2 holds."""
     fr = gdb.selected_frame()
     pe = rd(ctx + LAYOUT["pending_exit"], LAYOUT["pending_exit_bytes"])
-    s = {"sp": sp, "x": {k: int(fr.read_register(k)) & MASK for k in names},
+    s = {"sp": sp, "pc": int(fr.pc()) & MASK, "x": {k: int(fr.read_register(k)) & MASK for k in (REGS if callee in ROW else names)},
          "stk": [rd64(ctx + LAYOUT["stack_lo"]), rd64(ctx + LAYOUT["stack_hi"])],
          "pe": pe.hex() if pe else None, "switches": rd64(ctx + LAYOUT["context_switches"])}
+    if callee in ROW:
+        s["ctx"] = rd(ctx, max(CTXOFF.values()) + 8).hex()
     if callee in RECV:
         s["mq"] = mqstate.mq_state(ctx, LAYOUT, rd, rd64, NON_VALUE, MESSAGES, fp)
     return s
 
 
+def exc_terms(s, word):
+    """C5: the exception fields of ctx, which a collection may move, as terms."""
+    ctx = bytes.fromhex(s["ctx"])
+    words = {f: struct.unpack_from("<Q", ctx, CTXOFF[f])[0] for f in ("excReason", "excTrace")}
+    return {f: {"word": w, "fp": termfp.fingerprint(w, word)} for f, w in words.items()}
+
+
+def before(e, s, sp):
+    """What the clauses on a collection read before the call: C5's terms, C18's stack, C3's roots."""
+    ctx, word = e["ctx"], termfp.term_reader()
+    walk = frames.walk_frame_chain(e["ra"], lambda off: word(sp + off), frames.PUSH, max(frames.FRAME_CAP + 1, frames.C18_DEPTH))
+    s.update(c5=exc_terms(s, word), c5_heap=frames.heap_bounds(ctx), c18=frames.c18_enter(e["id"], sp, ctx, walk))
+    if walk["frames"] is not None:
+        model = {k for r, _, _ in walk["frames"] for (kind, _, k) in r[2] if kind == 0}
+        e["roots"] = {"model": sorted(model), "real": sorted({k for k, _ in frames._csr_reg_roots_from_frames(walk["frames"])}),
+                      "complete": walk["c18_complete"]}
+    e["collections"] = collections_of[ctx]
+
+
+def after(e, s, sp):
+    s.update(c5=exc_terms(s, termfp.term_reader()), c5_heap=frames.heap_bounds(e["ctx"]), c18=frames.c18_leave(e["id"], sp),
+             c5_collected=collections_of[e["ctx"]] > e["collections"])
+
+
 def close(ctx, post, why):
     e = pending.pop(ctx)
+    frames.c18_pre.pop(e["id"], None)
     waiting[e["ra"]] -= 1
     if not waiting[e["ra"]]:
         returns[e["ra"]].enabled = False  # a grow returns into a prologue, which every later call passes
@@ -101,11 +135,26 @@ class Return(Stop):
     def at(self, ctx, sp, _):
         e = pending.get(ctx)
         if e is None or e["ra"] != self.pc:
+            # not this process's call; but one on its stack here is, and came back with another ctx (C2)
+            e = next((p for p in pending.values() if (p["ra"], p["pre"]["sp"]) == (self.pc, sp)), None)
+        if e is None:
             return
-        if e["pre"]["sp"] == sp:
-            close(ctx, snap(e["callee"], ctx, sp, ("x0",)), "returned")
-        else:
-            e.setdefault("sp_there", sp)  # compiled code runs on with the call open: acheck.py refuses the run
+        if e["id_word"] != rd64(e["ctx"] + LAYOUT["id"]):
+            return close(e["ctx"], None, "another process")
+        s = snap(e["callee"], e["ctx"], sp, ("x0", "x28"))
+        if "collections" in e:
+            after(e, s, sp)
+        close(e["ctx"], s, "returned")
+
+
+class Collection(gdb.Breakpoint):
+    """`beamrt::gc::collect_inner`, which every collection runs, on its Process: the ctx's address (`from_ctx`)."""
+    def stop(self):
+        try:
+            collections_of[int(gdb.selected_frame().read_register("x0")) & MASK] += 1
+        except Exception:
+            errors.append(traceback.format_exc())
+        return False
 
 
 class Entry(Stop):
@@ -114,12 +163,15 @@ class Entry(Stop):
         if e is not None:
             if self.callee == "rt.ApplyMfa" and e["callee"] in GOES_ON and (e["ra"], e["pre"]["sp"]) == (ra, sp):
                 return
-            close(ctx, None, "another call")
+            close(ctx, None, "another call" if e["id_word"] == rd64(ctx + LAYOUT["id"]) else "another process")
         if n[0] >= LIMIT:
             raise RuntimeError("more than %d calls" % LIMIT)
         n[0] += 1
-        pending[ctx] = {"id": n[0], "callee": self.callee, "ra": ra, "site": where(ra), "ctx": ctx,
-                        "pre": snap(self.callee, ctx, sp, ("x1", "x2"))}
+        s = snap(self.callee, ctx, sp, ("x1", "x2", "x28"))
+        e = pending[ctx] = {"id": n[0], "callee": self.callee, "ra": ra, "site": where(ra), "ctx": ctx,
+                            "id_word": rd64(ctx + LAYOUT["id"]), "pre": s}
+        if self.callee in COLLECTING:
+            before(e, s, sp)
         if ra not in returns:
             returns[ra] = Return("*%d" % ra, internal=True)
             returns[ra].pc = ra
@@ -132,6 +184,17 @@ for c in ("pagination off", "confirm off", "print thread-events off"):
 gdb.execute("handle SIGUSR1 SIGUSR2 SIGPIPE SIGALRM SIGSEGV SIGBUS nostop noprint pass")
 gdb.execute("starti")
 inf = gdb.selected_inferior()
+frames.rd, frames.rd64, frames.LAYOUT, frames.PUSH, frames.HEAP_TOP = rd, rd64, LAYOUT, ROWS["arch"]["raPush"], CTXOFF["heapTop"]
+frames.SM = {r[0]: r for r in json.load(open(os.environ["APROBE_SM"]))["rows"]}
+termfp.rd, termfp.rd64, termfp.DEC_LIMIT = rd, rd64, int(os.environ.get("APROBE_DECODE_LIMIT", "20000"))
+frames.CODE_START = int(gdb.parse_and_eval("(unsigned long)&beamc_code_start")) & MASK
+symbol = {p[2]: int(p[0], 16) for p in (l.split() for l in subprocess.run(
+    ["nm", gdb.current_progspace().filename], capture_output=True, text=True, check=True).stdout.splitlines()) if len(p) == 3}
+collectors = [a for name, a in symbol.items() if re.search(r"6beamrt2gc13collect_inner", name)]
+if not collectors:
+    raise SystemExit("aprobe: no beamrt::gc::collect_inner")  # no collection would be seen
+for a in collectors:
+    Collection("*%d" % (a - symbol["beamc_code_start"] + frames.CODE_START), internal=True)
 for symbol, callee in thunks().items():
     # the first instruction: a breakpoint by name may land after it. A symbol that is not there ends the script
     Entry("*" + symbol, internal=True).callee = callee
@@ -150,5 +213,5 @@ try:
     code = int(gdb.parse_and_eval("$_exitcode"))
 except (gdb.error, ValueError):
     code = None
-OUT.write(json.dumps({"end": n[0], "ended": ended, "exit": code, "errors": len(errors), "first": errors[:3]}) + "\n")
+OUT.write(json.dumps({"end": n[0], "ended": ended, "collections": sum(collections_of.values()), "exit": code, "errors": len(errors), "first": errors[:3]}) + "\n")
 OUT.close()

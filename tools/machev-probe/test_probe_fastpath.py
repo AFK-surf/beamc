@@ -1,4 +1,4 @@
-"""Self-contained deterministic unit tests for probe.py's fast paths (no gdb required).
+"""Self-contained deterministic unit tests for the fast paths of probe.py, termfp.py and frames.py (no gdb required).
 
 Covers:
 - `fingerprint` with cross-page objects, `_FP_SPAN_CACHE` invalidation on mutation/unmapped
@@ -17,9 +17,10 @@ import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PROBE_PATH = os.path.join(HERE, "probe.py")
-with open(PROBE_PATH, encoding="utf-8") as _f:
-    PROBE_SRC = _f.read()
+PROBE_SRC = ""
+for _name in ("termfp.py", "frames.py", "probe.py"):
+    with open(os.path.join(HERE, _name), encoding="utf-8") as _f:
+        PROBE_SRC += _f.read() + "\n"
 MASK = (1 << 64) - 1
 BASE = 0x10000
 CTX_ADDR = 0x5000000
@@ -27,13 +28,13 @@ CTX_ADDR = 0x5000000
 
 def _extract_fn(name):
     m = re.search(rf"^def {name}\(.*?(?=^\S)", PROBE_SRC, re.S | re.M)
-    assert m, f"function {name} not found in probe.py"
+    assert m, f"function {name} not found"
     return m.group(0)
 
 
 def _extract_class(name):
     m = re.search(rf"^class {name}\b.*?(?=^\S)", PROBE_SRC, re.S | re.M)
-    assert m, f"class {name} not found in probe.py"
+    assert m, f"class {name} not found"
     return m.group(0)
 
 
@@ -86,6 +87,7 @@ def _load_probe(rd, rd64):
         C18_DROP=False,
         C18_MAX=1 << 20,
         CODE_START=0,
+        PUSH=8,
         SM={},
         FRAME_CAP=4096,
         C18_DEPTH=4096,
@@ -490,7 +492,7 @@ class ProbeFastpathTest(unittest.TestCase):
             )
             s = {"regs": {"rsp": rsp, "r15": CTX_ADDR}}
             g["c18_pre"].clear()
-            got = g["c18_enter"](1, s, ra, wk)
+            got = g["c18_enter"](1, rsp, CTX_ADDR, wk)
             want, pre = _ref_c18_enter(g, 1, s, ra)
             self.assertEqual(got, want, (cap, dep, length))
             self.assertEqual(g["c18_pre"].get(1), pre, (cap, dep, length))
@@ -501,7 +503,7 @@ class ProbeFastpathTest(unittest.TestCase):
                     w64(rsp + q, rng.getrandbits(64))
                 g["C18_DROP"] = rng.random() < 0.3
                 s2 = {"regs": {"rsp": rsp + 8}}
-                self.assertEqual(g["c18_leave"](1, s2), _ref_c18_leave(rd, g["C18_DROP"], pre, s2))
+                self.assertEqual(g["c18_leave"](1, rsp + 8), _ref_c18_leave(rd, g["C18_DROP"], pre, s2))
 
     def test_c18_depth_frame_cap_plus_one_boundary(self):
         # Explicit regression test for C18_DEPTH == FRAME_CAP + 1 (both 65 and production 4097).
@@ -548,7 +550,7 @@ class ProbeFastpathTest(unittest.TestCase):
                 self.assertEqual(sl, _ref_stack_slot_roots(sm, 0, cap, 100, at, 8), (cap, dep, length, break_last_ra))
                 s = {"regs": {"rsp": rsp, "r15": CTX_ADDR}}
                 g["c18_pre"].clear()
-                got = g["c18_enter"](1, s, 100, wk)
+                got = g["c18_enter"](1, rsp, CTX_ADDR, wk)
                 want, pre = _ref_c18_enter(g, 1, s, 100)
                 self.assertEqual(got, want, (cap, dep, length, break_last_ra))
                 self.assertEqual(g["c18_pre"].get(1), pre, (cap, dep, length, break_last_ra))

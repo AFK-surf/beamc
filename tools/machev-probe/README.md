@@ -17,7 +17,8 @@ definitions.
   fields a row writes; `others`: the send, the receives and the dynamic `ApplyMfa`, which `check.py` holds to
   C1 / C2 / C4 / C5 and, when they do not collect, C3). Regenerate it whenever `MachEv.lean` or `AbiReal.lean` changes:
   `cd proofs && lake build BeamcProofs.Sim.MachEv BeamcProofs.Sim.MachToIsa.AbiReal && lake env lean ../tools/machev-probe/RowExport.lean > ../tools/machev-probe/rows.json`
-  (commit the output as printed; nothing compares it with Lean on its own yet, so say in the PR who ran it)
+  (commit the output as printed; nothing compares it with Lean on its own yet, so say in the PR who ran it).
+  `rows-a64.json` is the same of `abiTable Arch.a64`: `MACHEV_ARCH=a64 lake env lean …`.
 - `sm-dump` (`crates/beamc-bench/src/bin/sm-dump.rs`) + `sm-extract.py`: the executable's
   `beamc_stackmap_table`, decoded by the extracted `objtab::decode_stack_maps`.
 - `cmpval.py`: C29's reading of a `BifCmp` call's operands as values and the model's answer on them, `FullVal.compareTerm` and `exactEq` (iterative; no gdb, `test_c29_check.py`).
@@ -79,7 +80,7 @@ definitions.
 The report decides nothing by itself: the expected values are `RT_ENTRIES`' rows, and the per-MFA admission is the admitting PR's to read against it.
 
 Not checked yet: the `restart` resume, the heap / mailbox / dictionary parts of `Relocated`,
-`FullRepr` of the values a collection relocates (C9 checks the results only), AArch64 (C18's AArch64 half of `RT-COLLECT-DIFF` included). C9 checks
+`FullRepr` of the values a collection relocates (C9 checks the results only), AArch64 beyond C1 to C5, C18 and C33 to C35 (below). C9 checks
 the kinds of a result's nodes, not the bytes of its binaries or that a term is acyclic; a result
 larger than `PROBE_DECODE_LIMIT` nodes (20,000) is counted as undecided, not passed. An immediate-tagged word that names no atom (an out-of-range atom
 index) represents no value, so C8 would report it although the model does not constrain it; none
@@ -161,17 +162,26 @@ On AArch64 `linkrest-a64.sh` runs the same three programs through the same two s
 has the registers: `x28`, `x26`, `sp`, and the return address in `x30`), with the same options of `xcheck.py`.
 A clause that failed is red in both.
 
-**C33, C34 and C35 on AArch64** (`aprobe.py`, `acheck.py`; the same script and job). gdb stops at the first
-instruction of every thunk of `native_thunks!`, where SP is still the process's, `x28` its `ProcessCtx`, `x30` where
-the call returns and `x1`, `x2` the arguments, and where the call returns, with the result in `x0`. `acheck.py`
-gives that record to the three functions of `check.py` that judge x86-64's. `sfrows.erl` has to return from every
-thunk but `RecvNext` (`sfrecv.erl` does), `BifDiv` and `BifRem` (no program calls them: `div` and `rem` are builtin
-calls), from a stack growth and from a call its process was switched out in; `sfrecv.erl` has to reach every case of
-`C34_NEED`. Exit 3 when a clause fails, 2 when a call is undecided, a case is not reached, the record is cut short,
-or a call was still open when its process ran on (it came back with another SP, or not where it was made). A call a
-message arrives in that waits with a timeout of 0 is a race, not required, and had no sample here so far.
-`test_acheck.py` writes the right and wrong calls of the three x86-64 tests as AArch64's record and has them judged
-the same. C35's clauses for a certified image have no AArch64 side: `--certified` builds x86-64 Linux only.
+**C1 to C5, C18 and C33 to C35 on AArch64** (`aprobe.py`, `acheck.py`; the same script and job). gdb stops at the
+first instruction of every thunk of `native_thunks!`, where SP is still the process's, `x28` its `ProcessCtx`, `x30`
+where the call returns and `x1`, `x2` the arguments, and where the call returns, with the result in `x0`. `acheck.py`
+gives that record to the functions of `check.py` that judge x86-64's, with `rows-a64.json`'s rows and registers; the
+frames of the stack and the terms' values are read by one code too (`frames.py`, `termfp.py`). C1 to C5 judge every
+row of that file (a grow keeps `x30` as the prologue left it in `x10`), C1 and C2 every other thunk as well. C18
+compares the stack from the call's SP to `Process.stack_hi` at every call of a row that collects, `rt.ApplyMfa` and
+`rt.RecvWait` among them. The walk goes to the last compiled frame however deep the stack is. `sfrows.erl` runs a
+second time with `MACHEV_PROBE_C18_DROP_ROOT=1`, and C18 has to be red there and nothing else. `test_frames.py`
+changes every word of a stack laid out by `Arch.x86`'s and `Arch.a64`'s formulas: a root's may, no other. `sfrows.erl`
+has to return from every thunk but `RecvNext` (`sfrecv.erl` does), `BifDiv` and `BifRem` (no program calls them: `div`
+and `rem` are builtin calls), from a stack growth and from a call its process was switched out in, and a collection
+has to move a root in a stack slot, one in a callee-saved register and an exception field's term (an x register that
+differs after such a call is counted as not decided, as on x86-64); `sfrecv.erl` has to reach every case of
+`C34_NEED`. Exit 3 when a clause fails, 2 when a call is undecided, a case is not reached, the record is cut short, a
+stack is not compared to its end, or a call was still open when its process made another (it came back somewhere
+else). A call a message arrives in that waits with a timeout of 0 is a race, not required, and had no sample here so
+far. `test_acheck.py` writes the right and wrong calls of the three x86-64 tests as AArch64's record and has them
+judged the same, and changes a call of every row in each place a clause reads. C35's clauses for a certified image
+have no AArch64 side: `--certified` builds x86-64 Linux only.
 
 **Literal data** (`linkdata.py`, on the same `otpboot.exe`; it closed `LINK-DATA-PROBE`, and it measures
 B3's `LIT-AREA-LOADED`). `xrun.sh` links the image with `ld-map.sh` as `cc` first on `PATH`

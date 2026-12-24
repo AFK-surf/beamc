@@ -225,6 +225,75 @@ def c5_relocated_check(e, fields, stats, add_fail):
                 continue
             stats[(c, "c5-kept:" + f)] += 1
 
+def frame_check(e, row, rows, regno, stats, fail):
+    """C1, C2, C4, C5: RowSat's clauses on the return address, the ctx register, `regsKept` and the ctx
+    frame, the same for every row. C5 reads a ctx field the row does not write. `rows`: the file of `row` (rows.json);
+    `regno`: its registers' names in the event."""
+    arch, abi, off = rows["arch"], rows["abi"], rows["abi"]["ctxOff"]
+    sp, ctxr = regno[arch["spReg"]], regno[arch["ctxReg"]]
+    a, b = e["pre"]["regs"], e["post"]["regs"]
+    ca, cb = words(e["pre"]["ctx"]), words(e["post"]["ctx"])
+    cw = lambda c, f: c[off[f] // 8]
+    stats[(e["callee"], "frame")] += 1
+    # C1
+    if row["resumes"] != "restart":
+        if b["rip"] != e["ra"]:
+            fail("C1 resume", "post pc %#x != ra %#x" % (b["rip"], e["ra"]))
+        if b[sp] != a[sp] + arch["raPush"]:
+            fail("C1 resume", "post SP %#x != pre SP %#x + %d" % (b[sp], a[sp], arch["raPush"]))
+    # C2
+    if b[ctxr] != a[ctxr]:
+        fail("C2 ctxReg", "%#x -> %#x" % (a[ctxr], b[ctxr]))
+    # C4
+    for r in row["regsKept"]:
+        n = regno[r]
+        if b[n] != a[n]:
+            fail("C4 regsKept", "%s %#x -> %#x" % (n, a[n], b[n]))
+    # C5
+    relocatable = {"excReason", "excTrace"} | {"x%d" % i for i in range(abi["xRegs"])}
+    for f in off:
+        if f in row["ctxWrites"]:
+            continue
+        if cw(ca, f) != cw(cb, f):
+            if row["collects"] and f in C5_EXC:
+                continue  # c5_relocated_check below, moved or not
+            if row["collects"] and f in relocatable:
+                fail("C5 ctxFrame-relocatable (collects; Relocated is v2)",
+                     "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
+            else:
+                fail("C5 ctxFrame", "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
+    if row["collects"]:
+        c5_relocated_check(e, [f for f in C5_EXC if f in off and f not in row["ctxWrites"]], stats, fail)
+
+
+def csr_check(e, row, arch, regno, roots, stats, fail):
+    """C3: RowSat's clause on the callee-saved registers. `roots()`: (the registers that are machRoots PhysReg
+    roots, those of them that are by the runtime's own semantics, whether the frame chain was walked to its end);
+    `roots` is None without a StackMap."""
+    a, b = e["pre"]["regs"], e["post"]["regs"]
+    moved = [regno[r] for r in arch["csrs"] if b[regno[r]] != a[regno[r]]]
+    if moved and not row["collects"]:
+        for n in moved:
+            fail("C3 csrs", "%s %#x -> %#x" % (n, a[n], b[n]))
+    elif moved and roots is None:
+        for n in moved:
+            fail("C3 csr-moved (collects; needs --stackmap)", "%s %#x -> %#x" % (n, a[n], b[n]))
+    elif moved:
+        model, real, complete = roots()
+        for n in moved:
+            if n not in model and not complete:
+                fail("C3 csrs (v2: frame chain incomplete in the snapshot; raise PROBE_STACK)",
+                     "%s %#x -> %#x" % (n, a[n], b[n]))
+            elif n not in model:
+                fail("C3 csrs (collects: moved CSR not a machRoots PhysReg root)", "%s %#x -> %#x" % (n, a[n], b[n]))
+            elif n not in real:
+                # Allowed by RowSat (machRoots' F1 gap), not by the runtime's own semantics.
+                fail("C3 csrs-real (v2: caller root saved by a younger frame; RowSat allows it)",
+                     "%s %#x -> %#x" % (n, a[n], b[n]))
+            else:
+                stats[(e["callee"], "csr-moved-root")] += 1
+
+
 def atom_names(path):
     """The program's static atom table (`beamc_atom_table`, extracted from the executable by
     run.sh), in the three layouts `beamrt::program::read_atoms` reads: header (count, extra);
@@ -1941,42 +2010,6 @@ def main():
                     for k in d["kinds"]:
                         if not fr_allows(k[0], k[1], d["kinds"]):
                             t["args"]["x%d:%s" % (j, k[0])] += 1
-    def frame_check(e, row, fail):
-        """C1, C2, C4, C5: RowSat's clauses on the return address, the ctx register, `regsKept` and the ctx
-        frame, the same for every row. C5 reads a ctx field the row does not write."""
-        a, b = e["pre"]["regs"], e["post"]["regs"]
-        ca, cb = words(e["pre"]["ctx"]), words(e["post"]["ctx"])
-        cw = lambda c, f: c[off[f] // 8]
-        stats[(e["callee"], "frame")] += 1
-        # C1
-        if row["resumes"] != "restart":
-            if b["rip"] != e["ra"]:
-                fail("C1 resume", "post pc %#x != ra %#x" % (b["rip"], e["ra"]))
-            if b[sp] != a[sp] + arch["raPush"]:
-                fail("C1 resume", "post SP %#x != pre SP %#x + %d" % (b[sp], a[sp], arch["raPush"]))
-        # C2
-        if b[ctxr] != a[ctxr]:
-            fail("C2 ctxReg", "%#x -> %#x" % (a[ctxr], b[ctxr]))
-        # C4
-        for r in row["regsKept"]:
-            n = REGNO[r]
-            if b[n] != a[n]:
-                fail("C4 regsKept", "%s %#x -> %#x" % (n, a[n], b[n]))
-        # C5
-        relocatable = {"excReason", "excTrace"} | {"x%d" % i for i in range(abi["xRegs"])}
-        for f in off:
-            if f in row["ctxWrites"]:
-                continue
-            if cw(ca, f) != cw(cb, f):
-                if row["collects"] and f in C5_EXC:
-                    continue  # c5_relocated_check below, moved or not
-                if row["collects"] and f in relocatable:
-                    fail("C5 ctxFrame-relocatable (collects; Relocated is v2)",
-                         "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
-                else:
-                    fail("C5 ctxFrame", "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
-        if row["collects"]:
-            c5_relocated_check(e, [f for f in C5_EXC if f in off and f not in row["ctxWrites"]], stats, fail)
     for e in evs:
         if e["callee"] not in R:
             # a probed runtime call outside rows.json's `rows`: the clauses below; the frame rule for `others`
@@ -2014,7 +2047,7 @@ def main():
             if e["callee"] in others:
                 other = others[e["callee"]]
                 flx = lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg))
-                frame_check(e, other, flx)
+                frame_check(e, other, rows, REGNO, stats, flx)
                 for r in arch["csrs"]:
                     if not other["collects"] and ga[REGNO[r]] != gb[REGNO[r]]:
                         flx("C3 csrs", "%s %#x -> %#x" % (REGNO[r], ga[REGNO[r]], gb[REGNO[r]]))
@@ -2088,30 +2121,9 @@ def main():
         gcroom_check(e, stats, fail)
         if not row["collects"]:
             c28_check(e, stats, fail)
-        frame_check(e, row, fail)
+        frame_check(e, row, rows, REGNO, stats, fail)
         c24_check(e["callee"], a[heapr], b[heapr], stats, fail)
-        # C3
-        moved = [REGNO[r] for r in arch["csrs"] if b[REGNO[r]] != a[REGNO[r]]]
-        if moved and not row["collects"]:
-            for n in moved:
-                fail("C3 csrs", "%s %#x -> %#x" % (n, a[n], b[n]))
-        elif moved and sm is None:
-            for n in moved:
-                fail("C3 csr-moved (collects; needs --stackmap)", "%s %#x -> %#x" % (n, a[n], b[n]))
-        elif moved:
-            model, real, complete = csr_roots(e)
-            for n in moved:
-                if n not in model and not complete:
-                    fail("C3 csrs (v2: frame chain incomplete in the snapshot; raise PROBE_STACK)",
-                         "%s %#x -> %#x" % (n, a[n], b[n]))
-                elif n not in model:
-                    fail("C3 csrs (collects: moved CSR not a machRoots PhysReg root)", "%s %#x -> %#x" % (n, a[n], b[n]))
-                elif n not in real:
-                    # Allowed by RowSat (machRoots' F1 gap), not by the runtime's own semantics.
-                    fail("C3 csrs-real (v2: caller root saved by a younger frame; RowSat allows it)",
-                         "%s %#x -> %#x" % (n, a[n], b[n]))
-                else:
-                    stats[(e["callee"], "csr-moved-root")] += 1
+        csr_check(e, row, arch, REGNO, (lambda: csr_roots(e)) if sm is not None else None, stats, fail)
         # C29 (U-RT-BIFCMP): RowSem.termCmp's result word and operands, the stack and ctx kept
         if row["sem"] == "termCmp":
             c29_check(e, atoms, off, stats, fail)
