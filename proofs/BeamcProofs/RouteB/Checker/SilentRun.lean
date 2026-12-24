@@ -5,7 +5,8 @@ import BeamcProofs.RouteB.Checker.BranchHopOf
 
 A silent step's call `c` is reached over `Label` / `Jmp` calls only (`AbsorbLJ`). `silent_run`: one count `n` serves
 both sides: the absorbed ops are `n` silent calls (`AbsorbS`), the run is at no boundary up to `k + n`, where it stands
-at `c`'s op, and is at one just after it. This is `HopEff`'s premise `run` (`SegprodLand.tgtSel_of`'s `sil` and `brun`).
+at `c`'s op, and is at one just after it: `SegprodLand.SilentRun`, from which `SegprodLand.oneStep_of_run` gives
+`HopEff`'s and `SegprodLand.tgtSel_of`'s premise `one`.
 
 Premises: `BranchRun` at the boundary the macro step starts at and `EntryLabel`, as for BRANCH-HOP; and of the call,
 that it is no `Label`, no `Jcc` and no call of the runtime's table. A return's `FrameExit` is such a step too. One after
