@@ -12,13 +12,15 @@ native simulation. As on the certified build (`compose_all` / `compose_x86_first
   facts (proved: `selStructX86_of_run`, and `CutNparams` for the parameter count), the guard along
   the runs from a boot state (`hguard`: `CUT-P-GUARD`, which gives `CUT-AHEAD`) and the heap
   register's bound along them (`hheap`: `CUT-HEAP-BUMP`);
-* **the selection hop** (`CUT-SELHOP`): `MachSimAtBoot` at every instance of a CUT run, under the
-  first hop's guard `GuardHopLC` (`GuardLC` is false at the `CallInd` of a T8 call, which the cut
+* **the selection hop** (`CUT-SELHOP`): `MachSimAtBootOf` at every instance of a CUT run, for the processes
+  the model boots, under the first hop's guard `GuardHopLC` (`GuardLC` is false at the `CallInd` of a T8 call, which the cut
   checker accepts). On the certified build it is `machSimAtBoot_glc` (F0); on the CUT build it is
   Route B's whole-program composition from `CompileSpec.cutChecked`.
 
 `composeCut_of` proves `Stmt.composeCut` from these three premises, each a named row of
-`scoreboard/CUT_COMPOSE_PREMISES.jsonl`. None is proved for every CUT run yet.
+`scoreboard/CUT_COMPOSE_PREMISES.jsonl`. None is proved for every CUT run yet. Each may use
+`FetchCommuteAtBoot model` (R-RT-FETCH-COMMUTE at the pid of each process the model boots), a premise of
+`Stmt.composeCut`.
 -/
 
 namespace BeamcProofs.Top.ComposeX86
@@ -36,13 +38,15 @@ theorem composeCut_of
       (funs : FunSignatures) (bootRet : BitVec 64) (literals : ConstArea),
       CertifiedRunCut prod raw .LinuxX86_64 witness st img →
       LoadsImageX86 model funs bootRet literals → DriverAgrees obj img → model.Coherent →
-      GuardRunsX86 obj model st bootRet literals)
+      FetchCommuteAtBoot model →
+      GuardRunsX86 obj model st bootRet literals fun process => ∃ call native, model.boot obj call process native)
     (hheap : ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
       (model : NativeModel (X86StOf obj.text obj.relocs) World)
       (funs : FunSignatures) (bootRet : BitVec 64) (literals : ConstArea),
       CertifiedRunCut prod raw .LinuxX86_64 witness st img →
       LoadsImageX86 model funs bootRet literals → DriverAgrees obj img → model.Coherent →
+      FetchCommuteAtBoot model →
       HeapAheadX86 obj model st bootRet literals fun process => ∃ call native, model.boot obj call process native)
     (hselhop : ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
@@ -52,16 +56,17 @@ theorem composeCut_of
       ∀ (parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text)
         model x86Block st img obj (linkExternal model.link)),
       LoadsImageX86 model funs bootRet literals → DriverAgrees obj img → model.Coherent →
+      FetchCommuteAtBoot model →
       ∀ i : MachEvInst, InstanceOf .LinuxX86_64 st img i → i.prog.entryRet = bootRet →
         ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) → LitSees st i.prog →
-        MachSimAtBoot i (GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) st
-          model.runtime parts.lowered) :
+        MachSimAtBootOf i (GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) st
+          model.runtime parts.lowered fun process => ∃ call native, model.boot obj call process native) :
     Stmt.composeCut := by
-  intro World prod raw witness st img obj model funs bootRet literals run parts env agrees coherent
+  intro World prod raw witness st img obj model funs bootRet literals run parts env agrees coherent law
   obtain ⟨i, inst, ret, -, progOf, litSees, outer, boot, local_⟩ :=
     nativeMachEv_x86_cut run (selStructX86_of_run run)
-      (hguard World prod raw witness st img obj model funs bootRet literals run env agrees coherent)
-      (hheap World prod raw witness st img obj model funs bootRet literals run env agrees coherent)
+      (hguard World prod raw witness st img obj model funs bootRet literals run env agrees coherent law)
+      (hheap World prod raw witness st img obj model funs bootRet literals run env agrees coherent law)
       (fun call _ native b => ⟨call, native, b⟩)
       agrees env.booting env.marks env.thunkReturn env.arrivals
   exact backendSim_of_hops i outer
@@ -69,7 +74,8 @@ theorem composeCut_of
       boot call process native booted parts.lowered point parts.lowLinks entry safe)
     local_
     (hselhop World prod raw witness st img obj model funs bootRet literals run parts env agrees
-      coherent i inst ret progOf litSees)
+      coherent law i inst ret progOf litSees)
+    (fun call _ native b => ⟨call, native, b⟩)
     (by
       rw [BeamcProofs.Sim.MachEv.Prog.f0Adm_eq_link (names := model.link.names)
         (fun n => by rw [env.loads]; exact progOf.atomName n)]

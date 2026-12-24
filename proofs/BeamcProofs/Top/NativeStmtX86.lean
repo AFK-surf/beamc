@@ -57,8 +57,8 @@ theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
       prod.ends.extra_external eR st.low = ok extra ∧
       prod.Finished mode eR st.beam st.mach .LinuxX86_64 img e1)
     (sf : SelFactsX86 st.mach) (kinds : LitKindsX86 st)
-    (ahead : AheadX86 obj model st bootRet literals)
-    {Pr : Process World → Prop} (heapAhead : HeapAheadX86 obj model st bootRet literals Pr)
+    {Pr : Process World → Prop} (ahead : AheadX86 obj model st bootRet literals Pr)
+    (heapAhead : HeapAheadX86 obj model st bootRet literals Pr)
     (booted : ∀ call process native, model.boot obj call process native → Pr process)
     (agrees : DriverAgrees obj img)
     (boots : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
@@ -195,7 +195,9 @@ theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
     hatoms hsyms agrees EncodeVerify.Rows.encodedRowsSound
     hwalk hxr.1 hxr.2 hfits D P F (by rw [etext, erelocs, hsites]; exact hLea)
     noSite sf.nparams csrRows (fun e => e.limitLo) arr
-    (ahead _ _ _ _ _ _ enc) (fun call process s0 lowered point ⟨native, b⟩ =>
+    (fun call process s0 lowered point ⟨native, b⟩ =>
+      ahead _ _ _ _ _ _ enc call process s0 lowered point (booted call process native b))
+    (fun call process s0 lowered point ⟨native, b⟩ =>
       heapAhead _ _ _ _ _ _ enc call process s0 lowered point (booted call process native b)) litSees
 
 /-- **The certified build's heap register half** (`HeapAheadX86`): the strict check's `PINNED-SAFE`

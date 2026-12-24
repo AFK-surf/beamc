@@ -117,6 +117,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     -- SIGNAL-FETCH-COMMUTE, message half (`NO-EXIT-SIGNAL`, false for hello, + `FETCH-LOCAL`)
     (arr : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names))
     (ahead : ∀ call process s0 (lowered : FullSsa.Program) point,
+      (∃ native, model.boot obj call process native) →
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) (some st.funIndex) = some lowered →
       call.entry lowered = some point →
