@@ -194,7 +194,8 @@ theorem resolveEnd_edge {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
 
 set_option maxHeartbeats 3000000 in
 /-- **The walk's `End` event**: it is raised at the cursor's step (an `End` step), the cursor kept,
-from that step's segment end (`end_of`) resolved by `resolve_end`. -/
+from that step's segment end (`end_of`) resolved by `resolve_end`, which leaves the arena and state the event is
+raised in. -/
 theorem body_end {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
     {cur cur' : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {stp : Std.U32}
@@ -204,7 +205,7 @@ theorem body_end {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     stp = cur.step ∧ cur' = cur ∧
       (∃ stp0, s.steps.val[cur.step.val]? = some stp0 ∧ stp0.kind = .End) ∧
       ∃ e0, certcheck_mach.end_of s cur.step = ok (some e0) ∧
-      ∃ ar1 st1, certcheck_mach.resolve_end ar st e0 = ok (some r, ar1, st1) := by
+        certcheck_mach.resolve_end ar st e0 = ok (some r, ar', st') := by
   subst hrun
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte] at h
@@ -316,7 +317,7 @@ theorem body_end {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
       ok_inj h
       simp only [certcheck_mach.Ev.End.injEq] at h
       obtain ⟨rfl, rfl, rfl, ⟨h1, rfl⟩, -⟩ := h
-      exact ⟨h1.symm, rfl, ⟨_, hs, hk⟩, e0, he, ar1, st1, hr⟩
+      exact ⟨h1.symm, rfl, ⟨_, hs, hk⟩, e0, he, hr⟩
 
 set_option maxHeartbeats 3000000 in
 /-- The walk's `Bad` events carry a rejection constant, never `VALID`. -/
@@ -688,9 +689,9 @@ theorem runInv_iter {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List
     cases ev' with
     | Bad k => exact .inl ⟨k, rfl, body_bad hit rfl⟩
     | End stp r =>
-      obtain ⟨rfl, rfl, ⟨stp0, hs, hk⟩, e0, he, ar1, st1, hres⟩ := body_end hit rfl
+      obtain ⟨rfl, rfl, ⟨stp0, hs, hk⟩, e0, he, hres⟩ := body_end hit rfl
       obtain ⟨-, hd⟩ := inv_end run0 hs hk
-      exact .inr (.inr (.inr ⟨r, rfl, getLast_of_drop hd, e0, he, ar, st, ar1, st1, hres⟩))
+      exact .inr (.inr (.inr ⟨r, rfl, getLast_of_drop hd, e0, he, ar, st, _, _, hres⟩))
     | Barrier step op imm a =>
       obtain ⟨rfl, rfl, stp0, hs, hpl⟩ := body_barrier hit rfl
       obtain ⟨tr', hd, r⟩ := inv_plain run0 hs hpl

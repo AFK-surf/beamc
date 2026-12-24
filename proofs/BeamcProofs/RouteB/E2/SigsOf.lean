@@ -7,7 +7,8 @@ import BeamcProofs.RouteB.E2.Control
 the source function's own parameter count (`entry_params`), and a selected program that claims another
 `nparams` is refused (`CUT_ABI`). `sigsOf_loop0`: when that loop leaves `bad = n` (no refusal), every
 entry of `sigs` is its source function's `entry_params`, exactly (no truncation by the `as u32`: the
-count equals a `u32`, the selected `nparams`).
+count equals a `u32`, the selected `nparams`). `nretsOf_loop0`: the second entries are the selected functions'
+own `nrets`.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -22,6 +23,10 @@ def SigsOf (low : List BeamcCore.Mach.lower_rt.LowFunction) (sigs : List (Std.U3
   ∀ (g : Nat) (np nr : Std.U32), sigs[g]? = some (np, nr) →
     ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (m : Std.Usize), low[g]? = some lf ∧
     certcheck_mach.path_check.entry_params lf.ssa = ok m ∧ m.val = np.val
+
+/-- Every entry of `sigs` has the selected function's own number of results. -/
+def NretsOf (fns : List BeamcCore.Mach.mach.PhysMachFunction) (sigs : List (Std.U32 × Std.U32)) : Prop :=
+  ∀ (g : Nat) (np nr : Std.U32), sigs[g]? = some (np, nr) → ∃ mf, fns[g]? = some mf ∧ mf.nrets = nr
 
 private theorem sigs_loop_ind {α β} (body : α → Result (ControlFlow α β)) (μ : α → Nat) (I : α → Prop)
     (Q : β → Prop)
@@ -157,6 +162,84 @@ theorem sigsOf_loop0 {low : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction}
           exact (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by
             show np.val < 2 ^ 32
             exact hlt)).symm
+    · show n.val - k1.val < n.val - k.val
+      omega
+
+/-- **The first loop of `check_program_cut`** writes the selected functions' `nrets` (CUT-NRETS compares them with
+the source's, `CutHeader.cut_nrets_of_cut`). -/
+theorem nretsOf_loop0 {low : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction}
+    {fns : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction} {n bad : Std.Usize}
+    {sigs : alloc.vec.Vec (Std.U32 × Std.U32)}
+    (h : certcheck_mach.path_check.check_program_cut_loop0 low fns n
+      (alloc.vec.Vec.new (Std.U32 × Std.U32)) 0#usize n = ok (sigs, bad)) : NretsOf fns.val sigs.val := by
+  unfold certcheck_mach.path_check.check_program_cut_loop0 at h
+  refine sigs_loop_ind
+    (fun (x : alloc.vec.Vec (Std.U32 × Std.U32) × Std.Usize × Std.Usize) =>
+      certcheck_mach.path_check.check_program_cut_loop0.body low fns n x.1 x.2.1 x.2.2)
+    (fun x => n.val - x.2.1.val)
+    (fun x => x.1.val.length = x.2.1.val ∧ NretsOf fns.val x.1.val) (fun y => NretsOf fns.val y.1.val)
+    ?_ (alloc.vec.Vec.new (Std.U32 × Std.U32), 0#usize, n) (sigs, bad)
+    ⟨by simp, by intro g np nr hg; simp [alloc.vec.Vec.new] at hg⟩ h
+  rintro ⟨s, k, b⟩ ⟨hlen, hs⟩
+  dsimp only at hlen hs
+  constructor
+  · intro y hy
+    dsimp only at hy
+    unfold certcheck_mach.path_check.check_program_cut_loop0.body at hy
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      have e := Result.ok_injective hy
+      simp at e
+    · have e := Result.ok_injective hy
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      exact hs
+  · intro x' hy
+    dsimp only at hy
+    unfold certcheck_mach.path_check.check_program_cut_loop0.body at hy
+    split at hy
+    swap
+    · have e := Result.ok_injective hy
+      simp at e
+    rename_i hk
+    have hk' : k.val < n.val := hk
+    obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+    obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+    obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+    obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+    obtain ⟨pmf, hpmf, hy⟩ := (bind_eq_ok _ _ _).mp hy
+    obtain ⟨s1, hs1, hy⟩ := (bind_eq_ok _ _ _).mp hy
+    obtain ⟨k1, hk1, hy⟩ := (bind_eq_ok _ _ _).mp hy
+    have e := Result.ok_injective hy
+    simp only [ControlFlow.cont.injEq] at e
+    subst e
+    obtain ⟨hm, hme⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hpmf
+    have es := BeamcProofs.Ssa.push_ok _ _ _ hs1
+    have ek : k1.val = k.val + 1 := add1_val hk1
+    refine ⟨⟨?_, ?_⟩, ?_⟩
+    · show s1.val.length = k1.val
+      rw [es, ek]; simp [hlen]
+    · show NretsOf fns.val s1.val
+      intro g q nr hg
+      rw [es] at hg
+      by_cases hgk : g < s.val.length
+      · rw [List.getElem?_append_left hgk] at hg
+        exact hs g q nr hg
+      · have hge : g = s.val.length := by
+          have := (List.getElem?_eq_some_iff.mp hg).1
+          simp at this
+          omega
+        subst hge
+        simp at hg
+        refine ⟨pmf, ?_, hg.2⟩
+        rw [hlen, hme]
+        exact List.getElem?_eq_getElem hm
     · show n.val - k1.val < n.val - k.val
       omega
 

@@ -53,7 +53,8 @@ theorem kept_silent_of (lay : SaveLayout arch) (c : FrameCert arch prog)
     (view : (heapView arch prog t).Le (heapView arch prog t'))
     (above : ∀ b : BitVec 64, (s.m.regs arch.spReg).toNat ≤ b.toNat →
       b.toNat + 8 ≤ s.stackTop.toNat → t'.m.mem.read64 b = t.m.mem.read64 b)
-    (slim : StackLim abi t t') : Kept arch abi prog s t' :=
-  CalleeOwn.kept_silent h frames proc ctx view above noReg (slotsIn_of lay c chain) slim
+    (slim : StackLim abi t t') (lims : t'.stackTop = t.stackTop ∧ t'.stackLo = t.stackLo) :
+    Kept arch abi prog s t' :=
+  CalleeOwn.kept_silent h frames proc ctx view above noReg (slotsIn_of lay c chain) slim lims
 
 end BeamcProofs.RouteB.Checker.CalleeRun

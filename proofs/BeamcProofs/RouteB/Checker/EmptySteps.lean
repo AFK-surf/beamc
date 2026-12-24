@@ -36,9 +36,11 @@ def LeadOp (P : WProg World) (s : MachEv.State World) : Prop :=
   (∃ n, opOf P s = some (.GrowStack n)) ∨ (∃ n, opOf P s = some (.CallRt .Yield n)) ∨
     (∃ n, opOf P s = some (.CallRt .GcAlloc n)) ∨ ∃ sb, AtStub P s sb
 
-/-- **The call the run comes to from boundary `k`, before the next boundary, has an empty step first.** -/
-def Leads (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop :=
-  ¬ InProp P st k ∧ ∃ i, k ≤ i ∧ (∀ m, k < m → m ≤ i → ¬ B P st m) ∧ ¬ InStub P st i ∧ LeadOp P (st i)
+/-- **The call the run comes to from boundary `k`, before the next boundary, has an empty step first.** `len`: the
+run's length, so that the position is one the run comes to. -/
+def Leads (P : WProg World) (st : Nat → MachEv.State World) (len : Option Nat) (k : Nat) : Prop :=
+  ¬ InProp P st k ∧ ∃ i, k ≤ i ∧ BeamcProofs.Top.InLen len i ∧ (∀ m, k < m → m ≤ i → ¬ B P st m) ∧
+    ¬ InStub P st i ∧ ¬ InWindow P st i ∧ LeadOp P (st i)
 
 /-- **The machine came to `k` by a walk step that is not the arriving path's `End Edge`**: back from a stub, a
 resolver's call done, or past an op the producer pushed a step for, other than a `Jmp` (its step to a cut is the
@@ -52,8 +54,8 @@ def Arrived (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop
 
 open Classical in
 /-- The empty steps of the next call. -/
-noncomputable def lead (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Nat :=
-  if Leads P st k then 1 else 0
+noncomputable def lead (P : WProg World) (st : Nat → MachEv.State World) (len : Option Nat) (k : Nat) : Nat :=
+  if Leads P st len k then 1 else 0
 
 open Classical in
 /-- **The empty steps at `k` of the path that arrives there**: its `End Edge`, at a cut point. -/
@@ -61,16 +63,16 @@ noncomputable def arr (P : WProg World) (st : Nat → MachEv.State World) (k : N
   if Cut P st k ∧ ¬ InProp P st k ∧ Arrived P st k then 1 else 0
 
 /-- **The empty steps at boundary `k`.** -/
-noncomputable def E (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Nat :=
-  arr P st k + lead P st k
+noncomputable def E (P : WProg World) (st : Nat → MachEv.State World) (len : Option Nat) (k : Nat) : Nat :=
+  arr P st k + lead P st len k
 
 /-- **The cut points of a run, as positions.** -/
 def CutAt (P : WProg World) (st : Nat → MachEv.State World) (x : Nat × Nat) : Prop :=
   Cut P st x.1 ∧ x.2 = arr P st x.1
 
 /-- `Followed.cutB`. -/
-theorem cutB {P : WProg World} {st : Nat → MachEv.State World} (x : Nat × Nat) (h : CutAt P st x) :
-    B P st x.1 ∧ x.2 ≤ E P st x.1 :=
+theorem cutB {P : WProg World} {st : Nat → MachEv.State World} {len : Option Nat} (x : Nat × Nat) (h : CutAt P st x) :
+    B P st x.1 ∧ x.2 ≤ E P st len x.1 :=
   ⟨cut_sub h.1, by rw [h.2]; exact Nat.le_add_right _ _⟩
 
 /-- Nothing arrives at position `0`. -/
@@ -88,9 +90,10 @@ theorem arr_off {P : WProg World} {st : Nat → MachEv.State World} {k : Nat} (h
   if_neg fun h' => h h'.1
 
 /-- **In propagation code there is no empty step.** -/
-theorem E_prop {P : WProg World} {st : Nat → MachEv.State World} {k : Nat} (h : InProp P st k) : E P st k = 0 := by
+theorem E_prop {P : WProg World} {st : Nat → MachEv.State World} {len : Option Nat} {k : Nat} (h : InProp P st k) :
+    E P st len k = 0 := by
   have h1 : arr P st k = 0 := if_neg fun h' => h'.2.1 h
-  have h2 : lead P st k = 0 := if_neg fun h' => h'.1 h
+  have h2 : lead P st len k = 0 := if_neg fun h' => h'.1 h
   unfold E
   omega
 
@@ -121,12 +124,13 @@ theorem arr_jmp {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {l
     obtain rfl : op = .Jmp l := Option.some.inj (ho.symm.trans hop)
     simp [EndOp] at he
 
-/-- **`FollowedAt`** of a run followed at these boundaries and cut points. -/
+/-- **`FollowedAt`** of a run followed at these boundaries, cut points and propagation codes. -/
 theorem followedAt {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World}
     {σ0 : BeamcProofs.Spec.FullMachine.State World}
     {τ : BeamcProofs.Top.Traj (BeamcProofs.RouteB.Checker.CutWholeRuns.edgeW P mabi) s0}
     {F : BeamcProofs.RouteB.Checker.CutWholeRuns.Followed P mabi σ0 τ}
-    (hB : F.B = B P τ.st) (hC : F.Cut = CutAt P τ.st) : MacroFacts.FollowedAt F :=
-  ⟨hB, arr P τ.st, hC⟩
+    (hB : F.B = B P τ.st) (hC : F.Cut = CutAt P τ.st) (hU : F.U = InProp P τ.st) :
+    MacroFacts.FollowedAt F :=
+  ⟨hB, ⟨arr P τ.st, hC⟩, hU⟩
 
 end BeamcProofs.RouteB.Checker.EmptySteps
