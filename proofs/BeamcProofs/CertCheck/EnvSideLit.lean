@@ -28,6 +28,8 @@ structure CutCtx.LitFacts (X : CutCtx World) : Prop where
   index : ∀ n, X.linked n → ∃ l : Std.U32, l.val = n
   repr : ∀ (n : Std.U32) a v, X.litAddr n.val = some a → X.link.literal n.val = some v →
     ∀ hv : HeapView, (∀ x w, X.prog.literals x = some w → hv.stable x = some w) → FullRepr hv a v
+  /-- LIT-NONIMM: a literal's address is a list or boxed pointer, never an immediate. -/
+  ptr : ∀ (n : Std.U32) a, X.litAddr n.val = some a → a &&& 3#64 ≠ 3#64
 
 /-- **`EnvSide` from the view's facts**: the walk's constants, `ViewMem`, and a view that reads the
 constant area. -/
@@ -41,5 +43,9 @@ theorem envSide_of_view {X : CutCtx World} (lk : X.LinkOk) (lf : X.LitFacts) {E 
     obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (show (X.litAddr l.val).isSome = true from hs)
     exact ⟨a, lk.literal hE ha,
       BeamcProofs.RouteB.Cut.Wexpand.fullRepr_lane (lf.repr l a v ha (by rw [← hV]; exact hv) _ sees)⟩
+  ptr n hs := by
+    obtain ⟨l, rfl⟩ := lf.index n hs
+    obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (show (X.litAddr l.val).isSome = true from hs)
+    exact ⟨a, lk.literal hE ha, lf.ptr l a ha⟩
 
 end BeamcProofs.CertCheck.CutWalk
