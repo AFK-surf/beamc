@@ -34,12 +34,12 @@ use beamc_core::certcheck::{
     CC_UNDEF, CC_UNLISTED, CC_WORK,
 };
 use beamc_core::certcheck_mach::{
-    barrier_key, check_mach, check_mach_listed, instr_sym_mach, CM_ALIAS, CM_CHOICE, CM_DEPTH,
+    barrier_is_boundary, barrier_key, check_mach, check_mach_listed, instr_sym_mach, CM_ALIAS, CM_CHOICE, CM_DEPTH,
     CM_SEGMENT,
 };
 
 use beamc_core::certcheck_word::{
-    W_EXACT_EQ_IMM, W_I64_ARITH, W_I64_CMP, W_TERM_ADD, W_TYPE_SET, W_TERM_ORDER, W_UNBOX,
+    W_EXACT_EQ_IMM, W_I64_ARITH, W_I64_CMP, W_LIT_SAME, W_TERM_ADD, W_TYPE_SET, W_TERM_ORDER, W_UNBOX,
 };
 use beamc_core::certfmt::{
     Cert, ContractExt, Decision, LocMeaning, MachCarry, MachLoc, PathExt, WordPremise, LANE_BOOL,
@@ -52,10 +52,10 @@ use beamc_core::opt_verify::cut::{CutCert, CutInv, PathCert, PathEnd, ValExpr};
 use beamc_core::opt_verify::seg::{SegEnd, Segment, StepKind, NONE};
 use beamc_core::opt_verify::VALID;
 use beamc_core::ssa::verify::{instr_defs, instr_edge, instr_uses, term_succs, term_uses};
-use beamc_core::ssa::{SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+use beamc_core::ssa::{SsaFunction, SsaInstr, SsaTerm, SwitchKind, ValId, ValType};
 use beamc_core::ssa_sym::ssa::{
     term_sym, Kind, TermSym, OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_LT_I64,
-    OP_SUB_I64, OP_SUB_TERM, OP_TYPE_TEST, OP_UNBOX_I64,
+    OP_SUB_I64, OP_SUB_TERM, OP_TEST_ARITY, OP_TYPE_TEST, OP_UNBOX_I64,
 };
 use beamc_core::ssa_sym::sym::{Arena, Node};
 use beamc_core::witness::PhysLoc;
@@ -135,6 +135,11 @@ fn epoch_run(eps: &[u32], i: usize) -> (u32, u32) {
     (a as u32, (b - a) as u32)
 }
 
+/// The head of the run decision `i` follows in (`None`: `i` is chosen by itself or is a head).
+fn run_head(runs: &[(usize, usize)], i: usize) -> Option<usize> {
+    runs.iter().find(|r| r.0 < i && i < r.0 + r.1).map(|r| r.0)
+}
+
 fn tgt_paths(seg: &Segment) -> R<Vec<TgtPath>> {
     let mut out = Vec::new();
     let mut work = vec![(0u32, Vec::<u32>::new(), Vec::<(u32, bool)>::new(), Vec::<u32>::new(), 0u32)];
@@ -189,6 +194,9 @@ struct SrcPath {
     barrier_rows: Vec<u32>,
     /// Per decision (parallel to `decisions`): the DERIVE candidates (`derive_rows`).
     derive: Vec<DeriveCand>,
+    /// The first decision of each run that takes consecutive literals (the keys of a tuple-arity
+    /// switch, which the target compares one after the other), with its length: one choice.
+    runs: Vec<(usize, usize)>,
 }
 
 /// What a DERIVE certificate for one src decision can try: the conclusion rows on the goal
@@ -222,7 +230,7 @@ fn derive_triple(steps: &mut Vec<Step>, row: u16, holds: bool) -> u32 {
 /// The DERIVE conclusion rows for a goal of operation `op` (`None`: not known here).
 fn derive_rows(op: Option<u16>, fails: bool) -> Vec<u16> {
     use beamc_core::certcheck_derive::{AX_HDR, AX_IMM_NE, AX_TERMCMP, AX_TYPE, AX_WEQ};
-    use beamc_core::ssa_sym::ssa::{OP_IS_TAGGED_TUPLE, OP_TEST_ARITY};
+    use beamc_core::ssa_sym::ssa::OP_IS_TAGGED_TUPLE;
     // R3 row deletion: `AX_TAG_NE`, `AX_IMM_ARITH`, `AX_SMALL_ORD`, `AX_PRIM` are gone.
     match op {
         _ if fails => vec![],
@@ -257,7 +265,7 @@ fn rules_of_op(op: u16, fails: bool) -> Vec<u16> {
         vec![beamc_core::certcheck_word::W_TERM_CMP]
     } else if (OP_TYPE_TEST..OP_TYPE_TEST + 100).contains(&op) {
         vec![beamc_core::certcheck_word::W_TYPE_SET, beamc_core::certcheck_word::W_HDR_ARITY]
-    } else if op == beamc_core::ssa_sym::ssa::OP_TEST_ARITY || op == beamc_core::ssa_sym::ssa::OP_IS_TAGGED_TUPLE {
+    } else if op == OP_TEST_ARITY || op == beamc_core::ssa_sym::ssa::OP_IS_TAGGED_TUPLE {
         vec![beamc_core::certcheck_word::W_HDR_ARITY]
     } else {
         Vec::new()
@@ -331,6 +339,7 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcP
                                 decisions: Vec::new(),
                                 barrier_rows: Vec::new(),
                                 derive: Vec::new(),
+                                runs: Vec::new(),
                             });
                         }
                     } else if want.is_none() {
@@ -341,6 +350,7 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcP
                             decisions: Vec::new(),
                             barrier_rows: Vec::new(),
                             derive: Vec::new(),
+                            runs: Vec::new(),
                         });
                     }
                 }
@@ -354,6 +364,7 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcP
                                 decisions: Vec::new(),
                                 barrier_rows: Vec::new(),
                                 derive: Vec::new(),
+                                runs: Vec::new(),
                             });
                         }
                     } else if !bl.contains(&t) {
@@ -373,6 +384,7 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcP
             decisions: Vec::new(),
             barrier_rows: Vec::new(),
             derive: Vec::new(),
+            runs: Vec::new(),
         });
     }
     for p in out.iter_mut() {
@@ -421,6 +433,16 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
                     if barrier_key(ins).is_some() {
                         p.barrier_rows.push(row);
                     }
+                    if matches!(ins, SsaInstr::CallBif { exc: Some(_), .. }) {
+                        // Whether the call raised (checker `exc_decide`): the literal of its own
+                        // exception check, and no DERIVE row.
+                        p.decisions.push(vec![W_LIT_SAME]);
+                        p.derive.push(DeriveCand {
+                            rows: Vec::new(),
+                            holds: takes,
+                            nbar: p.barrier_rows.len() as u32,
+                        });
+                    }
                 }
                 _ => {}
             }
@@ -440,16 +462,32 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
             // A tail BIF call: the BIF barrier at the terminator's step, then the return.
             p.barrier_rows.push(row);
         }
-        if let SsaTerm::Switch { cases, .. } = &blk.term {
-            // An exact switch: one decision per key compared, up to the taken one (all keys for
-            // the default arm).
+        if let SsaTerm::Switch { cases, kind, .. } = &blk.term {
+            // One decision per key compared, up to the taken one (all keys for the default arm).
+            // A tuple-arity switch first decides that the value is a tuple.
+            let (rules, op) = match kind {
+                SwitchKind::Exact => (vec![W_EXACT_EQ_IMM, W_TYPE_SET], None),
+                SwitchKind::TupleArity => (rules_of_op(OP_TEST_ARITY, false), Some(OP_TEST_ARITY)),
+            };
+            if *kind == SwitchKind::TupleArity {
+                let is_tuple = OP_TYPE_TEST + 12;
+                p.decisions.push(vec![W_TYPE_SET]);
+                p.derive.push(DeriveCand {
+                    rows: derive_rows(Some(is_tuple), false),
+                    holds: true,
+                    nbar: p.barrier_rows.len() as u32,
+                });
+            }
             let nfail = blk.instrs.iter().filter(|i| instr_edge(i).is_some()).count() as u32;
             let a = arm.saturating_sub(nfail) as usize;
             let keys = if a < cases.len() { a + 1 } else { cases.len() };
+            if *kind == SwitchKind::TupleArity && keys > 0 {
+                p.runs.push((p.decisions.len(), keys));
+            }
             for j in 0..keys {
-                p.decisions.push(vec![W_EXACT_EQ_IMM, W_TYPE_SET]);
+                p.decisions.push(rules.clone());
                 p.derive.push(DeriveCand {
-                    rows: derive_rows(None, false),
+                    rows: derive_rows(op, false),
                     holds: j == a,
                     nbar: p.barrier_rows.len() as u32,
                 });
@@ -1114,8 +1152,8 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                 Some(_) => None,
                 None => return Err("end-not-listed".into()),
             };
-            let barriers: Vec<u32> = {
-                // Barrier steps on this path, in order.
+            // Barrier steps on this path, in order, each with the index of the first literal after it.
+            let barriers: Vec<(u32, usize)> = {
                 let mut out = Vec::new();
                 let mut s = 0u32;
                 let mut c = 0usize;
@@ -1135,8 +1173,11 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                             c += 1;
                         }
                         StepKind::End => break,
-                        StepKind::Barrier { .. } => {
-                            out.push(s);
+                        // A target-only boundary (the term compare's call) pairs with no source row.
+                        StepKind::Barrier { op, .. } => {
+                            if !barrier_is_boundary(*op) {
+                                out.push((s, c));
+                            }
                             s = st.next;
                         }
                         _ => s = st.next,
@@ -1159,7 +1200,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
             // The DERIVE pass's budget, over all candidates of this path (as `tries`).
             let mut dtries = 0usize;
             // Per candidate: its path certificate, barrier pairs and both passes' options.
-            let mut prepared: Vec<(PathCert, Vec<(u32, u32)>, Vec<WordPremise>, Vec<Vec<Decision>>, Vec<Vec<Decision>>, Vec<Step>)> = Vec::new();
+            let mut prepared: Vec<(PathCert, Vec<(u32, u32)>, Vec<WordPremise>, Vec<Vec<Decision>>, Vec<Vec<Decision>>, Vec<Step>, Vec<(usize, usize)>)> = Vec::new();
             for sp in &cands {
                 let pc = PathCert {
                     g_blocks: vec![l],
@@ -1170,7 +1211,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                 };
                 let pairs: Vec<(u32, u32)> = barriers
                     .iter()
-                    .copied()
+                    .map(|b| b.0)
                     .zip(sp.barrier_rows.iter().copied())
                     .collect();
                 let premises: Vec<WordPremise> = tp
@@ -1184,15 +1225,35 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                 let lit_steps: Vec<u32> = tp.lits.iter().map(|x| x.0).collect();
                 // Enumerate decision assignments: per decision, (rule, step) pairs.
                 let mut options: Vec<Vec<Decision>> = Vec::new();
-                for rules in &sp.decisions {
+                for (di, rules) in sp.decisions.iter().enumerate() {
                     let mut o = Vec::new();
+                    if rules[..] == [W_LIT_SAME] {
+                        // The call's check is the first literal after its barrier: nothing to search.
+                        let bar = barriers.get(sp.derive[di].nbar as usize - 1);
+                        o.push(match bar.and_then(|b| tp.lits.get(b.1)) {
+                            Some(&(step, _)) => Decision::FromTgtWord { step, rule: W_LIT_SAME, first: 0, count: 0 },
+                            None => Decision::Const,
+                        });
+                        options.push(o);
+                        continue;
+                    }
                     if rules.is_empty() {
                         o.push(Decision::Const);
                     }
+                    // A run's later decisions: choice `k` is the literal `nth` after the head's.
+                    let nth = sp.runs.iter().find(|u| u.0 <= di && di < u.0 + u.1).map_or(0, |u| di - u.0);
                     for &r in rules {
-                        for (li, &s) in lit_steps.iter().enumerate() {
+                        for li in nth..lit_steps.len() + nth {
+                            let Some(&s) = lit_steps.get(li) else {
+                                o.push(Decision::Const);
+                                continue;
+                            };
                             // Premises: the literals of the decision's epoch only (NODE-ID 4).
                             let (first, count) = epoch_run(&tp.lit_eps, li);
+                            if r == W_TYPE_SET && li != first as usize {
+                                // The rule reads the premises and its literal as one set.
+                                continue;
+                            }
                             o.push(Decision::FromTgtWord {
                                 step: s,
                                 rule: r,
@@ -1221,6 +1282,9 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                     if i >= options.len() || eps.is_empty() {
                         break;
                     }
+                    if sp.decisions[i][..] == [W_LIT_SAME] {
+                        continue;
+                    }
                     let mut near = eps.clone();
                     near.sort_by_key(|x| (x.0 as i64 - dc.nbar as i64).abs());
                     near.truncate(MAX_DERIVE_EPOCHS);
@@ -1233,7 +1297,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                     let first = derive_triple(&mut dsteps, AX_SEED, false);
                     dopts[i].push(Decision::Derive { step: near[0].1, first, count: 2 });
                 }
-                prepared.push((pc, pairs, premises, options, dopts, dsteps));
+                prepared.push((pc, pairs, premises, options, dopts, dsteps, sp.runs.clone()));
             }
             // Two passes with their own budgets, each over every candidate in order: the word rules
             // alone (as before DERIVE, so DERIVE never costs a function its old certificate), then
@@ -1241,7 +1305,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
             // candidate even when the word pass ran out of budget on the first ones (a target path
             // paired first with the wrong source branch: D1/D2).
             'pass: for pass in 0..2usize {
-                for (pc, pairs, premises, options0, dopts, dsteps) in &prepared {
+                for (pc, pairs, premises, options0, dopts, dsteps, runs) in &prepared {
                     let options: Vec<Vec<Decision>> = if pass == 0 {
                         options0.clone()
                     } else {
@@ -1270,7 +1334,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                         let decisions: Vec<Decision> = idx
                             .iter()
                             .enumerate()
-                            .map(|(i, &k)| options[i][k])
+                            .map(|(i, &k)| options[i][run_head(runs, i).map_or(k, |h| idx[h])])
                             .collect();
                         let px = PathExt {
                             pairs: pairs.clone(),
@@ -1307,6 +1371,10 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                         loop {
                             if i == idx.len() {
                                 break;
+                            }
+                            if run_head(runs, i).is_some() {
+                                i += 1;
+                                continue;
                             }
                             idx[i] += 1;
                             if idx[i] < options[i].len() {
