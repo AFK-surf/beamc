@@ -230,7 +230,7 @@ structure Landed (R : WRun P mabi) (g : Nat) (k k' : Nat × Nat) : Prop where
   stub : ¬ InStub P R.T.st k'.1
   func : (R.T.st k'.1).func = g
   frames : (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length
-  prop : ¬ InProp P R.T.st k'.1
+  prop : ¬ Raising P R.T.st k'.1
   window : ¬ InWindow P R.T.st k'.1
 
 /-- No op of a propagation code calls the runtime. -/
@@ -255,7 +255,8 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
     (A : RtAt P g pin (R.T.st k.1) ci y cl) {cal : MachEv.Callee}
     (hcal : P.tbl.calleeAt P.prog g cl.pos.val = some cal) (nres : cal ≠ .thunk .applyMfaPacked)
     (next : (P.tbl.row cal).resumes = .next)
-    (nb : ∀ i, k'.1 = i + 1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → ¬ BifRaised P R.T.st i) :
+    (nb : ∀ i, k'.1 = i + 1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → ¬ BifRaised P R.T.st i)
+    (nr : ∀ sp, cl.op ≠ .CallRt .Raise sp) (nf : ¬ AtFail P (R.T.st k'.1)) :
     Landed R g k k' := by
   have hf : (R.T.st k.1).func = g := A.pos.1.trans (Sh g hg).2.2.2.2.2
   obtain ⟨i, hki, rfl, -, hin, hsi, out, nst, -⟩ :=
@@ -281,7 +282,12 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
     rw [hci] at h1
     exact nres (Option.some.inj h1)
   have nb := nb i rfl hsi
-  refine ⟨?_, hfn.trans hfi, ?_, ?_, ?_⟩
+  have ncmp : ∀ r imm, opOf P (R.T.st i) ≠ some (.CmpRI r imm) := by
+    intro r imm h
+    rw [hopi] at h
+    rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> (rw [e] at h; cases h)
+  refine ⟨?_, hfn.trans hfi, ?_, raising_land ?_ ncmp
+    (fun sp h => nr sp (Option.some.inj (hopi.symm.trans h))) nf, ?_⟩
   · rintro ⟨i0, sb, hi0, hat, nobk⟩
     have hi0 : i0 < i + 1 := hi0
     rcases Nat.lt_or_ge i0 i with h | h
@@ -390,7 +396,7 @@ inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
 /-- **`StepW`'s `.rtcall` clause.** -/
 theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFacts P g) (hP : P.unw = unwW P mabi)
     (hA : UnwArch P.arch P.prog) (hW : ProducerOf P) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st)
+    (hU : R.U = Raising P R.T.st)
     (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -408,8 +414,6 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     (pre : ∀ pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
       (P.W g).arF.nodes.val <+: y.1.nodes.val)
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) (running : (R.T.st k.1).outcome = .running)
-    (bnd : ∀ (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (R.T.st k.1) d y →
-      (R.T.st k.1).m.pc = cl.pos.val + 3 → B P R.T.st (k.1 + 1))
     {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hk : P.kind g p i = .rtcall) {ks : List (Kont World)}
     (ent : EntryCsr P mabi eC ks) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1)
     (out : ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl →
@@ -444,7 +448,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     have nx := (EmptyWire.plain_next fn hRB hC hU hE h0 hz thunk abs hg T (CL g hg) no
       (fun ci h => CS.fwd ci.val h) stubB trav ep hI pre hop hp hx
       (fun _ => onArm_barrier F hp hx hsrc fun ci hs => (T.inv ci hs).cap) fun _ =>
-      ⟨br he, land.stub, land.func, land.frames, land.prop, land.window, fun ci cl d y h _ fl => by
+      ⟨br he, land.stub, land.func, land.frames, land.prop, land.window, fun ci cl d y h ok _ fl => by
         obtain ⟨k, e⟩ := k
         obtain ⟨k', e'⟩ := k'
         rcases hop with ⟨h, -⟩ | ⟨-, -, hlt, -, nB, hlen, -⟩
@@ -454,7 +458,8 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
           have := hlen (k' - 1) (by show k' - 1 < k'; omega) n h
           omega
         rw [hRB] at nB
-        exact TailCut.tail_notCut (τ := EmptyWire.trajOf R) F hlt hin nB hfg h fl (bnd cl d y h)⟩).2 hl
+        exact TailCut.tail_notCut (τ := EmptyWire.trajOf R) F hlt hin nB hfg h fl fun _ =>
+          tail_of (τ := EmptyWire.trajOf R) hW h0 hz (hin.le hlt) thunk T.code hfg ok h⟩).2 hl
     rcases rtcall_arm R0 gcG Sh hg F T tr segs CS CS.lk CS.lf hp hx hl hk trav hop nx running hI runs ent
       (pend_hop nr hRB hop nx.1.2.1.ge pend) with h | h
     · exact .inl h

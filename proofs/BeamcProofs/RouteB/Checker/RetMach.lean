@@ -187,7 +187,7 @@ theorem ret_caller (Sh : P.Shared) (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fra
     {row : MachEv.AbiRow} (hr : CalleeRow row) (lay : SaveLayout P.arch) (fc : FrameCert P.arch P.prog)
     (rk : RetKeeps P.arch) (rs : P.arch.spReg ≠ P.arch.retReg) (rh : P.arch.retReg ∉ P.arch.havoc)
     (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tro : P.TraceOk) (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st)
+    (hU : R.U = Raising P R.T.st)
     {g : Nat} (hg : g < P.nfun) (T : TableOf P g) (CL : CutLabels P g) {k k' : Nat × Nat}
     {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') (he : k.2 = R.E k.1) (br : BranchRun P R.T.st k.1)
     (hf : (R.T.st k.1).func = g) {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64}
@@ -204,7 +204,8 @@ theorem ret_caller (Sh : P.Shared) (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fra
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1)
     (hv : RetRepr (MachEv.heapView P.arch P.prog (R.T.st k.1)) ((R.T.st k.1).m.regs P.arch.retReg)
       (P.X g).f.ret_types.val vs)
-    (csrs : ∀ r ∈ P.arch.csrs, (R.T.st k.1).m.regs r = eC r) :
+    (csrs : ∀ r ∈ P.arch.csrs, (R.T.st k.1).m.regs r = eC r) (vsafe : RetSafe P R)
+    (one : (P.X g).f.ret_types.val = [.Term]) :
     ∃ σs' evs, (semW P mabi R).SrcPlus σs evs σs' ∧
       ∃ w ∈ resumes P, (wholeChecked P mabi R (StackR P mabi R row)).Contract (wc w) σs' k' ∧
         (semW P mabi R).erase evs = (semW P mabi R).erase ev := by
@@ -212,8 +213,10 @@ theorem ret_caller (Sh : P.Shared) (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fra
   obtain ⟨i, rfl, rfl, hsi, hopi, e⟩ := ret_hop hRB h0 hz thunk T CL hop he br hf a hc
   obtain ⟨hev, m⟩ := ret_into hr lay fc rk rs rh hsi hopi e hs fun r hr hn => (csrs r hr).trans (hcsr r hr hn)
   obtain ⟨-, trav, ret, pend'⟩ := pend_ret nr hRB hop he (congrArg List.length m.frames) pend
-  have np := np_ret hRB hop he br.prop (ret_off hopi) (fun l h => by cases hopi.symm.trans h) fun l h => by
-    cases hopi.symm.trans h
+  obtain ⟨_, hw⟩ := fullRepr_of_ret one hv
+  have np := raising_ret hRB hop he br.prop (ret_off hopi) (fun l h => by cases hopi.symm.trans h)
+    (fun l h => by cases hopi.symm.trans h) (fun _ _ h => by cases hopi.symm.trans h)
+    (vsafe.lands (WTrace.hop_in hop).2 (.inl hopi) m.ret hw)
   exact RetArm.ret_return Sh hg nr tro hC hU segs TK sf trav ret np
     (by rw [hev]; rfl) hs ent pend' hf run er pk step safe
     (by rw [m.view, m.ret]; exact hv) m.lims m.exit m.call (by rw [m.proc]; exact hs.1.2) (by rw [m.proc])

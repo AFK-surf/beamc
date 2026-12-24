@@ -201,7 +201,7 @@ structure CallAbi (P : WProg World) (mabi : MachEv.Abi) : Prop where
 /-- **`StepW`'s `.call` clause** at `StackR`. -/
 theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st)
     (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
+    (hU : R.U = Raising P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -236,7 +236,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
       TgtRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1)
         (R.T.st kr))
-    (hrg : ∀ f, f < P.nfun → (R.T.st k'.1).func = f →
+    (hrg : ∀ f, f < P.nfun → (R.T.st k'.1).func = f → (R.T.st k'.1).m.pc = 0 → (R.T.st k'.1).outcome = .running →
       EntryRegions (P.X f) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg) (R.T.st k'.1).proc.ctxAddr)
     (heap : MachEv.Separated P.arch mabi (R.T.st k'.1) ∧ MachEv.OffSeparated mabi P.prog (R.T.st k'.1) ∧
       MachEv.OffInMem P.prog (R.T.st k'.1)) :
@@ -279,7 +279,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   obtain ⟨hf', nt, hm, rfl, ec, ea, wf, sig, sigr⟩ := L.fn f cf pc hcal
   rw [hm] at hex
   -- the machine is in the callee after the call
-  have hfunc : (R.T.st k'.1).func = f.val := by
+  have hfunc : (R.T.st k'.1).func = f.val ∧ (R.T.st k'.1).m.pc = 0 ∧ (R.T.st k'.1).outcome = .running := by
     obtain ⟨-, -, ⟨m, -, hk', hin, hsi⟩, -⟩ :=
       StepArm.enter_arm (Stack := StackR P mabi R row) hRB hC hU h0 hz thunk T CL
       hop he (br he) hfn ab (.inl ⟨n, hf⟩) nt hf' ⟨ec.lt, ec.pc0⟩
@@ -289,8 +289,10 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       exact h
     have e := R.T.step m hin
     rw [← hk'] at e
-    obtain ⟨-, m', -, hs'⟩ := call_edge hopi nt e
+    have run0 := RowStep.running_of_step e
+    obtain ⟨-, m', post, hs'⟩ := call_edge hopi nt e
     rw [hs']
+    exact ⟨rfl, post.2.2.2.1, run0⟩
   have res : ResumeOk P mabi R row ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) cl.pos.val,
       callCont σ1 (ds.val.map (slot (P.X g).entry))⟩ :=
     resume_ok R0 gcG Sh hg F T CS hp hx hl hk (src_call F tr segs hp (by omega) hk) hI run stop hsb hpcs hins H.run hn
@@ -302,7 +304,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (br he) hfn ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr (rs _ f n at_) (sep _ f n at_) hctx
     (ctx_at hpos H.call hri) run er
     (BeamcProofs.CertCheck.TailVals.charge_erase σ1 1) pk (hstep.trans hex) safe hps hrets tyd one hlen hle repr
-    (by rw [chOf_length]; exact trav) res (hrg _ hf' hfunc) heap
+    (by rw [chOf_length]; exact trav) res (hrg _ hf' hfunc.1 hfunc.2.1 hfunc.2.2) heap
   exact ⟨f.val, σs', evs, hf', h1, h2, h3⟩
 
 end BeamcProofs.RouteB.Checker.CallClause

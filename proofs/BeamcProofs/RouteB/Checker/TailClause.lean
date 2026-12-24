@@ -83,7 +83,7 @@ theorem ctx_at {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Usize} {
 /-- **`StepW`'s `.tail` clause** at `StackR`. -/
 theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st)
     (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
+    (hU : R.U = Raising P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -108,7 +108,7 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (hs : Stacked P mabi R (StackR P mabi R row) eC ks σs k)
     (down : ∀ K ∈ ks.head?, upOf P.arch K.call (R.T.st k.1) = false)
     (hctx : pin.ctx = (R.T.st k.1).proc.ctxAddr)
-    (hrg : ∀ f, f < P.nfun → (R.T.st k'.1).func = f →
+    (hrg : ∀ f, f < P.nfun → (R.T.st k'.1).func = f → (R.T.st k'.1).m.pc = 0 → (R.T.st k'.1).outcome = .running →
       EntryRegions (P.X f) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg) (R.T.st k'.1).proc.ctxAddr)
     (heap : MachEv.Separated P.arch mabi (R.T.st k'.1) ∧ MachEv.OffSeparated mabi P.prog (R.T.st k'.1) ∧
       MachEv.OffInMem P.prog (R.T.st k'.1)) :
@@ -141,7 +141,7 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   obtain ⟨hf', nt, hm, rfl, ec, ea, wf, sig, sigr⟩ := L.fn f cf pc hl
   rw [hm] at hex
   -- the machine is in the callee after the jump
-  have hfunc : (R.T.st k'.1).func = f.val := by
+  have hfunc : (R.T.st k'.1).func = f.val ∧ (R.T.st k'.1).m.pc = 0 ∧ (R.T.st k'.1).outcome = .running := by
     obtain ⟨-, -, ⟨i, -, hk', hin, hsi⟩, -⟩ :=
       StepArm.enter_arm (Stack := StackR P mabi R row) hRB hC hU h0 hz thunk T CL
       hop he (br he) hfn ab (.inr hf) nt hf' ⟨ec.lt, ec.pc0⟩
@@ -151,13 +151,15 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       exact h
     have e := R.T.step i hin
     rw [← hk'] at e
-    obtain ⟨-, m', -, hs'⟩ := BeamcProofs.Sim.F0.step_tailFunc hopi e
+    have run0 := RowStep.running_of_step e
+    obtain ⟨-, m', post, hs'⟩ := BeamcProofs.Sim.F0.step_tailFunc hopi e
     rw [hs']
+    exact ⟨rfl, post.2.2.1, run0⟩
   obtain ⟨σs', evs, h1, h2, h3⟩ :=
     tail_arm Sh hRB hC hU h0 hz thunk A.fc A.ck A.sph A.ah A.hoff hg T CL hop he (br he) hfn
     ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr down hctx (ctx_at H.pos H.call hri) run er
     (BeamcProofs.CertCheck.TailVals.charge_erase σ1 1) pk (hstep.trans hex) safe hps hrets hlen hle repr hcsr
-    (hrg _ hf' hfunc) heap
+    (hrg _ hf' hfunc.1 hfunc.2.1 hfunc.2.2) heap
   exact ⟨f.val, σs', evs, hf', h1, h2, h3⟩
 
 end BeamcProofs.RouteB.Checker.TailClause

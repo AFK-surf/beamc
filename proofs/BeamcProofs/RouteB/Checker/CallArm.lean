@@ -154,7 +154,7 @@ theorem src_call {g : Nat} (F : FnFacts P g) (tr : P.TraceOk) (segs : SegsOk P g
 /-- **`StepW`'s `.call` clause**, from the walk's position at the `CallFunc` (`a`) and what `CallVals.call_vals` and
 `call_run` give there: `run` … `repr`. -/
 theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) (h0 : (R.T.st 0).frames = [])
+    (hU : R.U = Raising P R.T.st) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     {row : MachEv.AbiRow} (lay : SaveLayout P.arch) (fc : FrameCert P.arch P.prog) (ck : CallKeeps P.arch)

@@ -19,8 +19,9 @@ producer's. `progStat_of` proves `ProgStat` of it, from:
   facts and its signature.
 
 Named premises, by owner: `LinkedX86` (the linked program is the selected one, `Top/MachEvInst.lean` `InstanceOf`);
-`FnOwes`, per function: `typed` (SRC-TYPED), `ver` / `fits` (the optimizer's checks), `link` / `lits` / `stat` (the
-linked program's facts), `sendT` (SEND-TYPE), `small` (fewer than `2 ^ 32 - 1` blocks
+`FnOwes`, per function: `typed` (SRC-TYPED), `ver` / `fits` (the optimizer's checks),
+`ret` (one returned term, WHOLE-STACK), `link` / `lits` / `stat` (the
+linked program's facts), `small` (fewer than `2 ^ 32 - 1` blocks
 and labels: P4, with #2071's label check, `ERR_LABELS`); `exports` (EXPORTS-NOT-BUILTIN);
 `hp` (the program is the lowered `ssa`), `ids`
 (`FunctionIds`) and `wf` (`check_program`), of the source program; `pos` of `exists_data` (the program has a function);
@@ -190,6 +191,27 @@ theorem thunk_packed {f : U32} (h : mach_verify.segprod.THUNK_APPLY_MFA_PACKED =
   rw [e]
   rfl
 
+/-- Only that id is the resolver's. -/
+theorem packed_uniq {f : U32} (h : reservedThunk f.val = some .applyMfaPacked) :
+    mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f := by
+  have hv : f.val = 2 ^ 32 - 4 := by
+    unfold reservedThunk at h
+    split at h
+    · cases h
+    split at h
+    · assumption
+    split at h
+    · cases h
+    split at h
+    · cases h
+    split at h <;> cases h
+  obtain ⟨t, ht⟩ := BeamcProofs.RouteB.Checker.RetSiteOf.packed_ok
+  have ht' := ht
+  unfold mach_verify.segprod.THUNK_APPLY_MFA_PACKED at ht'
+  have hv' := BeamcProofs.RouteB.E2.u32_max_sub ht'
+  have h3 : (3#u32 : U32).val = 3 := rfl
+  rw [ht, UScalar.eq_of_val_eq (show t.val = f.val by omega)]
+
 /-- A function's own id is no thunk's. -/
 theorem reserved_none {f : Nat} (h : f < 2 ^ 32 - 25) : reservedThunk f = none := by
   unfold reservedThunk
@@ -336,13 +358,12 @@ structure FnOwes (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
   typed : d.TypedRun
   ver : BeamcProofs.Opt.Preserve.VerifiedFacts d.lf.ssa
   fits : BeamcProofs.Opt.FullPassSound.Gvn.instructionCount d.lf.ssa.blocks.val < 2 ^ 32
+  /-- One returned term (WHOLE-STACK; `CutRetTypes.wprog_ret`, #2306). -/
+  ret : (cutCtxOf E p t g d).f.ret_types.val = [.Term]
   link : (cutCtxOf E p t g d).LinkOk
   lits : (cutCtxOf E p t g d).LitFacts
   stat : ∀ Es : Env, EnvTyped (cutCtxOf E p t g d).f Es → Es.literal = (cutCtxOf E p t g d).link.literal →
     (cutCtxOf E p t g d).SrcNames Es → Statics (cutCtxOf E p t g d) Es
-  sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, d.lf.ssa.blocks.val[b]? = some sb →
-    BeamcCore.Opt.ssa.SsaInstr.Send dst dest msg reds ∈ sb.instrs.val →
-    (valType d.lf.ssa msg).map valTypeCode = (valType d.lf.ssa dst).map valTypeCode
 
 variable {sigs : Slice (U32 × U32)} {E : CutEnv World} {p : BeamcCore.Opt.ssa.SsaProgram}
   {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {D : Nat → CutFnData} {W : Nat → SegCalls}
@@ -472,7 +493,7 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
         rw [hs']
         rfl)
       (A.calls g hg) (A.arF g hg) (A.dom g hg) (code g hg) (lab g hg).1 (lab g hg).2 (owes g hg).link
-      (owes g hg).lits (owes g hg).stat (owes g hg).sendT
+      (owes g hg).lits (owes g hg).stat
       (callees_of len cnt L A hp ids wf owes exports g)
       (fun f np nr rs h1 h2 => tie f np nr rs (by rw [← A.sigs g hg]; exact h1) h2)
     shared := wprog_shared
@@ -487,6 +508,7 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     exc := exc_abiReal
     exc0 := rfl
     thunk := fun f hf => by rw [ht]; exact thunk_packed hf
+    uniq := fun f hf => packed_uniq (by rw [ht] at hf; exact hf)
     tbl := ⟨_, _, _, ht⟩
     ret := by
       refine ⟨hr, ?_, ?_, ?_, ?_, ?_, Pending.noRestart ht, ?_⟩ <;> rw [ha]
@@ -518,7 +540,8 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     xret := L.xret
     all := all
     lp := fun g hg => lp_of (A.acc g hg) (A.calls g hg)
-    below := fun g hg => (lab g hg).1 }
+    below := fun g hg => (lab g hg).1
+    rets := fun g hg => (owes g hg).ret }
 
 end
 

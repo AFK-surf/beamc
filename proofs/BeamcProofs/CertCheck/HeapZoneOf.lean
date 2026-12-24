@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.SegprodGcSite
 import BeamcProofs.CertCheck.BootRegion
+import BeamcProofs.CertCheck.FactDefs
 
 /-!
 # HEAP-ZONE: the words of a moved object lie in the new heap (V2)
@@ -24,16 +25,6 @@ open BeamcProofs.CertCheck.Region (Zones TermWord)
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Opt.Escape (loop_success)
 open BeamcProofs.CertCheck
-
-/-- The primary tag every representation of a value has. -/
-noncomputable def ptag : FullVal → Nat
-  | .int n => open Classical in if IsFixnum n then 3 else 2
-  | .cons _ _ => 1
-  | .atom _ => 3
-  | .nil => 3
-  | .pid i => if i.node = 0 then 3 else 2
-  | .port i => if i.node = 0 then 3 else 2
-  | _ => 2
 
 theorem ofNat_mod {p k : Nat} (al : p % 8 = 0) (lt : p < 2 ^ 64) (hk : k < 4) :
     (BitVec.ofNat 64 (p + k)).toNat % 4 = k := by
@@ -312,54 +303,39 @@ theorem boxedTest_word {tag : U64} {k : I64} {b : U32} {st : certcheck_mach.MSta
     · cases Result.ok_injective h
   · cases Result.ok_injective h
 
-/-- **HEAP-ZONE** from the value-level facts. `zone`: every word the new view reads lies in the new heap zone;
-`held`: a term of the collected state that the base names is a `Term` value node whose moved word represents its
-value in the new view (its old word was a root's); `tagV` / `sizeV` (LV): the tag and size facts are true of the
-values, at value nodes (a fact's node may be another one). -/
-theorem heapZone_of {Zn' : Zones} {ar1 : Coh.Arena} {st1 st' : Coh.MState} {E : SsaSym.W.WEnv}
-    {ρ : Nat → BitVec 64} {g : BitVec 64 → BitVec 64} {hv' : HeapView}
-    (zone : ∀ a x, hv'.stable a = some x → a + 8 ≤ 2 ^ 64 ∧ Zn'.heap a 8)
-    (held : ∀ b ∈ st'.terms.val, Live.StateNode st1 b.val →
-      ((RouteB.Checker.MachInv.wArena ar1)[b.val]?.any SsaSym.W.isValueNode) = true →
-      ∃ v, E.valNode b.val = some (.Term, v) ∧ FullRepr hv' (g (ρ b.val)) v)
-    (tagV : ∀ e ∈ st'.tags.val, ((RouteB.Checker.MachInv.wArena ar1)[e.1.val]?.any SsaSym.W.isValueNode) = true →
-      ∀ v, E.valNode e.1.val = some (.Term, v) → ptag v = e.2.val)
-    (sizeV : ∀ e ∈ st'.sizes.val, ((RouteB.Checker.MachInv.wArena ar1)[e.1.val]?.any SsaSym.W.isValueNode) = true →
-      ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1) :
-    SegprodGcSite.HeapZone Zn' ar1 st1 st' E ρ g := by
-  intro b k w _ tw sn hvb
-  obtain ⟨hc, rfl, tag, ht, hbc⟩ := tw
-  have hbT : b ∈ st'.terms.val := by
-    simpa [BeamcProofs.Ssa.deref_val] using Region.contains_mem hc
-  obtain ⟨v, hvn, hr⟩ := held b hbT sn hvb
-  have hw : GcMachProd.relocW (RouteB.Checker.MachInv.wArena ar1) E g ρ b.val = g (ρ b.val) := ite_eq_left ⟨hvb, v, hvn⟩
-  rw [hw]
+/-- **A term word lies in the zone of the view's words**: `b`'s word `w` represents a value of which `b`'s tag and size
+facts are true, so the word at the offset the facts allow is a word of its object. -/
+theorem termWord_region {hv' : HeapView} {Z : Nat → Nat → Prop} {st' : Coh.MState} {b : U32} {k : I64} {wd : U8}
+    {w : BitVec 64} {v : FullVal} (zone : ∀ a x, hv'.stable a = some x → a + 8 ≤ 2 ^ 64 ∧ Z a 8)
+    (hr : FullRepr hv' w v) (ho : FactDefs.ObjFacts st' b v) (tw : TermWord b k wd st') :
+    (w + k.bv).toNat + wd.val ≤ 2 ^ 64 ∧ Z (w + k.bv).toNat wd.val := by
+  obtain ⟨-, rfl, tag, ht, hbc⟩ := tw
   -- the tag fact's value is the word's tag
-  have tagOf : tag.val < 4 → (g (ρ b.val)).toNat % 4 = tag.val := by
+  have tagOf : tag.val < 4 → w.toNat % 4 = tag.val := by
     intro lt
     rcases fact_of_entry ht with e | ⟨e, he, h1, h2⟩
     · rw [e, max_val] at lt; exact absurd lt (by decide)
     · rw [(repr_tag hr).1, ← h2]
-      exact tagV e (by simpa [BeamcProofs.Ssa.deref_val] using he) (by rw [h1]; exact hvb) v (by rw [h1]; exact hvn)
+      exact ho.1 e (by simpa [BeamcProofs.Ssa.deref_val] using he) h1
   -- a word of the view, at the offset
-  have fin : ∀ a x, hv'.stable a = some x → ((g (ρ b.val)).toNat : Int) + k.val = a →
-      (g (ρ b.val) + k.bv).toNat + (8#u8 : U8).val ≤ 2 ^ 64 ∧
-      Zn'.heap (g (ρ b.val) + k.bv).toNat (8#u8 : U8).val := by
+  have fin : ∀ a x, hv'.stable a = some x → (w.toNat : Int) + k.val = a →
+      (w + k.bv).toNat + (8#u8 : U8).val ≤ 2 ^ 64 ∧
+      Z (w + k.bv).toNat (8#u8 : U8).val := by
     intro a x hx ha
     obtain ⟨le, hz⟩ := zone a x hx
-    have e : (g (ρ b.val) + k.bv).toNat = a := by
-      have := BootRegion.toNat_add_int (x := g (ρ b.val)) (k := k) (by omega) (by omega)
+    have e : (w + k.bv).toNat = a := by
+      have := BootRegion.toNat_add_int (x := w) (k := k) (by omega) (by omega)
       omega
     rw [e]
     exact ⟨le, hz⟩
   rcases hbc with hb | hl
   · obtain ⟨rfl, i, n, hk, hi, hn⟩ := boxedTest_word hb
-    have t2 : (g (ρ b.val)).toNat % 4 = 2 := (tagOf (by rw [tag_boxed]; omega)).trans tag_boxed
+    have t2 : w.toNat % 4 = 2 := (tagOf (by rw [tag_boxed]; omega)).trans tag_boxed
     rcases size_of_entry hn with rfl | ⟨e, he, h1, h2⟩
     · have : (1#i64 : I64).val = 1 := by decide
       obtain ⟨x, hx⟩ := (repr_tag hr).2 t2
       exact fin _ x hx (by omega)
-    · obtain ⟨es, rfl, hes⟩ := sizeV e (by simpa [BeamcProofs.Ssa.deref_val] using he) (by rw [h1]; exact hvb) v (by rw [h1]; exact hvn)
+    · obtain ⟨es, rfl, hes⟩ := ho.2 e (by simpa [BeamcProofs.Ssa.deref_val] using he) h1
       obtain ⟨p, -, -, hp, words⟩ := repr_tuple hr
       rw [h2] at hes
       obtain ⟨x, hx⟩ := words i (by omega)
@@ -378,6 +354,30 @@ theorem heapZone_of {Zn' : Zones} {ar1 : Coh.Arena} {st1 st' : Coh.MState} {E : 
         have : (7#i64 : I64).val = 7 := by decide
         exact fin _ y hy (by omega)
     · cases Result.ok_injective hl
+
+/-- **HEAP-ZONE** from the value-level facts. `zone`: every word the new view reads lies in the new heap zone;
+`held`: a term of the collected state that the base names is a `Term` value node whose moved word represents its
+value in the new view (its old word was a root's); `tagV` / `sizeV` (LV): the tag and size facts are true of the
+values, at value nodes (a fact's node may be another one). -/
+theorem heapZone_of {Zn' : Zones} {ar1 : Coh.Arena} {st1 st' : Coh.MState} {E : SsaSym.W.WEnv}
+    {ρ : Nat → BitVec 64} {g : BitVec 64 → BitVec 64} {hv' : HeapView}
+    (zone : ∀ a x, hv'.stable a = some x → a + 8 ≤ 2 ^ 64 ∧ Zn'.heap a 8)
+    (held : ∀ b ∈ st'.terms.val, Live.StateNode st1 b.val →
+      ((RouteB.Checker.MachInv.wArena ar1)[b.val]?.any SsaSym.W.isValueNode) = true →
+      ∃ v, E.valNode b.val = some (.Term, v) ∧ FullRepr hv' (g (ρ b.val)) v)
+    (tagV : ∀ e ∈ st'.tags.val, ((RouteB.Checker.MachInv.wArena ar1)[e.1.val]?.any SsaSym.W.isValueNode) = true →
+      ∀ v, E.valNode e.1.val = some (.Term, v) → ptag v = e.2.val)
+    (sizeV : ∀ e ∈ st'.sizes.val, ((RouteB.Checker.MachInv.wArena ar1)[e.1.val]?.any SsaSym.W.isValueNode) = true →
+      ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1) :
+    SegprodGcSite.HeapZone Zn' ar1 st1 st' E ρ g := by
+  intro b k w _ tw sn hvb
+  have hbT : b ∈ st'.terms.val := by
+    simpa [BeamcProofs.Ssa.deref_val] using Region.contains_mem tw.1
+  obtain ⟨v, hvn, hr⟩ := held b hbT sn hvb
+  have hw : GcMachProd.relocW (RouteB.Checker.MachInv.wArena ar1) E g ρ b.val = g (ρ b.val) := ite_eq_left ⟨hvb, v, hvn⟩
+  rw [hw]
+  exact termWord_region zone hr ⟨fun e he h1 => tagV e he (by rw [h1]; exact hvb) v (by rw [h1]; exact hvn),
+    fun e he h1 => sizeV e he (by rw [h1]; exact hvb) v (by rw [h1]; exact hvn)⟩ tw
 
 /-- **The new view reads the new heap zone**: every word of `heapView` lies in `zonesOf`'s heap zone when the zone's
 top is at or above the heap register. -/

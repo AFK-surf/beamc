@@ -354,7 +354,8 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     {y y' : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     (hseg : X.segs.val[ci.val]? = some s) (hr' : y'.2.2.2.2 = true)
-    (pre : y.1.nodes.val <+: y'.1.nodes.val) (terms : y'.2.1.terms = y.2.1.terms) (hep : y'.2.1.epoch.val = y.2.1.epoch.val)
+    (pre : y.1.nodes.val <+: y'.1.nodes.val) (terms : y'.2.1.terms = y.2.1.terms)
+    (kept : BeamcProofs.CertCheck.FactDefs.FactsKept y.2.1 y'.2.1) (hep : y'.2.1.epoch.val = y.2.1.epoch.val)
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
     (hop : ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi ar0 w0) (ma pi ar0 w0) s choices y y')
     (pf : ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi ar0 w0) (ma pi ar0 w0) s choices y y' →
@@ -377,8 +378,8 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     rw [he]
     have h2 := h.2.mono (Av' := BeamcProofs.CertCheck.Walk.AliveVal y'.1 psT y.2.1.epoch)
       fun u hu => hu.back hfr.2 pre
-    exact ⟨h2.epoch, h2.mem, h2.view, h2.sees, h2.live, h2.known.keep pre terms hkeep⟩
-  refine ⟨Zn, vn, npin', hco2, hzi', ⟨hpc.1.trans ((hop Zn).ctxAddr hr').symm, hpc.2.1, sm⟩, hpp.keep pre
+    exact ⟨h2.epoch, h2.mem, h2.view, h2.sees, h2.live, h2.known.keep pre terms hkeep kept⟩
+  refine ⟨Zn, vn, npin', hco2, hzi', ⟨hpc.1.trans ((hop Zn).ctxAddr hr').symm, hpc.2.1, sm, hpc.2.2.2.keep kept pre⟩, hpp.keep pre
       (fun x _ => hkeep x), ⟨pf Zn (hop Zn) hr' hco.1 hfr.1,
       by rw [he]; exact hfr.2.mono pre⟩,
     ?_, (hop Zn).tgt pin hr' htp⟩
@@ -459,14 +460,16 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     -- the prophecy at the new state's slot: the memory stays with the slot, or the slot is new
     have sm : SlotMem (cm pi ar0 w0) y'.2.1 σt' := by
       by_cases e : slotOf y'.2.1 = slotOf y.2.1
-      · obtain ⟨Zn, _, _, hco, hzi, ⟨-, -, sm⟩, -, -, -, htp⟩ := id hb
+      · obtain ⟨Zn, _, _, hco, hzi, ⟨-, -, sm, -⟩, -, -, -, htp⟩ := id hb
         exact sm.same e (BeamcProofs.CertCheck.SlotRun.hop_mem (h0 Zn) hrun'
           (frameStable_walkEnvS _ _ _ _ _ _ _ _ _) (fun _ h => h.1) htp hco hzi
           (BeamcProofs.CertCheck.SlotRun.iter_slot_of (Reads.ofState σt.m) hi
             fun hf => by rw [hrun'] at hf; cases hf).1 e)
       · exact opens pi ci ar0 w0 tr path y psT' lits y' psT' lits ht hT' hy hrun' e
     exact invBody_silent (List.getElem?_eq_getElem hsg) hrun' g.1
-      (iter_silent_terms (Reads.ofState σt.m) hi hrun' (fun _ => ba) fa'.2.2.1) hep hb
+      (iter_silent_terms (Reads.ofState σt.m) hi hrun' (fun _ => ba) fa'.2.2.1)
+      (BeamcProofs.CertCheck.TagsWalk.iter_factsKept (Reads.ofState σt.m) hi
+        (fun hf => by rw [hrun'] at hf; cases hf) (fun hf => by rw [hrun'] at hf; cases hf)) hep hb
       h0
       (fun Zn h hr2 hbw => pfI pi ci ar0 w0 i hpc hsg y psT' lits y' hacc ht hi' σt σt' W Zn _ _ h hr2 hbw) sm
   · -- an event restart

@@ -198,7 +198,7 @@ variable {R : WRun P mabi}
 /-- **`StepW`'s `.tail` clause**, from the walk's position at the `TailJmpFunc` (`a`) and what `TailVals.tail_vals` and
 `tail_run` give there: `run` … `csrs`. -/
 theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) (h0 : (R.T.st 0).frames = [])
+    (hU : R.U = Raising P R.T.st) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     {row : MachEv.AbiRow} (fc : FrameCert P.arch P.prog) (ck : CallKeeps P.arch)
