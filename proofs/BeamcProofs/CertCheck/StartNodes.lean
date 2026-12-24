@@ -20,7 +20,7 @@ open Aeneas Aeneas.Std Result ControlFlow
 namespace BeamcProofs.CertCheck.StartNodes
 
 open BeamcCore.CertCheck
-open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok)
+open BeamcProofs.Ssa (bind_eq_ok vidx_ok)
 open BeamcProofs.Opt.Escape (loop_success)
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.SsaSym.W
@@ -508,7 +508,7 @@ theorem start_loc_named {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
       dsimp only at h
       obtain ⟨v1, hpush, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨-, rfl, rfl, -⟩ := inj4 h
-      have hv1 := push_ok _ _ _ hpush
+      have hv1 := BeamcProofs.Ssa.push_ok _ _ _ hpush
       refine ⟨g5', ?_, old.1, old.2.1, old.2.2.1, fun x hx => ?_⟩
       · show { st4 with mem := v1 } = _
         conv_lhs => rw [frm4]
@@ -632,7 +632,7 @@ theorem fix_lit_later {ar ar' : Arena} {u : U32} {lits lits' : certcheck_word.Li
   obtain ⟨v, hv, hp⟩ := (bind_eq_ok _ _ _).mp hp
   obtain rfl := Result.ok_injective hp
   dsimp only at hpm
-  rw [push_ok _ _ _ hv] at hpm
+  rw [BeamcProofs.Ssa.push_ok _ _ _ hv] at hpm
   rcases List.mem_append.mp hpm with hpm | hpm
   · exact .inl hpm
   · simp only [List.mem_singleton] at hpm

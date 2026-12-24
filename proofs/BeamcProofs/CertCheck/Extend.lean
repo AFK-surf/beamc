@@ -72,10 +72,10 @@ def opqVal (g : Nat → BitVec 64) (dflt : BitVec 64) (k a b : U32) : BitVec 64 
   else if 2097152000 ≤ k.val ∧ k.val - 2097152000 < 67108864 then
     -- A resolved term comparison `TermCmp(x, a, b, e, n)` (`OPQ_TERM_CMP + 2 (e·65536 + n) + x`,
     -- `RouteB/E2/TermCmp.lean`): the runtime's comparison word of the memory `subst` recorded for
-    -- `(e, n)` (`E.cmpMem`, CMPMEM-COH) and the operands' words.
-    match E.cmpMem ((k.val - 2097152000) / 2 / 65536) ((k.val - 2097152000) / 2 % 65536) with
-    | some M => E.termCmpWord (BitVec.ofNat 64 ((k.val - 2097152000) % 2)) M (g (u a)) (g (u b))
-    | none => dflt
+    -- `(e, n)` (`E.slotMem`, CMPMEM-COH) and the operands' words.
+    E.termCmpWord E.view (BitVec.ofNat 64 ((k.val - 2097152000) % 2))
+      (E.slotMem ((k.val - 2097152000) / 2 / 65536) ((k.val - 2097152000) / 2 % 65536))
+      (g (u a)) (g (u b))
   else dflt
 
 /-- A node's word from its children's words `g`. -/
