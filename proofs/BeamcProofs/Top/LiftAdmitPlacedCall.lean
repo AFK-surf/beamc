@@ -101,12 +101,12 @@ theorem closure_next_cases {runtime : Runtime World} {exports : Exports} {funs :
     (∃ entry passed, LiftIndirect.Resolution runtime exports funs values (.closure fn) (.enter entry passed)) ∨
     (∃ m f captures value world bifTrace, fn = .fn (.exported m f values.length) captures ∧
       exports m f values.length = .builtin ∧ runtime.isApply m f values.length = false ∧
-      runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace)) ∨
+      runtime.bifCall s.process s.currentModule m f values = (.returned value, world, bifTrace)) ∨
     (∃ cost evs entry passed, LiftIndirect.Resolution runtime exports funs values (.closure fn)
       (.unwrapped cost evs (.enter entry passed))) ∨
     (∃ cost evs m f xs value world bifTrace, LiftIndirect.Resolution runtime exports funs values (.closure fn)
       (.unwrapped cost evs (.builtin m f xs)) ∧
-      runtime.bifStep s.process.world s.currentModule m f xs = (.returned value, world, bifTrace)) := by
+      runtime.bifCall s.process s.currentModule m f xs = (.returned value, world, bifTrace)) := by
   rcases LiftClosureFaultStop.closure_call_cases runtime exports funs s values fn mode with
     ⟨entry, passed, enters⟩ | ⟨exc, fault⟩ | ⟨m, f, target, exported, notApply⟩ |
       ⟨cost, evs, inner, unwrapped⟩
@@ -121,7 +121,7 @@ theorem closure_next_cases {runtime : Runtime World} {exports : Exports} {funs :
       rw [(LiftIndirect.ExportTarget.closure (values := values) m f captures).execute] at step
       obtain ⟨_, step⟩ := prepend_next step
       obtain ⟨_, step⟩ := prepend_next step
-      cases invoked : runtime.bifStep s.process.world s.currentModule m f values with
+      cases invoked : runtime.bifCall s.process s.currentModule m f values with
       | mk outcome rest =>
         obtain ⟨world, bifTrace⟩ := rest
         cases outcome with
@@ -148,7 +148,7 @@ theorem closure_next_cases {runtime : Runtime World} {exports : Exports} {funs :
       obtain ⟨_, step⟩ := prepend_next step
       exact raise_exits (s := ((s.charge runtime 1).2.charge runtime cost).2) clear stackClear step
     | builtin m f xs =>
-      cases invoked : runtime.bifStep s.process.world s.currentModule m f xs with
+      cases invoked : runtime.bifCall s.process s.currentModule m f xs with
       | mk outcome rest =>
         obtain ⟨world, bifTrace⟩ := rest
         cases outcome with

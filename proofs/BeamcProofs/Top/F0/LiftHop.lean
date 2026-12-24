@@ -77,12 +77,20 @@ theorem erase_state_charge (runtime : Runtime World) (s : State World) (cost : N
 
 /-- The visible end of a builtin tail call from a top-level frame: the builtin's event, then the
 return of its value or the exit with its exception. -/
-def bifEnd (runtime : Runtime World) (world : World) (caller E G : Nat) (args : List FullVal) :
+def bifEnd (runtime : Runtime World) (process : Process World) (caller E G : Nat) (args : List FullVal) :
     Trace × Final :=
-  let result := runtime.bifStep world caller E G args
+  let result := runtime.bifCall process caller E G args
   match result.1 with
   | .returned v => (result.2.2 ++ [.evReturn v], .returned v)
   | .raised exc => (result.2.2 ++ [.evExit exc], .exited exc)
+
+/-- `bifEnd` reads the process's world and heap. -/
+theorem bifEnd_congr {runtime : Runtime World} {process other : Process World}
+    (worlds : process.world = other.world) (heaps : process.heap = other.heap)
+    (caller E G : Nat) (args : List FullVal) :
+    bifEnd runtime process caller E G args = bifEnd runtime other caller E G args := by
+  unfold bifEnd
+  rw [Runtime.bifCall_congr worlds heaps]
 
 /-- A builtin tail call from a top-level frame without handlers ends at `bifEnd`, after the
 call's reduction charge. -/
@@ -91,11 +99,12 @@ theorem callExt_builtin_tail (runtime : Runtime World) (exports : Exports) (funs
     (notApply : runtime.isApply E G args.length = false)
     (hstack : s.stack = []) (hhandlers : s.frame.handlers = []) :
     callExt runtime exports funs s E G args .tail =
-      .done ((s.charge runtime 1).1 ++ (bifEnd runtime s.process.world s.currentModule E G args).1)
-        (bifEnd runtime s.process.world s.currentModule E G args).2 := by
-  rcases h : runtime.bifStep s.process.world s.frame.point.modAtom E G args with ⟨outcome, world, trace⟩
+      .done ((s.charge runtime 1).1 ++ (bifEnd runtime s.process s.currentModule E G args).1)
+        (bifEnd runtime s.process s.currentModule E G args).2 := by
+  rcases h : runtime.bifCall s.process s.frame.point.modAtom E G args with ⟨outcome, world, trace⟩
   cases outcome <;>
-    simp [callExt, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, builtin, Runtime.callBif_bifStep, State.charge, State.currentModule, h,
+    simp [callExt, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, builtin,
+      Runtime.callBif_bifStep, Runtime.bifCall_with_reds, State.charge, State.currentModule, h,
       bifEnd, TracedStep.prepend, returnCall, returnValue, returnValues, State.raise, unwind,
       hstack, hhandlers]
 
@@ -235,11 +244,12 @@ theorem f0_liftHop_on (P : FullSsa.Program) (rows : P.blocks 31 = f0Rows)
     have d1 : sourceStep runtime src s1 = .next [] s2 :=
       (step_reference runtime (s := s1) shape.r10).trans rfl
     have sameWorld : s2.process.world = t3.process.world := rfl
+    have sameHeap : s2.process.heap = t3.process.heap := rfl
     have sameModule : s2.currentModule = t3.currentModule := rfl
     have d2 : sourceStep runtime src s2 = .done ((s2.charge runtime 1).1 ++
-        (bifEnd runtime t3.process.world t3.currentModule 25 34 [.atom 31]).1)
-        (bifEnd runtime t3.process.world t3.currentModule 25 34 [.atom 31]).2 := by
-      rw [← sameWorld, ← sameModule]
+        (bifEnd runtime t3.process t3.currentModule 25 34 [.atom 31]).1)
+        (bifEnd runtime t3.process t3.currentModule 25 34 [.atom 31]).2 := by
+      rw [← bifEnd_congr sameWorld sameHeap, ← sameModule]
       exact (step_reference runtime (s := s2) shape.r11).trans
         (callExt_builtin_tail runtime src.tables.exports src.tables.funs s2 builtin1 notApply1 rfl rfl)
     exact ⟨LiftResumable.ResumableHop.ofQuietRun
@@ -283,11 +293,12 @@ theorem f0_liftHop_on (P : FullSsa.Program) (rows : P.blocks 31 = f0Rows)
     have d2 : sourceStep runtime src s2 = .next [] s3 :=
       (step_reference runtime (s := s2) shape.r17).trans rfl
     have sameWorld : s3.process.world = t3.process.world := rfl
+    have sameHeap : s3.process.heap = t3.process.heap := rfl
     have sameModule : s3.currentModule = t3.currentModule := rfl
     have d3 : sourceStep runtime src s3 = .done ((s3.charge runtime 1).1 ++
-        (bifEnd runtime t3.process.world t3.currentModule 25 34 [.atom 31, arg]).1)
-        (bifEnd runtime t3.process.world t3.currentModule 25 34 [.atom 31, arg]).2 := by
-      rw [← sameWorld, ← sameModule]
+        (bifEnd runtime t3.process t3.currentModule 25 34 [.atom 31, arg]).1)
+        (bifEnd runtime t3.process t3.currentModule 25 34 [.atom 31, arg]).2 := by
+      rw [← bifEnd_congr sameWorld sameHeap, ← sameModule]
       exact (step_reference runtime (s := s3) shape.r18).trans
         (callExt_builtin_tail runtime src.tables.exports src.tables.funs s3 builtin2 notApply2 rfl rfl)
     exact ⟨LiftResumable.ResumableHop.ofQuietRun

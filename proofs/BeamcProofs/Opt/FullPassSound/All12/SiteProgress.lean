@@ -369,11 +369,10 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
       caller advanced preserved destinations =>
     have srcArgs := (ProgramSimulation.read_operands operands related.frame.regs).trans argRead
     have same : { s.process with reds := 0 } = { t.process with reds := 0 } := related.process
-    have worlds := congrArg (fun p : Process World => p.world) same
-    change s.process.world = t.process.world at worlds
+    have calls := Runtime.bifCall_reds (runtime := runtime) same
     have hCall : s.frame.point.modAtom = t.frame.point.modAtom := by
       simpa only [State.currentModule] using caller
-    cases hInv : runtime.bifStep t.process.world t.frame.point.modAtom m n args with
+    cases hInv : runtime.bifCall t.process t.frame.point.modAtom m n args with
     | mk outcome rest =>
       obtain ⟨world', bt⟩ := rest
       let sProc : Process World := { (s.charge runtime 1).2.process with world := world' }
@@ -389,7 +388,7 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
             | none => TracedStep.stuck
             | some block => FullSsa.exec runtime source s block) = _
           simp only [sourceCode, FullSsa.exec, FullSsa.execTerm, srcArgs, callExt, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved,
-            sourceExport, State.charge, Runtime.callBif_bifStep, State.currentModule, worlds, hCall, hInv,
+            sourceExport, State.charge, Runtime.callBif_bifStep, Runtime.bifCall_with_reds, State.currentModule, calls, hCall, hInv,
             TracedStep.prepend, sCharged, sProc]
           simp [returnCall, TracedStep.prepend]
         have hRight : FullSsa.step runtime target t =
@@ -399,7 +398,7 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
             | none => TracedStep.stuck
             | some block => FullSsa.exec runtime target t block) = _
           simp only [targetCode, FullSsa.exec, FullSsa.execTerm, argRead, callExt, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved,
-            targetExport, State.charge, Runtime.callBif_bifStep, State.currentModule, hInv,
+            targetExport, State.charge, Runtime.callBif_bifStep, Runtime.bifCall_with_reds, State.currentModule, hInv,
             TracedStep.prepend, tCharged, tProc]
           simp [returnCall, TracedStep.prepend]
         rw [hRight, TracedStep.next.injEq] at targetStep
@@ -422,7 +421,7 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
             | none => TracedStep.stuck
             | some block => FullSsa.exec runtime target t block) = _
           simp only [targetCode, FullSsa.exec, FullSsa.execTerm, argRead, callExt, invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved,
-            targetExport, State.charge, Runtime.callBif_bifStep, State.currentModule, hInv,
+            targetExport, State.charge, Runtime.callBif_bifStep, Runtime.bifCall_with_reds, State.currentModule, hInv,
             State.raise, hUnw, TracedStep.prepend, List.append_assoc, List.nil_append]
         rw [hRight] at targetStep
         cases targetStep

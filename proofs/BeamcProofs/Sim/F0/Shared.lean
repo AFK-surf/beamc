@@ -22,6 +22,27 @@ open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 variable {W : Type}
 
+/-- No word represents a match context: its offset word carries `MATCH_CTX_FLAG`, which `FullRepr` rejects. -/
+theorem FullRepr.not_matchCtx {h : HeapView} {w : BitVec 64} {address : Nat} :
+    ¬ FullRepr h w (.matchCtx address) := by
+  intro r
+  cases r with
+  | legacy r _ =>
+    obtain ⟨old, -, same⟩ := r
+    cases old <;> simp [FullVal.ofVal] at same
+  | entity _ _ entity => cases entity
+
+/-- The arguments words represent hold no match context. -/
+theorem argsRepr_no_ctx {h : HeapView} :
+    ∀ {ws : List (BitVec 64)} {vs : List FullVal}, ArgsRepr h ws vs →
+      ∀ address, FullVal.matchCtx address ∉ vs
+  | [], _, .nil, _ => by simp
+  | _ :: _, _ :: _, .cons r rs, address => by
+    intro member
+    rcases List.mem_cons.mp member with rfl | member
+    · exact FullRepr.not_matchCtx r
+    · exact argsRepr_no_ctx rs address member
+
 /-- Charging reductions emits at most `evYield`, which `eraseInternalEvents` drops. -/
 theorem charge_spec (slice budget cost : Nat) :
     ∃ tr reds, Spec.charge slice budget cost = (tr, reds) ∧ eraseInternalEvents tr = [] := by

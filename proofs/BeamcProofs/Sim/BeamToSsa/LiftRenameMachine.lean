@@ -324,6 +324,31 @@ private theorem arithBifOutcome_rename (rename : Rename) (op : I64Op) (args : Li
         simp [arithClass, bifOutcome, value]
   all_goals exact (bifError_rename rename _).symm
 
+theorem bitstring_size_args_renamed (rename : Rename) (p : Process World) (args : List FullVal) :
+    bitstringSizeArgs (processWith rename worldMap p) (values rename args) =
+      values rename (bitstringSizeArgs p args) := by
+  cases args with
+  | nil => rfl
+  | cons first rest =>
+    cases rest with
+    | cons second rest => cases first <;> rfl
+    | nil =>
+      cases first <;> try rfl
+      case matchCtx address =>
+        simp only [values, value, bitstringSizeArgs, processWith]
+        cases p.heap[address]? <;> rfl
+
+theorem bif_args_renamed (rename : Rename) (runtime : Runtime World) (p : Process World) (m f : Nat)
+    (args : List FullVal) :
+    runtime.bifArgs (processWith rename worldMap p) m f (values rename args) =
+      values rename (runtime.bifArgs p m f args) := by
+  unfold Runtime.bifArgs
+  rw [values_length]
+  split
+  · exact bitstring_size_args_renamed rename p args
+  · exact bitstring_size_args_renamed rename p args
+  · rfl
+
 theorem call_bif_renamed {rename : Rename} {runtime : Runtime World}
     (compat : EncodingCompatible rename runtime worldMap) (p : Process World) (caller m f : Nat) (args : List FullVal) :
     let (result, updated, emitted) := runtime.callBif p caller m f args
@@ -334,7 +359,7 @@ theorem call_bif_renamed {rename : Rename} {runtime : Runtime World}
     have hp' : pureBif runtime.atomNames m f (values rename args).length = some b := by
       rw [values_length]; exact hp
     rw [Runtime.callBif_pure hp, Runtime.callBif_pure hp']
-    simp only [inlineBifOutcome_rename, trace, List.map_nil]
+    simp only [bif_args_renamed, inlineBifOutcome_rename, trace, List.map_nil]
   | none =>
     cases ha : pureArith runtime.atomNames m f args.length with
     | some op =>

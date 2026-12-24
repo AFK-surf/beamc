@@ -126,7 +126,7 @@ theorem callFun_export_top (runtime : Runtime W) (code : Program) (t : FullMachi
     (handlers : t.frame.handlers = []) (stack : t.stack = []) :
     ∃ trc, eraseInternalEvents trc = [] ∧
       (code.exports m f vals.length = .builtin →
-        let result := runtime.bifStep t.process.world t.frame.point.modAtom m f vals
+        let result := runtime.bifCall t.process t.frame.point.modAtom m f vals
         callFun runtime code.exports code.funs t (.fn (.exported m f vals.length) caps) vals .tail =
           match result.1 with
           | .returned v => .done (trc ++ result.2.2 ++ [.evReturn v]) (.returned v)
@@ -144,8 +144,8 @@ theorem callFun_export_top (runtime : Runtime W) (code : Program) (t : FullMachi
   · intro builtin result
     simp only [callFun, State.charge, hc, if_pos rfl,
       invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, builtin, State.currentModule,
-      Runtime.callBif_bifStep]
-    cases hb : runtime.bifStep t.process.world t.frame.point.modAtom m f vals with
+      Runtime.callBif_bifStep, Runtime.bifCall_with_reds]
+    cases hb : runtime.bifCall t.process t.frame.point.modAtom m f vals with
     | mk outcome rest =>
       obtain ⟨w, bt⟩ := rest
       have hres : result = (outcome, w, bt) := hb
@@ -304,7 +304,7 @@ theorem tail_fun_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
             if arity = vals.length then
               -- an admitted builtin: the resolver runs it (its trace at the call), then the end
               (F0Builtin (prog.atomName m) (prog.atomName f) arity →
-                let result := runtime.bifStep t.process.world t.frame.point.modAtom m f vals
+                let result := runtime.bifCall t.process t.frame.point.modAtom m f vals
                 tr = result.2.2 ∧
                 (code.exports m f vals.length = .builtin → ∃ trc, eraseInternalEvents trc = [] ∧
                   FullSsa.step runtime code t =
@@ -707,10 +707,14 @@ theorem tail_fun_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
           obtain ⟨pending, hfp, -⟩ := rel.ahead
           have eo := one.fetchLocal s.proc.pid _ _ pending t.frame.point.modAtom m f mvals
             (by show F0Builtin _ _ _; exact hb) hfp
-          let result := runtime.bifStep t.process.world t.frame.point.modAtom m f mvals
-          have hout : mout = result.1 := (congrArg Prod.fst hinv).symm.trans eo
+          let result := runtime.bifCall t.process t.frame.point.modAtom m f mvals
+          have reads' := Runtime.bifCall_of_no_ctx (runtime := runtime) (process := t.process)
+            (argsRepr_no_ctx argsRepr) t.frame.point.modAtom m f
+          have hout : mout = result.1 :=
+            ((congrArg Prod.fst hinv).symm.trans eo).trans (congrArg Prod.fst reads').symm
           have htr : tr = result.2.2 :=
-            (congrArg (fun r => r.2.2) hinv).symm.trans (runtime.bifStep_trace_of_outcome eo)
+            ((congrArg (fun r => r.2.2) hinv).symm.trans (runtime.bifStep_trace_of_outcome eo)).trans
+              (congrArg (fun r => r.2.2) reads').symm
           have src : code.exports m f mvals.length = .builtin → ∃ trc, eraseInternalEvents trc = [] ∧
               FullSsa.step runtime code t =
                 match result.1 with
