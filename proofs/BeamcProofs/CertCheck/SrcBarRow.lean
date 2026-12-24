@@ -279,7 +279,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     (sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, X.f.blocks.val[b]? = some sb →
       BeamcCore.Opt.ssa.SsaInstr.Send dst dest msg reds ∈ sb.instrs.val →
       (valType X.f msg).map valTypeCode = (valType X.f dst).map valTypeCode)
-    (S : Statics X Es)
+    (S : Statics X Es) (hnames : X.SrcNames Es)
     -- the source at the barrier's row (`barrier_ready`)
     {hpx : pi.val < X.cert.paths.val.length}
     {x' : WSt} {b' : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z z' : BState}
@@ -307,7 +307,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       psS.next_pair.val = ps'.bars.val.length ∧
       σ'.currentModule = X.m ∧ σ'.frame.point.pc = blockPc X.f X.base b + k ∧
       EnvDenote (absArena arS) Es X.f X.entry psS σ'.frame.regs (b, k) ∧
-      EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
+      EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
       (ValLinkV arS arS vn Es ∧ VnIn arS vn) ∧
       PendVal pw arS ps' vn Es ∧
       EpsOk X.linked X.f Es arS psS st2.epoch.val ∧
@@ -430,7 +430,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   refine ⟨b', k1.val, ar1, { ps1 with step := st1 }, Es, syZ', by rw [hlen']; simp only; omega,
     retI.md.trans at1.md, by rw [retI.pc, at1.pc, hk1v]; omega, by
       rw [hk1v]; exact BeamcProofs.SsaSym.Ext.envDenote_keep envN rfl rfl,
-    S.envT, S.literals, S.hnames, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, by
+    S.envT, S.literals, hnames, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, by
       rw [hk1v]; exact BeamcProofs.SsaSym.Ext.preach_row hsb hkn at1.reach, retI.safe⟩
   -- the epochs up to the barrier's
   intro s0 lit pol ep hle hlt

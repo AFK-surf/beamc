@@ -1020,14 +1020,35 @@ theorem loop2_false {ar : Arena} {v : alloc.vec.Vec (U32 × opt_verify.seg.SegEn
     split at hb <;>
       (have e := Result.ok_injective hb; simp only [ControlFlow.done.injEq] at e; exact e.symm)
 
+/-- A step index `fwd` accepts is a later step of the segment. -/
+theorem fwd_ok {t : Std.U32} {i n : Usize} (h : opt_verify.seg.fwd t i n = ok true) :
+    t ≠ opt_verify.seg.NONE ∧ i.val < t.val ∧ t.val < n.val := by
+  unfold opt_verify.seg.fwd at h
+  have hv : (UScalar.cast .Usize t).val = t.val :=
+    UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  by_cases h1 : (t != opt_verify.seg.NONE) = true
+  · rw [if_pos h1] at h
+    simp only [lift, bind_ok] at h
+    split at h
+    · have h2 : UScalar.cast .Usize t < n := by simpa using Result.ok_injective h
+      exact ⟨by simpa using h1, by scalar_tac, by scalar_tac⟩
+    · simp at h
+  · rw [if_neg h1] at h
+    simp at h
+
+/-- A `Branch`'s arms are later steps of the segment. -/
+def ArmsFwd (j : Nat) (k : opt_verify.seg.StepKind) : Prop :=
+  ∀ cd th el, k = .Branch cd th el →
+    (th ≠ opt_verify.seg.NONE ∧ j < th.val) ∧ (el ≠ opt_verify.seg.NONE ∧ j < el.val)
+
 set_option maxHeartbeats 1000000 in
 /-- **`check_segment`'s step loop**: every step of an accepted segment passes `flags_shape_ok` and
-`step_tree_ok`. -/
-theorem check_segment_steps {ar : Arena} {s : opt_verify.seg.Segment}
+`step_tree_ok`, and a branch goes forward. -/
+theorem check_segment_steps_fwd {ar : Arena} {s : opt_verify.seg.Segment}
     (h : opt_verify.seg.check_segment ar s = ok true) :
     ∀ (j : Nat) (stp : opt_verify.seg.SymStep), s.steps.val[j]? = some stp →
       opt_verify.seg.flags_shape_ok ar (alloc.vec.Vec.deref stp.writes) = ok true ∧
-      opt_verify.seg.step_tree_ok ar stp = ok true := by
+      opt_verify.seg.step_tree_ok ar stp = ok true ∧ ArmsFwd j stp.kind := by
   unfold opt_verify.seg.check_segment at h
   obtain ⟨listed, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ok1, listed1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1046,10 +1067,10 @@ theorem check_segment_steps {ar : Arena} {s : opt_verify.seg.Segment}
     (fun y => y.1 = true → ∀ (j : Nat) (stp : opt_verify.seg.SymStep), j < y.2.val →
       s.steps.val[j]? = some stp →
       opt_verify.seg.flags_shape_ok ar (alloc.vec.Vec.deref stp.writes) = ok true ∧
-      opt_verify.seg.step_tree_ok ar stp = ok true)
+      opt_verify.seg.step_tree_ok ar stp = ok true ∧ ArmsFwd j stp.kind)
     (fun b => b = true → ∀ (j : Nat) (stp : opt_verify.seg.SymStep), s.steps.val[j]? = some stp →
       opt_verify.seg.flags_shape_ok ar (alloc.vec.Vec.deref stp.writes) = ok true ∧
-      opt_verify.seg.step_tree_ok ar stp = ok true)
+      opt_verify.seg.step_tree_ok ar stp = ok true ∧ ArmsFwd j stp.kind)
     ?_ ?_ (ok1, 0#usize) true (fun _ j _ hj => by simp at hj) hl rfl
   · rintro ⟨okb, i⟩ y' hy hb
     try dsimp only at hy hb ⊢
@@ -1060,9 +1081,9 @@ theorem check_segment_steps {ar : Arena} {s : opt_verify.seg.Segment}
       · rw [if_pos hok] at hb
         obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨ss, hss, hb⟩ := (bind_eq_ok _ _ _).mp hb
-        obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨⟨shape, t, e2⟩, hsh, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try simp only at hb
-        obtain ⟨o2, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨o2, ho2, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨o3, ho3, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨o4, ho4, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨i2, hi2, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -1088,7 +1109,26 @@ theorem check_segment_steps {ar : Arena} {s : opt_verify.seg.Segment}
             by_contra hn; rw [if_neg hn] at ho3; rw [← Result.ok_injective ho3] at h3
             exact hn h3
           rw [if_pos h2] at ho3
-          exact ⟨by rw [ho3, h3], ho4⟩
+          refine ⟨by rw [ho3, h3], ho4, fun cd th el hk => ?_⟩
+          subst h2
+          rw [hk] at hsh
+          simp only [opt_verify.seg.step_shape] at hsh
+          have es := Result.ok_injective hsh
+          simp only [Prod.mk.injEq] at es
+          obtain ⟨rfl, rfl, rfl⟩ := es
+          rw [if_neg (by decide), if_pos rfl] at ho2
+          split at ho2
+          · split at ho2
+            · obtain ⟨b, hb1, ho2⟩ := (bind_eq_ok _ _ _).mp ho2
+              cases b with
+              | true =>
+                rw [if_pos rfl] at ho2
+                have f1 := fwd_ok hb1
+                have f2 := fwd_ok ho2
+                exact ⟨⟨f1.1, f1.2.1⟩, f2.1, f2.2.1⟩
+              | false => simp at ho2
+            · simp at ho2
+          · simp at ho2
       · rw [if_neg hok] at hb; cases Result.ok_injective hb
     · rw [if_neg hi] at hb; cases Result.ok_injective hb
   · rintro ⟨okb, i⟩ b hy hb
@@ -1121,6 +1161,14 @@ theorem check_segment_steps {ar : Arena} {s : opt_verify.seg.Segment}
       have : ¬ i.val < (alloc.vec.Vec.len s.steps).val := hi
       simp only [alloc.vec.Vec.len_val, alloc.vec.Vec.length] at this
       exact hy ht j stp (by omega) hjs
+
+/-- `check_segment_steps_fwd` without the arms. -/
+theorem check_segment_steps {ar : Arena} {s : opt_verify.seg.Segment}
+    (h : opt_verify.seg.check_segment ar s = ok true) :
+    ∀ (j : Nat) (stp : opt_verify.seg.SymStep), s.steps.val[j]? = some stp →
+      opt_verify.seg.flags_shape_ok ar (alloc.vec.Vec.deref stp.writes) = ok true ∧
+      opt_verify.seg.step_tree_ok ar stp = ok true := fun j stp hs =>
+  ⟨(check_segment_steps_fwd h j stp hs).1, (check_segment_steps_fwd h j stp hs).2.1⟩
 
 /-- **`MemAddrs`** (named premise, discharged by #2071's `loc_tree_ok` check): no write of the
 step goes to memory at address `NONE`. -/

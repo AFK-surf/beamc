@@ -1,7 +1,7 @@
 import BeamcProofs.CertCheck.CutInv
 import BeamcProofs.CertCheck.SegEnds
 import BeamcProofs.CertCheck.TailFirst
-import BeamcProofs.RouteB.E2.Control
+import BeamcProofs.RouteB.E2.Framed
 
 /-! # The steps a `Jcc` call pushes, and its cut edge (EMPTY-STEPS, SEGPROD, P4)
 
@@ -133,6 +133,12 @@ theorem cut_of_congr {p p' : mach_verify.segprod.Prod} (h : p'.cut_of = p.cut_of
   unfold mach_verify.segprod.cut_of
   simp only [h]
 
+theorem edge_offset_congr {p p' : mach_verify.segprod.Prod} (h : p'.frame = p.frame)
+    (mf : BeamcCore.Mach.mach.PhysMachFunction) (b : U32) :
+    mach_verify.segprod.edge_offset p' mf b = mach_verify.segprod.edge_offset p mf b := by
+  unfold mach_verify.segprod.edge_offset
+  simp only [h]
+
 /-- No `End` among the steps added. -/
 def NoEnd (p p' : mach_verify.segprod.Prod) : Prop :=
   ∃ ks, kinds p' = kinds p ++ ks ∧ opt_verify.seg.StepKind.End ∉ ks
@@ -146,15 +152,21 @@ def NoStep (r : core.result.Result mach_verify.segprod.Op U16) : Prop :=
 
 theorem noStep_err (c : U16) : NoStep (.Err c) := fun _ _ h => by cases h
 
-/-- The steps are `ks` and the `End Edge` to the cut at `l'`, recorded at its own index. -/
-def EndEdge (p p' : mach_verify.segprod.Prod) (l' : U32) (ks : List StepKind) : Prop :=
-  ∃ e v : U32, kinds p' = kinds p ++ (ks ++ [.End]) ∧
+/-- The steps are `ks` and the `End Edge` to the cut at `l'`, recorded at its own index; the call is at the stack
+offset the cut's segment starts at (`ERR_FRAME`). -/
+def EndEdge (p p' : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction) (s : I64) (l' : U32)
+    (ks : List StepKind) : Prop :=
+  ∃ e v : U32, (kinds p' = kinds p ++ (ks ++ [.End]) ∧ mach_verify.segprod.edge_offset p mf e = ok s) ∧
     mach_verify.segprod.cut_of p l' = ok e ∧ e ≠ opt_verify.seg.NONE ∧
     v.val = p.steps.val.length + ks.length ∧
     p'.ends.val = p.ends.val ++ [(v, .Edge e (alloc.vec.Vec.new U32))]
 
 /-- The kinds before the edge: a stub's `Float, Gc`. -/
 def StubKinds (ks : List StepKind) : Prop := ∃ sp roots lv room, ks = [.Float, .Gc sp roots lv room]
+
+/-- What a stub's call leaves when it pushes no edge: `Float, Gc`, or on an error a prefix of them. -/
+def StubPart (p p' : mach_verify.segprod.Prod) (r : core.result.Result mach_verify.segprod.Op U16) : Prop :=
+  ∃ ks, kinds p' = kinds p ++ ks ∧ (StubKinds ks ∨ ((∃ c, r = .Err c) ∧ (ks = [] ∨ ks = [.Float])))
 
 /-- The kinds before the edge: the call's `Branch`. -/
 def BranchKinds (ks : List StepKind) : Prop := ∃ c t e, ks = [.Branch c t e]
@@ -163,15 +175,17 @@ theorem edge_after {p p1 p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
     {l' c v : U32} {s : I64} {ks : List StepKind} (a : Adds p p1 ks)
     (hc : mach_verify.segprod.cut_of p1 l' = ok c) (hne : c ≠ opt_verify.seg.NONE)
     (h : mach_verify.segprod.push_edge p1 mf c s = ok (.Ok v, p')) :
-    EndEdge p p' l' ks := by
+    EndEdge p p' mf s l' ks := by
   obtain ⟨hv, hk, -, he⟩ := edge_push h rfl
-  exact ⟨c, v, by rw [hk, a.eqk, List.append_assoc], by rw [← cut_of_congr a.rest.isCut]; exact hc,
-    hne, by rw [hv, a.length], by rw [he, a.ends]⟩
+  obtain ⟨o, ho, rfl⟩ := BeamcProofs.RouteB.E2.push_edge_offset h
+  exact ⟨c, v, ⟨by rw [hk, a.eqk, List.append_assoc], by rw [← edge_offset_congr a.rest.frame]; exact ho⟩,
+    by rw [← cut_of_congr a.rest.isCut]; exact hc, hne, by rw [hv, a.length], by rw [he, a.ends]⟩
 
-theorem EndEdge.link {p p1 p' : mach_verify.segprod.Prod} {l' : U32} {ks : List StepKind}
-    (h : EndEdge p p1 l' ks) (a : Adds p1 p' []) : EndEdge p p' l' ks := by
-  obtain ⟨e, v, h1, h2, h3, h4, h5⟩ := h
-  exact ⟨e, v, by rw [a.eqk, List.append_nil, h1], h2, h3, h4, by rw [a.ends, h5]⟩
+theorem EndEdge.link {p p1 p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {s : I64}
+    {l' : U32} {ks : List StepKind}
+    (h : EndEdge p p1 mf s l' ks) (a : Adds p1 p' []) : EndEdge p p' mf s l' ks := by
+  obtain ⟨e, v, ⟨h1, h1'⟩, h2, h3, h4, h5⟩ := h
+  exact ⟨e, v, ⟨by rw [a.eqk, List.append_nil, h1], h1'⟩, h2, h3, h4, by rw [a.ends, h5]⟩
 
 /-- `push_edge` that fails leaves the producer as it was. -/
 theorem edge_err {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -246,7 +260,8 @@ theorem stub_shape {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
                   residual
               ok (r1, p1, ar1, first1, prev1, sub)) =
         ok (rr, p', ar', first', prev', sub')) :
-    (NoEnd p p' ∧ NoStep rr) ∨ (rr = .Ok .Done ∧ ∃ ks, StubKinds ks ∧ EndEdge p p' stub.back ks) := by
+    (NoEnd p p' ∧ NoStep rr ∧ StubPart p p' rr) ∨
+      (rr = .Ok .Done ∧ ∃ ks, StubKinds ks ∧ EndEdge p p' mf s stub.back ks) := by
   obtain ⟨⟨r, p1, f1, q1⟩, hpr, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
   rcases branch_cases hcf with ⟨v, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
@@ -288,7 +303,7 @@ theorem stub_shape {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
           obtain ⟨rfl, rfl, -⟩ := e
           have e4 := edge_err (first := first) (prev := prev) hpe
           subst e4
-          exact .inl ⟨a3.noEnd (by simp), noStep_err _⟩
+          exact .inl ⟨a3.noEnd (by simp), noStep_err _, _, a3.eqk, .inl ⟨_, _, _, _, rfl⟩⟩
       · rw [if_neg hcut] at h
         obtain ⟨a, -, h⟩ := (bind_eq_ok _ _ _).mp h
         split at h
@@ -296,7 +311,7 @@ theorem stub_shape {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
           have e := Result.ok_injective h
           simp only [Prod.mk.injEq] at e
           obtain ⟨rfl, rfl, -⟩ := e
-          exact .inl ⟨a3.noEnd (by simp), fun _ _ h => by cases h⟩
+          exact .inl ⟨a3.noEnd (by simp), fun _ _ h => (by cases h), _, a3.eqk, .inl ⟨_, _, _, _, rfl⟩⟩
     · dsimp only at h
       obtain ⟨r2, hr, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨c', rfl⟩ := residual_err hr
@@ -304,7 +319,7 @@ theorem stub_shape {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
       simp only [Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -⟩ := e
       rcases adds_push hps with ⟨-, e⟩ | ⟨i, hi, -⟩
-      · rw [e]; exact .inl ⟨a1.noEnd (by simp), noStep_err _⟩
+      · rw [e]; exact .inl ⟨a1.noEnd (by simp), noStep_err _, _, a1.eqk, .inr ⟨⟨_, rfl⟩, .inr rfl⟩⟩
       · cases hi
   · dsimp only at h
     obtain ⟨r1, hr, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -313,14 +328,19 @@ theorem stub_shape {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -⟩ := e
     rcases adds_clobbers hpr with ⟨-, e⟩ | ⟨hx, -⟩
-    · rw [e]; exact .inl ⟨(Adds.refl p).noEnd (by simp), noStep_err _⟩
+    · rw [e]; exact .inl ⟨(Adds.refl p).noEnd (by simp), noStep_err _, _, (Adds.refl p).eqk,
+        .inr ⟨⟨_, rfl⟩, .inl rfl⟩⟩
     · cases hx
 
 /-- What a `Jcc` call's steps are: no `End`, or the edge to the cut the branch or its stub leads to,
 after the call's `Branch` or its stub's `Float, Gc`. -/
-def JccShape (p p' : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction) (label : U32)
+def JccShape (p p' : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction) (s : I64) (label : U32)
     (r : core.result.Result mach_verify.segprod.Op U16) : Prop :=
-  (NoEnd p p' ∧ NoStep r) ∨ (r = .Ok .Done ∧ ∃ l' ks, EndEdge p p' l' ks ∧
+  (NoEnd p p' ∧ NoStep r ∧
+    ((∃ sb, mach_verify.segprod.stub_at p mf label = ok (some sb)) → StubPart p p' r) ∧
+    (mach_verify.segprod.stub_at p mf label = ok none →
+      ∃ ks, kinds p' = kinds p ++ ks ∧ (ks = [] ∨ BranchKinds ks))) ∨
+  (r = .Ok .Done ∧ ∃ l' ks, EndEdge p p' mf s l' ks ∧
     ((mach_verify.segprod.stub_at p mf label = ok none ∧ l' = label ∧ BranchKinds ks) ∨
       ∃ sb, mach_verify.segprod.stub_at p mf label = ok (some sb) ∧ l' = sb.back ∧ StubKinds ks))
 
@@ -332,40 +352,45 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
     {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
     {r : core.result.Result mach_verify.segprod.Op U16}
     (h : mach_verify.segprod.jcc p mf ar pos s cond label onPath first prev sub =
-      ok (r, p', ar', first', prev', sub')) : JccShape p p' mf label r := by
+      ok (r, p', ar', first', prev', sub')) : JccShape p p' mf s label r := by
   -- every exit that returns the producer it was given
   have same : ∀ {x : core.result.Result mach_verify.segprod.Op U16} {a f q t}, NoStep x →
+      ((∃ sb, mach_verify.segprod.stub_at p mf label = ok (some sb)) → ∃ c, x = .Err c) →
       (ok (x, p, a, f, q, t) : Result (core.result.Result mach_verify.segprod.Op U16 ×
         mach_verify.segprod.Prod × XA × U32 × U32 × alloc.vec.Vec mach_verify.segprod.Task)) =
-        ok (r, p', ar', first', prev', sub') → JccShape p p' mf label r := by
-    intro x a f q t ns he
+        ok (r, p', ar', first', prev', sub') → JccShape p p' mf s label r := by
+    intro x a f q t ns hs he
     have e := Result.ok_injective he
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -⟩ := e
-    exact .inl ⟨(Adds.refl p).noEnd (by simp), ns⟩
+    exact .inl ⟨(Adds.refl p).noEnd (by simp), ns, fun h => ⟨_, (Adds.refl p).eqk, .inr ⟨hs h, .inl rfl⟩⟩,
+      fun _ => ⟨_, (Adds.refl p).eqk, .inl rfl⟩⟩
   unfold mach_verify.segprod.jcc at h
   obtain ⟨o, hst, h⟩ := (bind_eq_ok _ _ _).mp h
   cases o with
   | some stub =>
-    have fin : ((NoEnd p p' ∧ NoStep r) ∨ (r = .Ok .Done ∧ ∃ ks, StubKinds ks ∧ EndEdge p p' stub.back ks)) →
-        JccShape p p' mf label r := by
+    have fin : ((NoEnd p p' ∧ NoStep r ∧ StubPart p p' r) ∨
+        (r = .Ok .Done ∧ ∃ ks, StubKinds ks ∧ EndEdge p p' mf s stub.back ks)) →
+        JccShape p p' mf s label r := by
       rintro (h | ⟨hr, ks, hk, he⟩)
-      · exact .inl h
+      · exact .inl ⟨h.1, h.2.1, fun _ => h.2.2, fun h0 => by
+          rw [hst] at h0
+          cases Result.ok_injective h0⟩
       · exact .inr ⟨hr, stub.back, ks, he, .inr ⟨stub, hst, rfl, hk⟩⟩
     dsimp only at h
     by_cases hn : stub.sp = opt_verify.seg.NONE
     · by_cases hc : stub.collects = true
       · rw [if_pos hc, if_pos hn] at h
-        exact same (noStep_err _) h
+        exact same (noStep_err _) (fun _ => ⟨_, rfl⟩) h
       · rw [if_neg hc] at h
         obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
         cases b with
-        | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; exact same (noStep_err _) h
+        | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; exact same (noStep_err _) (fun _ => ⟨_, rfl⟩) h
         | true =>
           simp only [↓reduceIte] at h
           obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
           cases b1 with
-          | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; exact same (noStep_err _) h
+          | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; exact same (noStep_err _) (fun _ => ⟨_, rfl⟩) h
           | true =>
             simp only [↓reduceIte] at h
             rw [if_pos hn] at h
@@ -377,15 +402,15 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
         obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
         try dsimp only at h
         split at h
-        · exact same (noStep_err _) h
+        · exact same (noStep_err _) (fun _ => ⟨_, rfl⟩) h
         · obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
           cases b with
-          | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; exact same (noStep_err _) h
+          | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; exact same (noStep_err _) (fun _ => ⟨_, rfl⟩) h
           | true =>
             simp only [↓reduceIte] at h
             obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
             cases b1 with
-            | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; exact same (noStep_err _) h
+            | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; exact same (noStep_err _) (fun _ => ⟨_, rfl⟩) h
             | true =>
               simp only [↓reduceIte] at h
               try rw [if_neg hn] at h
@@ -398,12 +423,12 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       · rw [if_neg hc] at h
         obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
         cases b with
-        | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; exact same (noStep_err _) h
+        | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; exact same (noStep_err _) (fun _ => ⟨_, rfl⟩) h
         | true =>
           simp only [↓reduceIte] at h
           obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
           cases b1 with
-          | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; exact same (noStep_err _) h
+          | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; exact same (noStep_err _) (fun _ => ⟨_, rfl⟩) h
           | true =>
             simp only [↓reduceIte] at h
             rw [if_neg hn] at h
@@ -414,12 +439,16 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
             exact fin (stub_shape h)
   | none =>
+    have ns : ¬ ∃ sb, mach_verify.segprod.stub_at p mf label = ok (some sb) := by
+      rintro ⟨_, h⟩
+      rw [hst] at h
+      cases Result.ok_injective h
     simp only at h
     obtain ⟨tp, -, h2⟩ := (bind_eq_ok _ _ _).mp h
     clear h
     by_cases c : tp = mach_verify.segprod.NOPOS
     · rw [if_pos c] at h2
-      exact same (noStep_err _) h2
+      exact same (noStep_err _) (fun _ => ⟨_, rfl⟩) h2
     rw [if_neg c] at h2
     obtain ⟨x, hp1, h3⟩ := (bind_eq_ok _ _ _).mp h2
     clear h2
@@ -443,16 +472,33 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
           exact (ok_fst hp2).symm
       · rw [if_neg c1] at hp1
         exact (ok_fst hp1).symm
+    have em : x.2.1 = mf := by
+      obtain ⟨p1, mf1, fold⟩ := x
+      by_cases c1 : pos > 0#usize
+      · rw [if_pos c1] at hp1
+        obtain ⟨b, -, hp2⟩ := (bind_eq_ok _ _ _).mp hp1
+        by_cases c2 : b = true
+        · rw [if_pos c2] at hp2
+          obtain ⟨_, -, hp3⟩ := (bind_eq_ok _ _ _).mp hp2
+          obtain ⟨mo, -, hp4⟩ := (bind_eq_ok _ _ _).mp hp3
+          obtain ⟨⟨p2, b1⟩, -, hp5⟩ := (bind_eq_ok _ _ _).mp hp4
+          exact (congrArg (fun z => z.2.1) (Result.ok_injective hp5)).symm
+        · rw [if_neg c2] at hp2
+          exact (congrArg (fun z => z.2.1) (Result.ok_injective hp2)).symm
+      · rw [if_neg c1] at hp1
+        exact (congrArg (fun z => z.2.1) (Result.ok_injective hp1)).symm
     obtain ⟨p1, mf1, fold⟩ := x
-    simp only at e1
+    simp only at e1 em
     have e1' : p = p1 := e1.symm
     subst e1'
+    have em' : mf = mf1 := em.symm
+    subst em'
     clear hp1
     simp only [uncurry_eq] at h3
     by_cases hf : fold = true
     · rw [if_pos hf] at h3
       obtain ⟨i, -, h4⟩ := (bind_eq_ok _ _ _).mp h3
-      exact same (fun _ _ h => by cases h) h4
+      exact same (fun _ _ h => by cases h) (fun h => (ns h).elim) h4
     rw [if_neg hf] at h3
     obtain ⟨exc, -, h4⟩ := (bind_eq_ok _ _ _).mp h3
     obtain ⟨n, -, h5⟩ := (bind_eq_ok _ _ _).mp h4
@@ -476,7 +522,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
         · exact e
         · cases hi
       subst e2
-      exact same (noStep_err _) h11
+      exact same (noStep_err _) (fun _ => ⟨_, rfl⟩) h11
     obtain ⟨hb, a2⟩ : b.val = p.steps.val.length ∧
         Adds p p2 [.Branch cn opt_verify.seg.NONE opt_verify.seg.NONE] := by
       rcases adds_push hp2 with ⟨n, -⟩ | ⟨i, hi, hv, a⟩
@@ -507,7 +553,8 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       have e := Result.ok_injective h17
       simp only [Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -⟩ := e
-      exact .inl ⟨a4.noEnd (by simp), fun _ _ h => by cases h⟩
+      exact .inl ⟨a4.noEnd (by simp), fun _ _ h => (by cases h), fun h => (ns h).elim,
+        fun _ => ⟨_, a4.eqk, .inr ⟨_, _, _, rfl⟩⟩⟩
     rw [if_pos hcut] at h13
     obtain ⟨⟨r1, p5⟩, hp5, h14⟩ := (bind_eq_ok _ _ _).mp h13
     simp only [uncurry_eq] at h14
@@ -522,7 +569,8 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       obtain ⟨rfl, rfl, -⟩ := e
       have e4 := edge_err (first := first) (prev := prev) hp5
       subst e4
-      exact .inl ⟨a4.noEnd (by simp), noStep_err _⟩
+      exact .inl ⟨a4.noEnd (by simp), noStep_err _, fun h => (ns h).elim,
+        fun _ => ⟨_, a4.eqk, .inr ⟨_, _, _, rfl⟩⟩⟩
     dsimp only at h15
     obtain ⟨i1, hi1, h16⟩ := (bind_eq_ok _ _ _).mp h15
     have hi1v : i1.val = b.val := by
@@ -539,7 +587,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
     simp only [Prod.mk.injEq] at ee
     obtain ⟨rfl, rfl, -⟩ := ee
     obtain ⟨hlt, hss, hset⟩ := index_mut_elem hidx
-    obtain ⟨e', v', k5, hc5, hne5, hv5, he5⟩ :=
+    obtain ⟨e', v', ⟨k5, o5⟩, hc5, hne5, hv5, he5⟩ :=
       edge_after a4 hbc (by simpa using hcut) hp5
     have hib : i1.val = (kinds p).length := by rw [kinds_length, hi1v, hb]
     -- the step whose `then` arm is set is the call's `Branch`
@@ -553,7 +601,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
     rw [hkb] at hsk
     have hsk' := Result.ok_injective hsk
     have hsk2 : [sk] = [opt_verify.seg.StepKind.Branch cn e opt_verify.seg.NONE] := by rw [← hsk']
-    refine .inr ⟨rfl, label, [sk], ⟨e', v', ?_, hc5, hne5, by simpa using hv5, he5⟩,
+    refine .inr ⟨rfl, label, [sk], ⟨e', v', ⟨?_, o5⟩, hc5, hne5, by simpa using hv5, he5⟩,
       .inl ⟨hst, rfl, cn, e, opt_verify.seg.NONE, hsk2⟩⟩
     show ((back { ss with kind := sk }).val.map (fun s => s.kind)) = _
     rw [hset, map_set_eq]
@@ -564,7 +612,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
 /-- `jcc_shape` of a `Jcc` call. -/
 theorem call_shape {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
     {atoms : Slice String} (c : Call mf sigs atoms) {cond : beamc_core.mach.Cond} {l : U32}
-    (ho : c.op = .Jcc cond l) : JccShape c.pB c.pA mf l c.r := by
+    (ho : c.op = .Jcc cond l) : JccShape c.pB c.pA mf c.sp l c.r := by
   have h := c.eq
   rw [ho] at h
   unfold mach_verify.segprod.one_op at h
@@ -580,7 +628,7 @@ theorem call_shape {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
 
 /-- **An `End` a `Jcc` call pushed is its cut edge**: the call returned `Done`, the edge is its last
 step and its one end, it leads to the cut at the branch's label (or a cold stub's `back`), and the step
-before it is the call's `Branch` (or the stub's `Gc`). -/
+before it is the call's `Branch` (or the stub's `Gc`); the call is at the offset the cut's segment starts at. -/
 theorem jcc_end {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
     {atoms : Slice String} (c : Call mf sigs atoms) {cond : beamc_core.mach.Cond} {l : U32}
     (ho : c.op = .Jcc cond l) {j : Nat} {b : SymStep} (lo : c.pB.steps.val.length ≤ j)
@@ -590,14 +638,15 @@ theorem jcc_end {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 �
         ∃ sb, mach_verify.segprod.stub_at c.pB mf l = ok (some sb) ∧ l' = sb.back ∧ StubKinds ks) ∧
       kinds c.pA = kinds c.pB ++ (ks ++ [.End]) ∧
       j = c.pB.steps.val.length + ks.length ∧ j + 1 = c.pA.steps.val.length ∧
-      mach_verify.segprod.cut_of c.pB l' = ok e ∧ e ≠ opt_verify.seg.NONE ∧ v.val = j ∧
+      mach_verify.segprod.cut_of c.pB l' = ok e ∧
+      (e ≠ opt_verify.seg.NONE ∧ mach_verify.segprod.edge_offset c.pB mf e = ok c.sp) ∧ v.val = j ∧
       c.pA.ends.val = c.pB.ends.val ++ [(v, .Edge e (alloc.vec.Vec.new U32))] := by
   have sh := call_shape c ho
   have hkj : (kinds c.pA)[j]? = some .End := by
     unfold JccSteps.kinds
     rw [List.getElem?_map, hb, Option.map_some, hk]
   have lo' : (kinds c.pB).length ≤ j := by rw [kinds_length]; exact lo
-  rcases sh with ⟨⟨ks, k1, n1⟩, -⟩ | ⟨hr, l', ks, ⟨e, v, k1, hc, hne, hv, hend⟩, hl⟩
+  rcases sh with ⟨⟨ks, k1, n1⟩, -⟩ | ⟨hr, l', ks, ⟨e, v, ⟨k1, ho⟩, hc, hne, hv, hend⟩, hl⟩
   · rw [k1, List.getElem?_append_right lo'] at hkj
     exact absurd (List.mem_of_getElem? hkj) n1
   · have nk : opt_verify.seg.StepKind.End ∉ ks := by
@@ -613,7 +662,7 @@ theorem jcc_end {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 �
     have hlen : c.pA.steps.val.length = c.pB.steps.val.length + ks.length + 1 := by
       rw [← kinds_length, k1]
       simp [kinds_length, Nat.add_assoc]
-    exact ⟨hr, l', ks, e, v, hl, k1, hj, by omega, hc, hne, by omega, hend⟩
+    exact ⟨hr, l', ks, e, v, hl, k1, hj, by omega, hc, ⟨hne, ho⟩, by omega, hend⟩
 
 /-- The producer's own `End` step of a call in the segment's table. -/
 theorem inCall_end {W : CutWalk.SegCalls} {ci : Usize} {steps : List SymStep}
@@ -628,7 +677,7 @@ theorem inCall_end {W : CutWalk.SegCalls} {ci : Usize} {steps : List SymStep}
   cases o with
   | stepped hs _ _ _ =>
     -- `jcc` returns no `Step`
-    rcases call_shape c ho with ⟨-, n⟩ | ⟨hr, -⟩
+    rcases call_shape c ho with ⟨-, n, -⟩ | ⟨hr, -⟩
     · exact absurd hs (n _ _)
     · rw [hr] at hs; cases hs
   | inCall lo hb same _ =>
@@ -678,7 +727,7 @@ theorem edgeStep_end {W : CutWalk.SegCalls} {ci : Usize} {s : opt_verify.seg.Seg
       e ≠ opt_verify.seg.NONE ∧
       certcheck_mach.end_of s j = ok (some (.Edge e (alloc.vec.Vec.new U32))) := by
   obtain ⟨lo, b, hb, hbk⟩ := inCall_end I ha hk hc ho
-  obtain ⟨-, l', _, e, v, hl, -, -, -, hcut, hne, hv, hend⟩ := jcc_end c ho lo hb hbk
+  obtain ⟨-, l', _, e, v, hl, -, -, -, hcut, ⟨hne, -⟩, hv, hend⟩ := jcc_end c ho lo hb hbk
   have ev : v = j := UScalar.eq_of_val_eq hv
   subst ev
   refine ⟨l', e, ?_, ?_, hne, SegEnds.end_of_call en hc hend⟩

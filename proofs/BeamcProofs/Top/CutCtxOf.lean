@@ -626,6 +626,7 @@ noncomputable def cutCtxOf (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
   abi := d.abi
   segs := d.segs
   bifs := alloc.vec.Vec.deref d.bifs
+  arP := d.arP
   func := g
   arch := E.arch
   prog := E.prog
@@ -815,7 +816,8 @@ theorem acc_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcC
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted (cutCtxOf E p t g d) pi ci' ar0 w0 := by
   exact BeamcProofs.CertCheck.CheckMachAll.acc_of_checkMach BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows
-    (X := cutCtxOf E p t g d) (vals := d.vals) hd.listed hd.bifs hd.facts ty (litsIn_of_accepts hd _) rfl
+    (X := cutCtxOf E p t g d) (vals := d.vals) hd.listed rfl hd.bifs hd.facts ty (litsIn_of_accepts hd _)
+    (fun i n r hn hl => ⟨r, BeamcProofs.CertCheck.RegRoles.checkMach_leaves hd.checked i n r hn hl, rfl⟩) rfl
     (segs_le_cutCtxOf hd E p t)
 
 /-! ## PATHS-OF-EXISTS -/

@@ -3,6 +3,7 @@ import BeamcProofs.RouteB.Checker.Walk
 import BeamcProofs.CertCheck.WalkRecord
 import BeamcProofs.CertCheck.HeapRegFrom
 import BeamcProofs.CertCheck.CovIter
+import BeamcProofs.CertCheck.SlotIter
 
 /-!
 # The cut walk invariant, from index `i` to `i + 1` (LV, CUT-SWITCH `Checked.Inv` step)
@@ -24,7 +25,9 @@ Named premises (owner LV unless said): `hop` (the machine hop realizes the step:
 static facts, `coh` (E2's `StepEffect` enters only there, through the `cohAtP_*` step lemmas at `WalkEnv`), both of a
 silent step only; the composition layer), `event` (**EVENT-STEP**: the whole `InvBody` after an
 event: the tgt valuation across the barrier, the `B_BIFCMP` boundary (BIFCMP-WALK) or the collection
-(**GC-KEEPS**), and the src side of the pairing, the `u1raised` layer), `gcG` (V2 `applyGc_grow`).
+(**GC-KEEPS**), and the src side of the pairing, the `u1raised` layer), `gcG` (V2 `applyGc_grow`), `opens`
+(`SlotOpens`: the run's prophecy `cm` is right at a slot the step opens; where the slot stays, the memory does:
+`SlotRun.hop_mem`, SLOT-MEM-SAME).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -248,10 +251,106 @@ theorem iter_silent_terms (R : Reads) {s : opt_verify.seg.Segment} {choices : Sl
       exact key hw hb no
     · (have e := Result.ok_injective hi; simp at e)
 
+end BeamcProofs.CertCheck.CutWalk
+
+namespace BeamcProofs.CertCheck.SlotRun
+
+open BeamcCore.CertCheck
+open BeamcProofs.CertCheck.CutWalk
+open BeamcProofs.CertCheck.SlotStep
+open BeamcProofs.CertCheck.CmpProphecyRun (slotOf)
+open BeamcProofs.RouteB.Checker.Walk (WState)
+open BeamcProofs.RouteB.Checker.MachInv
+open BeamcProofs.SsaSym.W
+open BeamcProofs.Spec FullMachine
+
+variable {World : Type}
+
+/-- The walk's reads of the machine have its memory (`seen` changes a register only). -/
+theorem seen_mem (X : CutCtx World) (W : SegCalls) (ci : Std.Usize)
+    (σ : BeamcProofs.Sim.MachEv.State World) (y : WState) : (seen X W ci σ y).m.mem = σ.m.mem := by
+  unfold seen
+  split <;> rfl
+
+open Classical in
+/-- **A silent hop that keeps the slot keeps the machine memory.** -/
+theorem hop_mem {X : CutCtx World} {W : SegCalls} {ci : Std.Usize}
+    {σt σt' : BeamcProofs.Sim.MachEv.State World} {Zn : BeamcProofs.CertCheck.Region.Zones}
+    {lits : certcheck_word.Lits} {psT : certcheck_mach.path_check.P}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {y y' : WState}
+    (hop : Hop X W ci σt σt' Zn lits psT cm ma s choices y y') (hr : y'.2.2.2.2 = true)
+    {entryCsr : Nat → BitVec 64} {pin : EntryPin} {P : WEnv → Prop}
+    (hP : BeamcProofs.CertCheck.Walk.FrameStable P)
+    (hW : ∀ E, P E → BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms E)
+    (tp : TgtPc X W pin ci σt y)
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {npin : Nat → Option (BitVec 64)}
+    (co : BeamcProofs.CertCheck.Walk.CohAtP P Zn (Reads.ofState (seen X W ci σt y).m)
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) cm ma vn npin lits (y.1, y.2.1))
+    (zi : BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn)
+    (ss : SlotStep y.2.1 y'.2.1) (same : slotOf y'.2.1 = slotOf y.2.1) : σt'.m.mem = σt.m.mem := by
+  obtain ⟨b1, bm, b3, b4, E, ρ, φ, hc, o, cv, lt, ll, vw, ci1, ecm, ema, evn, -, hp⟩ := co
+  -- every node of the arena pinned to its word before the hop
+  obtain ⟨np', ⟨-, -, -, -, E', ρ', φ', hc', -, -, -, -, -, -, -, ema', -, pn', -⟩, -, keep⟩ :=
+    hop.coh vn (fun x => if x < y.1.nodes.val.length then some (ρ x) else none) entryCsr pin P hP hW hr tp
+      ⟨b1, bm, b3, b4, E, ρ, φ, hc, o, cv, lt, ll, vw, ci1, ecm, ema, evn, (fun x w hx => by
+        by_cases hl : x < y.1.nodes.val.length
+        · simp only [hl, ↓reduceIte, Option.some.injEq] at hx
+          exact ⟨hl, hx⟩
+        · simp only [hl, ↓reduceIte] at hx
+          cases hx), hp⟩ zi
+  have old : ∀ x, x < y.1.nodes.val.length → ρ' x = ρ x := fun x hx =>
+    (pn' x (ρ x) (by rw [keep]; simp only [hx, ↓reduceIte])).2
+  have ep : y'.2.1.epoch = y.2.1.epoch := UScalar.eq_of_val_eq (congrArg Prod.fst same)
+  have h := machMem_eq_of_holds hc.hm hc'.hm ep (mem_eq_of_sameSlot ss same) (by rw [ema', ema])
+    (fun e he => ⟨old _ (bm e he).1, old _ (bm e he).2⟩)
+  have h' : (seen X W ci σt' y').m.mem = (seen X W ci σt y).m.mem := h
+  rwa [seen_mem, seen_mem] at h'
+
+end BeamcProofs.CertCheck.SlotRun
+
+namespace BeamcProofs.CertCheck.CutWalk
+
+open BeamcCore.CertCheck
+open BeamcProofs.SsaSym.W
+open BeamcProofs.CertCheck.Coh
+open BeamcProofs.CertCheck.Walk
+open BeamcProofs.CertCheck.Extend (Keeps)
+open BeamcProofs.CertCheck.EvalStable (MachTree)
+open BeamcProofs.CertCheck.CmpProphecyRun (slotOf)
+open BeamcProofs.RouteB.Checker.MachInv
+open BeamcProofs.RouteB.Checker.Walk (Iter iter_running)
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.SsaSym (Env)
+open BeamcProofs.CertCheck.CutShape (choiceAt)
+
+variable {World : Type}
+
+/-- The prophecy stays right where the slot and the memory stay. -/
+theorem SlotMem.same {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {a b : certcheck_mach.MState}
+    {σt σt' : BeamcProofs.Sim.MachEv.State World} (h : SlotMem cm a σt) (e : slotOf b = slotOf a)
+    (m : σt'.m.mem = σt.m.mem) : SlotMem cm b σt' := by
+  have e1 : b.epoch.val = a.epoch.val := congrArg Prod.fst e
+  have e2 : b.mem.val.length = a.mem.val.length := congrArg Prod.snd e
+  unfold SlotMem
+  rw [e1, e2, m]
+  exact h
+
+/-- **The prophecy `cm` where step `i` opens a slot** (CMPMEM-PROPHECY; of the run alone, no invariant in it): at every
+accepted run with the choices `π`, if the walk state after step `i` is at another slot than the one before, `cm`'s
+entry there is the machine's memory after the step. Slots never go back (SLOT-MONO), so this is the path's first
+point at the slot, and `CmpProphecyRun.cmOf` is defined to be the memory there. -/
+def SlotOpens (X : CutCtx World) (c : Nat) (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm) (π : Nat → Nat)
+    (i : Nat) (σt' : BeamcProofs.Sim.MachEv.State World) : Prop :=
+  ∀ pi ci ar0 w0 tr, InvPath X c π (i + 1) pi ci ar0 w0 tr → ∀ y psT lits y' psT' lits',
+    TgtAt X pi ci ar0 w0 i y psT lits → TgtAt X pi ci ar0 w0 (i + 1) y' psT' lits' → y.2.2.2.2 = true →
+    y'.2.2.2.2 = true →
+    slotOf y'.2.1 ≠ slotOf y.2.1 → SlotMem (cm pi ar0 w0) y'.2.1 σt'
+
 /-- **A silent step keeps `Inv`'s conclusion** (the same `σs`, the tgt valuation moved by the step). -/
 theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
-    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
     {σs : State World} {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
@@ -260,27 +359,30 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     (hseg : X.segs.val[ci.val]? = some s) (hr' : y'.2.2.2.2 = true)
     (pre : y.1.nodes.val <+: y'.1.nodes.val) (terms : y'.2.1.terms = y.2.1.terms) (hep : y'.2.1.epoch.val = y.2.1.epoch.val)
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
-    (hop : ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi) (ma pi) s choices y y')
-    (pf : ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi) (ma pi) s choices y y' →
+    (hop : ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi ar0 w0) (ma pi ar0 w0) s choices y y')
+    (pf : ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi ar0 w0) (ma pi ar0 w0) s choices y y' →
       y'.2.2.2.2 = true → BeamcProofs.CertCheck.SubstState.Below (y.1, y.2.1) →
       BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) →
-      BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y'.1, y'.2.1)) :
+      BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y'.1, y'.2.1))
+    (sm : SlotMem (cm pi ar0 w0) y'.2.1 σt') :
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0 y' psT := by
   obtain ⟨Zn, vn, npin, hco, hzi, hpc, hpp, hfr, hsrc, htp⟩ := hb
   obtain ⟨npin', hco', hzi', hkeep⟩ := (hop Zn).coh vn npin entryCsr pin
-    (CutEnvV X entryCsr pin (ma pi) Zn npin y psT)
+    (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn npin y psT)
     (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) (fun _ h => h.1) hr' htp hco hzi
   have he : y'.2.1.epoch = y.2.1.epoch := UScalar.eq_of_val_eq hep
   have hco2 : BeamcProofs.CertCheck.Walk.CohAtP
-      (CutEnvV X entryCsr pin (ma pi) Zn npin' y' psT) Zn
-      (Reads.ofState (seen X W ci σt' y').m) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi) (ma pi) vn npin'
+      (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn npin' y' psT) Zn
+      (Reads.ofState (seen X W ci σt' y').m) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0)
+          (ma pi ar0 w0) vn npin'
       psT.lits (y'.1, y'.2.1) := hco'.imp fun E h => by
     refine ⟨h.1, ?_⟩
     rw [he]
     have h2 := h.2.mono (Av' := BeamcProofs.CertCheck.Walk.AliveVal y'.1 psT y.2.1.epoch)
       fun u hu => hu.back hfr.2 pre
     exact ⟨h2.epoch, h2.mem, h2.view, h2.sees, h2.live, h2.known.keep pre terms hkeep⟩
-  refine ⟨Zn, vn, npin', hco2, hzi', ⟨hpc.1.trans ((hop Zn).ctxAddr hr').symm, hpc.2⟩, hpp.keep pre (fun x _ => hkeep x), ⟨pf Zn (hop Zn) hr' hco.1 hfr.1,
+  refine ⟨Zn, vn, npin', hco2, hzi', ⟨hpc.1.trans ((hop Zn).ctxAddr hr').symm, hpc.2.1, sm⟩, hpp.keep pre
+      (fun x _ => hkeep x), ⟨pf Zn (hop Zn) hr' hco.1 hfr.1,
       by rw [he]; exact hfr.2.mono pre⟩,
     ?_, (hop Zn).tgt pin hr' htp⟩
   rw [hep]
@@ -294,8 +396,8 @@ its walk step `i` is realized by the hop `σt → σt'`; `silent`: a silent step
 (`σs' = σs`); `event`: a step that stops at a barrier or an end moves the src walk to the next
 pairing (**EVENT-STEP**, the `u1raised` layer). -/
 theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
-    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
     {π : Nat → Nat} {i : Nat} {σs σs' : State World} {σt σt' : BeamcProofs.Sim.MachEv.State World}
     (hI : Inv X entryCsr pin cm ma pw W c π i σs σt) (gcG : GcGrows) (pfI : PendFreeIter X)
@@ -303,13 +405,15 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
       TgtAt X pi ci ar0 w0 i y psT lits → Iter X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
-      Facts y'.1 → ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi) (ma pi) X.segs.val[ci.val]
+      Facts y'.1 → y'.2.2.2.2 = true → ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi ar0 w0) (ma pi ar0 w0)
+          X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y')
     (silent : ∀ pi ci ar0 w0 tr, InvPath X c π (i + 1) pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
       TgtAt X pi ci ar0 w0 i y psT lits → Iter X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
       y'.2.2.2.2 = true → σs' = σs)
+    (opens : SlotOpens X c cm π i σt')
     (event : ∀ pi ci ar0 w0 tr, InvPath X c π (i + 1) pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits ar st cur ev ps' ar2 st2 cur2,
       TgtAt X pi ci ar0 w0 i y psT lits →
@@ -318,7 +422,7 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
         (ar, st, cur, ev, false) →
       certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev =
         ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
-      Facts ar2 →
+      Facts ar2 → (slotOf st2 ≠ slotOf y.2.1 → SlotMem (cm pi ar0 w0) st2 σt') →
       InvBody X entryCsr pin c cm ma pw W σs' σt' pi ci ar0 w0
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') :
     Inv X entryCsr pin cm ma pw W c π (i + 1) σs' σt' := by
@@ -326,6 +430,7 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
   have path : InvPath X c π (i + 1) pi ci ar0 w0 tr := ⟨hci, hacc, htr, hlt, hpre⟩
   have hlt0 : i < tr.length := by omega
   have hpre0 : ∀ j < i, choiceAt tr j = π j := fun j hj => hpre j (by omega)
+  have hT' := id ht'
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, htrs, hbf, hw⟩ := ht'
   rcases WalkRun.succ_inv rfl hw with ⟨y, hwy, hi⟩ | ⟨y, ar, st1, cur, ev, ps, hwy, hi, ar2, st2, cur2, hte, rfl⟩
   · -- silent
@@ -353,10 +458,20 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     have ba : BeamcProofs.CertCheck.SubstState.Below (y.1, y.2.1) := by
       obtain ⟨_, _, _, hco, -⟩ := hb
       exact hco.1
+    have h0 := hop pi ci ar0 w0 tr path hpc hsg y psT' lits y' ht hi' fa' hrun'
+    -- the prophecy at the new state's slot: the memory stays with the slot, or the slot is new
+    have sm : SlotMem (cm pi ar0 w0) y'.2.1 σt' := by
+      by_cases e : slotOf y'.2.1 = slotOf y.2.1
+      · obtain ⟨Zn, _, _, hco, hzi, ⟨-, -, sm⟩, -, -, -, htp⟩ := id hb
+        exact sm.same e (BeamcProofs.CertCheck.SlotRun.hop_mem (h0 Zn) hrun'
+          (frameStable_walkEnvS _ _ _ _ _ _ _ _ _) (fun _ h => h.1) htp hco hzi
+          (BeamcProofs.CertCheck.SlotRun.iter_slot_of (Reads.ofState σt.m) hi
+            fun hf => by rw [hrun'] at hf; cases hf).1 e)
+      · exact opens pi ci ar0 w0 tr path y psT' lits y' psT' lits ht hT' hy hrun' e
     exact invBody_silent (List.getElem?_eq_getElem hsg) hrun' g.1
       (iter_silent_terms (Reads.ofState σt.m) hi hrun' (fun _ => ba) fa'.2.2.1) hep hb
-      (hop pi ci ar0 w0 tr path hpc hsg y psT' lits y' ht hi' fa')
-      (fun Zn h hr2 hbw => pfI pi ci ar0 w0 i hpc hsg y psT' lits y' hacc ht hi' σt σt' W Zn _ _ h hr2 hbw)
+      h0
+      (fun Zn h hr2 hbw => pfI pi ci ar0 w0 i hpc hsg y psT' lits y' hacc ht hi' σt σt' W Zn _ _ h hr2 hbw) sm
   · -- an event restart
     have ht : TgtAt X pi ci ar0 w0 i y ps lits :=
       ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, htrs, hbf, hwy⟩
@@ -383,5 +498,6 @@ theorem inv_step {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     have fa : Facts y.1 := facts_back' (grow_trans g gEv) fa'
     have hb := hI pi ci ar0 w0 tr hci hacc htr hlt0 hpre0 y ps lits ht fa (vu'.of_prefix (grow_trans g gEv).1) hy
     exact event pi ci ar0 w0 tr path hpc hsg y ps lits ar st1 cur ev psT' ar2 st2 cur2 ht hb hi' hte fa'
+      fun e => opens pi ci ar0 w0 tr path y ps lits _ psT' lits ht hT' hy hrun' e
 
 end BeamcProofs.CertCheck.CutWalk

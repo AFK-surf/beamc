@@ -7,7 +7,8 @@ import BeamcProofs.RouteB.Checker.CutWhole
 source's initial state to `s0`. On the whole-program instance (`CutWhole.wholeChecked`, on one run
 `R`) the boot state is the run's state at a cut point `k` (`R.T.st k.1 = s0`, `R.Cut k`), and the
 index is the whole-program cut `cut g e` of the boot function `g = s0.func` at its entry cut `e`:
-`WContract` there is `X_g`'s `CutContract` with the stack of no pending caller (`Stack []`).
+`WContract` there is `X_g`'s `CutContract`, with the machine's frame (`CutStart`), and the
+stack of no pending caller (`Stack []`).
 
 * `BootX P mabi cert`: the per-function boot, for every function `g < nfun` of the program: from
   `MachEv.Init` at `g`, `cert`'s record `fc` of `g`, `BootOk` and the source's safety, some cut of
@@ -43,7 +44,7 @@ def BootX (P : WProg World) (mabi : MachEv.Abi) (cert : MachRel.Cert) : Prop :=
     (args : List FullVal), g < P.nfun → MachEv.Init P.arch mabi P.prog g s0 →
     cert.funcs g = some fc → Sim.F0.BootOk P.arch mabi P.prog P.runtime s0 fc process args →
     SafeFrom (FullSsa.step P.runtime P.code) (State.initial ⟨fc.modAtom, fc.base⟩ process args) →
-    ∃ e eC pin, CutContract (P.X g) eC pin e (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0
+    ∃ e eC pin, CutStart P g eC pin e (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0
 
 /-- **Rule 12 on the run** (`CutCompose.BootOb` for `wholeChecked`): a boot state of a certified
 function at a cut point `k` of the run, with no pending caller, is related to the source's initial
@@ -52,7 +53,8 @@ def BootObW (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) (cert : MachRel.Cert) :
     Prop :=
   ∀ (k : Nat × Nat) (s0 : MachEv.State World) (f : Nat) (fc : MachRel.FuncCert)
-    (process : Process World) (args : List FullVal), R.T.st k.1 = s0 → R.Cut k → f < P.nfun →
+    (process : Process World) (args : List FullVal), R.T.st k.1 = s0 → R.Cut k → ¬ R.U k.1 →
+    f < P.nfun →
     MachEv.Init P.arch mabi P.prog f s0 → cert.funcs s0.func = some fc →
     Sim.F0.BootOk P.arch mabi P.prog P.runtime s0 fc process args →
     SafeFrom (FullSsa.step P.runtime P.code) (State.initial ⟨fc.modAtom, fc.base⟩ process args) →
@@ -64,16 +66,16 @@ boot function and `e` the cut `BootX` gives; nothing is owed there (`oweW_cut`).
 theorem bootOb_whole (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) {cert : MachRel.Cert}
     (hX : BootX P mabi cert) : BootObW P mabi R Stack cert := by
-  intro k s0 f fc process args hT hcut hf init hfc boot safe hst
-  have hfun : s0.func = f := init.1
+  intro k s0 f fc process args hT hcut hnu hf init hfc boot safe hst
+  subst hT
+  have hfun : (R.T.st k.1).func = f := init.1
   rw [hfun] at hfc
-  obtain ⟨e, eC, pin, hc⟩ := hX f s0 fc process args hf init hfc boot safe
+  obtain ⟨e, eC, pin, hc⟩ := hX f _ fc process args hf init hfc boot safe
   refine ⟨.atCut (wc (.cut f e)), ?_⟩
   show WContract P R Stack (wc (.cut f e)) _ k
   unfold WContract
   rw [dec_wc]
-  rw [hT]
-  exact ⟨hf, hcut, eC, pin, [], hc, hst⟩
+  exact ⟨hf, ⟨hcut, hnu⟩, eC, pin, [], hc, hst, trivial, trivial⟩
 
 /-- At the boot index nothing is owed (`oweW_cut`): the boot is `BootObD`'s, owing nothing. -/
 theorem bootOb_whole_owes (P : WProg World) (f e : Nat) (σs : State World) (σt : Nat × Nat) :

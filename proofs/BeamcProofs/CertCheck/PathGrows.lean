@@ -106,8 +106,8 @@ theorem gt_want_word {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {ps : cert
 set_option maxHeartbeats 1000000 in
 theorem gt_end_loc {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach.path_check.P}
     {st : certcheck_mach.MState} {e : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning}
-    {work : Std.U64} :
-    GT ar (certcheck_mach.path_check.end_loc ar f ps st e work) (fun x => x.2.1) := by
+    {held : alloc.vec.Vec (Std.U32 × Std.U32)} {work : Std.U64} :
+    GT ar (certcheck_mach.path_check.end_loc ar f ps st e held work) (fun x => x.2.1) := by
   have j0 := @gt_want_word
   have j1 := @gt_reg_get
   have j2 := @gt_loc_node
@@ -149,28 +149,32 @@ theorem gt_raise_ok {ar : Arena} {ps : certcheck_mach.path_check.P} {c : Std.U64
 
 theorem gt_path_loop3 {ar : Arena} {fi i i1 i2 cc v v1 v2 v3} {work : Std.U64} {st : certcheck_mach.MState}
     {v4 v5 l v6 v7 v8 i3 i4 i5 i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 v15}
-    {ek : BeamcCore.Opt.certfmt.ContractExt} {code : Std.U8} {i11 : Std.Usize} :
+    {ek : BeamcCore.Opt.certfmt.ContractExt} {held : alloc.vec.Vec (Std.U32 × Std.U32)} {code : Std.U8}
+    {i11 : Std.Usize} :
     GT ar (certcheck_mach.path_check.path_loop3 ar fi i i1 i2 cc v v1 v2 v3 work st v4 v5 l v6 v7 v8 i3 i4 i5
-      i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 v15 ek code i11) (fun x => x.2.1) := by
+      i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 v15 ek held code i11) (fun x => x.2.1) := by
   have j0 := @gt_end_loc
   unfold certcheck_mach.path_check.path_loop3
-  refine gt_loop (ga := fun (x : Arena × Std.U64 × certcheck_mach.MState × Std.U8 × Std.Usize) => x.1)
-    (gb := fun (y : Std.U8 × Arena × Std.U64) => y.2.1) _ ?_ (ar, work, st, code, i11)
-  rintro ⟨ar1, w1, s1, c1, k1⟩
+  refine gt_loop (ga := fun (x : Arena × Std.U64 × certcheck_mach.MState ×
+      alloc.vec.Vec (Std.U32 × Std.U32) × Std.U8 × Std.Usize) => x.1)
+    (gb := fun (y : Std.U8 × Arena × Std.U64) => y.2.1) _ ?_ (ar, work, st, held, code, i11)
+  rintro ⟨ar1, w1, s1, hl1, c1, k1⟩
   dsimp only
   unfold certcheck_mach.path_check.path_loop3.body
   kcrawl
 
 theorem gt_path_loop5 {ar : Arena} {fi i i1 i2 cc v v1 v2 v3} {work : Std.U64} {st : certcheck_mach.MState}
     {v4 v5 l v6 v7 v8 i3 i4 i5 i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 v15}
-    {ek : BeamcCore.Opt.certfmt.ContractExt} {code : Std.U8} {i11 : Std.Usize} :
+    {ek : BeamcCore.Opt.certfmt.ContractExt} {held : alloc.vec.Vec (Std.U32 × Std.U32)} {code : Std.U8}
+    {i11 : Std.Usize} :
     GT ar (certcheck_mach.path_check.path_loop5 ar fi i i1 i2 cc v v1 v2 v3 work st v4 v5 l v6 v7 v8 i3 i4 i5
-      i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 v15 ek code i11) (fun x => x.2.1) := by
+      i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 v15 ek held code i11) (fun x => x.2.1) := by
   have j0 := @gt_end_loc
   unfold certcheck_mach.path_check.path_loop5
-  refine gt_loop (ga := fun (x : Arena × Std.U64 × certcheck_mach.MState × Std.U8 × Std.Usize) => x.1)
-    (gb := fun (y : Std.U8 × Arena × Std.U64) => y.2.1) _ ?_ (ar, work, st, code, i11)
-  rintro ⟨ar1, w1, s1, c1, k1⟩
+  refine gt_loop (ga := fun (x : Arena × Std.U64 × certcheck_mach.MState ×
+      alloc.vec.Vec (Std.U32 × Std.U32) × Std.U8 × Std.Usize) => x.1)
+    (gb := fun (y : Std.U8 × Arena × Std.U64) => y.2.1) _ ?_ (ar, work, st, held, code, i11)
+  rintro ⟨ar1, w1, s1, hl1, c1, k1⟩
   dsimp only
   unfold certcheck_mach.path_check.path_loop5.body
   kcrawl

@@ -1,0 +1,1010 @@
+import BeamcProofs.CertCheck.SegprodGoto
+import BeamcProofs.RouteB.E2.Control
+
+/-!
+# The producer's resolver record along the walk (MACRO-FACTS, P2)
+
+`one_op` reads two fields that `Rest` does not fix: `last_callind` (the T11 fold of a call's
+exception check after a `CallInd`, `call_exc_value`) and `resolver_pos` (`call_ind`). Both are
+determined by the function's ops and the walk's position:
+
+* `CallIndAt mf pos p`: where the op before `pos` (or, before a `CmpRI`, the one before that) is a
+  `CallInd`, `last_callind` is that op's position. It holds of every state at a `Label`, at op 0,
+  past the end and after a `Jcc` (`Free`), and a call keeps it to the walk's next position
+  (`Call.ci_succ`, `Call.ci_goto`).
+* `ResolverAt mf p`: `resolver_pos` is `NOPOS` or the position of a call of the packed resolver
+  thunk. Every call keeps it (`Call.res`).
+
+`SegprodLinkWalk` carries both to every call of a segment's table and to every absorbed call
+(`CallOk`).
+-/
+
+open Aeneas Aeneas.Std Result ControlFlow
+
+namespace BeamcProofs.CertCheck.SegprodTrace
+
+open BeamcCore.CertCheck
+open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcProofs.CertCheck.SubstMemo (vec_push_ok vec_index_mut_ok)
+
+/-! ## `Kr`: what a producer call does to the resolver record -/
+
+/-- **A producer call at `pos` keeps `last_callind`**, and `resolver_pos` too unless `T` (the op is
+the packed resolver's call), when it may become `pos`. -/
+structure Kr (T : Prop) (pos : Usize) (p p' : mach_verify.segprod.Prod) : Prop where
+  ci : p'.last_callind = p.last_callind
+  rp : p'.resolver_pos = p.resolver_pos ∨ (T ∧ p'.resolver_pos = pos)
+
+theorem Kr.refl {T : Prop} {pos : Usize} (p : mach_verify.segprod.Prod) : Kr T pos p p :=
+  ⟨rfl, .inl rfl⟩
+
+theorem Kr.trans {T : Prop} {pos : Usize} {p1 p2 p3 : mach_verify.segprod.Prod}
+    (h1 : Kr T pos p1 p2) (h2 : Kr T pos p2 p3) : Kr T pos p1 p3 :=
+  ⟨h2.ci.trans h1.ci, h2.rp.elim (fun e => h1.rp.imp e.trans (fun h => ⟨h.1, e.trans h.2⟩)) .inr⟩
+
+theorem Kr.imp {T T' : Prop} {pos : Usize} {p p' : mach_verify.segprod.Prod} (h : Kr T pos p p')
+    (f : T → T') : Kr T' pos p p' :=
+  ⟨h.ci, h.rp.imp_right fun x => ⟨f x.1, x.2⟩⟩
+
+/-- A call that is not the resolver's keeps `resolver_pos`. -/
+theorem Kr.res {pos : Usize} {p p' : mach_verify.segprod.Prod} (h : Kr False pos p p') :
+    p'.resolver_pos = p.resolver_pos := h.rp.resolve_right fun x => x.1
+
+theorem Kr.resolved {T : Prop} {pos : Usize} (p : mach_verify.segprod.Prod)
+    (x : Option (U32 × U32 × U32)) : Kr T pos p { p with resolved := x } := ⟨rfl, .inl rfl⟩
+
+theorem Kr.resolvedPos {T : Prop} {pos : Usize} (p : mach_verify.segprod.Prod)
+    (x : Option (U32 × U32 × U32)) (h : T) :
+    Kr T pos p { p with resolved := x, resolver_pos := pos } := ⟨rfl, .inr ⟨h, rfl⟩⟩
+
+theorem push_step_kr {T : Prop} {pos : Usize} {p p' : mach_verify.segprod.Prod} {kind : StepKind}
+    {writes : alloc.vec.Vec opt_verify.seg.Write} {r : core.result.Result U32 U16}
+    (h : mach_verify.segprod.push_step p kind writes = ok (r, p')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.push_step at h
+  dsimp only at h
+  split at h
+  · cases (ok_pair h).2
+    exact Kr.refl _
+  · obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases (ok_pair h).2
+    exact ⟨rfl, .inl rfl⟩
+
+theorem link_kr {T : Prop} {pos : Usize} {p p' : mach_verify.segprod.Prod} {first prev i first' : U32}
+    (h : mach_verify.segprod.link p first prev i = ok (p', first')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.link at h
+  obtain ⟨f1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨ss, back⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases (ok_pair h).1
+    exact ⟨rfl, .inl rfl⟩
+  · cases (ok_pair h).1
+    exact Kr.refl _
+
+theorem set_arm_kr {T : Prop} {pos : Usize} {p p' : mach_verify.segprod.Prod} {b : U32}
+    {thenArm : Bool} {tgt : U32}
+    (h : mach_verify.segprod.set_arm p b thenArm tgt = ok p') : Kr T pos p p' := by
+  unfold mach_verify.segprod.set_arm at h
+  obtain ⟨i, -, h1⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ss, -, h2⟩ := (bind_eq_ok _ _ _).mp h1
+  obtain ⟨k, -, h3⟩ := (bind_eq_ok _ _ _).mp h2
+  clear h h1 h2
+  rcases k with _ | _ | ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨cond, th, el⟩ | _ | _
+  case Branch =>
+    simp only at h3
+    obtain ⟨⟨i1, i2⟩, -, h4⟩ := (bind_eq_ok _ _ _).mp h3
+    obtain ⟨i3, -, h5⟩ := (bind_eq_ok _ _ _).mp h4
+    obtain ⟨⟨ss1, back⟩, -, h6⟩ := (bind_eq_ok _ _ _).mp h5
+    have e := Result.ok_injective h6
+    subst e
+    exact ⟨rfl, .inl rfl⟩
+  all_goals
+    simp only at h3
+    have e := Result.ok_injective h3
+    subst e
+    exact Kr.refl _
+
+theorem push_end_kr {T : Prop} {pos : Usize} {p p' : mach_verify.segprod.Prod}
+    {e : opt_verify.seg.SegEnd} {r : core.result.Result U32 U16}
+    (h : mach_verify.segprod.push_end p e = ok (r, p')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.push_end at h
+  obtain ⟨⟨r1, p1⟩, hp, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine (push_step_kr hp).trans ?_
+  obtain ⟨cf, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases cf with
+  | Continue v =>
+    dsimp only at h
+    obtain ⟨v1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases (ok_pair h).2
+    exact ⟨rfl, .inl rfl⟩
+  | Break v =>
+    dsimp only at h
+    obtain ⟨r2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases (ok_pair h).2
+    exact Kr.refl _
+
+theorem push_edge_kr {T : Prop} {pos : Usize} {p p' : mach_verify.segprod.Prod}
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {block : U32} {s : I64} {r : core.result.Result U32 U16}
+    (h : mach_verify.segprod.push_edge p mf block s = ok (r, p')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.push_edge at h
+  obtain ⟨i, -, h1⟩ := (bind_eq_ok _ _ _).mp h
+  split at h1
+  · cases Result.ok_injective h1
+    exact Kr.refl _
+  · exact push_end_kr h1
+
+theorem push_rt_clobbers_kr {T : Prop} {pos : Usize} {p p' : mach_verify.segprod.Prod}
+    {first prev first' prev' : U32} {keep : Slice U32} {r : core.result.Result Unit U16}
+    (h : mach_verify.segprod.push_rt_clobbers p first prev keep = ok (r, p', first', prev')) :
+    Kr T pos p p' := by
+  unfold mach_verify.segprod.push_rt_clobbers at h
+  obtain ⟨ws, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨w, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ws1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨r1, p1⟩, hp1, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine (push_step_kr hp1).trans ?_
+  obtain ⟨cf, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases cf with
+  | Continue v =>
+    dsimp only at h
+    obtain ⟨⟨p2, f2⟩, hp2, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [← ok_snd h]
+    exact link_kr hp2
+  | Break v =>
+    dsimp only at h
+    obtain ⟨r2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [← ok_snd h]
+    exact Kr.refl _
+
+theorem rt_row_call_kr {T : Prop} {pos0 : Usize} {p : mach_verify.segprod.Prod}
+    {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {ar : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
+    {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
+    (hx : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok x) : Kr T pos0 p x.2.1 := by
+  rw [rt_row_call_p hx]; exact Kr.refl _
+
+theorem excb_kr {T : Prop} {pos : Usize} {p p' : mach_verify.segprod.Prod} {exc : Bool} {val : U32}
+    (h : (if exc = true then do
+        let v ← alloc.vec.Vec.push p.exc_branches val
+        ok { p with exc_branches := v }
+      else ok p) = ok p') : Kr T pos p p' := by
+  split at h
+  · rw [bind_eq_ok] at h
+    obtain ⟨v, -, h⟩ := h
+    cases Result.ok_injective h
+    exact ⟨rfl, .inl rfl⟩
+  · cases Result.ok_injective h
+    exact Kr.refl _
+
+/-! ### `kr_auto`: `ext_auto` for `Kr` -/
+
+set_option hygiene false in
+/-- Advance the goal `Kr T pos q p'` past a producer call `hx` on `q`. -/
+macro "kr_step" : tactic => `(tactic| (
+  first
+    | refine Kr.trans (push_step_kr hx) ?_
+    | refine Kr.trans (push_end_kr hx) ?_
+    | refine Kr.trans (push_edge_kr hx) ?_
+    | refine Kr.trans (link_kr hx) ?_
+    | refine Kr.trans (push_rt_clobbers_kr hx) ?_
+    | refine Kr.trans (jcc_kr hx) ?_
+    | refine Kr.trans (excb_kr hx) ?_
+    | refine Kr.trans (Kr.resolved _ _) (Kr.trans (push_step_kr hx) ?_)
+    | refine Kr.trans (Kr.resolvedPos _ _ (by assumption)) (Kr.trans (push_step_kr hx) ?_)
+    | refine Kr.trans (rt_row_call_kr hx) ?_
+    | skip))
+
+set_option hygiene false in
+macro "kr_peel" : tactic => `(tactic| (
+  rw [bind_eq_ok] at h
+  obtain ⟨x, hx, h2⟩ := h
+  try simp only [uncurry_eq] at h2
+  (try (split at hx <;> (have ehx := Result.ok_injective hx; subst ehx))) <;>
+    (kr_step
+     have h := h2
+     clear h2)))
+
+set_option hygiene false in
+macro "kr_leaf" : tactic => `(tactic| (
+  have e := ok_snd h
+  subst e
+  first
+    | exact Kr.refl _
+    | exact Kr.resolved _ _
+    | exact Kr.resolvedPos _ _ (by assumption)
+    | exact ⟨rfl, .inl rfl⟩))
+
+set_option hygiene false in
+macro "kr_auto" : tactic => `(tactic| (
+  repeat' (first
+    | kr_leaf
+    | kr_peel
+    | (split at h <;> try subst_vars)
+    | (simp only [uncurry_eq] at h)
+    | (simp only at h)
+    | (dsimp only at h))))
+
+set_option maxHeartbeats 3000000 in
+/-- **`jcc`** keeps the resolver record. -/
+theorem jcc_kr {T : Prop} {pos0 : Usize} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {cond : beamc_core.mach.Cond} {label : U32}
+    {onPath : alloc.vec.Vec U32} {first prev first' prev' : U32}
+    {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.jcc p mf ar pos s cond label onPath first prev sub =
+      ok (r, p', ar', first', prev', sub')) : Kr T pos0 p p' := by
+  unfold mach_verify.segprod.jcc at h
+  obtain ⟨o, -, h1⟩ := (bind_eq_ok _ _ _).mp h
+  clear h
+  cases o with
+  | none =>
+    simp only at h1
+    obtain ⟨tp, -, h2⟩ := (bind_eq_ok _ _ _).mp h1
+    clear h1
+    by_cases c : tp = mach_verify.segprod.NOPOS
+    · simp only [c, ↓reduceIte] at h2
+      have e := ok_snd h2
+      subst e
+      exact Kr.refl _
+    · simp only [c, ↓reduceIte] at h2
+      obtain ⟨x, hp1, h3⟩ := (bind_eq_ok _ _ _).mp h2
+      clear h2
+      have e1 : x.1 = p := by
+        obtain ⟨p1, mf1, fold⟩ := x
+        by_cases c1 : pos > 0#usize
+        · rw [if_pos c1] at hp1
+          obtain ⟨b, -, hp2⟩ := (bind_eq_ok _ _ _).mp hp1
+          by_cases c2 : b = true
+          · rw [if_pos c2] at hp2
+            obtain ⟨_, -, hp3⟩ := (bind_eq_ok _ _ _).mp hp2
+            obtain ⟨mo, -, hp4⟩ := (bind_eq_ok _ _ _).mp hp3
+            obtain ⟨⟨p2, b1⟩, hmo, hp5⟩ := (bind_eq_ok _ _ _).mp hp4
+            have e := ok_fst hp5
+            subst e
+            cases mo <;> simp only at hmo <;>
+              first
+                | exact (ok_fst hmo).symm
+                | (obtain ⟨_, -, hmo'⟩ := (bind_eq_ok _ _ _).mp hmo; exact (ok_fst hmo').symm)
+          · rw [if_neg c2] at hp2
+            exact (ok_fst hp2).symm
+        · rw [if_neg c1] at hp1
+          exact (ok_fst hp1).symm
+      have ex : Kr T pos0 p x.1 := ⟨by rw [e1], .inl (by rw [e1])⟩
+      refine ex.trans ?_
+      simp only [uncurry_eq] at h3
+      have h := h3
+      clear h3
+      kr_auto
+  | some stub =>
+    simp only at h1
+    have h := h1
+    clear h1
+    kr_auto
+
+/-! ### `one_op`, op by op -/
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_Label {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Label x0) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_MovRR {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.MovRR x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_MovRI {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.MovRI x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_Load {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1} {x2}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Load x0 x1 x2) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_Store {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1} {x2}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Store x0 x1 x2) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_Lea {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1} {x2}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Lea x0 x1 x2) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_AluRR {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1} {x2}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.AluRR x0 x1 x2) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_AluRI {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1} {x2}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.AluRI x0 x1 x2) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_MulOvf {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.MulOvf x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_Shift {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1} {x2}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Shift x0 x1 x2) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_CmpRR {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CmpRR x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_CmpRI {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CmpRI x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_SetCC {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.SetCC x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_Jmp {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jmp x0) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_Jcc {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_DivRem {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.DivRem x0) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 3000000 in
+theorem one_op_kr_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    Kr (mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok x0) pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 3000000 in
+theorem one_op_kr_CallRt {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_TailJmpFunc {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.TailJmpFunc x0) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_GrowStack {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.GrowStack x0) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_FrameEnter {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FrameEnter x0) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_FrameExit {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FrameExit x0) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_Ret {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar .Ret pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_Trap {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar .Trap pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_LeaSym {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.LeaSym x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_PrimDesc {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.PrimDesc x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_TailJmpInd {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.TailJmpInd x0) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_LoadIdx {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1} {x2} {x3}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.LoadIdx x0 x1 x2 x3) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_Bswap {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Bswap x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_RorRI {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.RorRI x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_FloatBin {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1} {x2} {x3}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FloatBin x0 x1 x2 x3) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_FloatSqrt {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FloatSqrt x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_FloatNeg {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FloatNeg x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_IntToFloat {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.IntToFloat x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_FloatToInt {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FloatToInt x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+set_option maxHeartbeats 1000000 in
+theorem one_op_kr_FloatCmp {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FloatCmp x0 x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  kr_auto
+
+/-- **`one_op` keeps the resolver record** at every op but a `CallInd`; a call of the packed resolver
+may set `resolver_pos` to its own position. -/
+theorem one_op_kr {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {op : beamc_core.mach.MachOp}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar op pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub'))
+    (hn : ∀ reg n, op ≠ .CallInd reg n) :
+    Kr (∃ func k, op = .CallFunc func k ∧ mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func)
+      pos p p' := by
+  cases op
+  · exact one_op_kr_Label h
+  · exact one_op_kr_MovRR h
+  · exact one_op_kr_MovRI h
+  · exact one_op_kr_Load h
+  · exact one_op_kr_Store h
+  · exact one_op_kr_Lea h
+  · exact one_op_kr_AluRR h
+  · exact one_op_kr_AluRI h
+  · exact one_op_kr_MulOvf h
+  · exact one_op_kr_Shift h
+  · exact one_op_kr_CmpRR h
+  · exact one_op_kr_CmpRI h
+  · exact one_op_kr_SetCC h
+  · exact one_op_kr_Jmp h
+  · exact one_op_kr_Jcc h
+  · exact one_op_kr_DivRem h
+  · exact (one_op_kr_CallFunc h).imp fun ht => ⟨_, _, rfl, ht⟩
+  · exact one_op_kr_CallRt h
+  · exact one_op_kr_TailJmpFunc h
+  · exact one_op_kr_GrowStack h
+  · exact one_op_kr_FrameEnter h
+  · exact one_op_kr_FrameExit h
+  · exact one_op_kr_Ret h
+  · exact one_op_kr_Trap h
+  · exact one_op_kr_LeaSym h
+  · exact one_op_kr_PrimDesc h
+  · exact absurd rfl (hn _ _)
+  · exact one_op_kr_TailJmpInd h
+  · exact one_op_kr_LoadIdx h
+  · exact one_op_kr_Bswap h
+  · exact one_op_kr_RorRI h
+  · exact one_op_kr_FloatBin h
+  · exact one_op_kr_FloatSqrt h
+  · exact one_op_kr_FloatNeg h
+  · exact one_op_kr_IntToFloat h
+  · exact one_op_kr_FloatToInt h
+  · exact one_op_kr_FloatCmp h
+
+/-- **`one_op` on a `CallInd`**: refused with the producer unchanged, or `last_callind` is the op's
+position and `resolver_pos` is cleared. -/
+theorem one_op_callInd {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {reg : U8} {n : U32}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallInd reg n) pos sp start onPath first prev
+      sub = ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    ((∃ e, r = .Err e) ∧ p' = p) ∨
+      (p'.last_callind = pos ∧ p'.resolver_pos = mach_verify.segprod.NOPOS) := by
+  unfold mach_verify.segprod.one_op at h
+  dsimp only at h
+  obtain ⟨⟨r1, p1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, -⟩ := e
+  rcases call_ind_cases h1 with ⟨e, hx⟩ | ⟨i, hx⟩
+  · cases hx
+    exact .inl ⟨⟨_, rfl⟩, rfl⟩
+  · cases hx
+    exact .inr ⟨rfl, rfl⟩
+
+/-! ## Where a `Goto` goes -/
+
+/-- A state's label table meets the function: an entry is `NOPOS` or a `Label`'s position (from
+`LP`, `SegprodLinkWalk`). -/
+def LabOk (mf : BeamcCore.Mach.mach.PhysMachFunction) (p : mach_verify.segprod.Prod) : Prop :=
+  ∀ l, labelAt p l = mach_verify.segprod.NOPOS.val ∨
+    ∃ l', mf.ops.val[labelAt p l]? = some (.Label l')
+
+theorem labelAt_congr {p p' : mach_verify.segprod.Prod} (h : p'.label_pos = p.label_pos) (l : U32) :
+    labelAt p' l = labelAt p l := by
+  unfold labelAt; rw [h]
+
+set_option hygiene false in
+/-- Peel a cold stub's `jcc`: a `Goto` leaf goes to the label position it read. -/
+macro "sg_auto" : tactic => `(tactic| (
+  repeat' (first
+    | (have e := Result.ok_injective h
+       simp only [Prod.mk.injEq] at e
+       obtain ⟨rfl, rfl, -⟩ := e
+       intro q hq
+       first
+         | (cases hq; done)
+         | exact absurd hq (from_residual_ne ‹_› _)
+         | (cases hq
+            apply Exists.intro
+            · (apply label_at_val <;> assumption)))
+    | (rw [bind_eq_ok] at h
+       obtain ⟨x, hx, h⟩ := h
+       try simp only [uncurry_eq] at h)
+    | (split at h <;> try subst_vars)
+    | (simp only [uncurry_eq] at h)
+    | (simp only at h)
+    | (dsimp only at h))))
+
+set_option maxHeartbeats 3000000 in
+/-- A cold stub's `Jcc` goes on at the position of the label its stub jumps back to. -/
+theorem jcc_stub_goto {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {cond : beamc_core.mach.Cond} {label : U32}
+    {onPath : alloc.vec.Vec U32} {first prev first' prev' : U32}
+    {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {stub : mach_verify.segprod.Stub}
+    (hst : mach_verify.segprod.stub_at p mf label = ok (some stub))
+    (h : mach_verify.segprod.jcc p mf ar pos s cond label onPath first prev sub =
+      ok (r, p', ar', first', prev', sub')) :
+    ∀ q, r = .Ok (.Goto q) → ∃ l, q.val = labelAt p' l := by
+  unfold mach_verify.segprod.jcc at h
+  obtain ⟨o0, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hst] at ho
+  cases Result.ok_injective ho
+  dsimp only at h
+  sg_auto
+
+variable {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+
+/-- **A `Goto` goes to the next op, or to a label's position.** -/
+theorem Call.goto_next (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.Goto q)) :
+    q.val = c.pos.val + 1 ∨ ∃ l, q.val = labelAt c.pB l := by
+  have e := c.eq
+  rcases goto_op c hr with ⟨l, hop⟩ | ⟨l, hop⟩ | ⟨cond, l, hop⟩ | ⟨reg, n, hop⟩ | ⟨reg, imm, hop⟩
+  · rw [hr, hop] at e
+    obtain ⟨-, -, hc⟩ := BeamcProofs.RouteB.E2.one_op_label e
+    rcases hc with ⟨hd, -⟩ | ⟨i, hi, hiv, -⟩
+    · cases hd
+    · cases hi
+      exact .inl hiv
+  · rw [hr, hop] at e
+    obtain ⟨-, -, hc⟩ := BeamcProofs.RouteB.E2.one_op_jmp e
+    rcases hc with ⟨hd, -⟩ | ⟨at_, hat, hla, hne, -, -⟩
+    · cases hd
+    · cases hat
+      exact .inr ⟨l, label_at_val hla hne⟩
+  · rw [hr, hop] at e
+    unfold mach_verify.segprod.one_op at e
+    dsimp only at e
+    obtain ⟨⟨r1, p1, ar1, f1, pv1, s1⟩, h1, e⟩ := (bind_eq_ok _ _ _).mp e
+    have e' := Result.ok_injective e
+    simp only [Prod.mk.injEq] at e'
+    obtain ⟨rfl, -⟩ := e'
+    have h2 := h1
+    unfold mach_verify.segprod.jcc at h2
+    obtain ⟨o, ho, -⟩ := (bind_eq_ok _ _ _).mp h2
+    cases o with
+    | none => exact .inl (SegprodSound.jcc_goto h1 ho).1
+    | some stub =>
+      obtain ⟨l', hl'⟩ := jcc_stub_goto ho h1 q rfl
+      exact .inr ⟨l', hl'.trans (labelAt_congr (jcc_ext h1).rest.labelPos l')⟩
+  · exact .inl (callInd_goto c hr hop)
+  · exact .inl (cmpRI_goto c hr hop)
+
+/-! ## The two facts -/
+
+/-- **`last_callind` at a position**: where the op before `pos` is a `CallInd` (and `pos` a
+`CmpRI`), or the two before are a `CallInd` and a `CmpRI` (and `pos` a `Jcc`), `last_callind` is the
+`CallInd`'s position: what `call_exc_value` reads at the check of a `CallInd`'s result. -/
+def CallIndAt (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Nat)
+    (p : mach_verify.segprod.Prod) : Prop :=
+  (∀ a v q r n, mf.ops.val[pos]? = some (.CmpRI a v) → pos = q + 1 →
+    mf.ops.val[q]? = some (.CallInd r n) → p.last_callind.val = q) ∧
+  (∀ cc l q r n a v, mf.ops.val[pos]? = some (.Jcc cc l) → pos = q + 2 →
+    mf.ops.val[q]? = some (.CallInd r n) → mf.ops.val[q + 1]? = some (.CmpRI a v) →
+    p.last_callind.val = q)
+
+/-- **`resolver_pos` is `NOPOS` or a call of the packed resolver thunk.** -/
+def ResolverAt (mf : BeamcCore.Mach.mach.PhysMachFunction) (p : mach_verify.segprod.Prod) : Prop :=
+  p.resolver_pos ≠ mach_verify.segprod.NOPOS → ∃ func k,
+    mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func ∧
+      mf.ops.val[p.resolver_pos.val]? = some (.CallFunc func k)
+
+theorem CallIndAt.congr {pos : Nat} {p p' : mach_verify.segprod.Prod} (h : CallIndAt mf pos p)
+    (e : p'.last_callind = p.last_callind) : CallIndAt mf pos p' := by
+  unfold CallIndAt
+  rw [e]
+  exact h
+
+theorem ResolverAt.congr {p p' : mach_verify.segprod.Prod} (h : ResolverAt mf p)
+    (e : p'.resolver_pos = p.resolver_pos) : ResolverAt mf p' := by
+  unfold ResolverAt
+  rw [e]
+  exact h
+
+variable (mf) in
+/-- A position where `CallIndAt` asks nothing of the state: where the walk may start. -/
+def Free (pos : Nat) : Prop := ∀ p, CallIndAt mf pos p
+
+theorem free_label {pos : Nat} {l : U32} (h : mf.ops.val[pos]? = some (.Label l)) : Free mf pos :=
+  fun _ => ⟨fun a v q r n h1 _ _ => by (rw [h] at h1; cases h1),
+    fun cc l' q r n a v h1 _ _ _ => by (rw [h] at h1; cases h1)⟩
+
+theorem free_none {pos : Nat} (h : mf.ops.val[pos]? = none) : Free mf pos :=
+  fun _ => ⟨fun a v q r n h1 _ _ => by (rw [h] at h1; cases h1),
+    fun cc l' q r n a v h1 _ _ _ => by (rw [h] at h1; cases h1)⟩
+
+variable (mf) in
+theorem ops_nopos : mf.ops.val[mach_verify.segprod.NOPOS.val]? = none := by
+  refine List.getElem?_eq_none_iff.mpr ?_
+  have h := mf.ops.property
+  have e : mach_verify.segprod.NOPOS.val = Usize.max := by
+    unfold mach_verify.segprod.NOPOS
+    first
+      | (simp [core.num.Usize.MAX]; done)
+      | (simp [core.num.Usize.MAX, UScalar.max_USize_eq]; done)
+      | scalar_tac
+  omega
+
+variable (mf) in
+theorem free_nopos : Free mf mach_verify.segprod.NOPOS.val := free_none (ops_nopos mf)
+
+variable (mf) in
+theorem free_zero : Free mf 0 :=
+  fun _ => ⟨fun a v q r n _ h1 _ => by omega, fun cc l q r n a v _ h1 _ _ => by omega⟩
+
+/-- After an op that is neither a `CallInd` nor a `CmpRI`. -/
+theorem free_succ {pos : Nat} {op : beamc_core.mach.MachOp} (h : mf.ops.val[pos]? = some op)
+    (h1 : ∀ r n, op ≠ .CallInd r n) (h2 : ∀ a v, op ≠ .CmpRI a v) : Free mf (pos + 1) := by
+  refine fun _ => ⟨fun a v q r n _ hq hc => ?_, fun cc l q r n a v _ hq _ hc => ?_⟩
+  · have hq' : q = pos := by omega
+    subst hq'
+    rw [h] at hc
+    exact absurd (Option.some.inj hc) (h1 r n)
+  · have hq' : q + 1 = pos := by omega
+    rw [hq', h] at hc
+    exact absurd (Option.some.inj hc) (h2 a v)
+
+theorem free_labelAt {p : mach_verify.segprod.Prod} (lab : LabOk mf p) (l : U32) :
+    Free mf (labelAt p l) := by
+  rcases lab l with h | ⟨l', h⟩
+  · rw [h]; exact free_nopos mf
+  · exact free_label h
+
+/-- A call keeps `ResolverAt`. -/
+theorem Call.res (c : Call mf sigs atoms) (h : ResolverAt mf c.pB) : ResolverAt mf c.pA := by
+  by_cases hn : ∃ reg n, c.op = .CallInd reg n
+  · obtain ⟨reg, n, hop⟩ := hn
+    have e := c.eq
+    rw [hop] at e
+    rcases one_op_callInd e with ⟨-, hp⟩ | ⟨-, hr⟩
+    · rw [hp]; exact h
+    · exact fun hne => absurd hr hne
+  · rcases (one_op_kr c.eq fun r n e => hn ⟨r, n, e⟩).rp with e | ⟨⟨f, k, hop, ht⟩, e⟩
+    · exact h.congr e
+    · intro _
+      refine ⟨f, k, ht, ?_⟩
+      rw [e, ← hop]
+      exact c.atOp
+
+/-- **A call keeps `CallIndAt` to the next op.** -/
+theorem Call.ci_succ (c : Call mf sigs atoms) (ci : CallIndAt mf c.pos.val c.pB)
+    {o : mach_verify.segprod.Op} (hr : c.r = .Ok o) : CallIndAt mf (c.pos.val + 1) c.pA := by
+  have hat := c.atOp
+  refine ⟨fun a v q r n _ hq hc => ?_, fun cc l q r n a v _ hq hc hm => ?_⟩
+  · have hq' : q = c.pos.val := by omega
+    subst hq'
+    rw [hat] at hc
+    have hop := Option.some.inj hc
+    have e := c.eq
+    rw [hop] at e
+    rcases one_op_callInd e with ⟨⟨er, h⟩, -⟩ | ⟨hl, -⟩
+    · rw [hr] at h; cases h
+    · rw [hl]
+  · have hp : c.pos.val = q + 1 := by omega
+    have hop : c.op = .CmpRI a v := by
+      have h' := hat
+      rw [hp, hm] at h'
+      exact (Option.some.inj h').symm
+    have h1 := ci.1 a v q r n (by rw [hat, hop]) hp hc
+    rw [(one_op_kr c.eq fun r n e => by (rw [hop] at e; cases e)).ci]
+    exact h1
+
+/-- **A call keeps `CallIndAt` to where its `Goto` goes.** -/
+theorem Call.ci_goto (c : Call mf sigs atoms) (ci : CallIndAt mf c.pos.val c.pB) (lab : LabOk mf c.pB)
+    {q : Usize} (hr : c.r = .Ok (.Goto q)) : CallIndAt mf q.val c.pA := by
+  rcases c.goto_next hr with e | ⟨l, e⟩
+  · rw [e]; exact c.ci_succ ci hr
+  · rw [e]; exact free_labelAt lab l _
+
+end BeamcProofs.CertCheck.SegprodTrace
