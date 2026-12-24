@@ -20,7 +20,7 @@ variable {World : Type}
 /-- **A machine step keeps the pid.** -/
 theorem step_pid {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog} {tbl : MachEv.AbiTable World}
     {runtime : Runtime World} {s s' : MachEv.State World} {tr : Trace}
-    (h : MachEv.MachEvStep arch abi prog tbl runtime s tr s') : s'.proc.pid = s.proc.pid := by
+    (h : MachEvStep arch abi prog tbl runtime s tr s') : s'.proc.pid = s.proc.pid := by
   cases h with
   | rtCall _ _ _ sat =>
     unfold MachEv.RowSat at sat
