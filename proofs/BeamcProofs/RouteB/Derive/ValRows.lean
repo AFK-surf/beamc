@@ -256,7 +256,7 @@ theorem conclude_inv (c : RowCtx Side f V E ρ T g) {st st' : certcheck_derive.S
   unfold certcheck_derive.conclude at h
   try dsimp only at h
   pb h as b1 with h1
-  pb h as b2 with h2
+  pb h as st1 with h2
   pb h as v with h3
   have hb1 : b1 = false := by
     cases b1
@@ -267,14 +267,15 @@ theorem conclude_inv (c : RowCtx Side f V E ρ T g) {st st' : certcheck_derive.S
       have e : decide (¬ b = true) = !b := by cases b <;> rfl
       exact (no_contra hA hv (by first | (rw [← e]; exact d) | exact d | simpa using d)).elim
   subst hb1
-  have hb2 : b2 = false := by
+  have hs : st1 = st := by
     replace h2 := ite_ok h2
     rcases h2 with ⟨e, -⟩ | ⟨-, e⟩
     · cases e
-    · rw [← Result.ok_injective e]; exact hI.2.2
+    · exact (Result.ok_injective e).symm
+  subst hs
   ok_inj h
   subst h
-  refine ⟨hI.1, fun p hp => ?_, hb2⟩
+  refine ⟨hI.1, fun p hp => ?_, hI.2.2⟩
   have e := BeamcProofs.Ssa.push_ok _ _ _ h3
   have hp' : p ∈ v.val := hp
   rw [e] at hp'
@@ -1171,52 +1172,72 @@ theorem row_hdr_ok (hwx : Word.WexpandSoundThm Side) (c : RowCtx Side f V E ρ T
 
 /-! ## `row_cmp` -/
 
-/-- The comparison node a row's shape test passed. -/
-theorem shape_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {tb wa wb : U32} {ex : Bool}
-    (h : (if tb = ssa_sym.sym.NONE then ok false
+/-- `guard_ok` for a test that also returns `Γ`. -/
+theorem guard_pair {p : Prop} [Decidable p] {g' : certcheck_derive.Gamma} {r : Bool}
+    {X : Result (certcheck_derive.Gamma × Bool)} (h : (if p then X else ok (g, false)) = ok (g', r)) :
+    (g' = g ∧ r = false) ∨ (p ∧ X = ok (g', r)) := by
+  replace h := ite_ok h
+  rcases h with ⟨hp, h⟩ | ⟨-, h⟩
+  · exact .inr ⟨hp, h⟩
+  · ok_inj h; exact .inl ⟨h.1.symm, h.2.symm⟩
+
+/-- The comparison node a row's shape test passed (the test returns `Γ` unchanged). -/
+theorem shape_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {tb wa wb : U32} {ex r : Bool}
+    {g' : certcheck_derive.Gamma}
+    (h : (if tb = ssa_sym.sym.NONE then ok (g, false)
       else do
         let n1 ← certcheck_derive.node_in ar tb
         let o ← certcheck_word.term_cmp_of n1
         match o with
-        | none => ok false
+        | none => ok (g, false)
         | some t =>
           let (xe, a, b1, ye, _) := t
           let xe_want ← if ex then ok 1#u32 else ok 0#u32
           if xe = xe_want then
             if a = wa then
-              if b1 = wb then
-                if g.floor <= ye then
-                  if ye <= g.epoch then ok true else ok false
-                else ok false
-              else ok false
-            else ok false
-          else ok false) = ok true) :
+              if b1 = wb then do
+                let b2 ← if g.floor <= ye then
+                    if ye <= g.epoch then ok true else ok false
+                  else ok false
+                ok (g, b2)
+              else ok (g, false)
+            else ok (g, false)
+          else ok (g, false)) = ok (g', r)) :
+    g' = g ∧ (r = true →
     tb ≠ ssa_sym.sym.NONE ∧ ∃ (xe ye z k : U32), ar.nodes.val[tb.val]? = some (.Opaque k wa wb) ∧
       k.val = BeamcProofs.RouteB.E2.TermCmp.termCmpCode ye.val z.val xe.val ∧ xe.val < 2 ∧
       ye.val < BeamcProofs.RouteB.E2.TermCmp.termCmpEpochs ∧
       z.val < BeamcProofs.RouteB.E2.TermCmp.termCmpWrites ∧
-      g.floor.val ≤ ye.val ∧ ye.val ≤ g.epoch.val ∧ decide (xe.val ≠ 0) = ex := by
+      g.floor.val ≤ ye.val ∧ ye.val ≤ g.epoch.val ∧ decide (xe.val ≠ 0) = ex) := by
   replace h := ite_ok h
   rcases h with ⟨-, h⟩ | ⟨hne, h⟩
-  · cases Result.ok_injective h
+  · ok_inj h; exact ⟨h.1.symm, fun e => by rw [← h.2] at e; cases e⟩
   pb h as n1 with hn1
   pb h as o with ho
   cases o with
-  | none => cases Result.ok_injective h
+  | none => ok_inj h; exact ⟨h.1.symm, fun e => by rw [← h.2] at e; cases e⟩
   | some t =>
   obtain ⟨xe, a, b1, ye, z⟩ := t
   first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
   pb h as xw with hxw
-  replace h := guard_ok h
-  obtain ⟨e1, h⟩ := h
-  replace h := guard_ok h
-  obtain ⟨e2, h⟩ := h
-  replace h := guard_ok h
-  obtain ⟨e3, h⟩ := h
-  replace h := guard_ok h
-  obtain ⟨e4, h⟩ := h
-  replace h := guard_ok h
-  obtain ⟨e5, -⟩ := h
+  replace h := guard_pair h
+  rcases h with ⟨q, q'⟩ | ⟨e1, h⟩
+  · exact ⟨q, fun e => by rw [q'] at e; cases e⟩
+  replace h := guard_pair h
+  rcases h with ⟨q, q'⟩ | ⟨e2, h⟩
+  · exact ⟨q, fun e => by rw [q'] at e; cases e⟩
+  replace h := guard_pair h
+  rcases h with ⟨q, q'⟩ | ⟨e3, h⟩
+  · exact ⟨q, fun e => by rw [q'] at e; cases e⟩
+  pb h as b2 with hb2
+  ok_inj h
+  obtain ⟨q, rfl⟩ := h
+  refine ⟨q.symm, fun e => ?_⟩
+  subst e
+  replace hb2 := guard_ok hb2
+  obtain ⟨e4, hb2⟩ := hb2
+  replace hb2 := guard_ok hb2
+  obtain ⟨e5, -⟩ := hb2
   subst e1 e2 e3
   obtain ⟨k, rfl, hk, hx, hy, hz⟩ := Word.term_cmp_of_spec ho
   refine ⟨hne, xe, ye, z, k, (node_in_ok hn1).resolve_right (by simp), hk, hx, hy, hz,
@@ -1285,8 +1306,34 @@ theorem row_cmp_ok (hwx : Word.WexpandSoundThm Side) (c : RowCtx Side f V E ρ T
     try simp only [uncurry_apply_pair] at h
     pb h as equal with hequal
     pb h as exactc with hexact
-    pb h as r with hr
+    pb h as ⟨g1, r⟩ with hr
+    try simp only [uncurry_apply_pair] at h
     obtain rfl := finish_arena h
+    have eg : g1 = g := by
+      have hq := hr
+      clear hr h
+      replace hq := ite_ok hq
+      rcases hq with ⟨-, hq⟩ | ⟨-, hq⟩
+      · pb hq as b1
+        ok_inj hq; exact hq.1.symm
+      replace hq := ite_ok hq
+      rcases hq with ⟨-, hq⟩ | ⟨-, hq⟩
+      · pb hq as b1
+        ok_inj hq; exact hq.1.symm
+      replace hq := ite_ok hq
+      rcases hq with ⟨-, hq⟩ | ⟨-, hq⟩
+      · pb hq as tb
+        pb hq as ⟨g2, shape⟩ with hs
+        try simp only [uncurry_apply_pair] at hq
+        pb hq as dt
+        pb hq as zis
+        pb hq as zne
+        pb hq as b1
+        ok_inj hq
+        exact hq.1.symm.trans (shape_spec hs).1
+      · ok_inj hq; exact hq.1.symm
+    rw [eg] at h hr
+    clear eg
     have S := c.sem gr
     have ga := dom_of_ws S.ws hI.1.1 hda
     have gb := dom_of_ws S.ws hI.1.1 hdb
@@ -1334,6 +1381,10 @@ theorem row_cmp_ok (hwx : Word.WexpandSoundThm Side) (c : RowCtx Side f V E ρ T
     replace hr := ite_ok hr
     rcases hr with ⟨-, hr⟩ | ⟨-, hr⟩
     · -- `AX_WEQ`
+      pb hr as b0 with hb0
+      ok_inj hr
+      obtain ⟨-, rfl⟩ := hr
+      replace hr := hb0
       replace hr := guard_ok hr
       obtain ⟨e3, hr⟩ := hr
       replace hr := guard_ok hr
@@ -1343,6 +1394,10 @@ theorem row_cmp_ok (hwx : Word.WexpandSoundThm Side) (c : RowCtx Side f V E ρ T
     replace hr := ite_ok hr
     rcases hr with ⟨-, hr⟩ | ⟨-, hr⟩
     · -- `AX_IMM_NE`
+      pb hr as b0 with hb0
+      ok_inj hr
+      obtain ⟨-, rfl⟩ := hr
+      replace hr := hb0
       replace hr := guard_ok hr
       obtain ⟨ex, hr⟩ := hr
       replace hr := ite_ok hr
@@ -1361,17 +1416,24 @@ theorem row_cmp_ok (hwx : Word.WexpandSoundThm Side) (c : RowCtx Side f V E ρ T
       · subst e2; exact .inl (imm_of ga hb2)
       · exact .inr (imm_of gb hr)
     -- `AX_TERMCMP`
-    replace hr := guard_ok hr
-    obtain ⟨-, hr⟩ := hr
+    replace hr := ite_ok hr
+    rcases hr with ⟨-, hr⟩ | ⟨-, hr⟩
+    swap
+    · ok_inj hr; exact absurd hr.2 (by simp)
     pb hr as tb with htb
-    pb hr as shape with hshape
+    pb hr as ⟨g2, shape⟩ with hshape
+    try simp only [uncurry_apply_pair] at hr
     pb hr as dt with hdt
     pb hr as zis with hzis
     pb hr as zne with hzne
+    pb hr as b0 with hb0
+    ok_inj hr
+    obtain ⟨-, rfl⟩ := hr
+    replace hr := hb0
     replace hr := guard_ok hr
     obtain ⟨es, hr⟩ := hr
     subst es
-    obtain ⟨htb0, xe, ye, z, k, hnode, hk, hx2, hy2, hz2, hfl, hep, hex⟩ := shape_spec hshape
+    obtain ⟨htb0, xe, ye, z, k, hnode, hk, hx2, hy2, hz2, hfl, hep, hex⟩ := (shape_spec hshape).2 rfl
     have gt := dom_if S.ws hI.1.1 hdt
     have row := c.cmp tb.val k wa wb ye.val z.val xe.val
       ((find_term_cmp_ok htb htb0).of_prefix gr.1)
