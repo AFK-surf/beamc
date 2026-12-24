@@ -30,7 +30,6 @@ open BeamcProofs.CertCheck.CallMove
 open BeamcProofs.CertCheck.CutChecked
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.GcTgtWalk (step_tree_roots)
-open BeamcProofs.CertCheck.OpenTgt (event_next)
 open BeamcProofs.CertCheck.RetWord (pwOf)
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.CertCheck.SrcBif (Called)
@@ -177,14 +176,16 @@ theorem past_callXret {s1 s4 : MachEv.State W} {m : MState} {tr : Trace} (regs :
     have ha2 := ha.2
     show m'.mem.read64 a = _
     rw [emem]
-    exact BeamcProofs.RouteB.Checker.CalleeWitness.read64_write64_sep _ _ _ _ (.inr (by omega)) (by omega) (by omega)
+    exact BeamcProofs.Sim.F0.read64_write64_apart _ _ _ _
+      (BeamcProofs.Sim.F0.apart_of_sep (.inr (by omega)) (by omega) (by omega))
   · refine heapView_write_outside (a := s1.m.regs 4 - BitVec.ofNat 64 8) emem rfl (hregs _ (by decide)) (by omega) ?_
     rcases h2 with h2 | h2
     · exact .inl (by omega)
     · exact .inr (show (s1.m.regs 13).toNat ≤ _ by omega)
   · exact lim_stack ap rfl (stack_word (b := s1.m.regs 4 - BitVec.ofNat 64 8) (by omega) (by omega) emem)
   · refine (hkeep2 0 (by simp [MachEv.Arch.x86]) (by decide)).trans ?_
-    refine (Function.update_self (Arch.x86.retReg) _ _).trans ?_
+    show Function.update m₁.regs Arch.x86.retReg (ctxWord abiReal { s1 with m := m } (.xReg 0)) Arch.x86.retReg = _
+    rw [Function.update_self]
     show m.mem.read64 _ = s1.m.mem.read64 _
     rw [mem]
 
@@ -195,8 +196,9 @@ theorem asBack_reg {s : MachEv.State W} {w : BitVec 64} {q r : Nat} (h : r ≠ 0
     (asBack s w q).m.regs r = s.m.regs r :=
   Function.update_of_ne h _ _
 
-theorem asBack_ret {s : MachEv.State W} {w : BitVec 64} {q : Nat} : (asBack s w q).m.regs 0 = w :=
-  Function.update_self (0 : Nat) w s.m.regs
+theorem asBack_ret {s : MachEv.State W} {w : BitVec 64} {q : Nat} : (asBack s w q).m.regs 0 = w := by
+  show Function.update s.m.regs 0 w 0 = w
+  rw [Function.update_self]
 
 theorem asBack_view {s : MachEv.State W} {w : BitVec 64} {q : Nat} :
     heapView Arch.x86 prog (asBack s w q) = heapView Arch.x86 prog s :=
@@ -292,7 +294,7 @@ theorem noFail_ind {g q0 : Nat} (T : TableOf P g) {s : MachEv.State World} (hf :
   obtain ⟨op, ho, alt⟩ := BeamcProofs.CertCheck.SegprodSound.call_exc_value_spec
     (exc { (P.W s.func).p0 with last_callind := q } rfl fun _ _ _ => rfl)
   rw [show q.val = q0 by omega, o3] at ho
-  have hk : k = BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE := by
+  have hk : k = abi.TERM_THE_NON_VALUE := by
     cases ho
     rcases alt with ⟨_, _, h, -⟩ | ⟨_, _, -, hk, -⟩ | ⟨_, h, -⟩ | ⟨_, _, h, -⟩
     · cases h
@@ -941,7 +943,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     have hy := BeamcProofs.RouteB.Checker.Walk.iter_running H.iter
     obtain ⟨_, _, _, -, -, -, -, -, -, tpc⟩ := id H.body
     obtain ⟨hka, ⟨_, _, _, _, _, -, -, hcr, -⟩, noNone, -⟩ := id BS
-    obtain ⟨a', ha', hn'⟩ := event_next H.iter H.event (.inl ⟨_, _, _, _, rfl⟩)
+    obtain ⟨a', ha', hn'⟩ := BeamcProofs.CertCheck.OpenTgt.event_next H.iter H.event (.inl ⟨_, _, _, _, rfl⟩)
     obtain rfl : a = a' := Option.some.inj (ha.symm.trans ha')
     obtain ⟨a2, sT⟩ := stepTo_of H.iter H.event (.inl ⟨_, _, _, _, rfl⟩)
       (by rw [hn']; exact bar_lt H.run hs H.tgt hy ha hka I.cap) H.call
