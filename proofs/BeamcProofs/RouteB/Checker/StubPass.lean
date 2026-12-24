@@ -96,7 +96,7 @@ theorem stub_lock (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.v
       (n1 + n2 + 3 ≤ J → ∃ k, mf.ops.val[k]? = some (.Label B) ∧
         st (n1 + n2 + 3) = (st (n1 + n2 + 2)).goto k) := by
   obtain ⟨n1, H1⟩ := pre_track S.pre
-  obtain ⟨n2, H2⟩ := post_track hla hnone S.rest hbE S.after
+  obtain ⟨n2, H2⟩ := post_track_hop hla hnone S.rest hbE S.after
   have hi0v : i0.val = pos0.val + 1 := by
     have := UScalar.add_equiv pos0 1#usize; rw [hi0] at this; simp at this; omega
   have hlab : mach_verify.segprod.label_at p l = ok pos0 := label_at_of_get hpos
