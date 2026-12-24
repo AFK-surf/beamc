@@ -810,7 +810,8 @@ theorem checkMach_roles {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     certcheck_mach.arena_facts_ok ar' = ok true ∧
     certcheck_mach.reg_leaves_ok ar' (alloc.vec.Vec.deref abi.reg_roles) = ok true ∧
     certcheck_mach.seg_writes_ok segs (alloc.vec.Vec.deref abi.reg_roles) = ok true ∧
-    certcheck_mach.contract_regs_ok cert (alloc.vec.Vec.deref abi.reg_roles) = ok true := by
+    certcheck_mach.contract_regs_ok cert (alloc.vec.Vec.deref abi.reg_roles) = ok true ∧
+    certcheck_mach.typed_ops_ok ar' f = ok true := by
   unfold certcheck_mach.path_check.check_mach at h
   obtain ⟨⟨code, ar1⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
   change (if (code != opt_verify.VALID) = true then _ else _) = _ at h
@@ -841,10 +842,14 @@ theorem checkMach_roles {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   cases b3
   · exact (rej (by simpa using h)).elim
   simp only [↓reduceIte] at h
+  obtain ⟨b4, hb4, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b4
+  · exact (rej (by simpa using h)).elim
+  simp only [↓reduceIte] at h
   obtain ⟨c1, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨-, e2⟩ := Prod.mk.inj (Result.ok_injective h)
   subst e2
-  exact ⟨hl, hb, hb1, hb2, hb3⟩
+  exact ⟨hl, hb, hb1, hb2, hb3, hb4⟩
 
 /-- **BAR-NC-KEEP, checker side**: an accepted `check_mach` gives the three register-role facts —
 every register read leaf of its final arena, every register a segment step writes and every
@@ -860,7 +865,7 @@ theorem checkMach_roles_sound {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       SegOk (alloc.vec.Vec.deref abi.reg_roles) seg) ∧
     (∀ (c : Nat) (ce : BeamcCore.Opt.certfmt.ContractExt), cert.contracts.val[c]? = some ce →
       ContractOk (alloc.vec.Vec.deref abi.reg_roles) ce) := by
-  obtain ⟨-, -, h1, h2, h3⟩ := checkMach_roles h
+  obtain ⟨-, -, h1, h2, h3, -⟩ := checkMach_roles h
   exact ⟨reg_leaves_ok_sound h1, seg_writes_ok_sound h2, contract_regs_ok_sound h3⟩
 
 /-! ## Bridges to BAR-NC-KEEP part C (`RegsIn`) and the assembly of `keepW` -/
