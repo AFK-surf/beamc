@@ -480,6 +480,58 @@ theorem call_bif_direct_loop_ok {p : mach_verify.segprod.Prod} {s : Std.I64} {n 
       exact ⟨by omega, hargs⟩
   · exact ⟨rfl, by simp, [ar], rfl, rfl, rfl, fun j hj => by simp at hj⟩
 
+/-- **The key's bound**: an accepted direct-BIF call loads a key below `2 ^ 32`, so the `U32` the producer looks up is
+the `U64` the machine reads (BIF-KEY). `const_before` is a function, so this `k` is `call_bif_direct_ok`'s. -/
+theorem call_bif_direct_key {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {atoms : Slice String} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize}
+    {s : Std.I64} {o : mach_verify.segprod.Op}
+    (h : mach_verify.segprod.call_bif_direct p mf atoms ar pos s = ok (.Ok o, ar')) :
+    ∃ a1 k, p.ri.args.val[1]? = some a1 ∧ mach_verify.segprod.const_before mf pos a1 = ok (some k) ∧
+      k.val < 2 ^ 32 := by
+  unfold mach_verify.segprod.call_bif_direct at h
+  obtain ⟨a1, ha1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ok1, hk, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases ok1 with
+  | none =>
+    have e := Result.ok_injective h
+    simp at e
+  | some k =>
+  try dsimp only at h
+  obtain ⟨top, htop, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · have e := Result.ok_injective h
+    simp at e
+  rename_i hle
+  refine ⟨a1, k, vidx_some ha1, hk, ?_⟩
+  have e1 : UScalar.cast .U64 core.num.U32.MAX = top := by
+    first | exact Result.ok_injective htop | (simp only [lift] at htop; exact Result.ok_injective htop)
+  have m1 : core.num.U32.MAX.val = 2 ^ 32 - 1 := by
+    unfold core.num.U32.MAX
+    rfl
+  have v1 : top.val = core.num.U32.MAX.val := by
+    rw [← e1]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  have hl' : ¬ top.val < k.val := by first | exact hle | simpa using hle
+  omega
+
+/-- **The atom table's bound**: `direct_bif_fun` answers only when every atom index is below `NONE` (BIF-KEY). -/
+theorem direct_bif_fun_atoms {atoms : Slice String} {key : Std.U32} {r : Std.U32 × Std.U32 × Std.U8}
+    (h : mach_verify.segprod.direct_bif_fun atoms key = ok (.Ok r)) :
+    atoms.val.length ≤ opt_verify.seg.NONE.val := by
+  unfold mach_verify.segprod.direct_bif_fun at h
+  try dsimp only at h
+  obtain ⟨top, htop, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · have e := Result.ok_injective h
+    simp at e
+  rename_i hle
+  have e1 : UScalar.cast .Usize opt_verify.seg.NONE = top := by
+    first | exact Result.ok_injective htop | (simp only [lift] at htop; exact Result.ok_injective htop)
+  have v1 : top.val = opt_verify.seg.NONE.val := by
+    rw [← e1]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  have hl' : ¬ top.val < (Slice.len atoms).val := by first | exact hle | simpa using hle
+  have : (Slice.len atoms).val = atoms.val.length := by simp [Slice.len]
+  omega
+
 /-- **T8 `call_bif_direct`**: the key is the constant loaded into `ri.args[1]` before the call
 (`const_before`), `direct_bif_fun` maps it to `(m, f, n)`, and the step is one
 `Barrier B_CALL_BIF [m, f] args` with `args` the `n` nodes read from argument registers
@@ -506,6 +558,10 @@ theorem call_bif_direct_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
     simp at e
   | some k =>
   try dsimp only at h
+  obtain ⟨top, htop, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · have e := Result.ok_injective h
+    simp at e
   obtain ⟨key, hkey, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h

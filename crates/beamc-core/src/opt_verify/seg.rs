@@ -431,9 +431,12 @@ fn reg_named(l: &Loc) -> bool {
     }
 }
 
+/// A memory write's address is a machine tree, and not `NONE` (`mach_tree_ok(NONE)` holds: an
+/// absent node; a write to address `NONE` names no location, E2-SEGSOUND-PREMISES (6) `MemAddrs`,
+/// lead 12-21 06:36).
 fn loc_tree_ok(ar: &Arena, l: &Loc) -> bool {
     match l {
-        Loc::Mem { addr, .. } => mach_tree_ok(ar, *addr),
+        Loc::Mem { addr, .. } => *addr != NONE && mach_tree_ok(ar, *addr),
         _ => true,
     }
 }
