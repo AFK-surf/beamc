@@ -453,8 +453,7 @@ theorem store_at_body {g : Nat} (F : FnFacts P g) (S : FnStat P abiReal sigs g) 
     have pr := BeamcProofs.CertCheck.Coh.wArena_prefix pre
     have wf0 : BeamcProofs.SsaSym.W.Arena.WF (wArena (P.W g).arF) := fun a n h =>
       fa.1 a n (BeamcProofs.CertCheck.AddSound.prefix_getElem? pr h)
-    exact SegWF.mono pr (BeamcProofs.CertCheck.SegCheckSound.segWF_of_check_segment wf0 (G.chk ci hs) hstp
-      (G.mem ci hs _ stp hstp))
+    exact SegWF.mono pr (BeamcProofs.CertCheck.SegCheckSound.segWF_of_check_segment wf0 (G.chk ci hs) hstp)
   obtain ⟨reg, gpr⟩ : BeamcProofs.CertCheck.MachTotal.OpReady (P.W g).mf.ops.val s.m (.Store r b off) :=
     StepClass.opReady_of_class (cs.run.cs.classes _ _ _ _ hfn hop') trivial
   obtain ⟨E, esp, ectx, zone⟩ := WalkStore.storeZone_of_walk cl hclop hstp o iz fz hr pre S.room hop' reg gpr

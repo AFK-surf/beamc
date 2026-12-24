@@ -395,10 +395,6 @@ structure MoveStat (P : WProg World) (g : Nat) : Prop where
   /-- `check_segment` accepts each segment in the producer's arena. -/
   chk : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length),
     opt_verify.seg.check_segment (P.W g).arF (P.X g).segs.val[ci.val] = ok true
-  /-- No write is at the address `NONE` (#2071, P4). -/
-  mem : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length) (j : Nat) stp,
-    (P.X g).segs.val[ci.val].steps.val[j]? = some stp →
-      BeamcProofs.CertCheck.SegCheckSound.MemAddrs (alloc.vec.Vec.deref stp.writes)
   /-- The walk's writes are fewer than `rebuild` counts (TERMCMP-COUNT-U32, P1). -/
   short : ∀ pi ci ar0 w0 i y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
     y.2.2.2.2 = true → y.2.1.mem.val.length < 4294967296
@@ -455,8 +451,7 @@ theorem moves_at_walk {g : Nat} (F : FnFacts P g) (S : FnStat P mabi sigs g) (G 
       have pr := BeamcProofs.CertCheck.Coh.wArena_prefix pre
       have wf0 : BeamcProofs.SsaSym.W.Arena.WF (wArena (P.W g).arF) := fun a n h =>
         fa.1 a n (BeamcProofs.CertCheck.AddSound.prefix_getElem? pr h)
-      exact SegWF.mono pr (BeamcProofs.CertCheck.SegCheckSound.segWF_of_check_segment wf0 (G.chk ci h) hstp
-        (G.mem ci h _ stp hstp)))
+      exact SegWF.mono pr (BeamcProofs.CertCheck.SegCheckSound.segWF_of_check_segment wf0 (G.chk ci h) hstp))
     (fun _ _ _ _ => G.short pi ci ar0 w0 i y psT lits hA hT hr) hops' step
     (fun cl hc dat hop E we => by
       exact
