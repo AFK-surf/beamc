@@ -5595,7 +5595,8 @@ mod path_check {
     }
 
     /// `check_program_cut`'s program header checks, all fail-closed: fewer than `CUT_MAX_FUNCS`
-    /// functions; each selected function has its source function's id, arity and number of results (`CUT_HEADER`);
+    /// functions; each selected function has its source function's id, arity and number of results, and no
+    /// `Switch` of more than `2^32 - 4` cases (`CUT_HEADER`);
     /// each export names a function of the program and has its entry block's parameter count as
     /// arity (`CUT_EXPORT_ARITY`). `(fi, code)` of the first refusal, `(0, VALID)` when all hold.
     pub fn cut_header(low: &crate::lower_rt::LowProgram, mach: &crate::mach::PhysMachProgram) -> (usize, u8) {
@@ -5641,9 +5642,34 @@ mod path_check {
     }
 
     /// The selected function `mf` has its source function `f`'s id, arity and number of results (CUT-NRETS:
-    /// `nrets` is what the producer's `sigs` gives a call of it as results, else only the machine's claim).
+    /// `nrets` is what the producer's `sigs` gives a call of it as results, else only the machine's claim),
+    /// and `f`'s terminators have arms a `u32` numbers (ARMS-U32).
     pub fn cut_header_fn_ok(f: &SsaFunction, mf: &crate::mach::PhysMachFunction) -> bool {
-        mf.id == f.id && mf.arity == f.arity && mf.nrets as usize == f.ret_types.len()
+        mf.id == f.id && mf.arity == f.arity && mf.nrets as usize == f.ret_types.len() && arms_fit(f)
+    }
+
+    /// ARMS-U32: `opt::ir::term_arms` numbers every arm of every block's terminator without overflow.
+    pub fn arms_fit(f: &SsaFunction) -> bool {
+        let mut b = 0;
+        let mut ok = true;
+        while b < f.blocks.len() && ok {
+            ok = term_arms_fit(&f.blocks[b].term);
+            b += 1;
+        }
+        ok
+    }
+
+    /// `arms_fit` of one terminator: only a `Switch` has more than two arms.
+    pub fn term_arms_fit(t: &crate::ssa::SsaTerm) -> bool {
+        match t {
+            crate::ssa::SsaTerm::Switch { cases, .. } => case_count_ok(cases.len() as u64),
+            _ => true,
+        }
+    }
+
+    /// The arm of case `k < n` is `ARM_CASE0 + k` in `u32`, so `n` is at most `2^32 - ARM_CASE0`.
+    pub fn case_count_ok(n: u64) -> bool {
+        n <= u32::MAX as u64 - 3
     }
 
     /// The number of parameters of `f`'s entry block (0 without blocks).
@@ -11108,6 +11134,17 @@ mod cut_tests {
     #[test]
     fn function_count_bound() {
         assert_eq!(CUT_MAX_FUNCS as u64, u32::MAX as u64 - 24);
+    }
+
+    /// ARMS-U32: a `Switch` may have as many cases as `ARM_CASE0 + k` numbers in `u32`, and not one more
+    /// (the bound is checked on its own: a `Switch` that large cannot be built here).
+    #[test]
+    fn switch_case_count_bound() {
+        let most = (1u64 << 32) - crate::opt::ir::ARM_CASE0 as u64;
+        assert!(path_check::case_count_ok(0));
+        assert!(path_check::case_count_ok(most));
+        assert!(!path_check::case_count_ok(most + 1));
+        assert!(!path_check::case_count_ok(u64::MAX));
     }
 
     /// The certificate's cut labels must be the producer's exactly and in order; the second
