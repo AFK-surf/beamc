@@ -942,6 +942,145 @@ pub fn lit_leaves_ok(ar: &Arena, lits: &[u32]) -> bool {
     ok
 }
 
+/// Lane codes of `typed_ops_ok`: the SSA type a value node's value has (0: a node with none).
+const LANE_NONE: u8 = 0;
+const LANE_TERM: u8 = 1;
+const LANE_I64: u8 = 2;
+const LANE_F64: u8 = 3;
+const LANE_BOOL: u8 = 4;
+const LANE_RAW: u8 = 5;
+
+fn type_lane(t: crate::ssa::ValType) -> u8 {
+    match t {
+        crate::ssa::ValType::Term => LANE_TERM,
+        crate::ssa::ValType::I64 => LANE_I64,
+        crate::ssa::ValType::F64 => LANE_F64,
+        crate::ssa::ValType::Bool => LANE_BOOL,
+        crate::ssa::ValType::RawHeapPtr => LANE_RAW,
+    }
+}
+
+/// The lanes of an operation code: its first operand, its second (`LANE_NONE`: it has none) and
+/// its result. `None`: no operation the source side gives a value (Lean `opSig`).
+fn op_lanes(o: u16) -> Option<(u8, u8, u8)> {
+    use crate::ssa_sym::ssa as sy;
+    if o >= sy::OP_TYPE_TEST && o < sy::OP_CMP {
+        Some((LANE_TERM, LANE_NONE, LANE_BOOL))
+    } else if o >= sy::OP_CMP && o < 300 {
+        Some((LANE_TERM, LANE_TERM, LANE_BOOL))
+    } else if o == sy::OP_ADD_TERM
+        || o == sy::OP_SUB_TERM
+        || o == sy::OP_MUL_TERM
+        || o == sy::OP_TUPLE_GET
+        || o == sy::OP_MAKE_TUPLE
+        || o == sy::OP_MAKE_CONS
+        || o == sy::OP_LIST
+    {
+        Some((LANE_TERM, LANE_TERM, LANE_TERM))
+    } else if o == sy::OP_ADD_I64
+        || o == sy::OP_SUB_I64
+        || o == sy::OP_MUL_I64
+        || o == sy::OP_ADD_I64_WRAP
+        || o == sy::OP_SUB_I64_WRAP
+        || o == sy::OP_MUL_I64_WRAP
+    {
+        Some((LANE_I64, LANE_I64, LANE_I64))
+    } else if o == sy::OP_EQ_I64 || o == sy::OP_LT_I64 {
+        Some((LANE_I64, LANE_I64, LANE_BOOL))
+    } else if o == sy::OP_CONS_HEAD || o == sy::OP_CONS_TAIL {
+        Some((LANE_TERM, LANE_NONE, LANE_TERM))
+    } else if o == sy::OP_TEST_ARITY || o == sy::OP_IS_TAGGED_TUPLE {
+        Some((LANE_TERM, LANE_TERM, LANE_BOOL))
+    } else if o == sy::OP_BOX_I64 {
+        Some((LANE_I64, LANE_NONE, LANE_TERM))
+    } else if o == sy::OP_UNBOX_I64 {
+        Some((LANE_TERM, LANE_NONE, LANE_I64))
+    } else if o == sy::OP_FLOAT_BOX {
+        Some((LANE_F64, LANE_NONE, LANE_TERM))
+    } else if o == sy::OP_FLOAT_UNBOX {
+        Some((LANE_TERM, LANE_NONE, LANE_F64))
+    } else if o == sy::OP_BOX_BOOL {
+        Some((LANE_BOOL, LANE_NONE, LANE_TERM))
+    } else {
+        None
+    }
+}
+
+/// The lane of node `x` (`LANE_NONE`: no node, or one that is no value; Lean `laneOf`).
+fn node_lane(ar: &Arena, f: &crate::ssa::SsaFunction, x: u32) -> u8 {
+    let i = x as usize;
+    if i >= ar.nodes.len() {
+        return LANE_NONE;
+    }
+    match ar.nodes[i] {
+        Node::Val(v) => {
+            let vi = v as usize;
+            if vi < f.val_types.len() {
+                type_lane(f.val_types[vi])
+            } else {
+                LANE_NONE
+            }
+        }
+        Node::Int(_) | Node::AtomC(_) | Node::NilC | Node::FloatC(_) | Node::LitC(_) => LANE_TERM,
+        Node::I64C(_) => LANE_I64,
+        Node::BoolC(_) => LANE_BOOL,
+        Node::F64C(_) => LANE_F64,
+        Node::Op(o, _, _) => match op_lanes(o) {
+            Some((_, _, r)) => r,
+            None => LANE_NONE,
+        },
+        _ => LANE_NONE,
+    }
+}
+
+/// Operation `o` on `x` and `y` (`NONE`: absent) has the operand lanes its code asks.
+fn op_fits(ar: &Arena, f: &crate::ssa::SsaFunction, o: u16, x: u32, y: u32) -> bool {
+    match op_lanes(o) {
+        Some((la, lb, _)) => {
+            if node_lane(ar, f, x) != la {
+                false
+            } else if y == NONE {
+                true
+            } else if lb == LANE_NONE {
+                false
+            } else {
+                node_lane(ar, f, y) == lb
+            }
+        }
+        None => false,
+    }
+}
+
+/// `Op(OP_MAKE_TUPLE, list, Int(n))` is read with its operands swapped, as in `kids_needed`.
+fn node_typed(ar: &Arena, f: &crate::ssa::SsaFunction, n: Node) -> bool {
+    match n {
+        Node::Op(o, a, b) => {
+            if o == crate::ssa_sym::ssa::OP_MAKE_TUPLE {
+                op_fits(ar, f, o, b, a)
+            } else {
+                op_fits(ar, f, o, a, b)
+            }
+        }
+        Node::Fails(o, a, b) => op_fits(ar, f, o, a, b),
+        _ => true,
+    }
+}
+
+/// Every operation node (`Op`, `Fails`) of the arena is of a known code, on operands of the lanes
+/// that code asks (SRC-TYPED, Lean `TypedOps`). The meaning of a value node, and so every word
+/// rule about one, is read at these lanes; an operation outside them has no value.
+pub fn typed_ops_ok(ar: &Arena, f: &crate::ssa::SsaFunction) -> bool {
+    let mut ok = true;
+    let mut i = 0usize;
+    while i < ar.nodes.len() {
+        if !node_typed(ar, f, ar.nodes[i]) {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
 /// Every register a segment step writes is of `roles` (BAR-NC-KEEP, with `reg_leaves_ok`): the
 /// walk's register file only ever holds role registers, the ones a barrier's clobbers and the
 /// runtime row account for.
@@ -2738,6 +2877,80 @@ mod tests {
         ar.intern(Node::Literal(6));
         assert!(!lit_leaves_ok(&ar, &[5]));
         assert!(lit_leaves_ok(&ar, &[6, 5]));
+    }
+
+    /// SRC-TYPED: an operation passes only with a known code and operands of its lanes.
+    #[test]
+    fn typed_ops_only_on_operands_of_their_lanes() {
+        use crate::ssa::ValType;
+        use crate::ssa_sym::ssa as sy;
+        let f = crate::ssa::SsaFunction {
+            id: crate::ssa::FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 0,
+            conv: crate::ssa::CallConv::Boxed,
+            param_types: Vec::new(),
+            ret_types: alloc::vec![ValType::Term],
+            blocks: Vec::new(),
+            val_types: alloc::vec![ValType::Term, ValType::I64, ValType::Bool, ValType::RawHeapPtr, ValType::F64],
+        };
+        // Nodes 0..=4 are the values above, 5 is a value past them, 6 a machine word, 7 `Int(1)`.
+        fn base() -> Arena {
+            let mut ar = Arena::new();
+            for v in 0..5 {
+                assert_eq!(ar.val(v), v);
+            }
+            assert_eq!(ar.val(9), 5);
+            assert_eq!(ar.imm(1), 6);
+            assert_eq!(ar.intern(Node::Int(1)), 7);
+            ar
+        }
+        let with = |n: Node| {
+            let mut ar = base();
+            ar.nodes.push(n);
+            typed_ops_ok(&ar, &f)
+        };
+        assert!(typed_ops_ok(&base(), &f));
+        for n in [
+            Node::Op(sy::OP_ADD_TERM, 0, 7),
+            Node::Fails(sy::OP_ADD_TERM, 0, 7),
+            Node::Op(sy::OP_LT_I64, 1, 1),
+            Node::Op(sy::OP_BOX_BOOL, 2, NONE),
+            Node::Op(sy::OP_FLOAT_BOX, 4, NONE),
+            Node::Op(sy::OP_TYPE_TEST + 3, 0, NONE),
+            Node::Op(sy::OP_CMP + 5, 0, 0),
+            Node::Op(sy::OP_MAKE_TUPLE, NONE, 7),
+            Node::Op(sy::OP_MAKE_TUPLE, 0, 7),
+        ] {
+            assert!(with(n), "{n:?}");
+        }
+        for n in [
+            Node::Op(sy::OP_ADD_TERM, 1, 0),
+            Node::Op(sy::OP_ADD_TERM, 0, 1),
+            Node::Fails(sy::OP_ADD_I64, 1, 0),
+            Node::Op(sy::OP_ADD_TERM, 5, 0),
+            Node::Op(sy::OP_ADD_TERM, 6, 0),
+            Node::Op(sy::OP_ADD_TERM, NONE, 0),
+            Node::Op(sy::OP_BOX_BOOL, 2, 2),
+            Node::Op(sy::OP_BOX_I64, 3, NONE),
+            Node::Op(sy::OP_MAKE_TUPLE, 1, 7),
+            Node::Op(sy::OP_MAKE_TUPLE, 0, NONE),
+            Node::Op(sy::OP_BS_START, 0, NONE),
+            Node::Op(0, 0, 0),
+            Node::Op(99, 0, 0),
+            Node::Op(300, 0, 0),
+        ] {
+            assert!(!with(n), "{n:?}");
+        }
+        // The result's lane is the operation's: a comparison is no term, a box is one.
+        let mut ar = base();
+        let c = ar.intern(Node::Op(sy::OP_CMP, 0, 0));
+        let b = ar.intern(Node::Op(sy::OP_BOX_BOOL, c, NONE));
+        ar.intern(Node::Op(sy::OP_CONS_HEAD, b, NONE));
+        assert!(typed_ops_ok(&ar, &f));
+        ar.intern(Node::Op(sy::OP_CONS_HEAD, c, NONE));
+        assert!(!typed_ops_ok(&ar, &f));
     }
 
     /// `arena_facts_ok`: a built arena passes; a kid at or above its node, two `Fresh` nodes
@@ -5188,10 +5401,12 @@ mod path_check {
             code
         } else if arena_facts_ok(ar) && reg_leaves_ok(ar, &abi.reg_roles) && seg_writes_ok(segs, &abi.reg_roles)
             && contract_regs_ok(cert, &abi.reg_roles)
+            && typed_ops_ok(ar, f)
         {
             // The arena facts the verdict relies on (LV, StartOb `faEnd`): kids below their
             // node, distinct `Fresh` keys, `len <= MAX_NODES`, every register read leaf of a
-            // register role (`reg_leaves_ok`), on the final arena, once (not in
+            // register role (`reg_leaves_ok`), every operation on operands of its lanes
+            // (`typed_ops_ok`), on the final arena, once (not in
             // `check_mach_listed`, which a producer calls per candidate on one growing arena).
             tgt_cover(segs, cert)
         } else {
