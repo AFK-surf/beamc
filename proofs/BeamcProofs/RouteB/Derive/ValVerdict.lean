@@ -331,12 +331,12 @@ theorem tagged_verdict {p : Int} (lt : ∀ n y, h.stable n = some y → n < 2 ^ 
     (yes : holds = true → w &&& 3#64 = 2#64 ∧
       (∀ y, h.stable (w - 2#64).toNat = some y →
         y.toNat = (BeamcProofs.SsaSym.unpackTag p).1 * 64) ∧
-      ∀ y, h.stable (w + (6#i64 : I64).bv).toNat = some y →
+      ∀ y, h.stable (w + Std.I64.bv 6#i64).toNat = some y →
         y.toNat = (BeamcProofs.SsaSym.unpackTag p).2 * 64 + 11)
     (no : holds = false → w &&& 3#64 ≠ 2#64 ∨
       (∀ y, h.stable (w - 2#64).toNat = some y →
         y.toNat ≠ (BeamcProofs.SsaSym.unpackTag p).1 * 64) ∨
-      ∀ y, h.stable (w + (6#i64 : I64).bv).toNat = some y →
+      ∀ y, h.stable (w + Std.I64.bv 6#i64).toNat = some y →
         y.toNat ≠ (BeamcProofs.SsaSym.unpackTag p).2 * 64 + 11)
     (hev : evalOpX names 11 va (some (.int p)) = some v) : v = .bool holds := by
   rw [show evalOpX names 11 va (some (.int p)) = BeamcProofs.SsaSym.ext11 va (some (.int p)) from rfl]
