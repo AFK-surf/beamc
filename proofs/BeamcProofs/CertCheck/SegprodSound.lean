@@ -1550,6 +1550,10 @@ theorem one_op_setCC {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
       dst ≠ p.ri.sp ∧ dst ≠ p.ri.ctx ∧ kind = .Float ∧
       ws.val = [{ loc := .Reg (UScalar.cast .U32 dst), val := c }] ∧ p' = p ∧ sp' = sp := by
   unfold mach_verify.segprod.one_op at h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · simp at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [BeamcProofs.CertCheck.Rebuild.in_flags_eq] at hn
   have en := (Result.ok_injective hn).symm
