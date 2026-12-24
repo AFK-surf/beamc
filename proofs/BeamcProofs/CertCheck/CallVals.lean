@@ -61,17 +61,17 @@ variable {World : Type} {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci :
   {σt : BeamcProofs.Sim.MachEv.State World} {y : BeamcProofs.RouteB.Checker.Walk.WState}
   {cl : Call W.mf W.sigs W.atoms} {func n : U32}
 
-/-- **At a call of a compiled function the machine is read as it is**, its stack pointer at the call's offset
-(`RetAt.endOp_at` at an op that ends the activation). -/
-theorem callOp_at (hpc : TgtPc X W pin ci σt y) (hc : W.C ci y.2.2.1.step.val = some cl)
-    (hop : cl.op = .CallFunc func n) (direct : func.val < 4294967040) :
+/-- **At a `CallFunc` other than the packed resolver's the machine is read as it is**, its stack pointer at the call's
+offset (`RetAt.endOp_at` at an op that ends the activation). -/
+theorem funcOp_at (hpc : TgtPc X W pin ci σt y) (hc : W.C ci y.2.2.1.step.val = some cl)
+    (hop : cl.op = .CallFunc func n) (np : mach_verify.segprod.THUNK_APPLY_MFA_PACKED ≠ ok func) :
     seen X W ci σt y = σt ∧ σt.m.regs cl.pB.ri.ctx.val = pin.ctx ∧
       σt.m.regs cl.pB.ri.sp.val = pin.sp + cl.sp.bv := by
   have nt : ¬ TailRes W cl := by
     rintro ⟨-, _, _, _, _, hf, h, -⟩
     rw [hop] at h
     cases h
-    exact packed_ne direct hf
+    exact np hf
   obtain ⟨-, -, c1, d, -, -, hc1, pos, hctx, hsp, -⟩ := hpc
   rw [hc] at hc1
   cases hc1
@@ -86,6 +86,13 @@ theorem callOp_at (hpc : TgtPc X W pin ci σt y) (hc : W.C ci y.2.2.1.step.val =
   rw [hc] at hc2
   cases hc2
   exact nt h
+
+/-- `funcOp_at` at a call of a compiled function. -/
+theorem callOp_at (hpc : TgtPc X W pin ci σt y) (hc : W.C ci y.2.2.1.step.val = some cl)
+    (hop : cl.op = .CallFunc func n) (direct : func.val < 4294967040) :
+    seen X W ci σt y = σt ∧ σt.m.regs cl.pB.ri.ctx.val = pin.ctx ∧
+      σt.m.regs cl.pB.ri.sp.val = pin.sp + cl.sp.bv :=
+  funcOp_at hpc hc hop (packed_ne direct)
 
 /-- **At a call of a compiled function the walk stops at that callee's barrier**, whose arguments are the producer's
 `arg_words`, one per parameter of the callee, resolved at the walk's state. -/

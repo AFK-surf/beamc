@@ -24,14 +24,14 @@ namespace BeamcProofs.RouteB.Checker.CallHomes
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
-open BeamcProofs.CertCheck.CallVals (callOp_at packed_ne)
+open BeamcProofs.CertCheck.CallVals (callOp_at funcOp_at packed_ne)
 open BeamcProofs.CertCheck.CsrHomesAt (HomesTab homesAt_of_tab)
 open BeamcProofs.CertCheck.CsrSiteMach (HomesAt homesAt_nosave)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.GcTgtWalk (step_tree_roots)
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.CertCheck.Walk (CohAtP Facts facts_back' frameStable_walkEnvS)
-open BeamcProofs.RouteB.Checker.CallClause (CallHere)
+open BeamcProofs.RouteB.Checker.CallClause (BarHere CallHere)
 open BeamcProofs.RouteB.Checker.Callee (FrameCert homeCsr)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.HeapMovesRun (MoveStat)
@@ -215,32 +215,38 @@ variable {P : WProg World} {mabi : MachEv.Abi} {sigs : Sigs} {g : Nat} {c k0 i :
   (H : CallHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args
     cl f n)
 
-include x86 S H in
-/-- **SP at a direct call**: the walk's offset is the call's. -/
-theorem call_sp : σt.m.regs Arch.x86.spReg = pin.sp + cl.sp.bv := by
+include x86 S in
+/-- **SP at a `CallFunc`** other than the packed resolver's: the walk's offset is the call's. -/
+theorem bar_sp (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm
+      args cl) (hop : cl.op = .CallFunc f n) (np : mach_verify.segprod.THUNK_APPLY_MFA_PACKED ≠ ok f) :
+    σt.m.regs Arch.x86.spReg = pin.sp + cl.sp.bv := by
   obtain ⟨_, _, _, -, -, -, -, -, -, hpc⟩ := H.body
-  obtain ⟨-, -, hsp⟩ := callOp_at hpc H.call H.isCall H.direct
+  obtain ⟨-, -, hsp⟩ := funcOp_at hpc H.call hop np
   rw [((S.table.inv ci H.hs).lp _ _ H.call).2.ri, S.ri.1] at hsp
   rw [x86] at hsp
   exact hsp
 
-include x86 S G fc frame H in
-/-- **At a direct call a function that saves a register is entered**, SP its frame below the entry SP. -/
-theorem call_up : P.prog.saved Arch.x86 g ≠ [] →
+include x86 S H in
+/-- `bar_sp` at a direct call. -/
+theorem call_sp : σt.m.regs Arch.x86.spReg = pin.sp + cl.sp.bv :=
+  bar_sp x86 S H.toBarHere H.isCall (packed_ne H.direct)
+
+include x86 S frame in
+/-- **At a `CallFunc` made inside the frame a function that saves a register is entered**, SP its frame below the entry
+SP. -/
+theorem bar_up (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm
+      args cl) (hop : cl.op = .CallFunc f n) (np : mach_verify.segprod.THUNK_APPLY_MFA_PACKED ≠ ok f)
+    (fr : cl.sp.val ≠ 0 ∨ P.prog.saved Arch.x86 g = []) : P.prog.saved Arch.x86 g ≠ [] →
     σt.entered = true ∧ pin.sp = σt.m.regs Arch.x86.spReg + BitVec.ofNat 64 (P.prog.frameSize g) := by
-  have hsp := call_sp x86 S H
+  have hsp := bar_sp x86 S H hop np
   obtain ⟨_, _, _, -, -, -, -, -, -, hpc⟩ := H.body
-  have I := S.table.inv ci H.hs
-  rw [x86] at fc
-  have sv0 : (P.W g).mf.frame_size = 0#u32 → P.prog.saved Arch.x86 g = [] := fun h =>
-    fc.noSave0 g (by rw [frame, h]; rfl)
   -- the walk's offset is the call's
   have hen : BeamcProofs.RouteB.E2.EnterInv (P.W g).mf.frame_size.val σt cl.sp.val := by
     have nt : ¬ TailRes (P.W g) cl := by
       rintro ⟨-, _, _, _, _, hp, h, -⟩
-      rw [H.isCall] at h
+      rw [hop] at h
       cases h
-      exact packed_ne H.direct hp
+      exact np hp
     obtain ⟨-, -, c1, d, -, -, hc1, pos, -, -, hen, -⟩ := hpc
     rw [H.call] at hc1
     cases hc1
@@ -252,14 +258,22 @@ theorem call_up : P.prog.saved Arch.x86 g ≠ [] →
     rw [hd]
     exact hen
   intro hs
-  obtain ⟨hd, he⟩ := hen.resolve_left
-    ((call_framed I (S.table.noErr ci H.hs) H.call H.isCall H.direct H.iter (G.chk ci H.hs) sv0).resolve_right hs)
+  obtain ⟨hd, he⟩ := hen.resolve_left (fr.resolve_right hs)
   refine ⟨he, ?_⟩
   have hdb : cl.sp.bv = -(BitVec.ofNat 64 (P.W g).mf.frame_size.val) := by
     have e : cl.sp.bv = BitVec.ofInt 64 cl.sp.val := (BitVec.ofInt_toInt).symm
     rw [e, hd, BitVec.ofInt_neg, BitVec.ofInt_natCast]
   rw [hsp, frame, hdb, BitVec.add_assoc, BitVec.add_comm (-_), BitVec.add_neg_eq_sub, BitVec.sub_self,
     BitVec.add_zero]
+
+include x86 S G fc frame H in
+/-- `bar_up` at a direct call. -/
+theorem call_up : P.prog.saved Arch.x86 g ≠ [] →
+    σt.entered = true ∧ pin.sp = σt.m.regs Arch.x86.spReg + BitVec.ofNat 64 (P.prog.frameSize g) := by
+  rw [x86] at fc
+  exact bar_up x86 S frame H.toBarHere H.isCall (packed_ne H.direct)
+    (call_framed (S.table.inv ci H.hs) (S.table.noErr ci H.hs) H.call H.isCall H.direct H.iter (G.chk ci H.hs)
+      fun h => fc.noSave0 g (by rw [frame, h]; rfl))
 
 /-- The save slots fit in the frame. -/
 theorem saved_fit {P : MachEv.Prog} (fc : FrameCert Arch.x86 P) (g : Nat) :

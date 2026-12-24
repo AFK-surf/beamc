@@ -92,13 +92,13 @@ def AtDirect (P : WProg World) (g : Nat) (σt : MachEv.State World) (q : Nat) (f
     cl.op = .CallFunc f n ∧ f.val < 4294967040 ∧
     Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 (σt.m.pc, d) cl.entry
 
-/-- **The walk at the direct call's barrier of an accepted run**, and the producer's call that made it. -/
-structure CallHere (P : WProg World) (g c k0 : Nat) (π : Nat → Nat) (i : Nat) (p : CPath) (eC : Nat → BitVec 64)
+/-- **The walk at a paired call's barrier of an accepted run**, and the producer's call `cl` that made it. -/
+structure BarHere (P : WProg World) (g c k0 : Nat) (π : Nat → Nat) (i : Nat) (p : CPath) (eC : Nat → BitVec 64)
     (pin : EntryPin) (σs : State World) (σt : MachEv.State World) (pi ci : Usize)
     (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64) (t : List (Nat × Nat)) (y : WState)
     (psT ps' : certcheck_mach.path_check.P) (lits : certcheck_word.Lits) (ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (st st2 : certcheck_mach.MState) (cur cur2 : certcheck_mach.Cursor) (step op : U32) (imm : alloc.vec.Vec U64)
-    (args : alloc.vec.Vec U32) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (f n : U32) : Prop where
+    (args : alloc.vec.Vec U32) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) : Prop where
   run : RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t
   path : InvPath (P.X g) c π i pi ci ar0 w0 t
   hpc : pi.val < (P.X g).cert.cut.paths.val.length
@@ -115,6 +115,15 @@ structure CallHere (P : WProg World) (g c k0 : Nat) (π : Nat → Nat) (i : Nat)
   noNew2 : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2)
   here : ∃ ch, t[i]? = some (y.2.2.1.step.val, ch)
   call : (P.W g).C ci y.2.2.1.step.val = some cl
+
+/-- **The walk at the direct call's barrier of an accepted run**, and the producer's call that made it. -/
+structure CallHere (P : WProg World) (g c k0 : Nat) (π : Nat → Nat) (i : Nat) (p : CPath) (eC : Nat → BitVec 64)
+    (pin : EntryPin) (σs : State World) (σt : MachEv.State World) (pi ci : Usize)
+    (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64) (t : List (Nat × Nat)) (y : WState)
+    (psT ps' : certcheck_mach.path_check.P) (lits : certcheck_word.Lits) (ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (st st2 : certcheck_mach.MState) (cur cur2 : certcheck_mach.Cursor) (step op : U32) (imm : alloc.vec.Vec U64)
+    (args : alloc.vec.Vec U32) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (f n : U32) : Prop extends
+    BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl where
   isCall : cl.op = .CallFunc f n
   direct : f.val < 4294967040
 
@@ -170,9 +179,9 @@ theorem call_here (R0 : Reads) (gcG : GcGrows) {g c k0 i : Nat} (F : FnFacts P g
     EmptyArrive.jcc_notBarrier (W := P.W g) I h ha hc _ _ _ _ hka
   have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) hte
   have nn := BeamcProofs.CertCheck.NoNewValue.event_noNew R0 hA ct (by omega) ht hxp hsg hi hte
-  exact ⟨pi, ci, ar0, w0, t, y, psT, ps', lits, ar, ar2, st, st2, cur, cur2, step, op, imm, args, cl, f, n, hr, ip,
+  exact ⟨pi, ci, ar0, w0, t, y, psT, ps', lits, ar, ar2, st, st2, cur, cur2, step, op, imm, args, cl, f, n, ⟨hr, ip,
     hxp, hsg, ht, hb, hi, hte,
-    BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2, nn.1, fa2, nn.2, ⟨ch, hn⟩, hc,
+    BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2, nn.1, fa2, nn.2, ⟨ch, hn⟩, hc⟩,
     hop, direct⟩
 
 /-- **At a call of a compiled function the machine is on the absorbed ops before it.** -/
