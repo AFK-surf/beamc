@@ -142,7 +142,7 @@ theorem trap_current {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : St
         have := BeamcProofs.CertCheck.SegprodTrace.call_opAt c hfn' hp
         rw [hop] at this
         exact (Option.some.inj this).symm
-      | goto ca hx' hr np lp rest =>
+      | goto ca hx' hr np lp nc rest =>
         exfalso
         have hp : σt.m.pc = ca.pos.val := congrArg Prod.fst (hx.trans hx'.symm)
         have := BeamcProofs.CertCheck.SegprodTrace.call_opAt ca hfn' hp
@@ -197,15 +197,15 @@ theorem no_trap_call (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
     {entryCsr : Nat → BitVec 64} {pin : EntryPin}
-    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
     {σs : State World} {σt : MachEv.State World}
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT) (fa : Facts y.1)
     (ends : ∀ hs : ci.val < X.segs.val.length, BeamcProofs.CertCheck.SegprodTrace.EndsInv (W.C ci)
       X.segs.val[ci.val].steps.val X.segs.val[ci.val].ends.val)
     (lk : X.LinkOk) (lf : X.LitFacts)
-    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es) :
+    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es) :
     ∀ cl, W.C ci y.2.2.1.step.val = some cl → cl.op ≠ .Trap := by
   intro cl hc hct
   have hpcT : TgtPc X W pin ci σt y := by
@@ -254,15 +254,15 @@ theorem no_trap_here (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
     {entryCsr : Nat → BitVec 64} {pin : EntryPin}
-    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
     {σs : State World} {σt : MachEv.State World}
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT) (fa : Facts y.1)
     (ends : ∀ hs : ci.val < X.segs.val.length, BeamcProofs.CertCheck.SegprodTrace.EndsInv (W.C ci)
       X.segs.val[ci.val].steps.val X.segs.val[ci.val].ends.val)
     (lk : X.LinkOk) (lf : X.LitFacts)
-    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es)
+    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
     (notEdge : ∀ c d, W.C ci y.2.2.1.step.val = some c → ¬ EdgeAt W c σt d y) :
     X.prog.opAt σt.func σt.m.pc ≠ some .Trap := by
   intro hop

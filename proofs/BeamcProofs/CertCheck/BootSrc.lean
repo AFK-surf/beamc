@@ -61,7 +61,7 @@ theorem boot_src {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt
     rw [hnone x (List.mem_of_getElem? hx)]
     exact BeamcProofs.SsaSym.Ext.none_val
   refine ⟨⟨fun v i hv ne => absurd (none v i hv) ne, fun v _ _ => bootEs_val v, hcr,
-    fun v i hv ne => absurd (none v i hv) ne⟩, ⟨?_, hlitT⟩, rfl, rfl⟩
+    fun v i hv ne => absurd (none v i hv) ne, fun v i hv ne => absurd (none v i hv) ne⟩, ⟨?_, hlitT⟩, rfl, rfl⟩
   intro n t x ht hx
   simp only [bootEs] at hx
   split at hx

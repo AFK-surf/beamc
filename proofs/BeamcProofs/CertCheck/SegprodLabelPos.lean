@@ -4,7 +4,7 @@ import BeamcProofs.CertCheck.SegprodAbsorbStep
 # The producer's label table at a jump (SEGPROD `LabelPosOK`, P4)
 
 Every call the walk records reads `produce`'s table, which meets `LP` (SegprodLinkWalk:
-`produce_label_lp`, carried by `Inv.lp` and `Absorb.goto`'s `lp`). With the function's labels
+`produce_label_lp`, carried by `Inv.lp` and `Absorb.goto`'s `ok`). With the function's labels
 below its label count (`LabelsBelow`: the certificate checker's `ProgOk.labels` check, `cert.rs`
 why 54), the table's entry for a label the function binds is that label's position
 (`labelPosOK_of_lp`), the premise of `absorb_jmp_step`.
@@ -36,7 +36,7 @@ theorem labelPosOK_of_lp {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
 
 variable {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
 
-variable (mf sigs atoms) in
+variable (mf sigs atoms) (p0 : mach_verify.segprod.Prod) in
 /-- **An absorption over `Label` / `Jmp` calls only** (`Absorb` without the folded `Jcc` and the
 `CallInd` it also crosses): the shape of a silent walk step's absorbed prefix (lead ruling 12-19
 20:40). -/
@@ -44,37 +44,49 @@ inductive AbsorbLJ : Pt → Pt → Prop
   | refl (x : Pt) : AbsorbLJ x x
   | goto (c : Call mf sigs atoms) {x y : Pt} {q : Usize} (hx : c.entry = x)
       (hr : c.r = .Ok (.Goto q)) (np : c.pA.steps.val.length = c.pB.steps.val.length)
-      (lp : LP mf c.pB.label_pos) (lj : (∃ l, c.op = .Label l) ∨ (∃ l, c.op = .Jmp l))
+      (ok : CallOk p0 c)
+      (nc : ∀ l, mf.ops.val[q.val]? = some (.Label l) → IsCut p0 l → y = (q.val, c.sp'))
+      (lj : (∃ l, c.op = .Label l) ∨ (∃ l, c.op = .Jmp l))
       (rest : AbsorbLJ (q.val, c.sp') y) : AbsorbLJ x y
 
-theorem AbsorbLJ.absorb {x y : Pt} (a : AbsorbLJ mf sigs atoms x y) : Absorb mf sigs atoms x y := by
+theorem AbsorbLJ.absorb {p0 : mach_verify.segprod.Prod} {x y : Pt}
+    (a : AbsorbLJ mf sigs atoms p0 x y) : Absorb mf sigs atoms p0 x y := by
   induction a with
   | refl x => exact .refl x
-  | goto c hx hr np lp _ _ ih => exact .goto c hx hr np lp ih
+  | goto c hx hr np ok nc _ _ ih => exact .goto c hx hr np ok nc ih
 
-/-- **A `Label` / `Jmp` absorption is silent** (`AbsorbS`): each call's machine step is
-`absorb_label_step` / `absorb_jmp_step`, the `Jmp`'s landing by `labelPosOK_of_lp` (labels below
-the label count, cert why 54) and the function's unique labels. -/
+/-- **An absorbed `Label` / `Jmp` call's machine side** (`GotoStep`): `absorb_label_step` / `absorb_jmp_step`, the
+`Jmp`'s landing by `labelPosOK_of_lp` (labels below the label count, cert why 54) and the function's unique labels. -/
+theorem gotoStep_of_lj {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch} {abi : BeamcProofs.Sim.MachEv.Abi}
+    {prog : BeamcProofs.Sim.MachEv.Prog} {tbl : BeamcProofs.Sim.MachEv.AbiTable W}
+    {runtime : BeamcProofs.Spec.Runtime W} {p0 : mach_verify.segprod.Prod} (c : Call mf sigs atoms) {q : Usize}
+    (hr : c.r = .Ok (.Goto q)) (ok : CallOk p0 c) (lj : (∃ l, c.op = .Label l) ∨ (∃ l, c.op = .Jmp l))
+    (below : LabelsBelow mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique mf.ops.val) :
+    GotoStep arch abi prog tbl runtime c q := by
+  have e := c.eq
+  rw [hr] at e
+  refine ⟨?_, fun s s' tr hfun hpc hs => ?_⟩
+  · rcases lj with ⟨l, hl⟩ | ⟨l, hl⟩
+    · rw [hl] at e; exact (BeamcProofs.RouteB.E2.one_op_label e).2.1
+    · rw [hl] at e; exact (BeamcProofs.RouteB.E2.one_op_jmp e).2.1
+  · have hop := call_opAt c hfun hpc
+    rcases lj with ⟨l, hl⟩ | ⟨l, hl⟩
+    · obtain ⟨h1, h2, -⟩ := absorb_label_step c hr hl hs hop hpc
+      exact ⟨h1, h2⟩
+    · obtain ⟨h1, h2, -⟩ := absorb_jmp_step c hr hl (labelPosOK_of_lp ok.pb.1 below l) uniq hfun hs hop
+      exact ⟨h1, h2⟩
+
+/-- **A `Label` / `Jmp` absorption is silent** (`AbsorbS`): each call's machine step is `gotoStep_of_lj`. -/
 theorem AbsorbLJ.silent {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch} {abi : BeamcProofs.Sim.MachEv.Abi}
     {prog : BeamcProofs.Sim.MachEv.Prog} {tbl : BeamcProofs.Sim.MachEv.AbiTable W}
-    {runtime : BeamcProofs.Spec.Runtime W} {x y : Pt} (a : AbsorbLJ mf sigs atoms x y)
+    {runtime : BeamcProofs.Spec.Runtime W} {p0 : mach_verify.segprod.Prod} {x y : Pt}
+    (a : AbsorbLJ mf sigs atoms p0 x y)
     (below : LabelsBelow mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique mf.ops.val) :
     ∃ n, AbsorbS arch abi prog tbl runtime mf sigs atoms x y n := by
   induction a with
   | refl x => exact ⟨0, .refl x⟩
-  | @goto c x y q hx hr np lp lj rest ih =>
+  | goto c hx hr np ok nc lj rest ih =>
     obtain ⟨n, h⟩ := ih
-    have e := c.eq
-    rw [hr] at e
-    refine ⟨n + 1, .goto c hx hr ⟨?_, fun s s' tr hfun hpc hs => ?_⟩ h⟩
-    · rcases lj with ⟨l, hl⟩ | ⟨l, hl⟩
-      · rw [hl] at e; exact (BeamcProofs.RouteB.E2.one_op_label e).2.1
-      · rw [hl] at e; exact (BeamcProofs.RouteB.E2.one_op_jmp e).2.1
-    · have hop := call_opAt c hfun hpc
-      rcases lj with ⟨l, hl⟩ | ⟨l, hl⟩
-      · obtain ⟨h1, h2, -⟩ := absorb_label_step c hr hl hs hop hpc
-        exact ⟨h1, h2⟩
-      · obtain ⟨h1, h2, -⟩ := absorb_jmp_step c hr hl (labelPosOK_of_lp lp below l) uniq hfun hs hop
-        exact ⟨h1, h2⟩
+    exact ⟨n + 1, .goto c hx hr (gotoStep_of_lj c hr ok lj below uniq) h⟩
 
 end BeamcProofs.CertCheck.SegprodTrace

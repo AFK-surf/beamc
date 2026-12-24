@@ -72,6 +72,23 @@ theorem tail_steps {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf
       cases hb
       exact kind_of_skel same.1 (fun _ _ _ h => by cases h)
 
+/-- **The walk goes from a tail resolver call's `Barrier` to its `Float`**: the call links its three steps in a row
+(`E2.one_op_applyMfaPacked_tail`), and the walk that ended there relinks none (`Inv.stay`). -/
+theorem tail_next {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf sigs atoms)}
+    (I : Inv mf sigs atoms p0 steps ar C) {c : Call mf sigs atoms} (hc : C c.pB.steps.val.length = some c)
+    (ht : TailCall c) {a : SymStep} (ha : steps[c.pB.steps.val.length]? = some a)
+    (hne : a.next ≠ opt_verify.seg.NONE) : a.next.val = c.pB.steps.val.length + 1 := by
+  obtain ⟨hr, func, k, hf, hop⟩ := ht
+  have heq := c.eq
+  rw [hr, hop] at heq
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    _, _, _, _, _, _, _, x, _, _, _, _, _,
+    _, _, _, _, _, _, _, _, _, _, hx, _, hlen, s0, _⟩ :=
+    BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail hf heq
+  have h := (I.stay _ a c ha hc (Or.inl (by omega)) (.inr hr) hne).2 (fun _ _ h => by rw [hr] at h; cases h) _ s0
+  rw [h]
+  exact hx
+
 /-- **A tail resolver call's `Barrier` step** (for SRC-RET, LV): the step at `n` is the resolver's
 barrier with the call's own operands and writes, so its operands are the target's `n` x registers
 (`xreg_words`) and its writes `call_clobbers [rets[0]]`, on the call's producer state with the

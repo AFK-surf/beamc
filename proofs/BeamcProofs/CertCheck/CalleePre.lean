@@ -33,8 +33,8 @@ variable {World : Type}
 def InWalk (t : BeamcProofs.Sim.MachEv.State World) : Prop :=
   ∃ (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat) (π : Nat → Nat)
     (i : Nat) (σs : BeamcProofs.Spec.FullMachine.State World)
-    (cm : Aeneas.Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
-    (ma : Aeneas.Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (cm : Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Aeneas.Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls), X.func = t.func ∧
     Inv X entryCsr pin cm ma pw W c π i σs t
 

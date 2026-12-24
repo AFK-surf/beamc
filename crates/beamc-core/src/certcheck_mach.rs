@@ -4972,6 +4972,30 @@ mod path_check {
         ok
     }
 
+    /// CUT-CONTRACT-NAMES: every location of a cut's contract means a source value `Val(u)` of `f`
+    /// or an entry word. A path that ends at the cut (`end_named`) and the entry (`entry_ok`) are
+    /// held to it already; here it holds of every contract, so a path that starts at a cut may
+    /// read it whichever way the run came there.
+    fn locs_named(f: &SsaFunction, k: &ContractExt) -> bool {
+        let n = f.val_types.len();
+        let mut ok = true;
+        let mut i = 0;
+        while i < k.mach_locs.len() && ok {
+            ok = mean_named(n, &k.mach_locs[i].1);
+            i += 1;
+        }
+        ok
+    }
+
+    /// The meaning is an entry word or a value below `n`.
+    fn mean_named(n: usize, mng: &LocMeaning) -> bool {
+        match mng {
+            LocMeaning::Val { e: ValExpr::Val(u), .. } => (*u as usize) < n,
+            LocMeaning::Val { .. } => false,
+            LocMeaning::EntryWord { .. } => true,
+        }
+    }
+
     /// Entry cut: parameter `i` sits in `abi.arg_locs[i]` as `Val(param i)`; every other entry
     /// location is the `EntryWord` of its own register (only `Reg(r)` holds `r`'s entry word at
     /// entry; a slot or another register does not), `r < 256` (its node is `Csr(r as u8)`).
@@ -5256,7 +5280,7 @@ mod path_check {
     }
 
     /// `check_program_cut`'s program header checks, all fail-closed: fewer than `CUT_MAX_FUNCS`
-    /// functions; each selected function has its source function's id and arity (`CUT_HEADER`);
+    /// functions; each selected function has its source function's id, arity and number of results (`CUT_HEADER`);
     /// each export names a function of the program and has its entry block's parameter count as
     /// arity (`CUT_EXPORT_ARITY`). `(fi, code)` of the first refusal, `(0, VALID)` when all hold.
     pub fn cut_header(low: &crate::lower_rt::LowProgram, mach: &crate::mach::PhysMachProgram) -> (usize, u8) {
@@ -5301,9 +5325,10 @@ mod path_check {
         }
     }
 
-    /// The selected function `mf` has its source function `f`'s id and arity.
+    /// The selected function `mf` has its source function `f`'s id, arity and number of results (CUT-NRETS:
+    /// `nrets` is what the producer's `sigs` gives a call of it as results, else only the machine's claim).
     pub fn cut_header_fn_ok(f: &SsaFunction, mf: &crate::mach::PhysMachFunction) -> bool {
-        mf.id == f.id && mf.arity == f.arity
+        mf.id == f.id && mf.arity == f.arity && mf.nrets as usize == f.ret_types.len()
     }
 
     /// The number of parameters of `f`'s entry block (0 without blocks).
@@ -5423,6 +5448,7 @@ mod path_check {
             } else if !check_segment(ar, &segs[i]) {
                 code = CC_STRUCTURE;
             } else if !locs_sorted(&cert.contracts[i])
+                || !locs_named(f, &cert.contracts[i])
                 || (c.cuts[i].1 == 0 && c.cuts[i].0 != 0 && !label0_ok(f, &cert.contracts[i]))
             {
                 code = CC_FORMAT;
@@ -5822,10 +5848,11 @@ mod path_check {
             q += 1;
         }
         let ek = &cert.contracts[ec as usize];
+        let mut held: Vec<(u32, u32)> = Vec::new();
         let mut code = VALID;
         let mut i = 0;
         while i < ek.mach_locs.len() && code == VALID {
-            code = end_loc(ar, f, &ps, &mut st, &ek.mach_locs[i], work);
+            code = end_loc(ar, f, &ps, &mut st, &ek.mach_locs[i], &mut held, work);
             i += 1;
         }
         code
@@ -6306,9 +6333,13 @@ mod path_check {
         n
     }
 
-    /// The end contract's location `e.0` holds the word of meaning `e.1` in the end state.
-    fn end_loc(ar: &mut Arena, f: &SsaFunction, ps: &P, st: &mut MState, e: &(MachLoc, LocMeaning), work: &mut u64) -> u8 {
+    /// The end contract's location `e.0` holds the word of meaning `e.1` in the end state, the
+    /// same word as every earlier location of that value (`held`, `one_word`).
+    fn end_loc(ar: &mut Arena, f: &SsaFunction, ps: &P, st: &mut MState, e: &(MachLoc, LocMeaning), held: &mut Vec<(u32, u32)>, work: &mut u64) -> u8 {
         let (l, mng) = e;
+        if !end_named(ps, mng) {
+            return CC_UNDEF;
+        }
         let want = want_word(ar, f, ps, mng, st.epoch, work);
         if want == NONE {
             return CC_UNDEF;
@@ -6320,7 +6351,71 @@ mod path_check {
                 None => NONE,
             },
         };
-        end_word_code(ar, got, want)
+        let code = end_word_code(ar, got, want);
+        if code == VALID {
+            one_word(held, mng, got)
+        } else {
+            code
+        }
+    }
+
+    /// CUT-NAMED-DEFINED: what an end contract may name: a value the source has defined here (bound
+    /// on this path, or named by the start contract, where it was defined), or an entry word. Any
+    /// other value is refused (fail closed): the constant row `src_val` would fall back to may lie
+    /// on no executed path, and the next path would start from a value the source does not hold.
+    /// A constant has its row and needs no location (`Const`).
+    fn end_named(ps: &P, mng: &LocMeaning) -> bool {
+        match mng {
+            LocMeaning::Val { e: ValExpr::Val(u), .. } => bound_or_readable(ps, *u as usize),
+            LocMeaning::Val { .. } => false,
+            LocMeaning::EntryWord { .. } => true,
+        }
+    }
+
+    /// `u` is bound on the path or readable from the start contract.
+    fn bound_or_readable(ps: &P, u: usize) -> bool {
+        if u >= ps.env.len() || u >= ps.readable.len() {
+            false
+        } else if ps.env[u] != NONE {
+            true
+        } else {
+            ps.readable[u]
+        }
+    }
+
+    /// CUT-ONE-WORD: the end contract may name one source value `Val(u)` at several locations
+    /// (a spill copy, a move), and the next path starts with the one node `Val(u)` at all of
+    /// them, so all of them must hold one word. `held` has the node of every value already
+    /// checked; another node for the same value is refused (fail closed). An `EntryWord` needs no
+    /// entry: what its node says fixes its word.
+    fn one_word(held: &mut Vec<(u32, u32)>, mng: &LocMeaning, got: u32) -> u8 {
+        match mng {
+            LocMeaning::Val { e: ValExpr::Val(u), .. } => {
+                let w = held_word(held, *u);
+                if w == NONE {
+                    held.push((*u, got));
+                    VALID
+                } else if w == got {
+                    VALID
+                } else {
+                    CC_END
+                }
+            }
+            _ => VALID,
+        }
+    }
+
+    /// The node `held` has for the value `u`, `NONE` without one.
+    fn held_word(held: &[(u32, u32)], u: u32) -> u32 {
+        let mut out = NONE;
+        let mut i = 0;
+        while i < held.len() && out == NONE {
+            if held[i].0 == u {
+                out = held[i].1;
+            }
+            i += 1;
+        }
+        out
     }
 
     /// A cut's contract location holding `got` where its meaning is `want`: equal, and (BIFCMP-
@@ -8528,6 +8623,33 @@ mod path_check {
             assert!(!label0_ok(&f, &k(alloc::vec![(MachLoc::Reg(2), val(0)), (MachLoc::Reg(3), val(7))])));
         }
 
+        /// CUT-CONTRACT-NAMES: a contract names only values of the function and entry words, at a cut
+        /// no path ends at too.
+        #[test]
+        fn a_contract_names_values_and_entry_words() {
+            let f = self_loop_fn(0, alloc::vec![1, 0]);
+            let n = f.val_types.len() as u32;
+            let named = |m: LocMeaning| locs_named(&f, &contract(alloc::vec![(MachLoc::Reg(2), val(0)), (MachLoc::Reg(3), m)]));
+            assert!(named(val(n - 1)));
+            assert!(named(LocMeaning::EntryWord { reg: 3 }));
+            assert!(!named(val(n)));
+            assert!(!named(LocMeaning::Val { lane: 0, e: ValExpr::Const(0) }));
+            assert!(!named(LocMeaning::Val { lane: 0, e: ValExpr::UnboxI64(0) }));
+            // Through `check_mach`: the contract of a cut that no path starts or ends at.
+            let run = |m: LocMeaning| {
+                let mut ar = Arena::new();
+                let segs = [self_loop_seg(&mut ar, true), self_loop_seg(&mut ar, true)];
+                let mut cert = self_loop_cert();
+                cert.cut.cuts.push((1, 0));
+                cert.cut.inv.push(CutInv { eqs: Vec::new(), facts: Vec::new() });
+                cert.cut_rank.push(0);
+                cert.contracts.push(contract(alloc::vec![(MachLoc::Reg(2), m)]));
+                check_mach_listed(&mut ar, &f, &any_facts(&f), &segs, &cert, &abi())
+            };
+            assert_eq!(run(LocMeaning::Val { lane: 0, e: ValExpr::Const(0) }), CC_FORMAT);
+            assert_eq!(run(val(0)), VALID);
+        }
+
         /// The self tail call's edge replaces the frame: a src path that walks on past it into
         /// block 0 again (carrying this activation's bindings) is refused.
         #[test]
@@ -9416,6 +9538,107 @@ mod path_check {
             assert!(!holds_term_cmp(&ar, r2));
             // Not an edge: a return of the comparison is not this rule's.
             assert!(resolve_end(&mut ar, &mut st, &SegEnd::Return { vals: alloc::vec![r1] }).is_some());
+        }
+
+        /// A path's src state in epoch 0, before any step.
+        fn start_p(env: Vec<u32>, readable: Vec<bool>) -> P {
+            P {
+                env,
+                readable,
+                lits: Lits::new(),
+                lit_at: Vec::new(),
+                lits_ep: Vec::new(),
+                bars: Vec::new(),
+                next_bar: 0,
+                next_pair: 0,
+                next_dec: 0,
+                step: 0,
+                epoch: 0,
+                bifs: Vec::new(),
+                mem: Vec::new(),
+                heap: NONE,
+                heap0: NONE,
+                room: 0,
+                bar_res: Vec::new(),
+                decided: Vec::new(),
+                term_res: Vec::new(),
+                gc_epochs: Vec::new(),
+                alive: Vec::new(),
+            }
+        }
+
+        /// `end_loc` asks both rules: a value already held as another node is `CC_END`
+        /// (CUT-ONE-WORD), a constant whose row the path did not run and the start contract does not
+        /// name is `CC_UNDEF` though its register holds the constant's word (CUT-NAMED-DEFINED).
+        #[test]
+        fn end_loc_asks_one_word_and_named_defined() {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::ConstAtom { dst: ValId(1), atom_id: 3 }],
+                term: SsaTerm::Return(alloc::vec![ValId(0)]),
+            };
+            let f = func(alloc::vec![b0], alloc::vec![ValType::Term, ValType::Term]);
+            let mut ar = Arena::new();
+            let mut work = 0u64;
+            let x = ar.val(0);
+            // `x` is alive at the path's start, as `start_alive` has every named value.
+            let mut ps = start_p(alloc::vec![NONE, NONE], alloc::vec![true, false]);
+            ps.alive.push((0, alloc::vec![x]));
+            let c = const_node(&mut ar, &f, 1);
+            assert!(c != NONE);
+            let mut st = MState::new();
+            reg_set(&mut st, 3, x);
+            reg_set(&mut st, 4, x);
+            let at = |r: u32, u: u32| (MachLoc::Reg(r), LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) });
+            let mut held: Vec<(u32, u32)> = Vec::new();
+            assert_eq!(end_loc(&mut ar, &f, &ps, &mut st, &at(3, 0), &mut held, &mut work), VALID);
+            assert_eq!(end_loc(&mut ar, &f, &ps, &mut st, &at(4, 0), &mut held, &mut work), VALID);
+            assert_eq!(held, alloc::vec![(0, x)]);
+            let mut other = alloc::vec![(0u32, c)];
+            assert_eq!(end_loc(&mut ar, &f, &ps, &mut st, &at(3, 0), &mut other, &mut work), CC_END);
+            // The register holds the word the end contract would want of `u1`, had its row run.
+            let mut ran = start_p(alloc::vec![NONE, c], alloc::vec![true, false]);
+            ran.alive.push((0, alloc::vec![x]));
+            let w = want_word(&mut ar, &f, &ran, &at(5, 1).1, 0, &mut work);
+            reg_set(&mut st, 5, w);
+            let mut held: Vec<(u32, u32)> = Vec::new();
+            assert_eq!(end_loc(&mut ar, &f, &ran, &mut st, &at(5, 1), &mut held, &mut work), VALID);
+            let mut held: Vec<(u32, u32)> = Vec::new();
+            assert_eq!(end_loc(&mut ar, &f, &ps, &mut st, &at(5, 1), &mut held, &mut work), CC_UNDEF);
+        }
+
+        /// CUT-ONE-WORD: two locations of one end contract that name the same value hold one node;
+        /// another node is refused, whatever lies between them. Other values and entry words are not
+        /// compared.
+        #[test]
+        fn one_value_has_one_word_at_a_cut() {
+            let val = |u: u32| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
+            let mut held: Vec<(u32, u32)> = Vec::new();
+            assert_eq!(one_word(&mut held, &val(4), 10), VALID);
+            assert_eq!(one_word(&mut held, &val(5), 11), VALID);
+            assert_eq!(one_word(&mut held, &val(4), 10), VALID);
+            assert_eq!(held, alloc::vec![(4, 10), (5, 11)]);
+            assert_eq!(one_word(&mut held, &val(4), 11), CC_END);
+            assert_eq!(one_word(&mut held, &val(5), 10), CC_END);
+            assert_eq!(one_word(&mut held, &LocMeaning::EntryWord { reg: 4 }, 13), VALID);
+            assert_eq!(held.len(), 2);
+        }
+
+        /// CUT-NAMED-DEFINED: an end contract names a value bound on the path or read from the start
+        /// contract, or an entry word; a value the path knows neither way and a constant's row are
+        /// refused.
+        #[test]
+        fn end_contract_names_defined_values() {
+            let val = |u: u32| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
+            let cst = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Const(0) };
+            let ps = start_p(alloc::vec![7, NONE, NONE], alloc::vec![false, true, false]);
+            assert!(end_named(&ps, &val(0)));
+            assert!(end_named(&ps, &val(1)));
+            assert!(!end_named(&ps, &val(2)));
+            assert!(!end_named(&ps, &val(3)));
+            assert!(!end_named(&ps, &cst));
+            assert!(end_named(&ps, &LocMeaning::EntryWord { reg: 3 }));
         }
 
         /// CUT-PAIR-STALE (lead 12-18 07:24, from Fable's read of #1792): a loop whose cut at
@@ -10491,7 +10714,7 @@ mod cut_tests {
     }
 
     /// The program header checks (`cut_header`, before any function is checked): a selected
-    /// function's id or arity other than its source's is `CUT_HEADER`; an export out of range or
+    /// function's id, arity or number of results other than its source's is `CUT_HEADER`; an export out of range or
     /// of an arity other than its function's entry parameter count is `CUT_EXPORT_ARITY`.
     #[test]
     fn program_header_is_the_lowered_programs() {
@@ -10508,6 +10731,10 @@ mod cut_tests {
 
         let mut mach = one_fn_mach();
         mach.functions[0].arity = 1;
+        assert_eq!(check_program_cut(&low, t, &mach, &[]), (0, CUT_HEADER));
+
+        let mut mach = one_fn_mach();
+        mach.functions[0].nrets = 2;
         assert_eq!(check_program_cut(&low, t, &mach, &[]), (0, CUT_HEADER));
 
         let mut bad_arity = one_fn_low(0);

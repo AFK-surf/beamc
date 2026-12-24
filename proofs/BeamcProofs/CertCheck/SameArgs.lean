@@ -213,7 +213,7 @@ theorem argRun_node {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.
     have bdA : (absArena arA).length < NONE := Nat.lt_of_le_of_lt preA.length_le bd
     have vne' : vn.val ≠ NONE := fun e => vne (UScalar.eq_of_val_eq (by rw [e, BeamcProofs.SsaSym.Ext.none_val]))
     obtain ⟨-, inA, den⟩ := src_val_sound hv novA bdA env0 dom vne'
-    obtain ⟨-, lane⟩ := src_val_lane hv novA bdA (fun w i hw hn => (env0.1 w i hw hn).1) env0.2.2.2
+    obtain ⟨-, lane⟩ := src_val_lane hv novA bdA (fun w i hw hn => (env0.1 w i hw hn).1) env0.2.2.2.1
       (fun ins' d n hr => dsafe ins' [] d _ (.inl (const_recipe hr []))) vne'
     exact ⟨vn.val, by rw [denote_prefix V preA vn.val inA, den], by rw [laneOf_prefix preA inA]; exact lane⟩
 
@@ -372,8 +372,19 @@ theorem anyNone_false {xs : Slice Std.U32} (h : certcheck_mach.any_none xs = ok 
       simp [Slice.len] at this
       exact fun hf j hj => inv hf j hj (by omega)
 
+theorem clone_u64_val {v w : alloc.vec.Vec Std.U64}
+    (h : alloc.vec.CloneVec.clone core.clone.CloneU64 v = ok w) : w.val = v.val := by
+  unfold alloc.vec.CloneVec.clone at h
+  obtain ⟨s, hs, h⟩ := (bind_eq_ok _ _ _).mp h
+  have sp := Slice.clone_spec (clone := core.clone.CloneU64.clone) (s := v.slice) (fun _ _ => rfl)
+  rw [hs] at sp
+  have e := (Aeneas.Std.WP.spec_ok _).mp sp
+  subst e
+  rw [← Result.ok_injective h]
+
 set_option maxHeartbeats 1000000 in
-/-- **The walk step that stops at a barrier** resolves the arguments of the barrier's own step; none is `NONE`. -/
+/-- **The walk step that stops at a barrier** has the barrier's own operation and immediates, and resolves the
+arguments of its step; none is `NONE`. -/
 theorem stop_args {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {ar ar' : Arena} {st st' : certcheck_mach.MState}
     {cur cur' : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {step op imm args} {stp : opt_verify.seg.SymStep}
     {op0 : Std.U32} {imm0 : alloc.vec.Vec Std.U64} {xs : alloc.vec.Vec Std.U32}
@@ -381,7 +392,8 @@ theorem stop_args {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {ar ar'
     (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
       ok (ControlFlow.cont (ar', st', cur', .Barrier step op imm args, false)))
     (hstp : s.steps.val[cur.step.val]? = some stp) (hk : stp.kind = .Barrier op0 imm0 xs ro) :
-    certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref xs) = ok (args, ar', st') ∧
+    (op = op0 ∧ imm.val = imm0.val) ∧
+      certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref xs) = ok (args, ar', st') ∧
       ∀ j (hj : j < args.val.length), args.val[j] ≠ ssa_sym.sym.NONE := by
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
@@ -421,13 +433,13 @@ theorem stop_args {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {ar ar'
   obtain ⟨b2, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, himm, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [ControlFlow.cont.injEq, Prod.mk.injEq, certcheck_mach.Ev.Barrier.injEq] at e
-  obtain ⟨rfl, rfl, -, ⟨-, -, -, rfl⟩, -⟩ := e
+  obtain ⟨rfl, rfl, -, ⟨-, rfl, rfl, rfl⟩, -⟩ := e
   have hbf' : b = false := by simpa using hbf
   subst hbf'
-  refine ⟨hr, fun j hj => ?_⟩
+  refine ⟨⟨rfl, clone_u64_val himm⟩, hr, fun j hj => ?_⟩
   have e : ∀ v : alloc.vec.Vec Std.U32, (alloc.vec.Vec.deref v).val = v.val := fun v => by simp [alloc.vec.Vec.deref]
   have hn := anyNone_false hb j (by rw [e]; exact hj)
   simpa only [e] using hn

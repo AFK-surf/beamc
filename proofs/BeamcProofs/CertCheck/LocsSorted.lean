@@ -42,12 +42,14 @@ theorem loop0_locsSorted {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   · rintro ⟨i, code⟩ ⟨i', code'⟩ hinv step
     dsimp only at step hinv ⊢
     unfold certcheck_mach.path_check.check_mach_listed_loop0.body at step
-    split at step
-    · split at step
-      · rename_i hlt hcode
+    -- `by_cases`, not `split`: `split`'s `simp` runs out of steps on this body
+    by_cases hlt : i < n
+    · rw [if_pos hlt] at step
+      by_cases hcode : code = opt_verify.VALID
+      · rw [if_pos hcode] at step
         have hiv : i.val < n.val := hlt
         peel_bind step as ⟨i1, i2⟩
-        peel_bind step
+        peel_bind step as i7
         peel_bind step as code1 with hc1
         peel_bind step as i5 with hi5
         ok_inj step
@@ -99,39 +101,50 @@ theorem loop0_locsSorted {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
             certcheck_mach.path_check.locs_sorted (cs.val[i.val]'(by omega)) = ok true := by
           intro hc
           subst hc
-          split at hc1
-          · exact absurd (Result.ok_injective hc1) nfmt
-          · split at hc1
-            · peel_bind hc1
+          by_cases hbig : i7 ≥ alloc.vec.Vec.len blocks
+          · rw [if_pos hbig] at hc1
+            exact absurd (Result.ok_injective hc1) nfmt
+          · rw [if_neg hbig] at hc1
+            by_cases hpos : i > 0#usize
+            · rw [if_pos hpos] at hc1
+              peel_bind hc1
               peel_bind hc1 as ⟨i6, x6⟩
               change (if i6 ≥ i1 then _ else _) = _ at hc1
-              split at hc1
-              · exact absurd (Result.ok_injective hc1) nfmt
-              · exact tail _ hc1
-            · exact tail _ hc1
+              by_cases hord : i6 ≥ i1
+              · rw [if_pos hord] at hc1
+                exact absurd (Result.ok_injective hc1) nfmt
+              · rw [if_neg hord] at hc1
+                exact tail _ hc1
+            · rw [if_neg hpos] at hc1
+              exact tail _ hc1
         by_cases hjk : j < i.val
         · exact hinv hcode j hjk hjl
         · have : j = i.val := by omega
           subst this
           exact hfi hv
-      · ok_inj step
-    · ok_inj step
+      · rw [if_neg hcode] at step
+        ok_inj step
+    · rw [if_neg hlt] at step
+      ok_inj step
   · rintro ⟨i, code⟩ y hinv step
     dsimp only at step hinv
     unfold certcheck_mach.path_check.check_mach_listed_loop0.body at step
-    split at step
-    · split at step
-      · peel_bind step as ⟨i1, i2⟩
+    by_cases hlt : i < n
+    · rw [if_pos hlt] at step
+      by_cases hcode : code = opt_verify.VALID
+      · rw [if_pos hcode] at step
+        peel_bind step as ⟨i1, i2⟩
         peel_bind step
         peel_bind step
         peel_bind step
         ok_inj step
-      · rename_i hlt hcode
+      · rw [if_neg hcode] at step
         ok_inj step
         subst step
         intro hv
         exact absurd hv hcode
-    · rename_i hge
+    · have hge := hlt
+      rw [if_neg hlt] at step
       ok_inj step
       subst step
       intro hv j hj

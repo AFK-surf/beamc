@@ -4,6 +4,7 @@ import BeamcProofs.CertCheck.SegprodLinkWalk
 import BeamcProofs.RouteB.E2.Unentered
 import BeamcProofs.CertCheck.PendPin
 import BeamcProofs.CertCheck.WalkSide
+import BeamcProofs.CertCheck.RegsIn
 import BeamcProofs.RouteB.Checker.EpochOk
 import BeamcProofs.RouteB.Checker.SrcSilent
 import BeamcProofs.RouteB.Checker.SideOf
@@ -52,12 +53,22 @@ def EndFacts (f : BeamcCore.Opt.ssa.SsaFunction) (S : Nat → Prop) (a : BeamcCo
     BeamcProofs.SsaSym.TypedOps f (absArena a) ∧ BeamcProofs.CertCheck.Walk.ValUniq a ∧
     BeamcProofs.RouteB.Cut.Wexpand.LitsIn S a
 
-/-- Certificate path `pi`, started at cut `ci`, is accepted from arena `ar0` and work `w0`, and the arena it ends
-in is well formed, in bounds and typed, with linked literals only (`EndFacts`). -/
+/-- **Certificate path `pi` starts at cut `ci`** (rule 4: `path_of_cut`, the cut `find_cut` gives for its block).
+`path` itself takes `ci` as given; `check_mach` runs it at this one only, so a path has one cut and its run's
+prophecies are of one walk (`RunProph.CutOfPath.unique`). -/
+def CutOfPath (X : CutCtx World) (pi ci : Std.Usize) : Prop :=
+  certcheck_mach.path_check.path_of_cut X.cert.cut pi ci = ok true ∧ ci.val < 2 ^ 32
+
+/-- Certificate path `pi`, started at its cut `ci`, is accepted from arena `ar0` and work `w0`, `ar0` grew out of the
+producer's arena (`X.arP`, in which the segments' nodes are: `check_mach` starts from it), and the arena it ends
+in is well formed, in bounds and typed, with linked literals only (`EndFacts`), every register it reads being a role
+(`reg_leaves_ok` on `check_mach`'s last arena). -/
 def Accepted (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (w0 : Std.U64) : Prop :=
   ∃ ar' w', certcheck_mach.path_check.path ar0 X.f X.segs X.cert pi ci X.bifs X.abi w0 =
-    ok (opt_verify.VALID, ar', w') ∧ EndFacts X.f X.linked ar'
+    ok (opt_verify.VALID, ar', w') ∧ EndFacts X.f X.linked ar' ∧ X.arP.nodes.val <+: ar0.nodes.val ∧
+    CutOfPath X pi ci ∧
+    BeamcProofs.CertCheck.RegsIn.LeavesIn (fun r => ∃ q ∈ (alloc.vec.Vec.deref X.abi.reg_roles).val, q.val = r) ar'
 
 /-- The path's arm trace (rule 3, `ArmsReach.ArmRun`): its step index and choice per step. -/
 def PathTrace (X : CutCtx World) (pi ci : Std.Usize) (tr : List (Nat × Nat)) : Prop :=
@@ -281,8 +292,9 @@ After a tail resolver's call (`TailAt`, LV / P4 12-22) the position is instead i
 (the walk at the call's `Float`) or its `TailJmpInd` (at its `End Return`): the machine past the
 window MACRO-FACTS makes one hop. Before the call the walk is at its `Barrier`, the call's first
 step (`SegprodTrace.Inv.ent`: another call's step links to no later one).
-After a `Jcc` to a cut, or past a cold stub whose `back` is one (the stub run or not), the walk still
-has the call's `End Edge` to take, with the machine at the cut's `Label` (`EdgeAt`). -/
+After a `Jcc` to a cut, or past a cold stub whose `back` is one (the stub run or not), the walk still has the call's
+`End Edge` to take, with the machine at the cut's `Label` (`EdgeAt`). A path that arrives at a cut `Label` ends there
+(`Stop`): only the path that starts at it goes over it, to its first call. -/
 def TgtPc (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
     (σt : BeamcProofs.Sim.MachEv.State World) (y : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
   σt.func = X.func ∧ ∃ (hs : ci.val < X.segs.val.length)
@@ -290,21 +302,26 @@ def TgtPc (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
     X.prog.funcs[X.func]? = some W.mf.ops.val ∧
     BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci) ∧
     W.C ci y.2.2.1.step.val = some c ∧
-    ((BeamcProofs.CertCheck.SegprodTrace.Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry ∧
-        (TailRes W c → y.2.2.1.step.val = c.pB.steps.val.length)) ∨
+    ((BeamcProofs.CertCheck.SegprodTrace.Absorb W.mf W.sigs W.atoms W.p0 (σt.m.pc, d) c.entry ∧
+        (TailRes W c → y.2.2.1.step.val = c.pB.steps.val.length) ∧
+        -- at a cut `Label` the walk is at its call, unless it is still in its first call (a `Jcc`'s cut edge is
+        -- `EdgeAt`'s alone: the machine is past the branch there)
+        (BeamcProofs.CertCheck.SegprodTrace.Stop W.mf W.p0 (σt.m.pc, d) c.entry ∨
+          (W.C ci 0 = some c ∧ ¬ EdgeStep W c y.2.2.1.step.val))) ∨
       TailAt W c σt d y ∨ EdgeAt W c σt d y) ∧
     σt.m.regs c.pB.ri.ctx.val = pin.ctx ∧ σt.m.regs c.pB.ri.sp.val = pin.sp + d.bv ∧
     BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val σt d.val ∧
     (BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val ∨ EndOp c.op ∨
       TailAt W c σt d y)
 
-/-- **The source has returned `v`** from the checked function by a tail BIF: into its caller's frame, or, in the
-run's outermost function, it is still at the row whose step ends the run with `v` (that step's events are
-owed to the target's return, as at a raise: `CutWhole.preOf`). `σ0` is not tied to this activation here: that the
-caller is the one the target returns to is the whole program's stack relation (WHOLE-STACK). -/
+/-- **The source's next step returns `v`** from the checked function by a tail BIF: the source waits at its
+`TailCallBif` row, whose step pops the frame to the caller with `v`, or, in the run's outermost function, ends the
+run with `v`. That step is owed until the target's own `Return` (its events are owed too: `CutWhole.oweW`), so the
+two stacks have the same height while the target runs its frame exit. `σ0` is the source with the BIF's effects. -/
 def SrcGone (X : CutCtx World) (σs : State World) (v : FullVal) : Prop :=
-  (∃ σ0 : State World, returnValue σ0 v = .next [] σs) ∨
-    ∃ evs, FullSsa.step X.runtime X.code σs = .done evs (.returned v)
+  (∃ evs, ∃ σ0 σ' : State World, FullSsa.step X.runtime X.code σs = .next evs σ' ∧ σ0.stack = σs.stack ∧
+      returnValue σ0 v = .next [] σ') ∨
+    σs.stack = [] ∧ ∃ evs, FullSsa.step X.runtime X.code σs = .done (evs ++ [.evReturn v]) (.returned v)
 
 /-- **The word a tail BIF returned**: node `r` is pinned to a word that represents `v` in the machine's heap
 view. -/
@@ -312,13 +329,19 @@ def LeftWord (hv : BeamcProofs.Sim.HeapView) (npin : Nat → Option (BitVec 64))
     Prop :=
   ∃ w, npin r.val = some w ∧ BeamcProofs.Sim.LaneRepr hv .Term w v
 
-/-- **The src side after a barrier paired with a `TailCallBif`** (SRC-TAIL-LEFT): the walk is at its exit
-`Return r`, every barrier pair consumed, and the source has returned `r`'s value `v`; the target still has its
-frame exit and return to run. A tail call's result has no SSA value, so `r` is a `Fresh` node, without a
-meaning in `Es` (`SrcFreshNone`); that its word represents `v` is `rv` (`LeftWord`), known while the epoch
-`eo` that the barrier opened lasts (a later collection may move the value; `r` is not alive after it, so the
-checker no longer accepts it). -/
-def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi : Std.Usize)
+/-- Node `r` is in the alive table of epoch `ep` (WORD-ALIVE): only then does a word rule read it. -/
+def AliveNode (ps : certcheck_mach.path_check.P) (ep : Nat) (r : Std.U32) : Prop :=
+  ∃ (e : Std.U32) (alv : alloc.vec.Vec Std.U32), e.val = ep ∧
+    certcheck_mach.path_check.alive_at ps e = ok alv ∧ r ∈ alv.val
+
+/-- **The src side after a barrier paired with a `TailCallBif`** (SRC-TAIL-LEFT): the walk is at its exit `Return r`
+(the accepted src walk's own end: `src_walk`'s answer and arena), every barrier pair consumed, and the source waits at
+that `TailCallBif`, whose step returns `r`'s value `v` (`SrcGone`); the target still has its frame exit and return to
+run. A tail call's result has no SSA value, so `r` is a `Fresh` node, without a meaning in `Es` (`SrcFreshNone`); that
+its word represents `v` is `rv` (`LeftWord`), known while `r` is alive: a barrier that does not collect keeps it, and
+after a collection (which may move the value) no `Fresh` node is alive (`gc_fresh_dead`), so the checker no longer
+accepts it. -/
+def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
     (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64)
     (psT : certcheck_mach.path_check.P)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (pw : BeamcProofs.CertCheck.PendPin.Rets)
@@ -327,7 +350,9 @@ def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi : Std.Usize)
     (arZ arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psZ psS : certcheck_mach.path_check.P) (arm : Std.U32)
     (w w' : Std.U64) (rs : alloc.vec.Vec Std.U32) (r : Std.U32) (Es : Env) (v : FullVal),
     X.f.blocks.val[bu.val]? = some sb ∧
-    SrcSync X pi (cutBlock X c) arS0 psS0 wS0 bu.val sb.instrs.val.length arZ psZ ∧
+    (SrcSync X pi (cutBlock X c) arS0 psS0 wS0 bu.val sb.instrs.val.length arZ psZ ∧
+      (∃ m fn args, sb.term = .TailCallBif m fn args) ∧
+      ∀ hpc : pi.val < X.cert.cut.paths.val.length, X.cert.cut.paths.val[pi.val].f_blocks.val ≠ []) ∧
     certcheck_mach.path_check.src_term arZ X.f X.cert.paths.val[pi.val] psZ bu arm w =
       ok (.Exit (.Return rs), arS, psS, w') ∧ rs.val = [r] ∧
     psS.next_pair.val = psT.bars.val.length ∧ psS.next_pair.val = psS.bars.val.length ∧
@@ -335,20 +360,22 @@ def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi : Std.Usize)
     BeamcProofs.RouteB.Cut.Word.ArOK arS ∧ arS0.nodes.val <+: arS.nodes.val ∧
     BeamcProofs.SsaSym.Ext.Log psS = BeamcProofs.SsaSym.Ext.Log psS0 ∧
     BeamcProofs.SsaSym.TypedOps X.f (absArena arS) ∧
-    (∃ k, arS.nodes.val[r.val]? = some (.Fresh k)) ∧ (∃ eo, eo ≤ ep ∧ (ep = eo → rv r v)) ∧ SrcGone X σs v ∧
+    (∃ k, arS.nodes.val[r.val]? = some (.Fresh k)) ∧ (AliveNode psT ep r → rv r v) ∧ SrcGone X σs v ∧
     EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ (ValLinkV arS arS vn Es ∧ VnIn arS vn) ∧
     BeamcProofs.CertCheck.PendPin.PendVal pw arS psT vn Es ∧
     BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
-    BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs
+    BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧ X.SrcNames Es ∧
+    ∀ (hpc : pi.val < X.cert.cut.paths.val.length) fo arE psE wE,
+      certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]
+        psS0 wS0 = ok (fo, arE, psE, wE) → fo = .Exit (.Return rs) ∧ arE = arS
 
-/-- **The src side of `Inv`** for path `pi`'s run from `(ar0, w0)` whose tgt walk recorded the barrier
-pairs of `psT`, the tgt valuation `Ew`: the src walk is at the row boundary after those pairs, its
-environment denotes `σs`'s registers, and the value nodes' tgt meanings are their src denotations
-(`ValLink` over the src arena, which extends every tgt arena of the run). The pending paired results
-already mean the values their calls return (`PendVal`), so `Es` and `vn` stay the same along the path.
-`ep` is the tgt walk's
-epoch (after a tail BIF the source has left the function, `SrcLeft`): every epoch before it that a recorded literal is of has a valuation at which the epoch's literals
-are true (`EpsOk`, the part of `Ok` the run has completed; the current epoch's is `CohAtW`). -/
+/-- **The src side of `Inv`** for path `pi`'s run from `(ar0, w0)` whose tgt walk recorded the barrier pairs of `psT`,
+the tgt valuation `Ew`: the src walk is at the row boundary after those pairs, its environment denotes `σs`'s
+registers, and the value nodes' tgt meanings are their src denotations (`ValLink` over the src arena, which extends
+every tgt arena of the run). The pending paired results already mean the values their calls return (`PendVal`), so
+`Es` and `vn` stay the same along the path. `ep` is the tgt walk's epoch (after a tail BIF the source waits to leave
+the function, `SrcLeft`): every epoch before it that a recorded literal is of has a valuation at which the epoch's
+literals are true (`EpsOk`, the part of `Ok` the run has completed; the current epoch's is `CohAtW`). -/
 abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
     (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64) (psT : certcheck_mach.path_check.P)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (pw : BeamcProofs.CertCheck.PendPin.Rets)
@@ -359,13 +386,13 @@ abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usi
       psS.next_pair.val = psT.bars.val.length ∧
       σs.currentModule = X.m ∧ σs.frame.point.pc = blockPc X.f X.base b + k ∧
       BeamcProofs.SsaSym.Ext.EnvDenote (absArena arS) Es X.f X.entry psS σs.frame.regs (b, k) ∧
-      EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
+      EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
       (ValLinkV arS arS vn Es ∧ VnIn arS vn) ∧
       BeamcProofs.CertCheck.PendPin.PendVal pw arS psT vn Es ∧
       BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs) ∨
-    SrcLeft X c σs pi arS0 psS0 wS0 psT vn pw ep rv
+    SrcLeft X c σs pi ci arS0 psS0 wS0 psT vn pw ep rv
 
 /-- `SrcPart` for a weaker reading of the left result's word. -/
 theorem SrcPart.mono_rv {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : Std.Usize}
@@ -378,7 +405,7 @@ theorem SrcPart.mono_rv {X : CutCtx World} {c : Nat} {σs : State World} {pi ci 
     g5, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩
   · exact .inl h
   · exact .inr ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, v, g1, g2, g3, g4, g5, g6, g7, g8, g9,
-      g10, g11, g12, g13.imp fun _ h => ⟨h.1, fun e => le r v (h.2 e)⟩, g14⟩
+      g10, g11, g12, fun a => le r v (g13 a), g14⟩
 
 /-- **What the walk knows of its epoch's heap view** `v` at the state `(ar, st)` (ZONE-ALLOC (2), BRANCH-FACTS):
 the heap zone has every word `v` reads, so every word of an object a term named when the epoch opened
@@ -421,18 +448,25 @@ abbrev CutEnvV (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
     (psT : certcheck_mach.path_check.P) : WEnv → Prop :=
   CutEnv X entryCsr pin ma (ViewFacts X.f Zn npin y.1 y.2.1) y psT
 
+/-- **The memory prophecy is right at the walk's slot** (SLOT-MEM-SAME, CMPMEM-PROPHECY): `cm`'s entry at the epoch and
+the number of writes of `st` is the machine's memory. -/
+def SlotMem (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (st : certcheck_mach.MState)
+    (σt : BeamcProofs.Sim.MachEv.State World) : Prop :=
+  cm st.epoch.val st.mem.val.length = some σt.m.mem
+
 /-- **`Inv`'s conclusion at one walk state** `y` (record `psT`) of path `pi`, with the literals the
 record holds (`psT.lits`: those the branches taken so far gave, less the ones a collection dropped; the
 start contract's own are empty on an accepted certificate, `check_mach_listed` refuses facts):
-P1's `CohAtP` at `CutEnv` (the full `CohAt` of #1806 at the activation's frame and the run's constants `X.syms`, with the run's prophecies `cm pi` / `ma pi` of path `pi`
-as parameters, lead ruling (b) 12-19 14:03; the value meaning `vn` and the node pins `npin` per
-hop), the pending paired results pinned to the run's prophecy words `(pw pi ar0 w0).word` (`PendPinned`,
+P1's `CohAtP` at `CutEnv` (the full `CohAt` of #1806 at the activation's frame and the run's constants `X.syms`, with
+the run's prophecies `cm pi ar0 w0` / `ma pi ar0 w0` of path `pi` from the start arena `ar0`, as parameters, lead ruling
+(b) 12-19 14:03; the value meaning `vn` and the node pins `npin` per hop), the pending paired results pinned to the run's prophecy words `(pw pi ar0 w0).word` (`PendPinned`,
 BAR-RES-REPR, LV / P1), no state node or literal reaching a pending result (`PendFree`, LV; P1's
 `PendOK` at a collection) and none alive (`AliveIn`), the zones the machine's (`ZonesIn`) and the pinned `ctx` word its `ctx`
-address, the src side reading the same `vn`, whose lane tags are the values' own (`VnLane`, P1), and the machine position (`TgtPc`, last). -/
+address, the src side reading the same `vn`, whose lane tags are the values' own (`VnLane`, P1), the prophecy `cm` right
+at the state's own slot (`SlotMem`), and the machine position (`TgtPc`, last). -/
 abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
-    (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
-    (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls)
     (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) (pi ci : Std.Usize)
     (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
@@ -440,11 +474,12 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
   ∃ (Zn : BeamcProofs.CertCheck.Region.Zones)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (npin : Nat → Option (BitVec 64)),
-    BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr pin (ma pi) Zn npin y psT) Zn (Reads.ofState (seen X W ci σt y).m)
-      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi) vn npin psT.lits
+    BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn npin y psT) Zn
+        (Reads.ofState (seen X W ci σt y).m)
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi ar0 w0) (ma pi ar0 w0) vn npin psT.lits
       (y.1, y.2.1) ∧
     BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn ∧
-    (pin.ctx = σt.proc.ctxAddr ∧ BeamcProofs.CertCheck.VnLane.VnLane vn) ∧
+    (pin.ctx = σt.proc.ctxAddr ∧ BeamcProofs.CertCheck.VnLane.VnLane vn ∧ SlotMem (cm pi ar0 w0) y.2.1 σt) ∧
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin ∧
     (BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) ∧
       BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch) ∧
@@ -462,8 +497,8 @@ abbrev InvPath (X : CutCtx World) (c : Nat) (π : Nat → Nat) (i : Nat) (pi ci 
 (no value has two leaves) are antecedents: `arena_facts_ok` checks them on the final arena of one
 `check_mach` run, so they hold of that run's arenas (`ValUniq.of_prefix`), not of every start arena `ar0`. -/
 def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
-    (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
-    (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls) (c : Nat) (π : Nat → Nat) (i : Nat)
     (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) : Prop :=
   ∀ pi ci ar0 w0 tr, ci.val = c → Accepted X pi ci ar0 w0 → PathTrace X pi ci tr →

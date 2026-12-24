@@ -71,6 +71,61 @@ theorem base_off_prefix {ar ar' : Arena} (pre : ar.nodes.val <+: ar'.nodes.val) 
     exact h
   | _ => exact h
 
+/-- A node is its own `base_off` base only at offset 0: an `Add` / `Sub` node's operand comes before
+it (`Arena.WF`). -/
+theorem base_off_self {ar : Arena} (wf : BeamcProofs.SsaSym.W.Arena.WF (wArena ar)) {x : Std.U32}
+    {k : Std.I64} (h : certcheck_mach.base_off ar x = ok (x, k)) : k.val = 0 := by
+  unfold certcheck_mach.base_off at h
+  obtain ⟨n, hn, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have hw : (wArena ar)[x.val]? = some (ofExtractedLeaf n) := by
+    simp [wArena, BeamcProofs.CertCheck.MemReadSem.get_ok hn]
+  have key : ∀ {a : Std.U32} {i j : Std.I64}, Result.ok (a, i) = Result.ok (x, j) → a = x ∧ i = j :=
+    fun e => by have e := Result.ok_injective e; simpa using e
+  have w := wf _ _ hw
+  cases n with
+  | Add b k' =>
+    dsimp only at h
+    obtain ⟨n1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have hb : b.val < x.val := w.1
+    cases n1 with
+    | Imm c =>
+      dsimp only at h
+      obtain ⟨i, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨rfl, -⟩ := key h; omega
+    | _ => obtain ⟨-, rfl⟩ := key h; rfl
+  | Sub b k' =>
+    dsimp only at h
+    obtain ⟨n1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have hb : b.val < x.val := w.1
+    cases n1 with
+    | Imm c =>
+      dsimp only at h
+      obtain ⟨i, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨rfl, -⟩ := key h; omega
+    | _ => obtain ⟨-, rfl⟩ := key h; rfl
+  | _ => obtain ⟨-, rfl⟩ := key h; rfl
+
+/-- `heap_now` answers a node the heap register holds. -/
+theorem regHolds_heapNow {st : MState} {cur : Std.U32} (h : certcheck_mach.heap_now st = ok cur)
+    (hc : cur ≠ ssa_sym.sym.NONE) : RegHolds st st.heap_reg.val cur.val := by
+  unfold certcheck_mach.heap_now at h
+  split at h
+  · exact absurd (Result.ok_injective h).symm hc
+  dsimp only at h
+  obtain ⟨i, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  split at h
+  · obtain ⟨⟨i2, i3⟩, hx, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨hi, he⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
+    change (if i2 = st.heap_reg then Result.ok i3 else Result.ok ssa_sym.sym.NONE) = _ at h
+    split at h
+    · rename_i h2
+      have h3 : i3 = cur := Result.ok_injective h
+      refine ⟨(i2, i3), ?_, by rw [h2], by rw [h3]⟩
+      rw [he]; exact List.getElem_mem hi
+    · exact absurd (Result.ok_injective h).symm hc
+  · exact absurd (Result.ok_injective h).symm hc
+
 /-- In a sorted register table a register holds one node. -/
 theorem regHolds_unique {st : MState} (hs : Sorted st.regs.val) {r x y : Nat}
     (h1 : RegHolds st r x) (h2 : RegHolds st r y) : x = y := by
@@ -87,14 +142,15 @@ theorem regHolds_unique {st : MState} (hs : Sorted st.regs.val) {r x y : Nat}
 
 /-- **The heap register lies at or above the allocation base** (and `room` is a `u32`): while the
 epoch has an allocation base and the checker a heap register, the heap register is held, and each
-node it holds is `heap0` or at offset `0 ≤ k ≤ room` from `heap0`. -/
+node it holds is `heap0` or at an offset `0 ≤ k ≤ room`, a multiple of 8 (HEAP-BUMP-8), from
+`heap0`. -/
 def HeapRegFrom (ar : Arena) (st : MState) : Prop :=
   0 ≤ st.room.val ∧ st.room.val ≤ 4294967295 ∧
   (st.heap0 ≠ ssa_sym.sym.NONE → st.room > 0#i64 → st.heap_reg ≠ ssa_sym.sym.NONE →
     (∃ y, RegHolds st st.heap_reg.val y) ∧
     ∀ x : Std.U32, RegHolds st st.heap_reg.val x.val →
       x = st.heap0 ∨ ∃ k : Std.I64, certcheck_mach.base_off ar x = ok (st.heap0, k) ∧
-        0 ≤ k.val ∧ k.val ≤ st.room.val)
+        0 ≤ k.val ∧ k.val ≤ st.room.val ∧ k.val % 8 = 0)
 
 /-- **`room` is a `u32`** (R3's `alloc_word`: `rel.saturating_add(size)` does not saturate). -/
 theorem room_le_of_heapRegFrom {ar : Arena} {st : MState} (h : HeapRegFrom ar st) :
@@ -123,9 +179,9 @@ theorem heapRegFrom_step {a b : Arena × MState} (hs : Step a b) (srt : Sorted b
   refine ⟨⟨y, hy'⟩, fun x hx => ?_⟩
   have exy : x.val = y := regHolds_unique srt hx hy'
   have hxa : RegHolds a.2 a.2.heap_reg.val x.val := by rw [exy]; exact hy
-  rcases hall x hxa with h | ⟨k, hk, k0, k1⟩
+  rcases hall x hxa with h | ⟨k, hk, k0, k1, k8⟩
   · exact .inl h
-  · exact .inr ⟨k, base_off_prefix hs.1.1 hk, k0, k1⟩
+  · exact .inr ⟨k, base_off_prefix hs.1.1 hk, k0, k1, k8⟩
 
 /-- **The opening** (`apply_gc` with a heap register and `room > 0`): the heap register holds
 `heap0 := i6` itself, only it (a sorted table). -/
@@ -192,7 +248,7 @@ theorem heap0_le_of_heapRegFrom {Zn : Zones} {E : BeamcProofs.SsaSym.W.WEnv} {ρ
     {x : Std.U32} (hx : RegHolds st st.heap_reg.val x.val) :
     (ρ st.heap0.val).toNat ≤ (ρ x.val).toNat := by
   have below : ∀ a w, Zn.alloc a w → a + w < 2 ^ 64 := fun a w hz => (hA h0 hr a w hz).2
-  rcases (hH.2.2 h0 hr hreg).2 x hx with rfl | ⟨k, hk, k0, k1⟩
+  rcases (hH.2.2 h0 hr hreg).2 x hx with rfl | ⟨k, hk, k0, k1, -⟩
   · exact le_rfl
   have val := BeamcProofs.CertCheck.MemLeaf.addrVal_of_pathVal (List.prefix_refl _) pv
   have hxw : ρ x.val = ρ st.heap0.val + k.bv :=
@@ -206,27 +262,46 @@ theorem heap0_le_of_heapRegFrom {Zn : Zones} {E : BeamcProofs.SsaSym.W.WEnv} {ρ
   rw [hxw, ek, region_noWrap rf below k.val.toNat (by omega)]
   omega
 
+/-- **The heap register's word is `ρ heap0` mod 8**: its node lies a multiple of 8 above `heap0`
+(HEAP-BUMP-8), so a word-aligned heap register gives a word-aligned `heap0`. -/
+theorem heap0_mod8_of_heapRegFrom {E : BeamcProofs.SsaSym.W.WEnv} {ρ : Nat → BitVec 64}
+    {ar : Arena} {st : MState} (pv : PathVal (wArena ar) E ρ) (hH : HeapRegFrom ar st)
+    (h0 : st.heap0 ≠ ssa_sym.sym.NONE) (hr : st.room > 0#i64) (hreg : st.heap_reg ≠ ssa_sym.sym.NONE)
+    {x : Std.U32} (hx : RegHolds st st.heap_reg.val x.val) :
+    (ρ x.val).toNat % 8 = (ρ st.heap0.val).toNat % 8 := by
+  rcases (hH.2.2 h0 hr hreg).2 x hx with rfl | ⟨k, hk, k0, k1, k8⟩
+  · rfl
+  have val := BeamcProofs.CertCheck.MemLeaf.addrVal_of_pathVal (List.prefix_refl _) pv
+  have hxw : ρ x.val = ρ st.heap0.val + k.bv :=
+    BeamcProofs.CertCheck.MemReadSem.base_off_sound (ρ := fun u => ρ u.val) val hk
+  rw [hxw, BitVec.toNat_add, BeamcProofs.CertCheck.HeapBump.i64_bv_toNat k0]
+  omega
+
 /-! ## `apply_writes` -/
 
 open BeamcProofs.CertCheck.ApplyWrites in
 open BeamcProofs.Ssa (sidx_ok push_ok) in
-/-- A write the checker accepted after `heap_reg_rises`: a write of the heap register is a node at
-offset `0 ≤ k ≤ room` from `heap0`. -/
-def HeapCheck (st : MState) (ar : Arena) (w : SegWrite) (v : Std.U32) : Prop :=
+/-- A write the checker accepted after `heap_reg_rises`: a write of the heap register needs an
+allocation base and room, and is a node at offset `0 ≤ k ≤ room` from `heap0`, a multiple of 8 from
+a node the heap register held (`stC`: a state the loop reached). -/
+def HeapCheck (st stC : MState) (ar : Arena) (w : SegWrite) (v : Std.U32) : Prop :=
   ∀ rr, w.loc = .Reg rr → st.heap_reg ≠ ssa_sym.sym.NONE → rr = st.heap_reg →
-    ∃ kv : Std.I64, certcheck_mach.base_off ar v = ok (st.heap0, kv) ∧ 0 ≤ kv.val ∧
-      kv.val ≤ st.room.val
+    st.heap0 ≠ ssa_sym.sym.NONE ∧ st.room > 0#i64 ∧ ∃ kv : Std.I64,
+      certcheck_mach.base_off ar v = ok (st.heap0, kv) ∧ 0 ≤ kv.val ∧ kv.val ≤ st.room.val ∧ ∃ (cur : Std.U32) (kc : Std.I64),
+        RegHolds stC st.heap_reg.val cur.val ∧
+        certcheck_mach.base_off ar cur = ok (st.heap0, kc) ∧ (kv.val - kc.val) % 8 = 0
 
-theorem HeapCheck.mono {st : MState} {ar ar' : Arena} (pre : ar.nodes.val <+: ar'.nodes.val)
-    {w : SegWrite} {v : Std.U32} (h : HeapCheck st ar w v) : HeapCheck st ar' w v :=
+theorem HeapCheck.mono {st : MState} {a b : Arena × MState} (s : Step a b)
+    {w : SegWrite} {v : Std.U32} (h : HeapCheck st a.2 a.1 w v) : HeapCheck st b.2 b.1 w v :=
   fun rr hl hn he => by
-    obtain ⟨kv, hb, k0, k1⟩ := h rr hl hn he
-    exact ⟨kv, base_off_prefix pre hb, k0, k1⟩
+    obtain ⟨n0, r0, kv, hb, k0, k1, cur, kc, hc, hbc, h8⟩ := h rr hl hn he
+    exact ⟨n0, r0, kv, base_off_prefix s.1.1 hb, k0, k1, cur, kc, s.2.1 _ _ hc,
+      base_off_prefix s.1.1 hbc, h8⟩
 
 /-- `heap_reg_rises` accepted: a write of the heap register passed `heap_bump_ok`. -/
 theorem heapCheck_of_rises {st st2 : MState} {ar2 : Arena} {w : SegWrite} {v : Std.U32}
     (rs : RegionSame st st2) (h : certcheck_mach.heap_reg_rises ar2 st2 v w = ok true) :
-    HeapCheck st ar2 w v := by
+    HeapCheck st st2 ar2 w v := by
   intro rr hl hn he
   have eh : st2.heap_reg = st.heap_reg := rs.2.2.2.2.2.2.2.2.2.2.2
   have e0 : st2.heap0 = st.heap0 := rs.2.2.2.2.2.1
@@ -235,10 +310,10 @@ theorem heapCheck_of_rises {st st2 : MState} {ar2 : Arena} {w : SegWrite} {v : S
   rw [hl] at h
   simp only at h
   rw [if_pos (by rw [eh]; simpa using hn), if_pos (by rw [eh, he])] at h
-  obtain ⟨-, -, cur, kc, kv, -, -, -, hv, hkc, hk, hroom⟩ :=
+  obtain ⟨n0, r0, cur, kc, kv, hnow, hcn, hbc, hv, hkc, hk, hroom, h8⟩ :=
     BeamcProofs.CertCheck.HeapBump.heap_bump_ok_spec h
-  rw [e0] at hv; rw [er] at hroom
-  exact ⟨kv, hv, by omega, hroom⟩
+  rw [e0] at n0 hv hbc; rw [er] at r0 hroom
+  exact ⟨n0, r0, kv, hv, by omega, hroom, cur, kc, eh ▸ regHolds_heapNow hnow hcn, hbc, h8⟩
 
 open BeamcProofs.CertCheck.ApplyWrites in
 open BeamcProofs.Ssa (sidx_ok push_ok) in
@@ -251,18 +326,18 @@ theorem loop0_heapCheck (R : BeamcProofs.SsaSym.W.Reads) {ar : Arena} {st : MSta
       (alloc.vec.Vec.new U32) true 0#usize = ok y) :
     y.2.2.2.2 = true → y.2.2.1.val.length = ws.val.length ∧
       ∀ k (hv : k < y.2.2.1.val.length) (hw : k < ws.val.length),
-        HeapCheck st y.1 ws.val[k] y.2.2.1.val[k] := by
+        HeapCheck st y.2.1 y.1 ws.val[k] y.2.2.1.val[k] := by
   unfold certcheck_mach.apply_writes_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun x : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool × Usize =>
       SStep (ar, st) (x.1, x.2.1) ∧ (x.2.2.2.2.1 = true → x.2.2.1.val.length = x.2.2.2.2.2.val ∧
         x.2.2.2.2.2.val ≤ ws.val.length ∧
         ∀ k (hv : k < x.2.2.1.val.length) (hw : k < ws.val.length),
-          HeapCheck st x.1 ws.val[k] x.2.2.1.val[k]))
+          HeapCheck st x.2.1 x.1 ws.val[k] x.2.2.1.val[k]))
     (fun y : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool =>
       y.2.2.2.2 = true → y.2.2.1.val.length = ws.val.length ∧
         ∀ k (hv : k < y.2.2.1.val.length) (hw : k < ws.val.length),
-          HeapCheck st y.1 ws.val[k] y.2.2.1.val[k]) ?cont ?done _ _
+          HeapCheck st y.2.1 y.1 ws.val[k] y.2.2.1.val[k]) ?cont ?done _ _
     ⟨sstep_refl _, fun _ => ⟨by simp, by simp, fun k hv => absurd hv (by simp)⟩⟩ h
   case done =>
     rintro ⟨arC, stC, vals, addrs, ok1, i⟩ y ⟨hs, hinv⟩ hb
@@ -361,14 +436,13 @@ theorem loop0_heapCheck (R : BeamcProofs.SsaSym.W.Reads) {ar : Arena} {st : MSta
                     · ok_inj hb4 <;> cases hb4
         obtain ⟨rfl, rfl, hrise⟩ := hst
         refine ⟨s0, fun hok2 => ?_⟩
-        have pre : arC.nodes.val <+: ar3.nodes.val := s12.1.1.1
         refine ⟨by simp [hv', hlv, hi2v], by dsimp only; omega, fun k hvk hwk => ?_⟩
         have hk1 : k < vals.val.length + 1 := by simpa [hv'] using hvk
         by_cases hki : k < vals.val.length
         · have ek : vals1.val[k] = vals.val[k] := by
             simp only [hv']; exact List.getElem_append_left hki
           rw [ek]
-          exact (hall k hki hwk).mono pre
+          exact (hall k hki hwk).mono (a := (arC, stC)) (b := (ar3, st3)) s12.1
         · have hk : k = i.val := by omega
           subst hk
           have ek : vals1.val[i.val] = v := by
@@ -448,6 +522,7 @@ open BeamcProofs.CertCheck.ApplyWrites in
 write of it (which passed `heap_bump_ok`) or, with no such write, its node before. -/
 theorem applyWrites_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) {ar ar' : Arena} {st st' : MState}
     {ws : Slice SegWrite} (ba : Below (ar, st)) (no : ar'.overflow = false)
+    (wf : BeamcProofs.SsaSym.W.Arena.WF (wArena ar'))
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (hH : HeapRegFrom ar st) :
     HeapRegFrom ar' st' := by
   unfold certcheck_mach.apply_writes at h
@@ -482,8 +557,18 @@ theorem applyWrites_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) {ar ar' : Arena
     have e0' : st1.heap0 = st.heap0 := rs0.2.2.2.2.2.1
     have er' : st1.room = st.room := rs0.2.2.2.2.2.2.1
     have eh' : st1.heap_reg = st.heap_reg := rs0.2.2.2.2.2.2.2.2.2.2.2
-    obtain ⟨kv, hb, k0, k1⟩ := hchk k hk hkw rk hrk (by rw [← eh']; exact hreg) hrk'
-    exact .inr ⟨kv, by rw [hxk, e0']; exact hb, k0, by rw [er']; exact k1⟩
+    obtain ⟨-, -, kv, hb, k0, k1, cur, kc, hcur, hbc, h8⟩ :=
+      hchk k hk hkw rk hrk (by rw [← eh']; exact hreg) hrk'
+    refine .inr ⟨kv, by rw [hxk, e0']; exact hb, k0, by rw [er']; exact k1, ?_⟩
+    have hc8 : kc.val % 8 = 0 := by
+      rw [← e0'] at hbc
+      rcases hall cur (by rw [eh']; exact hcur) with rfl | ⟨k', hk', -, -, k8⟩
+      · rw [base_off_self wf hbc]; rfl
+      · rw [hk'] at hbc
+        have e := Result.ok_injective hbc
+        simp only [Prod.mk.injEq, true_and] at e
+        rw [← e]; exact k8
+    omega
   · exact hall x hx1
 
 /-! ## The other steps -/
@@ -738,7 +823,7 @@ theorem iter_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Se
   rw [est] at h
   have viaWrites : ∀ {ws : Slice SegWrite}, certcheck_mach.apply_writes ar st ws = ok (true, ar', st') →
       HeapRegFrom ar' st' ∧ st'.heap_reg = st.heap_reg := fun hw =>
-    ⟨applyWrites_heapRegFrom R ba no' hw hH,
+    ⟨applyWrites_heapRegFrom R ba no' fa.1 hw hH,
       (applyWrites_regionSame R ba no' hw).2.2.2.2.2.2.2.2.2.2.2⟩
   split at h
   case h_1 hk =>
@@ -774,7 +859,7 @@ theorem iter_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Se
           have b1 : Below (ar1, st1) :=
             BeamcProofs.CertCheck.ApplyWrites.below_of ba s1 (noOf (fun ho => (BeamcProofs.CertCheck.Walk.applyWrites_grows R hw).2 ho))
           have hH1 : HeapRegFrom ar1 st1 := heapRegFrom_step s1.1 b1.1 hH
-          exact ⟨applyWrites_heapRegFrom R b1 no' hw hH1,
+          exact ⟨applyWrites_heapRegFrom R b1 no' fa.1 hw hH1,
             ((applyWrites_regionSame R b1 no' hw).2.2.2.2.2.2.2.2.2.2.2).trans
               (s1.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2)⟩
         · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))

@@ -105,7 +105,7 @@ theorem src_walk_of_acceptedE {X : CutCtx World} {pi ci : Std.Usize}
       ((∀ e, fo ≠ .Bad e) → psE.next_bar = alloc.vec.Vec.len psE.bars ∧
         psE.next_pair = alloc.vec.Vec.len (X.cert.paths.val[pi.val]).pairs) ∧
       EndFacts X.f X.linked arE := by
-  obtain ⟨a, w, h, hE⟩ := hA
+  obtain ⟨a, w, h, hE, -⟩ := hA
   have h0 := h
   obtain ⟨hpcl, hpxl, hsegl, hkl, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
     tend, mem, -, -, -, -, -, -, -, -, trs, al, hsr, hal, hloop, -, -, -, hbf, hpr, htr, hmem, -⟩ :=
@@ -518,7 +518,7 @@ theorem src_to_next {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.
         q.next_pair.val < psE.next_pair.val := by
       intro q hq
       have h1 := hsyn.2 h0
-      have h2 : psE.bars = psS0'.bars := congrArg (·.1) hsyn.1
+      have h2 : psE.bars = psS0'.bars := congrArg (·.1) hsyn.log
       have h3 : psE.next_bar.val = psS0'.bars.val.length := by rw [hbar, h2]; rfl
       simp only at h1
       rw [hq]; omega

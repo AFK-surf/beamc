@@ -196,7 +196,7 @@ def CallLand (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
   ∀ (c c' : Call W.mf W.sigs W.atoms) (d : Std.I64) (e : Pt),
     W.C ci y.2.2.1.step.val = some c → W.C ci y'.2.2.1.step.val = some c' →
     X.prog.funcs[X.func]? = some W.mf.ops.val → σt.func = X.func →
-    Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry →
+    Absorb W.mf W.sigs W.atoms W.p0 (σt.m.pc, d) c.entry →
     σt.m.regs c.pB.ri.ctx.val = pin.ctx → σt.m.regs c.pB.ri.sp.val = pin.sp + d.bv →
     BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val σt d.val →
     (BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val ∨ EndOp c.op) →
@@ -209,12 +209,12 @@ def CallLand (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
 /-- **The walk's next step after a macro step** (`MoveSel`, part of `HopSel`'s `E`, for the
 producer's table `W` of segment `ci`: at `E k` the walk's next step is not one the current call
 pushed): its call is reached from where the current call leaves the walk, over absorbed ops
-(`LinkAt`'s `Follows`, `exit` side), at its first step if it is a tail resolver call
+(`LinkAt`'s `Follows`, `exit` side), which stop at a cut `Label` there (`Stop`), at its first step if it is a tail resolver call
 (`SegprodTrace.Inv.ent`). -/
 def MoveSel (W : SegCalls) (ci : Std.Usize) (y y' : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
   ∀ c : Call W.mf W.sigs W.atoms, W.C ci y.2.2.1.step.val = some c →
     ∃ c' e, W.C ci y'.2.2.1.step.val = some c' ∧ c.exit = some e ∧
-      Absorb W.mf W.sigs W.atoms e c'.entry ∧
+      Absorb W.mf W.sigs W.atoms W.p0 e c'.entry ∧ SegprodTrace.Stop W.mf W.p0 e c'.entry ∧
       (TailRes W c' → y'.2.2.1.step.val = c'.pB.steps.val.length)
 
 /-- **The walk's next step after an empty step** (`StaySel`, part of `HopSel`'s `E`, for `W`'s
@@ -228,13 +228,14 @@ theorem tgtPc_stay {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
     {σt : BeamcProofs.Sim.MachEv.State World} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
     (ht : TgtPc X W pin ci σt y) (sel : StaySel W ci y y')
     (nt : ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ TailRes W c)
-    (ne : ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ EdgeStep W c y.2.2.1.step.val) :
+    (ne : ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ EdgeStep W c y.2.2.1.step.val)
+    (ne' : ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ EdgeStep W c y'.2.2.1.step.val) :
     TgtPc X W pin ci σt y' := by
   obtain ⟨hf, hs, c, d, hops, hinv, hc, ha, hctx, hsp, hen, hun⟩ := ht
   -- a tail resolver's steps are each one machine hop: no empty step stays in its call
   have tl : TailAt W c σt d y → TailAt W c σt d y' := fun h => absurd h.1 (nt c hc)
   exact ⟨hf, hs, c, d, hops, hinv, sel c hc,
-    ha.imp (fun h => ⟨h.1, fun ht => absurd ht (nt c hc)⟩)
+    ha.imp (fun h => ⟨h.1, fun ht => absurd ht (nt c hc), h.2.2.imp_right fun h0 => ⟨h0.1, ne' c hc⟩⟩)
       (Or.imp tl fun h => absurd h.1 (ne c hc)), hctx, hsp, hen,
     hun.imp_right (Or.imp_right tl)⟩
 
@@ -245,21 +246,23 @@ theorem tgtPc_move {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.
     (ht : TgtPc X W pin ci σt y) (sel : MoveSel W ci y y') (land : CallLand X W pin ci y y' σt σt') :
     TgtPc X W pin ci σt' y' := by
   obtain ⟨hf, hs, c, d, hops, hinv, hc, ha, hctx, hsp, hen, hun⟩ := ht
-  obtain ⟨c', e, hc', hx, ha', en⟩ := sel c hc
+  obtain ⟨c', e, hc', hx, ha', hst, en⟩ := sel c hc
   -- a tail resolver returns `Done`: it has no exit, so no macro step leaves it
   have ntail : ¬ TailAt W c σt d y := fun ⟨⟨hr, _⟩, _⟩ => by
     simp [SegprodTrace.Call.exit, hr] at hx
   -- a `Jcc` that pushed a cut edge returns `Done` too
   have nedge : ¬ EdgeAt W c σt d y := fun ⟨⟨hr, _⟩, _⟩ => by
     simp [SegprodTrace.Call.exit, hr] at hx
-  have ha0 : SegprodTrace.Absorb W.mf W.sigs W.atoms (σt.m.pc, d) c.entry :=
+  have ha0 : SegprodTrace.Absorb W.mf W.sigs W.atoms W.p0 (σt.m.pc, d) c.entry :=
     (ha.resolve_right fun h => h.elim ntail nedge).1
   have hun0 : BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch X.func) σt d.val ∨ EndOp c.op :=
     hun.imp_right (fun h => h.resolve_right ntail)
   obtain ⟨hf', hpc', hctx', hsp', hen', hun'⟩ := land c c' d e hc hc' hops hf ha0 hctx hsp hen hun0 hx
-  refine ⟨hf', hs, c', e.2, hops, hinv, hc', .inl ⟨?_, en⟩, hctx', hsp', hen', hun'.imp_right .inl⟩
-  rw [hpc']
-  exact ha'
+  refine ⟨hf', hs, c', e.2, hops, hinv, hc', .inl ⟨?_, en, .inl ?_⟩, hctx', hsp', hen', hun'.imp_right .inl⟩
+  · rw [hpc']
+    exact ha'
+  · rw [hpc']
+    exact hst
 
 /-- **The producer's link at a silent step**: the step's call `c` and its successor's call `c'`
 in `W`'s table, with `c'` following `c` (`LinkAt`: the same call, or reached from `c`'s exit over
@@ -270,7 +273,7 @@ theorem link_silent {W : SegCalls} {ci : Std.Usize} {s : opt_verify.seg.Segment}
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y y') (hr : y'.2.2.2.2 = true)
     (hnx : y'.2.2.1.step ≠ opt_verify.seg.NONE) :
     ∃ c c', W.C ci y.2.2.1.step.val = some c ∧ W.C ci y'.2.2.1.step.val = some c' ∧
-      SegprodTrace.Follows c c' := by
+      SegprodTrace.Follows W.p0 c c' := by
   obtain ⟨stp, hs, hn⟩ := iter_silent_next hi hr
   obtain ⟨c, hc, -, hl, -⟩ := I.get _ _ hs
   obtain ⟨c', hc', hf⟩ := hl (hn ▸ hnx)
@@ -310,9 +313,9 @@ theorem moveSel_of {W : SegCalls} {ci : Std.Usize} {s : opt_verify.seg.Segment}
   obtain ⟨c0, c', hc0, hc', hf⟩ := link_silent I hi hr hnx
   rw [hc] at hc0
   obtain rfl := Option.some.inj hc0
-  rcases hf with e | ⟨e, hx, ha⟩
+  rcases hf with e | ⟨e, hx, ha, hst⟩
   · exact absurd e.symm (diff _ _ hc hc')
-  · refine ⟨c', e, hc', hx, ha, fun _ => ?_⟩
+  · refine ⟨c', e, hc', hx, ha, hst, fun _ => ?_⟩
     -- the producer links another call's step to a call's first step only
     obtain ⟨stp, hs, hn⟩ := iter_silent_next hi hr
     have h := (I.ent _ stp c hs hc).1 (hn ▸ hnx) c' (by rw [← hn]; exact hc') (diff _ _ hc hc')
@@ -340,7 +343,7 @@ def TgtSel (X : CutCtx World) (W : SegCalls) {mabi : BeamcProofs.Sim.MachEv.Abi}
   y'.2.2.2.2 = true →
     (k.2 < E k.1 → StaySel W ci y y' ∧
       ∀ c, W.C ci y.2.2.1.step.val = some c →
-        ¬ TailRes W c ∧ ¬ EdgeStep W c y.2.2.1.step.val) ∧
+        ¬ TailRes W c ∧ ¬ EdgeStep W c y.2.2.1.step.val ∧ ¬ EdgeStep W c y'.2.2.1.step.val) ∧
     (k.2 = E k.1 → (MoveSel W ci y y' ∧ CallLand X W pin ci y y' (T.st k.1) (T.st k'.1)) ∨
       ((∃ c, W.C ci y.2.2.1.step.val = some c ∧ TailRes W c) ∧
         TailLand X W pin ci y y' (T.st k.1) (T.st k'.1)))
@@ -357,7 +360,7 @@ theorem hop_tgt {X : CutCtx World} {W : SegCalls} {mabi : BeamcProofs.Sim.MachEv
   unfold CutChecked.MTrace.hop at hop
   rcases hop with ⟨hlt, rfl, -, -⟩ | ⟨heq, -, -⟩
   · obtain ⟨ss, nt⟩ := (sel pin hr).1 hlt
-    exact tgtPc_stay ht ss (fun c h => (nt c h).1) (fun c h => (nt c h).2)
+    exact tgtPc_stay ht ss (fun c h => (nt c h).1) (fun c h => (nt c h).2.1) (fun c h => (nt c h).2.2)
   · rcases (sel pin hr).2 heq with ⟨ms, land⟩ | ⟨⟨c, hc, htr⟩, tland⟩
     · exact tgtPc_move ht ms land
     · exact tland c hc htr ht
