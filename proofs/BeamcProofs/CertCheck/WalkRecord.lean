@@ -657,55 +657,6 @@ theorem lits_at_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {now : cert
       have hge' : ¬ (i.val < q.lits_ep.val.length) := hge
       omega
 
-/-- **`lit_ep_of` reads the log.** -/
-theorem lit_ep_mem {q : certcheck_mach.path_check.P} {step : Std.U32} {lit : Std.U32} {pol : Bool}
-    {ep : Std.U32} (h : certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep))) :
-    (step, lit, pol, ep) ∈ q.lit_at.val := by
-  unfold certcheck_mach.path_check.lit_ep_of certcheck_mach.path_check.lit_ep_of_loop at h
-  refine BeamcProofs.Opt.Escape.loop_success _
-    (fun x : Option (Std.U32 × Bool × Std.U32) × Std.Usize =>
-      ∀ r, x.1 = some r → (step, r) ∈ q.lit_at.val)
-    (fun y => ∀ r, y = some r → (step, r) ∈ q.lit_at.val) ?_ ?_ _ _ (by simp) h _ rfl
-  · rintro ⟨w, i⟩ x' hI hb
-    unfold certcheck_mach.path_check.lit_ep_of_loop.body at hb
-    dsimp only at hb hI
-    rw [ite_eq_iff] at hb
-    rcases hb with ⟨-, hb⟩ | ⟨-, hb⟩
-    · peel_bind hb as ⟨i2, i3, b, i4⟩ with hx
-      change (Std.bind _ _) = _ at hb
-      peel_bind hb as o with h3
-      peel_bind hb as i5
-      have e := Result.ok_injective hb
-      simp only [ControlFlow.cont.injEq] at e
-      subst e
-      obtain ⟨hlt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
-      intro r hr
-      simp only at hr
-      by_cases hh : i2 = step
-      · rw [ite_eq_left hh] at h3
-        rw [← Result.ok_injective h3] at hr
-        cases hr
-        rw [← hh, hget]
-        exact List.getElem_mem hlt
-      · rw [ite_eq_right hh] at h3
-        rw [← Result.ok_injective h3] at hr
-        exact hI r hr
-    · simp at hb
-  · rintro ⟨w, i⟩ y hI hb
-    unfold certcheck_mach.path_check.lit_ep_of_loop.body at hb
-    dsimp only at hb hI
-    rw [ite_eq_iff] at hb
-    rcases hb with ⟨-, hb⟩ | ⟨-, hb⟩
-    · peel_bind hb as ⟨i2, i3, b, i4⟩
-      change (Std.bind _ _) = _ at hb
-      peel_bind hb
-      peel_bind hb
-      simp at hb
-    · have e := Result.ok_injective hb
-      simp only [ControlFlow.done.injEq] at e
-      subst e
-      exact hI
-
 /-- **The final literals of a closed epoch** are those held when it closed. -/
 theorem litsAt_closed {e : Nat} {ps ps1 q : certcheck_mach.path_check.P} {ep : Std.U32}
     {L : alloc.vec.Vec (Std.U32 × Bool)} (hep : ep.val = e) (hL : L.val = ps.lits.v.val)
@@ -725,10 +676,9 @@ theorem litsAt_closed {e : Nat} {ps ps1 q : certcheck_mach.path_check.P} {ep : S
 theorem litEp_closed {e : Nat} {ps ps1 q : certcheck_mach.path_check.P} {ep : Std.U32} (hep : ep.val = e)
     (r : RecOk e ps) (hc : ps1.lit_at = ps.lit_at) (later : RecLater (e + 1) ps1 q)
     {step lit : Std.U32} {pol : Bool}
-    (h : certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep))) :
+    (hm : (step, lit, pol, ep) ∈ q.lit_at.val) :
     (lit, pol) ∈ ps.lits.v.val := by
   obtain ⟨⟨A, hA, lA⟩, -, -, -⟩ := later
-  have hm := lit_ep_mem h
   rw [hA, hc] at hm
   rcases List.mem_append.mp hm with hm | hm
   · exact (r.1 _ hm).2 hep

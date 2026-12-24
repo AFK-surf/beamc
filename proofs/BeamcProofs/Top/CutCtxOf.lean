@@ -804,7 +804,7 @@ theorem litsIn_of_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : B
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert}
     {sigs : Slice (Std.U32 × Std.U32)} {g : Nat} {d : CutFnData}
     (hd : d.Accepts low target mach certs sigs g) (S : Nat → Prop) :
-    BeamcProofs.RouteB.Cut.Wexpand.LitsIn S d.arE := by
+    BeamcProofs.RouteB.Cut.Word.LitsIn S d.arE := by
   obtain ⟨v, hv, hl⟩ := hd.lits
   exact BeamcProofs.RouteB.Checker.LitLeaves.litsIn_of_check hv hl
     (fun n hn => absurd hn (not_takesLit hd n)) (List.prefix_refl _)

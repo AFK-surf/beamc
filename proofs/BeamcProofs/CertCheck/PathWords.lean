@@ -98,7 +98,7 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
   have hep : st.epoch = y.2.1.epoch := er.step.1.2.2.2.2.1.symm.trans cs.2.2.2.2.1
   have pre4 : y.1.nodes.val <+: arS0.nodes.val := cs.1.1
   obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma)
-    (Vw := ViewFacts X.f Zn npin y.1 y.2.1) hep al pre4 hlit
+    (Vw := ViewFacts X.f Zn npin y.1 y.2.1) hep al pre4 hlit hnames
   obtain ⟨-, hH, hhr⟩ := BeamcProofs.CertCheck.InArenaWalk.heapReg_end R gcG ht hpc hsg hi faA
   have hreg' : X.abi.heap_reg ≠ ssa_sym.sym.NONE →
       (Reads.ofState (seen X W ci σt y).m).reg X.abi.heap_reg.val = σt.m.regs X.arch.heapReg := fun hn => by
@@ -157,7 +157,7 @@ theorem path_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi c
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = [] ∧ BeamcProofs.SsaSym.Ext.ProcKeep σs σ1 ∧
       FullSsa.step X.runtime X.code σ1 = FullSsa.execTerm X.runtime X.code σ1 t ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1 ∧
-      Fr arT arE ∧ ArOK arE ∧ absArena arE <+: absArena arF ∧
+      Fr arT arE ∧ ArOK X.linked arE ∧ absArena arE <+: absArena arF ∧
       BeamcProofs.SsaSym.TermSound X.runtime X.code σ1 X.f X.base X.entry (absArena arT) Es (absTermSym ts) t ∧
       ExitTyped X.f Es (absArena arT) (fun s => σ1.currentModule = X.m ∧
         BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt X.f X.base X.entry s X.link = some t) ts ∧

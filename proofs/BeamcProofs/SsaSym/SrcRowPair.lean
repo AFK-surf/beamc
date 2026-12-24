@@ -29,9 +29,9 @@ local macro "bad_ifp " c:term " as " hc:ident " in " h:ident : tactic =>
              replace $h:ident := iteP_f $hc:ident $h:ident))
 
 /-- The target walk's log in the record: the barriers, the literals held, the logged ones, the closed
-epochs', the alive tables. The src walk only reads it. -/
+epochs', the alive tables, the epochs a collection opened. The src walk only reads it. -/
 abbrev Log (p : BeamcCore.CertCheck.certcheck_mach.path_check.P) :=
-  (p.bars, p.lits, p.lit_at, p.lits_ep, p.alive)
+  (p.bars, p.lits, p.lit_at, p.lits_ep, p.alive, p.gc_epochs)
 
 /-- What the src walk only reads of the record: the target's log, and what `path` handed over from the target walk's
 last state (its epoch, memory, heap words and room). -/

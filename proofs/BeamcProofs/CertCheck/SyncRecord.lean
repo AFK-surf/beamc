@@ -100,7 +100,7 @@ theorem src_sync_facts_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
     (h0 : psS0.next_bar.val = psS0.next_pair.val)
     (more : ∀ hpc : pi.val < X.cert.cut.paths.val.length, (X.cert.cut.paths.val[pi.val]).f_blocks.val = [] →
       psS.next_pair.val < psS0.bars.val.length) :
-    ArOK arS ∧ arS0.nodes.val <+: arS.nodes.val ∧ Log psS = Log psS0 ∧
+    ArOK X.linked arS ∧ arS0.nodes.val <+: arS.nodes.val ∧ Log psS = Log psS0 ∧
       psS.next_bar.val = psS.next_pair.val ∧ arS0.overflow = false := by
   obtain ⟨hpc, hpx, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, hall⟩ := src_walk_of_accepted hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
@@ -219,7 +219,7 @@ theorem src_sync_facts {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS)
     (h0 : psS0.next_bar.val = psS0.next_pair.val)
     (more : psS.next_pair.val < psS0.bars.val.length) :
-    ArOK arS ∧ arS0.nodes.val <+: arS.nodes.val ∧ Log psS = Log psS0 ∧
+    ArOK X.linked arS ∧ arS0.nodes.val <+: arS.nodes.val ∧ Log psS = Log psS0 ∧
       psS.next_bar.val = psS.next_pair.val :=
   let ⟨h1, h2, h3, h4, _⟩ := src_sync_facts_of hA hs sy h0 (fun _ _ => more)
   ⟨h1, h2, h3, h4⟩
@@ -349,7 +349,7 @@ theorem tgt_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
   obtain ⟨n, stp, e, -, hw2⟩ := path_loop1_walk hloop
-  obtain ⟨-, -, knp⟩ := WalkRun.keep hw2
+  obtain ⟨-, -, knp, -⟩ := WalkRun.keep hw2
   have knb := WalkRun.nextBar hw2
   have r1 := rtg_of_walkRun hw
   obtain ⟨e1, -, he1, rk, -⟩ := run_rec R r1 (.inl hy) (e0 := st.epoch.val) (.inr ⟨.inl rfl, rfl⟩)
@@ -388,8 +388,7 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
         some { step, op, imm, args, results := res, epoch := st.epoch }) ∧
       ∀ psS, Log psS = Log psS0 →
         (∀ now, certcheck_mach.path_check.lits_at psS st.epoch = ok now → now.v.val = psT.lits.v.val) ∧
-        (∀ stp lit pol, certcheck_mach.path_check.lit_ep_of psS stp = ok (some (lit, pol, st.epoch)) →
-          (lit, pol) ∈ psT.lits.v.val) ∧
+        (∀ stp lit pol, (stp, lit, pol, st.epoch) ∈ psS.lit_at.val → (lit, pol) ∈ psT.lits.v.val) ∧
         ∀ alv, certcheck_mach.path_check.alive_at psS st.epoch = ok alv →
           certcheck_mach.path_check.alive_at psT st.epoch = ok alv := by
   obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, preE, rk, hnb⟩ := tgt_rest R ht hy hs
@@ -453,16 +452,12 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
     · intro stp1 lit pol hq
       have hl' := hl.trans hlog
       simp only [Prod.mk.injEq] at hl'
-      have same : certcheck_mach.path_check.lit_ep_of psS stp1 =
-          certcheck_mach.path_check.lit_ep_of psE stp1 := by
-        simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
-          certcheck_mach.path_check.lit_ep_of_loop.body, hl'.2.2.1]
-      rw [same] at hq
+      rw [hl'.2.2.1] at hq
       exact litEp_closed hep (hep ▸ rk) h4 (hep ▸ later) hq
     · intro alv ha
       have hl' := hl.trans hlog
       simp only [Prod.mk.injEq] at hl'
-      rw [BeamcProofs.RouteB.Cut.Word.alive_at_congr hl'.2.2.2.2] at ha
+      rw [BeamcProofs.RouteB.Cut.Word.alive_at_congr hl'.2.2.2.2.1] at ha
       rw [aliveAt_closed rfl h1 h6 later hprev ha]
       exact hprev
 
@@ -511,12 +506,12 @@ theorem ok_at_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
   obtain ⟨hnow, hat, hal⟩ := hrec psS hlog
   have pre := (pre0.1.trans pre0.2).trans preS
   obtain ⟨nov, bd, fu⟩ := okS
-  obtain ⟨kidsS, wfS⟩ := fu _ (List.prefix_refl _)
-  obtain ⟨-, -, -, lb, E, ρ, φ, hc, -, -, lt, ll, vw, -, -, -, evn, -, hP⟩ := coh
+  obtain ⟨kidsS, wfS, linS⟩ := fu _ (List.prefix_refl _)
+  obtain ⟨-, -, -, lb, E, ρ, φ, hc, -, -, lt, ll, vw, ci, -, -, evn, -, hP⟩ := coh
   obtain ⟨hE, es, hlv⟩ := side E hP
   have cur : EpochOk X.linked X.f Es arS psS st.epoch := by
     refine epochOk_of_coh_val pre (fu _ pre).1 kidsS wfS typed envT hc.pv hE ?_ ?_ lt ?_ lb ?_ hat es
-      (fun alv ha u hu => ⟨aliveLt alv (hal alv ha) u hu, hlv alv (hal alv ha) u hu⟩) hc.fv
+      (fun alv ha u hu => ⟨aliveLt alv (hal alv ha) u hu, hlv alv (hal alv ha) u hu⟩) hc.fv ci.1
     · intro i t v hi hv
       rw [evn] at hv
       exact link i t v (Nat.lt_of_lt_of_le hi pre.length_le) hv
@@ -531,7 +526,7 @@ theorem ok_at_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
       some { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [show psS.bars = psS0.bars from congrArg (·.1) hlog, hcur, hnp]
     exact hbar
-  refine ⟨ok_of_below hbS ⟨kidsS, wfS, ?_⟩ cur, cur⟩
+  refine ⟨ok_of_below hbS ⟨kidsS, wfS, linS, ?_⟩ cur, cur⟩
   simp only
   rw [hep]
   exact eps
