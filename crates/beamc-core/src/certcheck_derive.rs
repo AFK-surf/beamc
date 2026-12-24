@@ -55,7 +55,7 @@ pub const AX_W_BWD: u16 = 3;
 /// R: type test `a` (`Op(OP_TYPE_TEST + code, v)`) is `k`; `b` / `c` / `d`: the header,
 /// match-context offset and size loads of `v`'s word (or `NONE`).
 pub const AX_TYPE: u16 = 10;
-/// R: a true value fact `a` (`Γ.vals` or concluded) about a type test seeds `v`'s word (tag,
+/// R: a true value fact `a` (of `Γ.vals`) about a type test seeds `v`'s word (tag,
 /// header subtag on load `b`).
 pub const AX_TYPE_INV: u16 = 11;
 /// R: `IS_TAGGED_TUPLE` / `TEST_ARITY` `a` is `k`; `b`: header load, `c`: field-0 load.
@@ -1033,10 +1033,10 @@ fn row_saturate(ar: &mut Arena, g: &Gamma, st: &mut St, work: &mut u64) {
         st.bad = true;
         return;
     }
-    // Inverse bridging for every true value fact (a fact a row cannot use is skipped).
+    // Inverse bridging for every true value fact of `Γ` (a fact a row cannot use is skipped).
     let mut v = 0;
-    while v < st.vals.len() && !st.bad && !st.bottom {
-        let (c, b) = st.vals[v];
+    while v < g.vals.len() && !st.bad && !st.bottom {
+        let (c, b) = g.vals[v];
         if b {
             let s = Step { row: AX_TYPE_INV, a: c, b: NONE, c: NONE, d: NONE, k: 0 };
             let was = st.bad;
@@ -1052,9 +1052,12 @@ fn row_saturate(ar: &mut Arena, g: &Gamma, st: &mut St, work: &mut u64) {
     }
 }
 
-/// A value fact `(cond, b)` concluded; contradicting a known one is `⊥`.
-fn conclude(st: &mut St, cond: u32, b: bool) {
-    if has_val(&st.vals, cond, !b) {
+/// A value fact `(cond, b)` concluded; contradicting one of `Γ` is `⊥`. Only a fact of `Γ` (a
+/// condition the source decided, so one that has a value) is a premise of a later step: a row can
+/// also conclude about an `Op` whose operand has no value (its instruction raised), and there it
+/// states nothing.
+fn conclude(g: &Gamma, st: &mut St, cond: u32, b: bool) {
+    if has_val(&g.vals, cond, !b) {
         st.bottom = true;
     }
     st.vals.push((cond, b));
@@ -1160,18 +1163,18 @@ fn row_type(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
         }
     };
     if ok {
-        conclude(st, s.a, holds);
+        conclude(g, st, s.a, holds);
     } else {
         st.bad = true;
     }
 }
 
-/// `AX_TYPE_INV`: a true type-test fact `s.a` seeds its word: the immediate test when the type
+/// `AX_TYPE_INV`: a true type-test fact `s.a` of `Γ` seeds its word: the immediate test when the type
 /// has exactly one and no boxed form; boxed and the subtag (on header load `s.b`) when it has
 /// exactly one boxed subtag and no immediate form.
 fn row_type_inv(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
     use crate::abi::HDR_SUBTAG_MASK;
-    if !has_val(&st.vals, s.a, true) {
+    if !has_val(&g.vals, s.a, true) {
         st.bad = true;
         return;
     }
@@ -1288,7 +1291,7 @@ fn row_hdr(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
         false
     };
     if ok {
-        conclude(st, s.a, holds);
+        conclude(g, st, s.a, holds);
     } else {
         st.bad = true;
     }
@@ -1411,7 +1414,7 @@ fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
         false
     };
     if ok {
-        conclude(st, s.a, holds);
+        conclude(g, st, s.a, holds);
     } else {
         st.bad = true;
     }
@@ -1695,6 +1698,35 @@ mod tests {
         assert!(concludes(&derive_replay(&mut ar, &g, &steps, &mut w), cond, true));
         g.alive = g.alive.iter().copied().filter(|&x| x != v).collect();
         assert!(derive_replay(&mut ar, &g, &steps, &mut w).bad);
+    }
+
+    /// A premise is a fact of `Γ`, never a row's own conclusion: a concluded type test seeds no
+    /// word, and a conclusion is `⊥` only against `Γ`.
+    #[test]
+    fn conclusions_are_not_premises() {
+        let mut ar = Arena::new();
+        let v = ar.val(6);
+        let three = ar.imm(3);
+        let two = ar.imm(2);
+        let t = ar.alu(AluOp::And, v, three);
+        let boxed = ar.intern(Node::SetCC(C_EQ, t, two));
+        let nil = ar.intern(Node::Op(OP_TYPE_TEST + 7, v, NONE));
+        let mut g = gamma(&[(boxed, true)]);
+        let mut w = 0u64;
+        let not_nil = [st(AX_SEED, 0, 0, 0, 0, 0), st(AX_SATURATE, 0, 0, 0, 0, 0), st(AX_TYPE, nil, NONE, NONE, NONE, 0)];
+        let r = derive_replay(&mut ar, &g, &not_nil, &mut w);
+        assert!(concludes(&r, nil, false) && !r.bottom);
+        // `[]` true concluded from its word, then inverted: refused without the fact in `Γ`.
+        let k = ar.imm(crate::abi::TERM_NIL);
+        let is_nil = ar.intern(Node::SetCC(C_EQ, v, k));
+        let g2 = gamma(&[(is_nil, true)]);
+        let inv = [st(AX_SEED, 0, 0, 0, 0, 0), st(AX_TYPE, nil, NONE, NONE, NONE, 1), st(AX_TYPE_INV, nil, NONE, NONE, NONE, 0)];
+        let r2 = derive_replay(&mut ar, &g2, &inv[..2], &mut w);
+        assert!(concludes(&r2, nil, true));
+        assert!(derive_replay(&mut ar, &g2, &inv, &mut w).bad);
+        // Against a fact of `Γ`: the path is dead.
+        g.vals.push((nil, true));
+        assert!(derive_replay(&mut ar, &g, &not_nil, &mut w).bottom);
     }
 
     /// Transfer rules: shifts and masks, forward and backward.
