@@ -176,10 +176,11 @@ theorem sp_window {s : MachEv.State World}
   · split at window <;> omega
   · intro h; rw [h] at window; simpa using window
 
-/-- **Where a `Store` goes**, through SP or not. -/
-theorem store_of_walk {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
+/-- **Where a `Store` goes**, through SP or, by `w`, not. -/
+theorem store_of {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
     (I : FrInv abiReal prog tbl dep s) (P : ProbeInv prog tbl dep s)
-    (w : WalkFacts prog tbl dep unpack s) (os : OffSeparated abiReal prog s)
+    (w : ∀ r b off, prog.opAt s.func s.m.pc = some (.Store r b off) → b.val ≠ 4 →
+      StoreFacts prog dep s (s.m.addr b.val off)) (os : OffSeparated abiReal prog s)
     (bs : BinsSeparated abiReal s) (r b : Std.U8) (off : Std.I32)
     (hop : prog.opAt s.func s.m.pc = some (.Store r b off)) :
     StoreFacts prog dep s (s.m.addr b.val off) := by
@@ -198,11 +199,22 @@ theorem store_of_walk {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
     rw [← he, BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := i) (by omega),
       Nat.mod_eq_of_lt (by omega)] at o
     omega
-  · exact w.store os bs r b off hop hb
+  · exact w r b off hop hb
 
-/-- **What a step writes may be written** (`StepWritesKeep`). -/
-theorem stepWritesKeep_of_walk {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
-    (I : FrInv abiReal prog tbl dep s) (P : ProbeInv prog tbl dep s) (w : WalkFacts prog tbl dep unpack s) (os : OffSeparated abiReal prog s)
+/-- **`store_of` from the walk's facts.** -/
+theorem store_of_walk {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
+    (I : FrInv abiReal prog tbl dep s) (P : ProbeInv prog tbl dep s)
+    (w : WalkFacts prog tbl dep unpack s) (os : OffSeparated abiReal prog s)
+    (bs : BinsSeparated abiReal s) (r b : Std.U8) (off : Std.I32)
+    (hop : prog.opAt s.func s.m.pc = some (.Store r b off)) :
+    StoreFacts prog dep s (s.m.addr b.val off) :=
+  store_of cs I P (w.store os bs) os bs r b off hop
+
+/-- **What a step writes may be written** (`StepWritesKeep`): of the walk only where a `Store` not through SP goes. -/
+theorem stepWritesKeep_of_store {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
+    (I : FrInv abiReal prog tbl dep s) (P : ProbeInv prog tbl dep s)
+    (w : ∀ r b off, prog.opAt s.func s.m.pc = some (.Store r b off) → b.val ≠ 4 →
+      StoreFacts prog dep s (s.m.addr b.val off)) (os : OffSeparated abiReal prog s)
     (bs : BinsSeparated abiReal s) (xs : XExtraSep abiReal prog s) :
     StepWritesKeep Arch.x86 abiReal prog s := by
   have hs := (s.m.regs Arch.x86.spReg).isLt
@@ -214,7 +226,7 @@ theorem stepWritesKeep_of_walk {s : MachEv.State World} (cs : CodeStatic prog tb
         (s.m.regs Arch.x86.spReg).toNat - n := by
     intro n hn
     rw [BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
-  refine ⟨⟨fun r b off ho => (store_of_walk cs I P w os bs r b off ho).keeps,
+  refine ⟨⟨fun r b off ho => (store_of cs I P w os bs r b off ho).keeps,
     fun rem ho => absurd ho (cs.noDiv rem)⟩, fun hop _ => ?_, fun frame ho p hp => ?_, fun f _ j hj => ?_⟩
   · have lo := (sp_window (P.window cs.probe)).1
     have e := sub 8 (by omega)
@@ -259,6 +271,13 @@ theorem stepWritesKeep_of_walk {s : MachEv.State World} (cs : CodeStatic prog tb
           Nat.mod_eq_of_lt (by omega)]
       rw [e]
       exact wordKeeps_xbuf ap os xs (by omega) (by omega)
+
+/-- **`stepWritesKeep_of_store` from the walk's facts.** -/
+theorem stepWritesKeep_of_walk {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
+    (I : FrInv abiReal prog tbl dep s) (P : ProbeInv prog tbl dep s) (w : WalkFacts prog tbl dep unpack s)
+    (os : OffSeparated abiReal prog s) (bs : BinsSeparated abiReal s) (xs : XExtraSep abiReal prog s) :
+    StepWritesKeep Arch.x86 abiReal prog s :=
+  stepWritesKeep_of_store cs I P (w.store os bs) os bs xs
 
 /-- **Every running state a run from boot reaches has its frames and its separations.** -/
 theorem runInv {f : Nat} {s0 : MachEv.State World} (cs : CodeStatic prog tbl dep fl)

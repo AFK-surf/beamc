@@ -477,6 +477,43 @@ theorem moves_at_walk {g : Nat} (F : FnFacts P g) (S : FnStat P mabi sigs g) (G 
   rw [S.mabi] at h
   exact h
 
+/-- **The walk's invariant holds of the machine at `s`**, for a running walk state of an accepted path of `g`. -/
+def AtBody (P : WProg World) (g : Nat) (s : MachEv.State World) : Prop :=
+  g < P.nfun ∧ ∃ (eC : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
+    (cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm) (ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa)
+    (pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets) (σs : State World) (pi ci : Usize)
+    (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64) (y : WState) (psT : certcheck_mach.path_check.P)
+    (lits : certcheck_word.Lits) (tr : List (Nat × Nat)) (i : Nat),
+    InvBody (P.X g) eC pin c cm ma pw (P.W g) σs s pi ci ar0 w0 y psT ∧ Accepted (P.X g) pi ci ar0 w0 ∧
+    PathTrace (P.X g) pi ci tr ∧ i < tr.length ∧ TgtAt (P.X g) pi ci ar0 w0 i y psT lits ∧ y.2.2.2.2 = true ∧
+    Facts y.1
+
+/-- **At a position of a followed run outside the cold stubs and the resolvers' calls** the walk's invariant holds, or
+the run is at an op of a propagation code. -/
+theorem here_followed {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgStat P mabi row sigs)
+    {τ : Traj (edgeW P mabi) s0} {n j : Nat} (hin : InLen τ.len n) (hj : j ≤ n)
+    (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (H : FollowedTo σ0 τ n) (nS : ¬ InStub P τ.st j)
+    (nW : ¬ InWindow P τ.st j) : (∃ g, AtBody P g (τ.st j)) ∨ OnProp P (τ.st j) := by
+  obtain ⟨_, _, _, _, init, -⟩ := b.boot
+  obtain ⟨F, hF, owes, -⟩ := H
+  obtain ⟨k, hk, hb, no⟩ := last_boundary (b_zero hF) j
+  have hkn : k ≤ n := hk.trans hj
+  rcases walkB_followed F hF S.facts (len_of S.trace) (lastNoCall_of S.trace)
+      (fun _ _ _ _ h => by rw [S.unw] at h; exact h) (hin.le hkn) (run k hkn) hb with
+    ⟨g, pin, ci, y, hw⟩ | ⟨hp, hn⟩
+  · obtain ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, trav, hA, ht, hlt, hT, hr, fa, hbk⟩ := id hw
+    have np : ¬ InProp P τ.st k := by
+      have h : ¬ F.U k := trav.2.2
+      rw [hF.prop] at h
+      exact h
+    obtain ⟨hbn, -⟩ := body_between S.prod init.2.2.1 init.2.1 S.thunk (S.fn g hg).table hg (S.facts g hg)
+      (hin.le hj) no nS nW np (owes.moved k hkn hb g pin ci y hw) hk hbk (owes.notEdge k hkn hb g pin ci y hw)
+    exact .inl ⟨g, hg, eC, pin, _, _, _, _, σs, pi, ci, ar0, w0, y, psT, lits, tr, i, hbn, hA, ht, hlt, hT, hr, fa⟩
+  · rcases Nat.lt_or_ge k j with h | h
+    · exact (no (k + 1) (by omega) h (hn (hin.le (by omega)))).elim
+    · obtain rfl : k = j := by omega
+      exact .inr hp
+
 /-- **HEAP-BUMP-8 at a local step from a running state of a followed run.** `stub`: inside a cold stub (T6, G7). -/
 theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgStat P mabi row sigs)
     (G : ∀ g, g < P.nfun → MoveStat P g) (x86 : P.arch = MachEv.Arch.x86) {τ : Traj (edgeW P mabi) s0} {n : Nat}
@@ -490,28 +527,15 @@ theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Pro
   · exact stub nS
   by_cases nW : InWindow P τ.st n
   · exact .inl (window_keep S.prod hin nW hops step)
-  obtain ⟨F, hF, owes, -⟩ := H
-  obtain ⟨k, hk, hb, no⟩ := last_boundary (b_zero hF) n
-  rcases walkB_followed F hF S.facts (len_of S.trace) (lastNoCall_of S.trace)
-      (fun _ _ _ _ h => by rw [S.unw] at h; exact h) (hin.le hk) (run k hk) hb with
-    ⟨g, pin, ci, y, hw⟩ | ⟨hp, hn⟩
-  · obtain ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, trav, hA, ht, hlt, hT, hr, fa, hbk⟩ := id hw
-    have np : ¬ InProp P τ.st k := by
-      have h : ¬ F.U k := trav.2.2
-      rw [hF.prop] at h
-      exact h
-    obtain ⟨hbn, -⟩ := body_between S.prod init.2.2.1 init.2.1 S.thunk (S.fn g hg).table hg (S.facts g hg) hin no
-      nS nW np (owes.moved k hk hb g pin ci y hw) hk hbk (owes.notEdge k hk hb g pin ci y hw)
-    have env : (τ.st n).m.env = P.prog.consts (τ.st n).func := by
+  rcases here_followed b S hin (Nat.le_refl n) run H nS nW with
+    ⟨g, hg, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hbn, hA, ht, hlt, hT, hr, fa⟩ | hp
+  · have env : (τ.st n).m.env = P.prog.consts (τ.st n).func := by
       refine BeamcProofs.RouteB.E2.envOk_run (fun k hk => τ.step k (hin.le hk)) ?_ n le_rfl
       show (τ.st 0).m.env = P.prog.consts (τ.st 0).func
       rw [τ.start, init.1]
       exact init.2.2.2.2.2.2.1
     exact moves_at_walk (S.facts g hg) (S.fn g hg) (G g hg) x86 hbn hA ht hlt hT hr fa env here hops step
-  · rcases Nat.lt_or_ge k n with h | h
-    · exact (no (k + 1) (by omega) h (hn (hin.le h))).elim
-    · obtain rfl : k = n := by omega
-      exact .inl (prop_keep S.arch hp hops step)
+  · exact .inl (prop_keep S.arch hp hops step)
 
 /-- **`RunsOwe.moves`**: the next step of a followed run, unless a runtime row, keeps the heap register or moves it to an
 aligned word of the young generation. -/
