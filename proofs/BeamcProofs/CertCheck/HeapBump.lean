@@ -37,7 +37,7 @@ abbrev Arena := BeamcCore.Opt.ssa_sym.sym.Arena
 
 /-- **An accepted bump** (`heap_bump_ok` returned `true`): `heap0` set, `room > 0`, the current
 register and the new value at offsets `0 ≤ kc ≤ kv ≤ room` from `heap0` (`kc >= 0`: the fail-closed
-check of CUT-HEAP-BUMP; the step `kv - kc` a multiple of 8, HEAP-BUMP-8, is not needed here). -/
+check of CUT-HEAP-BUMP), and the step `kv - kc` a multiple of 8 (HEAP-BUMP-8). -/
 theorem heap_bump_ok_spec {ar : Arena} {st : certcheck_mach.MState} {v : Std.U32}
     (h : certcheck_mach.heap_bump_ok ar st v = ok true) :
     st.heap0 ≠ ssa_sym.sym.NONE ∧ (0#i64 : Std.I64).val < st.room.val ∧
@@ -45,7 +45,7 @@ theorem heap_bump_ok_spec {ar : Arena} {st : certcheck_mach.MState} {v : Std.U32
       cur ≠ ssa_sym.sym.NONE ∧
       certcheck_mach.base_off ar cur = ok (st.heap0, kc) ∧
       certcheck_mach.base_off ar v = ok (st.heap0, kv) ∧ 0 ≤ kc.val ∧ kc.val ≤ kv.val ∧
-      kv.val ≤ st.room.val := by
+      kv.val ≤ st.room.val ∧ (kv.val - kc.val) % 8 = 0 := by
   unfold certcheck_mach.heap_bump_ok at h
   split at h
   · cases Result.ok_injective h
@@ -78,12 +78,27 @@ theorem heap_bump_ok_spec {ar : Arena} {st : certcheck_mach.MState} {v : Std.U32
   split at h
   case isFalse => cases Result.ok_injective h
   rename_i hle
+  -- `subst` reorders the shadowed `h`s: name the last one first
+  have h9 := h
   subst hbv hbc
   have hr' : ¬ st.room.val ≤ (0#i64 : Std.I64).val := hr
   have hk0' : (0#i64 : Std.I64).val ≤ kc.val := hk0
   have hk' : kc.val ≤ kv.val := hk
   have hle' : kv.val ≤ st.room.val := hle
-  exact ⟨h0, by omega, cur, kc, kv, hcur, hcn, hc, hv, by simpa using hk0', hk', hle'⟩
+  have h8 : (kv.val - kc.val) % 8 = 0 := by
+    obtain ⟨i, hi, h9⟩ := (bind_eq_ok _ _ _).mp h9
+    obtain ⟨i1, hi1, h9⟩ := (bind_eq_ok _ _ _).mp h9
+    have h1 : i1 = 0#i64 := by simpa using Result.ok_injective h9
+    have ei : i.val = kv.val - kc.val := by
+      have := IScalar.sub_equiv kv kc; rw [hi] at this; simp at this; exact this.2.2.1
+    have hy : (8#i64 : Std.I64).val ≠ 0 := by decide
+    have hs := IScalar.rem_spec i hy
+    rw [hi1] at hs
+    have hm : i1.val = Int.tmod i.val (8#i64 : Std.I64).val := by simpa using hs
+    rw [h1, show ((8#i64 : Std.I64).val) = 8 from by decide,
+      Int.tmod_eq_emod_of_nonneg (by omega), ei] at hm
+    exact hm.symm
+  exact ⟨h0, by omega, cur, kc, kv, hcur, hcn, hc, hv, by simpa using hk0', hk', hle', h8⟩
 
 /-- **An accepted bump's words**: under `AddrVal`, the new register word is `ρ heap0 + kv` and
 the current one `ρ heap0 + kc`, `kc ≤ kv ≤ room`. -/
@@ -93,7 +108,7 @@ theorem heap_bump_ok_sound {ρ : Std.U32 → BitVec 64} {ar : Arena} (val : Addr
     ∃ (cur : Std.U32) (kc kv : Std.I64), certcheck_mach.heap_now st = ok cur ∧
       ρ cur = ρ st.heap0 + kc.bv ∧ ρ v = ρ st.heap0 + kv.bv ∧
       kc.val ≤ kv.val ∧ kv.val ≤ st.room.val ∧ (0#i64 : Std.I64).val < st.room.val := by
-  obtain ⟨-, hr, cur, kc, kv, hcur, -, hc, hv, -, hk, hroom⟩ := heap_bump_ok_spec h
+  obtain ⟨-, hr, cur, kc, kv, hcur, -, hc, hv, -, hk, hroom, -⟩ := heap_bump_ok_spec h
   exact ⟨cur, kc, kv, hcur, base_off_sound val hc, base_off_sound val hv, hk, hroom, hr⟩
 
 theorem i64_bv_toNat {k : Std.I64} (h : 0 ≤ k.val) : k.bv.toNat = k.val.toNat := by
@@ -112,7 +127,7 @@ theorem heap_bump_le {ρ : Std.U32 → BitVec 64} {ar : Arena} (val : AddrVal ρ
     (hi : (ρ st.heap0).toNat + st.room.val.toNat ≤ lim) (hlim : lim < 2 ^ 64) :
     (ρ v).toNat ≤ lim ∧ ∃ kv : Std.I64, certcheck_mach.base_off ar v = ok (st.heap0, kv) ∧
       0 ≤ kv.val := by
-  obtain ⟨-, -, cur, kc, kv, hcur, -, hc, hv, hkc, hk, hroom⟩ := heap_bump_ok_spec h
+  obtain ⟨-, -, cur, kc, kv, hcur, -, hc, hv, hkc, hk, hroom, -⟩ := heap_bump_ok_spec h
   have hkv : 0 ≤ kv.val := by omega
   refine ⟨?_, kv, hv, hkv⟩
   rw [base_off_sound val hv, BitVec.toNat_add, i64_bv_toNat hkv]
@@ -151,7 +166,7 @@ theorem bump_mem_of_region {Zn : BeamcProofs.CertCheck.Region.Zones} {E : BeamcP
     (inside : ∀ a w, Zn.alloc a w → y ≤ a ∧ a + w ≤ L) {ar : Arena} (val : AddrVal (fun u => ρ u.val) ar)
     {v : Std.U32} (h : certcheck_mach.heap_bump_ok ar st v = ok true) :
     y ≤ (ρ v.val).toNat ∧ (ρ v.val).toNat ≤ L := by
-  obtain ⟨-, hr, cur, kc, kv, hcur, -, hc, hv, hkc, hk, hroom⟩ := heap_bump_ok_spec h
+  obtain ⟨-, hr, cur, kc, kv, hcur, -, hc, hv, hkc, hk, hroom, -⟩ := heap_bump_ok_spec h
   have hvw : ρ v.val = ρ st.heap0.val + kv.bv := base_off_sound (ρ := fun u => ρ u.val) val hv
   by_cases h0 : kv.val = 0
   · obtain ⟨k, hkv, hw⟩ := heapWord_one (st := st) (j := 0) le_rfl (by simp at hr; omega)

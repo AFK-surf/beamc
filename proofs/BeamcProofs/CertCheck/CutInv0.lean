@@ -123,8 +123,8 @@ is: at the walk state `y` of an accepted path of cut `c` at index 0 (`TgtAt`: th
 `psT` has every paired result pending; each is pinned to its prophecy word
 `(pw pi ar0 w0).word`. The entry view is kept: the start's epoch opens in it (`StartSide.sees`). -/
 def StartLiftOb (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
-    (cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory)
-    (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (σt : BeamcProofs.Sim.MachEv.State World) : Prop :=
   ∀ (pi ci : Std.Usize) ar0 w0 (y : BeamcProofs.RouteB.Checker.Walk.WState) psT lits,
     ci.val = c → Accepted X pi ci ar0 w0 → TgtAt X pi ci ar0 w0 0 y psT lits → Facts y.1 →
@@ -135,7 +135,7 @@ def StartLiftOb (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
       E.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) →
       ∃ npin, BeamcProofs.CertCheck.Walk.CohAtP (fun E' =>
           BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms E' ∧ E'.view = E.view)
-          Zn (Reads.ofState σt.m) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi) (ma pi)
+          Zn (Reads.ofState σt.m) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi ar0 w0) (ma pi ar0 w0)
           E.valNode npin lits (y.1, y.2.1) ∧
         BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin
 
@@ -144,20 +144,25 @@ memory holds the off-heap words, and the run's memory of the start's epoch is th
 (the contract names no location twice) and `Inv`'s `Facts` and `ValUniq` the start's alive nodes
 (`start_alive`) are in the arena, no pending result, and live (`AliveStart.aliveNode_start`, B3): the start
 state holds each of them.
-Owners: `sorted` the acceptance of the contracts (`check_mach_listed`), `sees` / `off` / `mem` the composition. -/
+Owners: `sorted` the acceptance of the contracts (`check_mach_listed`), `sees` / `off` / `mem` / `slot` the
+composition. -/
 structure StartSide (X : CutCtx World) (c : Nat) (pin : EntryPin)
-    (ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory)
+    (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (σt : BeamcProofs.Sim.MachEv.State World) : Prop where
   sees : ∀ x w, X.prog.literals x = some w → pin.view.stable x = some w
   off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt
   mem : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
-    TgtAt X pi ci ar0 w0 0 y psT lits → ma pi y.2.1.epoch.val = some σt.m.mem
+    TgtAt X pi ci ar0 w0 0 y psT lits → ma pi ar0 w0 y.2.1.epoch.val = some σt.m.mem
+  /-- The prophecy `cm` is right at the start's own slot. -/
+  slot : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
+    TgtAt X pi ci ar0 w0 0 y psT lits → SlotMem (cm pi ar0 w0) y.2.1 σt
   sorted : ∀ k, X.cert.contracts.val[c]? = some k → certcheck_mach.path_check.locs_sorted k = ok true
 
 /-- **`Inv` at index 0** (`StartOb`). -/
 theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat} {π : Nat → Nat}
-    {cm : Std.Usize → Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Std.Usize → Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
     {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
     (hC : CutContract X entryCsr pin c σs σt) (R : Reads) (gcG : GcGrows)
@@ -165,7 +170,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
       ci.val = c → Accepted X pi ci ar0 w0 → ∀ b,
       X.cert.cut.paths.val[pi.val].f_blocks.val[0]? = some b → b.val = cutBlock X c)
     -- the start's epoch (START-SIDE)
-    (sd : StartSide X c pin ma σt)
+    (sd : StartSide X c pin cm ma σt)
     -- the start's `CohAtW` from the contract's `CohAtE` (`StartInv.startLift_of`)
     (lift : StartLiftOb X entryCsr pin c cm ma pw σt)
     -- the machine position at the cut (`TgtPc` at index 0; SEGPROD, P4)
@@ -181,6 +186,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   have hpf := BeamcProofs.CertCheck.PendFreeStart.pendFree_start sr pi ci ar0 w0 y psT lits hci hacc ht
   have hst := BeamcProofs.CertCheck.StartTerms.terms_tgtAt ht fa.2.2.1
   have hsm := sd.mem pi ci ar0 w0 y psT lits hci hacc ht
+  have hsl0 := sd.slot pi ci ar0 w0 y psT lits hci hacc ht
   have hls : ∀ hk : ci.val < X.cert.contracts.val.length,
       certcheck_mach.path_check.locs_sorted X.cert.contracts.val[ci.val] = ok true :=
     fun hk => sd.sorted _ (by rw [← hci]; exact List.getElem?_eq_getElem hk)
@@ -217,14 +223,14 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
       (alloc.vec.Vec.deref rd) E'.valNode) hcoF (fun _ h => h)
     ((scov.mono g).monoL fun i h hn => hn h) (fun p hp => ((slrl p hp).mono g).monoL fun i h hn => hn h)
     (fun i hi => BeamcProofs.CertCheck.PendFreeStart.retVn_start rfl hpr hov4 (Classical.not_not.mp hi))
-  have hcoS := hcoR.setEpoch (P' := CutEnvV X entryCsr pin (ma pi) Zn npin
+  have hcoS := hcoR.setEpoch (P' := CutEnvV X entryCsr pin (ma pi ar0 w0) Zn npin
       (ar4, st, _) (startP env rd lits bf br tr al)) st.epoch.val
     fun E cv ll vw em hE => ⟨hE.1, BeamcProofs.CertCheck.Walk.EpochEnv.opens em hsm
       (fun a x hx => BeamcProofs.RouteB.Cut.Word.heapView_in_mem sd.off a x (vw.1 a x hx))
       (fun x w hx => by rw [hE.2, hvw', hvw]; exact sd.sees x w hx) (hsl E.live cv)
         ⟨fun a x hx => hzi.view a x (vw.1 a x hx), fun t ht => .inl (hst t ht)⟩⟩
   refine ⟨Zn, _, npin, (by rw [seen_zero (by first | rfl | simp)]; exact hcoS), hzi.zin,
-    ⟨hpctx, BeamcProofs.CertCheck.PendFreeStart.vnLane_ret (by rw [hval]; exact hvl)⟩, hpp, ⟨hpf, hsa⟩, ?_, htpc⟩
+    ⟨hpctx, BeamcProofs.CertCheck.PendFreeStart.vnLane_ret (by rw [hval]; exact hvl), hsl0⟩, hpp, ⟨hpf, hsa⟩, ?_, htpc⟩
   intro arS0 psS0 wS0 hs
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
     tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hbf', hloop, hmem, hh1,

@@ -30,9 +30,9 @@ local macro "bad_ifp " c:term " as " hc:ident " in " h:ident : tactic =>
              · exact absurd (iteP_t $hc:ident $h:ident) (fun e => by have e' := Result.ok_injective e; simp at e')
              replace $h:ident := iteP_f $hc:ident $h:ident))
 
-/-- The two pairing cursors and the target's log are kept. -/
+/-- The two pairing cursors and the target's part of the record are kept. -/
 abbrev Kept (p q : BeamcCore.CertCheck.certcheck_mach.path_check.P) : Prop :=
-  (q.next_pair, q.next_bar, Log q) = (p.next_pair, p.next_bar, Log p)
+  (q.next_pair, q.next_bar, Held q) = (p.next_pair, p.next_bar, Held p)
 
 theorem srcTail_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
@@ -316,7 +316,7 @@ theorem join_loop0_pair {f : ssa.SsaFunction} {t : Usize} {ar ar' : ssa_sym.sym.
 theorem join_loop1_pair {saved : alloc.vec.Vec (Usize × U32)} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {j : Usize}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1 ps saved j = ok ps') : Kept ps ps' := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1 at h
-  exact loop_keeps_field _ (fun p => (p.next_pair, p.next_bar, Log p)) (fun st rr hs => by
+  exact loop_keeps_field _ (fun p => (p.next_pair, p.next_bar, Held p)) (fun st rr hs => by
     rcases st with ⟨p1, d1⟩
     change BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1.body saved p1 d1 = ok rr at hs
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1.body at hs
@@ -330,6 +330,34 @@ theorem join_loop1_pair {saved : alloc.vec.Vec (Usize × U32)} {ps ps' : BeamcCo
     · replace hs := iteP_f hlt hs
       cases Result.ok_injective hs
       rfl) _ _ h
+
+/-- Binding a block's parameters keeps the target's part of the record. -/
+theorem bind_params_held {f : ssa.SsaFunction} {p q : BeamcCore.CertCheck.certcheck_mach.path_check.P} {t : U32}
+    {a : Slice U32} (h : BeamcCore.CertCheck.certcheck_mach.path_check.bind_params f p t a = ok (true, q)) :
+    Held q = Held p := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.bind_params at h
+  bindv h as i with hi
+  bindv h as sb with hsb
+  bad_if (alloc.vec.Vec.len sb.params != Slice.len a) as c1 in h
+  bindv h as ps1 with hl1
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.bind_params_loop at hl1
+  exact loop_keeps_field _ (fun p => Held p) (fun st rr hs => by
+    rcases st with ⟨p1, d1⟩
+    dsimp only at hs
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.bind_params_loop.body at hs
+    by_cases hlt : d1 < alloc.vec.Vec.len sb.params
+    · replace hs := iteP_t hlt hs
+      bindv hs as x with hx
+      bindv hs as vi with hvi
+      bindv hs as i2 with hi2
+      bindv hs as ⟨z, back⟩ with hm
+      bindv hs as d1 with hd1
+      cases Result.ok_injective hs
+      rfl
+    · replace hs := iteP_f hlt hs
+      cases Result.ok_injective hs
+      rfl) _ _ hl1
 
 /-! ## Terminators -/
 
@@ -560,7 +588,8 @@ theorem src_term_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (o, ar', ps', w'))
     (hb : f.blocks.val[b.val]? = some blk) (nb : ∀ x, o ≠ .Bad x) :
     Kept ps ps' ∨
-      (ps'.next_pair.val = ps.next_pair.val + 1 ∧ ps'.next_bar.val = ps.next_bar.val + 1 ∧ Log ps' = Log ps ∧ (∃ ts, o = .Exit ts) ∧
+      (ps'.next_pair.val = ps.next_pair.val + 1 ∧ ps'.next_bar.val = ps.next_bar.val + 1 ∧
+        Held ps' = Held ps ∧ (∃ ts, o = .Exit ts) ∧
         ∃ m fn args, blk.term = .TailCallBif m fn args) := by
   cases o with
   | Bad x => exact absurd rfl (nb x)

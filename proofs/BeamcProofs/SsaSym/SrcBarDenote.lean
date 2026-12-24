@@ -118,7 +118,7 @@ theorem envDenote_send {ar ar3 ar' : ssa_sym.sym.Arena} {E : Env} {f : ssa.SsaFu
   have env3 : EnvDenote (absArena ar3) E f entry ps1 regs (b, k) :=
     envDenote_keep (envDenote_prefix env pre) same.1 same.2
   obtain ⟨p1, h1, h2⟩ := src_val_sound hv nov bound env3 dom ne'
-  obtain ⟨-, h3⟩ := src_val_lane hv nov bound (fun w j hw nj => (env3.1 w j hw nj).1) env3.2.2.2
+  obtain ⟨-, h3⟩ := src_val_lane hv nov bound (fun w j hw nj => (env3.1 w j hw nj).1) env3.2.2.2.1
     (fun ins' d n h => dsafe ins' [] d _ (.inl (const_recipe h []))) ne'
   refine envDenote_define env (pre.trans p1) hb hk rfl uniq h1 (by rw [h2, hx]) ne' ?_
     (by rw [hps]; exact same.2) (fun n hn => by simp [baseRecipe] at hn) (h3.trans sendT)

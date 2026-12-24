@@ -30,7 +30,7 @@ def OnGoto (P : WProg World) (s : MachEv.State World) : Prop :=
   P.prog.funcs[s.func]? = some (P.W s.func).mf.ops.val ∧
     ∃ (ca : Call (P.W s.func).mf (P.W s.func).sigs (P.W s.func).atoms) (q : Usize),
       s.m.pc = ca.pos.val ∧ ca.r = .Ok (.Goto q) ∧
-      ca.pA.steps.val.length = ca.pB.steps.val.length ∧ LP (P.W s.func).mf ca.pB.label_pos
+      ca.pA.steps.val.length = ca.pB.steps.val.length ∧ CallOk (P.W s.func).p0 ca
 
 /-- **At a call of a segment's table**: some step of the segment `ci` was pushed by the call at this op. -/
 def OnCall (P : WProg World) (s : MachEv.State World) : Prop :=
@@ -54,20 +54,20 @@ def Pos (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
 
 /-- **Over the absorbed ops up to position `j`**: `j` is still on them, or the run came to where they lead, or to an
 unwinding jump (`NoTrapRun.reach_upto`). -/
-theorem reach_upto {st : Nat → MachEv.State World} {g j : Nat}
-    (hfn : P.prog.funcs[g]? = some (P.W g).mf.ops.val) (step : ∀ i, i < j → AbsorbedAt P st g i)
-    {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms x y) :
-    ∀ k, k ≤ j → (st k).func = g → (st k).m.pc = x.1 →
+theorem reach_upto {st : Nat → MachEv.State World} {g k0 j : Nat}
+    (hfn : P.prog.funcs[g]? = some (P.W g).mf.ops.val) (step : ∀ i, k0 ≤ i → i < j → AbsorbedAt P st g i)
+    {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
+    ∀ k, k0 ≤ k → k ≤ j → (st k).func = g → (st k).m.pc = x.1 →
       OnGoto P (st j) ∨ ∃ i, k ≤ i ∧ i ≤ j ∧
         (((st i).func = g ∧ (st i).m.pc = y.1) ∨ (i < j ∧ UnwindJump P (st i))) := by
   induction a with
-  | refl x => exact fun k hk hf hp => .inr ⟨k, Nat.le_refl k, hk, .inl ⟨hf, hp⟩⟩
-  | goto ca hx hr np lp rest ih =>
-    intro k hk hf hp
+  | refl x => exact fun k _ hk hf hp => .inr ⟨k, Nat.le_refl k, hk, .inl ⟨hf, hp⟩⟩
+  | goto ca hx hr np lp nc rest ih =>
+    intro k h0 hk hf hp
     subst hx
     rcases Nat.lt_or_ge k j with hlt | hge
-    · rcases step k hlt ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu
-      · rcases ih (k + 1) hlt hf' hp' with h | ⟨i, h1, h2, h⟩
+    · rcases step k h0 hlt ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu
+      · rcases ih (k + 1) (by omega) hlt hf' hp' with h | ⟨i, h1, h2, h⟩
         · exact .inl h
         · exact .inr ⟨i, by omega, h2, h⟩
       · exact .inr ⟨k, Nat.le_refl k, hk, .inr ⟨hlt, hu⟩⟩
@@ -89,7 +89,7 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
   obtain ⟨hf, -, c, d, hfn', -, hc, ⟨ha, -⟩ | tl | ed, -⟩ := ht
   rotate_right
   · exact absurd ed (notEdge c d hc)
-  · rcases reach_upto hfn (fun i hi => step i (by omega)) ha k hk (hf.trans hg) rfl with
+  · rcases reach_upto (k0 := k) hfn (fun i _ hi => step i (by omega)) ha k (Nat.le_refl k) hk (hf.trans hg) rfl with
       h | ⟨i, hki, hij, ⟨hfi, hp⟩ | ⟨hlt', hu⟩⟩
     · exact .inl h
     · rcases Nat.lt_or_ge i j with hij' | hij'
@@ -120,8 +120,7 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
         unfold OnCall
         rw [hfi]
         exact ⟨hlt, hfn, ci, hs, _, c, hI.lt hc, hc, hp.symm⟩
-    · exact (no (i + 1) (by omega) hlt' (.inr (.inr (.inr (.inl
-        ⟨i, Nat.lt_succ_self i, hu, fun m h1 h2 => by omega⟩))))).elim
+    · exact (no (i + 1) (by omega) hlt' (b_of_unwind hu)).elim
   · rcases Nat.lt_or_ge k j with h | h
     · exact (no (k + 1) (by omega) h (tail c d hc tl (by omega))).elim
     · obtain rfl : k = j := by omega

@@ -44,7 +44,8 @@ variable {World : Type}
 
 /-- **A paired call has returned**: the source stepped from the row at `σ1` to `σ'`, and a register that holds a
 result `r` of the barrier (`res`) after it represents, in the machine's heap view `hv'`, the source's value of it.
-`row`: a call with a next row; `tail`: a `TailCallBif`, which leaves the function.
+`row`: a call with a next row; `tail`: a `TailCallBif`, where the source waits (`σ' = σ1`: its step is owed until
+the target's `Return`).
 Only for a call that **returned normally**: a call that raised has no such `σ'` (TAIL-BIF-RAISE, CC_COVER). -/
 structure CallBack (X : CutCtx World) (hv' : HeapView) (R' : Reads) (st2 : certcheck_mach.MState)
     (res : List Std.U32) (σ1 σ' : State World) : Prop where
@@ -108,13 +109,14 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     (al : BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch)
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar))
     (termL : ∀ w v, LaneRepr hv .Term w v → valLane v = .Term)
-    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → Es.names = X.names.names → Statics X Es)
+    (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
     (sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, X.f.blocks.val[b]? = some sb →
       BeamcCore.Opt.ssa.SsaInstr.Send dst dest msg reds ∈ sb.instrs.val →
       (valType X.f msg).map valTypeCode = (valType X.f dst).map valTypeCode)
     -- SRC-ROW-AT-DST
     (own : ∀ (hpx : pi.val < X.cert.paths.val.length) sb bu fr (z z' : BState),
       ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr (alloc.vec.Vec.len sb.instrs)) z z' →
+      z'.2.1.next_pair.val = z.2.1.next_pair.val + 1 →
       X.f.blocks.val[bu.val]? = some sb →
       ∀ ins bar, sb.instrs.val[z.2.2.2.1.val]? = some ins → (∀ a b c e, ins ≠ .Send a b c e) →
       z.2.1.bars.val[z.2.1.next_bar.val]? = some bar → ∀ d r, verifierDestinations ins = [d] →
