@@ -492,51 +492,28 @@ set_option maxHeartbeats 2000000 in
 theorem instrSym_grows {ar ar' : XA} {f : BeamcCore.Opt.ssa.SsaFunction}
     {ins : BeamcCore.Opt.ssa.SsaInstr} {args : Slice U32} {r}
     (h : certcheck_mach.path_check.instr_sym ar f ins args = ok (r, ar')) : Grows ar ar' := by
-  have eff {i : ssa_sym.ssa.InstrSym} {d : BeamcCore.Opt.ssa.ValId} {g : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × U32) →
-      ssa_sym.ssa.InstrSym}
-      (h : (do let defs ← alloc.vec.Vec.push (alloc.vec.Vec.new (BeamcCore.Opt.ssa.ValId × U32)) (d, ssa_sym.sym.NONE)
-               ok (g defs, ar)) = ok (i, ar')) : Grows ar ar' := by
+  unfold certcheck_mach.path_check.instr_sym at h
+  obtain ⟨⟨ins1, dst⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases dst with
+  | none =>
+    obtain ⟨x, hx⟩ : ∃ x, x = ins1 := ⟨_, rfl⟩
+    cases ins1 with
+    | CallBif d m fn xs o =>
+      cases o with
+      | none => exact instrSymExt_grows (f := f) (ins := x) (args := args) (by rw [hx]; exact h)
+      | some e =>
+        -- U1: a call with an exception edge defines its result with no node
+        obtain ⟨defs, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, rfl⟩ := e
+        exact Grows.refl _
+    | _ => exact instrSymExt_grows (f := f) (ins := x) (args := args) (by rw [hx]; exact h)
+  | some d =>
     obtain ⟨defs, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, rfl⟩ := e
     exact Grows.refl _
-  cases ins
-  case CallBif d m fn xs o =>
-    cases o with
-    | none =>
-      unfold certcheck_mach.path_check.instr_sym at h
-      simp only [Std.bind_ok] at h
-      exact eff h
-    | some e =>
-      -- U1: a call with an exception edge defines its result with no node
-      unfold certcheck_mach.path_check.instr_sym at h
-      simp only [Std.bind_ok] at h
-      exact eff h
-  case Send d a b c =>
-    unfold certcheck_mach.path_check.instr_sym at h
-    simp only [Std.bind_ok] at h
-    exact eff h
-  case MakeFun d i fr =>
-    unfold certcheck_mach.path_check.instr_sym at h
-    simp only [Std.bind_ok] at h
-    exact eff h
-  case Prim ds op a fl =>
-    cases fl with
-    | none =>
-      unfold certcheck_mach.path_check.instr_sym at h
-      obtain ⟨⟨ins1, dst⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
-      dsimp only at hm
-      obtain ⟨o1, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hm).symm
-      cases dst with
-      | none => exact instrSymExt_grows (ins := .Prim ds op a none) h
-      | some d => exact eff h
-    | some e =>
-      unfold certcheck_mach.path_check.instr_sym at h
-      simp only [Std.bind_ok] at h
-      exact instrSymExt_grows h
-  all_goals
-    unfold certcheck_mach.path_check.instr_sym at h
-    simp only [Std.bind_ok] at h
-    exact instrSymExt_grows h
 
 end BeamcProofs.CertCheck.StartGrows
