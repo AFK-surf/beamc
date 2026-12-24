@@ -215,11 +215,12 @@ theorem offOK_exit {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
 
 open BeamcProofs.CertCheck.SegprodTrace in
 theorem offOK_absorb {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
-    {atoms : Slice String} {x y : Pt} (a : Absorb mf sigs atoms x y) (h : OffOK mf x.2) :
+    {atoms : Slice String} {p0 : mach_verify.segprod.Prod} {x y : Pt} (a : Absorb mf sigs atoms p0 x y)
+    (h : OffOK mf x.2) :
     OffOK mf y.2 := by
   induction a with
   | refl x => exact h
-  | goto c hx hr np lp rest ih =>
+  | goto c hx hr np ok nc rest ih =>
     apply ih
     have : c.sp = _ := congrArg Prod.snd hx
     exact offOK_call c hr (this ▸ h)
@@ -227,18 +228,18 @@ theorem offOK_absorb {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (
 open BeamcProofs.CertCheck.SegprodTrace in
 /-- **`OffOK` along a link** (`LinkAt`'s `next`): the following call reads `OffOK`. -/
 theorem offOK_follows {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
-    {atoms : Slice String} {c c' : Call mf sigs atoms} (f : Follows c c')
+    {atoms : Slice String} {p0 : mach_verify.segprod.Prod} {c c' : Call mf sigs atoms} (f : Follows p0 c c')
     (h : OffOK mf c.sp) : OffOK mf c'.sp := by
-  rcases f with rfl | ⟨e, he, a⟩
+  rcases f with rfl | ⟨e, he, a, -⟩
   · exact h
   · exact offOK_absorb a (offOK_exit c he h)
 
 open BeamcProofs.CertCheck.SegprodTrace in
 /-- **`OffOK` along a branch arm** (`LinkAt`'s `Branch`): a `Jcc` keeps the offset on both arms. -/
 theorem offOK_armFollows {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
-    {atoms : Slice String} {c c' : Call mf sigs atoms} {th : Bool}
-    (f : ArmFollows c th c') (h : OffOK mf c.sp) : OffOK mf c'.sp := by
-  rcases f with rfl | ⟨e, he, a⟩
+    {atoms : Slice String} {p0 : mach_verify.segprod.Prod} {c c' : Call mf sigs atoms} {th : Bool}
+    (f : ArmFollows p0 c th c') (h : OffOK mf c.sp) : OffOK mf c'.sp := by
+  rcases f with ⟨-, rfl⟩ | ⟨e, he, a, -⟩
   · exact h
   · apply offOK_absorb a
     unfold Call.armExit at he
