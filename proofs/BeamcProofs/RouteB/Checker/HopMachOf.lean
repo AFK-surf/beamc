@@ -25,7 +25,7 @@ step (`Hop.tgt`) is `EmptySel.tgtSel_empty`'s, `callLand_of`'s or `tailLand_of`'
 Named premises. Of the program and its certificate, `SegStat`: `nw` / `free` (FRAME-STEP-PIN, P4:
 `segprod::reg_roles` lists neither SP nor `ctx`, `RolesFree`), `csrs` (#2077), `short` (TERMCMP-COUNT-U32), and, read off the
 acceptance and the linked program, `arch`, `chk`, `keep` (check 62's cut form), `logic`. Of a silent step, `HopRun`:
-`env` (`E2.envOk_run` from the boot), `lim` (LV's `limit_run`), `view` (STORE-REGION, RC), `bnd` (`ExitFacts.bnd`). No
+`env` (`E2.envOk_run` from the boot), `lim` (LV's `limit_run`), `view` (STORE-REGION, RC). No
 Lean instance shows them met together yet.
 -/
 
@@ -177,8 +177,6 @@ structure HopRun {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (g : Na
     MachEv.ctxWord mabi (R.T.st (m + 1)) .heapLimit = MachEv.ctxWord mabi (R.T.st m) .heapLimit
   /-- The heap view only grows. -/
   view : k.2 = R.E k.1 → (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st k'.1))
-  bnd : ∀ (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (R.T.st k.1) d y →
-    (R.T.st k.1).m.pc = cl.pos.val + 3 → B P R.T.st (k.1 + 1)
 
 /-! ## The run of a hop -/
 
@@ -397,9 +395,10 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       rcases tailAt.2 with ⟨-, h, -⟩ | ⟨h, -⟩
       · exact h
       · omega
-    have bnd : (R.T.st k.1).m.pc = cl.pos.val + 3 → R.B (k.1 + 1) := fun hp => by
+    have bnd : (R.T.st k.1).m.pc = cl.pos.val + 3 → R.B (k.1 + 1) := fun _ => by
       rw [hRB]
-      exact H.bnd cl d y tailAt hp
+      exact AbsorbedOf.tail_of (τ := EmptyWire.trajOf R) hP h0 hz (EmptyWire.hop_succ hop he) thunk T.code hf
+        (I.ok _ _ hc) tailAt
     have hk' : k'.1 = k.1 + 1 := by
       have := BeamcProofs.CertCheck.SegprodLand.macro_end (n := 0) hm (bnd hpc3) fun j h1 h2 => by omega
       exact this
