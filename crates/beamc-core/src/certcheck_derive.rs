@@ -1730,6 +1730,31 @@ mod tests {
         assert!(derive_replay(&mut ar, &g, &not_nil, &mut w).bottom);
     }
 
+    /// `AX_TERMCMP` reads only a comparison below a literal of `Γ`: one a step names (`s.b`) and `Γ`
+    /// does not hold was made by another path.
+    #[test]
+    fn term_cmp_is_read_from_the_literals() {
+        use crate::certcheck_mach::OPQ_TERM_CMP;
+        let mut ar = Arena::new();
+        let (x, y) = (ar.val(1), ar.val(2));
+        let zero = ar.imm(0);
+        let mine = ar.intern(Node::Opaque(OPQ_TERM_CMP + 1, x, y));
+        let other = ar.intern(Node::Opaque(OPQ_TERM_CMP + 1, y, x));
+        let eq = ar.intern(Node::Op(OP_CMP, x, y));
+        let mine_zero = ar.intern(Node::SetCC(C_EQ, mine, zero));
+        let other_zero = ar.intern(Node::SetCC(C_EQ, other, zero));
+        let steps = |b: u32| [st(AX_SEED, 0, 0, 0, 0, 0), st(AX_TERMCMP, eq, b, NONE, NONE, 1)];
+        let mut w = 0u64;
+        let g = gamma(&[(mine_zero, true)]);
+        assert!(concludes(&derive_replay(&mut ar, &g, &steps(NONE), &mut w), eq, true));
+        // The name in the step is not read.
+        assert!(concludes(&derive_replay(&mut ar, &g, &steps(other), &mut w), eq, true));
+        // `Γ` holds another comparison only: the step's own name does not bring `mine` in.
+        let g2 = gamma(&[(other_zero, true)]);
+        assert!(derive_replay(&mut ar, &g2, &steps(NONE), &mut w).bad);
+        assert!(derive_replay(&mut ar, &g2, &steps(mine), &mut w).bad);
+    }
+
     /// Transfer rules: shifts and masks, forward and backward.
     #[test]
     fn transfer_rules() {
