@@ -72,7 +72,7 @@ theorem op_lanes_spec {o : U16} {la lb r : U8} (h : certcheck_mach.op_lanes o = 
   all_goals
     have e := Result.ok_injective h
     first
-      | (exact absurd e (by simp))
+      | (simp only [reduceCtorEq] at e; done)
       | (simp only [Option.some.injEq, Prod.mk.injEq] at e
          obtain ⟨rfl, rfl, rfl⟩ := e
          clear h
@@ -91,8 +91,7 @@ theorem op_lanes_spec {o : U16} {la lb r : U8} (h : certcheck_mach.op_lanes o = 
          first
            | (subst_vars; rfl)
            | (subst_vars; simp [opSig]; done)
-           | (unfold opSig; rw [if_pos (by constructor <;> scalar_tac)])
-           | (unfold opSig; rw [if_neg (by rintro ⟨-, -⟩; scalar_tac), if_pos (by constructor <;> scalar_tac)]))
+           | (unfold opSig; dsimp only; split <;> first | rfl | (exfalso; scalar_tac) | (split <;> first | rfl | (exfalso; scalar_tac))))
 
 /-- A lane the checker reads off a type. -/
 theorem type_lane_spec {t : Ty} {l : U8} (h : certcheck_mach.type_lane t = ok l) : l.val = laneCode t := by
