@@ -49,6 +49,7 @@ open BeamcProofs.RouteB.Checker.GcBifRun (BifStat)
 open BeamcProofs.RouteB.Checker.GcRun (EpochOpens top_of_stack)
 open BeamcProofs.RouteB.Checker.GuardPreRun (arg1_run iter_args resolver_step)
 open BeamcProofs.RouteB.Checker.HeapMovesRun (MoveStat)
+open BeamcProofs.RouteB.Checker.MachInv (RegHolds)
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroWindow
 open BeamcProofs.RouteB.Checker.MidState (movePc)
@@ -805,7 +806,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         · show PropCode P.arch P.prog (R.T.st k.1).func ops pcs
           rw [fk]
           exact h3
-        · exact callers k.1 cl.pos.val _ hin (by rw [fk]; exact hcal) (fun h => h)
+        · exact callers k.1 cl.pos.val (.thunk .applyMfaPacked) hin (by rw [fk]; exact hcal) (fun h => h)
       · intro m' f' a' hkey
         have e := key.symm.trans hkey
         simp only [Option.some.injEq, Prod.mk.injEq] at e
