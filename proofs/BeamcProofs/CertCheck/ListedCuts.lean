@@ -6,8 +6,10 @@ import BeamcProofs.CertCheck.SegprodGcInline
 
 `check_mach_listed`'s first loop looks at every cut `i` once: its block is one of the function's, its label is above
 the cut before it, its segment passes `check_segment`, and a contract at block 0 of a cut that is not the entry names
-only entry parameters (`label0_ok`). `checkMach_cutRow` reads the row off an accepted run; `label0_ok_spec` says what
-`label0_ok` means. The consumer is `Top/CutFnStat.lean`'s `fnStat_of` (`FnStat.fwd`, `EdgeStat.params`).
+only entry parameters (`label0_ok`), and every contract names values of the function and entry words (`locs_named`,
+CUT-CONTRACT-NAMES). `checkMach_cutRow` reads the row off an accepted run; `label0_ok_spec` and `locs_named_spec` say
+what the two checks mean. The consumer is `Top/CutFnStat.lean`'s `fnStat_of` (`FnStat.fwd`, `EdgeStat.params`,
+`mean`, `typed`).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -133,6 +135,93 @@ theorem label0_ok_spec {f : BeamcCore.Opt.ssa.SsaFunction} {k : BeamcCore.Opt.ce
         intro hlt; apply hge; simpa [alloc.vec.Vec.len] using hlt
       exact inv hr i0 (show i0 < i.val by omega) hi0
 
+/-! ## `locs_named` (CUT-CONTRACT-NAMES) -/
+
+/-- **`mean_named`**: a value below `n`, or an entry word. -/
+theorem mean_named_spec {n : Usize} {m : BeamcCore.Opt.certfmt.LocMeaning}
+    (h : certcheck_mach.path_check.mean_named n m = ok true) :
+    (∃ lane u, m = .Val lane (.Val u) ∧ u.val < n.val) ∨ ∃ reg, m = .EntryWord reg := by
+  unfold certcheck_mach.path_check.mean_named at h
+  rcases m with ⟨lane, ve⟩ | reg
+  · cases ve with
+    | Val u =>
+      try dsimp only at h
+      obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+      have ei : UScalar.cast .Usize u = i := Result.ok_injective hi
+      have hlt : i < n := of_decide_eq_true (Result.ok_injective h)
+      have hlt : i.val < n.val := hlt
+      rw [← ei, SegprodGcInline.cast_usize_u32] at hlt
+      exact .inl ⟨lane, u, rfl, hlt⟩
+    | _ => exact absurd (show false = true from Result.ok_injective h) (by decide)
+  · exact .inr ⟨reg, rfl⟩
+
+/-- **`locs_named`**: every meaning of the contract is a value of the function or an entry word. -/
+theorem locs_named_spec {f : BeamcCore.Opt.ssa.SsaFunction} {k : BeamcCore.Opt.certfmt.ContractExt}
+    (h : certcheck_mach.path_check.locs_named f k = ok true) :
+    ∀ e ∈ k.mach_locs.val, (∃ lane u, e.2 = .Val lane (.Val u) ∧ u.val < f.val_types.val.length) ∨
+      ∃ reg, e.2 = .EntryWord reg := by
+  unfold certcheck_mach.path_check.locs_named at h
+  try dsimp only at h
+  have hn : (alloc.vec.Vec.len f.val_types).val = f.val_types.val.length := by simp [alloc.vec.Vec.len]
+  rw [← hn]
+  clear hn
+  generalize alloc.vec.Vec.len f.val_types = n at h ⊢
+  unfold certcheck_mach.path_check.locs_named_loop at h
+  have post := loop_success _
+    (fun x : Bool × Usize => x.1 = true →
+      ∀ i (hi : i < x.2.val) (hik : i < k.mach_locs.val.length),
+        certcheck_mach.path_check.mean_named n (k.mach_locs.val[i]).2 = ok true)
+    (fun r => r = true → ∀ e ∈ k.mach_locs.val, certcheck_mach.path_check.mean_named n e.2 = ok true)
+    ?_ ?_ _ _ (fun _ i hi => absurd hi (by simp)) h
+  · exact fun e he => mean_named_spec (post rfl e he)
+  · rintro ⟨ok1, i⟩ ⟨ok2, i'⟩ inv step
+    unfold certcheck_mach.path_check.locs_named_loop.body at step
+    dsimp only at step inv ⊢
+    split at step
+    · split at step
+      · rename_i hok1
+        obtain ⟨⟨l, mng⟩, hlm, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨hli, hlm'⟩ := vidx_ok _ _ _ hlm
+        try dsimp only at step
+        obtain ⟨ok3, h3, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨i2, hi2, step⟩ := (bind_eq_ok _ _ _).mp step
+        ok_inj step
+        obtain ⟨e1, e2⟩ := step
+        subst e1 e2
+        have hi1 := add1_ok _ _ hi2
+        intro hok i0 hi hik
+        rcases Nat.lt_or_ge i0 i.val with lt | ge
+        · exact inv hok1 i0 lt hik
+        · have : i0 = i.val := by omega
+          subst this
+          rw [show k.mach_locs.val[i.val] = (l, mng) from hlm'.symm]
+          show certcheck_mach.path_check.mean_named n mng = ok true
+          rw [h3, hok]
+      · ok_inj step
+    · ok_inj step
+  · rintro ⟨ok1, i⟩ r inv step
+    unfold certcheck_mach.path_check.locs_named_loop.body at step
+    dsimp only at step inv
+    split at step
+    · split at step
+      · obtain ⟨⟨l, mng⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        try dsimp only at step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        ok_inj step
+      · rename_i hn
+        ok_inj step
+        subst step
+        exact fun hr => absurd hr hn
+    · rename_i hge
+      ok_inj step
+      subst step
+      intro hr e he
+      obtain ⟨i0, hi0, rfl⟩ := List.getElem_of_mem he
+      have hge' : ¬ i.val < k.mach_locs.val.length := by
+        intro hlt; apply hge; simpa [alloc.vec.Vec.len] using hlt
+      exact inv hr i0 (show i0 < i.val by omega) hi0
+
 /-! ## The loop -/
 
 /-- **The row of cut `i`.** -/
@@ -142,6 +231,7 @@ def CutRow (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunc
   ∃ c s k, cuts.val[i]? = some c ∧ segs.val[i]? = some s ∧ cs.val[i]? = some k ∧
     c.2.val < f.blocks.val.length ∧ opt_verify.seg.check_segment ar s = ok true ∧
     (∀ j, j + 1 = i → ∃ c', cuts.val[j]? = some c' ∧ c'.1.val < c.1.val) ∧
+    certcheck_mach.path_check.locs_named f k = ok true ∧
     (c.2.val = 0 → c.1.val ≠ 0 → certcheck_mach.path_check.label0_ok f k = ok true)
 
 theorem valid_ne {x : U8} (h : x = certcheck.CC_FORMAT ∨ x = certcheck.CC_STRUCTURE) : x ≠ opt_verify.VALID := by
@@ -165,16 +255,20 @@ theorem tail_ok {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.Ss
             BeamcCore.Opt.certfmt.ContractExt) cs i
           let b3 ← certcheck_mach.path_check.locs_sorted ce
           if b3 then
-            if b = 0#u32 then
-              if l != 0#u32 then
-                let b4 ← certcheck_mach.path_check.label0_ok f ce
-                if b4 then ok code else ok certcheck.CC_FORMAT
+            let bn ← certcheck_mach.path_check.locs_named f ce
+            if bn then
+              if b = 0#u32 then
+                if l != 0#u32 then
+                  let b4 ← certcheck_mach.path_check.label0_ok f ce
+                  if b4 then ok code else ok certcheck.CC_FORMAT
+                else ok code
               else ok code
-            else ok code
+            else ok certcheck.CC_FORMAT
           else ok certcheck.CC_FORMAT
         else ok certcheck.CC_STRUCTURE
       else ok certcheck.CC_FORMAT) = ok opt_verify.VALID) :
     ∃ s k, segs.val[i.val]? = some s ∧ cs.val[i.val]? = some k ∧ opt_verify.seg.check_segment ar s = ok true ∧
+      certcheck_mach.path_check.locs_named f k = ok true ∧
       (b.val = 0 → l.val ≠ 0 → certcheck_mach.path_check.label0_ok f k = ok true) := by
   have nf : ∀ {p : Prop}, ok certcheck.CC_FORMAT = ok opt_verify.VALID → p :=
     fun e => absurd (Result.ok_injective e) (valid_ne (.inl rfl))
@@ -198,10 +292,15 @@ theorem tail_ok {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.Ss
   swap
   · rw [if_neg h3] at h; exact nf h
   rw [if_pos h3] at h
+  obtain ⟨bn, hbn, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases h5 : bn = true
+  swap
+  · rw [if_neg h5] at h; exact nf h
+  rw [if_pos h5] at h
   obtain ⟨hsl, es⟩ := sidx_ok _ _ _ hs
   obtain ⟨hcl, ec⟩ := vidx_ok _ _ _ hce
   refine ⟨s, ce, by rw [es]; exact List.getElem?_eq_getElem hsl, by rw [ec]; exact List.getElem?_eq_getElem hcl,
-    by rw [hb2, h2], fun hb hl => ?_⟩
+    by rw [hb2, h2], by rw [hbn, h5], fun hb hl => ?_⟩
   have hb' : b = 0#u32 := UScalar.eq_of_val_eq (by simpa using hb)
   have hl' : (l != 0#u32) = true := by
     rw [bne_iff_ne]
@@ -260,6 +359,7 @@ theorem loop0_cutRow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.s
           simpa [alloc.vec.Vec.len] using h1
         have row : (∀ j, j + 1 = i.val → ∃ c', cuts.val[j]? = some c' ∧ c'.1.val < i1.val) → ∀ s k,
             segs.val[i.val]? = some s ∧ cs.val[i.val]? = some k ∧ opt_verify.seg.check_segment ar s = ok true ∧
+              certcheck_mach.path_check.locs_named f k = ok true ∧
               (i2.val = 0 → i1.val ≠ 0 → certcheck_mach.path_check.label0_ok f k = ok true) →
             CutRow ar f segs cs cuts i.val := fun hp s k ht =>
           ⟨(i1, i2), s, k, by rw [ecut]; exact List.getElem?_eq_getElem hil, ht.1, ht.2.1, hblk, ht.2.2.1, hp,
