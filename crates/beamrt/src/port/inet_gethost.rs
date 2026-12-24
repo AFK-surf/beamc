@@ -28,7 +28,7 @@
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -508,14 +508,16 @@ struct Shared {
     pending: Mutex<HashMap<u32, bool>>,
     /// The port is closed: nothing is replied any more.
     closed: AtomicBool,
-    /// Workers waiting for a request.
-    idle: AtomicUsize,
+    /// Workers ready for a request, less the requests not taken yet: below zero, requests
+    /// wait for a worker. A request takes its place when it is queued, not when a worker
+    /// gets to it, so a worker about to take one is not counted as free for the next.
+    spare: AtomicIsize,
     resolve: Box<Resolve>,
     reply: Box<Reply>,
 }
 
 /// The state of one port: requests go to worker threads, which are started as requests
-/// find none idle, up to the pool size, and end when the port is closed (a worker in the
+/// find none to spare, up to the pool size, and end when the port is closed (a worker in the
 /// middle of a lookup ends after it, without replying).
 pub(super) struct Resolver {
     jobs: Sender<(u32, Lookup)>,
@@ -546,7 +548,7 @@ impl Resolver {
                 jobs: Mutex::new(queue),
                 pending: Mutex::new(HashMap::new()),
                 closed: AtomicBool::new(false),
-                idle: AtomicUsize::new(0),
+                spare: AtomicIsize::new(0),
                 resolve,
                 reply,
             }),
@@ -574,12 +576,14 @@ impl Resolver {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .insert(serial, false);
-                if self.shared.idle.load(Ordering::Acquire) == 0 && self.started < self.workers {
+                let spare = self.shared.spare.fetch_sub(1, Ordering::AcqRel);
+                if spare <= 0 && self.started < self.workers {
                     // Without a thread to spare the request waits for a worker; without
                     // any worker it is answered now, as the resolver being unavailable.
                     if (self.spawn)(self.shared.clone()).is_ok() {
                         self.started += 1;
                     } else if self.started == 0 {
+                        self.shared.spare.fetch_add(1, Ordering::AcqRel);
                         self.shared
                             .pending
                             .lock()
@@ -638,9 +642,8 @@ impl Shared {
 
 fn work(shared: &Shared) {
     loop {
-        shared.idle.fetch_add(1, Ordering::AcqRel);
+        shared.spare.fetch_add(1, Ordering::AcqRel);
         let job = shared.jobs.lock().unwrap_or_else(|e| e.into_inner()).recv();
-        shared.idle.fetch_sub(1, Ordering::AcqRel);
         // The queue is closed with the port.
         let Ok((serial, lookup)) = job else { return };
         if shared.closed.load(Ordering::Acquire) {
@@ -657,6 +660,7 @@ fn work(shared: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc::RecvTimeoutError;
     use std::time::Duration;
 
@@ -976,18 +980,29 @@ mod tests {
     }
 
     #[test]
+    fn a_free_worker_is_counted_for_one_request() {
+        let (mut resolver, release, received, _alive) = gated(3);
+        let _ = resolver.command(&by_name(1, PROTO_IPV4, "a"));
+        release.send(()).unwrap();
+        assert_eq!(serial_of(&received.recv().unwrap()), 1);
+        while resolver.shared.spare.load(Ordering::Acquire) != 1 {
+            std::thread::yield_now();
+        }
+        // The free worker takes the first request, whether it got to it yet or not: the
+        // second one is not left waiting behind it.
+        let _ = resolver.command(&by_name(2, PROTO_IPV4, "b"));
+        assert_eq!(resolver.started, 1);
+        let _ = resolver.command(&by_name(3, PROTO_IPV4, "c"));
+        assert_eq!(resolver.started, 2);
+    }
+
+    #[test]
     fn closing_the_port_ends_the_workers_without_a_reply() {
         let (mut resolver, release, received, alive) = gated(3);
         let _ = resolver.command(&by_name(1, PROTO_IPV4, "running"));
-        // Wait for the lookup to be running: the next requests start two more workers.
-        while resolver.shared.idle.load(Ordering::Acquire) != 0
-            || resolver.shared.pending.lock().unwrap().is_empty()
-        {
-            std::thread::yield_now();
-        }
         let _ = resolver.command(&by_name(2, PROTO_IPV4, "queued"));
         let _ = resolver.command(&by_name(3, PROTO_IPV4, "queued"));
-        assert!(resolver.started >= 2);
+        assert_eq!(resolver.started, 3);
         drop(resolver);
         // The lookups in progress end, then every worker does: nothing is replied, and
         // nothing of the resolver is held any longer.
