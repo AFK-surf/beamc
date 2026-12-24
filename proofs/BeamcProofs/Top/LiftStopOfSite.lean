@@ -141,6 +141,7 @@ theorem ContinuingSite.exec_stop {World : Type} {runtime : Runtime World} {sourc
     | jump at_ => exact other at_ (by simp)
     | select at_ => exact other at_ (by simp)
     | selectToLabel at_ => exact other at_ (by simp)
+    | selectAfterRead at_ => exact other at_ (by simp)
     | jumpToLabel at_ => exact other at_ (by simp)
     | literalMove at_ => exact moved at_ rfl
     | indirectCall pair => exact called pair
