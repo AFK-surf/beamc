@@ -25,6 +25,16 @@ open BeamcCore.CertCheck
 open BeamcProofs.SsaSym.W
 open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal optWord)
 
+/-- **LIT-NONIMM of the epoch's environment**: every linked literal (`S`) has a word, and it is no
+immediate (a literal-pool address is a list or boxed pointer). -/
+def LitPtr (S : Nat → Prop) (E : WEnv) : Prop :=
+  ∀ n, S n → ∃ w, E.literal n = some w ∧ w &&& 3#64 ≠ 3#64
+
+theorem LitPtr.keep {S : Nat → Prop} {E E' : WEnv} (h : LitPtr S E)
+    (hl : ∀ n w, E.literal n = some w → E'.literal n = some w) : LitPtr S E' := fun n hs =>
+  let ⟨w, hw, ne⟩ := h n hs
+  ⟨w, hl n w hw, ne⟩
+
 /-- **The environment's side facts**: the epoch's entry memory holds the view's stable words
 (`ViewMem`), and the word of every linked literal (`S n`) represents the literal's value. `S` is the
 set of literals the image has an address for (`(X.litAddr n).isSome` at the composition): a literal
@@ -33,6 +43,7 @@ structure EnvSide (S : Nat → Prop) (V : BeamcProofs.SsaSym.Env) (E : WEnv) : P
   view : ViewMem E
   lit : ∀ n v, S n → V.literal n = some v →
     ∃ w, E.literal n = some w ∧ BeamcProofs.Sim.LaneRepr E.view (BeamcProofs.SsaSym.valLane v) w v
+  ptr : LitPtr S E
 
 /-- `EnvSide` reads only the view, the epoch, its memory and the known literal words. -/
 theorem EnvSide.keep {S : Nat → Prop} {V : BeamcProofs.SsaSym.Env} {E E' : WEnv}
@@ -42,6 +53,7 @@ theorem EnvSide.keep {S : Nat → Prop} {V : BeamcProofs.SsaSym.Env} {E E' : WEn
   lit n v hs hn := by
     obtain ⟨w, hw, r⟩ := h.lit n v hs hn
     exact ⟨w, hl n w hw, by rw [hv]; exact r⟩
+  ptr := h.ptr.keep hl
 
 /-- **`AliveLive`** (WORD-ALIVE): every leaf alive in epoch `ep` of the walk record `q` is a node of
 `a`, live in `E`. -/
