@@ -394,7 +394,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
   simp only at hrun
   subst hrun
   obtain ⟨stp, cond, th, el, ch, ar1, st1, hstp, hk, hch, hs, hne, hbf, rfl, -⟩ := iter_branch_event hi
-  obtain ⟨mt, nf⟩ := cnd stp cond th el hstp hk
+  obtain ⟨mt, nfl⟩ := cnd stp cond th el hstp hk
   -- the event: the literal is pushed, the rest of the record stays
   unfold certcheck_mach.path_check.tgt_event at hte
   obtain ⟨l, hl, hte⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hte
@@ -416,7 +416,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     exact ss.1.2.2.2.2.2.2.2.1
   -- the target's valuation
   have co := cohAtP_branch_lit (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) _
-    hs hne hbf hlv hco fa nnv mt nf
+    hs hne hbf hlv hco fa nnv mt nfl
     (fun E ρ φ hc hp => (arm stp ch hstp hch Zn E ρ φ hc hp.1).1 cond th el hk)
     (facts cond ar1 st1 hs ar hbf fa Zn vn npin hzi (valOf_of hsrc hpp vnl nf))
   -- the state before the facts are recorded, and what the epoch's memory holds
