@@ -1,7 +1,7 @@
 import BeamcProofs.Top.LitSeesRun
 
 /-!
-# The linked literals and their addresses (WEXPAND-SIDE-AT, literal half; B3)
+# The linked literals and their addresses (`EnvSide`'s literal half; B3)
 
 `litAddr st dataAddr n` is the address of literal `n` for the literals the selected program's code
 takes the address of (`LeaLit`: some `LeaSym _ (Literal n)`, its kinds covered), `none` for every

@@ -94,8 +94,8 @@ theorem rowSem_fresh_of_run {T : Arena} {E : WEnv} {V : BeamcProofs.SsaSym.Env}
     {lits : certcheck_word.Lits} {alive : Slice U32} {epoch : U32} : @RowSem T E V ρ lits alive epoch IsFresh :=
   rowSem_fresh_of hp (freshEffect_of_srcFreshNone h)
 
-/-- **A run's `WexpandSideAt` from its other three side facts** (WEXPAND-SIDE-AT): on the cut route
-the `Fresh` row is `rowSem_fresh_of_run`, so only LITC, LOAD and NOOVF stay owed. -/
+/-- **A run's `WexpandSideAt` from its other three side facts**: on the cut route
+the `Fresh` row is `rowSem_fresh_of_run`; `SideOf.wexpandSideAt_of` supplies LITC, LOAD and NOOVF. -/
 theorem wexpandSideAt_of_run {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     {E : WEnv} {ρ : Nat → BitVec 64} {T : Arena} {lits : certcheck_word.Lits} {alive : Slice U32} {ep : U32}
     (hp : PathVal (wArena T) E ρ) (h : SrcFreshNone V)
