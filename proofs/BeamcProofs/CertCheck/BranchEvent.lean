@@ -237,7 +237,7 @@ theorem cohAtP_branch_true {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.
   obtain ⟨rfl, t, z, rfl⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
   obtain ⟨-, -, -, -, E, ρ, φ, hc, -, -, -, -, -, -, -, -, -, pn, -, hp⟩ :=
     BeamcProofs.CertCheck.Walk.cohAtP_substR hP R hs c0 fa nnv
-  exact ⟨E, ρ, hc.pv, litTrue_of_arm R hs hne mt nf hc (arm E ρ φ (Coh.back (substS R hs).1 hc) hp), pn⟩
+  exact ⟨E, ρ, hc.pv, litTrue_of_arm R hs hne mt nf hc (arm E ρ φ (Coh.back (substS R hs).1.1 hc) hp), pn⟩
 
 /-- **The coherent valuation across a branch, with its literal**: the machine's condition has the polarity
 `taken` (`arm`), so the literal pushed is true; it reaches only live value nodes (`rl_of_subst`). `facts`:

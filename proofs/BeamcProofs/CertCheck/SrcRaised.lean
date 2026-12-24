@@ -163,7 +163,7 @@ theorem handler_ok {f : BeamcCore.Opt.ssa.SsaFunction} (st : BeamcProofs.Ssa.Str
 /-- **The symbols of a `CallBif` have its exception edge.** -/
 theorem callBif_sym_exit {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {d : BeamcCore.Opt.ssa.ValId} {m fn : Std.U32} {xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
-    {t : BeamcCore.Opt.ssa.BlockId} {args : Slice Std.U32} {s3 : ssa_sym.ssa.InstrSym}
+    {t : BeamcCore.Opt.ssa.BlockId} {args : Slice Std.U32} {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
     (h : certcheck_mach.path_check.instr_sym ar f (.CallBif d m fn xs (some t)) args = ok (s3, ar2)) :
     s3.exit = some t := by
   unfold certcheck_mach.path_check.instr_sym at h

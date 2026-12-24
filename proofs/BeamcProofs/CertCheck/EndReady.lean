@@ -557,7 +557,7 @@ theorem rowAt_block {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.
 /-- A `CallBif` with an exception edge has an effect's symbols: no failure condition of its own. -/
 theorem callBif_sym_kind {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {d : BeamcCore.Opt.ssa.ValId} {m fn : Std.U32}
     {xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : BeamcCore.Opt.ssa.BlockId} {args : Slice Std.U32}
-    {s3 : ssa_sym.ssa.InstrSym}
+    {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
     (h : certcheck_mach.path_check.instr_sym ar f (.CallBif d m fn xs (some t)) args = ok (s3, ar2)) :
     s3.kind = .Effect := by
   unfold certcheck_mach.path_check.instr_sym at h

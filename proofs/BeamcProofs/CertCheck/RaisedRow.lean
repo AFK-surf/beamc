@@ -31,7 +31,7 @@ theorem raisedAt_exc {x : WSt} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu :
     ∃ (t : Std.U32) (a : alloc.vec.Vec Std.U32) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena)
       (ps' : certcheck_mach.path_check.P) (w' : Std.U64) (ins : BeamcCore.Opt.ssa.SsaInstr)
       (uses : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (args : alloc.vec.Vec Std.U32)
-      (ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (s3 : ssa_sym.ssa.InstrSym),
+      (ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym),
       (∃ z', ContStep (blkBody f px bu fr (alloc.vec.Vec.len sb.instrs)) z z' ∧ z'.1 = ar') ∧
       certcheck_mach.path_check.src_row z.1 f px z.2.1 bu z.2.2.2.1 true z.2.2.1 = ok (.Left t a, ar', ps', w') ∧
       sb.instrs.val[z.2.2.2.1.val]? = some ins ∧

@@ -32,7 +32,7 @@ theorem stop_sstep (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice Std
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor}
     {step op imm args} (hi : Iter s choices y (ar, st, cur, .Barrier step op imm args, false)) :
     BeamcProofs.CertCheck.SubstState.SStep (y.1, y.2.1) (ar, st) := by
-  have hb := (iter_barrier_iff hi (fun _ k h => by cases h)).mpr ⟨rfl, _, _, _, _, rfl⟩
+  have hb := (BeamcProofs.CertCheck.CutWalk.iter_barrier_iff hi (fun _ k h => by cases h)).mpr ⟨rfl, _, _, _, _, rfl⟩
   have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   obtain ⟨ar0, st0, cur0, ev0, run0⟩ := y
   simp only at hr hb ⊢
