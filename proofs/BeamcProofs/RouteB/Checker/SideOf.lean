@@ -670,7 +670,8 @@ end Rows
 
 /-- **What a decision about epoch `ep` needs of it** (`RuleSound`'s premises on the epoch), from the
 run invariant's clause: a valuation at which the epoch's literals and every set `pre` of its
-recorded literals (every `lit_at` entry, not only the last of its step) are true, live and have `Side`, and the alive leaves are live. -/
+recorded literals (every `lit_at` entry, not only the last of its step) are true, live and have
+`Side`, and the alive leaves are live. -/
 theorem _root_.BeamcProofs.RouteB.Cut.Word.EpochOk.side {S : Nat → Prop}
     {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env} {a : Arena}
     {q : certcheck_mach.path_check.P} {ep : U32} (h : EpochOk S f V a q ep)
