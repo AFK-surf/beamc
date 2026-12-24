@@ -90,12 +90,12 @@ theorem immediate_imm_word {ar T : BeamcCore.Opt.ssa_sym.sym.Arena} {E : WEnv} {
     (hp : PathVal (wArena T) E ρ) (g : Wexpand.Grows ar T) {w : Std.U32}
     (h : certcheck_mach.path_check.immediate_imm ar w = ok true) : ρ w.val &&& 3#64 = 3#64 := by
   unfold certcheck_mach.path_check.immediate_imm at h
-  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨o, ho, h⟩ := h
   cases o with
   | none => simp at h
   | some c =>
     dsimp only at h
-    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i, hi, h⟩ := h
     have hi' : i = c &&& 3#u64 := by simp only [lift] at hi; ok_inj hi; exact hi.symm
     subst hi'
     have e : c &&& 3#u64 = 3#u64 := of_decide_eq_true (Result.ok_injective h)
@@ -113,9 +113,9 @@ theorem exact_eq_imm_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : 
   have g0 : Wexpand.Grows ar T :=
     (grows_of_gtw (g := fun x => x.2) gtw_exact_eq_imm_rule h).trans g
   unfold certcheck_mach.path_check.exact_eq_imm_rule at h
-  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨im, him, h⟩ := (bind_eq_ok _ _ _).mp h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i, hi, h⟩ := h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨b, hb, h⟩ := h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨im, him, h⟩ := h
   have hiv : i.val = 201 := by rw [add16_val hi, opCmp_val]; rfl
   have himm : im = true → ρ wa.val &&& 3#64 = 3#64 ∨ ρ wb.val &&& 3#64 = 3#64 := by
     rintro rfl
@@ -140,7 +140,7 @@ theorem exact_eq_imm_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : 
     have hov2 : op.val = 200 := by rw [hop, opCmp_val]
     split at h
     · rename_i hi1
-      obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨c, hc, h⟩ := h
       refine ⟨⟨by omega, by omega, lit_says_ne h⟩, fun va vb ra rb c r hcc hr => ?_⟩
       have e := fin hi1 hc h va vb ra rb
       rw [hov2] at hcc
@@ -155,7 +155,7 @@ theorem exact_eq_imm_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : 
       have hov2 : op.val = 201 := by rw [hop1, hiv]
       split at h
       · rename_i hi1
-        obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+        replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨c, hc, h⟩ := h
         refine ⟨⟨by omega, by omega, lit_says_ne h⟩, fun va vb ra rb c r hcc hr => ?_⟩
         have e := fin hi1 hc h va vb ra rb
         rw [hov2] at hcc
@@ -247,15 +247,15 @@ theorem term_cmp_of_spec {n : BeamcCore.Opt.ssa_sym.sym.Node} {x a b y z : Std.U
   cases n <;> try (simp at h)
   case Opaque k a0 b0 =>
     split at h
-    · obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+    · replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i, hi, h⟩ := h
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i1, hi1, h⟩ := h
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i2, hi2, h⟩ := h
       split at h
       · rename_i hlt
-        obtain ⟨y0, hy0, h⟩ := (bind_eq_ok _ _ _).mp h
-        obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
-        obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
-        obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+        replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨y0, hy0, h⟩ := h
+        replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i3, hi3, h⟩ := h
+        replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i4, hi4, h⟩ := h
+        replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i5, hi5, h⟩ := h
         have h' := Result.ok_injective h
         simp only [Option.some.injEq, Prod.mk.injEq] at h'
         obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h'
@@ -317,16 +317,16 @@ theorem term_cmp_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : Std.
   split at h
   · ok_inj h; exact h.1.elim
   rename_i hlo
-  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i, hi, h⟩ := h
   split at h
   · ok_inj h; exact h.1.elim
   rename_i hhi
   split at h
   · ok_inj h; exact h.1.elim
   rename_i hwbn
-  obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨ex, hex, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨c, hc, h⟩ := h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨ex, hex, h⟩ := h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨n, hn, h⟩ := h
   have hiv : i.val = 205 := by rw [add16_val hi, opCmp_val]; rfl
   have lo : 200 ≤ op.val := by
     have := mt (UScalar.lt_equiv _ _).mpr hlo; rw [opCmp_val] at this; omega
@@ -345,9 +345,9 @@ theorem term_cmp_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : Std.
   cases n <;> try (simp at h; done)
   case SetCC cc p q =>
     dsimp only at h
-    obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨shape, hsh, h⟩ := (bind_eq_ok _ _ _).mp h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨n1, hn1, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨o, ho, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨shape, hsh, h⟩ := h
     split at h
     swap
     · ok_inj h; exact h.1.elim
@@ -376,9 +376,10 @@ theorem term_cmp_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : Std.
     rename_i hfl
     have hyep : y ≤ ep := of_decide_eq_true (Result.ok_injective hsh)
     subst hx ha hb
-    obtain ⟨k, rfl, hk, hx2, hy2, hz2⟩ := term_cmp_of_spec ho
-    obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨bz, hbz, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨k, hkn, hk, hx2, hy2, hz2⟩ := term_cmp_of_spec ho
+    rw [hkn] at hn1
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨o1, ho1, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨bz, hbz, h⟩ := h
     split at h
     · ok_inj h; exact h.1.elim
     rename_i hbz0
@@ -399,7 +400,10 @@ theorem term_cmp_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : Std.
       ((UScalar.le_equiv _ _).mp hfl) ((UScalar.le_equiv _ _).mp hyep) va vb ra rb
     intro cop r hcc hr
     have flag : decide (x.val ≠ 0) = cmpExact cop := by
-      rw [cmpExact_code hcc, hexv]; split <;> simp_all
+      rw [cmpExact_code hcc, hexv]
+      by_cases hle : op.val - 200 ≤ 1
+      · simp [hle]
+      · simp [hle]
     rw [flag] at row
     have dec := term_cmp_sound row hr
     -- the literal's sign test of the result word
@@ -409,7 +413,9 @@ theorem term_cmp_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : Std.
       intro cd h' hcd hl
       have e := lit_says_eq hcd hl hov g hp hlit
       rw [hq] at e
-      cases h' <;> simp_all
+      cases h'
+      · exact beq_eq_false_iff_ne.mpr fun q => by have := e.mp q; cases this
+      · exact beq_iff_eq.mpr (e.mpr rfl)
     have ltT : ∀ {cd : Std.U8} {h' : Bool}, ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt = ok cd →
         certcheck_mach.path_check.lit_says ar lit pol cd p q h' = ok (true, ar') →
         (ρ p.val).slt 0#64 = h' := by
@@ -420,34 +426,34 @@ theorem term_cmp_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : Std.
       intro m k hkm e; rw [← hcv, e, hkm]
     split at h
     · rename_i e4
-      obtain ⟨cd, hcd, h⟩ := (bind_eq_ok _ _ _).mp h
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨cd, hcd, h⟩ := h
       rw [code (m := 4) rfl e4] at hcc
       have hcc' : FullSsa.ExtCmp.lt = cop := by simpa [BeamcProofs.SsaSym.cmpOfCode] using hcc
       subst hcc'
       rw [dec]; exact ltT hcd h
     split at h
     · rename_i e5
-      obtain ⟨cd, hcd, h⟩ := (bind_eq_ok _ _ _).mp h
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨cd, hcd, h⟩ := h
       rw [code (m := 5) rfl e5] at hcc
       have hcc' : FullSsa.ExtCmp.ge = cop := by simpa [BeamcProofs.SsaSym.cmpOfCode] using hcc
       subst hcc'
       rw [dec]; simp only [termCmpDecision]; rw [ltT hcd h]; cases holds <;> simp
     split at h
     · rename_i e0
-      obtain ⟨cd, hcd, h⟩ := (bind_eq_ok _ _ _).mp h
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨cd, hcd, h⟩ := h
       rw [code (m := 0) rfl e0] at hcc
       have hcc' : FullSsa.ExtCmp.eqExact = cop := by simpa [BeamcProofs.SsaSym.cmpOfCode] using hcc
       subst hcc'
       rw [dec]; exact eqT hcd h
     split at h
     · rename_i e2
-      obtain ⟨cd, hcd, h⟩ := (bind_eq_ok _ _ _).mp h
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨cd, hcd, h⟩ := h
       rw [code (m := 2) rfl e2] at hcc
       have hcc' : FullSsa.ExtCmp.eq = cop := by simpa [BeamcProofs.SsaSym.cmpOfCode] using hcc
       subst hcc'
       rw [dec]; exact eqT hcd h
     · rename_i n4 n5 n0 n2
-      obtain ⟨cd, hcd, h⟩ := (bind_eq_ok _ _ _).mp h
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨cd, hcd, h⟩ := h
       have ne : ∀ {m : Nat} {k : Std.U16}, k.val = m → ¬ c = k → c.val ≠ m := by
         intro m k hkm hne e; exact hne (UScalar.eq_of_val_eq (by rw [e, hkm]))
       have d4 := ne (m := 4) rfl n4
@@ -485,7 +491,7 @@ theorem or_says {m : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena)}
     {ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (h : (do let (b, ar1) ← m; if b = true then ok (true, ar1) else k ar1) = ok (true, ar')) :
     (∃ ar1, m = ok (true, ar1) ∧ ar1 = ar') ∨ ∃ ar1, m = ok (false, ar1) ∧ k ar1 = ok (true, ar') := by
-  obtain ⟨⟨b, ar1⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨b, ar1⟩, hm, h⟩ := h
   first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
   cases b
   · rw [if_neg (by simp)] at h; exact .inr ⟨ar1, hm, h⟩
@@ -493,7 +499,7 @@ theorem or_says {m : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena)}
     exact .inl ⟨ar1, hm, congrArg Prod.snd (Result.ok_injective h)⟩
 
 /-- `lit_a` / `lit_b`: the operand's node is a literal-pool address. -/
-theorem lit_node {ar T : BeamcCore.Opt.ssa_sym.sym.Arena} {E : WEnv} {ρ : Nat → BitVec 64}
+theorem lit_node {ar T : BeamcCore.Opt.ssa_sym.sym.Arena} {ρ : Nat → BitVec 64}
     (g : Wexpand.Grows ar T)
     (lits : ∀ (i : Nat) (n : Std.U32), (wArena T)[i]? = some (.Literal n) → ρ i &&& 3#64 ≠ 3#64)
     {w : Std.U32} {n : BeamcCore.Opt.ssa_sym.sym.Node} (hn : ssa_sym.sym.Arena.get ar w = ok n)
@@ -516,18 +522,18 @@ theorem term_eq_fast_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : 
   split at h
   · ok_inj h; exact h.1.elim
   rename_i hlo
-  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i, hi, h⟩ := h
   split at h
   · ok_inj h; exact h.1.elim
   rename_i hhi
   split at h
   · ok_inj h; exact h.1.elim
   rename_i hwbn
-  obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨eqo, heqo, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨ex, hex, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨equal, hequal, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨eq, heq, h⟩ := (bind_eq_ok _ _ _).mp h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨c, hc, h⟩ := h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨eqo, heqo, h⟩ := h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨ex, hex, h⟩ := h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨equal, hequal, h⟩ := h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨eq, heq, h⟩ := h
   have hiv : i.val = 203 := by rw [add16_val hi, opCmp_val]; rfl
   have lo : 200 ≤ op.val := by
     have := mt (UScalar.lt_equiv _ _).mpr hlo; rw [opCmp_val] at this; omega
@@ -595,16 +601,16 @@ theorem term_eq_fast_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : 
       split at hex
       · rename_i hle; exact (UScalar.le_equiv _ _).mp hle
       · rw [← Result.ok_injective hex] at hexact; cases hexact
-    obtain ⟨⟨three, ar1⟩, h3, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨zero, ar2⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨x, ar3⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨tags, ar4⟩, ht, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨ta, ar5⟩, hta, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨tb, ar6⟩, htb, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨lit_a, hla, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨lit_b, hlb, h⟩ := (bind_eq_ok _ _ _).mp h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨three, ar1⟩, h3, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨zero, ar2⟩, h0, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨x, ar3⟩, hx, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨tags, ar4⟩, ht, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨ta, ar5⟩, hta, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨tb, ar6⟩, htb, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨n, hn, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨lit_a, hla, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨n1, hn1, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨lit_b, hlb, h⟩ := h
     first | simp only [uncurry_apply_pair] at h3 h0 hx ht hta htb hn hla hn1 hlb h | dsimp only at h3 h0 hx ht hta htb hn hla hn1 hlb h | skip
     have la' : lit_a = true → ∃ k, n = .Literal k := by
       rintro rfl; cases n <;> simp at hla; exact ⟨_, rfl⟩
@@ -678,7 +684,7 @@ theorem or_rule {m : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena)}
     {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {w w' : Std.U64}
     (h : (do let (b, ar1) ← m; if b = true then ok (true, ar1, w) else k ar1) = ok (true, ar', w')) :
     m = ok (true, ar') ∨ ∃ ar1, m = ok (false, ar1) ∧ k ar1 = ok (true, ar', w') := by
-  obtain ⟨⟨b, ar1⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨b, ar1⟩, hm, h⟩ := h
   first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
   cases b
   · rw [if_neg (by simp)] at h; exact .inr ⟨ar1, hm, h⟩
@@ -698,7 +704,7 @@ theorem cmp_cond {Side : SideT} (hwx : WexpandSoundThm Side) {f : BeamcCore.Opt.
     {V : BeamcProofs.SsaSym.Env} {E : WEnv} {ρ : Nat → BitVec 64}
     {ar ar1 ar2 T : BeamcCore.Opt.ssa_sym.sym.Arena} {now : certcheck_word.Lits}
     {alive : Slice Std.U32} {cond a b wa wb ep : Std.U32} {op : Std.U16} {holds : Bool}
-    {work work1 work2 : Std.U64}
+    {work work1 : Std.U64}
     (hget : ar.nodes.val[cond.val]? = some (.Op op a b))
     (hwa : certcheck_word.wexpand ar now alive a ep work = ok (wa, ar1, work1))
     (hb2 : (b = ssa_sym.sym.NONE ∧ ar2 = ar1 ∧ wb = ssa_sym.sym.NONE) ∨
@@ -744,15 +750,15 @@ theorem rule_sound_W_EXACT_EQ_IMM {Side : SideT} (hwx : WexpandSoundThm Side) :
   unfold certcheck_mach.path_check.word_rule at h
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n18, n20, n23, n26, n27, n28,
     if_false, ite_false, ↓reduceIte] at h
-  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨n, hn, h⟩ := h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
   cases n with
   | Op op a b =>
     simp only at h
-    obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨alv, halv, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨now, hnow, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := h
     obtain ⟨hwa0, -, h⟩ := rule_gate h
     have hr := rule_ret h
     have g2 : Wexpand.Grows ar2 ar' := grows_of_gtw (g := fun x => x.2) gtw_exact_eq_imm_rule hr
@@ -761,12 +767,12 @@ theorem rule_sound_W_EXACT_EQ_IMM {Side : SideT} (hwx : WexpandSoundThm Side) :
       (exact_eq_imm_decides hr hov (Wexpand.Grows.refl _) hp hlit V.names)
   | Fails op a b =>
     simp only at h
-    obtain ⟨op1, hop1, h⟩ := (bind_eq_ok _ _ _).mp h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨op1, hop1, h⟩ := h
     simp only [lift] at hop1; ok_inj hop1; subst hop1
-    obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨alv, halv, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨now, hnow, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := h
     obtain ⟨hwa0, -, h⟩ := rule_gate h
     exact (cmpOp_fails
       (exact_eq_imm_decides (rule_ret h) hov (Wexpand.Grows.refl _) hp hlit V.names).1).elim
@@ -796,7 +802,7 @@ theorem term_cmp_any {ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : certchec
       ∀ va vb, FullRepr E.view (ρ wa.val) va → FullRepr E.view (ρ wb.val) vb →
         Decides V.names op va vb holds := by
   have gr := Wexpand.Grows.refl ar'
-  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i, hi, h⟩ := h
   rcases or_rule h with h | ⟨ar3, h3, h⟩
   · exact ⟨grows_of_gtw (g := fun x => x.2) gtw_term_cmp_rule h,
       term_cmp_decides h hov gr hp hlit hin (facts.cmp i hi)⟩
@@ -826,27 +832,27 @@ theorem rule_sound_W_TERM_CMP {Side : SideT} (hwx : WexpandSoundThm Side) :
   unfold certcheck_mach.path_check.word_rule at h
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n20, n23, n26, n27,
     if_false, ite_false, ↓reduceIte] at h
-  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨n, hn, h⟩ := h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
   cases n with
   | Op op a b =>
     simp only at h
-    obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨alv, halv, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨now, hnow, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := h
     obtain ⟨hwa0, -, h⟩ := rule_gate h
     obtain ⟨g2, dec⟩ := term_cmp_any h hwa0 hov hin hp hpre hlit hawf facts
     exact cmp_cond hwx hget hwa (second_opnd hwb) hwa0 g2 hov hp hep vs (hlits now hnow) hsome hawf
       (hsP alv halv now hnow) (alive_deref (facts.alive alv halv)) dec
   | Fails op a b =>
     simp only at h
-    obtain ⟨op1, hop1, h⟩ := (bind_eq_ok _ _ _).mp h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨op1, hop1, h⟩ := h
     simp only [lift] at hop1; ok_inj hop1; subst hop1
-    obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨alv, halv, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨now, hnow, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := h
     obtain ⟨hwa0, -, h⟩ := rule_gate h
     exact (cmpOp_fails (term_cmp_any h hwa0 hov hin hp hpre hlit hawf facts).2.1).elim
   | _ => simp at h
