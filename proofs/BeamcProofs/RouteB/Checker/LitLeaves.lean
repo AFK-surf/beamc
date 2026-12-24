@@ -156,8 +156,8 @@ theorem litsIn_of_check {ar a : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hv : mach_verify.cert.literal_leas mf = ok v)
     (h : certcheck_mach.lit_leaves_ok ar (alloc.vec.Vec.deref v) = ok true)
     (linked : ∀ n, TakesLit mf n → S n.val) (pre : a.nodes.val <+: ar.nodes.val) :
-    BeamcProofs.RouteB.Cut.Wexpand.LitsIn S a :=
-  BeamcProofs.RouteB.Cut.Wexpand.LitsIn.of_prefix pre fun i n hi => by
+    BeamcProofs.RouteB.Cut.Word.LitsIn S a :=
+  BeamcProofs.RouteB.Cut.Word.LitsIn.of_prefix pre fun i n hi => by
     have hm := lit_leaves_ok_sound h i n hi
     have hd : (alloc.vec.Vec.deref v).val = v.val := by
       simp [alloc.vec.Vec.deref]

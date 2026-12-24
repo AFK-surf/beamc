@@ -171,7 +171,7 @@ structure SrcAtEnd (X : CutCtx World) (vn : Nat → Option (BeamcCore.Opt.ssa.Va
   er : BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = []
   pk : BeamcProofs.SsaSym.Ext.ProcKeep σs σ1
   fr : Fr arT arE
-  fin : ArOK arE
+  fin : ArOK X.linked arE
   block : X.f.blocks.val[bu.val]? = some sb
   nbif : ∀ m fn a, sb.term ≠ .TailCallBif m fn a
   md : σ1.currentModule = X.m
@@ -223,7 +223,7 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
   · exact absurd hleft (srcPart_noLeft nl hs)
   have S := stat Es envT hlit hnames
   obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi ar0 w0)
-    (Vw := ViewFacts X.f Zn npin y.1 y.2.1) rfl al (List.prefix_refl _) hlit
+    (Vw := ViewFacts X.f Zn npin y.1 y.2.1) rfl al (List.prefix_refl _) hlit hnames
   obtain ⟨b', sb, bu, z, σ1, tr, hbu, hsb, ⟨hk, nbif, arm, arT, ps', w', hterm, frT⟩, finE, st1, er1, at1, pk1⟩ :=
     end_ready R gcG hA ht nb nedge hs hpc hpx hwalk hsg hi coh fa termL side aliveLt sy hnp hmod hpcσ env S link eps
       reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
@@ -257,7 +257,7 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
       row := by rw [at1.md, at1.pc, hk]; exact row
       safe := at1.safe, stat := S, reach := reach1,
       typed := (PathGrows.endFacts_down frT (end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk)).2.2.1,
-      term := ⟨_, _, _, _, _, _, hterm, env1, (finZ.2.2 _ (List.prefix_refl _)).2.1⟩ }⟩
+      term := ⟨_, _, _, _, _, _, hterm, env1, (finZ.2.2 _ (List.prefix_refl _)).2.1.1⟩ }⟩
 
 /-- **The source at the exit of an accepted path.** `ps1` is the src walk's state at its end, whose words `exit_ok`
 reads. -/
@@ -296,7 +296,7 @@ theorem src_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
       ValLinkV arE arE vn Es ∧ VnIn arE vn ∧
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1 ∧
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = [] ∧ BeamcProofs.SsaSym.Ext.ProcKeep σs σ1 ∧
-      Fr arT arE ∧ ArOK arE ∧
+      Fr arT arE ∧ ArOK X.linked arE ∧
       FullSsa.step X.runtime X.code σ1 = FullSsa.execTerm X.runtime X.code σ1 t ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1 ∧
       BeamcProofs.SsaSym.TermSound X.runtime X.code σ1 X.f X.base X.entry (absArena arT) Es (absTermSym ts) t ∧
