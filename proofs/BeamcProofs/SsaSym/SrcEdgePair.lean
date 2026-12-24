@@ -248,7 +248,7 @@ theorem src_taken_keep {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {w w' : U64} {t : U32} {a : alloc.vec.Vec U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t a, ar', ps', w')) :
     Kept ps ps' ∨ (ps'.next_pair.val = ps.next_pair.val + 1 ∧ ps'.next_bar.val = ps.next_bar.val + 1 ∧
-      Log ps' = Log ps) := by
+      Held ps' = Held ps) := by
   obtain ⟨blk, ins, uses, args, ar1', -, -, -, -, -, -, -, s3, ar2, -, -, tk, -⟩ := src_row_taken h
   rcases tk with tk | tk
   · obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, rfl⟩ := tk
@@ -440,11 +440,10 @@ theorem switch_is_tuple_keep {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.Ce
   | some d =>
     bindv h as ⟨jj, ar2, w1⟩ with hj
     cases jj
-    · have e := Result.ok_injective (iteB_f (c := false) rfl h)
+    · have e := Result.ok_injective h
       simp only [Prod.mk.injEq] at e
       rw [← e.2.2.1]
-    · replace h := iteB_t (c := true) rfl h
-      bindv h as dv with hdv
+    · bindv h as dv with hdv
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq] at e
       rw [← e.2.2.1]
