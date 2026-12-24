@@ -74,13 +74,24 @@ theorem keepsHeap_of_scan {x y : mach_verify.segprod.StubScan} (hs : ScanStep p 
   have := h (UScalar.cast .U32 d, o) (by rw [hld]; simp)
   simpa only [cast_u8_u32] using this
 
+/-- A scan step at a store saves. -/
+theorem scan_store_saves {x y : mach_verify.segprod.StubScan} (hs : ScanStep p mf frame x y) {r b : Std.U8}
+    {o : Std.I32} (hop : mf.ops.val[x.i.val]? = some (.Store r b o)) : y.saves.val ≠ [] := by
+  obtain ⟨-, op', hop', hso⟩ := hs
+  rw [hop] at hop'
+  cases Option.some.inj hop'
+  obtain ⟨-, -, -, -, hsv, -⟩ := hso
+  rw [hsv]
+  simp
+
 /-! ## The stub's two phases -/
 
 /-- `pre_track`, with the scan's step at every position before the call. -/
 theorem pre_track_lt {sc a : mach_verify.segprod.StubScan}
     (h : Relation.ReflTransGen (PreScan p mf frame) sc a) :
     ∃ n, ∀ (st : Nat → MState) (J : Nat), (st 0).pc = sc.i.val → Local mf.ops.val st J →
-      (∀ j, j ≤ J → j < n → ∃ sc' x, PreScan p mf frame sc' x ∧ PreRun p mf frame sc (st 0) sc' (st j)) ∧
+      (∀ j, j ≤ J → j < n → ∃ sc' x, PreScan p mf frame sc' x ∧
+          Relation.ReflTransGen (PreScan p mf frame) x a ∧ PreRun p mf frame sc (st 0) sc' (st j)) ∧
         (n ≤ J → PreRun p mf frame sc (st 0) a (st n)) := by
   induction h using Relation.ReflTransGen.head_induction_on with
   | refl =>
@@ -90,7 +101,7 @@ theorem pre_track_lt {sc a : mach_verify.segprod.StubScan}
     refine ⟨n + 1, fun st J hpc hl => ?_⟩
     cases J with
     | zero =>
-      refine ⟨fun j hj _ => ⟨sc, sc1, hs, ?_⟩, fun h => absurd h (by omega)⟩
+      refine ⟨fun j hj _ => ⟨sc, sc1, hs, hrest, ?_⟩, fun h => absurd h (by omega)⟩
       obtain rfl : j = 0 := by omega
       exact .refl
     | succ J =>
@@ -109,13 +120,13 @@ theorem pre_track_lt {sc a : mach_verify.segprod.StubScan}
       obtain ⟨h1, h2⟩ := H (fun i => st (i + 1)) J hpc1 (hl.shift 1)
       refine ⟨fun j hj hjn => ?_, fun hn => .step hscan hc hstep (h2 (by omega))⟩
       cases j with
-      | zero => exact ⟨sc, sc1, ⟨hscan, hc⟩, .refl⟩
+      | zero => exact ⟨sc, sc1, ⟨hscan, hc⟩, hrest, .refl⟩
       | succ j =>
-        obtain ⟨sc', x, hx, hp⟩ := h1 j (by omega) (by omega)
-        exact ⟨sc', x, hx, .step hscan hc hstep hp⟩
+        obtain ⟨sc', x, hx, hxa, hp⟩ := h1 j (by omega) (by omega)
+        exact ⟨sc', x, hx, hxa, .step hscan hc hstep hp⟩
 
-/-- **From the stub's label, position by position**: below `K` the stub's saves and argument moves, every
-register that is no argument register as at the label; at `K` its runtime call; from there to `N` its
+/-- **From the stub's label, position by position**: below `K` the stub's saves (none, if the stub has no save
+slot) and argument moves, every register that is no argument register as at the label; at `K` its runtime call; from there to `N` its
 restores, none of the heap register; at `N` the label it jumps back to. -/
 theorem stub_phases (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.val)
     {l : Std.U32} {stub : mach_verify.segprod.Stub}
@@ -123,13 +134,14 @@ theorem stub_phases (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops
     ∃ K N frame, FrameIs p frame ∧ ∀ (st : Nat → MState) (J : Nat),
       mf.ops.val[(st 0).pc]? = some (.Label l) → Local mf.ops.val st J → Resumes mf.ops.val st J →
       (∀ j, j ≤ J → j < K → ∃ op, mf.ops.val[(st j).pc]? = some op ∧ PreOp p frame op ∧
+        ((∃ r b o, op = .Store r b o) → stub.slots.val ≠ []) ∧
         ∀ r : Nat, (∀ d : Std.U8, mach_verify.segprod.is_arg_reg p d = ok true → d.val ≠ r) →
           (st j).regs r = (st 0).regs r) ∧
       (K ≤ J → ∃ sp c op, mf.ops.val[(st K).pc]? = some op ∧ CallAt sp c op) ∧
       (∀ j, j ≤ J → K < j → j < N → ∃ op, mf.ops.val[(st j).pc]? = some op ∧ PostOp p op ∧
         KeepsHeap p op) ∧
       (N ≤ J → mf.ops.val[(st N).pc]? = some (.Label stub.back)) := by
-  obtain ⟨pos0, hpos, hnp, frame, hf0, hf1, i0, sc, hi0, hrun, -, hback, hbn, -, -, -, -, -, -, hls, -⟩ :=
+  obtain ⟨pos0, hpos, hnp, frame, hf0, hf1, i0, sc, hi0, hrun, -, hback, hbn, -, -, -, -, -, -, hls, -, hslots⟩ :=
     stub_at_spec hst
   obtain ⟨a, b, scE, hpre, hab, ha, hb, hrest, hE, hjmp, hEsc⟩ := scan_split hrun hback hbn
   have hreg : ∀ s ∈ scE.loads.val, s.1.val ≠ p.ri.sp.val ∧ s.1.val ≠ p.ri.ctx.val := fun s hs =>
@@ -175,14 +187,23 @@ theorem stub_phases (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops
   refine ⟨fun j hj hjK => ?_, fun hK => ⟨_, _, cop, by rw [pcall hK]; exact hcop, hcall⟩,
     fun j hj hjK hjN => ?_, fun hN => ?_⟩
   · rcases Nat.eq_zero_or_pos j with rfl | hj0
-    · exact ⟨_, h0, .inl ⟨l, rfl⟩, fun _ _ => rfl⟩
-    obtain ⟨sc', x, hx, hp⟩ := (T1 (by omega)).1 (j - 1) (by omega) (by omega)
+    · exact ⟨_, h0, .inl ⟨l, rfl⟩, (fun ⟨_, _, _, e⟩ => nomatch e), fun _ _ => rfl⟩
+    obtain ⟨sc', x, hx, hxa, hp⟩ := (T1 (by omega)).1 (j - 1) (by omega) (by omega)
     have ej : j - 1 + 1 = j := by omega
     have hpc : (st j).pc = sc'.i.val := by
       have e : (st (j - 1 + 1)).pc = sc'.i.val := preRun_pc hp (p1 (by omega))
       rwa [ej] at e
     obtain ⟨op, h3, h4⟩ := preOp_of_scan hx.1 (preRun_called hp rfl) hx.2
-    refine ⟨op, by rw [hpc]; exact h3, h4, fun r hr => ?_⟩
+    refine ⟨op, by rw [hpc]; exact h3, h4, ?_, fun r hr => ?_⟩
+    · -- a save is one of the stub's
+      rintro ⟨r, b', o, rfl⟩
+      have hsub := scanStep_saves (((preScan_scan hxa).trans (.head hab hrest)).trans hEsc)
+      have hne := scan_store_saves hx.1 h3
+      rw [hslots]
+      intro e
+      rw [List.map_eq_nil_iff] at e
+      rw [e] at hsub
+      exact hne (List.prefix_nil.mp hsub)
     have e : (st (j - 1 + 1)).regs r = (st (0 + 1)).regs r := pre_run_reg hr hp (p1 (by omega))
     rw [ej, Nat.zero_add, e1 (by omega)] at e
     exact e
@@ -283,16 +304,17 @@ theorem post_stays {s s' : State W} {tr : Trace} {tbl : AbiTable W} {ops : List 
   · obtain ⟨k, -, e⟩ := step_jmp hop hm
     rw [e]; exact heapView_congr rfl rfl rfl
 
-/-- One step at an op before the call: `sp` is no argument register's, the frame apart from the young
-generation. -/
+/-- One step at an op before the call: `sp` is no argument register's, and at a save the frame is apart from
+the young generation. -/
 theorem pre_stays {s s' : State W} {tr : Trace} {tbl : AbiTable W} {ops : List beamc_core.mach.MachOp}
     {f : Nat} {op : beamc_core.mach.MachOp} (hops : prog.funcs[f]? = some ops) (hf : s.func = f)
     (hpR : p.ri.heap.val = arch.heapReg)
     (hargs : ∀ d : Std.U8, mach_verify.segprod.is_arg_reg p d = ok true → d.val ≠ p.ri.heap.val)
     (hop : ops[s.m.pc]? = some op) (h : PreOp p frame op)
-    (noWrap : (s.m.regs p.ri.sp.val).toNat + frame.val ≤ 2 ^ 64)
-    (apart : (s.m.regs p.ri.sp.val).toNat + frame.val ≤ s.proc.youngLo.toNat ∨
-      (s.m.regs arch.heapReg).toNat ≤ (s.m.regs p.ri.sp.val).toNat)
+    (noWrap : (∃ r b o, op = .Store r b o) → (s.m.regs p.ri.sp.val).toNat + frame.val ≤ 2 ^ 64)
+    (apart : (∃ r b o, op = .Store r b o) →
+      (s.m.regs p.ri.sp.val).toNat + frame.val ≤ s.proc.youngLo.toNat ∨
+        (s.m.regs arch.heapReg).toNat ≤ (s.m.regs p.ri.sp.val).toNat)
     (e : MachEvStep arch abi prog tbl runtime s tr s') : Stays arch prog tbl s s' := by
   obtain ⟨hc, m', rfl, hm⟩ := stub_local hops hf hop (.inl ⟨frame, h⟩) e
   refine .inl ⟨hc, rfl, rfl, le_of_eq_view ?_⟩
@@ -301,6 +323,8 @@ theorem pre_stays {s s' : State W} {tr : Trace} {tbl : AbiTable W} {ops : List b
   rcases h with ⟨_, rfl⟩ | ⟨src, off, rfl, h0, h8⟩ | ⟨d, _, rfl, hd⟩ | ⟨d, _, rfl, hd⟩
   · rw [step_label hop hm]; exact heapView_congr rfl rfl rfl
   · rw [step_store hop hm]
+    replace noWrap := noWrap ⟨_, _, _, rfl⟩
+    replace apart := apart ⟨_, _, _, rfl⟩
     have ha : ((s.m.addr p.ri.sp.val off).toNat : Int) = (s.m.regs p.ri.sp.val).toNat + off.val := by
       unfold MState.addr
       rw [signExtend_nonneg h0, BitVec.toNat_add, BitVec.toNat_ofNat]
@@ -317,8 +341,9 @@ theorem pre_stays {s s' : State W} {tr : Trace} {tbl : AbiTable W} {ops : List b
     simp only [MState.adv, MState.set, Function.update_of_ne (hne d hd)]
 
 /-- **Between a cold stub's branch and its `back` label each step stays.** `st 0` is at the `Jcc`, and no
-state up to `J` is back yet. Asked at the branch only: the function's frame does not wrap and is apart
-from the young generation (`noWrap`, `apart`). -/
+state up to `J` is back yet. Asked at the branch only, and only of a stub that saves (`stub.slots`: a stack
+growth's stub before the frame is up saves nothing): the function's frame does not wrap and is apart from
+the young generation (`noWrap`, `apart`). -/
 theorem stub_stays (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.val)
     (hpR : p.ri.heap.val = arch.heapReg)
     (hargs : ∀ d : Std.U8, mach_verify.segprod.is_arg_reg p d = ok true →
@@ -329,8 +354,9 @@ theorem stub_stays (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.
     {c : beamc_core.mach.Cond} (hf0 : (st 0).func = f)
     (h0 : mf.ops.val[(st 0).m.pc]? = some (.Jcc c l))
     (hgo : GoesOnAt mf.ops.val (st 0).m.pc stub.back)
-    (noWrap : ∀ frame, FrameIs p frame → ((st 0).m.regs p.ri.sp.val).toNat + frame.val ≤ 2 ^ 64)
-    (apart : ∀ frame, FrameIs p frame →
+    (noWrap : stub.slots.val ≠ [] → ∀ frame, FrameIs p frame →
+      ((st 0).m.regs p.ri.sp.val).toNat + frame.val ≤ 2 ^ 64)
+    (apart : stub.slots.val ≠ [] → ∀ frame, FrameIs p frame →
       ((st 0).m.regs p.ri.sp.val).toNat + frame.val ≤ (st 0).proc.youngLo.toNat ∨
         ((st 0).m.regs arch.heapReg).toNat ≤ ((st 0).m.regs p.ri.sp.val).toNat)
     (hs : Steps arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime st (J + 1))
@@ -380,7 +406,7 @@ theorem stub_stays (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.
           obtain ⟨-, m', e', -⟩ := stub_local (p := p) hops g hop (.inl ⟨frame, hpo⟩) e
           rw [e']
           exact ih (by omega)
-      obtain ⟨op, hop, hpo, hr⟩ := pre (J - 1) (Nat.le_refl _) hlt
+      obtain ⟨op, hop, hpo, hsv, hr⟩ := pre (J - 1) (Nat.le_refl _) hlt
       have hP := proc (J - 1) (Nat.le_refl _)
       simp only [eJ1, Nat.zero_add] at hop hr hP
       have rsp : (st J).m.regs p.ri.sp.val = (st 0).m.regs p.ri.sp.val := by
@@ -388,7 +414,8 @@ theorem stub_stays (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.
       have rhp : (st J).m.regs arch.heapReg = (st 0).m.regs arch.heapReg := by
         rw [hr _ fun d hd => hpR ▸ (hargs d hd).2, k1]
       exact pre_stays hops hfJ hpR (fun d hd => (hargs d hd).2) hop hpo
-        (by rw [rsp]; exact noWrap frame hfr) (by rw [rsp, rhp, hP]; exact apart frame hfr) eJ
+        (fun hw => by rw [rsp]; exact noWrap (hsv hw) frame hfr)
+        (fun hw => by rw [rsp, rhp, hP]; exact apart (hsv hw) frame hfr) eJ
     · -- the call
       obtain ⟨sp, co, op, hop, hca⟩ := call (by omega)
       rw [← heq] at hop
