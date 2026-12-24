@@ -430,7 +430,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     have pz : arz.nodes.val <+: arc.nodes.val := ext_prefix (F.2 novc bdc)
     obtain ⟨nb1, held⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb
     obtain ⟨bar1, hbar1, hrr, -, -⟩ := pair_barrier_shape hpb
-    have logP : Log psp = Log ps := congrArg (·.1) held
+    have logP : Log psp = Log ps := congrArg (·.1.1) held
     refine srcOff_of_exc R ht hy hs hpc hsg hi hte hex (.inr ⟨rfl, tne⟩) (logP.trans logZ) (by omega) ?_
       (preZ.trans pz) fun bar r hb hr => ⟨_, word bar r hb hr, by simp⟩
     intro bar' hb'

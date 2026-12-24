@@ -166,7 +166,7 @@ theorem raisedOff (X : CutCtx World) : RaisedOff X := by
     ⟨-, -, key, r, ar3, ps1, w1, ps2, -, hp, -, -, -, hex, -⟩, -⟩ := raisedAt_exc h2 h
   obtain ⟨nb1, held⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hp
   obtain ⟨bar, hbar, hrr, -, -⟩ := pair_barrier_shape hp
-  have logP : Log ps1 = Log z.2.1 := congrArg (·.1) held
+  have logP : Log ps1 = Log z.2.1 := congrArg (·.1.1) held
   -- the arena the row leaves is in the walk's last one
   obtain ⟨hpc', hpx', arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, -⟩ := src_walk_of_accepted hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'

@@ -489,7 +489,8 @@ theorem row_paired {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certchec
     Paired px ps' := by
   obtain ⟨hh, ⟨c1, c2⟩ | ⟨c1, c2⟩⟩ := src_row_pair h
   · exact hp.keep (congrArg (·.1.1.1) hh) c1 c2
-  obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, -, s3, arb, -, -, -, key, psp, arc, rr, -, hpb, -⟩ :=
+  obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, -, s3, arb, -, -, -, key, psp, arp, rr, w1p, psq, arc, -, hpb,
+    -⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_barrier h (fun e => by rw [e] at c1; omega)
   obtain ⟨bar, hb, hq⟩ := pair_barrier_pairs hpb
   have eb : ps'.bars = ps.bars := congrArg (·.1.1.1) hh

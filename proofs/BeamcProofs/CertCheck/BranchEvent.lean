@@ -456,7 +456,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
   have hsrc := srcPart_of_branch (Reads.ofState σt.m) gcG ht hpc hsg hi fa
     (by rw [ea]; exact branchFacts_lt hbf)
     (cohAtP_branch_true (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) _
-      hs hne hbf hco fa nnv mt nf
+      hs hne hbf hco fa nnv mt nfl
       (fun E ρ φ hc hp => (arm stp ch hstp hch Zn E ρ φ hc hp.1).1 cond th el hk)) hsrc
   -- the target's valuation
   have co := cohAtP_branch_lit (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) _
