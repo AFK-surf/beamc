@@ -502,7 +502,8 @@ theorem went (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = A
 /-- **The stack relation after a resolver that returned**, `RtOutRun.stack_after` over the silent ops from the row's
 end `s1` to `s'`. `own`: what the running activation keeps of its caller. -/
 theorem stack_past (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
-    {names : List String} (BL : BifLink P names) {t0 t s1 s' : MachEv.State World} {q : Nat} (ht : t = movePc t0 q)
+    {names : List String} {pid : EntityId} (BL : BifLink P names pid) {t0 t s1 s' : MachEv.State World}
+    (hpid : t0.proc.pid = pid) {q : Nat} (ht : t = movePc t0 q)
     (here : RunHere P dep t) {cal : MachEv.Callee} (next : (P.tbl.row cal).resumes = .next)
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (sem : (P.tbl.row cal).sem = .applyMfa (.packed unpack) exportOf) {tr : Trace}
@@ -534,8 +535,9 @@ theorem stack_past (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {
   · have a1 : Ahead P.runtime P.arch P.prog σ' s1 := by
       obtain ⟨thunkOf, unpack', exportOf', htbl⟩ := S.tbl
       refine Ahead.row (signals := P.tbl.signals) (fun h => by rw [htbl] at h; exact h)
-        (commutes := fun m f a => F0Builtin (names.getD m "") (names.getD f "") a) (BL.commute σs.process.pid) ahead1
-        sat (by rw [sem]; rfl) (fun _ => here.extra) np1 fun w₁ hh => ?_
+        (commutes := fun m f a => F0Builtin (names.getD m "") (names.getD f "") a)
+        (by rw [ahead.pid, hpid]; exact BL.commute) ahead1 sat (by rw [sem]; rfl)
+        (fun _ => here.extra) np1 fun w₁ hh => ?_
       rw [sem] at hh
       obtain ⟨m', f', a', key', hh⟩ := hh
       rw [key] at key'
@@ -697,7 +699,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     (hg : g < P.nfun) (G : MoveStat P g) (B : BifStat P g) (hmf : MfIn P.arch.csrs P.prog g (P.W g).mf)
     (frame : P.prog.frameSize g = (P.W g).mf.frame_size.val) {dep : Nat → Nat → Bool}
     {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) (epo : EpochOpens R)
-    (pwo : RetsOpen R) {names : List String} (BL : BifLink P names) {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    (pwo : RetsOpen R) {names : List String} {pid : EntityId} (BL : BifLink P names pid)
+    (hpid : ∀ m, InLen R.T.len m → (R.T.st m).proc.pid = pid) {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (K : Keys P unpack exportOf) {f0 : Nat}
     (init : MachEv.Init P.arch abiReal P.prog f0 (R.T.st 0))
     (here : ∀ m, InLen R.T.len m → (R.T.st m).outcome = .running → RunHere P dep (R.T.st m))
@@ -999,7 +1002,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     exact kept_asBack h
   have after : ∀ σ', σ'.stack = σ1.stack → σ'.frame.handlers = σ1.frame.handlers →
       Called P.runtime σ1 σ' m.val fn.val vs → StackR P abiReal R row ks σ' (R.T.st k'.1) := fun σ' h1 h2 h3 =>
-    stack_past S x86 BL rfl hereS next K.sem sat PP own1 stack pk h1 h2 h3 ans1 hmod key small adm same
+    stack_past S x86 BL (hpid k.1 hin) rfl hereS next K.sem sat PP own1 stack pk h1 h2 h3 ans1 hmod key small adm same
   refine .returned land (homeCsr P.arch P.prog
     (asBack (R.T.st k'.1) (ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0)) (cl.pos.val + 1))) ?_ fun ent =>
       entry_past x86 (t0 := R.T.st k.1) rfl (fun a sa ka => (own a sa ka).2) homes stack.2.1 ent

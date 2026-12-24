@@ -1,6 +1,7 @@
 import BeamcProofs.RouteB.Checker.BarTgtRun
 import BeamcProofs.RouteB.Checker.CallersRun
 import BeamcProofs.RouteB.Checker.HopLimit
+import BeamcProofs.RouteB.Checker.PidRun
 import BeamcProofs.RouteB.Checker.RaisingRun
 import BeamcProofs.RouteB.Checker.RtOutResolver
 import BeamcProofs.RouteB.Checker.RtOutRun
@@ -92,8 +93,9 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
         ops[cl.pos.val + 1]? = some (.Jmp l))
     {τ : Traj (edgeW P abiReal) s0} (so : SoFar σ0 τ)
     (low : ∀ n, InLen τ.len n → (τ.st n).outcome = .running → (RunRoom.hlim (τ.st n)).toNat + 2 ^ 31 ≤ 2 ^ 64)
-    (CS : CallersRun.CallersStat P) {names : List String} (BL : RtOutRun.BifLink P names)
-    (BK : GuardPreRun.BifKeys P) {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    (CS : CallersRun.CallersStat P) {names : List String}
+    (BL : RtOutRun.BifLink P names σ0.process.pid) (BK : GuardPreRun.BifKeys P)
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (K : ResolverKey.Keys P unpack exportOf)
     (rest : ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → (selfRun τ).Trav g c k0 i k →
       EmptyPos (P.X g) (P.W g) (selfRun τ).Cut c π i k →
@@ -128,8 +130,10 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
   have SS1 : ∀ g, g < P.nfun → SegStat (selfProg τ) g := fun g hg =>
     ⟨(SS g hg).arch, (SS g hg).real, (SS g hg).hreg, (SS g hg).chk, (SS g hg).nw, (SS g hg).free,
       (SS g hg).keep, (SS g hg).logic, (SS g hg).csrs⟩
-  have BL1 : RtOutRun.BifLink (selfProg τ) names :=
+  have BL1 : RtOutRun.BifLink (selfProg τ) names σ0.process.pid :=
     ⟨BL.atoms, BL.exports, BL.notApply, BL.fetch, BL.commute, BL.code, BL.res, BL.xret0⟩
+  have pids : ∀ m, InLen τ.len m → (τ.st m).proc.pid = σ0.process.pid := fun m hin =>
+    (PidRun.run_pid τ m hin).trans b.ahead.pid.symm
   have BK1 : GuardPreRun.BifKeys (selfProg τ) := ⟨BK.uniq, BK.direct, BK.native, fun g hg => BK.key g hg⟩
   have K1 : ResolverKey.Keys (selfProg τ) unpack exportOf := ⟨K.sem, K.unpack, fun g hg => K.atoms g hg, K.uniq⟩
   have callers : ∀ m pc cal, InLen τ.len m → P.tbl.calleeAt P.prog (τ.st m).func pc = some cal →
@@ -217,11 +221,11 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
           · exact O.rt hk ci y cl σ1 tr1 A he ra run er stop pk sym n e h1 h2
           rcases RtOutRun.thunk_of_call S1 hg (G1 g hg) A e with h | h
           · exact RtOutRun.out_direct R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
-              (epochOpens_self R0 τ) (retsOpen_self τ) BL1 BK1 init0 here1 callers hop trav ep hI hp hx hl hk arm stack
-              A he ra run stop pk e h
+              (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids BK1 init0 here1 callers hop trav ep hI hp hx hl hk arm
+              stack A he ra run stop pk e h
           · exact RtOutResolver.out_resolver R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
-              (epochOpens_self R0 τ) (retsOpen_self τ) BL1 K1 init0 here1 callers hop trav ep hI hp hx hl hk arm stack
-              A he ra run stop pk e h }
+              (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 init0 here1 callers hop trav ep hI hp hx hl hk arm
+              stack A he ra run stop pk e h }
   · intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI hleft hs hop p hp hx arm
     obtain ⟨_, stack, -⟩ := hs.1
     exact exits g eC pin c π i σs k ev k' ks k0 _ hg trav ep hI stack hop p hp hx arm

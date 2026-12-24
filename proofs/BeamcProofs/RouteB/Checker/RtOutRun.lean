@@ -88,16 +88,17 @@ variable {World : Type}
 /-- **The admitted builtins of the linked program** (named premises, of the link and the runtime): the program's atom
 names are the link's (`atoms`); an admitted builtin is no module of the image (`exports`, `Top/LiftBifTable`) and none
 the interpreter applies (`notApply`); its answer and its world do not depend on the signals not fetched yet
-(`fetch`, FETCH-LOCAL; `commute`, FETCH-COMMUTE); and after its call the code has a propagation block whose check is
-against the non-value (`code`, RAISE-PROP-CODE, `CutPropCode.bif_code`); after a packed resolver's one whose check is
-against `0`, folded, and which loads the non-value (`res`, `CutPropCode.resolver_code`); and `beamc_xret` is no null
-address (`xret0`), which a resolver whose builtin raised returns. -/
-structure BifLink (P : WProg World) (names : List String) : Prop where
+(`fetch`, FETCH-LOCAL; `commute`, FETCH-COMMUTE, of the process `pid` that makes the calls only: the registered clause
+R-RT-FETCH-COMMUTE of TCB-ORACLE, neither more nor less); and after its call the code has a propagation block whose
+check is against the non-value (`code`, RAISE-PROP-CODE, `CutPropCode.bif_code`); after a packed resolver's one whose
+check is against `0`, folded, and which loads the non-value (`res`, `CutPropCode.resolver_code`); and `beamc_xret` is no
+null address (`xret0`), which a resolver whose builtin raised returns. -/
+structure BifLink (P : WProg World) (names : List String) (pid : EntityId) : Prop where
   atoms : ∀ n, P.prog.atomName n = names.getD n ""
   exports : ∀ m f a, F0Builtin (P.prog.atomName m) (P.prog.atomName f) a → P.code.exports m f a = .builtin
   notApply : ∀ m f a, F0Builtin (P.prog.atomName m) (P.prog.atomName f) a → P.runtime.isApply m f a = false
   fetch : P.runtime.FetchLocal P.prog.f0Adm
-  commute : ∀ pid, P.runtime.F0FetchCommute pid names
+  commute : P.runtime.F0FetchCommute pid names
   code : ∀ g pc (f n : U32), P.prog.opAt g pc = some (.CallFunc f n) → P.tbl.thunkOf f.val = some .bifDirect →
     ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ∈ P.ulens ∧ P.prog.funcs[g]? = some ops ∧
       PropCode P.arch P.prog g ops pcs ∧ pcs[0]? = some (pc + 1) ∧ (∀ l, ops[pc + 1]? ≠ some (.Jcc .Eq l)) ∧
@@ -310,7 +311,8 @@ theorem held_here (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
   exact held_core R0 S hg H ha BS rfl hbar
 
 /-- **The same call read in the function's own context.** -/
-theorem own_ctx (S : ProgStat P mabi row sigs) (hg : g < P.nfun) {names : List String} (BL : BifLink P names)
+theorem own_ctx (S : ProgStat P mabi row sigs) (hg : g < P.nfun) {names : List String} {pid : EntityId}
+    (BL : BifLink P names pid)
     {σ1 : State World} {s : MachEv.State World} (md : σ1.currentModule = (P.X g).m) (ft : s.func = (P.X g).func)
     (ah : Ahead P.runtime P.arch P.prog σ1 s) {m fn nr : Nat}
     (adm : F0Builtin (P.prog.atomName m) (P.prog.atomName fn) nr) {vs : List FullVal} (vlen : vs.length = nr)
@@ -427,7 +429,8 @@ the call made, at `σ'`. `t`: the machine at the call's op. -/
 theorem stack_after {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
     (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
     {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) {names : List String}
-    (BL : BifLink P names) {t0 t t' : MachEv.State World} {q : Nat} (ht : t = movePc t0 q) (here : RunHere P dep t)
+    {pid : EntityId} (BL : BifLink P names pid) {t0 t t' : MachEv.State World} (own : t0.proc.pid = pid) {q : Nat}
+    (ht : t = movePc t0 q) (here : RunHere P dep t)
     (here' : RunHere P dep t') {cal : MachEv.Callee} (hcal : P.tbl.calleeAt P.prog t.func t.m.pc = some cal)
     (next : (P.tbl.row cal).resumes = .next) (sem : (P.tbl.row cal).sem = .bifDirect) {tr : Trace}
     (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row cal) t tr t') {ks : List (Kont World)}
@@ -457,8 +460,8 @@ theorem stack_after {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : W
       here.heap.sep here.extra hcal next (by rw [sem]; rfl) sat site ka'
   · obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
     refine Ahead.row (signals := P.tbl.signals) (fun h => by rw [htbl] at h; exact h)
-      (commutes := fun m f a => F0Builtin (names.getD m "") (names.getD f "") a) (BL.commute σs.process.pid) ahead1 sat
-      (by rw [sem]; rfl) (fun _ => here.extra) np1 fun w₁ hh => ?_
+      (commutes := fun m f a => F0Builtin (names.getD m "") (names.getD f "") a)
+      (by rw [ahead.pid, own]; exact BL.commute) ahead1 sat (by rw [sem]; rfl) (fun _ => here.extra) np1 fun w₁ hh => ?_
     rw [sem] at hh
     obtain ⟨m', f', a', us, outcome, key', -, adm, repr, step, -⟩ := hh
     rw [key] at key'
@@ -481,7 +484,8 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     (hg : g < P.nfun) (G : MoveStat P g) (B : BifStat P g) (hmf : MfIn P.arch.csrs P.prog g (P.W g).mf)
     (frame : P.prog.frameSize g = (P.W g).mf.frame_size.val) {dep : Nat → Nat → Bool}
     {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) (epo : EpochOpens R)
-    (pwo : RetsOpen R) {names : List String} (BL : BifLink P names) (BK : BifKeys P) {f0 : Nat}
+    (pwo : RetsOpen R) {names : List String} {pid : EntityId} (BL : BifLink P names pid)
+    (own : ∀ m, InLen R.T.len m → (R.T.st m).proc.pid = pid) (BK : BifKeys P) {f0 : Nat}
     (init : MachEv.Init P.arch abiReal P.prog f0 (R.T.st 0))
     (here : ∀ m, InLen R.T.len m → (R.T.st m).outcome = .running → RunHere P dep (R.T.st m))
     (callers : ∀ m pc cal, InLen R.T.len m → P.tbl.calleeAt P.prog (R.T.st m).func pc = some cal →
@@ -671,7 +675,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     obtain ⟨-, ans1⟩ := back.answer BL.fetch adm f1 hmod same
     have after : ∀ σ', σ'.stack = σ1.stack → σ'.frame.handlers = σ1.frame.handlers →
         Called P.runtime σ1 σ' m.val fn.val vs → StackR P abiReal R row ks σ' (R.T.st k'.1) := fun σ' h1 h2 h3 =>
-      stack_after S x86 cs BL rfl hereS hereE hcal' next sem sat stack pk h1 h2 h3 ans1 hmod key same
+      stack_after S x86 cs BL (own k.1 hin) rfl hereS hereE hcal' next sem sat stack pk h1 h2 h3 ans1 hmod key same
     refine .returned land (homeCsr P.arch P.prog (R.T.st k'.1)) ?_ fun ent =>
       entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
         (fun h => by rw [coll] at h; cases h) stack.2.1 ent

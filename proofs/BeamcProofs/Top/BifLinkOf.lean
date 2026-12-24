@@ -16,8 +16,8 @@ given for the whole program `CutProg.wprog` of an accepted `check_program_cut` o
 
 Premises of `bifLink_inst` on the runtime and the loader, not proved of any compiled program: `loads`, `bifTable`
 (R-RT-BIFTABLE), `interned` and `arrivals` (R-RT-FETCH-LOCAL), all fields of `NativeModel.LoadsImage`; and `commute`
-(R-RT-FETCH-COMMUTE, TCB-ORACLE), which no field of `LoadsImage` gives: the CUT statement has to take it. `BifLink`
-asks `commute` at every `pid`, which is more than that row says (the process that makes the calls).
+(R-RT-FETCH-COMMUTE, TCB-ORACLE), which no field of `LoadsImage` gives: the CUT statement has to take it, at the pid of
+the boot's process, which `PidRun.run_pid` keeps along the run.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -48,11 +48,11 @@ theorem bifLink_of {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
     {D : Nat → CutFnData} {W : Nat → SegCalls} {rd : RunData}
     (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs = ok (k, opt_verify.VALID))
     (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W) (U : UlensOk E.prog rd.ulens)
-    {names : List String} (atoms : ∀ n, E.prog.atomName n = names.getD n "")
+    {names : List String} {pid : EntityId} (atoms : ∀ n, E.prog.atomName n = names.getD n "")
     (exports : ∀ m f a, F0Builtin (E.prog.atomName m) (E.prog.atomName f) a → E.code.exports m f a = .builtin)
     (notApply : BeamcProofs.Sim.F0.F0ApplyFree E.runtime E.prog) (fetch : E.runtime.FetchLocal E.prog.f0Adm)
-    (commute : ∀ pid, E.runtime.F0FetchCommute pid names) (xret0 : E.prog.xret ≠ 0) :
-    BifLink (wprog E p t mach'.functions.val.length D W rd) names where
+    (commute : E.runtime.F0FetchCommute pid names) (xret0 : E.prog.xret ≠ 0) :
+    BifLink (wprog E p t mach'.functions.val.length D W rd) names pid where
   atoms := atoms
   exports := exports
   notApply := notApply
@@ -78,7 +78,7 @@ theorem bifLink_inst {mode : U64} {raw : List (Slice Std.U8)} {wit : BeamcCore.O
     (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) ft = some lowered)
     {runtime : Runtime World} (loads : link.names = obj.atoms) (bifTable : OtpBifTableN link link.names)
     (interned : RuntimeAtomsAgree link.names runtime) (arrivals : runtime.ArrivalsOk (MachEv.linkF0Adm link.names))
-    (commute : ∀ pid, runtime.F0FetchCommute pid link.names)
+    {pid : EntityId} (commute : runtime.F0FetchCommute pid link.names)
     {certs : Slice BeamcCore.Opt.certfmt.Cert} {k : Usize} {sigs : Slice (U32 × U32)}
     {p : BeamcCore.Opt.ssa.SsaProgram} {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
     {D : Nat → CutFnData} {W : Nat → SegCalls} {rd : RunData}
@@ -89,7 +89,7 @@ theorem bifLink_inst {mode : U64} {raw : List (Slice Std.U8)} {wit : BeamcCore.O
     (U : UlensOk (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).prog
       rd.ulens) :
     BifLink (wprog (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
-      runtime lowered st) p t st.mach.functions.val.length D W rd) link.names := by
+      runtime lowered st) p t st.mach.functions.val.length D W rd) link.names pid := by
   have inst := instX86_vals (st := st) (img := Image.ofProgram final) (out := out) (w := w) (addrs := steps)
     (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj) (dataAddr := addrOf)
     (by funext k; unfold directBifKey; rw [atomsOf_layout enc.layout enc.agrees enc.atoms rfl])
