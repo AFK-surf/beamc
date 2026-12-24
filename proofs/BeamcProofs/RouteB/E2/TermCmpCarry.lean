@@ -12,6 +12,10 @@ collect), so `FullRepr.mono` moves the call's representations to the decision's 
 `FullRepr.functional` makes them the same terms. The word is the path node's word: the memory is
 the path's prophecy at the call's point (CMPMEM-COH, `CMPMEM-PROPHECY`), the operands' words are the arguments, and the environment
 takes the runtime's comparison (`TERMCMP-ENV-WORD`).
+
+The walk's environment keeps the view of its path start or last collection across a `B_BIFCMP`
+boundary (`cohAtP_newEpochCarry`), so a term represented in the environment's view is one the call
+sees: that direction is `termCmp_row_carry_view`, and `termCmp_node_run` is its form at a path node.
 -/
 import BeamcProofs.RouteB.E2.TermCmp
 import BeamcProofs.Sim.FullReprFacts
@@ -45,5 +49,39 @@ theorem termCmp_row_carry {x : Nat} (hx : x < 2)
   subst e1 e2
   rw [hE, hM, ha, hb]
   exact r
+
+/-- **`TERMCMP-ROW-CARRY` from an earlier view**: the row's facts at the call, for the terms the
+operand words represent in a view `hv` that the call's view extends (`le`). -/
+theorem termCmp_row_carry_view {x : Nat} (hx : x < 2)
+    (h : MachEv.RowSem.holds arch abi prog runtime .termCmp s tr w₁ s')
+    (h3 : arch.arg s.m 3 = BitVec.ofNat 64 x)
+    (names : List String) (hlen : names.length ≤ prog.atomCount)
+    (hn : ∀ i n, names[i]? = some n → n = prog.atomName i)
+    {E : WEnv} (hE : E.termCmpWord = runtime.termCmpWord) {M : Memory} (hM : M = s.m.mem)
+    {wa wb : BitVec 64} (ha : wa = arch.arg s.m 1) (hb : wb = arch.arg s.m 2)
+    {hv : HeapView} (le : hv.Le (MachEv.heapView arch prog s))
+    {va vb : FullVal} (ra : FullRepr hv wa va) (rb : FullRepr hv wb vb) :
+    BifCmpResult names (decide (x ≠ 0)) va vb
+      (E.termCmpWord (BitVec.ofNat 64 x) M wa wb) :=
+  termCmp_row_carry hx h h3 names hlen hn hE hM ha hb (HeapView.Le.refl _)
+    (FullRepr.mono le ra) (FullRepr.mono le rb)
+
+/-- **The run's fact of a resolved comparison node**: the node `TermCmp(x, a, b, e, n)` of a call
+whose memory is the slot's and whose arguments are the operand nodes' words holds a word that
+`beamrt_bif_cmp` may return for any terms those words represent in the environment's view. -/
+theorem termCmp_node_run {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64} (tv : TermCmpVal A E ρ)
+    {i : Nat} {k a b : Aeneas.Std.U32} {e n x : Nat} (hnode : A[i]? = some (.Opaque k a b))
+    (hk : u k = termCmpCode e n x) (hx : x < 2) (he : e < termCmpEpochs) (hw : n < termCmpWrites)
+    (h : MachEv.RowSem.holds arch abi prog runtime .termCmp s tr w₁ s')
+    (h3 : arch.arg s.m 3 = BitVec.ofNat 64 x)
+    (names : List String) (hlen : names.length ≤ prog.atomCount)
+    (hn : ∀ i n, names[i]? = some n → n = prog.atomName i)
+    (hE : E.termCmpWord = runtime.termCmpWord) (hM : E.cmpMem e n = some s.m.mem)
+    (ha : ρ (u a) = arch.arg s.m 1) (hb : ρ (u b) = arch.arg s.m 2)
+    (le : E.view.Le (MachEv.heapView arch prog s))
+    {va vb : FullVal} (ra : FullRepr E.view (ρ (u a)) va) (rb : FullRepr E.view (ρ (u b)) vb) :
+    BifCmpResult names (decide (x ≠ 0)) va vb (ρ i) := by
+  rw [tv i k a b e n x s.m.mem hnode hk hx he hw hM]
+  exact termCmp_row_carry_view hx h h3 names hlen hn hE rfl ha hb le ra rb
 
 end BeamcProofs.RouteB.E2.TermCmp
