@@ -503,9 +503,9 @@ theorem bifcmp_prems_sat {A : WArena} {R : Reads}
 
 /-! ## BIFCMP-WALK at the producer's step -/
 
-/-- **An accepted `B_BIFCMP` iteration**: the arguments resolved, the writes applied, and the arena
-after the step is the one the writes leave. -/
-theorem bifcmp_inv {s : opt_verify.seg.Segment} {choices : Slice U32} {ar ar' : Arena} {st st' : MState}
+/-- **An accepted `B_BIFCMP` iteration, with its operand check** (CMP-OPERANDS): the arguments resolved, the first two
+known terms, the writes applied, and the walk stops with the arena the writes leave. -/
+theorem bifcmp_inv_ops {s : opt_verify.seg.Segment} {choices : Slice U32} {ar ar' : Arena} {st st' : MState}
     {cur cur' : certcheck_mach.Cursor} {ev ev' : certcheck_mach.Ev} {run' : Bool}
     {stp : opt_verify.seg.SymStep} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
     {ro : alloc.vec.Vec opt_verify.seg.Loc}
@@ -515,7 +515,8 @@ theorem bifcmp_inv {s : opt_verify.seg.Segment} {choices : Slice U32} {ar ar' : 
     (hk : stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro)
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k) :
     ∃ a A0 S0 S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) ∧
-      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, ar', S) := by
+      certcheck_mach.cmp_operands_ok A0 S0 (alloc.vec.Vec.deref a) = ok true ∧
+      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, ar', S) ∧ run' = false := by
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
   split at h
@@ -538,10 +539,12 @@ theorem bifcmp_inv {s : opt_verify.seg.Segment} {choices : Slice U32} {ar ar' : 
   split at h
   · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   -- CMP-OPERANDS: both operands are terms
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b2, hops, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   swap
   · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+  rename_i hb2
+  subst hb2
   obtain ⟨⟨b1, ar2, st2⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
   change (if b1 = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
   split at h
@@ -553,8 +556,23 @@ theorem bifcmp_inv {s : opt_verify.seg.Segment} {choices : Slice U32} {ar ar' : 
   obtain ⟨st3, -, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-  obtain ⟨rfl, -, -, -, -⟩ := e
-  exact ⟨a, ar1, st1, st2, hr, hw⟩
+  obtain ⟨rfl, -, -, -, hrun⟩ := e
+  exact ⟨a, ar1, st1, st2, hr, hops, hw, hrun.symm⟩
+
+/-- `bifcmp_inv_ops` without the operand check. -/
+theorem bifcmp_inv {s : opt_verify.seg.Segment} {choices : Slice U32} {ar ar' : Arena} {st st' : MState}
+    {cur cur' : certcheck_mach.Cursor} {ev ev' : certcheck_mach.Ev} {run' : Bool}
+    {stp : opt_verify.seg.SymStep} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
+    {ro : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
+      ok (ControlFlow.cont (ar', st', cur', ev', run')))
+    (hstp : s.steps.val[cur.step.val]? = some stp)
+    (hk : stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro)
+    (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k) :
+    ∃ a A0 S0 S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) ∧
+      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, ar', S) :=
+  let ⟨a, A0, S0, S, hr, _, hw, _⟩ := bifcmp_inv_ops h hstp hk nobad
+  ⟨a, A0, S0, S, hr, hw⟩
 
 /-- **The producer's x86-64 register conventions are the machine's**: the return register and the
 argument registers (`eff_bifCmp`'s `hret`, `hargs`). -/
