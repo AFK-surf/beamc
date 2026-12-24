@@ -30,7 +30,7 @@ open BeamcProofs.CertCheck.StartCoh (Named)
 open BeamcProofs.CertCheck.StartWords (SimpleMean)
 open BeamcProofs.RouteB.Checker.AbsorbedOf (TableOf)
 open BeamcProofs.RouteB.Checker.BranchHopOf
-open BeamcProofs.RouteB.Checker.CutPathsOf (cpathOf movesOf)
+open BeamcProofs.RouteB.Checker.CutPathsOf (cpathOf movesOf movesOf_false movesOf_true)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.EdgeLand
 open BeamcProofs.RouteB.Checker.EmptyCall (SegsOk)
@@ -163,7 +163,8 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
     rw [hpe]
     exact BeamcProofs.CertCheck.CutEndLabel.endCutOfTrace_eq
       ⟨_, b, ec, args, hlast, he0, hfc, (BeamcProofs.Ssa.cast_usize ec).symm⟩
-  have hsrc : p.shape.src i = movesOf ((P.X g).cert.cut.paths.val[pi.val]) := by
+  have hsrc : p.shape.src i =
+      movesOf (P.X g).f (P.X g).segs.val[ci.val] t ((P.X g).cert.cut.paths.val[pi.val]) := by
     have hbar : barrierAt (P.X g).segs.val[ci.val] y.2.2.1.step.val = false := by
       unfold barrierAt
       rw [ha]
@@ -176,12 +177,12 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
     rw [er, hev]
     rfl
   · rw [hsrc]
-    rcases plus hpc with ⟨h, rfl, rfl⟩ | ⟨h, _, s1, es, -, h1, r, rfl⟩
-    · rw [if_neg (by simp [movesOf, h])]
+    rcases plus hpc with ⟨h, rfl, rfl⟩ | ⟨h, nr, _, s1, es, -, h1, r, rfl⟩
+    · rw [if_neg (by rw [movesOf_false.mpr (h.imp_right fun x => ⟨⟨_, b, args, hlast, he0⟩, x⟩)]; decide)]
       refine ⟨rfl, rfl, Nat.le_of_eq ?_⟩
       unfold wdepthT wdepth
       rw [hst]
-    · rw [if_pos (by simp [movesOf, h])]
+    · rw [if_pos (movesOf_true h nr)]
       obtain ⟨-, -, -, e1, e2, -⟩ := Sh g hg
       rw [e1, e2] at h1 r
       exact ⟨s1, _, es, h1, srcSteps_of r, rfl⟩

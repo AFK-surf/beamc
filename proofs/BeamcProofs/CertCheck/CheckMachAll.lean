@@ -266,7 +266,7 @@ accepted on `X`'s data (its BIF keys `X.bifs`) and at most `2 ^ 32` segments (cu
 `U32`), every path of a cut has an accepted `path` run at that cut. `arena_facts_ok` accepted the last arena,
 so each run's end is well formed and no value has two leaves there (`ValKeys.valUniq_of_check`), and each run starts
 in an arena that grew out of the producer's (`hP`). `typed`, the
-named premise SRC-TYPED (`EndFacts`), asks of that one arena that its operation nodes be typed, and `lin`
+SRC-TYPED (`EndFacts`, `TypedOpsOk.typedOps_of_checkMach`), asks of that one arena that its operation nodes be typed, and `lin`
 (LITS-IN) that its literal addresses be linked ones. `hreg`: every register it reads is a role
 (`RegRoles.checkMach_leaves`, from the whole `check_mach`). -/
 theorem acc_of_checkMach (gcG : GcGrows) {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}

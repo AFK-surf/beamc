@@ -79,13 +79,17 @@ theorem site_of {Ck : Nat → Nat → Prop} (C : CallProp low target prog nt cre
   rw [hmf] at hmf'
   cases hmf'
   obtain ⟨k, rfl, hk⟩ := hall pc (List.getElem?_eq_some_iff.mp ho).1
-  rcases callFunc_inv hk (by rw [deref_val]; exact ho) with h | h | ⟨v, hv, h⟩
+  rcases callFunc_inv hk (by rw [deref_val]; exact ho) with h | h | ⟨v, hv, h⟩ | h
   · exact .inr h
   · obtain ⟨⟨f', n', ho', hb⟩, -⟩ := returnedAsIs_inv h
     rw [deref_val, ho] at ho'
     cases ho'
     exact absurd ht (hbif _ hb)
   · exact .inl (chk g lf mf labels k f sf v hlf hmf hlab ho hv h)
+  · obtain ⟨⟨f', n', ho', hb⟩, -⟩ := ownChecked_inv h
+    rw [deref_val, ho] at ho'
+    cases ho'
+    exact absurd ht (hbif _ hb)
 
 /-! ## An accepted `check_follows` is a `CheckAt` -/
 

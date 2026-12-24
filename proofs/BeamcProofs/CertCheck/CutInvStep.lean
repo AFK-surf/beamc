@@ -134,7 +134,7 @@ structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : Bea
   machine may have run the call, and the position after it is the restart's, which `StepSrc`'s
   `event` gives with the whole `InvBody` (reviewer B 12-19 18:00). -/
   tgt : ∀ pin, y'.2.2.2.2 = true → TgtPc X W pin ci σt y → TgtPc X W pin ci σt' y'
-  /-- `CUTCTX-LINK`'s BIF-key half (owner V5): a `B_CALL_BIF` barrier `[ma, fa]` the hop runs as a
+  /-- `CUTCTX-LINK`'s BIF-key half (owner V5): a `B_CALL_BIF` barrier of `(ma, fa)` (`E2.bif_imm_val`) the hop runs as a
   direct-BIF call (by the image's table `X.tbl`) passes in argument 1 the program's key of `(ma, fa, |args|)`. No certified
   consumer on the cut route yet (Route A's `tail_bif_direct` reads the keys through `ProgFits.bifOfKey`). -/
   bifKey : ∀ (stp : opt_verify.seg.SymStep)
@@ -142,7 +142,7 @@ structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : Bea
     s.steps.val[y.2.2.1.step.val]? = some stp → stp.kind = .Barrier op imm args roots →
     op = certcheck_mach.path_check.B_CALL_BIF →
     X.tbl.calleeAt X.prog σt.func σt.m.pc = some (.thunk .bifDirect) →
-    ∃ ma fa : Std.U64, imm.val = [ma, fa] ∧
+    ∃ (ma fa : Std.U64) (own : List Std.U64), imm.val = ma :: fa :: own ∧
       X.prog.bifOfKey (X.arch.arg σt.m 1).toNat = some (ma.val, fa.val, args.val.length)
 
 /-- **A silent walk step keeps `PendFree`** (LV's `pendFree_iter`, from the step's `Iter` and the
@@ -383,7 +383,8 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
       by rw [he]; exact hfr.2.mono pre⟩,
     ?_, (hop Zn).tgt pin hr' htp⟩
   rw [hep]
-  refine hsrc.mono_rv fun r v h => ?_
+  refine hsrc.imp (fun h => h.mono_rv fun r v h => ?_)
+    fun h => h.mono_pin fun x w hx => (hkeep x).trans hx
   obtain ⟨w, hw, hrep⟩ := h
   obtain ⟨-, -, -, -, vle⟩ := (hop Zn).prem hr'
   exact ⟨w, (hkeep r.val).trans hw, BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vle hrep⟩

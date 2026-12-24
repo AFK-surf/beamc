@@ -28,6 +28,10 @@ theorem nv_undef : BeamcCore.CertCheck.certcheck.CC_UNDEF ≠ BeamcCore.CertChec
 theorem nv_size : BeamcCore.CertCheck.opt_verify.REJECT_SIZE ≠ BeamcCore.CertCheck.opt_verify.VALID := by
   unfold BeamcCore.CertCheck.opt_verify.REJECT_SIZE BeamcCore.CertCheck.opt_verify.VALID; decide
 
+/-- A code the caller has compared with `VALID` (`src_row` on `exc_decide`'s answer). -/
+theorem nv_ne {ex : U8} (h : (ex != BeamcCore.CertCheck.opt_verify.VALID) = true) :
+    ex ≠ BeamcCore.CertCheck.opt_verify.VALID := by simpa using h
+
 /-- Every result of `m` satisfies `p`. -/
 def Res {α : Type} (m : Result α) (p : α → Prop) : Prop := ∀ x, m = ok x → p x
 
@@ -63,7 +67,8 @@ macro "nv_leaf" : tactic => `(tactic| (
     | (injection hc with hx
        first
          | exact nv_format hx | exact nv_decide hx | exact nv_sync hx | exact nv_unlisted hx
-         | exact nv_end hx | exact nv_undef hx | exact nv_size hx)))
+         | exact nv_end hx | exact nv_undef hx | exact nv_size hx
+         | exact nv_ne (by assumption) hx)))
 
 macro "nv_crawl" : tactic => `(tactic| (
   repeat' (first

@@ -159,8 +159,33 @@ structure StartSide (X : CutCtx World) (c : Nat) (pin : EntryPin)
     TgtAt X pi ci ar0 w0 0 y psT lits → SlotMem (cm pi ar0 w0) y.2.1 σt
   sorted : ∀ k, X.cert.contracts.val[c]? = some k → certcheck_mach.path_check.locs_sorted k = ok true
 
-/-- **`Inv` at index 0** (`StartOb`). -/
-theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat} {π : Nat → Nat}
+/-- `InvBody` at the path's start: its source conjunct is `SrcPart` itself. No barrier has passed, so no path has
+lost its source (`SrcOff`) there. -/
+abbrev StartBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
+    (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
+    (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
+    (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls)
+    (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World) (pi ci : Std.Usize)
+    (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
+    (y : BeamcProofs.RouteB.Checker.Walk.WState) (psT : certcheck_mach.path_check.P) : Prop :=
+  ∃ (Zn : BeamcProofs.CertCheck.Region.Zones)
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
+    (npin : Nat → Option (BitVec 64)),
+    BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn npin y psT) Zn
+        (Reads.ofState (seen X W ci σt y).m)
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi ar0 w0) (ma pi ar0 w0) vn npin psT.lits
+      (y.1, y.2.1) ∧
+    BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn ∧
+    (pin.ctx = σt.proc.ctxAddr ∧ BeamcProofs.CertCheck.VnLane.VnLane vn ∧ SlotMem (cm pi ar0 w0) y.2.1 σt) ∧
+    BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin ∧
+    (BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) ∧
+      BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch) ∧
+    SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) y.2.1.epoch.val
+      (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) ∧
+    TgtPc X W pin ci σt y
+
+/-- **The start's body** (`StartBody`) on every accepted path of cut `c`. -/
+theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
@@ -180,8 +205,10 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
     (sr : BeamcProofs.CertCheck.PendFreeStart.StartReads X c)
     -- the returned values of the run are of their SSA values' types
     (pwT : ∀ pi ar0 w0, BeamcProofs.CertCheck.PendFreeStart.RetsTyped X.f (pw pi ar0 w0)):
-    Inv X entryCsr pin cm ma pw W c π 0 σs σt := by
-  intro pi ci ar0 w0 tr hci hacc _ _ _ y psT lits ht fa huq _
+    ∀ pi ci ar0 w0, ci.val = c → Accepted X pi ci ar0 w0 → ∀ y psT lits, TgtAt X pi ci ar0 w0 0 y psT lits →
+      BeamcProofs.CertCheck.Walk.Facts y.1 → BeamcProofs.CertCheck.Walk.ValUniq y.1 →
+      StartBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT := by
+  intro pi ci ar0 w0 hci hacc y psT lits ht fa huq
   have htpc := tpc pi ci ar0 w0 y psT lits hci hacc ht
   have hpf := BeamcProofs.CertCheck.PendFreeStart.pendFree_start sr pi ci ar0 w0 y psT lits hci hacc ht
   have hst := BeamcProofs.CertCheck.StartTerms.terms_tgtAt ht fa.2.2.1
@@ -230,7 +257,8 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
       (fun x w hx => by rw [hE.2, hvw', hvw]; exact sd.sees x w hx) (hsl E.live cv)
         ⟨fun a x hx => hzi.view a x (vw.1 a x hx), fun t ht => .inl (hst t ht)⟩⟩
   refine ⟨Zn, _, npin, (by rw [seen_zero (by first | rfl | simp)]; exact hcoS), hzi.zin,
-    ⟨hpctx, BeamcProofs.CertCheck.PendFreeStart.vnLane_ret (by rw [hval]; exact hvl), hsl0⟩, hpp, ⟨hpf, hsa⟩, ?_, htpc⟩
+    ⟨hpctx, BeamcProofs.CertCheck.PendFreeStart.vnLane_ret (by rw [hval]; exact hvl), hsl0⟩, hpp,
+    ⟨hpf, hsa⟩, ?_, htpc⟩
   intro arS0 psS0 wS0 hs
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
     tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hbf', hloop, hmem, hh1,
@@ -252,7 +280,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   refine .inl ⟨cutBlock X ci.val, 0, arS0,
     { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room },
     BeamcProofs.CertCheck.PendFreeStart.retEnv (pw pi ar0 w0) (startP env rd lits bf br tr al') ar4 Es,
-    ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_,
+    .inl ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_,
     BeamcProofs.CertCheck.PendFreeStart.retEnv_typed (pwT pi ar0 w0) htyped, hlit, hnames, ?_, ?_, ?_, hreach,
     hsafe⟩
   · rcases hfb : X.cert.cut.paths.val[pi.val].f_blocks.val with _ | ⟨b, rest⟩
@@ -299,5 +327,32 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
     · have := lA _ hm
       simp only at this hlt
       omega
+
+/-- **`Inv` at index 0** (`StartOb`). -/
+theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat} {π : Nat → Nat}
+    {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+    {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
+    {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
+    {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
+    (hC : CutContract X entryCsr pin c σs σt) (R : Reads) (gcG : GcGrows)
+    (srcStartBlock : ∀ (pi ci : Std.Usize) ar0 w0 (hpc : pi.val < X.cert.cut.paths.val.length),
+      ci.val = c → Accepted X pi ci ar0 w0 → ∀ b,
+      X.cert.cut.paths.val[pi.val].f_blocks.val[0]? = some b → b.val = cutBlock X c)
+    -- the start's epoch (START-SIDE)
+    (sd : StartSide X c pin cm ma σt)
+    -- the start's `CohAtW` from the contract's `CohAtE` (`StartInv.startLift_of`)
+    (lift : StartLiftOb X entryCsr pin c cm ma pw σt)
+    -- the machine position at the cut (`TgtPc` at index 0; SEGPROD, P4)
+    (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
+      TgtAt X pi ci ar0 w0 0 y psT lits → TgtPc X W pin ci σt y)
+    -- the start's state and literals name only values the start contract names (START-NODES)
+    (sr : BeamcProofs.CertCheck.PendFreeStart.StartReads X c)
+    -- the returned values of the run are of their SSA values' types
+    (pwT : ∀ pi ar0 w0, BeamcProofs.CertCheck.PendFreeStart.RetsTyped X.f (pw pi ar0 w0)):
+    Inv X entryCsr pin cm ma pw W c π 0 σs σt := by
+  intro pi ci ar0 w0 tr hci hacc _ _ _ y psT lits ht fa huq _
+  obtain ⟨Zn, vn, npin, h1, h2, h3, h4, h5, h6, h7⟩ :=
+    inv0_body hC R gcG srcStartBlock sd lift tpc sr pwT pi ci ar0 w0 hci hacc y psT lits ht fa huq
+  exact ⟨Zn, vn, npin, h1, h2, h3, h4, h5, .inl h6, h7⟩
 
 end BeamcProofs.CertCheck.CutWalk
