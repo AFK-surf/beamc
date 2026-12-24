@@ -144,11 +144,11 @@ theorem exit_of {σs : State World} {σt : MachEv.State World} {evs : Trace} {v 
 `RetVals.ret_vals`'s, `hv` in the view after the `Ret`. -/
 theorem ret_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiRow}
     (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.TraceOk) (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) {K : Kont World}
+    (hU : R.U = Raising P R.T.st) {K : Kont World}
     (segs : SegsOk P K.g) (T : TableOf P K.g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X K.g).segs.val.length), SegFwd (P.X K.g).segs.val[ci.val])
     (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc) {k : Nat × Nat} {kr : Nat} (ret : R.Returns K.kc kr)
-    (np : ¬ InProp P R.T.st kr) {ks : List (Kont World)} {σs σ1 : State World} {vs : List FullVal}
+    (np : ¬ Raising P R.T.st kr) {ks : List (Kont World)} {σs σ1 : State World} {vs : List FullVal}
     {ev : List (semM P mabi).Ev} (quiet : eraseInternalEvents (ev : Trace) = [])
     (hs : StackR P mabi R row (K :: ks) σs (R.T.st k.1)) (ent : EntryCsr P mabi K.entryCsr ks)
     (pend : Pend P R ks kr)

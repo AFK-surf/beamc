@@ -164,7 +164,7 @@ theorem left_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat} (
 theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
     (fn : ∀ g, g < P.nfun → FnFacts P g)
     (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) (hE : R.E = E P R.T.st R.T.len)
+    (hU : R.U = Raising P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
@@ -187,7 +187,7 @@ theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
       (R.T.st k.1) (R.T.st k'.1))
     (stub : StubStays R k.1)
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
-      ¬ InProp P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
+      ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
     (segs : SegsOk P g) (la : LeftAll (P.X g) c π i)
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackL P (StackR P mabi R row) ks σs (R.T.st k.1))
     (ent : EntryCsr P mabi eC ks) (pend : Pend P R ks k.1)
@@ -270,11 +270,11 @@ theorem left_back (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiR
 caller's resume point (`StepArm.return_arm`). -/
 theorem left_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiRow}
     (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.TraceOk) (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) {K : Kont World}
+    (hU : R.U = Raising P R.T.st) {K : Kont World}
     (segs : SegsOk P K.g) (T : TableOf P K.g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X K.g).segs.val.length), SegFwd (P.X K.g).segs.val[ci.val])
     (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc) {k : Nat × Nat} {kr : Nat} (ret : R.Returns K.kc kr)
-    (np : ¬ InProp P R.T.st kr) {ks : List (Kont World)} {σs : State World} {v : FullVal}
+    (np : ¬ Raising P R.T.st kr) {ks : List (Kont World)} {σs : State World} {v : FullVal}
     {ev : List (semM P mabi).Ev} (quiet : eraseInternalEvents (ev : Trace) = [])
     (hs : StackL P (StackR P mabi R row) (K :: ks) σs (R.T.st k.1)) (ent : EntryCsr P mabi K.entryCsr ks)
     (pend : Pend P R ks kr)

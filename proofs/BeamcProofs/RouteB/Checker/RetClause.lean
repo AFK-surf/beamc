@@ -194,7 +194,7 @@ theorem rets_le {ks : List (Kont World)} {g : Nat} (h : RetChain P ks g) : (P.X 
 /-- **`StepW`'s `.ret` clause** at `StackR`. -/
 theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st)
     (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
+    (hU : R.U = Raising P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -217,7 +217,8 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     (hk : P.kind g p i = .ret) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0) {ks : List (Kont World)}
     (hs : Stacked P mabi R (StackR P mabi R row) eC ks σs k)
     (xr : (R.T.st k.1).func = g → ∀ cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms, CallOk (P.W g).p0 cl →
-      TailRes (P.W g) cl → (R.T.st k.1).m.pc = cl.pos.val + 4 → (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret) :
+      TailRes (P.W g) cl → (R.T.st k.1).m.pc = cl.pos.val + 4 → (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret)
+    (vsafe : RetSafe P R) (one : (P.X g).f.ret_types.val = [.Term]) :
     RetGoal P mabi R (StackR P mabi R row) σs k ev k' := by
   have F := fn g hg
   obtain ⟨T, segs, sf⟩ := prog g hg
@@ -251,7 +252,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
       have hKg : K.g < P.nfun := hs.2.2.1.1
       obtain ⟨TK, segsK, sfK⟩ := prog K.g hKg
       obtain ⟨σs', evs, h1, h2⟩ := XretMach.xret_caller Sh hRB A.row A.lay A.fc A.rk A.rs A.rh A.nr tr hC hU hg hop he
-        (br he) hfn at_ segsK TK sfK hs run er pk step safe hv hcsr
+        (br he) hfn at_ segsK TK sfK hs run er pk step safe hv hcsr vsafe one
       exact ⟨σs', evs, .inl h1, .inr (.inr h2)⟩
   · exact (BeamcProofs.CertCheck.CutWalk.no_trap_call R0 gcG H.path.2.1 H.tgt H.run H.body H.facts (F.ends ci) lk lf
       S.stat cl H.call ht).elim
@@ -281,7 +282,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     obtain ⟨TK, segsK, sfK⟩ := prog K.g hKg
     obtain ⟨σs', evs, h1, h2⟩ :=
       RetMach.ret_caller Sh hRB h0 hz thunk A.row A.lay A.fc A.rk A.rs A.rh A.nr tr hC hU hg T
-      CL hop he (br he) hfn ab hret segsK TK sfK hs run er pk step safe hv hcsr
+      CL hop he (br he) hfn ab hret segsK TK sfK hs run er pk step safe hv hcsr vsafe one
     exact ⟨σs', evs, .inl h1, .inr (.inr h2)⟩
 
 end BeamcProofs.RouteB.Checker.RetClause

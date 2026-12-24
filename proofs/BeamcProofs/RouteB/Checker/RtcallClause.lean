@@ -230,7 +230,7 @@ structure Landed (R : WRun P mabi) (g : Nat) (k k' : Nat × Nat) : Prop where
   stub : ¬ InStub P R.T.st k'.1
   func : (R.T.st k'.1).func = g
   frames : (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length
-  prop : ¬ InProp P R.T.st k'.1
+  prop : ¬ Raising P R.T.st k'.1
   window : ¬ InWindow P R.T.st k'.1
 
 /-- No op of a propagation code calls the runtime. -/
@@ -255,7 +255,8 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
     (A : RtAt P g pin (R.T.st k.1) ci y cl) {cal : MachEv.Callee}
     (hcal : P.tbl.calleeAt P.prog g cl.pos.val = some cal) (nres : cal ≠ .thunk .applyMfaPacked)
     (next : (P.tbl.row cal).resumes = .next)
-    (nb : ∀ i, k'.1 = i + 1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → ¬ BifRaised P R.T.st i) :
+    (nb : ∀ i, k'.1 = i + 1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → ¬ BifRaised P R.T.st i)
+    (nr : ∀ sp, cl.op ≠ .CallRt .Raise sp) (nf : ¬ AtFail P (R.T.st k'.1)) :
     Landed R g k k' := by
   have hf : (R.T.st k.1).func = g := A.pos.1.trans (Sh g hg).2.2.2.2.2
   obtain ⟨i, hki, rfl, -, hin, hsi, out, nst, -⟩ :=
@@ -281,7 +282,12 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
     rw [hci] at h1
     exact nres (Option.some.inj h1)
   have nb := nb i rfl hsi
-  refine ⟨?_, hfn.trans hfi, ?_, ?_, ?_⟩
+  have ncmp : ∀ r imm, opOf P (R.T.st i) ≠ some (.CmpRI r imm) := by
+    intro r imm h
+    rw [hopi] at h
+    rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> (rw [e] at h; cases h)
+  refine ⟨?_, hfn.trans hfi, ?_, raising_land ?_ ncmp
+    (fun sp h => nr sp (Option.some.inj (hopi.symm.trans h))) nf, ?_⟩
   · rintro ⟨i0, sb, hi0, hat, nobk⟩
     have hi0 : i0 < i + 1 := hi0
     rcases Nat.lt_or_ge i0 i with h | h
@@ -390,7 +396,7 @@ inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
 /-- **`StepW`'s `.rtcall` clause.** -/
 theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFacts P g) (hP : P.unw = unwW P mabi)
     (hA : UnwArch P.arch P.prog) (hW : ProducerOf P) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st)
+    (hU : R.U = Raising P R.T.st)
     (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)

@@ -89,7 +89,7 @@ theorem seen_edge {X : CutCtx World} {W : SegCalls} {ci : Usize} {σ : MachEv.St
 theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv.Abi}
     (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi}
     (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) (hE : R.E = E P R.T.st R.T.len)
+    (hU : R.U = Raising P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)

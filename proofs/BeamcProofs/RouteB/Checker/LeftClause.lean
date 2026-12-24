@@ -71,10 +71,10 @@ theorem goal_stop (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiR
 /-- The return into the caller: `LeftArm.left_return` from what the machine's return leaves (`RetInto`). -/
 theorem goal_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiRow} (A : RetAbi P row)
     (tr : P.TraceOk) (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) {K : Kont World} (segs : SegsOk P K.g) (T : TableOf P K.g)
+    (hU : R.U = Raising P R.T.st) {K : Kont World} (segs : SegsOk P K.g) (T : TableOf P K.g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X K.g).segs.val.length), SegFwd (P.X K.g).segs.val[ci.val])
     (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc) {k : Nat × Nat} {kr : Nat}
-    (ret : R.Returns K.kc kr) (np : ¬ InProp P R.T.st kr) {eC : Nat → BitVec 64} {ks : List (Kont World)}
+    (ret : R.Returns K.kc kr) (np : ¬ Raising P R.T.st kr) {eC : Nat → BitVec 64} {ks : List (Kont World)}
     {σs : State World} {v : FullVal} {w : BitVec 64} {ev : List (semM P mabi).Ev} (hev : ev = [])
     (hs : Stacked P mabi R (StackL P (StackR P mabi R row)) eC (K :: ks) σs k) (pend : Pend P R ks kr)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) σs) (gone : SrcGone (P.X g) σs v)
@@ -91,7 +91,7 @@ theorem goal_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Ab
 /-- **`StepL`'s `.ret` clause** at `StackR`. -/
 theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st)
     (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
+    (hU : R.U = Raising P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -115,7 +115,8 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (rt : (P.X g).f.ret_types.val = [.Term]) {ks : List (Kont World)}
     (hs : Stacked P mabi R (StackL P (StackR P mabi R row)) eC ks σs k)
     (xr : (R.T.st k.1).func = g → ∀ cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms, CallOk (P.W g).p0 cl →
-      TailRes (P.W g) cl → (R.T.st k.1).m.pc = cl.pos.val + 4 → (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret) :
+      TailRes (P.W g) cl → (R.T.st k.1).m.pc = cl.pos.val + 4 → (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret)
+    (vsafe : RetSafe P R) :
     LeftGoal P mabi R (StackR P mabi R row) σs k ev k' := by
   have F := fn g hg
   obtain ⟨T, segs, sf⟩ := prog g hg
@@ -153,8 +154,9 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       obtain ⟨hev, m⟩ := xret_into A.row A.lay A.fc A.rk A.rs A.rh at_ hst hs0
         fun r hr hn => (hcsr r hr).trans (hs.2.1.1 r hr hn)
       obtain ⟨-, hKt, ret, pend⟩ := pend_ret A.nr hRB hop he (congrArg List.length m.frames) hs.2.2
-      have np := np_ret hRB hop he (br he).prop (xret_off at_.op) (fun l h => by cases at_.op.symm.trans h)
-        fun l h => by cases at_.op.symm.trans h
+      have np := raising_ret hRB hop he (br he).prop (xret_off at_.op) (fun l h => by cases at_.op.symm.trans h)
+        (fun l h => by cases at_.op.symm.trans h) (fun _ _ h => by cases at_.op.symm.trans h)
+        (vsafe.lands (WTrace.hop_in hop).2 (.inr ⟨_, at_.op⟩) m.ret hv)
       exact goal_return Sh hg A tr hC hU segsK TK sfK hKt ret np hev hs pend safe gone hv hfn rt m
   · exact (BeamcProofs.CertCheck.CutWalk.no_trap_call R0 gcG H.path.2.1 H.tgt H.run H.body H.facts (F.ends ci) lk lf
       S.stat cl H.call ht).elim
@@ -183,8 +185,9 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     obtain ⟨hev, m⟩ := ret_into A.row A.lay A.fc A.rk A.rs A.rh hsj hopj hst hs0
       fun r hr hn => (hcsr r hr).trans (hs.2.1.1 r hr hn)
     obtain ⟨-, hKt, ret, pend⟩ := pend_ret A.nr hRB hop he (congrArg List.length m.frames) hs.2.2
-    have np := np_ret hRB hop he (br he).prop (ret_off hopj) (fun l h => by cases hopj.symm.trans h) fun l h => by
-      cases hopj.symm.trans h
+    have np := raising_ret hRB hop he (br he).prop (ret_off hopj) (fun l h => by cases hopj.symm.trans h)
+      (fun l h => by cases hopj.symm.trans h) (fun _ _ h => by cases hopj.symm.trans h)
+      (vsafe.lands (WTrace.hop_in hop).2 (.inl hopj) m.ret hv)
     exact goal_return Sh hg A tr hC hU segsK TK sfK hKt ret np hev hs pend safe gone hv hfn rt m
 
 end BeamcProofs.RouteB.Checker.LeftClause

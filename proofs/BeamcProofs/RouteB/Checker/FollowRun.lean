@@ -11,11 +11,10 @@ codes are `MacroBounds`' and `EmptySteps`' of `τ`'s own states, the prophecies 
 Premises:
 
 * `S` (`ProgStat`): the program, at any prophecies (`Top/CutProg.progStat_of` gives it at any `RunData`);
-* `RunOwes`: what is asked of the run `selfRun τ`: `start`, the preamble's reads (START-NODES); `run`,
+* `RunOwes`: what is asked of the run `selfRun τ`: `start`, the preamble's reads (START-NODES);
   `step`, `left`, `stepW_of`'s and `stepL_of`'s premises; `abs`, `stub`, `mem` and `xret`, `RunStat`'s four that
   are no definition;
-* `Boot`: the boot state, its contract (`CutWholeBoot.BootX`), the relation of the worlds (CUT-WORLD-AHEAD) and one
-  returned term (WHOLE-STACK).
+* `Boot`: the boot state, its contract (`CutWholeBoot.BootX`), and the relation of the worlds (CUT-WORLD-AHEAD).
 -/
 
 namespace BeamcProofs.RouteB.Checker.FollowRun
@@ -51,7 +50,7 @@ noncomputable def baseRun (τ : Traj (edgeW P mabi) s0) : WRun P mabi where
   B := B P τ.st
   Cut := CutAt P τ.st
   E := E P τ.st τ.len
-  U := InProp P τ.st
+  U := Raising P τ.st
 
 /-- The program with the run's own prophecies. -/
 noncomputable abbrev selfProg (τ : Traj (edgeW P mabi) s0) : WProg World :=
@@ -62,15 +61,9 @@ noncomputable abbrev selfRun (τ : Traj (edgeW P mabi) s0) : WRun (selfProg τ) 
 
 /-! ## What is asked of the run -/
 
-/-- **What the steps of a run ask** (`stepW_of`, `stepL_of`): of the boundary a macro step starts at, and of one step
-along a listed path on the machine's arm, the source at its own position or waiting at a tail BIF. -/
+/-- **What the steps of a run ask** (`stepW_of`, `stepL_of`): of one step along a listed path on the
+machine's arm, the source at its own position or waiting at a tail BIF. -/
 structure StepsOwe (R : WRun P mabi) (row : MachEv.AbiRow) : Prop where
-  run : ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → R.Trav g c k0 i k →
-    EmptyPos (P.X g) (P.W g) R.Cut c π i k →
-    BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
-      (R.T.st k.1) →
-    LeftNone (P.X g) c π i → Stacked P mabi R (StackR P mabi R row) eC ks σs k →
-    R.T.hop R.B R.E k ev k' → k.2 = R.E k.1 → StepRun P R.T.st k.1
   step : ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → R.Trav g c k0 i k →
     EmptyPos (P.X g) (P.W g) R.Cut c π i k →
     BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
@@ -78,19 +71,13 @@ structure StepsOwe (R : WRun P mabi) (row : MachEv.AbiRow) : Prop where
     LeftNone (P.X g) c π i → Stacked P mabi R (StackR P mabi R row) eC ks σs k → R.T.hop R.B R.E k ev k' →
     ∀ p ∈ P.paths g, Extends p c π i → OnArm (P.X g) eC pin c π i p (R.T.st k.1) →
       StepFacts R row g c k0 π i p eC pin ks σs k ev k'
-  runL : ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → R.Trav g c k0 i k →
-    EmptyPos (P.X g) (P.W g) R.Cut c π i k →
-    BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
-      (R.T.st k.1) →
-    LeftAll (P.X g) c π i → Stacked P mabi R (StackL P (StackR P mabi R row)) eC ks σs k →
-    R.T.hop R.B R.E k ev k' → k.2 = R.E k.1 → StepRun P R.T.st k.1
   left : ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → R.Trav g c k0 i k →
     EmptyPos (P.X g) (P.W g) R.Cut c π i k →
     BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
       (R.T.st k.1) →
     LeftAll (P.X g) c π i → Stacked P mabi R (StackL P (StackR P mabi R row)) eC ks σs k →
     R.T.hop R.B R.E k ev k' → ∀ p ∈ P.paths g, Extends p c π i → OnArm (P.X g) eC pin c π i p (R.T.st k.1) →
-      LeftFacts R g c k0 π i p eC pin ks σs k k'
+      ExitFacts R g c k0 π i p eC pin ks σs k k'
 
 /-- **What is asked of the run `τ`.** -/
 structure RunOwes (row : MachEv.AbiRow) (τ : Traj (edgeW P mabi) s0) : Prop where
@@ -135,7 +122,7 @@ theorem obl_self (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
       (wholeChecked (selfProg τ) mabi (selfRun τ) (StackR (selfProg τ) mabi (selfRun τ) row)) := by
   have r := runStat_self h0 hz h.abs h.stub h.mem h.xret
   refine WholeRun.whole_of R0 (S _ _ _) r (fun x hx => EmptySteps.cutB (P := P) (len := τ.len) x hx) ?_
-    (stepW_of R0 (S _ _ _) r h.steps.run h.steps.step) (stepL_of R0 (S _ _ _) r h.steps.runL h.steps.left) ulens hne
+    (stepW_of R0 (S _ _ _) r h.steps.step) (stepL_of R0 (S _ _ _) r h.steps.left) ulens hne
   intro g eC pin c σs k hg hk hs
   exact startFacts_run (baseRun τ) hs.2.2.1 hs.2.2.2 (((S P.cm P.ma P.pw).fn g hg).sorted c) (h.start g hg c)
 
@@ -149,16 +136,14 @@ structure Boot (P : WProg World) (mabi : MachEv.Abi) (cert : MachRel.Cert) (s0 :
     σ0 = State.initial ⟨fc.modAtom, fc.base⟩ process args ∧ SafeFrom (FullSsa.step P.runtime P.code) σ0
   /-- CUT-WORLD-AHEAD at the boot. -/
   ahead : BeamcProofs.CertCheck.WorldAhead.Ahead P.runtime P.arch P.prog σ0 s0
-  /-- The function booted returns one term. -/
-  ret : (P.X s0.func).f.ret_types.val = [.Term]
   /-- The heap register is a multiple of 8 (`BootEntered.hpAlign`). -/
   al8 : (s0.m.regs P.arch.heapReg).toNat % 8 = 0
 
 /-- **The boot's stack is empty.** -/
 theorem Boot.stack {cert : MachRel.Cert} {σ0 : State World} (h : Boot P mabi cert s0 σ0) {R : WRun P mabi}
-    {row : MachEv.AbiRow} : StackR P mabi R row [] σ0 s0 := by
+    {row : MachEv.AbiRow} (ret : (P.X s0.func).f.ret_types.val = [.Term]) : StackR P mabi R row [] σ0 s0 := by
   obtain ⟨_, _, _, _, init, -, -, e, -⟩ := h.boot
-  exact ⟨⟨init.2.2.2.1, init.2.2.2.2.2.2.2.2.1⟩, CalleeRun.stackK_nil (by rw [e]; rfl) init.2.2.1, h.ahead, h.ret⟩
+  exact ⟨⟨init.2.2.2.1, init.2.2.2.2.2.2.2.2.1⟩, CalleeRun.stackK_nil (by rw [e]; rfl) init.2.2.1, h.ahead, ret⟩
 
 /-- **Position 0 of a run from a boot state is a cut point.** -/
 theorem Boot.cut {cert : MachRel.Cert} {σ0 : State World} (h : Boot P mabi cert s0 σ0) (hX : BootX P mabi cert)
@@ -169,10 +154,6 @@ theorem Boot.cut {cert : MachRel.Cert} {σ0 : State World} (h : Boot P mabi cert
   subst e
   obtain ⟨_, _, _, hc⟩ := hX f s0 fc _ _ hf init (init.1 ▸ hfc) boot safe
   exact cut_zero hf (func f hf) (by rw [τ.start]; exact hc.1)
-
-/-- Nothing comes before position `0`: it is in no propagation code. -/
-theorem not_inProp_zero (st : Nat → MachEv.State World) : ¬ InProp P st 0 := by
-  rintro (⟨i, h, -⟩ | ⟨i, h, -⟩) <;> omega
 
 /-! ## Followed -/
 
@@ -188,17 +169,19 @@ noncomputable def follow_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
   B := B P τ.st
   Cut := CutAt P τ.st
   E := E P τ.st τ.len
-  U := InProp P τ.st
+  U := Raising P τ.st
   Stack := StackR (selfProg τ) mabi (selfRun τ) row
   cutB := fun x hx => EmptySteps.cutB x hx
   cut0 := EmptySteps.cut0 (b.cut hX hcert (fun g hg => ((S P.cm P.ma P.pw).shared g hg).2.2.2.2.2) τ)
   start := by
     have hc := b.cut hX hcert (fun g hg => ((S P.cm P.ma P.pw).shared g hg).2.2.2.2.2) τ
-    have b' : Boot (selfProg τ) mabi cert s0 σ0 := ⟨b.boot, b.ahead, b.ret, b.al8⟩
+    have b' : Boot (selfProg τ) mabi cert s0 σ0 := ⟨b.boot, b.ahead, b.al8⟩
     obtain ⟨f, fc, process, args, init, hfc, boot, e, safe⟩ := b.boot
+    have ret := (S P.cm P.ma P.pw).rets s0.func (hcert _ _ hfc)
     subst e
     exact bootRun (selfProg τ) mabi (selfRun τ) _ (bootX_withProph _ _ _ hX) hcert
-      (s0 := s0) ⟨τ.start, EmptySteps.cut0 hc, not_inProp_zero τ.st⟩ init hfc boot safe fun _ _ => b'.stack
+      (s0 := s0) ⟨τ.start, EmptySteps.cut0 hc, not_raising_zero (by rw [τ.start]; exact init.2.1)⟩ init hfc
+      boot safe fun _ _ => b'.stack ret
   obl := by
     obtain ⟨_, _, _, _, init, -⟩ := b.boot
     exact obl_self R0 S init.2.2.1 init.2.1 h ulens hne

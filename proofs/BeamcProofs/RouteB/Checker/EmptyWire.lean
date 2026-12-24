@@ -276,7 +276,7 @@ theorem runAt_of (F : FnFacts P g) (hp : p ∈ P.paths g) (hx : Extends p c π i
 only; `arm`: `OnArm` there (at an empty step it holds of every path, `step_empty`). -/
 theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hRB : R.B = B P R.T.st)
     (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
+    (hU : R.U = Raising P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -292,7 +292,7 @@ theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
     (hop : R.T.hop R.B R.E k ev k') (hp : p ∈ P.paths g) (hx : Extends p c π i)
     (arm : k.2 = R.E k.1 → OnArm (P.X g) eC pin c π i p (R.T.st k.1))
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
-      (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ InProp P R.T.st k'.1 ∧
+      (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ Raising P R.T.st k'.1 ∧
       ¬ InWindow P R.T.st k'.1 ∧
       ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (R.T.st k.1) d y →
         CallOk (P.W g).p0 cl → (P.W g).C ci y.2.2.1.step.val = some cl →
@@ -324,7 +324,7 @@ theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
       exact ep
     rw [hRB] at hB nB
     obtain ⟨a, b⟩ := step_macro (τ := trajOf R) h0 hz thunk hg (fn g hg) T CL no hlt hin hB nB run hI ep' sf
-      (arm he) pre nst fn' (Nat.le_of_eq fr) np win tail hr
+      (arm he) pre nst fn' (Nat.le_of_eq fr) (not_inProp_of np) win tail hr
     rw [hC]
     exact ⟨⟨a, fr, by rw [hU]; exact np⟩, b⟩
 

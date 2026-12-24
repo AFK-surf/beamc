@@ -505,7 +505,7 @@ theorem here_followed {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : P
     have np : ¬ InProp P τ.st k := by
       have h : ¬ F.U k := trav.2.2
       rw [hF.prop] at h
-      exact h
+      exact not_inProp_of h
     obtain ⟨hbn, -⟩ := body_between S.prod init.2.2.1 init.2.1 S.thunk (S.fn g hg).table hg (S.facts g hg)
       (hin.le hj) no nS nW np (owes.moved k hkn hb g pin ci y hw) hk hbk (owes.notEdge k hkn hb g pin ci y hw)
     exact .inl ⟨g, hg, eC, pin, _, _, _, _, σs, pi, ci, ar0, w0, y, psT, lits, tr, i, hbn, hA, ht, hlt, hT, hr, fa⟩

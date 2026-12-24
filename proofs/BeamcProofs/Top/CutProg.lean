@@ -19,7 +19,8 @@ producer's. `progStat_of` proves `ProgStat` of it, from:
   facts and its signature.
 
 Named premises, by owner: `LinkedX86` (the linked program is the selected one, `Top/MachEvInst.lean` `InstanceOf`);
-`FnOwes`, per function: `typed` (SRC-TYPED), `ver` / `fits` (the optimizer's checks), `link` / `lits` / `stat` (the
+`FnOwes`, per function: `typed` (SRC-TYPED), `ver` / `fits` (the optimizer's checks),
+`ret` (one returned term, WHOLE-STACK), `link` / `lits` / `stat` (the
 linked program's facts), `small` (fewer than `2 ^ 32 - 1` blocks
 and labels: P4, with #2071's label check, `ERR_LABELS`); `exports` (EXPORTS-NOT-BUILTIN);
 `hp` (the program is the lowered `ssa`), `ids`
@@ -357,6 +358,8 @@ structure FnOwes (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
   typed : d.TypedRun
   ver : BeamcProofs.Opt.Preserve.VerifiedFacts d.lf.ssa
   fits : BeamcProofs.Opt.FullPassSound.Gvn.instructionCount d.lf.ssa.blocks.val < 2 ^ 32
+  /-- One returned term (WHOLE-STACK; `CutRetTypes.wprog_ret`, #2306). -/
+  ret : (cutCtxOf E p t g d).f.ret_types.val = [.Term]
   link : (cutCtxOf E p t g d).LinkOk
   lits : (cutCtxOf E p t g d).LitFacts
   stat : ∀ Es : Env, EnvTyped (cutCtxOf E p t g d).f Es → Es.literal = (cutCtxOf E p t g d).link.literal →
@@ -537,7 +540,8 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     xret := L.xret
     all := all
     lp := fun g hg => lp_of (A.acc g hg) (A.calls g hg)
-    below := fun g hg => (lab g hg).1 }
+    below := fun g hg => (lab g hg).1
+    rets := fun g hg => (owes g hg).ret }
 
 end
 

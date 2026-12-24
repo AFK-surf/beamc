@@ -64,7 +64,7 @@ theorem hop_running {R : WRun P mabi} {k k' : Nat × Nat} {ev : List (semM P mab
     exact edge_running (R.T.step k.1 (EmptyWire.hop_succ hop he))
 
 /-- **A traversal's position is in no cold stub.** -/
-theorem trav_noStub (hP : ProducerOf P) {R : WRun P mabi} (hRB : R.B = B P R.T.st) (hU : R.U = InProp P R.T.st)
+theorem trav_noStub (hP : ProducerOf P) {R : WRun P mabi} (hRB : R.B = B P R.T.st) (hU : R.U = Raising P R.T.st)
     (ops : ∀ m, InLen R.T.len m → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧ StubLike op)
     {g c k0 i : Nat} {k : Nat × Nat} (trav : R.Trav g c k0 i k) (hin : InLen R.T.len k.1) :
     ¬ InStub P R.T.st k.1 := by
@@ -72,8 +72,9 @@ theorem trav_noStub (hP : ProducerOf P) {R : WRun P mabi} (hRB : R.B = B P R.T.s
     rw [← hRB]
     exact atrav_boundary trav.1
   have np : ¬ InProp P R.T.st k.1 := by
-    rw [← hU]
-    exact trav.2.2
+    have h : ¬ R.U k.1 := trav.2.2
+    rw [hU] at h
+    exact not_inProp_of h
   exact noStub_boundary (τ := trajOf R) hP hin (fun m hm hs => ops m (hin.le hm) hs) hb np
 
 /-! ## Among a resolver's ops -/
