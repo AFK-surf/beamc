@@ -151,10 +151,10 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {P P' : WEnv → Prop}
     {csrW : Nat → BitVec 64}
     (termRoots : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → P E → E.valNode = vn →
-      (∀ e ∈ stB.regs.val, certcheck_mach.loc_in roots (.Reg e.1) = ok true →
-        ((wArena arB)[e.2.val]?.any isValueNode) = true → ∀ t v, E.valNode e.2.val = some (t, v) →
+      (∀ e ∈ stA.regs.val, certcheck_mach.loc_in roots (.Reg e.1) = ok true →
+        ((wArena arA)[e.2.val]?.any isValueNode) = true → ∀ t v, E.valNode e.2.val = some (t, v) →
         t = .Term) ∧
-      (∀ e ∈ st'.mem.val, ((wArena arB)[e.2.2.val]?.any isValueNode) = true →
+      (∀ e ∈ c.val, ((wArena arA)[e.2.2.val]?.any isValueNode) = true →
         ∀ t v, E.valNode e.2.2.val = some (t, v) → t = .Term))
     (unbLane : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → P E → E.valNode = vn → ∀ i w, (wArena arB)[i]? = some w →
       unbVal (ApplyGc.ubS stB) w = true → ¬ TermNode (wArena arB) E i)
@@ -418,8 +418,8 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     · have hsn : StateNode stB e.2.val := .inl ⟨e0, he0, by rw [h2]⟩
       have hv1 : ((wArena arB)[e.2.val]?.any isValueNode) = true := by rw [hw]; simpa using hv
       obtain ⟨t, val, hvn, -⟩ := hc.pv.value _ (liveOf _ hsn hv1) hv1
-      have ht := (termRoots E ρ φ hc hP evn).1 e0 he0 (by rw [← h1]; exact hr) (by rw [← h2]; exact hv1) t val
-        (by rw [← h2]; exact hvn)
+      have ht := (termRoots E ρ φ hc hP evn).1 e (by rw [hstA]; exact he) hr
+        (by rw [wArena_getElem?_of_lt pA (lt1 hw)]; exact hv1) t val hvn
       subst ht
       exact ⟨hv1, val, hvn⟩
     · exact absurd (lt1 hw) (by omega)
@@ -451,7 +451,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     · have hb : e.2.2.val < arB.nodes.val.length := lt1 hw
       have hl := liveOf _ (carryLive e he hv) hv
       obtain ⟨t, val, hvn, -⟩ := hc.pv.value _ hl hv
-      have ht := (termRoots E ρ φ hc hP evn).2 e (by rw [mem']; exact he) hv t val hvn
+      have ht := (termRoots E ρ φ hc hP evn).2 e he (by rw [wArena_getElem?_of_lt pA hb]; exact hv) t val hvn
       subst ht
       have hg := hgood (slotTree ad _ hm).1 E ρ φ hc
       unfold GoodV at hg
