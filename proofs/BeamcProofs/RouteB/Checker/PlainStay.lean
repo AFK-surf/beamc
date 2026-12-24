@@ -156,12 +156,12 @@ variable {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} (hRB : R.B = B 
   (E0 : EntryLabel P g)
   (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
   {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k')
-  {eC : Nat → BitVec 64} {pin : EntryPin} {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+  {eC eC' : Nat → BitVec 64} {pin : EntryPin} {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm}
       {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa}
   {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {c : Nat} {π : Nat → Nat} {i : Nat} {σs : State World}
   (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin cm ma pw (P.W g) c π i σs (R.T.st k.1)) {p : CPath}
   (hp : p ∈ P.paths g) (hx : Extends p c π i) (hl : i + 1 < p.shape.len) (hsrc : p.shape.src i = false)
-  (runs : StayRuns (P.X g) eC pin c cm ma pw (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st k'.1))
+  (runs : StayRuns (P.X g) eC eC' pin c cm ma pw (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st k'.1))
   (stub : StubStays R k.1)
   (sil : k.2 = R.E k.1 → ∀ pi ci ar0 w0 tr, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr →
     ∀ (hpc : pi.val < (P.X g).cert.cut.paths.val.length) (hs : ci.val < (P.X g).segs.val.length) y psT lits y' cl,
@@ -252,7 +252,7 @@ theorem kept_next {σa : State World} (run : k.2 = R.E k.1 → BranchRun P R.T.s
     rw [hstp] at e
     cases e
     exact kept_event htbl hRB h0 hz thunk T Sh hg hop he run ahead np CL hs tpc S' (sf ci hs) hk stub
-  · have view := (S.br _ _ _ rfl).hop.view
+  · have view := (S.br _ _ _ rfl).2.hop.view
     rw [eA, eP] at view
     obtain ⟨stp, cd, th, el, hstp, hk⟩ : ∃ stp cd th el,
         (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some stp ∧ stp.kind = .Branch cd th el := by
@@ -297,14 +297,14 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
     {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') {k0 c i : Nat}
     (stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1) (trav : R.Trav g c k0 i k) {π : Nat → Nat}
-    (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k) {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
+    (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k) {eC eC' : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
       (R.T.st k.1))
     (pre : ∀ pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
       (P.W g).arF.nodes.val <+: y.1.nodes.val)
     {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hl : i + 1 < p.shape.len) (hsrc : p.shape.src i = false)
     (arm : k.2 = R.E k.1 → OnArm (P.X g) eC pin c π i p (R.T.st k.1))
-    (runs : StayRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
+    (runs : StayRuns (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
       (R.T.st k.1) (R.T.st k'.1))
     (opens : ∀ k', R.ATrav k0 (i + 1) k' →
       SlotOpens (P.X g) c (P.cm g k0) (push π i (p.choice i)) i (R.T.st k'.1))
@@ -317,7 +317,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
     (semW P mabi R).erase ev = [] ∧ wdepthT R k' ≤ wdepthT R k ∧
       (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k' ∧
-      BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
+      BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC' pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
         (push π i (p.choice i)) (i + 1) σs (R.T.st k'.1) ∧
       StackR P mabi R row ks σa (R.T.st k'.1) := by
   obtain ⟨⟨run, np⟩, sk, ahead, rc⟩ := stack
@@ -378,14 +378,14 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
     {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') {k0 c i : Nat}
     (stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1) (trav : R.Trav g c k0 i k) {π : Nat → Nat}
-    (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k) {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
+    (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k) {eC eC' : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
       (R.T.st k.1)) (hno : BeamcProofs.CertCheck.CutWalk.LeftNone (P.X g) c π i)
     (pre : ∀ pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
       (P.W g).arF.nodes.val <+: y.1.nodes.val)
     {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hl : i + 1 < p.shape.len) (hsrc : p.shape.src i = false)
     (arm : k.2 = R.E k.1 → OnArm (P.X g) eC pin c π i p (R.T.st k.1))
-    (runs : StayRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
+    (runs : StayRuns (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
       (R.T.st k.1) (R.T.st k'.1))
     (opens : ∀ k', R.ATrav k0 (i + 1) k' →
       SlotOpens (P.X g) c (P.cm g k0) (push π i (p.choice i)) i (R.T.st k'.1))
@@ -393,7 +393,7 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
       ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σs (R.T.st k.1))
-    (ent : EntryCsr P mabi eC ks) (pend : Pend P R ks k.1)
+    (ent : EntryCsr P mabi eC' ks (R.T.st k'.1)) (pend : Pend P R ks k.1)
     (own : k.2 = R.E k.1 → ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s →
       CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1)) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
@@ -414,7 +414,7 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
   · rw [if_neg (by rw [hsrc]; exact Bool.false_ne_true)]
     exact ⟨rfl, rfl, hd⟩
   · rw [if_pos hl]
-    exact ⟨n1, n2, BeamcProofs.CertCheck.CallMove.leftNone_stay (fn g hg).paths hp hx hsrc hno, eC, pin, hI', st', ent,
+    exact ⟨n1, n2, BeamcProofs.CertCheck.CallMove.leftNone_stay (fn g hg).paths hp hx hsrc hno, eC', pin, hI', st', ent,
       pend_hop (noRestart htbl) hRB hop n1.2.1.ge pend⟩
 
 end BeamcProofs.RouteB.Checker.PlainStay

@@ -385,9 +385,10 @@ inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) (g c k0 : Nat) (π' : Nat → Nat) (i : Nat)
     (eC : Nat → BitVec 64) (pin : EntryPin) (ks : List (Kont World)) (σs σ1 : State World) (k : Nat × Nat)
     (ev : Trace) (k' : Nat × Nat) (s : MachEv.State World) : Prop
-  | returned (land : Landed R g k k')
-      (runs : CallRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) π' i σs (R.T.st k.1) (R.T.st k'.1)
-        (Answered (P.X g) Stack ks (R.T.st k'.1) ev))
+  | returned (land : Landed R g k k') (eC' : Nat → BitVec 64)
+      (runs : CallRuns (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) π' i σs (R.T.st k.1)
+        (R.T.st k'.1) (Answered (P.X g) Stack ks (R.T.st k'.1) ev))
+      (ent : EntryCsr P mabi eC ks (R.T.st k.1) → EntryCsr P mabi eC' ks (R.T.st k'.1))
   | bif (site : BifSite P s ev σ1)
   | resolver (site : ResolverSite P mabi s σ1)
 
@@ -415,7 +416,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
       (P.W g).arF.nodes.val <+: y.1.nodes.val)
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) (running : (R.T.st k.1).outcome = .running)
     {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hk : P.kind g p i = .rtcall) {ks : List (Kont World)}
-    (ent : EntryCsr P mabi eC ks) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1)
+    (ent : EntryCsr P mabi eC ks (R.T.st k.1)) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1)
     (out : ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl →
       ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 →
       eraseInternalEvents tr1 = [] → AtBarrier (P.X g).f (P.X g).base σ1 → ProcKeep σs σ1 →
@@ -445,7 +446,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
   obtain ⟨σ1, tr1, run, er, stop, pk, -⟩ := call_stops R0 gcG CS F.paths F.acc hp hx hl hsrc hI
   have O := out ci y cl σ1 tr1 A run er stop pk
   rw [e4, e5] at run
-  rcases O with ⟨land, runs⟩ | site | site
+  rcases O with ⟨land, eC', runs, ent'⟩ | site | site
   · -- the call returned
     have nx := (EmptyWire.plain_next fn hRB hC hU hE h0 hz thunk abs hg T (CL g hg) no
       (fun ci h => CS.fwd ci.val h) stubB trav ep hI pre hop hp hx
@@ -462,7 +463,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
         rw [hRB] at nB
         exact TailCut.tail_notCut (τ := EmptyWire.trajOf R) F hlt hin nB hfg h fl fun _ =>
           tail_of (τ := EmptyWire.trajOf R) hW h0 hz (hin.le hlt) thunk T.code hfg ok h⟩).2 hl
-    rcases rtcall_arm R0 gcG Sh hg F T tr segs CS CS.lk CS.lf hp hx hl hk trav hop nx running hI runs opens ent
+    rcases rtcall_arm R0 gcG Sh hg F T tr segs CS CS.lk CS.lf hp hx hl hk trav hop nx running hI runs opens (ent' ent)
       (pend_hop nr hRB hop nx.1.2.1.ge pend) with h | h
     · exact .inl h
     · exact .inr (.inr h)

@@ -151,8 +151,7 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       have hKg : K.g < P.nfun := hs.2.2.1.1
       obtain ⟨TK, segsK, sfK⟩ := prog K.g hKg
       obtain ⟨_, hs0, -⟩ := hs.1
-      obtain ⟨hev, m⟩ := xret_into A.row A.lay A.fc A.rk A.rs A.rh at_ hst hs0
-        fun r hr hn => (hcsr r hr).trans (hs.2.1.1 r hr hn)
+      obtain ⟨hev, m⟩ := xret_into A.row A.lay A.fc A.rk A.rs A.rh at_ hst hs0 hs.2.1.1 hcsr
       obtain ⟨-, hKt, ret, pend⟩ := pend_ret A.nr hRB hop he (congrArg List.length m.frames) hs.2.2
       have np := raising_ret hRB hop he (br he).prop (xret_off at_.op) (fun l h => by cases at_.op.symm.trans h)
         (fun l h => by cases at_.op.symm.trans h) (fun _ _ h => by cases at_.op.symm.trans h)
@@ -182,8 +181,7 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     have hKg : K.g < P.nfun := hs.2.2.1.1
     obtain ⟨TK, segsK, sfK⟩ := prog K.g hKg
     obtain ⟨_, hs0, -⟩ := hs.1
-    obtain ⟨hev, m⟩ := ret_into A.row A.lay A.fc A.rk A.rs A.rh hsj hopj hst hs0
-      fun r hr hn => (hcsr r hr).trans (hs.2.1.1 r hr hn)
+    obtain ⟨hev, m⟩ := ret_into A.row A.lay A.fc A.rk A.rs A.rh hsj hopj hst hs0 hs.2.1.1 hcsr
     obtain ⟨-, hKt, ret, pend⟩ := pend_ret A.nr hRB hop he (congrArg List.length m.frames) hs.2.2
     have np := raising_ret hRB hop he (br he).prop (ret_off hopj) (fun l h => by cases hopj.symm.trans h)
       (fun l h => by cases hopj.symm.trans h) (fun _ _ h => by cases hopj.symm.trans h)

@@ -41,7 +41,7 @@ open Classical in
 /-- **A collecting `Barrier` event keeps `InvBody`**: the node pins dropped except on the still
 pending paired results (`PendPinned`, P1's `keepPend`). -/
 theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
-    {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
+    {entryCsr' : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets}
@@ -65,7 +65,7 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (prem : CPrem (Zn := Zn) (hv := hv) (BeamcProofs.CertCheck.PendPin.Pend ps') R (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) Zn'
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (ma pi ar0 w0) vn npin fz ps'.lits ar
       seg st psT cur step ar2 st2 cur2 P
-      (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn' npin'
+      (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npin'
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps'))
     (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word ar psT npin)
     (keepP : ∀ x, BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = (npin x).or (fz x))
@@ -79,7 +79,7 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (vnl : BeamcProofs.CertCheck.VnLane.VnLane vn) (sm : SlotMem (cm pi ar0 w0) st2 σt')
     (nf : BeamcProofs.CertCheck.FactDefs.NodeFacts ar2 st2 vn)
     (tpc : TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) :
-    InvBody X entryCsr pin c cm ma pw W σs' σt' pi ci ar0 w0
+    InvBody X entryCsr' pin c cm ma pw W σs' σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' :=
   have hps := tgtEvent_barrier_ps h
   ⟨Zn', vn, npin',

@@ -196,7 +196,7 @@ theorem openPrem_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr : N
 
 /-- **What the machine and the source's walk owe one path at a paired barrier** (`CallPrem` less what the target's walk
 gives by itself). -/
-structure CallTgt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
+structure CallTgt (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
     (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls)
@@ -208,10 +208,11 @@ structure CallTgt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entry
   ctxAddr : σt'.proc.ctxAddr = σt.proc.ctxAddr
   pc : TgtPc X W pin ci σt' (restart ar2 st2 cur2)
   tgt : BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
-    X entryCsr pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
+    X entryCsr entryCsr' pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
 
 /-- **`CallPrem` at a paired barrier**, before an accepted path's last step. -/
-theorem callPrem_of (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin}
+theorem callPrem_of (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64}
+    {pin : EntryPin}
     {c : Nat} {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
@@ -226,9 +227,10 @@ theorem callPrem_of (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr : N
       (ar, st, cur, .Barrier step op imm args, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) (fa2 : Facts ar2)
-    (P : CallTgt X entryCsr pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val] y psT ps' ar st cur step
+    (P : CallTgt X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val] y psT ps' ar st cur
+      step
       ar2 st2 cur2) :
-    CallPrem X entryCsr pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val] y psT ps' ar st cur step
+    CallPrem X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val] y psT ps' ar st cur step
       ar2 st2 cur2 := by
   obtain ⟨_, _, _, coh, -, -, -, ⟨pf, al⟩, -⟩ := hb
   obtain ⟨sia, pf2, al2⟩ := BeamcProofs.CertCheck.BarrierInArena.open_barrier' R gcG ht hi hte fa2.2.2.1

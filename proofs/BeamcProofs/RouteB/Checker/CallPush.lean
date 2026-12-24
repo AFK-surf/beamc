@@ -11,9 +11,7 @@ import BeamcProofs.RouteB.Checker.RetMach
 * `RunSite`: the activation chain, the frame up, and the place below any pending caller. On x86-64 each
   field is a conclusion of `RunFrames.FrInv` (`RunSites.chainUp_of_run`, `frameUp_of_run`, `atCall_of_run`);
 * `stackK_call`: the push. Left to the walk: the source's push (`hs`), `ResumeOk`, and the machine
-  separated at the call (`sep`);
-* `down_of_entrySp`: `TailArm.tail_arm`'s `down`, from SP being the entry SP the pending call left
-  (`RunSites.down_of_run`).
+  separated at the call (`sep`).
 -/
 
 namespace BeamcProofs.RouteB.Checker.CalleeRun
@@ -62,25 +60,5 @@ theorem stackK_call (lay : SaveLayout P.arch) (c : FrameCert P.arch P.prog) (ck 
     exact stackK_keep h rfl rfl fun _ _ kp => RetMach.kept_move kp
   exact stackK_push h' rfl hs resume (kept_entry lay c ck push site hop hth e) site
     fun s _ kp => rs.at_ s kp.frames kp.lims.1
-
-/-- **Where the frame is down, the top pending call sees it down** (`TailArm.tail_arm`'s `down`): SP is
-the entry SP that call left. -/
-theorem down_of_entrySp {Site : MachEv.State World → Prop}
-    {At : MachEv.State World → MachEv.State World → Prop} {ks : List (Kont World)}
-    {σt : MachEv.State World} (q : Nat) (h : StackK P mabi R row Site At ks σs σt)
-    (sp : ∀ s : MachEv.State World, (movePc σt q).frames = frameOf P.arch s :: s.frames →
-      (movePc σt q).m.regs P.arch.spReg = s.m.regs P.arch.spReg - BitVec.ofNat 64 P.arch.raPush) :
-    ∀ K ∈ ks.head?, upOf P.arch K.call σt = false := by
-  intro K hK
-  cases ks with
-  | nil => simp at hK
-  | cons K' ks =>
-    simp only [List.head?_cons, Option.mem_def, Option.some.injEq] at hK
-    subst hK
-    have kc := h.2
-    cases kc with
-    | cons top _ _ _ =>
-      have e : σt.m.regs P.arch.spReg = _ := sp _ top.frames
-      simp [upOf, e]
 
 end BeamcProofs.RouteB.Checker.CalleeRun

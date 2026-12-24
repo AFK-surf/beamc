@@ -46,7 +46,7 @@ open BeamcProofs.RouteB.Checker.AheadStay (StubStays)
 open BeamcProofs.RouteB.Checker.BranchHopOf
 open BeamcProofs.RouteB.Checker.CallClause (AtDirect CallAbi)
 open BeamcProofs.RouteB.Checker.CallResume (TgtRuns)
-open BeamcProofs.RouteB.Checker.CalleeRun (RunSite upOf)
+open BeamcProofs.RouteB.Checker.CalleeRun (RunSite)
 open BeamcProofs.RouteB.Checker.CutBoot
 open BeamcProofs.RouteB.Checker.CutCompose (low)
 open BeamcProofs.RouteB.Checker.CutUnwind
@@ -215,10 +215,10 @@ theorem RunStat.tailXret {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mab
 BIF: position `(c, π, i)` of function `g`'s traversal from `k0`, on the listed path `p`. -/
 structure ExitFacts (R : WRun P mabi) (g c k0 : Nat) (π : Nat → Nat) (i : Nat) (p : CPath) (eC : Nat → BitVec 64)
     (pin : EntryPin) (ks : List (Kont World)) (σs : State World) (k k' : Nat × Nat) : Prop where
-  /-- The walk's step is the machine's. -/
-  runs : P.kind g p i = .plain → i + 1 < p.shape.len →
-    StayRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1)
-      (R.T.st k'.1)
+  /-- The walk's step is the machine's; a collection in it moves the entry words with the callers' roots. -/
+  runs : P.kind g p i = .plain → i + 1 < p.shape.len → ∃ eC',
+    StayRuns (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1)
+      (R.T.st k'.1) ∧ (EntryCsr P mabi eC ks (R.T.st k.1) → EntryCsr P mabi eC' ks (R.T.st k'.1))
   stub : P.kind g p i = .plain → i + 1 < p.shape.len → StubStays R k.1
   next : P.kind g p i = .plain → i + 1 < p.shape.len → k.2 = R.E k.1 →
     ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧ ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1
@@ -234,7 +234,8 @@ structure StepFacts (R : WRun P mabi) (row : MachEv.AbiRow) (g c k0 : Nat) (π :
   regions : P.kind g p i = .call ∨ P.kind g p i = .tail → ∀ f, f < P.nfun → (R.T.st k'.1).func = f →
     (R.T.st k'.1).m.pc = 0 → (R.T.st k'.1).outcome = .running →
       EntryRegions (P.X f) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg) (R.T.st k'.1).proc.ctxAddr
-  down : P.kind g p i = .tail → ∀ K ∈ ks.head?, upOf P.arch K.call (R.T.st k.1) = false
+  /-- At a call the entry words are at the callee-saved registers' homes (`csr_homes_ok`). -/
+  homes : P.kind g p i = .call → ∀ r ∈ P.arch.csrs, Callee.homeCsr P.arch P.prog (R.T.st k.1) r = eC r
   site : P.kind g p i = .call → ∀ q f n, AtDirect P g (R.T.st k.1) q f n →
     RunSite P.arch P.prog (movePc (R.T.st k.1) q)
   /-- The walk after the call holds where the callee returned. -/
@@ -243,8 +244,8 @@ structure StepFacts (R : WRun P mabi) (row : MachEv.AbiRow) (g c k0 : Nat) (π :
     TgtBack P mabi row ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) q, ct⟩ (R.T.st kr) →
     ∀ ts vs, ResTys P ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) q, ct⟩ ts →
     RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
-    TgtRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1)
-      (R.T.st kr)
+    TgtRuns (P.X g) eC (Callee.homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g)
+      (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr)
   raise : P.kind g p i = .raise → ∀ q n, P.prog.opAt g q = some (.CallRt .Raise n) →
     RaiseSite P mabi g (movePc (R.T.st k.1) q) (R.T.st k'.1)
   /-- No handler is pending: the exception leaves every compiled frame. -/
@@ -284,11 +285,12 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
   obtain ⟨_, _, _, htbl⟩ := S.tbl
   refine ⟨p, hp, hx, fun hk => ?_, fun hk => ?_, fun hk => ?_, fun hk => ?_, fun hk => ?_⟩
   · rcases Nat.lt_or_ge (i + 1) p.shape.len with hl | hl
-    · exact PlainStay.plain_stay S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk htbl r.abs S.prod S.shared hg G.table
+    · obtain ⟨_, runs, ent⟩ := A.runs hk hl
+      exact PlainStay.plain_stay S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk htbl r.abs S.prod S.shared hg G.table
         G.entry G.room F.link F.lits G.fwd hop stubB trav ep hI hno (G.grow i) hp hx hl
-        (LeftEnd.src_plain F S.trace G.segs hp hl hk) (fun _ => arm) (A.runs hk hl)
+        (LeftEnd.src_plain F S.trace G.segs hp hl hk) (fun _ => arm) runs
         (fun _ h => r.opens h _ _) (A.stub hk hl)
-        (fun he => ⟨br he, A.next hk hl he⟩) hs.1 hs.2.1 hs.2.2 (A.own hk)
+        (fun he => ⟨br he, A.next hk hl he⟩) hs.1 (ent hs.2.1) hs.2.2 (A.own hk)
     · have hl : ¬ i + 1 < p.shape.len := Nat.not_lt.mpr hl
       exact EdgeArm.plain_edge R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared hg
         G.table CL F.link F.lits G.ri G.edge G.fwd S.trace G.segs hop stubB trav ep hI hno br hp hx hl hk
@@ -299,12 +301,12 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
     · exact CallClause.call_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
         S.trace S.ret.nr S.call hg G.table G.segs CL G.call G.edge G.ri G.callees G.room G.args
         (fun ci n cl h => (G.rets ci n cl h).imp fun _ h => ⟨h.1, h.2.1⟩) G.tie hop stubB trav ep hI (G.grow i)
-        br hp hx hk hs ctx (A.site hk) (fun _ _ _ _ => M.sep) (A.resume hk)
+        br hp hx hk hs ctx (A.site hk) (fun _ _ _ _ => M.sep) (A.resume hk) (A.homes hk)
         (fun _ h => r.opens h _ _) (A.regions (.inl hk))
         ⟨M'.sep, M'.osep, M'.omem⟩
     · exact TailClause.tail_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
         S.trace S.ret.nr S.tail hg G.table G.segs G.fwd CL F.link F.lits G.edge G.ri G.callees G.room G.args hop stubB
-        trav ep hI hno (G.grow i) br hp hx hk M.al8 hs (A.down hk) ctx (A.regions (.inr hk))
+        trav ep hI hno (G.grow i) br hp hx hk M.al8 hs ctx (A.regions (.inr hk))
         ⟨M'.sep, M'.osep, M'.omem⟩
   · exact RetClause.ret_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
       S.trace S.ret (fun g hg => ⟨(S.fn g hg).table, (S.fn g hg).segs, (S.fn g hg).fwd⟩) hg CL F.link F.lits G.edge
@@ -351,10 +353,11 @@ theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
         cases hret
       · rw [show nextEnd P g p i = i by omega, hk] at hret
         cases hret
+    obtain ⟨_, runs, ent⟩ := A.runs hk hl
     exact (LeftArm.plain_left R0 CutStepGlue.gcGrows S.trace S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk htbl r.abs
       S.prod S.shared hg G.table G.entry G.room F.link F.lits G.fwd hop stubB trav ep hI (G.grow i) hp hx hk
-      (fun _ => arm) (A.runs hk hl) (fun _ h => r.opens h _ _) (A.stub hk hl) (fun he => ⟨br he, A.next hk hl he⟩) G.segs la hs.1 hs.2.1
-      hs.2.2 (A.own hk)).2
+      (fun _ => arm) runs (fun _ h => r.opens h _ _) (A.stub hk hl) (fun he => ⟨br he, A.next hk hl he⟩) G.segs la hs.1
+      (ent hs.2.1) hs.2.2 (A.own hk)).2
   · exact LeftClause.left_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
       S.trace S.ret (fun g hg => ⟨(S.fn g hg).table, (S.fn g hg).segs, (S.fn g hg).fwd⟩) hg
       (cutLabels_of F G.entry) F.link F.lits G.edge G.room G.rets G.mabi S.xret hop stubB trav ep hI la (G.grow i)

@@ -111,7 +111,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
     (osep : MachEv.OffSeparated (P.X g).mabi (P.X g).prog (R.T.st k'.1))
     (omem : MachEv.OffInMem (P.X g).prog (R.T.st k'.1))
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σs (R.T.st k.1))
-    (ent : EntryCsr P mabi eC ks) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1)
+    (ent : EntryCsr P mabi eC ks (R.T.st k.1)) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1)
     (own : k.2 = R.E k.1 → ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s →
       CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1)) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
@@ -195,9 +195,10 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
       · exact own he
     refine ⟨hcut, eC, _, ⟨con, frame, BeamcProofs.CertCheck.CutFrame.cutHeap_of sep osep omem⟩,
       ⟨⟨by rw [hst]; exact run0, by rw [hst]; exact np⟩,
-      CalleeRun.stackK_keep sk pk.stack (by rw [hst] <;> rfl) own', ?_, by rw [hst]; exact rc⟩, ent,
-      pend_hop nr hRB hop (by rw [hst]) pend⟩
-    rw [hst]
+      CalleeRun.stackK_keep sk pk.stack (by rw [hst] <;> rfl) own', ?_, by rw [hst]; exact rc⟩, ?_,
+      pend_hop nr hRB hop (by rw [hst]) pend⟩ <;> rw [hst]
+    swap
+    · exact EntryCsrOf.entryCsr_congr (fun _ _ => rfl) (viewLe_refl _) ent
     exact ahead.keep pk.world pk.mailbox pk.pid rfl rfl rfl (viewLe_refl _)
 
 end BeamcProofs.RouteB.Checker.EdgeArm

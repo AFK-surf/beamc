@@ -149,9 +149,8 @@ theorem xret_into {row : MachEv.AbiRow} (hr : CalleeRow row) (lay : SaveLayout P
     {σt s' : MachEv.State World} {tr : Trace} {r : U8} (A : AtXret P σt r)
     (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime σt tr s') {K : Kont World} {ks : List (Kont World)}
     {σs : State World} (h : StackR P mabi R row (K :: ks) σs σt)
-    (csrBack : ∀ r ∈ P.arch.csrs,
-      MachEv.Loc.reg r ∉ MachEv.machRoots P.arch mabi P.prog K.call (K.call.m.pc + 1) 0 (fun _ => true) →
-        σt.m.regs r = K.call.m.regs r) :
+    {eC : Nat → BitVec 64} (ent : EntryHalf P.arch mabi P.prog eC K.call σt)
+    (back : ∀ r ∈ P.arch.csrs, σt.m.regs r = eC r) :
     tr = [] ∧ RetInto P mabi row K σt s' (MachEv.ctxWord mabi σt (.xReg 0)) := by
   obtain ⟨rfl, h1⟩ := step_xret e A.op A.xret A.noEntry A.noDense
   rcases h1 with ⟨f, rest, hfr, hfr', post⟩ | ⟨h0, -⟩
@@ -160,7 +159,7 @@ theorem xret_into {row : MachEv.AbiRow} (hr : CalleeRow row) (lay : SaveLayout P
     cases h0
   have hh := rk P.arch.heapReg (.inr (.inr rfl))
   refine ⟨rfl, into_of (q := σt.m.pc) hr lay fc rk rs rfl (xret_off A.op) e h hfr hfr' post.2.2.2.1 post.2.2.1
-    ?_ ?_ csrBack⟩
+    ?_ ?_ ent back⟩
   · exact (post.2.1 _ hh.1 hh.2.1).trans (Function.update_of_ne hh.2.2 _ _)
   · exact (post.2.1 _ rh rs.symm).trans (Function.update_self _ _ _)
 
@@ -205,7 +204,7 @@ theorem xret_caller (Sh : P.Shared) (hRB : R.B = B P R.T.st) {row : MachEv.AbiRo
         (semW P mabi R).erase evs = (semW P mabi R).erase ev := by
   obtain ⟨hs, ⟨hcsr, ent⟩, pend⟩ := hs
   obtain ⟨rfl, rfl, e⟩ := xret_hop hRB hop he A.op
-  obtain ⟨hev, m⟩ := xret_into hr lay fc rk rs rh A e hs fun r hr hn => (csrs r hr).trans (hcsr r hr hn)
+  obtain ⟨hev, m⟩ := xret_into hr lay fc rk rs rh A e hs hcsr csrs
   obtain ⟨-, trav, ret, pend'⟩ := pend_ret nr hRB hop he (congrArg List.length m.frames) pend
   obtain ⟨_, hw⟩ := fullRepr_of_ret one hv
   have np := raising_ret hRB hop he br.prop (xret_off A.op) (fun l h => by cases A.op.symm.trans h)

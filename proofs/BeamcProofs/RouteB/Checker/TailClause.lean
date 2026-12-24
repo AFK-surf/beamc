@@ -10,8 +10,8 @@ locations represent (`TailVals.tail_vals`), and enters it (`tail_run`); the mach
 (`TailArm.tail_arm`).
 
 Named premises: `RetClause.ret_clause`'s; `Callees`: what the program's link and signatures say of a function a call
-names (CUT-SELHOP's instance); `TailAbi`: the register roles; `down`, `hctx`, `hrg`: the machine at the jump (the frame
-is above the caller's, the context register, the callee's regions).
+names (CUT-SELHOP's instance); `TailAbi`: the register roles; `hctx`, `hrg`: the machine at the jump (the context register, the
+callee's regions).
 -/
 
 namespace BeamcProofs.RouteB.Checker.TailClause
@@ -26,7 +26,7 @@ open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.RouteB.Checker.AbsorbedOf (TableOf)
 open BeamcProofs.RouteB.Checker.BranchHopOf
 open BeamcProofs.RouteB.Checker.Callee (FrameCert)
-open BeamcProofs.RouteB.Checker.CalleeRun (CallKeeps upOf)
+open BeamcProofs.RouteB.Checker.CalleeRun (CallKeeps)
 open BeamcProofs.RouteB.Checker.CutBoot
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.EdgeArm (EdgeStat)
@@ -106,7 +106,6 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
     (hk : P.kind g p i = .tail) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0) {ks : List (Kont World)}
     (hs : Stacked P mabi R (StackR P mabi R row) eC ks σs k)
-    (down : ∀ K ∈ ks.head?, upOf P.arch K.call (R.T.st k.1) = false)
     (hctx : pin.ctx = (R.T.st k.1).proc.ctxAddr)
     (hrg : ∀ f, f < P.nfun → (R.T.st k'.1).func = f → (R.T.st k'.1).m.pc = 0 → (R.T.st k'.1).outcome = .running →
       EntryRegions (P.X f) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg) (R.T.st k'.1).proc.ctxAddr)
@@ -156,8 +155,8 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     rw [hs']
     exact ⟨rfl, post.2.2.1, run0⟩
   obtain ⟨σs', evs, h1, h2, h3⟩ :=
-    tail_arm Sh hRB hC hU h0 hz thunk A.fc A.ck A.sph A.ah A.hoff hg T CL hop he (br he) hfn
-    ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr down hctx (ctx_at H.pos H.call hri) run er
+    tail_arm Sh hRB hC hU h0 hz thunk A.ck A.ah A.hoff hg T CL hop he (br he) hfn
+    ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr hctx (ctx_at H.pos H.call hri) run er
     (BeamcProofs.CertCheck.TailVals.charge_erase σ1 1) pk (hstep.trans hex) safe hps hrets hlen hle repr hcsr
     (hrg _ hf' hfunc.1 hfunc.2.1 hfunc.2.2) heap
   exact ⟨f.val, σs', evs, hf', h1, h2, h3⟩

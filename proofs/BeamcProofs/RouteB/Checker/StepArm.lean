@@ -95,7 +95,7 @@ theorem enter_arm (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
     ev = [] ∧ R.Cut k' ∧ (∃ i, k.1 ≤ i ∧ k'.1 = i + 1 ∧ InLen R.T.len (i + 1) ∧
         R.T.st i = movePc (R.T.st k.1) c.pos.val) ∧
       ∀ eC pin ks σs', CutStart P f.val eC pin (P.entry f.val) σs' (R.T.st k'.1) →
-        Stack ks σs' (R.T.st k'.1) → EntryCsr P mabi eC ks → Pend P R ks k'.1 →
+        Stack ks σs' (R.T.st k'.1) → EntryCsr P mabi eC ks (R.T.st k'.1) → Pend P R ks k'.1 →
         (wholeChecked P mabi R Stack).Contract (wc (.cut f.val (P.entry f.val))) σs' k' := by
   have opi : ∀ {i}, R.T.st i = movePc (R.T.st k.1) c.pos.val →
       (∃ n, opOf P (R.T.st i) = some (.CallFunc f n)) ∨ opOf P (R.T.st i) = some (.TailJmpFunc f) := by
@@ -173,12 +173,12 @@ theorem return_arm {row : MachEv.AbiRow} (nr : ∀ c, (P.tbl.row c).resumes ≠ 
     (ht : TgtBack P mabi row K (R.T.st kr))
     (hv : RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs)
     {ks : List (Kont World)} (st : Stack ks σs' (R.T.st kr))
-    (ent : EntryCsr P mabi K.entryCsr ks) (pend : Pend P R ks kr) :
+    (ent : EntryCsr P mabi (Callee.homeCsr P.arch P.prog (R.T.st kr)) ks (R.T.st kr)) (pend : Pend P R ks kr) :
     (wholeChecked P mabi R Stack).Contract (wc (.resume K.g K.c K.ch)) σs' (kr, 0) := by
   obtain ⟨h1, h2⟩ := resume_pos nr tr hC hU hr.1 segs T sf trav ret np
   show WContract P R Stack (wc (.resume K.g K.c K.ch)) σs' (kr, 0)
   simp only [WContract, dec_wc]
-  exact ⟨hr.1, K.k0, K.entryCsr, K.pin, ks, h1, h2, hr.2.2 kr ret h1 rest ts vs σs' hs safe ht tys hv, ⟨st, ent, pend⟩,
-    hr.2.1⟩
+  exact ⟨hr.1, K.k0, Callee.homeCsr P.arch P.prog (R.T.st kr), K.pin, ks, h1, h2,
+    hr.2.2.2 kr ret h1 rest ts vs σs' hs safe ht tys hv, ⟨st, ent, pend⟩, hr.2.1⟩
 
 end BeamcProofs.RouteB.Checker.StepArm

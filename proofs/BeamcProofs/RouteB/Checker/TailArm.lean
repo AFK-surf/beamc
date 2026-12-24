@@ -10,13 +10,12 @@ At a `TailJmpFunc` the source runs silently to its `TailCallDirect` of the same 
 both sides enter the callee in the place of the running function: the callee's entry cut has its contract
 (`CutBoot.entry_contract`), and the stack of pending calls is the same.
 
-* `tail_kept`: the jump keeps what is kept of the pending caller. At the jump the frame is down (`down`), so a register
-  root of the caller is in its register before and after;
+* `tail_kept`: the jump keeps what is kept of the pending caller. Only the roots in the caller's stack slots are its
+  `Kept`; those in callee-saved registers are its `EntryCsr`'s;
 * `retChain_of`: the callee returns what the running function does (`TermTyped`);
 * `tail_arm`: the clause.
 
-Named premises: `down` (the stack pointer is at the entry's at a tail jump; the cut route's structural check,
-`cert.rs` `TailJmpFunc => !d`, #1933, and `RunFrames.FrInv`), `hrg` (the zones at the callee's entry; CUT-P-ENDS), `heap`
+Named premises: `hrg` (the zones at the callee's entry; CUT-P-ENDS), `heap`
 (its regions there), the callee's signature (`sig`: `sigs` is the program's) and its entry's facts (`EntryCut`, `EntryAbiCtx`), and what
 `TailVals.tail_run` asks of the link (`callee`, `export_`).
 -/
@@ -58,60 +57,23 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi}
 section Kept
 variable {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
 
-/-- **A tail jump keeps what is kept of the pending caller**, from a state whose frame is down. -/
-theorem tail_kept {s t t' : MachEv.State World} (h : Kept arch abi prog s t) (down : upOf arch s t = false)
+/-- **A tail jump keeps what is kept of the pending caller.** -/
+theorem tail_kept {s t t' : MachEv.State World} (h : Kept arch abi prog s t)
     (frames : t'.frames = t.frames) (proc : t'.proc = t.proc) (mem : t'.m.mem = t.m.mem)
-    (regs : ∀ r, r ∉ arch.havoc → t'.m.regs r = t.m.regs r) (sp : arch.spReg ∉ arch.havoc)
-    (rg : ∀ r, (r ∈ arch.csrs ∨ r = arch.ctxReg ∨ r = arch.heapReg ∨ ∃ i, MachEv.FLoc.reg r ∈ rowAt prog s i) →
-      r ∉ arch.havoc)
+    (ctx : t'.m.regs arch.ctxReg = t.m.regs arch.ctxReg) (heap : t'.m.regs arch.heapReg = t.m.regs arch.heapReg)
     (lims : t'.stackTop = t.stackTop ∧ t'.stackLo = t.stackLo) : Kept arch abi prog s t' := by
-  have up' : upOf arch s t' = false := by
-    unfold upOf at down ⊢
-    rw [regs _ sp]
-    exact down
-  refine ⟨frames.trans h.frames, ?_, lims.1.trans h.lims.1, lims.2.trans h.lims.2⟩
-  have sf := h.soFar
-  rw [down] at sf
-  rw [up']
-  have view : MachEv.heapView arch prog (frameView false t') = MachEv.heapView arch prog (frameView false t) :=
-    MachEv.heapView_congr (s := frameView false t) (s' := frameView false t') mem proc
-      (regs _ (rg _ (.inr (.inr (.inl rfl)))))
-  refine ⟨(regs _ (rg _ (.inr (.inl rfl)))).trans sf.ctx, ?_, fun a ha h8 => ?_, fun i x v hi hx hv => ?_, ?_, ?_⟩
-  · show t'.proc.ctxAddr = _
-    rw [proc]
-    exact sf.ctxAddr
-  · show t'.m.mem.read64 _ = _ ∨ _
-    rw [mem]
-    exact sf.stack a ha h8
-  · have h0 := sf.roots i x v hi hx hv
-    have loc : lvlLoc arch prog (frameView false t') 1 i x = lvlLoc arch prog (frameView false t) 1 i x := by
-      cases x <;> simp [lvlLoc, MachEv.frameLoc, MachEv.youngerFrames, frameView, frames]
-    rw [view, loc]
-    have rd : (frameView false t').read (lvlLoc arch prog (frameView false t) 1 i x) =
-        (frameView false t).read (lvlLoc arch prog (frameView false t) 1 i x) := by
-      cases hl : lvlLoc arch prog (frameView false t) 1 i x with
-      | slot b =>
-        show t'.m.mem.read64 b = t.m.mem.read64 b
-        rw [mem]
-      | reg r =>
-        have hxr : x = .reg r := by
-          cases x with
-          | slot off => simp [lvlLoc, MachEv.frameLoc] at hl
-          | reg r' =>
-            simp only [lvlLoc, MachEv.frameLoc, Nat.add_eq_zero_iff, Nat.one_ne_zero, and_false, ↓reduceIte] at hl
-            split at hl
-            · cases hl
-            · cases hl; rfl
-        exact regs r (rg r (.inr (.inr (.inr ⟨i, hxr ▸ hx⟩))))
-    rw [rd]
-    exact h0
-  · have h0 := sf.procs
-    rw [view]
-    simp only [frameView, Bool.false_eq_true, ↓reduceIte, proc] at h0 ⊢
-    exact h0
-  · have h0 := sf.slim
+  have view : MachEv.heapView arch prog t' = MachEv.heapView arch prog t := MachEv.heapView_congr mem proc heap
+  refine ⟨frames.trans h.frames, ctx.trans h.ctx, by rw [proc]; exact h.ctxAddr, fun a ha h8 => ?_,
+    fun i x v b hi hx hl hv => ?_, ?_, ?_, lims.1.trans h.lims.1, lims.2.trans h.lims.2⟩
+  · rw [mem]
+    exact h.stack a ha h8
+  · rw [view, mem]
+    exact h.roots i x v b hi hx hl hv
+  · rw [view, proc]
+    exact h.procs
+  · have h0 := h.slim
     unfold StackLim MachEv.ctxWord at h0 ⊢
-    simp only [frameView, Bool.false_eq_true, ↓reduceIte, proc, mem, lims.2] at h0 ⊢
+    rw [proc, mem, lims.2]
     exact h0
 
 end Kept
@@ -201,8 +163,7 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     (hU : R.U = Raising P R.T.st) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
-    {row : MachEv.AbiRow} (fc : FrameCert P.arch P.prog) (ck : CallKeeps P.arch)
-    (sph : P.arch.spReg ∉ P.arch.havoc) (ah : ∀ r ∈ P.arch.cArgs, r ∉ P.arch.havoc)
+    {row : MachEv.AbiRow} (ck : CallKeeps P.arch) (ah : ∀ r ∈ P.arch.cArgs, r ∉ P.arch.havoc)
     (hoff : ∀ i, i < 16 → mabi.ctxOff (.xReg i) = ctxOffXRegs + 8 * i)
     {g : Nat} (hg : g < P.nfun) (T : TableOf P g) (CL : CutLabels P g) {k k' : Nat × Nat}
     {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') (he : k.2 = R.E k.1) (br : BranchRun P R.T.st k.1)
@@ -215,7 +176,6 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     (hrs : c.pB.ri.args.val.map (·.val) = P.arch.cArgs)
     {eC : Nat → BitVec 64} {pin : EntryPin} {ks : List (Kont World)} {σs σ1 : State World} {vs : List FullVal}
     (hs : Stacked P mabi R (StackR P mabi R row) eC ks σs k) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart)
-    (down : ∀ K ∈ ks.head?, upOf P.arch K.call (R.T.st k.1) = false)
     (hctx : pin.ctx = (R.T.st k.1).proc.ctxAddr) (hcx : (R.T.st k.1).m.regs P.arch.ctxReg = pin.ctx)
     {Q : State World → Prop} {tr1 tr2 : Trace}
     (run : ResVia Q (P.X g).runtime (P.X g).code σs tr1 σ1) (er : eraseInternalEvents tr1 = [])
@@ -243,7 +203,8 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     exact h
   have e := R.T.step i hin
   rw [← hk'] at e
-  have hcsr := entryCsr_tail (P := P) (mabi := mabi) (fun r hr => (ck r (.inl hr)).1) hsi hopi e csrs hcs
+  have hcsr := entryCsr_tail (P := P) (mabi := mabi) (fun r hr => (ck r (.inl hr)).1)
+    (ck _ (.inr (.inr rfl))).1 hsi hopi e csrs hcs
   obtain ⟨-, m', post, hs'⟩ := F0.step_tailFunc hopi e
   obtain ⟨pregs, pmem, ppc, -⟩ := post
   rw [hsi] at hs' pregs pmem
@@ -288,8 +249,8 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     | cons K ks =>
       cases sk.2 with
       | cons top site at_ rest =>
-        exact .cons (tail_kept top (down K rfl) hfr hproc hmem hregs sph (fun r hr => (regsOk_of fc ck K.call r hr).1)
-          (by rw [hs']; exact ⟨rfl, rfl⟩)) site at_ rest
+        exact .cons (tail_kept top hfr hproc hmem (hregs _ (ck _ (.inr (.inl rfl))).1)
+          (hregs _ (ck _ (.inr (.inr rfl))).1) (by rw [hs']; exact ⟨rfl, rfl⟩)) site at_ rest
   · exact ahead.keep pk.world pk.mailbox pk.pid (by rw [hproc]) (by rw [hproc]) (by rw [hproc])
       (by rw [hview]; exact viewLe_refl _)
 
