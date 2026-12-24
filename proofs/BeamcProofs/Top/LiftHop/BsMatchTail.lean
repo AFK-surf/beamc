@@ -156,11 +156,63 @@ theorem prim_eval_reds_failed {World : Type} (runtime : Runtime World) (caller :
   rw [moved, BeamcProofs.Opt.FullPassSound.Licm.primitive_budget, eval]
   rfl
 
+/-- **Both sides raise the same exception with no handler in either frame**: the source at once, the target after
+a silent prefix. Both unwind through the agreeing saved frames, so the pair continues in a saved handler
+(`continues`) or ends the run with the same exit (`exits`, `BsMatchStop`). -/
+structure PairedRaise {World : Type} (runtime : Runtime World) (source : LiftGuard.SourceProgram)
+    (program : LiftSsaExt.Program) (s t : State World) : Prop where
+  raises : ∃ (ready : State World) (setupEvents left right : Trace) (exc : Exception)
+    (beamProcess ssaProcess : Process World),
+    LiftBranchTrace.Prefix runtime program t ready setupEvents ∧
+    LiftGuard.sourceStep runtime source s = (unwind beamProcess exc s.frame s.stack).prepend left ∧
+    LiftSsaExt.step runtime program ready = (unwind ssaProcess exc ready.frame ready.stack).prepend right ∧
+    eraseInternalEvents left = eraseInternalEvents right ∧
+    ({ beamProcess with reds := 0 } : Process World) = { ssaProcess with reds := 0 }
+  sourceClear : s.frame.handlers = []
+  targetClear : t.frame.handlers = []
+
+/-- A paired raise that a saved handler catches lands there on both sides (`paired_saved_unwind`). -/
+theorem PairedRaise.continues {World : Type} {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
+    (raise : PairedRaise runtime source program s t)
+    (saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack) :
+    ∀ tr s', LiftGuard.sourceStep runtime source s = .next tr s' →
+      ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
+        LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
+        SpanWidth none (LiftSsaExt.step runtime program) t raw t' := by
+  intro tr s' step
+  have original := step
+  obtain ⟨ready, setupEvents, left, right, exc, beamProcess, ssaProcess, setup, sourceStep, targetRaise, observe,
+    processes⟩ := raise.raises
+  rw [sourceStep] at step
+  cases ran : unwind beamProcess exc s.frame s.stack with
+  | next trace arrived =>
+    rw [ran] at step
+    simp only [TracedStep.prepend, TracedStep.next.injEq] at step
+    obtain ⟨rfl, rfl⟩ := step
+    have readyClear : ready.frame.handlers = [] := setup.handlers.trans raise.targetClear
+    have savedReady : List.Forall₂ (SavedFramesAgree core program) s.stack ready.stack := by
+      rw [setup.stack]; exact saved
+    obtain ⟨arrival, targetRun, landing, suffix, sourceProcess, targetProcess⟩ :=
+      paired_saved_unwind savedReady beamProcess ssaProcess exc s.frame ready.frame raise.sourceClear readyClear ran
+    have targetStep : LiftSsaExt.step runtime program ready = .next (right ++ trace) arrival := by
+      rw [targetRaise, targetRun]
+      rfl
+    refine ⟨setupEvents ++ (right ++ trace), arrival, .ordinary ?_ (setup.steps.append ?_) ?_,
+      .emitted (.before setup.steps setup.silent (.single targetStep)), ⟨.inr (.inl landing), suffix, ?_⟩, trivial⟩
+    · simpa only [List.append_nil] using ProgramSimulation.Steps.next original (.refl _)
+    · simpa only [List.append_nil] using ProgramSimulation.Steps.next targetStep (.refl _)
+    · simp only [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, setup.silent, List.nil_append, observe]
+    · rw [sourceProcess, targetProcess]; exact processes
+  | done => rw [ran] at step; cases step
+  | blocked => rw [ran] at step; cases step
+  | stuck => rw [ran] at step; cases step
+
 /-- **A failed read with no handler.** The source's `exec` fails and raises with no handler in
 its frame; the target runs the read's silent prefix and the same primitive row with no exception
-edge, which fails alike. Both unwind through the agreeing saved frames (`paired_saved_unwind`). -/
+edge, which fails alike. -/
 theorem failed_saved_raise {World : Type} {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t ready : State World}
+    {program : LiftSsaExt.Program} {s t ready : State World}
     {P : Prim} {srcs : List FullBeam.Src} {dsts : List Nat} {values : List FullVal} {exc : Exception}
     {beamProcess ssaProcess : Process World} {left right setupEvents : Trace}
     {top : LiftSsaExt.Primitive} {ops : List FullSsa.Operand} {writes : List Nat} {block : LiftSsaExt.Block}
@@ -174,43 +226,13 @@ theorem failed_saved_raise {World : Type} {runtime : Runtime World} {source : Li
     (targetEval : top.eval runtime ready.currentModule ready.process values = .failed exc ssaProcess right)
     (observe : eraseInternalEvents left = eraseInternalEvents right)
     (processes : { beamProcess with reds := 0 } = { ssaProcess with reds := 0 })
-    (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
-    (saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack) :
-    ∀ tr s', LiftGuard.sourceStep runtime source s = .next tr s' →
-      ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
-        LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
-        SpanWidth none (LiftSsaExt.step runtime program) t raw t' := by
-  intro tr s' step
-  have original := step
-  have sourceStep : LiftGuard.sourceStep runtime source s =
-      (unwind beamProcess exc s.frame s.stack).prepend left := by
-    rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
+    (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = []) :
+    PairedRaise runtime source program s t := by
+  refine ⟨⟨ready, setupEvents, left, right, exc, beamProcess, ssaProcess, setup, ?_, ?_, observe, processes⟩,
+    sourceClear, targetClear⟩
+  · rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
     simp [FullBeam.exec, read, eval, State.raise]
-  rw [sourceStep] at step
-  cases ran : unwind beamProcess exc s.frame s.stack with
-  | next trace arrived =>
-    rw [ran] at step
-    simp only [TracedStep.prepend, TracedStep.next.injEq] at step
-    obtain ⟨rfl, rfl⟩ := step
-    have readyClear : ready.frame.handlers = [] := setup.handlers.trans targetClear
-    have savedReady : List.Forall₂ (SavedFramesAgree core program) s.stack ready.stack := by
-      rw [setup.stack]; exact saved
-    obtain ⟨arrival, targetRun, landing, suffix, sourceProcess, targetProcess⟩ :=
-      paired_saved_unwind savedReady beamProcess ssaProcess exc s.frame ready.frame sourceClear readyClear ran
-    have targetStep : LiftSsaExt.step runtime program ready = .next (right ++ trace) arrival := by
-      rw [LiftSsaExt.unhandled_primitive_step runtime program ready fetched shape targetRead targetEval]
-      show (unwind ssaProcess exc ready.frame ready.stack).prepend right = _
-      rw [targetRun]
-      rfl
-    refine ⟨setupEvents ++ (right ++ trace), arrival, .ordinary ?_ (setup.steps.append ?_) ?_,
-      .emitted (.before setup.steps setup.silent (.single targetStep)), ⟨.inr (.inl landing), suffix, ?_⟩, trivial⟩
-    · simpa only [List.append_nil] using ProgramSimulation.Steps.next original (.refl _)
-    · simpa only [List.append_nil] using ProgramSimulation.Steps.next targetStep (.refl _)
-    · simp only [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, setup.silent, List.nil_append, observe]
-    · rw [sourceProcess, targetProcess]; exact processes
-  | done => rw [ran] at step; cases step
-  | blocked => rw [ran] at step; cases step
-  | stuck => rw [ran] at step; cases step
+  · exact LiftSsaExt.unhandled_primitive_step runtime program ready fetched shape targetRead targetEval
 
 /-- A write into the context snapshot's register file leaves slot 2048, and the target's write
 of a fresh id leaves the context's slot: the snapshot relation survives a destination write. -/
@@ -439,12 +461,8 @@ theorem MatchPiecePlacement.tail_fail {World : Type} {runtime : Runtime World}
     (contextAt : s.frame.regs 2048 = some context)
     (sourceEval : Prim.eval runtime s.currentModule s.process .bsGetTail [context] =
       .failed exc beamProcess left)
-    (processes : { s.process with reds := 0 } = { t.process with reds := 0 })
-    (saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack) :
-    ∀ tr s', LiftGuard.sourceStep runtime source s = .next tr s' →
-      ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
-        LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
-        SpanWidth none (LiftSsaExt.step runtime program) t raw t' := by
+    (processes : { s.process with reds := 0 } = { t.process with reds := 0 }) :
+    PairedRaise runtime source program s t := by
   obtain ⟨k', next, after, r, k, commandRun, rest, past, dispatch⟩ := piece.next_command stopAt within
   have later : ∀ row, next.blocks.val[piece.current.val]? = some row →
       row.instrs.val <+: piece.original.instrs.val := by
@@ -472,6 +490,6 @@ theorem MatchPiecePlacement.tail_fail {World : Type} {runtime : Runtime World}
     rw [empty, List.reverse_nil] at rows
     exact (List.append_eq_nil_iff.mp (List.forall₂_nil_right_iff.mp rows)).2
   exact failed_saved_raise sourceAt sourceRead sourceEval (prefix_refl runtime program t) fetched
-    (.reference _ _ _ _) targetRead eval rfl after clear piece.handlers.2.1 saved
+    (.reference _ _ _ _) targetRead eval rfl after clear piece.handlers.2.1
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
