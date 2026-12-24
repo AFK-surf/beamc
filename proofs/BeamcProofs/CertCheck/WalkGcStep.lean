@@ -338,7 +338,7 @@ theorem keep_cls {ar : Arena} {ep : Nat} {st : MState} {en : Bool} {roots saved 
     {e : U32 × U32} (h : Keep ar ep st en roots saved e) :
     (∃ w, (wArena ar)[e.2.val]? = some w ∧ (isValueNode w = true ∨ ∃ k, w = .Csr k)) ∨
       Stable (wArena ar) ep (ubS st) e.2.val := by
-  rcases h with ⟨k, hk, -, -⟩ | ⟨-, w, hw, hv⟩ | ⟨-, c, hc, -⟩ | ⟨-, -, hs⟩
+  rcases h with ⟨k, hk, -, -⟩ | ⟨-, w, hw, hv, -⟩ | ⟨-, c, hc, -⟩ | ⟨-, -, hs⟩
   · exact .inl ⟨_, hk, .inr ⟨k, rfl⟩⟩
   · exact .inl ⟨w, hw, .inl hv⟩
   · exact .inr (stable_leaf hc rfl rfl rfl)
@@ -365,7 +365,7 @@ theorem cls_carry {R : Reads} {st1 : MState} {en : Bool} {roots : Slice Loc} {e 
     (h : CarryOK R ar1 st1 en roots e) :
     Cls ar1 ar2 st1.epoch.val (ubS st1) e.1.val ∧ Cls ar1 ar2 st1.epoch.val (ubS st1) e.2.2.val := by
   have preW := wArena_prefix pre
-  rcases h with ⟨ha, -, -, -, -, -, w, hw, hv⟩ | ⟨-, -, r, hr, hne, hn⟩
+  rcases h with ⟨ha, -, -, -, -, -, w, hw, hv, -⟩ | ⟨-, -, r, hr, hne, hn⟩
   · exact ⟨.inl ha.1, .inr ⟨w, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, .inl hv⟩⟩
   · obtain ⟨r', hm⟩ := csr_home_slot_mem hr hne
     exact ⟨.inl (homes r' e.1 hm), .inr ⟨_, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW (hn no1),
@@ -460,7 +460,7 @@ theorem cohAtP_gcState {P P' : WEnv → Prop} (hP' : FrameStable P') (R R' : Rea
     · have hb : e0.2.val < ar1.nodes.val.length := ba.2.1 _ _ ⟨e0, he0, rfl, rfl⟩
       have hx : e.2.val < (wArena ar1).length := by rw [h2]; simpa [wArena] using hb
       have hold : RegHolds st1 e.1.val e.2.val := ⟨e0, he0, by rw [h1], by rw [h2]⟩
-      rcases hk with ⟨k, hk, -, -⟩ | ⟨-, w, hw, hv⟩ | ⟨hr, cc, hcc, himm⟩ | ⟨hk, hnr, hs⟩
+      rcases hk with ⟨k, hk, -, -⟩ | ⟨-, w, hw, hv, -⟩ | ⟨hr, cc, hcc, himm⟩ | ⟨hk, hnr, hs⟩
       · exact .inr (.inr ⟨k, hk, rCsr e he k hk⟩)
       · exact .inr (.inl ⟨rMoved e he ⟨w, hw, .inl hv⟩, w, hw, .inl hv⟩)
       · have hcc1 : (wArena ar1)[e.2.val]? = some (.Imm cc) := by
@@ -560,7 +560,7 @@ theorem cohAtP_gcState_keepPend {P P' : WEnv → Prop} (hP' : FrameStable P') (R
     · have hb : e0.2.val < ar1.nodes.val.length := ba.2.1 _ _ ⟨e0, he0, rfl, rfl⟩
       have hx : e.2.val < (wArena ar1).length := by rw [h2]; simpa [wArena] using hb
       have hold : RegHolds st1 e.1.val e.2.val := ⟨e0, he0, by rw [h1], by rw [h2]⟩
-      rcases hk with ⟨k, hk, -, -⟩ | ⟨-, w, hw, hv⟩ | ⟨hr, cc, hcc, himm⟩ | ⟨hk, hnr, hs⟩
+      rcases hk with ⟨k, hk, -, -⟩ | ⟨-, w, hw, hv, -⟩ | ⟨hr, cc, hcc, himm⟩ | ⟨hk, hnr, hs⟩
       · exact .inr (.inr ⟨k, hk, rCsr e he k hk⟩)
       · exact .inr (.inl ⟨rMoved e he ⟨w, hw, .inl hv⟩, w, hw, .inl hv⟩)
       · have hcc1 : (wArena ar1)[e.2.val]? = some (.Imm cc) := by

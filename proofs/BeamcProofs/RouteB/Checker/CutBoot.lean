@@ -95,6 +95,32 @@ theorem entryRegions_real {X : CutCtx World} {f : Nat} {s0 : BeamcProofs.Sim.Mac
     init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.1 (le_refl _) hsp hctx
     hroom htags (by rw [hlo]; exact hlo0) (by rw [hhi']; exact hhi) hra
 
+/-- **`EntryRegions` wherever a function is entered** on the real ABI: a call or a tail call enters it with callers
+below, so not at an `Init`; the machine's own zones there. -/
+theorem entryRegions_at {X : CutCtx World} {s0 : BeamcProofs.Sim.MachEv.State World}
+    (hsptop : (s0.m.regs X.arch.spReg).toNat + X.arch.raPush ≤ s0.stackTop.toNat)
+    (hguard : s0.stackLo.toNat + BeamcProofs.Sim.F0.AbiWitness.abiReal.stackGuard + 16 ≤
+      (BeamcProofs.Sim.MachEv.ctxWord BeamcProofs.Sim.F0.AbiWitness.abiReal s0 .stackLimit).toNat)
+    (hlimsp : (BeamcProofs.Sim.MachEv.ctxWord BeamcProofs.Sim.F0.AbiWitness.abiReal s0 .stackLimit).toNat ≤
+      (s0.m.regs X.arch.spReg).toNat)
+    (sep : BeamcProofs.Sim.MachEv.Separated X.arch BeamcProofs.Sim.F0.AbiWitness.abiReal s0)
+    (osep : BeamcProofs.Sim.MachEv.OffSeparated BeamcProofs.Sim.F0.AbiWitness.abiReal X.prog s0)
+    (hlo0 : 0 ≤ X.abi.stack_lo.val) (hhi : X.abi.stack_hi.val ≤ X.arch.raPush)
+    (hra : X.arch.raPush ≤ 8) (hm : X.mabi = BeamcProofs.Sim.F0.AbiWitness.abiReal) :
+    EntryRegions X s0 (s0.m.regs X.arch.spReg) s0.proc.ctxAddr := by
+  intro E ρ st hsp hctx hroom htags hlo hhi'
+  rw [hm]
+  refine ⟨BeamcProofs.CertCheck.ZonesOf.zonesOf X.arch BeamcProofs.Sim.F0.AbiWitness.abiReal X.prog s0 sep osep
+      (s0.m.regs X.arch.heapReg).toNat sep.2.2.2 sep.1,
+    BeamcProofs.CertCheck.BootRegion.entry_regionFacts_at hsptop hguard hlimsp sep ?_ ?_ hsp hctx hroom htags
+      (by rw [hlo]; exact hlo0) (by rw [hhi']; exact hhi) hra,
+    ⟨BeamcProofs.CertCheck.ZonesIn.zonesIn_zonesOf, fun _ _ h =>
+      BeamcProofs.CertCheck.ZonesIn.heapView_heapZ (abi := BeamcProofs.Sim.F0.AbiWitness.abiReal) (le_refl _) h⟩⟩
+  · intro a w hw hl hu
+    exact ⟨hw, hl, hu⟩
+  · intro f hf
+    exact ⟨by decide, f, hf, le_refl _, le_refl _⟩
+
 /-- **`ConstRegs` at the entry** (`boot_run`'s `hcr`): no constant row's definition dominates the
 function's first position, since the only definitions available there are the entry block's
 parameters and a value has one definition. -/

@@ -172,15 +172,15 @@ theorem notCut_returns (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) {R : WRu
 /-- **The caller's position when its callee has returned**: the traversal and `EmptyPos` of `WContract`'s `.resume`. -/
 theorem resume_pos (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.TraceOk) {R : WRun P mabi}
     (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) {g c k0 kr : Nat} {ch : List Nat}
+    (hU : R.U = Raising P R.T.st) {g c k0 kr : Nat} {ch : List Nat}
     {x : Nat × Nat} (h : WCut.resume g c ch ∈ resumes P) (segs : SegsOk P g) (T : TableOf P g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
     (trav : R.Trav g c k0 (ch.length - 1) x) (ret : R.Returns x kr)
-    (np : ¬ InProp P R.T.st kr) :
+    (np : ¬ Raising P R.T.st kr) :
     R.Trav g c k0 ch.length (kr, 0) ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch (fun _ => 0)) ch.length (kr, 0) := by
   refine ⟨⟨?_, trav.2.1, by rw [hU]; exact np⟩, emptyPos_resume tr h segs T sf _ kr⟩
-  have h1 := atrav_resume R trav.1 ret (notCut_returns nr hC ret np)
+  have h1 := atrav_resume R trav.1 ret (notCut_returns nr hC ret (not_inProp_of np))
   obtain ⟨-, p, -, i, -, rfl, -⟩ := resume_path h
   rw [chOf_length] at h1 ⊢
   exact h1

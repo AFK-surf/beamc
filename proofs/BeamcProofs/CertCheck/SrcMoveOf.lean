@@ -58,7 +58,7 @@ def SrcStay (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
         certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev' =
           ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) → Facts ar2 →
         (∀ a b d e, ev' ≠ .Barrier a b d e) →
-        StayTgt X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs (T.st k.1) (T.st k'.1) pi ci ar0 w0
+        StayTgt X entryCsr entryCsr pin c (cm k0) (ma k0) (pw k0) W σs (T.st k.1) (T.st k'.1) pi ci ar0 w0
           X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ev' ar2 st2 cur2
 
 /-- **Before a path's last step, at a paired call** (named premise): each path's target half (`CallTgt`: BAR-TGT,
@@ -81,7 +81,7 @@ def SrcCall (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
         (ar, st, cur, .Barrier step op imm args, false) →
       certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
         ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) → Facts ar2 →
-      CallTgt X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs (T.st k.1) (T.st k'.1) pi ci ar0 w0
+      CallTgt X entryCsr entryCsr pin c (cm k0) (ma k0) (pw k0) W σs (T.st k.1) (T.st k'.1) pi ci ar0 w0
         X.segs.val[ci.val] y psT ps' ar st cur step ar2 st2 cur2 ∧
       ∃ RR H, pw k0 pi = pwOf X RR H ci pi ∧
         H (i + 1) = BeamcProofs.Sim.MachEv.heapView X.arch X.prog (T.st k'.1) ∧
@@ -182,7 +182,8 @@ theorem eventPrem_stay (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {paths : 
     {p : CPath} (hp : p ∈ paths) {c : Nat} {π : Nat → Nat} {i : Nat} (hext : Extends p c π i)
     (hsrc : p.shape.src i = false) {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {tr : List (Nat × Nat)} (hr : RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr)
-    (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) {entryCsr : Nat → BitVec 64}
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
+      {entryCsr entryCsr' : Nat → BitVec 64}
     {pin : EntryPin} {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
@@ -195,9 +196,9 @@ theorem eventPrem_stay (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {paths : 
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) (fa : Facts ar2)
     (prem : (∀ a b d e, ev ≠ .Barrier a b d e) →
-      StayTgt X entryCsr pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val]
+      StayTgt X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ev ar2 st2 cur2) :
-    EventPrem X entryCsr pin c cm ma pw W σs σs σt σt' pi ci ar0 w0 X.segs.val[ci.val]
+    EventPrem X entryCsr entryCsr' pin c cm ma pw W σs σs σt σt' pi ci ar0 w0 X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ar st cur ev ar2 st2 cur2 := by
   have nbar := noBarrier_of_stay hP hp hext hsrc hr hpc hs ht hi hte
   have P := stayPrem_of R0 gcG ht hs hb hi hte fa nbar (prem nbar)
@@ -212,7 +213,7 @@ theorem eventPrem_stay (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {paths : 
 /-- **What the machine and the call's row owe at a paired call** (`SrcCall`'s conclusion at one step), over the step's
 accepted runs: `tgt`, each one's target half; `ret`, where the source is when the call has returned (`Q`: past the
 row, `Moved`, or still at a tail BIF's) and what every path reads of its answer. -/
-structure CallRuns (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
+structure CallRuns (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
     (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls) (π' : Nat → Nat) (i : Nat)
@@ -225,7 +226,7 @@ structure CallRuns (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entr
       (ar, st, cur, .Barrier step op imm args, false) →
     certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) → Facts ar2 →
-    CallTgt X entryCsr pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val] y psT ps' ar st cur step
+    CallTgt X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val] y psT ps' ar st cur step
       ar2 st2 cur2 ∧
     ∃ RR H, pw pi = pwOf X RR H ci pi ∧ H (i + 1) = BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt' ∧
       RR ar0 w0 (i + 1) = Reads.ofState (seen X W ci σt' (restart ar2 st2 cur2)).m
@@ -264,13 +265,13 @@ theorem call_at (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat X)
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
     {p : CPath} (hp : p ∈ paths) {c : Nat} {π : Nat → Nat} {i : Nat} (hext : Extends p c π i)
-    (hlt : i + 1 < p.shape.len) (hsrc : p.shape.src i = true) {entryCsr : Nat → BitVec 64} {pin : EntryPin}
+    (hlt : i + 1 < p.shape.len) (hsrc : p.shape.src i = true) {entryCsr entryCsr' : Nat → BitVec 64} {pin : EntryPin}
     {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {Q : State World → State World → Prop}
     (hI : Inv X entryCsr pin cm ma pw W c π i σs σt)
-    (runs : CallRuns X entryCsr pin c cm ma pw W (push π i (p.choice i)) i σs σt σt' Q) :
+    (runs : CallRuns X entryCsr entryCsr' pin c cm ma pw W (push π i (p.choice i)) i σs σt σt' Q) :
     ∃ σ1 tr1 σ', ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧ eraseInternalEvents tr1 = [] ∧
       ProcKeep σs σ1 ∧ Q σ1 σ' ∧
       ∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
@@ -282,7 +283,7 @@ theorem call_at (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat X)
         certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev' =
           ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) → Facts ar2 →
         (AtTail X σ1 ↔ LeftAt X c pi ci ar0 w0 ps'.bars.val.length) ∧
-        EventPrem X entryCsr pin c cm ma pw W σs σ' σt σt' pi ci ar0 w0 X.segs.val[ci.val]
+        EventPrem X entryCsr entryCsr' pin c cm ma pw W σs σ' σt σt' pi ci ar0 w0 X.segs.val[ci.val]
           (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ar st cur ev' ar2 st2 cur2 := by
   obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := run_of_listed hP acc hp hext hlt
   obtain ⟨hpc, hsg, -⟩ := id hr.2.2.1

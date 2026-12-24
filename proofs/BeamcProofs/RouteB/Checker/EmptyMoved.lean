@@ -576,7 +576,7 @@ variable {s0 : MachEv.State World} {σ0 : State World}
 /-- **`BoundaryOwes` of a followed run** whose empty steps are EMPTY-STEPS' (`EmptySteps.E`): left is T6's
 `stubB`, outside the propagation codes. -/
 theorem boundaryOwes_empty (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ)
-    (hB : F.B = B P τ.st) (hC : F.Cut = CutAt P τ.st) (hE : F.E = E P τ.st τ.len) (hU : F.U = InProp P τ.st)
+    (hB : F.B = B P τ.st) (hC : F.Cut = CutAt P τ.st) (hE : F.E = E P τ.st τ.len) (hU : F.U = Raising P τ.st)
     (h0 : s0.frames = []) (hz : s0.m.pc = 0) {n : Nat} (hin : InLen τ.len n)
     (R : AbsorbedOf.ResolverOk P τ.st n)
     (fn : ∀ g, g < P.nfun → FnFacts P g) (T : ∀ g, g < P.nfun → AbsorbedOf.TableOf P g)
@@ -587,7 +587,7 @@ theorem boundaryOwes_empty (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P m
     rintro k g pin ci y ⟨-, _, _, _, _, _, _, _, _, _, _, trav, -⟩ h
     have h' : ¬ F.U k := trav.2.2
     rw [hU] at h'
-    exact h' h
+    exact h' (.inl h)
   have abs : ∀ g, g < P.nfun → ∀ i, InLen τ.len (i + 1) →
       ¬ B P τ.st (i + 1) → AbsorbedAt P τ.st g i := fun g hg i hi nb =>
     AbsorbedOf.absorbed_inside hP h0 hz R (T g hg) hi nb

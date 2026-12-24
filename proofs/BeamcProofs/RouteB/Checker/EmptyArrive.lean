@@ -447,15 +447,15 @@ include hg F in
 /-- **A path that goes on over a macro step is at no cut point**: the step it made to one, no `End`, leaves its
 `End Edge` as an empty step there, so the cut point is `(k', 1)`. `fr`: no callee was entered (its entry is a cut point,
 `(k', 0)`). Named premises: `np` (UNW-BOUNDARY), `win` (a cut's `Label` is none of a resolver's ops) and `tail`
-(a tail resolver's `FrameExit` comes to its `TailJmpInd`, TAIL-LAND's `bnd`). -/
+(a tail resolver's `FrameExit` comes to its `TailJmpInd`, `TailCut.tail_notCut`). -/
 theorem notCut_macro
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin cm ma pw (P.W g) c π i σs (τ.st k))
     (same : ∀ j < i, π' j = π j) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
     {tr : List (Nat × Nat)} (hr : RunAt (P.X g) c π' i pi ci ar0 w0 tr)
     (fr : (τ.st k').frames.length ≤ (τ.st k).frames.length) (np : ¬ InProp P τ.st k') (win : ¬ InWindow P τ.st k')
     (tail : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (τ.st k) d y →
-      (P.W g).C ci y.2.2.1.step.val = some cl → y.2.2.1.step.val = cl.pB.steps.val.length + 1 →
-        ¬ AtCut P (τ.st k')) : ¬ CutAt P τ.st (k', 0) := by
+      CallOk (P.W g).p0 cl → (P.W g).C ci y.2.2.1.step.val = some cl →
+        y.2.2.1.step.val = cl.pB.steps.val.length + 1 → ¬ AtCut P (τ.st k')) : ¬ CutAt P τ.st (k', 0) := by
   rintro ⟨hcut, h1⟩
   have na : ¬ Arrived P τ.st k' := fun h => by
     have h2 : (0 : Nat) = arr P τ.st k' := h1
@@ -479,7 +479,7 @@ theorem notCut_macro
     rcases pos with ⟨h, -⟩ | h | h
     · exact h
     · -- a tail resolver's `Float`: its `End Return` ends the path
-      refine (tail ci cl d y h hc ?_ hcut.1).elim
+      refine (tail ci cl d y h (I.ok _ _ hc) hc ?_ hcut.1).elim
       obtain ⟨-, -, -, a', ha', hk⟩ :=
         tail_steps I hc (tailCall_of_tailRes h.1)
       rw [ha] at ha'

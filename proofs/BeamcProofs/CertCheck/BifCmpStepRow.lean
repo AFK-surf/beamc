@@ -39,6 +39,8 @@ theorem cohAtP_bifcmp_at_step {World : Type} {W : CutWalk.SegCalls} {ci : Usize}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {npin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
     {entryCsr : Nat → BitVec 64} {pin : CutWalk.EntryPin} {Y : Syms}
+    -- the walk's predicate on its environment
+    {Q0 : WEnv → Prop} (hQ0 : FrameStable Q0) (walk : ∀ E, Q0 E → WalkEnv entryCsr pin.sp pin.ctx Y E)
     -- the iteration
     (s : opt_verify.seg.Segment) (choices : Slice U32)
     {ar ar' : Arena} {ms ms' : MState} {cur cur' : certcheck_mach.Cursor}
@@ -64,7 +66,7 @@ theorem cohAtP_bifcmp_at_step {World : Type} {W : CutWalk.SegCalls} {ci : Usize}
     (hsp : (st k).m.regs c.pB.ri.sp.val = pin.sp + d.bv)
     (inv : BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val (st k) d.val)
     -- the walk's coherence at the call
-    (co : CohAtP (WalkEnv entryCsr pin.sp pin.ctx Y) Zn (Reads.ofState (st (k + n)).m) hv cm ma vn
+    (co : CohAtP Q0 Zn (Reads.ofState (st (k + n)).m) hv cm ma vn
       npin lits (ar, ms))
     (fa : Facts ar') (sia : InArena (ar', ms'))
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar'))
@@ -96,11 +98,11 @@ theorem cohAtP_bifcmp_at_step {World : Type} {W : CutWalk.SegCalls} {ci : Usize}
     (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
     (cmp : BeamcProofs.CertCheck.TermCmpSubst.CmpAt cm (Reads.ofState (st (k + n)).m) ms)
     (memOpen : ma ms'.epoch.val = some (Reads.ofState m'.m).mem) :
-    CohAtP (WalkEnv entryCsr pin.sp pin.ctx Y) Zn (Reads.ofState m'.m) hv cm ma vn npin lits
+    CohAtP Q0 Zn (Reads.ofState m'.m) hv cm ma vn npin lits
       (ar', ms') := by
   obtain ⟨⟨kc, hone, -⟩, g, hreg, hsp', hctx', ent⟩ :=
     BifCmpStep.bifcmp_step_prem I hsp0 gw hstp hk hc hop st ev k n run hfun hfs a hctx hsp inv
-  exact FrameKeptBridge.cohAtP_bifcmp_producer_row s choices stp h hstp hk co fa sia nnv nobad hone g
+  exact FrameKeptBridge.cohAtP_bifcmp_producer_row hQ0 walk s choices stp h hstp hk co fa sia nnv nobad hone g
     hrow hz hreg fits ent low al hY hnm vle hctx' hsp' hret hargs h3 hin hW hL keep swf cmp memOpen
 
 end BeamcProofs.CertCheck.BifCmpStepRow

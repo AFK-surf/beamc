@@ -313,7 +313,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
   refine ⟨s', tr, hres, er, by rw [md']; exact at_.1, pc', ?_, wfE,
     Relation.ReflTransGen.tail reach pedge, Ok.lits (q := { ps with next_dec := n, decided := dvd }) bl bla
       (Ok.dec (q := ps) rfl rfl ndec okE),
-    ⟨pk.world, pk.mailbox, pk.pid, pk.stack⟩⟩
+    ⟨pk.world, pk.mailbox, pk.pid, pk.stack, pk.handlers⟩⟩
   rw [regs']
   refine envDenote_edge envL pLE pedge ht uniq ?_ ?_ br ?_
   · intro wv hw
