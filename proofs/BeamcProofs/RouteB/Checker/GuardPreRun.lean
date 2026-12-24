@@ -45,7 +45,7 @@ open BeamcProofs.RouteB.Checker.HeapMovesRun (AtBody MoveStat here_followed)
 open BeamcProofs.RouteB.Checker.MachInv (wArena FlagState)
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroWindow (window_state)
-open BeamcProofs.RouteB.Checker.ResolverKey (Keys key_followed)
+open BeamcProofs.RouteB.Checker.ResolverKey (Admitted Keys key_followed)
 open BeamcProofs.RouteB.Checker.RunGuard (CodeStatic)
 open BeamcProofs.RouteB.Checker.RunPos (noCall_of_prop)
 open BeamcProofs.RouteB.Checker.StoreRun (StubStore opAt_of)
@@ -69,7 +69,7 @@ variable {World : Type}
 
 set_option maxHeartbeats 1000000 in
 /-- **The packed resolver's barrier reads the x registers in an arena its call only grows**
-(`E2.one_op_applyMfaPacked_barrier` with the roots' arena). -/
+(`E2.one_op_applyMfaPacked_barrier` with the roots and their arena). -/
 theorem resolver_words_grow {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
@@ -80,8 +80,12 @@ theorem resolver_words_grow {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
       ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar', sp', onPath', first', prev', sub')) :
     ∃ a1 k m f n ar1, p.ri.args.val[1]? = some a1 ∧ mach_verify.segprod.const_before mf pos a1 = ok (some k) ∧
       MfaDecode k m f n ∧ mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1) ∧ Grows ar1 ar' ∧
-      p'.steps = p.steps ∧ op = mach_verify.segprod.B_CALL_BIF := by
-  obtain ⟨a1, k, m, f, n, h1, h2, -, dec, hp, -, nt, -, -, -, hop, -⟩ :=
+      p'.steps = p.steps ∧ op = mach_verify.segprod.B_CALL_BIF ∧
+      imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] ∧ Admitted atoms m f n ∧ p'.ri = p.ri ∧
+      ∃ (r0 : U8) (rets : Slice U32) (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena), p.ri.rets.val[0]? = some r0 ∧
+        rets.val = [UScalar.cast .U32 r0] ∧ mach_verify.segprod.call_clobbers p' ar1 rets = ok (ws, ar2) ∧
+        mach_verify.segprod.call_roots p' mf ar2 pos sp = ok (roots, ar') := by
+  obtain ⟨a1, k, m, f, n, h1, h2, -, dec, hp, -, nt, -, hadm, -, hop, himm⟩ :=
     BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hf h
   unfold mach_verify.segprod.one_op at h
   dsimp only at h
@@ -146,9 +150,9 @@ theorem resolver_words_grow {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
     have e := Result.ok_injective h
     simp at e
   dsimp only at h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨r0, hr0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cr, hcr, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨rets, hrets, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ws1, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨roots1, ar3⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -157,10 +161,13 @@ theorem resolver_words_grow {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
     opt_verify.seg.StepKind.Barrier.injEq, and_assoc] at e
-  obtain ⟨-, -, eargs, -, -, -, ear, -⟩ := e
-  subst eargs ear
+  obtain ⟨-, -, eargs, ero, ews, -, ear, -⟩ := e
+  subst eargs ero ews ear
   exact ⟨_, k, _, _, _, ar1, h1, h2, dec, hx,
-    (call_clobbers_grows hws).trans (call_roots_grows hroots), by rw [hp], hop⟩
+    (call_clobbers_grows hws).trans (call_roots_grows hroots), by rw [hp], hop, himm, hadm, by rw [hp],
+    r0, rets, ar2, BeamcProofs.RouteB.E2.vidx_some hr0,
+    (by rw [← BeamcProofs.RouteB.E2.lift_eq hrets, ← BeamcProofs.RouteB.E2.lift_eq hcr]; rfl),
+    by rw [hp]; exact hws, by rw [hp]; exact hroots⟩
 
 section Producer
 variable {W : SegCalls} {ci : Usize} {steps : List SymStep} {j : Nat} {c : Call W.mf W.sigs W.atoms} {a : SymStep}
@@ -214,25 +221,32 @@ theorem direct_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne 
     ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g, hk, him, g, ar2, by rw [← hw]; exact hcc, hcr⟩
 
 /-- **The first step of a packed resolver's call**, tail or not: the key it read, and its barrier on the first x
-registers. -/
+registers; the locations it writes and roots, `q` the producer after the check of the call's shape. -/
 theorem resolver_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : NoErr (W.C ci))
     (hc : W.C ci j = some c) {f k0 : U32} (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f)
     (hop : c.op = .CallFunc f k0) (ha : steps[j]? = some a) (tl : TailRes W c → j = c.pB.steps.val.length) :
     ∃ a1 k m fn n imm xs roots ar1, c.pB.ri.args.val[1]? = some a1 ∧
       mach_verify.segprod.const_before W.mf c.pos a1 = ok (some k) ∧ MfaDecode k m fn n ∧
       mach_verify.segprod.xreg_words c.arB n = ok (.Ok xs, ar1) ∧ Grows ar1 W.arF ∧
-      a.kind = .Barrier mach_verify.segprod.B_CALL_BIF imm xs roots := by
+      a.kind = .Barrier mach_verify.segprod.B_CALL_BIF imm xs roots ∧
+      imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 fn] ∧ Admitted W.atoms m fn n ∧
+      ∃ (q : mach_verify.segprod.Prod) (r0 : U8) (rets : Slice U32) (ar2 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena),
+        q.ri = c.pB.ri ∧ c.pB.ri.rets.val[0]? = some r0 ∧ rets.val = [UScalar.cast .U32 r0] ∧
+        mach_verify.segprod.call_clobbers q ar1 rets = ok (a.writes, ar2) ∧
+        mach_verify.segprod.call_roots q W.mf ar2 c.pos c.sp = ok (roots, ar3) ∧ Grows ar3 W.arF := by
   have e := c.eq
   rcases EventTgt.rt_answer hc ne (.inr (.inr ⟨f, k0, hop⟩)) with ⟨kind, ws, hr⟩ | ⟨hr, -⟩
   · rw [hr, hop] at e
     obtain ⟨op, imm, xs, roots, rfl⟩ := callFunc_bar e kind ws rfl
-    obtain ⟨a1, k, m, fn, n, ar1, h1, h2, h3, h4, h5, h6, rfl⟩ := resolver_words_grow hf e
-    obtain ⟨hk, g, -⟩ := kind_of_step I hc ha hr h6
-    exact ⟨a1, k, m, fn, n, imm, xs, roots, ar1, h1, h2, h3, h4, h5.trans g, hk⟩
+    obtain ⟨a1, k, m, fn, n, ar1, h1, h2, h3, h4, h5, h6, rfl, him, hadm, hri, r0, rets, ar2, hr0, hrets, hcc, hcr⟩ :=
+      resolver_words_grow hf e
+    obtain ⟨hk, g, hw⟩ := kind_of_step I hc ha hr h6
+    exact ⟨a1, k, m, fn, n, imm, xs, roots, ar1, h1, h2, h3, h4, h5.trans g, hk, him, hadm, c.pA, r0, rets, ar2,
+      c.arA, hri, hr0, hrets, by rw [← hw]; exact hcc, hcr, g⟩
   · have hj := tl (EventTgt.tailRes_of hr hf hop)
     rw [hr, hop] at e
-    obtain ⟨a1, k, m, fn, n, h1, h2, -, h3, -, -, -, -, -, xs, imm, roots, ws, _, _, _, _, _, _, _, _, ar1, ar2, ar3,
-      ar4, hx, -, -, hcc, hcr, hfw, -, hi, -, -, -, -, -, s0, -⟩ :=
+    obtain ⟨a1, k, m, fn, n, h1, h2, -, h3, -, hadm, -, -, -, xs, imm, roots, ws, _, _, r8, _, _, _, _, _, ar1, ar2,
+      ar3, ar4, hx, him, hr8, hcc, hcr, hfw, -, hi, -, -, -, -, -, s0, -⟩ :=
       BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail hf e
     obtain ⟨c1, hc1, o, -⟩ := I.get _ a ha
     rw [hc] at hc1
@@ -242,10 +256,13 @@ theorem resolver_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
     | inCall lo hb same pre =>
       rw [hj, s0] at hb
       cases hb
+      have hw : ws = a.writes := same.2.1
+      have g3 : Grows ar3 W.arF := ((frame_exit_writes_grows hfw).trans (intern_grows' hi)).trans pre
       exact ⟨a1, k, m, fn, n, imm, xs, roots, ar1, h1, h2, h3, hx,
-        ((((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans (frame_exit_writes_grows hfw)).trans
-          (intern_grows' hi)).trans pre,
-        kind_of_skel same.1 (fun _ _ _ h => by cases h)⟩
+        ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g3,
+        kind_of_skel same.1 (fun _ _ _ h => by cases h), him, hadm,
+        { c.pB with resolved := some (m, fn, n), resolver_pos := c.pos }, r8, _, ar2, ar3, rfl, hr8, rfl,
+        by rw [← hw]; exact hcc, hcr, g3⟩
 
 end Producer
 
@@ -504,7 +521,7 @@ theorem resolver_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
       MfaDecode k m fn n ∧
       ∃ vs, ArgsRepr (heapView P.arch P.prog s) ((List.range n.val).map (fun i => xWord mabi s i)) vs := by
   obtain ⟨ci, c, j, steps, a, pin, hg, I, ne, hc, ha, hcop, hp, tl, hctx, -, -, vals⟩ := call_here F S arch h hop
-  obtain ⟨a1, k, m, fn, n, imm, xs, ro, ar1, h1, h2, h3, hx, gr, hk⟩ := resolver_step I ne hc hf hcop ha tl
+  obtain ⟨a1, k, m, fn, n, imm, xs, ro, ar1, h1, h2, h3, hx, gr, hk, -⟩ := resolver_step I ne hc hf hcop ha tl
   refine ⟨c, a1, k, m, fn, n, hg, hcop, hp, S.args ci j c hc, h1, h2, h3, ?_⟩
   rw [← (BeamcProofs.CertCheck.SegprodSound.xreg_words_writes hx).1]
   refine vals hk fun hres nn fa pre => ?_
@@ -558,7 +575,7 @@ variable {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World} {σ0 : 
 /-- **On every run from the boot state argument 1 at a thunk's call is the constant the producer read before it**: the
 run as its states `σ` and events `ev`. -/
 theorem arg1_run {f0 : Nat} {σ : Nat → MachEv.State World} {ev : Nat → Trace} {n g : Nat}
-    (steps : ∀ q, q < n → MachEv.MachEvStep P.arch mabi P.prog P.tbl P.runtime (σ q) (ev q) (σ (q + 1)))
+    (steps : ∀ q, q < n → MachEvStep P.arch mabi P.prog P.tbl P.runtime (σ q) (ev q) (σ (q + 1)))
     (init : MachEv.Init P.arch mabi P.prog f0 (σ 0)) (run : (σ n).outcome = .running) (hg : (σ n).func = g)
     (code : P.prog.funcs[g]? = some (P.W g).mf.ops.val) {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
     (hp : (σ n).m.pc = c.pos.val) {f x : U32} (hcop : c.op = .CallFunc f x)

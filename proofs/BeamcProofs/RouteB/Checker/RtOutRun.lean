@@ -251,9 +251,9 @@ theorem direct_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
     have h := BeamcProofs.CertCheck.SegprodGcInline.roots_ok_noNone
       (step_tree_roots (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps (G.chk ci hs) _ a ha).2 hk)
     rwa [deref_val] at h
-  refine ⟨a, imm0, xs, ro, σ1, tr1, m, fn, nr, vs, ha, ⟨hk, ⟨_, ar1, arc, hcc, hcr⟩, gA, noNone,
-    UScalar.cast .U32 cl.pB.ri.cret, ?_, BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc⟩, run, stop, md,
-    safe, bifRow, resTy (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, ?_, repr⟩
+  refine ⟨a, imm0, xs, ro, σ1, tr1, m, fn, nr, vs, ha, ⟨hk, ⟨cl.pB, _, ar1, arc, cl.arA, rfl, hcc, hcr, gA⟩,
+    noNone, UScalar.cast .U32 cl.pB.ri.cret, ?_, BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc⟩, run, stop,
+    md, safe, bifRow, resTy (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, ?_, repr⟩
   · refine (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).trans ?_
     rw [(I.lp _ _ H.call).2.ri]
     exact S.prod.cret g
@@ -277,7 +277,7 @@ theorem held_here (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
   obtain ⟨Zn, vn, npin, coh, -, -, -, ⟨pf, al⟩, -⟩ := id H.body
   have ba := (stop_coh (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) H.iter H.facts H.noNew
     coh).1
-  obtain ⟨cret, hcr, onlyR⟩ := BS.only
+  obtain ⟨cret, hcr, onlyR⟩ := BS.onlyRets
   obtain ⟨hst, -⟩ := barrier_at H.iter
   rw [hseen]
   refine BeamcProofs.CertCheck.CallRet.call_held R0 CutStepGlue.gcGrows H.path.2.2.1 H.tgt H.hpc hs (F.fwd ci hs) H.iter
@@ -540,7 +540,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       exact ⟨T, fun bar hbar => held_here R0 S hg H hcop np ha BS T.1.pc hbar⟩
     -- the homes
     have homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k.1) r = eC r := by
-      obtain ⟨_, _, _, -, hcr⟩ := BS.clob
+      obtain ⟨_, _, _, _, _, -, -, hcr, -⟩ := BS.clob
       have fr := BeamcProofs.CertCheck.OpenTgt.framed_of_roots hcr BS.noNone
         fun h => S.ret.fc.noSave0 g (by rw [frame, h]; rfl)
       rw [x86] at fr
