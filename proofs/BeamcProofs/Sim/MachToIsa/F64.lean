@@ -36,6 +36,39 @@ def trunc (bits : BitVec 64) : Int :=
   let magnitude := if e < 1075 then m / 2 ^ (1075 - e) else m * 2 ^ (e - 1075)
   if bits.msb then -(magnitude : Int) else (magnitude : Int)
 
+/-- `bits` as the fraction `scaled / 2 ^ scaleBits`, sign included: the exact value of a finite normal double.
+A subnormal is halved (its scale is `2 ^ 1074`), which keeps its sign and leaves it strictly between -1/2 and
+1/2, so `floor`, `ceil` and `round` do not see the difference. -/
+def scaleBits (bits : BitVec 64) : Nat := 1075 - exponent bits
+
+def scaled (bits : BitVec 64) : Int :=
+  let e := exponent bits
+  let m := if e = 0 then fraction bits else 2 ^ 52 + fraction bits
+  let m := if e < 1075 then m else m * 2 ^ (e - 1075)
+  if bits.msb then -(m : Int) else (m : Int)
+
+/-- The greatest integer not above a finite double, computed exactly. -/
+def floor (bits : BitVec 64) : Int := (scaled bits).fdiv (2 ^ scaleBits bits)
+
+/-- The least integer not below a finite double, computed exactly. -/
+def ceil (bits : BitVec 64) : Int := -((-scaled bits).fdiv (2 ^ scaleBits bits))
+
+/-- The integer nearest to a finite double, a half away from zero (C `round`), computed exactly. -/
+def round (bits : BitVec 64) : Int :=
+  let magnitude := (2 * (scaled bits).natAbs + 2 ^ scaleBits bits) / 2 ^ (scaleBits bits + 1)
+  if bits.msb then -(magnitude : Int) else (magnitude : Int)
+
+/-- 2.5, -2.5, 0.49999999999999994, -0.0, the least positive double and its negation, 2^53. -/
+theorem rounding_examples :
+    (floor 0x4004000000000000, ceil 0x4004000000000000, round 0x4004000000000000) = (2, 3, 3) ∧
+    (floor 0xC004000000000000, ceil 0xC004000000000000, round 0xC004000000000000) = (-3, -2, -3) ∧
+    (floor 0x3FDFFFFFFFFFFFFF, ceil 0x3FDFFFFFFFFFFFFF, round 0x3FDFFFFFFFFFFFFF) = (0, 1, 0) ∧
+    (floor 0x8000000000000000, ceil 0x8000000000000000, round 0x8000000000000000) = (0, 0, 0) ∧
+    (floor 1, ceil 1, round 1) = (0, 1, 0) ∧
+    (floor 0x8000000000000001, ceil 0x8000000000000001, round 0x8000000000000001) = (-1, 0, 0) ∧
+    (floor 0x4340000000000000, ceil 0x4340000000000000, round 0x4340000000000000) =
+      (2 ^ 53, 2 ^ 53, 2 ^ 53) := by decide +kernel
+
 def truncInRange (bits : BitVec 64) : Prop :=
   finite bits ∧ -(2 ^ 63 : Int) ≤ trunc bits ∧ trunc bits < (2 ^ 63 : Int)
 

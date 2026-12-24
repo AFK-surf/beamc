@@ -136,6 +136,7 @@ theorem native_load_nif_event {I : LTS} {abi : EventABI I.St World} {runtime : R
     simp [BifRequest.at]
   have notPure : pureOutcome runtime.atomNames runtime.atoms.erlang runtime.atoms.loadNif [path, info] = none :=
     pureOutcome_eq_none (pureBif_load_nif named) (pureArith_load_nif named)
+      (pureTyped_load_nif named)
   dsimp only
   refine EventEdge.bif atPC ?_ resume
   simp only [Runtime.bifStep, notPure, request]
