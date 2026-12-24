@@ -51,7 +51,7 @@ theorem boot_of_machBoot {P : WProg W} {i : MachEvInst} {st : Stages} {call : Op
     (ret : (P.X s0.func).f.ret_types.val = [.Term]) :
     Boot P i.abi cert s0 (State.initial point process call.args) := by
   obtain ⟨f, fc, init, hfc, ok, rfl⟩ := wired
-  refine ⟨⟨f, fc, process, call.args, ?_, hfc, ?_, rfl, safe⟩, ?_, ret, ?_⟩
+  refine ⟨⟨f, fc, process, call.args, ?_, hfc, ?_, rfl, safe⟩, ?_, ?_⟩
   · rw [arch, prog]
     exact init
   · rw [arch, prog]

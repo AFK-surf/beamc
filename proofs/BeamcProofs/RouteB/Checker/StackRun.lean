@@ -7,7 +7,9 @@ import BeamcProofs.CertCheck.WorldAhead
 
 `StackR` is `CalleeRun.StackK` at a state that runs with no pending exit, the machine some signal fetches ahead of
 the source (`WorldAhead.Ahead`, CUT-WORLD-AHEAD: it reads no frame, so a pop needs nothing for it), the running
-function returning what its caller expects (`CutWhole.RetChain`). It is what `wholeChecked`'s
+function returning what its caller expects (`CutWhole.RetChain`), the source with no handler in any frame
+(`CutUnwindEntry.NoHandlers`: the source walk refuses a call with one, so a raise ends the
+run). It is what `wholeChecked`'s
 `Stack` is to be: a related state then never ends other than at an exit
 (`endsAtRunning_stackR`, `CutWhole.EndsAtRunningW`).
 -/
@@ -20,7 +22,7 @@ open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CalleeRun
 open BeamcProofs.RouteB.Checker.Callee (AtCall)
 open BeamcProofs.RouteB.Checker.MacroEnds
-open BeamcProofs.RouteB.Checker.CutUnwindEntry (RowKeepsNoExit)
+open BeamcProofs.RouteB.Checker.CutUnwindEntry (NoHandlers RowKeepsNoExit)
 
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} {row : MachEv.AbiRow}
 
@@ -30,7 +32,8 @@ def StackR (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv
     (σs : State World) (σt : MachEv.State World) : Prop :=
   (σt.outcome = .running ∧ σt.proc.pendingExit = none) ∧
     StackK P mabi R row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) ks σs σt ∧
-    BeamcProofs.CertCheck.WorldAhead.Ahead P.runtime P.arch P.prog σs σt ∧ RetChain P ks σt.func
+    BeamcProofs.CertCheck.WorldAhead.Ahead P.runtime P.arch P.prog σs σt ∧ RetChain P ks σt.func ∧
+    NoHandlers σs
 
 /-- A step into a running state carries `StackR` with `StackK`, the relation of the worlds and `RetChain`. -/
 theorem StackR.step (keep : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
@@ -39,9 +42,10 @@ theorem StackR.step (keep : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
     (h : StackR P mabi R row ks σs σt)
     (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime σt tr σt') (run : σt'.outcome = .running)
     (k : StackK P mabi R row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) ks' σs' σt')
-    (a : BeamcProofs.CertCheck.WorldAhead.Ahead P.runtime P.arch P.prog σs' σt') (rc : RetChain P ks' σt'.func) :
+    (a : BeamcProofs.CertCheck.WorldAhead.Ahead P.runtime P.arch P.prog σs' σt') (rc : RetChain P ks' σt'.func)
+    (nh : NoHandlers σs') :
     StackR P mabi R row ks' σs' σt' :=
-  ⟨⟨run, noPending_step keep noPeek e h.1.2⟩, k, a, rc⟩
+  ⟨⟨run, noPending_step keep noPeek e h.1.2⟩, k, a, rc, nh⟩
 
 /-- **`EndsAtRunningW` at the stack relation**: no related state other than an exit ends. -/
 theorem endsAtRunning_stackR

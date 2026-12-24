@@ -61,7 +61,7 @@ theorem cutOff_framed {X : CutCtx World} {W : SegCalls} {c : Nat} {l : U32 × U3
   rw [if_neg h]
   cases hf : W.p0.frame with
   | none =>
-    have e := hfr.2 (by simp [core.option.Option.is_some, hf])
+    have e := hfr.2.1 (by simp [core.option.Option.is_some, hf])
     simp [core.option.Option.is_none, e]
   | some x =>
     have e := hfr.1 (by simp [core.option.Option.is_some, hf])

@@ -459,7 +459,8 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
     rcases Nat.lt_or_eq_of_le h1 with h | rfl
     · exact (mid m h (by omega)).noUnwind
     · rintro (⟨_, h, -⟩ | ⟨_, _, _, h, -⟩) <;> (rw [hop] at h; cases h)
-  rintro (⟨hc, -⟩ | ⟨i0, sb, hi, hat, -, nobk⟩ | ⟨i0, rs0, hi⟩ | (⟨i0, hi, hu, hall⟩ | ⟨i0, hi, hi2, rs0, z⟩) | ⟨i0, rfl, hi⟩)
+  rintro (⟨hc, -⟩ | ⟨i0, sb, hi, hat, -, nobk⟩ | ⟨i0, rs0, hi⟩ | (⟨i0, hi, hu, hall⟩ |
+      ⟨i0, hi, hi2, rs0, z⟩) | ⟨i0, rfl, hi⟩)
   · exact cut hc
   · rcases Nat.lt_or_ge i0 k with h | h
     · exact R.stub ⟨i0, sb, h, hat, fun m a b => nobk m a (by omega)⟩
@@ -508,6 +509,50 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
         rw [hop] at h1
         cases h1
         simp [EndOp] at h2
+
+/-- **The walk stays in a tail call's resolver**: its `Barrier` is the call's own step and the walk goes on at its
+`Float`. -/
+theorem tail_stays {g : Nat} (T : TableOf P g) {ci : Usize} {y y' : WState} (hs : ci.val < (P.X g).segs.val.length)
+    {a : SymStep}
+    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (S : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y y' a c)
+    (hT : TailRes (P.W g) c) :
+    (P.W g).C ci y'.2.2.1.step.val = some c ∧ y.2.2.1.step.val = c.pB.steps.val.length ∧
+      y'.2.2.1.step.val = c.pB.steps.val.length + 1 := by
+  have hr := hT.1
+  have I := T.inv ci hs
+  -- the event's step is the call's `Barrier`
+  obtain ⟨-, -, -, b, hb, h⟩ := tail_steps I S.call (tailCall_of_tailRes hT)
+  rw [S.at_] at hb
+  cases hb
+  have atB : y.2.2.1.step.val = c.pB.steps.val.length := by
+    have hp := S.plain
+    rcases h with ⟨h, -⟩ | ⟨-, h⟩ | ⟨-, h⟩
+    · exact h
+    · rw [h] at hp
+      exact hp.elim
+    · rw [h] at hp
+      exact hp.elim
+  -- the walk stays in the call
+  have hne : y'.2.2.1.step ≠ opt_verify.seg.NONE := by
+    intro e
+    have h1 := S.lt
+    have h2 := I.cap
+    rw [e] at h1
+    omega
+  have atF : y'.2.2.1.step.val = c.pB.steps.val.length + 1 := by
+    have hc0 := S.call
+    have ha0 := S.at_
+    rw [atB] at hc0 ha0
+    rw [S.next]
+    exact tail_next I hc0 (tailCall_of_tailRes hT) ha0 (by rw [← S.next]; exact hne)
+  obtain ⟨c', hc', hfo, -⟩ := event_follows I ⟨a, S.at_, S.next⟩ hne S.call
+  obtain rfl : c = c' := by
+    rcases hfo with h | ⟨x, hx, -⟩
+    · exact h
+    · unfold Call.exit at hx
+      rw [hr] at hx
+      cases hx
+  exact ⟨hc', atB, atF⟩
 
 section Run
 variable {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0) (hP : ProducerOf P)
@@ -570,6 +615,10 @@ structure AtCheck (P : WProg World) (g : Nat) (st : Nat → MachEv.State World) 
   pc3 : (st (i + 3)).m.pc = q + 3
   regs3 : (st (i + 3)).m.regs = (st (i + 1)).m.regs
   entered3 : (st (i + 3)).entered = (st (i + 1)).entered
+  /-- The resolver is the call the producer read. -/
+  here : st i = movePc (st k) q
+  /-- The op before the check's end is its `Jcc`. -/
+  jcc : ∀ r imm, opOf P (st (i + 2)) ≠ some (.CmpRI r imm)
 
 /-- **The run at a resolver's call**, one of a tail call or not (`shape`). `ret`: the resolver returned (else
 RAISE-RESOLVER). -/
@@ -584,7 +633,7 @@ theorem at_check (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok
     (o1 : (P.W g).mf.ops.val[c.pos.val + 1]? = some (.CmpRI (P.W g).p0.ri.cret 0#i32))
     (o2 : (P.W g).mf.ops.val[c.pos.val + 2]? = some (.Jcc .Eq l))
     (pb : mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l = ok true)
-    (ret : ∀ i, k ≤ i → i < k' → (τ.st i).m.pc = c.pos.val → AtResolver P (τ.st i) →
+    (ret : ∀ i, k ≤ i → i < k' → τ.st i = movePc (τ.st k) c.pos.val → AtResolver P (τ.st i) →
       (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0) :
     ∃ i, AtCheck P g τ.st k i k' c.sp c.pos.val := by
   have at_ : ∀ j, P.prog.opAt g j = (P.W g).mf.ops.val[j]? := by
@@ -605,7 +654,7 @@ theorem at_check (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok
     have h : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.CallFunc f n) := hopi
     simp [MachEv.AbiTable.calleeAt, h, thunk _ htt]
   have atR : AtResolver P (τ.st i) := ⟨hcal, c.pos, hpi, by rw [hfi]; exact shape⟩
-  have ne := ret i hki hik hpi atR
+  have ne := ret i hki hik hsi atR
   have rs : Resolved P τ.st i := ⟨atR, ne⟩
   have b1 := to_cmp hP T Sh hg (hin.le hik) hsi hcal c.sp
   have f1 : (τ.st (i + 1)).func = g := b1.func.trans hf
@@ -621,7 +670,8 @@ theorem at_check (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok
   have g1 : i + 1 < k' := by
     rcases Nat.lt_or_eq_of_le (show i + 1 ≤ k' from hik) with h | h
     · exact h
-    · refine absurd (show B P τ.st (i + 1) from h ▸ hB) (notB_inside R hki (Nat.lt_succ_self i) (by omega) out pass rs (ntail (by omega)) hopi
+    · refine absurd (show B P τ.st (i + 1) from h ▸ hB) (notB_inside R hki (Nat.lt_succ_self i) (by omega) out pass rs
+        (ntail (by omega)) hopi
         (fun m h1 h2 => ?_) (m1.noCut CL f1 T.code (by rw [p1]; omega)))
       obtain rfl : m = i + 1 := by omega
       exact m1
@@ -636,33 +686,34 @@ theorem at_check (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok
       · exact m1
       · exact m2 in2
   obtain ⟨f3, p3, r3, n3⟩ := s3 (hin.le g2)
-  refine ⟨i, hki, g2, out, pass, rs, ⟨f, n, hopi⟩, ⟨hpi, hfi⟩, b1, fun m h1 h2 => ?_, f3, p3, r3, n3⟩
-  rcases (show m = i + 1 ∨ m = i + 2 by omega) with rfl | rfl
-  · exact m1
-  · exact m2 in2
+  refine ⟨i, hki, g2, out, pass, rs, ⟨f, n, hopi⟩, ⟨hpi, hfi⟩, b1, fun m h1 h2 => ?_, f3, p3, r3, n3, hsi,
+    fun r im h => ?_⟩
+  · rcases (show m = i + 1 ∨ m = i + 2 by omega) with rfl | rfl
+    · exact m1
+    · exact m2 in2
+  · obtain ⟨f2, p2, -⟩ := s2 in2
+    cases h.symm.trans ((opm f2 p2).trans o2)
 
-/-- **The macro step at a resolver's call that is no tail call** is the four ops: the machine is back at the op after
-the `CallInd`. -/
-theorem next_resolver (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hrc : P.arch.retReg ≠ P.arch.ctxReg)
-    (hrh : P.arch.retReg ∉ P.arch.havoc) {len : Nat} (RO : ResolverOk P τ.st len) (CL : CutLabels P g) {k k' : Nat}
-    (hlt : k < k') (hlen : k' ≤ len) (hin : InLen τ.len k') (hB : B P τ.st k')
-    (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j)
+/-- **The macro step at a resolver's call that is no tail call** is the four ops: the resolver, its compare, its untaken
+`Jcc` and its `CallInd`. -/
+theorem span_resolver (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
+      P.tbl.thunkOf f.val = some .applyMfaPacked) (CL : CutLabels P g) {k k' : Nat}
+    (hlt : k < k') (hin : InLen τ.len k') (hB : B P τ.st k') (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j)
     (R : BranchRun P τ.st k) (hf : (τ.st k).func = g) {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64}
     (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry) {f n : U32}
     (htt : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f) (hop : c.op = .CallFunc f n)
     (hres : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf c.pos = ok true)
-    (ret : ∀ i, k ≤ i → i < k' → (τ.st i).m.pc = c.pos.val → AtResolver P (τ.st i) →
+    (ret : ∀ i, k ≤ i → i < k' → τ.st i = movePc (τ.st k) c.pos.val → AtResolver P (τ.st i) →
       (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0) :
-    BackAtPc (P.X g) (τ.st k) (τ.st k') c.sp (c.pos.val + 4) := by
+    ∃ i, AtCheck P g τ.st k i k' c.sp c.pos.val ∧ k' = i + 4 := by
   have at_ : ∀ j, P.prog.opAt g j = (P.W g).mf.ops.val[j]? := by
     intro j
     simp [MachEv.Prog.opAt, T.code]
   obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops hres
-  obtain ⟨i, K⟩ := at_check h0 hz hP T Sh hg RO.thunk CL hlt hin hB R hf a htt hop (.inl hres) o1 o2
+  obtain ⟨i, K⟩ := at_check h0 hz hP T Sh hg thunk CL hlt hin hB R hf a htt hop (.inl hres) o1 o2
     (resolver_prop hres o2) ret
-  obtain ⟨hki, hi3, out, pass, rs, ⟨f0, n0, hopi⟩, ⟨hpi, hfi⟩, b1, mid, f3, p3, -, -⟩ := K
-  have f1 : (τ.st (i + 1)).func = g := b1.func.trans hf
-  have p1 := b1.pc
+  refine ⟨i, K, ?_⟩
+  obtain ⟨hki, hi3, out, pass, rs, ⟨f0, n0, hopi⟩, ⟨hpi, hfi⟩, b1, mid, f3, p3, -, -, -, -⟩ := K
   have nt : ¬ AtTailResolver P (τ.st i) := by
     rintro ⟨q, hq, ht⟩
     obtain rfl : c.pos = q := UScalar.eq_of_val_eq (hpi.symm.trans hq)
@@ -682,10 +733,32 @@ theorem next_resolver (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hrc : P.arch.retRe
       rcases Nat.lt_or_eq_of_le h2 with h2 | rfl
       · exact mid m h1 h2
       · exact m3
-  obtain rfl : k' = i + 4 := by
-    rcases Nat.lt_or_eq_of_le (show i + 4 ≤ k' from g3) with h | h
-    · exact absurd (.inr (.inr (.inl ⟨i, rs, .inl rfl⟩))) (nB (i + 4) (by omega) h)
-    · exact h.symm
+  rcases Nat.lt_or_eq_of_le (show i + 4 ≤ k' from g3) with h | h
+  · exact absurd (.inr (.inr (.inl ⟨i, rs, .inl rfl⟩))) (nB (i + 4) (by omega) h)
+  · exact h.symm
+
+/-- **The macro step at a resolver's call that is no tail call** is the four ops: the machine is back at the op after
+the `CallInd`. -/
+theorem next_resolver (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hrc : P.arch.retReg ≠ P.arch.ctxReg)
+    (hrh : P.arch.retReg ∉ P.arch.havoc) {len : Nat} (RO : ResolverOk P τ.st len) (CL : CutLabels P g) {k k' : Nat}
+    (hlt : k < k') (hlen : k' ≤ len) (hin : InLen τ.len k') (hB : B P τ.st k')
+    (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j)
+    (R : BranchRun P τ.st k) (hf : (τ.st k).func = g) {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64}
+    (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry) {f n : U32}
+    (htt : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f) (hop : c.op = .CallFunc f n)
+    (hres : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf c.pos = ok true)
+    (ret : ∀ i, k ≤ i → i < k' → τ.st i = movePc (τ.st k) c.pos.val → AtResolver P (τ.st i) →
+      (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0) :
+    BackAtPc (P.X g) (τ.st k) (τ.st k') c.sp (c.pos.val + 4) := by
+  have at_ : ∀ j, P.prog.opAt g j = (P.W g).mf.ops.val[j]? := by
+    intro j
+    simp [MachEv.Prog.opAt, T.code]
+  obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops hres
+  obtain ⟨i, K, rfl⟩ := span_resolver h0 hz hP T Sh hg RO.thunk CL hlt hin hB nB R hf a htt hop hres ret
+  have rs := K.res
+  have b1 := K.back
+  have f1 : (τ.st (i + 1)).func = g := b1.func.trans hf
+  have p1 := b1.pc
   have hx := RO.xret i (by omega) rs
   have hxne : P.prog.xret ≠ 0 := by
     rw [← hx]
@@ -720,7 +793,7 @@ theorem tgtPc_resolver (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hrc : P.arch.retR
     (htt : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f) (hop : c.op = .CallFunc f n) {op : U32}
     {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
     {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step (.Barrier op imm args roots) ws))
-    (ret : ∀ i, k ≤ i → i < k' → (τ.st i).m.pc = c.pos.val → AtResolver P (τ.st i) →
+    (ret : ∀ i, k ≤ i → i < k' → τ.st i = movePc (τ.st k) c.pos.val → AtResolver P (τ.st i) →
       (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0) : TgtPc (P.X g) (P.W g) pin ci (τ.st k') y' := by
   have hf : (τ.st k).func = g := ht.1.trans (Sh g hg).2.2.2.2.2
   have I := T.inv ci hs
@@ -750,6 +823,28 @@ theorem tgtPc_resolver (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hrc : P.arch.retR
     exact ⟨c.pos.val + 4, next_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hf ab htt hop hres ret,
       absorb_resolver htt hat hres I hc' a'⟩
 
+/-- **The macro step at a tail call's resolver** is the three ops up to its `FrameExit`. -/
+theorem span_tail (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
+      P.tbl.thunkOf f.val = some .applyMfaPacked) (CL : CutLabels P g) {k k' : Nat}
+    (hlt : k < k') (hin : InLen τ.len k') (hB : B P τ.st k') (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j)
+    (R : BranchRun P τ.st k) (hf : (τ.st k).func = g) {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64}
+    (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry) {f n : U32}
+    (htt : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f) (hop : c.op = .CallFunc f n)
+    (htl : mach_verify.segprod.tail_mfa_at (P.W g).p0 (P.W g).mf c.pos = ok true)
+    (ret : ∀ i, k ≤ i → i < k' → τ.st i = movePc (τ.st k) c.pos.val → AtResolver P (τ.st i) →
+      (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0) :
+    ∃ i, AtCheck P g τ.st k i k' c.sp c.pos.val ∧ k' = i + 3 := by
+  obtain ⟨l, n1, o1, o2, -⟩ := tail_ops htl
+  obtain ⟨i, K⟩ := at_check h0 hz hP T Sh hg thunk CL hlt hin hB R hf a htt hop (.inr htl) o1 o2
+    (tail_prop htl o2) ret
+  refine ⟨i, K, ?_⟩
+  rcases Nat.lt_or_eq_of_le K.hi with h | h
+  · have hki := K.lo
+    refine absurd (.inr (.inr (.inl ⟨i, K.res, .inr ⟨rfl, c.pos, K.pos.1, ?_⟩⟩))) (nB (i + 3) (by omega) h)
+    rw [K.pos.2]
+    exact htl
+  · exact h.symm
+
 /-- **The macro step at a tail call's resolver** ends at the `FrameExit`. -/
 theorem next_tailResolver (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
       P.tbl.thunkOf f.val = some .applyMfaPacked) (CL : CutLabels P g) {k k' : Nat}
@@ -758,20 +853,11 @@ theorem next_tailResolver (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PA
     (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry) {f n : U32}
     (htt : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f) (hop : c.op = .CallFunc f n)
     (htl : mach_verify.segprod.tail_mfa_at (P.W g).p0 (P.W g).mf c.pos = ok true)
-    (ret : ∀ i, k ≤ i → i < k' → (τ.st i).m.pc = c.pos.val → AtResolver P (τ.st i) →
+    (ret : ∀ i, k ≤ i → i < k' → τ.st i = movePc (τ.st k) c.pos.val → AtResolver P (τ.st i) →
       (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0) :
     BackAtPc (P.X g) (τ.st k) (τ.st k') c.sp (c.pos.val + 3) := by
-  obtain ⟨l, n1, o1, o2, -⟩ := tail_ops htl
-  obtain ⟨i, K⟩ := at_check h0 hz hP T Sh hg thunk CL hlt hin hB R hf a htt hop (.inr htl) o1 o2
-    (tail_prop htl o2) ret
+  obtain ⟨i, K, rfl⟩ := span_tail h0 hz hP T Sh hg thunk CL hlt hin hB nB R hf a htt hop htl ret
   have f1 : (τ.st (i + 1)).func = g := K.back.func.trans hf
-  obtain rfl : k' = i + 3 := by
-    rcases Nat.lt_or_eq_of_le K.hi with h | h
-    · have hki := K.lo
-      refine absurd (.inr (.inr (.inl ⟨i, K.res, .inr ⟨rfl, c.pos, K.pos.1, ?_⟩⟩))) (nB (i + 3) (by omega) h)
-      rw [K.pos.2]
-      exact htl
-    · exact h.symm
   exact K.back.trans ⟨K.func3.trans f1.symm, K.pc3, by rw [K.regs3], by rw [K.regs3],
     fun e => K.entered3.trans e, fun _ e => .inl (K.entered3.trans e)⟩
 
@@ -785,44 +871,13 @@ theorem tgtPc_tailResolver (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_P
     (S : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y y' a c)
     (spR : c.pB.ri.sp.val = (P.X g).arch.spReg) (ctxR : c.pB.ri.ctx.val = (P.X g).arch.ctxReg)
     (hT : TailRes (P.W g) c)
-    (ret : ∀ i, k ≤ i → i < k' → (τ.st i).m.pc = c.pos.val → AtResolver P (τ.st i) →
+    (ret : ∀ i, k ≤ i → i < k' → τ.st i = movePc (τ.st k) c.pos.val → AtResolver P (τ.st i) →
       (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0) : TgtPc (P.X g) (P.W g) pin ci (τ.st k') y' := by
   have hf : (τ.st k).func = g := ht.1.trans (Sh g hg).2.2.2.2.2
   have I := T.inv ci hs
   have ok' := I.ok _ _ S.call
   obtain ⟨hr, f, n, _, _, htt, hop, -⟩ := id hT
-  -- the event's step is the call's `Barrier`
-  obtain ⟨-, -, -, b, hb, h⟩ := tail_steps I S.call (tailCall_of_tailRes hT)
-  rw [S.at_] at hb
-  cases hb
-  have atB : y.2.2.1.step.val = c.pB.steps.val.length := by
-    have hp := S.plain
-    rcases h with ⟨h, -⟩ | ⟨-, h⟩ | ⟨-, h⟩
-    · exact h
-    · rw [h] at hp
-      exact hp.elim
-    · rw [h] at hp
-      exact hp.elim
-  -- the walk stays in the call
-  have hne : y'.2.2.1.step ≠ opt_verify.seg.NONE := by
-    intro e
-    have h1 := S.lt
-    have h2 := I.cap
-    rw [e] at h1
-    omega
-  have atF : y'.2.2.1.step.val = c.pB.steps.val.length + 1 := by
-    have hc0 := S.call
-    have ha0 := S.at_
-    rw [atB] at hc0 ha0
-    rw [S.next]
-    exact tail_next I hc0 (tailCall_of_tailRes hT) ha0 (by rw [← S.next]; exact hne)
-  obtain ⟨c', hc', hfo, -⟩ := event_follows I ⟨a, S.at_, S.next⟩ hne S.call
-  obtain rfl : c = c' := by
-    rcases hfo with h | ⟨x, hx, -⟩
-    · exact h
-    · unfold Call.exit at hx
-      rw [hr] at hx
-      cases hx
+  obtain ⟨hc', atB, atF⟩ := tail_stays T hs S hT
   have e := c.eq
   rw [hr, hop] at e
   obtain ⟨_, _, _, _, _, -, -, -, -, htl, -⟩ := BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail htt e

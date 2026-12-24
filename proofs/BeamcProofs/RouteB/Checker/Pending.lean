@@ -144,4 +144,14 @@ theorem np_ret (hRB : R.B = B P R.T.st) {k : Nat × Nat} {i e : Nat} {ev : List 
   · exact nc l h
   · exact nj l h
 
+/-- `np_ret` for `Raising`: that op is no `CmpRI` either, and the check it returns to does not fail. -/
+theorem raising_ret (hRB : R.B = B P R.T.st) {k : Nat × Nat} {i e : Nat} {ev : List (semM P mabi).Ev}
+    (hop : R.T.hop R.B R.E k ev (i + 1, e)) (he : k.2 = R.E k.1) (np : ¬ InProp P R.T.st k.1)
+    (off : P.tbl.calleeAt P.prog (R.T.st i).func (R.T.st i).m.pc = none)
+    (nc : ∀ l, P.prog.opAt (R.T.st i).func (R.T.st i).m.pc ≠ some (.Jcc .Eq l))
+    (nj : ∀ l, P.prog.opAt (R.T.st i).func (R.T.st i).m.pc ≠ some (.Jmp l))
+    (ni : ∀ r imm, P.prog.opAt (R.T.st i).func (R.T.st i).m.pc ≠ some (.CmpRI r imm))
+    (nf : ¬ AtFail P (R.T.st (i + 1))) : ¬ Raising P R.T.st (i + 1) :=
+  raising_land (np_ret hRB hop he np off nc nj) ni (noRaise_of off) nf
+
 end BeamcProofs.RouteB.Checker.Pending

@@ -226,12 +226,12 @@ theorem src_sync_facts {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
 
 /-! ## The target walk's side -/
 
-/-- `tgt_event` keeps the src walk's barrier cursor. -/
-theorem tgt_event_nextBar {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
+/-- `tgt_event` keeps the src walk's barrier cursor and step counter. -/
+theorem tgt_event_cursor {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
     {st : certcheck_mach.MState} {ps : certcheck_mach.path_check.P} {cur : certcheck_mach.Cursor}
     {ev : certcheck_mach.Ev} {r}
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur ev = ok r) :
-    r.2.2.2.1.next_bar = ps.next_bar := by
+    (r.2.2.2.1.next_bar, r.2.2.2.1.step) = (ps.next_bar, ps.step) := by
   unfold certcheck_mach.path_check.tgt_event at h
   cases ev with
   | Barrier step op imm args =>
@@ -240,10 +240,10 @@ theorem tgt_event_nextBar {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_veri
     peel_bind h as ss
     peel_bind h as nres
     peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', vals⟩ with h0
-    have k : i1 = ps.next_bar := by
+    have k : (i1, i4) = (ps.next_bar, ps.step) := by
       unfold certcheck_mach.path_check.tgt_event_loop0 at h0
       refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
-        (fun r => r.2.2.2.2.2.2.1 = ps.next_bar) (fun _ _ _ _ => trivial) ?_ _ _ trivial h0
+        (fun r => (r.2.2.2.2.2.2.1, r.2.2.2.2.2.2.2.2.2.1) = (ps.next_bar, ps.step)) (fun _ _ _ _ => trivial) ?_ _ _ trivial h0
       rintro ⟨v, k⟩ y - step
       unfold certcheck_mach.path_check.tgt_event_loop0.body at step
       dsimp only at step
@@ -255,7 +255,7 @@ theorem tgt_event_nextBar {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_veri
         peel_bind step
         simp at step
       · rw [← ControlFlow.done.inj (Result.ok_injective step)]
-    subst k
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj k
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩
     change (Std.bind _ _) = _ at h
@@ -309,6 +309,22 @@ theorem tgt_event_nextBar {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_veri
     rw [← Result.ok_injective h]
   | End _ e => simp only at h; rw [← Result.ok_injective h]
   | Bad x => simp only at h; rw [← Result.ok_injective h]
+
+theorem tgt_event_nextBar {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
+    {st : certcheck_mach.MState} {ps : certcheck_mach.path_check.P} {cur : certcheck_mach.Cursor}
+    {ev : certcheck_mach.Ev} {r}
+    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur ev = ok r) :
+    r.2.2.2.1.next_bar = ps.next_bar := (Prod.mk.inj (tgt_event_cursor h)).1
+
+/-- The target walk keeps the src walk's step counter. -/
+theorem WalkRun.srcStep {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
+    (h : WalkRun s choices x0 ps0 n y ps) : ps.step = ps0.step := by
+  induction h with
+  | refl => rfl
+  | iter _ _ ih => exact ih
+  | event _ ht ih => exact (Prod.mk.inj (tgt_event_cursor ht)).2.trans ih
 
 theorem WalkRun.nextBar {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}

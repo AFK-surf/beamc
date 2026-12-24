@@ -129,7 +129,7 @@ theorem followedAt {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State Worl
     {σ0 : BeamcProofs.Spec.FullMachine.State World}
     {τ : BeamcProofs.Top.Traj (BeamcProofs.RouteB.Checker.CutWholeRuns.edgeW P mabi) s0}
     {F : BeamcProofs.RouteB.Checker.CutWholeRuns.Followed P mabi σ0 τ}
-    (hB : F.B = B P τ.st) (hC : F.Cut = CutAt P τ.st) (hU : F.U = InProp P τ.st) :
+    (hB : F.B = B P τ.st) (hC : F.Cut = CutAt P τ.st) (hU : F.U = Raising P τ.st) :
     MacroFacts.FollowedAt F :=
   ⟨hB, ⟨arr P τ.st, hC⟩, hU⟩
 

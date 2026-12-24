@@ -19,13 +19,13 @@ producer's. `progStat_of` proves `ProgStat` of it, from:
   facts and its signature.
 
 Named premises, by owner: `LinkedX86` (the linked program is the selected one, `Top/MachEvInst.lean` `InstanceOf`);
-`FnOwes`, per function: `ver` / `fits` (the optimizer's checks), `link` / `lits` / `stat` (the
-linked program's facts, and in `stat` rule 9's soundness, `SrcStatics.just`: DECIDE-SOUND), `sendT` (SEND-TYPE);
-`exports` (EXPORTS-NOT-BUILTIN);
-`hp` (the program is the lowered `ssa`), `ids`
-(`FunctionIds`) and `wf` (`WfTyped`), of the source program; `pos` of `exists_data` (the program has a function);
-`hr : CalleeRow row`, of the summary row the caller names. `RunData` (`ulens`, `cm`, `ma`, `pw`) is any: the theorem
-that builds the run picks it, from the run's own states, and nothing here depends on the choice.
+`FnOwes`, per function: `ver` / `fits` (the optimizer's checks),
+`ret` (one returned term, WHOLE-STACK), `link` / `lits` / `stat` (the linked program's facts, and in `stat` rule 9's
+soundness, `SrcStatics.just`: DECIDE-SOUND); `exports`
+(EXPORTS-NOT-BUILTIN); `hp` (the program is the lowered `ssa`), `ids` (`FunctionIds`) and `wf` (each function well
+typed), of the source program; `pos` of `exists_data` (the program has a function); `hr : CalleeRow row`, of the summary
+row the caller names. `RunData` (`ulens`, `cm`, `ma`, `pw`) is any: the theorem that builds the run picks it, from the
+run's own states, and nothing here depends on the choice.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -190,6 +190,27 @@ theorem thunk_packed {f : U32} (h : mach_verify.segprod.THUNK_APPLY_MFA_PACKED =
   rw [e]
   rfl
 
+/-- Only that id is the resolver's. -/
+theorem packed_uniq {f : U32} (h : reservedThunk f.val = some .applyMfaPacked) :
+    mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f := by
+  have hv : f.val = 2 ^ 32 - 4 := by
+    unfold reservedThunk at h
+    split at h
+    · cases h
+    split at h
+    · assumption
+    split at h
+    · cases h
+    split at h
+    · cases h
+    split at h <;> cases h
+  obtain ⟨t, ht⟩ := BeamcProofs.RouteB.Checker.RetSiteOf.packed_ok
+  have ht' := ht
+  unfold mach_verify.segprod.THUNK_APPLY_MFA_PACKED at ht'
+  have hv' := BeamcProofs.RouteB.E2.u32_max_sub ht'
+  have h3 : (3#u32 : U32).val = 3 := rfl
+  rw [ht, UScalar.eq_of_val_eq (show t.val = f.val by omega)]
+
 /-- A function's own id is no thunk's. -/
 theorem reserved_none {f : Nat} (h : f < 2 ^ 32 - 25) : reservedThunk f = none := by
   unfold reservedThunk
@@ -206,6 +227,8 @@ structure LinkedX86 (E : CutEnv World) (mach' : BeamcCore.Mach.mach.PhysMachProg
   roots : ∀ g k, E.prog.stackRoots g k = machStackRoots MachEv.Arch.x86.csrs mach' g k
   xret : E.prog.funcAt E.prog.xret = none
   tbl : ∃ unpack exportOf, E.tbl = MachEv.abiTable MachEv.Arch.x86 reservedThunk unpack exportOf
+  /-- x86-64's logic operations and shifts set the flags (`targetConsts`). -/
+  flags : ∀ g, (E.prog.consts g).logicFlags = true ∧ (E.prog.consts g).shiftFlags = true
 
 /-- **The data of an accepted program**: each function's, and the producer's call table of its segments. -/
 structure ProgData (low : BeamcCore.Mach.lower_rt.LowProgram) (mach' : BeamcCore.Mach.mach.PhysMachProgram)
@@ -220,6 +243,7 @@ structure ProgData (low : BeamcCore.Mach.lower_rt.LowProgram) (mach' : BeamcCore
   dom : ∀ g, g < mach'.functions.val.length → ∀ ci k c, (W g).C ci k = some c → ci.val < (D g).segs.val.length
   calls : ∀ g, g < mach'.functions.val.length → CallsOf (cutCtxOf E p t g (D g)) .LinuxX86_64 (W g)
   cret : ∀ g, (W g).p0.ri.cret.val = MachEv.Arch.x86.retReg
+  atoms : ∀ g, g < mach'.functions.val.length → (W g).atoms = alloc.vec.Vec.deref low.atom_table
 
 section
 variable {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach.PhysMachProgram}
@@ -272,18 +296,18 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
   have one : ∀ g, g < mach'.functions.val.length → ∃ (d : CutFnData) (w : SegCalls),
       d.Accepts low .LinuxX86_64 mach' certs sigs g ∧ w.mf = d.mf ∧ w.sigs = sigs ∧ w.arF = d.arP ∧
       (∀ ci k c, w.C ci k = some c → ci.val < d.segs.val.length) ∧
-      CallsOf (cutCtxOf E p t g d) .LinuxX86_64 w := by
+      CallsOf (cutCtxOf E p t g d) .LinuxX86_64 w ∧ w.atoms = alloc.vec.Vec.deref low.atom_table := by
     intro g hg
     obtain ⟨d, hd⟩ := hall g hg
     obtain ⟨below, uniq⟩ := labels_of st hd.mf
-    obtain ⟨w, h1, h2, -, h3, h4, h5⟩ :=
+    obtain ⟨w, h1, h2, ha, h3, h4, h5⟩ :=
       callsOf_accepts hd E p t (ops_of L hd.mf) below uniq
-    exact ⟨d, w, hd, h1, h2, h3, h4, h5⟩
+    exact ⟨d, w, hd, h1, h2, h3, h4, h5, ha⟩
   -- past the program, function 0's data
   have one' : ∀ g, ∃ (d : CutFnData) (w : SegCalls), w.p0.ri.cret.val = MachEv.Arch.x86.retReg ∧
       (g < mach'.functions.val.length → d.Accepts low .LinuxX86_64 mach' certs sigs g ∧ w.mf = d.mf ∧
         w.sigs = sigs ∧ w.arF = d.arP ∧ (∀ ci k c, w.C ci k = some c → ci.val < d.segs.val.length) ∧
-        CallsOf (cutCtxOf E p t g d) .LinuxX86_64 w) := by
+        CallsOf (cutCtxOf E p t g d) .LinuxX86_64 w ∧ w.atoms = alloc.vec.Vec.deref low.atom_table) := by
     have cret : ∀ {g : Nat} {d : CutFnData} {w : SegCalls}, CallsOf (cutCtxOf E p t g d) .LinuxX86_64 w →
         w.p0.ri.cret.val = MachEv.Arch.x86.retReg := by
       intro g d w hW
@@ -294,12 +318,13 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     intro g
     by_cases hg : g < mach'.functions.val.length
     · obtain ⟨d, w, h1⟩ := one g hg
-      exact ⟨d, w, cret h1.2.2.2.2.2, fun _ => h1⟩
+      exact ⟨d, w, cret h1.2.2.2.2.2.1, fun _ => h1⟩
     · obtain ⟨d, w, h1⟩ := one 0 pos
-      exact ⟨d, w, cret h1.2.2.2.2.2, fun h => absurd h hg⟩
+      exact ⟨d, w, cret h1.2.2.2.2.2.1, fun h => absurd h hg⟩
   choose D W hc hD using one'
   exact ⟨sigs, D, W, hsigs, hnrets, fun g hg => (hD g hg).1, fun g hg => (hD g hg).2.1, fun g hg => (hD g hg).2.2.1,
-    fun g hg => (hD g hg).2.2.2.1, fun g hg => (hD g hg).2.2.2.2.1, fun g hg => (hD g hg).2.2.2.2.2, hc⟩
+    fun g hg => (hD g hg).2.2.2.1, fun g hg => (hD g hg).2.2.2.2.1, fun g hg => (hD g hg).2.2.2.2.2.1, hc,
+    fun g hg => (hD g hg).2.2.2.2.2.2⟩
 
 /-- The entry cut of an accepted function. -/
 theorem entryCut_of {sigs : Slice (U32 × U32)} {g : Nat} {d : CutFnData}
@@ -331,13 +356,12 @@ structure FnOwes (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) (g : Nat) (d : CutFnData) : Prop where
   ver : BeamcProofs.Opt.Preserve.VerifiedFacts d.lf.ssa
   fits : BeamcProofs.Opt.FullPassSound.Gvn.instructionCount d.lf.ssa.blocks.val < 2 ^ 32
+  /-- One returned term (WHOLE-STACK; `CutRetTypes.wprog_ret`, #2306). -/
+  ret : (cutCtxOf E p t g d).f.ret_types.val = [.Term]
   link : (cutCtxOf E p t g d).LinkOk
   lits : (cutCtxOf E p t g d).LitFacts
   stat : ∀ Es : Env, EnvTyped (cutCtxOf E p t g d).f Es → Es.literal = (cutCtxOf E p t g d).link.literal →
     (cutCtxOf E p t g d).SrcNames Es → Statics (cutCtxOf E p t g d) Es
-  sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, d.lf.ssa.blocks.val[b]? = some sb →
-    BeamcCore.Opt.ssa.SsaInstr.Send dst dest msg reds ∈ sb.instrs.val →
-    (valType d.lf.ssa msg).map valTypeCode = (valType d.lf.ssa dst).map valTypeCode
 
 variable {sigs : Slice (U32 × U32)} {E : CutEnv World} {p : BeamcCore.Opt.ssa.SsaProgram}
   {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {D : Nat → CutFnData} {W : Nat → SegCalls}
@@ -470,8 +494,8 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
         unfold segOf
         rw [hs']
         rfl)
-      (A.calls g hg) (A.arF g hg) (A.dom g hg) (code g hg) (lab g hg).1 (lab g hg).2 (owes g hg).link
-      (owes g hg).lits (owes g hg).stat (owes g hg).sendT
+      (A.calls g hg) (A.arF g hg) (A.dom g hg) (code g hg) (lab g hg).1 (lab g hg).2
+      ((L.mask g).trans (by rw [(A.acc g hg).mf]; rfl)) (owes g hg).link (owes g hg).lits (owes g hg).stat
       (callees_of len cnt L A hp ids wf owes exports g)
       (fun f np nr rs h1 h2 => tie f np nr rs (by rw [← A.sigs g hg]; exact h1) h2)
     shared := wprog_shared
@@ -486,6 +510,7 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     exc := exc_abiReal
     exc0 := rfl
     thunk := fun f hf => by rw [ht]; exact thunk_packed hf
+    uniq := fun f hf => packed_uniq (by rw [ht] at hf; exact hf)
     tbl := ⟨_, _, _, ht⟩
     ret := by
       refine ⟨hr, ?_, ?_, ?_, ?_, ?_, Pending.noRestart ht, ?_⟩ <;> rw [ha]
@@ -517,7 +542,8 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     xret := L.xret
     all := all
     lp := fun g hg => lp_of (A.acc g hg) (A.calls g hg)
-    below := fun g hg => (lab g hg).1 }
+    below := fun g hg => (lab g hg).1
+    rets := fun g hg => (owes g hg).ret }
 
 end
 

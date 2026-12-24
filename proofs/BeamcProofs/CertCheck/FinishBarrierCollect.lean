@@ -309,7 +309,7 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
         have hxB : e.2.val < (wArena arB).length := by rw [hn]; simpa [wArena] using hb
         have hold : RegHolds stB e'.1.val e'.2.val := ⟨e0, he0, by rw [← hid]; exact h1, by rw [← hn]; exact h2⟩
         have k' := hkp.mono pF
-        rcases k' with ⟨k, hk, -, -⟩ | ⟨-, w, hw, hv⟩ | ⟨hr, cc0, hcc, himm⟩ | ⟨hkS, hnr, hs⟩
+        rcases k' with ⟨k, hk, -, -⟩ | ⟨-, w, hw, hv, -⟩ | ⟨hr, cc0, hcc, himm⟩ | ⟨hkS, hnr, hs⟩
         · rw [h2] at hk; exact .inr (.inr ⟨k, hk, rCsr e' he' k hk⟩)
         · rw [h2] at hw; exact .inr (.inl ⟨rMoved e' he' ⟨w, hw, .inl hv⟩, w, hw, .inl hv⟩)
         · have hcc1 : (wArena arB)[e.2.val]? = some (.Imm cc0) := by
@@ -522,7 +522,7 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
         have hxB : e.2.val < (wArena arB).length := by rw [hn]; simpa [wArena] using hb
         have hold : RegHolds stB e'.1.val e'.2.val := ⟨e0, he0, by rw [← hid]; exact h1, by rw [← hn]; exact h2⟩
         have k' := hkp.mono pF
-        rcases k' with ⟨k, hk, -, -⟩ | ⟨-, w, hw, hv⟩ | ⟨hr, cc0, hcc, himm⟩ | ⟨hkS, hnr, hs⟩
+        rcases k' with ⟨k, hk, -, -⟩ | ⟨-, w, hw, hv, -⟩ | ⟨hr, cc0, hcc, himm⟩ | ⟨hkS, hnr, hs⟩
         · rw [h2] at hk; exact .inr (.inr ⟨k, hk, rCsr e' he' k hk⟩)
         · rw [h2] at hw; exact .inr (.inl ⟨rMoved e' he' ⟨w, hw, .inl hv⟩, w, hw, .inl hv⟩)
         · have hcc1 : (wArena arB)[e.2.val]? = some (.Imm cc0) := by

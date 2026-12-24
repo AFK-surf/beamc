@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.BranchFactsOf
 import BeamcProofs.CertCheck.EventStep
 import BeamcProofs.CertCheck.NoNewValue
 import BeamcProofs.RouteB.Checker.BranchHopOf
@@ -8,8 +9,8 @@ import BeamcProofs.RouteB.Checker.BranchHopOf
 `branchPrem_of`: `BranchPrem` whole, at a `Branch` event before an accepted path's last step, for `SrcMove`'s `br`
 (`SrcMoveOf.SrcStay`). The machine half is `branchHop_event`. Its choice is `OnArm`'s: `ArmTaken` speaks of the word of
 the condition's node under a coherent valuation, `InvBody` has one, and the word is the machine's condition
-(`choice_of_armTaken`). Named premises besides `branchHop_event`'s: BRANCH-FACTS (`facts`), and that the walk's arena
-grew from the producer's and from the one `check_segment` read (ON-ARM's `pre`).
+(`choice_of_armTaken`). BRANCH-FACTS is `BranchFactsOf.branchFactsAt_of`. Named premise besides `branchHop_event`'s:
+that the walk's arena grew from the producer's and from the one `check_segment` read (ON-ARM's `pre`).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -99,10 +100,7 @@ theorem branchPrem_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : 
     (hte : certcheck_mach.path_check.tgt_event ar (P.X g).segs.val[ci.val] st psT cur (.Branch step cc taken) =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) (fa : Facts ar2)
     (arm : ArmTaken (P.X g) entryCsr pin (τ.st k) (P.X g).segs.val[ci.val]
-      (alloc.vec.Vec.deref (P.X g).cert.cut.paths.val[pi.val].g_arms) y)
-    (facts : BranchFactsAt (P.X g) entryCsr pin c (P.W g) (cm pi ar0 w0) (ma pi ar0 w0) (pw pi ar0 w0) pi ci ar0 w0 σs
-        (τ.st k) y
-      psT cc taken st2) :
+      (alloc.vec.Vec.deref (P.X g).cert.cut.paths.val[pi.val].g_arms) y) :
     BranchPrem (P.X g) entryCsr pin c (cm pi ar0 w0) (ma pi ar0 w0) (pw pi ar0 w0) (P.W g) pi ci ar0 w0 σs σs (τ.st k)
         (τ.st k')
       (P.X g).segs.val[ci.val] (alloc.vec.Vec.deref (P.X g).cert.cut.paths.val[pi.val].g_arms) y
@@ -115,7 +113,9 @@ theorem branchPrem_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : 
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := hb
     exact h
   refine ⟨rfl, arm, fun stp cond th el hstp hk => ?_,
-    BeamcProofs.CertCheck.NoNewValue.NoNewVal.trans n1 n2 (BeamcProofs.CertCheck.Coh.wArena_prefix g2.1), facts,
+    BeamcProofs.CertCheck.NoNewValue.NoNewVal.trans n1 n2 (BeamcProofs.CertCheck.Coh.wArena_prefix g2.1),
+    BeamcProofs.CertCheck.BranchFactsOf.branchFactsAt_of BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows hA ht
+      (BeamcProofs.RouteB.Checker.Walk.iter_running hi) cc taken st2,
     branchHop_event h0 hz thunk hg F T hlt hin hB nB E0 R hs tpc chk hi hte
       fun stp cd th el ca cond l b ch hstp hk hc hop hch hcd =>
         choice_of_armTaken T no hs preF hb arm hstp hk hc hop hch hcd⟩

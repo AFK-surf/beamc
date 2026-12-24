@@ -25,7 +25,7 @@ open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.SubstState
 open BeamcProofs.CertCheck.Collect (Stable)
 open BeamcProofs.CertCheck.Walk
-open BeamcProofs.CertCheck.ApplyGc (Stable.up isValue_of termValue_of ubS)
+open BeamcProofs.CertCheck.ApplyGc (Stable.up isValue_of termValue_of ubS TermVal termVal_of)
 open BeamcProofs.CertCheck.GcStable (gc_stable_sound)
 open BeamcProofs.CertCheck.AddSound (Grows grows_refl intern_grows imm_grows)
 open BeamcProofs.CertCheck.Extend (NoNewVal)
@@ -284,33 +284,37 @@ theorem memLocs_spec {roots : Slice Loc} {out : alloc.vec.Vec (U32 × U8)}
 /-- `slot_carries` carries only value nodes. -/
 theorem slotCarries_value {ar : Arena} {st : MState} {v : U32}
     (h : certcheck_mach.slot_carries ar st v = ok true) :
-    ∃ w, (wArena ar)[v.val]? = some w ∧ isValueNode w = true := by
+    ∃ w, (wArena ar)[v.val]? = some w ∧ isValueNode w = true ∧ TermVal ar st.terms.val v := by
   unfold certcheck_mach.slot_carries at h
   obtain ⟨c, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · okc h
-  · exact termValue_of h
+  · obtain ⟨w, hw, hv⟩ := termValue_of h
+    exact ⟨w, hw, hv, termVal_of h⟩
 
 /-- A carried root slot `(address, width, word)` at `(ar, st)` with the reads `R`: a GC-stable
 address (epoch `ep`, unboxed lanes `ub`); 8 bytes wide, the reads' memory holds the word at the
 address (every coherent valuation); a root slot `Loc.Mem ad` of that width whose address node
-`ad` the carried address is (`Good`), holding a value node, the value of a write of the epoch. -/
+`ad` the carried address is (`Good`), holding a term's value node (`TermVal`), the value of a write of the epoch. -/
 def RootCarry (R : Reads) (ar : Arena) (st : MState) (ep : Nat) (ub : Nat → Bool)
     (roots : Slice Loc) (e : U32 × U8 × U32) : Prop :=
   (Stable (wArena ar) ep ub e.1.val ∧ BeamcProofs.CertCheck.HomesSp.SpTerm (wArena ar) e.1.val) ∧
     (e.2.1 = 8#u8 → ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → R.mem.read64 (ρ e.1.val) = ρ e.2.2.val) ∧
     (ar.overflow = false → ∃ e' ∈ st.mem.val, e'.2.2 = e.2.2) ∧
     ∃ ad, opt_verify.seg.Loc.Mem ad e.2.1 ∈ roots.val ∧ Good R ar st ad e.1 ∧
-      ∃ w, (wArena ar)[e.2.2.val]? = some w ∧ BeamcProofs.SsaSym.W.isValueNode w = true
+      ∃ w, (wArena ar)[e.2.2.val]? = some w ∧ BeamcProofs.SsaSym.W.isValueNode w = true ∧
+        TermVal ar st.terms.val e.2.2
 
 theorem RootCarry.mono {R : Reads} {ar ar' : Arena} {st st' : MState} {ep : Nat} {ub : Nat → Bool}
     {roots : Slice Loc} {e : U32 × U8 × U32} (hs : Step (ar, st) (ar', st'))
     (h : RootCarry R ar st ep ub roots e) : RootCarry R ar' st' ep ub roots e := by
   have preW := wArena_prefix hs.1.1
-  obtain ⟨ha, hm8, hwr, ad, hm, hg, w, hw, hv⟩ := h
+  obtain ⟨ha, hm8, hwr, ad, hm, hg, w, hw, hv, ht⟩ := h
   refine ⟨⟨Stable.up preW ha.1, BeamcProofs.CertCheck.HomesSp.SpTerm.up preW ha.2⟩, fun h8 {_} E ρ φ hc => hm8 h8 E ρ φ (Coh.back hs hc), fun ho => ?_,
     ad, hm, good_mono R ar st ar' st' ad e.1 hs hg, w,
-    BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, hv⟩
+    BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, hv, by
+      rw [show st'.terms = st.terms from hs.2.2.2.2.2.2.2.1]
+      exact ht.mono hs.1.1⟩
   have ho' : ar.overflow = false := by
     cases hh : ar.overflow
     · rfl
@@ -428,7 +432,7 @@ theorem loop0_step (R : Reads) {roots : Slice Loc} {ep : U32} {rs : alloc.vec.Ve
         fun hno => ?_, addr, hmem, hg, hval⟩
       rcases mem_read_origin hr hv0 hno with h1 | ⟨w', hw', hnv⟩
       · exact h1
-      · obtain ⟨w, hw, hv⟩ := hval
+      · obtain ⟨w, hw, hv, -⟩ := hval
         rw [hw] at hw'; cases hw'; rw [hv] at hnv; cases hnv
   · okc hv3
     exact (hcar hoT e he).mono s13

@@ -3,16 +3,14 @@ import BeamcProofs.RouteB.Checker.RunStep
 import BeamcProofs.RouteB.Checker.WholeStep
 
 /-!
-# The frames `StepW` asks of a call and a tail call, from the run (`StepFacts.site`, `StepFacts.down`; P1; x86-64)
+# The frames `StepW` asks of a call, from the run (`StepFacts.site`; P1; x86-64)
 
 `RunSites` reads a call site's frames off `RunFrames.FrInv` at the state that makes the call. `StepFacts` asks them at
 the walk boundary, from which the machine first runs over the ops the producer absorbs.
 
 * `dep_goto`, `dep_absorb`: an absorbed op keeps the frame-depth table's value;
 * `frInv_movePc`: `FrInv` is kept when only the pc moves, to an op of the same depth;
-* `site_of_run`: `StepFacts.site`;
-* `down_of_tail`: `StepFacts.down`. The step's op is a `TailJmpFunc` (`EndKind.op_tail`), which runs with the frame
-  down.
+* `site_of_run`: `StepFacts.site`.
 
 Asked of the run: `FrInv` at the boundary and the static facts `RunStatic` and `StepStatic` (a `Jmp`'s label is bound).
 -/
@@ -24,7 +22,7 @@ open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.RouteB.Checker.AbsorbedOf (TableOf)
 open BeamcProofs.RouteB.Checker.CallClause (AtDirect)
-open BeamcProofs.RouteB.Checker.CalleeRun (RunSite upOf frameOf)
+open BeamcProofs.RouteB.Checker.CalleeRun (RunSite)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.EmptyCall (SegsOk)
 open BeamcProofs.RouteB.Checker.MidState (movePc)
@@ -32,7 +30,6 @@ open BeamcProofs.RouteB.Checker.RetClause (end_here absorb_here)
 open BeamcProofs.RouteB.Checker.RunFrames
 open BeamcProofs.RouteB.Checker.RunSites
 open BeamcProofs.RouteB.Checker.RunStep (StepStatic)
-open BeamcProofs.RouteB.Checker.StackRun (StackR)
 open BeamcProofs.RouteB.Checker.WalkPos (FnFacts)
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
@@ -108,40 +105,5 @@ theorem site_of_run (hA : P.arch = MachEv.Arch.x86) (st : RunStatic P.prog P.tbl
   have J := frInv_movePc I e
   rw [hA]
   exact ⟨chainUp_of_run st J up, frameUp_of_run J up, fun s' hfr top => atCall_of_run J up hfr top⟩
-
-/-- **`StepFacts.down`**: at a `.tail` step the frame is down, so SP is the entry SP the pending call left. -/
-theorem down_of_tail (hA : P.arch = MachEv.Arch.x86) (st : RunStatic P.prog P.tbl dep) (ss : StepStatic P.prog P.tbl)
-    {g c k0 i : Nat}
-    (F : FnFacts P g) (T : TableOf P g) (tr : P.TraceOk) (segs : SegsOk P g)
-    {π : Nat → Nat} {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World} {σt : MachEv.State World}
-    (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
-    {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hk : P.kind g p i = .tail)
-    (I : FrInv abi P.prog P.tbl dep σt) {row : MachEv.AbiRow} {ks : List (Kont World)}
-    (hs : StackR P mabi R row ks σs σt) : ∀ K ∈ ks.head?, upOf P.arch K.call σt = false := by
-  intro K hK
-  obtain ⟨pi, ci, ar0, w0, t, y, psT, lits, ar, s, stp, e, a, cl, H⟩ :=
-    end_here F T tr segs hI hp hx (.inr (.inl hk))
-  rw [hk] at H
-  obtain ⟨f, hf⟩ := EndKind.op_tail (T.inv ci H.hs) (F.ends ci H.hs) H.step H.isEnd H.call H.kind
-  obtain ⟨d, ab⟩ := absorb_here H.pos H.call (fun _ _ h => by rw [hf] at h; cases h) fun _ _ h => by
-    rw [hf] at h; cases h
-  have hfun : σt.func = g := H.pos.1.trans F.func
-  have hop : P.prog.opAt g cl.pos.val = some (.TailJmpFunc f) := by
-    simp only [MachEv.Prog.opAt, T.code, Option.bind_eq_bind, Option.bind_some]
-    exact hf ▸ cl.atOp
-  have down : dep σt.func σt.m.pc = false := by
-    rw [hfun]
-    exact (dep_absorb st ss T ab).symm.trans (st.depth.tailFunc _ _ _ hop)
-  obtain ⟨-, ⟨-, chain⟩, -⟩ := hs
-  cases ks with
-  | nil => cases hK
-  | cons K' ks =>
-    cases hK
-    cases chain with
-    | cons top _ _ _ =>
-      have hfr := top.frames
-      rw [hA] at hfr ⊢
-      simp only [upOf, decide_eq_false_iff_not, not_not]
-      exact down_of_run I down hfr
 
 end BeamcProofs.RouteB.Checker.StepSites

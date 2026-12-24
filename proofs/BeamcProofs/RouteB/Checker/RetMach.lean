@@ -11,7 +11,8 @@ import BeamcProofs.RouteB.Checker.RowStep
 
 * `ret_hop`: the macro step at a `Ret` ends right after it, at a boundary;
 * `into_of`, `ret_into`: with a caller, everything `ret_return` asks of the machine, from the callee's registers there
-  (`csrBack`: the saved registers hold what they held at the call; the end check's, `EndReady.ExitCsr`);
+  (`back`: the saved registers hold the entry words; the end check's, `EndReady.ExitCsr`) and what those are to the
+  caller (`ent`);
 * `ret_out`: in the outermost function the run ends with the return register;
 * `ret_caller`, `ret_last`: `StepW`'s `.ret` clause over these.
 
@@ -27,7 +28,7 @@ open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.RouteB.Checker.AbsorbedOf
 open BeamcProofs.RouteB.Checker.BranchHopOf
 open BeamcProofs.RouteB.Checker.CallContract
-open BeamcProofs.RouteB.Checker.Callee (FrameCert KeptSoFar RetKeeps SaveLayout frameView)
+open BeamcProofs.RouteB.Checker.Callee (FrameCert RetKeeps SaveLayout)
 open BeamcProofs.RouteB.Checker.CalleeRun (CalleeRow)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.EmptySteps (CutAt)
@@ -42,15 +43,6 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
-
-/-- **Moving the pc keeps what is kept of the caller.** -/
-theorem kept_move {arch : MachEv.Arch} {prog : MachEv.Prog} {s t : MachEv.State World} {q : Nat}
-    (h : CalleeRun.Kept arch mabi prog s t) : CalleeRun.Kept arch mabi prog s (movePc t q) := by
-  refine ⟨h.frames, ?_, h.lims⟩
-  have sf := h.soFar
-  show KeptSoFar arch mabi prog s (frameView (CalleeRun.upOf arch s t) (movePc t q))
-  cases hu : CalleeRun.upOf arch s t <;> rw [hu] at sf <;>
-    exact ⟨sf.ctx, sf.ctxAddr, sf.stack, sf.roots, sf.procs, sf.slim⟩
 
 /-- **The macro step at a `Ret`** ends right after it. -/
 theorem ret_hop (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
@@ -88,7 +80,8 @@ structure RetInto (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (K
   call : ∀ s, CalleeRun.Kept P.arch mabi P.prog s K.call → CalleeRun.SiteOk P.arch mabi P.prog s →
     Callee.AtCall P.arch P.prog s K.call → CalleeRun.SiteOk P.arch mabi P.prog K.call →
     CallBack P.arch mabi P.prog row K.call s' → StackLim mabi K.call s' →
-    s'.stackTop = K.call.stackTop ∧ s'.stackLo = K.call.stackLo → CalleeRun.Kept P.arch mabi P.prog s s'
+    s'.stackTop = K.call.stackTop ∧ s'.stackLo = K.call.stackLo →
+      CalleeRun.Kept P.arch mabi P.prog s s' ∧ CalleeRun.EntryBack P.arch mabi P.prog s K.call s'
   frames : s'.frames = K.call.frames
   proc : s'.proc = σt.proc
   view : MachEv.heapView P.arch P.prog s' = MachEv.heapView P.arch P.prog σt
@@ -121,9 +114,8 @@ theorem into_of {row : MachEv.AbiRow} (hr : CalleeRow row) (lay : SaveLayout P.a
     (hf : s.frames = f :: rest) (hf' : s'.frames = rest) (hpc : s'.m.pc = f.retOp) (mem : s'.m.mem = σt.m.mem)
     (heap : s'.m.regs P.arch.heapReg = σt.m.regs P.arch.heapReg) {w : BitVec 64}
     (ret : s'.m.regs P.arch.retReg = w)
-    (csrBack : ∀ r ∈ P.arch.csrs,
-      MachEv.Loc.reg r ∉ MachEv.machRoots P.arch mabi P.prog K.call (K.call.m.pc + 1) 0 (fun _ => true) →
-        σt.m.regs r = K.call.m.regs r) : RetInto P mabi row K σt s' w := by
+    {eC : Nat → BitVec 64} (ent : EntryHalf P.arch mabi P.prog eC K.call σt)
+    (back : ∀ r ∈ P.arch.csrs, σt.m.regs r = eC r) : RetInto P mabi row K σt s' w := by
   have fr := top_frame h
   have hproc := AheadStay.proc_off e off
   have lims := Callee.stack_step e
@@ -133,7 +125,8 @@ theorem into_of {row : MachEv.AbiRow} (hr : CalleeRow row) (lay : SaveLayout P.a
   cases hf
   have hpc : s'.m.pc = K.call.m.pc + 1 := hpc
   refine ⟨lims, fun kp st => ?_, fun _ kp ss at_ st cb sl lm => ?_, hf', hproc, ?_, ret⟩
-  · exact CalleeRun.kept_exit_site hr fc rk rs st (kept_move (q := q) kp) csrBack e hf' hpc
+  · exact CalleeRun.kept_exit_site hr fc rk rs st (AheadStay.kept_move (q := q) kp)
+      ⟨ent.keep, ent.root, ent.move.congr fun _ _ _ _ => rfl⟩ back e hf' hpc
   · exact CalleeRun.kept_call_site hr.collects hr.noSlots lay fc ss kp at_ st cb sl lm
   · exact MachEv.heapView_congr mem hproc heap
 
@@ -143,15 +136,14 @@ theorem ret_into {row : MachEv.AbiRow} (hr : CalleeRow row) (lay : SaveLayout P.
     {σt s s' : MachEv.State World} {q : Nat} {tr : Trace} (hs : s = movePc σt q)
     (hop : P.prog.opAt s.func s.m.pc = some .Ret) (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s')
     {K : Kont World} {ks : List (Kont World)} {σs : State World} (h : StackR P mabi R row (K :: ks) σs σt)
-    (csrBack : ∀ r ∈ P.arch.csrs,
-      MachEv.Loc.reg r ∉ MachEv.machRoots P.arch mabi P.prog K.call (K.call.m.pc + 1) 0 (fun _ => true) →
-        σt.m.regs r = K.call.m.regs r) :
+    {eC : Nat → BitVec 64} (ent : EntryHalf P.arch mabi P.prog eC K.call σt)
+    (back : ∀ r ∈ P.arch.csrs, σt.m.regs r = eC r) :
     tr = [] ∧ RetInto P mabi row K σt s' (σt.m.regs P.arch.retReg) := by
   have fr := top_frame h
   obtain ⟨rfl, h1⟩ := PProp.step_ret e hop
   rcases h1 with ⟨f, rest, hf, hf', -, post⟩ | ⟨-, out⟩
   · have hh := rk P.arch.heapReg (.inr (.inr rfl))
-    refine ⟨rfl, into_of hr lay fc rk rs hs (ret_off hop) e h hf hf' post.2.2.2.1 ?_ ?_ ?_ csrBack⟩ <;> subst hs
+    refine ⟨rfl, into_of hr lay fc rk rs hs (ret_off hop) e h hf hf' post.2.2.2.1 ?_ ?_ ?_ ent back⟩ <;> subst hs
     · exact post.2.2.1
     · exact post.2.1 _ hh.1 hh.2.1
     · exact post.2.1 _ rh rs.symm
@@ -187,7 +179,7 @@ theorem ret_caller (Sh : P.Shared) (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fra
     {row : MachEv.AbiRow} (hr : CalleeRow row) (lay : SaveLayout P.arch) (fc : FrameCert P.arch P.prog)
     (rk : RetKeeps P.arch) (rs : P.arch.spReg ≠ P.arch.retReg) (rh : P.arch.retReg ∉ P.arch.havoc)
     (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tro : P.TraceOk) (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st)
+    (hU : R.U = Raising P R.T.st)
     {g : Nat} (hg : g < P.nfun) (T : TableOf P g) (CL : CutLabels P g) {k k' : Nat × Nat}
     {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') (he : k.2 = R.E k.1) (br : BranchRun P R.T.st k.1)
     (hf : (R.T.st k.1).func = g) {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64}
@@ -204,16 +196,19 @@ theorem ret_caller (Sh : P.Shared) (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fra
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1)
     (hv : RetRepr (MachEv.heapView P.arch P.prog (R.T.st k.1)) ((R.T.st k.1).m.regs P.arch.retReg)
       (P.X g).f.ret_types.val vs)
-    (csrs : ∀ r ∈ P.arch.csrs, (R.T.st k.1).m.regs r = eC r) :
+    (csrs : ∀ r ∈ P.arch.csrs, (R.T.st k.1).m.regs r = eC r) (vsafe : RetSafe P R)
+    (one : (P.X g).f.ret_types.val = [.Term]) :
     ∃ σs' evs, (semW P mabi R).SrcPlus σs evs σs' ∧
       ∃ w ∈ resumes P, (wholeChecked P mabi R (StackR P mabi R row)).Contract (wc w) σs' k' ∧
         (semW P mabi R).erase evs = (semW P mabi R).erase ev := by
   obtain ⟨hs, ⟨hcsr, ent⟩, pend⟩ := hs
   obtain ⟨i, rfl, rfl, hsi, hopi, e⟩ := ret_hop hRB h0 hz thunk T CL hop he br hf a hc
-  obtain ⟨hev, m⟩ := ret_into hr lay fc rk rs rh hsi hopi e hs fun r hr hn => (csrs r hr).trans (hcsr r hr hn)
+  obtain ⟨hev, m⟩ := ret_into hr lay fc rk rs rh hsi hopi e hs hcsr csrs
   obtain ⟨-, trav, ret, pend'⟩ := pend_ret nr hRB hop he (congrArg List.length m.frames) pend
-  have np := np_ret hRB hop he br.prop (ret_off hopi) (fun l h => by cases hopi.symm.trans h) fun l h => by
-    cases hopi.symm.trans h
+  obtain ⟨_, hw⟩ := fullRepr_of_ret one hv
+  have np := raising_ret hRB hop he br.prop (ret_off hopi) (fun l h => by cases hopi.symm.trans h)
+    (fun l h => by cases hopi.symm.trans h) (fun _ _ h => by cases hopi.symm.trans h)
+    (vsafe.lands (WTrace.hop_in hop).2 (.inl hopi) m.ret hw)
   exact RetArm.ret_return Sh hg nr tro hC hU segs TK sf trav ret np
     (by rw [hev]; rfl) hs ent pend' hf run er pk step safe
     (by rw [m.view, m.ret]; exact hv) m.lims m.exit m.call (by rw [m.proc]; exact hs.1.2) (by rw [m.proc])
