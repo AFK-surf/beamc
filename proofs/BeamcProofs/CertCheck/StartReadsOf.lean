@@ -12,8 +12,7 @@ CUT-CONTRACT-NAMES), whose named values are values of the function, and whose in
   register's `Fresh`, and addresses that reach no value node; there are no literals;
 * `mark_readable_marks`: every value the contract names is readable.
 
-`mark_readable` skips the id `NONE`, so the function has at most `NONE` values (`vals`): a premise of the program, as
-the bounds on blocks and labels are.
+`mark_readable` skips the id `NONE`, so no named value is `NONE` (`named`): `locs_named` refuses that name.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -144,7 +143,8 @@ theorem startReads_of {X : CutCtx World} {c : Nat}
     (hfacts : ∀ hi : c < X.cert.cut.inv.val.length, (X.cert.cut.inv.val[c]).facts.val = [])
     (typed : ∀ hc : c < X.cert.contracts.val.length, ∀ v, Named (X.cert.contracts.val[c]).mach_locs.val v →
       ∃ t, X.f.val_types.val[v]? = some t)
-    (vals : X.f.val_types.val.length ≤ ssa_sym.sym.NONE.val) : StartReads X c := by
+    (named : ∀ hc : c < X.cert.contracts.val.length, ∀ v, Named (X.cert.contracts.val[c]).mach_locs.val v →
+      v ≠ ssa_sym.sym.NONE.val) : StartReads X c := by
   intro ar0 w0 w1 ar3 st env rd lits h
   obtain ⟨hc, -, -, -, -, -, -, -, -, -, -, v14, -, -, -, -, -, -, -, -, -, -, -, -, h14, hrd, -⟩ := id h
   obtain ⟨es, -, -⟩ := startRun_words hc (hk hc) hfacts h
@@ -162,9 +162,7 @@ theorem startReads_of {X : CutCtx World} {c : Nat}
         obtain ⟨t, ht⟩ := typed hc u.val ⟨l, lane, u, hin, rfl⟩
         have hlt := (List.getElem?_eq_some_iff.mp ht).1
         rw [BeamcProofs.Ssa.deref_val]
-        refine marks l lane u hin hlt fun e => ?_
-        rw [e] at hlt
-        omega
+        exact marks l lane u hin hlt fun e => named hc u.val ⟨l, lane, u, hin, rfl⟩ (congrArg UScalar.val e)
       · rw [hn] at ho
         rcases ho with ho | ho <;> cases ho
     · intro T g _ _ _

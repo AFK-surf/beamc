@@ -20,7 +20,7 @@ step, at the target's return. Between, it waits at its row (`WCut.left`).
 Named premises, beside those of `stay_next` and `StepArm.return_arm`: the machine's `Ret` (`exit`, `call`, `lims`: the
 callee kept its caller, as `CalleeRun.stackK_pop`'s; `noexit`, `world`, `mbox`, `pid`, `view`: it touches no process and
 no heap value), that the returned word represents the builtin's answer (`hv`, `hw`; CUT-P-ENDS), and that a function
-ending in a `TailCallBif` returns one `Term` (`rt`: `DynamicTailsBoxed`, which no check gives yet; WHOLE-STACK).
+ending in a `TailCallBif` returns one `Term` (`rt`: `CutRetTypes.wprog_ret`; WHOLE-STACK).
 -/
 
 namespace BeamcProofs.RouteB.Checker.LeftArm

@@ -18,8 +18,8 @@ on at the stub's `back` (`branch_known`): from where the run is at the branch, a
 takes `RunsOwe`.
 
 * `runsOwe_of`: `RunsOwe` from these two, `StoreRun.writes_owed`, `HeapMovesRun.moves_owed`, `ResolverKey.xret_owed` and
-  G7's `StubInside.inside_owed`; `start` (START-NODES' `StartReads`) is `startReads_prog`, of functions with at most
-  `u32::MAX` values. Left as a premise: `steps` (`FollowRun.StepsOwe`);
+  G7's `StubInside.inside_owed`; `start` (START-NODES' `StartReads`) is `startReads_prog`, of contracts that do not
+  name the value `NONE` (`locs_named`). Left as a premise: `steps` (`FollowRun.StepsOwe`);
 * `macroFacts_run`: MACRO-FACTS of every run from the boot state, over `RunsOwe` alone: `quiet` and `back` from G7's
   `StubInside.quiet_run` and `back_run`.
 -/
@@ -130,12 +130,14 @@ theorem stubMoves_of (S : ProgStat P mabi row sigs) (regs : ∀ g, g < P.nfun �
   simp only [e1] at key
   exact .inl key
 
-/-- **The preamble's reads** (`RunsOwe.start`) of a program's functions, each of at most `u32::MAX` values. -/
+/-- **The preamble's reads** (`RunsOwe.start`) of a program's functions. -/
 theorem startReads_prog (S : ProgStat P mabi row sigs)
-    (vals : ∀ g, g < P.nfun → (P.X g).f.val_types.val.length ≤ ssa_sym.sym.NONE.val) :
+    (named : ∀ g, g < P.nfun → ∀ c (hc : c < (P.X g).cert.contracts.val.length), ∀ v,
+      BeamcProofs.CertCheck.StartCoh.Named ((P.X g).cert.contracts.val[c]).mach_locs.val v →
+        v ≠ ssa_sym.sym.NONE.val) :
     ∀ g, g < P.nfun → ∀ c : Nat, BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c := fun g hg c =>
   have E := (S.fn g hg).edge
-  BeamcProofs.CertCheck.StartReadsOf.startReads_of (E.mean c) (E.facts c) (E.typed c) (vals g hg)
+  BeamcProofs.CertCheck.StartReadsOf.startReads_of (E.mean c) (E.facts c) (E.typed c) (named g hg c)
 
 /-- **What every run from the boot state owes**, at the real ABI on x86-64. -/
 theorem runsOwe_of {cert : MachRel.Cert} {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core.mach.Cond → Bool}
@@ -143,11 +145,13 @@ theorem runsOwe_of {cert : MachRel.Cert} {dep : Nat → Nat → Bool} {fl : Nat 
     (G : ∀ g, g < P.nfun → MoveStat P g) (cs : CodeStatic P.prog P.tbl dep fl) (x86 : P.arch = MachEv.Arch.x86)
     (frame : ∀ g, g < P.nfun → P.prog.frameSize g = (P.W g).mf.frame_size.val)
     (regs : ∀ g, g < P.nfun → RegsAre P.arch (P.W g).p0)
-    (vals : ∀ g, g < P.nfun → (P.X g).f.val_types.val.length ≤ ssa_sym.sym.NONE.val)
+    (named : ∀ g, g < P.nfun → ∀ c (hc : c < (P.X g).cert.contracts.val.length), ∀ v,
+      BeamcProofs.CertCheck.StartCoh.Named ((P.X g).cert.contracts.val[c]).mach_locs.val v →
+        v ≠ ssa_sym.sym.NONE.val)
     (steps : ∀ τ : Traj (edgeW P mabi) s0, SoFar σ0 τ → StepsOwe (selfRun τ) row)
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (K : Keys P unpack exportOf) : RunsOwe P mabi row σ0 s0 where
-  start := startReads_prog S vals
+  start := startReads_prog S named
   steps := steps
   writes := fun τ n hn run so H os bs xs =>
     writes_owed real b S G cs x86 frame (by subst real; exact stubStore_of S x86) K τ n hn run so H os bs xs

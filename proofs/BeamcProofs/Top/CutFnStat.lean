@@ -275,6 +275,20 @@ theorem contractNames_of (hd : d.Accepts low target mach' certs sigs g) (E : Cut
     exact (Option.some.inj hk).symm
   exact locs_named_spec hnm x (by rw [hk']; exact hx)
 
+/-- No contract of an accepted function names the unused index `NONE` as a value. -/
+theorem named_ne_none (hd : d.Accepts low target mach' certs sigs g) (E : CutEnv World)
+    (p : BeamcCore.Opt.ssa.SsaProgram) (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) :
+    ∀ c (hc : c < (cutCtxOf E p t g d).cert.contracts.val.length), ∀ v,
+      BeamcProofs.CertCheck.StartCoh.Named ((cutCtxOf E p t g d).cert.contracts.val[c]).mach_locs.val v →
+        v ≠ ssa_sym.sym.NONE.val := by
+  rintro c hc v ⟨l, lane, u, hin, rfl⟩
+  rcases contractNames_of hd E p t c hc _ hin with ⟨_, _, h, -, hne⟩ | ⟨_, h⟩
+  · injection h with _ h
+    injection h with h
+    subst h
+    exact fun e => hne (UScalar.eq_of_val_eq e)
+  · cases h
+
 /-- **`EdgeStat` of an accepted function** on x86-64, of a lowered program whose functions are well typed. -/
 theorem edgeStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutEnv World)
     (p : BeamcCore.Opt.ssa.SsaProgram) (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)

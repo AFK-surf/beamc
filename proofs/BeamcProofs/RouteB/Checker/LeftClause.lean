@@ -12,7 +12,7 @@ builtin's answer (`LeftVals.left_ret_vals`, `left_xret_vals`), and the machine's
 back in the caller, or the run ends (`LeftArm.left_return`, `left_stop`).
 
 Named premises: `RetClause.ret_clause`'s, and `rt` of `left_return` (a function that ends in a tail BIF returns one
-`Term`, `DynamicTailsBoxed`).
+`Term`, `CutRetTypes.wprog_ret`).
 -/
 
 namespace BeamcProofs.RouteB.Checker.LeftClause

@@ -34,8 +34,9 @@ What is still open is in one structure, `ProgOpen`, asked of the program the che
 
 * `low`: a process's heap limit is `2^31` below the top of the address space (E2-ROOM, V5);
 * `commute`: R-RT-FETCH-COMMUTE at the booted process (TCB-ORACLE), a law of the runtime;
-* `vals`: a function has at most `u32::MAX` values (SRC-TYPED);
-* `arms`, `just`: of the source walk (`CutStatics.statics_of`; `just` is DECIDE-SOUND (c), F-A).
+* `arms`: a `Switch` has at most `2^32 - 4` cases, so that its arms are numbered (`CutStatics.statics_of`). The
+  verifier's graph counts a function's edges in a `u32`, which gives `2^32 - 2`;
+* `just`: of the source walk, DECIDE-SOUND (c) (F-A).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -79,7 +80,6 @@ structure ProgOpen (P : WProg World) (row : MachEv.AbiRow) (cert : MachRel.Cert)
   low : ∀ s0 σ0, Boot P abiReal cert s0 σ0 → ∀ τ : Traj (edgeW P abiReal) s0, SoFar σ0 τ →
     ∀ n, InLen τ.len n → (τ.st n).outcome = .running → (RunRoom.hlim (τ.st n)).toNat + 2 ^ 31 ≤ 2 ^ 64
   commute : ∀ s0 σ0, Boot P abiReal cert s0 σ0 → P.runtime.F0FetchCommute σ0.process.pid names
-  vals : ∀ g, g < P.nfun → (P.X g).f.val_types.val.length ≤ ssa_sym.sym.NONE.val
   arms : ∀ g, g < P.nfun → ∀ (b : Nat) (blk : ssa.SsaBlock), (P.X g).f.blocks.val[b]? = some blk →
     ∃ arms, opt.ir.term_arms blk.term (alloc.vec.Vec.new _) = ok arms
   just : ∀ g, g < P.nfun → ∀ Es : Env, EnvTyped (P.X g).f Es → Es.literal = (P.X g).link.literal →
@@ -221,7 +221,7 @@ theorem owes_of
     rw [L.arch]
     exact StubStays.regsAre_x86 (StubStatOf.regs_of A hg)
   refine StubRun.runsOwe_of rfl b (S rd.cm rd.ma rd.pw) (fun g hg => MoveStatOf.moveStat_of L A hg) cs L.arch frame regs
-    O.vals (fun τ so => ?_) K
+    (fun g hg => CutFnStat.named_ne_none (A.acc g hg) E p t) (fun τ so => ?_) K
   exact steps_owed (Reads.ofState s0.m) S b (fun g hg => MoveStatOf.moveStat_of L A hg)
     (fun g hg => StubStatOf.stubStat_of st L A hg) (fun g hg => MoveStatOf.bifStat_of A hg cmp)
     (fun g hg => SegStatOf.segStat_of st L A hg) cs L.arch frame
