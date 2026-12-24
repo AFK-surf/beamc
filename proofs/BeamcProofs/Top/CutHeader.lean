@@ -2,10 +2,11 @@
 # The program header on the CUT-SWITCH route (`CUT_HEADER`, #1651c-(a))
 
 `check_program_cut` runs `cut_header` before any function check: fewer than `CUT_MAX_FUNCS`
-functions, and every selected function has its source function's id and arity (the strict route's
-reason 52 and `linear_cert_header`), fail closed. `cut_header_of_cut` reads these facts off an
-accepting `check_program_cut`, as `check_program_strict_ok` reads them off the strict checker; the
-selected function's header on a CUT run (`ImageFuns.sel_header_cut`) is this.
+functions, and every selected function has its source function's id, arity and number of results (the strict
+route's reason 52 and `linear_cert_header`; the results are CUT-NRETS), fail closed. `cut_header_of_cut` reads these
+facts off an accepting `check_program_cut`, as `check_program_strict_ok` reads them off the strict checker; the
+selected function's header on a CUT run (`ImageFuns.sel_header_cut`) is this. `cut_nrets_of_cut` reads the
+results, for `CutProg.progStat_of` (`FnStat.tie`).
 -/
 import BeamcProofs.Sim.F0.CertBridgeAssemble
 import BeamcProofs.Top.Pipeline
@@ -38,15 +39,32 @@ private theorem loop_ind {α β} (body : α → Result (ControlFlow α β)) (μ 
       obtain ⟨hi, hμ⟩ := (hstep x hx).2 x' hr
       exact ih (μ x') (h ▸ hμ) x' rfl y hi hl
 
-/-- `cut_header_fn_ok` accepting: the selected function has the source function's id and arity. -/
+/-- `cut_header_fn_ok` accepting: the selected function has the source function's id, arity and number of results. -/
 theorem cut_header_fn_ok_true {f : ssa.SsaFunction} {mf : mach.PhysMachFunction}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.cut_header_fn_ok f mf = ok true) :
-    mf.id = f.id ∧ mf.arity = f.arity := by
-  unfold BeamcCore.CertCheck.certcheck_mach.path_check.cut_header_fn_ok
-    BeamcCore.CertCheck.ssa.FuncId.Insts.CoreCmpPartialEqFuncId.eq at h
-  by_cases hid : mf.id = f.id
-  · exact ⟨hid, by simpa [hid] using h⟩
-  · simp [hid] at h
+    mf.id = f.id ∧ mf.arity = f.arity ∧ mf.nrets.val = f.ret_types.val.length := by
+  have no : ∀ {q : Prop}, (ok false : Result Bool) = ok true → q :=
+    fun e => absurd (Result.ok_injective e) (by decide)
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.cut_header_fn_ok at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hbt : b = true
+  swap
+  · rw [if_neg hbt] at h; exact no h
+  rw [if_pos hbt] at h
+  have hid : mf.id = f.id := by
+    unfold BeamcCore.CertCheck.ssa.FuncId.Insts.CoreCmpPartialEqFuncId.eq at hb
+    rw [hbt] at hb
+    exact of_decide_eq_true (Result.ok_injective hb)
+  by_cases har : mf.arity = f.arity
+  swap
+  · rw [if_neg har] at h; exact no h
+  rw [if_pos har] at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have ei : UScalar.cast .Usize mf.nrets = i := Result.ok_injective hi
+  have e : i = alloc.vec.Vec.len f.ret_types := of_decide_eq_true (Result.ok_injective h)
+  refine ⟨hid, har, ?_⟩
+  rw [← BeamcProofs.Ssa.cast_usize mf.nrets, ei, e]
+  simp [alloc.vec.Vec.len]
 
 /-- `cut_header`'s first loop ending with `true`: every function below `n` and below the source
 program's length passed `cut_header_fn_ok`. -/
@@ -144,17 +162,16 @@ theorem cut_header_loop0_true {low : lower_rt.LowProgram}
       · simp at hx'
     · simp at hx'
 
-/-- **The program header on Route B**: `check_program_cut` accepting means the selected program
-has as many functions as the lowered one, fewer than `CUT_MAX_FUNCS` (4294967271), and each has
-its source function's id and arity. -/
-theorem cut_header_of_cut {low : lower_rt.LowProgram} {target : Target}
+/-- The program header of an accepted `check_program_cut`, with each function's number of results. -/
+private theorem header_of_cut {low : lower_rt.LowProgram} {target : Target}
     {mach : mach.PhysMachProgram} {certs : Slice certfmt.Cert} {fi : Std.Usize} {code : Std.U8}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.check_program_cut low target mach certs =
       ok (fi, code)) (hv : code = BeamcCore.CertCheck.opt_verify.VALID) :
     mach.functions.val.length < 4294967271 ∧ low.functions.val.length = mach.functions.val.length ∧
       ∀ (g : Nat) (hg : g < mach.functions.val.length) (hl : g < low.functions.val.length),
         mach.functions.val[g].id = (low.functions.val[g]).ssa.id ∧
-          mach.functions.val[g].arity = (low.functions.val[g]).ssa.arity := by
+          mach.functions.val[g].arity = (low.functions.val[g]).ssa.arity ∧
+          mach.functions.val[g].nrets.val = (low.functions.val[g]).ssa.ret_types.val.length := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.check_program_cut at h
   dsimp only at h
   split at h
@@ -204,12 +221,35 @@ theorem cut_header_of_cut {low : lower_rt.LowProgram} {target : Target}
           · rename_i hok1
             refine ⟨hmax', hlen', fun g hg hl => ?_⟩
             have all := cut_header_loop0_true hloop hok1 g (by simpa [alloc.vec.Vec.len] using hg) hl hg
-            obtain ⟨hid, har⟩ := cut_header_fn_ok_true all
-            exact ⟨hid, har⟩
+            exact cut_header_fn_ok_true all
           · cases Result.ok_injective hhdr
             exact absurd hi2 (by
               unfold BeamcCore.CertCheck.certcheck_mach.path_check.CUT_HEADER
                 BeamcCore.CertCheck.opt_verify.VALID
               decide)
+
+/-- **The program header on Route B**: `check_program_cut` accepting means the selected program
+has as many functions as the lowered one, fewer than `CUT_MAX_FUNCS` (4294967271), and each has
+its source function's id and arity. -/
+theorem cut_header_of_cut {low : lower_rt.LowProgram} {target : Target}
+    {mach : mach.PhysMachProgram} {certs : Slice certfmt.Cert} {fi : Std.Usize} {code : Std.U8}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.check_program_cut low target mach certs =
+      ok (fi, code)) (hv : code = BeamcCore.CertCheck.opt_verify.VALID) :
+    mach.functions.val.length < 4294967271 ∧ low.functions.val.length = mach.functions.val.length ∧
+      ∀ (g : Nat) (hg : g < mach.functions.val.length) (hl : g < low.functions.val.length),
+        mach.functions.val[g].id = (low.functions.val[g]).ssa.id ∧
+          mach.functions.val[g].arity = (low.functions.val[g]).ssa.arity := by
+  obtain ⟨lt, len, hdr⟩ := header_of_cut h hv
+  exact ⟨lt, len, fun g hg hl => ⟨(hdr g hg hl).1, (hdr g hg hl).2.1⟩⟩
+
+/-- **CUT-NRETS**: a selected function of an accepted `check_program_cut` has its source function's number of
+results. -/
+theorem cut_nrets_of_cut {low : lower_rt.LowProgram} {target : Target}
+    {mach : mach.PhysMachProgram} {certs : Slice certfmt.Cert} {fi : Std.Usize} {code : Std.U8}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.check_program_cut low target mach certs =
+      ok (fi, code)) (hv : code = BeamcCore.CertCheck.opt_verify.VALID) (g : Nat)
+    (hg : g < mach.functions.val.length) (hl : g < low.functions.val.length) :
+    mach.functions.val[g].nrets.val = (low.functions.val[g]).ssa.ret_types.val.length :=
+  ((header_of_cut h hv).2.2 g hg hl).2.2
 
 end BeamcProofs.Top.CutHeader
