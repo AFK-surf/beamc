@@ -537,17 +537,20 @@ theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Pro
     exact moves_at_walk (S.facts g hg) (S.fn g hg) (G g hg) x86 hbn hA ht hlt hT hr fa env here hops step
   · exact .inl (prop_keep S.arch hp hops step)
 
+/-- **What a local step inside a cold stub is owed** (named premise; T6, G7): asked of a followed run only. -/
+def StubMoves (P : WProg World) (mabi : MachEv.Abi) (σ0 : State World) (s0 : MachEv.State World) : Prop :=
+  ∀ (τ : Traj (edgeW P mabi) s0) n, InLen τ.len n → SoFar τ → FollowedTo σ0 τ n → InStub P τ.st n →
+    ∀ ops m', P.prog.funcs[(τ.st n).func]? = some ops → MachStep ops (τ.st n).m m' →
+      HeapMoves P.arch mabi (τ.st n) { τ.st n with m := m' }
+
 /-- **`RunsOwe.moves`**: the next step of a followed run, unless a runtime row, keeps the heap register or moves it to an
 aligned word of the young generation. -/
 theorem moves_owed {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgStat P mabi row sigs)
     (G : ∀ g, g < P.nfun → MoveStat P g) (x86 : P.arch = MachEv.Arch.x86)
     (real : mabi = BeamcProofs.Sim.F0.AbiWitness.abiReal) {dep : Nat → Nat → Bool}
     (st : RunFrames.RunStatic P.prog P.tbl dep)
-    (stub : ∀ (τ : Traj (edgeW P mabi) s0) n, InLen τ.len (n + 1) → InStub P τ.st n →
-      ∀ ops m', P.prog.funcs[(τ.st n).func]? = some ops → MachStep ops (τ.st n).m m' →
-        HeapMoves P.arch mabi (τ.st n) { τ.st n with m := m' })
-    (τ : Traj (edgeW P mabi) s0) (n : Nat) (hn : InLen τ.len (n + 1))
-    (_ : SoFar (upto τ n (hn.le (Nat.le_succ n)))) (H : FollowedTo σ0 (upto τ n (hn.le (Nat.le_succ n))) n)
+    (stub : StubMoves P mabi σ0 s0) (τ : Traj (edgeW P mabi) s0) (n : Nat) (hn : InLen τ.len (n + 1))
+    (so : SoFar (upto τ n (hn.le (Nat.le_succ n)))) (H : FollowedTo σ0 (upto τ n (hn.le (Nat.le_succ n))) n)
     (here : ∀ k, k ≤ n → HeapHere P.arch mabi (τ.st k))
     (nr : ¬ ∃ c, MachEv.RowSat P.arch mabi P.prog P.runtime P.tbl.signals (P.tbl.row c) (τ.st n) (τ.ev n)
       (τ.st (n + 1))) :
@@ -559,7 +562,7 @@ theorem moves_owed {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Prog
     rw [e]
     exact moves_local (τ := upto τ n (hn.le (Nat.le_succ n))) b S G x86 (inLen_upto n)
       (fun k hk => running_of_step (τ := τ) (hn.le (Nat.succ_le_succ hk))) H (here n (Nat.le_refl n))
-      (fun hs => stub τ n hn hs ops m' hops step) hops step
+      (fun hs => stub _ n (inLen_upto n) so H hs ops m' hops step) hops step
   subst real
   rw [x86] at h nr loc ⊢
   exact RunGuard.moves_of_walk st loc h nr

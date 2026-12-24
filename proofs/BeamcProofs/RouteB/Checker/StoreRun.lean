@@ -363,7 +363,7 @@ theorem afterExit_prop {s : MachEv.State World} (h : OnProp P s) {f : U32}
   rw [opAt_of hf, hp] at hop
   rcases Nat.lt_or_ge (j + 1) pcs.length with h | h
   · refine .inr ⟨ops, pcs, j, h, by rw [fn]; exact hf, by rw [fn]; exact code,
-      fun a v e => by rw [hop] at e; cases e, ?_⟩
+      fun a v e => (by rw [hop] at e; cases e), ?_⟩
     rw [pc, hp]
     have hs := hsteps j h
     generalize pcs[j + 1] = q at hs ⊢
@@ -439,7 +439,7 @@ theorem store_at_body {g : Nat} (F : FnFacts P g) (S : FnStat P abiReal sigs g) 
   obtain ⟨cl', hc', o, -⟩ := hI.get _ _ (List.getElem?_eq_getElem (hI.lt hc))
   obtain rfl := Option.some.inj (hc.symm.trans hc')
   have hstp := List.getElem?_eq_getElem (hI.lt hc)
-  generalize (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val] = stp at o hstp
+  generalize (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]'(hI.lt hc) = stp at o hstp
   obtain ⟨-, hk, hfl, -⟩ := WalkStore.store_step cl hclop o
   -- the walk's step at it is accepted, and goes on
   obtain ⟨hpc, hs', z, iz, fz⟩ := BeamcProofs.CertCheck.WalkNext.tgtAt_next hA hT hr
