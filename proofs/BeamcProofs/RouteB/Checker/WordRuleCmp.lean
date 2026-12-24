@@ -507,7 +507,7 @@ theorem lit_node {ar T : BeamcCore.Opt.ssa_sym.sym.Arena} {ρ : Nat → BitVec 6
   obtain ⟨k, rfl⟩ := hl
   exact lits _ k (Wexpand.word_node (BeamcProofs.CertCheck.ArenaOk.get_ok hn) g rfl)
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 theorem term_eq_fast_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : Std.U16}
     {wa wb lit : Std.U32} {pol holds : Bool} {E : WEnv} {ρ : Nat → BitVec 64}
     (h : certcheck_mach.path_check.term_eq_fast_rule ar op wa wb lit pol holds = ok (true, ar'))

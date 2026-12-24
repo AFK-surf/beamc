@@ -309,7 +309,7 @@ theorem ite_eq_cases {α : Sort _} {c : Prop} {_ : Decidable c} {a b r : α}
   · exact .inl ⟨hc, by rw [if_pos hc] at h; exact h⟩
   · exact .inr ⟨hc, by rw [if_neg hc] at h; exact h⟩
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : certcheck_word.Lits}
     {op : Std.U16} {w b lit ep : Std.U32} {pol holds : Bool} {E : WEnv} {ρ : Nat → BitVec 64}
     (h : certcheck_mach.path_check.hdr_arity_rule ar pre op w b holds lit pol ep = ok (true, ar'))

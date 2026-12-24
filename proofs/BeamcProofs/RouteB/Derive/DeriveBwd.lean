@@ -76,7 +76,7 @@ theorem bwd_add_const {r : certcheck_derive.Dom} {k : U64} {ks i lo hi : I64}
       | simp
   rwa [this] at s
 
-set_option maxHeartbeats 16000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`AX_W_BWD`**: `row_w_bwd` keeps `DomsOk` / `ExOk` and changes only `doms`. -/
 theorem row_w_bwd_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st' : certcheck_derive.St} {n : U32} (ws : WordSem ρ ar)
