@@ -8,8 +8,9 @@ import BeamcProofs.RouteB.Checker.MacroStub
 `SegprodGcStubStays.stub_stays` on a run: between the `Jcc` at `i` and the stub's `back` label each step is
 `AheadStay.StaysAt` (`stub_staysAt`). Asked at the branch only (`StubRoom`): the machine is `Separated`, and
 the function's frame lies in the process stack. `stubStays_of` is `AheadStay.StubStays` at a macro step's start,
-where `StubRoom` is asked (the branch is reached with the pc alone moved); `falls` is `FollowStub.falls_all`, `out`
-is `FollowStub.branch_out`.
+where `StubRoom` is asked (the branch is reached with the pc alone moved). `falls` and `out` are asked at the
+branches `StubStays` itself reads, so that they come from the walk's position at the macro step's start:
+`FollowStub.falls_all` is proved from `StubStays`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.StubStays
@@ -23,6 +24,7 @@ open BeamcProofs.RouteB.Checker.CutWholeRuns
 open BeamcProofs.RouteB.Checker.EmptyWire (trajOf)
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroStub
+open BeamcProofs.RouteB.Checker.MidState (movePc)
 open BeamcProofs.Top
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
@@ -148,11 +150,12 @@ theorem stubStays_of {R : WRun P mabi} (htbl : P.tbl = MachEv.abiTable P.arch th
     (hP : OpsOf P) (hS : StubsOf P)
     (hr : ∀ g ops, P.prog.funcs[g]? = some ops → RegsAre P.arch (P.W g).p0) {k : Nat}
     (room : StubRoom P mabi (R.T.st k))
-    (falls : ∀ i sb, InLen R.T.len (i + 1) → AtStub P (R.T.st i) sb →
-      GoesOnAt (P.W (R.T.st i).func).mf.ops.val (R.T.st i).m.pc sb.back)
-    (out : ∀ i sb, InLen R.T.len (i + 1) → AtStub P (R.T.st i) sb → ¬ InStub P R.T.st i) :
+    (falls : ∀ i sb, k ≤ i → (∃ q, R.T.st i = movePc (R.T.st k) q) → InLen R.T.len (i + 1) →
+      AtStub P (R.T.st i) sb → GoesOnAt (P.W (R.T.st i).func).mf.ops.val (R.T.st i).m.pc sb.back)
+    (out : ∀ i sb, k ≤ i → (∃ q, R.T.st i = movePc (R.T.st k) q) → InLen R.T.len (i + 1) →
+      AtStub P (R.T.st i) sb → ¬ InStub P R.T.st i) :
     StubStays R k := by
-  rintro i sb - ⟨q, hq⟩ m h hm
+  rintro i sb hki ⟨q, hq⟩ m h hm
   have hlt : i < m := h.1
   have hat : AtStub P (R.T.st i) sb := h.2.1
   have hi : InLen R.T.len (i + 1) := hm.le (by omega)
@@ -161,7 +164,7 @@ theorem stubStays_of {R : WRun P mabi} (htbl : P.tbl = MachEv.abiTable P.arch th
     rw [hq]
     exact ⟨room.sep, room.low, room.high⟩
   exact stub_staysAt (τ := trajOf R) htbl hP hS (hr _ _ (ops_at hP hop).1) rm
-    (fun sb' hat' _ => falls i sb' hi hat') (out i sb hi hat) hm h
+    (fun sb' hat' _ => falls i sb' hki ⟨q, hq⟩ hi hat') (out i sb hki ⟨q, hq⟩ hi hat) hm h
 
 end
 
