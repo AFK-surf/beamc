@@ -32,7 +32,7 @@ open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.AddSound (Grows prefix_getElem?)
 open BeamcProofs.CertCheck.BarNcKeepRun (InRoles)
 open BeamcProofs.CertCheck.BarTgtWalk (BarMach barTgt_walk)
-open BeamcProofs.CertCheck.CallMove (restart stop_sstep)
+open BeamcProofs.CertCheck.CallMove (CallTgt restart stop_sstep)
 open BeamcProofs.CertCheck.CallVals (funcOp_at call_run call_vals packed_ne)
 open BeamcProofs.CertCheck.CsrSiteMach (SavedOk)
 open BeamcProofs.CertCheck.CutChecked (RunAt)

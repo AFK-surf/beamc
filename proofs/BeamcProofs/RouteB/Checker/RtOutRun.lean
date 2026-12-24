@@ -173,7 +173,7 @@ theorem bar_here (S : ProgStat P mabi row sigs) (hg : g < P.nfun) (hp : p ∈ P.
   have hsrc := src_rtcall F S.trace (S.fn g hg).segs hp (Nat.lt_of_succ_lt hl) hk
   obtain ⟨pi, ci', ar0, w0, t, hr, hpc, hs, y', psT, lits, ar, st, cur, step, op, imm, args, ar2, st2, cur2, ps', ht,
     hb, hi, hte, fa2⟩ := listed_barrier F.paths F.acc hp hx hl hsrc hI
-  have hy := iter_running hi
+  have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have I := T.inv ci' hs
   obtain ⟨ch, hn⟩ := (step_of_trace ht hr.2.2.1 hy).resolve_right (by
     obtain ⟨_, _, _, _, _, _, _, _, _, -, _, c1, _, -, -, hc1, -⟩ := id hb
@@ -573,7 +573,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       obtain ⟨fa, vu, fa2⟩ := facts_next hr hpc hs ht hi hte
       have ib := hI pi ci ar0 w0 t hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
         (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu
-        (iter_running hi)
+        (BeamcProofs.RouteB.Checker.Walk.iter_running hi)
       exact barHere_of_run R0 CutStepGlue.gcGrows F.table H hr hpc hs ht ib hi hte fa2
     refine .returned land (homeCsr P.arch P.prog (R.T.st k'.1)) ⟨?_, ?_⟩ fun ent =>
       entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes

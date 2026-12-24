@@ -50,6 +50,7 @@ open BeamcProofs.RouteB.Checker.GcStubRun (StubStat)
 open BeamcProofs.RouteB.Checker.GcTgtRun (applyGc_at)
 open BeamcProofs.RouteB.Checker.HeapMovesRun (MoveStat)
 open BeamcProofs.RouteB.Checker.HopMachOf (HopRun SegStat toM)
+open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MidState (movePc)
 open BeamcProofs.RouteB.Checker.OpenTgtOf
 open BeamcProofs.RouteB.Checker.PlainStay (gc_lt walk_step)
@@ -302,7 +303,8 @@ theorem gc_run {sp rm : U32} {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.
   have I := F.table.inv ci hs
   obtain ⟨-, eP, -, -, -, -⟩ := S.shared g hg
   have Q := gcAt_run S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk R0 epo ha
-  have fa1 := (facts_at hr.2.1 hr.2.2.1 hr.2.2.2.1 hT (iter_running hi)).1
+  have fa1 := (facts_at hr.2.1 hr.2.2.1 (Nat.lt_of_succ_lt hr.2.2.2.1) hT
+    (BeamcProofs.RouteB.Checker.Walk.iter_running hi)).1
   have held := BeamcProofs.CertCheck.CsrHomesOk.apply_gc_homes (applyGc_at hi sT.at_ hk).1
   obtain ⟨Zn, vn, npin, coh, -, -, -, -, -, tpc⟩ := id hb
   rcases AheadStay.quiet_op sT I (F.table.noErr ci hs) (.inl ⟨_, _, _, _, hk⟩) with st' | ⟨cond, l, ho⟩
@@ -463,7 +465,7 @@ theorem event_run {eC' : Nat → BitVec 64}
   have I := T.inv ci hs
   obtain ⟨eA, eP, -, -, -, eF⟩ := S.shared g hg
   have CL := cutLabels_of (S.facts g hg) F.entry
-  have hy := iter_running hi
+  have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   obtain ⟨_, _, _, -, -, -, -, -, -, tpc⟩ := id hb
   obtain ⟨-, _, cl, _, -, -, hc, -⟩ := id tpc
   have hf : (R.T.st k.1).func = g := tpc.1.trans eF
@@ -599,7 +601,7 @@ theorem runs_of (SS : SegStat P g) (hopRun : HopRun R g k k') :
       y'.2.2.2.2 = true → eC' = eC := by
     intro pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi hy'
     obtain ⟨stp, hstp, -⟩ := BeamcProofs.CertCheck.CutWalk.iter_silent_next hi hy'
-    refine h2 (not_collects T hr hs hT (iter_running hi) hstp fun _ _ _ _ e => ?_)
+    refine h2 (not_collects T hr hs hT (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hstp fun _ _ _ _ e => ?_)
     rcases PlainStay.silent_kind hi hy' hstp with h | h | h <;> cases h.symm.trans e
   refine ⟨eC', ⟨fun pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi fa hy' Zn => ?_,
     fun pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi hy' => silent hr hpc hs hT hi hy',
