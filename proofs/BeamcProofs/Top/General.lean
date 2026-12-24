@@ -87,9 +87,9 @@ theorem fixedModel_checkedDriver (prod : Production) (target : Target) :
 places each data symbol of the object (`beamc_lit_n` and the two literal-area symbols,
 `Image.isDataSym`) at the load address of this object's input data section
 plus the symbol's offset (`obj.dataSyms`, read from the written object). Only the `some` half: a
-name `obj.dataSyms` does not list is unconstrained (Fable 12-18 14:07; lead 14:15). `obj.dataSyms` is not tied to the
-compiled image: the driver's entry glue moves rodata symbols (`LIT-SYMS-POST-GLUE`, closed by #1966 (`objlits`) with #1980 (area symbols in `dataSyms`, (1) proved on the written object)). That the object at that place represents the literal's value is not trusted: the
-extracted literal-area check (`encode/verify/lits.rs`) proves it (OPEN `LIT-VALUE-FROM-VERIFY`). -/
+name `obj.dataSyms` does not list is unconstrained (Fable 12-18 14:07; lead 14:15). `obj.dataSyms` need not be the
+compiled image's, since the driver's entry glue moves rodata symbols; `DriverAgrees`'s literal clause (`LitAgrees`) ties the two (`LIT-SYMS-POST-GLUE`, closed by #1966 (`objlits`) with #1980 (area symbols in `dataSyms`, (1) proved on the written object)). That the object at that place represents the literal's value is not trusted: the
+extracted literal-area check (`encode/verify/lits.rs`) proves it (`LitSees.litSees_of_run`, over `LIT-AREA-LOADED`). -/
 def _root_.BeamcProofs.Top.NativeModel.LinkData {St World : Type} (model : NativeModel St World)
     (obj : Image) : Prop :=
   ∀ S p, obj.dataSyms S = some p →
@@ -173,7 +173,7 @@ structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model
   arrivals : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names)
   /-- The linker places each literal symbol of the object at its data section's load address plus
   the symbol's offset (`TCB-LINK`'s clause `LINK-DATA`, ISA-DATA-RELOC; layout only, no value; what memory holds
-  there is not a clause yet: it is added and reviewed with OPEN `LIT-VALUE-FROM-VERIFY`). The x86-64 machine runs a literal's `lea` to
+  there is `litLoaded`'s clause, and that it represents the literal's value is proved, `LitSees.litSees_of_run`). The x86-64 machine runs a literal's `lea` to
   `dataAddr S` (`x86LTSR`'s data step). -/
   linkData : model.LinkData obj
   /-- The loader maps the object's literal areas at the linked addresses of their symbols, as the
