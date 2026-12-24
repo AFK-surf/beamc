@@ -4,7 +4,7 @@ import BeamcProofs.Top.LiftHopGeneric
 /-! # Which opcodes start with a primitive of a G4 group
 
 `lowered_origin`: in the reference front end, a lowering that starts with a primitive of the families `arith`,
-`binary` or `record` comes from the opcodes `Origin` names, and some primitives of those families (the
+`binary`, `map` or `record` comes from the opcodes `Origin` names, and some primitives of those families (the
 optimizer's) start none. So a condition on those opcodes' operands is a condition on the bytecode, not on
 placements. One walk over the front end serves them all.
 -/
@@ -47,7 +47,12 @@ def Origin (op : Nat) : Prim → Prop
   | .bsSetPosition => op = 168
   | .bsCreateBin .. => op = 177
   | .callSizeBif .. => op = 10 ∨ op = 124
+  | .callBif .. => op ∈ [10, 11, 124, 125, 152, 185]
   | .callTotalBif .. => op = 9
+  | .putMapAssoc => op = 154
+  | .putMapExact => op = 155
+  | .hasMapFields => op = 156 ∨ op = 157
+  | .getMapElements => op = 158
   | .discard | .intDiv .. | .intRem .. | .isFloat .. | .boxI64 | .unboxI64 | .floatUnbox | .checkedI64 ..
   | .wrapI64 .. | .cmpI64Lt | .cmpI64Eq | .cmpI64LtTerm | .cmpI64EqTerm | .fixnumChecked ..
   | .bsEnsureAtLeast .. | .bsTestTail .. => False
@@ -118,7 +123,8 @@ theorem arithmetic_origin {op : Nat} {m f : String} {p : Prim} (two : op = 11 �
 
 theorem traced_lowerBif (op : Nat) (ctx : Frontend.Context) (fail : Option Nat) (i : U64)
     (args : List beam.BeamArg) (dst : beam.BeamArg) (one : args.length = 1 → op = 10 ∨ op = 124)
-    (two : args.length = 2 → op = 11 ∨ op = 125) : Traced op (Frontend.lowerBif ctx fail i args dst) := by
+    (two : args.length = 2 → op = 11 ∨ op = 125) (call : op ∈ [10, 11, 124, 125, 152, 185]) :
+    Traced op (Frontend.lowerBif ctx fail i args dst) := by
   unfold Frontend.lowerBif
   refine traced_bind fun e => ?_
   obtain ⟨modAtom, funAtom, arity⟩ := e
@@ -133,13 +139,13 @@ theorem traced_lowerBif (op : Nat) (ctx : Frontend.Context) (fail : Option Nat) 
   split
   · rename_i isTwo
     cases h : arithmetic modName funName with
-    | none => exact trivial
+    | none => exact call
     | some p => exact arithmetic_origin (two (length.trans isTwo)) h
   · split
     · rename_i sized
       simp only [Bool.and_eq_true, decide_eq_true_eq] at sized
       exact one (length.trans sized.1.1)
-    · exact trivial
+    · exact call
 
 theorem traced_lowerBif0 (ctx : Frontend.Context) (i : U64) (dst : beam.BeamArg) :
     Traced 9 (Frontend.lowerBif0 ctx i dst) := by
@@ -197,7 +203,8 @@ theorem traced_lowerStructured (ctx : Frontend.Context) (op : Nat) (args : List 
     | (refine traced_some ?_; origin_leaf; done)
     | exact traced_pure (createExternal_origin ctx _ _ _)
     | (refine traced_bind fun _ => ?_)
-    | (refine traced_pure ?_; show Origin _ (if _ then _ else _); split <;> exact trivial)
+    | (refine traced_pure ?_; show Origin _ (if _ then _ else _)
+       split <;> first | (exfalso; omega) | exact rfl | (simp only [Origin]; omega))
     | split
     | (dsimp only)
 
@@ -251,7 +258,7 @@ theorem traced_lowerSingle (ctx : Frontend.Context) (pc op : Nat) (args : List b
   all_goals
     repeat' first
       | exact traced_none
-      | exact traced_lowerBif _ _ _ _ _ _ (by simp) (by simp)
+      | exact traced_lowerBif _ _ _ _ _ _ (by simp) (by simp) (by decide)
       | exact traced_lowerBif0 _ _ _
       | exact traced_callExt _ _ _ _ _
       | exact traced_callLocal _ _ _ _ _
