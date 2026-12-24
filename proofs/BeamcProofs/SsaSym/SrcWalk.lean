@@ -1752,7 +1752,8 @@ theorem cleared_set {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {u : 
     rw [he, List.getElem?_set_ne hne]
 
 theorem clear_body {v : alloc.vec.Vec (ssa.ValId × U32)} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P}
-    {d : Usize} {r : ControlFlow (BeamcCore.CertCheck.certcheck_mach.path_check.P × Usize) BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {d : Usize} {r : ControlFlow (BeamcCore.CertCheck.certcheck_mach.path_check.P × Usize)
+      BeamcCore.CertCheck.certcheck_mach.path_check.P}
     (hs : BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0.body v ps d = ok r) :
     (∀ st, r = .cont st → Cleared ps st.1) ∧ (∀ p, r = .done p → p = ps) := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0.body at hs
@@ -5233,7 +5234,8 @@ theorem recipe_fallible_exit {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : 
 
 /-- A paired barrier only advances the walk's barrier and pair cursors. -/
 theorem pair_barrier_shape {ar ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P} {key} {w w1 : U64}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P} {key}
+    {w w1 : U64}
     {r : alloc.vec.Vec U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar f px ps key w = ok (some r, ar1, ps1, w1)) :
     ∃ nb np, ps1 = { ps with next_bar := nb, next_pair := np } := by

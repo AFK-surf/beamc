@@ -17,7 +17,8 @@ has meant the returned value since the path's start (`tgt_bar_pend`, `PendVal`),
 (`evn`).
 
 Named premises besides `barrier_ready`'s: `own` (**SRC-ROW-AT-DST**: the row binds its own destinations'
-leaves; `src_row` checks it with `results_named`), `ret` (`SrcRet`, from the call's contract: `ResumeOk`, or the runtime row's result), `sendT`
+leaves; `src_row` checks it with `results_named`), `ret` (`SrcRet`, from the call's contract:
+`ResumeOk`, or the runtime row's result), `sendT`
 (a `Send`'s destination has its message's type).
 -/
 

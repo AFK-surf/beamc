@@ -45,20 +45,21 @@ inductive BarBinds (f : ssa.SsaFunction) (ps1 ps' : BeamcCore.CertCheck.certchec
 
 /-- **What the exception check did on a row that goes on** (U1): nothing (a `Send`), or `exc_decide` answered `VALID`
 for the row's edge: no edge and nothing read, or the path's decision that the call did not raise. -/
-def ExcNext (px : BeamcCore.Opt.certfmt.PathExt) (s3 : ssa_sym.ssa.InstrSym) (r : alloc.vec.Vec U32)
-    (ar3 : ssa_sym.sym.Arena) (ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w1 : U64)
+def ExcNext (px : BeamcCore.Opt.certfmt.PathExt) (ins : ssa.SsaInstr) (s3 : ssa_sym.ssa.InstrSym)
+    (r : alloc.vec.Vec U32) (ar3 : ssa_sym.sym.Arena) (ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w1 : U64)
     (ar4 : ssa_sym.sym.Arena) (ps2 : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w2 : U64) : Prop :=
-  (ar4 = ar3 ∧ ps2 = ps1 ∧ w2 = w1) ∨ ∃ handler,
+  ((∃ a b c d, ins = .Send a b c d) ∧ ar4 = ar3 ∧ ps2 = ps1 ∧ w2 = w1) ∨ ∃ handler,
     BeamcCore.CertCheck.certcheck_mach.path_check.exit_block s3.exit = ok handler ∧
     BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar3 ps1 px r.deref handler false w1 =
       ok (BeamcCore.CertCheck.opt_verify.VALID, ar4, ps2, w2)
 
 /-- The check moves only the decision cursor, and its arena did not overflow. -/
-theorem ExcNext.shape {px : BeamcCore.Opt.certfmt.PathExt} {s3 : ssa_sym.ssa.InstrSym} {r : alloc.vec.Vec U32}
+theorem ExcNext.shape {px : BeamcCore.Opt.certfmt.PathExt} {ins : ssa.SsaInstr} {s3 : ssa_sym.ssa.InstrSym}
+    {r : alloc.vec.Vec U32}
     {ar3 ar4 : ssa_sym.sym.Arena} {ps1 ps2 : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w1 w2 : U64}
-    (h : ExcNext px s3 r ar3 ps1 w1 ar4 ps2 w2) (nov : ar3.overflow = false) :
+    (h : ExcNext px ins s3 r ar3 ps1 w1 ar4 ps2 w2) (nov : ar3.overflow = false) :
     (∃ n, ps2 = { ps1 with next_dec := n }) ∧ ar4.overflow = false := by
-  rcases h with ⟨rfl, rfl, -⟩ | ⟨handler, -, h⟩
+  rcases h with ⟨-, rfl, rfl, -⟩ | ⟨handler, -, h⟩
   · exact ⟨⟨ps2.next_dec, rfl⟩, nov⟩
   · exact ⟨exc_decide_shape h, (exc_decide_facts h).2.2 rfl nov⟩
 
@@ -71,7 +72,7 @@ def BarNext (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok (some key) ∧
     BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar2 f px ps key w = ok (some r, ar3, ps1, w1) ∧
     ar3.overflow = false ∧ s3.defs.val.length = r.val.length ∧
-    ExcNext px s3 r ar3 ps1 w1 ar4 ps2 w' ∧
+    ExcNext px ins s3 r ar3 ps1 w1 ar4 ps2 w' ∧
     BarBinds f ps2 ps' ins (s3.defs.val.map (·.1)) r.val ar4 ar'
 
 /-- A binding loop binds in order. -/
@@ -354,7 +355,7 @@ theorem srcTailSend_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     have hlen : s3.defs.val.length = r.val.length := by
       simp only [bne_eq_false_iff_eq] at hlr
       simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
-    exact ⟨.inl hk, key, ps1, _, r, _, _, _, ho, hp, hov3, hlen, .inl ⟨rfl, rfl, rfl⟩,
+    exact ⟨.inl hk, key, ps1, _, r, _, _, _, ho, hp, hov3, hlen, .inl ⟨⟨_, _, _, _, hins⟩, rfl, rfl, rfl⟩,
       .send hins hv hov4 hvn (envOf_index_mut _ hi2 hm) rfl⟩
   · -- Effect
     rename_i hk
@@ -382,7 +383,7 @@ theorem srcTailSend_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     have hlen : s3.defs.val.length = r.val.length := by
       simp only [bne_eq_false_iff_eq] at hlr
       simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
-    exact ⟨.inr hk, key, ps1, _, r, _, _, _, ho, hp, hov3, hlen, .inl ⟨rfl, rfl, rfl⟩,
+    exact ⟨.inr hk, key, ps1, _, r, _, _, _, ho, hp, hov3, hlen, .inl ⟨⟨_, _, _, _, hins⟩, rfl, rfl, rfl⟩,
       .send hins hv hov4 hvn (envOf_index_mut _ hi2 hm) rfl⟩
   · -- Marker
     exfalso

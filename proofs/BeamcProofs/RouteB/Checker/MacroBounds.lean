@@ -19,7 +19,8 @@ defines them from the run's states and the producer's calls (`WProg.W`), as chec
   where the `Label` is a cut. Either way the next boundary is the `Label`;
 * **propagation code** (`InProp`): entered by an unwinding jump (the folded check's `Jcc` taken, or the `Jmp` after
   `CallRt Raise`) or by a builtin's call that raised (`BifRaised`: the code does not take the exception itself, and may
-  have no check, `[Label;] [FrameExit;] Ret` handing the non-value on; CALL-PROP-CHECK), every op is one step of the unwinding relation. A walk can run into
+  have no check, `[Label;] [FrameExit;] Ret` handing the non-value on; CALL-PROP-CHECK), every op is
+  one step of the unwinding relation. A walk can run into
   the same code by another jump; then its ops are steps of that walk, so what counts is how the run got there.
 
 * **the call through an `ApplyMfa` resolver** (`InWindow`, E2-APPLYMFA-RESTATE): the resolver runs the

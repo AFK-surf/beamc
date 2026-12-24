@@ -316,6 +316,7 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
     (sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, (P.X g).f.blocks.val[b]? = some sb →
       BeamcCore.Opt.ssa.SsaInstr.Send dst dest msg reds ∈ sb.instrs.val →
       (valType (P.X g).f msg).map valTypeCode = (valType (P.X g).f dst).map valTypeCode)
+    (small : d.lf.ssa.blocks.val.length < 2 ^ 32)
     (callees : Callees P BeamcProofs.Sim.F0.AbiWitness.abiReal (sigsOf p) g)
     (tie : ∀ (f np nr : U32) rs, (P.W g).sigs.val[f.val]? = some (np, nr) → (sigsOf p).rets f = some rs →
       nr.val = rs.length) :
@@ -348,7 +349,7 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
       revert stat
       rw [hX]
       exact fun stat => edgeStat_of hd E p t harch wf ids row stat
-    call := ⟨link, lits, fwd, stat, sendT, raisedOff _⟩
+    call := ⟨link, lits, fwd, stat, sendT, by rw [hX]; exact small, raisedOff _⟩
     callees := callees
     room := by rw [harF]; exact room_of hd
     args := fun ci n cl hc => by rw [hB ci n cl hc, hP]; exact hargs

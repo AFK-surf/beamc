@@ -115,10 +115,11 @@ theorem gt_exc_decide {ar : Arena} {ps : certcheck_mach.path_check.P} {px : Beam
   kcrawl
 
 /-- The exception check of a row that goes on, too. -/
-theorem gt_exc_next {px : BeamcCore.Opt.certfmt.PathExt} {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
+theorem gt_exc_next {px : BeamcCore.Opt.certfmt.PathExt} {ins : BeamcCore.Opt.ssa.SsaInstr}
+    {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
     {r : alloc.vec.Vec Std.U32} {ar3 ar4 : Arena} {ps1 ps2 : certcheck_mach.path_check.P} {w1 w2 : Std.U64}
-    (h : BeamcProofs.SsaSym.Ext.ExcNext px s3 r ar3 ps1 w1 ar4 ps2 w2) : Fr ar3 ar4 := by
-  rcases h with ⟨rfl, -, -⟩ | ⟨_, -, h⟩
+    (h : BeamcProofs.SsaSym.Ext.ExcNext px ins s3 r ar3 ps1 w1 ar4 ps2 w2) : Fr ar3 ar4 := by
+  rcases h with ⟨-, rfl, -, -⟩ | ⟨_, -, h⟩
   · exact Fr.refl _
   · exact gt_exc_decide _ h
 

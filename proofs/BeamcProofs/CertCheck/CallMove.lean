@@ -14,7 +14,7 @@ source from `σ1`, the call's, serves them all:
 
 * `ExcVn.lean`'s `pendFree_stop` and `valUniq_next`: what `CallReturned.srcPart_barrier_back` asks of the walk at
   the event;
-* `eventPrem_call`: one path's `EventPrem`, from the call's return (`CallBack`);
+* `eventPrem_call`: one path's `EventPrem`, from how the call ended (`CallEnd`);
 * `call_move`: the source's move of the step, the silent run and the call's step, and every path's `EventPrem` after it.
 
 Named premises: `CallStat` (the function's static facts), `CallPrem` (one path's facts of the event besides its
@@ -76,6 +76,8 @@ structure CallStat (X : CutCtx World) : Prop where
   sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, X.f.blocks.val[b]? = some sb →
     BeamcCore.Opt.ssa.SsaInstr.Send dst dest msg reds ∈ sb.instrs.val →
     (valType X.f msg).map valTypeCode = (valType X.f dst).map valTypeCode
+  /-- The function's block ids are below `NONE`. -/
+  small : X.f.blocks.val.length < 2 ^ 32
   raised : RaisedOff X
 
 /-- **What one accepted path gives at a paired barrier, besides the source's side** (`EventPrem`'s target half), with
@@ -139,7 +141,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
     {trs : BeamcProofs.Spec.Trace} (run : ResVia (Quiet X.f X.base X.m) X.runtime X.code σs trs σ1)
     (stop : AtBarrier X.f X.base σ1)
     (back : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
-      CallBack X (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
+      CallEnd X (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
         (Reads.ofState (seen X W ci σt' (restart ar2 st2 cur2)).m) st2 bar.results.val σ1 σ') :
     EventPrem X entryCsr pin c cm ma pw W σs σ' σt σt' pi ci ar0 w0 X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ar st cur (.Barrier step op imm args)
@@ -171,7 +173,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       (valUniq_next hA ct hlt ht hpc hsg hi hte) coh'.1 (pendFree_stop R0 hi coh.1 pf) P.op.pf src coh fa S.lk S.lf
       al P.nnv (BeamcProofs.CertCheck.BootShape.termLane) S.stat S.sendT P.own
       (fun arS0 psS0 wS0 hs => P.fresh arS0 psS0 wS0 hs hpc) (fz := fz) (pp.keep pre fun _ _ => rfl)
-      run stop back S.raised
+      run stop back S.raised S.small
     rw [hH, hR] at key
     rw [pwE]
     exact key
@@ -249,7 +251,7 @@ theorem call_move (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat 
           certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
             ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
           ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
-            CallBack X (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
+            CallEnd X (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
               (Reads.ofState (seen X W ci σt' (restart ar2 st2 cur2)).m) st2 bar.results.val σ1 σ') :
     ∃ σ1 tr1 σ', ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧ eraseInternalEvents tr1 = [] ∧
       ProcKeep σs σ1 ∧ Q σ1 σ' ∧
