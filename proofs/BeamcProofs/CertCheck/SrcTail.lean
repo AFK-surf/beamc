@@ -238,9 +238,9 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
   have fit : z.2.1.step.val + 1 < 4294967296 := by
     have : psE.step.val < 4294967296 := by scalar_tac
     omega
-  have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0.step.val := by
+  have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0'.step.val := by
     rw [s0]; first | exact Cnt.zero | simpa using (Cnt.zero (f := X.f) (pc := X.cert.cut.paths.val[pi.val]))
-  obtain ⟨pz, noRow⟩ := rowAt_term_none h1 rest nb c0 ⟨by omega, fun j hj => by omega⟩ h2 hk fit
+  obtain ⟨pz, noRow⟩ := rowAt_term_none h1 rest nb c0 ⟨by omega, fun j hj => by have hj' : j < psS0'.next_pair.val := hj; omega⟩ h2 hk fit
   -- every pair is consumed by the walk's end, the terminator's last
   have lenP : (X.cert.paths.val[pi.val]).pairs.val.length = z.2.1.next_pair.val + 1 := by
     have a : psE.next_bar.val = psE.next_pair.val := (walk_cursors chE nb).2 hnb0
@@ -283,7 +283,7 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
     · obtain ⟨q, b, hq, hb, hqb⟩ := pz.2 j (by omega)
       rw [hp] at hq
       obtain rfl := Option.some.inj hq
-      rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, before j (by omega)] at hb
+      rw [show z.2.1.bars = psS0'.bars from congrArg (·.1) logZ, before j (by omega)] at hb
       exact once b (List.mem_of_getElem? hb) (hqb.symm.trans (hep.symm.trans hes))
   · obtain ⟨lo, hi'⟩ := hnew no1
     have h1' : ar1.nodes.val[r.val]? = some ar1.nodes.val[r.val] := List.getElem?_eq_getElem hi'
