@@ -2,6 +2,7 @@ import BeamcProofs.CertCheck.TailVals
 import BeamcProofs.CertCheck.BarVal
 import BeamcProofs.CertCheck.BarrierStop
 import BeamcProofs.RouteB.Checker.RetSiteOf
+import BeamcProofs.CertCheck.SrcOff
 
 /-!
 # The arguments at a call of a compiled function (CUT-P-CALLEE; LV)
@@ -454,6 +455,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
             (argAt cl.pB.ri.args.val pin σt.m j) vs[j] := by
   obtain ⟨np, nr, xs, arW, hopE, himm, haw, gW, hres, nn⟩ := call_words I ne hc hop direct hi
   obtain ⟨Zn, vn, npin, coh, -, -, -, ⟨-, al⟩, src, hT⟩ := hb
+  replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
   obtain ⟨hseen, hctx, hsp⟩ := callOp_at hT hc hop direct
   rw [hseen] at coh
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi

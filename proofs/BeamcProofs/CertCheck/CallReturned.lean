@@ -2,6 +2,7 @@ import BeamcProofs.RouteB.E2.ApplyMfaProd
 import BeamcProofs.CertCheck.BarRetReg
 import BeamcProofs.CertCheck.BifReturn
 import BeamcProofs.CertCheck.EventStep
+import BeamcProofs.CertCheck.RaisedRow
 import BeamcProofs.CertCheck.TailFirst
 import BeamcProofs.RouteB.E2.Barrier
 import BeamcProofs.RouteB.E2.RtRow
@@ -56,25 +57,39 @@ structure CallBack (X : CutCtx World) (hv' : HeapView) (R' : Reads) (st2 : certc
       ∀ d r, (∀ a b c e, ins ≠ .Send a b c e) → verifierDestinations ins = [d] → res = [r] →
         ∀ q, RegHolds st2 q r.val → ∃ t v, X.f.val_types.val[d.val]? = some t ∧
           σ'.frame.regs (slot X.entry d) = some v ∧ LaneRepr hv' t (R'.reg q) v
+  /-- A `Send`'s answer is its message and a builtin's is a value: both are terms. -/
+  term : ∀ (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) ins, X.f.blocks.val[b]? = some sb →
+    sb.instrs.val[k]? = some ins → σ1.frame.point.pc = blockPc X.f X.base b + k →
+    (∃ a b c e, ins = .Send a b c e) ∨ (∃ d m fn xs t, ins = .CallBif d m fn xs t) →
+    ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q ≠ BeamcProofs.Sim.MachEv.theNonValue
   tail : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) m fn args, X.f.blocks.val[b]? = some sb →
     sb.term = .TailCallBif m fn args → σ1.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length →
     ∃ v, SrcGone X σ' v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
       ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → LaneRepr hv' .Term (R'.reg q) v
 
-/-- **A held result's pin after the barrier is a register's word** (`LeftWord`). -/
-theorem leftWord_of_row {ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+/-- **A held result's pin after the barrier is a register's word.** -/
+theorem barPin_held {ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
     {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st2 : certcheck_mach.MState} {npin fz : Nat → Option (BitVec 64)}
-    {R' : Reads} {hv' : HeapView} {r : Std.U32} {v : FullVal} (pf' : PendFree ps' lits (ar2, st2)) (fa : Facts ar2)
-    (resV : ResVal ps' ar2) (held : ∃ q, RegHolds st2 q r.val)
-    (row : ∀ q, RegHolds st2 q r.val → LaneRepr hv' .Term (R'.reg q) v) :
-    LeftWord hv' (barPin ps' npin fz st2 R') r v := by
+    {R' : Reads} {r : Std.U32} (pf' : PendFree ps' lits (ar2, st2)) (fa : Facts ar2) (resV : ResVal ps' ar2)
+    (held : ∃ q, RegHolds st2 q r.val) :
+    ∃ q, RegHolds st2 q r.val ∧ barPin ps' npin fz st2 R' r.val = some (R'.reg q) := by
   have np : ¬ Pend ps' r.val := by
     intro hp
     obtain ⟨e, he, -, u, hu, hur⟩ := id hp
     obtain ⟨k, hk⟩ := resV e he u hu
     obtain ⟨q, hq⟩ := held
     exact not_pend_of_reg pf' fa hq ⟨k, by rw [← hur]; exact hk, rfl⟩ hp
-  exact ⟨_, by unfold barPin; rw [if_neg np, dif_pos held], row _ (Classical.choose_spec held)⟩
+  exact ⟨_, Classical.choose_spec held, by unfold barPin; rw [if_neg np, dif_pos held]⟩
+
+/-- It represents what the call's register does (`LeftWord`). -/
+theorem leftWord_of_row {ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st2 : certcheck_mach.MState} {npin fz : Nat → Option (BitVec 64)}
+    {R' : Reads} {hv' : HeapView} {r : Std.U32} {v : FullVal} (pf' : PendFree ps' lits (ar2, st2)) (fa : Facts ar2)
+    (resV : ResVal ps' ar2) (held : ∃ q, RegHolds st2 q r.val)
+    (row : ∀ q, RegHolds st2 q r.val → LaneRepr hv' .Term (R'.reg q) v) :
+    LeftWord hv' (barPin ps' npin fz st2 R') r v := by
+  obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := R') pf' fa resV held
+  exact ⟨_, hpin, row q hq⟩
 
 set_option maxHeartbeats 1000000 in
 /-- **`SrcPart` across a paired barrier whose call has returned.** `run`, `stop`: the source's silent run to the
@@ -84,8 +99,6 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
-    -- scope limit U1-RAISED-ROW
-    (noRaise : NoRaisedRow X pi ci ar0 w0)
     (sf : SegFwd X.segs.val[ci.val]) {tr : List (Nat × Nat)} (ct : PathTrace X pi ci tr)
     {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
     {cur cur2 : certcheck_mach.Cursor} {ps' : certcheck_mach.path_check.P} {step op imm args}
@@ -133,13 +146,18 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         ok (.Exit ts, ar', ps1, w') → z.2.1.next_pair.val = psT.bars.val.length →
       ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] →
         ∃ k, ar'.nodes.val[r.val]? = some (.Fresh k))
+    -- the pending results are pinned to the prophecy's words
+    (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pwOf X RR H ci pi ar0 w0).word ar psT npin)
     -- the call
     {trs : BeamcProofs.Spec.Trace} (run : ResVia (Quiet X.f X.base X.m) X.runtime X.code σs trs σ1)
     (stop : AtBarrier X.f X.base σ1)
     (back : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
-      CallBack X (H (i + 1)) (RR ar0 w0 (i + 1)) st2 bar.results.val σ1 σ') :
-    SrcPart X c σ' pi ci ar0 w0 ps' vn (pwOf X RR H ci pi ar0 w0) st2.epoch.val
-      (LeftWord (H (i + 1)) (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)))) := by
+      CallBack X (H (i + 1)) (RR ar0 w0 (i + 1)) st2 bar.results.val σ1 σ')
+    -- a path on which the row raised, at a call that returned
+    (off : RaisedOff X) :
+    SrcPart X c σ' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pwOf X RR H ci pi ar0 w0) st2.epoch.val
+        (LeftWord (H (i + 1)) (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)))) ∨
+      SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1))) := by
   have no2 : ar2.overflow = false := fa2.2.2.1
   obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   obtain ⟨bar0, hbar0⟩ : ∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar := by
@@ -153,8 +171,8 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
       (walkRun_grow R0 gcG (barGrows gcG) w2 (.inl rfl)) no2
     exact BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG w2 (.inl rfl)
       (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al) rfl hpr no4)
-  refine srcPart_barrier R0 gcG hA ht hpc hsg noRaise sf ct hi hte no2 src coh fa lk lf al nnv termL stat sendT own fresh
-    ?_ ?_
+  refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte no2 src coh fa lk lf al nnv termL stat sendT own fresh
+    ?_ ?_ ?_
   · -- a `TailCallBif`
     intro arS0 psS0 wS0 _ _ x' b' sb bu fr z arm ts ar' ps1 w' m fn cargs _ h2 hk hbif _ _ _ Es σ2 tr2 _ _ _ _ _ _
       run2 _ at2
@@ -169,11 +187,29 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     intro Es b' sb z σ2 tr2 run2 _ at2 hsb _ ins key hins hkey
     obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow hsb hins hkey)
     obtain ⟨h3, h4⟩ := B.row b' _ sb ins key hsb hins hkey at2.pc
-    refine ⟨h3, fun d r ns hd hbar hp hnp hv => ?_⟩
+    refine ⟨h3, fun d r ns hd hbar hp hnp hv => ?_, fun hsend bar r hbar hr hp hnv => ?_⟩
+    swap
+    · -- a `Send`'s answer: the word its register holds, the pinned one
+      obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
+      obtain ⟨q, hq⟩ := result_held hsg hpc ht hi hte fa2 ba hbar (by rw [hr]; exact List.mem_singleton_self _)
+      obtain ⟨k0, w, hv, hw, hpin⟩ := pp r.val hp
+      refine B.term b' _ sb ins hsb hins at2.pc (.inl hsend) r hr q hq ?_
+      rw [BeamcProofs.CertCheck.RetWord.pwRet_of hpc hsg ht hi hte fa2 uq ba pfB pf' q r.val k0 w hq hp hv hw]
+      exact Option.some.inj (hpin.symm.trans hnv)
     obtain ⟨bar, hbar, hr⟩ := hbar
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
     exact pwVal_at hpc hsg ht hi hte fa2 uq ba pfB hp hnp hv hbar
       (by rw [hr]; exact List.mem_singleton_self _) (h4 d r ns hd hr)
+  · -- a raised row
+    intro arS0 psS0 wS0 hs hpx x' b' sb bu fr z σ2 tr2 Es h1 h2 hrais hn run2 at2
+    obtain ⟨ins, key, hins, hkey⟩ := raisedAt_row h2 hrais
+    obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow h2.hsb hins hkey)
+    refine off hA ht hpc hsg hi hte _ (fun bar r hbar hr => ?_) arS0 psS0 wS0 hs hpx x' b' sb bu fr z h1 h2 hrais hn
+    obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
+    obtain ⟨d, m, fn, xs, t, hcb⟩ := raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais
+    obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := RR ar0 w0 (i + 1)) pf' fa2 resV
+      (result_held hsg hpc ht hi hte fa2 ba hbar (by rw [hr]; exact List.mem_singleton_self _))
+    exact ⟨_, hpin, B.term b' _ sb _ h2.hsb hcb at2.pc (.inr ⟨d, m, fn, xs, _, rfl⟩) r hr q hq⟩
 
 /-! ## A builtin's call -/
 
@@ -194,14 +230,21 @@ theorem pos_uniq {b b' k k' : Nat} {sb sb' : BeamcCore.Opt.ssa.SsaBlock} (hb : X
 theorem callBack_callBif {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
     {σ1 σ' : State World} (hb : X.f.blocks.val[b]? = some sb)
     (pc : σ1.frame.point.pc = blockPc X.f X.base b + k) {dst : BeamcCore.Opt.ssa.ValId} {m fn : Std.U32}
-    {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} (hk : sb.instrs.val[k]? = some (.CallBif dst m fn args none))
+    {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {edge : Option BeamcCore.Opt.ssa.BlockId} (hk : sb.instrs.val[k]? = some (.CallBif dst m fn args edge))
     (term : X.f.val_types.val[dst.val]? = some .Term) {ret : BitVec 64}
     (held : ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret)
-    (land : SrcRet X.runtime X.code X.entry (.CallBif dst m fn args none) σ1 σ')
+    (land : SrcRet X.runtime X.code X.entry (.CallBif dst m fn args edge) σ1 σ')
     (repr : ∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr hv' .Term ret v) :
     CallBack X hv' R' st2 res σ1 σ' := by
   have hlt := (List.getElem?_eq_some_iff.mp hk).1
-  refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_, fun b' sb' m' fn' args' hb' _ pc' => ?_⟩
+  refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_,
+    fun b' k' sb' ins hb' hins pc' _ r hr q hq hnv => by
+      obtain ⟨v, -, h2⟩ := repr
+      rw [held r hr q hq] at hnv
+      rw [hnv] at h2
+      exact BeamcProofs.Sim.FullRepr.not_theNonValue h2,
+    fun b' sb' m' fn' args' hb' _ pc' => ?_⟩
   · obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
     obtain rfl := Option.some.inj (hk.symm.trans hins)
@@ -221,7 +264,12 @@ theorem callBack_tailBif {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MSt
     (gone : ∃ v, SrcGone X σ' v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
       LaneRepr hv' .Term ret v) :
     CallBack X hv' R' st2 res σ1 σ' := by
-  refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_, fun b' sb' m' fn' args' _ _ _ => ?_⟩
+  refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_,
+    fun b' k' sb' ins hb' hins pc' => by
+      have hlt := (List.getElem?_eq_some_iff.mp hins).1
+      obtain ⟨rfl, h⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_of_lt hlt) (pc.symm.trans pc')
+      omega,
+    fun b' sb' m' fn' args' _ _ _ => ?_⟩
   · exfalso
     have hlt := (List.getElem?_eq_some_iff.mp hins).1
     obtain ⟨rfl, h⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_of_lt hlt) (pc.symm.trans pc')

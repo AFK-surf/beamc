@@ -443,21 +443,6 @@ theorem src_walk_nv {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Op
   simp only [Prod.mk.injEq] at e
   rw [← e.1]; exact ho
 
-/-- **No row of this path's src walk is a raised `CallBif`** (scope limit **U1-RAISED-ROW**, not a fact to be
-proved: a certificate with such a path is outside the theorems that take it). `InvBody` cannot hold across the
-barrier of such a row: the outcome is known only at the branch after the barrier, and until then the path that
-expects the raise and the one that expects a value ask for two positions of the one source state; and the result
-node, still a value node there, has the word `THE_NON_VALUE`, which represents no value. -/
-def NoRaisedRow (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64) :
-    Prop :=
-  ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
-    ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-      (x' : WSt) (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (bu : Std.Usize) (fr : Std.U32) (z : BState),
-    Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
-      X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x' →
-    RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z →
-    ¬ RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z
-
 /-- An empty path's src walk consumes nothing. -/
 theorem src_walk_empty_ps {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert} {ci : Std.Usize} {px : BeamcCore.Opt.certfmt.PathExt}

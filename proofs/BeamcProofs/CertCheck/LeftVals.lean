@@ -3,6 +3,7 @@ import BeamcProofs.CertCheck.LeftAt
 import BeamcProofs.CertCheck.RetVals
 import BeamcProofs.CertCheck.StartGrows
 import BeamcProofs.CertCheck.XretVals
+import BeamcProofs.CertCheck.SrcOff
 
 /-!
 # The word a tail BIF's caller gets back (CUT-P-ENDS, TAIL-BIF-LAST; LV)
@@ -154,6 +155,7 @@ theorem left_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   obtain ⟨hpx, arS0, psS0, wS0, ts, arE, psE, wE, arF, wF, hs, hwalk, hex, fF, hcsr⟩ :=
     walk_exit hA ht hpc hsg hi (fun _ _ h => by cases h) (fun _ _ h => by cases h)
   obtain ⟨Zn, vn, npin, coh, zin, -, -, ⟨-, al⟩, src, -⟩ := hb
+  replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
   obtain ⟨_, _, _, _, arS, _, _, _, _, _, rs, r, Es, v, -, -, -, hrs, -, -, -, -, -, -, -, ⟨k, hk⟩, hrv, gone, envT,
     hlit, ⟨link, vin⟩, -, -, safe, hnames, hend⟩ := srcPart_left hA L hs src
   obtain ⟨h1, rfl⟩ := hend hpc _ _ _ _ hwalk

@@ -106,6 +106,14 @@ theorem gt_pair_barrier {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : B
   unfold certcheck_mach.path_check.pair_barrier
   kcrawl
 
+/-- The exception check's decision (U1) only grows the arena. -/
+theorem gt_exc_decide {ar : Arena} {ps : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {res : Slice Std.U32} {handler : Std.U32} {takes : Bool} {work : Std.U64} :
+    GT ar (certcheck_mach.path_check.exc_decide ar ps px res handler takes work) (fun x => x.2.1) := by
+  have j1 := @gt_just
+  unfold certcheck_mach.path_check.exc_decide
+  kcrawl
+
 /-! ## Rows -/
 
 theorem gt_join_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach.path_check.P}

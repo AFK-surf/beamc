@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.BarrierReady
 import BeamcProofs.CertCheck.GcClose
 import BeamcProofs.CertCheck.EndLocs
+import BeamcProofs.CertCheck.SrcOff
 
 /-!
 # Both sides come to a path's end (DEAD-NO-TRAP, and the exits of SRC-MOVE; LV)
@@ -1188,6 +1189,7 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     | Exit t => obtain ⟨_, _, h, -⟩ := hp; rw [exit_ok_unreachable h]
     | Raise c r => obtain ⟨_, _, h, -⟩ := hp; exact (raise_ok_unreachable h).elim
   obtain ⟨Zn, vn, npin, coh, -, -, -, ⟨-, al⟩, src, -⟩ := hb
+  replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
     ⟨link, -⟩, -, eps, reach, safe⟩ |
     ⟨hpx', bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, v, hsb, ⟨sy, -, -⟩, hterm, hrs, -⟩
