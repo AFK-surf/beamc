@@ -72,7 +72,7 @@ theorem Inv.bad {ρ : Nat → BitVec 64} {σ : Nat → Bool → Prop} {st : cert
 abbrev RowOk (ρ : Nat → BitVec 64) (σ : Nat → Bool → Prop) (g : certcheck_derive.Gamma)
     (T : BeamcCore.Opt.ssa_sym.sym.Arena)
     (f : BeamcCore.Opt.ssa_sym.sym.Arena → certcheck_derive.Gamma → certcheck_derive.St →
-      certcheck_derive.Step → U64 → Result (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_derive.St × U64)) :
+      BeamcCore.Opt.certcheck_derive.Step → U64 → Result (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_derive.St × U64)) :
     Prop :=
   ∀ ar st s w ar' st' w', f ar g st s w = ok (ar', st', w') → Wexpand.Grows ar' T →
     Inv ρ σ st → Inv ρ σ st'

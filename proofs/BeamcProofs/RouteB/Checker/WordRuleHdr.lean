@@ -28,8 +28,8 @@ open BeamcProofs.Sim.ReprRules.TypeShape (BoxedKind classify and3_iff sub2_toNat
 
 /-! ## Words of the represented values -/
 
-theorem add_m2 (w : BitVec 64) : w + ((-2)#i64 : Std.I64).bv = w - 2#64 := by
-  have e : ((-2)#i64 : Std.I64).bv = -2#64 := by decide
+theorem add_m2 (w : BitVec 64) : w + Std.I64.bv (-2)#i64 = w - 2#64 := by
+  have e : Std.I64.bv (-2)#i64 = -2#64 := by first | rfl | decide
   rw [e, BitVec.sub_eq_add_neg]
 
 /-- A boxed kind's subtag is a header subtag, and a tuple's is the only zero one. -/
@@ -49,7 +49,7 @@ theorem tuple_words {h : HeapView} {w : BitVec 64} {es : List FullVal}
     (r : FullRepr h w (.tuple es)) (lt : ∀ n y, h.stable n = some y → n < 2 ^ 64) :
     w.toNat % 4 = 2 ∧ es.length < 2 ^ 58 ∧
       (∃ y, h.stable (w - 2#64).toNat = some y ∧ y.toNat = es.length * 64) ∧
-      ∀ e rest, es = e :: rest → ∃ y, h.stable (w + (6#i64 : Std.I64).bv).toNat = some y ∧
+      ∀ e rest, es = e :: rest → ∃ y, h.stable (w + Std.I64.bv 6#i64).toNat = some y ∧
         FullRepr h (BitVec.ofNat 64 y.toNat) e := by
   cases r with
   | legacy _ hc => simp [isCell] at hc
@@ -60,11 +60,11 @@ theorem tuple_words {h : HeapView} {w : BitVec 64} {es : List FullVal}
     refine ⟨by omega, hlen, ⟨_, by rw [sub2_toNat hw]; exact hs, ?_⟩, ?_⟩
     · rw [makeHeader_toNat _ _ (by decide) hlen]; simp only [hdrTuple]; omega
     · rintro e rest rfl
-      obtain ⟨y, hy, ry⟩ := Wexpand.elems_get (i := 0) he (by simp)
+      obtain ⟨y, hy, ry⟩ := Wexpand.elems_get (i := 0) (e := e) he (by simp)
       have hy' : h.stable (p + 8) = some y := by simpa using hy
       have l := lt _ _ hy'
       refine ⟨y, ?_, ry⟩
-      have e6 : ((6#i64 : Std.I64).bv).toNat = 6 := by decide
+      have e6 : (Std.I64.bv 6#i64).toNat = 6 := by first | rfl | decide
       rw [BitVec.toNat_add, hw, e6, Nat.mod_eq_of_lt (by omega)]
       exact hy'
 
@@ -328,7 +328,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
   have gl : ∀ {a0 a1 : BeamcCore.Opt.ssa_sym.sym.Arena} {p q : Std.U32} {h' b : Bool},
       certcheck_mach.path_check.lit_says a0 lit pol eq p q h' = ok (b, a1) →
       Wexpand.Grows a0 a1 := fun hl => grows_of_gtw (g := fun x => x.2) gtw_lit_says hl
-  have says : ∀ {a0 a1 : BeamcCore.Opt.ssa_sym.sym.Arena} {p q : Std.U32} {h' : Bool},
+  have litSays : ∀ {a0 a1 : BeamcCore.Opt.ssa_sym.sym.Arena} {p q : Std.U32} {h' : Bool},
       certcheck_mach.path_check.lit_says a0 lit pol eq p q h' = ok (true, a1) →
       Wexpand.Grows a1 T → ((ρ p.val = ρ q.val) ↔ h' = true) :=
     fun hl hg => lit_says_eq heq hl hov hg hp hlit
@@ -402,7 +402,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
         · simp at h
     have g4 := (gl L).trans g
     obtain ⟨vk, -, -⟩ := words g4
-    have eqv := says L g
+    have eqv := litSays L g
     rw [knat vk] at eqv
     refine .inr ⟨.inl hopv, n1,
       Wexpand.prefix_get g4.1 (BeamcProofs.CertCheck.ArenaOk.get_ok hn), ?_⟩
@@ -493,7 +493,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
       rename_i h63
       have g4 := (gl h).trans g
       obtain ⟨vk, -, -⟩ := words g4
-      have exk := (knat vk).mp ((says h g).mpr rfl)
+      have exk := (knat vk).mp ((litSays h g).mpr rfl)
       have hk0 : k.val % 64 = 0 := by
         have := congrArg UScalar.val h63
         rw [UScalar.val_and, show (63#u64 : Std.U64).val = 2 ^ 6 - 1 from rfl,
@@ -580,7 +580,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
       have shape : ∀ rest, FullRepr E.view (ρ w.val) (.tuple (.atom atom.val :: rest)) →
           rest.length + 1 = arity.val → (ρ w.val).toNat % 4 = 2 ∧
           (∃ y, E.view.stable (ρ w.val - 2#64).toNat = some y ∧ y.toNat = arity.val * 64) ∧
-          ∃ y, E.view.stable (ρ w.val + (6#i64 : Std.I64).bv).toNat = some y ∧
+          ∃ y, E.view.stable (ρ w.val + Std.I64.bv 6#i64).toNat = some y ∧
             y.toNat = atom.val * 64 + 11 := by
         intro rest ra hl
         obtain ⟨hb, -, ⟨y, hy, hyv⟩, hf⟩ := tuple_words ra lt
@@ -612,7 +612,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
         obtain ⟨hw6, hk⟩ := fieldIs hf
         have e := (knat (words g4).1 (z := x)).mpr
           (by rw [word_at_view hp hva g4 hep hw6 hz, ez, hk])
-        cases (says L g).mp e
+        cases (litSays L g).mp e
       split at h
       · -- true
         rename_i hh
@@ -635,7 +635,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
         have g5 := (gl h).trans g
         have g4 := (grows_of_gtw (g := fun x => x.2) gtw_pre_header_is h3).trans g5
         obtain ⟨hw6, hk⟩ := fieldIs hf
-        have exk := (knat (words g4).1).mp ((says h g).mpr rfl)
+        have exk := (knat (words g4).1).mp ((litSays h g).mpr rfl)
         obtain ⟨z, hz, ez⟩ := pre_header_sound hp hov hpre h3 g5
         have ezn : (ρ z.val).toNat = arity.val * 64 := by
           rw [ez, BitVec.toNat_ofNat, hhv]; exact Nat.mod_eq_of_lt (by omega)
@@ -680,7 +680,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
           obtain ⟨-, vb, vt⟩ := words g4
           have e : ρ tag.val = ρ boxed.val := by
             rw [vb, vt]; exact (and3_iff _).mpr (shape rest ra hl).1
-          cases (says h3 g).mp e
+          cases (litSays h3 g).mp e
         split at h
         · split at h
           · -- the header differs
@@ -698,7 +698,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
               obtain ⟨-, ⟨y, hy, hyv⟩, -⟩ := shape rest ra hl
               obtain ⟨hw2, hk⟩ := headerIs hhd
               have e := (knat (words g4).1 (z := x)).mpr (by rw [rdHdr g4 hw2 hy, hyv, hk])
-              cases (says h4 g).mp e
+              cases (litSays h4 g).mp e
             · obtain ⟨g6, hf, _, L⟩ := tagged_field_false h
               have g4 := g45.trans (g56.trans (g6.trans g))
               exact close g4 (fieldF g4 hf L)
