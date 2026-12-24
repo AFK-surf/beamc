@@ -20,7 +20,7 @@ fun rows with the function table). From the two:
   `closure_is_lambda_compiled`'s from the compile run's checks.
 * `lambdaCode_of_closure`: the table is complete: it has every closure the Mach program builds
   (`MachClosure`), at its function's x-entry. So `MakeFunLink.lambda` and the last conjunct of
-  `RowSem.makeFun` do not exclude a compiled `MakeFun`.
+  `RowSem.makeFun` do not exclude a compiled `MakeFun` (`Top/MakeFunLinkOfImage.lean`: the whole link).
 * `closure_nondegenerate` (R10): the premises hold together with a non-empty table: the joint
   `LoadsImage` witness `LinkDataWitness.loadsImage_lam`, whose object has one made up lambda row, a program of
   that image, and a state whose heap holds a closure of that lambda with one capture.

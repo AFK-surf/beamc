@@ -976,12 +976,12 @@ fn send_sends_and_does_nothing_else() {
     });
 }
 
-/// The first argument of `beamrt_call_bif_direct` for `erlang:name/arity`, if compiled code may call it so.
-fn direct_key(name: &str, arity: usize) -> Option<u64> {
+/// The first argument of `beamrt_call_bif_direct` for `module:name/arity`, if compiled code may call it so.
+fn direct_key(module: &str, name: &str, arity: usize) -> Option<u64> {
     use beamc_core::abi_names::direct_bif::{split_key, MFAS};
     let bits = (0..32).find(|bit| split_key(1 << bit).1 == 1).unwrap();
-    let id = MFAS.iter().position(|&(m, f, a)| (m, f, usize::from(a)) == ("erlang", name, arity))?;
-    Some((id as u64) << bits | u64::from(crate::atom!("erlang").atom_id()))
+    let id = MFAS.iter().position(|&(m, f, a)| (m, f, usize::from(a)) == (module, name, arity))?;
+    Some((id as u64) << bits | u64::from(crate::atom::atom(module).atom_id()))
 }
 
 /// `bifDirect.6` and `resolveMfa.3.then`: the thunks put a builtin's answer into the return register, or
@@ -994,30 +994,48 @@ fn builtins_answer_through_the_thunks() {
         signals_waiting(p, other);
         let (error, exit) = (abi::EXC_ERROR, abi::EXC_EXIT);
         let improper = heap::make_cons(p, Eterm::small(97), Eterm::OK);
-        type Case<'a> = (&'a str, Vec<Eterm>, Option<(u64, &'a str)>);
-        let cases: [Case; 9] = [
-            ("get_module_info", vec![Eterm::small(1)], Some((error, "badarg"))),
-            ("get_module_info", vec![Eterm::small(1), Eterm::OK], Some((error, "badarg"))),
-            ("halt", vec![Eterm::OK, Eterm::NIL], Some((error, "badarg"))),
-            ("load_nif", vec![improper, Eterm::NIL], Some((error, "badarg"))),
-            ("nif_error", vec![Eterm::small(5)], Some((error, "5"))),
-            ("exit", vec![Eterm::small(6)], Some((exit, "6"))),
-            ("monotonic_time", vec![Eterm::OK], Some((error, "badarg"))),
-            ("monotonic_time", vec![crate::atom!("second")], None),
-            ("display", vec![Eterm::small(7)], None),
+        let opts = crate::ets::TableOpts { named_table: true, ..Default::default() };
+        let table = crate::atom!("thunk_table");
+        crate::ets::new_table(table.0, opts, p.pid().0).unwrap();
+        let object = heap::make_tuple(p, &[Eterm::OK, Eterm::small(1)]);
+        let map = crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1))]);
+        // The answer (`_`: a number), or what it raises.
+        type Case<'a> = (&'a str, &'a str, Vec<Eterm>, Result<&'a str, (u64, &'a str)>);
+        let cases: [Case; 17] = [
+            ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
+            ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
+            ("erlang", "load_nif", vec![improper, Eterm::NIL], Err((error, "badarg"))),
+            ("erlang", "nif_error", vec![Eterm::small(5)], Err((error, "5"))),
+            ("erlang", "exit", vec![Eterm::small(6)], Err((exit, "6"))),
+            ("erlang", "monotonic_time", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "monotonic_time", vec![crate::atom!("second")], Ok("_")),
+            ("erlang", "display", vec![Eterm::small(7)], Ok("true")),
+            ("erlang", "alias", vec![Eterm::OK], Err((error, "badarg"))),
+            ("ets", "whereis", vec![Eterm::OK], Ok("undefined")),
+            ("ets", "safe_fixtable", vec![table, Eterm::TRUE], Ok("true")),
+            ("os", "system_time", vec![crate::atom!("second")], Ok("_")),
+            ("maps", "remove", vec![Eterm::OK, map], Ok("#{}")),
+            ("ets", "insert", vec![table, object], Ok("true")),
+            ("ets", "member", vec![table, Eterm::OK], Ok("true")),
+            ("persistent_term", "put", vec![Eterm::OK, Eterm::OK], Ok("ok")),
         ];
+        for row in beamc_core::mach_verify::linear::table::ADMITTED {
+            let key = (row.module, row.function, row.arity);
+            assert!(cases.iter().any(|(m, f, args, _)| (*m, *f, args.len()) == key), "{key:?} has no case");
+        }
         // Once unseen: they make the atoms of their own words on first use (`observe_naming`).
-        for (name, args, _) in &cases {
-            let index = bif::lookup(crate::atom!("erlang"), crate::atom::atom(name), args.len()).unwrap();
+        for (module, name, args, _) in &cases {
+            let index = bif::lookup(crate::atom::atom(module), crate::atom::atom(name), args.len()).unwrap();
             let _ = bif::call(p, index, args);
         }
-        for (name, args, raises) in cases {
+        for (module, name, args, answers) in cases {
             let arity = args.len();
             // Compiled code reaches the others by name alone.
-            let key = direct_key(name, arity);
-            assert_eq!(key.is_some(), ["exit", "monotonic_time"].contains(&name));
+            let key = direct_key(module, name, arity);
+            assert_eq!(key.is_none(), ["get_module_info", "halt", "load_nif", "nif_error", "display", "put"].contains(&name), "{name}");
             let word = |i: usize| args.get(i).map_or(0, |arg| arg.0);
-            let event = [Event::Builtin(format!("erlang:{name}/{arity}"))];
+            let event = [Event::Builtin(format!("{module}:{name}/{arity}"))];
             let changed: &[&str] = if name == "display" { &["output"] } else { &[] };
             let direct = key.map(|key| {
                 let args = [key, word(0), word(1)];
@@ -1027,21 +1045,21 @@ fn builtins_answer_through_the_thunks() {
             for (i, arg) in args.iter().enumerate() {
                 p.set_x(i, *arg);
             }
-            let (m, f) = (crate::atom!("erlang"), crate::atom::atom(name));
+            let (m, f) = (crate::atom::atom(module), crate::atom::atom(name));
             let status = quiet(p, "ApplyMfa", beamrt_apply_mfa_thunk as *const (), [m.0, f.0, arity as u64], &event, changed);
             let applied = (p.x(0), raised(p));
-            match raises {
-                Some((class, reason)) => {
+            match answers {
+                Err((class, reason)) => {
                     let exception = (class, reason.to_string());
                     assert_eq!((status, &applied.1), (0, &exception), "{name}");
                     if let Some(direct) = direct {
                         assert_eq!(direct, (Eterm::THE_NON_VALUE, exception), "{name}");
                     }
                 }
-                None => {
-                    assert_eq!(status, exports::xret_addr() as u64);
+                Ok(expected) => {
+                    assert_eq!(status, exports::xret_addr() as u64, "{name}");
                     for (answer, exception) in direct.into_iter().chain([applied]) {
-                        assert!(if name == "display" { answer == Eterm::TRUE } else { answer.is_small() }, "{name}");
+                        assert!(if expected == "_" { answer.is_small() } else { show(answer) == expected }, "{name}: {}", show(answer));
                         assert_eq!(exception.0, abi::EXC_NONE);
                     }
                 }
@@ -1124,7 +1142,7 @@ fn a_pending_exit_stays() {
         let key = m.atom_id() as u64 | (f.atom_id() as u64) << 16 | 2 << 32;
         assert_eq!(quiet(p, "applyMfaPacked", beamrt_apply_mfa_packed_thunk as *const (), [key, 0, 0], &[], &[]), 0x1000);
         let event = [Event::Builtin("erlang:monotonic_time/1".into())];
-        let key = direct_key("monotonic_time", 1).unwrap();
+        let key = direct_key("erlang", "monotonic_time", 1).unwrap();
         let index = bif::lookup(crate::atom!("erlang"), crate::atom!("monotonic_time"), 1).unwrap();
         let _ = bif::call(p, index, &[Eterm::OK]); // its own words: `observe_naming`
         quiet(p, "bifDirect", beamrt_call_bif_direct as *const (), [key, second, 0], &event, &[]);
@@ -1396,7 +1414,7 @@ fn an_exit_taken_in_a_call_ends_the_process_there() {
         ("bifDirect, heap", |p| {
             bif::link_all_bif_families();
             too_large(p);
-            let key = direct_key("monotonic_time", 1).unwrap();
+            let key = direct_key("erlang", "monotonic_time", 1).unwrap();
             call(p, beamrt_call_bif_direct as *const (), [key, crate::atom!("second").0, 0]);
         }),
         ("Yield, heap", |p| {
@@ -2158,8 +2176,9 @@ fn while_another_sends<R>(
     let send = |i: usize| scheduler::push_signal(&me, nth_signal(kind(i), i as u64, other, alias, harmless), false);
     let waiting = p.shared().inbound.pending();
     // Not on this stack, every word of which `call` compares.
-    let shared = Box::new((AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false), AtomicBool::new(false)));
-    let (begun, sent, go, over) = &*shared;
+    let shared = Box::new((AtomicBool::new(false), AtomicBool::new(false)));
+    let (go, over) = &*shared;
+    let [begun, sent, from, to] = &MEANWHILE;
     let (result, meanwhile) = std::thread::scope(|threads| {
         threads.spawn(|| {
             for i in 0..ALL {
@@ -2179,11 +2198,9 @@ fn while_another_sends<R>(
         while sent.load(Ordering::SeqCst) == 0 {
             std::thread::yield_now();
         }
-        // One that is being sent now may be in the queue already: it does not count.
-        let before = begun.load(Ordering::SeqCst);
         go.store(true, Ordering::SeqCst);
         let result = run(p);
-        let meanwhile = (before..sent.load(Ordering::SeqCst)).map(kind).collect();
+        let meanwhile = (from.load(Ordering::SeqCst)..to.load(Ordering::SeqCst)).map(kind).collect();
         over.store(true, Ordering::SeqCst);
         (result, meanwhile)
     });
