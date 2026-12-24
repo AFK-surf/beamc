@@ -74,13 +74,16 @@ theorem x86HeapAhead_of_followed {i : MachEvInst} {runtime : Runtime World} {low
   rw [F.prog, F.tbl, F.runtime] at h
   exact h
 
-/-- **CUT-HEAP-BUMP** (`HeapAheadX86`) of a CUT build, from the followed program at every finished encoding. -/
+/-- **CUT-HEAP-BUMP** (`HeapAheadX86`) of a CUT build, from the followed program at every finished encoding. The
+program has a function (`CutProg.exists_data`'s `pos`): the boot entered one. -/
 theorem heapAheadX86_of_followed {obj : Image} {model : NativeModel (X86StOf obj.text obj.relocs) World}
     {st : Stages} {bootRet : BitVec 64} {literals : ConstArea}
-    (followed : ∀ (final out : encode.CompiledProgram) (w : encode.EncodeWitness) sites steps rets,
+    (followed : ∀ (final out : BeamcCore.Verify.encode.CompiledProgram)
+      (w : BeamcCore.Verify.encode.EncodeWitness) sites steps rets,
       EncodedRunX86 World obj st bootRet literals model.link.dataAddr final out w sites steps rets →
       ∀ lowered : FullSsa.Program,
         programExt (lowOf st) (linkExternal model.link) (some st.funIndex) = some lowered →
+        0 < st.mach.functions.val.length →
         ∃ P row sigs, FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals
           (directBifKey obj) model.link.dataAddr) model.runtime lowered (certCut st.low (lowOf st)) P row sigs)
     (ids : Opt.FullPassSound.Gvn.FunctionIds (lowOf st))
@@ -98,7 +101,9 @@ theorem heapAheadX86_of_followed {obj : Image} {model : NativeModel (X86StOf obj
       Narrow.EntryParamsTerm fc) :
     HeapAheadX86 obj model st bootRet literals := by
   intro final out w sites steps rets enc call process s0 lowered point built entered safe mb
+  obtain ⟨g, hg, -⟩ := mb.init
   obtain ⟨P, row, sigs, F⟩ := followed final out w sites steps rets enc lowered built
+    (Nat.zero_lt_of_lt (machFuncOfExport_lt hg))
   exact x86HeapAhead_of_followed F rfl mb
     (CutMachBoot.machBoot_wiring_cut built ids sameLen selId lowExports machExports exportArity ne terms
       call process s0 mb point entered) safe
