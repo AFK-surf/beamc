@@ -186,8 +186,6 @@ theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
     (runs : StayRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
       (R.T.st k.1) (R.T.st k'.1))
     (stub : StubStays R k.1)
-    (bnd : ∀ (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (R.T.st k.1) d y →
-      (R.T.st k.1).m.pc = cl.pos.val + 3 → B P R.T.st (k.1 + 1))
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
       ¬ InProp P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
     (segs : SegsOk P g) (la : LeftAll (P.X g) c π i)
@@ -217,7 +215,7 @@ theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
   have hsrc := src_plain F tro segs hp hl hk
   obtain ⟨pr, st, hpr⟩ := stack
   obtain ⟨q, hd, n1, n2, hI', st'⟩ := PlainStay.stay_next fn hRB hC hU hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf
-    hop stubB trav ep hI pre hp hx hl hsrc arm runs stub bnd mac st own
+    hop stubB trav ep hI pre hp hx hl hsrc arm runs stub mac st own
   exact ⟨hret, q, hd, n1, n2, leftAll_stay F.paths hp hx hsrc la, eC, pin, hI', ⟨pr, st', hpr⟩, ent,
     pend_hop (noRestart htbl) hRB hop n1.2.1.ge pend⟩
 

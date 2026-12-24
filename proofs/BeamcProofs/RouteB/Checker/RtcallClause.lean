@@ -408,8 +408,6 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     (pre : ∀ pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
       (P.W g).arF.nodes.val <+: y.1.nodes.val)
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) (running : (R.T.st k.1).outcome = .running)
-    (bnd : ∀ (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (R.T.st k.1) d y →
-      (R.T.st k.1).m.pc = cl.pos.val + 3 → B P R.T.st (k.1 + 1))
     {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hk : P.kind g p i = .rtcall) {ks : List (Kont World)}
     (ent : EntryCsr P mabi eC ks) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1)
     (out : ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl →
@@ -444,7 +442,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     have nx := (EmptyWire.plain_next fn hRB hC hU hE h0 hz thunk abs hg T (CL g hg) no
       (fun ci h => CS.fwd ci.val h) stubB trav ep hI pre hop hp hx
       (fun _ => onArm_barrier F hp hx hsrc fun ci hs => (T.inv ci hs).cap) fun _ =>
-      ⟨br he, land.stub, land.func, land.frames, land.prop, land.window, fun ci cl d y h _ fl => by
+      ⟨br he, land.stub, land.func, land.frames, land.prop, land.window, fun ci cl d y h ok _ fl => by
         obtain ⟨k, e⟩ := k
         obtain ⟨k', e'⟩ := k'
         rcases hop with ⟨h, -⟩ | ⟨-, -, hlt, -, nB, hlen, -⟩
@@ -454,7 +452,8 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
           have := hlen (k' - 1) (by show k' - 1 < k'; omega) n h
           omega
         rw [hRB] at nB
-        exact TailCut.tail_notCut (τ := EmptyWire.trajOf R) F hlt hin nB hfg h fl (bnd cl d y h)⟩).2 hl
+        exact TailCut.tail_notCut (τ := EmptyWire.trajOf R) F hlt hin nB hfg h fl fun _ =>
+          tail_of (τ := EmptyWire.trajOf R) hW h0 hz (hin.le hlt) thunk T.code hfg ok h⟩).2 hl
     rcases rtcall_arm R0 gcG Sh hg F T tr segs CS CS.lk CS.lf hp hx hl hk trav hop nx running hI runs ent
       (pend_hop nr hRB hop nx.1.2.1.ge pend) with h | h
     · exact .inl h

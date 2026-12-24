@@ -21,8 +21,8 @@ the word it hands back is `x_regs[0]`'s (`XretVals.xret_vals`, `XretMach.xret_ca
 
 Named premises: `EdgeStat` (the certificate's shape, the ABI table); `al8` (HEAP-BUMP-8); `pre` (ON-ARM); `br`
 (`BranchRun`); `rets0`, `csrs` (the producer's registers are the architecture's); `mb` (one ABI); `RetAbi` (the frame
-certificate and the architecture's register roles); `xr` (K2's `RunStep.IndXret`), `noEntry` (`StepStatic.xret`):
-`beamc_xret` is what a `TailJmpInd` after a `FrameExit` holds here, and no function's entry; `back`: the caller's
+certificate and the architecture's register roles); `xr` (`RunBounds.xret_tail`), `noEntry` (`StepStatic.xret`):
+`beamc_xret` is what a tail resolver's `TailJmpInd` holds here, and no function's entry; `back`: the caller's
 continuation is the pending call's, and no propagation code follows the return.
 -/
 
@@ -166,10 +166,11 @@ structure RetAbi (P : WProg World) (row : MachEv.AbiRow) : Prop where
 
 /-- **A tail resolver's call at its `End`**: the machine is at the `TailJmpInd` after its `FrameExit`. -/
 theorem atXret_of {g : Nat} (T : TableOf P g) {σt : MachEv.State World} (hf : σt.func = g)
-    (xr : ∀ m n r, σt.m.pc = m + 1 → P.prog.opAt σt.func m = some (.FrameExit n) →
-      P.prog.opAt σt.func σt.m.pc = some (.TailJmpInd r) → σt.m.regs r.val = P.prog.xret)
     (noEntry : P.prog.funcAt P.prog.xret = none) {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
-    (tl : TailRes (P.W g) cl) (hpc : σt.m.pc = cl.pos.val + 4) : XretMach.AtXret P σt cl.pB.ri.cret := by
+    (xr : CallOk (P.W g).p0 cl → TailRes (P.W g) cl → σt.m.pc = cl.pos.val + 4 →
+      σt.m.regs cl.pB.ri.cret.val = P.prog.xret)
+    (ok' : CallOk (P.W g).p0 cl) (tl : TailRes (P.W g) cl) (hpc : σt.m.pc = cl.pos.val + 4) : XretMach.AtXret P σt cl.pB.ri.cret := by
+  have hx := xr ok' tl hpc
   obtain ⟨-, _, _, _, n, -, -, -, -, h3, h4⟩ := tl
   have o3 : P.prog.opAt σt.func (cl.pos.val + 3) = some (.FrameExit n) := by
     simp only [MachEv.Prog.opAt, hf, T.code]
@@ -177,7 +178,7 @@ theorem atXret_of {g : Nat} (T : TableOf P g) {σt : MachEv.State World} (hf : �
   have o4 : P.prog.opAt σt.func σt.m.pc = some (.TailJmpInd cl.pB.ri.cret) := by
     simp only [MachEv.Prog.opAt, hf, T.code, hpc]
     exact h4
-  refine ⟨o4, xr _ _ _ hpc o3 o4, noEntry, ?_⟩
+  refine ⟨o4, hx, noEntry, ?_⟩
   rw [hpc]
   simp only [MachEv.Prog.denseAt, o3]
 
@@ -215,9 +216,8 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
     (hk : P.kind g p i = .ret) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0) {ks : List (Kont World)}
     (hs : Stacked P mabi R (StackR P mabi R row) eC ks σs k)
-    (xr : ∀ m n r, (R.T.st k.1).m.pc = m + 1 → P.prog.opAt (R.T.st k.1).func m = some (.FrameExit n) →
-      P.prog.opAt (R.T.st k.1).func (R.T.st k.1).m.pc = some (.TailJmpInd r) →
-      (R.T.st k.1).m.regs r.val = P.prog.xret) :
+    (xr : (R.T.st k.1).func = g → ∀ cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms, CallOk (P.W g).p0 cl →
+      TailRes (P.W g) cl → (R.T.st k.1).m.pc = cl.pos.val + 4 → (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret) :
     RetGoal P mabi R (StackR P mabi R row) σs k ev k' := by
   have F := fn g hg
   obtain ⟨T, segs, sf⟩ := prog g hg
@@ -241,7 +241,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
       (by rw [e1]; exact rets0 _ _ _ H.call) S.wf (rets_le rc) (by rw [e1]; exact A.csrs)
     rw [e1, e2, mb] at hv
     rw [e1] at hcsr
-    have at_ := atXret_of T hfn xr noEntry tl
+    have at_ := atXret_of T hfn noEntry (xr hfn cl) ((T.inv ci H.hs).ok _ _ H.call) tl
       (BeamcProofs.CertCheck.XretVals.xret_at H.pos H.call tl last).1
     cases ks with
     | nil =>

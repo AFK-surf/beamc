@@ -215,6 +215,7 @@ theorem runOwes_of (τ : Traj (edgeW P mabi) s0) (H : SoFar τ) : RunOwes row τ
   abs := abs_run S b τ
   stub := H.stub
   mem := fun m hin => memHere_run b m hin (H.mem m hin)
+  xret := H.xret
 
 /-- The run followed, what is known of it given. -/
 noncomputable def followSo (τ : Traj (edgeW P mabi) s0) (H : SoFar τ) : Followed P mabi σ0 τ :=

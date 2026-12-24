@@ -114,9 +114,8 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (hk : P.kind g p i = .ret) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0)
     (rt : (P.X g).f.ret_types.val = [.Term]) {ks : List (Kont World)}
     (hs : Stacked P mabi R (StackL P (StackR P mabi R row)) eC ks σs k)
-    (xr : ∀ m n r, (R.T.st k.1).m.pc = m + 1 → P.prog.opAt (R.T.st k.1).func m = some (.FrameExit n) →
-      P.prog.opAt (R.T.st k.1).func (R.T.st k.1).m.pc = some (.TailJmpInd r) →
-      (R.T.st k.1).m.regs r.val = P.prog.xret) :
+    (xr : (R.T.st k.1).func = g → ∀ cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms, CallOk (P.W g).p0 cl →
+      TailRes (P.W g) cl → (R.T.st k.1).m.pc = cl.pos.val + 4 → (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret) :
     LeftGoal P mabi R (StackR P mabi R row) σs k ev k' := by
   have F := fn g hg
   obtain ⟨T, segs, sf⟩ := prog g hg
@@ -139,7 +138,7 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     rw [e1, e2, mb] at hv
     rw [e1] at hcsr
     rw [e4, e5] at safe
-    have at_ := atXret_of T hfn xr noEntry tl
+    have at_ := atXret_of T hfn noEntry (xr hfn cl) ((T.inv ci H.hs).ok _ _ H.call) tl
       (BeamcProofs.CertCheck.XretVals.xret_at H.pos H.call tl last).1
     obtain ⟨rfl, rfl, hst⟩ := xret_hop hRB hop he at_.op
     cases ks with

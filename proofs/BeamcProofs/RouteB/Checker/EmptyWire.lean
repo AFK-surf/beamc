@@ -11,7 +11,7 @@ a callee returned they are `EmptyArrive.notCut_ret` and `emptyPos_barrier`.
 
 Named premises of `step_macro`: `nst` (T6: the boundary after it is inside no cold stub), `fn'` and `fr` (the step stays
 in the function's frame: no `call` step), `np` (UNW-BOUNDARY), `win` (MACRO-FACTS) and `tail` (`TailCut.tail_notCut`,
-from TAIL-LAND's `bnd`).
+over `AbsorbedOf.tail_of`).
 `pre`, of both: the walk's arena extends the producer's (ON-ARM).
 -/
 
@@ -223,7 +223,8 @@ theorem step_macro {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.
     (nst : ¬ InStub P τ.st k') (fn' : (τ.st k').func = g) (fr : (τ.st k').frames.length ≤ (τ.st k).frames.length)
     (np : ¬ InProp P τ.st k') (win : ¬ InWindow P τ.st k')
     (tail : ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (τ.st k) d y →
-      (P.W g).C ci y.2.2.1.step.val = some cl → y.2.2.1.step.val = cl.pB.steps.val.length + 1 → ¬ AtCut P (τ.st k'))
+      CallOk (P.W g).p0 cl → (P.W g).C ci y.2.2.1.step.val = some cl →
+        y.2.2.1.step.val = cl.pB.steps.val.length + 1 → ¬ AtCut P (τ.st k'))
     {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {tr : List (Nat × Nat)}
     (hr : RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr) :
     ¬ CutAt P τ.st (k', 0) ∧
@@ -245,6 +246,13 @@ def trajOf (R : WRun P mabi) : Traj (edgeW P mabi) (R.T.st 0) where
   len := R.T.len
   start := rfl
   step := fun k h => R.T.step k h
+
+/-- A macro step's first op is within the run. -/
+theorem hop_succ {R : WRun P mabi} {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k')
+    (he : k.2 = R.E k.1) : InLen R.T.len (k.1 + 1) := by
+  rcases hop with ⟨h, -⟩ | ⟨-, -, hlt, -, -, hlen, -⟩
+  · exact absurd he (Nat.ne_of_lt h)
+  · exact fun n hn => hlen k.1 hlt n hn
 
 /-- **A listed path that goes on past step `i`** is an accepted run with its choices. -/
 theorem runAt_of (F : FnFacts P g) (hp : p ∈ P.paths g) (hx : Extends p c π i) (hl : i + 1 < p.shape.len) :
@@ -287,8 +295,8 @@ theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
       (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ InProp P R.T.st k'.1 ∧
       ¬ InWindow P R.T.st k'.1 ∧
       ∀ ci (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (R.T.st k.1) d y →
-        (P.W g).C ci y.2.2.1.step.val = some cl → y.2.2.1.step.val = cl.pB.steps.val.length + 1 →
-          ¬ AtCut P (R.T.st k'.1)) :
+        CallOk (P.W g).p0 cl → (P.W g).C ci y.2.2.1.step.val = some cl →
+          y.2.2.1.step.val = cl.pB.steps.val.length + 1 → ¬ AtCut P (R.T.st k'.1)) :
     OnArm (P.X g) eC pin c π i p (R.T.st k.1) ∧
       (i + 1 < p.shape.len →
         (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧

@@ -5,6 +5,7 @@ import BeamcProofs.RouteB.Checker.LeftClause
 import BeamcProofs.RouteB.Checker.PlainStay
 import BeamcProofs.RouteB.Checker.RaiseClause
 import BeamcProofs.RouteB.Checker.RtcallClause
+import BeamcProofs.RouteB.Checker.RunBounds
 
 /-!
 # `StepW`, `StepL` and `UnwStep`, assembled (WHOLE-STEP; LV)
@@ -128,6 +129,8 @@ structure ProgStat (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (
     mabi.excClassOf (BitVec.ofNat 64 cl.val) = some cls
   exc0 : mabi.excClassOf 0 = none
   thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked
+  /-- Only the packed resolver's id has its row. -/
+  uniq : ∀ f : U32, P.tbl.thunkOf f.val = some .applyMfaPacked → mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f
   tbl : ∃ thunkOf unpack exportOf, P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf
   ret : RetAbi P row
   tail : TailAbi P mabi
@@ -160,25 +163,48 @@ structure RunStat (R : WRun P mabi) : Prop where
   abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ MacroBounds.B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i
   stub : ∀ m, InLen R.T.len m → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧ StubLike op
   mem : ∀ m, InLen R.T.len m → MemHere P.arch mabi P.prog (R.T.st m)
+  /-- A packed resolver that returned gave `beamc_xret` (`ResolverOk.xret`). -/
+  xret : ∀ i, InLen R.T.len (i + 1) → Resolved P R.T.st i → (R.T.st (i + 1)).m.regs P.arch.retReg = P.prog.xret
 
-/-- **What a macro step asks of the boundary `k` it starts at** (`BranchRun`, without the clause on propagation
-code, which the traversal says). -/
+/-- **What a macro step asks of the boundary `k` it starts at**: the rest of `BranchRun` the traversal says
+(`StepRun.branch`). -/
 structure StepRun (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop where
-  res : ∀ op, opOf P (st k) = some op → (∀ f, op ≠ .FrameExit f) → ¬ InRes P st k
-  stub : ¬ InStub P st k
   unw : ¬ UnwindJump P (st k)
 
-theorem StepRun.branch (r : RunStat R) {g c k0 i : Nat} {k : Nat × Nat} (trav : R.Trav g c k0 i k)
-    (h : StepRun P R.T.st k.1) : BranchRun P R.T.st k.1 :=
-  ⟨h.res, h.stub, by rw [← r.U]; exact trav.2.2, h.unw⟩
+/-- **A traversal's position is in no cold stub** (`RunBounds`). -/
+theorem RunStat.noStub {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
+    {g c k0 i : Nat} {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (trav : R.Trav g c k0 i k)
+    (hop : R.T.hop R.B R.E k ev k') : ¬ InStub P R.T.st k.1 :=
+  RunBounds.trav_noStub S.prod r.B r.U r.stub trav (WTrace.hop_in hop).1
+
+theorem StepRun.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
+    {g c k0 i : Nat} {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (trav : R.Trav g c k0 i k)
+    (hop : R.T.hop R.B R.E k ev k') (h : StepRun P R.T.st k.1) : BranchRun P R.T.st k.1 := by
+  have np : ¬ InProp P R.T.st k.1 := by
+    rw [← r.U]
+    exact trav.2.2
+  have hb : B P R.T.st k.1 := by
+    rw [← r.B]
+    exact RunBounds.atrav_boundary trav.1
+  refine ⟨fun op ho nx => ?_, r.noStub S trav hop, np, h.unw⟩
+  refine RunBounds.not_inRes (τ := EmptyWire.trajOf R) S.prod (WTrace.hop_in hop).1 (fun g hg => ?_)
+    (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) S.uniq hb np ho nx
+  obtain ⟨ops, hops⟩ := Option.ne_none_iff_exists'.mp hg
+  exact (S.fn g (S.all g ops hops)).table
+
+/-- **The word at a tail resolver's `TailJmpInd`** (`RunBounds.xret_tail`). -/
+theorem RunStat.tailXret {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
+    {g : Nat} (hg : g < P.nfun) {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k')
+    (hf : (R.T.st k.1).func = g) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (ok' : CallOk (P.W g).p0 cl)
+    (tl : TailRes (P.W g) cl) (hp : (R.T.st k.1).m.pc = cl.pos.val + 4) :
+    (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret :=
+  RunBounds.xret_tail (τ := EmptyWire.trajOf R) S.prod S.arch r.frames r.pc (WTrace.hop_in hop).1
+    (RunBounds.hop_running hop) S.thunk r.xret (S.fn g hg).table hf ok' tl hp
 
 /-- **What a plain step and a return ask of one step** `k → k'` of the run, whether or not the source waits at a tail
 BIF: position `(c, π, i)` of function `g`'s traversal from `k0`, on the listed path `p`. -/
 structure ExitFacts (R : WRun P mabi) (g c k0 : Nat) (π : Nat → Nat) (i : Nat) (p : CPath) (eC : Nat → BitVec 64)
     (pin : EntryPin) (ks : List (Kont World)) (σs : State World) (k k' : Nat × Nat) : Prop where
-  stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1
-  bnd : ∀ (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (R.T.st k.1) d y →
-    (R.T.st k.1).m.pc = cl.pos.val + 3 → B P R.T.st (k.1 + 1)
   /-- The walk's step is the machine's. -/
   runs : P.kind g p i = .plain → i + 1 < p.shape.len →
     StayRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1)
@@ -189,10 +215,6 @@ structure ExitFacts (R : WRun P mabi) (g c k0 : Nat) (π : Nat → Nat) (i : Nat
   /-- The running function keeps its callers. -/
   own : P.kind g p i = .plain → k.2 = R.E k.1 → ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s →
     CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1)
-  /-- A tail resolver jumps to the exit thunk. -/
-  xret : P.kind g p i = .ret → ∀ m n r, (R.T.st k.1).m.pc = m + 1 →
-    P.prog.opAt (R.T.st k.1).func m = some (.FrameExit n) →
-    P.prog.opAt (R.T.st k.1).func (R.T.st k.1).m.pc = some (.TailJmpInd r) → (R.T.st k.1).m.regs r.val = P.prog.xret
 
 /-- **What `StepW` asks of one step.** -/
 structure StepFacts (R : WRun P mabi) (row : MachEv.AbiRow) (g c k0 : Nat) (π : Nat → Nat) (i : Nat) (p : CPath)
@@ -251,10 +273,11 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
     StepW P mabi R (StackR P mabi R row) := by
   intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hpx hstep
   have hop : R.T.hop R.B R.E k ev k' := hstep
+  have stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1 := fun _ => r.noStub S trav hop
   have F := S.facts g hg
   have G := S.fn g hg
   have CL := cutLabels_of F G.entry
-  have br := fun he => StepRun.branch r trav <| run g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hop he
+  have br := fun he => StepRun.branch S r trav hop <| run g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hop he
   obtain ⟨p, hp, hx, arm⟩ := ArmPath.arm_path S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs hg G.table CL G.room
     G.good G.fwd hop br trav hI (G.grow i) hpx
   have A := at_ g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hop p hp hx arm
@@ -264,37 +287,37 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
   refine ⟨p, hp, hx, fun hk => ?_, fun hk => ?_, fun hk => ?_, fun hk => ?_, fun hk => ?_⟩
   · rcases Nat.lt_or_ge (i + 1) p.shape.len with hl | hl
     · exact PlainStay.plain_stay S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk htbl r.abs S.prod S.shared hg G.table
-        G.entry G.room F.link F.lits G.fwd hop A.stubB trav ep hI hno (G.grow i) hp hx hl
-        (LeftEnd.src_plain F S.trace G.segs hp hl hk) (fun _ => arm) (A.runs hk hl) (A.stub hk hl) A.bnd
+        G.entry G.room F.link F.lits G.fwd hop stubB trav ep hI hno (G.grow i) hp hx hl
+        (LeftEnd.src_plain F S.trace G.segs hp hl hk) (fun _ => arm) (A.runs hk hl) (A.stub hk hl)
         (fun he => ⟨br he, A.next hk hl he⟩) hs.1 hs.2.1 hs.2.2 (A.own hk)
     · have hl : ¬ i + 1 < p.shape.len := Nat.not_lt.mpr hl
       exact EdgeArm.plain_edge R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared hg
-        G.table CL F.link F.lits G.ri G.edge G.fwd S.trace G.segs hop A.stubB trav ep hI hno br hp hx hl hk
+        G.table CL F.link F.lits G.ri G.edge G.fwd S.trace G.segs hop stubB trav ep hI hno br hp hx hl hk
         (by rw [(S.shared g hg).1]; exact M.al8)
         (by rw [(S.shared g hg).1, G.mabi]; exact M'.sep) (by rw [(S.shared g hg).2.1, G.mabi]; exact M'.osep)
         (by rw [(S.shared g hg).2.1]; exact M'.omem) hs.1 hs.2.1 S.ret.nr hs.2.2 (A.own hk)
   · rcases hk with hk | hk
     · exact CallClause.call_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
         S.trace S.ret.nr S.call hg G.table G.segs CL G.call G.edge G.ri G.callees G.room G.args
-        (fun ci n cl h => (G.rets ci n cl h).imp fun _ h => ⟨h.1, h.2.1⟩) G.tie hop A.stubB trav ep hI (G.grow i)
+        (fun ci n cl h => (G.rets ci n cl h).imp fun _ h => ⟨h.1, h.2.1⟩) G.tie hop stubB trav ep hI (G.grow i)
         br hp hx hk hs (A.ctx (.inl hk)) (A.site hk) (fun _ _ _ _ => M.sep) (A.resume hk) (A.regions (.inl hk))
         ⟨M'.sep, M'.osep, M'.omem⟩
     · exact TailClause.tail_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
-        S.trace S.ret.nr S.tail hg G.table G.segs G.fwd CL F.link F.lits G.edge G.ri G.callees G.room G.args hop A.stubB
+        S.trace S.ret.nr S.tail hg G.table G.segs G.fwd CL F.link F.lits G.edge G.ri G.callees G.room G.args hop stubB
         trav ep hI hno (G.grow i) br hp hx hk M.al8 hs (A.down hk) (A.ctx (.inr hk)) (A.regions (.inr hk))
         ⟨M'.sep, M'.osep, M'.omem⟩
   · exact RetClause.ret_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
       S.trace S.ret (fun g hg => ⟨(S.fn g hg).table, (S.fn g hg).segs, (S.fn g hg).fwd⟩) hg CL F.link F.lits G.edge
-      G.room G.rets G.mabi S.xret hop A.stubB trav ep hI hno (G.grow i) br hp hx hk M.al8 hs (A.xret hk)
+      G.room G.rets G.mabi S.xret hop stubB trav ep hI hno (G.grow i) br hp hx hk M.al8 hs (r.tailXret S hg hop)
   · exact RaiseClause.raise_step R0 CutStepGlue.gcGrows S.facts S.unw S.arch S.prod r.B r.Cut r.E r.frames r.pc S.thunk
       r.abs S.shared S.trace S.keep S.exc hg G.table G.segs G.fwd
-      (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) F.link F.lits G.edge G.room G.args hop A.stubB trav
+      (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) F.link F.lits G.edge G.room G.args hop stubB trav
       ep hI hno (G.grow i) br hp hx hk M.al8 (A.raise hk) (A.handlers hk)
   · exact RtcallClause.rtcall_clause R0 CutStepGlue.gcGrows S.facts S.unw S.arch S.prod r.B r.Cut r.U r.E r.frames r.pc
       S.thunk r.abs S.shared S.trace S.keep S.exc0 (fun g ops h => S.lp g (S.all g ops h))
       (fun g ops h => S.below g (S.all g ops h)) hg G.table G.segs
-      (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) G.call G.room hop A.stubB trav ep hI (G.grow i)
-      br hs.1.1.1 A.bnd hp hx hk hs.2.1 S.ret.nr hs.2.2 (A.out hk)
+      (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) G.call G.room hop stubB trav ep hI (G.grow i)
+      br hs.1.1.1 hp hx hk hs.2.1 S.ret.nr hs.2.2 (A.out hk)
 
 /-- **`StepL` at `StackR`.** -/
 theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
@@ -314,9 +337,10 @@ theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
     StepL P mabi R (StackR P mabi R row) := by
   intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI la hs hpx hstep
   have hop : R.T.hop R.B R.E k ev k' := hstep
+  have stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1 := fun _ => r.noStub S trav hop
   have F := S.facts g hg
   have G := S.fn g hg
-  have br := fun he => StepRun.branch r trav <| run g eC pin c π i σs k ev k' ks k0 hg trav ep hI la hs hop he
+  have br := fun he => StepRun.branch S r trav hop <| run g eC pin c π i σs k ev k' ks k0 hg trav ep hI la hs hop he
   obtain ⟨p, hp, hx, arm⟩ := ArmPath.arm_path S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs hg G.table
     (cutLabels_of F G.entry) G.room G.good G.fwd hop br trav hI (G.grow i) hpx
   have A := at_ g eC pin c π i σs k ev k' ks k0 hg trav ep hI la hs hop p hp hx arm
@@ -333,13 +357,13 @@ theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
       · rw [show nextEnd P g p i = i by omega, hk] at hret
         cases hret
     exact (LeftArm.plain_left R0 CutStepGlue.gcGrows S.trace S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk htbl r.abs
-      S.prod S.shared hg G.table G.entry G.room F.link F.lits G.fwd hop A.stubB trav ep hI (G.grow i) hp hx hk
-      (fun _ => arm) (A.runs hk hl) (A.stub hk hl) A.bnd (fun he => ⟨br he, A.next hk hl he⟩) G.segs la hs.1 hs.2.1
+      S.prod S.shared hg G.table G.entry G.room F.link F.lits G.fwd hop stubB trav ep hI (G.grow i) hp hx hk
+      (fun _ => arm) (A.runs hk hl) (A.stub hk hl) (fun he => ⟨br he, A.next hk hl he⟩) G.segs la hs.1 hs.2.1
       hs.2.2 (A.own hk)).2
   · exact LeftClause.left_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
       S.trace S.ret (fun g hg => ⟨(S.fn g hg).table, (S.fn g hg).segs, (S.fn g hg).fwd⟩) hg
-      (cutLabels_of F G.entry) F.link F.lits G.edge G.room G.rets G.mabi S.xret hop A.stubB trav ep hI la (G.grow i)
-      br hp hx hk M.al8 (A.ret hk) hs (A.xret hk)
+      (cutLabels_of F G.entry) F.link F.lits G.edge G.room G.rets G.mabi S.xret hop stubB trav ep hI la (G.grow i)
+      br hp hx hk M.al8 (A.ret hk) hs (r.tailXret S hg hop)
 
 /-- **`UnwStep`**, at any stack relation. -/
 theorem unwStep_at {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)

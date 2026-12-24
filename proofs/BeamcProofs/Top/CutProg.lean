@@ -190,6 +190,27 @@ theorem thunk_packed {f : U32} (h : mach_verify.segprod.THUNK_APPLY_MFA_PACKED =
   rw [e]
   rfl
 
+/-- Only that id is the resolver's. -/
+theorem packed_uniq {f : U32} (h : reservedThunk f.val = some .applyMfaPacked) :
+    mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f := by
+  have hv : f.val = 2 ^ 32 - 4 := by
+    unfold reservedThunk at h
+    split at h
+    · cases h
+    split at h
+    · assumption
+    split at h
+    · cases h
+    split at h
+    · cases h
+    split at h <;> cases h
+  obtain ⟨t, ht⟩ := BeamcProofs.RouteB.Checker.RetSiteOf.packed_ok
+  have ht' := ht
+  unfold mach_verify.segprod.THUNK_APPLY_MFA_PACKED at ht'
+  have hv' := BeamcProofs.RouteB.E2.u32_max_sub ht'
+  have h3 : (3#u32 : U32).val = 3 := rfl
+  rw [ht, UScalar.eq_of_val_eq (show t.val = f.val by omega)]
+
 /-- A function's own id is no thunk's. -/
 theorem reserved_none {f : Nat} (h : f < 2 ^ 32 - 25) : reservedThunk f = none := by
   unfold reservedThunk
@@ -484,6 +505,7 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     exc := exc_abiReal
     exc0 := rfl
     thunk := fun f hf => by rw [ht]; exact thunk_packed hf
+    uniq := fun f hf => packed_uniq (by rw [ht] at hf; exact hf)
     tbl := ⟨_, _, _, ht⟩
     ret := by
       refine ⟨hr, ?_, ?_, ?_, ?_, ?_, Pending.noRestart ht, ?_⟩ <;> rw [ha]
