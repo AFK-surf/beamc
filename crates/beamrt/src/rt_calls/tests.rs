@@ -821,9 +821,8 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("zlib.rs", "CHUNK_OUTPUT IDLE_DEFLATER IDLE_INFLATER", CACHE),
 ];
 
-/// The `static`s of the sources: `(file, name)`, from file scope, functions, `thread_local!` and macros
-/// alike; test modules and the files only Wasm builds are left out.
-fn statics_in_the_sources() -> Vec<(String, String)> {
+/// The lines of the sources, with their file, but for comments, test modules and the files only Wasm builds.
+fn source_lines() -> Vec<(String, String)> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let (mut dirs, mut found) = (vec![root.clone()], Vec::new());
     while let Some(dir) = dirs.pop() {
@@ -843,24 +842,82 @@ fn statics_in_the_sources() -> Vec<(String, String)> {
             for line in text.lines().filter(|line| !line.trim_start().starts_with("//")) {
                 in_tests = in_tests && line != "}" || cfg_test && line.starts_with("mod ") && line.ends_with('{');
                 cfg_test = line.starts_with("#[cfg(") && line.contains("test");
-                if in_tests || line.contains("TEST_LOCAL_NODE") {
-                    continue;
+                if !in_tests {
+                    found.push((file.clone(), line.to_owned()));
                 }
-                for (at, _) in line.match_indices("static ") {
-                    let before = line[..at].chars().next_back();
-                    let name = line[at + 7..].trim_start_matches("mut ").split(':').next().unwrap();
-                    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-                    // `&'static T` is no declaration, nor is `static` in the middle of a word.
-                    if before.is_none_or(|c| !word(c) && c != '\'') && line[at..].contains(':') && !name.is_empty() && name.chars().all(word) {
-                        found.push((file.clone(), name.to_owned()));
-                    }
-                }
+            }
+        }
+    }
+    found
+}
+
+/// The `static`s of the sources: `(file, name)`, from file scope, functions, `thread_local!` and macros alike.
+fn statics_in_the_sources() -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for (file, line) in source_lines() {
+        if line.contains("TEST_LOCAL_NODE") {
+            continue;
+        }
+        for (at, _) in line.match_indices("static ") {
+            let before = line[..at].chars().next_back();
+            let name = line[at + 7..].trim_start_matches("mut ").split(':').next().unwrap();
+            let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+            // `&'static T` is no declaration, nor is `static` in the middle of a word.
+            if before.is_none_or(|c| !word(c) && c != '\'') && line[at..].contains(':') && !name.is_empty() && name.chars().all(word) {
+                found.push((file.clone(), name.to_owned()));
             }
         }
     }
     found.sort();
     found.dedup();
     found
+}
+
+/// Where the runtime ends the whole instance by itself, how often a file does it so, and when: META-RT's list of what
+/// `abi.failStopAt` marks. A panic is one more way (`fatal::panicked`, the hook of every program).
+const ENDS: &[(&str, &str, usize, &str)] = &[
+    ("fatal.rs", "libc::_exit(", 4, "no memory, no unmapping, a stack mapped too low; a call a certified image does not admit"),
+    ("fatal.rs", "std::process::abort(", 2, "a collection that left too little room; a panic"),
+    ("bif.rs", "std::process::exit(", 2, "erlang:halt/2"),
+    ("bif.rs", "std::process::abort(", 1, "erlang:halt/2 with abort"),
+    ("scheduler.rs", "std::process::abort(", 2, "a stack that overflowed its reservation; a panic in a Rust host without the hook"),
+    ("asm_ctx.rs", "\"ud2\"", 4, "behind a call or jump that does not come back (x86-64)"),
+    ("asm_ctx.rs", "\"brk #", 4, "the same on AArch64"),
+];
+
+/// Functions of beamrt with such a name that end no instance.
+const NO_ENDS: [&str; 3] = ["Exc::exit(", "crate::dist::control::exit(", "$crate::nif::builtin::raise("];
+
+/// Another place that ends the instance has to be listed, and so be one META-RT names. A function counts by its name,
+/// whatever path it is called by; methods and definitions do not.
+#[test]
+fn the_instance_ends_only_where_listed() {
+    const CALLS: &str = "exit _exit _Exit quick_exit abort raise kill killpg pthread_kill tgkill tkill sigqueue \
+        execl execle execlp execv execve execvp execvpe execveat fexecve posix_spawn";
+    const TEXTS: [&str; 11] =
+        ["intrinsics::abort", "SYS_exit", "SYS_kill", "SYS_tgkill", "SYS_execve", ".exec(", "\"ud2\"", "\"brk #", "\"int3", "\"hlt", "\"udf"];
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut found = std::collections::BTreeMap::new();
+    for (file, line) in source_lines() {
+        let mut add = |way: &str| *found.entry((file.clone(), way.to_owned())).or_insert(0) += 1;
+        for (at, _) in line.match_indices('(') {
+            let start = line[..at].rfind(|c| !word(c) && c != ':' && c != '$').map_or(0, |i| i + 1);
+            let (before, path) = (&line[..start], &line[start..=at]);
+            let name = path[..path.len() - 1].rsplit(':').next().unwrap();
+            if CALLS.split_whitespace().any(|call| call == name)
+                && !before.ends_with('.')
+                && !before.ends_with("fn ")
+                && !NO_ENDS.contains(&path)
+            {
+                add(path);
+            }
+        }
+        for text in TEXTS {
+            (0..line.matches(text).count()).for_each(|_| add(text));
+        }
+    }
+    let listed = ENDS.iter().map(|&(file, way, n, _)| ((file.to_owned(), way.to_owned()), n)).collect();
+    assert_eq!(found, listed);
 }
 
 /// A `static` added to beamrt has to say whether others can see it, and one that they can see is read.

@@ -5597,6 +5597,46 @@ mod tests {
         asm_ctx::free_stack(p.stack.take().expect("test stack"));
     }
 
+    /// The other ends of a compiled entry (`ReturnLanding`): a value is a return whatever an exception caught
+    /// before left in the ctx; `THE_NON_VALUE` with a class is that exception, its reason as OTP puts it into an exit reason;
+    /// a pending exit goes before both, and an exit reason already set before that.
+    #[test]
+    fn a_compiled_entry_ends_as_it_returned() {
+        let mut p = Process::new(
+            1,
+            Entry::Compiled(0),
+            crate::process::MIN_HEAP_SIZE,
+            asm_ctx::alloc_stack(64 * 1024),
+        );
+        let why = Eterm::small(77);
+        let mut end = |value: u64, class: u64, pending: Option<Eterm>, set: Option<Eterm>| {
+            p.ret_val = value;
+            p.ctx.exc_class = class;
+            p.ctx.exc_reason = why.0;
+            p.ctx.exc_trace = Eterm::NIL.0;
+            p.pending_exit = match pending {
+                Some(reason) => crate::process::PendingExit::Some(OwnedTerm::immediate(reason)),
+                None => crate::process::PendingExit::None,
+            };
+            p.exit_reason = set.map(OwnedTerm::immediate);
+            exit_reason_at_exit(&mut p)
+        };
+        let (value, none) = (Eterm::small(5).0, abi::TERM_THE_NON_VALUE);
+        for class in [abi::EXC_NONE, abi::EXC_ERROR, abi::EXC_EXIT, abi::EXC_THROW] {
+            assert_eq!(end(value, class, None, None).term, Eterm::NORMAL);
+        }
+        assert_eq!(end(none, abi::EXC_EXIT, None, None).term, why);
+        let error = end(none, abi::EXC_ERROR, None, None);
+        assert_eq!(error.term.tuple_elems()[0], why);
+        let throw = end(none, abi::EXC_THROW, None, None);
+        assert_eq!(throw.term.tuple_elems()[0].tuple_elems(), [crate::atom!("nocatch"), why]);
+        for ret in [value, none] {
+            assert_eq!(end(ret, abi::EXC_ERROR, Some(Eterm::KILL), None).term, Eterm::KILL);
+            assert_eq!(end(ret, abi::EXC_ERROR, Some(Eterm::KILL), Some(why)).term, why);
+        }
+        asm_ctx::free_stack(p.stack.take().expect("test stack"));
+    }
+
     #[test]
     fn pid_hashes_spread_within_a_registry_shard() {
         use std::hash::{BuildHasher, BuildHasherDefault};
