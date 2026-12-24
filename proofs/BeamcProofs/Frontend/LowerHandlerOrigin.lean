@@ -83,6 +83,10 @@ theorem lowerBif_free {ctx : Context} {fail : Option Nat} {i : U64} {args : List
     (h : lowerBif ctx fail i args dst = some a) : pushOf a = none :=
   push_free_of h fun v hb => by unfold lowerBif at hb; push_free; push_peel
 
+theorem lowerBif0_free {ctx : Context} {i : U64} {dst : BeamArg} {a : FullBeam.Instr}
+    (h : lowerBif0 ctx i dst = some a) : pushOf a = none :=
+  push_free_of h fun v hb => by unfold lowerBif0 at hb; push_free; push_peel
+
 theorem lowerComparison_free {ctx : Context} {op : Nat} {args : List BeamArg} {a : FullBeam.Instr}
     (h : lowerComparison ctx op args = some a) : pushOf a = none :=
   push_free_of h fun v hb => by unfold lowerComparison at hb; push_free; push_peel
@@ -152,6 +156,7 @@ theorem lowerSingle_push {ctx : Context} {pc op : Nat} {args : List BeamArg} {x 
            | exact callLocal_free ha
            | exact callExt_free ha
            | exact lowerBif_free ha
+           | exact lowerBif0_free ha
        rw [free] at hp'
        cases hp')
     | (exfalso

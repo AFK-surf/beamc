@@ -2,12 +2,13 @@
 usage: inlinebif_compare.py cases.tsv expect.tsv spec.tsv
 Prints a tally per (BIF, success or error, verdict) and every MISMATCH. A case whose spec_fuzz
 result is missing or not a `V` / `X` line is a MISMATCH.
-Exit status: 0 all AGREE; 1 a MISMATCH; 2 malformed input, or one of the 16 inline BIFs or + - * without
-both an agreeing success case and an agreeing error case."""
+Exit status: 0 all AGREE; 1 a MISMATCH; 2 malformed input, or one of the 16 inline BIFs, + - * or
+map_size, is_map_key, round, ceil, floor without both an agreeing success case and an agreeing error case."""
 import sys, collections
 
 BIFS = ['element', 'tuple_size', 'hd', 'tl', 'byte_size', 'bit_size', 'sqrt', 'trunc',
-        'rem', 'div', 'band', 'bor', 'bxor', 'bsl', 'bsr', 'bnot', '+', '-', '*']
+        'rem', 'div', 'band', 'bor', 'bxor', 'bsl', 'bsr', 'bnot', '+', '-', '*',
+        'map_size', 'is_map_key', 'round', 'ceil', 'floor']
 
 
 def fail(msg):
