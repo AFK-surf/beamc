@@ -4,18 +4,20 @@
 use beamc_bench::headline::{selected_program, Selected};
 use beamc_core::certcheck::{CC_SYNC, CC_UNDEF};
 use beamc_core::certcheck_mach::{check_function_cut, check_program_cut, CUT_CALL_PROP};
-use beamc_core::certfmt::Cert;
+use beamc_core::certcheck_word::W_LIT_SAME;
+use beamc_core::certfmt::{Cert, Decision};
 use beamc_core::mach::{MachOp, RtSym};
 use beamc_core::opt_verify::VALID;
-use beamc_core::ssa::{BlockId, SsaInstr, SsaTerm};
+use beamc_core::ssa::{BlockId, SsaBlock, SsaInstr, SsaTerm, SwitchKind};
 use beamc_core::witness::ValFact;
 use beamc_core::Target;
 
 const T: Target = Target::LinuxX86_64;
 
-/// `fixtures/call_prop.erl` and `fixtures/call_try.erl`, compiled.
+/// `fixtures/call_prop.erl`, `fixtures/call_try.erl` and `fixtures/call_exc.S`, compiled.
 const PROP: &[u8] = include_bytes!("fixtures/call_prop.beam");
 const TRY: &[u8] = include_bytes!("fixtures/call_try.beam");
+const EXC: &[u8] = include_bytes!("fixtures/call_exc.beam");
 
 fn select(beam: &[u8]) -> Selected {
     selected_program(&[beam], T, |b, c| beamc_oracle::analyze_program_for(b, c, T)).unwrap()
@@ -113,4 +115,25 @@ fn a_call_with_a_handler_is_refused_at_the_source() {
     assert!(ins.iter().any(|x| matches!(x, SsaInstr::CallBif { exc: Some(_), .. })));
     let vals = vec![ValFact::Any; t.low.functions[i].ssa.val_types.len()];
     assert!(beamc_oracle::cut_cert::cert_for(&t.low, i, &t.mach.functions[i], &sigs(&t), &vals).is_err());
+}
+
+/// A BIF call with a handler (`fixtures/call_exc.S`): its certificate decides whether the call raised by
+/// the literal of the call's own exception check, on each side of it, and the checker takes the
+/// program, `s`'s switch on a tuple's arity included. Without the check there is no certificate.
+#[test]
+fn a_bif_call_with_a_handler_is_certified() {
+    let mut s = select(EXC);
+    let f = id(&s, "b");
+    let n = s.mach.functions.len();
+    let ins: Vec<&SsaInstr> = s.low.functions[f].ssa.blocks.iter().flat_map(|b| &b.instrs).collect();
+    assert!(ins.iter().any(|x| matches!(x, SsaInstr::CallBif { exc: Some(_), .. })));
+    let arity = |b: &SsaBlock| matches!(b.term, SsaTerm::Switch { kind: SwitchKind::TupleArity, .. });
+    assert!(s.low.functions[id(&s, "s")].ssa.blocks.iter().any(arity));
+    assert_eq!(verdict(&s), (n, VALID));
+    let decides = |d: &Decision| matches!(d, Decision::FromTgtWord { rule: W_LIT_SAME, .. });
+    let c = certs(&s);
+    assert_eq!(c[f].paths.iter().filter(|p| p.decisions.iter().any(decides)).count(), 2);
+    unchecked(&mut s, f, |o| matches!(o, MachOp::CallFunc { func, .. } if *func as usize >= n));
+    let vals = vec![ValFact::Any; s.low.functions[f].ssa.val_types.len()];
+    assert!(beamc_oracle::cut_cert::cert_for(&s.low, f, &s.mach.functions[f], &sigs(&s), &vals).is_err());
 }
