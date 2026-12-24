@@ -4917,11 +4917,10 @@ mod path_check {
                 imm.push(callee.0 as u64);
                 Some((B_CALL_DIRECT, imm, args.clone()))
             }
-            SsaInstr::CallBif { mod_atom, fun_atom, args, .. } => {
-                let mut imm = Vec::new();
-                imm.push(*mod_atom as u64);
-                imm.push(*fun_atom as u64);
-                Some((B_CALL_BIF, imm, args.clone()))
+            SsaInstr::CallBif { mod_atom, fun_atom, args, exc, .. } => {
+                // With an exception edge: only a target that checks for the exception itself.
+                let own = exit_block(exc) != NONE;
+                Some((B_CALL_BIF, crate::mach_verify::segprod::bif_imm(*mod_atom, *fun_atom, own), args.clone()))
             }
             SsaInstr::CallApply { mod_val, fun_val, args, .. } => {
                 let mut a = Vec::new();
@@ -8404,9 +8403,7 @@ mod path_check {
             if !has_key(&ps.bifs, (*mod_atom, *fun_atom, args.len())) {
                 return SrcOut::Bad(CC_UNDEF);
             }
-            let mut imm = Vec::new();
-            imm.push(*mod_atom as u64);
-            imm.push(*fun_atom as u64);
+            let imm = crate::mach_verify::segprod::bif_imm(*mod_atom, *fun_atom, false);
             let key = (B_CALL_BIF, imm, args.clone());
             let paired = pair_barrier(ar, f, px, ps, &key, work);
             if ar.overflow {
@@ -10534,14 +10531,22 @@ mod path_check {
             let mut ar3 = Arena::new();
             let wrong_arg = bif_seg(&mut ar3, 0, 1, 1);
             assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[wrong_arg], &bif_cert(), &bif_abi()), CC_SYNC);
-            // With an exception edge the row needs its exception check decided (U1): a target
-            // with no such check gives no decision.
+            // With an exception edge the row pairs only with a call the target checks itself
+            // (U1-EXC-KEY), and needs that check decided (U1).
             let mut g = bif_fn(0, 1, false);
             if let SsaInstr::CallBif { exc, .. } = &mut g.blocks[0].instrs[0] {
                 *exc = Some(BlockId(0));
             }
             let mut ar4 = Arena::new();
             let seg4 = bif_seg(&mut ar4, 0, 1, 0);
+            assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &bif_cert(), &bif_abi()), CC_SYNC);
+            let mut ar4 = Arena::new();
+            let mut seg4 = bif_seg(&mut ar4, 0, 1, 0);
+            for stp in &mut seg4.steps {
+                if let StepKind::Barrier { imm, .. } = &mut stp.kind {
+                    imm.push(1);
+                }
+            }
             assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &bif_cert(), &bif_abi()), CC_DECIDE);
             // A call into a module (`lists:reverse/1`), even against a matching barrier.
             let h = bif_fn(2, 3, false);
@@ -10579,7 +10584,7 @@ mod path_check {
                 let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
                 Segment {
                     steps: alloc::vec![
-                        st(StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![0, 1], args: alloc::vec![a], roots: Vec::new() }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }, Write { loc: Loc::Flags, val: NONE }], 1),
+                        st(StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![0, 1, 1], args: alloc::vec![a], roots: Vec::new() }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }, Write { loc: Loc::Flags, val: NONE }], 1),
                         st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 2),
                         st(StepKind::Branch { cond: eq, then_step: 3, else_step: 4 }, Vec::new(), NONE),
                         st(StepKind::End, Vec::new(), NONE),
@@ -10627,6 +10632,17 @@ mod path_check {
             assert_eq!(barrier_terms(&ar0, &[(0, Vec::new())], 0, &[r], &[]), Vec::<u32>::new());
             assert_eq!(barrier_terms(&ar0, &[], 0, &[r], &[]), alloc::vec![r]);
             assert_eq!(barrier_terms(&ar0, &[(0, alloc::vec![v1])], 0, &[v1], &[v1]), alloc::vec![v1]);
+            // U1-EXC-KEY: a target whose check was folded (the key `[m, f]`) pairs with no row that has
+            // a handler, and one with its own check with no row that has none.
+            let mut ar1 = Arena::new();
+            let (mut s0, s1) = (seg0(&mut ar1, nv), seg1(&mut ar1));
+            if let StepKind::Barrier { imm, .. } = &mut s0.steps[0].kind {
+                *imm = alloc::vec![0, 1];
+            }
+            assert_eq!(check_mach_listed(&mut ar1, &f, &any_facts(&f), &[s0, s1], &cert(crate::certcheck_word::W_LIT_SAME), &bif_abi()), CC_SYNC);
+            let row = |exc| SsaInstr::CallBif { dst: ValId(1), mod_atom: 0, fun_atom: 1, args: Vec::new(), exc };
+            assert_eq!(barrier_key(&row(Some(BlockId(1)))), Some((B_CALL_BIF, alloc::vec![0, 1, 1], Vec::new())));
+            assert_eq!(barrier_key(&row(None)), Some((B_CALL_BIF, alloc::vec![0, 1], Vec::new())));
             // Another rule does not decide a word condition.
             let mut ar2 = Arena::new();
             let (s0, s1) = (seg0(&mut ar2, nv), seg1(&mut ar2));
@@ -10675,7 +10691,7 @@ mod path_check {
                 let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
                 Segment {
                     steps: alloc::vec![
-                        st(StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![0, 1], args: alloc::vec![r1], roots: alloc::vec![Loc::Reg(1)] }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }, Write { loc: Loc::Flags, val: NONE }], 1),
+                        st(StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![0, 1, 1], args: alloc::vec![r1], roots: alloc::vec![Loc::Reg(1)] }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }, Write { loc: Loc::Flags, val: NONE }], 1),
                         st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 2),
                         st(StepKind::Branch { cond: eq, then_step: 3, else_step: 4 }, Vec::new(), NONE),
                         st(StepKind::End, Vec::new(), NONE),
