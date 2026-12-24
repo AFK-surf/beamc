@@ -147,7 +147,8 @@ theorem word_rule_sound_ofRun {Side : SideT}
 /-! ## The DERIVE branch -/
 
 /-- **Every recorded target literal of the epoch** is true and live, with the side facts. In the
-shape of `EpochOk.side`'s last clause, over `ps.lit_at`'s entries instead of `lit_ep_of`. -/
+shape of `EpochOk.side`'s last clause, over every entry of `ps.lit_at` (`lit_ep_of` gives only the last
+entry of a step): `EpochOk`'s own clause for the recorded literals (F-A). -/
 def EntriesOk (Side : SideT) (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
     (E : WEnv) (ρ : Nat → BitVec 64) (T : BeamcCore.Opt.ssa_sym.sym.Arena)
     (ps : certcheck_mach.path_check.P) (ep : Std.U32) : Prop :=

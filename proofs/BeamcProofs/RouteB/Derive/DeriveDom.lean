@@ -264,7 +264,7 @@ theorem u64_add1 {i r : U64} (h : i + 1#u64 = ok r) : r.val = i.val + 1 := by
 theorem u64_sub1 {i r : U64} (h : i - 1#u64 = ok r) : r.val = i.val - 1 := by
   have e := UScalar.sub_equiv i 1#u64; rw [h] at e; simp at e; omega
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- `reduce`'s loop: excluded points move the ends inward, keeping the word inside. -/
 theorem reduce_loop_ok {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : U32}
     (hx : ExOk ρ st) {a b : I64} {c e : U64} {mv : Usize} {mvd : Bool}
@@ -358,7 +358,7 @@ theorem u64_ne_zero {u : U64} (h : (u != 0#u64) = true) : u.bv ≠ 0#64 := by
   intro e; have : u = 0#u64 := (UScalar.eq_equiv_bv_eq _ _).mpr (e.trans rfl)
   subst this; simp at h
 
-set_option maxHeartbeats 8000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`reduce`** keeps `γ` (the excluded points are not the word). -/
 theorem reduce_gam {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : U32}
     {d0 r : certcheck_derive.Dom} (hx : ExOk ρ st) (h0 : (absD d0).gam (ρ n.val))
@@ -590,7 +590,7 @@ theorem set_dom_ok {ρ : Nat → BitVec 64} {st st' : certcheck_derive.St} {n : 
       ok_inj hb
     · ok_inj hb; subst hb; exact ⟨Ld, e1, e2, e3, e4, e5⟩
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`meet`** with a domain holding `ρ n`: `DomsOk` kept, nothing else but `doms` / `bad` changes,
 and `bottom` is not set (the met domain holds `ρ n`, so it is not empty). -/
 theorem meet_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}

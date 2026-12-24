@@ -530,7 +530,7 @@ theorem bin_no8 {nb bx hp sb od : Bool}
     nb = true ∨ (bx = true ∧ (hp = true ∨ sb = true) ∧ od = true) := by
   cases nb <;> cases bx <;> cases hp <;> cases sb <;> cases od <;> simp at h ⊢
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`AX_TYPE`**. -/
 theorem row_type_ok (hwx : Word.WexpandSoundThm Side) (c : RowCtx Side f V E ρ T g) :
     RowOk ρ (ValTrue V T) g T certcheck_derive.row_type := by
@@ -844,7 +844,7 @@ theorem type_inv_boxed (c : RowCtx Side f V E ρ T g) {ar ar' : BeamcCore.Opt.ss
     obtain ⟨rfl, rfl, -⟩ := h
     exact meet_inv (c.sem gr).ws hI (bits_gam hd (z := 1#u64) (o := 2#u64) (KB.boxed hbx)) hm1
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`AX_TYPE_INV`**. -/
 theorem row_type_inv_ok (hwx : Word.WexpandSoundThm Side) (c : RowCtx Side f V E ρ T g) :
     RowOk ρ (ValTrue V T) g T certcheck_derive.row_type_inv := by
@@ -946,7 +946,7 @@ theorem row_type_inv_ok (hwx : Word.WexpandSoundThm Side) (c : RowCtx Side f V E
 
 /-! ## `row_hdr` -/
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`AX_HDR`**. -/
 theorem row_hdr_ok (hwx : Word.WexpandSoundThm Side) (c : RowCtx Side f V E ρ T g) :
     RowOk ρ (ValTrue V T) g T certcheck_derive.row_hdr := by
@@ -1252,7 +1252,7 @@ theorem shape_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {tb wa wb : U32} {ex r
 theorem slt_zero {x : BitVec 64} : x.slt 0#64 = decide (x.toInt < 0) := by
   simp [BitVec.slt]
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`AX_WEQ` / `AX_IMM_NE` / `AX_TERMCMP`**. -/
 theorem row_cmp_ok (hwx : Word.WexpandSoundThm Side) (c : RowCtx Side f V E ρ T g) :
     RowOk ρ (ValTrue V T) g T certcheck_derive.row_cmp := by

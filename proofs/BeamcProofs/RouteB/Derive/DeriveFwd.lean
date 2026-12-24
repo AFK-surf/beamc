@@ -153,7 +153,7 @@ theorem fwd_meet {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   obtain ⟨D1, S1⟩ := meet_ok hd hx (ws.imm n) hn h
   exact ⟨D1, by unfold ExOk; rw [S1.1]; exact hx, S1⟩
 
-set_option maxHeartbeats 8000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`AX_W_FWD`**: `row_w_fwd` (`And` / `Or` / `Xor` / `Add` / `Sub` / `Shl` / `Shr` / `Sar`). -/
 theorem row_w_fwd_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st' : certcheck_derive.St} {n : U32} (ws : WordSem ρ ar)
