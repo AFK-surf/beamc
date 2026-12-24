@@ -161,6 +161,7 @@ theorem startReads_of {X : CutCtx World} {c : Nat}
         cases hz'
         obtain ⟨t, ht⟩ := typed hc u.val ⟨l, lane, u, hin, rfl⟩
         have hlt := (List.getElem?_eq_some_iff.mp ht).1
+        rw [BeamcProofs.Ssa.deref_val]
         refine marks l lane u hin hlt fun e => ?_
         rw [e] at hlt
         omega
