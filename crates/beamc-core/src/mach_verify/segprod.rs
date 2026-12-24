@@ -1313,6 +1313,10 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
                 sc.ok = false;
             }
             sc.moved = true;
+            // The word count is no immediate any more.
+            if dst == p.ri.args[1] {
+                sc.has_words = false;
+            }
         }
         MachOp::MovRI { dst, imm } => {
             if sc.called || !is_arg_reg(p, dst) {
@@ -1338,7 +1342,9 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
             }
         }
         MachOp::GrowStack { .. } => {
-            if sc.called {
+            // The growth's `Gc` step keeps every argument register at the word it had at the branch
+            // and has no saved register: a move or a save before it is no growth stub.
+            if sc.called || sc.moved || !sc.saves.is_empty() {
                 sc.ok = false;
             } else {
                 sc.called = true;
@@ -1415,7 +1421,9 @@ fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
     let gc_alloc = sc.gc_alloc;
     let collects = sc.collects;
     let words: Option<u64> = if sc.has_words { Some(sc.words) } else { None };
-    if !ok || back == NONE || saves.len() != loads.len() {
+    // A stub that jumps back to its own label is a loop: the branch taken is at `back` already, and
+    // the machine goes on there before the runtime call, which the `Gc` step says was made.
+    if !ok || back == NONE || back == l || saves.len() != loads.len() {
         return None;
     }
     // The save slots are pairwise apart: two saves into one slot would restore the first
@@ -1589,11 +1597,19 @@ fn stub_gc_roots(mf: &PhysMachFunction, ar: &mut Arena, s: i64, stub: &Stub, reg
     rs
 }
 
+/// The registers of an inline heap check `Lea t, [heap + n]; Load l, [ctx + HEAP_LIMIT]; CmpRR t, l`:
+/// `t` and `l` are two registers (else the limit is compared with itself), neither is `heap` (else
+/// the check has moved the heap top it is about) nor `ctx`.
+fn heap_check_regs(p: &Prod, t: u8, l: u8) -> bool {
+    t != l && t != p.ri.heap && l != p.ri.heap && t != p.ri.ctx && l != p.ri.ctx
+}
+
 /// The heap room a `GcAlloc` stub's `Gc` step guarantees (T6): the inline heap check before the
 /// `Jcc Ugt stub` at `pos` is exactly `Lea t, [heap + n]; Load l, [ctx + HEAP_LIMIT];
 /// CmpRR t, l`, and the stub asks `GcAlloc` for `n / 8` words. Then on either path, after the
 /// step, `heap_top + n <= heap_limit` (the compare not taken, or the runtime's `GcAlloc`
-/// contract). Anything else: 0 (no room known).
+/// contract). Anything else: 0 (no room known), as when the check does not compare the new heap top
+/// with the limit (`heap_check_regs`).
 fn heap_room(p: &Prod, mf: &PhysMachFunction, pos: usize, stub: &Stub) -> u32 {
     let words = match stub.alloc_words {
         Some(w) => w,
@@ -1612,6 +1628,7 @@ fn heap_room(p: &Prod, mf: &PhysMachFunction, pos: usize, stub: &Stub) -> u32 {
                         && lim as i64 == crate::abi::CTX_OFF_HEAP_LIMIT as i64
                         && a == t
                         && b == l
+                        && heap_check_regs(p, t, l)
                         && off > 0
                         && (off as u64) == words.saturating_mul(8);
                 }
@@ -3744,6 +3761,40 @@ mod tests {
         assert!(run(&stub_fn(sp_saved, csr)).map(|o| kinds(&o.segs[0]).contains(&4)).unwrap_or(true));
     }
 
+    /// A stack growth's stub is the growth alone: its `Gc` step keeps every argument register, so one
+    /// that moves into an argument register, or saves a register, before it is no stub.
+    #[test]
+    fn grow_stub_moves_no_argument() {
+        let f = |stub: &[MachOp]| {
+            let mut ops = alloc::vec![
+                MachOp::CmpRI { a: 7, imm: 0 },
+                MachOp::Jcc { cond: Cond::Eq, label: 1 },
+                MachOp::Label(2),
+                MachOp::Jmp { label: 3 },
+                MachOp::Label(1),
+            ];
+            ops.extend_from_slice(stub);
+            ops.extend([
+                MachOp::GrowStack { frame: 8 },
+                MachOp::Jmp { label: 4 },
+                MachOp::Label(4),
+                MachOp::Jmp { label: 2 },
+                MachOp::Label(3),
+                MachOp::FrameEnter { frame: 8 },
+                MachOp::MovRR { dst: 0, src: 7 },
+                MachOp::FrameExit { frame: 8 },
+                MachOp::Ret,
+            ]);
+            mf(ops, 8, 1, Vec::new())
+        };
+        // A stub's `Jcc` is no branch step; without a stub the growth is on the branch's own arm.
+        let branches = |stub: &[MachOp]| kinds(&run(&f(stub)).unwrap().segs[0]).contains(&4);
+        assert!(!branches(&[]));
+        assert!(branches(&[MachOp::MovRI { dst: 7, imm: 5 }]));
+        assert!(branches(&[MachOp::MovRR { dst: 7, src: 6 }]));
+        assert!(branches(&[MachOp::Store { src: 7, base: 4, off: 0 }]));
+    }
+
     #[test]
     fn stub_with_a_shared_restore_label() {
         // The OTP shape: `Store; MovRR rdi, ctx; MovRI rsi, n; GcAlloc; L28: Load; Jmp back`.
@@ -3925,6 +3976,49 @@ mod tests {
         assert_eq!(gc_room(&run(&heap_check_fn(3)).unwrap()), Some(24));
         // The stub asks for another size: no room known.
         assert_eq!(gc_room(&run(&heap_check_fn(2)).unwrap()), Some(0));
+    }
+
+    /// The limit compared with itself is no heap check.
+    #[test]
+    fn heap_check_needs_two_registers() {
+        let mut f = heap_check_fn(3);
+        f.ops[2] = MachOp::Load { dst: 10, base: 15, off: crate::abi::CTX_OFF_HEAP_LIMIT };
+        f.ops[3] = MachOp::CmpRR { a: 10, b: 10 };
+        assert_eq!(gc_room(&run(&f).unwrap()), Some(0));
+    }
+
+    /// The check's target is the heap register itself: the room would be claimed above the new top.
+    #[test]
+    fn heap_check_keeps_the_heap_register() {
+        let mut f = heap_check_fn(3);
+        f.ops[1] = MachOp::Lea { dst: 13, base: 13, off: 24 };
+        f.ops[3] = MachOp::CmpRR { a: 13, b: 11 };
+        assert_eq!(gc_room(&run(&f).unwrap()), Some(0));
+    }
+
+    /// A move into the word-count register after its immediate: the stub asks for another size.
+    #[test]
+    fn heap_check_word_count_is_the_last_write() {
+        let mut f = heap_check_fn(3);
+        f.ops.insert(11, MachOp::MovRR { dst: 6, src: 0 });
+        assert_eq!(gc_room(&run(&f).unwrap()), Some(0));
+    }
+
+    /// A stub that jumps back to its own label is no stub: its branch is a branch step.
+    #[test]
+    fn stub_back_to_itself_is_no_stub() {
+        let ops = alloc::vec![
+            MachOp::FrameEnter { frame: 16 },
+            MachOp::CmpRR { a: 10, b: 11 },
+            MachOp::Jcc { cond: Cond::Ugt, label: 1 },
+            MachOp::Label(1),
+            MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 },
+            MachOp::Jmp { label: 1 },
+        ];
+        let f = mf(ops, 16, 1, alloc::vec![MachSafepoint { line: 0, roots: Vec::new() }]);
+        let mut ar = Arena::new();
+        let out = produce(&mut ar, &f, Target::LinuxX86_64, 2, &[], &[]).unwrap();
+        assert!(kinds(&out.segs[0]).contains(&4));
     }
 
     /// `FrameEnter; <body>; FrameExit; ret; L1: mov rax, NV; FrameExit; ret` (L1: the exact
