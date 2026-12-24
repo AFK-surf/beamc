@@ -1478,6 +1478,16 @@ fn label_at(p: &Prod, l: u32) -> usize {
     }
 }
 
+/// The conditions a `SetCC` may read (`one_op`): every compare condition, not the multiply overflow
+/// nor a `FloatCmp` parity condition.
+#[allow(clippy::match_like_matches_macro)] // An explicit `match` (no macro) for the extraction.
+fn setcc_cond_ok(c: &Cond) -> bool {
+    match c {
+        Cond::MulOvf | Cond::Unord | Cond::Ord => false,
+        _ => true,
+    }
+}
+
 /// `MachEv.Prog.FrameFits` for a nonzero frame on x86-64: `8 * |saved CSRs| <= frame_size`,
 /// `frame_size < 2^31`, and `frame_size % 8 == 0`.
 #[allow(clippy::manual_is_multiple_of)] // `%`, which Aeneas translates (`is_multiple_of` it does not).
@@ -1668,6 +1678,12 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             Ok(Op::Step(StepKind::Float, one(Write { loc: Loc::Flags, val: fl })))
         }
         MachOp::SetCC { cond, dst } => {
+            // The `SetCC` node reads compare flags only: the multiply overflow (`MulOvf`, which
+            // lowering reads only through `Jcc`) and the `FloatCmp` parity conditions are refused
+            // (E2-SEGSOUND-PREMISES (3), `OpPrem.setcc`).
+            if !setcc_cond_ok(cond) {
+                return Err(ERR_OP);
+            }
             let f = ar.intern(in_flags());
             let c = ar.intern(Node::SetCC(cond_code(*cond), f, f));
             Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, c)?)))
@@ -3002,6 +3018,19 @@ mod tests {
         // (`ERR_FRAME`).
         let frame = alloc::vec![MachOp::MovRI { dst: 0, imm: nv }, MachOp::FrameExit { frame: 8 }, MachOp::Ret];
         assert!(matches!(run(&call_then(frame)), Err(ERR_FRAME)));
+    }
+
+    /// `SetCC` reads compare flags only: `MulOvf` and the `FloatCmp` parity conditions are
+    /// refused (`ERR_OP`), every compare condition is produced.
+    #[test]
+    fn setcc_refuses_mulovf_and_parity() {
+        let setcc = |cond: Cond| mf(alloc::vec![MachOp::SetCC { cond, dst: 0 }, MachOp::Ret], 0, 1, Vec::new());
+        for cond in [Cond::MulOvf, Cond::Unord, Cond::Ord] {
+            assert_eq!(run(&setcc(cond)).map(|_| ()), Err(ERR_OP), "{cond:?}");
+        }
+        for cond in [Cond::Eq, Cond::Ne, Cond::Lt, Cond::Ule, Cond::Ovf, Cond::NoOvf] {
+            assert!(run(&setcc(cond)).is_ok(), "{cond:?}");
+        }
     }
 
     /// `FrameEnter; cmp; ja L1; L2: mov rax, rdi; FrameExit; ret; L1: <stub>`.

@@ -59,16 +59,24 @@ data of the run, not of the program, left uninterpreted here. That needs four tr
 `META-RT`): this node's identity does not change (`cmp_ident` reads the current one; `setnode/2` is
 not admitted), and, as for `Runtime.termCmpWord`, an atom's name never changes, every atom word in a
 key names an atom already in the table, and every bignum is normalised. `machev-probe` C32 checks
-maps against beamrt's own two functions. -/
+maps against beamrt's own two functions.
+
+`lambda m index arity n` is the code word of the descriptor (`FunEntry`) beamrt makes for the lambda of
+module atom `m` and FunT index `index` with `arity` arguments and `n` captures: its x-entry in this
+image, `none` when the image has no such lambda. This one is not left open: `LoadsImage.lambdas` fixes it
+to the object's own local fun table (`Image.lambdaCode`). That only names the table; that a descriptor in
+memory agrees with it is part of `FullRepr.closure`, trusted where a runtime row gives one (`META-RT`). -/
 structure ConstArea where
   words : Mem
   keyLt : FullVal → FullVal → Prop
   keyHash : FullVal → UInt64
+  lambda : Nat → Nat → Nat → Nat → Option UInt64
 
 instance : CoeFun ConstArea fun _ => Nat → Option UInt64 := ⟨ConstArea.words⟩
 
-/-- No constant data: no word, and no two keys in order (for witnesses that hold no map). -/
-def ConstArea.empty : ConstArea := ⟨fun _ => none, fun _ _ => False, fun _ => 0⟩
+/-- No constant data: no word, no two keys in order and no lambda (for witnesses that hold no map
+and no local closure). -/
+def ConstArea.empty : ConstArea := ⟨fun _ => none, fun _ _ => False, fun _ => 0, fun _ _ _ _ => none⟩
 
 /-- What a representation may read: the stable words, the off-heap binary payloads (by
 binary address, the bytes up to the published length), and the program's constant data. -/
@@ -304,10 +312,13 @@ inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
   `funEntry*Offset`): the module atom term at `+8`, `arity` / `num_free` (little-endian `u32`s) at
   `+24`, `index` in the low half at `+32`. Descriptors are leaked static memory, never moved, so
   their words are stable words of the view. `num_free` agrees with the header's word count. The
-  code word at `+0` is not `0`: a descriptor of this build's own lambda (`intern_fun_entry` from
+  code word at `+0` is the x-entry this image has for that lambda, that arity and that many captures
+  (`ConstArea.lambda`): a descriptor of this build's own lambda (`intern_fun_entry` from
   `program::local_fun`), never a remote descriptor the ETF decoder interns
   (`program::resolve_fun_entry`, `code = 0`), whose `(module, index)` may name a real lambda with
-  another `uniq`; such a closure has no representation here (Fable review of #1631). -/
+  another `uniq`: no lambda's x-entry is `0` (`ClosureLambda.lambdaCode_ne_zero`), so such a closure has no
+  representation here (Fable review of #1631). That the word is a function's entry in the image is
+  `ClosureLambda.closure_is_lambda`. -/
   | closure {p fe m index arity : Nat} {hi : Nat} {code : UInt64} {caps : List FullVal} :
       p % 8 = 0 → p < 2 ^ 64 → caps.length + 1 < 2 ^ 32 →
       h.stable p = some (makeHeader hdrFun (caps.length + 1)) →
@@ -317,7 +328,7 @@ inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
         some (UInt64.ofNat (arity + caps.length * 2 ^ 32)) →
       index < 2 ^ 32 → hi < 2 ^ 32 →
       h.stable (fe + funEntryIndexOffset) = some (UInt64.ofNat (index + hi * 2 ^ 32)) →
-      h.stable fe = some code → code ≠ 0 →
+      h.stable fe = some code → h.consts.lambda m index arity caps.length = some code →
       FullReprElems h (p + 16) caps →
       FullRepr h (BitVec.ofNat 64 (p + 2)) (.fn (.local m index arity) caps)
   /-- An export fun `fun M:F/A` at `p + 2` (`TAG_PRIMARY_BOXED`, `term.rs` `HDR_EXPORT`, the
@@ -517,7 +528,7 @@ theorem FullRepr.mono {h h' : HeapView} (le : h.Le h') :
   | _, _, .tuple al lt ln hd es => .tuple al lt ln (le.1 _ _ hd) (FullReprElems.mono le es)
   | _, _, .closure al lt ln hd fl hf ml hm ar ha ix hh hx hc hc0 cs =>
     .closure al lt ln (le.1 _ _ hd) fl (le.1 _ _ hf) ml (le.1 _ _ hm) ar (le.1 _ _ ha) ix hh
-      (le.1 _ _ hx) (le.1 _ _ hc) hc0 (FullReprElems.mono le cs)
+      (le.1 _ _ hx) (le.1 _ _ hc) (by rw [le.2.2]; exact hc0) (FullReprElems.mono le cs)
   | _, _, .exportFun al lt hd ml hm fl hf ar ha =>
     .exportFun al lt (le.1 _ _ hd) ml (le.1 _ _ hm) fl (le.1 _ _ hf) ar (le.1 _ _ ha)
   | _, _, .entity al lt e => .entity al lt (e.mono le)

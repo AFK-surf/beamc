@@ -15,7 +15,7 @@ and takes the arity from the function's signature, `param_types - captures`
 * `entry_params_verified`: a verified function's entry block has as many parameters as `param_types`
   (`verify_struct`), so `entry_params` is that count.
 * `MakeFunSource`: the facts that say which source function `f` is: its row, its FunT index (unique
-  in its module), and the image link `MakeFunLink` (all three fields: x-entry, module, FunT index;
+  in its module), and the image link `MakeFunLink` (all four fields: x-entry, module, FunT index, lambda row;
   FUNINDEX-OF-IMAGE).
 * `t14_makeFun_source`: for an accepted `CallRt MakeFun`, the source instruction translates to
   `makeFun (.local m index arity)`, and the call returns `.fn (.local m index arity)` over the first
@@ -71,6 +71,7 @@ structure MakeFunSource (prog : Prog) (caller f : Nat) (p : BeamcCore.Opt.ssa.Ss
     (table g.mod_atom.val g'.id.val).map Prod.fst = some index → g'.id.val = id.val
   boxed : g.conv = .Boxed
   link : BeamcProofs.Sim.F0.MakeFunLink prog caller f g.mod_atom.val index
+    (g.param_types.val.length - n) n
 
 variable {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
   {sigs : Slice (Std.U32 × Std.U32)} {atoms : Slice String}
