@@ -328,6 +328,24 @@ theorem src_walk_trace {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
   obtain ⟨rfl, rfl, rfl, rfl⟩ := e
   exact ⟨bi1, g1, chain, last⟩
 
+/-- **A src walk that is over** (`SrcOver`) is at the accepted walk's own end, an edge that passes nothing. -/
+theorem src_over_end {X : CutCtx World} {pi ci : Std.Usize} {arS0 arS arE : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {psS0 psS psE : certcheck_mach.path_check.P} {wS0 wE : Std.U64} {b k : Nat}
+    (h : SrcOver X pi arS0 psS0 wS0 b k arS psS) {hpc : pi.val < X.cert.cut.paths.val.length}
+    {hpx : pi.val < X.cert.paths.val.length} {fo : certcheck_mach.path_check.SrcOut}
+    (hwalk : certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
+        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE)) (nb : ∀ e, fo ≠ .Bad e) :
+    ∃ t a, fo = .Edge t a ∧ a.val = [] ∧ RaiseEnd X.f X.cert.cut.paths.val[pi.val] ∧ arS = arE ∧ psS = psE ∧
+      b = t.val ∧ k = 0 := by
+  obtain ⟨_, _, w, t, a, bi, going, ch, last, ha, hr, hb, hk⟩ := h
+  obtain ⟨biE, gE, chE, lastE⟩ := src_walk_trace hwalk nb hr.ne
+  rcases Relation.ReflTransGen.cases_head (rtg_to_last ch chE lastE) with e | ⟨d, hd, -⟩
+  · simp only [Prod.mk.injEq] at e
+    obtain ⟨e1, e2, -, e3, -⟩ := e
+    exact ⟨t, a, e3.symm, ha, hr, e1, e2, hb, hk⟩
+  · have e := (show walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] _ = _ from hd).symm.trans last
+    simp at e
+
 /-- Every block of the src walk is no failure with `VALID`. -/
 theorem block_nv {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -522,7 +540,18 @@ theorem src_to_next {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.
   obtain ⟨hbar, -⟩ := hall nb
   have finE := fin_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
   refine ⟨hpc, hpx, ?_⟩
-  obtain ⟨_, _, ⟨he, -, -, -, rfl⟩ | ⟨arB, psB, wB, out, bi, chB, hbk, hpos⟩⟩ := sy
+  obtain ⟨_, _, ⟨he, -, -, -, rfl⟩ | ⟨arB, psB, wB, out, bi, chB, hbk, hpos⟩⟩ | ov := sy
+  rotate_right
+  · -- the walk is over: it consumed every barrier
+    exfalso
+    obtain ⟨_, _, -, -, hr, -, hps, -⟩ := src_over_end ov hwalk nb
+    obtain ⟨biE, gE, chE, -⟩ := src_walk_trace hwalk nb hr.ne
+    have hsyn : Sync2 psS0' psE := walk_cursors chE nb
+    have h1 := hsyn.2 h0
+    have h2 : psE.bars = psS0'.bars := congrArg (·.1) hsyn.log
+    have h3 : psE.next_bar.val = psS0'.bars.val.length := by rw [hbar, h2]; rfl
+    rw [hps] at more
+    omega
   · -- no src block: every barrier was consumed at the start
     exfalso
     have hp := src_walk_empty_ps hwalk he

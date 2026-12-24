@@ -99,6 +99,11 @@ theorem stop_chain (R : Reads) {lits : certcheck_word.Lits} (s : opt_verify.seg.
       obtain ⟨hb, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       split at h
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
+      -- CMP-OPERANDS: both operands are terms
+      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
+      swap
+      · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
       obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, false)) at h
       split at h
@@ -203,7 +208,7 @@ theorem sil_fr {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {px : Bea
   induction run with
   | refl => exact BeamcProofs.RouteB.Checker.ArenaFrame.Fr.refl _
   | row _ _ _ _ h _ _ _ ih => exact (rowFr f px _ _ _ _ _ _ _ _ _ _ h).trans ih
-  | taken _ _ _ _ h _ _ _ ih => exact (rowFr f px _ _ _ _ _ _ _ _ _ _ h).trans ih
+  | taken _ _ _ _ h _ _ _ _ ih => exact (rowFr f px _ _ _ _ _ _ _ _ _ _ h).trans ih
   | term _ _ _ _ _ h _ _ _ ih => exact (termFr f px _ _ _ _ _ _ _ _ _ h).trans ih
 
 /-- **Both sides at the barrier.** At a target step that stops at a barrier the walk accepts, from the
