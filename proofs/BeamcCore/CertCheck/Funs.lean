@@ -66993,6 +66993,26 @@ def mach_verify.segprod.own_frame_exit
   | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
   | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
 
+/-- [beamc_core::mach_verify::segprod::setcc_cond_ok]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.setcc_cond_ok (c : beamc_core.mach.Cond) : Result Bool := do
+  match c with
+  | beamc_core.mach.Cond.Eq => ok true
+  | beamc_core.mach.Cond.Ne => ok true
+  | beamc_core.mach.Cond.Lt => ok true
+  | beamc_core.mach.Cond.Le => ok true
+  | beamc_core.mach.Cond.Gt => ok true
+  | beamc_core.mach.Cond.Ge => ok true
+  | beamc_core.mach.Cond.Ult => ok true
+  | beamc_core.mach.Cond.Ule => ok true
+  | beamc_core.mach.Cond.Ugt => ok true
+  | beamc_core.mach.Cond.Uge => ok true
+  | beamc_core.mach.Cond.Ovf => ok true
+  | beamc_core.mach.Cond.NoOvf => ok true
+  | beamc_core.mach.Cond.MulOvf => ok false
+  | beamc_core.mach.Cond.Unord => ok false
+  | beamc_core.mach.Cond.Ord => ok false
+
 /-- [beamc_core::mach_verify::segprod::tail_mfa_at]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.tail_mfa_at
@@ -68140,24 +68160,30 @@ def mach_verify.segprod.one_op
         opt_verify.seg.StepKind.Float v), p, ar3, sp, on_path, first, prev,
         sub)
   | beamc_core.mach.MachOp.SetCC cond dst =>
-    let n ← certcheck_mach.in_flags
-    let (f, ar1) ← ssa_sym.sym.Arena.intern ar n
-    let i ← ssa_sym.sym.cond_code cond
-    let (c, ar2) ←
-      ssa_sym.sym.Arena.intern ar1 (BeamcCore.Opt.ssa_sym.sym.Node.SetCC i f f)
-    let r ← mach_verify.segprod.reg_write p dst c
-    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-    match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
-      let v ← mach_verify.segprod.one val
-      ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
-        opt_verify.seg.StepKind.Float v), p, ar2, sp, on_path, first, prev,
-        sub)
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      let r1 ←
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
-      ok (r1, p, ar2, sp, on_path, first, prev, sub)
+    let b ← mach_verify.segprod.setcc_cond_ok cond
+    if b
+    then
+      let n ← certcheck_mach.in_flags
+      let (f, ar1) ← ssa_sym.sym.Arena.intern ar n
+      let i ← ssa_sym.sym.cond_code cond
+      let (c, ar2) ←
+        ssa_sym.sym.Arena.intern ar1 (BeamcCore.Opt.ssa_sym.sym.Node.SetCC i f f)
+      let r ← mach_verify.segprod.reg_write p dst c
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let v ← mach_verify.segprod.one val
+        ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+          opt_verify.seg.StepKind.Float v), p, ar2, sp, on_path, first, prev,
+          sub)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r1 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
+        ok (r1, p, ar2, sp, on_path, first, prev, sub)
+    else
+      ok (core.result.Result.Err mach_verify.segprod.ERR_OP, p, ar, sp,
+        on_path, first, prev, sub)
   | beamc_core.mach.MachOp.Jmp label =>
     let «at» ← mach_verify.segprod.label_at p label
     if «at» = mach_verify.segprod.NOPOS
