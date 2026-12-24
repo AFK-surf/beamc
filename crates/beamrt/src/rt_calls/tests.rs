@@ -889,7 +889,8 @@ const ENDS: &[(&str, &str, usize, &str)] = &[
 const NO_ENDS: [&str; 3] = ["Exc::exit(", "crate::dist::control::exit(", "$crate::nif::builtin::raise("];
 
 /// Another place that ends the instance has to be listed, and so be one META-RT names. A function counts by its name,
-/// whatever path it is called by; methods and definitions do not.
+/// whatever path it is called by; methods and definitions do not. Not seen: such a function passed as a value, or
+/// imported under another name.
 #[test]
 fn the_instance_ends_only_where_listed() {
     const CALLS: &str = "exit _exit _Exit quick_exit abort raise kill killpg pthread_kill tgkill tkill sigqueue \

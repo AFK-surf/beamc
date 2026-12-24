@@ -29701,7 +29701,10 @@ def certcheck_mach.runtime_left_leaf
     ok (¬ b)
   | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
   | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
-  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ =>
+    let s := alloc.vec.Vec.deref st.terms
+    let b ← certcheck_mach.contains s n
+    ok (¬ b)
   | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
   | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
   | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
