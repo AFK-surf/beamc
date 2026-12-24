@@ -266,6 +266,11 @@ theorem iter_slot (R : Reads) (s : opt_verify.seg.Segment)
       obtain ⟨hb, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       split at h
       · bad_leaf h
+      -- CMP-OPERANDS: both operands are terms
+      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
+      swap
+      · bad_leaf h
       obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
       split at h

@@ -62,6 +62,11 @@ theorem cov_bifcmp (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · bad_ev h nobad
+  -- CMP-OPERANDS: both operands are terms
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · bad_ev h nobad
   obtain ⟨⟨b1, ar2, st2⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
   change (if b1 = true then _ else _) = _ at h
   split at h
