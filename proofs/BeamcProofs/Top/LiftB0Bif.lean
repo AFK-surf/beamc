@@ -2,6 +2,8 @@ import BeamcProofs.Top.LiftB0Arms
 import BeamcProofs.Top.LiftPrimDispatchSites
 import BeamcProofs.Top.LiftAtomSite
 import BeamcProofs.Top.LiftF0Sites
+import BeamcProofs.Top.LiftDstNames
+import BeamcProofs.Sim.BeamToSsa.LiftF0Emit
 
 /-! M1 BIF calls, lift side: `bif1/2/3` (10, 11, 185) and `gc_bif1/2/3` (124, 125, 152) whose
 callee is not the specialised `erlang:'+'/'-'/'*'` (those are the arith family) at a frame
@@ -213,7 +215,8 @@ theorem callBif_lowered {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {
 
 /-- **A `bif`/`gc_bif` call the lifter emits without a failure edge, returning, at a frame
 placement.** The source reads the operands and calls the BIF; the target runs the operand prefix
-and the linked import call (`LocalStepSite.bifImport`). -/
+and the linked import call (`LocalStepSite.bifImport`). The source instruction may be any primitive `sop` that
+runs as that call does (`runs`). -/
 theorem bif_import_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core]
     {real : LiftHopGeneric.RealLift core} {s t : State World}
@@ -226,20 +229,24 @@ theorem bif_import_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (opcode : LiftLiteral.NamedBifOpcode ins.opcode)
     {failure bifArg : beam.BeamArg} {operandArgs : Slice beam.BeamArg} {dst : LiftFrame.Register}
+    {dstArg : beam.BeamArg} (dstNames : LiftDstNames.Names dstArg dst)
     (split : named_bif_operands (ins.opcode = 124#u16 || ins.opcode = 125#u16 || ins.opcode = 152#u16)
-      (alloc.vec.Vec.deref ins.args) = ok (failure, bifArg, operandArgs, dst.operand))
+      (alloc.vec.Vec.deref ins.args) = ok (failure, bifArg, operandArgs, dstArg))
     (linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
     (inRange : ∀ a ∈ operandArgs.val, LiftReadPrefix.ArgInRange site.state a)
     (dstRange : dst.inRange site.state) (aliasFree : dst.unaliased site.state)
-    {m f : Nat} {srcs : List FullBeam.Src} {values : List FullVal} {fail : Option Nat}
-    (fetched : source.fetch s.frame.point = some (.reference (.exec (.callBif m f) srcs [dst.beamSlot] fail)))
+    {sop : Prim} {m f : Nat} {srcs : List FullBeam.Src} {values : List FullVal} {fail : Option Nat}
+    (fetched : source.fetch s.frame.point = some (.reference (.exec sop srcs [dst.beamSlot] fail)))
     (sources : ∀ (i : Nat) (arg : beam.BeamArg), operandArgs.val[i]? = some arg →
       ∃ src x, site.context.src arg = some src ∧ src.read s.frame.regs = some x ∧ values[i]? = some x)
     (srcsRead : srcs.mapM (FullBeam.Src.read s.frame.regs) = some values)
+    (runs : sop.eval runtime s.currentModule s.process values =
+      (Prim.callBif m f).eval runtime s.currentModule s.process values)
     (width : values.length = operandArgs.val.length)
     (mfa : ∀ mg fg, FnLift.bif_mfa site.state site.lifted.input bifArg site.bytecode = ok (.Ok (mg, fg)) →
       mg.val = m ∧ fg.val = f)
     (plain : ∀ st ready chosen (args : alloc.vec.Vec ssa.ValId) (edge : Option ssa.BlockId) (mg fg : U32),
+      args.val.length = operandArgs.val.length → mg.val = m → fg.val = f →
       select_bif_arithmetic st site.lifted.input mg fg args edge = ok (ready, chosen) → chosen = none)
     (edgeless : ∀ ready edge edged, ready.hstack = site.state.hstack →
       FnLift.eff ready site.bytecode = FnLift.eff site.state site.bytecode →
@@ -257,11 +264,13 @@ theorem bif_import_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   obtain ⟨skipZero, failure', bifArg', operandArgs', dst', split', lifted⟩ := bif_dispatch found opcode dispatch
   rw [split] at split'
   obtain ⟨rfl, rfl, rfl, rfl⟩ : failure = failure' ∧ bifArg = bifArg' ∧ operandArgs = operandArgs' ∧
-      dst.operand = dst' := by
+      dstArg = dst' := by
     have := Result.ok_injective split'
     simp only [Prod.mk.injEq] at this
     exact this
   obtain ⟨mg, fg, vals, ready, edged, edge, mfaRun, readRun, choice, emitRun⟩ := lift_bif_parts lifted
+  have valsWidth : vals.val.length = operandArgs.val.length :=
+    LiftF0Rows.read_list_length _ _ _ _ _ readRun vals rfl
   have readEarly := readRun
   unfold FnLift.read_list at readEarly
   have stackEarly : ready.hstack = site.state.hstack :=
@@ -278,7 +287,7 @@ theorem bif_import_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   obtain ⟨mEq, fEq⟩ := mfa mg fg mfaRun
   subst mEq fEq
   obtain ⟨d, allocated, emitted, allocate, emitRun', writeRun⟩ :=
-    emit_bif_parts emitRun (fun st rd ch run => plain st rd ch vals none mg fg run)
+    emit_bif_parts emitRun (fun st rd ch run => plain st rd ch vals none mg fg valsWidth rfl rfl run)
   -- the operand reads
   unfold FnLift.read_list at readRun
   have readMono := LiftReadPrefix.read_list_loop_mono site.state _ _ _ _ _ operandArgs site.bytecode _ _
@@ -315,6 +324,7 @@ theorem bif_import_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     have w := site.registerWidth
     unfold LiftFrame.RegistersSized at w ⊢
     rw [emittedRegs, emittedLay]; exact w
+  rw [dstNames.write] at writeRun
   obtain ⟨writeShape, writeRegs⟩ := LiftF0Sites.write_register dstRangeE sizedE writeRun
   have afterTypes : after.val_types = allocated.val_types := by rw [writeShape, emitShape]
   have readyBelow : ready.val_types.val.length < 2 ^ 32 := by
@@ -378,7 +388,7 @@ theorem bif_import_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   cases outcome
   case raised exc =>
     obtain ⟨rfl, sourceClear, targetClear⟩ := raiseClear exc rfl
-    exact ⟨none, .bifImportRaise fetched srcsRead setup targetAt targetRead sameModule targetBuiltin sourceClear
+    exact ⟨none, .bifImportRaise fetched srcsRead runs setup targetAt targetRead sameModule targetBuiltin sourceClear
       targetClear invoked notApply⟩
   rename_i value
   have written : s.frame.regs.writeMany [dst.beamSlot] [value] = some (s.frame.regs.write dst.beamSlot value) := rfl
@@ -412,7 +422,7 @@ theorem bif_import_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   have resume := LiftPrimDispatchSites.FramePlacement.prim_write_successor (value := value) site doneT stopAt
     within dispatch nextIdx afterActive nextAt (by rw [nextIdx, skipZero]; exact nextPc) targetPcA dstRange
     aliasFree layoutA writtenRegs stackA (by rw [dVal]) handlersReady
-  exact ⟨none, .placed site (.bifImport fetched srcsRead setup targetAt targetRead sameModule targetBuiltin
+  exact ⟨none, .placed site (.bifImport fetched srcsRead runs setup targetAt targetRead sameModule targetBuiltin
     invoked written resume notApply)⟩
 
 end BeamcProofs.Top.LiftB0Bif
