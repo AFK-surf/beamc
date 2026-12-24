@@ -48,7 +48,8 @@ for the row's edge: no edge and nothing read, or the path's decision that the ca
 def ExcNext (px : BeamcCore.Opt.certfmt.PathExt) (s3 : ssa_sym.ssa.InstrSym) (r : alloc.vec.Vec U32)
     (ar3 : ssa_sym.sym.Arena) (ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w1 : U64)
     (ar4 : ssa_sym.sym.Arena) (ps2 : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w2 : U64) : Prop :=
-  (ar4 = ar3 ∧ ps2 = ps1 ∧ w2 = w1) ∨ ∃ handler, BeamcCore.CertCheck.certcheck_mach.path_check.exit_block s3.exit = ok handler ∧
+  (ar4 = ar3 ∧ ps2 = ps1 ∧ w2 = w1) ∨ ∃ handler,
+    BeamcCore.CertCheck.certcheck_mach.path_check.exit_block s3.exit = ok handler ∧
     BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar3 ps1 px r.deref handler false w1 =
       ok (BeamcCore.CertCheck.opt_verify.VALID, ar4, ps2, w2)
 

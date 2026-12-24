@@ -604,9 +604,6 @@ theorem src_term_edge {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     cases c2 : b2
     · have e := Result.ok_injective (iteB_f c2 h6); simp at e
     replace h6 := iteB_t c2 h6
-    bindv h6 as i1 with hi1
-    bindv h6 as imm with himm
-    bindv h6 as i2 with hi2
     bindv h6 as imm1 with himm1
     bindv h6 as v with hv
     bindv h6 as ⟨paired, ar2, ps1, w1⟩ with hpb

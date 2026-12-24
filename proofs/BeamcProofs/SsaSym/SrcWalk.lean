@@ -1236,7 +1236,8 @@ theorem loop_keeps_pair {β : Type} (body : BeamcCore.CertCheck.certcheck_mach.p
 /-- U1's `exc_decide` only advances the decision cursor (`next_dec`). -/
 theorem exc_decide_shape {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {res : Slice U32} {handler : U32} {takes : Bool} {w w' : U64} {ex : U8}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar ps px res handler takes w = ok (ex, ar', ps', w')) :
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar ps px res handler takes w =
+      ok (ex, ar', ps', w')) :
     ∃ n, ps' = { ps with next_dec := n } := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide at h
   by_cases c0 : handler = BeamcCore.CertCheck.ssa_sym.sym.NONE
@@ -1285,7 +1286,8 @@ theorem exc_decide_shape {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCh
 
 theorem exc_decide_pair {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {res : Slice U32} {handler : U32} {takes : Bool} {w w' : U64} {ex : U8}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar ps px res handler takes w = ok (ex, ar', ps', w')) :
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar ps px res handler takes w =
+      ok (ex, ar', ps', w')) :
     ps'.next_pair = ps.next_pair := by
   obtain ⟨n, rfl⟩ := exc_decide_shape h
   rfl
@@ -1294,7 +1296,8 @@ theorem exc_decide_pair {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertChe
 without an exception edge, and a `VALID` one leaves an arena that did not overflow. -/
 theorem exc_decide_facts {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {res : Slice U32} {handler : U32} {takes : Bool} {w w' : U64} {ex : U8}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar ps px res handler takes w = ok (ex, ar', ps', w')) :
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar ps px res handler takes w =
+      ok (ex, ar', ps', w')) :
     (ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED → takes = true) ∧
     (ex = BeamcCore.CertCheck.opt_verify.VALID → takes = true → handler = BeamcCore.CertCheck.ssa_sym.sym.NONE) ∧
     (ex = BeamcCore.CertCheck.opt_verify.VALID → ar.overflow = false → ar'.overflow = false) := by
@@ -1808,7 +1811,8 @@ theorem clear_loop2 {v : alloc.vec.Vec (ssa.ValId × U32)} {ps ps' : BeamcCore.C
     rw [← e]; exact h)
 
 /-- U1: a BIF call with an exception edge `t` whose exception check decided it raised: the
-row paired its barrier (rule 6), its result is a fresh word (`results_named`), and `exc_decide` justified `SetCC(Eq, result, THE_NON_VALUE)`
+row paired its barrier (rule 6), its result is a fresh word (`results_named`),
+and `exc_decide` justified `SetCC(Eq, result, THE_NON_VALUE)`
 true, leaving to `t` with no arguments. -/
 def TakenExc (f : ssa.SsaFunction) (px : BeamcCore.CertCheck.certfmt.PathExt)
     (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w : U64) (ins : ssa.SsaInstr)
@@ -3899,6 +3903,11 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
     rw [e] at RR
     have e2 := congrArg InstrSym.kind RR.2
     rcases hk with hk | hk | hk <;> simp [absInstrSym, absKind, hk] at e2
+  have nx : ∀ d x, recipe f ins (args.val.map (·.val)) ≠ .effectExit d x := by
+    intro d x e
+    rw [e] at RR
+    have e2 := congrArg InstrSym.kind RR.2
+    rcases hk with hk | hk | hk <;> simp [absInstrSym, absKind, hk] at e2
   have nu : recipe f ins (args.val.map (·.val)) ≠ .unsupported := by
     intro e
     rw [e] at RR
@@ -3924,7 +3933,7 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
   case CallBif dst md fn xs exc =>
     cases exc with
     | none => exact absurd rfl (ne [dst])
-    | some e => exact absurd rfl nu
+    | some e => exact absurd rfl (nx dst e)
   case Send dst dest msg reds => exact absurd rfl (ne [dst])
   case MakeFun dst callee free => exact absurd rfl (ne [dst])
   all_goals first | rfl | exact absurd rfl nu
@@ -5815,9 +5824,6 @@ theorem src_term_raise {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     cases c2 : b2
     · have e := Result.ok_injective (iteB_f c2 h6); simp at e
     replace h6 := iteB_t c2 h6
-    bindv h6 as i1 with hi1
-    bindv h6 as imm with himm
-    bindv h6 as i2 with hi2
     bindv h6 as imm1 with himm1
     bindv h6 as v with hv
     bindv h6 as ⟨paired, ar2, ps1, w1⟩ with hpb
@@ -5955,9 +5961,6 @@ theorem src_term_bif {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   replace h6 := iteB_t c2 h6
   have hkey : BeamcCore.CertCheck.certcheck_mach.path_check.has_key (alloc.vec.Vec.deref ps.bifs)
       (ma, fa, alloc.vec.Vec.len args) = ok true := by rw [← c2]; exact hb2
-  bindv h6 as i1 with hi1
-  bindv h6 as imm with himm
-  bindv h6 as i2 with hi2
   bindv h6 as imm1 with himm1
   bindv h6 as v with hv
   rw [clone_valid] at hv
