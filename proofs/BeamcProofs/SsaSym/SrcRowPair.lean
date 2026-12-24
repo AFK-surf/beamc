@@ -194,8 +194,9 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨h2a, h2b⟩ := Prod.mk.inj h2
     obtain ⟨h2b, h2c⟩ := Prod.mk.inj h2b
     obtain ⟨h3a, h3b⟩ := pair_barrier_next_bar hp
+    have h3c := pair_barrier_next hp
     obtain ⟨nd, rfl⟩ := exc_decide_shape hex
-    exact ⟨h2c.trans h3b, Or.inr ⟨by rw [h2a]; exact pair_barrier_next hp, by rw [h2b]; exact h3a⟩⟩
+    exact ⟨h2c.trans h3b, Or.inr ⟨by rw [h2a]; exact h3c, by rw [h2b]; exact h3a⟩⟩
   · -- Effect
     bindv h as handler with hh
     bindv h as bt with hbt
@@ -240,8 +241,9 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨h2a, h2b⟩ := Prod.mk.inj h2
     obtain ⟨h2b, h2c⟩ := Prod.mk.inj h2b
     obtain ⟨h3a, h3b⟩ := pair_barrier_next_bar hp
+    have h3c := pair_barrier_next hp
     obtain ⟨nd, rfl⟩ := exc_decide_shape hex
-    exact ⟨h2c.trans h3b, Or.inr ⟨by rw [h2a]; exact pair_barrier_next hp, by rw [h2b]; exact h3a⟩⟩
+    exact ⟨h2c.trans h3b, Or.inr ⟨by rw [h2a]; exact h3c, by rw [h2b]; exact h3a⟩⟩
   · -- Marker
     replace h := iteB_f (c := false) rfl h
     obtain ⟨-, rfl, -⟩ := ok_next h

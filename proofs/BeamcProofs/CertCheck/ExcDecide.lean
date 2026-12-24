@@ -271,7 +271,6 @@ theorem exc_decide_lit {ar ar' : Arena} {ps ps' : certcheck_mach.path_check.P} {
   obtain ⟨nd, rfl⟩ := next_dec_shape hnd
   rcases o with _ | x
   · exact absurd h (bad d1 d2)
-  dsimp only at h
   obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
   cases cb : b
   case false => exact absurd (iteB_f cb h) (bad d1 d2)

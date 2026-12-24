@@ -822,7 +822,11 @@ theorem switch_step {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   have klt : k.val < (absArena ar).length := (List.getElem?_eq_some_iff.mp r1.get).1
   have vlt' : vsym.val < (absArena ar).length := Nat.lt_of_lt_of_le vlt r1.pre.length_le
   have wfk : (absArena ar).WF := okk.2.1.1
-  have opn : absNode (.Op o vsym k) = .op o.val vsym.val k.val := rfl
+  have o14 : o.val ≠ 14 := by
+    intro e
+    rw [e] at osig
+    simp [opSig] at osig
+  have opn : absNode (.Op o vsym k) = .op o.val vsym.val k.val := by simp [absNode, o14]
   have knn : k.val ≠ NONE := by omega
   obtain ⟨ok1', -⟩ := Ok.intern hc nov1 bound1 (by rw [opn]; trivial)
     (by rw [opn]; exact ⟨vlt', .inr klt⟩)
@@ -1080,6 +1084,7 @@ theorem switch_loop_off {px : BeamcCore.Opt.certfmt.PathExt} {cases : Slice Beam
     simp only [ControlFlow.done.injEq, Prod.mk.injEq] at this
     exact this.2.2.2.2.2.2.symm
 
+open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- `is_tuple`'s decision before a `TupleArity` switch (U2), accepted: the type-test node interned and
 justified true; an exact switch takes no decision. -/
 theorem switch_tuple_inv {A A' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certcheck_mach.path_check.P}
@@ -1087,13 +1092,15 @@ theorem switch_tuple_inv {A A' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : cert
     (h : certcheck_mach.path_check.switch_is_tuple A ps px ta v w = ok (true, A', ps', w')) :
     (∃ n dv, ps' = {ps with next_dec := n, decided := dv}) ∧
       ((ta = false ∧ A' = A) ∨
-        ∃ (cond : Std.U32) (A1 : BeamcCore.Opt.ssa_sym.sym.Arena) (n : Std.U32) (d : BeamcCore.Opt.certfmt.Decision),
+        ∃ (cond : Std.U32) (A1 : BeamcCore.Opt.ssa_sym.sym.Arena) (n : Std.Usize) (d : BeamcCore.Opt.certfmt.Decision),
           ssa_sym.sym.Arena.intern A (.Op 112#u16 v ssa_sym.sym.NONE) = ok (cond, A1) ∧
           certcheck_mach.path_check.justifies A1 {ps with next_dec := n} px d cond true w = ok (true, A', w')) := by
   unfold certcheck_mach.path_check.switch_is_tuple at h
   cases ta
-  · cases Result.ok_injective (iteB_f (c := false) rfl h)
-    exact ⟨⟨_, _, rfl⟩, .inl ⟨rfl, rfl⟩⟩
+  · have e := Result.ok_injective (iteB_f (c := false) rfl h)
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, eA, eP, -⟩ := e
+    exact ⟨⟨ps.next_dec, ps.decided, eP.symm⟩, .inl ⟨rfl, eA.symm⟩⟩
   replace h := iteB_t (c := true) rfl h
   bindv h as i with hi
   have e12 : (ssa_sym.ssa.OP_TYPE_TEST + 12#u16 : Result Std.U16) = ok 112#u16 := by
@@ -1401,7 +1408,7 @@ theorem ok_src_switch {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
       exact ⟨List.prefix_refl _, (tup bd fn).1, ⟨psT.next_dec, psT.decided, rfl⟩, by simp,
         fun vval _ hv j' hj => by simp at hj⟩) hlp' rfl rfl bL (fin.of_prefix (ext_prefix pS))
   obtain ⟨⟨nT, dT, eT⟩, -⟩ := switch_tuple_inv hit
-  have en : ps1 = {ps with next_dec := n, decided := dv} := by rw [en, eT]
+  have en : ps' = {ps with next_dec := n, decided := dv} := by subst eT; exact en
   have okL' : Ok S f V ⟨v1, v2, i1, false⟩ ps := Ok.lits (by rw [en]) (by rw [en]) okL
   have wL : (absArena ⟨v1, v2, i1, false⟩).WF := okL.2.1.1
   have okE : Ok S f V ar' ps := Ok.grow (SrcGrowW.of_abs pS nsS) (wS wL).1
