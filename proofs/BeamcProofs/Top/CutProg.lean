@@ -190,6 +190,27 @@ theorem thunk_packed {f : U32} (h : mach_verify.segprod.THUNK_APPLY_MFA_PACKED =
   rw [e]
   rfl
 
+/-- Only that id is the resolver's. -/
+theorem packed_uniq {f : U32} (h : reservedThunk f.val = some .applyMfaPacked) :
+    mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f := by
+  have hv : f.val = 2 ^ 32 - 4 := by
+    unfold reservedThunk at h
+    split at h
+    · cases h
+    split at h
+    · assumption
+    split at h
+    · cases h
+    split at h
+    · cases h
+    split at h <;> cases h
+  obtain ⟨t, ht⟩ := BeamcProofs.RouteB.Checker.RetSiteOf.packed_ok
+  have ht' := ht
+  unfold mach_verify.segprod.THUNK_APPLY_MFA_PACKED at ht'
+  have hv' := BeamcProofs.RouteB.E2.u32_max_sub ht'
+  have h3 : (3#u32 : U32).val = 3 := rfl
+  rw [ht, UScalar.eq_of_val_eq (show t.val = f.val by omega)]
+
 /-- A function's own id is no thunk's. -/
 theorem reserved_none {f : Nat} (h : f < 2 ^ 32 - 25) : reservedThunk f = none := by
   unfold reservedThunk
@@ -220,6 +241,7 @@ structure ProgData (low : BeamcCore.Mach.lower_rt.LowProgram) (mach' : BeamcCore
   dom : ∀ g, g < mach'.functions.val.length → ∀ ci k c, (W g).C ci k = some c → ci.val < (D g).segs.val.length
   calls : ∀ g, g < mach'.functions.val.length → CallsOf (cutCtxOf E p t g (D g)) .LinuxX86_64 (W g)
   cret : ∀ g, (W g).p0.ri.cret.val = MachEv.Arch.x86.retReg
+  atoms : ∀ g, g < mach'.functions.val.length → (W g).atoms = alloc.vec.Vec.deref low.atom_table
 
 section
 variable {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach.PhysMachProgram}
@@ -272,18 +294,18 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
   have one : ∀ g, g < mach'.functions.val.length → ∃ (d : CutFnData) (w : SegCalls),
       d.Accepts low .LinuxX86_64 mach' certs sigs g ∧ w.mf = d.mf ∧ w.sigs = sigs ∧ w.arF = d.arP ∧
       (∀ ci k c, w.C ci k = some c → ci.val < d.segs.val.length) ∧
-      CallsOf (cutCtxOf E p t g d) .LinuxX86_64 w := by
+      CallsOf (cutCtxOf E p t g d) .LinuxX86_64 w ∧ w.atoms = alloc.vec.Vec.deref low.atom_table := by
     intro g hg
     obtain ⟨d, hd⟩ := hall g hg
     obtain ⟨below, uniq⟩ := labels_of st hd.mf
-    obtain ⟨w, h1, h2, -, h3, h4, h5⟩ :=
+    obtain ⟨w, h1, h2, ha, h3, h4, h5⟩ :=
       callsOf_accepts hd E p t (ops_of L hd.mf) below uniq
-    exact ⟨d, w, hd, h1, h2, h3, h4, h5⟩
+    exact ⟨d, w, hd, h1, h2, h3, h4, h5, ha⟩
   -- past the program, function 0's data
   have one' : ∀ g, ∃ (d : CutFnData) (w : SegCalls), w.p0.ri.cret.val = MachEv.Arch.x86.retReg ∧
       (g < mach'.functions.val.length → d.Accepts low .LinuxX86_64 mach' certs sigs g ∧ w.mf = d.mf ∧
         w.sigs = sigs ∧ w.arF = d.arP ∧ (∀ ci k c, w.C ci k = some c → ci.val < d.segs.val.length) ∧
-        CallsOf (cutCtxOf E p t g d) .LinuxX86_64 w) := by
+        CallsOf (cutCtxOf E p t g d) .LinuxX86_64 w ∧ w.atoms = alloc.vec.Vec.deref low.atom_table) := by
     have cret : ∀ {g : Nat} {d : CutFnData} {w : SegCalls}, CallsOf (cutCtxOf E p t g d) .LinuxX86_64 w →
         w.p0.ri.cret.val = MachEv.Arch.x86.retReg := by
       intro g d w hW
@@ -294,12 +316,13 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     intro g
     by_cases hg : g < mach'.functions.val.length
     · obtain ⟨d, w, h1⟩ := one g hg
-      exact ⟨d, w, cret h1.2.2.2.2.2, fun _ => h1⟩
+      exact ⟨d, w, cret h1.2.2.2.2.2.1, fun _ => h1⟩
     · obtain ⟨d, w, h1⟩ := one 0 pos
-      exact ⟨d, w, cret h1.2.2.2.2.2, fun h => absurd h hg⟩
+      exact ⟨d, w, cret h1.2.2.2.2.2.1, fun h => absurd h hg⟩
   choose D W hc hD using one'
   exact ⟨sigs, D, W, hsigs, hnrets, fun g hg => (hD g hg).1, fun g hg => (hD g hg).2.1, fun g hg => (hD g hg).2.2.1,
-    fun g hg => (hD g hg).2.2.2.1, fun g hg => (hD g hg).2.2.2.2.1, fun g hg => (hD g hg).2.2.2.2.2, hc⟩
+    fun g hg => (hD g hg).2.2.2.1, fun g hg => (hD g hg).2.2.2.2.1, fun g hg => (hD g hg).2.2.2.2.2.1, hc,
+    fun g hg => (hD g hg).2.2.2.2.2.2⟩
 
 /-- The entry cut of an accepted function. -/
 theorem entryCut_of {sigs : Slice (U32 × U32)} {g : Nat} {d : CutFnData}
