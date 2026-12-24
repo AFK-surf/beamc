@@ -10,7 +10,7 @@ The second hop's `ConstLiteral` rows read `LitSees st i.prog` (`Top/MachEvInst.l
 literal's `LeaSym` loads represents the literal in every heap view that reads the constant area.
 For the x86-64 instance (`instX86`) it is assembled here from
 
-* `LitSeesOfRun` — the headline-side composition of B3's `litWordRepr_of_check` (the object at the
+* `LitSeesOfRun` — the headline-side composition of B3's `litWordRepr_of_view` (the object at the
   literal symbol's linked address represents the literal, given its kinds are covered); B3's
   `litSees_of_run` proves it from the certified run, `DriverAgrees`'s object-literal clause,
   `LinkData` and `LitAreaLoaded` (lead 12-20 07:45; `litSeesOfRun_all`, `Top/Closure.lean`);

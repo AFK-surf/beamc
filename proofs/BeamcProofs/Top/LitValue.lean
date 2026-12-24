@@ -13,8 +13,8 @@ import BeamcProofs.Lift.AtomTable
 
 **Statement reviewed by V5 / Fable 12-18, restated 12-19 on the written object (LIT-SYMS-POST-GLUE
 route (b), #1975), proved 12-20 (#1980): the checker half is `EncodeVerifyLits.check_spec` and
-`EncodeVerifyLitAreas`, the value half `Top/LitRepr.lean`'s `repr_of_objOK`. Nothing here is
-imported by the headline yet.**
+`EncodeVerifyLitAreas`, the value half `Top/LitRepr.lean`'s `repr_of_objOK`. The x86-64 headline
+uses it through `LitSees.litSees_of_run` (`Top/LitSees.lean`; `litSeesOfRun_all`, `Top/Closure.lean`).**
 
 A pointer literal `n` is materialised by `LeaSym r (.Literal n)`, which writes
 `env.syms (.Literal n)` (`Sim/MachToIsa/Effects.lean:40`), on x86-64 `x86SymAddrD`:
@@ -23,13 +23,13 @@ A pointer literal `n` is materialised by `LeaSym r (.Literal n)`, which writes
 value (`CoreToFullSsa.literalTable`, what FullSsa's `ConstLiteral` reads), in every heap view
 that holds the loaded literal areas:
 
-* `LitWordRepr` — the predicate V2's ConstLiteral selection row takes as a named premise (signature
-  agreed with V2 12-17 23:35; V2's PR not yet open);
+* `LitWordRepr` — what V2's ConstLiteral selection row reads of a literal's `LeaSym` (`LitSees`,
+  `Top/MachEvInst.lean`; signature agreed with V2 12-17 23:35);
 * `LitAreaLoaded` — **trusted, TCB row `LIT-AREA-LOADED`** (lead's ruling 12-18 14:15, after
   Fable's review 14:07: a row of its own; the row names who is trusted for each part): the
   constant area `prog.literals` (the headline's binder, `BOOT-LITERALS`) holds the literal areas
-  as the extracted checker decodes them. Not yet a premise of the headline;
-* `litWordRepr_of_check` — from the extracted literal-area check `encode.verify.lits.check`
+  as the extracted checker decodes them. The headline's premise `LoadsImage.litLoaded`;
+* `litWordRepr_of_view` — from the extracted literal-area check `encode.verify.lits.check`
   (run by `verify_encoded`, fail-closed), the object check (`objlits`), `LitAreaLoaded` and the
   symbol placement, every pointer literal's linked word represents its value.
 
@@ -64,9 +64,9 @@ its `LitNode`) and only the loader's copy is trusted.
 
 **Evidence:** #1919 (SF xprobe) compared the `BEAMC_DUMP_LITERAL_AREAS` dump with memory at the
 first `beamrt_call_xentry` on the production OTP boot hello image: read-only 25,508 and storage
-119,376 words, 0 mismatches (side evidence, production build). On a certified image it is
-untested (`TCB_UNTESTED` `LIT-AREA-LOADED-CERT`), closed by SF's twin-image probe (12-19 14:00
-Draft; the gate: every PT_LOAD segment's bytes and program header equal to the certified image's).
+119,376 words, 0 mismatches (side evidence, production build). On a certified image:
+SF's twin-image probe (`twin.sh twinlit`, 12-21, which closed `LIT-AREA-LOADED-CERT`; its gate: every PT_LOAD segment's
+bytes and program header equal to the certified image's), read-only 8 and storage 2 words, 0 mismatches.
 -/
 
 namespace BeamcProofs.Top.LitValue
@@ -339,7 +339,7 @@ theorem litWordRepr_of_view {prog : BeamcCore.Mach.mach.PhysMachProgram}
 
 /-! ## `LIT-AREA-VISIBLE`: the heap view reads the constant area -/
 
-/-- **The heap view sees the literals** (`LIT-AREA-VISIBLE`, discharging `litWordRepr_of_check`'s
+/-- **The heap view sees the literals** (`LIT-AREA-VISIBLE`, discharging `litWordRepr_of_view`'s
 `sees` for `h := heapView`, `area := prog.literals`): in a state whose young generation ends at or
 below `heap_limit` (`Separated`) and whose heap outside it is separated (`OffSeparated`, with its
 literal conjunct `offLitsApart`, #2004), `heapView` reads every word of the constant area as it

@@ -1,7 +1,7 @@
 /-
 LIT-VALUE-FROM-VERIFY (1): the literal areas the checks decode (B3, #1980).
 
-What `litWordRepr_of_check` needs of `encode::verify::lits::decode_areas` and of the object check's
+What `litWordRepr_of_view` needs of `encode::verify::lits::decode_areas` and of the object check's
 `area_symbols` (`encode::verify::objlits`): the read-only area is the first symbol named
 `beamc_pure_literals`, a `.rodata` symbol (`decode_areas_pure`); both decoded areas have fewer
 than `2 ^ 29` words (their sizes are `u32` byte counts: `decode_areas_bounds`); two areas

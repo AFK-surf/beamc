@@ -1567,31 +1567,4 @@ theorem RuleSound.toIf {Side : SideT} {r : Std.U16}
   fun ar ps pre cond lit holds pol ep work ar' work' f V E ρ h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 _ =>
     h ar ps pre cond lit holds pol ep work ar' work' f V E ρ h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15
 
-/-- **`word_rule_sound_of` under `TypeSetRun`**: every code's `RuleSoundIf … TypeSetRun`, from the
-eight codes' `RuleSound` and `W_TYPE_SET`'s `RuleSoundIf` (`rule_sound_W_TYPE_SET`). `TypeSetRun`
-(`ViewAgreesYoung` / `ViewAgreesOld` of the run's `WEnv`) is a named premise of the decision
-obligation, discharged where the run's `WEnv` is built (V2 / L1), as for `RowSem IsLoadOp`. -/
-theorem word_rule_sound_ofIf {Side : SideT}
-    (s1 : RuleSound Side certcheck_word.W_TERM_ADD) (s6 : RuleSound Side certcheck_word.W_I64_CMP)
-    (s11 : RuleSound Side certcheck_word.W_EXACT_EQ_IMM) (s18 : RuleSound Side certcheck_word.W_UNBOX)
-    (s20 : RuleSound Side certcheck_word.W_TERM_ORDER) (s23 : RuleSound Side certcheck_word.W_I64_ARITH)
-    (s26 : RuleSound Side certcheck_word.W_HDR_ARITY)
-    (s27 : RuleSoundIf Side certcheck_word.W_TYPE_SET TypeSetRun)
-    (s28 : RuleSound Side certcheck_word.W_TERM_CMP) (r : Std.U16) : RuleSoundIf Side r TypeSetRun := by
-  obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
-  by_cases hr : r ∈ handled
-  · simp only [handled, List.mem_cons, List.not_mem_nil, or_false] at hr
-    rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-    · rw [← c1]; exact s1.toIf
-    · rw [← c6]; exact s6.toIf
-    · rw [← c11]; exact s11.toIf
-    · rw [← c18]; exact s18.toIf
-    · rw [← c20]; exact s20.toIf
-    · rw [← c23]; exact s23.toIf
-    · rw [← c26]; exact s26.toIf
-    · rw [← c27]; exact s27
-    · rw [← c28]; exact s28.toIf
-  · intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h
-    exact (word_rule_unhandled hr h).elim
-
 end BeamcProofs.RouteB.Cut.Word
