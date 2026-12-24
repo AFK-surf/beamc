@@ -217,7 +217,8 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
             have h1 := hx.2.1
             by_contra h
             exact (lastNoCall_of S1.trace g p hp).2 (by rw [show p.shape.len - 1 = i by omega]; exact hk)
-          rcases A.op with ⟨sym, n, e, h1, h2⟩ | ⟨f, n, e⟩
+          rcases A.op with ⟨f, n, e⟩ | ⟨sym, n, e, h1, h2⟩
+          swap
           · exact O.rt hk ci y cl σ1 tr1 A he ra run er stop pk sym n e h1 h2
           rcases RtOutRun.thunk_of_call S1 hg (G1 g hg) A e with h | h
           · exact RtOutRun.out_direct R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
