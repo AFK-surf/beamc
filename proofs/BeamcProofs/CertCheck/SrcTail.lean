@@ -208,15 +208,15 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
       ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] → rv r v) :
     SrcLeft X c σ' pi ci arS0 psS0 wS0 ps' (excVn psT ps' npin vn) pw st2.epoch.val rv := by
   have hsb : X.f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
-  have syZ : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 :=
-    srcSync_row (hpc := hpc) (hpx := hpx) h1 h2
+  have syZ : SrcRows X pi (cutBlock X c) arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 :=
+    srcRows_row (hpc := hpc) (hpx := hpx) h1 h2
   have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
     intro he
     have := h2.blk
     rw [he] at this; simp at this
   obtain ⟨-, hep, ⟨-, pre2⟩, hnb0, -, -⟩ :=
     barrier_epochs R gcG ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs hpc hsg hi hte
-  obtain ⟨okZ, preZ, logZ, curZ, -⟩ := src_sync_facts_of hA hs syZ hnb0 (fun _ he => absurd he hne)
+  obtain ⟨okZ, preZ, logZ, curZ, -⟩ := src_sync_facts_of hA hs (.inl syZ) hnb0 (fun _ he => absurd he hne)
   obtain ⟨hlen', res, hbar, hbar', -⟩ := tgt_bar_pend R gcG ht hs hpc hsg sf ct hi hte no2 pre2
   -- the pair
   obtain ⟨ara, imm', rs', r, hpb, hr, hts, -⟩ := src_term_bif hst hsb hbif

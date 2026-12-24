@@ -173,7 +173,7 @@ theorem raised_pair_le_tail {x0 x1 x2 xe : WSt}
     rcases Relation.ReflTransGen.cases_head h with rfl | ⟨y, hs, rest⟩
     · exact here r1 r2 hk hstep
     exfalso
-    have hy := tail_step_ends hs (step_nb hs (rest.trans (rtg_to_last c1 chE last)) nb) r2 hk hbif
+    have hy := (tail_step_ends hs (step_nb hs (rest.trans (rtg_to_last c1 chE last)) nb) r2 hk hbif).1
     rcases Relation.ReflTransGen.cases_head rest with rfl | ⟨u, hu, -⟩
     · have := r1.going
       rw [hy] at this

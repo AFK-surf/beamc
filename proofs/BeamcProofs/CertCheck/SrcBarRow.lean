@@ -211,20 +211,30 @@ theorem tgt_bar_pend (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
 
 variable {X : CutCtx World} {pi : Std.Usize} {b0 : Nat}
 
-/-- A row the walk has reached is a sync point. -/
-theorem srcSync_row {hpc : pi.val < X.cert.cut.paths.val.length} {hpx : pi.val < X.cert.paths.val.length}
+/-- A row the walk has reached is a row boundary of it. -/
+theorem srcRows_row {hpc : pi.val < X.cert.cut.paths.val.length} {hpx : pi.val < X.cert.paths.val.length}
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     {x' : WSt} {b' : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
     (h1 : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
     (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z) :
-    SrcSync X pi b0 arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 := by
+    SrcRows X pi b0 arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 := by
   obtain ⟨a, p, w, o, bi, g⟩ := x'
   obtain ⟨a1, p1, ww, k, l⟩ := z
   obtain ⟨hg, hblk, hbu, hsb, ⟨arm, harm, hfr⟩, hrows, hl⟩ := h2
   simp only at hg hl
   subst hg hl
   exact ⟨hpc, hpx, .inr ⟨a, p, w, o, bi, h1, hblk, .inr ⟨ww, k, sb, arm, fr, bu, hbu, hsb, harm, hfr, hrows, rfl⟩⟩⟩
+
+/-- So it is a sync point. -/
+theorem srcSync_row {hpc : pi.val < X.cert.cut.paths.val.length} {hpx : pi.val < X.cert.paths.val.length}
+    {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
+    {x' : WSt} {b' : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
+    (h1 : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
+        X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
+    (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z) :
+    SrcSync X pi b0 arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 :=
+  .inl (srcRows_row (hpc := hpc) (hpx := hpx) h1 h2)
 
 /-- **How the source lands after the call of row `ins`** (CALLPOST's src half): at the next row, with the
 returned value on the row's destination, a `Send`'s message on its own (that the prophecy names it is

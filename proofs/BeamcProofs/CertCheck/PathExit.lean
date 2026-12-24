@@ -68,7 +68,10 @@ theorem src_sync_fr {X : CutCtx World} {pi ci : Std.Usize} {arS0 arS arE : Beamc
     {hpx : pi.val < X.cert.paths.val.length} {fo : certcheck_mach.path_check.SrcOut}
     (hwalk : certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE)) (nb : ∀ e, fo ≠ .Bad e) : Fr arS arE := by
-  obtain ⟨_, _, ⟨he, -, -, rfl, -⟩ | ⟨arB, psB, wB, out, bi, chB, hbk, hpos⟩⟩ := sy
+  obtain ⟨_, _, ⟨he, -, -, rfl, -⟩ | ⟨arB, psB, wB, out, bi, chB, hbk, hpos⟩⟩ | ov := sy
+  rotate_right
+  · obtain ⟨_, _, -, -, -, har, -⟩ := src_over_end ov hwalk nb
+    exact har ▸ Fr.refl arS
   · exact src_walk_empty_fr hwalk he
   have hne : X.cert.cut.paths.val[pi.val].f_blocks.val ≠ [] := by
     intro he

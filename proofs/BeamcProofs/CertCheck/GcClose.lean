@@ -239,9 +239,11 @@ theorem src_sync_arena {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
     obtain ⟨hpc', hpx, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, -, -⟩ := src_walk_of_accepted hA
     obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
     have ok0 := arOK_down (src_walk_empty_fr hwalk he) (fin_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk)
-    obtain ⟨_, _, ⟨-, -, -, rfl, rfl⟩ | ⟨arB, psB, wB, out, bi, -, hbk, -⟩⟩ := sy
+    obtain ⟨_, _, ⟨-, -, -, rfl, rfl⟩ | ⟨arB, psB, wB, out, bi, -, hbk, -⟩⟩ |
+      ⟨_, _, _, _, _, _, _, -, -, -, hr, -⟩ := sy
     · exact ⟨ok0, List.prefix_refl _, rfl⟩
     · rw [he] at hbk; simp at hbk
+    · exact absurd he hr.ne
 
 /-- The target walk from a state on only grows the arena. -/
 theorem rtg_grow (R : Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment} {ch : Slice Std.U32}

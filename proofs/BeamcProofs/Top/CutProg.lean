@@ -77,7 +77,7 @@ noncomputable def traceOf (X : CutCtx World) (p : CPath) : List (Nat × Nat) :=
 theorem traceOf_spec {X : CutCtx World} {p : CPath} (hp : p ∈ pathsOf X) : IsTrace X p (traceOf X p) := by
   have h : ∃ tr, IsTrace X p tr := by
     obtain ⟨x, ci, hx, hs, tr, -, hrun, rfl⟩ := (pathsOf_spec X p).mp hp
-    have e : segOf X (CutPathsOf.cpathOf X.cert.cut X.segs.val[ci] (X.cert.cut.paths.val[x]) ci tr) =
+    have e : segOf X (CutPathsOf.cpathOf X.f X.cert.cut X.segs.val[ci] (X.cert.cut.paths.val[x]) ci tr) =
         X.segs.val[ci] := by
       show (X.segs.val[ci]?).getD _ = _
       rw [List.getElem?_eq_getElem hs]

@@ -798,6 +798,42 @@ theorem walk_end {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (N
     exact hf
 
 
+/-- `resolve_end` keeps an `Edge` end an edge to the same block. -/
+theorem resolveEnd_of_edge {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st1 : certcheck_mach.MState} {b : Std.U32}
+    {args : alloc.vec.Vec Std.U32} {r : opt_verify.seg.SegEnd}
+    (h : certcheck_mach.resolve_end ar st (.Edge b args) = ok (some r, ar1, st1)) : ∃ ws, r = .Edge b ws := by
+  unfold certcheck_mach.resolve_end at h
+  try simp only at h
+  peel_bind h as ⟨a, ar2, st2⟩
+  peel_bind h as bb
+  split at h
+  · ok_inj h <;> simp_all
+  · peel_bind h as bb1
+    split at h
+    · ok_inj h <;> simp_all
+    · ok_inj h
+      simp only [Option.some.injEq] at h
+      exact ⟨_, h.1.symm⟩
+
+/-- **The trace ends at an edge**: its last step's segment end is an `Edge`. -/
+def EndsEdge (s : opt_verify.seg.Segment) (tr : List (Nat × Nat)) : Prop :=
+  ∃ (stU gb : Std.U32) (args : alloc.vec.Vec Std.U32), tr.getLast? = some (stU.val, 0) ∧
+    certcheck_mach.end_of s stU = ok (some (.Edge gb args))
+
+/-- The walk of a trace that ends at an edge ends with one. -/
+theorem EndsEdge.edge {s : opt_verify.seg.Segment} {tr : List (Nat × Nat)} (h : EndsEdge s tr)
+    {cur : certcheck_mach.Cursor} {r : opt_verify.seg.SegEnd} (hf : EndFacts s tr cur r) :
+    ∃ gb ws, r = .Edge gb ws := by
+  obtain ⟨stU, gb, args, hl, he⟩ := h
+  obtain ⟨hl2, e0, he0, a0, s0, ar1, st1, hres⟩ := hf
+  rw [hl] at hl2
+  simp only [Option.some.injEq, Prod.mk.injEq, and_true] at hl2
+  obtain rfl : stU = cur.step := UScalar.eq_of_val_eq hl2
+  rw [he] at he0
+  obtain rfl := Option.some.inj (Result.ok_injective he0)
+  obtain ⟨ws, rfl⟩ := resolveEnd_of_edge hres
+  exact ⟨gb, ws, rfl⟩
+
 /-- **A run's trace is determined by its arms.** -/
 theorem armRun_func {s : opt_verify.seg.Segment} {st : Nat} {a1 : List Std.U32}
     {t1 : List (Nat × Nat)} (r1 : ArmRun s st a1 t1) :

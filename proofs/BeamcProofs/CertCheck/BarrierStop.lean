@@ -113,7 +113,7 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       fun _ => ⟨b', sb, h2.hsb, hpcT, m, fn, args, hterm⟩⟩
     refine ⟨_, _, _, hs, b', sb, z.1, z.2.1, h2.hsb, ⟨m, fn, args, hterm⟩, ?_, by omega, fun _ he => ?_⟩
     · rw [← hidx]
-      exact srcSync_row (hpc := hpc) (hpx := hpx) h1 h2
+      exact srcRows_row (hpc := hpc) (hpx := hpx) h1 h2
     · have := h2.blk
       rw [he] at this
       simp at this
