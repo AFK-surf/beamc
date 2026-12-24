@@ -248,7 +248,7 @@ theorem bif_import_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     (targetBuiltin : program.tables.exports m f values.length = .builtin)
     (notApply : runtime.isApply m f values.length = false)
     {outcome : BifOutcome} {world : World} {bifTrace : Trace}
-    (invoked : runtime.bifStep s.process.world s.currentModule m f values = (outcome, world, bifTrace))
+    (invoked : runtime.bifCall s.process s.currentModule m f values = (outcome, world, bifTrace))
     (raiseClear : ∀ exc, outcome = .raised exc → fail = none ∧ s.frame.handlers = [] ∧ t.frame.handlers = []) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   have projected := setting.links

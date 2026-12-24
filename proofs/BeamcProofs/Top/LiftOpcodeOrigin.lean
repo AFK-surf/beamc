@@ -46,7 +46,7 @@ def Origin (op : Nat) : Prim → Prop
   | .bsGetPosition => op = 167
   | .bsSetPosition => op = 168
   | .bsCreateBin .. => op = 177
-  | .callBitstringSize .. => op = 10 ∨ op = 124
+  | .callSizeBif .. => op = 10 ∨ op = 124
   | .discard | .intDiv .. | .intRem .. | .isFloat .. | .boxI64 | .unboxI64 | .floatUnbox | .checkedI64 ..
   | .wrapI64 .. | .cmpI64Lt | .cmpI64Eq | .cmpI64LtTerm | .cmpI64EqTerm | .fixnumChecked ..
   | .bsEnsureAtLeast .. | .bsTestTail .. => False

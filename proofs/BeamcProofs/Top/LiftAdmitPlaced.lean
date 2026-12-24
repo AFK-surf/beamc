@@ -609,7 +609,7 @@ theorem placed_callExtOnly : PlacedOk LiftAdmit.specCallExtOnly := by
     site.registers byte arity).trans sourceRead
   rcases exports with ⟨sourceBuiltin, targetBuiltin⟩ | ⟨sourceUndefined, targetUndefined⟩
   · rw [← width] at sourceBuiltin targetBuiltin notApply
-    cases invoked : runtime.bifStep s.process.world s.currentModule ma.val fa.val values with
+    cases invoked : runtime.bifCall s.process s.currentModule ma.val fa.val values with
     | mk outcome rest =>
       obtain ⟨world, trace⟩ := rest
       cases outcome with
@@ -623,12 +623,7 @@ theorem placed_callExtOnly : PlacedOk LiftAdmit.specCallExtOnly := by
           have callResult : runtime.callBif (s.charge runtime 1).2.process (s.charge runtime 1).2.currentModule
               ma.val fa.val values =
               (.returned value, { (s.charge runtime 1).2.process with world }, trace) := by
-            have w : (s.charge runtime 1).2.process.world = s.process.world := by
-              simp only [State.charge]
-            have cm : (s.charge runtime 1).2.currentModule = s.currentModule := by
-              simp only [State.charge, State.currentModule]
-            apply Runtime.callBif_of_bifStep
-            rw [w, cm]; exact invoked
+            exact Runtime.callBif_of_bifStep invoked
           have chargedStack : (s.charge runtime 1).2.stack = s.stack := by
             simp only [State.charge]
           cases hstep : LiftGuard.sourceStep runtime folded s with

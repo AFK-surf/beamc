@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.SameRequest
 import BeamcProofs.CertCheck.SrcBarRow
 import BeamcProofs.CertCheck.CutInv
+import BeamcProofs.Sim.F0.Shared
 
 /-!
 # A builtin call that returns, on both sides (BAR-RES-REPR `row`, SRC-RET, SRC-TAIL-LEFT `gone`; LV)
@@ -108,6 +109,7 @@ theorem callImport_ret {runtime : Runtime World} {p : Program} {s : State World}
     (reads : ops.mapM (Operand.read s.frame.regs) = some args)
     (notApply : runtime.isApply modAtom funAtom args.length = false)
     (builtin : p.exports modAtom funAtom args.length = .builtin)
+    (plain : ∀ address, FullVal.matchCtx address ∉ args)
     (ret : (runtime.bifStep s.process.world s.currentModule modAtom funAtom args).1 = .returned v) :
     ∃ process tr tr', process.world = (runtime.bifStep s.process.world s.currentModule modAtom funAtom args).2.1 ∧
       process.mailbox = s.process.mailbox ∧ process.pid = s.process.pid ∧
@@ -121,7 +123,7 @@ theorem callImport_ret {runtime : Runtime World} {p : Program} {s : State World}
   have hcb : runtime.callBif (s.charge runtime 1).2.process s.currentModule modAtom funAtom args =
       (.returned v, { (s.charge runtime 1).2.process with world := w }, tb) := by
     unfold Runtime.callBif
-    rw [c1, hb]
+    rw [Runtime.bifCall_of_no_ctx plain, c1, hb]
   refine ⟨{ (s.charge runtime 1).2.process with world := w }, tb, (s.charge runtime 1).1, rfl, c2, c3, ?_⟩
   simp only [execTerm, reads, callExt, invokeExport, notApply, Bool.false_eq_true, ↓reduceIte, invokeResolved,
     builtin]
@@ -183,12 +185,13 @@ theorem callBif_lands {σ : State World} (rows : RowsAt X.names X.code X.m X.f X
     (reads : (args.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some vs)
     (notApply : X.runtime.isApply m.val fn.val vs.length = false)
     (builtin : X.code.exports m.val fn.val vs.length = .builtin)
+    (plain : ∀ address, FullVal.matchCtx address ∉ vs)
     (ret : (X.runtime.bifStep σ.process.world σ.currentModule m.val fn.val vs).1 = .returned v) :
     ∃ tr σ', FullSsa.step X.runtime X.code σ = .next tr σ' ∧
       SrcRet X.runtime X.code X.entry (.CallBif dst m fn args none) σ σ' ∧
       Called X.runtime σ σ' m.val fn.val vs ∧ σ'.frame.regs (slot X.entry dst) = some v := by
   obtain ⟨process, tr, tr', w1, w2, w3, ex⟩ := callImport_ret (p := X.code) (.keep (slot X.entry dst)) reads
-    notApply builtin ret
+    notApply builtin plain ret
   have hs := (step_callBif rows hb md pc hk).trans ex
   have hs' : FullSsa.step X.runtime X.code σ = .next (tr' ++ (tr ++ []))
       (({ σ with process } : State World).advance.withRegs (σ.frame.regs.write (slot X.entry dst) v)) := hs
@@ -209,11 +212,12 @@ theorem tailBif_leaves {σ : State World} (rows : RowsAt X.names X.code X.m X.f 
     {v : FullVal} (reads : (args.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some vs)
     (notApply : X.runtime.isApply m.val fn.val vs.length = false)
     (builtin : X.code.exports m.val fn.val vs.length = .builtin)
+    (plain : ∀ address, FullVal.matchCtx address ∉ vs)
     (ret : (X.runtime.bifStep σ.process.world σ.currentModule m.val fn.val vs).1 = .returned v) :
     ∃ σ', SrcGone X σ' v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
       ((∃ tr, FullSsa.step X.runtime X.code σ = .next tr σ' ∧ Called X.runtime σ σ' m.val fn.val vs) ∨
         (σ' = σ ∧ σ.stack = [])) := by
-  obtain ⟨process, tr, tr', w1, w2, w3, ex⟩ := callImport_ret (p := X.code) .tail reads notApply builtin ret
+  obtain ⟨process, tr, tr', w1, w2, w3, ex⟩ := callImport_ret (p := X.code) .tail reads notApply builtin plain ret
   have hs := (step_tailBif rows hb md pc hbif).trans ex
   have hs' : FullSsa.step X.runtime X.code σ =
       ((returnValue ({ σ with process } : State World) v).prepend tr).prepend tr' := hs
@@ -277,7 +281,8 @@ theorem callBif_both {σ : State World} {σt σt' : MachEv.State World}
       ∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr (heapView X.arch X.prog σt') .Term ret v := by
   obtain ⟨-, pending, f, -⟩ := ahead
   obtain ⟨-, ans⟩ := back.answer fl adm f (hmod.trans md.symm) same
-  obtain ⟨tr', σ', h1, h2, h3, h4⟩ := callBif_lands rows hb md pc safe hk reads notApply builtin ans
+  obtain ⟨tr', σ', h1, h2, h3, h4⟩ := callBif_lands rows hb md pc safe hk reads notApply builtin
+    (BeamcProofs.Sim.F0.argsRepr_no_ctx same) ans
   exact ⟨tr', σ', h1, h2, h3, v, h4, back.word⟩
 
 /-- **A paired `TailCallBif` that returned**: the source has left with a value (`SrcTail.srcLeft_of_row`'s
@@ -302,7 +307,8 @@ theorem tailBif_both {σ : State World} {σt σt' : MachEv.State World}
         (σ' = σ ∧ σ.stack = [])) := by
   obtain ⟨-, pending, f, -⟩ := ahead
   obtain ⟨-, ans⟩ := back.answer fl adm f (hmod.trans md.symm) same
-  obtain ⟨σ', h1, h2, h3⟩ := tailBif_leaves rows hb md pc safe hbif reads notApply builtin ans
+  obtain ⟨σ', h1, h2, h3⟩ := tailBif_leaves rows hb md pc safe hbif reads notApply builtin
+    (BeamcProofs.Sim.F0.argsRepr_no_ctx same) ans
   exact ⟨σ', ⟨v, h1, h2, back.word⟩, h3⟩
 
 end

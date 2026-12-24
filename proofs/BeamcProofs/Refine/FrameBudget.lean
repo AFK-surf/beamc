@@ -129,7 +129,7 @@ theorem callBif_budget (runtime : Runtime World) (process : Process World) (b ca
       ((runtime.callBif process caller m n args).1,
         { (runtime.callBif process caller m n args).2.1 with reds := b },
         (runtime.callBif process caller m n args).2.2) := by
-  rcases h : runtime.bifStep process.world caller m n args with ⟨o, w, t⟩
+  rcases h : runtime.bifCall process caller m n args with ⟨o, w, t⟩
   rw [Runtime.callBif_of_bifStep (process := { process with reds := b }) h,
     Runtime.callBif_of_bifStep h]
 

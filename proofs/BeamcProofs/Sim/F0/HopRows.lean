@@ -806,15 +806,15 @@ theorem flight_tail (ok : HopCore W arch abi prog cert p funIndex code thunkOf u
     (.inr (hHalt sc ⟨running, _, callee, site, exh⟩)) (a := 3) (fun tr sr sat => by
       obtain ⟨htr, se, run2, ends⟩ := post tr sr sat
       have srRun : sr.outcome = .running := sat.2.1
-      cases hout : (runtime.bifStep t.process.world t.frame.point.modAtom m f vals).1 with
+      cases hout : (runtime.bifCall t.process t.frame.point.modAtom m f vals).1 with
       | returned v =>
         simp only [hout] at step htr ends
         subst htr
         have noExit2 := ends.pending_none
         have stopped := stopped_of_ends noExit2 ends
-        have re : ∀ _ : [] ++ (runtime.bifStep t.process.world t.frame.point.modAtom m f vals).2.2 ≠ [],
+        have re : ∀ _ : [] ++ (runtime.bifCall t.process t.frame.point.modAtom m f vals).2.2 ≠ [],
             Realized (stepEdge (resumeStep (FullSsa.step runtime code)))
-              (stepEnds (resumeStep (FullSsa.step runtime code))) t ([] ++ (runtime.bifStep t.process.world t.frame.point.modAtom m f vals).2.2) :=
+              (stepEnds (resumeStep (FullSsa.step runtime code))) t ([] ++ (runtime.bifCall t.process t.frame.point.modAtom m f vals).2.2) :=
           fun _ => ⟨0, [], t, .nil t, .inr ⟨_, _, resumeStep_done step, owed_prefix htrc _ _⟩⟩
         exact .inr (MFlight.ofRun re run2 rfl (MFlight.terminal (runtime := runtime) stopped
           (fun out fin e => by
@@ -826,15 +826,15 @@ theorem flight_tail (ok : HopCore W arch abi prog cert p funIndex code thunkOf u
         subst htr
         have noExit2 := ends.pending_none
         have stopped := stopped_of_ends noExit2 ends
-        have re : ∀ _ : [] ++ (runtime.bifStep t.process.world t.frame.point.modAtom m f vals).2.2 ≠ [],
+        have re : ∀ _ : [] ++ (runtime.bifCall t.process t.frame.point.modAtom m f vals).2.2 ≠ [],
             Realized (stepEdge (resumeStep (FullSsa.step runtime code)))
-              (stepEnds (resumeStep (FullSsa.step runtime code))) t ([] ++ (runtime.bifStep t.process.world t.frame.point.modAtom m f vals).2.2) :=
+              (stepEnds (resumeStep (FullSsa.step runtime code))) t ([] ++ (runtime.bifCall t.process t.frame.point.modAtom m f vals).2.2) :=
           fun _ => ⟨0, [], t, .nil t, .inr ⟨_, _, resumeStep_done step, owed_prefix htrc _ _⟩⟩
         exact .inr (MFlight.ofRun re run2 rfl (MFlight.terminal (runtime := runtime) stopped
           (fun out fin e' => by
             obtain ⟨ho, hf⟩ :=
               tail_raised_ends ok.abiOk.noClassZero ok.functional ok.notNonValue noExit2 stopped ends e'
-            refine ⟨0, [], trc ++ (runtime.bifStep t.process.world t.frame.point.modAtom m f vals).2.2 ++ out, t,
+            refine ⟨0, [], trc ++ (runtime.bifCall t.process t.frame.point.modAtom m f vals).2.2 ++ out, t,
               .nil t, ⟨_, _, resumeStep_done step, ?_, hf⟩, owed_ends' htrc _ _⟩
             simp only [List.map_append, ho])
           re (.inl ⟨_, _, ends⟩) (Run.guard_end run2 srRun stopped) (Run.wkAt_end run2 srRun stopped) (3, 0))))

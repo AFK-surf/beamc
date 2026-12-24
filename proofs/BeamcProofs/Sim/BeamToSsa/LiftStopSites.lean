@@ -214,7 +214,7 @@ theorem indirect_unwrapped_builtin_raise {runtime : Runtime World} {source : Sou
       (.unwrapped cost evs (.builtin m f xs)))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
-    (invoked : runtime.bifStep s.process.world s.currentModule m f xs = (.raised exc, world, bifTrace))
+    (invoked : runtime.bifCall s.process s.currentModule m f xs = (.raised exc, world, bifTrace))
     (exits : unwind { ((s.charge runtime 1).2.charge runtime cost).2.process with world } exc s.frame s.stack =
       .done events final) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
@@ -241,10 +241,9 @@ theorem indirect_unwrapped_tail_return {runtime : Runtime World} {source : Sourc
     (ssaLookup : LiftIndirect.Resolution runtime target.tables.exports target.tables.funs values callee
       (.unwrapped cost evs (.builtin m f xs)))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f xs = (.returned v, world, bifTrace))
+    (invoked : runtime.bifCall s.process s.currentModule m f xs = (.returned v, world, bifTrace))
     (empty : s.stack = []) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
-  have worldEq : t.process.world = s.process.world := (congrArg Process.world related.process).symm
   have emptyTarget := stack_empty related empty
   let sc := (s.charge runtime 1).2.charge runtime cost
   let tc := (t.charge runtime 1).2.charge runtime cost
@@ -253,8 +252,8 @@ theorem indirect_unwrapped_tail_return {runtime : Runtime World} {source : Sourc
   have targetCall : runtime.callBif tc.2.process tc.2.currentModule m f xs =
       (.returned v, { tc.2.process with world }, bifTrace) :=
     Runtime.callBif_of_bifStep (by
-      change runtime.bifStep t.process.world t.currentModule m f xs = _
-      rw [worldEq, ← sameModule]; exact invoked)
+      change runtime.bifCall t.process t.currentModule m f xs = _
+      rw [← Runtime.bifCall_reds related.process, ← sameModule]; exact invoked)
   have scStack : sc.2.stack = [] := empty
   have tcStack : tc.2.stack = [] := emptyTarget
   have beam : LiftGuard.sourceStep runtime source s =
@@ -294,7 +293,7 @@ theorem export_builtin_raise {runtime : Runtime World} {source : SourceProgram}
     (beamBuiltin : source.tables.exports m f values.length = .builtin)
     (ssaBuiltin : target.tables.exports m f values.length = .builtin)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
-    (invoked : runtime.bifStep s.process.world s.currentModule m f values =
+    (invoked : runtime.bifCall s.process s.currentModule m f values =
       (.raised exc, world, bifTrace))
     (same : eraseInternalEvents left = eraseInternalEvents right)
     (exits : unwind { (s.charge runtime 1).2.process with world } exc s.frame s.stack = .done events final) :
@@ -354,7 +353,7 @@ theorem tail_export_return {runtime : Runtime World} {source : SourceProgram}
     (beamBuiltin : source.tables.exports m f args.length = .builtin)
     (ssaBuiltin : target.tables.exports m f args.length = .builtin)
     (notApply : runtime.isApply m f args.length = false)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f args =
+    (invoked : runtime.bifCall s.process s.currentModule m f args =
       (.returned v, world, bifTrace))
     (same : eraseInternalEvents left = eraseInternalEvents right)
     (empty : s.stack = []) :
@@ -392,7 +391,7 @@ theorem tail_export_raise {runtime : Runtime World} {source : SourceProgram}
     (beamBuiltin : source.tables.exports m f args.length = .builtin)
     (ssaBuiltin : target.tables.exports m f args.length = .builtin)
     (notApply : runtime.isApply m f args.length = false)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f args =
+    (invoked : runtime.bifCall s.process s.currentModule m f args =
       (.raised exc, world, bifTrace))
     (same : eraseInternalEvents left = eraseInternalEvents right)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
@@ -462,7 +461,7 @@ theorem indirect_tail_return {runtime : Runtime World} {source : SourceProgram}
     (beamBuiltin : source.tables.exports m f values.length = .builtin)
     (ssaBuiltin : target.tables.exports m f values.length = .builtin)
     (notApply : runtime.isApply m f values.length = false)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f values =
+    (invoked : runtime.bifCall s.process s.currentModule m f values =
       (.returned v, world, bifTrace))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (empty : s.stack = []) :
@@ -481,7 +480,7 @@ theorem indirect_tail_raise {runtime : Runtime World} {source : SourceProgram}
     (beamBuiltin : source.tables.exports m f values.length = .builtin)
     (ssaBuiltin : target.tables.exports m f values.length = .builtin)
     (notApply : runtime.isApply m f values.length = false)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f values =
+    (invoked : runtime.bifCall s.process s.currentModule m f values =
       (.raised exc, world, bifTrace))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
@@ -532,7 +531,7 @@ theorem import_tail_return {runtime : Runtime World} {source : SourceProgram}
     (beamBuiltin : source.tables.exports m f values.length = .builtin)
     (ssaBuiltin : target.tables.exports m f values.length = .builtin)
     (notApply : runtime.isApply m f values.length = false)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f values =
+    (invoked : runtime.bifCall s.process s.currentModule m f values =
       (.returned v, world, bifTrace))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (empty : s.stack = []) :
@@ -551,7 +550,7 @@ theorem import_tail_raise {runtime : Runtime World} {source : SourceProgram}
     (beamBuiltin : source.tables.exports m f values.length = .builtin)
     (ssaBuiltin : target.tables.exports m f values.length = .builtin)
     (notApply : runtime.isApply m f values.length = false)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f values =
+    (invoked : runtime.bifCall s.process s.currentModule m f values =
       (.raised exc, world, bifTrace))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
