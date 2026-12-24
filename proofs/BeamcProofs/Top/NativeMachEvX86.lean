@@ -46,13 +46,20 @@ theorem x86BootState_machBoot {World : Type} {st : Stages} {literals : ConstArea
     (landing : iprog.entryRet = x.mem.read64 (x.r Arch.x86.spReg))
     (lits : iprog.literals = literals)
     (hmf : machFuncOfExport st.mach call.modAtom call.funAtom call.args.length = some g)
-    (hpar : iprog.nparams g = call.args.length) (hfit : call.args.length ≤ 256) :
+    (hpar : iprog.nparams g = call.args.length) (hfit : call.args.length ≤ 256)
+    (hpid : proc.pid = process.pid) (hmbox : proc.mbox = MailboxW.ofWords process.mailbox proc.mbox.words) :
     MachBoot ⟨Arch.x86, Sim.F0.AbiWitness.abiReal, iprog, ithunk, iunpack, iexport⟩ st call process
       (x86BootState Sim.F0.AbiWitness.abiReal iprog g x proc lo top) where
   init := ⟨g, hmf, x86BootState_init core limit16 landing lits (by rw [hpar]; exact hfit)⟩
   argsRepr := x86BootState_argWord core limit16 landing lits hpar.symm (by rw [hpar]; exact hfit)
   world := core.world
   mailbox := x86BootState_mailbox core limit16 landing lits (by rw [hpar]; exact hfit)
+  pid := hpid
+  mbox := hmbox
+  heapAlign := by
+    show ((x86BootState Sim.F0.AbiWitness.abiReal iprog g x proc lo top).m.regs Arch.x86.heapReg).toNat % 8 = 0
+    rw [x86BootState_reg Sim.F0.AbiWitness.abiReal iprog g x proc lo top (by decide) (by decide) (by decide)]
+    exact core.hpAlign
 
 /-- **The x86-64 conclusion from the engine's inputs**, on the machine over `code` / `relocs` (the
 validated image's text), with the pad transfer's invariant (`PrefixX86.Good`) at the length of
@@ -134,18 +141,20 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
     rw [beq] at booted
     obtain ⟨entry', found', entered, world⟩ := booted
     have hpc : native.cpu.pc = entry' := b.entered_pc entered
-    obtain ⟨proc, lo, top, core⟩ := g1
+    obtain ⟨proc, lo, top, hpid, hmbox, core⟩ := g1.asProcess
     rw [found] at found'; cases found'
     obtain ⟨g, hmf, hfa, hnat, hpar, hfit⟩ := exports _ _ _ _ found
     have hland : iprog.entryRet = native.cpu.mem.read64 (native.cpu.r Arch.x86.spReg) := by
       rw [landingRet, ← hret]; rfl
+    have mb := x86BootState_machBoot (ithunk := ithunk) (iunpack := iunpack) (iexport := iexport) core (limit16 core)
+      hland lits hmf hpar hfit hpid hmbox
     refine ⟨x86BootState Sim.F0.AbiWitness.abiReal iprog g native.cpu proc lo top, ?_, ?_⟩
     · refine x86FirstHopNative_bootEntered quiet (fun _ => rfl) rfl D P F hthunk leaSym land
         noSite rfl core (limit16 core) hland lits hfa (by rw [hpc, hnat]) (by rw [hpar]; exact hfit)
         world ?_ ?_
-      · exact ahead call process _ lowered point hlow hentry hsafe (x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit)
-      · exact heapAhead call process _ lowered point hlow hentry hsafe (x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit)
-    · exact x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit
+      · exact ahead call process _ lowered point hlow hentry hsafe mb
+      · exact heapAhead call process _ lowered point hlow hentry hsafe mb
+    · exact mb
   · -- local progress
     intro t m owed rel guarded noFault _
     rcases x86FirstHopNative_live quiet (fun _ => rfl) rfl D P F hthunk leaSym land noSite
