@@ -148,7 +148,7 @@ theorem machDenseTables_none {fns : List mach.PhysMachFunction}
 premise `ProgChecked.litWords` reads): for every `LeaSym _ (Literal lit)` of the selected program,
 in every heap view that reads the constant area (`prog.literals`) as it is, the word the function's
 constants give the literal (`syms (.Literal lit)`, the linked address of its symbol) represents its
-linked value. The headline gives it from B3's `litWordRepr_of_check`; the hop gives the heap view
+linked value. The headline gives it from B3's `litWordRepr_of_view`; the hop gives the heap view
 (B3's `heapView_sees_literals`, `Top/LitValue.lean`). -/
 def LitSees (st : Stages) (prog : Prog) : Prop :=
   ∀ (g : Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction), st.mach.functions.val[g]? = some mf →
