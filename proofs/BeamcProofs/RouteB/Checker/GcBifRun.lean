@@ -90,7 +90,7 @@ theorem bifStat_of {g : Nat} {arA arA' : BeamcCore.Opt.ssa_sym.sym.Arena}
   regs := regs
   writes ci hs := fun j stp hj k hk rr hl =>
     ⟨rr, BeamcProofs.CertCheck.RegRoles.checkMach_segWrites hcm
-      (by simpa [BeamcProofs.Ssa.deref_val] using List.getElem?_eq_getElem hs) j stp hj k hk rr hl, rfl⟩
+      (List.getElem?_eq_getElem hs) j stp hj k hk rr hl, rfl⟩
   start h := BeamcProofs.CertCheck.BarNcKeepRun.sIn_start hcm habi h
 
 /-! ## The stack at a runtime call -/

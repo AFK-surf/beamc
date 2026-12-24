@@ -270,7 +270,7 @@ theorem branch_cases (T : TableOf P g) {k i k' pos : Nat} {cond : beamc_core.mac
         rw [f1, e1]
         show P.prog.opAt g (pos + 1) = _
         simp [MachEv.Prog.opAt, T.code, hj]
-      obtain ⟨-, q, hq, e2⟩ := BeamcProofs.CertCheck.SegprodAbsorbStep.step_jmp (by rw [f1]; exact T.code) step2 hop2
+      obtain ⟨-, q, hq, e2⟩ := BeamcProofs.CertCheck.SegprodTrace.step_jmp (by rw [f1]; exact T.code) step2 hop2
       have e3 : R.T.st (i + 1 + 1) = movePc (R.T.st k) q := by rw [e2, e1]; rfl
       have hb : AtBack P (R.T.st (i + 1 + 1)) sb :=
         (atBack_label T (by rw [e3]; exact A.func)).mpr (by rw [e3]; exact hq)
@@ -430,8 +430,12 @@ theorem taken_run (real : mabi = abiReal) {dep : Nat → Nat → Bool} {fl : Nat
       sepAt := by
         intro j hj
         have h := (here (i + 1 + j) (by omega) (by omega)).heap.sep
-        rw [F.mabi, real]
-        exact h }
+        have key : ∀ a, a = abiReal → ∀ s : MachEv.State World, MachEv.Separated Arch.x86 abiReal s →
+            MachEv.Separated Arch.x86 a s := by
+          rintro _ rfl s hs
+          exact hs
+        rw [F.mabi]
+        exact key _ real _ h }
 
 /-! ## The room -/
 
@@ -542,7 +546,9 @@ theorem room_stub (real : mabi = abiReal) {dep : Nat → Nat → Bool} {fl : Nat
       (here i A.ge (Nat.le_of_lt A.lt)).heap.sep.1 (by rw [e2]; exact low) hoff
       (by rw [A.moved, condition_movePc]; exact nt)
     rw [e1, e2] at h
-    rw [F.mabi, real, moved]
+    have em : ∀ s : MachEv.State World, MachEv.ctxWord mabi s .heapLimit = MachEv.ctxWord abiReal s .heapLimit :=
+      fun s => by rw [real]
+    rw [F.mabi, em, moved]
     show ((R.T.st k).m.regs 13).toNat + rm.val ≤ (RunRoom.hlim (R.T.st k)).toNat
     omega
   · -- taken: the runtime made it
@@ -551,6 +557,59 @@ theorem room_stub (real : mabi = abiReal) {dep : Nat → Nat → Bool} {fl : Nat
     have h := alloc_room (taken_run S r x86 hg G H frame real cs hs sT ho B A hin fk' here nl lt hpl at' htbl)
       (A.func.trans eF.symm) B.stub H.words ((F.args ci _ c sT.call).trans (by rw [x86])) hw
     omega
+
+/-! ## The activation chain at the branch -/
+
+/-- `RunSites.chainUp_of_run` where the frame is up, or the function has none. -/
+theorem chainUp_flat {prog : MachEv.Prog} {tbl : MachEv.AbiTable World} {dep : Nat → Nat → Bool} {abi : MachEv.Abi}
+    (st : RunStatic prog tbl dep) {t : MachEv.State World} (I : FrInv abi prog tbl dep t)
+    (up : dep t.func t.m.pc = true ∨ prog.frameSize t.func = 0) : Callee.ChainUp Arch.x86 prog t := by
+  rcases up with up | h0
+  · exact RunSites.chainUp_of_run st I up
+  have ea : entrySlot prog dep t = (t.m.regs Arch.x86.spReg).toNat + prog.frameSize t.func := by
+    simp [entrySlot, h0]
+  have al := I.align (entrySlot prog dep t) (by cases t.frames <;> simp [RunFrames.slots])
+  exact ⟨by omega, by rw [← ea]; exact RunSites.chain_of_frameChain I.chain⟩
+
+/-- **The callers' activations at a branch to a cold stub that calls a row**: a runtime call of a framed function runs
+with the frame up (`RunStatic.callRt`), and the stub moved neither SP nor the frames before its call. -/
+theorem chain_stub (S : ProgStat P mabi row sigs) {dep : Nat → Nat → Bool}
+    {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) {g : Nat} (hg : g < P.nfun)
+    {p : mach_verify.segprod.Prod} {l : U32} {sb : mach_verify.segprod.Stub} {σt σt' : MachEv.State World}
+    {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {stt : Nat → MachEv.State World} {J pl : Nat}
+    (T : Taken (P.X g) (P.W g) σt σt' p l sb thunkOf unpack exportOf P.runtime stt J pl)
+    (hf : σt.func = (P.X g).func) (hst : mach_verify.segprod.stub_at p (P.W g).mf l = ok (some sb))
+    (sp : sb.sp ≠ opt_verify.seg.NONE) (here : ∀ j, j < J → RunHere P dep (stt j)) :
+    Callee.ChainUp Arch.x86 P.prog σt := by
+  obtain ⟨-, eP, -⟩ := S.shared g hg
+  obtain ⟨_, _, scE, K, a, b, cop, mF, Sc, Ps⟩ := passed T hf hst
+  obtain ⟨eK, fK⟩ := at_call T hf Ps
+  have hK := Ps.lt
+  have R := StubStays.regsAre_x86 T.regs
+  have spK : (stt K).m.regs Arch.x86.spReg = σt.m.regs Arch.x86.spReg := by
+    rw [Ps.regs Arch.x86.spReg fun d hd e => (R.args d hd).1 (e.trans R.sp.symm), T.start]
+    rfl
+  have hop : P.prog.opAt (stt K).func (stt K).m.pc = some cop := by
+    have h := Ps.split.op
+    rw [← Ps.atCall] at h
+    rw [fK, ← eP]
+    simp [MachEv.Prog.opAt, T.ops, h]
+  have hK' := here K (by omega)
+  have up : dep (stt K).func (stt K).m.pc = true ∨ P.prog.frameSize (stt K).func = 0 := by
+    rcases Ps.split.callAt with ⟨sym, e, -, -⟩ | ⟨-, e⟩
+    · rw [e] at hop
+      by_cases h0 : P.prog.frameSize (stt K).func = 0
+      · exact .inr h0
+      · exact .inl (cs.run.callRt _ _ _ _ hop h0)
+    · exact absurd (Sc.sp.symm.trans e) sp
+  have h := chainUp_flat cs.run hK'.frames up
+  have e1 : (stt K).func = σt.func := (congrArg MachEv.State.func eK).trans rfl
+  have e2 : (stt K).frames = σt.frames := (congrArg MachEv.State.frames eK).trans rfl
+  have e3 : (stt K).stackTop = σt.stackTop := (congrArg MachEv.State.stackTop eK).trans rfl
+  unfold Callee.ChainUp at h ⊢
+  rw [spK, e1, e2, e3] at h
+  exact h
 
 /-! ## `GcTgt` -/
 
@@ -617,13 +676,13 @@ theorem gcTgt_stub (R0 : Reads) (real : mabi = abiReal) {dep : Nat → Nat → B
       rfl rfl (by
         have h := fun j => MachEv.abiTable_noBuffer_except (W := World) (P.X g).arch thunkOf unpack exportOf .grow
           (movePc (R.T.st k.1) q).m j nofun nofun nofun
-        rw [← Q.x86]
         exact MachEv.AbiRow.not_touchesBuf (fun j => (h j).1) (by rw [(h 0).2]; exact Nat.zero_le _)) eC nf prem
   · have fc := S.call.fc
     rw [x86] at fc
     have h0 := here k.1 (Nat.le_refl _) (Nat.le_of_lt (Nat.lt_of_le_of_lt A.ge A.lt))
     refine site_collect Q ho B framed hc T (by rw [eP, eF, ← x86]; exact H.mf) H.fits (fun fr hfr => ?_)
-      (by rw [eP]; exact fc) (by rw [eP]; exact RunSites.chainUp_of_run cs.run h0.frames h0.up) ?_ eC nf prem
+      (by rw [eP]; exact fc) (by rw [eP]; exact chain_stub S cs hg T hfk B.stub (B.row hc).1 fun j hj =>
+        here (m + 1 + j) (by have := A.ge; omega) (by omega)) ?_ eC nf prem
     · rw [StubStays.frameIs_val hfr]
       unfold StubStays.frameOf
       rw [((F.table.inv ci hs).ok _ _ sT.call).pb.2.frame]
