@@ -151,7 +151,7 @@ theorem select_stops : FamilyStops .select := by
   | select x =>
     have step := LiftGuard.source_fetch_select runtime folded s fetched
     rcases select_runs_on runtime s x with stuck | ⟨events, s', next⟩
-    · exact LiftF0Sites.safe_not_stuck safe reached (step.trans stuck)
+    · exact LiftCleanEntry.resumed_not_stuck safe reached (step.trans stuck)
     · exact noNext events s' (step.trans next)
   | reference f =>
     cases f with

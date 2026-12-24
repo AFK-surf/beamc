@@ -198,7 +198,7 @@ theorem total_size_returns (gc : Bool) : LiftBitSizeSite.TotalSizeReturns gc := 
     marked_returns p.setting.atoms.names
   have fetched : folded.fetch s.frame.point = some (.reference (.exec (.callSizeBif m n) [src] dsts fail)) := by
     rw [p.fetched, is]
-  have runs := LiftBitSizeSite.runs_as_call fetched read (LiftF0Sites.safe_not_stuck p.safe p.reached)
+  have runs := LiftBitSizeSite.runs_as_call fetched read (LiftCleanEntry.resumed_not_stuck p.safe p.reached)
   have never := placed_marked p marked (by cases gc <;> decide) (by cases gc <;> decide) is
     (values := [x]) (by simp [read]) row total exc
   rcases invoked : runtime.bifCall s.process s.currentModule m n [x] with ⟨outcome, world, trace⟩
