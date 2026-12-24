@@ -115,6 +115,15 @@ theorem PrimCompatible.call_size_bif {rename : Rename} {runtime : Runtime World}
   · rfl
   · exact PrimCompatible.call_bif compat p caller m f args
 
+theorem PrimCompatible.call_total_bif {rename : Rename} {runtime : Runtime World}
+    (compat : EncodingCompatible rename runtime worldMap) (p : Process World)
+    (caller m f : Nat) (args : List FullVal) :
+    PrimCompatible rename runtime caller p args (.callTotalBif m f) (.callTotalBif m f) worldMap := by
+  have call := PrimCompatible.call_bif compat p caller m f args
+  unfold PrimCompatible at call ⊢
+  rw [Prim.eval_callTotalBif, Prim.eval_callTotalBif, call]
+  cases (Prim.callBif m f).eval runtime caller p args <;> rfl
+
 /-- Sending may expose the destination and message to the environment.
 An allowed send preserves the world correspondence and translates its reply. -/
 def SendCompatible (rename : Rename) (runtime : Runtime World)
