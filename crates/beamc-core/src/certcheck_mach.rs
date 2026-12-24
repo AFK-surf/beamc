@@ -1801,6 +1801,36 @@ pub fn is_immediate_word(ar: &Arena, x: u32) -> bool {
     }
 }
 
+/// Is `x` a constant that is a term: a small integer, a local pid or port, `[]`, or an atom whose id
+/// is a `u32`? `is_immediate_word` reads the primary tag only, so it also takes the words with that
+/// tag that are no term (`TERM_THE_NON_VALUE`, a catch).
+pub fn is_immediate_term(ar: &Arena, x: u32) -> bool {
+    use crate::abi::*;
+    match ar.get(x) {
+        Node::Imm(c) => {
+            let t = c & TAG_IMMED2_MASK;
+            c & TAG_SMALL_MASK == TAG_SMALL
+                || t == TAG_PID
+                || t == TAG_PORT
+                || c == TERM_NIL
+                || (t == TAG_ATOM && (c >> IMMED2_SHIFT) <= 0xFFFF_FFFF)
+        }
+        _ => false,
+    }
+}
+
+/// Are the first two of `args` (the operands of a term comparison) words the walk knows to be terms:
+/// a word of `st.terms`, or a constant (`is_immediate_term`)? The runtime reads a boxed operand's
+/// object, so a word that is no term (a raw constant, an entry register no contract names, a stack
+/// address, `NONE`) must not reach it (CMP-OPERANDS).
+pub fn cmp_operands_ok(ar: &Arena, st: &MState, args: &[u32]) -> bool {
+    args.len() >= 2 && is_known_term(ar, st, args[0]) && is_known_term(ar, st, args[1])
+}
+
+fn is_known_term(ar: &Arena, st: &MState, x: u32) -> bool {
+    x != NONE && (contains(&st.terms, x) || is_immediate_term(ar, x))
+}
+
 /// What the walk stops at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ev {
@@ -2017,6 +2047,9 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                         // (`holds_bitmap_base` is NONE-safe: an unresolved argument holds nothing).
                         let a = resolve_all(ar, st, args);
                         if any_holds_bitmap_base(ar, &a) {
+                            ev = Ev::Bad(CM_ALIAS);
+                        } else if !cmp_operands_ok(ar, st, &a) {
+                            // CMP-OPERANDS: both operands are terms.
                             ev = Ev::Bad(CM_ALIAS);
                         } else if !apply_writes(ar, st, &stp.writes) {
                             ev = Ev::Bad(CM_ALIAS);
@@ -2886,6 +2919,7 @@ mod tests {
         st.stack_lo = 32;
         reg_set(&mut st, 1, a);
         reg_set(&mut st, 2, b);
+        st.terms = alloc::vec![a, b];
         let mut cur = Cursor { step: 0, choice: 0 };
         let ev = next_event(&mut ar, &s, &mut st, &[], &mut cur);
         assert_eq!(ev, Ev::Gc { step: 1 });
@@ -2895,6 +2929,49 @@ mod tests {
         assert_eq!(reg_get(&mut ar, &mut st, 1), a);
         assert_ne!(mem_read(&mut ar, &st, slot, 8), a);
         assert!(!barrier_collects(crate::mach_verify::segprod::B_BIFCMP));
+    }
+
+    /// CMP-OPERANDS: the constants that are terms, by their whole tag; a word with the immediate
+    /// primary tag that is no term, a header, a pointer and a raw word are none.
+    #[test]
+    fn immediate_terms_are_read_by_their_whole_tag() {
+        use crate::abi::*;
+        let mut ar = Arena::new();
+        for c in [
+            encode_small(0).unwrap(), encode_small(-1).unwrap(), encode_small(1 << 58).unwrap(),
+            encode_atom(0), encode_atom(u32::MAX), TERM_NIL, TAG_PID, 7 << IMMED2_SHIFT | TAG_PID, TAG_PORT, 7 << IMMED2_SHIFT | TAG_PORT,
+        ] {
+            let x = ar.imm(c);
+            assert!(is_immediate_term(&ar, x), "{c:#x}");
+        }
+        for c in [
+            0, 0x1234_5678, 0x1001, 0x1002, TERM_THE_NON_VALUE, 1 << IMMED2_SHIFT | TAG_CATCH, 1 << IMMED2_SHIFT | TERM_NIL,
+            0x23, 0x2B, 0x33, 0x3B, 0x27, 0x37, 1 << 38 | TAG_ATOM,
+        ] {
+            let x = ar.imm(c);
+            assert!(!is_immediate_term(&ar, x), "{c:#x}");
+        }
+        let v = ar.val(1);
+        assert!(!is_immediate_term(&ar, v));
+    }
+
+    /// CMP-OPERANDS: each operand is a word of `st.terms` or a constant term.
+    #[test]
+    fn cmp_operands_are_known_terms() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        let (t, raw) = (ar.val(1), ar.val(2));
+        st.terms.push(t);
+        let small = ar.imm(crate::abi::encode_small(3).unwrap());
+        assert!(cmp_operands_ok(&ar, &st, &[t, small]));
+        assert!(cmp_operands_ok(&ar, &st, &[small, t, NONE]));
+        let sp = ar.intern(Node::SpEntry);
+        let junk = ar.imm(0x1234_5678);
+        for bad in [raw, sp, junk, NONE] {
+            assert!(!cmp_operands_ok(&ar, &st, &[t, bad]));
+            assert!(!cmp_operands_ok(&ar, &st, &[bad, t]));
+        }
+        assert!(!cmp_operands_ok(&ar, &st, &[t]));
     }
 
     /// WORD-ALIVE across the `B_BIFCMP` boundary: it does not collect, so a `Val` leaf no
@@ -9529,6 +9606,41 @@ mod path_check {
             let mut ar2 = Arena::new();
             let seg2 = bif_gc_seg(&mut ar2);
             assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[seg2], &c, &bif_abi()), CC_SYNC);
+        }
+
+        /// CMP-OPERANDS: a comparison call whose result nothing uses is still accepted only on
+        /// terms: a raw constant, a register no contract names, the stack pointer, the non-value
+        /// and an unresolved word are refused.
+        #[test]
+        fn bifcmp_on_a_word_that_is_no_term_is_refused() {
+            let f = bif_fn(0, 1, false);
+            let run = |pick: &dyn Fn(&mut Arena) -> u32| {
+                let mut both = Vec::new();
+                for left in [true, false] {
+                    let mut ar = Arena::new();
+                    let mut s = bif_gc_seg(&mut ar);
+                    let sp = ar.intern(Node::SpEntry);
+                    let r0 = ar.intern(in_reg(0));
+                    let w = pick(&mut ar);
+                    let (a, b) = if left { (w, r0) } else { (r0, w) };
+                    s.steps[0].next = 1;
+                    s.steps[1].next = 3;
+                    let args = alloc::vec![a, b, r0, sp];
+                    let cmp = StepKind::Barrier { op: crate::mach_verify::segprod::B_BIFCMP, imm: alloc::vec![0], args, roots: Vec::new() };
+                    s.steps.insert(1, st(cmp, Vec::new(), 2));
+                    s.ends = alloc::vec![(3, SegEnd::Return { vals: alloc::vec![r0] })];
+                    both.push(check_mach(&mut ar, &f, &any_facts(&f), &[s], &bif_cert(), &bif_abi()));
+                }
+                assert_eq!(both[0], both[1]);
+                both[0]
+            };
+            assert_eq!(run(&|ar| ar.intern(in_reg(0))), VALID);
+            assert_eq!(run(&|ar| ar.imm(crate::abi::encode_small(5).unwrap())), VALID);
+            assert_eq!(run(&|ar| ar.imm(0x1234_5678)), CM_ALIAS);
+            assert_eq!(run(&|ar| ar.imm(crate::abi::TERM_THE_NON_VALUE)), CM_ALIAS);
+            assert_eq!(run(&|ar| ar.intern(in_reg(9))), CM_ALIAS);
+            assert_eq!(run(&|ar| ar.intern(Node::SpEntry)), CM_ALIAS);
+            assert_eq!(run(&|_| NONE), CM_ALIAS);
         }
 
         /// BIFCMP-NOT-LIVE-AT-CUT: a word at the next cut's contract (`end_word_code`, and an
