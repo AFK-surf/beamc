@@ -327,6 +327,27 @@ theorem inline_row (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (st' : St
     fun m => noBuf S cal m (by rcases hq with rfl | rfl | rfl <;> nofun) nres
       (by rcases hq with rfl | rfl | rfl <;> nofun), h6, op⟩
 
+include S hg G hr hpc hs hT hb hi hte fa2 sT hk in
+/-- **`StayTgt.gc` from the collection's site**, the entry words after the step those at the homes. -/
+theorem gcTgt_of (R0 : Reads)
+    (memOpen : P.ma g k0 pi ar0 w0 st2.epoch.val = some (R.T.st k'.1).m.mem)
+    (s8 : BeamcProofs.CertCheck.WalkGcStep.Slots8 (alloc.vec.Vec.deref ro))
+    (site : SiteAt (P.X g) (P.W g) ci eC pin (P.ma g k0 pi ar0 w0) (R.T.st k.1) (R.T.st k'.1) y psT ps' ar ar2 st st2
+      cur2 sp rm ro ke (ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
+        (P.pw g k0 pi ar0 w0) y psT)) :
+    GcTgt (ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
+        (P.pw g k0 pi ar0 w0) y psT)
+      (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin (P.W g) ci (P.cm g k0 pi ar0 w0) (P.ma g k0 pi ar0 w0)
+      (R.T.st k.1) (R.T.st k'.1) y (restart ar2 st2 cur2) psT ps' := by
+  obtain ⟨eA, eP, -⟩ := S.shared g hg
+  have e2 := (gc_event_same R0 hte).2.1
+  have pre := (S.fn g hg).grow i pi ci ar0 w0 y psT lits hr.2.1 hT
+  have h := BeamcProofs.CertCheck.GcTgtWalk.gcTgt_walk CutStepGlue.gcGrows hr.2.1 hr.2.2.1 hr.2.2.2.1 hT hpc hs hb hi
+    hte fa2 sT.at_ hk pre (G.chk ci hs) s8 (by rw [← e2]; exact memOpen) site
+  have e : homeCsr P.arch P.prog (R.T.st k'.1) = homeCsr (P.X g).arch (P.X g).prog (R.T.st k'.1) := by rw [eA, eP]
+  rw [e]
+  exact h
+
 include S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk in
 /-- **`StayTgt.gc` at an inline collection point**: the entry words after the step are those at the homes. `mf`: the
 certificate's function is the program's. -/
@@ -348,8 +369,6 @@ theorem gcTgt_inline (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) 
   have nb' : ¬ (P.tbl.row cal).TouchesBuf (P.X g).mabi (movePc (R.T.st k.1) cl.pos.val).m := by
     rw [F.mabi]
     exact nb _
-  have e2 := (gc_event_same R0 hte).2.1
-  have pre := F.grow i pi ci ar0 w0 y psT lits hr.2.1 hT
   have site : SiteAt (P.X g) (P.W g) ci eC pin (P.ma g k0 pi ar0 w0) (R.T.st k.1) (R.T.st k'.1) y psT ps' ar ar2 st st2
       cur2 sp rm ro ke (ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
         (P.pw g k0 pi ar0 w0) y psT) := by
@@ -362,11 +381,7 @@ theorem gcTgt_inline (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) 
     rcases op with ⟨sym, q, ho, hs', -⟩ | ⟨n, ho, -⟩
     · exact (H.callRt ho hs').2.2.2.2.2.1
     · exact (H.grow ho).2.2.2.2.1
-  have h := BeamcProofs.CertCheck.GcTgtWalk.gcTgt_walk CutStepGlue.gcGrows hr.2.1 hr.2.2.1 hr.2.2.2.1 hT hpc hs hb hi
-    hte fa2 sT.at_ hk pre (G.chk ci hs) s8 (by rw [← e2]; exact H.memOpen) site
-  have e : homeCsr P.arch P.prog (R.T.st k'.1) = homeCsr (P.X g).arch (P.X g).prog (R.T.st k'.1) := by rw [eA, eP]
-  rw [e]
-  exact h
+  exact gcTgt_of S hg G hr hpc hs hT hb hi hte fa2 sT hk R0 H.memOpen s8 site
 
 include S r hg hop hs hb sT x86 hk in
 /-- **`StayTgt.pc` and `.ctxAddr` at an inline collection point.** -/
@@ -409,8 +424,53 @@ end Run
 section Entry
 variable {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
 
-/-- **`EntryCsr` across an inline collection point** (`ExitFacts.runs`): the entry words are those at the homes, before
-the step the walk's (`homes`) and after it the run's own. `here`: the run's frames at the call's op. -/
+/-- **`EntryCsr` across a collection's row**: the entry words are those at the homes, before the row the walk's
+(`homes`) and after it the run's own. `here`: the run's frames at the call's op; `top`: the pending caller is kept up to
+there. -/
+theorem entry_row_at (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
+    {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) {t t' : MachEv.State World}
+    (here : RunHere P dep t) {tr : Trace} {cal : MachEv.Callee}
+    (hcal : P.tbl.calleeAt P.prog t.func t.m.pc = some cal) (next : (P.tbl.row cal).resumes = .next)
+    (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row cal) t tr t')
+    {eC : Nat → BitVec 64} (homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog t r = eC r)
+    (reg : (P.tbl.row cal).collects = false → ∀ r ∈ Arch.x86.csrs, RegHome Arch.x86 P.prog t r)
+    {ks : List (Kont World)} (top : ∀ kt ∈ ks.head?, SiteOk P.arch abiReal P.prog kt.call ∧
+      Kept P.arch abiReal P.prog kt.call t) (ent : EntryCsr P abiReal eC ks t) :
+    EntryCsr P abiReal (homeCsr P.arch P.prog t') ks t' := by
+  have fc := S.ret.fc
+  cases hc : (P.tbl.row cal).collects
+  · rw [x86] at sat homes
+    refine entryCsr_congr (fun r hr => ?_) ?_ ent
+    · rw [x86] at hr ⊢
+      rw [homeCsr_nc sat hc next hr (reg hc r hr)]
+      exact homes r hr
+    · rw [x86]
+      exact sat.viewLe_of_nc hc fun _ => here.extra
+  · cases ks with
+    | nil => trivial
+    | cons kt ks =>
+      obtain ⟨h1, h2⟩ := ent
+      obtain ⟨site, top'⟩ := top kt rfl
+      refine And.intro ?_ h2
+      rw [x86] at sat homes fc h1 site top' ⊢
+      exact entry_row cs.run cs.probe (tblFacts_of S) fc here.frames here.probe here.heap.sep here.extra hcal next hc
+        sat site top' h1 homes
+
+/-- The pending caller nearest the top is kept. -/
+theorem top_of_stack {ks : List (Kont World)} {σs : State World} {t0 : MachEv.State World}
+    (stack : CalleeRun.StackK P abiReal R row (SiteOk P.arch abiReal P.prog) (AtCall P.arch P.prog) ks σs t0) :
+    ∀ kt ∈ ks.head?, SiteOk P.arch abiReal P.prog kt.call ∧ Kept P.arch abiReal P.prog kt.call t0 := by
+  intro kt hkt
+  cases ks with
+  | nil => cases hkt
+  | cons k1 ks =>
+    cases hkt
+    have kc : CalleeRun.KeptChain P.arch abiReal P.prog (SiteOk P.arch abiReal P.prog) (AtCall P.arch P.prog)
+      (k1.call :: ks.map Kont.call) t0 := stack.2
+    cases kc with
+    | cons top site _ _ => exact ⟨site, top⟩
+
+/-- **`EntryCsr` across an inline collection point** (`ExitFacts.runs`), its op reached from `t0` by a move of the pc. -/
 theorem entry_inline (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
     {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) {t0 t t' : MachEv.State World}
     {q : Nat} (ht : t = movePc t0 q) (here : RunHere P dep t) {tr : Trace} {cal : MachEv.Callee}
@@ -421,34 +481,14 @@ theorem entry_inline (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86)
     {ks : List (Kont World)} {σs : State World} (stack : CalleeRun.StackK P abiReal R row
       (SiteOk P.arch abiReal P.prog) (AtCall P.arch P.prog) ks σs t0) (ent : EntryCsr P abiReal eC ks t0) :
     EntryCsr P abiReal (homeCsr P.arch P.prog t') ks t' := by
-  have ent' : EntryCsr P abiReal eC ks t := by
-    refine entryCsr_congr (fun _ _ => rfl) ?_ ent
+  refine entry_row_at S x86 cs here hcal next sat homes reg (fun kt hkt => ?_) ?_
+  · obtain ⟨site, top⟩ := top_of_stack stack kt hkt
+    refine ⟨site, ?_⟩
+    rw [ht]
+    exact AheadStay.kept_move top
+  · refine entryCsr_congr (fun _ _ => rfl) ?_ ent
     rw [ht]
     exact BeamcProofs.CertCheck.CutWalk.viewLe_refl _
-  have fc := S.ret.fc
-  cases hc : (P.tbl.row cal).collects
-  · rw [x86] at sat homes
-    refine entryCsr_congr (fun r hr => ?_) ?_ ent'
-    · rw [x86] at hr ⊢
-      rw [homeCsr_nc sat hc next hr (reg hc r hr)]
-      exact homes r hr
-    · rw [x86]
-      exact sat.viewLe_of_nc hc fun _ => here.extra
-  · cases ks with
-    | nil => trivial
-    | cons kt ks =>
-      obtain ⟨h1, h2⟩ := ent'
-      refine And.intro ?_ h2
-      have kc : CalleeRun.KeptChain P.arch abiReal P.prog (SiteOk P.arch abiReal P.prog) (AtCall P.arch P.prog)
-        (kt.call :: ks.map Kont.call) t0 := stack.2
-      cases kc with
-      | cons top site _ _ =>
-        have top' : Kept P.arch abiReal P.prog kt.call t := by
-          rw [ht]
-          exact AheadStay.kept_move top
-        rw [x86] at sat homes fc h1 site top' ⊢
-        exact entry_row cs.run cs.probe (tblFacts_of S) fc here.frames here.probe here.heap.sep here.extra hcal next hc
-          sat site top' h1 homes
 
 end Entry
 

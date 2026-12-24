@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.AliveOpen
+import BeamcProofs.CertCheck.ClobEff
 import BeamcProofs.CertCheck.GcTgtWalk
 import BeamcProofs.CertCheck.SegprodGcSiteDispatch
 import BeamcProofs.RouteB.Checker.AheadStay
@@ -34,7 +35,7 @@ open BeamcProofs.CertCheck.CutFrame (heapView_literal)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.EvalStable (MachTree)
 open BeamcProofs.CertCheck.FactDefs (FactsKept NodeFacts)
-open BeamcProofs.CertCheck.GcMachProd (GcSite)
+open BeamcProofs.CertCheck.GcMachProd (GcLive GcSite)
 open BeamcProofs.CertCheck.GcTgtWalk (gcOut_mid gcRoots_ok gcRoots_tree)
 open BeamcProofs.CertCheck.HeapZoneOf (TermLane)
 open BeamcProofs.CertCheck.RegFile (Sorted)
@@ -278,7 +279,7 @@ theorem GcAt.base {R : Reads} {lits : certcheck_word.Lits} {saved : Slice opt_ve
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} (nf : NodeFacts y.1 y.2.1 vn) :
     Facts ar1 ∧ Facts ar3 ∧ Sorted st.regs.val ∧ HomesTab X.abi.csr_slots.val (ar1, st1) ∧
       (∀ e ∈ st1.tags.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
-        ∀ v, vn e.1.val = some (.Term, v) → BeamcProofs.CertCheck.FactDefs.ptag v = e.2.val) ∧
+        ∀ v, vn e.1.val = some (.Term, v) → BeamcProofs.CertCheck.HeapZoneOf.ptag v = e.2.val) ∧
       (∀ e ∈ st1.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
         ∀ v, vn e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1) ∧
       ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ (alloc.vec.Vec.deref ro).val →
@@ -421,7 +422,8 @@ theorem GcAt.grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
     {n : U32} (hop : cl.op = .GrowStack n) :
     ((∃ ws, cl.r = .Ok (.Step (.Gc sp ro ke rm) ws)) ∧ LastOf cl y.2.2.1.step.val) ∧ sp = opt_verify.seg.NONE ∧
       rm = 0#u32 ∧ cl.sp.val = 0 ∧ Slots8 (alloc.vec.Vec.deref ro) ∧
-      (alloc.vec.Vec.deref ro).val = BeamcProofs.CertCheck.SegprodGcInline.argLocs cl.pA ∧ cl.pA.ri = cl.pB.ri := by
+      (alloc.vec.Vec.deref ro).val = BeamcProofs.CertCheck.SegprodGcInline.argLocs cl.pA ∧ cl.pA.ri = cl.pB.ri ∧
+      ke.val = [] := by
   have hd := handed H.step H.inv H.noErr H.kind (.inr ⟨n, hop⟩)
   obtain ⟨⟨ws, hr⟩, last⟩ := id hd
   have e := cl.eq
@@ -442,7 +444,7 @@ theorem GcAt.grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
     (by rwa [BeamcProofs.Ssa.deref_val] at hm), by
       rw [BeamcProofs.Ssa.deref_val]
       exact (BeamcProofs.CertCheck.SegprodGcInline.gc_roots_args hg h0).1,
-    (BeamcProofs.CertCheck.SegprodBifCmp.push_rt_clobbers_extB hpc).ext.rest.ri⟩
+    (BeamcProofs.CertCheck.SegprodBifCmp.push_rt_clobbers_extB hpc).ext.rest.ri, by rw [g3]; rfl⟩
 
 /-- **The CSRs' homes at a collection inside the frame** (`fr`: the call's offset is not 0, or there is no frame), at
 any op; `at'` is `GcAt.sp_at`. -/
@@ -604,7 +606,7 @@ theorem site_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
     (nb : ¬ row.TouchesBuf X.mabi (movePc σt cl.pos.val).m) (eC : Nat → BitVec 64)
     (nf : ∀ vn npin, Vo vn npin → NodeFacts y.1 y.2.1 vn) :
     SiteAt X W ci eC pin ma σt σt' y psT ps' ar ar2 st st2 cur2 sp rm ro ke Vo := by
-  obtain ⟨⟨⟨ws, hr⟩, last⟩, rfl, rfl, -, s8, hroots, eri⟩ := H.grow hop
+  obtain ⟨⟨⟨ws, hr⟩, last⟩, rfl, rfl, -, s8, hroots, eri, hke⟩ := H.grow hop
   have hargs : ∀ r ∈ cl.pA.ri.args.val, r.val ∈ row.regsKept := by
     intro r hm
     rw [eri] at hm
@@ -646,7 +648,7 @@ theorem site_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
     intro r h
     rcases BeamcProofs.CertCheck.SegprodGcStubMach.with_csrs_mem hsv _
       (by simpa [alloc.vec.Vec.deref] using BeamcProofs.CertCheck.SegprodGcInline.loc_in_reg h) with h | ⟨r', e, h⟩
-    · simp [alloc.vec.Vec.deref] at h
+    · simp [alloc.vec.Vec.deref, hke] at h
     · cases e
       exact .inl h
   have hm := H.homes_grow hop (Zn := Zn) fa1 tab eC npin

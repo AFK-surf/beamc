@@ -30,7 +30,7 @@ open BeamcProofs.CertCheck.Coh (Coh)
 open BeamcProofs.CertCheck.CsrSiteMach (CsrSite HomesAt SavedOk csrSite_homeCsr)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.FactDefs (NodeFacts)
-open BeamcProofs.CertCheck.GcMachProd (GcSite)
+open BeamcProofs.CertCheck.GcMachProd (GcLive GcSite)
 open BeamcProofs.CertCheck.GcTgtWalk (gcOut_mid)
 open BeamcProofs.CertCheck.HeapZoneOf (TermLane)
 open BeamcProofs.CertCheck.LiveWalk (Cov)

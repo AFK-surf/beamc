@@ -48,9 +48,12 @@ open BeamcProofs.RouteB.Checker.Walk (WState Iter)
 open BeamcProofs.RouteB.Checker.WholeStep
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.SsaSym (Sigs)
+open BeamcProofs.SsaSym.W (Reads)
 open BeamcProofs.Top (InLen)
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
+
+private def reads0 : Reads := ⟨fun _ => 0, fun _ => 0, none, none, none⟩
 
 /-! ## The runtime calls with no failure value -/
 
@@ -121,7 +124,8 @@ theorem call_exc_dull {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
   · have hs := d.2.2.2 _ _ rfl
     unfold mach_verify.segprod.call_exc_value at h
     rw [index_of hat] at h
-    rcases id hs with rfl | rfl | rfl <;> exact quiet_exc hs h
+    simp only [bind_ok] at h
+    rcases id hs with rfl | rfl | rfl <;> exact quiet_exc (p := p) (mf := mf) (q := q) (k := k) hs h
 
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi}
 
