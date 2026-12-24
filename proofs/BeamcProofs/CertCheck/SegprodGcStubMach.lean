@@ -1975,7 +1975,7 @@ theorem e2_gcStubProd {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime
           rw [hsp0]; exact h hE
         obtain ⟨k, hk⟩ := held e he hcsr ((hm.reg _ hcsr).mpr h')
         obtain ⟨w, hw, -, -, -, hc'⟩ := hst _ .refl
-        rw [hk] at hw; cases hw; simp [BeamcProofs.CertCheck.Collect.isCsr] at hc'
+        rw [hk.2] at hw; cases hw; simp [BeamcProofs.CertCheck.Collect.isCsr] at hc'
   · -- csr: the homes are `{s with m := m0}`'s, and so `{s' with m := mF}`'s
     have hS := csrSite_homeCsr (s := { s with m := m0 }) (s' := { s' with m := mF })
       (saved := alloc.vec.Vec.deref (alloc.vec.Vec.new opt_verify.seg.Loc)) (st' := st') hm hfn (hspF.trans (hspS.trans hsp0.symm))

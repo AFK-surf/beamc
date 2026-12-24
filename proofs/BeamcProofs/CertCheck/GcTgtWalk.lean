@@ -39,6 +39,7 @@ open BeamcProofs.CertCheck.Walk (Facts)
 open BeamcProofs.CertCheck.WalkGcStep (HeapPrem Slots8)
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.RouteB.Checker.Walk (WState Iter)
+open BeamcProofs.RouteB.Checker.WalkStateAt (iter_grow good_of_event)
 open BeamcProofs.SsaSym (Env EnvTyped TypedOps denote laneOf opSig)
 open BeamcProofs.SsaSym.Ext (absArena absNode)
 open BeamcProofs.SsaSym.W

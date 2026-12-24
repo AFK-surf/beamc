@@ -50,11 +50,10 @@ def NoHandlers (σs : State World) : Prop :=
   σs.frame.handlers = [] ∧ ∀ c ∈ σs.stack, c.callHandler = none ∧ c.frame.handlers = []
 
 /-- It reads the frame's handlers and the stack only. -/
-theorem NoHandlers.keep {s s' : State World} (h : NoHandlers s) (hh : s'.frame.handlers = s.frame.handlers)
-    (hs : s'.stack = s.stack) : NoHandlers s' := by
-  unfold NoHandlers at h ⊢
-  rw [hh, hs]
-  exact h
+theorem NoHandlers.keep {s s' : State World} (h : NoHandlers s)
+    (hh : s.frame.handlers = [] → s'.frame.handlers = []) (hs : s'.stack = s.stack) :
+    NoHandlers s' :=
+  ⟨hh h.1, by rw [hs]; exact h.2⟩
 
 theorem unwind_noHandler {process : Process World} {exc : Exception} :
     ∀ (stack : List Continuation) (frame : Frame), frame.handlers = [] →

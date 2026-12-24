@@ -34,6 +34,7 @@ namespace BeamcProofs.RouteB.Checker.CalleeRun
 
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
+open BeamcProofs.Sim.MachEv (InStack)
 open BeamcProofs.RouteB.Checker.CallContract
 open BeamcProofs.RouteB.Checker.Callee
 open BeamcProofs.RouteB.Checker.CutWhole

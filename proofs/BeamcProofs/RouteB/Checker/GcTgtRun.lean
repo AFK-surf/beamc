@@ -373,34 +373,30 @@ variable {X : CutCtx World} {W : SegCalls} {ci : Usize} {pin : EntryPin} {ma : N
     Option FullVal → World → Prop} {row : MachEv.AbiRow} {tr : Trace}
   {Vo : (Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)) → (Nat → Option (BitVec 64)) → Prop}
 
-set_option maxHeartbeats 1000000 in
-/-- **The site of an inline `CallRt Yield | GcAlloc`**, from its row at the call's op. -/
-theorem site_callRt (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st st2 cur cur2 k a cl sp rm ro ke)
-    {sym : beamc_core.mach.RtSym} {q : U32} (hop : cl.op = .CallRt sym q) (hs : GcSym sym)
-    (mfIn : BeamcProofs.Sim.F0.CertBridge.MfIn Arch.x86.csrs X.prog X.func W.mf)
-    (sat : MachEv.RowSat X.arch X.mabi X.prog runtime signals row (movePc σt cl.pos.val) tr σt')
-    (hc : row.collects = true) (hres : row.resumes = .next) (hws : row.writtenSlots (movePc σt cl.pos.val).m = [])
-    (nb : ¬ row.TouchesBuf X.mabi (movePc σt cl.pos.val).m) (eC : Nat → BitVec 64)
-    (nf : ∀ vn npin, Vo vn npin → NodeFacts y.1 y.2.1 vn) :
-    SiteAt X W ci eC pin ma σt σt' y psT ps' ar ar2 st st2 cur2 sp rm ro ke Vo := by
+/-- **An inline `CallRt Yield | GcAlloc` at its collection step**: its safepoint row is the step's, inside the frame,
+and the roots are the row's. -/
+theorem GcAt.callRt
+    (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st st2 cur cur2 k a cl sp rm ro ke)
+    {sym : beamc_core.mach.RtSym} {q : U32} (hop : cl.op = .CallRt sym q) (hs : GcSym sym) :
+    ((∃ ws, cl.r = .Ok (.Step (.Gc sp ro ke rm) ws)) ∧ LastOf cl y.2.2.1.step.val) ∧ sp = q ∧ rm = 0#u32 ∧
+      sp ≠ opt_verify.seg.NONE ∧ (cl.sp.val ≠ 0 ∨ W.mf.frame_size = 0#u32) ∧ Slots8 (alloc.vec.Vec.deref ro) ∧
+      ∃ hl : sp.val < W.mf.safepoints.val.length, ∀ l ∈ (alloc.vec.Vec.deref ro).val,
+        BeamcProofs.CertCheck.SegprodGcInline.RootOf cl.sp (W.mf.safepoints.val[sp.val]).roots.val cl.arA l := by
   have nr : sym ≠ .Raise := by
     rintro rfl
     exact hs
-  obtain ⟨⟨ws, hr⟩, last⟩ := handed H.step H.inv H.noErr H.kind (.inl ⟨sym, q, hop, nr⟩)
+  have hd := handed H.step H.inv H.noErr H.kind (.inl ⟨sym, q, hop, nr⟩)
+  obtain ⟨⟨ws, hr⟩, last⟩ := id hd
   have e := cl.eq
   rw [hr, hop] at e
   have nn : q ≠ opt_verify.seg.NONE := callRt_row hs e
   obtain ⟨-, roots1, -, -, hg, hkG, -⟩ := BeamcProofs.CertCheck.SegprodGcInline.one_op_callRtGc hs e
   obtain ⟨roots2, hkE, -, -, -, -, hrow, href⟩ := BeamcProofs.CertCheck.SegprodGcInline.e2_gcCallRt hs e
-  obtain ⟨-, -, -, -, -, -, site⟩ :=
-    BeamcProofs.CertCheck.SegprodGcSiteDispatch.segSound_gc_callRt (W := World) cl hr hop hs rfl
   injection hkG with g1 g2 g3 g4
   injection hkE with _ g5 _ _
   subst q
   subst roots1
   subst roots2
-  subst ke
-  subst rm
   have noNone := H.noNone
   have refused : ¬ (ro.val = [.Reg opt_verify.seg.NONE]) := by
     intro h
@@ -413,26 +409,115 @@ theorem site_callRt (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 
     by_contra hl
     exact refused (href (.inr ⟨nn, by omega⟩)).1
   have hall := hrow hl nn hf
+  refine ⟨hd, rfl, g4, nn, ?_, fun ad w hm => BeamcProofs.CertCheck.SegprodSound.gc_roots_slots8 hg ad w
+    (by rwa [BeamcProofs.Ssa.deref_val] at hm), hl, by rw [BeamcProofs.Ssa.deref_val]; exact hall⟩
+  unfold BeamcProofs.CertCheck.SegprodGcInline.Framed at hf
+  rw [if_neg nn] at hf
+  exact hf.imp_left fun h h0 => h (IScalar.eq_of_val_eq (by simpa using h0))
+
+/-- **An inline `GrowStack` at its collection step**: before the frame is entered, with no row; its roots are the
+argument registers. -/
+theorem GcAt.grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st st2 cur cur2 k a cl sp rm ro ke)
+    {n : U32} (hop : cl.op = .GrowStack n) :
+    ((∃ ws, cl.r = .Ok (.Step (.Gc sp ro ke rm) ws)) ∧ LastOf cl y.2.2.1.step.val) ∧ sp = opt_verify.seg.NONE ∧
+      rm = 0#u32 ∧ cl.sp.val = 0 ∧ Slots8 (alloc.vec.Vec.deref ro) ∧
+      (alloc.vec.Vec.deref ro).val = BeamcProofs.CertCheck.SegprodGcInline.argLocs cl.pA ∧ cl.pA.ri = cl.pB.ri := by
+  have hd := handed H.step H.inv H.noErr H.kind (.inr ⟨n, hop⟩)
+  obtain ⟨⟨ws, hr⟩, last⟩ := id hd
+  have e := cl.eq
+  rw [hr, hop] at e
+  obtain ⟨_, roots1, -, hpc, hg, hkG, -⟩ := BeamcProofs.CertCheck.SegprodGcInline.one_op_growStack e
+  injection hkG with g1 g2 g3 g4
+  subst roots1
+  have noNone := H.noNone
+  have h0 : cl.sp = 0#i64 := by
+    by_contra h0
+    have h := (BeamcProofs.CertCheck.SegprodGcInline.gc_roots_refused hg (.inl (by
+      unfold BeamcProofs.CertCheck.SegprodGcInline.Framed
+      rw [if_pos rfl]
+      exact h0))).1
+    rw [h] at noNone
+    exact noNone (List.mem_singleton_self _)
+  exact ⟨hd, g1, g4, by rw [h0]; rfl, fun ad w hm => BeamcProofs.CertCheck.SegprodSound.gc_roots_slots8 hg ad w
+    (by rwa [BeamcProofs.Ssa.deref_val] at hm), by
+      rw [BeamcProofs.Ssa.deref_val]
+      exact (BeamcProofs.CertCheck.SegprodGcInline.gc_roots_args hg h0).1,
+    (BeamcProofs.CertCheck.SegprodBifCmp.push_rt_clobbers_extB hpc).ext.rest.ri⟩
+
+/-- **The CSRs' homes at an inline `CallRt Yield | GcAlloc`**, inside the frame, for any state whose table is the
+function's. -/
+theorem GcAt.homes_callRt
+    (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st st2 cur cur2 k a cl sp rm ro ke)
+    {sym : beamc_core.mach.RtSym} {q : U32} (hop : cl.op = .CallRt sym q) (hs : GcSym sym)
+    {Zn : BeamcProofs.CertCheck.Region.Zones} {ar1 : Arena} {st1 : certcheck_mach.MState}
+    (fa : Facts ar1) (tab : HomesTab X.abi.csr_slots.val (ar1, st1)) (eC : Nat → BitVec 64)
+    (npin : Nat → Option (BitVec 64)) :
+    HomesAt Arch.x86 X.prog (movePc σt cl.pos.val) true Zn ar1 st1 (CutEnvV X eC pin ma Zn npin y psT) := by
+  obtain ⟨⟨⟨ws, hr⟩, -⟩, -, -, -, h0, -⟩ := H.callRt hop hs
+  obtain ⟨hfn, hsp, hen, -⟩ := H.sp_at (fun t => by have h := t.1; rw [hr] at h; cases h)
+    (fun _ _ h => by cases hop.symm.trans h) (by rw [hop]; exact id)
+  have hfn' : (movePc σt cl.pos.val).func = X.func := hfn
+  -- the frame is up, or there is none
+  have fr : pin.sp = σt.m.regs Arch.x86.spReg + BitVec.ofNat 64 (X.prog.frameSize X.func) ∧
+      (X.prog.saved Arch.x86 X.func ≠ [] → σt.entered = true) := by
+    rcases hen with h | ⟨hd, he⟩
+    · have hz := h0.resolve_left (not_not.mpr h)
+      refine ⟨?_, fun hne => absurd (H.noSave hz) hne⟩
+      rw [H.frame, hz]
+      exact entry_sp (n := (0#u32 : U32).val) hsp (by rw [h]; simp)
+    · refine ⟨?_, fun _ => he⟩
+      rw [H.frame]
+      exact entry_sp hsp hd
+  refine homesAt_of_tab tab (by rw [hfn']; exact H.slots) (by rw [hfn']; exact H.fit) fa.1 fa.2.2.1 fa.2.2.2.1
+    (fun h => fr.2 (by rw [← hfn']; exact h)) fun E _ _ _ hP _ => ?_
+  have e : E.spEntry = pin.sp := hP.1.1.2.1
+  rw [e, hfn']
+  exact fr.1
+
+/-- **The CSRs' homes at an inline `GrowStack`**, before the frame is entered. -/
+theorem GcAt.homes_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st st2 cur cur2 k a cl sp rm ro ke)
+    {n : U32} (hop : cl.op = .GrowStack n)
+    {Zn : BeamcProofs.CertCheck.Region.Zones} {ar1 : Arena} {st1 : certcheck_mach.MState}
+    (fa : Facts ar1) (tab : HomesTab X.abi.csr_slots.val (ar1, st1)) (eC : Nat → BitVec 64)
+    (npin : Nat → Option (BitVec 64)) :
+    HomesAt Arch.x86 X.prog (movePc σt cl.pos.val) false Zn ar1 st1 (CutEnvV X eC pin ma Zn npin y psT) := by
+  obtain ⟨⟨⟨ws, hr⟩, -⟩, -, -, h0, -⟩ := H.grow hop
+  obtain ⟨hfn, -, -, hun⟩ := H.sp_at (fun t => by have h := t.1; rw [hr] at h; cases h)
+    (fun _ _ h => by cases hop.symm.trans h) (by rw [hop]; exact id)
+  have hfn' : (movePc σt cl.pos.val).func = X.func := hfn
+  by_cases hs0 : X.prog.saved Arch.x86 X.func = []
+  · refine homesAt_nosave false (by rw [hfn']; exact hs0) (List.eq_nil_of_length_eq_zero ?_)
+    have h1 := congrArg List.length H.slots
+    rw [List.length_map, BeamcProofs.RouteB.E2.CsrSlots.slotsSpec_length] at h1
+    have h2 : (MachEv.savedCsrs Arch.x86.csrs (X.prog.savedCsrMask X.func)).length = 0 := congrArg List.length hs0
+    exact tab.1.trans (h1.trans h2)
+  · have ent : σt.entered = false := (hun h0).resolve_right hs0
+    refine homesAt_of_tab tab (by rw [hfn']; exact H.slots) (by rw [hfn']; exact H.fit) fa.1 fa.2.2.1 fa.2.2.2.1
+      (fun _ => ent) fun _ _ _ _ _ he => ?_
+    have he' : σt.entered = true := he
+    rw [ent] at he'
+    cases he'
+
+set_option maxHeartbeats 1000000 in
+/-- **The site of an inline `CallRt Yield | GcAlloc`**, from its row at the call's op. -/
+theorem site_callRt (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st st2 cur cur2 k a cl sp rm ro ke)
+    {sym : beamc_core.mach.RtSym} {q : U32} (hop : cl.op = .CallRt sym q) (hs : GcSym sym)
+    (mfIn : BeamcProofs.Sim.F0.CertBridge.MfIn Arch.x86.csrs X.prog X.func W.mf)
+    (sat : MachEv.RowSat X.arch X.mabi X.prog runtime signals row (movePc σt cl.pos.val) tr σt')
+    (hc : row.collects = true) (hres : row.resumes = .next) (hws : row.writtenSlots (movePc σt cl.pos.val).m = [])
+    (nb : ¬ row.TouchesBuf X.mabi (movePc σt cl.pos.val).m) (eC : Nat → BitVec 64)
+    (nf : ∀ vn npin, Vo vn npin → NodeFacts y.1 y.2.1 vn) :
+    SiteAt X W ci eC pin ma σt σt' y psT ps' ar ar2 st st2 cur2 sp rm ro ke Vo := by
+  obtain ⟨⟨⟨ws, hr⟩, last⟩, rfl, rfl, nn, -, s8, hl, hall⟩ := H.callRt hop hs
+  obtain ⟨-, -, -, -, -, -, site⟩ :=
+    BeamcProofs.CertCheck.SegprodGcSiteDispatch.segSound_gc_callRt (W := World) cl hr hop hs rfl
+  have noNone := H.noNone
   have ek : (sp != ssa_sym.sym.NONE) = true := by
     rw [none_eq]
     exact bne_iff_ne.mpr nn
-  have s8 : Slots8 (alloc.vec.Vec.deref ro) := fun ad w hm =>
-    BeamcProofs.CertCheck.SegprodSound.gc_roots_slots8 hg ad w (by rwa [BeamcProofs.Ssa.deref_val] at hm)
   -- the machine at the call
-  obtain ⟨hfn, hsp, hen, -⟩ := H.sp_at (fun t => by have h := t.1; rw [hr] at h; cases h)
+  obtain ⟨hfn, hsp, -, -⟩ := H.sp_at (fun t => by have h := t.1; rw [hr] at h; cases h)
     (fun _ _ h => by cases hop.symm.trans h) (by rw [hop]; exact id)
-  have fr : X.prog.saved Arch.x86 X.func ≠ [] →
-      σt.entered = true ∧ pin.sp = σt.m.regs Arch.x86.spReg + BitVec.ofNat 64 (X.prog.frameSize X.func) := by
-    intro hsv
-    have h0 : cl.sp.val ≠ 0 := by
-      intro h0
-      unfold BeamcProofs.CertCheck.SegprodGcInline.Framed at hf
-      rw [if_neg nn] at hf
-      rcases hf with h | h
-      · exact h (IScalar.eq_of_val_eq (by simpa using h0))
-      · exact hsv (H.noSave h)
-    obtain ⟨hd, he⟩ := hen.resolve_left h0
-    exact ⟨he, by rw [H.frame]; exact entry_sp hsp hd⟩
   obtain ⟨sn, sn'⟩ := H.seen_eq (.inl ⟨by rw [hop]; exact hs, _, _, hr⟩) last
   obtain ⟨gA, noA⟩ := H.grows
   have hat := cl.atOp
@@ -465,42 +550,20 @@ theorem site_callRt (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 
     have e : E.spEntry = pin.sp := hP.1.1.2.1
     rw [e]
     exact hsp
-  have hall' : ∀ l ∈ (alloc.vec.Vec.deref ro).val, BeamcProofs.CertCheck.SegprodGcInline.RootOf cl.sp
-      (W.mf.safepoints.val[sp.val]).roots.val cl.arA l := by
-    rw [BeamcProofs.Ssa.deref_val]
-    exact hall
   have noNone' : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ (alloc.vec.Vec.deref ro).val := by
     rw [BeamcProofs.Ssa.deref_val]
     exact noNone
-  have hm : HomesAt Arch.x86 X.prog (movePc σt cl.pos.val) true Zn ar1 st1 (CutEnvV X eC pin ma Zn npin y psT) := by
-    have hfn' : (movePc σt cl.pos.val).func = X.func := hfn
-    refine homesAt_of_tab tab (by rw [hfn']; exact H.slots) (by rw [hfn']; exact H.fit) fa1.1 fa1.2.2.1
-      fa1.2.2.2.1 (fun h => (fr (by rw [← hfn']; exact h)).1) fun E _ _ _ hP he => ?_
-    have e : E.spEntry = pin.sp := hP.1.1.2.1
-    rw [e, hfn']
-    by_cases hsv : X.prog.saved Arch.x86 X.func = []
-    · -- a function that saves nothing: the frame is still the machine's
-      have h0 : cl.sp.val ≠ 0 ∨ W.mf.frame_size = 0#u32 := by
-        unfold BeamcProofs.CertCheck.SegprodGcInline.Framed at hf
-        rw [if_neg nn] at hf
-        exact hf.imp_left fun h h0 => h (IScalar.eq_of_val_eq (by simpa using h0))
-      rcases hen with h | ⟨hd, -⟩
-      · have hz0 := h0.resolve_left (not_not.mpr h)
-        rw [H.frame, hz0]
-        exact entry_sp (n := (0#u32 : U32).val) hsp (by rw [h]; simp)
-      · rw [H.frame]
-        exact entry_sp hsp hd
-    · exact (fr hsv).2
+  have hm := H.homes_callRt hop hs (Zn := Zn) fa1 tab eC npin
   refine site sat hc hres hws xg mf' rfl nn noNone hsv fa1.1 (gA.trans p01) noA pinSp ?_ hm
     (BeamcProofs.CertCheck.CsrHomesOk.csrHomesHeld_applyGc
       (by have h := (applyGc_at H.iter H.step.at_ H.kind).1; rw [ek] at h; exact h) out srt)
     (H.opens out (nf vn npin vo) ub s8 fun q x h => (zone q x h).2) zst zct
   exact BeamcProofs.CertCheck.HeapZoneOf.heapZone_collect (R' := Reads.ofState σt'.m) sat hc hres hws xg out s8 tree
     fa3.2.2.1 fa3.2.2.2.1 fa3.1 tl
-    (fun r h => ⟨_, BeamcProofs.CertCheck.SegprodGcInline.rootOf_reg_loc_in mf' hat nn hl hall' noNone' r h, rfl,
+    (fun r h => ⟨_, BeamcProofs.CertCheck.SegprodGcInline.rootOf_reg_loc_in mf' hat nn hl hall noNone' r h, rfl,
       rfl⟩)
     (fun E ρ φ coh hP ad w hm => ⟨_, BeamcProofs.CertCheck.SegprodGcInline.rootOf_slot_evalC mf' hat nn hl
-      (hall' _ hm) fa1.1 (gA.trans p01) noA fa1.2.2.2.1 coh.pv (Reads.ofState (movePc σt cl.pos.val).m)
+      (hall _ hm) fa1.1 (gA.trans p01) noA fa1.2.2.2.1 coh.pv (Reads.ofState (movePc σt cl.pos.val).m)
       (pinSp E ρ φ coh hP), rfl, rfl⟩)
     zone tagV sizeV
 
@@ -514,30 +577,10 @@ theorem site_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
     (nb : ¬ row.TouchesBuf X.mabi (movePc σt cl.pos.val).m) (eC : Nat → BitVec 64)
     (nf : ∀ vn npin, Vo vn npin → NodeFacts y.1 y.2.1 vn) :
     SiteAt X W ci eC pin ma σt σt' y psT ps' ar ar2 st st2 cur2 sp rm ro ke Vo := by
-  obtain ⟨⟨ws, hr⟩, last⟩ := handed H.step H.inv H.noErr H.kind (.inr ⟨n, hop⟩)
-  have e := cl.eq
-  rw [hr, hop] at e
-  obtain ⟨_, roots1, -, hpc, hg, hkG, -⟩ := BeamcProofs.CertCheck.SegprodGcInline.one_op_growStack e
-  injection hkG with g1 g2 g3 g4
-  subst sp
-  subst roots1
-  subst ke
-  subst rm
-  have noNone := H.noNone
-  have h0 : cl.sp = 0#i64 := by
-    by_contra h0
-    have h := (BeamcProofs.CertCheck.SegprodGcInline.gc_roots_refused hg (.inl (by
-      unfold BeamcProofs.CertCheck.SegprodGcInline.Framed
-      rw [if_pos rfl]
-      exact h0))).1
-    rw [h] at noNone
-    exact noNone (List.mem_singleton_self _)
-  have hroots : (alloc.vec.Vec.deref ro).val = BeamcProofs.CertCheck.SegprodGcInline.argLocs cl.pA := by
-    rw [BeamcProofs.Ssa.deref_val]
-    exact (BeamcProofs.CertCheck.SegprodGcInline.gc_roots_args hg h0).1
+  obtain ⟨⟨⟨ws, hr⟩, last⟩, rfl, rfl, -, s8, hroots, eri⟩ := H.grow hop
   have hargs : ∀ r ∈ cl.pA.ri.args.val, r.val ∈ row.regsKept := by
     intro r hm
-    rw [(BeamcProofs.CertCheck.SegprodBifCmp.push_rt_clobbers_extB hpc).ext.rest.ri] at hm
+    rw [eri] at hm
     have h : r.val ∈ Arch.x86.cArgs := by
       rw [← args]
       exact List.mem_map_of_mem hm
@@ -547,11 +590,6 @@ theorem site_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
   have ek : (opt_verify.seg.NONE != ssa_sym.sym.NONE) = false := by
     rw [none_eq]
     exact bne_self_eq_false _
-  have s8 : Slots8 (alloc.vec.Vec.deref ro) := fun ad w hm =>
-    BeamcProofs.CertCheck.SegprodSound.gc_roots_slots8 hg ad w (by rwa [BeamcProofs.Ssa.deref_val] at hm)
-  obtain ⟨hfn, hsp, -, hun⟩ := H.sp_at (fun t => by have h := t.1; rw [hr] at h; cases h)
-    (fun _ _ h => by cases hop.symm.trans h) (by rw [hop]; exact id)
-  have un : σt.entered = false ∨ X.prog.saved Arch.x86 X.func = [] := hun (by rw [h0]; rfl)
   obtain ⟨sn, sn'⟩ := H.seen_eq (.inl ⟨by rw [hop]; exact trivial, _, _, hr⟩) last
   have sep := H.sep
   unfold SiteAt
@@ -584,21 +622,7 @@ theorem site_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
     · simp [alloc.vec.Vec.deref] at h
     · cases e
       exact .inl h
-  have hm : HomesAt Arch.x86 X.prog (movePc σt cl.pos.val) false Zn ar1 st1
-      (CutEnvV X eC pin ma Zn npin y psT) := by
-    have hfn' : (movePc σt cl.pos.val).func = X.func := hfn
-    by_cases hs0 : X.prog.saved Arch.x86 X.func = []
-    · refine homesAt_nosave false (by rw [hfn']; exact hs0) (List.eq_nil_of_length_eq_zero ?_)
-      have h1 := congrArg List.length H.slots
-      rw [List.length_map, BeamcProofs.RouteB.E2.CsrSlots.slotsSpec_length] at h1
-      have h2 : (MachEv.savedCsrs Arch.x86.csrs (X.prog.savedCsrMask X.func)).length = 0 := congrArg List.length hs0
-      exact tab.1.trans (h1.trans h2)
-    · have ent : σt.entered = false := un.resolve_right hs0
-      refine homesAt_of_tab tab (by rw [hfn']; exact H.slots) (by rw [hfn']; exact H.fit) fa1.1 fa1.2.2.1
-        fa1.2.2.2.1 (fun _ => ent) fun _ _ _ _ _ he => ?_
-      have he' : σt.entered = true := he
-      rw [ent] at he'
-      cases he'
+  have hm := H.homes_grow hop (Zn := Zn) fa1 tab eC npin
   exact BeamcProofs.CertCheck.SegprodGcSite.gcSite_keep sat hc hres hws xg hroots hargs
     (BeamcProofs.CertCheck.HeapZoneOf.heapZone_keep sat hc hres hws xg hroots hargs out fa3.2.2.1 fa3.2.2.2.1 fa3.1 tl
       zone tagV sizeV)

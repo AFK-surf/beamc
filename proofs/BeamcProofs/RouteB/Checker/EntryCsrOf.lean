@@ -64,7 +64,8 @@ theorem entryCsr_tail (keeps : ∀ r ∈ P.arch.csrs, r ∉ P.arch.havoc) (heap 
   obtain ⟨-, m', post, rfl⟩ := F0.step_tailFunc hop e
   subst hs
   refine entryCsr_congr (fun r hr => (post.1 r (keeps r hr)).trans (back r hr)) ?_ h
-  rw [MachEv.heapView_congr (s := σt) post.2.1 rfl (post.1 _ heap)]
+  rw [MachEv.heapView_congr (s := σt) (s' := { movePc σt q with m := m', func := f, entered := false })
+    post.2.1 rfl (post.1 _ heap)]
   exact BeamcProofs.Sim.HeapView.Le.refl _
 
 /-- The callee-saved registers survive a call and a tail call on x86-64. -/
