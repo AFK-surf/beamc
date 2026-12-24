@@ -32,6 +32,8 @@
 #   - its declarations still depend only on the three axioms above (step 3; no native_decide).
 # Entries:
 #   - the `InFragment` witness on the decoded `f0.beam` (E1, scoreboard PREMISE_EVIDENCE "fragment").
+#   - `Top/F0/CutAccepted.lean`, `Top/F0/CutSrcChecked.lean`: the CUT checker's acceptance of the compiled
+#     `f0.beam` and the optimizer's checks of its lowered functions (R10 of the CUT build's static facts).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
