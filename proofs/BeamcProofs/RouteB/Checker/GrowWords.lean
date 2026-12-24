@@ -455,12 +455,13 @@ theorem LiveSub.growW (g : WordGrow a a') (k : KidsIn a) (bd : a'.nodes.val.leng
   · rw [hn] at hzv; cases hzv
 
 /-- **`Ok` across word growth** (replaces `GrowOk`): an arena that grows by non-value word nodes,
-every machine child earlier (`KidsIn a'`, from `arena_facts_ok`) and well formed, keeps `Ok`. -/
+every machine child earlier (`KidsIn a'`, from `arena_facts_ok`), well formed and with linked literals
+only, keeps `Ok`. -/
 theorem Ok.growWords {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     {q : certcheck_mach.path_check.P} (g : WordGrow a a') (kids : KidsIn a') (wf : ArenaWF a')
-    (h : Ok S f V a q) : Ok S f V a' q := by
-  refine ⟨kids, wf, fun step0 lit0 pol0 ep e bn => ?_⟩
-  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner⟩ := h.2.2 step0 lit0 pol0 ep e bn
+    (lin : LitsIn S a') (h : Ok S f V a q) : Ok S f V a' q := by
+  refine ⟨kids, wf, lin, fun step0 lit0 pol0 ep e bn => ?_⟩
+  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner⟩ := h.2.2.2 step0 lit0 pol0 ep e bn
   have hn : (wArena a).length = a.nodes.val.length := by simp [wArena]
   have bdw : (wArena a').length ≤ 4294967295 := by simpa [wArena] using wf.2
   have pv' := PathVal.extend g.wpre bdw kids pv

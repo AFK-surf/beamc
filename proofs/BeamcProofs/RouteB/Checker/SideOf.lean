@@ -28,7 +28,7 @@ open BeamcCore.CertCheck
 open BeamcProofs.SsaSym.W BeamcProofs.Sim BeamcProofs.Spec
 open BeamcProofs.RouteB.Checker.MachInv (wArena ofExtractedLeaf decodeLeaf PathVal optWord)
 open BeamcProofs.Ssa (bind_eq_ok)
-open BeamcProofs.RouteB.Cut.Word (ViewMem EnvSide LitFlag LitsTrue LitTrue LitsLive LiveSub EpochOk)
+open BeamcProofs.RouteB.Cut.Word (ViewMem EnvSide LitFlag LitsTrue LitTrue LitsLive LiveSub EpochOk LitsIn)
 
 /-! ### The view, the memory and a `Load` -/
 
@@ -380,15 +380,6 @@ theorem rowSem_loadOp (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length
     exact (cons_good hp small hovT vm hep hn (.inr ⟨h9, rfl⟩) ga hd hadd hl).2
 
 /-! ### The literal row -/
-
-/-- **Every `Literal n` node of `T` is a linked literal.** `wexpand`'s `LitC` row interns `Literal n`
-for any `n`, linked or not, so this is a premise on the walk's final arena (it holds of every
-prefix, `LitsIn.of_prefix`). -/
-def LitsIn (S : Nat → Prop) (T : Arena) : Prop :=
-  ∀ (i : Nat) (n : U32), T.nodes.val[i]? = some (.Literal n) → S n.val
-
-theorem LitsIn.of_prefix {S : Nat → Prop} {T T' : Arena} (pre : T.nodes.val <+: T'.nodes.val)
-    (h : LitsIn S T') : LitsIn S T := fun i n hi => h i n (prefix_get pre hi)
 
 /-- **LITC**: the `LitC` row. -/
 theorem rowSem_litC {S : Nat → Prop} (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)

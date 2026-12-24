@@ -32,7 +32,7 @@ it are completed. -/
 theorem ok_of_below {q : certcheck_mach.path_check.P} {bar : certcheck_mach.path_check.Bar}
     (hb : q.bars.val[q.next_bar.val]? = some bar) (h : OkBelow S f V a q bar.epoch.val)
     (cur : EpochOk S f V a q bar.epoch) : Ok S f V a q := by
-  refine ⟨h.1, h.2.1, fun step0 lit0 pol0 ep e bn => ?_⟩
+  refine ⟨h.1, h.2.1, h.2.2.1, fun step0 lit0 pol0 ep e bn => ?_⟩
   have le : ep.val ≤ bar.epoch.val := by
     unfold certcheck_mach.path_check.before_next_bar at bn
     obtain ⟨lt, hbe⟩ := List.getElem?_eq_some_iff.mp hb
@@ -48,24 +48,24 @@ theorem ok_of_below {q : certcheck_mach.path_check.P} {bar : certcheck_mach.path
       rw [hbe] at this
       simpa using this
   rcases Nat.lt_or_eq_of_le le with lt | eq
-  · exact h.2.2 step0 lit0 pol0 ep e lt
+  · exact h.2.2.2 step0 lit0 pol0 ep e lt
   · obtain rfl : ep = bar.epoch := UScalar.eq_of_val_eq eq
     exact cur
 
 /-- Completed epochs stay completed when the current epoch is added to them. -/
 theorem OkBelow.succ {q : certcheck_mach.path_check.P} {ep : Std.U32}
     (h : OkBelow S f V a q ep.val) (cur : EpochOk S f V a q ep) : OkBelow S f V a q (ep.val + 1) := by
-  refine ⟨h.1, h.2.1, fun step0 lit0 pol0 ep' e lt => ?_⟩
+  refine ⟨h.1, h.2.1, h.2.2.1, fun step0 lit0 pol0 ep' e lt => ?_⟩
   rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp lt) with lt | eq
-  · exact h.2.2 step0 lit0 pol0 ep' e lt
+  · exact h.2.2.2 step0 lit0 pol0 ep' e lt
   · obtain rfl : ep' = ep := UScalar.eq_of_val_eq eq
     exact cur
 
 theorem OkBelow.lits {q q' : certcheck_mach.path_check.P} {e : Nat} (hl : q'.lits = q.lits)
     (ha : q'.lit_at = q.lit_at) (he : q'.lits_ep = q.lits_ep) (hv : q'.alive = q.alive) (h : OkBelow S f V a q e) :
     OkBelow S f V a q' e := by
-  refine ⟨h.1, h.2.1, fun step0 lit0 pol0 ep e1 lt => EpochOk.lits hl ha he hv ?_⟩
-  refine h.2.2 step0 lit0 pol0 ep ?_ lt
+  refine ⟨h.1, h.2.1, h.2.2.1, fun step0 lit0 pol0 ep e1 lt => EpochOk.lits hl ha he hv ?_⟩
+  refine h.2.2.2 step0 lit0 pol0 ep ?_ lt
   rw [← e1]
   simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
     certcheck_mach.path_check.lit_ep_of_loop.body, ha]
@@ -169,10 +169,11 @@ theorem EpochOk.extend {q : certcheck_mach.path_check.P} {ep : Std.U32}
 
 theorem OkBelow.extend {q : certcheck_mach.path_check.P} {e : Nat}
     (pre : a.nodes.val <+: a'.nodes.val) (kids' : KidsIn a') (wf' : ArenaWF a')
+    (lin' : LitsIn S a')
     (typed : BeamcProofs.SsaSym.TypedOps f (absArena a')) (envT : EnvTyped f V)
     (h : OkBelow S f V a q e) : OkBelow S f V a' q e :=
-  ⟨kids', wf', fun step0 lit0 pol0 ep e1 lt =>
-    EpochOk.extend pre h.1 kids' wf' typed envT (h.2.2 step0 lit0 pol0 ep e1 lt)⟩
+  ⟨kids', wf', lin', fun step0 lit0 pol0 ep e1 lt =>
+    EpochOk.extend pre h.1 kids' wf' typed envT (h.2.2.2 step0 lit0 pol0 ep e1 lt)⟩
 
 /-! ## The current epoch -/
 

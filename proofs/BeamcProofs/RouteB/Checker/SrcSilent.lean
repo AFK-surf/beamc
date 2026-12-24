@@ -164,9 +164,9 @@ structure SrcStatics (Ls : Nat → Prop) (runtime : Runtime World) (code : Progr
     ∃ arms, BeamcCore.Opt.opt.ir.term_arms blk.term (alloc.vec.Vec.new _) = ok arms
   just : JustifiesFails E (Ok Ls f E)
 
-/-- The arena did not overflow, has room, and it and its prefixes are well formed. -/
-def ArOK (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
-  a.overflow = false ∧ (absArena a).length + 4 < NONE ∧ FinUnder a
+/-- The arena did not overflow, has room, and it and its prefixes are well formed, with linked literals only. -/
+def ArOK (Ls : Nat → Prop) (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
+  a.overflow = false ∧ (absArena a).length + 4 < NONE ∧ FinUnder Ls a
 
 /-- **The src machine is at the walk's position** `(b, k)` with walk state `(ar, ps)`. -/
 structure SrcAtPos (Ls : Nat → Prop) (runtime : Runtime World) (code : Program)
@@ -189,35 +189,35 @@ def EdgeTerm (t : BeamcCore.Opt.ssa.SsaTerm) : Prop :=
 
 /-- **A run of the src walk that pairs no barrier**, from row `k` of block `b` to row `k'` of block
 `b'` (a row index past the last row is the terminator). -/
-inductive Sil (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt) :
+inductive Sil (Ls : Nat → Prop) (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt) :
     Nat → Nat → SSt → Nat → Nat → SSt → Prop
-  | refl (b k : Nat) (st : SSt) : Sil f px b k st b k st
+  | refl (b k : Nat) (st : SSt) : Sil Ls f px b k st b k st
   | row {b' k' : Nat} {st' : SSt} {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
       {ps ps1 : certcheck_mach.path_check.P} {w w1 : Std.U64} (bu kk : Std.Usize) (n : Std.U32)
       (lt : bu.val < f.blocks.val.length)
       (h : certcheck_mach.path_check.src_row ar f px ps bu kk false w = ok (.Next, ar1, ps1, w1))
-      (np : ps1.next_pair = ps.next_pair) (fin : ArOK ar1)
-      (rest : Sil f px bu.val (kk.val + 1) (ar1, { ps1 with step := n }, w1) b' k' st') :
-      Sil f px bu.val kk.val (ar, ps, w) b' k' st'
+      (np : ps1.next_pair = ps.next_pair) (fin : ArOK Ls ar1)
+      (rest : Sil Ls f px bu.val (kk.val + 1) (ar1, { ps1 with step := n }, w1) b' k' st') :
+      Sil Ls f px bu.val kk.val (ar, ps, w) b' k' st'
   | taken {b' k' : Nat} {st' : SSt} {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
       {ps ps1 q : certcheck_mach.path_check.P} {w w1 : Std.U64} (bu kk : Std.Usize) (n : Std.U32)
       {t : Std.U32} {a : alloc.vec.Vec Std.U32} (lt : bu.val < f.blocks.val.length)
       (h : certcheck_mach.path_check.src_row ar f px ps bu kk true w = ok (.Left t a, ar1, ps1, w1))
       (bind : certcheck_mach.path_check.bind_params f { ps1 with step := n } t a.deref = ok (true, q))
-      (fin : ArOK ar1) (rest : Sil f px t.val 0 (ar1, q, w1) b' k' st') :
-      Sil f px bu.val kk.val (ar, ps, w) b' k' st'
+      (fin : ArOK Ls ar1) (rest : Sil Ls f px t.val 0 (ar1, q, w1) b' k' st') :
+      Sil Ls f px bu.val kk.val (ar, ps, w) b' k' st'
   | term {b' k' : Nat} {st' : SSt} {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
       {ps ps1 q : certcheck_mach.path_check.P} {w w1 : Std.U64} (bu : Std.Usize) (n arm : Std.U32)
       {t : Std.U32} {a : alloc.vec.Vec Std.U32} {blk : BeamcCore.Opt.ssa.SsaBlock}
       (hb : f.blocks.val[bu.val]? = some blk) (ht : EdgeTerm blk.term)
       (h : certcheck_mach.path_check.src_term ar f px ps bu arm w = ok (.Edge t a, ar1, ps1, w1))
       (bind : certcheck_mach.path_check.bind_params f { ps1 with step := n } t a.deref = ok (true, q))
-      (fin : ArOK ar1) (rest : Sil f px t.val 0 (ar1, q, w1) b' k' st') :
-      Sil f px bu.val blk.instrs.val.length (ar, ps, w) b' k' st'
+      (fin : ArOK Ls ar1) (rest : Sil Ls f px t.val 0 (ar1, q, w1) b' k' st') :
+      Sil Ls f px bu.val blk.instrs.val.length (ar, ps, w) b' k' st'
 
-theorem Sil.trans {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
-    {b k b1 k1 b2 k2 : Nat} {st st1 st2 : SSt} (h : Sil f px b k st b1 k1 st1)
-    (h' : Sil f px b1 k1 st1 b2 k2 st2) : Sil f px b k st b2 k2 st2 := by
+theorem Sil.trans {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {b k b1 k1 b2 k2 : Nat} {st st1 st2 : SSt} (h : Sil Ls f px b k st b1 k1 st1)
+    (h' : Sil Ls f px b1 k1 st1 b2 k2 st2) : Sil Ls f px b k st b2 k2 st2 := by
   induction h with
   | refl => exact h'
   | row bu kk n lt h np fin _ ih => exact .row bu kk n lt h np fin (ih h')
@@ -225,25 +225,25 @@ theorem Sil.trans {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfm
   | term bu n arm hb ht h bind fin _ ih => exact .term bu n arm hb ht h bind fin (ih h')
 
 /-- **A step of the walk from a block to the next**: the last step of `Sil`'s `taken` and `term`. -/
-inductive SilEdge (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt) :
+inductive SilEdge (Ls : Nat → Prop) (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt) :
     Nat → Nat → SSt → Nat → SSt → Prop
   | taken {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
       {ps ps1 q : certcheck_mach.path_check.P} {w w1 : Std.U64} (bu kk : Std.Usize) (n : Std.U32)
       {t : Std.U32} {a : alloc.vec.Vec Std.U32} (lt : bu.val < f.blocks.val.length)
       (h : certcheck_mach.path_check.src_row ar f px ps bu kk true w = ok (.Left t a, ar1, ps1, w1))
       (bind : certcheck_mach.path_check.bind_params f { ps1 with step := n } t a.deref = ok (true, q))
-      (fin : ArOK ar1) : SilEdge f px bu.val kk.val (ar, ps, w) t.val (ar1, q, w1)
+      (fin : ArOK Ls ar1) : SilEdge Ls f px bu.val kk.val (ar, ps, w) t.val (ar1, q, w1)
   | term {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
       {ps ps1 q : certcheck_mach.path_check.P} {w w1 : Std.U64} (bu : Std.Usize) (n arm : Std.U32)
       {t : Std.U32} {a : alloc.vec.Vec Std.U32} {blk : BeamcCore.Opt.ssa.SsaBlock}
       (hb : f.blocks.val[bu.val]? = some blk) (ht : EdgeTerm blk.term)
       (h : certcheck_mach.path_check.src_term ar f px ps bu arm w = ok (.Edge t a, ar1, ps1, w1))
       (bind : certcheck_mach.path_check.bind_params f { ps1 with step := n } t a.deref = ok (true, q))
-      (fin : ArOK ar1) : SilEdge f px bu.val blk.instrs.val.length (ar, ps, w) t.val (ar1, q, w1)
+      (fin : ArOK Ls ar1) : SilEdge Ls f px bu.val blk.instrs.val.length (ar, ps, w) t.val (ar1, q, w1)
 
-theorem SilEdge.sil {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
-    {b k t b' k' : Nat} {st st1 st' : SSt} (h : SilEdge f px b k st t st1) (rest : Sil f px t 0 st1 b' k' st') :
-    Sil f px b k st b' k' st' := by
+theorem SilEdge.sil {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {b k t b' k' : Nat} {st st1 st' : SSt} (h : SilEdge Ls f px b k st t st1) (rest : Sil Ls f px t 0 st1 b' k' st') :
+    Sil Ls f px b k st b' k' st' := by
   cases h with
   | taken bu kk n lt h bind fin => exact .taken bu kk n lt h bind fin rest
   | term bu n arm hb ht h bind fin => exact .term bu n arm hb ht h bind fin rest
@@ -289,8 +289,8 @@ theorem jframe_any :
 theorem justOk_any {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} :
     ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds b : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (b, ar', w') →
-      KidsIn ar' ∧ ArenaWF ar' → Ok Ls f V ar ps → Ok Ls f V ar' ps :=
-  fun _ _ _ _ _ _ _ _ _ _ h fin o => justOk_of h fin.1 fin.2 o
+      KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn Ls ar' → Ok Ls f V ar ps → Ok Ls f V ar' ps :=
+  fun _ _ _ _ _ _ _ _ _ _ h fin o => justOk_of h fin.1 fin.2.1 fin.2.2 o
 
 /-- The fields of the walk state `Ok` reads, kept from `p` to `q`. -/
 def LitsEq (p q : certcheck_mach.path_check.P) : Prop :=
@@ -324,7 +324,7 @@ nothing. -/
 theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
     {f : BeamcCore.Opt.ssa.SsaFunction} {base m : Nat} {entry : List BeamcCore.Opt.ssa.ValId}
     {link : Link} {E : Env} {Ls : Nat → Prop} (S : SrcStatics Ls runtime code names f base m entry link E)
-    {px : BeamcCore.Opt.certfmt.PathExt} {b k t : Nat} {st st' : SSt} (run : SilEdge f px b k st t st') :
+    {px : BeamcCore.Opt.certfmt.PathExt} {b k t : Nat} {st st' : SSt} (run : SilEdge Ls f px b k st t st') :
     ∀ s : State World, SrcAtPos Ls runtime code f base m entry E b k st.1 st.2.1 s →
       ∃ s' tr, ResPlus (Quiet f base m) runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
         SrcAtPos Ls runtime code f base m entry E t 0 st'.1 st'.2.1 s' ∧ ProcKeep s s' := by
@@ -383,7 +383,7 @@ mailbox and the pid (`ProcKeep`, CUT-WORLD-AHEAD). -/
 theorem sil_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
     {f : BeamcCore.Opt.ssa.SsaFunction} {base m : Nat} {entry : List BeamcCore.Opt.ssa.ValId}
     {link : Link} {E : Env} {Ls : Nat → Prop} (S : SrcStatics Ls runtime code names f base m entry link E)
-    {px : BeamcCore.Opt.certfmt.PathExt} {b k b' k' : Nat} {st st' : SSt} (run : Sil f px b k st b' k' st') :
+    {px : BeamcCore.Opt.certfmt.PathExt} {b k b' k' : Nat} {st st' : SSt} (run : Sil Ls f px b k st b' k' st') :
     ∀ s : State World, SrcAtPos Ls runtime code f base m entry E b k st.1 st.2.1 s →
       ∃ s' tr, ResVia (Quiet f base m) runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
         SrcAtPos Ls runtime code f base m entry E b' k' st'.1 st'.2.1 s' ∧ ProcKeep s s' := by
@@ -393,7 +393,7 @@ theorem sil_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
     intro s hs
     obtain ⟨nov, bd, fu⟩ := fin
     have wf : (absArena ar).WF := hs.ok.2.1.1
-    have okS : OkStep (Ok Ls f E) (fun a => KidsIn a ∧ ArenaWF a) f px bu :=
+    have okS : OkStep (Ok Ls f E) (fun a => KidsIn a ∧ ArenaWF a ∧ LitsIn Ls a) f px bu :=
       okStep_src S.envT S.dsafe jframe_forall justOk_forall
     obtain ⟨-, ok1⟩ := okS _ _ _ _ _ _ _ h np wf
       (fun v i hv ne => ⟨(hs.env.1 v i hv ne).1, hs.env.2.2.2.1 v i hv ne⟩) nov bd
@@ -424,7 +424,7 @@ theorem sil_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
 theorem sil_sound {runtime : Runtime World} {code : Program} {names : ExtCtx}
     {f : BeamcCore.Opt.ssa.SsaFunction} {base m : Nat} {entry : List BeamcCore.Opt.ssa.ValId}
     {link : Link} {E : Env} {Ls : Nat → Prop} (S : SrcStatics Ls runtime code names f base m entry link E)
-    {px : BeamcCore.Opt.certfmt.PathExt} {b k b' k' : Nat} {st st' : SSt} (run : Sil f px b k st b' k' st') :
+    {px : BeamcCore.Opt.certfmt.PathExt} {b k b' k' : Nat} {st st' : SSt} (run : Sil Ls f px b k st b' k' st') :
     ∀ s : State World, SrcAtPos Ls runtime code f base m entry E b k st.1 st.2.1 s →
       ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
         SrcAtPos Ls runtime code f base m entry E b' k' st'.1 st'.2.1 s' := by

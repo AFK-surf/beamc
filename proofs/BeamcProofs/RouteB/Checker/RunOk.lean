@@ -27,6 +27,17 @@ def KidsIn (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
   ∀ (x : Nat) (w : BeamcProofs.SsaSym.W.WNode), (wArena a)[x]? = some w →
     ∀ k ∈ BeamcProofs.CertCheck.EvalStable.kidsW w, k ≠ ssa_sym.sym.NONE → k.val < x
 
+/-- **Every `Literal n` node of `T` is a linked literal.** `wexpand`'s `LitC` row interns `Literal n`
+for any `n`, linked or not, so this comes from the walk's final arena (it holds of every prefix,
+`LitsIn.of_prefix`). -/
+def LitsIn (S : Nat → Prop) (T : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
+  ∀ (i : Nat) (n : Std.U32), T.nodes.val[i]? = some (.Literal n) → S n.val
+
+theorem LitsIn.of_prefix {S : Nat → Prop} {T T' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (pre : T.nodes.val <+: T'.nodes.val) (h : LitsIn S T') : LitsIn S T := fun i n hi => by
+  obtain ⟨t, ht⟩ := pre
+  exact h i n (by rw [← ht, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hi).1]; exact hi)
+
 /-- **`Ok`'s clause for one epoch**: a valuation of the epoch, its environment's side facts
 (`EnvSide`), the epoch's alive leaves live (`AliveLive`), and the epoch's literals true, live, old
 and with their flags' meaning (`LitFlag`). `SideOf.EpochOk.side` turns it into what `RuleSound`
@@ -43,11 +54,11 @@ def EpochOk (S : Nat → Prop) (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcPro
       LitTrue ρ lit.val pol ∧ LiveSub Ew a lit ∧ lit.val < a.nodes.val.length ∧
         LitFlag (wArena a) ρ lit.val
 
-/-- **The run invariant**: the arena's shape, and `EpochOk` at the epoch of every recorded literal
+/-- **The run invariant**: the arena's shape, its literals linked, and `EpochOk` at the epoch of every recorded literal
 before the next unpaired barrier. `S`: the linked literals (`EnvSide`). -/
 def Ok (S : Nat → Prop) (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
     (a : BeamcCore.Opt.ssa_sym.sym.Arena) (q : certcheck_mach.path_check.P) : Prop :=
-  KidsIn a ∧ ArenaWF a ∧
+  KidsIn a ∧ ArenaWF a ∧ LitsIn S a ∧
   ∀ step0 lit0 pol0 ep, certcheck_mach.path_check.lit_ep_of q step0 = ok (some (lit0, pol0, ep)) →
     certcheck_mach.path_check.before_next_bar q ep = ok true → EpochOk S f V a q ep
 
@@ -74,8 +85,8 @@ theorem Ok.lits {S f V a} {q q' : certcheck_mach.path_check.P} (hl : q'.lits = q
   obtain ⟨he, ha'⟩ := Prod.mk.inj ha'
   obtain ⟨hb, ha'⟩ := Prod.mk.inj ha'
   obtain ⟨hn, hv⟩ := Prod.mk.inj ha'
-  refine ⟨h.1, h.2.1, fun step0 lit0 pol0 ep e bn => EpochOk.lits hl ha he hv ?_⟩
-  refine h.2.2 step0 lit0 pol0 ep ?_ ?_
+  refine ⟨h.1, h.2.1, h.2.2.1, fun step0 lit0 pol0 ep e bn => EpochOk.lits hl ha he hv ?_⟩
+  refine h.2.2.2 step0 lit0 pol0 ep ?_ ?_
   · rw [← e]
     simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
       certcheck_mach.path_check.lit_ep_of_loop.body, ha]

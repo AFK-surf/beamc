@@ -451,7 +451,7 @@ structure SrcAtEdge (X : CutCtx World) (vn : Nat → Option (BeamcCore.Opt.ssa.V
   run : ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1
   er : eraseInternalEvents tr = []
   pk : ProcKeep σs σ1
-  fin : ArOK arE
+  fin : ArOK X.linked arE
   md : σ1.currentModule = X.m
   pc : σ1.frame.point.pc = blockPc X.f X.base t.val
   safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1

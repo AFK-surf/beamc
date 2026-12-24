@@ -171,7 +171,7 @@ structure SrcAtEnd (X : CutCtx World) (vn : Nat → Option (BeamcCore.Opt.ssa.Va
   er : BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = []
   pk : BeamcProofs.SsaSym.Ext.ProcKeep σs σ1
   fr : Fr arT arE
-  fin : ArOK arE
+  fin : ArOK X.linked arE
   block : X.f.blocks.val[bu.val]? = some sb
   nbif : ∀ m fn a, sb.term ≠ .TailCallBif m fn a
   md : σ1.currentModule = X.m
@@ -296,7 +296,7 @@ theorem src_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
       ValLinkV arE arE vn Es ∧ VnIn arE vn ∧
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1 ∧
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = [] ∧ BeamcProofs.SsaSym.Ext.ProcKeep σs σ1 ∧
-      Fr arT arE ∧ ArOK arE ∧
+      Fr arT arE ∧ ArOK X.linked arE ∧
       FullSsa.step X.runtime X.code σ1 = FullSsa.execTerm X.runtime X.code σ1 t ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1 ∧
       BeamcProofs.SsaSym.TermSound X.runtime X.code σ1 X.f X.base X.entry (absArena arT) Es (absTermSym ts) t ∧

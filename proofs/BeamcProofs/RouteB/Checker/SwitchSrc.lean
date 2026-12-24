@@ -149,8 +149,8 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false)
     (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
-      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' → Ok S f E ar ps → Ok S f E ar' ps)
-    (just : JustifiesFails E (Ok S f E)) (fin : FinUnder ar') (okA : Ok S f E ar ps)
+      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → Ok S f E ar ps → Ok S f E ar' ps)
+    (just : JustifiesFails E (Ok S f E)) (fin : FinUnder S ar') (okA : Ok S f E ar ps)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       eraseInternalEvents tr = [] ∧

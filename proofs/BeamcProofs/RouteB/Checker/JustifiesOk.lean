@@ -73,23 +73,23 @@ theorem absWF_wordGrow {a a' : BeamcCore.Opt.ssa_sym.sym.Arena} (g : WordGrow a 
       rcases e with e | e <;> simp_all
 
 /-- **`JUSTIFIES-OK`**: `justifies` keeps `Ok` whatever it returns, given the
-arena after it is `Fin` (`KidsIn ∧ ArenaWF`). -/
+arena after it is `Fin` (`KidsIn ∧ ArenaWF ∧ LitsIn`). -/
 theorem justOk_of
     {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
     {px : BeamcCore.Opt.certfmt.PathExt} {d : BeamcCore.Opt.certfmt.Decision} {node : Std.U32} {holds b : Bool} {w w' : Std.U64}
     (h : certcheck_mach.path_check.justifies ar ps px d node holds w = ok (b, ar', w'))
-    (kids : KidsIn ar') (wf : ArenaWF ar') (hok : Ok S f V ar ps) : Ok S f V ar' ps := by
+    (kids : KidsIn ar') (wf : ArenaWF ar') (lin : LitsIn S ar') (hok : Ok S f V ar ps) : Ok S f V ar' ps := by
   have fr : FrW ar ar' := wordGrow_justifies gtw_derive_decision h
-  exact Ok.growWords ⟨fr.1.1, fr.2⟩ kids wf hok
+  exact Ok.growWords ⟨fr.1.1, fr.2⟩ kids wf lin hok
 
 /-- The `justOk` hypothesis of `okStep_src` and its `SwitchSrc` / goto siblings (accepting). -/
 theorem justOk_forall
     {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env} :
     ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
-      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' → Ok S f V ar ps → Ok S f V ar' ps :=
-  fun _ _ _ _ _ _ _ _ _ h _ fin o => justOk_of h fin.1 fin.2 o
+      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → Ok S f V ar ps → Ok S f V ar' ps :=
+  fun _ _ _ _ _ _ _ _ _ h _ fin o => justOk_of h fin.1 fin.2.1 fin.2.2 o
 
 /-- The `jframe` hypothesis of `okStep_src` and its siblings, unchanged in shape: the accepted
 arena extends the input on the mirror and keeps it well formed. -/
