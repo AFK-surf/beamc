@@ -334,7 +334,7 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       simp only [bne_eq_false_iff_eq] at hlr
       simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
     exact ⟨.inl hk, key, ps1, _, r, ho, hp, hov3, hlen, .results ns (row_loop0_binds hl) rfl
-      fun _ _ => results_are_dsts_one hb3⟩
+      fun _ _ hd hr => results_are_dsts_one hb3 (by rw [BeamcProofs.Ssa.deref_val]; exact hd) (by rw [BeamcProofs.Ssa.deref_val]; exact hr)⟩
   · -- Effect
     rename_i hk
     replace h := iteB_f (c := false) rfl h
@@ -356,7 +356,7 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       simp only [bne_eq_false_iff_eq] at hlr
       simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
     exact ⟨.inr hk, key, ps1, _, r, ho, hp, hov3, hlen, .results ns (row_loop1_binds hl) rfl
-      fun _ _ => results_are_dsts_one hb3⟩
+      fun _ _ hd hr => results_are_dsts_one hb3 (by rw [BeamcProofs.Ssa.deref_val]; exact hd) (by rw [BeamcProofs.Ssa.deref_val]; exact hr)⟩
   · -- Marker
     exfalso
     replace h := iteB_f (c := false) rfl h

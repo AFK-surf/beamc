@@ -317,7 +317,7 @@ theorem gcTgt_bifcmp (gcG : GcGrows) {Vo : (Nat → Option (BeamcCore.Opt.ssa.Va
     fun E _ _ vw em hE => ⟨hE.1, BeamcProofs.CertCheck.Walk.EpochEnv.opens em memOpen
       (fun a x hx => BeamcProofs.RouteB.Cut.Word.heapView_in_mem off a x (vw.1 a x hx)) hE.2.sees
       (fun u hu => hE.2.live u ((old u hu).back al pre)) (hE.2.known.keep pre terms (fun _ => rfl)
-        (BeamcProofs.CertCheck.TagsWalk.iter_factsKept (Reads.ofState σt.m) hi (fun _ _ h => by cases h)
+        (BeamcProofs.CertCheck.TagsWalk.iter_factsKept (y' := (ar2, st2, cur, certcheck_mach.Ev.Gc k, false)) (Reads.ofState σt.m) hi (fun _ _ h => by cases h)
         (fun _ _ _ _ h => by cases h)))⟩).lits_sub sub
 
 /-- **An accepted event that restarts the walk** is a barrier, a `Gc` event or a branch. -/
