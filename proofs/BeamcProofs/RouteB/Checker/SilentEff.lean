@@ -222,7 +222,7 @@ theorem moveSel_stepped {W : SegCalls} {ci : Usize} {s : opt_verify.seg.Segment}
 the hop is the one machine step of an op that falls through or moves the frame (`SegprodLand.OneStep`; from the hop by
 `OneStepOf.oneStep_of_hop`); `stay`, that a collection's clobbers do not move the machine; at a tail resolver's `FrameExit`
 the macro step (`mac`), the boundary after it (`bnd`) and `hab` (TAIL-MABI).
-Of the walk: `fa`, `swf`, `grow`. Of the program: `env`, `logic`, `setcc`, `idx`, `ff` (#2077). -/
+Of the walk: `fa`, `swf`, `grow`. Of the program: `env`, `logic`, `setcc`, `ff` (#2077). -/
 theorem eff_silent {World : Type} {X : CutCtx World} {W : SegCalls} {mabi : MachEv.Abi}
     {T : BeamcProofs.CertCheck.CutChecked.MTrace X mabi} {B : Nat → Prop} {k k' : Nat} {evs} {ci : Usize}
     {s : opt_verify.seg.Segment} {choices : Slice U32} {y y' : WState} {stp : SymStep}
@@ -240,8 +240,6 @@ theorem eff_silent {World : Type} {X : CutCtx World} {W : SegCalls} {mabi : Mach
     (grow : BeamcProofs.CertCheck.AddSound.Grows W.arF y.1)
     (env : (T.st k).m.env = X.prog.consts X.func) (logic : (X.prog.consts X.func).logicFlags = true)
     (setcc : ∀ cond dst, c.op = .SetCC cond dst → cond ≠ .MulOvf ∧ cond ≠ .Unord ∧ cond ≠ .Ord)
-    (idx : ∀ dst base index size, c.op = .LoadIdx dst base index size →
-      size.val = 1 ∨ size.val = 2 ∨ size.val = 4 ∨ size.val = 8)
     (ff : ∀ f, (c.op = .FrameEnter f ∨ c.op = .FrameExit f ∨ (TailRes W c ∧ f = W.mf.frame_size)) →
       FrameFacts X W c f)
     (entryCsr : Nat → BitVec 64) (pin : EntryPin) (tp : TgtPc X W pin ci (T.st k) y)
@@ -263,7 +261,7 @@ theorem eff_silent {World : Type} {X : CutCtx World} {W : SegCalls} {mabi : Mach
   cases hstp'
   rcases silent_kind I hstp hk hc ne with ⟨h, hj, dat⟩ | ⟨h, hj, f, hop⟩ | ⟨g, l, hj⟩ | ⟨t, hj⟩
   · refine eff_pin (eff_data I hstp hc h dat
-      (moveSel_stepped I sf hi hr hnx hstp hk hc hj) fa swf (one ?_ ?_) grow env logic setcc idx entryCsr pin tp
+      (moveSel_stepped I sf hi hr hnx hstp hk hc hj) fa swf (one ?_ ?_) grow env logic setcc entryCsr pin tp
       E ρ φ co we) _ _
     all_goals
       have cov := dat.1

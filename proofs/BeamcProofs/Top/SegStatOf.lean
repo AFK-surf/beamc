@@ -15,7 +15,7 @@ the acceptance, for the whole program `CutProg.wprog` on x86-64:
 
 Named premises, `SegOwes`: `roles` (FRAME-STEP-PIN: `segprod::reg_roles` stops listing SP and `ctx`, #2071, P4);
 `mem` (`segprod` refuses a write at the address `NONE`, #2071, P4); `short` (TERMCMP-COUNT-U32, #2118, P1); `setcc`,
-`idx`, `csrs` (the producer's facts, #2077, P3); `logic` (the linked program's x86-64 flag rule).
+`csrs` (the producer's facts, #2077, P3); `logic` (the linked program's x86-64 flag rule).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -56,12 +56,10 @@ structure SegOwes (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
   short : ∀ pi ci ar0 w0 i y psT lits, Accepted (cutCtxOf E p t g d) pi ci ar0 w0 →
     TgtAt (cutCtxOf E p t g d) pi ci ar0 w0 i y psT lits → y.2.2.2.2 = true → y.2.1.mem.val.length < 4294967296
   logic : (E.prog.consts g).logicFlags = true
-  setcc : ∀ (j : Nat) cond dst, d.mf.ops.val[j]? = some (.SetCC cond dst) →
-    cond ≠ .MulOvf ∧ cond ≠ .Unord ∧ cond ≠ .Ord
-  idx : ∀ (j : Nat) dst base index size, d.mf.ops.val[j]? = some (.LoadIdx dst base index size) →
-    size.val = 1 ∨ size.val = 2 ∨ size.val = 4 ∨ size.val = 8
-  csrs : ∀ (f : U32), ((∃ j : Nat, d.mf.ops.val[j]? = some (.FrameEnter f) ∨
-      d.mf.ops.val[j]? = some (.FrameExit f)) ∨ f = d.mf.frame_size) →
+  setcc : ∀ sigs atoms (cl : Call d.mf sigs atoms) kind ws, cl.r = .Ok (.Step kind ws) →
+    ∀ cond dst, cl.op = .SetCC cond dst → cond ≠ .MulOvf ∧ cond ≠ .Unord ∧ cond ≠ .Ord
+  csrs : ∀ (f : U32), ((∃ sigs atoms, ∃ (cl : Call d.mf sigs atoms) (kind : _) (ws : _),
+      cl.r = .Ok (.Step kind ws) ∧ (cl.op = .FrameEnter f ∨ cl.op = .FrameExit f)) ∨ f = d.mf.frame_size) →
     ∀ sv, mach_verify.segprod.saved_csrs d.mf = ok sv →
       E.prog.saved MachEv.Arch.x86 g = sv.val.map (·.val) ∧ 8 * sv.val.length ≤ f.val ∧
         f.val % 8 = 0 ∧ ∀ r ∈ sv.val, r.val < 65536
@@ -111,17 +109,15 @@ theorem segStat_of (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : Prog
       rw [ha]
       exact keep_of_pinOk (st.pinOk g _ j op hd.mf hj)
     logic := O.logic
-    setcc := fun j cond dst hj => by
-      rw [hW, A.mf g hg] at hj
-      exact O.setcc j cond dst hj
-    idx := fun j dst base index size hj => by
-      rw [hW, A.mf g hg] at hj
-      exact O.idx j dst base index size hj
-    csrs := fun f hf sv hsv => by
-      rw [hW, A.mf g hg] at hf hsv
+    setcc := by
+      rw [hW, A.mf g hg]
+      exact O.setcc _ _
+    csrs := by
+      rw [hW, A.mf g hg]
+      intro f hf sv hsv
       show E.prog.saved E.arch g = _ ∧ _
       rw [L.arch]
-      exact O.csrs f hf sv hsv }
+      exact O.csrs f (hf.imp_left fun ⟨cl, kind, ws, h⟩ => ⟨_, _, cl, kind, ws, h⟩) sv hsv }
 
 end
 

@@ -24,7 +24,7 @@ whole program's run. `hop_of_run` gives it, from `StepHopOf.hop_of_hopMach`:
 step (`Hop.tgt`) is `EmptySel.tgtSel_empty`'s, `callLand_of`'s or `tailLand_of`'s.
 
 Named premises. Of the program and its certificate, `SegStat`: `mem` (#2071), `nw` / `free` (FRAME-STEP-PIN: once
-`segprod::reg_roles` no longer lists SP and `ctx`, P4), `setcc` / `idx` / `csrs` (#2077), `keep` (check 62), `logic`,
+`segprod::reg_roles` no longer lists SP and `ctx`, P4), `setcc` / `csrs` (#2077), `keep` (check 62), `logic`,
 `short` (TERMCMP-COUNT-U32). Of the step, `HopRun`: `env`, `lim` (LV's `limit_run`), `bnd`
 (`ExitFacts.bnd`).
 -/
@@ -224,13 +224,12 @@ structure SegStat (P : WProg World) (g : Nat) : Prop where
   keep : ∀ (j : Nat) op, (P.W g).mf.ops.val[j]? = some op → BeamcProofs.Sim.F0.CertCheck.writesConfig op = false ∧
     ∀ d, BeamcProofs.Sim.F0.CertCheck.localDst op = some d → d ∉ [P.arch.ctxReg, P.arch.spReg]
   logic : ((P.X g).prog.consts (P.X g).func).logicFlags = true
-  setcc : ∀ (j : Nat) cond dst, (P.W g).mf.ops.val[j]? = some (.SetCC cond dst) →
-    cond ≠ .MulOvf ∧ cond ≠ .Unord ∧ cond ≠ .Ord
-  idx : ∀ (j : Nat) dst base index size, (P.W g).mf.ops.val[j]? = some (.LoadIdx dst base index size) →
-    size.val = 1 ∨ size.val = 2 ∨ size.val = 4 ∨ size.val = 8
-  /-- The saved registers of a frame op's frame. -/
-  csrs : ∀ (f : U32), ((∃ j : Nat, (P.W g).mf.ops.val[j]? = some (.FrameEnter f) ∨
-      (P.W g).mf.ops.val[j]? = some (.FrameExit f)) ∨ f = (P.W g).mf.frame_size) →
+  /-- A `SetCC` the producer returned a step for has a compare condition. -/
+  setcc : ∀ (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) kind ws, cl.r = .Ok (.Step kind ws) →
+    ∀ cond dst, cl.op = .SetCC cond dst → cond ≠ .MulOvf ∧ cond ≠ .Unord ∧ cond ≠ .Ord
+  /-- The saved registers of the function's frame, and of a frame op's the producer returned a step for. -/
+  csrs : ∀ (f : U32), ((∃ (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (kind : _) (ws : _),
+      cl.r = .Ok (.Step kind ws) ∧ (cl.op = .FrameEnter f ∨ cl.op = .FrameExit f)) ∨ f = (P.W g).mf.frame_size) →
     ∀ sv, mach_verify.segprod.saved_csrs (P.W g).mf = ok sv →
       (P.X g).prog.saved (P.X g).arch (P.X g).func = sv.val.map (·.val) ∧ 8 * sv.val.length ≤ f.val ∧
         f.val % 8 = 0 ∧ ∀ r ∈ sv.val, r.val < 65536
@@ -358,20 +357,28 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
     (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 CutStepGlue.gcGrows hT' (.inl hy') fa').1
   have nnv := BeamcProofs.CertCheck.NoNewValue.tgtAt_noNew R0 hA ht (by omega) hlt hT hT' hy hy' growY
   have cmp := cmpAt_of (W := P.W g) (X := P.X g) (ci := ci) sm (G.short pi ci ar0 w0 i y psT lits hA hT hy)
+  have stepOf : AdvOp cl.op = true → ∃ kind ws, cl.r = .Ok (.Step kind ws) := fun a =>
+    (advOf (fun l => leadN l a) fun t => by
+      obtain ⟨-, _, _, _, _, -, h, -⟩ := t
+      rw [h] at a
+      simp [AdvOp] at a).2
   -- the frame op's frame
   have ff : ∀ f, (cl.op = .FrameEnter f ∨ cl.op = .FrameExit f ∨ (TailRes (P.W g) cl ∧ f = (P.W g).mf.frame_size)) →
       BeamcProofs.CertCheck.HopEff.FrameFacts (P.X g) (P.W g) cl f := by
     intro f h
     refine ⟨eA.trans G.arch, by rw [spR, G.arch], by rw [← G.arch]; exact ctxNe, G.csrs f ?_⟩
     rcases h with h | h | ⟨-, h⟩
-    · exact .inl ⟨cl.pos.val, .inl (h ▸ cl.atOp)⟩
-    · exact .inl ⟨cl.pos.val, .inr (h ▸ cl.atOp)⟩
+    · obtain ⟨kind, ws, hr⟩ := stepOf (by rw [h]; rfl)
+      exact .inl ⟨cl, kind, ws, hr, .inl h⟩
+    · obtain ⟨kind, ws, hr⟩ := stepOf (by rw [h]; rfl)
+      exact .inl ⟨cl, kind, ws, hr, .inr h⟩
     · exact .inr h
   have eff := fun mac stay one bnd =>
     eff_silent (T := toM R.T Sh hg) (B := R.B) (k := k.1) (k' := k'.1)
       (evs := (toM R.T Sh hg).evs k.1 (k'.1 - k.1)) I ne sf hi hy' hnx hstp hc mac stay one bnd
-      (fun _ => S.mabi.symm) fa.1 swf grow H.env G.logic (fun cond dst h => G.setcc cl.pos.val cond dst (h ▸ cl.atOp))
-      (fun dst base index size h => G.idx cl.pos.val dst base index size (h ▸ cl.atOp)) ff
+      (fun _ => S.mabi.symm) fa.1 swf grow H.env G.logic (fun cond dst h => by
+        obtain ⟨kind, ws, hr⟩ := stepOf (by rw [h]; rfl)
+        exact G.setcc cl kind ws hr cond dst h) ff
   -- it is enough to give the machine's part
   suffices key : ((TailRes (P.W g) cl → (toM R.T Sh hg).macro R.B k.1 ((toM R.T Sh hg).evs k.1 (k'.1 - k.1)) k'.1) ∧
       (LeadCall cl ∧ y.2.2.1.step.val = cl.pB.steps.val.length → R.T.st k'.1 = R.T.st k.1) ∧

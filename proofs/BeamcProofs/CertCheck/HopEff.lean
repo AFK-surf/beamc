@@ -17,7 +17,8 @@ absorbed prefix (only the pc moves) and the op, so the step's writes are the mac
   producer's offset);
 * the arena from coherence and the walk's arena extending the producer's.
 
-`setcc` and `idx` stay `OpPrem`'s (P3, #2077 `opPrem_x86`), as named premises here. A frame op's step
+`setcc` stays `OpPrem`'s (P3, #2077 `one_op_setCC_cond`), as a named premise here; `idx` is the step's own
+(`loadIdx_step`). A frame op's step
 (`eff_frame`) moves SP, which no write says: its effect leaves SP and `ctx` out (`StepEffectPin`). -/
 
 open Aeneas Aeneas.Std Result
@@ -32,6 +33,12 @@ open BeamcProofs.CertCheck.SegprodSound
 open BeamcProofs.CertCheck.SegprodDispatch
 open BeamcProofs.Sim (MachEvStep)
 open BeamcProofs.Sim.MachEv (Prog AbiTable Abi Arch)
+
+/-- A machine step at a `LoadIdx` has a size of 1, 2, 4 or 8. -/
+theorem loadIdx_step {ops : List beamc_core.mach.MachOp} {m m' : BeamcProofs.Sim.MState} {dst base index size : U8}
+    (hop : ops[m.pc]? = some (.LoadIdx dst base index size)) (st : BeamcProofs.Sim.MachStep ops m m') :
+    size.val = 1 ∨ size.val = 2 ∨ size.val = 4 ∨ size.val = 8 := by
+  cases st <;> simp_all [BeamcProofs.Sim.LoadIdxSize]
 
 /-- **A `MachEv` step at a data op is a local machine step.** -/
 theorem mev_local {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
@@ -228,7 +235,7 @@ coherent with the walk's state that holds the activation's constants, the step's
 effect of the hop on the machine as the walk reads it. Premises of the composition: `one`
 (`OneStep`: the hop is the call's one machine step over absorbed ops), `grow`
 (the walk's arena extends the producer's), `env` / `logic` (the state runs with its function's
-constants, whose logic ops set the flags: x86), and `setcc` / `idx` (#2077). -/
+constants, whose logic ops set the flags: x86), and `setcc` (#2077). -/
 theorem eff_data {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
     {mabi : Abi} {T : CutChecked.MTrace X mabi} {k k' : Nat}
     {ci : Usize} {s : opt_verify.seg.Segment} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
@@ -246,8 +253,6 @@ theorem eff_data {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls
     (env : (T.st k).m.env = X.prog.consts X.func)
     (logic : (X.prog.consts X.func).logicFlags = true)
     (setcc : ∀ cond dst, c.op = .SetCC cond dst → cond ≠ .MulOvf ∧ cond ≠ .Unord ∧ cond ≠ .Ord)
-    (idx : ∀ dst base index size, c.op = .LoadIdx dst base index size →
-      size.val = 1 ∨ size.val = 2 ∨ size.val = 4 ∨ size.val = 8)
     (entryCsr : Nat → BitVec 64) (pin : CutWalk.EntryPin)
     (tp : CutWalk.TgtPc X W pin ci (T.st k) y)
     {Zn : BeamcProofs.CertCheck.Region.Zones} (E : WEnv) (ρ : Nat → BitVec 64)
@@ -275,7 +280,10 @@ theorem eff_data {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls
       logic := by rw [envN]; exact logic
       syms := MachSyms.envSyms_of_machSyms we.2 envN
       setcc := setcc
-      idx := idx
+      idx := fun dst base index size h => by
+        have hop := c.atOp
+        rw [h, ← hpc] at hop
+        exact loadIdx_step hop st
       frameSp := fun f h => (h.elim (dat.2.1 f) (dat.2.2 f)).elim
       enter := fun f h => absurd h (dat.2.1 f)
       exit := fun f h => absurd h (dat.2.2 f) }
