@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.ArenaFacts
 import BeamcProofs.SsaSym.SrcRowPair
 
 /-!
@@ -33,15 +34,133 @@ def Binds (ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P) (vs : List 
   envOf ps' = (vs.zip rs).foldl (fun e p => e.set p.1.val p.2.val) (envOf ps) ∧
     ps' = { ps with env := ps'.env }
 
-/-- What a paired row binds: the barrier's results to its definitions; a `Send`'s to its message. -/
+/-- What a paired row binds: the barrier's results to its definitions, a single one being its definition's own leaf
+(SRC-ROW-AT-DST); a `Send`'s to its message, whose type is the definition's (SEND-TYPE). -/
 inductive BarBinds (f : ssa.SsaFunction) (ps1 ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P)
     (ins : ssa.SsaInstr) (defs : List ssa.ValId) (r : List U32) (ar3 ar' : ssa_sym.sym.Arena) : Prop
-  | results : (∀ a b c d, ins ≠ .Send a b c d) → Binds ps1 ps' defs r → ar' = ar3 → BarBinds f ps1 ps' ins defs r ar3 ar'
+  | results : (∀ a b c d, ins ≠ .Send a b c d) → Binds ps1 ps' defs r → ar' = ar3 →
+      (∀ d x, defs = [d] → r = [x] → ar3.nodes.val[x.val]? = some (.Val d)) → BarBinds f ps1 ps' ins defs r ar3 ar'
   | send {dst dest msg reds v} : ins = .Send dst dest msg reds →
       BeamcCore.CertCheck.certcheck_mach.path_check.src_val ar3 f ps1 msg = ok (v, ar') →
       ar'.overflow = false → v ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE →
       envOf ps' = (envOf ps1).set dst.val v.val → ps' = { ps1 with env := ps'.env } →
+      (valType f msg).map valTypeCode = (valType f dst).map valTypeCode →
       BarBinds f ps1 ps' ins defs r ar3 ar'
+
+/-- The two values have one type, when the checker says so (SEND-TYPE). -/
+theorem same_val_type_true {f : ssa.SsaFunction} {a b : ssa.ValId}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.same_val_type f a b = ok true) :
+    (valType f b).map valTypeCode = (valType f a).map valTypeCode := by
+  have get : ∀ {x : ssa.ValId} {i : Usize} {t : ssa.ValType}, lift (UScalar.cast .Usize (show U32 from x)) = ok i →
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType) f.val_types i = ok t →
+      valType f x = some t := by
+    intro x i t hi ht
+    obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ ht
+    unfold valType
+    rw [← cast_usize_val hi]
+    exact List.getElem?_eq_getElem inside
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.same_val_type at h
+  obtain ⟨i, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨j, hj, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  by_cases h1 : i < alloc.vec.Vec.len f.val_types
+  swap
+  · exact absurd (Result.ok_injective (iteP_f h1 h)) (by simp)
+  replace h := iteP_t h1 h
+  by_cases h2 : j < alloc.vec.Vec.len f.val_types
+  swap
+  · exact absurd (Result.ok_injective (iteP_f h2 h)) (by simp)
+  replace h := iteP_t h2 h
+  obtain ⟨t, ht, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨t1, ht1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  rw [vteq] at h
+  have e := of_decide_eq_true (Result.ok_injective h)
+  rw [get hi ht, get hj ht1, Option.map_some, Option.map_some, e]
+
+/-- The node `n` is the leaf of `v`, when the checker says so. -/
+theorem is_val_of_true {ar : ssa_sym.sym.Arena} {n : U32} {v : ssa.ValId}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.is_val_of ar n v = ok true) :
+    ar.nodes.val[n.val]? = some (.Val v) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.is_val_of at h
+  obtain ⟨m, hm, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have g := BeamcProofs.CertCheck.ArenaFacts.get_ok hm
+  cases m
+  case Val u =>
+    have e : u = v := of_decide_eq_true (Result.ok_injective h)
+    rw [g, e]
+  all_goals exact absurd (Result.ok_injective h) (by simp)
+
+/-- **The one result of a paired row is its destination's leaf** (`results_are_dsts`; SRC-ROW-AT-DST). -/
+theorem results_are_dsts_one {ar : ssa_sym.sym.Arena} {defs : Slice (ssa.ValId × U32)} {res : Slice U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.results_are_dsts ar defs res = ok true) {d : ssa.ValId}
+    {r : U32} (hd : defs.val.map (·.1) = [d]) (hr : res.val = [r]) : ar.nodes.val[r.val]? = some (.Val d) := by
+  have hl : defs.val.length = 1 := by simpa using congrArg List.length hd
+  have hsl : (Slice.len defs).val = 1 := by simpa [Slice.len] using hl
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.results_are_dsts
+    BeamcCore.CertCheck.certcheck_mach.path_check.results_are_dsts_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s : Bool × Usize => s.1 = true → 0 < s.2.val → ar.nodes.val[r.val]? = some (.Val d))
+    (fun b => b = true → ar.nodes.val[r.val]? = some (.Val d)) (fun s s' _ hs => ?_) (fun s b hI hs => ?_) _ _
+    (fun _ h0 => absurd h0 (by simp)) h rfl
+  · rcases s with ⟨ok1, i⟩
+    change BeamcCore.CertCheck.certcheck_mach.path_check.results_are_dsts_loop.body ar defs res ok1 i =
+      ok (cont s') at hs
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.results_are_dsts_loop.body at hs
+    by_cases hlt : i < Slice.len defs
+    swap
+    · exact absurd (Result.ok_injective (iteP_f hlt hs)) (by simp)
+    replace hs := iteP_t hlt hs
+    cases ok1
+    · exact absurd (Result.ok_injective (iteB_f rfl hs)) (by simp)
+    replace hs := iteB_t rfl hs
+    bindv hs as x with hx
+    bindv hs as ⟨vi, c⟩ with hv
+    bindv hs as b2 with hb2
+    bindv hs as i2 with hi2
+    cases Result.ok_injective hs
+    intro ht _
+    have ht : b2 = true := ht
+    subst ht
+    have i0 : i.val = 0 := by
+      have : i.val < (Slice.len defs).val := hlt
+      omega
+    obtain ⟨h1, e1⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx
+    obtain ⟨h2, e2⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hv
+    have ex : x = r := by
+      have := List.getElem?_eq_getElem h1
+      rw [← e1, i0, hr] at this
+      simpa using this.symm
+    have ev : vi = d := by
+      have h3 : (defs.val.map (·.1))[i.val]? = some vi := by
+        rw [List.getElem?_map, List.getElem?_eq_getElem h2, ← e2]
+        rfl
+      rw [hd, i0] at h3
+      simpa using h3.symm
+    rw [← ex, ← ev]
+    exact is_val_of_true hb2
+  · rcases s with ⟨ok1, i⟩
+    change BeamcCore.CertCheck.certcheck_mach.path_check.results_are_dsts_loop.body ar defs res ok1 i =
+      ok (done b) at hs
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.results_are_dsts_loop.body at hs
+    intro hb
+    by_cases hlt : i < Slice.len defs
+    · replace hs := iteP_t hlt hs
+      cases ok1
+      · have e := Result.ok_injective (iteB_f rfl hs)
+        simp only [ControlFlow.done.injEq] at e
+        rw [← e] at hb
+        cases hb
+      replace hs := iteB_t rfl hs
+      bindv hs as x with hx
+      bindv hs as ⟨vi, c⟩ with hv
+      bindv hs as b2 with hb2
+      bindv hs as i2 with hi2
+      exact absurd (Result.ok_injective hs) (by simp)
+    · have e := Result.ok_injective (iteP_f hlt hs)
+      simp only [ControlFlow.done.injEq] at e
+      refine hI (e.trans hb) ?_
+      have : ¬ i.val < (Slice.len defs).val := hlt
+      show 0 < i.val
+      omega
 
 /-- **What a `Next` row that consumed a pair did.** -/
 def BarNext (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
@@ -214,7 +333,8 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     have hlen : s3.defs.val.length = r.val.length := by
       simp only [bne_eq_false_iff_eq] at hlr
       simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
-    exact ⟨.inl hk, key, ps1, _, r, ho, hp, hov3, hlen, .results ns (row_loop0_binds hl) rfl⟩
+    exact ⟨.inl hk, key, ps1, _, r, ho, hp, hov3, hlen, .results ns (row_loop0_binds hl) rfl
+      fun _ _ => results_are_dsts_one hb3⟩
   · -- Effect
     rename_i hk
     replace h := iteB_f (c := false) rfl h
@@ -235,7 +355,8 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     have hlen : s3.defs.val.length = r.val.length := by
       simp only [bne_eq_false_iff_eq] at hlr
       simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
-    exact ⟨.inr hk, key, ps1, _, r, ho, hp, hov3, hlen, .results ns (row_loop1_binds hl) rfl⟩
+    exact ⟨.inr hk, key, ps1, _, r, ho, hp, hov3, hlen, .results ns (row_loop1_binds hl) rfl
+      fun _ _ => results_are_dsts_one hb3⟩
   · -- Marker
     exfalso
     replace h := iteB_f (c := false) rfl h
@@ -315,7 +436,7 @@ theorem srcTailSend_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       simp only [bne_eq_false_iff_eq] at hlr
       simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
     exact ⟨.inl hk, key, ps1, _, r, ho, hp, hov3, hlen, .send hins hv hov4 hvn
-      (envOf_index_mut _ hi2 hm) rfl⟩
+      (envOf_index_mut _ hi2 hm) rfl (same_val_type_true hb3)⟩
   · -- Effect
     rename_i hk
     replace h := iteB_f (c := false) rfl h
@@ -341,7 +462,7 @@ theorem srcTailSend_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       simp only [bne_eq_false_iff_eq] at hlr
       simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
     exact ⟨.inr hk, key, ps1, _, r, ho, hp, hov3, hlen, .send hins hv hov4 hvn
-      (envOf_index_mut _ hi2 hm) rfl⟩
+      (envOf_index_mut _ hi2 hm) rfl (same_val_type_true hb3)⟩
   · -- Marker
     exfalso
     replace h := iteB_f (c := false) rfl h

@@ -95,18 +95,15 @@ theorem valUniq_next {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt
   obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 (i + 1) _ _ _ _ ((w.iter hi).event hte) w' rfl hr'
   exact vu'
 
-/-- **The function's static facts** the source's move at a call reads. `sendT`: SEND-TYPE. -/
+/-- **The function's static facts** the source's move at a call reads. -/
 structure CallStat (X : CutCtx World) : Prop where
   lk : X.LinkOk
   lf : X.LitFacts
   fwd : ∀ (ci : Nat) (h : ci < X.segs.val.length), SegFwd X.segs.val[ci]
   stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es
-  sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, X.f.blocks.val[b]? = some sb →
-    BeamcCore.Opt.ssa.SsaInstr.Send dst dest msg reds ∈ sb.instrs.val →
-    (valType X.f msg).map valTypeCode = (valType X.f dst).map valTypeCode
 
 /-- **What one accepted path gives at a paired barrier, besides the source's side** (`EventPrem`'s target half), with
-SRC-ROW-AT-DST's two facts of its source walk (`own`, `fresh`). -/
+SRC-ROW-AT-DST at a `TailCallBif` (`fresh`). -/
 structure CallPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
     (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
@@ -122,13 +119,6 @@ structure CallPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entr
   nnv2 : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2)
   tgt : BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
     X entryCsr pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
-  own : ∀ (hpx : pi.val < X.cert.paths.val.length) sb bu fr (z z' : BState),
-    ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr (alloc.vec.Vec.len sb.instrs)) z z' →
-    z'.2.1.next_pair.val = z.2.1.next_pair.val + 1 →
-    X.f.blocks.val[bu.val]? = some sb →
-    ∀ ins bar, sb.instrs.val[z.2.2.2.1.val]? = some ins → (∀ a b c e, ins ≠ .Send a b c e) →
-    z.2.1.bars.val[z.2.1.next_bar.val]? = some bar → ∀ d r, verifierDestinations ins = [d] →
-      bar.results.val = [r] → z'.1.nodes.val[r.val]? = some (.Val d)
   fresh : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
     ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
       x' b' sb bu fr (z : BState) arm ts ar' ps1 w' m fn args,
@@ -193,7 +183,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
     rw [pwE] at src
     have key := srcPart_barrier_back R0 gcG hA ht hpc hsg (S.fwd _ hsg) ct hi hte fa2
       (valUniq_next hA ct hlt ht hpc hsg hi hte) coh'.1 (pendFree_stop R0 hi coh.1 pf) P.op.pf src coh fa S.lk S.lf
-      al P.nnv (BeamcProofs.CertCheck.BootShape.termLane) S.stat S.sendT P.own
+      al P.nnv (BeamcProofs.CertCheck.BootShape.termLane) S.stat
       (fun arS0 psS0 wS0 hs => P.fresh arS0 psS0 wS0 hs hpc) (fz := fz) run stop back
     rw [hH, hR] at key
     rw [pwE]

@@ -20,7 +20,7 @@ producer's. `progStat_of` proves `ProgStat` of it, from:
 
 Named premises, by owner: `LinkedX86` (the linked program is the selected one, `Top/MachEvInst.lean` `InstanceOf`);
 `FnOwes`, per function: `typed` (SRC-TYPED), `ver` / `fits` (the optimizer's checks), `link` / `lits` / `stat` (the
-linked program's facts), `sendT` (SEND-TYPE), `small` (fewer than `2 ^ 32 - 1` blocks
+linked program's facts), `small` (fewer than `2 ^ 32 - 1` blocks
 and labels: P4, with #2071's label check, `ERR_LABELS`); `exports` (EXPORTS-NOT-BUILTIN);
 `hp` (the program is the lowered `ssa`), `ids`
 (`FunctionIds`) and `wf` (`check_program`), of the source program; `pos` of `exists_data` (the program has a function);
@@ -340,9 +340,6 @@ structure FnOwes (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
   lits : (cutCtxOf E p t g d).LitFacts
   stat : ∀ Es : Env, EnvTyped (cutCtxOf E p t g d).f Es → Es.literal = (cutCtxOf E p t g d).link.literal →
     (cutCtxOf E p t g d).SrcNames Es → Statics (cutCtxOf E p t g d) Es
-  sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, d.lf.ssa.blocks.val[b]? = some sb →
-    BeamcCore.Opt.ssa.SsaInstr.Send dst dest msg reds ∈ sb.instrs.val →
-    (valType d.lf.ssa msg).map valTypeCode = (valType d.lf.ssa dst).map valTypeCode
 
 variable {sigs : Slice (U32 × U32)} {E : CutEnv World} {p : BeamcCore.Opt.ssa.SsaProgram}
   {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {D : Nat → CutFnData} {W : Nat → SegCalls}
@@ -472,7 +469,7 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
         rw [hs']
         rfl)
       (A.calls g hg) (A.arF g hg) (A.dom g hg) (code g hg) (lab g hg).1 (lab g hg).2 (owes g hg).link
-      (owes g hg).lits (owes g hg).stat (owes g hg).sendT
+      (owes g hg).lits (owes g hg).stat
       (callees_of len cnt L A hp ids wf owes exports g)
       (fun f np nr rs h1 h2 => tie f np nr rs (by rw [← A.sigs g hg]; exact h1) h2)
     shared := wprog_shared

@@ -20,7 +20,7 @@ import BeamcProofs.Top.CutNoTrap
 * `EdgeStat.wf`, `sig`, `callee`: `check_program`'s acceptance of the lowered program.
 
 Named premises, each with its row in `RULES.md`: `stat` / `link` / `lits` as in `CutNoTrap.fnFacts_of`;
-`tie` (CUT-NRETS: the program header's check, `CutProg.progStat_of` gives it); `sendT` (SEND-TYPE);
+`tie` (CUT-NRETS: the program header's check, `CutProg.progStat_of` gives it);
 `callees` (the other functions' entries, `ProgStat`'s supplier).
 -/
 
@@ -312,9 +312,6 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
     (uniq : BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val) (link : (P.X g).LinkOk) (lits : (P.X g).LitFacts)
     (stat : ∀ Es : Env, EnvTyped (P.X g).f Es → Es.literal = (P.X g).link.literal →
       (P.X g).SrcNames Es → Statics (P.X g) Es)
-    (sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, (P.X g).f.blocks.val[b]? = some sb →
-      BeamcCore.Opt.ssa.SsaInstr.Send dst dest msg reds ∈ sb.instrs.val →
-      (valType (P.X g).f msg).map valTypeCode = (valType (P.X g).f dst).map valTypeCode)
     (callees : Callees P BeamcProofs.Sim.F0.AbiWitness.abiReal (sigsOf p) g)
     (tie : ∀ (f np nr : U32) rs, (P.W g).sigs.val[f.val]? = some (np, nr) → (sigsOf p).rets f = some rs →
       nr.val = rs.length) :
@@ -347,7 +344,7 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
       revert stat
       rw [hX]
       exact fun stat => edgeStat_of hd E p t harch wf ids row stat
-    call := ⟨link, lits, fwd, stat, sendT⟩
+    call := ⟨link, lits, fwd, stat⟩
     callees := callees
     room := by rw [harF]; exact room_of hd
     args := fun ci n cl hc => by rw [hB ci n cl hc, hP]; exact hargs

@@ -110,17 +110,6 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar))
     (termL : ∀ w v, LaneRepr hv .Term w v → valLane v = .Term)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
-    (sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, X.f.blocks.val[b]? = some sb →
-      BeamcCore.Opt.ssa.SsaInstr.Send dst dest msg reds ∈ sb.instrs.val →
-      (valType X.f msg).map valTypeCode = (valType X.f dst).map valTypeCode)
-    -- SRC-ROW-AT-DST
-    (own : ∀ (hpx : pi.val < X.cert.paths.val.length) sb bu fr (z z' : BState),
-      ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr (alloc.vec.Vec.len sb.instrs)) z z' →
-      z'.2.1.next_pair.val = z.2.1.next_pair.val + 1 →
-      X.f.blocks.val[bu.val]? = some sb →
-      ∀ ins bar, sb.instrs.val[z.2.2.2.1.val]? = some ins → (∀ a b c e, ins ≠ .Send a b c e) →
-      z.2.1.bars.val[z.2.1.next_bar.val]? = some bar → ∀ d r, verifierDestinations ins = [d] →
-        bar.results.val = [r] → z'.1.nodes.val[r.val]? = some (.Val d))
     (fresh : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
       ∀ (hpx : pi.val < X.cert.paths.val.length) x' b' sb bu fr (z : BState) arm ts ar' ps1 w' m fn args,
       Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
@@ -151,7 +140,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
       (walkRun_grow R0 gcG (barGrows gcG) w2 (.inl rfl)) no2
     exact BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG w2 (.inl rfl)
       (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al) rfl hpr no4)
-  refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte no2 src coh fa lk lf al nnv termL stat sendT own fresh
+  refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte no2 src coh fa lk lf al nnv termL stat fresh
     ?_ ?_
   · -- a `TailCallBif`
     intro arS0 psS0 wS0 _ _ x' b' sb bu fr z arm ts ar' ps1 w' m fn cargs _ h2 hk hbif _ _ _ Es σ2 tr2 _ _ _ _ _ _

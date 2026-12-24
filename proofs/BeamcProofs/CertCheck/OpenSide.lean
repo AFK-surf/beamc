@@ -209,13 +209,6 @@ structure CallTgt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entry
   pc : TgtPc X W pin ci σt' (restart ar2 st2 cur2)
   tgt : BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
     X entryCsr pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
-  own : ∀ (hpx : pi.val < X.cert.paths.val.length) sb bu fr (z z' : BState),
-    ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr (alloc.vec.Vec.len sb.instrs)) z z' →
-    z'.2.1.next_pair.val = z.2.1.next_pair.val + 1 →
-    X.f.blocks.val[bu.val]? = some sb →
-    ∀ ins bar, sb.instrs.val[z.2.2.2.1.val]? = some ins → (∀ a b c e, ins ≠ .Send a b c e) →
-    z.2.1.bars.val[z.2.1.next_bar.val]? = some bar → ∀ d r, verifierDestinations ins = [d] →
-      bar.results.val = [r] → z'.1.nodes.val[r.val]? = some (.Val d)
   fresh : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
     ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
       x' b' sb bu fr (z : BState) arm ts ar' ps1 w' m fn args,
@@ -258,7 +251,6 @@ theorem callPrem_of (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr : N
       nnv := n1
       nnv2 := n2
       tgt := P.tgt
-      own := P.own
       fresh := P.fresh }
 
 end BeamcProofs.CertCheck.CallMove
