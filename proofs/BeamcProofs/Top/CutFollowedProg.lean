@@ -37,8 +37,6 @@ process a boot state can have: `followedProg_of`'s `FollowedProg` is of the proc
 What is still open is in one structure, `ProgOpen`, asked of the program the check gives:
 
 * `low`: a process's heap limit is `2^31` below the top of the address space (E2-ROOM, V5);
-* `arms`: a `Switch` has at most `2^32 - 4` cases, so that its arms are numbered (`CutStatics.statics_of`). The
-  verifier's graph counts a function's edges in a `u32`, which gives `2^32 - 2`;
 * `just`: of the source walk, DECIDE-SOUND (c) (F-A).
 -/
 
@@ -84,8 +82,6 @@ variable {World : Type}
 structure ProgOpen (P : WProg World) (cert : MachRel.Cert) : Prop where
   low : ∀ s0 σ0, Boot P abiReal cert s0 σ0 → ∀ τ : Traj (edgeW P abiReal) s0, SoFar σ0 τ →
     ∀ n, InLen τ.len n → (τ.st n).outcome = .running → (RunRoom.hlim (τ.st n)).toNat + 2 ^ 31 ≤ 2 ^ 64
-  arms : ∀ g, g < P.nfun → ∀ (b : Nat) (blk : ssa.SsaBlock), (P.X g).f.blocks.val[b]? = some blk →
-    ∃ arms, opt.ir.term_arms blk.term (alloc.vec.Vec.new _) = ok arms
   just : ∀ g, g < P.nfun → ∀ Es : Env, EnvTyped (P.X g).f Es → Es.literal = (P.X g).link.literal →
     (P.X g).SrcNames Es →
     BeamcProofs.SsaSym.Ext.JustifiesFails Es (BeamcProofs.RouteB.Cut.Word.Ok (P.X g).linked (P.X g).f Es)
@@ -351,7 +347,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         link := linkOk_inst (fun _ => rfl) (A.acc g hg)
         lits := litFacts_inst
         stat := fun Es typed lits src => CutStatics.statics_of built rfl ids (row_of A hp_lowOf hg) (ver g hg)
-          (CutStatics.rows_of_accepts (A.acc g hg)) (O.arms g hg) typed lits src (O.just g hg Es typed lits src) }
+          (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src (O.just g hg Es typed lits src) }
   have exports := exports_lowOf cs built ((RuntimeAtomsAgree.names interned).trans lowNames.symm)
   have stat := fun cm ma pw => progStat_of (rd := ⟨CutCallers.ulensOf (instX86 st (Image.ofProgram final) out w steps
     bootRet literals (directBifKey obj) addrOf).prog, cm, ma, pw⟩) h L A hp_lowOf ids (wfTyped_lowOf cs cert) owes

@@ -1,5 +1,4 @@
 import BeamcProofs.Opt.Extracted.SroaPosScope
-import BeamcProofs.Opt.Extracted.FactSegments
 import BeamcProofs.Opt.Preserve.DceTermUses
 import BeamcProofs.RouteB.Dominance
 
@@ -221,14 +220,7 @@ theorem before_step (h : VerifiedFacts f) (run : ssa.verify.build_segments f = o
   · obtain ⟨E, z⟩ := w
     dsimp only at hj arm zero hE
     subst zero
-    have target : ∃ t ∈ termTargets f.blocks.val[b].term, t.val = E := by
-      unfold armTargets at arm
-      split at arm
-      · rename_i found
-        obtain ⟨x, hx, e⟩ := List.mem_map.mp arm
-        have targets := BeamcProofs.Opt.Extracted.FactSegments.arm_targets found.choose_spec
-        exact ⟨x.2, by rw [← targets]; exact List.mem_map_of_mem hx, e⟩
-      · cases arm
+    have target : ∃ t ∈ termTargets f.blocks.val[b].term, t.val = E := List.mem_map.mp arm
     obtain ⟨t, ht, e⟩ := target
     exact arrive ha hn hle hb hE (.inl hj)
       (exit_edge h run rows (Or.inr ⟨by rw [blockRows_eq hb]; exact hj, hb, t, ht, e⟩)).2 ne before
