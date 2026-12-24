@@ -232,6 +232,7 @@ inductive SilEdge (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfm
       {ps ps1 q : certcheck_mach.path_check.P} {w w1 : Std.U64} (bu kk : Std.Usize) (n : Std.U32)
       {t : Std.U32} {a : alloc.vec.Vec Std.U32} (lt : bu.val < f.blocks.val.length)
       (h : certcheck_mach.path_check.src_row ar f px ps bu kk true w = ok (.Left t a, ar1, ps1, w1))
+      (np : ps1.next_pair = ps.next_pair)
       (bind : certcheck_mach.path_check.bind_params f { ps1 with step := n } t a.deref = ok (true, q))
       (fin : ArOK ar1) : SilEdge f px bu.val kk.val (ar, ps, w) t.val (ar1, q, w1)
   | term {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -246,7 +247,7 @@ theorem SilEdge.sil {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.cert
     {b k t b' k' : Nat} {st st1 st' : SSt} (h : SilEdge f px b k st t st1) (rest : Sil f px t 0 st1 b' k' st') :
     Sil f px b k st b' k' st' := by
   cases h with
-  | taken bu kk n lt h bind fin => exact .taken bu kk n lt h bind fin rest
+  | taken bu kk n lt h np bind fin => exact .taken bu kk n lt h np bind fin rest
   | term bu n arm hb ht h bind fin => exact .term bu n arm hb ht h bind fin rest
 
 /-- **A run that is not empty**: its first step, then the rest. -/
@@ -330,25 +331,26 @@ theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx
       ∃ s' tr, ResPlus (Quiet f base m) runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
         SrcAtPos Ls runtime code f base m entry E t 0 st'.1 st'.2.1 s' ∧ ProcKeep s s' := by
   cases run with
-  | @taken ar ar1 ps ps1 q w w1 bu kk n t a lt h bind fin =>
+  | @taken ar ar1 ps ps1 q w w1 bu kk n t a lt h np bind fin =>
     intro s hs
     obtain ⟨nov, bd, fu⟩ := fin
     have wf : (absArena ar).WF := hs.ok.2.1.1
     obtain ⟨q', bind', rfl⟩ := bind_params_step bind
     obtain ⟨ok1, -⟩ := ok_src_taken h wf nov bd
       (fun v i hv ne => ⟨(hs.env.1 v i hv ne).1, hs.env.2.2.2.1 v i hv ne⟩) S.envT S.dsafe
-      jframe_forall justOk_forall fu hs.ok
+      jframe_forall justOk_forall fu hs.ok (fun _ _ _ _ _ _ tk => (takenExc_pairs tk np).elim)
     have lt1 : LitsEq ps ps1 := by
       obtain ⟨blk, ins, uses, args, ar1', -, -, -, -, -, -, -, s3, ar2, -, -, tk, -⟩ := src_row_taken h
+      replace tk := tk.resolve_right (fun e => takenExc_pairs e np)
       obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, rfl⟩ := tk
       obtain ⟨n', rfl⟩ := next_dec_shape hnd
       exact ⟨rfl, rfl⟩
     obtain ⟨s1, tr1, st1, er1, md1, pc1, env1, wf1, rc1, pk1⟩ := src_taken_sound runtime code names
-      (S.rows _ lt) h bind' ⟨hs.md, hs.pc⟩ hs.env wf nov bd S.literals S.hnames
+      (S.rows _ lt) h np bind' ⟨hs.md, hs.pc⟩ hs.env wf nov bd S.literals S.hnames
       S.uniq S.pscope hs.reach S.just (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3)
       (Ok.lits lt1.1.symm lt1.2.symm ok1) hs.safe
     obtain ⟨tblk, -, -, -, bl, bq, -⟩ := bind_params_spec bind'
-    obtain ⟨blk, ins, hb, hi, nk⟩ := src_taken_quiet h S.just (by omega)
+    obtain ⟨blk, ins, hb, hi, nk⟩ := src_taken_quiet h np S.just (by omega)
     exact ⟨s1, tr1, ⟨_, _, [], ⟨hs.md, _, blk, hb, .inl ⟨_, ins, hi, hs.pc, nk⟩⟩, st1, .refl _,
       (List.append_nil _).symm⟩, er1, ⟨md1, by simpa using pc1, env1, rc1, Ok.lits (q := ps1) bl bq ok1,
       safeFrom_next hs.safe st1⟩, pk1⟩
