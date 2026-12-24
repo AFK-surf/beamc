@@ -172,7 +172,8 @@ compares the stack from the call's SP to `Process.stack_hi` at every call of a r
 `rt.RecvWait` among them. The walk goes to the last compiled frame however deep the stack is. At the same calls the roots
 are compared as terms: C21 those in stack slots (of the first 4,096 frames) and in registers, C10 a caller's in the slot
 a younger frame saved it in (64 frames) and again in the register where that frame has returned to, C8 and C21's one
-function the ones in `ctx` (not for `rt.ApplyMfa` and `rt.RecvWait`, as on x86-64). C22 reads `ctx.x_extra` and its
+function the ones in `ctx`, a live x register also as a term, as C5 does the exception fields (on x86-64 not the
+x registers of `rt.ApplyFun`, nor `ctx` for `rt.ApplyMfa` and `rt.RecvWait`). C22 reads `ctx.x_extra` and its
 buffer at every call of a row. `sfrows.erl` runs a second time with `MACHEV_PROBE_C18_DROP_ROOT=1` and
 `MACHEV_PROBE_STALE_ROOT=1` (the first root of each kind that a collection moved is recorded as the word it was), and
 C10, C18 and C21 have to be red there and nothing else. `test_frames.py` changes every word of a stack laid out by
@@ -180,7 +181,7 @@ C10, C18 and C21 have to be red there and nothing else. `test_frames.py` changes
 has to return from every thunk but `RecvNext` (`sfrecv.erl` does), `BifDiv` and `BifRem` (no program calls them: `div`
 and `rem` are builtin calls), from a stack growth and from a call its process was switched out in, and a collection
 has to move a root in a stack slot, one in a callee-saved register, one in a save slot, which is then restored, and an
-exception field's term. An x register that differs after such a call is counted: a live one is a root, and one that is
+exception field's term. An x register that differs after such a call is counted: a live one is a root and judged, and one that is
 not live is not C5's to allow or refuse (`RowSat` lets a row that collects change it, `RtWritable` does not; these
 are the captures `rt.ApplyFun` writes, which C17 compares on x86-64 only, and the ones a collection fills with NIL). `sfrecv.erl` has to reach every case of
 `C34_NEED`. Exit 3 when a clause fails, 2 when a call is undecided, a case is not reached, the record is cut short, a

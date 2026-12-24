@@ -13,7 +13,7 @@ x30 as they were: the same call, not another."""
 import collections, gdb, hashlib, json, os, re, struct, subprocess, sys, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cmpval, frames, mqstate, termfp  # noqa: E402  (no gdb)
-from acheck import thunks  # noqa: E402
+from acheck import live_x, thunks  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = open(os.environ["APROBE_OUT"], "w")
@@ -90,10 +90,11 @@ def snap(callee, ctx, sp, names):
     return s
 
 
-def exc_terms(s, word):
-    """C5: the exception fields of ctx, which a collection may move, as terms."""
+def ctx_terms(e, s, word):
+    """C5: the fields of ctx that a collection may move, as terms: the exception's and the live x registers."""
+    live = ["x%d" % i for i in range(min(live_x(e, ROW[e["callee"]]), ROWS["abi"]["xRegs"]))]
     ctx = bytes.fromhex(s["ctx"])
-    words = {f: struct.unpack_from("<Q", ctx, CTXOFF[f])[0] for f in ("excReason", "excTrace")}
+    words = {f: struct.unpack_from("<Q", ctx, CTXOFF[f])[0] for f in ("excReason", "excTrace", *live)}
     return {f: {"word": w, "fp": termfp.fingerprint(w, word)} for f, w in words.items()}
 
 
@@ -107,7 +108,7 @@ def before(e, s, sp):
     """What the clauses on a collection read before the call: C5's terms, C18's stack, C3's roots, C21's and C10's."""
     ctx, (word, by) = e["ctx"], terms_of(s)
     walk = frames.walk_frame_chain(e["ra"], lambda off: word(sp + off), frames.PUSH, max(frames.FRAME_CAP + 1, frames.C18_DEPTH))
-    s.update(c5=exc_terms(s, word), c5_heap=frames.heap_bounds(ctx), c18=frames.c18_enter(e["id"], sp, ctx, walk))
+    s.update(c5=ctx_terms(e, s, word), c5_heap=frames.heap_bounds(ctx), c18=frames.c18_enter(e["id"], sp, ctx, walk))
     s.update(frames.roots_enter(walk, sp, *by))
     if walk["frames"] is not None:
         model = {k for r, _, _ in walk["frames"] for (kind, _, k) in r[2] if kind == 0}
@@ -118,7 +119,7 @@ def before(e, s, sp):
 
 def after(e, s, sp):
     pre, (word, by) = e["pre"], terms_of(s)
-    s.update(c5=exc_terms(s, word), c5_heap=frames.heap_bounds(e["ctx"]), c18=frames.c18_leave(e["id"], sp),
+    s.update(c5=ctx_terms(e, s, word), c5_heap=frames.heap_bounds(e["ctx"]), c18=frames.c18_leave(e["id"], sp),
              c5_collected=collections_of[e["ctx"]] > e["collections"])
     if sp != pre["sp"]:
         return  # C1's to judge: the roots are not at these places from here
@@ -164,7 +165,7 @@ class Return(Stop):
         if e["id_word"] != rd64(e["ctx"] + LAYOUT["id"]):
             return close(e["ctx"], None, "another process")
         s = snap(e["callee"], e["ctx"], sp, ("x0", "x28"))
-        s["entered"] = where(s["x"]["x0"]) if e["callee"] == "thunk.applyMfaPacked" else None
+        s["entered"] = where(s["x"]["x0"]) if e["callee"] in ("thunk.applyMfaPacked", "rt.ApplyMfa") else None
         if "collections" in e:
             after(e, s, sp)
         close(e["ctx"], s, "returned")

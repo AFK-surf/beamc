@@ -20,8 +20,8 @@ NAMES = {"x0": "rax", "x1": "rsi", "x2": "rdx"}
 ROWS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rows-a64.json")))
 ROW = {**ROWS["rows"], **ROWS["others"]}
 REGNO = {**{i: "x%d" % i for i in range(31)}, ROWS["arch"]["spReg"]: "rsp"}
-# an x register that differs after a call that may collect: check.py lists it as not decided. A live one is a root,
-# C8's and C21's to judge; RtWritable has a thunk write no other (live_x)
+# an x register that differs after a call that may collect: check.py lists it as not decided. A live one is a root
+# (live_x), judged as a term, as C5 does the exception fields, and by C8 and C21; RtWritable has a thunk write no other
 X_MOVED = "C5 ctxFrame-relocatable (collects; Relocated is v2)"
 CTX = REGNO[ROWS["arch"]["ctxReg"]]
 NOT_HERE = {"rt.RecvNext",  # sfrows leaves no message in its queue, sfrecv does
@@ -64,7 +64,8 @@ def translate(e):
 
 def live_x(e, row):
     """How many x registers are the row's roots (`liveX`, MachEv.lean `rowOf`): the arity, packed in argument 1, or
-    ApplyFun's argument 2 or ApplyMfa's 3 (`liveXAtArity3` has argument 1's only)."""
+    ApplyFun's argument 2 or ApplyMfa's 3 (`liveXAtArity3` has argument 1's only, so check.py's x86-64 runs do not judge
+    these two)."""
     if e["callee"] in ("rt.ApplyFun", "rt.ApplyMfa"):
         return e["pre"]["x"]["x2" if e["callee"] == "rt.ApplyFun" else "x3"]
     return (e["pre"]["x"]["x1"] >> 32) & 0xFFFF if row["liveXAtArity3"] == 3 else 0
@@ -108,13 +109,16 @@ def row_check(e, t, stats, fail, atoms):
     if not row["collects"]:
         return
     check.c10_check(t, stats, fail)
-    roots = []
-    if e["callee"] in ROWS["rows"]:  # of the others rows-a64.json has not what x registers they keep, as on x86-64
-        stats[(e["callee"], "c8")] += check.c8_check(t, row, ROWS, a["x1"], outside, stats, fail)
-        ca, cb = (check.words(s["ctx"]) for s in (t["pre"], t["post"]))
-        at = lambda f: ROWS["abi"]["ctxOff"][f] // 8
-        roots = [(ca[at(f)], cb[at(f)], "ctx " + f) for f in check.ctx_roots(t, row, ROWS, a["x1"], outside, "c21", stats)[0]]
-    check.c21_check(t, stats, fail, roots)
+    # check.py reads liveX packed in one argument: the row's own, given that way
+    packed, by_arity = live_x(e, row) << 32, dict(row, liveXAtArity3=3)
+    stats[(e["callee"], "c8")] += check.c8_check(t, by_arity, ROWS, packed, outside, stats, fail)
+    ca, cb = (check.words(s["ctx"]) for s in (t["pre"], t["post"]))
+    at = lambda f: ROWS["abi"]["ctxOff"][f] // 8
+    roots = check.ctx_roots(t, by_arity, ROWS, packed, outside, "c21", stats)[0]
+    live = [f for f in roots if f not in check.C5_EXC]
+    stats[(e["callee"], "x-live")] += len(live)
+    check.c5_relocated_check(t, live, stats, fail)
+    check.c21_check(t, stats, fail, [(ca[at(f)], cb[at(f)], "ctx " + f) for f in roots])
 
 
 def judge(events, atoms, dbif, admitted):
@@ -162,6 +166,7 @@ def unmeasured(stats, record, options):
         if row and e["why"] != "returned" and not row["mayExit"] and not row["mayExhaust"]:
             why.append("call %d of %s from %s did not return, and its row has it always do" % (e["id"], e["callee"], e["site"]))
     fields = [k[len("c5-undecided:"):] for (_, k), v in stats.items() if k.startswith("c5-undecided:") and v]
+    fields += [k[len("c5-unread:"):] for (_, k), v in stats.items() if k.startswith("c5-unread:") and v]
     why += ["C5 undecided on %s" % f for f in sorted(set(fields))]
     if "--rows" in options:
         seen = {c for (c, k), v in stats.items() if k == "c33" and v}
@@ -174,6 +179,7 @@ def unmeasured(stats, record, options):
             ("stack slot C21 reads", "c21-moved"), ("younger frame's save slot", "c10-moved")) if not total(k)]
         why += [] if any(k.startswith("c5-relocated:") and v for (_, k), v in stats.items()) else ["no collection moved an exception field's term"]
         why += [] if stats[("c10-restore", "n")] else ["no frame restored a caller's root after a collection"]
+        why += ["no live x register of %s compared" % c for c in ("rt.ApplyFun", "rt.ApplyMfa", "thunk.applyMfaPacked") if not stats[(c, "x-live")]]
         why += [] if total("c8") else ["no immediate root of ctx compared"]
         why += ["no call of %s decided" % c for c in ("thunk.bifDirect", "thunk.applyMfaPacked") if not stats[(c, "c35")]]
     if "--recv-rows" in options:
@@ -205,9 +211,10 @@ def main():
     print("C1, C2, C4, C5 back at the return address with SP, ctx and what the row keeps: " + counted("frame"))
     print("C1, C2 alone, a thunk rows-a64.json has no row of: " + counted("back"))
     print("C3 callee-saved registers a collection moved, each a root: " + counted("csr-moved-root"))
-    print("C5 exception fields: " + (", ".join("%s %s %d" % (c, k[3:], v) for (c, k), v in sorted(stats.items()) if k.startswith("c5-") and v) or "none"))
+    print("C5 exception fields, and live x registers, as terms: " + (", ".join("%s %s %d" % (c, k[3:], v) for (c, k), v in sorted(stats.items()) if k.startswith("c5-") and v) or "none"))
     print("C5 x registers that differ after a call that may collect: live, so roots: %s; not live, which RowSat allows and RtWritable does not: %s"
           % (counted("x-moved-live"), counted("x-moved-not-live")))
+    print("C5, C8, C21 live x registers compared: " + counted("x-live"))
     print("C8 immediate roots in ctx, unchanged: " + counted("c8"))
     print("C18 the stack above the call kept but at roots: %d calls, %d words compared, %d roots rewritten in %d calls; by thunk: %s"
           % (total("c18-calls"), total("c18-words"), total("c18-root-writes"), total("c18-root-write-calls"), counted("c18-calls")))
