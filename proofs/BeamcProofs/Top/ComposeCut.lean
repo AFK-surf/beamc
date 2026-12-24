@@ -43,7 +43,7 @@ theorem composeCut_of
       (funs : FunSignatures) (bootRet : BitVec 64) (literals : ConstArea),
       CertifiedRunCut prod raw .LinuxX86_64 witness st img →
       LoadsImageX86 model funs bootRet literals → DriverAgrees obj img → model.Coherent →
-      HeapAheadX86 obj model st bootRet literals)
+      HeapAheadX86 obj model st bootRet literals fun process => ∃ call native, model.boot obj call process native)
     (hselhop : ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
       (model : NativeModel (X86StOf obj.text obj.relocs) World)
@@ -62,6 +62,7 @@ theorem composeCut_of
     nativeMachEv_x86_cut run (selStructX86_of_run run)
       (hguard World prod raw witness st img obj model funs bootRet literals run env agrees coherent)
       (hheap World prod raw witness st img obj model funs bootRet literals run env agrees coherent)
+      (fun call _ native b => ⟨call, native, b⟩)
       agrees env.booting env.marks env.thunkReturn env.arrivals
   exact backendSim_of_hops i outer
     (fun call process native booted point entry safe =>
