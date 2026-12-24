@@ -75,7 +75,8 @@ theorem rets_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {target
   rw [same]
   exact lift_ret_types compiled.lifted g _ hcore
 
-/-- **The `ret` of `Boot.stack`, at every function** of the whole program of an accepted `check_program_cut` of a certified build. -/
+/-- **The `ret` of `Boot.stack`, at every function** of the whole program of an accepted `check_program_cut` of a
+certified build. -/
 theorem wprog_ret {World : Type} {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
     (compiled : CompileSpec mode raw target witness extra st) (cert : certified mode = true)
