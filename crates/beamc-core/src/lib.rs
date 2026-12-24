@@ -865,6 +865,35 @@ mod certified_build_tests {
         let hit: alloc::vec::Vec<u8> = r.functions[0].iter().filter(|f| f.1 != 0).map(|f| f.1).collect();
         assert_eq!(hit.len(), 1, "{:?}", r.functions);
         assert!(hit[0] & ssa::NARROW_FN_LITERAL != 0, "{:?}", r.functions);
+        // A `bif1` naming the module's own export (`BIF-IMPORT`): `NARROW_FN_BIF`. The lifted
+        // program is f0's, so only the bytecode checks see it; the opcode is outside the
+        // allowlist too, so `check_narrow` refuses it either way.
+        let mut own = prog.clone();
+        let own_import = own_export_import(&mut own.modules[0]);
+        let code = &mut own.modules[0].code;
+        code[k] = bif1(own_import);
+        assert!(ssa::program::check_narrow(&own, &core_ssa, true).is_err());
+        let r = ssa::narrow_report(&own, &core_ssa);
+        let hit: alloc::vec::Vec<u8> = r.functions[0].iter().filter(|f| f.1 != 0).map(|f| f.1).collect();
+        assert_eq!(hit.len(), 1, "{:?}", r.functions);
+        assert!(hit[0] & ssa::NARROW_FN_BIF != 0, "{:?}", r.functions);
+    }
+
+    /// Adds an import of `m`'s own one-argument export and returns its index.
+    fn own_export_import(m: &mut beam::BeamModule) -> u64 {
+        let own = m.atoms.iter().position(|a| *a == m.name).expect("the module's name") as u32;
+        let e = m.exports.iter().find(|e| e.arity == 1).expect("an export of one argument");
+        let import = beam::ImportEntry { mod_atom: own, fun_atom: e.fun_atom, arity: 1 };
+        m.imports.push(import);
+        (m.imports.len() - 1) as u64
+    }
+
+    /// `bif1 import x0 -> x0`, raising on failure.
+    fn bif1(import: u64) -> beam::BeamInstr {
+        beam::BeamInstr {
+            opcode: beam::opcodes::OP_BIF1,
+            args: alloc::vec![beam::BeamArg::Label(0), beam::BeamArg::Unsigned(import), beam::BeamArg::XReg(0), beam::BeamArg::XReg(0)],
+        }
     }
 
     /// The certified build compiles a `test_heap`: `check_narrow` admits it (the lift hop covers

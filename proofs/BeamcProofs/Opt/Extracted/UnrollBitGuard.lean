@@ -546,12 +546,12 @@ theorem rewind_step {World : Type} {runtime : Runtime World} {program : Program}
     change (match s.process.heap[address]?.map (address, ·) with
       | some (a, ctx) =>
         if (initial.position : Int) < 0 then
-          PrimOutcome.failed _ s.process
+          PrimOutcome.malformed
         else
           match ctx.seek (initial.position : Int).toNat with
           | some rest => PrimOutcome.values [] {s.process with heap := s.process.heap.set! a rest}
-          | none => PrimOutcome.failed _ s.process
-      | none => PrimOutcome.failed _ s.process) = _
+          | none => PrimOutcome.malformed
+      | none => PrimOutcome.malformed) = _
     simp [live, seek]
   change (match CoreToFullSsa.codeAt program s with
     | none => TracedStep.stuck

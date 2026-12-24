@@ -43,7 +43,9 @@ structure OpPrem (mf : BeamcCore.Mach.mach.PhysMachFunction) (p : mach_verify.se
     (op : beamc_core.mach.MachOp) (E : WEnv) (ops : List beamc_core.mach.MachOp)
     (m m' : BeamcProofs.Sim.MState) : Prop where
   hop : ops[m.pc]? = some op
-  st : BeamcProofs.Sim.MachStep ops m m'
+  /-- Of a local op only: no `MachStep` runs a `FrameEnter` / `FrameExit` (`MachEv` edges,
+  `EnterInv.machStep_not_frame`), whose step `enter` / `exit` give. -/
+  st : (∀ f, op ≠ .FrameEnter f) → (∀ f, op ≠ .FrameExit f) → BeamcProofs.Sim.MachStep ops m m'
   /-- `AluRR` / `AluRI`: the machine computes logic-op flags. -/
   logic : m.env.logicFlags = true
   /-- `LeaSym` / `PrimDesc`: the environment's symbols are the machine's. -/
@@ -114,37 +116,37 @@ theorem segSound_step {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice 
   obtain ⟨wf, sm, pv⟩ := cs
   cases op with
   | MovRR d s =>
-    exact out_of (e2_movRR h wf pre no sm pv P.hop P.st pin)
+    exact out_of (e2_movRR h wf pre no sm pv P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
   | MovRI d i =>
-    exact out_of (e2_movRI h ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
+    exact out_of (e2_movRI h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
   | Load d b o =>
-    exact out_of (e2_load h ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
+    exact out_of (e2_load h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
   | Store s b o =>
-    exact out_of (e2_store h ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
+    exact out_of (e2_store h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
   | Lea d b o =>
-    exact out_of (e2_lea h ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
+    exact out_of (e2_lea h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
   | AluRR a d s =>
-    exact out_of (e2_aluRR h ⟨wf, sm, pv⟩ pre no P.hop P.st P.logic pin)
+    exact out_of (e2_aluRR h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) P.logic pin)
   | AluRI a d i =>
-    exact out_of (e2_aluRI h ⟨wf, sm, pv⟩ pre no P.hop P.st P.logic pin)
+    exact out_of (e2_aluRI h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) P.logic pin)
   | MulOvf d s =>
-    exact out_of (e2_mulOvf h ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
+    exact out_of (e2_mulOvf h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
   | Shift o d a =>
-    exact out_of (e2_shift h ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
+    exact out_of (e2_shift h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
   | CmpRR a b =>
-    exact out_of (e2_cmpRR h ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
+    exact out_of (e2_cmpRR h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
   | CmpRI a i =>
-    exact out_of (e2_cmpRI h ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
+    exact out_of (e2_cmpRI h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
   | SetCC cd d =>
-    exact out_of (e2_setCC h (P.setcc _ _ rfl) ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
+    exact out_of (e2_setCC h (P.setcc _ _ rfl) ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
   | LoadIdx d b i s =>
-    exact out_of (e2_loadIdx h (P.idx _ _ _ _ rfl) ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
+    exact out_of (e2_loadIdx h (P.idx _ _ _ _ rfl) ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
   | LeaSym d s =>
-    exact out_of (e2_leaSym h ⟨wf, sm, pv⟩ pre no P.hop P.st pin P.syms)
+    exact out_of (e2_leaSym h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin P.syms)
   | PrimDesc d l =>
-    exact out_of (e2_primDesc h ⟨wf, sm, pv⟩ pre no P.hop P.st pin P.syms)
+    exact out_of (e2_primDesc h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin P.syms)
   | FloatCmp a b =>
-    exact out_of (e2_floatCmp h P.hop P.st pin)
+    exact out_of (e2_floatCmp h P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
   | FrameEnter f =>
     exact out_pin (e2_frameEnter h ⟨wf, sm, pv⟩ pre no (P.frameSp f (.inl rfl)) (P.enter f rfl) pin)
   | FrameExit f =>
@@ -199,22 +201,22 @@ theorem segSound_step_full {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : S
   generalize c.op = op at h cov P nE nX
   obtain ⟨wf, sm, pv⟩ := cs
   cases op with
-  | MovRR d s => exact full_of (e2_movRR h wf pre no sm pv P.hop P.st pin)
-  | MovRI d i => exact full_of (e2_movRI h ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
-  | Load d b o => exact full_of (e2_load h ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
-  | Store s b o => exact full_of (e2_store h ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
-  | Lea d b o => exact full_of (e2_lea h ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
-  | AluRR a d s => exact full_of (e2_aluRR h ⟨wf, sm, pv⟩ pre no P.hop P.st P.logic pin)
-  | AluRI a d i => exact full_of (e2_aluRI h ⟨wf, sm, pv⟩ pre no P.hop P.st P.logic pin)
-  | MulOvf d s => exact full_of (e2_mulOvf h ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
-  | Shift o d a => exact full_of (e2_shift h ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
-  | CmpRR a b => exact full_of (e2_cmpRR h ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
-  | CmpRI a i => exact full_of (e2_cmpRI h ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
-  | SetCC cd d => exact full_of (e2_setCC h (P.setcc _ _ rfl) ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
-  | LoadIdx d b i s => exact full_of (e2_loadIdx h (P.idx _ _ _ _ rfl) ⟨wf, sm, pv⟩ pre no P.hop P.st pin)
-  | LeaSym d s => exact full_of (e2_leaSym h ⟨wf, sm, pv⟩ pre no P.hop P.st pin P.syms)
-  | PrimDesc d l => exact full_of (e2_primDesc h ⟨wf, sm, pv⟩ pre no P.hop P.st pin P.syms)
-  | FloatCmp a b => exact full_of (e2_floatCmp h P.hop P.st pin)
+  | MovRR d s => exact full_of (e2_movRR h wf pre no sm pv P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
+  | MovRI d i => exact full_of (e2_movRI h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
+  | Load d b o => exact full_of (e2_load h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
+  | Store s b o => exact full_of (e2_store h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
+  | Lea d b o => exact full_of (e2_lea h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
+  | AluRR a d s => exact full_of (e2_aluRR h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) P.logic pin)
+  | AluRI a d i => exact full_of (e2_aluRI h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) P.logic pin)
+  | MulOvf d s => exact full_of (e2_mulOvf h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
+  | Shift o d a => exact full_of (e2_shift h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
+  | CmpRR a b => exact full_of (e2_cmpRR h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
+  | CmpRI a i => exact full_of (e2_cmpRI h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
+  | SetCC cd d => exact full_of (e2_setCC h (P.setcc _ _ rfl) ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
+  | LoadIdx d b i s => exact full_of (e2_loadIdx h (P.idx _ _ _ _ rfl) ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
+  | LeaSym d s => exact full_of (e2_leaSym h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin P.syms)
+  | PrimDesc d l => exact full_of (e2_primDesc h ⟨wf, sm, pv⟩ pre no P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin P.syms)
+  | FloatCmp a b => exact full_of (e2_floatCmp h P.hop (P.st (fun _ => nofun) (fun _ => nofun)) pin)
   | FrameEnter f => exact absurd rfl (nE f)
   | FrameExit f => exact absurd rfl (nX f)
   | Bswap d w => exact (e2_bswap_absurd h pre no sm swf).elim

@@ -59,6 +59,29 @@ impl Request {
             set(target);
         })
     }
+
+    /// The request `process_info(Pid, Items)` sends `Pid`. `asker` gets the answer as a message, not as the end of a
+    /// wait. The items are those that tell of the process's state; left out are its memory, its reductions, where it
+    /// is and its last calls, which depend on how far it has got when it is asked. `priority_messages` can depend on
+    /// it too, when the call is what makes the first priority alias; `all_signals` has made one before, so here it is
+    /// `true` in either order. No certified program sends this request (`R-RT-FETCH-COMMUTE`).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn process_info(asker: Eterm) -> Self {
+        let items: Vec<Eterm> = [
+            "registered_name", "initial_call", "status", "messages", "message_queue_len", "message_queue_data",
+            "links", "monitors", "monitored_by", "dictionary", "label", "parent", "priority_messages",
+            "sequential_trace_token", "async_dist", "trap_exit", "error_handler", "priority", "group_leader",
+            "max_heap_size", "min_heap_size", "min_bin_vheap_size", "fullsweep_after", "suspending",
+        ]
+        .map(atom)
+        .into();
+        let items = OwnedTerm::build(|heap| heap::make_list(heap, &items));
+        let keys = InfoKeys::parse(Some(items.term())).expect("items");
+        Self::new(move |target| {
+            let answer = info_of(&keys, target).expect("an answer");
+            scheduler::send_external(asker, |heap| heap::copy_term(answer.term(), heap));
+        })
+    }
 }
 
 impl Request {
@@ -837,14 +860,18 @@ pub(crate) fn process_info(process: &mut Process, args: &[Eterm]) -> BifResult {
         send(
             target,
             Request(Box::new(move |target| {
-                let result = target.map_or(Ok(OwnedTerm::immediate(Eterm::UNDEFINED)), |target| {
-                    // Handling the request costs the target reductions, as in ERTS.
-                    target.reductions = target.reductions.saturating_add(PROCESS_INFO_REDS);
-                    keys.collect_owned(target, false)
-                });
-                complete.finish(result);
+                complete.finish(info_of(&keys, target));
             })),
         );
+    })
+}
+
+/// What `process_info/1,2` has the target run.
+fn info_of(keys: &InfoKeys, target: Option<&mut Process>) -> Result<OwnedTerm, Exc> {
+    target.map_or(Ok(OwnedTerm::immediate(Eterm::UNDEFINED)), |target| {
+        // Handling the request costs the target reductions, as in ERTS.
+        target.reductions = target.reductions.saturating_add(PROCESS_INFO_REDS);
+        keys.collect_owned(target, false)
     })
 }
 

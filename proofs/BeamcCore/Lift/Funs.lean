@@ -43075,6 +43075,192 @@ def ssa.program.first_untabled_module
   let bad := alloc.vec.Vec.len prog.modules
   ssa.program.first_untabled_module_loop prog.modules bad 0#usize
 
+/-- [beamc_core::ssa::program::import_is_bif]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.import_is_bif
+  (m : beam.BeamModule) (im : beam.ImportEntry) : Result Bool := do
+  let module ← lift (UScalar.cast .Usize im.mod_atom)
+  let function ← lift (UScalar.cast .Usize im.fun_atom)
+  let i := alloc.vec.Vec.len m.atoms
+  if module < i
+  then
+    let i1 := alloc.vec.Vec.len m.atoms
+    if function < i1
+    then
+      let s ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+          m.atoms module
+      let b ←
+        alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s (toStr
+          "erlang")
+      if b
+      then
+        let s1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+            m.atoms function
+        let b1 ←
+          alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s1 (toStr
+            "apply")
+        if b1
+        then ok false
+        else
+          let s2 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
+          let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s1
+          ssa.bifs.resolves_to_bif s2 s3 im.arity
+      else
+        let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
+        let s2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+            m.atoms function
+        let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
+        ssa.bifs.resolves_to_bif s1 s3 im.arity
+    else ok false
+  else ok false
+
+/-- [beamc_core::ssa::program::bif_operand_narrow]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.bif_operand_narrow
+  (m : beam.BeamModule) (ins : beam.BeamInstr) (pos : Std.Usize) :
+  Result Bool
+  := do
+  let i := alloc.vec.Vec.len ins.args
+  if pos < i
+  then
+    let ba ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        ins.args pos
+    match ba with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ => ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned i1 =>
+      let i2 := alloc.vec.Vec.len m.imports
+      let i3 ← lift (UScalar.cast .U64 i2)
+      if i1 < i3
+      then
+        let i4 ← lift (UScalar.cast .Usize i1)
+        let ie ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beam.ImportEntry) m.imports i4
+        ssa.program.import_is_bif m ie
+      else ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  else ok false
+
+/-- [beamc_core::ssa::program::bif_import_narrow]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.bif_import_narrow
+  (m : beam.BeamModule) (ins : beam.BeamInstr) : Result Bool := do
+  if ins.opcode = beam.opcodes.OP_BIF0
+  then ssa.program.bif_operand_narrow m ins 0#usize
+  else
+    if ins.opcode = beam.opcodes.OP_BIF1
+    then ssa.program.bif_operand_narrow m ins 1#usize
+    else
+      if ins.opcode = beam.opcodes.OP_BIF2
+      then ssa.program.bif_operand_narrow m ins 1#usize
+      else
+        if ins.opcode = beam.opcodes.OP_BIF3
+        then ssa.program.bif_operand_narrow m ins 1#usize
+        else
+          if ins.opcode = beam.opcodes.OP_GC_BIF1
+          then ssa.program.bif_operand_narrow m ins 2#usize
+          else
+            if ins.opcode = beam.opcodes.OP_GC_BIF2
+            then ssa.program.bif_operand_narrow m ins 2#usize
+            else
+              if ins.opcode = beam.opcodes.OP_GC_BIF3
+              then ssa.program.bif_operand_narrow m ins 2#usize
+              else ok true
+
+/-- [beamc_core::ssa::program::module_bif_imports_narrow]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.module_bif_imports_narrow_loop.body
+  (m : beam.BeamModule) (ok1 : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len m.code
+  if j < i
+  then
+    let bi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        beam.BeamInstr) m.code j
+    let b ← ssa.program.bif_import_narrow m bi
+    let j1 ← j + 1#usize
+    ok (cont (ok1 && b, j1))
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::module_bif_imports_narrow]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.module_bif_imports_narrow_loop
+  (m : beam.BeamModule) (ok1 : Bool) (j : Std.Usize) : Result Bool := do
+  loop
+    (fun (ok2, j1) => ssa.program.module_bif_imports_narrow_loop.body m ok2 j1)
+    (ok1, j)
+
+/-- [beamc_core::ssa::program::module_bif_imports_narrow]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[reducible]
+def ssa.program.module_bif_imports_narrow
+  (m : beam.BeamModule) : Result Bool := do
+  ssa.program.module_bif_imports_narrow_loop m true 0#usize
+
+/-- [beamc_core::ssa::program::first_foreign_bif_module]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.first_foreign_bif_module_loop.body
+  (v : alloc.vec.Vec beam.BeamModule) (bad : Std.Usize) (i : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if bad = i1
+  then
+    let i2 := alloc.vec.Vec.len v
+    if i < i2
+    then
+      let bm ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.BeamModule) v i
+      let b ← ssa.program.module_bif_imports_narrow bm
+      let bad1 ← if b
+                   then ok bad
+                   else ok i
+      let i3 ← i + 1#usize
+      ok (cont (bad1, i3))
+    else ok (done bad)
+  else ok (done bad)
+
+/-- [beamc_core::ssa::program::first_foreign_bif_module]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.first_foreign_bif_module_loop
+  (v : alloc.vec.Vec beam.BeamModule) (bad : Std.Usize) (i : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (bad1, i1) => ssa.program.first_foreign_bif_module_loop.body v bad1
+      i1)
+    (bad, i)
+
+/-- [beamc_core::ssa::program::first_foreign_bif_module]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.first_foreign_bif_module
+  (prog : beam.BeamProgram) : Result Std.Usize := do
+  let bad := alloc.vec.Vec.len prog.modules
+  ssa.program.first_foreign_bif_module_loop prog.modules bad 0#usize
+
 /-- [beamc_core::ssa::program::check_narrow]:
     Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
@@ -43164,7 +43350,16 @@ def ssa.program.check_narrow
                         ssa.program.lerr (toStr
                           "literal pool node naming a later node, a map with unequal key and value counts or a repeated key, a bitstring beyond its bytes or a native record in the certified build")
                       ok (core.result.Result.Err ce)
-                    else ok (core.result.Result.Ok ())
+                    else
+                      let b ← ssa.program.first_foreign_bif_module prog
+                      let i10 := alloc.vec.Vec.len prog.modules
+                      if b < i10
+                      then
+                        let ce ←
+                          ssa.program.lerr (toStr
+                            "bif instruction whose import is not a BIF in the certified build")
+                        ok (core.result.Result.Err ce)
+                      else ok (core.result.Result.Ok ())
   else ok (core.result.Result.Ok ())
 
 /-- [beamc_core::ssa::program::append_lifted_function]:

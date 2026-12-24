@@ -190,8 +190,8 @@ def Primitive.eval (runtime : Runtime World) (caller : Nat) (process : Process W
   -- `test_arity` assumes a tuple (see `Spec.ExtPrim.eval`): any other operand is stuck.
   | .tupleArity n, [.tuple fields] => .values [.bool (fields.length == n)] process
   | .makeCons, [head, tail] => .values [.cons head tail] process
-  -- The native integer skip accepts numeric widths only. The shared source
-  -- operation also accepts `all`, which the binary-skip instruction uses.
+  -- An integer width only, as the shared source operation (`segmentWidth`). OTP too fails on a size
+  -- operand `all` (`emit_bs_get_field_size`, `jit/*/instr_bs.cpp`).
   | .bsSkipInteger unit, [context, .int size] =>
     (Prim.bsSkip unit).eval runtime caller process [context, .int size]
   | .bsSkipInteger _, [_, _] => .failed ⟨.error, .atom atomBadarg, .nil⟩ process

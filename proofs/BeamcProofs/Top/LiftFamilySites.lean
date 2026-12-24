@@ -1,4 +1,5 @@
 import BeamcProofs.Top.LiftRecordProgram
+import BeamcProofs.Top.NarrowBifImports
 
 /-! # Site totality by opcode family (G4)
 
@@ -13,6 +14,7 @@ tables and its labels. Another family may need more of what `check_narrow` check
 (function extents, distinct atoms, refused functions, ...); it is added here when that family's proof needs it.
 `check_narrow` gives it (`programShape_of_narrow`), but it refuses no opcode itself: a family is not true just
 because the certified build refuses its instructions today.
+`bifImports` is there for the family `bif`, whose sites are not proved yet.
 -/
 
 namespace BeamcProofs.Top.LiftFamilySites
@@ -27,12 +29,15 @@ open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
 /-- The size, literals, tables and labels of an accepted program. -/
 structure ProgramShape (prog : BeamcCore.Lift.beam.BeamProgram) : Prop extends PlainBytecode prog where
   tabled : RecordTable.Tabled prog
+  /-- The import of a BIF instruction is a BIF, and not `erlang:apply` (`BIF-IMPORT`). -/
+  bifImports : NarrowBifImports.BifImports prog
   tries : LabelNotTryBlock.TryLabels prog
 
 theorem programShape_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) : ProgramShape prog where
   toPlainBytecode := plain_of_narrow narrow
   tabled := RecordTable.tabled_of_narrow narrow
+  bifImports := NarrowBifImports.bifImports_of_narrow narrow
   tries := LabelNotTryBlock.tryLabels_of_narrow narrow
 
 /-- **The G4 obligation of one family.** From a safe booted entry `entry`, every reachable state that agrees

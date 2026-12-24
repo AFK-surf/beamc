@@ -1988,8 +1988,10 @@ fn replaced(p: &mut Process) -> Eterm {
 }
 
 /// A signal of every kind but those that end the process (`FETCH-LOCAL` speaks of fetches without an exit; with
-/// `trap`, exit signals become messages, without it these are ignored). Of the requests to do something, which are one
-/// kind whatever they ask for: `group_leader/3`'s, `is_process_alive/1`'s and, as a system task, one that does nothing.
+/// `trap`, exit signals become messages, without it these are ignored), and every request another process makes of this
+/// one, which are one kind of signal whatever they ask for: those of `group_leader/3`, `is_process_alive/1`,
+/// `process_flag/3`, `process_info/2`, `process_display/2`, `suspend_process/2` and `resume_process/1` and, as system
+/// tasks, which a fetch only queues, those of `garbage_collect/2` and `check_process_code/3`.
 fn all_signals(p: &mut Process, other: Eterm, trap: bool) {
     let own = |i| OwnedTerm::immediate(Eterm::small(i));
     scheduler::alias(p, false, true); // aliases[0]: gone with its first message
@@ -2065,17 +2067,93 @@ fn all_signals(p: &mut Process, other: Eterm, trap: bool) {
     let reference = heap::make_ref(p, 1, 0);
     let asker = scheduler::lookup(other.pid_id()).unwrap();
     // SAFETY: the only scheduler runs this process.
-    crate::process_request::is_process_alive(unsafe { asker.proc_mut() }, &[p.pid(), reference]).unwrap();
+    let asker = unsafe { asker.proc_mut() };
+    use crate::process_request as ask;
+    // Whatever another process may ask this one for.
+    ask::is_process_alive(asker, &[p.pid(), reference]).unwrap();
+    ask::process_flag(asker, &[p.pid(), crate::atom!("save_calls"), Eterm::small(4)]).unwrap();
+    push(Signal::ProcessRequest(ask::Request::process_info(other)));
+    ask::process_display(asker, &[p.pid(), crate::atom!("backtrace")]).unwrap();
+    ask::suspend_process(asker, &[p.pid(), Eterm::NIL]).unwrap();
+    push(Signal::ProcessRequest(ask::Request::suspend(Eterm::from_pid(990_008))));
+    ask::resume_process(asker, &[p.pid()]).unwrap();
+    let id = heap::make_tuple(p, &[crate::atom!("async"), Eterm::small(1)]);
+    let options = heap::make_list(p, &[id]);
+    ask::garbage_collect(asker, &[p.pid(), options]).unwrap();
+    let check = heap::make_tuple(p, &[crate::atom!("check_process_code"), Eterm::small(2), Eterm::OK]);
+    ask::request_system_task(asker, &[p.pid(), crate::atom!("inherit"), check]).unwrap();
     scheduler::send(None, p.pid(), Eterm::small(5), false).ok().unwrap();
 }
 
-/// Runs `run` while another thread sends `p` the messages 0, 1, 2 and so on, the first before `run` begins;
-/// those not sent when it ends are sent then, so that every run has the same ones. With what `run` gave: how many
-/// signals it put into `p`'s queue itself, and how many the other thread did meanwhile.
-fn while_another_sends<R>(p: &mut Process, run: impl FnOnce(&mut Process) -> R) -> (R, usize, usize) {
+/// The kinds of signal `nth_signal` knows: every kind, and of the exits those that end nothing.
+const KINDS: usize = 20;
+
+/// The `i`th signal another thread sends, of kind `kind`. `alias` is a priority alias of the receiver, and `harmless`
+/// a reason that does not end it.
+fn nth_signal(kind: usize, i: u64, other: Eterm, alias: u64, harmless: Eterm) -> Signal {
+    use crate::process_request::Request;
+    let number = Eterm::small(i as i64);
+    let msg = || OwnedTerm::build(|f| heap::make_tuple(f, &[crate::atom!("meanwhile"), number]));
+    // `Unlink` and `Demonitor` undo the signal before them.
+    let peer = |i: u64| Eterm::from_pid(991_000 + i);
+    let far = |i: u64| OwnedTerm::build(|f| crate::term::make_ext_pid(f, crate::atom!("far@away"), 100 + i as u32, 0, 1));
+    let remote = |signal| Signal::Remote(Box::new(signal));
+    match kind {
+        0 => Signal::Msg(OwnedTerm::immediate(number)),
+        1 => Signal::InlineMsg(crate::mailbox::InlineMessage::from_term(msg().term()).unwrap()),
+        2 => {
+            let mut frag = crate::heap::HeapFrag::new();
+            let terms = vec![heap::make_tuple(&mut frag, &[Eterm::OK, number]), number];
+            Signal::MsgBatch { frag, terms }
+        }
+        3 => Signal::AliasMsg { alias, msg: msg() },
+        4 => Signal::PrioMsg { alias, msg: msg() },
+        5 => Signal::Link { from: peer(i) },
+        6 => Signal::Unlink { from: peer(i.saturating_sub(1)) },
+        7 => Signal::Monitor { from: other, ref_id: 9_000 + i, priority: false },
+        8 => Signal::Demonitor { from: other, ref_id: 9_000 + i.saturating_sub(1) },
+        9 => Signal::MonitorDown { ref_id: 8_000 + i, reason: OwnedTerm::immediate(Eterm::NORMAL) },
+        10 => Signal::Exit {
+            from: peer(i),
+            reason: OwnedTerm::immediate(harmless),
+            kind: crate::mailbox::ExitKind::Direct { kill_self_on_normal: false },
+        },
+        11 => remote(RemoteSignal::Link { from: far(i) }),
+        12 => remote(RemoteSignal::Unlink { from: far(i.saturating_sub(1)) }),
+        13 => remote(RemoteSignal::Exit { from: far(i), reason: OwnedTerm::immediate(harmless), link: false }),
+        14 => remote(RemoteSignal::SpawnReply {
+            ref_id: 7_000 + i,
+            result: far(i),
+            link: true,
+            monitor: true,
+            monitor_requested: true,
+            priority: false,
+            tag: Some(OwnedTerm::immediate(number)),
+        }),
+        15 => Signal::ProcessRequest(Request::group_leader(peer(i))),
+        16 => Signal::ProcessRequest(Request::process_info(other)),
+        17 => Signal::SystemTask(Request::noop()),
+        18 => Signal::LiteralSweep,
+        19 => Signal::RequestComplete,
+        _ => unreachable!(),
+    }
+}
+
+/// Runs `run` while another thread sends `p` signals of every kind in turn, from the kind `first` on, the first
+/// before `run` begins; those not sent when it ends are sent then, so that every run has the same ones. With what
+/// `run` gave: how many signals it put into `p`'s queue itself, and the kinds that the other thread did meanwhile.
+fn while_another_sends<R>(
+    p: &mut Process,
+    first: usize,
+    other: Eterm,
+    run: impl FnOnce(&mut Process) -> R,
+) -> (R, usize, Vec<usize>) {
     const ALL: usize = 64;
     let me = scheduler::lookup(p.id).unwrap();
-    let send = |i: usize| scheduler::push_signal(&me, Signal::Msg(OwnedTerm::immediate(Eterm::small(i as i64))), false);
+    let alias = p.aliases.iter().find(|alias| alias.1).unwrap().0;
+    let harmless = if p.trap_exit { Eterm::OK } else { Eterm::NORMAL };
+    let kind = |i: usize| (first + i) % KINDS;
+    let send = |i: usize| scheduler::push_signal(&me, nth_signal(kind(i), i as u64, other, alias, harmless), false);
     let waiting = p.shared().inbound.pending();
     // Not on this stack, every word of which `call` compares.
     let shared = Box::new((AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false)));
@@ -2098,7 +2176,7 @@ fn while_another_sends<R>(p: &mut Process, run: impl FnOnce(&mut Process) -> R) 
         // One that is being sent now may be in the queue already: it does not count.
         let before = begun.load(Ordering::SeqCst);
         let result = run(p);
-        let meanwhile = sent.load(Ordering::SeqCst).saturating_sub(before);
+        let meanwhile = (before..sent.load(Ordering::SeqCst)).map(kind).collect();
         over.store(true, Ordering::SeqCst);
         (result, meanwhile)
     });
@@ -2128,7 +2206,7 @@ fn commute_body(p: &mut Process) {
     let m = crate::atom::atom(if module.starts_with("control") { "erlang" } else { module });
     let f = crate::atom::atom(name);
     // Nothing but the call itself: what is sent while its answer is made into text does not count.
-    let (status, queued, meanwhile) = while_another_sends(p, |p| {
+    let (status, queued, meanwhile) = while_another_sends(p, case + usize::from(trap) * KINDS / 2, other, |p| {
         if module == "a library" {
             return u64::from(crate::nif::load_nif(name, "", Eterm::NIL.0).is_ok());
         }
@@ -2155,7 +2233,10 @@ fn commute_body(p: &mut Process) {
     };
     // Also where the signals that waited were taken before: what was sent meanwhile is another fetch's.
     scheduler::fetch_signals(p);
-    println!("sent meanwhile: {meanwhile}");
+    // What others were answered, by its content (`World` tells how many messages wait, not which).
+    // SAFETY: the only scheduler runs this process.
+    scheduler::fetch_signals(unsafe { scheduler::lookup(other.pid_id()).unwrap().proc_mut() });
+    println!("sent meanwhile: {}", meanwhile.iter().map(ToString::to_string).collect::<Vec<_>>().join(" "));
     println!("commute: arity = {}", args.len());
     println!("commute: answer = {answer}");
     println!("commute: put into its own queue = {queued}");
@@ -2170,9 +2251,9 @@ fn commute_body(p: &mut Process) {
 }
 
 /// `FETCH-LOCAL` and its other half: whether the signals that wait are taken before an admitted builtin or
-/// after it, the answer is the same, the messages come in the same order, all there is to tell is the same; and the
-/// builtin puts nothing into its caller's queue. In both orders another thread sends the process messages while
-/// the builtin runs: they stay in the queue and come after those that waited. A table that admits a builtin for certain arguments only has to
+/// after it, the answer is the same, the messages come in the same order, all there is to tell is the same, what other
+/// processes were answered included; and the builtin puts nothing into its caller's queue. In both orders another thread
+/// sends the process signals of every kind while the builtin runs: they stay in the queue and come after those that waited. A table that admits a builtin for certain arguments only has to
 /// be walked here as well: `process_flag(trap_exit, true)`, a control, is one that must not be in it.
 #[test]
 fn an_admitted_builtin_and_the_signals_that_wait_commute() {
@@ -2182,25 +2263,28 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
     }
     let admitted = beamc_core::mach_verify::linear::table::ADMITTED;
     let mut seen = std::collections::BTreeSet::new();
-    let mut met = 0;
+    // How often a signal of each kind came during a call.
+    let kinds = std::cell::RefCell::new([0; KINDS]);
+    let run = |first: &str, trap: &str, case: usize| -> Vec<String> {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
+            .envs([("BEAMRT_RT_CALLS_CHILD", "1"), ("BEAMRT_SCHEDULERS", "1"), (ORDER, &format!("{first}{trap}{case}"))])
+            .output()
+            .unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && text.contains("body done"), "{}:{}\n{text}", COMMUTE[case].0, COMMUTE[case].1);
+        let meanwhile = text.lines().find_map(|line| line.split_once("sent meanwhile: ")).unwrap().1;
+        for kind in meanwhile.split_whitespace() {
+            kinds.borrow_mut()[kind.parse::<usize>().unwrap()] += 1;
+        }
+        text.lines().filter_map(|line| line.split_once("commute: ").map(|(_, item)| item.to_owned())).collect()
+    };
     let cases = COMMUTE.iter().enumerate().flat_map(|(case, row)| ["t", "n"].map(|trap| (case, row, trap)));
     for (case, (module, name, _), trap) in cases {
         if module.ends_with("on") && trap == "n" || module.ends_with("off") && trap == "t" {
             continue; // the flag stays as it is
         }
-        let mut run = |first: &str| -> Vec<String> {
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
-                .envs([("BEAMRT_RT_CALLS_CHILD", "1"), ("BEAMRT_SCHEDULERS", "1"), (ORDER, &format!("{first}{trap}{case}"))])
-                .output()
-                .unwrap();
-            let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            assert!(out.status.success() && text.contains("body done"), "{module}:{name}\n{text}");
-            let meanwhile = text.lines().find_map(|line| line.split_once("sent meanwhile: ")).unwrap().1;
-            met += usize::from(meanwhile != "0");
-            text.lines().filter_map(|line| line.split_once("commute: ").map(|(_, item)| item.to_owned())).collect()
-        };
-        let (called, fetched) = (run("c"), run("f"));
+        let (called, fetched) = (run("c", trap, case), run("f", trap, case));
         assert!(called.len() > 60 && called.len() == fetched.len(), "{}", called.len());
         let differ: Vec<_> = called.iter().zip(&fetched).filter(|(a, b)| a != b).collect();
         let item = |k: &str| called.iter().find_map(|line| line.strip_prefix(&format!("{k} = "))).unwrap();
@@ -2222,6 +2306,15 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
         let key = (row.module, row.function, row.arity.to_string());
         assert!(seen.contains(&key), "{key:?} has no case");
     }
-    println!("messages came during the call in {met} runs");
-    assert!(met > 0);
+    // On a busy machine the other thread may not get to send anything while so short a call runs: again, then.
+    let all_came = || kinds.borrow().iter().all(|&times| times > 0);
+    let start = std::time::Instant::now();
+    for case in (0..COMMUTE.len()).cycle() {
+        if all_came() || start.elapsed().as_secs() > 60 {
+            break;
+        }
+        run("c", "t", case);
+    }
+    println!("came during a call, of each kind: {:?}", kinds.borrow());
+    assert!(all_came());
 }
