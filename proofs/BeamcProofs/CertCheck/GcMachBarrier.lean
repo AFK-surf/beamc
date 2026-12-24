@@ -471,7 +471,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     · have hb : e.2.val < arB.nodes.val.length := by rw [h2]; exact below e0 he0
       have hR : R.reg e.1.val = ρ e.2.val := by rw [h1, holds e0 he0, h2]
       have hsn : StateNode stB e.2.val := .inl ⟨e0, he0, by rw [h2]⟩
-      rcases hk with ⟨k, hk, -, -⟩ | ⟨hr, w, hw, hv⟩ | ⟨hr, c0, hcc, himm⟩ | ⟨hkr, hnr, hs⟩
+      rcases hk with ⟨k, hk, -, -⟩ | ⟨hr, w, hw, hv, -⟩ | ⟨hr, c0, hcc, himm⟩ | ⟨hkr, hnr, hs⟩
       · refine .inr (.inr (.inl ⟨hb, k, ?_⟩))
         rw [← BeamcProofs.CertCheck.Extend.old_at (wArena_prefix pA) (len1 ▸ hb)]; exact hk
       · have hw1 : (wArena arB)[e.2.val]? = some w := by
@@ -724,7 +724,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
         have hk1 : (wArena arB)[e1.2.val]? = some (.Csr k) := by rw [← old hb]; exact hk
         have hkA : (wArena arA)[e1.2.val]? = some (.Csr k) := by
           rw [BeamcProofs.CertCheck.Extend.old_at (wArena_prefix pA) (len1 ▸ hb)]; exact hk1
-        rcases hkp with ⟨k', hk', hid, hnone, hs⟩ | ⟨-, w, hw, hv⟩ | ⟨-, c1, hc', -⟩ | ⟨-, -, hs⟩
+        rcases hkp with ⟨k', hk', hid, hnone, hs⟩ | ⟨-, w, hw, hv, -⟩ | ⟨-, c1, hc', -⟩ | ⟨-, -, hs⟩
         · rw [hkA] at hk'; cases hk'
           exact site.csr.reg e1 ((Prod.ext h1 h2 : e1 = e0) ▸ he0) k hk1 hid hnone hs
         · rw [hkA] at hw; cases hw; simp [isValueNode] at hv
@@ -798,7 +798,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     have hs := addrStable e he
     obtain ⟨w', hw', -⟩ := hs _ .refl
     rw [cvOld _ (lt1 hw') (fun h => notTermS _ hs h.1) (.inl hs), relocW, if_neg (notTermS _ hs)]
-    rcases hcar e he with ⟨-, -, -, -, -, -, w, hw, hv⟩ | ⟨-, -, r, hrh, hne, hn⟩
+    rcases hcar e he with ⟨-, -, -, -, -, -, w, hw, hv, -⟩ | ⟨-, -, r, hrh, hne, hn⟩
     · have hv1 : ((wArena arB)[e.2.2.val]?.any isValueNode) = true := by rw [hw]; simpa using hv
       obtain ⟨hb, ht, ad, hm, hev, hrd⟩ := carryRoot e he hv1
       obtain ⟨val, hval⟩ := termRepr _ ht (liveOf _ (carryLive e he hv1) ht.1)

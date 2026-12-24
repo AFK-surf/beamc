@@ -83,8 +83,8 @@ theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
       (P.W g).arF.nodes.val <+: y.1.nodes.val)
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
     (hk : P.kind g p i = .raise) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0)
-    (site : ∀ q n, P.prog.opAt g q = some (.CallRt .Raise n) →
-      RaiseSite P mabi g (movePc (R.T.st k.1) q) (R.T.st k'.1))
+    (site : ∀ ci m (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci m = some cl → ∀ n,
+      cl.op = .CallRt .Raise n → RaiseSite P mabi g (movePc (R.T.st k.1) cl.pos.val) (R.T.st k'.1))
     (nh : NoHandlers σs) :
     RaiseTo P mabi R Stack σs k ev k' := by
   have F := fn g hg
@@ -104,11 +104,7 @@ theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
       H.run lk lf S.stat S.heap S.ret (by rw [e1]; exact al8) (T.inv ci H.hs) en no
       (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call hr S.wf
   rw [e1, e2] at hx'
-  have hopc : P.prog.opAt g cl.pos.val = some (.CallRt .Raise n) := by
-    unfold MachEv.Prog.opAt
-    rw [T.code]
-    exact cl.atOp.trans (congrArg some hr)
-  have RS := site _ _ hopc
+  have RS := site _ _ _ H.call _ hr
   obtain ⟨cal, hcal, nres, hres, hsem, hcol, hbuf⟩ := RS.row
   obtain ⟨ops, pcs, l, hL, hops, hpc, hp0, hjmp⟩ := RS.prop
   exact RaiseArm.raise_clause hP hA hRB hE hW CL h0 hz thunk Sh T hg hop he (br he) H.pos H.call hcal nres rfl hL hops

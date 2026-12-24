@@ -378,7 +378,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     · have hb : e.2.val < ar1.nodes.val.length := by rw [h2]; exact below e0 he0
       have hR : R.reg e.1.val = ρ e.2.val := by rw [h1, holds e0 he0, h2]
       have hsn : StateNode st1 e.2.val := .inl ⟨e0, he0, by rw [h2]⟩
-      rcases hk with ⟨k, hk, -, -⟩ | ⟨hr, w, hw, hv⟩ | ⟨hr, c, hcc, himm⟩ | ⟨hkr, hnr, hs⟩
+      rcases hk with ⟨k, hk, -, -⟩ | ⟨hr, w, hw, hv, -⟩ | ⟨hr, c, hcc, himm⟩ | ⟨hkr, hnr, hs⟩
       · exact .inr (.inr (.inl ⟨hb, k, by rw [← old hb]; exact hk⟩))
       · obtain ⟨-, ht⟩ := rootTerm e he hr ⟨w, hw, hv⟩
         exact .inl ⟨hb, ht, hsn, hr, hR⟩
@@ -507,7 +507,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     obtain ⟨e0, he0, h1, ⟨h2, hkp⟩ | ⟨-, kf, hkf⟩⟩ := regBase e he
     · have hb : e.2.val < ar1.nodes.val.length := by rw [h2]; exact below e0 he0
       have hk1 : (wArena ar1)[e.2.val]? = some (.Csr k) := by rw [← old hb]; exact hk
-      rcases hkp with ⟨k', hk', hid, hnone, hs⟩ | ⟨-, w, hw, hv⟩ | ⟨-, c, hc', -⟩ | ⟨-, -, hs⟩
+      rcases hkp with ⟨k', hk', hid, hnone, hs⟩ | ⟨-, w, hw, hv, -⟩ | ⟨-, c, hc', -⟩ | ⟨-, -, hs⟩
       · rw [hk] at hk'; cases hk'
         exact site.csr.reg e ((Prod.ext h1 h2 : e = e0) ▸ he0) k hk1 hid hnone hs
       · rw [hk] at hw; cases hw; simp [isValueNode] at hv
@@ -568,7 +568,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     have hs := addrStable e he
     obtain ⟨w', hw', -⟩ := hs _ .refl
     rw [cvOld _ (lt1 hw') (.inl hs), relocW, if_neg (notTermS _ hs)]
-    rcases hcar e he with ⟨-, -, -, -, -, -, w, hw, hv⟩ | ⟨-, -, r, hr, hne, hn⟩
+    rcases hcar e he with ⟨-, -, -, -, -, -, w, hw, hv, -⟩ | ⟨-, -, r, hr, hne, hn⟩
     · have hv1 : ((wArena ar1)[e.2.2.val]?.any isValueNode) = true := by rw [hw]; simpa using hv
       obtain ⟨hb, ht, ad, hm, hev, hrd⟩ := carryRoot e he hv1
       obtain ⟨val, hval⟩ := termRepr _ ht (liveOf _ (carryLive e he hv1) ht.1)
