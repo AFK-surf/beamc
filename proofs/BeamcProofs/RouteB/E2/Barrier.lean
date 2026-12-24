@@ -56,18 +56,18 @@ theorem bif_imm_val {m f : Std.U32} {own : Bool} {v : alloc.vec.Vec Std.U64}
     (h : mach_verify.segprod.bif_imm m f own = ok v) :
     v.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] ++ (if own then [1#u64] else []) := by
   unfold mach_verify.segprod.bif_imm at h
-  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨w, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i, hi, h1⟩ := (bind_eq_ok _ _ _).mp h
   obtain rfl := Result.ok_injective hi
+  obtain ⟨i1, hi1, h2⟩ := (bind_eq_ok _ _ _).mp h1
   obtain rfl := Result.ok_injective hi1
+  obtain ⟨w, hw, h3⟩ := (bind_eq_ok _ _ _).mp h2
   cases own with
   | true =>
-    rw [if_pos rfl] at h
-    simp [vec_push_val h, two_val hw]
+    rw [if_pos rfl] at h3
+    simp [vec_push_val h3, two_val hw]
   | false =>
-    rw [if_neg Bool.false_ne_true] at h
-    obtain rfl := Result.ok_injective h
+    rw [if_neg Bool.false_ne_true] at h3
+    obtain rfl := Result.ok_injective h3
     simp [two_val hw]
 
 variable {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}

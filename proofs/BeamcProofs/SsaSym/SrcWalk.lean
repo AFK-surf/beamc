@@ -1235,7 +1235,7 @@ theorem loop_keeps_pair {β : Type} (body : BeamcCore.CertCheck.certcheck_mach.p
 
 /-- U1's `exc_decide` only advances the decision cursor (`next_dec`). -/
 theorem exc_decide_shape {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {res : Slice U32} {handler : U32} {takes : Bool} {w w' : U64} {ex : U8}
+    {px : BeamcCore.Opt.certfmt.PathExt} {res : Slice U32} {handler : U32} {takes : Bool} {w w' : U64} {ex : U8}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar ps px res handler takes w =
       ok (ex, ar', ps', w')) :
     ∃ n, ps' = { ps with next_dec := n } := by
@@ -1285,7 +1285,7 @@ theorem exc_decide_shape {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCh
     exact ⟨ps.next_dec, rfl⟩
 
 theorem exc_decide_pair {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {res : Slice U32} {handler : U32} {takes : Bool} {w w' : U64} {ex : U8}
+    {px : BeamcCore.Opt.certfmt.PathExt} {res : Slice U32} {handler : U32} {takes : Bool} {w w' : U64} {ex : U8}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar ps px res handler takes w =
       ok (ex, ar', ps', w')) :
     ps'.next_pair = ps.next_pair := by
@@ -1295,7 +1295,7 @@ theorem exc_decide_pair {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertChe
 /-- **What `exc_decide`'s answer says**: `EXC_RAISED` is only for a taken row, `VALID` for a taken row only
 without an exception edge, and a `VALID` one leaves an arena that did not overflow. -/
 theorem exc_decide_facts {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {res : Slice U32} {handler : U32} {takes : Bool} {w w' : U64} {ex : U8}
+    {px : BeamcCore.Opt.certfmt.PathExt} {res : Slice U32} {handler : U32} {takes : Bool} {w w' : U64} {ex : U8}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar ps px res handler takes w =
       ok (ex, ar', ps', w')) :
     (ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED → takes = true) ∧
@@ -1713,10 +1713,10 @@ theorem envDenote_cleared {ar : Arena} {E : Env} {f : ssa.SsaFunction} {entry : 
     {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {regs : RegFile} {pos : Nat × Nat}
     (env : EnvDenote ar E f entry ps regs pos) (c : Cleared ps ps') :
     EnvDenote ar E f entry ps' regs pos := by
-  obtain ⟨a, b, c', d⟩ := env
+  obtain ⟨a, b, c', d, e⟩ := env
   obtain ⟨-, ci, cr⟩ := c
   refine ⟨fun v i h hi => a v i (ci v.val i h hi) hi, fun v h r => ?_, c',
-    fun v i h hi => d v i (ci v.val i h hi) hi⟩
+    fun v i h hi => d v i (ci v.val i h hi) hi, fun v i h hi => e v i (ci v.val i h hi) hi⟩
   obtain ⟨r0, he⟩ := cr v.val r
   exact b v (he.symm.trans h) r0
 
@@ -1815,7 +1815,7 @@ theorem clear_loop2 {v : alloc.vec.Vec (ssa.ValId × U32)} {ps ps' : BeamcCore.C
 row paired its barrier (rule 6), its result is a fresh word (`results_named`),
 and `exc_decide` justified `SetCC(Eq, result, THE_NON_VALUE)`
 true, leaving to `t` with no arguments. -/
-def TakenExc (f : ssa.SsaFunction) (px : BeamcCore.CertCheck.certfmt.PathExt)
+def TakenExc (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w : U64) (ins : ssa.SsaInstr)
     (s3 : ssa_sym.ssa.InstrSym) (ar2 ar' : ssa_sym.sym.Arena) (ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P)
     (w' : U64) (t : U32) : Prop :=
@@ -1828,7 +1828,7 @@ def TakenExc (f : ssa.SsaFunction) (px : BeamcCore.CertCheck.certfmt.PathExt)
       ok (BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED, ar', ps2, w') ∧ Cleared ps2 ps'
 
 /-- A raised `CallBif` consumes one barrier pair. -/
-theorem takenExc_next {f : ssa.SsaFunction} {px : BeamcCore.CertCheck.certfmt.PathExt}
+theorem takenExc_next {f : ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64} {ins : ssa.SsaInstr}
     {s3 : ssa_sym.ssa.InstrSym} {ar2 ar' : ssa_sym.sym.Arena} {t : U32}
     (h : TakenExc f px ps w ins s3 ar2 ar' ps' w' t) : ps'.next_pair.val = ps.next_pair.val + 1 := by
@@ -1838,7 +1838,7 @@ theorem takenExc_next {f : ssa.SsaFunction} {px : BeamcCore.CertCheck.certfmt.Pa
   simp only at h2 ⊢
   omega
 
-theorem takenExc_pairs {f : ssa.SsaFunction} {px : BeamcCore.CertCheck.certfmt.PathExt}
+theorem takenExc_pairs {f : ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64} {ins : ssa.SsaInstr}
     {s3 : ssa_sym.ssa.InstrSym} {ar2 ar' : ssa_sym.sym.Arena} {t : U32}
     (h : TakenExc f px ps w ins s3 ar2 ar' ps' w' t) (e : ps'.next_pair = ps.next_pair) : False := by
@@ -5242,7 +5242,7 @@ theorem recipe_fallible_exit {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : 
 
 /-- A paired barrier only advances the walk's barrier and pair cursors. -/
 theorem pair_barrier_shape {ar ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P} {key}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps1 : BeamcCore.CertCheck.certcheck_mach.path_check.P} {key}
     {w w1 : U64}
     {r : alloc.vec.Vec U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar f px ps key w = ok (some r, ar1, ps1, w1)) :
@@ -5517,7 +5517,7 @@ at row 0 of the parameterless block `t` (`callBif_edge_raises`). `frame` is the 
 the check (rule 6's `pair_barrier_ok`, rule 9's `justifies` frame). -/
 theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
-    {px : BeamcCore.CertCheck.certfmt.PathExt} {b k : Usize}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b k : Usize}
     {ar ar' : ssa_sym.sym.Arena} {ps ps' ps'' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64}
     {t : U32} {a : alloc.vec.Vec U32} {E : Env} {s : State World}
     {blk : ssa.SsaBlock} {ins : ssa.SsaInstr} {uses : alloc.vec.Vec ssa.ValId} {args : alloc.vec.Vec U32}
@@ -5533,7 +5533,8 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
     (at_ : s.currentModule = m ∧ s.frame.point.pc = blockPc f base b.val + k.val)
     (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, k.val))
     (wf : (absArena ar).WF) (bound : (absArena ar').length + 4 < NONE)
-    (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f) (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k.val))
+    (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f)
+    (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k.val))
     (frame : ∀ key r ar3 ps1 w1 ps2,
       BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar2 f px ps key w = ok (some r, ar3, ps1, w1) →
       BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide ar3 ps1 px r.deref t true w1 =
@@ -5618,7 +5619,8 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
     (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, k.val))
     (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length + 4 < NONE)
     (literals : E.literal = link.literal) (hnames : E.names = names.names)
-    (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f) (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k.val))
+    (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f)
+    (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k.val))
     {Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (just : JustifiesFails E Ok) (okLits : OkLits Ok)
     (okT : Ok ar' ps)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) :
