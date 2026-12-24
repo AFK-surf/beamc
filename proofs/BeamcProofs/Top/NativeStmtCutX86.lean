@@ -91,13 +91,13 @@ theorem selFactsX86_of_cut {prod : Production} {raw : List (Slice Std.U8)}
 
 /-- **The guard along the runs from every boot state** of an exported call of the selected program
 whose source is safe, at every finished encoding (`EncodedRunX86`; `CUT-P-GUARD`): K2's `GuardRuns` at `instX86`, over
-the object's stack-map rows. -/
+the object's stack-map rows. `Pr`: the processes it is asked of, as in `HeapAheadX86`. -/
 def GuardRunsX86 {World : Type} (obj : Image)
     (model : NativeModel (X86StOf obj.text obj.relocs) World)
-    (st : Stages) (bootRet : BitVec 64) (literals : ConstArea) : Prop :=
+    (st : Stages) (bootRet : BitVec 64) (literals : ConstArea) (Pr : Process World → Prop) : Prop :=
   ∀ (final out : encode.CompiledProgram) (w : encode.EncodeWitness) sites steps rets,
     EncodedRunX86 World obj st bootRet literals model.link.dataAddr final out w sites steps rets →
-    ∀ call process s0 (lowered : FullSsa.Program) point,
+    ∀ call process s0 (lowered : FullSsa.Program) point, Pr process →
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) (some st.funIndex) = some lowered →
       call.entry lowered = some point →
@@ -111,16 +111,24 @@ def GuardRunsX86 {World : Type} (obj : Image)
           model.link.dataAddr).tbl World)
         (objRows Arch.x86 obj) model.runtime s0
 
+/-- Fewer processes ask less. -/
+theorem GuardRunsX86.mono {World : Type} {obj : Image} {model : NativeModel (X86StOf obj.text obj.relocs) World}
+    {st : Stages} {bootRet : BitVec 64} {literals : ConstArea} {Pr Pr' : Process World → Prop}
+    (h : GuardRunsX86 obj model st bootRet literals Pr) (fewer : ∀ process, Pr' process → Pr process) :
+    GuardRunsX86 obj model st bootRet literals Pr' :=
+  fun final out w sites steps rets enc call process s0 lowered point pr =>
+    h final out w sites steps rets enc call process s0 lowered point (fewer process pr)
+
 /-- **The boot guard from the guard along the runs** (`CUT-AHEAD`): a state a `MachEv` path from the
 boot state ends in is reachable from it. -/
 theorem aheadX86_of_guardRuns {World : Type} {obj : Image}
     {model : NativeModel (X86StOf obj.text obj.relocs) World}
-    {st : Stages} {bootRet : BitVec 64} {literals : ConstArea}
-    (guard : GuardRunsX86 obj model st bootRet literals) :
-    AheadX86 obj model st bootRet literals :=
-  fun final out w sites steps rets enc call process s0 lowered point built entered safe boot k tr
+    {st : Stages} {bootRet : BitVec 64} {literals : ConstArea} {Pr : Process World → Prop}
+    (guard : GuardRunsX86 obj model st bootRet literals Pr) :
+    AheadX86 obj model st bootRet literals Pr :=
+  fun final out w sites steps rets enc call process s0 lowered point pr built entered safe boot k tr
       m' path =>
-    (guard final out w sites steps rets enc call process s0 lowered point built entered safe boot m'
+    (guard final out w sites steps rets enc call process s0 lowered point pr built entered safe boot m'
       ⟨k, tr, path⟩).1.1
 
 /-- **The x86-64 native hop from a CUT run** (`CUT-NATIVE`), given the selected program's structural
@@ -131,8 +139,9 @@ theorem nativeMachEv_x86_cut {World : Type} {obj : Image}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages}
     {img : Image} {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
     (run : CertifiedRunCut prod raw .LinuxX86_64 witness st img)
-    (sel : SelStructX86 st.mach) (guard : GuardRunsX86 obj model st bootRet literals)
-    (heapAhead : HeapAheadX86 obj model st bootRet literals)
+    (sel : SelStructX86 st.mach) {Pr : Process World → Prop}
+    (guard : GuardRunsX86 obj model st bootRet literals Pr) (heapAhead : HeapAheadX86 obj model st bootRet literals Pr)
+    (booted : ∀ call process native, model.boot obj call process native → Pr process)
     (agrees : DriverAgrees obj img)
     (boots : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
       (fun _ args process s =>
@@ -149,7 +158,7 @@ theorem nativeMachEv_x86_cut {World : Type} {obj : Image}
       st img obj bootRet literals
       (fun i => GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) :=
   nativeMachEv_x86_sel certified_cutMode run (selFactsX86_of_cut run sel) (litKinds_of_cutRun run)
-    (aheadX86_of_guardRuns guard) heapAhead agrees boots marks thunks
+    (aheadX86_of_guardRuns guard) heapAhead booted agrees boots marks thunks
     (litSeesOfRun_of_cut run model.link.dataAddr literals) arr
 
 end BeamcProofs.Top.General
