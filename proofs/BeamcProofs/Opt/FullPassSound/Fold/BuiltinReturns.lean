@@ -19,8 +19,8 @@ alike, and never reaches the oracle. Agreement of `inlineBifOutcome` with OTP 29
 def BuiltinReturns (atoms : Slice String) : ProgramPassContract :=
   fun runtime => runtime.atomNames = atoms.val
 
-/-- A table MFA called through `Runtime.callBif` gives its reference outcome, with no event and
-the process unchanged. -/
+/-- A table MFA called through `Runtime.callBif` gives its reference outcome on the arguments the call
+reads (`Runtime.bifArgs`), with no event and the process unchanged. -/
 theorem BuiltinReturns.callBif_eq {atoms : Slice String} {runtime : Runtime World}
     (contract : BuiltinReturns atoms runtime)
     {intrinsic : ssa.InlineBif} {caller : Nat} {moduleName functionName : U32}
@@ -28,7 +28,8 @@ theorem BuiltinReturns.callBif_eq {atoms : Slice String} {runtime : Runtime Worl
     (builtin : opt.fold.inline_bif_of atoms moduleName functionName arity = ok (some intrinsic))
     (width : arity.val = arguments.length) :
     runtime.callBif before caller moduleName.val functionName.val arguments =
-      (inlineBifOutcome intrinsic arguments, before, []) := by
+      (inlineBifOutcome intrinsic
+        (runtime.bifArgs before moduleName.val functionName.val arguments), before, []) := by
   rw [inline_bif_of_pureBif] at builtin
   have pure : pureBif runtime.atomNames moduleName.val functionName.val arguments.length =
       some intrinsic := by
@@ -70,7 +71,15 @@ theorem BuiltinReturns.callBif {atoms : Slice String} {runtime : Runtime World}
     (returns : runtime.callBif before caller moduleName.val functionName.val arguments = (.returned value, after, trace)) :
     BifCallResult intrinsic arguments value := by
   rw [contract.callBif_eq builtin width] at returns
-  exact inlineBifOutcome_result (congrArg Prod.fst returns)
+  have result := inlineBifOutcome_result (congrArg Prod.fst returns)
+  rw [inline_bif_of_pureBif] at builtin
+  have table : pureBif runtime.atomNames moduleName.val functionName.val arguments.length =
+      some intrinsic := by
+    rw [contract, ← width]; simpa using builtin
+  -- The result fact of the two size BIFs does not name the arguments; every other BIF reads its own.
+  cases intrinsic with
+  | ByteSize | BitSize => exact result
+  | _ => rwa [Runtime.bifArgs_of_ne (by simp [table]) (by simp [table])] at result
 
 /-- A normally completing, linked builtin writes the value certified
 by the oracle contract into the saved destination of the actual call. -/

@@ -217,6 +217,7 @@ theorem Moved.returnValues {s t : State World} (moved : Moved move s t) (values 
     · exact LockStep.stuck
 
 theorem callBif_same (runtime : Runtime World) {p q : Process World} (worlds : p.world = q.world)
+    (heaps : p.heap = q.heap)
     {cm cm' : Nat} (callers : cm = cm') (m n : Nat) (args : List FullVal) :
     (runtime.callBif p cm m n args).1 = (runtime.callBif q cm' m n args).1 ∧
       (runtime.callBif p cm m n args).2.2 = (runtime.callBif q cm' m n args).2.2 ∧
@@ -224,8 +225,8 @@ theorem callBif_same (runtime : Runtime World) {p q : Process World} (worlds : p
       (runtime.callBif p cm m n args).2.1 = { p with world := (runtime.callBif p cm m n args).2.1.world } ∧
       (runtime.callBif q cm' m n args).2.1 = { q with world := (runtime.callBif q cm' m n args).2.1.world } := by
   subst callers
-  rw [Runtime.callBif_bifStep, Runtime.callBif_bifStep, worlds]
-  rcases runtime.bifStep q.world cm m n args with ⟨o, w, t⟩
+  rw [Runtime.callBif_bifStep, Runtime.callBif_bifStep, Runtime.bifCall_congr worlds heaps]
+  rcases runtime.bifCall q cm m n args with ⟨o, w, t⟩
   simp
 
 theorem Moved.invokeResolved (runtime : Runtime World) (exports : Exports) {s t : State World}
@@ -242,7 +243,9 @@ theorem Moved.invokeResolved (runtime : Runtime World) (exports : Exports) {s t 
     unfold SameProcess at same
     have worlds : s.process.world = t.process.world := by
       simpa using congrArg Process.world same
-    have called := callBif_same runtime worlds moved.module.symm m n args
+    have heaps : s.process.heap = t.process.heap := by
+      simpa using congrArg Process.heap same
+    have called := callBif_same runtime worlds heaps moved.module.symm m n args
     generalize runtime.callBif s.process s.currentModule m n args = left at called ⊢
     generalize runtime.callBif t.process t.currentModule m n args = right at called ⊢
     obtain ⟨outcome, sp, event⟩ := left

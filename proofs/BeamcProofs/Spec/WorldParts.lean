@@ -73,7 +73,7 @@ theorem Owns.callBif {parts : WorldParts World} {runtime : Runtime World}
     (stable : parts.Stable runtime) {process : Process World} (owns : parts.Owns process)
     (callerMod modAtom funAtom : Nat) (args : List FullVal) :
     parts.Owns (runtime.callBif process callerMod modAtom funAtom args).2.1 := by
-  rcases step : runtime.bifStep process.world callerMod modAtom funAtom args with ⟨outcome, next, trace⟩
+  rcases step : runtime.bifCall process callerMod modAtom funAtom args with ⟨outcome, next, trace⟩
   rw [Runtime.callBif_of_bifStep step]
   show parts.self next = process.pid
   rw [stable.bifStep step]

@@ -679,10 +679,9 @@ theorem hoistStateRel_invokeResolved_gen (runtime : Runtime World) {source targe
   · -- `.builtin, .builtin`
     obtain ⟨hcaller, hmode⟩ := hcompat
     have hsame : { s.process with reds := 0 } = { t.process with reds := 0 } := hproc
-    have hworlds : s.process.world = t.process.world := by
-      have hw := congrArg (fun p : Process World => p.world) hsame
-      exact hw
-    let res := runtime.bifStep t.process.world t.currentModule m n args
+    have hcalls := Runtime.bifCall_reds (runtime := runtime) (process := s.process)
+      (other := t.process) hsame
+    let res := runtime.bifCall t.process t.currentModule m n args
     let procS' : Process World := { s.process with reds := rs, world := res.2.1 }
     let procT' : Process World := { t.process with reds := rt, world := res.2.1 }
     have hmodEq : s.frame.point.modAtom = t.frame.point.modAtom := hcaller
@@ -700,9 +699,9 @@ theorem hoistStateRel_invokeResolved_gen (runtime : Runtime World) {source targe
           | .raised exc => { s with process := procS' }.raise exc).prepend (pre ++ res.2.2) := by
       rw [hleft]
       dsimp only [res, procS']
-      simp only [invokeResolved, hsrcExp, Runtime.callBif_bifStep, State.currentModule,
-        hworlds, hmodEq, prepend_prepend_assoc]
-      rcases runtime.bifStep t.process.world t.frame.point.modAtom m n args with ⟨o, w, e⟩
+      simp only [invokeResolved, hsrcExp, Runtime.callBif_bifStep, Runtime.bifCall_with_reds, State.currentModule,
+        hcalls, hmodEq, prepend_prepend_assoc]
+      rcases runtime.bifCall t.process t.frame.point.modAtom m n args with ⟨o, w, e⟩
       cases o with
       | returned val =>
         cases sm with
@@ -725,9 +724,9 @@ theorem hoistStateRel_invokeResolved_gen (runtime : Runtime World) {source targe
             | .keepMany _ => .stuck
           | .raised exc => { t with process := procT' }.raise exc).prepend (pre' ++ res.2.2) := by
       dsimp only [res, procT']
-      simp only [invokeResolved, htgtExp, Runtime.callBif_bifStep, State.currentModule,
+      simp only [invokeResolved, htgtExp, Runtime.callBif_bifStep, Runtime.bifCall_with_reds, State.currentModule,
         prepend_prepend_assoc]
-      rcases runtime.bifStep t.process.world t.frame.point.modAtom m n args with ⟨o, w, e⟩
+      rcases runtime.bifCall t.process t.frame.point.modAtom m n args with ⟨o, w, e⟩
       cases o with
       | returned val =>
         cases tm with

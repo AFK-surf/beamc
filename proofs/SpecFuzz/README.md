@@ -150,7 +150,9 @@ existing keys (`=>`, `:=`, and `:=` on a missing key), a receive after a timeout
 (`Spec/F0Builtins.lean`); OTP's answer is not used for it.
 
 Pure BIFs, and the stdlib functions of `stdlibPure` (`DiffFuzz/BeamRunner.lean`), which the
-linkage makes builtins, are answered by OTP itself: the runner answers a call it has no OTP
+linkage makes builtins, are answered by OTP itself, except the calls that are values of the
+specification (`pureOutcome`, `Spec/PureBif.lean`): those the runner evaluates by the specification
+and skips their lines in the answers file, which `refsem-check.sh bif` still uses. The runner answers a call it has no OTP
 answer for speculatively and prints a `REQ` line, `tools/diff-fuzz/bif_oracle.py` asks OTP
 29.1.2 and appends the answers up to the first wrong speculation, and the runner is rerun
 until no `PEND` line is left. A speculative exception halts the run, so a wrong guess never
@@ -160,8 +162,9 @@ the request it answers (`id k mod fun n args… | outcome`); an answer given for
 
 What this checks and what it does not:
 
-- The Lean column's BIF results are OTP's answers, for every pure BIF of `supportedBif` and the
-  33 `lists`/`maps` functions of `stdlibPure`, in v0 and v1 alike. The spec is checked around
+- The Lean column's BIF results are OTP's answers, for every pure BIF of `supportedBif` that is no
+  value of the specification (`pureOutcome`) and the 33 `lists`/`maps` functions of `stdlibPure`, in
+  v0 and v1 alike. The spec is checked around
   them: control flow, exception propagation, the order of sends, term construction. Where the
   spec agrees with OTP, it agrees given OTP's BIF answers; the `v1_stdlib_*` programs agree on
   the Lean side by construction and test beamc against OTP.

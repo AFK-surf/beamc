@@ -1564,7 +1564,7 @@ theorem tail_builtin_return (runtime : Runtime World) (p : Program) {s : State W
     (notApply : runtime.isApply m f values.length = false)
     (builtin : p.tables.exports m f values.length = .builtin)
     (saved : s.stack = caller :: rest)
-    (returned : runtime.bifStep s.process.world s.currentModule m f values =
+    (returned : runtime.bifCall s.process s.currentModule m f values =
       (.returned value, world, bifTrace))
     (written : caller.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) [value] = some regs) :
     step runtime p s = .next ((s.charge runtime 1).1 ++ events ++ bifTrace)
@@ -2019,7 +2019,7 @@ theorem tail_builtin_raise_to_protected (runtime : Runtime World) (p : Program)
     (fetched : p.fetch callee.frame.point = some (.reference (.control call)))
     (notApply : runtime.isApply m f values.length = false)
     (builtin : p.tables.exports m f values.length = .builtin)
-    (raised : runtime.bifStep callee.process.world callee.currentModule m f values =
+    (raised : runtime.bifCall callee.process callee.currentModule m f values =
       (.raised exception, world, bifTrace))
     (clear : callee.frame.handlers = [])
     (skippedClear : ∀ prior ∈ skipped, prior.frame.handlers = [])
