@@ -161,7 +161,7 @@ theorem xret_owed {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf 
     · cases hc
     · rename_i f x e
       cases e
-      exact hs.2 f x rfl
+      exact hs.2.1 f x rfl
     · cases hc
   have pr : Produced P (τ.st n) := called_of_pos hP (τ := τ) hin (pos n (Nat.le_refl n)) out hr.1.1
   exact xret_at K hn hr (key_at K hP init hin (running_of_step hn) (T _ pr.1) (args _ pr.1) hr.1.1 pr)
