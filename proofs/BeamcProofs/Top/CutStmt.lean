@@ -128,7 +128,7 @@ def Stmt.composeCut : Prop :=
   ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
     (model : NativeModel (X86StOf obj.text obj.relocs) World)
-    (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+    (funs : FunSignatures) (bootRet : BitVec 64) (literals : ConstArea),
     ∀ (_run : CertifiedRunCut prod raw .LinuxX86_64 witness st img)
     (parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block st img obj
       (linkExternal model.link)),
@@ -144,7 +144,7 @@ def Stmt.openCut : Prop :=
   ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
     (model : NativeModel (X86StOf obj.text obj.relocs) World)
-    (bootRet : BitVec 64) (literals : Mem),
+    (bootRet : BitVec 64) (literals : ConstArea),
     CertifiedRunCut prod raw .LinuxX86_64 witness st img →
     DriverAgrees obj img →
     LoadsImageX86 model obj.funs bootRet literals →
@@ -201,7 +201,7 @@ theorem compilation_sound_at {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBa
 def Stmt.endToEndCut : Prop :=
   ∀ (World : Type) (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
       (prod : Production) (raw : List (Slice Std.U8)) (witness : BeamcCore.Opt.witness.ProgramWitness)
-      (bootRet : BitVec 64) (literals : Mem),
+      (bootRet : BitVec 64) (literals : ConstArea),
     FixedModelCut prod .LinuxX86_64 →
     model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet obj.funs bootRet
       (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
@@ -217,7 +217,7 @@ def Stmt.endToEndCut : Prop :=
 theorem endToEndCut_x86 {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World)
     (prod : Production) {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
     (C : CutObligations) (fixed : FixedModelCut prod .LinuxX86_64)
-    {bootRet : BitVec 64} {literals : Mem} (env : LoadsImageX86 model obj.funs bootRet literals)
+    {bootRet : BitVec 64} {literals : ConstArea} (env : LoadsImageX86 model obj.funs bootRet literals)
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       EndToEndRefines (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj source := by

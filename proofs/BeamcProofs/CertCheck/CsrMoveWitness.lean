@@ -120,7 +120,7 @@ def c1 (_ : Nat) : BitVec 64 := new
 
 def ma (e : Nat) : Option BeamcProofs.Sim.Memory := if e = 0 then some m0 else some m1
 
-def view : BeamcProofs.Sim.HeapView := ⟨fun _ => none, fun _ => none⟩
+def view : BeamcProofs.Sim.HeapView := ⟨fun _ => none, fun _ => none, .empty⟩
 
 def E : WEnv where
   valNode := fun _ => none

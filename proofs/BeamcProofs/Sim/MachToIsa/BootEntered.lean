@@ -131,12 +131,13 @@ def bootView (heapV : BitVec 64) (mem : Memory) (proc : Proc W)
   proc := proc
 
 /-- The heap view of the boot state: `MachEv.heapView` with the constant area `literals`. -/
-def bootHeap (arch : Arch) (literals : Mem) (s : State W) : HeapView where
+def bootHeap (arch : Arch) (literals : ConstArea) (s : State W) : HeapView where
   stable a :=
     if s.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s.m.regs arch.heapReg).toNat then
       Memory.words s.m.mem a
     else (s.proc.off a).orElse fun _ => literals a
   bins := s.proc.bins
+  consts := literals
 
 /-- At the entry, the byte range `[a, a + len)` does not wrap and lies apart from the young words
 `[youngLo, heap_limit)`, the stack `[stackLo, stackTop)` and every `ctx` word: `MachEv.RangeApart`
@@ -153,7 +154,7 @@ def bootRangeApart (abi : Abi) (heapV : BitVec 64) (mem : Memory) (proc : Proc W
 
 /-- **G1, target-independent part**, on the values of the `ctx`, heap and stack-pointer registers
 (`ctxV`, `heapV`, `spV`) and the memory `mem` at the entry. -/
-structure BootEnteredCore (arch : Arch) (abi : Abi) (literals : Mem) (ctxV heapV spV : BitVec 64)
+structure BootEnteredCore (arch : Arch) (abi : Abi) (literals : ConstArea) (ctxV heapV spV : BitVec 64)
     (mem : Memory) (args : List FullVal) (process : Process W) (proc : Proc W)
     (stackLo stackTop : BitVec 64) : Prop where
   ctx : ctxV = proc.ctxAddr
@@ -213,7 +214,7 @@ structure BootEnteredCore (arch : Arch) (abi : Abi) (literals : Mem) (ctxV heapV
 
 /-- **G1 on x86-64** (META-LOAD): the state `beamrt_call_xentry` enters the x-entry with, for
 some ghost process `proc` and stack bounds. -/
-def BootEnteredX86 (abi : Abi) (literals : Mem) (args : List FullVal) (process : Process W)
+def BootEnteredX86 (abi : Abi) (literals : ConstArea) (args : List FullVal) (process : Process W)
     (x : X86St) : Prop :=
   ∃ (proc : Proc W) (stackLo stackTop : BitVec 64),
     BootEnteredCore Arch.x86 abi literals (x.r Arch.x86.ctxReg) (x.r Arch.x86.heapReg)
@@ -223,7 +224,7 @@ def BootEnteredX86 (abi : Abi) (literals : Mem) (args : List FullVal) (process :
 def a64Regs (x : A64St) : Nat → BitVec 64 := fun r => if r = 31 then x.sp else x.x r
 
 /-- **G1 on AArch64** (META-LOAD). -/
-def BootEnteredA64 (abi : Abi) (literals : Mem) (args : List FullVal) (process : Process W)
+def BootEnteredA64 (abi : Abi) (literals : ConstArea) (args : List FullVal) (process : Process W)
     (x : A64St) : Prop :=
   ∃ (proc : Proc W) (stackLo stackTop : BitVec 64),
     BootEnteredCore Arch.a64 abi literals (a64Regs x Arch.a64.ctxReg)

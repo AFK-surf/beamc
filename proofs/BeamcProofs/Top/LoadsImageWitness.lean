@@ -151,7 +151,7 @@ def bootProc {World : Type} (ws : List (BitVec 64)) (world : World) : Proc World
   world := world
 
 /-- The constant area of the witness (the F0 entries need none at the boot). -/
-def noLiterals : Mem := fun _ => none
+def noLiterals : ConstArea := .empty
 
 theorem ctx_field_toNat (f : CtxField) (real : CtxReal abiReal f) :
     (BitVec.ofNat 64 ctxBase + BitVec.ofNat 64 (abiReal.ctxOff f)).toNat =
@@ -266,7 +266,7 @@ theorem xsep_boot {World : Type} (ws hs : List (BitVec 64)) (world : World) (pro
     rw [e]
     simp only [abiReal, ctxBase] at lt ⊢
     omega
-  · simp [bootView, bootProc, lits, noLiterals] at hx
+  · simp [bootView, bootProc, lits, noLiterals, ConstArea.empty] at hx
   · simp [bootView, bootProc] at hb
 
 theorem heapTop_toNat (hs : List (BitVec 64)) (h : hs.length < 2 ^ 57) :
@@ -378,7 +378,7 @@ theorem bootEntered {World : Type} (args : List FullVal) (ws : List (BitVec 64))
       noWrap := by rw [heapLimit, top]; unfold youngBase; omega
       offMem := fun _ _ h => by cases h
       literalsMem := fun _ _ h => by cases h
-      offSep := fun _ h => by simp [bootProc, noLiterals] at h
+      offSep := fun _ h => by simp [bootProc, noLiterals, ConstArea.empty] at h
       binsMem := fun _ _ h => by simp [bootProc] at h
       binsSep := fun _ _ h => by simp [bootProc] at h }
   · refine ⟨?_, Or.inl ?_, fun f real => ?_, ?_⟩
@@ -460,22 +460,22 @@ theorem le_join_right {mem : Memory} {b1 b2 : Nat → Option (List UInt8)}
 
 /-- **A word represents at most one value across the ghost heaps of a native state.** Each view
 reads its stable words from the native memory and its refc payloads from the native bytes. -/
-theorem repr_unique {World : Type} {s : X86St} {lit : Mem} {ms1 ms2 : MachEv.State World}
+theorem repr_unique {World : Type} {s : X86St} {lit : ConstArea} {ms1 ms2 : MachEv.State World}
     (g1 : GhostSub x86View Arch.x86 abiReal lit ms1 s)
     (g2 : GhostSub x86View Arch.x86 abiReal lit ms2 s)
     (bins1 : BinsInMem s.mem ms1.proc.bins) (bins2 : BinsInMem s.mem ms2.proc.bins)
     {w : BitVec 64} {v1 v2 : FullVal}
     (r1 : FullRepr (landingView Arch.x86 lit ms1) w v1)
     (r2 : FullRepr (landingView Arch.x86 lit ms2) w v2) : v1 = v2 := by
-  let hj : HeapView := ⟨Memory.words s.mem, joinBins ms1.proc.bins ms2.proc.bins⟩
+  let hj : HeapView := ⟨Memory.words s.mem, joinBins ms1.proc.bins ms2.proc.bins, lit⟩
   have le1 : (landingView Arch.x86 lit ms1).Le hj :=
-    ⟨g1.stable, le_join_left bins1 bins2⟩
+    ⟨g1.stable, le_join_left bins1 bins2, rfl⟩
   have le2 : (landingView Arch.x86 lit ms2).Le hj :=
-    ⟨g2.stable, le_join_right bins1 bins2⟩
+    ⟨g2.stable, le_join_right bins1 bins2, rfl⟩
   exact FullRepr.functional (r1.mono le1) (r2.mono le2)
 
 /-- A `ctx` word of a ghost state is the native word at the native `ctx` register. -/
-theorem ctxWord_ghost {World : Type} {s : X86St} {lit : Mem} {ms : MachEv.State World}
+theorem ctxWord_ghost {World : Type} {s : X86St} {lit : ConstArea} {ms : MachEv.State World}
     (g : GhostSub x86View Arch.x86 abiReal lit ms s) (f : CtxField) :
     ctxWord abiReal ms f = s.mem.read64 (s.r 15 + BitVec.ofNat 64 (abiReal.ctxOff f)) := by
   unfold ctxWord
@@ -753,7 +753,7 @@ theorem thunkReturn_f0 : General.ThunkReturnAllX86 (obj := objF0) modelF0 bootRe
 /-- **D4: `LoadsImage` holds on the real F0 object (x86-64)**, THUNK-RETURN by `thunkReturn_f0`. -/
 theorem loadsImage_f0_x86 :
     ∃ (World : Type) (model : NativeModel (X86StOf objF0.text objF0.relocs) World)
-      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+      (funs : FunSignatures) (bootRet : BitVec 64) (literals : ConstArea),
       model.LoadsImage objF0 (x86RedsBackend objF0.text).pc x86BootRet funs bootRet
         (fun _ args process s => BootEnteredX86 abiReal literals args process s)
         x86View (RelocAtX86 objF0.relocs) .x86 literals

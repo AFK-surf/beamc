@@ -50,7 +50,7 @@ and `GuardRuns` (`nativeMachEv_x86_cut`). -/
 theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
     {model : NativeModel (X86StOf obj.text obj.relocs) World} {prod : Production}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages}
-    {img : Image} {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
+    {img : Image} {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
     {mode : Std.U64} (hc : certified mode = true)
     (run : ∃ (eR : prod.Ends) (extra : alloc.vec.Vec BeamcCore.Opt.ssa.FuncId) (e1 : prod.Ends),
       CompileSpec mode (prod.canonicalOrder raw) .LinuxX86_64 witness (alloc.vec.Vec.deref extra) st ∧
@@ -202,7 +202,7 @@ theorem heapAheadX86_of_compileSpec {World : Type} {obj : Image}
     {model : NativeModel (X86StOf obj.text obj.relocs) World} {mode : Std.U64}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
     {extra : Slice BeamcCore.Opt.ssa.FuncId} {st : Stages} {bootRet : BitVec 64}
-    {literals : Mem}
+    {literals : ConstArea}
     (cs : CompileSpec mode raw .LinuxX86_64 witness extra st) (cert : certified mode = true)
     (linear : cutSwitch mode = false) : HeapAheadX86 obj model st bootRet literals := by
   obtain ⟨mc, -, h⟩ := cs.strictChecked cert linear
@@ -215,7 +215,7 @@ literals' kinds and the boot guard come from the run's strict check (`selFactsX8
 theorem nativeMachEv_x86 {World : Type} {obj : Image}
     {model : NativeModel (X86StOf obj.text obj.relocs) World} {prod : Production}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages}
-    {img : Image} {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
+    {img : Image} {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img) (agrees : DriverAgrees obj img)
     (boots : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
       (fun _ args process s =>
@@ -249,7 +249,7 @@ theorem stmt_nativeMachEv_x86 :
     ∀ (World : Type) (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
       (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)
-      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+      (funs : FunSignatures) (bootRet : BitVec 64) (literals : ConstArea),
     CertifiedRun prod raw .LinuxX86_64 witness st img → DriverAgrees obj img → model.Coherent →
     model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
       (fun _ args process s =>

@@ -188,7 +188,7 @@ theorem FullRepr.mapSorted {h : HeapView} :
   | _, _, .tuple _ _ _ _ es => by simp only [MapSorted]; exact FullReprElems.mapSorted es
   | _, _, .closure _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ cs => by
     simp only [MapSorted]; exact FullReprElems.mapSorted cs
-  | _, _, .flatMap _ _ _ _ _ _ _ ks vs _ => by
+  | _, _, .flatMap _ _ _ _ _ _ _ ks vs _ _ => by
     simp only [MapSorted]
     exact ⟨canonPairs_asc _, canonPairs_sorted
       (zip_mapSorted (FullReprElems.mapSorted ks) (FullReprElems.mapSorted vs))⟩
@@ -205,16 +205,18 @@ theorem FullReprElems.mapSorted {h : HeapView} :
   | _, _, .cons _ re rs => ⟨FullRepr.mapSorted re, FullReprElems.mapSorted rs⟩
 
 theorem HamtKids.mapSorted {h : HeapView} :
-    ∀ {a c : Nat} {es : List (FullVal × FullVal)}, HamtKids h a c es → MapSortedPairs es
-  | _, _, _, .nil => trivial
-  | _, _, _, .leaf _ _ _ _ _ rk rv rs =>
+    ∀ {path slots : List Nat} {a c : Nat} {es : List (FullVal × FullVal)},
+      HamtKids h path slots a c es → MapSortedPairs es
+  | _, _, _, _, _, .nil => trivial
+  | _, _, _, _, _, .leaf _ _ _ _ _ rk rv _ rs =>
     ⟨FullRepr.mapSorted rk, FullRepr.mapSorted rv, HamtKids.mapSorted rs⟩
-  | _, _, _, .node _ _ _ n rs => mapSortedPairs_append (HamtNode.mapSorted n) (HamtKids.mapSorted rs)
+  | _, _, _, _, _, .node _ _ _ n rs => mapSortedPairs_append (HamtNode.mapSorted n) (HamtKids.mapSorted rs)
 
 theorem HamtNode.mapSorted {h : HeapView} :
-    ∀ {q : Nat} {es : List (FullVal × FullVal)}, HamtNode h q es → MapSortedPairs es
-  | _, _, .inner _ _ _ _ ks => HamtKids.mapSorted ks
-  | _, _, .collision _ _ _ _ ps => HamtPairs.mapSorted ps
+    ∀ {path : List Nat} {q : Nat} {es : List (FullVal × FullVal)},
+      HamtNode h path q es → MapSortedPairs es
+  | _, _, _, .inner _ _ _ _ _ ks => HamtKids.mapSorted ks
+  | _, _, _, .collision _ _ _ _ _ _ ps => HamtPairs.mapSorted ps
 
 theorem HamtPairs.mapSorted {h : HeapView} :
     ∀ {a : Nat} {es : List (FullVal × FullVal)}, HamtPairs h a es → MapSortedPairs es

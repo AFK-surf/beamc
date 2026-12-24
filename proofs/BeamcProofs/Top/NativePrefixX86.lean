@@ -198,7 +198,7 @@ theorem good_of_related_starts {World : Type} {code : List Std.U8} {relocs : Lis
 related state under the guard is `Good`. -/
 def NativeMachEvConclX86In {World : Type} (code : List Std.U8) (relocs : List Reloc) (dataAddr : String → Option (BitVec 64)) (lim : Nat)
     (model : NativeModel X86St World) (target : BeamcCore.Opt.Target) (st : Stages)
-    (img obj : Image) (bootRet : BitVec 64) (literals : Mem)
+    (img obj : Image) (bootRet : BitVec 64) (literals : ConstArea)
     (G : MachEvInst → MachEv.State World → Prop) : Prop :=
   ∃ (i : MachEvInst), InstanceOf target st img i ∧ i.prog.entryRet = bootRet ∧
     i.prog.literals = literals ∧ ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) ∧
@@ -231,7 +231,7 @@ with its `Good` closure, is the conclusion on the object's text `code ++ pad` an
 theorem nativeMachEvConcl_prefix {World : Type} {code pad : List Std.U8}
     {relocs extra : List Reloc} (hextra : ∀ r ∈ extra, code.length ≤ r.offset.val)
     {model : NativeModel X86St World} {target : BeamcCore.Opt.Target} {st : Stages}
-    {img obj : Image} {bootRet : BitVec 64} {literals : Mem}
+    {img obj : Image} {bootRet : BitVec 64} {literals : ConstArea}
     {G : MachEvInst → MachEv.State World → Prop}
     (h : NativeMachEvConclX86In code relocs dataAddr (code ++ pad).length model target st img obj bootRet
       literals G) :

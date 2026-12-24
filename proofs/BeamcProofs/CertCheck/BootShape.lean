@@ -82,7 +82,7 @@ theorem fullRepr_shape {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRep
   | .exportFun .. => .fn (fun _ hx => by simp at hx)
   | .entity _ _ e => by cases e <;> constructor
   | .port _ => .port _
-  | .flatMap _ _ _ _ _ _ _ ek ev _ =>
+  | .flatMap _ _ _ _ _ _ _ ek ev _ _ =>
     .map (fun p hp => fullReprElems_shape ek _ (List.of_mem_zip (mem_canonPairs hp)).1)
       (fun p hp => fullReprElems_shape ev _ (List.of_mem_zip (mem_canonPairs hp)).2)
   | .hamtMap _ _ _ _ _ _ _ _ kids _ =>
@@ -98,22 +98,22 @@ theorem fullReprElems_shape {h : HeapView} {a : Nat} {es : List FullVal}
     (List.mem_cons.mp hx).elim (fun e => e ▸ fullRepr_shape r) (fun hx => fullReprElems_shape rest x hx)
 termination_by structural r
 
-theorem hamtKids_shape {h : HeapView} {a c : Nat} {es : List (FullVal × FullVal)}
-    (r : HamtKids h a c es) : ∀ p ∈ es, TermShape p.1 ∧ TermShape p.2 :=
+theorem hamtKids_shape {h : HeapView} {path slots : List Nat} {a c : Nat}
+    {es : List (FullVal × FullVal)} (r : HamtKids h path slots a c es) : ∀ p ∈ es, TermShape p.1 ∧ TermShape p.2 :=
   match r with
   | .nil => fun p hp => by simp at hp
-  | .leaf _ _ _ _ _ rk rv rest => fun p hp =>
+  | .leaf _ _ _ _ _ rk rv _ rest => fun p hp =>
     (List.mem_cons.mp hp).elim (fun e => e ▸ ⟨fullRepr_shape rk, fullRepr_shape rv⟩)
       (fun hp => hamtKids_shape rest p hp)
   | .node _ _ _ nd rest => fun p hp =>
     (List.mem_append.mp hp).elim (fun hp => hamtNode_shape nd p hp) (fun hp => hamtKids_shape rest p hp)
 termination_by structural r
 
-theorem hamtNode_shape {h : HeapView} {q : Nat} {es : List (FullVal × FullVal)}
-    (r : HamtNode h q es) : ∀ p ∈ es, TermShape p.1 ∧ TermShape p.2 :=
+theorem hamtNode_shape {h : HeapView} {path : List Nat} {q : Nat} {es : List (FullVal × FullVal)}
+    (r : HamtNode h path q es) : ∀ p ∈ es, TermShape p.1 ∧ TermShape p.2 :=
   match r with
-  | .inner _ _ _ _ kids => fun p hp => hamtKids_shape kids p hp
-  | .collision _ _ _ _ prs => fun p hp => hamtPairs_shape prs p hp
+  | .inner _ _ _ _ _ kids => fun p hp => hamtKids_shape kids p hp
+  | .collision _ _ _ _ _ _ prs => fun p hp => hamtPairs_shape prs p hp
 termination_by structural r
 
 theorem hamtPairs_shape {h : HeapView} {a : Nat} {es : List (FullVal × FullVal)}

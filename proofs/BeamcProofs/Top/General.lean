@@ -140,7 +140,7 @@ theorems' binders is `scoreboard/THEOREM_BINDERS.jsonl`). -/
 structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model : NativeModel St World)
     (obj : Image) (pc : St → Nat) (ret : St → BitVec 64) (funs : FunSignatures) (bootRet : BitVec 64)
     (entered : Nat → List FullVal → Process World → St → Prop) (V : IsaView St)
-    (reloc : Nat → String → Prop) (arch : BeamcProofs.Sim.MachEv.Arch) (literals : Mem)
+    (reloc : Nat → String → Prop) (arch : BeamcProofs.Sim.MachEv.Arch) (literals : ConstArea)
     (thunkRet : Prop) : Prop where
   /-- The model's message / call events agree with the runtime oracle (`TCB-ORACLE`). -/
   coherent : model.Coherent
@@ -187,7 +187,7 @@ theorem _root_.BeamcProofs.Top.NativeModel.LoadsImage.otpBifTableN {St World : T
     {model : NativeModel St World} {obj : Image} {pc : St → Nat} {ret : St → BitVec 64}
     {funs : FunSignatures} {bootRet : BitVec 64}
     {entered : Nat → List FullVal → Process World → St → Prop} {V : IsaView St}
-    {reloc : Nat → String → Prop} {arch : BeamcProofs.Sim.MachEv.Arch} {literals : Mem}
+    {reloc : Nat → String → Prop} {arch : BeamcProofs.Sim.MachEv.Arch} {literals : ConstArea}
     {thunkRet : Prop}
     (env : model.LoadsImage obj pc ret funs bootRet entered V reloc arch literals thunkRet) :
     Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names :=
@@ -196,7 +196,7 @@ theorem _root_.BeamcProofs.Top.NativeModel.LoadsImage.otpBifTableN {St World : T
 /-- `THUNK-RETURN` on linux-x86_64 for every program the object describes (`ProgOfImage`). -/
 def ThunkReturnAllX86 {World : Type} {obj : Image}
     (model : NativeModel (X86StOf obj.text obj.relocs) World) (bootRet : BitVec 64)
-    (literals : Mem) : Prop :=
+    (literals : ConstArea) : Prop :=
   ∀ (prog : Sim.MachEv.Prog) (tbl : Sim.MachEv.AbiTable World),
     ProgOfImage Sim.MachEv.Arch.x86 obj literals bootRet prog tbl →
     ThunkReturnX86 obj.text obj.relocs model.link.dataAddr model.abi model.runtime (x86RedsBackend obj.text)
@@ -205,7 +205,7 @@ def ThunkReturnAllX86 {World : Type} {obj : Image}
 
 /-- `LoadsImage` on linux-x86_64, as the headline's x86-64 half states it. -/
 abbrev LoadsImageX86 {World : Type} {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World)
-    (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem) : Prop :=
+    (funs : FunSignatures) (bootRet : BitVec 64) (literals : ConstArea) : Prop :=
   model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet funs bootRet
     (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
     x86View (RelocAtX86 obj.relocs) .x86 literals (ThunkReturnAllX86 model bootRet literals)
@@ -490,12 +490,12 @@ def Stmt.backendParts : Prop :=
 /-- **B3's `litSees_of_run`, as the headline reads it** (`Stmt.nativeMachEv` / `Stmt.compose` take it; `Top/Closure.lean`'s `litSeesOfRun_all` proves it, `Top/LitSees.lean`): for every literal `LeaSym` of the
 selected program whose literal's kinds are covered, its symbol is linked at some `a`, and the
 object there represents the literal in every heap view that reads the loaded constant area. -/
-def LitSeesOfRun (st : Stages) (dataAddr : String → Option (BitVec 64)) (literals : Mem) : Prop :=
+def LitSeesOfRun (st : Stages) (dataAddr : String → Option (BitVec 64)) (literals : ConstArea) : Prop :=
   ∀ (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction), st.mach.functions.val[g]? = some f → ∀ (k : Nat) (d : Std.U8) (n : Std.U32),
     f.ops.val[k]? = some (.LeaSym d (.Literal n)) →
     BeamcProofs.Top.LitValue.LitKindsCovered (loweredProgram st.optimized st.low) n.val →
     ∃ a, dataAddr (Sim.symRefName st.mach (.Literal n)) = some a ∧
-      ∀ h : HeapView, (∀ x v, literals x = some v → h.stable x = some v) →
+      ∀ h : HeapView, h.Sees literals →
         -- B3's `LitWordRepr h p n a` (`Top/LitValue.lean`), unfolded
         ∀ v, (BeamcProofs.Opt.Extracted.CoreToFullSsa.literalTable
           (loweredProgram st.optimized st.low))[n.val]? = some (some v) → FullRepr h a v
@@ -507,7 +507,7 @@ def Stmt.compose : Prop :=
   ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
     (model : NativeModel (X86StOf obj.text obj.relocs) World)
-    (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+    (funs : FunSignatures) (bootRet : BitVec 64) (literals : ConstArea),
     ∀ (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
     (parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block st img obj
       (linkExternal model.link)),
@@ -524,7 +524,7 @@ def Stmt.litSeesOfRun : Prop :=
   ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
     (model : NativeModel (X86StOf obj.text obj.relocs) World)
-    (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+    (funs : FunSignatures) (bootRet : BitVec 64) (literals : ConstArea),
     CertifiedRun prod raw .LinuxX86_64 witness st img → DriverAgrees obj img →
     LoadsImageX86 model funs bootRet literals → LitSeesOfRun st model.link.dataAddr literals
 
@@ -1026,7 +1026,7 @@ theorem backendParts_general {model : NativeModel (X86StOf obj.text obj.relocs) 
 theorem compose_general (G : GeneralObligations) {model : NativeModel (X86StOf obj.text obj.relocs) World}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
     (parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block st img obj
-      (linkExternal model.link)) {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
+      (linkExternal model.link)) {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
     (env : LoadsImageX86 model funs bootRet literals) :
     DriverAgrees obj img → model.Coherent →
       BackendSim (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj parts.lowered :=
@@ -1069,7 +1069,7 @@ takes it from here instead of as a premise of its own. -/
 theorem bifTable_of_loads {St World : Type} {model : NativeModel St World} {obj : Image}
     {pc : St → Nat} {ret : St → BitVec 64} {funs : FunSignatures} {bootRet : BitVec 64}
     {entered : Nat → List FullVal → Process World → St → Prop} {V : IsaView St}
-    {reloc : Nat → String → Prop} {arch : BeamcProofs.Sim.MachEv.Arch} {literals : Mem}
+    {reloc : Nat → String → Prop} {arch : BeamcProofs.Sim.MachEv.Arch} {literals : ConstArea}
     {thunkRet : Prop}
     (env : model.LoadsImage obj pc ret funs bootRet entered V reloc arch literals thunkRet)
     {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
@@ -1095,7 +1095,7 @@ theorem openObligations_at (G : GeneralObligations) {bm : Std.U64} [CertMode bm]
     {img obj : Image} {model : NativeModel (X86StOf obj.text obj.relocs) World}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img bm) (agrees : DriverAgrees obj img)
     (names : model.link.names = st.core.atom_table.val) {bootRet : BitVec 64}
-    {literals : Mem} (env : LoadsImageX86 model obj.funs bootRet literals)
+    {literals : ConstArea} (env : LoadsImageX86 model obj.funs bootRet literals)
     (compose : ∀ parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text)
         model x86Block st img obj (linkExternal model.link),
       DriverAgrees obj img → model.Coherent →
@@ -1133,7 +1133,7 @@ theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj 
     {model : NativeModel (X86StOf obj.text obj.relocs) World}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img) (agrees : DriverAgrees obj img)
     (names : model.link.names = st.core.atom_table.val) {bootRet : BitVec 64}
-    {literals : Mem} (env : LoadsImageX86 model obj.funs bootRet literals) :
+    {literals : ConstArea} (env : LoadsImageX86 model obj.funs bootRet literals) :
     Nonempty (OpenObligations (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block
       certifiedMode st witness img obj) :=
   openObligations_at G run agrees names env (fun parts => compose_general G run parts env)
@@ -1142,7 +1142,7 @@ theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj 
 end-to-end obligations, under the fixed premises and the stage interfaces only. -/
 theorem certified_obligations (G : GeneralObligations) {obj : Image}
     {model : NativeModel (X86StOf obj.text obj.relocs) World} (fixed : FixedModel prod .LinuxX86_64)
-    {bootRet : BitVec 64} {literals : Mem}
+    {bootRet : BitVec 64} {literals : ConstArea}
     (env : LoadsImageX86 model obj.funs bootRet literals)
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) :
     Nonempty (EndToEndObligations (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block
@@ -1160,7 +1160,7 @@ def Stmt.certifiedObligations : Prop :=
   ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
     (witness : BeamcCore.Opt.witness.ProgramWitness) (obj : Image)
     (model : NativeModel (X86StOf obj.text obj.relocs) World)
-    (bootRet : BitVec 64) (literals : Mem),
+    (bootRet : BitVec 64) (literals : ConstArea),
     FixedModel prod .LinuxX86_64 → LoadsImageX86 model obj.funs bootRet literals →
     prod.driver raw .LinuxX86_64 witness = some obj →
     Nonempty (EndToEndObligations (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block
@@ -1204,7 +1204,7 @@ open BeamcProofs.Sim.EndToEnd
 theorem endToEnd_x86 {World : Type} {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World)
     (prod : Production) {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
     (G : GeneralObligations) (fixed : FixedModel prod .LinuxX86_64)
-    {bootRet : BitVec 64} {literals : Mem} (env : LoadsImageX86 model obj.funs bootRet literals)
+    {bootRet : BitVec 64} {literals : ConstArea} (env : LoadsImageX86 model obj.funs bootRet literals)
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       EndToEndRefines (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj source := by
@@ -1225,7 +1225,7 @@ theorem endToEnd_x86 {World : Type} {obj : Image} (model : NativeModel (X86StOf 
 def Stmt.endToEnd : Prop :=
   (∀ (World : Type) (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
       (prod : Production) (raw : List (Slice Std.U8)) (witness : BeamcCore.Opt.witness.ProgramWitness)
-      (bootRet : BitVec 64) (literals : Mem),
+      (bootRet : BitVec 64) (literals : ConstArea),
     FixedModel prod .LinuxX86_64 →
     model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet obj.funs bootRet
       (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
@@ -1240,7 +1240,7 @@ def Stmt.endToEnd : Prop :=
       (prod : Production) (raw : List (Slice Std.U8))
       (target : {t : Target // t = .LinuxAArch64 ∨ t = .MacOSAArch64})
       (witness : BeamcCore.Opt.witness.ProgramWitness)
-      (bootRet : BitVec 64) (literals : Mem),
+      (bootRet : BitVec 64) (literals : ConstArea),
     FixedModel prod target.1 →
     model.LoadsImage obj (a64RedsBackend obj.text).pc a64BootRet obj.funs bootRet
       (fun _ args process s => BootEntered.BootEnteredA64 F0.AbiWitness.abiReal literals args process s)

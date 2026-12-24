@@ -271,6 +271,22 @@ structure Loaded (h : HeapView) (ro : List Std.U64) (st : List encode.verify.lit
   st_al : st ≠ [] → A false % 8 = 0 ∧ A false + 8 * st.length ≤ 2 ^ 64
   ro_len : ro.length < 2 ^ 29
   st_len : st.length < 2 ^ 29
+  /-- Both areas lie in the program's constant area, where a flat map need not be sorted. -/
+  ro_lit : ∀ i (w : Std.U64), ro[i]? = some w → (h.consts (A true + 8 * i)).isSome
+  st_lit : ∀ i x, st[i]? = some x → (h.consts (A false + 8 * i)).isSome
+
+/-- A word the layout reads lies in the constant area. -/
+theorem Loaded.lit {h : HeapView} {ro st A} (L : Loaded h ro st A) {ap : encode.verify.lits.Place}
+    {k : Nat} {x : encode.verify.lits.Word} (hx : wordAt ro st ap k = some x) :
+    (h.consts (A ap.readonly + 8 * (ap.offset.val / 8 + k))).isSome := by
+  unfold wordAt at hx
+  split at hx
+  · rename_i hr
+    obtain ⟨w, hw, -⟩ := Option.map_eq_some_iff.mp hx
+    rw [hr]; exact L.ro_lit _ w hw
+  · rename_i hr
+    simp only [Bool.not_eq_true] at hr
+    rw [hr]; exact L.st_lit _ x hx
 
 /-- A word the layout reads is in memory at its address, which is in range. -/
 theorem Loaded.word {h : HeapView} {ro st A} (L : Loaded h ro st A) {ap : encode.verify.lits.Place}
@@ -844,7 +860,7 @@ theorem repr_of_objOK {p : ssa.SsaProgram} {h : HeapView} {ro st A}
       unfold MapKeysDistinct at mk
       exact mk j keys values hn ks (fk.imp fun {id kv} e => (earlier_child hE e).2)
     refine FullRepr.flatMap (n := keys.val.length) (by omega) (by rw [Nat.add_zero] at bd; omega)
-      lenb lk.symm (by omega) ?_ ?_ ?_ ?_ nd
+      lenb lk.symm (by omega) ?_ ?_ ?_ ?_ nd (fun none => ?_)
     · convert m0 using 2 <;> simp <;> omega
     · rw [show A ap.readonly + (ap.offset.val - ap.offset.val % 8) + 8 =
         A ap.readonly + 8 * (ap.offset.val / 8 + 1) by rw [base_eq], m1, UInt64.ofNat_toNat]
@@ -863,6 +879,12 @@ theorem repr_of_objOK {p : ssa.SsaProgram} {h : HeapView} {ro st A}
       rw [show A ap.readonly + (ap.offset.val - ap.offset.val % 8) + 8 * (1 + (1 + keys.val.length)) =
         A ap.readonly + (ap.offset.val - ap.offset.val % 8) + 16 + 8 * keys.val.length by ring] at this
       exact this
+    · -- a literal lies in the constant area: its key order is not a premise
+      obtain ⟨w0, hw0, -⟩ := h0
+      have := L.lit hw0
+      rw [Nat.add_zero, show A ap.readonly + 8 * (ap.offset.val / 8) =
+        A ap.readonly + (ap.offset.val - ap.offset.val % 8) by omega, none] at this
+      cases this
   | ExternalFun m f a => exact False.elim (kinds j _ (.refl j) hn)
   | NativeRecord m n e fs vs => exact False.elim (kinds j _ (.refl j) hn)
 

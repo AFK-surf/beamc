@@ -73,7 +73,7 @@ theorem a64BootState_ctxWord (abi : Abi) (prog : Prog) (g : Nat) (x : A64St) (pr
       ctxWord abi (bootView (a64Regs x Arch.a64.heapReg) x.mem proc lo top) f := rfl
 
 /-- **The boot state is `Init`.** -/
-theorem a64BootState_init {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
+theorem a64BootState_init {abi : Abi} {prog : Prog} {g : Nat} {literals : ConstArea}
     {args : List FullVal} {process : Process W} {x : A64St} {proc : Proc W} {lo top : BitVec 64}
     (core : BootEnteredCore Arch.a64 abi literals (a64Regs x Arch.a64.ctxReg) (a64Regs x Arch.a64.heapReg)
       (a64Regs x Arch.a64.spReg) x.mem args process proc lo top)
@@ -117,7 +117,7 @@ theorem a64BootState_init {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
     exact core.offSep a ha
 
 /-- The heap view of the boot state is G1's (`bootHeap` on the constant area). -/
-theorem a64BootState_heapView {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem} {x : A64St}
+theorem a64BootState_heapView {abi : Abi} {prog : Prog} {g : Nat} {literals : ConstArea} {x : A64St}
     {proc : Proc W} {lo top : BitVec 64} (lits : prog.literals = literals) :
     heapView Arch.a64 prog (a64BootState abi prog g x proc lo top) =
       bootHeap Arch.a64 literals (bootView (a64Regs x Arch.a64.heapReg) x.mem proc lo top) := by
@@ -129,7 +129,7 @@ theorem a64BootState_heapView {abi : Abi} {prog : Prog} {g : Nat} {literals : Me
 
 /-- **The arguments at the boot state** (`MachBoot.argsRepr`): argument `j` is in `cArgs[j]`,
 loaded by the x-entry from `ctx.x_regs[j]`, where G1 put its representation. -/
-theorem a64BootState_args {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
+theorem a64BootState_args {abi : Abi} {prog : Prog} {g : Nat} {literals : ConstArea}
     {args : List FullVal} {process : Process W} {x : A64St} {proc : Proc W} {lo top : BitVec 64}
     (core : BootEnteredCore Arch.a64 abi literals (a64Regs x Arch.a64.ctxReg) (a64Regs x Arch.a64.heapReg)
       (a64Regs x Arch.a64.spReg) x.mem args process proc lo top)
@@ -159,7 +159,7 @@ theorem a64BootState_args {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
   rw [hx]; exact hr2
 
 /-- The mailbox at the boot state (`MachBoot.mailbox`). -/
-theorem a64BootState_mailbox {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
+theorem a64BootState_mailbox {abi : Abi} {prog : Prog} {g : Nat} {literals : ConstArea}
     {args : List FullVal} {process : Process W} {x : A64St} {proc : Proc W} {lo top : BitVec 64}
     (core : BootEnteredCore Arch.a64 abi literals (a64Regs x Arch.a64.ctxReg) (a64Regs x Arch.a64.heapReg)
       (a64Regs x Arch.a64.spReg) x.mem args process proc lo top)
@@ -198,7 +198,7 @@ theorem a64FirstHopNative_bootEntered
     (landOk : ∀ {ms : State W}, Guard Arch.a64 mabi prog tbl ms →
       OffInMemA64 prog ms ∧ LandingValA64 mabi prog ms)
     (noSite : costs ret = none)
-    {native : EventState A64St W} {g : Nat} {a : BitVec 64} {literals : Mem}
+    {native : EventState A64St W} {g : Nat} {a : BitVec 64} {literals : ConstArea}
     {args : List FullVal} {process : Process W} {proc : Proc W} {lo top : BitVec 64}
     (core : BootEnteredCore Arch.a64 mabi literals (a64Regs native.cpu Arch.a64.ctxReg)
       (a64Regs native.cpu Arch.a64.heapReg) (a64Regs native.cpu Arch.a64.spReg) native.cpu.mem

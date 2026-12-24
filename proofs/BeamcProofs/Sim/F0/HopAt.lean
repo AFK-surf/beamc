@@ -153,13 +153,13 @@ theorem f0LoweredAt_exports {L : Frontend.Linkage} (hl : LinkBuiltins L) (m n a 
     (h : f0Lowered.exports m n a = .builtin) : (f0LoweredAt L).exports m n a = .builtin :=
   programExt_exports_builtin f0_lowLinks (f0_lowLinks_at L) h (linkExternal_builtin_f0 hl)
 
-variable {W : Type} {er : BitVec 64}
+variable {W : Type} {er : BitVec 64} {lits : ConstArea}
 
 /-- **The hop premises of the F0 run (x86-64) under any linkage `L` resolving its imports.** -/
 theorem hopOkS_at (L : Frontend.Linkage) (linkBuiltins : LinkBuiltins L)
     (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) :
-    HopOk W Arch.x86 WitnessStF0.abiS (WitnessStF0.progS er) WitnessStF0.certS WitnessStF0.pS none
+    HopOk W Arch.x86 WitnessStF0.abiS (WitnessStF0.progS er lits) WitnessStF0.certS WitnessStF0.pS none
       (f0LoweredAt L) WitnessStF0.thunkOfS WitnessStF0.unpackS WitnessStF0.exportOfS :=
   HopOk.congr_code (f0LoweredAt_blocks L) (f0LoweredAt_exports linkBuiltins)
     (WitnessStF0.hopOkS hv functional notNonValue)
@@ -168,7 +168,7 @@ theorem hopOkS_at (L : Frontend.Linkage) (linkBuiltins : LinkBuiltins L)
 theorem hopOkS_at_a64 (L : Frontend.Linkage) (linkBuiltins : LinkBuiltins L)
     (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) :
-    HopOk W Arch.a64 WitnessStF0A64.abiS (WitnessStF0A64.progS er) WitnessStF0A64.certS
+    HopOk W Arch.a64 WitnessStF0A64.abiS (WitnessStF0A64.progS er lits) WitnessStF0A64.certS
       WitnessStF0A64.pS none (f0LoweredAt L) WitnessStF0A64.thunkOfS WitnessStF0A64.unpackS
       WitnessStF0A64.exportOfS :=
   HopOk.congr_code (f0LoweredAt_blocks L) (f0LoweredAt_exports linkBuiltins)

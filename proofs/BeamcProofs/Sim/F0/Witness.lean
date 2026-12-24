@@ -197,7 +197,7 @@ def prog0 : Prog where
   xret := 1
   retAddr g k := if g = 0 then BeamcProofs.Sim.F0.RetAddr.retAddrX86 1 k else 0
   entryRet := 7
-  literals _ := none
+  literals := .empty
   stackRoots g k := if g = 0 then rootsAt mf0 k else none
   modAtom _ := mf0.mod_atom.val
   bifOfKey _ := none
@@ -651,7 +651,7 @@ theorem read_xe : mem0.read64 (ctx0 + BitVec.ofNat 64 232) = xe0 := by
 
 /-- The overflow buffer sits right below `stackLo`, apart from the young generation and `ctx`. -/
 theorem xsep0 : XExtraSep abi0 prog0 s0 := by
-  refine ⟨?_, .inl (by decide), ?_, fun _ _ h => by simp [s0, proc0, prog0] at h,
+  refine ⟨?_, .inl (by decide), ?_, fun _ _ h => by simp [s0, proc0, prog0, ConstArea.empty] at h,
     fun _ _ h => by simp [s0, proc0] at h⟩
   · show (mem0.read64 (ctx0 + BitVec.ofNat 64 232)).toNat + 8 * (256 - 16) =
       (0x100000000 : BitVec 64).toNat
@@ -672,7 +672,7 @@ theorem xsep0 : XExtraSep abi0 prog0 s0 := by
 /-- The boot state has no heap outside the young generation and `prog0` no constant area, so the
 old words are in memory and separated vacuously. -/
 theorem off0 : OffInMem prog0 s0 ∧ OffSeparated abi0 prog0 s0 :=
-  ⟨fun _ _ h => by simp [s0, proc0, prog0] at h, fun _ h => by simp [s0, proc0, prog0] at h⟩
+  ⟨fun _ _ h => by simp [s0, proc0, prog0, ConstArea.empty] at h, fun _ h => by simp [s0, proc0, prog0, ConstArea.empty] at h⟩
 
 /-- The boot state has no off-heap binaries, so they are in memory and separated vacuously. -/
 theorem bins0 : BinsInMem s0 ∧ BinsSeparated abi0 s0 :=

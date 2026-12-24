@@ -33,21 +33,21 @@ theorem composeCut_of
     (hguard : ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
       (model : NativeModel (X86StOf obj.text obj.relocs) World)
-      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+      (funs : FunSignatures) (bootRet : BitVec 64) (literals : ConstArea),
       CertifiedRunCut prod raw .LinuxX86_64 witness st img →
       LoadsImageX86 model funs bootRet literals → DriverAgrees obj img → model.Coherent →
       GuardRunsX86 obj model st bootRet literals)
     (hheap : ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
       (model : NativeModel (X86StOf obj.text obj.relocs) World)
-      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+      (funs : FunSignatures) (bootRet : BitVec 64) (literals : ConstArea),
       CertifiedRunCut prod raw .LinuxX86_64 witness st img →
       LoadsImageX86 model funs bootRet literals → DriverAgrees obj img → model.Coherent →
       HeapAheadX86 obj model st bootRet literals)
     (hselhop : ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
       (model : NativeModel (X86StOf obj.text obj.relocs) World)
-      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+      (funs : FunSignatures) (bootRet : BitVec 64) (literals : ConstArea),
       CertifiedRunCut prod raw .LinuxX86_64 witness st img →
       ∀ (parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text)
         model x86Block st img obj (linkExternal model.link)),

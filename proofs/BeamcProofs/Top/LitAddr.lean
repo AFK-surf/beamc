@@ -76,7 +76,7 @@ theorem litAddr_lt {st : Stages} {dataAddr : String → Option (BitVec 64)} {n :
     rw [dif_neg he] at h; cases h
 
 /-- **Every literal the code names has an address.** -/
-theorem litAddr_isSome {st : Stages} {dataAddr : String → Option (BitVec 64)} {literals : Mem}
+theorem litAddr_isSome {st : Stages} {dataAddr : String → Option (BitVec 64)} {literals : ConstArea}
     (run : LitSeesOfRun st dataAddr literals) {n : Std.U32} (h : LeaLit st n) :
     (litAddr st dataAddr n.val).isSome = true := by
   have h0 := h
@@ -86,7 +86,7 @@ theorem litAddr_isSome {st : Stages} {dataAddr : String → Option (BitVec 64)} 
 
 /-- **The address is the word `LeaSym` writes** in the image's program (`CutCtx.LinkOk.lit`). -/
 theorem litAddr_syms {st : Stages} {img : Image} {out : encode.CompiledProgram}
-    {w : encode.EncodeWitness} {addrs} {bootRet : BitVec 64} {literals : Mem}
+    {w : encode.EncodeWitness} {addrs} {bootRet : BitVec 64} {literals : ConstArea}
     {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     {n : Std.U32} {a : BitVec 64} (h : litAddr st dataAddr n.val = some a) (g : Nat) :
     ((instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.consts g).syms
@@ -95,10 +95,10 @@ theorem litAddr_syms {st : Stages} {img : Image} {out : encode.CompiledProgram}
 
 /-- **The word at a literal's address represents its value** (as the lowered program's link gives
 it), in every heap view that reads the constant area. -/
-theorem litAddr_repr {st : Stages} {dataAddr : String → Option (BitVec 64)} {literals : Mem}
+theorem litAddr_repr {st : Stages} {dataAddr : String → Option (BitVec 64)} {literals : ConstArea}
     (run : LitSeesOfRun st dataAddr literals) {n : Std.U32} {a : BitVec 64}
     (h : litAddr st dataAddr n.val = some a) {hv : HeapView}
-    (sees : ∀ x v, literals x = some v → hv.stable x = some v) {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {v : FullVal}
+    (sees : hv.Sees literals) {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {v : FullVal}
     (val : (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink
       (loweredProgram st.optimized st.low) t).literal n.val = some v) : FullRepr hv a v := by
   obtain ⟨⟨⟨g, f, k, d, hf, hop⟩, kinds⟩, hd⟩ := litAddr_some h

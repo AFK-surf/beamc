@@ -5,7 +5,7 @@ import BeamcProofs.Spec.FullValueOrder
 import BeamcProofs.Opt.Extracted.Dce
 import BeamcProofs.Opt.Interf.Instr
 
-/-! # Literal map keys are distinct (`FULLREPR-MAP-WF`, its literal-area half)
+/-! # Literal map keys are distinct (`FullRepr.flatMap`'s `ks.Nodup`)
 
 `check_narrow` refuses a program whose literal pool fails `first_wide_pool_node`, which since this
 row also runs `map_keys_distinct` on every node: a literal map two of whose keys `lit_same` says may

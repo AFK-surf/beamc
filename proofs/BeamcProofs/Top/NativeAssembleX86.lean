@@ -42,7 +42,7 @@ open BeamcProofs.Top
 headline's `GuardLC` gives it, `GuardHopLC.of_guardLC`; a CUT run has `GuardHopLC` only). -/
 theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     {model : NativeModel (X86StOf obj.text obj.relocs) World} {st : Stages}
-    {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
+    {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
     {E : Type} {ends : BeamcCore.Orch.PipelineEnds E} {eR e1 : E}
     {final out : encode.CompiledProgram} {w : encode.EncodeWitness} {sites steps rets}
     {dep : Nat → Nat → Bool} {mask : Nat → Nat}

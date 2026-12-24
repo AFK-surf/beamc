@@ -89,6 +89,6 @@ def envF0 (arch : MachEv.Arch) : WEnv where
 
 theorem viewMem_f0 (arch : MachEv.Arch) : ViewMem (envF0 arch) :=
   viewMem_of_heapView (s := F0.Witness.s0) (prog := F0.Witness.prog0)
-    ⟨fun _ _ h => h, fun _ bs h => ⟨bs, h, List.prefix_refl _⟩⟩ rfl F0.Witness.off0.1
+    ⟨fun _ _ h => h, fun _ bs h => ⟨bs, h, List.prefix_refl _⟩, rfl⟩ rfl F0.Witness.off0.1
 
 end BeamcProofs.RouteB.Cut.Word

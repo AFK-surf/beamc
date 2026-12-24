@@ -74,7 +74,7 @@ theorem litKinds_of_cutRun {prod : Production} {raw : List (Slice Std.U8)}
 theorem litSeesOfRun_of_cut {prod : Production} {raw : List (Slice Std.U8)}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
     (run : CertifiedRunCut prod raw .LinuxX86_64 witness st img)
-    (dataAddr : String → Option (BitVec 64)) (literals : Mem) :
+    (dataAddr : String → Option (BitVec 64)) (literals : ConstArea) :
     LitSeesOfRun st dataAddr literals := by
   obtain ⟨_, _, _, cs, -, -⟩ := run
   intro g mf hmf k d lit hop
@@ -94,7 +94,7 @@ whose source is safe, at every finished encoding (`EncodedRunX86`; `CUT-P-GUARD`
 the object's stack-map rows. -/
 def GuardRunsX86 {World : Type} (obj : Image)
     (model : NativeModel (X86StOf obj.text obj.relocs) World)
-    (st : Stages) (bootRet : BitVec 64) (literals : Mem) : Prop :=
+    (st : Stages) (bootRet : BitVec 64) (literals : ConstArea) : Prop :=
   ∀ (final out : encode.CompiledProgram) (w : encode.EncodeWitness) sites steps rets,
     EncodedRunX86 World obj st bootRet literals model.link.dataAddr final out w sites steps rets →
     ∀ call process s0 (lowered : FullSsa.Program) point,
@@ -115,7 +115,7 @@ def GuardRunsX86 {World : Type} (obj : Image)
 boot state ends in is reachable from it. -/
 theorem aheadX86_of_guardRuns {World : Type} {obj : Image}
     {model : NativeModel (X86StOf obj.text obj.relocs) World}
-    {st : Stages} {bootRet : BitVec 64} {literals : Mem}
+    {st : Stages} {bootRet : BitVec 64} {literals : ConstArea}
     (guard : GuardRunsX86 obj model st bootRet literals) :
     AheadX86 obj model st bootRet literals :=
   fun final out w sites steps rets enc call process s0 lowered point built entered safe boot k tr
@@ -129,7 +129,7 @@ see the module doc). -/
 theorem nativeMachEv_x86_cut {World : Type} {obj : Image}
     {model : NativeModel (X86StOf obj.text obj.relocs) World} {prod : Production}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages}
-    {img : Image} {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
+    {img : Image} {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
     (run : CertifiedRunCut prod raw .LinuxX86_64 witness st img)
     (sel : SelStructX86 st.mach) (guard : GuardRunsX86 obj model st bootRet literals)
     (heapAhead : HeapAheadX86 obj model st bootRet literals)

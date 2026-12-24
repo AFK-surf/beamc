@@ -353,7 +353,7 @@ theorem entry_regionFacts_heapReg {arch : BeamcProofs.Sim.MachEv.Arch}
 open BeamcProofs.Spec BeamcProofs.Sim.MachEv BeamcProofs.Sim.BootEntered in
 /-- At boot the heap register is `heapV` (`bootView`), so `BootEnteredCore.youngHp` is
 `entry_regionFacts_heapReg`'s `hyh`. -/
-theorem boot_youngHp {arch : Arch} {abi : Abi} {literals : Mem} {ctxV heapV spV : BitVec 64}
+theorem boot_youngHp {arch : Arch} {abi : Abi} {literals : BeamcProofs.Sim.ConstArea} {ctxV heapV spV : BitVec 64}
     {mem : BeamcProofs.Sim.Memory} {args : List FullVal} {process : Process World} {proc : Proc World}
     {stackLo stackTop : BitVec 64}
     (core : BootEnteredCore arch abi literals ctxV heapV spV mem args process proc stackLo stackTop) :

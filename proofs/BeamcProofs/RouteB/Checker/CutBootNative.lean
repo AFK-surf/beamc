@@ -34,7 +34,7 @@ variable {W : Type}
 
 /-- **`hyh` at the x86-64 boot** (BOOT-HEAP-TOP): `youngLo ≤ heapReg` at `x86BootState`, the premise
 of `BootRegion.entry_regionFacts_heapReg` (`CutBoot.entryRegions_real` reads it off `Init`). -/
-theorem x86BootState_youngHp {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
+theorem x86BootState_youngHp {abi : Abi} {prog : Prog} {g : Nat} {literals : BeamcProofs.Sim.ConstArea}
     {args : List FullVal} {process : Process W} {x : BeamcProofs.Sim.X86St} {proc : Proc W}
     {lo top : BitVec 64}
     (core : BootEnteredCore Arch.x86 abi literals (x.r Arch.x86.ctxReg) (x.r Arch.x86.heapReg)

@@ -283,7 +283,7 @@ theorem noCmpF0 (W : Type) : ∀ g k, (iF0.tbl W).calleeAt iF0.prog g k ≠ some
   · cases hc
 
 theorem inFrameF0 : ∀ g, RootsInFrame iF0.arch iF0.prog g := fun g =>
-  WitnessStF0.rootsInFrameS (er := bootRetBV) g
+  WitnessStF0.rootsInFrameS (er := bootRetBV) (lits := noLiterals) g
 
 theorem entryNoRowF0 : objRows iF0.arch objF0 bootRetBV.toNat = none := entryNoRow_f0
 
@@ -343,7 +343,7 @@ boot state has none left), the `Jcc Le` to the cold path, its `Label`, and `MovR
 theorem path_to_yield (runtime : Runtime Unit) : ∃ s5 : MachEv.State Unit,
     RelSeg (MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime) sR 5 [] s5 ∧
     s5.func = 1 ∧ s5.m.pc = 15 ∧ s5.outcome = .running := by
-  obtain ⟨m1, post⟩ := Sim.F0.frameEnterTotal_x86 (WitnessStF0.frameFitsS (er := bootRetBV)) 1 sR.m
+  obtain ⟨m1, post⟩ := Sim.F0.frameEnterTotal_x86 (WitnessStF0.frameFitsS (er := bootRetBV) (lits := noLiterals)) 1 sR.m
     (by decide)
   have pc1 : m1.pc = 1 := post.2.2.2.2.2.1
   have r14 : m1.regs 14 = 0 := by rw [post.2.1 14 (by decide)]; rfl

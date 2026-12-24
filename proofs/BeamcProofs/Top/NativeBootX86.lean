@@ -97,7 +97,7 @@ theorem x86LoadState_ctxWord (abi : Abi) (prog : Prog) (g : Nat) (x : X86St) (pr
 
 /-- **The load state's off-heap binaries** are G1's (`binsMem` / `binsSep`): the load state keeps
 G1's memory, `proc` and stack bounds, and reads the `ctx` words of its view. -/
-theorem x86LoadState_bins {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem} {x : X86St}
+theorem x86LoadState_bins {abi : Abi} {prog : Prog} {g : Nat} {literals : ConstArea} {x : X86St}
     {args : List FullVal} {process : Process W} {proc : Proc W} {lo top : BitVec 64}
     (core : BootEnteredCore Arch.x86 abi literals (x.r Arch.x86.ctxReg) (x.r Arch.x86.heapReg)
       (x.r Arch.x86.spReg) x.mem args process proc lo top) :
@@ -106,7 +106,7 @@ theorem x86LoadState_bins {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem} {
   ⟨core.binsMem, core.binsSep⟩
 
 /-- **The load state is `Init`.** -/
-theorem x86LoadState_init {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
+theorem x86LoadState_init {abi : Abi} {prog : Prog} {g : Nat} {literals : ConstArea}
     {args : List FullVal} {process : Process W} {x : X86St} {proc : Proc W} {lo top : BitVec 64}
     (core : BootEnteredCore Arch.x86 abi literals (x.r Arch.x86.ctxReg) (x.r Arch.x86.heapReg)
       (x.r Arch.x86.spReg) x.mem args process proc lo top)
@@ -151,7 +151,7 @@ theorem x86LoadState_init {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
     exact core.offSep a ha
 
 /-- The heap view of the load state is G1's (`bootHeap` on the constant area). -/
-theorem x86LoadState_heapView {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem} {x : X86St}
+theorem x86LoadState_heapView {abi : Abi} {prog : Prog} {g : Nat} {literals : ConstArea} {x : X86St}
     {proc : Proc W} {lo top : BitVec 64} (lits : prog.literals = literals) :
     heapView Arch.x86 prog (x86LoadState abi prog g x proc lo top) =
       bootHeap Arch.x86 literals (bootView (x.r Arch.x86.heapReg) x.mem proc lo top) := by
@@ -166,7 +166,7 @@ section shift
 open BeamcProofs.Sim.F0 (Apart8 read64_write64_apart)
 open BeamcProofs.Sim.F0.AbiWitness (abiReal)
 
-variable {prog : Prog} {g : Nat} {literals : Mem} {args : List FullVal} {process : Process W}
+variable {prog : Prog} {g : Nat} {literals : ConstArea} {args : List FullVal} {process : Process W}
   {x : X86St} {proc : Proc W} {lo top : BitVec 64}
 
 /-- **The boot state is the stub's `XEntryPost`** over G1's memory, given the load state's
@@ -470,7 +470,7 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
     (land : ReturnLandingX86 code abi mabi prog ret)
     (noSite : costs ret = none)
     (real : mabi = Sim.F0.AbiWitness.abiReal)
-    {native : EventState X86St W} {g : Nat} {a : BitVec 64} {literals : Mem}
+    {native : EventState X86St W} {g : Nat} {a : BitVec 64} {literals : ConstArea}
     {args : List FullVal} {process : Process W} {proc : Proc W} {lo top : BitVec 64}
     (core : BootEnteredCore Arch.x86 mabi literals (native.cpu.r Arch.x86.ctxReg)
       (native.cpu.r Arch.x86.heapReg) (native.cpu.r Arch.x86.spReg) native.cpu.mem args process
