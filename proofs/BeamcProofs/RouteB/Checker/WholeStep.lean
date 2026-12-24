@@ -169,6 +169,9 @@ structure RunStat (R : WRun P mabi) : Prop where
   mem : ∀ m, InLen R.T.len m → MemHere P.arch mabi P.prog (R.T.st m)
   /-- A packed resolver that returned gave `beamc_xret` (`ResolverOk.xret`). -/
   xret : ∀ i, InLen R.T.len (i + 1) → Resolved P R.T.st i → (R.T.st (i + 1)).m.regs P.arch.retReg = P.prog.xret
+  /-- The prophecy `cm` is right at a slot a step of a traversal opens (`RunProph.slotOpens_run`). -/
+  opens : ∀ {g k0 i : Nat} {k' : Nat × Nat}, R.ATrav k0 (i + 1) k' → ∀ (c : Nat) (π' : Nat → Nat),
+    SlotOpens (P.X g) c (P.cm g k0) π' i (R.T.st k'.1)
 
 /-- **A traversal's position is in no cold stub** (`RunBounds`). -/
 theorem RunStat.noStub {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
@@ -283,7 +286,8 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
   · rcases Nat.lt_or_ge (i + 1) p.shape.len with hl | hl
     · exact PlainStay.plain_stay S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk htbl r.abs S.prod S.shared hg G.table
         G.entry G.room F.link F.lits G.fwd hop stubB trav ep hI hno (G.grow i) hp hx hl
-        (LeftEnd.src_plain F S.trace G.segs hp hl hk) (fun _ => arm) (A.runs hk hl) (A.stub hk hl)
+        (LeftEnd.src_plain F S.trace G.segs hp hl hk) (fun _ => arm) (A.runs hk hl)
+        (fun _ h => r.opens h _ _) (A.stub hk hl)
         (fun he => ⟨br he, A.next hk hl he⟩) hs.1 hs.2.1 hs.2.2 (A.own hk)
     · have hl : ¬ i + 1 < p.shape.len := Nat.not_lt.mpr hl
       exact EdgeArm.plain_edge R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared hg
@@ -295,7 +299,8 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
     · exact CallClause.call_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
         S.trace S.ret.nr S.call hg G.table G.segs CL G.call G.edge G.ri G.callees G.room G.args
         (fun ci n cl h => (G.rets ci n cl h).imp fun _ h => ⟨h.1, h.2.1⟩) G.tie hop stubB trav ep hI (G.grow i)
-        br hp hx hk hs ctx (A.site hk) (fun _ _ _ _ => M.sep) (A.resume hk) (A.regions (.inl hk))
+        br hp hx hk hs ctx (A.site hk) (fun _ _ _ _ => M.sep) (A.resume hk)
+        (fun _ h => r.opens h _ _) (A.regions (.inl hk))
         ⟨M'.sep, M'.osep, M'.omem⟩
     · exact TailClause.tail_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
         S.trace S.ret.nr S.tail hg G.table G.segs G.fwd CL F.link F.lits G.edge G.ri G.callees G.room G.args hop stubB
@@ -313,7 +318,7 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
       S.thunk r.abs S.shared S.trace S.keep S.exc0 (fun g ops h => S.lp g (S.all g ops h))
       (fun g ops h => S.below g (S.all g ops h)) hg G.table G.segs
       (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) G.call G.room hop stubB trav ep hI (G.grow i)
-      br hs.1.1.1 hp hx hk hs.2.1 S.ret.nr hs.2.2 (A.out hk)
+      br hs.1.1.1 hp hx hk hs.2.1 S.ret.nr hs.2.2 (A.out hk) (fun _ h => r.opens h _ _)
 
 /-- **`StepL` at `StackR`.** -/
 theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
@@ -348,7 +353,7 @@ theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
         cases hret
     exact (LeftArm.plain_left R0 CutStepGlue.gcGrows S.trace S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk htbl r.abs
       S.prod S.shared hg G.table G.entry G.room F.link F.lits G.fwd hop stubB trav ep hI (G.grow i) hp hx hk
-      (fun _ => arm) (A.runs hk hl) (A.stub hk hl) (fun he => ⟨br he, A.next hk hl he⟩) G.segs la hs.1 hs.2.1
+      (fun _ => arm) (A.runs hk hl) (fun _ h => r.opens h _ _) (A.stub hk hl) (fun he => ⟨br he, A.next hk hl he⟩) G.segs la hs.1 hs.2.1
       hs.2.2 (A.own hk)).2
   · exact LeftClause.left_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
       S.trace S.ret (fun g hg => ⟨(S.fn g hg).table, (S.fn g hg).segs, (S.fn g hg).fwd⟩) hg

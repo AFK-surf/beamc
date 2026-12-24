@@ -185,6 +185,8 @@ theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
     (arm : k.2 = R.E k.1 → OnArm (P.X g) eC pin c π i p (R.T.st k.1))
     (runs : StayRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
       (R.T.st k.1) (R.T.st k'.1))
+    (opens : ∀ k', R.ATrav k0 (i + 1) k' →
+      SlotOpens (P.X g) c (P.cm g k0) (push π i (p.choice i)) i (R.T.st k'.1))
     (stub : StubStays R k.1)
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
       ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
@@ -215,7 +217,7 @@ theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
   have hsrc := src_plain F tro segs hp hl hk
   obtain ⟨pr, st, hpr⟩ := stack
   obtain ⟨q, hd, n1, n2, hI', st'⟩ := PlainStay.stay_next fn hRB hC hU hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf
-    hop stubB trav ep hI pre hp hx hl hsrc arm runs stub mac st own
+    hop stubB trav ep hI pre hp hx hl hsrc arm runs opens stub mac st own
   exact ⟨hret, q, hd, n1, n2, leftAll_stay F.paths hp hx hsrc la, eC, pin, hI', ⟨pr, st', hpr⟩, ent,
     pend_hop (noRestart htbl) hRB hop n1.2.1.ge pend⟩
 
