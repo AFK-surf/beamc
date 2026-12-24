@@ -62,8 +62,8 @@ theorem walkX86_of_followed {obj : Image} {model : NativeModel (X86StOf obj.text
   obtain ⟨g, hg, -⟩ := mb.init
   obtain ⟨P, row, sigs, F, W⟩ := followed final out w sites steps rets enc lowered built
     (Nat.zero_lt_of_lt (machFuncOfExport_lt hg))
-  have wired := CutMachBoot.machBoot_wiring_cut built ids sameLen selId lowExports machExports exportArity ne terms
-    call process s0 mb point entered
+  have wired := CutMachBoot.machBoot_wiring_cut (runtime := model.runtime) built ids sameLen selId lowExports
+    machExports exportArity ne terms call process s0 mb point entered
   have ret : (P.X s0.func).f.ret_types.val = [.Term] := by
     obtain ⟨_, fc, -, hfc, -⟩ := wired
     exact F.ret _ (F.funcs _ fc hfc)

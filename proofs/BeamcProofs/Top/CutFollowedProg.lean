@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.StepsOwed
 import BeamcProofs.RouteB.Checker.StubRun
+import BeamcProofs.RouteB.E2.BifKey
 import BeamcProofs.Top.AtomNamesOf
 import BeamcProofs.Top.BifLinkOf
 import BeamcProofs.Top.CutCallers
@@ -149,9 +150,10 @@ theorem reserved_bif_uniq {n : Nat} (h : reservedThunk n = some .bifDirect) : n 
   · cases h
   split at h <;> cases h
 
-/-- **`BifKeys` of an accepted program** (BIF-KEY): `bif` is the machine's key table, at the lowered program's atoms. -/
+/-- **`BifKeys` of an accepted program** (BIF-KEY); `keyed`: the machine's key table is at the lowered
+program's atoms. -/
 theorem bifKeys_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
-    (bif : E.prog.bifOfKey = directBifKeyOf low.atom_table.val) :
+    (keyed : E.prog.bifOfKey = directBifKeyOf low.atom_table.val) :
     BifKeys (wprog E p t mach'.functions.val.length D W rd) where
   uniq f h := by
     have h' := (CutPropCode.thunkOf_eq rd L f.val).symm.trans h
@@ -171,7 +173,7 @@ theorem bifKeys_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E 
     have ea : (W g).atoms.val = low.atom_table.val := by rw [A.atoms g hg, BeamcProofs.Ssa.deref_val]
     rw [ek] at e
     show E.prog.bifOfKey k'.val = _
-    rw [bif, ← ea]
+    rw [keyed, ← ea]
     exact e
 
 /-- **`Keys` of an accepted program** (the packed resolver's). -/
@@ -200,7 +202,8 @@ variable {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach
 /-- **`FollowedProg.owes`** of an accepted program over any environment with the x86-64 instance's code, at the
 processes R-RT-FETCH-COMMUTE holds at. -/
 theorem owes_of
-    (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs = ok (k, opt_verify.VALID))
+    (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
+      ok (k, BeamcCore.CertCheck.opt_verify.VALID))
     (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W) (U : CutCallers.UlensOk E.prog rd.ulens)
     (S : ∀ cm ma pw, ProgStat (withProph (wprog E p t mach'.functions.val.length D W rd) cm ma pw) abiReal row ssigs)
     (cmp : BeamcProofs.RouteB.E2.TermCmp.AtomNames E.names.names E.prog)
@@ -249,7 +252,7 @@ theorem walk_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (K : Keys (wprog E p t mach'.functions.val.length D W rd) unpack exportOf)
     (rt : ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) → s = .Yield ∨ s = .Raise ∨ s = .GrowStack)
-    {s0 : MachEv.State World} {σ0 : State World}
+    {s0 : MachEv.State World} {σ0 : FullMachine.State World}
     (b : Boot (wprog E p t mach'.functions.val.length D W rd) abiReal cert s0 σ0)
     (O : RunsOwe (wprog E p t mach'.functions.val.length D W rd) abiReal row σ0 s0) :
     (∀ dep fl, RunGuard.CodeStatic E.prog E.tbl dep fl →
@@ -259,9 +262,9 @@ theorem walk_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t
       MachEv.LandingVal MachEv.Arch.x86 abiReal E.prog t := by
   have S0 : ProgStat (wprog E p t mach'.functions.val.length D W rd) abiReal row ssigs := S rd.cm rd.ma rd.pw
   have x86 : (wprog E p t mach'.functions.val.length D W rd).arch = MachEv.Arch.x86 := L.arch
-  have path : ∀ {k tr t}, RelSeg (MachEvStep MachEv.Arch.x86 abiReal E.prog E.tbl E.runtime) s0 k tr t →
-      RelSeg (edgeW (wprog E p t mach'.functions.val.length D W rd) abiReal) s0 k tr t := by
-    intro k tr t h
+  have path : ∀ {k tr u}, RelSeg (MachEvStep MachEv.Arch.x86 abiReal E.prog E.tbl E.runtime) s0 k tr u →
+      RelSeg (edgeW (wprog E p t mach'.functions.val.length D W rd) abiReal) s0 k tr u := by
+    intro k tr u h
     rw [← L.arch] at h
     exact h
   refine ⟨fun dep fl cs t ht run => ?_, fun t ht => ?_⟩
@@ -388,6 +391,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
           BifLinkOf.bifLink_inst cs cert enc built loads bifTable interned arrivals commute h A U)
         rt }
   exact ⟨_, _, _, F, fun s0 σ0 b commute =>
-    walk_of L A stat F.ulens F.ulensNe F.bootX F.funcs BK K rt b (F.owes s0 σ0 b commute)⟩
+    walk_of (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
+      addrOf).prog) L A stat F.ulens F.ulensNe F.bootX F.funcs BK K rt b (F.owes s0 σ0 b commute)⟩
 
 end BeamcProofs.Top.CutFollowedProg
