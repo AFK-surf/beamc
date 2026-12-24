@@ -15,8 +15,8 @@ the whole program `CutProg.wprog` on x86-64, from the acceptance and the linked 
 * `csrs`: `produce`'s frame facts (`SegprodOpPrem`, P3) and the linked program's CSR masks (`LinkedX86.mask`);
 * `hreg`: `cut_abi`'s heap register; `real`: `cutCtxOf` is stated at `abiReal`.
 
-Named premises: `short`, until TERMCMP-COUNT-U32 (#2118, P1) drops the field; and `logic`, the linked program's x86-64
-flag rule (`InstanceOf.consts`), which `LinkedX86` does not carry (`CodeStaticCut.codeStatic_of_cut` asks the same).
+Named premise: `logic`, the linked program's x86-64 flag rule (`InstanceOf.consts`), which `LinkedX86` does not carry
+(`CodeStaticCut.codeStatic_of_cut` asks the same).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -114,10 +114,7 @@ theorem csrs_of {V : SegCalls} {g : Nat} {d : CutFnData} (hd : d.Accepts low .Li
 
 /-- **`SegStat` of an accepted function** on x86-64, given the linked program's flag rule. -/
 theorem segStat_of (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
-    {g : Nat} (hg : g < mach'.functions.val.length) (logic : (E.prog.consts g).logicFlags = true)
-    (short : ∀ pi ci ar0 w0 i y psT lits, Accepted (cutCtxOf E p t g (D g)) pi ci ar0 w0 →
-      TgtAt (cutCtxOf E p t g (D g)) pi ci ar0 w0 i y psT lits → y.2.2.2.2 = true →
-      y.2.1.mem.val.length < 4294967296) :
+    {g : Nat} (hg : g < mach'.functions.val.length) (logic : (E.prog.consts g).logicFlags = true) :
     SegStat (wprog E p t mach'.functions.val.length D W rd) g := by
   have hd := A.acc g hg
   have ha : (wprog E p t mach'.functions.val.length D W rd).arch = MachEv.Arch.x86 := L.arch
@@ -129,7 +126,6 @@ theorem segStat_of (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : Prog
     hreg := by
       rw [ha]
       exact CutFnStat.cut_abi_x86_heap hd.abi
-    short := short
     chk := fun ci hs => by
       rw [hW, A.arF g hg]
       exact chk_of hd ci.val hs

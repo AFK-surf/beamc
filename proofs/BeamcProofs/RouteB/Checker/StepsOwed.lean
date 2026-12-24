@@ -119,14 +119,14 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     (fun m hin => memHere_run b m hin (so.mem m hin)) so.xret keep slots
   -- the static facts read none of the prophecies
   have G1 : ∀ g, g < P.nfun → MoveStat (selfProg τ) g := fun g hg =>
-    ⟨(G g hg).hreg, (G g hg).chk, (G g hg).short, (G g hg).logic⟩
+    ⟨(G g hg).hreg, (G g hg).chk, (G g hg).logic⟩
   have H1 : ∀ g, g < P.nfun → StubStat (selfProg τ) g := fun g hg =>
     ⟨(H g hg).mf, (H g hg).fits, (H g hg).frame, (H g hg).regs, (H g hg).still, (H g hg).words, (H g hg).noLoop,
       (H g hg).roomRegs⟩
   have B1 : ∀ g, g < P.nfun → BifStat (selfProg τ) g := fun g hg =>
-    ⟨(B g hg).roles, (B g hg).regs, (B g hg).writes, fun h => (B g hg).start h⟩
+    ⟨(B g hg).roles, (B g hg).regs, (B g hg).writes, fun h => (B g hg).start h, (B g hg).names⟩
   have SS1 : ∀ g, g < P.nfun → SegStat (selfProg τ) g := fun g hg =>
-    ⟨(SS g hg).arch, (SS g hg).real, (SS g hg).hreg, (SS g hg).chk, (SS g hg).nw, (SS g hg).free, (SS g hg).short,
+    ⟨(SS g hg).arch, (SS g hg).real, (SS g hg).hreg, (SS g hg).chk, (SS g hg).nw, (SS g hg).free,
       (SS g hg).keep, (SS g hg).logic, (SS g hg).csrs⟩
   have BL1 : RtOutRun.BifLink (selfProg τ) names :=
     ⟨BL.atoms, BL.exports, BL.notApply, BL.fetch, BL.commute, BL.code, BL.res, BL.xret0⟩

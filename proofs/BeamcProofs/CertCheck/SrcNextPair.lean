@@ -44,7 +44,7 @@ theorem rtg_to_last {α β : Type} {body : α → Result (ControlFlow α β)} {a
       rw [e]; exact r'
 
 /-- A smaller arena of the walk has the last one's bounds. -/
-theorem arOK_down {a e : BeamcCore.Opt.ssa_sym.sym.Arena} (g : Fr a e) (h : ArOK e) : ArOK a := by
+theorem arOK_down {a e : BeamcCore.Opt.ssa_sym.sym.Arena} (g : Fr a e) (h : ArOK Ls e) : ArOK Ls a := by
   obtain ⟨nov, bd, fu⟩ := h
   have pre := g.2 nov (by omega)
   refine ⟨?_, by have := pre.length_le; omega, FinUnder.of_prefix (ext_prefix pre) fu⟩
@@ -68,7 +68,7 @@ theorem rowFr (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.Pa
 theorem termFr (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt) : TermFr f px :=
   fun _ _ _ _ _ _ _ _ _ h => BeamcProofs.RouteB.Checker.SrcFrame.gt_src_term _ h
 
-variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+variable {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
 
 theorem rows_fr (gR : RowFr f px) {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BState}
     (ch : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) x y) : Fr x.1 y.1 := by
@@ -114,20 +114,20 @@ theorem blk_stop {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {ar ps w k left}
 end is, with no pair consumed; or the taken failure row is. -/
 theorem rows_to_pair {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BState}
     (lt : b.val < f.blocks.val.length)
-    (ch : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) x y) (gR : RowFr f px) (fin : ArOK y.1)
+    (ch : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) x y) (gR : RowFr f px) (fin : ArOK Ls y.1)
     (nb : ∀ e, y.2.2.2.2 ≠ some (.Bad e)) (hx : x.2.2.2.2 = none) :
     (∃ z z' : BState, Relation.ReflTransGen (ContStep (blkBody f px b fr n)) x z ∧
         ContStep (blkBody f px b fr n) z z' ∧ z.2.2.2.2 = none ∧ z'.2.2.2.2 = none ∧
-        Sil f px b.val x.2.2.2.1.val (x.1, x.2.1, x.2.2.1) b.val z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) ∧
+        Sil Ls f px b.val x.2.2.2.1.val (x.1, x.2.1, x.2.2.1) b.val z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) ∧
         z.2.1.next_pair = x.2.1.next_pair ∧ z'.2.1.next_pair.val = z.2.1.next_pair.val + 1) ∨
     (y.2.2.2.2 = none ∧ y.2.1.next_pair = x.2.1.next_pair ∧
-      Sil f px b.val x.2.2.2.1.val (x.1, x.2.1, x.2.2.1) b.val y.2.2.2.1.val (y.1, y.2.1, y.2.2.1)) ∨
+      Sil Ls f px b.val x.2.2.2.1.val (x.1, x.2.1, x.2.2.1) b.val y.2.2.2.1.val (y.1, y.2.1, y.2.2.1)) ∨
     ∃ (z : BState) (t : Std.U32) (a : alloc.vec.Vec Std.U32) (ps1 : certcheck_mach.path_check.P)
       (st1 : Std.U32), y.2.2.2.2 = some (.Edge t a) ∧ y.2.1 = { ps1 with step := st1 } ∧
       y.2.1.next_pair = x.2.1.next_pair ∧
       certcheck_mach.path_check.src_row z.1 f px z.2.1 b z.2.2.2.1 true z.2.2.1 =
         ok (.Left t a, y.1, ps1, y.2.2.1) ∧
-      Sil f px b.val x.2.2.2.1.val (x.1, x.2.1, x.2.2.1) b.val z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) := by
+      Sil Ls f px b.val x.2.2.2.1.val (x.1, x.2.1, x.2.2.1) b.val z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) := by
   induction ch using Relation.ReflTransGen.head_induction_on with
   | refl => exact .inr (.inl ⟨hx, rfl, .refl _ _ _⟩)
   | @head x c hs rest ih =>
@@ -152,10 +152,10 @@ theorem rows_to_pair {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BStat
         simp only [certcheck_mach.path_check.row_left, Result.ok.injEq] at hleft
         subst hleft
         rcases (src_row_pair hrow).2 with ⟨np, -⟩ | ⟨np, -⟩
-        · have ok1 : ArOK ar1 := arOK_down (rows_fr gR rest) fin
+        · have ok1 : ArOK Ls ar1 := arOK_down (rows_fr gR rest) fin
           have step : ∀ {k' : Nat} {st' : BeamcProofs.RouteB.Cut.Word.SSt},
-              Sil f px b.val k1.val (ar1, { ps1 with step := st1 }, w1) b.val k' st' →
-              Sil f px b.val k.val (ar, ps, w) b.val k' st' := fun h =>
+              Sil Ls f px b.val k1.val (ar1, { ps1 with step := st1 }, w1) b.val k' st' →
+              Sil Ls f px b.val k.val (ar, ps, w) b.val k' st' := fun h =>
             .row b k st1 lt hrow np ok1 (hk1v ▸ h)
           rcases ih rfl with ⟨z, z', c1, c2, l1, l2, hsil, e1, e2⟩ | ⟨l, e, hsil⟩ |
               ⟨z, t, a, p1, s1, e1, e2, e3, e4, hsil⟩
@@ -401,7 +401,7 @@ def PairsAt (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.Path
 pair after it. -/
 theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
     (ch : Relation.ReflTransGen (ContStep (walkBody f px pc)) x xe)
-    {ye} (last : walkBody f px pc xe = ok (done ye)) (fin : ArOK xe.1)
+    {ye} (last : walkBody f px pc xe = ok (done ye)) (fin : ArOK Ls xe.1)
     (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e) :
     ∀ (z : BState) (b : Nat), x.2.2.2.2.2 = true →
       (pc.f_blocks.val[x.2.2.2.2.1.val]?.map (·.val)) = some b →
@@ -409,7 +409,7 @@ theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
       z.2.1.next_pair.val < xe.2.1.next_pair.val →
       ∃ x' b' sb bu fr z', Relation.ReflTransGen (ContStep (walkBody f px pc)) x x' ∧
         RowAt f px pc x' b' sb bu fr z' ∧
-        Sil f px b z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) b' z'.2.2.2.1.val (z'.1, z'.2.1, z'.2.2.1) ∧
+        Sil Ls f px b z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) b' z'.2.2.2.1.val (z'.1, z'.2.1, z'.2.2.1) ∧
         z'.2.1.next_pair = z.2.1.next_pair ∧ PairsAt f px sb bu fr z' := by
   induction ch using Relation.ReflTransGen.head_induction_on with
   | refl =>
@@ -440,7 +440,7 @@ theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
     have hbi1v : bi1.val = bi.val + 1 := by
       have := UScalar.add_equiv bi 1#usize
       rw [hbi1] at this; simp at this; simpa using this.2.1
-    have fin1 : ArOK ar1 := arOK_down (walk_fr gR gT rest nb) fin
+    have fin1 : ArOK Ls ar1 := arOK_down (walk_fr gR gT rest nb) fin
     obtain ⟨bu, ps2, ⟨hbi, arm, sb, fr, nfail, arR, psR, wR, left, k1, hbu, harm, hsb, hfr, hnf, chR,
       stop, tl⟩, after⟩ := src_block_spec hblk nb1
     have hbb : bu.val = b := by
@@ -463,7 +463,7 @@ theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
         subst e4
         exact h
     have chz := rtg_to_last hzR.rows chR (blk_stop stop)
-    have finR : ArOK arR := by
+    have finR : ArOK Ls arR := by
       refine arOK_down ?_ fin1
       rcases tl with ⟨-, rfl, -, -⟩ | ⟨-, -, ps3, st3, ⟨i2, -, ht⟩, -, -⟩
       · exact Fr.refl _
@@ -491,11 +491,11 @@ theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
         cases this
     have goOn : ∀ (t : Std.U32) (a : alloc.vec.Vec Std.U32), o = .Edge t a → more = true →
         ps2.next_pair = z.2.1.next_pair →
-        (∀ {b' k' st'}, Sil f px t.val 0 (ar1, ps1, w1) b' k' st' →
-          Sil f px bu.val z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) b' k' st') →
+        (∀ {b' k' st'}, Sil Ls f px t.val 0 (ar1, ps1, w1) b' k' st' →
+          Sil Ls f px bu.val z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) b' k' st') →
         ∃ x' b' sb bu' fr z', Relation.ReflTransGen (ContStep (walkBody f px pc))
             (ar, ps, w, out, bi, going) x' ∧ RowAt f px pc x' b' sb bu' fr z' ∧
-          Sil f px bu.val z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) b' z'.2.2.2.1.val
+          Sil Ls f px bu.val z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) b' z'.2.2.2.1.val
             (z'.1, z'.2.1, z'.2.2.1) ∧
           z'.2.1.next_pair = z.2.1.next_pair ∧ PairsAt f px sb bu' fr z' := by
       intro t a ho hm hp hsil
@@ -584,7 +584,8 @@ theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
 theorem bind_params_bar {p q : certcheck_mach.path_check.P} {t : Std.U32} {a : Slice Std.U32}
     (h : certcheck_mach.path_check.bind_params f p t a = ok (true, q)) : q.next_bar = p.next_bar := by
   obtain ⟨-, -, -, -, -, hq, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec h
-  exact (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj hq).2).2).2).1
+  simp only [Prod.mk.injEq] at hq
+  exact hq.2.2.2.2.2.1
 
 /-- The target's part of the record is kept (`Held`) and the two pairing cursors stay equal. -/
 def Sync2 (p q : certcheck_mach.path_check.P) : Prop :=

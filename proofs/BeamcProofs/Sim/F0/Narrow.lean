@@ -17,7 +17,7 @@ premises `HopOkT True` assembled for the certified run.
   (P1, `Placed`), V2's `strictChecked` (#1273: every function passed `check_func_cert`), and the
   tail rows' link facts.
 * `hopOkT_of_checked` / `machSim_narrow` / `machSim_narrow_live`: the assembly, the hop, and the
-  hop with liveness (`MidStop`: `Halts` or `StackExit` are the permitted middle terminals; K2).
+  hop with liveness (`MidStop`: `Halts`, `StackExit` or `Killed` are the permitted middle terminals; K2).
 
 Named premises that stay premises: `TraceReprTotal`
 (R-RT-Raise, liveness only), `xretNe` (the image's `beamc_xret` offset is not 0). `ApplyMfaPacked`
@@ -132,7 +132,7 @@ theorem machSim_narrow {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
 
 /-- **`machSim`, narrow, with liveness** (`f0_hop_liveT`): the hop of `machSim_narrow`, whose
 related states each take a step, end, or are at a permitted middle terminal (`MidStop`: a
-runtime fail-stop `Halts` or the stack-reservation exit `StackExit`); otherwise the lowered
+runtime fail-stop `Halts`, the stack-reservation exit `StackExit` or the kill `Killed`); otherwise the lowered
 program gets stuck, which `SafeFrom` excludes. -/
 theorem machSim_narrow_live {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}

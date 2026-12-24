@@ -21,10 +21,11 @@ whole program's run. `hop_of_run` gives it, from `StepHopOf.hop_of_hopMach`:
 
 `HopMach`'s parts: `eff` by `SilentEff.eff_silent`, `sia` by `InArenaWalk`, `nnv` by `NoNewValue`, `swf` by
 `check_segment`, `cmp` by `Inv`'s `SlotMem`, `vle` by `ViewGrow.heapView_le_step` (`view_of`, STORE-REGION), `quiet`
-over the positions the producer goes over. The position after the step (`Hop.tgt`) is `EmptySel.tgtSel_empty`'s, `callLand_of`'s or `tailLand_of`'s.
+over the positions the producer goes over. The position after the step (`Hop.tgt`) is `EmptySel.tgtSel_empty`'s,
+`callLand_of`'s or `tailLand_of`'s.
 
 Named premises. Of the program and its certificate, `SegStat`: `nw` / `free` (FRAME-STEP-PIN, P4:
-`segprod::reg_roles` lists neither SP nor `ctx`, `RolesFree`), `csrs` (#2077), `short` (TERMCMP-COUNT-U32), and, read
+`segprod::reg_roles` lists neither SP nor `ctx`, `RolesFree`), `csrs` (#2077), and, read
 off the acceptance and the linked program, `arch`, `real`, `hreg`, `chk`, `keep` (check 62's cut form), `logic`. Of a
 step of the run, `HopRun`: `env` and `lim`, which `HopLimit.hopRun_of` gives on a followed run. No Lean instance shows
 them met together yet.
@@ -133,9 +134,8 @@ theorem swf_of {arF ar : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_verify.seg.Se
 
 /-- `CmpAt` from the walk's own slot (`Inv`'s `SlotMem`). -/
 theorem cmpAt_of {X : CutCtx World} {W : SegCalls} {ci : Usize} {σ : MachEv.State World} {y : WState}
-    {cm : Nat → Nat → Option Memory} (sm : SlotMem cm y.2.1 σ) (lt : y.2.1.mem.val.length < 4294967296) :
+    {cm : Nat → Nat → Option Memory} (sm : SlotMem cm y.2.1 σ) :
     BeamcProofs.CertCheck.TermCmpSubst.CmpAt cm (Reads.ofState (seen X W ci σ y).m) y.2.1 := by
-  refine ⟨?_, lt⟩
   show _ = some (seen X W ci σ y).m.mem
   rw [seen_mem]
   exact sm
@@ -210,9 +210,6 @@ structure SegStat (P : WProg World) (g : Nat) : Prop where
   /-- and no state of an accepted walk holds a node in them. -/
   free : ∀ pi ci ar0 w0 i y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
     y.2.2.2.2 = true → BeamcProofs.CertCheck.RegsIn.RegsIn (fun r => r ≠ P.arch.spReg ∧ r ≠ P.arch.ctxReg) y.2.1
-  /-- The walk's writes are fewer than `rebuild` counts. -/
-  short : ∀ pi ci ar0 w0 i y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
-    y.2.2.2.2 = true → y.2.1.mem.val.length < 4294967296
   /-- No op configures the machine or has SP or `ctx` as its local destination. -/
   keep : ∀ (j : Nat) op, (P.W g).mf.ops.val[j]? = some op → BeamcProofs.Sim.F0.CertCheck.writesConfig op = false ∧
     ∀ d, BeamcProofs.Sim.F0.CertCheck.localDst op = some d → d ∉ [P.arch.ctxReg, P.arch.spReg]
@@ -344,7 +341,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
   have sia : BeamcProofs.CertCheck.Walk.InArena (y'.1, y'.2.1) :=
     (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 CutStepGlue.gcGrows hT' (.inl hy') fa').1
   have nnv := BeamcProofs.CertCheck.NoNewValue.tgtAt_noNew R0 hA ht (by omega) hlt hT hT' hy hy' growY
-  have cmp := cmpAt_of (W := P.W g) (X := P.X g) (ci := ci) sm.1 (G.short pi ci ar0 w0 i y psT lits hA hT hy)
+  have cmp := cmpAt_of (W := P.W g) (X := P.X g) (ci := ci) sm.1
   have stepOf : AdvOp cl.op = true → ∃ kind ws, cl.r = .Ok (.Step kind ws) := fun a =>
     (advOf (fun l => leadN l a) fun t => by
       obtain ⟨-, _, _, _, _, -, h, -⟩ := t

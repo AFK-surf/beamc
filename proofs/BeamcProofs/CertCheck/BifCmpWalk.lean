@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.FinishBarrier
 import BeamcProofs.CertCheck.MemLeaf
 import BeamcProofs.CertCheck.BarrierRow
+import BeamcProofs.CertCheck.SubstBound
 
 /-!
 # BIFCMP-WALK: the walk across the `B_BIFCMP` boundary (P1, 12-19)
@@ -528,10 +529,7 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
         mach_verify.segprod.B_BIFCMP (alloc.vec.Vec.deref args) = ok carry →
       ∀ E ρ φ, Coh Zn { R' with mem := R.mem } A S E ρ φ → P E → ∀ e ∈ carry.val,
         R'.mem.read64 (ρ e.1.val) = R.mem.read64 (ρ e.1.val))
-    (memOpen : ma st'.epoch.val = some R'.mem)
-    (siaW : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
-      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
-      InArena (A, S)) :
+    (memOpen : ma st'.epoch.val = some R'.mem) :
     CohAtP P Zn R' hv cm ma vn pin lits (ar', st') := by
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
@@ -554,6 +552,11 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+  -- CMP-OPERANDS: both operands are terms
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   obtain ⟨⟨b1, ar2, st2⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
   change (if b1 = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
   split at h
@@ -573,7 +576,9 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
   have ch := chain_resolveAll (lits := lits) R hr
   have nv := nnv.split (wArena_prefix ch.1.1.1) (wArena_prefix g2.1)
   have c1 := ch.2.2 fa1 nv.1 hP c
-  have ia2 : InArena (ar2, st2) := siaW _ _ _ _ _ hr hw
+  -- STATE-IN-ARENA after the writes: an accepted `apply_writes` keeps it (`SubstBound`)
+  have ia2 : InArena (ar2, st2) :=
+    BeamcProofs.CertCheck.SubstBound.applyWrites_inArena R ⟨c1.1, c1.2.1, c1.2.2.1⟩ fa2.2.2.1 fa2.1 hw
   have c2 := cohAtP_write' hP R _ hw c1 fa2 nv.2 ia2
     (fun E ρ φ hc hp => eff ar1 st1 ⟨a, ar1, st1, hr, rfl, rfl⟩ E ρ φ hc hp)
     (swf.mono (wArena_prefix ch.1.1.1)) (fun _ => CmpAt.step (a := (ar, st)) (b := (ar1, st1)) ch.1 cmp)
@@ -611,14 +616,11 @@ theorem cohAt_bifcmp (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slic
         mach_verify.segprod.B_BIFCMP (alloc.vec.Vec.deref args) = ok carry →
       ∀ E ρ φ, Coh Zn { R' with mem := R.mem } A S E ρ φ → ∀ e ∈ carry.val,
         R'.mem.read64 (ρ e.1.val) = R.mem.read64 (ρ e.1.val))
-    (memOpen : ma st'.epoch.val = some R'.mem)
-    (siaW : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
-      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
-      InArena (A, S)) :
+    (memOpen : ma st'.epoch.val = some R'.mem) :
     CohAt Zn R' hv cm ma vn pin lits (ar', st') :=
   (cohAtP_bifcmp frameStable_true R R' s choices stp h hstp hk c.toP fa sia nnv nobad
     (fun A S h E ρ φ hc _ => eff A S h E ρ φ hc) regs1 swf cmp
     (fun a A0 S0 A S carry hr hw hcar E ρ φ hc _ => kept a A0 S0 A S carry hr hw hcar E ρ φ hc)
-    memOpen siaW).toCohAt
+    memOpen).toCohAt
 
 end BeamcProofs.CertCheck.BifCmpWalk

@@ -260,12 +260,12 @@ theorem rebuild_keys {ar ar' : Arena} {st st' : MState} {memo : Slice (U32 × U3
       try dsimp only at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
-      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      · split at h
+        · stok h
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         split at h
         · stok h
-        split at h
-        · stok h
-        iterate 8 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        iterate 9 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨_, _, -, h⟩ := bind2 h
         stok h
       · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1183,6 +1183,11 @@ theorem iter_ks (P : Nat → Prop) (R : Reads) (s : opt_verify.seg.Segment) (cho
       obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       split at h
+      · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by cm_ne))
+      -- CMP-OPERANDS: both operands are terms
+      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
+      swap
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by cm_ne))
       obtain ⟨⟨b1, ar2, st2⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       change (if b1 = true then _ else _) = _ at h

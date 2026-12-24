@@ -12,11 +12,11 @@ comparison asks. Here both are read off an accepted `check_program_cut` on x86-6
 * `MoveStat.hreg`: `cut_abi`'s heap register is x86-64's (`CutFnStat.cut_abi_x86_heap`);
 * `MoveStat.chk`: `check_mach_listed`'s first loop checks every segment in the arena the producer ended in
   (`ListedCuts.checkMach_cutRow`), one segment per cut;
-* `BifStat`: `GcBifRun.bifStat_of`, from the accepted `check_mach` at `cut_abi`'s ABI.
+* `BifStat`: `GcBifRun.bifStat_of`, from the accepted `check_mach` at `cut_abi`'s ABI, and the atom names, which are the
+  linked program's (`names`, `Top.General.atomNames_of_compileSpec`).
 
-Named premises of `moveStat_of`, neither one checked by `check_program_cut` as extracted here:
+Named premise of `moveStat_of`, not checked by `check_program_cut`:
 
-* `short`: TERMCMP-COUNT-U32 (P1, #2118);
 * `logic`: x86-64's logic operations set the flags, a fact of the linked program's constants (at the native instance,
   `CutGuardInst.flagEnv_instX86`).
 -/
@@ -50,12 +50,9 @@ theorem checkSegment_of {target : BeamcCore.Opt.Target} {g : Nat} {d : CutFnData
   cases hs
   exact hck
 
-/-- **`MoveStat` of every function of an accepted program** on x86-64, given its two named premises. -/
+/-- **`MoveStat` of every function of an accepted program** on x86-64, given its named premise. -/
 theorem moveStat_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W) {rd : RunData} {g : Nat}
     (hg : g < mach'.functions.val.length)
-    (short : ∀ pi ci ar0 w0 i y psT lits, Accepted (cutCtxOf E p t g (D g)) pi ci ar0 w0 →
-      TgtAt (cutCtxOf E p t g (D g)) pi ci ar0 w0 i y psT lits → y.2.2.2.2 = true →
-        y.2.1.mem.val.length < 4294967296)
     (logic : (E.prog.consts g).logicFlags = true) :
     MoveStat (wprog E p t mach'.functions.val.length D W rd) g where
   hreg := by
@@ -66,18 +63,19 @@ theorem moveStat_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E
     show opt_verify.seg.check_segment (W g).arF _ = _
     rw [A.arF g hg]
     exact checkSegment_of (A.acc g hg) hs
-  short := short
   logic := logic
 
-/-- **`BifStat` of every function of an accepted program** on x86-64. -/
+/-- **`BifStat` of every function of an accepted program** on x86-64. `names` is `atomNames_of_compileSpec`'s. -/
 theorem bifStat_of (A : ProgData low mach' certs sigs E p t D W) {rd : RunData} {g : Nat}
-    (hg : g < mach'.functions.val.length) : BifStat (wprog E p t mach'.functions.val.length D W rd) g := by
+    (hg : g < mach'.functions.val.length)
+    (names : BeamcProofs.RouteB.E2.TermCmp.AtomNames E.names.names E.prog) :
+    BifStat (wprog E p t mach'.functions.val.length D W rd) g := by
   have regs : mach_verify.segprod.regs_of beamc_core.mach.X86_REGS = ok (W g).p0.ri := by
     obtain ⟨ri, hri, hregs⟩ := (A.calls g hg).ri
     simp only [mach.reg_info, BeamcCore.Mach.mach.reg_info, Result.ok.injEq] at hri
     subst hri
     exact hregs
   exact GcBifRun.bifStat_of (P := wprog E p t mach'.functions.val.length D W rd) (vals := (D g).vals)
-    (A.acc g hg).checked (A.acc g hg).abi (by simp only [mach.reg_info, BeamcCore.Mach.mach.reg_info]) regs
+    (A.acc g hg).checked (A.acc g hg).abi (by simp only [mach.reg_info, BeamcCore.Mach.mach.reg_info]) regs names
 
 end BeamcProofs.Top.MoveStatOf

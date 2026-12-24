@@ -55,7 +55,7 @@ theorem pair_barrier_shape {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.O
     {ps ps1 : certcheck_mach.path_check.P} {key} {w w1 : Std.U64} {r : alloc.vec.Vec Std.U32}
     (h : certcheck_mach.path_check.pair_barrier ar f px ps key w = ok (some r, ar1, ps1, w1)) :
     ∃ bar, ps.bars.val[ps.next_bar.val]? = some bar ∧ r = bar.results ∧ envOf ps1 = envOf ps ∧
-      ps1.readable = ps.readable := by
+      ps1.readable = ps.readable ∧ ps1.decided = ps.decided := by
   unfold certcheck_mach.path_check.pair_barrier at h
   have bad : ∀ {a a' : BeamcCore.Opt.ssa_sym.sym.Arena} {q q' : certcheck_mach.path_check.P} {d d' : Std.U64},
       ok (none, a, q, d) ≠ ok (some r, a', q', d') := fun e => by have e' := Result.ok_injective e; simp at e'
@@ -97,7 +97,7 @@ theorem pair_barrier_shape {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.O
     exact ⟨e.1, e.2.1, e.2.2.1, e.2.2.2⟩
   obtain ⟨l2, e2⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h2
   rw [BeamcProofs.SsaSym.Ext.clone_u32] at hres
-  refine ⟨bar, by rw [List.getElem?_eq_getElem l2, ← e2], ?_, rfl, rfl⟩
+  refine ⟨bar, by rw [List.getElem?_eq_getElem l2, ← e2], ?_, rfl, rfl, rfl⟩
   rw [← Option.some.inj hr, ← Result.ok_injective hres]
 
 /-! ## The target's record -/
@@ -243,7 +243,7 @@ theorem epochOk_at {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {V : E
     {s0 lit : Std.U32} {pol : Bool} {ep : Std.U32}
     (hl : certcheck_mach.path_check.lit_ep_of q s0 = ok (some (lit, pol, ep)))
     (le : ep.val ≤ bar.epoch.val) : EpochOk S f V a q ep := by
-  refine h.2.2 s0 lit pol ep hl ?_
+  refine h.2.2.2.2 s0 lit pol ep hl ?_
   obtain ⟨lt, he⟩ := List.getElem?_eq_some_iff.mp hb
   unfold certcheck_mach.path_check.before_next_bar
   dsimp only
@@ -348,7 +348,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   obtain ⟨retI, pwVal⟩ := ret ins key hins hkey
   have hsb := h2.hsb
   -- the pair
-  obtain ⟨bar0, hb0, hrr, henv, hread⟩ := pair_barrier_shape hpb
+  obtain ⟨bar0, hb0, hrr, henv, hread, hdec⟩ := pair_barrier_shape hpb
   have hbz : ps.bars.val[ps.next_bar.val]? =
       some { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
@@ -425,6 +425,13 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       rw [hk1v]; exact BeamcProofs.SsaSym.Ext.envDenote_keep envN rfl rfl,
     S.envT, S.literals, hnames, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, by
       rw [hk1v]; exact BeamcProofs.SsaSym.Ext.preach_row hsb hkn at1.reach, retI.safe⟩
+  -- no decision is recorded at a paired row
+  have hdec1 : ps1.decided = ps.decided := by
+    refine Eq.trans ?_ hdec
+    cases hbind with
+    | results _ hbd _ => rw [hbd.2]
+    | send _ _ _ _ _ hps => rw [hps]
+  refine ⟨(at1.ok.2.2.2.1.prefix p01).dec (BeamcProofs.SsaSym.Ext.NewDec.of_eq hdec1), ?_⟩
   -- the epochs up to the barrier's
   intro s0 lit pol ep hle hlt
   have lg : Log { ps1 with step := st1 } = Log ps := logZ'.trans logZ.symm
@@ -434,7 +441,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
       certcheck_mach.path_check.lit_ep_of_loop.body, lg.2.2.1]
   have ok1 := epochOk_at at1.ok hb0 hle' (by simp only; omega)
-  exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2
-    (ok1.extend n01 at1.ok.1 kids1 wf1 typed1 S.envT)
+  exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2
+    (ok1.extend n01 at1.ok.1 kids1 wf1.1 typed1 S.envT)
 
 end BeamcProofs.CertCheck.CutWalk

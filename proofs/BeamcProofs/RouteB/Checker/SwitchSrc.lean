@@ -149,8 +149,8 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false)
     (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
-      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' → Ok S f E ar ps → Ok S f E ar' ps)
-    (just : JustifiesFails E (Ok S f E)) (fin : FinUnder ar') (okA : Ok S f E ar ps)
+      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → ∀ q, Ok S f E ar q → Ok S f E ar' q)
+    (just : JustifiesFails E (Ok S f E)) (fin : FinUnder S ar') (okA : Ok S f E ar ps)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       eraseInternalEvents tr = [] ∧
@@ -225,13 +225,14 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     simp [operand, Operand.read, hvval]
   rw [exec_lowerSelect runtime code s _ _ _ _ vval read] at hstep
   have dv : denote (absArena arv) E vsym.val = some vval := by rw [vden, hvval]
+  obtain ⟨ndec, facts⟩ := facts vval dv
   -- the select picks case `a0` (or the fallback)
   obtain ⟨llen, lget⟩ := mapM_get hlow
   have sel := select_exact vval fallback lowered a0.val (fun j hj hja => by
     have hc : j < cases.val.length := by omega
     obtain ⟨e', -, heq⟩ := Option.map_eq_some_iff.mp (lget j hc hj)
     rw [← heq]
-    exact facts vval dv j hja hc)
+    exact facts j hja hc)
   simp only [selectKind] at hstep
   rw [sel] at hstep
   have tok : BeamcProofs.Ssa.TermOK f blk.term := by
@@ -310,7 +311,8 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
   have pedge : BeamcProofs.Opt.Extracted.Sroa.PosEdge f (b.val, blk.instrs.val.length) (t.val, 0) :=
     ⟨blk, hb, Or.inr (Or.inr ⟨rfl, harm, rfl, (List.getElem?_eq_some_iff.mp ht).1⟩)⟩
   refine ⟨s', tr, hres, er, by rw [md']; exact at_.1, pc', ?_, wfE,
-    Relation.ReflTransGen.tail reach pedge, Ok.lits (by rw [bl]) (by rw [bla]) okE,
+    Relation.ReflTransGen.tail reach pedge, Ok.lits (q := { ps with next_dec := n, decided := dvd }) bl bla
+      (Ok.dec (q := ps) rfl rfl ndec okE),
     ⟨pk.world, pk.mailbox, pk.pid, pk.stack, pk.handlers⟩⟩
   rw [regs']
   refine envDenote_edge envL pLE pedge ht uniq ?_ ?_ br ?_

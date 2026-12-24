@@ -395,10 +395,10 @@ theorem wordStable_frame (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) :
   ⟨funext fun k => h.2.2.1 k _ (by rw [f.1]), h.1.trans f.2.1, h.2.1.trans f.2.2⟩
 
 /-- **The run's constants fixed** (EFF-ENV-FIXED): the words `Coh` leaves free that a step's writes
-read, each the run's own: the comparison's function (the runtime's, TERMCMP-ENV-WORD), the
+read, each the run's own: the comparison's function (the runtime's as the walk reads it, `viewCmp`, TERMCMP-ENV-WORD), the
 uninterpreted operations, `xret`, and every literal, entry and descriptor word. -/
 structure Syms where
-  termCmpWord : BitVec 64 → BeamcProofs.Sim.Memory → BitVec 64 → BitVec 64 → BitVec 64
+  termCmpWord : BeamcProofs.Sim.HeapView → BitVec 64 → BeamcProofs.Sim.Memory → BitVec 64 → BitVec 64 → BitVec 64
   opaqueOp : Nat → BitVec 64 → BitVec 64 → Option (BitVec 64)
   xret : BitVec 64
   literal : Nat → BitVec 64
@@ -1398,6 +1398,11 @@ theorem iter_grows (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32
       obtain ⟨⟨a, ar0, st0⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨hb, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       split at h
+      · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
+      -- CMP-OPERANDS: both operands are terms
+      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
+      swap
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
       obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h

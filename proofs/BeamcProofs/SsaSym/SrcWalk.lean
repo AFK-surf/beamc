@@ -1,5 +1,6 @@
 import BeamcProofs.SsaSym.Extracted
 import BeamcProofs.SsaSym.SrcLanes
+import BeamcProofs.SsaSym.SrcDecided
 import BeamcProofs.SsaSym.NoCaught
 import BeamcProofs.SsaSym.SrcRowTail
 import BeamcProofs.SsaSym.Term
@@ -101,7 +102,7 @@ inductive RowsNext (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt) (b
       (row : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b kk false w =
         ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Next, ar', ps', w'))
       (keep : ps''.env = ps'.env ∧ ps''.readable = ps'.readable ∧ ps''.lits = ps'.lits ∧
-        (ps''.lit_at, ps''.lits_ep, ps''.bars, ps''.next_bar, ps''.alive) = (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive))
+        (ps''.decided, ps''.gc_epochs, ps''.lit_at, ps''.lits_ep, ps''.bars, ps''.next_bar, ps''.alive) = (ps'.decided, ps'.gc_epochs, ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive))
       (noPair : ps'.next_pair = ps.next_pair)
       (rest : RowsNext f px b (k + 1) (ar', ps'', w') m st) :
       RowsNext f px b k (ar, ps, w) m st
@@ -1242,12 +1243,13 @@ def TailNext (px : BeamcCore.Opt.certfmt.PathExt) (ps : BeamcCore.CertCheck.cert
   (s3.kind = .Marker ∧ ar' = ar2 ∧ ps' = ps ∧ w' = w) ∨
   (s3.kind = .Pure ∧ ar' = ar2 ∧ w' = w ∧ ∃ vi i1, s3.defs.val = [(vi, i1)] ∧ i1.val ≠ NONE ∧
     envOf ps' = (envOf ps).set vi.val i1.val ∧ ps'.readable = ps.readable ∧
-    (ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive))) ∨
+    (ps'.lits = ps.lits ∧ (ps'.decided, ps'.gc_epochs, ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive))) ∨
   (s3.kind = .Fallible ∧ ∃ vi i1 d ps1, s3.defs.val = [(vi, i1)] ∧
     BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (some d, ps1) ∧
     BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar2 ps1 px d s3.fails false w = ok (true, ar', w') ∧ ar'.overflow = false ∧
     envOf ps' = (envOf ps).set vi.val i1.val ∧ ps'.readable = ps.readable ∧
-    (ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive)))
+    (ps'.lits = ps.lits ∧ (ps'.gc_epochs, ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive)) ∧
+    ps'.decided.val = ps.decided.val ++ [(s3.fails, false)])
 
 theorem len_one {α} {v : alloc.vec.Vec α} (h : ¬ (alloc.vec.Vec.len v != 1#usize) = true) :
     ∃ x, v.val = [x] := by
@@ -1320,7 +1322,7 @@ theorem srcTail_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       rw [envOf_index_mut _ hi2 hm]
       simp [envOf, e1]
     · obtain ⟨n, rfl⟩ := next_dec_shape hnd
-      exact ⟨rfl, rfl⟩
+      exact ⟨⟨rfl, rfl⟩, BeamcProofs.Ssa.push_ok _ _ _ hdv⟩
   · -- Raising
     replace h := iteB_f (c := false) rfl h
     bindv h as o with ho
@@ -1459,7 +1461,7 @@ theorem srcTailSend_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       rw [envOf_index_mut _ hi2 hm]
       simp [envOf, e1]
     · obtain ⟨n, rfl⟩ := next_dec_shape hnd
-      exact ⟨rfl, rfl⟩
+      exact ⟨⟨rfl, rfl⟩, BeamcProofs.Ssa.push_ok _ _ _ hdv⟩
   · -- Raising
     replace h := iteB_f (c := false) rfl h
     bindv h as o with ho
@@ -1521,7 +1523,8 @@ def TakenOut (px : BeamcCore.Opt.certfmt.PathExt) (ps : BeamcCore.CertCheck.cert
     (s3 : ssa_sym.ssa.InstrSym) (ar2 ar' : ssa_sym.sym.Arena) (ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w' : U64) (t : U32) : Prop :=
   s3.kind = .Fallible ∧ ∃ vi i1 d ps1, s3.defs.val = [(vi, i1)] ∧ BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (some d, ps1) ∧
     BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar2 ps1 px d s3.fails true w = ok (true, ar', w') ∧ ar'.overflow = false ∧
-    s3.exit = some t ∧ ∃ dv, ps' = { ps1 with decided := dv }
+    s3.exit = some t ∧ ∃ dv, alloc.vec.Vec.push ps1.decided (s3.fails, true) = ok dv ∧
+      ps' = { ps1 with decided := dv }
 
 theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
@@ -1559,7 +1562,7 @@ theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Left.injEq] at e
       obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
-      exact ⟨⟨hk, _, _, d, ps1, hv, hnd, hj, hov3, hx, _, rfl⟩, rfl⟩
+      exact ⟨⟨hk, _, _, d, ps1, hv, hnd, hj, hov3, hx, _, hdv, rfl⟩, rfl⟩
   · exact absurd (iteB_t (c := true) rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
   · exact absurd (iteB_t (c := true) rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
   · exact absurd (iteB_t (c := true) rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
@@ -1601,7 +1604,7 @@ theorem srcTailSend_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Left.injEq] at e
       obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
-      exact ⟨⟨hk, _, _, d, ps1, hv, hnd, hj, hov3, hx, _, rfl⟩, rfl⟩
+      exact ⟨⟨hk, _, _, d, ps1, hv, hnd, hj, hov3, hx, _, hdv, rfl⟩, rfl⟩
   · exact absurd (iteB_t (c := true) rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
   · exact absurd (iteB_t (c := true) rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
   · exact absurd (iteB_t (c := true) rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
@@ -1620,7 +1623,7 @@ theorem join_row_true {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar1 f ins args.deref = ok (s3, ar') ∧ ar'.overflow = false ∧
       ((s3.kind = .Marker ∧ ps' = ps ∧ saved' = saved) ∨
        (s3.kind = .Pure ∧ ∃ vi i1, s3.defs.val = [(vi, i1)] ∧ i1.val ≠ NONE ∧
-        envOf ps' = (envOf ps).set vi.val i1.val ∧ ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) ∧
+        envOf ps' = (envOf ps).set vi.val i1.val ∧ ps'.lits = ps.lits ∧ (ps'.decided, ps'.gc_epochs, ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) ∧
         (∀ v : Nat, ps'.readable.val[v]? = some true → ps.readable.val[v]? = some true) ∧
         ps'.readable.val = ps.readable.val.set vi.val false ∧ vi.val < (envOf ps).length ∧
         ∃ (u : Usize) (old : U32), u.val = vi.val ∧ saved'.val = saved.val ++ [(u, old)])) := by
@@ -1704,12 +1707,12 @@ theorem join_row_edge {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
 /-- `join_cond`'s second loop (unbinding the join rows' values) leaves the literals. -/
 theorem join_loop1_lits {saved : alloc.vec.Vec (Usize × U32)} :
     ∀ {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {j : Usize}, BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1 ps saved j = ok ps' →
-      ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) := by
+      ps'.lits = ps.lits ∧ (ps'.decided, ps'.gc_epochs, ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) := by
   intro ps ps' j h
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun (st : BeamcCore.CertCheck.certcheck_mach.path_check.P × Usize) => st.1.lits = ps.lits ∧ (st.1.lit_at, st.1.lits_ep, st.1.bars, st.1.next_bar, st.1.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive))
-    (fun (r : BeamcCore.CertCheck.certcheck_mach.path_check.P) => r.lits = ps.lits ∧ (r.lit_at, r.lits_ep, r.bars, r.next_bar, r.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive)) ?_ ?_ _ _ ⟨rfl, rfl⟩ h
+    (fun (st : BeamcCore.CertCheck.certcheck_mach.path_check.P × Usize) => st.1.lits = ps.lits ∧ (st.1.decided, st.1.gc_epochs, st.1.lit_at, st.1.lits_ep, st.1.bars, st.1.next_bar, st.1.alive) = (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive))
+    (fun (r : BeamcCore.CertCheck.certcheck_mach.path_check.P) => r.lits = ps.lits ∧ (r.decided, r.gc_epochs, r.lit_at, r.lits_ep, r.bars, r.next_bar, r.alive) = (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive)) ?_ ?_ _ _ ⟨rfl, rfl⟩ h
   · rintro ⟨p1, j1⟩ x' inv step
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.join_cond_loop1.body at step
     dsimp only at step
@@ -2944,7 +2947,7 @@ theorem pure_def_lane {A A' : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} 
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 
 /-- **One `Next` row** (not taken, no barrier pair): one resumed src step with an erased trace,
-`EnvDenote` one row on, the arena still well-formed. -/
+`EnvDenote` one row on, the arena still well-formed; the decision it records is true. -/
 theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
     {px : BeamcCore.Opt.certfmt.PathExt} {b k : Usize}
@@ -2961,7 +2964,7 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (just : JustifiesFails E Ok)
     (okIns : ∀ a q n, Ok a q → Ok a { q with next_dec := n }) (okRow : Ok ar' ps)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) (dsafe : DstSafe f) :
-    ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
+    NewDec (absArena ar') E ps ps' ∧ ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       eraseInternalEvents tr = [] ∧ s'.currentModule = m ∧
       s'.frame.point.pc = blockPc f base b.val + (k.val + 1) ∧
       EnvDenote (absArena ar') E f entry ps' s'.frame.regs (b.val, k.val + 1) ∧ (absArena ar').WF ∧
@@ -2975,7 +2978,7 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
       ((absArena ar2).WF → (absArena ar').WF) ∧
       (s3.kind = .Fallible → (denoteFails (absArena ar') E s3.fails.val).isSome →
         denoteFails (absArena ar') E s3.fails.val = some false) := by
-    rcases tn with ⟨hk', rfl, -, -⟩ | ⟨hk', rfl, -, -⟩ | ⟨hk', vi, i1, d, ps1, hdv, hnd0, hj, -, -, -⟩
+    rcases tn with ⟨hk', rfl, -, -⟩ | ⟨hk', rfl, -, -⟩ | ⟨hk', vi, i1, d, ps1, hdv, hnd0, hj, -, -, -, -⟩
     · exact ⟨List.prefix_refl _, id, fun e => by rw [hk'] at e; cases e⟩
     · exact ⟨List.prefix_refl _, id, fun e => by rw [hk'] at e; cases e⟩
     · obtain ⟨p, w2, -, d'⟩ := just _ _ _ _ _ _ _ _ _ hj nov (by omega)
@@ -3022,12 +3025,12 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
   have nostuck := safeFrom_now safe
   rw [hstep] at nostuck
   have preA : absArena ar <+: absArena ar' := pre01.trans (rel.1.trans pre2)
-  rcases tn with ⟨hk', rfl, rfl, rfl⟩ | ⟨hk', rfl, rfl, vi, i1, hdefs, hne, henv, hread, -⟩ |
-      ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', henv, hread, -⟩
+  rcases tn with ⟨hk', rfl, rfl, rfl⟩ | ⟨hk', rfl, rfl, vi, i1, hdefs, hne, henv, hread, -, hkeep⟩ |
+      ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', henv, hread, -, hpush⟩
   · -- a marker row
     have hm := recipe_marker (rel_marker rel hk')
     obtain ⟨tr, s', ex, er, regs, pc, md, pk⟩ := marker_rows runtime code s hm lowered
-    refine ⟨s', tr, by rw [BeamcProofs.Top.resumeStep_next (by rw [hstep]; exact ex)], er,
+    refine ⟨.of_eq rfl, s', tr, by rw [BeamcProofs.Top.resumeStep_next (by rw [hstep]; exact ex)], er,
       by rw [md, at_.1], by rw [pc, at_.2]; omega, ?_, realized_wf_of rel wf1 (List.Forall₂.length_eq ops) inS (by simp [absInstrSym, absKind, hk']) (by simp [absInstrSym, absKind, hk']), reach', pk⟩
     rw [regs]
     refine envDenote_skip env preA hb hk ?_ rfl rfl
@@ -3042,7 +3045,7 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
     | some v =>
       rw [hv] at ex
       obtain ⟨epc, emd, eregs⟩ := advance_withRegs_pc s (s.frame.regs.write (slot entry vi) v)
-      refine ⟨s.advance.withRegs (s.frame.regs.write (slot entry vi) v), [], by rw [BeamcProofs.Top.resumeStep_next (by rw [hstep]; exact ex)], rfl,
+      refine ⟨.of_eq (Prod.mk.inj hkeep).1, s.advance.withRegs (s.frame.regs.write (slot entry vi) v), [], by rw [BeamcProofs.Top.resumeStep_next (by rw [hstep]; exact ex)], rfl,
         by rw [emd, at_.1], by rw [epc, at_.2]; omega, ?_, realized_wf_of rel wf1 (List.Forall₂.length_eq ops) inS (by simp [absInstrSym, absKind, hk']) (by simp [absInstrSym, absKind, hk']), reach', ⟨rfl, rfl, rfl, rfl, id⟩⟩
       rw [eregs]
       refine envDenote_define env preA hb hk (recipe_pure_dests hrc) uniq (denote_lt hv) hv
@@ -3078,7 +3081,8 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
       have ilt := denote_lt hv
       have hv' : denote (absArena ar') E i1.val = some v := by rw [denote_prefix E pre2 _ ilt]; exact hv
       obtain ⟨epc, emd, eregs⟩ := advance_withRegs_pc s (s.frame.regs.write (slot entry vi) v)
-      refine ⟨s.advance.withRegs (s.frame.regs.write (slot entry vi) v), [], by rw [BeamcProofs.Top.resumeStep_next (by rw [hstep]; exact ex)], rfl,
+      refine ⟨.of_push hpush (.fails (by rw [denoteFails_prefix E pre2 jlt]; exact hf)),
+        s.advance.withRegs (s.frame.regs.write (slot entry vi) v), [], by rw [BeamcProofs.Top.resumeStep_next (by rw [hstep]; exact ex)], rfl,
         by rw [emd, at_.1], by rw [epc, at_.2]; omega, ?_, wfup (realized_wf_of rel wf1 (List.Forall₂.length_eq ops) inS (by simp [absInstrSym, absKind, hk']) (by simp [absInstrSym, absKind, hk'])), reach', ⟨rfl, rfl, rfl, rfl, id⟩⟩
       rw [eregs]
       refine envDenote_define env preA hb hk dests uniq (Nat.lt_of_lt_of_le ilt l2) hv'
@@ -3274,7 +3278,7 @@ theorem join_row_wf {f : ssa.SsaFunction}
     (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE)
     (lanes : EnvLanes f ar ps) :
     (absArena ar').WF ∧ absArena ar <+: absArena ar' ∧ EnvLanes f ar' ps' ∧
-      ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) := by
+      ps'.lits = ps.lits ∧ (ps'.decided, ps'.gc_epochs, ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) := by
   obtain ⟨uses, args, ar1, s3, hu, hs, nov1, hn, hq, -, tk⟩ := join_row_true h
   have huses : uses.val = symOperands ins := cc_uses_eq hu
   have rel := instr_sym_realizes hq nov bound
@@ -3619,7 +3623,7 @@ def L0Shape (ps0 ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) (saved : 
   (∀ v : Nat, ps.readable.val[v]? = some true → ps0.readable.val[v]? = some true) ∧
   (∀ x ∈ saved.val, ps.readable.val[x.1.val]? ≠ some true ∧ x.1.val < (envOf ps).length) ∧
   (∀ v : Nat, (∀ x ∈ saved.val, x.1.val ≠ v) → (envOf ps)[v]? = (envOf ps0)[v]?) ∧
-  (envOf ps).length = (envOf ps0).length ∧ ps.lits = ps0.lits ∧ (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) = (ps0.lit_at, ps0.lits_ep, ps0.bars, ps0.next_bar, ps0.alive)
+  (envOf ps).length = (envOf ps0).length ∧ ps.lits = ps0.lits ∧ (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) = (ps0.decided, ps0.gc_epochs, ps0.lit_at, ps0.lits_ep, ps0.bars, ps0.next_bar, ps0.alive)
 
 /-- After the join, from `ps0`: readable only shrinks, and every value keeps its binding or is
 unbound and unreadable. -/
@@ -3919,11 +3923,11 @@ theorem rowsNext_prefix {f : ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathEx
     exact (src_row_prefix row noPair just (Nat.lt_of_le_of_lt pmid.length_le bound)).1.trans pmid
 
 /-- **The run invariant along a row** (the owner of `Ok`, B3 / V2): a `Next` row keeps `Ok`,
-for the row's input `ps` (where `justifies` runs) and its output, given `Fin` of the arena after
-the row. `Fin` is what holds of every prefix of the segment's final arena (`src_rows_sound`'s
-`finPre`): for B3's `Ok`, `KidsIn ∧ ArenaWF`, which `justifies` does not keep step by step
+for the row's input `ps` (where `justifies` runs) and, once the decision it records is true
+(`NewDec`, from the row's run: `src_row_step`), for its output, given `Fin` of the arena after the row. `Fin` is what holds of every prefix of the segment's final arena (`src_rows_sound`'s
+`finPre`): for B3's `Ok`, `KidsIn ∧ ArenaWF ∧ LitsIn`, which `justifies` does not keep step by step
 (`Arena::intern` does not check that a child is earlier; DECIDE, 12-19). -/
-def OkStep (Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop)
+def OkStep (E : Env) (Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop)
     (Fin : ssa_sym.sym.Arena → Prop) (f : ssa.SsaFunction)
     (px : BeamcCore.Opt.certfmt.PathExt) (b : Usize) : Prop :=
   ∀ a1 q1 kk w1 a2 q2 w2, BeamcCore.CertCheck.certcheck_mach.path_check.src_row a1 f px q1 b kk false w1 = ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Next, a2, q2, w2) →
@@ -3931,15 +3935,16 @@ def OkStep (Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_c
     (∀ (v : ssa.ValId) (i : Nat), (envOf q1)[v.val]? = some i → i ≠ NONE →
       i < (absArena a1).length ∧ (laneOf f (absArena a1) i).map valTypeCode = (valType f v).map valTypeCode) →
     a2.overflow = false → (absArena a2).length + 4 < NONE → Fin a2 →
-    Ok a1 q1 → Ok a2 q1 ∧ Ok a2 q2
+    Ok a1 q1 → Ok a2 q1 ∧ (NewDec (absArena a2) E q1 q2 → Ok a2 q2)
 
-/-- `Ok` reads only the walk's literals (`lits`, `lit_at`, `lits_ep`) and which of
-them precede the next unpaired barrier (`bars`, `next_bar`). -/
+/-- `Ok` reads only the walk's literals (`lits`, `lit_at`, `lits_ep`), which of them precede the next unpaired
+barrier (`bars`, `next_bar`), the alive leaves, the src decisions recorded (`decided`) and the epochs opened by a
+collection (`gc_epochs`). -/
 def OkLits (Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop) : Prop :=
-  ∀ a q q', q'.lits = q.lits → (q'.lit_at, q'.lits_ep, q'.bars, q'.next_bar, q'.alive) = (q.lit_at, q.lits_ep, q.bars, q.next_bar, q.alive) → Ok a q → Ok a q'
+  ∀ a q q', q'.lits = q.lits → (q'.decided, q'.gc_epochs, q'.lit_at, q'.lits_ep, q'.bars, q'.next_bar, q'.alive) = (q.decided, q.gc_epochs, q.lit_at, q.lits_ep, q.bars, q.next_bar, q.alive) → Ok a q → Ok a q'
 
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
-/-- **Rule 8, pure segments.** Every state the run leaves is `Quiet`. -/
+/-- **Rule 8, pure segments.** Every state the run leaves is `Quiet`, and `Ok` holds at the end. -/
 theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
     {px : BeamcCore.Opt.certfmt.PathExt} {b : Usize} {k k' : Nat}
@@ -3954,9 +3959,9 @@ theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     (uniq : UniqueDefs f) (pscope : BeamcProofs.Opt.Extracted.Sroa.PScoped f) (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k))
     {Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (just : JustifiesFails E Ok)
     {Fin : ssa_sym.sym.Arena → Prop} (finPre : ∀ a : ssa_sym.sym.Arena, a.nodes.val <+: ar'.nodes.val → Fin a)
-    (okLits : OkLits Ok) (okStep : OkStep Ok Fin f px b) (ok0 : Ok ar ps)
+    (okLits : OkLits Ok) (okStep : OkStep E Ok Fin f px b) (ok0 : Ok ar ps)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) (dsafe : DstSafe f) :
-    ∃ s' tr, ResVia (Quiet f base m) runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
+    Ok ar' ps' ∧ ∃ s' tr, ResVia (Quiet f base m) runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base b.val + k' ∧
       EnvDenote (absArena ar') E f entry ps' s'.frame.regs (b.val, k') ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k') ∧ ProcKeep s s' := by
@@ -3967,7 +3972,7 @@ theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
       Ok st.1 st.2.1 → BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k) →
       st'.1.overflow = false → (absArena st'.1).length + 4 < NONE →
       (∀ a : ssa_sym.sym.Arena, a.nodes.val <+: st'.1.nodes.val → Fin a) →
-      ∃ s' tr, ResVia (Quiet f base m) runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
+      Ok st'.1 st'.2.1 ∧ ∃ s' tr, ResVia (Quiet f base m) runtime code s tr s' ∧ eraseInternalEvents tr = [] ∧
         s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base b.val + k' ∧
         EnvDenote (absArena st'.1) E f entry st'.2.1 s'.frame.regs (b.val, k') ∧ (absArena st'.1).WF ∧
         BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, k') ∧ ProcKeep s s' from
@@ -3975,8 +3980,8 @@ theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
   intro k st k' st' run
   induction run with
   | refl k st =>
-    intro s md pc env wf _ _ rc _ _ _
-    exact ⟨s, [], .refl s, rfl, md, pc, env, wf, rc, .refl s⟩
+    intro s md pc env wf _ oks rc _ _ _
+    exact ⟨oks, s, [], .refl s, rfl, md, pc, env, wf, rc, .refl s⟩
   | @step k k2 ar1 ar2 ps1 ps2 ps3 w1 w2 st kk hk row keep noPair rest ih =>
     intro s md pc env wf safe oks rc nov bound fin
     have pmid := rowsNext_prefix just rest nov (by omega)
@@ -3987,16 +3992,16 @@ theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     have okS := okStep _ _ _ _ _ _ _ row noPair wf
       (fun v i hv ne => ⟨(env.1 v i hv ne).1, env.2.2.2.1 v i hv ne⟩) novmid bmid
       (fin _ (BeamcProofs.SsaSym.Ext.ext_prefix pmid)) oks
-    obtain ⟨s1, tr1, hstep, er1, md1, pc1, env1, wf1, rc1, pk1⟩ :=
+    obtain ⟨hnew, s1, tr1, hstep, er1, md1, pc1, env1, wf1, rc1, pk1⟩ :=
       src_row_step runtime code names rows row noPair ⟨md, pc⟩ env wf novmid bmid literals hnames
         uniq pscope rc just
         (fun a q n h => okLits a q _ rfl rfl h) okS.1 safe dsafe
     have env1' := envDenote_keep env1 (by simp [envOf, keep.1]) keep.2.1
-    have ok1 := okLits _ _ _ keep.2.2.1 keep.2.2.2 okS.2
-    obtain ⟨s2, tr2, steps, er2, md2, pc2, env2, wf2, rc2, pk2⟩ :=
+    have ok1 := okLits _ _ _ keep.2.2.1 keep.2.2.2 (okS.2 hnew)
+    obtain ⟨okE, s2, tr2, steps, er2, md2, pc2, env2, wf2, rc2, pk2⟩ :=
       ih s1 md1 (by rw [pc1]) env1' wf1 (safeFrom_next safe hstep) ok1 rc1 nov bound fin
     obtain ⟨blk, ins, hb, hi, nk⟩ := src_row_quiet row noPair just (by omega)
-    exact ⟨s2, tr1 ++ tr2, .step ⟨md, _, blk, hb, .inl ⟨_, ins, hi, pc, nk⟩⟩ hstep steps, by
+    exact ⟨okE, s2, tr1 ++ tr2, .step ⟨md, _, blk, hb, .inl ⟨_, ins, hi, pc, nk⟩⟩ hstep steps, by
       rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, er2]; rfl, md2, pc2, env2, wf2, rc2, pk1.trans pk2⟩
 
 /-! ## Terminators: the edge out of a block -/
@@ -4022,7 +4027,8 @@ def GotoOut (ar1 : ssa_sym.sym.Arena) (f : ssa.SsaFunction) (px : BeamcCore.Opt.
      (cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧ edges.val.length = 2 ∧ ∃ d ps1,
         BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (some d, ps1) ∧
         BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar1 ps1 px d cond (decide (arm = 0#u32)) w = ok (true, ar', w') ∧
-        ar'.overflow = false ∧ ∃ dv, ps' = { ps1 with decided := dv }) ∨
+        ar'.overflow = false ∧ ∃ dv, alloc.vec.Vec.push ps1.decided (cond, decide (arm = 0#u32)) = ok dv ∧
+          ps' = { ps1 with decided := dv }) ∨
      (cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧ edges.val.length = 2 ∧ ∃ d ps1 ar2 w1,
         BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (some d, ps1) ∧
         BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar1 ps1 px d cond (decide (arm = 0#u32)) w = ok (false, ar2, w1) ∧
@@ -4122,7 +4128,7 @@ theorem srcGoto_edge {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {px : B
       obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
       simp only [Prod.mk.injEq] at e0
       obtain ⟨-, rfl, rfl, rfl⟩ := e0
-      exact ⟨(tb', a), pick hi3 hx, rfl, rfl, .inr (.inl ⟨cne, l2, d, _, hnd, hj, hov, _, rfl⟩)⟩
+      exact ⟨(tb', a), pick hi3 hx, rfl, rfl, .inr (.inl ⟨cne, l2, d, _, hnd, hj, hov, _, hdv, rfl⟩)⟩
 
 /-- `verify::term_uses` on a `Jump` / `Branch`: `termOperands`. -/
 theorem term_uses_jb {t : ssa.SsaTerm} {uses : alloc.vec.Vec ssa.ValId}
@@ -4220,7 +4226,7 @@ theorem foldl_write (regs : RegFile) :
 theorem bind_params_spec {f : ssa.SsaFunction} {ps ps'' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {t : U32} {a : Slice U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.bind_params f ps t a = ok (true, ps'')) :
     ∃ tblk, f.blocks.val[t.val]? = some tblk ∧ tblk.params.val.length = a.val.length ∧
-      ps''.readable = ps.readable ∧ ps''.lits = ps.lits ∧ (ps''.lit_at, ps''.lits_ep, ps''.bars, ps''.next_bar, ps''.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) ∧
+      ps''.readable = ps.readable ∧ ps''.lits = ps.lits ∧ (ps''.decided, ps''.gc_epochs, ps''.lit_at, ps''.lits_ep, ps''.bars, ps''.next_bar, ps''.alive) = (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) ∧
       (envOf ps'').length = (envOf ps).length ∧
       (∀ w : ssa.ValId, w ∉ tblk.params.val → (envOf ps'')[w.val]? = (envOf ps)[w.val]?) ∧
       (tblk.params.val.Nodup → ∀ q (h1 : q < tblk.params.val.length) (h2 : q < a.val.length),
@@ -4245,12 +4251,12 @@ theorem bind_params_spec {f : ssa.SsaFunction} {ps ps'' : BeamcCore.CertCheck.ce
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.bind_params_loop at hl1
   have key := BeamcProofs.Opt.Escape.loop_success _
     (fun (st : BeamcCore.CertCheck.certcheck_mach.path_check.P × Usize) => st.2.val ≤ prm.val.length ∧
-      st.1.readable = ps.readable ∧ st.1.lits = ps.lits ∧ (st.1.lit_at, st.1.lits_ep, st.1.bars, st.1.next_bar, st.1.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) ∧
+      st.1.readable = ps.readable ∧ st.1.lits = ps.lits ∧ (st.1.decided, st.1.gc_epochs, st.1.lit_at, st.1.lits_ep, st.1.bars, st.1.next_bar, st.1.alive) = (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) ∧
       (envOf st.1).length = (envOf ps).length ∧
       (∀ w : ssa.ValId, w ∉ prm.val.take st.2.val → (envOf st.1)[w.val]? = (envOf ps)[w.val]?) ∧
       (prm.val.Nodup → ∀ q (h1 : q < prm.val.length) (h2 : q < a.val.length), q < st.2.val →
         (envOf st.1)[(prm.val[q]'h1).val]? = some (a.val[q]'h2).val))
-    (fun (r : BeamcCore.CertCheck.certcheck_mach.path_check.P) => r.readable = ps.readable ∧ r.lits = ps.lits ∧ (r.lit_at, r.lits_ep, r.bars, r.next_bar, r.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) ∧
+    (fun (r : BeamcCore.CertCheck.certcheck_mach.path_check.P) => r.readable = ps.readable ∧ r.lits = ps.lits ∧ (r.decided, r.gc_epochs, r.lit_at, r.lits_ep, r.bars, r.next_bar, r.alive) = (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) ∧
       (envOf r).length = (envOf ps).length ∧
       (∀ w : ssa.ValId, w ∉ prm.val → (envOf r)[w.val]? = (envOf ps)[w.val]?) ∧
       (prm.val.Nodup → ∀ q (h1 : q < prm.val.length) (h2 : q < a.val.length),
@@ -4385,7 +4391,7 @@ open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 terminator whose operands are interned (`syms` into `ar1`), whose condition (if any) has the
 taken edge's value in `ar'` (`condv`), taken along edge `arm` to `t` with arguments `a`, the walk
 state `ps'` after it agreeing with the registers (`envP`): one step to row 0 of `t`. Shared by
-the justified edge and by BRANCH-JOIN's two paths (#1820). -/
+the justified edge and by BRANCH-JOIN's two paths (#1820). The condition, if any, has a value: the run read it. -/
 theorem edge_core (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
     {b : Usize} {arm : U32}
@@ -4403,7 +4409,7 @@ theorem edge_core (runtime : Runtime World) (code : Program) (names : ExtCtx)
       ok (BeamcCore.CertCheck.ssa_sym.ssa.TermSym.Goto cond edges))
     (he : edges.val[arm.val]? = some e) (het : e.1 = t) (hav : a = e.2)
     (bind : ∃ tblk, f.blocks.val[t.val]? = some tblk ∧ tblk.params.val.length = a.deref.val.length ∧
-      ps''.readable = ps'.readable ∧ ps''.lits = ps'.lits ∧ (ps''.lit_at, ps''.lits_ep, ps''.bars, ps''.next_bar, ps''.alive) = (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) ∧
+      ps''.readable = ps'.readable ∧ ps''.lits = ps'.lits ∧ (ps''.decided, ps''.gc_epochs, ps''.lit_at, ps''.lits_ep, ps''.bars, ps''.next_bar, ps''.alive) = (ps'.decided, ps'.gc_epochs, ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) ∧
       (envOf ps'').length = (envOf ps').length ∧
       (∀ w : ssa.ValId, w ∉ tblk.params.val → (envOf ps'')[w.val]? = (envOf ps')[w.val]?) ∧
       (tblk.params.val.Nodup → ∀ q (h1 : q < tblk.params.val.length) (h2 : q < a.deref.val.length),
@@ -4419,7 +4425,8 @@ theorem edge_core (runtime : Runtime World) (code : Program) (names : ExtCtx)
     (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, blk.instrs.val.length))
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s)
     (struct : BeamcProofs.Ssa.StructOK f) (dsafe : DstSafe f) :
-    ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
+    (cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE →
+      ∃ cb : Bool, denote (absArena ar1) E cond.val = some (.bool cb)) ∧ ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       eraseInternalEvents tr = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
@@ -4560,7 +4567,8 @@ theorem edge_core (runtime : Runtime World) (code : Program) (names : ExtCtx)
   have hlenS : (tblk.params.val.map (slot entry)).length = vals.length := by
     simp [vl, hpl, BeamcProofs.Ssa.deref_val]
   obtain ⟨fw1, fw2⟩ := foldl_write s.frame.regs hlenS ndS
-  refine ⟨s', tr, hres, er, by rw [md']; exact at_.1, by rw [pc', het], ?_, wfu wf1, ?_,
+  refine ⟨fun hne => ⟨cb, by
+    rw [if_neg (fun h => hne (UScalar.eq_of_val_eq (by rw [h, none_val])))] at hcb; exact hcb⟩, s', tr, hres, er, by rw [md']; exact at_.1, by rw [pc', het], ?_, wfu wf1, ?_,
     ⟨pk.world, pk.mailbox, pk.pid, pk.stack, pk.handlers⟩⟩
   · rw [regs']
     refine envDenote_edge (envP) (pre01.trans pre1)
@@ -4614,7 +4622,8 @@ theorem edge_core (runtime : Runtime World) (code : Program) (names : ExtCtx)
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 /-- **Rule 8, the edge out of a block** (`src_term = Edge t a` on a `Jump` / `Branch`, then
 `bind_params`): one step to row 0 of block `t` (through a join block: more steps), the
-parameters bound to the edge's symbols. The first step is explicit: the run is not empty. -/
+parameters bound to the edge's symbols. The first step is explicit: the run is not empty. The decision the edge
+records (none through a join block) is true. -/
 theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
     {px : BeamcCore.Opt.certfmt.PathExt} {b : Usize} {arm : U32}
@@ -4641,7 +4650,7 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
       BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar ps px d node holds w = ok (b, ar', w') →
       ar'.overflow = false → (absArena ar').length < NONE →
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF)) :
-    ∃ s' e s1 es, Quiet f base m s ∧ BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next e s1 ∧
+    NewDec (absArena ar') E ps ps'' ∧ ∃ s' e s1 es, Quiet f base m s ∧ BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next e s1 ∧
       ResVia (Quiet f base m) runtime code s1 es s' ∧ eraseInternalEvents (e ++ es) = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
@@ -4649,22 +4658,31 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
   obtain ⟨uses, ops, ar1, cond, edges, hu, hs, nov1, hn, hts, e, he, het, hav, hcase⟩ :=
     src_term_goto hterm hb hj
   have qs : Quiet f base m s := quiet_term hb at_ (goto_not_bif hj)
-  rcases hcase with ⟨hc, rfl, rfl, -⟩ | ⟨hc, -, d, ps1, hnd, hjs, nov', _, rfl⟩ |
+  have hdb : ps''.decided = ps'.decided := by
+    obtain ⟨_, -, -, -, -, h, -⟩ := bind_params_spec bind
+    exact (Prod.mk.inj h).1
+  rcases hcase with ⟨hc, rfl, rfl, -⟩ | ⟨hc, -, d, ps1, hnd, hjs, nov', dv, hdv, rfl⟩ |
       ⟨hc, -, d, ps1, ar2, w1, hnd, hjs, nov2, hbj, nov'⟩
-  · obtain ⟨s', tr, h1, er, rest⟩ := edge_core runtime code names rows hb hj hu hs nov1 hn hts he het hav
+  · obtain ⟨-, s', tr, h1, er, rest⟩ := edge_core runtime code names rows hb hj hu hs nov1 hn hts he het hav
       (bind_params_spec bind) at_ env env wf bound
       (List.prefix_refl _) id (fun h => absurd hc h) uniq pterm reach safe struct dsafe
-    exact ⟨s', tr, _, [], qs, h1, .refl _, by rw [List.append_nil]; exact er, rest⟩
+    exact ⟨.of_eq hdb, s', tr, _, [], qs, h1, .refl _, by rw [List.append_nil]; exact er, rest⟩
   · obtain ⟨p, wk, -, dn⟩ := just _ _ _ _ _ _ _ _ _ hjs nov' (by omega)
     obtain ⟨n, rfl⟩ := next_dec_shape hnd
-    obtain ⟨s', tr, h1, er, rest⟩ := edge_core runtime code names rows hb hj hu hs nov1 hn hts he het hav
+    obtain ⟨hcv, s', tr, h1, er, rest⟩ := edge_core runtime code names rows hb hj hu hs nov1 hn hts he het hav
       (bind_params_spec bind) at_ env
       (envDenote_keep env rfl rfl) wf bound p wk (fun _ cb h => by
         rcases dn (okLits _ ps _ rfl rfl okT) (.inr (by rw [h]; rfl)) with hf | hd
         · rw [denote_none_of_fails hf] at h; cases h
         · rw [h] at hd; simpa using hd)
       uniq pterm reach safe struct dsafe
-    exact ⟨s', tr, _, [], qs, h1, .refl _, by rw [List.append_nil]; exact er, rest⟩
+    obtain ⟨cb, hcb⟩ := hcv hc
+    have hcb' : denote (absArena ar') E cond.val = some (.bool cb) := by
+      rw [denote_prefix E p _ (denote_lt hcb)]; exact hcb
+    have hnew : Decides (absArena ar') E (cond, decide (arm = 0#u32)) :=
+      dn (okLits _ ps _ rfl rfl okT) (.inr (by rw [hcb']; rfl))
+    exact ⟨.of_push (by rw [hdb]; exact BeamcProofs.Ssa.push_ok _ _ _ hdv) hnew, s', tr, _, [], qs, h1, .refl _,
+      by rw [List.append_nil]; exact er, rest⟩
   · -- BRANCH-JOIN (#1820): `cond` false goes straight to `t`; `cond` true goes through the true
     -- successor `tT` (join rows only), whose branch on `c2` (justified false) goes to `t` with the
     -- same argument symbols.
@@ -4704,16 +4722,17 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     -- the walk state after the join
     have sh0 := join_loop0_shape hl0 (L0Shape.start { ps with next_dec := n })
     obtain ⟨shA, shB⟩ := join_loop1_shape sh0 hl1
-    have litsP : ps'.lits = ps.lits ∧ (ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) := by
+    have litsP : ps'.lits = ps.lits ∧ (ps'.decided, ps'.gc_epochs, ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) := by
       obtain ⟨m1, m2⟩ := join_loop1_lits hl1
       exact ⟨m1.trans sh0.2.2.2.2.1, m2.trans sh0.2.2.2.2.2⟩
+    have hdj : ps''.decided = ps.decided := hdb.trans (Prod.mk.inj litsP.2).1
     have okP : Ok ar' ps' := okLits _ ps ps' litsP.1 litsP.2 okT
     have envK : EnvDenote (absArena ar) E f entry { ps with next_dec := n } s.frame.regs
         (b.val, blk.instrs.val.length) := envDenote_keep env rfl rfl
     by_cases hct : denote (absArena ar') E cond.val = some (.bool true)
     · -- `cond` true: into `tT` (edge 0, no arguments, no parameters)
       have htb' : f.blocks.val[e0.1.val]? = some sb := by rw [← htT]; exact htb
-      obtain ⟨s1, tr1, h1, er1, md1, pc1, env1, -, rch1, pk1⟩ :=
+      obtain ⟨-, s1, tr1, h1, er1, md1, pc1, env1, -, rch1, pk1⟩ :=
         edge_core runtime code names rows hb hj hu hs nov1 hn hts (arm := 0#u32) (t := e0.1) (a := e0.2)
           (ar' := ar1) (ps' := { ps with next_dec := n }) (ps'' := { ps with next_dec := n })
           he0 rfl rfl
@@ -4742,27 +4761,27 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
         rcases dn okP (.inr (by rw [h]; rfl)) with hf | hd
         · rw [denote_none_of_fails hf] at h; cases h
         · rw [h] at hd; simpa using hd
-      obtain ⟨s3, tr3, h3, er3, md3, pc3, env3, wf3, rch3, pk3⟩ :=
+      obtain ⟨-, s3, tr3, h3, er3, md3, pc3, env3, wf3, rch3, pk3⟩ :=
         edge_core runtime code names (rowsAll tT.val (List.getElem?_eq_some_iff.mp htb).1) htb
           (Or.inr hsbBr) huT hsT novJ hnT (hts2 ▸ htsT) (arm := 1#u32) heT (heT1.trans het)
           (hav.trans (alloc.vec.Vec.ext _ _ heT2.symm)) (bind_params_spec bind) ⟨md2, pc2⟩ env2
           (envDenote_shape env2 shB) wfL' bound preJ (fun _ => wfA)
           (fun _ cb h => by rw [hcv cb h]; first | rfl | decide | simp)
           uniq pterm rch2 safe2 struct dsafe
-      refine ⟨s3, tr1, _, trR ++ tr3, qs, h1, R.trans (.one
+      refine ⟨.of_eq hdj, s3, tr1, _, trR ++ tr3, qs, h1, R.trans (.one
         (quiet_term htb ⟨md2, pc2⟩ (goto_not_bif (.inr hsbBr))) h3), ?_, md3, pc3, env3, wf3, rch3,
         pk1.trans (pk2.trans pk3)⟩
       rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
         BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, erR, er3]; rfl
     · -- `cond` false: the false edge itself
-      obtain ⟨s', tr, h1, er, md, pc, envD, wfD, rch, pk⟩ :=
+      obtain ⟨-, s', tr, h1, er, md, pc, envD, wfD, rch, pk⟩ :=
         edge_core runtime code names rows hb hj hu hs nov1 hn hts he het hav (bind_params_spec bind) at_
           env (envDenote_shape envK shA) wf bound pre1' (fun _ => wfA)
           (fun _ cb h => by
             have : cb ≠ true := fun e => hct (by rw [h, e])
             simpa using this)
           uniq pterm reach safe struct dsafe
-      exact ⟨s', tr, _, [], qs, h1, .refl _, by rw [List.append_nil]; exact er, md, pc, envD, wfD, rch, pk⟩
+      exact ⟨.of_eq hdj, s', tr, _, [], qs, h1, .refl _, by rw [List.append_nil]; exact er, md, pc, envD, wfD, rch, pk⟩
 
 theorem recipe_fallible_exit {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat}
     {d : ssa.ValId} {t u : STree} {e : ssa.BlockId} (h : recipe f ins args = .fallible d t u e) :
@@ -4772,7 +4791,7 @@ theorem recipe_fallible_exit {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : 
 
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 /-- **Rule 8, a taken failure row** (`src_row … takes = Left t []`, then `bind_params` with no
-arguments): one step to row 0 of the parameterless failure block `t`. -/
+arguments): one step to row 0 of the parameterless failure block `t`, and the decision it records is true. -/
 theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
     {px : BeamcCore.Opt.certfmt.PathExt} {b k : Usize}
@@ -4789,14 +4808,14 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
     {Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop} (just : JustifiesFails E Ok) (okLits : OkLits Ok)
     (okT : Ok ar' ps)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) :
-    ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
+    NewDec (absArena ar') E ps ps'' ∧ ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       eraseInternalEvents tr = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ ProcKeep s s' := by
   obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, hec, s3, ar2, hq, nov2, tk, ha⟩ :=
     src_row_taken row
-  obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, _, rfl⟩ := tk
+  obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, dv, hdv, rfl⟩ := tk
   have huses : uses.val = symOperands ins := cc_uses_eq hu
   obtain ⟨n, rfl⟩ := next_dec_shape hnd
   obtain ⟨pre2, wfup, -, dn⟩ := just _ _ _ _ _ _ _ _ _ hj nov' (by omega)
@@ -4863,11 +4882,12 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
   obtain ⟨tr, s', hj', er, pc', regs', md', pk⟩ := jump_ok runtime s (blockPc f base t.val)
   have hres : BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' :=
     BeamcProofs.Top.resumeStep_next (by rw [hstep, ex]; exact hj')
-  obtain ⟨tblk, ht, hpl, br, -, -, -, bothers, -⟩ := bind_params_spec bind
+  obtain ⟨tblk, ht, hpl, br, -, bq, -, bothers, -⟩ := bind_params_spec bind
   have hside := recipe_fallible_exit hrc
   have edge : BeamcProofs.Opt.Extracted.Sroa.PosEdge f (b.val, k.val) (t.val, 0) :=
     ⟨blk, hb, Or.inr (Or.inl ⟨ins, t, hk, hside, rfl, (List.getElem?_eq_some_iff.mp ht).1⟩)⟩
-  refine ⟨s', tr, hres, er, by rw [md']; exact at_.1, pc', ?_, wfup (realized_wf_of rel wf1
+  refine ⟨.of_push (by rw [(Prod.mk.inj bq).1]; exact BeamcProofs.Ssa.push_ok _ _ _ hdv)
+    (.fails (by rw [denoteFails_prefix E pre2 jlt]; exact hf)), s', tr, hres, er, by rw [md']; exact at_.1, pc', ?_, wfup (realized_wf_of rel wf1
     (List.Forall₂.length_eq ops) inS (by simp [absInstrSym, absKind, hk'])
     (by simp [absInstrSym, absKind, hk'])), Relation.ReflTransGen.tail reach edge, pk⟩
   rw [regs']

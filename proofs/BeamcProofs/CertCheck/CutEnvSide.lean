@@ -27,14 +27,15 @@ theorem cutEnv_side {X : CutCtx World} (lk : X.LinkOk) (lf : X.LitFacts) {entryC
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {ep : Std.U32} {Es : BeamcProofs.SsaSym.Env}
     (hep : ep = y.2.1.epoch) (al : AliveIn y.1 psT y.2.1.epoch)
-    (pre : y.1.nodes.val <+: ar.nodes.val) (hlit : Es.literal = X.link.literal) :
+    (pre : y.1.nodes.val <+: ar.nodes.val) (hlit : Es.literal = X.link.literal)
+    (hnames : X.SrcNames Es) :
     (∀ E, CutEnv X entryCsr pin ma Vw y psT E → E.epoch = ep.val ∧ EnvSide X.linked Es E ∧
       ∀ alv, certcheck_mach.path_check.alive_at psT ep = ok alv → ∀ u ∈ alv.val,
         ((wArena ar)[u.val]?.any isValueNode) = true → E.live u.val) ∧
     ∀ alv, certcheck_mach.path_check.alive_at psT ep = ok alv →
       ∀ u ∈ alv.val, u.val < ar.nodes.val.length := by
   subst hep
-  exact ⟨fun E h => ⟨h.2.epoch, envSide_of_view lk lf h.1.2 h.2.view h.2.sees hlit,
+  exact ⟨fun E h => ⟨h.2.epoch, envSide_of_view lk lf h.1.2 h.2.view h.2.sees hlit hnames.1,
       fun alv e u hu hv => h.2.live _
         (AliveVal.back al pre ⟨⟨alv, e, u, hu, rfl⟩, hv, (al alv e u hu).2⟩)⟩,
     fun alv e u hu => ((al.mono pre) alv e u hu).1⟩

@@ -19,9 +19,9 @@ producer's. `progStat_of` proves `ProgStat` of it, from:
   facts and its signature.
 
 Named premises, by owner: `LinkedX86` (the linked program is the selected one, `Top/MachEvInst.lean` `InstanceOf`);
-`FnOwes`, per function: `typed` (SRC-TYPED), `ver` / `fits` (the optimizer's checks),
+`FnOwes`, per function: `ver` / `fits` (the optimizer's checks),
 `ret` (one returned term, WHOLE-STACK), `link` / `lits` / `stat` (the linked program's facts, and in `stat` rule 9's
-soundness, `SrcStatics.just`: DECIDE-SOUND, false as stated until `Ok` constrains `ps.decided`); `exports`
+soundness, `SrcStatics.just`: DECIDE-SOUND); `exports`
 (EXPORTS-NOT-BUILTIN); `hp` (the program is the lowered `ssa`), `ids` (`FunctionIds`) and `wf` (each function well
 typed), of the source program; `pos` of `exists_data` (the program has a function); `hr : CalleeRow row`, of the summary
 row the caller names. `RunData` (`ulens`, `cm`, `ma`, `pw`) is any: the theorem that builds the run picks it, from the
@@ -352,7 +352,6 @@ theorem lp_of {sigs : Slice (U32 × U32)} {g : Nat} {d : CutFnData}
 /-- **What the composition still asks of each accepted function**, by row (see the file's header). -/
 structure FnOwes (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) (g : Nat) (d : CutFnData) : Prop where
-  typed : d.TypedRun
   ver : BeamcProofs.Opt.Preserve.VerifiedFacts d.lf.ssa
   fits : BeamcProofs.Opt.FullPassSound.Gvn.instructionCount d.lf.ssa.blocks.val < 2 ^ 32
   /-- One returned term (WHOLE-STACK; `CutRetTypes.wprog_ret`, #2306). -/
@@ -484,7 +483,7 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
   have hoff : ∀ i, i < 16 → abiReal.ctxOff (.xReg i) = BeamcProofs.CertCheck.CutArgLoc.ctxOffXRegs + 8 * i :=
     fun i _ => rfl
   exact {
-    facts := fun g hg => CutNoTrap.fnFacts_of (A.acc g hg) (owes g hg).typed E p t rfl rfl rfl (A.calls g hg)
+    facts := fun g hg => CutNoTrap.fnFacts_of (A.acc g hg) E p t rfl rfl rfl (A.calls g hg)
       (code g hg) (owes g hg).link (owes g hg).lits (owes g hg).stat
     fn := fun g hg => fnStat_of (A.acc g hg) E p t L.arch wf ids (row_of A hp hg) ha rfl rfl
       (fun q s hs => by

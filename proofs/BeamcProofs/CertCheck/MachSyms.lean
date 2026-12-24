@@ -28,7 +28,7 @@ theorem ofNat32_val (n : U32) : ofNat32 n.val = n := by
 
 /-- **The run's constants** of a function with machine constants `c`, under the comparison `tc`. -/
 def machSyms (c : MachConsts)
-    (tc : BitVec 64 → BeamcProofs.Sim.Memory → BitVec 64 → BitVec 64 → BitVec 64) : Syms where
+    (tc : BeamcProofs.Sim.HeapView → BitVec 64 → BeamcProofs.Sim.Memory → BitVec 64 → BitVec 64 → BitVec 64) : Syms where
   termCmpWord := tc
   opaqueOp := fun _ _ _ => none
   xret := c.syms .XRet

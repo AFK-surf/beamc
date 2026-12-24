@@ -11,17 +11,15 @@ between two walk boundaries too, with no relation to the source:
 
 * a running state off the runtime calls steps (`CanStep`);
 * a returned state with no pending exit ends (`LandingVal`: its result is represented, or its exception is
-  recorded);
+  recorded), and one with an exit pending is killed (`MachEv.killed_returned`, a `MidStop`);
 * a running state at a runtime call satisfies `CallSiteOk`: a row that may exhaust is a `Halts`.
 
 What is left (`dead_cases`) is a `fault` state, which only a `Trap` op makes (`fault_pred`), or a
 runtime call whose row never exhausts and has no outcome. In the concrete table that row is the unmodeled
 one, whose domain is empty, which the guard's `PreHere` excludes, or a receive's `recvNext` / `recvRemove`
 (`no_rowless`), and those two have an outcome under the guard (`RecvTotal.recv_total`, DEAD-RECV-TOTAL). So
-`not_dead` concludes that no reachable state is dead from the guard and two named premises on the reachable
-states: `noTrap` (**DEAD-NO-TRAP**), no reachable running state is at a `Trap`; and `noPend` (**DEAD-PEND-RETURN**), no
-state returns at the top level with an exit pending. `MachEv.Killed` is meant to end such a state, but as written
-its case for a return is inside its case for a running state, so it never holds there.
+`not_dead` concludes that no reachable state is dead from the guard and one named premise on the reachable
+states: `noTrap` (**DEAD-NO-TRAP**), no reachable running state is at a `Trap`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.CutDead
@@ -49,13 +47,12 @@ theorem LiveGuard.ofLC {rows : Nat → Option (Nat × List FLoc)} {s : MachEv.St
     (g : GuardLC arch abi prog tbl rows s) : LiveGuard arch abi prog tbl s :=
   ⟨g.1.1.1, g.1.1.2.2.2.1, g.1.2, g.2.2.1⟩
 
-/-- **A dead state under the guard** with no exit pending at a return is a fault, or at a runtime call that cannot exhaust and whose
+/-- **A dead state under the guard** is a fault, or at a runtime call that cannot exhaust and whose
 row has no outcome. -/
 theorem dead_cases {s : MachEv.State W} (g : LiveGuard arch abi prog tbl s)
     (noStep : ¬ ∃ tr s', MachEvStep arch abi prog tbl runtime s tr s')
     (noEnd : ¬ ∃ last final, MachEv.Ends arch abi prog tbl s last final)
-    (noStop : ¬ MidStop arch abi prog tbl s)
-    (noPend : ∀ w, s.outcome = .returned w → s.proc.pendingExit = none) :
+    (noStop : ¬ MidStop arch abi prog tbl s) :
     s.outcome = .fault ∨
       ∃ c, s.outcome = .running ∧ tbl.calleeAt prog s.func s.m.pc = some c ∧
         CallSiteOk arch abi prog (tbl.row c) c s ∧ (tbl.row c).mayExhaust = false ∧
@@ -75,7 +72,10 @@ theorem dead_cases {s : MachEv.State W} (g : LiveGuard arch abi prog tbl s)
       | true => exact absurd (.inl ⟨ho, c, hc, hs, he⟩) noStop
   | returned w =>
     exfalso
-    have hp := noPend w ho
+    have hp : s.proc.pendingExit = none := by
+      cases hr : s.proc.pendingExit with
+      | none => rfl
+      | some r => exact absurd (.inr (.inr ⟨_, MachEv.killed_returned ho hr⟩)) noStop
     obtain ⟨hv, hx⟩ := landing w ho hp
     by_cases hw : w = theNonValue
     · subst hw
@@ -166,7 +166,7 @@ theorem no_rowless {thunkOf : Nat → Option ThunkKind}
 
 /-- **No reachable state is dead** (CUT-P-DEAD, for every state of a run, walk boundary or not):
 from the guard at the reachable states (CUT-P-GUARD: `LiveGuard`),
-`noTrap` and `noPend`, on a target whose return register is apart (`retApart_x86`,
+and `noTrap`, on a target whose return register is apart (`retApart_x86`,
 `retApart_a64`): each steps, ends, or stops where the hop permits. -/
 theorem not_dead {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
@@ -178,9 +178,6 @@ theorem not_dead {thunkOf : Nat → Option ThunkKind}
     (noTrap : ∀ k tr t, RelSeg (MachEvStep arch abi prog
         (abiTable (W := W) arch thunkOf unpack exportOf) runtime) s0 k tr t →
       t.outcome = .running → prog.opAt t.func t.m.pc ≠ some .Trap)
-    (noPend : ∀ k tr t, RelSeg (MachEvStep arch abi prog
-        (abiTable (W := W) arch thunkOf unpack exportOf) runtime) s0 k tr t →
-      ∀ w, t.outcome = .returned w → t.proc.pendingExit = none)
     {k : Nat} {tr : Trace} {t : MachEv.State W}
     (path : RelSeg (MachEvStep arch abi prog
       (abiTable (W := W) arch thunkOf unpack exportOf) runtime) s0 k tr t) :
@@ -193,7 +190,7 @@ theorem not_dead {thunkOf : Nat → Option ThunkKind}
   simp only [not_or] at hd
   obtain ⟨noStep, noEnd, noStop⟩ := hd
   have g := guard k tr t path
-  rcases dead_cases g noStep noEnd noStop (noPend k tr t path) with hf | ⟨c, hr, hc, -, he, none⟩
+  rcases dead_cases g noStep noEnd noStop with hf | ⟨c, hr, hc, -, he, none⟩
   · obtain ⟨k', tr', u, hp, hu, ht⟩ := fault_pred path h0 hf
     exact noTrap k' tr' u hp hu ht
   · rcases no_rowless g.pre hr hc with ht | hs

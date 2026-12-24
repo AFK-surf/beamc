@@ -78,7 +78,10 @@ theorem cohAtP_bifcmp_at_step {World : Type} {W : CutWalk.SegCalls} {ci : Usize}
         (.rt .BifCmp)) (st (k + n)) tr m')
     (hz : ∀ a w, Zn.stack a w → stackZ (st (k + n)) a w) (fits : prog.FrameFits Arch.x86)
     (low : 2 ^ 31 ≤ pin.sp.toNat) (al : pin.sp.toNat % 8 = 0)
-    (hY : Y.termCmpWord = runtime.termCmpWord)
+    {names : List String}
+    (hY : Y.termCmpWord = BeamcProofs.RouteB.E2.TermCmp.viewCmp names runtime.termCmpWord)
+    (hnm : BeamcProofs.RouteB.E2.TermCmp.AtomNames names prog)
+    (vle : hv.Le (BeamcProofs.Sim.MachEv.heapView Arch.x86 prog (st (k + n))))
     (hret : c.pB.ri.cret.val = Arch.x86.retReg)
     (hargs : ∀ i r, c.pB.ri.args.val[i]? = some r →
       Arch.x86.arg (st (k + n)).m i = (st (k + n)).m.regs r.val)
@@ -94,16 +97,12 @@ theorem cohAtP_bifcmp_at_step {World : Type} {W : CutWalk.SegCalls} {ci : Usize}
     -- the other rows
     (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
     (cmp : BeamcProofs.CertCheck.TermCmpSubst.CmpAt cm (Reads.ofState (st (k + n)).m) ms)
-    (memOpen : ma ms'.epoch.val = some (Reads.ofState m'.m).mem)
-    (siaW : ∀ a A0 S0 A S,
-      certcheck_mach.resolve_all ar ms (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
-      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
-      InArena (A, S)) :
+    (memOpen : ma ms'.epoch.val = some (Reads.ofState m'.m).mem) :
     CohAtP Q0 Zn (Reads.ofState m'.m) hv cm ma vn npin lits
       (ar', ms') := by
   obtain ⟨⟨kc, hone, -⟩, g, hreg, hsp', hctx', ent⟩ :=
     BifCmpStep.bifcmp_step_prem I hsp0 gw hstp hk hc hop st ev k n run hfun hfs a hctx hsp inv
   exact FrameKeptBridge.cohAtP_bifcmp_producer_row hQ0 walk s choices stp h hstp hk co fa sia nnv nobad hone g
-    hrow hz hreg fits ent low al hY hctx' hsp' hret hargs h3 hin hW hL keep swf cmp memOpen siaW
+    hrow hz hreg fits ent low al hY hnm vle hctx' hsp' hret hargs h3 hin hW hL keep swf cmp memOpen
 
 end BeamcProofs.CertCheck.BifCmpStepRow

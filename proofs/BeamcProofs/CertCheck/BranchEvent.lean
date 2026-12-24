@@ -148,6 +148,11 @@ theorem iter_branch_event {s : opt_verify.seg.Segment} {choices : Slice U32}
       obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       split at h
       · other_ev h
+      -- CMP-OPERANDS: both operands are terms
+      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
+      swap
+      · other_ev h
       obtain ⟨⟨b1, ar2, st2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       change (if b1 = true then _ else _) = _ at h
       split at h
@@ -474,8 +479,8 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     rw [hep]
     refine srcPart_event hsrc (fun _ _ _ _ _ r v _ _ ⟨e, alv, he, ha, hr⟩ =>
       ⟨⟨e, alv, he, (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha, hr⟩, fun h => ?_⟩)
-      rfl rfl (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
-      (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
+      rfl rfl (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
+      (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
     obtain ⟨w, hw, hrep⟩ := h
     exact ⟨w, hw, BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono hop.view hrep⟩
 

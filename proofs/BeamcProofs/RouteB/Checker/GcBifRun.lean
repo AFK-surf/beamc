@@ -76,6 +76,8 @@ structure BifStat (P : WProg World) (g : Nat) : Prop where
     {env : alloc.vec.Vec U32} {rd : alloc.vec.Vec Bool} {lits : certcheck_word.Lits},
     StartRun (P.X g).f (P.X g).cert (P.X g).abi (P.X g).bifs c ar0 w0 w1 ar st env rd lits →
       SIn (InRoles (P.X g).abi) st
+  /-- the compiled program's atom names are the linked program's (`Top.General.atomNames_of_compileSpec`) -/
+  names : BeamcProofs.RouteB.E2.TermCmp.AtomNames (P.X g).names.names P.prog
 
 /-- **An accepted `check_mach` at `cut_abi`'s ABI gives it.** -/
 theorem bifStat_of {g : Nat} {arA arA' : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -85,13 +87,15 @@ theorem bifStat_of {g : Nat} {arA arA' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {target : BeamcCore.Opt.Target} {names : Slice String} {fs : U32} {np : Usize} {mask : U8}
     (habi : certcheck_mach.path_check.cut_abi target names fs np mask = ok (P.X g).abi)
     (x86 : BeamcCore.CertCheck.mach.reg_info target = ok beamc_core.mach.X86_REGS)
-    (regs : mach_verify.segprod.regs_of beamc_core.mach.X86_REGS = ok (P.W g).p0.ri) : BifStat P g where
+    (regs : mach_verify.segprod.regs_of beamc_core.mach.X86_REGS = ok (P.W g).p0.ri)
+    (names : BeamcProofs.RouteB.E2.TermCmp.AtomNames (P.X g).names.names P.prog) : BifStat P g where
   roles := ⟨target, x86, BeamcProofs.CertCheck.BarNcKeepRun.cut_abi_roles habi⟩
   regs := regs
   writes ci hs := fun j stp hj k hk rr hl =>
     ⟨rr, BeamcProofs.CertCheck.RegRoles.checkMach_segWrites hcm
       (List.getElem?_eq_getElem hs) j stp hj k hk rr hl, rfl⟩
   start h := BeamcProofs.CertCheck.BarNcKeepRun.sIn_start hcm habi h
+  names := names
 
 /-! ## The stack at a runtime call -/
 
@@ -230,9 +234,7 @@ theorem bif_iter (R0 : Reads) {s : opt_verify.seg.Segment} {choices : Slice U32}
     (hstp : s.steps.val[y.2.2.1.step.val]? = some a) {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
     {ro : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro)
     (ia : InArena (y.1, y.2.1)) (fa : Facts ar) :
-    st.terms = y.2.1.terms ∧ ¬ st.room > 0#i64 ∧ j = y.2.2.1.step ∧
-      ∀ a1 A0 S0 A S, certcheck_mach.resolve_all y.1 y.2.1 (alloc.vec.Vec.deref args) = ok (a1, A0, S0) →
-        certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref a.writes) = ok (true, A, S) → InArena (A, S) := by
+    st.terms = y.2.1.terms ∧ ¬ st.room > 0#i64 ∧ j = y.2.2.1.step := by
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have h := hi
   unfold Iter at h
@@ -245,12 +247,7 @@ theorem bif_iter (R0 : Reads) {s : opt_verify.seg.Segment} {choices : Slice U32}
     BeamcProofs.CertCheck.SubstBound.inArena_sstep (BeamcProofs.CertCheck.CovIter.sstep_resolveAll R0 hr) no0 ia
   have same := BeamcProofs.CertCheck.YoungBelowHeap0.applyWrites_regionSame R0 ia0.1 fa.2.2.1 hw
   have res := (BeamcProofs.CertCheck.Walk.chain_resolveAll (lits := ⟨alloc.vec.Vec.new _⟩) R0 hr).1.2.2.2.2.2.2.2.1
-  refine ⟨ht.trans (same.2.2.1.trans res), room, by cases ev; rfl, fun a2 A0' S0' A S h1 h2 => ?_⟩
-  rw [hr] at h1
-  cases Result.ok_injective h1
-  rw [hw] at h2
-  cases Result.ok_injective h2
-  exact BeamcProofs.CertCheck.SubstBound.applyWrites_inArena R0 ia0 fa.2.2.1 fa.1 hw
+  refine ⟨ht.trans (same.2.2.1.trans res), room, by cases ev; rfl⟩
 
 /-! ## On the run -/
 
@@ -400,7 +397,7 @@ theorem gcTgt_bif (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k')
     (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 CutStepGlue.gcGrows hT (.inl hy) fay).1
   have iaz : InArena (ar, st) :=
     (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 CutStepGlue.gcGrows hTi (.inr fun _ h => by cases h) fa).1
-  obtain ⟨terms, room, ej, siaW⟩ := bif_iter R0 hi sT.at_ hk iay fa
+  obtain ⟨terms, room, ej⟩ := bif_iter R0 hi sT.at_ hk iay fa
   have nnv := (BeamcProofs.CertCheck.NoNewValue.event_noNew R0 hA ht hlt hT hpc hs hi hte).1
   have swf := BeamcProofs.CertCheck.BifCmpSwf.segWF_bifcmp
     (fun a n h => fay.1 a n (BeamcProofs.CertCheck.AddSound.prefix_getElem? (wArena_prefix pre) h)) (G.chk ci hs)
@@ -497,12 +494,16 @@ theorem gcTgt_bif (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k')
       (AbsorbS.refl _) hctx hsp hen hco fa iaz nnv (fun _ _ => nofun) sat (fun _ _ hz => hzi.stack_in hz) fc.fits low.1
       low.2
       (by
-        show (P.X g).runtime.termCmpWord = _
+        show BeamcProofs.RouteB.E2.TermCmp.viewCmp (P.X g).names.names (P.X g).runtime.termCmpWord = _
         rw [eR])
+      B.names
+      (by
+        rw [eA, eP, x86]
+        exact BeamcProofs.CertCheck.CutWalk.viewLe_refl _)
       hret (fun n q hq => hargs _ n q hq) h3 sin ((B.writes ci hs).at sT.at_) (by rw [← e1]; exact hL2)
       (fun q hq hw => keep q hq fun n hn q' hl e =>
         hw ⟨_, by rw [BeamcProofs.Ssa.deref_val]; exact List.getElem_mem hn, q', hl, e⟩)
-      swf ⟨sm, G.short pi ci ar0 w0 i y psT lits hA hT hy⟩ (by rw [← e2]; exact hmem) siaW
+      swf sm (by rw [← e2]; exact hmem)
   · intro Zn hzi
     refine BeamcProofs.CertCheck.ZonesDrop.zonesIn_dropAlloc hzi lo top ca ?_
     rw [F.mabi]
