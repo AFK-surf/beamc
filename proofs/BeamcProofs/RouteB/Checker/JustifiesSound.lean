@@ -23,8 +23,8 @@ namespace BeamcProofs.RouteB.Cut.Word
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
 open BeamcProofs.SsaSym.W (WEnv)
-open BeamcProofs.SsaSym (denote denoteFails valLane JustifiesFails)
-open BeamcProofs.SsaSym.Ext (absArena)
+open BeamcProofs.SsaSym (denote denoteFails valLane)
+open BeamcProofs.SsaSym.Ext (absArena JustifiesFails)
 open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal)
 open BeamcProofs.RouteB.Cut.Wexpand (SrcFreshNone WexpandSideAt wexpandSideAt_of)
 
@@ -186,7 +186,7 @@ theorem premises_mem {ps : certcheck_mach.path_check.P} {px : BeamcCore.Opt.cert
       | none => ok_inj hm; rw [← hm.1]; exact inv
       | some t =>
         obtain ⟨n, pol, lep⟩ := t
-        dsimp only at hm
+        change (if pol = polarity then _ else _) = _ at hm
         split at hm
         swap
         · ok_inj hm; rw [← hm.1]; exact inv
