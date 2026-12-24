@@ -1047,7 +1047,7 @@ theorem row_hdr_ok (hwx : Word.WexpandSoundThm Side) (c : RowCtx Side f V E ρ T
           have ek := word_ne_ok hI.1.2.1 gh hhnot
           rw [c.load_hdr gr (pick_ok hpk hb0) hy] at ek
           rw [← hv]; exact stable_ne ek
-        have ffis : fIs = true → ∀ y, E.view.stable (ρ w.val + (6#i64 : I64).bv).toNat = some y →
+        have ffis : fIs = true → ∀ y, E.view.stable (ρ w.val + Std.I64.bv 6#i64).toNat = some y →
             y.toNat = (BeamcProofs.SsaSym.unpackTag x.val).2 * 64 + 11 := by
           rintro rfl y hy
           replace hfis := guard_ok hfis
@@ -1056,7 +1056,7 @@ theorem row_hdr_ok (hwx : Word.WexpandSoundThm Side) (c : RowCtx Side f V E ρ T
           have ek := known_ok gf (by rw [ho1, Wexpand.eq_some_true_u64 hm rfl])
           rw [c.load gr (pick_ok hfc (ne_of_bne q)) hy] at ek
           rw [stable_val ek, atv]
-        have ffnot : fNot = true → ∀ y, E.view.stable (ρ w.val + (6#i64 : I64).bv).toNat = some y →
+        have ffnot : fNot = true → ∀ y, E.view.stable (ρ w.val + Std.I64.bv 6#i64).toNat = some y →
             y.toNat ≠ (BeamcProofs.SsaSym.unpackTag x.val).2 * 64 + 11 := by
           rintro rfl y hy
           replace hfnot := guard_ok hfnot
