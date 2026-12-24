@@ -1,0 +1,564 @@
+import BeamcProofs.CertCheck.CutEndLabel
+import BeamcProofs.CertCheck.MachSymsEnv
+import BeamcProofs.CertCheck.NoNewValue
+import BeamcProofs.CertCheck.SegCheckSound
+import BeamcProofs.RouteB.Checker.BranchHopOf
+import BeamcProofs.RouteB.Checker.EmptyWire
+import BeamcProofs.RouteB.Checker.FollowStub
+import BeamcProofs.RouteB.Checker.HeapStepRun
+import BeamcProofs.RouteB.Checker.RunGuard
+import BeamcProofs.RouteB.E2.CallRun
+
+/-!
+# The heap register's move at the next step of a followed run (`RunsOwe.moves`, HEAP-BUMP-8, MACRO-FACTS; LV)
+
+`HeapStepRun.heapMoves_of_invBody` (P3) gives the move at a state where the walk's invariant holds. A run followed up to
+`n` has it at `n`:
+
+* at the last boundary `k` before `n` the machine is at a walk position (`walkB_followed`), or in propagation code;
+* from `k` to `n` there is no boundary, so every step is one of an op the producer absorbs that only moves the pc
+  (`body_step`): at the walk's current call, inside a resolver's call, at a tail resolver's exit or at a cut edge the
+  next position, or this one, would be a boundary. So the invariant holds at `n` for the **same** walk state
+  (`body_between`);
+* a resolver's window and propagation code have no op that changes the heap register.
+
+`moves_owed` is `RunsOwe.moves`. Named premises: `stub`, the move at a step inside a cold stub (T6, G7); of the program,
+`MoveStat` (each field with its owner) and `RunStatic`.
+-/
+
+namespace BeamcProofs.RouteB.Checker.HeapMovesRun
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.CertCheck
+open BeamcProofs.CertCheck.CutWalk
+open BeamcProofs.CertCheck.SegprodDispatch (DataOp OpPrem)
+open BeamcProofs.CertCheck.SegprodTrace
+open BeamcProofs.CertCheck.Walk (Facts SegWF)
+open BeamcProofs.RouteB.Checker.AbsorbedOf
+open BeamcProofs.RouteB.Checker.CutWhole
+open BeamcProofs.RouteB.Checker.CutWholeBootRun (withProph)
+open BeamcProofs.RouteB.Checker.CutWholeRuns
+open BeamcProofs.RouteB.Checker.FollowRun
+open BeamcProofs.RouteB.Checker.FollowStub
+open BeamcProofs.RouteB.Checker.HeapRun (HeapHere HeapMoves)
+open BeamcProofs.RouteB.Checker.MachInv (wArena)
+open BeamcProofs.RouteB.Checker.MacroBounds
+open BeamcProofs.RouteB.Checker.MacroPred
+open BeamcProofs.RouteB.Checker.MacroWindow
+open BeamcProofs.RouteB.Checker.NoTrapRun (NoB stub_stays window_stays)
+open BeamcProofs.RouteB.Checker.RunPos (OnProp)
+open BeamcProofs.RouteB.Checker.Walk (WState Iter)
+open BeamcProofs.RouteB.Checker.WalkPos
+open BeamcProofs.RouteB.Checker.WholeStep
+open BeamcProofs.SsaSym (Sigs)
+open BeamcProofs.SsaSym.W (Reads)
+open BeamcProofs.Top (Traj InLen)
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim
+
+variable {World : Type}
+
+/-! ## The walk's position at a boundary -/
+
+section Bound
+variable {P : WProg World} {mabi : MachEv.Abi}
+
+/-- **At a boundary of a run the whole-program instance follows** the machine is at a walk position past the boundary's
+empty steps, or at an op of a propagation code, after which the run is at a boundary (`WalkPos.atB_run`, with the walk
+position itself). -/
+theorem walkB_run {R : WRun P mabi} {Stack : List (Kont World) → State World → MachEv.State World → Prop}
+    (ob : CutDepth.ObligationsD (wholeChecked P mabi R Stack) (wdepthT R) (oweW P))
+    (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (len : ∀ g p, p ∈ P.paths g → 0 < p.shape.len)
+    (lastNoCall : ∀ g p, p ∈ P.paths g →
+      (P.kind g p (p.shape.len - 1) ≠ .call ∧ P.kind g p (p.shape.len - 1) ≠ .rtcall))
+    {k : Nat} (rel : ∃ x σ, RelI (wholeChecked P mabi R Stack) x σ (k, 0))
+    (run : (R.T.st k).outcome = .running)
+    (unw : ∀ L j σs σt, P.unw L j σs σt → CutUnwind.unwW P mabi L j σs σt) (hin : InLen R.T.len k) :
+    (∃ g pin ci y, OnWalk R g pin ci y (k, R.E k)) ∨
+      (OnProp P (R.T.st k) ∧ (InLen R.T.len (k + 1) → R.B (k + 1))) := by
+  obtain ⟨x, σ, hx⟩ := rel
+  obtain ⟨x', σ', hx'⟩ := rel_full ob run hin (R.E k) 0 (Nat.zero_add _) hx
+  have key : ∀ {c : Nat} {π : Nat → Nat} {i : Nat},
+      (wholeChecked P mabi R Stack).Inv c π i σ' (k, R.E k) →
+      (∃ p ∈ (wholeChecked P mabi R Stack).paths, Extends p c π i) →
+      (∃ g pin ci y, OnWalk R g pin ci y (k, R.E k)) ∨
+        (OnProp P (R.T.st k) ∧ (InLen R.T.len (k + 1) → R.B (k + 1))) := by
+    intro c π i hI hex
+    rcases onWalk_or_prop fn len lastNoCall hI hex with h | ⟨L, j, σ1, hj, hu, hp⟩
+    · exact .inl h
+    · refine .inr ⟨?_, fun hlt => (hp.2 0 (by omega) fun m e => hlt m e).1⟩
+      obtain ⟨_, ops, pcs, hj, -, -, hf, hcode, hp, -⟩ := unw _ _ _ _ hu
+      exact ⟨ops, pcs, _, hj, hf, hcode, hp⟩
+  cases x' with
+  | exit =>
+    have h : WExit P mabi R σ' (k, R.E k) := hx'
+    exact absurd run h.1
+  | atCut c =>
+    obtain ⟨hI, hex⟩ := ob.start c σ' _ hx'
+    exact key (hI _) hex
+  | inPath c π i => exact key hx'.1 hx'.2
+
+variable {s0 : MachEv.State World} {σ0 : State World}
+
+/-- **`walkB_run` of a followed run.** -/
+theorem walkB_followed {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) (hF : MacroFacts.FollowedAt F)
+    (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (len : ∀ g p, p ∈ P.paths g → 0 < p.shape.len)
+    (lastNoCall : ∀ g p, p ∈ P.paths g →
+      (P.kind g p (p.shape.len - 1) ≠ .call ∧ P.kind g p (p.shape.len - 1) ≠ .rtcall))
+    (unw : ∀ L j σs σt, P.unw L j σs σt → CutUnwind.unwW P mabi L j σs σt)
+    {k : Nat} (hin : InLen τ.len k) (run : (τ.st k).outcome = .running) (hb : B P τ.st k) :
+    (∃ g pin ci y, OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) g pin ci y (k, F.E k)) ∨
+      (OnProp P (τ.st k) ∧ (InLen τ.len (k + 1) → B P τ.st (k + 1))) := by
+  rcases walkB_run (P := withProph P F.cm F.ma F.pw)
+    (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) (Stack := F.Stack) F.obl.obl
+    (fun g hg => (fn g hg).withProph _ _ _) len lastNoCall (k := k)
+    (by
+      obtain ⟨_, _, σ, _, _, -, ⟨x, hx, -, -⟩, -⟩ :=
+        F.boundaries.settled k (show F.B k by rw [hF.bounds]; exact hb) hin
+      exact ⟨x, σ, hx⟩) run unw hin with h | ⟨h, hn⟩
+  · exact .inl h
+  · refine .inr ⟨h, fun hi => ?_⟩
+    have h1 : F.B (k + 1) := hn hi
+    rw [hF.bounds] at h1
+    exact h1
+
+end Bound
+
+/-! ## From a boundary to the next one -/
+
+section Between
+variable {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World} {τ : Traj (edgeW P mabi) s0}
+  (hP : ProducerOf P) (h0 : s0.frames = []) (hz : s0.m.pc = 0)
+  (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
+  {g : Nat} (T : TableOf P g)
+
+include hP h0 hz thunk T in
+/-- **An absorbed `CallInd` is inside its resolver's call**: the resolver three steps before it returned. -/
+theorem callInd_window {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    {q : Usize} {reg : U8} {n : U32} (hf : (τ.st i).func = g) (hp : (τ.st i).m.pc = ca.pos.val)
+    (hr : ca.r = .Ok (.Goto q)) (ok' : CallOk (P.W g).p0 ca) (hop : ca.op = .CallInd reg n) : InWindow P τ.st i := by
+  have at_ : ∀ j, P.prog.opAt g j = (P.W g).mf.ops.val[j]? := by
+    intro j
+    simp [MachEv.Prog.opAt, T.code]
+  obtain ⟨-, hne, hpos, hres⟩ := Call_callInd_resolver ca hr hop
+  obtain ⟨func, k1, hth, hcall⟩ := ok'.res hne
+  obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops hres
+  have hres0 := resolver_call_at_congr ok'.pb.2 hres
+  rw [← at_] at hcall o1 o2 o3
+  have hcal : P.tbl.calleeAt P.prog g ca.pB.resolver_pos.val = some (.thunk .applyMfaPacked) := by
+    simp [MachEv.AbiTable.calleeAt, hcall, thunk func hth]
+  obtain ⟨j, rfl, f0, p0, ne⟩ := resolver_back h0 hz (hin.le (Nat.le_succ i))
+    (edge_running (τ.step i hin)) hf (hp.trans hpos) (by simp [MachEv.AbiTable.calleeAt, o3])
+    (fun _ h => by rw [o3] at h; cases h) o1 o2 hcal
+  have hcr : ca.pB.ri.cret.val = P.arch.retReg := by rw [ok'.pb.2.ri]; exact hP.cret g
+  have ne' : (τ.st (j + 1)).m.regs P.arch.retReg ≠ 0 := by
+    rw [hcr] at ne
+    simpa using ne
+  refine ⟨j, by omega, by omega,
+    ⟨⟨by rw [f0, p0]; exact hcal, ca.pB.resolver_pos, p0, .inl (by rw [f0]; exact hres0)⟩, ne'⟩, fun ht => ?_⟩
+  -- a tail call's fourth op is a `FrameExit`
+  exfalso
+  obtain ⟨q', hq', ht⟩ := ht
+  rw [f0] at ht
+  obtain ⟨_, _, -, -, h3, -⟩ := tail_ops ht
+  rw [← at_, ← hq', p0, o3] at h3
+  cases h3
+
+include h0 hz thunk T in
+/-- **An absorbed `CmpRI` is the op after a resolver.** -/
+theorem cmpRI_after {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    {q : Usize} {reg : U8} {imm : I32} (hf : (τ.st i).func = g) (hp : (τ.st i).m.pc = ca.pos.val)
+    (hr : ca.r = .Ok (.Goto q)) (ok' : CallOk (P.W g).p0 ca) (hop : ca.op = .CmpRI reg imm) :
+    ∃ j, i = j + 1 ∧ AtResolver P (τ.st j) := by
+  have at_ : ∀ j, P.prog.opAt g j = (P.W g).mf.ops.val[j]? := by
+    intro j
+    simp [MachEv.Prog.opAt, T.code]
+  obtain ⟨q0, f, n, hpos, hth, hcall, hres⟩ := BranchHopOf.cmpRI_resolver ca hr hop
+  have o : P.prog.opAt g (q0.val + 1) = some (.CmpRI reg imm) := by rw [at_, ← hpos, ca.atOp, hop]
+  rw [← at_] at hcall
+  have hcal : P.tbl.calleeAt P.prog g q0.val = some (.thunk .applyMfaPacked) := by
+    simp [MachEv.AbiTable.calleeAt, hcall, thunk f hth]
+  obtain ⟨j, hj, f0, p0⟩ := pred_at (p := q0.val) h0 hz (hin.le (Nat.le_succ i)) (edge_running (τ.step i hin)) hf
+    (hp.trans hpos) (by simp [MachEv.AbiTable.calleeAt, o]) (fun _ h => by rw [o] at h; cases h)
+    (fun h => by rw [h.1] at hcal; cases hcal)
+  refine ⟨j, hj, by rw [f0, p0]; exact hcal, q0, p0, .inl ?_⟩
+  rw [f0]
+  exact resolver_call_at_congr ok'.pb.2 hres
+
+variable (hg : g < P.nfun) (F : FnFacts P g) {k n : Nat} (hin : InLen τ.len n) (no : NoB P τ.st k n)
+  (nS : ¬ InStub P τ.st n) (nW : ¬ InWindow P τ.st n) (np : ¬ InProp P τ.st k)
+  {eC : Nat → BitVec 64} {pin : EntryPin} {c : Nat} {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm}
+  {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa} {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets}
+  {σs : State World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {y : WState}
+  {psT : certcheck_mach.path_check.P}
+  (moved : ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (τ.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l)
+
+include hP h0 hz thunk T hg F hin no nS nW np moved in
+/-- **A step before the next boundary keeps the walk's invariant**, for the same walk state: it is an absorbed op's, and
+only moves the pc. -/
+theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
+    (hb : InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st i) pi ci ar0 w0 y psT)
+    (ne : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (τ.st i) d y) :
+    InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st (i + 1)) pi ci ar0 w0 y psT ∧
+      ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (τ.st (i + 1)) d y := by
+  have hin' : InLen τ.len (i + 1) := hin.le hi
+  have hst := τ.step i hin'
+  have tpOf : ∀ {s : MachEv.State World}, InvBody (P.X g) eC pin c cm ma pw (P.W g) σs s pi ci ar0 w0 y psT →
+      TgtPc (P.X g) (P.W g) pin ci s y := by
+    rintro s ⟨_, _, _, -, -, -, -, -, -, h⟩
+    exact h
+  have tp := tpOf hb
+  have hf : (τ.st i).func = g := tp.1.trans F.func
+  obtain ⟨-, hs, _, _, -, I, -⟩ := id tp
+  have outS : ∀ j, k ≤ j → j ≤ n → ¬ InStub P τ.st j := fun j h1 h2 h => nS (stub_stays h h1 h2 no)
+  have outW : ∀ j, k ≤ j → j ≤ n → ¬ InWindow P τ.st j := fun j h1 h2 h => nW (window_stays h h1 h2 no)
+  have noB : ¬ B P τ.st (i + 1) := no (i + 1) (by omega) hi
+  have hfn : P.prog.funcs[(τ.st i).func]? = some (P.W g).mf.ops.val := by rw [hf]; exact F.code
+  have body : InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st (i + 1)) pi ci ar0 w0 y psT := by
+    rcases MidState.tgtPc_head' tp with
+      ⟨c1, hc, hp⟩ | ⟨ca, q, hp, hr, np', lp, next⟩ | ⟨c1, d, hc, tl⟩ | ⟨c1, d, hc, ed⟩
+    · -- at the walk's current call: the next position is a boundary, or this one is
+      exfalso
+      by_cases hl : ∃ l, c1.op = .Label l
+      · obtain ⟨l, hl⟩ := hl
+        rcases Nat.lt_or_ge k i with hlt | hge
+        · obtain ⟨e, he, hpe⟩ := F.cutLabel ci hs _ c1 l hc hl
+          have hat : AtCut P (τ.st i) := by
+            unfold AtCut
+            rw [hf]
+            exact ⟨hg, e, he, hp.symm.trans hpe⟩
+          exact no i hlt (by omega) (.inl ⟨hat, outS i hki (by omega)⟩)
+        · obtain rfl : i = k := by omega
+          exact moved c1 hc hp.symm l hl
+      · have hprod : Produced P (τ.st i) := by
+          unfold Produced
+          rw [hf]
+          exact ⟨hg, ci, hs, _, c1, I.lt hc, hc, hp, fun l h => hl ⟨l, h⟩⟩
+        exact noB (b_of_produced hprod (outS _ (by omega) hi) (outW _ (by omega) hi))
+    · have hop : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some ca.op := call_opAt ca hfn hp.symm
+      rcases goto_op ca hr with ⟨l, hl⟩ | ⟨l, hl⟩ | ⟨cc, l, hl⟩ | ⟨reg, m, hl⟩ | ⟨reg, imm, hl⟩
+      · obtain ⟨-, e, hsp⟩ := absorb_label_step ca hr hl hst hop hp.symm
+        rw [e]
+        exact MidState.invBody_goto hb (next hsp)
+      · obtain ⟨-, e, hsp⟩ := absorb_jmp_step ca hr hl (labelPosOK_of_lp lp.pb.1 T.below l) T.uniq hfn hst hop
+        rw [e]
+        exact MidState.invBody_goto hb (next hsp)
+      · obtain ⟨hq, hsp, rfl⟩ := MidState.absorbed_jcc ca hr np' hl
+        rw [hl] at hop
+        cases hcond : (τ.st i).m.condition .Eq with
+        | none => exact (WalkReach.jcc_none_stuck hst hop hcond).elim
+        | some b =>
+          cases b with
+          | false =>
+            obtain ⟨-, e⟩ := BeamcProofs.RouteB.E2.step_jccNot hop hcond hst
+            have hm : ({ τ.st i with m := (τ.st i).m.adv } : MachEv.State World) = MidState.movePc (τ.st i) q.val := by
+              simp only [MidState.movePc, MState.adv, MState.goto, hq, hp]
+            rw [e, hm]
+            exact MidState.invBody_goto hb (next hsp)
+          | true =>
+            exact (noB (b_of_unwind (.inl ⟨l, hop, not_produced_of_fold T hf hp.symm hr np' lp hl, hcond⟩))).elim
+      · exact (outW i hki (by omega) (callInd_window hP h0 hz thunk T hin' hf hp.symm hr lp hl)).elim
+      · exfalso
+        obtain ⟨j, rfl, res⟩ := cmpRI_after h0 hz thunk T hin' hf hp.symm hr lp hl
+        by_cases z : (τ.st (j + 1)).m.regs P.arch.retReg = 0
+        · have hip : InProp P τ.st (j + 1) := .inr ⟨j, by omega, by omega, res, z⟩
+          rcases Nat.lt_or_ge k (j + 1) with hlt | hge
+          · exact no (j + 1) hlt (by omega) (.inr (.inr (.inr (.inl hip))))
+          · obtain rfl : k = j + 1 := by omega
+            exact np hip
+        · exact outW (j + 1) hki (by omega) ⟨j, by omega, by omega, ⟨res, z⟩, fun _ => by omega⟩
+    · exact (noB (tail_of hP h0 hz hin' thunk F.code hf (I.ok _ _ hc) tl)).elim
+    · exact (ne c1 d hc ed).elim
+  refine ⟨body, fun c1 d hc ed => ?_⟩
+  have hf1 : (τ.st (i + 1)).func = g := (tpOf body).1.trans F.func
+  exact noB (.inl ⟨(EmptyMoved.edgeAt_atCut F hg hs I hf1 hc ed).1, outS _ (by omega) hi⟩)
+
+include hP h0 hz thunk T hg F hin no nS nW np moved in
+/-- **The walk's invariant at every position before the next boundary**, for the walk state of the boundary `k`. -/
+theorem body_between (hkn : k ≤ n) (hb : InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st k) pi ci ar0 w0 y psT)
+    (notEdge : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (τ.st k) d y) :
+    InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st n) pi ci ar0 w0 y psT ∧
+      ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (τ.st n) d y := by
+  have key : ∀ d, k + d ≤ n →
+      InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st (k + d)) pi ci ar0 w0 y psT ∧
+        ∀ c d', (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (τ.st (k + d)) d' y := by
+    intro d
+    induction d with
+    | zero => exact fun _ => ⟨hb, notEdge⟩
+    | succ d ih =>
+      intro h
+      obtain ⟨h1, h2⟩ := ih (by omega)
+      exact body_step hP h0 hz thunk T hg F hin no nS nW np moved (i := k + d) (by omega) (by omega) h1 h2
+  have h := key (n - k) (by omega)
+  rw [show k + (n - k) = n by omega] at h
+  exact h
+
+end Between
+
+/-! ## The step at `n` -/
+
+/-- A `MovRI`'s step keeps every register but its destination. -/
+theorem movRI_keep {ops : List beamc_core.mach.MachOp} {m m' : MState} {d : U8} {imm : U64}
+    (hop : ops[m.pc]? = some (.MovRI d imm)) (h : MachStep ops m m') {r : Nat} (hr : r ≠ d.val) :
+    m'.regs r = m.regs r := by
+  cases h <;> simp_all [MState.set, MState.adv]
+
+/-- A step at a `LoadIdx` has a size of 1, 2, 4 or 8. -/
+theorem loadIdx_size {ops : List beamc_core.mach.MachOp} {m m' : MState} {dst base index size : U8}
+    (hop : ops[m.pc]? = some (.LoadIdx dst base index size)) (st : MachStep ops m m') :
+    size.val = 1 ∨ size.val = 2 ∨ size.val = 4 ∨ size.val = 8 := by
+  cases st <;> simp_all [LoadIdxSize]
+
+/-- **No op of a propagation code changes the heap register** at a local step. -/
+theorem prop_keep {P : WProg World} (ua : CutUnwind.UnwArch P.arch P.prog) {s : MachEv.State World} (h : OnProp P s)
+    {ops : List beamc_core.mach.MachOp} (hops : P.prog.funcs[s.func]? = some ops) {m' : MState}
+    (step : MachStep ops s.m m') : m'.regs P.arch.heapReg = s.m.regs P.arch.heapReg := by
+  by_contra keep
+  obtain ⟨op, hop, dat, ncmp⟩ := HeapStepRun.machStep_data step keep
+  obtain ⟨ops', pcs, j, hj, hf', ⟨-, hsteps, ⟨last, hl, hret⟩, -⟩, hp⟩ := h
+  obtain rfl : ops = ops' := Option.some.inj (hops.symm.trans hf')
+  rw [hp] at hop
+  rcases Nat.lt_or_ge (j + 1) pcs.length with h | h
+  · have hs := hsteps j h
+    generalize pcs[j + 1] = q at hs
+    cases hs with
+    | cmp h1 _ _ => rw [hop] at h1; cases h1; exact ncmp _ _ rfl
+    | jcc h1 _ _ => rw [hop] at h1; cases h1; exact dat.1
+    | label h1 => rw [hop] at h1; cases h1; exact dat.1
+    | jmp h1 _ _ => rw [hop] at h1; cases h1; exact dat.1
+    | movNV h1 hd _ =>
+      rw [← hp] at h1
+      exact keep (movRI_keep h1 step (by rw [hd]; exact ua.retHeap.symm))
+    | frameExit h1 _ _ => rw [hop] at h1; cases h1; exact dat.2.2 _ rfl
+  · have e : pcs[j] = last := by
+      rw [List.getLast?_eq_getElem?, show pcs.length - 1 = j by omega, List.getElem?_eq_getElem hj] at hl
+      exact Option.some.inj hl
+    rw [e, hret] at hop
+    cases hop
+    exact dat.1
+
+/-- **No op inside a resolver's call changes the heap register** at a local step. -/
+theorem window_keep {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World} (hP : ProducerOf P)
+    {τ : Traj (edgeW P mabi) s0} {n : Nat} (hin : InLen τ.len n) (hw : InWindow P τ.st n)
+    {ops : List beamc_core.mach.MachOp} (hops : P.prog.funcs[(τ.st n).func]? = some ops) {m' : MState}
+    (step : MachStep ops (τ.st n).m m') : m'.regs P.arch.heapReg = (τ.st n).m.regs P.arch.heapReg := by
+  by_contra keep
+  obtain ⟨op, hop, dat, ncmp⟩ := HeapStepRun.machStep_data step keep
+  obtain ⟨-, op', ho, h⟩ := window_op hP hin hw
+  simp only [MachEv.Prog.opAt, hops, Option.bind_eq_bind, Option.bind_some] at ho
+  rw [hop] at ho
+  cases ho
+  rcases h with ⟨a, v, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨f, rfl⟩
+  · exact ncmp _ _ rfl
+  · exact dat.1
+  · exact dat.1
+  · exact dat.2.2 _ rfl
+
+/-- **After an iteration that leaves it running** the walk is at the accepted path's next step, and has one. -/
+theorem tgtAt_after {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
+    (hA : Accepted X pi ci ar0 w0) {tr : List (Nat × Nat)} (ht : PathTrace X pi ci tr) {i : Nat}
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) {y z : WState}
+    {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits} (hT : TgtAt X pi ci ar0 w0 i y psT lits)
+    (hi : Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y z)
+    (rz : z.2.2.2.2 = true) : TgtAt X pi ci ar0 w0 (i + 1) z psT lits ∧ i + 1 < tr.length := by
+  have hT' : TgtAt X pi ci ar0 w0 (i + 1) z psT lits := by
+    obtain ⟨a, b, c, w1, ar3, st, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, w⟩ := hT
+    exact ⟨a, b, c, w1, ar3, st, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, .iter w hi⟩
+  refine ⟨hT', ?_⟩
+  rcases EmptyMoved.step_of_trace hT' ht rz with ⟨_, h⟩ | hn
+  · exact (List.getElem?_eq_some_iff.mp h).1
+  -- a walk past the segment does not go on
+  exfalso
+  obtain ⟨_, _, u, hu, fine⟩ := BeamcProofs.CertCheck.WalkNext.tgtAt_next hA hT' rz
+  obtain ⟨ar, st, cur, ev, r⟩ := z
+  simp only at rz hn
+  subst rz
+  have hn' : cur.step = ssa_sym.sym.NONE := UScalar.eq_of_val_eq (hn.trans (by
+    unfold opt_verify.seg.NONE ssa_sym.sym.NONE; rfl))
+  have e := BeamcProofs.CertCheck.CutEndLabel.body_none (z := u) hn' hu
+  subst e
+  rcases fine with h | h
+  · cases h
+  · rcases h certcheck_mach.CM_SEGMENT with h | h
+    · exact h rfl
+    · revert h
+      unfold certcheck_mach.CM_SEGMENT opt_verify.VALID
+      decide
+
+/-- **What the heap register's move asks of function `g`** (of the program and its certificate; named premises, the
+fields of V2's `HopMachOf.SegStat` of the same names). -/
+structure MoveStat (P : WProg World) (g : Nat) : Prop where
+  /-- `cut_abi`'s heap register. -/
+  hreg : (P.X g).abi.heap_reg.val = P.arch.heapReg
+  /-- `check_segment` accepts each segment in the producer's arena. -/
+  chk : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length),
+    opt_verify.seg.check_segment (P.W g).arF (P.X g).segs.val[ci.val] = ok true
+  logic : (P.prog.consts g).logicFlags = true
+  /-- A `SetCC` the producer returned a step for has a compare condition (#2077, P3). -/
+  setcc : ∀ (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) kind ws, cl.r = .Ok (.Step kind ws) →
+    ∀ cond dst, cl.op = .SetCC cond dst → cond ≠ .MulOvf ∧ cond ≠ .Unord ∧ cond ≠ .Ord
+
+section Run
+variable {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World} {σ0 : State World} {row : MachEv.AbiRow}
+  {sigs : Sigs}
+
+/-- **HEAP-BUMP-8 at a walk position**: `HeapStepRun.heapMoves_of_invBody` with its premises about the walk read off the
+accepted path, and those of the program from `FnStat` and `MoveStat`. -/
+theorem moves_at_walk {g : Nat} (F : FnFacts P g) (S : FnStat P mabi sigs g) (G : MoveStat P g)
+    (x86 : P.arch = MachEv.Arch.x86) {eC : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
+    {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm} {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa}
+    {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {σs : State World} {s : MachEv.State World} {pi ci : Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {y : WState} {psT : certcheck_mach.path_check.P}
+    {lits : certcheck_word.Lits} {tr : List (Nat × Nat)} {i : Nat}
+    (hb : InvBody (P.X g) eC pin c cm ma pw (P.W g) σs s pi ci ar0 w0 y psT)
+    (hA : Accepted (P.X g) pi ci ar0 w0) (ht : PathTrace (P.X g) pi ci tr) (hlt : i < tr.length)
+    (hT : TgtAt (P.X g) pi ci ar0 w0 i y psT lits) (hr : y.2.2.2.2 = true) (fa : Facts y.1)
+    (env : s.m.env = P.prog.consts s.func) (here : HeapHere P.arch mabi s)
+    {ops : List beamc_core.mach.MachOp} (hops : P.prog.funcs[s.func]? = some ops) {m' : MState}
+    (step : MachStep ops s.m m') : HeapMoves P.arch mabi s { s with m := m' } := by
+  obtain ⟨_, _, _, -, -, -, -, -, -, tp⟩ := id hb
+  have hf : s.func = g := tp.1.trans F.func
+  have ops_eq : ops = (P.W g).mf.ops.val := by
+    rw [hf, F.code] at hops
+    exact (Option.some.inj hops).symm
+  have hops' : (P.X g).prog.funcs[s.func]? = some ops := by rw [F.prog]; exact hops
+  subst ops_eq
+  obtain ⟨hpc, hs, z, iz, fz⟩ := BeamcProofs.CertCheck.WalkNext.tgtAt_next hA hT hr
+  have pre := S.grow i pi ci ar0 w0 y psT lits hA hT
+  have hn : (P.X g).abi.heap_reg ≠ ssa_sym.sym.NONE := by
+    intro h
+    have e := G.hreg
+    rw [h, x86] at e
+    revert e
+    unfold ssa_sym.sym.NONE
+    decide
+  have envN : s.m.env = (P.X g).prog.consts (P.X g).func := by rw [F.prog, F.func, env, hf]
+  have h := HeapStepRun.heapMoves_of_invBody (arch := P.arch) (z := z) hb hT hr hn G.hreg
+    (by rw [S.mabi]; exact here) (choices := alloc.vec.Vec.deref (P.X g).cert.cut.paths.val[pi.val].g_arms)
+    (fun _ => iz) fz ⟨pre, fun h => by rw [S.room] at h; cases h⟩ fa
+    (fun rz => by
+      obtain ⟨hT', hi'⟩ := tgtAt_after hA ht hpc hs hT iz rz
+      exact (EmptyWire.facts_at hA ht hi' hT' rz).1)
+    (fun rz gr => by
+      obtain ⟨hT', hi'⟩ := tgtAt_after hA ht hpc hs hT iz rz
+      exact BeamcProofs.CertCheck.NoNewValue.tgtAt_noNew (Reads.ofState s.m) hA ht hlt hi' hT hT' hr rz gr)
+    (fun h stp hstp => by
+      have pr := BeamcProofs.CertCheck.Coh.wArena_prefix pre
+      have wf0 : BeamcProofs.SsaSym.W.Arena.WF (wArena (P.W g).arF) := fun a n h =>
+        fa.1 a n (BeamcProofs.CertCheck.AddSound.prefix_getElem? pr h)
+      exact SegWF.mono pr (BeamcProofs.CertCheck.SegCheckSound.segWF_of_check_segment wf0 (G.chk ci h) hstp))
+    hops' step
+    (fun cl hc dat hop E we => by
+      exact
+        { hop := hop
+          st := fun _ _ => step
+          logic := by rw [env, hf]; exact G.logic
+          syms := BeamcProofs.CertCheck.MachSyms.envSyms_of_machSyms we.2 envN
+          setcc := fun cond dst h => by
+            obtain ⟨-, _, _, _, _, I, _⟩ := id tp
+            obtain ⟨cl', hc', o, -⟩ := I.get _ _ (List.getElem?_eq_getElem (I.lt hc))
+            obtain rfl := Option.some.inj (hc.symm.trans hc')
+            obtain ⟨kind, hcr, -⟩ := HeapStepRun.data_step cl dat o
+            exact G.setcc cl _ _ hcr cond dst h
+          idx := fun _ _ _ _ h => loadIdx_size (by rw [hop, h]) step
+          frameSp := fun f h => (h.elim (dat.2.1 f) (dat.2.2 f)).elim
+          enter := fun f h => absurd h (dat.2.1 f)
+          exit := fun f h => absurd h (dat.2.2 f) })
+  rw [S.mabi] at h
+  exact h
+
+/-- **The walk's invariant holds of the machine at `s`**, for a running walk state of an accepted path of `g`. -/
+def AtBody (P : WProg World) (g : Nat) (s : MachEv.State World) : Prop :=
+  g < P.nfun ∧ ∃ (eC : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
+    (cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm) (ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa)
+    (pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets) (σs : State World) (pi ci : Usize)
+    (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64) (y : WState) (psT : certcheck_mach.path_check.P)
+    (lits : certcheck_word.Lits) (tr : List (Nat × Nat)) (i : Nat),
+    InvBody (P.X g) eC pin c cm ma pw (P.W g) σs s pi ci ar0 w0 y psT ∧ Accepted (P.X g) pi ci ar0 w0 ∧
+    PathTrace (P.X g) pi ci tr ∧ i < tr.length ∧ TgtAt (P.X g) pi ci ar0 w0 i y psT lits ∧ y.2.2.2.2 = true ∧
+    Facts y.1
+
+/-- **At a position of a followed run outside the cold stubs and the resolvers' calls** the walk's invariant holds, or
+the run is at an op of a propagation code. -/
+theorem here_followed {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgStat P mabi row sigs)
+    {τ : Traj (edgeW P mabi) s0} {n j : Nat} (hin : InLen τ.len n) (hj : j ≤ n)
+    (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (H : FollowedTo σ0 τ n) (nS : ¬ InStub P τ.st j)
+    (nW : ¬ InWindow P τ.st j) : (∃ g, AtBody P g (τ.st j)) ∨ OnProp P (τ.st j) := by
+  obtain ⟨_, _, _, _, init, -⟩ := b.boot
+  obtain ⟨F, hF, owes, -⟩ := H
+  obtain ⟨k, hk, hb, no⟩ := last_boundary (b_zero hF) j
+  have hkn : k ≤ n := hk.trans hj
+  rcases walkB_followed F hF S.facts (len_of S.trace) (lastNoCall_of S.trace)
+      (fun _ _ _ _ h => by rw [S.unw] at h; exact h) (hin.le hkn) (run k hkn) hb with
+    ⟨g, pin, ci, y, hw⟩ | ⟨hp, hn⟩
+  · obtain ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, trav, hA, ht, hlt, hT, hr, fa, hbk⟩ := id hw
+    have np : ¬ InProp P τ.st k := by
+      have h : ¬ F.U k := trav.2.2
+      rw [hF.prop] at h
+      exact h
+    obtain ⟨hbn, -⟩ := body_between S.prod init.2.2.1 init.2.1 S.thunk (S.fn g hg).table hg (S.facts g hg)
+      (hin.le hj) no nS nW np (owes.moved k hkn hb g pin ci y hw) hk hbk (owes.notEdge k hkn hb g pin ci y hw)
+    exact .inl ⟨g, hg, eC, pin, _, _, _, _, σs, pi, ci, ar0, w0, y, psT, lits, tr, i, hbn, hA, ht, hlt, hT, hr, fa⟩
+  · rcases Nat.lt_or_ge k j with h | h
+    · exact (no (k + 1) (by omega) h (hn (hin.le (by omega)))).elim
+    · obtain rfl : k = j := by omega
+      exact .inr hp
+
+/-- **HEAP-BUMP-8 at a local step from a running state of a followed run.** `stub`: inside a cold stub (T6, G7). -/
+theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgStat P mabi row sigs)
+    (G : ∀ g, g < P.nfun → MoveStat P g) (x86 : P.arch = MachEv.Arch.x86) {τ : Traj (edgeW P mabi) s0} {n : Nat}
+    (hin : InLen τ.len n) (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (H : FollowedTo σ0 τ n)
+    (here : HeapHere P.arch mabi (τ.st n)) {ops : List beamc_core.mach.MachOp} {m' : MState}
+    (stub : InStub P τ.st n → HeapMoves P.arch mabi (τ.st n) { τ.st n with m := m' })
+    (hops : P.prog.funcs[(τ.st n).func]? = some ops) (step : MachStep ops (τ.st n).m m') :
+    HeapMoves P.arch mabi (τ.st n) { τ.st n with m := m' } := by
+  obtain ⟨_, _, _, _, init, -⟩ := b.boot
+  by_cases nS : InStub P τ.st n
+  · exact stub nS
+  by_cases nW : InWindow P τ.st n
+  · exact .inl (window_keep S.prod hin nW hops step)
+  rcases here_followed b S hin (Nat.le_refl n) run H nS nW with
+    ⟨g, hg, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hbn, hA, ht, hlt, hT, hr, fa⟩ | hp
+  · have env : (τ.st n).m.env = P.prog.consts (τ.st n).func := by
+      refine BeamcProofs.RouteB.E2.envOk_run (fun k hk => τ.step k (hin.le hk)) ?_ n le_rfl
+      show (τ.st 0).m.env = P.prog.consts (τ.st 0).func
+      rw [τ.start, init.1]
+      exact init.2.2.2.2.2.2.1
+    exact moves_at_walk (S.facts g hg) (S.fn g hg) (G g hg) x86 hbn hA ht hlt hT hr fa env here hops step
+  · exact .inl (prop_keep S.arch hp hops step)
+
+/-- **What a local step inside a cold stub is owed** (named premise; T6, G7): asked of a followed run only. -/
+def StubMoves (P : WProg World) (mabi : MachEv.Abi) (σ0 : State World) (s0 : MachEv.State World) : Prop :=
+  ∀ (τ : Traj (edgeW P mabi) s0) n, InLen τ.len n → SoFar τ → FollowedTo σ0 τ n → InStub P τ.st n →
+    ∀ ops m', P.prog.funcs[(τ.st n).func]? = some ops → MachStep ops (τ.st n).m m' →
+      HeapMoves P.arch mabi (τ.st n) { τ.st n with m := m' }
+
+/-- **`RunsOwe.moves`**: the next step of a followed run, unless a runtime row, keeps the heap register or moves it to an
+aligned word of the young generation. -/
+theorem moves_owed {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgStat P mabi row sigs)
+    (G : ∀ g, g < P.nfun → MoveStat P g) (x86 : P.arch = MachEv.Arch.x86)
+    (real : mabi = BeamcProofs.Sim.F0.AbiWitness.abiReal) {dep : Nat → Nat → Bool}
+    (st : RunFrames.RunStatic P.prog P.tbl dep)
+    (stub : StubMoves P mabi σ0 s0) (τ : Traj (edgeW P mabi) s0) (n : Nat) (hn : InLen τ.len (n + 1))
+    (so : SoFar (upto τ n (hn.le (Nat.le_succ n)))) (H : FollowedTo σ0 (upto τ n (hn.le (Nat.le_succ n))) n)
+    (here : ∀ k, k ≤ n → HeapHere P.arch mabi (τ.st k))
+    (nr : ¬ ∃ c, MachEv.RowSat P.arch mabi P.prog P.runtime P.tbl.signals (P.tbl.row c) (τ.st n) (τ.ev n)
+      (τ.st (n + 1))) :
+    HeapMoves P.arch mabi (τ.st n) (τ.st (n + 1)) := by
+  have h : MachEvStep P.arch mabi P.prog P.tbl P.runtime (τ.st n) (τ.ev n) (τ.st (n + 1)) := τ.step n hn
+  have loc : ∀ ops m', P.prog.funcs[(τ.st n).func]? = some ops → MachStep ops (τ.st n).m m' →
+      τ.st (n + 1) = { τ.st n with m := m' } → HeapMoves P.arch mabi (τ.st n) (τ.st (n + 1)) := by
+    intro ops m' hops step e
+    rw [e]
+    exact moves_local (τ := upto τ n (hn.le (Nat.le_succ n))) b S G x86 (inLen_upto n)
+      (fun k hk => running_of_step (τ := τ) (hn.le (Nat.succ_le_succ hk))) H (here n (Nat.le_refl n))
+      (fun hs => stub _ n (inLen_upto n) so H hs ops m' hops step) hops step
+  subst real
+  rw [x86] at h nr loc ⊢
+  exact RunGuard.moves_of_walk st loc h nr
+
+end Run
+
+end BeamcProofs.RouteB.Checker.HeapMovesRun

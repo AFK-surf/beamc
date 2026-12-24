@@ -5,7 +5,7 @@ import BeamcCore.Verify.Types
 /-!
 # LIT-VALUE-FROM-VERIFY (1), the value half: checked literal objects represent their values
 
-The pure half of `litWordRepr_of_check` (`Top/LitValue.lean`). It knows nothing of the extracted
+The pure half of `litWordRepr_of_view` (`Top/LitValue.lean`). It knows nothing of the extracted
 checker: it takes what `encode.verify.lits.check` establishes, restated over plain lists
 (`ObjOK`: the object of every bound literal, at its place, has the layout of its `LitNode`; a
 child slot holds the child's immediate or a reference to the child's own place), and the loaded
@@ -80,9 +80,9 @@ inductive LitReach (p : BeamcCore.Opt.ssa.SsaProgram) : Nat → Nat → Prop whe
       p.literals.val[n]? = some node → c ∈ litChildren node → LitReach p c k → LitReach p n k
 
 /-- The literal kinds (1) covers, **for literal `n`** (lead's P0 12-18 14:08: per literal, not the
-whole arena): no node reachable from `n` is an exported fun or a native record (V5 P0-1:
-`FullRepr` has no exported-fun or native-record constructor; OPEN `LIT-VALUE-KINDS-EXPORT-FUN` /
-`-NATIVE-RECORD`). A map is covered (LIT-VALUE-KINDS, lead 12-20 09:49): its object is
+whole arena): no node reachable from `n` is an exported fun (`FullRepr.exportFun` represents it, but
+(1) does not cover it yet; OPEN `LIT-VALUE-KINDS-EXPORT-FUN`) or a native record (V5 P0-1:
+`FullRepr` has no constructor for it; OPEN `LIT-VALUE-KINDS-NATIVE-RECORD`). A map is covered (LIT-VALUE-KINDS, lead 12-20 09:49): its object is
 `FullRepr.flatMap`'s layout, its value `canonPairs` of its pairs on both sides, and its keys are
 distinct (`MapKeysDistinct`, from `check_narrow`'s `map_keys_distinct`). -/
 def LitKindsCovered (p : BeamcCore.Opt.ssa.SsaProgram) (n : Nat) : Prop :=

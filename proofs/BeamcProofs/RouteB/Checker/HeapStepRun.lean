@@ -259,10 +259,9 @@ along a run (LV's `moves`) may use it at its last step. `here` is what that indu
 
 Named premises, each of the walk at this step: `it` / `fz` (the accepted path's iteration), `swf`
 (`segWF_of_check_segment`), `fa` / `fa'` (`Facts` of the walk's arenas, from the path's end) and `nnv`, both asked
-after the step only where the walk still runs (`iter_float_run`), `cmp` (the
-epoch's writes fit 32 bits, TERMCMP-COUNT-U32; the rest of `CmpAt` is `InvBody`'s `SlotMem`), `prem` (`OpPrem`, #2077;
-asked only where the machine is at the current call's op, not at one the producer goes over before it), and `gW` (the
-walk's arena grew from the producer's). -/
+after the step only where the walk still runs (`iter_float_run`), `prem` (`OpPrem`, #2077; asked only where the
+machine is at the current call's op, not at one the producer goes over before it), and `gW` (the walk's arena grew
+from the producer's). -/
 theorem heapMoves_of_invBody {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm} {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : FullMachine.State World}
@@ -281,10 +280,6 @@ theorem heapMoves_of_invBody {X : CutCtx World} {eC : Nat → BitVec 64} {pin : 
     (swf : ∀ (h : ci.val < X.segs.val.length) stp,
       X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some stp →
         SegWF (wArena y.1) (alloc.vec.Vec.deref stp.writes))
-    (cmp : ∀ (h : ci.val < X.segs.val.length) stp,
-      X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some stp →
-        BeamcProofs.CertCheck.TermCmpSubst.CmpWrites (wArena y.1) (alloc.vec.Vec.deref stp.writes).val →
-          y.2.1.mem.val.length < 4294967296)
     {ops : List beamc_core.mach.MachOp} {m' : MState} (hops : X.prog.funcs[σt.func]? = some ops)
     (step : MachStep ops σt.m m')
     (prem : ∀ c, W.C ci y.2.2.1.step.val = some c → DataOp c.op →
@@ -336,7 +331,7 @@ theorem heapMoves_of_invBody {X : CutCtx World} {eC : Nat → BitVec 64} {pin : 
     (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) (Reads.ofState σt.m) (Reads.ofState m')
     hw co fa' nnv (BeamcProofs.CertCheck.SubstBound.applyWrites_inArena (Reads.ofState σt.m) sia fa'.2.2.1 fa'.1 hw)
     (fun E ρ φ hcoh hP => by rw [BeamcProofs.Ssa.deref_val]; exact (out E ρ φ hcoh hP.1).2.1) sw
-    (fun h => ⟨slot, cmp hs stp hstp h⟩) hH (by rw [eh]; exact hn) (ctxWord X.mabi σt .heapLimit).isLt
+    (fun _ => slot) hH (by rw [eh]; exact hn) (ctxWord X.mabi σt .heapLimit).isLt
     (HeapWalk.zone_bounds zi)
   rw [hname] at w
   rcases w with e | ⟨l, u, m⟩

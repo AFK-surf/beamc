@@ -263,14 +263,14 @@ theorem rebuild_goodB (R : Reads) : RebuildSound GoodB Step := by
       try dsimp only at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
-      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      · split at h
+        · okc h
+          exact absurd rfl hrn
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         split at h
         · okc h
           exact absurd rfl hrn
-        split at h
-        · okc h
-          exact absurd rfl hrn
-        iterate 8 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        iterate 9 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨⟨x1, ar1⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
         okv h
         exact lt_of_node (intern_at hint hs2 no)

@@ -1151,10 +1151,11 @@ fn rebuild(ar: &mut Arena, st: &mut MState, memo: &[(u32, u32)], x: u32) -> u32 
         Node::Opaque(o, a, b) => {
             if term_cmp_seg_of(n).is_some() {
                 // The current memory: this epoch's entry memory and its writes so far.
-                let n = st.mem.len() as u32;
-                if st.epoch >= TERM_CMP_EPOCHS || n >= TERM_CMP_WRITES {
+                // Counted before the cast: a number of writes past 32 bits is refused, not truncated.
+                if st.epoch >= TERM_CMP_EPOCHS || st.mem.len() >= TERM_CMP_WRITES as usize {
                     NONE
                 } else {
+                    let n = st.mem.len() as u32;
                     let k = OPQ_TERM_CMP + 2 * (st.epoch * TERM_CMP_WRITES + n) + (o - OPQ_TERM_CMP_SEG);
                     ar.intern(Node::Opaque(k, m(memo, a), m(memo, b)))
                 }
@@ -1573,8 +1574,8 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], ro
 ///   word must read, or the boundary is refused. A root slot is carried when it holds a
 ///   `Term`-lane value node (the collector relocates the root and the value's representation moves with it). Every
 ///   other memory word is dropped with the epoch: `saved` is read for registers only (no producer
-///   emits a saved slot: `segprod`'s `Gc` steps have no `kept`, a barrier's saved set is its
-///   unwritten registers), so a memory location in `saved` carries nothing.
+///   emits a saved slot: the `kept` of `segprod`'s `Gc` steps names registers only, a barrier's
+///   saved set is its unwritten registers), so a memory location in `saved` carries nothing.
 /// * **Registers**: a root keeps its node when it is a `Term`-lane value node (`is_term_value`)
 ///   or an immediate word (the
 ///   collector rewrites a root's word as a term, so a GC-stable word that may be a heap pointer,

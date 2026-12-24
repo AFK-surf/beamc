@@ -229,8 +229,6 @@ structure CallRuns (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entr
       ar2 st2 cur2 ∧
     ∃ RR H, pw pi = pwOf X RR H ci pi ∧ H (i + 1) = BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt' ∧
       RR ar0 w0 (i + 1) = Reads.ofState (seen X W ci σt' (restart ar2 st2 cur2)).m
-  /-- The prophecy `cm` is right at the slot the call opens. -/
-  opens : SlotOpens X c cm π' i σt'
   ret : ∀ (σ1 : State World) (tr1 : BeamcProofs.Spec.Trace),
     ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 → AtBarrier X.f X.base σ1 → ProcKeep σs σ1 →
     ∃ σ', Q σ1 σ' ∧
@@ -327,9 +325,9 @@ theorem srcMove_of (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat
         exact eventPrem_stay R0 gcG hP hp hext hsrc hr hpc hs ht hb hi hte fa
           (prem pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 ht hb hi hte fa)
     | true =>
-      obtain ⟨prem, opn, ret⟩ := call k0 entryCsr pin c π i σs k ev k' p htv hat hI hp hext harm hA hstep hlt hsrc
+      obtain ⟨prem, -, ret⟩ := call k0 entryCsr pin c π i σs k ev k' p htv hat hI hp hext harm hA hstep hlt hsrc
       obtain ⟨σ1, tr1, σ', run, er1, -, ⟨e, hres, her, hA'⟩, evt⟩ :=
-        call_at (Q := Moved X (T.st k'.1) ev) R0 gcG S hP acc hp hext hlt hsrc hI ⟨prem, opn, fun σ1 tr1 h1 h2 h3 => by
+        call_at (Q := Moved X (T.st k'.1) ev) R0 gcG S hP acc hp hext hlt hsrc hI ⟨prem, fun σ1 tr1 h1 h2 h3 => by
           obtain ⟨e, σ', a, b, c, d⟩ := ret σ1 tr1 h1 h2 h3
           exact ⟨σ', ⟨e, a, b, c⟩, d⟩⟩
       have her : eraseInternalEvents (tr1 ++ e) = eraseInternalEvents ev := by

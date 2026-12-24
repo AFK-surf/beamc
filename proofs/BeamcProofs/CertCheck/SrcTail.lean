@@ -219,7 +219,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
   obtain ⟨hlen', res, hbar, hbar', -⟩ := tgt_bar_pend R gcG ht hs hpc hsg sf ct hi hte no2 pre2
   -- the pair
   obtain ⟨ara, imm', rs', r, hpb, hr, hts, -⟩ := src_term_bif hst hsb hbif
-  obtain ⟨bar0, hb0, rfl, -, -⟩ := pair_barrier_shape hpb
+  obtain ⟨bar0, hb0, rfl, -, -, hdec⟩ := pair_barrier_shape hpb
   have hbz : z.2.1.bars.val[z.2.1.next_bar.val]? =
       some { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
@@ -271,6 +271,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
   · rw [hwalk] at hw
     cases Result.ok_injective hw
     exact ⟨eo, rfl⟩
+  refine ⟨(at1.ok.2.2.2.1.prefix (absArena_pre n01)).dec (BeamcProofs.SsaSym.Ext.NewDec.of_eq hdec), ?_⟩
   -- the epochs up to the barrier's
   intro s0 lit pol ep hle hlt
   simp only [Prod.mk.injEq] at lg
@@ -279,7 +280,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
       certcheck_mach.path_check.lit_ep_of_loop.body, lg.2.2.1]
   have ok1 := epochOk_at at1.ok hb0 hle' (by simp only; omega)
-  exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2
-    (ok1.extend n01 at1.ok.1 kids1 wf1 typed1 envT)
+  exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2
+    (ok1.extend n01 at1.ok.1 kids1 wf1.1 typed1 envT)
 
 end BeamcProofs.CertCheck.CutWalk

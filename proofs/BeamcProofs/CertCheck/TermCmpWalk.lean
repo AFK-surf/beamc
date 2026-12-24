@@ -27,15 +27,15 @@ open BeamcProofs.CertCheck.TermCmpCoh
 open BeamcProofs.RouteB.E2.TermCmp
 open BeamcProofs.Sim (Memory)
 
-/-- **`CMPMEM-PROPHECY` at a point** (named premise, OPEN, start owner LV): the path's prophecy
-at the current epoch and number of writes is the point's memory `R.mem`. It holds at every point of
+/-- **`CMPMEM-PROPHECY` at a point** (proved on the followed run: `FollowRun.runStat_self`): the
+path's prophecy at the current epoch and number of writes is the point's memory `R.mem`. It holds at every point of
 the path when the start takes `cm e n` to be the run's memory at the point with epoch `e` and `n`
 writes: within an epoch the writes only grow, so two points with the same `(e, n)` have the same
 writes and the same memory (`HoldsM.mem`). -/
 def CmpProphecyAt (cm : Nat → Nat → Option Memory) (R : Reads) (st : MState) : Prop :=
   cm st.epoch.val st.mem.val.length = some R.mem
 
-/-- **`CMPMEM-PROPHECY` over a path** (the start condition's Lean form, OPEN, owner LV): at every
+/-- **`CMPMEM-PROPHECY` over a path** (the start condition's Lean form; proved on the followed run): at every
 point `j ≤ i` of the walk (`R j` its reads, `st j` its checker state), the prophecy at the point's
 slot is the point's memory. The decision's consumer reads it at the earlier point of the
 substitution whose result it decides on. -/
@@ -65,11 +65,11 @@ theorem cohAt_termCmp_at {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     ∃ E ρ φ, Coh Zn R ar st E ρ φ ∧ E.cmpMem = cm ∧
       ∀ (k a b : U32) (e n x : Nat), (wArena ar)[r]? = some (WNode.Opaque k a b) →
         u k = termCmpCode e n x → x < 2 → e < termCmpEpochs → n < termCmpWrites →
-        ρ r = E.termCmpWord (BitVec.ofNat 64 x) R.mem (ρ (u a)) (ρ (u b)) := by
+        ρ r = E.termCmpWord E.view (BitVec.ofNat 64 x) R.mem (ρ (u a)) (ρ (u b)) := by
   obtain ⟨-, -, -, -, E, ρ, φ, hc, -, -, -, -, -, ci, ecm, -, -, -⟩ := c
   refine ⟨E, ρ, φ, hc, ecm, fun k a b e n x hn hk hx he hw => ?_⟩
   obtain ⟨rfl, rfl⟩ := prov k a b e n x hn hk hx he hw
-  exact ci.1 r k a b _ _ x R.mem hn hk hx he hw (by rw [ecm]; exact hp)
+  exact ci.1.slot hn hk hx he hw (by rw [ecm]; exact hp)
 
 /-- The prophecy at a point is the memory `HoldsM.mem` gives there: the epoch's entry memory with
 the epoch's writes (a check the walk's caller makes from the run). -/
@@ -99,8 +99,7 @@ theorem forced_reg {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
 `CohAt` state whose pins give the operand nodes `a`, `b` the call's argument words `wa`, `wb`, a
 path-code node `TermCmp(x, a, b, e, n)` whose slot's prophecy is `M` has the word
 `termCmpWord x M wa wb`, the operands have the pinned words, and the environment's comparison
-memories are `cm`: the inputs of `termCmp_row_carry` (with `ha` / `hb` by `ρ (u a) = wa`) and
-`term_cmp_path_sound`. -/
+memories are `cm`: the inputs of `term_cmp_path_sound`. -/
 theorem cohAt_termCmp_dec {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option Memory}
     {ma : Nat → Option Memory}
@@ -112,12 +111,12 @@ theorem cohAt_termCmp_dec {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     (hM : cm e n = some M) (pa : pin (u ka) = some wa) (pb : pin (u kb) = some wb) :
     ∃ E ρ φ, Coh Zn R a.1 a.2 E ρ φ ∧ E.cmpMem = cm ∧ ρ (u ka) = wa ∧ ρ (u kb) = wb ∧
       E.cmpMem e n = some M ∧ TermCmpVal (wArena a.1) E ρ ∧
-      ρ i = E.termCmpWord (BitVec.ofNat 64 x) M wa wb := by
+      ρ i = E.termCmpWord E.view (BitVec.ofNat 64 x) M wa wb := by
   obtain ⟨-, -, -, -, E, ρ, φ, hc, -, -, -, -, -, ci, ecm, -, -, pn⟩ := c
   have ha := (pn _ _ pa).2
   have hb := (pn _ _ pb).2
   have hM' : E.cmpMem e n = some M := by rw [ecm]; exact hM
   refine ⟨E, ρ, φ, hc, ecm, ha, hb, hM', ci.1, ?_⟩
-  rw [ci.1 i k ka kb e n x M hn hk hx he hw hM', ha, hb]
+  rw [ci.1.slot hn hk hx he hw hM', ha, hb]
 
 end BeamcProofs.CertCheck.TermCmpWalk

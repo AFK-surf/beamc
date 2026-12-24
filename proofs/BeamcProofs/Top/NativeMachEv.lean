@@ -21,7 +21,7 @@ that instance, with
 * **boot**: every booted native state is related to a `MachBoot` state (the split point with
   `machSim`; no `Cert`);
 * **local progress**: a related target state moves on, ends, or fail-stops whenever the `MachEv`
-  state does, the middle terminals being `MidStop` (`Halts ∨ StackExit`);
+  state does, the middle terminals being `MidStop` (`Halts`, `StackExit` or `Killed`);
 * ends compared **up to exit stack traces** (`EndsUpTo`, lead ruling 12-11 (b)).
 
 Premises, none per program:
@@ -126,7 +126,8 @@ def NativeMachEvConclAt {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend
         (∃ last final, Ends i.arch i.abi i.prog (i.tbl World) m last final) ∨
         -- the middle terminals (F0's `MidStop`)
         Halts i.arch i.abi i.prog (i.tbl World) m ∨
-        (∃ trace, StackExit i.arch i.abi i.prog (i.tbl World) m trace)) →
+        (∃ trace, StackExit i.arch i.abi i.prog (i.tbl World) m trace) ∨
+        (∃ trace, MachEv.Killed i.arch i.abi i.prog (i.tbl World) m trace)) →
       (∃ events t', NativeEdge isa reds model obj t events t') ∨
         (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu ∨
           ∃ e, model.abi.envEndAt t.cpu t.world e)

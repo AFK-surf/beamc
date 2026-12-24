@@ -318,6 +318,11 @@ theorem machBoot_r : MachBoot iF0 stF0 callMI processMI sR where
   mailbox := by
     show List.Forall₂ _ [] ((processMI.mailbox.messages).map (·.value))
     exact List.Forall₂.nil
+  pid := rfl
+  mbox := rfl
+  heapAlign := by
+    show young0.toNat % 8 = 0
+    decide
 
 
 /-! ## The lowered program of `modelLive`'s linkage, safe from `module_info/0` -/

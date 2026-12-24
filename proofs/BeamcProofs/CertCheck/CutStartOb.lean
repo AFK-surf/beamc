@@ -278,7 +278,7 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
   obtain ⟨-, Es, Ew, ρ, φ, -, -, henv, htyped, hlit, hnames, -, -⟩ :=
     hstart ar0 w0 w1 ar3 st env rd lits hsr (startFacts w1 ar3 st env rd lits hsr)
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
-  obtain ⟨kenv, krd, knp⟩ := WalkRun.keep hw
+  obtain ⟨kenv, krd, knp, -⟩ := WalkRun.keep hw
   have henvr := CutWalk.StartRun.env_eq hsr
   have hnone : ∀ i ∈ env.val, i = ssa_sym.sym.NONE := resize_none henvr
   refine ⟨Es, ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_, htyped, hlit, hnames, hreach, hsafe⟩
