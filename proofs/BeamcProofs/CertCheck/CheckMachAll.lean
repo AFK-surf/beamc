@@ -277,7 +277,7 @@ theorem acc_of_checkMach (gcG : GcGrows) {X : BeamcProofs.CertCheck.CutWalk.CutC
     (hP : X.arP = ar) (hb : certcheck_mach.path_check.bif_keys X.f X.abi = ok bv)
     (hfa : certcheck_mach.arena_facts_ok ar' = ok true)
     (typed : BeamcProofs.SsaSym.TypedOps X.f (BeamcProofs.SsaSym.Ext.absArena ar'))
-    (lin : BeamcProofs.RouteB.Cut.Wexpand.LitsIn X.linked ar')
+    (lin : BeamcProofs.RouteB.Cut.Word.LitsIn X.linked ar')
     (hreg : BeamcProofs.CertCheck.RegsIn.LeavesIn
       (fun r => ∃ q ∈ (alloc.vec.Vec.deref X.abi.reg_roles).val, q.val = r) ar')
     (hbifs : X.bifs = alloc.vec.Vec.deref bv) (hseg : X.segs.val.length ≤ 2 ^ 32) :

@@ -193,7 +193,7 @@ theorem left_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     have epE : psE.epoch = y.2.1.epoch :=
       ((congrArg (fun x => x.2.1) held).trans hepS).trans hep
     have alE : psT.alive = psE.alive :=
-      ((congrArg (fun x => x.1.2.2.2.2) held).trans (congrArg (fun x => x.2.2.2.2) hlog)).symm
+      ((congrArg (fun x => x.1.2.2.2.2.1) held).trans (congrArg (fun x => x.2.2.2.2.1) hlog)).symm
     obtain ⟨w', hp, hrep⟩ := hrv ⟨psE.epoch, alv, congrArg UScalar.val epE,
       (BeamcProofs.RouteB.Cut.Word.alive_at_congr alE _).trans halv, hm⟩
     refine ⟨v, gone, safe, ?_, fun q hq => ?_⟩
