@@ -585,7 +585,7 @@ theorem path_last (F : FnFacts P g) (T : TableOf P g) (tr : P.TraceOk) (segs : S
       (hs : ci.val < (P.X g).segs.val.length) (hpx : pi.val < (P.X g).cert.cut.paths.val.length) (n ch : Nat)
       (a : SymStep) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms),
       InvPath (P.X g) c π i pi ci ar0 w0 t ∧
-      p = cpathOf (P.X g).cert.cut (P.X g).segs.val[ci.val] ((P.X g).cert.cut.paths.val[pi.val]) ci.val t ∧
+      p = cpathOf (P.X g).f (P.X g).cert.cut (P.X g).segs.val[ci.val] ((P.X g).cert.cut.paths.val[pi.val]) ci.val t ∧
       i + 1 = t.length ∧ t[i]? = some (n, ch) ∧
       (P.X g).segs.val[ci.val].steps.val[n]? = some a ∧ a.kind = .End ∧ (P.W g).C ci n = some cl ∧
       kindOfStep (P.X g).segs.val[ci.val] n = P.kind g p i := by
@@ -651,7 +651,7 @@ theorem plain_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.
       (a : SymStep)
       (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (l' : U32) (q : Nat),
       InvPath (P.X g) c π i pi ci ar0 w0 t ∧
-      p = cpathOf (P.X g).cert.cut (P.X g).segs.val[ci.val] ((P.X g).cert.cut.paths.val[pi.val]) ci.val t ∧
+      p = cpathOf (P.X g).f (P.X g).cert.cut (P.X g).segs.val[ci.val] ((P.X g).cert.cut.paths.val[pi.val]) ci.val t ∧
       i + 1 = t.length ∧ t[i]? = some (n, ch) ∧
       (P.X g).segs.val[ci.val].steps.val[n]? = some a ∧ a.kind = .End ∧ (P.W g).C ci n = some cl ∧
       EdgeTo (P.W g) cl l' q ∧ R.T.st k'.1 = movePc (R.T.st k.1) q := by

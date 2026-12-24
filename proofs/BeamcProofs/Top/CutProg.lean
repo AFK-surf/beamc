@@ -19,7 +19,7 @@ producer's. `progStat_of` proves `ProgStat` of it, from:
   facts and its signature.
 
 Named premises, by owner: `LinkedX86` (the linked program is the selected one, `Top/MachEvInst.lean` `InstanceOf`);
-`FnOwes`, per function: `typed` (SRC-TYPED), `ver` / `fits` (the optimizer's checks), `link` / `lits` / `stat` (the
+`FnOwes`, per function: `ver` / `fits` (the optimizer's checks), `link` / `lits` / `stat` (the
 linked program's facts, and in `stat` rule 9's soundness, `SrcStatics.just`: DECIDE-SOUND), `sendT` (SEND-TYPE);
 `exports` (EXPORTS-NOT-BUILTIN);
 `hp` (the program is the lowered `ssa`), `ids`
@@ -77,7 +77,7 @@ noncomputable def traceOf (X : CutCtx World) (p : CPath) : List (Nat × Nat) :=
 theorem traceOf_spec {X : CutCtx World} {p : CPath} (hp : p ∈ pathsOf X) : IsTrace X p (traceOf X p) := by
   have h : ∃ tr, IsTrace X p tr := by
     obtain ⟨x, ci, hx, hs, tr, -, hrun, rfl⟩ := (pathsOf_spec X p).mp hp
-    have e : segOf X (CutPathsOf.cpathOf X.cert.cut X.segs.val[ci] (X.cert.cut.paths.val[x]) ci tr) =
+    have e : segOf X (CutPathsOf.cpathOf X.f X.cert.cut X.segs.val[ci] (X.cert.cut.paths.val[x]) ci tr) =
         X.segs.val[ci] := by
       show (X.segs.val[ci]?).getD _ = _
       rw [List.getElem?_eq_getElem hs]
@@ -329,7 +329,6 @@ theorem lp_of {sigs : Slice (U32 × U32)} {g : Nat} {d : CutFnData}
 /-- **What the composition still asks of each accepted function**, by row (see the file's header). -/
 structure FnOwes (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) (g : Nat) (d : CutFnData) : Prop where
-  typed : d.TypedRun
   ver : BeamcProofs.Opt.Preserve.VerifiedFacts d.lf.ssa
   fits : BeamcProofs.Opt.FullPassSound.Gvn.instructionCount d.lf.ssa.blocks.val < 2 ^ 32
   link : (cutCtxOf E p t g d).LinkOk
@@ -462,7 +461,7 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
   have hoff : ∀ i, i < 16 → abiReal.ctxOff (.xReg i) = BeamcProofs.CertCheck.CutArgLoc.ctxOffXRegs + 8 * i :=
     fun i _ => rfl
   exact {
-    facts := fun g hg => CutNoTrap.fnFacts_of (A.acc g hg) (owes g hg).typed E p t rfl rfl rfl (A.calls g hg)
+    facts := fun g hg => CutNoTrap.fnFacts_of (A.acc g hg) E p t rfl rfl rfl (A.calls g hg)
       (code g hg) (owes g hg).link (owes g hg).lits (owes g hg).stat
     fn := fun g hg => fnStat_of (A.acc g hg) E p t L.arch wf ids (row_of A hp hg) ha rfl rfl
       (fun q s hs => by
@@ -472,7 +471,7 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
         rw [hs']
         rfl)
       (A.calls g hg) (A.arF g hg) (A.dom g hg) (code g hg) (lab g hg).1 (lab g hg).2 (owes g hg).link
-      (owes g hg).lits (owes g hg).stat (owes g hg).sendT
+      (owes g hg).lits (owes g hg).stat (owes g hg).sendT (owes g hg).ver.blocks
       (callees_of len cnt L A hp ids wf owes exports g)
       (fun f np nr rs h1 h2 => tie f np nr rs (by rw [← A.sigs g hg]; exact h1) h2)
     shared := wprog_shared

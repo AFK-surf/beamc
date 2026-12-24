@@ -89,6 +89,7 @@ omit hW cl in
 non-value) or what hands the non-value on; `hj0`: no lone `Jcc`. -/
 theorem bif_lands (nres : c ≠ .thunk .applyMfaPacked) (hj0 : ∀ l, ops[(R.T.st i).m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ a imm, ops[(R.T.st i).m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue)
+    (remote : ¬ LocalCheck P (R.T.st i).func (R.T.st i).m.pc)
     (hsem : (P.tbl.row c).sem = .bifDirect) (hz : mabi.excClassOf 0 = none)
     (hraised : ∀ (modAtom funAtom arity : Nat) (vals : List FullVal) (outcome : BifOutcome) (w₁ : World),
       P.prog.bifOfKey (P.arch.arg (R.T.st i).m 1).toNat = some (modAtom, funAtom, arity) →
@@ -103,7 +104,7 @@ theorem bif_lands (nres : c ≠ .thunk .applyMfaPacked) (hj0 : ∀ l, ops[(R.T.s
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hc (R.T.step i hin)
   obtain ⟨e, trs, he, hs, hnv, hu⟩ := unwW_entry_bif hops hpc h0 hj0 hc0 hpend hfr hsem hres hk hz hrow hraised
   exact ⟨by rw [preOf_of hs]; exact he.symm,
-    contract_unwind hP hL hu (unwPos_bif hP hA hRB hE ⟨c, hc, nres, hsem, hnv⟩ hL hu)⟩
+    contract_unwind hP hL hu (unwPos_bif hP hA hRB hE ⟨c, hc, nres, hsem, hnv, remote⟩ hL hu)⟩
 
 variable (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf (P.W g).p0.label_pos)
     (below : ∀ g ops, P.prog.funcs[g]? = some ops → LabelsBelow (P.W g).mf)

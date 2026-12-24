@@ -180,6 +180,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (no2 : ar2.overflow = false)
     {Es : Env} {pw : Rets} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
+    {npin : Nat → Option (BitVec 64)}
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (envT : EnvTyped X.f Es) (hlit : Es.literal = X.link.literal)
     (hnames : X.SrcNames Es)
@@ -205,17 +206,17 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     -- the call's return
     (gone : ∃ v, SrcGone X σ' v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
       ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] → rv r v) :
-    SrcLeft X c σ' pi ci arS0 psS0 wS0 ps' vn pw st2.epoch.val rv := by
+    SrcLeft X c σ' pi ci arS0 psS0 wS0 ps' (excVn psT ps' npin vn) pw st2.epoch.val rv := by
   have hsb : X.f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
-  have syZ : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 :=
-    srcSync_row (hpc := hpc) (hpx := hpx) h1 h2
+  have syZ : SrcRows X pi (cutBlock X c) arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 :=
+    srcRows_row (hpc := hpc) (hpx := hpx) h1 h2
   have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
     intro he
     have := h2.blk
     rw [he] at this; simp at this
   obtain ⟨-, hep, ⟨-, pre2⟩, hnb0, -, -⟩ :=
     barrier_epochs R gcG ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs hpc hsg hi hte
-  obtain ⟨okZ, preZ, logZ, curZ, -⟩ := src_sync_facts_of hA hs syZ hnb0 (fun _ he => absurd he hne)
+  obtain ⟨okZ, preZ, logZ, curZ, -⟩ := src_sync_facts_of hA hs (.inl syZ) hnb0 (fun _ he => absurd he hne)
   obtain ⟨hlen', res, hbar, hbar', -⟩ := tgt_bar_pend R gcG ht hs hpc hsg sf ct hi hte no2 pre2
   -- the pair
   obtain ⟨ara, imm', rs', r, hpb, hr, hts, -⟩ := src_term_bif hst hsb hbif
@@ -259,6 +260,21 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     rename_i rs
     obtain ⟨a, ha, hav⟩ := List.map_eq_singleton_iff.mp hts
     exact ⟨rs, rfl, by rw [ha, UScalar.eq_of_val_eq hav]⟩
+  -- the answer has no SSA value, so no paired result is among the barrier's: the value map stays
+  have evn : excVn psT ps' npin vn = vn := by
+    refine excVn_eq fun x hp hres _ => ?_
+    exfalso
+    obtain ⟨bar, hb, u, hu, rfl⟩ := id hres
+    rw [hbar'] at hb
+    obtain rfl := Option.some.inj hb
+    simp only at hu
+    rw [hr] at hu
+    obtain rfl := List.mem_singleton.mp hu
+    obtain ⟨k, hk1⟩ := fresh _ u hbar' hr
+    obtain ⟨_, ⟨v2, hv2, -⟩, -⟩ := pend u.val hp
+    rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hv2] at hk1
+    simp at hk1
+  rw [evn]
   refine ⟨hpx, bu, sb, z.1, arE, z.2.1, ps1, arm, z.2.2.1, w', rs, r, Es, v, hsb, ?_, hst, hrs, by omega, ?_,
     by omega, finE, preZ.trans n01, lg.trans logZ, typed1, fresh _ r hbar' hr, fun _ =>
       hrv _ r hbar' hr, hgone, envT, hlit, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, safe, hnames,

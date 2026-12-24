@@ -111,7 +111,19 @@ theorem src_sync_facts_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
     exact src_walk_nv hwalk he
   obtain ⟨hbar, -⟩ := hall nb
   have finE := fin_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
-  obtain ⟨_, _, ⟨he, -, -, -, rfl⟩ | ⟨arB, psB, wB, out, bi, chB, hbk, hpos⟩⟩ := sy
+  obtain ⟨_, _, ⟨he, -, -, -, rfl⟩ | ⟨arB, psB, wB, out, bi, chB, hbk, hpos⟩⟩ | ov := sy
+  rotate_right
+  · obtain ⟨_, _, -, -, hr, har, hps, -⟩ := src_over_end ov hwalk nb
+    obtain ⟨biE, gE, chE, -⟩ := src_walk_trace hwalk nb hr.ne
+    have hsyn : Sync2 psS0' psE := walk_cursors chE nb
+    have g : Fr arS0' arE := walk_fr (rowFr _ _) (termFr _ _) chE nb
+    rw [har, hps]
+    exact ⟨finE, BeamcProofs.SsaSym.Ext.ext_prefix (g.2 finE.1 (by have := finE.2.1; omega)), hsyn.log,
+      hsyn.2 h0, by
+        cases hov : arS0'.overflow
+        · rfl
+        · have := g.1 hov
+          rw [finE.1] at this; cases this⟩
   · exfalso
     have hp := src_walk_empty_ps hwalk he
     subst hp
@@ -200,7 +212,10 @@ theorem typed_of_accepted {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
     exact src_walk_nv hwalk he
   have hE := end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
   suffices frE : Fr arS arE from (PathGrows.endFacts_down frE hE).2.2.1
-  obtain ⟨_, _, ⟨he, -, -, rfl, rfl⟩ | ⟨arB, psB, wB, out, bi, chB, hbk, hpos⟩⟩ := sy
+  obtain ⟨_, _, ⟨he, -, -, rfl, rfl⟩ | ⟨arB, psB, wB, out, bi, chB, hbk, hpos⟩⟩ | ov := sy
+  rotate_right
+  · obtain ⟨_, _, -, -, -, har, -⟩ := src_over_end ov hwalk nb
+    exact har ▸ Fr.refl arS
   · exact src_walk_empty_fr hwalk he
   · have hne : X.cert.cut.paths.val[pi.val].f_blocks.val ≠ [] := by
       intro he

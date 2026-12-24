@@ -66,8 +66,13 @@ def InstrSound (runtime : Runtime World) (p : Program) (s : State World)
       | some true, _ => s.raise (denoteFailExc ar E r.fails)
       | _, _ => .stuck
   | .effect, defs =>
-    ∃ args, effectArgs row = some (args, defs.map fun d => slot entry d.1) ∧
-      args.mapM (Operand.read s.frame.regs) = denoteAll ar E syms
+    -- An effect with an exception edge (U1, `CallBif` with `exc`) says nothing here: its row
+    -- is the rule 8 barrier-row lemma's, with the call's outcome from rule 6.
+    match r.exit with
+    | none =>
+      ∃ args, effectArgs row = some (args, defs.map fun d => slot entry d.1) ∧
+        args.mapM (Operand.read s.frame.regs) = denoteAll ar E syms
+    | some _ => True
   | .marker, _ =>
     ∃ tr process, ∀ s' : State World, s'.process = s.process →
       exec runtime p s' row = .next tr { s'.advance with process }

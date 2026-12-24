@@ -132,7 +132,7 @@ def SrcStart (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
 /-- **The src walk of path `pi` at a row boundary**: after `src_walk`'s start `(arS0, psS0, wS0)`
 (the run's, from `path`), blocks `0 … bi-1` and rows `0 … k-1` of block `bi`, in state
 `(arS, psS)`. -/
-def SrcSync (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena)
+def SrcRows (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64) (b k : Nat)
     (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length),
@@ -154,6 +154,30 @@ def SrcSync (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt
         Relation.ReflTransGen
           (ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr (alloc.vec.Vec.len sb.instrs)))
           (arB, psB, wB, 0#usize, none) (arS, psS, wS, kk, none) ∧ kk.val = k)
+
+/-- **The src walk of path `pi` is over, by a raise** (U1): its last block was left at a `CallBif` along the exception
+edge (`RaiseEnd`), which takes no argument. The source is in the edge's block `t` already, at row 0, and the target path
+still has its branch on the call's answer, and what follows, to run to its end cut. -/
+def SrcOver (X : CutCtx World) (pi : Std.Usize) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64) (b k : Nat)
+    (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P) : Prop :=
+  ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+    (w : Std.U64) (t : Std.U32) (a : alloc.vec.Vec Std.U32) (bi : Std.Usize) (going : Bool),
+    Relation.ReflTransGen
+      (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]))
+      (arS0, psS0, wS0, certcheck_mach.path_check.SrcOut.Bad certcheck.CC_END, 0#usize, true)
+      (arS, psS, w, certcheck_mach.path_check.SrcOut.Edge t a, bi, going) ∧
+    walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]
+      (arS, psS, w, certcheck_mach.path_check.SrcOut.Edge t a, bi, going) =
+      ok (done (certcheck_mach.path_check.SrcOut.Edge t a, arS, psS, w)) ∧
+    a.val = [] ∧ RaiseEnd X.f X.cert.cut.paths.val[pi.val] ∧ b = t.val ∧ k = 0
+
+/-- **Where the src walk of path `pi` is**: at a row boundary of the path (`SrcRows`), or past its last block, which a
+raise left (`SrcOver`). -/
+def SrcSync (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64) (b k : Nat)
+    (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P) : Prop :=
+  SrcRows X pi b0 arS0 psS0 wS0 b k arS psS ∨ SrcOver X pi arS0 psS0 wS0 b k arS psS
 
 /-- `ValLink` over a value-node meaning `vn` (the valuation's `valNode`, P1 / LV 12-19). -/
 def ValLinkV (arT arS : BeamcCore.Opt.ssa_sym.sym.Arena)
@@ -350,7 +374,7 @@ def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
     (arZ arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psZ psS : certcheck_mach.path_check.P) (arm : Std.U32)
     (w w' : Std.U64) (rs : alloc.vec.Vec Std.U32) (r : Std.U32) (Es : Env) (v : FullVal),
     X.f.blocks.val[bu.val]? = some sb ∧
-    (SrcSync X pi (cutBlock X c) arS0 psS0 wS0 bu.val sb.instrs.val.length arZ psZ ∧
+    (SrcRows X pi (cutBlock X c) arS0 psS0 wS0 bu.val sb.instrs.val.length arZ psZ ∧
       (∃ m fn args, sb.term = .TailCallBif m fn args) ∧
       ∀ hpc : pi.val < X.cert.cut.paths.val.length, X.cert.cut.paths.val[pi.val].f_blocks.val ≠ []) ∧
     certcheck_mach.path_check.src_term arZ X.f X.cert.paths.val[pi.val] psZ bu arm w =
@@ -393,6 +417,34 @@ abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usi
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs) ∨
     SrcLeft X c σs pi ci arS0 psS0 wS0 psT vn pw ep rv
+
+/-- **The path claims the other outcome of the call it passed last** (U1, SRC-OFF): the source row of the epoch's
+barrier has an exception edge, and the path's arm there is not the call's outcome. The checker takes such a path only
+with a literal of the epoch the barrier opened that says so (`checks_last_call`): the finished record still has it to
+come (`A`: no literal of the epoch before it), it compares the result node `r` with `THE_NON_VALUE`, and its polarity
+is false of the word the call returned, which `r` is pinned to. So this path is not the one the machine takes: the
+branch that pushes the literal goes the other way, and no barrier, collection or end comes before that branch
+(`SrcOff.srcPart_of_stop`, `srcPart_of_branch`). The nodes are read in `arF`, the arena the source walk has when it
+takes the decision. -/
+def SrcOff (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
+    (psT : certcheck_mach.path_check.P) (ep : Nat) (npin : Nat → Option (BitVec 64)) : Prop :=
+  ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
+    ∃ (A B : List (Std.U32 × Std.U32 × Bool × Std.U32)) (stp c r nv e : Std.U32) (i : Std.U8) (tk : Bool)
+      (w : BitVec 64) (arF : BeamcCore.Opt.ssa_sym.sym.Arena),
+      psS0.lit_at.val = psT.lit_at.val ++ (A ++ (stp, c, tk, e) :: B) ∧ (∀ x ∈ A, x.2.2.2.val ≠ ep) ∧
+      e.val = ep ∧ arS0.nodes.val <+: arF.nodes.val ∧ arF.nodes.val[c.val]? = some (.SetCC i r nv) ∧
+      ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq = ok i ∧
+      arF.nodes.val[nv.val]? = some (.Imm abi.TERM_THE_NON_VALUE) ∧ npin r.val = some w ∧
+      tk ≠ decide (w = BeamcProofs.Sim.MachEv.theNonValue)
+
+/-- `SrcOff` for pins that keep the old ones. -/
+theorem SrcOff.mono_pin {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {psT : certcheck_mach.path_check.P} {ep : Nat} {npin npin' : Nat → Option (BitVec 64)}
+    (h : SrcOff X pi ci ar0 w0 psT ep npin) (le : ∀ x w, npin x = some w → npin' x = some w) :
+    SrcOff X pi ci ar0 w0 psT ep npin' := by
+  intro arS0 psS0 wS0 hs
+  obtain ⟨A, B, stp, c, r, nv, e, i, tk, w, arF, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h arS0 psS0 wS0 hs
+  exact ⟨A, B, stp, c, r, nv, e, i, tk, w, arF, h1, h2, h3, h4, h5, h6, h7, le _ _ h8, h9⟩
 
 /-- `SrcPart` for a weaker reading of the left result's word. -/
 theorem SrcPart.mono_rv {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : Std.Usize}
@@ -483,8 +535,9 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin ∧
     (BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) ∧
       BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch) ∧
-    SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) y.2.1.epoch.val
-      (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) ∧
+    (SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) y.2.1.epoch.val
+        (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) ∨
+      SrcOff X pi ci ar0 w0 psT y.2.1.epoch.val npin) ∧
     TgtPc X W pin ci σt y
 
 /-- The antecedents of `Inv` for path `pi` at index `i`. -/

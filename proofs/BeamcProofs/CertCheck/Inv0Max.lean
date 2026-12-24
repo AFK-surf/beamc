@@ -113,11 +113,11 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
   have hX := xmaxW_isMax (World := World) runtime arch prog tbl
   obtain ⟨ar0, hA⟩ := Inv0Witness.accepted hX (pi := 0#usize) (.inl rfl)
   obtain ⟨tr, hT, hlen⟩ := Inv0Witness.pathTrace hX (pi := 0#usize) (.inl rfl)
-  obtain ⟨y, psT, lits, ht, hy⟩ := Inv0Witness.tgtAt0 hA
+  obtain ⟨y, psT, lits, ht, -⟩ := Inv0Witness.tgtAt0 hA
   refine ⟨ar0, tr, y, psT, lits, hA, hT, hlen, ht, fun fa vu => ?_⟩
   obtain ⟨Zn, vn, npin, hc, -, -, -, -, hsrc, -⟩ :=
-    inv0_max runtime arch prog tbl process σt init hyh hra (fun _ => 0) R gcG lift sd tpc sr pwT 0#usize 0#usize ar0 0#u64
-      tr (by simp) hA hT hlen (fun j hj => absurd hj (Nat.not_lt_zero _)) y psT lits ht fa vu hy
+    inv0_body (boot_maxW runtime arch prog tbl process σt init hyh hra) R gcG (Inv0Witness.srcStartBlock hX) sd lift tpc
+      sr pwT 0#usize 0#usize ar0 0#u64 (by simp) hA y psT lits ht fa vu
   obtain ⟨arS0, psS0, wS0, hs⟩ := srcStart_of hA (xmaxW_heap runtime arch prog tbl)
   rcases hsrc arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, hsync, -, -, -, henv, hty, -, -, hlink, -⟩ |
     ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpos, -⟩
