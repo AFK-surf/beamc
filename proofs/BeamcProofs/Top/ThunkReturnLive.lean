@@ -1012,8 +1012,8 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
       · change ms1.proc.pendingExit = _
         cases ms1.proc.pendingExit <;> rfl
     · intro hs
-      obtain ⟨hs1, hs2, hs3, hs4⟩ := hs
-      refine ⟨?_, ?_, ?_, ?_⟩
+      obtain ⟨hs1, hs2, hs3, hs4, hs5⟩ := hs
+      refine ⟨?_, ?_, ?_, ?_, by rw [cwH]; exact hs5⟩
       rotate_right
       · change _ ≤ (s'.m.regs 13).toNat
         rw [heap13]; exact hs4
@@ -1202,7 +1202,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
   -- `heap_limit` (`HeapRoom`), so apart from the stack, `ctx`, the old generation and the binaries
   obtain ⟨H, hH⟩ : ∃ H, ms1.m.regs 13 = H := ⟨_, rfl⟩
   have t13 : t.r 13 = H := (treg 13 (by decide) (by decide)).trans hH
-  have hYH : ms1.proc.youngLo.toNat ≤ H.toNat := by rw [← hH]; exact sep.2.2.2
+  have hYH : ms1.proc.youngLo.toNat ≤ H.toNat := by rw [← hH]; exact sep.2.2.2.1
   have hHL : H.toNat + 64 ≤ (ctxWord abiReal ms1 .heapLimit).toNat := by
     have r2 := room.2
     rw [treg 15 (by decide) (by decide), hctx', ctxKeep .heapLimit trivial, t13] at r2
@@ -1544,8 +1544,8 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       · change ms1.proc.pendingExit = _
         cases ms1.proc.pendingExit <;> rfl
     · intro hs
-      obtain ⟨hs1, hs2, hs3, hs4⟩ := hs
-      refine ⟨?_, ?_, ?_, ?_⟩
+      obtain ⟨hs1, hs2, hs3, hs4, hs5⟩ := hs
+      refine ⟨?_, ?_, ?_, ?_, by rw [cwH]; exact hs5⟩
       rotate_right
       · change ms1.proc.youngLo.toNat ≤ (s'.m.regs 13).toNat
         rw [heap13]; omega

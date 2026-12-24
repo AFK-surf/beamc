@@ -413,7 +413,7 @@ theorem bootEnteredL (lam : LamTable) {World : Type} (args : List FullVal) (ws :
       offSep := fun a h => ?_
       binsMem := fun _ _ h => by simp [bootProc] at h
       binsSep := fun _ _ h => by simp [bootProc] at h }
-  · refine ⟨?_, Or.inl ?_, fun f real => ?_, ?_⟩
+  · refine ⟨?_, Or.inl ?_, fun f real => ?_, ?_, by rw [heapLimit, top]; unfold youngBase; omega⟩
     rotate_right
     · show (BitVec.ofNat 64 youngBase).toNat ≤ (heapTop hs).toNat
       rw [yb, top]; omega

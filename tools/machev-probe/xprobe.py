@@ -335,6 +335,7 @@ class Entry(gdb.Breakpoint):
                 "limitHi": sl <= sp,
                 "limitLo_region": lo is not None and lo + STACK_GUARD_MODEL + 16 <= sl,
                 "noWrap": hl + 8 * 2 ** 24 < 2 ** 64,
+                "sep_limit_room": hl + 2 ** 31 <= 2 ** 64,
                 "sep_heap_vs_stack": lo is not None and (hl <= lo or htop >= hi),
                 "sep_heap_vs_ctx": hl <= ctx or htop >= ctx + CTX_SIZE,
                 "args_le_max": None if ar is None else ar <= MAX_ENTRY_ARGS,
