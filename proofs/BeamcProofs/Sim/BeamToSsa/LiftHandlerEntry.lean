@@ -168,7 +168,7 @@ theorem site_recorded {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMix
   have first : AnalysisWalk fin stop (st0, label) (st0, start.2) :=
     .step (.refl _) labelLt readLabel (LiftHandlerStack.apply_stack_default fieldsLabel) termLabel startI
   have walked := walk_to_analysis (sameHandlers.trans (by rfl)) first walk
-    (fun stj j walkJ high => (blockDone stj j walkJ high).1)
+    (fun stj j walkJ high => (blockDone stj j walkJ high).1.imp fun _ => .imp fun _ held => ⟨held.1, held.2.1⟩)
     (fun j e' lo hi read' => by
       obtain ⟨ins, atIndex, term⟩ := dispatched j lo hi
       exact continues j e' ins (by change start.2.val ≤ j.val at lo; omega) hi read' atIndex term)
@@ -236,7 +236,7 @@ theorem entry_stack_of_push {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.L
       lifted.start.entry_state.val[target.val]? = some (some st') := by
   have recordedEdges := site_recorded lifted emission open' analysed sameHandlers sameEntries sameStarts
     recorded finStart finStop labelPlain continues inside
-  obtain ⟨e, st', read, apply⟩ := recordedEdges.1
+  obtain ⟨e, st', read, apply, _⟩ := recordedEdges.1
   obtain ⟨y, isCatch, pushed⟩ := sitePush e read
   have target' := (recordedEdges.2 e st' read apply).2 y handler isCatch target pushed named
   unfold Recorded at target'
@@ -288,7 +288,7 @@ theorem entry_stack_of_fallthrough {core : ssa.SsaProgram} [BeamcProofs.Sim.Beam
   have first : AnalysisWalk fin stop (st0, label) (st0, start.2) :=
     .step (.refl _) labelLt readLabel (LiftHandlerStack.apply_stack_default fieldsLabel) termLabel startI
   have walked := walk_to_analysis (sameHandlers.trans (by rfl)) first walk
-    (fun stj j walkJ high => (blockDone stj j walkJ high).1)
+    (fun stj j walkJ high => (blockDone stj j walkJ high).1.imp fun _ => .imp fun _ held => ⟨held.1, held.2.1⟩)
     (fun j e' lo hi read' => by
       obtain ⟨ins, atIndex, term⟩ := dispatched j lo hi
       exact continues j e' ins (by change start.2.val ≤ j.val at lo; omega) hi read' atIndex term)
