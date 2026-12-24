@@ -50,8 +50,9 @@ theorem kept_silent {s t t' : State W} (k : Kept arch abi prog s t)
     (noReg : ∀ i r, FLoc.reg r ∉ rowAt prog s i)
     (slotsIn : ∀ i x b, i ≤ s.frames.length → x ∈ rowAt prog s i →
       lvlLoc arch prog s 0 i x = .slot b → InStack arch s b.toNat)
-    (slim : StackLim abi t t') : Kept arch abi prog s t' := by
-  obtain ⟨hfr, sf⟩ := k
+    (slim : StackLim abi t t') (lims : t'.stackTop = t.stackTop ∧ t'.stackLo = t.stackLo) :
+    Kept arch abi prog s t' := by
+  obtain ⟨hfr, sf, lm⟩ := k
   have hv : ∀ (b : Bool) (u : State W), heapView arch prog (frameView b u) = heapView arch prog u := by
     intro b u; cases b <;> rfl
   have hm : ∀ (b : Bool) (u : State W), (frameView b u).m = u.m := by
@@ -60,7 +61,8 @@ theorem kept_silent {s t t' : State W} (k : Kept arch abi prog s t)
     intro b u; cases b <;> rfl
   have hf : ∀ (b : Bool) (u : State W), (frameView b u).frames = u.frames := by
     intro b u; cases b <;> rfl
-  refine ⟨frames.trans hfr, ⟨?_, ?_, fun a ha h8 => ?_, fun i x v hi hx h => ?_, ?_, ?_⟩⟩
+  refine ⟨frames.trans hfr, ⟨?_, ?_, fun a ha h8 => ?_, fun i x v hi hx h => ?_, ?_, ?_⟩,
+    lims.1.trans lm.1, lims.2.trans lm.2⟩
   · rw [hm, ctx, ← hm (upOf arch s t)]; exact sf.ctx
   · rw [hp, proc, ← hp (upOf arch s t)]; exact sf.ctxAddr
   · have hlt : a < 2 ^ 64 := by have := s.stackTop.isLt; have := ha.2; omega

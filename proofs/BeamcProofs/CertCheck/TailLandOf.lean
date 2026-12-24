@@ -111,7 +111,7 @@ theorem tailLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
     · omega
   -- the machine is at the `FrameExit`
   obtain ⟨hpc, hd⟩ : (T.st k).m.pc = c.pos.val + 3 ∧ d = c.sp := by
-    rcases ha with ⟨-, h⟩ | ⟨-, ⟨-, h1, h2⟩ | ⟨h, -⟩⟩ | ⟨⟨-, ⟨_, _, hj⟩, -⟩, -⟩
+    rcases ha with ⟨-, h, -⟩ | ⟨-, ⟨-, h1, h2⟩ | ⟨h, -⟩⟩ | ⟨⟨-, ⟨_, _, hj⟩, -⟩, -⟩
     · have := h htr; omega
     · exact ⟨h1, h2⟩
     · omega

@@ -41,6 +41,8 @@ structure FollowedAt {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) 
   bounds : F.B = MacroBounds.B P τ.st
   /-- `arr k`: the empty steps at `k` of the path that arrives there (EMPTY-STEPS). -/
   cuts : ∃ arr : Nat → Nat, F.Cut = fun x => MacroBounds.Cut P τ.st x.1 ∧ x.2 = arr x.1
+  /-- UNW-BOUNDARY. -/
+  prop : F.U = MacroBounds.InProp P τ.st
 
 /-- **MACRO-FACTS of one followed run.** -/
 structure MacroFacts {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) : Prop where

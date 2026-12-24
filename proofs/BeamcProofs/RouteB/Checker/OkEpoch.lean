@@ -190,12 +190,10 @@ theorem lane_of_laneRepr {h : BeamcProofs.Sim.HeapView} {t : BeamcCore.Opt.ssa.V
   | RawHeapPtr => exact r.elim
 
 open Classical in
-/-- **The current epoch's clause, from the walk's coherent valuation** `(E, ρ)` of the tgt arena `a`,
-at the src arena `a'` that extends it. `link`: the value nodes' tgt meanings are their src denotations
-(`ValLinkV`); `lits`: the walk's literals, which include the epoch's (`now`, `at_`); `termL`: a value
-represented as a term has the term lane; `es` / `al`: the environment's side facts and the epoch's
-alive leaves (named premises until the walk's valuation carries them); `fv`: `Coh.fv`. -/
-theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEnv} {ρ : Nat → BitVec 64}
+/-- **The walk's coherent valuation `(E, ρ)` of the tgt arena `a`, at an arena `a'` that extends it**: the old nodes
+keep their words, and the environment, its view, epoch and memory kept, carries what the word rules ask of an epoch.
+The premises are `epochOk_of_coh`'s. -/
+theorem coh_extend {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEnv} {ρ : Nat → BitVec 64}
     {lits : certcheck_word.Lits} (pre : a.nodes.val <+: a'.nodes.val) (kids : KidsIn a)
     (kids' : KidsIn a') (wf' : ArenaWF a') (typed : BeamcProofs.SsaSym.TypedOps f (absArena a'))
     (envT : EnvTyped f V) (pv : PathVal (wArena a) E ρ) (hep : E.epoch = ep.val)
@@ -204,12 +202,15 @@ theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr E.view .Term w v → valLane v = .Term)
     (lt : LitsTrue ρ lits) (live : ∀ p ∈ lits.v.val, LiveSub E a p.1)
     (below : ∀ p ∈ lits.v.val, p.1.val < a.nodes.val.length)
-    (now : ∀ now, certcheck_mach.path_check.lits_at q ep = ok now → ∀ p ∈ now.v.val, p ∈ lits.v.val)
-    (at_ : ∀ step lit pol, certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep)) →
-      (lit, pol) ∈ lits.v.val)
     (es : EnvSide S V E) (al : AliveLive a q ep E)
     {φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState}
-    (fv : BeamcProofs.RouteB.Checker.MachInv.FlagsVal (wArena a) ρ φ) : EpochOk S f V a' q ep := by
+    (fv : BeamcProofs.RouteB.Checker.MachInv.FlagsVal (wArena a) ρ φ) :
+    ∃ (E' : WEnv) (ρ' : Nat → BitVec 64), PathVal (wArena a') E' ρ' ∧ E'.epoch = ep.val ∧ ValSem f V a' E' ∧
+      EnvSide S V E' ∧ AliveLive a' q ep E' ∧
+      (∀ p ∈ lits.v.val, LitTrue ρ' p.1.val p.2 ∧ LiveSub E' a' p.1 ∧ p.1.val < a'.nodes.val.length ∧
+        LitFlag (wArena a') ρ' p.1.val) ∧
+      (∀ x < a.nodes.val.length, ρ' x = ρ x) ∧ E'.view = E.view ∧ E'.memAt = E.memAt ∧
+      (∀ r w, E.csr r = some w → E'.csr r = some w) ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx := by
   have hn : (wArena a).length = a.nodes.val.length := by simp [wArena]
   have bdw : (wArena a').length ≤ 4294967295 := by simpa [wArena] using wf'.2
   have pv' := PathVal.extend (wArena_pre pre) bdw kids' pv
@@ -242,7 +243,8 @@ theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
     unfold LitTrue; rw [hold _ (below p hp)]; exact lt p hp
   refine ⟨E', _, pvE, rfl, ⟨fun i t v hv => ?_, typed,
     BeamcProofs.SsaSym.denoteTyped_of_envTyped envT typed wf'.1⟩, ?_,
-    al.grow len (fun _ h hi => ⟨h, hi⟩), fun nw hn => ?_, fun st l p e2 => ?_⟩
+    al.grow len (fun _ h hi => ⟨h, hi⟩), one, hold, rfl, rfl,
+    fun _ _ h => congrArg some (getD_of_some h), rfl, rfl⟩
   · have hv' : (if (extEnv E a.nodes.val.length).live i ∧ ((wArena a')[i]?.any isValueNode) = true then
         (extEnv E a.nodes.val.length).valNode i else none) = some (t, v) := hv
     split at hv'
@@ -265,12 +267,66 @@ theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
   · -- the view, the epoch asked for (`hep`), its memory; every known literal word kept
     refine EnvSide.keep es rfl ?_ rfl (fun n w h => congrArg some (getD_of_some h))
     exact hep.symm
-  · exact ⟨fun p hp => (one p (now nw hn p hp)).1, fun p hp => (one p (now nw hn p hp)).2.1,
-      fun p hp => (one p (now nw hn p hp)).2.2.1,
-      fun p hp => (one p (now nw hn p hp)).2.2.2⟩
-  · exact one (l, p) (at_ st l p e2)
+
+/-- **The current epoch's clause, from the walk's coherent valuation** `(E, ρ)` of the tgt arena `a`,
+at the src arena `a'` that extends it. `link`: the value nodes' tgt meanings are their src denotations
+(`ValLinkV`); `lits`: the walk's literals, which include the epoch's (`now`, `at_`); `termL`: a value
+represented as a term has the term lane; `es` / `al`: the environment's side facts and the epoch's
+alive leaves (named premises until the walk's valuation carries them); `fv`: `Coh.fv`. -/
+theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEnv} {ρ : Nat → BitVec 64}
+    {lits : certcheck_word.Lits} (pre : a.nodes.val <+: a'.nodes.val) (kids : KidsIn a)
+    (kids' : KidsIn a') (wf' : ArenaWF a') (typed : BeamcProofs.SsaSym.TypedOps f (absArena a'))
+    (envT : EnvTyped f V) (pv : PathVal (wArena a) E ρ) (hep : E.epoch = ep.val)
+    (link : ∀ i t v, i < a.nodes.val.length → E.valNode i = some (t, v) →
+      denote (absArena a') V i = some v)
+    (termL : ∀ w v, BeamcProofs.Sim.LaneRepr E.view .Term w v → valLane v = .Term)
+    (lt : LitsTrue ρ lits) (live : ∀ p ∈ lits.v.val, LiveSub E a p.1)
+    (below : ∀ p ∈ lits.v.val, p.1.val < a.nodes.val.length)
+    (now : ∀ now, certcheck_mach.path_check.lits_at q ep = ok now → ∀ p ∈ now.v.val, p ∈ lits.v.val)
+    (at_ : ∀ step lit pol, certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep)) →
+      (lit, pol) ∈ lits.v.val)
+    (es : EnvSide S V E) (al : AliveLive a q ep E)
+    {φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState}
+    (fv : BeamcProofs.RouteB.Checker.MachInv.FlagsVal (wArena a) ρ φ) : EpochOk S f V a' q ep := by
+  obtain ⟨E', ρ', pv', hep', vs, es', al', one, -⟩ :=
+    coh_extend pre kids kids' wf' typed envT pv hep link termL lt live below es al fv
+  exact ⟨E', ρ', pv', hep', vs, es', al', fun nw hn =>
+    ⟨fun p hp => (one p (now nw hn p hp)).1, fun p hp => (one p (now nw hn p hp)).2.1,
+      fun p hp => (one p (now nw hn p hp)).2.2.1, fun p hp => (one p (now nw hn p hp)).2.2.2⟩,
+    fun st l p e2 => one (l, p) (at_ st l p e2)⟩
 
 open Classical in
+/-- **`coh_extend` from the alive value nodes only**, as `epochOk_of_coh_val`. -/
+theorem coh_extend_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEnv} {ρ : Nat → BitVec 64}
+    {lits : certcheck_word.Lits} (pre : a.nodes.val <+: a'.nodes.val) (kids : KidsIn a)
+    (kids' : KidsIn a') (wf' : ArenaWF a') (typed : BeamcProofs.SsaSym.TypedOps f (absArena a'))
+    (envT : EnvTyped f V) (pv : PathVal (wArena a) E ρ) (hep : E.epoch = ep.val)
+    (link : ∀ i t v, i < a.nodes.val.length → E.valNode i = some (t, v) →
+      denote (absArena a') V i = some v)
+    (termL : ∀ w v, BeamcProofs.Sim.LaneRepr E.view .Term w v → valLane v = .Term)
+    (lt : LitsTrue ρ lits) (live : ∀ p ∈ lits.v.val, LiveSub E a p.1)
+    (below : ∀ p ∈ lits.v.val, p.1.val < a.nodes.val.length) (es : EnvSide S V E)
+    (al : ∀ alv, certcheck_mach.path_check.alive_at q ep = ok alv → ∀ u ∈ alv.val,
+      u.val < a.nodes.val.length ∧ (((wArena a)[u.val]?.any isValueNode) = true → E.live u.val))
+    {φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState}
+    (fv : BeamcProofs.RouteB.Checker.MachInv.FlagsVal (wArena a) ρ φ) :
+    ∃ (E' : WEnv) (ρ' : Nat → BitVec 64), PathVal (wArena a') E' ρ' ∧ E'.epoch = ep.val ∧ ValSem f V a' E' ∧
+      EnvSide S V E' ∧ AliveLive a' q ep E' ∧
+      (∀ p ∈ lits.v.val, LitTrue ρ' p.1.val p.2 ∧ LiveSub E' a' p.1 ∧ p.1.val < a'.nodes.val.length ∧
+        LitFlag (wArena a') ρ' p.1.val) ∧
+      (∀ x < a.nodes.val.length, ρ' x = ρ x) ∧ E'.view = E.view ∧ E'.memAt = E.memAt ∧
+      (∀ r w, E.csr r = some w → E'.csr r = some w) ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx := by
+  let E1 : WEnv := { E with
+    live := fun i => E.live i ∨ ¬ ((wArena a)[i]?.any isValueNode) = true }
+  have pv1 : PathVal (wArena a) E1 ρ :=
+    ⟨fun i hl hv => pv.value i (hl.resolve_right (fun h => h hv)) hv, pv.imm, pv.fresh, pv.spEntry,
+      pv.ctx, pv.csr, pv.callRet, pv.callExc, pv.literal, pv.xentry, pv.xret, pv.primDesc, pv.add,
+      pv.sub, pv.band, pv.bor, pv.bxor, pv.mul, pv.shift, pv.load, pv.setCC, pv.opaqueOp,
+      pv.loadNarrow⟩
+  exact coh_extend (E := E1) pre kids kids' wf' typed envT pv1 hep link termL lt
+    (fun p hp z hz hv => .inl (live p hp z hz hv)) below (es.keep rfl rfl rfl (fun _ _ h => h))
+    (fun alv e u hu => ⟨(Classical.em _).imp ((al alv e u hu).2) id, (al alv e u hu).1⟩) fv
+
 /-- **`epochOk_of_coh` from the alive value nodes only** (WORD-ALIVE): the walk's live set has value
 nodes only after a collection, while `alive_at` also names an unpaired result's `Fresh` leaf. `live`
 constrains nothing at a node that is not a value node (`PathVal.value`, `LiveSub`), so those are
@@ -292,16 +348,11 @@ theorem epochOk_of_coh_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E :
       u.val < a.nodes.val.length ∧ (((wArena a)[u.val]?.any isValueNode) = true → E.live u.val))
     {φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState}
     (fv : BeamcProofs.RouteB.Checker.MachInv.FlagsVal (wArena a) ρ φ) : EpochOk S f V a' q ep := by
-  let E1 : WEnv := { E with
-    live := fun i => E.live i ∨ ¬ ((wArena a)[i]?.any isValueNode) = true }
-  have pv1 : PathVal (wArena a) E1 ρ :=
-    ⟨fun i hl hv => pv.value i (hl.resolve_right (fun h => h hv)) hv, pv.imm, pv.fresh, pv.spEntry,
-      pv.ctx, pv.csr, pv.callRet, pv.callExc, pv.literal, pv.xentry, pv.xret, pv.primDesc, pv.add,
-      pv.sub, pv.band, pv.bor, pv.bxor, pv.mul, pv.shift, pv.load, pv.setCC, pv.opaqueOp,
-      pv.loadNarrow⟩
-  exact epochOk_of_coh (E := E1) pre kids kids' wf' typed envT pv1 hep link termL lt
-    (fun p hp z hz hv => .inl (live p hp z hz hv)) below now at_
-    (es.keep rfl rfl rfl (fun _ _ h => h))
-    (fun alv e u hu => ⟨(Classical.em _).imp ((al alv e u hu).2) id, (al alv e u hu).1⟩) fv
+  obtain ⟨E', ρ', pv', hep', vs, es', al', one, -⟩ :=
+    coh_extend_val pre kids kids' wf' typed envT pv hep link termL lt live below es al fv
+  exact ⟨E', ρ', pv', hep', vs, es', al', fun nw hn =>
+    ⟨fun p hp => (one p (now nw hn p hp)).1, fun p hp => (one p (now nw hn p hp)).2.1,
+      fun p hp => (one p (now nw hn p hp)).2.2.1, fun p hp => (one p (now nw hn p hp)).2.2.2⟩,
+    fun st l p e2 => one (l, p) (at_ st l p e2)⟩
 
 end BeamcProofs.RouteB.Cut.Word

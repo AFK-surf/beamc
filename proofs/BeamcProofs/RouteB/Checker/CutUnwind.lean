@@ -18,10 +18,12 @@ lengths a program uses are `WProg.ulens`.
 **The relation** (`unwW L j σs σt`): the source ends with the uncaught exit `e` (one step,
 `FullMachine.unwind` with no handler: `stepEnds`), after events `pre` the target has already
 emitted (`CutWhole.preOf`, what is owed: a raising runtime call's `evBif`); the target is at step `j` of an `L`-step
-propagation code of its function, running, `retReg` holding the non-value, the flags of the
+propagation code of its function, running, `retReg` holding the non-value or, before the code's `MovRI`, the word
+its check compares with (`0` after a packed resolver; RAISE-RESOLVER), the flags of the
 `CmpRI` when the step is the `Jcc`, no pending exit, a nonzero exception class and the exception
 words decoding to `e` up to its stack trace; and every frame below returns to a propagation code
-of the program (`PropSite`), the op after its call.
+of the program (`PropSite`), the op after its call, whose check the producer steps and whose `Jcc` it folds
+(`RetSite`; what the positions of the next code are read off, `UnwindPos.lean`).
 
 **`unwStep_of`** proves `CutWhole.UnwStepM` (on machine steps; `CutWhole.unwStep_of_M` takes it to the run) for `unwW` from the ops' machine steps: each op before
 the `Ret` keeps the relation, silently and at the same depth; the `Ret` lands in the caller's
@@ -49,10 +51,10 @@ variable {World : Type}
 the target goes to next. -/
 inductive PropOp (arch : MachEv.Arch) (prog : MachEv.Prog) (g : Nat) (ops : List mach.MachOp) :
     Nat → Nat → Prop where
-  /-- The folded check after a call: `CmpRI retReg, NV`. -/
+  /-- The folded check after a call: `CmpRI retReg, NV`; after a packed resolver, `CmpRI retReg, 0`. -/
   | cmp {pc a imm} : ops[pc]? = some (.CmpRI a imm) → a.val = arch.retReg →
-      imm.bv.signExtend 64 = MachEv.theNonValue → PropOp arch prog g ops pc (pc + 1)
-  /-- Its `Jcc Eq propagate`, taken (the returned word is the non-value). -/
+      (imm.bv.signExtend 64 = MachEv.theNonValue ∨ imm.bv.signExtend 64 = 0) → PropOp arch prog g ops pc (pc + 1)
+  /-- Its `Jcc Eq propagate`, taken (the returned word is the one checked). -/
   | jcc {pc l k} : ops[pc]? = some (.Jcc .Eq l) → LabelAt ops l k → (∀ k', LabelAt ops l k' → k' = k) →
       PropOp arch prog g ops pc k
   /-- A label in between. -/
@@ -76,14 +78,41 @@ def PropCode (arch : MachEv.Arch) (prog : MachEv.Prog) (g : Nat) (ops : List mac
   (∃ last, pcs.getLast? = some last ∧ ops[last]? = some .Ret) ∧
   -- the `Jcc` comes right after its `CmpRI`
   (∀ k (hk : k + 1 < pcs.length) l, ops[pcs[k + 1]]? = some (.Jcc .Eq l) →
-    ∃ (a : Std.U8) (imm : Std.I32), ops[pcs[k]]? = some (.CmpRI a imm))
+    ∃ (a : Std.U8) (imm : Std.I32), ops[pcs[k]]? = some (.CmpRI a imm)) ∧
+  -- a check comes first
+  (∀ k (hk : k + 1 < pcs.length) (a : Std.U8) (imm : Std.I32), ops[pcs[k + 1]]? ≠ some (.CmpRI a imm))
+
+/-- **The code still loads the non-value** at step `j` or later (`MovRI retReg, NV`). -/
+def Loads (ops : List mach.MachOp) (pcs : List Nat) (j : Nat) : Prop :=
+  ∃ m, ∃ (hm : m < pcs.length), j ≤ m ∧ ∃ d imm, ops[pcs[m]]? = some (.MovRI d imm)
+
+/-- Past an op that is not the load. -/
+theorem Loads.next {ops : List mach.MachOp} {pcs : List Nat} {j : Nat} (h : Loads ops pcs j) {p : Nat}
+    (hp : ∀ hj : j < pcs.length, pcs[j] = p) (hn : ∀ d imm, ops[p]? ≠ some (.MovRI d imm)) : Loads ops pcs (j + 1) := by
+  obtain ⟨m, hm, hle, d, imm, h⟩ := h
+  rcases Nat.lt_or_eq_of_le hle with h' | rfl
+  · exact ⟨m, hm, h', d, imm, h⟩
+  · rw [hp hm] at h
+    exact absurd h (hn d imm)
 
 /-- **A frame returns to a propagation code**: the op after its call starts an `L`-step code of
 the program (the folded check, `CmpRI retReg, NV` first). -/
 def PropSite (arch : MachEv.Arch) (prog : MachEv.Prog) (L : Nat) (fr : MachFrame) : Prop :=
   ∃ ops pcs, prog.funcs[fr.func]? = some ops ∧ PropCode arch prog fr.func ops pcs ∧
     pcs.length = L ∧ pcs[0]? = some fr.retOp ∧
-    ∃ a imm, ops[fr.retOp]? = some (.CmpRI a imm)
+    ∃ a imm, ops[fr.retOp]? = some (.CmpRI a imm) ∧ imm.bv.signExtend 64 = MachEv.theNonValue
+
+/-- **The producer has a step at op `pc` of function `g`**: some step of some segment of `g` was pushed by a call at that
+op, and the op is no `Label`. -/
+def StepAt (P : WProg World) (g pc : Nat) : Prop :=
+  g < P.nfun ∧ ∃ (ci : Std.Usize) (hs : ci.val < (P.X g).segs.val.length) (st : Nat) (c : _),
+    st < (P.X g).segs.val[ci.val].steps.val.length ∧
+    (P.W g).C ci st = some c ∧ c.pos.val = pc ∧ ∀ l, c.op ≠ .Label l
+
+/-- **The op after a call, as the producer reads it** (N2, beside `PropSite`): it has a step for the check's `CmpRI` at
+`a`, and goes over the `Jcc Eq` after it without one (the fold). -/
+def RetSite (P : WProg World) (g a : Nat) : Prop :=
+  0 < a ∧ StepAt P g a ∧ (∃ l, P.prog.opAt g (a + 1) = some (.Jcc .Eq l)) ∧ ¬ StepAt P g (a + 1)
 
 /-- **The unwinding relation** at step `j` of an `L`-step propagation code. -/
 def unwW (P : WProg World) (mabi : MachEv.Abi) (L j : Nat) (σs : State World)
@@ -96,14 +125,16 @@ def unwW (P : WProg World) (mabi : MachEv.Abi) (L j : Nat) (σs : State World)
     pcs.length = L ∧ P.prog.funcs[σt.func]? = some ops ∧ PropCode P.arch P.prog σt.func ops pcs ∧
     σt.m.pc = pcs[j] ∧ σt.outcome = .running ∧
     -- its registers and flags
-    σt.m.regs P.arch.retReg = MachEv.theNonValue ∧
+    ((σt.m.regs P.arch.retReg = MachEv.theNonValue ∨ Loads ops pcs j) ∧
+      ∀ (a : Std.U8) (imm : Std.I32), ops[pcs[j]]? = some (.CmpRI a imm) →
+        imm.bv.signExtend 64 = σt.m.regs P.arch.retReg) ∧
     (∀ l, ops[pcs[j]]? = some (.Jcc .Eq l) →
-      σt.m.flags = some (MachEv.theNonValue, MachEv.theNonValue)) ∧
+      σt.m.flags = some (σt.m.regs P.arch.retReg, σt.m.regs P.arch.retReg)) ∧
     -- the exception it carries
     σt.proc.pendingExit = none ∧ MachEv.ctxWord mabi σt .excClass ≠ 0 ∧
     (∃ e', MachEv.ExcOf P.arch mabi P.prog σt e' ∧ e'.cls = e.cls ∧ e'.reason = e.reason) ∧
     -- the frames below
-    ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr
+    ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp
 
 /-! ## The steps of the code -/
 
@@ -305,7 +336,7 @@ theorem preOf_of {P : WProg World} {σs : State World} {pre : Trace} {e : Except
   simp
 
 /-- **One op of the code keeps the relation**: the next state keeps the function, frames, outcome,
-process, memory and heap register, holds the non-value, is at the next op, and has the compare's
+process, memory and heap register, holds the non-value or has it still loaded, is at the next op, and has the compare's
 flags if that op is the `Jcc`. -/
 theorem unwW_next {P : WProg World} {mabi : MachEv.Abi} {L j : Nat} {σs : State World}
     {σt σt' : MachEv.State World} {e : Exception} {ops : List mach.MachOp} {pcs : List Nat}
@@ -316,16 +347,16 @@ theorem unwW_next {P : WProg World} {mabi : MachEv.Abi} {L j : Nat} {σs : State
     (hrun : σt.outcome = .running) (hpend : σt.proc.pendingExit = none)
     (hcls : MachEv.ctxWord mabi σt .excClass ≠ 0)
     (hexc : ∃ e', MachEv.ExcOf P.arch mabi P.prog σt e' ∧ e'.cls = e.cls ∧ e'.reason = e.reason)
-    (hfr : ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr)
+    (hfr : ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     (hfunc : σt'.func = σt.func) (hfrs : σt'.frames = σt.frames) (hout : σt'.outcome = σt.outcome)
     (hp : σt'.proc = σt.proc) (hm : σt'.m.mem = σt.m.mem)
     (hh : σt'.m.regs P.arch.heapReg = σt.m.regs P.arch.heapReg)
-    (hr : σt'.m.regs P.arch.retReg = MachEv.theNonValue) (hpc' : σt'.m.pc = pcs[j + 1])
+    (hr : σt'.m.regs P.arch.retReg = MachEv.theNonValue ∨ Loads ops pcs (j + 1)) (hpc' : σt'.m.pc = pcs[j + 1])
     (hfl : ∀ l, ops[pcs[j + 1]]? = some (.Jcc .Eq l) →
-      σt'.m.flags = some (MachEv.theNonValue, MachEv.theNonValue)) :
+      σt'.m.flags = some (σt'.m.regs P.arch.retReg, σt'.m.regs P.arch.retReg)) :
     unwW P mabi L (j + 1) σs σt' := by
   refine ⟨e, ops, pcs, hjl, hsrc, hlen, by rw [hfunc]; exact hops, by rw [hfunc]; exact hpc, hpc',
-    by rw [hout]; exact hrun, hr, hfl, by rw [hp]; exact hpend, by rw [ctxWord_congr hm hp]; exact hcls,
+    by rw [hout]; exact hrun, ⟨hr, fun a imm h => absurd h (hpc.2.2.2.2 j hjl a imm)⟩, hfl, by rw [hp]; exact hpend, by rw [ctxWord_congr hm hp]; exact hcls,
     ?_, by rw [hfrs]; exact hfr⟩
   obtain ⟨e', h₁, h₂, h₃⟩ := hexc
   exact ⟨e', (excOf_congr hm hh hp).2 h₁, h₂, h₃⟩
@@ -340,10 +371,10 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
   intro L j σs σt ev σt' _ hj hu hs
   have hu' := hu
   rw [hP] at hu'
-  obtain ⟨e, ops, pcs, hjl, hsrc, hlen, hops, hpc, hpcj, hrun, hret, hflg, hpend, hcls, hexc,
+  obtain ⟨e, ops, pcs, hjl, hsrc, hlen, hops, hpc, hpcj, hrun, ⟨hret, hchk⟩, hflg, hpend, hcls, hexc,
     hfr⟩ := hu'
   have hpc0 := hpc
-  obtain ⟨_, hstep, ⟨last, hlast, hlastOp⟩, hjcc⟩ := hpc0
+  obtain ⟨_, hstep, ⟨last, hlast, hlastOp⟩, hjcc, -⟩ := hpc0
   constructor
   · intro hj1
     have hj1' : j + 1 < pcs.length := by omega
@@ -354,6 +385,9 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
     generalize hp1 : pcs[j + 1] = p1 at hpo hjc ⊢
     have hopAt : ∀ op, ops[p0]? = some op → P.prog.opAt σt.func σt.m.pc = some op := by
       intro op h; simp [MachEv.Prog.opAt, hops, hpcj, h]
+    have keep : (∀ d imm, ops[p0]? ≠ some (.MovRI d imm)) →
+        σt.m.regs P.arch.retReg = MachEv.theNonValue ∨ Loads ops pcs (j + 1) :=
+      fun hn => hret.imp_right fun h => h.next (fun _ => hp0) hn
     rw [hP]
     cases hpo with
     | cmp hop ha himm =>
@@ -362,8 +396,8 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
       have hm' := ms_cmpRI hm (by rw [hpcj]; exact hop); subst hm'
       refine ⟨(semM P mabi).erase_nil, ?_, Nat.le_refl _⟩
       exact unwW_next hj1' hsrc hlen hops hpc hrun hpend hcls hexc hfr rfl rfl rfl rfl rfl rfl
-        hret (by simp [MState.adv, MState.setFlags, hpcj, hp1]) (fun _ _ => by
-          simp [MState.adv, MState.setFlags, ha, hret, himm])
+        (keep (by simp [hop])) (by simp [MState.adv, MState.setFlags, hpcj, hp1]) (fun _ _ => by
+          simp [MState.adv, MState.setFlags, ha, hchk _ _ (by rw [hp0]; exact hop)])
     | jcc hop hk huniq =>
       obtain ⟨rfl, ops2, m', hf2, hm, rfl⟩ := localOp_step hs (hopAt _ hop) trivial
       rw [hops] at hf2; cases hf2
@@ -372,7 +406,7 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
       · have := huniq k' hk'; subst this
         refine ⟨(semM P mabi).erase_nil, ?_, Nat.le_refl _⟩
         exact unwW_next hj1' hsrc hlen hops hpc hrun hpend hcls hexc hfr rfl rfl rfl rfl rfl rfl
-          hret (by simp [MState.goto, hp1]) (fun _ _ => by simpa [MState.goto] using hfl)
+          (keep (by simp [hop])) (by simp [MState.goto, hp1]) (fun _ _ => by simpa [MState.goto] using hfl)
       · simp [MState.condition, hfl, cmpCond] at hc
     | label hop =>
       obtain ⟨rfl, ops2, m', hf2, hm, rfl⟩ := localOp_step hs (hopAt _ hop) trivial
@@ -380,7 +414,7 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
       have hm' := ms_label hm (by rw [hpcj]; exact hop); subst hm'
       refine ⟨(semM P mabi).erase_nil, ?_, Nat.le_refl _⟩
       exact unwW_next hj1' hsrc hlen hops hpc hrun hpend hcls hexc hfr rfl rfl rfl rfl rfl rfl
-        hret (by simp [MState.adv, hpcj, hp1]) (fun l hl => by
+        (keep (by simp [hop])) (by simp [MState.adv, hpcj, hp1]) (fun l hl => by
           obtain ⟨_, _, h⟩ := hjc l (by rw [← hp1]; exact hl)
           rw [hop] at h; cases h)
     | jmp hop hk huniq =>
@@ -390,7 +424,7 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
       have := huniq k' hk'; subst this
       refine ⟨(semM P mabi).erase_nil, ?_, Nat.le_refl _⟩
       exact unwW_next hj1' hsrc hlen hops hpc hrun hpend hcls hexc hfr rfl rfl rfl rfl rfl rfl
-        hret (by simp [MState.goto, hp1]) (fun l hl => by
+        (keep (by simp [hop])) (by simp [MState.goto, hp1]) (fun l hl => by
           obtain ⟨_, _, h⟩ := hjc l (by rw [← hp1]; exact hl)
           rw [hop] at h; cases h)
     | movNV hop hd himm =>
@@ -400,7 +434,7 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
       refine ⟨(semM P mabi).erase_nil, ?_, Nat.le_refl _⟩
       exact unwW_next hj1' hsrc hlen hops hpc hrun hpend hcls hexc hfr rfl rfl rfl rfl rfl
         (by simp [MState.adv, MState.set, hd, Function.update_of_ne hA.retHeap.symm])
-        (by simp [MState.adv, MState.set, hd, himm]) (by simp [MState.adv, MState.set, hpcj, hp1])
+        (.inl (by simp [MState.adv, MState.set, hd, himm])) (by simp [MState.adv, MState.set, hpcj, hp1])
         (fun l hl => by
           obtain ⟨_, _, h⟩ := hjc l (by rw [← hp1]; exact hl)
           rw [hop] at h; cases h)
@@ -410,7 +444,7 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
       refine ⟨(semM P mabi).erase_nil, ?_, Nat.le_refl _⟩
       exact unwW_next hj1' hsrc hlen hops hpc hrun hpend hcls hexc hfr rfl rfl rfl rfl hmem
         (hkeep _ hA.heapSp (hA.heapSaved _) hA.heapLr)
-        ((hkeep _ hA.retSp (hA.retSaved _) hA.retLr).trans hret)
+        ((keep (by simp [hop])).imp_left (hkeep _ hA.retSp (hA.retSaved _) hA.retLr).trans)
         (by rw [hpcm, hpcj, hp1])
         (fun l hl => by
           obtain ⟨_, _, h⟩ := hjc l (by rw [← hp1]; exact hl)
@@ -420,12 +454,17 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
     have hlastEq : pcs[j] = last := by
       rw [List.getLast?_eq_getElem?, ← hjl', List.getElem?_eq_getElem hjl] at hlast
       exact Option.some.inj hlast
+    have hret : σt.m.regs P.arch.retReg = MachEv.theNonValue := by
+      refine hret.resolve_right fun ⟨m, hm, hle, d, imm, h⟩ => ?_
+      obtain rfl : m = j := by omega
+      rw [hlastEq, hlastOp] at h
+      cases h
     have hopR : P.prog.opAt σt.func σt.m.pc = some .Ret := by
       simp [MachEv.Prog.opAt, hops, hpcj, hlastEq, hlastOp]
     obtain ⟨rfl, hr⟩ := ret_step hs hopR
     rcases hr with ⟨fr, rest, m', hfrs, hpost, rfl⟩ | ⟨hfrs, rfl⟩
     · -- into the caller's propagation code
-      obtain ⟨L', hL', ops', pcs', hf', hpc', hlen', h0, a, imm, hcmp⟩ :=
+      obtain ⟨L', hL', ⟨ops', pcs', hf', hpc', hlen', h0, a, imm, hcmp, himm⟩, -⟩ :=
         hfr fr (by rw [hfrs]; exact List.mem_cons_self ..)
       obtain ⟨_, hkeep, hmem, hpcm, _⟩ := hpost
       have hpos' : 0 < pcs'.length := hpc'.1
@@ -443,15 +482,23 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
       refine ⟨σs, [], .inr ⟨rfl, rfl, by simp [wdepth, hfrs, hrun]⟩, .inr ⟨L', ⟨hL', ?_⟩, erase_append_nil _⟩⟩
       rw [hP]
       refine ⟨e, ops', pcs', hpos', hsrc, hlen', hf', hpc', by rw [hpcm, h00], hrun,
-        (hkeep _ hA.retHavoc hA.retSp).trans hret, fun l hl => ?_, hpend,
+        ⟨.inl ((hkeep _ hA.retHavoc hA.retSp).trans hret), fun a' imm' h => ?_⟩, fun l hl => ?_, hpend,
         by rw [hcw]; exact hcls, ?_, ?_⟩
+      · rw [h00, hcmp] at h
+        cases h
+        exact himm.trans ((hkeep _ hA.retHavoc hA.retSp).trans hret).symm
       · rw [h00, hcmp] at hl; cases hl
       · obtain ⟨e', h₁, h₂, h₃⟩ := hexc
         exact ⟨e', (hex e').2 h₁, h₂, h₃⟩
       · intro fr' hfr'
         exact hfr fr' (by rw [hfrs]; exact List.mem_cons_of_mem _ hfr')
     · -- the last frame returns the non-value: the run ends as the source's
-      refine ⟨σs, [], .inr ⟨rfl, rfl, by simp [wdepth, hfrs, hrun]⟩, .inl ⟨⟨by simp, ?_⟩, erase_append_nil _⟩⟩
+      refine ⟨σs, [], .inr ⟨rfl, rfl, by simp [wdepth, hfrs, hrun]⟩, .inl ⟨⟨by simp, ?_, ?_⟩, erase_append_nil _⟩⟩
+      · intro w hw _
+        simp only at hw
+        cases hw
+        obtain ⟨e', hexc', -⟩ := hexc
+        exact ⟨fun h => absurd hret h, fun _ _ => ⟨e', (excOf_congr rfl rfl rfl).2 hexc'⟩⟩
       intro output final hE
       obtain ⟨pre, hpre⟩ := hsrc
       obtain ⟨e', hexc', hc₁, hc₂⟩ := hexc
