@@ -258,6 +258,24 @@ theorem rootsOk_loc {ar : Arena} {locs : Slice opt_verify.seg.Loc} (h : opt_veri
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hm
   exact hall j hj
 
+/-- `check_segment` checks a collection step's roots. -/
+theorem gcRoots_ok {arC : Arena} {s : opt_verify.seg.Segment}
+    (chk : opt_verify.seg.check_segment arC s = ok true) {j : Nat} {stp : opt_verify.seg.SymStep}
+    (hs : s.steps.val[j]? = some stp) {sp rm : U32} {ro ke : alloc.vec.Vec opt_verify.seg.Loc}
+    (hk : stp.kind = .Gc sp ro ke rm) : opt_verify.seg.roots_ok arC (alloc.vec.Vec.deref ro) = ok true := by
+  have h := (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps chk j stp hs).2
+  unfold opt_verify.seg.step_tree_ok at h
+  obtain ⟨ok1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ok2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hn : ok2 = true
+  · rw [if_pos hn, hk] at h
+    obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b with
+    | true => exact hb
+    | false => simp at h
+  · rw [if_neg hn] at h
+    exact absurd (Result.ok_injective h) hn
+
 /-- **A collection step's root slots are at machine trees**, in every arena over the one `check_segment` accepted the
 segment in. -/
 theorem gcRoots_tree {arC A : Arena} (wfA : Arena.WF (wArena A)) (pre : arC.nodes.val <+: A.nodes.val)
@@ -266,19 +284,7 @@ theorem gcRoots_tree {arC A : Arena} (wfA : Arena.WF (wArena A)) (pre : arC.node
     {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : stp.kind = .Gc sp ro ke rm) :
     ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ (alloc.vec.Vec.deref ro).val → ad.val < A.nodes.val.length ∧
       MachTree (wArena A) ad.val ∧ isFlagsLeaf ((wArena A)[ad.val]?) = false := by
-  have h := (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps chk j stp hs).2
-  have hr : opt_verify.seg.roots_ok arC (alloc.vec.Vec.deref ro) = ok true := by
-    unfold opt_verify.seg.step_tree_ok at h
-    obtain ⟨ok1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨ok2, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    by_cases hn : ok2 = true
-    · rw [if_pos hn, hk] at h
-      obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-      cases b with
-      | true => exact hb
-      | false => simp at h
-    · rw [if_neg hn] at h
-      exact absurd (Result.ok_injective h) hn
+  have hr := gcRoots_ok chk hs hk
   have preW := wArena_prefix pre
   have wf : Arena.WF (wArena arC) := fun i n hi => wfA i n (prefix_getElem? preW hi)
   intro ad w hm
