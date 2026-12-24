@@ -7851,9 +7851,10 @@ mod path_check {
         // Only a target-word decision (`W_LIT_SAME` on the check's literal): no DERIVE row
         // concludes a word-layer `SetCC`, so a `Derive` here could pass only through `⊥`
         // (RULES.md U1-EXC-TGT-WORD).
-        // The check's literal is taken in the epoch the call's barrier opened: until the next
-        // boundary the path is not yet decided (U1-EXC-EPOCH).
-        if !in_call_epoch(ps, dc) {
+        // The check is the target's first branch after the call, in the epoch the call's barrier
+        // opened: no other literal, no boundary comes while the path is not yet decided
+        // (U1-EXC-FIRST).
+        if !checks_last_call(ps, dc) {
             return CC_DECIDE;
         }
         let justified = justifies(ar, ps, px, dc, raised, takes, work);
@@ -7870,23 +7871,36 @@ mod path_check {
     }
 
     /// Is `d` a `FromTgtWord` decision (the only kind `exc_decide` accepts) whose literal was taken
-    /// in the epoch opened by the last consumed barrier, the call's own?
-    fn in_call_epoch(ps: &P, d: Decision) -> bool {
+    /// in the epoch opened by the last consumed barrier, the call's own, and is the first there?
+    fn checks_last_call(ps: &P, d: Decision) -> bool {
         match d {
             Decision::FromTgtWord { step, .. } => match lit_ep_of(ps, step) {
-                Some((_, _, ep)) => ep > 0 && last_bar_epoch(ps) == Some(ep - 1),
+                Some((_, _, ep)) => ep != NONE && ep == call_epoch(ps) && first_lit_step(ps, ep) == step,
                 None => false,
             },
             _ => false,
         }
     }
 
-    /// The epoch the last consumed barrier ran in (it opened the next one).
-    fn last_bar_epoch(ps: &P) -> Option<u32> {
+    /// The step of the first literal taken in epoch `ep` (`NONE`: none).
+    fn first_lit_step(ps: &P, ep: u32) -> u32 {
+        let mut out = NONE;
+        let mut i = 0;
+        while i < ps.lit_at.len() && out == NONE {
+            if ps.lit_at[i].3 == ep {
+                out = ps.lit_at[i].0;
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// The epoch the last consumed barrier opened (`NONE`: no barrier consumed).
+    fn call_epoch(ps: &P) -> u32 {
         if ps.next_bar == 0 || ps.next_bar > ps.bars.len() {
-            None
+            NONE
         } else {
-            Some(ps.bars[ps.next_bar - 1].epoch)
+            ps.bars[ps.next_bar - 1].epoch.saturating_add(1)
         }
     }
 
@@ -10161,6 +10175,21 @@ mod path_check {
             };
             assert_eq!(run(true), VALID);
             assert_eq!(run(false), CC_DECIDE);
+        }
+
+        /// U1-EXC-FIRST: only the first literal of the epoch the call's barrier opened decides it.
+        #[test]
+        fn exc_decision_is_the_first_literal_after_its_call() {
+            let mut ps = start_p(Vec::new(), Vec::new());
+            ps.bars = alloc::vec![Bar { step: 1, op: B_CALL_BIF, imm: Vec::new(), args: Vec::new(), results: Vec::new(), epoch: 2 }];
+            ps.next_bar = 1;
+            ps.lit_at = alloc::vec![(0, 5, true, 2), (3, 6, true, 3), (4, 7, true, 3), (6, 8, true, 4)];
+            let at = |ps: &P, step: u32| checks_last_call(ps, Decision::FromTgtWord { step, rule: 0, first: 0, count: 0 });
+            assert!(at(&ps, 3));
+            assert!(!at(&ps, 0) && !at(&ps, 4) && !at(&ps, 6) && !at(&ps, 5));
+            assert!(!checks_last_call(&ps, Decision::Const));
+            ps.next_bar = 0;
+            assert!(!at(&ps, 3));
         }
 
         /// CUT-PAIR-ROW: `src_row_at` numbers the src steps as `src_walk` does. A block left at its
