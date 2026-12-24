@@ -100,37 +100,37 @@ theorem placed_type_test (p : PlacedAt runtime core real lifted folded entry s t
 /-- **The unary type tests**: 45, 47, 49, 50, 51, 53, 55, 77, 114, 129, 186. -/
 theorem unary_test_opcodes {op : Nat}
     (unary : op = 45 ∨ op = 47 ∨ op = 49 ∨ op = 50 ∨ op = 51 ∨ op = 53 ∨ op = 55 ∨ op = 77 ∨ op = 114 ∨
-      op = 129 ∨ op = 186) : OpcodeSites .arith op := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+      op = 129 ∨ op = 186) : OpcodeRuns .arith op := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨i, rfl, single, group⟩ := placed_type_test p family (by unfold TypeTestOpcode; omega)
   obtain ⟨X, T, fail, src, sv, pc, test⟩ := lower_unary unary group
   obtain rfl := test.lowered
   obtain ⟨label, rfl, failPc⟩ := jumpTarget_label test.target
-  obtain ⟨x, passes, read, checked⟩ := unary_runs p.fetched (ne_stuck_of_next moves)
+  obtain ⟨x, passes, read, checked⟩ := unary_runs p.fetched notStuck
   exact LiftB0TypeTests.type_test_site p.site p.setting.links (uniqueIds core real) p.site.lifted.rows p.stopAt
     p.within p.found (UScalar.eq_of_val_eq (by rw [p.opcode]; exact test.opcode.symm)) test.args test.tested
     p.linked (p.inRange (by rw [test.args]; simp)) test.source read p.fetched checked (p.next single) edgeArgsRead
     p.setting p.shape.codeFits (labelOf label) failPc
 
 /-- **`is_float`** (46): the test links to a reference primitive, not to the raw-Boolean row of the others. -/
-theorem float_test_opcode : OpcodeSites .arith 46 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem float_test_opcode : OpcodeRuns .arith 46 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨i, rfl, single, group⟩ := placed_type_test p family (by unfold TypeTestOpcode; omega)
   obtain ⟨fail, src, sv, pc, args, source, target, rfl⟩ := lower_float_test group
   obtain ⟨label, rfl, failPc⟩ := jumpTarget_label target
-  obtain ⟨x, passes, read, checked⟩ := unary_runs p.fetched (ne_stuck_of_next moves)
+  obtain ⟨x, passes, read, checked⟩ := unary_runs p.fetched notStuck
   exact LiftB0TypeTests.float_test_site p.site p.setting.links (uniqueIds core real) p.site.lifted.rows p.stopAt
     p.within p.found (UScalar.eq_of_val_eq p.opcode) args p.linked (p.inRange (by rw [args]; simp)) source read
     p.fetched checked (p.next single) edgeArgsRead p.setting p.shape.codeFits (labelOf label) failPc
 
 /-- **`is_function2`** (115). -/
-theorem function_arity_opcode : OpcodeSites .arith 115 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem function_arity_opcode : OpcodeRuns .arith 115 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨i, rfl, single, group⟩ := placed_type_test p family (by unfold TypeTestOpcode; omega)
   obtain ⟨fail, f, n, sf, sn, pc, args, fDec, nDec, target, rfl⟩ := lower_function_arity group
   obtain ⟨label, rfl, failPc⟩ := jumpTarget_label target
-  obtain ⟨x, y, readF, readN, both⟩ := two_run p.fetched (ne_stuck_of_next moves)
-  obtain ⟨passes, checked⟩ := check_of_moves p.fetched both (ne_stuck_of_next moves)
+  obtain ⟨x, y, readF, readN, both⟩ := two_run p.fetched notStuck
+  obtain ⟨passes, checked⟩ := check_of_moves p.fetched both notStuck
   exact LiftB0TypeTests.function_arity_site p.site p.setting.links (uniqueIds core real) p.site.lifted.rows
     p.stopAt p.within p.found (UScalar.eq_of_val_eq (by rw [p.opcode]; rfl)) args p.linked
     (p.inRange (by rw [args]; simp)) (p.inRange (by rw [args]; simp)) fDec nDec readF readN p.fetched checked
@@ -147,12 +147,12 @@ theorem decoded_arity {core : ssa.SsaProgram} (real : RealLift core) {m : beam.B
     (DecoderFacts.checked_narrowed checked) (by rw [opcode]; with_unfolding_all rfl) found
 
 /-- **`is_tagged_tuple`** (159). -/
-theorem tagged_tuple_opcode : OpcodeSites .arith 159 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem tagged_tuple_opcode : OpcodeRuns .arith 159 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨i, rfl, single, group⟩ := placed_type_test p family (by unfold TypeTestOpcode; omega)
   obtain ⟨fail, src, arity, tag, atom, sv, pc, args, srcDec, tagged, target, rfl⟩ := lower_tagged_tuple group
   obtain ⟨label, rfl, failPc⟩ := jumpTarget_label target
-  obtain ⟨x, passes, read, checked⟩ := unary_runs p.fetched (ne_stuck_of_next moves)
+  obtain ⟨x, passes, read, checked⟩ := unary_runs p.fetched notStuck
   have small := decoded_arity real p.inModule p.inCode p.opcode arity (by rw [args]; rfl)
   rw [U32.max_eq] at small
   exact LiftB0TaggedTuple.is_tagged_tuple_site p.site p.setting.links (uniqueIds core real) p.site.lifted.rows
@@ -161,27 +161,27 @@ theorem tagged_tuple_opcode : OpcodeSites .arith 159 := by
     p.shape.codeFits (labelOf label) failPc
 
 /-- **`is_native_record`** (187). -/
-theorem native_record_opcode : OpcodeSites .arith 187 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem native_record_opcode : OpcodeRuns .arith 187 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨i, rfl, single, group⟩ := placed_type_test p family (by unfold TypeTestOpcode; omega)
   obtain ⟨fail, src, modArg, nameArg, modAtom, nameAtom, sv, pc, args, srcDec, modDec, nameDec, target, rfl⟩ :=
     lower_native_record group
   obtain ⟨label, rfl, failPc⟩ := jumpTarget_label target
-  obtain ⟨x, passes, read, checked⟩ := unary_runs p.fetched (ne_stuck_of_next moves)
+  obtain ⟨x, passes, read, checked⟩ := unary_runs p.fetched notStuck
   exact LiftRecordFamily.native_record_site p.site p.setting.links (uniqueIds core real) p.site.lifted.rows
     p.stopAt p.within p.found (UScalar.eq_of_val_eq (by rw [p.opcode]; rfl)) args p.linked
     (p.inRange (by rw [args]; simp)) srcDec read (LiftRecordDecode.native_record_named p.linked modDec nameDec)
     p.fetched checked (p.next single) edgeArgsRead p.setting p.shape.codeFits (labelOf label) failPc
 
 /-- **`is_record_accessible`** (190). -/
-theorem record_accessible_opcode : OpcodeSites .arith 190 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem record_accessible_opcode : OpcodeRuns .arith 190 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨i, rfl, single, group⟩ := placed_type_test p family (by unfold TypeTestOpcode; omega)
   obtain ⟨fail, src, scope, scopeName, sv, pc, args, srcDec, named, target, same⟩ := lower_record_accessible group
   have fetched := p.fetched
   rw [same] at fetched
   obtain ⟨label, rfl, failPc⟩ := jumpTarget_label target
-  obtain ⟨x, passes, read, checked⟩ := unary_runs fetched (ne_stuck_of_next moves)
+  obtain ⟨x, passes, read, checked⟩ := unary_runs fetched notStuck
   exact LiftRecordFamily.record_accessible_site p.site p.setting.links (uniqueIds core real) p.site.lifted.rows
     p.stopAt p.within p.found (UScalar.eq_of_val_eq (by rw [p.opcode]; rfl)) args p.linked
     (p.inRange (by rw [args]; simp)) srcDec read
@@ -290,8 +290,8 @@ theorem comparison_runs {runtime : Runtime World} {source : LiftGuard.SourceProg
 
 /-- **The term comparisons**: `is_lt` 39, `is_ge` 40, `is_eq` 41, `is_ne` 42, `is_eq_exact` 43,
 `is_ne_exact` 44. -/
-theorem comparison_opcodes {op : Nat} (tests : 39 ≤ op ∧ op ≤ 44) : OpcodeSites .arith op := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem comparison_opcodes {op : Nat} (tests : 39 ≤ op ∧ op ≤ 44) : OpcodeRuns .arith op := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   have opcode := p.opcode
   rcases arith_lowered p.lowered family with ⟨f, l, rfl, low, restEq, _⟩ | ⟨_, _, decoded, _⟩ | ⟨_, _, decoded, _⟩
   · obtain ⟨kind, fail, a, b, sa, sb, fl, kindOp, args, aDec, bDec, target, single⟩ :=
@@ -305,8 +305,8 @@ theorem comparison_opcodes {op : Nat} (tests : 39 ≤ op ∧ op ≤ 44) : Opcode
       · exact at_
     have fetched := p.fetched
     rw [same, p.linkNames] at fetched
-    obtain ⟨x, y, readA, readB, both⟩ := two_run fetched (ne_stuck_of_next moves)
-    obtain ⟨passes, decides⟩ := comparison_runs fetched both (ne_stuck_of_next moves)
+    obtain ⟨x, y, readA, readB, both⟩ := two_run fetched notStuck
+    obtain ⟨passes, decides⟩ := comparison_runs fetched both notStuck
     exact LiftB0Arms.comparison_site p.site p.setting.links (uniqueIds core real) p.site.lifted.rows p.stopAt
       p.within p.found kindOp args p.linked (p.inRange (by rw [args]; simp)) (p.inRange (by rw [args]; simp))
       aDec bDec readA readB fetched decides (p.next restEq) edgeArgsRead p.setting p.shape.codeFits (labelOf label)
