@@ -264,6 +264,26 @@ Readings at `7980bb31` (12-18): the gate passes on `f0` (4 segments; no literal 
 unreached); hello88 is refused by the certified build (`ssa_lift`: `application:load1/2`
 `call_ext`), so both rows wait for the +87 chain.
 
+## Crossings between compiled code and the runtime (`crossing.sh`)
+
+`LoadsImage.marks` (`MarksRuntime`; closes `TCB_UNTESTED` `U-RT-EVENTS`) says that the runtime acts for a process only where
+the ABI marks it. The other probes stop at places they know; this one looks for places nobody knows. qemu's user mode runs the
+program with a plugin (`crossing.c`) that sees every block executed on every thread and writes down each transfer of
+control into or out of the compiled code, with `r15` (the process's `ctx`) and the return address on the stack.
+`crossing.py` accepts only
+
+- a direct call or jump that has a relocation, to the symbol it names;
+- from there back to exactly where that call returns, in the same process, once;
+- an entry by the call instruction of `beamrt_call_xentry` or `beamrt_process_trampoline`, to a symbol of the object;
+- a `ret` to behind that instruction (the landing), by a process that was entered.
+
+A signal handler on top of compiled code, a system call of it, a return to another call's place or to another process's fail
+(exit 4). It runs hello88 (production build), `xuser` and `xspawn`; the program must print under qemu what it prints without.
+A run is a sample: another interleaving, or a runtime path these programs do not take, is not covered, nor is AArch64 (`U-RT-CALLS`).
+What another thread writes to a process's memory is not seen (PROC-FRAME), and an end of the
+instance that another process or a signal from outside causes is not judged (F0-ONE-PROCESS, PROC-TERMINATION). `test_crossing.py` is
+the negative control. qemu is built from source once, since distributions build it without plugins.
+
 ## Nested-binary collection check (`gcrun.sh`)
 
 `Relocated` (RT-COLLECT-CONTRACT (II)) says every root represents the same value after a

@@ -2043,7 +2043,6 @@ def ScanOp (p : mach_verify.segprod.Prod) (frame : Std.I64) (op : beamc_core.mac
         (sc'.i.val = sc.i.val + 1 ∧ sc'.hopped = sc.hopped ∧ sc'.back = label))
   | _ => False
 
-
 theorem vec_is_empty {α} (v : alloc.vec.Vec α) {b : Bool} (h : alloc.vec.Vec.is_empty v = ok b)
     (hb : b = true) : v.val = [] := by
   subst hb

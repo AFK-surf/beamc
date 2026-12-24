@@ -2,7 +2,7 @@ name: MachEv row check
 
 # Report mode: a failed clause is a warning annotation (run.sh / gcrun.sh exit 0, or 3
 # under MACHEV_PROBE_STRICT, which the steps below take as green) and does not block merges; a gate
-# failure (run.sh 4: a clause hv_probe.py cites, check.py GATED; C15 red; any clause of xrun.sh) stays red. The probe not running at all
+# failure (run.sh 4: a clause hv_probe.py cites, check.py GATED; C15 red; any clause of xrun.sh or crossing.sh) stays red. The probe not running at all
 # (gdb not installed, a breakpoint not found, no event recorded, nothing decided) turns the run red
 # too (lead 12-17 17:53): the job has no continue-on-error.
 on:
@@ -145,7 +145,7 @@ jobs:
         run: |
           # gdb is first needed by the probes after the builds: install it alongside them
           # (NEEDRESTART_MODE=l: needrestart lists the services to restart instead of scanning and restarting them)
-          nohup setsid bash -c 'sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gdb; echo $? > "$RUNNER_TEMP/gdb.rc"' \
+          nohup setsid bash -c 'sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gdb ninja-build libglib2.0-dev pkg-config python3-venv; echo $? > "$RUNNER_TEMP/gdb.rc"' \
             > "$RUNNER_TEMP/gdb.log" 2>&1 < /dev/null &
       - name: Install Rust toolchain
         id: rust
@@ -252,18 +252,27 @@ jobs:
           while [ ! -s "$RUNNER_TEMP/gdb.rc" ]; do sleep 1; done
           cat "$RUNNER_TEMP/gdb.log"
           exit "$(cat "$RUNNER_TEMP/gdb.rc")"
-      # The x-entry, nested-binary and applyMfaPacked-past-x15 checks run beside the row probe
+      # crossing.sh's qemu, built from source once (a distribution's has no plugins): saved by main as the Cargo cache is
+      - name: Restore qemu with plugins
+        id: qemu-cache
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.hv_only != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: target-qemu
+          key: qemu-plugin-ubuntu-24.04-${{ hashFiles('tools/machev-probe/crossing.sh') }}
+      # The x-entry, nested-binary, applyMfaPacked-past-x15 and crossing checks run beside the row probe
       # (their outputs share no file with run.sh's: xwd/, otpboot.exe, xentry.jsonl, xgdb.log,
-      # xcheck.txt; sfgc.*, gccheck.txt; xx/). Each prints its log and exits with its status in its own step below, as
+      # xcheck.txt; sfgc.*, gccheck.txt; xx/; crossing/). Each prints its log and exits with its status in its own step below, as
       # when it ran there.
       - name: x-entry and nested-binary checks (background)
         if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.hv_only != 'true'
         shell: bash
         env:
           MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
+          QEMU_PLUGIN_DIR: ${{ github.workspace }}/target-qemu
         run: |
-          for check in xrun gcrun xxrun; do
-            arg=; [ "$check" != gcrun ] && arg=--no-build
+          for check in xrun gcrun xxrun crossing; do
+            arg=; case "$check" in xrun|xxrun) arg=--no-build;; esac
             nohup setsid bash -c 'rc=0; bash "tools/machev-probe/$1.sh" $2 || rc=$?; echo "$rc" > "$RUNNER_TEMP/$1.rc.tmp"; mv "$RUNNER_TEMP/$1.rc.tmp" "$RUNNER_TEMP/$1.rc"' \
               _ "$check" "$arg" > "$RUNNER_TEMP/$check.log" 2>&1 < /dev/null &
             echo "$!" > "$RUNNER_TEMP/$check.pid"
@@ -319,6 +328,28 @@ jobs:
             4) exit 4;;
             *) echo "::error title=C25 check::the probe did not run (xxrun.sh status $rc)"; exit "$rc";;
           esac
+      - name: Crossings between compiled code and the runtime (U-RT-EVENTS)
+        if: steps.paths.outputs.hv_only != 'true' && !cancelled() && steps.reuse.outputs.skip != 'true'
+        shell: bash
+        run: |
+          pid=$(cat "$RUNNER_TEMP/crossing.pid")
+          while [ ! -e "$RUNNER_TEMP/crossing.rc" ] && kill -0 "$pid" 2> /dev/null; do sleep 1; done
+          cat "$RUNNER_TEMP/crossing.log"
+          [ -e "$RUNNER_TEMP/crossing.rc" ] || { echo "::error title=crossing check::crossing.sh ended without a status"; exit 1; }
+          rc=$(cat "$RUNNER_TEMP/crossing.rc")
+          # 4: control crossed at a place that is not registered; any other non-zero: the probe did not run
+          case "$rc" in
+            0) exit 0;;
+            4) exit 4;;
+            *) echo "::error title=crossing check::the probe did not run (crossing.sh status $rc)"; exit "$rc";;
+          esac
+      - name: Save qemu with plugins (main)
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.hv_only != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.qemu-cache.outcome == 'success' && steps.qemu-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: target-qemu
+          key: ${{ steps.qemu-cache.outputs.cache-primary-key }}
       - name: Nested-binary collection check
         if: steps.paths.outputs.hv_only != 'true' && !cancelled() && steps.reuse.outputs.skip != 'true'
         shell: bash

@@ -31,7 +31,8 @@ def applyFreeBasis : List (String × String × Nat) :=
     ("erlang", "exit", 1), ("erlang", "monotonic_time", 1),
     ("ets", "whereis", 1), ("ets", "safe_fixtable", 2), ("erlang", "alias", 1),
     ("os", "system_time", 1),
-    ("maps", "remove", 2), ("ets", "insert", 2), ("ets", "member", 2), ("persistent_term", "put", 2)]
+    ("maps", "remove", 2), ("ets", "insert", 2), ("ets", "member", 2), ("persistent_term", "put", 2),
+    ("ets", "lookup", 2), ("ets", "lookup_element", 3)]
 
 /-- Every admitted builtin has an R-RT-BIF-APPLYFREE basis. -/
 theorem f0Builtins_sub_applyFreeBasis : ∀ b ∈ f0Builtins, b ∈ applyFreeBasis := by decide
@@ -89,9 +90,10 @@ raises `badarg`; `erlang:alias/1` returns a fresh local reference or raises
 integer or raises `badarg`; `maps:remove/2` returns its map argument without one entry, or raises
 `{badmap, M}` of its argument; `ets:insert/2` returns `true`, `ets:member/2` a boolean, each or raises
 `badarg`; `persistent_term:put/2` returns `ok`. The two writes store copies of their arguments, which
-keeps `ok`. No builtin of the list returns a term read from the world store
-(`persistent_term:get`, `ets:lookup` are not in it: their results are the world's, not the
-arguments'). A raise's reason is an atom or a tuple of atoms and the arguments. Tested: machev-probe C9
+keeps `ok`. `ets:lookup/2` returns copies of
+stored objects and `ets:lookup_element/3` of their elements, or raise `badarg`: what is stored is
+`ApplyFree` because the world is `ok`, not because the arguments are. `persistent_term:get` is not in
+the list yet. A raise's reason is an atom or a tuple of atoms and the arguments. Tested: machev-probe C9
 on every admitted builtin's returned value and raised exception reason (no export fun naming
 `erlang:apply/2,3`, no code-0 fun); the stack-trace half rests on reading the code
 (`nif_error/1`'s frame holds only its argument, the other builtins add no frame with a fun).
