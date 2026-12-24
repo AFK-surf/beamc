@@ -42,9 +42,10 @@ structure StateHeld (s : State World) : Prop extends Frames Held s where
   regs : Held s.frame.point s.frame.regs
   caught : s.frame.caught ≠ none → Free Held s.frame.point
 
-/-- A result whose continuing state has the invariant. -/
+/-- A result whose continuing (or blocked, later resumed) state has the invariant. -/
 def ResultHeld : TracedStep (State World) → Prop
   | .next _ t => StateHeld Held t
+  | .blocked _ t => StateHeld Held t
   | _ => True
 
 variable {Held}
@@ -370,8 +371,9 @@ theorem timeoutValue_infinity (runtime : Runtime World) :
     timeoutValue runtime (.atom runtime.infinityAtom) = some none := by
   simp [timeoutValue]
 
-/-- A wait keeps the fact; without a timeout it never falls through. -/
-theorem held_waitTimeout {s : State World} (around : Around Held s) (runtime : Runtime World) {resume : Nat}
+/-- A wait keeps the fact; without a timeout it never falls through. A blocked wait stands where it is. -/
+theorem held_waitTimeout {s : State World} (around : Around Held s) (here : Held s.frame.point s.frame.regs)
+    (runtime : Runtime World) {resume : Nat}
     (timeout : FullVal) (held : timeoutValue runtime timeout ≠ some none → Held (nextPoint s) s.frame.regs)
     (resumed : Held ⟨s.frame.point.modAtom, resume⟩ s.frame.regs) :
     ResultHeld Held (waitTimeout runtime s resume timeout) := by
@@ -392,8 +394,8 @@ theorem held_waitTimeout {s : State World} (around : Around Held s) (runtime : R
         · rename_i finite
           have falls := held (by rw [value]; intro same; rw [Option.some.inj same] at finite; cases finite)
           exact ⟨⟨around.handlers, around.stack⟩, falls, fun pending => absurd around.clear pending⟩
-        · trivial
-      · exact True.intro
+        · exact ⟨⟨around.handlers, around.stack⟩, here, fun pending => absurd around.clear pending⟩
+      · exact ⟨⟨around.handlers, around.stack⟩, here, fun pending => absurd around.clear pending⟩
 
 /-! ## One instruction -/
 
@@ -420,7 +422,8 @@ def Owes (Held : Point → RegFile → Prop) (runtime : Runtime World) (s : Stat
     Held (nextPoint s) s.frame.regs ∧ Held ⟨s.frame.point.modAtom, resume⟩ s.frame.regs
   | .wait resume => Held ⟨s.frame.point.modAtom, resume⟩ s.frame.regs
 
-theorem held_exec {s : State World} (around : Around Held s) (runtime : Runtime World) (p : FullBeam.Program)
+theorem held_exec {s : State World} (around : Around Held s) (here : Held s.frame.point s.frame.regs)
+    (runtime : Runtime World) (p : FullBeam.Program)
     (tables : TablesFree Held p.exports p.funs) (ins : FullBeam.Instr) (owes : Owes Held runtime s ins) :
     ResultHeld Held (FullBeam.exec runtime p s ins) := by
   cases ins with
@@ -482,10 +485,10 @@ theorem held_exec {s : State World} (around : Around Held s) (runtime : Runtime 
   | waitTimeout resume timeout =>
     simp only [FullBeam.exec]
     split
-    · exact held_waitTimeout around runtime _ (fun _ => owes.1) owes.2
+    · exact held_waitTimeout around here runtime _ (fun _ => owes.1) owes.2
     · trivial
   | wait resume =>
-    exact held_waitTimeout around runtime _ (fun finite => absurd (timeoutValue_infinity runtime) finite) owes
+    exact held_waitTimeout around here runtime _ (fun finite => absurd (timeoutValue_infinity runtime) finite) owes
   | redsCheck cost =>
     simp only [FullBeam.exec]
     have frame := charge_frame runtime s cost
@@ -529,7 +532,8 @@ theorem trim_target (ins : LiftGuard.SourceTrim) (h : Handler) : (ins.handler h)
   split <;> rfl
 
 /-- A step from a state with nothing caught. -/
-theorem held_clear_step {s : State World} (around : Around Held s) (runtime : Runtime World)
+theorem held_clear_step {s : State World} (around : Around Held s) (here : Held s.frame.point s.frame.regs)
+    (runtime : Runtime World)
     (program : LiftGuard.SourceProgram) (tables : TablesFree Held program.tables.exports program.tables.funs)
     (owes : ∀ ins, program.fetch s.frame.point = some ins → SourceOwes Held runtime s ins) :
     ResultHeld Held (LiftGuard.sourceStep runtime program s) := by
@@ -540,7 +544,7 @@ theorem held_clear_step {s : State World} (around : Around Held s) (runtime : Ru
     · trivial
     · rename_i ins found
       have found' : (old.code s.frame.point.modAtom)[s.frame.point.pc]? = some ins := found
-      exact held_exec around runtime old tables ins (owes (.reference ins) (by
+      exact held_exec around here runtime old tables ins (owes (.reference ins) (by
         simp only [LiftGuard.SourceProgram.fetch, found', Option.map_some]))
   | extended table code =>
     cases found : (code s.currentModule)[s.frame.point.pc]? with
@@ -551,7 +555,7 @@ theorem held_clear_step {s : State World} (around : Around Held s) (runtime : Ru
       have owed := owes ins found
       simp only [LiftGuard.sourceStep, found]
       cases ins with
-      | reference ins => exact held_exec around runtime table tables ins owed
+      | reference ins => exact held_exec around here runtime table tables ins owed
       | guard ins =>
         simp only [LiftGuard.SourceGuard.step]
         split
@@ -586,7 +590,7 @@ theorem held_clear_step {s : State World} (around : Around Held s) (runtime : Ru
         · trivial
       | missingClosure => trivial
       | tailClosure fn args =>
-        exact held_exec around runtime table tables _ owed
+        exact held_exec around here runtime table tables _ owed
       | trim ins =>
         have clear : (ins.shift s.advance.frame).caught = none := by
           show s.frame.caught.map _ = none
@@ -611,7 +615,7 @@ theorem held_step {s : State World} (held : StateHeld Held s) (runtime : Runtime
       Pending Held s.frame.point.modAtom ins) :
     ResultHeld Held (LiftGuard.sourceStep runtime program s) := by
   by_cases clear : s.frame.caught = none
-  · exact held_clear_step ⟨held.toFrames, clear⟩ runtime program tables owes
+  · exact held_clear_step ⟨held.toFrames, clear⟩ held.regs runtime program tables owes
   · -- the three instructions that run with a pending exception
     have exec : ∀ (p : FullBeam.Program) (ins : FullBeam.Instr), Owes Held runtime s ins →
         Pending Held s.frame.point.modAtom (.reference ins) → ResultHeld Held (FullBeam.exec runtime p s ins) := by
