@@ -51,8 +51,13 @@ def StubGc (p p' : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachF
 theorem heap_room_ri {p p1 : mach_verify.segprod.Prod} (hri : p1.ri = p.ri)
     (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Std.Usize) (stub : mach_verify.segprod.Stub) :
     mach_verify.segprod.heap_room p1 mf pos stub = mach_verify.segprod.heap_room p mf pos stub := by
+  have hc : ∀ t l : Std.U8,
+      mach_verify.segprod.heap_check_regs p1 t l = mach_verify.segprod.heap_check_regs p t l := by
+    intro t l
+    unfold mach_verify.segprod.heap_check_regs
+    rw [hri]
   unfold mach_verify.segprod.heap_room
-  rw [hri]
+  simp only [hri, hc]
 
 theorem loc_clone (l : opt_verify.seg.Loc) : opt_verify.seg.Loc.Insts.CoreCloneClone.clone l = ok l := by
   cases l <;> simp [opt_verify.seg.Loc.Insts.CoreCloneClone.clone, bind_ok, lift,
