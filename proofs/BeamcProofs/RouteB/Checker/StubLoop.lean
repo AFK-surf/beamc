@@ -11,7 +11,7 @@ label, the machine would be back there before the stub's restores, and the `Gc` 
 have yet. No accepted function has such a stub: from `back` the walk would go over the stub's ops to its `Jmp back` and
 be at `back` again, so each step of the segment would have a later one (`scan_not_back`).
 
-`JmpBound`: a `Jmp`'s label is bound (the encoder's `check_branches`; `VerifyBranchLayoutX86.local_jmp_label`).
+`JmpBound`: a `Jmp`'s label is bound (`check_func_struct`, reason 106; `GcStubRun.jmpBound_of_codeStatic`).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow

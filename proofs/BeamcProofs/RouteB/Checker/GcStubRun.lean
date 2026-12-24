@@ -71,8 +71,6 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi}
 
 /-- **What the cold stubs of a function ask of it**, checked per function. -/
 structure StubStat (P : WProg World) (g : Nat) : Prop where
-  /-- Every jump's label is bound (`JMP-BOUND`). -/
-  bound : JmpBound (P.W g).mf.ops.val
   /-- The certificate's function is the program's. -/
   mf : BeamcProofs.Sim.F0.CertBridge.MfIn P.arch.csrs P.prog g (P.W g).mf
   fits : mach_verify.segprod.frame_fits (P.W g).mf = ok true
@@ -90,6 +88,13 @@ structure StubStat (P : WProg World) (g : Nat) : Prop where
     (P.W g).mf.ops.val[pos.val - 2]? = some (.Load l p.ri.ctx lim) → t ≠ l ∧ t ≠ p.ri.heap ∧ l ≠ p.ri.heap
 
 /-! ## The walk does not reach `back` inside the stub's scan -/
+
+/-- **Every jump's label is bound** (JMP-BOUND): `check_func_struct` asks it of every `Jmp` and `Jcc` (reason 106,
+`jumps_bound`), in a CUT build too, and `CodeStatic` has it (`StepStatic.label`). -/
+theorem jmpBound_of_codeStatic {prog : MachEv.Prog} {tbl : MachEv.AbiTable World} {dep : Nat → Nat → Bool}
+    {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic prog tbl dep fl) {g : Nat}
+    {ops : List beamc_core.mach.MachOp} (code : prog.funcs[g]? = some ops) : JmpBound ops :=
+  fun k l h => cs.step.label g ops k l code (.inl h)
 
 /-- **The scan of a cold stub the walk's step is at passes no `Label back`** (`Taken.notBack`). -/
 theorem notBack_walk {W : SegCalls} {ci : Usize} {s : opt_verify.seg.Segment} {y y' : WState} {a : SymStep}
@@ -419,7 +424,8 @@ theorem taken_run (real : mabi = abiReal) {dep : Nat → Nat → Bool} {fl : Nat
         exact (atBack_label T fk').mp A.back
       first := fun j h0 hj h => A.first (i + 1 + j) (by omega) (by omega) ((atBack_label T (fn j hj)).mpr h)
       ne := nl
-      notBack := notBack_walk sT I (T.noErr ci hs) (F.fwd ci hs) (G.chk ci hs) H.bound T.below T.uniq ho B
+      notBack := notBack_walk sT I (T.noErr ci hs) (F.fwd ci hs) (G.chk ci hs)
+        (jmpBound_of_codeStatic cs T.code) T.below T.uniq ho B
       regs := by rw [rp.ri]; exact H.regs
       lp := lp
       below := T.below
