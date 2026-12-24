@@ -30445,24 +30445,26 @@ def certcheck_mach.rebuild
       let b1 := core.option.Option.is_some o2
       if b1
       then
-        let i := alloc.vec.Vec.len st.mem
-        let n1 ← lift (UScalar.cast .U32 i)
         if st.epoch >= certcheck_mach.TERM_CMP_EPOCHS
         then ok (ssa_sym.sym.NONE, ar, st)
         else
-          if n1 >= certcheck_mach.TERM_CMP_WRITES
+          let i := alloc.vec.Vec.len st.mem
+          let i1 ← lift (UScalar.cast .Usize certcheck_mach.TERM_CMP_WRITES)
+          if i >= i1
           then ok (ssa_sym.sym.NONE, ar, st)
           else
-            let i1 ← st.epoch * certcheck_mach.TERM_CMP_WRITES
-            let i2 ← i1 + n1
-            let i3 ← 2#u32 * i2
-            let i4 ← certcheck_mach.OPQ_TERM_CMP + i3
-            let i5 ← o1 - certcheck_mach.OPQ_TERM_CMP_SEG
-            let k ← i4 + i5
-            let i6 ← certcheck_mach.m memo a
-            let i7 ← certcheck_mach.m memo b
+            let i2 := alloc.vec.Vec.len st.mem
+            let n1 ← lift (UScalar.cast .U32 i2)
+            let i3 ← st.epoch * certcheck_mach.TERM_CMP_WRITES
+            let i4 ← i3 + n1
+            let i5 ← 2#u32 * i4
+            let i6 ← certcheck_mach.OPQ_TERM_CMP + i5
+            let i7 ← o1 - certcheck_mach.OPQ_TERM_CMP_SEG
+            let k ← i6 + i7
+            let i8 ← certcheck_mach.m memo a
+            let i9 ← certcheck_mach.m memo b
             let (x1, ar1) ←
-              ssa_sym.sym.Arena.intern ar (BeamcCore.Opt.ssa_sym.sym.Node.Opaque k i6 i7)
+              ssa_sym.sym.Arena.intern ar (BeamcCore.Opt.ssa_sym.sym.Node.Opaque k i8 i9)
             ok (x1, ar1, st)
       else
         let i ← certcheck_mach.m memo a
@@ -66746,8 +66748,8 @@ def mach_verify.linear.table.admitted_row
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.ADMITTED
-  : Array BeamcCore.MachVerify.mach_verify.linear.table.Admitted 16#usize :=
-  Array.make 16#usize [
+  : Array BeamcCore.MachVerify.mach_verify.linear.table.Admitted 18#usize :=
+  Array.make 18#usize [
     ({
        module := (toStr "erlang"),
        function := (toStr "get_module_info"),
@@ -66907,6 +66909,26 @@ def mach_verify.linear.table.ADMITTED
        suspends := false,
        may_exit := true,
        fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "lookup"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "lookup_element"),
+       arity := 3#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
      } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted)
     ]
 
@@ -66923,7 +66945,7 @@ def mach_verify.linear.table.admitted_at
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 16#usize
+def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 18#usize
 
 /-- [beamc_core::mach_verify::linear::table::f0_builtin]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'

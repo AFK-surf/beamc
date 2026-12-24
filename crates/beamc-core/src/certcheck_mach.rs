@@ -1151,10 +1151,11 @@ fn rebuild(ar: &mut Arena, st: &mut MState, memo: &[(u32, u32)], x: u32) -> u32 
         Node::Opaque(o, a, b) => {
             if term_cmp_seg_of(n).is_some() {
                 // The current memory: this epoch's entry memory and its writes so far.
-                let n = st.mem.len() as u32;
-                if st.epoch >= TERM_CMP_EPOCHS || n >= TERM_CMP_WRITES {
+                // Counted before the cast: a number of writes past 32 bits is refused, not truncated.
+                if st.epoch >= TERM_CMP_EPOCHS || st.mem.len() >= TERM_CMP_WRITES as usize {
                     NONE
                 } else {
+                    let n = st.mem.len() as u32;
                     let k = OPQ_TERM_CMP + 2 * (st.epoch * TERM_CMP_WRITES + n) + (o - OPQ_TERM_CMP_SEG);
                     ar.intern(Node::Opaque(k, m(memo, a), m(memo, b)))
                 }
