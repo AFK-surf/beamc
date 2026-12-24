@@ -219,8 +219,8 @@ starts from the compiled code and stops at the second function; this starts from
 section does not matter. Every loaded input section the map takes from `libbeamrt.a` is in the image with the
 archive's bytes, and each field the linker writes (addresses, words of the global offset table, thread-local
 offsets, the instructions it rewrites, the unwind records and their table) is computed again from the archive's
-relocations. On AArch64 a page and its low bits may be given apart: all parts of one name's address must be of one
-place, also where another name of the same address has its own word of the table (`test_linkrest.py`, which
+relocations. On AArch64 a page and its low bits may be given apart (not next to each other, or in two registers): all such parts
+of one name's address must be of one place, also where another name of the same address has its own word of the table (`test_linkrest.py`, which
 `linkrest-a64.sh` runs). A section whose equal pieces the linker merges is compared by content. A dynamic relocation that writes
 into such a section must be of a word the archive's relocations name; a word may be 0 only for a weak name nothing
 defines; a name the archive defines may not come from another file, and in the image's symbol table (from which
@@ -271,7 +271,7 @@ unreached); hello88 is refused by the certified build (`ssa_lift`: `application:
 `LoadsImage.marks` (`MarksRuntime`; closes `TCB_UNTESTED` `U-RT-EVENTS`) says that the runtime acts for a process only where
 the ABI marks it. The other probes stop at places they know; this one looks for places nobody knows. qemu's user mode runs the
 program with a plugin (`crossing.c`) that sees every block executed on every thread and writes down each transfer of
-control into or out of the compiled code, with `r15` (the process's `ctx`) and the return address on the stack.
+control into or out of the compiled code, with the process's `ctx` (`r15`, `x28`) and the return address (on the stack, `x30`).
 `crossing.py` accepts only
 
 - a direct call or jump that has a relocation, to the symbol it names;
@@ -281,7 +281,8 @@ control into or out of the compiled code, with `r15` (the process's `ctx`) and t
 
 A signal handler on top of compiled code, a system call of it, a return to another call's place or to another process's fail
 (exit 4). It runs hello88 (production build), `xuser` and `xspawn`; the program must print under qemu what it prints without.
-A run is a sample: another interleaving, or a runtime path these programs do not take, is not covered, nor is AArch64 (`U-RT-CALLS`).
+A run is a sample: another interleaving, or a runtime path these programs do not take, is not covered. CI runs it on x86-64
+(machev-probe) and on AArch64 (the job linkrest-aarch64).
 What another thread writes to a process's memory is not seen (PROC-FRAME), and an end of the
 instance that another process or a signal from outside causes is not judged (F0-ONE-PROCESS, PROC-TERMINATION). `test_crossing.py` is
 the negative control. qemu is built from source once, since distributions build it without plugins.

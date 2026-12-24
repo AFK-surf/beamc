@@ -3,13 +3,13 @@
 of a whole run, on every thread (crossing.c records them under qemu), has to be one of the registered ones:
 
   call      a direct call or jump of the compiled code that has a relocation, to the symbol the relocation names; the
-            word on the stack is where the call returns: behind it, or for a jump somewhere in the compiled code or a
+            return address (on the stack, in x30) is where the call returns: behind it, or for a jump somewhere in the compiled code or a
             landing (that it is where the jumping function returns is not checked);
   return    from the runtime to exactly there, in the same process, once;
   entry     by the call instruction of beamrt_call_xentry or beamrt_process_trampoline, to a symbol of the object;
   landing   a `ret` of the compiled code to behind that instruction (`ReturnLanding`), by a process that was entered.
 
-A process is told by its ctx (r15). Anything else fails: another way in or out, a return to another place or of another
+A process is told by its ctx (r15, x28). Anything else fails: another way in or out, a return to another place or of another
 process's call, a signal handler run on top of compiled code, a system call of the compiled code. What this does not
 see: which event a call stands for and what it may do (rt_calls, the rows of check.py); what other threads write to the
 memory of a process while it is in compiled code (PROC-FRAME); an end of the whole
@@ -22,8 +22,28 @@ exit: 0 all registered, 3 one is not, 2 not measured
 """
 import argparse, bisect, collections, re, subprocess, sys
 
-ENTRIES = {"beamrt_call_xentry": b"\xff\xd6", "beamrt_process_trampoline": b"\x41\xff\xd4"}  # `call rsi`, `call r12`
-CALL, JUMP, RET = 0xE8, 0xE9, 0xC3
+CALL, JUMP, RET = "call", "jump", "ret"
+
+
+class X86:
+    machine, plugin = "Advanced Micro Devices X86-64", "ctx=r15"
+    entries = {"beamrt_call_xentry": b"\xff\xd6", "beamrt_process_trampoline": b"\x41\xff\xd4"}  # `call rsi`, `call r12`
+    relocs, addend, field, call_size = ("R_X86_64_PLT32", "R_X86_64_PC32"), ["-", "4"], 1, 5
+
+    @staticmethod
+    def kind(code):
+        return {0xE8: CALL, 0xE9: JUMP, 0xC3: RET}.get(code[0]) if code else None
+
+
+class A64:
+    machine, plugin = "AArch64", "ctx=x28,ret=x30"
+    entries = {"beamrt_call_xentry": b"\x20\x00\x3f\xd6", "beamrt_process_trampoline": b"\x60\x02\x3f\xd6"}  # `blr x1`, `blr x19`
+    relocs, addend, field, call_size = ("R_AARCH64_CALL26", "R_AARCH64_JUMP26"), ["+", "0"], 0, 4
+
+    @staticmethod
+    def kind(code):
+        word = int.from_bytes(code[:4], "little")
+        return RET if word == 0xD65F03C0 else {0x25: CALL, 0x05: JUMP}.get(word >> 26)  # `ret`, `bl`, `b`
 
 
 class NotMeasured(Exception):
@@ -31,7 +51,7 @@ class NotMeasured(Exception):
 
 
 class Judge:
-    """What `image` has to answer: inside(a), byte(a), wants(a) the address the relocation of the call or jump at `a`
+    """What `image` has to answer: inside(a), kind(a) CALL, JUMP, RET or None, call_size, wants(a) the address the relocation of the call or jump at `a`
     asks for or None, starts(a) whether a symbol of the object is there, entry(a) which entry `a` is the call instruction of or
     None, landings the addresses behind those, name(a)."""
 
@@ -44,7 +64,7 @@ class Judge:
         self.bad.append("%s: %s" % (why, " -> ".join(self.image.name(a) for a in at)))
 
     def out(self, frm, to, ctx, back):
-        im, op = self.image, self.image.byte(frm)
+        im, op = self.image, self.image.kind(frm)
         if op == RET and to in im.landings:
             if self.process.pop(ctx, 0) is not None:
                 return self.fail("a landing of a process that is not in compiled code", frm, to)
@@ -54,7 +74,7 @@ class Judge:
             return self.fail("out by no relocated call", frm, to)
         if self.process.get(ctx, 0) is not None:
             return self.fail("a call of a process that is not in compiled code", frm, to)
-        if back != frm + 5 if op == CALL else not (im.inside(back) or back in im.landings):
+        if back != frm + im.call_size if op == CALL else not (im.inside(back) or back in im.landings):
             return self.fail("a call that returns elsewhere", frm, to, back)
         self.kinds["call"] += 1
         self.process[ctx] = (back, to)
@@ -111,6 +131,11 @@ class Image:
     def __init__(self, exe, mapfile, obj):
         with open(exe, "rb") as f:
             self.bytes = f.read()
+        machine = re.search(r"Machine:\s*(.*)", tool("readelf", "-hW", exe)).group(1).strip()
+        self.arch = next((a for a in (X86, A64) if a.machine == machine), None)
+        if not self.arch:
+            raise NotMeasured("an image for %s" % machine)
+        self.call_size = self.arch.call_size
         self.loads = []
         for l in tool("readelf", "-lW", exe).splitlines():
             p = l.split()
@@ -138,10 +163,10 @@ class Image:
             m = re.match(r"Relocation section '([^']+)'", l)
             section = m.group(1) if m else section
             p = l.split()
-            if section == ".rela.text" and len(p) == 7 and p[2] in ("R_X86_64_PLT32", "R_X86_64_PC32") and p[5:] == ["-", "4"]:
-                self.relocs[self.lo + int(p[0], 16)] = p[4]
+            if section == ".rela.text" and len(p) == 7 and p[2] in self.arch.relocs and p[5:] == self.arch.addend:
+                self.relocs[self.lo + int(p[0], 16) - self.arch.field] = p[4]
         self.calls = {}
-        for n, op in ENTRIES.items():
+        for n, op in self.arch.entries.items():
             a = self.one(n)
             i = self.read(a, 64).find(op)
             if i < 0:
@@ -163,11 +188,11 @@ class Image:
     def inside(self, a):
         return self.lo <= a < self.hi
 
-    def byte(self, a):
-        return (self.read(a, 1) or b"\0")[0]
+    def kind(self, a):
+        return self.arch.kind(self.read(a, 4))
 
     def wants(self, a):
-        name = self.relocs.get(a + 1)
+        name = self.relocs.get(a)
         return self.one(name) if name else None
 
     def starts(self, a):
@@ -191,7 +216,7 @@ def main():
     try:
         image = Image(args.exe, args.map, args.obj)
         if not args.record:
-            print("code=%#x,lo=%#x,hi=%#x" % (image.code, image.lo, image.hi))
+            print("%s,code=%#x,lo=%#x,hi=%#x" % (image.arch.plugin, image.code, image.lo, image.hi))
             return 0
         with open(args.record) as f:
             judge = Judge(image).run(f)

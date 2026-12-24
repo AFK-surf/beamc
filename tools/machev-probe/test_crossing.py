@@ -3,7 +3,7 @@
 import os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from crossing import CALL, JUMP, RET, Judge, NotMeasured  # noqa: E402
+from crossing import A64, CALL, JUMP, RET, X86, Judge, NotMeasured  # noqa: E402
 
 # compiled code 0x1000..0x2000: a function at 0x1000 with a call at 0x1010 and a jump at 0x1020 to the thunk at 0x5000,
 # a call without a relocation at 0x1030, a `ret` at 0x1040; the entry's call instruction at 0x6000, 2 bytes
@@ -11,11 +11,11 @@ CTX, OTHER = 0x9000, 0x9800
 
 
 class Image:
-    landings = {0x6002}
+    landings, call_size = {0x6002}, 5
     ops = {0x1010: CALL, 0x1020: JUMP, 0x1030: CALL, 0x1040: RET, 0x1050: RET}
 
     def inside(self, a): return 0x1000 <= a < 0x2000
-    def byte(self, a): return self.ops.get(a, 0)
+    def kind(self, a): return self.ops.get(a)
     def wants(self, a): return 0x5000 if a in (0x1010, 0x1020) else None
     def starts(self, a): return a == 0x1000
     def entry(self, a): return "beamrt_call_xentry" if a == 0x6000 else None
@@ -70,6 +70,11 @@ def main():
     for name, lines, end in (("no end", GOOD, ""), ("nothing recorded", [], "# end"), ("no landing", GOOD[:3], "# end"),
                              ("a line cut short", GOOD + ["o 1010"], "# end"), ("lines after the end", GOOD + ["# end"] + GOOD, "")):
         assert judge(lines, end) == "not measured", (name, judge(lines, end))
+    for arch, codes in ((X86, {"e811223344": CALL, "e911223344": JUMP, "c3": RET, "ffd6": None, "90": None, "": None}),
+                        (A64, {"01000094": CALL, "ffffff97": CALL, "01000014": JUMP, "ffffff17": JUMP, "c0035fd6": RET,
+                               "20003fd6": None, "20001fd6": None, "20035fd6": None, "1f2003d5": None, "": None})):
+        for code, kind in codes.items():
+            assert arch.kind(bytes.fromhex(code)) == kind, (arch, code)
     print("test_crossing: ok")
 
 

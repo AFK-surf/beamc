@@ -19,7 +19,7 @@ be left 0 for a weak name that nothing defines. A dynamic relocation that writes
 of a word its relocations name.
 AArch64: the absolute and place-relative words, the 26-bit branches, the page of an address and its low 12 bits (scaled
 by the access), the same of a global offset table's word, and the four instructions that ask for a thread-local offset.
-The parts of one name's address, wherever they are, are of one place. The linker takes an address in reach by `nop; adr`, and one through the table without it by `adrp; add` or the same `adr`.
+The parts of one name's address that are given apart, wherever they are, are of one place. The linker takes an address in reach by `nop; adr`, and one through the table without it by `adrp; add` or the same `adr`.
 A place in a section whose equal pieces the linker merges (SHF_MERGE) is compared by content: the bytes there are
 the archive's piece. .eh_frame is put together again by the linker from the records of functions it kept (the map gives
 the place of each run of them): a record's bytes are the archive's, its fields hold what their relocations ask for,
