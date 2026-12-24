@@ -177,7 +177,8 @@ abbrev StartBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryP
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi ar0 w0) (ma pi ar0 w0) vn npin psT.lits
       (y.1, y.2.1) ∧
     BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn ∧
-    (pin.ctx = σt.proc.ctxAddr ∧ BeamcProofs.CertCheck.VnLane.VnLane vn ∧ SlotMem (cm pi ar0 w0) y.2.1 σt) ∧
+    (pin.ctx = σt.proc.ctxAddr ∧ BeamcProofs.CertCheck.VnLane.VnLane vn ∧ SlotMem (cm pi ar0 w0) y.2.1 σt ∧
+      BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 y.2.1 vn) ∧
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin ∧
     (BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) ∧
       BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch) ∧
