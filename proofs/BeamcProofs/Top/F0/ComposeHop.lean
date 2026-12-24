@@ -216,11 +216,14 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   have kets := not_getD (l := objF0.atoms) (s := "ets") (by decide) (by decide)
   have kal := not_getD (l := objF0.atoms) (s := "alias") (by decide) (by decide)
   have kos := not_getD (l := objF0.atoms) (s := "os") (by decide) (by decide)
+  have kmaps := not_getD (l := objF0.atoms) (s := "maps") (by decide) (by decide)
+  have kpt := not_getD (l := objF0.atoms) (s := "persistent_term") (by decide) (by decide)
   simp only [F0Builtin, BeamcProofs.Spec.f0Builtins, List.mem_cons, List.not_mem_nil, or_false,
     Prod.mk.injEq] at hb
   rcases hb with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
     ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ |
-    ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩
+    ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ |
+    ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩
   · rw [km m hm, kf f hf]; exact gmiBuiltin
   · rw [km m hm, kf f hf]; exact gmiBuiltin2
   · exact absurd hf (kd f)
@@ -233,6 +236,10 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   · exact absurd hm (kets m)
   · exact absurd hf (kal f)
   · exact absurd hm (kos m)
+  · exact absurd hm (kmaps m)
+  · exact absurd hm (kets m)
+  · exact absurd hm (kets m)
+  · exact absurd hm (kpt m)
 
 /-- **`LitSees` on the F0 run**: its programs have no literals (`stF0_literals`), so no literal
 lookup succeeds. -/

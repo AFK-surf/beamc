@@ -180,6 +180,14 @@ structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model
   extracted checker decodes them from the object's literal view (`Image.litProg`), references
   resolved (`LIT-AREA-LOADED`, META-LOAD's named clause; `litSees_of_run` reads it). -/
   litLoaded : ∀ v, obj.litProg = some v → LitValue.LitAreaLoaded model.link v literals
+  /-- `literals.lambda` is the object's own lambda table (`Image.lambdaCode`). This only names the table:
+  `literals.lambda` is read by `FullRepr.closure` and the `makeFun` row alone, so taking that value
+  satisfies the field, and it says nothing of memory. That the code word of a descriptor in memory agrees
+  with the table (beamrt interns a `FunEntry` with a code word only from the object's linked local fun
+  rows, `program::local_fun`) is trusted where a `FullRepr` of a closure is given: by `RowSem.holds` (the
+  `makeFun` row, and the rows of runtime calls that return a closure; `META-RT`) and by the boot state's
+  arguments (`META-LOAD`). -/
+  lambdas : literals.lambda = obj.lambdaCode
 
 /-- `bifTable`'s one-way half over the link's own names (`OtpBifTableN`), the shape its consumers
 take (`env.otpBifTableN`). -/

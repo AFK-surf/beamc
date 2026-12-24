@@ -1885,6 +1885,7 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
         let pairs: Vec<_> = (0..100).map(|i| (Eterm::small(i), Eterm::small(i))).collect();
         vec![Eterm::small(50), crate::map::from_pairs(p, &pairs)]
     }),
+    ("maps", "remove", |p| vec![Eterm::FALSE, crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1))])]),
     ("maps", "remove", |_| vec![Eterm::OK, Eterm::small(1)]),
     ("ets", "insert", |p| vec![crate::atom!("commute_table"), heap::make_tuple(p, &[Eterm::OK, Eterm::small(7)])]),
     ("ets", "insert", |_| vec![crate::atom!("commute_table"), Eterm::OK]),
@@ -2140,8 +2141,9 @@ fn nth_signal(kind: usize, i: u64, other: Eterm, alias: u64, harmless: Eterm) ->
 }
 
 /// Runs `run` while another thread sends `p` signals of every kind in turn, from the kind `first` on, the first
-/// before `run` begins; those not sent when it ends are sent then, so that every run has the same ones. With what
-/// `run` gave: how many signals it put into `p`'s queue itself, and the kinds that the other thread did meanwhile.
+/// before `run` begins and the second not until it is about to; those not sent when it ends are sent then, so that
+/// every run has the same ones. With what `run` gave: how many signals it put into `p`'s queue itself, and the kinds
+/// that the other thread did meanwhile.
 fn while_another_sends<R>(
     p: &mut Process,
     first: usize,
@@ -2156,11 +2158,15 @@ fn while_another_sends<R>(
     let send = |i: usize| scheduler::push_signal(&me, nth_signal(kind(i), i as u64, other, alias, harmless), false);
     let waiting = p.shared().inbound.pending();
     // Not on this stack, every word of which `call` compares.
-    let shared = Box::new((AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false)));
-    let (begun, sent, over) = &*shared;
+    let shared = Box::new((AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false), AtomicBool::new(false)));
+    let (begun, sent, go, over) = &*shared;
     let (result, meanwhile) = std::thread::scope(|threads| {
         threads.spawn(|| {
             for i in 0..ALL {
+                // Or all would be sent while this thread waits for a processor.
+                while i > 0 && !go.load(Ordering::SeqCst) {
+                    std::hint::spin_loop();
+                }
                 if over.load(Ordering::SeqCst) {
                     break;
                 }
@@ -2175,6 +2181,7 @@ fn while_another_sends<R>(
         }
         // One that is being sent now may be in the queue already: it does not count.
         let before = begun.load(Ordering::SeqCst);
+        go.store(true, Ordering::SeqCst);
         let result = run(p);
         let meanwhile = (before..sent.load(Ordering::SeqCst)).map(kind).collect();
         over.store(true, Ordering::SeqCst);
@@ -2307,14 +2314,14 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
         assert!(seen.contains(&key), "{key:?} has no case");
     }
     // On a busy machine the other thread may not get to send anything while so short a call runs: again, then.
-    let all_came = || kinds.borrow().iter().all(|&times| times > 0);
-    let start = std::time::Instant::now();
-    for case in (0..COMMUTE.len()).cycle() {
-        if all_came() || start.elapsed().as_secs() > 60 {
-            break;
-        }
+    // So many times, not so long: a busy machine is slow as well.
+    let mut again = (0..COMMUTE.len()).cycle().take(10 * COMMUTE.len());
+    while kinds.borrow().contains(&0) {
+        let Some(case) = again.next() else { break };
         run("c", "t", case);
     }
-    println!("came during a call, of each kind: {:?}", kinds.borrow());
-    assert!(all_came());
+    let kinds = kinds.into_inner();
+    println!("came during a call, of each kind: {kinds:?}");
+    let never: Vec<_> = (0..KINDS).filter(|&kind| kinds[kind] == 0).collect();
+    assert!(never.is_empty(), "never came during a call: the kinds {never:?} of `nth_signal`; of each kind: {kinds:?}");
 }

@@ -57,15 +57,42 @@ def imgF0L : Image := Image.ofCompiled tablesF0L
 reading the headline's `LitAgrees` (`Top/Obligations.lean`, real-driver branch:
 `obj.litProg = some vo`, `obj.dataSyms = (Image.ofProgram vo).dataSyms`) states of the written
 object (`objF0L_litProg`, `objF0L_dataSyms`). The reduction sites and the function table are the
-image's, as for `objF0` (not object data; `DriverAgrees` reads them from the image). -/
-noncomputable def objF0L : Image :=
+image's, as for `objF0` (not object data; `DriverAgrees` reads them from the image).
+
+The sample has no lambda, so its local fun rows are `[]` (`objF0L`). The rows are a parameter for
+`objF0Lam` only: everything here but `LoadsImage.lambdas` is about the object's other tables. -/
+noncomputable def objF0LRows (rows : List ((Nat × Nat × Nat) × Nat)) : Image :=
   { Image.ofCompiled tablesObjF0L with
     redsSites := imgF0L.redsSites
     funcs := imgF0L.funcs
+    localFuns := rows
     dataSyms := (Image.ofProgram viewObjF0L).dataSyms
     litProg := some viewObjF0L }
 
+/-- The object the certified driver writes for F0L (`objF0LRows` with the sample's own local fun rows:
+none). -/
+noncomputable def objF0L : Image := objF0LRows []
+
+/-- **A made up object with a lambda**: `objF0L`'s tables with one local fun row the driver did not write.
+No certified image has a lambda today (`META-LOAD`), so none could be read from a real one. The row makes
+`module_info/1` (x-entry 368, one parameter) a lambda with one capture and FunT index 0. It is there to
+show `LoadsImage.lambdas` and `ClosureLambda.closure_is_lambda` on a table that is not empty; no code of
+the object makes a closure. -/
+noncomputable def objF0Lam : Image := objF0LRows [((368, 1, 31), 0)]
+
 theorem objF0L_litProg : objF0L.litProg = some viewObjF0L := rfl
+
+theorem objF0L_localFuns : objF0L.localFuns = [] := rfl
+
+theorem objF0Lam_funcs : objF0Lam.funcs = [(358, 31, 0), (363, 31, 0), (368, 31, 1)] := rfl
+
+theorem objF0Lam_localFuns : objF0Lam.localFuns = [((368, 1, 31), 0)] := rfl
+
+/-- **`objF0Lam`'s lambda table is not empty**: its lambda, of no argument and one capture. -/
+theorem objF0Lam_lambdaCode : objF0Lam.lambdaCode 31 0 0 1 = some 368 := by
+  unfold Image.lambdaCode
+  rw [objF0Lam_funcs, objF0Lam_localFuns]
+  rfl
 
 theorem objF0L_dataSyms : objF0L.dataSyms = (Image.ofProgram viewObjF0L).dataSyms := rfl
 
@@ -105,9 +132,9 @@ theorem linkF0L_bifTable : BifFirstExactN linkF0L linkF0L.names := by
   intro m f a
   simp [linkF0L]
 
-/-- **`LINK-DATA` on `objF0L`.** -/
-theorem linkData_f0lit {St World : Type} (model : NativeModel St World) (h : model.link = linkF0L) :
-    model.LinkData objF0L :=
+/-- **`LINK-DATA` on `objF0L`**, whatever its local fun rows. -/
+theorem linkData_f0lit (rows : List ((Nat × Nat × Nat) × Nat)) {St World : Type}
+    (model : NativeModel St World) (h : model.link = linkF0L) : model.LinkData (objF0LRows rows) :=
   NativeModel.LinkData.of_eq fun S => by rw [h]; rfl
 
 /-- The linked address of the read-only literal area. -/
@@ -130,11 +157,19 @@ noncomputable def litsF0LWords : Mem := fun a =>
     else none
   else none
 
-/-- The constant area of the witness. The witness holds no map: no two keys are in order. -/
-noncomputable def litsF0L : ConstArea := { ConstArea.empty with words := litsF0LWords }
+/-- A lambda table (`ConstArea.lambda`). -/
+abbrev LamTable := Nat → Nat → Nat → Nat → Option UInt64
+
+/-- The constant area of the witness, with the lambda table `lam` (`LoadsImage.lambdas` fixes it to the
+object's). The witness holds no map: no two keys are in order. -/
+noncomputable def litsOf (lam : LamTable) : ConstArea :=
+  { ConstArea.empty with words := litsF0LWords, lambda := lam }
+
+/-- The constant area of `objF0L`. -/
+noncomputable abbrev litsF0L : ConstArea := litsOf objF0L.lambdaCode
 
 /-- Every word of the constant area is aligned and inside `[roBase, roBase + 2 ^ 32)`. -/
-theorem litsF0L_range {a : Nat} (h : (litsF0L a).isSome) :
+theorem litsF0L_range {lam : LamTable} {a : Nat} (h : (litsOf lam a).isSome) :
     roBase ≤ a ∧ a + 8 ≤ roBase + 2 ^ 32 ∧ a % 8 = 0 := by
   change (litsF0LWords a).isSome at h
   unfold litsF0LWords at h
@@ -154,7 +189,8 @@ theorem litsF0L_range {a : Nat} (h : (litsF0L a).isSome) :
     · simp at h
   · simp at h
 
-theorem litsF0L_lo {a : Nat} (h : (litsF0L a).isSome) : litLo ≤ a ∧ a + 8 ≤ litHi := by
+theorem litsF0L_lo {lam : LamTable} {a : Nat} (h : (litsOf lam a).isSome) :
+    litLo ≤ a ∧ a + 8 ≤ litHi := by
   obtain ⟨h1, h2, -⟩ := litsF0L_range h
   have e1 : roBase = litLo + 4294967296 + 816 := rfl
   have e2 : litHi = litLo + 68719476736 := rfl
@@ -163,7 +199,8 @@ theorem litsF0L_lo {a : Nat} (h : (litsF0L a).isSome) : litLo ≤ a ∧ a + 8 �
 /-- **`LIT-AREA-LOADED` on `objF0L`**: the constant area holds the decoded read-only area at the
 linked address of `beamc_pure_literals`; the literal storage is empty (the object's literal
 `.bss` size is `0`). -/
-theorem litsF0L_loaded : ∀ v, objF0L.litProg = some v → LitValue.LitAreaLoaded linkF0L v litsF0L := by
+theorem litsF0L_loaded (rows : List ((Nat × Nat × Nat) × Nat)) (lam : LamTable) :
+    ∀ v, (objF0LRows rows).litProg = some v → LitValue.LitAreaLoaded linkF0L v (litsOf lam) := by
   intro v hv
   have hv : v = viewObjF0L := (Option.some.inj hv).symm
   subst hv
@@ -185,18 +222,19 @@ theorem litsF0L_loaded : ∀ v, objF0L.litProg = some v → LitValue.LitAreaLoad
     rw [dif_pos ex, if_pos ⟨by omega, by omega⟩, hc]
     simp [hw]
 
-theorem litsF0L_none_of_lt {a : Nat} (h : a + 8 ≤ litLo ∨ litHi ≤ a) : litsF0L a = none := by
-  cases hl : litsF0L a with
+theorem litsF0L_none_of_lt {lam : LamTable} {a : Nat} (h : a + 8 ≤ litLo ∨ litHi ≤ a) :
+    litsOf lam a = none := by
+  cases hl : litsOf lam a with
   | none => rfl
   | some x =>
-    have := litsF0L_lo (a := a) (by rw [hl]; rfl)
+    have := litsF0L_lo (lam := lam) (a := a) (by rw [hl]; rfl)
     omega
 
 /-! ## The boot memory: `bootWords` and the constant area -/
 
 /-- The memory words at the entry: `bootWords` outside `[litLo, litHi)`, the constant area inside. -/
 noncomputable def bootWordsL (ws hs : List (BitVec 64)) (a : Nat) : BitVec 64 :=
-  if litLo ≤ a ∧ a < litHi then ((litsF0L a).map fun x => BitVec.ofNat 64 x.toNat).getD 0
+  if litLo ≤ a ∧ a < litHi then ((litsF0LWords a).map fun x => BitVec.ofNat 64 x.toNat).getD 0
   else bootWords ws hs a
 
 theorem bootWordsL_out {ws hs : List (BitVec 64)} {a : Nat} (h : a < litLo ∨ litHi ≤ a) :
@@ -248,7 +286,7 @@ theorem xWord_bootL {World : Type} (ws hs : List (BitVec 64)) (world : World) (i
 /-- The overflow buffer of the boot state (`XExtraSep`): as `xsep_boot`; the constant area lies
 above the stack. -/
 theorem xsep_bootL {World : Type} (ws hs : List (BitVec 64)) (world : World) (prog : MachEv.Prog)
-    (lits : prog.literals = litsF0L) :
+    {lam : LamTable} (lits : prog.literals = litsOf lam) :
     XExtraSep abiReal prog (bootView (heapTop hs) (wordMem (bootWordsL ws hs))
       (bootProc ws world) (BitVec.ofNat 64 stackBase) (BitVec.ofNat 64 stackEnd)) := by
   have xp := ctxWord_bootL ws hs world .xExtra trivial
@@ -268,21 +306,23 @@ theorem xsep_bootL {World : Type} (ws hs : List (BitVec 64)) (world : World) (pr
     simp only [abiReal, ctxBase] at lt ⊢
     omega
   · simp only [bootView, bootProc, Option.orElse, lits] at hx
-    have := litsF0L_lo (a := a) (by rw [hx]; rfl)
+    have := litsF0L_lo (lam := lam) (a := a) (by rw [hx]; rfl)
     right
     show (BitVec.ofNat 64 stackBase).toNat ≤ a
     rw [BitVec.toNat_ofNat]; unfold stackBase litLo at *; omega
   · simp [bootView, bootProc] at hb
 
 /-- The heap view of the boot state, with the constant area. -/
-noncomputable def bootHeapViewL {World : Type} (ws hs : List (BitVec 64)) (world : World) : HeapView :=
-  bootHeap Arch.x86 litsF0L (bootView (heapTop hs) (wordMem (bootWordsL ws hs))
+noncomputable def bootHeapViewL (lam : LamTable) {World : Type} (ws hs : List (BitVec 64))
+    (world : World) : HeapView :=
+  bootHeap Arch.x86 (litsOf lam) (bootView (heapTop hs) (wordMem (bootWordsL ws hs))
     (bootProc ws world) (BitVec.ofNat 64 stackBase) (BitVec.ofNat 64 stackEnd))
 
 /-- The boot heap view reads the heap words `W` from `youngBase` on. -/
-theorem bootHeapViewL_words {World : Type} (ws : List (BitVec 64)) (W : List UInt64) (world : World)
+theorem bootHeapViewL_words (lam : LamTable) {World : Type} (ws : List (BitVec 64)) (W : List UInt64)
+    (world : World)
     (fit : W.length < 2 ^ 57) :
-    WordsAt (bootHeapViewL ws (W.map fun w => BitVec.ofNat 64 w.toNat) world).stable youngBase W := by
+    WordsAt (bootHeapViewL lam ws (W.map fun w => BitVec.ofNat 64 w.toNat) world).stable youngBase W := by
   apply wordsAt_of_get
   intro j hj
   have top := heapTop_toNat (W.map fun w => BitVec.ofNat 64 w.toNat) (by simpa using fit)
@@ -306,12 +346,13 @@ theorem bootHeapViewL_words {World : Type} (ws : List (BitVec 64)) (W : List UIn
   simp [List.getElem?_eq_getElem hj]
 
 /-- **G1 at the boot state, with the constant area**, as `bootEntered`. -/
-theorem bootEnteredL {World : Type} (args : List FullVal) (ws : List (BitVec 64)) (W : List UInt64)
+theorem bootEnteredL (lam : LamTable) {World : Type} (args : List FullVal) (ws : List (BitVec 64))
+    (W : List UInt64)
     (fit : W.length < 2 ^ 57) (len : ws.length = args.length) (hmax : args.length ≤ 255)
     (repr : ∀ h : HeapView, WordsAt h.stable youngBase W →
       ∀ i (hi : i < args.length), FullRepr h (ws[i]'(len ▸ hi)) args[i])
     (process : Process World) (empty : process.mailbox.messages = []) (entry : Nat) :
-    BootEnteredX86 abiReal litsF0L args process
+    BootEnteredX86 abiReal (litsOf lam) args process
       (bootStateL entry ws (W.map fun w => BitVec.ofNat 64 w.toNat)) := by
   generalize ehs : (W.map fun w => BitVec.ofNat 64 w.toNat) = hs
   have hsl : hs.length < 2 ^ 57 := by rw [← ehs]; simpa using fit
@@ -390,7 +431,7 @@ theorem bootEnteredL {World : Type} (args : List FullVal) (ws : List (BitVec 64)
     simp only [List.get_eq_getElem, List.getElem_range]
     rw [xWord_bootL ws hs process.world i (by omega), List.getElem?_eq_getElem (len ▸ h₂),
       Option.getD_some]
-    have words := bootHeapViewL_words ws W process.world fit
+    have words := bootHeapViewL_words lam ws W process.world fit
     rw [ehs] at words
     exact repr _ words i h₂
   · -- `fresh`: the young block, the stack and `ctx` are below `litLo` or above `litHi`.
@@ -406,15 +447,15 @@ theorem bootEnteredL {World : Type} (args : List FullVal) (ws : List (BitVec 64)
       simp only [abiReal, ctxBase, litLo] at lt h3 ⊢
       omega
   · -- `literalsMem`: the constant area's words are in the boot memory.
-    have r := litsF0L_range (a := a) (by rw [h]; rfl)
-    have lo := litsF0L_lo (a := a) (by rw [h]; rfl)
+    have r := litsF0L_range (lam := lam) (a := a) (by rw [h]; rfl)
+    have lo := litsF0L_lo (lam := lam) (a := a) (by rw [h]; rfl)
     rw [words_wordMem _ _ r.2.2 (by unfold litHi at lo; omega)]
     unfold bootWordsL
-    rw [if_pos ⟨lo.1, by omega⟩, h]
+    rw [if_pos ⟨lo.1, by omega⟩, show litsF0LWords a = some x from h]
     simp
   · -- `offSep`: the constant area is apart from the young block, the stack and `ctx`.
     simp only [bootProc, Option.orElse] at h
-    have lo := litsF0L_lo h
+    have lo := litsF0L_lo (lam := lam) h
     rw [heapLimit]
     simp only [bootProc]
     rw [top, yb, sb, se]
@@ -425,34 +466,34 @@ theorem bootEnteredL {World : Type} (args : List FullVal) (ws : List (BitVec 64)
     simp only [abiReal, ctxBase, litLo] at lt lo ⊢
     omega
 
-/-! ## The model (`LoadsImageWitness.modelF0`'s, over `objF0L` and the constant area `litsF0L`) -/
+/-! ## The model (`LoadsImageWitness.modelF0`'s, over `objF0L` and the constant area `litsOf lam`) -/
 
 /-- At the landing the process returns the value the return register represents in every ghost heap
-of the state, as `landingReturn`, over the constant area `litsF0L`. -/
-def landingReturnL (s : X86St) (v : FullVal) : Prop :=
+of the state, as `landingReturn`, over the constant area `litsOf lam`. -/
+def landingReturnL (lam : LamTable) (s : X86St) (v : FullVal) : Prop :=
   s.pc = bootRetNat ∧ s.r Arch.x86.retReg ≠ theNonValue ∧
-  ∀ (ms : MachEv.State Unit), GhostSub x86View Arch.x86 abiReal litsF0L ms s →
+  ∀ (ms : MachEv.State Unit), GhostSub x86View Arch.x86 abiReal (litsOf lam) ms s →
     ∀ w, ms.outcome = .returned w → s.r Arch.x86.retReg = w →
-    ∀ v', FullRepr (landingView Arch.x86 litsF0L ms) w v' → v' = v
+    ∀ v', FullRepr (landingView Arch.x86 (litsOf lam) ms) w v' → v' = v
 
-/-- `landingExit` over the constant area `litsF0L`. -/
-def landingExitL (s : X86St) (e : Exception) : Prop :=
+/-- `landingExit` over the constant area `litsOf lam`. -/
+def landingExitL (lam : LamTable) (s : X86St) (e : Exception) : Prop :=
   s.pc = bootRetNat ∧ s.r Arch.x86.retReg = theNonValue ∧
-  ∀ (ms : MachEv.State Unit), GhostSub x86View Arch.x86 abiReal litsF0L ms s →
+  ∀ (ms : MachEv.State Unit), GhostSub x86View Arch.x86 abiReal (litsOf lam) ms s →
     ms.outcome = .returned (s.r Arch.x86.retReg) → ms.proc.pendingExit = none →
     ((ctxWord abiReal ms .excClass ≠ 0 ∧
-        ∀ cls reason, ExcHead Arch.x86 abiReal litsF0L ms cls reason →
+        ∀ cls reason, ExcHead Arch.x86 abiReal (litsOf lam) ms cls reason →
           e.cls = cls ∧ e.reason = reason) ∨
       (ctxWord abiReal ms .excClass = 0 ∧ e = exitOf landingNormal))
 
 /-- The ABI: `abiF0`'s, the thunk entries being those of `objF0L`'s relocations. -/
-def abiF0L : EventABI X86St Unit where
+def abiF0L (lam : LamTable) : EventABI X86St Unit where
   definingModule _ := 0
   bifAt _ := none
   resumeBif _ _ _ := False
   gcAt _ _ _ := False
-  exitAt := landingExitL
-  returnAt := landingReturnL
+  exitAt := landingExitL lam
+  returnAt := landingReturnL lam
   otherEvent _ _ _ _ _ := False
   failStopAt s := ∃ off sym, s.pc = externPc off ∧ RelocAtX86 objF0L.relocs off sym
 
@@ -475,7 +516,7 @@ theorem runtimeF0L_agrees : RuntimeAtomsAgree objF0L.atoms runtimeF0L where
 set_option maxRecDepth 100000 in
 theorem text_below_landingL : objF0L.text.length < bootRetNat := by decide
 
-theorem codeQuiet_f0lit : CodeQuiet x86View abiF0L objF0L.text.length := by
+theorem codeQuiet_f0lit (lam : LamTable) : CodeQuiet x86View (abiF0L lam) objF0L.text.length := by
   intro s lt
   have ne : s.pc ≠ bootRetNat := by
     have := text_below_landingL
@@ -489,16 +530,18 @@ theorem codeQuiet_f0lit : CodeQuiet x86View abiF0L objF0L.text.length := by
   unfold bootRetNat at this
   omega
 
-theorem failStopScope_f0lit : FailStopScope x86View abiF0L (RelocAtX86 objF0L.relocs) :=
+theorem failStopScope_f0lit (lam : LamTable) :
+    FailStopScope x86View (abiF0L lam) (RelocAtX86 objF0L.relocs) :=
   fun _ h => h
 
-theorem coherent_f0lit (boot : Image → BeamcProofs.Opt.FullPassSound.ExportedCall → Process Unit →
+theorem coherent_f0lit (lam : LamTable)
+    (boot : Image → BeamcProofs.Opt.FullPassSound.ExportedCall → Process Unit →
     EventState X86St Unit → Prop) :
-    (NativeModel.mk abiF0L runtimeF0L linkF0L boot).Coherent :=
+    (NativeModel.mk (abiF0L lam) runtimeF0L linkF0L boot).Coherent :=
   ⟨fun _ _ _ _ _ _ _ h => h.elim, fun _ _ _ _ _ _ h => h.elim, fun _ _ _ _ _ h _ => h.elim⟩
 
-theorem returnLanding_f0lit :
-    ReturnLanding x86View abiF0L Arch.x86 abiReal litsF0L objF0L.text.length bootRetBV.toNat where
+theorem returnLanding_f0lit (lam : LamTable) :
+    ReturnLanding x86View (abiF0L lam) Arch.x86 abiReal (litsOf lam) objF0L.text.length bootRetBV.toNat where
   outside := by rw [bootRetBV_toNat]; exact Nat.le_of_lt text_below_landingL
   notThunk off h := by
     rw [bootRetBV_toNat] at h
@@ -522,8 +565,8 @@ theorem returnLanding_f0lit :
       · exact ⟨exitOf landingNormal, hpc, hnv, fun ms g _ _ =>
           Or.inr ⟨by rw [ctxWord_ghost g]; exact c0, rfl⟩⟩
       · by_cases ex : ∃ (ms : MachEv.State Unit) (cls : ExcClass) (reason : FullVal),
-            GhostSub x86View Arch.x86 abiReal litsF0L ms s ∧
-              ExcHead Arch.x86 abiReal litsF0L ms cls reason
+            GhostSub x86View Arch.x86 abiReal (litsOf lam) ms s ∧
+              ExcHead Arch.x86 abiReal (litsOf lam) ms cls reason
         · obtain ⟨ms0, cls0, reason0, g0, h0⟩ := ex
           refine ⟨⟨cls0, reason0, .nil⟩, hpc, hnv, fun ms g _ _ =>
             Or.inl ⟨by rw [ctxWord_ghost g]; exact c0, fun cls reason h => ?_⟩⟩
@@ -545,8 +588,8 @@ theorem returnLanding_f0lit :
               fun cls reason h => (ex ⟨ms, cls, reason, g, h⟩).elim⟩⟩
     · left
       by_cases ex : ∃ (ms : MachEv.State Unit) (v : FullVal),
-          GhostSub x86View Arch.x86 abiReal litsF0L ms s ∧
-            FullRepr (landingView Arch.x86 litsF0L ms) (s.r Arch.x86.retReg) v
+          GhostSub x86View Arch.x86 abiReal (litsOf lam) ms s ∧
+            FullRepr (landingView Arch.x86 (litsOf lam) ms) (s.r Arch.x86.retReg) v
       · obtain ⟨ms0, v0, g0, r0⟩ := ex
         refine ⟨v0, hpc, hnv, fun ms g w _ hw v' r => ?_⟩
         rw [← hw] at r
@@ -568,15 +611,17 @@ theorem bootStateL_ret (entry : Nat) (ws hs : List (BitVec 64)) :
   simp [bootWords, spAt, stackEnd, ctxBase, abiReal]
 
 /-- The state beamrt enters the x-entry `entry` with (G1), its return word `bootRetBV`. -/
-def enteredF0L (entry : Nat) (args : List FullVal) (process : Process Unit) (s : X86St) : Prop :=
+def enteredF0L (lam : LamTable) (entry : Nat) (args : List FullVal)
+    (process : Process Unit) (s : X86St) : Prop :=
   s.pc = entry ∧ x86BootRet s = bootRetBV ∧ (∀ v ∈ args, ValidEntryValue noFuns v) ∧
-    BootEnteredX86 abiReal litsF0L args process s ∧ args.length ≤ maxEntryArgs ∧
+    BootEnteredX86 abiReal (litsOf lam) args process s ∧ args.length ≤ maxEntryArgs ∧
     process.mailbox.peeked = none
 
 open BootArgsHeap in
-noncomputable def exportBootF0L : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
-    (fun _ args process s => BootEnteredX86 abiReal litsF0L args process s) where
-  entered := enteredF0L
+noncomputable def exportBootF0L (lam : LamTable) :
+    ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
+    (fun _ args process s => BootEnteredX86 abiReal (litsOf lam) args process s) where
+  entered := enteredF0L lam
   entered_pc h := h.1
   entered_ret h := h.2.1
   entered_valid h := h.2.2.1
@@ -594,7 +639,7 @@ noncomputable def exportBootF0L : ExportBoot X86St Unit X86St.pc x86BootRet noFu
     refine ⟨bootStateL entry (e.1.map fun r => BitVec.ofNat 64 r.toNat)
         (e.2.map fun w => BitVec.ofNat 64 w.toNat), rfl, bootStateL_ret _ _ _, valid, ?_, len,
         unpeeked⟩
-    refine bootEnteredL args _ e.2 (by rw [hl.1]; omega) (by simp [e, hl.2, speclen]) len
+    refine bootEnteredL lam args _ e.2 (by rw [hl.1]; omega) (by simp [e, hl.2, speclen]) len
       (fun h words i hi => ?_) process empty entry
     have all := encArgs_repr h lays youngBase (by unfold youngBase; omega)
       (by unfold youngBase; omega) (by omega) words
@@ -602,13 +647,17 @@ noncomputable def exportBootF0L : ExportBoot X86St Unit X86St.pc x86BootRet noFu
     have := all.2 i (by rw [hl.2, speclen]; exact hi) hi
     simpa using this
 
-/-- The native model of the witness. -/
-noncomputable def modelF0L : NativeModel X86St Unit := ⟨abiF0L, runtimeF0L, linkF0L, exportBootF0L.boot⟩
+/-- The native model of the witness, over the constant area `litsOf lam`. -/
+noncomputable def modelOf (lam : LamTable) : NativeModel X86St Unit :=
+  ⟨abiF0L lam, runtimeF0L, linkF0L, (exportBootF0L lam).boot⟩
 
-theorem marks_f0lit :
-    modelF0L.MarksRuntime x86View (RelocAtX86 objF0L.relocs) .x86 abiReal litsF0L
+/-- The native model of `objF0L`. -/
+noncomputable abbrev modelF0L : NativeModel X86St Unit := modelOf objF0L.lambdaCode
+
+theorem marks_f0lit (lam : LamTable) :
+    (modelOf lam).MarksRuntime x86View (RelocAtX86 objF0L.relocs) .x86 abiReal (litsOf lam)
       objF0L.text.length bootRetBV.toNat :=
-  ⟨codeQuiet_f0lit, returnLanding_f0lit, failStopScope_f0lit, fun _ _ _ h => False.elim h⟩
+  ⟨codeQuiet_f0lit lam, returnLanding_f0lit lam, failStopScope_f0lit lam, fun _ _ _ h => False.elim h⟩
 
 theorem text_le_externL : objF0L.text.length ≤ 2 ^ 64 := by
   have := text_below_landingL
@@ -618,7 +667,8 @@ theorem text_le_externL : objF0L.text.length ≤ 2 ^ 64 := by
 /-- **`THUNK-RETURN` on the witness**, as `thunkReturn_f0`: no native edge leaves a thunk entry,
 `objF0L`'s reduction sites (14, 85) are text offsets, `abiF0L` has no BIF, GC or observable event,
 and the instance fail-stops there. -/
-theorem thunkReturn_f0lit : General.ThunkReturnAllX86 (obj := objF0L) modelF0L bootRetBV litsF0L := by
+theorem thunkReturn_f0lit (rows : List ((Nat × Nat × Nat) × Nat)) (lam : LamTable) :
+    General.ThunkReturnAllX86 (obj := objF0LRows rows) (modelOf lam) bootRetBV (litsOf lam) := by
   intro prog tbl _ c off hrel t ms1 hpc _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
   have notLanding : t.pc ≠ bootRetNat := by
     rw [hpc]; unfold externPc bootRetNat; omega
@@ -650,21 +700,36 @@ theorem thunkReturn_f0lit : General.ThunkReturnAllX86 (obj := objF0L) modelF0L b
 
 /-! ## `LoadsImage` on `objF0L` -/
 
+/-- `LoadsImage` on the sample's object with any local fun rows, every field at once; the constant area's
+lambdas are the object's. -/
+theorem loadsImage_rows (rows : List ((Nat × Nat × Nat) × Nat)) :
+    General.LoadsImageX86 (obj := objF0LRows rows) (modelOf (objF0LRows rows).lambdaCode) noFuns
+      bootRetBV (litsOf (objF0LRows rows).lambdaCode) :=
+  { coherent := coherent_f0lit _ _
+    interned := runtimeF0L_agrees
+    booting := ⟨⟨exportBootF0L _, rfl⟩, by rw [bootRetBV_toNat]; exact text_below_landingL⟩
+    marks := marks_f0lit _
+    loads := rfl
+    bifTable := linkF0L_bifTable
+    thunkReturn := thunkReturn_f0lit rows _
+    arrivals := Runtime.OneProcess.arrivalsOk ⟨fun _ _ => rfl, fun _ => rfl⟩
+    linkData := linkData_f0lit rows _ rfl
+    litLoaded := litsF0L_loaded rows _
+    lambdas := rfl }
+
 /-- **`LoadsImage` holds on an object with a non-empty literal table (x86-64)**: every field at
 once, `linkData` over the object's own data symbols (`objF0L_dataSyms_pure`, `objF0L_dataSyms_lit`)
 and `litLoaded` over its data view. -/
 theorem loadsImage_f0lit :
     General.LoadsImageX86 (obj := objF0L) modelF0L noFuns bootRetBV litsF0L :=
-  { coherent := coherent_f0lit _
-    interned := runtimeF0L_agrees
-    booting := ⟨⟨exportBootF0L, rfl⟩, by rw [bootRetBV_toNat]; exact text_below_landingL⟩
-    marks := marks_f0lit
-    loads := rfl
-    bifTable := linkF0L_bifTable
-    thunkReturn := thunkReturn_f0lit
-    arrivals := Runtime.OneProcess.arrivalsOk ⟨fun _ _ => rfl, fun _ => rfl⟩
-    linkData := linkData_f0lit modelF0L rfl
-    litLoaded := litsF0L_loaded }
+  loadsImage_rows []
+
+/-- **`LoadsImage` holds on an object with a non-empty lambda table** (`objF0Lam_lambdaCode`; the
+object is made up, see `objF0Lam`): every field at once, `lambdas` over that table. -/
+theorem loadsImage_lam :
+    General.LoadsImageX86 (obj := objF0Lam) (modelOf objF0Lam.lambdaCode) noFuns bootRetBV
+      (litsOf objF0Lam.lambdaCode) :=
+  loadsImage_rows _
 
 /-- **`LINK-DATA` is not degenerate (R10)**: on the joint witness the object's data symbols include
 a literal, and the link places it, and the read-only literal area, at their section's base plus
@@ -681,7 +746,7 @@ theorem linkData_nondegenerate :
 
 /-- The F0L sample's `f/0` export boots with no arguments (its x-entry 358). -/
 theorem f0lit_boots : ∃ native, modelF0L.boot objF0L ⟨31, 32, []⟩ process0 native :=
-  exportBootF0L.boot_nonempty (img := objF0L) (call := ⟨31, 32, []⟩) (entry := 358)
+  (exportBootF0L objF0L.lambdaCode).boot_nonempty (img := objF0L) (call := ⟨31, 32, []⟩) (entry := 358)
     (BootArgs.of_immediate (by decide) (fun _ m => (List.not_mem_nil m).elim) rfl rfl) (by decide)
 
 end BeamcProofs.Top.LinkDataWitness
