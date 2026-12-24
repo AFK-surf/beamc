@@ -379,7 +379,9 @@ theorem bif_run {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {ro : alloc
       (P.X g) eC eC pin (P.W g) ci (P.cm g k0 pi ar0 w0) (P.ma g k0 pi ar0 w0) (R.T.st k.1) (R.T.st k'.1) y
       (restart ar2 st2 cur2) psT ps' ∧
     TgtPc (P.X g) (P.W g) pin ci (R.T.st k'.1) (restart ar2 st2 cur2) ∧
-    ∀ {ks : List (Kont World)}, EntryCsr P abiReal eC ks (R.T.st k.1) → EntryCsr P abiReal eC ks (R.T.st k'.1) := by
+    ∀ {ks : List (Kont World)} {σa : State World}, CalleeRun.StackK P abiReal R row (SiteOk P.arch abiReal P.prog)
+        (AtCall P.arch P.prog) ks σa (R.T.st k.1) →
+      EntryCsr P abiReal eC ks (R.T.st k.1) → EntryCsr P abiReal eC ks (R.T.st k'.1) := by
   have F := S.fn g hg
   have I := F.table.inv ci hs
   obtain ⟨_, _, _, -, -, -, -, -, -, tpc⟩ := id hb
@@ -396,11 +398,25 @@ theorem bif_run {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {ro : alloc
   exact ⟨GcBifRun.gcTgt_bif S r x86 hg G B frame hop hr hpc hs hT hb hi hte fa2 sT hk cs hereI R0 epo ha init he run
       st',
     (GcBifRun.pc_bif S r x86 hg hop hs hb sT hk he run st').1,
-    fun ent => GcBifRun.entry_bif S r x86 hg hop hs hb sT hk hereI he run st' ent⟩
+    fun stack ent => GcBifRun.entry_bif S r x86 hg hop hs hb sT hk hereI he run st' stack ent⟩
 
 end Run
 
 /-! ## The step -/
+
+/-- **A step at no runtime call that stays leaves the pending caller's slot roots as they are.** -/
+theorem off_slots {row : MachEv.AbiRow} {R : WRun P abiReal} (r : RunStat R) {k k' : Nat × Nat}
+    {ks : List (Kont World)} {σa : State World} (stack : CalleeRun.StackK P abiReal R row
+      (SiteOk P.arch abiReal P.prog) (AtCall P.arch P.prog) ks σa (R.T.st k.1)) (o : AheadStay.OffAt R k k') :
+    ∀ kt ∈ ks.head?, Callee.SameRoots P.arch P.prog kt.call (R.T.st k.1) (R.T.st k'.1) := by
+  intro kt hkt
+  obtain ⟨i, q, hk, hin, hsi, off, st⟩ := o
+  obtain ⟨site, top⟩ := top_of_stack stack kt hkt
+  have h := r.slots i hin st (fun cal hcal => by rw [off] at hcal; cases hcal) kt.call site
+    (by rw [hsi]; exact AheadStay.kept_move top)
+  rw [hsi] at h
+  rw [hk]
+  exact h
 
 section Step
 variable {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
@@ -528,7 +544,7 @@ theorem event_run {eC' : Nat → BitVec 64}
     · rw [h2 (not_collects T hr hs hT hy ha fun _ _ _ _ e => by cases h.symm.trans e)]
       obtain ⟨gc, pc, ent⟩ := bif_run S r x86 hg hop G B frame cs here' hr hpc hs hT hb hi hte fa2 sT h R0 epo init
         ha' he run
-      exact ⟨gc, pc, ent⟩
+      exact ⟨gc, pc, ent stack.2.1⟩
   · -- a branch
     obtain ⟨stp, cd, th, el, hstp, hkb⟩ : ∃ stp cd th el,
         (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some stp ∧ stp.kind = .Branch cd th el := by
@@ -553,7 +569,10 @@ theorem event_run {eC' : Nat → BitVec 64}
               swf := fun _ h => by cases h }, fun ent => ?_⟩
     have view := br.hop.view
     rw [eA, eP] at view
-    exact entryCsr_congr (fun _ _ => rfl) view ent
+    obtain ⟨_, _, _, htbl⟩ := S.tbl
+    exact entryCsr_congr (fun _ _ => rfl) S.ret.fc view
+      (off_slots r stack.2.1 (PlainStay.off_branch r.B r.frames r.pc S.thunk htbl S.shared hg (S.facts g hg) T F.entry
+        hop he run stack.2.2.1 stack.1.2 r.keep hs tpc hi hy view).2) ent
 
 /-- **`ExitFacts.runs`** at a plain step of a listed path that goes on. `here`: what holds at every running position up
 to the step's end; `hopRun`: `HopMachOf`'s premise. -/
@@ -593,14 +612,24 @@ theorem runs_of (SS : SegStat P g) (hopRun : HopRun R g k k') :
     obtain ⟨hpc, hs, y, psT, lits, hT, hy, fa, vu, ⟨y', hi, hy', fa'⟩ | ⟨ar, st, cur, ev1, ps', ar2, st2, cur2, hi, hte,
       fa2⟩⟩ := walk_step hr
     · rw [silent hr hpc hs hT hi hy']
-      obtain ⟨Zn, -⟩ := hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
-        (fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy
+      obtain ⟨Zn, _, _, -, -, -, -, -, -, tpc⟩ := hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1
+        (by have := hr.2.2.2.1; omega) (fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)) y psT lits hT fa
+        vu hy
       obtain ⟨_, -, -, -, view⟩ := (HopMachOf.stay_hop R0 S r hg SS trav ep hI hop (fun _ => run)
         (fun _ => r.noStub S trav hop) hopRun (p.choice i) pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi fa' hy'
         Zn).prem hy'
       obtain ⟨eA, eP, -⟩ := S.shared g hg
       rw [eA, eP] at view
-      exact entryCsr_congr (fun _ _ => rfl) view ent
+      rcases id hop with ⟨-, hk0, -⟩ | ⟨he, -⟩
+      · rw [hk0]
+        exact ent
+      obtain ⟨_, _, _, htbl⟩ := S.tbl
+      exact entryCsr_congr (fun _ _ => rfl) S.ret.fc view
+        (off_slots r stack.2.1 (PlainStay.off_silent r.B r.frames r.pc S.thunk htbl S.prod S.shared hg (S.facts g hg) T
+          F.entry hop he run stack.2.2.1 stack.1.2 r.keep hs tpc hi hy'
+          (fun cl => SilentOp.silent_op r.B r.Cut r.E r.frames r.pc S.thunk (S.facts g hg) T F.entry hop ep hI
+            (fun j hj => push_same j hj) (fun _ => run) he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy')
+          view).2) ent
     · have hb := hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
         (fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy
       exact (event hr hpc hs hT hb hi hte fa2 (BeamcProofs.CertCheck.CallMove.noBarrier_of_stay (S.facts g hg).paths

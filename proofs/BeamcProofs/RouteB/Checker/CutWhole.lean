@@ -729,10 +729,18 @@ def StackL (P : WProg World) (Stack : List (Kont World) → State World → Mach
     (ks : List (Kont World)) (σs : State World) (σt : MachEv.State World) : Prop :=
   ∃ pr, Stack ks { σs with process := pr } σt ∧ ∀ tr σ', low P.runtime P.code σs = .next tr σ' → σ'.process = pr
 
+/-- **The word that a location of the caller at its call holds at `t`**, in the activation with entry words `eC`: a
+stack word in place, a callee-saved register's as its entry word. -/
+def entryWord (eC : Nat → BitVec 64) (t : MachEv.State World) : MachEv.Loc → BitVec 64
+  | .slot b => t.m.mem.read64 b
+  | .reg r => eC r
+
 /-- **What the entry words `eC` of the activation called at `s` say at its state `t`** (the caller's half of the
 callee-saved registers, CUT-P-ENDS). A register that is no root at the call holds what it held there (`keep`). One
 that is a root of a level of `s` not yet in a younger frame's save slot represents what it did there (`root`): a
-collection in the activation moves it with its value (CSR-PHYSREG-ROOT). -/
+collection in the activation moves it with its value (CSR-PHYSREG-ROOT). `move`: the words the roots of `s`'s levels
+have become, in the stack or as entry words, are one function of what they were (RELOC-FN across the activation;
+BAR-TGT's `BarSite.move` at the return). -/
 structure EntryHalf (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (eC : Nat → BitVec 64)
     (s t : MachEv.State World) : Prop where
   keep : ∀ r ∈ arch.csrs,
@@ -740,6 +748,7 @@ structure EntryHalf (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
   root : ∀ i r v, i ≤ s.frames.length → r ∈ arch.csrs → MachEv.FLoc.reg r ∈ Callee.rowAt prog s i →
     Callee.lvlLoc arch prog s 0 i (.reg r) = .reg r →
     FullRepr (MachEv.heapView arch prog s) (s.m.regs r) v → FullRepr (MachEv.heapView arch prog t) (eC r) v
+  move : Callee.RootsMoved arch prog s fun i x => entryWord eC t (Callee.lvlLoc arch prog s 0 i x)
 
 /-- **The entry words of the running activation, at `t`, and of its callers** (`EntryHalf`), innermost first, each
 caller at its call. The end check (`csr_exit_ok`) brings the registers back to `eC` at the return, where the caller

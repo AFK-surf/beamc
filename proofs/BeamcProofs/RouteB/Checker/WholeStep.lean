@@ -43,7 +43,7 @@ open BeamcProofs.CertCheck.CutChecked
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.RouteB.Checker.AbsorbedOf (TableOf)
-open BeamcProofs.RouteB.Checker.AheadStay (KeepsCallers StaysAt StubStays)
+open BeamcProofs.RouteB.Checker.AheadStay (KeepsCallers SlotsStay StaysAt StubStays)
 open BeamcProofs.RouteB.Checker.BranchHopOf
 open BeamcProofs.RouteB.Checker.CallClause (AtDirect CallAbi)
 open BeamcProofs.RouteB.Checker.CallResume (TgtRuns)
@@ -176,6 +176,8 @@ structure RunStat (R : WRun P mabi) : Prop where
   /-- A step that stays keeps the pending callers. -/
   keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
     KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))
+  /-- One that is no collection's leaves their slot roots as they are. -/
+  slots : SlotsStay R
   /-- The prophecy `cm` is right at a slot a step of a traversal opens (`RunProph.slotOpens_run`). -/
   opens : ∀ {g k0 i : Nat} {k' : Nat × Nat}, R.ATrav k0 (i + 1) k' → ∀ (c : Nat) (π' : Nat → Nat),
     SlotOpens (P.X g) c (P.cm g k0) π' i (R.T.st k'.1)
@@ -247,7 +249,7 @@ structure StepFacts (R : WRun P mabi) (row : MachEv.AbiRow) (g c k0 : Nat) (π :
     R.Trav g c k0 (i + 1) (kr, 0) →
     TgtBack P mabi row ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) q, ct⟩ (R.T.st kr) →
     ∀ ts vs, ResTys P ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) q, ct⟩ ts →
-    RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
+    ts = [.Term] → RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
     TgtRuns (P.X g) eC (Callee.homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g)
       (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr)
   /-- At the call the producer has there. -/
@@ -300,12 +302,12 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
         G.table CL F.link F.lits G.ri G.edge G.fwd S.trace G.segs hop stubB trav ep hI hno br hp hx hl hk
         (by rw [(S.shared g hg).1]; exact M.al8)
         (by rw [(S.shared g hg).1, G.mabi]; exact M'.sep) (by rw [(S.shared g hg).2.1, G.mabi]; exact M'.osep)
-        (by rw [(S.shared g hg).2.1]; exact M'.omem) hs.1 hs.2.1 S.ret.nr hs.2.2
+        (by rw [(S.shared g hg).2.1]; exact M'.omem) hs.1 hs.2.1 S.ret.nr S.ret.fc hs.2.2
   · rcases hk with hk | hk
     · exact CallClause.call_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
         S.trace S.ret.nr S.call hg G.table G.segs CL G.call G.edge G.ri G.callees G.room G.args
         (fun ci n cl h => (G.rets ci n cl h).imp fun _ h => ⟨h.1, h.2.1⟩) G.tie hop stubB trav ep hI (G.grow i)
-        br hp hx hk hs ctx (A.site hk) (fun _ _ _ _ => M.sep) (A.resume hk) (A.homes hk)
+        br hp hx hk hs ctx (A.site hk) (fun _ _ _ _ => M.sep) (A.resume hk) S.rets (A.homes hk)
         (fun _ h => r.opens h _ _) (A.regions (.inl hk))
         ⟨M'.sep, M'.osep, M'.omem⟩
     · exact TailClause.tail_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared

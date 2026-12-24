@@ -163,7 +163,8 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     (hU : R.U = Raising P R.T.st) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
-    {row : MachEv.AbiRow} (ck : CallKeeps P.arch) (ah : ∀ r ∈ P.arch.cArgs, r ∉ P.arch.havoc)
+    {row : MachEv.AbiRow} (fc : FrameCert P.arch P.prog) (ck : CallKeeps P.arch)
+    (ah : ∀ r ∈ P.arch.cArgs, r ∉ P.arch.havoc)
     (hoff : ∀ i, i < 16 → mabi.ctxOff (.xReg i) = ctxOffXRegs + 8 * i)
     {g : Nat} (hg : g < P.nfun) (T : TableOf P g) (CL : CutLabels P g) {k k' : Nat × Nat}
     {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') (he : k.2 = R.E k.1) (br : BranchRun P R.T.st k.1)
@@ -203,7 +204,7 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     exact h
   have e := R.T.step i hin
   rw [← hk'] at e
-  have hcsr := entryCsr_tail (P := P) (mabi := mabi) (fun r hr => (ck r (.inl hr)).1)
+  have hcsr := entryCsr_tail (P := P) (mabi := mabi) fc (fun r hr => (ck r (.inl hr)).1)
     (ck _ (.inr (.inr rfl))).1 hsi hopi e csrs hcs
   obtain ⟨-, m', post, hs'⟩ := F0.step_tailFunc hopi e
   obtain ⟨pregs, pmem, ppc, -⟩ := post

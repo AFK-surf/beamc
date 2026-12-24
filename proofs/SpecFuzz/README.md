@@ -97,7 +97,7 @@ unspecified.
   against `inlineBifOutcome` (it closed `U-INLINE-BIF-OUTCOME`; first green run on main `316032df`, tha-1, 84 s);
 - every request the module level's BIF oracle answered (`corpus/bif_answers.txt`, plus those
   `bif_oracle.py` added in the same run), beamrt against the oracle's answer, the one the Lean
-  runner used (`U-ORACLE-BEAMRT`, its `invokeBif` half).
+  runner used (TCB-ORACLE, the `invokeBif` half).
 - the three-way resolution check of a dynamic call `M:F/A` (`scripts/bif-resolution.py` on
   `bif-resolution-dump`: the compiler's tables, beamrt's registry and OTP 29.1.2; `R-RT-BIFTABLE`
   in `proofs/README.md`).

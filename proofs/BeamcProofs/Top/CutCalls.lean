@@ -7,7 +7,7 @@ import BeamcProofs.Top.CutCtxOf
 
 `CutWalk.InvBody` and the lemmas on it read, for each segment, the `one_op` calls that pushed its steps
 (`SegCalls.C`). `callsOf_accepts`: a function `check_function_cut` accepted has such a table, taken from its own
-`produce` run (`SegprodTrace.produce_link_tab`), one table for all its segments, with
+`produce` run (`SegprodTrace.produce_link_scan`), one table for all its segments, with
 
 * `inv`: every step has its call, its origin and its links, and every call reads `produce`'s state `p0`;
 * `ends`: the segment's ends are those its calls pushed (`EndsInv`, what `NoTrap` reads);
@@ -19,11 +19,13 @@ import BeamcProofs.Top.CutCtxOf
   the position of its `Label` (EDGE-AT-PC);
 * `cutAt`: a cut not at op 0 is at a `Label` the producer has a cut for (CUT-LABELS);
 * `noErr`: no call of it was refused;
-* `entryLabel`: op 0 is no `Label` the producer has no cut for (CUT-LABELS; `produce` refuses the others).
+* `entryLabel`: op 0 is no `Label` the producer has no cut for (CUT-LABELS; `produce` refuses the others);
+* `scan` / `frame` / `high`: `p0`'s label table is the scan's, its frame the first `FrameEnter`'s, and no label past the
+  blocks has a cut (`SegprodTrace.produce_link_scan`; CALL-PROP-CHECK).
 
 Premises: `ops`, the machine program's code of the function is the producer's; `below` / `uniq`, its labels are
-below its label count and bound once (E2-SEGSOUND-PREMISES (1) and (2)); `small` / `smallL`, fewer than
-`2 ^ 32 - 1` blocks and labels (the last `u32` is the producer's `NONE`).
+below its label count and bound once (E2-SEGSOUND-PREMISES (1) and (2)). That blocks and labels are fewer than
+`2 ^ 32 - 1` (the last `u32` is the producer's `NONE`) is the producer's own check (`produce_small`).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -64,6 +66,10 @@ structure CallsOf (X : CutCtx World) (target : BeamcCore.Opt.Target) (W : SegCal
     ∃ l, W.mf.ops.val[cutPc X e]? = some (.Label l) ∧ IsCut W.p0 l
   noErr : ∀ (ci : Usize), ci.val < X.segs.val.length → NoErr (W.C ci)
   entryLabel : ∀ l, W.mf.ops.val[0]? = some (.Label l) → IsCut W.p0 l
+  scan : ScanTab W.mf W.p0.label_pos.val
+  frame : mach_verify.segprod.produce_loop2 W.mf.ops none 0#usize = ok W.p0.frame
+  high : ∀ (l : Nat) (c : U32), (alloc.vec.Vec.len X.f.blocks).val ≤ l → W.p0.cut_of.val[l]? = some c →
+    c = opt_verify.seg.NONE
 
 /-- **An accepted function has the producer's call table**, over the arena the producer left (`d.arP`), with calls of
 its own segments only. -/
@@ -73,14 +79,15 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
     (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
     (ops : E.prog.funcs[g]? = some d.mf.ops.val) (below : LabelsBelow d.mf)
-    (uniq : BeamcProofs.Sim.F0.LabelsUnique d.mf.ops.val)
-    (small : (alloc.vec.Vec.len d.lf.ssa.blocks).val + 1 < 2 ^ 32) (smallL : d.mf.num_labels.val + 1 < 2 ^ 32) :
+    (uniq : BeamcProofs.Sim.F0.LabelsUnique d.mf.ops.val) :
     ∃ W : SegCalls, W.mf = d.mf ∧ W.sigs = sigs ∧ W.atoms = alloc.vec.Vec.deref low.atom_table ∧ W.arF = d.arP ∧
       (∀ ci n c, W.C ci n = some c → ci.val < d.segs.val.length) ∧ CallsOf (cutCtxOf E p t g d) target W := by
   classical
   obtain ⟨_, out, -, hprod, hsegs, hmatch⟩ := hd.segs
+  obtain ⟨small, smallL⟩ := produce_small hprod
   obtain ⟨hcuts, hlen, -⟩ := checkMachListed_meta hd.listed
-  obtain ⟨-, p0, starts, sps, fr, hri, hfr, hst, -, hat, htab, hel⟩ := produce_link_tab hprod
+  obtain ⟨-, p0, starts, sps, fr, hri, hfr, hst, -, hat, htab, hel, hscan, hframe,
+    hhigh⟩ := produce_link_scan hprod
   obtain ⟨nl, hor, tab⟩ := htab (by omega)
   have hnl : nl ≠ opt_verify.seg.NONE.val := by
     have hN := seg_none_u32
@@ -122,7 +129,7 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
     fun ci h j c l cc r hc hcc hn hf hr => ?_,
     fun e he h0 => BeamcProofs.CertCheck.CutPos.cut_label_at (X := cutCtxOf E p t g d) hopsX below uniq tab hnl labels
       he h0,
-    fun ci h => ?_, fun l hl => ?_⟩
+    fun ci h => ?_, fun l hl => ?_, hscan, hframe, hhigh (by omega)⟩
   · obtain ⟨_, _, -, -, I, -, -⟩ := hC ci h
     exact I
   · obtain ⟨_, _, -, -, -, -, en, -⟩ := hC ci h

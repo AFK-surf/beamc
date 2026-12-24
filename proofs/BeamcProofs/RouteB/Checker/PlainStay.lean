@@ -144,6 +144,118 @@ theorem SilOp.shape {op : beamc_core.mach.MachOp} (h : SilOp op) :
   unfold SilOp at h
   cases op <;> simp_all [AdvOp, EndOp]
 
+/-! ## A step at no runtime call -/
+
+section Off
+variable {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
+  {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+  {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+
+/-- **A silent step at a macro step** is absorbed ops and one step at no runtime call that stays. `sil`: the op of its
+call falls through or moves the frame (`SilentOp.silent_op`). -/
+theorem off_silent (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
+    (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
+    (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf) (hP : ProducerOf P) (Sh : P.Shared) {g : Nat}
+    (hg : g < P.nfun) (F : FnFacts P g) (T : TableOf P g) (E0 : EntryLabel P g) {k k' : Nat × Nat}
+    {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') (he : k.2 = R.E k.1) {σa : State World}
+    (run : BranchRun P R.T.st k.1) (ahead : Ahead P.runtime P.arch P.prog σa (R.T.st k.1))
+    (np : (R.T.st k.1).proc.pendingExit = none)
+    (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
+      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))) {ci : Usize} (hs : ci.val < (P.X g).segs.val.length)
+    {pin : EntryPin} {choices : Slice U32} {y y' : WState} (tpc : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y)
+    (hi : Iter (P.X g).segs.val[ci.val] choices y y') (hy' : y'.2.2.2.2 = true)
+    (sil : ∀ cl, (P.W g).C ci y.2.2.1.step.val = some cl → ¬ TailRes (P.W g) cl → SilOp cl.op)
+    (view : (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st k'.1))) :
+    Kept P mabi σa (R.T.st k.1) ev (R.T.st k'.1) ∧ OffAt R k k' := by
+  have I := T.inv ci hs
+  have hf : (R.T.st k.1).func = g := tpc.1.trans (Sh g hg).2.2.2.2.2
+  obtain ⟨stp, hstp, -⟩ := BeamcProofs.CertCheck.CutWalk.iter_silent_next hi hy'
+  have hk := silent_kind hi hy' hstp
+  obtain ⟨-, _, cl, d, -, -, hc, pos, -⟩ := id tpc
+  -- a tail resolver's silent step is its `Float`
+  have fl : TailRes (P.W g) cl → y.2.2.1.step.val = cl.pB.steps.val.length + 1 := by
+    intro t
+    obtain ⟨-, -, -, a, ha, h⟩ := tail_steps I hc (tailCall_of_tailRes t)
+    rw [hstp] at ha
+    cases ha
+    rcases h with ⟨-, _, _, _, h⟩ | ⟨h, -⟩ | ⟨-, h⟩
+    · rw [h] at hk
+      simp at hk
+    · exact h
+    · rw [h] at hk
+      simp at hk
+  rcases pos with ⟨ha, nt, -⟩ | h | h
+  · have ntail : ¬ TailRes (P.W g) cl := fun t => by
+      have h1 := fl t
+      have h2 := nt t
+      omega
+    have nl : ∀ l, cl.op ≠ .Label l := fun l h => by
+      rw [label_end I hstp h hc] at hk
+      simp at hk
+    obtain ⟨nj, nc, ni, ne, ntr, nrt, ngs⟩ := (sil cl hc ntail).shape
+    have hopc : P.prog.opAt g cl.pos.val = some cl.op := by
+      unfold MachEv.Prog.opAt
+      rw [T.code]
+      exact cl.atOp
+    have off : P.tbl.calleeAt P.prog g cl.pos.val = none := by
+      cases h : P.tbl.calleeAt P.prog g cl.pos.val with
+      | none => rfl
+      | some cal =>
+        rcases callee_op hopc h with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩
+        · exact absurd e (nrt _ _)
+        · exact absurd e (ngs _)
+        · exact absurd e (nc _ _)
+    exact kept_silent htbl hRB h0 hz thunk T hg hop he run ahead np keep hP F E0 hf hs hc ha nl nj off nc ni ne ntr
+      view
+  · exact kept_tail htbl hRB hop he ahead np keep F hf h (fl h.1)
+      (fun _ => tail_of (τ := trajOf R) hP h0 hz (hop_succ hop he) thunk T.code hf (I.ok _ _ hc) h) view
+  · exact absurd h.1 (not_edgeStep I hi hy' hc)
+
+/-- **A branch at a macro step** is absorbed ops and one step at no runtime call that stays. -/
+theorem off_branch (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
+    (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
+    (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf) (Sh : P.Shared) {g : Nat} (hg : g < P.nfun)
+    (F : FnFacts P g) (T : TableOf P g) (E0 : EntryLabel P g) {k k' : Nat × Nat} {ev : List (semM P mabi).Ev}
+    (hop : R.T.hop R.B R.E k ev k') (he : k.2 = R.E k.1) {σa : State World} (run : BranchRun P R.T.st k.1)
+    (ahead : Ahead P.runtime P.arch P.prog σa (R.T.st k.1)) (np : (R.T.st k.1).proc.pendingExit = none)
+    (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
+      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))) {ci : Usize} (hs : ci.val < (P.X g).segs.val.length)
+    {pin : EntryPin} {choices : Slice U32} {y : WState} (tpc : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y)
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor}
+    {a cc : U32} {t : Bool}
+    (hi : Iter (P.X g).segs.val[ci.val] choices y (ar, st, cur, .Branch a cc t, false)) (hy : y.2.2.2.2 = true)
+    (view : (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st k'.1))) :
+    Kept P mabi σa (R.T.st k.1) ev (R.T.st k'.1) ∧ OffAt R k k' := by
+  have CL := cutLabels_of F E0
+  have I := T.inv ci hs
+  have hf : (R.T.st k.1).func = g := tpc.1.trans (Sh g hg).2.2.2.2.2
+  obtain ⟨stp, cd, th, el, hstp, hk⟩ : ∃ stp cd th el,
+      (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some stp ∧ stp.kind = .Branch cd th el := by
+    obtain ⟨ay, sy, cy, ey, ry⟩ := y
+    simp only at hy
+    subst hy
+    obtain ⟨stp, cd, th, el, _, _, _, h1, h2, -⟩ := iter_branch_event hi
+    exact ⟨stp, cd, th, el, h1, h2⟩
+  obtain ⟨-, _, cl, d, -, -, hc, pos, -⟩ := id tpc
+  obtain ⟨c0, hc0, o, -⟩ := I.get _ _ hstp
+  rw [hc] at hc0
+  cases hc0
+  obtain ⟨cond, l, b, t0, e0, hj, lo, hb1, bk⟩ := branch_call o hk
+  obtain ⟨hst, -⟩ := branch_then cl hj lo hb1 bk
+  have hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none :=
+    (stub_at_congr (I.ok _ _ hc).pb.2 l).symm.trans hst
+  have ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) cl.entry := by
+    rcases pos with ⟨h, -⟩ | ⟨⟨-, _, _, _, _, -, h, -⟩, -⟩ | ⟨⟨-, -, b1, hb2, hk1⟩, -⟩
+    · exact h
+    · cases hj.symm.trans h
+    · rw [hb1] at hb2
+      cases hb2
+      rw [bk] at hk1
+      cases hk1
+  exact kept_branch htbl hRB h0 hz thunk T hg hop he run ahead np keep CL hf hs hc hj hst0 ha view
+
+end Off
+
 /-! ## On the run -/
 
 section Run
@@ -195,49 +307,10 @@ theorem kept_next {σa : State World} (run : k.2 = R.E k.1 → BranchRun P R.T.s
   rcases w with ⟨y', hi, hy', fa'⟩ | ⟨ar, st, cur, ev', ps', ar2, st2, cur2, hi, hte, fa2⟩
   · -- a silent step
     obtain ⟨Zn, _, _, -⟩ := id hb
-    obtain ⟨stp, hstp, -, -, view⟩ := (runs.hop pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi fa' hy' Zn).prem hy'
+    obtain ⟨_, -, -, -, view⟩ := (runs.hop pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi fa' hy' Zn).prem hy'
     rw [eA, eP] at view
-    have hk := silent_kind hi hy' hstp
-    obtain ⟨-, _, cl, d, -, -, hc, pos, -⟩ := id tpc
-    -- a tail resolver's silent step is its `Float`
-    have fl : TailRes (P.W g) cl → y.2.2.1.step.val = cl.pB.steps.val.length + 1 := by
-      intro t
-      obtain ⟨-, -, -, a, ha, h⟩ := tail_steps I hc (tailCall_of_tailRes t)
-      rw [hstp] at ha
-      cases ha
-      rcases h with ⟨-, _, _, _, h⟩ | ⟨h, -⟩ | ⟨-, h⟩
-      · rw [h] at hk
-        simp at hk
-      · exact h
-      · rw [h] at hk
-        simp at hk
-    rcases pos with ⟨ha, nt, -⟩ | h | h
-    · have ntail : ¬ TailRes (P.W g) cl := fun t => by
-        have h1 := fl t
-        have h2 := nt t
-        omega
-      have nl : ∀ l, cl.op ≠ .Label l := fun l h => by
-        rw [label_end I hstp h hc] at hk
-        simp at hk
-      obtain ⟨nj, nc, ni, ne, ntr, nrt, ngs⟩ :=
-        (sil he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy' hc ntail).shape
-      have hopc : P.prog.opAt g cl.pos.val = some cl.op := by
-        unfold MachEv.Prog.opAt
-        rw [T.code]
-        exact cl.atOp
-      have off : P.tbl.calleeAt P.prog g cl.pos.val = none := by
-        cases h : P.tbl.calleeAt P.prog g cl.pos.val with
-        | none => rfl
-        | some cal =>
-          rcases callee_op hopc h with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩
-          · exact absurd e (nrt _ _)
-          · exact absurd e (ngs _)
-          · exact absurd e (nc _ _)
-      exact kept_silent htbl hRB h0 hz thunk T hg hop he run ahead np keep hP F E0 hf hs hc ha nl nj off nc ni ne ntr
-        view
-    · exact kept_tail htbl hRB hop he ahead np keep F hf h (fl h.1)
-        (fun _ => tail_of (τ := trajOf R) hP h0 hz (hop_succ hop he) thunk T.code hf (I.ok _ _ hc) h) view
-    · exact absurd h.1 (not_edgeStep I hi hy' hc)
+    exact (off_silent hRB h0 hz thunk htbl hP Sh hg F T E0 hop he run ahead np keep hs tpc hi hy'
+      (fun cl => sil he pi ci ar0 w0 tr hr hpc hs y psT lits y' cl hT hi hy') view).1
   -- an event
   have nbar := noBarrier_of_stay F.paths hp hx hsrc hr hpc hs hT hi hte
   have S := runs.event pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 hT hb hi hte fa2 nbar
@@ -257,30 +330,7 @@ theorem kept_next {σa : State World} (run : k.2 = R.E k.1 → BranchRun P R.T.s
     exact kept_event htbl hRB h0 hz thunk T Sh hg hop he run ahead np keep CL hs tpc S' (sf ci hs) hk stub
   · have view := (S.br _ _ _ rfl).2.hop.view
     rw [eA, eP] at view
-    obtain ⟨stp, cd, th, el, hstp, hk⟩ : ∃ stp cd th el,
-        (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some stp ∧ stp.kind = .Branch cd th el := by
-      obtain ⟨ay, sy, cy, ey, ry⟩ := y
-      simp only at hy
-      subst hy
-      obtain ⟨stp, cd, th, el, _, _, _, h1, h2, -⟩ := iter_branch_event hi
-      exact ⟨stp, cd, th, el, h1, h2⟩
-    obtain ⟨-, _, cl, d, -, -, hc, pos, -⟩ := id tpc
-    obtain ⟨c0, hc0, o, -⟩ := I.get _ _ hstp
-    rw [hc] at hc0
-    cases hc0
-    obtain ⟨cond, l, b, t0, e0, hj, lo, hb1, bk⟩ := branch_call o hk
-    obtain ⟨hst, -⟩ := branch_then cl hj lo hb1 bk
-    have hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none :=
-      (stub_at_congr (I.ok _ _ hc).pb.2 l).symm.trans hst
-    have ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) cl.entry := by
-      rcases pos with ⟨h, -⟩ | ⟨⟨-, _, _, _, _, -, h, -⟩, -⟩ | ⟨⟨-, -, b1, hb2, hk1⟩, -⟩
-      · exact h
-      · cases hj.symm.trans h
-      · rw [hb1] at hb2
-        cases hb2
-        rw [bk] at hk1
-        cases hk1
-    exact kept_branch htbl hRB h0 hz thunk T hg hop he run ahead np keep CL hf hs hc hj hst0 ha view
+    exact (off_branch hRB h0 hz thunk htbl Sh hg F T E0 hop he run ahead np keep hs tpc hi hy view).1
 
 end Run
 

@@ -147,12 +147,14 @@ theorem soFar_of_kept {s u : State W} (pre : Pre s) (hu : u.entered = false) (k 
   obtain ⟨c1, c2, c3, c4, c5⟩ := k
   have hp := pre
   obtain ⟨-, -, -, -, -, hmb, hd, hpe, -⟩ := hp
-  refine ⟨c1, c2, fun a ha h8 => .inl (c3 a ha h8), fun i x v hi hx _ => ?_, ?_, ?_, c5⟩
+  refine ⟨c1, c2, fun a ha h8 => .inl (c3 a ha h8), fun i x v hi hx _ => ?_, ?_, ?_, c5,
+    ⟨id, fun _ _ => rfl, fun i x hi hx _ => ?_⟩⟩
   · rw [rowAt_pre pre i hi] at hx; simp at hx
   · refine ⟨?_, ?_, ?_, ?_⟩ <;>
       exact ⟨by simp [hmb, hd, hpe], fun i w v h _ => by simp [hmb, hd, hpe] at h⟩
   · intro r hr _
     rw [homeCsr_down hu]; exact c4 r hr
+  · rw [rowAt_pre pre i hi] at hx; simp at hx
 
 theorem kept_of_soFar {s u : State W} (pre : Pre s) (hu : u.entered = false)
     (sf : SoFar Arch.x86 abiReal wprog s u) : Kept s u := by

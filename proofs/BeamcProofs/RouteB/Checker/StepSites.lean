@@ -22,7 +22,7 @@ open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.RouteB.Checker.AbsorbedOf (TableOf)
 open BeamcProofs.RouteB.Checker.CallClause (AtDirect)
-open BeamcProofs.RouteB.Checker.CalleeRun (RunSite upOf frameOf)
+open BeamcProofs.RouteB.Checker.CalleeRun (RunSite)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.EmptyCall (SegsOk)
 open BeamcProofs.RouteB.Checker.MidState (movePc)

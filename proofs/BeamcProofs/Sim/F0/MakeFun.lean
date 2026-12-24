@@ -22,8 +22,9 @@ state after it is the next row's boundary, where `MachRel` holds with the source
 FunT and x-entries say about the lowered closure): the callee's x-entry symbol resolves to the
 callee (`funcAt`), the callee's module is the closure's, its FunT index (`Prog.funIndexAt`) is the
 lowered closure's key, and the image's lambda table (`ConstArea.lambda`) has the closure at that
-x-entry with its arity and capture count (`MakeFunLink.lambda`; to be derived from
-`ClosureLambda.lambdaCode_of_closure` when `MakeFun` is admitted). `MakeFun` is not admitted (`CERTIFIED_RT_THUNKS`; the closure identity
+x-entry with its arity and capture count (`MakeFunLink.lambda`). A certified compile run gives all four
+for every `CallRt MakeFun` of its program (`Top/MakeFunLinkOfImage.lean`, `makeFunLink_of_op`).
+`MakeFun` is not admitted (`CERTIFIED_RT_THUNKS`; the closure identity
 gate is `Top/ClosureKeyUnique.lean`, `U-RT-FUN-ROWS` is open); this file is the Lean row its admission needs.
 -/
 import BeamcProofs.Sim.F0.ColdCollect
@@ -88,7 +89,7 @@ structure MakeFunRowOk (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W
 /-- **What the image says about the lowered closure** (`FUNINDEX-OF-IMAGE`): the x-entry symbol of
 `callee` in function `g`'s constants resolves to `callee`, whose module is `modAtom` and whose FunT
 index is `key` (the lowered `MakeFun`'s `closureKey`); and the image has that lambda with `arity`
-arguments and `n` captures at that x-entry (`ClosureLambda.lambdaCode_of_closure`). -/
+arguments and `n` captures at that x-entry (`MakeFunLinkOfImage.makeFunLink_compiled`). -/
 structure MakeFunLink (prog : Prog) (g callee modAtom key arity n : Nat) : Prop where
   xentry : ∀ cg : Std.U32, cg.val = callee →
     prog.funcAt ((prog.consts g).syms (.XEntry cg)) = some callee

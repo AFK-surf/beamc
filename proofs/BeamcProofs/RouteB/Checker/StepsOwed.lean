@@ -68,7 +68,7 @@ structure StepOpen {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (row 
     R.Trav g c k0 (i + 1) (kr, 0) →
     TgtBack P mabi row ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) q, ct⟩ (R.T.st kr) →
     ∀ ts vs, ResTys P ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) q, ct⟩ ts →
-    RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
+    ts = [.Term] → RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
     TgtRuns (P.X g) eC (Callee.homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g)
       (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr)
   out : P.kind g p i = .rtcall → ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl →
@@ -110,12 +110,13 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
   have here : ∀ n, InLen τ.len n → (τ.st n).outcome = .running → RunHere P dep (τ.st n) :=
     fun n hin run => hereAll b S0 G cs x86 frame stub so hin run
   have keep := keep_run rfl b S0 G cs x86 frame stub so
+  have slots := slots_run rfl b S0 G cs x86 frame stub so
   obtain ⟨f0, _, _, _, init, -⟩ := b.boot
   have init0 : MachEv.Init P.arch abiReal P.prog f0 (τ.st 0) := by
     rw [τ.start]
     exact init
   have rs : RunStat (selfRun τ) := runStat_self R0 init.2.2.1 init.2.1 (abs_run S b τ) so.stub
-    (fun m hin => memHere_run b m hin (so.mem m hin)) so.xret keep
+    (fun m hin => memHere_run b m hin (so.mem m hin)) so.xret keep slots
   -- the static facts read none of the prophecies
   have G1 : ∀ g, g < P.nfun → MoveStat (selfProg τ) g := fun g hg =>
     ⟨(G g hg).hreg, (G g hg).chk, (G g hg).short, (G g hg).logic⟩
@@ -156,7 +157,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     exact StayRunsOf.runs_of S1 rs x86 hg (G1 g hg) (H1 g hg) (B1 g hg) (frame g hg) cs R0 (epochOpens_self R0 τ) init0
       hop trav ep hI hp hx hk hl arm (fun m hm r => here1 m (InLen.le hin' hm) r) stays (low k.1 hin run) stack
       (SS1 g hg) (hopRun_of b so.mem S0.shared hg hop (func hg hI ⟨p, hp, hx⟩))
-  refine ⟨keep, ?_, ?_⟩
+  refine ⟨keep, slots, ?_, ?_⟩
   · intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hop p hp hx arm
     obtain ⟨hin, hin'⟩ := WTrace.hop_in hop
     have stack := hs.1

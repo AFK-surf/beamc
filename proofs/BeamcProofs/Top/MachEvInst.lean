@@ -1,5 +1,6 @@
 import BeamcProofs.Top.Pipeline
 import BeamcProofs.Sim.MachEv
+import BeamcProofs.Sim.MachToIsa.BootGhost
 import BeamcProofs.Sim.F0.AbiWitness
 import BeamcProofs.Top.DirectBifKey
 
@@ -200,7 +201,8 @@ structure InstanceOf (target : Target) (st : Stages) (img : Image) (i : MachEvIn
 /-- **The boot split point**: a `MachEv` initial state of the function the export enters, the
 arguments, mailbox and world of the process represented as `Term` lanes. The heap invariants of
 the initial state (`Separated`, and B3's `YoungInv` once it is a field of `Init`) come with
-`Init`. -/
+`Init`. The ghost process is the source's: its pid, and its mailbox's ids, lanes, cursors and markers
+(`BootEnteredX86.asProcess`: `META-LOAD` leaves both free, so they add nothing to it). -/
 structure MachBoot {W : Type} (i : MachEvInst) (st : Stages) (call : Opt.FullPassSound.ExportedCall)
     (process : Process W) (s0 : MachEv.State W) : Prop where
   init : ∃ g, machFuncOfExport st.mach call.modAtom call.funAtom call.args.length = some g ∧
@@ -212,6 +214,10 @@ structure MachBoot {W : Type} (i : MachEvInst) (st : Stages) (call : Opt.FullPas
   world : s0.proc.world = process.world
   mailbox : ArgsRepr (heapView i.arch i.prog s0) s0.proc.mailbox
     (process.mailbox.messages.map (·.value))
+  pid : s0.proc.pid = process.pid
+  mbox : s0.proc.mbox = MailboxW.ofWords process.mailbox s0.proc.mailbox
+  /-- The heap register is 8-aligned (`BootEnteredCore.hpAlign`). -/
+  heapAlign : (s0.m.regs i.arch.heapReg).toNat % 8 = 0
 
 /-- `MachBoot.argsRepr` for an argument in a register. -/
 theorem MachBoot.argsRepr_reg {W : Type} {i : MachEvInst} {st : Stages}
