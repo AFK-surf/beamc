@@ -396,7 +396,8 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     simp only at hu
     rw [hr] at hu
     obtain rfl := List.mem_singleton.mp hu
-    obtain ⟨k, hk1⟩ := fresh _ u hbar' hr
+    obtain ⟨k, hk1⟩ :=
+      tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hk hbif hst hn _ u hbar' hr
     obtain ⟨_, ⟨v2, hv2, -⟩, -⟩ := pend u.val hp
     rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hv2] at hk1
     simp at hk1
