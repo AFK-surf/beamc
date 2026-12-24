@@ -424,16 +424,17 @@ with a literal of the epoch the barrier opened that says so (`checks_last_call`)
 come (`A`: no literal of the epoch before it), it compares the result node `r` with `THE_NON_VALUE`, and its polarity
 is false of the word the call returned, which `r` is pinned to. So this path is not the one the machine takes: the
 branch that pushes the literal goes the other way, and no barrier, collection or end comes before that branch
-(`SrcOff.srcPart_of_stop`, `srcPart_of_branch`). -/
+(`SrcOff.srcPart_of_stop`, `srcPart_of_branch`). The nodes are read in `arF`, the arena the source walk has when it
+takes the decision. -/
 def SrcOff (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
     (psT : certcheck_mach.path_check.P) (ep : Nat) (npin : Nat → Option (BitVec 64)) : Prop :=
   ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
     ∃ (A B : List (Std.U32 × Std.U32 × Bool × Std.U32)) (stp c r nv e : Std.U32) (i : Std.U8) (tk : Bool)
-      (w : BitVec 64),
+      (w : BitVec 64) (arF : BeamcCore.Opt.ssa_sym.sym.Arena),
       psS0.lit_at.val = psT.lit_at.val ++ (A ++ (stp, c, tk, e) :: B) ∧ (∀ x ∈ A, x.2.2.2.val ≠ ep) ∧
-      e.val = ep ∧ arS0.nodes.val[c.val]? = some (.SetCC i r nv) ∧
+      e.val = ep ∧ arS0.nodes.val <+: arF.nodes.val ∧ arF.nodes.val[c.val]? = some (.SetCC i r nv) ∧
       ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq = ok i ∧
-      arS0.nodes.val[nv.val]? = some (.Imm abi.TERM_THE_NON_VALUE) ∧ npin r.val = some w ∧
+      arF.nodes.val[nv.val]? = some (.Imm abi.TERM_THE_NON_VALUE) ∧ npin r.val = some w ∧
       tk ≠ decide (w = BeamcProofs.Sim.MachEv.theNonValue)
 
 /-- `SrcOff` for pins that keep the old ones. -/
@@ -442,8 +443,8 @@ theorem SrcOff.mono_pin {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.
     (h : SrcOff X pi ci ar0 w0 psT ep npin) (le : ∀ x w, npin x = some w → npin' x = some w) :
     SrcOff X pi ci ar0 w0 psT ep npin' := by
   intro arS0 psS0 wS0 hs
-  obtain ⟨A, B, stp, c, r, nv, e, i, tk, w, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h arS0 psS0 wS0 hs
-  exact ⟨A, B, stp, c, r, nv, e, i, tk, w, h1, h2, h3, h4, h5, h6, le _ _ h7, h8⟩
+  obtain ⟨A, B, stp, c, r, nv, e, i, tk, w, arF, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h arS0 psS0 wS0 hs
+  exact ⟨A, B, stp, c, r, nv, e, i, tk, w, arF, h1, h2, h3, h4, h5, h6, h7, le _ _ h8, h9⟩
 
 /-- `SrcPart` for a weaker reading of the left result's word. -/
 theorem SrcPart.mono_rv {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : Std.Usize}

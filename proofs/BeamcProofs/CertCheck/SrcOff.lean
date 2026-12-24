@@ -153,7 +153,7 @@ theorem srcPart_of_stop (R : Reads) {X : CutCtx World} {c : Nat} {σs : State Wo
   rcases h with h | h
   · exact h
   intro arS0 psS0 wS0 hs
-  obtain ⟨A, B, stp, cc, r, nv, e, i, tk, w, hl, -, he, -⟩ := h arS0 psS0 wS0 hs
+  obtain ⟨A, B, stp, cc, r, nv, e, i, tk, w, _, hl, -, he, -⟩ := h arS0 psS0 wS0 hs
   exact (stop_lits R ht hs hpc hsg hi hev hl _ (List.mem_append_right _ List.mem_cons_self) he).elim
 
 /-- **A path has its source at a branch the machine takes its way**: `tr`, a valuation of the walk's arena at which the
@@ -176,7 +176,7 @@ theorem srcPart_of_branch (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Na
   · exact h
   intro arS0 psS0 wS0 hs
   exfalso
-  obtain ⟨A, B, stp, c1, r, nv, e, i1, tk, w, hl, hA, he, hc, hi1, hnv, hpin, hne⟩ := h arS0 psS0 wS0 hs
+  obtain ⟨A, B, stp, c1, r, nv, e, i1, tk, w, arF, hl, hA, he, preF, hc, hi1, hnv, hpin, hne⟩ := h arS0 psS0 wS0 hs
   -- the literal the path still needs is the branch's
   obtain ⟨e', l', heq, he'⟩ := branch_lits R ht hs hpc hsg hi hl
   have hd : (stp, c1, tk, e) = (step, cc, taken, e') := by
@@ -188,12 +188,13 @@ theorem srcPart_of_branch (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Na
   simp only [Prod.mk.injEq] at hd
   obtain ⟨-, rfl, rfl, -⟩ := hd
   -- the walk's arena has its nodes
-  have pre : ar.nodes.val <+: arS0.nodes.val := by
+  have pre : ar.nodes.val <+: arF.nodes.val := by
+    refine List.IsPrefix.trans ?_ preF
     obtain ⟨_, _, arE, stE, curE, stp', e2, psE, run, -, preE, -, -⟩ :=
       tgt_rest R ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs
     exact (rtg_grow R gcG (rtg_rest (Relation.ReflTransGen.single (.iter hi)) run end_stuck)
       (.inr fun k hk => by cases hk)).trans preE
-  have back : ∀ {x : Nat} {n}, x < ar.nodes.val.length → arS0.nodes.val[x]? = some n →
+  have back : ∀ {x : Nat} {n}, x < ar.nodes.val.length → arF.nodes.val[x]? = some n →
       ar.nodes.val[x]? = some n := by
     intro x n hx hn
     rw [← hn, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hx),
