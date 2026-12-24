@@ -10,7 +10,7 @@ accepted path agrees with it (`left_call`).
 
 Named premises: `runs` (`CallRuns`, per accepted run: BAR-TGT and the call's row, `BifReturn.callBif_both` /
 `tailBif_both`; its `Q` is `Answered`), `nx` (the next position, `EmptyWire.plain_next`) and `S` (`CallStat`, the static
-facts of the walk). The call that raised is `UnwindArm.bif_arm` / `resolver_arm`.
+facts of the walk) and `opens` (the prophecy `cm`, `RunProph.slotOpens_run`). The call that raised is `UnwindArm.bif_arm` / `resolver_arm`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.RtcallArm
@@ -111,6 +111,8 @@ theorem rtcall_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat}
       (R.T.st k.1))
     (runs : CallRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
       (R.T.st k.1) (R.T.st k'.1) (Answered (P.X g) Stack ks (R.T.st k'.1) ev))
+    (opens : ∀ k', R.ATrav k0 (i + 1) k' →
+      SlotOpens (P.X g) c (P.cm g k0) (push π i (p.choice i)) i (R.T.st k'.1))
     (ent : EntryCsr P mabi eC ks) (pend : Pend P R ks k'.1) :
     (∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
       (wholeChecked P mabi R Stack).Contract (wc (.resume g c (chOf p (i + 1)))) σs' k') ∨
@@ -119,7 +121,7 @@ theorem rtcall_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat}
       eraseInternalEvents (ev : Trace) = eraseInternalEvents (List.append evs (oweL P σs')) ∧
       (wholeChecked P mabi R Stack).Contract (wc (.left g c (chOf p (i + 1)) b)) σs' k' := by
   obtain ⟨σ1, tr1, σ', run, er, -, hQ, la, ln, hI'⟩ := inv_call R0 gcG gcG.2 S lk lf F.paths F.acc hp hx hl
-    (src_rtcall F tr segs hp (by omega) hk) hI runs
+    (src_rtcall F tr segs hp (by omega) hk) hI runs (opens k' (.hop trav.1 hop nx.1.1 nx.1.2.1))
   obtain ⟨-, -, -, e1, e2, -⟩ := id (Sh g hg)
   have run' := run
   rw [e1, e2] at run'
