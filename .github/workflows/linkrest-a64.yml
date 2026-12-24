@@ -1,32 +1,15 @@
 name: Linkrest AArch64
 
 # TCB-LINK on AArch64 (linkrest-a64.sh), natively: on main, by hand, and for a PR that changes the
-# comparison or how beamrt starts compiled code. Split from machev-probe.yml so PRs outside these
-# paths never start an ubuntu-24.04-arm runner.
+# probe or how beamrt starts compiled code. Split from machev-probe.yml so PRs outside these
+# paths never start an ubuntu-24.04-arm runner: what a PR changes in the encoder or the rest of beamrt
+# (gc.rs, mailbox.rs, prim.rs, rt_calls.rs) is first checked here on main, whose paths have them.
 # It restores bench.yml's Cargo cache for this runner and saves none.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - 'tools/machev-probe/linkrest.*'
-      - 'tools/machev-probe/linkrest-a64.*'
-      - 'tools/machev-probe/linkimage.*'
-      - 'tools/machev-probe/linkdata.*'
-      - 'tools/machev-probe/litaddr.*'
-      - 'tools/machev-probe/imgread.*'
-      - 'tools/machev-probe/layout.*'
-      - 'tools/machev-probe/ld-map.*'
-      - 'tools/machev-probe/xhello.*'
-      - 'tools/machev-probe/xprobe.*'
-      - 'tools/machev-probe/crossing.*'
-      - 'tools/machev-probe/test_crossing.*'
-      - 'tools/machev-probe/xcheck.*'
-      - 'tools/machev-probe/xuser.*'
-      - 'tools/machev-probe/xspawn.*'
-      - 'tools/machev-probe/test_xcheck.*'
-      - 'tools/machev-probe/funtab-extract.*'
-      - 'tools/machev-probe/rows.*'
-      - 'tools/machev-probe/check.py'
+      - 'tools/machev-probe/**'
       - '.github/workflows/linkrest-a64.yml'
       - 'crates/beamc-driver/src/link*'
       - 'crates/beamc-driver/src/link*/**'
@@ -117,7 +100,7 @@ jobs:
         run: |
           # an unknown range runs it
           if changed=$(git diff --name-only --no-renames HEAD^1..HEAD 2> /dev/null) && [[ $(git rev-parse HEAD^1) == "$BASE_SHA" && -n "$changed" ]] &&
-            ! grep -qE '^tools/machev-probe/((linkrest(-a64)?|linkimage|linkdata|litaddr|imgread|layout|ld-map|xhello|x(probe|check|user|spawn)|test_xcheck|(test_)?crossing|funtab-extract|rows)\.|check\.py$)|^\.github/workflows/linkrest-a64\.yml$|^crates/beamc-driver/src/link|^crates/beamc-core/src/abi|^crates/beamrt/src/(asm_ctx|exports|scheduler|process|stdio)(\.rs$|/)' <<< "$changed"; then
+            ! grep -qE '^tools/machev-probe/|^\.github/workflows/linkrest-a64\.yml$|^crates/beamc-driver/src/link|^crates/beamc-core/src/abi|^crates/beamrt/src/(asm_ctx|exports|scheduler|process|stdio)(\.rs$|/)' <<< "$changed"; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Check same-tree reuse from green PR run
@@ -221,4 +204,6 @@ jobs:
             target/machev-probe/a64/linkdata.txt
             target/machev-probe/a64/linkdata.json
             target/machev-probe/a64/*-xcheck.txt
+            target/machev-probe/a64/*-acheck.txt
+            target/machev-probe/a64/sf*.jsonl
             target/machev-probe/a64/*.gdb

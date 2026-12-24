@@ -50,6 +50,7 @@ main() ->
     %% (try without the stacktrace: a catch would build one, whose error_info map has no FullRepr)
     erlang:display({halt_badarg, try erlang:halt(id(not_a_status), []) catch error:R -> R end}),
     erlang:halt(id(0), []).
+value(K, M) -> case M of #{K := V} -> V; _ -> none end.
 %% C9 maps (FullRepr.flatMap / .hamtMap): maps:from_list/1 returns a flat map of 3 keys (a binary
 %% and a list among the values) and a HAMT map of 40 keys (more than 32), list_to_tuple/1 (bifDirect)
 %% holds both inside a cell; run.sh stops with a probe error unless both kinds were accepted
@@ -59,6 +60,8 @@ map_rows() ->
     %% boxed keys (a binary, a sub-binary, a tuple, a float, a list, a bignum): `ks.Nodup` compared
     %% by value (probe.py key_canon)
     <<_, Sub:3/binary, _/binary>> = id(<<"xabdx">>),
+    %% an atom looked up in a map not known before: beamrt_flatmap_get1_thunk (aprobe.py)
+    {1, none} = {value(id(a), F), value(id(z), F)},
     B = maps:from_list(id([{<<"abc">>, 1}, {Sub, 2}, {{k, 1}, 3}, {1.5, 4}, {[a, b], 5}, {1 bsl 70, 6}])),
     T = list_to_tuple(id([F, H, B])),
     erlang:display({map_rows, map_size(F), map_size(H), map_size(B), tuple_size(T)}).

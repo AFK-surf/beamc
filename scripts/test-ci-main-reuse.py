@@ -491,7 +491,7 @@ class TestLandedPR(unittest.TestCase):
         base = commit("crates/old.rs")
 
         # Trigger path coverage: push.paths keeps machev-probe.yml's wide coverage on main while
-        # pull_request.paths stays narrow (plus tools/machev-probe/check.py, imported by linkimage.py).
+        # pull_request.paths stays narrow (plus all of tools/machev-probe).
         wfpaths_spec = importlib.util.spec_from_file_location("wfpaths", ROOT / "scripts/check-workflow-paths.py")
         wfpaths = importlib.util.module_from_spec(wfpaths_spec)
         wfpaths_spec.loader.exec_module(wfpaths)
