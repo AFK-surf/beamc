@@ -134,7 +134,8 @@ theorem lower_call_bif_caught {prog : LiftSsaExt.Program} {names : CoreToFullSsa
 
 /-- **A `bif`/`gc_bif` with fail label `{f,0}` inside a `try`/`catch`, at a frame placement.** The
 source reads the operands and calls the BIF with its innermost handler active; the target runs the
-operand prefix and the caught import call (`ContinuingSite.bifImportCaught`). -/
+operand prefix and the caught import call (`ContinuingSite.bifImportCaught`). The source instruction may be any
+primitive `sop` that runs as that call does (`runs`). -/
 theorem bif_caught_site
     {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core]
@@ -147,21 +148,22 @@ theorem bif_caught_site
     {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (opcode : LiftLiteral.NamedBifOpcode ins.opcode)
     {bifArg : beam.BeamArg} {operandArgs : Slice beam.BeamArg} {dst : LiftFrame.Register}
+    {dstArg : beam.BeamArg} (dstNames : LiftDstNames.Names dstArg dst)
     (split : named_bif_operands (ins.opcode = 124#u16 || ins.opcode = 125#u16 || ins.opcode = 152#u16)
-      (alloc.vec.Vec.deref ins.args) = ok (.Label 0#u32, bifArg, operandArgs, dst.operand))
+      (alloc.vec.Vec.deref ins.args) = ok (.Label 0#u32, bifArg, operandArgs, dstArg))
     (linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
     (inRange : ∀ a ∈ operandArgs.val, LiftReadPrefix.ArgInRange site.state a)
     (dstRange : dst.inRange site.state) (aliasFree : dst.unaliased site.state)
-    {m f : Nat} {srcs : List FullBeam.Src} {values : List FullVal}
-    (fetched : source.fetch s.frame.point = some (.reference (.exec (.callBif m f) srcs [dst.beamSlot] none)))
+    {sop : Prim} {m f : Nat} {srcs : List FullBeam.Src} {values : List FullVal}
+    (fetched : source.fetch s.frame.point = some (.reference (.exec sop srcs [dst.beamSlot] none)))
     (sources : ∀ (i : Nat) (arg : beam.BeamArg), operandArgs.val[i]? = some arg →
       ∃ src x, site.context.src arg = some src ∧ src.read s.frame.regs = some x ∧ values[i]? = some x)
     (srcsRead : srcs.mapM (FullBeam.Src.read s.frame.regs) = some values)
+    (runs : sop.eval runtime s.currentModule s.process values =
+      (Prim.callBif m f).eval runtime s.currentModule s.process values)
     (width : values.length = operandArgs.val.length)
     (mfa : ∀ mg fg, FnLift.bif_mfa site.state site.lifted.input bifArg site.bytecode = ok (.Ok (mg, fg)) →
       mg.val = m ∧ fg.val = f)
-    (plain : ∀ st ready chosen (args : alloc.vec.Vec ssa.ValId) (edge : Option ssa.BlockId) (mg fg : U32),
-      select_bif_arithmetic st site.lifted.input mg fg args edge = ok (ready, chosen) → chosen = none)
     (partialCall : ∀ e, FnLift.eff site.state site.bytecode = ok e → e.bif_total = false)
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (targetBuiltin : program.tables.exports m f values.length = .builtin)
@@ -185,7 +187,7 @@ theorem bif_caught_site
   obtain ⟨skipZero, failure', bifArg', operandArgs', dst', split', lifted⟩ := bif_dispatch found opcode dispatch
   rw [split] at split'
   obtain ⟨rfl, rfl, rfl, rfl⟩ : .Label 0#u32 = failure' ∧ bifArg = bifArg' ∧ operandArgs = operandArgs' ∧
-      dst.operand = dst' := by
+      dstArg = dst' := by
     have := Result.ok_injective split'
     simp only [Prod.mk.injEq] at this
     exact this
@@ -214,8 +216,7 @@ theorem bif_caught_site
   obtain ⟨rowF, rowAtF, grownF⟩ := readMono.row _ site.prefixAt
   have readyActive : ready.cur = some site.current := readMono.fields.2.2.1.trans site.active
   obtain ⟨regsR, layR, curR, bendR, hstackR, litBaseR⟩ := readMono.fields
-  obtain ⟨d, allocated, emitted, allocate, emitRun', writeRun⟩ :=
-    emit_bif_parts emitRun (fun st rd ch run => plain st rd ch vals edge mg fg run)
+  obtain ⟨d, allocated, emitted, callRow, allocate, emitRun', writeRun, rowOf⟩ := emit_bif_row emitRun
   -- growth through the dispatch
   have wideOf : ∀ st : FnLift, LiftEmissionGrowth.Names (2 ^ 32) (LiftEmissionGrowth.count st) st.regs.val := by
     intro st _ v _
@@ -252,6 +253,7 @@ theorem bif_caught_site
     cases edge with
     | none => exact absurd (noneIff.mp rfl) stackFull
     | some old => exact ⟨old, rfl⟩
+  obtain rfl := rowOf old rfl
   -- the value, the row and the write
   have allocFields : allocated = { edged with val_types := allocated.val_types } :=
     LiftRegisters.value_allocation_shape allocate
@@ -275,6 +277,7 @@ theorem bif_caught_site
     have w := site.registerWidth
     unfold LiftFrame.RegistersSized at w ⊢
     rw [emittedRegs, emittedLay]; exact w
+  rw [dstNames.write] at writeRun
   obtain ⟨writeShape, writeRegs⟩ := LiftF0Sites.write_register dstRangeE sizedE writeRun
   have afterTypes : after.val_types = allocated.val_types := by rw [writeShape, emitShape]
   have edgedBelow : edged.val_types.val.length < 2 ^ 32 := by
@@ -372,7 +375,7 @@ theorem bif_caught_site
     congr 1
     omega
   have freshD : ready.val_types.val.length ≤ d.val := by rw [dVal]; exact typesLe
-  exact .bifImportCaught fetched srcsRead setup targetAt targetRead sameModule targetBuiltin sourceHandler
+  exact .bifImportCaught fetched srcsRead runs setup targetAt targetRead sameModule targetBuiltin sourceHandler
     site.handlers.2.1 kindEq invoked (fun value _ =>
       ⟨s.frame.regs.write dst.beamSlot value, rfl,
         LiftPrimDispatchSites.FramePlacement.prim_write_successor (value := value) site doneT stopAt
@@ -477,12 +480,13 @@ theorem bif_site (argsRead : EdgeArgsRead)
         · intro exc _
           exact ⟨rfl, handlers, site.handlers.2.1⟩
       | cons handler outer =>
-        exact ⟨none, bif_caught_site setting codeFits site uncaught stopAt within found opcode split linked inRange dstRange
-          aliasFree fetched sources srcsRead width mfa plain partialCall nextPc targetBuiltin notApply handlers invoked⟩
+        exact ⟨none, bif_caught_site setting codeFits site uncaught stopAt within found opcode (.operand dst) split
+          linked inRange dstRange aliasFree fetched sources srcsRead rfl width mfa partialCall nextPc
+          targetBuiltin notApply handlers invoked⟩
     · obtain ⟨pc, rfl, failPc⟩ := failOf.2 zero
-      exact ⟨_, .placed site (bif_trampoline_site argsRead setting codeFits site stopAt within found opcode split
-        zero linked inRange dstRange aliasFree fetched failPc sources srcsRead width mfa plain partialCall nextPc
-        (notTry zero) process)⟩
+      exact ⟨_, .placed site (bif_trampoline_site argsRead setting codeFits site stopAt within found opcode
+        (.operand dst) split zero linked inRange dstRange aliasFree fetched failPc sources srcsRead rfl
+        width mfa partialCall nextPc (notTry zero) process)⟩
 
 /-! ### `bif0` (9): no operands, no edge -/
 

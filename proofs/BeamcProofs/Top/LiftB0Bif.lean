@@ -156,6 +156,40 @@ theorem emit_bif_parts {state after : FnLift} {input : LiftInput} {m f : U32}
   obtain ⟨emitted, emitRun, run4⟩ := (bind_eq_ok _ _ _).mp run3
   exact ⟨value, allocated, emitted, allocate, emitRun, run4⟩
 
+/-- With a failure edge the lifter makes no arithmetic choice: the row is the call. -/
+theorem select_with_edge {state ready : FnLift} {input : LiftInput} {m f : U32}
+    {args : alloc.vec.Vec ssa.ValId} {old : ssa.BlockId} {chosen : Option ssa.lift.ArithmeticOp}
+    (run : select_bif_arithmetic state input m f args (some old) = ok (ready, chosen)) : chosen = none := by
+  unfold select_bif_arithmetic at run
+  have occupied : core.option.Option.is_none (some old) = false := rfl
+  simp only [occupied, Bool.false_eq_true, ite_false] at run
+  exact (Prod.mk.inj (Result.ok_injective run)).2.symm
+
+/-- **The emitted row, whatever it is**: a fresh result value, one row, the destination write; with a failure edge
+the row is the call. -/
+theorem emit_bif_row {state after : FnLift} {input : LiftInput} {m f : U32}
+    {args : alloc.vec.Vec ssa.ValId} {edge : Option ssa.BlockId} {dst : beam.BeamArg} {index : Usize}
+    (run : emit_bif_result state input m f args edge dst index = ok (.Ok (), after)) :
+    ∃ (value : ssa.ValId) (allocated emitted : FnLift) (row : ssa.SsaInstr),
+      FnLift.new_val state .Term = ok (value, allocated) ∧
+      FnLift.emit allocated row = ok emitted ∧
+      FnLift.write emitted input dst value index = ok (.Ok (), after) ∧
+      (∀ old, edge = some old → row = .CallBif value m f args (some old)) := by
+  unfold emit_bif_result at run
+  obtain ⟨⟨value, allocated⟩, allocate, run⟩ := (bind_eq_ok _ _ _).mp run
+  try simp only [uncurry_apply_pair] at run
+  obtain ⟨⟨ready, chosen⟩, choose, run⟩ := (bind_eq_ok _ _ _).mp run
+  try simp only [uncurry_apply_pair] at run
+  have readyEq := select_state choose
+  subst ready
+  obtain ⟨row, build, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨emitted, emitRun, writeRun⟩ := (bind_eq_ok _ _ _).mp run
+  refine ⟨value, allocated, emitted, row, allocate, emitRun, writeRun, ?_⟩
+  rintro old rfl
+  obtain rfl := select_with_edge choose
+  simp only [ssa.lift.bif_instr] at build
+  exact (Result.ok_injective build).symm
+
 /-! ### The target row -/
 
 /-- The edge-free `CallBif` row is linked as the import call of its BIF, keeping the result in the
