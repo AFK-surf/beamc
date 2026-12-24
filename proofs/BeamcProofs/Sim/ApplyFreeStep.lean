@@ -756,10 +756,11 @@ private theorem mapPutMany_world (exact : Bool) (process : Process World) (hok :
 
 open private evalIndependent arithmetic fixnumCheckedOutcome divRem floatArith mapPutMany mapGetMany
   bsGetFloatAt consume consumeDecoded from BeamcProofs.Spec.FullPrim in
-/-- Only `send` and the two builtin calls touch the world. -/
+/-- Only `send` and the three builtin calls touch the world. -/
 theorem prim_world (runtime : Runtime World) (caller : Nat) (process : Process World) (op : Prim)
     (args : List FullVal) (hok : ok process.world)
-    (hbif : ∀ m f, (op = .callBif m f ∨ op = .callSizeBif m f ∧ oversized process args = false) →
+    (hbif : ∀ m f, (op = .callBif m f ∨ op = .callSizeBif m f ∧ oversized process args = false ∨
+        op = .callTotalBif m f ∧ ∃ value, (runtime.bifCall process caller m f args).1 = .returned value) →
       ok (runtime.bifCall process caller m f args).2.1)
     (hsend : ∀ d ∈ args, ∀ m ∈ args, ok (runtime.send process.world process.pid d m).2) :
     PrimWorld ok (Prim.eval runtime caller process op args) := by
@@ -777,11 +778,18 @@ theorem prim_world (runtime : Runtime World) (caller : Nat) (process : Process W
   · split
     · trivial
     · rename_i fits
-      have hb := hbif _ _ (.inr ⟨rfl, by simpa using fits⟩)
+      have hb := hbif _ _ (.inr (.inl ⟨rfl, by simpa using fits⟩))
       simp only [Runtime.callBif_bifStep]
       generalize runtime.bifCall process caller _ _ args = r at hb ⊢
       obtain ⟨o, w, t⟩ := r
       cases o <;> exact hb
+  · have hb := fun returned => hbif _ _ (.inr (.inr ⟨rfl, returned⟩))
+    simp only [Runtime.callBif_bifStep]
+    generalize runtime.bifCall process caller _ _ args = r at hb ⊢
+    obtain ⟨o, w, t⟩ := r
+    cases o with
+    | returned v => exact hb ⟨v, rfl⟩
+    | raised e => trivial
   · unfold evalIndependent
     split
     all_goals first
@@ -816,13 +824,15 @@ theorem prim_ok {runtime : Runtime World} (hw : WorldStoreApplyFree names runtim
     (hmb : process.mailbox.ApplyFree names ∧ ok process.world)
     (htr : TraceOk names (primTrace (op.eval runtime caller process args))) :
     PrimOk names ok (op.eval runtime caller process args) := by
-  have hb : ∀ m f, (op = .callBif m f ∨ op = .callSizeBif m f ∧ oversized process args = false) →
+  have hb : ∀ m f, (op = .callBif m f ∨ op = .callSizeBif m f ∧ oversized process args = false ∨
+        op = .callTotalBif m f ∧ ∃ value, (runtime.bifCall process caller m f args).1 = .returned value) →
       (runtime.bifCall process caller m f args).1.ApplyFree names ∧
         ok (runtime.bifCall process caller m f args).2.1 := by
     intro m f hcall
     apply bifCall_ok hw hmb.2 ha
-    rcases hcall with rfl | ⟨rfl, fits⟩
+    rcases hcall with rfl | ⟨rfl, fits⟩ | ⟨rfl, value, returned⟩
     on_goal 2 => rw [Prim.eval_callSizeBif_eq_callBif fits] at htr
+    on_goal 3 => rw [Prim.eval_callTotalBif_of_returned returned] at htr
     all_goals
       simp only [Prim.eval, Runtime.callBif_bifStep] at htr
       revert htr

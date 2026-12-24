@@ -150,7 +150,7 @@ theorem FullVal.ApplyFree.not_legacy {names : Nat → String} {v : FullVal}
 
 /-! ## The pure-BIF table keeps `ApplyFree`
 
-`Runtime.bifStep` evaluates a pure MFA as `inlineBifOutcome` or `arithBifOutcome`, without the oracle and
+`Runtime.bifStep` evaluates a pure MFA as `inlineBifOutcome`, `arithBifOutcome` or `typedBifOutcome`, without the oracle and
 without an `evBif` event: its result is a subterm of an argument (`element`, `hd`, `tl`), an integer, a
 float or an exception of an atom. -/
 
@@ -257,14 +257,43 @@ theorem arithBifOutcome_applyFree (op : I64Op) (args : List FullVal) :
         exact .floatBits _
   · exact bifError_applyFree _
 
+theorem typedBifOutcome_applyFree (typed : TypedBif) {args : List FullVal}
+    (h : ∀ a ∈ args, a.ApplyFree names) : (typedBifOutcome typed args).ApplyFree names := by
+  have badmap : ∀ v ∈ args, (badmapError v).ApplyFree names := fun v hv =>
+    ⟨.tuple (by simp only [List.mem_cons, List.not_mem_nil, or_false]
+                rintro _ (rfl | rfl); exacts [.atom _, h _ hv]), .nil⟩
+  have rounding : ∀ r, (roundingOutcome r args).ApplyFree names := by
+    intro r
+    unfold roundingOutcome
+    split
+    · exact .int _
+    · split
+      · exact .int _
+      · exact bifError_applyFree _
+    · exact bifError_applyFree _
+  cases typed <;> simp only [typedBifOutcome]
+  · unfold mapSizeOutcome
+    split
+    · exact .int _
+    · exact badmap _ (by simp)
+    · exact bifError_applyFree _
+  · unfold isMapKeyOutcome
+    split
+    · exact .atom _
+    · exact badmap _ (by simp)
+    · exact bifError_applyFree _
+  all_goals exact rounding _
+
 theorem pureOutcome_applyFree {table : List String} {modAtom funAtom : Nat} {args : List FullVal}
     {outcome : BifOutcome} (h : ∀ a ∈ args, a.ApplyFree names)
     (pure : pureOutcome table modAtom funAtom args = some outcome) : outcome.ApplyFree names := by
   unfold pureOutcome at pure
   split at pure
   · cases pure; exact inlineBifOutcome_applyFree _ h
-  · obtain ⟨op, -, rfl⟩ := Option.map_eq_some_iff.mp pure
-    exact arithBifOutcome_applyFree op args
+  · split at pure
+    · cases pure; exact arithBifOutcome_applyFree _ args
+    · obtain ⟨typed, -, rfl⟩ := Option.map_eq_some_iff.mp pure
+      exact typedBifOutcome_applyFree typed h
 
 end PureBif
 
