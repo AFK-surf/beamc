@@ -1,6 +1,7 @@
 import BeamcProofs.RouteB.Checker.GcBifRun
 import BeamcProofs.RouteB.Checker.HeapMovesRun
 import BeamcProofs.Top.CutProg
+import BeamcProofs.Top.SegStatOf
 
 /-!
 # `MoveStat` and `BifStat` of an accepted program (HEAP-BUMP-8, GC-TGT; V1b)
@@ -11,7 +12,7 @@ comparison asks. Here both are read off an accepted `check_program_cut` on x86-6
 
 * `MoveStat.hreg`: `cut_abi`'s heap register is x86-64's (`CutFnStat.cut_abi_x86_heap`);
 * `MoveStat.chk`: `check_mach_listed`'s first loop checks every segment in the arena the producer ended in
-  (`ListedCuts.checkMach_cutRow`), one segment per cut;
+  (`SegStatOf.chk_of`), one segment per cut;
 * `BifStat`: `GcBifRun.bifStat_of`, from the accepted `check_mach` at `cut_abi`'s ABI, and the atom names, which are the
   linked program's (`names`, `Top.General.atomNames_of_compileSpec`);
 * `MoveStat.logic`: the linked program's x86-64 flag rule (`LinkedX86.flags`).
@@ -35,17 +36,6 @@ variable {World : Type} {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : Beam
   {p : BeamcCore.Opt.ssa.SsaProgram} {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
   {D : Nat → CutFnData} {W : Nat → SegCalls}
 
-/-- **`check_segment` accepts each segment of an accepted function** in the arena the producer ended in. -/
-theorem checkSegment_of {target : BeamcCore.Opt.Target} {g : Nat} {d : CutFnData}
-    (hd : d.Accepts low target mach' certs sigs g) {ci : Nat} (h : ci < d.segs.val.length) :
-    opt_verify.seg.check_segment d.arP d.segs.val[ci] = ok true := by
-  obtain ⟨-, hlen, -⟩ := checkMachListed_meta hd.listed
-  obtain ⟨_, s, _, -, hs, -, -, hck, -⟩ :=
-    (BeamcProofs.CertCheck.ListedCuts.checkMach_cutRow hd.listed).2 ci (by omega)
-  rw [List.getElem?_eq_getElem h] at hs
-  cases hs
-  exact hck
-
 /-- **`MoveStat` of every function of an accepted program** on x86-64. -/
 theorem moveStat_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W) {rd : RunData} {g : Nat}
     (hg : g < mach'.functions.val.length) :
@@ -57,7 +47,7 @@ theorem moveStat_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E
   chk ci hs := by
     show opt_verify.seg.check_segment (W g).arF _ = _
     rw [A.arF g hg]
-    exact checkSegment_of (A.acc g hg) hs
+    exact SegStatOf.chk_of (A.acc g hg) ci hs
   logic := (L.flags g).1
 
 /-- **`BifStat` of every function of an accepted program** on x86-64. `names` is `atomNames_of_compileSpec`'s. -/
