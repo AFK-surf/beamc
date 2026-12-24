@@ -5299,10 +5299,11 @@ mod path_check {
         ok
     }
 
-    /// The meaning is an entry word or a value below `n`.
+    /// The meaning is an entry word or a value below `n`, but for the id `NONE`: `mark_readable`
+    /// skips it, so a preamble that read it would name a value that is not readable.
     fn mean_named(n: usize, mng: &LocMeaning) -> bool {
         match mng {
-            LocMeaning::Val { e: ValExpr::Val(u), .. } => (*u as usize) < n,
+            LocMeaning::Val { e: ValExpr::Val(u), .. } => *u != NONE && (*u as usize) < n,
             LocMeaning::Val { .. } => false,
             LocMeaning::EntryWord { .. } => true,
         }
@@ -8949,6 +8950,9 @@ mod path_check {
             assert!(!named(val(n)));
             assert!(!named(LocMeaning::Val { lane: 0, e: ValExpr::Const(0) }));
             assert!(!named(LocMeaning::Val { lane: 0, e: ValExpr::UnboxI64(0) }));
+            // The id `NONE` is no value's name, however many values the function has.
+            assert!(!mean_named(usize::MAX, &val(NONE)));
+            assert!(mean_named(usize::MAX, &val(NONE - 1)));
             // Through `check_mach`: the contract of a cut that no path starts or ends at.
             let run = |m: LocMeaning| {
                 let mut ar = Arena::new();
