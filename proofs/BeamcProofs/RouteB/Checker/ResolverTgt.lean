@@ -459,7 +459,8 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
     rcases Nat.lt_or_eq_of_le h1 with h | rfl
     · exact (mid m h (by omega)).noUnwind
     · rintro (⟨_, h, -⟩ | ⟨_, _, _, h, -⟩) <;> (rw [hop] at h; cases h)
-  rintro (⟨hc, -⟩ | ⟨i0, sb, hi, hat, -, nobk⟩ | ⟨i0, rs0, hi⟩ | (⟨i0, hi, hu, hall⟩ | ⟨i0, hi, hi2, rs0, z⟩) | ⟨i0, rfl, hi⟩)
+  rintro (⟨hc, -⟩ | ⟨i0, sb, hi, hat, -, nobk⟩ | ⟨i0, rs0, hi⟩ | (⟨i0, hi, hu, hall⟩ |
+      ⟨i0, hi, hi2, rs0, z⟩) | ⟨i0, rfl, hi⟩)
   · exact cut hc
   · rcases Nat.lt_or_ge i0 k with h | h
     · exact R.stub ⟨i0, sb, h, hat, fun m a b => nobk m a (by omega)⟩
@@ -614,6 +615,10 @@ structure AtCheck (P : WProg World) (g : Nat) (st : Nat → MachEv.State World) 
   pc3 : (st (i + 3)).m.pc = q + 3
   regs3 : (st (i + 3)).m.regs = (st (i + 1)).m.regs
   entered3 : (st (i + 3)).entered = (st (i + 1)).entered
+  /-- The resolver is the call the producer read. -/
+  here : st i = movePc (st k) q
+  /-- The op before the check's end is its `Jcc`. -/
+  jcc : ∀ r imm, opOf P (st (i + 2)) ≠ some (.CmpRI r imm)
 
 /-- **The run at a resolver's call**, one of a tail call or not (`shape`). `ret`: the resolver returned (else
 RAISE-RESOLVER). -/
@@ -665,7 +670,8 @@ theorem at_check (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok
   have g1 : i + 1 < k' := by
     rcases Nat.lt_or_eq_of_le (show i + 1 ≤ k' from hik) with h | h
     · exact h
-    · refine absurd (show B P τ.st (i + 1) from h ▸ hB) (notB_inside R hki (Nat.lt_succ_self i) (by omega) out pass rs (ntail (by omega)) hopi
+    · refine absurd (show B P τ.st (i + 1) from h ▸ hB) (notB_inside R hki (Nat.lt_succ_self i) (by omega) out pass rs
+        (ntail (by omega)) hopi
         (fun m h1 h2 => ?_) (m1.noCut CL f1 T.code (by rw [p1]; omega)))
       obtain rfl : m = i + 1 := by omega
       exact m1
@@ -680,10 +686,13 @@ theorem at_check (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok
       · exact m1
       · exact m2 in2
   obtain ⟨f3, p3, r3, n3⟩ := s3 (hin.le g2)
-  refine ⟨i, hki, g2, out, pass, rs, ⟨f, n, hopi⟩, ⟨hpi, hfi⟩, b1, fun m h1 h2 => ?_, f3, p3, r3, n3⟩
-  rcases (show m = i + 1 ∨ m = i + 2 by omega) with rfl | rfl
-  · exact m1
-  · exact m2 in2
+  refine ⟨i, hki, g2, out, pass, rs, ⟨f, n, hopi⟩, ⟨hpi, hfi⟩, b1, fun m h1 h2 => ?_, f3, p3, r3, n3, hsi,
+    fun r im h => ?_⟩
+  · rcases (show m = i + 1 ∨ m = i + 2 by omega) with rfl | rfl
+    · exact m1
+    · exact m2 in2
+  · obtain ⟨f2, p2, -⟩ := s2 in2
+    cases h.symm.trans ((opm f2 p2).trans o2)
 
 /-- **The macro step at a resolver's call that is no tail call** is the four ops: the resolver, its compare, its untaken
 `Jcc` and its `CallInd`. -/
@@ -704,7 +713,7 @@ theorem span_resolver (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED
   obtain ⟨i, K⟩ := at_check h0 hz hP T Sh hg thunk CL hlt hin hB R hf a htt hop (.inl hres) o1 o2
     (resolver_prop hres o2) ret
   refine ⟨i, K, ?_⟩
-  obtain ⟨hki, hi3, out, pass, rs, ⟨f0, n0, hopi⟩, ⟨hpi, hfi⟩, b1, mid, f3, p3, -, -⟩ := K
+  obtain ⟨hki, hi3, out, pass, rs, ⟨f0, n0, hopi⟩, ⟨hpi, hfi⟩, b1, mid, f3, p3, -, -, -, -⟩ := K
   have nt : ¬ AtTailResolver P (τ.st i) := by
     rintro ⟨q, hq, ht⟩
     obtain rfl : c.pos = q := UScalar.eq_of_val_eq (hpi.symm.trans hq)

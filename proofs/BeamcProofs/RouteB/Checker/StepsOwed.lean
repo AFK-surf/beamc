@@ -2,6 +2,7 @@ import BeamcProofs.RouteB.Checker.BarTgtRun
 import BeamcProofs.RouteB.Checker.CallersRun
 import BeamcProofs.RouteB.Checker.HopLimit
 import BeamcProofs.RouteB.Checker.RaisingRun
+import BeamcProofs.RouteB.Checker.RtOutResolver
 import BeamcProofs.RouteB.Checker.RtOutRun
 import BeamcProofs.RouteB.Checker.StayRunsOf
 import BeamcProofs.RouteB.Checker.StepSites
@@ -17,12 +18,13 @@ and the static facts of the program; `StubRun.runsOwe_of` takes it as `steps`. B
 * `keep`: `StepsRun.keep_run`;
 * `ExitFacts`: `runs` is `StayRunsOf.runs_of`, `stub` is `StubStaysRun.stubStays_run`, `next` is `PlainLand.next_run`;
 * `StepFacts`: `regions`, `homes` are `StepsRun`'s, `site` is `StepSites.site_of_run`, `raise` is `StepsRun.raise_run`,
-  `resume` is `BarTgtRun.resume_run`, `out` at a direct builtin call is `RtOutRun.out_direct`.
+  `resume` is `BarTgtRun.resume_run`, `out` at a direct builtin call is `RtOutRun.out_direct`, at a
+  packed resolver's `RtOutResolver.out_resolver`.
 
 Named premises: the static facts per function (`MoveStat`, `StubStat`, `BifStat`, `SegStat`); `low` (E2-ROOM, V5);
 `prop` (RAISE-PROP-CODE: `CutPropCode.raise_code`); `CallersStat`, what the frames below a raise ask of the program
-(`CutCallers.callersStat_of`); `BifLink` and `BifKeys` (BIF-KEY); and `StepOpen`, `out` at the other calls: a packed
-resolver's and a runtime entry's.
+(`CutCallers.callersStat_of`); `BifLink`, `BifKeys` and `Keys` (BIF-KEY); and `StepOpen`, `out` at a runtime entry's
+call (MAKEFUN-CALL-RUN).
 -/
 
 namespace BeamcProofs.RouteB.Checker.StepsOwed
@@ -62,17 +64,10 @@ open BeamcProofs.Sim
 
 variable {World : Type}
 
-/-- **What is still owed of a step** (named premise): `StepFacts.out` at a call of the packed resolver (`resolver`) and
-of a runtime entry (`rt`). -/
+/-- **What is still owed of a step** (named premise): `StepFacts.out` at a call of a runtime entry. -/
 structure StepOpen {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (row : MachEv.AbiRow) (g c k0 : Nat)
     (π : Nat → Nat) (i : Nat) (p : CPath) (eC : Nat → BitVec 64) (pin : EntryPin) (ks : List (Kont World))
     (σs : State World) (k : Nat × Nat) (ev : Trace) (k' : Nat × Nat) : Prop where
-  resolver : P.kind g p i = .rtcall → ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl → k.2 = R.E k.1 →
-    ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 →
-    eraseInternalEvents tr1 = [] → AtBarrier (P.X g).f (P.X g).base σ1 → ProcKeep σs σ1 →
-    ∀ f n, cl.op = .CallFunc f n → mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
-    RtOut P mabi R (StackR P mabi R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
-      (movePc (R.T.st k.1) cl.pos.val)
   rt : P.kind g p i = .rtcall → ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl → k.2 = R.E k.1 →
     (∃ pi ar0 w0 t ch, BeamcProofs.CertCheck.CutChecked.RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t ∧
       t[i]? = some (y.2.2.1.step.val, ch)) →
@@ -98,7 +93,8 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     {τ : Traj (edgeW P abiReal) s0} (so : SoFar σ0 τ)
     (low : ∀ n, InLen τ.len n → (τ.st n).outcome = .running → (RunRoom.hlim (τ.st n)).toNat + 2 ^ 31 ≤ 2 ^ 64)
     (CS : CallersRun.CallersStat P) {names : List String} (BL : RtOutRun.BifLink P names)
-    (BK : GuardPreRun.BifKeys P)
+    (BK : GuardPreRun.BifKeys P) {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (K : ResolverKey.Keys P unpack exportOf)
     (rest : ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → (selfRun τ).Trav g c k0 i k →
       EmptyPos (P.X g) (P.W g) (selfRun τ).Cut c π i k →
       BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin ((selfProg τ).cm g k0) ((selfProg τ).ma g k0)
@@ -133,8 +129,9 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     ⟨(SS g hg).arch, (SS g hg).real, (SS g hg).hreg, (SS g hg).chk, (SS g hg).nw, (SS g hg).free, (SS g hg).short,
       (SS g hg).keep, (SS g hg).logic, (SS g hg).csrs⟩
   have BL1 : RtOutRun.BifLink (selfProg τ) names :=
-    ⟨BL.atoms, BL.exports, BL.notApply, BL.fetch, BL.commute, BL.code⟩
+    ⟨BL.atoms, BL.exports, BL.notApply, BL.fetch, BL.commute, BL.code, BL.res, BL.xret0⟩
   have BK1 : GuardPreRun.BifKeys (selfProg τ) := ⟨BK.uniq, BK.direct, BK.native, fun g hg => BK.key g hg⟩
+  have K1 : ResolverKey.Keys (selfProg τ) unpack exportOf := ⟨K.sem, K.unpack, fun g hg => K.atoms g hg, K.uniq⟩
   have callers : ∀ m pc cal, InLen τ.len m → P.tbl.calleeAt P.prog (τ.st m).func pc = some cal →
       ¬ CallChecks.Quiet cal → ∀ fr ∈ (τ.st m).frames, ∃ L' ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L' fr ∧
         CutUnwind.RetSite P fr.func fr.retOp := fun m pc cal hin hc nq =>
@@ -222,7 +219,9 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
           · exact RtOutRun.out_direct R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
               (epochOpens_self R0 τ) (retsOpen_self τ) BL1 BK1 init0 here1 callers hop trav ep hI hp hx hl hk arm stack
               A he ra run stop pk e h
-          · exact O.resolver hk ci y cl σ1 tr1 A he run er stop pk f n e h }
+          · exact RtOutResolver.out_resolver R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
+              (epochOpens_self R0 τ) (retsOpen_self τ) BL1 K1 init0 here1 callers hop trav ep hI hp hx hl hk arm stack
+              A he ra run stop pk e h }
   · intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI hleft hs hop p hp hx arm
     obtain ⟨_, stack, -⟩ := hs.1
     exact exits g eC pin c π i σs k ev k' ks k0 _ hg trav ep hI stack hop p hp hx arm
