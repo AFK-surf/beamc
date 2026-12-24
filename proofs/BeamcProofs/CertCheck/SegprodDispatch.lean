@@ -277,7 +277,7 @@ theorem segSound {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 
         ∀ {ops : List beamc_core.mach.MachOp} {m m' : BeamcProofs.Sim.MState},
         OpPrem mf c.pB c.op E ops m m' → PinInv c.pB E m c.sp →
         StepOut c.pB c.pA c.sp' T E m m' kind ws := by
-  obtain ⟨p0, starts, sps, fr, hri, hfr, hst, hs, hat⟩ := produce_link h
+  obtain ⟨-, p0, starts, sps, fr, hri, hfr, hst, hs, hat⟩ := produce_link h
   refine ⟨p0, starts, sps, fr, hri, hfr, hst, hs, hat, ?_⟩
   intro s C I j c kind ws hc hr cov E ρ T cs g no swf ops m m' P pin
   have gc := (inv_call_grows I hc).trans g
@@ -312,7 +312,7 @@ theorem segSound_full {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice 
         ∀ {ops : List beamc_core.mach.MachOp} {m m' : BeamcProofs.Sim.MState},
         OpPrem mf c.pB c.op E ops m m' → PinInv c.pB E m c.sp →
         StepOutFull c.pB c.pA c.sp' T E m m' kind ws := by
-  obtain ⟨p0, starts, sps, fr, hri, hfr, hst, hs, hat⟩ := produce_link h
+  obtain ⟨-, p0, starts, sps, fr, hri, hfr, hst, hs, hat⟩ := produce_link h
   refine ⟨p0, starts, sps, fr, hri, hfr, hst, hs, hat, ?_⟩
   intro s C I j c kind ws hc hr dat E ρ T cs g no swf ops m m' P pin
   have gc := (inv_call_grows I hc).trans g
