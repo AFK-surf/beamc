@@ -620,7 +620,9 @@ pub fn disjoint_in(ar: &Arena, st: &MState, a: u32, wa: u8, b: u32, wb: u8) -> b
 /// collection bound fresh, a register unbound at the path start), or a frame word reread after
 /// a boundary that did not carry it (`Load(SpEntry + k, e)`, not a term), or a context word
 /// (`Load(Ctx + k, e)`, not a term: the runtime writes the context, a pointer field there such as
-/// the scheduler's may point anywhere; an address base comes only from a term)? Such a word may point
+/// the scheduler's may point anywhere; an address base comes only from a term), or the entry word of a
+/// callee-saved register (`Csr(r)`, not a term: whoever entered the function left it, for one the
+/// runtime enters the runtime)? Such a word may point
 /// into memory another process writes (the `nif_modules` bitmap: the x86-64 call-cache fast path
 /// returns with it in `r10`), so a read through it is not taken as epoch-stable memory. A term
 /// result of a barrier (in `st.terms`) is a term, read as one. A work list over `children`, at
@@ -661,6 +663,7 @@ pub fn runtime_left_addr(ar: &Arena, st: &MState, addr: u32) -> bool {
 fn runtime_left_leaf(ar: &Arena, st: &MState, n: u32) -> bool {
     match ar.get(n) {
         Node::Fresh(_) => !contains(&st.terms, n),
+        Node::Csr(_) => !contains(&st.terms, n),
         Node::Load(a, _) => {
             let (ab, _) = base_off(ar, a);
             if matches!(ar.get(ab), Node::SpEntry) || matches!(ar.get(ab), Node::Ctx) {
@@ -3883,8 +3886,8 @@ mod tests {
     }
 
     /// BITMAP-RT-LEAK: a read through an address built on a `Fresh` that is not a term, on a
-    /// frame word reread in a later epoch, or on a context word that is not a term, does not
-    /// resolve; a term's field still does.
+    /// frame word reread in a later epoch, on a context word that is not a term, or on the entry word
+    /// of a callee-saved register, does not resolve; a term's field still does.
     #[test]
     fn runtime_left_words_are_not_memory() {
         let mut ar = Arena::new();
@@ -3913,6 +3916,14 @@ mod tests {
         assert_eq!(mem_read(&mut ar, &st, via_ctx, 8), NONE);
         st.terms.push(ctx_word);
         assert!(!runtime_left_addr(&ar, &st, via_ctx));
+        // What a callee-saved register held at the entry is whoever entered's.
+        let csr = ar.intern(Node::Csr(3));
+        let via_csr = ar.add(csr, k8, false);
+        let via_csr_idx = ar.intern(Node::Add(csr, idx));
+        for at in [csr, via_csr, via_csr_idx] {
+            assert!(runtime_left_addr(&ar, &st, at));
+            assert_eq!(mem_read(&mut ar, &st, at, 8), NONE);
+        }
         // A term result of a barrier is read as a term.
         st.terms.push(f);
         assert_ne!(mem_read(&mut ar, &st, via_fresh, 8), NONE);
