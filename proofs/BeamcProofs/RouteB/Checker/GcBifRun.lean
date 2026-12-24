@@ -26,6 +26,7 @@ namespace BeamcProofs.RouteB.Checker.GcBifRun
 open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.BarNcKeepRun (InRoles)
+open BeamcProofs.CertCheck.BarStepOnce (SegFwd)
 open BeamcProofs.CertCheck.BifCmpWalk (WritesReg)
 open BeamcProofs.CertCheck.CallMove (restart)
 open BeamcProofs.CertCheck.Coh (wArena_prefix)
@@ -79,7 +80,7 @@ structure BifStat (P : WProg World) (g : Nat) : Prop where
 /-- **An accepted `check_mach` at `cut_abi`'s ABI gives it.** -/
 theorem bifStat_of {g : Nat} {arA arA' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {vals : Slice BeamcCore.Opt.witness.ValFact}
-    (hcm : certcheck_mach.path_check.check_mach arA (P.X g).f vals (alloc.vec.Vec.deref (P.X g).segs) (P.X g).cert
+    (hcm : certcheck_mach.path_check.check_mach arA (P.X g).f vals (P.X g).segs (P.X g).cert
       (P.X g).abi = ok (opt_verify.VALID, arA'))
     {target : BeamcCore.Opt.Target} {names : Slice String} {fs : U32} {np : Usize} {mask : U8}
     (habi : certcheck_mach.path_check.cut_abi target names fs np mask = ok (P.X g).abi)
@@ -94,7 +95,7 @@ theorem bifStat_of {g : Nat} {arA arA' : BeamcCore.Opt.ssa_sym.sym.Arena}
 
 /-! ## The stack at a runtime call -/
 
-theorem slots_head {prog : MachEv.Prog} (a : Nat) : ∀ frs : List MachEv.MachFrame, a ∈ slots Arch.x86 prog a frs
+theorem slots_head {prog : MachEv.Prog} (a : Nat) : ∀ frs : List MachFrame, a ∈ slots Arch.x86 prog a frs
   | [] => List.mem_singleton.mpr rfl
   | _ :: _ => List.mem_cons_self
 
@@ -387,7 +388,7 @@ theorem gcTgt_bif (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k')
     (fun a n h => fay.1 a n (BeamcProofs.CertCheck.AddSound.prefix_getElem? (wArena_prefix pre) h)) (G.chk ci hs)
     (wArena_prefix pre) sT.at_
   have sin : SIn (InRoles (P.X g).abi) y.2.1 := by
-    obtain ⟨-, -, -, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, hsr, -, -, -, -, w⟩ := hT
+    obtain ⟨_, _, _, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, hsr, _, _, _, _, w⟩ := hT
     exact BeamcProofs.CertCheck.RegsIn.regsIn_run _ R0 w (.inl hy) (B.writes ci hs) hL (B.start hsr)
   have ri := (I.lp _ _ sT.call).2.ri
   have M := r.mem k'.1 (WTrace.hop_in hop).2

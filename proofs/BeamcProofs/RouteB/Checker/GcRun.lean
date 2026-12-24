@@ -30,10 +30,10 @@ open BeamcProofs.CertCheck.CsrSiteMach (HomesAt RegHome homeCsr_reg)
 open BeamcProofs.CertCheck.CutChecked (RunAt)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.SegprodTrace
-open BeamcProofs.CertCheck.Walk (Facts facts_back')
+open BeamcProofs.CertCheck.Walk (CohAtP Facts facts_back')
 open BeamcProofs.RouteB.Checker.AheadStay (StayOp)
 open BeamcProofs.RouteB.Checker.BranchHopOf
-open BeamcProofs.RouteB.Checker.Callee (AtCall homeCsr)
+open BeamcProofs.RouteB.Checker.Callee (AtCall homeCsr saveLayout_x86)
 open BeamcProofs.RouteB.Checker.CalleeRun (Kept SiteOk entry_back)
 open BeamcProofs.RouteB.Checker.CallContract
 open BeamcProofs.RouteB.Checker.CutWhole
@@ -470,7 +470,7 @@ theorem top_of_stack {ks : List (Kont World)} {σs : State World} {t0 : MachEv.S
     cases kc with
     | cons top site _ _ => exact ⟨site, top⟩
 
-/-- **`EntryCsr` across an inline collection point** (`ExitFacts.runs`), its op reached from `t0` by a move of the pc. -/
+/-- **`EntryCsr` across an inline collection point** (`ExitFacts.runs`), reached from `t0` by a move of the pc. -/
 theorem entry_inline (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
     {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) {t0 t t' : MachEv.State World}
     {q : Nat} (ht : t = movePc t0 q) (here : RunHere P dep t) {tr : Trace} {cal : MachEv.Callee}

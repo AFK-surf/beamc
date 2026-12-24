@@ -182,7 +182,7 @@ taken goes on, and where the walk does. -/
 structure StubStep (W : SegCalls) (ci : Usize) (y y' : WState) (c : Call W.mf W.sigs W.atoms) (l sp rm : U32)
     (ro ke : alloc.vec.Vec opt_verify.seg.Loc) (sb : mach_verify.segprod.Stub) : Prop where
   stub : mach_verify.segprod.stub_at c.pB W.mf l = ok (some sb)
-  ok : ∃ o, c.r = .Ok o
+  step_ok : ∃ o, c.r = .Ok o
   sp_eq : sp = sb.sp
   room : mach_verify.segprod.heap_room c.pB W.mf c.pos sb = ok rm
   roots : StubRoots c.pB W.mf c.arB c.arA c.sp sb ro ke
@@ -334,7 +334,7 @@ theorem seen_jcc {cond : beamc_core.mach.Cond} {l : U32} (ho : cl.op = .Jcc cond
     (B : StubStep W ci y (restart ar2 st2 cur2) cl l sp rm ro ke sb) :
     seen X W ci σt y = σt ∧
       seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) = σt' := by
-  obtain ⟨o, hr⟩ := B.ok
+  obtain ⟨o, hr⟩ := B.step_ok
   have g : BeamcProofs.CertCheck.ClobEff.GcCall cl := .inr ⟨cond, l, sb, o, ho, B.stub, hr⟩
   rcases B.next with ⟨-, last⟩ | ⟨-, hc', -⟩
   · exact H.seen_eq g last
@@ -613,7 +613,7 @@ theorem site_collect (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2
     SiteAt X W ci eC pin ma σt σt' y psT ps' ar ar2 st st2 cur2 sp rm ro ke Vo := by
   obtain ⟨sn, sn'⟩ := seen_jcc H ho B
   obtain ⟨hfn, hsp, hen, -⟩ := sp_jcc H ho
-  obtain ⟨o, hr⟩ := B.ok
+  obtain ⟨o, hr⟩ := B.step_ok
   have hoff : BeamcProofs.CertCheck.SegprodGcSiteDispatch.OffOK W.mf cl.sp := by
     rcases hen with h | ⟨h, -⟩
     · exact Or.inl h
@@ -635,11 +635,11 @@ theorem site_collect (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2
   have eK : stt K = { movePc σt pl with m := (stt K).m } := by
     have h := Ps.before
     rwa [T.start] at h
-  have funcK : (stt K).func = σt.func := congrArg MachEv.State.func eK
-  have framesK : (stt K).frames = σt.frames := congrArg MachEv.State.frames eK
-  have topK : (stt K).stackTop = σt.stackTop := congrArg MachEv.State.stackTop eK
-  have loK : (stt K).stackLo = σt.stackLo := congrArg MachEv.State.stackLo eK
-  have procK : (stt K).proc = σt.proc := congrArg MachEv.State.proc eK
+  have funcK : (stt K).func = σt.func := (congrArg MachEv.State.func eK).trans rfl
+  have framesK : (stt K).frames = σt.frames := (congrArg MachEv.State.frames eK).trans rfl
+  have topK : (stt K).stackTop = σt.stackTop := (congrArg MachEv.State.stackTop eK).trans rfl
+  have loK : (stt K).stackLo = σt.stackLo := (congrArg MachEv.State.stackLo eK).trans rfl
+  have procK : (stt K).proc = σt.proc := (congrArg MachEv.State.proc eK).trans rfl
   have spK : (stt K).m.regs Arch.x86.spReg = σt.m.regs Arch.x86.spReg := by
     rw [Ps.regs Arch.x86.spReg fun d hd e => (R.args d hd).1 (e.trans R.sp.symm), T.start]
     rfl
@@ -704,7 +704,7 @@ theorem site_collect (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2
   have m0 : ({ stt K with m := (stt 1).m } : MachEv.State World) = movePc σt (pl + 1) := by
     rw [eK, Ps.first.1, T.start]
     rfl
-  have noNone' : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ ro.val := H.noNone
+  have noNone' : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ roots.val := H.noNone
   obtain ⟨gA, noA⟩ := H.grows
   have sep := H.sep
   unfold SiteAt

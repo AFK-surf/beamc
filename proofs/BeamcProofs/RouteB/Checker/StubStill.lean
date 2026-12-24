@@ -371,7 +371,7 @@ theorem call_row {frame : I64} {i0 : Usize} {scE a b : mach_verify.segprod.StubS
     · rcases hs with rfl | rfl
       · exact .inl rfl
       · exact .inr (.inl rfl)
-    · exact ⟨fun h => by cases h, fun ⟨_, h⟩ => by cases h⟩
+    · exact ⟨fun h => (by cases h), fun ⟨_, h⟩ => (by cases h)⟩
   · have hcal : (MachEv.abiTable (W := World) Arch.x86 thunkOf unpack exportOf).calleeAt X.prog (stt K).func
         (stt K).m.pc = some .grow := by simp [MachEv.AbiTable.calleeAt, hop]
     exact ⟨_, tr, hcal, .inr (.inr rfl), ⟨fun _ => ⟨n, rfl⟩, fun _ => rfl⟩,
