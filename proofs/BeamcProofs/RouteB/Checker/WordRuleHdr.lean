@@ -219,7 +219,7 @@ theorem pre_header_sound (hp : PathVal (wArena T) E ρ) (hov : T.overflow = fals
     ?_ ?_ _ _ (by intro e; cases e) hfd rfl
   · rintro ⟨fd, i⟩ ⟨fd', i'⟩ inv step
     unfold certcheck_mach.path_check.pre_header_is_loop.body at step
-    dsimp only at step
+    first | simp only [uncurry_apply_pair] at step | dsimp only at step | skip
     split at step
     · split at step
       · simp at step
@@ -237,7 +237,7 @@ theorem pre_header_sound (hp : PathVal (wArena T) E ρ) (hov : T.overflow = fals
         subst hfound'
         cases n1 <;> try (simp at hf1; done)
         case SetCC c x q =>
-          dsimp only at hf1
+          first | simp only [uncurry_apply_pair] at hf1 | dsimp only at hf1 | skip
           split at hf1
           · rename_i hq
             subst hq
@@ -251,7 +251,7 @@ theorem pre_header_sound (hp : PathVal (wArena T) E ρ) (hov : T.overflow = fals
     · simp at step
   · rintro ⟨fd, i⟩ y inv step
     unfold certcheck_mach.path_check.pre_header_is_loop.body at step
-    dsimp only at step
+    first | simp only [uncurry_apply_pair] at step | dsimp only at step | skip
     split at step
     · split at step
       · simp only [Result.ok.injEq, ControlFlow.done.injEq] at step; subst step; exact inv
@@ -291,7 +291,7 @@ theorem tagged_field_false {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : cer
       ∃ a0, certcheck_mach.path_check.lit_says a0 lit pol eq x kn false = ok (true, ar') := by
   split at h
   · obtain ⟨⟨b, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
-    dsimp only at h
+    first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
     split at h
     · split at h
       · rename_i hf
@@ -316,14 +316,14 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
   | none => simp at h
   | some p =>
   obtain ⟨x, k⟩ := p
-  dsimp only at h
+  first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
   obtain ⟨⟨kn, ar1⟩, hkn, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨eq, heq, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨k3, ar2⟩, hk3, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨tag, ar3⟩, htag, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨boxed, ar4⟩, hbx, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨bp, hbp, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at hk3 htag hbx hbp h
+  first | simp only [uncurry_apply_pair] at hk3 htag hbx hbp h | dsimp only at hk3 htag hbx hbp h | skip
   -- growth of the rule's last steps, and what a passed literal test says
   have gl : ∀ {a0 a1 : BeamcCore.Opt.ssa_sym.sym.Arena} {p q : Std.U32} {h' b : Bool},
       certcheck_mach.path_check.lit_says a0 lit pol eq p q h' = ok (b, a1) →
@@ -373,7 +373,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
     obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
     cases n <;> try (simp at h; done)
     case Int n1 =>
-    dsimp only at h
+    first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
     split at h
     · simp at h
     rename_i h0
@@ -430,7 +430,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
           · simp at hwh
         · cases n2 <;> try (simp at hsh; done)
           case Shift c hw i =>
-          dsimp only at hsh
+          first | simp only [uncurry_apply_pair] at hsh | dsimp only at hsh | skip
           split at hsh
           · rw [Wexpand.shr_code] at hsh
             simp only [bind_ok] at hsh
@@ -515,7 +515,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
       obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
       cases n <;> try (simp at h; done)
       case Int p1 =>
-      dsimp only at h
+      first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
       obtain ⟨p2, hp2, h⟩ := (bind_eq_ok _ _ _).mp h
       simp only [lift] at hp2; ok_inj hp2; subst hp2
       obtain ⟨arity, harity, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -622,7 +622,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
         · simp at h
         rename_i hb
         obtain ⟨⟨b3, ar5⟩, h3, h⟩ := (bind_eq_ok _ _ _).mp h
-        dsimp only at h
+        first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
         split at h
         swap
         · simp at h
@@ -667,7 +667,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
             · obtain ⟨rest, rfl, hl⟩ := hr.mp rfl
               exact (no rest ra hl).elim
         obtain ⟨⟨b3, ar5⟩, h3, h⟩ := (bind_eq_ok _ _ _).mp h
-        dsimp only at h
+        first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
         have g45 := gl h3
         split at h
         · -- not boxed
@@ -686,7 +686,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
           · -- the header differs
             rename_i hhd
             obtain ⟨⟨b4, ar6⟩, h4, h⟩ := (bind_eq_ok _ _ _).mp h
-            dsimp only at h
+            first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
             have g56 := gl h4
             split at h
             · rename_i hb4
@@ -786,7 +786,7 @@ theorem rule_sound_W_HDR_ARITY {Side : SideT} (hwx : WexpandSoundThm Side) :
     have hget' := prefix_get g0.1 hget
     have repr := fun {va} fa (hva : BeamcProofs.SsaSym.denote _ V a.val = some va) =>
       opnd_repr hwx hov hp hep vs (hlits now hnow) hawf (hsP alv halv now hnow)
-        (facts.alive alv halv) hwa hwa0 g1 fa hva
+        (alive_deref (facts.alive alv halv)) hwa hwa0 g1 fa hva
     rcases hdr_arity_decides hr hov hawf.2 (Wexpand.Grows.refl _) hp hep hview hpre hlit V.names with
       ⟨hop, dec⟩ | ⟨hop, n, hnb, dec⟩
     · obtain ⟨va, v, hva, hev, hcv, fa⟩ := cond_op1 vs hget' (by omega) (by omega) hsome

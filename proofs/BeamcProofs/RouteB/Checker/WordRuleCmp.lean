@@ -20,6 +20,14 @@ open BeamcProofs.RouteB.E2.TermCmp (termCmpCode termCmpEpochs termCmpWrites opqT
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.RouteB.Checker.JustifiesFrame
 
+/-- The alive leaves of a run, over the slice `wexpand` reads. -/
+theorem alive_deref {v : alloc.vec.Vec Std.U32} {p : Std.U32 → Prop} (h : ∀ u ∈ v.val, p u) :
+    ∀ u ∈ (alloc.vec.Vec.deref v).val, p u := by
+  have e : (alloc.vec.Vec.deref v).val = v.val := by
+    show (Slice.from v.val v.property).val = v.val
+    rw [Slice.from_val]
+  rw [e]; exact h
+
 /-- The operation is a term comparison of two operands. -/
 def CmpOp (op : Std.U16) (wb : Std.U32) : Prop :=
   200 ≤ op.val ∧ op.val < 206 ∧ wb ≠ ssa_sym.sym.NONE
@@ -133,7 +141,6 @@ theorem exact_eq_imm_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : 
     split at h
     · rename_i hi1
       obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
-      rw [if_pos hop] at h
       refine ⟨⟨by omega, by omega, lit_says_ne h⟩, fun va vb ra rb c r hcc hr => ?_⟩
       have e := fin hi1 hc h va vb ra rb
       rw [hov2] at hcc
@@ -149,7 +156,6 @@ theorem exact_eq_imm_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : 
       split at h
       · rename_i hi1
         obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
-        rw [if_neg hop] at h
         refine ⟨⟨by omega, by omega, lit_says_ne h⟩, fun va vb ra rb c r hcc hr => ?_⟩
         have e := fin hi1 hc h va vb ra rb
         rw [hov2] at hcc
@@ -209,8 +215,8 @@ theorem opq_vals : (certcheck_mach.OPQ_TERM_CMP : Std.U32).val = opqTermCmp ∧
 
 theorem umul32_val {x y z : Std.U32} (h : x * y = ok z) : z.val = x.val * y.val := by
   have e := UScalar.mul_equiv x y
-  rw [h] at e
-  exact e.2.1
+  rw [show UScalar.mul x y = x * y from rfl, h] at e
+  first | exact e.2.1 | (simp at e; exact e.2.1)
 
 theorem usub32_val {x y z : Std.U32} (h : x - y = ok z) : y.val ≤ x.val ∧ z.val = x.val - y.val := by
   have e := UScalar.sub_equiv x y
@@ -223,9 +229,14 @@ theorem udiv32_val {x y z : Std.U32} (hy : y.val ≠ 0) (h : x / y = ok z) : z.v
   rw [← Result.ok_injective h, hv]
 
 theorem urem32_val {x y z : Std.U32} (hy : y.val ≠ 0) (h : x % y = ok z) : z.val = x.val % y.val := by
-  obtain ⟨z', hz', hv⟩ := UScalar.rem_spec x hy
-  rw [hz'] at h
-  rw [← Result.ok_injective h, hv]
+  have e : x % y = UScalar.rem x y := rfl
+  rw [e] at h
+  unfold UScalar.rem at h
+  have hy' : (y.val != 0) = true := by simpa using hy
+  rw [if_pos hy'] at h
+  rw [← Result.ok_injective h]
+  show (x.bv % y.bv).toNat = _
+  exact BitVec.toNat_umod ..
 
 /-- **`term_cmp_of`**: a resolved comparison node, with its flag, epoch and write count. -/
 theorem term_cmp_of_spec {n : BeamcCore.Opt.ssa_sym.sym.Node} {x a b y z : Std.U32}
@@ -346,7 +357,7 @@ theorem term_cmp_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : Std.
     | none => simp at hsh
     | some t =>
     obtain ⟨x, a, b, y, z⟩ := t
-    dsimp only at hsh
+    first | simp only [uncurry_apply_pair] at hsh | dsimp only at hsh | skip
     split at hsh
     swap
     · simp at hsh
@@ -475,7 +486,7 @@ theorem or_says {m : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena)}
     (h : (do let (b, ar1) ← m; if b = true then ok (true, ar1) else k ar1) = ok (true, ar')) :
     (∃ ar1, m = ok (true, ar1) ∧ ar1 = ar') ∨ ∃ ar1, m = ok (false, ar1) ∧ k ar1 = ok (true, ar') := by
   obtain ⟨⟨b, ar1⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
+  first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
   cases b
   · rw [if_neg (by simp)] at h; exact .inr ⟨ar1, hm, h⟩
   · rw [if_pos rfl] at h
@@ -594,7 +605,7 @@ theorem term_eq_fast_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : 
     obtain ⟨lit_a, hla, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨lit_b, hlb, h⟩ := (bind_eq_ok _ _ _).mp h
-    dsimp only at h3 h0 hx ht hta htb hn hla hn1 hlb h
+    first | simp only [uncurry_apply_pair] at h3 h0 hx ht hta htb hn hla hn1 hlb h | dsimp only at h3 h0 hx ht hta htb hn hla hn1 hlb h | skip
     have la' : lit_a = true → ∃ k, n = .Literal k := by
       rintro rfl; cases n <;> simp at hla; exact ⟨_, rfl⟩
     have lb' : lit_b = true → ∃ k, n1 = .Literal k := by
@@ -668,7 +679,7 @@ theorem or_rule {m : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena)}
     (h : (do let (b, ar1) ← m; if b = true then ok (true, ar1, w) else k ar1) = ok (true, ar', w')) :
     m = ok (true, ar') ∨ ∃ ar1, m = ok (false, ar1) ∧ k ar1 = ok (true, ar', w') := by
   obtain ⟨⟨b, ar1⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
+  first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
   cases b
   · rw [if_neg (by simp)] at h; exact .inr ⟨ar1, hm, h⟩
   · rw [if_pos rfl] at h
@@ -746,7 +757,7 @@ theorem rule_sound_W_EXACT_EQ_IMM {Side : SideT} (hwx : WexpandSoundThm Side) :
     have hr := rule_ret h
     have g2 : Wexpand.Grows ar2 ar' := grows_of_gtw (g := fun x => x.2) gtw_exact_eq_imm_rule hr
     exact cmp_cond hwx hget hwa (second_opnd hwb) hwa0 g2 hov hp hep vs (hlits now hnow) hsome hawf
-      (hsP alv halv now hnow) (facts.alive alv halv)
+      (hsP alv halv now hnow) (alive_deref (facts.alive alv halv))
       (exact_eq_imm_decides hr hov (Wexpand.Grows.refl _) hp hlit V.names)
   | Fails op a b =>
     simp only at h
@@ -827,7 +838,7 @@ theorem rule_sound_W_TERM_CMP {Side : SideT} (hwx : WexpandSoundThm Side) :
     obtain ⟨hwa0, -, h⟩ := rule_gate h
     obtain ⟨g2, dec⟩ := term_cmp_any h hwa0 hov hin hp hpre hlit hawf facts
     exact cmp_cond hwx hget hwa (second_opnd hwb) hwa0 g2 hov hp hep vs (hlits now hnow) hsome hawf
-      (hsP alv halv now hnow) (facts.alive alv halv) dec
+      (hsP alv halv now hnow) (alive_deref (facts.alive alv halv)) dec
   | Fails op a b =>
     simp only at h
     obtain ⟨op1, hop1, h⟩ := (bind_eq_ok _ _ _).mp h

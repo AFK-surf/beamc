@@ -246,7 +246,7 @@ theorem words_ne_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Are
       apply BitVec.eq_of_getLsbD_eq; intro j hj
       have := bit m j
       simp only [BitVec.getLsbD_and, BitVec.getLsbD_or] at this ⊢
-      bcases [dx.o.getLsbD j, dy.z.getLsbD j]
+      bcases [dx.o.bv.getLsbD j, dy.z.bv.getLsbD j]
     · peel_bind h as i1 with hi1
       simp only [lift] at hi1; ok_inj hi1; subst hi1
       apply u64_ne_zero (Result.ok_injective h)
@@ -255,7 +255,7 @@ theorem words_ne_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Are
       apply BitVec.eq_of_getLsbD_eq; intro j hj
       have := bit m j
       simp only [BitVec.getLsbD_and, BitVec.getLsbD_or] at this ⊢
-      bcases [dx.z.getLsbD j, dy.o.getLsbD j]
+      bcases [dx.z.bv.getLsbD j, dy.o.bv.getLsbD j]
   · rw [known_ok gy ho1]; exact word_ne_ok hx gx h
   · rw [known_ok gx ho]; exact (word_ne_ok hx gy h).symm
   · rw [known_ok gx ho, known_ok gy ho1]
@@ -450,7 +450,7 @@ theorem base_off_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Are
     have e := Result.ok_injective e
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl⟩ := e
-    rw [i64_zero_bv]; simp
+    exact ((congrArg (fun t => ρ a.val + t) i64_zero_bv).trans (BitVec.add_zero _)).symm
   unfold certcheck_derive.base_off at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   rcases node_in_ok hn with en | rfl
@@ -467,7 +467,8 @@ theorem base_off_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Are
       obtain ⟨j, hj, h⟩ := (bind_eq_ok _ _ _).mp h
       simp only [lift] at hj; ok_inj hj; subst hj
       ok_inj h; obtain ⟨rfl, rfl⟩ := h
-      rw [ws.add _ _ _ en, ws.imm _ _ ek, hcastI_bv]
+      rw [ws.add _ _ _ en, ws.imm _ _ ek]
+      exact congrArg (fun t => ρ x.val + t) (hcastI_bv c).symm
     all_goals exact self h
   case Sub x k =>
     obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -480,7 +481,8 @@ theorem base_off_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Are
       simp only [lift] at hj; ok_inj hj; subst hj
       obtain ⟨j1, hj1, h⟩ := (bind_eq_ok _ _ _).mp h
       ok_inj h; obtain ⟨rfl, rfl⟩ := h
-      rw [ws.sub _ _ _ en, ws.imm _ _ ek, wneg_bv hj1, hcastI_bv, BitVec.sub_eq_add_neg]
+      rw [ws.sub _ _ _ en, ws.imm _ _ ek, wneg_bv hj1, BitVec.sub_eq_add_neg]
+      exact congrArg (fun t => ρ x.val + -t) (hcastI_bv c).symm
     all_goals exact self h
   all_goals exact self h
 
@@ -501,10 +503,11 @@ theorem load_at_ok {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {g : certcheck_derive.
   · exact absurd (Result.ok_injective h) Bool.false_ne_true
   cases n
   case Load a e =>
-    rcases ite_ok h with ⟨rfl, h⟩ | ⟨-, h⟩
-    · obtain ⟨p, hp, h⟩ := (bind_eq_ok _ _ _).mp h
-      have e := BeamcProofs.CertCheck.MemReadSem.pair_eq_true h
+    rcases ite_ok h with ⟨ee, h2⟩ | ⟨-, h⟩
+    · obtain ⟨p, hp, h3⟩ := (bind_eq_ok _ _ _).mp h2
+      have e := BeamcProofs.CertCheck.MemReadSem.pair_eq_true h3
       subst e
+      subst ee
       exact ⟨a, en, fun ρ ws => base_off_ok ws hp⟩
     · exact absurd (Result.ok_injective h) Bool.false_ne_true
   all_goals exact absurd (Result.ok_injective h) Bool.false_ne_true
@@ -516,8 +519,9 @@ theorem pick_ok {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {g : certcheck_derive.Gam
   unfold certcheck_derive.pick at h
   rcases ite_ok h with ⟨-, h⟩ | ⟨-, h⟩
   · obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-    rcases ite_ok h with ⟨rfl, h⟩ | ⟨-, h⟩
-    · ok_inj h; subst h; exact load_at_ok hb
+    rcases ite_ok h with ⟨hb1, h2⟩ | ⟨-, h⟩
+    · rw [hb1] at hb
+      rw [← Result.ok_injective h2]; exact load_at_ok hb
     · exact absurd (Result.ok_injective h).symm hr
   obtain ⟨todo, -, h⟩ := (bind_eq_ok _ _ _).mp h
   unfold certcheck_derive.pick_loop at h
@@ -537,9 +541,9 @@ theorem pick_ok {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {g : certcheck_derive.Gam
           try simp only [uncurry_apply_pair] at hb
           peel_bind hb as i2
           ok_inj hb; obtain ⟨-, rfl, -⟩ := hb
-          rcases ite_ok hq with ⟨h1, hq⟩ | ⟨-, hq⟩
-          · subst h1
-            ok_inj hq; obtain ⟨-, rfl⟩ := hq; exact fun _ => load_at_ok hl
+          rcases ite_ok hq with ⟨h1, hq2⟩ | ⟨-, hq⟩
+          · rw [h1] at hl
+            ok_inj hq2; obtain ⟨-, rfl⟩ := hq2; exact fun _ => load_at_ok hl
           · obtain ⟨t2, -, hq⟩ := (bind_eq_ok _ _ _).mp hq
             ok_inj hq; obtain ⟨-, rfl⟩ := hq
             exact inv
