@@ -77,7 +77,7 @@ noncomputable def traceOf (X : CutCtx World) (p : CPath) : List (Nat × Nat) :=
 theorem traceOf_spec {X : CutCtx World} {p : CPath} (hp : p ∈ pathsOf X) : IsTrace X p (traceOf X p) := by
   have h : ∃ tr, IsTrace X p tr := by
     obtain ⟨x, ci, hx, hs, tr, -, hrun, rfl⟩ := (pathsOf_spec X p).mp hp
-    have e : segOf X (CutPathsOf.cpathOf X.cert.cut X.segs.val[ci] (X.cert.cut.paths.val[x]) ci tr) =
+    have e : segOf X (CutPathsOf.cpathOf X.f X.cert.cut X.segs.val[ci] (X.cert.cut.paths.val[x]) ci tr) =
         X.segs.val[ci] := by
       show (X.segs.val[ci]?).getD _ = _
       rw [List.getElem?_eq_getElem hs]
@@ -495,7 +495,7 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
         rw [hs']
         rfl)
       (A.calls g hg) (A.arF g hg) (A.dom g hg) (code g hg) (lab g hg).1 (lab g hg).2
-      ((L.mask g).trans (by rw [(A.acc g hg).mf]; rfl)) (owes g hg).link (owes g hg).lits (owes g hg).stat
+      ((L.mask g).trans (by rw [(A.acc g hg).mf]; rfl)) (owes g hg).link (owes g hg).lits (owes g hg).stat (owes g hg).ver.blocks
       (callees_of len cnt L A hp ids wf owes exports g)
       (fun f np nr rs h1 h2 => tie f np nr rs (by rw [← A.sigs g hg]; exact h1) h2)
     shared := wprog_shared

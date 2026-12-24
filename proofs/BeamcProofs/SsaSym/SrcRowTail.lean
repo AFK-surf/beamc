@@ -22,7 +22,7 @@ def certcheck_mach.path_check.srcTail
   Result (certcheck_mach.path_check.RowOut × BeamcCore.Opt.ssa_sym.sym.Arena ×
     certcheck_mach.path_check.P × Std.U64)
   := do
-  let b2 ← certcheck_mach.path_check.edge_into_handler f ins
+  let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
   if b2
   then
     ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar1, ps,
@@ -122,7 +122,10 @@ def certcheck_mach.path_check.srcTail
                   ok (certcheck_mach.path_check.RowOut.Bad
                     certcheck.CC_DECIDE, ar3, ps1, work1)
       | BeamcCore.Opt.ssa_sym.ssa.Kind.Raising =>
-        if takes
+        let handler ← certcheck_mach.path_check.exit_block s3.exit
+        let b3 ←
+          certcheck_mach.path_check.takes_without_edge takes handler
+        if b3
         then
           ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
             ps, work)
@@ -155,19 +158,39 @@ def certcheck_mach.path_check.srcTail
                   let s4 := alloc.vec.Vec.deref s3.defs
                   let s5 := alloc.vec.Vec.deref r
                   let b3 ←
-                    certcheck_mach.path_check.results_are_dsts ar3 s4 s5
+                    certcheck_mach.path_check.results_named ar3 s4 s5 takes
                   if b3
                   then
-                    let ps2 ←
-                      certcheck_mach.path_check.src_row_loop0 ps1
-                        s3.defs r 0#usize
-                    ok (certcheck_mach.path_check.RowOut.Next, ar3, ps2,
-                      work1)
+                    let s6 := alloc.vec.Vec.deref r
+                    let (ex, ar4, ps2, work2) ←
+                      certcheck_mach.path_check.exc_decide ar3 ps1 px s6
+                        handler takes work1
+                    if ex = certcheck_mach.path_check.EXC_RAISED
+                    then
+                      let ps3 ←
+                        certcheck_mach.path_check.src_row_loop0 ps2
+                          s3.defs 0#usize
+                      ok (certcheck_mach.path_check.RowOut.Left handler
+                        (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
+                    else
+                      if ex != opt_verify.VALID
+                      then
+                        ok (certcheck_mach.path_check.RowOut.Bad ex, ar4,
+                          ps2, work2)
+                      else
+                        let ps3 ←
+                          certcheck_mach.path_check.src_row_loop1 ps2
+                            s3.defs r 0#usize
+                        ok (certcheck_mach.path_check.RowOut.Next, ar4,
+                          ps3, work2)
                   else
                     ok (certcheck_mach.path_check.RowOut.Bad
                       certcheck.CC_SYNC, ar3, ps1, work1)
       | BeamcCore.Opt.ssa_sym.ssa.Kind.Effect =>
-        if takes
+        let handler ← certcheck_mach.path_check.exit_block s3.exit
+        let b3 ←
+          certcheck_mach.path_check.takes_without_edge takes handler
+        if b3
         then
           ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
             ps, work)
@@ -200,14 +223,31 @@ def certcheck_mach.path_check.srcTail
                   let s4 := alloc.vec.Vec.deref s3.defs
                   let s5 := alloc.vec.Vec.deref r
                   let b3 ←
-                    certcheck_mach.path_check.results_are_dsts ar3 s4 s5
+                    certcheck_mach.path_check.results_named ar3 s4 s5 takes
                   if b3
                   then
-                    let ps2 ←
-                      certcheck_mach.path_check.src_row_loop1 ps1
-                        s3.defs r 0#usize
-                    ok (certcheck_mach.path_check.RowOut.Next, ar3, ps2,
-                      work1)
+                    let s6 := alloc.vec.Vec.deref r
+                    let (ex, ar4, ps2, work2) ←
+                      certcheck_mach.path_check.exc_decide ar3 ps1 px s6
+                        handler takes work1
+                    if ex = certcheck_mach.path_check.EXC_RAISED
+                    then
+                      let ps3 ←
+                        certcheck_mach.path_check.src_row_loop2 ps2
+                          s3.defs 0#usize
+                      ok (certcheck_mach.path_check.RowOut.Left handler
+                        (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
+                    else
+                      if ex != opt_verify.VALID
+                      then
+                        ok (certcheck_mach.path_check.RowOut.Bad ex, ar4,
+                          ps2, work2)
+                      else
+                        let ps3 ←
+                          certcheck_mach.path_check.src_row_loop3 ps2
+                            s3.defs r 0#usize
+                        ok (certcheck_mach.path_check.RowOut.Next, ar4,
+                          ps3, work2)
                   else
                     ok (certcheck_mach.path_check.RowOut.Bad
                       certcheck.CC_SYNC, ar3, ps1, work1)
@@ -230,7 +270,7 @@ def certcheck_mach.path_check.srcTailSend
   Result (certcheck_mach.path_check.RowOut × BeamcCore.Opt.ssa_sym.sym.Arena ×
     certcheck_mach.path_check.P × Std.U64)
   := do
-  let b2 ← certcheck_mach.path_check.edge_into_handler f ins
+  let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
   if b2
   then
     ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar1, ps,
@@ -330,7 +370,10 @@ def certcheck_mach.path_check.srcTailSend
                   ok (certcheck_mach.path_check.RowOut.Bad
                     certcheck.CC_DECIDE, ar3, ps1, work1)
       | BeamcCore.Opt.ssa_sym.ssa.Kind.Raising =>
-        if takes
+        let handler ← certcheck_mach.path_check.exit_block s3.exit
+        let b3 ←
+          certcheck_mach.path_check.takes_without_edge takes handler
+        if b3
         then
           ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
             ps, work)
@@ -388,7 +431,10 @@ def certcheck_mach.path_check.srcTailSend
                         ok (certcheck_mach.path_check.RowOut.Bad
                           certcheck.CC_SYNC, ar4, ps1, work1)
       | BeamcCore.Opt.ssa_sym.ssa.Kind.Effect =>
-        if takes
+        let handler ← certcheck_mach.path_check.exit_block s3.exit
+        let b3 ←
+          certcheck_mach.path_check.takes_without_edge takes handler
+        if b3
         then
           ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
             ps, work)

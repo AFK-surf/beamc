@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.GcClose
+import BeamcProofs.CertCheck.SrcOff
 import BeamcProofs.CertCheck.CutChecked
 import BeamcProofs.CertCheck.FactVal
 
@@ -233,6 +234,47 @@ theorem branchFacts_lt {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : cert
   obtain ⟨n, hn, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   exact (List.getElem?_eq_some_iff.mp (BeamcProofs.CertCheck.ArenaOk.get_ok hn)).1
 
+/-- **The substituted condition has the arm's polarity** wherever the condition has it. -/
+theorem litTrue_of_arm (R : Reads) {Zn : BeamcProofs.CertCheck.Region.Zones}
+    {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st1 : certcheck_mach.MState} {cond c : U32} {taken : Bool}
+    (hs : certcheck_mach.subst ar st cond = ok (c, ar1, st1)) (hne : c ≠ ssa_sym.sym.NONE)
+    (mt : MachTree (wArena ar) cond.val) (nf : isFlagsLeaf ((wArena ar)[cond.val]?) = false) {E ρ φ}
+    (hc : Coh Zn R ar1 st1 E ρ φ) (ev : evalC (wArena ar) E ρ R cond.val = BeamcProofs.Sim.boolWord taken) :
+    LitTrue ρ c.val taken := by
+  obtain ⟨ss, good⟩ := substS R hs
+  have hlen : cond.val < ar.nodes.val.length := by
+    cases mt with
+    | mk hw _ _ _ _ => simpa [wArena] using (List.getElem?_eq_some_iff.mp hw).1
+  have gv := (good hne).2 (MachTree.mono (wArena_prefix ss.1.1.1) mt) E ρ φ hc
+  unfold GoodV at gv
+  rw [wArena_getElem?_of_lt ss.1.1.1 hlen, if_neg (by rw [nf]; decide)] at gv
+  unfold LitTrue
+  rw [gv, ← ev]
+  unfold evalC
+  exact BeamcProofs.CertCheck.EvalStable.evalW_stable (wArena_prefix ss.1.1.1) mt (cond.val + 1) (by omega)
+
+/-- **A valuation at which the branch's literal is true**, with the pins: `cohAtP_branch_lit` without the facts the
+branch records (`SrcOff.srcPart_of_branch` reads it before they are asked). -/
+theorem cohAtP_branch_true {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.FrameStable P) (R : Reads)
+    {Zn : BeamcProofs.CertCheck.Region.Zones} {hv : BeamcProofs.Sim.HeapView}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pin : Nat → Option (BitVec 64)}
+    {lits : certcheck_word.Lits} {ar ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st1 st2 : certcheck_mach.MState} {cond c : U32} {taken : Bool}
+    (hs : certcheck_mach.subst ar st cond = ok (c, ar1, st1)) (hne : c ≠ ssa_sym.sym.NONE)
+    (hb : certcheck_mach.branch_facts ar1 st1 c taken = ok (ar2, st2))
+    (c0 : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits (ar, st)) (fa : Facts ar2)
+    (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2))
+    (mt : MachTree (wArena ar) cond.val) (nf : isFlagsLeaf ((wArena ar)[cond.val]?) = false)
+    (arm : ∀ E ρ φ, Coh Zn R ar st E ρ φ → P E →
+      evalC (wArena ar) E ρ R cond.val = BeamcProofs.Sim.boolWord taken) :
+    ∃ E ρ, PathVal (wArena ar2) E ρ ∧ LitTrue ρ c.val taken ∧
+      BeamcProofs.CertCheck.Walk.Pinned pin ar2.nodes.val.length ρ := by
+  obtain ⟨rfl, t, z, rfl⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
+  obtain ⟨-, -, -, -, E, ρ, φ, hc, -, -, -, -, -, -, -, -, -, pn, -, hp⟩ :=
+    BeamcProofs.CertCheck.Walk.cohAtP_substR hP R hs c0 fa nnv
+  exact ⟨E, ρ, hc.pv, litTrue_of_arm R hs hne mt nf hc (arm E ρ φ (Coh.back (substS R hs).1.1 hc) hp), pn⟩
+
 /-- **The coherent valuation across a branch, with its literal**: the machine's condition has the polarity
 `taken` (`arm`), so the literal pushed is true; it reaches only live value nodes (`rl_of_subst`). `facts`:
 BRANCH-FACTS, asked where the literal is true. -/
@@ -258,26 +300,13 @@ theorem cohAtP_branch_lit {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.F
     BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits' (ar2, st2) := by
   have hlt := branchFacts_lt hb
   obtain ⟨rfl, t, z, rfl⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
-  obtain ⟨ss, good⟩ := substS R hs
+  have ss := (substS R hs).1
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, rc, hp⟩ :=
     BeamcProofs.CertCheck.Walk.cohAtP_substR hP R hs c0 fa nnv
   have rl := BeamcProofs.CertCheck.LiveWalk.rl_of_subst rc mt ss.1.1.1
   have cv2 := BeamcProofs.CertCheck.LiveWalk.cov_branchFacts hb cv rl
   -- the literal is true: the substitution's result has the condition's word
-  have hlen : cond.val < ar.nodes.val.length := by
-    cases mt with
-    | mk hw _ _ _ _ => simpa [wArena] using (List.getElem?_eq_some_iff.mp hw).1
-  have mt1 := MachTree.mono (wArena_prefix ss.1.1.1) mt
-  have gv := (good hne).2 mt1 E ρ φ hc
-  unfold GoodV at gv
-  rw [wArena_getElem?_of_lt ss.1.1.1 hlen, if_neg (by rw [nf]; decide)] at gv
-  have ev := arm E ρ φ (Coh.back ss.1 hc) hp
-  have true1 : LitTrue ρ c.val taken := by
-    unfold LitTrue
-    rw [gv, ← ev]
-    unfold evalC
-    exact BeamcProofs.CertCheck.EvalStable.evalW_stable (wArena_prefix ss.1.1.1) mt (cond.val + 1)
-      (by omega)
+  have true1 := litTrue_of_arm R hs hne mt nf hc (arm E ρ φ (Coh.back ss.1 hc) hp)
   have each : ∀ {Q : U32 × Bool → Prop}, (∀ p ∈ lits.v.val, Q p) → Q (c, taken) →
       ∀ p ∈ lits'.v.val, Q p := by
     intro Q h1 h2 p hp
@@ -371,15 +400,19 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     {σs : State World} {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT ps' : certcheck_mach.path_check.P}
-    {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
+    {lits : certcheck_word.Lits} {i : Nat} (gcG : GcGrows) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
     {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
     {cur cur2 : certcheck_mach.Cursor} {step cc : Std.U32} {taken : Bool}
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
-    (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y (ar, st, cur, .Branch step cc taken, false))
-    (hte : certcheck_mach.path_check.tgt_event ar s st psT cur (.Branch step cc taken) =
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .Branch step cc taken, false))
+    (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Branch step cc taken) =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) (fa : Facts ar2)
-    (arm : ArmTaken X entryCsr pin σt s choices y)
-    (cnd : ∀ stp cond th el, s.steps.val[y.2.2.1.step.val]? = some stp → stp.kind = .Branch cond th el →
+    (arm : ArmTaken X entryCsr pin σt X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y)
+    (cnd : ∀ stp cond th el, X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some stp →
+      stp.kind = .Branch cond th el →
       MachTree (wArena y.1) cond.val ∧ isFlagsLeaf ((wArena y.1)[cond.val]?) = false)
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar2))
     (facts : BranchFactsAt X entryCsr pin c W (cm pi ar0 w0) (ma pi ar0 w0)
@@ -389,7 +422,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     (sm : SlotMem (cm pi ar0 w0) st2 σt') :
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' := by
-  obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpc, vnl, -, nf⟩, hpp, ⟨hfr, hal⟩, hsrc, -⟩ := hb
+  obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpx, vnl, -, nf⟩, hpp, ⟨hfr, hal⟩, hsrc, -⟩ := hb
   have here := hop.here
   rw [here] at hco
   unfold BranchFactsAt at facts
@@ -419,6 +452,12 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
   have hterms : st.terms = sy.terms := by
     rw [est]
     exact ss.1.2.2.2.2.2.2.2.1
+  -- the machine goes the path's way here, so the path still has its source
+  have hsrc := srcPart_of_branch (Reads.ofState σt.m) gcG ht hpc hsg hi fa
+    (by rw [ea]; exact branchFacts_lt hbf)
+    (cohAtP_branch_true (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) _
+      hs hne hbf hco fa nnv mt nf
+      (fun E ρ φ hc hp => (arm stp ch hstp hch Zn E ρ φ hc hp.1).1 cond th el hk)) hsrc
   -- the target's valuation
   have co := cohAtP_branch_lit (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) _
     hs hne hbf hlv hco fa nnv mt nfl
@@ -462,7 +501,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     rw [hep]
     intro alv ha x hx
     exact hal.mono pre alv ((BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha) x hx
-  refine ⟨Zn, vn, npin, ?_, hop.zones Zn hzi, ⟨hpc.trans hop.ctxAddr.symm, vnl, sm, nf2⟩, hpp.keep pre fun _ _ => rfl,
+  refine ⟨Zn, vn, npin, ?_, hop.zones Zn hzi, ⟨hpx.trans hop.ctxAddr.symm, vnl, sm, nf2⟩, hpp.keep pre fun _ _ => rfl,
     ⟨pf, al'⟩, ?_, hop.tgt⟩
   · rw [hop.reads]
     refine BeamcProofs.CertCheck.Walk.CohAtP.viewMono hop.view (cohAtP_imp_coh co fun E ρ φ hc lt _ pn _ h => ⟨h.1, ?_⟩)
@@ -477,7 +516,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
       ⟨⟨alv, (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha, x, hx, rfl⟩, hvn, hnp⟩
   · simp only
     rw [hep]
-    refine srcPart_event hsrc (fun _ _ _ _ _ r v _ _ ⟨e, alv, he, ha, hr⟩ =>
+    refine .inl <| srcPart_event hsrc (fun _ _ _ _ _ r v _ _ ⟨e, alv, he, ha, hr⟩ =>
       ⟨⟨e, alv, he, (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha, hr⟩, fun h => ?_⟩)
       rfl rfl (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
       (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)

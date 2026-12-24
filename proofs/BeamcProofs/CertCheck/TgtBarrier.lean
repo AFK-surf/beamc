@@ -14,7 +14,7 @@ the paired `Val`s).
 
 * `loop1_spec`: `tgt_event_loop1` grows the arena, every node it adds is `Fresh`, and every result is
   a paired value (`vals`) or one of the new nodes.
-* `termSubset_sub`: the term facts are among the results.
+* `barrierTerms_sub`: the term facts are among the results (none at a barrier whose row raised).
 * `tgtEvent_barrier`: an accepted `Barrier` event, unfolded into those three pieces.
 -/
 
@@ -294,6 +294,27 @@ theorem termSubset_sub {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {res term_res : Sl
     · okc step; exact inv
   · intro t ht; simp at ht
 
+/-- A barrier's term facts (`barrier_terms`): none (the path's row raised there, so the result is not paired), or
+`term_subset`'s. -/
+theorem barrierTerms_cases {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {bar_res : Slice (Std.U32 × alloc.vec.Vec Std.U32)}
+    {step : Std.U32} {res term_res : Slice Std.U32} {out : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.barrier_terms ar bar_res step res term_res = ok out) :
+    out.val = [] ∨ certcheck_mach.path_check.term_subset ar res term_res = ok out := by
+  unfold certcheck_mach.path_check.barrier_terms at h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · have e := Result.ok_injective h; subst e; exact .inl rfl
+  · exact .inr h
+
+/-- **A barrier's term facts are among its results.** -/
+theorem barrierTerms_sub {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {bar_res : Slice (Std.U32 × alloc.vec.Vec Std.U32)}
+    {step : Std.U32} {res term_res : Slice Std.U32} {out : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.barrier_terms ar bar_res step res term_res = ok out) :
+    ∀ t ∈ out.val, t ∈ res.val := by
+  rcases barrierTerms_cases h with h | h
+  · intro t ht; rw [h] at ht; cases ht
+  · exact termSubset_sub h
+
 /-- **`tgt_event_loop0`**: the paired values of the barrier at `step` are the last `bar_res` entry
 for it (none: empty). -/
 theorem loop0_vals {ps : certcheck_mach.path_check.P} {step : Std.U32} {j : Std.Usize}
@@ -379,12 +400,12 @@ theorem tgtEvent_barrier {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_v
       ok_inj h
       obtain ⟨-, rfl, rfl, -, rfl⟩ := h
       exact ⟨vals, ar1, res, terms, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
-        termSubset_sub ht, hf⟩
+        barrierTerms_sub ht, hf⟩
     · peel_bind h; peel_bind h; peel_bind h; peel_bind h
       ok_inj h
       obtain ⟨-, rfl, rfl, -, rfl⟩ := h
       exact ⟨vals, ar1, res, terms, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
-        termSubset_sub ht, hf⟩
+        barrierTerms_sub ht, hf⟩
   · ok_inj h
     exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
 

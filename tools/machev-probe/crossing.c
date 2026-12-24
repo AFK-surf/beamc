@@ -4,7 +4,8 @@
  *   i <from> <to> <ctx>            in
  *   s <from> <number>              a system call made by an instruction of the compiled code
  *   # end ...                      the program ended (without it the record is not whole)
- * ctx is r15 at the transfer, return the word rsp points to; addresses are the file's (load bias taken off).
+ * ctx is the register ctx= names (r15, x28) at the transfer, return the one ret= names (x30) or, without it, the word
+ * rsp points to; addresses are the file's (load bias taken off).
  * Every translated block has a callback, so nothing executed goes unseen: a signal handler that interrupts the
  * compiled code is a transfer like any other. */
 #include <glib.h>
@@ -20,7 +21,8 @@ typedef struct { uint64_t start, last; bool in; } Block;
 #define CPUS 4096
 static Block *before[CPUS];
 static uint64_t code_file, lo, hi, bias;
-static struct qemu_plugin_register *r15, *rsp;
+static const char *ctx_name, *ret_name; /* no ret_name: a call pushes the return address */
+static struct qemu_plugin_register *ctx_reg, *ret_reg;
 static FILE *out;
 static GMutex lock;
 
@@ -44,12 +46,15 @@ static void executed(unsigned int cpu, void *data) {
     before[cpu] = now;
     if (was ? was->in == now->in : !now->in) return;
     g_autoptr(GByteArray) b = g_byte_array_new();
-    uint64_t ctx = reg(r15, b), sp = reg(rsp, b), from = was ? was->last - bias : 0;
+    uint64_t ctx = reg(ctx_reg, b), ret = reg(ret_reg, b), from = was ? was->last - bias : 0;
     g_mutex_lock(&lock);
     if (now->in) fprintf(out, "i %" PRIx64 " %" PRIx64 " %" PRIx64 "\n", from, now->start - bias, ctx);
     else {
-        if (!qemu_plugin_read_memory_vaddr(sp, b, 8)) stop("the stack cannot be read");
-        fprintf(out, "o %" PRIx64 " %" PRIx64 " %" PRIx64 " %" PRIx64 "\n", from, now->start - bias, ctx, word(b) - bias);
+        if (!ret_name) {
+            if (!qemu_plugin_read_memory_vaddr(ret, b, 8)) stop("the stack cannot be read");
+            ret = word(b);
+        }
+        fprintf(out, "o %" PRIx64 " %" PRIx64 " %" PRIx64 " %" PRIx64 "\n", from, now->start - bias, ctx, ret - bias);
     }
     g_mutex_unlock(&lock);
 }
@@ -58,8 +63,8 @@ static void started(qemu_plugin_id_t id, unsigned int cpu) {
     g_autoptr(GArray) all = qemu_plugin_get_registers();
     for (guint i = 0; i < all->len; i++) {
         qemu_plugin_reg_descriptor *d = &g_array_index(all, qemu_plugin_reg_descriptor, i);
-        if (!strcmp(d->name, "r15")) r15 = d->handle;
-        if (!strcmp(d->name, "rsp")) rsp = d->handle;
+        if (!strcmp(d->name, ctx_name)) ctx_reg = d->handle;
+        if (!strcmp(d->name, ret_name ? ret_name : "rsp")) ret_reg = d->handle;
     }
 }
 
@@ -104,9 +109,11 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
         if (g_str_has_prefix(argv[i], "code=")) code_file = strtoull(v, NULL, 0);
         if (g_str_has_prefix(argv[i], "lo=")) lo = strtoull(v, NULL, 0);
         if (g_str_has_prefix(argv[i], "hi=")) hi = strtoull(v, NULL, 0);
+        if (g_str_has_prefix(argv[i], "ctx=")) ctx_name = g_strdup(v);
+        if (g_str_has_prefix(argv[i], "ret=")) ret_name = g_strdup(v);
         if (g_str_has_prefix(argv[i], "out=")) out = fopen(v, "w");
     }
-    if (!out || lo >= hi) return 1;
+    if (!out || !ctx_name || lo >= hi) return 1;
     qemu_plugin_register_vcpu_init_cb(id, started);
     qemu_plugin_register_vcpu_tb_trans_cb(id, translated);
     qemu_plugin_register_vcpu_syscall_cb(id, called);

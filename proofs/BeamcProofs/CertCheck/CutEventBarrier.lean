@@ -15,7 +15,7 @@ in: a new epoch, whose facts the collection gives (`CPrem`'s `P'`).
 Named premises: the barrier's own (`EventBarrier.CPrem`, rows of `RULES.md`), the round's
 `NoNewVal` (NO-NEW-VALUE), and the two halves the barrier composition does not own:
 * `src` (**EVENT-STEP**, owners P1 / P2): the src walk moved to the next pairing, with the same
-  value meanings `vn` (`SrcPart … ps' vn`);
+  value meanings `vn` (`SrcPart … ps' vn`), or the path claims the other outcome of the call (`SrcOff`);
 * `tpc` (P4, SEGPROD): the machine after the call sits at the restarted walk state's produced
   call (`TgtPc`, for the producer's call table `W`);
 * `zi` (ZONES-IN, V2 `ZonesIn.zonesIn_collect_row`): the new zones are the machine's after the call,
@@ -72,7 +72,8 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (forced : ∀ x w, ¬ BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = some w →
       Forced Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) (ar2, st2) x w)
     (src : SrcPart X c σs' pi ci ar0 w0 ps' vn (pw pi ar0 w0) st2.epoch.val
-      (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') npin'))
+        (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') npin') ∨
+      SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin')
     (pf : BeamcProofs.CertCheck.PendPin.PendFree ps' ps'.lits (ar2, st2))
     (al : AliveIn ar2 ps' st2.epoch)
     (zi : BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn') (hpc : pin.ctx = σt'.proc.ctxAddr)

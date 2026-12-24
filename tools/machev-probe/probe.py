@@ -5,6 +5,7 @@ import collections, gdb, json, os, re, struct, traceback, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import keycanon  # noqa: E402  (map keys as values, `ks.Nodup`; no gdb, unit-tested)
 import cmpval  # noqa: E402  (C29: BifCmp operands as values, compareTerm / exactEq; no gdb, unit-tested)
+import mqstate  # noqa: E402  (C34: the message queue; no gdb)
 # C15 decodes bignums up to the 65535-limb limit (~1.26M decimal digits)
 if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)
@@ -1231,33 +1232,7 @@ def mbox_frag_tails(ctx):
     return out
 
 def mq_state(ctx, word=None, fp_cache=None):
-    """C34: the process's `MsgQueue` (mailbox.rs): each lane's nodes from its head in link order, as
-    [node index, word, term fingerprint] (a receive marker holds THE_NON_VALUE, no fingerprint), the
-    two cursors, the peeked lane and its successor, and the two lengths. None when unread."""
-    if LAYOUT is None or "mbox_cur_ord" not in LAYOUT:
-        return None
-    nodes, nn = rd64(ctx + LAYOUT["mbox_nodes_ptr"]), rd64(ctx + LAYOUT["mbox_nodes_len"])
-    sz, nxo = LAYOUT["scan_node_bytes"], LAYOUT["scan_node_next"]
-    if nodes is None or nn is None or not 2 <= nn <= C28_MAX:
-        return None
-    b = rd(nodes, nn * sz)
-    if b is None:
-        return None
-    out = {"len": rd64(ctx + LAYOUT["mbox_len"]), "prio_len": rd64(ctx + LAYOUT["mbox_prio_len"])}
-    for head, lane in ((0, "prio"), (1, "ord")):
-        idx, out[lane] = struct.unpack_from("<I", b, head * sz + nxo)[0], []
-        while idx != 0xFFFFFFFF:
-            if idx >= nn or len(out[lane]) > nn:
-                return None
-            w = struct.unpack_from("<Q", b, idx * sz)[0]
-            out[lane].append([idx, w, None if w == THE_NON_VALUE else fingerprint(w, word, fp_cache)])
-            idx = struct.unpack_from("<I", b, idx * sz + nxo)[0]
-    for k in ("cur_prio", "cur_ord", "peeked", "peeked_next"):
-        v = rd(ctx + LAYOUT["mbox_" + k], 4)
-        if v is None:
-            return None
-        out[k] = struct.unpack("<I", v)[0]
-    return out
+    return mqstate.mq_state(ctx, LAYOUT, rd, rd64, THE_NON_VALUE, C28_MAX, lambda w: fingerprint(w, word, fp_cache))
 
 def nc_view(ctx, hp):
     """The heap view's ranges and binaries at this stop, each with its SHA-1; None when any part

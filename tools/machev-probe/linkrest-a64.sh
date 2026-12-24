@@ -3,7 +3,8 @@
 # running process (linkimage.py), every input section the link took from libbeamrt.a against the archive, and the
 # process against the file (linkrest.py), and the literal areas beamrt restored against the decoded ones
 # (linkdata.py); and the state at every entry into compiled code (xprobe.py, xcheck.py), on the three programs
-# xrun.sh has: OTP's boot, xuser.erl, xspawn.py. The rest of the probe is x86-64's.
+# xrun.sh has: OTP's boot, xuser.erl, xspawn.py; and C33, C34 and C35 at the runtime thunks compiled code calls
+# (aprobe.py, acheck.py), on run.sh's sfrows.erl and sfrecv.erl. The rest of the probe is x86-64's.
 # usage: tools/machev-probe/linkrest-a64.sh   (from the repository root, on Linux AArch64; needs ld.lld, gdb, erl)
 # exit: 0 the same; 3 a difference; 2 not compared.
 set -uo pipefail
@@ -43,6 +44,8 @@ timeout 120 ../boot.exe || die "the program failed"
 LAYOUT_OUT="$out/layout.json" gdb -q -batch -x "$here/layout.py" "$out/dw.exe" > "$out/layout.log" 2>&1 || { cat "$out/layout.log"; die "layout.py failed"; }
 # the entries (xrun.sh says what each program is for); here a clause that failed is a difference too
 python3 "$here/test_xcheck.py" || die "test_xcheck.py failed"
+python3 "$here/test_linkrest.py" || die "test_linkrest.py failed"
+python3 "$here/test_acheck.py" || die "test_acheck.py failed"
 python3 "$here/xspawn.py" "$out/wd" && erlc -o "$out/wd" "$here/xuser.erl" "$out/wd/xspawn.erl" || die "erlc"
 for m in xuser xspawn; do
   "$target/release/beamc" --target aarch64-linux --emit exe --keep-symbols --entry $m:main/0 \
@@ -58,6 +61,17 @@ entries() { # program, xcheck.py's options for it
   python3 "$here/xcheck.py" "$out/$m.jsonl" --expect-layout --expect-heap --expect-starts --funtab "$out/$m-funtab.json" "$@" > "$out/$m-xcheck.txt" 2>&1 || rc=$?
   return $rc
 }
+thunks() { # program, acheck.py's option for it
+  local m=$1; shift
+  erlc -o "$out/wd" "$here/$m.erl" && "$target/release/beamc" --target aarch64-linux --emit exe --keep-symbols --entry $m:main/0 \
+    --runtime "$rt_target/runtime/libbeamrt.a" -o "$out/$m.exe" "$out/wd/$m.beam" > "$out/$m.build" 2>&1 || { tail -5 "$out/$m.build"; return 2; }
+  python3 "$here/globals.py" "$out/$m.exe" "$out/$m-globals.json" "$out/$m-atoms.bin" || return 2
+  timeout 120 "$out/$m.exe" > "$out/$m.out" 2>&1 || { tail -c 600 "$out/$m.out"; return 2; }
+  APROBE_OUT="$out/$m.jsonl" APROBE_LAYOUT="$out/layout.json" timeout 1200 gdb -q -batch -x "$here/aprobe.py" --args "$out/$m.exe" > "$out/$m.gdb" 2>&1 || return 2
+  python3 "$here/acheck.py" "$out/$m.jsonl" --atoms "$out/$m-atoms.bin" "$@" > "$out/$m-acheck.txt" 2>&1
+}
+thunks sfrows --rows & tp1=$!
+thunks sfrecv --recv-rows & tp2=$!
 pids=()
 entries boot --expect boot_entry,beamrt_process_trampoline --expect-mbox --expect-tables-used & pids+=($!)
 entries xuser --expect user_entry --expect-mbox --expect-mbox-order user_entry --expect-tables & pids+=($!)
@@ -67,6 +81,11 @@ for m in boot xuser xspawn; do
   wait "${pids[0]}"; rc=$?; pids=("${pids[@]:1}")
   echo "== the entries of $m: status $rc"; cut -c1-400 "$out/$m-xcheck.txt"
   case "$rc" in 0) ;; 3 | 4) estatus=3;; *) tail -5 "$out/$m.gdb"; die "the entries of $m were not checked (status $rc)";; esac
+done
+for m in sfrows:$tp1 sfrecv:$tp2; do
+  wait "${m#*:}"; rc=$?; m=${m%:*}
+  echo "== the runtime calls of $m: status $rc"; cut -c1-1200 "$out/$m-acheck.txt"
+  case "$rc" in 0) ;; 3) estatus=3;; *) tail -5 "$out/$m.gdb"; die "the runtime calls of $m were not checked (status $rc)";; esac
 done
 timeout 1800 python3 "$here/linkimage.py" --object-only --obj "$out/boot.o" --map "$out/boot.map" --exe "$out/boot.exe" \
   --runtime "$rt_target/runtime/libbeamrt.a" --layout "$out/layout.json" -o "$out/linkimage.json" > "$out/linkimage.txt" 2>&1 &
