@@ -212,7 +212,7 @@ theorem t14_makeFun_call {W : Type} {safepoint} {t : BeamcCore.Opt.Target} {arch
   have g1 := (arg_of_ri s.m ri args ha1).trans r1
   have g2 := (arg_of_ri s.m ri args ha2).trans r2
   have g3 := (arg_of_ri s.m ri args ha3).trans r3
-  obtain ⟨htr, hw, f', index, caps, hfa, hidx, hlen, -, hcaps, hret⟩ := hold
+  obtain ⟨htr, hw, f', index, caps, hfa, hidx, hlen, -, hcaps, hret, -⟩ := hold
   rw [g1, link] at hfa
   obtain rfl := Option.some.inj hfa
   have hc : caps.length = n.val := by rw [← hlen, g3]; rfl
