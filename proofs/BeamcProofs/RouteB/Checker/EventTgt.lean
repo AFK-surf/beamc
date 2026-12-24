@@ -37,6 +37,7 @@ open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeRuns
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroWindow
+open BeamcProofs.RouteB.Checker.MidState (movePc)
 open BeamcProofs.RouteB.Checker.OpenTgtOf
 open BeamcProofs.RouteB.Checker.ResolverTgt
 open BeamcProofs.RouteB.Checker.Walk (WState)
