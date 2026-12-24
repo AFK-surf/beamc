@@ -1,10 +1,11 @@
 import BeamcProofs.CertCheck.StartGrows
 import BeamcProofs.CertCheck.LiveStep
+import BeamcProofs.CertCheck.FactDefs
 
 /-!
 # A tag fact names a node of the arena, along the target walk (TAGS-BELOW; BAR-RES-REPR's zone clause, LV)
 
-`MState.tags` starts empty (`startRun_tags`). Only a branch adds to it, for a node its condition reaches
+`MState.tags` starts empty (`startRun_facts`, as `MState.sizes`). Only a branch adds to it, for a node its condition reaches
 (`LiveWalk.branchFacts_tags`), and in a well formed arena a reached node is no later than the condition. A
 collection drops entries; every other move keeps them. So at every state of an accepted path's walk each tag
 fact names a node the arena has (`tagsBelow_tgtAt`): a node a barrier then adds has none.
@@ -22,6 +23,13 @@ open BeamcProofs.CertCheck.Region
 open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Live
 open BeamcProofs.CertCheck.YoungBelowHeap0 (newEpoch_shape)
+open BeamcProofs.CertCheck.FactDefs (FactsKept)
+
+/-- The two fact tables stay. -/
+abbrev FactsEq (st st' : MState) : Prop := st'.tags = st.tags ∧ st'.sizes = st.sizes
+
+theorem FactsEq.trans {a b c : MState} (h1 : FactsEq a b) (h2 : FactsEq b c) : FactsEq a c :=
+  ⟨h2.1.trans h1.1, h2.2.trans h1.2⟩
 
 /-- Every tag fact of `st` names a node of `ar`. -/
 def TagsBelow (ar : Arena) (st : MState) : Prop := ∀ e ∈ st.tags.val, e.1.val < ar.nodes.val.length
@@ -66,9 +74,12 @@ theorem branch_tagsFrom {ar1 ar2 : Arena} {st st1 st2 : MState} {c : U32} {taken
 theorem step_tags {a b : Arena × MState} (h : Step a b) : b.2.tags = a.2.tags :=
   h.2.2.2.2.2.2.2.2.1
 
+theorem step_facts {a b : Arena × MState} (h : Step a b) : FactsEq a.2 b.2 :=
+  ⟨step_tags h, h.2.2.2.2.2.2.2.2.2.1⟩
+
 /-- `reg_set` changes only the register table. -/
-theorem regSet_tags {st st' : MState} {r x : U32} (h : certcheck_mach.reg_set st r x = ok st') :
-    st'.tags = st.tags := by
+theorem regSet_facts {st st' : MState} {r x : U32} (h : certcheck_mach.reg_set st r x = ok st') :
+    FactsEq st st' := by
   unfold certcheck_mach.reg_set at h
   obtain ⟨i, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   try dsimp only at h
@@ -77,29 +88,33 @@ theorem regSet_tags {st st' : MState} {r x : U32} (h : certcheck_mach.reg_set st
     change (if k = r then _ else _) = _ at h
     split at h
     · obtain ⟨⟨⟨k3, _⟩, back⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      rw [← Result.ok_injective h]
+      rw [← Result.ok_injective h]; exact ⟨rfl, rfl⟩
     · obtain ⟨w, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      rw [← Result.ok_injective h]
+      rw [← Result.ok_injective h]; exact ⟨rfl, rfl⟩
   · obtain ⟨w, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    rw [← Result.ok_injective h]
+    rw [← Result.ok_injective h]; exact ⟨rfl, rfl⟩
 
-/-- `new_epoch` keeps the tag facts. -/
-theorem newEpoch_tags {st st' : MState} (h : certcheck_mach.new_epoch st = ok st') :
-    st'.tags = st.tags := by
+theorem regSet_tags {st st' : MState} {r x : U32} (h : certcheck_mach.reg_set st r x = ok st') :
+    st'.tags = st.tags := (regSet_facts h).1
+
+/-- `new_epoch` keeps the facts. -/
+theorem newEpoch_facts {st st' : MState} (h : certcheck_mach.new_epoch st = ok st') :
+    FactsEq st st' := by
   unfold certcheck_mach.new_epoch at h
   peel_bind h
   peel_bind h
   ok_inj h
   rw [← h]
+  exact ⟨rfl, rfl⟩
 
-/-- Loop 1 of `apply_writes` keeps the tag facts. -/
-theorem loop1_tags {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc.vec.Vec U32}
+/-- Loop 1 of `apply_writes` keeps the facts. -/
+theorem loop1_facts {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc.vec.Vec U32}
     {ok1 : Bool} (h : certcheck_mach.apply_writes_loop1 st1 ws vals addrs ok1 0#usize = ok st2) :
-    st2.tags = st1.tags := by
+    FactsEq st1 st2 := by
   unfold certcheck_mach.apply_writes_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun x : MState × Usize => x.1.tags = st1.tags)
-    (fun st => st.tags = st1.tags) ?cont ?done _ _ rfl h
+    (fun x : MState × Usize => FactsEq st1 x.1)
+    (fun st => FactsEq st1 st) ?cont ?done _ _ ⟨rfl, rfl⟩ h
   case done =>
     rintro ⟨st, i⟩ y hinv hb
     unfold certcheck_mach.apply_writes_loop1.body at hb
@@ -124,14 +139,13 @@ theorem loop1_tags {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc.
         obtain ⟨i2, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
         ok_inj hb
         subst hb
-        show st3.tags = _
-        rw [← hinv]
+        refine FactsEq.trans hinv ?_
         cases hloc : w.loc with
         | Reg rr =>
           rw [hloc] at hst3
           simp only at hst3
           obtain ⟨x, -, hst3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst3
-          exact regSet_tags hst3
+          exact regSet_facts hst3
         | Mem an wd =>
           rw [hloc] at hst3
           simp only at hst3
@@ -140,60 +154,57 @@ theorem loop1_tags {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc.
           obtain ⟨m, -, hst3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst3
           ok_inj hst3
           subst hst3
-          rfl
+          exact ⟨rfl, rfl⟩
         | Flags =>
           rw [hloc] at hst3
           simp only at hst3
           obtain ⟨_, -, hst3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst3
           ok_inj hst3
           subst hst3
-          rfl
+          exact ⟨rfl, rfl⟩
       · ok_inj hb
     · ok_inj hb
 
-/-- `apply_writes` keeps the tag facts. -/
-theorem applyWrites_tags (R : BeamcProofs.SsaSym.W.Reads) {ar ar' : Arena} {st st' : MState}
+/-- `apply_writes` keeps the facts. -/
+theorem applyWrites_facts (R : BeamcProofs.SsaSym.W.Reads) {ar ar' : Arena} {st st' : MState}
     {ws : Slice SegWrite} {b : Bool} (h : certcheck_mach.apply_writes ar st ws = ok (b, ar', st')) :
-    st'.tags = st.tags := by
+    FactsEq st st' := by
   unfold certcheck_mach.apply_writes at h
   obtain ⟨⟨ar1, st1, vals, addrs, ok1⟩, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨st2, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq] at e
   obtain ⟨-, -, rfl⟩ := e
-  have e1 : st1.tags = st.tags :=
-    step_tags (a := (ar, st)) (b := (ar1, st1)) (BeamcProofs.CertCheck.ApplyWrites.loop0_sstep R h0).1
-  exact (loop1_tags h1).trans e1
+  have e1 : FactsEq st st1 :=
+    step_facts (a := (ar, st)) (b := (ar1, st1)) (BeamcProofs.CertCheck.ApplyWrites.loop0_sstep R h0).1
+  exact e1.trans (loop1_facts h1)
 
-/-- An accepted collection only drops tag facts. -/
-theorem applyGc_tagsFrom (R : BeamcProofs.SsaSym.W.Reads) {ar arF : Arena} {st stF : MState}
+/-- An accepted collection only drops facts. -/
+theorem applyGc_facts (R : BeamcProofs.SsaSym.W.Reads) {ar arF : Arena} {st stF : MState}
     {roots kept : Slice opt_verify.seg.Loc} {room : U32} {en : Bool}
     (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF)) :
-    TagsFrom arF st stF := by
+    FactsKept st stF := by
   obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, -, -, hst2, -, ch, -, -, -, -,
-    -, -, hG, -, -, -, -, hfin⟩ :=
+    -, -, hG, -, hZ, -, -, hfin⟩ :=
     BeamcProofs.CertCheck.ApplyGcSpec.apply_gc_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h
-  have eh1 : st1.tags = st.tags := step_tags (a := (ar, st)) (b := (ar1, st1)) ch.1
-  have sub : ∀ e ∈ st2.tags.val, e ∈ st.tags.val := by
+  have eh1 : FactsEq st st1 := step_facts (a := (ar, st)) (b := (ar1, st1)) ch.1
+  have sub : FactsKept st st2 := by
     subst hst2
-    intro e he
-    rw [← eh1]
-    exact (hG e he).1
+    exact ⟨fun e he => by rw [← eh1.1]; exact (hG e he).1, fun e he => by rw [← eh1.2]; exact (hZ e he).1⟩
   rcases hfin with ⟨rfl, rfl⟩ | ⟨-, -, i6, st4, hg, -, rfl⟩
-  · exact .of_sub sub
-  · have e4 : st4.tags = st2.tags := step_tags (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).1
-    refine .of_sub fun e he => sub e ?_
-    rw [← e4]; exact he
+  · exact sub
+  · have e4 : FactsEq st2 st4 := step_facts (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).1
+    exact ⟨fun e he => sub.1 e (by rw [← e4.1]; exact he), fun e he => sub.2 e (by rw [← e4.2]; exact he)⟩
 
-/-- `finish_barrier`'s write loop keeps the tag facts. -/
-theorem finishBarrierLoop2_tags {ws : alloc.vec.Vec opt_verify.seg.Write}
+/-- `finish_barrier`'s write loop keeps the facts. -/
+theorem finishBarrierLoop2_facts {ws : alloc.vec.Vec opt_verify.seg.Write}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState} {ok1 ok2 : Bool}
     {j : Std.Usize}
     (h : certcheck_mach.finish_barrier_loop2 ar st ws ok1 j = ok (ar', st', ok2)) :
-    st'.tags = st.tags := by
+    FactsEq st st' := by
   unfold certcheck_mach.finish_barrier_loop2 at h
-  refine BeamcProofs.Opt.Escape.loop_success _ (fun x => x.2.1.tags = st.tags)
-    (fun y => y.2.1.tags = st.tags) ?_ ?_ _ _ rfl h
+  refine BeamcProofs.Opt.Escape.loop_success _ (fun x => FactsEq st x.2.1)
+    (fun y => FactsEq st y.2.1) ?_ ?_ _ _ ⟨rfl, rfl⟩ h
   · rintro ⟨a, s, o, k⟩ x' hp step
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
@@ -207,19 +218,19 @@ theorem finishBarrierLoop2_tags {ws : alloc.vec.Vec opt_verify.seg.Write}
         peel_bind step as ⟨s1, o2⟩ with hm
         peel_bind step as j1
         ok_inj step; subst step
-        have g : s1.tags = s.tags := by
+        have g : FactsEq s s1 := by
           split at hm
           · peel_bind hm as s2 with hs2
             ok_inj hm
             obtain ⟨rfl, -⟩ := hm
-            exact regSet_tags hs2
+            exact regSet_facts hs2
           · ok_inj hm
             obtain ⟨rfl, -⟩ := hm
-            rfl
+            exact ⟨rfl, rfl⟩
           · ok_inj hm
             obtain ⟨rfl, -⟩ := hm
-            rfl
-        exact g.trans hp
+            exact ⟨rfl, rfl⟩
+        exact FactsEq.trans hp g
       · simp at step
     · simp at step
   · rintro ⟨a, s, o, k⟩ y hp step
@@ -238,11 +249,11 @@ theorem finishBarrierLoop2_tags {ws : alloc.vec.Vec opt_verify.seg.Write}
       · ok_inj step; subst step; exact hp
     · ok_inj step; subst step; exact hp
 
-/-- A barrier's collection step (`barrier_gc_step`, `gc_boundary` or none) keeps the tag facts. -/
-theorem barrierGcStep_tagsSub (R : BeamcProofs.SsaSym.W.Reads) {ar ar1 : Arena} {st st1 : MState}
+/-- A barrier's collection step (`barrier_gc_step`, `gc_boundary` or none) keeps or drops the facts. -/
+theorem barrierGcStep_facts (R : BeamcProofs.SsaSym.W.Reads) {ar ar1 : Arena} {st st1 : MState}
     {kind : opt_verify.seg.StepKind} {ws : Slice opt_verify.seg.Write} {o}
     (hbg : certcheck_mach.barrier_gc_step ar st kind ws = ok (o, ar1, st1)) :
-    (∀ e ∈ st1.tags.val, e ∈ st.tags.val) := by
+    FactsKept st st1 := by
   unfold certcheck_mach.barrier_gc_step at hbg
   cases kind with
   | Barrier op imm args roots =>
@@ -255,35 +266,34 @@ theorem barrierGcStep_tagsSub (R : BeamcProofs.SsaSym.W.Reads) {ar ar1 : Arena} 
       · have e := Result.ok_injective hbg
         simp only [Prod.mk.injEq] at e
         obtain ⟨-, -, rfl⟩ := e
-        exact fun e he => he
+        exact .of_eq ⟨rfl, rfl⟩
       obtain ⟨sv, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
       rcases BeamcProofs.CertCheck.ApplyGcSpec.gc_boundary_spec
           (lits := ⟨alloc.vec.Vec.new _⟩) R hbg with
-        ⟨-, -, rfl⟩ | ⟨cy, okb, arA, stA, -, v, T, G, Z, rfl, -, ch, -, -, -, -, -, -, hG, -⟩
-      · exact fun e he => he
-      · intro e he
-        rw [← step_tags (a := (ar, st)) (b := (arA, stA)) ch.1]
-        exact (hG e he).1
+        ⟨-, -, rfl⟩ | ⟨cy, okb, arA, stA, -, v, T, G, Z, rfl, -, ch, -, -, -, -, -, -, hG, -, hZ, -⟩
+      · exact .of_eq ⟨rfl, rfl⟩
+      · have eh := step_facts (a := (ar, st)) (b := (arA, stA)) ch.1
+        exact ⟨fun e he => by rw [← eh.1]; exact (hG e he).1, fun e he => by rw [← eh.2]; exact (hZ e he).1⟩
     · obtain ⟨b1, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
       split at hbg <;>
       (have e := Result.ok_injective hbg
        simp only [Prod.mk.injEq] at e
        obtain ⟨-, -, rfl⟩ := e
-       exact fun e he => he)
+       exact .of_eq ⟨rfl, rfl⟩)
   | _ =>
     try dsimp only at hbg
     have e := Result.ok_injective hbg
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, -, rfl⟩ := e
-    exact fun e he => he
+    exact .of_eq ⟨rfl, rfl⟩
 
-/-- **`finish_barrier` keeps the tag facts.** -/
-theorem finishBarrier_tagsFrom (R : BeamcProofs.SsaSym.W.Reads)
+/-- **`finish_barrier` keeps or drops the facts.** -/
+theorem finishBarrier_facts (R : BeamcProofs.SsaSym.W.Reads)
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_verify.seg.Segment}
     {st st' : certcheck_mach.MState} {step : Std.U32} {results terms : Slice Std.U32}
     {cur cur' : certcheck_mach.Cursor} {b : Bool}
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (b, ar', st', cur')) :
-    TagsFrom ar' st st' := by
+    FactsKept st st' := by
   unfold certcheck_mach.finish_barrier at h
   peel_bind h as i
   peel_bind h as stp
@@ -298,12 +308,12 @@ theorem finishBarrier_tagsFrom (R : BeamcProofs.SsaSym.W.Reads)
     · rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
       · peel_bind h as ⟨o, ar1, st1⟩ with hg
-        have g1 := barrierGcStep_tagsSub R hg
+        have g1 := barrierGcStep_facts R hg
         rcases o with _ | c
         · have e := Result.ok_injective h
           simp only [Prod.mk.injEq] at e
           obtain ⟨-, -, rfl, -⟩ := e
-          exact .of_sub g1
+          exact g1
         · change (Std.bind _ _) = _ at h
           peel_bind h as st2 with hne
           peel_bind h as v
@@ -311,33 +321,34 @@ theorem finishBarrier_tagsFrom (R : BeamcProofs.SsaSym.W.Reads)
           peel_bind h as v1
           ok_inj h
           obtain ⟨-, -, rfl, -⟩ := h
-          refine .of_sub fun e he => g1 e ?_
-          rw [← newEpoch_tags hne, ← finishBarrierLoop2_tags hl]
-          exact he
-      · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq rfl
-    · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq rfl
-  · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq rfl
+          exact g1.trans (.of_eq ((newEpoch_facts hne).trans (finishBarrierLoop2_facts hl)))
+      · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq ⟨rfl, rfl⟩
+    · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq ⟨rfl, rfl⟩
+  · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq ⟨rfl, rfl⟩
 
 set_option maxHeartbeats 3000000 in
-/-- **One walk iteration names only nodes of its arena in new tag facts** (a collection by `applyGc_tagsFrom`; `B_BIFCMP`'s writes
-and `new_epoch`; every other step along `Step` and `apply_writes`). -/
-theorem iter_tags (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
+/-- **One walk iteration keeps or drops the facts** (a collection by `applyGc_facts`; `B_BIFCMP`'s writes and
+`new_epoch`; every other step along `Step` and `apply_writes`), **but at a `Branch` event**, whose state is
+`branch_facts`' on the substituted condition. -/
+theorem iter_facts (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
     (choices : Slice U32) {ar ar' : Arena} {st st' : MState} {cur cur' : certcheck_mach.Cursor}
     {ev ev' : certcheck_mach.Ev} {run' : Bool} (stp : opt_verify.seg.SymStep)
     (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
       ok (ControlFlow.cont (ar', st', cur', ev', run')))
     (hstp : s.steps.val[cur.step.val]? = some stp)
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k) :
-    TagsFrom ar' st st' := by
+    FactsKept st st' ∨ (∃ step cc taken, ev' = .Branch step cc taken ∧ run' = false ∧ ∃ cond ar1 st1,
+      certcheck_mach.subst ar st cond = ok (cc, ar1, st1) ∧
+      certcheck_mach.branch_facts ar1 st1 cc taken = ok (ar', st')) := by
   have viaStep : ∀ {a : Arena} {t : MState}, Step (ar, st) (a, t) → a = ar' → t = st' →
-      TagsFrom ar' st st' := by
+      FactsKept st st' := by
     intro a t hs ea et
     subst ea et
-    exact .of_eq (step_tags hs)
+    exact .of_eq (step_facts hs)
   by_cases hgc : ∃ k ro ke rm, stp.kind = .Gc k ro ke rm
   · obtain ⟨k, ro, ke, rm, hk⟩ := hgc
-    exact applyGc_tagsFrom R
-      (BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h hstp nobad hk)
+    exact .inl (applyGc_facts R
+      (BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h hstp nobad hk))
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
   split at h
@@ -352,8 +363,6 @@ theorem iter_tags (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
   have est : s.steps.val[(UScalar.cast .Usize cur.step).val] = stp := by
     rw [List.getElem?_eq_getElem hlt] at e2; exact Option.some.inj e2
   rw [est] at h
-  have viaWrites : ∀ {ws : Slice SegWrite}, certcheck_mach.apply_writes ar st ws = ok (true, ar', st') →
-      TagsFrom ar' st st' := fun hw => .of_eq (applyWrites_tags R hw)
   split at h
   case h_1 hk =>
     -- Float
@@ -374,7 +383,7 @@ theorem iter_tags (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
         have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨e1, e2, -, -, -⟩ := e
-        exact viaStep (substS R hs).1.1 e1 e2
+        exact .inl <| viaStep (substS R hs).1.1 e1 e2
       · simp only [h81, ↓reduceIte] at h
         obtain ⟨⟨b, ar2, st2⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
@@ -384,7 +393,7 @@ theorem iter_tags (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
           simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
           obtain ⟨rfl, rfl, -, -, -⟩ := e
           have s1 := (substS R hs).1
-          exact .of_eq ((applyWrites_tags R hw).trans (step_tags s1.1))
+          exact .inl (.of_eq ((step_facts s1.1).trans (applyWrites_facts R hw)))
         · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     · obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
@@ -392,7 +401,7 @@ theorem iter_tags (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
       · have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, -, -⟩ := e
-        exact .of_eq (applyWrites_tags R hw)
+        exact .inl (.of_eq (applyWrites_facts R hw))
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_2 hk =>
     -- Stutter
@@ -402,7 +411,7 @@ theorem iter_tags (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
     · have e := Result.ok_injective h
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, -, -⟩ := e
-      exact .of_eq (applyWrites_tags R hw)
+      exact .inl (.of_eq (applyWrites_facts R hw))
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
@@ -423,7 +432,7 @@ theorem iter_tags (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, -, -⟩ := e
         have s0 := (BeamcProofs.CertCheck.Walk.chain_resolveAll (lits := ⟨alloc.vec.Vec.new _⟩) R hr).1
-        exact .of_eq ((newEpoch_tags hne).trans ((applyWrites_tags R hw).trans (step_tags s0)))
+        exact .inl (.of_eq (((step_facts s0).trans (applyWrites_facts R hw)).trans (newEpoch_facts hne)))
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -436,7 +445,7 @@ theorem iter_tags (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
     have e := Result.ok_injective h
     simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
     obtain ⟨e1, e2, -, -, -⟩ := e
-    exact viaStep (BeamcProofs.CertCheck.Walk.chain_resolveAll (lits := ⟨alloc.vec.Vec.new _⟩) R hr).1 e1 e2
+    exact .inl <| viaStep (BeamcProofs.CertCheck.Walk.chain_resolveAll (lits := ⟨alloc.vec.Vec.new _⟩) R hr).1 e1 e2
   case h_4 k ro ke rm hk =>
     exact (hgc ⟨k, ro, ke, rm, by first | exact hk | simpa using hk⟩).elim
   case h_5 cond th el hk =>
@@ -453,13 +462,12 @@ theorem iter_tags (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
     split at h
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     obtain ⟨⟨ar2, st2⟩, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    have fin : ar' = ar2 ∧ st' = st2 := by
-      by_cases h80 : i8 = 0#u32 <;> simp only [h80, ↓reduceIte] at h <;>
-      · have e := Result.ok_injective h
-        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-        exact ⟨e.1.symm, e.2.1.symm⟩
-    obtain ⟨rfl, rfl⟩ := fin
-    exact branch_tagsFrom (step_tags (substS R hs).1.1) hb
+    right
+    by_cases h80 : i8 = 0#u32 <;> simp only [h80, ↓reduceIte] at h <;>
+    · have e := Result.ok_injective h
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, -, rfl, er⟩ := e
+      exact ⟨_, _, _, rfl, er.symm, cond, ar1, st1, hs, by simpa [h80] using hb⟩
   case h_6 hk =>
     -- Join
     obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -468,7 +476,7 @@ theorem iter_tags (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
     · have e := Result.ok_injective h
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, -, -⟩ := e
-      exact .of_eq (applyWrites_tags R hw)
+      exact .inl (.of_eq (applyWrites_facts R hw))
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_7 hk =>
     -- End
@@ -485,17 +493,51 @@ theorem iter_tags (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
     have e := Result.ok_injective h
     simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
     obtain ⟨e1, e2, -, -, -⟩ := e
-    exact viaStep (BeamcProofs.CertCheck.Walk.chain_resolveEnd (lits := ⟨alloc.vec.Vec.new _⟩) R hr).1 e1 e2
+    exact .inl <| viaStep (BeamcProofs.CertCheck.Walk.chain_resolveEnd (lits := ⟨alloc.vec.Vec.new _⟩) R hr).1 e1 e2
 
-/-- **An accepted event keeps the tag facts** (a barrier: `finish_barrier`; every other event keeps
+/-- **One walk iteration names only nodes of its arena in new tag facts.** -/
+theorem iter_tags (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
+    (choices : Slice U32) {ar ar' : Arena} {st st' : MState} {cur cur' : certcheck_mach.Cursor}
+    {ev ev' : certcheck_mach.Ev} {run' : Bool} (stp : opt_verify.seg.SymStep)
+    (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
+      ok (ControlFlow.cont (ar', st', cur', ev', run')))
+    (hstp : s.steps.val[cur.step.val]? = some stp)
+    (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k) :
+    TagsFrom ar' st st' := by
+  rcases iter_facts R s choices stp h hstp nobad with k | ⟨_, _, _, -, -, _, _, _, hs, hb⟩
+  · exact .of_sub k.1
+  · exact branch_tagsFrom (step_tags (substS R hs).1.1) hb
+
+open BeamcProofs.RouteB.Checker.Walk (WState Iter) in
+/-- **A walk iteration that stops at no branch keeps or drops the facts**: `iter_facts` at walk states. -/
+theorem iter_factsKept (R : BeamcProofs.SsaSym.W.Reads) {s : opt_verify.seg.Segment} {choices : Slice U32}
+    {y y' : WState} (hi : Iter s choices y y')
+    (nobad : y'.2.2.2.2 = false → ∀ k, y'.2.2.2.1 ≠ certcheck_mach.Ev.Bad k)
+    (nobr : y'.2.2.2.2 = false → ∀ a c t, y'.2.2.2.1 ≠ certcheck_mach.Ev.Branch a c t) :
+    FactsKept y.2.1 y'.2.1 := by
+  have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+  obtain ⟨ar, st, cur, ev, run⟩ := y
+  obtain ⟨ar', st', cur', ev', run'⟩ := y'
+  simp only at hr
+  subst hr
+  unfold Iter at hi
+  rcases hs : s.steps.val[cur.step.val]? with _ | stp
+  · have e : st' = st := (BeamcProofs.CertCheck.CutWalk.iter_nostep hi hs).2
+    subst e
+    exact .of_eq ⟨rfl, rfl⟩
+  · rcases iter_facts R s choices stp hi hs nobad with k | ⟨a, c, t, he, hf, -⟩
+    · exact k
+    · exact absurd he (nobr hf a c t)
+
+/-- **An accepted event keeps or drops the facts** (a barrier: `finish_barrier`; every other event keeps
 the state). -/
-theorem tgt_event_tags (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+theorem tgt_event_facts (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {seg : opt_verify.seg.Segment} {st st2 : certcheck_mach.MState}
     {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor}
     {ev : certcheck_mach.Ev}
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur ev =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
-    TagsFrom ar2 st st2 := by
+    FactsKept st st2 := by
   unfold certcheck_mach.path_check.tgt_event at h
   cases ev with
   | Barrier step op imm args =>
@@ -535,22 +577,22 @@ theorem tgt_event_tags (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.
           peel_bind h as v16
           have e := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2)
           exact ⟨e.1, (Prod.mk.inj e.2).1⟩
-      rw [← est, ← ear]
-      exact finishBarrier_tagsFrom R hf
+      rw [← est]
+      exact finishBarrier_facts R hf
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>
     simp only at h
     peel_bind h as l
     peel_bind h as v
-    ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq rfl
+    ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq ⟨rfl, rfl⟩
   | Fails step fails failed =>
     simp only at h
     peel_bind h as l
     peel_bind h as v
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;>
-      (ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq rfl)
+      (ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq ⟨rfl, rfl⟩)
   | Gc _ =>
     try simp only at h
     peel_bind h as ep
@@ -562,9 +604,9 @@ theorem tgt_event_tags (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.
     peel_bind h as prev
     peel_bind h as now
     peel_bind h as v3
-    ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq rfl
-  | End _ e => simp only at h; ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq rfl
-  | Bad x => simp only at h; ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq rfl
+    ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq ⟨rfl, rfl⟩
+  | End _ e => simp only at h; ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq ⟨rfl, rfl⟩
+  | Bad x => simp only at h; ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq ⟨rfl, rfl⟩
 
 open BeamcProofs.CertCheck.Walk (Grow iter_grows_v) in
 open BeamcProofs.CertCheck.CutWalk in
@@ -609,7 +651,7 @@ theorem tagsBelow_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_
       ok_inj ht
       first | exact ht.1.1 | exact ht.1
     have g := tgt_event_grow (barGrows gcG) ht
-    exact (ih (.inr hb) (back g.1 wf)).next (tgt_event_tags R ht) g.1 wf
+    exact (ih (.inr hb) (back g.1 wf)).next (.of_sub (tgt_event_facts R ht).1) g.1 wf
 
 /-! ## The walk's start -/
 
@@ -625,13 +667,13 @@ local macro "injh " h:ident : tactic =>
              simp only [Prod.mk.injEq] at e
              obtain ⟨-, e2⟩ := e
              subst e2
-             rfl))
+             exact ⟨rfl, rfl⟩))
 
 /-- `start_term` only adds to the state's terms. -/
-theorem startTerm_tags {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+theorem startTerm_facts {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {mng : BeamcCore.Opt.certfmt.LocMeaning} {st st' : MState}
     (h : certcheck_mach.path_check.start_term ar f mng st = ok (ar', st')) :
-    st'.tags = st.tags := by
+    FactsEq st st' := by
   unfold certcheck_mach.path_check.start_term at h
   cases mng with
   | EntryWord _ =>
@@ -660,11 +702,11 @@ theorem startTerm_tags {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
       try simp only at h
       injh h
 
-/-- **`start_loc` keeps the tag facts.** -/
-theorem startLoc_tags {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+/-- **`start_loc` keeps the facts.** -/
+theorem startLoc_facts {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {p : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning} {st st' : MState} {work work' : U64} {code : U8}
     {alive : Slice U32} (h : certcheck_mach.path_check.start_loc ar f p st alive work = ok (code, ar', st', work')) :
-    st'.tags = st.tags := by
+    FactsEq st st' := by
   obtain ⟨l, mng⟩ := p
   unfold certcheck_mach.path_check.start_loc at h
   change Aeneas.Std.bind (certcheck_mach.path_check.meaning_node ar f mng) _ = _ at h
@@ -676,7 +718,7 @@ theorem startLoc_tags {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, -, e2, -⟩ := e
     subst e2
-    rfl
+    exact ⟨rfl, rfl⟩
   rw [if_neg hv] at h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ar2, work1, w⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -687,10 +729,10 @@ theorem startLoc_tags {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, -, e2, -⟩ := e
     subst e2
-    rfl
+    exact ⟨rfl, rfl⟩
   rw [if_neg hw] at h
   obtain ⟨⟨ar3, st1⟩, hst, h⟩ := (bind_eq_ok _ _ _).mp h
-  have eh := startTerm_tags hst
+  have eh := startTerm_facts hst
   cases l with
   | Reg r =>
     change Aeneas.Std.bind (certcheck_mach.reg_set st1 r w) _ = _ at h
@@ -699,7 +741,7 @@ theorem startLoc_tags {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, -, e2, -⟩ := e
     subst e2
-    exact (regSet_tags hs2).trans eh
+    exact eh.trans (regSet_facts hs2)
   | Slot a =>
     change Aeneas.Std.bind (certcheck_mach.path_check.loc_node ar3 _) _ = _ at h
     obtain ⟨⟨o, ar4⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -741,19 +783,19 @@ theorem startLoc_tags {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
       subst e2
       exact eh
 
-/-- **The start-contract loop keeps the tag facts.** -/
-theorem pathLoop0_tags {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+/-- **The start-contract loop keeps the facts.** -/
+theorem pathLoop0_facts {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {work : U64} {k : BeamcCore.Opt.certfmt.ContractExt} {st : MState} {alive0 : alloc.vec.Vec U32} {code : U8} {i : Usize}
     {r : Arena × U64 × alloc.vec.Vec (U32 × U32) × alloc.vec.Vec BeamcCore.Opt.certfmt.Claim ×
       alloc.vec.Vec (U32 × U32) × alloc.vec.Vec U32 × alloc.vec.Vec U32 × BeamcCore.Opt.certfmt.MachCarry ×
       alloc.vec.Vec (BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning) × MState × U8}
     (h : certcheck_mach.path_check.path_loop0 ar f work k st alive0 code i = ok r) :
-    r.2.2.2.2.2.2.2.2.2.1.tags = st.tags := by
+    FactsEq st r.2.2.2.2.2.2.2.2.2.1 := by
   unfold certcheck_mach.path_check.path_loop0 at h
   refine loop_success _
-    (fun y => y.2.2.1.tags = st.tags)
-    (fun r => r.2.2.2.2.2.2.2.2.2.1.tags = st.tags)
-    ?_ ?_ (ar, work, st, code, i) r rfl h
+    (fun y => FactsEq st y.2.2.1)
+    (fun r => FactsEq st r.2.2.2.2.2.2.2.2.2.1)
+    ?_ ?_ (ar, work, st, code, i) r ⟨rfl, rfl⟩ h
   · rintro ⟨a1, w1, s1, c1, i1⟩ y' hy hb
     unfold certcheck_mach.path_check.path_loop0.body at hb
     dsimp only at hb
@@ -768,7 +810,7 @@ theorem pathLoop0_tags {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
         have e := Result.ok_injective hb
         simp only [ControlFlow.cont.injEq] at e
         subst e
-        exact (startLoc_tags hsl).trans hy
+        exact hy.trans (startLoc_facts hsl)
       · rw [if_neg hv] at hb
         cases Result.ok_injective hb
     · rw [if_neg hc] at hb
@@ -796,34 +838,35 @@ theorem pathLoop0_tags {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
       subst e
       exact hy
 
-/-- **The preamble leaves no tag fact.** -/
-theorem startRun_tags {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert}
+/-- **The preamble leaves no fact.** -/
+theorem startRun_facts {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert}
     {abi : certcheck_mach.path_check.Abi} {bifs : Slice (U32 × U32 × Usize)} {c : Nat}
     {ar0 : Arena} {work work1 : U64} {ar : Arena} {st : MState} {env : alloc.vec.Vec U32}
     {rd : alloc.vec.Vec Bool} {lits : certcheck_word.Lits}
-    (h : StartRun f cert abi bifs c ar0 work work1 ar st env rd lits) : st.tags.val = [] := by
+    (h : StartRun f cert abi bifs c ar0 work work1 ar st env rd lits) : st.tags.val = [] ∧ st.sizes.val = [] := by
   obtain ⟨hkc, hic, st0, st1, st2, ar1, ar2, ar3, vub, homes, v11, v14, l0, bf0,
     h0, -, hch, ⟨alive0, arA, -, hloop⟩, hheapRd, -, hst, -⟩ := h
-  have e0 : st0.tags.val = [] := by
+  have e0 : st0.tags.val = [] ∧ st0.sizes.val = [] := by
     unfold certcheck_mach.MState.new at h0
-    rw [← Result.ok_injective h0]; rfl
-  have e1 : st1.tags.val = [] := by rw [pathLoop0_tags hloop]; exact e0
-  have e2 : st2.tags = st1.tags := by
+    rw [← Result.ok_injective h0]; exact ⟨rfl, rfl⟩
+  have e1 : FactsEq st0 st1 := pathLoop0_facts hloop
+  have e2 : FactsEq st1 st2 := by
     by_cases hc : (abi.heap_reg != ssa_sym.sym.NONE) = true
     · rw [if_pos hc] at hheapRd
       obtain ⟨⟨_, a, s⟩, hg, hheapRd⟩ := (bind_eq_ok _ _ _).mp hheapRd
       have e := Result.ok_injective hheapRd
       simp only [Prod.mk.injEq] at e
       obtain ⟨-, rfl⟩ := e
-      exact step_tags (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).1
+      exact step_facts (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).1
     · rw [if_neg hc] at hheapRd
       have e := Result.ok_injective hheapRd
       simp only [Prod.mk.injEq] at e
       obtain ⟨-, rfl⟩ := e
-      rfl
+      exact ⟨rfl, rfl⟩
+  have e3 : FactsEq st0 st2 := e1.trans e2
+  have e4 : st2.tags.val = [] ∧ st2.sizes.val = [] := ⟨by rw [e3.1]; exact e0.1, by rw [e3.2]; exact e0.2⟩
   rw [hst]
-  show st2.tags.val = []
-  rw [e2, e1]
+  exact e4
 
 /-- **TAGS-BELOW**: at every state of an accepted path's target walk with a well formed arena, a tag fact names
 a node of the arena. -/
@@ -837,7 +880,7 @@ theorem tagsBelow_tgtAt (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : Cu
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, -, hpr, htr, hbf, hw⟩ := ht
   refine tagsBelow_run R gcG hw hy wf fun e he => ?_
   have h0 : e ∈ st.tags.val := he
-  rw [startRun_tags hsr] at h0
+  rw [(startRun_facts hsr).1] at h0
   cases h0
 
 end
