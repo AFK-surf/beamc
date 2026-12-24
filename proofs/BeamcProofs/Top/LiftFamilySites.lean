@@ -10,8 +10,9 @@ The entry is a booted call's (`CleanEntry`). An entry pair that already carries 
 to the program agrees without a placement (`PendingLanding`), so the claim fails there.
 
 `ProgramShape` is what the sites proved so far need of the program: its size, its literals, its tables, its
-labels and the operands of `bs_match`. Another family may need more of what `check_narrow` checks without looking at an opcode
-(function extents, distinct atoms, refused functions, ...); it is added here when that family's proof needs it.
+labels, its BIF imports, the operands of `bs_match` and the function extents. Another family may need more of what
+`check_narrow` checks without looking at an opcode (distinct atoms, refused functions, ...); it is added here when
+that family's proof needs it.
 `check_narrow` gives it (`programShape_of_narrow`), but it refuses no opcode itself: a family is not true just
 because the certified build refuses its instructions today.
 `bifImports` is there for the family `bif`, whose sites are not proved yet.
@@ -30,7 +31,7 @@ open BeamcProofs.Top.LiftHopGeneric
 open BeamcProofs.Top.LiftCleanEntry (CleanEntry PlainBytecode plain_of_narrow)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
 
-/-- The size, literals, tables, labels and `bs_match` operands of an accepted program. -/
+/-- The size, literals, tables, labels, BIF imports, `bs_match` operands and function extents of an accepted program. -/
 structure ProgramShape (prog : BeamcCore.Lift.beam.BeamProgram) : Prop extends PlainBytecode prog where
   tabled : RecordTable.Tabled prog
   /-- The import of a BIF instruction is a BIF, and not `erlang:apply` (`BIF-IMPORT`). -/
@@ -40,6 +41,8 @@ structure ProgramShape (prog : BeamcCore.Lift.beam.BeamProgram) : Prop extends P
   untyped : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, ins.opcode = 182#u16 →
     ∀ items : alloc.vec.Vec beamc_core.beam.BeamArg, .List items ∈ ins.args.val →
       ∀ b ∈ items.val, ∀ r isY ty, b ≠ .TypedReg r isY ty
+  /-- The scan of a module cuts it into functions with a label in front and no gap between them. -/
+  ranges : ∀ m ∈ prog.modules.val, LiftFuncRows.FunctionRanges m
 
 theorem programShape_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) : ProgramShape prog where
@@ -49,6 +52,7 @@ theorem programShape_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : 
   tries := LabelNotTryBlock.tryLabels_of_narrow narrow
   untyped := fun m member =>
     NarrowRegisters.bsMatchUntyped_of_registers (NarrowRegisters.registers_of_narrow narrow m member)
+  ranges := fun m member => ((Narrow.check_narrow_ok narrow).2.2.2 m member).1
 
 /-- **The G4 obligation of one family.** From a safe booted entry `entry`, every reachable state that agrees
 with a target state, whose source instruction is in family `fam` and which takes a continuing step, is a
