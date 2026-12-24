@@ -77,7 +77,7 @@ theorem sep : Separated Arch.x86 abiReal s := by
     omega
   · show young0.toNat ≤ (regs0 13).toNat; decide
 
-theorem off : OffSeparated abiReal prog0 s := fun _ h => by simp [s, s0, proc0, prog0] at h
+theorem off : OffSeparated abiReal prog0 s := fun _ h => by simp [s, s0, proc0, prog0, ConstArea.empty] at h
 
 /-! ## The checker's run -/
 
