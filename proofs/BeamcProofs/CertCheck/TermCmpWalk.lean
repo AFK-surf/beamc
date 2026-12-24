@@ -27,15 +27,15 @@ open BeamcProofs.CertCheck.TermCmpCoh
 open BeamcProofs.RouteB.E2.TermCmp
 open BeamcProofs.Sim (Memory)
 
-/-- **`CMPMEM-PROPHECY` at a point** (named premise, OPEN, start owner LV): the path's prophecy
-at the current epoch and number of writes is the point's memory `R.mem`. It holds at every point of
+/-- **`CMPMEM-PROPHECY` at a point** (proved on the followed run: `FollowRun.runStat_self`): the
+path's prophecy at the current epoch and number of writes is the point's memory `R.mem`. It holds at every point of
 the path when the start takes `cm e n` to be the run's memory at the point with epoch `e` and `n`
 writes: within an epoch the writes only grow, so two points with the same `(e, n)` have the same
 writes and the same memory (`HoldsM.mem`). -/
 def CmpProphecyAt (cm : Nat → Nat → Option Memory) (R : Reads) (st : MState) : Prop :=
   cm st.epoch.val st.mem.val.length = some R.mem
 
-/-- **`CMPMEM-PROPHECY` over a path** (the start condition's Lean form, OPEN, owner LV): at every
+/-- **`CMPMEM-PROPHECY` over a path** (the start condition's Lean form; proved on the followed run): at every
 point `j ≤ i` of the walk (`R j` its reads, `st j` its checker state), the prophecy at the point's
 slot is the point's memory. The decision's consumer reads it at the earlier point of the
 substitution whose result it decides on. -/
