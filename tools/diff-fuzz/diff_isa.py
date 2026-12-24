@@ -242,9 +242,9 @@ def x86_modrm_mem(reg: int, base: int, disp: int) -> bytes:
         return bytes([0x80 | (r3 << 3) | b3]) + sib + struct.pack("<i", disp)
 
 
-def x86_modrm_idx(reg: int, base: int, index: int, disp: int) -> bytes:
-    """[base + index + disp], scale 1; `index` is not RSP (that SIB means no index)."""
-    sib = bytes([((index & 7) << 3) | (base & 7)])
+def x86_modrm_idx(reg: int, base: int, index: int, disp: int, ss: int = 0) -> bytes:
+    """[base + 2**ss * index + disp]; `index` is not RSP (that SIB means no index)."""
+    sib = bytes([(ss << 6) | ((index & 7) << 3) | (base & 7)])
     r3 = (reg & 7) << 3
     if disp == 0 and base & 7 != 5:
         return bytes([r3 | 4]) + sib
@@ -582,19 +582,23 @@ def gen_x86_case(idx: int, rng: random.Random, scratch_base: int, emitted_slices
         call_helper = bytes([0xE8]) + struct.pack("<i", len(jmp_end))
         code += call_helper + jmp_end + helper
     elif cat == 20:
-        # loadIdx64 / loadIdx32 / movzxIdx8 / movzxIdx16: [base + index + disp], scale 1
+        # loadIdx64 / loadIdx32 / movzxIdx8 / movzxIdx16: [base + index + disp], scale 1;
+        # movsxdIdx4: scale 4, half of them the form of emit_jump_table (the index is the destination)
         meta["kind"] = "isa_mem_idx"
         base = rng.choice([4, 5, 12, 13, rng.randrange(16)])
         index = rng.choice([i for i in range(16) if i not in (4, base)])
         disp = rng.choice([0, 8, -8, 1, 127, -128, 128, 4096, -4096])
         gprs[index] = rng.choice([0, 1, 8, -8, 4096, rand_u64(rng)]) & 0xFFFF_FFFF_FFFF_FFFF
         slot = rng.randrange(0, SCRATCH_SIZE - 8)
-        gprs[base] = (scratch_base + slot - disp - gprs[index]) & 0xFFFF_FFFF_FFFF_FFFF
         d = rng.randrange(16)
-        rule, w, op = rng.choice([("loadIdx64", 1, b"\x8B"), ("loadIdx32", 0, b"\x8B"),
-                                  ("movzxIdx8", 0, b"\x0F\xB6"), ("movzxIdx16", 0, b"\x0F\xB7")])
+        rule, w, op, ss = rng.choice([("loadIdx64", 1, b"\x8B", 0), ("loadIdx32", 0, b"\x8B", 0),
+                                      ("movzxIdx8", 0, b"\x0F\xB6", 0), ("movzxIdx16", 0, b"\x0F\xB7", 0),
+                                      ("movsxdIdx4", 1, b"\x63", 2)])
+        if rule == "movsxdIdx4" and rng.randint(0, 1):
+            d, disp = index, 0
+        gprs[base] = (scratch_base + slot - disp - (gprs[index] << ss)) & 0xFFFF_FFFF_FFFF_FFFF
         use(rule)
-        code += x86_rex(w, d, index, base) + op + x86_modrm_idx(d, base, index, disp)
+        code += x86_rex(w, d, index, base) + op + x86_modrm_idx(d, base, index, disp, ss)
     elif cat == 21:
         # ror (C1 /1) and bswap (0F C8+r, both widths)
         meta["kind"] = "isa_ror_bswap"
@@ -1329,6 +1333,7 @@ X86_SIGNATURES = {  # rule: its bytes (an optional REX, then the opcode; `R` is 
     "cmpRR": rb"~\x39R", "testRR": rb"~\x85R", "cmpRI": rb"~[\x81\x83][\xF8-\xFF]", "setCC": rb"~\x0F[\x90-\x9F]R",
     "movzx8": rb"~\x0F\xB6R", "loadIdx64": rb"[\x48-\x4F]\x8B[^\xC0-\xFF]", "loadIdx32": rb"^[\x40-\x47]?\x8B[^\xC0-\xFF]",
     "movzxIdx8": rb"^[\x40-\x47]?\x0F\xB6[^\xC0-\xFF]", "movzxIdx16": rb"^[\x40-\x47]?\x0F\xB7[^\xC0-\xFF]",
+    "movsxdIdx4": rb"^[\x48-\x4F]\x63[^\xC0-\xFF]",
     "load64": rb"~\x8B[^\xC0-\xFF]", "store64": rb"~\x89[^\xC0-\xFF]", "loadSD": rb"\xF2~\x0F\x10[^\xC0-\xFF]",
     "storeSD": rb"\xF2~\x0F\x11[^\xC0-\xFF]", "lea64": rb"~\x8D[^\xC0-\xFF]", "shift": rb"~\xC1[\xE0-\xEF\xF8-\xFF]",
     "ror": rb"~\xC1[\xC8-\xCF]", "bswap": rb"~\x0F[\xC8-\xCF]", "bswap w=0": rb"^\x41?\x0F[\xC8-\xCF]",

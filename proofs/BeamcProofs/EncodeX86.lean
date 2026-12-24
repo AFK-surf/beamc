@@ -34,6 +34,9 @@ inductive RM where
   | mem (base : BitVec 4) (disp : BitVec 32)
   /-- `[base + index + disp]` (a SIB byte with scale 1 and an index; `MachOp::LoadIdx`). -/
   | memIdx (base index : BitVec 4) (disp : BitVec 32)
+  /-- `[base + 4*index + disp]` (a SIB byte with scale 4, `SS = 10`; the jump-table load of
+  `emit_jump_table`). -/
+  | memIdx4 (base index : BitVec 4) (disp : BitVec 32)
   /-- `[rip + disp32]`. -/
   | rip (disp : BitVec 32)
   deriving DecidableEq
@@ -69,7 +72,8 @@ def kind (w : Bool) : List (BitVec 8) → Option Kind
         b &&& 0xFF#8 = 0x29#8 ∨ b &&& 0xFF#8 = 0x31#8 ∨ b &&& 0xFF#8 = 0x39#8 ∨
         b &&& 0xFF#8 = 0x85#8 ∨
         b &&& 0xFF#8 = 0x89#8 ∨ b &&& 0xFF#8 = 0x8B#8 ∨ b &&& 0xFF#8 = 0x8D#8 ∨
-        b &&& 0xFF#8 = 0xF7#8 ∨ b &&& 0xFF#8 = 0xFF#8 then some (.modrm 0)
+        b &&& 0xFF#8 = 0xF7#8 ∨ b &&& 0xFF#8 = 0xFF#8 ∨ b &&& 0xFF#8 = 0x63#8 then
+      some (.modrm 0)
     else if b &&& 0xFF#8 = 0x83#8 ∨ b &&& 0xFF#8 = 0xC1#8 then some (.modrm 1)
     else if b &&& 0xFF#8 = 0x81#8 ∨ b &&& 0xFF#8 = 0x69#8 ∨ b &&& 0xFF#8 = 0xC7#8 then
       some (.modrm 4)
@@ -107,14 +111,17 @@ def modrm (rex : BitVec 4) : List (BitVec 8) → Option (BitVec 4 × RM × List 
       | _ => none
     else
       -- base register and optional index: from a SIB byte when `r/m = 100`; index `100` with
-      -- `REX.X = 0` means no index, any other index needs scale 1 (`SS = 00`)
-      let sib : Option (BitVec 3 × Option (BitVec 4) × List (BitVec 8)) :=
+      -- `REX.X = 0` means no index, any other index needs scale 1 (`SS = 00`, tag
+      -- `false`) or 4 (`SS = 10`, tag `true`)
+      let sib : Option (BitVec 3 × Option (Bool × BitVec 4) × List (BitVec 8)) :=
         if m &&& 0x07#8 = 0x04#8 then
           match r with
           | s :: r' =>
             if !rex.getLsbD 1 ∧ s &&& 0x38#8 = 0x20#8 then some (s.extractLsb' 0 3, none, r')
             else if s &&& 0xC0#8 = 0x00#8 then
-              some (s.extractLsb' 0 3, some (rex.extractLsb' 1 1 ++ s.extractLsb' 3 3), r')
+              some (s.extractLsb' 0 3, some (false, rex.extractLsb' 1 1 ++ s.extractLsb' 3 3), r')
+            else if s &&& 0xC0#8 = 0x80#8 then
+              some (s.extractLsb' 0 3, some (true, rex.extractLsb' 1 1 ++ s.extractLsb' 3 3), r')
             else none
           | [] => none
         else some (m.extractLsb' 0 3, none, r)
@@ -125,7 +132,8 @@ def modrm (rex : BitVec 4) : List (BitVec 8) → Option (BitVec 4 × RM × List 
         let operand (disp : BitVec 32) : RM :=
           match idx with
           | none => .mem base disp
-          | some i => .memIdx base i disp
+          | some (false, i) => .memIdx base i disp
+          | some (true, i) => .memIdx4 base i disp
         if m &&& 0xC0#8 = 0x40#8 then
           match r with
           | d :: r' => some (reg, operand (d.signExtend 32), r')
