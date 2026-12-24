@@ -62,19 +62,19 @@ theorem stop_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Beam
   cases h' with
   | iter h => have := BeamcProofs.RouteB.Checker.Walk.iter_running h; cases this
   | @event _ _ _ _ _ ar2 st2 ps1 cur2 hte =>
-    have rec := tgt_event_rec R hte
-    obtain ⟨e1, -, ev1, rk1, -⟩ := event_rec (ar2 := ar2) (cur2 := cur2) rec evz rk
+    have hrec := tgt_event_rec R hte
+    obtain ⟨e1, -, ev1, rk1, -⟩ := event_rec (ar2 := ar2) (cur2 := cur2) hrec evz rk
     have he1 := ev1.of_run rfl
     simp only at he1
     have key : psT.lit_at = ps1.lit_at ∧ y.2.1.epoch.val < e1 := by
       rcases hev with ⟨_, _, rfl⟩ | ⟨k, rfl⟩ | ⟨_, _, _, _, rfl⟩
-      · exact (end_stuck _ (.event hte)).elim
+      · exact (end_stuck (choices := alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) _ (.event hte)).elim
       · have hst : st.epoch.val = y.2.1.epoch.val + 1 := by
           rcases evz with ⟨-, h⟩ | ⟨h | h, -⟩
           · exact h
           · cases h
           · exact absurd rfl (h k)
-        cases rec with
+        cases hrec with
         | same ng _ _ _ => exact absurd rfl (ng _)
         | lit _ _ _ ng _ _ _ _ _ _ _ => exact absurd rfl (ng _)
         | gc _ _ _ _ h2 _ _ h5 _ _ _ => exact ⟨h5.symm, by rw [← he1, h2, hst]; omega⟩
@@ -82,7 +82,7 @@ theorem stop_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Beam
           rcases evz with ⟨⟨-, _, h⟩, -⟩ | ⟨-, h⟩
           · cases h
           · exact h
-        cases rec with
+        cases hrec with
         | same _ nb _ _ => exact absurd rfl (nb _ _ _ _)
         | lit _ _ _ _ nb _ _ _ _ _ _ => exact absurd rfl (nb _ _ _ _)
         | barrier _ _ _ _ h1 _ _ h4 _ _ _ _ => exact ⟨h4.symm, by rw [← he1, h1, hst]; omega⟩
@@ -209,7 +209,7 @@ theorem srcPart_of_branch (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Na
   obtain ⟨E, ρ, pv, lt, pn⟩ := tr
   have h1 := pv.setCC _ _ _ _ _ _ hcw (BeamcProofs.CertCheck.SegprodSound.cond_code_ok hi1).1 rfl
   have h2 : ρ nv.val = BeamcProofs.Sim.MachEv.theNonValue := by
-    rw [pv.imm _ _ hnw]
+    refine (pv.imm _ _ hnw).trans ?_
     first | rfl | (unfold abi.TERM_THE_NON_VALUE; rfl) | (simp only [abi.TERM_THE_NON_VALUE]; decide)
   have h3 : ρ r.val = w := (pn _ _ hpin).2
   unfold LitTrue at lt
