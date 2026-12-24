@@ -12,15 +12,16 @@ import BeamcProofs.Top.CutNoTrap
 `CallsOf` (`callsOf_accepts`):
 
 * the register roles (`args`, `rets`) and the heap register: `mach::reg_info`'s x86-64 row;
-* `fwd`, `EdgeStat.params`: `check_mach_listed`'s first loop (`ListedCuts`) and `entry_ok`;
+* `fwd`, `EdgeStat.params`, `mean`, `typed`: `check_mach_listed`'s first loop (`ListedCuts`; its `locs_named` is
+  CUT-CONTRACT-NAMES) and `entry_ok`;
 * `sorted`: that loop too (`LocsSorted`);
 * `good`: `check_mach`'s last check, `tgt_cover`;
 * `room`: the arena only grows along `check_mach`, whose last arena did not overflow;
 * `EdgeStat.wf`, `sig`, `callee`: `check_program`'s acceptance of the lowered program.
 
 Named premises, each with its row in `RULES.md`: `stat` / `link` / `lits` as in `CutNoTrap.fnFacts_of`;
-`names` (CUT-CONTRACT-NAMES) and `tie` (CUT-NRETS), which the next extraction's checks give; `sendT`
-(SEND-TYPE); `callees` (the other functions' entries, `ProgStat`'s supplier).
+`tie` (CUT-NRETS: the program header's check, `CutProg.progStat_of` gives it); `sendT` (SEND-TYPE);
+`callees` (the other functions' entries, `ProgStat`'s supplier).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -117,8 +118,8 @@ theorem cut_abi_x86_heap {names : Slice String} {fs : U32} {np : Usize} {mask : 
 
 /-! ## The contracts -/
 
-/-- **CUT-CONTRACT-NAMES** (named premise until the next extraction, whose `check_mach_listed` checks it at every cut):
-a contract's meanings are values of the function and entry words. -/
+/-- **CUT-CONTRACT-NAMES** (`check_mach_listed` checks it at every cut, `contractNames_of`): a contract's meanings are
+values of the function and entry words. -/
 def ContractNames (X : CutCtx World) : Prop :=
   ∀ d (hd : d < X.cert.contracts.val.length), ∀ x ∈ (X.cert.contracts.val[d]).mach_locs.val,
     (∃ lane u, x.2 = .Val lane (.Val u) ∧ u.val < X.f.val_types.val.length) ∨ ∃ reg, x.2 = .EntryWord reg
@@ -195,7 +196,7 @@ theorem params_of (hd : d.Accepts low target mach' certs sigs g) (E : CutEnv Wor
     ∃ q ∈ (cutCtxOf E p t g d).entry, q.val = u := by
   obtain ⟨hcn, R⟩ := checkMach_cutRow hd.listed
   have he' : e < d.cert.contracts.val.length := he
-  obtain ⟨c, _, k, hc, -, hk, hblk, -, -, hl⟩ := R e (by omega)
+  obtain ⟨c, _, k, hc, -, hk, hblk, -, -, -, hl⟩ := R e (by omega)
   have hk' : k = d.cert.contracts.val[e] := by
     rw [List.getElem?_eq_getElem he'] at hk
     exact (Option.some.inj hk).symm
@@ -228,12 +229,24 @@ theorem params_of (hd : d.Accepts low target mach' certs sigs g) (E : CutEnv Wor
     · cases hm
   · exact is_entry_param_spec hb0 (label0_ok_spec (hl hb hz) _ hink lane u' rfl)
 
+/-- **CUT-CONTRACT-NAMES** of an accepted function: `locs_named` at every cut. -/
+theorem contractNames_of (hd : d.Accepts low target mach' certs sigs g) (E : CutEnv World)
+    (p : BeamcCore.Opt.ssa.SsaProgram) (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) :
+    ContractNames (cutCtxOf E p t g d) := by
+  intro e he x hx
+  obtain ⟨hcn, R⟩ := checkMach_cutRow hd.listed
+  have he' : e < d.cert.contracts.val.length := he
+  obtain ⟨_, _, k, -, -, hk, -, -, -, hnm, -⟩ := R e (by omega)
+  have hk' : k = d.cert.contracts.val[e] := by
+    rw [List.getElem?_eq_getElem he'] at hk
+    exact (Option.some.inj hk).symm
+  exact locs_named_spec hnm x (by rw [hk']; exact hx)
+
 /-- **`EdgeStat` of an accepted function** on x86-64, of a lowered program `check_program` accepted. -/
 theorem edgeStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutEnv World)
     (p : BeamcCore.Opt.ssa.SsaProgram) (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
     (harch : E.arch = MachEv.Arch.x86) (wf : BeamcCore.Opt.opt.wf.check_program p = ok (.Ok ()))
     (ids : Opt.FullPassSound.Gvn.FunctionIds p) (row : p.functions.val[g]? = some d.lf.ssa)
-    (names : ContractNames (cutCtxOf E p t g d))
     (stat : ∀ Es : Env, EnvTyped (cutCtxOf E p t g d).f Es → Es.literal = (cutCtxOf E p t g d).link.literal →
       (cutCtxOf E p t g d).SrcNames Es → Statics (cutCtxOf E p t g d) Es) :
     EdgeStat (cutCtxOf E p t g d) (sigsOf p) where
@@ -259,14 +272,14 @@ theorem edgeStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : Cu
     rw [ids g _ row, row]
     rfl
   mean e he x hx := by
-    rcases names e he x hx with ⟨lane, u, h, -⟩ | h
+    rcases contractNames_of hd E p t e he x hx with ⟨lane, u, h, -⟩ | h
     · exact .inl ⟨lane, u, h⟩
     · exact .inr h
   facts := (BeamcProofs.CertCheck.BootAccept.checkMach_entry hd.listed).1
   params := params_of hd E p t
   typed e he v hv := by
     obtain ⟨l, lane, u, hin, rfl⟩ := hv
-    rcases names e he _ hin with ⟨_, _, h, hlt⟩ | ⟨_, h⟩
+    rcases contractNames_of hd E p t e he _ hin with ⟨_, _, h, hlt⟩ | ⟨_, h⟩
     · cases h
       exact ⟨_, List.getElem?_eq_getElem hlt⟩
     · cases h
@@ -297,7 +310,6 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
     (hdom : ∀ ci n c, (P.W g).C ci n = some c → ci.val < d.segs.val.length)
     (ops : P.prog.funcs[g]? = some (P.W g).mf.ops.val) (below : LabelsBelow (P.W g).mf)
     (uniq : BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val) (link : (P.X g).LinkOk) (lits : (P.X g).LitFacts)
-    (names : ContractNames (P.X g))
     (stat : ∀ Es : Env, EnvTyped (P.X g).f Es → Es.literal = (P.X g).link.literal →
       (P.X g).SrcNames Es → Statics (P.X g) Es)
     (sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, (P.X g).f.blocks.val[b]? = some sb →
@@ -332,9 +344,9 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
     fwd := fun ci hs => fwd ci.val hs
     entry := hW.entryLabel
     edge := by
-      revert names stat
+      revert stat
       rw [hX]
-      exact fun names stat => edgeStat_of hd E p t harch wf ids row names stat
+      exact fun stat => edgeStat_of hd E p t harch wf ids row stat
     call := ⟨link, lits, fwd, stat, sendT⟩
     callees := callees
     room := by rw [harF]; exact room_of hd

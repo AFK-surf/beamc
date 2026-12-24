@@ -193,13 +193,15 @@ theorem valid_ne_struct : certcheck_mach.path_check.CUT_STRUCT ≠ opt_verify.VA
   unfold certcheck_mach.path_check.CUT_STRUCT opt_verify.VALID; decide
 
 /-- **An accepted `check_program_cut` accepts every function** with one signature table `sigs` (its
-first loop's), whose parameter counts are the source functions' own (`SigsOf`, T14-MAKEFUN). -/
+first loop's), whose parameter counts are the source functions' own (`SigsOf`, T14-MAKEFUN) and whose result counts
+are the selected functions' (`NretsOf`, CUT-NRETS). -/
 theorem checkFunctionCut_of_checkProgramCut {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {k : Std.Usize}
     (h : certcheck_mach.path_check.check_program_cut low target mach certs =
       ok (k, opt_verify.VALID)) :
     ∃ sigs : Slice (Std.U32 × Std.U32),
-      BeamcProofs.RouteB.E2.SigsOf low.functions.val sigs.val ∧ ∀ g, g < mach.functions.val.length →
+      (BeamcProofs.RouteB.E2.SigsOf low.functions.val sigs.val ∧
+        BeamcProofs.RouteB.E2.NretsOf mach.functions.val sigs.val) ∧ ∀ g, g < mach.functions.val.length →
       ∃ gg : Std.Usize, gg.val = g ∧
         certcheck_mach.path_check.check_function_cut low target mach certs sigs gg =
           ok opt_verify.VALID := by
@@ -214,6 +216,8 @@ theorem checkFunctionCut_of_checkProgramCut {low : BeamcCore.Mach.lower_rt.LowPr
   rename_i hbad
   have hsigs : BeamcProofs.RouteB.E2.SigsOf low.functions.val sigs.val :=
     BeamcProofs.RouteB.E2.sigsOf_loop0 hl0 hbad
+  have hnrets : BeamcProofs.RouteB.E2.NretsOf mach.functions.val sigs.val :=
+    BeamcProofs.RouteB.E2.nretsOf_loop0 hl0
   have ed : (alloc.vec.Vec.deref sigs).val = sigs.val := by
     show (Slice.from sigs.val sigs.property).val = sigs.val
     rw [Slice.from_val]
@@ -235,7 +239,7 @@ theorem checkFunctionCut_of_checkProgramCut {low : BeamcCore.Mach.lower_rt.LowPr
     simp at hne
   rename_i hne
   have ec : c = opt_verify.VALID := UScalar.eq_of_val_eq (by simpa using hne)
-  refine ⟨alloc.vec.Vec.deref sigs, by rw [ed]; exact hsigs, fun g hg => ?_⟩
+  refine ⟨alloc.vec.Vec.deref sigs, by rw [ed]; exact ⟨hsigs, hnrets⟩, fun g hg => ?_⟩
   exact loop1_valid (r := (fi, c)) hl1 ec g (by simpa [alloc.vec.Vec.len] using hg)
 
 /-- An accepted `check_program_cut` ends with an accepted `cut_calls` (CALL-PROP-CHECK). -/
@@ -567,13 +571,14 @@ theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {
     bifs := hbv }
 
 /-- **An accepted `check_program_cut` gives every function's data**, and its signature table's
-parameter counts are the source functions' own (`SigsOf`). -/
+parameter counts are the source functions' own (`SigsOf`), its result counts the selected functions' (`NretsOf`). -/
 theorem accepts_of_checkProgramCut {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {k : Std.Usize}
     (h : certcheck_mach.path_check.check_program_cut low target mach certs =
       ok (k, opt_verify.VALID)) :
     ∃ sigs : Slice (Std.U32 × Std.U32),
-      BeamcProofs.RouteB.E2.SigsOf low.functions.val sigs.val ∧ ∀ g, g < mach.functions.val.length →
+      (BeamcProofs.RouteB.E2.SigsOf low.functions.val sigs.val ∧
+        BeamcProofs.RouteB.E2.NretsOf mach.functions.val sigs.val) ∧ ∀ g, g < mach.functions.val.length →
       ∃ d : CutFnData, d.Accepts low target mach certs sigs g := by
   obtain ⟨sigs, hsigs, hall⟩ := checkFunctionCut_of_checkProgramCut h
   refine ⟨sigs, hsigs, fun g hg => ?_⟩
