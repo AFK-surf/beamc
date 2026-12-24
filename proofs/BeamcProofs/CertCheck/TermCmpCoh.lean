@@ -4,7 +4,8 @@
 
 A resolved term comparison `TermCmp(x, a, b, e, n)` (`Opaque(termCmpCode e n x, a, b)`, made only
 by `subst` from a segment's `Opaque(OPQ_TERM_CMP_SEG + x, a, b)`, `certcheck_mach.rs:644-653`) has
-the word `termCmpWord x M (ρ a) (ρ b)` of the memory `M = E.cmpMem e n`.
+the word `termCmpWord x M (ρ a) (ρ b)` of its slot's memory `M` (`E.cmpMem e n`; any for a slot
+without one, `WEnv.slotMem`).
 
 * `Extend.opqVal` evaluates a path-code node from `E.cmpMem` (`TERMCMP-OPQ-FREE`: `E.opaqueOp` is
   `none` on the termCmp codes, so `nodeVal` reaches `opqVal`); the extension `Ex` copies
@@ -51,10 +52,10 @@ variable {A : WArena} {n0 : Nat} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat �
 
 /-- A new path-code node's word: the comparison of the recorded memory. -/
 theorem ρx_termCmp (wf : Arena.WF A) (opf : TermCmpOpqFree E) {i : Nat} (hi : n0 ≤ i)
-    {k a b : U32} {e n x : Nat} {M : Memory} (hn : A[i]? = some (.Opaque k a b))
+    {k a b : U32} {e n x : Nat} (hn : A[i]? = some (.Opaque k a b))
     (hk : u k = termCmpCode e n x) (hx : x < 2) (he : e < termCmpEpochs)
-    (hw : n < termCmpWrites) (hM : E.cmpMem e n = some M) :
-    ρx A n0 E ρ φ fv flv i = E.termCmpWord (BitVec.ofNat 64 x) M
+    (hw : n < termCmpWrites) :
+    ρx A n0 E ρ φ fv flv i = E.termCmpWord E.view (BitVec.ofNat 64 x) (E.slotMem e n)
       (ρx A n0 E ρ φ fv flv (u a)) (ρx A n0 E ρ φ fv flv (u b)) := by
   obtain ⟨d1, d2, d3, d4, d5⟩ := termCmpCode_decode hx he hw
   have hku : k.val = termCmpCode e n x := hk
@@ -65,7 +66,7 @@ theorem ρx_termCmp (wf : Arena.WF A) (opf : TermCmpOpqFree E) {i : Nat} (hi : n
   have nl : ¬ (279773184 ≤ termCmpCode e n x ∧ termCmpCode e n x - 279773184 < 256) := by omega
   have nf : termCmpCode e n x ≠ 61862 := by omega
   simp only [opqVal, hku]
-  rw [if_neg nl, if_neg nf, if_pos ⟨d1, d2⟩, d3, d4, d5, hM]
+  rw [if_neg nl, if_neg nf, if_pos ⟨d1, d2⟩, d3, d4, d5]
 
 /-- **`TermCmpVal` extends** over `Ex`: old nodes keep their words and `cmpMem` entries
 (`cmpMem` agrees on every entry an old node uses, `CmpCover`); new path-code nodes get their word
@@ -73,20 +74,19 @@ from `opqVal` (`ρx_termCmp`). -/
 theorem termCmpVal_extend (wf : Arena.WF A) {old : WArena} (pre : old <+: A)
     (hn0 : old.length = n0) (opf : TermCmpOpqFree E) (tv : TermCmpVal old E ρ) :
     TermCmpVal A (Ex A n0 E ρ φ fv flv) (ρx A n0 E ρ φ fv flv) := by
-  intro i k a b e n x M hn hk hx he hw hM
-  have hM' : E.cmpMem e n = some M := hM
-  show ρx A n0 E ρ φ fv flv i = E.termCmpWord _ M _ _
+  intro i k a b e n x hn hk hx he hw
+  show ρx A n0 E ρ φ fv flv i = E.termCmpWord E.view _ (E.slotMem e n) _ _
   by_cases hi : i < n0
   · have hc := wf i _ hn
     have ho : old[i]? = some (.Opaque k a b) := by rw [← old_at pre (i := i) (by omega)]; exact hn
     rw [ρx_old hi, ρx_old (lt_trans hc.1 hi), ρx_old (lt_trans hc.2 hi)]
-    exact tv i k a b e n x M ho hk hx he hw hM'
-  · exact ρx_termCmp wf opf (by omega) hn hk hx he hw hM'
+    exact tv i k a b e n x ho hk hx he hw
+  · exact ρx_termCmp wf opf (by omega) hn hk hx he hw
 
 /-! ## The walk's invariant (CMPMEM-COH, prophecy form; P1 12-17) -/
 
-/-- **The walk's term-comparison invariant**: every path-code node whose slot has a memory has the
-comparison word of that memory and its operands' words (L1's `TermCmpVal`), and the environment
+/-- **The walk's term-comparison invariant**: every path-code node has the
+comparison word of its slot's memory and its operands' words (L1's `TermCmpVal`), and the environment
 has no uninterpreted operation at the term-comparison codes. The slots' memories are the path's
 prophecy (`CohAt`'s `cm`), so the invariant does not depend on which path made a node. -/
 def CmpInv (A : WArena) (E : WEnv) (ρ : Nat → BitVec 64) : Prop :=
@@ -102,18 +102,20 @@ theorem cmpInv_extend (wf : Arena.WF A) {old : WArena} (pre : old <+: A)
 theorem cmpInv_whole (wf : Arena.WF A) (opf : TermCmpOpqFree E) :
     CmpInv A (Ex A 0 E ρ φ fv flv) (ρx A 0 E ρ φ fv flv) :=
   cmpInv_extend (old := []) wf (List.nil_prefix) rfl
-    ⟨fun _ _ _ _ _ _ _ _ hn => by simp at hn, opf⟩
+    ⟨fun _ _ _ _ _ _ _ hn => by simp at hn, opf⟩
 
-/-- `CmpInv` reads only the comparison fields of the environment. -/
+/-- `CmpInv` reads only the view and the comparison fields of the environment. -/
 theorem CmpInv.congr {E E' : WEnv} (ci : CmpInv A E ρ) (h1 : E'.cmpMem = E.cmpMem)
-    (h2 : E'.termCmpWord = E.termCmpWord) (h3 : E'.opaqueOp = E.opaqueOp) : CmpInv A E' ρ := by
+    (h2 : E'.termCmpWord = E.termCmpWord) (h3 : E'.opaqueOp = E.opaqueOp)
+    (h4 : E'.view = E.view) : CmpInv A E' ρ := by
   obtain ⟨tv, opf⟩ := ci
-  refine ⟨fun i k a b e n x M hn hk hx he hw hM => ?_, fun k wa wb hk => by rw [h3]; exact opf k wa wb hk⟩
-  rw [h2]; exact tv i k a b e n x M hn hk hx he hw (by rw [← h1]; exact hM)
+  refine ⟨fun i k a b e n x hn hk hx he hw => ?_, fun k wa wb hk => by rw [h3]; exact opf k wa wb hk⟩
+  have hs : E'.slotMem e n = E.slotMem e n := by unfold WEnv.slotMem; rw [h1]
+  rw [h2, h4, hs]; exact tv i k a b e n x hn hk hx he hw
 
 /-- `CmpInv` on a longer arena gives it on a prefix. -/
 theorem CmpInv.prefix {old : WArena} (pre : old <+: A) (ci : CmpInv A E ρ) : CmpInv old E ρ := by
-  refine ⟨fun i k a b e n x M hn hk hx he hw hM => ci.1 i k a b e n x M ?_ hk hx he hw hM, ci.2⟩
+  refine ⟨fun i k a b e n x hn hk hx he hw => ci.1 i k a b e n x ?_ hk hx he hw, ci.2⟩
   obtain ⟨t, rfl⟩ := pre
   rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp hn).1]; exact hn
 
@@ -122,9 +124,9 @@ theorem CmpInv.grow {old : WArena} (pre : old <+: A) (ci : CmpInv old E ρ)
     (nn : ∀ (i : Nat) (k a b : U32) (e n x : Nat), old.length ≤ i → A[i]? = some (WNode.Opaque k a b) →
       u k = termCmpCode e n x → x < 2 → e < termCmpEpochs → n < termCmpWrites → False) :
     CmpInv A E ρ := by
-  refine ⟨fun i k a b e n x M hn hk hx he hw hM => ?_, ci.2⟩
+  refine ⟨fun i k a b e n x hn hk hx he hw => ?_, ci.2⟩
   by_cases hi : i < old.length
-  · exact ci.1 i k a b e n x M (by rw [← old_at pre (i := i) hi]; exact hn) hk hx he hw hM
+  · exact ci.1 i k a b e n x (by rw [← old_at pre (i := i) hi]; exact hn) hk hx he hw
   · exact (nn i k a b e n x (by omega) hn hk hx he hw).elim
 
 end BeamcProofs.CertCheck.TermCmpCoh

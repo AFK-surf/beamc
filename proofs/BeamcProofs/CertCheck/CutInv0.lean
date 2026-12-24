@@ -243,7 +243,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
   obtain ⟨n, stp, e, -, hw2⟩ := path_loop1_walk hloop
-  obtain ⟨kenv, krd, knp⟩ := WalkRun.keep hw2
+  obtain ⟨kenv, krd, knp, kdec⟩ := WalkRun.keep hw2
   have g45 := walkRun_grow R gcG (barGrows gcG) hw2 (.inr (fun k hk => by cases hk))
   have pre : ar3.nodes.val <+: arS0.nodes.val :=
     g.1.trans (g45.1.trans (heapRead_prefix hh1))
@@ -280,7 +280,11 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
     exact hlink i t v hi hv
   · exact (BeamcProofs.CertCheck.PendFreeStart.pendVal_ret rfl hpr hov4).of_push
       (g45.1.trans (heapRead_prefix hh1)) rfl (fun _ h => h)
-  · -- no epoch is completed at the start: the path's literals are of its epoch or later
+  · -- nothing is decided, and no epoch is completed at the start: the path's literals are of its epoch or later
+    refine ⟨fun d hd => ?_, ?_⟩
+    · simp only at hd
+      rw [kdec] at hd
+      simp [startP] at hd
     intro stp1 lit1 pol1 ep1 hl hlt
     exfalso
     obtain ⟨-, -, -, -, ⟨A, hA, lA⟩, -, -, -⟩ := BeamcProofs.CertCheck.WalkRecord.run_rec R

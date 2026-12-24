@@ -1,49 +1,44 @@
-/-
-**`TERMCMP-ROW-CARRY`** (P1, 12-16; with BIFCMP-EPOCH-CARRY): the facts `bifCmp_at` records at the
-`CallRt BifCmp` row, carried to the W_TERM_CMP decision, as the `row` premise of L1's
-`term_cmp_path_sound`.
+import BeamcProofs.RouteB.E2.TermCmpCode
+import BeamcProofs.RouteB.E2.TermCmpView
 
-At the call the operands `arg 1`, `arg 2` represent terms `va`, `vb` in the call's heap view, and
-the result word has their order / `=:=` as its sign (`bifCmp_at`). At the decision the src
-compare's operands represent terms `va'`, `vb'` in the decision's heap view. Between the two the
-machine view only grows (no collection lies between them: the checker's `floor ≤ e`, and the
-steps' `StepPrem.vle`, STORE-REGION; across the comparison's own boundary the row does not
-collect), so `FullRepr.mono` moves the call's representations to the decision's view and
-`FullRepr.functional` makes them the same terms. The word is the path node's word: the memory is
-the path's prophecy at the call's point (CMPMEM-COH, `CMPMEM-PROPHECY`), the operands' words are the arguments, and the environment
-takes the runtime's comparison (`TERMCMP-ENV-WORD`).
+/-!
+**`TERMCMP-ROW-CARRY`** (P1, 12-16; with BIFCMP-EPOCH-CARRY): the runtime row's contract, at the
+W_TERM_CMP decision, as the `row` premise of L1's `term_cmp_path_sound`.
+
+The walk's environment takes the runtime's comparison as `viewCmp` (`TermCmpView.lean`), whose word has
+the row's contract for the terms its operand words represent in the environment's view. A comparison node
+holds that word (`TermCmpVal`, CMPMEM-COH), so every such node of the arena has the contract in that view
+(`cmpTrue_of_val`). The view is that of the path's start or last collection and stays across a `B_BIFCMP`
+(`cohAtP_newEpochCarry`), and at each call it is below the machine's, where `viewCmp` is the runtime's
+word (`viewCmp_row`).
 -/
-import BeamcProofs.RouteB.E2.TermCmp
-import BeamcProofs.Sim.FullReprFacts
 
 namespace BeamcProofs.RouteB.E2.TermCmp
 
 open BeamcProofs.Sim BeamcProofs.Spec BeamcProofs.SsaSym.W
-open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.Sim.ReprRules
 
-variable {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
-  {runtime : Runtime W} {s s' : MachEv.State W} {tr : Trace} {w₁ : W}
+/-- **The walk's comparison has `beamrt_bif_cmp`'s contract** in `E`'s view, for every pair of words. -/
+def CmpLaw (names : List String) (E : WEnv) : Prop :=
+  ∀ x M wa wb, CmpHolds names E.view x wa wb (E.termCmpWord E.view x M wa wb)
 
-/-- **`TERMCMP-ROW-CARRY`**: the row's facts at the call give `term_cmp_path_sound`'s `row` for the
-terms the decision's operands represent, provided the view only grew from the call to the
-decision (`le`). -/
-theorem termCmp_row_carry {x : Nat} (hx : x < 2)
-    (h : MachEv.RowSem.holds arch abi prog runtime .termCmp s tr w₁ s')
-    (h3 : arch.arg s.m 3 = BitVec.ofNat 64 x)
-    (names : List String) (hlen : names.length ≤ prog.atomCount)
-    (hn : ∀ i n, names[i]? = some n → n = prog.atomName i)
-    {E : WEnv} (hE : E.termCmpWord = runtime.termCmpWord) {M : Memory} (hM : M = s.m.mem)
-    {wa wb : BitVec 64} (ha : wa = arch.arg s.m 1) (hb : wb = arch.arg s.m 2)
-    {hdec : HeapView} (le : (MachEv.heapView arch prog s).Le hdec)
-    {va' vb' : FullVal} (ra' : FullRepr hdec wa va') (rb' : FullRepr hdec wb vb') :
-    BifCmpResult names (decide (x ≠ 0)) va' vb'
-      (E.termCmpWord (BitVec.ofNat 64 x) M wa wb) := by
-  obtain ⟨va, vb, ra, rb, r⟩ := bifCmp_at hx h h3 names hlen hn
-  have e1 : va = va' := FullRepr.functional (FullRepr.mono le ra) (by rw [← ha]; exact ra')
-  have e2 : vb = vb' := FullRepr.functional (FullRepr.mono le rb) (by rw [← hb]; exact rb')
-  subst e1 e2
-  rw [hE, hM, ha, hb]
-  exact r
+theorem cmpLaw_of_viewCmp {names : List String}
+    {tc : BitVec 64 → Memory → BitVec 64 → BitVec 64 → BitVec 64} {E : WEnv}
+    (hE : E.termCmpWord = viewCmp names tc) : CmpLaw names E := fun x M wa wb => by
+  rw [hE]
+  exact viewCmp_holds names tc E.view x M wa wb
+
+/-- **Every resolved comparison node of `A` has `beamrt_bif_cmp`'s contract** in `E`'s view. -/
+def CmpTrue (names : List String) (A : WArena) (E : WEnv) (ρ : Nat → BitVec 64) : Prop :=
+  ∀ i (k a b : Aeneas.Std.U32) e n x, A[i]? = some (.Opaque k a b) →
+    u k = termCmpCode e n x → x < 2 → e < termCmpEpochs → n < termCmpWrites →
+    ∀ va vb, FullRepr E.view (ρ (u a)) va → FullRepr E.view (ρ (u b)) vb →
+      BifCmpResult names (decide (x ≠ 0)) va vb (ρ i)
+
+theorem cmpTrue_of_val {names : List String} {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64}
+    (tv : TermCmpVal A E ρ) (law : CmpLaw names E) : CmpTrue names A E ρ := by
+  intro i k a b e n x hn hk hx he hw va vb ra rb
+  rw [tv i k a b e n x hn hk hx he hw, ← decide_ofNat_ne hx]
+  exact law _ _ _ _ va vb ra rb
 
 end BeamcProofs.RouteB.E2.TermCmp

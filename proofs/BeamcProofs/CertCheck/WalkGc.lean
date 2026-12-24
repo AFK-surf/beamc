@@ -129,7 +129,7 @@ theorem cohAtP_collect_pin {P : WEnv → Prop} (hP : FrameStable P) {R R' : Read
     -- CMPMEM-COH: the collection evaluates the whole arena afresh (`collectVal` is `ρx` from `0`),
     -- so `TermCmpVal` holds of every node; `collectEnv` keeps `E0`'s comparison fields.
     (BeamcProofs.CertCheck.TermCmpCoh.cmpInv_whole wf
-      (fun k wa wb hk => by rw [ag.opaqueOp]; exact opf k wa wb hk)).congr rfl rfl rfl, ecm, ema, evn,
+      (fun k wa wb hk => by rw [ag.opaqueOp]; exact opf k wa wb hk)).congr rfl rfl rfl rfl, ecm, ema, evn,
     hpin,
     hP _ _ (show FrameAgree { E0 with live := live' } (collectEnv (wArena ar') E0 ρ φ fv live') from
         ⟨⟨rfl, rfl, fun k w hk => by show some ((E0.csr k).getD 0) = some w; rw [show E0.csr k = _ from hk]; rfl,

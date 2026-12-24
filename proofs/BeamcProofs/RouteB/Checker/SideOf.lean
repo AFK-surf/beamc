@@ -686,7 +686,9 @@ theorem _root_.BeamcProofs.RouteB.Cut.Word.EpochOk.side {S : Nat → Prop}
       ∀ pre : certcheck_word.Lits, (∀ p ∈ pre.v.val, ∃ step,
           certcheck_mach.path_check.lit_ep_of q step = ok (some (p.1, p.2, ep))) →
         LitsTrue ρ pre ∧ LitsLive E a pre ∧ ∀ alive, WexpandSideAt f V E ρ a pre alive ep := by
-  obtain ⟨E, ρ, pv, hep, vs, es, al, lts, inner⟩ := h
+  obtain ⟨E, ρ, pv, hep, vs, es, al, lts, inner0, -⟩ := h
+  have inner := fun st l p (e : certcheck_mach.path_check.lit_ep_of q st = ok (some (l, p, ep))) =>
+    inner0 st l p (BeamcProofs.CertCheck.WalkRecord.lit_ep_mem e)
   refine ⟨E, ρ, pv, hep, vs, es.view, al, fun now hn => ?_, fun st l p e => ?_, fun pre hpre => ?_⟩
   · obtain ⟨lt, ll, -, lf⟩ := lts now hn
     exact ⟨lt, ll, wexpandSideAt_of pv small nov es lin src hep lf⟩

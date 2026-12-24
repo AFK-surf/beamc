@@ -292,33 +292,6 @@ theorem justOk_any {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {V : 
       KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn Ls ar' → Ok Ls f V ar ps → Ok Ls f V ar' ps :=
   fun _ _ _ _ _ _ _ _ _ _ h fin o => justOk_of h fin.1 fin.2.1 fin.2.2 o
 
-/-- The fields of the walk state `Ok` reads, kept from `p` to `q`. -/
-def LitsEq (p q : certcheck_mach.path_check.P) : Prop :=
-  q.lits = p.lits ∧ (q.lit_at, q.lits_ep, q.bars, q.next_bar, q.alive) = (p.lit_at, p.lits_ep, p.bars, p.next_bar, p.alive)
-
-/-- The edge of a `Jump` / `Branch` keeps the literals (its decision and the join rows of
-BRANCH-JOIN read them). -/
-theorem goto_lits {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize}
-    {arm : Std.U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certcheck_mach.path_check.P}
-    {w w' : Std.U64} {t : Std.U32} {a : alloc.vec.Vec Std.U32} {blk : BeamcCore.Opt.ssa.SsaBlock}
-    (hb : f.blocks.val[b.val]? = some blk)
-    (hj : (∃ d a, blk.term = .Jump d a) ∨ ∃ c t1 a1 t2 a2, blk.term = .Branch c t1 a1 t2 a2)
-    (h : certcheck_mach.path_check.src_term ar f px ps b arm w = ok (.Edge t a, ar', ps', w')) :
-    LitsEq ps ps' := by
-  obtain ⟨uses, ops, ar1, cond, edges, hu, hs, nov1, hn, hts, e, he, het, hav, hcase⟩ :=
-    src_term_goto h hb hj
-  rcases hcase with ⟨-, -, rfl, -⟩ | ⟨-, -, d, ps1, hnd, -, -, _, rfl⟩ |
-      ⟨-, -, d, ps1, ar2, w1, hnd, -, -, hbj, -⟩
-  · exact ⟨rfl, rfl⟩
-  · obtain ⟨n, rfl⟩ := next_dec_shape hnd
-    exact ⟨rfl, rfl⟩
-  · obtain ⟨n, rfl⟩ := next_dec_shape hnd
-    obtain ⟨-, c2, arJ, hjc, hc2, -⟩ := branch_join_step_join hbj
-    obtain ⟨t', arL, psL, saved, uses', ops', hl0, -, -, -, hl1⟩ := join_cond_some hjc hc2
-    have sh0 := join_loop0_shape hl0 (L0Shape.start { ps with next_dec := n })
-    obtain ⟨m1, m2⟩ := join_loop1_lits hl1
-    exact ⟨m1.trans sh0.2.2.2.2.1, m2.trans sh0.2.2.2.2.2⟩
-
 /-- **The src machine takes the walk's step from a block to the next**, with at least one step of its own, emitting
 nothing. -/
 theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
@@ -334,19 +307,14 @@ theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx
     obtain ⟨nov, bd, fu⟩ := fin
     have wf : (absArena ar).WF := hs.ok.2.1.1
     obtain ⟨q', bind', rfl⟩ := bind_params_step bind
-    obtain ⟨ok1, -⟩ := ok_src_taken h wf nov bd
+    obtain ⟨okT, ok1, -⟩ := ok_src_taken h wf nov bd
       (fun v i hv ne => ⟨(hs.env.1 v i hv ne).1, hs.env.2.2.2.1 v i hv ne⟩) S.envT S.dsafe
       jframe_forall justOk_forall fu hs.ok
-    have lt1 : LitsEq ps ps1 := by
-      obtain ⟨blk, ins, uses, args, ar1', -, -, -, -, -, -, -, s3, ar2, -, -, tk, -⟩ := src_row_taken h
-      obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, rfl⟩ := tk
-      obtain ⟨n', rfl⟩ := next_dec_shape hnd
-      exact ⟨rfl, rfl⟩
-    obtain ⟨s1, tr1, st1, er1, md1, pc1, env1, wf1, rc1, pk1⟩ := src_taken_sound runtime code names
+    obtain ⟨nd, s1, tr1, st1, er1, md1, pc1, env1, wf1, rc1, pk1⟩ := src_taken_sound runtime code names
       (S.rows _ lt) h bind' ⟨hs.md, hs.pc⟩ hs.env wf nov bd S.literals S.hnames
-      S.uniq S.pscope hs.reach S.just (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3)
-      (Ok.lits lt1.1.symm lt1.2.symm ok1) hs.safe
+      S.uniq S.pscope hs.reach S.just (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3) okT hs.safe
     obtain ⟨tblk, -, -, -, bl, bq, -⟩ := bind_params_spec bind'
+    replace ok1 := ok1 (nd.congr rfl (Prod.mk.inj bq).1.symm)
     obtain ⟨blk, ins, hb, hi, nk⟩ := src_taken_quiet h S.just (by omega)
     exact ⟨s1, tr1, ⟨_, _, [], ⟨hs.md, _, blk, hb, .inl ⟨_, ins, hi, hs.pc, nk⟩⟩, st1, .refl _,
       (List.append_nil _).symm⟩, er1, ⟨md1, by simpa using pc1, env1, rc1, Ok.lits (q := ps1) bl bq ok1,
@@ -359,19 +327,19 @@ theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx
     obtain ⟨q', bind', rfl⟩ := bind_params_step bind
     obtain ⟨tblk, -, -, -, bl, bq, -⟩ := bind_params_spec bind'
     rcases ht with hj | ⟨val, kind, cs, dflt, dargs, hsw⟩
-    · obtain ⟨ok1, -⟩ := ok_src_goto hb hj h wf nov bd S.envT jframe_forall justOk_forall S.dsafe
+    · obtain ⟨okT, ok1, -⟩ := ok_src_goto hb hj h wf nov bd S.envT jframe_forall justOk_forall S.dsafe
         (fun v i hv ne => ⟨(hs.env.1 v i hv ne).1, hs.env.2.2.2.1 v i hv ne⟩) jframe_any justOk_any fu
         hs.ok
-      have lt1 := goto_lits hb hj h
-      obtain ⟨s1, e1, s0, es1, q1, st1, run1, er1, md1, pc1, env1, wf1, rc1, pk1⟩ := src_edge_sound runtime code names
+      obtain ⟨nd, s1, e1, s0, es1, q1, st1, run1, er1, md1, pc1, env1, wf1, rc1, pk1⟩ := src_edge_sound runtime code names
         (S.rows _ lt) hb hj h bind' ⟨hs.md, hs.pc⟩ hs.env wf nov bd S.uniq S.pterm hs.reach S.just
-        (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3) (Ok.lits lt1.1.symm lt1.2.symm ok1) hs.safe
+        (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3) okT hs.safe
         S.struct S.dsafe S.literals S.hnames S.pscope S.rows jframe_any
+      replace ok1 := ok1 (nd.congr rfl (Prod.mk.inj bq).1.symm)
       exact ⟨s1, e1 ++ es1, ⟨_, _, _, q1, st1, run1, rfl⟩, er1, ⟨md1, by simpa using pc1, env1, rc1,
         Ok.lits (q := ps1) bl bq ok1, safeFrom_resSteps (ResVia.step q1 st1 run1).steps hs.safe⟩, pk1⟩
     · obtain ⟨s1, tr1, st1, er1, md1, pc1, env1, wf1, rc1, ok1, pk1⟩ := src_switch_sound runtime code names
         (S.rows _ lt) hb hsw h bind' ⟨hs.md, hs.pc⟩ hs.env nov bd S.uniq S.pterm hs.reach
-        (S.arms _ _ hb) S.envT S.dsafe S.struct jframe_forall' justOk_forall S.just fu hs.ok hs.safe
+        (S.arms _ _ hb) S.envT S.dsafe S.struct jframe_forall' justOk_forall' S.just fu hs.ok hs.safe
       have nb : ∀ m' fn a, blk.term ≠ .TailCallBif m' fn a := by
         intro _ _ _ e; rw [hsw] at e; cases e
       exact ⟨s1, tr1, ⟨_, _, [], quiet_term hb ⟨hs.md, hs.pc⟩ nb, st1, .refl _, (List.append_nil _).symm⟩, er1,
@@ -393,17 +361,14 @@ theorem sil_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
     intro s hs
     obtain ⟨nov, bd, fu⟩ := fin
     have wf : (absArena ar).WF := hs.ok.2.1.1
-    have okS : OkStep (Ok Ls f E) (fun a => KidsIn a ∧ ArenaWF a ∧ LitsIn Ls a) f px bu :=
+    have okS : OkStep E (Ok Ls f E) (fun a => KidsIn a ∧ ArenaWF a ∧ LitsIn Ls a) f px bu :=
       okStep_src S.envT S.dsafe jframe_forall justOk_forall
-    obtain ⟨-, ok1⟩ := okS _ _ _ _ _ _ _ h np wf
-      (fun v i hv ne => ⟨(hs.env.1 v i hv ne).1, hs.env.2.2.2.1 v i hv ne⟩) nov bd
-      (fu _ (List.prefix_refl _)) hs.ok
-    obtain ⟨s1, tr1, st1, er1, md1, pc1, env1, wf1, rc1, pk1⟩ := src_rows_sound runtime code names
+    obtain ⟨ok1, s1, tr1, st1, er1, md1, pc1, env1, wf1, rc1, pk1⟩ := src_rows_sound runtime code names
       (S.rows _ lt)
       (RowsNext.step (ps'' := { ps1 with step := n }) kk rfl h ⟨rfl, rfl, rfl, rfl⟩ np (.refl _ _))
       ⟨hs.md, hs.pc⟩ hs.env wf nov bd S.literals S.hnames S.uniq S.pscope
       hs.reach S.just fu (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3) okS hs.ok hs.safe S.dsafe
-    obtain ⟨s2, tr2, st2, er2, at2, pk2⟩ := ih s1 ⟨md1, pc1, env1, rc1, Ok.lits rfl rfl ok1,
+    obtain ⟨s2, tr2, st2, er2, at2, pk2⟩ := ih s1 ⟨md1, pc1, env1, rc1, ok1,
       safeFrom_resSteps st1.steps hs.safe⟩
     exact ⟨s2, tr1 ++ tr2, st1.trans st2, by
       rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, er2]; rfl, at2, pk1.trans pk2⟩

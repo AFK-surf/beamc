@@ -524,7 +524,7 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   · exact absurd hleft (srcPart_noLeft nl hs)
   have S := stat Es envT hlit hnames
   obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi ar0 w0)
-    (Vw := ViewFacts X.f Zn npin y.1 y.2.1) rfl al (List.prefix_refl _) hlit
+    (Vw := ViewFacts X.f Zn npin y.1 y.2.1) rfl al (List.prefix_refl _) hlit hnames
   have finE := fin_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
   have bdE : (absArena arE).length < NONE := by have := finE.2.1; omega
   have frS := src_sync_fr sy hwalk nb

@@ -98,7 +98,7 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
   have hep : st.epoch = y.2.1.epoch := er.step.1.2.2.2.2.1.symm.trans cs.2.2.2.2.1
   have pre4 : y.1.nodes.val <+: arS0.nodes.val := cs.1.1
   obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma)
-    (Vw := ViewFacts X.f Zn npin y.1 y.2.1) hep al pre4 hlit
+    (Vw := ViewFacts X.f Zn npin y.1 y.2.1) hep al pre4 hlit hnames
   obtain ⟨-, hH, hhr⟩ := BeamcProofs.CertCheck.InArenaWalk.heapReg_end R gcG ht hpc hsg hi faA
   have hreg' : X.abi.heap_reg ≠ ssa_sym.sym.NONE →
       (Reads.ofState (seen X W ci σt y).m).reg X.abi.heap_reg.val = σt.m.regs X.arch.heapReg := fun hn => by

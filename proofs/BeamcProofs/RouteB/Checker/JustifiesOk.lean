@@ -91,6 +91,16 @@ theorem justOk_forall
       ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → Ok S f V ar ps → Ok S f V ar' ps :=
   fun _ _ _ _ _ _ _ _ _ h _ fin o => justOk_of h fin.1 fin.2.1 fin.2.2 o
 
+/-- The `justOk` hypothesis of the switch lemmas: `Ok` of any walk state `q`, not only the one `justifies` read. -/
+theorem justOk_forall'
+    {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env} :
+    ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
+      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → ∀ q, Ok S f V ar q → Ok S f V ar' q :=
+  fun _ _ _ _ _ _ _ _ _ h _ fin q o =>
+    have fr := wordGrow_justifies gtw_derive_decision h
+    Ok.growWords ⟨fr.1.1, fr.2⟩ fin.1 fin.2.1 fin.2.2 o
+
 /-- The `jframe` hypothesis of `okStep_src` and its siblings, unchanged in shape: the accepted
 arena extends the input on the mirror and keeps it well formed. -/
 theorem jframe_forall :

@@ -36,7 +36,8 @@ constant area. -/
 theorem envSide_of_view {X : CutCtx World} (lk : X.LinkOk) (lf : X.LitFacts) {E : WEnv}
     (hE : X.syms.Of E) (vm : ViewMem E)
     (sees : ∀ x w, X.prog.literals x = some w → E.view.stable x = some w)
-    {V : BeamcProofs.SsaSym.Env} (hV : V.literal = X.link.literal) : EnvSide X.linked V E where
+    {V : BeamcProofs.SsaSym.Env} (hV : V.literal = X.link.literal) (hN : V.names = X.names.names) :
+    EnvSide X.linked V E where
   view := vm
   lit n v hs hv := by
     obtain ⟨l, rfl⟩ := lf.index n hs
@@ -47,5 +48,8 @@ theorem envSide_of_view {X : CutCtx World} (lk : X.LinkOk) (lf : X.LitFacts) {E 
     obtain ⟨l, rfl⟩ := lf.index n hs
     obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (show (X.litAddr l.val).isSome = true from hs)
     exact ⟨a, lk.literal hE ha, lf.ptr l a ha⟩
+  cmp := by
+    rw [hN]
+    exact BeamcProofs.RouteB.E2.TermCmp.cmpLaw_of_viewCmp hE.1
 
 end BeamcProofs.CertCheck.CutWalk

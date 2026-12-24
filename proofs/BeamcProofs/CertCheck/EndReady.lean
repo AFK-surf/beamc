@@ -584,7 +584,7 @@ theorem walk_to_last (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
         RowAt f px pc x' b' sb bu fr z' ∧
         Sil Ls f px b z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) b' z'.2.2.2.1.val (z'.1, z'.2.1, z'.2.2.1) ∧
         z'.2.1.next_pair = z.2.1.next_pair ∧ ExitsAt f px sb bu z' xe.1 fo) ∨
-      ∃ t a, fo = .Edge t a ∧ EdgesAt f px b z xe t a := by
+      ∃ t a, fo = .Edge t a ∧ EdgesAt (Ls := Ls) f px b z xe t a := by
   have nb : ∀ e, xe.2.2.2.1 ≠ .Bad e := by rw [hx]; exact nbad
   induction ch using Relation.ReflTransGen.head_induction_on with
   | refl => exact fun z b hg hbk _ _ => (last_not_going last hg hbk).elim
@@ -641,7 +641,7 @@ theorem walk_to_last (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
           Sil Ls f px bu.val z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) b' z'.2.2.2.1.val
             (z'.1, z'.2.1, z'.2.2.1) ∧
           z'.2.1.next_pair = z.2.1.next_pair ∧ ExitsAt f px sb bu' z' xe.1 fo) ∨
-          ∃ t a, fo = .Edge t a ∧ EdgesAt f px bu.val z xe t a := by
+          ∃ t a, fo = .Edge t a ∧ EdgesAt (Ls := Ls) f px bu.val z xe t a := by
       intro t a ho hp hedge
       subst ho
       have hsil : ∀ {q b' k' st'}, certcheck_mach.path_check.bind_params f ps2 t (alloc.vec.Vec.deref a) =
@@ -911,16 +911,16 @@ theorem ok_at_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
   simp only [Prod.mk.injEq] at hl
   obtain ⟨nov, bd, fu⟩ := okS
   obtain ⟨kidsS, wfS, linS⟩ := fu _ (List.prefix_refl _)
-  obtain ⟨-, -, -, lb, E, ρ, φ, hc, -, -, lt, ll, vw, -, -, -, evn, -, hP⟩ := coh
+  obtain ⟨-, -, -, lb, E, ρ, φ, hc, -, -, lt, ll, vw, ci, -, -, evn, -, hP⟩ := coh
   obtain ⟨hE, es, hlv⟩ := side E hP
   have sameA : ∀ ep, certcheck_mach.path_check.alive_at psS ep = certcheck_mach.path_check.alive_at psT ep :=
-    fun ep => BeamcProofs.RouteB.Cut.Word.alive_at_congr hl.2.2.2.2 ep
+    fun ep => BeamcProofs.RouteB.Cut.Word.alive_at_congr hl.2.2.2.2.1 ep
   have sameL : certcheck_mach.path_check.lits_at psS y.2.1.epoch =
       certcheck_mach.path_check.lits_at psT y.2.1.epoch := by
     simp only [certcheck_mach.path_check.lits_at, hl.2.1, hl.2.2.2.1]
   have cur : EpochOk X.linked X.f Es arS psS y.2.1.epoch := by
     refine epochOk_of_coh_val pre (fu _ pre).1 kidsS wfS typed envT hc.pv hE ?_ ?_ lt ?_ lb ?_ ?_ es
-      (fun alv ha u hu => ⟨aliveLt alv (sameA _ ▸ ha) u hu, hlv alv (sameA _ ▸ ha) u hu⟩) hc.fv
+      (fun alv ha u hu => ⟨aliveLt alv (sameA _ ▸ ha) u hu, hlv alv (sameA _ ▸ ha) u hu⟩) hc.fv ci.1
     · intro j t v hj hv
       rw [evn] at hv
       exact link j t v (Nat.lt_of_lt_of_le hj pre.length_le) hv
@@ -932,15 +932,14 @@ theorem ok_at_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
       rw [sameL] at hn
       rw [litsAt_open rfl rk hn] at hp
       exact hp
-    · intro step lit pol hq
-      have hm := lit_ep_mem hq
+    · intro step lit pol hm
       rw [hl.2.2.1] at hm
       exact (rk.1 _ hm).2 rfl
-  refine ⟨kidsS, wfS, linS, fun step0 lit0 pol0 ep hq _ => ?_⟩
+  refine ⟨kidsS, wfS, linS, eps.1, fun step0 lit0 pol0 ep hq _ => ?_⟩
   have hm := lit_ep_mem hq
   rw [hl.2.2.1] at hm
   rcases Nat.lt_or_eq_of_le (rk.1 _ hm).1 with h | h
-  · exact eps step0 lit0 pol0 ep hq h
+  · exact eps.2 step0 lit0 pol0 ep hq h
   · obtain rfl : ep = y.2.1.epoch := UScalar.eq_of_val_eq h
     exact cur
 
@@ -995,7 +994,7 @@ theorem last_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.U
       BeamcProofs.SsaSym.Ext.ProcKeep σs σ1) ∨
     ∃ (t : Std.U32) (a : alloc.vec.Vec Std.U32) (wS : Std.U64) (kk bi : Std.Usize) (gE : Bool),
       fo = .Edge t a ∧ kk.val = k ∧
-      EdgesAt X.f X.cert.paths.val[pi.val] b (arS, psS, wS, kk, none) (arE, psE, wE, fo, bi, gE) t a ∧ ArOK X.linked arE ∧
+      EdgesAt (Ls := X.linked) X.f X.cert.paths.val[pi.val] b (arS, psS, wS, kk, none) (arE, psE, wE, fo, bi, gE) t a ∧ ArOK X.linked arE ∧
       SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b k arS psS σs := by
   obtain ⟨hlog, -, -, hnb⟩ := end_epochs R ht hs hpc hsg hi
   intro hne
@@ -1187,7 +1186,7 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
   · -- the source is in the function: it comes to the `Unreachable`
     have S := stat Es envT hlit hnames
     obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi ar0 w0)
-      (Vw := ViewFacts X.f Zn npin y.1 y.2.1) rfl al (List.prefix_refl _) hlit
+      (Vw := ViewFacts X.f Zn npin y.1 y.2.1) rfl al (List.prefix_refl _) hlit hnames
     obtain ⟨b', sb, bu, z, σ1, tr, hbu, hsb, ⟨hk, nbif, arm, ar', ps', w', hterm, -⟩, -, -, -, at1, -⟩ :=
       end_ready R gcG hA ht (fun _ h => by cases h) (fun _ _ h => by cases h) hs hpc hpx hwalk hsg hi coh fa termL
         side aliveLt sy hnp hmod hpcσ env S link eps reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
