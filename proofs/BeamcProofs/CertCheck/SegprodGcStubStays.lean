@@ -208,13 +208,12 @@ theorem stub_phases (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops
     rw [ej, Nat.zero_add, e1 (by omega)] at e
     exact e
   · obtain ⟨sc', m, hr, hp, hm⟩ := (T2 (by omega)).1 (j - (n1 + 2)) (by omega) (by omega)
-    replace hm : st j = m ∨ ∃ k l, st j = m.goto k ∧ mf.ops.val[k]? = some (.Label l) ∧
-        HopAt p mf frame scE k l := by
+    replace hm : st j = m ∨ ∃ k l, st j = m.goto k ∧ mf.ops.val[k]? = some (.Label l) := by
       have := hm
       rwa [show j - (n1 + 2) + (n1 + 2) = j by omega] at this
     have b0 : (st (0 + (n1 + 2))).pc = b.i.val := by rw [Nat.zero_add]; exact p2 (by omega)
     have hpcm := postRun_pc hla hnone hp hb b0
-    rcases hm with e | ⟨k, x, e, hk, -⟩
+    rcases hm with e | ⟨k, x, e, hk⟩
     · rw [e, hpcm]
       rcases Relation.ReflTransGen.cases_head hr with rfl | ⟨x, hx⟩
       · exact ⟨_, hjmp, .inr (.inr ⟨_, rfl⟩), nofun⟩

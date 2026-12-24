@@ -20,7 +20,8 @@ state inside the stub is covered:
   (`CallAt`); after the call `PostOp` (labels, restores, jumps). So the stub writes memory only by
   saves into this frame and holds no frame op, call, return or division.
 
-So the runs `segSound_gc_stub` asks for exist for every trajectory through the stub.
+So the runs `segSound_gc_stub` asks for exist for every trajectory through the stub (`stub_runs`, in the shape
+of its premises).
 -/
 
 namespace BeamcProofs.CertCheck.SegprodGcStubTrack
@@ -114,8 +115,8 @@ def HopAt (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunct
   mach_verify.segprod.cut_of p l = ok opt_verify.seg.NONE ∧
     ∃ y, Relation.ReflTransGen (ScanStep p mf frame) y scE ∧ y.i.val = k + 1
 
-/-- **The trajectory after the call**, in lock step with the scan, to the `Jmp back`. -/
-theorem post_track (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.val)
+/-- `post_track` with the label a hop is at (`HopAt`). -/
+theorem post_track_hop (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.val)
     {sc scE : mach_verify.segprod.StubScan} (h : Relation.ReflTransGen (ScanStep p mf frame) sc scE)
     (hE : scE.back = opt_verify.seg.NONE) :
     sc.called = true → ∃ n, ∀ (st : Nat → MState) (J : Nat), (st 0).pc = sc.i.val →
@@ -248,6 +249,21 @@ theorem post_track (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.
     | CallRt sym safepoint => obtain ⟨hcl, -⟩ := hso; rw [hc] at hcl; cases hcl
     | GrowStack fr => obtain ⟨hcl, -⟩ := hso; rw [hc] at hcl; cases hcl
     | _ => exact hso.elim
+
+/-- **The trajectory after the call**, in lock step with the scan, to the `Jmp back`. -/
+theorem post_track (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.val)
+    {sc scE : mach_verify.segprod.StubScan} (h : Relation.ReflTransGen (ScanStep p mf frame) sc scE)
+    (hE : scE.back = opt_verify.seg.NONE) :
+    sc.called = true → ∃ n, ∀ (st : Nat → MState) (J : Nat), (st 0).pc = sc.i.val →
+      Local mf.ops.val st J →
+      (∀ j, j ≤ J → j ≤ n → ∃ sc' m, Relation.ReflTransGen (ScanStep p mf frame) sc' scE ∧
+          PostRun p mf frame sc (st 0) sc' m ∧ (st j = m ∨ ∃ k l, st j = m.goto k ∧ mf.ops.val[k]? = some (.Label l))) ∧
+        (n ≤ J → PostRun p mf frame sc (st 0) scE (st n)) := by
+  intro hc
+  obtain ⟨n, H⟩ := post_track_hop hla hnone h hE hc
+  refine ⟨n, fun st J h0 hl => ⟨fun j hj hjn => ?_, (H st J h0 hl).2⟩⟩
+  obtain ⟨sc', m, hr, hp, hm⟩ := (H st J h0 hl).1 j hj hjn
+  exact ⟨sc', m, hr, hp, hm.imp_right fun ⟨k, l, e, hk, _⟩ => ⟨k, l, e, hk⟩⟩
 
 /-! ## The op at each state -/
 
@@ -471,7 +487,7 @@ theorem stub_post_state (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf
   · obtain ⟨sc', m, hr, hp, hm⟩ := h1 j hj hjn
     have hld := scanStep_loads hr
     obtain ⟨inv, hpcm⟩ := post_run hla hnone huniq hreg hp hld inv0 hc hpc
-    rcases hm with e | ⟨k, l, e, hk, -⟩
+    rcases hm with e | ⟨k, l, e, hk⟩
     · have hopj : ∃ op, mf.ops.val[sc'.i.val]? = some op ∧ PostOp p op := by
         rcases Relation.ReflTransGen.cases_head hr with rfl | ⟨x, hx⟩
         · exact ⟨_, hback, .inr (.inr ⟨back, rfl⟩)⟩
@@ -555,6 +571,21 @@ theorem callAt_next {x y : mach_verify.segprod.StubScan} (hs : ScanStep p mf fra
   | Jmp l => obtain ⟨hcl, -⟩ := hso; rw [hx] at hcl; cases hcl
   | _ => exact hso.elim
 
+/-- A scan past its call, split there. -/
+theorem scan_split_call {i0 : Std.Usize} {y : mach_verify.segprod.StubScan}
+    (hy : Relation.ReflTransGen (ScanStep p mf frame) (scan0 i0) y) : y.called = true →
+    ∃ a b, Relation.ReflTransGen (PreScan p mf frame) (scan0 i0) a ∧ ScanStep p mf frame a b ∧
+      a.called = false ∧ b.called = true ∧ Relation.ReflTransGen (ScanStep p mf frame) b y := by
+  induction hy with
+  | refl => intro hc; exact absurd hc (by simp [scan0])
+  | @tail x y hx hxy ih =>
+    intro hc
+    cases hxc : x.called with
+    | true =>
+      obtain ⟨a, b, h1, h2, h3, h4, h5⟩ := ih hxc
+      exact ⟨a, b, h1, h2, h3, h4, h5.tail hxy⟩
+    | false => exact ⟨x, y, scan_pre_of_uncalled hx hxc, hxy, hxc, hc, .refl⟩
+
 /-- **An accepted scan, split**: the ops before the call, the call, the ops after it, and its last
 op `Jmp back`. -/
 theorem scan_split {i0 : Std.Usize} {sc : mach_verify.segprod.StubScan} {back : Std.U32}
@@ -595,21 +626,7 @@ theorem scan_split {i0 : Std.Usize} {sc : mach_verify.segprod.StubScan} {back : 
       exact absurd hback.symm hbn
     | _ => exact hso.elim
   obtain ⟨rfl, hEc⟩ := hj
-  -- the step where `called` turns true
-  have split : ∀ {y}, Relation.ReflTransGen (ScanStep p mf frame) (scan0 i0) y → y.called = true →
-      ∃ a b, Relation.ReflTransGen (PreScan p mf frame) (scan0 i0) a ∧ ScanStep p mf frame a b ∧
-        a.called = false ∧ b.called = true ∧ Relation.ReflTransGen (ScanStep p mf frame) b y := by
-    intro y hy
-    induction hy with
-    | refl => intro hc; exact absurd hc (by simp [scan0])
-    | @tail x y hx hxy ih =>
-      intro hc
-      cases hxc : x.called with
-      | true =>
-        obtain ⟨a, b, h1, h2, h3, h4, h5⟩ := ih hxc
-        exact ⟨a, b, h1, h2, h3, h4, h5.tail hxy⟩
-      | false => exact ⟨x, y, scan_pre_of_uncalled hx hxc, hxy, hxc, hc, .refl⟩
-  obtain ⟨a, b, h1, h2, h3, h4, h5⟩ := split hE hEc
+  obtain ⟨a, b, h1, h2, h3, h4, h5⟩ := scan_split_call hE hEc
   exact ⟨a, b, scE, h1, h2, h3, h4, h5, hEb, hop, .single hs⟩
 
 theorem label_at_of_get {l : Std.U32} {pos0 : Std.Usize}
@@ -646,6 +663,42 @@ theorem StubOp.not_jcc {op : beamc_core.mach.MachOp} (h : StubOp p op) (c l) : o
 /-- The trajectory steps over the runtime call to the op after it. -/
 def Resumes (ops : List beamc_core.mach.MachOp) (st : Nat → MState) (J : Nat) : Prop :=
   ∀ i, i < J → ∀ op, ops[(st i).pc]? = some op → CallOp op → (st (i + 1)).pc = (st i).pc + 1
+
+/-- **The runs `segSound_gc_stub` asks for**, from any trajectory through the stub: `st 0` is at the op the
+scan starts at (`ScanAt`: after the stub's label), each op but the call takes the machine's own step
+(`Local`) and the call resumes at the next op (`Resumes`). The scan splits at its call `a → b`, at step
+`K`; before it the machine runs in lock step with the scan (`PreRun`), after it to the `Jmp back` at step
+`N` (`PostRun`). `K` and `N` are the stub's own. -/
+theorem stub_runs (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.val) {i0 : Std.Usize}
+    {scE : mach_verify.segprod.StubScan}
+    (h : Relation.ReflTransGen (ScanStep p mf frame) (scan0 i0) scE)
+    (hE : scE.back = opt_verify.seg.NONE) (hc : scE.called = true) :
+    ∃ a b K N, K < N ∧ ScanStep p mf frame a b ∧ b.called = true ∧
+      ∀ (st : Nat → MState) (J : Nat), (st 0).pc = i0.val → Local mf.ops.val st J →
+        Resumes mf.ops.val st J → N ≤ J →
+        PreRun p mf frame (scan0 i0) (st 0) a (st K) ∧
+        (∃ op, mf.ops.val[(st K).pc]? = some op ∧ CallAt scE.sp scE.collects op) ∧
+        (st (K + 1)).pc = b.i.val ∧ PostRun p mf frame b (st (K + 1)) scE (st N) := by
+  obtain ⟨a, b, hpre, hab, ha, hb, hrest⟩ := scan_split_call h hc
+  obtain ⟨-, hsp, hcol⟩ := scan_sp_called hrest hb
+  obtain ⟨n1, H1⟩ := pre_track hpre
+  obtain ⟨n2, H2⟩ := post_track hla hnone hrest hE hb
+  obtain ⟨cop, hcop, hcall⟩ := callAt_of_scan hab ha hb
+  have hcC : CallOp cop := by
+    rcases hcall with ⟨sym, rfl, -⟩ | ⟨⟨fr, rfl⟩, -⟩
+    · exact .inl ⟨_, _, rfl⟩
+    · exact .inr ⟨_, rfl⟩
+  refine ⟨a, b, n1, n2 + (n1 + 1), by omega, hab, hb, fun st J h0 hl hres hJ => ?_⟩
+  have p1 := (H1 st J h0 hl).2 (by omega)
+  have hpc : (st n1).pc = a.i.val := preRun_pc p1 h0
+  have hop : mf.ops.val[(st n1).pc]? = some cop := by rw [hpc]; exact hcop
+  have hpb : (st (n1 + 1)).pc = b.i.val := by
+    rw [hres n1 (by omega) cop hop hcC, hpc, callAt_next hab ha hb]
+  have p2 := (H2 (fun i => st (i + (n1 + 1))) (J - (n1 + 1))
+    (by show (st (0 + (n1 + 1))).pc = _; rw [Nat.zero_add]; exact hpb) (hl.shift (n1 + 1))).2 (by omega)
+  have e0 : 0 + (n1 + 1) = n1 + 1 := Nat.zero_add _
+  simp only [e0] at p2
+  exact ⟨p1, ⟨cop, hop, by rw [hsp, hcol]; exact hcall⟩, hpb, p2⟩
 
 /-- **The branch to a cold stub, taken**: from the stub's label, after `N` steps (`N` the stub's own
 length, the same for every trajectory) the machine is at the label the stub jumps back to, and every
@@ -717,13 +770,12 @@ theorem stub_comes_back (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf
       · obtain ⟨op, h3, h4⟩ := preOp_of_scan hx.1 (preRun_called hp rfl) hx.2
         exact ⟨op, h3, .inl ⟨frame, h4⟩⟩
     · obtain ⟨sc', m, hr, hp, hm⟩ := (T2 (by omega)).1 (j - (n1 + 2)) (by omega) (by omega)
-      replace hm : st j = m ∨ ∃ k l, st j = m.goto k ∧ mf.ops.val[k]? = some (.Label l) ∧
-          HopAt p mf frame scE k l := by
+      replace hm : st j = m ∨ ∃ k l, st j = m.goto k ∧ mf.ops.val[k]? = some (.Label l) := by
         have := hm
         rwa [show j - (n1 + 2) + (n1 + 2) = j by omega] at this
       have b0 : (st (0 + (n1 + 2))).pc = b.i.val := by rw [Nat.zero_add]; exact p2 (by omega)
       have hpcm := postRun_pc hla hnone hp hb b0
-      rcases hm with e | ⟨k, x, e, hk, -⟩
+      rcases hm with e | ⟨k, x, e, hk⟩
       · rw [e, hpcm]
         rcases Relation.ReflTransGen.cases_head hr with rfl | ⟨x, hx⟩
         · exact ⟨_, hjmp, .inr (.inr (.inr (.inr ⟨_, rfl⟩)))⟩
