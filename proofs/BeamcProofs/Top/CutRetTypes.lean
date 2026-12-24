@@ -5,15 +5,15 @@ import BeamcProofs.Top.CutProg
 /-!
 # Every function of a certified build returns one `Term` (V5)
 
-`FollowRun.Boot.ret` (WHOLE-STACK: the function booted returns one term) needs no check of its own:
+`FollowRun.Boot.stack`'s `ret` (WHOLE-STACK: the function booted returns one term) needs no check of its own:
 
 * the lift gives every function `ret_types = [Term]` (`lift_function_emission`): `lift_ret_types`;
 * a certified build does not optimize (`optimized_eq_core`), and certified lowering keeps the function's header
   (`certified_rets`): `rets_of_compileSpec`, for every lowered function, exported or not.
 
 `wprog_ret` reads it at the whole program `CutProg.wprog` of an accepted `check_program_cut`, for every function `g`:
-`Boot.ret` is it at `s0.func`, and the premise `rt` of `LeftArm.left_return` and `WholeStep`'s `ret` are it at the
-running function. On the lifted program it gives the named premises `BoxedSigs` and `DynamicTailsBoxed`
+`Boot.stack`'s `ret` is it at `s0.func`, and the premise `rt` of `LeftArm.left_return` and `WholeStep`'s `ret` are it
+at the running function. On the lifted program it gives the named premises `BoxedSigs` and `DynamicTailsBoxed`
 (`TypedCalls.lean`) in every build mode.
 -/
 
