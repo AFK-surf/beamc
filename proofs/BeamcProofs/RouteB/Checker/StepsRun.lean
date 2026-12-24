@@ -103,7 +103,7 @@ theorem raise_run {mabi : MachEv.Abi} (real : mabi = abiReal) (S : ProgStat P ma
     (callers : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L' fr ∧
       CutUnwind.RetSite P fr.func fr.retOp) : RaiseClause.RaiseSite P mabi g s s' := by
   subst real
-  obtain ⟨_, _, _, htbl⟩ := S.tbl
+  obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
   refine ⟨⟨.rt .Raise, ?_, nofun, ?_, ?_, ?_, fun h => absurd h ?_⟩, prop, quiet, callers, ⟨.nil, rfl⟩⟩
   · unfold MachEv.AbiTable.calleeAt
     rw [hop]
@@ -111,10 +111,9 @@ theorem raise_run {mabi : MachEv.Abi} (real : mabi = abiReal) (S : ProgStat P ma
   · rw [htbl]; rfl
   · rw [htbl]; rfl
   · rw [htbl]
-    obtain ⟨-, h0⟩ := MachEv.abiTable_noBuffer_except (W := World) P.arch _ _ _ (.rt .Raise) s.m 0 nofun nofun nofun
-    exact MachEv.AbiRow.not_touchesBuf
-      (fun j => (MachEv.abiTable_noBuffer_except (W := World) P.arch _ _ _ (.rt .Raise) s.m j nofun nofun nofun).1)
-      (by rw [h0]; exact Nat.zero_le _)
+    have nb := fun j => MachEv.abiTable_noBuffer_except (W := World) P.arch thunkOf unpack exportOf (.rt .Raise) s.m j
+      nofun nofun nofun
+    exact MachEv.AbiRow.not_touchesBuf (fun j => (nb j).1) (by rw [(nb 0).2]; exact Nat.zero_le _)
 
 /-- **`StepFacts.homes`** at a position of the traversal where the invariant holds. -/
 theorem homes_run {mabi : MachEv.Abi} (R0 : BeamcProofs.SsaSym.W.Reads) (S : ProgStat P mabi row sigs)
