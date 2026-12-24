@@ -1,7 +1,6 @@
 import BeamcProofs.RouteB.Checker.OkStepSrc
 import BeamcProofs.Opt.Preserve.DceTermUses
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExtSelect
-import BeamcProofs.Opt.Extracted.FactSegments
 
 /-! # Rule 8, the `Switch` edge (P2)
 
@@ -79,16 +78,6 @@ theorem switch_dom {f : BeamcCore.Opt.ssa.SsaFunction} {b : Nat} {blk : BeamcCor
   rw [eus, hsw]
   simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierTerminatorUses] using hu'
 
-/-- The arms of a terminator whose arms enumerate. -/
-theorem armTargets_of_run {term : BeamcCore.Opt.ssa.SsaTerm}
-    (run : ∃ arms, BeamcCore.Opt.opt.ir.term_arms term (alloc.vec.Vec.new _) = ok arms) :
-    BeamcProofs.Opt.Extracted.MergeBlocksPreds.armTargets term =
-      (BeamcProofs.Ssa.termTargets term).map (·.val) := by
-  obtain ⟨arms, h⟩ := run
-  rw [BeamcProofs.Opt.Extracted.MergeBlocksPreds.armTargets_eq h,
-    ← BeamcProofs.Opt.Extracted.FactSegments.arm_targets h, List.map_map]
-  rfl
-
 /-- A lowered select whose selector reads nothing is stuck. -/
 theorem exec_lowerSelect_stuck (runtime : Runtime World) (p : Program) (s : State World)
     (kind : SelectKind) (value : Operand) (cases : List (FullVal × Edge)) (fallback : Edge)
@@ -141,7 +130,6 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     (nov : ar'.overflow = false) (bound : (absArena ar').length + 4 < NONE)
     (uniq : UniqueDefs f) (pterm : BeamcProofs.Opt.Extracted.Sroa.PTermScoped f)
     (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, blk.instrs.val.length))
-    (arms : ∃ arms, BeamcCore.Opt.opt.ir.term_arms blk.term (alloc.vec.Vec.new _) = ok arms)
     (envT : EnvTyped f E) (dsafe : DstSafe f) (struct : BeamcProofs.Ssa.StructOK f)
     (jframe : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
@@ -243,14 +231,12 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     rwa [eb] at this
   rw [hsw] at tok
   obtain ⟨tcases, tdflt⟩ := tok
-  have armsT := armTargets_of_run arms
-  rw [hsw] at armsT
   obtain ⟨e, he, hse, domT, eok, harm⟩ : ∃ e, edge f base entry t targs.val = some e ∧
       (if h : a0.val < lowered.length then (lowered[a0.val]'h).2 else fallback) = e ∧
       (∀ u ∈ targs.val, DefDominates f u (b.val, blk.instrs.val.length)) ∧
       BeamcProofs.Ssa.EdgeOK f t targs.val ∧
       t.val ∈ BeamcProofs.Opt.Extracted.MergeBlocksPreds.armTargets blk.term := by
-    rw [hsw, armsT]
+    rw [hsw, BeamcProofs.Opt.Extracted.MergeBlocksPreds.armTargets]
     rcases hsel with ⟨hlt, rfl, rfl⟩ | ⟨hge, rfl, rfl⟩
     · have hl2 : a0.val < lowered.length := by omega
       obtain ⟨e', he', heq⟩ := Option.map_eq_some_iff.mp (lget a0.val hlt hl2)

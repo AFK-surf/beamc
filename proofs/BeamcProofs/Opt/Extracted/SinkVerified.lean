@@ -25,34 +25,9 @@ theorem sideExit_eq_edgeOf (instr : ssa.SsaInstr) : sideExit instr = BeamcProofs
   cases instr <;> rfl
 
 /-- The block-level arms of a terminator are among its targets. -/
-theorem armTargets_sub {term : ssa.SsaTerm} {target : Nat} (member : target ∈ armTargets term)
-    (lowers : ∀ selector kind cases default args, term ≠ .Switch selector kind cases default args) :
-    ∃ id ∈ BeamcProofs.Ssa.termTargets term, id.val = target := by
-  unfold armTargets at member
-  split at member
-  · rename_i found
-    have run := found.choose_spec
-    generalize found.choose = arms at run member
-    cases term
-    case Switch selector kind cases default args => exact (lowers selector kind cases default args rfl).elim
-    case Jump destination args =>
-      simp only [opt.ir.term_arms] at run
-      rw [BeamcProofs.Ssa.push_ok _ _ _ run] at member
-      simp [alloc.vec.Vec.new] at member
-      exact ⟨destination, by simp [BeamcProofs.Ssa.termTargets], member.symm⟩
-    case Branch condition yes ys no ns =>
-      simp only [opt.ir.term_arms] at run
-      obtain ⟨first, pushed, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
-      rw [BeamcProofs.Ssa.push_ok _ _ _ run, BeamcProofs.Ssa.push_ok _ _ _ pushed] at member
-      simp [alloc.vec.Vec.new] at member
-      rcases member with same | same
-      · exact ⟨yes, by simp [BeamcProofs.Ssa.termTargets], same.symm⟩
-      · exact ⟨no, by simp [BeamcProofs.Ssa.termTargets], same.symm⟩
-    all_goals
-      simp only [opt.ir.term_arms] at run
-      cases Result.ok_injective run
-      simp [alloc.vec.Vec.new] at member
-  · cases member
+theorem armTargets_sub {term : ssa.SsaTerm} {target : Nat} (member : target ∈ armTargets term) :
+    ∃ id ∈ BeamcProofs.Ssa.termTargets term, id.val = target :=
+  List.mem_map.mp member
 
 section Paths
 
@@ -97,11 +72,7 @@ theorem leave_block {row : Nat} {blk : ssa.SsaBlock} (rowAt : f.blocks.val[row]?
     refine ⟨t, Nat.le_of_lt (List.getElem?_eq_some_iff.mp atT).1, [], edge_of_successor code read ?_⟩
     exact (lowered_instruction_cfg_edges lowered).2 d (by rw [← sideExit_eq_edgeOf]; exact exitAt)
   · obtain ⟨actual, read, lowered⟩ := code.terminator_at rowAt
-    have notSwitch : ∀ selector kind cases default args, blk.term ≠ .Switch selector kind cases default args := by
-      intro selector kind cases default args same
-      rw [same] at lowered
-      simp [CoreToFullSsa.term] at lowered
-    obtain ⟨id, idMem, rfl⟩ := armTargets_sub arm notSwitch
+    obtain ⟨id, idMem, rfl⟩ := armTargets_sub arm
     obtain ⟨writes, edge⟩ := lowered_terminator_cfg_edge lowered idMem
     exact ⟨blk.instrs.val.length, le_rfl, writes, edge_of_successor code read edge⟩
 
