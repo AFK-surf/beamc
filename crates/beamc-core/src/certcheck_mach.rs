@@ -7869,29 +7869,35 @@ mod path_check {
         VALID
     }
 
-    /// Is `d` a `FromTgtWord` decision (the only kind `exc_decide` accepts) whose literal was taken
-    /// in the epoch opened by the last consumed barrier, the call's own, and is the first there?
+    /// Is `d` a `FromTgtWord` decision (the only kind `exc_decide` accepts) whose literal is of the
+    /// epoch opened by the last consumed barrier, the call's own, and is the first one taken there?
     fn checks_last_call(ps: &P, d: Decision) -> bool {
         match d {
             Decision::FromTgtWord { step, .. } => match lit_ep_of(ps, step) {
-                Some((_, _, ep)) => ep != NONE && ep == call_epoch(ps) && first_lit_step(ps, ep) == step,
+                Some((lit, pol, ep)) => ep != NONE && ep == call_epoch(ps) && first_lit_is(ps, ep, lit, pol),
                 None => false,
             },
             _ => false,
         }
     }
 
-    /// The step of the first literal taken in epoch `ep` (`NONE`: none).
-    fn first_lit_step(ps: &P, ep: u32) -> u32 {
-        let mut out = NONE;
+    /// Is `(lit, pol)` the first literal taken in epoch `ep`?
+    fn first_lit_is(ps: &P, ep: u32, lit: u32, pol: bool) -> bool {
+        let i = first_lit(ps, ep);
+        if i < ps.lit_at.len() {
+            ps.lit_at[i].1 == lit && ps.lit_at[i].2 == pol
+        } else {
+            false
+        }
+    }
+
+    /// The index in `ps.lit_at` of the first literal taken in epoch `ep` (its length: none).
+    fn first_lit(ps: &P, ep: u32) -> usize {
         let mut i = 0;
-        while i < ps.lit_at.len() && out == NONE {
-            if ps.lit_at[i].3 == ep {
-                out = ps.lit_at[i].0;
-            }
+        while i < ps.lit_at.len() && ps.lit_at[i].3 != ep {
             i += 1;
         }
-        out
+        i
     }
 
     /// The epoch the last consumed barrier opened (`NONE`: no barrier consumed).
