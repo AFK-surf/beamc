@@ -4,7 +4,7 @@ import BeamcProofs.RouteB.Checker.RunOk
 import BeamcProofs.CertCheck.Rebuild
 
 /-!
-# `Side` from what the run invariant carries (B3; WEXPAND-SIDE-AT)
+# `Side` from what the run invariant carries (B3; used by DECIDE-SOUND (c))
 
 `wexpandSideAt_of`: at any arena `T` with a path valuation, `WexpandSideAt … lits alive ep` holds for
 every `alive` and every `lits` whose literals have `LitFlag`, from `EnvSide S V E`, `SrcFreshNone V`

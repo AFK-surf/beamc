@@ -79,6 +79,8 @@ structure PlacedAt {World : Type} (runtime : Runtime World) (core : ssa.SsaProgr
     (entry s t : State World) (op : Nat) (instruction : LiftGuard.SourceInstruction) where
   setting : Setting runtime core real lifted folded
   shape : ProgramShape real.beam
+  /-- The runtime's BIF table (TCB row `R-RT-BIFTABLE`). -/
+  bifs : LiftVisibleExports.OtpBifTableN real.link real.link.names
   clean : CleanEntry entry
   safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry
   reached : Reachable (LiftGuard.sourceStep runtime folded) entry s
@@ -106,13 +108,29 @@ def OpcodeSites (fam : Family) (op : Nat) : Prop :=
     LiftGuard.sourceStep runtime folded s = .next events s' →
     ∃ width, ContinuingSite runtime folded lifted core s t width
 
+/-- **The stronger form of `OpcodeSites`**: every placed instruction with this opcode that is not stuck, whether
+its step continues or ends the run. It gives the continuing steps (`OpcodeRuns.sites`). -/
+def OpcodeRuns (fam : Family) (op : Nat) : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry s t : State World)
+    (instruction : LiftGuard.SourceInstruction),
+    PlacedAt runtime core real lifted folded entry s t op instruction →
+    instrFamily instruction = fam →
+    LiftGuard.sourceStep runtime folded s ≠ .stuck →
+    ∃ width, ContinuingSite runtime folded lifted core s t width
+
+theorem OpcodeRuns.sites {fam : Family} {op : Nat} (runs : OpcodeRuns fam op) : OpcodeSites fam op := by
+  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+  exact runs runtime core real lifted folded entry s t instruction p family (by rw [moves]; intro h; cases h)
+
 /-- **The obligation of the later pieces of a `bs_match` (182)**: they run between two placements
 (`MatchPiecePlacement`). -/
 def PieceSites : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry s t s' : State World)
     (events : Trace) (instruction : LiftGuard.SourceInstruction),
-    Setting runtime core real lifted folded → ProgramShape real.beam → CleanEntry entry →
+    Setting runtime core real lifted folded → ProgramShape real.beam →
+    LiftVisibleExports.OtpBifTableN real.link real.link.names → CleanEntry entry →
     SafeFrom (LiftGuard.sourceStep runtime folded) entry →
     Reachable (LiftGuard.sourceStep runtime folded) entry s →
     folded.fetch s.frame.point = some instruction →
@@ -184,7 +202,7 @@ end PlacedAt
 /-- The opcodes that lower to a reference instruction of the family `arith`. -/
 def arithReferenceOpcodes : List Nat :=
   [11, 17, 39, 40, 41, 42, 43, 44, 45, 46, 47, 49, 50, 51, 53, 55, 64, 66, 67, 77, 96, 97, 98, 99, 100, 101, 102,
-    114, 115, 125, 129, 133, 159, 162, 163, 164, 170, 182, 186, 187, 190]
+    114, 115, 125, 129, 133, 159, 162, 163, 164, 182, 186, 187, 190]
 
 /-- The opcodes that lower to an instruction of the family `arith`: the reference ones, the decoded type
 guards and the decoded data instructions. -/
@@ -313,7 +331,8 @@ theorem binary_lowered {ctx : Frontend.Context} {pc : Nat} {ins : beam.BeamInstr
 theorem placed_or_piece {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     {entry s t : State World} {instruction : LiftGuard.SourceInstruction}
-    (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam) (clean : CleanEntry entry)
+    (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
+    (bifs : LiftVisibleExports.OtpBifTableN real.link real.link.names) (clean : CleanEntry entry)
     (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
     (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
     (agree : StatesAgree core lifted s t) (fetched : folded.fetch s.frame.point = some instruction)
@@ -332,17 +351,17 @@ theorem placed_or_piece {World : Type} {runtime : Runtime World} {core : ssa.Ssa
       placementInsideAll runtime core real lifted folded s t _ setting site fetched
         (by rcases family with h | h <;> rw [h] <;> decide)
     obtain rfl := image_same image family
-    exact .inl ⟨_, ⟨⟨setting, shape, clean, safe, reached, agree, uncaught, site, stop, stopAt, within, ins, found,
-      rfl, rest, lowered, fetched⟩⟩⟩
+    exact .inl ⟨_, ⟨⟨setting, shape, bifs, clean, safe, reached, agree, uncaught, site, stop, stopAt, within, ins,
+      found, rfl, rest, lowered, fetched⟩⟩⟩
   · have jumpFamily := pendingBlockLabel_family pendingDecodes setting label fetched
     rcases family with h | h <;> rw [h] at jumpFamily <;> cases jumpFamily
   · exact .inr ⟨isPiece.binary, piece⟩
 
 /-- **`FamilySites .arith` from its opcodes.** -/
 theorem arith_of_opcodes (each : ∀ op ∈ arithOpcodes, OpcodeSites .arith op) : FamilySites .arith := by
-  intro World runtime core _ real lifted folded entry linkedEntry setting shape clean safe _ s t s' events
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean safe _ s t s' events
     instruction reached _ fetched family agree moves
-  rcases placed_or_piece setting shape clean safe reached agree fetched (.inl family) with
+  rcases placed_or_piece setting shape bifs clean safe reached agree fetched (.inl family) with
     ⟨op, ⟨placed⟩⟩ | ⟨isBinary, -⟩
   · have inside := arith_opcode placed.lowered family
     rw [placed.opcode] at inside
@@ -353,14 +372,14 @@ theorem arith_of_opcodes (each : ∀ op ∈ arithOpcodes, OpcodeSites .arith op)
 /-- **`FamilySites .binary` from its opcodes and the pieces of `bs_match`.** -/
 theorem binary_of_opcodes (each : ∀ op ∈ binaryOpcodes, OpcodeSites .binary op) (pieces : PieceSites) :
     FamilySites .binary := by
-  intro World runtime core _ real lifted folded entry linkedEntry setting shape clean safe _ s t s' events
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean safe _ s t s' events
     instruction reached _ fetched family agree moves
-  rcases placed_or_piece setting shape clean safe reached agree fetched (.inr family) with
+  rcases placed_or_piece setting shape bifs clean safe reached agree fetched (.inr family) with
     ⟨op, ⟨placed⟩⟩ | ⟨-, ⟨piece⟩⟩
   · obtain ⟨_, _, _, _, _, inside⟩ := binary_lowered placed.lowered family
     rw [placed.opcode] at inside
     exact each op inside runtime core real lifted folded entry s t s' events instruction placed family moves
-  · exact pieces runtime core real lifted folded entry s t s' events instruction setting shape clean safe reached
-      fetched family agree piece moves
+  · exact pieces runtime core real lifted folded entry s t s' events instruction setting shape bifs clean safe
+      reached fetched family agree piece moves
 
 end BeamcProofs.Top.LiftOpcodeSites

@@ -45,7 +45,7 @@ structure CheckAt (s : MachEv.State W) (p : Nat) (t l : Std.U8) (off : Std.I32) 
 
 /-- **What every heap check of the state's function has established.** -/
 def CheckInv (prog : Prog) (s : MachEv.State W) : Prop :=
-  ∀ {p t l off offL lab}, Check prog s.func p t l off offL lab → CheckAt s p t l off
+  ∀ ⦃p t l off offL lab⦄, Check prog s.func p t l off offL lab → CheckAt s p t l off
 
 section
 variable {prog : Prog} {tbl : AbiTable W} {dep : Nat → Nat → Bool} {runtime : Runtime W}
@@ -245,7 +245,9 @@ theorem checkInv_run (st : RunStatic prog tbl dep) {τ : Nat → MachEv.State W}
   | 0, _, _, _ => check_zero pc0
   | n + 1, steps, fr, run => by
     obtain ⟨tr, h⟩ := steps n (Nat.lt_succ_self n)
-    have rn : (τ n).outcome = .running := by cases h <;> assumption
+    have rn : (τ n).outcome = .running := by
+      generalize τ (n + 1) = s' at h
+      cases h <;> assumption
     exact (checkInv_run st pc0 n (fun m hm => steps m (by omega)) (fun m hm => fr m (by omega)) rn).step st
       (fr n (Nat.lt_succ_self n)) h run
 

@@ -150,7 +150,7 @@ theorem runsOwe_of {cert : MachRel.Cert} {dep : Nat → Nat → Bool} {fl : Nat 
   start := startReads_prog S vals
   steps := steps
   writes := fun τ n hn run so H os bs xs =>
-    writes_owed real b S G cs x86 frame (by subst real; exact stubStore_of S x86) τ n hn run so H os bs xs
+    writes_owed real b S G cs x86 frame (by subst real; exact stubStore_of S x86) K τ n hn run so H os bs xs
   moves := fun τ n hn so H here nr => moves_owed b S G x86 real cs.run (stubMoves_of S regs) τ n hn so H here nr
   xret := by
     obtain ⟨_, _, _, _, init, -⟩ := b.boot

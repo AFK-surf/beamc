@@ -211,7 +211,6 @@ theorem runStatic : RunStatic prog (tbl (W := W)) dep where
     · cases hc
   noPoll := RunGuard.noPoll_abiTable fun g k n h => by opc h
   tail g k r h := by opc h
-  params g := by simp [prog]
 
 theorem stepStatic : StepStatic prog (tbl (W := W)) where
   label g ops k l hf h := by

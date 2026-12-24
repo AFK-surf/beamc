@@ -482,7 +482,7 @@ theorem prem_of {X : CutCtx World} {σt' : MachEv.State World} {rm : U32} {ar : 
     Prem X σt' rm ar st ro ke ps' y R en (zonesAfter X σt' sep osep) := by
   intro saved ar1 st1 ar3 st3 out _ hrm i6 st4 hg
   obtain ⟨_, carry, v, ep, er, T, G, Z, -, -, -, -, ch, -, -, -, -, -, -, -, -, -, -, -, fin⟩ := out
-  have name : st1.heap_reg = y.2.1.heap_reg := ch.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  have hrg : st1.heap_reg = y.2.1.heap_reg := BeamcProofs.CertCheck.ApplyGcMem.Step.heapReg ch.1
   rcases fin with ⟨ea, es⟩ | ⟨-, -, i6', st4', hg', hold, e⟩
   · subst ea es
     intro E ρ φ hc
@@ -493,7 +493,7 @@ theorem prem_of {X : CutCtx World} {σt' : MachEv.State World} {rm : U32} {ar : 
     obtain ⟨rfl, -, rfl⟩ := h
     rw [e]
     have hr : (Reads.ofState σt'.m).reg st1.heap_reg.val = σt'.m.regs Arch.x86.heapReg := by
-      rw [name, hname]
+      rw [hrg, hname]
       rfl
     exact BeamcProofs.CertCheck.GcOpening.heapPrem_zonesOf hold _ hr (Nat.le_refl _) (room hrm)
 
@@ -665,7 +665,7 @@ theorem gcTgt_stub (R0 : Reads) (real : mabi = abiReal) {dep : Nat → Nat → B
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have hname : y.2.1.heap_reg.val = Arch.x86.heapReg := by
     rw [(BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 CutStepGlue.gcGrows hT (.inl hy)
-      (EmptyWire.facts_at hr.2.1 hr.2.2.1 hr.2.2.2.1 hT hy).1).2.2, G.hreg, x86]
+      (EmptyWire.facts_at hr.2.1 hr.2.2.1 (Nat.lt_of_succ_lt hr.2.2.2.1) hT hy).1).2.2, G.hreg, x86]
   have prem : ∀ sep osep, Prem (P.X g) (R.T.st k'.1) rm ar st ro ke ps' y (Reads.ofState (R.T.st k.1).m)
       (sp != ssa_sym.sym.NONE) (zonesAfter (P.X g) (R.T.st k'.1) sep osep) :=
     prem_of hname (room_stub S r x86 hg G H frame real cs hs sT ho B A hin fk' here chk low)
@@ -749,9 +749,14 @@ theorem chk_of (r : RunStat R) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → 
     ∀ m, m < n → RunRoom.CheckInv P.prog (R.T.st m) := by
   intro m hm
   have step : ∀ j, j < n → ∃ tr, MachEvStep Arch.x86 abiReal P.prog P.tbl P.runtime (R.T.st j) tr (R.T.st (j + 1)) :=
-    fun j hj => ⟨_, x86 ▸ R.T.step j (hin.le (by omega))⟩
+    fun j hj => by
+      have h : MachEvStep P.arch abiReal P.prog P.tbl P.runtime (R.T.st j) (R.T.ev j) (R.T.st (j + 1)) :=
+        R.T.step j (hin.le (by omega))
+      rw [x86] at h
+      exact ⟨_, h⟩
   refine RunRoom.checkInv_run cs.run r.pc m (fun j hj => step j (by omega)) (fun j hj => fr j (by omega)) ?_
   obtain ⟨tr, h⟩ := step m hm
+  generalize R.T.st (m + 1) = s' at h
   cases h <;> assumption
 
 /-- **Up to a position inside a taken stub the pending callers are kept**: each step stays (`StubStays`). -/

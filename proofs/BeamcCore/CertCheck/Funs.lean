@@ -19600,16 +19600,17 @@ def certcheck_derive.has_val
 /-- [beamc_core::certcheck_derive::conclude]:
     Source: 'crates/beamc-core/src/certcheck_derive.rs' -/
 def certcheck_derive.conclude
-  (st : certcheck_derive.St) (cond : Std.U32) (b : Bool) :
+  (g : certcheck_derive.Gamma) (st : certcheck_derive.St) (cond : Std.U32)
+  (b : Bool) :
   Result certcheck_derive.St
   := do
-  let s := alloc.vec.Vec.deref st.vals
+  let s := alloc.vec.Vec.deref g.vals
   let b1 ← certcheck_derive.has_val s cond (¬ b)
-  let b2 ← if b1
-             then ok true
-             else ok st.bottom
-  let v ← alloc.vec.Vec.push st.vals (cond, b)
-  ok { st with vals := v, bottom := b2 }
+  let st1 ← if b1
+              then ok { st with bottom := true }
+              else ok st
+  let v ← alloc.vec.Vec.push st1.vals (cond, b)
+  ok { st1 with vals := v }
 
 /-- [beamc_core::certcheck_derive::listed]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_derive.rs' -/
@@ -21967,50 +21968,54 @@ def certcheck_derive.row_cmp
                 let exact_cmp ← if c <= 1#u16
                                   then ok true
                                   else ok false
-                let ok1 ←
+                let (g1, ok1) ←
                   if s.row = certcheck_derive.AX_WEQ
                   then
-                    if c <= 3#u16
-                    then
-                      if equal
-                      then certcheck_derive.words_eq ar2 st wa wb
+                    do
+                    let b1 ←
+                      if c <= 3#u16
+                      then
+                        if equal
+                        then certcheck_derive.words_eq ar2 st wa wb
+                        else ok false
                       else ok false
-                    else ok false
+                    ok (g, b1)
                   else
                     if s.row = certcheck_derive.AX_IMM_NE
                     then
-                      if exact_cmp
-                      then
-                        if equal
-                        then ok false
-                        else
-                          do
-                          let b1 ← certcheck_derive.words_ne ar2 st wa wb
-                          if b1
-                          then
-                            let b2 ← certcheck_derive.mask_is da 3#u64 3#u64
+                      do
+                      let b1 ←
+                        if exact_cmp
+                        then
+                          if equal
+                          then ok false
+                          else
+                            do
+                            let b2 ← certcheck_derive.words_ne ar2 st wa wb
                             if b2
-                            then ok true
-                            else certcheck_derive.mask_is db 3#u64 3#u64
-                          else ok false
-                      else ok false
+                            then
+                              let b3 ←
+                                certcheck_derive.mask_is da 3#u64 3#u64
+                              if b3
+                              then ok true
+                              else certcheck_derive.mask_is db 3#u64 3#u64
+                            else ok false
+                        else ok false
+                      ok (g, b1)
                     else
                       if s.row = certcheck_derive.AX_TERMCMP
                       then
                         do
-                        let tb ←
-                          if s.b = ssa_sym.sym.NONE
-                          then certcheck_derive.find_term_cmp ar2 g wa wb
-                          else ok s.b
-                        let shape ←
+                        let tb ← certcheck_derive.find_term_cmp ar2 g wa wb
+                        let (g2, shape) ←
                           if tb = ssa_sym.sym.NONE
-                          then ok false
+                          then ok (g, false)
                           else
                             do
                             let n1 ← certcheck_derive.node_in ar2 tb
                             let o ← certcheck_word.term_cmp_of n1
                             match o with
-                            | none => ok false
+                            | none => ok (g, false)
                             | some t =>
                               let (xe, a, b1, ye, _) := t
                               let xe_want ←
@@ -22023,15 +22028,17 @@ def certcheck_derive.row_cmp
                                 then
                                   if b1 = wb
                                   then
-                                    if g.floor <= ye
-                                    then
-                                      if ye <= g.epoch
-                                      then ok true
+                                    let b2 ←
+                                      if g.floor <= ye
+                                      then
+                                        if ye <= g.epoch
+                                        then ok true
+                                        else ok false
                                       else ok false
-                                    else ok false
-                                  else ok false
-                                else ok false
-                              else ok false
+                                    ok (g, b2)
+                                  else ok (g, false)
+                                else ok (g, false)
+                              else ok (g, false)
                         let dt ←
                           if shape
                           then certcheck_derive.dom_of ar2 st tb
@@ -22052,30 +22059,12 @@ def certcheck_derive.row_cmp
                           if shape
                           then certcheck_derive.word_ne st tb dt 0#u64
                           else ok false
-                        if shape
-                        then
-                          if c = 4#u16
+                        let b1 ←
+                          if shape
                           then
-                            let ok4 ←
-                              if dt.shi < 0#i64
-                              then ok true
-                              else ok false
-                            let ok5 ←
-                              if dt.slo >= 0#i64
-                              then ok true
-                              else ok false
-                            let want_lt ←
-                              if c = 4#u16
-                              then ok holds
-                              else if holds
-                                   then ok false
-                                   else ok true
-                            if want_lt
-                            then ok ok4
-                            else ok ok5
-                          else
-                            if c = 5#u16
+                            if c = 4#u16
                             then
+                              do
                               let ok4 ←
                                 if dt.shi < 0#i64
                                 then ok true
@@ -22093,14 +22082,36 @@ def certcheck_derive.row_cmp
                               if want_lt
                               then ok ok4
                               else ok ok5
-                            else if equal
-                                 then ok ok2
-                                 else ok ok3
-                        else ok false
-                      else ok false
+                            else
+                              if c = 5#u16
+                              then
+                                do
+                                let ok4 ←
+                                  if dt.shi < 0#i64
+                                  then ok true
+                                  else ok false
+                                let ok5 ←
+                                  if dt.slo >= 0#i64
+                                  then ok true
+                                  else ok false
+                                let want_lt ←
+                                  if c = 4#u16
+                                  then ok holds
+                                  else if holds
+                                       then ok false
+                                       else ok true
+                                if want_lt
+                                then ok ok4
+                                else ok ok5
+                              else if equal
+                                   then ok ok2
+                                   else ok ok3
+                          else ok false
+                        ok (g2, b1)
+                      else ok (g, false)
                 if ok1
                 then
-                  let st1 ← certcheck_derive.conclude st s.a holds
+                  let st1 ← certcheck_derive.conclude g1 st s.a holds
                   ok (ar2, st1, work3)
                 else ok (ar2, { st with bad := true }, work3)
               else ok (ar2, { st with bad := true }, work2)
@@ -22450,7 +22461,7 @@ def certcheck_derive.row_hdr
                            else ok false
                 if ok3
                 then
-                  let st1 ← certcheck_derive.conclude st s.a (s.k != 0#u64)
+                  let st1 ← certcheck_derive.conclude g st s.a (s.k != 0#u64)
                   ok (ar1, st1, work1)
                 else ok (ar1, { st with bad := true }, work1)
         | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok (ar1, { st with bad := true }, work1)
@@ -22515,7 +22526,7 @@ def certcheck_derive.row_hdr
                   else certcheck_derive.word_ne st hb dh hdr
                 if ok1
                 then
-                  let st1 ← certcheck_derive.conclude st s.a (s.k != 0#u64)
+                  let st1 ← certcheck_derive.conclude g st s.a (s.k != 0#u64)
                   ok (ar1, st1, work1)
                 else ok (ar1, { st with bad := true }, work1)
               else ok (ar1, { st with bad := true }, work1)
@@ -22993,7 +23004,7 @@ def certcheck_derive.row_type_inv
   (st : certcheck_derive.St) (s : BeamcCore.Opt.certcheck_derive.Step) (work : Std.U64) :
   Result (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_derive.St × Std.U64)
   := do
-  let s1 := alloc.vec.Vec.deref st.vals
+  let s1 := alloc.vec.Vec.deref g.vals
   let b ← certcheck_derive.has_val s1 s.a true
   if b
   then
@@ -23386,7 +23397,7 @@ def certcheck_derive.row_type
                   else ok not_bits1
               if ok2
               then
-                let st1 ← certcheck_derive.conclude st s.a (s.k != 0#u64)
+                let st1 ← certcheck_derive.conclude g st s.a (s.k != 0#u64)
                 ok (ar1, st1, work1)
               else ok (ar1, { st with bad := true }, work1)
             else
@@ -23532,7 +23543,7 @@ def certcheck_derive.row_type
                     else ok not_bits1
                 if ok2
                 then
-                  let st1 ← certcheck_derive.conclude st s.a (s.k != 0#u64)
+                  let st1 ← certcheck_derive.conclude g st s.a (s.k != 0#u64)
                   ok (ar1, st1, work1)
                 else ok (ar1, { st with bad := true }, work1)
               else
@@ -23570,7 +23581,8 @@ def certcheck_derive.row_type
                       else ok false
                   if ok3
                   then
-                    let st1 ← certcheck_derive.conclude st s.a (s.k != 0#u64)
+                    let st1 ←
+                      certcheck_derive.conclude g st s.a (s.k != 0#u64)
                     ok (ar1, st1, work1)
                   else ok (ar1, { st with bad := true }, work1)
     else ok (ar, { st with bad := true }, work)
@@ -24254,7 +24266,7 @@ def certcheck_derive.row_saturate_loop2.body
     (Std.U32 × Std.U64)) × (alloc.vec.Vec (Std.U8 × Std.U32 × Std.U32)) ×
     (alloc.vec.Vec (Std.U32 × Bool)) × Bool × Bool × Std.U64))
   := do
-  let i3 := alloc.vec.Vec.len v6
+  let i3 := alloc.vec.Vec.len v
   if v7 < i3
   then
     if was
@@ -24265,7 +24277,7 @@ def certcheck_derive.row_saturate_loop2.body
       else
         let (c, b1) ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32
-            × Bool)) v6 v7
+            × Bool)) v v7
         let (ar1, v8, v9, v10, v11, b2, b3, work1) ←
           if b1
           then
@@ -24680,26 +24692,20 @@ def certcheck_derive.row_saturate_loop3.body
   (v2 : alloc.vec.Vec Std.U32) (i2 : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
   (st : certcheck_derive.St) (work : Std.U64) (v3 : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_derive.St × Std.U64 ×
-    Std.Usize) (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec (Std.U32 ×
-    certcheck_derive.Dom)) × (alloc.vec.Vec (Std.U32 × Std.U64)) ×
-    (alloc.vec.Vec (Std.U8 × Std.U32 × Std.U32)) × (alloc.vec.Vec (Std.U32
-    × Bool)) × Bool × Bool × Std.U64))
+    Std.Usize) (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_derive.St × Std.U64))
   := do
-  let i3 := alloc.vec.Vec.len st.vals
+  let i3 := alloc.vec.Vec.len v
   if v3 < i3
   then
     if st.bad
-    then
-      ok (done (ar, st.doms, st.ex, st.rel, st.vals, st.bottom, st.bad, work))
+    then ok (done (ar, st, work))
     else
       if st.bottom
-      then
-        ok (done (ar, st.doms, st.ex, st.rel, st.vals, st.bottom, st.bad,
-          work))
+      then ok (done (ar, st, work))
       else
         let (c, b) ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32
-            × Bool)) st.vals v3
+            × Bool)) v v3
         let (ar1, v4, v5, v6, v7, b1, b2, work1) ←
           if b
           then
@@ -24785,7 +24791,7 @@ def certcheck_derive.row_saturate_loop3.body
             bottom := b1,
             bad := b2
           }, work1, v8))
-  else ok (done (ar, st.doms, st.ex, st.rel, st.vals, st.bottom, st.bad, work))
+  else ok (done (ar, st, work))
 
 /-- [beamc_core::certcheck_derive::row_saturate]: loop 4:
     Source: 'crates/beamc-core/src/certcheck_derive.rs' -/
@@ -24795,10 +24801,7 @@ def certcheck_derive.row_saturate_loop3
   (l : certcheck_word.Lits) (v : alloc.vec.Vec (Std.U32 × Bool))
   (v1 : alloc.vec.Vec Std.U32) (v2 : alloc.vec.Vec Std.U32) (i2 : Std.U32)
   (st : certcheck_derive.St) (work : Std.U64) (v3 : Std.Usize) :
-  Result (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec (Std.U32 ×
-    certcheck_derive.Dom)) × (alloc.vec.Vec (Std.U32 × Std.U64)) ×
-    (alloc.vec.Vec (Std.U8 × Std.U32 × Std.U32)) × (alloc.vec.Vec (Std.U32
-    × Bool)) × Bool × Bool × Std.U64)
+  Result (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_derive.St × Std.U64)
   := do
   loop
     (fun (ar1, st1, work1, v4) => certcheck_derive.row_saturate_loop3.body i i1
@@ -24884,12 +24887,8 @@ def certcheck_derive.row_saturate
         work3)
     else ok (ar1, { st1 with bad := true }, work2)
   else
-    let (ar2, v, v1, v2, v3, b, b1, work3) ←
-      certcheck_derive.row_saturate_loop3 ar1 g.epoch g.floor g.lits
-        g.vals g.unborn g.alive g.goal st1 work2 0#usize
-    ok (ar2,
-      { doms := v, ex := v1, rel := v2, vals := v3, bottom := b, bad := b1 },
-      work3)
+    certcheck_derive.row_saturate_loop3 ar1 g.epoch g.floor g.lits g.vals
+      g.unborn g.alive g.goal st1 work2 0#usize
 
 /-- [beamc_core::certcheck_derive::const_cond]:
     Source: 'crates/beamc-core/src/certcheck_derive.rs' -/
@@ -66739,8 +66738,8 @@ def mach_verify.linear.table.admitted_row
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.ADMITTED
-  : Array BeamcCore.MachVerify.mach_verify.linear.table.Admitted 12#usize :=
-  Array.make 12#usize [
+  : Array BeamcCore.MachVerify.mach_verify.linear.table.Admitted 16#usize :=
+  Array.make 16#usize [
     ({
        module := (toStr "erlang"),
        function := (toStr "get_module_info"),
@@ -66860,6 +66859,46 @@ def mach_verify.linear.table.ADMITTED
        suspends := false,
        may_exit := true,
        fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "maps"),
+       function := (toStr "remove"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "insert"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "member"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "persistent_term"),
+       function := (toStr "put"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
      } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted)
     ]
 
@@ -66876,7 +66915,7 @@ def mach_verify.linear.table.admitted_at
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 12#usize
+def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 16#usize
 
 /-- [beamc_core::mach_verify::linear::table::f0_builtin]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
@@ -66994,6 +67033,26 @@ def mach_verify.segprod.own_frame_exit
   | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
   | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
   | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+
+/-- [beamc_core::mach_verify::segprod::setcc_cond_ok]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.setcc_cond_ok (c : beamc_core.mach.Cond) : Result Bool := do
+  match c with
+  | beamc_core.mach.Cond.Eq => ok true
+  | beamc_core.mach.Cond.Ne => ok true
+  | beamc_core.mach.Cond.Lt => ok true
+  | beamc_core.mach.Cond.Le => ok true
+  | beamc_core.mach.Cond.Gt => ok true
+  | beamc_core.mach.Cond.Ge => ok true
+  | beamc_core.mach.Cond.Ult => ok true
+  | beamc_core.mach.Cond.Ule => ok true
+  | beamc_core.mach.Cond.Ugt => ok true
+  | beamc_core.mach.Cond.Uge => ok true
+  | beamc_core.mach.Cond.Ovf => ok true
+  | beamc_core.mach.Cond.NoOvf => ok true
+  | beamc_core.mach.Cond.MulOvf => ok false
+  | beamc_core.mach.Cond.Unord => ok false
+  | beamc_core.mach.Cond.Ord => ok false
 
 /-- [beamc_core::mach_verify::segprod::tail_mfa_at]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -68142,24 +68201,30 @@ def mach_verify.segprod.one_op
         opt_verify.seg.StepKind.Float v), p, ar3, sp, on_path, first, prev,
         sub)
   | beamc_core.mach.MachOp.SetCC cond dst =>
-    let n ← certcheck_mach.in_flags
-    let (f, ar1) ← ssa_sym.sym.Arena.intern ar n
-    let i ← ssa_sym.sym.cond_code cond
-    let (c, ar2) ←
-      ssa_sym.sym.Arena.intern ar1 (BeamcCore.Opt.ssa_sym.sym.Node.SetCC i f f)
-    let r ← mach_verify.segprod.reg_write p dst c
-    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-    match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
-      let v ← mach_verify.segprod.one val
-      ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
-        opt_verify.seg.StepKind.Float v), p, ar2, sp, on_path, first, prev,
-        sub)
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      let r1 ←
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
-      ok (r1, p, ar2, sp, on_path, first, prev, sub)
+    let b ← mach_verify.segprod.setcc_cond_ok cond
+    if b
+    then
+      let n ← certcheck_mach.in_flags
+      let (f, ar1) ← ssa_sym.sym.Arena.intern ar n
+      let i ← ssa_sym.sym.cond_code cond
+      let (c, ar2) ←
+        ssa_sym.sym.Arena.intern ar1 (BeamcCore.Opt.ssa_sym.sym.Node.SetCC i f f)
+      let r ← mach_verify.segprod.reg_write p dst c
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let v ← mach_verify.segprod.one val
+        ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+          opt_verify.seg.StepKind.Float v), p, ar2, sp, on_path, first, prev,
+          sub)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r1 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
+        ok (r1, p, ar2, sp, on_path, first, prev, sub)
+    else
+      ok (core.result.Result.Err mach_verify.segprod.ERR_OP, p, ar, sp,
+        on_path, first, prev, sub)
   | beamc_core.mach.MachOp.Jmp label =>
     let «at» ← mach_verify.segprod.label_at p label
     if «at» = mach_verify.segprod.NOPOS

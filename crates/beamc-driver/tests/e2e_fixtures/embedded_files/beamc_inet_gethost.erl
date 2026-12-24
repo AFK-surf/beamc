@@ -1,6 +1,6 @@
 %% Talks to the name resolver program of the executable's own release tree
 %% (/__beamrt__/bin/inet_gethost, which the runtime serves itself) in the protocol of OTP's
-%% inet_gethost_native. Compiled with OTP 29.1.3 `erlc +deterministic`.
+%% inet_gethost_native. Compiled with OTP 29.1.2 `erlc +deterministic`.
 -module(beamc_inet_gethost).
 -export([main/0]).
 
@@ -17,10 +17,12 @@ main() ->
     true = port_command(Port, [<<2:32, 1, 2>>, "::1", 0]),
     <<16, 1:32, 0:120, 1, _/binary>> = reply(Port, 2),
 
-    %% By address: the address back with a name, or an error where it has none.
+    %% By address: the address back with its names (how many depends on the host: macOS
+    %% adds "1.0.0.127.in-addr.arpa" to "localhost"), or an error where it has none.
     true = port_command(Port, <<3:32, 2, 1, 127, 0, 0, 1>>),
     case reply(Port, 3) of
-        <<4, 1:32, 127, 0, 0, 1, 1:32, Name/binary>> -> true = byte_size(Name) > 1;
+        <<4, 1:32, 127, 0, 0, 1, Count:32, Names/binary>> when Count >= 1 ->
+            Count = length([End || <<End>> <= Names, End =:= 0]);
         <<0, _/binary>> -> ok
     end,
 

@@ -21,7 +21,7 @@ on the run: two accepted runs with the same choices are at the same step of the 
 at a macro step (`macro_of_event`): the first step of a call the walk splits (`LeadCall`) is a `Float`.
 
 Named premises: the static facts per function (`MoveStat`, `StubStat`, `BifStat`, `SegStat`), `RunHere` along the run
-(`StoreRun.hereAll`), `StubStays` (T6, G7), `low` (E2-ROOM, V5) and `HopRun` at a silent step.
+(`StoreRun.hereAll`), `StubStays` (T6, G7), `low` (E2-ROOM, V5) and `HopRun` (`HopLimit.hopRun_of`).
 -/
 
 namespace BeamcProofs.RouteB.Checker.StayRunsOf
@@ -174,13 +174,6 @@ def Collects (X : CutCtx World) (c : Nat) (π' : Nat → Nat) (i : Nat) : Prop :
     (psT : certcheck_mach.path_check.P) (lits : certcheck_word.Lits) (a : SymStep) (sp : U32)
     (ro ke : alloc.vec.Vec opt_verify.seg.Loc) (rm : U32), TgtAt X pi ci ar0 w0 i y psT lits ∧ y.2.2.2.2 = true ∧
       X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a ∧ a.kind = .Gc sp ro ke rm
-
-/-- An accepted run of the step takes it silently. -/
-def Silent (X : CutCtx World) (c : Nat) (π' : Nat → Nat) (i : Nat) : Prop :=
-  ∃ pi ci ar0 w0 tr, RunAt X c π' i pi ci ar0 w0 tr ∧ ∃ (hpc : pi.val < X.cert.cut.paths.val.length)
-    (hs : ci.val < X.segs.val.length) (y : WState) (psT : certcheck_mach.path_check.P) (lits : certcheck_word.Lits)
-    (y' : WState), TgtAt X pi ci ar0 w0 i y psT lits ∧
-      Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' ∧ y'.2.2.2.2 = true
 
 variable {P : WProg World}
 
@@ -423,7 +416,7 @@ variable (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.
   (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
     (R.T.st k.1)) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hk : P.kind g p i = .plain)
   (hl : i + 1 < p.shape.len) (arm : OnArm (P.X g) eC pin c π i p (R.T.st k.1))
-  (here : k.2 = R.E k.1 → ∀ m, m ≤ k'.1 → RunHere P dep (R.T.st m)) (stays : StubStays R k.1)
+  (here : ∀ m, m ≤ k'.1 → (R.T.st m).outcome = .running → RunHere P dep (R.T.st m)) (stays : StubStays R k.1)
   (low : (RunRoom.hlim (R.T.st k.1)).toNat + 2 ^ 31 ≤ 2 ^ 64) {ks : List (Kont World)} {σa : State World}
   (stack : StackR P abiReal R row ks σa (R.T.st k.1))
 
@@ -496,11 +489,17 @@ theorem event_run {eC' : Nat → BitVec 64}
         rcases hk0 with ⟨_, _, _, _, h'⟩ | ⟨_, _, _, h'⟩ <;> cases h.symm.trans h'
     have next := PlainLand.next_run S r hg trav hop ep hI hp hx hk hl he
     obtain ⟨hlt, hin, -, -⟩ := macro_at r hop he
-    have fr : (R.T.st k'.1).frames = (R.T.st k.1).frames := by
+    have K : AheadStay.Kept P abiReal σa (R.T.st k.1) ev (R.T.st k'.1) := by
       obtain ⟨_, _, _, htbl⟩ := S.tbl
-      exact (AheadStay.kept_event htbl r.B r.frames r.pc S.thunk T S.shared hg hop he run stack.2.2.1 stack.1.2 r.keep
-        CL hs tpc sT (F.fwd ci hs) hk0 stays).frames
-    have ha' := atrav_next S r hg hop trav ep hI hp hx hl arm he next hf fr
+      exact AheadStay.kept_event htbl r.B r.frames r.pc S.thunk T S.shared hg hop he run stack.2.2.1 stack.1.2 r.keep
+        CL hs tpc sT (F.fwd ci hs) hk0 stays
+    have ha' := atrav_next S r hg hop trav ep hI hp hx hl arm he next hf K.frames
+    -- the machine runs up to the end of the step
+    have here' : ∀ m, m ≤ k'.1 → RunHere P dep (R.T.st m) := fun m hm => here m hm (by
+      rcases Nat.lt_or_ge m k'.1 with h | h
+      · exact WalkPos.running_of_step (τ := trajOf R) (hin.le h)
+      · rw [Nat.le_antisymm hm h]
+        exact K.outcome.trans stack.1.1)
     have ctxA : (R.T.st k'.1).proc.ctxAddr = (R.T.st k.1).proc.ctxAddr := by
       have h := BeamcProofs.CertCheck.OpenTgt.run_ctxAddr (toM R.T S.shared hg) k.1 (k'.1 - k.1)
         fun j _ h2 L hL => by
@@ -523,11 +522,11 @@ theorem event_run {eC' : Nat → BitVec 64}
                 (BeamcProofs.CertCheck.Coh.wArena_prefix preF) hstp }, ent⟩
     rcases hk0 with ⟨sp, ro, ke, rm, h⟩ | ⟨imm, args, ro, h⟩
     · rw [h1 ⟨pi, ci, ar0, w0, tr, hr, hs, y, psT, lits, a, sp, ro, ke, rm, hT, hy, ha, h⟩]
-      obtain ⟨gc, pc, ent⟩ := gc_run S r x86 hg hop G H frame cs (here he) stays hr hpc hs hT hb hi hte fa2 sT h R0 epo
+      obtain ⟨gc, pc, ent⟩ := gc_run S r x86 hg hop G H frame cs here' stays hr hpc hs hT hb hi hte fa2 sT h R0 epo
         ha' he run next.1 next.2.1 low
       exact ⟨gc, pc, ent stack.2.1⟩
     · rw [h2 (not_collects T hr hs hT hy ha fun _ _ _ _ e => by cases h.symm.trans e)]
-      obtain ⟨gc, pc, ent⟩ := bif_run S r x86 hg hop G B frame cs (here he) hr hpc hs hT hb hi hte fa2 sT h R0 epo init
+      obtain ⟨gc, pc, ent⟩ := bif_run S r x86 hg hop G B frame cs here' hr hpc hs hT hb hi hte fa2 sT h R0 epo init
         ha' he run
       exact ⟨gc, pc, ent⟩
   · -- a branch
@@ -556,9 +555,9 @@ theorem event_run {eC' : Nat → BitVec 64}
     rw [eA, eP] at view
     exact entryCsr_congr (fun _ _ => rfl) view ent
 
-/-- **`ExitFacts.runs`** at a plain step of a listed path that goes on. `here`: at a macro step what holds at every
-position up to its end; `hopRun`: `HopMachOf`'s premise, where the step is silent. -/
-theorem runs_of (SS : SegStat P g) (hopRun : Silent (P.X g) c (push π i (p.choice i)) i → HopRun R g k k') :
+/-- **`ExitFacts.runs`** at a plain step of a listed path that goes on. `here`: what holds at every running position up
+to the step's end; `hopRun`: `HopMachOf`'s premise. -/
+theorem runs_of (SS : SegStat P g) (hopRun : HopRun R g k k') :
     ∃ eC', StayRuns (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
       (R.T.st k.1) (R.T.st k'.1) ∧
       (EntryCsr P abiReal eC ks (R.T.st k.1) → EntryCsr P abiReal eC' ks (R.T.st k'.1)) := by
@@ -587,23 +586,21 @@ theorem runs_of (SS : SegStat P g) (hopRun : Silent (P.X g) c (push π i (p.choi
     fun pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi hy' => silent hr hpc hs hT hi hy',
     fun pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev1 ps' ar2 st2 cur2 hT hb hi hte fa2 nbar =>
       (event hr hpc hs hT hb hi hte fa2 nbar).1⟩, fun ent => ?_⟩
-  · exact HopMachOf.stay_hop R0 S r hg SS trav ep hI hop (fun _ => run) (fun _ => r.noStub S trav hop) (p.choice i) pi
-      ci ar0 w0 tr hr hpc hs y psT lits y' hT hi fa hy'
-      (hopRun ⟨pi, ci, ar0, w0, tr, hr, hpc, hs, y, psT, lits, y', hT, hi, hy'⟩) Zn
+  · exact HopMachOf.stay_hop R0 S r hg SS trav ep hI hop (fun _ => run) (fun _ => r.noStub S trav hop) hopRun
+      (p.choice i) pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi fa hy' Zn
   · -- the path itself is an accepted run
     obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := EmptyWire.runAt_of (S.facts g hg) hp hx hl
-    obtain ⟨hpc, hs, y, psT, lits, hT, hy, fa, vu, ⟨y', hi, hy', -⟩ | ⟨ar, st, cur, ev1, ps', ar2, st2, cur2, hi, hte,
+    obtain ⟨hpc, hs, y, psT, lits, hT, hy, fa, vu, ⟨y', hi, hy', fa'⟩ | ⟨ar, st, cur, ev1, ps', ar2, st2, cur2, hi, hte,
       fa2⟩⟩ := walk_step hr
     · rw [silent hr hpc hs hT hi hy']
-      by_cases he : k.2 = R.E k.1
-      · exact entryCsr_congr (fun _ _ => rfl)
-          ((hopRun ⟨pi, ci, ar0, w0, tr, hr, hpc, hs, y, psT, lits, y', hT, hi, hy'⟩).view he) ent
-      · have hk' : k'.1 = k.1 := by
-          rcases hop with ⟨-, h, -⟩ | ⟨h, -⟩
-          · rw [h]
-          · exact absurd h he
-        rw [hk']
-        exact ent
+      obtain ⟨Zn, -⟩ := hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
+        (fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy
+      obtain ⟨_, -, -, -, view⟩ := (HopMachOf.stay_hop R0 S r hg SS trav ep hI hop (fun _ => run)
+        (fun _ => r.noStub S trav hop) hopRun (p.choice i) pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi fa' hy'
+        Zn).prem hy'
+      obtain ⟨eA, eP, -⟩ := S.shared g hg
+      rw [eA, eP] at view
+      exact entryCsr_congr (fun _ _ => rfl) view ent
     · have hb := hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
         (fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)) y psT lits hT fa vu hy
       exact (event hr hpc hs hT hb hi hte fa2 (BeamcProofs.CertCheck.CallMove.noBarrier_of_stay (S.facts g hg).paths

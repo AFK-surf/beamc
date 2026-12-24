@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.SegprodErr
 import BeamcProofs.CertCheck.SegprodLand
 import BeamcProofs.RouteB.Checker.HeapMovesRun
+import BeamcProofs.RouteB.Checker.ResolverKey
 import BeamcProofs.RouteB.Checker.WalkStore
 
 /-!
@@ -19,8 +20,9 @@ where the code goes only to the activation's end (`AfterExit`). `up_step` keeps 
 walk says what follows (`afterExit_run`).
 
 `runHere` (a followed run) and `hereAll` (`SoFar`) carry the frames (`FrInv`), the stack limit (`ProbeInv`) and `Up`
-along the run, `writes_owed` is `RunsOwe.writes`. Named premises: `stub`, a `Store` inside a cold stub (T6, G7); of the program, `CodeStatic`
-(CUT-STRUCT-UNCHECKED, V1b), `MoveStat` and `frame`, the linked frame size (`Top.LinkedX86.frame`).
+along the run, `ind_run` the answer inside a resolver's call (`IndInv`, from `ResolverKey.key_pos`), and `writes_owed`
+is `RunsOwe.writes`. Named premises: `stub`, a `Store` inside a cold stub (T6, G7); of the program, `CodeStatic`
+(CUT-STRUCT-UNCHECKED, V1b), `MoveStat`, `Keys` and `frame`, the linked frame size (`Top.LinkedX86.frame`).
 -/
 
 namespace BeamcProofs.CertCheck.SegprodTrace
@@ -62,6 +64,7 @@ open BeamcProofs.RouteB.Checker.HeapRun (HeapHere)
 open BeamcProofs.RouteB.Checker.MachInv (wArena)
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroWindow
+open BeamcProofs.RouteB.Checker.ResolverKey (Keys key_pos)
 open BeamcProofs.RouteB.Checker.RunFrames
 open BeamcProofs.RouteB.Checker.RunGuard (CodeStatic StoreFacts)
 open BeamcProofs.RouteB.Checker.RunPos (OnProp)
@@ -646,14 +649,47 @@ theorem hereAll (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row sig
         (so.before n hin) R)
       (afterExit_run (τ := upto τ n hn) b S (inLen_upto n) (Nat.le_refl n) runs (so.cut hn) (so.before n hin)) run
 
+/-- **Inside a resolver's call the answer is known** (`IndInv`) at every position of a followed run. -/
+theorem ind_run (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row sigs) (cs : CodeStatic P.prog P.tbl dep fl)
+    (x86 : P.arch = MachEv.Arch.x86) {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (K : Keys P unpack exportOf) {τ : Traj (edgeW P abiReal) s0}
+    {n : Nat} (hin : InLen τ.len n) (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (so : SoFar σ0 τ)
+    (H : FollowedTo σ0 τ n) (R : ∀ j, j ≤ n → RunHere P dep (τ.st j)) :
+    ∀ j, j ≤ n → RunInd.IndInv P.prog P.tbl (τ.st j) := by
+  obtain ⟨_, _, _, _, init, -⟩ := b.boot
+  obtain ⟨-, -, -, pos⟩ := H
+  intro j
+  induction j with
+  | zero =>
+    intro _
+    rw [τ.start]
+    exact .zero init.2.1
+  | succ j ih =>
+    intro hj
+    have hj' := Nat.le_of_succ_le hj
+    have h : MachEvStep P.arch abiReal P.prog P.tbl P.runtime (τ.st j) (τ.ev j) (τ.st (j + 1)) :=
+      τ.step j (hin.le hj)
+    rw [x86] at h
+    refine (ih hj').step cs.run ⟨K.sem, S.prod.next⟩ (R j hj').frames (fun f n hop ht => ?_) h (run (j + 1) hj)
+    have hc : P.tbl.calleeAt P.prog (τ.st j).func (τ.st j).m.pc = some (.thunk .applyMfaPacked) := by
+      unfold MachEv.AbiTable.calleeAt
+      rw [hop]
+      simp only [ht, Option.map_some]
+    have key := key_pos K S.prod init (fun g hg => (S.fn g hg).table) (fun g hg => (S.fn g hg).args) (hin.le hj')
+      (run j hj') so (pos j hj') hc
+    rw [x86] at key
+    exact key
+
 /-- **`RunsOwe.writes`**: the next step of a followed run writes only what may be written. -/
 theorem writes_owed {mabi : MachEv.Abi} (real : mabi = abiReal) (b : Boot P mabi cert s0 σ0)
     (S : ProgStat P mabi row sigs) (G : ∀ g, g < P.nfun → MoveStat P g) (cs : CodeStatic P.prog P.tbl dep fl)
     (x86 : P.arch = MachEv.Arch.x86) (frame : ∀ g, g < P.nfun → P.prog.frameSize g = (P.W g).mf.frame_size.val)
-    (stub : StubStore P dep σ0 s0) (τ : Traj (edgeW P mabi) s0) (n : Nat) (hn : InLen τ.len n)
+    (stub : StubStore P dep σ0 s0) {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (K : Keys P unpack exportOf) (τ : Traj (edgeW P mabi) s0)
+    (n : Nat) (hn : InLen τ.len n)
     (run : (τ.st n).outcome = .running) (so : SoFar σ0 (upto τ n hn)) (H : FollowedTo σ0 (upto τ n hn) n)
     (os : MachEv.OffSeparated mabi P.prog (τ.st n)) (bs : MachEv.BinsSeparated mabi (τ.st n))
-    (xs : MachEv.XExtraSep mabi P.prog (τ.st n)) : MachEv.StepWritesKeep P.arch mabi P.prog (τ.st n) := by
+    (_xs : MachEv.XExtraSep mabi P.prog (τ.st n)) : MachEv.StepWritesKeep P.arch mabi P.prog (τ.st n) := by
   subst real
   have runs : ∀ k, k ≤ n → ((upto τ n hn).st k).outcome = .running := by
     intro k hk
@@ -661,11 +697,13 @@ theorem writes_owed {mabi : MachEv.Abi} (real : mabi = abiReal) (b : Boot P mabi
     · exact running_of_step (τ := τ) (hn.le h)
     · obtain rfl : k = n := by omega
       exact run
-  have R : RunHere P dep (τ.st n) :=
-    runHere (τ := upto τ n hn) b S G cs x86 frame stub (inLen_upto n) runs so H n (Nat.le_refl n)
+  have here := runHere (τ := upto τ n hn) b S G cs x86 frame stub (inLen_upto n) runs so H
+  have R : RunHere P dep (τ.st n) := here n (Nat.le_refl n)
+  have J : RunInd.IndInv P.prog P.tbl (τ.st n) :=
+    ind_run (τ := upto τ n hn) b S cs x86 K (inLen_upto n) runs so H here n (Nat.le_refl n)
   rw [x86]
-  exact RunGuard.stepWritesKeep_of_store cs R.frames R.probe
-    (store_run (τ := upto τ n hn) b S G cs x86 frame stub (inLen_upto n) (Nat.le_refl n) runs so H R) os bs xs
+  exact RunGuard.stepWritesKeep_of_store cs R.frames J R.probe
+    (store_run (τ := upto τ n hn) b S G cs x86 frame stub (inLen_upto n) (Nat.le_refl n) runs so H R) os bs
 
 end Run
 

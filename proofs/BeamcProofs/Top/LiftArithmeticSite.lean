@@ -10,7 +10,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftF0Emit
 `arithmetic_outcome`: a placed `bif2` / `gc_bif2` of these three with failure label 0, in a frame with no
 handler, continues at a continuing site or raises on both sides. `row_outcome` is the site of one fallible
 row without an edge after any operand reads. A nonzero label, and label 0 under a handler, are not covered:
-there the lifter emits the call of the BIF, not the arithmetic row.
+there the lifter emits the call of the BIF, not the arithmetic row (`LiftArithmeticEdge`).
 
 * `arithmetic_decoded`, `bif2_decoded`: what the front end read.
 * `operands_split`, `mfa_import`, `select_arithmetic`: what the lifter read, the same import by the same name

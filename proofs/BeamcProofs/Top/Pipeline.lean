@@ -508,6 +508,16 @@ def Image.funIndexOf (obj : Image) (g : Nat) : Option Nat := do
   let row ← obj.localFuns.find? fun r => r.1.1 == f.1
   pure row.2
 
+/-- **The object's lambda table** (`LoadsImage.lambdas`): the x-entry of the lambda of module atom `m`
+and FunT index `index` with `arity` arguments and `n` captures, `none` when the object has no such
+lambda. The first linked local fun row with that module, index and free count (`Image.localFuns`, the
+key `programFuns` reads and beamrt's descriptor carries), provided the object's function table has a
+function of module `m` and `arity + n` parameters at the row's x-entry, which is not `0`. -/
+def Image.lambdaCode (obj : Image) (m index arity n : Nat) : Option UInt64 := do
+  let row ← obj.localFuns.find? fun r => r.1.2.2 == m && r.2 == index && r.1.2.1 == n
+  let f ← obj.funcs.find? fun f => f.1 != 0 && f.1 == row.1.1 && f.2.1 == m && f.2.2 == arity + n
+  if f.1 < 2 ^ 64 then pure (UInt64.ofNat f.1) else none
+
 /-- The production functions that are not extracted yet, as explicit parameters of the
 top-level theorem. Each stands for one Rust function; that it *is* that function is a `META`
 obligation (no Lean object to state it against), counted by `top-obligations.sh`. What they must

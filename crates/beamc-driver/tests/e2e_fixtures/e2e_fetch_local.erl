@@ -3,7 +3,8 @@
 %% the world the same, with and without an early drain of the inbound queue (`monotonic_time/1`'s
 %% and `os:system_time/1`'s answers change between calls and `erlang:alias/1` returns a fresh
 %% reference each time: their cases compare the answer's kind). The ETS cases run against the named
-%% table `e2e_fl_tab`. For each case the
+%% table `e2e_fl_tab`; the writes (`ets:insert/2`, `persistent_term:put/2`) write the same value both
+%% times. For each case the
 %% process first puts signals on its own inbound queue (messages to itself are delivered there and
 %% wait for a fetch), calls the builtin (signals not drained), then drains (`receive` with no
 %% matching clause and `after 0` fetches the signals into the mailbox and leaves them there) and
@@ -40,6 +41,18 @@ main() ->
         {alias_1_badarg, fun() -> erlang:alias(id([not_an_option])) end},
         {os_system_time_1, fun() -> is_integer(os:system_time(id(millisecond))) end},
         {os_system_time_1_badarg, fun() -> os:system_time(id(not_a_unit)) end},
+        {maps_remove_2, fun() -> maps:remove(a, id(#{a => 1, b => 2})) end},
+        {maps_remove_2_large, fun() -> maps:remove(id(#{50 => x}), large(100, #{#{50 => x} => 1})) end},
+        {maps_remove_2_absent, fun() -> maps:remove(c, id(#{a => 1, b => 2})) end},
+        {maps_remove_2_badmap, fun() -> maps:remove(a, id(not_a_map)) end},
+        {ets_insert_2, fun() -> ets:insert(id(e2e_fl_tab), {k, 1}) end},
+        {ets_insert_2_map_key, fun() -> ets:insert(id(e2e_fl_tab), [{#{a => 1}, 1}, {large(40, #{}), 2}]) end},
+        {ets_insert_2_badarg, fun() -> ets:insert(id(e2e_fl_tab), id(not_a_tuple)) end},
+        {ets_member_2, fun() -> ets:member(id(e2e_fl_tab), k) end},
+        {ets_member_2_map_key, fun() -> {ets:member(e2e_fl_tab, large(40, #{})), ets:member(e2e_fl_tab, id(#{a => 2}))} end},
+        {ets_member_2_badarg, fun() -> ets:member(id(not_a_table), k) end},
+        {pt_put_2, fun() -> persistent_term:put(id(e2e_fl_key), {v, 1}) end},
+        {pt_put_2_map_key, fun() -> persistent_term:put(large(40, #{}), id(#{a => [1]})) end},
         %% argument rows (`ARG_ADMITTED`, K2 #1772): process_flag/2 of trap_exit and of
         %% message_queue_data (the latter moves the queue off the heap with signals still on the
         %% inbound queue); each case puts the flag back to what it was, so both calls answer {Old, Value}
@@ -62,6 +75,9 @@ run([{Name, F} | T], N) ->
     Drained = call(F),
     erlang:display({Name, Undrained =:= Drained}),
     run(T, N + 1).
+
+large(0, M) -> M;
+large(N, M) -> large(N - 1, M#{N => N}).
 
 call(F) ->
     try {returned, F()} catch Class:Reason -> {raised, Class, Reason} end.

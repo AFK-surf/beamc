@@ -910,8 +910,8 @@ inductive RowSem where
   /-- `CallRt RecvRemove` (`scheduler::recv_remove`): remove the peeked message and return its
   word; the event `evRecv pid msg`. -/
   | recvRemove
-  /-- `CallRt RecvWait` (`recv_wait_body`, `scheduler.rs:4461`), as `Spec.waitTimeout`: with an
-  unexamined message `0` (scan again); timeout `0` resets the scan and returns `1`; else the
+  /-- `CallRt RecvWait` (`scheduler::recv_wait_body`), as `Spec.waitTimeout`: timeout
+  `0` resets the scan and returns `1`; with an unexamined message `0` (scan again); else the
   runtime's `wait` (`Runtime.wait`): arrivals (scan again, `0`), a timeout (reset, `1`). Blocking
   (`BLOCK`, a suspended process) returns to the call site (`Resume.poll`) with the scheduler event:
   the process polls again when the scheduler resumes it, as the resumed source re-steps its
@@ -1180,7 +1180,12 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       ArgsRepr (heapView arch prog s) ((List.range caps.length).map (fun i => xWord abi s i))
         caps ∧
       FullRepr (heapView arch prog s') (s'.m.regs arch.retReg)
-        (.fn (.local (prog.modAtom f) index (arch.arg s.m 2).toNat) caps)
+        (.fn (.local (prog.modAtom f) index (arch.arg s.m 2).toNat) caps) ∧
+      -- the closure's code word is the x-entry the call names, and the image has that lambda with
+      -- this arity and capture count at that x-entry (beamrt looks the row up by `(x-entry, nfree)`,
+      -- `program.rs` `local_fun`; without a row it interns index 0, outside this row)
+      prog.literals.lambda (prog.modAtom f) index (arch.arg s.m 2).toNat caps.length =
+        some (wordU (arch.arg s.m 1))
   | .applyFun exportOf, s, tr, w₁, s' =>
     ∃ fv vals,
       FullRepr (heapView arch prog s) (arch.arg s.m 1) fv ∧
@@ -1291,15 +1296,17 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       s'.proc.pendingExit = s.proc.pendingExit ∧
     let mbF := s.proc.mbox.arrive ws (msgs.map (·.1))
     -- `ignore_msgs` (argument 2, a clauseless `receive after T`): messages, old or new, do not
-    -- end the wait (`recv_wait_body`, `scheduler.rs:4470`).
+    -- end the wait (`scheduler::recv_wait_body`).
     let listens := arch.arg s.m 2 = 0
-    if listens ∧ mbF.peek.isSome then
-      s'.m.pc = s.m.pc + 1 ∧
-      tr = [] ∧ w₁ = wF ∧ s'.proc.mbox = mbF ∧ s'.m.regs arch.retReg = 0
-    else if duration = some 0 then
+    -- A timeout of 0 ends the wait whatever the fetch brought (OTP 29.1.2 `msg_instrs.tab`, as in
+    -- `Spec.waitTimeout`); what came stays in the mailbox for the next receive.
+    if duration = some 0 then
       s'.m.pc = s.m.pc + 1 ∧
       tr = [] ∧ w₁ = wF ∧ s'.proc.mbox = mbF.reset ∧
         s'.m.regs arch.retReg = 1
+    else if listens ∧ mbF.peek.isSome then
+      s'.m.pc = s.m.pc + 1 ∧
+      tr = [] ∧ w₁ = wF ∧ s'.proc.mbox = mbF ∧ s'.m.regs arch.retReg = 0
     else
       ∃ outcome, runtime.wait wF s.proc.pid duration = (outcome, w₁) ∧
       tr = [.evYield] ∧
@@ -1368,11 +1375,11 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
       ArgsRepr (heapView arch prog s) ((List.range caps.length).map (fun i => xWord abi s i))
         caps ∧
       -- the closure's arity word is a `u32` (`FullRepr.closure`); beamrt truncates and returns
-      (arch.arg s.m 2).toNat < 2 ^ 32
-      -- KNOWN INCOMPLETE (MakeFun is not admitted on main): `caps.length` must also be the image
-      -- row's `num_free` for `f` (beamrt looks the row up by `(x-entry, nfree)`, `program.rs`
-      -- `local_fun`; a miss interns index 0). MakeFun's admission adds `Prog.funFreeAt` bound by
-      -- `ProgOfImage` and the conjunct `prog.funFreeAt f = some caps.length` here (Front B)
+      (arch.arg s.m 2).toNat < 2 ^ 32 ∧
+      -- the image has the lambda at the x-entry with this arity and capture count: beamrt looks the
+      -- row up by `(x-entry, nfree)` (`program.rs` `local_fun`; a miss interns index 0)
+      prog.literals.lambda (prog.modAtom f) index (arch.arg s.m 2).toNat caps.length =
+        some (wordU (arch.arg s.m 1))
   | .applyFun _, s =>
     ∃ fv vals,
       FullRepr (heapView arch prog s) (arch.arg s.m 1) fv ∧
@@ -1383,7 +1390,8 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
       (∀ m f arity caps, fv = .fn (.exported m f arity) caps → arity = vals.length →
         resolveMfaPre arch abi prog s m f arity) ∧
       (∀ l caps, fv ≠ .fn (.legacy l) caps)
-      -- the closure being this image's lambda is not here (OPEN HEAPWF-CLOSURES)
+      -- a local closure is this image's lambda by its representation (`FullRepr.closure`,
+      -- `ClosureLambda.closure_is_lambda`)
   -- `beamrt_gc_alloc(ctx, need)` reads only `need` (argument 1, any u64) of the argument registers and
   -- returns once `need` words are free (`exports.rs:906-917`); its non-returns (out of memory, a
   -- pending exit after the collection) are `mayExhaust` / `mayExit`, not functions of the state
@@ -1465,8 +1473,8 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
       exact resolveMfaPre_of_resolveMfa br
   | grow => trivial
   | makeFun =>
-    obtain ⟨-, -, f, index, caps, h1, h2, h3, h4, h5, h6⟩ := h
-    exact ⟨f, index, caps, h1, h2, h3, h4, h5, FullRepr.local_arity_lt h6⟩
+    obtain ⟨-, -, f, index, caps, h1, h2, h3, h4, h5, h6, h7⟩ := h
+    exact ⟨f, index, caps, h1, h2, h3, h4, h5, FullRepr.local_arity_lt h6, h7⟩
   | applyFun exportOf =>
     obtain ⟨fv, vals, h1, h2, h3, h4, br⟩ := h
     refine ⟨fv, vals, h1, h2, h3, h4, ?_, ?_⟩

@@ -2,6 +2,7 @@ import BeamcProofs.CertCheck.CutEndLabel
 import BeamcProofs.CertCheck.MachSymsEnv
 import BeamcProofs.CertCheck.NoNewValue
 import BeamcProofs.CertCheck.SegCheckSound
+import BeamcProofs.CertCheck.SegprodOpPrem
 import BeamcProofs.RouteB.Checker.BranchHopOf
 import BeamcProofs.RouteB.Checker.EmptyWire
 import BeamcProofs.RouteB.Checker.FollowStub
@@ -399,9 +400,6 @@ structure MoveStat (P : WProg World) (g : Nat) : Prop where
   short : ∀ pi ci ar0 w0 i y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
     y.2.2.2.2 = true → y.2.1.mem.val.length < 4294967296
   logic : (P.prog.consts g).logicFlags = true
-  /-- A `SetCC` the producer returned a step for has a compare condition (#2077, P3). -/
-  setcc : ∀ (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) kind ws, cl.r = .Ok (.Step kind ws) →
-    ∀ cond dst, cl.op = .SetCC cond dst → cond ≠ .MulOvf ∧ cond ≠ .Unord ∧ cond ≠ .Ord
 
 section Run
 variable {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World} {σ0 : State World} {row : MachEv.AbiRow}
@@ -464,7 +462,9 @@ theorem moves_at_walk {g : Nat} (F : FnFacts P g) (S : FnStat P mabi sigs g) (G 
             obtain ⟨cl', hc', o, -⟩ := I.get _ _ (List.getElem?_eq_getElem (I.lt hc))
             obtain rfl := Option.some.inj (hc.symm.trans hc')
             obtain ⟨kind, hcr, -⟩ := HeapStepRun.data_step cl dat o
-            exact G.setcc cl _ _ hcr cond dst h
+            have e := cl.eq
+            rw [hcr, h] at e
+            exact BeamcProofs.CertCheck.SegprodOpPrem.one_op_setCC_cond e
           idx := fun _ _ _ _ h => loadIdx_size (by rw [hop, h]) step
           frameSp := fun f h => (h.elim (dat.2.1 f) (dat.2.2 f)).elim
           enter := fun f h => absurd h (dat.2.1 f)
