@@ -548,15 +548,24 @@ theorem cast_i64_val' (x : Std.I32) : (IScalar.cast .I64 x).val = x.val := by
 
 /-! ## E2-ROOM: the room the stub's `Gc` step guarantees -/
 
+/-- **The registers of an accepted heap check** (`segprod.rs` `heap_check_regs`): two registers, neither the heap
+register nor `ctx`. -/
+theorem heap_check_regs_true {p : mach_verify.segprod.Prod} {t l : Std.U8}
+    (h : mach_verify.segprod.heap_check_regs p t l = ok true) :
+    t ≠ l ∧ t ≠ p.ri.heap ∧ l ≠ p.ri.heap ∧ t ≠ p.ri.ctx ∧ l ≠ p.ri.ctx := by
+  unfold mach_verify.segprod.heap_check_regs at h
+  repeat' split at h
+  all_goals simp_all [bne_iff_ne]
+
 /-- **E2-ROOM, the producer side** (`segprod.rs` `heap_room`): a nonzero `room` comes only from a
 `GcAlloc` stub asking for `w` words (`alloc_words = some w`) behind the exact inline heap check
 `Lea t, [heap + off]; Load l, [ctx + lim]; CmpRR t, l; Jcc Ugt _` at `pos - 3 .. pos`, with `lim`
 the context's `HEAP_LIMIT` offset, `0 < off`, `off = 8 w` (`saturating_mul`, so with no saturation
 below `2^31`) and `room` the `u32` cast of the unchecked `8 w` (which did not overflow). -/
-theorem heap_room_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+theorem heap_room_full {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {pos : Std.Usize} {stub : mach_verify.segprod.Stub} {room : Std.U32}
     (h : mach_verify.segprod.heap_room p mf pos stub = ok room) (hne : room ≠ 0#u32) :
-    ∃ w : Std.U64, stub.alloc_words = some w ∧ 3 ≤ pos.val ∧
+    (∃ w : Std.U64, stub.alloc_words = some w ∧ 3 ≤ pos.val ∧
     ∃ (t l : Std.U8) (off lim : Std.I32) (lab : Std.U32),
       mf.ops.val[pos.val - 3]? = some (.Lea t p.ri.heap off) ∧
       mf.ops.val[pos.val - 2]? = some (.Load l p.ri.ctx lim) ∧
@@ -564,7 +573,10 @@ theorem heap_room_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
       mf.ops.val[pos.val]? = some (.Jcc .Ugt lab) ∧
       lim.val = abi.CTX_OFF_HEAP_LIMIT.val ∧ 0 < off.val ∧
       core.num.U64.saturating_mul w 8#u64 = ok (IScalar.hcast .U64 off) ∧
-      ∃ n : Std.U64, w * 8#u64 = ok n ∧ room = UScalar.cast .U32 n := by
+      ∃ n : Std.U64, w * 8#u64 = ok n ∧ room = UScalar.cast .U32 n) ∧
+    ∀ (t l : Std.U8) (off lim : Std.I32), mf.ops.val[pos.val - 3]? = some (.Lea t p.ri.heap off) →
+      mf.ops.val[pos.val - 2]? = some (.Load l p.ri.ctx lim) →
+      t ≠ l ∧ t ≠ p.ri.heap ∧ l ≠ p.ri.heap ∧ t ≠ p.ri.ctx ∧ l ≠ p.ri.ctx := by
   unfold mach_verify.segprod.heap_room at h
   split at h
   · exact (hne (Result.ok_injective h).symm).elim
@@ -621,13 +633,19 @@ theorem heap_room_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
               · rename_i ha
                 split at hok
                 · rename_i hbl
+                  obtain ⟨bg, hbg, hok⟩ := (bind_eq_ok _ _ _).mp hok
+                  cases bg
+                  · simp at hok
+                  simp only [↓reduceIte] at hok
                   split at hok
                   · rename_i hoff
                     obtain ⟨i5, hi5, hok⟩ := (bind_eq_ok _ _ _).mp hok
                     obtain ⟨i6, hi6, hok⟩ := (bind_eq_ok _ _ _).mp hok
                     have he : i5 = i6 := by simpa using hok
                     subst hb hc ha hbl
-                    refine ⟨w, hw, hp3, a, b, off, lim, lab, ?_, ?_, ?_, ?_, ?_, ?_, ?_, i1, hi1, hroom.symm⟩
+                    have hregs := heap_check_regs_true hbg
+                    refine ⟨⟨w, hw, hp3, a, b, off, lim, lab, ?_, ?_, ?_, ?_, ?_, ?_, ?_, i1, hi1, hroom.symm⟩,
+                      fun t' l' off' lim' e1 e2 => ?_⟩
                     · rw [← iv, List.getElem?_eq_getElem hlt, hm]
                     · rw [← jv, List.getElem?_eq_getElem hlt1, hm1]
                     · rw [← kv, List.getElem?_eq_getElem hlt2, hm2]
@@ -641,12 +659,41 @@ theorem heap_room_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
                     · scalar_tac
                     · have e5 : i5 = IScalar.hcast .U64 off := by simpa [lift] using hi5.symm
                       rw [hi6, ← he, e5]
+                    · rw [← iv, List.getElem?_eq_getElem hlt, hm] at e1
+                      rw [← jv, List.getElem?_eq_getElem hlt1, hm1] at e2
+                      cases e1
+                      cases e2
+                      exact hregs
                   · simp at hok
                 · simp at hok
               · simp at hok
             · simp at hok
           · simp at hok
         · simp at hok
+
+/-- `heap_room_full` without the check's registers. -/
+theorem heap_room_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {pos : Std.Usize} {stub : mach_verify.segprod.Stub} {room : Std.U32}
+    (h : mach_verify.segprod.heap_room p mf pos stub = ok room) (hne : room ≠ 0#u32) :
+    ∃ w : Std.U64, stub.alloc_words = some w ∧ 3 ≤ pos.val ∧
+    ∃ (t l : Std.U8) (off lim : Std.I32) (lab : Std.U32),
+      mf.ops.val[pos.val - 3]? = some (.Lea t p.ri.heap off) ∧
+      mf.ops.val[pos.val - 2]? = some (.Load l p.ri.ctx lim) ∧
+      mf.ops.val[pos.val - 1]? = some (.CmpRR t l) ∧
+      mf.ops.val[pos.val]? = some (.Jcc .Ugt lab) ∧
+      lim.val = abi.CTX_OFF_HEAP_LIMIT.val ∧ 0 < off.val ∧
+      core.num.U64.saturating_mul w 8#u64 = ok (IScalar.hcast .U64 off) ∧
+      ∃ n : Std.U64, w * 8#u64 = ok n ∧ room = UScalar.cast .U32 n :=
+  (heap_room_full h hne).1
+
+/-- **The heap check of a nonzero room compares two registers that are neither the heap register nor `ctx`.** -/
+theorem heap_room_regs {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {pos : Std.Usize} {stub : mach_verify.segprod.Stub} {room : Std.U32}
+    (h : mach_verify.segprod.heap_room p mf pos stub = ok room) (hne : room ≠ 0#u32) {t l : Std.U8} {off lim : Std.I32}
+    (h1 : mf.ops.val[pos.val - 3]? = some (.Lea t p.ri.heap off))
+    (h2 : mf.ops.val[pos.val - 2]? = some (.Load l p.ri.ctx lim)) :
+    t ≠ l ∧ t ≠ p.ri.heap ∧ l ≠ p.ri.heap ∧ t ≠ p.ri.ctx ∧ l ≠ p.ri.ctx :=
+  (heap_room_full h hne).2 t l off lim h1 h2
 
 /-! ## The stub scan, one op at a time -/
 
@@ -663,11 +710,29 @@ structure ScanKeep (sc sc' : mach_verify.segprod.StubScan) : Prop where
   saves : sc'.saves = sc.saves
   loads : sc'.loads = sc.loads
 
+/-- What a register move into argument register `dst` leaves alone (as `ScanKeep`), and the words read: into the second
+argument register they are read no more. -/
+structure ScanMove (p : mach_verify.segprod.Prod) (dst : Std.U8) (sc sc' : mach_verify.segprod.StubScan) : Prop where
+  hopped : sc'.hopped = sc.hopped
+  called : sc'.called = sc.called
+  gc_alloc : sc'.gc_alloc = sc.gc_alloc
+  collects : sc'.collects = sc.collects
+  has_words : ∃ a1, p.ri.args.val[1]? = some a1 ∧ (dst = a1 → sc'.has_words = false) ∧
+    (dst ≠ a1 → sc'.has_words = sc.has_words)
+  words : sc'.words = sc.words
+  sp : sc'.sp = sc.sp
+  back : sc'.back = sc.back
+  saves : sc'.saves = sc.saves
+  loads : sc'.loads = sc.loads
+
 /-- **What one accepted op of the stub scan is** (`segprod.rs` `stub_scan_op`), `sc → sc'`: before the
 runtime call (`called = false`) a non-cut `Label`, a move into an argument register (`MovRI` into
-the second one records the words a `GcAlloc` asks for; either sets `moved`), or a save
-`Store r, [sp + off]` with the slot inside the frame and no argument move before it (`moved = false`); the call itself, `CallRt Yield | GcAlloc` (its safepoint) or `GrowStack`
-(`NONE`); after it a non-cut `Label`, a restore `Load r, [sp + off]`, or `Jmp`: into another stub's
+the second one records the words a `GcAlloc` asks for, `MovRR` into it forgets them, `ScanMove`; either sets
+`moved`), or a save
+`Store r, [sp + off]` with the slot inside the frame and no argument move before it (`moved = false`); the call
+itself, `CallRt Yield | GcAlloc` (its safepoint) or `GrowStack`
+(`NONE`), with no move and no save before it; after it a non-cut `Label`, a restore `Load r, [sp + off]`,
+or `Jmp`: into another stub's
 shared restore tail once (no restore yet, a non-cut label with a position: the scan goes on after
 that label) or back to `label` (`back`). Every other op is refused. -/
 def ScanOp (p : mach_verify.segprod.Prod) (frame : Std.I64) (op : beamc_core.mach.MachOp)
@@ -676,7 +741,7 @@ def ScanOp (p : mach_verify.segprod.Prod) (frame : Std.I64) (op : beamc_core.mac
   | .Label x => mach_verify.segprod.cut_of p x = ok opt_verify.seg.NONE ∧ ScanKeep sc sc' ∧
       sc'.i.val = sc.i.val + 1 ∧ sc'.moved = sc.moved
   | .MovRR dst _ => sc.called = false ∧ mach_verify.segprod.is_arg_reg p dst = ok true ∧
-      ScanKeep sc sc' ∧ sc'.i.val = sc.i.val + 1 ∧ sc'.moved = true
+      ScanMove p dst sc sc' ∧ sc'.i.val = sc.i.val + 1 ∧ sc'.moved = true
   | .MovRI dst imm => sc.called = false ∧ mach_verify.segprod.is_arg_reg p dst = ok true ∧
       (∃ a1, p.ri.args.val[1]? = some a1 ∧
         (dst = a1 → sc'.has_words = true ∧ sc'.words = imm) ∧
@@ -709,7 +774,7 @@ def ScanOp (p : mach_verify.segprod.Prod) (frame : Std.I64) (op : beamc_core.mac
       sc'.hopped = sc.hopped ∧ sc'.gc_alloc = sc.gc_alloc ∧ sc'.collects = sc.collects ∧
       sc'.has_words = sc.has_words ∧ sc'.words = sc.words ∧
       sc'.back = sc.back ∧ sc'.saves = sc.saves ∧ sc'.loads = sc.loads ∧ sc'.i.val = sc.i.val + 1 ∧
-      sc'.moved = sc.moved
+      sc'.moved = sc.moved ∧ sc.moved = false ∧ sc.saves.val = []
   | .Jmp label => sc.called = true ∧ sc'.moved = sc.moved ∧
       sc'.called = sc.called ∧ sc'.gc_alloc = sc.gc_alloc ∧ sc'.collects = sc.collects ∧
       sc'.has_words = sc.has_words ∧ sc'.words = sc.words ∧ sc'.sp = sc.sp ∧
@@ -771,9 +836,12 @@ theorem stub_scan_op_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
         exact ⟨hc, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, e1, rfl⟩
     | MovRR dst src =>
       obtain ⟨b6, hb6, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      obtain ⟨a1, ha1, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      obtain ⟨b8, hb8, hm⟩ := (bind_eq_ok _ _ _).mp hm
       have hm := Result.ok_injective hm
       simp only [Prod.mk.injEq] at hm
       obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hm
+      obtain ⟨hl1, rfl⟩ := vidx_ok _ _ _ ha1
       split at hb6
       · simp at hb6
       · rename_i hc
@@ -781,7 +849,12 @@ theorem stub_scan_op_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
         split at hb6
         · rename_i h7
           subst h7
-          exact ⟨by simpa using hc, hb7, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, e1, rfl⟩
+          refine ⟨by simpa using hc, hb7, ⟨rfl, rfl, rfl, rfl,
+            ⟨_, List.getElem?_eq_getElem hl1, fun e => ?_, fun e => ?_⟩, rfl, rfl, rfl, rfl, rfl⟩, e1, rfl⟩
+          · rw [if_pos e] at hb8
+            exact (Result.ok_injective hb8).symm
+          · rw [if_neg e] at hb8
+            exact (Result.ok_injective hb8).symm
         · simp at hb6
     | MovRI dst imm =>
       obtain ⟨b6, hb6, hm⟩ := (bind_eq_ok _ _ _).mp hm
@@ -916,10 +989,18 @@ theorem stub_scan_op_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
       split at hb6
       · simp at hb6
       · rename_i hc
-        have e := Result.ok_injective hb6
-        simp only [Prod.mk.injEq] at e
-        obtain ⟨-, rfl, rfl⟩ := e
-        exact ⟨by simpa using hc, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, e1, rfl⟩
+        split at hb6
+        · simp at hb6
+        · rename_i hmv
+          obtain ⟨b9, hb9, hb6⟩ := (bind_eq_ok _ _ _).mp hb6
+          split at hb6
+          · rename_i hb9t
+            have e := Result.ok_injective hb6
+            simp only [Prod.mk.injEq] at e
+            obtain ⟨-, rfl, rfl⟩ := e
+            exact ⟨by simpa using hc, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, e1, rfl,
+              by simpa using hmv, vec_is_empty _ hb9 hb9t⟩
+          · simp at hb6
     | Jmp label =>
       obtain ⟨tgt, htgt, hm⟩ := (bind_eq_ok _ _ _).mp hm
       obtain ⟨⟨i6, b6, b7, i7⟩, hj, hm⟩ := (bind_eq_ok _ _ _).mp hm
@@ -1528,10 +1609,10 @@ a `GcAlloc` stub's words are the last `MovRI` into the second argument register,
 also a restore and every restore also a save (as `(register, slot)` pairs), and there are as many
 restores as saves (membership both ways and equal lengths, not a multiset equality); the saves are
 pairwise apart (`SavesApart`), and `stub.slots` lists their slots in order. -/
-theorem stub_at_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+theorem stub_at_full {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {l : Std.U32} {stub : mach_verify.segprod.Stub}
     (h : mach_verify.segprod.stub_at p mf l = ok (some stub)) :
-    ∃ pos0 : Std.Usize, p.label_pos.val[l.val]? = some pos0 ∧ pos0 ≠ mach_verify.segprod.NOPOS ∧
+    (∃ pos0 : Std.Usize, p.label_pos.val[l.val]? = some pos0 ∧ pos0 ≠ mach_verify.segprod.NOPOS ∧
     ∃ frame : Std.I64, (p.frame = none → frame = 0#i64) ∧
       (∀ f, p.frame = some f → frame = UScalar.hcast .I64 f) ∧
     ∃ i0 sc, pos0 + 1#usize = ok i0 ∧ Relation.ReflTransGen (ScanStep p mf frame) (scan0 i0) sc ∧
@@ -1540,7 +1621,7 @@ theorem stub_at_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
       stub.alloc_words = (if sc.gc_alloc then (if sc.has_words then some sc.words else none) else none) ∧
       stub.regs.val = sc.saves.val.map Prod.fst ∧ sc.saves.val.length = sc.loads.val.length ∧
       (∀ x ∈ sc.saves.val, x ∈ sc.loads.val) ∧ (∀ y ∈ sc.loads.val, y ∈ sc.saves.val) ∧
-      SavesApart sc.saves ∧ stub.slots.val = sc.saves.val.map Prod.snd := by
+      SavesApart sc.saves ∧ stub.slots.val = sc.saves.val.map Prod.snd) ∧ stub.back ≠ l := by
   unfold mach_verify.segprod.stub_at at h
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
   have hiv : i.val = l.val := by
@@ -1589,6 +1670,9 @@ theorem stub_at_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
         split at h
         · simp at h
         · rename_i hbk
+          split at h
+          · simp at h
+          rename_i hbl
           simp only [alloc.vec.Vec.len] at h
           split at h
           · simp at h
@@ -1622,11 +1706,11 @@ theorem stub_at_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
                     cases Result.ok_injective h
                     simp [hg]
                 obtain ⟨eb, esp, eco, erg, esl, eaw⟩ := common
-                refine ⟨_, by rw [← hi2v]; exact List.getElem?_eq_getElem hl2, hnp, frame, hfn, hfs, i3, sc, hi3,
+                refine ⟨⟨_, by rw [← hi2v]; exact List.getElem?_eq_getElem hl2, hnp, frame, hfn, hfs, i3, sc, hi3,
                   hrun, hsok, by rw [hbk', eb], by rw [eb]; simpa using hbk, by rw [hsp, esp],
                   by rw [hco, eco], ?_, by rw [erg, hrg, hsv'], by rw [hsv', hld']; exact hlen',
                   by rw [hsv', hld']; exact hsl, by rw [hsv', hld']; exact hls, by rw [hsv']; exact hap,
-                  by rw [esl, hslots, hsv']⟩
+                  by rw [esl, hslots, hsv']⟩, by rw [eb]; simpa using hbl⟩
                 rw [eaw, hga, hhw, hwd]
                 split at hw
                 · rename_i hb
@@ -1642,5 +1726,27 @@ theorem stub_at_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
     split at h
     · simp at h
     · rename_i hn; exact (hn rfl).elim
+
+/-- `stub_at_full` without the stub's own label. -/
+theorem stub_at_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {l : Std.U32} {stub : mach_verify.segprod.Stub}
+    (h : mach_verify.segprod.stub_at p mf l = ok (some stub)) :
+    ∃ pos0 : Std.Usize, p.label_pos.val[l.val]? = some pos0 ∧ pos0 ≠ mach_verify.segprod.NOPOS ∧
+    ∃ frame : Std.I64, (p.frame = none → frame = 0#i64) ∧
+      (∀ f, p.frame = some f → frame = UScalar.hcast .I64 f) ∧
+    ∃ i0 sc, pos0 + 1#usize = ok i0 ∧ Relation.ReflTransGen (ScanStep p mf frame) (scan0 i0) sc ∧
+      sc.ok = true ∧ sc.back = stub.back ∧ stub.back ≠ opt_verify.seg.NONE ∧ sc.sp = stub.sp ∧
+      sc.collects = stub.collects ∧
+      stub.alloc_words = (if sc.gc_alloc then (if sc.has_words then some sc.words else none) else none) ∧
+      stub.regs.val = sc.saves.val.map Prod.fst ∧ sc.saves.val.length = sc.loads.val.length ∧
+      (∀ x ∈ sc.saves.val, x ∈ sc.loads.val) ∧ (∀ y ∈ sc.loads.val, y ∈ sc.saves.val) ∧
+      SavesApart sc.saves ∧ stub.slots.val = sc.saves.val.map Prod.snd :=
+  (stub_at_full h).1
+
+/-- **A stub does not jump back to its own label** (`segprod.rs` `stub_at`). -/
+theorem stub_at_back_ne {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {l : Std.U32} {stub : mach_verify.segprod.Stub}
+    (h : mach_verify.segprod.stub_at p mf l = ok (some stub)) : stub.back ≠ l :=
+  (stub_at_full h).2
 
 end BeamcProofs.CertCheck.SegprodGcStub
