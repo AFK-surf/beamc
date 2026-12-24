@@ -122,11 +122,11 @@ theorem callBack_callDirect {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.
     show σ'.frame.point.modAtom = _
     rw [back]; rfl
   refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_,
-    fun b' k' sb' ins hb' hins pc' ho => by
+    (fun b' k' sb' ins hb' hins pc' ho => by
       obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
         (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
       obtain rfl := Option.some.inj (hk.symm.trans hins)
-      rcases ho with ⟨_, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩ <;> cases h,
+      rcases ho with ⟨_, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩ <;> cases h),
     fun b' sb' m' fn' args' hb' _ pc' => ?_⟩
   · obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
