@@ -227,6 +227,8 @@ structure LinkedX86 (E : CutEnv World) (mach' : BeamcCore.Mach.mach.PhysMachProg
   roots : ∀ g k, E.prog.stackRoots g k = machStackRoots MachEv.Arch.x86.csrs mach' g k
   xret : E.prog.funcAt E.prog.xret = none
   tbl : ∃ unpack exportOf, E.tbl = MachEv.abiTable MachEv.Arch.x86 reservedThunk unpack exportOf
+  /-- x86-64's logic operations and shifts set the flags (`targetConsts`). -/
+  flags : ∀ g, (E.prog.consts g).logicFlags = true ∧ (E.prog.consts g).shiftFlags = true
 
 /-- **The data of an accepted program**: each function's, and the producer's call table of its segments. -/
 structure ProgData (low : BeamcCore.Mach.lower_rt.LowProgram) (mach' : BeamcCore.Mach.mach.PhysMachProgram)
