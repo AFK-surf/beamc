@@ -21,8 +21,8 @@ At a plain step of a listed path that goes on, at no paired call, the source sta
 * the stack relation is kept (`CalleeRun.stackK_keep`).
 
 Named premises: `StayRuns` (per accepted run: `Hop`, CUT-P-STEP-HOP; `StayTgt`, BRANCH-HOP, GC-TGT, OPEN-SIDE);
-`StubStays` (T6, G7); `own`, the running callee
-keeps its caller (CUT-P-CALLEE); and `EmptyWire.plain_next`'s.
+`StubStays` (T6, G7); `keep`, a step that stays
+keeps the pending callers (`KeptStep.keeps_stay`); and `EmptyWire.plain_next`'s.
 -/
 
 namespace BeamcProofs.RouteB.Checker.PlainStay
@@ -173,8 +173,10 @@ include hRB h0 hz thunk htbl hP Sh hg F T E0 sf hop hI hp hx hl hsrc runs stub s
 /-- **A step at which the source stays keeps the two sides together.** `σa`: the source state the machine is ahead of
 (`σs` itself, or, at a tail BIF, `σs` with the process its owed step leads to). -/
 theorem kept_next {σa : State World} (run : k.2 = R.E k.1 → BranchRun P R.T.st k.1)
-    (ahead : Ahead P.runtime P.arch P.prog σa (R.T.st k.1)) (np : (R.T.st k.1).proc.pendingExit = none) :
-    Kept P σa (R.T.st k.1) ev (R.T.st k'.1) := by
+    (ahead : Ahead P.runtime P.arch P.prog σa (R.T.st k.1)) (np : (R.T.st k.1).proc.pendingExit = none)
+    (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
+      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))) :
+    Kept P mabi σa (R.T.st k.1) ev (R.T.st k'.1) := by
   by_cases he : k.2 = R.E k.1
   swap
   · exact kept_empty hop he ahead np
@@ -231,8 +233,9 @@ theorem kept_next {σa : State World} (run : k.2 = R.E k.1 → BranchRun P R.T.s
           · exact absurd e (nrt _ _)
           · exact absurd e (ngs _)
           · exact absurd e (nc _ _)
-      exact kept_silent htbl hRB h0 hz thunk T hg hop he run ahead np hP F E0 hf hs hc ha nl nj off nc ni ne ntr view
-    · exact kept_tail htbl hRB hop he ahead np F hf h (fl h.1)
+      exact kept_silent htbl hRB h0 hz thunk T hg hop he run ahead np keep hP F E0 hf hs hc ha nl nj off nc ni ne ntr
+        view
+    · exact kept_tail htbl hRB hop he ahead np keep F hf h (fl h.1)
         (fun _ => tail_of (τ := trajOf R) hP h0 hz (hop_succ hop he) thunk T.code hf (I.ok _ _ hc) h) view
     · exact absurd h.1 (not_edgeStep I hi hy' hc)
   -- an event
@@ -251,7 +254,7 @@ theorem kept_next {σa : State World} (run : k.2 = R.E k.1 → BranchRun P R.T.s
     have e := S'.at_
     rw [hstp] at e
     cases e
-    exact kept_event htbl hRB h0 hz thunk T Sh hg hop he run ahead np CL hs tpc S' (sf ci hs) hk stub
+    exact kept_event htbl hRB h0 hz thunk T Sh hg hop he run ahead np keep CL hs tpc S' (sf ci hs) hk stub
   · have view := (S.br _ _ _ rfl).2.hop.view
     rw [eA, eP] at view
     obtain ⟨stp, cd, th, el, hstp, hk⟩ : ∃ stp cd th el,
@@ -277,7 +280,7 @@ theorem kept_next {σa : State World} (run : k.2 = R.E k.1 → BranchRun P R.T.s
         cases hb2
         rw [bk] at hk1
         cases hk1
-    exact kept_branch htbl hRB h0 hz thunk T hg hop he run ahead np CL hf hs hc hj hst0 ha view
+    exact kept_branch htbl hRB h0 hz thunk T hg hop he run ahead np keep CL hf hs hc hj hst0 ha view
 
 end Run
 
@@ -312,8 +315,8 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
       ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
     {σa : State World} {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σa (R.T.st k.1))
-    (own : k.2 = R.E k.1 → ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s →
-      CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1)) :
+    (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
+      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))) :
     (semW P mabi R).erase ev = [] ∧ wdepthT R k' ≤ wdepthT R k ∧
       (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k' ∧
@@ -324,13 +327,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
   have K := kept_next hRB h0 hz thunk htbl hP Sh hg (fn g hg) T E0 sf hop hI hp hx hl hsrc runs stub
     (SilentOp.silent_op hRB hC hE h0 hz thunk (fn g hg) T E0 hop ep hI (fun j hj => push_same j hj)
       fun he => (mac he).1)
-    (fun he => (mac he).1) ahead np
-  have own' : ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) →
-      CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1) := by
-    rcases id hop with ⟨-, hk, -⟩ | ⟨he, -⟩
-    · rw [hk]
-      exact fun _ _ h => h
-    · exact own he
+    (fun he => (mac he).1) ahead np keep
   have hfg : (R.T.st k.1).func = g := by
     obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of (fn g hg) hp hx hl
     obtain ⟨y, ch, htp, -⟩ := EmptySel.at_inv hI (pi := pi) (ci := ci) (ar0 := ar0) (w0 := w0) (tr := tr)
@@ -359,7 +356,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
   refine ⟨K.quiet, Nat.le_of_eq ?_, n1, n2,
     inv_stay reads0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 lk lf (fn g hg).paths hp hx hsrc hI runs
       (opens k' (.hop trav.1 hop n1.1 n1.2.1)),
-    ⟨⟨K.outcome.trans run, K.alive⟩, CalleeRun.stackK_keep sk rfl K.frames own', K.ahead, by rw [hfn]; exact rc⟩⟩
+    ⟨⟨K.outcome.trans run, K.alive⟩, CalleeRun.stackK_keep sk rfl K.frames K.callers, K.ahead, by rw [hfn]; exact rc⟩⟩
   unfold wdepthT wdepth
   rw [K.frames, K.outcome]
 
@@ -394,8 +391,8 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
       ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σs (R.T.st k.1))
     (ent : EntryCsr P mabi eC' ks (R.T.st k'.1)) (pend : Pend P R ks k.1)
-    (own : k.2 = R.E k.1 → ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s →
-      CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1)) :
+    (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
+      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
       (if p.shape.src i then (semW P mabi R).SrcPlus σs evs σs'
        else σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k) ∧
@@ -409,7 +406,7 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
        else (R.Cut k' ∧ ¬ R.U k'.1) ∧ ∃ eC' pin', CutStart P g eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
           Stacked P mabi R (StackR P mabi R row) eC' ks σs' k') := by
   obtain ⟨q, hd, n1, n2, hI', st'⟩ := stay_next fn hRB hC hU hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf hop stubB
-    trav ep hI pre hp hx hl hsrc arm runs opens stub mac stack own
+    trav ep hI pre hp hx hl hsrc arm runs opens stub mac stack keep
   refine ⟨σs, [], q.symm, ?_, ?_⟩
   · rw [if_neg (by rw [hsrc]; exact Bool.false_ne_true)]
     exact ⟨rfl, rfl, hd⟩

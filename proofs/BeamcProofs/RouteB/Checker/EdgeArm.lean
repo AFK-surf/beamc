@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.EdgeCut
+import BeamcProofs.RouteB.Checker.AheadStay
 import BeamcProofs.RouteB.Checker.EdgeLand
 import BeamcProofs.RouteB.Checker.LastIter
 import BeamcProofs.RouteB.Checker.RetArm
@@ -12,8 +13,7 @@ event (`EmptyEnd.plain_end`), at the certificate's cut (`EdgeLand.edge_pc`), whi
 block, and the cut's contract holds (`EdgeCut.edge_cut`), in the cut's frame (`EdgeLand.cutFrame_edge`);
 the stack relation is kept (`plain_edge`).
 
-Named premises: `EdgeStat` (the certificate's shape, ABI table); `al8` (HEAP-BUMP-8); `sep`, `osep`, `omem`;
-`own` as `stay_next`'s.
+Named premises: `EdgeStat` (the certificate's shape, ABI table); `al8` (HEAP-BUMP-8); `sep`, `osep`, `omem`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.EdgeArm
@@ -111,9 +111,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
     (osep : MachEv.OffSeparated (P.X g).mabi (P.X g).prog (R.T.st k'.1))
     (omem : MachEv.OffInMem (P.X g).prog (R.T.st k'.1))
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σs (R.T.st k.1))
-    (ent : EntryCsr P mabi eC ks (R.T.st k.1)) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1)
-    (own : k.2 = R.E k.1 → ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s →
-      CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1)) :
+    (ent : EntryCsr P mabi eC ks (R.T.st k.1)) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
       (if p.shape.src i then (semW P mabi R).SrcPlus σs evs σs'
        else σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k) ∧
@@ -187,15 +185,10 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
       exact ⟨s1, _, es, h1, srcSteps_of r, rfl⟩
   · rw [if_neg hl, hend]
     obtain ⟨⟨run0, np⟩, sk, ahead, rc⟩ := stack
-    have own' : ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) →
-        CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1) := by
-      rcases id hop with ⟨-, hk, -⟩ | ⟨he, -⟩
-      · rw [hk]
-        exact fun _ _ h => h
-      · exact own he
     refine ⟨hcut, eC, _, ⟨con, frame, BeamcProofs.CertCheck.CutFrame.cutHeap_of sep osep omem⟩,
       ⟨⟨by rw [hst]; exact run0, by rw [hst]; exact np⟩,
-      CalleeRun.stackK_keep sk pk.stack (by rw [hst] <;> rfl) own', ?_, by rw [hst]; exact rc⟩, ?_,
+      CalleeRun.stackK_keep sk pk.stack (by rw [hst] <;> rfl)
+        (fun _ _ h => by rw [hst]; exact AheadStay.kept_move h), ?_, by rw [hst]; exact rc⟩, ?_,
       pend_hop nr hRB hop (by rw [hst]) pend⟩ <;> rw [hst]
     swap
     · exact EntryCsrOf.entryCsr_congr (fun _ _ => rfl) (viewLe_refl _) ent

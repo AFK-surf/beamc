@@ -44,11 +44,6 @@ open BeamcProofs.Sim
 
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
 
-/-- **Moving the pc keeps what is kept of the caller.** -/
-theorem kept_move {arch : MachEv.Arch} {prog : MachEv.Prog} {s t : MachEv.State World} {q : Nat}
-    (h : CalleeRun.Kept arch mabi prog s t) : CalleeRun.Kept arch mabi prog s (movePc t q) :=
-  ⟨h.frames, h.ctx, h.ctxAddr, h.stack, h.roots, h.procs, h.slim, h.lims⟩
-
 /-- **The macro step at a `Ret`** ends right after it. -/
 theorem ret_hop (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
@@ -130,7 +125,7 @@ theorem into_of {row : MachEv.AbiRow} (hr : CalleeRow row) (lay : SaveLayout P.a
   cases hf
   have hpc : s'.m.pc = K.call.m.pc + 1 := hpc
   refine ⟨lims, fun kp st => ?_, fun _ kp ss at_ st cb sl lm => ?_, hf', hproc, ?_, ret⟩
-  · exact CalleeRun.kept_exit_site hr fc rk rs st (kept_move (q := q) kp) ⟨ent.keep, ent.root⟩ back e hf' hpc
+  · exact CalleeRun.kept_exit_site hr fc rk rs st (AheadStay.kept_move (q := q) kp) ⟨ent.keep, ent.root⟩ back e hf' hpc
   · exact CalleeRun.kept_call_site hr.collects hr.noSlots lay fc ss kp at_ st cb sl lm
   · exact MachEv.heapView_congr mem hproc heap
 

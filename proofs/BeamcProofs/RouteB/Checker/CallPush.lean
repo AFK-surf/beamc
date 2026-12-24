@@ -57,7 +57,7 @@ theorem stackK_call (lay : SaveLayout P.arch) (c : FrameCert P.arch P.prog) (ck 
   have site := rs.siteOk sep (.inl ⟨f, n, hop, hth⟩) e
   have h' : StackK P mabi R row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) ks σs k.call := by
     rw [hk]
-    exact stackK_keep h rfl rfl fun _ _ kp => RetMach.kept_move kp
+    exact stackK_keep h rfl rfl fun _ _ kp => AheadStay.kept_move kp
   exact stackK_push h' rfl hs resume (kept_entry lay c ck push site hop hth e) site
     fun s _ kp => rs.at_ s kp.frames kp.lims.1
 

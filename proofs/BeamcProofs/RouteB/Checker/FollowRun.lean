@@ -28,6 +28,7 @@ open BeamcProofs.RouteB.Checker.CutWholeBoot (BootX)
 open BeamcProofs.RouteB.Checker.CutWholeBootRun
 open BeamcProofs.RouteB.Checker.CutWholeRuns
 open BeamcProofs.RouteB.Checker.EmptySteps
+open BeamcProofs.RouteB.Checker.AheadStay (KeepsCallers StaysAt)
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.RunProph
 open BeamcProofs.RouteB.Checker.StackRun
@@ -64,6 +65,9 @@ noncomputable abbrev selfRun (τ : Traj (edgeW P mabi) s0) : WRun (selfProg τ) 
 /-- **What the steps of a run ask** (`stepW_of`, `stepL_of`): of one step along a listed path on the
 machine's arm, the source at its own position or waiting at a tail BIF. -/
 structure StepsOwe (R : WRun P mabi) (row : MachEv.AbiRow) : Prop where
+  /-- A step that stays keeps the pending callers (`KeptStep.keeps_stay`). -/
+  keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
+    KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))
   step : ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → R.Trav g c k0 i k →
     EmptyPos (P.X g) (P.W g) R.Cut c π i k →
     BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
@@ -95,7 +99,9 @@ theorem runStat_self (R0 : Reads) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames 
     (stub : ∀ m, InLen τ.len m → InStub P τ.st m → ∃ op, opOf P (τ.st m) = some op ∧ StubLike op)
     (mem : ∀ m, InLen τ.len m → MemHere P.arch mabi P.prog (τ.st m))
     (xret : ∀ i, InLen τ.len (i + 1) → Resolved P τ.st i →
-      (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret) : RunStat (selfRun τ) where
+      (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret)
+    (keep : ∀ m, InLen τ.len (m + 1) → StaysAt P (τ.st m) (τ.st (m + 1)) →
+      KeepsCallers P mabi (τ.st m) (τ.st (m + 1))) : RunStat (selfRun τ) where
   B := rfl
   Cut := rfl
   E := rfl
@@ -112,6 +118,7 @@ theorem runStat_self (R0 : Reads) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames 
   stub := stub
   mem := mem
   xret := xret
+  keep := keep
   opens := fun h c π' => slotOpens_run (R := baseRun τ) R0 (oneCut_of rfl) (atrav_withProph (R := baseRun τ) h) c π'
 
 /-- **The whole-program obligations of a run with its own prophecies.** -/
@@ -121,7 +128,7 @@ theorem obl_self (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
     (hne : ∃ L, L ∈ P.ulens) :
     WholeObligations (selfProg τ) mabi (selfRun τ)
       (wholeChecked (selfProg τ) mabi (selfRun τ) (StackR (selfProg τ) mabi (selfRun τ) row)) := by
-  have r := runStat_self R0 h0 hz h.abs h.stub h.mem h.xret
+  have r := runStat_self R0 h0 hz h.abs h.stub h.mem h.xret h.steps.keep
   refine WholeRun.whole_of R0 (S _ _ _) r (fun x hx => EmptySteps.cutB (P := P) (len := τ.len) x hx) ?_
     (stepW_of R0 (S _ _ _) r h.steps.step) (stepL_of R0 (S _ _ _) r h.steps.left) ulens hne
   intro g eC pin c σs k hg hk hs
