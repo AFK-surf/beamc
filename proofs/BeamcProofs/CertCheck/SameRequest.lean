@@ -40,13 +40,12 @@ theorem effect_of_quiet {runtime : Runtime World} {commutes : Nat → Nat → Na
     {w w₁ : World} (keep : ProcKeep σs σs') (hw : w₁ = w) : EffectAhead runtime commutes σs σs' w w₁ :=
   ⟨keep.pid, keep.mailbox, .inl ⟨hw, keep.world⟩⟩
 
-/-- **One builtin call on each side is one request.** The source runs silently from `σs` to `σ1` and calls there,
-which returns `v`; the row called from `σt`. -/
+/-- **One builtin call on each side is one request.** The source runs silently from `σs` to `σ1` and calls there;
+the row called from `σt`. -/
 theorem effect_of_call {runtime : Runtime World} {arch : Arch} {prog : Prog} {names : List String}
     {σs σ1 σs' : State World} {σt : MachEv.State World} {tr : Trace} {w₁ : World} {argWord : Nat → BitVec 64}
-    {modAtom funAtom arity : Nat} {args : List FullVal} {v : FullVal} (keep : ProcKeep σs σ1)
+    {modAtom funAtom arity : Nat} {args : List FullVal} (keep : ProcKeep σs σ1)
     (src : Called runtime σ1 σs' modAtom funAtom args)
-    (ret : (runtime.bifStep σ1.process.world σ1.currentModule modAtom funAtom args).1 = .returned v)
     (tgt : BifCalled arch prog runtime σt tr w₁ argWord modAtom funAtom arity)
     (hmod : prog.modAtom σt.func = σ1.currentModule)
     (same : ArgsRepr (heapView arch prog σt) ((List.range arity).map argWord) args)
@@ -55,9 +54,8 @@ theorem effect_of_call {runtime : Runtime World} {arch : Arch} {prog : Prog} {na
   obtain ⟨args', outcome, len, adm, repr, step⟩ := tgt
   obtain rfl := argsRepr_functional repr same
   refine ⟨src.pid.trans keep.pid, src.mailbox.trans keep.mailbox,
-    .inr ⟨σ1.currentModule, modAtom, funAtom, args', v, ?_, ?_, ?_, ?_⟩⟩
+    .inr ⟨σ1.currentModule, modAtom, funAtom, args', ?_, ?_, ?_⟩⟩
   · rw [len, ← hnames, ← hnames]; exact adm
-  · rw [← keep.world]; exact ret
   · rw [src.world, keep.world]
   · rw [← hmod, step]
 

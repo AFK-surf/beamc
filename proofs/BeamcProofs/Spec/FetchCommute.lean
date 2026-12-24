@@ -2,12 +2,12 @@ import BeamcProofs.Spec.FullRuntime
 import BeamcProofs.Spec.F0Builtins
 
 /-!
-# `FetchCommute`: an admitted BIF that returns commutes with earlier fetches
+# `FetchCommute`: an admitted BIF commutes with earlier fetches
 
 The compiled code fetches signals at calls where the source has no counterpart (a Yield), so its
-world may be some fetches ahead of the source's (`MachRel.ahead`). After a BIF call that returns into
-compiled code the two worlds have to be the same fetches apart again; `Runtime.FetchLocal` says only
-that the call answers the same on both. On the strict route no BIF call returns into compiled code
+world may be some fetches ahead of the source's (`MachRel.ahead`). After a BIF call that goes on in
+compiled code, by its value or by its exception edge, the two worlds have to be the same fetches
+apart again; `Runtime.FetchLocal` says only that the call answers the same on both. On the strict route no BIF call goes on in compiled code
 (every one is a tail call), so nothing there takes this: it is a premise of the CUT statement only
 (`CUT-WORLD-AHEAD`), not a part of `ArrivalsOk`.
 -/
@@ -18,8 +18,8 @@ variable {World : Type}
 
 /-- **`FETCH-COMMUTE`**, for the process `pid` that makes the calls and the requests `commutes` (the
 admission rule `fetch_commutes`): two worlds
-`msgs` apart before a call that returns are `msgs` apart after it, the same messages in the same
-order. It speaks of the worlds only: that the call answers the same on both is `FetchLocal`.
+`msgs` apart before a call are `msgs` apart after it, the same messages in the same order, whether it
+returns a value or raises. It speaks of the worlds only: that the call answers the same on both is `FetchLocal`.
 `Fetches.trans` then adds what the call itself fetches.
 
 **The admission rule**, read from beamrt per BIF: the call neither puts a signal on its caller's own
@@ -55,11 +55,10 @@ message for the side that has not fetched it yet; `unlink/1`, `demonitor/1,2` an
   cannot be fetched before the call and is never in `msgs` (an admitted BIF drains nowhere inside);
 * only fetches that bring no exit: one that does ends the process inside the runtime call.
 
-**Only for a call that returns a value.** After an exception no compiled code runs on: the CUT route
-refuses every function that has a call with a handler, a local call as much as a runtime call
-(`tgt_cover` refuses a `Barrier` with an `exit`, `CC_COVER`), so an exception leaves every compiled
-frame and reaches no handler of a caller (`RULES.md` EXC-UNWIND-MULTI). When calls with handlers are
-admitted, this clause has to cover the exception too.
+**For a call that raises as for one that returns.** A builtin's call with an exception edge is admitted
+on the CUT route (U1): after it raised, the same frame runs on at the edge's block, and the two worlds
+have to be the same fetches apart there too. The rule above is asked of the call whatever its outcome:
+the audit of an admitted BIF reads its raising paths too. An exception that leaves the frame needs no clause: it leaves every compiled frame (`RULES.md` EXC-UNWIND-MULTI).
 
 **`pid` is a parameter, not "every process"**: `bifStep` names no caller, and the rule speaks of the
 caller's queue only. A BIF that keeps the rule may still send to another process, and of that one's
@@ -68,10 +67,9 @@ queue the clause would be false. A statement takes it at the pid of the process 
 A runtime clause meant to hold of beamrt for good, like `FETCH-LOCAL`. -/
 def Runtime.FetchCommute (runtime : Runtime World) (pid : EntityId) (commutes : Nat → Nat → Nat → Prop) :
     Prop :=
-  ∀ w w' msgs callerMod modAtom funAtom args v,
+  ∀ w w' msgs callerMod modAtom funAtom args,
     commutes modAtom funAtom args.length →
     runtime.Fetches pid w msgs none w' →
-    (runtime.bifStep w callerMod modAtom funAtom args).1 = .returned v →
     runtime.Fetches pid (runtime.bifStep w callerMod modAtom funAtom args).2.1 msgs none
       (runtime.bifStep w' callerMod modAtom funAtom args).2.1
 
@@ -79,7 +77,7 @@ def Runtime.FetchCommute (runtime : Runtime World) (pid : EntityId) (commutes : 
 (`F0Builtin`, `certified.rs` `ADMITTED`), under the linked atom names. **Not** for the calls the
 certified gate admits by their arguments (#1772's rows, #2102's `F0BifCall`): `process_flag(trap_exit,
 true)` is one and breaks the rule, so the clause would be false of them. They need no clause here: the
-CUT route takes a BIF call that returns into compiled code only for an `F0Builtin`
+CUT route takes a BIF call that goes on in compiled code only for an `F0Builtin`
 (`f0_builtin` in `segprod.rs`). To admit such a row on that route, `commutes` has to read the arguments too. -/
 def Runtime.F0FetchCommute (runtime : Runtime World) (pid : EntityId) (names : List String) : Prop :=
   runtime.FetchCommute pid fun m f a => F0Builtin (names.getD m "") (names.getD f "") a
@@ -103,14 +101,14 @@ theorem f0Builtins_no_breaker : ∀ b ∈ fetchCommuteBreakers, b ∉ f0Builtins
 /-- A runtime where nothing arrives has it, for any set of requests. -/
 theorem Runtime.OneProcess.fetchCommute {runtime : Runtime World} (one : runtime.OneProcess)
     {pid : EntityId} {commutes : Nat → Nat → Nat → Prop} : runtime.FetchCommute pid commutes := by
-  intro w w' msgs callerMod modAtom funAtom args v _ h _
+  intro w w' msgs callerMod modAtom funAtom args _ h
   obtain ⟨rfl, -, rfl⟩ := Runtime.Fetches.of_oneProcess one h
   exact .done _
 
 /-- So has a runtime where a message does arrive. -/
 theorem Runtime.arrivalWitness_fetchCommute {pid : EntityId} {commutes : Nat → Nat → Nat → Prop} :
     Runtime.arrivalWitness.FetchCommute pid commutes := by
-  intro w w' msgs callerMod modAtom funAtom args v _ h _
+  intro w w' msgs callerMod modAtom funAtom args _ h
   have same : ∀ w, (Runtime.arrivalWitness.bifStep w callerMod modAtom funAtom args).2.1 = w := by
     intro w
     unfold Runtime.bifStep
@@ -134,8 +132,7 @@ def Runtime.commuteWitness : Runtime (Bool × Nat) where
 
 theorem Runtime.commuteWitness_fetchCommute {pid : EntityId} {commutes : Nat → Nat → Nat → Prop} :
     Runtime.commuteWitness.FetchCommute pid commutes := by
-  intro w w' msgs callerMod modAtom funAtom args v _ h ret
-  clear ret
+  intro w w' msgs callerMod modAtom funAtom args _ h
   obtain ⟨k, hk⟩ : ∃ k, ∀ w, (Runtime.commuteWitness.bifStep w callerMod modAtom funAtom args).2.1 =
       (w.1, w.2 + k) := by
     unfold Runtime.bifStep
