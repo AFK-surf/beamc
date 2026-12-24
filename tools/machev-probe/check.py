@@ -267,8 +267,9 @@ def atom_names(path):
 def sep_check(e, stats, add_fail):
     """C20 (R-RT-SEPARATED: RowSat's Separated and OffInMem for the blocks): at the call's return the
     young words [young start, heap_limit), the old block, the stack reservation [stack_lo, stack_hi)
-    and the ctx words are pairwise apart, and the old block is readable. Undecided without the
-    layout (no young / stack bounds)."""
+    and the ctx words are pairwise apart, heap_limit + 2^31 does not pass 2^64
+    (`Separated.limitRoom`), and the old block is readable. Undecided without the layout (no young /
+    stack bounds)."""
     g = (e.get("post") or {}).get("regions")
     if not g or "young" not in g or "stack" not in g:
         stats[(e["callee"], "c20-undecided")] += 1
@@ -284,6 +285,8 @@ def sep_check(e, stats, add_fail):
             (a0, a1), (b0, b1) = parts[a], parts[b]
             if a0 < a1 and b0 < b1 and not (a1 <= b0 or b1 <= a0):
                 add_fail("C20 Separated", "%s [%#x, %#x) overlaps %s [%#x, %#x)" % (a, a0, a1, b, b0, b1))
+    if y[1] + 2 ** 31 > 2 ** 64:
+        add_fail("C20 Separated", "heap_limit %#x + 2^31 > 2^64" % y[1])
     if g.get("old_readable") is False:
         add_fail("C20 OffInMem", "old block [%#x, %#x) not readable" % tuple(g["old"]))
 
