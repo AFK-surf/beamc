@@ -750,6 +750,9 @@ theorem thunkReturn_f0 : General.ThunkReturnAllX86 (obj := objF0) modelF0 bootRe
     | exited h => exact notLanding h.1
     | returned h => exact notLanding h.1
 
+/-- F0 has no lambda, so its lambda table is empty. `LinkDataWitness.loadsImage_lam` has one. -/
+theorem lambdaCode_f0 : objF0.lambdaCode = noLiterals.lambda := rfl
+
 /-- **D4: `LoadsImage` holds on the real F0 object (x86-64)**, THUNK-RETURN by `thunkReturn_f0`. -/
 theorem loadsImage_f0_x86 :
     ∃ (World : Type) (model : NativeModel (X86StOf objF0.text objF0.relocs) World)
@@ -768,7 +771,8 @@ theorem loadsImage_f0_x86 :
       thunkReturn := thunkReturn_f0
       arrivals := Runtime.OneProcess.arrivalsOk ⟨fun _ _ => rfl, fun _ => rfl⟩
       linkData := NativeModel.LinkData.of_eq fun _ => rfl
-      litLoaded := fun _ h => by cases h }⟩
+      litLoaded := fun _ h => by cases h
+      lambdas := lambdaCode_f0.symm }⟩
 
 /-! ## Non-vacuity (R10) -/
 
