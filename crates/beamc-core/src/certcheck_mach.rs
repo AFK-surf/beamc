@@ -6273,7 +6273,9 @@ mod path_check {
     /// its message), the row's defs as `Val(dst)`: a barrier result denotes the returned value's
     /// representation in the current heap, like any `Val`, so it survives a GC as a root (the
     /// `Val` rule) instead of a fresh word that the GC would refresh. Others (a tail call's
-    /// result, an unpaired barrier) keep fresh results. Relies on each `dst` being defined once
+    /// result, an unpaired barrier) keep fresh results. A row the path leaves by its failure edge
+    /// (U1, a BIF call that raised) returned no value: its entry is empty, so the barrier's result
+    /// is a fresh word, and no term (`barrier_terms`). Relies on each `dst` being defined once
     /// on the path (SSA, a cut path never re-enters a block): a `dst` named twice is refused
     /// (`None`, fail closed).
     ///
@@ -6316,9 +6318,10 @@ mod path_check {
     }
 
     /// The `Val(dst)` results of the barrier row at src step `ss` (`None`: not a barrier row, or
-    /// `Send`, whose result is the message); `Err` when a `dst` is already in `seen`.
+    /// `Send`, whose result is the message); no result at the row the path leaves by its failure
+    /// edge (the call raised); `Err` when a `dst` is already in `seen`.
     fn pair_results(ar: &mut Arena, f: &SsaFunction, pc: &crate::certfmt::PathCert, ss: u32, seen: &mut Vec<u32>) -> Result<Option<Vec<u32>>, ()> {
-        let (b, k) = match src_row_at(f, pc, ss) {
+        let (b, k, left) = match src_row_at(f, pc, ss) {
             Some(x) => x,
             None => return Ok(None),
         };
@@ -6326,6 +6329,9 @@ mod path_check {
         let send = matches!(row, SsaInstr::Send { .. });
         if send || barrier_key(row).is_none() {
             return Ok(None);
+        }
+        if left {
+            return Ok(Some(Vec::new()));
         }
         let mut defs: Vec<ValId> = Vec::new();
         crate::ssa::verify::instr_defs(row, &mut defs);
@@ -6411,6 +6417,30 @@ mod path_check {
         out
     }
 
+    /// The results `res` of the barrier at tgt step `step` that enter `st.terms`: none when its src
+    /// row gave it no value (`paired_results`' entry has another length: the call raised, and the
+    /// word is `THE_NON_VALUE`), else `term_subset`.
+    fn barrier_terms(ar: &Arena, bar_res: &[(u32, Vec<u32>)], step: u32, res: &[u32], term_res: &[u32]) -> Vec<u32> {
+        if paired_without_value(bar_res, step, res.len()) {
+            Vec::new()
+        } else {
+            term_subset(ar, res, term_res)
+        }
+    }
+
+    /// Has the barrier at tgt step `step` an entry in `bar_res` that names not its `n` results?
+    fn paired_without_value(bar_res: &[(u32, Vec<u32>)], step: u32, n: usize) -> bool {
+        let mut out = false;
+        let mut j = 0;
+        while j < bar_res.len() {
+            if bar_res[j].0 == step {
+                out = bar_res[j].1.len() != n;
+            }
+            j += 1;
+        }
+        out
+    }
+
     fn contains_u32(xs: &[u32], x: u32) -> bool {
         let mut found = false;
         let mut i = 0;
@@ -6423,8 +6453,9 @@ mod path_check {
 
     /// The instruction at src step `ss` of the certificate's src path (`src_walk`'s numbering:
     /// one step per row, then one for the terminator; a block left at its failure row stops there);
-    /// `None` for a terminator or past the path.
-    fn src_row_at(f: &SsaFunction, pc: &crate::certfmt::PathCert, ss: u32) -> Option<(usize, usize)> {
+    /// `None` for a terminator or past the path. The flag: the path leaves the block there, by the
+    /// row's failure edge.
+    fn src_row_at(f: &SsaFunction, pc: &crate::certfmt::PathCert, ss: u32) -> Option<(usize, usize, bool)> {
         let mut step: u32 = 0;
         let mut out = None;
         let mut bad = false;
@@ -6440,7 +6471,8 @@ mod path_check {
                 let left = fr != NONE;
                 let n = if left { fr as usize + 1 } else { f.blocks[b].instrs.len() };
                 if ss >= step && ((ss - step) as usize) < n {
-                    out = Some((b, (ss - step) as usize));
+                    let k = (ss - step) as usize;
+                    out = Some((b, k, k as u32 == fr));
                 }
                 step = step.saturating_add(n as u32);
                 if !left {
@@ -6499,7 +6531,7 @@ mod path_check {
                 }
                 let epoch = st.epoch;
                 let prev = alive_at(ps, epoch);
-                let terms = term_subset(ar, &res, &ps.term_res);
+                let terms = barrier_terms(ar, &ps.bar_res, step, &res, &ps.term_res);
                 if finish_barrier(ar, seg, st, step, &res, &terms, cur) {
                     ps.lits_ep.push((epoch, ps.lits.v.clone()));
                     if barrier_collects(op) {
@@ -7819,7 +7851,9 @@ mod path_check {
         // Only a target-word decision (`W_LIT_SAME` on the check's literal): no DERIVE row
         // concludes a word-layer `SetCC`, so a `Derive` here could pass only through `⊥`
         // (RULES.md U1-EXC-TGT-WORD).
-        if !is_from_tgt_word(dc) {
+        // The check's literal is taken in the epoch the call's barrier opened: until the next
+        // boundary the path is not yet decided (U1-EXC-EPOCH).
+        if !in_call_epoch(ps, dc) {
             return CC_DECIDE;
         }
         let justified = justifies(ar, ps, px, dc, raised, takes, work);
@@ -7835,9 +7869,25 @@ mod path_check {
         VALID
     }
 
-    /// Is `d` a `FromTgtWord` decision (the only kind `exc_decide` accepts)?
-    fn is_from_tgt_word(d: Decision) -> bool {
-        matches!(d, Decision::FromTgtWord { .. })
+    /// Is `d` a `FromTgtWord` decision (the only kind `exc_decide` accepts) whose literal was taken
+    /// in the epoch opened by the last consumed barrier, the call's own?
+    fn in_call_epoch(ps: &P, d: Decision) -> bool {
+        match d {
+            Decision::FromTgtWord { step, .. } => match lit_ep_of(ps, step) {
+                Some((_, _, ep)) => ep > 0 && last_bar_epoch(ps) == Some(ep - 1),
+                None => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// The epoch the last consumed barrier ran in (it opened the next one).
+    fn last_bar_epoch(ps: &P) -> Option<u32> {
+        if ps.next_bar == 0 || ps.next_bar > ps.bars.len() {
+            None
+        } else {
+            Some(ps.bars[ps.next_bar - 1].epoch)
+        }
     }
 
     /// Is `ins` a `CallBif` row? (A helper, so that `src_row`'s continuation is not split.)
@@ -7990,7 +8040,8 @@ mod path_check {
                     return RowOut::Next;
                 }
                 // SRC-ROW-AT-DST: each result is this row's own `Val(dst)`, not another row's.
-                if !results_are_dsts(ar, &s.defs, &res) {
+                // On the raised outcome it is a fresh word: the call returned no value.
+                if !results_named(ar, &s.defs, &res, takes) {
                     return RowOut::Bad(CC_SYNC);
                 }
                 // U1: a BIF call with an exception edge decides whether it raised (a helper, so
@@ -8031,6 +8082,26 @@ mod path_check {
         let ai = a.0 as usize;
         let bi = b.0 as usize;
         ai < f.val_types.len() && bi < f.val_types.len() && f.val_types[ai] == f.val_types[bi]
+    }
+
+    /// `src_row`'s check of a paired barrier's results: the row's own `Val(dst)`s, or, when the
+    /// row leaves by its exception edge, fresh words.
+    fn results_named(ar: &Arena, defs: &[(ValId, u32)], res: &[u32], takes: bool) -> bool {
+        if takes {
+            all_fresh(ar, res)
+        } else {
+            results_are_dsts(ar, defs, res)
+        }
+    }
+
+    fn all_fresh(ar: &Arena, res: &[u32]) -> bool {
+        let mut ok = true;
+        let mut d = 0;
+        while d < res.len() && ok {
+            ok = matches!(ar.get(res[d]), Node::Fresh(_));
+            d += 1;
+        }
+        ok
     }
 
     /// Is each of a paired barrier's results `res` the leaf `Val(dst)` of the row's destination it is
@@ -10104,15 +10175,15 @@ mod path_check {
             let path = |f_blocks: Vec<u32>, f_arms: Vec<u32>| PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks, f_arms, end: PathEnd::Exit };
             // Arm 0 of block 0 is the failure of its row 0; the walk is then at step 1.
             let fails = path(alloc::vec![0, 1], alloc::vec![0, 0]);
-            assert_eq!(src_row_at(&f, &fails, 0), Some((0, 0)));
-            assert_eq!(src_row_at(&f, &fails, 1), Some((1, 0)));
-            assert_eq!(src_row_at(&f, &fails, 2), Some((1, 1)));
+            assert_eq!(src_row_at(&f, &fails, 0), Some((0, 0, true)));
+            assert_eq!(src_row_at(&f, &fails, 1), Some((1, 0, false)));
+            assert_eq!(src_row_at(&f, &fails, 2), Some((1, 1, false)));
             assert_eq!(src_row_at(&f, &fails, 3), None);
             // Arm 1 of block 0 is its terminator: every row, then one step.
             let through = path(alloc::vec![0, 1], alloc::vec![1, 0]);
-            assert_eq!(src_row_at(&f, &through, 1), Some((0, 1)));
+            assert_eq!(src_row_at(&f, &through, 1), Some((0, 1, false)));
             assert_eq!(src_row_at(&f, &through, 2), None);
-            assert_eq!(src_row_at(&f, &through, 3), Some((1, 0)));
+            assert_eq!(src_row_at(&f, &through, 3), Some((1, 0, false)));
         }
 
         /// SRC-ROW-AT-DST: a row binds only its own `Val(dst)` leaves.
@@ -10515,6 +10586,18 @@ mod path_check {
             let mut ar = Arena::new();
             let (s0, s1) = (seg0(&mut ar, nv), seg1(&mut ar));
             assert_eq!(check_mach_listed(&mut ar, &f, &any_facts(&f), &[s0, s1], &cert(crate::certcheck_word::W_LIT_SAME), &bif_abi()), VALID);
+            // The raised row names no result, so the barrier's word is fresh there and no term; the
+            // other path's is the row's own `Val(1)`.
+            let c = cert(crate::certcheck_word::W_LIT_SAME);
+            let mut ar0 = Arena::new();
+            let named = |ar: &mut Arena, i: usize| paired_results(ar, &f, &c.cut.paths[i], &c.paths[i], &[]);
+            assert_eq!(named(&mut ar0, 0), Some(alloc::vec![(0, Vec::new())]));
+            let v1 = ar0.val(1);
+            assert_eq!(named(&mut ar0, 1), Some(alloc::vec![(0, alloc::vec![v1])]));
+            let r = ar0.fresh();
+            assert_eq!(barrier_terms(&ar0, &[(0, Vec::new())], 0, &[r], &[]), Vec::<u32>::new());
+            assert_eq!(barrier_terms(&ar0, &[], 0, &[r], &[]), alloc::vec![r]);
+            assert_eq!(barrier_terms(&ar0, &[(0, alloc::vec![v1])], 0, &[v1], &[v1]), alloc::vec![v1]);
             // Another rule does not decide a word condition.
             let mut ar2 = Arena::new();
             let (s0, s1) = (seg0(&mut ar2, nv), seg1(&mut ar2));
