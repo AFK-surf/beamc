@@ -7,11 +7,12 @@ and `n` writes) and keeps L1's `TermCmpVal` for every node (`CmpInv`). A substit
 nothing: at the point where `subst` resolves a segment comparison into the path code `(e, n)` of the
 current epoch and writes, the prophecy's entry is that point's memory (`CmpProphecyAt`, what
 `HoldsM.mem` says the point's memory is), so the node's word is the comparison the runtime makes
-there (`cohAt_termCmp_at`).
+there (`TermCmpSubst.subst_cmp`: the path code of the state's slot;
+`Coh`'s `TermCmpVal`: its word).
 
 Nodes earlier paths left in the shared arena need no history: the path's start evaluates the whole
 arena under `cm` (`TermCmpCoh.cmpInv_whole`); a node whose slot this path never reaches is never
-read by this path's decisions (`TERMCMP-PROVENANCE`, "on this path").
+read by this path's decisions.
 -/
 import BeamcProofs.CertCheck.Walk
 
@@ -42,34 +43,6 @@ substitution whose result it decides on. -/
 def CmpProphecy (cm : Nat → Nat → Option Memory) (R : Nat → Reads) (st : Nat → MState) (i : Nat) :
     Prop :=
   ∀ j ≤ i, CmpProphecyAt cm (R j) (st j)
-
-/-- **`TERMCMP-PROVENANCE` at one substitution** (named premise, OPEN, P1): a path-code node the
-substitution adds or reuses for its result is at the current slot `(epoch, writes so far)`
-(`certcheck_mach.rs:644-653`: `subst` makes one only from a segment's term comparison, with
-`st.epoch` and `st.mem.len()`; segments carry no path code, `opt_verify/seg.rs` `mach_tree_ok` /
-`term_cmp_write_ok`). -/
-def SubstProvenance (st : MState) (A : WArena) (r : Nat) : Prop :=
-  ∀ (k a b : U32) (e n x : Nat), A[r]? = some (WNode.Opaque k a b) → u k = termCmpCode e n x →
-    x < 2 → e < termCmpEpochs → n < termCmpWrites → e = st.epoch.val ∧ n = st.mem.val.length
-
-/-- **A comparison resolved at a point has the runtime's word there**: at a `CohAt` state whose
-point satisfies the prophecy, a path-code node of the current slot (the result of a `subst` there,
-`SubstProvenance`) has the comparison word of the point's memory and its operands' words. -/
-theorem cohAt_termCmp_at {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
-    {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option Memory}
-    {ma : Nat → Option Memory}
-    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
-    {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
-    {ar : Arena} {st : MState} (c : CohAt Zn R hv cm ma vn pin lits (ar, st)) (hp : CmpProphecyAt cm R st)
-    {r : Nat} (prov : SubstProvenance st (wArena ar) r) :
-    ∃ E ρ φ, Coh Zn R ar st E ρ φ ∧ E.cmpMem = cm ∧
-      ∀ (k a b : U32) (e n x : Nat), (wArena ar)[r]? = some (WNode.Opaque k a b) →
-        u k = termCmpCode e n x → x < 2 → e < termCmpEpochs → n < termCmpWrites →
-        ρ r = E.termCmpWord E.view (BitVec.ofNat 64 x) R.mem (ρ (u a)) (ρ (u b)) := by
-  obtain ⟨-, -, -, -, E, ρ, φ, hc, -, -, -, -, -, ci, ecm, -, -, -⟩ := c
-  refine ⟨E, ρ, φ, hc, ecm, fun k a b e n x hn hk hx he hw => ?_⟩
-  obtain ⟨rfl, rfl⟩ := prov k a b e n x hn hk hx he hw
-  exact ci.1.slot hn hk hx he hw (by rw [ecm]; exact hp)
 
 /-- The prophecy at a point is the memory `HoldsM.mem` gives there: the epoch's entry memory with
 the epoch's writes (a check the walk's caller makes from the run). -/
