@@ -244,7 +244,7 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
   have hcsr : EntryCsr P mabi (fun r => s'.m.regs r) (_ :: ks) s' :=
     entryCsr_call (fun r hr => ck r (.inl hr)) (by rw [hs']; exact post) (K := ⟨g, cc, ch, eC, pin, k0, k,
       movePc σt c.pos.val, callCont σ1 (ds.map (slot (P.X g).entry))⟩) rfl rfl
-      (by rw [hview]; exact viewLe_refl _) (entryCsr_congr (fun _ _ => rfl) (viewLe_refl _) hcs)
+      (by rw [hview]; exact viewLe_refl _) (entryCsr_congr (t := σt) (fun _ _ => rfl) (viewLe_refl _) hcs)
   refine ⟨_, _, ?_, RetArm.srcPlus_snoc run hlow, fin _ _ (_ :: ks) _
     ⟨entered_contract (rs := c.pB.ri.args.val) (pin := pin) (σt := σt) ec ea wf x4 (by rw [x1]; exact hrs) hoff hlen hle
       (by rw [x1, x2]; exact hview) (fun r hr => hregs r (ah r (x1 ▸ hr))) (hctx.trans (by rw [hproc])) hxw

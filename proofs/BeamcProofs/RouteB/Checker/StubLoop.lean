@@ -235,8 +235,7 @@ theorem same_label {l : U32} (hc : mach_verify.segprod.cut_of p l = ok opt_verif
           ok (.Ok (.Goto i), p, ar, sp, on1, first, prev, sub))) →
       p' = p ∧ ∀ kind ws, r ≠ .Ok (.Step kind ws) := by
     intro x h1 h2
-    rw [h1] at h2
-    have h1 := h2
+    replace h1 := h2.symm.trans h1
     obtain ⟨b, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
     cases b with
     | true =>
@@ -254,7 +253,7 @@ theorem same_label {l : U32} (hc : mach_verify.segprod.cut_of p l = ok opt_verif
   split at h
   · split at h
     · rename_i hcn
-      exact absurd hcn (by decide)
+      exact absurd hcn (by simp)
     · exact rest h rfl
   · exact rest h rfl
 
@@ -274,7 +273,7 @@ theorem same_jmp {l : U32} (hc : mach_verify.segprod.cut_of p l = ok opt_verify.
     cases Result.ok_injective hcc
     split at h
     · rename_i hcn
-      exact absurd hcn (by decide)
+      exact absurd hcn (by simp)
     · have e := Result.ok_injective h
       simp only [Prod.mk.injEq] at e
       exact ⟨e.2.1.symm, fun _ _ h => by rw [← e.1] at h; cases h⟩
