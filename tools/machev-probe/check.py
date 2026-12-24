@@ -173,6 +173,83 @@ def c21_check(e, stats, add_fail, ctx_roots=()):
         elif w0 & 3 == 3 and after[0][0] != w0:
             add_fail("C21 RelocFn", "immediate %#x became %#x (%s)" % (w0, after[0][0], after[0][1]))
 
+
+def packed_mfa(x, atoms):
+    """(name, arity) of the MFA packed in `x`: the layout of beamrt `bif_fast::apply_mfa_packed` (asm_ctx.rs), the
+    same as RowExport's `sfUnpack`."""
+    m, f, n = x & 0xFFFF, (x >> 16) & 0xFFFF, (x >> 32) & 0xFFFF
+    if atoms and m < len(atoms) and f < len(atoms):
+        return "%s:%s/%d" % (atoms[m], atoms[f], n), n
+    return "atom#%d:atom#%d/%d" % (m, f, n), n
+
+
+def outside_row(mfa, entered):
+    """Why the x registers of an applyMfa call are not the row's roots, None when they are. `mfa`: what it was asked
+    to call; `entered`: the symbol of the word it returned."""
+    if mfa in ("erlang:apply/2", "erlang:apply/3"):
+        # unwrapped by the resolver (C22's predicate): it writes the target's arguments into x0.., and the row has no
+        # successor there (APPLY-VIA-CALLFUN-MACH)
+        return "apply-unwrap"
+    if (entered or "").split(" in section")[0] == "beamx.error_5fhandler.undefined_5ffunction" and mfa != "error_handler:undefined_function/3":
+        # The packed call entered `error_handler:undefined_function/3` (C25's `c25-undefined-function`: the target's
+        # `-on_load` module not loaded yet, `resolve_unloaded_export` writes x0..x2 = M, F, Args). A certified build
+        # refuses an `-on_load` module (SCOPE_REJECT CERTIFIED-NO-ON-LOAD): out of scope
+        return "onload"
+    return None
+
+
+def ctx_roots(e, row, rows, packed, outside, clause, stats):
+    """(the ctx words that are machRoots of a collecting row, its liveX), as the exported model says (RowExport.lean):
+    excReason, excTrace and x0..x(liveX-1), without those the row writes (`machRootsMinusWrites`). `liveXAtArity3` is
+    the row's liveX on a state whose argument 1 packs arity 3 (3: the arity packed in it, bits 32..47; 0: none).
+    `packed`: argument 1. `outside` (outside_row): the x registers are not the row's roots; excReason and excTrace
+    still are. `clause`: whose count of those left out."""
+    lx = (packed >> 32) & 0xFFFF if row.get("liveXAtArity3", 0) == 3 else 0
+    roots = ["excReason", "excTrace"] + ["x%d" % i for i in range(min(lx, rows["abi"]["xRegs"]))]
+    if rows.get("machRootsMinusWrites"):
+        roots = [f for f in roots if f not in row["ctxWrites"]]
+    if outside:
+        left = {"apply-unwrap": "apply-unwrap-xregs-not-covered", "onload": "onload-xregs-out-of-scope"}[outside]
+        stats[(e["callee"], "%s-%s" % (clause, left))] += sum(1 for f in roots if f.startswith("x"))
+        roots = [f for f in roots if not f.startswith("x")]
+    return roots, lx
+
+
+def c8_check(e, row, rows, packed, outside, stats, fail):
+    """C8 Relocated, immediate roots only (an immediate represents the same value in every view, so a collecting row
+    must leave it unchanged): machRoots' ctx part (MachEv.lean). The number of roots compared."""
+    if row.get("liveXAtArity3", 0) not in (0, 3):
+        fail("C8 model", "liveX shape not understood: %r" % row.get("liveXAtArity3"))
+    roots, lx = ctx_roots(e, row, rows, packed, outside, "c8", stats)
+    if outside:
+        stats[(e["callee"], {"apply-unwrap": "apply-unwrap-calls", "onload": "onload-out-of-scope-calls"}[outside])] += 1
+    ca, cb, tnv = words(e["pre"]["ctx"]), words(e["post"]["ctx"]), int(rows["consts"]["theNonValue"], 0)
+    n = 0
+    for f in roots:
+        w0, w1 = (c[rows["abi"]["ctxOff"][f] // 8] for c in (ca, cb))
+        if (w0 & 3) == 3 and w0 != tnv:
+            n += 1
+            if w1 != w0:
+                fail("C8 Relocated(immediate root)", "%s %#x -> %#x (liveX %d)" % (f, w0, w1, lx))
+    return n
+
+
+def restore_check(r, stats, fail):
+    """C10, the restore: at the return of the younger frame that saved a caller's CSR root, the
+    register holds the slot's word and stands for the same term as before the collection."""
+    stats[("c10-restore", "n")] += 1
+    # the slot's memory is read at the return: a frame that a tail call reused may have
+    # overwritten it by then, so the slot word is informational; the term is the check
+    if r["reg"] != r["slot"]:
+        stats[("c10-restore", "slot reused")] += 1
+    if r.get("word_post") is not None and r["word_post"] != r["word_pre"] and r["reg"] == r["word_pre"]:
+        fail("C10 R-GC-CSR restore", "csr %d: restored register %#x is the pre-collection word; the slot was relocated to %#x (stale restore)" % (r["csr"], r["reg"], r["word_post"]))
+    elif r["fp_before"] is None or r["fp_reg"] is None:
+        stats[("c10-restore", "undecided")] += 1
+    elif r["fp_before"] != r["fp_reg"]:
+        fail("C10 R-GC-CSR restore", "csr %d: restored register %#x stands for a different term" % (r["csr"], r["reg"]))
+
+
 C5_EXC = ("excReason", "excTrace")
 
 def c5_relocated_check(e, fields, stats, add_fail):
@@ -224,6 +301,75 @@ def c5_relocated_check(e, fields, stats, add_fail):
                          (f, w0, "young" if in_young else "old"))
                 continue
             stats[(c, "c5-kept:" + f)] += 1
+
+def frame_check(e, row, rows, regno, stats, fail):
+    """C1, C2, C4, C5: RowSat's clauses on the return address, the ctx register, `regsKept` and the ctx
+    frame, the same for every row. C5 reads a ctx field the row does not write. `rows`: the file of `row` (rows.json);
+    `regno`: its registers' names in the event."""
+    arch, abi, off = rows["arch"], rows["abi"], rows["abi"]["ctxOff"]
+    sp, ctxr = regno[arch["spReg"]], regno[arch["ctxReg"]]
+    a, b = e["pre"]["regs"], e["post"]["regs"]
+    ca, cb = words(e["pre"]["ctx"]), words(e["post"]["ctx"])
+    cw = lambda c, f: c[off[f] // 8]
+    stats[(e["callee"], "frame")] += 1
+    # C1
+    if row["resumes"] != "restart":
+        if b["rip"] != e["ra"]:
+            fail("C1 resume", "post pc %#x != ra %#x" % (b["rip"], e["ra"]))
+        if b[sp] != a[sp] + arch["raPush"]:
+            fail("C1 resume", "post SP %#x != pre SP %#x + %d" % (b[sp], a[sp], arch["raPush"]))
+    # C2
+    if b[ctxr] != a[ctxr]:
+        fail("C2 ctxReg", "%#x -> %#x" % (a[ctxr], b[ctxr]))
+    # C4
+    for r in row["regsKept"]:
+        n = regno[r]
+        if b[n] != a[n]:
+            fail("C4 regsKept", "%s %#x -> %#x" % (n, a[n], b[n]))
+    # C5
+    relocatable = {"excReason", "excTrace"} | {"x%d" % i for i in range(abi["xRegs"])}
+    for f in off:
+        if f in row["ctxWrites"]:
+            continue
+        if cw(ca, f) != cw(cb, f):
+            if row["collects"] and f in C5_EXC:
+                continue  # c5_relocated_check below, moved or not
+            if row["collects"] and f in relocatable:
+                fail("C5 ctxFrame-relocatable (collects; Relocated is v2)",
+                     "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
+            else:
+                fail("C5 ctxFrame", "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
+    if row["collects"]:
+        c5_relocated_check(e, [f for f in C5_EXC if f in off and f not in row["ctxWrites"]], stats, fail)
+
+
+def csr_check(e, row, arch, regno, roots, stats, fail):
+    """C3: RowSat's clause on the callee-saved registers. `roots()`: (the registers that are machRoots PhysReg
+    roots, those of them that are by the runtime's own semantics, whether the frame chain was walked to its end);
+    `roots` is None without a StackMap."""
+    a, b = e["pre"]["regs"], e["post"]["regs"]
+    moved = [regno[r] for r in arch["csrs"] if b[regno[r]] != a[regno[r]]]
+    if moved and not row["collects"]:
+        for n in moved:
+            fail("C3 csrs", "%s %#x -> %#x" % (n, a[n], b[n]))
+    elif moved and roots is None:
+        for n in moved:
+            fail("C3 csr-moved (collects; needs --stackmap)", "%s %#x -> %#x" % (n, a[n], b[n]))
+    elif moved:
+        model, real, complete = roots()
+        for n in moved:
+            if n not in model and not complete:
+                fail("C3 csrs (v2: frame chain incomplete in the snapshot; raise PROBE_STACK)",
+                     "%s %#x -> %#x" % (n, a[n], b[n]))
+            elif n not in model:
+                fail("C3 csrs (collects: moved CSR not a machRoots PhysReg root)", "%s %#x -> %#x" % (n, a[n], b[n]))
+            elif n not in real:
+                # Allowed by RowSat (machRoots' F1 gap), not by the runtime's own semantics.
+                fail("C3 csrs-real (v2: caller root saved by a younger frame; RowSat allows it)",
+                     "%s %#x -> %#x" % (n, a[n], b[n]))
+            else:
+                stats[(e["callee"], "csr-moved-root")] += 1
+
 
 def atom_names(path):
     """The program's static atom table (`beamc_atom_table`, extracted from the executable by
@@ -1856,10 +2002,7 @@ def main():
         x = a[args[1]]
         if row["sem"] == "bifDirect":
             return dbif.get((x & 0xFFFFFFFF) >> 20, "bif#%d" % ((x & 0xFFFFFFFF) >> 20)), 0
-        m, f, n = x & 0xFFFF, (x >> 16) & 0xFFFF, (x >> 32) & 0xFFFF
-        if atoms and m < len(atoms) and f < len(atoms):
-            return "%s:%s/%d" % (atoms[m], atoms[f], n), n
-        return "atom#%d:atom#%d/%d" % (m, f, n), n
+        return packed_mfa(x, atoms)
     c32_sides, c32_und = [], []
     def c32_side(e, side, mfa, adm, d, fail):
         """An argument or the result of a runtime call: its maps are judged (mapwf.py reads the list)"""
@@ -1944,42 +2087,6 @@ def main():
                     for k in d["kinds"]:
                         if not fr_allows(k[0], k[1], d["kinds"]):
                             t["args"]["x%d:%s" % (j, k[0])] += 1
-    def frame_check(e, row, fail):
-        """C1, C2, C4, C5: RowSat's clauses on the return address, the ctx register, `regsKept` and the ctx
-        frame, the same for every row. C5 reads a ctx field the row does not write."""
-        a, b = e["pre"]["regs"], e["post"]["regs"]
-        ca, cb = words(e["pre"]["ctx"]), words(e["post"]["ctx"])
-        cw = lambda c, f: c[off[f] // 8]
-        stats[(e["callee"], "frame")] += 1
-        # C1
-        if row["resumes"] != "restart":
-            if b["rip"] != e["ra"]:
-                fail("C1 resume", "post pc %#x != ra %#x" % (b["rip"], e["ra"]))
-            if b[sp] != a[sp] + arch["raPush"]:
-                fail("C1 resume", "post SP %#x != pre SP %#x + %d" % (b[sp], a[sp], arch["raPush"]))
-        # C2
-        if b[ctxr] != a[ctxr]:
-            fail("C2 ctxReg", "%#x -> %#x" % (a[ctxr], b[ctxr]))
-        # C4
-        for r in row["regsKept"]:
-            n = REGNO[r]
-            if b[n] != a[n]:
-                fail("C4 regsKept", "%s %#x -> %#x" % (n, a[n], b[n]))
-        # C5
-        relocatable = {"excReason", "excTrace"} | {"x%d" % i for i in range(abi["xRegs"])}
-        for f in off:
-            if f in row["ctxWrites"]:
-                continue
-            if cw(ca, f) != cw(cb, f):
-                if row["collects"] and f in C5_EXC:
-                    continue  # c5_relocated_check below, moved or not
-                if row["collects"] and f in relocatable:
-                    fail("C5 ctxFrame-relocatable (collects; Relocated is v2)",
-                         "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
-                else:
-                    fail("C5 ctxFrame", "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
-        if row["collects"]:
-            c5_relocated_check(e, [f for f in C5_EXC if f in off and f not in row["ctxWrites"]], stats, fail)
     for e in evs:
         if e["callee"] not in R:
             # a probed runtime call outside rows.json's `rows`: the clauses below; the frame rule for `others`
@@ -2017,7 +2124,7 @@ def main():
             if e["callee"] in others:
                 other = others[e["callee"]]
                 flx = lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg))
-                frame_check(e, other, flx)
+                frame_check(e, other, rows, REGNO, stats, flx)
                 for r in arch["csrs"]:
                     if not other["collects"] and ga[REGNO[r]] != gb[REGNO[r]]:
                         flx("C3 csrs", "%s %#x -> %#x" % (REGNO[r], ga[REGNO[r]], gb[REGNO[r]]))
@@ -2074,15 +2181,9 @@ def main():
         # the row's buffer roots: liveX past xRegs (applyMfaPacked: the packed arity, bits 32..47 of
         # argument 1, as C8 below; every other row with a model row has liveX 0)
         lx22 = (a[args[1]] >> 32) & 0xFFFF if row.get("liveXAtArity3", 0) == 3 else 0
-        unwrap22 = row["sem"] == "applyMfa" and mfa_of(e, row, a)[0] in ("erlang:apply/2", "erlang:apply/3")
-        # The packed call entered `error_handler:undefined_function/3` (C25's `c25-undefined-function`:
-        # the target's `-on_load` module not loaded yet, `resolve_unloaded_export` writes x0..x2 =
-        # M, F, Args). A certified build refuses an `-on_load` module (SCOPE_REJECT
-        # CERTIFIED-NO-ON-LOAD): out of scope, its x registers not compared by C8 / C21 (counted)
-        onload_oos = row["sem"] == "applyMfa" and \
-            (e["post"].get("rax_sym") or "").split(" in section")[0] == "beamx.error_5fhandler.undefined_5ffunction" and \
-            mfa_of(e, row, a)[0] != "error_handler:undefined_function/3"
-        xextra_check(e, stats, fail, buf_roots=max(0, lx22 - abi["xRegs"]), apply_unwrap=unwrap22)
+        # its x registers are not compared by C8 / C21 then (counted)
+        outside = outside_row(mfa_of(e, row, a)[0], e["post"].get("rax_sym")) if row["sem"] == "applyMfa" else None
+        xextra_check(e, stats, fail, buf_roots=max(0, lx22 - abi["xRegs"]), apply_unwrap=outside == "apply-unwrap")
         xx_check(e, stats, fail, mfa_of(e, row, a)[0] if row["sem"] == "applyMfa" else None)
         if row["sem"] in ("bifDirect", "applyMfa"):
             entry_check(e, row["sem"], a[args[1]], stats, fail, dbif, admitted, atoms, "--certified-image" in sys.argv)
@@ -2091,30 +2192,9 @@ def main():
         gcroom_check(e, stats, fail)
         if not row["collects"]:
             c28_check(e, stats, fail)
-        frame_check(e, row, fail)
+        frame_check(e, row, rows, REGNO, stats, fail)
         c24_check(e["callee"], a[heapr], b[heapr], stats, fail)
-        # C3
-        moved = [REGNO[r] for r in arch["csrs"] if b[REGNO[r]] != a[REGNO[r]]]
-        if moved and not row["collects"]:
-            for n in moved:
-                fail("C3 csrs", "%s %#x -> %#x" % (n, a[n], b[n]))
-        elif moved and sm is None:
-            for n in moved:
-                fail("C3 csr-moved (collects; needs --stackmap)", "%s %#x -> %#x" % (n, a[n], b[n]))
-        elif moved:
-            model, real, complete = csr_roots(e)
-            for n in moved:
-                if n not in model and not complete:
-                    fail("C3 csrs (v2: frame chain incomplete in the snapshot; raise PROBE_STACK)",
-                         "%s %#x -> %#x" % (n, a[n], b[n]))
-                elif n not in model:
-                    fail("C3 csrs (collects: moved CSR not a machRoots PhysReg root)", "%s %#x -> %#x" % (n, a[n], b[n]))
-                elif n not in real:
-                    # Allowed by RowSat (machRoots' F1 gap), not by the runtime's own semantics.
-                    fail("C3 csrs-real (v2: caller root saved by a younger frame; RowSat allows it)",
-                         "%s %#x -> %#x" % (n, a[n], b[n]))
-                else:
-                    stats[(e["callee"], "csr-moved-root")] += 1
+        csr_check(e, row, arch, REGNO, (lambda: csr_roots(e)) if sm is not None else None, stats, fail)
         # C29 (U-RT-BIFCMP): RowSem.termCmp's result word and operands, the stack and ctx kept
         if row["sem"] == "termCmp":
             c29_check(e, atoms, off, stats, fail)
@@ -2144,40 +2224,8 @@ def main():
                          (cw(cb, "excClass"), cw(cb, "excReason"), cls, rsn))
                 if cw(cb, "excTrace") != nil:
                     fail("C6 raise", "excTrace %#x != NIL" % cw(cb, "excTrace"))
-        # C8 Relocated, immediate roots only (an immediate represents the same value in every
-        # view, so a collecting row must leave it unchanged): machRoots' ctx part = excReason,
-        # excTrace and x0..liveX-1 (MachEv.lean:527-535). liveX: applyMfaPacked = arity of the
-        # packed MFA in argument 1 (bits 32..47, asm_ctx.rs apply_mfa_packed); other rows 0.
         if row["collects"]:
-            # machRoots and liveX as the exported model says (RowExport.lean): `liveXAtArity3`
-            # is the row's liveX on a state whose argument 1 packs arity 3 (3: the packed arity,
-            # 0: none); `machRootsMinusWrites`: machRoots drops the ctx fields the row writes.
-            lx = 0
-            if row.get("liveXAtArity3", 0) == 3:
-                # The packed MFA's arity, bits 32..47: the layout of beamrt
-                # `bif_fast::apply_mfa_packed` (asm_ctx.rs), the same as RowExport's `sfUnpack`.
-                lx = (a[args[1]] >> 32) & 0xFFFF
-            elif row.get("liveXAtArity3", 0) != 0:
-                fail("C8 model", "liveX shape not understood: %r" % row.get("liveXAtArity3"))
-            roots = ["excReason", "excTrace"] + ["x%d" % i for i in range(min(lx, abi["xRegs"]))]
-            if rows.get("machRootsMinusWrites"):
-                roots = [f for f in roots if f not in row["ctxWrites"]]
-            if unwrap22:
-                # `erlang:apply/2,3` unwrapped by the resolver (C22's predicate): it writes the
-                # target's arguments into x0.., so the x registers are not this row's roots (the row
-                # has no successor there, APPLY-VIA-CALLFUN-MACH); excReason / excTrace still are
-                xr = [f for f in roots if f.startswith("x")]
-                stats[(e["callee"], "c8-apply-unwrap-xregs-not-covered")] += len(xr)
-                stats[(e["callee"], "apply-unwrap-calls")] += 1
-                roots = [f for f in roots if not f.startswith("x")]
-            elif onload_oos:
-                stats[(e["callee"], "c8-onload-xregs-out-of-scope")] += sum(1 for f in roots if f.startswith("x"))
-                stats[(e["callee"], "onload-out-of-scope-calls")] += 1
-                roots = [f for f in roots if not f.startswith("x")]
-            for f in roots:
-                w0, w1 = cw(ca, f), cw(cb, f)
-                if (w0 & 3) == 3 and w0 != (tnv or -1) and w1 != w0:
-                    fail("C8 Relocated(immediate root)", "%s %#x -> %#x (liveX %d)" % (f, w0, w1, lx))
+            c8_check(e, row, rows, a[args[1]], outside, stats, fail)
         # C9 the result is a FullRepr (RowSem bifDirect / applyMfa, MachEv.lean): bifDirect returned
         # -> rax, raised (rax = theNonValue) -> excReason; applyMfa builtin returned (rax = xret) ->
         # x0, raised (rax = 0) -> excReason, export (rax = a function's entry) -> no result.
@@ -2322,22 +2370,10 @@ def main():
         c18_check(e, stats, fail)
         # C21 R-GC-1: every StackSlot root of every frame, the same term after a collecting call;
         # RelocFn over all of machRoots, the row's ctx roots included (as C8 reads them)
-        ctx_roots = []
+        croots = []
         if row["collects"] and ca and cb:
-            lx = (a[args[1]] >> 32) & 0xFFFF if row.get("liveXAtArity3", 0) == 3 else 0
-            croots = ["excReason", "excTrace"] + ["x%d" % i for i in range(min(lx, abi["xRegs"]))]
-            if rows.get("machRootsMinusWrites"):
-                croots = [f for f in croots if f not in row["ctxWrites"]]
-            if unwrap22:
-                # as C8 above: an unwrapped `erlang:apply/2,3` writes x0.. (C22's predicate)
-                stats[(e["callee"], "c21-apply-unwrap-xregs-not-covered")] += sum(1 for f in croots if f.startswith("x"))
-                croots = [f for f in croots if not f.startswith("x")]
-            elif onload_oos:
-                # as C8 above: error_handler:undefined_function/3 writes x0..x2 (CERTIFIED-NO-ON-LOAD)
-                stats[(e["callee"], "c21-onload-xregs-out-of-scope")] += sum(1 for f in croots if f.startswith("x"))
-                croots = [f for f in croots if not f.startswith("x")]
-            ctx_roots = [(cw(ca, f), cw(cb, f), "ctx " + f) for f in croots]
-        c21_check(e, stats, fail, ctx_roots)
+            croots = ctx_roots(e, row, rows, a[args[1]], outside, "c21", stats)[0]
+        c21_check(e, stats, fail, [(cw(ca, f), cw(cb, f), "ctx " + f) for f in croots])
         # ROWPRE-NONDEGENERATE (META-RT, #1873): an applyMfa call whose state meets the row's
         # precondition (the packed key unpacks to atoms of the image, arity <= xRegs, an admitted
         # builtin, x0..x(n-1) FullRepr) and that returned through beamc_xret: a witness on this run
@@ -2372,20 +2408,8 @@ def main():
                     fail("C7 grow guard", "at the return stack_limit %#x < stack_lo %#x + %d" % (lim2, lo, STACK_GUARD))
                 if lim - lim2 < align16(frame):
                     fail("C7 grow frame", "stack_limit lowered by %d < align16(frame %d)" % (lim - lim2, frame))
-    # C10, the restore: at the return of the younger frame that saved a caller's CSR root, the
-    # register holds the slot's word and stands for the same term as before the collection.
     for r in restores:
-        stats[("c10-restore", "n")] += 1
-        # the slot's memory is read at the return: a frame that a tail call reused may have
-        # overwritten it by then, so the slot word is informational; the term is the check
-        if r["reg"] != r["slot"]:
-            stats[("c10-restore", "slot reused")] += 1
-        if r.get("word_post") is not None and r["word_post"] != r["word_pre"] and r["reg"] == r["word_pre"]:
-            fails[("rt.c10restore", "C10 R-GC-CSR restore")].append((r["event"], "", "csr %d: restored register %#x is the pre-collection word; the slot was relocated to %#x (stale restore)" % (r["csr"], r["reg"], r["word_post"])))
-        elif r["fp_before"] is None or r["fp_reg"] is None:
-            stats[("c10-restore", "undecided")] += 1
-        elif r["fp_before"] != r["fp_reg"]:
-            fails[("rt.c10restore", "C10 R-GC-CSR restore")].append((r["event"], "", "csr %d: restored register %#x stands for a different term" % (r["csr"], r["reg"])))
+        restore_check(r, stats, lambda cl, msg: fails[("rt.c10restore", cl)].append((r["event"], "", msg)))
     if rt_rows is not None:
         fmt = lambda c: ", ".join("%s:%d" % kv for kv in sorted(c.items())) or "0"
         with open(sys.argv[sys.argv.index("--rt-rows") + 1], "w") as o:

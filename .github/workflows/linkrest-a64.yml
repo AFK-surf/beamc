@@ -1,30 +1,15 @@
 name: Linkrest AArch64
 
 # TCB-LINK on AArch64 (linkrest-a64.sh), natively: on main, by hand, and for a PR that changes the
-# comparison or how beamrt starts compiled code. Split from machev-probe.yml so PRs outside these
-# paths never start an ubuntu-24.04-arm runner.
+# probe or how beamrt starts compiled code. Split from machev-probe.yml so PRs outside these
+# paths never start an ubuntu-24.04-arm runner: what a PR changes in the encoder or the rest of beamrt
+# (gc.rs, mailbox.rs, prim.rs, rt_calls.rs) is first checked here on main, whose paths have them.
 # It restores bench.yml's Cargo cache for this runner and saves none.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - 'tools/machev-probe/linkrest.*'
-      - 'tools/machev-probe/linkrest-a64.*'
-      - 'tools/machev-probe/linkimage.*'
-      - 'tools/machev-probe/linkdata.*'
-      - 'tools/machev-probe/litaddr.*'
-      - 'tools/machev-probe/imgread.*'
-      - 'tools/machev-probe/layout.*'
-      - 'tools/machev-probe/ld-map.*'
-      - 'tools/machev-probe/xhello.*'
-      - 'tools/machev-probe/xprobe.*'
-      - 'tools/machev-probe/xcheck.*'
-      - 'tools/machev-probe/xuser.*'
-      - 'tools/machev-probe/xspawn.*'
-      - 'tools/machev-probe/test_xcheck.*'
-      - 'tools/machev-probe/funtab-extract.*'
-      - 'tools/machev-probe/rows.*'
-      - 'tools/machev-probe/check.py'
+      - 'tools/machev-probe/**'
       - '.github/workflows/linkrest-a64.yml'
       - 'crates/beamc-driver/src/link*'
       - 'crates/beamc-driver/src/link*/**'
@@ -115,7 +100,7 @@ jobs:
         run: |
           # an unknown range runs it
           if changed=$(git diff --name-only --no-renames HEAD^1..HEAD 2> /dev/null) && [[ $(git rev-parse HEAD^1) == "$BASE_SHA" && -n "$changed" ]] &&
-            ! grep -qE '^tools/machev-probe/((linkrest(-a64)?|linkimage|linkdata|litaddr|imgread|layout|ld-map|xhello|x(probe|check|user|spawn)|test_xcheck|funtab-extract|rows)\.|check\.py$)|^\.github/workflows/linkrest-a64\.yml$|^crates/beamc-driver/src/link|^crates/beamc-core/src/abi|^crates/beamrt/src/(asm_ctx|exports|scheduler|process|stdio)(\.rs$|/)' <<< "$changed"; then
+            ! grep -qE '^tools/machev-probe/|^\.github/workflows/linkrest-a64\.yml$|^crates/beamc-driver/src/link|^crates/beamc-core/src/abi|^crates/beamrt/src/(asm_ctx|exports|scheduler|process|stdio)(\.rs$|/)' <<< "$changed"; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Check same-tree reuse from green PR run
@@ -137,7 +122,7 @@ jobs:
         shell: bash
         run: |
           # gdb is first needed by layout.py after the builds: install it alongside them
-          nohup setsid bash -c 'sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gdb; echo $? > "$RUNNER_TEMP/gdb.rc"' \
+          nohup setsid bash -c 'sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gdb ninja-build libglib2.0-dev pkg-config python3-venv; echo $? > "$RUNNER_TEMP/gdb.rc"' \
             > "$RUNNER_TEMP/gdb.log" 2>&1 < /dev/null &
       - name: Install Rust toolchain
         id: rust
@@ -186,6 +171,27 @@ jobs:
         env:
           MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
         run: bash tools/machev-probe/linkrest-a64.sh
+      # crossing.sh's qemu, as in machev-probe.yml: built from source once, saved by main
+      - name: Restore qemu with plugins
+        id: qemu-cache
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.skip != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: target-qemu
+          key: qemu-plugin-ubuntu-24.04-arm-${{ hashFiles('tools/machev-probe/crossing.sh') }}
+      - name: Crossings between compiled code and the runtime
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.skip != 'true'
+        env:
+          MACHEV_RUNTIME_TARGET_DIR: ${{ github.workspace }}/target-runtime
+          QEMU_PLUGIN_DIR: ${{ github.workspace }}/target-qemu
+        run: bash tools/machev-probe/crossing.sh
+      - name: Save qemu with plugins (main)
+        if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.skip != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.qemu-cache.outcome == 'success' && steps.qemu-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: target-qemu
+          key: ${{ steps.qemu-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         if: always() && steps.reuse.outputs.skip != 'true' && steps.paths.outputs.skip != 'true'
         with:
@@ -198,4 +204,6 @@ jobs:
             target/machev-probe/a64/linkdata.txt
             target/machev-probe/a64/linkdata.json
             target/machev-probe/a64/*-xcheck.txt
+            target/machev-probe/a64/*-acheck.txt
+            target/machev-probe/a64/sf*.jsonl
             target/machev-probe/a64/*.gdb

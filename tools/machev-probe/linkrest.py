@@ -19,7 +19,7 @@ be left 0 for a weak name that nothing defines. A dynamic relocation that writes
 of a word its relocations name.
 AArch64: the absolute and place-relative words, the 26-bit branches, the page of an address and its low 12 bits (scaled
 by the access), the same of a global offset table's word, and the four instructions that ask for a thread-local offset.
-The linker takes an address in reach by `nop; adr`, and one through the table without it by `adrp; add` or the same `adr`.
+The parts of one name's address that are given apart, wherever they are, are of one place. The linker takes an address in reach by `nop; adr`, and one through the table without it by `adrp; add` or the same `adr`.
 A place in a section whose equal pieces the linker merges (SHF_MERGE) is compared by content: the bytes there are
 the archive's piece. .eh_frame is put together again by the linker from the records of functions it kept (the map gives
 the place of each run of them): a record's bytes are the archive's, its fields hold what their relocations ask for,
@@ -244,6 +244,7 @@ class Link:
     def __init__(self, runtime, sections, image, merged):
         self.image, self.objs, self.merged = image, members(runtime), merged
         self.index = {}  # what `places` found; dropped when the control changes the image
+        self.one = {}  # a name (with its addend) -> the places every part of its address read so far can be of
         self.at, self.where = {}, {}  # (object, section index) -> address; name -> (object, section, value)
         self.bad, self.n = [], collections.Counter()
         self.kinds = collections.Counter()
@@ -291,13 +292,13 @@ class Link:
 
     def controls(self):
         """The kinds whose change was not seen, or left a mark"""
-        out, bad, n, kinds = [], self.bad, self.n.copy(), self.kinds.copy()
+        out, bad, n, kinds, one = [], self.bad, self.n.copy(), self.kinds.copy(), self.one
         d = self.image.elf.data
         for kind, (again, how, at) in list(self.first.items()):
             seen = []
             for change in (None, True, False):
                 self.bad = []
-                self.index = {}
+                self.index, self.one = {}, dict(one)
                 if change is None:
                     pass
                 elif how == "byte":
@@ -326,7 +327,7 @@ class Link:
                 seen.append(len(self.bad))
             if seen[1] <= seen[0] or seen[2] != seen[0]:
                 out.append(f"{kind}: {seen[0]} differences, {seen[1]} with one change more, {seen[2]} once it was put back")
-        self.bad, self.n, self.kinds = bad, n, kinds
+        self.bad, self.n, self.kinds, self.one = bad, n, kinds, one
         return out
 
     @staticmethod
@@ -604,22 +605,30 @@ class Link:
                 self.word(where, to_at, to) if through else self.leads(where, to_at, to)
                 return 2
         # apart: each gives its part of the address. Several places may stand for the same (two names of one address
-        # have two words of the table): on one page, whichever each part is of, together they lead to one of them
+        # have two words of the table), but the linker gives a name one of them: all parts of that name's address, in
+        # whatever section, are of one place, so any page and any low bits of it that the code puts together are too
         want = self.places(to, through)
-        if len({w & ~0xFFF for w in want}) != 1:
-            self.fail(where, f"{len(want)} places of the image stand for {to[:2]}, on {len({w & ~0xFFF for w in want})} pages")
-            return 1
         self.n["parts of an address, several places"] += len(want) > 1
         self.n["got"] += through
         if typ in (A_PAGE, A_GOT_PAGE):
             fixed(0x60FFFFE0)
-            ok = (at & ~0xFFF) + (adr(x) << 12) in {w & ~0xFFF for w in want}
+            page = (at & ~0xFFF) + (adr(x) << 12)
+            fit = {w for w in want if w & ~0xFFF == page}
         else:
             fixed(0x003FFC00)
-            scale = 3 if typ == A_GOT_LO else A_LDST.get(typ, 0)
-            ok = (x >> 10 & 0xFFF) << scale in {w & 0xFFF for w in want}
-        if not ok:
+            low = (x >> 10 & 0xFFF) << (3 if typ == A_GOT_LO else A_LDST.get(typ, 0))
+            fit = {w for w in want if w & 0xFFF == low}
+        if not fit:
             self.fail(where, f"{x:#010x} at {at:#x} does not lead to {[hex(w) for w in sorted(want)[:3]]}")
+            return 1
+        name, bind = self.syms[k][sym][0], self.syms[k][sym][4]
+        key = (through, name if name and bind else (k, sym), add)
+        one = fit & self.one.get(key, fit)
+        if one:
+            self.one[key] = one
+        else:
+            self.fail(where, f"{x:#010x} at {at:#x} is of {[hex(w) for w in sorted(fit)[:3]]}, the other parts of {to[:2]} of "
+                             f"{[hex(w) for w in sorted(self.one[key])[:3]]}")
         return 1
 
     def got(self, where, k, sym, add, own, img, off, at, typ, hidden):
