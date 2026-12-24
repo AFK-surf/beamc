@@ -207,10 +207,9 @@ theorem term_scoped_bif {f : BeamcCore.Opt.ssa.SsaFunction} {b : Nat} {blk : Bea
     (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b, blk.instrs.val.length))
     (hb : f.blocks.val[b]? = some blk) (hbif : blk.term = .TailCallBif m fn args) :
     ∀ u ∈ args.val, DefDominates f u (b, blk.instrs.val.length) := by
-  have hmax := args.property
   obtain ⟨us, er, hr⟩ := BeamcProofs.SsaSym.Ext.push_all_ex (alloc.vec.Vec.deref args)
     (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
-    (by simp only [alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val, List.length_nil]; omega)
+    (by simp [alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val])
   intro u hu
   exact pterm b blk hb reach us (by rw [hbif]; unfold BeamcCore.Opt.opt.ir.term_uses; exact er) u
     (by rw [hr, BeamcProofs.Ssa.deref_val]; exact List.mem_append_right _ hu)
@@ -392,7 +391,7 @@ theorem bif_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     refine ⟨by simp; omega, fun j h1 h3 => ?_⟩
     have hj : j < args.val.length := by simpa using h1
     have k2 := BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vle (key2 j (by simp; omega) hj h3)
-    rw [old _ (resolveAll_lt R hres ia fa.2.2.1 fa.1 j hj (nn j hj)),
+    rw [old _ (RetWords.resolveAll_lt R hres ia fa.2.2.1 fa.1 j hj (nn j hj)),
       words cohE hP.1.1.2.2 hP.1.1.2.1 j hj, List.getElem_replicate] at k2
     change FullRepr (heapView X.arch X.prog σt) (argWord j) vs[j] at k2
     simpa using k2
