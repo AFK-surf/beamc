@@ -27,15 +27,15 @@ and proves it from two stage interfaces, `CutObligations`:
     (`NoLiteralLeaCut` already gives one of those facts), each fact the CUT run cannot give yet a named
     premise. Owner LV (lead 12-18 05:30; a sub-item of `CUT-COMPOSE`, through a `SelFacts` interface in `Top/`), after V1b's common structure check `CUT-STRUCT-UNCHECKED`.
   - **`CUT-COMPOSE`** (LV, the selection hop): `machSim_run` (the F0 narrow hop) replaced by Route B's
-    function-level soundness, which takes `CompileSpec.cutChecked` (#1663, on main;
-    each of its open premises a named row of `SCOPE-CUTSWITCH`).
+    function-level soundness, which takes `CompileSpec.cutChecked` (#1663);
+    proved with no premise beyond `Stmt.composeCut`'s own (`composeCut_all`).
   `front` does not widen the front end: `check_narrow` reads only `certified mode`, and the lifter's
   output is the certified build's (`LiftExportShadowed.lift_program_mode_certified`).
 
 Both are proved (`openCut_all`, `Top/CutFront.lean`; `composeCut_all`, `Top/CutSelHop.lean`), and so is
 `Stmt.endToEndCut` (`endToEndCut_all`, `Top/CutSelHop.lean`). `Stmt.endToEnd` (the pinned headline) does not mention this file.
-`CutObligations` is proved. `SCOPE-CUTSWITCH` closes when V1b's `CUT-STRUCT-UNCHECKED`
-is closed (`check_function_cut` refuses on failure, no structural premise left), `Stmt.endToEnd` takes
+`CutObligations` is proved, and V1b's `CUT-STRUCT-UNCHECKED` is closed (`check_function_cut` refuses on failure, no
+structural premise left). `SCOPE-CUTSWITCH` closes when `Stmt.endToEnd` takes
 `Stmt.endToEndCut` as a conjunct (new pin, statement review, closure diff), and, since a CUT image
 reaches rows the strict route never does (framed calls, collecting rows, `ProgOfImage`'s stack-map and
 saved-register clauses) under the same `ThunkReturnAllX86` / `LoadsImage` premises:
