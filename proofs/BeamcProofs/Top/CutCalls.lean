@@ -80,7 +80,7 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
   classical
   obtain ⟨_, out, -, hprod, hsegs, hmatch⟩ := hd.segs
   obtain ⟨hcuts, hlen, -⟩ := checkMachListed_meta hd.listed
-  obtain ⟨p0, starts, sps, fr, hri, hfr, hst, -, hat, htab, hel⟩ := produce_link_tab hprod
+  obtain ⟨-, p0, starts, sps, fr, hri, hfr, hst, -, hat, htab, hel⟩ := produce_link_tab hprod
   obtain ⟨nl, hor, tab⟩ := htab (by omega)
   have hnl : nl ≠ opt_verify.seg.NONE.val := by
     have hN := seg_none_u32

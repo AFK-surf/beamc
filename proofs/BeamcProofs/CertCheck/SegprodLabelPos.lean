@@ -89,4 +89,13 @@ theorem AbsorbLJ.silent {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch} {abi : B
     obtain ⟨n, h⟩ := ih
     exact ⟨n + 1, .goto c hx hr (gotoStep_of_lj c hr ok lj below uniq) h⟩
 
+/-- **E2-SEGSOUND-PREMISES (1) and (2) from an accepted `produce`** (its labels check,
+`ERR_LABELS`, `produce_labels`): `LabelsBelow mf` and `F0.LabelsUnique mf.ops`. -/
+theorem produce_labels_below_unique {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
+    {out : mach_verify.segprod.SegOut}
+    (h : mach_verify.segprod.produce ar mf target nb sigs atoms = .ok (.Ok out, arF)) :
+    LabelsBelow mf ∧ BeamcProofs.Sim.F0.LabelsUnique mf.ops.val :=
+  have hl := produce_labels h
+  ⟨fun k l hk => hl.1 k l hk, fun l k k' hk hk' => hl.2 l k k' hk hk'⟩
+
 end BeamcProofs.CertCheck.SegprodTrace
