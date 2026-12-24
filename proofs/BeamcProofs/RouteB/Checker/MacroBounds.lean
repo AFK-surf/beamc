@@ -18,8 +18,8 @@ defines them from the run's states and the producer's calls (`WProg.W`), as chec
   that `Label`, or to a `Jmp` to it (`segprod.rs` `falls_to`, G7's #2076), which is no absorbed op
   where the `Label` is a cut. Either way the next boundary is the `Label`;
 * **propagation code** (`InProp`): entered by an unwinding jump (the folded check's `Jcc` taken, or the `Jmp` after
-  `CallRt Raise`) or by a builtin's call that raised (`BifRaised`: the code may have no check, `[Label;] [FrameExit;]
-  Ret` handing the non-value on; CALL-PROP-CHECK), every op is one step of the unwinding relation. A walk can run into
+  `CallRt Raise`) or by a builtin's call that raised (`BifRaised`: the code does not take the exception itself, and may
+  have no check, `[Label;] [FrameExit;] Ret` handing the non-value on; CALL-PROP-CHECK), every op is one step of the unwinding relation. A walk can run into
   the same code by another jump; then its ops are steps of that walk, so what counts is how the run got there.
 
 * **the call through an `ApplyMfa` resolver** (`InWindow`, E2-APPLYMFA-RESTATE): the resolver runs the
@@ -108,15 +108,25 @@ def AtResolver (P : WProg World) (s : MachEv.State World) : Prop :=
     (BeamcCore.CertCheck.mach_verify.segprod.resolver_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∨
       BeamcCore.CertCheck.mach_verify.segprod.tail_mfa_at (P.W s.func).p0 (P.W s.func).mf q = ok true)
 
-/-- **The builtin called at `i` raised**: its call, not through the packed resolver, handed back the non-value. -/
+/-- **The code checks the call at `pc` for an exception itself** (U1): the next two ops compare the returned word with
+the non-value and branch on it, and the walk takes that branch (`StepAt`), so the source takes the call's exception edge
+inside the function. A check that leads to the propagation code is folded (`RetSiteOf.not_stepAt_check`). -/
+def LocalCheck (P : WProg World) (g pc : Nat) : Prop :=
+  (∃ (a : U8) (imm : I32), P.prog.opAt g (pc + 1) = some (.CmpRI a imm) ∧ a.val = P.arch.retReg ∧
+    imm.bv.signExtend 64 = MachEv.theNonValue) ∧
+  (∃ l, P.prog.opAt g (pc + 2) = some (.Jcc .Eq l)) ∧ StepAt P g (pc + 2)
+
+/-- **The builtin called at `i` raised, and the exception leaves the frame**: its call, not through the packed resolver,
+handed back the non-value, and the code does not check for it itself (`LocalCheck`). -/
 def BifRaised (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Prop :=
   ∃ c, P.tbl.calleeAt P.prog (st i).func (st i).m.pc = some c ∧ c ≠ .thunk .applyMfaPacked ∧
-    (P.tbl.row c).sem = .bifDirect ∧ (st (i + 1)).m.regs P.arch.retReg = MachEv.theNonValue
+    (P.tbl.row c).sem = .bifDirect ∧ (st (i + 1)).m.regs P.arch.retReg = MachEv.theNonValue ∧
+    ¬ LocalCheck P (st i).func (st i).m.pc
 
 /-- A builtin that returned a value did not raise. -/
 theorem not_bifRaised {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {h : HeapView} {v : FullVal}
     (hv : FullRepr h ((st (i + 1)).m.regs P.arch.retReg) v) : ¬ BifRaised P st i := by
-  rintro ⟨-, -, -, -, e⟩
+  rintro ⟨-, -, -, -, e, -⟩
   rw [e] at hv
   exact FullRepr.not_theNonValue hv
 
