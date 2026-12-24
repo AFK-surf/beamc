@@ -24,7 +24,7 @@ namespace BeamcProofs.RouteB.Checker.CallHomes
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
-open BeamcProofs.CertCheck.CallVals (callOp_at funcOp_at packed_ne)
+open BeamcProofs.CertCheck.CallVals (funcOp_at packed_ne)
 open BeamcProofs.CertCheck.CsrHomesAt (HomesTab homesAt_of_tab)
 open BeamcProofs.CertCheck.CsrSiteMach (HomesAt homesAt_nosave)
 open BeamcProofs.CertCheck.CutWalk
@@ -283,19 +283,31 @@ theorem saved_fit {P : MachEv.Prog} (fc : FrameCert Arch.x86 P) (g : Nat) :
     simp
   · exact Nat.le_trans (Nat.mul_le_mul_left 8 (Nat.le_add_right _ _)) h
 
-include x86 Sh hg S G fc frame H in
-/-- **`StepFacts.homes`**: at a direct call of an accepted run the homes hold the entry words. -/
-theorem homes_call (R0 : Reads) (gcG : GcGrows) :
+include x86 Sh hg S fc frame in
+/-- **At a `CallFunc` made inside the frame**, or by a function that saves nothing, **the homes hold the entry words**,
+whatever it calls but the packed resolver. -/
+theorem homes_bar (R0 : Reads) (gcG : GcGrows)
+    (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
+    (hop : cl.op = .CallFunc f n) (np : mach_verify.segprod.THUNK_APPLY_MFA_PACKED ≠ ok f)
+    (fr : cl.sp.val ≠ 0 ∨ P.prog.saved Arch.x86 g = []) :
     ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog σt r = eC r := by
-  have up := call_up x86 S G fc frame H
+  have up := bar_up x86 S frame H hop np fr
   obtain ⟨Zn, vn, npin, coh, -, -, -, -, -, hpc⟩ := H.body
-  obtain ⟨es, -, -⟩ := callOp_at hpc H.call H.isCall H.direct
+  obtain ⟨es, -, -⟩ := funcOp_at hpc H.call hop np
   have hf : σt.func = g := hpc.1.trans (Sh g hg).2.2.2.2.2
   rw [es] at coh
   have slots := S.slots
   rw [x86] at fc slots ⊢
   exact homes_barrier R0 gcG H.tgt H.iter H.event H.facts2 H.noNew H.noNew2 coh (by rw [hf]; exact slots)
     (by rw [hf]; exact saved_fit fc g) (by rw [hf]; exact up)
+
+include x86 Sh hg S G fc frame H in
+/-- **`StepFacts.homes`**: at a direct call of an accepted run the homes hold the entry words. -/
+theorem homes_call (R0 : Reads) (gcG : GcGrows) :
+    ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog σt r = eC r := by
+  exact homes_bar x86 Sh hg S fc frame R0 gcG H.toBarHere H.isCall (packed_ne H.direct)
+    (call_framed (S.table.inv ci H.hs) (S.table.noErr ci H.hs) H.call H.isCall H.direct H.iter (G.chk ci H.hs)
+      fun h => by rw [← x86]; exact fc.noSave0 g (by rw [frame, h]; rfl))
 
 end Here
 

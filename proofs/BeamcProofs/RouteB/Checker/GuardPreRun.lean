@@ -170,7 +170,7 @@ theorem kind_of_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (hc
     (ha : steps[j]? = some a) {op : U32} {imm : alloc.vec.Vec U64} {xs : alloc.vec.Vec U32}
     {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
     (hr : c.r = .Ok (.Step (.Barrier op imm xs roots) ws)) (hp : c.pA.steps = c.pB.steps) :
-    a.kind = .Barrier op imm xs roots ∧ Grows c.arA W.arF := by
+    a.kind = .Barrier op imm xs roots ∧ Grows c.arA W.arF ∧ ws = a.writes := by
   obtain ⟨c1, hc1, o, -⟩ := I.get _ a ha
   rw [hc] at hc1
   cases hc1
@@ -182,7 +182,7 @@ theorem kind_of_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (hc
   | stepped hr' _ same pre =>
     rw [hr] at hr'
     cases hr'
-    exact ⟨kind_of_skel same.1 (fun _ _ _ h => by cases h), pre⟩
+    exact ⟨kind_of_skel same.1 (fun _ _ _ h => by cases h), pre, same.2.1⟩
 
 /-- **The step of a direct builtin call**: the key it read, and its barrier on the C argument registers `2, 3, …`. -/
 theorem direct_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : NoErr (W.C ci))
@@ -193,7 +193,12 @@ theorem direct_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne 
       c.pB.ri.args.val[1]? = some a1 ∧ mach_verify.segprod.const_before W.mf c.pos a1 = ok (some k) ∧
       mach_verify.segprod.direct_bif_fun W.atoms (UScalar.cast .U32 k) = ok (.Ok (m, fn, n)) ∧
       2 + n.val ≤ c.pB.ri.args.val.length ∧ xs.val.length = n.val ∧ BifArgs c.pB c.sp c.arB ar1 xs.val ∧
-      Grows ar1 W.arF ∧ a.kind = .Barrier mach_verify.segprod.B_CALL_BIF imm xs roots := by
+      Grows ar1 W.arF ∧ a.kind = .Barrier mach_verify.segprod.B_CALL_BIF imm xs roots ∧
+      imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 fn] ∧ Grows c.arA W.arF ∧
+      ∃ ar2,
+        mach_verify.segprod.call_clobbers c.pB ar1
+          (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 c.pB.ri.cret])) = ok (a.writes, ar2) ∧
+        mach_verify.segprod.call_roots c.pB W.mf ar2 c.pos c.sp = ok (roots, c.arA) := by
   obtain ⟨o, hr⟩ : ∃ o, c.r = .Ok o := by
     rcases EventTgt.rt_answer hc ne (.inr (.inr ⟨f, k0, hop⟩)) with ⟨kind, ws, h⟩ | ⟨h, -⟩
     · exact ⟨_, h⟩
@@ -201,12 +206,12 @@ theorem direct_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne 
   have e := c.eq
   rw [hr, hop] at e
   obtain ⟨hp, -, hcb⟩ := BeamcProofs.RouteB.E2.one_op_callBifDirect hf e
-  obtain ⟨a1, k, h1, h2, m, fn, n, h3, h4, xs, ar1, h5, h6, ws, ar2, roots, imm, hcc, hcr, -, ho⟩ :=
+  obtain ⟨a1, k, h1, h2, m, fn, n, h3, h4, xs, ar1, h5, h6, ws, ar2, roots, imm, hcc, hcr, him, ho⟩ :=
     BeamcProofs.RouteB.E2.call_bif_direct_ok hcb
   rw [ho] at hr
-  obtain ⟨hk, g⟩ := kind_of_step I hc ha hr (by rw [hp])
+  obtain ⟨hk, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
   exact ⟨o, a1, k, m, fn, n, imm, xs, roots, ar1, hcb, h1, h2, h3, h4, h5, h6,
-    ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g, hk⟩
+    ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g, hk, him, g, ar2, by rw [← hw]; exact hcc, hcr⟩
 
 /-- **The first step of a packed resolver's call**, tail or not: the key it read, and its barrier on the first x
 registers. -/
@@ -222,7 +227,7 @@ theorem resolver_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
   · rw [hr, hop] at e
     obtain ⟨op, imm, xs, roots, rfl⟩ := callFunc_bar e kind ws rfl
     obtain ⟨a1, k, m, fn, n, ar1, h1, h2, h3, h4, h5, h6, rfl⟩ := resolver_words_grow hf e
-    obtain ⟨hk, g⟩ := kind_of_step I hc ha hr h6
+    obtain ⟨hk, g, -⟩ := kind_of_step I hc ha hr h6
     exact ⟨a1, k, m, fn, n, imm, xs, roots, ar1, h1, h2, h3, h4, h5.trans g, hk⟩
   · have hj := tl (EventTgt.tailRes_of hr hf hop)
     rw [hr, hop] at e
@@ -331,21 +336,23 @@ theorem armRun_next {s : opt_verify.seg.Segment} {n : Nat} {arms : List U32} {tr
   | branch _ _ _ r ih => exact cons r.ne_nil ih
   | plain _ _ r ih => exact cons r.ne_nil ih
 
-/-- **The walk's iteration at a `Barrier` step resolves the step's arguments**, none of them `NONE`. -/
+/-- **The walk's iteration at a `Barrier` step resolves the step's arguments**, none of them `NONE`,
+and has the step's immediates. -/
 theorem iter_args {s : opt_verify.seg.Segment} {arms : Slice U32} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor} {step op : U32} {imm : alloc.vec.Vec U64}
     {args : alloc.vec.Vec U32} (hi : Iter s arms y (ar, st, cur, .Barrier step op imm args, false)) {a : SymStep}
     (ha : s.steps.val[y.2.2.1.step.val]? = some a) {op0 : U32} {imm0 : alloc.vec.Vec U64} {xs : alloc.vec.Vec U32}
     {ro : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.kind = .Barrier op0 imm0 xs ro) :
-    op = op0 ∧ certcheck_mach.resolve_all y.1 y.2.1 (alloc.vec.Vec.deref xs) = ok (args, ar, st) ∧
+    op = op0 ∧ imm.val = imm0.val ∧
+      certcheck_mach.resolve_all y.1 y.2.1 (alloc.vec.Vec.deref xs) = ok (args, ar, st) ∧
       ∀ j (hj : j < args.val.length), args.val[j] ≠ ssa_sym.sym.NONE := by
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   obtain ⟨ary, sty, cury, evy, ry⟩ := y
   simp only at ha hy ⊢
   subst hy
   unfold Iter at hi
-  obtain ⟨⟨h1, -⟩, h3, h4⟩ := BeamcProofs.CertCheck.SameArgs.stop_args hi ha hk
-  exact ⟨h1, h3, h4⟩
+  obtain ⟨⟨h1, h2⟩, h3, h4⟩ := BeamcProofs.CertCheck.SameArgs.stop_args hi ha hk
+  exact ⟨h1, h2, h3, h4⟩
 
 variable {c : Nat} {pi : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
   {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits} {tr : List (Nat × Nat)} {i : Nat}
@@ -409,7 +416,7 @@ theorem vals_here (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X 
     ∃ vs, ArgsRepr (heapView X.arch X.prog σt) ((List.range xs.val.length).map argWord) vs := by
   obtain ⟨hpc, ar, ar2, st, st2, cur, cur2, step, op, imm, args, ps', hi, hte, fa, nnv, pre⟩ :=
     barrier_next R0 hA ct ht hr hsg small ha hk BeamcProofs.CertCheck.SegprodBifCmp.b_call_bif_ne
-  obtain ⟨hop, hres, nn⟩ := iter_args hi ha hk
+  obtain ⟨hop, -, hres, nn⟩ := iter_args hi ha hk
   have hl : args.val.length = xs.val.length := by
     have := (BeamcProofs.CertCheck.SameArgs.resolveAll_good R0 hres).1
     rwa [BeamcProofs.Ssa.deref_val] at this
@@ -475,7 +482,8 @@ theorem direct_vals (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g)
       2 + n.val ≤ P.arch.cArgs.length ∧
       ∃ vs, ArgsRepr (heapView P.arch P.prog s) ((List.range n.val).map (fun i => P.arch.arg s.m (2 + i))) vs := by
   obtain ⟨ci, c, j, steps, a, pin, hg, I, ne, hc, ha, hcop, hp, -, -, rc, rs, vals⟩ := call_here F S arch h hop
-  obtain ⟨o, a1, k, m, fn, n, imm, xs, ro, ar1, h1, h2, h3, h4, h5, hl, args, gr, hk⟩ := direct_step I ne hc hf hcop ha
+  obtain ⟨o, a1, k, m, fn, n, imm, xs, ro, ar1, h1, h2, h3, h4, h5, hl, args, gr, hk, -⟩ :=
+    direct_step I ne hc hf hcop ha
   have hri := S.args ci j c hc
   refine ⟨c, o, a1, k, m, fn, n, hg, hcop, hp, hri, h1, h2, h3, h4, by rw [← hri, List.length_map]; exact h5, ?_⟩
   rw [← hl]
@@ -547,18 +555,20 @@ section Run
 variable {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World} {σ0 : State World} {row : MachEv.AbiRow}
   {sigs : Sigs}
 
-/-- **On every run from the boot state argument 1 at a thunk's call is the constant the producer read before it.** -/
-theorem arg1_at {f0 : Nat} (init : MachEv.Init P.arch mabi P.prog f0 s0) {τ : Traj (edgeW P mabi) s0} {n g : Nat}
-    (hin : InLen τ.len n) (run : (τ.st n).outcome = .running) (hg : (τ.st n).func = g)
+/-- **On every run from the boot state argument 1 at a thunk's call is the constant the producer read before it**: the
+run as its states `σ` and events `ev`. -/
+theorem arg1_run {f0 : Nat} {σ : Nat → MachEv.State World} {ev : Nat → Trace} {n g : Nat}
+    (steps : ∀ q, q < n → MachEv.MachEvStep P.arch mabi P.prog P.tbl P.runtime (σ q) (ev q) (σ (q + 1)))
+    (init : MachEv.Init P.arch mabi P.prog f0 (σ 0)) (run : (σ n).outcome = .running) (hg : (σ n).func = g)
     (code : P.prog.funcs[g]? = some (P.W g).mf.ops.val) {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
-    (hp : (τ.st n).m.pc = c.pos.val) {f x : U32} (hcop : c.op = .CallFunc f x)
+    (hp : (σ n).m.pc = c.pos.val) {f x : U32} (hcop : c.op = .CallFunc f x)
     (args : c.pB.ri.args.val.map (·.val) = P.arch.cArgs)
-    (np : ∀ cal, P.tbl.calleeAt P.prog (τ.st n).func (τ.st n).m.pc = some cal → (P.tbl.row cal).resumes ≠ .poll)
+    (np : ∀ cal, P.tbl.calleeAt P.prog (σ n).func (σ n).m.pc = some cal → (P.tbl.row cal).resumes ≠ .poll)
     {a1 : U8} {k : U64} (h1 : c.pB.ri.args.val[1]? = some a1)
-    (h2 : mach_verify.segprod.const_before (P.W g).mf c.pos a1 = ok (some k)) : P.arch.arg (τ.st n).m 1 = k.bv := by
+    (h2 : mach_verify.segprod.const_before (P.W g).mf c.pos a1 = ok (some k)) : P.arch.arg (σ n).m 1 = k.bv := by
   obtain ⟨j0, hj0, st, v⟩ := BeamcProofs.RouteB.E2.const_before_value_straight h2
-  obtain ⟨mm, lr, hm, -⟩ := BeamcProofs.RouteB.E2.lineRun_of_init (σ := τ.st) (ev := τ.ev) (K := n)
-    (fun q hq => τ.step q (hin.le hq)) (by rw [τ.start]; exact init) run hg code hp hj0.le st
+  obtain ⟨mm, lr, hm, -⟩ := BeamcProofs.RouteB.E2.lineRun_of_init (σ := σ) (ev := ev) (K := n)
+    steps init run hg code hp hj0.le st
     (fun l h => by
       rw [c.atOp, hcop] at h
       cases h)
@@ -569,6 +579,18 @@ theorem arg1_at {f0 : Nat} (init : MachEv.Init P.arch mabi P.prog f0 s0) {τ : T
   unfold MachEv.Arch.arg
   rw [e, hm]
   exact v mm lr
+
+/-- `arg1_run` on a trajectory. -/
+theorem arg1_at {f0 : Nat} (init : MachEv.Init P.arch mabi P.prog f0 s0) {τ : Traj (edgeW P mabi) s0} {n g : Nat}
+    (hin : InLen τ.len n) (run : (τ.st n).outcome = .running) (hg : (τ.st n).func = g)
+    (code : P.prog.funcs[g]? = some (P.W g).mf.ops.val) {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    (hp : (τ.st n).m.pc = c.pos.val) {f x : U32} (hcop : c.op = .CallFunc f x)
+    (args : c.pB.ri.args.val.map (·.val) = P.arch.cArgs)
+    (np : ∀ cal, P.tbl.calleeAt P.prog (τ.st n).func (τ.st n).m.pc = some cal → (P.tbl.row cal).resumes ≠ .poll)
+    {a1 : U8} {k : U64} (h1 : c.pB.ri.args.val[1]? = some a1)
+    (h2 : mach_verify.segprod.const_before (P.W g).mf c.pos a1 = ok (some k)) : P.arch.arg (τ.st n).m 1 = k.bv :=
+  arg1_run (σ := τ.st) (ev := τ.ev) (fun q hq => τ.step q (hin.le hq)) (by rw [τ.start]; exact init) run hg code hp
+    hcop args np h1 h2
 
 /-- **The program's native thunks** (named premises; of the program): the two builtin thunks have the producer's ids,
 every thunk id is a reserved one, and the machine reads the key of a direct call the producer accepted as the builtin
