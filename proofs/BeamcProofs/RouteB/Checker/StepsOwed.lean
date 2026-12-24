@@ -1,3 +1,4 @@
+import BeamcProofs.RouteB.Checker.BarTgtRun
 import BeamcProofs.RouteB.Checker.HopLimit
 import BeamcProofs.RouteB.Checker.RaisingRun
 import BeamcProofs.RouteB.Checker.StayRunsOf
@@ -13,12 +14,13 @@ and the static facts of the program; `StubRun.runsOwe_of` takes it as `steps`. B
 
 * `keep`: `StepsRun.keep_run`;
 * `ExitFacts`: `runs` is `StayRunsOf.runs_of`, `stub` is `StubStaysRun.stubStays_run`, `next` is `PlainLand.next_run`;
-* `StepFacts`: `regions`, `homes` are `StepsRun`'s, `site` is `StepSites.site_of_run`, `raise` is `StepsRun.raise_run`.
+* `StepFacts`: `regions`, `homes` are `StepsRun`'s, `site` is `StepSites.site_of_run`, `raise` is `StepsRun.raise_run`,
+  `resume` is `BarTgtRun.resume_run`.
 
 Named premises: the static facts per function (`MoveStat`, `StubStat`, `BifStat`, `SegStat`); `low` (E2-ROOM, V5);
 `prop` (RAISE-PROP-CODE: P4's `raise_code`); `callers`, the propagation sites of the frames below a raise
-(EXC-UNWIND-MULTI); and `StepOpen`, the two fields not proved on the run yet: what the walk after a call holds at the
-return, and what a runtime call did.
+(EXC-UNWIND-MULTI); and `StepOpen`, the field not proved on the run yet: what a runtime
+call did.
 -/
 
 namespace BeamcProofs.RouteB.Checker.StepsOwed
@@ -27,8 +29,7 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.CutChecked
 open BeamcProofs.CertCheck.CutWalk
-open BeamcProofs.RouteB.Checker.CallClause (AtDirect)
-open BeamcProofs.RouteB.Checker.CallResume (TgtRuns)
+open BeamcProofs.RouteB.Checker.BarTgtRun (SafeCalls resume_run retsOpen_self)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeBootRun
 open BeamcProofs.RouteB.Checker.CutWholeRuns
@@ -59,18 +60,10 @@ open BeamcProofs.Sim
 
 variable {World : Type}
 
-/-- **The two fields of `StepFacts` still owed of a step** (named premise): `resume` and `out`, as `StepFacts` states
-them. -/
+/-- **The field of `StepFacts` still owed of a step** (named premise): `out`, as `StepFacts` states it. -/
 structure StepOpen {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (row : MachEv.AbiRow) (g c k0 : Nat)
     (π : Nat → Nat) (i : Nat) (p : CPath) (eC : Nat → BitVec 64) (pin : EntryPin) (ks : List (Kont World))
     (σs : State World) (k : Nat × Nat) (ev : Trace) (k' : Nat × Nat) : Prop where
-  resume : P.kind g p i = .call → ∀ q f n ct, AtDirect P g (R.T.st k.1) q f n → ∀ kr, R.Returns k kr →
-    R.Trav g c k0 (i + 1) (kr, 0) →
-    TgtBack P mabi row ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) q, ct⟩ (R.T.st kr) →
-    ∀ ts vs, ResTys P ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) q, ct⟩ ts →
-    ts = [.Term] → RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
-    TgtRuns (P.X g) eC (Callee.homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g)
-      (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr)
   out : P.kind g p i = .rtcall → ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl →
     ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 →
     eraseInternalEvents tr1 = [] → AtBarrier (P.X g).f (P.X g).base σ1 → ProcKeep σs σ1 →
@@ -170,7 +163,18 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
         homes := fun hk => homes_run R0 S1 G1 x86 frame hg hI hp hx hk
         site := fun _ => StepSites.site_of_run (P := selfProg τ) x86 cs.run cs.step (S1.fn g hg).table hf
           (here k.1 hin run).frames
-        resume := O.resume
+        resume := by
+          have safeC : SafeCalls (selfProg τ) g := by
+            intro q f n hq nt e
+            rcases (cs.run.pushRoots g q (.inl ⟨f, n, hq, nt⟩)).1 with ⟨f', n', h, hn⟩ | ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩
+            · cases Option.some.inj (h.symm.trans hq)
+              exact hn (by rw [e]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
+            · cases h.symm.trans hq
+            · cases h.symm.trans hq
+          intro _ pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl f n here ct kr ret trav' back
+            ts vs _ one repr
+          exact resume_run R0 CutStepGlue.gcGrows S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg)
+            safeC (epochOpens_self R0 τ) (retsOpen_self τ) here ret trav' back one repr
         raise := fun hk ci m cl hC n hopc => by
           have hopP : P.prog.opAt g cl.pos.val = some (.CallRt .Raise n) := by
             simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]

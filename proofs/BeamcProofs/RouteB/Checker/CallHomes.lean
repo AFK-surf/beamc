@@ -10,11 +10,13 @@ import BeamcProofs.RouteB.Checker.HeapMovesRun
 
 `csr_homes_ok` accepts at every collecting barrier; P3's `CsrHomesOk.homeCsr_held` reads the machine's homes off it.
 
+* `homesAt_up`: the machine's homes at a call inside the frame are the checker's table;
 * `homes_words`: where it accepted inside the frame, the word at each callee-saved register's home is the walk's entry
   word;
 * `homes_barrier`: so at every barrier the walk of an accepted run stops at;
 * `call_framed`: a direct call is made inside the frame, or by a function that saves nothing (`check_segment` refuses
   the producer's `Reg NONE` root);
+* `call_up`: so there a function that saves a register is entered, its SP a frame below the entry SP;
 * `homes_call`: the two at a `.call` step (`CallClause.CallHere`).
 -/
 
@@ -48,8 +50,29 @@ variable {World : Type}
 
 /-! ## The homes' words -/
 
-/-- **Where `csr_homes_ok` accepted inside the frame, the homes hold the entry words.** `slots`: the checker's table is
-the mask's (CHECKMACH-CSR-SLOTS); `up`: a function that saves a register is entered, SP its frame below the entry SP. -/
+/-- **The machine's homes at a call inside the frame are the checker's table.** `slots`: the checker's table is the
+mask's (CHECKMACH-CSR-SLOTS); `up`: a function that saves a register is entered, SP its frame below the entry SP. -/
+theorem homesAt_up {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin} {ma : Nat → Option Memory}
+    {Zn : BeamcProofs.CertCheck.Region.Zones} {npin : Nat → Option (BitVec 64)} {y : WState}
+    {psT : certcheck_mach.path_check.P} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
+    {s : MachEv.State World} {P : MachEv.Prog} (fa : Facts ar) (tab : HomesTab X.abi.csr_slots.val (ar, st))
+    (slots : X.abi.csr_slots.val.map (fun p => (p.1.val, p.2.val)) = slotsSpec Arch.x86.csrs (P.savedCsrMask s.func))
+    (fit : 8 * (P.saved Arch.x86 s.func).length ≤ P.frameSize s.func)
+    (up : P.saved Arch.x86 s.func ≠ [] →
+      s.entered = true ∧ pin.sp = s.m.regs Arch.x86.spReg + BitVec.ofNat 64 (P.frameSize s.func)) :
+    HomesAt Arch.x86 P s true Zn ar st (CutEnvV X eC pin ma Zn npin y psT) := by
+  by_cases hs : P.saved Arch.x86 s.func = []
+  · refine homesAt_nosave true hs (List.eq_nil_of_length_eq_zero ?_)
+    have h1 := congrArg List.length slots
+    rw [List.length_map, slotsSpec_length] at h1
+    have h2 : (MachEv.savedCsrs Arch.x86.csrs (P.savedCsrMask s.func)).length = 0 := congrArg List.length hs
+    exact tab.1.trans (h1.trans h2)
+  · exact homesAt_of_tab tab slots fit fa.1 fa.2.2.1 fa.2.2.2.1 (fun _ => (up hs).1) fun E' _ _ _ hP _ => by
+      have e : E'.spEntry = pin.sp := hP.1.1.2.1
+      rw [e]
+      exact (up hs).2
+
+/-- **Where `csr_homes_ok` accepted inside the frame, the homes hold the entry words** (`homesAt_up`'s premises). -/
 theorem homes_words {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin} {ma : Nat → Option Memory}
     {Zn : BeamcProofs.CertCheck.Region.Zones} {npin np : Nat → Option (BitVec 64)} {hv : HeapView}
     {cm : Nat → Nat → Option Memory} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
@@ -64,17 +87,7 @@ theorem homes_words {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin}
       s.entered = true ∧ pin.sp = s.m.regs Arch.x86.spReg + BitVec.ofNat 64 (P.frameSize s.func)) :
     ∀ r ∈ Arch.x86.csrs, homeCsr Arch.x86 P s r = eC r := by
   obtain ⟨-, -, -, -, E, ρ, φ, hc, -, -, -, -, -, -, -, -, -, -, hp⟩ := coh
-  have hm : HomesAt Arch.x86 P s true Zn ar st (CutEnvV X eC pin ma Zn npin y psT) := by
-    by_cases hs : P.saved Arch.x86 s.func = []
-    · refine homesAt_nosave true hs (List.eq_nil_of_length_eq_zero ?_)
-      have h1 := congrArg List.length slots
-      rw [List.length_map, slotsSpec_length] at h1
-      have h2 : (MachEv.savedCsrs Arch.x86.csrs (P.savedCsrMask s.func)).length = 0 := congrArg List.length hs
-      exact tab.1.trans (h1.trans h2)
-    · exact homesAt_of_tab tab slots fit fa.1 fa.2.2.1 fa.2.2.2.1 (fun _ => (up hs).1) fun E' _ _ _ hP _ => by
-        have e : E'.spEntry = pin.sp := hP.1.1.2.1
-        rw [e]
-        exact (up hs).2
+  have hm : HomesAt Arch.x86 P s true Zn ar st (CutEnvV X eC pin ma Zn npin y psT) := homesAt_up fa tab slots fit up
   intro r hr
   obtain ⟨q, rfl⟩ : ∃ q : U32, q.val = r := by
     simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
@@ -190,26 +203,35 @@ theorem call_framed {W : SegCalls} {ci : Usize} {y : WState} {s : opt_verify.seg
 
 /-! ## At a `.call` step -/
 
-/-- **`StepFacts.homes`**: at a direct call of an accepted run the homes hold the entry words. -/
-theorem homes_call (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv.Abi} {sigs : Sigs} {g : Nat}
-    (x86 : P.arch = Arch.x86) (Sh : P.Shared) (hg : g < P.nfun) (S : FnStat P mabi sigs g) (G : MoveStat P g)
-    (fc : FrameCert P.arch P.prog) (frame : P.prog.frameSize g = (P.W g).mf.frame_size.val)
-    {c k0 i : Nat} {π : Nat → Nat} {p : CPath} {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
-    {σt : MachEv.State World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
-    {t : List (Nat × Nat)} {y : WState} {psT ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
-    {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor}
-    {step op : U32} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
-    {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {f n : U32}
-    (H : CallHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args
-      cl f n) : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog σt r = eC r := by
-  obtain ⟨Zn, vn, npin, coh, -, -, -, -, -, hpc⟩ := H.body
-  obtain ⟨es, -, hsp⟩ := callOp_at hpc H.call H.isCall H.direct
-  have hf : σt.func = g := hpc.1.trans (Sh g hg).2.2.2.2.2
+section Here
+variable {P : WProg World} {mabi : MachEv.Abi} {sigs : Sigs} {g : Nat} {c k0 i : Nat} {π : Nat → Nat} {p : CPath}
+  {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World} {σt : MachEv.State World} {pi ci : Usize}
+  {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {t : List (Nat × Nat)} {y : WState}
+  {psT ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+  {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor} {step op : U32} {imm : alloc.vec.Vec U64}
+  {args : alloc.vec.Vec U32} {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {f n : U32}
+  (x86 : P.arch = Arch.x86) (Sh : P.Shared) (hg : g < P.nfun) (S : FnStat P mabi sigs g) (G : MoveStat P g)
+  (fc : FrameCert P.arch P.prog) (frame : P.prog.frameSize g = (P.W g).mf.frame_size.val)
+  (H : CallHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args
+    cl f n)
+
+include x86 S H in
+/-- **SP at a direct call**: the walk's offset is the call's. -/
+theorem call_sp : σt.m.regs Arch.x86.spReg = pin.sp + cl.sp.bv := by
+  obtain ⟨_, _, _, -, -, -, -, -, -, hpc⟩ := H.body
+  obtain ⟨-, -, hsp⟩ := callOp_at hpc H.call H.isCall H.direct
+  rw [((S.table.inv ci H.hs).lp _ _ H.call).2.ri, S.ri.1] at hsp
+  rw [x86] at hsp
+  exact hsp
+
+include x86 S G fc frame H in
+/-- **At a direct call a function that saves a register is entered**, SP its frame below the entry SP. -/
+theorem call_up : P.prog.saved Arch.x86 g ≠ [] →
+    σt.entered = true ∧ pin.sp = σt.m.regs Arch.x86.spReg + BitVec.ofNat 64 (P.prog.frameSize g) := by
+  have hsp := call_sp x86 S H
+  obtain ⟨_, _, _, -, -, -, -, -, -, hpc⟩ := H.body
   have I := S.table.inv ci H.hs
-  rw [es] at coh
-  rw [(I.lp _ _ H.call).2.ri, S.ri.1] at hsp
-  have slots := S.slots
-  rw [x86] at hsp fc slots ⊢
+  rw [x86] at fc
   have sv0 : (P.W g).mf.frame_size = 0#u32 → P.prog.saved Arch.x86 g = [] := fun h =>
     fc.noSave0 g (by rw [frame, h]; rfl)
   -- the walk's offset is the call's
@@ -229,21 +251,38 @@ theorem homes_call (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
       · exact h.2.1.symm
     rw [hd]
     exact hen
-  refine homes_barrier R0 gcG H.tgt H.iter H.event H.facts2 H.noNew H.noNew2 coh (by rw [hf]; exact slots) ?_ ?_
-  · rw [hf]
-    rcases fc.fits g with h | ⟨h, -⟩
-    · rw [fc.noSave0 g h]
-      simp
-    · exact Nat.le_trans (Nat.mul_le_mul_left 8 (Nat.le_add_right _ _)) h
-  · rw [hf]
-    intro hs
-    obtain ⟨hd, he⟩ := hen.resolve_left
-      ((call_framed I (S.table.noErr ci H.hs) H.call H.isCall H.direct H.iter (G.chk ci H.hs) sv0).resolve_right hs)
-    refine ⟨he, ?_⟩
-    have hdb : cl.sp.bv = -(BitVec.ofNat 64 (P.W g).mf.frame_size.val) := by
-      have e : cl.sp.bv = BitVec.ofInt 64 cl.sp.val := (BitVec.ofInt_toInt).symm
-      rw [e, hd, BitVec.ofInt_neg, BitVec.ofInt_natCast]
-    rw [hsp, frame, hdb, BitVec.add_assoc, BitVec.add_comm (-_), BitVec.add_neg_eq_sub, BitVec.sub_self,
-      BitVec.add_zero]
+  intro hs
+  obtain ⟨hd, he⟩ := hen.resolve_left
+    ((call_framed I (S.table.noErr ci H.hs) H.call H.isCall H.direct H.iter (G.chk ci H.hs) sv0).resolve_right hs)
+  refine ⟨he, ?_⟩
+  have hdb : cl.sp.bv = -(BitVec.ofNat 64 (P.W g).mf.frame_size.val) := by
+    have e : cl.sp.bv = BitVec.ofInt 64 cl.sp.val := (BitVec.ofInt_toInt).symm
+    rw [e, hd, BitVec.ofInt_neg, BitVec.ofInt_natCast]
+  rw [hsp, frame, hdb, BitVec.add_assoc, BitVec.add_comm (-_), BitVec.add_neg_eq_sub, BitVec.sub_self,
+    BitVec.add_zero]
+
+/-- The save slots fit in the frame. -/
+theorem saved_fit {P : MachEv.Prog} (fc : FrameCert Arch.x86 P) (g : Nat) :
+    8 * (P.saved Arch.x86 g).length ≤ P.frameSize g := by
+  rcases fc.fits g with h | ⟨h, -⟩
+  · rw [fc.noSave0 g h]
+    simp
+  · exact Nat.le_trans (Nat.mul_le_mul_left 8 (Nat.le_add_right _ _)) h
+
+include x86 Sh hg S G fc frame H in
+/-- **`StepFacts.homes`**: at a direct call of an accepted run the homes hold the entry words. -/
+theorem homes_call (R0 : Reads) (gcG : GcGrows) :
+    ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog σt r = eC r := by
+  have up := call_up x86 S G fc frame H
+  obtain ⟨Zn, vn, npin, coh, -, -, -, -, -, hpc⟩ := H.body
+  obtain ⟨es, -, -⟩ := callOp_at hpc H.call H.isCall H.direct
+  have hf : σt.func = g := hpc.1.trans (Sh g hg).2.2.2.2.2
+  rw [es] at coh
+  have slots := S.slots
+  rw [x86] at fc slots ⊢
+  exact homes_barrier R0 gcG H.tgt H.iter H.event H.facts2 H.noNew H.noNew2 coh (by rw [hf]; exact slots)
+    (by rw [hf]; exact saved_fit fc g) (by rw [hf]; exact up)
+
+end Here
 
 end BeamcProofs.RouteB.Checker.CallHomes

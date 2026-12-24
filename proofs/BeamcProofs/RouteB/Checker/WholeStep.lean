@@ -45,7 +45,7 @@ open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.RouteB.Checker.AbsorbedOf (TableOf)
 open BeamcProofs.RouteB.Checker.AheadStay (KeepsCallers SlotsStay StaysAt StubStays)
 open BeamcProofs.RouteB.Checker.BranchHopOf
-open BeamcProofs.RouteB.Checker.CallClause (AtDirect CallAbi)
+open BeamcProofs.RouteB.Checker.CallClause (AtDirect CallAbi CallHere)
 open BeamcProofs.RouteB.Checker.CallResume (TgtRuns)
 open BeamcProofs.RouteB.Checker.CalleeRun (RunSite)
 open BeamcProofs.RouteB.Checker.CutBoot
@@ -245,10 +245,11 @@ structure StepFacts (R : WRun P mabi) (row : MachEv.AbiRow) (g c k0 : Nat) (π :
   site : P.kind g p i = .call → ∀ q f n, AtDirect P g (R.T.st k.1) q f n →
     RunSite P.arch P.prog (movePc (R.T.st k.1) q)
   /-- The walk after the call holds where the callee returned. -/
-  resume : P.kind g p i = .call → ∀ q f n ct, AtDirect P g (R.T.st k.1) q f n → ∀ kr, R.Returns k kr →
-    R.Trav g c k0 (i + 1) (kr, 0) →
-    TgtBack P mabi row ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) q, ct⟩ (R.T.st kr) →
-    ∀ ts vs, ResTys P ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) q, ct⟩ ts →
+  resume : P.kind g p i = .call → ∀ {pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl f n},
+    CallHere P g c k0 π i p eC pin σs (R.T.st k.1) pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm
+      args cl f n → ∀ ct kr, R.Returns k kr → R.Trav g c k0 (i + 1) (kr, 0) →
+    TgtBack P mabi row ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) cl.pos.val, ct⟩ (R.T.st kr) →
+    ∀ ts vs, ResTys P ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) cl.pos.val, ct⟩ ts →
     ts = [.Term] → RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
     TgtRuns (P.X g) eC (Callee.homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g)
       (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr)

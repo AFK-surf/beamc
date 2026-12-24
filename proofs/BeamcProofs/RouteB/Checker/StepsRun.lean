@@ -150,6 +150,6 @@ theorem homes_run {mabi : MachEv.Abi} (R0 : BeamcProofs.SsaSym.W.Reads) (S : Pro
   have F := S.fn g hg
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, H⟩ :=
     CallClause.call_here R0 CutStepGlue.gcGrows (S.facts g hg) F.table S.trace F.segs hI hp hx hl hk
-  exact CallHomes.homes_call R0 CutStepGlue.gcGrows x86 S.shared hg F (G g hg) S.call.fc (frame g hg) H
+  exact CallHomes.homes_call x86 S.shared hg F (G g hg) S.call.fc (frame g hg) H R0 CutStepGlue.gcGrows
 
 end BeamcProofs.RouteB.Checker.StepsRun
