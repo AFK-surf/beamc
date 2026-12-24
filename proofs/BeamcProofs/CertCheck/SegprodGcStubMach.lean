@@ -2077,8 +2077,11 @@ theorem stub_prod_facts {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
         (mf.frame_size.val : Int) -
           8 * (BeamcProofs.Sim.MachEv.savedCsrs [3, 5, 12] mf.saved_csr_mask.val).length) ∧
       8 * (BeamcProofs.Sim.MachEv.savedCsrs [3, 5, 12] mf.saved_csr_mask.val).length ≤
-        mf.frame_size.val := by
-  obtain ⟨pos0, -, -, frame, -, -, i0, sc, -, hrun, -, hback, hbne, hsp, -, -, hreg, -, hsl, hls,
+        mf.frame_size.val ∧
+      (∃ pos0 : Std.Usize, p.label_pos.val[l.val]? = some pos0 ∧ pos0 ≠ mach_verify.segprod.NOPOS ∧
+        pos0 + 1#usize = ok i0) ∧
+      (p.frame = none → frame = 0#i64) ∧ ∀ f, p.frame = some f → frame = UScalar.hcast .I64 f := by
+  obtain ⟨pos0, hpos, hnp, frame, hfr0, hfr1, i0, sc, hi0, hrun, -, hback, hbne, hsp, -, -, hreg, -, hsl, hls,
     hfin, hslots⟩ := stub_at_spec hat
   have h0 : (scan0 i0).saves.val = [] := rfl
   -- the saved CSRs: one list for `frame_fits` and `stub_slots_ok`, `savedCsrs` of the mask
@@ -2095,7 +2098,8 @@ theorem stub_prod_facts {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
   refine ⟨frame, i0, sc, hrun, hback, hbne, hsp, hfin, hls, hsl, hreg, hslots,
     scan_saves_nonneg hrun h0, scan_saves_slot hrun h0, scan_saves_noncsr hrun h0,
     stub_reg_split_spec hsplit, stub_reg_split_kept hsplit,
-    fun hn hl => stub_slots_ok_row hok hn hl, fun y hy => ?_, by omega⟩
+    fun hn hl => stub_slots_ok_row hok hn hl, fun y hy => ?_, by omega,
+    ⟨pos0, hpos, hnp, hi0⟩, hfr0, hfr1⟩
   have := hbelow y hy
   rw [hcsr, hlen] at this
   exact this

@@ -470,6 +470,9 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
       Relation.ReflTransGen (ScanStep c.pB mf frame) (scan0 i0) scE ∧
       mf.ops.val[scE.i.val]? = some (.Jmp stub.back) ∧ scE.back = opt_verify.seg.NONE ∧
       scE.called = true ∧
+      (∃ pos0 : Usize, c.pB.label_pos.val[label.val]? = some pos0 ∧ pos0 ≠ mach_verify.segprod.NOPOS ∧
+        pos0 + 1#usize = ok i0) ∧
+      ((c.pB.frame = none → frame = 0#i64) ∧ ∀ f, c.pB.frame = some f → frame = UScalar.hcast .I64 f) ∧
       ∀ {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W}
         {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
           List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop}
@@ -535,12 +538,13 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
     · exact hb
   obtain ⟨-, hmore⟩ := stub_row_roots_spec hmoreEq
   obtain ⟨frame, i0, scF, hrunF, hback, hbne, -, hfin, hls, hsl, hreg, hslots, hnn, hslotF, hnc,
-    hsplit, hkeptNR, hokRow, hbelow, hfit⟩ := stub_prod_facts hst hsplitEq hok hff
+    hsplit, hkeptNR, hokRow, hbelow, hfit, hpos0, hfr0, hfr1⟩ := stub_prod_facts hst hsplitEq hok hff
   obtain ⟨scE, hrun, hjmp, hbE, hcE, hsv, hld⟩ := scan_before_back hrunF rfl (by rw [hback]; exact hbne)
   rw [hback] at hjmp
   rw [hsv] at hfin hls hsl hreg hslots hnn hslotF hnc
   rw [hld] at hls hsl
-  refine ⟨roots, kept, room, sg, frame, i0, scE, hsg, hk, huniq, hsp, hn, hl, hrun, hjmp, hbE, hcE, ?_⟩
+  refine ⟨roots, kept, room, sg, frame, i0, scE, hsg, hk, huniq, hsp, hn, hl, hrun, hjmp, hbE, hcE, hpos0,
+    ⟨hfr0, hfr1⟩, ?_⟩
   intro abi P runtime signals row s s' tr sat hcol hres hws xg a b m0 mF hpc0
     hpre hab hbc hpost hpcB hin sym hopS hframeIn hsp8 hcallers hsep hlo noNone
     Zn Zn' ar1 st1 st' vn PE PE' en sv hsv wf pre no pin heapZone hm held frame' zStack zCtx
