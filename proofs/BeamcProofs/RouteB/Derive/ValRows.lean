@@ -164,22 +164,22 @@ theorem imm_of (hx : (absD d).gam x) (h : certcheck_derive.mask_is d 3#u64 3#u64
 
 theorem m60 : (abi.HDR_SUBTAG_MASK : U64).bv = 60#64 := by unfold abi.HDR_SUBTAG_MASK; rfl
 
-theorem mod8_of (y : UInt64) (e : BitVec.ofNat 64 y.toNat &&& (7#u64 : U64).bv =
-    (0#u64 : U64).bv &&& (7#u64 : U64).bv) : y.toNat % 8 = 0 := by
+theorem mod8_of (y : UInt64) (e : BitVec.ofNat 64 y.toNat &&& (Std.U64.bv 7#u64) =
+    (Std.U64.bv 0#u64) &&& (Std.U64.bv 7#u64)) : y.toNat % 8 = 0 := by
   have e' : BitVec.ofNat 64 y.toNat &&& 7#64 = 0#64 := e.trans (by decide)
   have := congrArg BitVec.toNat e'
   rw [BitVec.toNat_and, BitVec.toNat_ofNat, Nat.mod_eq_of_lt y.toNat_lt,
     show (7#64).toNat = 2 ^ 3 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod] at this
   exact this
 
-theorem not_mod8_of (y : UInt64) (e : BitVec.ofNat 64 y.toNat &&& (7#u64 : U64).bv ≠
-    (0#u64 : U64).bv &&& (7#u64 : U64).bv) : y.toNat % 8 ≠ 0 := by
+theorem not_mod8_of (y : UInt64) (e : BitVec.ofNat 64 y.toNat &&& (Std.U64.bv 7#u64) ≠
+    (Std.U64.bv 0#u64) &&& (Std.U64.bv 7#u64)) : y.toNat % 8 ≠ 0 := by
   intro h0
   apply e
   apply BitVec.eq_of_toNat_eq
-  have e1 : ((0#u64 : U64).bv &&& (7#u64 : U64).bv).toNat = 0 := by decide
+  have e1 : ((Std.U64.bv 0#u64) &&& (Std.U64.bv 7#u64)).toNat = 0 := by decide
   rw [e1, BitVec.toNat_and, BitVec.toNat_ofNat, Nat.mod_eq_of_lt y.toNat_lt,
-    show (7#u64 : U64).bv.toNat = 2 ^ 3 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+    show (Std.U64.bv 7#u64).toNat = 2 ^ 3 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
   exact h0
 
 theorem flag_of (y : UInt64) {i : U64} (hi : (1#u64 : U64) <<< 62#i32 = ok i)
@@ -671,7 +671,7 @@ theorem row_type_ok (hwx : Word.WexpandSoundThm Side) (c : RowCtx Side f V E ρ 
         exact not_mod8_of y e
       have fnbits : nbits = true → NotBits E.view (ρ w.val) := by
         intro e
-        rcases bin_nb hnbits e with e | ⟨e, ⟨e1 | ⟨e1, e2⟩⟩⟩
+        rcases bin_nb hnbits e with e | ⟨e, e1 | ⟨e1, e2⟩⟩
         · exact .inl (fnb e)
         · exact .inr ⟨fbx e, .inl (fother e1)⟩
         · exact .inr ⟨fbx e, .inr ⟨fsub e1, ffset e2⟩⟩
