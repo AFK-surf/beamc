@@ -33,8 +33,8 @@ open BeamcProofs.Spec FullMachine
 variable {World : Type}
 
 /-- **`SrcPart` across a paired barrier.** `land`: how the call returns, at the one source state the row's
-barrier is reached in, with PW-VAL there (`RetWord.pwVal_at`); `fresh`: SRC-ROW-AT-DST at a `TailCallBif`; `gone`: how a tail BIF's
-call returns, with everything the walk knows at the terminator. It is a premise of a call that *returned*: a BIF
+barrier is reached in, with PW-VAL there (`RetWord.pwVal_at`); `gone`: how a tail BIF's call
+returns, with everything the walk knows at the terminator. It is a premise of a call that *returned*: a BIF
 that raised leaves by the raise's arrival (`src_exit_bif_raise`), and the assembly tells the two apart first. -/
 theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
@@ -63,16 +63,6 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar))
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
-    (fresh : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
-      ∀ (hpx : pi.val < X.cert.paths.val.length) x' b' sb bu fr (z : BState) arm ts ar' ps1 w' m fn args,
-      Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
-        X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x' →
-      RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z →
-      z.2.2.2.1.val = sb.instrs.val.length → sb.term = .TailCallBif m fn args →
-      certcheck_mach.path_check.src_term z.1 X.f X.cert.paths.val[pi.val] z.2.1 bu arm z.2.2.1 =
-        ok (.Exit ts, ar', ps1, w') → z.2.1.next_pair.val = psT.bars.val.length →
-      ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] →
-        ∃ k, ar'.nodes.val[r.val]? = some (.Fresh k))
     (gone : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
       ∀ (hpx : pi.val < X.cert.paths.val.length) x' b' sb bu fr (z : BState) arm ts ar' ps1 w' m fn args,
       Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
@@ -143,7 +133,6 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   swap
   · exact .inr (srcLeft_of_row R gcG hA ht hpc hsg sf ct hi hte no2 hs envT hlit hnames h1 h2 hidx hterm hst hnp1
       hn at1 link' vin' (pend.of_push gz rfl fun _ hb => hb)
-      (fresh arS0 psS0 wS0 hs hpx x' b' sb bu fr z arm ts ar' ps1 w' m fn args h1 h2 hidx hterm hst hn)
       (gone arS0 psS0 wS0 hs hpx x' b' sb bu fr z arm ts ar' ps1 w' m fn args h1 h2 hidx hterm hst hnp1 hn Es σ1 tr1
         envT hlit hnames link' vin' (pend.of_push gz rfl fun _ hb => hb) st1 er1 at1))
   exact .inl (srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 hs

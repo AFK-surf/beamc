@@ -102,8 +102,7 @@ structure CallStat (X : CutCtx World) : Prop where
   fwd : ∀ (ci : Nat) (h : ci < X.segs.val.length), SegFwd X.segs.val[ci]
   stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es
 
-/-- **What one accepted path gives at a paired barrier, besides the source's side** (`EventPrem`'s target half), with
-SRC-ROW-AT-DST at a `TailCallBif` (`fresh`). -/
+/-- **What one accepted path gives at a paired barrier, besides the source's side** (`EventPrem`'s target half). -/
 structure CallPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
     (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
@@ -119,17 +118,6 @@ structure CallPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entr
   nnv2 : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2)
   tgt : BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
     X entryCsr pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
-  fresh : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
-    ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-      x' b' sb bu fr (z : BState) arm ts ar' ps1 w' m fn args,
-    Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
-      X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x' →
-    RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z →
-    z.2.2.2.1.val = sb.instrs.val.length → sb.term = .TailCallBif m fn args →
-    certcheck_mach.path_check.src_term z.1 X.f X.cert.paths.val[pi.val] z.2.1 bu arm z.2.2.1 =
-      ok (.Exit ts, ar', ps1, w') → z.2.1.next_pair.val = psT.bars.val.length →
-    ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] →
-      ∃ k, ar'.nodes.val[r.val]? = some (.Fresh k)
 
 /-- **One path's `EventPrem` when the paired call has returned** (`back`): `srcPart_barrier_back` gives the source's
 half, whatever the valuation. `pwE`: the run's prophecy is the one read off the target's run. -/
@@ -184,7 +172,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
     have key := srcPart_barrier_back R0 gcG hA ht hpc hsg (S.fwd _ hsg) ct hi hte fa2
       (valUniq_next hA ct hlt ht hpc hsg hi hte) coh'.1 (pendFree_stop R0 hi coh.1 pf) P.op.pf src coh fa S.lk S.lf
       al P.nnv (BeamcProofs.CertCheck.BootShape.termLane) S.stat
-      (fun arS0 psS0 wS0 hs => P.fresh arS0 psS0 wS0 hs hpc) (fz := fz) run stop back
+      (fz := fz) run stop back
     rw [hH, hR] at key
     rw [pwE]
     exact key

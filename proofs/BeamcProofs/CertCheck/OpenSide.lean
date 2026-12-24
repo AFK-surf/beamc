@@ -209,17 +209,6 @@ structure CallTgt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entry
   pc : TgtPc X W pin ci σt' (restart ar2 st2 cur2)
   tgt : BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
     X entryCsr pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
-  fresh : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
-    ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-      x' b' sb bu fr (z : BState) arm ts ar' ps1 w' m fn args,
-    Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
-      X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x' →
-    RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z →
-    z.2.2.2.1.val = sb.instrs.val.length → sb.term = .TailCallBif m fn args →
-    certcheck_mach.path_check.src_term z.1 X.f X.cert.paths.val[pi.val] z.2.1 bu arm z.2.2.1 =
-      ok (.Exit ts, ar', ps1, w') → z.2.1.next_pair.val = psT.bars.val.length →
-    ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] →
-      ∃ k, ar'.nodes.val[r.val]? = some (.Fresh k)
 
 /-- **`CallPrem` at a paired barrier**, before an accepted path's last step. -/
 theorem callPrem_of (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin}
@@ -250,7 +239,6 @@ theorem callPrem_of (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr : N
       sia := sia
       nnv := n1
       nnv2 := n2
-      tgt := P.tgt
-      fresh := P.fresh }
+      tgt := P.tgt }
 
 end BeamcProofs.CertCheck.CallMove
