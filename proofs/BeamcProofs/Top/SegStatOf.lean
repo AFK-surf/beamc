@@ -80,6 +80,41 @@ theorem chk_of {target : BeamcCore.Opt.Target} {g : Nat} {d : CutFnData} (hd : d
   cases hs
   exact hck
 
+/-- No state of an accepted walk holds a node in SP or `ctx` (`FreeAccepted`, P4), at the program's context. -/
+theorem free_of {target : BeamcCore.Opt.Target} {g : Nat} {d : CutFnData} (hd : d.Accepts low target mach' certs sigs g)
+    (hf : BeamcProofs.CertCheck.RolesFree.Free d.abi MachEv.Arch.x86.spReg MachEv.Arch.x86.ctxReg) :
+    ∀ pi ci ar0 w0 i y psT lits, Accepted (cutCtxOf E p t g d) pi ci ar0 w0 →
+      TgtAt (cutCtxOf E p t g d) pi ci ar0 w0 i y psT lits → y.2.2.2.2 = true →
+      BeamcProofs.CertCheck.RegsIn.RegsIn
+        (fun r => r ≠ MachEv.Arch.x86.spReg ∧ r ≠ MachEv.Arch.x86.ctxReg) y.2.1 := by
+  have hc := hd.checked
+  have ha := hd.abi
+  exact fun _ _ _ _ _ _ _ _ hA hT hy =>
+    BeamcProofs.CertCheck.FreeAccepted.free_of_accepted (X := cutCtxOf E p t g d) (vals := d.vals) hc ha hf hA hT hy
+
+/-- `SegOwes.setcc` at the producer's table, which runs over the same function. -/
+theorem setcc_of {V : SegCalls} {mf : BeamcCore.Mach.mach.PhysMachFunction} (e : V.mf = mf)
+    (h : ∀ sigs atoms (cl : Call mf sigs atoms) kind ws, cl.r = .Ok (.Step kind ws) →
+      ∀ cond dst, cl.op = .SetCC cond dst → cond ≠ .MulOvf ∧ cond ≠ .Unord ∧ cond ≠ .Ord) :
+    ∀ (cl : Call V.mf V.sigs V.atoms) kind ws, cl.r = .Ok (.Step kind ws) →
+      ∀ cond dst, cl.op = .SetCC cond dst → cond ≠ .MulOvf ∧ cond ≠ .Unord ∧ cond ≠ .Ord := by
+  subst e
+  exact h _ _
+
+/-- `SegOwes.csrs` at the producer's table. -/
+theorem csrs_of {V : SegCalls} {mf : BeamcCore.Mach.mach.PhysMachFunction} {S S' : List Nat} (e : V.mf = mf)
+    (es : S' = S)
+    (h : ∀ (f : U32), ((∃ sigs atoms, ∃ (cl : Call mf sigs atoms) (kind : _) (ws : _),
+        cl.r = .Ok (.Step kind ws) ∧ (cl.op = .FrameEnter f ∨ cl.op = .FrameExit f)) ∨ f = mf.frame_size) →
+      ∀ sv, mach_verify.segprod.saved_csrs mf = ok sv →
+        S = sv.val.map (·.val) ∧ 8 * sv.val.length ≤ f.val ∧ f.val % 8 = 0 ∧ ∀ r ∈ sv.val, r.val < 65536) :
+    ∀ (f : U32), ((∃ (cl : Call V.mf V.sigs V.atoms) (kind : _) (ws : _),
+        cl.r = .Ok (.Step kind ws) ∧ (cl.op = .FrameEnter f ∨ cl.op = .FrameExit f)) ∨ f = V.mf.frame_size) →
+      ∀ sv, mach_verify.segprod.saved_csrs V.mf = ok sv →
+        S' = sv.val.map (·.val) ∧ 8 * sv.val.length ≤ f.val ∧ f.val % 8 = 0 ∧ ∀ r ∈ sv.val, r.val < 65536 := by
+  subst e es
+  exact fun f hf => h f (hf.imp_left fun ⟨cl, kind, ws, x⟩ => ⟨_, _, cl, kind, ws, x⟩)
+
 /-- **`SegStat` of an accepted function** on x86-64, from what `SegOwes` names. -/
 theorem segStat_of (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
     {g : Nat} (hg : g < mach'.functions.val.length) (O : SegOwes E p t g (D g)) :
@@ -100,24 +135,17 @@ theorem segStat_of (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : Prog
     nw := fun ci hs j stp hj => by
       rw [ha]
       exact BeamcProofs.CertCheck.RolesFree.nw_of_roles hd.checked O.roles (List.getElem?_eq_getElem hs) hj
-    free := fun pi ci ar0 w0 i y psT lits hA hT hy => by
+    free := by
       rw [ha]
-      exact BeamcProofs.CertCheck.FreeAccepted.free_of_accepted hd.checked hd.abi O.roles hA hT hy
+      exact free_of hd O.roles
     short := O.short
     keep := fun j op hj => by
       rw [hW, A.mf g hg] at hj
       rw [ha]
       exact keep_of_pinOk (st.pinOk g _ j op hd.mf hj)
     logic := O.logic
-    setcc := by
-      rw [hW, A.mf g hg]
-      exact O.setcc _ _
-    csrs := by
-      rw [hW, A.mf g hg]
-      intro f hf sv hsv
-      show E.prog.saved E.arch g = _ ∧ _
-      rw [L.arch]
-      exact O.csrs f (hf.imp_left fun ⟨cl, kind, ws, h⟩ => ⟨_, _, cl, kind, ws, h⟩) sv hsv }
+    setcc := setcc_of (A.mf g hg) O.setcc
+    csrs := csrs_of (A.mf g hg) (congrArg (fun a => E.prog.saved a g) L.arch) O.csrs }
 
 end
 
