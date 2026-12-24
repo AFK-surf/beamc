@@ -31221,6 +31221,819 @@ def certcheck_mach.lit_leaves_ok
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (lits : Slice Std.U32) : Result Bool := do
   certcheck_mach.lit_leaves_ok_loop ar lits true 0#usize
 
+/-- [beamc_core::certcheck_mach::LANE_NONE]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[global_simps, irreducible] def certcheck_mach.LANE_NONE : Std.U8 := 0#u8
+
+/-- [beamc_core::certcheck_mach::LANE_TERM]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[global_simps, irreducible] def certcheck_mach.LANE_TERM : Std.U8 := 1#u8
+
+/-- [beamc_core::certcheck_mach::LANE_I64]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[global_simps, irreducible] def certcheck_mach.LANE_I64 : Std.U8 := 2#u8
+
+/-- [beamc_core::certcheck_mach::LANE_F64]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[global_simps, irreducible] def certcheck_mach.LANE_F64 : Std.U8 := 3#u8
+
+/-- [beamc_core::certcheck_mach::LANE_BOOL]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[global_simps, irreducible] def certcheck_mach.LANE_BOOL : Std.U8 := 4#u8
+
+/-- [beamc_core::certcheck_mach::LANE_RAW]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[global_simps, irreducible] def certcheck_mach.LANE_RAW : Std.U8 := 5#u8
+
+/-- [beamc_core::certcheck_mach::type_lane]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.type_lane (t : BeamcCore.Opt.ssa.ValType) : Result Std.U8 := do
+  match t with
+  | BeamcCore.Opt.ssa.ValType.Term => ok certcheck_mach.LANE_TERM
+  | BeamcCore.Opt.ssa.ValType.I64 => ok certcheck_mach.LANE_I64
+  | BeamcCore.Opt.ssa.ValType.F64 => ok certcheck_mach.LANE_F64
+  | BeamcCore.Opt.ssa.ValType.Bool => ok certcheck_mach.LANE_BOOL
+  | BeamcCore.Opt.ssa.ValType.RawHeapPtr => ok certcheck_mach.LANE_RAW
+
+/-- [beamc_core::certcheck_mach::op_lanes]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.op_lanes
+  (o : Std.U16) : Result (Option (Std.U8 × Std.U8 × Std.U8)) := do
+  if o >= ssa_sym.ssa.OP_TYPE_TEST
+  then
+    if o < ssa_sym.ssa.OP_CMP
+    then
+      ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_NONE,
+        certcheck_mach.LANE_BOOL))
+    else
+      if o >= ssa_sym.ssa.OP_CMP
+      then
+        if o < 300#u16
+        then
+          ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+            certcheck_mach.LANE_BOOL))
+        else
+          if o = ssa_sym.ssa.OP_ADD_TERM
+          then
+            ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+              certcheck_mach.LANE_TERM))
+          else
+            if o = ssa_sym.ssa.OP_SUB_TERM
+            then
+              ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+                certcheck_mach.LANE_TERM))
+            else
+              if o = ssa_sym.ssa.OP_MUL_TERM
+              then
+                ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+                  certcheck_mach.LANE_TERM))
+              else
+                if o = ssa_sym.ssa.OP_TUPLE_GET
+                then
+                  ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+                    certcheck_mach.LANE_TERM))
+                else
+                  if o = ssa_sym.ssa.OP_MAKE_TUPLE
+                  then
+                    ok (some (certcheck_mach.LANE_TERM,
+                      certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM))
+                  else
+                    if o = ssa_sym.ssa.OP_MAKE_CONS
+                    then
+                      ok (some (certcheck_mach.LANE_TERM,
+                        certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM))
+                    else
+                      if o = ssa_sym.ssa.OP_LIST
+                      then
+                        ok (some (certcheck_mach.LANE_TERM,
+                          certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM))
+                      else
+                        if o = ssa_sym.ssa.OP_ADD_I64
+                        then
+                          ok (some (certcheck_mach.LANE_I64,
+                            certcheck_mach.LANE_I64, certcheck_mach.LANE_I64))
+                        else
+                          if o = ssa_sym.ssa.OP_SUB_I64
+                          then
+                            ok (some (certcheck_mach.LANE_I64,
+                              certcheck_mach.LANE_I64,
+                              certcheck_mach.LANE_I64))
+                          else
+                            if o = ssa_sym.ssa.OP_MUL_I64
+                            then
+                              ok (some (certcheck_mach.LANE_I64,
+                                certcheck_mach.LANE_I64,
+                                certcheck_mach.LANE_I64))
+                            else
+                              if o = ssa_sym.ssa.OP_ADD_I64_WRAP
+                              then
+                                ok (some (certcheck_mach.LANE_I64,
+                                  certcheck_mach.LANE_I64,
+                                  certcheck_mach.LANE_I64))
+                              else
+                                if o = ssa_sym.ssa.OP_SUB_I64_WRAP
+                                then
+                                  ok (some (certcheck_mach.LANE_I64,
+                                    certcheck_mach.LANE_I64,
+                                    certcheck_mach.LANE_I64))
+                                else
+                                  if o = ssa_sym.ssa.OP_MUL_I64_WRAP
+                                  then
+                                    ok (some (certcheck_mach.LANE_I64,
+                                      certcheck_mach.LANE_I64,
+                                      certcheck_mach.LANE_I64))
+                                  else
+                                    if o = ssa_sym.ssa.OP_EQ_I64
+                                    then
+                                      ok (some (certcheck_mach.LANE_I64,
+                                        certcheck_mach.LANE_I64,
+                                        certcheck_mach.LANE_BOOL))
+                                    else
+                                      if o = ssa_sym.ssa.OP_LT_I64
+                                      then
+                                        ok (some (certcheck_mach.LANE_I64,
+                                          certcheck_mach.LANE_I64,
+                                          certcheck_mach.LANE_BOOL))
+                                      else
+                                        if o = ssa_sym.ssa.OP_CONS_HEAD
+                                        then
+                                          ok (some (certcheck_mach.LANE_TERM,
+                                            certcheck_mach.LANE_NONE,
+                                            certcheck_mach.LANE_TERM))
+                                        else
+                                          if o = ssa_sym.ssa.OP_CONS_TAIL
+                                          then
+                                            ok (some (certcheck_mach.LANE_TERM,
+                                              certcheck_mach.LANE_NONE,
+                                              certcheck_mach.LANE_TERM))
+                                          else
+                                            if o = ssa_sym.ssa.OP_TEST_ARITY
+                                            then
+                                              ok (some
+                                                (certcheck_mach.LANE_TERM,
+                                                certcheck_mach.LANE_TERM,
+                                                certcheck_mach.LANE_BOOL))
+                                            else
+                                              if o =
+                                                ssa_sym.ssa.OP_IS_TAGGED_TUPLE
+                                              then
+                                                ok (some
+                                                  (certcheck_mach.LANE_TERM,
+                                                  certcheck_mach.LANE_TERM,
+                                                  certcheck_mach.LANE_BOOL))
+                                              else
+                                                if o = ssa_sym.ssa.OP_BOX_I64
+                                                then
+                                                  ok (some
+                                                    (certcheck_mach.LANE_I64,
+                                                    certcheck_mach.LANE_NONE,
+                                                    certcheck_mach.LANE_TERM))
+                                                else
+                                                  if o =
+                                                    ssa_sym.ssa.OP_UNBOX_I64
+                                                  then
+                                                    ok (some
+                                                      (certcheck_mach.LANE_TERM,
+                                                      certcheck_mach.LANE_NONE,
+                                                      certcheck_mach.LANE_I64))
+                                                  else
+                                                    if o =
+                                                      ssa_sym.ssa.OP_FLOAT_BOX
+                                                    then
+                                                      ok (some
+                                                        (certcheck_mach.LANE_F64,
+                                                        certcheck_mach.LANE_NONE,
+                                                        certcheck_mach.LANE_TERM))
+                                                    else
+                                                      if o =
+                                                        ssa_sym.ssa.OP_FLOAT_UNBOX
+                                                      then
+                                                        ok (some
+                                                          (certcheck_mach.LANE_TERM,
+                                                          certcheck_mach.LANE_NONE,
+                                                          certcheck_mach.LANE_F64))
+                                                      else
+                                                        if o =
+                                                          ssa_sym.ssa.OP_BOX_BOOL
+                                                        then
+                                                          ok (some
+                                                            (certcheck_mach.LANE_BOOL,
+                                                            certcheck_mach.LANE_NONE,
+                                                            certcheck_mach.LANE_TERM))
+                                                        else ok none
+      else
+        if o = ssa_sym.ssa.OP_ADD_TERM
+        then
+          ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+            certcheck_mach.LANE_TERM))
+        else
+          if o = ssa_sym.ssa.OP_SUB_TERM
+          then
+            ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+              certcheck_mach.LANE_TERM))
+          else
+            if o = ssa_sym.ssa.OP_MUL_TERM
+            then
+              ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+                certcheck_mach.LANE_TERM))
+            else
+              if o = ssa_sym.ssa.OP_TUPLE_GET
+              then
+                ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+                  certcheck_mach.LANE_TERM))
+              else
+                if o = ssa_sym.ssa.OP_MAKE_TUPLE
+                then
+                  ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+                    certcheck_mach.LANE_TERM))
+                else
+                  if o = ssa_sym.ssa.OP_MAKE_CONS
+                  then
+                    ok (some (certcheck_mach.LANE_TERM,
+                      certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM))
+                  else
+                    if o = ssa_sym.ssa.OP_LIST
+                    then
+                      ok (some (certcheck_mach.LANE_TERM,
+                        certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM))
+                    else
+                      if o = ssa_sym.ssa.OP_ADD_I64
+                      then
+                        ok (some (certcheck_mach.LANE_I64,
+                          certcheck_mach.LANE_I64, certcheck_mach.LANE_I64))
+                      else
+                        if o = ssa_sym.ssa.OP_SUB_I64
+                        then
+                          ok (some (certcheck_mach.LANE_I64,
+                            certcheck_mach.LANE_I64, certcheck_mach.LANE_I64))
+                        else
+                          if o = ssa_sym.ssa.OP_MUL_I64
+                          then
+                            ok (some (certcheck_mach.LANE_I64,
+                              certcheck_mach.LANE_I64,
+                              certcheck_mach.LANE_I64))
+                          else
+                            if o = ssa_sym.ssa.OP_ADD_I64_WRAP
+                            then
+                              ok (some (certcheck_mach.LANE_I64,
+                                certcheck_mach.LANE_I64,
+                                certcheck_mach.LANE_I64))
+                            else
+                              if o = ssa_sym.ssa.OP_SUB_I64_WRAP
+                              then
+                                ok (some (certcheck_mach.LANE_I64,
+                                  certcheck_mach.LANE_I64,
+                                  certcheck_mach.LANE_I64))
+                              else
+                                if o = ssa_sym.ssa.OP_MUL_I64_WRAP
+                                then
+                                  ok (some (certcheck_mach.LANE_I64,
+                                    certcheck_mach.LANE_I64,
+                                    certcheck_mach.LANE_I64))
+                                else
+                                  if o = ssa_sym.ssa.OP_EQ_I64
+                                  then
+                                    ok (some (certcheck_mach.LANE_I64,
+                                      certcheck_mach.LANE_I64,
+                                      certcheck_mach.LANE_BOOL))
+                                  else
+                                    if o = ssa_sym.ssa.OP_LT_I64
+                                    then
+                                      ok (some (certcheck_mach.LANE_I64,
+                                        certcheck_mach.LANE_I64,
+                                        certcheck_mach.LANE_BOOL))
+                                    else
+                                      if o = ssa_sym.ssa.OP_CONS_HEAD
+                                      then
+                                        ok (some (certcheck_mach.LANE_TERM,
+                                          certcheck_mach.LANE_NONE,
+                                          certcheck_mach.LANE_TERM))
+                                      else
+                                        if o = ssa_sym.ssa.OP_CONS_TAIL
+                                        then
+                                          ok (some (certcheck_mach.LANE_TERM,
+                                            certcheck_mach.LANE_NONE,
+                                            certcheck_mach.LANE_TERM))
+                                        else
+                                          if o = ssa_sym.ssa.OP_TEST_ARITY
+                                          then
+                                            ok (some (certcheck_mach.LANE_TERM,
+                                              certcheck_mach.LANE_TERM,
+                                              certcheck_mach.LANE_BOOL))
+                                          else
+                                            if o =
+                                              ssa_sym.ssa.OP_IS_TAGGED_TUPLE
+                                            then
+                                              ok (some
+                                                (certcheck_mach.LANE_TERM,
+                                                certcheck_mach.LANE_TERM,
+                                                certcheck_mach.LANE_BOOL))
+                                            else
+                                              if o = ssa_sym.ssa.OP_BOX_I64
+                                              then
+                                                ok (some
+                                                  (certcheck_mach.LANE_I64,
+                                                  certcheck_mach.LANE_NONE,
+                                                  certcheck_mach.LANE_TERM))
+                                              else
+                                                if o = ssa_sym.ssa.OP_UNBOX_I64
+                                                then
+                                                  ok (some
+                                                    (certcheck_mach.LANE_TERM,
+                                                    certcheck_mach.LANE_NONE,
+                                                    certcheck_mach.LANE_I64))
+                                                else
+                                                  if o =
+                                                    ssa_sym.ssa.OP_FLOAT_BOX
+                                                  then
+                                                    ok (some
+                                                      (certcheck_mach.LANE_F64,
+                                                      certcheck_mach.LANE_NONE,
+                                                      certcheck_mach.LANE_TERM))
+                                                  else
+                                                    if o =
+                                                      ssa_sym.ssa.OP_FLOAT_UNBOX
+                                                    then
+                                                      ok (some
+                                                        (certcheck_mach.LANE_TERM,
+                                                        certcheck_mach.LANE_NONE,
+                                                        certcheck_mach.LANE_F64))
+                                                    else
+                                                      if o =
+                                                        ssa_sym.ssa.OP_BOX_BOOL
+                                                      then
+                                                        ok (some
+                                                          (certcheck_mach.LANE_BOOL,
+                                                          certcheck_mach.LANE_NONE,
+                                                          certcheck_mach.LANE_TERM))
+                                                      else ok none
+  else
+    if o >= ssa_sym.ssa.OP_CMP
+    then
+      if o < 300#u16
+      then
+        ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+          certcheck_mach.LANE_BOOL))
+      else
+        if o = ssa_sym.ssa.OP_ADD_TERM
+        then
+          ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+            certcheck_mach.LANE_TERM))
+        else
+          if o = ssa_sym.ssa.OP_SUB_TERM
+          then
+            ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+              certcheck_mach.LANE_TERM))
+          else
+            if o = ssa_sym.ssa.OP_MUL_TERM
+            then
+              ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+                certcheck_mach.LANE_TERM))
+            else
+              if o = ssa_sym.ssa.OP_TUPLE_GET
+              then
+                ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+                  certcheck_mach.LANE_TERM))
+              else
+                if o = ssa_sym.ssa.OP_MAKE_TUPLE
+                then
+                  ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+                    certcheck_mach.LANE_TERM))
+                else
+                  if o = ssa_sym.ssa.OP_MAKE_CONS
+                  then
+                    ok (some (certcheck_mach.LANE_TERM,
+                      certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM))
+                  else
+                    if o = ssa_sym.ssa.OP_LIST
+                    then
+                      ok (some (certcheck_mach.LANE_TERM,
+                        certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM))
+                    else
+                      if o = ssa_sym.ssa.OP_ADD_I64
+                      then
+                        ok (some (certcheck_mach.LANE_I64,
+                          certcheck_mach.LANE_I64, certcheck_mach.LANE_I64))
+                      else
+                        if o = ssa_sym.ssa.OP_SUB_I64
+                        then
+                          ok (some (certcheck_mach.LANE_I64,
+                            certcheck_mach.LANE_I64, certcheck_mach.LANE_I64))
+                        else
+                          if o = ssa_sym.ssa.OP_MUL_I64
+                          then
+                            ok (some (certcheck_mach.LANE_I64,
+                              certcheck_mach.LANE_I64,
+                              certcheck_mach.LANE_I64))
+                          else
+                            if o = ssa_sym.ssa.OP_ADD_I64_WRAP
+                            then
+                              ok (some (certcheck_mach.LANE_I64,
+                                certcheck_mach.LANE_I64,
+                                certcheck_mach.LANE_I64))
+                            else
+                              if o = ssa_sym.ssa.OP_SUB_I64_WRAP
+                              then
+                                ok (some (certcheck_mach.LANE_I64,
+                                  certcheck_mach.LANE_I64,
+                                  certcheck_mach.LANE_I64))
+                              else
+                                if o = ssa_sym.ssa.OP_MUL_I64_WRAP
+                                then
+                                  ok (some (certcheck_mach.LANE_I64,
+                                    certcheck_mach.LANE_I64,
+                                    certcheck_mach.LANE_I64))
+                                else
+                                  if o = ssa_sym.ssa.OP_EQ_I64
+                                  then
+                                    ok (some (certcheck_mach.LANE_I64,
+                                      certcheck_mach.LANE_I64,
+                                      certcheck_mach.LANE_BOOL))
+                                  else
+                                    if o = ssa_sym.ssa.OP_LT_I64
+                                    then
+                                      ok (some (certcheck_mach.LANE_I64,
+                                        certcheck_mach.LANE_I64,
+                                        certcheck_mach.LANE_BOOL))
+                                    else
+                                      if o = ssa_sym.ssa.OP_CONS_HEAD
+                                      then
+                                        ok (some (certcheck_mach.LANE_TERM,
+                                          certcheck_mach.LANE_NONE,
+                                          certcheck_mach.LANE_TERM))
+                                      else
+                                        if o = ssa_sym.ssa.OP_CONS_TAIL
+                                        then
+                                          ok (some (certcheck_mach.LANE_TERM,
+                                            certcheck_mach.LANE_NONE,
+                                            certcheck_mach.LANE_TERM))
+                                        else
+                                          if o = ssa_sym.ssa.OP_TEST_ARITY
+                                          then
+                                            ok (some (certcheck_mach.LANE_TERM,
+                                              certcheck_mach.LANE_TERM,
+                                              certcheck_mach.LANE_BOOL))
+                                          else
+                                            if o =
+                                              ssa_sym.ssa.OP_IS_TAGGED_TUPLE
+                                            then
+                                              ok (some
+                                                (certcheck_mach.LANE_TERM,
+                                                certcheck_mach.LANE_TERM,
+                                                certcheck_mach.LANE_BOOL))
+                                            else
+                                              if o = ssa_sym.ssa.OP_BOX_I64
+                                              then
+                                                ok (some
+                                                  (certcheck_mach.LANE_I64,
+                                                  certcheck_mach.LANE_NONE,
+                                                  certcheck_mach.LANE_TERM))
+                                              else
+                                                if o = ssa_sym.ssa.OP_UNBOX_I64
+                                                then
+                                                  ok (some
+                                                    (certcheck_mach.LANE_TERM,
+                                                    certcheck_mach.LANE_NONE,
+                                                    certcheck_mach.LANE_I64))
+                                                else
+                                                  if o =
+                                                    ssa_sym.ssa.OP_FLOAT_BOX
+                                                  then
+                                                    ok (some
+                                                      (certcheck_mach.LANE_F64,
+                                                      certcheck_mach.LANE_NONE,
+                                                      certcheck_mach.LANE_TERM))
+                                                  else
+                                                    if o =
+                                                      ssa_sym.ssa.OP_FLOAT_UNBOX
+                                                    then
+                                                      ok (some
+                                                        (certcheck_mach.LANE_TERM,
+                                                        certcheck_mach.LANE_NONE,
+                                                        certcheck_mach.LANE_F64))
+                                                    else
+                                                      if o =
+                                                        ssa_sym.ssa.OP_BOX_BOOL
+                                                      then
+                                                        ok (some
+                                                          (certcheck_mach.LANE_BOOL,
+                                                          certcheck_mach.LANE_NONE,
+                                                          certcheck_mach.LANE_TERM))
+                                                      else ok none
+    else
+      if o = ssa_sym.ssa.OP_ADD_TERM
+      then
+        ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+          certcheck_mach.LANE_TERM))
+      else
+        if o = ssa_sym.ssa.OP_SUB_TERM
+        then
+          ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+            certcheck_mach.LANE_TERM))
+        else
+          if o = ssa_sym.ssa.OP_MUL_TERM
+          then
+            ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+              certcheck_mach.LANE_TERM))
+          else
+            if o = ssa_sym.ssa.OP_TUPLE_GET
+            then
+              ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+                certcheck_mach.LANE_TERM))
+            else
+              if o = ssa_sym.ssa.OP_MAKE_TUPLE
+              then
+                ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+                  certcheck_mach.LANE_TERM))
+              else
+                if o = ssa_sym.ssa.OP_MAKE_CONS
+                then
+                  ok (some (certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM,
+                    certcheck_mach.LANE_TERM))
+                else
+                  if o = ssa_sym.ssa.OP_LIST
+                  then
+                    ok (some (certcheck_mach.LANE_TERM,
+                      certcheck_mach.LANE_TERM, certcheck_mach.LANE_TERM))
+                  else
+                    if o = ssa_sym.ssa.OP_ADD_I64
+                    then
+                      ok (some (certcheck_mach.LANE_I64,
+                        certcheck_mach.LANE_I64, certcheck_mach.LANE_I64))
+                    else
+                      if o = ssa_sym.ssa.OP_SUB_I64
+                      then
+                        ok (some (certcheck_mach.LANE_I64,
+                          certcheck_mach.LANE_I64, certcheck_mach.LANE_I64))
+                      else
+                        if o = ssa_sym.ssa.OP_MUL_I64
+                        then
+                          ok (some (certcheck_mach.LANE_I64,
+                            certcheck_mach.LANE_I64, certcheck_mach.LANE_I64))
+                        else
+                          if o = ssa_sym.ssa.OP_ADD_I64_WRAP
+                          then
+                            ok (some (certcheck_mach.LANE_I64,
+                              certcheck_mach.LANE_I64,
+                              certcheck_mach.LANE_I64))
+                          else
+                            if o = ssa_sym.ssa.OP_SUB_I64_WRAP
+                            then
+                              ok (some (certcheck_mach.LANE_I64,
+                                certcheck_mach.LANE_I64,
+                                certcheck_mach.LANE_I64))
+                            else
+                              if o = ssa_sym.ssa.OP_MUL_I64_WRAP
+                              then
+                                ok (some (certcheck_mach.LANE_I64,
+                                  certcheck_mach.LANE_I64,
+                                  certcheck_mach.LANE_I64))
+                              else
+                                if o = ssa_sym.ssa.OP_EQ_I64
+                                then
+                                  ok (some (certcheck_mach.LANE_I64,
+                                    certcheck_mach.LANE_I64,
+                                    certcheck_mach.LANE_BOOL))
+                                else
+                                  if o = ssa_sym.ssa.OP_LT_I64
+                                  then
+                                    ok (some (certcheck_mach.LANE_I64,
+                                      certcheck_mach.LANE_I64,
+                                      certcheck_mach.LANE_BOOL))
+                                  else
+                                    if o = ssa_sym.ssa.OP_CONS_HEAD
+                                    then
+                                      ok (some (certcheck_mach.LANE_TERM,
+                                        certcheck_mach.LANE_NONE,
+                                        certcheck_mach.LANE_TERM))
+                                    else
+                                      if o = ssa_sym.ssa.OP_CONS_TAIL
+                                      then
+                                        ok (some (certcheck_mach.LANE_TERM,
+                                          certcheck_mach.LANE_NONE,
+                                          certcheck_mach.LANE_TERM))
+                                      else
+                                        if o = ssa_sym.ssa.OP_TEST_ARITY
+                                        then
+                                          ok (some (certcheck_mach.LANE_TERM,
+                                            certcheck_mach.LANE_TERM,
+                                            certcheck_mach.LANE_BOOL))
+                                        else
+                                          if o = ssa_sym.ssa.OP_IS_TAGGED_TUPLE
+                                          then
+                                            ok (some (certcheck_mach.LANE_TERM,
+                                              certcheck_mach.LANE_TERM,
+                                              certcheck_mach.LANE_BOOL))
+                                          else
+                                            if o = ssa_sym.ssa.OP_BOX_I64
+                                            then
+                                              ok (some
+                                                (certcheck_mach.LANE_I64,
+                                                certcheck_mach.LANE_NONE,
+                                                certcheck_mach.LANE_TERM))
+                                            else
+                                              if o = ssa_sym.ssa.OP_UNBOX_I64
+                                              then
+                                                ok (some
+                                                  (certcheck_mach.LANE_TERM,
+                                                  certcheck_mach.LANE_NONE,
+                                                  certcheck_mach.LANE_I64))
+                                              else
+                                                if o = ssa_sym.ssa.OP_FLOAT_BOX
+                                                then
+                                                  ok (some
+                                                    (certcheck_mach.LANE_F64,
+                                                    certcheck_mach.LANE_NONE,
+                                                    certcheck_mach.LANE_TERM))
+                                                else
+                                                  if o =
+                                                    ssa_sym.ssa.OP_FLOAT_UNBOX
+                                                  then
+                                                    ok (some
+                                                      (certcheck_mach.LANE_TERM,
+                                                      certcheck_mach.LANE_NONE,
+                                                      certcheck_mach.LANE_F64))
+                                                  else
+                                                    if o =
+                                                      ssa_sym.ssa.OP_BOX_BOOL
+                                                    then
+                                                      ok (some
+                                                        (certcheck_mach.LANE_BOOL,
+                                                        certcheck_mach.LANE_NONE,
+                                                        certcheck_mach.LANE_TERM))
+                                                    else ok none
+
+/-- [beamc_core::certcheck_mach::node_lane]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.node_lane
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (x : Std.U32) :
+  Result Std.U8
+  := do
+  let i ← lift (UScalar.cast .Usize x)
+  let i1 := alloc.vec.Vec.len ar.nodes
+  if i >= i1
+  then ok certcheck_mach.LANE_NONE
+  else
+    let n ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Opt.ssa_sym.sym.Node) ar.nodes i
+    match n with
+    | BeamcCore.Opt.ssa_sym.sym.Node.Val v =>
+      let vi ← lift (UScalar.cast .Usize v)
+      let i2 := alloc.vec.Vec.len f.val_types
+      if vi < i2
+      then
+        let vt ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            BeamcCore.Opt.ssa.ValType) f.val_types vi
+        certcheck_mach.type_lane vt
+      else ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok certcheck_mach.LANE_TERM
+    | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok certcheck_mach.LANE_TERM
+    | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok certcheck_mach.LANE_TERM
+    | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok certcheck_mach.LANE_TERM
+    | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok certcheck_mach.LANE_TERM
+    | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok certcheck_mach.LANE_I64
+    | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok certcheck_mach.LANE_BOOL
+    | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok certcheck_mach.LANE_F64
+    | BeamcCore.Opt.ssa_sym.sym.Node.Op o _ _ =>
+      let o1 ← certcheck_mach.op_lanes o
+      match o1 with
+      | none => ok certcheck_mach.LANE_NONE
+      | some t => let (_, _, r) := t
+                  ok r
+    | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok certcheck_mach.LANE_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok certcheck_mach.LANE_NONE
+
+/-- [beamc_core::certcheck_mach::op_fits]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.op_fits
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (o : Std.U16) (x : Std.U32)
+  (y : Std.U32) :
+  Result Bool
+  := do
+  let o1 ← certcheck_mach.op_lanes o
+  match o1 with
+  | none => ok false
+  | some t =>
+    let (la, lb, _) := t
+    let i ← certcheck_mach.node_lane ar f x
+    if i != la
+    then ok false
+    else
+      if y = ssa_sym.sym.NONE
+      then ok true
+      else
+        if lb = certcheck_mach.LANE_NONE
+        then ok false
+        else let i1 ← certcheck_mach.node_lane ar f y
+             ok (i1 = lb)
+
+/-- [beamc_core::certcheck_mach::node_typed]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.node_typed
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (n : BeamcCore.Opt.ssa_sym.sym.Node) :
+  Result Bool
+  := do
+  match n with
+  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Op o a b =>
+    if o = ssa_sym.ssa.OP_MAKE_TUPLE
+    then certcheck_mach.op_fits ar f o b a
+    else certcheck_mach.op_fits ar f o a b
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fails o a b => certcheck_mach.op_fits ar f o a b
+  | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok true
+
+/-- [beamc_core::certcheck_mach::typed_ops_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.typed_ops_ok_loop.body
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len ar.nodes
+  if i < i1
+  then
+    let n ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Opt.ssa_sym.sym.Node) ar.nodes i
+    let b ← certcheck_mach.node_typed ar f n
+    let ok2 ← if b
+                then ok ok1
+                else ok false
+    let i2 ← i + 1#usize
+    ok (cont (ok2, i2))
+  else ok (done ok1)
+
+/-- [beamc_core::certcheck_mach::typed_ops_ok]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.typed_ops_ok_loop
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (ok1 : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => certcheck_mach.typed_ops_ok_loop.body ar f ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::certcheck_mach::typed_ops_ok]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[reducible]
+def certcheck_mach.typed_ops_ok
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) : Result Bool := do
+  certcheck_mach.typed_ops_ok_loop ar f true 0#usize
+
 /-- [beamc_core::certcheck_mach::seg_writes_ok]: loop body 3:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
@@ -34007,6 +34820,99 @@ def certcheck_mach.apply_gc
       else ok (true, ar1, { st2 with mem := c, mem_facts := i })
   else ok (false, ar, st)
 
+/-- [beamc_core::certcheck_mach::is_immediate_term]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.is_immediate_term
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (x : Std.U32) : Result Bool := do
+  let n ← ssa_sym.sym.Arena.get ar x
+  match n with
+  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Imm c =>
+    let t ← lift (c &&& abi.TAG_IMMED2_MASK)
+    let i ← lift (c &&& abi.TAG_SMALL_MASK)
+    if i = abi.TAG_SMALL
+    then ok true
+    else
+      if t = abi.TAG_PID
+      then ok true
+      else
+        if t = abi.TAG_PORT
+        then ok true
+        else
+          if c = abi.TERM_NIL
+          then ok true
+          else
+            if t = abi.TAG_ATOM
+            then let i1 ← c >>> abi.IMMED2_SHIFT
+                 ok (i1 <= 4294967295#u64)
+            else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+
+/-- [beamc_core::certcheck_mach::is_known_term]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.is_known_term
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (x : Std.U32) :
+  Result Bool
+  := do
+  if x != ssa_sym.sym.NONE
+  then
+    let s := alloc.vec.Vec.deref st.terms
+    let b ← certcheck_mach.contains s x
+    if b
+    then ok true
+    else certcheck_mach.is_immediate_term ar x
+  else ok false
+
+/-- [beamc_core::certcheck_mach::cmp_operands_ok]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.cmp_operands_ok
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (args : Slice Std.U32)
+  :
+  Result Bool
+  := do
+  let i := Slice.len args
+  if i >= 2#usize
+  then
+    let i1 ← Slice.index_usize args 0#usize
+    let b ← certcheck_mach.is_known_term ar st i1
+    if b
+    then
+      let i2 ← Slice.index_usize args 1#usize
+      certcheck_mach.is_known_term ar st i2
+    else ok false
+  else ok false
+
 /-- [beamc_core::certcheck_mach::resolve_all]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
@@ -35062,23 +35968,30 @@ def certcheck_mach.next_event_loop.body
               ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
                 certcheck_mach.CM_ALIAS, false))
             else
-              let s3 := alloc.vec.Vec.deref stp.writes
-              let (b2, ar2, st2) ← certcheck_mach.apply_writes ar1 st1 s3
+              let s3 := alloc.vec.Vec.deref a
+              let b2 ← certcheck_mach.cmp_operands_ok ar1 st1 s3
               if b2
               then
-                let s4 := alloc.vec.Vec.deref args
-                let carry ←
-                  certcheck_mach.noncollect_frame_carry ar2
-                    { st2 with flags := ssa_sym.sym.NONE } op s4
-                let st3 ←
-                  certcheck_mach.new_epoch
-                    { st2 with flags := ssa_sym.sym.NONE }
-                let i3 := alloc.vec.Vec.len carry
-                ok (cont (ar2, { st3 with mem := carry, mem_facts := i3 },
-                  { cur with step := stp.next }, certcheck_mach.Ev.Gc
-                  cur.step, false))
+                let s4 := alloc.vec.Vec.deref stp.writes
+                let (b3, ar2, st2) ← certcheck_mach.apply_writes ar1 st1 s4
+                if b3
+                then
+                  let s5 := alloc.vec.Vec.deref args
+                  let carry ←
+                    certcheck_mach.noncollect_frame_carry ar2
+                      { st2 with flags := ssa_sym.sym.NONE } op s5
+                  let st3 ←
+                    certcheck_mach.new_epoch
+                      { st2 with flags := ssa_sym.sym.NONE }
+                  let i3 := alloc.vec.Vec.len carry
+                  ok (cont (ar2, { st3 with mem := carry, mem_facts := i3 },
+                    { cur with step := stp.next }, certcheck_mach.Ev.Gc
+                    cur.step, false))
+                else
+                  ok (cont (ar2, st2, cur, certcheck_mach.Ev.Bad
+                    certcheck_mach.CM_ALIAS, false))
               else
-                ok (cont (ar2, st2, cur, certcheck_mach.Ev.Bad
+                ok (cont (ar1, st1, cur, certcheck_mach.Ev.Bad
                   certcheck_mach.CM_ALIAS, false))
           else
             let s1 := alloc.vec.Vec.deref args
@@ -61098,8 +62011,12 @@ def certcheck_mach.path_check.check_mach
           let b3 ← certcheck_mach.contract_regs_ok cert s2
           if b3
           then
-            let code1 ← certcheck_mach.path_check.tgt_cover segs cert
-            ok (code1, ar1)
+            let b4 ← certcheck_mach.typed_ops_ok ar1 f
+            if b4
+            then
+              let code1 ← certcheck_mach.path_check.tgt_cover segs cert
+              ok (code1, ar1)
+            else ok (opt_verify.REJECT_SIZE, ar1)
           else ok (opt_verify.REJECT_SIZE, ar1)
         else ok (opt_verify.REJECT_SIZE, ar1)
       else ok (opt_verify.REJECT_SIZE, ar1)
