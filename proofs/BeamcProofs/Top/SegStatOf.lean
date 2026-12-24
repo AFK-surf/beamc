@@ -145,7 +145,8 @@ theorem segStat_of (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : Prog
       exact keep_of_pinOk (st.pinOk g _ j op hd.mf hj)
     logic := logic
     csrs := by
-      rw [ha]
+      have hx : ((wprog E p t mach'.functions.val.length D W rd).X g).arch = MachEv.Arch.x86 := L.arch
+      rw [hx]
       exact csrs_of hd (A.mf g hg) L }
 
 end
