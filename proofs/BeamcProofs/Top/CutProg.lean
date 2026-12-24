@@ -20,11 +20,10 @@ producer's. `progStat_of` proves `ProgStat` of it, from:
 
 Named premises, by owner: `LinkedX86` (the linked program is the selected one, `Top/MachEvInst.lean` `InstanceOf`);
 `FnOwes`, per function: `typed` (SRC-TYPED), `ver` / `fits` (the optimizer's checks), `link` / `lits` / `stat` (the
-linked program's facts, and in `stat` rule 9's soundness, `SrcStatics.just`: DECIDE-SOUND, false as stated until `Ok`
-constrains `ps.decided`), `sendT` (SEND-TYPE), `small` (fewer than `2 ^ 32 - 1` blocks
-and labels: P4, with #2071's label check, `ERR_LABELS`); `exports` (EXPORTS-NOT-BUILTIN);
+linked program's facts, and in `stat` rule 9's soundness, `SrcStatics.just`: DECIDE-SOUND), `sendT` (SEND-TYPE);
+`exports` (EXPORTS-NOT-BUILTIN);
 `hp` (the program is the lowered `ssa`), `ids`
-(`FunctionIds`) and `wf` (`check_program`), of the source program; `pos` of `exists_data` (the program has a function);
+(`FunctionIds`) and `wf` (`WfTyped`), of the source program; `pos` of `exists_data` (the program has a function);
 `hr : CalleeRow row`, of the summary row the caller names. `RunData` (`ulens`, `cm`, `ma`, `pw`) is any: the theorem
 that builds the run picks it, from the run's own states, and nothing here depends on the choice.
 -/
@@ -262,14 +261,10 @@ theorem frameCert_of (st : ProgStruct low mach') {E : CutEnv World} (L : LinkedX
   slots := st.rootsInFrame (progIn_of L)
   regs := st.regs (progIn_of L)
 
-/-- **An accepted program has its data**, given fewer than `2 ^ 32 - 1` blocks and labels per function. -/
+/-- **An accepted program has its data.** -/
 theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
       ok (k, opt_verify.VALID)) {E : CutEnv World} (L : LinkedX86 E mach') (p : BeamcCore.Opt.ssa.SsaProgram)
-    (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) (pos : 0 < mach'.functions.val.length)
-    (small : ∀ (g : Nat) (lf : BeamcCore.Mach.lower_rt.LowFunction), low.functions.val[g]? = some lf →
-      (alloc.vec.Vec.len lf.ssa.blocks).val + 1 < 2 ^ 32)
-    (smallL : ∀ (g : Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction), mach'.functions.val[g]? = some mf →
-      mf.num_labels.val + 1 < 2 ^ 32) :
+    (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) (pos : 0 < mach'.functions.val.length) :
     ∃ (sigs : Slice (U32 × U32)) (D : Nat → CutFnData) (W : Nat → SegCalls),
       BeamcProofs.RouteB.E2.SigsOf low.functions.val sigs.val ∧ ProgData low mach' certs sigs E p t D W := by
   obtain ⟨sigs, ⟨hsigs, hnrets⟩, hall⟩ := accepts_of_checkProgramCut h
@@ -282,7 +277,7 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     obtain ⟨d, hd⟩ := hall g hg
     obtain ⟨below, uniq⟩ := labels_of st hd.mf
     obtain ⟨w, h1, h2, -, h3, h4, h5⟩ :=
-      callsOf_accepts hd E p t (ops_of L hd.mf) below uniq (small g _ hd.lf) (smallL g _ hd.mf)
+      callsOf_accepts hd E p t (ops_of L hd.mf) below uniq
     exact ⟨d, w, hd, h1, h2, h3, h4, h5⟩
   -- past the program, function 0's data
   have one' : ∀ g, ∃ (d : CutFnData) (w : SegCalls), w.p0.ri.cret.val = MachEv.Arch.x86.retReg ∧
@@ -374,7 +369,9 @@ theorem callee_row {f : BeamcCore.Opt.ssa.FuncId} {cf : BeamcCore.Opt.ssa.SsaFun
 theorem callees_of (len : low.functions.val.length = mach'.functions.val.length)
     (cnt : mach'.functions.val.length ≤ 2 ^ 32 - 25) (L : LinkedX86 E mach')
     (A : ProgData low mach' certs sigs E p t D W) (hp : p.functions.val = low.functions.val.map (·.ssa))
-    (ids : Opt.FullPassSound.Gvn.FunctionIds p) (wf : BeamcCore.Opt.opt.wf.check_program p = ok (.Ok ()))
+    (ids : Opt.FullPassSound.Gvn.FunctionIds p)
+    (wf : ∀ (g : Nat) (f : BeamcCore.Opt.ssa.SsaFunction), p.functions.val[g]? = some f →
+      BeamcProofs.SsaSym.WfTyped (sigsOf p) f)
     (owes : ∀ g, g < mach'.functions.val.length → FnOwes E p t g (D g))
     (exports : ∀ m n a id cf pc,
       (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p t).exportId m n a = some id →
@@ -399,7 +396,7 @@ theorem callees_of (len : low.functions.val.length = mach'.functions.val.length)
     refine ⟨hlt, ?_, rfl, congrArg Prod.snd (Option.some.inj hb), entryCutOf_spec (entryCut_of (A.acc _ hlt) E p t),
       entryAbiCtx_cutCtxOf (A.acc _ hlt) E p t O.ver O.fits
         ((congrArg (·.cArgs) L.arch).trans (cArgs_archOf .LinuxX86_64)),
-      BeamcProofs.SsaSym.wfTyped_of_check_program wf row', ?_, ?_⟩
+      wf _ _ row', ?_, ?_⟩
     · show E.tbl.thunkOf f.val = none
       rw [htbl]
       exact reserved_none (by omega)
@@ -415,7 +412,9 @@ theorem callees_of (len : low.functions.val.length = mach'.functions.val.length)
 theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
       ok (k, opt_verify.VALID)) (L : LinkedX86 E mach')
     (A : ProgData low mach' certs sigs E p t D W) (hp : p.functions.val = low.functions.val.map (·.ssa))
-    (ids : Opt.FullPassSound.Gvn.FunctionIds p) (wf : BeamcCore.Opt.opt.wf.check_program p = ok (.Ok ()))
+    (ids : Opt.FullPassSound.Gvn.FunctionIds p)
+    (wf : ∀ (g : Nat) (f : BeamcCore.Opt.ssa.SsaFunction), p.functions.val[g]? = some f →
+      BeamcProofs.SsaSym.WfTyped (sigsOf p) f)
     (owes : ∀ g, g < mach'.functions.val.length → FnOwes E p t g (D g))
     (exports : ∀ m n a id cf pc,
       (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p t).exportId m n a = some id →

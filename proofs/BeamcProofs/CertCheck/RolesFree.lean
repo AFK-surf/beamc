@@ -9,8 +9,8 @@ import BeamcProofs.CertCheck.SegprodGcSite
 
 * `nw_of_roles` (`nw`): no write of a step names either, by `seg_writes_ok`.
 * `free_tgtAt` (`free`): no state of a listed path's walk holds a node in either, by `RegsIn.regsIn_run`.
-  `leaves`: the register reads of the path's end arena `arE` name roles. `reg_leaves_ok` checks this on the arena
-  `check_mach` ends in; `CutWalk.Accepted` does not carry it.
+  `leaves`: the register reads of the path's end arena `arE` name roles, the last fact of `CutWalk.Accepted`;
+  `FreeAccepted.free_of_accepted` is the theorem with it supplied.
 * `free_x86` (`Free`): `segprod::reg_roles` lists neither on x86-64.
 -/
 

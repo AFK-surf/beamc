@@ -17,7 +17,7 @@ kinds (`lit_admitted`: reasons 78, 81, 82, 83, 89; `LitKindsCovered`, B3's `Top/
 
 **Named premise** `litRepr`: the constant `env.syms (.Literal lit)` represents the linked literal
 in the current heap view. On the headline it is B3's `LitWordRepr` (LIT-VALUE-FROM-VERIFY (1),
-`Top/LitValue.lean` `litWordRepr_of_check`), whose `link.literal` is
+`Top/LitValue.lean` `litWordRepr_of_view`), whose `link.literal` is
 `(literalTable p)[lit]?.join` (`programLink`).
 -/
 import BeamcProofs.Sim.F0.Jump

@@ -28,7 +28,7 @@ open Aeneas Aeneas.Std Result ControlFlow
 namespace BeamcProofs.CertCheck.BootEntry
 
 open BeamcCore.CertCheck
-open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok)
+open BeamcProofs.Ssa (bind_eq_ok vidx_ok)
 open BeamcProofs.Opt.Escape (loop_success)
 open BeamcProofs.RouteB.Checker.MachInv (RegHolds)
 open BeamcProofs.CertCheck.RegFile (Sorted reg_set_spec)
@@ -486,7 +486,7 @@ theorem start_term_spec {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCor
             ok_inj h; obtain ⟨rfl, rfl⟩ := h
             refine ⟨⟨p1, s1⟩, rfl, fun t ht => ?_⟩
             dsimp only at ht
-            rw [push_ok _ _ _ hpush] at ht
+            rw [BeamcProofs.Ssa.push_ok _ _ _ hpush] at ht
             rcases List.mem_append.mp ht with ht | ht
             · exact Or.inl ht
             · simp at ht; subst ht
@@ -663,7 +663,7 @@ theorem start_loc_entry {ps : List U32} {al : List BeamcCore.Opt.certfmt.MachLoc
         try dsimp only at h
         obtain ⟨v1, hpush, h⟩ := (bind_eq_ok _ _ _).mp h
         ok_inj h; obtain ⟨-, rfl, rfl, -⟩ := h
-        have hv1 := push_ok _ _ _ hpush
+        have hv1 := BeamcProofs.Ssa.push_ok _ _ _ hpush
         have g1245 := (g12.trans g4).trans g5
         have ovm : ar5.overflow = false → ar1.overflow = false := fun ov => by
           cases e1 : ar1.overflow

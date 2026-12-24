@@ -102,7 +102,7 @@ structure RunOwes (row : MachEv.AbiRow) (τ : Traj (edgeW P mabi) s0) : Prop whe
   mem : ∀ m, InLen τ.len m → MemHere P.arch mabi P.prog (τ.st m)
 
 /-- **The run's definitions** are `MacroBounds`' and `EmptySteps`'. -/
-theorem runStat_self {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
+theorem runStat_self (R0 : Reads) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen τ.len (i + 1) → ¬ MacroBounds.B P τ.st (i + 1) → AbsorbedAt P τ.st g i)
     (stub : ∀ m, InLen τ.len m → InStub P τ.st m → ∃ op, opOf P (τ.st m) = some op ∧ StubLike op)
     (mem : ∀ m, InLen τ.len m → MemHere P.arch mabi P.prog (τ.st m)) : RunStat (selfRun τ) where
@@ -121,6 +121,7 @@ theorem runStat_self {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
   abs := abs
   stub := stub
   mem := mem
+  opens := fun h c π' => slotOpens_run (R := baseRun τ) R0 (oneCut_of rfl) (atrav_withProph (R := baseRun τ) h) c π'
 
 /-- **The whole-program obligations of a run with its own prophecies.** -/
 theorem obl_self (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
@@ -129,7 +130,7 @@ theorem obl_self (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
     (hne : ∃ L, L ∈ P.ulens) :
     WholeObligations (selfProg τ) mabi (selfRun τ)
       (wholeChecked (selfProg τ) mabi (selfRun τ) (StackR (selfProg τ) mabi (selfRun τ) row)) := by
-  have r := runStat_self h0 hz h.abs h.stub h.mem
+  have r := runStat_self R0 h0 hz h.abs h.stub h.mem
   refine WholeRun.whole_of R0 (S _ _ _) r (fun x hx => EmptySteps.cutB (P := P) (len := τ.len) x hx) ?_
     (stepW_of R0 (S _ _ _) r h.steps.run h.steps.step) (stepL_of R0 (S _ _ _) r h.steps.runL h.steps.left) ulens hne
   intro g eC pin c σs k hg hk hs

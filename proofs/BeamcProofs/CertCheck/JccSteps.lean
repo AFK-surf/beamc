@@ -200,7 +200,7 @@ set_option maxHeartbeats 1000000 in
 /-- **The tail of `jcc`'s stub arm**: `Float`, `Gc`, then the edge to a cut `stub.back` or a `Goto`. -/
 theorem stub_shape {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {pos : Std.Usize} {stub : mach_verify.segprod.Stub} {first prev : Std.U32}
-    {s1 : Slice Std.U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    {s1 : Slice Std.U32} {roots kept : alloc.vec.Vec opt_verify.seg.Loc}
     {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {s : Std.I64}
     {sub : alloc.vec.Vec mach_verify.segprod.Task}
     {rr : core.result.Result mach_verify.segprod.Op U16} {p' ar' first' prev' sub'}
@@ -213,7 +213,7 @@ theorem stub_shape {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
               let room ← mach_verify.segprod.heap_room p1 mf pos stub
               let (r1, p2) ←
                 mach_verify.segprod.push_step p1 (opt_verify.seg.StepKind.Gc
-                  stub.sp roots (alloc.vec.Vec.new opt_verify.seg.Loc) room)
+                  stub.sp roots kept room)
                   (alloc.vec.Vec.new opt_verify.seg.Write)
               let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
               match cf1 with
@@ -276,7 +276,7 @@ theorem stub_shape {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
     rcases branch_cases hcf1 with ⟨g, rfl, rfl⟩ | ⟨c1, rfl, rfl⟩
     · dsimp only at h
       obtain ⟨⟨p3, f3⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
-      have a3 : Adds p p3 [.Float, .Gc stub.sp roots (alloc.vec.Vec.new opt_verify.seg.Loc) room] := by
+      have a3 : Adds p p3 [.Float, .Gc stub.sp roots kept room] := by
         rcases adds_push hps with ⟨n, -⟩ | ⟨i, -, -, a⟩
         · exact absurd rfl (n g)
         · exact (a1.trans a).trans (adds_link hl)
@@ -292,8 +292,8 @@ theorem stub_shape {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
           have e := Result.ok_injective h
           simp only [Prod.mk.injEq] at e
           obtain ⟨rfl, rfl, -⟩ := e
-          exact .inr ⟨rfl, [.Float, .Gc stub.sp roots (alloc.vec.Vec.new opt_verify.seg.Loc) room],
-            ⟨stub.sp, roots, alloc.vec.Vec.new opt_verify.seg.Loc, room, rfl⟩,
+          exact .inr ⟨rfl, [.Float, .Gc stub.sp roots kept room],
+            ⟨stub.sp, roots, kept, room, rfl⟩,
             (edge_after a3 hc (by simpa using hcut) hpe).link (adds_link hl2)⟩
         · dsimp only at h
           obtain ⟨r3, hr, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -394,6 +394,7 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
           | true =>
             simp only [↓reduceIte] at h
             rw [if_pos hn] at h
+            obtain ⟨⟨rr, kept⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
             exact fin (stub_shape h)
@@ -414,10 +415,8 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
             | true =>
               simp only [↓reduceIte] at h
               try rw [if_neg hn] at h
-              obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨⟨more, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨⟨ar2, addrs⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨roots, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨⟨rr, kept⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
               exact fin (stub_shape h)
       · rw [if_neg hc] at h
@@ -432,10 +431,8 @@ theorem jcc_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
           | true =>
             simp only [↓reduceIte] at h
             rw [if_neg hn] at h
-            obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
-            obtain ⟨⟨more, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-            obtain ⟨⟨ar2, addrs⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-            obtain ⟨roots, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨⟨rr, kept⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
             exact fin (stub_shape h)
   | none =>

@@ -176,10 +176,11 @@ theorem sp_window {s : MachEv.State World}
   · split at window <;> omega
   · intro h; rw [h] at window; simpa using window
 
-/-- **Where a `Store` goes**, through SP or not. -/
-theorem store_of_walk {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
+/-- **Where a `Store` goes**, through SP or, by `w`, not. -/
+theorem store_of {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
     (I : FrInv abiReal prog tbl dep s) (P : ProbeInv prog tbl dep s)
-    (w : WalkFacts prog tbl dep unpack s) (os : OffSeparated abiReal prog s)
+    (w : ∀ r b off, prog.opAt s.func s.m.pc = some (.Store r b off) → b.val ≠ 4 →
+      StoreFacts prog dep s (s.m.addr b.val off)) (os : OffSeparated abiReal prog s)
     (bs : BinsSeparated abiReal s) (r b : Std.U8) (off : Std.I32)
     (hop : prog.opAt s.func s.m.pc = some (.Store r b off)) :
     StoreFacts prog dep s (s.m.addr b.val off) := by
@@ -198,12 +199,23 @@ theorem store_of_walk {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
     rw [← he, BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := i) (by omega),
       Nat.mod_eq_of_lt (by omega)] at o
     omega
-  · exact w.store os bs r b off hop hb
+  · exact w r b off hop hb
 
-/-- **What a step writes may be written** (`StepWritesKeep`). -/
-theorem stepWritesKeep_of_walk {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
+/-- **`store_of` from the walk's facts.** -/
+theorem store_of_walk {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
+    (I : FrInv abiReal prog tbl dep s) (P : ProbeInv prog tbl dep s)
+    (w : WalkFacts prog tbl dep unpack s) (os : OffSeparated abiReal prog s)
+    (bs : BinsSeparated abiReal s) (r b : Std.U8) (off : Std.I32)
+    (hop : prog.opAt s.func s.m.pc = some (.Store r b off)) :
+    StoreFacts prog dep s (s.m.addr b.val off) :=
+  store_of cs I P (w.store os bs) os bs r b off hop
+
+/-- **What a step writes may be written** (`StepWritesKeep`): of the walk only where a `Store` not through SP goes. -/
+theorem stepWritesKeep_of_store {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
     (I : FrInv abiReal prog tbl dep s) (J : IndInv prog tbl s) (P : ProbeInv prog tbl dep s)
-    (w : WalkFacts prog tbl dep unpack s) (os : OffSeparated abiReal prog s) (bs : BinsSeparated abiReal s) :
+    (w : ∀ r b off, prog.opAt s.func s.m.pc = some (.Store r b off) → b.val ≠ 4 →
+      StoreFacts prog dep s (s.m.addr b.val off)) (os : OffSeparated abiReal prog s)
+    (bs : BinsSeparated abiReal s) :
     StepWritesKeep Arch.x86 abiReal prog s := by
   have hs := (s.m.regs Arch.x86.spReg).isLt
   have ap : CtxApart abiReal s := I.ctxOut
@@ -214,7 +226,7 @@ theorem stepWritesKeep_of_walk {s : MachEv.State World} (cs : CodeStatic prog tb
         (s.m.regs Arch.x86.spReg).toNat - n := by
     intro n hn
     rw [BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
-  refine ⟨⟨fun r b off ho => (store_of_walk cs I P w os bs r b off ho).keeps,
+  refine ⟨⟨fun r b off ho => (store_of cs I P w os bs r b off ho).keeps,
     fun rem ho => absurd ho (cs.noDiv rem)⟩, fun hop _ => ?_, fun frame ho p hp => ?_, fun f xe _ _ => ?_⟩
   · have lo := (sp_window (P.window cs.probe)).1
     have e := sub 8 (by omega)
@@ -228,6 +240,13 @@ theorem stepWritesKeep_of_walk {s : MachEv.State World} (cs : CodeStatic prog tb
     obtain ⟨-, ⟨r, n, hop, hf⟩ | ⟨r, hop, hf⟩⟩ := xe
     · rw [J.target cs.ind (.inl ⟨n, hop⟩), cs.step.xret] at hf; cases hf
     · rw [J.target cs.ind (.inr hop), cs.step.xret] at hf; cases hf
+
+/-- **`stepWritesKeep_of_store` from the walk's facts.** -/
+theorem stepWritesKeep_of_walk {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
+    (I : FrInv abiReal prog tbl dep s) (J : IndInv prog tbl s) (P : ProbeInv prog tbl dep s)
+    (w : WalkFacts prog tbl dep unpack s) (os : OffSeparated abiReal prog s) (bs : BinsSeparated abiReal s) :
+    StepWritesKeep Arch.x86 abiReal prog s :=
+  stepWritesKeep_of_store cs I J P (w.store os bs) os bs
 
 /-- **Every running state a run from boot reaches has its frames and its separations.** -/
 theorem runInv {f : Nat} {s0 : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
@@ -275,7 +294,7 @@ theorem runInv {f : Nat} {s0 : MachEv.State World} (cs : CodeStatic prog tbl dep
   exact go seg ⟨0, [], .nil s0⟩ init.2.2.2.1 ⟨frInv_init cs.run init, .init cs.flags init, p0,
     .zero init.2.1, .init cs.run init, m0⟩ run
 
-/-- **What a step from a reachable running state writes** (`FollowStub.RunsOwe.writes`), from the walk's facts. -/
+/-- **What a step from a reachable running state writes** (`FollowStub.MemOwe.writes`), from the walk's facts. -/
 theorem writes_of_walk {f : Nat} {s0 : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
     (tf : TblFacts tbl) (lf : LimFacts tbl) (pr : PackedRow tbl unpack exportOf) (entry : f < prog.funcs.length)
     (init : MachEv.Init Arch.x86 abiReal prog f s0)
@@ -346,7 +365,7 @@ theorem heapReg_step {s s' : MachEv.State World} {tr : Trace}
     rw [nd _ hop] at hd
     cases hd
 
-/-- **The heap register's move at a step that is no runtime row** (`FollowStub.RunsOwe.moves`, HEAP-BUMP-8), from its
+/-- **The heap register's move at a step that is no runtime row** (`FollowStub.MemOwe.moves`, HEAP-BUMP-8), from its
 move at a local op: every other op of a CUT build keeps it. What is left (`loc`) is the walk's
 (`HeapWalk.heapMoves_iter`). -/
 theorem moves_of_walk {s s' : MachEv.State World} {tr : Trace} (st : RunStatic prog tbl dep)
