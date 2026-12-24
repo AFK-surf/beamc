@@ -643,7 +643,7 @@ Each is a sub-item of one counted row of `proofs/scoreboard/CUT_COMPOSE_PREMISES
 ## PAIRED-DEF-START-ALIAS (OPEN; Fable on #1792 `dbd7f5604`, 12-18; owner: lead to name; gate: before the CUT switch is wired)
 `paired_results` starts `seen` empty (`certcheck_mach.rs`), so a paired call's `dst` that the start contract also lists gets the node `Val(dst)` both for the old word (a slot or callee-saved register at the cut) and for the new result. A cut after the call inside a loop then reaches it with well-formed SSA: start at the cut with `S ↦ Val(dst)` (previous round), go round, call again, end at the cut; if the target does not store the new result to `S`, `end_loc` matches `S ↦ Val(dst)` by node and a stale value is accepted as the new one. Minimal fix: refuse a paired def that is `readable` at the start (seed `seen`), with a hello88 census. Pre-existing on main (not introduced by #1792; #1792 closes only U1's raised arm).
 
-## U1-RAISED-ROW (proof written, not yet compiled; P2; #1792)
+## U1-RAISED-ROW (proved; its modules and their named consumers compile, the whole library, `proved` and the full audit not yet run; P2; #1792)
 What the checker accepts of a `CallBif` with an exception edge (a handler landing, or a guard's failure block) rests on: the source leaves by the edge iff the machine's call answers `THE_NON_VALUE`, and both after-states are related.
 - **The key.** The barrier's key says whether the code after the call has its own exception check (CALL-PROP-CHECK, arm 4), and `src_row` compares it with the row's edge. Without that a check that leaves the function, followed by a dead check that looks like the handler's, was accepted for a row with a handler.
 - **The decision.** `exc_decide` takes the path's next decision only if it is the first literal of the epoch the call opened (`checks_last_call`) and that literal is `SetCC(Eq, r, THE_NON_VALUE)` of the call's one result (U1-EXC-TGT-WORD; `CertCheck/ExcDecide.lean`).
@@ -652,5 +652,5 @@ What the checker accepts of a `CallBif` with an exception edge (a handler landin
 - **Positions.** A row that raises in the path's last block takes the source to the edge's block before the target gets there; `SrcSync` has a case for it (the walk is over, the source is at row 0 of the edge's block), and `movesOf` counts that end as a silent one.
 Lean: `BifRaise.callBif_both_threw` (both sides raise together), `SrcRaised.srcPart_barrier_raised`, `RaisedRow.lean`.
 
-## U2-SWITCH-SRC (proof written, not yet compiled; P2; #1792)
+## U2-SWITCH-SRC (proved; its modules and their named consumers compile, the whole library, `proved` and the full audit not yet run; P2; #1792)
 What `src_switch` accepts for a `TupleArity` switch (#1792) rests on: once `is_tuple(val)` is decided true (`TypeTest(Tuple)`), the `TestArity(val, key)` key decisions give the src select's arm, the default included (`SwitchSrc`; a switch not decided a tuple is refused). Lean: `OkStepSrc.switch_tuple_ok` (the `is_tuple` decision makes the selector a tuple), `switch_loop` over either kind of key test, `ok_src_switch` and `SwitchSrc.src_switch_sound` for any `SwitchKind`; no premise is left.
