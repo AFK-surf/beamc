@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.CallHomes
 import BeamcProofs.RouteB.Checker.KeptStep
+import BeamcProofs.RouteB.Checker.PlainLand
 import BeamcProofs.RouteB.Checker.StubRun
 
 /-!
@@ -13,6 +14,8 @@ The fields of `StepFacts` that hold at every position of a run whose steps are k
   and the guard below it (`ProbeInv.floor`); at op `0` the frame is down, so the entry slot is SP;
 * `keep_run`: a step that stays keeps the pending callers (`KeptStep.keeps_stay`, between the two positions' frames);
 * `homes_run`: at a `.call` step the callee-saved registers' homes hold the entry words (`CallHomes.homes_call`).
+
+`ExitFacts.next` is `PlainLand.next_run`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.StepsRun

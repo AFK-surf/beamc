@@ -31,14 +31,17 @@ open BeamcProofs.Sim
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World} {row : MachEv.AbiRow}
   {sigs : Sigs}
 
-/-- No op of a cold stub is a branch, a call of a function, a frame exit or an end. -/
+/-- The ops of a cold stub (`StubLike`). -/
 theorem stubLike_of {p : mach_verify.segprod.Prod} {op : beamc_core.mach.MachOp}
     (h : BeamcProofs.CertCheck.SegprodGcStubTrack.StubOp p op) : StubLike op := by
   rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ | h
   · rcases h with ⟨_, rfl⟩ | ⟨_, _, rfl, -⟩ | ⟨_, _, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;>
-      exact ⟨nofun, nofun, nofun, nofun, fun h => h⟩
-  · rcases h with ⟨_, rfl, -⟩ | ⟨⟨_, rfl⟩, -⟩ <;> exact ⟨nofun, nofun, nofun, nofun, fun h => h⟩
-  · rcases h with ⟨_, rfl⟩ | ⟨_, _, rfl, -⟩ | ⟨_, rfl⟩ <;> exact ⟨nofun, nofun, nofun, nofun, fun h => h⟩
+      exact ⟨nofun, nofun, nofun, nofun, fun h => h, nofun⟩
+  · rcases h with ⟨_, rfl, hs, -⟩ | ⟨⟨_, rfl⟩, -⟩
+    · exact ⟨nofun, nofun, nofun, nofun, fun h => h, fun _ _ e => by cases e; exact hs⟩
+    · exact ⟨nofun, nofun, nofun, nofun, fun h => h, nofun⟩
+  · rcases h with ⟨_, rfl⟩ | ⟨_, _, rfl, -⟩ | ⟨_, rfl⟩ <;>
+      exact ⟨nofun, nofun, nofun, nofun, fun h => h, nofun⟩
 
 /-- A state is at the branch of one stub. -/
 theorem atStub_unique {s : MachEv.State World} {sb sb' : mach_verify.segprod.Stub} (h : AtStub P s sb)
