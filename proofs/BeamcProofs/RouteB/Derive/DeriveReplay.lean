@@ -276,7 +276,7 @@ theorem sat_ok {ρ : Nat → BitVec 64} {σ : Nat → Bool → Prop} {g : certch
 /-! ## One step -/
 
 theorem step_st_ok {ρ : Nat → BitVec 64} {σ : Nat → Bool → Prop}
-    {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_derive.St} {w w' : U64}
+    {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {st' : certcheck_derive.St} {w w' : U64}
     {x : Result certcheck_derive.St} (hT : Sem ρ T)
     (h : (do let st1 ← x; ok (ar, st1, w)) = ok (ar', st', w')) (gr : Wexpand.Grows ar' T)
     (k : ∀ st1, x = ok st1 → Sem ρ ar → Inv ρ σ st1) : Inv ρ σ st' := by
