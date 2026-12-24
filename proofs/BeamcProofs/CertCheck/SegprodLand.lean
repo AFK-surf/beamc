@@ -895,32 +895,51 @@ def SilentRun {World : Type} (X : CutWalk.CutCtx World) (mabi : MachEv.Abi) (W :
         ((T.st k).m.pc, d) c.entry n ∧
       (∀ j, k < j → j ≤ k + n → ¬ B j) ∧ B (k + n + 1)
 
-/-- **`CallLand` at a macro step of `T`**: the macro step from boundary `k` to `k'` runs the
-absorbed prefix and the call (`land_call`), its steps inside the trajectory (`macro`'s bound) once
-the boundaries are where the producer's walk puts them (`run`, `SilentRun`; named premise,
-discharged with `B`'s definition at the top). -/
-theorem callLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
+/-- **A macro step is its call's one machine step** (named premise): reached over absorbed ops, which move the pc
+alone, call `c`'s op takes the machine from `σ` with the pc at it to `σ'`, at the walk's stack offset. Of a
+folded `Jcc` among the absorbed ops it asks no more than of a `Label` or `Jmp`, where `SilentRun` asks for an
+`AbsorbS`, which has no `Jcc` (E2-SEGSOUND-PREMISES (7)). -/
+def OneStep {World : Type} (X : CutWalk.CutCtx World) (mabi : MachEv.Abi) (W : CutWalk.SegCalls)
+    (σ σ' : MachEv.State World) (c : SegprodTrace.Call W.mf W.sigs W.atoms) : Prop :=
+  ∀ d, SegprodTrace.Absorb W.mf W.sigs W.atoms W.p0 (σ.m.pc, d) c.entry → d = c.sp ∧
+    ∃ tr, MachEvStep X.arch mabi X.prog X.tbl X.runtime { σ with m := { σ.m with pc := c.pos.val } } tr σ'
+
+/-- `OneStep` from the macro step and `SilentRun`. -/
+theorem oneStep_of_run {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
     {mabi : MachEv.Abi} {T : CutChecked.MTrace X mabi} {B : Nat → Prop} {k k' : Nat} {evs}
+    {c : SegprodTrace.Call W.mf W.sigs W.atoms} (hm : T.macro B k evs k')
+    (hfun : X.prog.funcs[(T.st k).func]? = some W.mf.ops.val)
+    (run : ∀ d, SilentRun X mabi W T B k d c) : OneStep X mabi W (T.st k) (T.st k') c := by
+  intro d ha
+  obtain ⟨n, aN, nb, bb⟩ := run d ha
+  obtain rfl : k' = k + n + 1 := macro_end hm bb nb
+  have hstep : ∀ j, j ≤ n → MachEvStep X.arch mabi X.prog X.tbl X.runtime (T.st (k + j))
+      (T.ev (k + j)) (T.st (k + j + 1)) := fun j hj =>
+    T.step (k + j) (fun L hL => hm.2.2.2.1 (k + j) (by omega) L hL)
+  obtain ⟨-, hd, hst⟩ :=
+    SegprodTrace.absorb_run aN T.st T.ev k (fun j hj => hstep j (by omega)) hfun rfl
+  have h := hstep n le_rfl
+  rw [hst] at h
+  exact ⟨hd, _, h⟩
+
+/-- **`CallLand` at a call's one machine step** (`OneStep`; `land_call` on the run of two states that starts at the op,
+with nothing absorbed). -/
+theorem callLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
+    {mabi : MachEv.Abi} {σ σ' : MachEv.State World}
     {pin : CutWalk.EntryPin} {ci : Usize} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
     {P : List Nat}
-    (hm : T.macro B k evs k')
     (ri : RiConst W ci)
     (prem : ∀ c, W.C ci y.2.2.1.step.val = some c → LandPrem X P c)
     (ok : ∀ (j : Nat) op, W.mf.ops.val[j]? = some op →
       BeamcProofs.Sim.F0.CertCheck.writesConfig op = false ∧
       ∀ d, BeamcProofs.Sim.F0.CertCheck.localDst op = some d → d ∉ P)
     (sel : CutWalk.MoveSel W ci y y')
-    (run : ∀ c d, W.C ci y.2.2.1.step.val = some c → SilentRun X mabi W T B k d c) :
-    CutWalk.CallLand X W pin ci y y' (T.st k) (T.st k') := by
+    (one : ∀ c, W.C ci y.2.2.1.step.val = some c → OneStep X mabi W σ σ' c) :
+    CutWalk.CallLand X W pin ci y y' σ σ' := by
   intro c c' d e hc hc' hfunX hfx ha hctx hsp hen hun hx
   have pr := prem c hc
   obtain ⟨kind, ws, hr⟩ := pr.step
-  obtain ⟨n, aN, nb, bb⟩ := run c d hc ha
-  have hk' : k' = k + n + 1 := macro_end hm bb nb
-  subst hk'
-  have hstep : ∀ j, j ≤ n → MachEvStep X.arch mabi X.prog X.tbl X.runtime (T.st (k + j))
-      (T.ev (k + j)) (T.st (k + j + 1)) := fun j hj =>
-    T.step (k + j) (fun L hL => hm.2.2.2.1 (k + j) (by omega) L hL)
+  obtain ⟨rfl, tr, hs⟩ := one c hc d ha
   have he : e = (c.pos.val + 1, c.sp') := by
     have := hx; simp only [SegprodTrace.Call.exit, hr] at this; exact (Option.some.inj this).symm
   subst he
@@ -929,25 +948,35 @@ theorem callLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
   obtain rfl := Option.some.inj hc2
   rw [hx] at hx2
   obtain rfl := Option.some.inj hx2
-  have hfun : X.prog.funcs[(T.st k).func]? = some W.mf.ops.val := by rw [hfx]; exact hfunX
-  have cont : (T.st (k + n + 1)).outcome = .running ∧
-      ((T.st (k + n + 1)).m.pc = 0 → c.sp'.val = 0) := by
-    obtain ⟨-, -, hst⟩ := SegprodTrace.absorb_run aN T.st T.ev k (fun j hj => hstep j (by omega)) hfun rfl
-    have hfunN : X.prog.funcs[(T.st (k + n)).func]? = some W.mf.ops.val := by rw [hst]; exact hfun
-    have hpcN : (T.st (k + n)).m.pc = c.pos.val := by rw [hst]; rfl
-    have hopN := SegprodTrace.call_opAt c hfunN hpcN
-    have hrun : (T.st (k + n + 1)).outcome = .running :=
-      (mev_outcome (hstep n le_rfl) hopN pr.adv).trans (SegprodTrace.MachEvStep.running (hstep n le_rfl))
-    exact SegprodTrace.cont_of_run (hstep n le_rfl) hopN hrun
+  have hfun : X.prog.funcs[σ.func]? = some W.mf.ops.val := by rw [hfx]; exact hfunX
+  -- the machine at the call's op
+  generalize hq : ({ σ with m := { σ.m with pc := c.pos.val } } : MachEv.State World) = q at hs
+  have qf : q.func = σ.func := by rw [← hq]
+  have qpc : q.m.pc = c.pos.val := by rw [← hq]
+  have qr : q.m.regs = σ.m.regs := by rw [← hq]
+  have qe : q.entered = σ.entered := by rw [← hq]
+  have hfunq : X.prog.funcs[q.func]? = some W.mf.ops.val := by rw [qf]; exact hfun
+  have hop := SegprodTrace.call_opAt c hfunq qpc
+  have cont : σ'.outcome = .running ∧ (σ'.m.pc = 0 → c.sp'.val = 0) :=
+    SegprodTrace.cont_of_run hs hop
+      ((mev_outcome hs hop pr.adv).trans (SegprodTrace.MachEvStep.running hs))
       (fun hl => absurd hl (landPrem_not_landsZero pr))
-  have hsv : c.pB.ri.ctx.val ∉ X.prog.saved X.arch (T.st k).func := by rw [hfx]; exact pr.sv
-  have un : BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch (T.st k).func) (T.st k) d.val ∨
-      CutWalk.EndOp c.op := by rw [hfx]; exact hun
+  let st : Nat → MachEv.State World := fun j => if j = 0 then q else σ'
+  have hsv : c.pB.ri.ctx.val ∉ X.prog.saved X.arch q.func := by rw [qf, hfx]; exact pr.sv
+  have un : BeamcProofs.RouteB.E2.Unent (X.prog.saved X.arch q.func) q c.sp.val ∨
+      CutWalk.EndOp c.op := by
+    rw [qf, hfx, ← hq]; exact hun
+  have a0 : SegprodTrace.AbsorbS X.arch mabi X.prog X.tbl X.runtime W.mf W.sigs W.atoms
+      (q.m.pc, c.sp) c.entry 0 := by rw [qpc]; exact .refl _
   obtain ⟨-, h2, h3, h4, h5, h6, h7⟩ :=
     land_call (pin := pin) c c' hr pr.adv ok (ri _ _ _ _ hc hc') pr.pinned pr.spR pr.ctxR pr.lr
-      T.st T.ev k n hstep hfun hsv aN ha2 hctx hsp hen un cont
-  refine ⟨by rw [h2, hfx], h3, h4, h5, h6, ?_⟩
-  rw [← hfx]; exact h7
+      st (fun _ => tr) 0 0 (fun j hj => by obtain rfl : j = 0 := by omega
+                                           exact hs)
+      hfunq hsv a0 ha2 (by show q.m.regs _ = _; rw [qr]; exact hctx)
+      (by show q.m.regs _ = _; rw [qr]; exact hsp) (hen.keep fun h => qe.trans h) un cont
+  have h2 : σ'.func = q.func := h2
+  refine ⟨by rw [h2, qf, hfx], h3, h4, h5, h6, ?_⟩
+  rw [← hfx, ← qf]; exact h7
 
 /-- **A silent step is no `Jcc`'s cut edge**: the edge is an `End`, a walk event. -/
 theorem not_edgeStep {W : CutWalk.SegCalls} {ci : Usize} {s : opt_verify.seg.Segment}
@@ -982,13 +1011,8 @@ one more of the current call's (`staySel_of`), at `E k` it is another call's, re
 the current call leaves the walk (`moveSel_of`), and the machine lands there (`callLand_of`). `E`'s
 truth to the walk (`same` / `diff`) and `callLand_of`'s premises are named premises, fixed with `E`
 / `W` / `B` at the top, except `RiConst`, which the producer's invariant gives (`riConst_of_inv`);
-the silent step's absorbed prefix is silent (`run`'s `AbsorbS`) by `sil_of_lj`, from the inversion `lj`
-(E2-SEGSOUND-PREMISES (7): its absorbed calls are `Label` / `Jmp` only, `AbsorbLJ`; no premise here, the supplier of `run` takes it; owed only for
-the silent steps outside the window after a barrier call, `CUT-P-BARRIER`'s per lead ruling (i)
-12-21 15:14, since the `CmpRI` before a folded `Jcc` is a silent step whose successor absorbs
-them; the `CmpRI` after a packed resolver's call is no step: that call's barrier absorbs it, #2108)
-and (1) / (2)
-(`below` / `uniq`, `produce_labels_below_unique` once #2071 lands); (5)'s `cont` is proved
+the silent step is its call's one machine step (`one`, `OneStep`), whatever the producer absorbed before it, a folded
+`Jcc` too (E2-SEGSOUND-PREMISES (7)); from the run by `OneStepOf.oneStep_of_hop`; (5)'s `cont` is proved
 (`callLand_of`: the call is a falling-through or frame op, which keeps the machine running,
 `mev_outcome`, and never lands at op 0, `landPrem_not_landsZero`); `ok` is what
 certificate check 62 (`pinnedSafeB`) checks per op (no `writesConfig` op, no local destination in
@@ -1007,7 +1031,7 @@ theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
     (ok : ∀ (j : Nat) op, W.mf.ops.val[j]? = some op →
       BeamcProofs.Sim.F0.CertCheck.writesConfig op = false ∧
       ∀ d, BeamcProofs.Sim.F0.CertCheck.localDst op = some d → d ∉ P)
-    (run : k.2 = E k.1 → ∀ c d, W.C ci y.2.2.1.step.val = some c → SilentRun X mabi W T B k.1 d c)
+    (one : k.2 = E k.1 → ∀ c, W.C ci y.2.2.1.step.val = some c → OneStep X mabi W (T.st k.1) (T.st k'.1) c)
     (notail : k.2 < E k.1 → ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ CutWalk.TailRes W c)
     (noedge : k.2 < E k.1 → ∀ c, W.C ci y.2.2.1.step.val = some c → ¬ CutWalk.EdgeStep W c y'.2.2.1.step.val)
     (pin : CutWalk.EntryPin)
@@ -1024,8 +1048,8 @@ theorem tgtSel_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
   · exact .inr tl
   have ms := CutWalk.moveSel_of I hi hr (hnx hr) dne
   refine .inl ⟨ms, ?_⟩
-  rcases hop with ⟨hlt, -⟩ | ⟨-, -, hm⟩
+  rcases hop with ⟨hlt, -⟩ | -
   · omega
-  · exact callLand_of hm (riConst_of_inv I) prem ok ms (run heq)
+  · exact callLand_of (riConst_of_inv I) prem ok ms (one heq)
 
 end BeamcProofs.CertCheck.SegprodLand
