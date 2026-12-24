@@ -30,9 +30,9 @@ theorem exists_bifCmpResult (names : List String) (exact : Bool) (va vb : FullVa
     cases va.exactEq vb <;> decide
   | false =>
     cases ho : va.compareTerm names vb with
-    | none => exact ⟨0#64, ⟨fun _ o h => by simp at h, fun h => by simp at h⟩⟩
+    | none => exact ⟨0#64, ⟨fun _ o h => by simp [ho] at h, fun h => by simp at h⟩⟩
     | some o =>
-      refine ⟨match o with | .lt => BitVec.allOnes 64 | .eq => 0#64 | .gt => 1#64,
+      refine ⟨match (generalizing := false) o with | .lt => BitVec.allOnes 64 | .eq => 0#64 | .gt => 1#64,
         ⟨fun _ o' h => ?_, fun h => by simp at h⟩⟩
       rw [ho] at h
       obtain rfl := Option.some.inj h
