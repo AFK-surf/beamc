@@ -276,7 +276,8 @@ theorem written_result (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Arena}
 become `Zn'`; the registers the call does not write keep their words, the entry words' homes hold `eC'`; and one
 function `g` moves every root's word. `P` is the walk's environment before. -/
 structure BarMach (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State World) (R R' : Reads)
-    (eC' : Nat → BitVec 64) (P : WEnv → Prop) (ro : Slice opt_verify.seg.Loc) (stp : opt_verify.seg.SymStep) (ar : Arena)
+    (eC' : Nat → BitVec 64) (P : WEnv → Prop) (ro : Slice opt_verify.seg.Loc) (stp : opt_verify.seg.SymStep)
+    (ar : Arena)
     (st st2 : certcheck_mach.MState) (Zn Zn' : Zones) : Prop where
   zones : ZonesIn X.mabi σt' Zn'
   stack : Zn'.stack = Zn.stack

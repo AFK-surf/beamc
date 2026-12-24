@@ -139,19 +139,18 @@ theorem xret_at {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : 
   · exact h
   · exact absurd h hr.2
 
-/-- **A resolver at a position of a followed run** is called on an admitted builtin's key: the position is in no cold
-stub (`SoFar.stub`), so the call is the producer's. -/
-theorem key_followed {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+/-- **A resolver at a position of the run** (`RunPos.Pos`) is called on an admitted builtin's key: the position is in no
+cold stub (`SoFar.stub`), so the call is the producer's. -/
+theorem key_pos {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (K : Keys P unpack exportOf) (hP : ProducerOf P) {f0 : Nat}
     (init : MachEv.Init P.arch mabi P.prog f0 s0) (T : ∀ g, g < P.nfun → TableOf P g)
     (args : ∀ g, g < P.nfun → ∀ ci n (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci n = some cl →
       cl.pB.ri.args.val.map (·.val) = P.arch.cArgs)
     {τ : Traj (edgeW P mabi) s0} {n : Nat} (hin : InLen τ.len n) (run : (τ.st n).outcome = .running) (H : SoFar σ0 τ)
-    (F : FollowedTo σ0 τ n)
+    (pos : Pos P τ.st n)
     (hc : P.tbl.calleeAt P.prog (τ.st n).func (τ.st n).m.pc = some (.thunk .applyMfaPacked)) :
     ∃ m f a, unpack (P.arch.arg (τ.st n).m 1) = some (m, f, a) ∧
       F0Builtin (P.prog.atomName m) (P.prog.atomName f) a := by
-  obtain ⟨-, -, -, pos⟩ := F
   have out : ¬ InStub P τ.st n := fun h => by
     obtain ⟨op, ho, hs⟩ := H.stub n hin h
     have hc := hc
@@ -165,8 +164,22 @@ theorem key_followed {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
       cases e
       exact hs.2.1 f x rfl
     · cases hc
-  have pr : Produced P (τ.st n) := called_of_pos hP (τ := τ) hin (pos n (Nat.le_refl n)) out hc
+  have pr : Produced P (τ.st n) := called_of_pos hP (τ := τ) hin pos out hc
   exact key_at K hP init hin run (T _ pr.1) (args _ pr.1) hc pr
+
+/-- `key_pos` at the last position of a followed run. -/
+theorem key_followed {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (K : Keys P unpack exportOf) (hP : ProducerOf P) {f0 : Nat}
+    (init : MachEv.Init P.arch mabi P.prog f0 s0) (T : ∀ g, g < P.nfun → TableOf P g)
+    (args : ∀ g, g < P.nfun → ∀ ci n (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci n = some cl →
+      cl.pB.ri.args.val.map (·.val) = P.arch.cArgs)
+    {τ : Traj (edgeW P mabi) s0} {n : Nat} (hin : InLen τ.len n) (run : (τ.st n).outcome = .running) (H : SoFar σ0 τ)
+    (F : FollowedTo σ0 τ n)
+    (hc : P.tbl.calleeAt P.prog (τ.st n).func (τ.st n).m.pc = some (.thunk .applyMfaPacked)) :
+    ∃ m f a, unpack (P.arch.arg (τ.st n).m 1) = some (m, f, a) ∧
+      F0Builtin (P.prog.atomName m) (P.prog.atomName f) a := by
+  obtain ⟨-, -, -, pos⟩ := F
+  exact key_pos K hP init T args hin run H (pos n (Nat.le_refl n)) hc
 
 /-- **`RunsOwe.xret`**: at the next step of a run followed up to it. -/
 theorem xret_owed {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}

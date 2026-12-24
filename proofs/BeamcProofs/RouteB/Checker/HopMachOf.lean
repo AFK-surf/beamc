@@ -344,7 +344,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
   have sia : BeamcProofs.CertCheck.Walk.InArena (y'.1, y'.2.1) :=
     (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 CutStepGlue.gcGrows hT' (.inl hy') fa').1
   have nnv := BeamcProofs.CertCheck.NoNewValue.tgtAt_noNew R0 hA ht (by omega) hlt hT hT' hy hy' growY
-  have cmp := cmpAt_of (W := P.W g) (X := P.X g) (ci := ci) sm (G.short pi ci ar0 w0 i y psT lits hA hT hy)
+  have cmp := cmpAt_of (W := P.W g) (X := P.X g) (ci := ci) sm.1 (G.short pi ci ar0 w0 i y psT lits hA hT hy)
   have stepOf : AdvOp cl.op = true → ∃ kind ws, cl.r = .Ok (.Step kind ws) := fun a =>
     (advOf (fun l => leadN l a) fun t => by
       obtain ⟨-, _, _, _, _, -, h, -⟩ := t
