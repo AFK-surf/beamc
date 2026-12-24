@@ -53,9 +53,7 @@ theorem exc_direct {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
     exact nf ht
   unfold mach_verify.segprod.call_exc_value at h
   rw [index_of hat] at h
-  simp only [bind_tc_ok, ht] at h
-  rw [if_neg ne] at h
-  simpa using Result.ok_injective h
+  simpa [ht, ne] using h
 
 section
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World}
