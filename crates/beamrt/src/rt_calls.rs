@@ -398,9 +398,19 @@ pub(crate) fn call(p: &mut Process, thunk: *const (), args: [u64; 3]) -> u64 {
     result
 }
 
+/// How many things another thread has begun and ended (`rt_calls::tests::while_another_sends`), and which of them
+/// it did while the last thunk ran: begun after the call was made, ended before it was back.
+pub(crate) static MEANWHILE: [std::sync::atomic::AtomicUsize; 4] = [const { std::sync::atomic::AtomicUsize::new(0) }; 4];
+
 /// [`call`], and what the caller did not get back as it was.
 fn call_and_compare(p: &mut Process, thunk: *const (), args: [u64; 3]) -> (u64, Vec<String>) {
+    let look = |from: usize, to: usize| {
+        use std::sync::atomic::Ordering::SeqCst;
+        MEANWHILE[to].store(MEANWHILE[from].load(SeqCst), SeqCst);
+    };
+    look(0, 2);
     let result = unsafe { call_thunk(p.ctx_ptr(), thunk, args[0], args[1], args[2]) };
+    look(1, 3);
     let mut broken = std::mem::take(&mut *BROKEN.lock().unwrap());
     broken.extend(HeapParts::now(p).overlaps(p));
     (result, broken)
