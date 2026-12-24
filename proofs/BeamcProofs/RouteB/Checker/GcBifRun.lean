@@ -507,7 +507,7 @@ theorem gcTgt_bif (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k')
   · intro Zn hzi
     refine BeamcProofs.CertCheck.ZonesDrop.zonesIn_dropAlloc hzi lo top ca ?_
     rw [F.mabi]
-    exact Nat.le_trans M.sep.2.2.2 M.sep.1
+    exact Nat.le_trans M.sep.2.2.2.1 M.sep.1
 
 end Run
 
