@@ -1115,8 +1115,7 @@ theorem switch_tuple_inv {A A' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : cert
   | some d =>
     bindv h as ⟨jj, A2, w1⟩ with hj
     cases jj
-    · exact absurd (Result.ok_injective (iteB_f (c := false) rfl h)) (by simp)
-    replace h := iteB_t (c := true) rfl h
+    · exact absurd (Result.ok_injective h) (by simp)
     bindv h as dv with hdv
     cases Result.ok_injective h
     exact ⟨⟨_, _, rfl⟩, .inr ⟨cond, A1, n, d, hc, hj⟩⟩
