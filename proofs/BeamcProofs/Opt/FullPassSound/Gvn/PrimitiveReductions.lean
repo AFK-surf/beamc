@@ -76,6 +76,14 @@ theorem primitive_keeps_reductions (runtime : Runtime World) (actor : Nat)
        obtain ⟨o, u, t⟩ := r
        dsimp only at hh
        cases o <;> exact hh.symm)
+    | (split
+       · exact True.intro
+       · generalize hr : runtime.callBif process actor _ _ _ = r
+         have hh := congrArg (fun r : BifOutcome × Process World × Trace => r.2.1.reds) hr
+         simp only [Runtime.callBif_reds] at hh
+         obtain ⟨o, u, t⟩ := r
+         dsimp only at hh
+         cases o <;> exact hh.symm)
     | repeat' first
         | exact True.intro
         | rfl

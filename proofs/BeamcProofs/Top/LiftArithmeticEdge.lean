@@ -370,7 +370,7 @@ theorem arithmetic_opcode (gc : Bool) : OpcodeRuns .arith (if gc then 125 else 1
     cases handlers : s.frame.handlers with
     | nil => exact (clear ⟨rfl, handlers⟩).elim
     | cons handler outer =>
-      rcases invoked : runtime.bifStep s.process.world s.currentModule m n [x, y] with ⟨outcome, world, trace⟩
+      rcases invoked : runtime.bifCall s.process s.currentModule m n [x, y] with ⟨outcome, world, trace⟩
       exact ⟨none, LiftB0BifCaught.bif_caught_site p.setting p.shape.codeFits p.site p.uncaught p.stopAt p.within
         p.found namedOp dstNames split p.linked (fun arg member => p.inRange (inArgs arg member)) dstRange aliasFree
         fetched sources srcsRead runs width mfa partialCall (p.next single)

@@ -57,7 +57,7 @@ theorem applyCalleeF0 (pi : PlacedInputs) : ApplyCalleeF0 := by
           localEntry enters targetResolves)
     | builtin =>
       have targetBuiltin := classOf .builtin hExp (by intro _ h; cases h)
-      cases invoked : runtime.bifStep s.process.world s.currentModule m f values with
+      cases invoked : runtime.bifCall s.process s.currentModule m f values with
       | mk outcome rest =>
         obtain ⟨world, bifTrace⟩ := rest
         cases outcome with
@@ -96,7 +96,7 @@ theorem applyCalleeF0 (pi : PlacedInputs) : ApplyCalleeF0 := by
       simp only [LiftIndirect.Outcome.exec] at step
       exact raise_exits (s := ((s.charge runtime 1).2.charge runtime cost).2) clear stackClear step
     | builtin m' f' xs =>
-      cases invoked : runtime.bifStep s.process.world s.currentModule m' f' xs with
+      cases invoked : runtime.bifCall s.process s.currentModule m' f' xs with
       | mk outcome rest =>
         obtain ⟨world, bifTrace⟩ := rest
         cases outcome with

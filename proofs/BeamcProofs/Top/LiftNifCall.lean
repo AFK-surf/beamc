@@ -164,7 +164,7 @@ private theorem charge_events (runtime : Runtime World) (state : State World) :
 /-- The plan's builtin call on a charged state. -/
 private theorem resolved_builtin (runtime : Runtime World) (s : State World) {m f : Nat}
     {xs : List FullVal} {outcome : BifOutcome} {world : World} {bifTrace : Trace}
-    (invoked : runtime.bifStep s.process.world s.currentModule m f xs = (outcome, world, bifTrace)) :
+    (invoked : runtime.bifCall s.process s.currentModule m f xs = (outcome, world, bifTrace)) :
     invokeResolved runtime nifExports (s.charge runtime 1).2 m f xs .tail =
       TracedStep.prepend bifTrace
         (match outcome with
@@ -174,8 +174,7 @@ private theorem resolved_builtin (runtime : Runtime World) (s : State World) {m 
               { (s.charge runtime 1).2.process with world } } : State World).raise exc) := by
   have call : runtime.callBif (s.charge runtime 1).2.process (s.charge runtime 1).2.currentModule m f xs =
       (outcome, { (s.charge runtime 1).2.process with world }, bifTrace) := by
-    apply Runtime.callBif_of_bifStep
-    simpa using invoked
+    exact Runtime.callBif_of_bifStep invoked
   simp only [invokeResolved, nifExports, call]
   cases outcome <;> rfl
 
@@ -196,8 +195,8 @@ theorem nif_loaded_continue {s t ready s' : State World} {setup trace : Trace} {
     ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
       EmissionSpan (LiftSsaExt.step runtime program) t raw t' ∧ StatesAgree core program s' t' := by
   have readyStack : ready.stack = t.stack := prelude.stack
-  have readyWorld : ready.process.world = s.process.world := by
-    rw [prelude.process]; exact (congrArg Process.world agreement.process).symm
+  have readyProcess : { s.process with reds := 0 } = { ready.process with reds := 0 } := by
+    rw [prelude.process]; exact agreement.process
   have run := step
   rw [beam, nifCall_plan] at run
   rw [nifCall_plan] at targetRun
@@ -210,11 +209,12 @@ theorem nif_loaded_continue {s t ready s' : State World} {setup trace : Trace} {
     cases run
   | builtin m' f' xs evs =>
     rw [plan] at run targetRun
-    cases invoked : runtime.bifStep s.process.world s.currentModule m' f' xs with
+    cases invoked : runtime.bifCall s.process s.currentModule m' f' xs with
     | mk outcome rest =>
     obtain ⟨world, bifTrace⟩ := rest
-    have invokedT : runtime.bifStep ready.process.world ready.currentModule m' f' xs =
-        (outcome, world, bifTrace) := by rw [readyWorld, ← sameModule, invoked]
+    have invokedT : runtime.bifCall ready.process ready.currentModule m' f' xs =
+        (outcome, world, bifTrace) := by
+      rw [← Runtime.bifCall_reds readyProcess, ← sameModule, invoked]
     simp only [NifPlan.run, resolved_builtin runtime s invoked] at run
     simp only [NifPlan.run, resolved_builtin runtime ready invokedT] at targetRun
     cases outcome with
@@ -297,8 +297,8 @@ theorem nif_loaded_stop {s t ready : State World} {setup : Trace} {m f : Nat} {v
     (noNext : ∀ events s', LiftGuard.sourceStep runtime source s ≠ .next events s') :
     LiftReverse.StopSite runtime program t (LiftGuard.sourceStep runtime source s) := by
   have readyStack : ready.stack = t.stack := prelude.stack
-  have readyWorld : ready.process.world = s.process.world := by
-    rw [prelude.process]; exact (congrArg Process.world agreement.process).symm
+  have readyProcess : { s.process with reds := 0 } = { ready.process with reds := 0 } := by
+    rw [prelude.process]; exact agreement.process
   have targetStackClear := target_stack_clear agreement.saved stackClear
   rw [← readyStack] at targetStackClear
   have exitsAt (events : Trace) (exc : Exception) :
@@ -319,11 +319,12 @@ theorem nif_loaded_stop {s t ready : State World} {setup : Trace} {m f : Nat} {v
   | builtin m' f' xs evs =>
     try rw [plan] at targetRun
     try rw [plan] at noNext
-    cases invoked : runtime.bifStep s.process.world s.currentModule m' f' xs with
+    cases invoked : runtime.bifCall s.process s.currentModule m' f' xs with
     | mk outcome rest =>
     obtain ⟨world, bifTrace⟩ := rest
-    have invokedT : runtime.bifStep ready.process.world ready.currentModule m' f' xs =
-        (outcome, world, bifTrace) := by rw [readyWorld, ← sameModule, invoked]
+    have invokedT : runtime.bifCall ready.process ready.currentModule m' f' xs =
+        (outcome, world, bifTrace) := by
+      rw [← Runtime.bifCall_reds readyProcess, ← sameModule, invoked]
     simp only [NifPlan.run, resolved_builtin runtime s invoked] at noNext ⊢
     simp only [NifPlan.run, resolved_builtin runtime ready invokedT] at targetRun
     cases outcome with

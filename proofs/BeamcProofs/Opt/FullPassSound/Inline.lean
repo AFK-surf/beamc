@@ -7,7 +7,7 @@ open Spec FullSsa
 /-- A primitive copied to another module must leave caller-dependent dispatch
 and private record operations in their defining module. -/
 def canCopyPrimitive (program : Program) (arity : Nat) : Prim → Bool
-  | .callBif modAtom funAtom | .callBitstringSize modAtom funAtom =>
+  | .callBif modAtom funAtom | .callSizeBif modAtom funAtom =>
     !program.atomTable.isEmpty &&
     !decide (program.atomTable[modAtom]? = some "erlang" ∧
       ((program.atomTable[funAtom]? = some "load_nif" ∧ arity = 2) ∨
@@ -19,7 +19,7 @@ def canCopyPrimitive (program : Program) (arity : Nat) : Prim → Bool
 every atom it emits, so lifted programs satisfy this; it rules out an id past the table that the
 runtime uses for a caller-sensitive builtin the program does not mention. -/
 def AtomsBelow (n : Nat) : Prim → Prop
-  | .callBif modAtom funAtom | .callBitstringSize modAtom funAtom => modAtom < n ∧ funAtom < n
+  | .callBif modAtom funAtom | .callSizeBif modAtom funAtom => modAtom < n ∧ funAtom < n
   | _ => True
 
 private theorem canCopyBif_eval (runtime : Runtime World) (program : Program)
@@ -34,17 +34,18 @@ private theorem canCopyBif_eval (runtime : Runtime World) (program : Program)
     · simp [canCopyPrimitive, empty] at allowed
     · exact names
   have request :
-      BifRequest.at runtime.atoms after modAtom funAtom args =
-        BifRequest.at runtime.atoms before modAtom funAtom args := by
+      BifRequest.at runtime.atoms after modAtom funAtom (runtime.bifArgs process modAtom funAtom args) =
+        BifRequest.at runtime.atoms before modAtom funAtom
+          (runtime.bifArgs process modAtom funAtom args) := by
     apply BifRequest.at_congr
     intro sensitive
-    simp only [isCallerModSensitive, Bool.and_eq_true, beq_iff_eq] at sensitive
+    simp only [isCallerModSensitive, Runtime.bifArgs_length, Bool.and_eq_true, beq_iff_eq] at sensitive
     obtain ⟨⟨hm, hf⟩, arity⟩ := sensitive
     subst hm hf
     have erlangAt := names.1.get bounded.1
     have loadNifAt := names.2.get bounded.2
     simp [canCopyPrimitive, erlangAt, loadNifAt, arity] at allowed
-  simp only [Prim.eval, Runtime.callBif, Runtime.bifStep, request]
+  simp only [Prim.eval, Runtime.callBif, Runtime.bifCall, Runtime.bifStep, request]
 
 /-- The compile-time test uses linked names. The runtime must agree on the
 loader IDs for the test to justify changing the current module, and the call's atom ids must be
@@ -60,9 +61,8 @@ theorem canCopyPrimitive_eval (runtime : Runtime World) (program : Program)
   case callBif modAtom funAtom =>
     exact canCopyBif_eval runtime program linked process modAtom funAtom args before after bounded
       allowed
-  case callBitstringSize modAtom funAtom =>
-    simp only [Prim.eval_callBitstringSize]
-    apply canCopyBif_eval runtime program linked _ _ _ _ _ _ bounded
-    simpa only [bitstringSizeArgs_length, canCopyPrimitive] using allowed
+  case callSizeBif modAtom funAtom =>
+    simp only [Prim.eval_callSizeBif]
+    rw [canCopyBif_eval runtime program linked process modAtom funAtom args before after bounded allowed]
 
 end BeamcProofs.Opt.FullPassSound

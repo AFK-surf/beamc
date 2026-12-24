@@ -975,12 +975,12 @@ theorem tail_builtin_returned {runtime : Runtime World} {source : LiftGuard.Sour
     (notApply : runtime.isApply m f values.length = false)
     (clear : s.frame.handlers = []) (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
     (step : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ value world trace, runtime.bifStep s.process.world s.currentModule m f values =
+    ∃ value world trace, runtime.bifCall s.process s.currentModule m f values =
       (.returned value, world, trace) := by
   rw [beam] at step
   obtain ⟨_, step⟩ := prepend_next step
   obtain ⟨_, step⟩ := prepend_next step
-  cases invoked : runtime.bifStep s.process.world s.currentModule m f values with
+  cases invoked : runtime.bifCall s.process s.currentModule m f values with
   | mk outcome rest =>
     obtain ⟨world, trace⟩ := rest
     cases outcome with
