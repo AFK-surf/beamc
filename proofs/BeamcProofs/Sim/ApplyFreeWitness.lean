@@ -53,7 +53,7 @@ theorem not_every_world : ¬ ∀ world callerMod m f (args : List FullVal),
 theorem kept : WorldStoreApplyFree names runtime (·.ApplyFree names) where
   builtin w c m f args hw _ ha := by
     unfold Runtime.bifStep
-    simp only [runtime, pureOutcome, pureBif, pureArith, List.getElem?_nil, Option.map_none, BifRequest.at]
+    simp only [runtime, pureOutcome, pureBif, pureArith, pureTyped, List.getElem?_nil, Option.map_none, BifRequest.at]
     split
     · exact ⟨.atom 1, ha _ (List.mem_singleton_self _)⟩
     · exact ⟨hw, hw⟩

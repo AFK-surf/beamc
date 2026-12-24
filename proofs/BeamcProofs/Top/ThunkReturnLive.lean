@@ -627,8 +627,13 @@ theorem bifStep_gmi {m f : Nat} (hm : objF0.atoms[m]? = some "erlang")
     unfold pureBif
     rw [hm, hf]
     decide
+  have ht : pureTyped runtimeLive.atomNames m f [v].length = none := by
+    change pureTyped objF0.atoms m f 1 = none
+    unfold pureTyped
+    rw [hm, hf]
+    decide
   unfold Runtime.bifStep
-  rw [pureOutcome_eq_none hp (pureArith_of_arity (by simp))]
+  rw [pureOutcome_eq_none hp (pureArith_of_arity (by simp)) ht]
   rfl
 
 theorem bifStep_callerMod {m f : Nat} (w : Unit) (a b : Nat) (v : FullVal) :
