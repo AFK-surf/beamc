@@ -127,4 +127,58 @@ theorem determined_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.
   rw [BeamcProofs.CertCheck.CutEndLabel.armRun_func r1 r2 rfl]
 
 
+theorem valid_ne_format : opt_verify.VALID ≠ certcheck.CC_FORMAT := by
+  unfold opt_verify.VALID certcheck.CC_FORMAT; decide
+
+theorem valid_ne_size : opt_verify.VALID ≠ opt_verify.REJECT_SIZE := by
+  unfold opt_verify.VALID opt_verify.REJECT_SIZE; decide
+
+/-- **A path with no src block** (`f_blocks = []`): the src walk stutters to the start block's edge
+and the path's end is that block, or it rejects. -/
+theorem src_walk_empty {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {cert : BeamcCore.Opt.certfmt.Cert} {ci : Std.Usize} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ps : certcheck_mach.path_check.P} {w : Std.U64}
+    {fo : certcheck_mach.path_check.SrcOut} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps' : certcheck_mach.path_check.P} {w' : Std.U64}
+    (h : certcheck_mach.path_check.src_walk ar f cert ci px pc ps w = ok (fo, ar', ps', w'))
+    (he : pc.f_blocks.val = []) :
+    (∃ t a, fo = .Edge t a ∧ pc.«end» = .Block t) ∨
+      ∃ c, fo = .Bad c ∧ c ≠ opt_verify.VALID := by
+  unfold certcheck_mach.path_check.src_walk at h
+  dsimp only at h
+  by_cases c1 : (alloc.vec.Vec.len pc.f_blocks != alloc.vec.Vec.len pc.f_arms) = true
+  · rw [if_pos c1] at h; ok_inj h; exact .inr ⟨_, h.1.symm, fun e => valid_ne_format e.symm⟩
+  rw [if_neg c1] at h
+  by_cases c2 : ci ≥ alloc.vec.Vec.len cert.cut.cuts
+  · rw [if_pos c2] at h; ok_inj h; exact .inr ⟨_, h.1.symm, fun e => valid_ne_format e.symm⟩
+  rw [if_neg c2] at h
+  peel_bind h as ⟨_, start⟩
+  peel_bind h as b with hemp
+  have hb : b = true := by
+    unfold alloc.vec.Vec.is_empty at hemp
+    have := Result.ok_injective hemp
+    rw [← this]; simp [he]
+  subst hb
+  rw [if_pos rfl, if_pos rfl] at h
+  cases hend : pc.«end» with
+  | Block b1 =>
+    rw [hend] at h
+    dsimp only at h
+    by_cases c3 : (b1 != start) = true
+    · rw [if_pos c3] at h; ok_inj h; exact .inr ⟨_, h.1.symm, fun e => valid_ne_format e.symm⟩
+    rw [if_neg c3] at h
+    peel_bind h as ⟨params, ar1⟩
+    change (if ar1.overflow = true then
+        ok (certcheck_mach.path_check.SrcOut.Bad opt_verify.REJECT_SIZE, ar1, ps, w)
+      else ok (certcheck_mach.path_check.SrcOut.Edge b1 params, ar1, ps, w)) = _ at h
+    by_cases c4 : ar1.overflow = true
+    · rw [if_pos c4] at h; ok_inj h; exact .inr ⟨_, h.1.symm, fun e => valid_ne_size e.symm⟩
+    rw [if_neg c4] at h
+    ok_inj h; exact .inl ⟨b1, params, h.1.symm, rfl⟩
+  | SelfTail | Exit | Infeasible =>
+    rw [hend] at h
+    dsimp only at h
+    ok_inj h
+    exact .inr ⟨_, h.1.symm, fun e => BeamcProofs.CertCheck.PathRank.valid_ne_end e.symm⟩
+
 end BeamcProofs.RouteB.Checker.CutPathsOf

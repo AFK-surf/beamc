@@ -670,7 +670,9 @@ theorem ownCheckAt_inv {ops : Slice beamc_core.mach.MachOp} {cret : Std.U8} {k :
     rw [add1_ok _ _ hi2] at e1
     have e2 := sget hmo1
     rw [add_val hi] at e2
-    exact ⟨mo, mo1, l, e1, e2, hb, hl, by simpa using Result.ok_injective h⟩
+    have hN : opt_verify.seg.NONE = ssa_sym.sym.NONE := by
+      unfold opt_verify.seg.NONE ssa_sym.sym.NONE; rfl
+    exact ⟨mo, mo1, l, e1, e2, hb, hl, by rw [← hN]; simpa using Result.ok_injective h⟩
   · simp at h
 
 /-- **The function's own check follows**: the call at `k` is `call_bif_direct`, then the check, whose `Eq`
@@ -697,8 +699,8 @@ theorem ownChecked_inv {ops : Slice beamc_core.mach.MachOp} {labels : Slice Std.
       obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨l', hl', h⟩ := (bind_eq_ok _ _ _).mp h
       have e2 := sget hmo2
-      rw [add_val hi, h2] at e2
-      cases e2
+      rw [add_val hi] at e2
+      cases h2.symm.trans e2
       rw [hl] at hl'
       cases Result.ok_injective hl'
       obtain ⟨f, n, em, hf⟩ := isBifDirect_inv hb
