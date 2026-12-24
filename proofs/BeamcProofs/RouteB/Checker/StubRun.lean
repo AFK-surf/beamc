@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.SegprodGcStubKeeps
+import BeamcProofs.CertCheck.StartReadsOf
 import BeamcProofs.RouteB.Checker.ResolverKey
 import BeamcProofs.RouteB.Checker.StoreRun
 import BeamcProofs.RouteB.Checker.StubInside
@@ -17,7 +18,8 @@ on at the stub's `back` (`branch_known`): from where the run is at the branch, a
 takes `RunsOwe`.
 
 * `runsOwe_of`: `RunsOwe` from these two, `StoreRun.writes_owed`, `HeapMovesRun.moves_owed`, `ResolverKey.xret_owed` and
-  G7's `StubInside.inside_owed`. Left as premises: `start` (START-NODES) and `steps` (`FollowRun.StepsOwe`);
+  G7's `StubInside.inside_owed`; `start` (START-NODES' `StartReads`) is `startReads_prog`, of functions with at most
+  `u32::MAX` values. Left as a premise: `steps` (`FollowRun.StepsOwe`);
 * `macroFacts_run`: MACRO-FACTS of every run from the boot state, over `RunsOwe` alone: `quiet` and `back` from G7's
   `StubInside.quiet_run` and `back_run`.
 -/
@@ -128,17 +130,24 @@ theorem stubMoves_of (S : ProgStat P mabi row sigs) (regs : ∀ g, g < P.nfun �
   simp only [e1] at key
   exact .inl key
 
+/-- **The preamble's reads** (`RunsOwe.start`) of a program's functions, each of at most `u32::MAX` values. -/
+theorem startReads_prog (S : ProgStat P mabi row sigs)
+    (vals : ∀ g, g < P.nfun → (P.X g).f.val_types.val.length ≤ ssa_sym.sym.NONE.val) :
+    ∀ g, g < P.nfun → ∀ c : Nat, BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c := fun g hg c =>
+  have E := (S.fn g hg).edge
+  BeamcProofs.CertCheck.StartReadsOf.startReads_of (E.mean c) (E.facts c) (E.typed c) (vals g hg)
+
 /-- **What every run from the boot state owes**, at the real ABI on x86-64. -/
 theorem runsOwe_of {cert : MachRel.Cert} {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core.mach.Cond → Bool}
     (real : mabi = abiReal) (b : Boot P mabi cert s0 σ0) (S : ProgStat P mabi row sigs)
     (G : ∀ g, g < P.nfun → MoveStat P g) (cs : CodeStatic P.prog P.tbl dep fl) (x86 : P.arch = MachEv.Arch.x86)
     (frame : ∀ g, g < P.nfun → P.prog.frameSize g = (P.W g).mf.frame_size.val)
     (regs : ∀ g, g < P.nfun → RegsAre P.arch (P.W g).p0)
-    (start : ∀ g, g < P.nfun → ∀ c : Nat, BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c)
+    (vals : ∀ g, g < P.nfun → (P.X g).f.val_types.val.length ≤ ssa_sym.sym.NONE.val)
     (steps : ∀ τ : Traj (edgeW P mabi) s0, SoFar τ → StepsOwe (selfRun τ) row)
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (K : Keys P unpack exportOf) : RunsOwe P mabi row σ0 s0 where
-  start := start
+  start := startReads_prog S vals
   steps := steps
   writes := fun τ n hn run so H os bs xs =>
     writes_owed real b S G cs x86 frame (by subst real; exact stubStore_of S x86) τ n hn run so H os bs xs
