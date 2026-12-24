@@ -2,7 +2,7 @@ import BeamcProofs.CertCheck.CutContract
 import BeamcProofs.RouteB.Checker.SideOf
 
 /-!
-# `EnvSide`'s literal half on the cut walk (B3; WEXPAND-SIDE-AT, ALIVE-LIVE's sibling)
+# `EnvSide`'s literal half on the cut walk (B3; ALIVE-LIVE's sibling)
 
 `envSide_of_view`: at an environment `E` with the run's constants (`CutCtx.syms`, `WalkEnv`) whose
 view reads the constant area, every linked literal's word represents its value. What the composition
