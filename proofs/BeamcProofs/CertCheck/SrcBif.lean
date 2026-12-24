@@ -12,6 +12,9 @@ It is `EffectAhead`'s second case (`WorldAheadRow`, Front C) on the source side:
 
 Neither covers a call of `erlang:apply/2,3` itself (`notApply`: it is unwrapped first), which the checker accepts at
 no barrier (`B_CALL_BIF`'s key, `bif_first`), nor a raise, which leaves the compiled frames for good.
+
+`plain`: the arguments hold no match context, so the call is `bifStep` on them as they are
+(`Runtime.bifCall_of_no_ctx`). Words that represent the arguments give it (`argsRepr_no_ctx`).
 -/
 
 namespace BeamcProofs.CertCheck.SrcBif
@@ -46,12 +49,13 @@ theorem prepend_next {tr tr' : Trace} {x : TracedStep (State World)} {t : State 
 theorem invokeResolved_returned {runtime : Runtime World} {exports : Exports} {s t : State World}
     {modAtom funAtom dst : Nat} {args : List FullVal} {v : FullVal} {tr : Trace}
     (builtin : exports modAtom funAtom args.length = .builtin)
+    (plain : ∀ address, FullVal.matchCtx address ∉ args)
     (ret : (runtime.bifStep s.process.world s.currentModule modAtom funAtom args).1 = .returned v)
     (h : invokeResolved runtime exports s modAtom funAtom args (.keep dst) = .next tr t) :
     Called runtime s t modAtom funAtom args := by
   unfold invokeResolved at h
   rw [builtin] at h
-  simp only [Runtime.callBif] at h
+  simp only [Runtime.callBif, Runtime.bifCall_of_no_ctx plain] at h
   rcases hb : runtime.bifStep s.process.world s.currentModule modAtom funAtom args with ⟨o, w, tb⟩
   rw [hb] at ret h
   simp only at ret h
@@ -74,6 +78,7 @@ theorem callImport_returned {runtime : Runtime World} {p : Program} {s t : State
     (reads : ops.mapM (Operand.read s.frame.regs) = some args)
     (notApply : runtime.isApply modAtom funAtom args.length = false)
     (builtin : p.exports modAtom funAtom args.length = .builtin)
+    (plain : ∀ address, FullVal.matchCtx address ∉ args)
     (ret : (runtime.bifStep s.process.world s.currentModule modAtom funAtom args).1 = .returned v)
     (h : execTerm runtime p s (.callImport modAtom funAtom ops (.keep dst)) = .next tr t) :
     Called runtime s t modAtom funAtom args := by
@@ -81,7 +86,7 @@ theorem callImport_returned {runtime : Runtime World} {p : Program} {s t : State
   obtain ⟨tr₁, h⟩ := prepend_next h
   rw [invokeExport_of_not_apply _ _ _ _ _ notApply] at h
   obtain ⟨c1, -, -, c4⟩ := charge_keeps s runtime 1
-  exact (invokeResolved_returned builtin (by rw [c1, c4]; exact ret) h).uncharge
+  exact (invokeResolved_returned builtin plain (by rw [c1, c4]; exact ret) h).uncharge
 
 /-- **`CallApply`'s row**, of two atoms. -/
 theorem callApply_returned {runtime : Runtime World} {p : Program} {s t : State World}
@@ -91,6 +96,7 @@ theorem callApply_returned {runtime : Runtime World} {p : Program} {s t : State 
     (reads : ops.mapM (Operand.read s.frame.regs) = some args)
     (notApply : runtime.isApply modAtom funAtom args.length = false)
     (builtin : p.exports modAtom funAtom args.length = .builtin)
+    (plain : ∀ address, FullVal.matchCtx address ∉ args)
     (ret : (runtime.bifStep s.process.world s.currentModule modAtom funAtom args).1 = .returned v)
     (h : execTerm runtime p s (.callApply modOp funOp ops (.keep dst)) = .next tr t) :
     Called runtime s t modAtom funAtom args := by
@@ -99,6 +105,6 @@ theorem callApply_returned {runtime : Runtime World} {p : Program} {s t : State 
   obtain ⟨tr₂, h⟩ := prepend_next h
   rw [invokeExport_of_not_apply _ _ _ _ _ notApply] at h
   obtain ⟨c1, -, -, c4⟩ := charge_keeps s runtime 1
-  exact (invokeResolved_returned builtin (by rw [c1, c4]; exact ret) h).uncharge
+  exact (invokeResolved_returned builtin plain (by rw [c1, c4]; exact ret) h).uncharge
 
 end BeamcProofs.CertCheck.SrcBif

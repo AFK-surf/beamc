@@ -14,7 +14,7 @@ every frame, the messages of the mailbox) holds an export fun naming `erlang:app
   semantics has no runtime gate, so an `apply` may reach any builtin; in a certified run the gate
   (R-RT-BIF-GATE) fail-stops the instance at a builtin outside `ADMITTED` before it returns, which
   step 5 uses to discharge this condition; pure-table builtins emit no event and keep `ApplyFree`
-  by `inlineBifOutcome_applyFree`;
+  by `pureOutcome_applyFree`;
 * the world is one an invariant holds of that every oracle call keeps, and from which every call
   answers `ApplyFree` values (`WorldStoreApplyFree`, trusted: R-RT-BIF-APPLYFREE). The invariant is
   part of `State.ApplyFree`, so a run needs it only of the world it starts in (`StartsApplyFree`).
@@ -320,6 +320,14 @@ theorem bifStep_ok {runtime : Runtime World}
     simp only [hp]
     exact ⟨pureOutcome_applyFree ha hp, hok⟩
 
+theorem bifCall_ok {runtime : Runtime World}
+    {ok : World → Prop} (h : WorldStoreApplyFree names runtime ok) {process : Process World}
+    (hok : ok process.world) {callerMod m f : Nat} {args : List FullVal} (ha : ∀ a ∈ args, a.ApplyFree names)
+    (htr : TraceOk names (runtime.bifCall process callerMod m f args).2.2) :
+    (runtime.bifCall process callerMod m f args).1.ApplyFree names ∧
+      ok (runtime.bifCall process callerMod m f args).2.1 :=
+  bifStep_ok h hok (bifArgs_af runtime process m f ha) htr
+
 theorem mailbox_enqueue {mb : Mailbox} (h : mb.ApplyFree names) (prio : Bool) {v : FullVal}
     (hv : v.ApplyFree names) : (mb.enqueue prio v).ApplyFree names := by
   refine ⟨fun m hm => ?_, h.2⟩
@@ -474,12 +482,12 @@ theorem invokeResolved_ok {runtime : Runtime World} (hw : WorldStoreApplyFree na
   split
   · exact stepOk_of (enterCall_applyFree h _ ha mode)
   · simp only [Runtime.callBif_bifStep]
-    generalize hr : runtime.bifStep s.process.world s.currentModule m f args = r
+    generalize hr : runtime.bifCall s.process s.currentModule m f args = r
     obtain ⟨o, w, t⟩ := r
     dsimp only
     apply stepOk_prepend_of
     intro htr
-    have hb := bifStep_ok hw h.2.2.2 ha (by rw [hr]; exact htr)
+    have hb := bifCall_ok hw h.2.2.2 ha (by rw [hr]; exact htr)
     rw [hr] at hb
     have h' : State.ApplyFree names ok { s with process := { s.process with world := w } } :=
       ⟨h.1, h.2.1, h.2.2.1, hb.2⟩
@@ -751,9 +759,8 @@ open private evalIndependent arithmetic fixnumCheckedOutcome divRem floatArith m
 /-- Only `send` and the two builtin calls touch the world. -/
 theorem prim_world (runtime : Runtime World) (caller : Nat) (process : Process World) (op : Prim)
     (args : List FullVal) (hok : ok process.world)
-    (hbif : ∀ m f args', (op = .callBif m f ∧ args' = args ∨
-        op = .callBitstringSize m f ∧ args' = bitstringSizeArgs process args) →
-      ok (runtime.bifStep process.world caller m f args').2.1)
+    (hbif : ∀ m f, (op = .callBif m f ∨ op = .callSizeBif m f ∧ oversized process args = false) →
+      ok (runtime.bifCall process caller m f args).2.1)
     (hsend : ∀ d ∈ args, ∀ m ∈ args, ok (runtime.send process.world process.pid d m).2) :
     PrimWorld ok (Prim.eval runtime caller process op args) := by
   unfold Prim.eval
@@ -762,16 +769,19 @@ theorem prim_world (runtime : Runtime World) (caller : Nat) (process : Process W
     all_goals first | exact hok | trivial
   · repeat' split
     all_goals first | exact hok | trivial
-  · have hb := hbif _ _ args (.inl ⟨rfl, rfl⟩)
+  · have hb := hbif _ _ (.inl rfl)
     simp only [Runtime.callBif_bifStep]
-    generalize runtime.bifStep process.world caller _ _ args = r at hb ⊢
+    generalize runtime.bifCall process caller _ _ args = r at hb ⊢
     obtain ⟨o, w, t⟩ := r
     cases o <;> exact hb
-  · have hb := hbif _ _ _ (.inr ⟨rfl, rfl⟩)
-    simp only [Runtime.callBif_bifStep]
-    generalize runtime.bifStep process.world caller _ _ _ = r at hb ⊢
-    obtain ⟨o, w, t⟩ := r
-    cases o <;> exact hb
+  · split
+    · trivial
+    · rename_i fits
+      have hb := hbif _ _ (.inr ⟨rfl, by simpa using fits⟩)
+      simp only [Runtime.callBif_bifStep]
+      generalize runtime.bifCall process caller _ _ args = r at hb ⊢
+      obtain ⟨o, w, t⟩ := r
+      cases o <;> exact hb
   · unfold evalIndependent
     split
     all_goals first
@@ -806,28 +816,24 @@ theorem prim_ok {runtime : Runtime World} (hw : WorldStoreApplyFree names runtim
     (hmb : process.mailbox.ApplyFree names ∧ ok process.world)
     (htr : TraceOk names (primTrace (op.eval runtime caller process args))) :
     PrimOk names ok (op.eval runtime caller process args) := by
-  have hb : ∀ m f args', (op = .callBif m f ∧ args' = args ∨
-      op = .callBitstringSize m f ∧ args' = bitstringSizeArgs process args) →
-      (∀ a ∈ args', a.ApplyFree names) →
-      (runtime.bifStep process.world caller m f args').1.ApplyFree names ∧
-        ok (runtime.bifStep process.world caller m f args').2.1 := by
-    intro m f args' hcall ha'
-    apply bifStep_ok hw hmb.2 ha'
-    rcases hcall with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  have hb : ∀ m f, (op = .callBif m f ∨ op = .callSizeBif m f ∧ oversized process args = false) →
+      (runtime.bifCall process caller m f args).1.ApplyFree names ∧
+        ok (runtime.bifCall process caller m f args).2.1 := by
+    intro m f hcall
+    apply bifCall_ok hw hmb.2 ha
+    rcases hcall with rfl | ⟨rfl, fits⟩
+    on_goal 2 => rw [Prim.eval_callSizeBif_eq_callBif fits] at htr
     all_goals
       simp only [Prim.eval, Runtime.callBif_bifStep] at htr
       revert htr
-      generalize runtime.bifStep _ _ _ _ _ = r
+      generalize runtime.bifCall _ _ _ _ _ = r
       obtain ⟨o, w, t⟩ := r
       cases o <;> exact id
-  refine primOk_of
-    (Prim.eval_applyFree runtime caller process op args hop ha hmb.1 (fun m f a hc h => (hb m f a hc h).1)
+  exact primOk_of
+    (Prim.eval_applyFree runtime caller process op args hop ha hmb.1 (fun m f h => (hb m f h).1)
       (fun d m e w hd hm h => (hw.send _ _ d m hmb.2 hd hm).1 e (by rw [h])))
-    (prim_world runtime caller process op args hmb.2 (fun m f a hc => (hb m f a hc ?_).2)
+    (prim_world runtime caller process op args hmb.2 (fun m f h => (hb m f h).2)
       (fun d hd m hm => (hw.send _ _ d m hmb.2 (ha d hd) (ha m hm)).2))
-  rcases hc with ⟨-, rfl⟩ | ⟨-, rfl⟩
-  · exact ha
-  · exact bitstringSizeArgs_af process ha
 
 theorem extPrim_ok {runtime : Runtime World} (hw : WorldStoreApplyFree names runtime ok) (caller : Nat) {process : Process World} :
     ∀ {op : ExtPrim} {args : List FullVal}, ExtPrim.ApplyFreeOp names op →

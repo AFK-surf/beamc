@@ -340,7 +340,9 @@ theorem Related.invokeResolved (runtime : Runtime World) {exports exports' : Exp
     unfold SameProcess at same
     have worlds : s.process.world = t.process.world := by
       simpa using congrArg Process.world same
-    have called := callBif_same runtime worlds related.module.symm m n args
+    have heaps : s.process.heap = t.process.heap := by
+      simpa using congrArg Process.heap same
+    have called := callBif_same runtime worlds heaps related.module.symm m n args
     simp only
     generalize runtime.callBif s.process s.currentModule m n args = left at called ⊢
     generalize runtime.callBif t.process t.currentModule m n args = right at called ⊢
