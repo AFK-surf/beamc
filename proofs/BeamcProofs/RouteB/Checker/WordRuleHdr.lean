@@ -301,6 +301,14 @@ theorem tagged_field_false {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : cer
     · simp at h
   · simp at h
 
+/-- The two cases of an `if` in a rule's body. `split` simplifies the whole body, past the step limit
+on `hdr_arity_rule`; this only unifies. -/
+theorem ite_eq_cases {α : Sort _} {c : Prop} {_ : Decidable c} {a b r : α}
+    (h : (if c then a else b) = r) : (c ∧ a = r) ∨ (¬c ∧ b = r) := by
+  by_cases hc : c
+  · exact .inl ⟨hc, by rw [if_pos hc] at h; exact h⟩
+  · exact .inr ⟨hc, by rw [if_neg hc] at h; exact h⟩
+
 set_option maxHeartbeats 4000000 in
 theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : certcheck_word.Lits}
     {op : Std.U16} {w b lit ep : Std.U32} {pol holds : Bool} {E : WEnv} {ρ : Nat → BitVec 64}
@@ -366,7 +374,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
       (ρ z.val = ρ kn.val ↔ (ρ z.val).toNat = k.val) := by
     intro e z
     rw [e, ← BitVec.toNat_inj, BitVec.toNat_ofNat, Nat.mod_eq_of_lt kb]
-  split at h
+  replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
   · -- `test_arity`
     rename_i hop
     have hopv : op.val = 10 := by rw [hop]; unfold ssa_sym.ssa.OP_TEST_ARITY; rfl
@@ -374,10 +382,10 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
     cases n <;> try (simp at h; done)
     case Int n1 =>
     first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
-    split at h
+    replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
     · simp at h
     rename_i h0
-    split at h
+    replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
     · simp at h
     rename_i h1
     replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨b1, hb1, h⟩ := h
@@ -395,9 +403,9 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
     have hc := BeamcProofs.RouteB.Checker.AllocWord.i64_u64_val n1 n0
     obtain ⟨hor, L⟩ : (whole = true ∨ shifted = true) ∧
         certcheck_mach.path_check.lit_says ar4 lit pol eq x kn holds = ok (true, ar') := by
-      split at h
+      replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
       · rename_i e; exact ⟨.inl e, h⟩
-      · split at h
+      · replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
         · rename_i e; exact ⟨.inr e, h⟩
         · simp at h
     have g4 := (gl L).trans g
@@ -466,28 +474,28 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
       have c : (ssa_sym.ssa.OP_TYPE_TEST : Std.U16).val = 100 := by
         unfold ssa_sym.ssa.OP_TYPE_TEST; rfl
       rw [add16_val hi, c]; rfl
-    split at h
+    replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
     · -- `is_tuple`, true
       rename_i hop
       have hopv : op.val = 112 := by rw [hop, hiv]
-      split at h
+      replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
       swap
       · simp at h
       rename_i hh
       subst hh
-      split at h
+      replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
       swap
       · simp at h
       rename_i hb
       replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨b1, hb1, h⟩ := h
-      split at h
+      replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
       swap
       · simp at h
       rename_i hbt
       subst hbt
       replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i1, hi1, h⟩ := h
       simp only [lift] at hi1; ok_inj hi1; subst hi1
-      split at h
+      replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
       swap
       · simp at h
       rename_i h63
@@ -506,7 +514,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
       have : some true = some r := htt
       rw [← Option.some.inj this]
     · rename_i hop112
-      split at h
+      replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
       swap
       · simp at h
       -- `is_tagged_tuple`
@@ -521,13 +529,13 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
       replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨arity, harity, h⟩ := h
       replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨atom, hatom, h⟩ := h
       simp only [lift] at hatom; ok_inj hatom
-      split at h
+      replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
       · simp at h
       rename_i hne
-      split at h
+      replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
       · simp at h
       rename_i hal
-      split at h
+      replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
       · simp at h
       rename_i hatl
       replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i1, hi1, h⟩ := h
@@ -613,22 +621,22 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
         have e := (knat (words g4).1 (z := x)).mpr
           (by rw [word_at_view hp hva g4 hep hw6 hz, ez, hk])
         cases (litSays L g).mp e
-      split at h
+      replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
       · -- true
         rename_i hh
         subst hh
-        split at h
+        replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
         swap
         · simp at h
         rename_i hb
         replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨b3, ar5⟩, h3, h⟩ := h
         first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
-        split at h
+        replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
         swap
         · simp at h
         rename_i hb3
         subst hb3
-        split at h
+        replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
         swap
         · simp at h
         rename_i hf
@@ -669,7 +677,7 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
         replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨b3, ar5⟩, h3, h⟩ := h
         first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
         have g45 := gl h3
-        split at h
+        replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
         · -- not boxed
           rename_i hb3
           subst hb3
@@ -681,14 +689,14 @@ theorem hdr_arity_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : ce
           have e : ρ tag.val = ρ boxed.val := by
             rw [vb, vt]; exact (and3_iff _).mpr (shape rest ra hl).1
           cases (litSays h3 g).mp e
-        split at h
-        · split at h
+        replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
+        · replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
           · -- the header differs
             rename_i hhd
             replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨b4, ar6⟩, h4, h⟩ := h
             first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
             have g56 := gl h4
-            split at h
+            replace h := ite_eq_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
             · rename_i hb4
               subst hb4
               ok_inj h
