@@ -91,7 +91,7 @@ theorem eff_tail {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls
   -- the machine is at the `FrameExit`
   obtain ⟨hpc, hd⟩ : (T.st k).m.pc = c.pos.val + 3 ∧ d = c.sp := by
     rcases ha with ⟨-, h⟩ | ⟨-, ⟨-, h1, h2⟩ | ⟨h, -⟩⟩ | ⟨⟨-, ⟨_, _, hjc⟩, -⟩, -⟩
-    · have := h htr; omega
+    · have := h.1 htr; omega
     · exact ⟨h1, h2⟩
     · omega
     · obtain ⟨-, _, _, _, _, -, ho, -⟩ := htr

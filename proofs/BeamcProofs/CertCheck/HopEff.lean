@@ -173,7 +173,7 @@ theorem seen_move {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCall
   rintro ⟨c2, h2, ht, lt⟩
   rw [hc'] at h2
   cases h2
-  have := h0 ht
+  have := h0.2 ht
   omega
 
 /-- The step's writes are those its call returned (a call that returns a `Step` and pushes nothing
@@ -217,7 +217,7 @@ theorem at_call {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
   obtain ⟨hfx, _, c2, d, hops, -, hc2, pos, hctx, hsp, -, -⟩ := tp
   rw [hc] at hc2
   cases hc2
-  have ha : SegprodTrace.Absorb W.mf W.sigs W.atoms ((T.st k).m.pc, d) c.entry := by
+  have ha : SegprodTrace.Absorb W.mf W.sigs W.atoms W.p0 ((T.st k).m.pc, d) c.entry := by
     rcases pos with ⟨h, -⟩ | h | h
     · exact h
     · exact absurd (h.1.1.symm.trans hr) (by simp)

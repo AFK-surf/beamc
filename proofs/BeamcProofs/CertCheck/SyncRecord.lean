@@ -142,7 +142,7 @@ theorem src_sync_facts_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
     have okS := arOK_down frE finE
     have hsyn := pB.1.trans pS.1
     exact ⟨okS, BeamcProofs.SsaSym.Ext.ext_prefix ((pB.2.trans pS.2).2 okS.1 (by have := okS.2.1; omega)),
-      hsyn.1, hsyn.2 h0, by
+      hsyn.log, hsyn.2 h0, by
         cases hov : arS0'.overflow
         · rfl
         · have := (pB.2.trans pS.2).1 hov

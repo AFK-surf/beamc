@@ -314,7 +314,7 @@ theorem envDenote_ret {ar : BeamcProofs.SsaSym.Arena} {q : certcheck_mach.path_c
       rw [← hv, hq n (List.mem_of_getElem? hx)]
       exact BeamcProofs.SsaSym.Ext.none_val
   refine ⟨fun v i hv hne => absurd (none v i hv) hne, fun v hv hr => ?_, ?_,
-    fun v i hv hne => absurd (none v i hv) hne⟩
+    fun v i hv hne => absurd (none v i hv) hne, fun v i hv hne => absurd (none v i hv) hne⟩
   · rw [retEnv_named hbr hpr nov (by rw [← hrd]; exact hr)]
     exact h.2.1 v hv hr
   · intro blk ins v n hb hi hr hd

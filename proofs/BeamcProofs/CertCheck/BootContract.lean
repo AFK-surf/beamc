@@ -134,7 +134,7 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
         (∀ ps : certcheck_mach.path_check.P, ps.env = env → ps.readable = rd →
           BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena ar) Es X.f X.entry ps
             σs.frame.regs (cutBlock X c, 0)) ∧
-        EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
+        EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
         (ValLink ar ar Ew Es ∧ BeamcProofs.CertCheck.VnLane.VnLane Ew.valNode) ∧ Ew.csr = (fun i => some (entryCsr i)) ∧
         Ew.spEntry = pin.sp ∧ Ew.ctx = pin.ctx ∧ Ew.view = pin.view ∧
         (∀ i, Ew.live i → i < ar.nodes.val.length) ∧
@@ -169,7 +169,7 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
       have hv := Classical.choose_spec h
       exact hty _ t x (by rw [hv]; exact ht) hx
     · cases hx
-  refine ⟨Zn, Es, _, _, _, coh, hzi, ?_, htyp, rfl, rfl, ⟨boot_valLink (by rfl),
+  refine ⟨Zn, Es, _, _, _, coh, hzi, ?_, htyp, rfl, ⟨rfl, fun _ => rfl⟩, ⟨boot_valLink (by rfl),
       BeamcProofs.CertCheck.VnLane.vnLane_boot (BeamcProofs.CertCheck.VnLane.vnLane_vnOf htyp)⟩, Eb_csr rfl, rfl, rfl, rfl, ?_, ?_,
     ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
   · intro p he _
@@ -204,7 +204,7 @@ theorem boot_contract {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} 
         (∀ ps : certcheck_mach.path_check.P, ps.env = env → ps.readable = rd →
           BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena ar) Es X.f X.entry ps
             σs.frame.regs (cutBlock X c, 0)) ∧
-        EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
+        EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
         (ValLink ar ar Ew Es ∧ BeamcProofs.CertCheck.VnLane.VnLane Ew.valNode) ∧ Ew.csr = (fun i => some (entryCsr i)) ∧
         Ew.spEntry = pin.sp ∧ Ew.ctx = pin.ctx ∧ Ew.view = pin.view ∧
         (∀ i, Ew.live i → i < ar.nodes.val.length) ∧

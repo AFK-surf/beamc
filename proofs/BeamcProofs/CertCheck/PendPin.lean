@@ -49,6 +49,13 @@ abbrev Rets : Type := Nat → Option (BitVec 64 × Option BeamcProofs.Spec.FullV
 which register the call of a paired value left its word in. -/
 abbrev PathRets : Type := BeamcCore.Opt.ssa_sym.sym.Arena → Std.U64 → Rets
 
+/-- A path's memory at each slot (epoch, number of writes) of the walk, for each start arena and work of its runs: the
+walk's states, and with them the slots, are read off the run from there. -/
+abbrev PathCm : Type := BeamcCore.Opt.ssa_sym.sym.Arena → Std.U64 → Nat → Nat → Option BeamcProofs.Sim.Memory
+
+/-- A path's memory at the opening of each epoch, for each start arena and work of its runs. -/
+abbrev PathMa : Type := BeamcCore.Opt.ssa_sym.sym.Arena → Std.U64 → Nat → Option BeamcProofs.Sim.Memory
+
 /-- The returned words. -/
 def Rets.word (pw : Rets) (k : Nat) : Option (BitVec 64) := (pw k).map (·.1)
 
