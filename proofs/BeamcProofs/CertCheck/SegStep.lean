@@ -127,7 +127,7 @@ theorem segCmp_evalW {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64} {R : Reads
     {k a b : U32} {x : Nat} (hn : A[i]? = some (.Opaque k a b))
     (hk : u k = opqTermCmpSeg + x) (hx : x < 2) (f : Nat) :
     evalW A E ρ R (f + 1) i =
-      E.termCmpWord (BitVec.ofNat 64 x) R.mem (evalW A E ρ R f (u a)) (evalW A E ρ R f (u b)) := by
+      E.termCmpWord E.view (BitVec.ofNat 64 x) R.mem (evalW A E ρ R f (u a)) (evalW A E ρ R f (u b)) := by
   show evalNode A E ρ R (fun j => evalW A E ρ R f j) i A[i]? = _
   rw [hn]
   simp only [evalNode, isTermCmpSeg_of hk hx, if_true]
@@ -337,13 +337,12 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
         · rw [← hrv, eff.regW rr _ lw ρ hc.pv, hxv,
             wordAt _ _ (hloc hval) mt (nfv k hkw hval (by rw [hrr]; simp))]
         · -- a term comparison: the path code's word (`CmpInv`) is the segment node's
-          obtain ⟨ci, cat, cl⟩ := cmp ⟨k, hkw, hval, tc⟩
+          obtain ⟨ci, cat⟩ := cmp ⟨k, hkw, hval, tc⟩
           obtain ⟨c, a, b, y, hn, hcc, hy, na, nb, ma, mb, fa, fb⟩ := tc
           have cv := (cmpv k vals.val[k] ws.val[k] (List.getElem?_eq_getElem hkv)
             (List.getElem?_eq_getElem hkw) hval (by rw [hrr]; simp) hvn).2 c a b y
             (prefix_getElem? preW hn) hcc hy na nb
-          obtain ⟨c', a', b', hnode, ga, gb, hcode⟩ := cv
-          obtain ⟨he, hw, hc'⟩ := hcode (by rw [stmem]; exact cl)
+          obtain ⟨c', a', b', hnode, ga, gb, he, hw, hc'⟩ := cv
           have ci' : CmpInv (wArena ar') E' ρ' := cmpInv_extend wf preW hn0 ci
           have hc'v : c'.val = termCmpCode st1.epoch.val st1.mem.val.length y := hc'
           have hnw : (wArena ar')[vals.val[k].val]? = some (.Opaque c' a' b') :=
@@ -353,7 +352,7 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
               rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)])
           have hM : E'.cmpMem st1.epoch.val st1.mem.val.length = some R.mem := by
             rw [stmem, step_]; exact cat
-          have hv := ci'.1 _ c' a' b' _ _ _ _ hnw hc' hy he hw hM
+          have hv := ci'.1.slot hnw hc' hy he hw hM
           have ew : ∀ (j v : U32), Good R ar' st1 j v → MachTree (wArena ar) j.val →
               isFlagsLeaf (wArena ar)[j.val]? = false → j.val < ws.val[k].val.val →
               evalW (wArena ar) E ρ R ws.val[k].val.val j.val = ρ' v.val := by

@@ -10,6 +10,7 @@ every prefix of the arena after a row. Neither is kept step by step: both come f
 arena's `arena_facts_ok` (`certcheck_mach.rs`), which the walk's `Facts` states. `Facts` carries
 check (1) on the machine nodes (`Arena.WF (wArena ar)`) and on the value nodes (`ValKids`: every
 operand `NONE` or earlier, the operand that is always there not `NONE`); a prefix inherits both.
+Its third part, `LitsIn`, comes from the end arena's literal check (`litsIn_of_accepts`).
 -/
 
 namespace BeamcProofs.RouteB.Cut.Word

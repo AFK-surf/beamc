@@ -11,8 +11,8 @@ step lemma (`Walk.cohAtP_iter`) asks. When the checker's state holds no node in 
 coherent valuation does not read them. Two named premises, side by side: `free`, no node of the state
 after the step is in SP or `ctx`, and `nw`, no write of the step names either. The producer reads SP
 and `ctx` as `SpEntry` / `Ctx` and never writes them; acceptance gives both (`RegsIn.regsIn_run`,
-`RegRoles.checkMach_segWrites`) once `segprod::reg_roles`, which still lists the two, drops them
-(#2071; RULES.md FRAME-STEP-PIN):
+`RegRoles.checkMach_segWrites`), since `segprod::reg_roles` lists neither (`FreeAccepted`, `RolesFree`;
+RULES.md FRAME-STEP-PIN):
 
 * `StepEffectPin.pinned`: the step has the full `StepEffect` to the reads with SP / `ctx` put back;
 * `CohAtP.congrReads`: coherence reads only the registers that hold a node, the flags, the memory;

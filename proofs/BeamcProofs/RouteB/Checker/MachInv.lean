@@ -151,7 +151,7 @@ def evalNode (ar : WArena) (E : WEnv) (ρ : Nat → BitVec 64) (R : Reads) (g : 
     | none => ρ i
   | some (.Opaque k a b) =>
     if isTermCmpSeg (u k) then
-      E.termCmpWord (BitVec.ofNat 64 (u k - opqTermCmpSeg)) R.mem (g (u a)) (g (u b)) else
+      E.termCmpWord E.view (BitVec.ofNat 64 (u k - opqTermCmpSeg)) R.mem (g (u a)) (g (u b)) else
     match E.opaqueOp (u k) (g (u a)) (g (u b)) with
     | some w => w
     | none => ρ i

@@ -16,6 +16,17 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from check import atom_names  # noqa: E402
 
 
+def run_time_atoms(notes, program):
+    """The names probe.py read of the atoms created at run time, in the order of their ids, which
+    follow the `program` atoms' own."""
+    out = []
+    for t in notes:
+        if t["atom"] != program + len(out):
+            raise SystemExit("mapwf: atom %d follows atom %d in the run's atom table" % (t["atom"], program + len(out) - 1))
+        out += [bytes.fromhex(n).decode() for n in t["names"]]
+    return out
+
+
 def records(terms, sides, atoms, stats):
     """The judge's input lines for the terms `sides` names, and the sides without memory."""
     yield from ("A " + n.encode().hex() for n in atoms)
@@ -56,7 +67,11 @@ def main():
         sides[int(i), side] = (mfa, int(adm))
     stats = collections.Counter()
     with open(a.maps) as f:
-        text = "".join(l + "\n" for l in records(map(json.loads, f), sides, atoms, stats))
+        notes = run_time_atoms((t for t in map(json.loads, f) if "atom" in t), len(atoms))
+    stats["atoms created at run time"] = len(notes)
+    with open(a.maps) as f:
+        terms = (t for t in map(json.loads, f) if "atom" not in t)
+        text = "".join(l + "\n" for l in records(terms, sides, atoms + notes, stats))
     r = subprocess.run([a.judge], input=text, capture_output=True, text=True)
     print(r.stdout, end="")
     if r.returncode not in (0, 3) or "#MAPWF" not in r.stdout:

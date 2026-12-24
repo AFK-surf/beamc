@@ -90,10 +90,12 @@ theorem valid_ne_sync' : opt_verify.VALID ≠ certcheck.CC_SYNC :=
 open BeamcProofs.RouteB.Checker.ArenaFrame BeamcProofs.RouteB.Checker.JustifiesFrame
   BeamcProofs.RouteB.Checker.SrcFrame in
 set_option maxHeartbeats 3000000 in
-/-- **An accepted path's src walk**: from its start it returns `fo`, unless `fo` is a failure it consumed every
-barrier and every pair, and the arena it ends in, which the end checks only grow, is in bounds (`EndFacts`). -/
-theorem src_walk_of_acceptedE {X : CutCtx World} {pi ci : Std.Usize}
-    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) :
+/-- **A valid path's src walk**: from its start it returns `fo`, unless `fo` is a failure it consumed every barrier
+and every pair, and the end checks only grow the arena it ends in, into the path's `a`. -/
+theorem src_walk_of_path {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {a : BeamcCore.Opt.ssa_sym.sym.Arena} {w : Std.U64}
+    (h : certcheck_mach.path_check.path ar0 X.f X.segs X.cert pi ci X.bifs X.abi w0 = ok (opt_verify.VALID, a, w)) :
     ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
       (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64)
       (fo : certcheck_mach.path_check.SrcOut) (arE : BeamcCore.Opt.ssa_sym.sym.Arena)
@@ -104,8 +106,7 @@ theorem src_walk_of_acceptedE {X : CutCtx World} {pi ci : Std.Usize}
       (∀ e, fo = .Bad e → e = opt_verify.VALID) ∧
       ((∀ e, fo ≠ .Bad e) → psE.next_bar = alloc.vec.Vec.len psE.bars ∧
         psE.next_pair = alloc.vec.Vec.len (X.cert.paths.val[pi.val]).pairs) ∧
-      EndFacts X.f X.linked arE := by
-  obtain ⟨a, w, h, hE, -⟩ := hA
+      BeamcProofs.RouteB.Checker.ArenaFrame.Fr arE a := by
   have h0 := h
   obtain ⟨hpcl, hpxl, hsegl, hkl, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
     tend, mem, -, -, -, -, -, -, -, -, trs, al, hsr, hal, hloop, -, -, -, hbf, hpr, htr, hmem, -⟩ :=
@@ -204,8 +205,7 @@ theorem src_walk_of_acceptedE {X : CutCtx World} {pi ci : Std.Usize}
     | Edge t a' => exact key rfl h
     | Exit t => exact key rfl h
     | Raise c r => exact key rfl h
-  · refine PathGrows.endFacts_down ?_ hE
-    have j1 := @PathGrows.gt_exit_ok
+  · have j1 := @PathGrows.gt_exit_ok
     have j2 := @PathGrows.gt_csr_exit_ok
     have j3 := @PathGrows.gt_raise_ok
     have j4 := @PathGrows.gt_path_loop3
@@ -215,6 +215,25 @@ theorem src_walk_of_acceptedE {X : CutCtx World} {pi ci : Std.Usize}
     refine PathGrows.gt_apply (f := fun x => x.2.1) h ?_
     clear * - j1 j2 j3 j4 j5
     kcrawl
+
+/-- **An accepted path's src walk**: from its start it returns `fo`, unless `fo` is a failure it consumed every
+barrier and every pair, and the arena it ends in, which the end checks only grow, is in bounds (`EndFacts`). -/
+theorem src_walk_of_acceptedE {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) :
+    ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+      (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64)
+      (fo : certcheck_mach.path_check.SrcOut) (arE : BeamcCore.Opt.ssa_sym.sym.Arena)
+      (psE : certcheck_mach.path_check.P) (wE : Std.U64),
+      SrcStart X pi ci ar0 w0 arS0 psS0 wS0 ∧
+      certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
+        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) ∧
+      (∀ e, fo = .Bad e → e = opt_verify.VALID) ∧
+      ((∀ e, fo ≠ .Bad e) → psE.next_bar = alloc.vec.Vec.len psE.bars ∧
+        psE.next_pair = alloc.vec.Vec.len (X.cert.paths.val[pi.val]).pairs) ∧
+      EndFacts X.f X.linked arE := by
+  obtain ⟨a, w, h, hE, -⟩ := hA
+  obtain ⟨hpc, hpx, arS0, psS0, wS0, fo, arE, psE, wE, h1, h2, h3, h4, g⟩ := src_walk_of_path h
+  exact ⟨hpc, hpx, arS0, psS0, wS0, fo, arE, psE, wE, h1, h2, h3, h4, PathGrows.endFacts_down g hE⟩
 
 /-- `src_walk_of_acceptedE` without the end arena's facts. -/
 theorem src_walk_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
@@ -247,16 +266,18 @@ theorem end_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨-, rfl, -⟩ := e
   exact hE
 
-/-- **SRC-FIN**: the arena an accepted path's src walk ends in is in bounds and well formed. -/
+/-- **SRC-FIN**: the arena an accepted path's src walk ends in is in bounds and well formed, with linked literals only. -/
 theorem fin_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) :
     ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
       fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
-        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE := by
+        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK X.linked arE := by
   intro arS0 psS0 wS0 hs hpc hpx fo arE psE wE hw
-  obtain ⟨fa, bd, -⟩ := end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hw
-  refine ⟨fa.2.2.1, ?_, BeamcProofs.RouteB.Cut.Word.finPre_of_facts fa⟩
+  obtain ⟨fa, bd, -, -, lin⟩ := end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hw
+  refine ⟨fa.2.2.1, ?_, fun a pre =>
+    have h := BeamcProofs.RouteB.Cut.Word.finPre_of_facts fa a pre
+    ⟨h.1, h.2, lin.of_prefix pre⟩⟩
   simp only [BeamcProofs.SsaSym.Ext.absArena, List.length_map, BeamcProofs.SsaSym.NONE]
   omega
 
@@ -489,7 +510,7 @@ theorem src_to_next {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.
       Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x' ∧
       RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z ∧
-      Sil X.f X.cert.paths.val[pi.val] b k (arS, psS, wS) b' z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) ∧
+      Sil X.linked X.f X.cert.paths.val[pi.val] b k (arS, psS, wS) b' z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) ∧
       z.2.1.next_pair = psS.next_pair ∧ PairsAt X.f X.cert.paths.val[pi.val] sb bu fr z := by
   obtain ⟨hpc, hpx, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, hall⟩ := src_walk_of_accepted hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'

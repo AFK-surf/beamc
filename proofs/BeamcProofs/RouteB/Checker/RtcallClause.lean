@@ -415,7 +415,9 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     (out : ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl →
       ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 →
       eraseInternalEvents tr1 = [] → AtBarrier (P.X g).f (P.X g).base σ1 → ProcKeep σs σ1 →
-      RtOut P mabi R Stack g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k' (movePc (R.T.st k.1) cl.pos.val)) :
+      RtOut P mabi R Stack g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k' (movePc (R.T.st k.1) cl.pos.val))
+    (opens : ∀ k', R.ATrav k0 (i + 1) k' →
+      SlotOpens (P.X g) c (P.cm g k0) (push π i (p.choice i)) i (R.T.st k'.1)) :
     (∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
       (wholeChecked P mabi R Stack).Contract (wc (.resume g c (chOf p (i + 1)))) σs' k') ∨
     RaiseTo P mabi R Stack σs k ev k' ∨
@@ -455,7 +457,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
           omega
         rw [hRB] at nB
         exact TailCut.tail_notCut (τ := EmptyWire.trajOf R) F hlt hin nB hfg h fl (bnd cl d y h)⟩).2 hl
-    rcases rtcall_arm R0 gcG Sh hg F T tr segs CS CS.lk CS.lf hp hx hl hk trav hop nx running hI runs ent
+    rcases rtcall_arm R0 gcG Sh hg F T tr segs CS CS.lk CS.lf hp hx hl hk trav hop nx running hI runs opens ent
       (pend_hop nr hRB hop nx.1.2.1.ge pend) with h | h
     · exact .inl h
     · exact .inr (.inr h)

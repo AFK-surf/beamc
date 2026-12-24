@@ -17,15 +17,16 @@ open BeamcProofs.SsaSym.W
 open BeamcProofs.SsaSym (Env)
 open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal)
 
-/-- **`Ok`'s clause for the completed epochs**, those below `e`. -/
+/-- **`Ok`'s clause for the completed epochs**, those below `e`, and the src decisions recorded so far true. -/
 def EpsOk (S : Nat → Prop) (f : BeamcCore.Opt.ssa.SsaFunction) (V : Env) (a : BeamcCore.Opt.ssa_sym.sym.Arena)
     (q : certcheck_mach.path_check.P) (e : Nat) : Prop :=
+  DecidedTrue V a q ∧
   ∀ step0 lit0 pol0 ep, certcheck_mach.path_check.lit_ep_of q step0 = ok (some (lit0, pol0, ep)) →
     ep.val < e → EpochOk S f V a q ep
 
-/-- `EpsOk` with the arena's shape. -/
+/-- `EpsOk` with the arena's shape and its literals linked. -/
 def OkBelow (S : Nat → Prop) (f : BeamcCore.Opt.ssa.SsaFunction) (V : Env) (a : BeamcCore.Opt.ssa_sym.sym.Arena)
     (q : certcheck_mach.path_check.P) (e : Nat) : Prop :=
-  KidsIn a ∧ ArenaWF a ∧ EpsOk S f V a q e
+  KidsIn a ∧ ArenaWF a ∧ LitsIn S a ∧ EpsOk S f V a q e
 
 end BeamcProofs.RouteB.Cut.Word

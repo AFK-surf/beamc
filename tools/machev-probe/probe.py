@@ -1478,6 +1478,26 @@ class SigCount(gdb.Breakpoint):
         signals[gdb.selected_thread().num] += 1
         return False
 
+ATOMS_SEEN = [0]
+
+def atoms_note(table, n):
+    """C32: the atoms created at run time since the last look (`atom.rs` `Inner.names`, `&'static str`s
+    from atom `first_id` on), a record {"atom": the first one's id, "names": [hex, ...]} of PROBE_MAPS.
+    A name that is not read ends the record; the next look starts there."""
+    first, ptr = rd64(table + LAYOUT["atoms_first_id"]), rd64(table + LAYOUT["atoms_names_ptr"])
+    if n is None or first is None or ptr is None:
+        return
+    names = []
+    for i in range(ATOMS_SEEN[0], n):
+        p, k = rd64(ptr + 16 * i), rd64(ptr + 16 * i + 8)
+        b = b"" if k == 0 else rd(p, k) if p is not None and k is not None and k <= 1020 else None  # 255 characters
+        if b is None:
+            break
+        names.append(bytes(b).hex())
+    if names:
+        MAPS_OUT.write(json.dumps({"atom": first + ATOMS_SEEN[0], "names": names}) + "\n")
+        ATOMS_SEEN[0] += len(names)
+
 def rtstate(ctx):
     st = {"gc_hits": gc_hits.get(ctx, 0)}
     if SIGNALS_ON[0]:
@@ -1496,6 +1516,8 @@ def rtstate(ctx):
                 st[k] = rd64(GLOBALS[k] + bias)
         if "atoms_table" in GLOBALS and LAYOUT is not None and "atoms_names_len" in LAYOUT:
             st["atoms_dynamic"] = rd64(GLOBALS["atoms_table"] + bias + LAYOUT["atoms_names_len"])
+            if MAPS_OUT is not None:
+                atoms_note(GLOBALS["atoms_table"] + bias, st["atoms_dynamic"])
     return st
 
 def arg_shallow(w):

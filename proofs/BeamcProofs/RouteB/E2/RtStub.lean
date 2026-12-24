@@ -329,7 +329,7 @@ def StubPair (p p' : mach_verify.segprod.Prod) (prev' : Std.U32) : Prop :=
     (∃ st : opt_verify.seg.SymStep, p'.steps.val[q.val]? = some st ∧
       st.kind = .Float ∧ st.next = prev') ∧
     ∃ sg : opt_verify.seg.SymStep, p'.steps.val[prev'.val]? = some sg ∧
-      ∃ sp roots room, sg.kind = .Gc sp roots (alloc.vec.Vec.new _) room
+      ∃ sp roots kept room, sg.kind = .Gc sp roots kept room
 
 /-- The stub branch of `jcc` from `push_rt_clobbers` on (the same text in each of its four
 copies; `heap_room` only reads `p1`): `float_gc_pair` on the `push_rt_clobbers ; push_step Gc ;
@@ -337,7 +337,7 @@ link` sequence, and the segment end after it (`push_edge` and its `link`, which 
 `Gc` step's `next`) or the `Goto` keep that pair. -/
 theorem stub_tail {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {pos : Std.Usize} {stub : mach_verify.segprod.Stub} {first prev : Std.U32}
-    {s1 : Slice Std.U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    {s1 : Slice Std.U32} {roots kept : alloc.vec.Vec opt_verify.seg.Loc}
     {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {s : Std.I64}
     {sub : alloc.vec.Vec mach_verify.segprod.Task} {o p' ar' first' prev' sub'}
     (h : (do
@@ -349,7 +349,7 @@ theorem stub_tail {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysM
               let room ← mach_verify.segprod.heap_room p1 mf pos stub
               let (r1, p2) ←
                 mach_verify.segprod.push_step p1 (opt_verify.seg.StepKind.Gc
-                  stub.sp roots (alloc.vec.Vec.new opt_verify.seg.Loc) room)
+                  stub.sp roots kept room)
                   (alloc.vec.Vec.new opt_verify.seg.Write)
               let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
               match cf1 with
@@ -428,7 +428,7 @@ theorem stub_tail {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysM
           refine ⟨q1, hq, ⟨st, ?_, h2, h3⟩, ?_⟩
           · rw [link_ne hl2 _ hqg]; exact pre _ _ h1
           · obtain ⟨sg', hsg', hk'⟩ := link_kind hl2 _ _ (pre _ _ h4)
-            exact ⟨sg', hsg', _, _, _, by rw [hk', h5]⟩
+            exact ⟨sg', hsg', _, _, _, _, by rw [hk', h5]⟩
         · dsimp only at h
           obtain ⟨r3, hr, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨c', rfl⟩ := residual_err hr
@@ -439,7 +439,7 @@ theorem stub_tail {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysM
         · have e := Result.ok_injective h
           simp only [Prod.mk.injEq] at e
           obtain ⟨-, rfl, -, -, rfl, -⟩ := e
-          exact ⟨q1, hq, ⟨st, h1, h2, h3⟩, sg, h4, _, _, _, h5⟩
+          exact ⟨q1, hq, ⟨st, h1, h2, h3⟩, sg, h4, _, _, _, _, h5⟩
     · dsimp only at h
       obtain ⟨r2, hr, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨c', rfl⟩ := residual_err hr
@@ -468,9 +468,8 @@ theorem jcc_stub_float_gc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
   rw [hst] at ho
   cases Result.ok_injective ho
   dsimp only at h
-  -- Each branch is the `gc_roots NONE` shape or the `jcc_loop0 ; gc_roots ; jcc_loop1 (save-slot
-  -- addresses) ; jcc_loop2` shape (or their copies 3 / 4 / 5), behind `stub_slots_ok`
-  -- and `falls_to`.
+  -- Each branch is `stub_slots_ok`, `falls_to`, `stub_reg_split`, the roots (`stub_roots`), the
+  -- clobber's keep list, then `stub_tail`.
   split at h
   · split at h
     · simp at h
@@ -482,32 +481,20 @@ theorem jcc_stub_float_gc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
         split at h
         · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
           split at h
-          · (try split at h) <;> first
-              | (obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                 obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                 exact stub_tail h)
-              | (obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                 obtain ⟨⟨more, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                 obtain ⟨⟨ar2, addrs⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                 obtain ⟨roots, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                 obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                 exact stub_tail h)
+          · obtain ⟨⟨rr, kept⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            exact stub_tail h
           · simp at h
         · simp at h
   · obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
     · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
-      · (try split at h) <;> first
-          | (obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             exact stub_tail h)
-          | (obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨⟨more, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨⟨ar2, addrs⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨roots, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
-             exact stub_tail h)
+      · obtain ⟨⟨rr, kept⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨roots, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨keep, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        exact stub_tail h
       · simp at h
     · simp at h
 
