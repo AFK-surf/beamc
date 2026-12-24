@@ -493,8 +493,8 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   have hbz : z.2.1.bars.val[z.2.1.next_bar.val]? =
       some { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
-  rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, a', q', w', m, fn, bargs, hterm, hst, -⟩
-  swap
+  rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, a', q', w', m, fn, bargs, hterm, hst, -⟩ | hrais
+  rotate_left
   · -- a tail BIF's pair is a BIF's
     exfalso
     obtain ⟨_, _, _, _, hp, -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst (by rw [h2.hbu]; exact h2.hsb) hterm
@@ -504,6 +504,17 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     rw [hopE] at h
     exact absurd (show mach_verify.segprod.B_CALL_DIRECT = certcheck_mach.path_check.B_CALL_BIF from h) (by
       unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF; decide)
+  · -- a raised row's pair is a BIF's
+    exfalso
+    obtain ⟨_, _, _, _, _, hbif⟩ := raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -,
+      ⟨-, -, key, _, _, _, _, _, hkey, hp, -⟩, -⟩ := raisedAt_exc h2 hrais
+    obtain ⟨bar, hb1, h, -⟩ := pair_barrier_op hp
+    rw [hbz] at hb1
+    cases hb1
+    obtain ⟨_, _, _, _, rfl, -, -⟩ := key_callDirect hkey (h.symm.trans hopE)
+    rw [hbif] at hins
+    cases hins
   have r' : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z' :=
     ⟨h2.going, h2.blk, h2.hbu, h2.hsb, h2.harm, h2.rows.tail hstep, hl⟩
   have fF := endFacts_sync hA hs (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 r')
@@ -565,7 +576,8 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach hsb hins huses
   -- the source's row
   obtain ⟨rfl, t, hdc, hstepS⟩ := step_callDirect (S.rows b' (List.getElem?_eq_some_iff.mp hsb).1) hsb at1.md at1.pc
-    hins (BeamcProofs.SsaSym.Ext.noCaught_of_edge hedge)
+    hins
+    ((BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right (by rintro ⟨_, _, _, _, _, h⟩; cases h))
   obtain ⟨⟨ps, hps, tys⟩, rs, hrs, tyd⟩ :
       (∃ ps, sigs.params f = some ps ∧ List.Forall₂ (TyIs X.f) us.val ps) ∧
         ∃ rs, sigs.rets f = some rs ∧ List.Forall₂ (TyIs X.f) ds.val rs :=
@@ -582,6 +594,8 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   rw [hbz] at hb2
   cases hb2
   rw [hkus] at runs
+  -- the exception check after the pair only grows the arena
+  have runs := fun j hj => (runs j hj).mono (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_next hexc)
   obtain ⟨l1, l2, key2⟩ := args_of_runs runs nova bd env2 dom envT fF.2.2.1 tys
     (fun alv ls ha hls => snd alv ls (rec3 alv ha) ((hrec psz logZ).1 ls hls)) reads
   have l2 : vs.length ≤ args.val.length := l2

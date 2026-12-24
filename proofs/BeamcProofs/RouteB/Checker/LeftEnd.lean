@@ -155,7 +155,7 @@ theorem left_end {c n : Nat} (hA : Accepted X pi ci ar0 w0) (L : LeftAt X c pi c
     obtain ⟨vs, rfl⟩ := exit_ok_return hex
     exact ⟨vs, hte⟩
   · obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs' hsS
-    obtain ⟨-, -, logZ, curZ, -⟩ := src_sync_facts_of hA hs sy2 h0 (fun hpc he => absurd he (hne hpc))
+    obtain ⟨-, -, logZ, curZ, -⟩ := src_sync_facts_of hA hs (.inl sy2) h0 (fun hpc he => absurd he (hne hpc))
     obtain ⟨hq2, lg⟩ : ps1.next_bar.val = z2.2.1.next_bar.val + 1 ∧ Log ps1 = Log z2.2.1 := by
       rcases src_term_pair hst hsb (fun e h => by cases h) with h | ⟨-, b, c, -⟩
       · have := congrArg UScalar.val (kept_pair h)
