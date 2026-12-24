@@ -123,7 +123,7 @@ target reports rather than steps out of), provided:
 * `local_`: the first hop's local progress — a target state related to a middle state that
   reaches no `bad` state by any middle path (`NoBadAhead`, supplied here by `hop_noBadAhead`) and
   takes a step, ends or is at a permitted middle terminal (`midStop`: `MachEv.Halts`,
-  `MachEv.StackExit`), and satisfies `guard`, itself takes a step, ends or fail-stops (how a
+  `MachEv.StackExit`, `MachEv.Killed`), and satisfies `guard`, itself takes a step, ends or fail-stops (how a
   middle `StackExit` maps to the target's terminals is the first hop's business, settled with the
   top-level statement);
 * `badDead`: a `bad` middle state is dead — no edge, no end, not a permitted middle terminal (on

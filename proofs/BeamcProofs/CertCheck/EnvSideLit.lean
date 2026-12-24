@@ -9,10 +9,10 @@ view reads the constant area, every linked literal's word represents its value. 
 gives (`LitFacts`) is about the image alone: `Top/LitAddr.lean`'s `litAddr_lt` (`index`) and
 `litAddr_repr` (`repr`), and `ptr`, which neither of them gives.
 
-**`ptr` on the cut route** (LIT-NONIMM; owner B3, 12-26 00:00 UTC). `check_function_cut` today
-refuses every function that takes a literal's address (`CUT_LITERAL_LEA`, 73), so no literal has an
-address there and `ptr` holds only for that reason. Whoever lifts 73 must prove it from the check of
-the literal's object (`lits.rs` `object`).
+**`ptr` on the cut route** (LIT-NONIMM; owner B3): `litFacts_of_cut` (`Top/LitFactsCut.lean`).
+`check_function_cut` today refuses every function that takes a literal's address
+(`CUT_LITERAL_LEA`, 73), so no literal has an address there and `ptr` holds only for that reason.
+Whoever lifts 73 must prove it from the check of the literal's object (`lits.rs` `object`).
 
 The view half (`ViewMem`, and that the view reads the constant area) is a fact of where the epoch
 opened.

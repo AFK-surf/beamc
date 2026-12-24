@@ -187,7 +187,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -221,6 +221,15 @@ maps_remove_tail(K, M) -> maps:remove(K, M).
 ets_insert_tail(T, O) -> ets:insert(T, O).
 ets_member_tail(T, K) -> ets:member(T, K).
 pt_put_tail(K, V) -> persistent_term:put(K, V).
+%% ets:lookup/2 and ets:lookup_element/3: copies of what is stored (a map, a binary off the heap, a fun of this module)
+bif_direct_rows4() ->
+    T = ets:new(sf_bd_tab4, [bag]), Big = <<0:800>>, F = fun(X) -> {X, Big} end,
+    ets:insert(T, [{k, bd_map(40, #{}), Big}, {k, F, [1.5]}, {#{a => 1}, 1 bsl 80}]),
+    L = [length(ets_lookup_tail(id(T), K)) || K <- [k, #{a => 1}, none]],
+    E = [length(ets_lookup_element_tail(id(T), K, 2)) || K <- [k, #{a => 1}]],
+    {bif_direct_rows4, L, E}.
+ets_lookup_tail(T, K) -> ets:lookup(T, K).
+ets_lookup_element_tail(T, K, P) -> ets:lookup_element(T, K, P).
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
 id(X) -> X.

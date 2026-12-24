@@ -61,7 +61,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 16;
+pub const ADMITTED_COUNT: usize = 18;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -120,6 +120,12 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     // Writes the persistent-term table (`pt_put`, `ets::pterm::put_term`).
     Admitted { module: "persistent_term", function: "put", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Copies of the objects under a key (`ets_lookup`).
+    Admitted { module: "ets", function: "lookup", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // A copy of one element of them (`ets_lookup_element`).
+    Admitted { module: "ets", function: "lookup_element", arity: 3, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
 ];
 

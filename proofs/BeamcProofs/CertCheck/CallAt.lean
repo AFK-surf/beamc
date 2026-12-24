@@ -8,7 +8,8 @@ import BeamcProofs.CertCheck.LeftStep
 program's `StepW` (its `.rtcall` clause where the call returned): the source runs silently to the call's row, makes the
 call (`Q := Moved`) or, at a tail BIF, waits there (`Q σ1 σ'` with `σ' = σ1`), and `Inv` holds at the next index, with
 `LeftNone` or `LeftAll`, the same side for every path. Its premise is per accepted run of the step
-(`CallRuns`: the target half and the call's row). No silent step is asked about: every accepted run sees the `Barrier`.
+(`CallRuns`: the target half and the call's row); `opens`, the prophecy `cm` at the slot the call opens, is a fact of
+the run alone (`RunProph.slotOpens_run`). No silent step is asked about: every accepted run sees the `Barrier`.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -43,7 +44,8 @@ theorem inv_call (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCt
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {Q : State World → State World → Prop}
     (hI : Inv X entryCsr pin cm ma pw W c π i σs σt)
-    (runs : CallRuns X entryCsr pin c cm ma pw W (push π i (p.choice i)) i σs σt σt' Q) :
+    (runs : CallRuns X entryCsr pin c cm ma pw W (push π i (p.choice i)) i σs σt σt' Q)
+    (opens : SlotOpens X c cm (push π i (p.choice i)) i σt') :
     ∃ σ1 tr1 σ', ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧ eraseInternalEvents tr1 = [] ∧
       ProcKeep σs σ1 ∧ Q σ1 σ' ∧ (AtTail X σ1 → LeftAll X c (push π i (p.choice i)) (i + 1)) ∧
       (¬ AtTail X σ1 → LeftNone X c (push π i (p.choice i)) (i + 1)) ∧
@@ -70,7 +72,7 @@ theorem inv_call (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCt
     (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi _ hy' =>
       absurd hy' (no pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi))
     (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy' =>
-      absurd hy' (no pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi)) runs.opens ?_
+      absurd hy' (no pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi)) opens ?_
   · intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa sm
     have e := (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa).2
     exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail lk lf

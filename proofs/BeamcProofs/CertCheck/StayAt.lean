@@ -5,9 +5,10 @@ import BeamcProofs.CertCheck.SrcMoveOf
 # The invariant after a step at which the source stays (SRC-MOVE; LV)
 
 `inv_stay` is `inv_step` at one position of a run, for the whole program's `StepW` (its `.plain` clause), which has no
-`StepSrc` / `SrcMove` to go by: those are asked of every `MTrace.ATrav`. Its two premises are per accepted run of the
-step: `hop`, the machine realizes the walk's step (CUT-P-STEP-HOP), and `prem`, what the machine owes at an event
-(`StayTgt`).
+`StepSrc` / `SrcMove` to go by: those are asked of every `MTrace.ATrav`. Its premises are per accepted run of the
+step (`StayRuns`): `hop`, the machine realizes the walk's step (CUT-P-STEP-HOP), and `event`, what the machine owes at
+an event (`StayTgt`); and `opens`, the prophecy `cm` at a slot the step opens, a fact of the run alone
+(`RunProph.slotOpens_run`).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -48,8 +49,6 @@ structure StayRuns (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entr
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) → Facts ar2 → (∀ a b d e, ev ≠ .Barrier a b d e) →
     StayTgt X entryCsr pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ev ar2 st2 cur2
-  /-- The prophecy `cm` is right at a slot the step opens. -/
-  opens : SlotOpens X c cm π' i σt'
 
 /-- **`Inv` after a step at which the source stays**, before the listed path's last step. -/
 theorem inv_stay (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World} (lk : X.LinkOk)
@@ -59,11 +58,12 @@ theorem inv_stay (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCt
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} (hI : Inv X entryCsr pin cm ma pw W c π i σs σt)
-    (runs : StayRuns X entryCsr pin c cm ma pw W (push π i (p.choice i)) i σs σt σt') :
+    (runs : StayRuns X entryCsr pin c cm ma pw W (push π i (p.choice i)) i σs σt σt')
+    (opens : SlotOpens X c cm (push π i (p.choice i)) i σt') :
     Inv X entryCsr pin cm ma pw W c (push π i (p.choice i)) (i + 1) σs σt' := by
   refine inv_step (inv_congr hI fun j hj => by unfold push; rw [if_neg (by omega)]) gcG
     (BeamcProofs.CertCheck.PendFreeIter.pendFree_iter X) runs.hop (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => rfl)
-    runs.opens ?_
+    opens ?_
   intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa sm
   have e := eventPrem_stay R0 gcG hP hp hext hsrc hr hpc hs ht hb hi hte fa
     (runs.event pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa)
