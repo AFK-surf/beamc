@@ -68,7 +68,7 @@ structure StepOpen {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (row 
     R.Trav g c k0 (i + 1) (kr, 0) →
     TgtBack P mabi row ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) q, ct⟩ (R.T.st kr) →
     ∀ ts vs, ResTys P ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) q, ct⟩ ts →
-    RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
+    ts = [.Term] → RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
     TgtRuns (P.X g) eC (Callee.homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g)
       (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr)
   out : P.kind g p i = .rtcall → ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl →

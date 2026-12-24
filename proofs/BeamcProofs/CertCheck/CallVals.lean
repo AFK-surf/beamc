@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.TailVals
 import BeamcProofs.CertCheck.BarVal
 import BeamcProofs.CertCheck.BarrierStop
+import BeamcProofs.CertCheck.SrcBarRow
 import BeamcProofs.RouteB.Checker.RetSiteOf
 
 /-!
@@ -447,6 +448,10 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1 ∧
       sigs.params func = some ps ∧ sigs.rets func = some rs ∧ List.Forall₂ (TyIs X.f) ds.val rs ∧
       ds.val.length ≤ 1 ∧
+      -- a paired result of the barrier is the row's destination (SRC-ROW-AT-DST)
+      (∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 ∧ ar2.nodes.val <+: arS0.nodes.val ∧
+        ∀ bar, psS0.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
+          arS0.nodes.val[r.val]? = some (.Val u) → u ∈ ds.val) ∧
       ∀ vs, (us.val.map (operand X.entry)).mapM (FullSsa.Operand.read σ1.frame.regs) = some vs →
         vs.length = ps.length ∧ vs.length ≤ cl.pB.ri.args.val.length + 16 ∧
         ∀ j (h1 : j < ps.length) (h3 : j < vs.length),
@@ -520,10 +525,15 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   | false =>
   simp only at hq fF hbz logZ p3 at1 frz hn
   obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, nov1, -, hedge, s3, a2, hsym, nov2, hkind, key, psp, a3,
-    rr, hkey, hpb, nov3, -, hbind⟩ :=
+    rr, hkey, hpb, nov3, hlen, hbind⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
   rw [hbu, hsb] at hbk
   cases hbk
+  have hres1 : rr = res := by
+    obtain ⟨bar, hb1, e, -⟩ := BeamcProofs.CertCheck.CutWalk.pair_barrier_shape hpb
+    rw [hbz] at hb1
+    cases hb1
+    exact e
   obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
   rw [hbz] at hb1
   cases hb1
@@ -556,7 +566,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     ((p1.trans p2).trans p3).trans (ext_prefix (p02.trans pc2))
   have preS : arS.nodes.val <+: a.nodes.val :=
     ext_prefix ((frz.trans ((Fa.trans Fb).trans Fc)).2 nova bd)
-  obtain ⟨-, hd1, -, -⟩ := BeamcProofs.SsaSym.Ext.bar_row_dests hsym nov2 bd2 hkind hkey
+  obtain ⟨hd0, hd1, -, -⟩ := BeamcProofs.SsaSym.Ext.bar_row_dests hsym nov2 bd2 hkind hkey
   have env2 := envDenote_prefix at1.env p02
   have dom : ∀ u ∈ us.val, DefDominates X.f u (b', k.val) :=
     BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach hsb hins huses
@@ -567,9 +577,31 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
       (∃ ps, sigs.params f = some ps ∧ List.Forall₂ (TyIs X.f) us.val ps) ∧
         ∃ rs, sigs.rets f = some rs ∧ List.Forall₂ (TyIs X.f) ds.val rs :=
     (wf.2 b' sb hsb).1 _ (List.mem_of_getElem? hins)
+  have own : ∀ r ∈ res.val, ∀ u, arS0.nodes.val[r.val]? = some (.Val u) → u ∈ ds.val := by
+    intro r hr u hu
+    cases hbind with
+    | send h => cases h
+    | results _ _ _ dst1 =>
+      have hd0 : s3.defs.val.map (·.1) = ds.val := hd0
+      have l : ds.val.length = rr.val.length := by rw [← hd0, List.length_map]; exact hlen
+      rw [← hres1] at hr
+      have pos := List.length_pos_of_mem hr
+      have hd1 : ds.val.length ≤ 1 := hd1
+      obtain ⟨d, ed⟩ := List.length_eq_one_iff.mp (show ds.val.length = 1 by omega)
+      obtain ⟨x, ex⟩ := List.length_eq_one_iff.mp (show rr.val.length = 1 by omega)
+      rw [ex] at hr
+      obtain rfl := List.mem_singleton.mp hr
+      have h := dst1 d r (hd0.trans ed) ex
+      rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? (p3.trans (ext_prefix (p02.trans pc2))) hu] at h
+      cases h
+      rw [ed]
+      exact List.mem_singleton_self _
   refine ⟨σ1, tr1, b', k.val, sb, ds, us, t, ps, rs, st1, er1, pk, at1.md,
     ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey⟩⟩, at1.pc, hsb, hins, hdc, hstepS, at1.safe,
-    hps, hrs, tyd, hd1, fun vs reads => ?_⟩
+    hps, hrs, tyd, hd1, ⟨arS0, psS0, wS0, hs, p2, fun bar hb r hr u hu => ?_⟩, fun vs reads => ?_⟩
+  · rw [hbar] at hb
+    cases hb
+    exact own r hr u hu
   -- the words
   obtain ⟨E, Ew, ρ0, ρ, φ, hP, cohE, old, vle, snd⟩ := bar_val coh1 fa preA fF
     BeamcProofs.CertCheck.BootShape.termLane side aliveLt envT hnames.2
