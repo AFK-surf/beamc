@@ -36,7 +36,8 @@ call (MAKEFUN-CALL-RUN).
 there is no such call (`rt_absurd`): the producer ends a segment at a `Raise`, so its step is no barrier
 (`raise_new_end`), and refuses `CallRt GrowStack` (`grow_refused`). For the same reason the guard asks nothing of a
 `CallRt` row (`rtPre_of`, GUARD-PRE's `RtPre`): `Yield` and `Raise` have no condition, and a followed run is at no
-`CallRt GrowStack`. `BifCmp`'s operands (TERMCMP-OPERAND-WORDS) are owed when its row is admitted.
+`CallRt GrowStack`. `BifCmp`'s case is `CmpOperandsRun.rtPre_bifCmp` (TERMCMP-OPERAND-WORDS),
+to be applied here when its row is admitted.
 -/
 
 namespace BeamcProofs.RouteB.Checker.StepsOwed

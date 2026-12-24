@@ -18,7 +18,8 @@ the two builtin thunks, the direct call (`CallBifDirect`) and the packed resolve
 * the key in argument 1 is the constant the producer read (`arg1_at`), whose builtin the barrier names.
 
 A `CallFunc` on any other native thunk is refused by the producer. The rows with no condition are closed by the table.
-Left: `RtPre`, the rows of the `CallRt` symbols that do ask something (`BifCmp`'s operands: TERMCMP-OPERAND-WORDS);
+Left: `RtPre`, the rows of the `CallRt` symbols that do ask something (`BifCmp`'s operands: proved,
+`CmpOperandsRun.rtPre_bifCmp`);
 `BifKeys`, of the program: the thunk ids, and that the machine's key table reads the producer's key (BIF-KEY, V5).
 -/
 
@@ -624,8 +625,8 @@ structure BifKeys (P : WProg World) : Prop where
       mach_verify.segprod.direct_bif_fun (P.W g).atoms (UScalar.cast .U32 k) = ok (.Ok (m, f, n)) →
       P.prog.bifOfKey k.val = some (m.val, f.val, n.val)
 
-/-- **GUARD-PRE at the runtime symbols whose row asks something of the calling state** (named premise): `BifCmp`
-(TERMCMP-OPERAND-WORDS), and the symbols not admitted yet. -/
+/-- **GUARD-PRE at the runtime symbols whose row asks something of the calling state** (named premise): `BifCmp`,
+whose case `CmpOperandsRun.rtPre_bifCmp` proves (TERMCMP-OPERAND-WORDS), and the symbols not admitted yet. -/
 def RtPre (P : WProg World) (σ0 : State World) (s0 : MachEv.State World) : Prop :=
   ∀ (τ : Traj (edgeW P abiReal) s0) n, InLen τ.len n → (τ.st n).outcome = .running → SoFar σ0 τ → FollowedTo σ0 τ n →
     ∀ sym, sym ≠ .Yield → sym ≠ .GcAlloc → sym ≠ .Raise → sym ≠ .RecvPeek → sym ≠ .RecvWait →
