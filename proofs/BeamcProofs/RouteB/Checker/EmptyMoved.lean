@@ -93,7 +93,7 @@ theorem LeadCall.float {c : Call mf sigs atoms} (h : LeadCall c) {o : mach_verif
     simp only [Prod.mk.injEq] at e'
     obtain ⟨er, ep, -, -, -, -, ev, -⟩ := e'
     rw [er, ep, ev] at h1
-    obtain ⟨q, hq, ⟨st, hs, hk, hn⟩, sg, hsg, _, _, _, hkg⟩ := BeamcProofs.RouteB.E2.jcc_stub_float_gc hst h1
+    obtain ⟨q, hq, ⟨st, hs, hk, hn⟩, sg, hsg, _, _, _, _, hkg⟩ := BeamcProofs.RouteB.E2.jcc_stub_float_gc hst h1
     rw [hq] at hs
     refine ⟨st, hs, hk, .inl ?_, fun _ => ⟨sg, by rw [hn]; exact hsg, by rw [hkg]; simp⟩⟩
     have h1 := (List.getElem?_eq_some_iff.mp hs).1
