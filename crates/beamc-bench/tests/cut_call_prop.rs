@@ -18,6 +18,8 @@ const T: Target = Target::LinuxX86_64;
 const PROP: &[u8] = include_bytes!("fixtures/call_prop.beam");
 const TRY: &[u8] = include_bytes!("fixtures/call_try.beam");
 const EXC: &[u8] = include_bytes!("fixtures/call_exc.beam");
+/// `fixtures/cut_keys.erl`, compiled.
+const KEYS: &[u8] = include_bytes!("fixtures/cut_keys.beam");
 
 fn select(beam: &[u8]) -> Selected {
     selected_program(&[beam], T, |b, c| beamc_oracle::analyze_program_for(b, c, T)).unwrap()
@@ -136,4 +138,14 @@ fn a_bif_call_with_a_handler_is_certified() {
     unchecked(&mut s, f, |o| matches!(o, MachOp::CallFunc { func, .. } if *func as usize >= n));
     let vals = vec![ValFact::Any; s.low.functions[f].ssa.val_types.len()];
     assert!(beamc_oracle::cut_cert::cert_for(&s.low, f, &s.mach.functions[f], &sigs(&s), &vals).is_err());
+}
+
+/// A path with seven decisions, each on another literal of the target path: too many combinations to
+/// try, so the certificate is found only by settling the decisions one after the other.
+#[test]
+fn a_path_with_many_decisions_is_certified() {
+    let s = select(KEYS);
+    let c = certs(&s);
+    assert_eq!(c[id(&s, "k")].paths.iter().map(|p| p.decisions.len()).max(), Some(7));
+    assert_eq!(verdict(&s), (c.len(), VALID));
 }
