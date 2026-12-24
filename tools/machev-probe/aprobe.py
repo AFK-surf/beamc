@@ -1,6 +1,6 @@
 """gdb -q -batch -x aprobe.py --args <exe built with --keep-symbols>   (env APROBE_OUT, APROBE_LAYOUT, APROBE_SM)
-The runtime thunks compiled code calls, on AArch64: one JSON line per call with what C1 to C5, C18, C33, C34 and
-C35 read (acheck.py), at the thunk's first instruction and where the call returns. probe.py is x86-64's; the frames
+The runtime thunks compiled code calls, on AArch64: one JSON line per call with what C1 to C5, C8, C10, C18, C21, C22
+and C33 to C35 read (acheck.py), at the thunk's first instruction and where the call returns. probe.py is x86-64's; the frames
 of the stack (frames.py) and the terms' values (termfp.py) are read by one code on both.
 
 At a thunk's first instruction nothing has moved yet: SP is the process's, x28 its ProcessCtx, x30 where the
@@ -23,13 +23,14 @@ ROW = {**ROWS["rows"], **ROWS["others"]}
 COLLECTING = {c for c, row in ROW.items() if row["collects"]}
 CSRS, CTXOFF = ROWS["arch"]["csrs"], ROWS["abi"]["ctxOff"]
 REGS = ["x%d" % i for i in range(31)]
+X_EXTRA, X_EXTRA_BYTES = CTXOFF["x15"] + 8, 8 * 240  # abi.rs CTX_OFF_X_EXTRA, CTX_X_EXTRA_COUNT
 NON_VALUE, MASK = int(ROWS["consts"]["theNonValue"], 0), (1 << 64) - 1
 LIMIT = int(os.environ.get("APROBE_LIMIT", "200000"))
 NODES, MESSAGES = 20000, 1 << 20
 RECV = {"rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"}
 GOES_ON = {"thunk.applyMfaPacked", "rt.ApplyFun"}
 inf = None
-pending, waiting, returns, symbols = {}, collections.Counter(), {}, {}
+pending, waiting, returns, restores, symbols = {}, collections.Counter(), {}, {}, {}
 n, ended, errors, collections_of = [0], collections.Counter(), [], collections.Counter()
 
 
@@ -81,6 +82,9 @@ def snap(callee, ctx, sp, names):
          "pe": pe.hex() if pe else None, "switches": rd64(ctx + LAYOUT["context_switches"])}
     if callee in ROW:
         s["ctx"] = rd(ctx, max(CTXOFF.values()) + 8).hex()
+        extra = rd64(ctx + X_EXTRA)
+        buf = rd(extra, X_EXTRA_BYTES) if extra else None
+        s["xextra"] = {"x_extra": extra, "stack_lo": s["stk"][0], "buf": buf and hashlib.sha1(buf).hexdigest()}
     if callee in RECV:
         s["mq"] = mqstate.mq_state(ctx, LAYOUT, rd, rd64, NON_VALUE, MESSAGES, fp)
     return s
@@ -93,11 +97,18 @@ def exc_terms(s, word):
     return {f: {"word": w, "fp": termfp.fingerprint(w, word)} for f, w in words.items()}
 
 
+def terms_of(s):
+    """(a word of memory, what roots_enter and roots_leave read by) while the process is stopped here."""
+    word, seen = termfp.term_reader(), {}
+    return word, (lambda k: s["x"]["x%d" % CSRS[k]], word, lambda w: termfp.fingerprint(w, word, seen))
+
+
 def before(e, s, sp):
-    """What the clauses on a collection read before the call: C5's terms, C18's stack, C3's roots."""
-    ctx, word = e["ctx"], termfp.term_reader()
+    """What the clauses on a collection read before the call: C5's terms, C18's stack, C3's roots, C21's and C10's."""
+    ctx, (word, by) = e["ctx"], terms_of(s)
     walk = frames.walk_frame_chain(e["ra"], lambda off: word(sp + off), frames.PUSH, max(frames.FRAME_CAP + 1, frames.C18_DEPTH))
     s.update(c5=exc_terms(s, word), c5_heap=frames.heap_bounds(ctx), c18=frames.c18_enter(e["id"], sp, ctx, walk))
+    s.update(frames.roots_enter(walk, sp, *by))
     if walk["frames"] is not None:
         model = {k for r, _, _ in walk["frames"] for (kind, _, k) in r[2] if kind == 0}
         e["roots"] = {"model": sorted(model), "real": sorted({k for k, _ in frames._csr_reg_roots_from_frames(walk["frames"])}),
@@ -106,8 +117,19 @@ def before(e, s, sp):
 
 
 def after(e, s, sp):
-    s.update(c5=exc_terms(s, termfp.term_reader()), c5_heap=frames.heap_bounds(e["ctx"]), c18=frames.c18_leave(e["id"], sp),
+    pre, (word, by) = e["pre"], terms_of(s)
+    s.update(c5=exc_terms(s, word), c5_heap=frames.heap_bounds(e["ctx"]), c18=frames.c18_leave(e["id"], sp),
              c5_collected=collections_of[e["ctx"]] > e["collections"])
+    if sp != pre["sp"]:
+        return  # C1's to judge: the roots are not at these places from here
+    s.update(frames.roots_leave(pre, sp, *by))
+    for c, now in zip(pre.get("c10") or [], s.get("c10") or []):
+        ra = frames.arm_restore(e["id"], sp, c, e["ctx"], now["word"])
+        if ra is not None:
+            if ra not in restores:
+                restores[ra] = Restore("*%d" % ra, internal=True)
+                restores[ra].pc = ra
+            restores[ra].enabled = True
 
 
 def close(ctx, post, why):
@@ -142,9 +164,19 @@ class Return(Stop):
         if e["id_word"] != rd64(e["ctx"] + LAYOUT["id"]):
             return close(e["ctx"], None, "another process")
         s = snap(e["callee"], e["ctx"], sp, ("x0", "x28"))
+        s["entered"] = where(s["x"]["x0"]) if e["callee"] == "thunk.applyMfaPacked" else None
         if "collections" in e:
             after(e, s, sp)
         close(e["ctx"], s, "returned")
+
+
+class Restore(Stop):
+    """Where a younger frame that saved a caller's root returns to: its FrameExit has reloaded the register."""
+    def at(self, ctx, sp, _):
+        fr = gdb.selected_frame()
+        for r in frames.restored(self.pc, sp, ctx, lambda k: int(fr.read_register("x%d" % CSRS[k])) & MASK, termfp.fingerprint):
+            OUT.write(json.dumps({"c10restore": r}) + "\n")
+        self.enabled = any(k[0] == self.pc for k in frames.restores)
 
 
 class Collection(gdb.Breakpoint):
@@ -167,6 +199,7 @@ class Entry(Stop):
         if n[0] >= LIMIT:
             raise RuntimeError("more than %d calls" % LIMIT)
         n[0] += 1
+        frames.purge_restores(sp, ctx)
         s = snap(self.callee, ctx, sp, ("x1", "x2", "x28"))
         e = pending[ctx] = {"id": n[0], "callee": self.callee, "ra": ra, "site": where(ra), "ctx": ctx,
                             "id_word": rd64(ctx + LAYOUT["id"]), "pre": s}
@@ -213,5 +246,6 @@ try:
     code = int(gdb.parse_and_eval("$_exitcode"))
 except (gdb.error, ValueError):
     code = None
+OUT.write(json.dumps({"c10abandoned": frames.abandoned[0] + len(frames.restores)}) + "\n")
 OUT.write(json.dumps({"end": n[0], "ended": ended, "collections": sum(collections_of.values()), "exit": code, "errors": len(errors), "first": errors[:3]}) + "\n")
 OUT.close()

@@ -3,7 +3,7 @@
 # running process (linkimage.py), every input section the link took from libbeamrt.a against the archive, and the
 # process against the file (linkrest.py), and the literal areas beamrt restored against the decoded ones
 # (linkdata.py); and the state at every entry into compiled code (xprobe.py, xcheck.py), on the three programs
-# xrun.sh has: OTP's boot, xuser.erl, xspawn.py; and C1 to C5, C18, C33, C34 and C35 at the runtime thunks compiled
+# xrun.sh has: OTP's boot, xuser.erl, xspawn.py; and C1 to C5, C8, C10, C18, C21, C22 and C33 to C35 at the runtime thunks compiled
 # code calls (aprobe.py, acheck.py), on run.sh's sfrows.erl and sfrecv.erl. The rest of the probe is x86-64's.
 # usage: tools/machev-probe/linkrest-a64.sh   (from the repository root, on Linux AArch64; needs ld.lld, gdb, erl)
 # exit: 0 the same; 3 a difference; 2 not compared.
@@ -76,19 +76,22 @@ thunks() { # program, acheck.py's option for it
   timeout 120 "$out/$m.exe" > "$out/$m.out" 2>&1 || { tail -c 600 "$out/$m.out"; return 2; }
   python3 "$here/sm-extract.py" "$out/$m.exe" "$out/$m-sm.bin" > /dev/null && "$target/release/sm-dump" "$out/$m-sm.bin" > "$out/$m-sm.json" || return 2
   if [ "$m" = sfrows ]; then
-    # C18's negative control: one root slot of each call is not allowed, so a collection's write there must be red
-    MACHEV_PROBE_C18_DROP_ROOT=1 aprobe sfrows sfrows-drop & local dp=$!
+    # the negative control: one root slot of each call is not allowed, so a collection's write there must be red (C18); and
+    # of each kind of root the first one moved is recorded as the word it was, as if not updated (C21, C10)
+    MACHEV_PROBE_C18_DROP_ROOT=1 MACHEV_PROBE_STALE_ROOT=1 aprobe sfrows sfrows-drop & local dp=$!
   fi
   aprobe "$m" "$m" || return 2
   if [ "$m" = sfrows ]; then
     wait "$dp" || return 2
     python3 "$here/acheck.py" "$out/sfrows-drop.jsonl" --atoms "$out/$m-atoms.bin" > "$out/sfrows-drop-acheck.txt" 2>&1
-    [ $? -eq 3 ] && [ "$(sed -n 's/^FAIL \(C[0-9]*\).*/\1/p' "$out/sfrows-drop-acheck.txt" | sort -u)" = C18 ] || {
-      echo "C18's negative control: a root's slot left out must turn C18 red, and nothing else"
+    [ $? -eq 3 ] && [ "$(sed -n 's/^FAIL \(C[0-9]*\).*/\1/p' "$out/sfrows-drop-acheck.txt" | sort -u | tr '\n' ' ')" = "C10 C18 C21 " ] || {
+      echo "the negative control: a root's slot left out must turn C18 red, a root not updated C21 and C10, and nothing else"
       cut -c1-1200 "$out/sfrows-drop-acheck.txt"; return 2; }
-    grep "^FAIL" "$out/sfrows-drop-acheck.txt" | sed 's/^FAIL/C18 negative control, red as it must be:/' | cut -c1-400
+    grep "^FAIL" "$out/sfrows-drop-acheck.txt" | sed 's/^FAIL/negative control, red as it must be:/' | cut -c1-400
+    rm "$out/sfrows-drop.jsonl"  # every root of a deep stack, too large an artifact
   fi
-  python3 "$here/acheck.py" "$out/$m.jsonl" --atoms "$out/$m-atoms.bin" "$@" > "$out/$m-acheck.txt" 2>&1
+  python3 "$here/acheck.py" "$out/$m.jsonl" --atoms "$out/$m-atoms.bin" "$@" > "$out/$m-acheck.txt" 2>&1 || return $?
+  [ "$m" != sfrows ] || rm "$out/sfrows.jsonl"  # kept for the artifact when it is not green
 }
 thunks sfrows --rows & tp1=$!
 thunks sfrecv --recv-rows & tp2=$!

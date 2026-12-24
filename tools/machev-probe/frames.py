@@ -9,6 +9,8 @@ the caller's SP is the word after it on both. The save slot of the i-th of n sav
 return address on both (`Arch.csrSaveSlotOffset`, MachEv.lean; `csr_save_slot_offset`, gc.rs)."""
 import os
 
+from termfp import bulk_word_reader
+
 rd = rd64 = LAYOUT = None
 PUSH = 8
 HEAP_TOP = None  # rows.json `ctxOff.heapTop`
@@ -227,3 +229,87 @@ def heap_bounds(ctx):
         return ((yptr, htop), old)
     except Exception:
         return None
+
+
+# C21, C10 (R-GC-1, R-GC-CSR): the roots of the frames at a collecting call, as words and as terms, at both ends.
+# Negative control (MACHEV_PROBE_STALE_ROOT=1): the first root of each kind that a collection moved is recorded at the
+# return as if the collector had not written it, so C21 and C10 must be red (the clauses can fail on a real run).
+STALE = os.environ.get("MACHEV_PROBE_STALE_ROOT") == "1"
+
+
+def roots_enter(walk, sp0, csr, fallback, term):
+    """`csr(k)`: the word of the k-th callee-saved register; `fallback(addr)`: a word of memory; `term(w)`: the term as
+    a hash. {} without a stack map. c21: tagged terms in stack slots of the first FRAME_CAP frames (raw heap pointers
+    and match bases only counted: c21_other); c21r: in a register; c10: a caller's, in a younger frame's save slot."""
+    frames = walk["frames"]
+    if frames is None:
+        return {}
+    upto = frames[:FRAME_CAP]
+    slots = [(d, sp + sl) for d, (r, sp, _mask) in enumerate(upto) for (lk, rk, sl) in r[2] if lk == 1 and rk == 0]
+    regs = _csr_reg_roots_from_frames(upto)
+    other = sum(1 for r, _sp, _mask in upto for (lk, rk, _sl) in r[2] if lk == 1 and rk > 0) + sum(1 for _k, rk in regs if rk != 0)
+    saved = _csr_caller_roots_from_frames(frames[:64])
+    word = bulk_word_reader([sp0 + off for _d, off in slots] + [sp0 + s[1] for s in saved], fallback)
+    entry = lambda w, **more: {**more, "word": w, "fp": term(w)}
+    out = {}
+    if slots or other or walk["c21_truncated"]:
+        out.update(c21=[entry(word(sp0 + off), depth=d, off=off) for d, off in slots], c21_other=other, c21_truncated=walk["c21_truncated"])
+    if any(rk == 0 for _k, rk in regs):
+        out["c21r"] = [entry(csr(k), csr=k) for k, rk in regs if rk == 0]
+    if saved:
+        out["c10"] = [entry(word(sp0 + off), csr=k, off=off, depth=j, raoff=ra_off) for k, off, j, ra_off in saved]
+    return out
+
+
+def roots_leave(pre, sp0, csr, fallback, term):
+    """The same places at the return. `pre`: what `roots_enter` gave, `sp0` the SP it was given."""
+    slots, saved = pre.get("c21") or [], pre.get("c10") or []
+    word = bulk_word_reader([sp0 + c["off"] for c in slots + saved], fallback)
+    entry = lambda w: {"word": w, "fp": term(w)}
+    out = {}
+    if slots or pre.get("c21r"):
+        out["c21"] = [entry(word(sp0 + c["off"])) for c in slots]
+    if pre.get("c21r"):
+        out["c21r"] = [entry(csr(c["csr"])) for c in pre["c21r"]]
+    if saved:
+        out["c10"] = [entry(word(sp0 + c["off"])) for c in saved]
+    if STALE:
+        for kind, after in out.items():
+            moved = next((i for i, (p, q) in enumerate(zip(pre[kind], after)) if p["word"] != q["word"]), None) if pre.get(kind) else None
+            if moved is not None:
+                after[moved] = {"word": pre[kind][moved]["word"], "fp": pre[kind][moved]["fp"]}
+    return out
+
+
+# C10, the restore: once the younger frame that saved the caller's CSR returns (its FrameExit reloaded the register
+# from the save slot), the register holds the slot's current word, which stands for the same term as before the
+# collection. Armed by the frame's return address, the SP the return lands on, the register and the ctx.
+restores = {}
+abandoned = [0]
+
+
+def purge_restores(sp0, ctx):
+    """Drop armed restores whose frame is already gone (an exception unwound it, or it left by another path): their
+    landing SP is below the SP of a call made now."""
+    for key in [k for k in restores if k[1] < sp0 + PUSH and k[3] == ctx]:
+        restores.pop(key)
+        abandoned[0] += 1
+
+
+def arm_restore(eid, sp0, c, ctx, post_word):
+    """The return address to stop at; None when it is not readable or armed already."""
+    ra_addr = sp0 + c["raoff"]
+    ra = rd64(ra_addr)
+    key = (ra, (ra_addr + 8) & ((1 << 64) - 1), c["csr"], ctx)
+    if ra is None or key in restores:
+        return None
+    restores[key] = (c["csr"], sp0 + c["off"], c["fp"], eid, c["word"], post_word)
+    return ra
+
+
+def restored(addr, sp, ctx, csr, term):
+    """The records of the restores that end here."""
+    for key in [k for k in restores if k[0] == addr and k[1] == sp and k[3] == ctx]:
+        k, slot, fp, eid, w_pre, w_post = restores.pop(key)
+        yield {"event": eid, "csr": k, "reg": csr(k), "slot": rd64(slot), "fp_before": fp, "fp_reg": term(csr(k)),
+               "word_pre": w_pre, "word_post": w_post}

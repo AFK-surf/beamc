@@ -478,7 +478,7 @@ def yield_reason(ctx):
 COLLECTING = {k for k, v in _ROWS["rows"].items() if v["collects"]} | {"rt.GcAlloc", "rt.RecvWait"}
 
 import termfp  # noqa: E402
-from termfp import bulk_word_reader, fingerprint, term_reader  # noqa: E402
+from termfp import fingerprint, term_reader  # noqa: E402
 termfp.rd, termfp.rd64, termfp.DEC_LIMIT = rd, rd64, DEC_LIMIT
 
 # The StackMap (sm.json from sm-dump, PROBE_SM) and the frames read by it: frames.py, set up once the program is loaded
@@ -486,12 +486,8 @@ FRAMES.SM = {r[0]: r for r in json.load(open(os.environ["PROBE_SM"]))["rows"]} i
 FRAMES.rd, FRAMES.rd64, FRAMES.PUSH, FRAMES.HEAP_TOP = rd, rd64, _ROWS["arch"]["raPush"], CTXOFF["heapTop"]
 CODE_START = None
 
-# C10, the restore: once the younger frame that saved the caller's CSR returns (its FrameExit
-# reloaded the register from the save slot), the register holds the slot's current word, which
-# stands for the same term as before the collection. One-shot breakpoints at that frame's return
-# address, matched by the SP the return lands on.
+# C10, the restore: frames.py says what is armed; one-shot breakpoints at the frames' return addresses
 CSR_REGS = [REGS_BY_NO[r] for r in _ROWS["arch"]["csrs"]]
-restores = {}
 restore_bps = {}
 
 class Restore(gdb.Breakpoint):
@@ -503,37 +499,11 @@ class Restore(gdb.Breakpoint):
             fr = gdb.selected_frame()
             rsp = int(fr.read_register("rsp")) & MASK
             ctx = int(fr.read_register("r15")) & MASK
-            for key in [k for k in restores if k[0] == self.addr and k[1] == rsp and k[3] == ctx]:
-                csr, slot, fp, eid, w_pre, w_post = restores.pop(key)
-                reg = int(fr.read_register(CSR_REGS[csr])) & MASK
-                OUT.write(json.dumps({"c10restore": {"event": eid, "csr": csr, "reg": reg,
-                    "slot": rd64(slot), "fp_before": fp, "fp_reg": fingerprint(reg),
-                    "word_pre": w_pre, "word_post": w_post}}) + "\n")
+            for r in FRAMES.restored(self.addr, rsp, ctx, lambda k: int(fr.read_register(CSR_REGS[k])) & MASK, fingerprint):
+                OUT.write(json.dumps({"c10restore": r}) + "\n")
         except Exception:
             ERR.write('restore %x\n' % self.addr + traceback.format_exc()); ERR.flush()
         return False
-
-def purge_restores(rsp, ctx):
-    """Drop armed restores whose frame is already gone (an exception unwound it, or it left by
-    another path): their landing SP is at or below the SP of a call made now."""
-    for key in [k for k in restores if k[1] <= rsp and k[3] == ctx]:
-        restores.pop(key)
-        abandoned[0] += 1
-
-abandoned = [0]
-
-def arm_restore(eid, sp0, c, ctx, post_word):
-    ra_addr = sp0 + c["raoff"]
-    ra = rd64(ra_addr)
-    if ra is None:
-        return
-    key = (ra, (ra_addr + 8) & MASK, c["csr"], ctx)
-    if key in restores:
-        return
-    restores[key] = (c["csr"], sp0 + c["off"], c["fp"], eid, c["word"], post_word)
-    if ra not in restore_bps:
-        restore_bps[ra] = Restore(ra)
-
 
 # C10 stale roots: the collector must update a root it moved. Which region a collection evacuated
 # is read from the process (`from_ctx`: the ctx pointer is the `Process`), its young block
@@ -1060,35 +1030,15 @@ class Ret(gdb.Breakpoint):
                     s["c5"] = c5
                     s["c5_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get("c5_gc", 0)
                     s["c5_heap"] = heap_bounds(s["regs"]["r15"])
-                if pre.get("c21r"):
-                    s["c21r"] = [{"word": s["regs"][CSR_REGS[c["csr"]]], "fp": fingerprint(s["regs"][CSR_REGS[c["csr"]]], fp_word, fp_cache)} for c in pre["c21r"]]
-                pre_c21 = pre.get("c21") or []
-                pre_c10 = pre.get("c10") or []
-                slot_word = None
-                sp_pre = s["regs"]["rsp"] - 8
-                if pre_c21 or pre_c10:
-                    slot_addrs = [sp_pre + c["off"] for c in pre_c21] + [sp_pre + c["off"] for c in pre_c10]
-                    slot_word = bulk_word_reader(slot_addrs, fp_word)
-                if pre.get("c21") or pre.get("c21r"):
-                    s["c21_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get("c21_gc", 0)
-                    s["c21_heap"] = heap_bounds(s["regs"]["r15"])
-                    # the same slots after the call (SP is 8 higher after the return)
-                    c21_out = []
-                    for c in pre_c21:
-                        w = slot_word(sp_pre + c["off"])
-                        c21_out.append({"word": w, "fp": fingerprint(w, fp_word, fp_cache)})
-                    s["c21"] = c21_out
-                if pre.get("c10"):
-                    s["c10_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get("c10_gc", 0)
-                    s["c10_heap"] = heap_bounds(s["regs"]["r15"])
-                    # the same slots after the collection (SP is 8 higher after the return)
-                    c10_out = []
-                    for c in pre_c10:
-                        w = slot_word(sp_pre + c["off"])
-                        c10_out.append({"word": w, "fp": fingerprint(w, fp_word, fp_cache)})
-                    s["c10"] = c10_out
-                    for c, cq in zip(pre_c10, s["c10"]):
-                        arm_restore(eid, sp_pre, c, s["regs"]["r15"], cq["word"])
+                sp_pre = s["regs"]["rsp"] - 8  # SP is 8 higher after the return
+                s.update(FRAMES.roots_leave(pre, sp_pre, lambda k: s["regs"][CSR_REGS[k]], fp_word, lambda w: fingerprint(w, fp_word, fp_cache)))
+                for c21 in [k for k in ("c21", "c10") if k in s]:
+                    s[c21 + "_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get(c21 + "_gc", 0)
+                    s[c21 + "_heap"] = heap_bounds(s["regs"]["r15"])
+                for c, cq in zip(pre.get("c10") or [], s.get("c10") or []):
+                    ra = FRAMES.arm_restore(eid, sp_pre, c, s["regs"]["r15"], cq["word"])
+                    if ra is not None and ra not in restore_bps:
+                        restore_bps[ra] = Restore(ra)
                 if sym in SPEC_ROWS:
                     rax = s["regs"]["rax"]
                     if rax == 0x13 and s["ctx"]:
@@ -1243,7 +1193,7 @@ class Entry(gdb.Breakpoint):
             ra = struct.unpack("<Q", raw)[0]
             r15 = int(fr.read_register("r15")) & MASK
             if any(p[2] == r15 and p[3] == rsp + 8 for p in pending.get(ra, [])):
-                purge_restores(rsp, r15)
+                FRAMES.purge_restores(rsp, r15)
                 return False
         s = snap(fr)
         rsp = s["regs"]["rsp"]
@@ -1338,7 +1288,7 @@ class Entry(gdb.Breakpoint):
         if self.callee == "rt.Raise":
             # beamrt_raise_thunk(ctx, class, reason): the reason, for C32
             s["reason"] = decode(s["regs"]["rdx"], (eid, "reason"))
-        purge_restores(rsp, s["regs"]["r15"])
+        FRAMES.purge_restores(rsp, s["regs"]["r15"])
         s["xextra"] = xextra_state(s["regs"]["r15"])
         walk = None
         if self.callee in COLLECTING:
@@ -1354,52 +1304,11 @@ class Entry(gdb.Breakpoint):
                 s["c5_gc"] = gc_hits.get(s["regs"]["r15"], 0)
             sp0 = rsp
             walk = FRAMES.walk_frame_chain(ra, lambda o: fp_word(sp0 + o), 8, max(FRAMES.FRAME_CAP + 1, FRAMES.C18_DEPTH))
-            frames = walk["frames"]
-            c21_specs = []
-            c21_other = 0
-            c21_truncated = walk["c21_truncated"]
-            regs_kr = []
-            roots = []
-            if frames is not None:
-                c21_frames = frames[:FRAMES.FRAME_CAP]
-                for d, (r, sp_f, _mask) in enumerate(c21_frames):
-                    for (lk, rk, sl) in r[2]:
-                        if lk == 1:
-                            if rk == 0:
-                                c21_specs.append((d, sp_f + sl))
-                            elif rk > 0:
-                                c21_other += 1
-                regs_kr = FRAMES._csr_reg_roots_from_frames(c21_frames)
-                roots = FRAMES._csr_caller_roots_from_frames(frames[:64])
-            slot_addrs = [sp0 + off for (_d, off) in c21_specs] + [sp0 + off for (_k, off, _j, _ro) in roots]
-            slot_word = bulk_word_reader(slot_addrs, fp_word) if slot_addrs else fp_word
-            if c21_specs or c21_other or c21_truncated:
+            s.update(FRAMES.roots_enter(walk, sp0, lambda k: s["regs"][CSR_REGS[k]], fp_word, lambda w: fingerprint(w, fp_word, fp_cache)))
+            for c21 in [k for k, has in (("c21", "c21" in s or "c21r" in s), ("c10", "c10" in s)) if has]:
                 # tagged-term slots are compared as terms; raw heap pointers and match bases counted
-                s["c21_heap"] = heap_bounds(s["regs"]["r15"])
-                s["c21_gc"] = gc_hits.get(s["regs"]["r15"], 0)
-                c21_out = []
-                for (d, off) in c21_specs:
-                    w = slot_word(sp0 + off)
-                    c21_out.append({"depth": d, "off": off, "word": w, "fp": fingerprint(w, fp_word, fp_cache)})
-                s["c21"] = c21_out
-                s["c21_other"] = c21_other
-                s["c21_truncated"] = c21_truncated
-            regs_k = [k for (k, rk) in regs_kr if rk == 0]
-            if any(rk != 0 for (_, rk) in regs_kr):
-                s["c21_other"] = s.get("c21_other", 0) + sum(1 for (_, rk) in regs_kr if rk != 0)
-            if regs_k:
-                s.setdefault("c21_heap", heap_bounds(s["regs"]["r15"]))
-                s.setdefault("c21_gc", gc_hits.get(s["regs"]["r15"], 0))
-                s["c21r"] = [{"csr": k, "word": s["regs"][CSR_REGS[k]], "fp": fingerprint(s["regs"][CSR_REGS[k]], fp_word, fp_cache)} for k in regs_k]
-            if roots:
-                s["c10_heap"] = heap_bounds(s["regs"]["r15"])
-                s["c10_gc"] = gc_hits.get(s["regs"]["r15"], 0)
-                c10_out = []
-                for (k, off, j, ra_off) in roots:
-                    w = slot_word(sp0 + off)
-                    c10_out.append({"csr": k, "off": off, "depth": j, "word": w, "raoff": ra_off,
-                                    "fp": fingerprint(w, fp_word, fp_cache)})
-                s["c10"] = c10_out
+                s[c21 + "_heap"] = heap_bounds(s["regs"]["r15"])
+                s[c21 + "_gc"] = gc_hits.get(s["regs"]["r15"], 0)
         if any(p[2] == s["regs"]["r15"] and p[3] == rsp + 8 for p in pending.get(ra, [])):
             counter[0] -= 1
             return False  # same call reached a second entry symbol (thunk -> helper tail jump)
@@ -1618,7 +1527,7 @@ while True:
 # return breakpoints hit with nothing to pair (the prologue continuation of a grow call)
 OUT.write(json.dumps({"meta_ret_misses": {where(a): n for a, n in ret_misses.most_common(8)}}) + "\n")
 # unmatched entries (no return seen: exit, restart, or process never resumed)
-OUT.write(json.dumps({"c10abandoned": abandoned[0] + len(restores)}) + "\n")
+OUT.write(json.dumps({"c10abandoned": FRAMES.abandoned[0] + len(FRAMES.restores)}) + "\n")
 for ra, lst in pending.items():
     for (eid, sym, r15, rsp, pre) in lst:
         OUT.write(json.dumps({"id": eid, "callee": sym, "ra": ra, "site": where(ra), "pre": pre, "post": None}) + "\n")

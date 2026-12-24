@@ -14,6 +14,7 @@ import random
 import re
 import struct
 import sys
+import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -626,7 +627,7 @@ class ProbeFastpathTest(unittest.TestCase):
             LIMIT=100,
             SPEC_ROWS=set(),
             pending={ra: [(7, "rt.Yield", r15, rsp + 8, {})]},
-            purge_restores=lambda s, c: purged.append((s, c)),
+            FRAMES=types.SimpleNamespace(purge_restores=lambda s, c: purged.append((s, c))),
             snap=lambda _fr: (_ for _ in ()).throw(AssertionError("snap() must not run on dedup hit")),
         )
         exec(_extract_class("Entry"), g)

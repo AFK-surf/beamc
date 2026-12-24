@@ -1,4 +1,4 @@
-"""The frame walk of frames.py and C18's comparison over it, on both architectures, on a stack laid out by the
+"""The frame walk of frames.py, C18's comparison over it and the roots C21 and C10 read by it, on both architectures, on a stack laid out by the
 formulas of `Arch.x86` and `Arch.a64` (MachEv.lean): the return address and the k-th of n saved CSRs of a frame of
 size F are at F and F - 8 * (n - k) from its SP on x86-64, at F - 8 and F - 8 * (n + 1 - k) on AArch64. Every word of
 the stack is changed in turn: only a root's may. No gdb: `python3 tools/machev-probe/test_frames.py` (run.sh and
@@ -31,15 +31,60 @@ def layout(arch):
         latest.update({c: sp + save(size, len(saved), k) for k, c in enumerate(saved)})
         words[sp + ra(size)] = CODE + 0x10 * (i + 2)  # the last one is no return address the map has
         sp += size + arch["raPush"]
-    return sm, words, roots, regs, sp
+    slots = {sum(f[0] + arch["raPush"] for f in FRAMES[:i]) + s for i, f in enumerate(FRAMES) for s in f[3]}
+    return sm, words, roots, roots - slots, regs, sp
+
+
+def roots_and_restores(arch, mem, sp0, walk, roots, saved, regs):
+    """C21's and C10's roots are the ones of the layout, each is read again at the return, and the register a frame
+    restores is recorded where that frame returns to, of that process, once."""
+    csrs = {k: 0xC000 + k for k in range(7)}
+    by = (csrs.get, mem.get, lambda w: "t%x" % w)
+    at = lambda e: sp0 + e["off"] - (sp0 + arch["raPush"])  # from the calling frame's SP
+    pre = frames.roots_enter(walk, sp0, *by)
+    assert {at(e) for e in pre["c21"]} == roots - saved and {(e["csr"], at(e)) for e in pre["c10"]} == {(0, o) for o in saved}, pre
+    assert {e["csr"] for e in pre["c21r"]} == regs and not pre["c21_other"] and not pre["c21_truncated"], pre
+    n = 0
+    for stale in (False, True):
+        frames.STALE = stale
+        for kind in ("c21", "c10", "c21r"):
+            for i, e in enumerate(pre[kind]):
+                place, key = (csrs, e["csr"]) if kind == "c21r" else (mem, sp0 + e["off"])
+                place[key] ^= 1 << 40
+                post = frames.roots_leave(pre, sp0, *by)
+                now = place[key]
+                place[key] ^= 1 << 40
+                same = [j for j, o in enumerate(pre[kind]) if o.get("off") == e.get("off")]
+                want = {j: now for j in same}
+                if stale:
+                    want.pop(same[0])
+                for k in ("c21", "c10", "c21r"):
+                    assert [p["word"] for p in post[k]] == [want.get(j, o["word"]) if k == kind else o["word"] for j, o in enumerate(pre[k])], (kind, i, post)
+                    assert all(p["fp"] == "t%x" % p["word"] for p in post[k])
+                n += 1
+    frames.STALE = False
+    # the first frame saved CSR 0; it returns into the second, whose SP is its own size (and what a call pushes) higher
+    e, lands = pre["c10"][0], sp0 + arch["raPush"] + FRAMES[0][0] + arch["raPush"]
+    ra = frames.arm_restore(7, sp0, e, CTX, 0xBEEF)
+    assert ra == CODE + 0x20 and frames.arm_restore(8, sp0, e, CTX, 0xBEEF) is None, ra
+    got = lambda *a: list(frames.restored(*a, csrs.get, by[2]))
+    assert not got(ra, lands + 16, CTX) and not got(ra, lands, CTX + 8) and not got(ra + 4, lands, CTX)
+    frames.purge_restores(sp0, CTX)  # another call of a frame below: the saving frame is still there
+    assert got(ra, lands, CTX) == [{"event": 7, "csr": 0, "reg": csrs[0], "slot": e["word"], "fp_before": e["fp"], "fp_reg": "t%x" % csrs[0],
+                                    "word_pre": e["word"], "word_post": 0xBEEF}] and not got(ra, lands, CTX)
+    frames.arm_restore(9, sp0, e, CTX, 0xBEEF)
+    was = frames.abandoned[0]
+    frames.purge_restores(lands + 64, CTX)  # a call from above it: it is gone
+    assert not frames.restores and frames.abandoned[0] == was + 1
+    return n
 
 
 def main():
-    n = 0
+    n = m = 0
     for name in ("rows.json", "rows-a64.json"):
         arch = json.load(open(os.path.join(HERE, name)))["arch"]
-        sm, words, roots, regs, size = layout(arch)
-        assert len(roots) == 5 and regs == {1}, (roots, regs)
+        sm, words, roots, saved, regs, size = layout(arch)
+        assert len(roots) == 5 and len(saved) == 1 and regs == {1}, (roots, regs)
         size += 64  # above the last compiled frame: the boot frame, no root
         call = LOW + 512
         mem = {call + o: words.get(o, 0xAA00 + o) for o in range(0, size, 8)}
@@ -76,7 +121,8 @@ def main():
         mem[call + min(roots)] ^= 8
         assert frames.c18_leave(1, call)["bad_count"] == 1, "the negative control is not red"
         frames.C18_DROP = False
-    print("test_frames: %d words changed, on x86-64's frames and AArch64's: a root's may, no other" % n)
+        m += roots_and_restores(arch, mem, sp0, walk, roots, saved, regs)
+    print("test_frames: %d words changed, on x86-64's frames and AArch64's: a root's may, no other; %d roots of C21 and C10 moved, each seen" % (n, m))
 
 
 if __name__ == "__main__":
