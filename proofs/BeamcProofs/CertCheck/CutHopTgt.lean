@@ -100,6 +100,11 @@ theorem body_silent_next {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
       peel_bind h as hb
       split at h
       · stops h
+      -- CMP-OPERANDS: both operands are terms
+      peel_bind h
+      split at h
+      swap
+      · stops h
       peel_bind h as ⟨b, ar1, st1⟩
       try (first | change (ite _ _ _) = _ at h | change (Std.bind _ _) = _ at h)
       split at h
