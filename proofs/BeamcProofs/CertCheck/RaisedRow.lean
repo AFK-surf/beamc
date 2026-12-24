@@ -249,7 +249,7 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
     (h : RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z) :
     ∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d m fn xs (some t)) := by
   obtain ⟨t, a, ar', ps', w', ins, uses, args, ar1, ar2, s3, ⟨z', hstep, rfl⟩, -, hins, -, -, -, -, -, hq, nov2,
-    ⟨hkind, hx, key, r, ar3, ps1, w1, ps2, -, hp, nov3, -, hex, -⟩, -⟩ := raisedAt_exc h2 h
+    ⟨hkind, hx, key, r, ar3, ps1, w1, ps2, -, hp, nov3, -, -, hex, -⟩, -⟩ := raisedAt_exc h2 h
   obtain ⟨hpc', hpx', arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, -⟩ := src_walk_of_accepted hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
   have nb : ∀ e, fo ≠ .Bad e := by
@@ -264,8 +264,8 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
     rw [he] at this; simp at this
   obtain ⟨biE, gE, chE, last⟩ := src_walk_trace hwalk nb hne
   -- the arena after the row's symbols is in bounds: the walk goes on to an arena that is
-  have g : Fr ar2 z'.1 := (BeamcProofs.RouteB.Checker.ArenaFrame.gt_pair_barrier _ hp).trans
-    (BeamcProofs.RouteB.Checker.ArenaFrame.gt_exc_decide _ hex)
+  have g : Fr ar2 z'.1 := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hp).trans
+    (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ hex)
   obtain ⟨-, bd, -⟩ := arOK_down (g.trans (raised_fr (rtg_to_last h1 chE last) last nb h2 hstep)) finE
   have rel := BeamcProofs.SsaSym.Ext.instr_sym_realizes hq nov2 (by omega)
   have hkA : (BeamcProofs.SsaSym.Ext.absInstrSym s3).kind = .effect ∨

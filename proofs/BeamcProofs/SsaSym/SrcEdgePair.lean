@@ -70,7 +70,9 @@ theorem srcTail_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as ⟨z, back⟩ with hm
     exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
   · -- Raising
-    replace h := iteB_f (c := false) rfl h
+    bindv h as handler with hh
+    bindv h as bt with hbt
+    bad_if bt as hbtf in h
     bindv h as o with ho
     rcases o with _ | key
     · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
@@ -83,10 +85,17 @@ theorem srcTail_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     cases b3
     · exact absurd (iteB_f rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
     replace h := iteB_t rfl h
+    bindv h as ⟨ex, ar4, ps1x, w2⟩ with hex
+    by_cases hraised : ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED
+    · exact absurd ((exc_decide_facts hex).1 hraised) (by simp)
+    replace h := iteP_f hraised h
+    bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hvalid in h
     bindv h as ps2 with hl
     exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
   · -- Effect
-    replace h := iteB_f (c := false) rfl h
+    bindv h as handler with hh
+    bindv h as bt with hbt
+    bad_if bt as hbtf in h
     bindv h as o with ho
     rcases o with _ | key
     · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
@@ -99,6 +108,11 @@ theorem srcTail_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     cases b3
     · exact absurd (iteB_f rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
     replace h := iteB_t rfl h
+    bindv h as ⟨ex, ar4, ps1x, w2⟩ with hex
+    by_cases hraised : ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED
+    · exact absurd ((exc_decide_facts hex).1 hraised) (by simp)
+    replace h := iteP_f hraised h
+    bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hvalid in h
     bindv h as ps2 with hl
     exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
   · -- Marker
@@ -142,7 +156,9 @@ theorem srcTailSend_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as ⟨z, back⟩ with hm
     exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
   · -- Raising
-    replace h := iteB_f (c := false) rfl h
+    bindv h as handler with hh
+    bindv h as bt with hbt
+    bad_if bt as hbtf in h
     bindv h as o with ho
     rcases o with _ | key
     · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
@@ -162,7 +178,9 @@ theorem srcTailSend_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as ⟨z, back⟩ with hm
     exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
   · -- Effect
-    replace h := iteB_f (c := false) rfl h
+    bindv h as handler with hh
+    bindv h as bt with hbt
+    bad_if bt as hbtf in h
     bindv h as o with ho
     rcases o with _ | key
     · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
@@ -237,7 +255,7 @@ theorem src_taken_keep {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨n', rfl⟩ := next_dec_shape hnd
     exact .inl rfl
   · have h1 := takenExc_next tk
-    obtain ⟨-, -, key, r, ar3, ps1, w1, ps2, -, hp, -, -, hex, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
+    obtain ⟨-, -, key, r, ar3, ps1, w1, ps2, -, hp, -, -, -, hex, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
     obtain ⟨h2, h3⟩ := pair_barrier_next_bar hp
     obtain ⟨n, rfl⟩ := exc_decide_shape hex
     exact .inr ⟨h1, h2, h3⟩
@@ -399,6 +417,38 @@ theorem self_tail_entry_edge {f : ssa.SsaFunction} {ts : BeamcCore.CertCheck.ssa
     have e := Result.ok_injective h
     simp at e
 
+/-- `is_tuple`'s decision before a `TupleArity` switch (U2) consumes no pair. -/
+theorem switch_is_tuple_keep {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ta b : Bool} {v : U32} {w w' : U64}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.switch_is_tuple ar ps px ta v w = ok (b, ar', ps', w')) :
+    Kept ps ps' := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.switch_is_tuple at h
+  cases ta
+  · have e := Result.ok_injective (iteB_f (c := false) rfl h)
+    simp only [Prod.mk.injEq] at e
+    rw [← e.2.2.1]
+  replace h := iteB_t (c := true) rfl h
+  bindv h as i with hi
+  bindv h as ⟨cond, ar1⟩ with hc
+  bindv h as ⟨o, ps1⟩ with hnd
+  obtain ⟨n, rfl⟩ := next_dec_shape hnd
+  cases o with
+  | none =>
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    rw [← e.2.2.1]
+  | some d =>
+    bindv h as ⟨jj, ar2, w1⟩ with hj
+    cases jj
+    · have e := Result.ok_injective (iteB_f (c := false) rfl h)
+      simp only [Prod.mk.injEq] at e
+      rw [← e.2.2.1]
+    · replace h := iteB_t (c := true) rfl h
+      bindv h as dv with hdv
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      rw [← e.2.2.1]
+
 /-- `src_switch`'s decisions consume no pair. -/
 theorem src_switch_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {val : ssa.ValId}
@@ -407,8 +457,7 @@ theorem src_switch_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_switch ar f px ps val kind cases dflt dargs arm w =
       ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge t a, ar', ps', w')) : Kept ps ps' := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_switch at h
-  bindv h as bb with hbb
-  bad_if bb as c1 in h
+  bindv h as ta with hta
   bindv h as vi0 with hvi0
   bad_ifp vi0 >= alloc.vec.Vec.len f.val_types as cv in h
   bindv h as vt0 with hvt0
@@ -419,6 +468,8 @@ theorem src_switch_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bindv h as ⟨v, ar1⟩ with hv
   bad_if ar1.overflow as c3 in h
   bad_ifp v = BeamcCore.CertCheck.ssa_sym.sym.NONE as c4 in h
+  bindv h as ⟨t0, art, pst, wt⟩ with ht
+  bad_if art.overflow as c4b in h
   bindv h as last with hl
   bindv h as ⟨v1, v2, i3, b1, ps1, w1, ok1⟩ with hlp
   bad_if b1 as c5 in h
@@ -436,10 +487,10 @@ theorem src_switch_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_switch_loop at hlp
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (st : alloc.vec.Vec ssa_sym.sym.Node × alloc.vec.Vec U32 × U32 × Bool × BeamcCore.CertCheck.certcheck_mach.path_check.P × U64 ×
-      Usize × Bool) => Kept ps st.2.2.2.2.1)
+      Bool × Usize) => Kept ps st.2.2.2.2.1)
     (fun (r : alloc.vec.Vec ssa_sym.sym.Node × alloc.vec.Vec U32 × U32 × Bool × BeamcCore.CertCheck.certcheck_mach.path_check.P × U64 ×
-      Bool) => Kept ps r.2.2.2.2.1) ?_ ?_ _ _ rfl hlp
-  · rintro ⟨n1, t1, f1, o1, p1, w1, j1, k1⟩ x' I1 step
+      Bool) => Kept ps r.2.2.2.2.1) ?_ ?_ _ _ (switch_is_tuple_keep ht) hlp
+  · rintro ⟨n1, t1, f1, o1, p1, w1, k1, j1⟩ x' I1 step
     dsimp only at step
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_switch_loop.body at step
     cases k1
@@ -450,15 +501,19 @@ theorem src_switch_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     · have e := Result.ok_injective (iteP_f hlt step); simp at e
     replace step := iteP_t hlt step
     bindv step as sc with hsc
-    bindv step as ⟨kn, a1⟩ with hkn
     bindv step as ⟨cd, a2⟩ with hcd
-    bindv step as ⟨od, p2⟩ with hnd
-    obtain ⟨n, rfl⟩ := next_dec_shape hnd
     bindv step as ⟨a3, p3, w3, o3⟩ with hmid
     bindv step as o4 with ho4
     bindv step as j2 with hj2
     cases ControlFlow.cont.inj (Result.ok_injective step)
     show Kept ps p3
+    by_cases hcn : cd = BeamcCore.CertCheck.ssa_sym.sym.NONE
+    · have e := Result.ok_injective (iteP_t hcn hmid)
+      simp only [Prod.mk.injEq] at e
+      rw [← e.2.1]; exact I1
+    replace hmid := iteP_f hcn hmid
+    bindv hmid as ⟨od, p2⟩ with hnd
+    obtain ⟨n, rfl⟩ := next_dec_shape hnd
     cases od with
     | none =>
       have e := Result.ok_injective hmid
@@ -477,7 +532,7 @@ theorem src_switch_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         bindv hp4 as dv with hdv
         have e4 := Result.ok_injective hp4
         rw [← (Prod.mk.inj e4).1]; exact I1
-  · rintro ⟨n1, t1, f1, o1, p1, w1, j1, k1⟩ r I1 step
+  · rintro ⟨n1, t1, f1, o1, p1, w1, k1, j1⟩ r I1 step
     dsimp only at step
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_switch_loop.body at step
     cases k1
@@ -488,9 +543,7 @@ theorem src_switch_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     · cases ControlFlow.done.inj (Result.ok_injective (iteP_f hlt step)); exact I1
     replace step := iteP_t hlt step
     bindv step as sc with hsc
-    bindv step as ⟨kn, a1⟩ with hkn
     bindv step as ⟨cd, a2⟩ with hcd
-    bindv step as ⟨od, p2⟩ with hnd
     bindv step as ⟨a3, p3, w3, o3⟩ with hmid
     bindv step as o4 with ho4
     bindv step as j2 with hj2

@@ -145,7 +145,7 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
   | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
   | false =>
     simp only at hq
-    obtain ⟨blk, ins, -, -, -, hb, hins, -, -, -, -, -, -, -, -, -, -, key, -, -, -, hkey, -⟩ :=
+    obtain ⟨blk, ins, -, -, -, hb, hins, -, -, -, -, -, -, -, -, -, -, key, -, -, -, -, -, -, hkey, -⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
     rw [hbu, hsb] at hb
     cases hb

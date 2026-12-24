@@ -1,7 +1,7 @@
 import BeamcProofs.RouteB.Checker.Rule6Args
 import BeamcProofs.RouteB.Checker.DeriveFrame
 import BeamcProofs.CertCheck.InstrSymGrows
-import BeamcProofs.SsaSym.SrcRowPair
+import BeamcProofs.SsaSym.SrcRowBarrier
 
 /-!
 # The src walk only grows the arena (EVENT-STEP; LV)
@@ -114,6 +114,14 @@ theorem gt_exc_decide {ar : Arena} {ps : certcheck_mach.path_check.P} {px : Beam
   unfold certcheck_mach.path_check.exc_decide
   kcrawl
 
+/-- The exception check of a row that goes on, too. -/
+theorem gt_exc_next {px : BeamcCore.Opt.certfmt.PathExt} {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
+    {r : alloc.vec.Vec Std.U32} {ar3 ar4 : Arena} {ps1 ps2 : certcheck_mach.path_check.P} {w1 w2 : Std.U64}
+    (h : BeamcProofs.SsaSym.Ext.ExcNext px s3 r ar3 ps1 w1 ar4 ps2 w2) : Fr ar3 ar4 := by
+  rcases h with ⟨rfl, -, -⟩ | ⟨_, -, h⟩
+  · exact Fr.refl _
+  · exact gt_exc_decide _ h
+
 /-! ## Rows -/
 
 theorem gt_join_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach.path_check.P}
@@ -132,6 +140,7 @@ theorem gt_srcTail {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcC
   have j0 := @gt_instr_sym
   have j1 := @gt_just
   have j2 := @gt_pair_barrier
+  have j3 := @gt_exc_decide
   unfold certcheck_mach.path_check.srcTail
   kcrawl
 
@@ -219,27 +228,36 @@ theorem gt_branch_join_step {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px
   unfold certcheck_mach.path_check.branch_join_step
   kcrawl
 
-theorem gt_switch_key {ar : Arena} {key : BeamcCore.Opt.ssa.SwitchKey} :
-    GT ar (certcheck_mach.path_check.switch_key_node ar key) (fun x => x.2) := by
-  unfold certcheck_mach.path_check.switch_key_node
-  cases key <;> exact gt_intern
+/-- `is_tuple` before a `TupleArity` switch (U2). -/
+theorem gt_switch_is_tuple {ar : Arena} {ps : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ta : Bool} {v : Std.U32} {work : Std.U64} :
+    GT ar (certcheck_mach.path_check.switch_is_tuple ar ps px ta v work) (fun x => x.2.1) := by
+  have j1 := @gt_just
+  unfold certcheck_mach.path_check.switch_is_tuple
+  kcrawl
+
+/-- The condition of one case (U2: `test_arity` or the exact compare). -/
+theorem gt_switch_cond {ar : Arena} {ta : Bool} {v : Std.U32} {key : BeamcCore.Opt.ssa.SwitchKey} :
+    GT ar (certcheck_mach.path_check.switch_cond ar ta v key) (fun x => x.2) := by
+  unfold certcheck_mach.path_check.switch_cond
+  kcrawl
 
 theorem gt_src_switch_loop {ar : Arena} {px : BeamcCore.Opt.certfmt.PathExt} {ps : certcheck_mach.path_check.P}
-    {cases : Slice BeamcCore.Opt.ssa.SwitchCase} {work : Std.U64} {a : Std.Usize} {v2 : Std.U32}
+    {cases : Slice BeamcCore.Opt.ssa.SwitchCase} {work : Std.U64} {ta : Bool} {a : Std.Usize} {v2 : Std.U32}
     {last j : Std.Usize} {ok1 : Bool} :
     GT ar (certcheck_mach.path_check.src_switch_loop ar.nodes ar.table ar.fresh ar.overflow px ps cases
-      work a v2 last j ok1) (fun x => ⟨x.1, x.2.1, x.2.2.1, x.2.2.2.1⟩) := by
-  have j0 := @gt_switch_key
+      work ta a v2 ok1 last j) (fun x => ⟨x.1, x.2.1, x.2.2.1, x.2.2.2.1⟩) := by
+  have j0 := @gt_switch_cond
   have j1 := @gt_just
   unfold certcheck_mach.path_check.src_switch_loop
   refine gt_loop (ga := fun (x : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node × alloc.vec.Vec Std.U32 ×
-      Std.U32 × Bool × certcheck_mach.path_check.P × Std.U64 × Std.Usize × Bool) =>
+      Std.U32 × Bool × certcheck_mach.path_check.P × Std.U64 × Bool × Std.Usize) =>
       (⟨x.1, x.2.1, x.2.2.1, x.2.2.2.1⟩ : Arena))
     (gb := fun (x : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node × alloc.vec.Vec Std.U32 ×
       Std.U32 × Bool × certcheck_mach.path_check.P × Std.U64 × Bool) =>
       (⟨x.1, x.2.1, x.2.2.1, x.2.2.2.1⟩ : Arena)) _ ?_
-    (ar.nodes, ar.table, ar.fresh, ar.overflow, ps, work, j, ok1)
-  rintro ⟨n1, t1, f1, o1, p1, w1, j1', k1⟩
+    (ar.nodes, ar.table, ar.fresh, ar.overflow, ps, work, ok1, j)
+  rintro ⟨n1, t1, f1, o1, p1, w1, k1, j1'⟩
   dsimp only
   unfold certcheck_mach.path_check.src_switch_loop.body
   kcrawl
@@ -255,6 +273,7 @@ theorem gt_src_switch {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : Bea
   have j0 := @gt_src_val
   have j1 := @gt_src_switch_loop
   have j2 := @gt_syms_loop
+  have j3 := @gt_switch_is_tuple
   unfold certcheck_mach.path_check.src_switch
   kcrawl
 

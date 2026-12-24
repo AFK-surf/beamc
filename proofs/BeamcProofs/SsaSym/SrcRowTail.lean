@@ -158,7 +158,7 @@ def certcheck_mach.path_check.srcTail
                   let s4 := alloc.vec.Vec.deref s3.defs
                   let s5 := alloc.vec.Vec.deref r
                   let b3 ←
-                    certcheck_mach.path_check.results_are_dsts ar3 s4 s5
+                    certcheck_mach.path_check.results_named ar3 s4 s5 takes
                   if b3
                   then
                     let s6 := alloc.vec.Vec.deref r
@@ -223,7 +223,7 @@ def certcheck_mach.path_check.srcTail
                   let s4 := alloc.vec.Vec.deref s3.defs
                   let s5 := alloc.vec.Vec.deref r
                   let b3 ←
-                    certcheck_mach.path_check.results_are_dsts ar3 s4 s5
+                    certcheck_mach.path_check.results_named ar3 s4 s5 takes
                   if b3
                   then
                     let s6 := alloc.vec.Vec.deref r

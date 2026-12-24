@@ -363,9 +363,10 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   have hk1v : k1.val = k.val + 1 := by
     have := UScalar.add_equiv k 1#usize
     rw [hk1] at this; simp at this; simpa using this.2.1
-  obtain ⟨blk, ins, uses, argsv, ara, hb, hins, huses, hsy, nova, -, -, s3, arb, hsym, novb, hkind, key, psp, arc,
-    rr, hkey, hpb, novc, hlen, hbind⟩ := BeamcProofs.SsaSym.Ext.src_row_barrier hrow
+  obtain ⟨blk, ins, uses, argsv, ara, hb, hins, huses, hsy, nova, -, -, s3, arb, hsym, novb, hkind, key, psp, arp,
+    rr, w1p, psq, arc, hkey, hpb, novp, hlen, hexc, hbind⟩ := BeamcProofs.SsaSym.Ext.src_row_barrier hrow
       (fun e => by rw [e] at hq; omega)
+  obtain ⟨⟨nd, rfl⟩, novc⟩ := hexc.shape novp
   rw [h2.hbu, h2.hsb] at hb
   cases hb
   obtain ⟨retI, pwVal, sendW⟩ := ret ins key hins hkey
@@ -384,7 +385,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   obtain ⟨kids1, wf1⟩ := fu1 _ (List.prefix_refl _)
   have Fa : Fr arz ara := BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy
   have Fb : Fr ara arb := BeamcProofs.RouteB.Checker.SrcFrame.gt_instr_sym _ hsym
-  have Fc : Fr arb arc := BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb
+  have Fc : Fr arb arc := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb).trans
+    (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_next hexc)
   have bdc : (absArena arc).length < NONE ∧ absArena arc <+: absArena ar1 := by
     have bd1' : (absArena ar1).length + 4 < NONE := bd1
     have nov1' : ar1.overflow = false := nov1

@@ -521,8 +521,8 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
   | false =>
   simp only at hq fF hbz logZ p3 at1 frz hn
-  obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, nov1, -, hedge, s3, a2, hsym, nov2, hkind, key, psp, a3,
-    rr, hkey, hpb, nov3, -, hbind⟩ :=
+  obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, nov1, -, hedge, s3, a2, hsym, nov2, hkind, key, psp, a3p,
+    rr, w1p, psq, a3, hkey, hpb, nov3p, -, hexc, hbind⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
   rw [hbu, hsb] at hbk
   cases hbk
@@ -550,7 +550,8 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   have nova : a.overflow = false := fF.1.2.2.1
   have Fa : Fr arz a1 := BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy
   have Fb : Fr a1 a2 := BeamcProofs.RouteB.Checker.SrcFrame.gt_instr_sym _ hsym
-  have Fc : Fr a2 a := BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb
+  have Fc : Fr a2 a := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb).trans
+    (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_next hexc)
   have pc2 := Fc.2 nova bd
   have bd2 : (absArena a2).length < BeamcProofs.SsaSym.NONE := Nat.lt_of_le_of_lt pc2.length_le bd
   have p02 : absArena arz <+: absArena a2 := (Fa.trans Fb).2 nov2 bd2
