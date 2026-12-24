@@ -270,7 +270,7 @@ theorem coh {m : BeamcProofs.Sim.MState} {x : U32} (hx : x.val < 7) (hm : m.mem 
     cases h : (wArena ar)[z]? with
     | none => rw [h] at hv; cases hv
     | some w => rw [h] at hv; simp [noVal h] at hv
-  · intro i k a b e n x M h
+  · intro i k a b e n x h
     rcases w_cases h with ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ <;> cases e
 
 /-! ## The other premises of the step lemma -/

@@ -35,7 +35,7 @@ variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 /-- `Coh` never reads `E.termCmpWord`. -/
 theorem coh_termCmpWord {R : Reads} {A : Arena} {S : MState} {E : WEnv} {ρ : Nat → BitVec 64}
     {φ : Nat → FlagState} (hc : Coh Zn R A S E ρ φ)
-    (f : BitVec 64 → BeamcProofs.Sim.Memory → BitVec 64 → BitVec 64 → BitVec 64) :
+    (f : BeamcProofs.Sim.HeapView → BitVec 64 → BeamcProofs.Sim.Memory → BitVec 64 → BitVec 64 → BitVec 64) :
     Coh Zn R A S { E with termCmpWord := f } ρ φ := by
   obtain ⟨pv, fv, hm, no, sm, m8, reg⟩ := hc
   refine ⟨?_, fv, ?_, no, sm, m8, ?_⟩
@@ -51,7 +51,7 @@ theorem eff_termCmp_false {R R' : Reads} {A : Arena} {S : MState} {ws : List Seg
     (eff : ∀ E ρ φ, Coh Zn R A S E ρ φ → StepEffect (wArena A) E R R' ws) : False := by
   have word : ∀ w : BitVec 64, R'.reg r.val = w := by
     intro w
-    have hc' := coh_termCmpWord hc (fun _ _ _ _ => w)
+    have hc' := coh_termCmpWord hc (fun _ _ _ _ _ => w)
     have h := (eff _ ρ φ hc').regW r i hw ρ hc'.pv
     rw [h]
     simp only [evalW, hn, evalNode, hk, if_true]
