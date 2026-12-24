@@ -1,3 +1,4 @@
+import BeamcProofs.Spec.FetchCommute
 import BeamcProofs.Top.General
 
 /-!
@@ -46,7 +47,8 @@ saved-register clauses) under the same `ThunkReturnAllX86` / `LoadsImage` premis
    the premises).
 The premises of `Stmt.endToEndCut` are those of `Stmt.endToEnd`'s x86-64 conjunct, with
 `FixedModelCut` (the `--cut-switch` driver returns what `compile_program_with` returns at `cutMode`)
-for `FixedModel`.
+for `FixedModel`, and one more, `FetchCommuteAtBoot` (R-RT-FETCH-COMMUTE): on this build a BIF call may
+return into compiled code, on the strict one every BIF call is a tail call.
 -/
 
 namespace BeamcProofs.Top.General
@@ -118,6 +120,13 @@ theorem CertifiedRunCut.cutChecked {prod : Production} {raw : List (Slice Std.U8
   obtain ⟨_, extra, _, spec, _, _⟩ := run
   exact ⟨_, spec, spec.cutChecked certified_cutMode cutSwitch_cutMode⟩
 
+/-- **R-RT-FETCH-COMMUTE where the CUT statement takes it**: `Runtime.F0FetchCommute` at the pid of every
+process the model boots, under the linked atom names. Not at every pid: the clause speaks of the caller's own
+queue and may be false of another's (`Spec/FetchCommute.lean`). The strict statement does not take it. -/
+def FetchCommuteAtBoot {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World) : Prop :=
+  ∀ call process native, model.boot obj call process native →
+    model.runtime.F0FetchCommute process.pid model.link.names
+
 /-- **The CUT backend composition** (`CUT-NATIVE` + `CUT-COMPOSE`, owner LV): `Stmt.compose` at a CUT
 run, without its `LitSeesOfRun` premise: the prover derives that fact from the run itself
 (`litSees_of_spec`, `Top/LitSees.lean`, holds at any certified mode), so this asks more, not less. The certified
@@ -133,7 +142,7 @@ def Stmt.composeCut : Prop :=
     (parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block st img obj
       (linkExternal model.link)),
     LoadsImageX86 model funs bootRet literals →
-    DriverAgrees obj img → model.Coherent →
+    DriverAgrees obj img → model.Coherent → FetchCommuteAtBoot model →
       BackendSim (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj parts.lowered
 
 /-- **Every other stage obligation of a CUT run** (`CUT-FRONT`, owner V5): given the backend
@@ -196,7 +205,7 @@ theorem compilation_sound_at {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBa
     (sim.progress call process native booted point lowEntry)
 
 /-- **The headline for the CUT build** (`SCOPE-CUTSWITCH`): `Stmt.endToEnd`'s x86-64 conjunct with
-`FixedModelCut` for `FixedModel`. AArch64 is refused by the certified orchestration in both modes
+`FixedModelCut` for `FixedModel` and R-RT-FETCH-COMMUTE at the booted processes (`FetchCommuteAtBoot`). AArch64 is refused by the certified orchestration in both modes
 (`CERT-X86-ONLY`). -/
 def Stmt.endToEndCut : Prop :=
   ∀ (World : Type) (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
@@ -206,6 +215,7 @@ def Stmt.endToEndCut : Prop :=
     model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet obj.funs bootRet
       (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
       x86View (RelocAtX86 obj.relocs) .x86 literals (ThunkReturnAllX86 model bootRet literals) →
+    FetchCommuteAtBoot model →
     prod.driver raw .LinuxX86_64 witness = some obj →
     (∀ call process entry, BootArgs obj.funs call.args process →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
@@ -218,6 +228,7 @@ theorem endToEndCut_x86 {obj : Image} (model : NativeModel (X86StOf obj.text obj
     (prod : Production) {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
     (C : CutObligations) (fixed : FixedModelCut prod .LinuxX86_64)
     {bootRet : BitVec 64} {literals : ConstArea} (env : LoadsImageX86 model obj.funs bootRet literals)
+    (law : FetchCommuteAtBoot model)
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       EndToEndRefines (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj source := by
@@ -227,7 +238,8 @@ theorem endToEndCut_x86 {obj : Image} (model : NativeModel (X86StOf obj.text obj
   have run : CertifiedRunCut prod raw .LinuxX86_64 witness st img := ⟨eR, extra, e1, spec, hextra, hfinish⟩
   obtain ⟨names, inFragment, ⟨obligations⟩⟩ :=
     C.front World prod raw witness st img obj model bootRet literals run agrees env
-      (fun parts => C.compose World prod raw witness st img obj model obj.funs bootRet literals run parts env)
+      (fun parts agrees coherent =>
+        C.compose World prod raw witness st img obj model obj.funs bootRet literals run parts env agrees coherent law)
   obtain ⟨source, sourceOf, refines⟩ :=
     compilation_sound_at (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block spec agrees
       env.coherent inFragment env.interned names obligations
@@ -236,11 +248,11 @@ theorem endToEndCut_x86 {obj : Image} (model : NativeModel (X86StOf obj.text obj
 /-- **The CUT headline from its stage interfaces.** `endToEndCut_all` is reserved: it is
 `endToEndCut_of_obligations` of a proved `CutObligations`. -/
 theorem endToEndCut_of_obligations (C : CutObligations) : Stmt.endToEndCut :=
-  fun _ _ model prod _ _ _ _ fixed env ran =>
+  fun _ _ model prod _ _ _ _ fixed env law ran =>
     ⟨fun _ process _ covered found => by
         obtain ⟨⟨b, booted⟩, _⟩ := env.booting
         rw [booted]
         exact b.boot_nonempty covered found,
-      endToEndCut_x86 model prod C fixed env ran⟩
+      endToEndCut_x86 model prod C fixed env law ran⟩
 
 end BeamcProofs.Top.General
