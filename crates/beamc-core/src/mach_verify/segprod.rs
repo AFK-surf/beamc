@@ -2736,17 +2736,39 @@ fn returned_as_is(ops: &[MachOp], frame: u32, at: usize) -> bool {
     leaves_at(ops, frame, at + 1)
 }
 
-/// The call at `at` is `call_bif_direct`, and its exception goes to the caller as it came or to the
-/// function's own check.
-fn bif_exc_goes(ops: &[MachOp], cret: u8, frame: u32, at: usize) -> bool {
-    returned_as_is(ops, frame, at) || own_checked(ops, cret, at)
+/// The function sees the exception of the call at `at`: the folded check follows (`check_follows`), or
+/// its own (`own_checked`).
+fn exc_checked(ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, frame: u32, k: u64, at: usize) -> bool {
+    check_follows(ops, labels, nblocks, cret, frame, k, at) || own_checked(ops, labels, cret, at)
 }
 
-/// The call at `at` is `call_bif_direct` with an exception check after it, to any label. A check that
-/// does not lead to the propagation block is in the barrier's key (`own_check`), and only a source
-/// row with an exception edge pairs with that key.
-fn own_checked(ops: &[MachOp], cret: u8, at: usize) -> bool {
-    is_bif_direct(&ops[at]) && own_check_at(ops, cret, at)
+/// The call at `at` is `call_bif_direct` with an exception check after it that the producer does not
+/// fold (`not_prop`). The barrier's key says so (`own_check`), and only a source row with an exception
+/// edge pairs with that key.
+fn own_checked(ops: &[MachOp], labels: &[usize], cret: u8, at: usize) -> bool {
+    if !is_bif_direct(&ops[at]) || !own_check_at(ops, cret, at) {
+        return false;
+    }
+    not_prop(ops, labels, cret, eq_target(&ops[at + 2]))
+}
+
+/// Label `l` is bound, and the first op after it that is no label is not `MovRI cret, THE_NON_VALUE`.
+/// So `prop_block` refuses it whatever its cuts and frame are: a check that is folded passes by
+/// `check_follows` only.
+#[allow(clippy::needless_bool)] // `!is_mov_value(..)` here is outside the Aeneas subset
+fn not_prop(ops: &[MachOp], labels: &[usize], cret: u8, l: u32) -> bool {
+    if l as usize >= labels.len() || labels[l as usize] >= ops.len() {
+        return false;
+    }
+    let m = past_labels(ops, 0, labels[l as usize] + 1);
+    if m >= ops.len() {
+        return false;
+    }
+    if is_mov_value(&ops[m], cret, TERM_THE_NON_VALUE) {
+        false
+    } else {
+        true
+    }
 }
 
 fn is_bif_direct(op: &MachOp) -> bool {
@@ -2796,10 +2818,10 @@ fn call_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], ops: &[MachOp], 
                 } else {
                     true
                 }
-            } else if bif_exc_goes(ops, cret, frame, at) {
+            } else if returned_as_is(ops, frame, at) {
                 true
             } else {
-                term_result(low, &ops[at]) && check_follows(ops, labels, nblocks, cret, frame, k, at)
+                term_result(low, &ops[at]) && exc_checked(ops, labels, nblocks, cret, frame, k, at)
             }
         }
     }
@@ -2824,7 +2846,7 @@ fn fn_calls_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], mf: &PhysMac
 /// 2. the callee is in `mach_nothrow`, and its result is one term or not compared with the exception
 ///    value (`compared_next`: the producer would fold the comparison away, and it could hold); or
 /// 3. the call is `call_bif_direct` and its answer is returned as it is (`returned_as_is`); or
-/// 4. the call is `call_bif_direct` and the function checks for the exception itself (`own_checked`).
+/// 4. the call is `call_bif_direct` and a check that is not folded follows (`own_checked`).
 ///
 /// 1 and 3 say where the exception goes in a call with no handler, 4 in one with a handler; the
 /// barrier's key keeps the two apart (`bif_imm`, U1-EXC-KEY). The source walk refuses every other call
@@ -3058,6 +3080,12 @@ mod tests {
                 MachOp::MovRI { dst: 0, imm: 155 },
                 MachOp::FrameExit { frame: 16 },
                 MachOp::Ret,
+                MachOp::Label(5),
+                MachOp::Label(6),
+                MachOp::MovRI { dst: 0, imm: nv },
+                MachOp::MovRI { dst: 1, imm: 0 },
+                MachOp::FrameExit { frame: 16 },
+                MachOp::Ret,
                 MachOp::Label(9),
                 MachOp::MovRI { dst: 0, imm: nv },
                 MachOp::FrameExit { frame: 16 },
@@ -3078,6 +3106,9 @@ mod tests {
         // The same with the comparison made again; the folded check alone.
         assert_eq!(go(alloc::vec![cmp(), j(9), cmp(), j(3)]).0.len(), 2);
         assert_eq!(go(alloc::vec![cmp(), j(9)]).0.len(), 2);
+        // Not folded, to code that begins as the propagation block does: refused (`not_prop`).
+        let near = go(alloc::vec![cmp(), j(5)]);
+        assert_eq!((near.0.len(), near.2), (3, Some(0)));
         // Another word, no check: no key of its own, and the program is refused.
         for between in [alloc::vec![MachOp::CmpRI { a: ri.cret, imm: 0 }, j(3)], Vec::new()] {
             let x = go(between);
