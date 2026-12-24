@@ -525,7 +525,7 @@ theorem getMap_local_step (argsRead : EdgeArgsRead)
       obtain ⟨exact, small⟩ := site.registerWidth
       exact ⟨by rw [emitRegs, emitLay]; exact exact, by rw [emitRegs]; exact small⟩
     obtain ⟨_, afterRegs⟩ := write_dsts pairs (by simpa using pairsSnd)
-      (fun k r v found => ⟨_, destsAt k r (List.getElem?_zip_eq_some.mp found).1, .operand r⟩)
+      (fun k r v found => destsAt k r (List.getElem?_zip_eq_some.mp found).1)
       (fun p member => Register.inRange_of_lay emitLay (ranges p member).1) sizedE writeRun
     have written : after.regs.val = bindSlots site.state keysState.regs.val pairs := by
       rw [afterRegs, emitRegs, ← preRegs, bindSlots_of_lay emitLay]
