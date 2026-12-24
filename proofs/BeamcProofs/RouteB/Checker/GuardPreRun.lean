@@ -137,7 +137,6 @@ theorem resolver_words_grow {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
   · have e := Result.ok_injective h
     simp at e
   obtain ⟨⟨r, ar1⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
   obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
   rcases BeamcProofs.RouteB.E2.branch_cases hcf with ⟨val, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
   swap
@@ -151,9 +150,7 @@ theorem resolver_words_grow {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ws1, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
   obtain ⟨⟨roots1, ar3⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -462,7 +459,7 @@ theorem call_here (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).a
   have pre := S.grow i pi ci ar0 w0 y psT lits hA ht
   obtain ⟨vs, h⟩ := vals_here (Reads.ofState s.m) hA ct ht hr hs (by omega) hb hseen S.call S.edge.wf
     (List.getElem?_eq_getElem hlt) hk (argWord := argWord)
-    (fun hres nn fa pr coh h1 h2 => words hres nn fa (pre.trans pr) coh h1 h2)
+    (fun hres nn fa pr => fun coh h1 h2 => words hres nn fa (pre.trans pr) coh h1 h2)
   rw [arch, F.prog] at h
   exact ⟨vs, h⟩
 
