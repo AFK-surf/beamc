@@ -104,7 +104,7 @@ theorem machSimAtBoot_of_live {st : Stages} {i : MachEvInst} {runtime : Runtime 
           ∃ n trace s', Opt.FullPassSound.Segment (resumeStep (FullSsa.step runtime lowered))
             s n trace s' ∧ FullSsa.step runtime lowered s' = .stuck) :
     ComposeX86.MachSimAtBoot i G st runtime lowered := by
-  intro call process s0 boot point entered one safe
+  intro call process s0 boot _ point entered one safe
   obtain ⟨f, fc, init, hfc, bootOk, rfl⟩ := wiring call process s0 boot point entered
   exact live init hfc bootOk one safe
 
