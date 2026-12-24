@@ -2714,13 +2714,93 @@ theorem produce_loop15_eq :
     mach_verify.segprod.produce_loop15.body mach_verify.segprod.produce_loop3.body
   rfl
 
+/-- **The frame loop** (`produce_loop2`): the frame it finds is that of some `FrameEnter`. -/
+theorem produce_loop2_enter {v : alloc.vec.Vec beamc_core.mach.MachOp} {y : Option U32}
+    (h : mach_verify.segprod.produce_loop2 v none 0#usize = ok y) :
+    ∀ f, y = some f → ∃ k : Nat, v.val[k]? = some (.FrameEnter f) := by
+  unfold mach_verify.segprod.produce_loop2 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : Option U32 × Usize) => mach_verify.segprod.produce_loop2.body v x.1 x.2)
+    (fun x => ∀ f, x.1 = some f → ∃ k : Nat, v.val[k]? = some (.FrameEnter f))
+    (fun y => ∀ f, y = some f → ∃ k : Nat, v.val[k]? = some (.FrameEnter f)) ?_ ?_
+    (none, 0#usize) y (fun f hf => by cases hf) h
+  · rintro ⟨fr, k⟩ x' hx hb
+    dsimp only at hb hx
+    unfold mach_verify.segprod.produce_loop2.body at hb
+    by_cases hc : k < alloc.vec.Vec.len v
+    · simp only [hc, ↓reduceIte] at hb
+      by_cases hn : core.option.Option.is_none fr = true
+      · simp only [hn, ↓reduceIte] at hb
+        obtain ⟨mo, hmo, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo
+        obtain ⟨fr1, hfr, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨k1, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        have e := Result.ok_injective hb
+        simp only [ControlFlow.cont.injEq] at e
+        subst e
+        intro f hf
+        dsimp only at hf
+        subst hf
+        cases hop : v.val[k.val] <;> rw [hop] at hfr <;>
+          first
+            | exact hx f (Result.ok_injective hfr)
+            | (obtain rfl := Option.some.inj (Result.ok_injective hfr)
+               exact ⟨k.val, by rw [List.getElem?_eq_getElem hlt, hop]⟩)
+      · simp only [hn, Bool.false_eq_true, ↓reduceIte] at hb
+        cases Result.ok_injective hb
+    · simp only [hc, ↓reduceIte] at hb
+      cases Result.ok_injective hb
+  · rintro ⟨fr, k⟩ y hx hb
+    dsimp only at hb hx
+    unfold mach_verify.segprod.produce_loop2.body at hb
+    by_cases hc : k < alloc.vec.Vec.len v
+    · simp only [hc, ↓reduceIte] at hb
+      by_cases hn : core.option.Option.is_none fr = true
+      · simp only [hn, ↓reduceIte] at hb
+        obtain ⟨mo, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨fr1, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨k1, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        cases Result.ok_injective hb
+      · simp only [hn, Bool.false_eq_true, ↓reduceIte] at hb
+        have e := Result.ok_injective hb
+        simp only [ControlFlow.done.injEq] at e
+        subst e
+        exact hx
+    · simp only [hc, ↓reduceIte] at hb
+      have e := Result.ok_injective hb
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      exact hx
+
+/-- `produce`'s copies of the frame loop are the loop. -/
+theorem produce_loop6_eq : mach_verify.segprod.produce_loop6 = mach_verify.segprod.produce_loop2 := by
+  funext v fr k
+  unfold mach_verify.segprod.produce_loop6 mach_verify.segprod.produce_loop2
+    mach_verify.segprod.produce_loop6.body mach_verify.segprod.produce_loop2.body
+  rfl
+
+theorem produce_loop10_eq :
+    mach_verify.segprod.produce_loop10 = mach_verify.segprod.produce_loop2 := by
+  funext v fr k
+  unfold mach_verify.segprod.produce_loop10 mach_verify.segprod.produce_loop2
+    mach_verify.segprod.produce_loop10.body mach_verify.segprod.produce_loop2.body
+  rfl
+
+theorem produce_loop14_eq :
+    mach_verify.segprod.produce_loop14 = mach_verify.segprod.produce_loop2 := by
+  funext v fr k
+  unfold mach_verify.segprod.produce_loop14 mach_verify.segprod.produce_loop2
+    mach_verify.segprod.produce_loop14.body mach_verify.segprod.produce_loop2.body
+  rfl
+
 /-- **The framed offset** (`segprod.rs` `produce`'s `framed`): `-(frame_size as i64)` when the
-function has a `FrameEnter` (`p0.frame` is some), else 0. -/
+function has a `FrameEnter` (`p0.frame` is some), else 0; and `p0.frame` is some `FrameEnter`'s. -/
 def FramedOf (mf : BeamcCore.Mach.mach.PhysMachFunction) (p0 : mach_verify.segprod.Prod) (fr : I64) :
     Prop :=
   (core.option.Option.is_some p0.frame = true →
     (-. (UScalar.hcast .I64 mf.frame_size) : Result I64) = ok fr) ∧
-  (core.option.Option.is_some p0.frame = false → fr = 0#i64)
+  (core.option.Option.is_some p0.frame = false → fr = 0#i64) ∧
+  ∀ f, p0.frame = some f → ∃ k : Nat, mf.ops.val[k]? = some (.FrameEnter f)
 
 theorem framed_of {b : Bool} {fs : U32} {fr : I64}
     (h : (if b = true then do
@@ -3210,6 +3290,12 @@ theorem produce_link_tab {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usi
             | (rw [← produce_loop11_eq]; assumption)
             | (rw [← produce_loop15_eq]; assumption))
         have hfr := framed_of ‹_›
+        have hen := produce_loop2_enter (v := mf.ops) (by
+          first
+            | assumption
+            | (rw [← produce_loop6_eq]; assumption)
+            | (rw [← produce_loop10_eq]; assumption)
+            | (rw [← produce_loop14_eq]; assumption))
         have hlp := produce_label_lp ‹_› ‹_› ‹_› ‹_› (by
           first
             | assumption
@@ -3229,7 +3315,7 @@ theorem produce_link_tab {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usi
             | (rw [← produce_loop5_eq]; assumption)
             | (rw [← produce_loop9_eq]; assumption)
             | (rw [← produce_loop13_eq]; assumption)) ‹_› ‹_›
-        exact link_pack hsg hs3 hfr ⟨_, ‹_›, ‹_›⟩ hlp.2 (fun hlt => ⟨_, htab hlt⟩)
+        exact link_pack hsg hs3 ⟨hfr.1, hfr.2, hen⟩ ⟨_, ‹_›, ‹_›⟩ hlp.2 (fun hlt => ⟨_, htab hlt⟩)
           (entry_cut_label ‹_› ‹_›)
 
 /-- `produce_link_tab` without the cut table. -/
