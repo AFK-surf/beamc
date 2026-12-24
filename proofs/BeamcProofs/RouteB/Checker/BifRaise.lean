@@ -68,9 +68,10 @@ theorem callImport_raised {runtime : Runtime World} {p : Program} {s : State Wor
   rw [unwind_noHandler _ _ hn.1 hn.2]
   simp only [TracedStep.prepend, List.append_assoc]
 
-/-- **The source's row of a builtin that raises ends the run.** -/
-theorem bifRow_raises {X : CutCtx World} {σ : State World} {m fn : U32} {vs : List FullVal} (row : BifRow X σ m fn vs)
-    (md : σ.currentModule = X.m) (notApply : X.runtime.isApply m.val fn.val vs.length = false)
+/-- **The source's row of a builtin that raises ends the run**, the row having no exception edge. -/
+theorem bifRow_raises {X : CutCtx World} {σ : State World} {m fn : U32} {vs : List FullVal}
+    (row : BifRow X σ m fn vs false) (md : σ.currentModule = X.m)
+    (notApply : X.runtime.isApply m.val fn.val vs.length = false)
     (builtin : X.code.exports m.val fn.val vs.length = .builtin) {e : Exception}
     (raised : (X.runtime.bifStep σ.process.world σ.currentModule m.val fn.val vs).1 = .raised e)
     (hn : NoHandlers σ) :
@@ -78,17 +79,21 @@ theorem bifRow_raises {X : CutCtx World} {σ : State World} {m fn : U32} {vs : L
         eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule m.val fn.val vs).2.2 ∧
       FullSsa.step X.runtime X.code σ = .done (trs ++ [.evExit e]) (.exited e) := by
   cases row with
-  | row code hb hk pc reads _ =>
-    obtain ⟨trs, h1, h2⟩ := callImport_raised (p := X.code) (.keep _) reads notApply builtin raised hn
-    exact ⟨trs, h1, (step_callBif code hb md pc hk).trans h2⟩
-  | tail code hb hbif pc reads =>
+  | row flag edge code hb hk pc reads ty =>
+    rename_i fail
+    cases fail with
+    | some _ => simp at flag
+    | none =>
+      obtain ⟨trs, h1, h2⟩ := callImport_raised (p := X.code) (.keep _) reads notApply builtin raised hn
+      exact ⟨trs, h1, (step_callBif code hb md pc hk).trans h2⟩
+  | tail _ code hb hbif pc reads =>
     obtain ⟨trs, h1, h2⟩ := callImport_raised (p := X.code) .tail reads notApply builtin raised hn
     exact ⟨trs, h1, (step_tailBif code hb md pc hbif).trans h2⟩
 
 /-- **The machine's call raised, so the source's does**: the same request, from a world some fetches behind. `step`,
 `repr`: the machine's request, the words `ws` its arguments; `same`: they represent the source's. -/
 theorem raised_same {X : CutCtx World} {σ : State World} {σt : MachEv.State World} {m fn : U32} {vs us : List FullVal}
-    (row : BifRow X σ m fn vs) (md : σ.currentModule = X.m)
+    (row : BifRow X σ m fn vs false) (md : σ.currentModule = X.m)
     (notApply : X.runtime.isApply m.val fn.val vs.length = false)
     (builtin : X.code.exports m.val fn.val vs.length = .builtin) (hn : NoHandlers σ)
     {admitted : Nat → Nat → Nat → Prop} (fl : X.runtime.FetchLocal admitted)

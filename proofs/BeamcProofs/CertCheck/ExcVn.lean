@@ -92,6 +92,24 @@ theorem excVn_keep {psT ps' : certcheck_mach.path_check.P} {npin : Nat → Optio
   unfold excVn
   rw [if_neg fun c => h c.1]
 
+/-- A node with a meaning keeps it. -/
+theorem excVn_some {psT ps' : certcheck_mach.path_check.P} {npin : Nat → Option (BitVec 64)}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {x : Nat} {p : BeamcCore.Opt.ssa.ValType × FullVal}
+    (h : vn x = some p) : excVn psT ps' npin vn x = some p := by
+  unfold excVn
+  rw [if_neg fun c => by have := c.2.2.1; rw [h] at this; cases this]
+  exact h
+
+/-- A term's meaning is the old map's: the raw word's lane is `I64`. -/
+theorem excVn_term {psT ps' : certcheck_mach.path_check.P} {npin : Nat → Option (BitVec 64)}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {x : Nat} {v : FullVal}
+    (h : excVn psT ps' npin vn x = some (.Term, v)) : vn x = some (.Term, v) := by
+  unfold excVn at h
+  split at h
+  · obtain ⟨w, -, hw⟩ := Option.map_eq_some_iff.mp h
+    cases hw
+  · exact h
+
 /-- **At a call that returned a value the map does not change.** -/
 theorem excVn_eq {psT ps' : certcheck_mach.path_check.P} {npin : Nat → Option (BitVec 64)}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
