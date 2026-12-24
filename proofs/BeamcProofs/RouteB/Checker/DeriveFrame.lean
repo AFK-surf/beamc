@@ -126,8 +126,7 @@ theorem gtw_row_saturate_loop3 :
   unfold certcheck_derive.row_saturate_loop3
   refine gtw_loop
     (ga := fun (x : Arena × certcheck_derive.St × U64 × Usize) => x.1)
-    (gb := fun (y : Arena × alloc.vec.Vec (U32 × certcheck_derive.Dom) × alloc.vec.Vec (U32 × U64) ×
-      alloc.vec.Vec (U8 × U32 × U32) × alloc.vec.Vec (U32 × Bool) × Bool × Bool × U64) => y.1) _ ?_
+    (gb := fun (y : Arena × certcheck_derive.St × U64) => y.1) _ ?_
     (ar, st, work, v3)
   rintro ⟨a1, s1, k1, x3⟩
   dsimp only
