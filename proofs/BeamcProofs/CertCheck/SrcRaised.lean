@@ -281,7 +281,8 @@ theorem pos_uniq {X : CutCtx World} {b b' k k' : Nat} {sb sb' : BeamcCore.Opt.ss
   exact ⟨rfl, rfl⟩
 
 /-- **The source's `CallBif` raised**: at `σ1` the source is at a builtin's call with an exception edge, the builtin
-raises on the operands there, and the source's step ends in `σ'`. -/
+raises on the operands there, and the source's step ends in `σ'`. (`isApply`, `exports`: with a handler landing on the
+edge the row is a protected import call, which is the builtin's only if the export table says so.) -/
 def RaisedStep (X : CutCtx World) (σ1 σ' : State World) : Prop :=
   ∃ (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (d : BeamcCore.Opt.ssa.ValId) (m fn : Std.U32)
     (xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (t : BeamcCore.Opt.ssa.BlockId), ∃ vs exc process trace e,
@@ -289,6 +290,7 @@ def RaisedStep (X : CutCtx World) (σ1 σ' : State World) : Prop :=
     σ1.frame.point.pc = blockPc X.f X.base b + k ∧
     (xs.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = some vs ∧
     X.runtime.callBif σ1.process σ1.currentModule m.val fn.val vs = (.raised exc, process, trace) ∧
+    X.runtime.isApply m.val fn.val vs.length = false ∧ X.code.exports m.val fn.val vs.length = .builtin ∧
     BeamcProofs.Top.resumeStep (FullSsa.step X.runtime X.code) σ1 = .next e σ'
 
 set_option maxHeartbeats 3000000 in
@@ -370,7 +372,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   have gz : arS.nodes.val <+: z.1.nodes.val := ext_prefix (g.2 nov (by omega))
   obtain ⟨link', vin'⟩ := ValLinkV.grow gz vin link
   have pendZ : PendVal pw z.1 psT vn Es := pend.of_push gz rfl fun _ hb => hb
-  obtain ⟨b1, k1, sb1, d, m, fn, xs, t, vs, exc, pr, trc, e, hb1, hi1, hpc1, hrd, hcb, hres⟩ := row
+  obtain ⟨b1, k1, sb1, d, m, fn, xs, t, vs, exc, pr, trc, e, hb1, hi1, hpc1, hrd, hcb, hna, hbi, hres⟩ := row
   have lt1 := (List.getElem?_eq_some_iff.mp hi1).1
   obtain ⟨tne, tb, htb, hpar⟩ := handler_ok S.struct small hb1 hi1
   rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, ar', ps1, w', m', fn', args', hterm, -, -⟩ | hrais
@@ -496,15 +498,13 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       (entry := X.entry) (link := X.link) (E := Es)
       (S.rows _ (List.getElem?_eq_some_iff.mp hsb).1) hsb hins huses hsy nov1 hnn hsym nov2 tk ha
       (bind_params_nil htb hpar ha psr) ⟨at1.md, by rw [h2.hbu]; exact at1.pc⟩ (by rw [h2.hbu]; exact at1.env)
-      at1.ok.2.1.1 bdL hec S.uniq S.pscope (by rw [h2.hbu]; exact at1.reach)
+      at1.ok.2.1.1 bdL S.uniq S.pscope (by rw [h2.hbu]; exact at1.reach)
       (fun _ _ _ _ _ _ q1 q2 _ => ((BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ q1).trans
         (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ q2)).2 novL (by omega))
       wf1.1 at1.safe (by
-        intro dst ma fa ys _ _ _ _ _ _ vs' he _ _ hrd'
+        intro dst ma fa ys _ _ _ _ _ _ he _ _
         cases he
-        rw [hrd] at hrd'
-        cases hrd'
-        exact ⟨exc, pr, trc, hcb⟩)
+        exact ⟨vs, exc, pr, trc, hrd, hcb, hna, hbi⟩)
   obtain rfl : σ' = s' := by
     rw [hres] at hres'
     injection hres'

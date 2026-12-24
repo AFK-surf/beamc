@@ -290,4 +290,25 @@ theorem noCaught_of_edge {f : ssa.SsaFunction} {base : Nat} {ins : ssa.SsaInstr}
       exact BeamcProofs.Ssa.cast_usize e
     simp [exceptionTarget, handlerAt_none ei h]
 
+/-- **What `src_row` asks of a failure edge** (`handler_edge_unrelated`): it enters no handler landing, or the row is a
+BIF call with an exception edge (U1 relates that one, `src_taken_exc_sound`). -/
+theorem noCaught_of_unrelated {f : ssa.SsaFunction} {base : Nat} {ins : ssa.SsaInstr}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.handler_edge_unrelated f ins = ok false) :
+    NoCaughtEdge f base ins ∨ ∃ d m fn xs e, ins = .CallBif d m fn xs (some e) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.handler_edge_unrelated at h
+  obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases b with
+  | false => exact .inl (noCaught_of_edge hb)
+  | true =>
+    rw [if_pos rfl] at h
+    obtain ⟨b1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain rfl : b1 = true := by simpa using Result.ok_injective h
+    cases ins <;> first
+      | (exfalso; simp [BeamcCore.CertCheck.certcheck_mach.path_check.is_call_bif] at h1; done)
+      | skip
+    case CallBif d m fn xs e =>
+      cases e with
+      | none => exact .inl rfl
+      | some e => exact .inr ⟨d, m, fn, xs, e, rfl⟩
+
 end BeamcProofs.SsaSym.Ext
