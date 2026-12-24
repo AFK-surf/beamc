@@ -60,6 +60,7 @@ open BeamcProofs.RouteB.Checker.GcBifRun (BifStat)
 open BeamcProofs.RouteB.Checker.GcRun (EpochOpens entry_inline row_run)
 open BeamcProofs.RouteB.Checker.GuardPreRun (BifKeys arg1_run iter_args)
 open BeamcProofs.RouteB.Checker.HeapMovesRun (MoveStat)
+open BeamcProofs.RouteB.Checker.MachInv (RegHolds)
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MidState (movePc)
 open BeamcProofs.RouteB.Checker.RtcallArm (Answered src_rtcall)
@@ -588,7 +589,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       · show PropCode P.arch P.prog (R.T.st k.1).func ops pcs
         rw [fk]
         exact h3
-      · exact callers k.1 cl.pos.val _ hin (by rw [fk]; exact hcal) (fun h => h)
+      · exact callers k.1 cl.pos.val (.thunk .bifDirect) hin (by rw [fk]; exact hcal) (fun h => h)
     · intro modAtom funAtom arity vals outcome w₂ hkey hrepr hst
       have e := key.symm.trans hkey
       simp only [Option.some.injEq, Prod.mk.injEq] at e
