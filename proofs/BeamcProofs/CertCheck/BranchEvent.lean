@@ -148,6 +148,11 @@ theorem iter_branch_event {s : opt_verify.seg.Segment} {choices : Slice U32}
       obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       split at h
       · other_ev h
+      -- CMP-OPERANDS: both operands are terms
+      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
+      swap
+      · other_ev h
       obtain ⟨⟨b1, ar2, st2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       change (if b1 = true then _ else _) = _ at h
       split at h
