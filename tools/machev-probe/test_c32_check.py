@@ -7,6 +7,7 @@ import collections, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from check import c32_arity, c32_missing, c32_term  # noqa: E402
+from mapwf import run_time_atoms  # noqa: E402
 
 
 def term(kinds=(), truncated=False):
@@ -42,6 +43,17 @@ def main():
     for sem, mfa, n, want in [("bifDirect", "bif#77", 0, None), ("bifDirect", "erlang:display/1", 0, 1), ("applyMfa", "maps:put/3", 3, 3)]:
         if c32_arity(sem, mfa, n) != want:
             bad.append("arity of %s: %r, expected %r" % (mfa, c32_arity(sem, mfa, n), want))
+    # mapwf.py: the atoms created at run time are named by id, a gap in the ids stops it
+    hx = lambda *ns: [n.encode().hex() for n in ns]
+    if run_time_atoms([{"atom": 7, "names": hx("a", "é")}, {"atom": 9, "names": hx("")}], 7) != ["a", "é", ""]:
+        bad.append("the run-time atoms' names")
+    for what, notes in (("the program's count", [{"atom": 8, "names": hx("a")}]),
+                        ("a gap", [{"atom": 7, "names": hx("a")}, {"atom": 9, "names": hx("b")}])):
+        try:
+            run_time_atoms(notes, 7)
+        except SystemExit:
+            continue
+        bad.append("run-time atoms accepted past " + what)
     for b in bad:
         print("FAIL " + b)
     if bad:

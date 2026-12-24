@@ -277,15 +277,29 @@ theorem gcRoots_ok {arC : Arena} {s : opt_verify.seg.Segment}
   · rw [if_neg hn] at h
     exact absurd (Result.ok_injective h) hn
 
-/-- **A collection step's root slots are at machine trees**, in every arena over the one `check_segment` accepted the
-segment in. -/
-theorem gcRoots_tree {arC A : Arena} (wfA : Arena.WF (wArena A)) (pre : arC.nodes.val <+: A.nodes.val)
-    {s : opt_verify.seg.Segment} (chk : opt_verify.seg.check_segment arC s = ok true) {j : Nat}
-    {stp : opt_verify.seg.SymStep} (hs : s.steps.val[j]? = some stp) {sp rm : U32}
-    {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : stp.kind = .Gc sp ro ke rm) :
-    ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ (alloc.vec.Vec.deref ro).val → ad.val < A.nodes.val.length ∧
+/-- `step_tree_ok` checks a barrier's roots. -/
+theorem step_tree_roots {ar : Arena} {st : opt_verify.seg.SymStep}
+    (h : opt_verify.seg.step_tree_ok ar st = ok true) {op : U32} {imm : alloc.vec.Vec U64}
+    {args : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    (hk : st.kind = .Barrier op imm args roots) :
+    opt_verify.seg.roots_ok ar (alloc.vec.Vec.deref roots) = ok true := by
+  unfold opt_verify.seg.step_tree_ok at h
+  obtain ⟨ok1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ok2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hn : ok2 = true
+  · rw [if_pos hn, hk] at h
+    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b with
+    | true => exact h
+    | false => simp at h
+  · rw [if_neg hn] at h
+    exact absurd (Result.ok_injective h) hn
+
+/-- **Root slots `roots_ok` accepted are at machine trees**, in every arena over the one it accepted them in. -/
+theorem rootsOk_tree {arC A : Arena} (wfA : Arena.WF (wArena A)) (pre : arC.nodes.val <+: A.nodes.val)
+    {ro : Slice opt_verify.seg.Loc} (hr : opt_verify.seg.roots_ok arC ro = ok true) :
+    ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ ro.val → ad.val < A.nodes.val.length ∧
       MachTree (wArena A) ad.val ∧ isFlagsLeaf ((wArena A)[ad.val]?) = false := by
-  have hr := gcRoots_ok chk hs hk
   have preW := wArena_prefix pre
   have wf : Arena.WF (wArena arC) := fun i n hi => wfA i n (prefix_getElem? preW hi)
   intro ad w hm
@@ -296,6 +310,25 @@ theorem gcRoots_tree {arC A : Arena} (wfA : Arena.WF (wArena A)) (pre : arC.node
   refine ⟨Nat.lt_of_lt_of_le (by simpa [wArena] using hlt) pre.length_le, mt.mono preW, ?_⟩
   rw [BeamcProofs.CertCheck.Extend.old_at preW hlt]
   exact fl
+
+/-- **A collection step's root slots are at machine trees**, in every arena over the one `check_segment` accepted the
+segment in. -/
+theorem gcRoots_tree {arC A : Arena} (wfA : Arena.WF (wArena A)) (pre : arC.nodes.val <+: A.nodes.val)
+    {s : opt_verify.seg.Segment} (chk : opt_verify.seg.check_segment arC s = ok true) {j : Nat}
+    {stp : opt_verify.seg.SymStep} (hs : s.steps.val[j]? = some stp) {sp rm : U32}
+    {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : stp.kind = .Gc sp ro ke rm) :
+    ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ (alloc.vec.Vec.deref ro).val → ad.val < A.nodes.val.length ∧
+      MachTree (wArena A) ad.val ∧ isFlagsLeaf ((wArena A)[ad.val]?) = false :=
+  rootsOk_tree wfA pre (gcRoots_ok chk hs hk)
+
+/-- **A barrier's root slots are at machine trees**, likewise. -/
+theorem barRoots_tree {arC A : Arena} (wfA : Arena.WF (wArena A)) (pre : arC.nodes.val <+: A.nodes.val)
+    {s : opt_verify.seg.Segment} (chk : opt_verify.seg.check_segment arC s = ok true) {j : Nat}
+    {stp : opt_verify.seg.SymStep} (hs : s.steps.val[j]? = some stp) {op : U32} {imm : alloc.vec.Vec U64}
+    {args : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc} (hk : stp.kind = .Barrier op imm args ro) :
+    ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ (alloc.vec.Vec.deref ro).val → ad.val < A.nodes.val.length ∧
+      MachTree (wArena A) ad.val ∧ isFlagsLeaf ((wArena A)[ad.val]?) = false :=
+  rootsOk_tree wfA pre (step_tree_roots (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps chk j stp hs).2 hk)
 
 /-! ## The step -/
 

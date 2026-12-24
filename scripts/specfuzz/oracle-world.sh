@@ -1,6 +1,6 @@
 #!/bin/bash
 # What OTP 29.1.2 answers for the cases of crates/beamc-driver/tests/oracle_world (the reference of
-# oracle_world_tests.rs, `U-ORACLE-BEAMRT`): compiles the modules and the NIF libraries, runs the case
+# oracle_world_tests.rs, TCB-ORACLE): compiles the modules and the NIF libraries, runs the case
 # program and each halt case on it, and compares with the committed files, or writes them (--record).
 #   oracle_world*.beam, oracle_world.expected, oracle_world_halt.expected
 # usage: scripts/specfuzz/oracle-world.sh OTP_ROOT [--record]     exit 1: OTP answers otherwise

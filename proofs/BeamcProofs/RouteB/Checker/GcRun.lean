@@ -440,12 +440,15 @@ theorem entry_row_at (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86)
   have fc := S.ret.fc
   cases hc : (P.tbl.row cal).collects
   · rw [x86] at sat homes
-    refine entryCsr_congr (fun r hr => ?_) ?_ ent
+    refine entryCsr_congr (fun r hr => ?_) fc ?_ (fun kt hkt => ?_) ent
     · rw [x86] at hr ⊢
       rw [homeCsr_nc sat hc next hr (reg hc r hr)]
       exact homes r hr
     · rw [x86]
       exact sat.viewLe_of_nc hc fun _ => here.extra
+    · obtain ⟨site, top'⟩ := top kt hkt
+      rw [x86] at fc site top' ⊢
+      exact KeptStep.slots_row (tblFacts_of S) fc here.frames here.extra next hc sat site top'
   · cases ks with
     | nil => trivial
     | cons kt ks =>
@@ -486,9 +489,11 @@ theorem entry_inline (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86)
     refine ⟨site, ?_⟩
     rw [ht]
     exact AheadStay.kept_move top
-  · refine entryCsr_congr (fun _ _ => rfl) ?_ ent
-    rw [ht]
-    exact BeamcProofs.CertCheck.CutWalk.viewLe_refl _
+  · refine entryCsr_congr (fun _ _ => rfl) S.ret.fc ?_ (fun _ _ => ?_) ent
+    · rw [ht]
+      exact BeamcProofs.CertCheck.CutWalk.viewLe_refl _
+    · rw [ht]
+      exact .of_mem rfl
 
 end Entry
 

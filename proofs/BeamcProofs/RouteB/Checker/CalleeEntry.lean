@@ -53,6 +53,32 @@ theorem far_of_apart {a b : BitVec 64} (ha : a.toNat + 8 ≤ 2 ^ 64) (hb : b.toN
   have := b.isLt
   constructor <;> omega
 
+/-- **`CallFunc` writes only the return address**, below SP: a word apart from `[SP - 8, SP)` is kept. -/
+theorem call_keep {s : State W} {ra : BitVec 64} {env : MachConsts} {m' : MState}
+    (push : arch.raReg = none → arch.raPush = 8)
+    (room : s.stackLo.toNat + arch.raPush ≤ (s.m.regs arch.spReg).toNat)
+    (post : CallPost arch ra s.m env m') : ∀ b : BitVec 64, b.toNat + 8 ≤ 2 ^ 64 →
+      (b.toNat + 8 ≤ s.stackLo.toNat ∨ (s.m.regs arch.spReg).toNat ≤ b.toNat) →
+      m'.mem.read64 b = s.m.mem.read64 b := by
+  obtain ⟨-, hmem, -⟩ := post
+  intro b nw hb
+  cases hr : arch.raReg with
+  | some r => rw [hr] at hmem; rw [hmem.2]
+  | none =>
+    rw [hr] at hmem
+    have h8 := push hr
+    simp only at hmem
+    rw [hmem]
+    have hsub : (s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush).toNat + 8 =
+        (s.m.regs arch.spReg).toNat := by
+      rw [h8] at room ⊢
+      rw [BitVec.toNat_sub, BitVec.toNat_ofNat]
+      have := (s.m.regs arch.spReg).isLt
+      omega
+    have := (s.m.regs arch.spReg).isLt
+    refine read64_write64_far _ _ _ _ (far_of_apart (by omega) nw ?_)
+    omega
+
 /-- **`CallFunc` keeps the caller.** The return address goes to the word below SP, apart from the
 young generation, the `ctx` words (`sep`) and the caller's live stack; `slotsIn`: every slot root of
 the caller's levels lies in that stack (the certificate's frame layout). `regsOk`: `ctx` and the heap register are none
@@ -70,30 +96,11 @@ theorem kept_callFunc {s : State W} {f : Nat} {m' : MState}
     Kept arch abi prog s { s with
       m := m', func := f, entered := false,
       frames := ⟨s.func, s.m.pc + 1, m'.regs arch.spReg⟩ :: s.frames } := by
+  have keep := call_keep push room post
   obtain ⟨hsp, hmem, hregs, -⟩ := post
   have hreg : ∀ r, (r = arch.ctxReg ∨ r = arch.heapReg) → m'.regs r = s.m.regs r := fun r h =>
     let ⟨a, b, c⟩ := regsOk r h; hregs r a b c
   obtain ⟨hh, hy, hc, -⟩ := sep
-  -- a word apart from `[SP - 8, SP)` is kept
-  have keep : ∀ b : BitVec 64, b.toNat + 8 ≤ 2 ^ 64 → (b.toNat + 8 ≤ s.stackLo.toNat ∨
-      (s.m.regs arch.spReg).toNat ≤ b.toNat) → m'.mem.read64 b = s.m.mem.read64 b := by
-    intro b nw hb
-    cases hr : arch.raReg with
-    | some r => rw [hr] at hmem; rw [hmem.2]
-    | none =>
-      rw [hr] at hmem
-      have h8 := push hr
-      simp only at hmem
-      rw [hmem]
-      have hsub : (s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush).toNat + 8 =
-          (s.m.regs arch.spReg).toNat := by
-        rw [h8] at room ⊢
-        rw [BitVec.toNat_sub, BitVec.toNat_ofNat]
-        have := (s.m.regs arch.spReg).isLt
-        omega
-      have := (s.m.regs arch.spReg).isLt
-      refine read64_write64_far _ _ _ _ (far_of_apart (by omega) nw ?_)
-      omega
   have hlim : ctxWord abi { s with
       m := m', func := f, entered := false,
       frames := ⟨s.func, s.m.pc + 1, m'.regs arch.spReg⟩ :: s.frames } .stackLimit =

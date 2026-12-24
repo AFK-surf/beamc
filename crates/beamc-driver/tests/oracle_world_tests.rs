@@ -1,5 +1,5 @@
 //! beamrt against OTP 29.1.2 for the oracles of the reference semantics that stand for the world,
-//! `Runtime.invokeBif`, `send` and `wait` (TCB-ORACLE, `TCB_UNTESTED` `U-ORACLE-BEAMRT`). They are
+//! `Runtime.invokeBif`, `send` and `wait` (TCB-ORACLE). They are
 //! parameters in Lean, with nothing to run, so the reference is what OTP does with the same request
 //! in the same state.
 //!
@@ -73,7 +73,7 @@ struct Known {
 }
 
 /// `Kind<TAB>Key<TAB>Beamrt's lines<TAB>Reason`. `scope`: beamrt does something else by design, named in
-/// TCB-ORACLE's text; `bug`: to be fixed, the row stays open while a certified program can reach it.
+/// TCB-ORACLE's text; `bug`: to be fixed, with an open row in TCB_UNTESTED while there is one.
 fn known(text: &str) -> BTreeMap<String, Known> {
     let lines = text.lines().filter(|l| !l.starts_with('#') && !l.is_empty());
     lines

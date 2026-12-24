@@ -112,7 +112,8 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
     (osep : MachEv.OffSeparated (P.X g).mabi (P.X g).prog (R.T.st k'.1))
     (omem : MachEv.OffInMem (P.X g).prog (R.T.st k'.1))
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackR P mabi R row ks σs (R.T.st k.1))
-    (ent : EntryCsr P mabi eC ks (R.T.st k.1)) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1) :
+    (ent : EntryCsr P mabi eC ks (R.T.st k.1)) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart)
+    (fc : Callee.FrameCert P.arch P.prog) (pend : Pend P R ks k.1) :
     ∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
       (if p.shape.src i then (semW P mabi R).SrcPlus σs evs σs'
        else σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k) ∧
@@ -193,7 +194,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
         nh.keep pk.handlers pk.stack⟩, ?_,
       pend_hop nr hRB hop (by rw [hst]) pend⟩ <;> rw [hst]
     swap
-    · refine EntryCsrOf.entryCsr_congr (fun _ _ => rfl) ?_ ent
+    · refine EntryCsrOf.entryCsr_congr (fun _ _ => rfl) fc ?_ (fun _ _ => .of_mem rfl) ent
       exact viewLe_refl _
     exact ahead.keep pk.world pk.mailbox pk.pid rfl rfl rfl (viewLe_refl _)
 

@@ -51,398 +51,6 @@ fn error(message: &str) -> CompileError {
     CompileError::new("wasm", message.into())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stack_growth_propagates_through_frameless_tail_calls() {
-        let nil = SsaInstr::ConstNil { dst: ValId(0) };
-        let function = |id, instrs, term| LowFunction {
-            ssa: SsaFunction {
-                id: FuncId(id),
-                mod_atom: 0,
-                fun_atom: 0,
-                arity: 0,
-                conv: ssa::CallConv::Boxed,
-                param_types: vec![],
-                ret_types: vec![ssa::ValType::Term],
-                blocks: vec![ssa::SsaBlock {
-                    id: BlockId(0),
-                    params: vec![],
-                    instrs,
-                    term,
-                }],
-                val_types: vec![ssa::ValType::Term],
-            },
-            safepoints: vec![],
-        };
-        let program = LowProgram {
-            atom_table: vec![],
-            functions: vec![
-                function(
-                    0,
-                    vec![],
-                    SsaTerm::TailCallDirect {
-                        callee: FuncId(1),
-                        args: vec![],
-                    },
-                ),
-                function(1, vec![nil], SsaTerm::Return(vec![ValId(0)])),
-                function(
-                    2,
-                    vec![SsaInstr::ConstNil { dst: ValId(0) }],
-                    SsaTerm::Return(vec![ValId(0)]),
-                ),
-            ],
-            exports: vec![],
-            literals: vec![],
-            on_load: vec![],
-            records: vec![],
-        };
-        assert_eq!(ops::nothrow(&program, [0, 0, 0].into_iter()), [true; 3]);
-        assert_eq!(
-            ops::nothrow(&program, [0, 16, 0].into_iter()),
-            [false, false, true],
-        );
-    }
-
-    #[test]
-    fn local_limit_is_per_region_instead_of_per_ssa_function() {
-        let mut atom_table: Vec<_> = ssa::WELL_KNOWN_ATOM_NAMES
-            .iter()
-            .map(|name| (*name).into())
-            .collect();
-        let mod_atom = atom_table.len() as u32;
-        atom_table.extend(["local_limit".into(), "main".into()]);
-        let count = MAX_WASM_LOCALS + 1;
-        // Constants need no locals, so each value reads the tuple parameter.
-        let tuple = ValId(count as u32);
-        let values = (0..count).map(|i| ValId(i as u32));
-        let mut program = LowProgram {
-            atom_table,
-            functions: vec![LowFunction {
-                ssa: SsaFunction {
-                    id: FuncId(0),
-                    mod_atom,
-                    fun_atom: mod_atom + 1,
-                    arity: 1,
-                    conv: ssa::CallConv::Boxed,
-                    param_types: vec![ssa::ValType::Term],
-                    ret_types: vec![ssa::ValType::Term],
-                    blocks: vec![ssa::SsaBlock {
-                        id: BlockId(0),
-                        params: vec![tuple],
-                        instrs: values
-                            .map(|dst| SsaInstr::TupleGet { dst, tuple, idx: 0 })
-                            .collect(),
-                        term: SsaTerm::Return(vec![ValId((count - 1) as u32)]),
-                    }],
-                    val_types: vec![ssa::ValType::Term; count + 1],
-                },
-                safepoints: vec![],
-            }],
-            exports: vec![],
-            literals: vec![],
-            on_load: vec![],
-            records: vec![],
-        };
-        let options = CompileOptions::default();
-        let err = compile(&program, Vec::new(), &options).unwrap_err();
-        assert!(err.message.contains("exceeds 50000 Wasm locals"));
-
-        let split = count / 2;
-        program.functions[0].ssa.blocks[0]
-            .instrs
-            .insert(split, SsaInstr::RedsCheck { cost: 1 });
-        program.functions[0].safepoints.push(lower_rt::Safepoint {
-            block: 0,
-            instr: split as u32,
-            line: 0,
-            roots: vec![],
-        });
-        let object = compile(&program, Vec::new(), &options).unwrap();
-        assert!(object.starts_with(b"\0asm\x01\0\0\0"));
-    }
-
-    #[test]
-    fn badarith_sink_publishes_a_distinct_dead_frame_site() {
-        let mut atoms: Vec<_> = ssa::WELL_KNOWN_ATOM_NAMES
-            .iter()
-            .map(|name| (*name).into())
-            .collect();
-        let module = atoms.len() as u32;
-        let function = module + 1;
-        atoms.extend(["sink".into(), "unbox".into()]);
-        let param = ValId(0);
-        let program = LowProgram {
-            atom_table: atoms,
-            functions: vec![LowFunction {
-                ssa: SsaFunction {
-                    id: FuncId(0),
-                    mod_atom: module,
-                    fun_atom: function,
-                    arity: 1,
-                    conv: ssa::CallConv::Boxed,
-                    param_types: vec![ssa::ValType::Term],
-                    ret_types: vec![ssa::ValType::Term],
-                    blocks: vec![ssa::SsaBlock {
-                        id: BlockId(0),
-                        params: vec![param],
-                        instrs: vec![SsaInstr::Prim {
-                            dsts: vec![ValId(1)],
-                            op: ssa::PrimOp::FloatUnbox,
-                            args: vec![param],
-                            fail: None,
-                        }],
-                        term: SsaTerm::Return(vec![param]),
-                    }],
-                    val_types: vec![ssa::ValType::Term, ssa::ValType::F64],
-                },
-                safepoints: vec![lower_rt::Safepoint {
-                    block: 0,
-                    instr: 0,
-                    line: 123,
-                    roots: vec![(param, GcRootKind::TaggedTerm)],
-                }],
-            }],
-            exports: vec![],
-            literals: vec![],
-            on_load: vec![],
-            records: vec![],
-        };
-        let object = compile(
-            &program,
-            vec![],
-            &CompileOptions {
-                tier: Tier::CpsOnly,
-                stress_gc: true,
-                ..CompileOptions::default()
-            },
-        )
-        .unwrap();
-        // One rooted site followed by one dead site with the same frame and
-        // source position. The dead site has no entries in the root table.
-        let site_table: Vec<_> = [
-            2,
-            1,
-            16,
-            0,
-            0,
-            1,
-            module,
-            function,
-            1,
-            123,
-            16,
-            SITE_FLAG_DEAD_FRAME.0,
-            0,
-            0,
-            module,
-            function,
-            1,
-            123,
-            module,
-        ]
-        .into_iter()
-        .flat_map(u32::to_le_bytes)
-        .collect();
-        assert!(object
-            .windows(site_table.len())
-            .any(|bytes| bytes == site_table));
-        // In the Wasm body, site 1 is published as an immediate for stress
-        // GC. Site 2 is assigned to a local and branches to the outer block.
-        // The tail block publishes the selected local to both site fields.
-        let branch = [0x41, 2, 0x21]; // i32.const 2; local.set
-        let exc_site = object
-            .windows(7)
-            .find_map(|bytes| {
-                (bytes.starts_with(&branch) && bytes[4..] == [0x0c, 1, 0x0b]).then_some(bytes[3])
-            })
-            .expect("branch to the badarith sink");
-        let publish = [
-            0x20,
-            SP as u8,
-            0x20,
-            exc_site,
-            0x36,
-            2,
-            SITE as u8,
-            0x20,
-            CTX as u8,
-            0x20,
-            SP as u8,
-            0x36,
-            2,
-            CTX_OFF_SAVED_SP as u8,
-            0x20,
-            CTX as u8,
-            0x20,
-            exc_site,
-            0x36,
-            2,
-            CTX_OFF_SAVED_PC as u8,
-        ];
-        assert_eq!(
-            object
-                .windows(publish.len())
-                .filter(|bytes| *bytes == publish)
-                .count(),
-            1
-        );
-    }
-
-    #[test]
-    fn constants_live_across_a_call_are_rematerialized_without_roots() {
-        let mut atoms: Vec<_> = ssa::WELL_KNOWN_ATOM_NAMES
-            .iter()
-            .map(|name| (*name).into())
-            .collect();
-        let module = atoms.len() as u32;
-        atoms.extend(["remat".into(), "caller".into(), "callee".into()]);
-        let (param, atom, result, equal) = (ValId(0), ValId(1), ValId(2), ValId(3));
-        let callee = |id| LowFunction {
-            ssa: SsaFunction {
-                id: FuncId(id),
-                mod_atom: module,
-                fun_atom: module + 2,
-                arity: 1,
-                conv: ssa::CallConv::Boxed,
-                param_types: vec![ssa::ValType::Term],
-                ret_types: vec![ssa::ValType::Term],
-                blocks: vec![ssa::SsaBlock {
-                    id: BlockId(0),
-                    params: vec![param],
-                    instrs: vec![SsaInstr::RedsCheck { cost: 2 }],
-                    term: SsaTerm::Return(vec![param]),
-                }],
-                val_types: vec![ssa::ValType::Term],
-            },
-            safepoints: vec![lower_rt::Safepoint {
-                block: 0,
-                instr: 0,
-                line: 0,
-                roots: vec![(param, GcRootKind::TaggedTerm)],
-            }],
-        };
-        let caller = LowFunction {
-            ssa: SsaFunction {
-                id: FuncId(0),
-                mod_atom: module,
-                fun_atom: module + 1,
-                arity: 1,
-                conv: ssa::CallConv::Boxed,
-                param_types: vec![ssa::ValType::Term],
-                ret_types: vec![ssa::ValType::Term],
-                blocks: vec![ssa::SsaBlock {
-                    id: BlockId(0),
-                    params: vec![param],
-                    instrs: vec![
-                        SsaInstr::ConstAtom {
-                            dst: atom,
-                            atom_id: module,
-                        },
-                        SsaInstr::CallDirect {
-                            dsts: vec![result],
-                            callee: FuncId(1),
-                            args: vec![param],
-                            exc: None,
-                        },
-                        SsaInstr::CmpEq {
-                            dst: equal,
-                            lhs: result,
-                            rhs: atom,
-                        },
-                    ],
-                    term: SsaTerm::Return(vec![param]),
-                }],
-                val_types: vec![
-                    ssa::ValType::Term,
-                    ssa::ValType::Term,
-                    ssa::ValType::Term,
-                    ssa::ValType::Bool,
-                ],
-            },
-            // LowSSA roots every live term, the constant included.
-            safepoints: vec![lower_rt::Safepoint {
-                block: 0,
-                instr: 1,
-                line: 7,
-                roots: vec![
-                    (param, GcRootKind::TaggedTerm),
-                    (atom, GcRootKind::TaggedTerm),
-                ],
-            }],
-        };
-        assert!(remat_table(&caller.ssa)[atom.0 as usize].is_some());
-        let program = LowProgram {
-            atom_table: atoms,
-            functions: vec![caller, callee(1)],
-            exports: vec![],
-            literals: vec![],
-            on_load: vec![],
-            records: vec![],
-        };
-        for tier in [Tier::CpsOnly, Tier::Direct, Tier::MinBudget] {
-            let object = compile(
-                &program,
-                vec![],
-                &CompileOptions {
-                    tier,
-                    ..CompileOptions::default()
-                },
-            )
-            .unwrap();
-            // The call site keeps one slot and one root, for the parameter.
-            let site: Vec<_> = [16, 0, 0, 1, module, module + 1, 1, 7]
-                .into_iter()
-                .flat_map(u32::to_le_bytes)
-                .collect();
-            assert!(object.windows(site.len()).any(|bytes| bytes == site));
-        }
-
-        // A boxed float constant allocates, so it stays an ordinary value.
-        let mut boxed = program.functions[0].ssa.clone();
-        boxed.blocks[0].instrs[0] = SsaInstr::ConstFloatBits {
-            dst: atom,
-            bits: 1.5f64.to_bits(),
-        };
-        assert!(remat_table(&boxed)[atom.0 as usize].is_none());
-        boxed.val_types[atom.0 as usize] = ssa::ValType::F64;
-        assert!(remat_table(&boxed)[atom.0 as usize].is_some());
-    }
-
-    #[test]
-    fn signed_space_checks_match_widened_address_checks() {
-        // A heap arena and a stack chunk each fit within a signed Wasm
-        // offset. Exercise the same gaps at both ends of linear memory.
-        let mut rng = 0xcb08_u32;
-        for base in [0u32, 0x7fff_fff8, 0xffff_fff8] {
-            for gap in [0, 8, 16, 0x7fff_fff8] {
-                let low = base.saturating_sub(gap);
-                let high = low + gap;
-                for (end, start) in [(high, low), (low, high)] {
-                    for bytes in [0, 8, u64::from(gap), u64::from(gap) + 8, 1 << 31, 1 << 35] {
-                        let signed =
-                            bytes >= (1 << 31) || (end.wrapping_sub(start) as i32) < bytes as i32;
-                        assert_eq!(signed, u64::from(end) < u64::from(start) + bytes);
-                    }
-                }
-            }
-        }
-        for _ in 0..4096 {
-            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
-            let gap = rng & 0x7fff_fff8;
-            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
-            let start = rng.min(u32::MAX - gap);
-            let end = start + gap;
-            let bytes = (rng ^ gap) & 0xffff_fff8;
-            let signed = bytes >= (1 << 31) || (end.wrapping_sub(start) as i32) < bytes as i32;
-            assert_eq!(signed, u64::from(end) < u64::from(start) + u64::from(bytes));
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 struct ReturnAbi {
     sig: Sig,
@@ -3478,5 +3086,397 @@ impl Emitter<'_, '_> {
             self.put(val);
         }
         self.b.byte(0x0b);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stack_growth_propagates_through_frameless_tail_calls() {
+        let nil = SsaInstr::ConstNil { dst: ValId(0) };
+        let function = |id, instrs, term| LowFunction {
+            ssa: SsaFunction {
+                id: FuncId(id),
+                mod_atom: 0,
+                fun_atom: 0,
+                arity: 0,
+                conv: ssa::CallConv::Boxed,
+                param_types: vec![],
+                ret_types: vec![ssa::ValType::Term],
+                blocks: vec![ssa::SsaBlock {
+                    id: BlockId(0),
+                    params: vec![],
+                    instrs,
+                    term,
+                }],
+                val_types: vec![ssa::ValType::Term],
+            },
+            safepoints: vec![],
+        };
+        let program = LowProgram {
+            atom_table: vec![],
+            functions: vec![
+                function(
+                    0,
+                    vec![],
+                    SsaTerm::TailCallDirect {
+                        callee: FuncId(1),
+                        args: vec![],
+                    },
+                ),
+                function(1, vec![nil], SsaTerm::Return(vec![ValId(0)])),
+                function(
+                    2,
+                    vec![SsaInstr::ConstNil { dst: ValId(0) }],
+                    SsaTerm::Return(vec![ValId(0)]),
+                ),
+            ],
+            exports: vec![],
+            literals: vec![],
+            on_load: vec![],
+            records: vec![],
+        };
+        assert_eq!(ops::nothrow(&program, [0, 0, 0].into_iter()), [true; 3]);
+        assert_eq!(
+            ops::nothrow(&program, [0, 16, 0].into_iter()),
+            [false, false, true],
+        );
+    }
+
+    #[test]
+    fn local_limit_is_per_region_instead_of_per_ssa_function() {
+        let mut atom_table: Vec<_> = ssa::WELL_KNOWN_ATOM_NAMES
+            .iter()
+            .map(|name| (*name).into())
+            .collect();
+        let mod_atom = atom_table.len() as u32;
+        atom_table.extend(["local_limit".into(), "main".into()]);
+        let count = MAX_WASM_LOCALS + 1;
+        // Constants need no locals, so each value reads the tuple parameter.
+        let tuple = ValId(count as u32);
+        let values = (0..count).map(|i| ValId(i as u32));
+        let mut program = LowProgram {
+            atom_table,
+            functions: vec![LowFunction {
+                ssa: SsaFunction {
+                    id: FuncId(0),
+                    mod_atom,
+                    fun_atom: mod_atom + 1,
+                    arity: 1,
+                    conv: ssa::CallConv::Boxed,
+                    param_types: vec![ssa::ValType::Term],
+                    ret_types: vec![ssa::ValType::Term],
+                    blocks: vec![ssa::SsaBlock {
+                        id: BlockId(0),
+                        params: vec![tuple],
+                        instrs: values
+                            .map(|dst| SsaInstr::TupleGet { dst, tuple, idx: 0 })
+                            .collect(),
+                        term: SsaTerm::Return(vec![ValId((count - 1) as u32)]),
+                    }],
+                    val_types: vec![ssa::ValType::Term; count + 1],
+                },
+                safepoints: vec![],
+            }],
+            exports: vec![],
+            literals: vec![],
+            on_load: vec![],
+            records: vec![],
+        };
+        let options = CompileOptions::default();
+        let err = compile(&program, Vec::new(), &options).unwrap_err();
+        assert!(err.message.contains("exceeds 50000 Wasm locals"));
+
+        let split = count / 2;
+        program.functions[0].ssa.blocks[0]
+            .instrs
+            .insert(split, SsaInstr::RedsCheck { cost: 1 });
+        program.functions[0].safepoints.push(lower_rt::Safepoint {
+            block: 0,
+            instr: split as u32,
+            line: 0,
+            roots: vec![],
+        });
+        let object = compile(&program, Vec::new(), &options).unwrap();
+        assert!(object.starts_with(b"\0asm\x01\0\0\0"));
+    }
+
+    #[test]
+    fn badarith_sink_publishes_a_distinct_dead_frame_site() {
+        let mut atoms: Vec<_> = ssa::WELL_KNOWN_ATOM_NAMES
+            .iter()
+            .map(|name| (*name).into())
+            .collect();
+        let module = atoms.len() as u32;
+        let function = module + 1;
+        atoms.extend(["sink".into(), "unbox".into()]);
+        let param = ValId(0);
+        let program = LowProgram {
+            atom_table: atoms,
+            functions: vec![LowFunction {
+                ssa: SsaFunction {
+                    id: FuncId(0),
+                    mod_atom: module,
+                    fun_atom: function,
+                    arity: 1,
+                    conv: ssa::CallConv::Boxed,
+                    param_types: vec![ssa::ValType::Term],
+                    ret_types: vec![ssa::ValType::Term],
+                    blocks: vec![ssa::SsaBlock {
+                        id: BlockId(0),
+                        params: vec![param],
+                        instrs: vec![SsaInstr::Prim {
+                            dsts: vec![ValId(1)],
+                            op: ssa::PrimOp::FloatUnbox,
+                            args: vec![param],
+                            fail: None,
+                        }],
+                        term: SsaTerm::Return(vec![param]),
+                    }],
+                    val_types: vec![ssa::ValType::Term, ssa::ValType::F64],
+                },
+                safepoints: vec![lower_rt::Safepoint {
+                    block: 0,
+                    instr: 0,
+                    line: 123,
+                    roots: vec![(param, GcRootKind::TaggedTerm)],
+                }],
+            }],
+            exports: vec![],
+            literals: vec![],
+            on_load: vec![],
+            records: vec![],
+        };
+        let object = compile(
+            &program,
+            vec![],
+            &CompileOptions {
+                tier: Tier::CpsOnly,
+                stress_gc: true,
+                ..CompileOptions::default()
+            },
+        )
+        .unwrap();
+        // One rooted site followed by one dead site with the same frame and
+        // source position. The dead site has no entries in the root table.
+        let site_table: Vec<_> = [
+            2,
+            1,
+            16,
+            0,
+            0,
+            1,
+            module,
+            function,
+            1,
+            123,
+            16,
+            SITE_FLAG_DEAD_FRAME.0,
+            0,
+            0,
+            module,
+            function,
+            1,
+            123,
+            module,
+        ]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+        assert!(object
+            .windows(site_table.len())
+            .any(|bytes| bytes == site_table));
+        // In the Wasm body, site 1 is published as an immediate for stress
+        // GC. Site 2 is assigned to a local and branches to the outer block.
+        // The tail block publishes the selected local to both site fields.
+        let branch = [0x41, 2, 0x21]; // i32.const 2; local.set
+        let exc_site = object
+            .windows(7)
+            .find_map(|bytes| {
+                (bytes.starts_with(&branch) && bytes[4..] == [0x0c, 1, 0x0b]).then_some(bytes[3])
+            })
+            .expect("branch to the badarith sink");
+        let publish = [
+            0x20,
+            SP as u8,
+            0x20,
+            exc_site,
+            0x36,
+            2,
+            SITE as u8,
+            0x20,
+            CTX as u8,
+            0x20,
+            SP as u8,
+            0x36,
+            2,
+            CTX_OFF_SAVED_SP as u8,
+            0x20,
+            CTX as u8,
+            0x20,
+            exc_site,
+            0x36,
+            2,
+            CTX_OFF_SAVED_PC as u8,
+        ];
+        assert_eq!(
+            object
+                .windows(publish.len())
+                .filter(|bytes| *bytes == publish)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn constants_live_across_a_call_are_rematerialized_without_roots() {
+        let mut atoms: Vec<_> = ssa::WELL_KNOWN_ATOM_NAMES
+            .iter()
+            .map(|name| (*name).into())
+            .collect();
+        let module = atoms.len() as u32;
+        atoms.extend(["remat".into(), "caller".into(), "callee".into()]);
+        let (param, atom, result, equal) = (ValId(0), ValId(1), ValId(2), ValId(3));
+        let callee = |id| LowFunction {
+            ssa: SsaFunction {
+                id: FuncId(id),
+                mod_atom: module,
+                fun_atom: module + 2,
+                arity: 1,
+                conv: ssa::CallConv::Boxed,
+                param_types: vec![ssa::ValType::Term],
+                ret_types: vec![ssa::ValType::Term],
+                blocks: vec![ssa::SsaBlock {
+                    id: BlockId(0),
+                    params: vec![param],
+                    instrs: vec![SsaInstr::RedsCheck { cost: 2 }],
+                    term: SsaTerm::Return(vec![param]),
+                }],
+                val_types: vec![ssa::ValType::Term],
+            },
+            safepoints: vec![lower_rt::Safepoint {
+                block: 0,
+                instr: 0,
+                line: 0,
+                roots: vec![(param, GcRootKind::TaggedTerm)],
+            }],
+        };
+        let caller = LowFunction {
+            ssa: SsaFunction {
+                id: FuncId(0),
+                mod_atom: module,
+                fun_atom: module + 1,
+                arity: 1,
+                conv: ssa::CallConv::Boxed,
+                param_types: vec![ssa::ValType::Term],
+                ret_types: vec![ssa::ValType::Term],
+                blocks: vec![ssa::SsaBlock {
+                    id: BlockId(0),
+                    params: vec![param],
+                    instrs: vec![
+                        SsaInstr::ConstAtom {
+                            dst: atom,
+                            atom_id: module,
+                        },
+                        SsaInstr::CallDirect {
+                            dsts: vec![result],
+                            callee: FuncId(1),
+                            args: vec![param],
+                            exc: None,
+                        },
+                        SsaInstr::CmpEq {
+                            dst: equal,
+                            lhs: result,
+                            rhs: atom,
+                        },
+                    ],
+                    term: SsaTerm::Return(vec![param]),
+                }],
+                val_types: vec![
+                    ssa::ValType::Term,
+                    ssa::ValType::Term,
+                    ssa::ValType::Term,
+                    ssa::ValType::Bool,
+                ],
+            },
+            // LowSSA roots every live term, the constant included.
+            safepoints: vec![lower_rt::Safepoint {
+                block: 0,
+                instr: 1,
+                line: 7,
+                roots: vec![
+                    (param, GcRootKind::TaggedTerm),
+                    (atom, GcRootKind::TaggedTerm),
+                ],
+            }],
+        };
+        assert!(remat_table(&caller.ssa)[atom.0 as usize].is_some());
+        let program = LowProgram {
+            atom_table: atoms,
+            functions: vec![caller, callee(1)],
+            exports: vec![],
+            literals: vec![],
+            on_load: vec![],
+            records: vec![],
+        };
+        for tier in [Tier::CpsOnly, Tier::Direct, Tier::MinBudget] {
+            let object = compile(
+                &program,
+                vec![],
+                &CompileOptions {
+                    tier,
+                    ..CompileOptions::default()
+                },
+            )
+            .unwrap();
+            // The call site keeps one slot and one root, for the parameter.
+            let site: Vec<_> = [16, 0, 0, 1, module, module + 1, 1, 7]
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect();
+            assert!(object.windows(site.len()).any(|bytes| bytes == site));
+        }
+
+        // A boxed float constant allocates, so it stays an ordinary value.
+        let mut boxed = program.functions[0].ssa.clone();
+        boxed.blocks[0].instrs[0] = SsaInstr::ConstFloatBits {
+            dst: atom,
+            bits: 1.5f64.to_bits(),
+        };
+        assert!(remat_table(&boxed)[atom.0 as usize].is_none());
+        boxed.val_types[atom.0 as usize] = ssa::ValType::F64;
+        assert!(remat_table(&boxed)[atom.0 as usize].is_some());
+    }
+
+    #[test]
+    fn signed_space_checks_match_widened_address_checks() {
+        // A heap arena and a stack chunk each fit within a signed Wasm
+        // offset. Exercise the same gaps at both ends of linear memory.
+        let mut rng = 0xcb08_u32;
+        for base in [0u32, 0x7fff_fff8, 0xffff_fff8] {
+            for gap in [0, 8, 16, 0x7fff_fff8] {
+                let low = base.saturating_sub(gap);
+                let high = low + gap;
+                for (end, start) in [(high, low), (low, high)] {
+                    for bytes in [0, 8, u64::from(gap), u64::from(gap) + 8, 1 << 31, 1 << 35] {
+                        let signed =
+                            bytes >= (1 << 31) || (end.wrapping_sub(start) as i32) < bytes as i32;
+                        assert_eq!(signed, u64::from(end) < u64::from(start) + bytes);
+                    }
+                }
+            }
+        }
+        for _ in 0..4096 {
+            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+            let gap = rng & 0x7fff_fff8;
+            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+            let start = rng.min(u32::MAX - gap);
+            let end = start + gap;
+            let bytes = (rng ^ gap) & 0xffff_fff8;
+            let signed = bytes >= (1 << 31) || (end.wrapping_sub(start) as i32) < bytes as i32;
+            assert_eq!(signed, u64::from(end) < u64::from(start) + u64::from(bytes));
+        }
     }
 }

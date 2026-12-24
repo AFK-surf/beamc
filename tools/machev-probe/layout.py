@@ -74,7 +74,10 @@ try:
     r = find_path(tab.type, lambda t: t.name is not None and t.name.endswith("atom::Inner"))
     off_inner = r[1]; inner = r[2]
     nf = field(inner, "names")
-    extra["atoms_names_len"] = off_inner + nf.bitpos // 8 + vec_len_off(nf.type.strip_typedefs())
+    at = off_inner + nf.bitpos // 8
+    extra["atoms_names_len"] = at + vec_len_off(nf.type.strip_typedefs())
+    extra["atoms_names_ptr"] = at + find_path(nf.type, lambda t: t.code == gdb.TYPE_CODE_PTR)[1]
+    extra["atoms_first_id"] = off_inner + field(inner, "first_id").bitpos // 8
     extra["atoms_table_sym"] = tab.linkage_name
     # the registered program names (`ProgramAtoms.names`, a boxed slice of `&'static str`), for
     # linkimage.py: the slice's pointer and length words

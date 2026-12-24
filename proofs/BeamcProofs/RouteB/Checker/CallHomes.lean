@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.BarrierSorted
 import BeamcProofs.CertCheck.CsrHomesOk
 import BeamcProofs.CertCheck.CsrHomesWalk
+import BeamcProofs.CertCheck.GcTgtWalk
 import BeamcProofs.RouteB.Checker.CallClause
 import BeamcProofs.RouteB.Checker.HeapMovesRun
 
@@ -25,6 +26,7 @@ open BeamcProofs.CertCheck.CallVals (callOp_at packed_ne)
 open BeamcProofs.CertCheck.CsrHomesAt (HomesTab homesAt_of_tab)
 open BeamcProofs.CertCheck.CsrSiteMach (HomesAt homesAt_nosave)
 open BeamcProofs.CertCheck.CutWalk
+open BeamcProofs.CertCheck.GcTgtWalk (step_tree_roots)
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.CertCheck.Walk (CohAtP Facts facts_back' frameStable_walkEnvS)
 open BeamcProofs.RouteB.Checker.CallClause (CallHere)
@@ -142,24 +144,6 @@ theorem homes_barrier (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {eC : Nat 
     (BeamcProofs.CertCheck.CsrHomesOk.barrier_gc_homes hgc (col _ _ _ _ hk)) slots fit up
 
 /-! ## A direct call is made inside the frame -/
-
-/-- `step_tree_ok` checks a barrier's roots. -/
-theorem step_tree_roots {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : opt_verify.seg.SymStep}
-    (h : opt_verify.seg.step_tree_ok ar st = ok true) {op : U32} {imm : alloc.vec.Vec U64}
-    {args : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
-    (hk : st.kind = .Barrier op imm args roots) :
-    opt_verify.seg.roots_ok ar (alloc.vec.Vec.deref roots) = ok true := by
-  unfold opt_verify.seg.step_tree_ok at h
-  obtain ⟨ok1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨ok2, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  by_cases hn : ok2 = true
-  · rw [if_pos hn, hk] at h
-    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases b with
-    | true => exact h
-    | false => simp at h
-  · rw [if_neg hn] at h
-    exact absurd (Result.ok_injective h) hn
 
 /-- **A direct call is made where the frame is entered, or by a function that saves nothing.** -/
 theorem call_framed {W : SegCalls} {ci : Usize} {y : WState} {s : opt_verify.seg.Segment} {arms : Slice U32}

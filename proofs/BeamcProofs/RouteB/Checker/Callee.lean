@@ -299,12 +299,68 @@ home only). -/
 def homeCsr (arch : MachEv.Arch) (prog : MachEv.Prog) (t : State W) (r : Nat) : BitVec 64 :=
   t.read (frameLoc arch prog t 0 0 (.reg r))
 
+/-- **The roots of `s`'s levels as one move** (`MachEv.RelocFn`'s form, seen from a callee): the word `w i x` that
+root `x` of level `i` has become is one function of the word it was at `s`, the same for every root, and the identity
+on immediates. Stated of the roots that are immediates or represent a value, as `RelocFn` is. -/
+def RootsMoved (arch : MachEv.Arch) (prog : MachEv.Prog) (s : State W) (w : Nat → FLoc → BitVec 64) : Prop :=
+  ∃ g : BitVec 64 → BitVec 64, (∀ a, a &&& 3#64 = 3#64 → g a = a) ∧
+    ∀ i x, i ≤ s.frames.length → x ∈ rowAt prog s i →
+      (s.read (lvlLoc arch prog s 0 i x) &&& 3#64 = 3#64 ∨
+        ∃ v, FullRepr (heapView arch prog s) (s.read (lvlLoc arch prog s 0 i x)) v) →
+      w i x = g (s.read (lvlLoc arch prog s 0 i x))
+
+/-- Nothing moved. -/
+theorem RootsMoved.refl (s : State W) :
+    RootsMoved arch prog s fun i x => s.read (lvlLoc arch prog s 0 i x) :=
+  ⟨id, fun _ _ => rfl, fun _ _ _ _ _ => rfl⟩
+
+/-- The same words at the roots. -/
+theorem RootsMoved.congr {s : State W} {w w' : Nat → FLoc → BitVec 64} (h : RootsMoved arch prog s w)
+    (e : ∀ i x, i ≤ s.frames.length → x ∈ rowAt prog s i → w' i x = w i x) : RootsMoved arch prog s w' := by
+  obtain ⟨g, g3, gw⟩ := h
+  exact ⟨g, g3, fun i x hi hx hv => (e i x hi hx).trans (gw i x hi hx hv)⟩
+
+/-- **A collection after the moves so far** is one move: `g'`, given at the words that are immediates or represent a
+value in the view `H` it starts from, where the moved words represent what they did (`repr`). -/
+theorem RootsMoved.trans {s : State W} {w w' : Nat → FLoc → BitVec 64} (h : RootsMoved arch prog s w) {H : HeapView}
+    (repr : ∀ i x v, i ≤ s.frames.length → x ∈ rowAt prog s i →
+      FullRepr (heapView arch prog s) (s.read (lvlLoc arch prog s 0 i x)) v → FullRepr H (w i x) v)
+    (next : ∃ g' : BitVec 64 → BitVec 64, (∀ a, a &&& 3#64 = 3#64 → g' a = a) ∧
+      ∀ i x, i ≤ s.frames.length → x ∈ rowAt prog s i →
+        (w i x &&& 3#64 = 3#64 ∨ ∃ v, FullRepr H (w i x) v) → w' i x = g' (w i x)) :
+    RootsMoved arch prog s w' := by
+  obtain ⟨g, g3, gw⟩ := h
+  obtain ⟨g', g3', gw'⟩ := next
+  refine ⟨fun a => g' (g a), fun a ha => ?_, fun i x hi hx hv => ?_⟩
+  · show g' (g a) = a
+    rw [g3 a ha, g3' a ha]
+  · have e := gw i x hi hx hv
+    show w' i x = g' (g (s.read (lvlLoc arch prog s 0 i x)))
+    rw [← e]
+    refine gw' i x hi hx ?_
+    rcases hv with h3 | ⟨v, hv⟩
+    · exact .inl (by rw [e, g3 _ h3]; exact h3)
+    · exact .inr ⟨v, repr i x v hi hx hv⟩
+
+/-- **The slot roots of `s`'s levels read the same** at `t` and at `t'`. -/
+def SameRoots (arch : MachEv.Arch) (prog : MachEv.Prog) (s t t' : State W) : Prop :=
+  ∀ i x b, i ≤ s.frames.length → x ∈ rowAt prog s i → lvlLoc arch prog s 0 i x = .slot b →
+    t'.m.mem.read64 b = t.m.mem.read64 b
+
+theorem SameRoots.of_mem {s t t' : State W} (h : t'.m.mem = t.m.mem) : SameRoots arch prog s t t' :=
+  fun _ _ _ _ _ _ => by rw [h]
+
+theorem SameRoots.trans {s t u v : State W} (h : SameRoots arch prog s t u) (h' : SameRoots arch prog s u v) :
+    SameRoots arch prog s t v :=
+  fun i x b hi hx hl => (h' i x b hi hx hl).trans (h i x b hi hx hl)
+
 /-- **What the callee has kept of its caller so far** (the `CallBack` clauses that hold at every
 state of the callee's own frame, P1 12-15): `ctx` kept, every word of the caller's live stack
 unchanged or a slot root, every root of every caller level still representing its value **at its
 location seen from the callee** (`lvlLoc` with one frame more: a CSR root moves to the callee's save
 slot once saved; the callee's collections relocate it there through `machRoots`' outer frames), the
-process parts kept, the caller's non-root CSRs unchanged at their home, and the stack-limit bound.
+process parts kept, the caller's non-root CSRs unchanged at their home, the stack-limit bound, and the caller's
+roots moved as one function (`move`).
 The callee's summary row writes every `ctx` word (Fable P1-2: it raises, grows its stack, calls
 `OSBODY` rows), so no `ctx` word is kept and none is a root (`machRoots … (fun _ => true)`). At the
 return edge (`e = 0` again) these are the `CallBack` of that collecting row. -/
@@ -324,6 +380,7 @@ structure SoFar (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (s 
   csr : ∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true) →
     homeCsr arch prog t r = s.m.regs r
   slim : StackLim abi s t
+  move : RootsMoved arch prog s fun i x => t.read (lvlLoc arch prog t 1 i x)
 
 /-- `StackLim` composes. -/
 theorem stackLim_trans {abi : MachEv.Abi} {s t u : State W} (h₁ : StackLim abi s t)
@@ -422,7 +479,14 @@ theorem soFar_callBack {row : AbiRow} {s t t' : State W} {sp : BitVec 64} (hc : 
   have rel := hh.1.1
   have same := lvlLoc_congr (arch := arch) (prog := prog) cb.frames cb.func cb.sp
     (ten.imp_left fun h => (cb.entered h).trans h.symm)
-  refine ⟨c1, c2, stack, fun i x v hi hx hv => ?_, c5, csr, stackLim_trans sf.slim sl⟩
+  refine ⟨c1, c2, stack, fun i x v hi hx hv => ?_, c5, csr, stackLim_trans sf.slim sl,
+    sf.move.trans sf.roots ?_⟩
+  swap
+  · obtain ⟨g, g3, gw⟩ := cb.move hc
+    refine ⟨g, g3, fun i x hi hx hv => ?_⟩
+    show t'.read (lvlLoc arch prog t' 1 i x) = _
+    rw [same]
+    exact gw _ (lvlLoc_mem_machRoots hfr hi hx) hv
   have h1 := sf.roots i x v hi hx hv
   have h2 := rel _ (lvlLoc_mem_machRoots (abi := abi) (k := t.m.pc + 1) (liveX := row.liveX t.m)
     (written := row.ctxWrites) hfr hi hx) v h1
@@ -655,10 +719,14 @@ theorem homeCsr_eq {u : State W} (en : FrameUp arch prog u) (r : Nat) :
 /-- **`entered` does not matter to a callee that saves no CSR.** -/
 theorem soFar_entered {s t : State W} (b : Bool) (h : prog.saved arch t.func = [])
     (sf : SoFar arch abi prog s t) : SoFar arch abi prog s { t with entered := b } := by
-  refine ⟨sf.ctx, sf.ctxAddr, sf.stack, fun i x v hi hx hv => ?_, sf.procs, fun r hr hn => ?_, sf.slim⟩
+  refine ⟨sf.ctx, sf.ctxAddr, sf.stack, fun i x v hi hx hv => ?_, sf.procs, fun r hr hn => ?_, sf.slim,
+    sf.move.congr fun i x _ _ => ?_⟩
   · rw [lvlLoc_congr (u := t) (u' := { t with entered := b }) rfl rfl rfl (.inr h)]
     exact sf.roots i x v hi hx hv
   · rw [← sf.csr r hr hn, homeCsr_eq (u := { t with entered := b }) (.inr h), homeCsr_eq (.inr h)]
+  · show State.read { t with entered := b } (lvlLoc arch prog { t with entered := b } 1 i x) = _
+    rw [lvlLoc_congr (u := t) (u' := { t with entered := b }) rfl rfl rfl (.inr h)]
+    cases lvlLoc arch prog t 1 i x <;> rfl
 
 /-- **The caller's non-root CSRs across an inner call** (proved from the frame geometry): the callee
 keeps a CSR root only once it saved it, its save slots lie in its live stack, and the save slot of
@@ -882,7 +950,26 @@ theorem exit_callBack {row : AbiRow} {s t t' : State W}
   refine ⟨⟨by simpa using hpc, by simpa using hfn, hf, hrun, by simpa [hsp'] using hsp,
     (rk _ (.inr (.inl rfl))).trans (by rw [← hum]; exact sf.ctx),
     by rw [hproc, ← hup]; exact sf.ctxAddr, fun _ => hen,
-    fun f _ hw => by simp [aw] at hw, fun a ha h8 => ?_, ?_⟩, slim⟩
+    fun f _ hw => by simp [aw] at hw, fun a ha h8 => ?_, ?_, fun _ => ?_⟩, slim⟩
+  rotate_left 2
+  · rw [lx0, aw]
+    obtain ⟨g', g3, gw⟩ := sf.move
+    refine ⟨g', g3, fun l hl hval => ?_⟩
+    simp only [machRoots, List.mem_append, List.mem_map, List.mem_flatMap, List.mem_filter] at hl
+    rcases hl with ((⟨x, hx, rfl⟩ | ⟨⟨fr, j⟩, hz, x, hx, rfl⟩) | ⟨f, ⟨-, hw⟩, rfl⟩) | ⟨i, ⟨hi, -⟩, rfl⟩
+    · have hx0 : x ∈ rowAt prog s 0 := by simpa [rowAt] using hx
+      have h0 : lvlLoc arch prog s 0 0 x = FLoc.at (s.m.regs arch.spReg) x := by simp [lvlLoc]
+      rw [← h0] at hval ⊢
+      exact (rd 0 x hx0 (Nat.zero_le _)).trans (gw 0 x (Nat.zero_le _) hx0 hval)
+    · have hj := List.mem_zipIdx_iff_getElem?.mp hz
+      have hlt : j < s.frames.length := (List.getElem?_eq_some_iff.mp hj).1
+      have hx1 : x ∈ rowAt prog s (j + 1) := by simpa [rowAt, hj] using hx
+      have h1 : lvlLoc arch prog s 0 (j + 1) x =
+          frameLoc arch prog s j (fr.sp + BitVec.ofNat 64 arch.raPush) x := by simp [lvlLoc, hj]
+      rw [← h1] at hval ⊢
+      exact (rd (j + 1) x hx1 hlt).trans (gw (j + 1) x hlt hx1 hval)
+    · simp at hw
+    · simp at hi
   · rw [hmem, ← hum]
     rcases sf.stack a ha h8 with h | h
     · exact .inr (.inl h)

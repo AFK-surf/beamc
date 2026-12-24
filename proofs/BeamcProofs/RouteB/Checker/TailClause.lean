@@ -155,7 +155,7 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     rw [hs']
     exact ⟨rfl, post.2.2.1, run0⟩
   obtain ⟨σs', evs, h1, h2, h3⟩ :=
-    tail_arm Sh hRB hC hU h0 hz thunk A.ck A.ah A.hoff hg T CL hop he (br he) hfn
+    tail_arm Sh hRB hC hU h0 hz thunk A.fc A.ck A.ah A.hoff hg T CL hop he (br he) hfn
     ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr hctx (ctx_at H.pos H.call hri) run er
     (BeamcProofs.CertCheck.TailVals.charge_erase σ1 1) pk (hstep.trans hex) safe hps hrets hlen hle repr hcsr
     (hrg _ hf' hfunc.1 hfunc.2.1 hfunc.2.2) heap

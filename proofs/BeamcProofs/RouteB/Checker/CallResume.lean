@@ -14,8 +14,8 @@ from the invariant at the call and no fact of the callee.
 * `same_step`: every accepted run of the step is at the same producer call;
 * `resume_ok`: `ResumeOk` at the continuation the source pushed (`callCont`).
 
-`ResumeOk` speaks of any return, a callee that raised included: with no destination (`ts = []`) `RetRepr` says nothing
-of the returned word, so `Inv` is proved there too, from the target's half alone. `tgt` is that half at each return
+`ResumeOk` speaks of any return, a callee that raised included. `term`: a compiled callee has one result, a term, so
+`RetRepr` always speaks of the returned word, a call without a destination included. `tgt` is the target's half there
 (`CallRuns.tgt`: BAR-TGT), under `TgtBack` and what `ResumeOk` says of the returned word (`RetRepr`: the walk's result
 register holds the returned value; a callee that raised hands back the non-value, which is no term). Other named
 premises: `homes` (the words at the callee-saved registers' homes are the entry words at the call: `csr_homes_ok`,
@@ -268,12 +268,14 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
     (one : ∀ np nr, (P.W g).sigs.val[f.val]? = some (np, nr) → nr.val ≤ 1)
     (rets0 : ∃ r, cl.pB.ri.rets.val[0]? = some r ∧ r.val = P.arch.retReg) {call : MachEv.State World}
     (homes : ∀ r ∈ P.arch.csrs, Callee.homeCsr P.arch P.prog call r = eC r)
+    -- a compiled function returns one term
+    (term : ∀ ts, List.Forall₂ (BeamcProofs.SsaSym.TyIs (P.X g).f) ds.val ts → ts = [.Term])
     -- the target's half at each return
     (tgt : ∀ kr, R.Returns k kr → R.Trav g c k0 (i + 1) (kr, 0) →
       TgtBack P mabi row ⟨g, c, chOf p (i + 1), eC, pin, k0, k, call, callCont σ1 (ds.val.map (slot (P.X g).entry))⟩
         (R.T.st kr) →
       ∀ ts vs, ResTys P ⟨g, c, chOf p (i + 1), eC, pin, k0, k, call, callCont σ1 (ds.val.map (slot (P.X g).entry))⟩ ts →
-      RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
+      ts = [.Term] → RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
       TgtRuns (P.X g) eC (Callee.homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g)
         (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr))
     (opens : ∀ k', R.ATrav k0 (i + 1) k' →
@@ -302,7 +304,11 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
   refine ⟨by have := mem_resumes hg hp (by omega : i < p.shape.len) (.inl hk); rwa [hx.1] at this,
     leftNone_congr ln same, homes, ?_⟩
   intro kr hret trav rest ts vs σs' back safe tb rt repr
-  have TG := tgt kr hret trav tb ts vs rt repr
+  have tT : ts = [.Term] := by
+    obtain ⟨ds', -, hds, tys⟩ := rt
+    obtain rfl : ds.val = ds' := dests_uniq hds
+    exact term ts tys
+  have TG := tgt kr hret trav tb ts vs rt tT repr
   obtain ⟨regs, hw, hframe, -⟩ := back
   obtain ⟨ds', one', hds, tys⟩ := rt
   obtain rfl : ds.val = ds' := dests_uniq hds

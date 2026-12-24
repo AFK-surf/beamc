@@ -190,6 +190,14 @@ theorem absorb_direct {X : CutCtx World} {W : SegCalls} {y : WState} {pin : Entr
     exact (packed_ne direct hf).elim
   · cases hop.symm.trans hop'
 
+/-- A value has one type. -/
+theorem tyIs_uniq {f : BeamcCore.Opt.ssa.SsaFunction} : ∀ {ds : List BeamcCore.Opt.ssa.ValId}
+    {ts ts' : List BeamcCore.Opt.ssa.ValType}, List.Forall₂ (BeamcProofs.SsaSym.TyIs f) ds ts →
+    List.Forall₂ (BeamcProofs.SsaSym.TyIs f) ds ts' → ts = ts'
+  | [], _, _, .nil, .nil => rfl
+  | _ :: _, _, _, .cons h t, .cons h' t' => by
+    rw [tyIs_uniq t t', Option.some.inj (Eq.trans (Eq.symm h) h')]
+
 /-! ## The clause -/
 
 /-- **The register roles a call uses.** -/
@@ -237,9 +245,10 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (tgt : ∀ q f n ct, AtDirect P g (R.T.st k.1) q f n → ∀ kr, R.Returns k kr → R.Trav g c k0 (i + 1) (kr, 0) →
       TgtBack P mabi row ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) q, ct⟩ (R.T.st kr) →
       ∀ ts vs, ResTys P ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) q, ct⟩ ts →
-      RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
+      ts = [.Term] → RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
       TgtRuns (P.X g) eC (Callee.homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g)
         (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr))
+    (rets : ∀ f, f < P.nfun → (P.X f).f.ret_types.val = [.Term])
     (homes : ∀ r ∈ P.arch.csrs, Callee.homeCsr P.arch P.prog (R.T.st k.1) r = eC r)
     (opens : ∀ k', R.ATrav k0 (i + 1) k' →
       SlotOpens (P.X g) c (P.cm g k0) (push π i (p.choice i)) i (R.T.st k'.1))
@@ -274,7 +283,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   have hfn : (R.T.st k.1).func = g := hpos.1.trans e6
   -- the source at its call
   obtain ⟨σ1, tr1, b, j, sb, ds, us, tm, ps, rts, run, er, pk, md, stop, hpcs, hsb, hins, low, hstep, safe, hps, hrets,
-    tyd, one, reads⟩ := BeamcProofs.CertCheck.CallVals.call_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs H.iter H.event
+    tyd, one, -, reads⟩ := BeamcProofs.CertCheck.CallVals.call_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs H.iter H.event
       H.body H.facts H.noNew CS.lk CS.lf S.stat (T.inv ci H.hs) (T.noErr ci H.hs) no
       (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.call hf H.direct S.wf
   obtain ⟨cf, pc, vs, hcal, -, hread, hex⟩ := BeamcProofs.CertCheck.CallVals.call_run (runtime := (P.X g).runtime)
@@ -305,7 +314,11 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     resume_ok R0 gcG Sh hg F T CS hp hx hl hk (src_call F tr segs hp (by omega) hk) hI run stop hsb hpcs hins H.run hn
       H.call hf H.direct (fun np nr h => by
         rw [tie f np nr rts h hrets, ← tyd.length_eq]
-        exact one) (rets0 _ _ _ H.call) homes (tgt _ f n _ at_) opens
+        exact one) (rets0 _ _ _ H.call) homes
+      (fun ts h => by
+        have e : rts = [.Term] := (Option.some.inj (hrets.symm.trans sigr)).trans (rets f.val hf')
+        exact (tyIs_uniq h tyd).trans e)
+      (tgt _ f n _ at_) opens
   obtain ⟨σs', evs, h1, h2, h3⟩ :=
     call_arm Sh hRB hC hU h0 hz thunk A.lay A.fc A.ck A.push A.ah A.hoff A.xr hg T CL hop he
     (br he) hfn ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr (rs _ f n at_) (sep _ f n at_) hctx

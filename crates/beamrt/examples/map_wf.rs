@@ -12,13 +12,13 @@
 //!
 //! Two things the copied words cannot decide, and a map that depends on one is undecided, not accepted:
 //! memory the probe did not copy (each map is judged twice, with that memory all zeros and all ones;
-//! the answers must agree), and an atom the program's table does not name (created at run time: its
-//! name, which orders and hashes it, is not known here). Every run first shows, on maps built for
-//! it, that the rules alone would accept both.
+//! the answers must agree), and an atom no `A` line names (created at run time after the probe last
+//! read beamrt's table: its name, which orders and hashes it, is not known here). Every run first
+//! shows, on maps built for it, that the rules alone would accept both.
 //!
 //! Input (stdin), one record a line, numbers in hex:
-//! `A <name bytes>` the program's atoms in order; `L <start> <end>` a literal area;
-//! `M <address> <bytes>` memory; `T <label> <map term>` a map in that memory; `E` judge the `T`s since
+//! `A <name bytes>` the program's atoms in order, then those created at run time; `L <start> <end>` a
+//! literal area; `M <address> <bytes>` memory; `T <label> <map term>` a map in that memory; `E` judge the `T`s since
 //! the last `E`, then drop their memory.
 //! Output: a line for each map that is not well formed (`BAD`) or not decided (`UNDECIDED`), then `#MAPWF ...` counts. Every map judged
 //! well formed is also changed in ways that break it (two keys, two children, a bitmap bit, the size)
@@ -191,7 +191,7 @@ mod linux {
         };
         let first = answers(UNCOPIED[0]);
         let _memory = copied.mapped(UNCOPIED[1]);
-        const UNNAMED: Verdict = Verdict::Undecided("a key has an atom created at run time");
+        const UNNAMED: Verdict = Verdict::Undecided("a key has an atom whose name was not read");
         let mut verdicts = Vec::new();
         for (first, (label, m)) in first.into_iter().zip(&copied.maps) {
             verdicts.push(match (first, well_formed(*m)) {

@@ -12,12 +12,13 @@ it (`AheadStay.StaysAt`): read off the frames and the stack limit at the two end
   stackTop)`, and not the stack limit;
 * `kept_off`: so it keeps the caller, whose live stack starts right above the entry slot (`RunSites.entrySlot_of_run`);
 * `kept_row`: a quiet runtime row keeps it: one that collects by `CalleeKept.kept_call`, any other by `kept_call_nc`;
-* `keeps_stay`: a step that stays, either way.
+* `keeps_stay`: a step that stays, either way;
+* `slots_stay`: and one that is no collection's leaves the caller's slot roots as they are (`AheadStay.KeepsSlots`).
 -/
 
 namespace BeamcProofs.RouteB.Checker.KeptStep
 
-open BeamcProofs.RouteB.Checker.AheadStay (KeepsCallers StaysAt)
+open BeamcProofs.RouteB.Checker.AheadStay (KeepsCallers KeepsSlots NoMove StaysAt)
 open BeamcProofs.RouteB.Checker.CallContract
 open BeamcProofs.RouteB.Checker.Callee
 open BeamcProofs.RouteB.Checker.CalleeRun
@@ -175,6 +176,35 @@ theorem kept_off {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl d
   have r := ka.read (b := b.toNat) (by omega) (by rw [k.lims.1]; exact h2) s.stackTop.isLt
   rwa [BitVec.ofNat_toNat, BitVec.setWidth_eq] at r
 
+/-- **Such a step leaves the slot roots of a pending caller as they are**: they lie above the entry slot. -/
+theorem slots_off {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl dep) (fc : FrameCert Arch.x86 prog)
+    (I : FrInv abiReal prog tbl dep s) (x : XExtraSep abiReal prog s)
+    (store : ∀ r b off, prog.opAt s.func s.m.pc = some (.Store r b off) →
+      StoreFacts prog dep s (s.m.addr b.val off))
+    (noDiv : ∀ rem, prog.opAt s.func s.m.pc ≠ some (.DivRem rem))
+    (noc : tbl.calleeAt prog s.func s.m.pc = none) (h : MachEvStep Arch.x86 abiReal prog tbl runtime s tr s')
+    (fr : s'.frames = s.frames) (out : s'.outcome = s.outcome) {q : MachEv.State W}
+    (site : SiteOk Arch.x86 abiReal prog q) (k : Kept Arch.x86 abiReal prog q s) :
+    SameRoots Arch.x86 prog q s s' := by
+  obtain ⟨ka, -⟩ := silent_mem st I x store noDiv noc h fr out
+  have es := (entrySlot_of_run I k.frames).2
+  intro i y b hi hy hl
+  obtain ⟨h1, h2⟩ := slotsIn_of saveLayout_x86 fc site.chain i y b hi hy hl
+  have r := ka.read (b := b.toNat) (by omega) (by rw [k.lims.1]; exact h2) s.stackTop.isLt
+  rwa [BitVec.ofNat_toNat, BitVec.setWidth_eq] at r
+
+/-- **So does a runtime row that resumes at the next op and does not collect.** -/
+theorem slots_row {s s' : MachEv.State W} {tr : Trace} (tf : TblFacts tbl) (fc : FrameCert Arch.x86 prog)
+    (I : FrInv abiReal prog tbl dep s) (x : XExtraSep abiReal prog s) {c : Callee}
+    (next : (tbl.row c).resumes = .next) (hcol : (tbl.row c).collects = false)
+    (sat : RowSat Arch.x86 abiReal prog runtime tbl.signals (tbl.row c) s tr s') {q : MachEv.State W}
+    (site : SiteOk Arch.x86 abiReal prog q) (k : Kept Arch.x86 abiReal prog q s) :
+    SameRoots Arch.x86 prog q s s' := by
+  have es := (entrySlot_of_run I k.frames).2
+  have ge : (s.m.regs Arch.x86.spReg).toNat ≤ entrySlot prog dep s := by
+    unfold entrySlot; exact Nat.le_add_right _ _
+  exact sameRoots_nc hcol (tf.noSlots c) saveLayout_x86 fc site.chain k.lims.1 (by omega) (rowSat_callBack sat next x)
+
 /-- A runtime row that resumes at the next op raises no stack limit. -/
 theorem lim_row {s s' : MachEv.State W} {tr : Trace} (lf : LimFacts tbl) {c : Callee}
     (sat : RowSat Arch.x86 abiReal prog runtime tbl.signals (tbl.row c) s tr s') :
@@ -279,5 +309,25 @@ theorem keeps_stay (S : ProgStat P abiReal row sigs) (cs : CodeStatic P.prog P.t
       ?_ ?_ sat site k
     · rw [e]; rcases q with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
     · rw [e]; rcases q with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+
+/-- **A step that stays and is no collection's leaves the pending callers' slot roots as they are.** -/
+theorem slots_stay (S : ProgStat P abiReal row sigs) (cs : CodeStatic P.prog P.tbl dep fl)
+    (x86 : P.arch = MachEv.Arch.x86) {s s' : MachEv.State World} {tr : Trace} (R : RunHere P dep s)
+    (store : ∀ r b off, P.prog.opAt s.func s.m.pc = some (.Store r b off) → b.val ≠ 4 →
+      StoreFacts P.prog dep s (s.m.addr b.val off))
+    (h : MachEvStep P.arch abiReal P.prog P.tbl P.runtime s tr s') (q : StaysAt P s s') (nm : NoMove P s) :
+    KeepsSlots P abiReal s s' := by
+  intro c site k
+  have fc := S.ret.fc
+  rw [x86] at site k fc ⊢
+  rcases q with ⟨noc, fr, out, -⟩ | ⟨cal, hc, q⟩
+  · rw [x86] at h
+    exact slots_off cs.run fc R.frames R.extra
+      (RunGuard.store_of cs R.frames R.probe store R.off R.bins) (fun rem => cs.noDiv rem) noc h fr out site k
+  · have sat := (BeamcProofs.Sim.F0.step_call' hc h).2
+    rw [x86] at sat
+    obtain ⟨thunkOf, unpack, exportOf, e⟩ := S.tbl
+    refine slots_row (tblFacts_of S) fc R.frames R.extra ?_ (nm cal hc) sat site k
+    rw [e]; rcases q with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
 end BeamcProofs.RouteB.Checker.KeptStep

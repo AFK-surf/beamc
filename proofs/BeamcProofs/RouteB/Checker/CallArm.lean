@@ -243,9 +243,15 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
   obtain ⟨⟨hrunning, noexit⟩, sk, ahead, rc, nh⟩ := hs
   have hcsr : EntryCsr P mabi (fun r => s'.m.regs r) (_ :: ks) s' :=
     entryCsr_call (fun r hr => ck r (.inl hr)) (by rw [hs']; exact post) (K := ⟨g, cc, ch, eC, pin, k0, k,
-      movePc σt c.pos.val, callCont σ1 (ds.map (slot (P.X g).entry))⟩) rfl rfl
+      movePc σt c.pos.val, callCont σ1 (ds.map (slot (P.X g).entry))⟩) rfl rfl fc
+      (fun i x b hi hx hl => by
+        obtain ⟨h1, h2⟩ := slotsIn_of lay fc rs.chain i x b hi hx hl
+        have lt := (movePc σt c.pos.val).stackTop.isLt
+        have h := CalleeEntry.call_keep push room post b (by omega) (.inr h1)
+        rw [hs']
+        exact h)
       (by rw [hview]; exact viewLe_refl _)
-      (by refine entryCsr_congr (fun _ _ => rfl) ?_ hcs; exact viewLe_refl _)
+      (by refine entryCsr_congr (fun _ _ => rfl) fc ?_ (fun _ _ => .of_mem rfl) hcs; exact viewLe_refl _)
   refine ⟨_, _, ?_, RetArm.srcPlus_snoc run hlow, fin _ _ (_ :: ks) _
     ⟨entered_contract (rs := c.pB.ri.args.val) (pin := pin) (σt := σt) ec ea wf x4 (by rw [x1]; exact hrs) hoff hlen hle
       (by rw [x1, x2]; exact hview) (fun r hr => hregs r (ah r (x1 ▸ hr))) (hctx.trans (by rw [hproc])) hxw
