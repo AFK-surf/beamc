@@ -20,7 +20,8 @@ matched with the walk's step, from the walk invariant at the state before it (`C
 * `data_current`: so where `TgtPc` holds, the op of such a step is the one of the walk's current call, with
   `CutInv.seen` the machine itself (`seen_data`);
 * `heapMoves_of_invBody`: `HeapRun.HeapMoves` at every local step from a state where `InvBody` holds, which is
-  `RunGuard.moves_of_walk`'s premise `loc` there.
+  `RunGuard.moves_of_walk`'s premise `loc` there. Inside a cold stub or a resolver's call no walk step holds; those
+  states are not covered.
 
 And the first hop's bound (`HeapRegOkAt`) is no second fact of the walk: the state after a local step is one more state
 of the run, where the regions are apart (`heapRegOkAt_of_here`).
@@ -127,12 +128,20 @@ theorem machStep_data {ops : List beamc_core.mach.MachOp} {m m' : MState} (h : M
        · exact ⟨trivial, fun _ => nofun, fun _ => nofun⟩
        · exact fun _ _ => nofun)
 
+/-- `NOPOS`, the label table's "no position", is past every op. -/
+theorem nopos_val : mach_verify.segprod.NOPOS.val = Usize.max := by
+  unfold mach_verify.segprod.NOPOS
+  first
+    | (simp [core.num.Usize.MAX]; done)
+    | (simp [core.num.Usize.MAX, UScalar.max_USize_eq]; done)
+    | scalar_tac
+
 /-- **Where the walk's position holds, a data op (no `CmpRI`) at the pc is the current call's**, at the call's
-stack offset. `notEdge`: as in `NoTrap.trap_current`. -/
+stack offset. At a branch's edge (`CutInv.EdgeAt`) the machine is at an entry of the label table, a `Label`
+(`CallOk.pb`), so at no data op. -/
 theorem data_current {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Std.Usize}
     {σt : MachEv.State World} {y : WState} (h : TgtPc X W pin ci σt y) {op : beamc_core.mach.MachOp}
-    (hop : W.mf.ops.val[σt.m.pc]? = some op) (dat : DataOp op) (ncmp : ∀ a i, op ≠ .CmpRI a i)
-    (notEdge : ∀ c d, W.C ci y.2.2.1.step.val = some c → ¬ EdgeAt W c σt d y) :
+    (hop : W.mf.ops.val[σt.m.pc]? = some op) (dat : DataOp op) (ncmp : ∀ a i, op ≠ .CmpRI a i) :
     ∃ (hs : ci.val < X.segs.val.length) (c : Call W.mf W.sigs W.atoms),
       X.prog.funcs[σt.func]? = some W.mf.ops.val ∧
       BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF
@@ -171,7 +180,16 @@ theorem data_current {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : St
     · exact nX n (Option.some.inj (hop'.symm.trans h))
     · obtain rfl := Option.some.inj (hop'.symm.trans h)
       exact cov
-  · exact absurd ed (notEdge c d hc)
+  · exfalso
+    obtain ⟨-, -, cond, l, l', -, -, hpc⟩ := ed
+    rcases (hI.ok _ _ hc).pb.1.labOk l' with h | ⟨l2, h⟩
+    · have lt := (List.getElem?_eq_some_iff.mp hop).1
+      have le : W.mf.ops.val.length ≤ Usize.max := W.mf.ops.property
+      rw [hpc, h, nopos_val] at lt
+      omega
+    · rw [← hpc, hop] at h
+      obtain rfl := Option.some.inj h
+      exact cov
 
 /-- **At a data op the walk reads the machine as it is** (`WalkStore.seen_store` for every data op). -/
 theorem seen_data {X : CutCtx World} {W : SegCalls} {ci : Std.Usize} {σ : MachEv.State World} {y : WState}
@@ -191,12 +209,13 @@ heap register, or it is the current step of the walk, whose write the checker ac
 (`HeapMove.applyWrites_heapWord`). It is the premise `loc` of `RunGuard.moves_of_walk` at such a state.
 
 It speaks of this one state and its next step only: no premise reads a later state or another run, so the induction
-along a run (`FollowStub.MemRun`) may use it at its last step. `here` is what `MemRun.moves` gives at that state.
+along a run (LV's `moves`) may use it at its last step. `here` is what that induction gives at the state.
 
 Named premises, each of the walk at this step: `it` / `fz` (the accepted path's iteration), `swf`
-(`segWF_of_check_segment`), `fa` / `fa'` (`Facts` of the walk's arenas, from the path's end), `nnv`, `cmp`
-(CMPMEM-PROPHECY), `prem` (`OpPrem`, #2077), `pre` / `no` (the producer's arena), and `notEdge`: a step at `EdgeAt` is a
-cold stub's (LV, with MACRO-FACTS). -/
+(`segWF_of_check_segment`), `fa` / `fa'` (`Facts` of the walk's arenas, from the path's end), `nnv`, `cmp` (the
+epoch's writes fit 32 bits, TERMCMP-COUNT-U32; the rest of `CmpAt` is `InvBody`'s `SlotMem`), `prem` (`OpPrem`, #2077;
+asked only where the machine is at the current call's op, not at one the producer goes over before it), and `gW` (the
+walk's arena grew from the producer's). -/
 theorem heapMoves_of_invBody {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm} {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : FullMachine.State World}
@@ -208,8 +227,7 @@ theorem heapMoves_of_invBody {X : CutCtx World} {eC : Nat → BitVec 64} {pin : 
     (here : HeapRun.HeapHere arch X.mabi σt)
     {choices : Slice U32}
     (it : ∀ h : ci.val < X.segs.val.length, Iter X.segs.val[ci.val] choices y z) (fz : Fine z)
-    (notEdge : ∀ c d, W.C ci y.2.2.1.step.val = some c → ¬ EdgeAt W c σt d y)
-    (pre : W.arF.nodes.val <+: y.1.nodes.val) (no : W.arF.overflow = false)
+    (gW : BeamcProofs.CertCheck.AddSound.Grows W.arF y.1)
     (fa : Facts y.1) (fa' : Facts z.1)
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena z.1))
     (swf : ∀ (h : ci.val < X.segs.val.length) stp,
@@ -218,21 +236,22 @@ theorem heapMoves_of_invBody {X : CutCtx World} {eC : Nat → BitVec 64} {pin : 
     (cmp : ∀ (h : ci.val < X.segs.val.length) stp,
       X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some stp →
         BeamcProofs.CertCheck.TermCmpSubst.CmpWrites (wArena y.1) (alloc.vec.Vec.deref stp.writes).val →
-          BeamcProofs.CertCheck.TermCmpSubst.CmpAt (cm pi ar0 w0) (Reads.ofState σt.m) y.2.1)
+          y.2.1.mem.val.length < 4294967296)
     {ops : List beamc_core.mach.MachOp} {m' : MState} (hops : X.prog.funcs[σt.func]? = some ops)
     (step : MachStep ops σt.m m')
-    (prem : ∀ c, W.C ci y.2.2.1.step.val = some c → DataOp c.op → ∀ E,
+    (prem : ∀ c, W.C ci y.2.2.1.step.val = some c → DataOp c.op →
+      ops[σt.m.pc]? = some c.op → ∀ E,
       BeamcProofs.CertCheck.Walk.WalkEnv eC pin.sp pin.ctx X.syms E → OpPrem W.mf c.pB c.op E ops σt.m m') :
     HeapMoves arch X.mabi σt { σt with m := m' } := by
   by_cases keep : m'.regs arch.heapReg = σt.m.regs arch.heapReg
   · exact .inl keep
-  obtain ⟨Zn, vn, npin, co, zi, -, -, -, -, tp⟩ := hb
+  obtain ⟨Zn, vn, npin, co, zi, ⟨-, -, slot⟩, -, -, -, tp⟩ := hb
   obtain ⟨op, hop, dat, ncmp⟩ := machStep_data step keep
   have hfn : X.prog.funcs[σt.func]? = some W.mf.ops.val := by
     obtain ⟨hf, _, _, _, h, -⟩ := id tp
     rw [hf]; exact h
   obtain rfl : ops = W.mf.ops.val := Option.some.inj (hops.symm.trans hfn)
-  obtain ⟨hs, cl, -, hI, hc, hclop, hctx, hsp⟩ := data_current tp hop dat ncmp notEdge
+  obtain ⟨hs, cl, -, hI, hc, hclop, hctx, hsp⟩ := data_current tp hop dat ncmp
   rw [← hclop] at dat
   rw [seen_data hc dat] at co
   obtain ⟨cl', hc', o, -⟩ := hI.get _ _ (List.getElem?_eq_getElem (hI.lt hc))
@@ -242,11 +261,17 @@ theorem heapMoves_of_invBody {X : CutCtx World} {eC : Nat → BitVec 64} {pin : 
   generalize X.segs.val[ci.val].steps.val[y.2.2.1.step.val] = stp at o hstp
   obtain ⟨kind, hcr, hk, hf, gr⟩ := data_step cl dat o
   have sw := swf hs stp hstp
+  have no : W.arF.overflow = false := by
+    cases ho : W.arF.overflow
+    · rfl
+    · have := gW.2 ho
+      rw [fa.2.2.1] at this
+      cases this
   obtain ⟨wf, -, -, sm, -⟩ := id fa
   have out := fun {Zn} E ρ φ (hcoh : BeamcProofs.CertCheck.Coh.Coh Zn (Reads.ofState σt.m) y.1 y.2.1 E ρ φ)
       (hP : BeamcProofs.CertCheck.Walk.WalkEnv eC pin.sp pin.ctx X.syms E) =>
-    segSound_step_full cl hcr dat ⟨wf, sm, hcoh.pv⟩ (gr.1.trans pre)
-      (BeamcProofs.CertCheck.SegprodSound.ovf_of_grows gr no) sw (prem cl hc dat E hP)
+    segSound_step_full cl hcr dat ⟨wf, sm, hcoh.pv⟩ (gr.1.trans gW.1)
+      (BeamcProofs.CertCheck.SegprodSound.ovf_of_grows gr no) sw (prem cl hc dat (by rw [hop, hclop]) E hP)
       ⟨hctx.trans hP.1.2.2.symm, by rw [hsp, hP.1.2.1]⟩
   have hak : stp.kind = .Float := by
     obtain ⟨-, -, -, -, E, ρ, φ, hcoh, -, -, -, -, -, -, -, -, -, -, hP⟩ := id co
@@ -260,7 +285,8 @@ theorem heapMoves_of_invBody {X : CutCtx World} {eC : Nat → BitVec 64} {pin : 
     (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) (Reads.ofState σt.m) (Reads.ofState m')
     hw co fa' nnv (BeamcProofs.CertCheck.SubstBound.applyWrites_inArena (Reads.ofState σt.m) sia fa'.2.2.1 fa'.1 hw)
     (fun E ρ φ hcoh hP => by rw [BeamcProofs.Ssa.deref_val]; exact (out E ρ φ hcoh hP.1).2.1) sw
-    (cmp hs stp hstp) hH (by rw [eh]; exact hn) (ctxWord X.mabi σt .heapLimit).isLt (HeapWalk.zone_bounds zi)
+    (fun h => ⟨slot, cmp hs stp hstp h⟩) hH (by rw [eh]; exact hn) (ctxWord X.mabi σt .heapLimit).isLt
+    (HeapWalk.zone_bounds zi)
   rw [hname] at w
   rcases w with e | ⟨l, u, m⟩
   · exact .inl e
