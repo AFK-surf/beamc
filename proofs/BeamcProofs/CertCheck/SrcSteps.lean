@@ -187,7 +187,7 @@ theorem src_row_at_term {ss : Std.U32} {BI S : Nat} (cS : Cnt f pc BI S) {i arm 
       rw [ite_eq_iff] at step
       rcases step with ⟨-, step⟩ | ⟨hbad, step⟩
       · simp at step
-      obtain ⟨hou, inv⟩ := inv.resolve_left hbad
+      obtain ⟨hou, inv'⟩ := inv.resolve_left hbad
       subst hou
       peel_bind step as i1 with hi1
       obtain ⟨l1, e1⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi1
@@ -237,7 +237,7 @@ theorem src_row_at_term {ss : Std.U32} {BI S : Nat} (cS : Cnt f pc BI S) {i arm 
         · have c' : fr ≠ ssa_sym.sym.NONE := by simpa using c
           peel_bind hn as j with hj
           exact .inr ⟨c', by rw [add1 hn, cast_usize_val hj], if_neg c'⟩
-        · have c' : fr = ssa_sym.sym.NONE := by simpa using c
+        · have c' : fr = ssa_sym.sym.NONE := Classical.byContradiction fun g => c (by simpa using g)
           exact .inl ⟨c', congrArg UScalar.val (Result.ok_injective hn).symm, if_pos c'⟩
       -- the step names none of them
       have ho' : ¬ (st.val ≤ ss.val ∧ ss.val - st.val < n.val) → out2 = none := by
@@ -264,13 +264,13 @@ theorem src_row_at_term {ss : Std.U32} {BI S : Nat} (cS : Cnt f pc BI S) {i arm 
         rw [ite_eq_iff] at hst3
         rcases hst3 with ⟨c, h⟩ | ⟨c, h⟩
         · exact .inr ⟨by simpa using c, congrArg UScalar.val (Result.ok_injective h).symm⟩
-        · refine .inl ⟨by simpa using c, ?_⟩
+        · refine .inl ⟨Classical.byContradiction fun g => c (by simpa using g), ?_⟩
           have one : (1#u32 : Std.U32).val = 1 := by first | rfl | simp
           have := sat_val st2 1#u32
           rw [one] at this
           rw [← Result.ok_injective h]; exact this
       have bst : st.val < 4294967296 := by scalar_tac
-      rcases inv with ⟨hle, c⟩ | hgt
+      rcases inv' with ⟨hle, c⟩ | hgt
       · have c' : Cnt f pc (bi.val + 1) (st.val + width sb' fr) := .next c q1 q2 q3 hfr
         by_cases hlt : bi.val < BI
         · have m := cS.mono c' (by omega)
@@ -531,7 +531,7 @@ theorem rows_count {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BState}
         · by_cases hjk : j = k.val
           · have := htk.mpr ⟨hj.1, by rw [hj.2, hjk]⟩
             cases this
-          · exact i2 rfl j h1 (by omega) hj
+          · exact i2 trivial j h1 (by omega) hj
         · have hp1 := row_paired hrow (i4 hp)
           exact hp1.keep rfl rfl rfl
     | Left t a =>
