@@ -122,7 +122,8 @@ theorem cut_abi_x86_heap {names : Slice String} {fs : U32} {np : Usize} {mask : 
 values of the function and entry words. -/
 def ContractNames (X : CutCtx World) : Prop :=
   ∀ d (hd : d < X.cert.contracts.val.length), ∀ x ∈ (X.cert.contracts.val[d]).mach_locs.val,
-    (∃ lane u, x.2 = .Val lane (.Val u) ∧ u.val < X.f.val_types.val.length) ∨ ∃ reg, x.2 = .EntryWord reg
+    (∃ lane u, x.2 = .Val lane (.Val u) ∧ u.val < X.f.val_types.val.length ∧ u ≠ ssa_sym.sym.NONE) ∨
+      ∃ reg, x.2 = .EntryWord reg
 
 section
 variable {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
@@ -146,6 +147,13 @@ theorem checkMach_cover {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCor
     have e : code = opt_verify.VALID := congrArg Prod.fst (Result.ok_injective h)
     simp [e] at hc
   rw [if_neg hc] at h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b with
+  | false =>
+    rw [if_neg (by simp)] at h
+    exact absurd (congrArg Prod.fst (Result.ok_injective h)) ne
+  | true =>
+  rw [if_pos rfl] at h
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   cases b with
   | false =>
@@ -279,7 +287,7 @@ theorem edgeStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : Cu
   params := params_of hd E p t
   typed e he v hv := by
     obtain ⟨l, lane, u, hin, rfl⟩ := hv
-    rcases contractNames_of hd E p t e he _ hin with ⟨_, _, h, hlt⟩ | ⟨_, h⟩
+    rcases contractNames_of hd E p t e he _ hin with ⟨_, _, h, hlt, -⟩ | ⟨_, h⟩
     · cases h
       exact ⟨_, List.getElem?_eq_getElem hlt⟩
     · cases h
