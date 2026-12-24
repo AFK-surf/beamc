@@ -1,7 +1,7 @@
 import BeamcProofs.CertCheck.SrcAdvance
 import BeamcProofs.SsaSym.SrcEdgePair
 import BeamcProofs.RouteB.Checker.SwitchSrc
-import BeamcProofs.RouteB.Checker.JustifiesOk
+import BeamcProofs.RouteB.Checker.JustifiesSound
 
 /-!
 # The src side between two barriers (EVENT-STEP; LV)
@@ -162,7 +162,14 @@ structure SrcStatics (Ls : Nat → Prop) (runtime : Runtime World) (code : Progr
   hnames : E.names = names.names
   arms : ∀ (b : Nat) (blk : BeamcCore.Opt.ssa.SsaBlock), f.blocks.val[b]? = some blk →
     ∃ arms, BeamcCore.Opt.opt.ir.term_arms blk.term (alloc.vec.Vec.new _) = ok arms
-  just : JustifiesFails E (Ok Ls f E)
+  /-- `Fresh` nodes have no src value (`CutCtx.SrcNames`). -/
+  fresh : BeamcProofs.RouteB.Cut.Wexpand.SrcFreshNone E
+
+/-- **Rule 9**: an accepted decision is the src condition's value (DECIDE-SOUND). -/
+theorem SrcStatics.just {Ls : Nat → Prop} {runtime : Runtime World} {code : Program} {names : ExtCtx}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {base m : Nat} {entry : List BeamcCore.Opt.ssa.ValId}
+    {link : Link} {E : Env} (S : SrcStatics Ls runtime code names f base m entry link E) :
+    JustifiesFails E (Ok Ls f E) := justifiesFails_ok S.fresh
 
 /-- The arena did not overflow, has room, and it and its prefixes are well formed, with linked literals only. -/
 def ArOK (Ls : Nat → Prop) (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
