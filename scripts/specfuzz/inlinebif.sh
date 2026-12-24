@@ -2,7 +2,8 @@
 # Inline-BIF outcome check: OTP's result for each inline BIF call (the bif_answers.txt answers of
 # the 16 inline BIFs plus success and error edge cases, inlinebif_gen.py) against the reference
 # outcome `inlineBifOutcome` (proofs/BeamcProofs/Opt/FullPassSound/Fold/InlineBifOutcome.lean), and
-# of erlang:'+'/2, '-'/2, '*'/2 against `arithBifOutcome` (proofs/BeamcProofs/Spec/PureBif.lean),
+# of erlang:'+'/2, '-'/2, '*'/2 against `arithBifOutcome` and of map_size, is_map_key, round, ceil,
+# floor against `typedBifOutcome` (proofs/BeamcProofs/Spec/PureBif.lean),
 # evaluated by `spec_fuzz` in `inlineBif` mode. Run from anywhere with BeamcProofs.Spec.FullPrim
 # and BeamcProofs.Opt.FullPassSound.Fold.InlineBifOutcome built.
 # With a beamc build directory (`--beamrt DIR`, holding beamc and libbeamrt.a) the same cases also
@@ -11,7 +12,7 @@
 # inlineBifOutcome's (bifrt_compare.py).
 # usage: scripts/specfuzz/inlinebif.sh <OTP root, containing bin/erl> [--beamrt DIR]
 # Exit status: 0 every case AGREE; 1 a MISMATCH (a missing or unevaluated result counts as one);
-# 2 malformed input, or one of the 19 BIFs without an agreeing success case and an agreeing
+# 2 malformed input, or one of the 24 BIFs without an agreeing success case and an agreeing
 # error case.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)

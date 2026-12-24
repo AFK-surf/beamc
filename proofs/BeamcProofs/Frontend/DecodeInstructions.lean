@@ -75,11 +75,22 @@ def lowerBif (ctx : Context) (fail : Option Nat) (i : U64)
       if arity = 2 then
         (arithmetic modName funName).getD (.callBif modAtom funAtom)
       else if arity = 1 && modName == "erlang" &&
-          (funName == "bit_size" || funName == "byte_size" || funName == "tuple_size") then
+          (funName == "bit_size" || funName == "byte_size" || funName == "tuple_size" || funName == "trunc" ||
+            funName == "round" || funName == "ceil" || funName == "floor") then
         .callSizeBif modAtom funAtom
       else
         .callBif modAtom funAtom
     return .exec op (← args.mapM ctx.src) [← register dst] fail
+
+/-- `bif0`: `erlang:self/0` or `erlang:node/0`, and no other import. OTP 29.1.2's loader has a rule for these two
+only (`emu/ops.tab:984-985`, `jit/x86/ops.tab:695-696`, `jit/arm/ops.tab:751-752`). -/
+def lowerBif0 (ctx : Context) (i : U64) (dst : BeamArg) : Option FullBeam.Instr := do
+  let (modAtom, funAtom, arity) ← ctx.import i.val
+  let modName ← ctx.link.names[modAtom]?
+  let funName ← ctx.link.names[funAtom]?
+  if arity = 0 ∧ modName = "erlang" ∧ (funName = "self" ∨ funName = "node") then
+    return .exec (.callTotalBif modAtom funAtom) [] [← register dst] none
+  else none
 
 private def callExt (ctx : Context) (arity index : U64) (mode : CallMode) :
     Option FullBeam.Instr := do
@@ -609,7 +620,7 @@ private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
     callExt ctx n i .tail
   | 9 => do
     let [.Unsigned i, dst] := args | none
-    lowerBif ctx none i [] dst
+    lowerBif0 ctx i dst
   | 10 => do
     let [fail, .Unsigned i, a, dst] := args | none
     lowerBif ctx (← ctx.failTarget fail) i [a] dst

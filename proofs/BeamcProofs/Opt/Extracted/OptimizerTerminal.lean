@@ -91,6 +91,12 @@ private theorem eval_terminal (runtime : Runtime World) (caller : Nat) (process 
       have hb := Runtime.callBif_trace_evBif_of hr
       obtain ⟨o, u, t⟩ := r
       cases o <;> exact bif_trace_terminal hb
+  · generalize hr : runtime.callBif process caller _ _ _ = r
+    have hb := Runtime.callBif_trace_evBif_of hr
+    obtain ⟨o, u, t⟩ := r
+    cases o
+    · exact bif_trace_terminal hb
+    · trivial
   · exact eval_independent_terminal runtime process op args
 
 end

@@ -187,6 +187,11 @@ theorem primitive_budget (runtime : Runtime World) (caller : Nat) (process : Pro
       generalize call : runtime.bifCall process caller modAtom funAtom args = response
       obtain ⟨outcome, world, trace⟩ := response
       cases outcome <;> cases runtime <;> simp_all [outcomeBudget]
+  · rename_i modAtom funAtom
+    simp only [Runtime.callBif_bifStep, bif_call_budget]
+    generalize call : runtime.bifCall process caller modAtom funAtom args = response
+    obtain ⟨outcome, world, trace⟩ := response
+    cases outcome <;> cases runtime <;> simp_all [outcomeBudget]
   · exact independent_budget runtime process budget _ args
 
 def withBudget (state : State World) (budget : Nat) : State World :=
