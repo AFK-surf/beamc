@@ -651,7 +651,8 @@ theorem typed_entry (fits : Fits real) {entry : State World} (clean : LiftCleanE
     cases member
 
 theorem typed_steps (fits : Fits real) (marked : MarkedReturns runtime real) {s t : State World} {trace : Trace}
-    (run : BeamcProofs.Opt.Extracted.ProgramSimulation.Steps (LiftGuard.sourceStep runtime real.folded) s trace t) :
+    (run : BeamcProofs.Opt.Extracted.ProgramSimulation.Steps
+      (resumeStep (LiftGuard.sourceStep runtime real.folded)) s trace t) :
     LiftCaughtAtHead.CaughtInv real.folded s → StateHeld (Held real) s → StateHeld (Held real) t := by
   induction run with
   | refl => exact fun _ held => held
@@ -659,16 +660,24 @@ theorem typed_steps (fits : Fits real) (marked : MarkedReturns runtime real) {s 
     intro inv held
     have kept := LiftCaughtAtHead.step_inv runtime (LiftHopGeneric.pushesHeaded_real real) _ inv
     have typed := typed_step fits marked held inv
-    rw [step] at kept typed
-    exact ih kept typed
+    rcases resumeStep_cases step with ⟨_, _, same, raw | raw⟩ | ⟨_, _, same, _⟩ | ⟨same, _⟩
+    · cases same
+      rw [raw] at kept typed
+      exact ih kept typed
+    · cases same
+      rw [raw] at kept typed
+      exact ih kept typed
+    · cases same
+    · cases same
 
-/-- **Every state the folded source reaches from a clean entry at an exported function has typed registers.** -/
+/-- **Every state the folded source reaches from a clean entry at an exported function has typed registers**, across
+suspensions too. -/
 theorem typed_reachable (fits : Fits real) (marked : MarkedReturns runtime real) {entry s : State World}
     (clean : LiftCleanEntry.CleanEntry entry) {f a pc : Nat}
     (exported : real.folded.tables.exports entry.frame.point.modAtom f a = .function pc)
     (starts : entry.frame.point.pc = pc)
-    (reached : BeamcProofs.Opt.Extracted.ProgramSimulation.Reachable (LiftGuard.sourceStep runtime real.folded)
-      entry s) : StateHeld (Held real) s := by
+    (reached : BeamcProofs.Opt.Extracted.ProgramSimulation.Reachable
+      (resumeStep (LiftGuard.sourceStep runtime real.folded)) entry s) : StateHeld (Held real) s := by
   obtain ⟨_, run⟩ := reached
   exact typed_steps fits marked run (clean.caughtInv real.folded) (typed_entry fits clean exported starts)
 

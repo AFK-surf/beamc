@@ -27,7 +27,7 @@ open Aeneas Aeneas.Std Result
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Top.LiftHopGeneric
-open BeamcProofs.Top.LiftCleanEntry (CleanEntry ExportedEntry PlainBytecode plain_of_narrow)
+open BeamcProofs.Top.LiftCleanEntry (CleanEntry ExportedEntry PlainBytecode plain_of_narrow resumed_extend)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
 
 /-- The size, literals, tables, labels, BIF imports, `bs_match` operands, select keys and function extents of an
@@ -60,7 +60,8 @@ theorem programShape_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : 
 /-- **The G4 obligation of one family.** From a safe booted entry `entry`, every reachable state that agrees
 with a target state, whose source instruction is in family `fam` and which takes a continuing step, is a
 continuing site, of some target width (`LiftMixed.ContinuingSite` fixes it per constructor: `registers` 0,
-`literalMove` 1, `jumpToLabel` count + 1, ...). -/
+`literalMove` 1, `jumpToLabel` count + 1, ...). A run may cross suspensions (`resumeStep`): the state in which a
+`receive` waits stands inside a function, so it is no entry of its own. -/
 def FamilySites (fam : Family) : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
@@ -70,33 +71,36 @@ def FamilySites (fam : Family) : Prop :=
     SafeFrom (LiftGuard.sourceStep runtime folded) entry →
     LiftMixed.StatesAgree core lifted entry linkedEntry →
     ∀ (s t s' : State World) (events : Trace) (instruction : LiftGuard.SourceInstruction),
-      Reachable (LiftGuard.sourceStep runtime folded) entry s →
-      Reachable (LiftSsaExt.step runtime lifted) linkedEntry t →
+      Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s →
+      Reachable (resumeStep (LiftSsaExt.step runtime lifted)) linkedEntry t →
       folded.fetch s.frame.point = some instruction →
       instrFamily instruction = fam →
       LiftMixed.StatesAgree core lifted s t →
       LiftGuard.sourceStep runtime folded s = .next events s' →
       ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width
 
-/-- **G4 from its families**: the `continuing` field of a coverage scoped to the linked entry
-(`LiftReverse.Coverage … entry (some linkedEntry)`). -/
+/-- **G4 from its families**: the `continuing` field of `LiftReverse.CoupledCoverage … e l`, for any pair `e`, `l`
+that the two programs reach from the booted entries, across suspensions too. -/
 theorem continuing_of_families (families : ∀ fam, FamilySites fam) {World : Type}
     {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
-    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {entry linkedEntry : State World}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {entry linkedEntry e l : State World}
     (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
     (bifs : LiftVisibleExports.OtpBifTableN real.link real.link.names) (clean : CleanEntry entry)
     (exported : ExportedEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
-    (entryAgree : LiftMixed.StatesAgree core lifted entry linkedEntry) :
+    (entryAgree : LiftMixed.StatesAgree core lifted entry linkedEntry)
+    (sourceFrom : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry e)
+    (targetFrom : Reachable (resumeStep (LiftSsaExt.step runtime lifted)) linkedEntry l) :
     ∀ s t s' events,
-      Reachable (LiftGuard.sourceStep runtime folded) entry s →
-      LiftReverse.CoverageTarget runtime lifted (some linkedEntry) t →
+      Reachable (LiftGuard.sourceStep runtime folded) e s →
+      Reachable (LiftSsaExt.step runtime lifted) l t →
       LiftMixed.StatesAgree core lifted s t →
       LiftGuard.sourceStep runtime folded s = .next events s' →
       ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width := by
   intro s t s' events reached targetReached agree moves
   obtain ⟨instruction, fetched⟩ := fetch_of_next moves
   exact families (instrFamily instruction) runtime core real lifted folded entry linkedEntry setting shape bifs
-    clean exported safe entryAgree s t s' events instruction reached targetReached fetched rfl agree moves
+    clean exported safe entryAgree s t s' events instruction (resumed_extend sourceFrom reached)
+    (resumed_extend targetFrom targetReached) fetched rfl agree moves
 
 /-- **G4 for the `record` family.** -/
 theorem recordFamilySites : FamilySites .record := by
