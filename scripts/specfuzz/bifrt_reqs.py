@@ -8,7 +8,7 @@
   bifrt_reqs.py answers ANSWERS... REQS EXPECT
       the BIF oracle's answers of the module-level differential (`corpus/bif_answers.txt` and the
       answers bif_oracle.py added in a run): each request `M:F(Args)` with the oracle's outcome,
-      the one the Lean runner used (U-ORACLE-BEAMRT). A request with an operand without term
+      the one the Lean runner used (TCB-ORACLE). A request with an operand without term
       syntax (`?`) is left out; a request repeated in the files is kept once.
 """
 import sys

@@ -14,7 +14,7 @@
 #           (it closed U-INLINE-BIF-OUTCOME), and every request the module part's BIF oracle answered
 #           (corpus/bif_answers.txt, plus the answers a module run in REFSEM_OUT added) against the
 #           oracle's answer; the recorded OTP answers of the world oracles' cases (oracle-world.sh,
-#           U-ORACLE-BEAMRT; beamrt is compared with them by `cargo test`, oracle_world_tests.rs); and the three-way resolution check of a dynamic call
+#           TCB-ORACLE; beamrt is compared with them by `cargo test`, oracle_world_tests.rs); and the three-way resolution check of a dynamic call
 #           M:F/A (scripts/bif-resolution.py on beamc-bench's bif-resolution-dump: the compiler's
 #           tables, beamrt's registry and OTP 29.1.2, R-RT-BIFTABLE). Needs OTP 29.1.2, cargo and the
 #           Lean build of BeamcProofs.Opt.FullPassSound.Fold.InlineBifOutcome.

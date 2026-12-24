@@ -1,5 +1,5 @@
-%% beamrt against OTP 29.1.2 for the oracles `Runtime.invokeBif`, `send` and `wait` (TCB-ORACLE,
-%% `U-ORACLE-BEAMRT`): the builtins certified code may call (`mach_verify::linear::table::ADMITTED`),
+%% beamrt against OTP 29.1.2 for the oracles `Runtime.invokeBif`, `send` and `wait`
+%% (TCB-ORACLE): the builtins certified code may call (`mach_verify::linear::table::ADMITTED`),
 %% every kind of destination of a send, every kind of timeout of a wait.
 %%
 %% Prints records: `{'case',Key}` and then what was observed, on lines of its own. A builtin's key is
