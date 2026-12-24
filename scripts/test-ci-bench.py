@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import errno
 import fnmatch
 import importlib.util
 import json
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import yaml
 
 
@@ -274,6 +276,77 @@ class CiBenchSkipTest(unittest.TestCase):
         self.assertIn("binarytrees", rep["runtime_speed"])
         self.assertNotIn("SKIP (", md)
         self.assertNotIn("skipped=", proc.stderr)
+
+    def test_host_cross_obj_reuses_cold_40mod_compile(self) -> None:
+        beamc_a = self.make_stub("beamc_a", "v1")
+        beamc_b = self.make_stub("beamc_b", "v2")
+        rt_a = self.make_rt("rt_a.a", "rt1")
+        rt_b = self.make_rt("rt_b.a", "rt1")
+        log = self.dir / "calls.log"
+        _, rep, _ = self.run_bench(
+            ["--allow-regression", "--base-beamc", str(beamc_a), "--base-beamrt", str(rt_a), "--beamc", str(beamc_b), "--beamrt", str(rt_b)],
+            log,
+        )
+        calls = self.read_calls(log)
+        host_tgt = self.mod.host_target_name()
+        if host_tgt in self.mod.CROSS_TARGETS:
+            self.assertFalse(
+                any(f"--emit obj --target {host_tgt} " in c for c in calls),
+                calls,
+            )
+            for tgt in self.mod.CROSS_TARGETS:
+                if tgt == host_tgt:
+                    continue
+                self.assertEqual(sum(1 for c in calls if f"--emit obj --target {tgt} " in c), 2, calls)
+            for arm in ("base", "head"):
+                self.assertEqual(
+                    rep["binary_size"][arm]["cross_obj"][host_tgt],
+                    {"file_bytes": 64, "text_bytes": 0, "rodata_bytes": 0},
+                )
+
+    def test_clone_cache_dir_hardlinks_immutable_only(self) -> None:
+        src = self.dir / "seed_cache"
+        dst = self.dir / "run_cache"
+        dst_fallback = self.dir / "run_cache_fallback"
+        loose_rel = Path("ab") / ("c" * 62 + ".o")
+        pack_rel = Path("packs") / "irc-1-2.pack"
+        copied_rels = [
+            Path("LAYOUT"),
+            Path("gc.lock"),
+            Path("packs") / ".tmp-irc-3-4.pack",
+            Path("ab") / ".tmp-1-deadbeef01234567",
+            Path("ab") / "not-a-hash.o",
+            Path("usage") / "123-4-0.use",
+            Path("notes.txt"),
+        ]
+        for rel in (pack_rel, loose_rel, *copied_rels):
+            p = src / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"data:" + rel.as_posix().encode("utf-8"))
+
+        self.mod._clone_cache_dir(src, dst)
+        for rel in (pack_rel, loose_rel):
+            s_st = (src / rel).stat()
+            d_st = (dst / rel).stat()
+            self.assertEqual((s_st.st_dev, s_st.st_ino), (d_st.st_dev, d_st.st_ino), rel)
+        for rel in copied_rels:
+            s_st = (src / rel).stat()
+            d_st = (dst / rel).stat()
+            self.assertNotEqual(s_st.st_ino, d_st.st_ino, rel)
+            self.assertEqual((src / rel).read_bytes(), (dst / rel).read_bytes(), rel)
+
+        # Unlinking an immutable file or mutating copied metadata in dst must leave src intact.
+        (dst / pack_rel).unlink()
+        (dst / Path("usage") / "123-4-0.use").write_bytes(b"mutated")
+        self.assertEqual((src / pack_rel).read_bytes(), b"data:" + pack_rel.as_posix().encode("utf-8"))
+        self.assertEqual((src / Path("usage") / "123-4-0.use").read_bytes(), b"data:usage/123-4-0.use")
+
+        # Cross-device / hardlink errors fall back cleanly to copy2.
+        with mock.patch("os.link", side_effect=OSError(errno.EXDEV, "cross-device")):
+            self.mod._clone_cache_dir(src, dst_fallback)
+        for rel in (pack_rel, loose_rel, *copied_rels):
+            self.assertNotEqual((src / rel).stat().st_ino, (dst_fallback / rel).stat().st_ino, rel)
+            self.assertEqual((src / rel).read_bytes(), (dst_fallback / rel).read_bytes(), rel)
 
 
 class BenchWorkflowPathsTest(unittest.TestCase):

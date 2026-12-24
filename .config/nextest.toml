@@ -61,6 +61,13 @@ filter = 'binary_id(beamc-oracle::opt_cut_sim)'
 threads-required = 2
 priority = 23
 
+# Internal multi-threaded corpus gate: spawns `available_parallelism().min(8)` threads and
+# overlaps staged checks with the final verification run.
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-driver::opt_verify_tests)'
+threads-required = 2
+priority = 20
+
 # Heavy corpus tests: start them before the serial tmpdir groups and fast unit tests so
 # none of them sits in the tail idling 3 cores before the exclusive timing tests.
 [[profile.default.overrides]]

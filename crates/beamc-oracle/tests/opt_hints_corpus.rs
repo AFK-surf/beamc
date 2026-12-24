@@ -13,6 +13,7 @@ use beamc_core::opt_verify::{cert, cut, derive};
 use beamc_core::opt_verify::hints::Hints;
 use beamc_core::ssa::{lift_program, BlockId, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Default, Debug)]
 struct Cov {
@@ -893,11 +894,22 @@ struct Ctx {
 /// at that point of a sequential replay of the corpus: `n` within the module, plus the changed
 /// counts of the modules before it (known once every module has replayed, in any order).
 enum Deferred {
-    Check { pass: usize, n: u64, f: SsaFunction, g: SsaFunction, derive: Derive },
-    Spec { n: u64, f: SsaFunction, g: SsaFunction, created: Vec<SsaFunction>, first: u32 },
+    Check { pass: usize, n: u64, f: Arc<SsaFunction>, g: Arc<SsaFunction>, derive: Derive },
+    Spec { n: u64, f: Arc<SsaFunction>, g: Arc<SsaFunction>, created: Vec<SsaFunction>, first: u32 },
+}
+
+fn fn_rows(f: &SsaFunction) -> usize {
+    f.blocks.iter().map(|b| b.instrs.len() + 1).sum()
 }
 
 impl Deferred {
+    fn weight(&self) -> usize {
+        match self {
+            Deferred::Check { f, g, .. } => fn_rows(f) + fn_rows(g),
+            Deferred::Spec { f, g, created, .. } => fn_rows(f) + fn_rows(g) + created.iter().map(fn_rows).sum::<usize>(),
+        }
+    }
+
     /// Runs the check with the changed counts `before` of the modules before this one; returns
     /// the number of mutants.
     fn run(&self, module: &str, before: &[u64]) -> u64 {
@@ -1029,20 +1041,44 @@ fn cert_for(pass: usize, f: &SsaFunction, g: &SsaFunction, h: &Hints, fv: Option
     }
 }
 
+/// Returns `(old, new)` when `f` differs from `prev`, cloning `f` only once and updating
+/// `prev` so consecutive passes share the same snapshot.
+fn take_change(prev: &mut Arc<SsaFunction>, f: &SsaFunction) -> Option<(Arc<SsaFunction>, Arc<SsaFunction>)> {
+    if **prev == *f {
+        None
+    } else {
+        let next = Arc::new(f.clone());
+        let old = std::mem::replace(prev, next.clone());
+        Some((old, next))
+    }
+}
+
 impl Ctx {
-    fn same_cfg(&mut self, name: &'static str, f: &SsaFunction, g: &SsaFunction) {
-        let k = match self.same.iter().position(|c| c.name == name) {
+    fn same_cfg_idx(&mut self, name: &'static str) -> usize {
+        match self.same.iter().position(|c| c.name == name) {
             Some(k) => k,
             None => {
                 self.same.push(SameCov { name, ..Default::default() });
                 self.same.len() - 1
             }
+        }
+    }
+
+    fn same_cfg_noop(&mut self, name: &'static str) {
+        let k = self.same_cfg_idx(name);
+        self.same[k].calls += 1;
+    }
+
+    fn same_cfg_step(&mut self, name: &'static str, prev: &mut Arc<SsaFunction>, f: &SsaFunction) {
+        let Some((old, next)) = take_change(prev, f) else {
+            self.same_cfg_noop(name);
+            return;
         };
+        let k = self.same_cfg_idx(name);
         let cov = &mut self.same[k];
         cov.calls += 1;
-        if f == g {
-            return;
-        }
+        let f = old.as_ref();
+        let g = next.as_ref();
         cov.changed += 1;
         if !same_edges(f, g) {
             cov.cfg_changed += 1;
@@ -1107,19 +1143,26 @@ impl Ctx {
         }
     }
 
-    fn check(&mut self, pass: usize, f: &SsaFunction, g: &SsaFunction, derive: Derive, complete: Check) {
+    fn check_noop(&mut self, pass: usize) {
+        self.tally[pass].calls += 1;
+    }
+
+    fn check_step(&mut self, pass: usize, prev: &mut Arc<SsaFunction>, f: &SsaFunction, derive: Derive, complete: Check) {
+        let Some((old, next)) = take_change(prev, f) else {
+            self.check_noop(pass);
+            return;
+        };
         let cov = &mut self.tally[pass];
         cov.calls += 1;
-        if f == g {
-            return;
-        }
+        let f = old.as_ref();
+        let g = next.as_ref();
         cov.changed += 1;
         // Hints are untrusted input: deriving from a mismatched pair or a malformed output must
         // not panic.
         if !self.quick {
             let _ = derive(g, f);
             match &mut self.deferred {
-                Some(d) => d.push(Deferred::Check { pass, n: cov.changed, f: f.clone(), g: g.clone(), derive }),
+                Some(d) => d.push(Deferred::Check { pass, n: cov.changed, f: Arc::clone(&old), g: Arc::clone(&next), derive }),
                 None => {
                     mutant_checks(&self.module, pass, cov.changed, f, g, derive);
                 }
@@ -1199,18 +1242,22 @@ impl Ctx {
         }
     }
 
-    fn check_spec(&mut self, f: &SsaFunction, g: &SsaFunction, created: &[SsaFunction], first: u32) {
+    fn check_spec_step(&mut self, prev: &mut Arc<SsaFunction>, f: &SsaFunction, created: &[SsaFunction], first: u32) {
         let cov = &mut self.tally[7];
         cov.calls += 1;
         if created.is_empty() {
-            assert_eq!(f, g, "spec_loops changed a function without creating a resume function");
+            assert_eq!(**prev, *f, "spec_loops changed a function without creating a resume function");
             return;
         }
+        let next = Arc::new(f.clone());
+        let old = std::mem::replace(prev, next.clone());
+        let f = old.as_ref();
+        let g = next.as_ref();
         cov.changed += 1;
         let _ = derive::derive_spec_loops(g, f, created, first);
         let _ = derive::derive_spec_loops(f, g, &created[..created.len() - 1], first);
         match &mut self.deferred {
-            Some(d) => d.push(Deferred::Spec { n: cov.changed, f: f.clone(), g: g.clone(), created: created.to_vec(), first }),
+            Some(d) => d.push(Deferred::Spec { n: cov.changed, f: Arc::clone(&old), g: Arc::clone(&next), created: created.to_vec(), first }),
             None => {
                 spec_mutant_checks(&self.module, cov.changed, f, g, created, first);
             }
@@ -1226,24 +1273,27 @@ impl Ctx {
         }
     }
 
-    fn cleanup(&mut self, f: &mut SsaFunction) {
-        let a = f.clone();
+    fn cleanup(&mut self, prev: &mut Arc<SsaFunction>, f: &mut SsaFunction) {
         rewrite::remove_unreachable(f);
-        self.check(0, &a, f, derive::derive_remove_unreachable, check_remove_unreachable);
-        let b = f.clone();
-        rewrite::merge_blocks(f);
-        self.check(1, &b, f, derive::derive_merge_blocks, check_merges);
-        let c = f.clone();
-        rewrite::remove_unreachable(f);
-        self.check(0, &c, f, derive::derive_remove_unreachable, check_remove_unreachable);
-        for _ in 0..2 {
-            let d = f.clone();
-            rewrite::dce(f);
-            self.same_cfg("dce", &d, f);
+        self.check_step(0, prev, f, derive::derive_remove_unreachable, check_remove_unreachable);
+        if rewrite::merge_blocks(f) > 0 {
+            self.check_step(1, prev, f, derive::derive_merge_blocks, check_merges);
+        } else {
+            assert!(**prev == *f, "merge_blocks returned 0 but modified function");
+            self.check_noop(1);
         }
-        let s = f.clone();
-        rewrite::schedule_coalesce_adjacent_arith(f);
-        self.same_cfg("schedule", &s, f);
+        rewrite::remove_unreachable(f);
+        self.check_step(0, prev, f, derive::derive_remove_unreachable, check_remove_unreachable);
+        for _ in 0..2 {
+            rewrite::dce(f);
+            self.same_cfg_step("dce", prev, f);
+        }
+        if rewrite::schedule_coalesce_adjacent_arith(f) > 0 {
+            self.same_cfg_step("schedule", prev, f);
+        } else {
+            assert!(**prev == *f, "schedule_coalesce_adjacent_arith returned 0 but modified function");
+            self.same_cfg_noop("schedule");
+        }
     }
 }
 
@@ -1256,10 +1306,10 @@ fn replay(ctx: &mut Ctx, prog: &SsaProgram, w: &beamc_core::witness::ProgramWitn
     }
     // Step 4: fold_one.
     for i in 0..run.p.functions.len() {
-        let f0 = run.p.functions[i].clone();
+        let mut prev = Arc::new(run.p.functions[i].clone());
         fold::fold_function(&mut run.p, i, &mut run.fx, true);
-        ctx.same_cfg("fold (fold_one)", &f0, &run.p.functions[i]);
-        ctx.cleanup(&mut run.p.functions[i]);
+        ctx.same_cfg_step("fold (fold_one)", &mut prev, &run.p.functions[i]);
+        ctx.cleanup(&mut prev, &mut run.p.functions[i]);
     }
     opt::opt_fold_done(&mut run);
     opt::opt_checkpoint(&mut run);
@@ -1267,15 +1317,14 @@ fn replay(ctx: &mut Ctx, prog: &SsaProgram, w: &beamc_core::witness::ProgramWitn
     if !run.fell_back {
         opt::opt_inline(&mut run);
         for i in 0..run.p.functions.len() {
-            let f0 = run.p.functions[i].clone();
+            let mut prev = Arc::new(run.p.functions[i].clone());
             run.st.tco_loops += opt::tco::tco(&mut run.p, i, &mut run.fx);
-            ctx.check(2, &f0, &run.p.functions[i], derive::derive_tco, check_tco);
-            let f1 = run.p.functions[i].clone();
+            ctx.check_step(2, &mut prev, &run.p.functions[i], derive::derive_tco, check_tco);
             let h = opt::bsm::hoist_starts(&mut run.p.functions[i], &mut run.fx, i);
-            ctx.check(3, &f1, &run.p.functions[i], derive::derive_bsm_hoist, check_bsm);
+            ctx.check_step(3, &mut prev, &run.p.functions[i], derive::derive_bsm_hoist, check_bsm);
             if h > 0 {
                 run.st.bs_starts_hoisted += h;
-                ctx.cleanup(&mut run.p.functions[i]);
+                ctx.cleanup(&mut prev, &mut run.p.functions[i]);
             }
         }
         opt::opt_tco_done(&mut run);
@@ -1289,12 +1338,12 @@ fn replay(ctx: &mut Ctx, prog: &SsaProgram, w: &beamc_core::witness::ProgramWitn
         for round in 0..opt::SCALAR_ROUNDS {
             let mut i = 0;
             while i < run.p.functions.len() {
-                scalar_pre(ctx, &mut run.p, &mut run.fx, i, &mut run.st);
+                let mut prev = Arc::new(run.p.functions[i].clone());
+                scalar_pre(ctx, &mut prev, &mut run.p, &mut run.fx, i, &mut run.st);
                 if round == 1 {
-                    let f0 = run.p.functions[i].clone();
                     let n0 = run.p.functions.len();
                     let created = spec::spec_loops(&mut run.p, i, &mut run.fx, &run.no_spec);
-                    ctx.check_spec(&f0, &run.p.functions[i], &run.p.functions[n0..], n0 as u32);
+                    ctx.check_spec_step(&mut prev, &run.p.functions[i], &run.p.functions[n0..], n0 as u32);
                     for &c in &created {
                         run.no_spec.insert(c);
                         let o = run.origin[i];
@@ -1302,10 +1351,10 @@ fn replay(ctx: &mut Ctx, prog: &SsaProgram, w: &beamc_core::witness::ProgramWitn
                     }
                     run.st.spec_loops += created.len() as u32;
                     if !created.is_empty() {
-                        ctx.cleanup(&mut run.p.functions[i]);
+                        ctx.cleanup(&mut prev, &mut run.p.functions[i]);
                     }
                 }
-                scalar_post(ctx, &mut run.p, &mut run.fx, i, &mut run.st);
+                scalar_post(ctx, &mut prev, &mut run.p, &mut run.fx, i, &mut run.st);
                 i += 1;
             }
             opt::opt_end_round(&mut run, round);
@@ -1314,18 +1363,20 @@ fn replay(ctx: &mut Ctx, prog: &SsaProgram, w: &beamc_core::witness::ProgramWitn
     if !run.fell_back {
         for i in 0..run.p.functions.len() {
             let f = &mut run.p.functions[i];
-            ctx.cleanup(f);
+            let mut prev = Arc::new(f.clone());
+            ctx.cleanup(&mut prev, f);
             // `rewrite::forward_single_pred_params`, split at the unroll step.
-            let fw = f.clone();
             forward_only(f);
-            ctx.same_cfg("forward", &fw, f);
-            let f0 = f.clone();
+            ctx.same_cfg_step("forward", &mut prev, f);
             spec::unroll_counted(f);
-            ctx.check(6, &f0, f, derive::derive_unroll, check_unroll);
-            let r = f.clone();
-            rewrite::remat_consts(f);
-            ctx.same_cfg("remat", &r, f);
-            ctx.cleanup(f);
+            ctx.check_step(6, &mut prev, f, derive::derive_unroll, check_unroll);
+            if rewrite::remat_consts(f) > 0 {
+                ctx.same_cfg_step("remat", &mut prev, f);
+            } else {
+                assert!(*prev == *f, "remat_consts returned 0 but modified function");
+                ctx.same_cfg_noop("remat");
+            }
+            ctx.cleanup(&mut prev, f);
         }
     }
     // Same program as the real optimizer (before the final flag sanitizing / validation).
@@ -1345,48 +1396,39 @@ fn replay(ctx: &mut Ctx, prog: &SsaProgram, w: &beamc_core::witness::ProgramWitn
     }
 }
 
-fn scalar_pre(ctx: &mut Ctx, p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut OptStats) {
+fn scalar_pre(ctx: &mut Ctx, prev: &mut Arc<SsaFunction>, p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut OptStats) {
     fx.reset_exec_one(p, i);
-    let a = p.functions[i].clone();
     fold::canon_cmps(p, i, fx);
-    ctx.same_cfg("canon_cmps", &a, &p.functions[i]);
-    let b = p.functions[i].clone();
+    ctx.same_cfg_step("canon_cmps", prev, &p.functions[i]);
     fold::local_fixpoint(p, i, fx);
-    ctx.same_cfg("fold (local_fixpoint)", &b, &p.functions[i]);
-    let c = p.functions[i].clone();
+    ctx.same_cfg_step("fold (local_fixpoint)", prev, &p.functions[i]);
     fold::fold_function(p, i, fx, false);
-    ctx.same_cfg("fold (rounds)", &c, &p.functions[i]);
-    ctx.cleanup(&mut p.functions[i]);
-    let d = p.functions[i].clone();
-    ctx.facts = Some(cert::FactView::of(fx, i, &d));
+    ctx.same_cfg_step("fold (rounds)", prev, &p.functions[i]);
+    ctx.cleanup(prev, &mut p.functions[i]);
+    ctx.facts = Some(cert::FactView::of(fx, i, prev));
     st.sroa_phis += sroa::sroa_phis(p, i, fx);
-    ctx.same_cfg("sroa_phis", &d, &p.functions[i]);
+    ctx.same_cfg_step("sroa_phis", prev, &p.functions[i]);
     ctx.facts = None;
-    let e = p.functions[i].clone();
-    ctx.facts = Some(cert::FactView::of(fx, i, &e));
+    ctx.facts = Some(cert::FactView::of(fx, i, prev));
     st.unboxed += unbox::unbox(p, i, fx);
-    ctx.same_cfg("unbox", &e, &p.functions[i]);
+    ctx.same_cfg_step("unbox", prev, &p.functions[i]);
     ctx.facts = None;
-    ctx.cleanup(&mut p.functions[i]);
+    ctx.cleanup(prev, &mut p.functions[i]);
 }
 
-fn scalar_post(ctx: &mut Ctx, p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut OptStats) {
-    let a = p.functions[i].clone();
+fn scalar_post(ctx: &mut Ctx, prev: &mut Arc<SsaFunction>, p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut OptStats) {
     fold::peephole(p, i, fx);
-    ctx.same_cfg("peephole", &a, &p.functions[i]);
-    let b = p.functions[i].clone();
+    ctx.same_cfg_step("peephole", prev, &p.functions[i]);
     st.gvn_removed += gvn::gvn(p, i);
-    ctx.same_cfg("gvn", &b, &p.functions[i]);
-    ctx.cleanup(&mut p.functions[i]);
-    let f0 = p.functions[i].clone();
-    ctx.facts = Some(cert::FactView::of(fx, i, &f0));
+    ctx.same_cfg_step("gvn", prev, &p.functions[i]);
+    ctx.cleanup(prev, &mut p.functions[i]);
+    ctx.facts = Some(cert::FactView::of(fx, i, prev));
     st.licm_hoisted += licm::licm(p, i, fx);
-    ctx.check(4, &f0, &p.functions[i], derive::derive_licm, check_moves);
+    ctx.check_step(4, prev, &p.functions[i], derive::derive_licm, check_moves);
     ctx.facts = None;
-    ctx.cleanup(&mut p.functions[i]);
-    let f1 = p.functions[i].clone();
+    ctx.cleanup(prev, &mut p.functions[i]);
     st.boxes_sunk += sink::sink_boxes(&mut p.functions[i]);
-    ctx.check(5, &f1, &p.functions[i], derive::derive_sink, check_moves);
+    ctx.check_step(5, prev, &p.functions[i], derive::derive_sink, check_moves);
 }
 
 /// Tracked `.beam` files (`git ls-files`), or every `.beam` under the tree outside `target/`
@@ -1519,7 +1561,8 @@ fn derived_hints_are_complete_on_the_repo_corpus() {
             }
         }
     }
-    let order: Vec<usize> = (0..deferred.len()).collect();
+    let mut order: Vec<usize> = (0..deferred.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(deferred[i].2.weight()));
     let mutants: u64 = par_indexed(deferred.len(), &order, |i| deferred[i].2.run(&deferred[i].0, &deferred[i].1))
         .into_iter()
         .flatten()

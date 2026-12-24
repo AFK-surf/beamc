@@ -52,47 +52,88 @@ struct Tally {
     rejected: Vec<(String, u32, u8)>,
 }
 
-fn check_program(p: &SsaProgram, stage: &str, t: &mut Tally) {
-    for f in &p.functions {
-        let mut g = f.clone();
-        if schedule_coalesce_adjacent_arith(&mut g) > 0 {
-            t.schedule_changed += 1;
-            let c = validate_same_cfg(f, &g);
-            if c != VALID {
-                t.rejected.push((format!("{stage}/schedule"), f.id.0, c));
-            }
-        }
-        let mut h = f.clone();
-        if remat_consts(&mut h) > 0 {
-            t.remat_changed += 1;
-            let c = validate_same_cfg(f, &h);
-            if c != VALID {
-                t.rejected.push((format!("{stage}/remat"), f.id.0, c));
-            }
-        }
+impl Tally {
+    fn merge(&mut self, o: Tally) {
+        self.schedule_changed += o.schedule_changed;
+        self.remat_changed += o.remat_changed;
+        self.rejected.extend(o.rejected);
     }
+}
+
+fn check_program(p: &SsaProgram, stage: &str) -> Tally {
+    let n = p.functions.len();
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|&i| {
+        std::cmp::Reverse(p.functions[i].blocks.iter().map(|b| b.instrs.len() + 1).sum::<usize>())
+    });
+    let threads = std::thread::available_parallelism().map_or(1, |k| k.get()).min(8);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let parts: Vec<Tally> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut t = Tally::default();
+                    while let Some(&i) = order.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        let f = &p.functions[i];
+                        let mut g = f.clone();
+                        if schedule_coalesce_adjacent_arith(&mut g) > 0 {
+                            t.schedule_changed += 1;
+                            let c = validate_same_cfg(f, &g);
+                            if c != VALID {
+                                t.rejected.push((format!("{stage}/schedule"), f.id.0, c));
+                            }
+                        }
+                        let mut h = f.clone();
+                        if remat_consts(&mut h) > 0 {
+                            t.remat_changed += 1;
+                            let c = validate_same_cfg(f, &h);
+                            if c != VALID {
+                                t.rejected.push((format!("{stage}/remat"), f.id.0, c));
+                            }
+                        }
+                    }
+                    t
+                })
+            })
+            .collect();
+        workers.into_iter().map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    });
+    let mut out = Tally::default();
+    for part in parts {
+        out.merge(part);
+    }
+    out.rejected.sort_by_key(|(_, id, _)| *id);
+    out
 }
 
 #[test]
 fn corpus_schedule_and_remat_outputs_validate() {
     let (beam, ssa) = corpus();
     let w = beamc_oracle::plan_program(&beam, &ssa);
-    let mut t = Tally::default();
-    check_program(&ssa, "lift", &mut t);
-    let mut run = opt::opt_begin(&ssa, &w).unwrap();
-    opt::opt_fold(&mut run);
-    check_program(&run.p, "fold", &mut t);
-    opt::opt_inline_tco(&mut run);
-    check_program(&run.p, "inline_tco", &mut t);
-    opt::opt_sroa_dualabi(&mut run, &w);
-    check_program(&run.p, "sroa_dualabi", &mut t);
-    let (out, st) = opt::optimize_program_with_verify(&ssa, &w, true).unwrap();
-    assert!(!st.fell_back);
-    // The production wrappers (`schedule_validated`, `remat_validated`) ran on every changed
-    // output of the default chain: the corpus gate is 0 rejected.
-    assert!(st.opt_verify_validated > 0, "the wrappers must validate something: {st:?}");
-    assert_eq!(st.opt_verify_rejected, 0, "production rejections: {st:?}");
-    check_program(&out, "final", &mut t);
+    let (t_staged, (st, t_final)) = std::thread::scope(|s| {
+        let staged = s.spawn(|| {
+            let mut t = check_program(&ssa, "lift");
+            let mut run = opt::opt_begin(&ssa, &w).unwrap();
+            opt::opt_fold(&mut run);
+            t.merge(check_program(&run.p, "fold"));
+            opt::opt_inline_tco(&mut run);
+            t.merge(check_program(&run.p, "inline_tco"));
+            opt::opt_sroa_dualabi(&mut run, &w);
+            t.merge(check_program(&run.p, "sroa_dualabi"));
+            t
+        });
+        let (out, st) = opt::optimize_program_with_verify(&ssa, &w, true).unwrap();
+        assert!(!st.fell_back);
+        // The production wrappers (`schedule_validated`, `remat_validated`) ran on every changed
+        // output of the default chain: the corpus gate is 0 rejected.
+        assert!(st.opt_verify_validated > 0, "the wrappers must validate something: {st:?}");
+        assert_eq!(st.opt_verify_rejected, 0, "production rejections: {st:?}");
+        let tf = check_program(&out, "final");
+        let ts = staged.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+        (ts, (st, tf))
+    });
+    let mut t = t_staged;
+    t.merge(t_final);
     eprintln!(
         "opt_verify v0: schedule changed {} functions, remat changed {} functions, {} rejected; production: {} validated, {} rejected",
         t.schedule_changed,

@@ -10,7 +10,7 @@ Measures three dimensions using deterministic, in-repo OTP 29.1.2 `.beam` fixtur
   2. Compile speed (interleaved ABBA on same runner in A/B mode; wall + user/sys CPU):
      - Cold closed-world compile (`--emit obj`, no cache) of the 40-module corpus
      - Warm 0-change rebuild (`--cache-dir`)
-     - Warm 1-module body-edit rebuild (`--cache-dir`, fresh copy of warmed cache per sample)
+     - Warm 1-module body-edit rebuild (`--cache-dir`, fresh clone of warmed cache per sample)
   3. Runtime speed (interleaved ABBA on same runner in A/B mode):
      - All 10 official CLBG programs, first verified byte-for-byte against `expected/<task>.out`,
        then timed on calibrated CI workloads with output-hash equivalence checks
@@ -365,6 +365,37 @@ def measure_cross_obj_sizes(tc: Toolchain, beams: list[Path], work_dir: Path) ->
     return out
 
 
+def _is_immutable_cache_file(rel: Path) -> bool:
+    """True only for content-addressed files written via temp+rename and never mutated in place."""
+    parts = rel.parts
+    if len(parts) != 2:
+        return False
+    parent, name = parts
+    if name.startswith(".tmp-"):
+        return False
+    if parent == "packs" and name.endswith(".pack"):
+        return True
+    if len(parent) == 2 and name.endswith(".o") and len(name) == 64:
+        stem = parent + name[:-2]
+        return all(c in "0123456789abcdef" for c in stem)
+    return False
+
+
+def _clone_cache_dir(src: Path, dst: Path) -> None:
+    """Clone a beamc cache directory, hardlinking immutable content files and copying the rest."""
+    def _copy_entry(src_file: str, dst_file: str) -> None:
+        rel = Path(src_file).relative_to(src)
+        if _is_immutable_cache_file(rel) and not os.path.islink(src_file):
+            try:
+                os.link(src_file, dst_file)
+                return
+            except OSError:
+                pass
+        shutil.copy2(src_file, dst_file)
+
+    shutil.copytree(src, dst, copy_function=_copy_entry)
+
+
 def measure_binary_sizes_parallel(
     arms: list[tuple[str, Toolchain]],
     corpora: dict[str, list[Path]],
@@ -372,9 +403,11 @@ def measure_binary_sizes_parallel(
     *,
     skip_cross_obj: bool = False,
     skip_exe: bool = False,
+    native_objs: dict[str, Path] | None = None,
 ) -> tuple[dict[str, Any], dict[str, dict[str, Path]]]:
     """Run all deterministic (0% noise) binary_size builds/verifications concurrently."""
     max_workers = min(4, max(1, os.cpu_count() or 1))
+    host_target = host_target_name()
     pop_futs: dict[str, concurrent.futures.Future[dict[str, int]]] = {}
     clbg_futs: dict[tuple[str, str], concurrent.futures.Future[tuple[Path, dict[str, int]]]] = {}
     cross_futs: dict[tuple[str, str], concurrent.futures.Future[dict[str, int]]] = {}
@@ -391,6 +424,8 @@ def measure_binary_sizes_parallel(
                     )
                 if not skip_cross_obj:
                     for target in CROSS_TARGETS:
+                        if target == host_target and native_objs and arm in native_objs:
+                            continue
                         cross_futs[(arm, target)] = pool.submit(
                             measure_one_cross_obj_size,
                             tc,
@@ -435,7 +470,14 @@ def measure_binary_sizes_parallel(
                 target: {"skipped": "identical_beamc"} for target in CROSS_TARGETS
             }
         else:
-            cross_obj = {target: cross_futs[(arm, target)].result() for target in CROSS_TARGETS}
+            cross_obj = {
+                target: (
+                    inspect_binary_sections(native_objs[arm])
+                    if target == host_target and native_objs and arm in native_objs
+                    else cross_futs[(arm, target)].result()
+                )
+                for target in CROSS_TARGETS
+            }
         size_report[arm] = {
             "popular_exe": pop_sz,
             "clbg_total": clbg_total,
@@ -471,7 +513,7 @@ def measure_compile_speed(
     corpus_40: list[Path],
     work_dir: Path,
     pairs: int,
-) -> tuple[dict[str, Any], float, float]:
+) -> tuple[dict[str, Any], float, float, dict[str, Path]]:
     tcs = {"head": head_tc}
     if base_tc is not None:
         tcs["base"] = base_tc
@@ -522,6 +564,7 @@ def measure_compile_speed(
     }
 
     # 1. Cold 40-module closed-world compile (--emit obj, no cache)
+    native_objs: dict[str, Path] = {}
     for idx, arm in enumerate(order):
         tc = tcs[arm]
         out_o = work_dir / f"cold_{arm}_{idx}.o"
@@ -533,6 +576,7 @@ def measure_compile_speed(
             str(out_o),
             *[str(b) for b in corpus_40],
         ])
+        native_objs.setdefault(arm, out_o)
         results["cold_40mod"][arm]["wall"].append(w)
         results["cold_40mod"][arm]["cpu"].append(c)
 
@@ -553,11 +597,11 @@ def measure_compile_speed(
         results["warm_noop"][arm]["wall"].append(w)
         results["warm_noop"][arm]["cpu"].append(c)
 
-    # 3. Warm 1-module body-edit rebuild (fresh copy of warmed seed cache per run)
+    # 3. Warm 1-module body-edit rebuild (fresh clone of warmed seed cache per run)
     for idx, arm in enumerate(order):
         tc = tcs[arm]
         run_cache = work_dir / f"warm_body_cache_{arm}_{idx}"
-        shutil.copytree(seed_caches[arm], run_cache)
+        _clone_cache_dir(seed_caches[arm], run_cache)
         out_o = work_dir / f"warm_body_{arm}_{idx}.o"
         w, c, _ = run_timed([
             str(tc.beamc),
@@ -582,7 +626,7 @@ def measure_compile_speed(
                 "cpu": summarize_samples(series["cpu"]),
             }
     compile_s = time.perf_counter() - t_compile0
-    return formatted, seed_s, compile_s
+    return formatted, seed_s, compile_s, native_objs
 
 
 def measure_runtime_speed(
@@ -930,6 +974,16 @@ def main() -> int:
         work = Path(tmp)
 
         arms: list[tuple[str, Toolchain]] = ([("base", base_tc)] if base_tc else []) + [("head", head_tc)]
+        if skip_compile:
+            compile_report: dict[str, Any] = {"skipped": "identical_beamc"}
+            seed_caches_s = 0.0
+            compile_speed_s = 0.0
+            native_objs: dict[str, Path] = {}
+        else:
+            compile_report, seed_caches_s, compile_speed_s, native_objs = measure_compile_speed(
+                base_tc, head_tc, corpora["corpus_40"], work, args.pairs
+            )
+
         t_size0 = time.perf_counter()
         size_report, clbg_exes = measure_binary_sizes_parallel(
             arms,
@@ -937,17 +991,9 @@ def main() -> int:
             work,
             skip_cross_obj=skip_compile,
             skip_exe=skip_runtime,
+            native_objs=native_objs,
         )
         binary_size_s = time.perf_counter() - t_size0
-
-        if skip_compile:
-            compile_report: dict[str, Any] = {"skipped": "identical_beamc"}
-            seed_caches_s = 0.0
-            compile_speed_s = 0.0
-        else:
-            compile_report, seed_caches_s, compile_speed_s = measure_compile_speed(
-                base_tc, head_tc, corpora["corpus_40"], work, args.pairs
-            )
 
         if skip_runtime:
             runtime_report: dict[str, Any] = {"skipped": "identical_binaries"}
