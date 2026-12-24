@@ -321,7 +321,9 @@ theorem finishBarrier_facts (R : BeamcProofs.SsaSym.W.Reads)
           peel_bind h as v1
           ok_inj h
           obtain ⟨-, -, rfl, -⟩ := h
-          exact g1.trans (.of_eq ((newEpoch_facts hne).trans (finishBarrierLoop2_facts hl)))
+          have e1 := newEpoch_facts hne
+          have e2 := finishBarrierLoop2_facts hl
+          exact g1.trans (.of_eq ⟨e2.1.trans e1.1, e2.2.trans e1.2⟩)
       · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq ⟨rfl, rfl⟩
     · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq ⟨rfl, rfl⟩
   · ok_inj h; obtain ⟨-, -, rfl, -⟩ := h; exact .of_eq ⟨rfl, rfl⟩
@@ -432,7 +434,9 @@ theorem iter_facts (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, -, -⟩ := e
         have s0 := (BeamcProofs.CertCheck.Walk.chain_resolveAll (lits := ⟨alloc.vec.Vec.new _⟩) R hr).1
-        exact .inl (.of_eq (((step_facts s0).trans (applyWrites_facts R hw)).trans (newEpoch_facts hne)))
+        have e1 := (step_facts s0).trans (applyWrites_facts R hw)
+        have e2 := newEpoch_facts hne
+        exact .inl (.of_eq ⟨e2.1.trans e1.1, e2.2.trans e1.2⟩)
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
