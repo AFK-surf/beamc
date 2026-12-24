@@ -13,12 +13,8 @@ comparison asks. Here both are read off an accepted `check_program_cut` on x86-6
 * `MoveStat.chk`: `check_mach_listed`'s first loop checks every segment in the arena the producer ended in
   (`ListedCuts.checkMach_cutRow`), one segment per cut;
 * `BifStat`: `GcBifRun.bifStat_of`, from the accepted `check_mach` at `cut_abi`'s ABI, and the atom names, which are the
-  linked program's (`names`, `Top.General.atomNames_of_compileSpec`).
-
-Named premise of `moveStat_of`, not checked by `check_program_cut`:
-
-* `logic`: x86-64's logic operations set the flags, a fact of the linked program's constants (at the native instance,
-  `CutGuardInst.flagEnv_instX86`).
+  linked program's (`names`, `Top.General.atomNames_of_compileSpec`);
+* `MoveStat.logic`: the linked program's x86-64 flag rule (`LinkedX86.flags`).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -50,10 +46,9 @@ theorem checkSegment_of {target : BeamcCore.Opt.Target} {g : Nat} {d : CutFnData
   cases hs
   exact hck
 
-/-- **`MoveStat` of every function of an accepted program** on x86-64, given its named premise. -/
+/-- **`MoveStat` of every function of an accepted program** on x86-64. -/
 theorem moveStat_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W) {rd : RunData} {g : Nat}
-    (hg : g < mach'.functions.val.length)
-    (logic : (E.prog.consts g).logicFlags = true) :
+    (hg : g < mach'.functions.val.length) :
     MoveStat (wprog E p t mach'.functions.val.length D W rd) g where
   hreg := by
     show (D g).abi.heap_reg.val = E.arch.heapReg
@@ -63,7 +58,7 @@ theorem moveStat_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E
     show opt_verify.seg.check_segment (W g).arF _ = _
     rw [A.arF g hg]
     exact checkSegment_of (A.acc g hg) hs
-  logic := logic
+  logic := (L.flags g).1
 
 /-- **`BifStat` of every function of an accepted program** on x86-64. `names` is `atomNames_of_compileSpec`'s. -/
 theorem bifStat_of (A : ProgData low mach' certs sigs E p t D W) {rd : RunData} {g : Nat}
