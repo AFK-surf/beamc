@@ -187,11 +187,13 @@ structure StubStep (W : SegCalls) (ci : Usize) (y y' : WState) (c : Call W.mf W.
   sp_eq : sp = sb.sp
   room : mach_verify.segprod.heap_room c.pB W.mf c.pos sb = ok rm
   roots : StubRoots c.pB W.mf c.arB c.arA c.sp sb ro ke
+  slotsOk : mach_verify.segprod.stub_slots_ok W.mf sb = ok true
   pushed : ∃ j b, c.pB.steps.val.length ≤ j ∧ c.pA.steps.val[j]? = some b ∧ b.kind = .Gc sp ro ke rm
   row : sb.collects = true → sb.sp ≠ opt_verify.seg.NONE ∧ sb.sp.val < W.mf.safepoints.val.length
   goes : GoesOnAt W.mf.ops.val c.pos.val sb.back
   next : (∃ q, c.r = .Ok (.Goto q)) ∧ LastOf c y.2.2.1.step.val ∨
-    c.r = .Ok .Done ∧ W.C ci y'.2.2.1.step.val = some c
+    c.r = .Ok .Done ∧ W.C ci y'.2.2.1.step.val = some c ∧
+      ∃ e, mach_verify.segprod.cut_of c.pB sb.back = ok e ∧ e ≠ opt_verify.seg.NONE
 
 theorem stub_handed (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.steps.val W.arF (W.C ci))
     (sf : SegFwd s) (hk : a.kind = .Gc sp ro ke rm) {cond : beamc_core.mach.Cond} {l : U32} (ho : c.op = .Jcc cond l) :
@@ -214,7 +216,8 @@ theorem stub_handed (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.
     | stepped h _ _ _ => exact absurd h (nst _ _)
     | inCall lo hb same _ => exact ⟨lo, _, hb, same⟩
   have hnext : (∃ q, c.r = .Ok (.Goto q)) ∧ LastOf c y.2.2.1.step.val ∨
-      c.r = .Ok .Done ∧ W.C ci y'.2.2.1.step.val = some c := by
+      c.r = .Ok .Done ∧ W.C ci y'.2.2.1.step.val = some c ∧
+        ∃ e, mach_verify.segprod.cut_of c.pB sb.back = ok e ∧ e ≠ opt_verify.seg.NONE := by
     rcases hcase with ⟨q, hr⟩ | ⟨hc', a', ha', hk'⟩
     · exact .inl ⟨⟨q, hr⟩, lastOf_stub S I ho hst hr⟩
     · obtain ⟨lo, b, hb, same⟩ := pushed ha' hc'
@@ -222,7 +225,15 @@ theorem stub_handed (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.
         have h := same.1
         rw [hk'] at h
         exact kind_of_skel h.symm (fun _ _ _ h => by cases h)
-      exact .inr ⟨(BeamcProofs.CertCheck.JccSteps.jcc_end c ho lo hb hbk).1, hc'⟩
+      obtain ⟨hd, l', _, e, _, hl, -, -, -, hcut, ⟨hne, -⟩, -⟩ := BeamcProofs.CertCheck.JccSteps.jcc_end c ho lo hb hbk
+      refine .inr ⟨hd, hc', e, ?_, hne⟩
+      rcases hl with ⟨h, -⟩ | ⟨sb1, h, el, -⟩
+      · rw [hst] at h
+        cases Result.ok_injective h
+      · rw [hst] at h
+        cases Result.ok_injective h
+        rw [← el]
+        exact hcut
   obtain ⟨o, hr⟩ : ∃ o, c.r = .Ok o := by
     rcases hnext with ⟨⟨q, h⟩, -⟩ | ⟨h, -⟩
     · exact ⟨_, h⟩
@@ -230,7 +241,7 @@ theorem stub_handed (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.
   have h := c.eq
   rw [hr, ho] at h
   obtain ⟨hj, -, -⟩ := BeamcProofs.CertCheck.SegprodGcSiteDispatch.one_op_jcc h
-  obtain ⟨roots, kept, ⟨q, -, -, sg, hsg, room, hroom, hsk, only⟩, hroots, -, hrow, hgo⟩ := jcc_stub_gc hst hj
+  obtain ⟨roots, kept, ⟨q, -, -, sg, hsg, room, hroom, hsk, only⟩, hroots, hsok, hrow, hgo⟩ := jcc_stub_gc hst hj
   -- the walk's step is that one
   obtain ⟨lo, b, hb, same⟩ := pushed S.at_ S.call
   have hbk : b.kind = .Gc sp ro ke rm := by
@@ -246,7 +257,7 @@ theorem stub_handed (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.
   subst e2
   subst e3
   subst e4
-  exact ⟨sb, hst, ⟨o, hr⟩, e1.symm, hroom, hroots, ⟨_, _, new⟩, hrow, hgo, hnext⟩
+  exact ⟨sb, hst, ⟨o, hr⟩, e1.symm, hroom, hroots, hsok, ⟨_, _, new⟩, hrow, hgo, hnext⟩
 
 /-- A stub's root slots are 8 bytes wide. -/
 theorem StubStep.slots8 {l : U32} {sb : mach_verify.segprod.Stub} (h : StubStep W ci y y' c l sp rm ro ke sb) :
@@ -326,7 +337,7 @@ theorem seen_jcc {cond : beamc_core.mach.Cond} {l : U32} (ho : cl.op = .Jcc cond
       seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) = σt' := by
   obtain ⟨o, hr⟩ := B.ok
   have g : BeamcProofs.CertCheck.ClobEff.GcCall cl := .inr ⟨cond, l, sb, o, ho, B.stub, hr⟩
-  rcases B.next with ⟨-, last⟩ | ⟨-, hc'⟩
+  rcases B.next with ⟨-, last⟩ | ⟨-, hc', -⟩
   · exact H.seen_eq g last
   · refine ⟨BeamcProofs.CertCheck.ClobEff.seen_gc H.step.call g, if_neg ?_⟩
     rintro ⟨c2, h2, ⟨-, _, _, _, _, -, h, -⟩, -⟩
@@ -553,9 +564,9 @@ structure Taken (X : CutCtx World) (W : SegCalls) (σt σt' : MachEv.State World
   uniq : BeamcProofs.Sim.F0.LabelsUnique W.mf.ops.val
   room : ∀ fr, BeamcProofs.CertCheck.SegprodGcStubMach.FrameIs p fr → ∀ j, j < J →
     (∃ src off, W.mf.ops.val[(st j).m.pc]? = some (.Store src p.ri.sp off)) →
-      ((st 0).m.regs p.ri.sp.val).toNat + fr.val ≤ 2 ^ 64 ∧
-        (((st 0).m.regs p.ri.sp.val).toNat + fr.val ≤ (st 0).proc.youngLo.toNat ∨
-          ((st 0).m.regs Arch.x86.heapReg).toNat ≤ ((st 0).m.regs p.ri.sp.val).toNat)
+      ((st j).m.regs p.ri.sp.val).toNat + fr.val ≤ 2 ^ 64 ∧
+        (((st j).m.regs p.ri.sp.val).toNat + fr.val ≤ (st j).proc.youngLo.toNat ∨
+          ((st j).m.regs Arch.x86.heapReg).toNat ≤ ((st j).m.regs p.ri.sp.val).toNat)
   sepAt : ∀ j, j ≤ J → MachEv.Separated Arch.x86 X.mabi (st j)
 
 section Collect

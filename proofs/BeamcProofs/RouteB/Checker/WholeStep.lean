@@ -197,7 +197,7 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     rw [← r.U]
     exact trav.2.2
   have np := not_inProp_of nr
-  have hb : B P R.T.st k.1 := by
+  have hb : MacroBounds.B P R.T.st k.1 := by
     rw [← r.B]
     exact RunBounds.atrav_boundary trav.1
   obtain ⟨ci, y, hpc⟩ := RaisingRun.tgtPc_here (S.facts g hg) hI hpx

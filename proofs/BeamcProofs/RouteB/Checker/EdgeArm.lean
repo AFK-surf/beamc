@@ -193,7 +193,8 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
         nh.keep pk.handlers pk.stack⟩, ?_,
       pend_hop nr hRB hop (by rw [hst]) pend⟩ <;> rw [hst]
     swap
-    · exact EntryCsrOf.entryCsr_congr (fun _ _ => rfl) (viewLe_refl _) ent
+    · refine EntryCsrOf.entryCsr_congr (fun _ _ => rfl) ?_ ent
+      exact viewLe_refl _
     exact ahead.keep pk.world pk.mailbox pk.pid rfl rfl rfl (viewLe_refl _)
 
 end BeamcProofs.RouteB.Checker.EdgeArm

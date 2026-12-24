@@ -208,6 +208,18 @@ theorem pre_view {s : State W} {m' : MState} {ops : List beamc_core.mach.MachOp}
     refine heapView_congr rfl rfl ?_
     simp only [MState.adv, MState.set, Function.update_of_ne (hne d hd)]
 
+/-- An op after the call keeps SP and `ctx`. -/
+theorem post_keep {m m' : MState} {ops : List beamc_core.mach.MachOp} {op : beamc_core.mach.MachOp}
+    (hop : ops[m.pc]? = some op) (h : PostOp p op) (hm : MachStep ops m m') :
+    m'.regs p.ri.sp.val = m.regs p.ri.sp.val ∧ m'.regs p.ri.ctx.val = m.regs p.ri.ctx.val := by
+  rcases h with ⟨_, rfl⟩ | ⟨d, o, rfl, h1, h2⟩ | ⟨_, rfl⟩
+  · rw [step_label hop hm]; exact ⟨rfl, rfl⟩
+  · rw [step_load hop hm]
+    exact ⟨by simp only [MState.adv, MState.load64, MState.set, Function.update_of_ne (Ne.symm h1)],
+      by simp only [MState.adv, MState.load64, MState.set, Function.update_of_ne (Ne.symm h2)]⟩
+  · obtain ⟨k, -, e⟩ := step_jmp hop hm
+    rw [e]; exact ⟨rfl, rfl⟩
+
 /-! ## The pass -/
 
 /-- **A pass of the machine through a cold stub** from its label (`st 0`) to `back` (`st J`), its call at `K`: `mF` is
@@ -229,12 +241,15 @@ structure Pass (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (tbl
   after : ∃ k, mf.ops.val[k]? = some (.Label B) ∧ st J = { st (K + 1) with m := mF.goto k }
   regs : ∀ r : Nat, (∀ d : Std.U8, mach_verify.segprod.is_arg_reg p d = ok true → d.val ≠ r) →
     (st K).m.regs r = (st 0).m.regs r
+  /-- SP and `ctx` from the call on. -/
+  kept : (st J).m.regs p.ri.sp.val = (st (K + 1)).m.regs p.ri.sp.val ∧
+    (st J).m.regs p.ri.ctx.val = (st (K + 1)).m.regs p.ri.ctx.val
   viewPre : heapView arch prog (st K) = heapView arch prog (st 0)
   viewPost : heapView arch prog (st J) = heapView arch prog (st (K + 1))
 
-/-- **The run from a stub's label to its first return is a pass.** `st 0` is at the label, `l ≠ B`; if the stub
-saves anything the frame does not wrap and is apart from the young generation (`room`; a stack growth saves nothing,
-and comes before the frame is set up). -/
+/-- **The run from a stub's label to its first return is a pass.** `st 0` is at the label, `l ≠ B`; where the
+stub saves a register the frame does not wrap and is apart from the young generation (`room`; a stack growth saves
+nothing, and comes before the frame is set up). -/
 theorem stub_pass (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.val)
     (hpR : p.ri.heap.val = arch.heapReg)
     (hargs : ∀ d : Std.U8, mach_verify.segprod.is_arg_reg p d = ok true →
@@ -250,9 +265,9 @@ theorem stub_pass (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.v
     (h0 : mf.ops.val[(st 0).m.pc]? = some (.Label l))
     (room : ∀ fr, FrameIs p fr → ∀ j, j < J →
       (∃ src off, mf.ops.val[(st j).m.pc]? = some (.Store src p.ri.sp off)) →
-      ((st 0).m.regs p.ri.sp.val).toNat + fr.val ≤ 2 ^ 64 ∧
-        (((st 0).m.regs p.ri.sp.val).toNat + fr.val ≤ (st 0).proc.youngLo.toNat ∨
-          ((st 0).m.regs arch.heapReg).toNat ≤ ((st 0).m.regs p.ri.sp.val).toNat))
+      ((st j).m.regs p.ri.sp.val).toNat + fr.val ≤ 2 ^ 64 ∧
+        (((st j).m.regs p.ri.sp.val).toNat + fr.val ≤ (st j).proc.youngLo.toNat ∨
+          ((st j).m.regs arch.heapReg).toNat ≤ ((st j).m.regs p.ri.sp.val).toNat))
     (hs : Steps arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime st J)
     (hJ : mf.ops.val[(st J).m.pc]? = some (.Label stub.back))
     (first : ∀ j, 0 < j → j < J → mf.ops.val[(st j).m.pc]? ≠ some (.Label stub.back)) :
@@ -328,41 +343,40 @@ theorem stub_pass (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.v
     | succ j ih =>
       intro hj
       obtain ⟨i1, i2⟩ := ih (by omega)
-      obtain ⟨op, hop, hpo, hr⟩ := p1 j (by omega) (by omega)
+      obtain ⟨op, hop, hpo, -⟩ := p1 j (by omega) (by omega)
       obtain ⟨tr, e⟩ := hs j (by omega)
       obtain ⟨-, m', e', hm⟩ := stub_local (p := p) hops (hfn j (by omega)) hop (.inl ⟨fr, hpo⟩) e
-      have rsp : (st j).m.regs p.ri.sp.val = (st 0).m.regs p.ri.sp.val := hr _ fun d hd => (hargs d hd).1
-      have rhp : (st j).m.regs arch.heapReg = (st 0).m.regs arch.heapReg := hr _ fun d hd => hpR ▸ (hargs d hd).2
-      have rpr : (st j).proc = (st 0).proc := by rw [i1]
       refine ⟨?_, ?_⟩
       · rw [show (st (j + 1)).m = m' by rw [e'], e']
         exact with_m i1
-      · rw [e', pre_view (p := p) hpR (fun d hd => (hargs d hd).2) hop hpo (fun ⟨src, off, e0⟩ => by
-          rw [rsp, rhp, rpr]
-          exact room fr hfr j (by omega) ⟨src, off, by rw [← e0]; exact hop⟩) hm]
+      · rw [e', pre_view (p := p) hpR (fun d hd => (hargs d hd).2) hop hpo (fun ⟨src, off, e0⟩ =>
+          room fr hfr j (by omega) ⟨src, off, by rw [← e0]; exact hop⟩) hm]
         exact i2
   -- after it
   have post : ∀ j, n1 + 2 + j ≤ J → st (n1 + 2 + j) = { st (n1 + 2) with m := (st (n1 + 2 + j)).m } ∧
-      heapView arch prog (st (n1 + 2 + j)) = heapView arch prog (st (n1 + 2)) := by
+      heapView arch prog (st (n1 + 2 + j)) = heapView arch prog (st (n1 + 2)) ∧
+      (st (n1 + 2 + j)).m.regs p.ri.sp.val = (st (n1 + 2)).m.regs p.ri.sp.val ∧
+      (st (n1 + 2 + j)).m.regs p.ri.ctx.val = (st (n1 + 2)).m.regs p.ri.ctx.val := by
     intro j
     induction j with
-    | zero => exact fun _ => ⟨rfl, rfl⟩
+    | zero => exact fun _ => ⟨rfl, rfl, rfl, rfl⟩
     | succ j ih =>
       intro hj
-      obtain ⟨i1, i2⟩ := ih (by omega)
+      obtain ⟨i1, i2, i3, i4⟩ := ih (by omega)
       obtain ⟨op, hop, hpo, hkh⟩ := p3 (n1 + 2 + j) (by omega) (by omega) (by omega)
       obtain ⟨tr, e⟩ := hs (n1 + 2 + j) (by omega)
       obtain ⟨-, m', e', hm⟩ := stub_local (p := p) hops (hfn _ (by omega)) hop (.inr hpo) e
       have e2 : st (n1 + 2 + (j + 1)) = { st (n1 + 2 + j) with m := m' } := e'
-      refine ⟨?_, ?_⟩
+      obtain ⟨k1, k2⟩ := post_keep (p := p) hop hpo hm
+      refine ⟨?_, ?_, by rw [e2]; exact k1.trans i3, by rw [e2]; exact k2.trans i4⟩
       · rw [show (st (n1 + 2 + (j + 1))).m = m' by rw [e2], e2]
         exact with_m i1
       · rw [e2, post_view (p := p) hpR hop hpo hkh hm]
         exact i2
   obtain ⟨k, hk, e⟩ := g5 (by omega)
-  obtain ⟨q1, q2⟩ := post (n2 + 1) (by omega)
+  obtain ⟨q1, q2, q3⟩ := post (n2 + 1) (by omega)
   have eJ' : n1 + 2 + (n2 + 1) = J := by omega
-  rw [eJ'] at q1 q2
+  rw [eJ'] at q1 q2 q3
   have hmJ : (st J).m = (st (n1 + n2 + 2)).m.goto k := by
     rw [eJ]
     exact e
@@ -388,6 +402,7 @@ theorem stub_pass (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.v
         · have hp : PreRun p mf frame (scan0 i0) (st 1).m a (st (n1 + 1)).m := (g2 (by omega)).1
           rw [pre_run_reg hr hp (g1 (by omega)).2, show (st 1).m = (st 0).m.adv from (g1 (by omega)).1]
           rfl
+      kept := q3
       viewPre := (pre _ (Nat.le_refl _)).2
       viewPost := q2 }
 
