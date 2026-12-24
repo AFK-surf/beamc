@@ -31,6 +31,25 @@ open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
 
+/-- **The walk's value map is the source's**: over the source walk's arena, which holds the target walk's, each value
+node means its source value (`ValLinkV`), and that arena and those values are typed. Both cases of `SrcPart`. -/
+theorem vals_linked (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {i : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits} (hA : Accepted X pi ci ar0 w0)
+    (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : BeamcProofs.CertCheck.PendPin.Rets} {ep : Nat}
+    {rv : Std.U32 → FullVal → Prop} (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) :
+    ∃ (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (Es : Env), y.1.nodes.val <+: arS.nodes.val ∧
+      BeamcProofs.SsaSym.TypedOps X.f (absArena arS) ∧ EnvTyped X.f Es ∧ ValLinkV arS arS vn Es := by
+  obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
+  obtain ⟨_, _, _, _, _, _, _, _, run, -, preE, -, h0⟩ := tgt_rest R ht hy hs
+  have pre0 : y.1.nodes.val <+: arS0.nodes.val := (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans preE
+  rcases src arS0 psS0 wS0 hs with ⟨_, _, arS, _, Es, sy, -, -, -, -, envT, -, -, ⟨link, -⟩, -⟩ |
+    ⟨_, _, _, _, arS, _, _, _, _, _, _, _, Es, _, -, -, -, -, -, -, -, -, preS, -, typed, -, -, -, envT, -, ⟨link, -⟩, -⟩
+  · exact ⟨arS, Es, pre0.trans (src_sync_arena hA hs sy h0).2.1,
+      typed_of_accepted hA _ _ _ hs _ _ _ _ sy, envT, link⟩
+  · exact ⟨arS, Es, pre0.trans preS, typed, envT, link⟩
+
 /-- **The leaf of a `Term`-typed value has a `Term` meaning** in the walk's value map: it is the source value
 (`ValLinkV`), whose lane is its type's (`EnvTyped`). -/
 theorem termLeaf_lane (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : Std.Usize}
@@ -41,24 +60,15 @@ theorem termLeaf_lane (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
     {rv : Std.U32 → FullVal → Prop} (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) (lane : VnLane vn) {t : Nat}
     {u : Std.U32} (hu : y.1.nodes.val[t]? = some (.Val u)) (hty : X.f.val_types.val[u.val]? = some .Term)
     {l : BeamcCore.Opt.ssa.ValType} {v : FullVal} (hvn : vn t = some (l, v)) : l = .Term := by
-  obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
-  obtain ⟨_, _, _, _, _, _, _, _, run, -, preE, -, h0⟩ := tgt_rest R ht hy hs
-  have pre0 : y.1.nodes.val <+: arS0.nodes.val := (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans preE
-  have key : ∀ (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (Es : Env), arS0.nodes.val <+: arS.nodes.val →
-      EnvTyped X.f Es → ValLinkV arS arS vn Es → l = .Term := by
-    intro arS Es p envT link
-    have hn := prefix_getElem? (pre0.trans p) hu
-    have hd := link t l v (List.getElem?_eq_some_iff.mp hn).1 hvn
-    have ha : (absArena arS)[t]? = some (absNode (.Val u)) := by
-      simp only [absArena, List.getElem?_map, hn, Option.map_some]
-    unfold denote at hd
-    rw [ha] at hd
-    simp only [absNode] at hd
-    exact (lane t l v hvn).trans (envT.1 _ .Term v hty hd).1
-  rcases src arS0 psS0 wS0 hs with ⟨_, _, arS, _, Es, sy, -, -, -, -, envT, -, -, ⟨link, -⟩, -⟩ |
-    ⟨_, _, _, _, arS, _, _, _, _, _, _, _, Es, _, -, -, -, -, -, -, -, -, preS, -, -, -, -, -, envT, -, ⟨link, -⟩, -⟩
-  · exact key arS Es (src_sync_arena hA hs sy h0).2.1 envT link
-  · exact key arS Es preS envT link
+  obtain ⟨arS, Es, pre, -, envT, link⟩ := vals_linked R gcG hA ht hy src
+  have hn := prefix_getElem? pre hu
+  have hd := link t l v (List.getElem?_eq_some_iff.mp hn).1 hvn
+  have ha : (absArena arS)[t]? = some (absNode (.Val u)) := by
+    simp only [absArena, List.getElem?_map, hn, Option.map_some]
+  unfold denote at hd
+  rw [ha] at hd
+  simp only [absNode] at hd
+  exact (lane t l v hvn).trans (envT.1 _ .Term v hty hd).1
 
 /-- **BRANCH-FACTS**, at a branch event of an accepted path. -/
 theorem branchFactsAt_of (gcG : GcGrows) {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
