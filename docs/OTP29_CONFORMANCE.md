@@ -264,7 +264,7 @@ Matching OTP's order for large maps would need OTP's map hash and HAMT shape, a 
 
 ## Runtime-provided I/O servers
 
-A program built without kernel still gets two I/O servers from `beamrt` (`crates/beamrt/src/stdio.rs`). They are a deliberate deviation, so that OTP's unmodified `io` module works: on a real BEAM without kernel there is no process behind either name. Both are system processes. Like every live process, they appear in `erlang:processes/0` once started, and they never keep an executable alive.
+A program built without kernel still gets two I/O servers from `beamrt` (`crates/beamrt/src/stdio.rs`). They are a deliberate deviation, so that OTP's unmodified `io` module works: on a real BEAM without kernel there is no process behind either name. Both are system processes. Like every live process, they appear in `erlang:processes/0` once started. They keep an executable alive only while they have work: it ends once they have written what they were sent.
 
 | Name | Started | Writes | Without kernel on a real BEAM |
 | --- | --- | --- | --- |

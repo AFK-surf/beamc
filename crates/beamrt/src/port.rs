@@ -1536,9 +1536,29 @@ pub(crate) fn demonitor(port: Eterm, reference: u64) -> bool {
 /// Blocking `write_all` on an OS file descriptor (`Err(errno)` on failure, e.g. `EPIPE`).
 pub use crate::sys::fd::write_fd_all;
 
-/// `{fd, In, _}` reader threads still able to deliver input.
+/// `{fd, In, _}` reader threads still able to deliver input, and [`Delivering`] guards held.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) static FD_READERS: AtomicU64 = AtomicU64::new(0);
+
+/// Held by a thread that is no scheduler from before it takes away what made [`may_deliver`]
+/// true (a port's open output, a pending lookup) until the messages this leads to are sent.
+#[cfg(not(target_arch = "wasm32"))]
+struct Delivering;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Delivering {
+    fn new() -> Self {
+        FD_READERS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Delivering {
+    fn drop(&mut self) {
+        FD_READERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn fd_reader(pt: &Arc<Port>, fd: i32) {
@@ -1593,15 +1613,12 @@ fn flush_partial_input(pt: &Port, st: &mut PortState) {
 }
 
 /// True while some port can still deliver a message to a process on its own (a spawned
-/// program's output and exit, an `{fd, In, _}` reader): with none, processes
+/// program's output and exit, a pending lookup, an `{fd, In, _}` reader): with none, processes
 /// blocked in `receive` without a timer can never be woken by I/O. A port left open by a connected
 /// process that unlinked it and ended has nobody to tell, unless another process is linked to it or
 /// monitors it.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn may_deliver() -> bool {
-    if FD_READERS.load(Ordering::SeqCst) != 0 || crate::net::prim_inet::sendfile_may_deliver() {
-        return true;
-    }
     let mut connected = Vec::new();
     let heard = table().ports.iter().any(|s| {
         s.0.read()
@@ -1610,14 +1627,19 @@ pub fn may_deliver() -> bool {
             .filter(|pt| pt.inet.is_none())
             .any(|pt| {
                 let st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
-                if st.closed || st.stdout.is_none() {
+                let looking_up = st.resolver.as_ref().is_some_and(|r| r.pending());
+                if st.closed || (st.stdout.is_none() && !looking_up) {
                     return false;
                 }
                 connected.push(st.owner);
                 !st.links.is_empty() || !st.monitors.is_empty()
             })
     });
-    heard || connected.into_iter().any(scheduler::is_alive)
+    // The counts last: a delivery that began during the look above is seen here.
+    heard
+        || connected.into_iter().any(scheduler::is_alive)
+        || FD_READERS.load(Ordering::SeqCst) != 0
+        || crate::net::prim_inet::sendfile_may_deliver()
 }
 
 /// A reactor host port can receive an event even while its owner is idle.
@@ -2528,6 +2550,7 @@ fn io_loop(wake_r: PipeReader) {
                 }
             };
             let owner = st.owner;
+            let _delivering = Delivering::new();
             if pt.opts.eof {
                 st.got_eof = false;
                 st.stdout = None;

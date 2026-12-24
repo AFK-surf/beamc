@@ -596,6 +596,14 @@ impl Resolver {
     }
 }
 
+impl Resolver {
+    /// Whether a request will be answered: one that was cancelled is not.
+    pub(super) fn pending(&self) -> bool {
+        let pending = self.shared.pending.lock().unwrap_or_else(|e| e.into_inner());
+        pending.values().any(|cancelled| !cancelled)
+    }
+}
+
 impl Drop for Resolver {
     fn drop(&mut self) {
         // Dropping `jobs` after this wakes the idle workers, which then end.
@@ -606,6 +614,7 @@ impl Drop for Resolver {
 impl Shared {
     /// Replies to `serial` unless the request was cancelled or the port is closed.
     fn finish(&self, serial: u32, answer: &Answer) {
+        let _delivering = super::Delivering::new();
         let cancelled = self
             .pending
             .lock()
@@ -871,6 +880,7 @@ mod tests {
         let (mut resolver, release, received, _alive) = gated(2);
         // Nothing is answered while the lookups are waiting: the caller is not blocked.
         let _ = resolver.command(&by_name(1, PROTO_IPV4, "a"));
+        assert!(resolver.pending());
         let _ = resolver.command(&by_name(2, PROTO_IPV6, "b"));
         let _ = resolver.command(&request(3, &[OP_GETHOSTBYADDR, 7, 1, 2, 3, 4]));
         assert_eq!(
@@ -917,6 +927,14 @@ mod tests {
         );
         assert!(resolver.shared.pending.lock().unwrap().is_empty());
         // The serial of a cancelled request can be used again.
+        let _ = resolver.command(&by_name(1, PROTO_IPV4, "again"));
+        assert!(resolver.pending());
+        let _ = resolver.command(&request(1, &[OP_CANCEL_REQUEST]));
+        assert!(!resolver.pending(), "nothing is to come");
+        release.send(()).unwrap();
+        while !resolver.shared.pending.lock().unwrap().is_empty() {
+            std::thread::yield_now();
+        }
         let _ = resolver.command(&by_name(1, PROTO_IPV4, "again"));
         release.send(()).unwrap();
         assert_eq!(serial_of(&received.recv_timeout(Duration::from_secs(10)).unwrap()), 1);

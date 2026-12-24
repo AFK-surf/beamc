@@ -1,8 +1,8 @@
 //! Group leaders and the native `user` (`standard_io`) and `standard_error` I/O servers.
 //!
 //! Every process has a group leader (`erlang:group_leader/0,2`), inherited on spawn. The
-//! default one is `user`, a lazily started runtime *system* process (it never keeps a
-//! standalone executable alive, see `scheduler::wait_user_processes`) that answers OTP's
+//! default one is `user`, a lazily started runtime *system* process (it keeps a standalone
+//! executable alive only while it has work, see `scheduler::wait_user_processes`) that answers OTP's
 //! I/O protocol, so OTP's unmodified `io` module works: `io:format/fwrite/put_chars/nl`,
 //! `io:get_line/get_chars/setopts/getopts`, `file:read(standard_io, N)`.
 //!
@@ -27,8 +27,7 @@
 //! server, started and registered when the program is initialized, before any of its code
 //! runs (it is found by name, and a name lookup that started a server would race with every
 //! other first lookup). `register/2` has no special case for the name: while it is taken,
-//! registering it is `badarg`, as for any name. It is a system process (it never keeps an
-//! executable alive).
+//! registering it is `badarg`, as for any name. It is a system process, as `user` is.
 //!
 //! The servers trap exits, as OTP's `group` (`group.erl:133`): only `kill` ends them by signal.
 //! When the `user` server ends with any reason other than `shutdown` (killed, or ended by

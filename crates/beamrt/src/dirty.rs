@@ -813,6 +813,7 @@ mod tests {
                 1 => start,
                 2 => start + HOT_SPIN_LIMIT + Duration::from_micros(5),
                 3 => {
+                    assert_eq!(q_ref.handoff.state.load(Ordering::Acquire), HANDOFF_YIELDING);
                     q_ref.push(1);
                     assert_eq!(rx.recv_timeout(TIMEOUT), Ok(1), "the job waits for a yielding worker");
                     q_ref.push(2);

@@ -1236,6 +1236,10 @@ pub struct Scheduler {
     /// earliest expiry; lets `run_timers`, `spin_for_work`, `next_timer`, and
     /// `live_timer_pending` skip locking `timers` whenever no timer is due.
     next_timer_deadline: AtomicU64,
+    /// `run_timers` took timers off the wheel and has not delivered all of them yet. Set before
+    /// the wheel's lock is released, so a timer is always in the wheel, announced here, or delivered.
+    #[cfg(not(target_arch = "wasm32"))]
+    firing: AtomicBool,
     pub context_switches: AtomicU64,
     pub steals: AtomicU64,
     pub(crate) wall_time: crate::scheduler_diag::WallTime,
@@ -1382,6 +1386,8 @@ impl Scheduler {
             thread: OnceLock::new(),
             timers: Mutex::new(TimerWheel::new()),
             next_timer_deadline: AtomicU64::new(NO_TIMER_DEADLINE),
+            #[cfg(not(target_arch = "wasm32"))]
+            firing: AtomicBool::new(false),
             context_switches: AtomicU64::new(0),
             steals: AtomicU64::new(0),
             wall_time: Default::default(),
@@ -1789,8 +1795,12 @@ impl Scheduler {
         let mut fired = Vec::new();
         let mut wheel = self.lock_timers();
         wheel.advance(now, limit, &mut fired);
-        drop(wheel);
         let count = fired.len();
+        #[cfg(not(target_arch = "wasm32"))]
+        if count != 0 {
+            self.firing.store(true, Ordering::SeqCst);
+        }
+        drop(wheel);
         for t in fired {
             match t.kind {
                 TimerKind::Recv { pid, gen } => match lookup(pid) {
@@ -1821,6 +1831,10 @@ impl Scheduler {
                     }
                 }
             }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if count != 0 {
+            self.firing.store(false, Ordering::SeqCst);
         }
         count
     }
@@ -2642,10 +2656,16 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
 }
 
 fn park_process(pr: ProcRef, runnable: bool, timer: Option<u64>) {
+    if runnable {
+        requeue(pr);
+        return;
+    }
     let shared = &pr.sh;
+    // From here until the exchange below a process that a timer or a signal has woken already is
+    // `ST_WAITING`: `user_state` tells it by the same two conditions.
     shared.state.store(ST_WAITING, Ordering::SeqCst);
     let fired = timer.is_some_and(|g| shared.timed_out.load(Ordering::SeqCst) == g);
-    if (runnable || fired || !shared.inbound.is_empty())
+    if (fired || !shared.inbound.is_empty())
         && shared
             .state
             .compare_exchange(ST_WAITING, ST_RUNNABLE, Ordering::SeqCst, Ordering::SeqCst)
@@ -5210,15 +5230,18 @@ pub fn set_system_process(pid: Eterm) {
     }
 }
 
-/// What the non-system processes are doing (see [`wait_user_processes`]).
+/// What the processes are doing (see [`wait_user_processes`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg(not(target_arch = "wasm32"))]
 enum UserState {
-    /// No non-system process is alive.
+    /// No non-system process is alive, and no system process has work left.
     Done,
-    /// Every non-system process is blocked in `receive` and nothing can ever wake one: no
+    /// Every process is blocked in `receive` and nothing can ever wake a non-system one: no
     /// armed timer, no message in flight, no port able to deliver input.
     Stuck,
+    /// Only system processes are at work: `user` writing what a process printed, say. One can
+    /// still answer a process that waits for it, and what it was asked to do is not done.
+    Settling,
     Busy,
 }
 
@@ -5246,32 +5269,42 @@ fn live_timer_pending(rt: &Runtime) -> bool {
             return true;
         }
     }
-    recv.into_iter().any(|(pid, gen)| {
+    let armed = recv.into_iter().any(|(pid, gen)| {
         lookup(pid).is_some_and(|c| {
             c.sh.alive.load(Ordering::SeqCst) && c.sh.wait_gen.load(Ordering::SeqCst) == gen
         })
-    })
+    });
+    // Last: a timer that left its wheel, or `timer_refs`, during the look above is seen here.
+    armed || rt.schedulers.iter().any(|s| s.firing.load(Ordering::SeqCst))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn user_state(rt: &Runtime) -> UserState {
     let mut any = false;
     let mut all_blocked = true;
+    let mut system_blocked = true;
     for shard in rt.registry.iter() {
         for c in shard.read().unwrap_or_else(|e| e.into_inner()).values() {
+            // The generation moves on when the receive takes its timeout, or ends without it.
+            let wait = c.sh.wait_gen.load(Ordering::SeqCst);
+            let blocked = c.sh.state.load(Ordering::SeqCst) == ST_WAITING
+                && c.sh.inbound.is_empty()
+                && (wait == 0 || c.sh.timed_out.load(Ordering::SeqCst) != wait);
             if c.sh.system.load(Ordering::SeqCst) {
-                continue;
-            }
-            any = true;
-            if c.sh.state.load(Ordering::SeqCst) != ST_WAITING || !c.sh.inbound.is_empty() {
-                all_blocked = false;
+                system_blocked &= blocked;
+            } else {
+                any = true;
+                all_blocked &= blocked;
             }
         }
     }
-    if !any {
+    if !all_blocked {
+        UserState::Busy
+    } else if !system_blocked {
+        UserState::Settling
+    } else if !any {
         UserState::Done
-    } else if all_blocked
-        && !live_timer_pending(rt)
+    } else if !live_timer_pending(rt)
         && !crate::port::may_deliver()
         && !crate::io_poller::may_deliver()
     {
@@ -5296,30 +5329,46 @@ fn activity(rt: &Runtime) -> (u64, u64, usize) {
 /// (CLBG mandelbrot's `main/1` returns right after spawning the process chain whose last
 /// process calls `halt(0)`). Returns when no non-system process is left, or when all of
 /// them are blocked in `receive` with nothing left that could ever wake them (where `erl`
-/// would hang forever, a beamc executable exits); `erlang:halt/0,1` exits directly.
+/// would hang forever, a beamc executable exits), and no system process has work left, so
+/// everything sent to `user` is written; `erlang:halt/0,1` exits directly.
+///
+/// One look at the processes is not a snapshot: a process seen blocked can be sent a message by
+/// one looked at later, which is then seen blocked or gone. So it takes two looks that find
+/// nothing to do, with no process switched in from before the first to after the second: whoever
+/// was woken during the first is still runnable in the second.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn wait_user_processes() {
+    const SETTLE_MIN: Duration = Duration::from_micros(50);
+    const LOOK: Duration = Duration::from_millis(20);
     let rt = runtime();
     let mut quiet_since: Option<(u64, u64, usize)> = None;
+    let mut settle = SETTLE_MIN;
     loop {
-        match user_state(rt) {
-            UserState::Done => return,
-            UserState::Busy => quiet_since = None,
-            UserState::Stuck => {
-                // Confirm on a second look with no activity in between (a message sent
-                // by a process that just switched out is then visible as runnable).
-                let a = activity(rt);
-                if quiet_since == Some(a) {
-                    return;
-                }
-                quiet_since = Some(a);
+        let before = activity(rt);
+        let state = user_state(rt);
+        if matches!(state, UserState::Done | UserState::Stuck) {
+            if quiet_since == Some(before) && activity(rt) == before {
+                return;
             }
-        }
-        USER_EXIT.wait(Duration::from_millis(if quiet_since.is_some() {
-            2
+            quiet_since = Some(before);
         } else {
-            20
-        }));
+            quiet_since = None;
+        }
+        USER_EXIT.wait(match state {
+            UserState::Done => continue,
+            UserState::Stuck => Duration::from_millis(2),
+            UserState::Busy => {
+                settle = SETTLE_MIN;
+                LOOK
+            }
+            // Nothing rings when a system process has finished: usually it is about to, as after
+            // the last print of a program, but its reader may be slow.
+            UserState::Settling => {
+                let wait = settle;
+                settle = (settle * 2).min(LOOK);
+                wait
+            }
+        });
     }
 }
 
@@ -5371,6 +5420,124 @@ pub fn total_context_switches() -> u64 {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    const ALONE_DONE: i32 = 42;
+
+    /// Runs `child` in a process of its own, as [`wait_user_processes`] looks at every process of
+    /// the instance, and returns what it wrote, read from `read_after` on. It ended with
+    /// `ALONE_DONE` if `child` returned; a test harness that found no such test ends with 0.
+    fn alone(test: &str, read_after: Duration, child: fn()) -> (Option<i32>, Vec<u8>) {
+        if std::env::var_os("BEAMRT_ALONE_CHILD").is_some() {
+            child();
+            std::process::exit(ALONE_DONE);
+        }
+        let mut run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture", "--test-threads=1"])
+            .env("BEAMRT_ALONE_CHILD", "1")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(read_after);
+        let mut out = Vec::new();
+        std::io::Read::read_to_end(&mut run.stdout.take().unwrap(), &mut out).unwrap();
+        (run.wait().unwrap().code(), out)
+    }
+
+    /// Prints `bytes` as `io:put_chars/1` does; without `reply`, does not wait for `user`.
+    fn print(h: &mut Proc, bytes: &[u8], reply: bool) {
+        let tag = h.make_ref();
+        let chars = heap::make_binary(h.process(), bytes);
+        let request = h.tuple(&[crate::atom!("put_chars"), crate::atom!("latin1"), chars]);
+        let msg = h.tuple(&[crate::atom!("io_request"), h.pid(), tag, request]);
+        h.send(crate::stdio::user_pid(), msg);
+        if reply {
+            h.receive_any(None).expect("io_reply");
+        }
+    }
+
+    /// A program whose reader is slow: `user` is inside its write, and the process that prints
+    /// waits for its answer. The program goes on, so nothing printed later is lost.
+    #[test]
+    fn a_program_waits_for_a_print_its_reader_is_slow_to_take() {
+        const LEN: usize = 1 << 20;
+        let test = "scheduler::tests::a_program_waits_for_a_print_its_reader_is_slow_to_take";
+        let (code, out) = alone(test, Duration::from_millis(400), || {
+            spawn_rust(
+                |h| {
+                    print(h, &vec![b'~'; LEN], true);
+                    print(h, &vec![b'~'; LEN], true);
+                },
+                SpawnOpts::default(),
+                None,
+            );
+            wait_user_processes();
+        });
+        assert_eq!(code, Some(ALONE_DONE));
+        assert_eq!(out.iter().filter(|&&b| b == b'~').count(), 2 * LEN);
+    }
+
+    /// The last process ends right after it sent `user` its output, without waiting for the answer.
+    #[test]
+    fn a_program_waits_for_output_sent_by_a_process_that_ended() {
+        const LEN: usize = 1 << 20;
+        let test = "scheduler::tests::a_program_waits_for_output_sent_by_a_process_that_ended";
+        let (code, out) = alone(test, Duration::from_millis(400), || {
+            spawn_rust(
+                |h| {
+                    print(h, &vec![b'~'; LEN], false);
+                    print(h, &vec![b'~'; LEN], false);
+                },
+                SpawnOpts::default(),
+                None,
+            );
+            wait_user_processes();
+        });
+        assert_eq!(code, Some(ALONE_DONE));
+        assert_eq!(out.iter().filter(|&&b| b == b'~').count(), 2 * LEN);
+    }
+
+    /// A `receive ... after` whose timer fired while its process was still switching out: the
+    /// process is `ST_WAITING` for a moment, with no timer left, before it makes itself runnable.
+    #[test]
+    fn a_timeout_not_taken_yet_keeps_the_program_alive() {
+        let test = "scheduler::tests::a_timeout_not_taken_yet_keeps_the_program_alive";
+        let (code, _) = alone(test, Duration::ZERO, || {
+            let waiter = spawn_rust(|h| assert!(h.receive_any(None).is_some()), SpawnOpts::default(), None);
+            while user_state(runtime()) != UserState::Stuck {
+                std::thread::yield_now();
+            }
+            let cell = lookup(waiter.pid_id()).unwrap();
+            let wait = cell.sh.wait_gen.fetch_add(1, Ordering::SeqCst) + 1;
+            assert_eq!(user_state(runtime()), UserState::Stuck);
+            cell.sh.timed_out.store(wait, Ordering::SeqCst);
+            assert_eq!(user_state(runtime()), UserState::Busy);
+        });
+        assert_eq!(code, Some(ALONE_DONE));
+    }
+
+    /// A timer that left the wheel and has not delivered its message yet can still wake its receiver.
+    #[test]
+    fn a_timer_being_delivered_keeps_the_program_alive() {
+        let test = "scheduler::tests::a_timer_being_delivered_keeps_the_program_alive";
+        let (code, _) = alone(test, Duration::ZERO, || {
+            let rt = runtime();
+            let waiter = spawn_rust(|h| assert!(h.receive_any(None).is_some()), SpawnOpts::default(), None);
+            while !waits(waiter) {
+                std::thread::yield_now();
+            }
+            send_after(500, waiter, OwnedTerm::immediate(Eterm::OK));
+            // The delivery needs this lock, so the scheduler that took the timer stops there.
+            let refs = rt.timer_refs.lock().unwrap();
+            while rt.schedulers.iter().any(|s| s.next_timer().is_some()) {
+                std::thread::yield_now();
+            }
+            assert_eq!(user_state(rt), UserState::Busy);
+            drop(refs);
+            wait_user_processes();
+            assert!(!is_alive(waiter));
+        });
+        assert_eq!(code, Some(ALONE_DONE));
+    }
 
     #[test]
     fn reduction_debt_consumes_turns_without_double_charging() {
@@ -8155,7 +8322,7 @@ pub(crate) fn world(me: u64) -> Vec<(&'static str, String)> {
             // Who is to run is in the state of each process; the rest is about sleeping and waking.
             id: _, rq: _, len: _, urgent: _, sleeping: _, netpoller: _, spin_handoff: _, running: _,
             last_push_ns: _, spin_backoff_until_ns: _, spin_loop_entries: _, wake_sent_ns: _, wake_deferred: _,
-            thread: _, next_timer_deadline: _,
+            thread: _, next_timer_deadline: _, firing: _,
             // statistics/1 alone tells.
             context_switches: _, steals: _, wall_time: _,
         } = scheduler;
