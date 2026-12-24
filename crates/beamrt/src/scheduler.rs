@@ -7806,6 +7806,8 @@ mod tests {
                 ("insert", 2) => vec![crate::atom::atom("not_a_table"), Eterm::small(1)],
                 ("member", 2) => vec![crate::atom::atom("not_a_table"), Eterm::small(1)],
                 ("put", 2) => vec![crate::atom::atom("fetch_local_key"), Eterm::small(4)],
+                ("lookup", 2) => vec![crate::atom::atom("not_a_table"), Eterm::small(1)],
+                ("lookup_element", 3) => vec![crate::atom::atom("not_a_table"), Eterm::small(1), Eterm::small(1)],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
             };
             let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)
