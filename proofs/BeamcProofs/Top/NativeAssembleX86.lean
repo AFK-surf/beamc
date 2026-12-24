@@ -128,6 +128,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
         ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).tbl World)
         model.runtime s0)
     (heapAhead : ∀ call process s0 (lowered : FullSsa.Program) point,
+      (∃ native, model.boot obj call process native) →
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) (some st.funIndex) = some lowered →
       call.entry lowered = some point →

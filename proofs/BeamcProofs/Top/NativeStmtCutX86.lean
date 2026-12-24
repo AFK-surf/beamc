@@ -132,7 +132,8 @@ theorem nativeMachEv_x86_cut {World : Type} {obj : Image}
     {img : Image} {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
     (run : CertifiedRunCut prod raw .LinuxX86_64 witness st img)
     (sel : SelStructX86 st.mach) (guard : GuardRunsX86 obj model st bootRet literals)
-    (heapAhead : HeapAheadX86 obj model st bootRet literals)
+    {Pr : Process World → Prop} (heapAhead : HeapAheadX86 obj model st bootRet literals Pr)
+    (booted : ∀ call process native, model.boot obj call process native → Pr process)
     (agrees : DriverAgrees obj img)
     (boots : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
       (fun _ args process s =>
@@ -149,7 +150,7 @@ theorem nativeMachEv_x86_cut {World : Type} {obj : Image}
       st img obj bootRet literals
       (fun i => GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) :=
   nativeMachEv_x86_sel certified_cutMode run (selFactsX86_of_cut run sel) (litKinds_of_cutRun run)
-    (aheadX86_of_guardRuns guard) heapAhead agrees boots marks thunks
+    (aheadX86_of_guardRuns guard) heapAhead booted agrees boots marks thunks
     (litSeesOfRun_of_cut run model.link.dataAddr literals) arr
 
 end BeamcProofs.Top.General

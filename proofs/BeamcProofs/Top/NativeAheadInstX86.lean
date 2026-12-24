@@ -197,12 +197,15 @@ def AheadX86 {World : Type} (obj : Image) (model : NativeModel (X86StOf obj.text
 /-- **`CUT-HEAP-BUMP`, the run's half**: from every boot state of every finished encoding (`EncodedRunX86`), every `MachEv` path
 ends where each local step keeps the heap register between `youngLo` and the heap limit (`X86HeapAhead`). The
 certified build gets it from `PINNED-SAFE` (the register is never written,
-`heapAheadX86_of_compileSpec`); a CUT build from the heap check's room (`heap_bump_ok`, Route B). -/
+`heapAheadX86_of_compileSpec`); a CUT build from the heap check's room (`heap_bump_ok`, Route B).
+`Pr`: the processes it is asked of. The native hop needs only those the model boots; a law of the runtime stated at
+the calling process's pid (R-RT-FETCH-COMMUTE) is a premise at these, not at every pid. The certified build has it for
+all. -/
 def HeapAheadX86 {World : Type} (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
-    (st : Stages) (bootRet : BitVec 64) (literals : ConstArea) : Prop :=
+    (st : Stages) (bootRet : BitVec 64) (literals : ConstArea) (Pr : Process World → Prop) : Prop :=
   ∀ (final out : encode.CompiledProgram) (w : encode.EncodeWitness) sites steps rets,
     EncodedRunX86 World obj st bootRet literals model.link.dataAddr final out w sites steps rets →
-    ∀ call process s0 (lowered : FullSsa.Program) point,
+    ∀ call process s0 (lowered : FullSsa.Program) point, Pr process →
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) (some st.funIndex) = some lowered →
       call.entry lowered = some point →
@@ -213,6 +216,14 @@ def HeapAheadX86 {World : Type} (obj : Image) (model : NativeModel (X86StOf obj.
         (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog
         ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).tbl World)
         model.runtime s0
+
+/-- Fewer processes ask less. -/
+theorem HeapAheadX86.mono {World : Type} {obj : Image} {model : NativeModel (X86StOf obj.text obj.relocs) World}
+    {st : Stages} {bootRet : BitVec 64} {literals : ConstArea} {Pr Pr' : Process World → Prop}
+    (h : HeapAheadX86 obj model st bootRet literals Pr) (fewer : ∀ process, Pr' process → Pr process) :
+    HeapAheadX86 obj model st bootRet literals Pr' :=
+  fun final out w sites steps rets enc call process s0 lowered point pr =>
+    h final out w sites steps rets enc call process s0 lowered point (fewer process pr)
 
 /-- The certified build's boot guard (`ahead_instX86` at every finished encoding, `EncodedRunX86`). -/
 theorem aheadX86_of_compileSpec {World : Type} {obj : Image}
