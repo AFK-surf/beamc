@@ -179,11 +179,7 @@ theorem pos_edge_cfg {u w : Pos} (edge : PosEdge f u w) :
     refine ⟨⟨inside, by rw [blkIs]; omega⟩, leaving u.2 (by omega) e.val [] edge, [], ?_⟩
     simpa using edge
   · obtain ⟨actual, read, lowered⟩ := code.terminator_at at_
-    have notSwitch : ∀ selector kind cases default args, blk.term ≠ .Switch selector kind cases default args := by
-      intro selector kind cases default args same
-      rw [same] at lowered
-      simp [CoreToFullSsa.term] at lowered
-    obtain ⟨id, idMem, idVal⟩ := SinkLayout.armTargets_sub arm notSwitch
+    obtain ⟨id, idMem, idVal⟩ := SinkLayout.armTargets_sub arm
     obtain ⟨writes, edge⟩ := lowered_terminator_cfg_edge (pc := blockPc f base u.1 + blk.instrs.val.length) lowered idMem
     have edge' := SinkLayout.edge_of_successor code read edge
     obtain ⟨w1, w2⟩ := w

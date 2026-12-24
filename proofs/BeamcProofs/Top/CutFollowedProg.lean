@@ -36,8 +36,6 @@ Premises of the runtime and the loader (fields of `NativeModel.LoadsImage`): `lo
 process a boot state can have: `followedProg_of`'s `FollowedProg` is of the processes it holds at (`Pr`).
 What is still open is in one structure, `ProgOpen`, asked of the program the check gives:
 
-* `arms`: a `Switch` has at most `2^32 - 4` cases, so that its arms are numbered (`CutStatics.statics_of`). The
-  verifier's graph counts a function's edges in a `u32`, which gives `2^32 - 2`;
 * `just`: of the source walk, DECIDE-SOUND (c) (F-A).
 -/
 
@@ -81,8 +79,6 @@ variable {World : Type}
 
 /-- **The open premises of a CUT build's followed program** (see the file's header for each one's row). -/
 structure ProgOpen (P : WProg World) : Prop where
-  arms : ∀ g, g < P.nfun → ∀ (b : Nat) (blk : ssa.SsaBlock), (P.X g).f.blocks.val[b]? = some blk →
-    ∃ arms, opt.ir.term_arms blk.term (alloc.vec.Vec.new _) = ok arms
   just : ∀ g, g < P.nfun → ∀ Es : Env, EnvTyped (P.X g).f Es → Es.literal = (P.X g).link.literal →
     (P.X g).SrcNames Es →
     BeamcProofs.SsaSym.Ext.JustifiesFails Es (BeamcProofs.RouteB.Cut.Word.Ok (P.X g).linked (P.X g).f Es)
@@ -346,7 +342,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         link := linkOk_inst (fun _ => rfl) (A.acc g hg)
         lits := litFacts_inst
         stat := fun Es typed lits src => CutStatics.statics_of built rfl ids (row_of A hp_lowOf hg) (ver g hg)
-          (CutStatics.rows_of_accepts (A.acc g hg)) (O.arms g hg) typed lits src (O.just g hg Es typed lits src) }
+          (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src (O.just g hg Es typed lits src) }
   have exports := exports_lowOf cs built ((RuntimeAtomsAgree.names interned).trans lowNames.symm)
   have stat := fun cm ma pw => progStat_of (rd := ⟨CutCallers.ulensOf (instX86 st (Image.ofProgram final) out w steps
     bootRet literals (directBifKey obj) addrOf).prog, cm, ma, pw⟩) h L A hp_lowOf ids (wfTyped_lowOf cs cert) owes

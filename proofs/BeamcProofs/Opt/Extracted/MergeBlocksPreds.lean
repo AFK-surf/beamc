@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Extracted.FactSegments
 import BeamcProofs.Opt.Extracted.MergeBlocks
 /-
   Incoming-edge counts computed by `opt.rewrite.pred_counts`.
@@ -32,25 +33,19 @@ theorem instr_side_exit_eq (ins : ssa.SsaInstr) : opt.ir.instr_side_exit ins = o
 def exitTargets (blk : ssa.SsaBlock) : List Nat :=
   blk.instrs.val.filterMap fun ins => (sideExit ins).map (·.val)
 
-open Classical in
-/-- Targets of a terminator's arms, as enumerated by `opt.ir.term_arms`. -/
-noncomputable def armTargets (term : ssa.SsaTerm) : List Nat :=
-  if h : ∃ arms, opt.ir.term_arms term (alloc.vec.Vec.new _) = ok arms then
-    h.choose.val.map (·.2.val)
-  else []
+/-- Targets of a terminator's arms. `opt.ir.term_arms` lists the same ones when it returns
+(`armTargets_eq`); it fails on a `Switch` with more cases than its `u32` arm numbers count. -/
+def armTargets (term : ssa.SsaTerm) : List Nat :=
+  (BeamcProofs.Ssa.termTargets term).map (·.val)
 
 theorem armTargets_eq {term : ssa.SsaTerm} {arms : alloc.vec.Vec (U32 × ssa.BlockId)}
     (run : opt.ir.term_arms term (alloc.vec.Vec.new _) = ok arms) :
     armTargets term = arms.val.map (·.2.val) := by
-  have exists_ : ∃ arms, opt.ir.term_arms term (alloc.vec.Vec.new _) = ok arms := ⟨arms, run⟩
-  unfold armTargets
-  rw [dif_pos exists_]
-  have chosen : exists_.choose = arms :=
-    (Result.ok_injective (run.symm.trans exists_.choose_spec)).symm
-  rw [chosen]
+  rw [armTargets, ← FactSegments.arm_targets run, List.map_map]
+  rfl
 
 /-- Every source edge of a block, by target index. -/
-noncomputable def blockTargets (blk : ssa.SsaBlock) : List Nat :=
+def blockTargets (blk : ssa.SsaBlock) : List Nat :=
   exitTargets blk ++ armTargets blk.term
 
 /-! ### 2. The counting loops -/
