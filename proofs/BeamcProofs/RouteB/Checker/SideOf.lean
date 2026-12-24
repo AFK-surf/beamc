@@ -18,7 +18,7 @@ and `LitsIn S T` (every `Literal n` node of `T` is a linked literal). Its four p
 * NOOVF (`noOvfSem_of`): `no_ovf`'s literal is a compare (`PathVal.setCC`) or a flags condition over
   the addition (`LitFlag`).
 
-`EpochOk.side` is the form `RuleSound` asks, for the epoch's literals and for a rule's premises.
+`EpochOk.run` (`JustifiesSound.lean`) uses it for the epoch's literals and for a rule's premises.
 -/
 
 namespace BeamcProofs.RouteB.Cut.Wexpand
@@ -667,37 +667,5 @@ theorem wexpandSideAt_of {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
     (rowSem_loadOp hp small hovT es.view hep) (noOvfSem_of hp hovT hf)
 
 end Rows
-
-/-- **What a decision about epoch `ep` needs of it** (`RuleSound`'s premises on the epoch), from the
-run invariant's clause: a valuation at which the epoch's literals and every set `pre` of its
-recorded literals (every `lit_at` entry, not only the last of its step) are true, live and have
-`Side`, and the alive leaves are live. -/
-theorem _root_.BeamcProofs.RouteB.Cut.Word.EpochOk.side {S : Nat → Prop}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env} {a : Arena}
-    {q : certcheck_mach.path_check.P} {ep : U32} (h : EpochOk S f V a q ep)
-    (small : a.nodes.val.length ≤ 4294967295) (nov : a.overflow = false) (lin : LitsIn S a)
-    (src : SrcFreshNone V) :
-    ∃ (E : WEnv) (ρ : Nat → BitVec 64), PathVal (wArena a) E ρ ∧ E.epoch = ep.val ∧
-      BeamcProofs.RouteB.Cut.Word.ValSem f V a E ∧ ViewMem E ∧
-      BeamcProofs.RouteB.Cut.Word.AliveLive a q ep E ∧
-      (∀ now, certcheck_mach.path_check.lits_at q ep = ok now →
-        LitsTrue ρ now ∧ LitsLive E a now ∧ ∀ alive, WexpandSideAt f V E ρ a now alive ep) ∧
-      (∀ step lit pol, certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep)) →
-        LitTrue ρ lit.val pol ∧ LiveSub E a lit) ∧
-      ∀ pre : certcheck_word.Lits, (∀ p ∈ pre.v.val, ∃ step, (step, p.1, p.2, ep) ∈ q.lit_at.val) →
-        LitsTrue ρ pre ∧ LitsLive E a pre ∧ ∀ alive, WexpandSideAt f V E ρ a pre alive ep := by
-  obtain ⟨E, ρ, pv, hep, vs, es, al, lts, inner0, -⟩ := h
-  refine ⟨E, ρ, pv, hep, vs, es.view, al, fun now hn => ?_, fun st l p e => ?_, fun pre hpre => ?_⟩
-  · obtain ⟨lt, ll, -, lf⟩ := lts now hn
-    exact ⟨lt, ll, wexpandSideAt_of pv small nov es lin src hep lf⟩
-  · have i := inner0 st l p (BeamcProofs.CertCheck.WalkRecord.lit_ep_mem e)
-    exact ⟨i.1, i.2.1⟩
-  · refine ⟨fun p hp => ?_, fun p hp => ?_, wexpandSideAt_of pv small nov es lin src hep fun p hp => ?_⟩
-    all_goals
-      obtain ⟨st, e⟩ := hpre p hp
-      have i := inner0 st _ _ e
-    · exact i.1
-    · exact i.2.1
-    · exact i.2.2.2
 
 end BeamcProofs.RouteB.Cut.Wexpand
