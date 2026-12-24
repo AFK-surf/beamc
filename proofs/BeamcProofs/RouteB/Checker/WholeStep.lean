@@ -7,6 +7,7 @@ import BeamcProofs.RouteB.Checker.RaiseClause
 import BeamcProofs.RouteB.Checker.RaisingRun
 import BeamcProofs.RouteB.Checker.RtcallClause
 import BeamcProofs.RouteB.Checker.RunBounds
+import BeamcProofs.RouteB.E2.CsrSlots
 
 /-!
 # `StepW`, `StepL` and `UnwStep`, assembled (WHOLE-STEP; LV)
@@ -105,6 +106,9 @@ structure FnStat (P : WProg World) (mabi : MachEv.Abi) (sigs : Sigs) (g : Nat) :
     certcheck_mach.path_check.locs_sorted ct = ok true
   /-- The checker's stack window lies in the machine's (ENTRY-STACK-WINDOW). -/
   window : 0 ≤ (P.X g).abi.stack_lo.val ∧ (P.X g).abi.stack_hi.val ≤ P.arch.raPush
+  /-- The checker's save slots are the machine's (CHECKMACH-CSR-SLOTS). -/
+  slots : (P.X g).abi.csr_slots.val.map (fun q => (q.1.val, q.2.val)) =
+    BeamcProofs.RouteB.E2.CsrSlots.slotsSpec P.arch.csrs (P.prog.savedCsrMask g)
   /-- Every cut has a segment. -/
   cuts : (P.X g).cert.cut.cuts.val.length ≤ (P.X g).segs.val.length
 

@@ -1,3 +1,4 @@
+import BeamcProofs.RouteB.Checker.CallHomes
 import BeamcProofs.RouteB.Checker.KeptStep
 import BeamcProofs.RouteB.Checker.StubRun
 
@@ -10,7 +11,8 @@ The fields of `StepFacts` that hold at every position of a run whose steps are k
 * `regions_run`: a function entered at its first op has its entry regions (`EntryRegions`): the return address above SP
   is the innermost link of the frame chain (`FrInv.chain`), the limit is at or below the entry slot (`ProbeInv.entry`)
   and the guard below it (`ProbeInv.floor`); at op `0` the frame is down, so the entry slot is SP;
-* `keep_run`: a step that stays keeps the pending callers (`KeptStep.keeps_stay`, between the two positions' frames).
+* `keep_run`: a step that stays keeps the pending callers (`KeptStep.keeps_stay`, between the two positions' frames);
+* `homes_run`: at a `.call` step the callee-saved registers' homes hold the entry words (`CallHomes.homes_call`).
 -/
 
 namespace BeamcProofs.RouteB.Checker.StepsRun
@@ -85,5 +87,23 @@ theorem keep_run {mabi : MachEv.Abi} (real : mabi = abiReal) (b : Boot P mabi ce
   exact KeptStep.keeps_stay S cs x86 R (hereAll b S G cs x86 frame stub so hin (KeptStep.running_stay h q))
     (store_run (τ := upto τ m hm) b S G cs x86 frame stub (inLen_upto m) (Nat.le_refl m) runs (so.cut hm)
       (so.before m hin) R) h q
+
+/-- **`StepFacts.homes`** at a position of the traversal where the invariant holds. -/
+theorem homes_run {mabi : MachEv.Abi} (R0 : BeamcProofs.SsaSym.W.Reads) (S : ProgStat P mabi row sigs)
+    (G : ∀ g, g < P.nfun → MoveStat P g) (x86 : P.arch = MachEv.Arch.x86)
+    (frame : ∀ g, g < P.nfun → P.prog.frameSize g = (P.W g).mf.frame_size.val) {g c k0 i : Nat} (hg : g < P.nfun)
+    {π : Nat → Nat} {eC : Nat → BitVec 64} {pin : BeamcProofs.CertCheck.CutWalk.EntryPin} {σs : State World}
+    {σt : MachEv.State World}
+    (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
+    {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hk : P.kind g p i = .call) :
+    ∀ r ∈ P.arch.csrs, Callee.homeCsr P.arch P.prog σt r = eC r := by
+  have hl : i + 1 < p.shape.len := by
+    have h1 := hx.2.1
+    by_contra h
+    exact (lastNoCall_of S.trace g p hp).1 (by rw [show p.shape.len - 1 = i by omega]; exact hk)
+  have F := S.fn g hg
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, H⟩ :=
+    CallClause.call_here R0 CutStepGlue.gcGrows (S.facts g hg) F.table S.trace F.segs hI hp hx hl hk
+  exact CallHomes.homes_call R0 CutStepGlue.gcGrows x86 S.shared hg F (G g hg) S.call.fc (frame g hg) H
 
 end BeamcProofs.RouteB.Checker.StepsRun

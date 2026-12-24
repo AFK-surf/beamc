@@ -111,6 +111,8 @@ structure CallHere (P : WProg World) (g c k0 : Nat) (π : Nat → Nat) (i : Nat)
     ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)
   facts : Facts ar
   noNew : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar)
+  facts2 : Facts ar2
+  noNew2 : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2)
   here : ∃ ch, t[i]? = some (y.2.2.1.step.val, ch)
   call : (P.W g).C ci y.2.2.1.step.val = some cl
   isCall : cl.op = .CallFunc f n
@@ -167,10 +169,11 @@ theorem call_here (R0 : Reads) (gcG : GcGrows) {g c k0 i : Nat} (F : FnFacts P g
   obtain ⟨f, n, hop, direct⟩ := direct_from I ha hka hc fun cond l h =>
     EmptyArrive.jcc_notBarrier (W := P.W g) I h ha hc _ _ _ _ hka
   have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) hte
+  have nn := BeamcProofs.CertCheck.NoNewValue.event_noNew R0 hA ct (by omega) ht hxp hsg hi hte
   exact ⟨pi, ci, ar0, w0, t, y, psT, ps', lits, ar, ar2, st, st2, cur, cur2, step, op, imm, args, cl, f, n, hr, ip,
     hxp, hsg, ht, hb, hi, hte,
-    BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2,
-    (BeamcProofs.CertCheck.NoNewValue.event_noNew R0 hA ct (by omega) ht hxp hsg hi hte).1, ⟨ch, hn⟩, hc, hop, direct⟩
+    BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2, nn.1, fa2, nn.2, ⟨ch, hn⟩, hc,
+    hop, direct⟩
 
 /-- **At a call of a compiled function the machine is on the absorbed ops before it.** -/
 theorem absorb_direct {X : CutCtx World} {W : SegCalls} {y : WState} {pin : EntryPin} {ci : Usize}

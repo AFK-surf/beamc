@@ -492,8 +492,8 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
         unfold segOf
         rw [hs']
         rfl)
-      (A.calls g hg) (A.arF g hg) (A.dom g hg) (code g hg) (lab g hg).1 (lab g hg).2 (owes g hg).link
-      (owes g hg).lits (owes g hg).stat
+      (A.calls g hg) (A.arF g hg) (A.dom g hg) (code g hg) (lab g hg).1 (lab g hg).2
+      ((L.mask g).trans (by rw [(A.acc g hg).mf]; rfl)) (owes g hg).link (owes g hg).lits (owes g hg).stat
       (callees_of len cnt L A hp ids wf owes exports g)
       (fun f np nr rs h1 h2 => tie f np nr rs (by rw [← A.sigs g hg]; exact h1) h2)
     shared := wprog_shared
