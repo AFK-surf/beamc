@@ -257,7 +257,7 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
       row := by rw [at1.md, at1.pc, hk]; exact row
       safe := at1.safe, stat := S, reach := reach1,
       typed := (PathGrows.endFacts_down frT (end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk)).2.2.1,
-      term := ⟨_, _, _, _, _, _, hterm, env1, (finZ.2.2 _ (List.prefix_refl _)).2.1⟩ }⟩
+      term := ⟨_, _, _, _, _, _, hterm, env1, (finZ.2.2 _ (List.prefix_refl _)).2.1.1⟩ }⟩
 
 /-- **The source at the exit of an accepted path.** `ps1` is the src walk's state at its end, whose words `exit_ok`
 reads. -/
