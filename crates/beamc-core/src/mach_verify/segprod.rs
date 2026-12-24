@@ -3800,7 +3800,7 @@ mod tests {
     /// A stack growth's stub is the growth alone: its `Gc` step keeps every argument register, so one
     /// that moves into an argument register, or saves a register, before it is no stub.
     #[test]
-    fn grow_stub_moves_no_argument() {
+    fn grow_stub_moves_no_argument_2() {
         let f = |stub: &[MachOp]| {
             let mut ops = alloc::vec![
                 MachOp::CmpRI { a: 7, imm: 0 },
