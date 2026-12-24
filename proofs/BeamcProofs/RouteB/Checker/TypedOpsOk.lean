@@ -115,7 +115,7 @@ theorem op_lanes_sound {o : Std.U16} {la lb lr : Std.U8}
     ssa_sym.ssa.OP_TEST_ARITY, ssa_sym.ssa.OP_IS_TAGGED_TUPLE, ssa_sym.ssa.OP_BOX_I64,
     ssa_sym.ssa.OP_UNBOX_I64, ssa_sym.ssa.OP_FLOAT_BOX, ssa_sym.ssa.OP_FLOAT_UNBOX,
     ssa_sym.ssa.OP_BOX_BOOL] at h
-  repeat' split at h
+  repeat' (rw [ite_eq_iff] at h; rcases h with ⟨c, h⟩ | ⟨-, h⟩)
   all_goals first
     | (have e := Result.ok_injective h; cases e; done)
     | skip
@@ -124,7 +124,6 @@ theorem op_lanes_sound {o : Std.U16} {la lb lr : Std.U8}
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, rfl⟩ := e
     simp only [c0, c1, c2, c3, c4]
-    rename_i c
   all_goals first
     | exact row_ttt _ (by rw [c]; first | decide | simp)
     | exact row_iii _ (by rw [c]; first | decide | simp)
@@ -144,6 +143,7 @@ theorem node_lane_sound {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Op
   unfold certcheck_mach.node_lane at h
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
   have hiv : i.val = x.val := cast_usize_val hi
+  dsimp only at h
   split at h
   · exact no (Result.ok_injective h)
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -153,7 +153,7 @@ theorem node_lane_sound {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Op
   unfold laneOf
   rw [hg]
   cases n
-  case Val v =>
+  case Val v _ =>
     dsimp only at h
     obtain ⟨vi, hv, h⟩ := (bind_eq_ok _ _ _).mp h
     have hvv : vi.val = v.val := cast_usize_val hv
@@ -164,7 +164,7 @@ theorem node_lane_sound {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Op
       show laneCode (f.val_types.val[v.val]?) = _
       rw [← hvv, List.getElem?_eq_getElem hl, ht]
     · exact no (Result.ok_injective h)
-  case Op o a b =>
+  case Op o a b _ =>
     dsimp only at h
     obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
     cases r with
