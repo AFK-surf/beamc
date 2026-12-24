@@ -36,7 +36,6 @@ Premises of the runtime and the loader (fields of `NativeModel.LoadsImage`): `lo
 process a boot state can have: `followedProg_of`'s `FollowedProg` is of the processes it holds at (`Pr`).
 What is still open is in one structure, `ProgOpen`, asked of the program the check gives:
 
-* `low`: a process's heap limit is `2^31` below the top of the address space (E2-ROOM, V5);
 * `arms`: a `Switch` has at most `2^32 - 4` cases, so that its arms are numbered (`CutStatics.statics_of`). The
   verifier's graph counts a function's edges in a `u32`, which gives `2^32 - 2`;
 * `just`: of the source walk, DECIDE-SOUND (c) (F-A).
@@ -81,9 +80,7 @@ variable {World : Type}
 /-! ## What is still open -/
 
 /-- **The open premises of a CUT build's followed program** (see the file's header for each one's row). -/
-structure ProgOpen (P : WProg World) (cert : MachRel.Cert) : Prop where
-  low : ∀ s0 σ0, Boot P abiReal cert s0 σ0 → ∀ τ : Traj (edgeW P abiReal) s0, SoFar σ0 τ →
-    ∀ n, InLen τ.len n → (τ.st n).outcome = .running → (RunRoom.hlim (τ.st n)).toNat + 2 ^ 31 ≤ 2 ^ 64
+structure ProgOpen (P : WProg World) : Prop where
   arms : ∀ g, g < P.nfun → ∀ (b : Nat) (blk : ssa.SsaBlock), (P.X g).f.blocks.val[b]? = some blk →
     ∃ arms, opt.ir.term_arms blk.term (alloc.vec.Vec.new _) = ok arms
   just : ∀ g, g < P.nfun → ∀ Es : Env, EnvTyped (P.X g).f Es → Es.literal = (P.X g).link.literal →
@@ -210,7 +207,6 @@ theorem owes_of
     (BK : BifKeys (wprog E p t mach'.functions.val.length D W rd))
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (K : Keys (wprog E p t mach'.functions.val.length D W rd) unpack exportOf)
-    (O : ProgOpen (wprog E p t mach'.functions.val.length D W rd) cert)
     (BL : ∀ pid, E.runtime.F0FetchCommute pid names →
       BifLink (wprog E p t mach'.functions.val.length D W rd) names pid)
     (rt : ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) → s = .Yield ∨ s = .Raise ∨ s = .GrowStack) :
@@ -233,7 +229,7 @@ theorem owes_of
   exact steps_owed (Reads.ofState s0.m) S b (fun g hg => MoveStatOf.moveStat_of L A hg)
     (fun g hg => StubStatOf.stubStat_of st L A hg) (fun g hg => MoveStatOf.bifStat_of A hg cmp)
     (fun g hg => SegStatOf.segStat_of st L A hg) cs L.arch frame
-    (fun g hg ci m cl hC n hop => CutCallers.raiseCode_of h L A U hg hC hop) so (O.low s0 σ0 b τ so)
+    (fun g hg ci m cl hC n hop => CutCallers.raiseCode_of h L A U hg hC hop) so
     (CutCallers.callersStat_of h L A U) (BL _ commute) BK K
     fun g eC pin c π i σs k ev k' ks k0 hg _ _ _ _ _ _ p _ _ _ =>
       ⟨fun _ ci y cl _ _ A _ _ _ _ _ _ _ _ hop hY _ =>
@@ -303,8 +299,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
       ProgOpen (wprog
         (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
           runtime lowered st) (lowOf st) (some st.funIndex) st.mach.functions.val.length D W
-        (runData (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).prog))
-        (certCut st.low (lowOf st))) :
+        (runData (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).prog))) :
     ∃ P row sigs, FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
       addrOf) runtime lowered (certCut st.low (lowOf st))
       (fun process => runtime.F0FetchCommute process.pid link.names) P row sigs ∧
@@ -386,7 +381,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         rw [(CutHeader.cut_header_of_cut h rfl).2.1] at hlt
         exact hlt
       ret := ret
-      owes := owes_of h L A U stat cmp BK K O
+      owes := owes_of h L A U stat cmp BK K
         (fun pid commute =>
           BifLinkOf.bifLink_inst cs cert enc built loads bifTable interned arrivals commute h A U)
         rt }

@@ -21,7 +21,7 @@ on the run: two accepted runs with the same choices are at the same step of the 
 at a macro step (`macro_of_event`): the first step of a call the walk splits (`LeadCall`) is a `Float`.
 
 Named premises: the static facts per function (`MoveStat`, `StubStat`, `BifStat`, `SegStat`), `RunHere` along the run
-(`StoreRun.hereAll`), `StubStays` (T6, G7), `low` (E2-ROOM, V5) and `HopRun` (`HopLimit.hopRun_of`).
+(`StoreRun.hereAll`), `StubStays` (T6, G7), `low` (E2-ROOM: `Separated.limitRoom`) and `HopRun` (`HopLimit.hopRun_of`).
 -/
 
 namespace BeamcProofs.RouteB.Checker.StayRunsOf

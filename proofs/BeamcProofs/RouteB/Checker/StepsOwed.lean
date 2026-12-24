@@ -22,8 +22,8 @@ and the static facts of the program; `StubRun.runsOwe_of` takes it as `steps`. B
   `resume` is `BarTgtRun.resume_run`, `out` at a direct builtin call is `RtOutRun.out_direct`, at a
   packed resolver's `RtOutResolver.out_resolver`.
 
-Named premises: the static facts per function (`MoveStat`, `StubStat`, `BifStat`, `SegStat`); `low` (E2-ROOM, V5);
-`prop` (RAISE-PROP-CODE: `CutPropCode.raise_code`); `CallersStat`, what the frames below a raise ask of the program
+Named premises: the static facts per function (`MoveStat`, `StubStat`, `BifStat`, `SegStat`); `prop`
+(RAISE-PROP-CODE: `CutPropCode.raise_code`); `CallersStat`, what the frames below a raise ask of the program
 (`CutCallers.callersStat_of`); `BifLink`, `BifKeys` and `Keys` (BIF-KEY); and `StepOpen`, `out` at a runtime entry's
 call (MAKEFUN-CALL-RUN).
 -/
@@ -92,7 +92,6 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
         P.prog.funcs[g]? = some ops ∧ CutUnwind.PropCode P.arch P.prog g ops pcs ∧ pcs[0]? = some (cl.pos.val + 1) ∧
         ops[cl.pos.val + 1]? = some (.Jmp l))
     {τ : Traj (edgeW P abiReal) s0} (so : SoFar σ0 τ)
-    (low : ∀ n, InLen τ.len n → (τ.st n).outcome = .running → (RunRoom.hlim (τ.st n)).toNat + 2 ^ 31 ≤ 2 ^ 64)
     (CS : CallersRun.CallersStat P) {names : List String}
     (BL : RtOutRun.BifLink P names σ0.process.pid) (BK : GuardPreRun.BifKeys P)
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
@@ -169,8 +168,8 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     refine ⟨fun hk hl => ?_, fun _ _ => stays,
       fun hk hl he => PlainLand.next_run S1 rs hg trav hop ep hI hp hx hk hl he⟩
     exact StayRunsOf.runs_of S1 rs x86 hg (G1 g hg) (H1 g hg) (B1 g hg) (frame g hg) cs R0 (epochOpens_self R0 τ) init0
-      hop trav ep hI hp hx hk hl arm (fun m hm r => here1 m (InLen.le hin' hm) r) stays (low k.1 hin run) stack
-      (SS1 g hg) (hopRun_of b so.mem S0.shared hg hop (func hg hI ⟨p, hp, hx⟩))
+      hop trav ep hI hp hx hk hl arm (fun m hm r => here1 m (InLen.le hin' hm) r) stays
+      (here k.1 hin run).heap.sep.limitRoom stack (SS1 g hg) (hopRun_of b so.mem S0.shared hg hop (func hg hI ⟨p, hp, hx⟩))
   refine ⟨keep, slots, ?_, ?_⟩
   · intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hop p hp hx arm
     obtain ⟨hin, hin'⟩ := WTrace.hop_in hop
