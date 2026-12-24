@@ -52,7 +52,7 @@ use beamc_core::opt_verify::cut::{CutCert, CutInv, PathCert, PathEnd, ValExpr};
 use beamc_core::opt_verify::seg::{SegEnd, Segment, StepKind, NONE};
 use beamc_core::opt_verify::VALID;
 use beamc_core::ssa::verify::{instr_defs, instr_edge, instr_uses, term_succs, term_uses};
-use beamc_core::ssa::{SsaFunction, SsaInstr, SsaTerm, SwitchKind, ValId, ValType};
+use beamc_core::ssa::{BlockId, SsaFunction, SsaInstr, SsaTerm, SwitchKind, ValId, ValType};
 use beamc_core::ssa_sym::ssa::{
     term_sym, Kind, TermSym, OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_LT_I64,
     OP_SUB_I64, OP_SUB_TERM, OP_TEST_ARITY, OP_TYPE_TEST, OP_UNBOX_I64,
@@ -65,6 +65,8 @@ use beamc_core::Target;
 const MAX_TGT_PATHS: usize = 2_048;
 const MAX_SRC_PATHS: usize = 64;
 const MAX_TRIES: usize = 512;
+/// The target literals a decision is first tried on (`options`).
+const NEAR_LITS: usize = 4;
 /// Epochs a DERIVE decision tries (nearest to the decision first).
 const MAX_DERIVE_EPOCHS: usize = 2;
 
@@ -135,11 +137,6 @@ fn epoch_run(eps: &[u32], i: usize) -> (u32, u32) {
     (a as u32, (b - a) as u32)
 }
 
-/// The head of the run decision `i` follows in (`None`: `i` is chosen by itself or is a head).
-fn run_head(runs: &[(usize, usize)], i: usize) -> Option<usize> {
-    runs.iter().find(|r| r.0 < i && i < r.0 + r.1).map(|r| r.0)
-}
-
 fn tgt_paths(seg: &Segment) -> R<Vec<TgtPath>> {
     let mut out = Vec::new();
     let mut work = vec![(0u32, Vec::<u32>::new(), Vec::<(u32, bool)>::new(), Vec::<u32>::new(), 0u32)];
@@ -194,10 +191,36 @@ struct SrcPath {
     barrier_rows: Vec<u32>,
     /// Per decision (parallel to `decisions`): the DERIVE candidates (`derive_rows`).
     derive: Vec<DeriveCand>,
-    /// The first decision of each run that takes consecutive literals (the keys of a tuple-arity
-    /// switch, which the target compares one after the other), with its length: one choice.
-    runs: Vec<(usize, usize)>,
+    /// Where the walk can be stopped between decisions, in order (`settle`).
+    stops: Vec<Stop>,
 }
+
+/// A variant of a src path on which the checker reads exactly the first `end` decisions and then
+/// refuses the path with a code other than `CC_DECIDE`: such a code says that all of them hold.
+/// The checker reports no failing decision, so this is how the search finds it.
+#[derive(Clone, Copy, Debug)]
+struct Stop {
+    end: usize,
+    /// Position of the block on the path.
+    at: usize,
+    /// `None`: an arm the block's terminator does not have. `Some(k)`: its switch cut down to its
+    /// first `k` keys, leaving by the default arm to no block.
+    keys: Option<usize>,
+}
+
+impl SrcPath {
+    /// The walk can stop here, before the terminator of block `at` (`keys`: before key `k` of its
+    /// switch); nothing when no decision was added since the last stop.
+    fn stop(&mut self, at: usize, keys: Option<usize>) {
+        let end = self.decisions.len();
+        if end > self.stops.last().map_or(0, |s| s.end) {
+            self.stops.push(Stop { end, at, keys });
+        }
+    }
+}
+
+/// An arm no terminator has.
+const NO_ARM: u32 = u32::MAX;
 
 /// What a DERIVE certificate for one src decision can try: the conclusion rows on the goal
 /// (`RULES.md` "DERIVE": `[AX_SEED, AX_SATURATE, row(goal, k)]`), the value the walk needs
@@ -339,7 +362,7 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcP
                                 decisions: Vec::new(),
                                 barrier_rows: Vec::new(),
                                 derive: Vec::new(),
-                                runs: Vec::new(),
+                                stops: Vec::new(),
                             });
                         }
                     } else if want.is_none() {
@@ -350,7 +373,7 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcP
                             decisions: Vec::new(),
                             barrier_rows: Vec::new(),
                             derive: Vec::new(),
-                            runs: Vec::new(),
+                            stops: Vec::new(),
                         });
                     }
                 }
@@ -364,7 +387,7 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcP
                                 decisions: Vec::new(),
                                 barrier_rows: Vec::new(),
                                 derive: Vec::new(),
-                                runs: Vec::new(),
+                                stops: Vec::new(),
                             });
                         }
                     } else if !bl.contains(&t) {
@@ -384,7 +407,7 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcP
             decisions: Vec::new(),
             barrier_rows: Vec::new(),
             derive: Vec::new(),
-            runs: Vec::new(),
+            stops: Vec::new(),
         });
     }
     for p in out.iter_mut() {
@@ -397,8 +420,8 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcP
 fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
     let mut defop: Vec<(u32, u16)> = Vec::new();
     let mut row: u32 = 0;
-    for (bi, &b) in p.blocks.iter().enumerate() {
-        let blk = &f.blocks[b as usize];
+    for bi in 0..p.blocks.len() {
+        let blk = &f.blocks[p.blocks[bi] as usize];
         let arm = p.arms[bi];
         let fr = beamc_core::opt_verify::cut::failure_row(blk, arm);
         let mut left = false;
@@ -469,6 +492,7 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
                 SwitchKind::Exact => (vec![W_EXACT_EQ_IMM, W_TYPE_SET], None),
                 SwitchKind::TupleArity => (rules_of_op(OP_TEST_ARITY, false), Some(OP_TEST_ARITY)),
             };
+            p.stop(bi, None);
             if *kind == SwitchKind::TupleArity {
                 let is_tuple = OP_TYPE_TEST + 12;
                 p.decisions.push(vec![W_TYPE_SET]);
@@ -481,10 +505,8 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
             let nfail = blk.instrs.iter().filter(|i| instr_edge(i).is_some()).count() as u32;
             let a = arm.saturating_sub(nfail) as usize;
             let keys = if a < cases.len() { a + 1 } else { cases.len() };
-            if *kind == SwitchKind::TupleArity && keys > 0 {
-                p.runs.push((p.decisions.len(), keys));
-            }
             for j in 0..keys {
+                p.stop(bi, Some(j));
                 p.decisions.push(rules.clone());
                 p.derive.push(DeriveCand {
                     rows: derive_rows(op, false),
@@ -500,6 +522,7 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
                     _ => None,
                 };
                 let op = cv.and_then(|v| defop.iter().rev().find(|d| d.0 == v).map(|d| d.1));
+                p.stop(bi, None);
                 p.decisions.push(match op {
                     Some(op) => rules_of_op(op, false),
                     None => vec![W_I64_CMP, W_TERM_ORDER, W_EXACT_EQ_IMM, W_TYPE_SET],
@@ -1142,8 +1165,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
     // Failed target paths: (through an exception check's taken arm, code or `None` = no SSA path).
     let mut failures: Vec<(bool, Option<u8>, bool)> = Vec::new();
     for (ci, &l) in cut_labels.iter().enumerate() {
-        let tps = tps_all[ci].clone();
-        for tp in tps {
+        for tp in &tps_all[ci] {
             let want = match segs[ci].ends.iter().find(|e| e.0 == tp.end).map(|e| &e.1) {
                 Some(SegEnd::Edge { block, .. }) => match block_of_cut(*block) {
                     Some(b) => Some(b),
@@ -1194,198 +1216,55 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                 failures.push((exc_path, None, want.is_some()));
                 continue;
             }
+            // The code of the first candidate whose decisions all hold, else `CC_DECIDE`.
             let mut first_code: Option<u8> = None;
             let mut found: Option<(PathCert, PathExt)> = None;
-            let mut tries = 0usize;
-            // The DERIVE pass's budget, over all candidates of this path (as `tries`).
-            let mut dtries = 0usize;
-            // Per candidate: its path certificate, barrier pairs and both passes' options.
-            let mut prepared: Vec<(PathCert, Vec<(u32, u32)>, Vec<WordPremise>, Vec<Vec<Decision>>, Vec<Vec<Decision>>, Vec<Step>, Vec<(usize, usize)>)> = Vec::new();
-            for sp in &cands {
-                let pc = PathCert {
-                    g_blocks: vec![l],
-                    g_arms: tp.arms.clone(),
-                    f_blocks: sp.blocks.clone(),
-                    f_arms: sp.arms.clone(),
-                    end: sp.end.clone(),
-                };
-                let pairs: Vec<(u32, u32)> = barriers
-                    .iter()
-                    .map(|b| b.0)
-                    .zip(sp.barrier_rows.iter().copied())
-                    .collect();
-                let premises: Vec<WordPremise> = tp
-                    .lits
-                    .iter()
-                    .map(|&(s, pol)| WordPremise::TgtLit {
-                        step: s,
-                        polarity: pol,
-                    })
-                    .collect();
-                let lit_steps: Vec<u32> = tp.lits.iter().map(|x| x.0).collect();
-                // Enumerate decision assignments: per decision, (rule, step) pairs.
-                let mut options: Vec<Vec<Decision>> = Vec::new();
-                for (di, rules) in sp.decisions.iter().enumerate() {
-                    let mut o = Vec::new();
-                    if rules[..] == [W_LIT_SAME] {
-                        // The call's check is the first literal after its barrier: nothing to search.
-                        let bar = barriers.get(sp.derive[di].nbar as usize - 1);
-                        o.push(match bar.and_then(|b| tp.lits.get(b.1)) {
-                            Some(&(step, _)) => Decision::FromTgtWord { step, rule: W_LIT_SAME, first: 0, count: 0 },
-                            None => Decision::Const,
-                        });
-                        options.push(o);
+            let premises: Vec<WordPremise> = tp
+                .lits
+                .iter()
+                .map(|&(s, pol)| WordPremise::TgtLit { step: s, polarity: pol })
+                .collect();
+            // The near options of every candidate first, so that a wrong candidate does not use up the
+            // tries before the right one; then all options, with one budget for the target path.
+            let mut open = vec![true; cands.len()];
+            let mut far_tries = 0usize;
+            'pass: for far in [false, true] {
+                for (sp, open) in cands.iter().zip(&mut open) {
+                    if !*open || far_tries > MAX_TRIES {
                         continue;
                     }
-                    if rules.is_empty() {
-                        o.push(Decision::Const);
-                    }
-                    // A run's later decisions: choice `k` is the literal `nth` after the head's.
-                    let nth = sp.runs.iter().find(|u| u.0 <= di && di < u.0 + u.1).map_or(0, |u| di - u.0);
-                    for &r in rules {
-                        for li in nth..lit_steps.len() + nth {
-                            let Some(&s) = lit_steps.get(li) else {
-                                o.push(Decision::Const);
-                                continue;
-                            };
-                            // Premises: the literals of the decision's epoch only (NODE-ID 4).
-                            let (first, count) = epoch_run(&tp.lit_eps, li);
-                            if r == W_TYPE_SET && li != first as usize {
-                                // The rule reads the premises and its literal as one set.
-                                continue;
-                            }
-                            o.push(Decision::FromTgtWord {
-                                step: s,
-                                rule: r,
-                                first,
-                                count,
-                            });
-                        }
-                    }
-                    if o.is_empty() {
-                        o.push(Decision::Const);
-                    }
-                    options.push(o);
-                }
-                // DERIVE candidates, after the word rules: per decision, the conclusion rows on the
-                // goal over the fact set of an epoch with literals (nearest to the decision's
-                // barrier count first, at most `MAX_DERIVE_EPOCHS`), then `⊥` alone.
-                let mut dsteps: Vec<Step> = Vec::new();
-                let mut eps: Vec<(u32, u32)> = Vec::new(); // (epoch, a literal step of it)
-                for (li, &e) in tp.lit_eps.iter().enumerate() {
-                    if !eps.iter().any(|x| x.0 == e) {
-                        eps.push((e, tp.lits[li].0));
-                    }
-                }
-                let mut dopts: Vec<Vec<Decision>> = vec![Vec::new(); options.len()];
-                for (i, dc) in sp.derive.iter().enumerate() {
-                    if i >= options.len() || eps.is_empty() {
-                        break;
-                    }
-                    if sp.decisions[i][..] == [W_LIT_SAME] {
-                        continue;
-                    }
-                    let mut near = eps.clone();
-                    near.sort_by_key(|x| (x.0 as i64 - dc.nbar as i64).abs());
-                    near.truncate(MAX_DERIVE_EPOCHS);
-                    for &(_, step) in &near {
-                        for &r in &dc.rows {
-                            let first = derive_triple(&mut dsteps, r, dc.holds);
-                            dopts[i].push(Decision::Derive { step, first, count: 3 });
-                        }
-                    }
-                    let first = derive_triple(&mut dsteps, AX_SEED, false);
-                    dopts[i].push(Decision::Derive { step: near[0].1, first, count: 2 });
-                }
-                prepared.push((pc, pairs, premises, options, dopts, dsteps, sp.runs.clone()));
-            }
-            // Two passes with their own budgets, each over every candidate in order: the word rules
-            // alone (as before DERIVE, so DERIVE never costs a function its old certificate), then
-            // DERIVE first per decision with the word rules after it. The DERIVE pass reaches every
-            // candidate even when the word pass ran out of budget on the first ones (a target path
-            // paired first with the wrong source branch: D1/D2).
-            'pass: for pass in 0..2usize {
-                for (pc, pairs, premises, options0, dopts, dsteps, runs) in &prepared {
-                    let options: Vec<Vec<Decision>> = if pass == 0 {
-                        options0.clone()
-                    } else {
-                        if !dopts.iter().any(|o| !o.is_empty()) {
-                            continue;
-                        }
-                        let mut both = dopts.clone();
-                        for (i, o) in both.iter_mut().enumerate() {
-                            o.extend(options0[i].iter().copied());
-                        }
-                        both
+                    let pairs: Vec<(u32, u32)> = barriers.iter().map(|b| b.0).zip(sp.barrier_rows.iter().copied()).collect();
+                    let pc = PathCert {
+                        g_blocks: vec![l],
+                        g_arms: tp.arms.clone(),
+                        f_blocks: sp.blocks.clone(),
+                        f_arms: sp.arms.clone(),
+                        end: sp.end.clone(),
                     };
-                    let mut idx = vec![0usize; options.len()];
-                    loop {
-                        if pass == 0 {
-                            tries += 1;
-                            if tries > MAX_TRIES {
-                                continue 'pass;
-                            }
-                        } else {
-                            dtries += 1;
-                            if dtries > MAX_TRIES {
-                                break 'pass;
-                            }
-                        }
-                        let decisions: Vec<Decision> = idx
-                            .iter()
-                            .enumerate()
-                            .map(|(i, &k)| options[i][run_head(runs, i).map_or(k, |h| idx[h])])
-                            .collect();
-                        let px = PathExt {
-                            pairs: pairs.clone(),
-                            decisions,
+                    let mut cert = Cert {
+                        cut: CutCert { cuts: cuts.clone(), paths: vec![pc], inv: inv.clone(), pure: Vec::new() },
+                        contracts: contracts.clone(),
+                        paths: vec![PathExt {
+                            pairs,
+                            decisions: Vec::new(),
                             tgt_decisions: Vec::new(),
                             infeasible_fact: NONE,
                             word_premises: premises.clone(),
-                            derive_steps: if pass == 0 { Vec::new() } else { dsteps.clone() },
-                        };
-                        let cert = Cert {
-                            cut: CutCert {
-                                cuts: cuts.clone(),
-                                paths: vec![pc.clone()],
-                                inv: inv.clone(),
-                                pure: Vec::new(),
-                            },
-                            contracts: contracts.clone(),
-                            paths: vec![px.clone()],
-                            cut_rank: cut_rank.clone(),
-                        };
-                        let code = check_mach_listed(&mut ar, f, vals, &segs, &cert, &abi);
-                        if code == VALID {
-                            found = Some((pc.clone(), px));
-                            break 'pass;
-                        }
-                        if first_code.is_none() {
-                            first_code = Some(code);
-                        }
-                        // Next assignment (odometer); only `DECIDE` failures are worth another one.
-                        if code != CC_DECIDE {
-                            break;
-                        }
-                        let mut i = 0;
-                        loop {
-                            if i == idx.len() {
-                                break;
-                            }
-                            if run_head(runs, i).is_some() {
-                                i += 1;
-                                continue;
-                            }
-                            idx[i] += 1;
-                            if idx[i] < options[i].len() {
-                                break;
-                            }
-                            idx[i] = 0;
-                            i += 1;
-                        }
-                        if i == idx.len() {
-                            break;
-                        }
+                            derive_steps: Vec::new(),
+                        }],
+                        cut_rank: cut_rank.clone(),
+                    };
+                    let search = Search { f, vals, segs: &segs, abi: &abi, tp, barriers: &barriers, sp };
+                    let mut near_tries = 0usize;
+                    let code = search.settle(&mut ar, far, if far { &mut far_tries } else { &mut near_tries }, &mut cert);
+                    if code == VALID {
+                        found = Some((cert.cut.paths.remove(0), cert.paths.remove(0)));
+                        break 'pass;
+                    }
+                    if code != CC_DECIDE {
+                        // Its decisions all hold: other ones do not help.
+                        *open = false;
+                        first_code = first_code.or(Some(code));
                     }
                 }
             }
@@ -1433,6 +1312,185 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
         Ok(cert)
     } else {
         Err(format!("check_mach:{}", code_name(code)))
+    }
+}
+
+/// The decisions tried for decision `di` of `sp`, with each the literal to go on from: the word
+/// rules on the `NEAR_LITS` target literals from `from` on (the target mostly tests in the source's
+/// order), then the derivations, then (`far`) the word rules on the other literals.
+#[allow(clippy::too_many_arguments)]
+fn options(tp: &TgtPath, barriers: &[(u32, usize)], sp: &SrcPath, di: usize, from: usize, far: bool, dsteps: &mut Vec<Step>) -> Vec<(Decision, usize)> {
+    let rules = &sp.decisions[di];
+    let dc = &sp.derive[di];
+    let n = tp.lits.len();
+    let konst = (Decision::Const, from);
+    if rules[..] == [W_LIT_SAME] {
+        // The call's check is the first literal after its barrier: nothing to search.
+        let bar = barriers.get(dc.nbar as usize - 1);
+        return vec![match bar.and_then(|b| tp.lits.get(b.1).map(|l| (l.0, b.1))) {
+            Some((step, li)) => (Decision::FromTgtWord { step, rule: W_LIT_SAME, first: 0, count: 0 }, li + 1),
+            None => konst,
+        }];
+    }
+    let words = |ks: std::ops::Range<usize>, out: &mut Vec<(Decision, usize)>| {
+        for &rule in rules {
+            for li in ks.clone().map(|k| (from + k) % n) {
+                // Premises: the literals of the decision's epoch only (NODE-ID 4).
+                let (first, count) = epoch_run(&tp.lit_eps, li);
+                // `W_TYPE_SET` reads the premises and its literal as one set: one try per epoch.
+                let step = if rule == W_TYPE_SET { tp.lits[first as usize].0 } else { tp.lits[li].0 };
+                let d = Decision::FromTgtWord { step, rule, first, count };
+                if !out.iter().any(|o| o.0 == d) {
+                    out.push((d, li + 1));
+                }
+            }
+        }
+    };
+    let near = n.min(NEAR_LITS);
+    let mut out = Vec::new();
+    words(0..near, &mut out);
+    if out.is_empty() {
+        out.push(konst);
+    }
+    // The conclusion rows on the goal over the fact set of an epoch with literals (nearest to the
+    // decision's barrier count first, at most `MAX_DERIVE_EPOCHS`), then `⊥` alone.
+    let mut eps: Vec<(u32, u32)> = Vec::new(); // (epoch, a literal step of it)
+    for (li, &e) in tp.lit_eps.iter().enumerate() {
+        if eps.last().is_none_or(|x| x.0 != e) {
+            eps.push((e, tp.lits[li].0));
+        }
+    }
+    eps.sort_by_key(|x| (x.0 as i64 - dc.nbar as i64).abs());
+    eps.truncate(MAX_DERIVE_EPOCHS);
+    for &(_, step) in &eps {
+        for &r in &dc.rows {
+            let first = derive_triple(dsteps, r, dc.holds);
+            out.push((Decision::Derive { step, first, count: 3 }, from));
+        }
+    }
+    if let Some(&(_, step)) = eps.first() {
+        let first = derive_triple(dsteps, AX_SEED, false);
+        out.push((Decision::Derive { step, first, count: 2 }, from));
+    }
+    if far {
+        words(near..n, &mut out);
+    }
+    out
+}
+
+/// One target path against one source path.
+struct Search<'a> {
+    f: &'a SsaFunction,
+    vals: &'a [beamc_core::witness::ValFact],
+    segs: &'a [Segment],
+    abi: &'a beamc_core::certcheck_mach::Abi,
+    tp: &'a TgtPath,
+    barriers: &'a [(u32, usize)],
+    sp: &'a SrcPath,
+}
+
+impl Search<'_> {
+    /// The checker's code for `cert` with `ds` as its path's first decisions, the path cut off at
+    /// stop `g` (past the stops: the whole path). `cut_f` is a copy of `f` to cut switches in.
+    fn probe(&self, ar: &mut Arena, cut_f: &mut Option<SsaFunction>, cert: &mut Cert, g: usize, ds: &[(Decision, usize)], dsteps: &[Step]) -> u8 {
+        let px = &mut cert.paths[0];
+        px.decisions = ds.iter().map(|d| d.0).collect();
+        let derived = px.decisions.iter().any(|d| matches!(d, Decision::Derive { .. }));
+        px.derive_steps = if derived { dsteps.to_vec() } else { Vec::new() };
+        let Some(s) = self.sp.stops.get(g) else {
+            return check_mach_listed(ar, self.f, self.vals, self.segs, cert, self.abi);
+        };
+        let blk = &self.f.blocks[self.sp.blocks[s.at] as usize];
+        let code = if let (Some(k), SsaTerm::Switch { cases, .. }) = (s.keys, &blk.term) {
+            let nfail = blk.instrs.iter().filter(|i| instr_edge(i).is_some()).count();
+            cert.cut.paths[0].f_arms[s.at] = (nfail + k) as u32;
+            let h = cut_f.get_or_insert_with(|| self.f.clone());
+            let b = self.sp.blocks[s.at] as usize;
+            if let SsaTerm::Switch { cases: hc, default, .. } = &mut h.blocks[b].term {
+                *hc = cases[..k].to_vec();
+                *default = BlockId(NONE);
+            }
+            let code = check_mach_listed(ar, h, self.vals, self.segs, cert, self.abi);
+            h.blocks[b].term = blk.term.clone();
+            code
+        } else {
+            cert.cut.paths[0].f_arms[s.at] = NO_ARM;
+            check_mach_listed(ar, self.f, self.vals, self.segs, cert, self.abi)
+        };
+        cert.cut.paths[0].f_arms[s.at] = self.sp.arms[s.at];
+        code
+    }
+
+    /// Fill in the decisions of `cert`'s one path; the checker's code for the result. The
+    /// decisions up to a stop hold iff the path cut off there is refused with another code than
+    /// `CC_DECIDE`, and those after the last stop iff the whole path is. So: guess every decision
+    /// left, find the first group (the decisions between two stops) that does not hold by
+    /// bisection, try the other options of that group only, and go on after it.
+    fn settle(&self, ar: &mut Arena, far: bool, tries: &mut usize, cert: &mut Cert) -> u8 {
+        let mut cut_f: Option<SsaFunction> = None;
+        let mut dsteps: Vec<Step> = Vec::new();
+        let last = self.sp.stops.len();
+        let end = |g: usize| self.sp.stops.get(g).map_or(self.sp.decisions.len(), |s| s.end);
+        let mut ds: Vec<(Decision, usize)> = Vec::new();
+        let mut done = 0usize; // the groups before this one hold
+        loop {
+            let settled = ds.len();
+            while ds.len() < self.sp.decisions.len() {
+                let from = ds.last().map_or(0, |d| d.1);
+                let o = options(self.tp, self.barriers, self.sp, ds.len(), from, false, &mut Vec::new());
+                // The first option is a literal, or `Const` where there is none: never a derivation.
+                ds.push(o[0]);
+            }
+            *tries += 1;
+            let code = self.probe(ar, &mut cut_f, cert, last, &ds, &dsteps);
+            if code != CC_DECIDE {
+                return code;
+            }
+            // The first group that does not hold is in `lo..=hi`.
+            let (mut lo, mut hi) = (done, last);
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                *tries += 1;
+                if self.probe(ar, &mut cut_f, cert, mid, &ds[..end(mid)], &dsteps) == CC_DECIDE {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            let first = if lo == done { settled } else { end(lo - 1) };
+            ds.truncate(first);
+            let from = ds.last().map_or(0, |d| d.1);
+            let opts: Vec<Vec<(Decision, usize)>> = (first..end(lo)).map(|di| options(self.tp, self.barriers, self.sp, di, from, far, &mut dsteps)).collect();
+            let mut idx = vec![0usize; opts.len()];
+            // The first options of a group of one decision are the guess that failed. Those of a
+            // longer group are not: the guess looked for each decision after the one before it.
+            let mut guessed = opts.len() < 2;
+            loop {
+                // Next assignment of the group's decisions.
+                if guessed {
+                    let Some(i) = (0..idx.len()).find(|&i| idx[i] + 1 < opts[i].len()) else {
+                        return CC_DECIDE;
+                    };
+                    idx[..i].fill(0);
+                    idx[i] += 1;
+                }
+                guessed = true;
+                *tries += 1;
+                if *tries > MAX_TRIES {
+                    return CC_DECIDE;
+                }
+                ds.truncate(first);
+                ds.extend(idx.iter().zip(&opts).map(|(&k, o)| o[k]));
+                let code = self.probe(ar, &mut cut_f, cert, lo, &ds, &dsteps);
+                if code != CC_DECIDE {
+                    if lo == last {
+                        return code;
+                    }
+                    break;
+                }
+            }
+            done = lo + 1;
+        }
     }
 }
 
