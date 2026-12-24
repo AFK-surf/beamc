@@ -29,6 +29,7 @@ enc(A) when is_atom(A) -> ["A", hex(atom_to_binary(A, utf8))];
 enc([]) -> "N";
 enc([H | T]) -> ["L(", enc(H), ",", enc(T), ")"];
 enc(T) when is_tuple(T) -> ["T(", lists:join(",", [enc(X) || X <- tuple_to_list(T)]), ")"];
+enc(M) when is_map(M) -> ["M(", lists:join(",", [[enc(K), ",", enc(V)] || {K, V} <- maps:to_list(M)]), ")"];
 enc(B) when is_bitstring(B) ->
     N = bit_size(B), P = (8 - N rem 8) rem 8,
     ["B", integer_to_list(N), ":", hex(<<B/bitstring, 0:P>>)].
