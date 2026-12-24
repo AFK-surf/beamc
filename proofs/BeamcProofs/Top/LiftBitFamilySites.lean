@@ -138,7 +138,7 @@ def BitOutcomes : Prop :=
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World),
     Setting runtime core real lifted folded → BitProgram real → CleanEntry entry →
     ∀ (s t : State World) (instruction : LiftGuard.SourceInstruction),
-      Reachable (LiftGuard.sourceStep runtime folded) entry s →
+      Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s →
       folded.fetch s.frame.point = some instruction →
       BitSource instruction →
       StatesAgree core lifted s t →
@@ -207,7 +207,7 @@ def BitSites : Prop :=
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World),
     Setting runtime core real lifted folded → BitProgram real → CleanEntry entry →
     ∀ (s t s' : State World) (events : Trace) (instruction : LiftGuard.SourceInstruction),
-      Reachable (LiftGuard.sourceStep runtime folded) entry s →
+      Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s →
       folded.fetch s.frame.point = some instruction →
       BitSource instruction →
       StatesAgree core lifted s t →
@@ -228,13 +228,13 @@ theorem bit_family_stops {World : Type} (runtime : Runtime World) (core : ssa.Ss
     (setting : Setting runtime core real lifted folded) (fits : BitProgram real)
     (clean : CleanEntry entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
     (s t : State World) (instruction : LiftGuard.SourceInstruction)
-    (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
+    (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
     (fetched : folded.fetch s.frame.point = some instruction) (source : BitSource instruction)
     (agree : StatesAgree core lifted s t)
     (noNext : ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') :
     LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s) :=
   (bit_family_outcomes runtime core real lifted folded entry setting fits clean s t instruction reached fetched source agree
-    (LiftF0Sites.safe_not_stuck safe reached)).stop agree noNext
+    (LiftCleanEntry.resumed_not_stuck safe reached)).stop agree noNext
 
 /-- A placed `bs_init_writable` continues. -/
 theorem init_writable_outcome

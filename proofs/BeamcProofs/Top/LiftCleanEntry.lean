@@ -56,25 +56,69 @@ theorem CleanEntry.caughtInv {entry : State World} (clean : CleanEntry entry)
   · rw [clean.caught] at caught; cases caught
   · rw [clean.stack] at member; cases member
 
-/-- `CAUGHT-AT-HEAD` is kept by every source run. -/
+/-! ## Runs across a suspension
+
+`resumeStep` takes a blocked state's next step at once, so a run of it goes on where a `receive` waited. -/
+
+/-- A run across suspensions goes on with a run that has none. -/
+theorem resumed_extend {step : State World → TracedStep (State World)} {a b c : State World}
+    (first : ProgramSimulation.Reachable (resumeStep step) a b) (rest : ProgramSimulation.Reachable step b c) :
+    ProgramSimulation.Reachable (resumeStep step) a c := by
+  obtain ⟨trace, run⟩ := rest
+  have lifted : ProgramSimulation.Steps (resumeStep step) b trace c := by
+    clear first
+    induction run with
+    | refl => exact .refl _
+    | next here _ ih => exact .next (resumeStep_next here) ih
+  exact first.extend lifted
+
+/-- A run across suspensions goes on through the next suspension. -/
+theorem resumed_blocked {step : State World → TracedStep (State World)} {a b c : State World} {trace : Trace}
+    (first : ProgramSimulation.Reachable (resumeStep step) a b) (blocked : step b = .blocked trace c) :
+    ProgramSimulation.Reachable (resumeStep step) a c :=
+  first.extend (.next (resumeStep_blocked blocked) (.refl c))
+
+/-- A safe start never reaches a stuck state, across suspensions too (`LiftF0Sites.safe_not_stuck` has none). -/
+theorem resumed_not_stuck {step : State World → TracedStep (State World)} {entry s : State World}
+    (safe : SafeFrom step entry) (reached : ProgramSimulation.Reachable (resumeStep step) entry s) :
+    step s ≠ .stuck := by
+  obtain ⟨trace, steps⟩ := reached
+  have segment : ∃ n, BeamcProofs.Opt.FullPassSound.Segment (resumeStep step) entry n trace s := by
+    clear safe
+    induction steps with
+    | refl => exact ⟨0, .nil _⟩
+    | next first _ ih =>
+      obtain ⟨n, rest⟩ := ih
+      exact ⟨n + 1, .cons first rest⟩
+  obtain ⟨n, segment⟩ := segment
+  exact safe n trace s segment
+
+/-- `CAUGHT-AT-HEAD` is kept by every source run, across suspensions too. -/
 theorem caughtInv_of_steps {runtime : Runtime World} {program : LiftGuard.SourceProgram}
     (pushes : LiftCaughtAtHead.PushesHeaded program) {s t : State World} {trace : Trace}
-    (run : ProgramSimulation.Steps (LiftGuard.sourceStep runtime program) s trace t) :
+    (run : ProgramSimulation.Steps (resumeStep (LiftGuard.sourceStep runtime program)) s trace t) :
     LiftCaughtAtHead.CaughtInv program s → LiftCaughtAtHead.CaughtInv program t := by
   induction run with
   | refl => exact fun inv => inv
   | next step _ ih =>
     intro inv
     have result := LiftCaughtAtHead.step_inv runtime pushes _ inv
-    rw [step] at result
-    exact ih result
+    rcases resumeStep_cases step with ⟨_, _, same, raw | raw⟩ | ⟨_, _, same, _⟩ | ⟨same, _⟩
+    · cases same
+      rw [raw] at result
+      exact ih result
+    · cases same
+      rw [raw] at result
+      exact ih result
+    · cases same
+    · cases same
 
 /-- From a clean entry of a real program's folded source, every reachable state keeps `CAUGHT-AT-HEAD`. -/
 theorem caughtInv_reachable
     {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) {entry s : State World} (clean : CleanEntry entry)
-    (reached : ProgramSimulation.Reachable (LiftGuard.sourceStep runtime folded) entry s) :
+    (reached : ProgramSimulation.Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s) :
     LiftCaughtAtHead.CaughtInv folded s := by
   have pushes : LiftCaughtAtHead.PushesHeaded folded := by
     rw [setting.fold]

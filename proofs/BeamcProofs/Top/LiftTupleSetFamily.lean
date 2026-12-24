@@ -66,7 +66,7 @@ theorem tuple_set_outcome {World : Type} (runtime : Runtime World) (core : ssa.S
     (setting : Setting runtime core real lifted folded) (fits : PlainBytecode real.beam)
     (clean : CleanEntry entry) (s t : State World) {index : Nat} {a : List FullBeam.Src}
     {w : List Nat} {fl : Option Nat}
-    (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
+    (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
     (fetched : folded.fetch s.frame.point = some (.reference (.exec (.tupleSet index) a w fl)))
     (agree : StatesAgree core lifted s t)
     (moves : LiftGuard.sourceStep runtime folded s ≠ .stuck) :
@@ -101,7 +101,7 @@ theorem tuple_set_sites {World : Type} (runtime : Runtime World) (core : ssa.Ssa
     (setting : Setting runtime core real lifted folded) (fits : PlainBytecode real.beam)
     (clean : CleanEntry entry) (s t s' : State World) (events : Trace) {index : Nat} {a : List FullBeam.Src}
     {w : List Nat} {fl : Option Nat}
-    (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
+    (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
     (fetched : folded.fetch s.frame.point = some (.reference (.exec (.tupleSet index) a w fl)))
     (agree : StatesAgree core lifted s t)
     (moves : LiftGuard.sourceStep runtime folded s = .next events s') :
@@ -115,13 +115,13 @@ theorem tuple_set_stops {World : Type} (runtime : Runtime World) (core : ssa.Ssa
     (setting : Setting runtime core real lifted folded) (fits : PlainBytecode real.beam)
     (clean : CleanEntry entry) (s t : State World) {index : Nat} {a : List FullBeam.Src}
     {w : List Nat} {fl : Option Nat}
-    (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
+    (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
     (fetched : folded.fetch s.frame.point = some (.reference (.exec (.tupleSet index) a w fl)))
     (agree : StatesAgree core lifted s t)
     (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
     (noNext : ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') :
     LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s) :=
   (tuple_set_outcome runtime core real lifted folded entry setting fits clean s t reached fetched agree
-    (LiftF0Sites.safe_not_stuck safe reached)).stop agree noNext
+    (LiftCleanEntry.resumed_not_stuck safe reached)).stop agree noNext
 
 end BeamcProofs.Top.LiftTupleSetFamily

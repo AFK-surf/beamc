@@ -17,7 +17,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
-open BeamcProofs.Top.LiftCleanEntry (CleanEntry ExportedEntry caughtInv_reachable placed_immediates)
+open BeamcProofs.Top.LiftCleanEntry (CleanEntry ExportedEntry caughtInv_reachable placed_immediates resumed_extend)
 open BeamcProofs.Top.LiftFamilySites
 open BeamcProofs.Top.LiftOpcodeSites
 open BeamcProofs.Top.LiftOpcodeOrigin (InstrOrigin Origin lowered_origin)
@@ -28,7 +28,8 @@ set_option maxHeartbeats 2000000
 /-! ## The obligations -/
 
 /-- **The G5 obligation of one family**: under the premises of `FamilySites`, a reachable state whose source
-instruction is in the family and which has no continuing step is a stop site. -/
+instruction is in the family and which has no continuing step is a stop site. A state that waits in a `receive` has
+no continuing step either; that the two sides still agree once it resumes is not said here. -/
 def FamilyStops (fam : Family) : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry linkedEntry : State World),
@@ -37,8 +38,8 @@ def FamilyStops (fam : Family) : Prop :=
     SafeFrom (LiftGuard.sourceStep runtime folded) entry →
     StatesAgree core lifted entry linkedEntry →
     ∀ (s t : State World) (instruction : LiftGuard.SourceInstruction),
-      Reachable (LiftGuard.sourceStep runtime folded) entry s →
-      Reachable (LiftSsaExt.step runtime lifted) linkedEntry t →
+      Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s →
+      Reachable (resumeStep (LiftSsaExt.step runtime lifted)) linkedEntry t →
       folded.fetch s.frame.point = some instruction →
       instrFamily instruction = fam →
       StatesAgree core lifted s t →
@@ -62,7 +63,7 @@ def OpcodeStops (fam : Family) (op : Nat) : Prop :=
 theorem pending_stop {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     {entry s t : State World} (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
-    (clean : CleanEntry entry) (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
+    (clean : CleanEntry entry) (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
     (agree : StatesAgree core lifted s t) {op : Prim} {a : List FullBeam.Src} {w : List Nat} {fl : Option Nat}
     (fetched : folded.fetch s.frame.point = some (.reference (.exec op a w fl)))
     {tr : Trace} {final : Final} (ends : LiftGuard.sourceStep runtime folded s = .done tr final)
@@ -135,13 +136,13 @@ theorem data_runs_on {World : Type} (s : State World) (data : LiftGuard.SourceDa
 theorem placed_ends {World : Type} {runtime : Runtime World} {folded : LiftGuard.SourceProgram}
     {entry s : State World} {instruction : LiftGuard.SourceInstruction}
     (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
-    (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
+    (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
     (fetched : folded.fetch s.frame.point = some instruction)
     (family : PrimFamily (instrFamily instruction))
     (noNext : ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') :
     ∃ op a w fl tr final, instruction = .reference (.exec op a w fl) ∧
       LiftGuard.sourceStep runtime folded s = .done tr final := by
-  have notStuck := LiftF0Sites.safe_not_stuck safe reached
+  have notStuck := LiftCleanEntry.resumed_not_stuck safe reached
   rcases primitive_or_quiet family with ⟨op, a, w, fl, rfl⟩ | ⟨g, rfl⟩ | ⟨d, rfl⟩
   · obtain ⟨tr, final, ends⟩ := exec_ends fetched notStuck noNext
     exact ⟨op, a, w, fl, tr, final, rfl, ends⟩
@@ -160,7 +161,7 @@ theorem placed_ends {World : Type} {runtime : Runtime World} {folded : LiftGuard
 theorem _root_.BeamcProofs.Top.LiftOpcodeSites.OpcodeRuns.stops {fam : Family} {op : Nat}
     (runs : OpcodeRuns fam op) (known : PrimFamily fam) : OpcodeStops fam op := by
   intro World runtime core _ real lifted folded entry s t instruction p family noNext
-  have notStuck := LiftF0Sites.safe_not_stuck p.safe p.reached
+  have notStuck := LiftCleanEntry.resumed_not_stuck p.safe p.reached
   obtain ⟨width, site⟩ := runs runtime core real lifted folded entry s t instruction p family notStuck
   obtain ⟨prim, a, w, fl, tr, final, rfl, ends⟩ :=
     placed_ends p.safe p.reached p.fetched (by rw [family]; exact known) noNext
@@ -258,27 +259,31 @@ theorem record_stops : FamilyStops .record := by
     { toPlainBytecode := shape.toPlainBytecode, tabled := shape.tabled, tries := shape.tries } clean safe s t
     instruction reached fetched family agree noNext
 
-/-- **G5 from its families**: the `stops` field of a coverage scoped to the linked entry (as
-`LiftFamilySites.continuing_of_families`). -/
+/-- **G5 from its families**: the `stops` field of `LiftReverse.CoupledCoverage … e l` (as
+`LiftFamilySites.continuing_of_families`, from any pair reached across suspensions). -/
 theorem stops_of_families (families : ∀ fam, FamilyStops fam) {World : Type}
     {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
-    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {entry linkedEntry : State World}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {entry linkedEntry e l : State World}
     (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
     (bifs : LiftVisibleExports.OtpBifTableN real.link real.link.names) (clean : CleanEntry entry)
     (exported : ExportedEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
-    (entryAgree : StatesAgree core lifted entry linkedEntry) :
+    (entryAgree : StatesAgree core lifted entry linkedEntry)
+    (sourceFrom : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry e)
+    (targetFrom : Reachable (resumeStep (LiftSsaExt.step runtime lifted)) linkedEntry l) :
     ∀ s t,
-      Reachable (LiftGuard.sourceStep runtime folded) entry s →
-      LiftReverse.CoverageTarget runtime lifted (some linkedEntry) t →
+      Reachable (LiftGuard.sourceStep runtime folded) e s →
+      Reachable (LiftSsaExt.step runtime lifted) l t →
       StatesAgree core lifted s t →
       (∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') →
       LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s) := by
   intro s t reached targetReached agree noNext
   cases fetched : folded.fetch s.frame.point with
   | none =>
-    exact absurd (LiftF0Sites.stuck_of_fetch_none fetched) (LiftF0Sites.safe_not_stuck safe reached)
+    exact absurd (LiftF0Sites.stuck_of_fetch_none fetched)
+      (LiftCleanEntry.resumed_not_stuck safe (resumed_extend sourceFrom reached))
   | some instruction =>
     exact families (instrFamily instruction) runtime core real lifted folded entry linkedEntry setting shape bifs
-      clean exported safe entryAgree s t instruction reached targetReached fetched rfl agree noNext
+      clean exported safe entryAgree s t instruction (resumed_extend sourceFrom reached)
+      (resumed_extend targetFrom targetReached) fetched rfl agree noNext
 
 end BeamcProofs.Top.LiftOpcodeStops
