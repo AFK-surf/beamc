@@ -1,4 +1,5 @@
 import BeamcProofs.RouteB.Checker.GcRun
+import BeamcProofs.RouteB.Checker.RunRoom
 import BeamcProofs.RouteB.Checker.StubRun
 import BeamcProofs.RouteB.Checker.StubStill
 
@@ -13,8 +14,12 @@ At a `Gc` step of an accepted path whose call is a `Jcc` to a cold stub the macr
 * `pc_stub`: `StayTgt.pc` and the frames;
 * `entry_stub`: the pending callers' half of the entry words (`EntryCsr`) goes with them.
 
-The room a `GcAlloc` stub promises (`HeapPrem`) is a premise (`prem`). `StubStat`: what these ask of a function beyond
-`FnStat` and `MoveStat`.
+The room a `GcAlloc` stub promises (`HeapPrem`, E2-ROOM) is there on both ways (`room_stub`): not taken, the inline heap
+check has compared it (`RunRoom.room_below`; `chk_of`: along the run); taken, the runtime made it
+(`StubStill.alloc_room`). `low`: the heap limit is `2 ^ 31` below the top of the address space, so the check's `Lea`
+does not wrap (OPEN: the machine model bounds the limit from below alone).
+
+`StubStat`: what these ask of a function beyond `FnStat` and `MoveStat`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.GcStubRun
@@ -27,14 +32,14 @@ open BeamcProofs.CertCheck.CsrSiteMach (HomesAt RegHome)
 open BeamcProofs.CertCheck.CutChecked (RunAt)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.OpenTgt (BackAtPc)
-open BeamcProofs.CertCheck.SegprodGcStub (GoesOnAt)
+open BeamcProofs.CertCheck.SegprodGcStub (GoesOnAt heap_room_spec)
 open BeamcProofs.CertCheck.SegprodGcStubMach (FrameIs)
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.CertCheck.Walk (Facts)
 open BeamcProofs.RouteB.Checker.AbsorbedOf
 open BeamcProofs.RouteB.Checker.BranchHopOf
-open BeamcProofs.RouteB.Checker.Callee (homeCsr)
-open BeamcProofs.RouteB.Checker.CalleeRun (AtCall SiteOk)
+open BeamcProofs.RouteB.Checker.Callee (AtCall homeCsr)
+open BeamcProofs.RouteB.Checker.CalleeRun (SiteOk)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeRuns
 open BeamcProofs.RouteB.Checker.EmptyWire (trajOf)
@@ -75,6 +80,14 @@ structure StubStat (P : WProg World) (g : Nat) : Prop where
   regs : mach_verify.segprod.regs_of beamc_core.mach.X86_REGS = ok (P.W g).p0.ri
   /-- A growth in a cold stub comes after nothing but labels. -/
   still : Still (P.W g).mf
+  /-- The words a stub asks for are its last write to the second argument register. -/
+  words : WordsKept (P.W g).mf
+  /-- A stub does not jump back to its own label. -/
+  noLoop : ∀ p l sb, mach_verify.segprod.stub_at p (P.W g).mf l = ok (some sb) → l ≠ sb.back
+  /-- A heap check that gives a room compares two registers that are neither each other nor the heap register. -/
+  roomRegs : ∀ p pos sb rm t l off lim, mach_verify.segprod.heap_room p (P.W g).mf pos sb = ok rm → rm ≠ 0#u32 →
+    (P.W g).mf.ops.val[pos.val - 3]? = some (.Lea t p.ri.heap off) →
+    (P.W g).mf.ops.val[pos.val - 2]? = some (.Load l p.ri.ctx lim) → t ≠ l ∧ t ≠ p.ri.heap ∧ l ≠ p.ri.heap
 
 /-! ## The walk does not reach `back` inside the stub's scan -/
 
@@ -420,9 +433,129 @@ theorem taken_run (real : mabi = abiReal) {dep : Nat → Nat → Bool} {fl : Nat
         rw [F.mabi, real]
         exact h }
 
+/-! ## The room -/
+
+theorem hcast_off {off : I32} (h0 : 0 < off.val) : ((IScalar.hcast .U64 off : U64).val : Int) = off.val := by
+  have hv : (off.bv.signExtend 64).toInt = off.val := BitVec.toInt_signExtend_of_le (by decide)
+  have hc := BitVec.toInt_eq_toNat_cond (off.bv.signExtend 64)
+  have hl := (off.bv.signExtend 64).isLt
+  show ((off.bv.signExtend 64).toNat : Int) = off.val
+  rw [hv] at hc
+  split at hc <;> omega
+
+/-- `heap_room`'s arithmetic: the check's offset is the words asked for, and the room is at most that. -/
+theorem room_words {w n : U64} {off : I32} {rm : U32} (pos : 0 < off.val)
+    (sat : core.num.U64.saturating_mul w 8#u64 = ok (IScalar.hcast .U64 off)) (hn : w * 8#u64 = ok n)
+    (e : rm = UScalar.cast .U32 n) : ((8 * w.val : Nat) : Int) = off.val ∧ rm.val ≤ 8 * w.val := by
+  have h8 : (8#u64 : U64).val = 8 := rfl
+  have hv := BeamcProofs.RouteB.Checker.AllocAt.mul_val64 hn
+  have hb : n.val < 2 ^ 64 := n.bv.isLt
+  rw [h8] at hv
+  have hs : (BitVec.ofNat 64 (min (w.val * (8#u64 : U64).val) (2 ^ 64 - 1))).toNat =
+      (IScalar.hcast .U64 off : U64).val := congrArg UScalar.val (Result.ok_injective sat)
+  rw [h8, BitVec.toNat_ofNat, Nat.min_eq_left (by omega), Nat.mod_eq_of_lt (by omega)] at hs
+  have ho := hcast_off pos
+  refine ⟨by omega, ?_⟩
+  have hm : rm.val = n.val % 2 ^ 32 := by
+    rw [e]
+    exact UScalar.cast_val_eq .U32 n
+  have := Nat.mod_le n.val (2 ^ 32)
+  omega
+
+/-- **`Prem` from the room at the state after**: the opening's heap register read is the machine's heap register. -/
+theorem prem_of {X : CutCtx World} {σt' : MachEv.State World} {rm : U32} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st : certcheck_mach.MState} {ro ke : alloc.vec.Vec opt_verify.seg.Loc} {ps' : certcheck_mach.path_check.P}
+    {y : WState} {R : Reads} {en : Bool} (hname : y.2.1.heap_reg.val = Arch.x86.heapReg)
+    (room : 0 < rm.val → (σt'.m.regs Arch.x86.heapReg).toNat + rm.val ≤
+      (MachEv.ctxWord X.mabi σt' .heapLimit).toNat)
+    (sep : MachEv.Separated Arch.x86 X.mabi σt') (osep : MachEv.OffSeparated X.mabi X.prog σt') :
+    Prem X σt' rm ar st ro ke ps' y R en (zonesAfter X σt' sep osep) := by
+  intro saved ar1 st1 ar3 st3 out _ hrm i6 st4 hg
+  obtain ⟨_, carry, v, ep, er, T, G, Z, -, -, -, -, ch, -, -, -, -, -, -, -, -, -, -, -, fin⟩ := out
+  have name : st1.heap_reg = y.2.1.heap_reg := ch.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  rcases fin with ⟨ea, es⟩ | ⟨-, -, i6', st4', hg', hold, e⟩
+  · subst ea es
+    intro E ρ φ hc
+    exact BeamcProofs.CertCheck.Region.RegionFacts.mono hc.region rfl rfl (fun _ _ => rfl)
+      (BeamcProofs.CertCheck.Region.RegionSame.symm (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).1.2.2.2.2.2)
+  · have h := Result.ok_injective (hg'.symm.trans hg)
+    simp only [Prod.mk.injEq] at h
+    obtain ⟨rfl, -, rfl⟩ := h
+    rw [e]
+    have hr : (Reads.ofState σt'.m).reg st1.heap_reg.val = σt'.m.regs Arch.x86.heapReg := by
+      rw [name, hname]
+      rfl
+    exact BeamcProofs.CertCheck.GcOpening.heapPrem_zonesOf hold _ hr (Nat.le_refl _) (room hrm)
+
+include S r x86 hg G H frame in
+/-- **The room of a cold stub's step is there after it** (E2-ROOM), whether the branch is taken or not. -/
+theorem room_stub (real : mabi = abiReal) {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core.mach.Cond → Bool}
+    (cs : CodeStatic P.prog P.tbl dep fl) {ci : Usize} (hs : ci.val < (P.X g).segs.val.length) {y y' : WState}
+    {a : SymStep} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    (sT : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y y' a c) {cond : beamc_core.mach.Cond} {l sp rm : U32}
+    (ho : c.op = .Jcc cond l) {ro ke : alloc.vec.Vec opt_verify.seg.Loc} {sb : mach_verify.segprod.Stub}
+    (B : StubStep (P.W g) ci y y' c l sp rm ro ke sb) {k i k' : Nat}
+    (A : AtBranch P R.T.st g k i k' c.pos.val cond l sb) (hin : InLen R.T.len k') (fk' : (R.T.st k').func = g)
+    (here : ∀ m, k ≤ m → m ≤ k' → RunHere P dep (R.T.st m))
+    (chk : ∀ m, k ≤ m → m < k' → RunRoom.CheckInv P.prog (R.T.st m))
+    (low : (RunRoom.hlim (R.T.st k)).toNat + 2 ^ 31 ≤ 2 ^ 64) (hrm : 0 < rm.val) :
+    ((R.T.st k').m.regs Arch.x86.heapReg).toNat + rm.val ≤
+      (MachEv.ctxWord (P.X g).mabi (R.T.st k') .heapLimit).toNat := by
+  have F := S.fn g hg
+  have T := F.table
+  obtain ⟨eA, eP, -, -, -, eF⟩ := S.shared g hg
+  have hne : rm ≠ 0#u32 := by
+    rintro rfl
+    exact absurd hrm (by decide)
+  obtain ⟨w, hw, h3, t, lr, off, lim, lab, o1, o2, o3, o4, hl8, hoff, hsat, n, hn, erm⟩ :=
+    heap_room_spec B.room hne
+  obtain ⟨hwo, hle⟩ := room_words hoff hsat hn erm
+  rcases branch_cases T A hin B.goes with ⟨⟨q, moved⟩, nt⟩ | ⟨-, nl, lt, pl, hpl, at'⟩
+  · -- not taken: the check compared it
+    have nt : (R.T.st k).m.condition cond = some false := nt.resolve_right (H.noLoop _ _ _ B.stub)
+    obtain ⟨ntl, nth, nlh⟩ := H.roomRegs _ _ _ _ _ _ _ _ B.room hne o1 o2
+    have rp := ((T.inv ci hs).ok _ _ sT.call).pb.2
+    have regs : mach_verify.segprod.regs_of beamc_core.mach.X86_REGS = ok c.pB.ri := by rw [rp.ri]; exact H.regs
+    have h13 : c.pB.ri.heap = 13#u8 := UScalar.eq_of_val_eq (StubStays.regsAre_x86 regs).heap
+    have h15 : c.pB.ri.ctx = 15#u8 := UScalar.eq_of_val_eq (BeamcProofs.CertCheck.SegprodGcSite.ri_x86 regs).2.2
+    rw [h13] at o1 nth nlh
+    rw [h15] at o2
+    have ec : beamc_core.mach.MachOp.Jcc cond l = .Jcc .Ugt lab := Option.some.inj (A.op.symm.trans o4)
+    obtain ⟨rfl, -⟩ := beamc_core.mach.MachOp.Jcc.inj ec
+    have code : ∀ {j op}, (P.W g).mf.ops.val[j]? = some op → P.prog.opAt g j = some op := by
+      intro j op h
+      simp [MachEv.Prog.opAt, T.code, h]
+    have fi : (R.T.st i).func = g := by rw [A.moved]; exact A.func
+    have C : RunRoom.Check P.prog (R.T.st i).func (c.pos.val - 3) t lr off lim lab := by
+      rw [fi]
+      exact
+        { lea := code o1
+          load := by rw [show c.pos.val - 3 + 1 = c.pos.val - 2 by omega]; exact code o2
+          cmp := by rw [show c.pos.val - 3 + 2 = c.pos.val - 1 by omega]; exact code o3
+          jcc := by rw [show c.pos.val - 3 + 3 = c.pos.val by omega]; exact code o4
+          limit := by rw [hl8]; unfold abi.CTX_OFF_HEAP_LIMIT; rfl
+          regs := ⟨fun e => ntl (UScalar.eq_of_val_eq e), fun e => nth (UScalar.eq_of_val_eq e),
+            fun e => nlh (UScalar.eq_of_val_eq e)⟩ }
+    have e1 : (R.T.st i).m.regs = (R.T.st k).m.regs := by rw [A.moved]; rfl
+    have e2 : RunRoom.hlim (R.T.st i) = RunRoom.hlim (R.T.st k) := by rw [A.moved]; rfl
+    have h := RunRoom.room_below (chk i A.ge A.lt) C (by rw [A.moved]; show c.pos.val = _; omega)
+      (here i A.ge (Nat.le_of_lt A.lt)).heap.sep.1 (by rw [e2]; exact low) hoff
+      (by rw [A.moved, condition_movePc]; exact nt)
+    rw [e1, e2] at h
+    rw [F.mabi, real, moved]
+    show ((R.T.st k).m.regs 13).toNat + rm.val ≤ (RunRoom.hlim (R.T.st k)).toNat
+    omega
+  · -- taken: the runtime made it
+    obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
+    rw [x86] at htbl
+    have h := alloc_room (taken_run S r x86 hg G H frame real cs hs sT ho B A hin fk' here nl lt hpl at' htbl)
+      (A.func.trans eF.symm) B.stub H.words ((F.args ci _ c sT.call).trans (by rw [x86])) hw
+    omega
+
 /-! ## `GcTgt` -/
 
-variable {k0 i c : Nat} {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') {eC : Nat → BitVec 64} {pin : EntryPin}
+variable {k0 i c : Nat} {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k')
+  {eC : Nat → BitVec 64} {pin : EntryPin}
   {π' : Nat → Nat} {σs : State World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
   {tr : List (Nat × Nat)} (hr : RunAt (P.X g) c π' i pi ci ar0 w0 tr)
   (hpc : pi.val < (P.X g).cert.cut.paths.val.length) (hs : ci.val < (P.X g).segs.val.length) {y : WState}
@@ -441,14 +574,14 @@ variable {k0 i c : Nat} {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : 
 
 include S r x86 hg G H frame hop hr hpc hs hT hb hi hte fa2 sT hk ho B in
 /-- **`StayTgt.gc` at a branch to a cold stub**, taken or not. `out`, `fk'`: where the macro step ends
-(`ExitFacts.next`). `prem`: the room a `GcAlloc` stub promises. -/
+(`ExitFacts.next`). `chk`: `chk_of`; `low`: the module head. -/
 theorem gcTgt_stub (R0 : Reads) (real : mabi = abiReal) {dep : Nat → Nat → Bool}
     {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) (epo : EpochOpens R)
     (ha : R.ATrav k0 (i + 1) k') (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1)
     (out : ¬ InStub P R.T.st k'.1) (fk' : (R.T.st k'.1).func = g)
     (here : ∀ m, k.1 ≤ m → m ≤ k'.1 → RunHere P dep (R.T.st m))
-    (prem : ∀ sep osep, Prem (P.X g) (R.T.st k'.1) rm ar st ro ke ps' y (Reads.ofState (R.T.st k.1).m)
-      (sp != ssa_sym.sym.NONE) (zonesAfter (P.X g) (R.T.st k'.1) sep osep)) :
+    (chk : ∀ m, k.1 ≤ m → m < k'.1 → RunRoom.CheckInv P.prog (R.T.st m))
+    (low : (RunRoom.hlim (R.T.st k.1)).toNat + 2 ^ 31 ≤ 2 ^ 64) :
     GcTgt (ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
         (P.pw g k0 pi ar0 w0) y psT)
       (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin (P.W g) ci (P.cm g k0 pi ar0 w0) (P.ma g k0 pi ar0 w0)
@@ -464,6 +597,13 @@ theorem gcTgt_stub (R0 : Reads) (real : mabi = abiReal) {dep : Nat → Nat → B
   have nf : ∀ vn npin, ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
       (P.pw g k0 pi ar0 w0) y psT vn npin → BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 y.2.1 vn :=
     fun _ _ vo => vo.2.2.2.2
+  have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+  have hname : y.2.1.heap_reg.val = Arch.x86.heapReg := by
+    rw [(BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 CutStepGlue.gcGrows hT (.inl hy)
+      (EmptyWire.facts_at hr.2.1 hr.2.2.1 hr.2.2.2.1 hT hy).1).2.2, G.hreg, x86]
+  have prem : ∀ sep osep, Prem (P.X g) (R.T.st k'.1) rm ar st ro ke ps' y (Reads.ofState (R.T.st k.1).m)
+      (sp != ssa_sym.sym.NONE) (zonesAfter (P.X g) (R.T.st k'.1) sep osep) :=
+    prem_of hname (room_stub S r x86 hg G H frame real cs hs sT ho B A hin fk' here chk low)
   refine gcTgt_of S hg G hr hpc hs hT hb hi hte fa2 sT hk R0 Q.memOpen B.slots8 ?_
   rcases branch_cases F.table A hin B.goes with ⟨⟨q, moved⟩, -⟩ | ⟨-, nl, lt, pl, hpl, at'⟩
   · exact site_id Q ho B framed moved eC nf prem
@@ -536,6 +676,18 @@ end Run
 
 section Entry
 variable {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
+
+/-- **Along the run every inline heap check has compared what it says** (`gcTgt_stub`'s `chk`). -/
+theorem chk_of (r : RunStat R) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
+    {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) {n : Nat}
+    (hin : InLen R.T.len n) (fr : ∀ m, m < n → FrInv abiReal P.prog P.tbl dep (R.T.st m)) :
+    ∀ m, m < n → RunRoom.CheckInv P.prog (R.T.st m) := by
+  intro m hm
+  have step : ∀ j, j < n → ∃ tr, MachEvStep Arch.x86 abiReal P.prog P.tbl P.runtime (R.T.st j) tr (R.T.st (j + 1)) :=
+    fun j hj => ⟨_, x86 ▸ R.T.step j (hin.le (by omega))⟩
+  refine RunRoom.checkInv_run cs.run r.pc m (fun j hj => step j (by omega)) (fun j hj => fr j (by omega)) ?_
+  obtain ⟨tr, h⟩ := step m hm
+  cases h <;> assumption
 
 /-- **Up to a position inside a taken stub the pending callers are kept**: each step stays (`StubStays`). -/
 theorem callers_inside (r : RunStat R) {g k i k' pos pl : Nat} {cond : beamc_core.mach.Cond} {l : U32}

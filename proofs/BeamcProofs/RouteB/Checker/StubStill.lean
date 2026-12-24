@@ -10,7 +10,8 @@ stub (`StubPass.Pass`):
   (`Still`: a growth comes after nothing but labels; the producer's scan, #2272);
 * `taken_back`: the machine is back in the function, SP and `ctx` kept (`OpenTgt.BackAtPc`);
 * `pass_homes`: the words at the callee-saved registers' homes are the branch's where the call is made, and after the
-  stub the ones the call left.
+  stub the ones the call left;
+* `alloc_room`: a stub that asks `GcAlloc` for words leaves them free above the heap register (E2-ROOM).
 -/
 
 namespace BeamcProofs.RouteB.Checker.StubStill
@@ -44,6 +45,59 @@ theorem saves_called {x y : mach_verify.segprod.StubScan} (h : Relation.ReflTran
   | refl => rfl
   | tail hb hs ih => exact (scan_saves_called hs (scan_called_mono hs (scan_sp_called hb hx).1)).trans ih
 
+/-- After the call a scan keeps what it read of the words asked for. -/
+theorem words_called {x y : mach_verify.segprod.StubScan} (h : Relation.ReflTransGen (ScanStep p mf frame) x y)
+    (hx : x.called = true) : y.has_words = x.has_words ∧ y.words = x.words ∧ y.gc_alloc = x.gc_alloc := by
+  induction h with
+  | refl => exact ⟨rfl, rfl, rfl⟩
+  | @tail b c hb hs ih =>
+    have hc := (scan_sp_called hb hx).1
+    obtain ⟨i1, i2, i3⟩ := ih
+    obtain ⟨-, op, -, hso⟩ := hs
+    cases op with
+    | Label x =>
+      obtain ⟨-, keep, -⟩ := hso
+      exact ⟨keep.has_words.trans i1, keep.words.trans i2, keep.gc_alloc.trans i3⟩
+    | Load d base off =>
+      obtain ⟨-, -, -, -, -, g, -, w1, w2, -⟩ := hso
+      exact ⟨w1.trans i1, w2.trans i2, g.trans i3⟩
+    | Jmp l =>
+      obtain ⟨-, -, -, g, -, w1, w2, -⟩ := hso
+      exact ⟨w1.trans i1, w2.trans i2, g.trans i3⟩
+    | MovRR d s => exact absurd (hc.symm.trans hso.1) (by simp)
+    | MovRI d imm => exact absurd (hc.symm.trans hso.1) (by simp)
+    | Store src base off => exact absurd (hc.symm.trans hso.1) (by simp)
+    | CallRt sym k => exact absurd (hc.symm.trans hso.1) (by simp)
+    | GrowStack n => exact absurd (hc.symm.trans hso.1) (by simp)
+    | _ => exact hso.elim
+
+/-- The saves of an accepted scan are not the heap register. -/
+theorem scan_saves_noheap {sc0 sc : mach_verify.segprod.StubScan}
+    (h : Relation.ReflTransGen (ScanStep p mf frame) sc0 sc) (h0 : sc0.saves.val = []) :
+    ∀ x ∈ sc.saves.val, x.1.val ≠ p.ri.heap.val := by
+  induction h with
+  | refl => rw [h0]; simp
+  | @tail a b _ hs ih =>
+    obtain ⟨-, op, -, hso⟩ := hs
+    cases op with
+    | Label x => obtain ⟨-, keep, -⟩ := hso; rw [keep.saves]; exact ih
+    | MovRR d s => obtain ⟨-, -, keep, -⟩ := hso; rw [keep.saves]; exact ih
+    | MovRI d imm => obtain ⟨-, -, -, -, -, -, -, -, -, hsv, -⟩ := hso; rw [hsv]; exact ih
+    | Store src base off =>
+      obtain ⟨-, -, -, -, hsv, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hh, -⟩ := hso
+      rw [hsv]
+      intro x hx
+      rcases List.mem_append.mp hx with hx | hx
+      · exact ih x hx
+      · rw [List.mem_singleton.mp hx]
+        simp only [cast_u8_u32]
+        exact fun e => hh (UScalar.eq_of_val_eq e)
+    | Load dst base off => obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hsv, -⟩ := hso; rw [hsv]; exact ih
+    | CallRt sym safepoint => obtain ⟨-, -, -, -, -, -, -, -, -, -, hsv, -⟩ := hso; rw [hsv]; exact ih
+    | GrowStack fr => obtain ⟨-, -, -, -, -, -, -, -, -, hsv, -⟩ := hso; rw [hsv]; exact ih
+    | Jmp label => obtain ⟨-, -, -, -, -, -, -, -, hsv, -⟩ := hso; rw [hsv]; exact ih
+    | _ => exact hso.elim
+
 /-- **What `stub_at` read** of the stub `sb` at label `l`: its scan up to the last jump. -/
 structure Scanned (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction) (l : U32)
     (sb : mach_verify.segprod.Stub) (frame : I64) (i0 : Usize) (scE : mach_verify.segprod.StubScan) : Prop where
@@ -59,16 +113,18 @@ structure Scanned (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysM
   loads : ∀ y ∈ scE.loads.val, y ∈ scE.saves.val
   regs : sb.regs.val = scE.saves.val.map Prod.fst
   slots : sb.slots.val = scE.saves.val.map Prod.snd
+  alloc : sb.alloc_words = (if scE.gc_alloc then (if scE.has_words then some scE.words else none) else none)
 
 theorem scanned_of {l : U32} {sb : mach_verify.segprod.Stub}
     (h : mach_verify.segprod.stub_at p mf l = ok (some sb)) : ∃ frame i0 scE, Scanned p mf l sb frame i0 scE := by
-  obtain ⟨pos0, hpos, hnp, frame, hf0, hf1, i0, sc, hi0, hrun, -, hback, hbne, hsp, hcol, -, hreg, -, -, hls, hfin,
+  obtain ⟨pos0, hpos, hnp, frame, hf0, hf1, i0, sc, hi0, hrun, -, hback, hbne, hsp, hcol, hal, hreg, -, -, hls, hfin,
     hslots⟩ := stub_at_spec h
   obtain ⟨a, b, scE, h1, h2, h3, h4, h5, hbE, hE, h6⟩ :=
     BeamcProofs.CertCheck.SegprodGcStubTrack.scan_split hrun hback hbne
   obtain ⟨c5, -, -⟩ := scan_sp_called h5 h4
   obtain ⟨-, s6, k6⟩ := scan_sp_called h6 c5
   have es : sc.saves = scE.saves := saves_called h6 c5
+  obtain ⟨w1, w2, w3⟩ := words_called h6 c5
   exact ⟨frame, i0, scE,
     { frameIs := ⟨hf0, hf1⟩
       at_ := ⟨pos0, hpos, hnp, hi0⟩
@@ -81,7 +137,8 @@ theorem scanned_of {l : U32} {sb : mach_verify.segprod.Stub}
       apart := by rw [← es]; exact hfin
       loads := fun y hy => by rw [← es]; exact hls y ((scanStep_loads h6).subset hy)
       regs := by rw [← es]; exact hreg
-      slots := by rw [← es]; exact hslots }⟩
+      slots := by rw [← es]; exact hslots
+      alloc := by rw [← w1, ← w2, ← w3]; exact hal }⟩
 
 /-- A stub's saved registers are registers: none is `NONE`. -/
 theorem Scanned.small {l : U32} {sb : mach_verify.segprod.Stub} {i0 : Usize} {scE : mach_verify.segprod.StubScan}
@@ -101,6 +158,67 @@ move and no save before it). -/
 def Still (mf : BeamcCore.Mach.mach.PhysMachFunction) : Prop :=
   ∀ (p : mach_verify.segprod.Prod) (frame : I64) (a b : mach_verify.segprod.StubScan) (n : U32),
     ScanStep p mf frame a b → mf.ops.val[a.i.val]? = some (.GrowStack n) → a.moved = false ∧ a.saves.val = []
+
+/-- **A register move into the second argument register clears the words read** (`segprod.rs` `stub_scan_op`,
+#2272): the words a stub asks for are its last write there. -/
+def WordsKept (mf : BeamcCore.Mach.mach.PhysMachFunction) : Prop :=
+  ∀ (p : mach_verify.segprod.Prod) (frame : I64) (a b : mach_verify.segprod.StubScan) (d s : U8),
+    ScanStep p mf frame a b → mf.ops.val[a.i.val]? = some (.MovRR d s) → p.ri.args.val[1]? = some d →
+      b.has_words = false
+
+/-- **At the call the second argument register holds the words read.** -/
+theorem pre_words (wk : WordsKept mf) {r : U8} (hr : p.ri.args.val[1]? = some r)
+    {a b : mach_verify.segprod.StubScan} {m m' : MState} (h : PreRun p mf frame a m b m') :
+    a.called = false → m.pc = a.i.val → (a.has_words = true → m.regs r.val = a.words.bv) →
+      (b.has_words = true → m'.regs r.val = b.words.bv) ∧ b.gc_alloc = a.gc_alloc := by
+  induction h with
+  | @refl sc m => exact fun _ _ h => ⟨h, rfl⟩
+  | @step sc sc1 sc2 m m1 m2 hs hc hst _ ih =>
+    intro h0 hp hw
+    have p1 : m1.pc = sc1.i.val := preRun_pc (.step hs hc hst .refl) hp
+    have go : (sc1.has_words = true → m1.regs r.val = sc1.words.bv) → sc1.gc_alloc = sc.gc_alloc →
+        (sc2.has_words = true → m2.regs r.val = sc2.words.bv) ∧ sc2.gc_alloc = sc.gc_alloc := fun h1 h2 =>
+      ⟨(ih hc p1 h1).1, (ih hc p1 h1).2.trans h2⟩
+    obtain ⟨op, hop, hso⟩ := hs.2
+    have hop' : mf.ops.val[m.pc]? = some op := by rw [hp]; exact hop
+    cases op with
+    | Label x =>
+      obtain ⟨-, keep, -⟩ := hso
+      refine go (fun h => ?_) keep.gc_alloc
+      rw [step_label hop' hst, keep.words]
+      exact hw (keep.has_words.symm.trans h)
+    | MovRR d s =>
+      obtain ⟨-, -, keep, -⟩ := hso
+      refine go (fun h => ?_) keep.gc_alloc
+      have hd : r.val ≠ d.val := by
+        intro e
+        have e : r = d := UScalar.eq_of_val_eq e
+        rw [wk p frame sc sc1 d s hs hop (e ▸ hr)] at h
+        cases h
+      rw [step_movRR hop' hst, keep.words]
+      show Function.update m.regs d.val _ r.val = _
+      rw [Function.update_of_ne hd]
+      exact hw (keep.has_words.symm.trans h)
+    | MovRI d imm =>
+      obtain ⟨-, -, ⟨a1, ha1, h1, h2⟩, -, -, g, -⟩ := hso
+      obtain rfl := Option.some.inj (hr.symm.trans ha1)
+      refine go (fun h => ?_) g
+      rw [step_movRI hop' hst]
+      show Function.update m.regs d.val imm.bv r.val = _
+      by_cases e : d = r
+      · rw [(h1 e).2, e, Function.update_self]
+      · rw [Function.update_of_ne fun h => e (UScalar.eq_of_val_eq h.symm), (h2 e).2]
+        exact hw ((h2 e).1.symm.trans h)
+    | Store src base off =>
+      obtain ⟨-, -, -, -, -, -, -, g, -, w1, w2, -⟩ := hso
+      refine go (fun h => ?_) g
+      rw [step_store hop' hst, w2]
+      exact hw (w1.symm.trans h)
+    | Load dst base off => exact absurd (h0.symm.trans hso.1) (by simp)
+    | Jmp x => exact absurd (h0.symm.trans hso.1) (by simp)
+    | CallRt sym k => exact absurd (hc.symm.trans hso.2.2.1) (by simp)
+    | GrowStack n => exact absurd (hc.symm.trans hso.2.1) (by simp)
+    | _ => exact hso.elim
 
 /-- The ops before a call that moved and saved nothing move the pc alone. -/
 theorem pre_still {a b : mach_verify.segprod.StubScan} {m m' : MState} (h : PreRun p mf frame a m b m') :
@@ -352,6 +470,107 @@ theorem taken_back (x86 : X.arch = Arch.x86) (hst : mach_verify.segprod.stub_at 
   · rw [x86]
     exact kctx.trans (hctx.trans ctxK)
 
+/-- **From the call on** a stub's ops keep the memory, and every register it does not restore. -/
+theorem post_inv {frame : I64} {i0 : Usize} {scE a b : mach_verify.segprod.StubScan} {K : Nat}
+    {cop : beamc_core.mach.MachOp} {mF : MState} (Sc : Scanned p W.mf l sb frame i0 scE)
+    (Ps : Pass Arch.x86 X.mabi X.prog (MachEv.abiTable (W := World) Arch.x86 thunkOf unpack exportOf) runtime p W.mf
+      frame i0 scE sb.back stt J K a b cop mF) :
+    PostInv p.ri.sp.val p.ri.ctx.val (stt (K + 1)).m mF scE.loads.val := by
+  have esv : scE.saves = a.saves :=
+    (Ps.post.saves_eq Ps.split.after).trans (scan_saves_called Ps.split.call Ps.split.after)
+  obtain ⟨ld, -, hregs⟩ := Ps.pre.facts rfl (by simp [scan0])
+  have lb : b.loads.val = [] := by
+    rw [scan_loads_uncalled Ps.split.call Ps.split.before, ld]
+    rfl
+  exact (post_run (labelsAgree_of T.lp T.below T.uniq) (noLabelNone_of T.below) (loads_uniq Sc.apart Sc.loads)
+    (fun x hx => hregs x (by rw [← esv]; exact Sc.loads x hx)) Ps.post (List.prefix_refl _)
+    (by rw [lb]; exact PostInv.start p.ri.sp.val p.ri.ctx.val (stt (K + 1)).m) Ps.split.after Ps.resumed).1
+
+/-- **A stub that asks for `w` words, taken, leaves them free above the heap register** (E2-ROOM, R-RT-GcAlloc): its
+call is `GcAlloc`, its second argument `w`, and its restores leave the heap register. -/
+theorem alloc_room (hst : mach_verify.segprod.stub_at p W.mf l = ok (some sb)) (wk : WordsKept W.mf)
+    (args : p.ri.args.val.map (·.val) = Arch.x86.cArgs) {w : U64} (hw : sb.alloc_words = some w) :
+    (σt'.m.regs Arch.x86.heapReg).toNat + 8 * w.val ≤ (MachEv.ctxWord X.mabi σt' .heapLimit).toNat := by
+  obtain ⟨frame, i0, scE, K, a, b, cop, mF, Sc, Ps⟩ := passed T hf hst
+  have R := regsAre_x86 T.regs
+  -- what the scan read
+  have hal := Sc.alloc
+  rw [hw] at hal
+  obtain ⟨w1, w2, w3⟩ := words_called Ps.split.rest Ps.split.after
+  have hg : scE.gc_alloc = true := by
+    by_contra h
+    rw [if_neg h] at hal
+    cases hal
+  rw [if_pos hg] at hal
+  have hh : scE.has_words = true := by
+    by_contra h
+    rw [if_neg h] at hal
+    cases hal
+  rw [if_pos hh] at hal
+  obtain rfl := Option.some.inj hal
+  -- the second argument register
+  have len : 1 < p.ri.args.val.length := by
+    have h := congrArg List.length args
+    rw [List.length_map] at h
+    rw [h]
+    decide
+  have hr : p.ri.args.val[1]? = some p.ri.args.val[1] := List.getElem?_eq_getElem len
+  have hr6 : (p.ri.args.val[1]).val = 6 := by
+    have h := congrArg (fun q : List Nat => q[1]?) args
+    simpa [hr, Arch.x86] using h
+  obtain ⟨pw, pg⟩ := pre_words wk hr Ps.pre rfl Ps.first.2 (fun h => by simp [scan0] at h)
+  -- its call is `GcAlloc`
+  obtain ⟨-, fK⟩ := at_call T hf Ps
+  have hop : X.prog.opAt (stt K).func (stt K).m.pc = some cop := by
+    have h := Ps.split.op
+    rw [← Ps.atCall] at h
+    rw [fK]
+    simp [MachEv.Prog.opAt, T.ops, h]
+  obtain ⟨cal, tr, hcal, -, -, sat⟩ := call_row T hf Ps
+  obtain ⟨op, hopa, hso⟩ := Ps.split.call.2
+  obtain rfl := Option.some.inj (hopa.symm.trans Ps.split.op)
+  have hb : b.gc_alloc = true := w3.symm.trans hg
+  have key : cal = .rt .GcAlloc ∧ a.has_words = b.has_words ∧ a.words = b.words := by
+    rcases Ps.split.callAt with ⟨sym, rfl, hs, -⟩ | ⟨⟨n, rfl⟩, -⟩
+    · obtain ⟨-, -, -, eg, -, -, -, h1, h2, -⟩ := hso
+      refine ⟨?_, h1.symm, h2.symm⟩
+      simp only [MachEv.AbiTable.calleeAt, hop, Option.some.injEq] at hcal
+      rw [← hcal]
+      rcases hs with rfl | rfl
+      · rw [hb] at eg
+        revert eg
+        simp (config := {decide := true}) [mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq, read_discriminant,
+          beamc_core.mach.RtSym.read_discriminant] <;> decide
+      · rfl
+    · obtain ⟨-, -, -, -, eg, -⟩ := hso
+      rw [eg, pg] at hb
+      exact absurd hb (by simp [scan0])
+  obtain ⟨rfl, k1, k2⟩ := key
+  have arg : Arch.x86.arg (stt K).m 1 = scE.words.bv := by
+    show (stt K).m.regs 6 = _
+    rw [← hr6, pw (k1.trans (w1.symm.trans hh)), k2, w2]
+  -- the row
+  unfold MachEv.RowSat at sat
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hold, -⟩ := sat
+  have hold : MachEv.RowSem.holds Arch.x86 X.mabi X.prog runtime .gcAlloc (stt K) tr w₁ (stt (K + 1)) := hold
+  obtain ⟨-, -, room⟩ := hold
+  rw [arg] at room
+  -- after it
+  have I2 := post_inv T hf Sc Ps
+  obtain ⟨k, -, eJ⟩ := Ps.after
+  rw [T.last] at eJ
+  have e1 : σt'.m.regs Arch.x86.heapReg = (stt (K + 1)).m.regs Arch.x86.heapReg := by
+    rw [eJ]
+    exact I2.unloaded _ fun x hx e =>
+      scan_saves_noheap Sc.run rfl x (Sc.loads x hx) (e.trans R.heap.symm)
+  have e2 : MachEv.ctxWord X.mabi σt' .heapLimit = MachEv.ctxWord X.mabi (stt (K + 1)) .heapLimit := by
+    rw [eJ]
+    show mF.mem.read64 _ = _
+    rw [I2.mem]
+    rfl
+  rw [e1, e2]
+  exact room
+
 /-- **The callee-saved registers' homes across a taken cold stub**: at its call they hold what they held at the branch,
 and after it what the call left. The save slots lie below the CSR save area. -/
 theorem pass_homes {frame : I64} {i0 : Usize} {scE a b : mach_verify.segprod.StubScan} {K : Nat}
@@ -366,8 +585,6 @@ theorem pass_homes {frame : I64} {i0 : Usize} {scE a b : mach_verify.segprod.Stu
       homeCsr Arch.x86 X.prog σt' r = homeCsr Arch.x86 X.prog (stt (K + 1)) r := by
   obtain ⟨_, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hbelow, hfit⟩ :=
     stub_prod_facts hst split slotsOk hff
-  have hla := labelsAgree_of T.lp T.below T.uniq
-  have hnone := noLabelNone_of T.below
   have R := regsAre_x86 T.regs
   obtain ⟨eK, fK⟩ := at_call T hf Ps
   obtain ⟨cal, tr, -, hq, -, sat⟩ := call_row T hf Ps
@@ -402,13 +619,7 @@ theorem pass_homes {frame : I64} {i0 : Usize} {scE a b : mach_verify.segprod.Stu
     (PreInv.start p.ri.sp.val p.ri.ctx.val (stt 1).m) Ps.first.2
   have m1 : (stt 1).m = (movePc σt pl).m.adv := by rw [Ps.first.1, T.start]
   -- after it
-  obtain ⟨ld, -, hregs⟩ := Ps.pre.facts rfl (by simp [scan0])
-  have lb : b.loads.val = [] := by
-    rw [scan_loads_uncalled Ps.split.call Ps.split.before, ld]
-    rfl
-  obtain ⟨I2, -⟩ := post_run hla hnone (loads_uniq Sc.apart Sc.loads)
-    (fun x hx => hregs x (by rw [← esv]; exact Sc.loads x hx)) Ps.post (List.prefix_refl _)
-    (by rw [lb]; exact PostInv.start p.ri.sp.val p.ri.ctx.val (stt (K + 1)).m) Ps.split.after Ps.resumed
+  have I2 := post_inv T hf Sc Ps
   obtain ⟨k, -, eJ⟩ := Ps.after
   rw [T.last] at eJ
   intro r hr

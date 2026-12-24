@@ -27,10 +27,10 @@ open BeamcProofs.CertCheck.ApplyGcSpec (GcOut)
 open BeamcProofs.CertCheck.BarStepOnce (SegFwd)
 open BeamcProofs.CertCheck.CallMove (restart)
 open BeamcProofs.CertCheck.Coh (Coh)
-open BeamcProofs.CertCheck.CsrSiteMach (CsrSite HomesAt SavedOk csrSite_homeCsr)
+open BeamcProofs.CertCheck.CsrSiteMach (HomesAt SavedOk csrSite_homeCsr)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.FactDefs (NodeFacts)
-open BeamcProofs.CertCheck.GcMachProd (GcLive GcSite)
+open BeamcProofs.CertCheck.GcMachProd (CsrSite GcLive GcSite)
 open BeamcProofs.CertCheck.GcTgtWalk (gcOut_mid)
 open BeamcProofs.CertCheck.HeapZoneOf (TermLane)
 open BeamcProofs.CertCheck.LiveWalk (Cov)
@@ -38,7 +38,6 @@ open BeamcProofs.CertCheck.Region (Zones)
 open BeamcProofs.CertCheck.SegprodGcInline (Framed)
 open BeamcProofs.CertCheck.SegprodGcStub
 open BeamcProofs.CertCheck.SegprodTrace
-open BeamcProofs.CertCheck.TailFirst (kind_of_skel)
 open BeamcProofs.CertCheck.WalkGcStep (HeapPrem Slots8)
 open BeamcProofs.CertCheck.ZonesIn (ZonesIn zonesIn_collect)
 open BeamcProofs.RouteB.Checker.Callee (homeCsr)
@@ -241,7 +240,7 @@ theorem stub_handed (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.
   have h := c.eq
   rw [hr, ho] at h
   obtain ⟨hj, -, -⟩ := BeamcProofs.CertCheck.SegprodGcSiteDispatch.one_op_jcc h
-  obtain ⟨roots, kept, ⟨q, -, -, sg, hsg, room, hroom, hsk, only⟩, hroots, hsok, hrow, hgo⟩ := jcc_stub_gc hst hj
+  obtain ⟨roots, kept, ⟨q, -, -, sg, hsg, room, hroom, hsk, uniq⟩, hroots, hsok, hrow, hgo⟩ := jcc_stub_gc hst hj
   -- the walk's step is that one
   obtain ⟨lo, b, hb, same⟩ := pushed S.at_ S.call
   have hbk : b.kind = .Gc sp ro ke rm := by
@@ -249,7 +248,7 @@ theorem stub_handed (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.
     rw [hk] at h
     exact skel_gc h
   have new := And.intro lo (And.intro hb hbk)
-  have e := only _ b lo hb ⟨_, _, _, _, hbk⟩
+  have e := uniq _ b lo hb ⟨_, _, _, _, hbk⟩
   rw [e, hsg] at hb
   cases hb
   rw [hsk] at hbk
@@ -619,11 +618,11 @@ theorem site_collect (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2
     rcases hen with h | ⟨h, -⟩
     · exact Or.inl h
     · exact Or.inr h
-  obtain ⟨roots, kept, room, sg, frame, i0, scE, hsg, hkind, only, -, nn, -, hat, hfis, hrun, hjmp, hbE, hcE, hspE,
+  obtain ⟨roots, kept, room, sg, frame, i0, scE, hsg, hkind, uniq, -, nn, -, hat, hfis, hrun, hjmp, hbE, hcE, hspE,
     site⟩ := segSound_gc_stub (W := World) cl hr ho B.stub collect hff hoff T.regs T.lp T.below T.uniq
   -- the step the walk is at is that one
   obtain ⟨jb, bb, lo, hbb, hbk⟩ := B.pushed
-  have ej := only jb bb lo hbb ⟨_, _, _, _, hbk⟩
+  have ej := uniq jb bb lo hbb ⟨_, _, _, _, hbk⟩
   rw [ej, hsg] at hbb
   cases hbb
   rw [hkind] at hbk

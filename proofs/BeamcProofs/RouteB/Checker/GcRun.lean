@@ -33,8 +33,8 @@ open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.CertCheck.Walk (Facts facts_back')
 open BeamcProofs.RouteB.Checker.AheadStay (StayOp)
 open BeamcProofs.RouteB.Checker.BranchHopOf
-open BeamcProofs.RouteB.Checker.Callee (homeCsr)
-open BeamcProofs.RouteB.Checker.CalleeRun (AtCall Kept SiteOk entry_back)
+open BeamcProofs.RouteB.Checker.Callee (AtCall homeCsr)
+open BeamcProofs.RouteB.Checker.CalleeRun (Kept SiteOk entry_back)
 open BeamcProofs.RouteB.Checker.CallContract
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeRuns
