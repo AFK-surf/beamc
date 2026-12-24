@@ -162,6 +162,8 @@ theorem cohAtP_bifcmp_producer_row {m m' : BeamcProofs.Sim.MachEv.State W}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
     {entryCsr : Nat → BitVec 64} {spE ctxE : BitVec 64} {Y : Syms}
+    -- the walk's predicate on its environment
+    {Q0 : WEnv → Prop} (hQ0 : FrameStable Q0) (walk : ∀ E, Q0 E → WalkEnv entryCsr spE ctxE Y E)
     -- the iteration
     (s : opt_verify.seg.Segment) (choices : Slice U32)
     {ar ar' : Arena} {st st' : MState} {cur cur' : certcheck_mach.Cursor}
@@ -171,7 +173,7 @@ theorem cohAtP_bifcmp_producer_row {m m' : BeamcProofs.Sim.MachEv.State W}
       ok (ControlFlow.cont (ar', st', cur', ev', run')))
     (hstp : s.steps.val[cur.step.val]? = some stp)
     (hk : stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro)
-    (c : CohAtP (WalkEnv entryCsr spE ctxE Y) Zn (Reads.ofState m.m) hv cm ma vn pin lits (ar, st))
+    (c : CohAtP Q0 Zn (Reads.ofState m.m) hv cm ma vn pin lits (ar, st))
     (fa : Facts ar') (sia : InArena (ar', st'))
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar'))
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
@@ -213,14 +215,14 @@ theorem cohAtP_bifcmp_producer_row {m m' : BeamcProofs.Sim.MachEv.State W}
     (siaW : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
       InArena (A, S)) :
-    CohAtP (WalkEnv entryCsr spE ctxE Y) Zn (Reads.ofState m'.m) hv cm ma vn pin lits (ar', st') := by
+    CohAtP Q0 Zn (Reads.ofState m'.m) hv cm ma vn pin lits (ar', st') := by
   obtain ⟨w₁, row⟩ := row_of_rowSat hrow rfl
   obtain ⟨a, A0, S0, S1, hr, hw⟩ := bifcmp_inv h hstp hk nobad
   have g2 := applyWrites_grows (Reads.ofState m.m) hw
   have g1 : Grows ar A0 :=
     (BeamcProofs.CertCheck.RegsIn.ks_resolveAll (fun _ => True) (Reads.ofState m.m) hr).1
   have hle := hle_of_offset fits (by rw [← hreg]; exact hsp) ent low
-  refine cohAtP_bifcmp_producer s choices stp h hstp hk c fa sia nnv nobad hone g row hY hctx hsp
+  refine cohAtP_bifcmp_producer hQ0 walk s choices stp h hstp hk c fa sia nnv nobad hone g row hY hctx hsp
     hret hargs h3 hin hW hL keep swf cmp ?_ memOpen siaW
   intro a' A' S' A S carry hr' hw' hcar
   rw [hr] at hr'
@@ -231,8 +233,8 @@ theorem cohAtP_bifcmp_producer_row {m m' : BeamcProofs.Sim.MachEv.State W}
   have e := Result.ok_injective hw'
   simp only [Prod.mk.injEq, true_and] at e
   obtain ⟨rfl, rfl⟩ := e
-  exact kept_bifCmp hrow hz hle al hone hreg hsp
+  exact fun E ρ φ hc hE => kept_bifCmp hrow hz hle al hone hreg hsp
     (BeamcProofs.CertCheck.LiveWalk.grows_trans g
-      (BeamcProofs.CertCheck.LiveWalk.grows_trans g1 g2)) fa.1 hcar
+      (BeamcProofs.CertCheck.LiveWalk.grows_trans g1 g2)) fa.1 hcar E ρ φ hc (walk E hE)
 
 end BeamcProofs.CertCheck.FrameKeptBridge

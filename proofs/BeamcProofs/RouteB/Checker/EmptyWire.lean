@@ -58,6 +58,16 @@ theorem facts_at (hA : Accepted X pi ci ar0 w0) (ht : PathTrace X pi ci tr) (hi 
   obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w w' hr r1
   exact ⟨fa, vu⟩
 
+/-- The register read leaves of the arena at every running state of an accepted path are role registers. -/
+theorem leaves_at (hA : Accepted X pi ci ar0 w0) (ht : PathTrace X pi ci tr) (hi : i < tr.length)
+    (hT : TgtAt X pi ci ar0 w0 i y psT lits) (hr : y.2.2.2.2 = true) : BeamcProofs.CertCheck.RegsIn.LeavesIn
+      (fun r => ∃ q ∈ (alloc.vec.Vec.deref X.abi.reg_roles).val, q.val = r) y.1 := by
+  obtain ⟨y1, q1, l1, t1, r1, -, -, l⟩ := tgtAt_factsL hA ht i hi
+  obtain ⟨hpc, hs, -⟩ := id ht
+  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hs hT t1
+  obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w w' hr r1
+  exact l
+
 /-- **At a `Branch` the walk reads the path's choice** of its trace. -/
 theorem branch_choice (ht : PathTrace X pi ci tr) (hT : TgtAt X pi ci ar0 w0 i y psT lits) (hr : y.2.2.2.2 = true)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)

@@ -3,6 +3,7 @@ import BeamcProofs.CertCheck.SrcBarPart
 import BeamcProofs.CertCheck.CutEventBarrier
 import BeamcProofs.CertCheck.PendBifCmp
 import BeamcProofs.CertCheck.FrameKept
+import BeamcProofs.CertCheck.ZonesDrop
 
 /-!
 # The events of the cut walk, put together (EVENT-STEP; LV)
@@ -280,7 +281,8 @@ theorem gcTgt_step {Vo : (Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal))
 
 /-- **`GcTgt` at `B_BIFCMP`**: the epoch opens in the memory after the comparison, with the environment
 unchanged (`coh`: BIFCMP-WALK, `FrameKept.cohAtP_bifcmp_row`), and the nodes alive are the old ones
-(`AliveCollect.aliveVal_bifcmp`, B3). -/
+(`AliveCollect.aliveVal_bifcmp`, B3). The epoch opens without room (`room`), so the walk drops its allocation zone: of
+the heap limit after the runtime's comparison nothing is asked (`ZonesDrop.zonesIn_dropAlloc`). -/
 theorem gcTgt_bifcmp (gcG : GcGrows) {Vo : (Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)) → (Nat → Option (BitVec 64)) → Prop}
     {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {W : SegCalls} {ci : Std.Usize}
     {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
@@ -301,8 +303,8 @@ theorem gcTgt_bifcmp (gcG : GcGrows) {Vo : (Nat → Option (BeamcCore.Opt.ssa.Va
     (view : (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt).Le
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'))
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma st.epoch.val = some σt'.m.mem)
-    (zones : ∀ Zn, BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn →
-      BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn) :
+    (room : ¬ st.room > 0#i64) (zones : ∀ Zn, BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn →
+      BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' (BeamcProofs.CertCheck.ZonesDrop.dropAlloc Zn)) :
     GcTgt Vo X entryCsr entryCsr pin W ci cm ma σt σt' y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) psT ps' := by
   intro Zn vn npin vo hco hzi
@@ -311,10 +313,10 @@ theorem gcTgt_bifcmp (gcG : GcGrows) {Vo : (Nat → Option (BeamcCore.Opt.ssa.Va
     rtg_grow (Reads.ofState (seen X W ci σt y).m) gcG (b := ((ar2, st2, cur, certcheck_mach.Ev.Gc k, false), psT))
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
   have old := BeamcProofs.CertCheck.AliveCollect.aliveVal_bifcmp hte hb hep
-  refine ⟨Zn, npin, ?_, zones Zn hzi, fun _ _ => rfl, fun r v _ _ ⟨w, hw, hr⟩ =>
+  refine ⟨BeamcProofs.CertCheck.ZonesDrop.dropAlloc Zn, npin, ?_, zones Zn hzi, fun _ _ => rfl, fun r v _ _ ⟨w, hw, hr⟩ =>
     ⟨w, hw, BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono view hr⟩⟩
-  refine ((coh Zn vn npin vo hco hzi).viewMono view |>.setEpoch
-    (P' := CutEnvV X entryCsr pin ma Zn npin
+  refine ((BeamcProofs.CertCheck.ZonesDrop.cohAtP_dropAlloc room (coh Zn vn npin vo hco hzi)).viewMono view |>.setEpoch
+    (P' := CutEnvV X entryCsr pin ma (BeamcProofs.CertCheck.ZonesDrop.dropAlloc Zn) npin
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') st2.epoch.val
     fun E _ _ vw em hE => ⟨hE.1, BeamcProofs.CertCheck.Walk.EpochEnv.opens em memOpen
       (fun a x hx => BeamcProofs.RouteB.Cut.Word.heapView_in_mem off a x (vw.1 a x hx)) hE.2.sees

@@ -38,8 +38,9 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 
 set_option maxHeartbeats 3000000 in
-/-- **A `B_BIFCMP` boundary leaves no room.** -/
-theorem bifcmp_room (s : opt_verify.seg.Segment) (choices : Slice U32)
+/-- **A `B_BIFCMP` boundary**: the resolution and the writes it accepted, and the epoch it opens has the terms of the
+state after them and no room. Its event names the step. -/
+theorem bifcmp_shape (s : opt_verify.seg.Segment) (choices : Slice U32)
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
     {cur cur' : certcheck_mach.Cursor}
     {ev ev' : certcheck_mach.Ev} {run' : Bool} (stp : opt_verify.seg.SymStep)
@@ -49,7 +50,9 @@ theorem bifcmp_room (s : opt_verify.seg.Segment) (choices : Slice U32)
     (hstp : s.steps.val[cur.step.val]? = some stp)
     (hk : stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro)
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k) :
-    ¬ st'.room > 0#i64 := by
+    ∃ a A0 S0 S1, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) ∧
+      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, ar', S1) ∧
+      st'.terms = S1.terms ∧ ¬ st'.room > 0#i64 ∧ ev' = .Gc cur.step := by
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
   split at h
@@ -82,11 +85,28 @@ theorem bifcmp_room (s : opt_verify.seg.Segment) (choices : Slice U32)
   obtain ⟨st3, hst3, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-  obtain ⟨rfl, rfl, -, -, -⟩ := e
+  obtain ⟨rfl, rfl, -, e4, -⟩ := e
   obtain ⟨_, _, _, _, est3⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst3
-  rw [est3]
-  show ¬ ((0#i64 : I64) > 0#i64)
-  decide
+  refine ⟨a, ar1, st1, st2, hr, hw, ?_, ?_, e4.symm⟩
+  · rw [est3]
+  · rw [est3]
+    show ¬ ((0#i64 : I64) > 0#i64)
+    decide
+
+/-- **A `B_BIFCMP` boundary leaves no room.** -/
+theorem bifcmp_room (s : opt_verify.seg.Segment) (choices : Slice U32)
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
+    {cur cur' : certcheck_mach.Cursor}
+    {ev ev' : certcheck_mach.Ev} {run' : Bool} (stp : opt_verify.seg.SymStep)
+    {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
+      ok (ControlFlow.cont (ar', st', cur', ev', run')))
+    (hstp : s.steps.val[cur.step.val]? = some stp)
+    (hk : stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro)
+    (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k) :
+    ¬ st'.room > 0#i64 := by
+  obtain ⟨_, _, _, _, -, -, -, h, -⟩ := bifcmp_shape s choices stp h hstp hk nobad
+  exact h
 
 /-- **The walk's zones after a `B_BIFCMP`**: the coherent valuation P1's `cohAtP_bifcmp` gives over
 the old zones, with the allocation zone dropped, and the machine's zones after the call. -/

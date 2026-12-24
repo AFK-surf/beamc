@@ -597,7 +597,7 @@ variable {Zn : BeamcProofs.CertCheck.Region.Zones} {hv : BeamcProofs.Sim.HeapVie
 open BeamcProofs.CertCheck.Walk in
 set_option maxHeartbeats 2000000 in
 /-- **BIFCMP-WALK at the producer's step**: an accepted `B_BIFCMP` iteration on the step `one_op`
-makes of `CallRt BifCmp` keeps `CohAtP (WalkEnv …)` from the reads before the runtime's comparison to
+makes of `CallRt BifCmp` keeps `CohAtP Q0`, `Q0` within the walk's `WalkEnv …`, from the reads before the runtime's comparison to
 those after it. `cohAtP_bifcmp` with `eff` (`eff_bifCmp`) and `regs1` (`regs1_of_roles`) discharged.
 What is left, by row: `swf` (`segWF_of_check_segment`), `cmp` (CMPMEM-PROPHECY, TERMCMP-COUNT-U32),
 `kept` (FRAME-KEPT, BIFCMP-SP-ARG), `memOpen` (`cohAtP_bifcmp_run`), `siaW` (STATE-IN-ARENA),
@@ -611,6 +611,8 @@ theorem cohAtP_bifcmp_producer {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch}
     {runtime : BeamcProofs.Spec.Runtime W} {m m' : BeamcProofs.Sim.MachEv.State W}
     {tr : BeamcProofs.Spec.Trace} {w₁ : W}
     {entryCsr : Nat → BitVec 64} {spE ctxE : BitVec 64} {Y : Syms}
+    -- the walk's predicate on its environment
+    {Q0 : WEnv → Prop} (hQ0 : FrameStable Q0) (walk : ∀ E, Q0 E → WalkEnv entryCsr spE ctxE Y E)
     -- the iteration
     (s : opt_verify.seg.Segment) (choices : Slice U32)
     {ar ar' : Arena} {st st' : MState} {cur cur' : certcheck_mach.Cursor}
@@ -620,7 +622,7 @@ theorem cohAtP_bifcmp_producer {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch}
       ok (ControlFlow.cont (ar', st', cur', ev', run')))
     (hstp : s.steps.val[cur.step.val]? = some stp)
     (hk : stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro)
-    (c : CohAtP (WalkEnv entryCsr spE ctxE Y) Zn (Reads.ofState m.m) hv cm ma vn pin lits (ar, st))
+    (c : CohAtP Q0 Zn (Reads.ofState m.m) hv cm ma vn pin lits (ar, st))
     (fa : Facts ar') (sia : InArena (ar', st'))
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar'))
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
@@ -658,22 +660,23 @@ theorem cohAtP_bifcmp_producer {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch}
         mach_verify.segprod.B_BIFCMP (alloc.vec.Vec.deref args) = ok carry →
       ∀ E ρ φ, BeamcProofs.CertCheck.Coh.Coh Zn
           { Reads.ofState m'.m with mem := (Reads.ofState m.m).mem } A S E ρ φ →
-        WalkEnv entryCsr spE ctxE Y E → ∀ e ∈ carry.val,
+        Q0 E → ∀ e ∈ carry.val,
         (Reads.ofState m'.m).mem.read64 (ρ e.1.val) = (Reads.ofState m.m).mem.read64 (ρ e.1.val))
     (memOpen : ma st'.epoch.val = some (Reads.ofState m'.m).mem)
     (siaW : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
       certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
       InArena (A, S)) :
-    CohAtP (WalkEnv entryCsr spE ctxE Y) Zn (Reads.ofState m'.m) hv cm ma vn pin lits (ar', st') := by
+    CohAtP Q0 Zn (Reads.ofState m'.m) hv cm ma vn pin lits (ar', st') := by
   obtain ⟨a, A0, S0, S1, hr, hw⟩ := bifcmp_inv h hstp hk nobad
   have g2 := applyWrites_grows (Reads.ofState m.m) hw
   have fa0 : Facts A0 := facts_back' (a := (A0, S0)) (b := (ar', S1)) g2 fa
   obtain ⟨wf0, -, no0, sm0, -⟩ := fa0
   have g1 : Grows ar A0 :=
     (BeamcProofs.CertCheck.RegsIn.ks_resolveAll (fun _ => True) (Reads.ofState m.m) hr).1
-  refine cohAtP_bifcmp (frameStable_walkEnv entryCsr spE ctxE Y) (Reads.ofState m.m)
+  refine cohAtP_bifcmp hQ0 (Reads.ofState m.m)
     (Reads.ofState m'.m) s choices stp h hstp hk c fa sia nnv nobad ?_ ?_ swf cmp kept memOpen siaW
-  · rintro Zn' A S ⟨a', A', S', hr', rfl, rfl⟩ E ρ φ hc ⟨⟨-, hsE, hcE⟩, hYE⟩
+  · rintro Zn' A S ⟨a', A', S', hr', rfl, rfl⟩ E ρ φ hc hE
+    obtain ⟨⟨-, hsE, hcE⟩, hYE⟩ := walk E hE
     rw [hr] at hr'
     have e := Result.ok_injective hr'
     simp only [Prod.mk.injEq] at e
