@@ -30,6 +30,7 @@ open BeamcProofs.CertCheck.CallMove
 open BeamcProofs.CertCheck.CutChecked
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.GcTgtWalk (step_tree_roots)
+open BeamcProofs.CertCheck.OpenTgt (event_next)
 open BeamcProofs.CertCheck.RetWord (pwOf)
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.CertCheck.SrcBif (Called)
@@ -195,7 +196,7 @@ theorem asBack_reg {s : MachEv.State W} {w : BitVec 64} {q r : Nat} (h : r ≠ 0
   Function.update_of_ne h _ _
 
 theorem asBack_ret {s : MachEv.State W} {w : BitVec 64} {q : Nat} : (asBack s w q).m.regs 0 = w :=
-  Function.update_self _ _ _
+  Function.update_self (0 : Nat) w s.m.regs
 
 theorem asBack_view {s : MachEv.State W} {w : BitVec 64} {q : Nat} :
     heapView Arch.x86 prog (asBack s w q) = heapView Arch.x86 prog s :=
@@ -291,7 +292,7 @@ theorem noFail_ind {g q0 : Nat} (T : TableOf P g) {s : MachEv.State World} (hf :
   obtain ⟨op, ho, alt⟩ := BeamcProofs.CertCheck.SegprodSound.call_exc_value_spec
     (exc { (P.W s.func).p0 with last_callind := q } rfl fun _ _ _ => rfl)
   rw [show q.val = q0 by omega, o3] at ho
-  have hk : k = beamc_core.abi.TERM_THE_NON_VALUE := by
+  have hk : k = BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE := by
     cases ho
     rcases alt with ⟨_, _, h, -⟩ | ⟨_, _, -, hk, -⟩ | ⟨_, h, -⟩ | ⟨_, _, h, -⟩
     · cases h
@@ -709,7 +710,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧
         RetSite P fr.func fr.retOp)
     {c k0 i : Nat} {k k' : Nat × Nat} {ev : List (semM P abiReal).Ev} (hop : R.T.hop R.B R.E k ev k')
-    (trav : R.Trav g c k0 i k) {π : Nat → Nat} (ep : EmptySteps.EmptyPos (P.X g) (P.W g) R.Cut c π i k)
+    (trav : R.Trav g c k0 i k) {π : Nat → Nat} (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k)
     {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
       (R.T.st k.1))
@@ -796,7 +797,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     cases outcome with
     | returned v => exact absurd (ans.1.symm.trans hz) BL.xret0
     | raised e =>
-      refine .resolver ⟨atR, ?_, not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, unpack, exportOf, K.sem,
+      refine .resolver ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, unpack, exportOf, K.sem,
         ?_, ?_⟩
       · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := BL.res g cl.pos.val f n hopP hth
         refine ⟨ops, pcs, ⟨h1, ?_, ?_, h4, stack.1.2, ?_⟩, h5, h6⟩
