@@ -240,7 +240,7 @@ inductive ClosureCallee (runtime : Runtime World) (core : ssa.SsaProgram) [ProgO
       source.tables.exports m f values.length = .builtin →
       program.tables.exports m f values.length = .builtin →
       s.currentModule = t.currentModule →
-      runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace) →
+      runtime.bifCall s.process s.currentModule m f values = (.returned value, world, bifTrace) →
       runtime.isApply m f values.length = false →
       ClosureCallee runtime core source program s t values fn
   /-- The closure is the exported fun `erlang:apply/2,3`; both sides unwrap it into linked entries
@@ -262,7 +262,7 @@ inductive ClosureCallee (runtime : Runtime World) (core : ssa.SsaProgram) [ProgO
       LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values (.closure fn)
         (.unwrapped cost evs (.builtin m f xs)) →
       s.currentModule = t.currentModule →
-      runtime.bifStep s.process.world s.currentModule m f xs = (.returned value, world, bifTrace) →
+      runtime.bifCall s.process s.currentModule m f xs = (.returned value, world, bifTrace) →
       ClosureCallee runtime core source program s t values fn
 
 set_option maxHeartbeats 1600000 in

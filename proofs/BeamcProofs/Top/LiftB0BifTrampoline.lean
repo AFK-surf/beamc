@@ -490,15 +490,14 @@ theorem bif_trampoline_site (argsRead : EdgeArgsRead)
     rw [doneT.point, site.sourceMod, site.functionMod, site.targetPc]
   have processReady : { s.process with reds := 0 } = { readyT.process with reds := 0 } := by
     rw [process, setup.process]
-  have sameWorld : readyT.process.world = s.process.world := (congrArg Process.world processReady).symm
   -- the BIF's outcome
-  rcases invoked : runtime.bifStep s.process.world s.currentModule mg.val fg.val values with
+  rcases invoked : runtime.bifCall s.process s.currentModule mg.val fg.val values with
     ⟨outcome, world, bifTrace⟩
   have sourceCall := Runtime.callBif_of_bifStep (process := s.process) invoked
   have targetCall : runtime.callBif readyT.process readyT.currentModule mg.val fg.val values =
       (outcome, { readyT.process with world }, bifTrace) := by
     apply Runtime.callBif_of_bifStep
-    rw [sameWorld, ← sameModule]; exact invoked
+    rw [← Runtime.bifCall_reds processReady, ← sameModule]; exact invoked
   have processesAgree : { { s.process with world } with reds := 0 } = { { readyT.process with world } with reds := 0 } := by
     have h := congrArg (fun p : Process World => { p with world := world }) processReady
     simpa using h

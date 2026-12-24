@@ -1913,7 +1913,7 @@ theorem paired_sync_bif {runtime : Runtime World} {core : ssa.SsaProgram} [Beamc
     {program : LiftSsaExt.Program} {s t : State World} {m f : Nat} {args : List FullVal}
     {outcome : BifOutcome} {world : World} {bifTrace : Trace}
     (agreement : StatesAgree core program s t) (sameModule : s.currentModule = t.currentModule)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f args = (outcome, world, bifTrace)) :
+    (invoked : runtime.bifCall s.process s.currentModule m f args = (outcome, world, bifTrace)) :
     let sourceProcess := { (s.charge runtime 1).2.process with world }
     let targetProcess := { (t.charge runtime 1).2.process with world }
     runtime.callBif (s.charge runtime 1).2.process s.currentModule m f args =
@@ -1922,20 +1922,19 @@ theorem paired_sync_bif {runtime : Runtime World} {core : ssa.SsaProgram} [Beamc
       (outcome, targetProcess, bifTrace) ∧
     { sourceProcess with reds := 0 } = { targetProcess with reds := 0 } := by
   intro sourceProcess targetProcess
-  have worldEq : t.process.world = s.process.world := (congrArg Process.world agreement.process).symm
   refine ⟨?_, ?_, congrArg (fun (p : Process World) => { p with world }) agreement.process⟩
   · exact Runtime.callBif_of_bifStep invoked
   · apply Runtime.callBif_of_bifStep
-    show runtime.bifStep t.process.world t.currentModule m f args = _
-    rw [← sameModule, worldEq, invoked]
+    show runtime.bifCall t.process t.currentModule m f args = _
+    rw [← sameModule, ← Runtime.bifCall_reds agreement.process, invoked]
 
 /-- The events of a BIF call are those of an export call: none for a `pureOutcome` MFA, its
 `evBif` otherwise. -/
-theorem exportCallEvents_of_bifStep {runtime : Runtime World} {w w' : World} {caller m f : Nat}
+theorem exportCallEvents_of_bifStep {runtime : Runtime World} {p : Process World} {w' : World} {caller m f : Nat}
     {values : List FullVal} {outcome : BifOutcome} {bifTrace : Trace}
-    (h : runtime.bifStep w caller m f values = (outcome, w', bifTrace)) :
+    (h : runtime.bifCall p caller m f values = (outcome, w', bifTrace)) :
     ExportCallEvents runtime.atoms caller m f values bifTrace := by
-  rcases Runtime.bifStep_trace_of h with rfl | rfl
+  rcases Runtime.bifCall_trace_of h with rfl | rfl
   · exact .entry
   · exact .builtin _
 
@@ -1955,7 +1954,7 @@ theorem matched_protected_builtin {runtime : Runtime World} {core : ssa.SsaProgr
     (targetBuiltin : program.tables.exports m f values.length = .builtin)
     (sourceHandler : s.frame.handlers = handler :: outer) (targetClear : t.frame.handlers = [])
     (kind : handler.kind = edge.kind)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f values =
+    (invoked : runtime.bifCall s.process s.currentModule m f values =
       (outcome, world, bifTrace))
     (resume : ∀ value, outcome = .returned value →
       FrameSite core (s.advance.withRegs (s.frame.regs.write 0 value)).frame
@@ -2020,7 +2019,7 @@ theorem matched_unprotected_builtin {runtime : Runtime World} {core : ssa.SsaPro
     (sameModule : s.currentModule = t.currentModule)
     (sourceBuiltin : source.tables.exports m f args.length = .builtin)
     (targetBuiltin : program.tables.exports m f args.length = .builtin)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f args =
+    (invoked : runtime.bifCall s.process s.currentModule m f args =
       (.returned value, world, bifTrace))
     (resume : FrameSite core (s.advance.withRegs (s.frame.regs.write 0 value)).frame
       (t.advance.withRegs (t.frame.regs.write dst value)).frame) :
@@ -2063,7 +2062,7 @@ theorem matched_unprotected_builtin_raise {runtime : Runtime World} {core : ssa.
     (sourceBuiltin : source.tables.exports m f args.length = .builtin)
     (targetBuiltin : program.tables.exports m f args.length = .builtin)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
-    (invoked : runtime.bifStep s.process.world s.currentModule m f args =
+    (invoked : runtime.bifCall s.process s.currentModule m f args =
       (.raised exception, world, bifTrace))
     (step : LiftGuard.sourceStep runtime source s = .next trace s') :
     ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
@@ -2108,19 +2107,20 @@ private theorem prefix_bif_call {runtime : Runtime World} {core : ssa.SsaProgram
     {outcome : BifOutcome} {world : World} {bifTrace : Trace}
     (agreement : StatesAgree core program s t) (setup : LiftBranchTrace.Prefix runtime program t ready events)
     (sameModule : s.currentModule = ready.currentModule)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f values = (outcome, world, bifTrace)) :
+    (invoked : runtime.bifCall s.process s.currentModule m f values = (outcome, world, bifTrace)) :
     runtime.callBif s.process s.currentModule m f values = (outcome, { s.process with world }, bifTrace) ∧
     runtime.callBif (ready.charge runtime 1).2.process ready.currentModule m f values =
       (outcome, { (ready.charge runtime 1).2.process with world }, bifTrace) ∧
     { ({ s.process with world } : Process World) with reds := 0 } =
       { ({ (ready.charge runtime 1).2.process with world } : Process World) with reds := 0 } := by
   have readyProcess := setup.process
-  have worldEq : ready.process.world = s.process.world := by
-    rw [readyProcess]; exact (congrArg Process.world agreement.process).symm
+  have reads : runtime.bifCall ready.process ready.currentModule m f values =
+      runtime.bifCall s.process ready.currentModule m f values :=
+    (Runtime.bifCall_reds (by rw [readyProcess]; exact agreement.process) _ _ _ _).symm
   refine ⟨Runtime.callBif_of_bifStep invoked, ?_, ?_⟩
   · apply Runtime.callBif_of_bifStep
-    show runtime.bifStep ready.process.world ready.currentModule m f values = _
-    rw [← sameModule, worldEq, invoked]
+    show runtime.bifCall ready.process ready.currentModule m f values = _
+    rw [reads, ← sameModule, invoked]
   · have base := congrArg (fun (p : Process World) => { p with world }) agreement.process
     simp only [State.charge] at base ⊢
     rw [readyProcess]
@@ -2149,7 +2149,7 @@ theorem matched_bif_import {runtime : Runtime World} {core : ssa.SsaProgram}
     (agreement : StatesAgree core program s t) (sameModule : s.currentModule = ready.currentModule)
     (targetBuiltin : program.tables.exports m f values.length = .builtin)
     (notApply : runtime.isApply m f values.length = false)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace))
+    (invoked : runtime.bifCall s.process s.currentModule m f values = (.returned value, world, bifTrace))
     (written : s.frame.regs.writeMany [dst] [value] = some sourceRegs)
     (resume : FrameSite core (s.advance.withRegs sourceRegs).frame
       (ready.advance.withRegs (ready.frame.regs.write slot value)).frame) :
@@ -2198,7 +2198,7 @@ theorem matched_bif_import_raise {runtime : Runtime World} {core : ssa.SsaProgra
     (targetBuiltin : program.tables.exports m f values.length = .builtin)
     (notApply : runtime.isApply m f values.length = false)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
-    (invoked : runtime.bifStep s.process.world s.currentModule m f values =
+    (invoked : runtime.bifCall s.process s.currentModule m f values =
       (.raised exception, world, bifTrace))
     (step : LiftGuard.sourceStep runtime source s = .next trace s') :
     ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
@@ -2264,7 +2264,7 @@ theorem matched_bif_import_caught {runtime : Runtime World} {core : ssa.SsaProgr
     (notApply : runtime.isApply m f values.length = false)
     (sourceHandler : s.frame.handlers = handler :: outer) (targetClear : t.frame.handlers = [])
     (kind : handler.kind = edge.kind)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f values = (outcome, world, bifTrace))
+    (invoked : runtime.bifCall s.process s.currentModule m f values = (outcome, world, bifTrace))
     (resume : ∀ value, outcome = .returned value → ∃ sourceRegs,
       s.frame.regs.writeMany [dst] [value] = some sourceRegs ∧
       FrameSite core (s.advance.withRegs sourceRegs).frame
@@ -2954,13 +2954,12 @@ theorem matched_unwrapped_builtin {runtime : Runtime World} {core : ssa.SsaProgr
     (ssaLookup : LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
       (.unwrapped cost evs (.builtin m f xs)))
     (agreement : StatesAgree core program s t) (sameModule : s.currentModule = t.currentModule)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f xs = (.returned value, world, bifTrace))
+    (invoked : runtime.bifCall s.process s.currentModule m f xs = (.returned value, world, bifTrace))
     (resume : FrameSite core (s.advance.withRegs (s.frame.regs.write 0 value)).frame
       (t.advance.withRegs (t.frame.regs.write dst value)).frame) :
     ∃ trace s' raw t', LiftGuard.sourceStep runtime source s = .next trace s' ∧
       ObservedSteps core runtime source program s t trace raw s' t' ∧
       EmissionSpan (LiftSsaExt.step runtime program) t raw t' ∧ StatesAgree core program s' t' := by
-  have worldEq : t.process.world = s.process.world := (congrArg Process.world agreement.process).symm
   let sc := (s.charge runtime 1).2.charge runtime cost
   let tc := (t.charge runtime 1).2.charge runtime cost
   have sourceCall : runtime.callBif sc.2.process sc.2.currentModule m f xs =
@@ -2968,8 +2967,8 @@ theorem matched_unwrapped_builtin {runtime : Runtime World} {core : ssa.SsaProgr
   have targetCall : runtime.callBif tc.2.process tc.2.currentModule m f xs =
       (.returned value, { tc.2.process with world }, bifTrace) :=
     Runtime.callBif_of_bifStep (by
-      change runtime.bifStep t.process.world t.currentModule m f xs = _
-      rw [worldEq, ← sameModule]; exact invoked)
+      change runtime.bifCall t.process t.currentModule m f xs = _
+      rw [← Runtime.bifCall_reds agreement.process, ← sameModule]; exact invoked)
   let sourceNext : State World :=
     { s.advance.withRegs (s.frame.regs.write 0 value) with process := { sc.2.process with world } }
   let targetNext : State World :=
@@ -3970,7 +3969,7 @@ inductive ApplyCallee (runtime : Runtime World) (core : ssa.SsaProgram)
       program.tables.exports m f values.length = .builtin →
       runtime.isApply m f values.length = false →
       s.currentModule = ready.currentModule →
-      runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace) →
+      runtime.bifCall s.process s.currentModule m f values = (.returned value, world, bifTrace) →
       ApplyCallee runtime core source program s ready m f values
   | unwrapEnters {entry targetEntry : Point} {passed : List FullVal} {cost : Nat} {evs : Trace} :
       LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values
@@ -3987,7 +3986,7 @@ inductive ApplyCallee (runtime : Runtime World) (core : ssa.SsaProgram)
       LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values
         (.apply (.atom m) (.atom f)) (.unwrapped cost evs (.builtin m' f' xs)) →
       s.currentModule = ready.currentModule →
-      runtime.bifStep s.process.world s.currentModule m' f' xs = (.returned value, world, bifTrace) →
+      runtime.bifCall s.process s.currentModule m' f' xs = (.returned value, world, bifTrace) →
       ApplyCallee runtime core source program s ready m f values
 
 /-- The continuation of an `apply` call: a tail call, or a kept call whose saved frames agree. -/
@@ -4171,7 +4170,7 @@ theorem ext_apply_builtin_keep {runtime : Runtime World} {core : ssa.SsaProgram}
         (builtinOutcome unwrap cost evs m' f' xs).exec runtime st mode)
     (agrees : ReadyAgree core program s ready)
     (sameModule : s.currentModule = ready.currentModule)
-    (invoked : runtime.bifStep s.process.world s.currentModule m' f' xs = (.returned value, world, bifTrace))
+    (invoked : runtime.bifCall s.process s.currentModule m' f' xs = (.returned value, world, bifTrace))
     (saved : SavedFramesAgree core program ⟨s.advance.frame, 0, none, none⟩
       ⟨ready.advance.frame, dst, none, none⟩)
     (step : LiftGuard.sourceStep runtime source s = .next trace s') :
@@ -4180,12 +4179,15 @@ theorem ext_apply_builtin_keep {runtime : Runtime World} {core : ssa.SsaProgram}
   let sc := if unwrap then (s.charge runtime 1).2.charge runtime cost else ([], (s.charge runtime 1).2)
   let tc := if unwrap then (ready.charge runtime 1).2.charge runtime cost else ([], (ready.charge runtime 1).2)
   let extra : Trace := if unwrap then evs else []
-  have srcCall : ∀ st : State World, st.process.world = s.process.world → st.currentModule = s.currentModule →
+  have srcCall : ∀ st : State World, { st.process with reds := 0 } = { s.process with reds := 0 } →
+      st.currentModule = s.currentModule →
       runtime.callBif st.process st.currentModule m' f' xs = (.returned value, { st.process with world }, bifTrace) :=
-    fun st hw hm => Runtime.callBif_of_bifStep (by rw [hw, hm]; exact invoked)
-  have tgtCall : ∀ st : State World, st.process.world = ready.process.world → st.currentModule = ready.currentModule →
+    fun st hw hm => Runtime.callBif_of_bifStep (by rw [Runtime.bifCall_reds hw, hm]; exact invoked)
+  have tgtCall : ∀ st : State World, { st.process with reds := 0 } = { ready.process with reds := 0 } →
+      st.currentModule = ready.currentModule →
       runtime.callBif st.process st.currentModule m' f' xs = (.returned value, { st.process with world }, bifTrace) :=
-    fun st hw hm => Runtime.callBif_of_bifStep (by rw [hw, hm, agrees.world, ← sameModule]; exact invoked)
+    fun st hw hm => Runtime.callBif_of_bifStep (by
+      rw [Runtime.bifCall_reds hw, hm, ← Runtime.bifCall_reds agrees.process, ← sameModule]; exact invoked)
   let sourceNext : State World :=
     { s.advance.withRegs (s.frame.regs.write 0 value) with process := { sc.2.process with world } }
   let targetNext : State World :=
@@ -4254,19 +4256,22 @@ theorem ext_apply_builtin_tail {runtime : Runtime World} {core : ssa.SsaProgram}
     (loud : LiftSsaExt.builtinReturns runtime program.tables.exports (ready.charge runtime 1).2 m f values = true)
     (agrees : ReadyAgree core program s ready)
     (sameModule : s.currentModule = ready.currentModule)
-    (invoked : runtime.bifStep s.process.world s.currentModule m' f' xs = (.returned value, world, bifTrace))
+    (invoked : runtime.bifCall s.process s.currentModule m' f' xs = (.returned value, world, bifTrace))
     (step : LiftGuard.sourceStep runtime source s = .next trace s') :
     ∃ raw final, ObservedSteps core runtime source program s ready trace raw s' final ∧
       EmissionSpan (LiftSsaExt.step runtime program) ready raw final ∧ StatesAgree core program s' final := by
   let sc := if unwrap then (s.charge runtime 1).2.charge runtime cost else ([], (s.charge runtime 1).2)
   let tc := if unwrap then (ready.charge runtime 1).2.charge runtime cost else ([], (ready.charge runtime 1).2)
   let extra : Trace := if unwrap then evs else []
-  have srcCall : ∀ st : State World, st.process.world = s.process.world → st.currentModule = s.currentModule →
+  have srcCall : ∀ st : State World, { st.process with reds := 0 } = { s.process with reds := 0 } →
+      st.currentModule = s.currentModule →
       runtime.callBif st.process st.currentModule m' f' xs = (.returned value, { st.process with world }, bifTrace) :=
-    fun st hw hm => Runtime.callBif_of_bifStep (by rw [hw, hm]; exact invoked)
-  have tgtCall : ∀ st : State World, st.process.world = ready.process.world → st.currentModule = ready.currentModule →
+    fun st hw hm => Runtime.callBif_of_bifStep (by rw [Runtime.bifCall_reds hw, hm]; exact invoked)
+  have tgtCall : ∀ st : State World, { st.process with reds := 0 } = { ready.process with reds := 0 } →
+      st.currentModule = ready.currentModule →
       runtime.callBif st.process st.currentModule m' f' xs = (.returned value, { st.process with world }, bifTrace) :=
-    fun st hw hm => Runtime.callBif_of_bifStep (by rw [hw, hm, agrees.world, ← sameModule]; exact invoked)
+    fun st hw hm => Runtime.callBif_of_bifStep (by
+      rw [Runtime.bifCall_reds hw, hm, ← Runtime.bifCall_reds agrees.process, ← sameModule]; exact invoked)
   let left := (s.charge runtime 1).1 ++ (sc.1 ++ (extra ++ bifTrace))
   let right := (ready.charge runtime 1).1 ++ ([.evApply m f values] ++ (tc.1 ++ (extra ++ bifTrace)))
   have beam : LiftGuard.sourceStep runtime source s =
@@ -4389,8 +4394,8 @@ theorem matched_ext_apply {runtime : Runtime World} {core : ssa.SsaProgram} [Bea
       have targetCall : runtime.callBif (ready.charge runtime 1).2.process (ready.charge runtime 1).2.currentModule
           m f values = (.returned value, { (ready.charge runtime 1).2.process with world }, bifTrace) :=
         Runtime.callBif_of_bifStep (by
-          change runtime.bifStep ready.process.world ready.currentModule m f values = _
-          rw [agrees.world, ← sameModule]; exact invoked)
+          change runtime.bifCall ready.process ready.currentModule m f values = _
+          rw [← Runtime.bifCall_reds agrees.process, ← sameModule]; exact invoked)
       have loud := (LiftSsaExt.builtinReturns_eq_true (exports := program.tables.exports)
         (next := (ready.charge runtime 1).2) notApply).mpr ⟨targetBuiltin, value, by rw [targetCall]⟩
       exact ext_apply_builtin_tail (unwrap := false) (cost := 0) (evs := []) sourceAt targetAt sourceArgs
@@ -4409,8 +4414,8 @@ theorem matched_ext_apply {runtime : Runtime World} {core : ssa.SsaProgram} [Bea
           ((ready.charge runtime 1).2.charge runtime cost).2.currentModule m' f' xs =
           (.returned value, { ((ready.charge runtime 1).2.charge runtime cost).2.process with world }, bifTrace) :=
         Runtime.callBif_of_bifStep (by
-          change runtime.bifStep ready.process.world ready.currentModule m' f' xs = _
-          rw [agrees.world, ← sameModule]; exact invoked)
+          change runtime.bifCall ready.process ready.currentModule m' f' xs = _
+          rw [← Runtime.bifCall_reds agrees.process, ← sameModule]; exact invoked)
       have loud : LiftSsaExt.builtinReturns runtime program.tables.exports (ready.charge runtime 1).2 m f values =
           true := by
         cases ssaLookup with
@@ -4535,7 +4540,7 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
         (.unwrapped cost evs (.builtin m f xs)) →
       s.currentModule = t.currentModule →
-      runtime.bifStep s.process.world s.currentModule m f xs = (.returned value, world, bifTrace) →
+      runtime.bifCall s.process s.currentModule m f xs = (.returned value, world, bifTrace) →
       FrameSite core (s.advance.withRegs (s.frame.regs.write 0 value)).frame
         (t.advance.withRegs (t.frame.regs.write dst value)).frame →
       LocalStepSite runtime source program s t site
@@ -4600,7 +4605,7 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       s.currentModule = t.currentModule →
       source.tables.exports m f args.length = .builtin →
       program.tables.exports m f args.length = .builtin →
-      runtime.bifStep s.process.world s.currentModule m f args = (.returned value, world, bifTrace) →
+      runtime.bifCall s.process s.currentModule m f args = (.returned value, world, bifTrace) →
       FrameSite core (s.advance.withRegs (s.frame.regs.write 0 value)).frame
         (t.advance.withRegs (t.frame.regs.write dst value)).frame →
       LocalStepSite runtime source program s t site
@@ -4762,7 +4767,7 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       operands.mapM (FullSsa.Operand.read ready.frame.regs) = some values →
       s.currentModule = ready.currentModule →
       program.tables.exports m f values.length = .builtin →
-      runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace) →
+      runtime.bifCall s.process s.currentModule m f values = (.returned value, world, bifTrace) →
       s.frame.regs.writeMany [dst] [value] = some sourceRegs →
       FrameSite core (s.advance.withRegs sourceRegs).frame
         (ready.advance.withRegs (ready.frame.regs.write slot value)).frame →
@@ -5367,7 +5372,7 @@ theorem matched_tail_builtin {runtime : Runtime World} {core : ssa.SsaProgram} [
     (ssaBuiltin : program.tables.exports m f values.length = .builtin)
     (notApply : runtime.isApply m f values.length = false)
     (sameModule : s.currentModule = t.currentModule)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace))
+    (invoked : runtime.bifCall s.process s.currentModule m f values = (.returned value, world, bifTrace))
     (agreement : StatesAgree core program s t)
     (step : LiftGuard.sourceStep runtime source s = .next trace s') :
     ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
@@ -5406,9 +5411,8 @@ theorem matched_tail_builtin {runtime : Runtime World} {core : ssa.SsaProgram} [
       rw [didReturn] at beam
       simp only [TracedStep.prepend, List.append_nil, ← List.append_assoc] at beam
       obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beam
-      have targetWorld : t.process.world = s.process.world := (congrArg Process.world agreement.process).symm
       have returned := LiftSsaExt.tail_builtin_return runtime program site fetched notApply ssaBuiltin
-        targetStack (by rwa [targetWorld, ← sameModule]) (by rw [targetDst]; rfl)
+        targetStack (by rwa [← Runtime.bifCall_reds agreement.process, ← sameModule]) (by rw [targetDst]; rfl)
       dsimp only at returned
       rw [LiftSsaExt.Program.returnCaller_write] at returned
       simp only [List.append_assoc] at beam returned ⊢
@@ -5428,7 +5432,7 @@ theorem matched_indirect_tail_builtin {runtime : Runtime World} {core : ssa.SsaP
     (ssaBuiltin : program.tables.exports m f values.length = .builtin)
     (notApply : runtime.isApply m f values.length = false)
     (sameModule : s.currentModule = t.currentModule)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace))
+    (invoked : runtime.bifCall s.process s.currentModule m f values = (.returned value, world, bifTrace))
     (agreement : StatesAgree core program s t)
     (step : LiftGuard.sourceStep runtime source s = .next trace s') :
     ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
@@ -5452,13 +5456,12 @@ theorem matched_unwrapped_tail_builtin {runtime : Runtime World} {core : ssa.Ssa
     (ssaLookup : LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
       (.unwrapped cost evs (.builtin m f xs)))
     (sameModule : s.currentModule = t.currentModule)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f xs = (.returned value, world, bifTrace))
+    (invoked : runtime.bifCall s.process s.currentModule m f xs = (.returned value, world, bifTrace))
     (agreement : StatesAgree core program s t)
     (step : LiftGuard.sourceStep runtime source s = .next trace s') :
     ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
       EmissionSpan (LiftSsaExt.step runtime program) t raw t' ∧
       StatesAgree core program s' t' := by
-  have worldEq : t.process.world = s.process.world := (congrArg Process.world agreement.process).symm
   let sc := (s.charge runtime 1).2.charge runtime cost
   let tc := (t.charge runtime 1).2.charge runtime cost
   have sourceCall : runtime.callBif sc.2.process sc.2.currentModule m f xs =
@@ -5466,8 +5469,8 @@ theorem matched_unwrapped_tail_builtin {runtime : Runtime World} {core : ssa.Ssa
   have targetCall : runtime.callBif tc.2.process tc.2.currentModule m f xs =
       (.returned value, { tc.2.process with world }, bifTrace) :=
     Runtime.callBif_of_bifStep (by
-      change runtime.bifStep t.process.world t.currentModule m f xs = _
-      rw [worldEq, ← sameModule]; exact invoked)
+      change runtime.bifCall t.process t.currentModule m f xs = _
+      rw [← Runtime.bifCall_reds agreement.process, ← sameModule]; exact invoked)
   let left := (s.charge runtime 1).1 ++ (callee.events values ++ (sc.1 ++ (evs ++ bifTrace)))
   let right := (t.charge runtime 1).1 ++ (callee.events values ++ (tc.1 ++ (evs ++ bifTrace)))
   have beam : LiftGuard.sourceStep runtime source s =
@@ -5584,7 +5587,7 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       source.tables.exports m f values.length = .builtin →
       program.tables.exports m f values.length = .builtin →
       s.frame.handlers = handler :: outer → t.frame.handlers = [] → handler.kind = edge.kind →
-      runtime.bifStep s.process.world s.currentModule m f values = (outcome, world, bifTrace) →
+      runtime.bifCall s.process s.currentModule m f values = (outcome, world, bifTrace) →
       (∀ value, outcome = .returned value →
         FrameSite core (s.advance.withRegs (s.frame.regs.write 0 value)).frame
           (t.advance.withRegs (t.frame.regs.write dst value)).frame) →
@@ -5596,7 +5599,7 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       program.fetch t.frame.point = some (.reference (.control call)) →
       source.tables.exports m f values.length = .builtin → program.tables.exports m f values.length = .builtin →
       s.currentModule = t.currentModule →
-      runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace) →
+      runtime.bifCall s.process s.currentModule m f values = (.returned value, world, bifTrace) →
       runtime.isApply m f values.length = false →
       ContinuingSite runtime source program core s t
   /-- `indirectTailBuiltin` for a tail call both sides unwrap as `erlang:apply/2,3` into a returning
@@ -5610,7 +5613,7 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
         (.unwrapped cost evs (.builtin m f xs)) →
       s.currentModule = t.currentModule →
-      runtime.bifStep s.process.world s.currentModule m f xs = (.returned value, world, bifTrace) →
+      runtime.bifCall s.process s.currentModule m f xs = (.returned value, world, bifTrace) →
       ContinuingSite runtime source program core s t
   | indirectCaughtFault {values : List FullVal} {callee : LiftIndirect.Callee} {call : FullSsa.Term}
       {exc : Exception} {dst : Nat} {edge : LiftSsaExt.ExceptionTarget} {handler : Handler}
@@ -5642,7 +5645,7 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       source.tables.exports m f args.length = .builtin →
       program.tables.exports m f args.length = .builtin →
       s.frame.handlers = [] → t.frame.handlers = [] →
-      runtime.bifStep s.process.world s.currentModule m f args = (.raised exception, world, bifTrace) →
+      runtime.bifCall s.process s.currentModule m f args = (.raised exception, world, bifTrace) →
       ContinuingSite runtime source program core s t
   | raiseSite {exception : Exception} :
       LiftBranchTrace.RaiseSource runtime source s exception →
@@ -5719,7 +5722,7 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       operands.mapM (FullSsa.Operand.read t.frame.regs) = some values →
       source.tables.exports m f values.length = .builtin → program.tables.exports m f values.length = .builtin →
       s.currentModule = t.currentModule →
-      runtime.bifStep s.process.world s.currentModule m f values = (.returned value, world, bifTrace) →
+      runtime.bifCall s.process s.currentModule m f values = (.returned value, world, bifTrace) →
       runtime.isApply m f values.length = false →
       ContinuingSite runtime source program core s t
   /-- **An edge-free BIF call, raising, with no handler in either frame** (`matched_bif_import_raise`). -/
@@ -5734,7 +5737,7 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       s.currentModule = ready.currentModule →
       program.tables.exports m f values.length = .builtin →
       s.frame.handlers = [] → t.frame.handlers = [] →
-      runtime.bifStep s.process.world s.currentModule m f values = (.raised exception, world, bifTrace) →
+      runtime.bifCall s.process s.currentModule m f values = (.raised exception, world, bifTrace) →
       runtime.isApply m f values.length = false →
       ContinuingSite runtime source program core s t
   /-- **A BIF call inside a `try`/`catch`**, either outcome (`matched_bif_import_caught`), or a primitive `sop`
@@ -5752,7 +5755,7 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       s.currentModule = ready.currentModule →
       program.tables.exports m f values.length = .builtin →
       s.frame.handlers = handler :: outer → t.frame.handlers = [] → handler.kind = edge.kind →
-      runtime.bifStep s.process.world s.currentModule m f values = (outcome, world, bifTrace) →
+      runtime.bifCall s.process s.currentModule m f values = (outcome, world, bifTrace) →
       (∀ value, outcome = .returned value → ∃ sourceRegs,
         s.frame.regs.writeMany [dst] [value] = some sourceRegs ∧
         FrameSite core (s.advance.withRegs sourceRegs).frame
@@ -5874,7 +5877,7 @@ theorem ContinuingSite.indirectTailBuiltinRaise {runtime : Runtime World} {core 
     (notApply : runtime.isApply m f values.length = false)
     (sameModule : s.currentModule = t.currentModule)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
-    (invoked : runtime.bifStep s.process.world s.currentModule m f values = (.raised exc, world, bifTrace))
+    (invoked : runtime.bifCall s.process s.currentModule m f values = (.raised exc, world, bifTrace))
     (agreement : StatesAgree core program s t) :
     ContinuingSite runtime source program core s t := by
   let beamProcess := { (s.charge runtime 1).2.process with world }
@@ -5916,7 +5919,7 @@ theorem unwrapped_builtin_raise_steps {runtime : Runtime World} {core : ssa.SsaP
     (ssaLookup : LiftIndirect.Resolution runtime program.tables.exports program.tables.funs values callee
       (.unwrapped cost evs (.builtin m f xs)))
     (sameModule : s.currentModule = t.currentModule)
-    (invoked : runtime.bifStep s.process.world s.currentModule m f xs = (.raised exc, world, bifTrace))
+    (invoked : runtime.bifCall s.process s.currentModule m f xs = (.raised exc, world, bifTrace))
     (agreement : StatesAgree core program s t) :
     let sc := (s.charge runtime 1).2.charge runtime cost
     let tc := (t.charge runtime 1).2.charge runtime cost
@@ -5930,14 +5933,13 @@ theorem unwrapped_builtin_raise_steps {runtime : Runtime World} {core : ssa.SsaP
     { ({ sc.2.process with world } : Process World) with reds := 0 } =
       { ({ tc.2.process with world } : Process World) with reds := 0 } := by
   intro sc tc left right
-  have worldEq : t.process.world = s.process.world := (congrArg Process.world agreement.process).symm
   have sourceCall : runtime.callBif sc.2.process sc.2.currentModule m f xs =
       (.raised exc, { sc.2.process with world }, bifTrace) := Runtime.callBif_of_bifStep invoked
   have targetCall : runtime.callBif tc.2.process tc.2.currentModule m f xs =
       (.raised exc, { tc.2.process with world }, bifTrace) :=
     Runtime.callBif_of_bifStep (by
-      change runtime.bifStep t.process.world t.currentModule m f xs = _
-      rw [worldEq, ← sameModule]; exact invoked)
+      change runtime.bifCall t.process t.currentModule m f xs = _
+      rw [← Runtime.bifCall_reds agreement.process, ← sameModule]; exact invoked)
   -- A raising builtin does not return synchronously: the tail call is left as it ran.
   have quiet : program.tailBuiltinReturns runtime t call = false := by
     revert pair
@@ -5989,7 +5991,7 @@ theorem ContinuingSite.indirectUnwrapBuiltinRaise {runtime : Runtime World} {cor
       (.unwrapped cost evs (.builtin m f xs)))
     (sameModule : s.currentModule = t.currentModule)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
-    (invoked : runtime.bifStep s.process.world s.currentModule m f xs = (.raised exc, world, bifTrace))
+    (invoked : runtime.bifCall s.process s.currentModule m f xs = (.raised exc, world, bifTrace))
     (agreement : StatesAgree core program s t) :
     ContinuingSite runtime source program core s t := by
   obtain ⟨beam, ssa, same, process⟩ :=
