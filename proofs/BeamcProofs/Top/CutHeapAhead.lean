@@ -35,9 +35,10 @@ open BeamcProofs.Top.CutCtxOf (certCut)
 
 variable {World : Type}
 
-/-- **The whole program `P` is the instance `i`'s**, and what every run it follows from a boot state owes. -/
+/-- **The whole program `P` is the instance `i`'s**, and what every run it follows from a boot state owes, at the
+processes `Pr` (the premises on the runtime at the booted process's pid). -/
 structure FollowedProg (i : MachEvInst) (runtime : Runtime World) (lowered : FullSsa.Program) (cert : MachRel.Cert)
-    (P : WProg World) (row : MachEv.AbiRow) (sigs : Sigs) : Prop where
+    (Pr : Process World → Prop) (P : WProg World) (row : MachEv.AbiRow) (sigs : Sigs) : Prop where
   arch : P.arch = i.arch
   prog : P.prog = i.prog
   tbl : P.tbl = i.tbl World
@@ -50,15 +51,15 @@ structure FollowedProg (i : MachEvInst) (runtime : Runtime World) (lowered : Ful
   funcs : ∀ g fc, cert.funcs g = some fc → g < P.nfun
   /-- Every function returns one term. -/
   ret : ∀ g, g < P.nfun → (P.X g).f.ret_types.val = [.Term]
-  owes : ∀ s0 σ0, Boot P i.abi cert s0 σ0 → RunsOwe P i.abi row σ0 s0
+  owes : ∀ s0 σ0, Boot P i.abi cert s0 σ0 → Pr σ0.process → RunsOwe P i.abi row σ0 s0
 
 /-- **`X86HeapAhead` at a boot split point** of an instance the followed program is about. `wired` is what
 `machBoot_wiring_cut` gives of the call. -/
 theorem x86HeapAhead_of_followed {i : MachEvInst} {runtime : Runtime World} {lowered : FullSsa.Program}
-    {cert : MachRel.Cert} {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs}
-    (F : FollowedProg i runtime lowered cert P row sigs) (x86 : i.arch = MachEv.Arch.x86)
+    {cert : MachRel.Cert} {Pr : Process World → Prop} {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs}
+    (F : FollowedProg i runtime lowered cert Pr P row sigs) (x86 : i.arch = MachEv.Arch.x86)
     {st : Stages} {call : Opt.FullPassSound.ExportedCall} {process : Process World} {s0 : MachEv.State World}
-    {point : Point} (mb : MachBoot i st call process s0)
+    {point : Point} (pr : Pr process) (mb : MachBoot i st call process s0)
     (wired : ∃ f fc, Init i.arch i.abi i.prog f s0 ∧ cert.funcs s0.func = some fc ∧
       BootOk i.arch i.abi i.prog runtime s0 fc process call.args ∧ point = ⟨fc.modAtom, fc.base⟩)
     (safe : SafeFrom (FullSsa.step runtime lowered) (State.initial point process call.args)) :
@@ -70,14 +71,14 @@ theorem x86HeapAhead_of_followed {i : MachEvInst} {runtime : Runtime World} {low
     CutFollowBoot.boot_of_machBoot F.arch F.prog mb (by rw [F.runtime]; exact wired)
       (by rw [F.runtime, F.code]; exact safe) ret
   have h := BeamcProofs.RouteB.Checker.HeapAheadRun.x86HeapAhead_run (BeamcProofs.SsaSym.W.Reads.ofState s0.m)
-    F.stat F.ulens F.ulensNe F.bootX F.funcs b (F.owes _ _ b) (F.arch.trans x86)
+    F.stat F.ulens F.ulensNe F.bootX F.funcs b (F.owes _ _ b pr) (F.arch.trans x86)
   rw [F.prog, F.tbl, F.runtime] at h
   exact h
 
 /-- **CUT-HEAP-BUMP** (`HeapAheadX86`) of a CUT build, from the followed program at every finished encoding. The
 program has a function (`CutProg.exists_data`'s `pos`): the boot entered one. -/
 theorem heapAheadX86_of_followed {obj : Image} {model : NativeModel (X86StOf obj.text obj.relocs) World}
-    {st : Stages} {bootRet : BitVec 64} {literals : ConstArea}
+    {st : Stages} {bootRet : BitVec 64} {literals : ConstArea} {Pr : Process World → Prop}
     (followed : ∀ (final out : BeamcCore.Verify.encode.CompiledProgram)
       (w : BeamcCore.Verify.encode.EncodeWitness) sites steps rets,
       EncodedRunX86 World obj st bootRet literals model.link.dataAddr final out w sites steps rets →
@@ -85,7 +86,8 @@ theorem heapAheadX86_of_followed {obj : Image} {model : NativeModel (X86StOf obj
         programExt (lowOf st) (linkExternal model.link) (some st.funIndex) = some lowered →
         0 < st.mach.functions.val.length →
         ∃ P row sigs, FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals
-          (directBifKey obj) model.link.dataAddr) model.runtime lowered (certCut st.low (lowOf st)) P row sigs)
+          (directBifKey obj) model.link.dataAddr) model.runtime lowered (certCut st.low (lowOf st)) Pr P
+          row sigs)
     (ids : Opt.FullPassSound.Gvn.FunctionIds (lowOf st))
     (sameLen : st.mach.functions.val.length = st.low.functions.val.length)
     (selId : ∀ (g : Nat) (mf : mach.PhysMachFunction) (lf : lower_rt.LowFunction),
@@ -99,12 +101,12 @@ theorem heapAheadX86_of_followed {obj : Image} {model : NativeModel (X86StOf obj
       lf.ssa.blocks.val ≠ [])
     (terms : ∀ (g : Nat) (fc : FuncCert), (certCut st.low (lowOf st)).funcs g = some fc →
       Narrow.EntryParamsTerm fc) :
-    HeapAheadX86 obj model st bootRet literals := by
-  intro final out w sites steps rets enc call process s0 lowered point built entered safe mb
+    HeapAheadX86 obj model st bootRet literals Pr := by
+  intro final out w sites steps rets enc call process s0 lowered point pr built entered safe mb
   obtain ⟨g, hg, -⟩ := mb.init
   obtain ⟨P, row, sigs, F⟩ := followed final out w sites steps rets enc lowered built
     (Nat.zero_lt_of_lt (machFuncOfExport_lt hg))
-  exact x86HeapAhead_of_followed F rfl mb
+  exact x86HeapAhead_of_followed F rfl pr mb
     (CutMachBoot.machBoot_wiring_cut built ids sameLen selId lowExports machExports exportArity ne terms
       call process s0 mb point entered) safe
 
