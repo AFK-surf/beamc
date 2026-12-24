@@ -396,7 +396,7 @@ theorem rises_of_writeOk {Zn : Zones} {R : Reads} {ar : Arena} {st : MState} {E 
   have ev : ρ v.val = ρ st2.heap0.val + kv.bv := base_off_sound (ρ := fun u => ρ u.val) val hvb
   have bl : ∀ a w, Zn.alloc a w → a + w < 2 ^ 64 := fun a w hz => lt_of_le_of_lt (below a w hz) hL
   refine ⟨by rw [e0]; exact h0, by rw [er]; exact hr, ?_, hb⟩
-  rw [hc.hm.regs _ _ hold, ec, ev, room_toNat h2.region bl k0 (by omega), room_toNat h2.region bl (by omega) k2]
+  rw [hc.hm.regs _ _ hold, ec, ev, room_toNat h2.region bl k0 (by omega), room_toNat h2.region bl (by omega) k2.1]
   omega
 
 open BeamcProofs.CertCheck.Walk (CohAtP Facts SegWF)
@@ -426,7 +426,7 @@ theorem writes_above {P : WEnv → Prop} {Zn : Zones} {hv : BeamcProofs.Sim.Heap
   obtain ⟨wf, fu, no, sm, -⟩ := fa
   obtain ⟨m1, m2, m3, m4⟩ := swf
   have eff0 := eff E ρ φ hc hp
-  have hH' := applyWrites_heapRegFrom R ba no h hH
+  have hH' := applyWrites_heapRegFrom R ba no wf h hH
   obtain ⟨E', ρ', φ', ⟨hc', -, -, -, -, -, keeps, -⟩, st1, vals, addrs, h0, coh1⟩ :=
     SegStep.segStep_full R R' hc ba bm rb h eff0 m1 (fun h => ⟨ci, by rw [ecm]; exact cmp h⟩) m2 m3 m4 wf fu opq no
       sm nnv
@@ -528,7 +528,7 @@ theorem heapView_le_of_writes {World : Type} {arch : Arch} {abi : Abi} {prog : P
     (up : (s.m.regs arch.heapReg).toNat ≤ (s'.m.regs arch.heapReg).toNat)
     (lim : (s'.m.regs arch.heapReg).toNat ≤ (ctxWord abi s .heapLimit).toNat) (os : OffSeparated abi prog s) :
     (heapView arch prog s).Le (heapView arch prog s') := by
-  refine ⟨fun a x hx => ?_, fun a bs hb => ⟨bs, by simpa [heapView, proc] using hb, List.prefix_refl bs⟩⟩
+  refine ⟨fun a x hx => ?_, fun a bs hb => ⟨bs, by simpa [heapView, proc] using hb, List.prefix_refl bs⟩, rfl⟩
   unfold heapView at hx ⊢
   simp only at hx ⊢
   rw [proc]
