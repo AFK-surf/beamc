@@ -61,7 +61,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 12;
+pub const ADMITTED_COUNT: usize = 16;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -108,6 +108,18 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     // Reads the system clock, converted to the unit asked for (`b_system_time`).
     Admitted { module: "os", function: "system_time", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Builds the map without the key, `{badmap, M}` on a non-map (`b_maps_remove`).
+    Admitted { module: "maps", function: "remove", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Writes an ETS table (`ets_insert`).
+    Admitted { module: "ets", function: "insert", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Reads an ETS table, a boolean (`ets_member`).
+    Admitted { module: "ets", function: "member", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Writes the persistent-term table (`pt_put`, `ets::pterm::put_term`).
+    Admitted { module: "persistent_term", function: "put", arity: 2, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
 ];
 
