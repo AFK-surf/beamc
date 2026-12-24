@@ -251,7 +251,7 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
         rw [hs']
         exact h)
       (by rw [hview]; exact viewLe_refl _)
-      (by refine entryCsr_congr (fun _ _ => rfl) fc ?_ (fun _ _ => .of_mem rfl) hcs; exact viewLe_refl _)
+      (by refine entryCsr_congr (t := σt) (fun _ _ => rfl) fc ?_ (fun _ _ => .of_mem rfl) hcs; exact viewLe_refl _)
   refine ⟨_, _, ?_, RetArm.srcPlus_snoc run hlow, fin _ _ (_ :: ks) _
     ⟨entered_contract (rs := c.pB.ri.args.val) (pin := pin) (σt := σt) ec ea wf x4 (by rw [x1]; exact hrs) hoff hlen hle
       (by rw [x1, x2]; exact hview) (fun r hr => hregs r (ah r (x1 ▸ hr))) (hctx.trans (by rw [hproc])) hxw
