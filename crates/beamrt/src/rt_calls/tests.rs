@@ -1930,7 +1930,14 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "get_module_info", |_| vec![a_module(), crate::atom!("nothing")]),
     ("erlang", "display", |p| vec![heap::make_tuple(p, &[Eterm::OK, Eterm::small(7)])]),
     ("erlang", "halt", |_| vec![Eterm::OK, Eterm::NIL]),
+    // Refused for its options, the first of which is a good one.
+    ("erlang", "halt", |p| {
+        let flush = heap::make_tuple(p, &[crate::atom!("flush"), Eterm::TRUE]);
+        vec![Eterm::small(0), heap::make_list(p, &[flush, Eterm::OK])]
+    }),
     ("erlang", "load_nif", |_| vec![Eterm::OK, Eterm::NIL]),
+    // From no module.
+    ("erlang", "load_nif", |p| vec![heap::make_charlist(p, "x"), Eterm::NIL]),
     // What `load_nif/2` does in a module that has one of the libraries beamrt carries.
     ("a library", "prim_tty", |_| vec![]),
     ("a library", "erl_tracer", |_| vec![]),
@@ -1943,17 +1950,25 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "exit", |_| vec![Eterm::small(6)]),
     ("erlang", "monotonic_time", |_| vec![crate::atom!("second")]),
     ("erlang", "monotonic_time", |_| vec![Eterm::OK]),
+    ("erlang", "monotonic_time", |_| vec![Eterm::small(0)]),
     ("ets", "whereis", |_| vec![crate::atom!("commute_table")]),
     ("ets", "whereis", |_| vec![Eterm::OK]),
     ("ets", "whereis", |_| vec![Eterm::small(1)]),
     ("ets", "safe_fixtable", |_| vec![crate::atom!("commute_table"), Eterm::TRUE]),
     ("ets", "safe_fixtable", |_| vec![Eterm::OK, Eterm::OK]),
+    ("ets", "safe_fixtable", |_| vec![crate::atom!("commute_table"), Eterm::OK]),
+    // (Returns: whose the table is it does not ask, `OTP29_CONFORMANCE.md`.)
+    ("ets", "safe_fixtable", |p| vec![anothers(p), Eterm::TRUE]),
     ("erlang", "alias", |_| vec![Eterm::NIL]),
     ("erlang", "alias", |p| vec![heap::make_list(p, &[crate::atom!("reply")])]),
     ("erlang", "alias", |p| vec![heap::make_list(p, &[crate::atom!("priority")])]),
     ("erlang", "alias", |_| vec![Eterm::OK]),
+    // A good option before one that is not, and before a tail that is no list.
+    ("erlang", "alias", |p| vec![heap::make_list(p, &[crate::atom!("priority"), Eterm::OK])]),
+    ("erlang", "alias", |p| vec![heap::make_cons(p, crate::atom!("priority"), Eterm::OK)]),
     ("os", "system_time", |_| vec![crate::atom!("second")]),
     ("os", "system_time", |_| vec![Eterm::OK]),
+    ("os", "system_time", |_| vec![Eterm::small(0)]),
     ("maps", "remove", |p| {
         let m = crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1)), (Eterm::TRUE, Eterm::small(2))]);
         vec![Eterm::OK, m]
@@ -1970,8 +1985,29 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
         let rows = [1, 2].map(|i| heap::make_tuple(p, &[Eterm::small(i), Eterm::OK]));
         vec![crate::atom!("commute_table"), heap::make_list(p, &rows)]
     }),
+    // A row, then what is none.
+    ("ets", "insert", |p| {
+        let row = heap::make_tuple(p, &[Eterm::small(1), Eterm::OK]);
+        vec![crate::atom!("commute_table"), heap::make_list(p, &[row, Eterm::OK])]
+    }),
+    ("ets", "insert", |p| {
+        let row = heap::make_tuple(p, &[Eterm::small(1), Eterm::OK]);
+        vec![crate::atom!("commute_table"), heap::make_cons(p, row, Eterm::OK)]
+    }),
+    // Their key is the second element: a row, then a tuple too short to have it.
+    ("ets", "insert", |p| {
+        let name = crate::atom!("commute_second");
+        let opts = crate::ets::TableOpts { named_table: true, keypos: 2, ..Default::default() };
+        crate::ets::new_table(name.0, opts, p.pid().0).unwrap();
+        let row = heap::make_tuple(p, &[Eterm::OK, Eterm::small(1)]);
+        let short = heap::make_tuple(p, &[Eterm::OK]);
+        vec![name, heap::make_list(p, &[row, short])]
+    }),
+    ("ets", "insert", |p| vec![Eterm::TRUE, heap::make_tuple(p, &[Eterm::OK])]),
+    ("ets", "insert", |p| vec![anothers(p), heap::make_tuple(p, &[Eterm::OK])]),
     ("ets", "member", |_| vec![crate::atom!("commute_table"), Eterm::OK]),
     ("ets", "member", |_| vec![Eterm::OK, Eterm::OK]),
+    ("ets", "member", |p| vec![anothers(p), Eterm::OK]),
     ("ets", "member", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK]),
     // A set, a table with several rows of a key, an ordered one; a key that is not there, no table.
     ("ets", "lookup", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK]),
@@ -1979,11 +2015,22 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("ets", "lookup", |p| vec![rows(p, crate::ets::TableType::OrderedSet), Eterm::OK]),
     ("ets", "lookup", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::TRUE]),
     ("ets", "lookup", |_| vec![Eterm::OK, Eterm::OK]),
+    ("ets", "lookup", |p| vec![anothers(p), Eterm::OK]),
     ("ets", "lookup_element", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK, Eterm::small(2)]),
     ("ets", "lookup_element", |p| vec![rows(p, crate::ets::TableType::Bag), Eterm::OK, Eterm::small(2)]),
     ("ets", "lookup_element", |p| vec![rows(p, crate::ets::TableType::OrderedSet), Eterm::OK, Eterm::small(2)]),
     ("ets", "lookup_element", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK, Eterm::small(9)]),
     ("ets", "lookup_element", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::TRUE, Eterm::small(2)]),
+    ("ets", "lookup_element", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK, Eterm::OK]),
+    ("ets", "lookup_element", |_| vec![Eterm::OK, Eterm::OK, Eterm::small(2)]),
+    ("ets", "lookup_element", |p| vec![anothers(p), Eterm::OK, Eterm::small(2)]),
+    // The first row of the key has such an element, the second has not.
+    ("ets", "lookup_element", |p| {
+        let table = rows(p, crate::ets::TableType::Bag);
+        let longer = heap::make_tuple(p, &[Eterm::OK, Eterm::small(3), Eterm::small(4)]);
+        crate::ets::whereis(table.0).unwrap().insert(p.pid().0, &[longer.0]).unwrap();
+        vec![table, Eterm::OK, Eterm::small(3)]
+    }),
     // A value that lies in the term itself, one that is borrowed, one more once something is borrowed; none.
     ("persistent_term", "get", |_| vec![Eterm::OK]),
     ("persistent_term", "get", |p| vec![stored(p, 1)]),
@@ -2028,6 +2075,9 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("control: own queue", "send", |p| vec![p.pid(), Eterm::small(8)]),
 ];
 const ORDER: &str = "BEAMRT_COMMUTE";
+/// The builtins, admitted or next to be, that raise for no argument: each other admitted one has a case that does.
+const NEVER_RAISE: &[(&str, &str, &str)] =
+    &[("erlang", "display", "1"), ("persistent_term", "put", "2"), ("persistent_term", "get", "2")];
 
 /// A module the program has, with attributes and an MD5 sum.
 fn a_module() -> Eterm {
@@ -2044,6 +2094,18 @@ fn rows(p: &mut Process, ty: crate::ets::TableType) -> Eterm {
     let value = heap::make_tuple(p, &[Eterm::OK, Eterm::small(1)]);
     let rows = [Eterm::small(2), value].map(|v| heap::make_tuple(p, &[Eterm::OK, v]).0);
     crate::ets::whereis(name.0).unwrap().insert(p.pid().0, &rows).unwrap();
+    name
+}
+
+/// A private table of another process, with a row `{ok}`.
+fn anothers(_: &mut Process) -> Eterm {
+    let name = crate::atom!("commute_anothers");
+    let owner = Eterm::from_pid(990_009).0;
+    let opts = crate::ets::TableOpts { named_table: true, access: crate::ets::Access::Private, ..Default::default() };
+    crate::ets::new_table(name.0, opts, owner).unwrap();
+    let mut frag = crate::heap::HeapFrag::new();
+    let row = heap::make_tuple(&mut frag, &[Eterm::OK]);
+    crate::ets::whereis(name.0).unwrap().insert(owner, &[row.0]).unwrap();
     name
 }
 
@@ -2335,7 +2397,8 @@ fn commute_body(p: &mut Process) {
 
 /// `FETCH-LOCAL` and its other half: whether the signals that wait are taken before an admitted builtin or
 /// after it, the answer is the same, the messages come in the same order, all there is to tell is the same, what other
-/// processes were answered included; and the builtin puts nothing into its caller's queue. In both orders another thread
+/// processes were answered included; and the builtin puts nothing into its caller's queue. So it is where the
+/// builtin raises, too: every admitted one that can has such a case, and the exception is the same. In both orders another thread
 /// sends the process signals of every kind while the builtin runs: they stay in the queue and come after those that waited. A table that admits a builtin for certain arguments only has to
 /// be walked here as well: `process_flag(trap_exit, true)`, a control, is one that must not be in it.
 #[test]
@@ -2346,6 +2409,7 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
     }
     let admitted = beamc_core::mach_verify::linear::table::ADMITTED;
     let mut seen = std::collections::BTreeSet::new();
+    let mut raise = std::collections::BTreeSet::new();
     // How often a signal of each kind came during a call.
     let kinds = std::cell::RefCell::new([0; KINDS]);
     let run = |first: &str, trap: &str, case: usize| -> Vec<String> {
@@ -2382,12 +2446,18 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
                 // What the caller gets of a stored term is the term itself, not a copy.
                 assert!((*module, *name) != ("persistent_term", "get") || !item("answer").starts_with("{ok,") || item("borrows from persistent_term").starts_with("true"));
                 seen.insert((*module, *name, item("arity").to_owned()));
+                if let Some(exception) = item("answer").strip_prefix("raised ") {
+                    assert!(!exception.contains("undef"), "{module}:{name} was not called: {exception}");
+                    raise.insert((*module, *name, item("arity").to_owned()));
+                }
             }
         }
     }
     for row in admitted.iter() {
         let key = (row.module, row.function, row.arity.to_string());
         assert!(seen.contains(&key), "{key:?} has no case");
+        let never = NEVER_RAISE.contains(&(row.module, row.function, key.2.as_str()));
+        assert_eq!(raise.contains(&key), !never, "{key:?}: a case in which it raises, or none that could");
     }
     // On a busy machine the other thread may not get to send anything while so short a call runs: again, then.
     // So many times, not so long: a busy machine is slow as well.
