@@ -461,7 +461,7 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     have hQ : Answered (P.X g) Stack ks σb ev σ1 σ' :=
       Or.inl ⟨not_atTail hb hins pcs, ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents hev.symm)⟩,
         after σ' st1 hd1 called⟩
-    exact runs_core R0 S hg hI H run stop hQ
+    exact runs_core (Q := Answered (P.X g) Stack ks σb ev) R0 S hg hI H run stop hQ
       (fun R' st2 res held => .inl (callBack_callBif hb pcs hins ty held land1 lane)) tgt
   | tail flag code hb hbif pcs reads =>
     obtain ⟨pr, gone, called, ts⟩ :=
@@ -470,7 +470,8 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     have hQ : Answered (P.X g) Stack ks σb ev σ1 σ1 :=
       Or.inr ⟨⟨_, _, hb, pcs, _, _, _, hbif⟩, rfl, pr, tr, ts, congrArg eraseInternalEvents hev,
         after _ rfl id called⟩
-    exact runs_core R0 S hg hI H run stop hQ (fun R' st2 res held => .inl (callBack_tailBif hb pcs held gone)) tgt
+    exact runs_core (Q := Answered (P.X g) Stack ks σb ev) R0 S hg hI H run stop hQ
+      (fun R' st2 res held => .inl (callBack_tailBif hb pcs held gone)) tgt
 
 /-- **Both sides after a builtin that raised where the code checks the call itself** (U1; `RtOut.returned`): the source
 leaves its row by the exception edge, the machine goes on after the call with the non-value. -/
@@ -521,7 +522,8 @@ theorem runs_raised (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
       have hQ : Answered (P.X g) Stack ks σb ev σ1 σ' :=
         Or.inl ⟨not_atTail hb hins pcs, ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents hev.symm)⟩,
           after σ' st1 hd1 called⟩
-      exact runs_core R0 S hg hI H run stop hQ (fun R' st2 res held => .inr (callRaised_callBif rs nv held)) tgt
+      exact runs_core (Q := Answered (P.X g) Stack ks σb ev) R0 S hg hI H run stop hQ
+        (fun R' st2 res held => .inr (callRaised_callBif rs nv held)) tgt
 
 end Here
 
