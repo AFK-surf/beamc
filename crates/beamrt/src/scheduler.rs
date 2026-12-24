@@ -2600,6 +2600,7 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
             }
             // `receive` has taken the signals, the request for a sweep among them: with an empty queue nothing
             // would bring the process back to `prepare_slice`, and what it borrowed would stay for as long as it waits.
+            // (Inside a trap, a dirty call or a NIF nothing can be swept: the flag stays, for when it next runs.)
             if p.literal_sweep_requested && p.pending_exit.is_none() {
                 crate::gc::sweep_at_suspend(p);
             }
@@ -7761,6 +7762,10 @@ mod tests {
                 ("safe_fixtable", 2) => vec![crate::atom::atom("not_a_table"), Eterm::TRUE],
                 ("alias", 1) => vec![Eterm::NIL],
                 ("system_time", 1) => vec![crate::atom::atom("not_a_unit")],
+                ("remove", 2) => vec![Eterm::small(1), crate::atom::atom("not_a_map")],
+                ("insert", 2) => vec![crate::atom::atom("not_a_table"), Eterm::small(1)],
+                ("member", 2) => vec![crate::atom::atom("not_a_table"), Eterm::small(1)],
+                ("put", 2) => vec![crate::atom::atom("fetch_local_key"), Eterm::small(4)],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
             };
             let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)

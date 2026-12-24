@@ -1744,7 +1744,7 @@ fn e2e_user_io_ignores_exit_signals_other_than_kill() {
 /// before and after the call, mailbox 3 after the drain).
 #[test]
 fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
-    const COVERED: [&str; 12] = [
+    const COVERED: [&str; 16] = [
         "erlang:get_module_info/1",
         "erlang:get_module_info/2",
         "erlang:display/1",
@@ -1757,6 +1757,10 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
         "ets:safe_fixtable/2",
         "erlang:alias/1",
         "os:system_time/1",
+        "maps:remove/2",
+        "ets:insert/2",
+        "ets:member/2",
+        "persistent_term:put/2",
     ];
     use beamc_core::mach_verify::linear::table::ADMITTED;
     use std::collections::BTreeSet;
@@ -1805,6 +1809,18 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
             "{alias_1_badarg,true}",
             "{os_system_time_1,true}",
             "{os_system_time_1_badarg,true}",
+            "{maps_remove_2,true}",
+            "{maps_remove_2_large,true}",
+            "{maps_remove_2_absent,true}",
+            "{maps_remove_2_badmap,true}",
+            "{ets_insert_2,true}",
+            "{ets_insert_2_map_key,true}",
+            "{ets_insert_2_badarg,true}",
+            "{ets_member_2,true}",
+            "{ets_member_2_map_key,true}",
+            "{ets_member_2_badarg,true}",
+            "{pt_put_2,true}",
+            "{pt_put_2_map_key,true}",
             "{process_flag_2_trap_exit,true}",
             "{process_flag_2_message_queue_data,true}",
             "{drained,true}",
