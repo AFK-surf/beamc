@@ -574,7 +574,7 @@ theorem chainUp_flat {prog : MachEv.Prog} {tbl : MachEv.AbiTable World} {dep : N
   · exact RunSites.chainUp_of_run st I up
   have ea : entrySlot prog dep t = (t.m.regs Arch.x86.spReg).toNat + prog.frameSize t.func := by
     simp [entrySlot, h0]
-  have al := I.align (entrySlot prog dep t) (by cases t.frames <;> simp [RunFrames.slots])
+  have al := I.align (entrySlot prog dep t) (by cases t.frames <;> simp [BeamcProofs.RouteB.Checker.FrameChain.slots])
   exact ⟨by omega, by rw [← ea]; exact RunSites.chain_of_frameChain I.chain⟩
 
 /-- **The callers' activations at a branch to a cold stub that calls a row**: a runtime call of a framed function runs
@@ -687,8 +687,8 @@ theorem gcTgt_stub (R0 : Reads) (real : mabi = abiReal) {dep : Nat → Nat → B
     rw [x86] at fc
     have h0 := here k.1 (Nat.le_refl _) (Nat.le_of_lt (Nat.lt_of_le_of_lt A.ge A.lt))
     refine site_collect Q ho B framed hc T (by rw [eP, eF, ← x86]; exact H.mf) H.fits (fun fr hfr => ?_)
-      (by rw [eP]; exact fc) (by rw [eP]; exact chain_stub S cs hg T hfk B.stub (B.row hc).1 fun j hj =>
-        here (m + 1 + j) (by have := A.ge; omega) (by omega)) ?_ eC nf prem
+      (by rw [eP]; exact fc) (by rw [eP]; exact chain_stub S cs hg T hfk B.stub (B.row hc).1 (fun j hj =>
+        here (m + 1 + j) (by have := A.ge; omega) (by omega))) ?_ eC nf prem
     · rw [StubStays.frameIs_val hfr]
       unfold StubStays.frameOf
       rw [((F.table.inv ci hs).ok _ _ sT.call).pb.2.frame]
@@ -799,7 +799,7 @@ theorem entry_stub {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core
   have hfk : (R.T.st k).func = (P.X g).func := A.func.trans eF.symm
   rcases branch_cases F.table A hin B.goes with ⟨⟨q, moved⟩, -⟩ | ⟨-, nl, lt, pl, hpl, at'⟩
   · rw [moved]
-    refine entryCsr_congr (fun r hr => homes r hr) S.ret.fc ?_ (fun _ _ => .of_mem rfl) ent
+    refine entryCsr_congr (t := R.T.st k) (fun r hr => homes r hr) S.ret.fc ?_ (fun _ _ => .of_mem rfl) ent
     exact viewLe_refl _
   obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
   rw [x86] at htbl
@@ -818,7 +818,7 @@ theorem entry_stub {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core
       rw [A.func]
       exact hcal) (by rw [htbl]; rfl) sat homes (fun _ => reg hn) stack ent
     rw [moved]
-    refine entryCsr_congr (fun _ _ => rfl) S.ret.fc ?_ (fun _ _ => .of_mem rfl) e
+    refine entryCsr_congr (t := R.T.st (i + 1 + (K + 1))) (fun _ _ => rfl) S.ret.fc ?_ (fun _ _ => .of_mem rfl) e
     exact viewLe_refl _
   · obtain ⟨frame0, i0, scE, K, sa, b, cop, mF, Sc, Ps⟩ := passed T hfk B.stub
     obtain ⟨rr, split, -⟩ := B.roots

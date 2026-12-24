@@ -287,7 +287,7 @@ theorem bif_row (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (st' : StayO
   obtain ⟨_, _, _, -, -, -, -, -, -, tpc⟩ := id hb
   obtain ⟨kc, hopk, hr1, last⟩ := bif_handed sT ((S.fn g hg).table.inv ci hs) hk (rtOp_of_stay st')
   have hcal := (callee_at S hg cl).1 _ _ hopk
-  obtain ⟨i, tr, -, -, hin, hsi, -, sat⟩ := row_run S r hg hop he run tpc sT.call hcal nofun
+  obtain ⟨i, tr, -, -, hin, hsi, -, sat, -⟩ := row_run S r hg hop he run tpc sT.call hcal nofun
   exact ⟨kc, i, tr, hopk, hr1, last, hcal, hin, hsi, sat⟩
 
 include S r hg hop hs hb sT x86 hk in

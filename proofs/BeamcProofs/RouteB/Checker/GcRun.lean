@@ -181,8 +181,8 @@ theorem row_run (S : ProgStat P mabi row sigs) (r : RunStat R) {g : Nat} (hg : g
     ∃ i tr, k.1 ≤ i ∧ k' = (i + 1, 0) ∧ InLen R.T.len (i + 1) ∧ R.T.st i = movePc (R.T.st k.1) cl.pos.val ∧
       P.tbl.calleeAt P.prog (movePc (R.T.st k.1) cl.pos.val).func (movePc (R.T.st k.1) cl.pos.val).m.pc = some cal ∧
       MachEv.RowSat P.arch mabi P.prog P.runtime P.tbl.signals (P.tbl.row cal) (movePc (R.T.st k.1) cl.pos.val) tr
-        (R.T.st k'.1) := by
-  obtain ⟨i, hki, hk, -, hin, hsi, -⟩ := RowStep.call_step r.B r.frames r.pc S.thunk (S.fn g hg).table S.shared
+        (R.T.st k'.1) ∧ ev = tr := by
+  obtain ⟨i, hki, hk, hev, hin, hsi, -⟩ := RowStep.call_step r.B r.frames r.pc S.thunk (S.fn g hg).table S.shared
     (cutLabels_of (S.facts g hg) (S.fn g hg).entry) hg hop he run ht hc hcal nres
   have hf : (R.T.st k.1).func = g := ht.1.trans (S.shared g hg).2.2.2.2.2
   have hcal' : P.tbl.calleeAt P.prog (movePc (R.T.st k.1) cl.pos.val).func
@@ -193,7 +193,7 @@ theorem row_run (S : ProgStat P mabi row sigs) (r : RunStat R) {g : Nat} (hg : g
   have h := (BeamcProofs.Sim.F0.step_call' (by rw [hsi]; exact hcal') (R.T.step i hin)).2
   rw [hsi] at h
   subst hk
-  exact ⟨i, _, hki, rfl, hin, hsi, hcal', h⟩
+  exact ⟨i, _, hki, rfl, hin, hsi, hcal', h, hev⟩
 
 /-- What the machine calls at a call of the producer. -/
 theorem callee_at (S : ProgStat P mabi row sigs) {g : Nat} (hg : g < P.nfun)
@@ -321,7 +321,7 @@ theorem inline_row (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (st' : St
         -, -, -, -, -, -, -, -, _, -, -, -, -, _, -, -, -, ho⟩ := BeamcProofs.RouteB.E2.one_op_bifCmp e
       cases ho
   have nres : cal ≠ .thunk .applyMfaPacked := by rcases hq with rfl | rfl | rfl <;> nofun
-  obtain ⟨i, tr, h1, h2, h3, h4, h5, h6⟩ := row_run S r hg hop he run tpc sT.call hcal nres
+  obtain ⟨i, tr, h1, h2, h3, h4, h5, h6, -⟩ := row_run S r hg hop he run tpc sT.call hcal nres
   exact ⟨cal, i, tr, h1, h2, h3, h4, hcal, nres, h5, by rw [htbl]; rcases hq with rfl | rfl | rfl <;> rfl,
     fun m => by rw [htbl]; rcases hq with rfl | rfl | rfl <;> rfl,
     fun m => noBuf S cal m (by rcases hq with rfl | rfl | rfl <;> nofun) nres

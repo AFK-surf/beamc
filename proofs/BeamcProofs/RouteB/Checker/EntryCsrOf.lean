@@ -84,7 +84,7 @@ theorem entryCsr_tail (c : FrameCert P.arch P.prog) (keeps : ∀ r ∈ P.arch.cs
     (h : EntryCsr P mabi eC ks σt) : EntryCsr P mabi (fun r => s'.m.regs r) ks s' := by
   obtain ⟨-, m', post, rfl⟩ := F0.step_tailFunc hop e
   subst hs
-  refine entryCsr_congr (fun r hr => (post.1 r (keeps r hr)).trans (back r hr)) c ?_
+  refine entryCsr_congr (t := σt) (fun r hr => (post.1 r (keeps r hr)).trans (back r hr)) c ?_
     (fun _ _ => .of_mem post.2.1) h
   rw [MachEv.heapView_congr (s := σt) (s' := { movePc σt q with m := m', func := f, entered := false })
     post.2.1 rfl (post.1 _ heap)]

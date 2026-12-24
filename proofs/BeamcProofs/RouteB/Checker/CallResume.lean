@@ -211,26 +211,26 @@ def TgtRuns (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (pin : E
     ∃ RR H, pw pi = pwOf X RR H ci pi ∧ H (i + 1) = MachEv.heapView X.arch X.prog σt' ∧
       RR ar0 w0 (i + 1) = Reads.ofState (seen X W ci σt' (restart ar2 st2 cur2)).m
 
-/-- **After a call of a compiled function the walk reads the machine itself** (a tail resolver alone is read
-otherwise). -/
-theorem seen_call {W : SegCalls} {pin : EntryPin} {ci : Usize} (hs : ci.val < X.segs.val.length)
+/-- **After a `CallFunc` the walk reads the machine itself** (a tail resolver alone is read otherwise). -/
+theorem seen_func {W : SegCalls} {pin : EntryPin} {ci : Usize} (hs : ci.val < X.segs.val.length)
     (I : Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci)) (ne : NoErr (W.C ci))
     (sf : SegFwd X.segs.val[ci.val]) {y : WState} {arms : Slice U32} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor} {psT ps' : certcheck_mach.path_check.P}
     {step op imm args} (hi : Iter X.segs.val[ci.val] arms y (ar, st, cur, .Barrier step op imm args, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) {cl : Call W.mf W.sigs W.atoms}
-    (hc : W.C ci y.2.2.1.step.val = some cl) {f n : U32} (hop : cl.op = .CallFunc f n) (direct : f.val < 4294967040)
+    (hc : W.C ci y.2.2.1.step.val = some cl) {f n : U32} (hop : cl.op = .CallFunc f n)
+    (np : mach_verify.segprod.THUNK_APPLY_MFA_PACKED ≠ ok f)
     {σt' : MachEv.State World} (pc : TgtPc X W pin ci σt' (restart ar2 st2 cur2)) :
     seen X W ci σt' (restart ar2 st2 cur2) = σt' := by
   obtain ⟨-, _, c2, _, -, -, hc2, -⟩ := pc
   obtain ⟨a, S⟩ := stepTo_of hi hte (.inl ⟨_, _, _, _, rfl⟩) (I.lt hc2) hc
-  obtain ⟨-, op0, imm0, xs, roots, ws, hr⟩ := hands_barrier hc ne (.inr ⟨f, n, hop, packed_ne direct⟩)
+  obtain ⟨-, op0, imm0, xs, roots, ws, hr⟩ := hands_barrier hc ne (.inr ⟨f, n, hop, np⟩)
   have last := lastOf_callee S I hr (.inr (.inr ⟨f, n, hop⟩)) fun f' n' t h ht e => by
     rw [hop] at h
     cases h
     subst e
-    exact packed_ne direct ht
+    exact np ht
   obtain ⟨c', hc', -, -, first⟩ := S.follows sf I last
   unfold seen
   rw [if_neg]
@@ -238,6 +238,20 @@ theorem seen_call {W : SegCalls} {pin : EntryPin} {ci : Usize} (hs : ci.val < X.
   rw [hc'] at hc3
   cases hc3
   omega
+
+/-- `seen_func` at a call of a compiled function. -/
+theorem seen_call {W : SegCalls} {pin : EntryPin} {ci : Usize} (hs : ci.val < X.segs.val.length)
+    (I : Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci)) (ne : NoErr (W.C ci))
+    (sf : SegFwd X.segs.val[ci.val]) {y : WState} {arms : Slice U32} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor} {psT ps' : certcheck_mach.path_check.P}
+    {step op imm args} (hi : Iter X.segs.val[ci.val] arms y (ar, st, cur, .Barrier step op imm args, false))
+    (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) {cl : Call W.mf W.sigs W.atoms}
+    (hc : W.C ci y.2.2.1.step.val = some cl) {f n : U32} (hop : cl.op = .CallFunc f n)
+    (direct : f.val < 4294967040)
+    {σt' : MachEv.State World} (pc : TgtPc X W pin ci σt' (restart ar2 st2 cur2)) :
+    seen X W ci σt' (restart ar2 st2 cur2) = σt' :=
+  seen_func hs I ne sf hi hte hc hop (packed_ne direct) pc
 
 end Runs
 
