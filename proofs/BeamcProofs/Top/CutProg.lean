@@ -20,7 +20,7 @@ producer's. `progStat_of` proves `ProgStat` of it, from:
 
 Named premises, by owner: `LinkedX86` (the linked program is the selected one, `Top/MachEvInst.lean` `InstanceOf`);
 `FnOwes`, per function: `typed` (SRC-TYPED), `ver` / `fits` (the optimizer's checks), `link` / `lits` / `stat` (the
-linked program's facts, and in `stat` rule 9's soundness, `SrcStatics.just`: DECIDE-SOUND), `sendT` (SEND-TYPE);
+linked program's facts), `sendT` (SEND-TYPE);
 `exports` (EXPORTS-NOT-BUILTIN);
 `hp` (the program is the lowered `ssa`), `ids`
 (`FunctionIds`) and `wf` (`WfTyped`), of the source program; `pos` of `exists_data` (the program has a function);
