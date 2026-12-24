@@ -13,7 +13,8 @@ represented by the machine's argument locations; the machine is at the callee's 
 
 Named premises: `TailClause.tail_clause`'s; `CallAbi`: the register roles; `tie`: the producer's signature table has as
 many results as the program's signatures; `rets0`; and at the machine's `CallFunc` (`AtDirect`): `rs` (the frames,
-CALLEE-FRAME-GEO), `sep` (HEAP-RUN) and `tgt`, the target's half at each return (BAR-TGT).
+CALLEE-FRAME-GEO), `sep` (HEAP-RUN) `tgt`, the target's half at each return (BAR-TGT),
+and `opens`, the prophecy `cm` after a step of the traversal (`RunProph.slotOpens_run`).
 -/
 
 namespace BeamcProofs.RouteB.Checker.CallClause
@@ -236,6 +237,8 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
       TgtRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1)
         (R.T.st kr))
+    (opens : ∀ k', R.ATrav k0 (i + 1) k' →
+      SlotOpens (P.X g) c (P.cm g k0) (push π i (p.choice i)) i (R.T.st k'.1))
     (hrg : ∀ f, f < P.nfun → (R.T.st k'.1).func = f →
       EntryRegions (P.X f) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg) (R.T.st k'.1).proc.ctxAddr)
     (heap : MachEv.Separated P.arch mabi (R.T.st k'.1) ∧ MachEv.OffSeparated mabi P.prog (R.T.st k'.1) ∧
@@ -296,7 +299,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     resume_ok R0 gcG Sh hg F T CS hp hx hl hk (src_call F tr segs hp (by omega) hk) hI run stop hsb hpcs hins H.run hn
       H.call hf H.direct (fun np nr h => by
         rw [tie f np nr rts h hrets, ← tyd.length_eq]
-        exact one) (rets0 _ _ _ H.call) (tgt _ f n _ at_)
+        exact one) (rets0 _ _ _ H.call) (tgt _ f n _ at_) opens
   obtain ⟨σs', evs, h1, h2, h3⟩ :=
     call_arm Sh hRB hC hU h0 hz thunk A.lay A.fc A.ck A.push A.ah A.hoff A.xr hg T CL hop he
     (br he) hfn ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr (rs _ f n at_) (sep _ f n at_) hctx
