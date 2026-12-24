@@ -415,7 +415,7 @@ def Prem (X : CutCtx World) (σt' : MachEv.State World) (rm : U32) (ar : Arena) 
 def zonesAfter (X : CutCtx World) (σt' : MachEv.State World) (sep : MachEv.Separated Arch.x86 X.mabi σt')
     (osep : MachEv.OffSeparated X.mabi X.prog σt') : Zones :=
   BeamcProofs.CertCheck.ZonesOf.zonesOf Arch.x86 X.mabi X.prog σt' sep osep (σt'.m.regs Arch.x86.heapReg).toNat
-    sep.2.2.2 sep.1
+    sep.2.2.2.1 sep.1
 
 /-- A step that keeps no register: the walk's kept list names the CSRs, SP and `ctx` alone. -/
 theorem savedOk_nil {sv kept : alloc.vec.Vec opt_verify.seg.Loc} (hk : kept.val = [])
@@ -445,8 +445,8 @@ theorem site_id (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st s
   subst moved
   intro Zn vn npin vo hz
   obtain ⟨hz', zst, zct⟩ := zonesIn_collect (arch := Arch.x86) (prog := X.prog) (hz.congr rfl rfl rfl rfl rfl :
-    ZonesIn X.mabi (movePc σt q) Zn) sep H.osep sep.2.2.2 sep.1 rfl rfl rfl
-  have zone := BeamcProofs.CertCheck.HeapZoneOf.zone_heapView sep H.osep sep.2.2.2 sep.1 (Nat.le_refl _)
+    ZonesIn X.mabi (movePc σt q) Zn) sep H.osep sep.2.2.2.1 sep.1 rfl rfl rfl
+  have zone := BeamcProofs.CertCheck.HeapZoneOf.zone_heapView sep H.osep sep.2.2.2.1 sep.1 (Nat.le_refl _)
   refine ⟨_, hz', fun saved ar1 st1 ar3 st3 out tl ub =>
     ⟨⟨homeCsr Arch.x86 X.prog (movePc σt q), ?_⟩, prem sep H.osep saved ar1 st1 ar3 st3 out⟩⟩
   obtain ⟨fa1, fa3, -, tab, tagV, sizeV, tree⟩ := H.base out (nf vn npin vo)
@@ -518,8 +518,8 @@ theorem site_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
     exact ⟨top, lo, ca⟩
   intro Zn vn npin vo hz
   obtain ⟨hz', zst, zct⟩ := zonesIn_collect (arch := Arch.x86) (prog := X.prog) (s' := movePc u q')
-    (hz.congr rfl rfl rfl rfl rfl : ZonesIn X.mabi (movePc σt q) Zn) sep H.osep sep.2.2.2 sep.1 lo top ca
-  have zone := BeamcProofs.CertCheck.HeapZoneOf.zone_heapView sep H.osep sep.2.2.2 sep.1 (Nat.le_refl _)
+    (hz.congr rfl rfl rfl rfl rfl : ZonesIn X.mabi (movePc σt q) Zn) sep H.osep sep.2.2.2.1 sep.1 lo top ca
+  have zone := BeamcProofs.CertCheck.HeapZoneOf.zone_heapView sep H.osep sep.2.2.2.1 sep.1 (Nat.le_refl _)
   refine ⟨_, hz', fun saved ar1 st1 ar3 st3 out tl ub =>
     ⟨⟨homeCsr Arch.x86 X.prog (movePc u q'), ?_⟩, prem sep H.osep saved ar1 st1 ar3 st3 out⟩⟩
   obtain ⟨fa1, fa3, -, tab, tagV, sizeV, -⟩ := H.base out (nf vn npin vo)
@@ -711,10 +711,10 @@ theorem site_collect (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2
   rw [sn, sn']
   rw [H.x86] at sep ⊢
   intro Zn vn npin vo hz
-  obtain ⟨hz', zst, zct⟩ := zonesIn_collect (arch := Arch.x86) (prog := X.prog) hz sep H.osep sep.2.2.2 sep.1
+  obtain ⟨hz', zst, zct⟩ := zonesIn_collect (arch := Arch.x86) (prog := X.prog) hz sep H.osep sep.2.2.2.1 sep.1
     (by rw [eJ]; exact slo.trans loK) (by rw [eJ]; exact top.trans topK)
     (by rw [eJ]; exact ca.trans (congrArg _ procK))
-  have zone := BeamcProofs.CertCheck.HeapZoneOf.zone_heapView sep H.osep sep.2.2.2 sep.1 (Nat.le_refl _)
+  have zone := BeamcProofs.CertCheck.HeapZoneOf.zone_heapView sep H.osep sep.2.2.2.1 sep.1 (Nat.le_refl _)
   refine ⟨_, hz', fun saved ar1 st1 ar3 st3 out tl ub =>
     ⟨⟨homeCsr Arch.x86 X.prog σt', ?_⟩, prem sep H.osep saved ar1 st1 ar3 st3 out⟩⟩
   rw [← r0] at out

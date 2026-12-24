@@ -33,12 +33,12 @@ def WalkAt {World : Type} (i : MachEvInst) (runtime : Runtime World) (s0 : MachE
     LandingVal Arch.x86 abiReal i.prog t
 
 /-- **`WalkAt` at every boot state `GuardRunsX86` names**: of an exported call whose source is safe, at
-an encoding the run finished. -/
+an encoding the run finished, of a process in `Pr` (`composeCut_of`: those the model boots). -/
 def WalkX86 {World : Type} (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
-    (st : Stages) (bootRet : BitVec 64) (literals : ConstArea) : Prop :=
+    (st : Stages) (bootRet : BitVec 64) (literals : ConstArea) (Pr : Process World → Prop) : Prop :=
   ∀ (final out : encode.CompiledProgram) (w : encode.EncodeWitness) sites steps rets,
     EncodedRunX86 World obj st bootRet literals model.link.dataAddr final out w sites steps rets →
-    ∀ call process s0 (lowered : FullSsa.Program) point,
+    ∀ call process s0 (lowered : FullSsa.Program) point, Pr process →
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) (some st.funIndex) = some lowered →
       call.entry lowered = some point →
@@ -52,11 +52,12 @@ def WalkX86 {World : Type} (obj : Image) (model : NativeModel (X86StOf obj.text 
 theorem guardRunsX86_of_walk {World : Type} {prod : Production} {raw : List (Slice Std.U8)}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img obj : Image}
     {model : NativeModel (X86StOf obj.text obj.relocs) World} {bootRet : BitVec 64} {literals : ConstArea}
+    {Pr : Process World → Prop}
     (run : CertifiedRunCut prod raw .LinuxX86_64 witness st img)
-    (walk : WalkX86 obj model st bootRet literals) : GuardRunsX86 obj model st bootRet literals := by
+    (walk : WalkX86 obj model st bootRet literals Pr) : GuardRunsX86 obj model st bootRet literals Pr := by
   obtain ⟨_, _, _, cs, -, -⟩ := run
-  intro final out w sites steps rets enc call process s0 lowered point built entered safe boot
-  have owed := walk final out w sites steps rets enc call process s0 lowered point built entered safe boot
+  intro final out w sites steps rets enc call process s0 lowered point pr built entered safe boot
+  have owed := walk final out w sites steps rets enc call process s0 lowered point pr built entered safe boot
   exact guardRuns_instX86 cs certified_cutMode cutSwitch_cutMode enc.target enc.layout enc.text
     enc.stackMaps enc.agrees enc.landing enc.progOf boot owed.1 owed.2
 

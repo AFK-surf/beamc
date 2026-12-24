@@ -111,7 +111,7 @@ theorem entryRegions_at {X : CutCtx World} {s0 : BeamcProofs.Sim.MachEv.State Wo
   intro E ρ st hsp hctx hroom htags hlo hhi'
   rw [hm]
   refine ⟨BeamcProofs.CertCheck.ZonesOf.zonesOf X.arch BeamcProofs.Sim.F0.AbiWitness.abiReal X.prog s0 sep osep
-      (s0.m.regs X.arch.heapReg).toNat sep.2.2.2 sep.1,
+      (s0.m.regs X.arch.heapReg).toNat sep.2.2.2.1 sep.1,
     BeamcProofs.CertCheck.BootRegion.entry_regionFacts_at hsptop hguard hlimsp sep ?_ ?_ hsp hctx hroom htags
       (by rw [hlo]; exact hlo0) (by rw [hhi']; exact hhi) hra,
     ⟨BeamcProofs.CertCheck.ZonesIn.zonesIn_zonesOf, fun _ _ h =>
