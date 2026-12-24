@@ -24,10 +24,10 @@ with a later fragment.
 `F1Program.wf` is discharged by `wf` acceptance: `wfTyped_of_check_program` (`TypedWf.lean`).
 
 **Named premises.**
-* `BoxedSigs`: exported functions take and return `Term`s only. `wf` checks it once Front K's
-  Boxed-signature rule lands (exported functions are Boxed, `check_program_globals`).
-* `DynamicTailsBoxed`: a function ending in a builtin tail call returns exactly `[Term]` (the
-  same `wf` change).
+* `BoxedSigs`: exported functions take and return `Term`s only. Of a lifted program:
+  `CutRetTypes.boxedSigs_of_lift`.
+* `DynamicTailsBoxed`: a function ending in a builtin tail call returns exactly `[Term]`.
+  Of a lifted program: `CutRetTypes.dynamicTailsBoxed_of_lift`.
 * `BifResultsTerm` (R-RT-BIF-TERM): a builtin's result is a `Term` (runtime contract).
 -/
 

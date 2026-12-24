@@ -288,7 +288,7 @@ theorem heapMoves_of_invBody {X : CutCtx World} {eC : Nat → BitVec 64} {pin : 
     HeapMoves arch X.mabi σt { σt with m := m' } := by
   by_cases keep : m'.regs arch.heapReg = σt.m.regs arch.heapReg
   · exact .inl keep
-  obtain ⟨Zn, vn, npin, co, zi, ⟨-, -, slot⟩, -, -, -, tp⟩ := hb
+  obtain ⟨Zn, vn, npin, co, zi, ⟨-, -, slot, -⟩, -, -, -, tp⟩ := hb
   obtain ⟨op, hop, dat, ncmp⟩ := machStep_data step keep
   have hfn : X.prog.funcs[σt.func]? = some W.mf.ops.val := by
     obtain ⟨hf, _, _, _, h, -⟩ := id tp

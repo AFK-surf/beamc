@@ -154,7 +154,7 @@ theorem src_call {g : Nat} (F : FnFacts P g) (tr : P.TraceOk) (segs : SegsOk P g
 /-- **`StepW`'s `.call` clause**, from the walk's position at the `CallFunc` (`a`) and what `CallVals.call_vals` and
 `call_run` give there: `run` … `repr`. -/
 theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) (h0 : (R.T.st 0).frames = [])
+    (hU : R.U = Raising P R.T.st) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     {row : MachEv.AbiRow} (lay : SaveLayout P.arch) (fc : FrameCert P.arch P.prog) (ck : CallKeeps P.arch)
@@ -240,10 +240,18 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
   cases sigr
   have hlow := BeamcProofs.Top.resumeStep_next step
   have safe' := BeamcProofs.SsaSym.Ext.safeFrom_next safe hlow
-  obtain ⟨⟨hrunning, noexit⟩, sk, ahead, rc⟩ := hs
-  have hcsr : EntryCsr P mabi (fun r => s'.m.regs r) (_ :: ks) :=
+  obtain ⟨⟨hrunning, noexit⟩, sk, ahead, rc, nh⟩ := hs
+  have hcsr : EntryCsr P mabi (fun r => s'.m.regs r) (_ :: ks) s' :=
     entryCsr_call (fun r hr => ck r (.inl hr)) (by rw [hs']; exact post) (K := ⟨g, cc, ch, eC, pin, k0, k,
-      movePc σt c.pos.val, callCont σ1 (ds.map (slot (P.X g).entry))⟩) rfl rfl hcs
+      movePc σt c.pos.val, callCont σ1 (ds.map (slot (P.X g).entry))⟩) rfl rfl fc
+      (fun i x b hi hx hl => by
+        obtain ⟨h1, h2⟩ := slotsIn_of lay fc rs.chain i x b hi hx hl
+        have lt := (movePc σt c.pos.val).stackTop.isLt
+        have h := CalleeEntry.call_keep push room post b (by omega) (.inr h1)
+        rw [hs']
+        exact h)
+      (by rw [hview]; exact viewLe_refl _)
+      (by refine entryCsr_congr (t := σt) (fun _ _ => rfl) fc ?_ (fun _ _ => .of_mem rfl) hcs; exact viewLe_refl _)
   refine ⟨_, _, ?_, RetArm.srcPlus_snoc run hlow, fin _ _ (_ :: ks) _
     ⟨entered_contract (rs := c.pB.ri.args.val) (pin := pin) (σt := σt) ec ea wf x4 (by rw [x1]; exact hrs) hoff hlen hle
       (by rw [x1, x2]; exact hview) (fun r hr => hregs r (ah r (x1 ▸ hr))) (hctx.trans (by rw [hproc])) hxw
@@ -261,6 +269,11 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
   · exact ahead.keep pk.world pk.mailbox pk.pid (by rw [hproc]) (by rw [hproc]) (by rw [hproc])
       (by rw [hview]; exact viewLe_refl _)
   · rw [hfn]
-    exact ⟨⟨ds, one, rfl, tyd⟩, rc⟩
+    refine ⟨⟨⟨ds, one, rfl, tyd⟩, rc⟩, rfl, fun q hq => ?_⟩
+    have n1 := nh.keep pk.handlers pk.stack
+    have hq : q ∈ callCont σ1 (ds.map (slot (P.X g).entry)) :: σ1.stack := hq
+    rcases List.mem_cons.mp hq with rfl | hq
+    · exact ⟨rfl, n1.1⟩
+    · exact n1.2 q hq
 
 end BeamcProofs.RouteB.Checker.CallArm

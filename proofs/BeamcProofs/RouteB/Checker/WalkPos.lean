@@ -52,14 +52,15 @@ variable {World : Type}
 open BeamcProofs.RouteB.Checker.ArenaFrame BeamcProofs.RouteB.Checker.JustifiesFrame
   BeamcProofs.RouteB.Checker.SrcFrame in
 set_option maxHeartbeats 1000000 in
-/-- **An accepted path has a running walk state at every step of its trace**, whose arena is well formed and has one
-node per value. -/
-theorem tgtAt_facts {X : CutCtx World} {pi ci : Std.Usize}
+/-- **An accepted path has a running walk state at every step of its trace**, whose arena is well formed, has one node
+per value and has register read leaves at role registers only. -/
+theorem tgtAt_factsL {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {tr : List (Nat × Nat)}
     (hA : Accepted X pi ci ar0 w0) (ht : PathTrace X pi ci tr) :
     ∀ i, i < tr.length → ∃ y psT lits, TgtAt X pi ci ar0 w0 i y psT lits ∧ y.2.2.2.2 = true ∧
-      Facts y.1 ∧ ValUniq y.1 := by
-  obtain ⟨hpc, hpx, arS0, psS0, wS0, fo, arE, psE, wE, hstart, hsrc, -, -, hE⟩ := src_walk_of_acceptedE hA
+      Facts y.1 ∧ ValUniq y.1 ∧ BeamcProofs.CertCheck.RegsIn.LeavesIn
+        (fun r => ∃ q ∈ (alloc.vec.Vec.deref X.abi.reg_roles).val, q.val = r) y.1 := by
+  obtain ⟨hpc, hpx, arS0, psS0, wS0, fo, arE, psE, wE, hstart, hsrc, -, -, hE, hL⟩ := src_walk_of_acceptedL hA
   obtain ⟨_, _, hseg, w1, ar3, st, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur, tend, mem, ar6, st4, heap,
     st5, heap0, st0, st6, room, al, hsr, hal, hpr, htr, hbf, hloop, -, hh1, -, -, -, e6, -⟩ := hstart
   subst e6
@@ -77,10 +78,21 @@ theorem tgtAt_facts {X : CutCtx World} {pi ci : Std.Usize}
     clear * - j0
     kcrawl
   have h5 := endFacts_down (g.trans (gt_src_walk _ hsrc)) hE
+  have l5 := hL.of_prefix (prefix_down (g.trans (gt_src_walk _ hsrc)) hE)
   intro i hi
   obtain ⟨y, psi, w1', hr, gy⟩ := walk_at hw (fun _ k hk => by cases hk) i (by omega)
   exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, htr, hbf, w1'⟩,
-    hr, facts_back' (a := (y.1, y.2.1)) (b := (ar5, st3)) gy h5.1, h5.2.2.2.1.of_prefix gy.1⟩
+    hr, facts_back' (a := (y.1, y.2.1)) (b := (ar5, st3)) gy h5.1, h5.2.2.2.1.of_prefix gy.1,
+    l5.of_prefix gy.1⟩
+
+/-- `tgtAt_factsL` without the leaves. -/
+theorem tgtAt_facts {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {tr : List (Nat × Nat)}
+    (hA : Accepted X pi ci ar0 w0) (ht : PathTrace X pi ci tr) :
+    ∀ i, i < tr.length → ∃ y psT lits, TgtAt X pi ci ar0 w0 i y psT lits ∧ y.2.2.2.2 = true ∧
+      Facts y.1 ∧ ValUniq y.1 := fun i hi =>
+  let ⟨y, psT, lits, h1, h2, h3, h4, _⟩ := tgtAt_factsL hA ht i hi
+  ⟨y, psT, lits, h1, h2, h3, h4⟩
 
 /-- **What the walk's position is read with in function `g`**: `cutCtxOf`'s identities, the listed paths, their
 acceptance (`CutCtxOf.acc_cutCtxOf`), the producer's call table (`CutCalls.CallsOf`) and the static facts of

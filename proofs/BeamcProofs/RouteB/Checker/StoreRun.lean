@@ -19,10 +19,10 @@ import BeamcProofs.RouteB.Checker.WalkStore
 where the code goes only to the activation's end (`AfterExit`). `up_step` keeps it at every edge; at a `FrameExit` the
 walk says what follows (`afterExit_run`).
 
-`runHere` carries the frames (`FrInv`), the stack limit (`ProbeInv`) and `Up` along the run, `ind_run` the answer inside a
-resolver's call (`IndInv`, from `ResolverKey.key_pos`), and `writes_owed` is `RunsOwe.writes`. Named premises: `stub`, a
-`Store` inside a cold stub (T6, G7); of the program, `CodeStatic` (CUT-STRUCT-UNCHECKED, V1b), `MoveStat`, `Keys` and
-`frame`, the linked frame size (`Top.LinkedX86.frame`).
+`runHere` (a followed run) and `hereAll` (`SoFar`) carry the frames (`FrInv`), the stack limit (`ProbeInv`) and `Up`
+along the run, `ind_run` the answer inside a resolver's call (`IndInv`, from `ResolverKey.key_pos`), and `writes_owed`
+is `RunsOwe.writes`. Named premises: `stub`, a `Store` inside a cold stub (T6, G7); of the program, `CodeStatic`
+(CUT-STRUCT-UNCHECKED, V1b), `MoveStat`, `Keys` and `frame`, the linked frame size (`Top.LinkedX86.frame`).
 -/
 
 namespace BeamcProofs.CertCheck.SegprodTrace
@@ -64,8 +64,8 @@ open BeamcProofs.RouteB.Checker.HeapRun (HeapHere)
 open BeamcProofs.RouteB.Checker.MachInv (wArena)
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroWindow
-open BeamcProofs.RouteB.Checker.RunFrames
 open BeamcProofs.RouteB.Checker.ResolverKey (Keys key_pos)
+open BeamcProofs.RouteB.Checker.RunFrames
 open BeamcProofs.RouteB.Checker.RunGuard (CodeStatic StoreFacts)
 open BeamcProofs.RouteB.Checker.RunPos (OnProp)
 open BeamcProofs.RouteB.Checker.RunProbe
@@ -514,7 +514,7 @@ structure RunHere (P : WProg World) (dep : Nat → Nat → Bool) (s : MachEv.Sta
 /-- **What a `Store` inside a cold stub is owed** (named premise; T6, G7): asked of a followed run only, with what holds
 at the position. -/
 def StubStore (P : WProg World) (dep : Nat → Nat → Bool) (σ0 : State World) (s0 : MachEv.State World) : Prop :=
-  ∀ (τ : Traj (edgeW P abiReal) s0) n j, InLen τ.len n → j ≤ n → SoFar τ → FollowedTo σ0 τ n → InStub P τ.st j →
+  ∀ (τ : Traj (edgeW P abiReal) s0) n j, InLen τ.len n → j ≤ n → SoFar σ0 τ → FollowedTo σ0 τ n → InStub P τ.st j →
     RunHere P dep (τ.st j) → ∀ r b off, P.prog.opAt (τ.st j).func (τ.st j).m.pc = some (.Store r b off) →
       b.val ≠ 4 → StoreFacts P.prog dep (τ.st j) ((τ.st j).m.addr b.val off)
 
@@ -527,7 +527,7 @@ theorem store_run (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row s
     (G : ∀ g, g < P.nfun → MoveStat P g) (cs : CodeStatic P.prog P.tbl dep fl) (x86 : P.arch = MachEv.Arch.x86)
     (frame : ∀ g, g < P.nfun → P.prog.frameSize g = (P.W g).mf.frame_size.val) (stub : StubStore P dep σ0 s0)
     {τ : Traj (edgeW P abiReal) s0} {n j : Nat} (hin : InLen τ.len n) (hj : j ≤ n)
-    (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (so : SoFar τ) (H : FollowedTo σ0 τ n)
+    (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (so : SoFar σ0 τ) (H : FollowedTo σ0 τ n)
     (R : RunHere P dep (τ.st j)) (r bs : U8) (off : I32)
     (hop : P.prog.opAt (τ.st j).func (τ.st j).m.pc = some (.Store r bs off)) (hb : bs.val ≠ 4) :
     StoreFacts P.prog dep (τ.st j) ((τ.st j).m.addr bs.val off) := by
@@ -548,7 +548,7 @@ theorem store_run (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row s
 /-- **What follows a `FrameExit` of a followed run.** -/
 theorem afterExit_run (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row sigs)
     {τ : Traj (edgeW P abiReal) s0} {n j : Nat} (hin : InLen τ.len n) (hj : j ≤ n)
-    (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (so : SoFar τ) (H : FollowedTo σ0 τ n) (f : U32)
+    (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (so : SoFar σ0 τ) (H : FollowedTo σ0 τ n) (f : U32)
     (hop : P.prog.opAt (τ.st j).func (τ.st j).m.pc = some (.FrameExit f)) (t : MachEv.State World)
     (fn : t.func = (τ.st j).func) (pc : t.m.pc = (τ.st j).m.pc + 1) : AfterExit P t := by
   by_cases nS : InStub P τ.st j
@@ -561,61 +561,99 @@ theorem afterExit_run (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal r
   · exact afterExit_body (S.facts g h.1) (S.fn g h.1).table h hop fn pc
   · exact afterExit_prop h hop fn pc
 
+theorem tblFacts_of (S : ProgStat P abiReal row sigs) : TblFacts P.tbl := by
+  obtain ⟨_, _, _, e⟩ := S.tbl
+  rw [e]
+  exact RunGuard.tblFacts_abiTable
+
+theorem limFacts_of (S : ProgStat P abiReal row sigs) : LimFacts P.tbl := by
+  obtain ⟨_, _, _, e⟩ := S.tbl
+  rw [e]
+  exact limFacts_abiTable
+
+/-- The memory half of `RunHere`, at a position of a run whose steps before it are known (`MemRun`). -/
+theorem memHere (b : Boot P abiReal cert s0 σ0) (x86 : P.arch = MachEv.Arch.x86) {τ : Traj (edgeW P abiReal) s0}
+    {j : Nat} (hin : InLen τ.len j) (M : MemRun τ j) :
+    HeapHere MachEv.Arch.x86 abiReal (τ.st j) ∧ MachEv.OffSeparated abiReal P.prog (τ.st j) ∧
+      MachEv.BinsSeparated abiReal (τ.st j) ∧ MachEv.XExtraSep abiReal P.prog (τ.st j) := by
+  obtain ⟨h1, h2, h3, h4⟩ := memAll_run b j hin M
+  rw [x86] at h1
+  exact ⟨h1, h2.2, h3.2, h4⟩
+
+/-- **`RunHere` at the boot.** -/
+theorem here_zero (b : Boot P abiReal cert s0 σ0) (cs : CodeStatic P.prog P.tbl dep fl)
+    (x86 : P.arch = MachEv.Arch.x86) {τ : Traj (edgeW P abiReal) s0} (hin : InLen τ.len 0) (M : MemRun τ 0) :
+    RunHere P dep (τ.st 0) := by
+  obtain ⟨h1, h2, h3, h4⟩ := memHere b x86 hin M
+  obtain ⟨_, _, _, _, init, -⟩ := b.boot
+  rw [x86] at init
+  have en : s0.entered = false := init.2.2.2.2.1
+  refine ⟨?_, ?_, ?_, h1, h2, h3, h4⟩
+  · rw [τ.start]; exact RunGuard.frInv_init cs.run init
+  · rw [τ.start]; exact .init cs.run init
+  · rw [τ.start]
+    intro e
+    rw [en] at e
+    cases e
+
+/-- **`RunHere` after one more step**: where its `Store` goes and what follows its `FrameExit`, given. -/
+theorem here_next (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row sigs)
+    (cs : CodeStatic P.prog P.tbl dep fl) (x86 : P.arch = MachEv.Arch.x86) {τ : Traj (edgeW P abiReal) s0} {j : Nat}
+    (hin : InLen τ.len (j + 1)) (M : MemRun τ (j + 1)) (R : RunHere P dep (τ.st j))
+    (store : ∀ (r bs : U8) (off : I32), P.prog.opAt (τ.st j).func (τ.st j).m.pc = some (.Store r bs off) →
+      bs.val ≠ 4 → StoreFacts P.prog dep (τ.st j) ((τ.st j).m.addr bs.val off))
+    (exit : ∀ f : U32, P.prog.opAt (τ.st j).func (τ.st j).m.pc = some (.FrameExit f) → ∀ t : MachEv.State World,
+      t.func = (τ.st j).func → t.m.pc = (τ.st j).m.pc + 1 → AfterExit P t)
+    (run : (τ.st (j + 1)).outcome = .running) : RunHere P dep (τ.st (j + 1)) := by
+  obtain ⟨h1, h2, h3, h4⟩ := memHere b x86 hin M
+  have h : MachEvStep P.arch abiReal P.prog P.tbl P.runtime (τ.st j) (τ.ev j) (τ.st (j + 1)) := τ.step j hin
+  rw [x86] at h
+  have w := RunGuard.store_of cs R.frames R.probe store R.off R.bins
+  exact ⟨R.frames.step cs.run (tblFacts_of S) R.extra (fun r b off ho => (w r b off ho).low) cs.noDiv h run,
+    R.probe.step cs.run cs.probe (limFacts_of S) R.frames R.extra (fun r b off ho => (w r b off ho).limit) cs.noDiv h
+      run,
+    up_step cs.run R.frames R.up exit h, h1, h2, h3, h4⟩
+
 /-- **`RunHere` at every position of a followed run**, from the boot. -/
 theorem runHere (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row sigs)
     (G : ∀ g, g < P.nfun → MoveStat P g) (cs : CodeStatic P.prog P.tbl dep fl) (x86 : P.arch = MachEv.Arch.x86)
     (frame : ∀ g, g < P.nfun → P.prog.frameSize g = (P.W g).mf.frame_size.val) (stub : StubStore P dep σ0 s0)
     {τ : Traj (edgeW P abiReal) s0} {n : Nat} (hin : InLen τ.len n)
-    (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (so : SoFar τ) (H : FollowedTo σ0 τ n) :
+    (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (so : SoFar σ0 τ) (H : FollowedTo σ0 τ n) :
     ∀ j, j ≤ n → RunHere P dep (τ.st j) := by
-  have tf : TblFacts P.tbl := by
-    obtain ⟨_, _, _, e⟩ := S.tbl
-    rw [e]
-    exact RunGuard.tblFacts_abiTable
-  have lf : LimFacts P.tbl := by
-    obtain ⟨_, _, _, e⟩ := S.tbl
-    rw [e]
-    exact limFacts_abiTable
-  have mem : ∀ j, j ≤ n → HeapHere MachEv.Arch.x86 abiReal (τ.st j) ∧ MachEv.OffSeparated abiReal P.prog (τ.st j) ∧
-      MachEv.BinsSeparated abiReal (τ.st j) ∧ MachEv.XExtraSep abiReal P.prog (τ.st j) := by
-    intro j hj
-    obtain ⟨h1, h2, h3, h4⟩ := memAll_run b j (hin.le hj) ((so.mem n hin).le hj)
-    rw [x86] at h1
-    exact ⟨h1, h2.2, h3.2, h4⟩
   intro j
   induction j with
-  | zero =>
-    intro hj
-    obtain ⟨h1, h2, h3, h4⟩ := mem 0 hj
-    obtain ⟨_, _, _, _, init, -⟩ := b.boot
-    rw [x86] at init
-    have en : s0.entered = false := init.2.2.2.2.1
-    refine ⟨?_, ?_, ?_, h1, h2, h3, h4⟩
-    · rw [τ.start]; exact RunGuard.frInv_init cs.run init
-    · rw [τ.start]; exact .init cs.run init
-    · rw [τ.start]
-      intro e
-      rw [en] at e
-      cases e
+  | zero => exact fun hj => here_zero b cs x86 (hin.le hj) ((so.mem n hin).le hj)
   | succ j ih =>
     intro hj
-    have R := ih (Nat.le_of_succ_le hj)
-    obtain ⟨h1, h2, h3, h4⟩ := mem (j + 1) hj
-    have h : MachEvStep P.arch abiReal P.prog P.tbl P.runtime (τ.st j) (τ.ev j) (τ.st (j + 1)) :=
-      τ.step j (hin.le hj)
-    rw [x86] at h
-    have w := RunGuard.store_of cs R.frames R.probe
-      (store_run b S G cs x86 frame stub hin (Nat.le_of_succ_le hj) run so H R) R.off R.bins
-    have r' := run (j + 1) hj
-    exact ⟨R.frames.step cs.run tf R.extra (fun r b off ho => (w r b off ho).low) cs.noDiv h r',
-      R.probe.step cs.run cs.probe lf R.frames R.extra (fun r b off ho => (w r b off ho).limit) cs.noDiv h r',
-      up_step cs.run R.frames R.up (afterExit_run b S hin (Nat.le_of_succ_le hj) run so H) h, h1, h2, h3, h4⟩
+    have hj' := Nat.le_of_succ_le hj
+    have R := ih hj'
+    exact here_next b S cs x86 (hin.le hj) ((so.mem n hin).le hj) R
+      (store_run b S G cs x86 frame stub hin hj' run so H R) (afterExit_run b S hin hj' run so H) (run _ hj)
+
+/-- **`RunHere` at every running position of a run** of which it is known what its steps did (`SoFar`): the run up to
+the position before is followed (`SoFar.before`). -/
+theorem hereAll (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row sigs)
+    (G : ∀ g, g < P.nfun → MoveStat P g) (cs : CodeStatic P.prog P.tbl dep fl) (x86 : P.arch = MachEv.Arch.x86)
+    (frame : ∀ g, g < P.nfun → P.prog.frameSize g = (P.W g).mf.frame_size.val) (stub : StubStore P dep σ0 s0)
+    {τ : Traj (edgeW P abiReal) s0} (so : SoFar σ0 τ) :
+    ∀ {n : Nat}, InLen τ.len n → (τ.st n).outcome = .running → RunHere P dep (τ.st n)
+  | 0, hin, _ => here_zero b cs x86 hin (so.mem 0 hin)
+  | n + 1, hin, run => by
+    have hn : InLen τ.len n := hin.le (Nat.le_succ n)
+    have runs : ∀ k, k ≤ n → ((upto τ n hn).st k).outcome = .running := fun k hk =>
+      running_of_step (τ := τ) (hin.le (Nat.succ_le_succ hk))
+    have R := hereAll b S G cs x86 frame stub so hn (runs n (Nat.le_refl n))
+    exact here_next b S cs x86 hin (so.mem (n + 1) hin) R
+      (store_run (τ := upto τ n hn) b S G cs x86 frame stub (inLen_upto n) (Nat.le_refl n) runs (so.cut hn)
+        (so.before n hin) R)
+      (afterExit_run (τ := upto τ n hn) b S (inLen_upto n) (Nat.le_refl n) runs (so.cut hn) (so.before n hin)) run
 
 /-- **Inside a resolver's call the answer is known** (`IndInv`) at every position of a followed run. -/
 theorem ind_run (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row sigs) (cs : CodeStatic P.prog P.tbl dep fl)
     (x86 : P.arch = MachEv.Arch.x86) {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (K : Keys P unpack exportOf) {τ : Traj (edgeW P abiReal) s0}
-    {n : Nat} (hin : InLen τ.len n) (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (so : SoFar τ)
+    {n : Nat} (hin : InLen τ.len n) (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (so : SoFar σ0 τ)
     (H : FollowedTo σ0 τ n) (R : ∀ j, j ≤ n → RunHere P dep (τ.st j)) :
     ∀ j, j ≤ n → RunInd.IndInv P.prog P.tbl (τ.st j) := by
   obtain ⟨_, _, _, _, init, -⟩ := b.boot
@@ -649,7 +687,7 @@ theorem writes_owed {mabi : MachEv.Abi} (real : mabi = abiReal) (b : Boot P mabi
     (stub : StubStore P dep σ0 s0) {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (K : Keys P unpack exportOf) (τ : Traj (edgeW P mabi) s0)
     (n : Nat) (hn : InLen τ.len n)
-    (run : (τ.st n).outcome = .running) (so : SoFar (upto τ n hn)) (H : FollowedTo σ0 (upto τ n hn) n)
+    (run : (τ.st n).outcome = .running) (so : SoFar σ0 (upto τ n hn)) (H : FollowedTo σ0 (upto τ n hn) n)
     (os : MachEv.OffSeparated mabi P.prog (τ.st n)) (bs : MachEv.BinsSeparated mabi (τ.st n))
     (_xs : MachEv.XExtraSep mabi P.prog (τ.st n)) : MachEv.StepWritesKeep P.arch mabi P.prog (τ.st n) := by
   subst real
