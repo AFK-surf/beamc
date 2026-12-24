@@ -107,6 +107,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
         (ctxWord Sim.F0.AbiWitness.abiReal (bootView (W := World) (x.r Arch.x86.heapReg) x.mem proc
           lo top) .stackLimit).toNat)
     (ahead : ∀ call process s0 (lowered : FullSsa.Program) point,
+      (∃ native, model.boot obj call process native) →
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) (some st.funIndex) = some lowered →
       call.entry lowered = some point →
@@ -114,6 +115,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
       MachBoot i st call process s0 →
       X86Ahead i.abi i.prog (i.tbl World) model.runtime s0)
     (heapAhead : ∀ call process s0 (lowered : FullSsa.Program) point,
+      (∃ native, model.boot obj call process native) →
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) (some st.funIndex) = some lowered →
       call.entry lowered = some point →
@@ -135,6 +137,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
   refine ⟨_, inst, landingRet, lits, progOf, litSees, outer, ?_, ?_, ?_⟩
   · -- boot
     intro call process native booted lowered point hlow hentry hsafe
+    have isBooted : ∃ native, model.boot obj call process native := ⟨native, booted⟩
     obtain ⟨entry, found, g1⟩ := boots.boot_isa booted
     have hret := boots.boot_ret booted
     obtain ⟨⟨b, beq⟩, _⟩ := boots
@@ -152,8 +155,8 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
     · refine x86FirstHopNative_bootEntered quiet (fun _ => rfl) rfl D P F hthunk leaSym land
         noSite rfl core (limit16 core) hland lits hfa (by rw [hpc, hnat]) (by rw [hpar]; exact hfit)
         world ?_ ?_
-      · exact ahead call process _ lowered point hlow hentry hsafe mb
-      · exact heapAhead call process _ lowered point hlow hentry hsafe mb
+      · exact ahead call process _ lowered point isBooted hlow hentry hsafe mb
+      · exact heapAhead call process _ lowered point isBooted hlow hentry hsafe mb
     · exact mb
   · -- local progress
     intro t m owed rel guarded noFault _
