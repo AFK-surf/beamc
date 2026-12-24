@@ -10,8 +10,9 @@ definition (`heapStep_eq` / `heapRegOk_eq`, by `rfl`; Fable 12-20 10:41 P2). So 
 `heapAhead_of_boot` at r13 is the first hop's `X86HeapAhead` (`x86HeapAhead_of_boot`): the
 `HeapAheadX86` premise of `nativeMachEv_x86_cut` for a CUT build, from the certificate's
 obligations, the boot relation (`BootOb`) and `HeapWriteOb` (its inputs under `CUT-P-STEP-HOP` and
-`ZONE-ALLOC` (1)). Connecting `HeapAheadX86`'s `MachBoot` boot state to `Init` / `BootOk` /
-`SafeFrom` / `BootOb` is the cut composition's own (`CUT-P-BOOT` / `CUT-SELHOP`).
+`ZONE-ALLOC` (1)). `HeapAheadX86`'s `MachBoot` boot state is a followed run's boot by
+`CutFollowBoot.boot_of_machBoot`; what that still asks of the composition is in `RULES.md`,
+CUT-HEAP-BUMP (c) (`CUT-P-BOOT` / `CUT-SELHOP`).
 -/
 
 namespace BeamcProofs.Top.NativeHeapAheadCutX86
