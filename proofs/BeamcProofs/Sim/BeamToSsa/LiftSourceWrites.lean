@@ -350,6 +350,12 @@ theorem gives_bif {fail : Option Nat} {i : U64} {operands : List BeamArg} {dst :
   walk
   all_goals exact holds _ _ _ (by assumption)
 
+theorem gives_bif0 {i : U64} {dst : BeamArg} {P : FullBeam.Instr → Prop}
+    (holds : ∀ prim d, register dst = some d → P (.exec prim [] [d] none)) : Gives (lowerBif0 ctx i dst) P := by
+  unfold lowerBif0
+  walk
+  all_goals exact holds _ _ (by assumption)
+
 theorem gives_typeTest {test : TypeTest} {fail : BeamArg} {operands : List BeamArg} {P : FullBeam.Instr → Prop}
     (holds : ∀ srcs t, ctx.jumpTarget fail = some t → P (.exec (.typeTest test) srcs [] (some t))) :
     Gives (typeTest ctx test fail operands) P := by
@@ -366,6 +372,7 @@ macro "walk_all" : tactic => `(tactic| (
     | with_reducible refine gives_bind fun _ _ => ?_
     | with_reducible refine gives_typeTest fun _ _ _ => ?_
     | with_reducible refine gives_bif fun _ _ _ _ => ?_
+    | with_reducible refine gives_bif0 fun _ _ _ => ?_
     | with_reducible refine gives_callLocal fun _ _ _ => ?_
     | with_reducible refine gives_callExt fun _ _ _ => ?_
     | with_reducible refine gives_nifStart fun _ _ _ => ?_

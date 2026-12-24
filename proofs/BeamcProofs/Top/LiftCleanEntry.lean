@@ -37,6 +37,17 @@ structure CleanEntry (entry : State World) : Prop where
 theorem cleanEntry_initial (point : Point) (process : Process World) (args : List FullVal) :
     CleanEntry (State.initial point process args) := ⟨rfl, rfl, rfl⟩
 
+/-- The entry stands at the start of an exported function. A clean state can stand anywhere else, and then its
+registers need not have the types the lifter found there. -/
+def ExportedEntry (folded : LiftGuard.SourceProgram) (entry : State World) : Prop :=
+  ∃ f a, folded.tables.exports entry.frame.point.modAtom f a = .function entry.frame.point.pc
+
+/-- A booted call (`SourceBoot`) starts at an exported function; folding closure tails keeps the exports. -/
+theorem exportedEntry_boot {core : ssa.SsaProgram} (real : RealLift core) {modAtom funAtom pc : Nat}
+    {process : Process World} {args : List FullVal}
+    (exported : real.canonical.tables.exports modAtom funAtom args.length = .function pc) :
+    ExportedEntry real.folded (State.initial ⟨modAtom, pc⟩ process args) := ⟨funAtom, args.length, exported⟩
+
 /-- `CAUGHT-AT-HEAD` holds at a clean entry. -/
 theorem CleanEntry.caughtInv {entry : State World} (clean : CleanEntry entry)
     (program : LiftGuard.SourceProgram) : LiftCaughtAtHead.CaughtInv program entry := by
