@@ -670,7 +670,7 @@ end Rows
 
 /-- **What a decision about epoch `ep` needs of it** (`RuleSound`'s premises on the epoch), from the
 run invariant's clause: a valuation at which the epoch's literals and every set `pre` of its
-recorded literals (`premises`) are true, live and have `Side`, and the alive leaves are live. -/
+recorded literals (every `lit_at` entry, not only the last of its step) are true, live and have `Side`, and the alive leaves are live. -/
 theorem _root_.BeamcProofs.RouteB.Cut.Word.EpochOk.side {S : Nat → Prop}
     {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env} {a : Arena}
     {q : certcheck_mach.path_check.P} {ep : U32} (h : EpochOk S f V a q ep)
@@ -683,20 +683,18 @@ theorem _root_.BeamcProofs.RouteB.Cut.Word.EpochOk.side {S : Nat → Prop}
         LitsTrue ρ now ∧ LitsLive E a now ∧ ∀ alive, WexpandSideAt f V E ρ a now alive ep) ∧
       (∀ step lit pol, certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep)) →
         LitTrue ρ lit.val pol ∧ LiveSub E a lit) ∧
-      ∀ pre : certcheck_word.Lits, (∀ p ∈ pre.v.val, ∃ step,
-          certcheck_mach.path_check.lit_ep_of q step = ok (some (p.1, p.2, ep))) →
+      ∀ pre : certcheck_word.Lits, (∀ p ∈ pre.v.val, ∃ step, (step, p.1, p.2, ep) ∈ q.lit_at.val) →
         LitsTrue ρ pre ∧ LitsLive E a pre ∧ ∀ alive, WexpandSideAt f V E ρ a pre alive ep := by
   obtain ⟨E, ρ, pv, hep, vs, es, al, lts, inner0, -⟩ := h
-  have inner := fun st l p (e : certcheck_mach.path_check.lit_ep_of q st = ok (some (l, p, ep))) =>
-    inner0 st l p (BeamcProofs.CertCheck.WalkRecord.lit_ep_mem e)
   refine ⟨E, ρ, pv, hep, vs, es.view, al, fun now hn => ?_, fun st l p e => ?_, fun pre hpre => ?_⟩
   · obtain ⟨lt, ll, -, lf⟩ := lts now hn
     exact ⟨lt, ll, wexpandSideAt_of pv small nov es lin src hep lf⟩
-  · exact ⟨(inner st l p e).1, (inner st l p e).2.1⟩
+  · have i := inner0 st l p (BeamcProofs.CertCheck.WalkRecord.lit_ep_mem e)
+    exact ⟨i.1, i.2.1⟩
   · refine ⟨fun p hp => ?_, fun p hp => ?_, wexpandSideAt_of pv small nov es lin src hep fun p hp => ?_⟩
     all_goals
       obtain ⟨st, e⟩ := hpre p hp
-      have i := inner st _ _ e
+      have i := inner0 st _ _ e
     · exact i.1
     · exact i.2.1
     · exact i.2.2.2
