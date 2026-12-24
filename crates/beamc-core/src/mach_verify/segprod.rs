@@ -1263,7 +1263,9 @@ fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) 
             }
         }
         MachOp::GrowStack { .. } => {
-            if sc.called {
+            // The growth's `Gc` step keeps every argument register at the word it had at the branch
+            // and has no saved register: a move or a save before it is no growth stub.
+            if sc.called || sc.moved || !sc.saves.is_empty() {
                 sc.ok = false;
             } else {
                 sc.called = true;
@@ -3587,6 +3589,40 @@ mod tests {
             alloc::vec![MachOp::Load { dst: 6, base: 4, off: 0 }],
         );
         assert!(kinds(&run(&stub_fn(moved, csr)).unwrap().segs[0]).contains(&4));
+    }
+
+    /// A stack growth's stub is the growth alone: its `Gc` step keeps every argument register, so one
+    /// that moves into an argument register, or saves a register, before it is no stub.
+    #[test]
+    fn grow_stub_moves_no_argument() {
+        let f = |stub: &[MachOp]| {
+            let mut ops = alloc::vec![
+                MachOp::CmpRI { a: 7, imm: 0 },
+                MachOp::Jcc { cond: Cond::Eq, label: 1 },
+                MachOp::Label(2),
+                MachOp::Jmp { label: 3 },
+                MachOp::Label(1),
+            ];
+            ops.extend_from_slice(stub);
+            ops.extend([
+                MachOp::GrowStack { frame: 8 },
+                MachOp::Jmp { label: 4 },
+                MachOp::Label(4),
+                MachOp::Jmp { label: 2 },
+                MachOp::Label(3),
+                MachOp::FrameEnter { frame: 8 },
+                MachOp::MovRR { dst: 0, src: 7 },
+                MachOp::FrameExit { frame: 8 },
+                MachOp::Ret,
+            ]);
+            mf(ops, 8, 1, Vec::new())
+        };
+        // A stub's `Jcc` is no branch step; without a stub the growth is on the branch's own arm.
+        let branches = |stub: &[MachOp]| kinds(&run(&f(stub)).unwrap().segs[0]).contains(&4);
+        assert!(!branches(&[]));
+        assert!(branches(&[MachOp::MovRI { dst: 7, imm: 5 }]));
+        assert!(branches(&[MachOp::MovRR { dst: 7, src: 6 }]));
+        assert!(branches(&[MachOp::Store { src: 7, base: 4, off: 0 }]));
     }
 
     #[test]
