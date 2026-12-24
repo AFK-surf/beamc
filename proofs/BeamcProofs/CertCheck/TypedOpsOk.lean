@@ -50,6 +50,13 @@ def Row (o la lb r : Nat) : Prop :=
   ∃ x out, ((opSig o = some ([some x], out) ∧ lb = 0) ∨
     ∃ y, opSig o = some ([some x, some y], out) ∧ lb = laneCode y) ∧ la = laneCode x ∧ r = laneCode out
 
+/-- The two sides of an `if` with a known value. -/
+theorem ite_cases {α : Type} {c : Prop} [Decidable c] {a b v : α} (h : (if c then a else b) = v) :
+    (c ∧ a = v) ∨ (¬ c ∧ b = v) := by
+  by_cases hc : c
+  · exact .inl ⟨hc, by rw [← h, if_pos hc]⟩
+  · exact .inr ⟨hc, by rw [← h, if_neg hc]⟩
+
 /-- **`op_lanes` is `opSig`.** -/
 theorem op_lanes_spec {o : U16} {la lb r : U8} (h : certcheck_mach.op_lanes o = ok (some (la, lb, r))) :
     Row o.val la.val lb.val r.val := by
@@ -61,7 +68,7 @@ theorem op_lanes_spec {o : U16} {la lb r : U8} (h : certcheck_mach.op_lanes o = 
     ssa_sym.ssa.OP_EQ_I64, ssa_sym.ssa.OP_LT_I64, ssa_sym.ssa.OP_CONS_HEAD, ssa_sym.ssa.OP_CONS_TAIL,
     ssa_sym.ssa.OP_TEST_ARITY, ssa_sym.ssa.OP_IS_TAGGED_TUPLE, ssa_sym.ssa.OP_BOX_I64, ssa_sym.ssa.OP_UNBOX_I64,
     ssa_sym.ssa.OP_FLOAT_BOX, ssa_sym.ssa.OP_FLOAT_UNBOX, ssa_sym.ssa.OP_BOX_BOOL] at h
-  repeat' split at h
+  repeat' (replace h := ite_cases h; rcases h with ⟨_, h⟩ | ⟨_, h⟩)
   all_goals
     have e := Result.ok_injective h
     first
@@ -174,10 +181,9 @@ theorem op_fits_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.s
   split at h
   · exact absurd (Result.ok_injective h) (by decide)
   rename_i hne
-  have ei : i = la := by simpa using hne
-  subst ei
+  have ei : i.val = la.val := by simpa using hne
   obtain ⟨tx, out, hs, hx, -⟩ := op_lanes_spec ho
-  have lx := node_lane_spec hi hx
+  have lx := node_lane_spec hi (ei.trans hx)
   split at h
   · rename_i hy
     have yn : y.val = BeamcProofs.SsaSym.NONE := by rw [hy, none_val]
@@ -188,11 +194,10 @@ theorem op_fits_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.s
   · exact absurd (Result.ok_injective h) (by decide)
   rename_i hlb
   obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
-  have e1 : i1 = lb := by simpa using Result.ok_injective h
-  subst e1
+  have e1 : i1 = lb := of_decide_eq_true (Result.ok_injective h)
   rcases hs with ⟨-, h0⟩ | ⟨ty, hs, hy⟩
   · exact absurd (UScalar.eq_of_val_eq (by rw [h0, lane_none])) hlb
-  · have ly := node_lane_spec hi1 hy
+  · have ly := node_lane_spec hi1 (by rw [e1]; exact hy)
     exact ⟨_, _, hs, by rw [lx]; exact laneFits_self tx, .inr (by rw [ly]; exact laneFits_self ty)⟩
 
 /-- **`typed_ops_ok`'s loop**: accepted, every node passed `node_typed`. -/
