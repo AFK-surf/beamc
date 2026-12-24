@@ -333,13 +333,15 @@ theorem gc_run {sp rm : U32} {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.
           ∀ r ∈ Arch.x86.csrs, RegHome Arch.x86 P.prog (movePc (R.T.st k.1) cl.pos.val) r) := by
       rw [← eP]
       rcases op with ⟨sym, q', ho, hs', hc⟩ | ⟨n, ho, -⟩
-      · have e : (sp != ssa_sym.sym.NONE) = true := bne_iff_ne.mpr (Q.callRt ho hs').2.2.2.1
+      · have e : (sp != ssa_sym.sym.NONE) = true := by
+          rw [GcTgtRun.none_eq]
+          exact bne_iff_ne.mpr (Q.callRt ho hs').2.2.2.1
         rw [e] at held
         exact ⟨homes_at coh held (Q.homes_callRt ho hs' fa1 Q.tab eC npin), fun h => by
           rw [hc] at h
           cases h⟩
       · have e : (sp != ssa_sym.sym.NONE) = false := by
-          rw [(Q.grow ho).2.1]
+          rw [(Q.grow ho).2.1, GcTgtRun.none_eq]
           exact bne_self_eq_false _
         rw [e] at held
         have hm := Q.homes_grow ho (Zn := Zn) fa1 Q.tab eC npin
@@ -364,11 +366,11 @@ theorem gc_run {sp rm : U32} {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.
     refine GcStubRun.entry_stub S r x86 hg G H frame cs hs sT ho Bs A hin fk' here' stays (by rw [x86]; exact hom)
       (fun hn => ?_) stack ent
     have e : (sp != ssa_sym.sym.NONE) = false := by
-      rw [Bs.sp_eq, hn]
+      rw [Bs.sp_eq, hn, GcTgtRun.none_eq]
       exact bne_self_eq_false _
     rw [e] at hm
     rw [← eP]
-    exact regHome_grow hm
+    exact fun r hr => regHome_grow (t := movePc (R.T.st k.1) 0) hm r hr
 
 include S r x86 hg hop G B frame cs here hr hpc hs hT hb hi hte fa2 sT in
 /-- **A `B_BIFCMP` step**: the same, the entry words unchanged. -/

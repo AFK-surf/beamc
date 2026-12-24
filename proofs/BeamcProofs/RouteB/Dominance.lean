@@ -263,12 +263,13 @@ theorem row_le_sum {b : Nat} (hb : b < f.blocks.val.length) :
   List.le_sum_of_mem (List.mem_map.mpr ⟨_, List.getElem_mem hb, rfl⟩)
 
 /-- Every read the verifier checks is preceded by its definition, at the read's verifier
-segment. -/
+segment and row. -/
 theorem read_precedes (h : VerifiedFacts f) (rows : RowsFit f.blocks.val)
     {G0 : ssa.verify.SegGraph} {defs : ssa.verify.Defs}
     (run : ssa.verify.build_segments f = ok G0) (huses : UsesPrecede f G0 defs)
     {b r : Nat} {v : ssa.ValId} (read : ReadAt f b r v) :
-    ∃ (node : Std.U32) (pos : Std.I64), node.val = rowNode f b r ∧ Precedes f G0 defs v node pos := by
+    ∃ (node : Std.U32) (pos : Std.I64), node.val = rowNode f b r ∧ pos.val = (r : Int) ∧
+      Precedes f G0 defs v node pos := by
   have spec := build_segments_sound (so_instr_sum_lt rows) run
   have sumLt := so_instr_sum_lt rows
   obtain ⟨hb, hread⟩ := read
@@ -282,6 +283,13 @@ theorem read_precedes (h : VerifiedFacts f) (rows : RowsFit f.blocks.val)
     have := spec.base_val bU.val hbU'
     simp only [hbU] at this ⊢
     exact this
+  have hle : r ≤ f.blocks.val[b].instrs.val.length := by
+    rcases hread with ⟨hr, _⟩ | ⟨hr, _⟩
+    · exact Nat.le_of_lt hr
+    · exact Nat.le_of_eq hr
+  have hsum := row_le_sum hb
+  have at_ : ∀ x : Std.Usize, x.val = r → (UScalar.hcast .I64 x : Std.I64).val = (r : Int) := fun x e =>
+    (i64_cast_val x (by omega)).trans (by rw [e])
   rcases hread with ⟨hr, uses, hu, hv⟩ | ⟨hr, uses, hu, hv⟩
   · have hrow := row_le_sum hb
     let iU : Std.Usize := UScalar.ofNatCore r (by scalar_tac)
@@ -293,7 +301,7 @@ theorem read_precedes (h : VerifiedFacts f) (rows : RowsFit f.blocks.val)
       simp only [hbU, hiU]
     rw [hseq, hu] at hu2
     cases Result.ok_injective hu2
-    refine ⟨node, _, ?_, hall v hv⟩
+    refine ⟨node, _, ?_, at_ iU hiU, hall v hv⟩
     rw [u32_add_val _ _ _ hn, hbase base hbs, spec.seg_of_val bU iU hbU' hiU' seg hseg]
     unfold rowNode
     rw [blockRows_eq hb]
@@ -302,7 +310,10 @@ theorem read_precedes (h : VerifiedFacts f) (rows : RowsFit f.blocks.val)
     have hteq : f.blocks.val[bU.val].term = f.blocks.val[b].term := by simp only [hbU]
     rw [hteq, hu] at hu2
     cases Result.ok_injective hu2
-    refine ⟨node, _, ?_, hall v hv⟩
+    refine ⟨node, _, ?_, at_ (alloc.vec.Vec.len f.blocks.val[bU.val].instrs) ?_, hall v hv⟩
+    swap
+    · rw [hr]
+      simp [alloc.vec.Vec.len, hbU]
     rw [spec.term_node_val bU hbU' node hn]
     unfold rowNode
     rw [blockRows_eq hb, hr]
@@ -349,7 +360,7 @@ theorem exit_reads_available (h : VerifiedFacts f) (run : ssa.verify.build_segme
   obtain ⟨G0, defs, run0, _, _, huses⟩ := h.dom
   cases Result.ok_injective (run0.symm.trans run)
   obtain ⟨b', r', path, read, walk, avoid⟩ := live
-  obtain ⟨node, pos, hnode, hv, hp, hsite, hpaths, _⟩ := read_precedes h rows run huses read
+  obtain ⟨node, pos, hnode, -, hv, hp, hsite, hpaths, _⟩ := read_precedes h rows run huses read
   obtain ⟨l, hdef, hsiteAt⟩ := site_loc hsite
   have hdp : DefPoint f G v l defs.node.val[v.val].val defs.pos.val[v.val].val :=
     ⟨hdef, _, _, hsiteAt, rfl, rfl⟩
