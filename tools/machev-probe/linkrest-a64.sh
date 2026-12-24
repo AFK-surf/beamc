@@ -43,6 +43,7 @@ timeout 120 ../boot.exe || die "the program failed"
 LAYOUT_OUT="$out/layout.json" gdb -q -batch -x "$here/layout.py" "$out/dw.exe" > "$out/layout.log" 2>&1 || { cat "$out/layout.log"; die "layout.py failed"; }
 # the entries (xrun.sh says what each program is for); here a clause that failed is a difference too
 python3 "$here/test_xcheck.py" || die "test_xcheck.py failed"
+python3 "$here/test_linkrest.py" || die "test_linkrest.py failed"
 python3 "$here/xspawn.py" "$out/wd" && erlc -o "$out/wd" "$here/xuser.erl" "$out/wd/xspawn.erl" || die "erlc"
 for m in xuser xspawn; do
   "$target/release/beamc" --target aarch64-linux --emit exe --keep-symbols --entry $m:main/0 \
