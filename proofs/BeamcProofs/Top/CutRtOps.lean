@@ -1,4 +1,5 @@
 import BeamcProofs.RouteB.Checker.EventTgt
+import BeamcProofs.RouteB.Checker.GuardPreRun
 import BeamcProofs.RouteB.Checker.RtcallClause
 import BeamcProofs.RouteB.E2.T14MakeFun
 import BeamcProofs.CertCheck.RaiseVals
@@ -17,6 +18,10 @@ neither `Yield` nor `GcAlloc`) at a `.rtcall` step. At a finished encoding there
   `CallRt` of the program is `Yield`, `Raise` or `GrowStack` (`rt_op_of_layout`);
 * the producer ends a segment at a `Raise`, so its step is no barrier (`raise_new_end`), and refuses `CallRt GrowStack`
   (its row has no barrier).
+
+For the same reason the guard asks nothing of a `CallRt` row (`rtPre_of`, GUARD-PRE's `RtPre`): `Yield` and `Raise` have
+no condition, and a followed run is at no `CallRt GrowStack`. `BifCmp`'s operands (TERMCMP-OPERAND-WORDS) are owed when
+its row is admitted.
 
 This holds of every image the certified build finishes today. A row admitted later (`MakeFun`: MAKEFUN-CALL-RUN (b))
 changes `certifiedRtName_five` and so breaks `rt_op_of_layout`: the step at its call is owed then.
@@ -400,5 +405,125 @@ theorem rt_absurd {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
     · cases hop.symm.trans h
 
 end Checker
+
+/-! ## The guard at the runtime entries -/
+
+section Guard
+open BeamcCore.CertCheck
+open BeamcProofs.CertCheck.CutWalk
+open BeamcProofs.CertCheck.SegprodTrace
+open BeamcProofs.RouteB.Checker
+open BeamcProofs.RouteB.Checker.CutWhole
+open BeamcProofs.RouteB.Checker.CutWholeRuns
+open BeamcProofs.RouteB.Checker.FollowRun
+open BeamcProofs.RouteB.Checker.FollowStub
+open BeamcProofs.RouteB.Checker.GuardPreRun (RtPre)
+open BeamcProofs.RouteB.Checker.HeapMovesRun (here_followed)
+open BeamcProofs.RouteB.Checker.MacroBounds
+open BeamcProofs.RouteB.Checker.MacroWindow (window_state)
+open BeamcProofs.RouteB.Checker.RunPos (noCall_of_prop)
+open BeamcProofs.RouteB.Checker.StoreRun (opAt_of)
+open BeamcProofs.RouteB.Checker.Walk (WState)
+open BeamcProofs.RouteB.Checker.WalkPos (running_of_step)
+open BeamcProofs.RouteB.Checker.WholeStep
+open BeamcProofs.Sim
+open BeamcProofs.Sim.F0.AbiWitness (abiReal)
+open BeamcProofs.SsaSym (Sigs)
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Top (Traj InLen)
+
+/-- **At a `CallRt GrowStack` the machine is at the walk's current call** (`GuardPreRun.current_call`'s case for this
+op): the ops the producer absorbs, a tail resolver's exit and a cut's `Label` are no `CallRt`. -/
+theorem current_grow {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Usize}
+    {σt : BeamcProofs.Sim.MachEv.State World} {y : WState} (h : TgtPc X W pin ci σt y) {k : U32}
+    (hop : X.prog.opAt σt.func σt.m.pc = some (.CallRt .GrowStack k)) :
+    ∃ (_ : ci.val < X.segs.val.length) (c : Call W.mf W.sigs W.atoms),
+      W.C ci y.2.2.1.step.val = some c ∧ c.op = .CallRt .GrowStack k := by
+  obtain ⟨hf, hs, c, d, hfn, hI, hc, ha, -⟩ := h
+  have hfn' : X.prog.funcs[σt.func]? = some W.mf.ops.val := by rw [hf]; exact hfn
+  have hop' : W.mf.ops.val[σt.m.pc]? = some (.CallRt .GrowStack k) := by rw [← opAt_of hfn']; exact hop
+  have at_op : ∀ c' : Call W.mf W.sigs W.atoms, σt.m.pc = c'.pos.val → c'.op = .CallRt .GrowStack k :=
+    fun c' hp => by
+      have e := c'.atOp
+      rw [← hp, hop'] at e
+      exact (Option.some.inj e).symm
+  rcases ha with ⟨ha, -, -⟩ | tl | ed
+  · generalize hx : (σt.m.pc, d) = x at ha
+    cases ha with
+    | refl => exact ⟨hs, c, hc, at_op c (congrArg Prod.fst hx)⟩
+    | goto ca hx' hr np lp rest =>
+      exfalso
+      have e := at_op ca (congrArg Prod.fst (hx.trans hx'.symm))
+      rcases goto_op ca hr with ⟨l, h⟩ | ⟨l, h⟩ | ⟨_, l, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases e.symm.trans h
+  · exfalso
+    rcases MidState.tailAt_op hfn' tl with ⟨n, h⟩ | ⟨r, h⟩ <;> cases hop.symm.trans h
+  · exfalso
+    obtain ⟨-, -, cond, l, l', -, -, hpc⟩ := ed
+    rcases (hI.ok _ _ hc).pb.1.labOk l' with h | ⟨l2, h⟩
+    · have lt := (List.getElem?_eq_some_iff.mp hop').1
+      have le : W.mf.ops.val.length ≤ Usize.max := W.mf.ops.property
+      rw [hpc, h, HeapStepRun.nopos_val] at lt
+      omega
+    · rw [← hpc, hop'] at h
+      cases h
+
+/-- **GUARD-PRE at the runtime entries** (`GuardPreRun.RtPre`) of a program whose `CallRt`s are `Yield`, `Raise` and
+`GrowStack`: a followed run is at no `CallRt GrowStack`, and the other two rows have no condition. -/
+theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ0 : State World} {cert : MachRel.Cert}
+    {row : BeamcProofs.Sim.MachEv.AbiRow} {sigs : Sigs} (b : Boot P abiReal cert s0 σ0)
+    (S : ProgStat P abiReal row sigs)
+    (ops : ∀ f pc s sp, P.prog.opAt f pc = some (.CallRt s sp) → s = .Yield ∨ s = .Raise ∨ s = .GrowStack) :
+    RtPre P σ0 s0 := by
+  intro τ n hin run so H sym nY _ nR _ _ hc
+  obtain ⟨k, hop⟩ : ∃ k, P.prog.opAt (τ.st n).func (τ.st n).m.pc = some (.CallRt sym k) := by
+    have h := hc
+    unfold BeamcProofs.Sim.MachEv.AbiTable.calleeAt at h
+    split at h
+    · rename_i sym' k e
+      cases h
+      exact ⟨k, e⟩
+    · cases h
+    · rename_i f x e
+      cases ht : P.tbl.thunkOf f.val with
+      | none => rw [ht] at h; cases h
+      | some t => rw [ht] at h; cases h
+    · cases h
+  rcases ops _ _ _ _ hop with rfl | rfl | rfl
+  · exact absurd rfl nY
+  · exact absurd rfl nR
+  exfalso
+  obtain ⟨f0, _, _, _, init, -⟩ := b.boot
+  have runs : ∀ j, j ≤ n → (τ.st j).outcome = .running := by
+    intro j hj
+    rcases Nat.lt_or_ge j n with h | h
+    · exact running_of_step (τ := τ) (hin.le h)
+    · obtain rfl : j = n := by omega
+      exact run
+  have nS : ¬ InStub P τ.st n := fun h => by
+    obtain ⟨op, ho, hs⟩ := so.stub n hin h
+    have ho' : P.prog.opAt (τ.st n).func (τ.st n).m.pc = some op := ho
+    rw [hop] at ho'
+    cases ho'
+    rcases hs.2.2.2.2.2 _ _ rfl with h | h <;> cases h
+  have nW : ¬ InWindow P τ.st n := fun h => by
+    rw [(window_state S.prod hin h).2] at hc
+    cases hc
+  rcases here_followed b S hin (Nat.le_refl n) runs H nS nW with ⟨g, body⟩ | hp
+  swap
+  · rw [noCall_of_prop hp] at hc
+    cases hc
+  have F := S.facts g body.1
+  have SF := S.fn g body.1
+  obtain ⟨-, eC, pin, c0, cm, ma, pw, σs, pi, ci, ar0, w0, y, psT, lits, tr, i, hb, -⟩ := body
+  obtain ⟨_, _, _, -, -, -, -, -, -, tp⟩ := id hb
+  obtain ⟨hs, c, hcall, hcop⟩ := current_grow tp (by rw [F.prog]; exact hop)
+  rcases EventTgt.rt_answer hcall (SF.table.noErr ci hs) (.inl ⟨.GrowStack, k, hcop, by nofun⟩) with
+    ⟨kind, ws, hr⟩ | ⟨-, _, _, -, h⟩
+  · have e := c.eq
+    rw [hr, hcop] at e
+    exact grow_refused e
+  · cases hcop.symm.trans h
+
+end Guard
 
 end BeamcProofs.Top.CutRtOps
