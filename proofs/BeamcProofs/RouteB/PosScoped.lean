@@ -203,7 +203,7 @@ theorem before_step (h : VerifiedFacts f) (run : ssa.verify.build_segments f = o
         unfold rowNode
         rw [blockRows_eq hb]
         exact this
-      refine ⟨⟨hb, hj⟩, _ :: path, ?_, fun hmem => ?_⟩
+      refine ⟨⟨hb, hj⟩, (rowNode f b j + 1) :: path, ?_, fun hmem => ?_⟩
       · show SegmentWalk G (rowNode f b (j + 1)) _
         rw [node]
         exact .next walk hedge
