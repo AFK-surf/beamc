@@ -299,7 +299,8 @@ theorem getMap_local_step (argsRead : EdgeArgsRead)
     (keysDecoded : ∀ (j : Nat) (arg : beam.BeamArg), fields.val[2 * j]? = some arg →
       2 * j + 1 < fields.val.length → ∃ src, site.context.src arg = some src ∧ keySrcs[j]? = some src)
     (keyWidth : keySrcs.length = fields.val.length / 2)
-    (destsAt : ∀ (j : Nat) (r : Register), destRegs[j]? = some r → fields.val[2 * j + 1]? = some r.operand)
+    (destsAt : ∀ (j : Nat) (r : Register), destRegs[j]? = some r →
+      ∃ b, fields.val[2 * j + 1]? = some b ∧ LiftDstNames.Names b r)
     (destWidth : destRegs.length = fields.val.length / 2)
     (destRanges : ∀ r ∈ destRegs, r.inRange site.state ∧ r.unaliased site.state)
     (mapRange : ArgInRange site.state mapArg) (fieldsRange : ∀ a ∈ fields.val, ArgInRange site.state a)
@@ -524,7 +525,7 @@ theorem getMap_local_step (argsRead : EdgeArgsRead)
       obtain ⟨exact, small⟩ := site.registerWidth
       exact ⟨by rw [emitRegs, emitLay]; exact exact, by rw [emitRegs]; exact small⟩
     obtain ⟨_, afterRegs⟩ := write_dsts pairs (by simpa using pairsSnd)
-      (fun k r v found => ⟨_, destsAt k r (List.getElem?_zip_eq_some.mp found).1, .operand r⟩)
+      (fun k r v found => destsAt k r (List.getElem?_zip_eq_some.mp found).1)
       (fun p member => Register.inRange_of_lay emitLay (ranges p member).1) sizedE writeRun
     have written : after.regs.val = bindSlots site.state keysState.regs.val pairs := by
       rw [afterRegs, emitRegs, ← preRegs, bindSlots_of_lay emitLay]
