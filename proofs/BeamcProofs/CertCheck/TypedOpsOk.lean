@@ -72,7 +72,7 @@ theorem op_lanes_spec {o : U16} {la lb r : U8} (h : certcheck_mach.op_lanes o = 
   all_goals
     have e := Result.ok_injective h
     first
-      | (exact absurd e (by simp))
+      | (simp only [reduceCtorEq] at e; done)
       | (simp only [Option.some.injEq, Prod.mk.injEq] at e
          obtain ⟨rfl, rfl, rfl⟩ := e
          clear h
