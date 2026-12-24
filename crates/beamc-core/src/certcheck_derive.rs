@@ -61,7 +61,7 @@ pub const AX_TYPE_INV: u16 = 11;
 /// R: `IS_TAGGED_TUPLE` / `TEST_ARITY` `a` is `k`; `b`: header load, `c`: field-0 load.
 pub const AX_HDR: u16 = 12;
 /// R: Term compares `a` (`Op(OP_CMP + c, x, y)`) is `k`, by: equal words (`AX_WEQ`), an
-/// immediate and different words (`AX_IMM_NE`), a resolved runtime compare `b` (`AX_TERMCMP`).
+/// immediate and different words (`AX_IMM_NE`), a resolved runtime compare of `Γ.lits` (`AX_TERMCMP`).
 ///
 /// Removed rows (no accepted function needs them, R3 row-kind census 12-17, lead's ruling):
 /// `AX_LIT_TAG` (4), `AX_HDR_INV` (13), `AX_TAG_NE` (22), `AX_IMM_ARITH` (23), `AX_SMALL_ORD`
@@ -1371,10 +1371,11 @@ fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
     } else if s.row == AX_IMM_NE {
         exact_cmp && !equal && words_ne(ar, st, wa, wb) && (mask_is(da, 3, 3) || mask_is(db, 3, 3))
     } else if s.row == AX_TERMCMP {
-        // `AX_TERMCMP`: the resolved runtime compare `s.b` = `TermCmp(exact, wa, wb, e, n)`,
-        // of an epoch since the last collection (`Γ.floor ≤ e ≤ Γ.epoch`, BIFCMP-EPOCH-CARRY),
-        // against 0.
-        let tb = if s.b == NONE { find_term_cmp(ar, g, wa, wb) } else { s.b };
+        // `AX_TERMCMP`: a resolved runtime compare `TermCmp(exact, wa, wb, e, n)`, of an epoch
+        // since the last collection (`Γ.floor ≤ e ≤ Γ.epoch`, BIFCMP-EPOCH-CARRY), against 0.
+        // It is a subterm of `Γ.lits`, never a node the step names: the arena also holds the
+        // comparisons of other paths, which this run did not make.
+        let tb = find_term_cmp(ar, g, wa, wb);
         let shape = if tb == NONE {
             false
         } else {
