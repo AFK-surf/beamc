@@ -50,8 +50,8 @@ theorem LitsIn.of_prefix {S : Nat → Prop} {T T' : BeamcCore.Opt.ssa_sym.sym.Ar
 /-- **`Ok`'s clause for one epoch**: a valuation of the epoch, its environment's side facts
 (`EnvSide`), the epoch's alive leaves live (`AliveLive`), the epoch's literals true, live, old
 and with their flags' meaning (`LitFlag`), and the comparisons those literals read since the last
-collection (`gc_floor`) right (`TermCmpRun`). `SideOf.EpochOk.side` turns it into what `RuleSound`
-asks of the epoch. -/
+collection (`gc_floor`) right (`TermCmpRun`). `EpochOk.run` (`JustifiesSound.lean`) turns it into what a
+decision asks of the epoch. -/
 def EpochOk (S : Nat → Prop) (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
     (a : BeamcCore.Opt.ssa_sym.sym.Arena) (q : certcheck_mach.path_check.P) (ep : Std.U32) : Prop :=
   ∃ (Ew : BeamcProofs.SsaSym.W.WEnv) (ρ : Nat → BitVec 64),
