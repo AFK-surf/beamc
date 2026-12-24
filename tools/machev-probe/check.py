@@ -92,6 +92,14 @@ def c10_check(e, stats, add_fail):
                 continue
             stats[(c, "c10-kept")] += 1
 
+def moved_kinds(stats, what="c21-moved-kind"):
+    """Of the roots C21 saw a collection move, how many hold a term of each kind (termfp.py KINDS)."""
+    out = collections.Counter()
+    for (_, k), v in stats.items():
+        if k.startswith(what + ":"):
+            out[k.split(":")[1]] += v
+    return out
+
 def c21_check(e, stats, add_fail, ctx_roots=()):
     """C21 (R-GC-1, U-RT-GC): each StackSlot root (tagged term) of every frame the StackMap names at
     a collecting call: the same term after the call (fingerprint), and, when a collection of this
@@ -122,11 +130,16 @@ def c21_check(e, stats, add_fail, ctx_roots=()):
         if cp["fp"] is None:
             stats[(c, "c21-undecided")] += 1
             continue
+        if "altered" in cq:
+            # the negative control: content of this kind was read as another (frames.py)
+            stats[(c, "c21-altered-%s:%s" % ("seen" if cp["fp"] != cq["fp"] else "missed", cq["altered"]))] += 1
         if cp["fp"] != cq["fp"]:
             add_fail("C21 R-GC-1", "%s: %#x -> %#x, term changed" % (where, w0, w1))
             continue
         if w0 != w1:
             stats[(c, "c21-moved")] += 1
+            for k in cp["fp"][16:]:
+                stats[(c, "c21-moved-kind:" + k)] += 1
             if "r" in cp["fp"][16:]:
                 # a two-word reference inside a moved root, compared on its raw words (U-RT-REF-PORT)
                 stats[(c, "c21-ref-moved")] += 1
@@ -913,6 +926,7 @@ FUN_ROWS = {"rt.MakeFun", "rt.ApplyFun", "rt.ApplyMfa"}
 # C28: non-collecting rows rows.json does not carry (the checker's barriers, nc_rows.py)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nc_rows import NC_EXTRA  # noqa: E402
+from termfp import KINDS  # noqa: E402
 
 def sym_module(sym):
     """The module of an x-entry's symbol (`beamx__<mod>__<fun>__<arity>[__f<id>]`, each name
@@ -2666,6 +2680,11 @@ def main():
         has_ref = "ref" in fr["fullRepr"] or ("entity" in fr["fullRepr"] and "ref2" in fr.get("entityAt", []))
         if (has_ref and not (n_ref and n_ref_gc)) or ("port" in fr["fullRepr"] and not n_port):
             print("C9 ref/port not observed: probe error")
+        held = moved_kinds(stats)
+        print("- C21 moved roots by what they hold, compared by content: %s; by kind and size only: %d" %
+              (", ".join("%s %d" % (name, held[k]) for k, name in KINDS.items()), held["~"]))
+        if "--entity-rows" in sys.argv and not all(held[k] for k in KINDS):
+            print("C21 kinds not observed: probe error (%s)" % ", ".join(name for k, name in KINDS.items() if not held[k]))
         # FULLREPR entities (`--entity-rows`, run.sh's sfrows workload only: a real boot such as
         # hello88 builds no four-word or external identities): every EntityAt layout the
         # constructors cover must be decoded and accepted at least once (sfrows:entity_rows/0);

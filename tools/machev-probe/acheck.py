@@ -182,6 +182,8 @@ def unmeasured(stats, record, options):
         why += ["no live x register of %s compared" % c for c in ("rt.ApplyFun", "rt.ApplyMfa", "thunk.applyMfaPacked") if not stats[(c, "x-live")]]
         why += [] if total("c8") else ["no immediate root of ctx compared"]
         why += ["no call of %s decided" % c for c in ("thunk.bifDirect", "thunk.applyMfaPacked") if not stats[(c, "c35")]]
+        held = check.moved_kinds(stats)
+        why += ["no collection moved a root that holds: %s" % name for k, name in check.KINDS.items() if not held[k]]
     if "--recv-rows" in options:
         why += ["not reached: %s %s" % (c or "any call", k) for c, k in check.C34_NEED if not (stats[(c, k)] if c else total(k))]
     return why
@@ -220,6 +222,12 @@ def main():
           % (total("c18-calls"), total("c18-words"), total("c18-root-writes"), total("c18-root-write-calls"), counted("c18-calls")))
     print("C21 the same terms at the roots: %d in stack slots, %d in registers; %d moved, %d outside what was evacuated, %d not decided; %d of another kind; %d calls past %d frames; %d words by one function"
           % (total("c21-slots"), total("c21-regs"), total("c21-moved"), total("c21-kept"), total("c21-undecided"), total("c21-other"), total("c21-truncated"), 4096, total("c21-relocfn-words")))
+    held, seen, missed = (check.moved_kinds(stats, "c21-" + k) for k in ("moved-kind", "altered-seen", "altered-missed"))
+    names = lambda kinds: ", ".join(name for k, name in check.KINDS.items() if k in kinds) or "none"
+    print("C21 moved roots by what they hold, compared by content: %s; by kind and size only: %d"
+          % (", ".join("%s %d" % (name, held[k]) for k, name in check.KINDS.items()), held["~"]))
+    if seen or missed:
+        print("C21 the control read another content of: %s; not red: %s" % (names({**seen, **missed}), names(check.KINDS.keys() - seen.keys())))
     print("C10 a caller's roots in a younger frame's save slot: %d (%d moved, %d not decided), by thunk: %s; restored %d (%d not decided), left another way %d"
           % (total("c10-roots"), total("c10-moved"), total("c10-undecided"), counted("c10-roots"), stats[("c10-restore", "n")], stats[("c10-restore", "undecided")], sum(e.get("c10abandoned", 0) for e in record)))
     print("C8, C21 x registers left out: " + (", ".join("%s %s %d" % (c, k, v) for (c, k), v in sorted(stats.items(), key=str) if "xregs" in str(k) and v) or "none"))

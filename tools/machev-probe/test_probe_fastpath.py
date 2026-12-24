@@ -18,6 +18,9 @@ import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import termfp  # noqa: E402
+
 PROBE_SRC = ""
 for _name in ("termfp.py", "frames.py", "probe.py"):
     with open(os.path.join(HERE, _name), encoding="utf-8") as _f:
@@ -115,12 +118,16 @@ def _load_probe(rd, rd64):
     return g
 
 
+# header subtag -> its letter, how many words before its terms
+_WALKED = {0x2C: ("m", 1), 0x14: ("f", 1), 0x1C: ("p", 0), 0x30: ("n", 0), 0x34: ("x", 0), 0x38: ("x", 0), 0x3C: ("x", 0)}
+
+
 # Self-contained reference implementations matching pre-optimization probe.py semantics.
 def _ref_fingerprint(w, rd, rd64, dec_limit):
     def word(addr):
         return rd64(addr)
 
-    h, work, n, opaque, ref = hashlib.sha256(), [w], 0, [False], [False]
+    h, work, n, kinds = hashlib.sha256(), [w], 0, set()
     while work:
         w = work.pop()
         n += 1
@@ -160,7 +167,12 @@ def _ref_fingerprint(w, rd, rd64, dec_limit):
             h.update(b"B%d:" % bits + data)
         elif sub == 0x20:
             sz, rc = rd64(p + 8), rd64(p + 16)
-            h.update(b"R%d:%x" % (sz or 0, rc or 0))
+            start = None if sz is None or rc is None else rd64(rc + 32)
+            data = None if start is None else rd(start, sz)
+            if data is None:
+                return None
+            h.update(b"R%d:%x:" % (sz, rc) + data)
+            kinds.add("o")
         elif sub == 0x28:
             sz, off, orig = rd64(p + 8), rd64(p + 16), rd64(p + 24)
             if orig is None:
@@ -172,16 +184,30 @@ def _ref_fingerprint(w, rd, rd64, dec_limit):
             if ws is None:
                 return None
             h.update(b"F" + ws)
-            ref[0] = True
-        elif sub in (0x18, 0x08, 0x0C):
-            ws = rd(p, 8 * (1 + min(ar, 64)))
+            kinds.add("r")
+        elif sub in _WALKED:
+            if n + len(work) + ar > dec_limit:
+                return None
+            kind, raw = _WALKED[sub]
+            es = [word(p + 8 + 8 * i) for i in range(ar)]
+            if any(e is None for e in es):
+                return None
+            h.update(b"K%x:%d:" % (sub, ar))
+            if raw and ar:
+                h.update(b"%x;" % es.pop(0))
+            kinds.add(kind)
+            work += reversed(es)
+        elif sub in (0x18, 0x08, 0x0C, 0x10, 0x04):
+            ws = rd(p, 8 * (1 + ar)) if ar < 1 << 21 else None
             if ws is None:
                 return None
             h.update(b"X" + ws)
+            if sub in (0x10, 0x04):
+                kinds.add("x")
         else:
             h.update(b"O%x:%d" % (sub, ar))
-            opaque[0] = True
-    return h.hexdigest()[:16] + ("r" if ref[0] else "") + ("~" if opaque[0] else "")
+            kinds.add("~")
+    return h.hexdigest()[:16] + "".join(sorted(kinds))
 
 
 def _ref_stack_slot_roots(sm, code_start, frame_cap, ra, stk_at, base):
@@ -294,7 +320,7 @@ class ProbeFastpathTest(unittest.TestCase):
         for _ in range(objs):
             if p + 800 >= end:
                 break
-            k = rng.randrange(9)
+            k = rng.randrange(11)
             if k < 3:
                 w64(p, val())
                 w64(p + 8, val())
@@ -315,9 +341,11 @@ class ProbeFastpathTest(unittest.TestCase):
                 sz = 16 + (b + 63) // 64 * 8
             elif k == 5:
                 w64(p, 3 << 6 | 0x20)
-                w64(p + 8, rng.randrange(999))
-                w64(p + 16, rng.randrange(9999))
-                sz = 32
+                w64(p + 8, n := rng.choice([0, 1, 200]))
+                w64(p + 16, p + 32)  # the object and its bytes, right after the cell
+                w64(p + 64, p + 72)
+                wr(p + 72, rng.randbytes(n))
+                sz = 72 + n + 7 & ~7
             elif k == 6:
                 w64(p, 3 << 6 | 0x28)
                 w64(p + 8, rng.randrange(99))
@@ -329,9 +357,15 @@ class ProbeFastpathTest(unittest.TestCase):
                 w64(p + 8, rng.getrandbits(50))
                 w64(p + 16, rng.getrandbits(50))
                 sz = 24
-            else:
+            elif k > 8:
                 a = rng.choice([1, 2, 9])
-                w64(p, a << 6 | rng.choice([0x18, 8, 0x0C, 0x14]))
+                w64(p, a << 6 | rng.choice(list(_WALKED)))
+                for i in range(a):
+                    w64(p + 8 + 8 * i, val())
+                sz = 8 + 8 * a
+            else:
+                a = rng.choice([1, 2, 9, 70])
+                w64(p, a << 6 | rng.choice([0x18, 8, 0x0C, 4, 0x2D]))
                 for i in range(a):
                     w64(p + 8 + 8 * i, rng.getrandbits(64))
                 sz = 8 + 8 * a
@@ -418,6 +452,58 @@ class ProbeFastpathTest(unittest.TestCase):
             self.assertEqual(after, _ref_fingerprint(lst, rd, rd64, g["DEC_LIMIT"]), hex(addr))
         mem.pop((bin_at + 5000) >> 12)
         self.assertIsNone(fp())
+
+    def test_a_change_of_content_is_seen_in_every_kind(self):
+        # One bit of any word or byte of a term of each kind, the first word of a map and of a closure and the last byte
+        # of a binary among them, is another fingerprint; `altered` (the negative control) reads such a one of each
+        # kind, and leaves the memory, the readers and the caches as they were.
+        _mem, rd, rd64, wr, w64, alloc_heap = _make_mem()
+        alloc_heap(4)
+        num = lambda i: i << 4 | 15
+        inner, obj, data = BASE + 0x800, BASE + 0x900, BASE + 0x1100
+        w64(inner, num(1))
+        w64(inner + 8, 0x1B)
+        w64(obj + 32, data)
+        wr(data, bytes(range(200)))
+        lst = inner + 1
+        cases = [  # kind, header subtag, words, the words not to change
+            ("r", 0x10, [77, 88], ()), ("x", 0x10, [1, 2, 3, 4], ()), ("x", 0x04, [obj], ()),
+            ("m", 0x2C, [num(2), num(3), num(4), lst, num(5)], ()), ("f", 0x14, [0x7777, num(1), lst, num(9)], ()),
+            ("p", 0x1C, [num(1), num(2), num(3)], ()), ("n", 0x30, [num(1), lst, num(6)], ()),
+            ("x", 0x34, [0x4B, num(5), num(0), num(7)], ()), ("x", 0x38, [0x4B, num(5), num(7)], ()),
+            ("x", 0x3C, [0x4B, num(7), num(5), num(6)], ()), ("o", 0x20, [200, obj, num(0)], (1, 2)),
+        ]
+        old = termfp.rd, termfp.rd64
+        termfp.rd, termfp.rd64 = rd, rd64
+        try:
+            for letter, sub, words, skip in cases:
+                w64(BASE, len(words) << 6 | sub)
+                for i, w in enumerate(words):
+                    w64(BASE + 8 + 8 * i, w)
+                fp = lambda: termfp.fingerprint(BASE + 2)
+                first = fp()
+                self.assertEqual(first[16:], letter, (sub, first))
+                at = [BASE + 8 + 8 * i for i in range(len(words)) if i not in skip]
+                at += [inner] if lst in words else []
+                at += [data, data + 192] if letter == "o" else []
+                for a in at:
+                    w64(a, rd64(a) ^ 0x40)
+                    self.assertNotEqual(fp(), first, (letter, hex(a)))
+                    w64(a, rd64(a) ^ 0x40)
+                other = termfp.altered(BASE + 2, letter)
+                self.assertIsNotNone(other)
+                self.assertNotEqual(other, first)
+                self.assertEqual(other[16:], letter)
+                self.assertEqual((fp(), termfp.rd, termfp.rd64, termfp._FP_AT), (first, rd, rd64, [None]))
+                self.assertIsNone(termfp.altered(BASE + 2, "r" if letter != "r" else "m"))
+            self.assertEqual({c[0] for c in cases}, set(termfp.KINDS))
+            # a longer binary than is read: its size and address, marked
+            w64(BASE, 3 << 6 | 0x20)
+            w64(BASE + 8, termfp._FP_PAYLOAD_MAX + 1)
+            w64(BASE + 16, obj)
+            self.assertEqual(termfp.fingerprint(BASE + 2)[16:], "~")
+        finally:
+            termfp.rd, termfp.rd64 = old
 
     def test_list_nodes_count_to_the_limit(self):
         # n + 1 cells, n + 1 heads and the end of the list are 2 * n + 3 nodes: none is free.
