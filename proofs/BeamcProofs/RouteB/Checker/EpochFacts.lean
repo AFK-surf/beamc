@@ -1,5 +1,7 @@
 import BeamcProofs.RouteB.Checker.WordRule
 import BeamcProofs.RouteB.Checker.ViewMem
+import BeamcProofs.RouteB.E2.TermCmpCarry
+import BeamcProofs.CertCheck.Tactics
 
 /-!
 # What an epoch's valuation must carry for the word rules (B3; EVENT-STEP)
@@ -25,23 +27,88 @@ open BeamcCore.CertCheck
 open BeamcProofs.SsaSym.W
 open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal optWord)
 
+/-- **LIT-NONIMM of the epoch's environment**: every linked literal (`S`) has a word, and it is no
+immediate (a literal-pool address is a list or boxed pointer). -/
+def LitPtr (S : Nat → Prop) (E : WEnv) : Prop :=
+  ∀ n, S n → ∃ w, E.literal n = some w ∧ w &&& 3#64 ≠ 3#64
+
+theorem LitPtr.keep {S : Nat → Prop} {E E' : WEnv} (h : LitPtr S E)
+    (hl : ∀ n w, E.literal n = some w → E'.literal n = some w) : LitPtr S E' := fun n hs =>
+  let ⟨w, hw, ne⟩ := h n hs
+  ⟨w, hl n w hw, ne⟩
+
 /-- **The environment's side facts**: the epoch's entry memory holds the view's stable words
-(`ViewMem`), and the word of every linked literal (`S n`) represents the literal's value. `S` is the
+(`ViewMem`), the word of every linked literal (`S n`) represents the literal's value, and the
+comparison has the runtime row's contract in the view (`CmpLaw`, at the names of `V`). `S` is the
 set of literals the image has an address for (`(X.litAddr n).isSome` at the composition): a literal
 no `LeaSym` names has none, and its environment word means nothing. -/
 structure EnvSide (S : Nat → Prop) (V : BeamcProofs.SsaSym.Env) (E : WEnv) : Prop where
   view : ViewMem E
   lit : ∀ n v, S n → V.literal n = some v →
     ∃ w, E.literal n = some w ∧ BeamcProofs.Sim.LaneRepr E.view (BeamcProofs.SsaSym.valLane v) w v
+  ptr : LitPtr S E
+  cmp : BeamcProofs.RouteB.E2.TermCmp.CmpLaw V.names E
 
-/-- `EnvSide` reads only the view, the epoch, its memory and the known literal words. -/
+/-- `EnvSide` reads only the view, the epoch, its memory, the comparison and the known literal words. -/
 theorem EnvSide.keep {S : Nat → Prop} {V : BeamcProofs.SsaSym.Env} {E E' : WEnv}
     (h : EnvSide S V E) (hv : E'.view = E.view) (he : E'.epoch = E.epoch) (hm : E'.memAt = E.memAt)
+    (hc : E'.termCmpWord = E.termCmpWord)
     (hl : ∀ n w, E.literal n = some w → E'.literal n = some w) : EnvSide S V E' where
   view := viewMem_keep h.view hv he hm
   lit n v hs hn := by
     obtain ⟨w, hw, r⟩ := h.lit n v hs hn
     exact ⟨w, hl n w hw, by rw [hv]; exact r⟩
+  ptr := h.ptr.keep hl
+  cmp := fun x M wa wb => by rw [hv, hc]; exact h.cmp x M wa wb
+
+/-- **`lit_ep_of` reads the log.** -/
+theorem _root_.BeamcProofs.CertCheck.WalkRecord.lit_ep_mem {q : certcheck_mach.path_check.P} {step : Std.U32} {lit : Std.U32} {pol : Bool}
+    {ep : Std.U32} (h : certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep))) :
+    (step, lit, pol, ep) ∈ q.lit_at.val := by
+  unfold certcheck_mach.path_check.lit_ep_of certcheck_mach.path_check.lit_ep_of_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun x : Option (Std.U32 × Bool × Std.U32) × Std.Usize =>
+      ∀ r, x.1 = some r → (step, r) ∈ q.lit_at.val)
+    (fun y => ∀ r, y = some r → (step, r) ∈ q.lit_at.val) ?_ ?_ _ _ (by simp) h _ rfl
+  · rintro ⟨w, i⟩ x' hI hb
+    unfold certcheck_mach.path_check.lit_ep_of_loop.body at hb
+    dsimp only at hb hI
+    rw [ite_eq_iff] at hb
+    rcases hb with ⟨-, hb⟩ | ⟨-, hb⟩
+    · peel_bind hb as ⟨i2, i3, b, i4⟩ with hx
+      change (Std.bind _ _) = _ at hb
+      peel_bind hb as o with h3
+      peel_bind hb as i5
+      have e := Result.ok_injective hb
+      simp only [ControlFlow.cont.injEq] at e
+      subst e
+      obtain ⟨hlt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
+      intro r hr
+      simp only at hr
+      by_cases hh : i2 = step
+      · rw [ite_eq_left hh] at h3
+        rw [← Result.ok_injective h3] at hr
+        cases hr
+        rw [← hh, hget]
+        exact List.getElem_mem hlt
+      · rw [ite_eq_right hh] at h3
+        rw [← Result.ok_injective h3] at hr
+        exact hI r hr
+    · simp at hb
+  · rintro ⟨w, i⟩ y hI hb
+    unfold certcheck_mach.path_check.lit_ep_of_loop.body at hb
+    dsimp only at hb hI
+    rw [ite_eq_iff] at hb
+    rcases hb with ⟨-, hb⟩ | ⟨-, hb⟩
+    · peel_bind hb as ⟨i2, i3, b, i4⟩
+      change (Std.bind _ _) = _ at hb
+      peel_bind hb
+      peel_bind hb
+      simp at hb
+    · have e := Result.ok_injective hb
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      exact hI
 
 /-- **`AliveLive`** (WORD-ALIVE): every leaf alive in epoch `ep` of the walk record `q` is a node of
 `a`, live in `E`. -/

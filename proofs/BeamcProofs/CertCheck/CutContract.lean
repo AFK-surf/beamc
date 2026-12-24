@@ -4,6 +4,7 @@ import BeamcProofs.RouteB.Checker.Walk
 import BeamcProofs.SsaSym.SrcWalk
 import BeamcProofs.Sim.MachEv
 import BeamcProofs.CertCheck.MachSyms
+import BeamcProofs.RouteB.E2.TermCmpView
 import BeamcProofs.CertCheck.ZonesIn
 
 /-! # The cut contract (rule 11, LV; rule 12 `start_sound` is stated against it, G7)
@@ -180,9 +181,11 @@ structure CutCtx.LinkOk (X : CutCtx World) : Prop where
     (X.prog.consts X.func).syms (.Literal n) = a
 
 /-- **The run's constants** (`EFF-ENV-FIXED`): the compiled function's machine constants and the
-runtime's comparison. Every state of the activation has `m.env = X.prog.consts X.func`. -/
-def CutCtx.syms (X : CutCtx World) : BeamcProofs.CertCheck.Walk.Syms :=
-  BeamcProofs.CertCheck.MachSyms.machSyms (X.prog.consts X.func) X.runtime.termCmpWord
+runtime's comparison as the walk reads it (`viewCmp`, at the program's atom names). Every state of the
+activation has `m.env = X.prog.consts X.func`. -/
+noncomputable def CutCtx.syms (X : CutCtx World) : BeamcProofs.CertCheck.Walk.Syms :=
+  BeamcProofs.CertCheck.MachSyms.machSyms (X.prog.consts X.func)
+    (BeamcProofs.RouteB.E2.TermCmp.viewCmp X.names.names X.runtime.termCmpWord)
 
 /-- **BOOT-LITERAL**: an environment with the run's constants has the literal table's addresses. -/
 theorem CutCtx.LinkOk.literal {X : CutCtx World} (h : X.LinkOk) {E : WEnv} (hE : X.syms.Of E)

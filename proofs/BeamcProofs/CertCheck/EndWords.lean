@@ -304,7 +304,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
   obtain ⟨hE, es, hlv⟩ := side E hP
   obtain ⟨kids, -⟩ := finPre_of_facts fa0 _ (List.prefix_refl _)
   obtain ⟨kids', wf'⟩ := finPre_of_facts fF.1 _ (List.prefix_refl _)
-  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', memAt', csr', spE, ctxE⟩ :=
+  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', memAt', csr', spE, ctxE, -⟩ :=
     coh_extend_val (q := psT) (ep := st.epoch) (lits := psT.lits) pre kids kids' wf' fF.2.2.1 envT hc.pv hE
       (fun j t v hj hv => link j t v hj (by rw [evn] at hv; exact hv))
       (fun w v hr => termL w v (BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vw hr)) lt
@@ -317,7 +317,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     exact BeamcProofs.CertCheck.SegStep.applyWrites_congr _ M
       fun e he => ⟨old _ (bm e he).1, old _ (bm e he).2⟩
   have ale : ∀ q : Std.U32, certcheck_mach.path_check.alive_at psE q =
-      certcheck_mach.path_check.alive_at psT q := fun q => alive_at_congr hl.2.2.2.2 q
+      certcheck_mach.path_check.alive_at psT q := fun q => alive_at_congr hl.2.2.2.2.1 q
   have lts : psE.lits = psT.lits := hl.2.1
   have vle' : E'.view.Le hv := by rw [view']; exact vw
   have ltE : LitsTrue ρ' psE.lits := by rw [lts]; exact fun p hp => (one p hp).1
