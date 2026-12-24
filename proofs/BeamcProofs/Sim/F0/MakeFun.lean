@@ -85,10 +85,13 @@ structure MakeFunRowOk (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W
 
 /-- **What the image says about the lowered closure** (`FUNINDEX-OF-IMAGE`): the x-entry symbol of
 `callee` in function `g`'s constants resolves to `callee`, whose module is `modAtom` and whose FunT
-index is `key` (the lowered `MakeFun`'s `closureKey`). -/
-structure MakeFunLink (prog : Prog) (g callee modAtom key : Nat) : Prop where
+index is `key` (the lowered `MakeFun`'s `closureKey`); and the image has that lambda with `arity`
+arguments and `n` captures at that x-entry (`ClosureLambda.lambdaCode_of_closure`). -/
+structure MakeFunLink (prog : Prog) (g callee modAtom key arity n : Nat) : Prop where
   xentry : ∀ cg : Std.U32, cg.val = callee →
     prog.funcAt ((prog.consts g).syms (.XEntry cg)) = some callee
+  lambda : ∀ cg : Std.U32, cg.val = callee →
+    prog.literals.lambda modAtom key arity n = some (wordU ((prog.consts g).syms (.XEntry cg)))
   modAtom : prog.modAtom callee = modAtom
   funIndex : prog.funIndexAt callee = some key
 
@@ -133,7 +136,7 @@ theorem make_fun_hop (runtime : Runtime W)
     {dst : ssa.ValId} {callee arity modAtom key : Nat} {free : List ssa.ValId}
     (ok : MakeFunRowOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s.func fc
       t.frame.point.pc dst callee free arity)
-    (link : MakeFunLink prog s.func callee modAtom key)
+    (link : MakeFunLink prog s.func callee modAtom key (arity - free.length) free.length)
     {caps : List FullVal}
     (reads : (free.map (Opt.Extracted.CoreToFullSsa.operand fc.entry)).mapM
       (Operand.read t.frame.regs) = some caps)
@@ -288,17 +291,20 @@ theorem make_fun_hop (runtime : Runtime W)
   have nSmall : free.length < 2 ^ 64 := by have := ok.freeLe; omega
   have pre : (tbl.row (.rt .MakeFun)).sem.pre arch abi prog sc := by
     show RowSem.pre arch abi prog .makeFun sc
-    refine ⟨callee, key, caps, ?_, link.funIndex, ?_, Nat.le_trans (by rw [lenCaps]; exact ok.freeLe) abi.xRegs_le, capsRep, ?_⟩
+    refine ⟨callee, key, caps, ?_, link.funIndex, ?_, Nat.le_trans (by rw [lenCaps]; exact ok.freeLe) abi.xRegs_le, capsRep, ?_, ?_⟩
     · rw [arg1]; exact link.xentry cg hcg
     · rw [arg3, BitVec.toNat_ofNat, Nat.mod_eq_of_lt nSmall, lenCaps]
     · rw [arg2, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by have := ok.arityLt; omega)]
       exact ok.arityLt
+    · rw [arg2, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by have := ok.arityLt; omega), arg1,
+        link.modAtom, lenCaps]
+      exact link.lambda cg hcg
   refine ⟨sc, runC, callee', siteOk, chainHereF_of_rel rel top pin2 unt2, pre, ?_⟩
   intro tr sy sat
   obtain ⟨cr, w₁, holds, hw⟩ :=
     osBody_collect rfl (by simp) (Nat.zero_le _) (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow true true [] (fun _ => 0) .makeFun) sc tr sy from sat) rel.noExit
-  obtain ⟨htr, hw₁, f', index', caps', hf', hidx, hlen', -, capsRep', closure⟩ := holds
+  obtain ⟨htr, hw₁, f', index', caps', hf', hidx, hlen', -, capsRep', closure, -⟩ := holds
   subst hw₁
   refine ⟨htr, ?_⟩
   -- The resolver's closure is the source's.

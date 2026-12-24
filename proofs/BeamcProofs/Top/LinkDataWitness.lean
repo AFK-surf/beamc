@@ -57,15 +57,32 @@ def imgF0L : Image := Image.ofCompiled tablesF0L
 reading the headline's `LitAgrees` (`Top/Obligations.lean`, real-driver branch:
 `obj.litProg = some vo`, `obj.dataSyms = (Image.ofProgram vo).dataSyms`) states of the written
 object (`objF0L_litProg`, `objF0L_dataSyms`). The reduction sites and the function table are the
-image's, as for `objF0` (not object data; `DriverAgrees` reads them from the image). -/
+image's, as for `objF0` (not object data; `DriverAgrees` reads them from the image).
+
+`localFuns` is made up: the F0L sample has no lambda (no certified image has one today, `META-LOAD`), so
+its own table is empty. The row makes `module_info/1` (x-entry 368, one parameter) a lambda with one
+capture and FunT index 0, so that `LoadsImage.lambdas` is witnessed on a table that is not empty
+(`objF0L_lambdaCode`, `ClosureLambda.closure_nondegenerate`). No code of the object makes a closure, and
+nothing else in this file reads the row. -/
 noncomputable def objF0L : Image :=
   { Image.ofCompiled tablesObjF0L with
     redsSites := imgF0L.redsSites
     funcs := imgF0L.funcs
+    localFuns := [((368, 1, 31), 0)]
     dataSyms := (Image.ofProgram viewObjF0L).dataSyms
     litProg := some viewObjF0L }
 
 theorem objF0L_litProg : objF0L.litProg = some viewObjF0L := rfl
+
+theorem objF0L_funcs : objF0L.funcs = [(358, 31, 0), (363, 31, 0), (368, 31, 1)] := rfl
+
+theorem objF0L_localFuns : objF0L.localFuns = [((368, 1, 31), 0)] := rfl
+
+/-- **The object's lambda table is not empty**: the made up lambda, of no argument and one capture. -/
+theorem objF0L_lambdaCode : objF0L.lambdaCode 31 0 0 1 = some 368 := by
+  unfold Image.lambdaCode
+  rw [objF0L_funcs, objF0L_localFuns]
+  rfl
 
 theorem objF0L_dataSyms : objF0L.dataSyms = (Image.ofProgram viewObjF0L).dataSyms := rfl
 
@@ -130,8 +147,10 @@ noncomputable def litsF0LWords : Mem := fun a =>
     else none
   else none
 
-/-- The constant area of the witness. The witness holds no map: no two keys are in order. -/
-noncomputable def litsF0L : ConstArea := { ConstArea.empty with words := litsF0LWords }
+/-- The constant area of the witness. The witness holds no map: no two keys are in order. Its lambdas
+are the object's (`LoadsImage.lambdas`). -/
+noncomputable def litsF0L : ConstArea :=
+  { ConstArea.empty with words := litsF0LWords, lambda := objF0L.lambdaCode }
 
 /-- Every word of the constant area is aligned and inside `[roBase, roBase + 2 ^ 32)`. -/
 theorem litsF0L_range {a : Nat} (h : (litsF0L a).isSome) :
@@ -664,7 +683,8 @@ theorem loadsImage_f0lit :
     thunkReturn := thunkReturn_f0lit
     arrivals := Runtime.OneProcess.arrivalsOk ⟨fun _ _ => rfl, fun _ => rfl⟩
     linkData := linkData_f0lit modelF0L rfl
-    litLoaded := litsF0L_loaded }
+    litLoaded := litsF0L_loaded
+    lambdas := rfl }
 
 /-- **`LINK-DATA` is not degenerate (R10)**: on the joint witness the object's data symbols include
 a literal, and the link places it, and the read-only literal area, at their section's base plus

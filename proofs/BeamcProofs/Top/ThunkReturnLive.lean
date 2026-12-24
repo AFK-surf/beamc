@@ -2038,7 +2038,8 @@ theorem loadsImage_live :
     thunkReturn := thunkReturn_live
     arrivals := ⟨fetchLocal_live, fun w pid _ h => (runtimeLive_reached_by_fetch w pid).symm.trans h⟩
     linkData := NativeModel.LinkData.of_eq fun _ => rfl
-    litLoaded := fun _ h => by cases h }
+    litLoaded := fun _ h => by cases h
+    lambdas := LoadsImageWitness.lambdaCode_f0.symm }
 
 /-- **`NO-EXIT-SIGNAL`'s joint witness (x86-64; lead 12-18 14:20).** In `modelLive` every field
 of the loader premise holds at once (`loadsImage_live`), a killing exit signal reaches the process
