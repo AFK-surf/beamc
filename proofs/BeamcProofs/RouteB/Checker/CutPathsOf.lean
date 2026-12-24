@@ -46,6 +46,7 @@ noncomputable def movesOf (f : BeamcCore.Opt.ssa.SsaFunction) (s : opt_verify.se
     (pc : BeamcCore.Opt.opt_verify.cut.PathCert) : Bool :=
   decide (pc.f_blocks.val ≠ [] ∧ ¬ (BeamcProofs.CertCheck.CutEndLabel.EndsEdge s tr ∧ RaiseEnd f pc))
 
+open Classical in
 theorem movesOf_true {f : BeamcCore.Opt.ssa.SsaFunction} {s : opt_verify.seg.Segment} {tr : List (Nat × Nat)}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} (h : pc.f_blocks.val ≠ []) (nr : ¬ RaiseEnd f pc) :
     movesOf f s tr pc = true := by
