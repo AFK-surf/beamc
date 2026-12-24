@@ -380,33 +380,33 @@ theorem fixed_edges {s : FnLift} {input : LiftInput} {j : Usize} {ins : beam.Bea
     rw [LiftB0MapSite.def_arg_edges defined, LiftB0MapSite.use_arg_edges usedSize, LiftB0MapSite.use_arg_edges used]
     exact LiftB0BifTrampoline.fail_arg_label nonzero failed )
 
-/-- The `effect_of` of `bs_start_match3` lists its failure label. -/
+/-- The `effect_of` of `bs_start_match3` and `bs_start_match4` lists its failure label. -/
 theorem start_edges {s : FnLift} {input : LiftInput} {j : Usize} {ins : beam.BeamInstr}
-    (atIndex : input.m.code.val[j.val]? = some ins) (opcode : ins.opcode = 166#u16)
+    (atIndex : input.m.code.val[j.val]? = some ins) (opcode : ins.opcode = 166#u16 ∨ ins.opcode = 170#u16)
     {e0 : BeamcCore.Lift.ssa.lift.Eff} (run : FnLift.effect_of s input j = ok (.Ok e0))
     {label : U32} (failArg : ins.args.val[0]? = some (.Label label)) (nonzero : label ≠ 0#u32) :
     label ∈ e0.edges.val := by
   unfold FnLift.effect_of at run
   rw [LiftRegisters.indexed_of_getElem? _ _ _ atIndex, bind_ok] at run
   obtain ⟨e, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  rw [opcode] at run
-  reduce_at run
-  obtain ⟨a0, a0At, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨e1, failed, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨e2, used, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨e3, defined, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain rfl := core.result.Result.Ok.inj (Result.ok_injective run)
-  have same : a0 = .Label label := by
-    obtain ⟨inside, a0Val⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ a0At
-    have hh : ins.args.val[(0#usize).val]? = some a0 := by rw [List.getElem?_eq_getElem inside, a0Val]
-    change ins.args.val[0]? = some a0 at hh
-    rw [hh] at failArg
-    exact Option.some.inj failArg
-  subst same
-  rw [LiftB0MapSite.def_arg_edges defined, LiftB0MapSite.use_arg_edges used]
-  exact LiftB0BifTrampoline.fail_arg_label nonzero failed
+  rcases opcode with opcode | opcode <;> rw [opcode] at run <;>
+  ( reduce_at run
+    obtain ⟨a0, a0At, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨e1, failed, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨e2, used, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨e3, defined, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := core.result.Result.Ok.inj (Result.ok_injective run)
+    have same : a0 = .Label label := by
+      obtain ⟨inside, a0Val⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ a0At
+      have hh : ins.args.val[(0#usize).val]? = some a0 := by rw [List.getElem?_eq_getElem inside, a0Val]
+      change ins.args.val[0]? = some a0 at hh
+      rw [hh] at failArg
+      exact Option.some.inj failArg
+    subst same
+    rw [LiftB0MapSite.def_arg_edges defined, LiftB0MapSite.use_arg_edges used]
+    exact LiftB0BifTrampoline.fail_arg_label nonzero failed )
 
 /-- The bytes of the literal `all`. -/
 theorem all_bytes : beamc_core.utf8Bytes "all" = (toStr "all").val := by
@@ -554,8 +554,8 @@ theorem fixed_get_site (p : PlacedAt runtime core real lifted folded entry s t o
     (p.next single) p.agree.process moves
 
 /-- **`bs_get_integer2`** (117). -/
-theorem get_integer_opcode : OpcodeSites .binary 117 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem get_integer_opcode : OpcodeRuns .binary 117 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨f, l, rfl, low, restEq, _⟩ := binary_lowered p.lowered family
   obtain ⟨fail, ms, live, sizeArg, unit, flagsArg, dstArg, sv, sizeSrc, d, fl, endian, signed, args, msDec, sizeDec,
     dDec, target, flagsDec, single⟩ := lower_get_integer p.opcode low
@@ -577,13 +577,14 @@ theorem get_integer_opcode : OpcodeSites .binary 117 := by
         flags_signed p.setting p.site p.linked flagsDec flagsRun, same] at row
       exact row)
     (fun x y q same => get_integer_agree runtime _ _ _ _ x y same)
-    (fun x y q exc proc trace ran => get_integer_keeps q exc proc trace ran) (ne_stuck_of_next moves)).continuing
+    (fun x y q exc proc trace ran => get_integer_keeps q exc proc trace ran) notStuck).continuing
 
-/-- **`bs_get_binary2` with a size operand** (119). The other form, the literal size `all`, is not here. -/
+/-- **`bs_get_binary2` with a size operand** (119). The literal size `all` is
+`LiftBitAllSite.get_binary_all`. -/
 theorem get_binary_sized (p : PlacedAt runtime core real lifted folded entry s t 119 instruction)
     (family : instrFamily instruction = .binary)
     (sized : ∀ sizeArg, p.ins.args.val[3]? = some sizeArg → atomName p.site.context.module sizeArg ≠ some "all")
-    {events : Trace} {s' : State World} (moves : LiftGuard.sourceStep runtime folded s = .next events s') :
+    (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck) :
     ∃ width, ContinuingSite runtime folded lifted core s t width := by
   obtain ⟨f, l, rfl, low, restEq, _⟩ := binary_lowered p.lowered family
   obtain ⟨fail, ms, live, sizeArg, unit, flagsArg, dstArg, sv, d, fl, args, msDec, dDec, target, flagsDec,
@@ -613,11 +614,11 @@ theorem get_binary_sized (p : PlacedAt runtime core real lifted folded entry s t
       rw [same] at row
       exact row)
     (fun x y q same => get_binary_agree runtime _ _ x y same)
-    (fun x y q exc proc trace ran => get_binary_keeps q exc proc trace ran) (ne_stuck_of_next moves)).continuing
+    (fun x y q exc proc trace ran => get_binary_keeps q exc proc trace ran) notStuck).continuing
 
 /-- **`bs_start_match3`** (166). -/
-theorem start_match_opcode : OpcodeSites .binary 166 := by
-  intro World runtime core _ real lifted folded entry s t s' events instruction p family moves
+theorem start_match_opcode : OpcodeRuns .binary 166 := by
+  intro World runtime core _ real lifted folded entry s t instruction p family notStuck
   obtain ⟨f, l, rfl, low, restEq, _⟩ := binary_lowered p.lowered family
   obtain ⟨fail, src, live, dstArg, sv, d, fl, args, srcDec, dDec, target, single⟩ := lower_start_match p.opcode low
   obtain ⟨rfl, rfl⟩ := List.cons.inj single
@@ -626,7 +627,7 @@ theorem start_match_opcode : OpcodeSites .binary 166 := by
   obtain ⟨-, xNarrow, -⟩ := LiftCleanEntry.placed_layout p.setting p.shape.toPlainBytecode p.site
   obtain ⟨dst, names, rfl, dstRange, aliasFree⟩ :=
     dst_of_register dDec xNarrow (p.below dstArg (by simp [args]))
-  obtain ⟨x, value⟩ := read_one p.fetched (ne_stuck_of_next moves)
+  obtain ⟨x, value⟩ := read_one p.fetched notStuck
   have srcsRead : [sv].mapM (FullBeam.Src.read s.frame.regs) = some [x] := by
     rw [List.mapM_cons, value]; rfl
   obtain ⟨skip, after, dispatch⟩ := p.site.lifted.emitsIn_dispatch p.site.emission p.site.active p.stopAt p.within
@@ -643,7 +644,7 @@ theorem start_match_opcode : OpcodeSites .binary 166 := by
       p.site.lifted.installed located caught)
   exact (LiftRecordFamily.fail_prim_site_process edgeArgsRead p.setting p.shape.codeFits p.site p.uncaught p.stopAt
     p.within p.found (by rw [opcode]; decide) (by rw [opcode]; decide) dispatch skipZero
-    (fun nonzero st e0 ran => start_edges p.found opcode ran (by simp [args]) nonzero)
+    (fun nonzero st e0 ran => start_edges p.found (.inl opcode) ran (by simp [args]) nonzero)
     (fun _ => LabelNotTryBlock.site_label_not_try p.setting p.shape.codeFits p.shape.tries p.site p.found
       (by rw [opcode]; decide) (by rw [opcode]; decide) (by simp [args]))
     (read_mono readRun p.site.active)
@@ -655,6 +656,6 @@ theorem start_match_opcode : OpcodeSites .binary 166 := by
     (fun q same => start_match_agree runtime _ x same)
     (fun q exc proc trace ran => start_match_keeps q exc proc trace ran)
     (context_reads p.setting p.site p.linked readRun (p.inRange (by simp [args])) srcDec value)
-    (p.next restEq) p.agree.process (ne_stuck_of_next moves)).continuing
+    (p.next restEq) p.agree.process notStuck).continuing
 
 end BeamcProofs.Top.LiftBitGetSites

@@ -5,7 +5,7 @@ import BeamcCore.Verify.Types
 /-!
 # LIT-VALUE-FROM-VERIFY (1), the value half: checked literal objects represent their values
 
-The pure half of `litWordRepr_of_check` (`Top/LitValue.lean`). It knows nothing of the extracted
+The pure half of `litWordRepr_of_view` (`Top/LitValue.lean`). It knows nothing of the extracted
 checker: it takes what `encode.verify.lits.check` establishes, restated over plain lists
 (`ObjOK`: the object of every bound literal, at its place, has the layout of its `LitNode`; a
 child slot holds the child's immediate or a reference to the child's own place), and the loaded

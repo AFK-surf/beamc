@@ -9,12 +9,16 @@ the `continuing` part of the coverage from all of them.
 The entry is a booted call's (`CleanEntry`). An entry pair that already carries a caught exception unrelated
 to the program agrees without a placement (`PendingLanding`), so the claim fails there.
 
-`ProgramShape` is what the sites proved so far (`record`) need of the program: its size, its literals, its
-tables and its labels. Another family may need more of what `check_narrow` checks without looking at an opcode
+`ProgramShape` is what the sites proved so far need of the program: its size, its literals, its tables, its
+labels and the operands of `bs_match`. Another family may need more of what `check_narrow` checks without looking at an opcode
 (function extents, distinct atoms, refused functions, ...); it is added here when that family's proof needs it.
 `check_narrow` gives it (`programShape_of_narrow`), but it refuses no opcode itself: a family is not true just
 because the certified build refuses its instructions today.
 `bifImports` is there for the family `bif`, whose sites are not proved yet.
+
+The runtime registers the names the lifter reads BIF first (`OtpBifTableN`, TCB row `R-RT-BIFTABLE`; the headline
+has it from `LoadsImage`). Without it a BIF call inside a `try` is no continuing site: the source calls the BIF,
+the linked target raises `undef`.
 -/
 
 namespace BeamcProofs.Top.LiftFamilySites
@@ -26,12 +30,16 @@ open BeamcProofs.Top.LiftHopGeneric
 open BeamcProofs.Top.LiftCleanEntry (CleanEntry PlainBytecode plain_of_narrow)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
 
-/-- The size, literals, tables and labels of an accepted program. -/
+/-- The size, literals, tables, labels and `bs_match` operands of an accepted program. -/
 structure ProgramShape (prog : BeamcCore.Lift.beam.BeamProgram) : Prop extends PlainBytecode prog where
   tabled : RecordTable.Tabled prog
   /-- The import of a BIF instruction is a BIF, and not `erlang:apply` (`BIF-IMPORT`). -/
   bifImports : NarrowBifImports.BifImports prog
   tries : LabelNotTryBlock.TryLabels prog
+  /-- No `bs_match` (182) command list names a typed register (`registers_narrow`, scoreboard `BSM-CMD-UNTYPED`). -/
+  untyped : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, ins.opcode = 182#u16 →
+    ∀ items : alloc.vec.Vec beamc_core.beam.BeamArg, .List items ∈ ins.args.val →
+      ∀ b ∈ items.val, ∀ r isY ty, b ≠ .TypedReg r isY ty
 
 theorem programShape_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) : ProgramShape prog where
@@ -39,6 +47,8 @@ theorem programShape_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : 
   tabled := RecordTable.tabled_of_narrow narrow
   bifImports := NarrowBifImports.bifImports_of_narrow narrow
   tries := LabelNotTryBlock.tryLabels_of_narrow narrow
+  untyped := fun m member =>
+    NarrowRegisters.bsMatchUntyped_of_registers (NarrowRegisters.registers_of_narrow narrow m member)
 
 /-- **The G4 obligation of one family.** From a safe booted entry `entry`, every reachable state that agrees
 with a target state, whose source instruction is in family `fam` and which takes a continuing step, is a
@@ -48,7 +58,8 @@ def FamilySites (fam : Family) : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (entry linkedEntry : State World),
-    Setting runtime core real lifted folded → ProgramShape real.beam → CleanEntry entry →
+    Setting runtime core real lifted folded → ProgramShape real.beam →
+    LiftVisibleExports.OtpBifTableN real.link real.link.names → CleanEntry entry →
     SafeFrom (LiftGuard.sourceStep runtime folded) entry →
     LiftMixed.StatesAgree core lifted entry linkedEntry →
     ∀ (s t s' : State World) (events : Trace) (instruction : LiftGuard.SourceInstruction),
@@ -65,7 +76,8 @@ def FamilySites (fam : Family) : Prop :=
 theorem continuing_of_families (families : ∀ fam, FamilySites fam) {World : Type}
     {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {entry linkedEntry : State World}
-    (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam) (clean : CleanEntry entry)
+    (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
+    (bifs : LiftVisibleExports.OtpBifTableN real.link real.link.names) (clean : CleanEntry entry)
     (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
     (entryAgree : LiftMixed.StatesAgree core lifted entry linkedEntry) :
     ∀ s t s' events,
@@ -76,12 +88,12 @@ theorem continuing_of_families (families : ∀ fam, FamilySites fam) {World : Ty
       ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width := by
   intro s t s' events reached targetReached agree moves
   obtain ⟨instruction, fetched⟩ := fetch_of_next moves
-  exact families (instrFamily instruction) runtime core real lifted folded entry linkedEntry setting shape clean
-    safe entryAgree s t s' events instruction reached targetReached fetched rfl agree moves
+  exact families (instrFamily instruction) runtime core real lifted folded entry linkedEntry setting shape bifs
+    clean safe entryAgree s t s' events instruction reached targetReached fetched rfl agree moves
 
 /-- **G4 for the `record` family.** -/
 theorem recordFamilySites : FamilySites .record := by
-  intro World runtime core _ real lifted folded entry linkedEntry setting shape clean _ _ s t s' events
+  intro World runtime core _ real lifted folded entry linkedEntry setting shape _ clean _ _ s t s' events
     instruction reached _ fetched family agree moves
   exact LiftRecordProgram.record_family_sites runtime core real lifted folded entry setting
     { toPlainBytecode := shape.toPlainBytecode, tabled := shape.tabled, tries := shape.tries } clean s t s' events
@@ -90,14 +102,15 @@ theorem recordFamilySites : FamilySites .record := by
 /-! ### G2b–G6 over every real lifter output of a program meeting `ProgramShape` -/
 
 /-- G2b–G6 (Front C; G4 by family): for every real lifter output of a program meeting `ProgramShape`
-(`continuing_of_families` needs it), from a booted entry whose folded source is safe, a resumable coverage of
-the folded source by the linked lifted program covers the pair (source entry, entry of the same call in the
-full-form translation). -/
+(`continuing_of_families` needs it), under the runtime's BIF table (`OtpBifTableN`), from a booted entry whose
+folded source is safe, a resumable coverage of the folded source by the linked lifted program covers the pair
+(source entry, entry of the same call in the full-form translation). -/
 def CoverageAll : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program)
     (folded : LiftGuard.SourceProgram),
     Setting runtime core real lifted folded → ProgramShape real.beam →
+    LiftVisibleExports.OtpBifTableN real.link real.link.names →
     ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) real.funTable = some input →
     ∀ call (process : Process World) start s,
       SourceBoot real.canonical call process start →

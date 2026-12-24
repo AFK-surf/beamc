@@ -910,8 +910,8 @@ inductive RowSem where
   /-- `CallRt RecvRemove` (`scheduler::recv_remove`): remove the peeked message and return its
   word; the event `evRecv pid msg`. -/
   | recvRemove
-  /-- `CallRt RecvWait` (`recv_wait_body`, `scheduler.rs:4461`), as `Spec.waitTimeout`: with an
-  unexamined message `0` (scan again); timeout `0` resets the scan and returns `1`; else the
+  /-- `CallRt RecvWait` (`scheduler::recv_wait_body`), as `Spec.waitTimeout`: timeout
+  `0` resets the scan and returns `1`; with an unexamined message `0` (scan again); else the
   runtime's `wait` (`Runtime.wait`): arrivals (scan again, `0`), a timeout (reset, `1`). Blocking
   (`BLOCK`, a suspended process) returns to the call site (`Resume.poll`) with the scheduler event:
   the process polls again when the scheduler resumes it, as the resumed source re-steps its
@@ -1291,15 +1291,17 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       s'.proc.pendingExit = s.proc.pendingExit ∧
     let mbF := s.proc.mbox.arrive ws (msgs.map (·.1))
     -- `ignore_msgs` (argument 2, a clauseless `receive after T`): messages, old or new, do not
-    -- end the wait (`recv_wait_body`, `scheduler.rs:4470`).
+    -- end the wait (`scheduler::recv_wait_body`).
     let listens := arch.arg s.m 2 = 0
-    if listens ∧ mbF.peek.isSome then
-      s'.m.pc = s.m.pc + 1 ∧
-      tr = [] ∧ w₁ = wF ∧ s'.proc.mbox = mbF ∧ s'.m.regs arch.retReg = 0
-    else if duration = some 0 then
+    -- A timeout of 0 ends the wait whatever the fetch brought (OTP 29.1.2 `msg_instrs.tab`, as in
+    -- `Spec.waitTimeout`); what came stays in the mailbox for the next receive.
+    if duration = some 0 then
       s'.m.pc = s.m.pc + 1 ∧
       tr = [] ∧ w₁ = wF ∧ s'.proc.mbox = mbF.reset ∧
         s'.m.regs arch.retReg = 1
+    else if listens ∧ mbF.peek.isSome then
+      s'.m.pc = s.m.pc + 1 ∧
+      tr = [] ∧ w₁ = wF ∧ s'.proc.mbox = mbF ∧ s'.m.regs arch.retReg = 0
     else
       ∃ outcome, runtime.wait wF s.proc.pid duration = (outcome, w₁) ∧
       tr = [.evYield] ∧

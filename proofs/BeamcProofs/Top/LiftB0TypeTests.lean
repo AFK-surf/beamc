@@ -152,7 +152,8 @@ theorem unary_opcode_plain (kind : Option ssa.TypeTest) :
 (`read_step`: a register emits nothing, an immediate one silent `move`), emits the test `op` on it into a
 fresh boolean and closes the row with `branch_on` (`readRun`, `tested`). `lowers` links that test row to
 the primitive `P` on the subject, `agree` gives `P`'s answer `passes`, and `sourceStep` the source's step
-on the same answer. -/
+on the same answer. The test may update the process when it holds: the source advances on `sourceProcess`,
+the target's test returns `targetProcess` of its current `reds`, and `processes` keeps them equal up to `reds`. -/
 theorem read_test_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
@@ -178,6 +179,7 @@ theorem read_test_site {runtime : Runtime World} {source : LiftGuard.SourceProgr
     {src : FullBeam.Src} {value : FullVal}
     (decoded : site.context.src subjectArg = some src) (read : src.read s.frame.regs = some value)
     {P : LiftSsaExt.Primitive} {passes : Bool} {failure : Nat}
+    {sourceProcess : Process World} {targetProcess : Nat → Process World}
     (lowers : ∀ (cond : ssa.ValId) (instruction : ssa.SsaInstr),
       ssa.lift.result_primitive cond op (LiftGuard.singletonArgument subject) none = ok instruction →
       site.fn.val_types.val[cond.val]? = some .Bool →
@@ -186,9 +188,12 @@ theorem read_test_site {runtime : Runtime World} {source : LiftGuard.SourceProgr
       LiftSsaExt.PrimitiveBlock P [CoreToFullSsa.operand site.entry.params.val subject]
         [CoreToFullSsa.slot site.entry.params.val cond] none body)
     (agree : ∀ (caller : Nat) reds, P.eval runtime caller { t.process with reds } [value] =
-      .values [.bool passes] { t.process with reds } [])
+      .values [.bool passes] (targetProcess reds) [])
     (sourceStep : LiftGuard.sourceStep runtime source s =
-      if passes then .next [] s.advance else jump runtime s failure)
+      if passes then .next [] { s.advance with process := sourceProcess } else jump runtime s failure)
+    (processes : ∀ reds, ({ s.process with reds := 0 } : Process World) = { t.process with reds := 0 } →
+      ({ (if passes then sourceProcess else s.process) with reds := 0 } : Process World) =
+        { targetProcess reds with reds := 0 })
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (argsRead : LiftHopGeneric.EdgeArgsRead)
     {real : LiftHopGeneric.RealLift core} (setting : LiftHopGeneric.Setting runtime core real program source)
@@ -256,12 +261,13 @@ theorem read_test_site {runtime : Runtime World} {source : LiftGuard.SourceProgr
     hstackAfter.trans (testedHstack.trans first.fields.2.2.2.2.1)
   have condType : site.fn.val_types.val[cond.val]? = some .Bool :=
     LiftMixed.types_kept_of_prefix typesKept cond .Bool (by rw [afterTypes, condNum]; simp)
-  exact LiftB0Arms.guard_arms (terms := [value]) site projected unique fits stopAt within found siteOther
+  exact LiftB0Arms.guard_arms_process (terms := [value]) (sourceProcess := sourceProcess)
+    (targetProcess := targetProcess ready.process.reds) site projected unique fits stopAt within found siteOther
     siteBif dispatch skipZero nextPc argsRead setting codeFits named' numbered' present
     (LiftB0Arms.edge_args_congr regs params edge) listed failPc readPrefix done
     (fun a small => grows.kept a small) first.types.length_le condNum appended noEdge closedAt contVal moved
     contAt contEmpty afterRegs afterHstack (lowers cond instruction made condType)
-    (by simp [subjectRead]) (by rw [readPrefix.process]; exact agree _ _) sourceStep
+    (by simp [subjectRead]) (by rw [readPrefix.process]; exact agree _ _) sourceStep (processes _)
 
 /-- **A unary type test at a frame placement, both arms closed.** The lifter reads the subject
 (`read_step`: a register emits nothing, an immediate one silent `move`), emits the test
@@ -320,7 +326,9 @@ theorem unary_guard_site {runtime : Runtime World} {source : LiftGuard.SourcePro
     dispatch skipZero readRun tested (fun st e0 run => unary_edges found opcode run (by simp [args]) labelOf)
     linked range decoded read
     (fun cond instruction made condType => lowers op cond subject instruction chosen made condType)
-    (fun caller _ => agree caller _) sourceStep nextPc argsRead setting codeFits failPc
+    (sourceProcess := s.process) (targetProcess := fun reds => { t.process with reds })
+    (fun caller _ => agree caller _) sourceStep
+    (fun reds same => by simp only [ite_self]; exact same) nextPc argsRead setting codeFits failPc
 
 /-! ### The families -/
 
