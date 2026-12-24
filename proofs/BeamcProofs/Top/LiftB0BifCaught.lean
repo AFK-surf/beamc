@@ -170,7 +170,7 @@ theorem bif_caught_site
     (notApply : runtime.isApply m f values.length = false)
     {handler : Handler} {outer : List Handler} (sourceHandler : s.frame.handlers = handler :: outer)
     {outcome : BifOutcome} {world : World} {bifTrace : Trace}
-    (invoked : runtime.bifStep s.process.world s.currentModule m f values = (outcome, world, bifTrace)) :
+    (invoked : runtime.bifCall s.process s.currentModule m f values = (outcome, world, bifTrace)) :
     ContinuingSite runtime source program core s t := by
   have projected := setting.links
   have fits := site.lifted.rows
@@ -438,7 +438,7 @@ theorem bif_site (argsRead : EdgeArgsRead)
     (notTry : destLabel ≠ 0#u32 → LabelNotTry site destLabel) -- `LABEL-NOT-TRY`: `site_label_not_try`
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
     {outcome : BifOutcome} {world : World} {bifTrace : Trace}
-    (invoked : runtime.bifStep s.process.world s.currentModule m f values = (outcome, world, bifTrace))
+    (invoked : runtime.bifCall s.process s.currentModule m f values = (outcome, world, bifTrace))
     (totalSafe : ∀ e, FnLift.eff site.state site.bytecode = ok e → e.bif_total = true →
       ∀ exc, outcome ≠ .raised exc) :
     ∃ width, ContinuingSite runtime source program core s t width := by
@@ -555,7 +555,7 @@ theorem bif0_site
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (targetBuiltin : program.tables.exports m f 0 = .builtin)
     {outcome : BifOutcome} {world : World} {bifTrace : Trace}
-    (invoked : runtime.bifStep s.process.world s.currentModule m f [] = (outcome, world, bifTrace))
+    (invoked : runtime.bifCall s.process s.currentModule m f [] = (outcome, world, bifTrace))
     (raiseClear : ∀ exc, outcome = .raised exc → s.frame.handlers = []) :
     ∃ width, ContinuingSite runtime source program core s t width := by
   have projected := setting.links

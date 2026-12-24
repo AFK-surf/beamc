@@ -394,26 +394,38 @@ theorem pureOutcome_eq_none {names : List String} {modAtom funAtom : Nat} {args 
     pureOutcome names modAtom funAtom args = none := by
   simp only [pureOutcome, table, arith, Option.map_none]
 
+/-- An arithmetic call is not in the optimizer's table. -/
+theorem pureBif_of_pureArith {names : List String} {modAtom funAtom arity : Nat} {op : I64Op}
+    (h : pureArith names modAtom funAtom arity = some op) : pureBif names modAtom funAtom arity = none := by
+  unfold pureArith at h
+  unfold pureBif
+  cases hm : names[modAtom]? with
+  | none => rfl
+  | some modName =>
+    cases hf : names[funAtom]? with
+    | none => rfl
+    | some funName =>
+      rw [hm, hf] at h
+      simp only [pureArithByName] at h
+      split_ifs at h with erlang plus minus times
+      all_goals
+        obtain ⟨rfl, arity⟩ := erlang
+        subst funName
+        simp [pureBifByName, arity, pureBinaryByName]
+
+/-- A call that is no pure MFA is not in the optimizer's table. -/
+theorem pureBif_of_pureOutcome_none {names : List String} {modAtom funAtom : Nat} {args : List FullVal}
+    (h : pureOutcome names modAtom funAtom args = none) :
+    pureBif names modAtom funAtom args.length = none := by
+  cases table : pureBif names modAtom funAtom args.length with
+  | none => rfl
+  | some intrinsic => simp [pureOutcome_of_pureBif table] at h
+
 /-- An arithmetic call is not in the optimizer's table, so its outcome is `arithBifOutcome`. -/
 theorem pureOutcome_of_pureArith {names : List String} {modAtom funAtom : Nat} {args : List FullVal}
     {op : I64Op} (h : pureArith names modAtom funAtom args.length = some op) :
     pureOutcome names modAtom funAtom args = some (arithBifOutcome op args) := by
-  have table : pureBif names modAtom funAtom args.length = none := by
-    unfold pureArith at h
-    unfold pureBif
-    cases hm : names[modAtom]? with
-    | none => rfl
-    | some modName =>
-      cases hf : names[funAtom]? with
-      | none => rfl
-      | some funName =>
-        rw [hm, hf] at h
-        simp only [pureArithByName] at h
-        split_ifs at h with erlang plus minus times
-        all_goals
-          obtain ⟨rfl, arity⟩ := erlang
-          subst funName
-          simp [pureBifByName, arity, pureBinaryByName]
+  have table := pureBif_of_pureArith h
   simp only [pureOutcome, table, h, Option.map_some]
 
 /-- A call of another arity than 2 is no arithmetic call. -/
