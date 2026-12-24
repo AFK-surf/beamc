@@ -163,7 +163,7 @@ end
 
 /-- **`CallEnd`'s raised half**: from `callBif_both_threw`. `held` as in `callBack_callBif`: a register that holds the
 call's result holds the returned word. -/
-theorem callRaised_callBif {X : CutCtx World} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
+theorem callRaised_callBif {X : CutCtx World} {R' : SsaSym.W.Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
     {σ1 σ' : State World} (row : RaisedStep X σ1 σ') {ret : BitVec 64} (nv : ret = theNonValue)
     (held : ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret) : CallRaised X R' st2 res σ1 σ' :=
   ⟨row, fun r hr q hq => (held r hr q hq).trans nv⟩

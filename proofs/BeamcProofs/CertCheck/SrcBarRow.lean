@@ -412,7 +412,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     | results ns hbd e =>
       subst e
       rw [d1] at hbd
-      refine BeamcProofs.SsaSym.Ext.envDenote_bar at1.env p01 hsb hins S.uniq d2 dlen d4 ⟨henv, hread⟩ hbd
+      refine BeamcProofs.SsaSym.Ext.envDenote_bar (ps1 := { psp with next_dec := nd }) at1.env p01 hsb hins S.uniq d2 dlen d4 ⟨henv, hread⟩ hbd
         (fun d r hd hr => ?_) (fun hd => retI.none' hd)
       have node1 : ar1.nodes.val[r.val]? = some (.Val d) := own ins _ hins ns hb0 d r hd hr
       obtain ⟨l3, l3n, l3v⟩ := pendR r (by rw [hr]; exact List.mem_singleton_self _) preZ' d node1
@@ -441,7 +441,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       have dom := BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach hsb hins huses msg
         (by simp [BeamcProofs.SsaSym.Ext.symOperands,
           BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands])
-      exact BeamcProofs.SsaSym.Ext.envDenote_send at1.env pc3 hsb hins S.uniq S.dsafe dom ⟨henv, hread⟩ hv
+      exact BeamcProofs.SsaSym.Ext.envDenote_send (ps1 := { psp with next_dec := nd }) at1.env pc3 hsb hins S.uniq S.dsafe dom ⟨henv, hread⟩ hv
         nov1 (by omega) ne upd hps
         (sendT b' sb dst dest msg reds hsb (List.mem_of_getElem? hins)) (hx dst dest msg reds rfl)
   -- the call returned, so its result has a value: the value map stays

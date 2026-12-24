@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.RaisedOff
+import BeamcProofs.CertCheck.RetWord
 import BeamcProofs.CertCheck.SrcBarPart
 
 /-!
@@ -263,7 +264,7 @@ theorem raised_walk {x xe : WSt} (ch : Relation.ReflTransGen (ContStep (walkBody
     rw [hbi1v, List.getElem?_eq_getElem hb1, hb2]
     rfl
   · subst hm hp
-    exact .inr ⟨hs, by simp only; omega⟩
+    exact .inr ⟨hs, by omega⟩
   · rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
 
 end Walk
@@ -288,7 +289,7 @@ def RaisedStep (X : CutCtx World) (σ1 σ' : State World) : Prop :=
     (xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (t : BeamcCore.Opt.ssa.BlockId), ∃ vs exc process trace e,
     X.f.blocks.val[b]? = some sb ∧ sb.instrs.val[k]? = some (.CallBif d m fn xs (some t)) ∧
     σ1.frame.point.pc = blockPc X.f X.base b + k ∧
-    (xs.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = some vs ∧
+    (xs.val.map (operand X.entry)).mapM (FullSsa.Operand.read σ1.frame.regs) = some vs ∧
     X.runtime.callBif σ1.process σ1.currentModule m.val fn.val vs = (.raised exc, process, trace) ∧
     X.runtime.isApply m.val fn.val vs.length = false ∧ X.code.exports m.val fn.val vs.length = .builtin ∧
     BeamcProofs.Top.resumeStep (FullSsa.step X.runtime X.code) σ1 = .next e σ'
@@ -480,11 +481,11 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   obtain ⟨kids1, wf1⟩ := fuL _ (List.prefix_refl _)
   -- the arenas
   have p3 : absArena ar3 <+: absArena z'.1 :=
-    (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ hex).2 novL (by omega)
+    (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ hex).2 novL (by simp only; omega)
   have pz3 : absArena z.1 <+: absArena ar3 :=
     ((BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy).trans
       ((BeamcProofs.RouteB.Checker.SrcFrame.gt_instr_sym _ hsym).trans
-        (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hp))).2 nov3 (by have := p3.length_le; omega)
+        (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hp))).2 nov3 (by have := p3.length_le; simp only; omega)
   have n01 : z.1.nodes.val <+: z'.1.nodes.val := ext_prefix (pz3.trans p3)
   -- the pair's barrier is the target's
   obtain ⟨bar1, hbar1, hrr, -, -⟩ := pair_barrier_shape hp
@@ -500,7 +501,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       (bind_params_nil htb hpar ha psr) ⟨at1.md, by rw [h2.hbu]; exact at1.pc⟩ (by rw [h2.hbu]; exact at1.env)
       at1.ok.2.1.1 bdL S.uniq S.pscope (by rw [h2.hbu]; exact at1.reach)
       (fun _ _ _ _ _ _ q1 q2 _ => ((BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ q1).trans
-        (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ q2)).2 novL (by omega))
+        (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ q2)).2 novL (by simp only; omega))
       wf1.1 at1.safe (by
         intro dst ma fa ys _ _ _ _ _ _ he _ _
         cases he

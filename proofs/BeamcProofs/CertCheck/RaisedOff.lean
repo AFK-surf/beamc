@@ -75,7 +75,8 @@ theorem barrier_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
   | barrier res L prev nw h1 h2 h3 h4 h5 _ _ h6 =>
     obtain ⟨-, -, -, -, later⟩ := run_rec R rest (.inr (fun k hk => by cases hk)) ev1 rk1
     simp only [Prod.mk.injEq] at hlog
-    refine ⟨h1, ?_, fun x hx => ?_, _, ?_, ?_, rfl⟩
+    refine ⟨h1, ?_, fun x hx => ?_, { step := step, op := op, imm := imm, args := args, results := res, epoch := st.epoch },
+      ?_, ?_, rfl⟩
     · obtain ⟨⟨A, hA, -⟩, -⟩ := later
       exact ⟨A, by rw [hlog.2.2.1]; exact hA⟩
     · rw [h4] at hx
@@ -125,7 +126,7 @@ theorem srcOff_of_exc (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
   rw [hlog.1, hb1] at hbar
   obtain rfl := Option.some.inj hbar
   have epv : ep.val = st2.epoch.val := by rw [hep, hbe]; exact epoch_succ_val he2
-  have hres' : bar.results.val = [r] := by rw [← hrr bar hb1]; exact hres
+  have hres' : bar.results.val = [r] := by rw [← hrr bar hb1]; simpa [alloc.vec.Vec.deref] using hres
   obtain ⟨wr, hw, hne⟩ := pin bar r hb2 hres'
   rw [hlog.2.2.1, hl] at hA
   -- the check's literal is past the barrier: those before are of earlier epochs
@@ -182,7 +183,7 @@ theorem raisedOff (X : CutCtx World) : RaisedOff X := by
   refine srcOff_of_exc reads0 ht hy hs hpc hsg hi hte hex (.inl rfl) (logP.trans logZ) (by omega) ?_
     (preZ.trans pz) ?_
   · intro bar' hb'
-    rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn, hb'] at hbar
+    rw [show z.2.1.bars = psS0'.bars from congrArg (·.1) logZ, curZ, hn, hb'] at hbar
     rw [hrr, Option.some.inj hbar]
   · intro bar' r' hb' hr'
     obtain ⟨w, hw, hne⟩ := pin bar' r' hb' hr'

@@ -81,7 +81,7 @@ theorem raise_end_barrier {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
       { step := 0#u32, choice := 0#u32 } tr := by
     unfold CurRun
     simpa using r
-  obtain ⟨-, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e, hs0, hwalk,
+  obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e, hs0, hwalk,
     ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, we⟩,
     pairs, -, -⟩ := src_walk_end hA
   obtain ⟨gb, ws, rfl⟩ := he.edge (walk_end we rfl c0)
@@ -109,8 +109,11 @@ theorem raise_end_barrier {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
       exact src_walk_nv hwalk rfl
   have nbE : ∀ e, certcheck_mach.path_check.SrcOut.Edge t a ≠ .Bad e := fun _ h => by cases h
   obtain ⟨biE, gE, chE, lastE⟩ := src_walk_trace hwalk nbE hr.ne
-  have h1 := (raise_pair_lt chE lastE hr rfl _ _ rfl (by
-    rw [List.getElem?_eq_getElem (List.length_pos_iff.mpr hr.ne)]; rfl) (.inl rfl)).2
+  have z0 : (0#usize : Std.Usize).val = 0 := by first | rfl | simp
+  have hb0 : ((X.cert.cut.paths.val[pi.val]).f_blocks.val[(0#usize : Std.Usize).val]?.map (·.val)) =
+      some ((X.cert.cut.paths.val[pi.val]).f_blocks.val[0]'(List.length_pos_iff.mpr hr.ne)).val := by
+    rw [z0, List.getElem?_eq_getElem (List.length_pos_iff.mpr hr.ne)]; rfl
+  have h1 := (raise_pair_lt chE lastE hr rfl _ _ rfl hb0 (.inl rfl)).2
   apply h1
   have h2 : psE.bars = psS0.bars := congrArg (·.1) (walk_cursors chE nbE).log
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
