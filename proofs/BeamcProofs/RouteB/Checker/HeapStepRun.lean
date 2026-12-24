@@ -115,6 +115,52 @@ theorem data_step {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32
     have := (List.getElem?_eq_some_iff.mp hb).1
     omega
 
+/-- **An infallible `Float` step leaves the walk running** (beside `WalkNext.iter_writes`): it is no event. -/
+theorem iter_float_run {s : opt_verify.seg.Segment} {choices : Slice U32} {y z : WState} {stp : opt_verify.seg.SymStep}
+    (h : Iter s choices y z) (fz : Fine z) (hr : y.2.2.2.2 = true) (hs : s.steps.val[y.2.2.1.step.val]? = some stp)
+    (hk : stp.kind = .Float) (hf : stp.fails = ssa_sym.sym.NONE) : z.2.2.2.2 = true := by
+  obtain ⟨ar, st, cur, ev, run⟩ := y
+  obtain ⟨ar', st', cur', ev', run'⟩ := z
+  dsimp only at hr hs ⊢
+  subst hr
+  have bad : ∀ {k : U8}, ev' = certcheck_mach.Ev.Bad k → run' = false → k ≠ opt_verify.VALID → False := by
+    intro k e1 e2 hk
+    rcases fz with h | h
+    · rw [show run' = true from h] at e2; cases e2
+    · rcases h k with h | h
+      · exact h e1
+      · exact hk h
+  unfold Iter at h
+  unfold certcheck_mach.next_event_loop.body at h
+  simp only [↓reduceIte] at h
+  split at h
+  · have e := Result.ok_injective h
+    simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+    exact (bad e.2.2.2.1.symm e.2.2.2.2.symm (by unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide)).elim
+  obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  split at h
+  · have e := Result.ok_injective h
+    simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+    exact (bad e.2.2.2.1.symm e.2.2.2.2.symm (by unfold certcheck_mach.CM_SEGMENT opt_verify.VALID; decide)).elim
+  obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨stp', hstp', h⟩ := (bind_eq_ok _ _ _).mp h
+  have hs' := step_at hi2 hstp'
+  obtain rfl : stp = stp' := Option.some.inj (hs.symm.trans hs')
+  rw [hk] at h
+  have hb : (stp.fails != ssa_sym.sym.NONE) = false := by simp [hf]
+  simp only [hb, Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨⟨b, ar1, st1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b with
+  | true =>
+    have e := Result.ok_injective h
+    simp only [↓reduceIte, ControlFlow.cont.injEq, Prod.mk.injEq] at e
+    exact e.2.2.2.2.symm
+  | false =>
+    have e := Result.ok_injective h
+    simp only [Bool.false_eq_true, ↓reduceIte, ControlFlow.cont.injEq, Prod.mk.injEq] at e
+    exact (bad e.2.2.2.1.symm e.2.2.2.2.symm (by unfold certcheck_mach.CM_ALIAS opt_verify.VALID; decide)).elim
+
 /-! ## The op of a step that changes a register -/
 
 /-- **A local step that changes a register is a data op's**, and no `CmpRI`'s. -/
@@ -212,7 +258,8 @@ It speaks of this one state and its next step only: no premise reads a later sta
 along a run (LV's `moves`) may use it at its last step. `here` is what that induction gives at the state.
 
 Named premises, each of the walk at this step: `it` / `fz` (the accepted path's iteration), `swf`
-(`segWF_of_check_segment`), `fa` / `fa'` (`Facts` of the walk's arenas, from the path's end), `nnv`, `cmp` (the
+(`segWF_of_check_segment`), `fa` / `fa'` (`Facts` of the walk's arenas, from the path's end) and `nnv`, both asked
+after the step only where the walk still runs (`iter_float_run`), `cmp` (the
 epoch's writes fit 32 bits, TERMCMP-COUNT-U32; the rest of `CmpAt` is `InvBody`'s `SlotMem`), `prem` (`OpPrem`, #2077;
 asked only where the machine is at the current call's op, not at one the producer goes over before it), and `gW` (the
 walk's arena grew from the producer's). -/
@@ -228,8 +275,9 @@ theorem heapMoves_of_invBody {X : CutCtx World} {eC : Nat → BitVec 64} {pin : 
     {choices : Slice U32}
     (it : ∀ h : ci.val < X.segs.val.length, Iter X.segs.val[ci.val] choices y z) (fz : Fine z)
     (gW : BeamcProofs.CertCheck.AddSound.Grows W.arF y.1)
-    (fa : Facts y.1) (fa' : Facts z.1)
-    (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena z.1))
+    (fa : Facts y.1) (fa' : z.2.2.2.2 = true → Facts z.1)
+    (nnv : z.2.2.2.2 = true → y.1.nodes.val <+: z.1.nodes.val →
+      BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena z.1))
     (swf : ∀ (h : ci.val < X.segs.val.length) stp,
       X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some stp →
         SegWF (wArena y.1) (alloc.vec.Vec.deref stp.writes))
@@ -279,6 +327,9 @@ theorem heapMoves_of_invBody {X : CutCtx World} {eC : Nat → BitVec 64} {pin : 
     generalize stp.kind = k at hk
     cases k <;> simp [skel] at hk ⊢
   have hw := iter_writes (it hs) fz run hstp hak hf
+  have rz := iter_float_run (it hs) fz run hstp hak hf
+  have nnv := nnv rz (BeamcProofs.CertCheck.Walk.applyWrites_grows (Reads.ofState σt.m) hw).1
+  have fa' := fa' rz
   obtain ⟨sia, hH, eh⟩ := heapReg_tgtAt (Reads.ofState σt.m) CutStepGlue.gcGrows hT (.inl run) fa
   have hname : y.2.1.heap_reg.val = arch.heapReg := by rw [eh]; exact hreg
   have w := BeamcProofs.CertCheck.HeapMove.applyWrites_heapWord
