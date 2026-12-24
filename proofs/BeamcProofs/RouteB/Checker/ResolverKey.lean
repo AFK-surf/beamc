@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.EventTgt
 import BeamcProofs.RouteB.Checker.FollowStub
+import BeamcProofs.RouteB.E2.AdmittedF0
 import BeamcProofs.RouteB.E2.ApplyMfaRun
 import BeamcProofs.RouteB.E2.CallRun
 
@@ -31,6 +32,7 @@ open BeamcProofs.RouteB.Checker.MacroWindow (ProducerOf)
 open BeamcProofs.RouteB.Checker.RunPos
 open BeamcProofs.RouteB.Checker.WalkPos (running_of_step)
 open BeamcProofs.RouteB.E2 (MfaDecode)
+open BeamcProofs.RouteB.E2.AdmittedF0 (mfaDecode_vals f0Builtin_of_check)
 open BeamcProofs.Top (Traj InLen)
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
@@ -46,14 +48,13 @@ def Admitted (atoms : Slice String) (m f n : U32) : Prop :=
     alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
     mach_verify.linear.table.f0_builtin dm df (UScalar.cast .Usize n) = ok true
 
-/-- **The resolver's row and names** (of the program): the row decodes a key as the producer does, an admitted target
-is an F0 builtin by the program's atom names, and the packed thunk's id is the resolver's only. -/
+/-- **The resolver's row and names** (of the program): the row reads the key's three 16-bit fields (`Top`'s
+`unpackMfa`), the producer's atoms have the program's names, and the packed thunk's id is the resolver's only. -/
 structure Keys (P : WProg World) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop where
   sem : (P.tbl.row (.thunk .applyMfaPacked)).sem = .applyMfa (.packed unpack) exportOf
-  decode : ∀ (k : U64) (m f n : U32), MfaDecode k m f n → unpack k.bv = some (m.val, f.val, n.val)
-  names : ∀ g, g < P.nfun → ∀ m f n : U32, Admitted (P.W g).atoms m f n →
-    F0Builtin (P.prog.atomName m.val) (P.prog.atomName f.val) n.val
+  unpack : ∀ w, unpack w = some (w.toNat % 65536, w.toNat / 65536 % 65536, w.toNat / 4294967296 % 65536)
+  atoms : ∀ g, g < P.nfun → ∀ i s, (P.W g).atoms.val[i]? = some s → P.prog.atomName i = s
   uniq : ∀ f : U32, P.tbl.thunkOf f.val = some .applyMfaPacked → mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f
 
 /-- **What the producer read at a resolver**: argument 1's register, the constant it found there, its decoding, and
@@ -123,7 +124,7 @@ theorem key_at {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : N
     unfold MachEv.Arch.arg
     rw [e, hm]
     exact v mm lr
-  exact ⟨m.val, fn.val, n.val, by rw [ha]; exact K.decode k m fn n h3, K.names _ hg m fn n h4⟩
+  exact ⟨m.val, fn.val, n.val, by rw [ha, K.unpack, mfaDecode_vals h3], f0Builtin_of_check (K.atoms _ hg) h4⟩
 
 /-- **A resolver that returned gave back `beamc_xret`.** -/
 theorem xret_at {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
