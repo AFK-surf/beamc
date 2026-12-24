@@ -53,18 +53,18 @@ theorem admitted_row_true {e : BeamcCore.MachVerify.mach_verify.linear.table.Adm
   split at h
   · rename_i ha
     obtain ⟨a1, h1, h⟩ := (bind_ok_iff _ _ _).mp h
-    obtain ⟨a2, h2, h⟩ := (bind_ok_iff _ _ _).mp h
-    obtain ⟨c1, hc1, h⟩ := (bind_ok_iff _ _ _).mp h
     obtain rfl : e.module = a1 := Result.ok_injective h1
+    obtain ⟨a2, h2, h⟩ := (bind_ok_iff _ _ _).mp h
     obtain rfl : s1 = a2 := Result.ok_injective h2
+    obtain ⟨c1, hc1, h⟩ := (bind_ok_iff _ _ _).mp h
     split at h
     · rename_i z1
       subst z1
       obtain ⟨a3, h3, h⟩ := (bind_ok_iff _ _ _).mp h
-      obtain ⟨a4, h4, h⟩ := (bind_ok_iff _ _ _).mp h
-      obtain ⟨c2, hc2, h⟩ := (bind_ok_iff _ _ _).mp h
       obtain rfl : e.function = a3 := Result.ok_injective h3
+      obtain ⟨a4, h4, h⟩ := (bind_ok_iff _ _ _).mp h
       obtain rfl : s3 = a4 := Result.ok_injective h4
+      obtain ⟨c2, hc2, h⟩ := (bind_ok_iff _ _ _).mp h
       have z2 : c2 = 0#i32 := by simpa using h
       subst z2
       have x1 := str_cmp_zero rm v1 hc1
@@ -120,19 +120,20 @@ theorem low16 (k : U64) : (UScalar.cast .U32 (k &&& 65535#u64)).val = k.val % 65
   rw [UScalar.cast_val_eq, UScalar.val_and, show (65535#u64 : U64).val = 2 ^ 16 - 1 from rfl,
     Nat.and_two_pow_sub_one_eq_mod]
   simp [Nat.mod_mod_of_dvd]
+  omega
 
 /-- **An admitted target is an `F0Builtin` by the names of its atoms.** -/
-theorem f0Builtin_of_check {atoms : Slice String} {name : Nat → String}
-    (names : ∀ i s, atoms.val[i]? = some s → name i = s) {m f n : U32}
+theorem f0Builtin_of_check {atoms : Slice String} {nm : Nat → String}
+    (names : ∀ i s, atoms.val[i]? = some s → nm i = s) {m f n : U32}
     (h : ∃ sm sf dm df,
       Slice.index_usize atoms (UScalar.cast .Usize m) = ok sm ∧
       Slice.index_usize atoms (UScalar.cast .Usize f) = ok sf ∧
       alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
       alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
       mach_verify.linear.table.f0_builtin dm df (UScalar.cast .Usize n) = ok true) :
-    F0Builtin (name m.val) (name f.val) n.val := by
+    F0Builtin (nm m.val) (nm f.val) n.val := by
   obtain ⟨sm, sf, dm, df, h1, h2, h3, h4, h5⟩ := h
-  have at' : ∀ {x : U32} {s}, Slice.index_usize atoms (UScalar.cast .Usize x) = ok s → name x.val = s := by
+  have at' : ∀ {x : U32} {s}, Slice.index_usize atoms (UScalar.cast .Usize x) = ok s → nm x.val = s := by
     intro x s hx
     obtain ⟨lt, rfl⟩ := BeamcProofs.Lift.AtomTable.slice_index_ok hx
     have e := BeamcProofs.Lift.AtomTable.cast_u32_usize x
