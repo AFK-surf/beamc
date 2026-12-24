@@ -5424,7 +5424,7 @@ theorem callBif_edge_row (runtime : Runtime World) {s : State World}
       rfl
     · have e : rw' = .ext (.caughtCall (.callImport ma.val fa.val (xs.val.map (operand entry))
           (.keep (slot entry d))) edge) := by
-        simp [callEdge, hT, CoreToFullSsa.instr] at lowered
+        simp [callEdge, hT, instr] at lowered
         exact lowered.symm
       rw [hstep, e]
       rfl
@@ -5598,8 +5598,12 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
   refine ⟨s', tr, hres, ⟨dd, ma, fa, xs, vs, exc, process, trace, rfl, hrd, hcb, er⟩,
     by rw [md']; exact at_.1, pc', ?_, wfEnd, Relation.ReflTransGen.tail reach edge⟩
   rw [regs']
-  refine envDenote_edge envc (pre01.trans (by rw [← harr]; exact pre2)) edge ht uniq
+  have pre02 : absArena ar <+: absArena ar' := by
+    rw [harr] at pre2
+    exact pre01.trans pre2
+  refine envDenote_edge envc pre02 edge ht uniq
     (fun w hw => by rw [nop] at hw; cases hw) (fun w hw => ⟨by rw [bothers w hw], rfl⟩) br
+    (fun w hw => by rw [nop] at hw; cases hw)
 
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 /-- **Rule 8, a taken failure row** (`src_row … takes = Left t []`, then `bind_params` with no
