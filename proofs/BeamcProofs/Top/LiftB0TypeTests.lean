@@ -1,4 +1,5 @@
 import BeamcProofs.Top.LiftB0Arms
+import BeamcProofs.Top.LiftHeadReads
 
 /-! Type tests at a frame placement (M1 tests/branches package, lift side): every unary type test
 and the tuple-arity test (`liftUnaryGuard`: opcodes 45–58, 77, 114, 129, 156, 186) is a
@@ -664,10 +665,9 @@ theorem map_fields_edges {s : FnLift} {input : LiftInput} {j : Usize} {ins : bea
     dsimp only at h; unfold FnLift.effect_of_loop46.body at h; exact h)) loopRun).trans
     (LiftB0Arms.use_arg_edges used)
 
-/-- **L7, closed: `has_map_fields` (157) on an X register, at a frame placement.** The lifter reads
-the subject register (nothing emitted) and the key list (`read_prefix_list`: an immediate key is
-one silent `move`), then emits the raw-Boolean `hasMapFields` test and its branch; both arms close
-through `guard_arms`. -/
+/-- **L7, closed: `has_map_fields` (157), at a frame placement.** The lifter reads the subject and the
+key list (`head_list_reads`: an immediate operand is one silent `move`), then emits the raw-Boolean
+`hasMapFields` test and its branch; both arms close through `guard_arms`. -/
 theorem map_fields_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
@@ -676,19 +676,19 @@ theorem map_fields_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
     (within : site.bytecode < stop)
-    {ins : beam.BeamInstr} {failArg keysArg : beam.BeamArg} {r : U32} {keyArgs : Slice beam.BeamArg}
-    {keySrcs : List FullBeam.Src} {m : FullVal} {keys : List FullVal} {failure : Nat}
+    {ins : beam.BeamInstr} {failArg subjectArg keysArg : beam.BeamArg} {keyArgs : Slice beam.BeamArg}
+    {src : FullBeam.Src} {keySrcs : List FullBeam.Src} {m : FullVal} {keys : List FullVal} {failure : Nat}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 157#u16)
-    (args : ins.args.val = [failArg, .XReg r, keysArg])
+    (args : ins.args.val = [failArg, subjectArg, keysArg])
     (listed : BeamcCore.Lift.ssa.lift.list_of keysArg = ok keyArgs)
-    (srcRange : r.val < site.state.lay.nx.val)
+    (subjectRange : LiftReadPrefix.ArgInRange site.state subjectArg)
     (linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
     (keysRange : ∀ a ∈ keyArgs.val, LiftReadPrefix.ArgInRange site.state a)
     (keysDecoded : keyArgs.val.mapM site.context.src = some keySrcs)
-    (read : s.frame.regs r.val = some m)
+    (decoded : site.context.src subjectArg = some src) (read : src.read s.frame.regs = some m)
     (keyValues : keySrcs.mapM (FullBeam.Src.read s.frame.regs) = some keys)
     (fetched : source.fetch s.frame.point =
-      some (.reference (.exec .hasMapFields (.reg r.val :: keySrcs) [] (some failure))))
+      some (.reference (.exec .hasMapFields (src :: keySrcs) [] (some failure))))
     (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (argsRead : LiftHopGeneric.EdgeArgsRead)
     {real : LiftHopGeneric.RealLift core} (setting : LiftHopGeneric.Setting runtime core real program source)
@@ -701,7 +701,7 @@ theorem map_fields_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   obtain ⟨skipZero, mapArg, mapId, mapState, keysArg', keyArgs', keyIds, keysState, operands, failArg', label',
     mapAt, readMap, keysAt, listedAt, readKeys, operandsVal, failAt, labelAt, tested⟩ :=
     LiftB0Test.map_fields_dispatch found opcode dispatch
-  have mapIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 1#usize = ok (.XReg r) := by
+  have mapIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 1#usize = ok subjectArg := by
     simp [Slice.index_usize, alloc.vec.Vec.deref, args]
   have keysIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 2#usize = ok keysArg := by
     simp [Slice.index_usize, alloc.vec.Vec.deref, args]
@@ -714,11 +714,9 @@ theorem map_fields_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   subst failArg'
   have labelEq := Result.ok_injective (labelAt.symm.trans labelOf)
   subst label'
-  obtain ⟨rfl, binding⟩ := LiftB0Test.read_x readMap
-  -- the key reads keep the frame and only grow the active row
-  have keysLoop := readKeys
-  simp only [FnLift.read_list] at keysLoop
-  have grown := LiftReadPrefix.read_list_loop_mono _ _ _ _ _ _ _ _ _ _ site.active keysLoop
+  -- the reads keep the frame and only grow the active row
+  obtain ⟨subjectGrows, keysGrow⟩ := LiftReadPrefix.head_list_mono readMap readKeys site.active
+  have grown := subjectGrows.trans keysGrow
   have keysActive : keysState.cur = some site.current := grown.fields.2.2.1.trans site.active
   obtain ⟨keysRow, keysRowAt, keysGrown⟩ := grown.row _ site.prefixAt
   -- the test and the branch
@@ -749,17 +747,11 @@ theorem map_fields_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     exact (List.prefix_append _ _).trans typesKept
   have condType : site.fn.val_types.val[cond.val]? = some .Bool :=
     LiftMixed.types_kept_of_prefix typesKept cond .Bool (by rw [afterTypes, condNum]; simp)
-  -- the key prefix
-  obtain ⟨ready, keysRun, keysDone, keysRead, keysKept⟩ :=
-    LiftReadPrefix.read_prefix_list site projected unique fits readKeys keysDecoded keyValues keysRange linked
-      (by rw [← afterLits]; exact litsKept) keysRowAt keysLater keysTypes
-  have mapReady : (CoreToFullSsa.operand site.entry.params.val mapId).read ready.frame.regs = some m := by
-    have bound : keysState.regs.val[r.val]? = some (some mapId) := by
-      rw [keysDone.frame.2.1]; exact binding
-    have agree := keysDone.registers.1 r.val (by rw [keysDone.frame.2.2.1]; exact srcRange) mapId bound
-    show ready.frame.regs (CoreToFullSsa.slot site.entry.params.val mapId) = some m
-    rw [← agree]
-    exact read
+  -- the reads
+  obtain ⟨ready, keysRun, keysDone, operandsRead, keysKept⟩ :=
+    LiftReadPrefix.head_list_reads (runtime := runtime) site projected unique fits readMap readKeys decoded read
+      subjectRange keysDecoded keyValues keysRange linked keysRowAt keysLater keysTypes
+      (by rw [← afterLits]; exact litsKept)
   -- the fail label
   obtain ⟨dest, named, numbered, present, edge⟩ := LiftB0Arms.target_label_edge targeted
   obtain ⟨_, _, regsAfter, paramsAfter, labelsAfter, numbersAfter, hstackAfter, _⟩ :=
@@ -798,15 +790,15 @@ theorem map_fields_site {runtime : Runtime World} {source : LiftGuard.SourceProg
       exact (Option.some.inj lowered).symm
   have targetRead : (operands.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM
       (FullSsa.Operand.read ready.frame.regs) = some (m :: keys) := by
-    rw [operandsVal, List.map_cons, List.mapM_cons, mapReady, keysRead]
-    rfl
+    rw [operandsVal]
+    exact operandsRead
   exact LiftB0Arms.guard_arms site projected unique fits stopAt within found (by rw [opcode]; decide)
     (by rw [opcode]; decide) dispatch skipZero nextPc argsRead setting codeFits named' numbered' present
     (LiftB0Arms.edge_args_congr regs params edge) listedEdges failPc keysRun keysDone keysKept
     grown.types.length_le condNum appended noEdge closedAt contVal moved contAt contEmpty afterRegs afterHstack
     (LiftB0Arms.extended_row lowers) targetRead
     (LiftB0Test.map_fields_eval runtime ready.currentModule ready.process m keys)
-    (LiftB0Test.map_fields_source_step runtime source s fetched (src := .reg r.val) read keyValues)
+    (LiftB0Test.map_fields_source_step runtime source s fetched read keyValues)
 
 /-! ### `is_function2` (115) -/
 
