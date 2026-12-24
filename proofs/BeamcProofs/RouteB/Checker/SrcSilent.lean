@@ -203,6 +203,7 @@ inductive Sil (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.Pa
       {ps ps1 q : certcheck_mach.path_check.P} {w w1 : Std.U64} (bu kk : Std.Usize) (n : Std.U32)
       {t : Std.U32} {a : alloc.vec.Vec Std.U32} (lt : bu.val < f.blocks.val.length)
       (h : certcheck_mach.path_check.src_row ar f px ps bu kk true w = ok (.Left t a, ar1, ps1, w1))
+      (np : ps1.next_pair = ps.next_pair)
       (bind : certcheck_mach.path_check.bind_params f { ps1 with step := n } t a.deref = ok (true, q))
       (fin : ArOK ar1) (rest : Sil f px t.val 0 (ar1, q, w1) b' k' st') :
       Sil f px bu.val kk.val (ar, ps, w) b' k' st'
@@ -221,7 +222,7 @@ theorem Sil.trans {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfm
   induction h with
   | refl => exact h'
   | row bu kk n lt h np fin _ ih => exact .row bu kk n lt h np fin (ih h')
-  | taken bu kk n lt h bind fin _ ih => exact .taken bu kk n lt h bind fin (ih h')
+  | taken bu kk n lt h np bind fin _ ih => exact .taken bu kk n lt h np bind fin (ih h')
   | term bu n arm hb ht h bind fin _ ih => exact .term bu n arm hb ht h bind fin (ih h')
 
 /-- **A step of the walk from a block to the next**: the last step of `Sil`'s `taken` and `term`. -/
@@ -407,9 +408,9 @@ theorem sil_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
       safeFrom_resSteps st1.steps hs.safe⟩
     exact ⟨s2, tr1 ++ tr2, st1.trans st2, by
       rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, er2]; rfl, at2, pk1.trans pk2⟩
-  | taken bu kk n lt h bind fin _ ih =>
+  | taken bu kk n lt h np bind fin _ ih =>
     intro s hs
-    obtain ⟨s1, tr1, st1, er1, at1, pk1⟩ := silEdge_quiet S (.taken bu kk n lt h bind fin) s hs
+    obtain ⟨s1, tr1, st1, er1, at1, pk1⟩ := silEdge_quiet S (.taken bu kk n lt h np bind fin) s hs
     obtain ⟨s2, tr2, st2, er2, at2, pk2⟩ := ih s1 at1
     exact ⟨s2, tr1 ++ tr2, st1.via.trans st2, by
       rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er1, er2]; rfl, at2, pk1.trans pk2⟩

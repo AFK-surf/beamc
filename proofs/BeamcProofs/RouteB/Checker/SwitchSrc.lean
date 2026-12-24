@@ -134,6 +134,8 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     {dargs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     (rows : RowsAt names code m f base entry link b.val)
     (hb : f.blocks.val[b.val]? = some blk) (hsw : blk.term = .Switch val kind cases dflt dargs)
+    -- U2: `src_switch` also accepts a `TupleArity` switch; its edge is U2-SWITCH-SRC's (RULES.md, P2)
+    (hk : kind = .Exact)
     (hterm : certcheck_mach.path_check.src_term ar f px ps b arm w = ok (.Edge t a, ar', ps', w'))
     (bind : certcheck_mach.path_check.bind_params f ps' t a.deref = ok (true, ps''))
     (at_ : s.currentModule = m ∧ s.frame.point.pc = blockPc f base b.val + blk.instrs.val.length)
@@ -158,9 +160,8 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) ∧ (absArena ar').WF ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ Ok S f E ar' ps'' ∧ ProcKeep s s' := by
   obtain ⟨uses, ops, ar1, hu, hs, nov1, hsw1⟩ := src_term_switch hterm hb hsw
-  have hk : kind = .Exact := (src_switch_edge hsw1).1
   have hnone : certcheck_mach.path_check.has_none a.deref = ok false := by
-    obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, hn, -⟩ := src_switch_edge hsw1
+    obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, hn, -⟩ := src_switch_edge hk hsw1
     exact hn
   subst hk
   have dom := switch_dom pterm reach hb hsw hu
@@ -181,7 +182,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       have ilt := (env.1 v i hv hn).1
       exact ⟨Nat.lt_of_lt_of_le ilt p01.length_le, by rw [laneOf_prefix p01 ilt]; exact env.2.2.2.1 v i hv hn⟩
   obtain ⟨okE, wfE, pre1E, ⟨n, dvd, en⟩, a0, vsym, arv, av, alen, hsv, novv, vne, preVE, facts, targs, arL,
-    hsel, wfL, pVL, novL, hea⟩ := ok_src_switch hsw1 nov bound lanes1 envT dsafe jframe justOk just fin ok1
+    hsel, wfL, pVL, novL, hea⟩ := ok_src_switch rfl hsw1 nov bound lanes1 envT dsafe jframe justOk just fin ok1
   subst en
   simp only [BeamcProofs.Ssa.deref_val] at facts hsel alen
   have bound1 : (absArena ar1).length < NONE := by have := pre1E.length_le; omega

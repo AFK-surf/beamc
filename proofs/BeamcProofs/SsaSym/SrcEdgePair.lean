@@ -4,7 +4,7 @@ import BeamcProofs.SsaSym.SrcRowPair
 # What an edge of the src walk does to the barrier pairs (EVENT-STEP's src side; LV)
 
 * `src_row_not_left`: a row that is not the taken failure row never leaves the block;
-* `src_taken_keep`: the taken failure row consumes no pair;
+* `src_taken_keep`: the taken failure row consumes no pair, except a raised `CallBif`, which consumes one;
 * `src_term_edge`: an edge out of a block is a `Jump`'s / `Branch`'s / `Switch`'s or a self tail
   call's, and consumes no pair;
 * `src_term_pair`: any other accepted terminator consumes no pair, except a `TailCallBif`, which
@@ -223,16 +223,36 @@ theorem src_row_not_left {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   · exact srcTail_not_left h
   · exact srcTailSend_not_left h
 
-/-- **The taken failure row consumes no pair.** -/
+/-- **The taken failure row consumes no pair**, or it is a `CallBif` whose exception check decided it
+raised (U1), which consumes one. -/
 theorem src_taken_keep {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize}
     {w w' : U64} {t : U32} {a : alloc.vec.Vec U32}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t a, ar', ps', w')) :
-    Kept ps ps' := by
+    Kept ps ps' ∨ (ps'.next_pair.val = ps.next_pair.val + 1 ∧ ps'.next_bar.val = ps.next_bar.val + 1 ∧
+      Log ps' = Log ps) := by
   obtain ⟨blk, ins, uses, args, ar1', -, -, -, -, -, -, -, s3, ar2, -, -, tk, -⟩ := src_row_taken h
-  obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, rfl⟩ := tk
-  obtain ⟨n', rfl⟩ := next_dec_shape hnd
-  rfl
+  rcases tk with tk | tk
+  · obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, rfl⟩ := tk
+    obtain ⟨n', rfl⟩ := next_dec_shape hnd
+    exact .inl rfl
+  · have h1 := takenExc_next tk
+    obtain ⟨-, -, key, r, ar3, ps1, w1, ps2, -, hp, -, -, hex, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
+    obtain ⟨h2, h3⟩ := pair_barrier_next_bar hp
+    obtain ⟨n, rfl⟩ := exc_decide_shape hex
+    exact .inr ⟨h1, h2, h3⟩
+
+/-- The taken row, as the pairing cursors see it: like any row, they stay or both move by one. -/
+theorem src_taken_cursors {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize}
+    {w w' : U64} {t : U32} {a : alloc.vec.Vec U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t a, ar', ps', w')) :
+    Cursors ps ps' := by
+  rcases src_taken_keep h with e | ⟨h1, h2, h3⟩
+  · obtain ⟨e1, e2⟩ := Prod.mk.inj e
+    obtain ⟨e2, e3⟩ := Prod.mk.inj e2
+    exact ⟨e3, .inl ⟨e1, e2⟩⟩
+  · exact ⟨h3, .inr ⟨h1, h2⟩⟩
 
 /-! ## The join rows of BRANCH-JOIN -/
 

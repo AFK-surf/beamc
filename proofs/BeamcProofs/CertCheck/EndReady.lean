@@ -34,7 +34,7 @@ open BeamcProofs.Ssa (vidx_ok)
 open BeamcProofs.SsaSym (Env EnvTyped valLane NONE)
 open BeamcProofs.SsaSym.W
 open BeamcProofs.SsaSym.Ext (absArena Log ResVia Quiet src_row_pair src_row_taken_ne_next src_row_not_left
-  src_taken_keep src_term_edge src_term_pair src_term_bif src_term_exit)
+  src_taken_cursors src_term_edge src_term_pair src_term_bif src_term_exit)
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
@@ -440,10 +440,7 @@ theorem rows_pair_le {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BStat
     | Left t a =>
       cases takes with
       | false => exact absurd hrow src_row_not_left
-      | true =>
-        have e := kept_pair (src_taken_keep hrow)
-        simp only
-        rw [e]
+      | true => exact (cursors_le (src_taken_cursors hrow) : ps.next_pair.val ≤ ps1.next_pair.val)
     | Bad e =>
       simp only [certcheck_mach.path_check.row_left, Result.ok.injEq] at hleft
       subst hleft
@@ -673,7 +670,8 @@ theorem walk_to_last (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
         exact hedge hq
       · rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
     rcases rows_to_pair ltb chz gR finR nbR hzR.left with
-      ⟨z1, z2, c1, c2, l1, l2, hsil, e1, e2⟩ | ⟨hl, hp, hsil⟩ | ⟨z1, t, a, p1, s1, hl, e2, hp, hrow, hsil⟩
+      ⟨z1, z2, c1, c2, l1, l2, hsil, e1, e2⟩ | ⟨hl, hp, hsil⟩ |
+        ⟨z1, t, a, p1, s1, -, -, -, hz1, hl, e2, hp, hrow, hsil⟩
     · -- a pair consumed after `z` is one too many
       exfalso
       have le2 := rows_pair_le (rtg_to_last (c1.tail c2) chz (blk_stop stop)) nbR
@@ -767,6 +765,12 @@ theorem walk_to_last (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
           ⟨hzR.going, hzR.blk, hzR.hbu, hzR.hsb, hzR.harm, chR, rfl⟩, hsil, hp,
           hk, nbif, i2, _, _, _, hterm, frE⟩
     · -- the taken failure row
+      rcases hp with hp | hp
+      swap
+      · -- a raised `CallBif` consumes a pair: one too many
+        exfalso
+        simp only at hp
+        omega
       simp only at hl e2 hp hrow
       subst hl
       rcases tl with ⟨ho, rfl, rfl, rfl⟩ | ⟨h, -⟩
@@ -774,8 +778,11 @@ theorem walk_to_last (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
       · cases h
       have ho' : o = .Edge t a := (Option.some.inj ho).symm
       refine goOn t a ho' hp (fun hb => ⟨_, _, _, hsil, ?_⟩)
+      have np1 : p1.next_pair = z1.2.1.next_pair := by
+        rw [e2] at hp
+        exact hp.trans hz1.symm
       rw [e2] at hb
-      exact .taken bu z1.2.2.2.1 s1 ltb hrow hb finR
+      exact .taken bu z1.2.2.2.1 s1 ltb hrow np1 hb finR
 
 /-- **From a row of the src walk to its exit or raise**, given that the accepted walk consumes no pair after it. -/
 theorem walk_to_end (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}

@@ -203,7 +203,7 @@ theorem sil_fr {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.P
   induction run with
   | refl => exact BeamcProofs.RouteB.Checker.ArenaFrame.Fr.refl _
   | row _ _ _ _ h _ _ _ ih => exact (rowFr f px _ _ _ _ _ _ _ _ _ _ h).trans ih
-  | taken _ _ _ _ h _ _ _ ih => exact (rowFr f px _ _ _ _ _ _ _ _ _ _ h).trans ih
+  | taken _ _ _ _ h _ _ _ _ ih => exact (rowFr f px _ _ _ _ _ _ _ _ _ _ h).trans ih
   | term _ _ _ _ _ h _ _ _ ih => exact (termFr f px _ _ _ _ _ _ _ _ _ h).trans ih
 
 /-- **Both sides at the barrier.** At a target step that stops at a barrier the walk accepts, from the
