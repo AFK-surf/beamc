@@ -20,7 +20,7 @@ import BeamcProofs.Top.CutNoTrap
 * `slots`: `cut_abi`'s save slots are the mask's (`cut_abi_slots`);
 * `good`: `check_mach`'s last check, `tgt_cover`;
 * `room`: the arena only grows along `check_mach`, whose last arena did not overflow;
-* `EdgeStat.wf`, `sig`, `callee`: `check_program`'s acceptance of the lowered program.
+* `EdgeStat.wf`, `sig`, `callee`: each function of the lowered program well typed (`WfTyped`).
 
 Named premises, each with its row in `RULES.md`: `stat` / `link` / `lits` as in `CutNoTrap.fnFacts_of`;
 `tie` (CUT-NRETS: the program header's check, `CutProg.progStat_of` gives it);
@@ -267,10 +267,12 @@ theorem contractNames_of (hd : d.Accepts low target mach' certs sigs g) (E : Cut
     exact (Option.some.inj hk).symm
   exact locs_named_spec hnm x (by rw [hk']; exact hx)
 
-/-- **`EdgeStat` of an accepted function** on x86-64, of a lowered program `check_program` accepted. -/
+/-- **`EdgeStat` of an accepted function** on x86-64, of a lowered program whose functions are well typed. -/
 theorem edgeStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutEnv World)
     (p : BeamcCore.Opt.ssa.SsaProgram) (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
-    (harch : E.arch = MachEv.Arch.x86) (wf : BeamcCore.Opt.opt.wf.check_program p = ok (.Ok ()))
+    (harch : E.arch = MachEv.Arch.x86)
+    (wf : ∀ (g : Nat) (f : BeamcCore.Opt.ssa.SsaFunction), p.functions.val[g]? = some f →
+      BeamcProofs.SsaSym.WfTyped (sigsOf p) f)
     (ids : Opt.FullPassSound.Gvn.FunctionIds p) (row : p.functions.val[g]? = some d.lf.ssa)
     (stat : ∀ Es : Env, EnvTyped (cutCtxOf E p t g d).f Es → Es.literal = (cutCtxOf E p t g d).link.literal →
       (cutCtxOf E p t g d).SrcNames Es → Statics (cutCtxOf E p t g d) Es) :
@@ -291,7 +293,7 @@ theorem edgeStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : Cu
     rw [h]
     rfl
   callee := (baseOf_spec ids row).1
-  wf := BeamcProofs.SsaSym.wfTyped_of_check_program wf row
+  wf := wf _ _ row
   sig := by
     show (p.functions.val[d.lf.ssa.id.val]?).map _ = _
     rw [ids g _ row, row]
@@ -326,7 +328,9 @@ theorem room_of (hd : d.Accepts low target mach' certs sigs g) : d.arP.overflow 
 /-- **`FnStat` of an accepted function** on x86-64. -/
 theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutEnv World)
     (p : BeamcCore.Opt.ssa.SsaProgram) (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
-    (harch : E.arch = MachEv.Arch.x86) (wf : BeamcCore.Opt.opt.wf.check_program p = ok (.Ok ()))
+    (harch : E.arch = MachEv.Arch.x86)
+    (wf : ∀ (g : Nat) (f : BeamcCore.Opt.ssa.SsaFunction), p.functions.val[g]? = some f →
+      BeamcProofs.SsaSym.WfTyped (sigsOf p) f)
     (ids : Opt.FullPassSound.Gvn.FunctionIds p) (row : p.functions.val[g]? = some d.lf.ssa)
     {P : WProg World} (hP : P.arch = MachEv.Arch.x86) (hX : P.X g = cutCtxOf E p t g d)
     (hpaths : P.paths g = pathsOf (P.X g))

@@ -228,7 +228,7 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
   have hrt : (P.X g).f.ret_types.val = (P.X f.val).f.ret_types.val := Option.some.inj sigr
   have hlow := BeamcProofs.Top.resumeStep_next step
   have safe' := BeamcProofs.SsaSym.Ext.safeFrom_next safe hlow
-  obtain ⟨⟨hrunning, noexit⟩, sk, ahead, rc⟩ := hs
+  obtain ⟨⟨hrunning, noexit⟩, sk, ahead, rc, nh⟩ := hs
   rw [hf] at rc
   refine ⟨_, _, ?_, RetArm.srcPlus_snoc run hlow, fin _ _ ks _
     ⟨entered_contract (rs := c.pB.ri.args.val) (pin := pin) (σt := σt) ec ea wf x4 (by rw [x1]; exact hrs) hoff hlen hle
@@ -239,7 +239,8 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
         (by rw [x1]; exact ((hregs _ (ck _ (.inr (.inl rfl))).1).trans (hcx.trans hctx)).trans (by rw [hproc])) rfl
         (by rw [hs']),
       by rw [x1, x2]; exact cutHeap_of heap.1 heap.2.1 heap.2.2⟩
-    ⟨⟨by rw [hs']; exact hrunning, by rw [hproc]; exact noexit⟩, ?_, ?_, by rw [hfn]; exact retChain_of hrt rc⟩
+    ⟨⟨by rw [hs']; exact hrunning, by rw [hproc]; exact noexit⟩, ?_, ?_, by rw [hfn]; exact retChain_of hrt rc, rfl,
+      (nh.keep pk.handlers pk.stack).2⟩
     hcsr pend'⟩
   · show eraseInternalEvents (List.append tr1 tr2) = eraseInternalEvents ([] : Trace)
     exact (eraseInternalEvents_append tr1 tr2).trans (by rw [er, er2]; rfl)

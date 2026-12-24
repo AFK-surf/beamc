@@ -151,7 +151,8 @@ structure Boot (P : WProg World) (mabi : MachEv.Abi) (cert : MachRel.Cert) (s0 :
 theorem Boot.stack {cert : MachRel.Cert} {σ0 : State World} (h : Boot P mabi cert s0 σ0) {R : WRun P mabi}
     {row : MachEv.AbiRow} (ret : (P.X s0.func).f.ret_types.val = [.Term]) : StackR P mabi R row [] σ0 s0 := by
   obtain ⟨_, _, _, _, init, -, -, e, -⟩ := h.boot
-  exact ⟨⟨init.2.2.2.1, init.2.2.2.2.2.2.2.2.1⟩, CalleeRun.stackK_nil (by rw [e]; rfl) init.2.2.1, h.ahead, ret⟩
+  exact ⟨⟨init.2.2.2.1, init.2.2.2.2.2.2.2.2.1⟩, CalleeRun.stackK_nil (by rw [e]; rfl) init.2.2.1, h.ahead, ret,
+    by rw [e]; exact ⟨rfl, fun _ h => absurd h List.not_mem_nil⟩⟩
 
 /-- **Position 0 of a run from a boot state is a cut point.** -/
 theorem Boot.cut {cert : MachRel.Cert} {σ0 : State World} (h : Boot P mabi cert s0 σ0) (hX : BootX P mabi cert)

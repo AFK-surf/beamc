@@ -941,12 +941,14 @@ structure ProcKeep (s s' : State World) : Prop where
   mailbox : s'.process.mailbox = s.process.mailbox
   pid : s'.process.pid = s.process.pid
   stack : s'.stack = s.stack
+  handlers : s'.frame.handlers = s.frame.handlers
 
-theorem ProcKeep.refl (s : State World) : ProcKeep s s := ⟨rfl, rfl, rfl, rfl⟩
+theorem ProcKeep.refl (s : State World) : ProcKeep s s := ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 theorem ProcKeep.trans {s s1 s2 : State World} (h : ProcKeep s s1) (h' : ProcKeep s1 s2) :
     ProcKeep s s2 :=
-  ⟨h'.world.trans h.world, h'.mailbox.trans h.mailbox, h'.pid.trans h.pid, h'.stack.trans h.stack⟩
+  ⟨h'.world.trans h.world, h'.mailbox.trans h.mailbox, h'.pid.trans h.pid, h'.stack.trans h.stack,
+    h'.handlers.trans h.handlers⟩
 
 /-- What a marker row does: one step to the next row, registers and module kept, trace erasing
 to `[]` (LV 12-14 21:07: only `evYield` / `evGcSafepoint`). -/
@@ -963,15 +965,15 @@ theorem charge_erase (runtime : Runtime World) (s : State World) (c : Nat) :
 
 theorem marker_line (runtime : Runtime World) (p : Program) (s : State World) :
     MarkerStep runtime p s (.prim ⟨.discard, [.constant .nil], [], none⟩) :=
-  ⟨_, _, rfl, rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩⟩
+  ⟨_, _, rfl, rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
 
 theorem marker_heap (runtime : Runtime World) (p : Program) (s : State World) (w : Nat) :
     MarkerStep runtime p s (.prim ⟨.gcSafepoint w, [], [], none⟩) :=
-  ⟨_, _, rfl, rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩⟩
+  ⟨_, _, rfl, rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
 
 theorem marker_reds (runtime : Runtime World) (p : Program) (s : State World) (c : Nat) :
     MarkerStep runtime p s (.control (.checkReductions c)) :=
-  ⟨_, _, rfl, charge_erase runtime s c, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩⟩
+  ⟨_, _, rfl, charge_erase runtime s c, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
 
 /-- The marker instructions' rows (`instrExt`). -/
 theorem marker_rows (runtime : Runtime World) (p : Program) (s : State World) {names : ExtCtx}
@@ -1107,8 +1109,8 @@ theorem jump_ok (runtime : Runtime World) (s : State World) (target : Nat) :
       ProcKeep s s' := by
   unfold jump
   split
-  · exact ⟨_, _, rfl, charge_erase runtime s 1, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩⟩
-  · exact ⟨_, _, rfl, rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩⟩
+  · exact ⟨_, _, rfl, charge_erase runtime s 1, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
+  · exact ⟨_, _, rfl, rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
 
 /-! ## `src_row`: a `Next` row without a barrier pair -/
 
@@ -3040,7 +3042,7 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
       rw [hv] at ex
       obtain ⟨epc, emd, eregs⟩ := advance_withRegs_pc s (s.frame.regs.write (slot entry vi) v)
       refine ⟨s.advance.withRegs (s.frame.regs.write (slot entry vi) v), [], by rw [BeamcProofs.Top.resumeStep_next (by rw [hstep]; exact ex)], rfl,
-        by rw [emd, at_.1], by rw [epc, at_.2]; omega, ?_, realized_wf_of rel wf1 (List.Forall₂.length_eq ops) inS (by simp [absInstrSym, absKind, hk']) (by simp [absInstrSym, absKind, hk']), reach', ⟨rfl, rfl, rfl, rfl⟩⟩
+        by rw [emd, at_.1], by rw [epc, at_.2]; omega, ?_, realized_wf_of rel wf1 (List.Forall₂.length_eq ops) inS (by simp [absInstrSym, absKind, hk']) (by simp [absInstrSym, absKind, hk']), reach', ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
       rw [eregs]
       refine envDenote_define env preA hb hk (recipe_pure_dests hrc) uniq (denote_lt hv) hv
         hne henv hread ?_ ?_
@@ -3076,7 +3078,7 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
       have hv' : denote (absArena ar') E i1.val = some v := by rw [denote_prefix E pre2 _ ilt]; exact hv
       obtain ⟨epc, emd, eregs⟩ := advance_withRegs_pc s (s.frame.regs.write (slot entry vi) v)
       refine ⟨s.advance.withRegs (s.frame.regs.write (slot entry vi) v), [], by rw [BeamcProofs.Top.resumeStep_next (by rw [hstep]; exact ex)], rfl,
-        by rw [emd, at_.1], by rw [epc, at_.2]; omega, ?_, wfup (realized_wf_of rel wf1 (List.Forall₂.length_eq ops) inS (by simp [absInstrSym, absKind, hk']) (by simp [absInstrSym, absKind, hk'])), reach', ⟨rfl, rfl, rfl, rfl⟩⟩
+        by rw [emd, at_.1], by rw [epc, at_.2]; omega, ?_, wfup (realized_wf_of rel wf1 (List.Forall₂.length_eq ops) inS (by simp [absInstrSym, absKind, hk']) (by simp [absInstrSym, absKind, hk'])), reach', ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
       rw [eregs]
       refine envDenote_define env preA hb hk dests uniq (Nat.lt_of_lt_of_le ilt l2) hv'
         (fun e => by have := Nat.lt_of_lt_of_le ilt l2; omega) henv hread ?_ ?_
@@ -3171,7 +3173,7 @@ theorem join_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx
       rw [hv] at ex
       obtain ⟨epc, emd, eregs⟩ := advance_withRegs_pc s (s.frame.regs.write (slot entry vi) v)
       refine ⟨s.advance.withRegs (s.frame.regs.write (slot entry vi) v), [], by rw [BeamcProofs.Top.resumeStep_next (by rw [hstep]; exact ex)], rfl,
-        by rw [emd, at_.1], by rw [epc, at_.2]; omega, ?_, realized_wf_of rel wf1 (List.Forall₂.length_eq ops) inS (by simp [absInstrSym, absKind, hk']) (by simp [absInstrSym, absKind, hk']), reach', ⟨rfl, rfl, rfl, rfl⟩⟩
+        by rw [emd, at_.1], by rw [epc, at_.2]; omega, ?_, realized_wf_of rel wf1 (List.Forall₂.length_eq ops) inS (by simp [absInstrSym, absKind, hk']) (by simp [absInstrSym, absKind, hk']), reach', ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
       rw [eregs]
       refine envDenote_unread (ps := { ps' with readable := ps.readable })
         (envDenote_define env preA hb hk (recipe_pure_dests hrc) uniq (denote_lt hv) hv
@@ -4558,7 +4560,7 @@ theorem edge_core (runtime : Runtime World) (code : Program) (names : ExtCtx)
     simp [vl, hpl, BeamcProofs.Ssa.deref_val]
   obtain ⟨fw1, fw2⟩ := foldl_write s.frame.regs hlenS ndS
   refine ⟨s', tr, hres, er, by rw [md']; exact at_.1, by rw [pc', het], ?_, wfu wf1, ?_,
-    ⟨pk.world, pk.mailbox, pk.pid, pk.stack⟩⟩
+    ⟨pk.world, pk.mailbox, pk.pid, pk.stack, pk.handlers⟩⟩
   · rw [regs']
     refine envDenote_edge (envP) (pre01.trans pre1)
       ⟨blk, hb, Or.inr (Or.inr ⟨rfl, harm, rfl, (List.getElem?_eq_some_iff.mp ht).1⟩)⟩

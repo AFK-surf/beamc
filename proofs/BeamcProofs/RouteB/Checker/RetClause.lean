@@ -234,7 +234,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
       (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) fun h => EmptySel.lead_notTail h tl
     obtain ⟨e1, e2, -, -, -, e6⟩ := Sh g hg
     have hfn : (R.T.st k.1).func = g := H.pos.1.trans e6
-    have rc := hs.1.2.2.2
+    have rc := hs.1.2.2.2.1
     rw [hfn] at rc
     obtain ⟨σ1, tr1, vs, run, er, pk, step, safe, hv, hcsr⟩ := BeamcProofs.CertCheck.XretVals.xret_vals R0 gcG
       H.path.2.1 H.tgt H.hpc H.hs H.iter H.body (H.none hno) H.facts H.run lk lf S.stat S.heap S.ret
@@ -263,7 +263,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   obtain ⟨d, ab⟩ := absorb_here H.pos H.call (fun _ _ h => nop h nofun) fun _ _ h => nop h nofun
   obtain ⟨e1, e2, -, -, -, e6⟩ := Sh g hg
   have hfn : (R.T.st k.1).func = g := H.pos.1.trans e6
-  have rc := hs.1.2.2.2
+  have rc := hs.1.2.2.2.1
   rw [hfn] at rc
   obtain ⟨σ1, tr1, vs, run, er, pk, step, safe, hv, hcsr⟩ := BeamcProofs.CertCheck.RetVals.ret_vals R0 gcG H.path.2.1
     H.tgt H.hpc H.hs H.iter H.body (H.none hno) H.facts H.run lk lf S.stat S.heap S.ret (by rw [e1]; exact al8)

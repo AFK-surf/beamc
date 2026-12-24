@@ -262,8 +262,8 @@ theorem left_back (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiR
       · cases hr; rfl
       · cases hr
   obtain ⟨σ2, rest, h2, sb, tb, rty, res, st, hent⟩ := stack_back (σ1 := σ0) (vs := [v]) hs
-    ⟨by rw [h0], by rw [h0], by rw [h0], hs0⟩ (by rw [show returnValues σ0 [v] = _ from hr]; exact nofun) lims exit call
-    noexit world mbox pid view
+    (by rw [h0]) (by rw [h0]) (by rw [h0]) hs0 (by rw [show returnValues σ0 [v] = _ from hr]; exact nofun)
+    lims exit call noexit world mbox pid view
   cases (show returnValues σ0 [v] = _ from hr).symm.trans h2
   rw [hf, rt] at rty
   refine ⟨evs, _, rest, hlow, ?_, sb, tb, rty, res, st, hent⟩

@@ -85,7 +85,7 @@ theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     (hk : P.kind g p i = .raise) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0)
     (site : ∀ q n, P.prog.opAt g q = some (.CallRt .Raise n) →
       RaiseSite P mabi g (movePc (R.T.st k.1) q) (R.T.st k'.1))
-    (nh : ∀ Q tr σ1, BeamcProofs.SsaSym.Ext.ResVia Q (P.X g).runtime (P.X g).code σs tr σ1 → NoHandlers σ1) :
+    (nh : NoHandlers σs) :
     RaiseTo P mabi R Stack σs k ev k' := by
   have F := fn g hg
   obtain ⟨pi, ci, ar0, w0, t, y, psT, lits, ar, st, stp, e, a, cl, H⟩ :=
@@ -113,6 +113,6 @@ theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   obtain ⟨ops, pcs, l, hL, hops, hpc, hp0, hjmp⟩ := RS.prop
   exact RaiseArm.raise_clause hP hA hRB hE hW CL h0 hz thunk Sh T hg hop he (br he) H.pos H.call hcal nres rfl hL hops
     hpc hp0 RS.quiet RS.callers keep hres hr hjmp hsem hcol hbuf RS.trace (args0 _ _ _ H.call) hxc run er row read
-    (nh _ _ _ run) h1 h2 hcls hw hx'
+    (nh.keep pk.handlers pk.stack) h1 h2 hcls hw hx'
 
 end BeamcProofs.RouteB.Checker.RaiseClause

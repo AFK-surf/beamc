@@ -240,7 +240,7 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
   cases sigr
   have hlow := BeamcProofs.Top.resumeStep_next step
   have safe' := BeamcProofs.SsaSym.Ext.safeFrom_next safe hlow
-  obtain ⟨⟨hrunning, noexit⟩, sk, ahead, rc⟩ := hs
+  obtain ⟨⟨hrunning, noexit⟩, sk, ahead, rc, nh⟩ := hs
   have hcsr : EntryCsr P mabi (fun r => s'.m.regs r) (_ :: ks) s' :=
     entryCsr_call (fun r hr => ck r (.inl hr)) (by rw [hs']; exact post) (K := ⟨g, cc, ch, eC, pin, k0, k,
       movePc σt c.pos.val, callCont σ1 (ds.map (slot (P.X g).entry))⟩) rfl rfl
@@ -262,6 +262,11 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
   · exact ahead.keep pk.world pk.mailbox pk.pid (by rw [hproc]) (by rw [hproc]) (by rw [hproc])
       (by rw [hview]; exact viewLe_refl _)
   · rw [hfn]
-    exact ⟨⟨ds, one, rfl, tyd⟩, rc⟩
+    refine ⟨⟨⟨ds, one, rfl, tyd⟩, rc⟩, rfl, fun q hq => ?_⟩
+    have n1 := nh.keep pk.handlers pk.stack
+    have hq : q ∈ callCont σ1 (ds.map (slot (P.X g).entry)) :: σ1.stack := hq
+    rcases List.mem_cons.mp hq with rfl | hq
+    · exact ⟨rfl, n1.1⟩
+    · exact n1.2 q hq
 
 end BeamcProofs.RouteB.Checker.CallArm

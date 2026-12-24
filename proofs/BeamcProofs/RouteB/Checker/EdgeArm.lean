@@ -184,11 +184,12 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
       rw [e1, e2] at h1 r
       exact ⟨s1, _, es, h1, srcSteps_of r, rfl⟩
   · rw [if_neg hl, hend]
-    obtain ⟨⟨run0, np⟩, sk, ahead, rc⟩ := stack
+    obtain ⟨⟨run0, np⟩, sk, ahead, rc, nh⟩ := stack
     refine ⟨hcut, eC, _, ⟨con, frame, BeamcProofs.CertCheck.CutFrame.cutHeap_of sep osep omem⟩,
       ⟨⟨by rw [hst]; exact run0, by rw [hst]; exact np⟩,
       CalleeRun.stackK_keep sk pk.stack (by rw [hst] <;> rfl)
-        (fun _ _ h => by rw [hst]; exact AheadStay.kept_move h), ?_, by rw [hst]; exact rc⟩, ?_,
+        (fun _ _ h => by rw [hst]; exact AheadStay.kept_move h), ?_, by rw [hst]; exact rc,
+        nh.keep pk.handlers pk.stack⟩, ?_,
       pend_hop nr hRB hop (by rw [hst]) pend⟩ <;> rw [hst]
     swap
     · exact EntryCsrOf.entryCsr_congr (fun _ _ => rfl) (viewLe_refl _) ent
