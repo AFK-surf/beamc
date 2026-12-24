@@ -19,7 +19,7 @@ theorem bit {a b : BitVec 64} (h : a = b) (i : Nat) : a.getLsbD i = b.getLsbD i 
 
 /-- Case-split the listed `Bool` atoms, then close every case by `simp_all` (a kernel-checked
 truth-table proof of a per-bit statement). -/
-syntax "bcases" "[" term,* "]" : tactic
+scoped syntax "bcases" "[" term,* "]" : tactic
 macro_rules
   | `(tactic| bcases []) => `(tactic| simp_all)
   | `(tactic| bcases [$t]) => `(tactic| (cases _h : $t <;> simp_all))

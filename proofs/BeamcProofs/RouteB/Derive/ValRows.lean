@@ -25,8 +25,8 @@ open BeamcProofs.RouteB.Checker.JustifiesFrame
 /-! ## Reading extracted conditions -/
 
 /-- `peel_bind` that drops the equation it opened: a later `subst` would bring it back under the
-name of the current one. -/
-syntax (name := pbTac) "pb " ident (" as " rcasesPat)? (" with " ident)? : tactic
+name of the current one. Scoped: modules downstream have a `local` tactic of this name. -/
+scoped syntax (name := pbTac) "pb " ident (" as " rcasesPat)? (" with " ident)? : tactic
 
 macro_rules (kind := pbTac)
   | `(tactic| pb $h:ident as $p:rcasesPat with $e:ident) =>

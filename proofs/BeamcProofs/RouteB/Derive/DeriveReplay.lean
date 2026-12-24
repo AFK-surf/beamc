@@ -287,7 +287,7 @@ theorem step_st_ok {ρ : Nat → BitVec 64} {σ : Nat → Bool → Prop}
 
 /-- Closes the row `match` of `apply_step`: one `split`, then each arm by its own lemma
 (all candidate lemmas tried at reducible transparency, so a wrong one fails without unfolding row bodies). -/
-macro "step_match" VR:term "," hT:term "," hl:term "," gr:term "," hI:term "," h:ident : tactic =>
+scoped macro "step_match" VR:term "," hT:term "," hl:term "," gr:term "," hI:term "," h:ident : tactic =>
   `(tactic| (split at $h:ident <;> first
       | exact bad_row $hI $h:ident
       | with_reducible exact ($VR).type _ _ _ _ _ _ _ $h:ident $gr $hI
