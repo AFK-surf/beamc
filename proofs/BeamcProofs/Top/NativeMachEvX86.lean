@@ -107,6 +107,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
         (ctxWord Sim.F0.AbiWitness.abiReal (bootView (W := World) (x.r Arch.x86.heapReg) x.mem proc
           lo top) .stackLimit).toNat)
     (ahead : ∀ call process s0 (lowered : FullSsa.Program) point,
+      (∃ native, model.boot obj call process native) →
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) (some st.funIndex) = some lowered →
       call.entry lowered = some point →
@@ -154,7 +155,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
     · refine x86FirstHopNative_bootEntered quiet (fun _ => rfl) rfl D P F hthunk leaSym land
         noSite rfl core (limit16 core) hland lits hfa (by rw [hpc, hnat]) (by rw [hpar]; exact hfit)
         world ?_ ?_
-      · exact ahead call process _ lowered point hlow hentry hsafe mb
+      · exact ahead call process _ lowered point isBooted hlow hentry hsafe mb
       · exact heapAhead call process _ lowered point isBooted hlow hentry hsafe mb
     · exact mb
   · -- local progress

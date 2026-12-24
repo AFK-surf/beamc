@@ -39,7 +39,7 @@ theorem composeCut_of
       CertifiedRunCut prod raw .LinuxX86_64 witness st img →
       LoadsImageX86 model funs bootRet literals → DriverAgrees obj img → model.Coherent →
       FetchCommuteAtBoot model →
-      GuardRunsX86 obj model st bootRet literals)
+      GuardRunsX86 obj model st bootRet literals fun process => ∃ call native, model.boot obj call process native)
     (hheap : ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
       (model : NativeModel (X86StOf obj.text obj.relocs) World)

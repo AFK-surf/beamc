@@ -177,12 +177,12 @@ structure EncodedRunX86 (World : Type) (obj : Image) (st : Stages) (bootRet : Bi
 selected program, at every finished encoding, `EncodedRunX86`): what `nativeMachEv_x86_sel` takes. On the certified
 build `aheadX86_of_compileSpec` gives it (F0's `progChecked`, through the strict check); on the CUT
 build `aheadX86_of_guardRuns` (`NativeStmtCutX86`), from the guard along the run (`GuardRuns`,
-`CUT-P-GUARD`). -/
+`CUT-P-GUARD`). `Pr`: the processes it is asked of, as in `HeapAheadX86` below; the certified build has it for all. -/
 def AheadX86 {World : Type} (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
-    (st : Stages) (bootRet : BitVec 64) (literals : ConstArea) : Prop :=
+    (st : Stages) (bootRet : BitVec 64) (literals : ConstArea) (Pr : Process World → Prop) : Prop :=
   ∀ (final out : encode.CompiledProgram) (w : encode.EncodeWitness) sites steps rets,
     EncodedRunX86 World obj st bootRet literals model.link.dataAddr final out w sites steps rets →
-    ∀ call process s0 (lowered : FullSsa.Program) point,
+    ∀ call process s0 (lowered : FullSsa.Program) point, Pr process →
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) (some st.funIndex) = some lowered →
       call.entry lowered = some point →
@@ -193,6 +193,14 @@ def AheadX86 {World : Type} (obj : Image) (model : NativeModel (X86StOf obj.text
         (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog
         ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).tbl World)
         model.runtime s0
+
+/-- Fewer processes ask less. -/
+theorem AheadX86.mono {World : Type} {obj : Image} {model : NativeModel (X86StOf obj.text obj.relocs) World}
+    {st : Stages} {bootRet : BitVec 64} {literals : ConstArea} {Pr Pr' : Process World → Prop}
+    (h : AheadX86 obj model st bootRet literals Pr) (fewer : ∀ process, Pr' process → Pr process) :
+    AheadX86 obj model st bootRet literals Pr' :=
+  fun final out w sites steps rets enc call process s0 lowered point pr =>
+    h final out w sites steps rets enc call process s0 lowered point (fewer process pr)
 
 /-- **`CUT-HEAP-BUMP`, the run's half**: from every boot state of every finished encoding (`EncodedRunX86`), every `MachEv` path
 ends where each local step keeps the heap register between `youngLo` and the heap limit (`X86HeapAhead`). The
@@ -236,8 +244,9 @@ theorem aheadX86_of_compileSpec {World : Type} {obj : Image}
     (interned : model.InternedAtomsAgree) (kinds : LitKindsX86 st)
     (litRun : LitSeesOfRun st model.link.dataAddr literals)
     (arr : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names)) :
-    AheadX86 obj model st bootRet literals :=
-  fun _ _ _ _ _ _ enc =>
+    AheadX86 obj model st bootRet literals fun _ => True :=
+  fun _ _ _ _ _ _ enc call process s0 lowered point _ =>
     ahead_instX86 cs enc.layout enc.agrees enc.atoms loads bifTable interned (litSees_instX86 kinds litRun) arr
+      call process s0 lowered point
 
 end BeamcProofs.Top.General
