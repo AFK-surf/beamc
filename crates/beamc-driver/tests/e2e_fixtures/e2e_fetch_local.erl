@@ -52,6 +52,11 @@ main() ->
         {ets_member_2_map_key, fun() -> {ets:member(e2e_fl_tab, large(40, #{})), ets:member(e2e_fl_tab, id(#{a => 2}))} end},
         {ets_member_2_badarg, fun() -> ets:member(id(not_a_table), k) end},
         {pt_put_2, fun() -> persistent_term:put(id(e2e_fl_key), {v, 1}) end},
+        {ets_lookup_2, fun() -> ets:insert(e2e_fl_tab, {l, large(40, #{}), [<<0:800>>, 1.5]}), ets:lookup(id(e2e_fl_tab), l) end},
+        {ets_lookup_2_none, fun() -> ets:lookup(id(e2e_fl_tab), no_such_key) end},
+        {ets_lookup_2_badarg, fun() -> ets:lookup(id(not_a_table), l) end},
+        {ets_lookup_element_3, fun() -> ets:lookup_element(id(e2e_fl_tab), l, 2) end},
+        {ets_lookup_element_3_badarg, fun() -> ets:lookup_element(id(e2e_fl_tab), l, 9) end},
         {pt_put_2_map_key, fun() -> persistent_term:put(large(40, #{}), id(#{a => [1]})) end},
         %% argument rows (`ARG_ADMITTED`, K2 #1772): process_flag/2 of trap_exit and of
         %% message_queue_data (the latter moves the queue off the heap with signals still on the
