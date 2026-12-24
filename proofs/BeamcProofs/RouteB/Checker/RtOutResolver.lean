@@ -830,7 +830,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           rw [eA, eP]
           exact repr
         have stepX : (P.X g).runtime.bifStep (movePc (R.T.st k.1) cl.pos.val).proc.world
-            ((P.X g).prog.modAtom (movePc (R.T.st k.1) cl.pos.val).func) m.val fn.val us = (.raised e, w₁, _) := by
+            ((P.X g).prog.modAtom (movePc (R.T.st k.1) cl.pos.val).func) m.val fn.val us =
+              (.raised e, w₁, R.T.ev i) := by
           rw [e4, eP]
           exact hstep
         obtain ⟨trs, t1, t2⟩ := BifRaise.raised_same bifRow md naX buX (stack.2.2.2.2.keep pk.handlers pk.stack) flX
@@ -980,7 +981,11 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       hin' trav' S.ret.row.collects pc cbV seenV vV rfl (v := v) (by rw [e0, asBack_ret]; exact hv) resTy,
       fun bar hbar => ?_⟩
     rw [seenV]
-    exact held_core R0 S hg H ha BS (by rw [e0]; exact asBack_ret) hbar
+    have hr0 : (asBack (R.T.st k'.1) (ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0)) (cl.pos.val + 1)).m.regs
+        P.arch.retReg = ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0) := by
+      rw [e0, asBack_ret]
+    exact held_core R0 S hg H ha BS (R' := Reads.ofState
+      (asBack (R.T.st k'.1) (ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0)) (cl.pos.val + 1)).m) hr0 hbar
   -- the homes
   have homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k.1) r = eC r := by
     obtain ⟨_, _, _, _, _, -, -, hcr, -⟩ := BS.clob
