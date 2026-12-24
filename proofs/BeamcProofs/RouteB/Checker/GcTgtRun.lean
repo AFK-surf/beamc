@@ -444,19 +444,20 @@ theorem GcAt.grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
       exact (BeamcProofs.CertCheck.SegprodGcInline.gc_roots_args hg h0).1,
     (BeamcProofs.CertCheck.SegprodBifCmp.push_rt_clobbers_extB hpc).ext.rest.ri⟩
 
-/-- **The CSRs' homes at an inline `CallRt Yield | GcAlloc`**, inside the frame, for any state whose table is the
-function's. -/
-theorem GcAt.homes_callRt
+/-- **The CSRs' homes at a collection inside the frame** (`fr`: the call's offset is not 0, or there is no frame), at
+any op; `at'` is `GcAt.sp_at`. -/
+theorem GcAt.homes_framed
     (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st st2 cur cur2 k a cl sp rm ro ke)
-    {sym : beamc_core.mach.RtSym} {q : U32} (hop : cl.op = .CallRt sym q) (hs : GcSym sym)
+    (at' : σt.func = X.func ∧ σt.m.regs Arch.x86.spReg = pin.sp + cl.sp.bv ∧
+      BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val σt cl.sp.val ∧
+      BeamcProofs.RouteB.E2.Unent (X.prog.saved Arch.x86 X.func) σt cl.sp.val)
+    (h0 : cl.sp.val ≠ 0 ∨ W.mf.frame_size = 0#u32) (pc : Nat)
     {Zn : BeamcProofs.CertCheck.Region.Zones} {ar1 : Arena} {st1 : certcheck_mach.MState}
     (fa : Facts ar1) (tab : HomesTab X.abi.csr_slots.val (ar1, st1)) (eC : Nat → BitVec 64)
     (npin : Nat → Option (BitVec 64)) :
-    HomesAt Arch.x86 X.prog (movePc σt cl.pos.val) true Zn ar1 st1 (CutEnvV X eC pin ma Zn npin y psT) := by
-  obtain ⟨⟨⟨ws, hr⟩, -⟩, -, -, -, h0, -⟩ := H.callRt hop hs
-  obtain ⟨hfn, hsp, hen, -⟩ := H.sp_at (fun t => by have h := t.1; rw [hr] at h; cases h)
-    (fun _ _ h => by cases hop.symm.trans h) (by rw [hop]; exact id)
-  have hfn' : (movePc σt cl.pos.val).func = X.func := hfn
+    HomesAt Arch.x86 X.prog (movePc σt pc) true Zn ar1 st1 (CutEnvV X eC pin ma Zn npin y psT) := by
+  obtain ⟨hfn, hsp, hen, -⟩ := at'
+  have hfn' : (movePc σt pc).func = X.func := hfn
   -- the frame is up, or there is none
   have fr : pin.sp = σt.m.regs Arch.x86.spReg + BitVec.ofNat 64 (X.prog.frameSize X.func) ∧
       (X.prog.saved Arch.x86 X.func ≠ [] → σt.entered = true) := by
@@ -474,17 +475,19 @@ theorem GcAt.homes_callRt
   rw [e, hfn']
   exact fr.1
 
-/-- **The CSRs' homes at an inline `GrowStack`**, before the frame is entered. -/
-theorem GcAt.homes_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st st2 cur cur2 k a cl sp rm ro ke)
-    {n : U32} (hop : cl.op = .GrowStack n)
+/-- **The CSRs' homes at a collection before the frame is entered**, at any op; `at'` is `GcAt.sp_at`. -/
+theorem GcAt.homes_unentered
+    (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st st2 cur cur2 k a cl sp rm ro ke)
+    (at' : σt.func = X.func ∧ σt.m.regs Arch.x86.spReg = pin.sp + cl.sp.bv ∧
+      BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val σt cl.sp.val ∧
+      BeamcProofs.RouteB.E2.Unent (X.prog.saved Arch.x86 X.func) σt cl.sp.val)
+    (h0 : cl.sp.val = 0) (pc : Nat)
     {Zn : BeamcProofs.CertCheck.Region.Zones} {ar1 : Arena} {st1 : certcheck_mach.MState}
     (fa : Facts ar1) (tab : HomesTab X.abi.csr_slots.val (ar1, st1)) (eC : Nat → BitVec 64)
     (npin : Nat → Option (BitVec 64)) :
-    HomesAt Arch.x86 X.prog (movePc σt cl.pos.val) false Zn ar1 st1 (CutEnvV X eC pin ma Zn npin y psT) := by
-  obtain ⟨⟨⟨ws, hr⟩, -⟩, -, -, h0, -⟩ := H.grow hop
-  obtain ⟨hfn, -, -, hun⟩ := H.sp_at (fun t => by have h := t.1; rw [hr] at h; cases h)
-    (fun _ _ h => by cases hop.symm.trans h) (by rw [hop]; exact id)
-  have hfn' : (movePc σt cl.pos.val).func = X.func := hfn
+    HomesAt Arch.x86 X.prog (movePc σt pc) false Zn ar1 st1 (CutEnvV X eC pin ma Zn npin y psT) := by
+  obtain ⟨hfn, -, -, hun⟩ := at'
+  have hfn' : (movePc σt pc).func = X.func := hfn
   by_cases hs0 : X.prog.saved Arch.x86 X.func = []
   · refine homesAt_nosave false (by rw [hfn']; exact hs0) (List.eq_nil_of_length_eq_zero ?_)
     have h1 := congrArg List.length H.slots
@@ -497,6 +500,30 @@ theorem GcAt.homes_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar 
     have he' : σt.entered = true := he
     rw [ent] at he'
     cases he'
+
+/-- **The CSRs' homes at an inline `CallRt Yield | GcAlloc`**, inside the frame, for any state whose table is the
+function's. -/
+theorem GcAt.homes_callRt
+    (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st st2 cur cur2 k a cl sp rm ro ke)
+    {sym : beamc_core.mach.RtSym} {q : U32} (hop : cl.op = .CallRt sym q) (hs : GcSym sym)
+    {Zn : BeamcProofs.CertCheck.Region.Zones} {ar1 : Arena} {st1 : certcheck_mach.MState}
+    (fa : Facts ar1) (tab : HomesTab X.abi.csr_slots.val (ar1, st1)) (eC : Nat → BitVec 64)
+    (npin : Nat → Option (BitVec 64)) :
+    HomesAt Arch.x86 X.prog (movePc σt cl.pos.val) true Zn ar1 st1 (CutEnvV X eC pin ma Zn npin y psT) := by
+  obtain ⟨⟨⟨ws, hr⟩, -⟩, -, -, -, h0, -⟩ := H.callRt hop hs
+  exact H.homes_framed (H.sp_at (fun t => by have h := t.1; rw [hr] at h; cases h)
+    (fun _ _ h => by cases hop.symm.trans h) (by rw [hop]; exact id)) h0 _ fa tab eC npin
+
+/-- **The CSRs' homes at an inline `GrowStack`**, before the frame is entered. -/
+theorem GcAt.homes_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st st2 cur cur2 k a cl sp rm ro ke)
+    {n : U32} (hop : cl.op = .GrowStack n)
+    {Zn : BeamcProofs.CertCheck.Region.Zones} {ar1 : Arena} {st1 : certcheck_mach.MState}
+    (fa : Facts ar1) (tab : HomesTab X.abi.csr_slots.val (ar1, st1)) (eC : Nat → BitVec 64)
+    (npin : Nat → Option (BitVec 64)) :
+    HomesAt Arch.x86 X.prog (movePc σt cl.pos.val) false Zn ar1 st1 (CutEnvV X eC pin ma Zn npin y psT) := by
+  obtain ⟨⟨⟨ws, hr⟩, -⟩, -, -, h0, -⟩ := H.grow hop
+  exact H.homes_unentered (H.sp_at (fun t => by have h := t.1; rw [hr] at h; cases h)
+    (fun _ _ h => by cases hop.symm.trans h) (by rw [hop]; exact id)) h0 _ fa tab eC npin
 
 set_option maxHeartbeats 1000000 in
 /-- **The site of an inline `CallRt Yield | GcAlloc`**, from its row at the call's op. -/

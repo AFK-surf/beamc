@@ -412,7 +412,7 @@ theorem scan_before_back {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
     (h0 : sc0.back = opt_verify.seg.NONE) (hF : scF.back ≠ opt_verify.seg.NONE) :
     ∃ scE, Relation.ReflTransGen (ScanStep p mf frame) sc0 scE ∧
       mf.ops.val[scE.i.val]? = some (.Jmp scF.back) ∧ scE.back = opt_verify.seg.NONE ∧
-      scE.called = true ∧ scF.saves = scE.saves ∧ scF.loads = scE.loads := by
+      scE.called = true ∧ scF.saves = scE.saves ∧ scF.loads = scE.loads ∧ scF.sp = scE.sp := by
   cases h with
   | refl => exact absurd h0 hF
   | @tail scE _ hrun hs =>
@@ -431,16 +431,18 @@ theorem scan_before_back {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
     | GrowStack fr =>
       obtain ⟨-, -, -, -, -, -, -, -, h, -⟩ := hso; exact absurd (h.trans hb) hF
     | Jmp label =>
-      obtain ⟨hc, -, -, -, -, -, -, -, hsv, hld, hj⟩ := hso
+      obtain ⟨hc, -, -, -, -, -, -, hsp, hsv, hld, hj⟩ := hso
       rcases hj with ⟨-, -, -, tgt, -, -, -, -, h⟩ | ⟨-, -, h⟩
       · exact absurd (h.trans hb) hF
-      · exact ⟨scE, hrun, by rw [h]; exact hop, hb, hc, hsv, hld⟩
+      · exact ⟨scE, hrun, by rw [h]; exact hop, hb, hc, hsv, hld, hsp⟩
     | _ => exact hso.elim
 
 set_option maxHeartbeats 3000000 in
 /-- **`segSound_gc_stub`** (E2, T6 cold stub): a `one_op` call on `Jcc cond label` that returned `Ok`,
 `label` a collecting stub's (`stub_at`), pushed a `Gc{stub.sp, roots, kept, room}` step at `prev'`.
-The stub's scan up to its `Jmp back` (`scan0 i0 →* scE`, in frame `frame`) is exposed for the machine's run; for any run
+The stub's scan up to its `Jmp back` (`scan0 i0 →* scE`, from the op after the label, `ScanAt`, in the
+producer's frame, `FrameIs`) is exposed for the machine's run, which `SegprodGcStubTrack.stub_runs` cuts at
+the call from any trajectory through the stub; for any run
 of the machine through the stub in lock step with it (`PreRun` / the call / `PostRun`) whose call
 `s → s'` satisfies a collecting row, the step is a `GcSite` from the stub's label (`m0`) to its
 `Jmp back` (`mF`), in any well-formed checker arena extending the call's. Producer premises:
@@ -467,12 +469,10 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
       (∀ j (b : opt_verify.seg.SymStep), c.pB.steps.val.length ≤ j → c.pA.steps.val[j]? = some b →
         IsGc b.kind → j = c.prev'.val) ∧
       c.sp' = c.sp ∧ stub.sp ≠ opt_verify.seg.NONE ∧ stub.sp.val < mf.safepoints.val.length ∧
+      ScanAt c.pB label i0 ∧ FrameIs c.pB frame ∧
       Relation.ReflTransGen (ScanStep c.pB mf frame) (scan0 i0) scE ∧
       mf.ops.val[scE.i.val]? = some (.Jmp stub.back) ∧ scE.back = opt_verify.seg.NONE ∧
-      scE.called = true ∧
-      (∃ pos0 : Usize, c.pB.label_pos.val[label.val]? = some pos0 ∧ pos0 ≠ mach_verify.segprod.NOPOS ∧
-        pos0 + 1#usize = ok i0) ∧
-      ((c.pB.frame = none → frame = 0#i64) ∧ ∀ f, c.pB.frame = some f → frame = UScalar.hcast .I64 f) ∧
+      scE.called = true ∧ scE.sp = stub.sp ∧
       ∀ {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W}
         {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
           List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop}
@@ -490,7 +490,8 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
         (s.m.regs Arch.x86.spReg).toNat % 8 = 0 →
         (∀ l ∈ callerRoots Arch.x86 P s, ∀ a, l = Loc.slot a →
           (a.toNat : Int) + 8 ≤ (s.m.regs Arch.x86.spReg).toNat ∨
-            ((s.m.regs Arch.x86.spReg).toNat : Int) + frame.val ≤ a.toNat) →
+            ((s.m.regs Arch.x86.spReg).toNat : Int) + ((mf.frame_size.val : Int) -
+              8 * (BeamcProofs.Sim.MachEv.savedCsrs [3, 5, 12] mf.saved_csr_mask.val).length) ≤ a.toNat) →
         Separated Arch.x86 abi s → s.stackLo.toNat ≤ (s.m.regs Arch.x86.spReg).toNat →
         opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ roots.val →
         ∀ {Zn Zn' : Zones} {ar1 : Arena} {st1 st' : Coh.MState}
@@ -500,7 +501,8 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
         WFC ar1 → c.arA.nodes.val <+: ar1.nodes.val → c.arA.overflow = false →
         (∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ → PE E →
           s.m.regs Arch.x86.spReg = E.spEntry + c.sp.bv) →
-        (∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ → PE E → E.valNode = vn →
+        (RootsAt abi P row s s' (Reads.ofState m0) (Reads.ofState mF) Zn ar1 st1 PE (alloc.vec.Vec.deref roots) →
+          ∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ → PE E → E.valNode = vn →
           BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView Arch.x86 P s) →
           ∀ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) →
           (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
@@ -537,14 +539,14 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
     · exact absurd e hn
     · exact hb
   obtain ⟨-, hmore⟩ := stub_row_roots_spec hmoreEq
-  obtain ⟨frame, i0, scF, hrunF, hback, hbne, -, hfin, hls, hsl, hreg, hslots, hnn, hslotF, hnc,
-    hsplit, hkeptNR, hokRow, hbelow, hfit, hpos0, hfr0, hfr1⟩ := stub_prod_facts hst hsplitEq hok hff
-  obtain ⟨scE, hrun, hjmp, hbE, hcE, hsv, hld⟩ := scan_before_back hrunF rfl (by rw [hback]; exact hbne)
+  obtain ⟨frame, i0, scF, hat0, hfis, hrunF, hback, hbne, hspF, hfin, hls, hsl, hreg, hslots, hnn, hslotF, hnc,
+    hsplit, hkeptNR, hokRow, hbelow, hfit⟩ := stub_prod_facts hst hsplitEq hok hff
+  obtain ⟨scE, hrun, hjmp, hbE, hcE, hsv, hld, hspE⟩ := scan_before_back hrunF rfl (by rw [hback]; exact hbne)
   rw [hback] at hjmp
   rw [hsv] at hfin hls hsl hreg hslots hnn hslotF hnc
   rw [hld] at hls hsl
-  refine ⟨roots, kept, room, sg, frame, i0, scE, hsg, hk, huniq, hsp, hn, hl, hrun, hjmp, hbE, hcE, hpos0,
-    ⟨hfr0, hfr1⟩, ?_⟩
+  refine ⟨roots, kept, room, sg, frame, i0, scE, hsg, hk, huniq, hsp, hn, hl, hat0, hfis, hrun, hjmp, hbE,
+    hcE, hspE.symm.trans hspF, ?_⟩
   intro abi P runtime signals row s s' tr sat hcol hres hws xg a b m0 mF hpc0
     hpre hab hbc hpost hpcB hin sym hopS hframeIn hsp8 hcallers hsep hlo noNone
     Zn Zn' ar1 st1 st' vn PE PE' en sv hsv wf pre no pin heapZone hm held frame' zStack zCtx

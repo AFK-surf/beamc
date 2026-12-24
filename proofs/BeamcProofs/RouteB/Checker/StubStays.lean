@@ -18,6 +18,7 @@ namespace BeamcProofs.RouteB.Checker.StubStays
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.SegprodGcStub (GoesOnAt)
+open BeamcProofs.CertCheck.SegprodGcStubMach (FrameIs)
 open BeamcProofs.RouteB.Checker.AheadStay (StaysAt StubStays)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeRuns

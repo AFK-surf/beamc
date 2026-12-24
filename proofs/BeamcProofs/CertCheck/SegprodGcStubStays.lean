@@ -76,10 +76,6 @@ theorem keepsHeap_of_scan {x y : mach_verify.segprod.StubScan} (hs : ScanStep p 
 
 /-! ## The stub's two phases -/
 
-/-- The frame `stub_at` scans with. -/
-def FrameIs (p : mach_verify.segprod.Prod) (frame : Std.I64) : Prop :=
-  (p.frame = none → frame = 0#i64) ∧ ∀ f, p.frame = some f → frame = UScalar.hcast .I64 f
-
 /-- `pre_track`, with the scan's step at every position before the call. -/
 theorem pre_track_lt {sc a : mach_verify.segprod.StubScan}
     (h : Relation.ReflTransGen (PreScan p mf frame) sc a) :

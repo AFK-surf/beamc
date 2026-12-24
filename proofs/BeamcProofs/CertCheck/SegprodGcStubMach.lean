@@ -1381,7 +1381,7 @@ theorem callerRoots_nil {arch : Arch} {prog : Prog} {s : State W} (h : s.frames 
 
 /-- **A stack word of this frame that is no stack-slot root of the call's row is no machine root**:
 the row's roots are its slots `SP + off` (`stackRoots_callRt`), the caller frames' roots lie apart
-from this frame `[SP, SP + F)` (`hcallers`; none in F0, `callerRoots_nil`), and the `ctx` roots lie
+from `[SP, SP + F)`, `F` past the word (`hcallers`; none in F0, `callerRoots_nil`), and the `ctx` roots lie
 outside the process stack (`Separated`). -/
 theorem slot_not_machRoot {abi : Abi} {P : Prog} {s : State W} {liveX : Nat}
     {written : CtxField → Bool} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -1751,6 +1751,18 @@ open BeamcProofs.Sim.F0.CertBridge (MfIn)
 open BeamcProofs.CertCheck.SegprodSound (WFC)
 variable {W : Type}
 
+/-- **Each root of the step is carried by a root location `l` of the call's row**: its word is `s.read l` in the reads
+`R` before the event, and `s'.read l` in the reads `R'` after it (`gcSite_collect_at`'s `regAt` and `slotAt`). -/
+def RootsAt (abi : Abi) (P : Prog) (row : AbiRow) (s s' : State W) (R R' : Reads) (Zn : Zones) (ar1 : Arena)
+    (st1 : Coh.MState) (PE : WEnv → Prop) (roots : Slice opt_verify.seg.Loc) : Prop :=
+  (∀ r : Std.U32, certcheck_mach.loc_in roots (.Reg r) = ok true →
+    ∃ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
+      R.reg r.val = s.read l ∧ R'.reg r.val = s'.read l) ∧
+  ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → PE E → ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
+    ∃ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
+      R.mem.read64 (BeamcProofs.CertCheck.EvalStable.evalC (wArena ar1) E ρ R ad.val) = s.read l ∧
+      R'.mem.read64 (BeamcProofs.CertCheck.EvalStable.evalC (wArena ar1) E ρ R ad.val) = s'.read l
+
 /-- **T6b-2, `e2_gcStubProd`: the cold stub's `Gc` step is a `GcSite`** from the machine state at the
 stub's label (`m0`) to the one at its `Jmp back` (`mF`), around the runtime call `s → s'` that
 satisfies a collecting row. The scan and the machine run in lock step (`PreRun`, the call `a → b`,
@@ -1777,7 +1789,9 @@ nor restores a callee-saved register, so `GcSite.keptReg` there is the call's (a
 `Jmp back` (`homeCsr` of `{s' with m := mF}`), and the last conjunct says they are the ones the call
 left, as those at the label are the ones it found: the save slots are below the CSR save area
 (`hbelow`, `stub_slots_ok_below`), which was GCSITE-COLLECT-HOMEKEEP;
-`heapZone` / `zStack` / `zCtx` as `gcSite_collect_at`. -/
+`hcallers` the caller frames' roots are apart from this frame below its CSR save area
+`[SP, SP + frame - 8n)`: a register root of a caller that this function saved lies in that area;
+`heapZone` / `zStack` / `zCtx` as `gcSite_collect_at`, `heapZone` with the roots' locations (`RootsAt`). -/
 theorem e2_gcStubProd {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime W}
     {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
       List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop}
@@ -1816,7 +1830,8 @@ theorem e2_gcStubProd {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime
     (hsp8 : (s.m.regs Arch.x86.spReg).toNat % 8 = 0)
     (hcallers : ∀ l ∈ callerRoots Arch.x86 P s, ∀ a, l = Loc.slot a →
       (a.toNat : Int) + 8 ≤ (s.m.regs Arch.x86.spReg).toNat ∨
-        ((s.m.regs Arch.x86.spReg).toNat : Int) + frame.val ≤ a.toNat)
+        ((s.m.regs Arch.x86.spReg).toNat : Int) + ((mf.frame_size.val : Int) -
+          8 * (BeamcProofs.Sim.MachEv.savedCsrs [3, 5, 12] mf.saved_csr_mask.val).length) ≤ a.toNat)
     (hsep : Separated Arch.x86 abi s)
     (hlo : s.stackLo.toNat ≤ (s.m.regs Arch.x86.spReg).toNat)
     {spo : Std.I64} {arx : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -1835,7 +1850,8 @@ theorem e2_gcStubProd {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime
     (wf : WFC ar1) (pre : arx.nodes.val <+: ar1.nodes.val) (no : arx.overflow = false)
     (pin : ∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ → PE E →
       s.m.regs Arch.x86.spReg = E.spEntry + spo.bv)
-    (heapZone : ∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ → PE E → E.valNode = vn →
+    (heapZone : RootsAt abi P row s s' (Reads.ofState m0) (Reads.ofState mF) Zn ar1 st1 PE roots →
+      ∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ → PE E → E.valNode = vn →
       BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView Arch.x86 P s) →
       ∀ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) →
       (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
@@ -1898,6 +1914,9 @@ theorem e2_gcStubProd {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime
     obtain ⟨h0, h8, hal⟩ := hslotF x hx
     obtain ⟨hs1, hs2, hs3, hs4⟩ := slot_in_frame (sp := s.m.regs Arch.x86.spReg) (top := s.stackTop.toNat)
       h0 h8 hal hframeIn s.stackTop.isLt hsp8
+    -- the save slot is below the frame's CSR save area, where a caller's register root may lie
+    have hb8 := hbelow x.2 (by rw [hslots]; exact List.mem_map_of_mem hx)
+    rw [cast_i64_val'] at hb8
     refine ⟨⟨hs1, hs2⟩, hs3, slot_not_machRoot hin hop hn hl hcallers hsep hlo h0 ⟨hs1, hs2⟩
       (by omega) ?_⟩
     -- not a stack-slot root of the row: `kept`'s register is a save whose slot the row lacks
@@ -1932,11 +1951,10 @@ theorem e2_gcStubProd {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime
     rw [spnode_evalC h0 ho hsn g wf pre no coh.small coh.pv (Reads.ofState m0), ← pin E ρ φ coh hP, hspR, hspC]
     have hy2 : y.2 ∈ stub.slots.val := by rw [hslots]; exact List.mem_map_of_mem hy
     exact rowslot_apart_save _ h0 (hnn y hy) (hns _ hy2) (hok x hx hk _ hy2)
-  refine ⟨gcSite_collect_at sat hcol hres hws xg ?_
-    (fun E ρ φ coh hP ad w hm => ⟨_, (slotApart E ρ φ coh hP ad w hm).1,
-      (hmem _ (slotApart E ρ φ coh hP ad w hm).2).1, (hmem _ (slotApart E ρ φ coh hP ad w hm).2).2⟩)
-    heapZone ?_ ?_ framePost zStack zCtx, ?_⟩
-  · intro r hr
+  have rootsAt : RootsAt abi P row s s' (Reads.ofState m0) (Reads.ofState mF) Zn ar1 st1 PE roots := by
+    refine ⟨?_, fun E ρ φ coh hP ad w hm => ⟨_, (slotApart E ρ φ coh hP ad w hm).1,
+      (hmem _ (slotApart E ρ φ coh hP ad w hm).2).1, (hmem _ (slotApart E ρ φ coh hP ad w hm).2).2⟩⟩
+    intro r hr
     rcases hroots _ (loc_in_reg hr) with h | h
     · exact root_regs_of_saves
         (P := fun r : Std.U32 => ∃ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
@@ -1953,6 +1971,8 @@ theorem e2_gcStubProd {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime
       refine ⟨_, rootOf_reg_mach hin hop hn hl (hmore _ h).1 hne, ?_, hun _ hnl⟩
       show m0.regs r.val = s.m.regs r.val
       exact (pre_run_reg harg hpre hpc0).symm
+  refine ⟨gcSite_collect_at sat hcol hres hws xg rootsAt.1 rootsAt.2 (heapZone rootsAt) ?_ ?_ framePost zStack zCtx,
+    ?_⟩
   · -- keptReg: a `kept` register comes back from its save slot; a callee-saved one is the call's
     intro e he hs hnr hst
     show mF.regs e.1.val = m0.regs e.1.val
@@ -1973,9 +1993,9 @@ theorem e2_gcStubProd {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime
       · have h' : RegHome Arch.x86 P { s with m := m0 } e.1.val := fun hE => by
           show saveSlot Arch.x86 P s.func (m0.regs Arch.x86.spReg) e.1.val = none
           rw [hsp0]; exact h hE
-        obtain ⟨k, hk⟩ := held e he hcsr ((hm.reg _ hcsr).mpr h')
+        obtain ⟨k, -, hk⟩ := held e he hcsr ((hm.reg _ hcsr).mpr h')
         obtain ⟨w, hw, -, -, -, hc'⟩ := hst _ .refl
-        rw [hk.2] at hw; cases hw; simp [BeamcProofs.CertCheck.Collect.isCsr] at hc'
+        rw [hk] at hw; cases hw; simp [BeamcProofs.CertCheck.Collect.isCsr] at hc'
   · -- csr: the homes are `{s with m := m0}`'s, and so `{s' with m := mF}`'s
     have hS := csrSite_homeCsr (s := { s with m := m0 }) (s' := { s' with m := mF })
       (saved := alloc.vec.Vec.deref (alloc.vec.Vec.new opt_verify.seg.Loc)) (st' := st') hm hfn (hspF.trans (hspS.trans hsp0.symm))
@@ -2045,10 +2065,20 @@ theorem csr_lo_val {mf : BeamcCore.Mach.mach.PhysMachFunction} {v : alloc.vec.Ve
   obtain ⟨-, hs, -⟩ := s
   rw [hs, hm, e8, hl, hf]
 
+/-- The scan of the stub at label `l` starts at the op after it. -/
+def ScanAt (p : mach_verify.segprod.Prod) (l : Std.U32) (i0 : Std.Usize) : Prop :=
+  ∃ pos0 : Std.Usize, p.label_pos.val[l.val]? = some pos0 ∧ pos0 ≠ mach_verify.segprod.NOPOS ∧
+    pos0 + 1#usize = ok i0
+
+/-- The frame `stub_at` scans with. -/
+def FrameIs (p : mach_verify.segprod.Prod) (frame : Std.I64) : Prop :=
+  (p.frame = none → frame = 0#i64) ∧ ∀ f, p.frame = some f → frame = UScalar.hcast .I64 f
+
 open BeamcProofs.CertCheck.SegprodGcStub (scan0 stub_at_spec stub_reg_split_spec stub_reg_split_kept stub_slots_ok_row
   SlotOkWith) in
 /-- **The producer's facts for `e2_gcStubProd`, from what it accepted**: the stub `stub_at` found
-(its scan from `scan0` to `scF`), the register split, `stub_slots_ok` and `frame_fits` give every
+(its scan from `scan0` to `scF`, from the op after its label, `ScanAt`, in the producer's frame,
+`FrameIs`), the register split, `stub_slots_ok` and `frame_fits` give every
 producer premise of `e2_gcStubProd`: the saves and restores (`hfin`, `hls`, `hsl`, `hreg`,
 `hslots`), the save slots' offsets (`hnn`, `hslotF`), no CSR saved (`hnc`), the split (`hsplit`,
 `hkeptNR`), the row slots against the save slots (`hok`), the save slots below the CSR save area
@@ -2061,6 +2091,7 @@ theorem stub_prod_facts {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
     (hok : mach_verify.segprod.stub_slots_ok mf stub = ok true)
     (hff : mach_verify.segprod.frame_fits mf = ok true) :
     ∃ (frame : Std.I64) (i0 : Std.Usize) (scF : mach_verify.segprod.StubScan),
+      ScanAt p l i0 ∧ FrameIs p frame ∧
       Relation.ReflTransGen (ScanStep p mf frame) (scan0 i0) scF ∧
       scF.back = stub.back ∧ stub.back ≠ opt_verify.seg.NONE ∧ scF.sp = stub.sp ∧
       SavesApart scF.saves ∧ (∀ y ∈ scF.loads.val, y ∈ scF.saves.val) ∧
@@ -2077,12 +2108,9 @@ theorem stub_prod_facts {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
         (mf.frame_size.val : Int) -
           8 * (BeamcProofs.Sim.MachEv.savedCsrs [3, 5, 12] mf.saved_csr_mask.val).length) ∧
       8 * (BeamcProofs.Sim.MachEv.savedCsrs [3, 5, 12] mf.saved_csr_mask.val).length ≤
-        mf.frame_size.val ∧
-      (∃ pos0 : Std.Usize, p.label_pos.val[l.val]? = some pos0 ∧ pos0 ≠ mach_verify.segprod.NOPOS ∧
-        pos0 + 1#usize = ok i0) ∧
-      (p.frame = none → frame = 0#i64) ∧ ∀ f, p.frame = some f → frame = UScalar.hcast .I64 f := by
-  obtain ⟨pos0, hpos, hnp, frame, hfr0, hfr1, i0, sc, hi0, hrun, -, hback, hbne, hsp, -, -, hreg, -, hsl, hls,
-    hfin, hslots⟩ := stub_at_spec hat
+        mf.frame_size.val := by
+  obtain ⟨pos0, hpos, hnp, frame, hf0, hf1, i0, sc, hi0, hrun, -, hback, hbne, hsp, -, -, hreg, -, hsl,
+    hls, hfin, hslots⟩ := stub_at_spec hat
   have h0 : (scan0 i0).saves.val = [] := rfl
   -- the saved CSRs: one list for `frame_fits` and `stub_slots_ok`, `savedCsrs` of the mask
   obtain ⟨v, hv, hfit, hfr, -⟩ := BeamcProofs.RouteB.E2.frame_fits_true hff
@@ -2095,11 +2123,10 @@ theorem stub_prod_facts {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
   rw [hv] at hv2
   cases Result.ok_injective hv2
   have hcsr := csr_lo_val h3 hc (by omega)
-  refine ⟨frame, i0, sc, hrun, hback, hbne, hsp, hfin, hls, hsl, hreg, hslots,
+  refine ⟨frame, i0, sc, ⟨pos0, hpos, hnp, hi0⟩, ⟨hf0, hf1⟩, hrun, hback, hbne, hsp, hfin, hls, hsl, hreg, hslots,
     scan_saves_nonneg hrun h0, scan_saves_slot hrun h0, scan_saves_noncsr hrun h0,
     stub_reg_split_spec hsplit, stub_reg_split_kept hsplit,
-    fun hn hl => stub_slots_ok_row hok hn hl, fun y hy => ?_, by omega,
-    ⟨pos0, hpos, hnp, hi0⟩, hfr0, hfr1⟩
+    fun hn hl => stub_slots_ok_row hok hn hl, fun y hy => ?_, by omega⟩
   have := hbelow y hy
   rw [hcsr, hlen] at this
   exact this
