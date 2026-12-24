@@ -139,20 +139,22 @@ theorem xret_at {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : 
   · exact h
   · exact absurd h hr.2
 
-/-- **`RunsOwe.xret`**: at the next step of a run followed up to it. -/
-theorem xret_owed {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
-    (K : Keys P unpack exportOf) (hP : ProducerOf P) {f0 : Nat} (init : MachEv.Init P.arch mabi P.prog f0 s0)
-    (T : ∀ g, g < P.nfun → TableOf P g)
+/-- **A resolver at a position of a followed run** is called on an admitted builtin's key: the position is in no cold
+stub (`SoFar.stub`), so the call is the producer's. -/
+theorem key_followed {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (K : Keys P unpack exportOf) (hP : ProducerOf P) {f0 : Nat}
+    (init : MachEv.Init P.arch mabi P.prog f0 s0) (T : ∀ g, g < P.nfun → TableOf P g)
     (args : ∀ g, g < P.nfun → ∀ ci n (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci n = some cl →
       cl.pB.ri.args.val.map (·.val) = P.arch.cArgs)
-    (τ : Traj (edgeW P mabi) s0) (n : Nat) (hn : InLen τ.len (n + 1))
-    (H : SoFar (upto τ n (hn.le (Nat.le_succ n)))) (F : FollowedTo σ0 (upto τ n (hn.le (Nat.le_succ n))) n)
-    (hr : Resolved P τ.st n) : (τ.st (n + 1)).m.regs P.arch.retReg = P.prog.xret := by
+    {τ : Traj (edgeW P mabi) s0} {n : Nat} (hin : InLen τ.len n) (run : (τ.st n).outcome = .running) (H : SoFar τ)
+    (F : FollowedTo σ0 τ n)
+    (hc : P.tbl.calleeAt P.prog (τ.st n).func (τ.st n).m.pc = some (.thunk .applyMfaPacked)) :
+    ∃ m f a, unpack (P.arch.arg (τ.st n).m 1) = some (m, f, a) ∧
+      F0Builtin (P.prog.atomName m) (P.prog.atomName f) a := by
   obtain ⟨-, -, -, pos⟩ := F
-  have hin : InLen τ.len n := hn.le (Nat.le_succ n)
   have out : ¬ InStub P τ.st n := fun h => by
-    obtain ⟨op, ho, hs⟩ := H.stub n (inLen_upto n) h
-    have hc := hr.1.1
+    obtain ⟨op, ho, hs⟩ := H.stub n hin h
+    have hc := hc
     unfold MachEv.AbiTable.calleeAt at hc
     have ho' : P.prog.opAt (τ.st n).func (τ.st n).m.pc = some op := ho
     rw [ho'] at hc
@@ -163,7 +165,19 @@ theorem xret_owed {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf 
       cases e
       exact hs.2.1 f x rfl
     · cases hc
-  have pr : Produced P (τ.st n) := called_of_pos hP (τ := τ) hin (pos n (Nat.le_refl n)) out hr.1.1
-  exact xret_at K hn hr (key_at K hP init hin (running_of_step hn) (T _ pr.1) (args _ pr.1) hr.1.1 pr)
+  have pr : Produced P (τ.st n) := called_of_pos hP (τ := τ) hin (pos n (Nat.le_refl n)) out hc
+  exact key_at K hP init hin run (T _ pr.1) (args _ pr.1) hc pr
+
+/-- **`RunsOwe.xret`**: at the next step of a run followed up to it. -/
+theorem xret_owed {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (K : Keys P unpack exportOf) (hP : ProducerOf P) {f0 : Nat} (init : MachEv.Init P.arch mabi P.prog f0 s0)
+    (T : ∀ g, g < P.nfun → TableOf P g)
+    (args : ∀ g, g < P.nfun → ∀ ci n (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci n = some cl →
+      cl.pB.ri.args.val.map (·.val) = P.arch.cArgs)
+    (τ : Traj (edgeW P mabi) s0) (n : Nat) (hn : InLen τ.len (n + 1))
+    (H : SoFar (upto τ n (hn.le (Nat.le_succ n)))) (F : FollowedTo σ0 (upto τ n (hn.le (Nat.le_succ n))) n)
+    (hr : Resolved P τ.st n) : (τ.st (n + 1)).m.regs P.arch.retReg = P.prog.xret :=
+  xret_at K hn hr (key_followed (τ := upto τ n (hn.le (Nat.le_succ n))) K hP init T args (inLen_upto n)
+    (running_of_step (τ := τ) hn) H F hr.1.1)
 
 end BeamcProofs.RouteB.Checker.ResolverKey
