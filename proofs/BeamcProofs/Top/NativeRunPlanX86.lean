@@ -657,11 +657,11 @@ theorem xretNested_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
         simp only [ctxWord, ms2, m', m0, retMState, MState.set]
       unfold Separated at h ⊢
       rw [hwc]
-      refine ⟨?_, h.2.1, h.2.2.1, ?_⟩
+      refine ⟨?_, h.2.1, h.2.2.1, ?_, h.2.2.2.2⟩
       · show (m'.regs 13).toNat ≤ _
         rw [m'regs, if_neg (by decide), if_neg (by decide)]; exact h.1
       · show _ ≤ (m'.regs 13).toNat
-        rw [m'regs, if_neg (by decide), if_neg (by decide)]; exact h.2.2.2
+        rw [m'regs, if_neg (by decide), if_neg (by decide)]; exact h.2.2.2.1
   have hfs : prog.frameSize fr.func ≤ (actSp b0 rest).toNat := by omega
   have hv' : (BitVec.ofNat 64 (prog.frameSize fr.func)).toNat = prog.frameSize fr.func :=
     Nat.mod_eq_of_lt (by have := (actSp b0 rest).isLt; omega)
@@ -833,11 +833,11 @@ theorem callFuncGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc 
       have hwc : ctxWord mabi ms2 .heapLimit = ctxWord mabi ms .heapLimit := hl
       unfold Separated at h ⊢
       rw [hwc]
-      refine ⟨?_, h.2.1, h.2.2.1, ?_⟩
+      refine ⟨?_, h.2.1, h.2.2.1, ?_, h.2.2.2.2⟩
       · show (m'.regs 13).toNat ≤ _
         simp only [m', callMState]; rw [Function.update_of_ne (by decide)]; exact h.1
       · show _ ≤ (m'.regs 13).toNat
-        simp only [m', callMState]; rw [Function.update_of_ne (by decide)]; exact h.2.2.2
+        simp only [m', callMState]; rw [Function.update_of_ne (by decide)]; exact h.2.2.2.1
   have hv : (BitVec.ofNat 64 (prog.frameSize ms.func)).toNat = prog.frameSize ms.func :=
     Nat.mod_eq_of_lt (by have := e.isLt; omega)
   have spNat : (ms.m.regs 4).toNat = e.toNat - prog.frameSize ms.func := by
@@ -1008,13 +1008,13 @@ theorem callIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
       have hwc : ctxWord Sim.F0.AbiWitness.abiReal ms2 .heapLimit = ctxWord Sim.F0.AbiWitness.abiReal ms .heapLimit := hl
       unfold Separated at h ⊢
       rw [hwc]
-      refine ⟨?_, h.2.1, h.2.2.1, ?_⟩
+      refine ⟨?_, h.2.1, h.2.2.1, ?_, h.2.2.2.2⟩
       · show (m'.regs 13).toNat ≤ _
         rw [keepM 13 (by simp [Arch.x86]) (by decide) (by decide)]
         simp only [m₁, callMState]; rw [Function.update_of_ne (by decide)]; exact h.1
       · show _ ≤ (m'.regs 13).toNat
         rw [keepM 13 (by simp [Arch.x86]) (by decide) (by decide)]
-        simp only [m₁, callMState]; rw [Function.update_of_ne (by decide)]; exact h.2.2.2
+        simp only [m₁, callMState]; rw [Function.update_of_ne (by decide)]; exact h.2.2.2.1
   have hv : (BitVec.ofNat 64 (prog.frameSize ms.func)).toNat = prog.frameSize ms.func :=
     Nat.mod_eq_of_lt (by have := e.isLt; omega)
   have spNat : (ms.m.regs 4).toNat = e.toNat - prog.frameSize ms.func := by
@@ -1298,11 +1298,11 @@ theorem tailIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     · have h := rel.sep
       unfold Separated at h ⊢
       rw [hl]
-      refine ⟨?_, h.2.1, h.2.2.1, ?_⟩
+      refine ⟨?_, h.2.1, h.2.2.1, ?_, h.2.2.2.2⟩
       · show (m'.regs 13).toNat ≤ _
         rw [keepM 13 (by simp [Arch.x86]) (by decide) (by decide)]; exact h.1
       · show _ ≤ (m'.regs 13).toNat
-        rw [keepM 13 (by simp [Arch.x86]) (by decide) (by decide)]; exact h.2.2.2
+        rw [keepM 13 (by simp [Arch.x86]) (by decide) (by decide)]; exact h.2.2.2.1
   have top' : TopRet Sim.F0.AbiWitness.abiReal dep prog { ms with m := m', func := f, entered := false } :=
     ⟨b0, lo, hi, ch, fun h => absurd h (by show ¬ dep f m'.pc = true; rw [pc0, flat0]; decide), by
       show m'.regs 4 = if dep f m'.pc then actSp b0 ms.frames -

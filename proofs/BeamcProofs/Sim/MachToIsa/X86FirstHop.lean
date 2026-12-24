@@ -154,11 +154,11 @@ theorem IsaMachEvRelX86.moveSp {mabi : Abi} {prog : Prog} {ms : State W} {x x' :
   · have hw : ctxWord mabi { ms with m := m' } .heapLimit = ctxWord mabi ms .heapLimit := heapLimit
     unfold Separated at sepOld ⊢
     rw [hw]
-    refine ⟨?_, sepOld.2.1, sepOld.2.2.1, ?_⟩
+    refine ⟨?_, sepOld.2.1, sepOld.2.2.1, ?_, sepOld.2.2.2.2⟩
     · show (m'.regs 13).toNat ≤ (ctxWord mabi ms .heapLimit).toNat
       rw [heap]; exact sepOld.1
     · show _ ≤ (m'.regs 13).toNat
-      rw [heap]; exact sepOld.2.2.2
+      rw [heap]; exact sepOld.2.2.2.1
 
 /-- **The heap register after a local step** (`CUT-HEAP-BUMP`): kept, or between
 `youngLo` and the `ctx` heap limit (what `Separated` asks of it). A strict program keeps it (`PINNED-SAFE`); a CUT program may bump it after an inline
@@ -188,14 +188,14 @@ theorem IsaMachEvRelX86.moveSpH {mabi : Abi} {prog : Prog} {ms : State W} {x x' 
   · have hw : ctxWord mabi { ms with m := m' } .heapLimit = ctxWord mabi ms .heapLimit := heapLimit
     unfold Separated at sepOld ⊢
     rw [hw]
-    refine ⟨?_, sepOld.2.1, sepOld.2.2.1, ?_⟩
+    refine ⟨?_, sepOld.2.1, sepOld.2.2.1, ?_, sepOld.2.2.2.2⟩
     · show (m'.regs 13).toNat ≤ (ctxWord mabi ms .heapLimit).toNat
       rcases heap with h | h
       · rw [h]; exact sepOld.1
       · exact h.2
     · show ms.proc.youngLo.toNat ≤ (m'.regs 13).toNat
       rcases heap with h | h
-      · rw [h]; exact sepOld.2.2.2
+      · rw [h]; exact sepOld.2.2.2.1
       · exact h.1
 
 /-- `keep` with the heap register bounded instead of kept (`HeapStep`). -/

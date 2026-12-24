@@ -235,8 +235,8 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
   · rw [if_pos ⟨trivial, rfl⟩]
     refine ⟨[], none, Spec.Runtime.Fetches.done _, by simp [ArgsRepr], le_refl _, by simp, ?_⟩
     cases ms.proc.pendingExit <;> rfl
-  · intro ⟨h1, h2, h3, h4⟩
-    refine ⟨?_, ?_, fun f hf => ?_, ?_⟩
+  · intro ⟨h1, h2, h3, h4, h5⟩
+    refine ⟨?_, ?_, fun f hf => ?_, ?_, by rw [heapLim]; exact h5⟩
     rotate_right
     · show _ ≤ (t'.r 13).toNat
       rw [h13]; exact h4

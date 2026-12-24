@@ -92,8 +92,8 @@ theorem sep_after {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp 
   have notXhl : ∀ i, CtxField.heapLimit ≠ .xReg i := fun _ h => by cases h
   have hlKept : ctxWord abi { s with m := m' } .heapLimit = ctxWord abi s .heapLimit :=
     untouched' _ (untouched_ctx abiOk env notXhl)
-  obtain ⟨s1, s2, s3, s4⟩ := rel.sep
-  refine ⟨?_, ?_, ?_, ?_⟩
+  obtain ⟨s1, s2, s3, s4, s5⟩ := rel.sep
+  refine ⟨?_, ?_, ?_, ?_, by rw [hlKept]; exact s5⟩
   · show (m'.regs arch.heapReg).toNat ≤ _
     rw [pinned' _ heapP, hlKept]; exact s1
   · rw [hlKept]; exact s2
@@ -136,8 +136,8 @@ theorem sep_kept {arch : Arch} {abi : Abi} {prog : Prog} {u : MachEv.State W} {l
   have notXhl : ∀ i, CtxField.heapLimit ≠ .xReg i := fun _ h => by cases h
   have hlKept : ctxWord abi { u with m := m' } .heapLimit = ctxWord abi u .heapLimit :=
     untouched' _ (untouched_ctx abiOk env notXhl)
-  obtain ⟨s1, s2, s3, s4⟩ := sep
-  refine ⟨?_, ?_, ?_, ?_⟩
+  obtain ⟨s1, s2, s3, s4, s5⟩ := sep
+  refine ⟨?_, ?_, ?_, ?_, by rw [hlKept]; exact s5⟩
   · show (m'.regs arch.heapReg).toNat ≤ _
     rw [pinned' _ heapP, hlKept]; exact s1
   · rw [hlKept]; exact s2
@@ -244,8 +244,8 @@ theorem machRel_after {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {boo
         rw [pinned' _ ctxP]; exact c1
       entered := rel.entered
       sep := by
-        obtain ⟨s1, s2, s3, s4⟩ := rel.sep
-        refine ⟨?_, ?_, ?_, ?_⟩
+        obtain ⟨s1, s2, s3, s4, s5⟩ := rel.sep
+        refine ⟨?_, ?_, ?_, ?_, by rw [hlKept]; exact s5⟩
         · show (m'.regs arch.heapReg).toNat ≤ _
           rw [pinned' _ heapP, hlKept]; exact s1
         · rw [hlKept]; exact s2

@@ -46,14 +46,14 @@ theorem HeapHere.congr {s s' : State W} (h : HeapHere arch abi s) (proc : s'.pro
     (lo : s'.stackLo = s.stackLo) (top : s'.stackTop = s.stackTop)
     (hl : ctxWord abi s' .heapLimit = ctxWord abi s .heapLimit) (mv : HeapMoves arch abi s s') :
     HeapHere arch abi s' := by
-  obtain ⟨⟨h1, h2, h3, h4⟩, h5⟩ := h
+  obtain ⟨⟨h1, h2, h3, h4, h6⟩, h5⟩ := h
   have b : s.proc.youngLo.toNat ≤ (s'.m.regs arch.heapReg).toNat ∧
       (s'.m.regs arch.heapReg).toNat ≤ (ctxWord abi s .heapLimit).toNat ∧
       (s'.m.regs arch.heapReg).toNat % 8 = 0 := by
     rcases mv with e | h
     · rw [e]; exact ⟨h4, h1, h5⟩
     · exact h
-  refine ⟨⟨?_, ?_, ?_, ?_⟩, b.2.2⟩
+  refine ⟨⟨?_, ?_, ?_, ?_, by rw [hl]; exact h6⟩, b.2.2⟩
   · rw [hl]; exact b.2.1
   · rw [proc, lo, top, hl]; exact h2
   · rw [proc, lo, top, hl]; exact h3

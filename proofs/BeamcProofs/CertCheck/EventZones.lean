@@ -129,7 +129,7 @@ theorem bifcmp_zones {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : 
       σ'.proc.ctxAddr = σ.proc.ctxAddr := by
   unfold RowSat at hrow
   obtain ⟨-, -, top, lo, -, -, -, -, ca, -⟩ := hrow
-  refine ⟨cohAtP_dropAlloc room coh, ⟨?_, ?_, _, le_rfl, le_trans sep'.2.2.2 sep'.1,
+  refine ⟨cohAtP_dropAlloc room coh, ⟨?_, ?_, _, le_rfl, le_trans sep'.2.2.2.1 sep'.1,
     fun _ _ hz => hz.elim⟩, ca⟩
   · show Zn.stack = _
     rw [z.stack]; funext x w; simp only [ZonesOf.stackZ, lo, top]
