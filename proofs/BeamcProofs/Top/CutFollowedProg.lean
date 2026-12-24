@@ -29,11 +29,11 @@ Proved here from the run: the static facts of every function (`ProgStat`, `MoveS
 run from a boot state owes (`StubRun.runsOwe_of`, `StepsOwed.steps_owed`).
 
 Premises of the runtime and the loader (fields of `NativeModel.LoadsImage`): `loads`, `bifTable`, `interned`,
-`arrivals`.
+`arrivals`. R-RT-FETCH-COMMUTE (TCB-ORACLE), a law of the runtime stated at a process's pid, is not asked of every
+process a boot state can have: `followedProg_of`'s `FollowedProg` is of the processes it holds at (`Pr`).
 What is still open is in one structure, `ProgOpen`, asked of the program the check gives:
 
 * `low`: a process's heap limit is `2^31` below the top of the address space (E2-ROOM, V5);
-* `commute`: R-RT-FETCH-COMMUTE at the booted process (TCB-ORACLE), a law of the runtime;
 * `arms`: a `Switch` has at most `2^32 - 4` cases, so that its arms are numbered (`CutStatics.statics_of`). The
   verifier's graph counts a function's edges in a `u32`, which gives `2^32 - 2`;
 * `just`: of the source walk, DECIDE-SOUND (c) (F-A).
@@ -76,10 +76,9 @@ variable {World : Type}
 /-! ## What is still open -/
 
 /-- **The open premises of a CUT build's followed program** (see the file's header for each one's row). -/
-structure ProgOpen (P : WProg World) (row : MachEv.AbiRow) (cert : MachRel.Cert) (names : List String) : Prop where
+structure ProgOpen (P : WProg World) (cert : MachRel.Cert) : Prop where
   low : ∀ s0 σ0, Boot P abiReal cert s0 σ0 → ∀ τ : Traj (edgeW P abiReal) s0, SoFar σ0 τ →
     ∀ n, InLen τ.len n → (τ.st n).outcome = .running → (RunRoom.hlim (τ.st n)).toNat + 2 ^ 31 ≤ 2 ^ 64
-  commute : ∀ s0 σ0, Boot P abiReal cert s0 σ0 → P.runtime.F0FetchCommute σ0.process.pid names
   arms : ∀ g, g < P.nfun → ∀ (b : Nat) (blk : ssa.SsaBlock), (P.X g).f.blocks.val[b]? = some blk →
     ∃ arms, opt.ir.term_arms blk.term (alloc.vec.Vec.new _) = ok arms
   just : ∀ g, g < P.nfun → ∀ Es : Env, EnvTyped (P.X g).f Es → Es.literal = (P.X g).link.literal →
@@ -194,7 +193,8 @@ variable {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach
   {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {D : Nat → CutFnData} {W : Nat → SegCalls}
   {rd : RunData} {row : MachEv.AbiRow} {ssigs : Sigs} {cert : MachRel.Cert} {names : List String}
 
-/-- **`FollowedProg.owes`** of an accepted program over any environment with the x86-64 instance's code. -/
+/-- **`FollowedProg.owes`** of an accepted program over any environment with the x86-64 instance's code, at the
+processes R-RT-FETCH-COMMUTE holds at. -/
 theorem owes_of
     (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs = ok (k, opt_verify.VALID))
     (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W) (U : CutCallers.UlensOk E.prog rd.ulens)
@@ -203,13 +203,14 @@ theorem owes_of
     (BK : BifKeys (wprog E p t mach'.functions.val.length D W rd))
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (K : Keys (wprog E p t mach'.functions.val.length D W rd) unpack exportOf)
-    (O : ProgOpen (wprog E p t mach'.functions.val.length D W rd) row cert names)
+    (O : ProgOpen (wprog E p t mach'.functions.val.length D W rd) cert)
     (BL : ∀ pid, E.runtime.F0FetchCommute pid names →
       BifLink (wprog E p t mach'.functions.val.length D W rd) names pid)
     (rt : ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) → s = .Yield ∨ s = .Raise ∨ s = .GrowStack) :
     ∀ s0 σ0, Boot (wprog E p t mach'.functions.val.length D W rd) abiReal cert s0 σ0 →
+      E.runtime.F0FetchCommute σ0.process.pid names →
       RunsOwe (wprog E p t mach'.functions.val.length D W rd) abiReal row σ0 s0 := by
-  intro s0 σ0 b
+  intro s0 σ0 b commute
   have st := progStruct_of_cut h
   obtain ⟨unpack', exportOf', htbl⟩ := L.tbl
   obtain ⟨dep, fl, cs⟩ := CodeStaticCut.codeStatic_of_cut (World := World) (unpack := unpack') (exportOf := exportOf') h
@@ -226,7 +227,7 @@ theorem owes_of
     (fun g hg => StubStatOf.stubStat_of st L A hg) (fun g hg => MoveStatOf.bifStat_of A hg cmp)
     (fun g hg => SegStatOf.segStat_of st L A hg) cs L.arch frame
     (fun g hg ci m cl hC n hop => CutCallers.raiseCode_of h L A U hg hC hop) so (O.low s0 σ0 b τ so)
-    (CutCallers.callersStat_of h L A U) (BL _ (O.commute s0 σ0 b)) BK K
+    (CutCallers.callersStat_of h L A U) (BL _ commute) BK K
     fun g eC pin c π i σs k ev k' ks k0 hg _ _ _ _ _ _ p _ _ _ =>
       ⟨fun _ ci y cl _ _ A _ _ _ _ _ _ _ _ hop hY _ =>
         (CutRtOps.rt_absurd ((show ProgStat (selfProg τ) abiReal row ssigs from S _ _ _).fn g hg).table A rt hop
@@ -257,9 +258,10 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
           runtime lowered st) (lowOf st) (some st.funIndex) st.mach.functions.val.length D W
         (runData (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).prog))
-        calleeRow (certCut st.low (lowOf st)) link.names) :
+        (certCut st.low (lowOf st))) :
     ∃ P row sigs, FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
-      addrOf) runtime lowered (certCut st.low (lowOf st)) P row sigs := by
+      addrOf) runtime lowered (certCut st.low (lowOf st))
+      (fun process => runtime.F0FetchCommute process.pid link.names) P row sigs := by
   have cert : certified mode = true := CertMode.certified
   obtain ⟨fi, h⟩ := CutGuardX86.check_of_compileSpec cs cert cut
   have L := linkedX86_inst enc runtime lowered
