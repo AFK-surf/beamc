@@ -1,6 +1,6 @@
 # What beamrt answers otherwise than OTP 29.1.2 (oracle_world.expected), one record a line:
 # Kind<TAB>Key<TAB>beamrt's lines, joined with ⏎<TAB>Reason
-# scope: by design, named in TCB-ORACLE's text.  bug: to be fixed, U-ORACLE-BEAMRT stays open while there is one.
+# scope: by design, named in TCB-ORACLE's text.  bug: to be fixed, with an open row in TCB_UNTESTED while there is one.
 scope	{"erlang:get_module_info/2",functions,s}	{r,[]}	not kept in the image on purpose; the functions nothing calls are not in it either
 scope	{"erlang:get_module_info/2",functions,t}	{r,[]}	not kept in the image on purpose; the functions nothing calls are not in it either
 scope	{"erlang:get_module_info/2",functions,a}	{r,[]}	not kept in the image on purpose; the functions nothing calls are not in it either
