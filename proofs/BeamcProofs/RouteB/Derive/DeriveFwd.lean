@@ -38,7 +38,7 @@ theorem have_ite_ok {α β : Type} {v : β} {p : β → Prop} [∀ y, Decidable 
   · exact .inr ⟨hp, by rw [if_neg hp] at h'; exact h'⟩
 
 /-- `split at h`, also through a leading `have`. -/
-macro "hsplit " h:ident : tactic =>
+scoped macro "hsplit " h:ident : tactic =>
   `(tactic| first
     | (rcases have_ite_ok $h:ident with ⟨_, $h:ident⟩ | ⟨_, $h:ident⟩)
     | (split at $h:ident)
