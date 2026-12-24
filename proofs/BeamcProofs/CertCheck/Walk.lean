@@ -395,10 +395,10 @@ theorem wordStable_frame (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) :
   ⟨funext fun k => h.2.2.1 k _ (by rw [f.1]), h.1.trans f.2.1, h.2.1.trans f.2.2⟩
 
 /-- **The run's constants fixed** (EFF-ENV-FIXED): the words `Coh` leaves free that a step's writes
-read, each the run's own: the comparison's function (the runtime's, TERMCMP-ENV-WORD), the
+read, each the run's own: the comparison's function (the runtime's as the walk reads it, `viewCmp`, TERMCMP-ENV-WORD), the
 uninterpreted operations, `xret`, and every literal, entry and descriptor word. -/
 structure Syms where
-  termCmpWord : BitVec 64 → BeamcProofs.Sim.Memory → BitVec 64 → BitVec 64 → BitVec 64
+  termCmpWord : BeamcProofs.Sim.HeapView → BitVec 64 → BeamcProofs.Sim.Memory → BitVec 64 → BitVec 64 → BitVec 64
   opaqueOp : Nat → BitVec 64 → BitVec 64 → Option (BitVec 64)
   xret : BitVec 64
   literal : Nat → BitVec 64

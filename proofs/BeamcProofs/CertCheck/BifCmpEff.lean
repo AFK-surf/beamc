@@ -14,7 +14,8 @@ import BeamcProofs.RouteB.E2.TermCmp
 * `stepEffect_call`: such a step leads from the reads before the call to `callReads`, given the
   return register's word.
 * `eff_bifCmp`: `cohAtP_bifcmp`'s `eff` for the step `one_op` makes of `CallRt BifCmp`, from the
-  runtime's row (`R-RT-BifCmp`). `E.termCmpWord` is the runtime's (`Walk.WalkEnv`).
+  runtime's row (`R-RT-BifCmp`). `E.termCmpWord` is the runtime's as the walk reads it (`Walk.WalkEnv`,
+  `viewCmp`).
 * `regs1_of_roles`: its `regs1`, from the checker's register roles.
 * `bifcmp_prems_sat`: `eff`, `swf`, `regs1` and `cmp` hold together at such a row's writes.
 * `cohAtP_bifcmp_producer`: `cohAtP_bifcmp` at the producer's step, `eff` and `regs1` discharged;
@@ -338,7 +339,10 @@ theorem eff_bifCmp {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch} {abi : BeamcP
         sp', on', first', prev', sub'))
     (g : Grows ar' T) (wf : WFC T) (no : T.overflow = false) (sm : T.nodes.val.length ≤ 4294967295)
     {E : WEnv} (row : BeamcProofs.Sim.MachEv.RowSem.holds arch abi prog runtime .termCmp s tr w₁ s')
-    (hE : E.termCmpWord = runtime.termCmpWord) (pin : PinInv p E s.m sp)
+    {names : List String}
+    (hE : E.termCmpWord = BeamcProofs.RouteB.E2.TermCmp.viewCmp names runtime.termCmpWord)
+    (hnm : BeamcProofs.RouteB.E2.TermCmp.AtomNames names prog)
+    (vle : E.view.Le (BeamcProofs.Sim.MachEv.heapView arch prog s)) (pin : PinInv p E s.m sp)
     (hret : p.ri.cret.val = arch.retReg)
     (hargs : ∀ i r, p.ri.args.val[i]? = some r → arch.arg s.m i = s.m.regs r.val)
     (h3 : ∀ r ex, p.ri.args.val[3]? = some r →
@@ -402,7 +406,7 @@ theorem eff_bifCmp {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch} {abi : BeamcP
     rw [← hret]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
   show s'.m.regs (UScalar.cast .U32 p.ri.cret : U32).val = _
   rw [hcr]
-  exact bifCmp_cret_word hnw (show u c = opqTermCmpSeg + e.val from hcv) he2.1 row hE wx wy h3'
+  exact bifCmp_cret_word hnw (show u c = opqTermCmpSeg + e.val from hcv) he2.1 row hE hnm vle wx wy h3'
 
 /-! ## `regs1` -/
 
@@ -430,19 +434,20 @@ theorem regs1_of_roles {Q : Nat → Prop} {R R' : Reads} {ar A0 A : Arena} {st S
 once stated so that no real step met it): `cret` takes the comparison of two registers' words, every
 other write has no value, the flags are clobbered. For the reads `R` before the call and the
 runtime's comparison `tcw` there are reads `R'` after it such that `eff` holds in **every**
-environment with that comparison (what `Walk.WalkEnv` fixes), `swf` holds, every register the step
+environment with that comparison (what `Walk.WalkEnv` fixes) and the view `v`, `swf` holds, every register the step
 does not write is kept, and a prophecy that takes the point's memory meets `cmp` at every state. The
 operands are register leaves, as at every step of the producer: it reads
 arguments 1 and 2 with `reg`, which gives another node only for the `ctx` and `sp` registers. -/
 theorem bifcmp_prems_sat {A : WArena} {R : Reads}
-    {tcw : BitVec 64 → BeamcProofs.Sim.Memory → BitVec 64 → BitVec 64 → BitVec 64}
+    {tcw : BeamcProofs.Sim.HeapView → BitVec 64 → BeamcProofs.Sim.Memory → BitVec 64 → BitVec 64 → BitVec 64}
+    (v : BeamcProofs.Sim.HeapView)
     {ws : Slice SegWrite} {t : List SegWrite} {c i4 k x y r1 r2 : U32} {j : Nat} (wf : Arena.WF A)
     (hws : ws.val = ⟨.Reg c, i4⟩ :: (t ++ [⟨.Flags, opt_verify.seg.NONE⟩])) (ht : ∀ w ∈ t, NoneReg w)
     (hn : A[i4.val]? = some (.Opaque k x y)) (hk : u k = opqTermCmpSeg + j) (hj : j < 2)
     (hx : A[x.val]? = some (.InReg r1)) (hy : A[y.val]? = some (.InReg r2))
     (nx : x ≠ ssa_sym.sym.NONE) (ny : y ≠ ssa_sym.sym.NONE) :
     ∃ R' : Reads,
-      (∀ E ρ, E.termCmpWord = tcw → PathVal A E ρ →
+      (∀ E ρ, E.termCmpWord = tcw → E.view = v → PathVal A E ρ →
         StepEffect A E R (callReads ws.val R R') ws.val) ∧
       BeamcProofs.CertCheck.Walk.SegWF A ws ∧
       (∀ r, ¬ WritesReg ws.val r → R'.reg r = R.reg r) ∧ R'.flags = none ∧
@@ -460,10 +465,10 @@ theorem bifcmp_prems_sat {A : WArena} {R : Reads}
     valued_write hws ht _ (List.getElem_mem hl) (fun e => hv (UScalar.eq_of_val_eq (by
       rw [e, ← seg_none, none_idx])))
   refine ⟨{ R with
-    reg := Function.update R.reg c.val (tcw (BitVec.ofNat 64 j) R.mem (R.reg r1.val) (R.reg r2.val))
+    reg := Function.update R.reg c.val (tcw v (BitVec.ofNat 64 j) R.mem (R.reg r1.val) (R.reg r2.val))
     flags := none, xflags := none, mulOverflow := none }, ?_, ⟨?_, ?_, ?_, ?_⟩, ?_, rfl,
     fun st => rfl⟩
-  · intro E ρ hE pv
+  · intro E ρ hE hv pv
     refine stepEffect_call hws ht fun ρ' _ => ?_
     have leaf : ∀ {z r : U32}, A[z.val]? = some (.InReg r) → z.val < i4.val →
         evalW A E ρ' R i4.val (u z) = R.reg r.val := fun {z r} h hl => by
@@ -471,7 +476,7 @@ theorem bifcmp_prems_sat {A : WArena} {R : Reads}
       rw [hf]
       show evalNode A E ρ' R (fun j => evalW A E ρ' R f j) z.val A[z.val]? = _
       rw [h]; rfl
-    rw [termCmpSeg_evalW hn hk hj, leaf hx kl.1, leaf hy kl.2, hE]
+    rw [termCmpSeg_evalW hn hk hj, leaf hx kl.1, leaf hy kl.2, hE, hv]
     simp
   · intro n hl hv
     rw [valued n hl hv]
@@ -604,7 +609,7 @@ What is left, by row: `swf` (`segWF_of_check_segment`), `cmp` (CMPMEM-PROPHECY),
 `h3` (`const_before`'s constant is in its register at the call: a fact of the straight-line run into
 it), the register roles (`hin`: `RegsIn` along the walk, `BarNcKeepRun.regsIn_checkMach` / `sIn_start`;
 `hW`: `RegRoles.checkMach_segWrites`; `hL`: `RegRoles.checkMach_leaves`), and the machine's facts at
-the call (`row`, `row_of_rowSat`; `hctx`, `hsp`, `keep`), `hY` (TERMCMP-ENV-WORD), and that the step
+the call (`row`, `row_of_rowSat`; `hctx`, `hsp`, `keep`), `hY` and `hnm` (TERMCMP-ENV-WORD), `vle` (the walk's view is below the machine's), and that the step
 is the producer's (`hone`, `g`). -/
 theorem cohAtP_bifcmp_producer {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch}
     {abi : BeamcProofs.Sim.MachEv.Abi} {prog : BeamcProofs.Sim.MachEv.Prog}
@@ -635,7 +640,10 @@ theorem cohAtP_bifcmp_producer {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch}
     (g : Grows arP' ar)
     -- the runtime's comparison
     (row : BeamcProofs.Sim.MachEv.RowSem.holds arch abi prog runtime .termCmp m tr w₁ m')
-    (hY : Y.termCmpWord = runtime.termCmpWord)
+    {names : List String}
+    (hY : Y.termCmpWord = BeamcProofs.RouteB.E2.TermCmp.viewCmp names runtime.termCmpWord)
+    (hnm : BeamcProofs.RouteB.E2.TermCmp.AtomNames names prog)
+    (vle : hv.Le (BeamcProofs.Sim.MachEv.heapView arch prog m))
     (hctx : m.m.regs p.ri.ctx.val = ctxE) (hsp : m.m.regs p.ri.sp.val = spE + sp.bv)
     (hret : p.ri.cret.val = arch.retReg)
     (hargs : ∀ i r, p.ri.args.val[i]? = some r → arch.arg m.m i = m.m.regs r.val)
@@ -668,14 +676,23 @@ theorem cohAtP_bifcmp_producer {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch}
   obtain ⟨wf0, -, no0, sm0, -⟩ := fa0
   have g1 : Grows ar A0 :=
     (BeamcProofs.CertCheck.RegsIn.ks_resolveAll (fun _ => True) (Reads.ofState m.m) hr).1
-  refine cohAtP_bifcmp (frameStable_walkEnv entryCsr spE ctxE Y) (Reads.ofState m.m)
-    (Reads.ofState m'.m) s choices stp h hstp hk c fa sia nnv nobad ?_ ?_ swf cmp kept memOpen
-  · rintro Zn' A S ⟨a', A', S', hr', rfl, rfl⟩ E ρ φ hc ⟨⟨-, hsE, hcE⟩, hYE⟩
+  -- the environment's view stays below the call's
+  have cv : CohAtP (fun E => WalkEnv entryCsr spE ctxE Y E ∧ E.view.Le hv) Zn (Reads.ofState m.m) hv cm ma
+      vn pin lits (ar, st) := by
+    obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cov, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
+    exact ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cov, lt, ll, vw, ci, ecm, ema, evn, pn, hp, vw⟩
+  have hP : FrameStable (fun E => WalkEnv entryCsr spE ctxE Y E ∧ E.view.Le hv) :=
+    fun E E' a h => ⟨frameStable_walkEnv entryCsr spE ctxE Y E E' a h.1, by rw [a.2.1]; exact h.2⟩
+  refine CohAtP.imp (fun _ h => h.1) (cohAtP_bifcmp hP (Reads.ofState m.m)
+    (Reads.ofState m'.m) s choices stp h hstp hk cv fa sia nnv nobad ?_ ?_ swf cmp
+    (fun a A0 S0 A S carry hr hw hcar E ρ φ hc hp => kept a A0 S0 A S carry hr hw hcar E ρ φ hc hp.1)
+    memOpen)
+  · rintro Zn' A S ⟨a', A', S', hr', rfl, rfl⟩ E ρ φ hc ⟨⟨⟨-, hsE, hcE⟩, hYE⟩, vE⟩
     rw [hr] at hr'
     have e := Result.ok_injective hr'
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl⟩ := e
-    have := eff_bifCmp hone (grows_trans g g1) wf0 no0 sm0 (E := E) row (hYE.1.trans hY)
+    have := eff_bifCmp hone (grows_trans g g1) wf0 no0 sm0 (E := E) row (hYE.1.trans hY) hnm (vE.trans vle)
       ⟨by rw [hctx, hcE], by rw [hsp, hsE]⟩ hret hargs h3
     simpa only [BeamcProofs.Ssa.deref_val] using this
   · intro a' A' S' A S hr' hw' r x hx hn

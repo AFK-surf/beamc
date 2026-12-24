@@ -193,7 +193,10 @@ theorem cohAtP_bifcmp_producer_row {m m' : BeamcProofs.Sim.MachEv.State W}
     (fits : prog.FrameFits arch)
     (ent : BeamcProofs.RouteB.E2.EnterInv (prog.frameSize m.func) m sp.val)
     (low : 2 ^ 31 ≤ spE.toNat) (al : spE.toNat % 8 = 0)
-    (hY : Y.termCmpWord = runtime.termCmpWord)
+    {names : List String}
+    (hY : Y.termCmpWord = BeamcProofs.RouteB.E2.TermCmp.viewCmp names runtime.termCmpWord)
+    (hnm : BeamcProofs.RouteB.E2.TermCmp.AtomNames names prog)
+    (vle : hv.Le (BeamcProofs.Sim.MachEv.heapView arch prog m))
     (hctx : m.m.regs p.ri.ctx.val = ctxE) (hsp : m.m.regs p.ri.sp.val = spE + sp.bv)
     (hret : p.ri.cret.val = arch.retReg)
     (hargs : ∀ i r, p.ri.args.val[i]? = some r → arch.arg m.m i = m.m.regs r.val)
@@ -217,7 +220,7 @@ theorem cohAtP_bifcmp_producer_row {m m' : BeamcProofs.Sim.MachEv.State W}
   have g1 : Grows ar A0 :=
     (BeamcProofs.CertCheck.RegsIn.ks_resolveAll (fun _ => True) (Reads.ofState m.m) hr).1
   have hle := hle_of_offset fits (by rw [← hreg]; exact hsp) ent low
-  refine cohAtP_bifcmp_producer s choices stp h hstp hk c fa sia nnv nobad hone g row hY hctx hsp
+  refine cohAtP_bifcmp_producer s choices stp h hstp hk c fa sia nnv nobad hone g row hY hnm vle hctx hsp
     hret hargs h3 hin hW hL keep swf cmp ?_ memOpen
   intro a' A' S' A S carry hr' hw' hcar
   rw [hr] at hr'

@@ -247,16 +247,18 @@ theorem end_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨-, rfl, -⟩ := e
   exact hE
 
-/-- **SRC-FIN**: the arena an accepted path's src walk ends in is in bounds and well formed. -/
+/-- **SRC-FIN**: the arena an accepted path's src walk ends in is in bounds and well formed, with linked literals only. -/
 theorem fin_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) :
     ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
       fo arE psE wE, certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
-        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK arE := by
+        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) → ArOK X.linked arE := by
   intro arS0 psS0 wS0 hs hpc hpx fo arE psE wE hw
-  obtain ⟨fa, bd, -⟩ := end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hw
-  refine ⟨fa.2.2.1, ?_, BeamcProofs.RouteB.Cut.Word.finPre_of_facts fa⟩
+  obtain ⟨fa, bd, -, -, lin⟩ := end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hw
+  refine ⟨fa.2.2.1, ?_, fun a pre =>
+    have h := BeamcProofs.RouteB.Cut.Word.finPre_of_facts fa a pre
+    ⟨h.1, h.2, lin.of_prefix pre⟩⟩
   simp only [BeamcProofs.SsaSym.Ext.absArena, List.length_map, BeamcProofs.SsaSym.NONE]
   omega
 
@@ -489,7 +491,7 @@ theorem src_to_next {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.
       Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x' ∧
       RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z ∧
-      Sil X.f X.cert.paths.val[pi.val] b k (arS, psS, wS) b' z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) ∧
+      Sil X.linked X.f X.cert.paths.val[pi.val] b k (arS, psS, wS) b' z.2.2.2.1.val (z.1, z.2.1, z.2.2.1) ∧
       z.2.1.next_pair = psS.next_pair ∧ PairsAt X.f X.cert.paths.val[pi.val] sb bu fr z := by
   obtain ⟨hpc, hpx, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, hall⟩ := src_walk_of_accepted hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'

@@ -56,13 +56,23 @@ theorem decide_ofNat_ne {x : Nat} (hx : x < 2) :
 /-! ## The path form (AX_TERMCMP, `PathVal.termCmp`) -/
 
 /-- **`PathVal.termCmp`**: a resolved term comparison `TermCmp(x, a, b, e, n)` has the word
-`termCmpWord x` of the memory `E.cmpMem e n` and its operands' words. The walk establishes it
+`termCmpWord x` of its slot's memory (`E.cmpMem e n`) and its operands' words. The walk establishes it
 when `subst` resolves a segment node, because then `E.cmpMem e n` is the step's memory (P1,
 `CMPMEM-COH`), and keeps it afterwards. -/
 def TermCmpVal (A : WArena) (E : WEnv) (ρ : Nat → BitVec 64) : Prop :=
-  ∀ i (k a b : Aeneas.Std.U32) e n x M, A[i]? = some (.Opaque k a b) →
+  ∀ i (k a b : Aeneas.Std.U32) e n x, A[i]? = some (.Opaque k a b) →
     u k = termCmpCode e n x → x < 2 → e < termCmpEpochs → n < termCmpWrites →
-    E.cmpMem e n = some M →
-    ρ i = E.termCmpWord (BitVec.ofNat 64 x) M (ρ (u a)) (ρ (u b))
+    ρ i = E.termCmpWord E.view (BitVec.ofNat 64 x) (E.slotMem e n) (ρ (u a)) (ρ (u b))
+
+/-- `TermCmpVal` at a slot whose memory is known. -/
+theorem TermCmpVal.slot {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64} (tv : TermCmpVal A E ρ)
+    {i : Nat} {k a b : Aeneas.Std.U32} {e n x : Nat} {M : BeamcProofs.Sim.Memory}
+    (hn : A[i]? = some (.Opaque k a b)) (hk : u k = termCmpCode e n x) (hx : x < 2)
+    (he : e < termCmpEpochs) (hw : n < termCmpWrites) (hM : E.cmpMem e n = some M) :
+    ρ i = E.termCmpWord E.view (BitVec.ofNat 64 x) M (ρ (u a)) (ρ (u b)) := by
+  rw [tv i k a b e n x hn hk hx he hw]
+  unfold WEnv.slotMem
+  rw [hM]
+  rfl
 
 end BeamcProofs.RouteB.E2.TermCmp

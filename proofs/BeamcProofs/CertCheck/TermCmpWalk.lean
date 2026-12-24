@@ -65,11 +65,11 @@ theorem cohAt_termCmp_at {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     ∃ E ρ φ, Coh Zn R ar st E ρ φ ∧ E.cmpMem = cm ∧
       ∀ (k a b : U32) (e n x : Nat), (wArena ar)[r]? = some (WNode.Opaque k a b) →
         u k = termCmpCode e n x → x < 2 → e < termCmpEpochs → n < termCmpWrites →
-        ρ r = E.termCmpWord (BitVec.ofNat 64 x) R.mem (ρ (u a)) (ρ (u b)) := by
+        ρ r = E.termCmpWord E.view (BitVec.ofNat 64 x) R.mem (ρ (u a)) (ρ (u b)) := by
   obtain ⟨-, -, -, -, E, ρ, φ, hc, -, -, -, -, -, ci, ecm, -, -, -⟩ := c
   refine ⟨E, ρ, φ, hc, ecm, fun k a b e n x hn hk hx he hw => ?_⟩
   obtain ⟨rfl, rfl⟩ := prov k a b e n x hn hk hx he hw
-  exact ci.1 r k a b _ _ x R.mem hn hk hx he hw (by rw [ecm]; exact hp)
+  exact ci.1.slot hn hk hx he hw (by rw [ecm]; exact hp)
 
 /-- The prophecy at a point is the memory `HoldsM.mem` gives there: the epoch's entry memory with
 the epoch's writes (a check the walk's caller makes from the run). -/
@@ -99,8 +99,7 @@ theorem forced_reg {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
 `CohAt` state whose pins give the operand nodes `a`, `b` the call's argument words `wa`, `wb`, a
 path-code node `TermCmp(x, a, b, e, n)` whose slot's prophecy is `M` has the word
 `termCmpWord x M wa wb`, the operands have the pinned words, and the environment's comparison
-memories are `cm`: the inputs of `termCmp_row_carry` (with `ha` / `hb` by `ρ (u a) = wa`) and
-`term_cmp_path_sound`. -/
+memories are `cm`: the inputs of `term_cmp_path_sound`. -/
 theorem cohAt_termCmp_dec {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option Memory}
     {ma : Nat → Option Memory}
@@ -112,12 +111,12 @@ theorem cohAt_termCmp_dec {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     (hM : cm e n = some M) (pa : pin (u ka) = some wa) (pb : pin (u kb) = some wb) :
     ∃ E ρ φ, Coh Zn R a.1 a.2 E ρ φ ∧ E.cmpMem = cm ∧ ρ (u ka) = wa ∧ ρ (u kb) = wb ∧
       E.cmpMem e n = some M ∧ TermCmpVal (wArena a.1) E ρ ∧
-      ρ i = E.termCmpWord (BitVec.ofNat 64 x) M wa wb := by
+      ρ i = E.termCmpWord E.view (BitVec.ofNat 64 x) M wa wb := by
   obtain ⟨-, -, -, -, E, ρ, φ, hc, -, -, -, -, -, ci, ecm, -, -, pn⟩ := c
   have ha := (pn _ _ pa).2
   have hb := (pn _ _ pb).2
   have hM' : E.cmpMem e n = some M := by rw [ecm]; exact hM
   refine ⟨E, ρ, φ, hc, ecm, ha, hb, hM', ci.1, ?_⟩
-  rw [ci.1 i k ka kb e n x M hn hk hx he hw hM', ha, hb]
+  rw [ci.1.slot hn hk hx he hw hM', ha, hb]
 
 end BeamcProofs.CertCheck.TermCmpWalk
