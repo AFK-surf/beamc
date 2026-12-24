@@ -269,7 +269,8 @@ inductive Prim where
   | getRecordElements (keys : List Nat)
   | makeFun (target : FunRef)
   | callBif (modAtom funAtom : Nat)
-  | callBitstringSize (modAtom funAtom : Nat)
+  /-- `erlang:tuple_size/1`, `byte_size/1` or `bit_size/1` called by a BIF instruction of a frame. -/
+  | callSizeBif (modAtom funAtom : Nat)
   | send
   | recvMarkerReserve
   | recvMarkerBind
@@ -365,31 +366,6 @@ private def taggedError (tag : Nat) (value : FullVal) : Exception :=
 private def getCtx (process : Process World) : FullVal → Option (Nat × MatchCtx)
   | .matchCtx address => process.heap[address]?.map (address, ·)
   | _ => none
-
-/-- OTP's size BIF instructions can consume a match context in place of a
-materialized tail. Read the remaining bits without moving the cursor. -/
-def bitstringSizeArgs (process : Process World) (args : List FullVal) : List FullVal :=
-  match args with
-  | [arg@(.matchCtx address)] =>
-    [match process.heap[address]? with
-    | some ctx => .bitstring ⟨ctx.slice.bits.drop ctx.position⟩
-    | none => arg]
-  | _ => args
-
-@[simp] theorem bitstringSizeArgs_length (process : Process World) (args : List FullVal) :
-    (bitstringSizeArgs process args).length = args.length := by
-  cases args with
-  | nil => rfl
-  | cons arg rest =>
-    cases rest with
-    | nil => cases arg <;> rfl
-    | cons _ _ => cases arg <;> rfl
-
-theorem bitstringSizeArgs_matchCtx (process : Process World)
-    (lookup : process.heap[address]? = some ctx) :
-    bitstringSizeArgs process [.matchCtx address] =
-      [.bitstring ⟨ctx.slice.bits.drop ctx.position⟩] := by
-  simp [bitstringSizeArgs, lookup]
 
 private def consume (process : Process World) (ref : FullVal) (width : MatchCtx → Option Nat)
     (read : BitSlice → List FullVal) : PrimOutcome World :=
@@ -1168,12 +1144,17 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
     match outcome with
     | .returned val => .values [val] updated trace
     | .raised exc => .failed exc updated trace
-  | .callBitstringSize modAtom funAtom =>
-    let (outcome, updated, trace) :=
-      runtime.callBif process caller modAtom funAtom (bitstringSizeArgs process args)
-    match outcome with
-    | .returned val => .values [val] updated trace
-    | .raised exc => .failed exc updated trace
+  -- The lifter gives a size BIF no failure edge where the operand's type is known (`bif_operand_type`,
+  -- `lift.rs`): it always succeeds on an object that exists. `sizeOutcome` raises on a size past `fixMax`,
+  -- which only an object that does not fit a supported target's user address space has (`oversized`).
+  -- `.malformed` there: no run of the machine has it.
+  | .callSizeBif modAtom funAtom =>
+    if oversized process args then .malformed
+    else
+      let (outcome, updated, trace) := runtime.callBif process caller modAtom funAtom args
+      match outcome with
+      | .returned val => .values [val] updated trace
+      | .raised exc => .failed exc updated trace
   | _ => evalIndependent runtime process op args
 
 /-- A boxed `is_float` result has the boxed-term shape (`ReprOf .Term`). -/
@@ -1274,11 +1255,61 @@ theorem Prim.bsTestTail_values (runtime : Runtime World) (caller : Nat)
     | (cases evaluated)
     | (split at evaluated <;> cases evaluated)
 
-theorem Prim.eval_callBitstringSize (runtime : Runtime World) (caller : Nat)
+theorem Prim.eval_callSizeBif (runtime : Runtime World) (caller : Nat)
     (process : Process World) (modAtom funAtom : Nat) (args : List FullVal) :
-    Prim.eval runtime caller process (.callBitstringSize modAtom funAtom) args =
-      Prim.eval runtime caller process (.callBif modAtom funAtom) (bitstringSizeArgs process args) :=
+    Prim.eval runtime caller process (.callSizeBif modAtom funAtom) args =
+      if oversized process args then .malformed
+      else Prim.eval runtime caller process (.callBif modAtom funAtom) args :=
   rfl
+
+/-- On an argument that is not `oversized`, `callSizeBif` is the call. -/
+theorem Prim.eval_callSizeBif_eq_callBif {runtime : Runtime World} {process : Process World}
+    {args : List FullVal} (fits : oversized process args = false) (caller modAtom funAtom : Nat) :
+    Prim.eval runtime caller process (.callSizeBif modAtom funAtom) args =
+      Prim.eval runtime caller process (.callBif modAtom funAtom) args := by
+  simp only [Prim.eval_callSizeBif, fits, Bool.false_eq_true, ↓reduceIte]
+
+theorem sizeOutcome_of_fits {n : Nat} (fits : (n : Int) ≤ fixMax) :
+    sizeOutcome n = .returned (.int n) := by
+  have low : fixMin ≤ (n : Int) := by simp only [fixMin]; omega
+  simp only [sizeOutcome, intOutcome, if_pos fits, intFits_of_fixnum low fits, ↓reduceIte]
+
+/-- `tuple_size/1` returns on every tuple that is not `oversized`. -/
+theorem Prim.callSizeBif_tuple {runtime : Runtime World} {process : Process World}
+    {modAtom funAtom : Nat} {elems : List FullVal}
+    (table : pureBif runtime.atomNames modAtom funAtom 1 = some .TupleSize)
+    (fits : oversized process [.tuple elems] = false) (caller : Nat) :
+    Prim.eval runtime caller process (.callSizeBif modAtom funAtom) [.tuple elems] =
+      .values [.int elems.length] process [] := by
+  have small : (elems.length : Int) ≤ fixMax := by simpa [oversized, bitstringSizeArgs] using fits
+  have same : runtime.bifArgs process modAtom funAtom [.tuple elems] = [.tuple elems] :=
+    Runtime.bifArgs_of_no_ctx (by simp) modAtom funAtom
+  rw [Prim.eval_callSizeBif_eq_callBif fits]
+  simp only [Prim.eval, Runtime.callBif_pure (args := [.tuple elems]) table, same, inlineBifOutcome,
+    tupleSizeOutcome, sizeOutcome_of_fits small]
+
+/-- `byte_size/1` and `bit_size/1` return on every bitstring, or match context, that is not `oversized`. -/
+theorem Prim.callSizeBif_bitstring {runtime : Runtime World} {process : Process World}
+    {modAtom funAtom : Nat} {arg : FullVal} {slice : BitSlice}
+    (table : pureBif runtime.atomNames modAtom funAtom 1 = some .ByteSize ∨
+      pureBif runtime.atomNames modAtom funAtom 1 = some .BitSize)
+    (reads : bitstringSizeArgs process [arg] = [.bitstring slice])
+    (fits : oversized process [arg] = false) (caller : Nat) :
+    ∃ size : Nat, Prim.eval runtime caller process (.callSizeBif modAtom funAtom) [arg] =
+      .values [.int size] process [] := by
+  have small : (slice.bits.length : Int) ≤ fixMax := by simpa [oversized, reads] using fits
+  have bytes : (((slice.bits.length + 7) / 8 : Nat) : Int) ≤ fixMax := by
+    simp only [fixMax] at small ⊢; omega
+  rw [Prim.eval_callSizeBif_eq_callBif fits]
+  rcases table with table | table
+  · have same : runtime.bifArgs process modAtom funAtom [arg] = [.bitstring slice] := by
+      simp only [Runtime.bifArgs, List.length_singleton, table, reads]
+    exact ⟨_, by simp only [Prim.eval, Runtime.callBif_pure (args := [arg]) table, same, inlineBifOutcome,
+      byteSizeOutcome, sizeOutcome_of_fits bytes]; rfl⟩
+  · have same : runtime.bifArgs process modAtom funAtom [arg] = [.bitstring slice] := by
+      simp only [Runtime.bifArgs, List.length_singleton, table, reads]
+    exact ⟨_, by simp only [Prim.eval, Runtime.callBif_pure (args := [arg]) table, same, inlineBifOutcome,
+      bitSizeOutcome, sizeOutcome_of_fits small]; rfl⟩
 
 /-- FullSSA forms of the deterministic expressions keyed by CoreSSA GVN.
 Literal definitions are represented by moves. Checked operations enter the
@@ -1660,12 +1691,14 @@ protected theorem Prim.eval_heap_mono (runtime : Runtime World) (caller : Nat) (
       obtain ⟨o, u, t⟩ := r
       dsimp only at hh
       cases o <;> simp only [outcomeHeapMono, hh, Nat.le_refl]
-    · generalize hr : runtime.callBif proc caller _ _ _ = r
-      have hh := congrArg (fun r : BifOutcome × Process World × Trace => r.2.1.heap) hr
-      simp only [Runtime.callBif_heap] at hh
-      obtain ⟨o, u, t⟩ := r
-      dsimp only at hh
-      cases o <;> simp only [outcomeHeapMono, hh, Nat.le_refl]
+    · split
+      · trivial
+      · generalize hr : runtime.callBif proc caller _ _ _ = r
+        have hh := congrArg (fun r : BifOutcome × Process World × Trace => r.2.1.heap) hr
+        simp only [Runtime.callBif_heap] at hh
+        obtain ⟨o, u, t⟩ := r
+        dsimp only at hh
+        cases o <;> simp only [outcomeHeapMono, hh, Nat.le_refl]
     · exact evalIndependent_heap_mono_outcome runtime proc op args
   exact ⟨fun defs proc' tr h => by rw [h] at hmono; exact hmono,
     fun exc proc' tr h => by rw [h] at hmono; exact hmono⟩
@@ -2183,6 +2216,14 @@ theorem bitstringSizeArgs_af (proc : Process World) {args : List FullVal}
     · exact .matchCtx _
   · exact ha
 
+theorem bifArgs_af (runtime : Runtime World) (proc : Process World) (m f : Nat) {args : List FullVal}
+    (ha : ∀ a ∈ args, a.ApplyFree names) : ∀ a ∈ runtime.bifArgs proc m f args, a.ApplyFree names := by
+  unfold Runtime.bifArgs
+  split
+  · exact bitstringSizeArgs_af proc ha
+  · exact bitstringSizeArgs_af proc ha
+  · exact ha
+
 private theorem af_ofBool (boxed b : Bool) : (FullVal.ofBool boxed b).ApplyFree names := by
   cases boxed <;> cases b <;> simp [FullVal.ofBool]
 
@@ -2304,10 +2345,8 @@ private theorem evalIndependent_af (runtime : Runtime World) (proc : Process Wor
 theorem Prim.eval_applyFree (runtime : Runtime World) (caller : Nat) (process : Process World)
     (op : Prim) (args : List FullVal) (hop : op.ApplyFreeOp names)
     (hargs : ∀ a ∈ args, a.ApplyFree names) (hmb : process.mailbox.ApplyFree names)
-    (hbif : ∀ m f args', (op = .callBif m f ∧ args' = args ∨
-        op = .callBitstringSize m f ∧ args' = bitstringSizeArgs process args) →
-      (∀ a ∈ args', a.ApplyFree names) →
-        (runtime.bifStep process.world caller m f args').1.ApplyFree names)
+    (hbif : ∀ m f, (op = .callBif m f ∨ op = .callSizeBif m f ∧ oversized process args = false) →
+      (runtime.bifCall process caller m f args).1.ApplyFree names)
     (hsend : ∀ d m e w, d.ApplyFree names → m.ApplyFree names →
       runtime.send process.world process.pid d m = (.raised e, w) →
       e.ApplyFree names) :
@@ -2353,23 +2392,27 @@ theorem Prim.eval_applyFree (runtime : Runtime World) (caller : Nat) (process : 
     · exact ⟨badarg_af, hmb⟩
     · trivial
   · -- `callBif`
-    have hb := hbif _ _ args (.inl ⟨rfl, rfl⟩) hargs
+    have hb := hbif _ _ (.inl rfl)
     simp only [Runtime.callBif_bifStep]
-    generalize runtime.bifStep process.world caller _ _ args = r at hb ⊢
+    generalize runtime.bifCall process caller _ _ args = r at hb ⊢
     obtain ⟨o, w, t⟩ := r
     dsimp only
     cases o with
     | returned v => exact ⟨fun x hx => by simp only [List.mem_singleton] at hx; subst hx; exact hb, hmb⟩
     | raised e => exact ⟨hb, hmb⟩
-  · -- `callBitstringSize`
-    have hb := hbif _ _ _ (.inr ⟨rfl, rfl⟩) (bitstringSizeArgs_af process hargs)
-    simp only [Runtime.callBif_bifStep]
-    generalize runtime.bifStep process.world caller _ _ _ = r at hb ⊢
-    obtain ⟨o, w, t⟩ := r
-    dsimp only
-    cases o with
-    | returned v => exact ⟨fun x hx => by simp only [List.mem_singleton] at hx; subst hx; exact hb, hmb⟩
-    | raised e => exact ⟨hb, hmb⟩
+  · -- `callSizeBif`
+    split
+    · trivial
+    · rename_i fits
+      have hb := hbif _ _ (.inr ⟨rfl, by simpa using fits⟩)
+      simp only [Runtime.callBif_bifStep]
+      generalize runtime.bifCall process caller _ _ args = r at hb ⊢
+      obtain ⟨o, w, t⟩ := r
+      dsimp only
+      cases o with
+      | returned v =>
+        exact ⟨fun x hx => by simp only [List.mem_singleton] at hx; subst hx; exact hb, hmb⟩
+      | raised e => exact ⟨hb, hmb⟩
   · exact evalIndependent_af runtime process op args hop hargs hmb hsend
 
 end ApplyFree

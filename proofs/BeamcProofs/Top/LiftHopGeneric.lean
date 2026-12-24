@@ -114,7 +114,7 @@ family of the source instruction (`instrFamily`, a total classification), one ob
 | `frame` | `redsCheck`, `gcSafepoint`, `nilFill`, `SourceTrim` | Front C |
 | `try` | try / catch enter, end, case, `raise`, `reRaise`, `rawRaise`, `buildStacktrace`, `SourceRaise` | G4-try |
 | `receive` | `waitTimeout`, `send`, the receive markers, `loopRec`, `recvNext`, `removeMessage`, `recvTimeout` | C2 |
-| `binary` | `bs*`, `callBitstringSize` | C3 |
+| `binary` | `bs*`, `callSizeBif` | C3 |
 | `map` | `putMapAssoc`, `putMapExact`, `getMapElements`, `hasMapFields` | F-A |
 | `select` | `SourceSelect` (`select_val`, `select_tuple_arity`) | F-A |
 | `record` | native records (`putRecord`, `updateRecord`, `getRecordElements`, `getRecordField`, …) | F-B |
@@ -190,7 +190,7 @@ def primFamily : Prim → Family
   | .getRecordElements .. => .record
   | .makeFun .. => .call
   | .callBif .. => .bif
-  | .callBitstringSize .. => .binary
+  | .callSizeBif .. => .binary
   | .send => .receive
   | .recvMarkerReserve => .receive
   | .recvMarkerBind => .receive
