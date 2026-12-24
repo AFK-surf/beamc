@@ -6,6 +6,7 @@ import BeamcProofs.Top.CutCallers
 import BeamcProofs.Top.CutGuardX86
 import BeamcProofs.Top.CutHeapAhead
 import BeamcProofs.Top.CutRetTypes
+import BeamcProofs.Top.CutRtOps
 import BeamcProofs.Top.CutStatics
 import BeamcProofs.Top.CutWholeBootOf
 import BeamcProofs.Top.FunctionIds
@@ -20,6 +21,9 @@ import BeamcProofs.Top.StubStatOf
 `CutHeapAhead.FollowedProg`, which is `CutHeapAhead.heapAheadX86_of_followed`'s premise `followed`. `P` is
 `CutProg.wprog` of the data the accepted `check_program_cut` gives (`CutProg.exists_data`).
 
+At a finished encoding no step calls a runtime entry other than the safepoints (`CutRtOps.rt_absurd`): the certified
+encoder admits no such row, so `StepsOwed`'s premise `StepOpen` holds of every step.
+
 Proved here from the run: the static facts of every function (`ProgStat`, `MoveStat`, `StubStat`, `BifStat`, `SegStat`,
 `CallersStat`), the resolver's and the builtins' keys (`keys_of`, `bifKeys_of`), the propagation codes, and what every
 run from a boot state owes (`StubRun.runsOwe_of`, `StepsOwed.steps_owed`).
@@ -29,7 +33,6 @@ Premises of the runtime and the loader (fields of `NativeModel.LoadsImage`): `lo
 What is still open is in one structure, `ProgOpen`, asked of the program the check gives:
 
 * `low`: a process's heap limit is `2^31` below the top of the address space (E2-ROOM, V5);
-* `rest`: `StepOpen`, a runtime entry's call (MAKEFUN-CALL-RUN);
 * `commute`: R-RT-FETCH-COMMUTE at the booted process (TCB-ORACLE), a law of the runtime;
 * `vals`: a function has at most `u32::MAX` values (SRC-TYPED);
 * `arms`, `just`: of the source walk (`CutStatics.statics_of`; `just` is DECIDE-SOUND (c), F-A).
@@ -55,7 +58,7 @@ open BeamcProofs.RouteB.Checker.GuardPreRun (BifKeys)
 open BeamcProofs.RouteB.Checker.ResolverKey (Keys)
 open BeamcProofs.RouteB.Checker.RtOutRun (BifLink)
 open BeamcProofs.RouteB.Checker.StackRun (StackR)
-open BeamcProofs.RouteB.Checker.StepsOwed (StepOpen steps_owed)
+open BeamcProofs.RouteB.Checker.StepsOwed (steps_owed)
 open BeamcProofs.RouteB.Checker.WholeStep (ProgStat)
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (OtpBifTableN)
@@ -75,15 +78,6 @@ variable {World : Type}
 structure ProgOpen (P : WProg World) (row : MachEv.AbiRow) (cert : MachRel.Cert) (names : List String) : Prop where
   low : ∀ s0 σ0, Boot P abiReal cert s0 σ0 → ∀ τ : Traj (edgeW P abiReal) s0, SoFar σ0 τ →
     ∀ n, InLen τ.len n → (τ.st n).outcome = .running → (RunRoom.hlim (τ.st n)).toNat + 2 ^ 31 ≤ 2 ^ 64
-  rest : ∀ s0 σ0, Boot P abiReal cert s0 σ0 → ∀ τ : Traj (edgeW P abiReal) s0, SoFar σ0 τ →
-    ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → (selfRun τ).Trav g c k0 i k →
-      EmptyPos (P.X g) (P.W g) (selfRun τ).Cut c π i k →
-      BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin ((selfProg τ).cm g k0) ((selfProg τ).ma g k0)
-        ((selfProg τ).pw g k0) (P.W g) c π i σs (τ.st k.1) →
-      LeftNone (P.X g) c π i →
-      Stacked (selfProg τ) abiReal (selfRun τ) (StackR (selfProg τ) abiReal (selfRun τ) row) eC ks σs k →
-      (selfRun τ).T.hop (selfRun τ).B (selfRun τ).E k ev k' → ∀ p ∈ P.paths g, Extends p c π i →
-      OnArm (P.X g) eC pin c π i p (τ.st k.1) → StepOpen (selfRun τ) row g c k0 π i p eC pin ks σs k ev k'
   commute : ∀ s0 σ0, Boot P abiReal cert s0 σ0 → P.runtime.F0FetchCommute σ0.process.pid names
   vals : ∀ g, g < P.nfun → (P.X g).f.val_types.val.length ≤ ssa_sym.sym.NONE.val
   arms : ∀ g, g < P.nfun → ∀ (b : Nat) (blk : ssa.SsaBlock), (P.X g).f.blocks.val[b]? = some blk →
@@ -211,7 +205,8 @@ theorem owes_of
     (K : Keys (wprog E p t mach'.functions.val.length D W rd) unpack exportOf)
     (O : ProgOpen (wprog E p t mach'.functions.val.length D W rd) row cert names)
     (BL : ∀ pid, E.runtime.F0FetchCommute pid names →
-      BifLink (wprog E p t mach'.functions.val.length D W rd) names pid) :
+      BifLink (wprog E p t mach'.functions.val.length D W rd) names pid)
+    (rt : ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) → s = .Yield ∨ s = .Raise ∨ s = .GrowStack) :
     ∀ s0 σ0, Boot (wprog E p t mach'.functions.val.length D W rd) abiReal cert s0 σ0 →
       RunsOwe (wprog E p t mach'.functions.val.length D W rd) abiReal row σ0 s0 := by
   intro s0 σ0 b
@@ -231,7 +226,11 @@ theorem owes_of
     (fun g hg => StubStatOf.stubStat_of st L A hg) (fun g hg => MoveStatOf.bifStat_of A hg cmp)
     (fun g hg => SegStatOf.segStat_of st L A hg) cs L.arch frame
     (fun g hg ci m cl hC n hop => CutCallers.raiseCode_of h L A U hg hC hop) so (O.low s0 σ0 b τ so)
-    (CutCallers.callersStat_of h L A U) (BL _ (O.commute s0 σ0 b)) BK K (O.rest s0 σ0 b τ so)
+    (CutCallers.callersStat_of h L A U) (BL _ (O.commute s0 σ0 b)) BK K
+    fun g eC pin c π i σs k ev k' ks k0 hg _ _ _ _ _ _ p _ _ _ =>
+      ⟨fun _ ci y cl _ _ A _ _ _ _ _ _ _ _ hop hY _ =>
+        (CutRtOps.rt_absurd ((show ProgStat (selfProg τ) abiReal row ssigs from S _ _ _).fn g hg).table A rt hop
+          hY).elim⟩
 
 end Owes
 
@@ -331,7 +330,9 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         rw [(CutHeader.cut_header_of_cut h rfl).2.1] at hlt
         exact hlt
       ret := ret
-      owes := owes_of h L A U stat cmp BK K O fun pid commute =>
-        BifLinkOf.bifLink_inst cs cert enc built loads bifTable interned arrivals commute h A U }
+      owes := owes_of h L A U stat cmp BK K O
+        (fun pid commute =>
+          BifLinkOf.bifLink_inst cs cert enc built loads bifTable interned arrivals commute h A U)
+        (CutRtOps.rt_op_of_linked L enc.target enc.layout) }
 
 end BeamcProofs.Top.CutFollowedProg
