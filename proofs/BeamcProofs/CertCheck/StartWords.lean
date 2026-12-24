@@ -20,7 +20,7 @@ open Aeneas Aeneas.Std Result ControlFlow
 namespace BeamcProofs.CertCheck.StartWords
 
 open BeamcCore.CertCheck
-open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok)
+open BeamcProofs.Ssa (bind_eq_ok vidx_ok)
 open BeamcProofs.Opt.Escape (loop_success)
 open BeamcProofs.RouteB.Checker.MachInv (RegHolds wArena ofExtractedLeaf)
 open BeamcProofs.CertCheck.RegFile (Sorted reg_set_spec reg_get_spec)
@@ -252,7 +252,7 @@ theorem store_loc {f : BeamcCore.Opt.ssa.SsaFunction} {locs : List (MachLoc × L
     · rw [frm] at hx; rw [← hm3]; exact hx
   · obtain ⟨g4, a, c, leaf, d, rfl, hlf, hcn, haddr, hreach⟩ := loc_node_spec hl hln
     obtain ⟨v1, hpush, rfl⟩ := h a _ rfl
-    have hv1 := push_ok _ _ _ hpush
+    have hv1 := BeamcProofs.Ssa.push_ok _ _ _ hpush
     refine ⟨g3.trans g4, hs3, ?_, fun r x hx => Or.inl ?_, fun t ht => ?_, fun x hx => ?_⟩
     · show { st1 with mem := v1 } = _
       conv_lhs => rw [frm3]

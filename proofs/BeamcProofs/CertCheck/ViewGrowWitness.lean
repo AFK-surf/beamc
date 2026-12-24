@@ -351,7 +351,7 @@ theorem coh : CohAtP (fun E => E.ctx = ctx0) Zn (rd s) view (fun _ _ => none) (f
       BeamcProofs.CertCheck.Extend.old_at preT (by rw [w_ar]; decide)
     rw [hw, w_ar] at hv
     simp [isValueNode] at hv
-  · intro i k a b e n x M h
+  · intro i k a b e n x h
     rcases w_cases h with ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ <;> cases e
 
 /-! ## The step -/
