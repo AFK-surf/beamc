@@ -178,12 +178,8 @@ theorem MatchPiecePlacement.read_prim_fail {World : Type} {runtime : Runtime Wor
     (valuesFit : readState.val_types.val.length < 2 ^ 32)
     (sourceAt : source.fetch s.frame.point = some (.reference (.exec refOp [.reg 2048, src] dsts none)))
     (sourceEval : refOp.eval runtime s.currentModule s.process [context, x] = .failed exc beamProcess left)
-    (budgets : { s.process with reds := 0 } = { t.process with reds := 0 })
-    (saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack) :
-    ∀ tr s', LiftGuard.sourceStep runtime source s = .next tr s' →
-      ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
-        LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
-        SpanWidth none (LiftSsaExt.step runtime program) t raw t' := by
+    (budgets : { s.process with reds := 0 } = { t.process with reds := 0 }) :
+    PairedRaise runtime source program s t := by
   obtain ⟨ready, events, readRow, nextRow, setup, done, sizeRead, readKept, active, nextAt, rowWidth, grows, fetched,
       afterEq, dstFresh, readLonger⟩ :=
     piece.read_prim_row (runtime := runtime) projected unique fits shape readRun primRun writeRun later decoded
@@ -213,7 +209,7 @@ theorem MatchPiecePlacement.read_prim_fail {World : Type} {runtime : Runtime Wor
     simp only [List.mapM_cons, List.mapM_nil, ctxSrc, sizeValue]
     rfl
   exact failed_saved_raise sourceAt sourceRead sourceEval setup fetched (.reference _ _ _ _) targetRead eval rfl
-    processes (piece.source_clear empty) piece.handlers.2.1 saved
+    processes (piece.source_clear empty) piece.handlers.2.1
 
 open BeamcProofs.Top.LiftReadPrefix in
 /-- **A `binary` piece step.** The lifter reads the size operand, emits `BsGet Binary` on the
@@ -638,12 +634,8 @@ theorem MatchPiecePlacement.read_skip_fail {World : Type} {runtime : Runtime Wor
     (valuesFit : readState.val_types.val.length < 2 ^ 32)
     (sourceAt : source.fetch s.frame.point = some (.reference (.exec (.bsSkip 1) [.reg 2048, src] [] none)))
     (sourceEval : Prim.eval runtime s.currentModule s.process (.bsSkip 1) [context, x] = .failed exc beamProcess left)
-    (budgets : { s.process with reds := 0 } = { t.process with reds := 0 })
-    (saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack) :
-    ∀ tr s', LiftGuard.sourceStep runtime source s = .next tr s' →
-      ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
-        LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
-        SpanWidth none (LiftSsaExt.step runtime program) t raw t' := by
+    (budgets : { s.process with reds := 0 } = { t.process with reds := 0 }) :
+    PairedRaise runtime source program s t := by
   obtain ⟨ready, events, readRow, nextRow, setup, done, sizeRead, readKept, active, nextAt, rowWidth, grows, fetched,
       nextEq⟩ :=
     piece.read_skip_row (runtime := runtime) projected unique fits readRun primRun later decoded sizeValue
@@ -673,6 +665,6 @@ theorem MatchPiecePlacement.read_skip_fail {World : Type} {runtime : Runtime Wor
     simp only [List.mapM_cons, List.mapM_nil, ctxSrc, sizeValue]
     rfl
   exact failed_saved_raise sourceAt sourceRead sourceEval setup fetched (.extended _ _ _ _) targetRead eval rfl
-    processes (piece.source_clear empty) piece.handlers.2.1 saved
+    processes (piece.source_clear empty) piece.handlers.2.1
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed

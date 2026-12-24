@@ -768,8 +768,9 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
       have nextEq := prim0_frame primRun
       obtain ⟨litsKept, valuesFit, typesKept⟩ := kept_of_next (piece.command_kept stopAt within commandRun) readRun
         ⟨List.prefix_rfl, rfl⟩ ⟨(congrArg FnLift.val_types nextEq).symm, (congrArg FnLift.new_lits nextEq).symm⟩ readRun
-      exact piece.read_skip_fail projected unique fits empty readRun primRun (piece.command_rows stopAt within commandRun)
-        decoded sizeValue contextAt inRange linked litsKept typesKept valuesFit sourceAt eval processes saved tr s' step
+      exact (piece.read_skip_fail projected unique fits empty readRun primRun
+        (piece.command_rows stopAt within commandRun) decoded sizeValue contextAt inRange linked litsKept typesKept
+        valuesFit sourceAt eval processes).continues saved tr s' step
   | tail dst =>
     obtain ⟨d, dstOk, loweredEq⟩ := Frontend.bsMatchPiece_tail lowerRun
     have sourceAt := fetched
@@ -826,8 +827,8 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
         obtain ⟨typesNext, _, small⟩ := piece.command_kept stopAt within commandRun
         have := ((bs_match_command_grows commandRun).types.trans typesNext).length_le
         omega
-      exact piece.tail_fail projected unique fits stopAt within tagAt named dstAt typesFit empty sourceAt contextAt
-        eval processes saved tr s' step
+      exact (piece.tail_fail projected unique fits stopAt within tagAt named dstAt typesFit empty sourceAt contextAt
+        eval processes).continues saved tr s' step
   | get binary flagsArg sizeArg unit dst =>
     obtain ⟨nmEq, x', u, tail, rfl, rfl⟩ := args
     have flagsAt : piece.commands.val[piece.cursor.val + 2]? = some flagsArg := by simpa using at_ 2
@@ -931,9 +932,9 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
               · right; simp [Frontend.bsCmdWidth] at h; omega) tr s' step
       · rw [← castEq] at sourceAt eval
         obtain ⟨litsKept, valuesFit, typesKept⟩ := kept readRun
-        exact piece.read_prim_fail projected unique fits empty (fun _ _ _ lowered => get_binary_lowered lowered) readRun
-          primRun writeRun (piece.command_rows stopAt within commandRun) decoded sizeValue contextAt inRange linked
-          litsKept typesKept valuesFit sourceAt eval processes saved tr s' step
+        exact (piece.read_prim_fail projected unique fits empty (fun _ _ _ lowered => get_binary_lowered lowered)
+          readRun primRun writeRun (piece.command_rows stopAt within commandRun) decoded sizeValue contextAt inRange
+          linked litsKept typesKept valuesFit sourceAt eval processes).continues saved tr s' step
     | false =>
       subst nmEq
       by_cases empty : piece.state.hstack.val = []
@@ -1057,9 +1058,9 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
         obtain ⟨endianEq, signedEq⟩ := both
         rw [← castEq, ← endianEq, ← signedEq] at sourceAt eval
         obtain ⟨litsKept, valuesFit, typesKept⟩ := kept readRun
-        exact piece.read_prim_fail projected unique fits empty (fun _ _ _ lowered => get_integer_lowered lowered) readRun
-          primRun writeRun (piece.command_rows stopAt within commandRun) decoded sizeValue contextAt inRange linked
-          litsKept typesKept valuesFit sourceAt eval processes saved tr s' step
+        exact (piece.read_prim_fail projected unique fits empty (fun _ _ _ lowered => get_integer_lowered lowered)
+          readRun primRun writeRun (piece.command_rows stopAt within commandRun) decoded sizeValue contextAt inRange
+          linked litsKept typesKept valuesFit sourceAt eval processes).continues saved tr s' step
 
 theorem mapM_some_length {α β : Type} {f : α → Option β} {xs : List α} {ys : List β}
     (h : xs.mapM f = some ys) : ys.length = xs.length := by
