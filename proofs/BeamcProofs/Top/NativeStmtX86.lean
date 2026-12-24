@@ -57,8 +57,9 @@ theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
       prod.ends.extra_external eR st.low = ok extra ∧
       prod.Finished mode eR st.beam st.mach .LinuxX86_64 img e1)
     (sf : SelFactsX86 st.mach) (kinds : LitKindsX86 st)
-    (ahead : AheadX86 obj model st bootRet literals)
-    (heapAhead : HeapAheadX86 obj model st bootRet literals)
+    {Pr : Process World → Prop} (ahead : AheadX86 obj model st bootRet literals Pr)
+    (heapAhead : HeapAheadX86 obj model st bootRet literals Pr)
+    (booted : ∀ call process native, model.boot obj call process native → Pr process)
     (agrees : DriverAgrees obj img)
     (boots : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
       (fun _ args process s =>
@@ -194,7 +195,10 @@ theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
     hatoms hsyms agrees EncodeVerify.Rows.encodedRowsSound
     hwalk hxr.1 hxr.2 hfits D P F (by rw [etext, erelocs, hsites]; exact hLea)
     noSite sf.nparams csrRows (fun e => e.limitLo) arr
-    (ahead _ _ _ _ _ _ enc) (heapAhead _ _ _ _ _ _ enc) litSees
+    (fun call process s0 lowered point ⟨native, b⟩ =>
+      ahead _ _ _ _ _ _ enc call process s0 lowered point (booted call process native b))
+    (fun call process s0 lowered point ⟨native, b⟩ =>
+      heapAhead _ _ _ _ _ _ enc call process s0 lowered point (booted call process native b)) litSees
 
 /-- **The certified build's heap register half** (`HeapAheadX86`): the strict check's `PINNED-SAFE`
 keeps the heap register at every local step (`x86HeapAhead_of_pinned`). -/
@@ -204,9 +208,9 @@ theorem heapAheadX86_of_compileSpec {World : Type} {obj : Image}
     {extra : Slice BeamcCore.Opt.ssa.FuncId} {st : Stages} {bootRet : BitVec 64}
     {literals : ConstArea}
     (cs : CompileSpec mode raw .LinuxX86_64 witness extra st) (cert : certified mode = true)
-    (linear : cutSwitch mode = false) : HeapAheadX86 obj model st bootRet literals := by
+    (linear : cutSwitch mode = false) : HeapAheadX86 obj model st bootRet literals fun _ => True := by
   obtain ⟨mc, -, h⟩ := cs.strictChecked cert linear
-  intro final out w _ steps _ _ _ _ s0 _ _ _ _ _ _
+  intro final out w _ steps _ _ _ _ s0 _ _ _ _ _ _ _
   exact x86HeapAhead_of_pinned (pinnedSafe_of_strict_funcs h rfl) s0
 
 /-- **The x86-64 conjunct of `Stmt.nativeMachEv` from a certified run.** The structural facts, the
@@ -241,8 +245,8 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
   exact (nativeMachEv_x86_sel certified_certifiedMode ⟨eR, extra, e1, cs, hx, hfin⟩
     (selFactsX86_of_compileSpec cs certified_certifiedMode cutSwitch_certifiedMode) kinds
     (aheadX86_of_compileSpec cs loads bifTable interned kinds litRun arr)
-    (heapAheadX86_of_compileSpec cs certified_certifiedMode cutSwitch_certifiedMode) agrees boots marks thunks
-    litRun arr).mono fun _ _ h => GuardHopLC.of_guardLC h
+    (heapAheadX86_of_compileSpec cs certified_certifiedMode cutSwitch_certifiedMode)
+    (fun _ _ _ _ => trivial) agrees boots marks thunks litRun arr).mono fun _ _ h => GuardHopLC.of_guardLC h
 
 /-- **The x86-64 conjunct of `Stmt.nativeMachEv`**, exactly as the statement writes it. -/
 theorem stmt_nativeMachEv_x86 :
