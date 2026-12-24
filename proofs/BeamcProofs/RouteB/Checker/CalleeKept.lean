@@ -191,14 +191,14 @@ theorem read64_of_aligned {m m' : Memory} {lo hi : Nat} (h64 : hi ≤ 2 ^ 64) (l
   rw [e, ← byte_of_read64 m' _ hj, ← byte_of_read64 m _ hj,
     word (b + i - (b + i) % 8) (by omega) (by omega) (by omega)]
 
-/-- **`call` for a row that does not collect** (a runtime call): the stack and every representation are kept, so the
-caller's roots in the stack read the same. Its `CallBack` does not speak of the process parts (`procs`: from `RowSat`),
-and of the stack only its aligned words; a StackMap slot, which no check aligns, lies in a frame whose ends are aligned
-(`slotRoot_in`, `read64_of_aligned`). -/
+/-- **`call` for a row that does not collect** (a runtime call, the frame up or, at the growth, down): the
+stack and every representation are kept, so the caller's roots in the stack read the same. Its `CallBack` does not speak
+of the process parts (`procs`: from `RowSat`), and of the stack only its aligned words; a StackMap slot, which no check
+aligns, lies in a frame whose ends are aligned (`slotRoot_in`, `read64_of_aligned`). -/
 theorem kept_call_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots m = [])
     (lay : SaveLayout arch) (c : FrameCert arch prog)
     {s t t' : MachEv.State World} (chain : ChainUp arch prog s)
-    (h : Kept arch abi prog s t) (at_ : AtCall arch prog s t)
+    (h : Kept arch abi prog s t) (below : (t.m.regs arch.spReg).toNat ≤ (s.m.regs arch.spReg).toNat)
     (cb : CallBack arch abi prog row t t') (sl : StackLim abi t t')
     (lims : t'.stackTop = t.stackTop ∧ t'.stackLo = t.stackLo)
     (procs : WordsKeep (heapView arch prog t) (heapView arch prog t') t.proc.mailbox t'.proc.mailbox ∧
@@ -207,7 +207,6 @@ theorem kept_call_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots 
       WordsKeep (heapView arch prog t) (heapView arch prog t') t.proc.peers t'.proc.peers) :
     Kept arch abi prog s t' := by
   have htz := s.stackTop.isLt
-  have asp := at_.sp
   have hh := cb.heap
   simp only [hc, Bool.false_eq_true, ↓reduceIte] at hh
   obtain ⟨-, -, repr, -⟩ := hh
@@ -215,7 +214,7 @@ theorem kept_call_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots 
   have word : ∀ a, InStack arch s a → a % 8 = 0 →
       t'.m.mem.read64 (BitVec.ofNat 64 a) = t.m.mem.read64 (BitVec.ofNat 64 a) := by
     intro a ha h8
-    rcases cb.stack a ⟨by have := ha.1; omega, by rw [at_.top]; exact ha.2⟩ h8 with
+    rcases cb.stack a ⟨by have := ha.1; omega, by rw [h.lims.1]; exact ha.2⟩ h8 with
       ⟨base, len, hw, -⟩ | e | ⟨hc', -⟩
     · simp [noW] at hw
     · exact e

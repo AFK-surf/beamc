@@ -1,3 +1,4 @@
+import BeamcProofs.RouteB.Checker.KeptStep
 import BeamcProofs.RouteB.Checker.StubRun
 
 /-!
@@ -8,13 +9,15 @@ The fields of `StepFacts` that hold at every position of a run whose steps are k
 
 * `regions_run`: a function entered at its first op has its entry regions (`EntryRegions`): the return address above SP
   is the innermost link of the frame chain (`FrInv.chain`), the limit is at or below the entry slot (`ProbeInv.entry`)
-  and the guard below it (`ProbeInv.floor`); at op `0` the frame is down, so the entry slot is SP.
+  and the guard below it (`ProbeInv.floor`); at op `0` the frame is down, so the entry slot is SP;
+* `keep_run`: a step that stays keeps the pending callers (`KeptStep.keeps_stay`, between the two positions' frames).
 -/
 
 namespace BeamcProofs.RouteB.Checker.StepsRun
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
+open BeamcProofs.RouteB.Checker.AheadStay (KeepsCallers StaysAt)
 open BeamcProofs.RouteB.Checker.CutBoot (EntryRegions entryRegions_at)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeRuns
@@ -23,7 +26,8 @@ open BeamcProofs.RouteB.Checker.FollowStub
 open BeamcProofs.RouteB.Checker.HeapMovesRun (MoveStat)
 open BeamcProofs.RouteB.Checker.RunFrames (entrySlot_down)
 open BeamcProofs.RouteB.Checker.RunGuard (CodeStatic)
-open BeamcProofs.RouteB.Checker.StoreRun (RunHere StubStore hereAll)
+open BeamcProofs.RouteB.Checker.StoreRun (RunHere StubStore hereAll store_run)
+open BeamcProofs.RouteB.Checker.WalkPos (running_of_step)
 open BeamcProofs.RouteB.Checker.WholeStep
 open BeamcProofs.Sim.F0.AbiWitness (abiReal)
 open BeamcProofs.SsaSym (Sigs)
@@ -64,5 +68,22 @@ theorem regions_run {mabi : MachEv.Abi} (real : mabi = abiReal) (b : Boot P mabi
     EntryRegions (P.X f) (τ.st n) ((τ.st n).m.regs P.arch.spReg) (τ.st n).proc.ctxAddr := by
   subst real func
   exact regions_here S cs x86 (hereAll b S G cs x86 frame stub so hin run) hf pc
+
+/-- **`StepsOwe.keep`**, along a run from the boot. -/
+theorem keep_run {mabi : MachEv.Abi} (real : mabi = abiReal) (b : Boot P mabi cert s0 σ0)
+    (S : ProgStat P mabi row sigs) (G : ∀ g, g < P.nfun → MoveStat P g) (cs : CodeStatic P.prog P.tbl dep fl)
+    (x86 : P.arch = MachEv.Arch.x86) (frame : ∀ g, g < P.nfun → P.prog.frameSize g = (P.W g).mf.frame_size.val)
+    (stub : StubStore P dep σ0 s0) {τ : Traj (edgeW P mabi) s0} (so : SoFar σ0 τ) :
+    ∀ m, InLen τ.len (m + 1) → StaysAt P (τ.st m) (τ.st (m + 1)) → KeepsCallers P mabi (τ.st m) (τ.st (m + 1)) := by
+  subst real
+  intro m hin q
+  have hm : InLen τ.len m := hin.le (Nat.le_succ m)
+  have h : MachEvStep P.arch abiReal P.prog P.tbl P.runtime (τ.st m) (τ.ev m) (τ.st (m + 1)) := τ.step m hin
+  have runs : ∀ k, k ≤ m → ((upto τ m hm).st k).outcome = .running := fun k hk =>
+    running_of_step (τ := τ) (hin.le (Nat.succ_le_succ hk))
+  have R := hereAll b S G cs x86 frame stub so hm (runs m (Nat.le_refl m))
+  exact KeptStep.keeps_stay S cs x86 R (hereAll b S G cs x86 frame stub so hin (KeptStep.running_stay h q))
+    (store_run (τ := upto τ m hm) b S G cs x86 frame stub (inLen_upto m) (Nat.le_refl m) runs (so.cut hm)
+      (so.before m hin) R) h q
 
 end BeamcProofs.RouteB.Checker.StepsRun
