@@ -105,7 +105,7 @@ theorem imm_words {m f : U32} {i1 i2 : U64} {imm imm1 : alloc.vec.Vec U64} (h1 :
 /-- **A paired `CallBif` has no failure edge**: with one the row has no symbol. -/
 theorem callBif_noEdge {ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {dst : BeamcCore.Opt.ssa.ValId} {m fn : U32} {us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
-    {fail : Option BeamcCore.Opt.ssa.BlockId} {args : Slice U32} {s3 : ssa_sym.ssa.InstrSym}
+    {fail : Option BeamcCore.Opt.ssa.BlockId} {args : Slice U32} {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
     (h : certcheck_mach.path_check.instr_sym ar1 f (.CallBif dst m fn us fail) args = ok (s3, ar2))
     (nov : ar2.overflow = false) (bound : (absArena ar2).length < BeamcProofs.SsaSym.NONE)
     (hk : s3.kind = .Raising ∨ s3.kind = .Effect) : fail = none := by

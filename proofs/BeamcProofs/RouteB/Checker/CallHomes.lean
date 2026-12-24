@@ -24,7 +24,7 @@ namespace BeamcProofs.RouteB.Checker.CallHomes
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
-open BeamcProofs.CertCheck.CallVals (funcOp_at packed_ne)
+open BeamcProofs.CertCheck.CallVals (packed_ne)
 open BeamcProofs.CertCheck.CsrHomesAt (HomesTab homesAt_of_tab)
 open BeamcProofs.CertCheck.CsrSiteMach (HomesAt homesAt_nosave)
 open BeamcProofs.CertCheck.CutWalk
@@ -203,6 +203,18 @@ theorem call_framed {W : SegCalls} {ci : Usize} {y : WState} {s : opt_verify.seg
 
 /-! ## At a `.call` step -/
 
+/-- The step a barrier's event stops at is no branch's and no path end. -/
+theorem stop_plain {s : opt_verify.seg.Segment} {choices : Slice U32} {y : WState}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor} {step op imm args}
+    (hi : Iter s choices y (ar, st, cur, .Barrier step op imm args, false)) :
+    ∃ a, s.steps.val[y.2.2.1.step.val]? = some a ∧ BeamcProofs.CertCheck.ArmsReach.Plain a.kind := by
+  have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+  obtain ⟨ar0, st0, cur0, ev0, run⟩ := y
+  simp only at hr
+  subst hr
+  unfold BeamcProofs.RouteB.Checker.Walk.Iter at hi
+  exact (BeamcProofs.CertCheck.CutEndLabel.body_barrier hi rfl).2.2
+
 section Here
 variable {P : WProg World} {mabi : MachEv.Abi} {sigs : Sigs} {g : Nat} {c k0 i : Nat} {π : Nat → Nat} {p : CPath}
   {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World} {σt : MachEv.State World} {pi ci : Usize}
@@ -215,13 +227,47 @@ variable {P : WProg World} {mabi : MachEv.Abi} {sigs : Sigs} {g : Nat} {c k0 i :
   (H : CallHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args
     cl f n)
 
-include x86 S in
-/-- **SP at a `CallFunc`** other than the packed resolver's: the walk's offset is the call's. -/
-theorem bar_sp (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm
-      args cl) (hop : cl.op = .CallFunc f n) (np : mach_verify.segprod.THUNK_APPLY_MFA_PACKED ≠ ok f) :
-    σt.m.regs Arch.x86.spReg = pin.sp + cl.sp.bv := by
+/-- **At a paired barrier the machine is read as it is**, its stack pointer at the call's offset, whatever the call is:
+a tail resolver's call is at its first step. -/
+theorem bar_at (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm
+      args cl) : (TailRes (P.W g) cl → y.2.2.1.step.val = cl.pB.steps.val.length) ∧
+    seen (P.X g) (P.W g) ci σt y = σt ∧ σt.m.regs cl.pB.ri.ctx.val = pin.ctx ∧
+    σt.m.regs cl.pB.ri.sp.val = pin.sp + cl.sp.bv ∧
+    BeamcProofs.RouteB.E2.EnterInv (P.W g).mf.frame_size.val σt cl.sp.val := by
   obtain ⟨_, _, _, -, -, -, -, -, -, hpc⟩ := H.body
-  obtain ⟨-, -, hsp⟩ := funcOp_at hpc H.call hop np
+  obtain ⟨-, _, c1, d, -, I, hc1, pos, hctx, hsp, hen, -⟩ := hpc
+  rw [H.call] at hc1
+  cases hc1
+  obtain ⟨a, ha, plain⟩ := stop_plain H.iter
+  have first : TailRes (P.W g) cl → y.2.2.1.step.val = cl.pB.steps.val.length := fun t => by
+    obtain ⟨-, -, -, b, hb, h⟩ := tail_steps I H.call (tailCall_of_tailRes t)
+    rw [ha] at hb
+    cases hb
+    rcases h with ⟨h, -⟩ | ⟨-, h⟩ | ⟨-, h⟩
+    · exact h
+    · rw [h] at plain
+      exact plain.elim
+    · rw [h] at plain
+      exact plain.elim
+  have hd : cl.sp = d := by
+    rcases pos with ⟨h, -⟩ | h | h
+    · exact BeamcProofs.CertCheck.OpenTgt.absorb_offset h
+    · have := first h.1
+      rcases h.2 with ⟨h, -⟩ | ⟨h, -⟩ <;> omega
+    · exact h.2.1.symm
+  subst hd
+  refine ⟨first, if_neg ?_, hctx, hsp, hen⟩
+  rintro ⟨c2, hc2, t, lt⟩
+  rw [H.call] at hc2
+  cases hc2
+  have := first t
+  omega
+
+include x86 S in
+/-- **SP at a paired barrier**: the walk's offset is the call's. -/
+theorem bar_sp (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm
+      args cl) : σt.m.regs Arch.x86.spReg = pin.sp + cl.sp.bv := by
+  obtain ⟨-, -, -, hsp, -⟩ := bar_at H
   rw [((S.table.inv ci H.hs).lp _ _ H.call).2.ri, S.ri.1] at hsp
   rw [x86] at hsp
   exact hsp
@@ -229,34 +275,16 @@ theorem bar_sp (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT 
 include x86 S H in
 /-- `bar_sp` at a direct call. -/
 theorem call_sp : σt.m.regs Arch.x86.spReg = pin.sp + cl.sp.bv :=
-  bar_sp x86 S H.toBarHere H.isCall (packed_ne H.direct)
+  bar_sp x86 S H.toBarHere
 
 include x86 S frame in
-/-- **At a `CallFunc` made inside the frame a function that saves a register is entered**, SP its frame below the entry
+/-- **At a call made inside the frame a function that saves a register is entered**, SP its frame below the entry
 SP. -/
 theorem bar_up (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm
-      args cl) (hop : cl.op = .CallFunc f n) (np : mach_verify.segprod.THUNK_APPLY_MFA_PACKED ≠ ok f)
-    (fr : cl.sp.val ≠ 0 ∨ P.prog.saved Arch.x86 g = []) : P.prog.saved Arch.x86 g ≠ [] →
+      args cl) (fr : cl.sp.val ≠ 0 ∨ P.prog.saved Arch.x86 g = []) : P.prog.saved Arch.x86 g ≠ [] →
     σt.entered = true ∧ pin.sp = σt.m.regs Arch.x86.spReg + BitVec.ofNat 64 (P.prog.frameSize g) := by
-  have hsp := bar_sp x86 S H hop np
-  obtain ⟨_, _, _, -, -, -, -, -, -, hpc⟩ := H.body
-  -- the walk's offset is the call's
-  have hen : BeamcProofs.RouteB.E2.EnterInv (P.W g).mf.frame_size.val σt cl.sp.val := by
-    have nt : ¬ TailRes (P.W g) cl := by
-      rintro ⟨-, _, _, _, _, hp, h, -⟩
-      rw [hop] at h
-      cases h
-      exact np hp
-    obtain ⟨-, -, c1, d, -, -, hc1, pos, -, -, hen, -⟩ := hpc
-    rw [H.call] at hc1
-    cases hc1
-    have hd : cl.sp = d := by
-      rcases pos with ⟨h, -⟩ | h | h
-      · exact BeamcProofs.CertCheck.OpenTgt.absorb_offset h
-      · exact absurd h.1 nt
-      · exact h.2.1.symm
-    rw [hd]
-    exact hen
+  have hsp := bar_sp x86 S H
+  obtain ⟨-, -, -, -, hen⟩ := bar_at H
   intro hs
   obtain ⟨hd, he⟩ := hen.resolve_left (fr.resolve_right hs)
   refine ⟨he, ?_⟩
@@ -271,7 +299,7 @@ include x86 S G fc frame H in
 theorem call_up : P.prog.saved Arch.x86 g ≠ [] →
     σt.entered = true ∧ pin.sp = σt.m.regs Arch.x86.spReg + BitVec.ofNat 64 (P.prog.frameSize g) := by
   rw [x86] at fc
-  exact bar_up x86 S frame H.toBarHere H.isCall (packed_ne H.direct)
+  exact bar_up x86 S frame H.toBarHere
     (call_framed (S.table.inv ci H.hs) (S.table.noErr ci H.hs) H.call H.isCall H.direct H.iter (G.chk ci H.hs)
       fun h => fc.noSave0 g (by rw [frame, h]; rfl))
 
@@ -284,16 +312,14 @@ theorem saved_fit {P : MachEv.Prog} (fc : FrameCert Arch.x86 P) (g : Nat) :
   · exact Nat.le_trans (Nat.mul_le_mul_left 8 (Nat.le_add_right _ _)) h
 
 include x86 Sh hg S fc frame in
-/-- **At a `CallFunc` made inside the frame**, or by a function that saves nothing, **the homes hold the entry words**,
-whatever it calls but the packed resolver. -/
+/-- **At a call made inside the frame**, or by a function that saves nothing, **the homes hold the entry words**. -/
 theorem homes_bar (R0 : Reads) (gcG : GcGrows)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
-    (hop : cl.op = .CallFunc f n) (np : mach_verify.segprod.THUNK_APPLY_MFA_PACKED ≠ ok f)
     (fr : cl.sp.val ≠ 0 ∨ P.prog.saved Arch.x86 g = []) :
     ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog σt r = eC r := by
-  have up := bar_up x86 S frame H hop np fr
+  have up := bar_up x86 S frame H fr
   obtain ⟨Zn, vn, npin, coh, -, -, -, -, -, hpc⟩ := H.body
-  obtain ⟨es, -, -⟩ := funcOp_at hpc H.call hop np
+  obtain ⟨-, es, -⟩ := bar_at H
   have hf : σt.func = g := hpc.1.trans (Sh g hg).2.2.2.2.2
   rw [es] at coh
   have slots := S.slots
@@ -305,7 +331,7 @@ include x86 Sh hg S G fc frame H in
 /-- **`StepFacts.homes`**: at a direct call of an accepted run the homes hold the entry words. -/
 theorem homes_call (R0 : Reads) (gcG : GcGrows) :
     ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog σt r = eC r := by
-  exact homes_bar x86 Sh hg S fc frame R0 gcG H.toBarHere H.isCall (packed_ne H.direct)
+  exact homes_bar x86 Sh hg S fc frame R0 gcG H.toBarHere
     (call_framed (S.table.inv ci H.hs) (S.table.noErr ci H.hs) H.call H.isCall H.direct H.iter (G.chk ci H.hs)
       fun h => by rw [← x86]; exact fc.noSave0 g (by rw [frame, h]; rfl))
 

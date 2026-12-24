@@ -734,8 +734,8 @@ theorem barTgt_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 
   obtain ⟨Zn', M⟩ := mach Zn npin hz
   rw [hRR] at retW
   obtain ⟨fz, h⟩ := barPrem_walk gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk pre chk s8 off sees memOpen
-    (BeamcProofs.CertCheck.CutWalk.seen_mem (X := X) (W := W) (ci := ci) (σ := σt')
-      (y := (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)))
+    (BeamcProofs.CertCheck.SlotRun.seen_mem X W ci σt'
+      (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
     hRR hH onlyR retW resTy coh0.1 pf0 al0 vo coh M
   exact ⟨Zn', fz, h, M.zones⟩
 

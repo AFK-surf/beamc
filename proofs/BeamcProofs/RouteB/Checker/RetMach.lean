@@ -125,7 +125,8 @@ theorem into_of {row : MachEv.AbiRow} (hr : CalleeRow row) (lay : SaveLayout P.a
   cases hf
   have hpc : s'.m.pc = K.call.m.pc + 1 := hpc
   refine ⟨lims, fun kp st => ?_, fun _ kp ss at_ st cb sl lm => ?_, hf', hproc, ?_, ret⟩
-  · exact CalleeRun.kept_exit_site hr fc rk rs st (AheadStay.kept_move (q := q) kp) ⟨ent.keep, ent.root⟩ back e hf' hpc
+  · exact CalleeRun.kept_exit_site hr fc rk rs st (AheadStay.kept_move (q := q) kp)
+      ⟨ent.keep, ent.root, ent.move.congr fun _ _ _ _ => rfl⟩ back e hf' hpc
   · exact CalleeRun.kept_call_site hr.collects hr.noSlots lay fc ss kp at_ st cb sl lm
   · exact MachEv.heapView_congr mem hproc heap
 

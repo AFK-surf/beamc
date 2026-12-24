@@ -544,7 +544,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       have fr := BeamcProofs.CertCheck.OpenTgt.framed_of_roots hcr BS.noNone
         fun h => S.ret.fc.noSave0 g (by rw [frame, h]; rfl)
       rw [x86] at fr
-      exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H hcop np fr
+      exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H fr
     -- the source's half
     have back : BifBack P.arch P.prog P.runtime (movePc (R.T.st k.1) cl.pos.val) (R.T.st k'.1) tr w₁
         (fun j => P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m (2 + j)) ((R.T.st k'.1).m.regs P.arch.retReg) m.val
