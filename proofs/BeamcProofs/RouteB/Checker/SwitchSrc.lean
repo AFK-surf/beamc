@@ -225,7 +225,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     simp [operand, Operand.read, hvval]
   rw [exec_lowerSelect runtime code s _ _ _ _ vval read] at hstep
   have dv : denote (absArena arv) E vsym.val = some vval := by rw [vden, hvval]
-  obtain ⟨nd, facts⟩ := facts vval dv
+  obtain ⟨ndec, facts⟩ := facts vval dv
   -- the select picks case `a0` (or the fallback)
   obtain ⟨llen, lget⟩ := mapM_get hlow
   have sel := select_exact vval fallback lowered a0.val (fun j hj hja => by
@@ -312,7 +312,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     ⟨blk, hb, Or.inr (Or.inr ⟨rfl, harm, rfl, (List.getElem?_eq_some_iff.mp ht).1⟩)⟩
   refine ⟨s', tr, hres, er, by rw [md']; exact at_.1, pc', ?_, wfE,
     Relation.ReflTransGen.tail reach pedge, Ok.lits (q := { ps with next_dec := n, decided := dvd }) bl bla
-      (Ok.dec rfl rfl nd okE),
+      (Ok.dec (q := ps) rfl rfl ndec okE),
     ⟨pk.world, pk.mailbox, pk.pid, pk.stack⟩⟩
   rw [regs']
   refine envDenote_edge envL pLE pedge ht uniq ?_ ?_ br ?_

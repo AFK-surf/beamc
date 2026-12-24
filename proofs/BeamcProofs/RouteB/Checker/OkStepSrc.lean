@@ -550,7 +550,7 @@ theorem ok_src_goto {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   · obtain ⟨n, rfl⟩ := next_dec_shape hnd
     have okj := justOk _ _ _ _ _ _ _ _ _ hjs nov' (fin _ (List.prefix_refl _)) (Ok.lits rfl rfl ok1)
     have okq : Ok S f V ar' ps := Ok.lits rfl rfl okj
-    exact ⟨okq, fun hd => Ok.dec rfl rfl hd okq, (jframe _ _ _ _ _ _ _ _ _ hjs nov' (by omega)).2 (w01 wf).1⟩
+    exact ⟨okq, fun hd => Ok.dec (q := ps) rfl rfl hd okq, (jframe _ _ _ _ _ _ _ _ _ hjs nov' (by omega)).2 (w01 wf).1⟩
   · -- BRANCH-JOIN (#1820)
     obtain ⟨n, rfl⟩ := next_dec_shape hnd
     obtain ⟨okJ, okp, wfJ⟩ := (ok_src_join hjs nov2 hbj nov' (by omega) envT dsafe jframeAny justOkAny fin rfl rfl).2
@@ -609,7 +609,7 @@ theorem ok_src_taken {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
   obtain ⟨n, rfl⟩ := next_dec_shape hnd
   have okj := justOk _ _ _ _ _ _ _ _ _ hj nov' (fin _ (List.prefix_refl _)) (Ok.lits rfl rfl ok2)
   have okq : Ok S f V ar' ps := Ok.lits rfl rfl okj
-  exact ⟨okq, fun hd => Ok.dec rfl rfl hd okq, wfup wf2⟩
+  exact ⟨okq, fun hd => Ok.dec (q := ps) rfl rfl hd okq, wfup wf2⟩
 
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 /-- One src intern keeps `Ok` (a value node over existing operands, typed if the arena was). -/
