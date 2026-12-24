@@ -132,11 +132,11 @@ theorem A64Rel.moveSp {mabi : Abi} {prog : Prog} {ms : State W} {x x' : A64St}
   · have hw : ctxWord mabi { ms with m := m' } .heapLimit = ctxWord mabi ms .heapLimit := heapLimit
     unfold Separated at sepOld ⊢
     rw [hw]
-    refine ⟨?_, sepOld.2.1, sepOld.2.2.1, ?_⟩
+    refine ⟨?_, sepOld.2.1, sepOld.2.2.1, ?_, sepOld.2.2.2.2⟩
     · show (m'.regs 26).toNat ≤ (ctxWord mabi ms .heapLimit).toNat
       rw [heap]; exact sepOld.1
     · show _ ≤ (m'.regs 26).toNat
-      rw [heap]; exact sepOld.2.2.2
+      rw [heap]; exact sepOld.2.2.2.1
 
 /-- The relation after a step that keeps SP, the heap and `ctx` registers and the heap limit. -/
 theorem A64Rel.keep {mabi : Abi} {prog : Prog} {ms : State W} {x x' : A64St}

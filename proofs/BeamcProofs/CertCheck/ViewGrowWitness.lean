@@ -62,7 +62,7 @@ theorem sep : Separated Arch.x86 abiReal s := by
   have hy : young0.toNat = 0x20000000000 := by decide
   have hl : limV.toNat = 0x20000001000 := by decide
   have ht : (sp0 + 8).toNat = 4296015872 := by decide
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, by rw [limit]; omega⟩
   · rw [limit]; show (regs0 13).toNat ≤ _; decide
   · left; show (sp0 + 8).toNat ≤ young0.toNat; omega
   · intro f hf

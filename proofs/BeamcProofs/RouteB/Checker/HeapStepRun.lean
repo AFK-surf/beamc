@@ -358,7 +358,7 @@ theorem heapRegOkAt_of_here {arch : Arch} {abi : MachEv.Abi} {prog : Prog} {tbl 
     heapLimit_keep rfl (localOp_keepsOff hf step w)
   obtain ⟨k, tr, seg⟩ := reach
   have sep := here { t with m := m' } ⟨_, _, seg.append (.cons (.localOp run hf step kept) (.nil _))⟩
-  refine .inr ⟨sep.2.2.2, ?_⟩
+  refine .inr ⟨sep.2.2.2.1, ?_⟩
   rw [← kept]
   exact sep.1
 

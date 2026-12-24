@@ -92,7 +92,7 @@ theorem preCheck_scratch {s0 : MachEv.State W} {u : MachEv.State W}
     heapView_eq rfl (keep _ heapP) mem'
   have ctxE : ∀ f, ctxWord abi { u with m := m' } f = ctxWord abi u f := by
     intro f; show m'.mem.read64 _ = _; rw [mem']; rfl
-  obtain ⟨s1, s2, s3, s4⟩ := pre.sep
+  obtain ⟨s1, s2, s3, s4, s5⟩ := pre.sep
   exact
     { func := pre.func, frames := pre.frames, running := pre.running,
       notEntered := pre.notEntered, stackTop := pre.stackTop, stackLo := pre.stackLo,
@@ -122,7 +122,8 @@ theorem preCheck_scratch {s0 : MachEv.State W} {u : MachEv.State W}
       pid := pre.pid, pending := pre.pending,
       sep := ⟨by show (m'.regs _).toNat ≤ _; rw [keep _ heapP, ctxE]; exact s1,
         by rw [ctxE]; exact s2, fun f => by rw [ctxE]; exact s3 f,
-        by show _ ≤ (m'.regs _).toNat; rw [keep _ heapP]; exact s4⟩,
+        by show _ ≤ (m'.regs _).toNat; rw [keep _ heapP]; exact s4,
+        by rw [ctxE]; exact s5⟩,
       xplace := by
         have h := pre.xplace
         simp only [XExtraPlaced, ctxE] at h ⊢

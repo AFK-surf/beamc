@@ -261,7 +261,7 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
   have hiU := pre.hi
   have loU := pre.lo
   have topLt := u.stackTop.isLt
-  obtain ⟨sep1, sep2, sep3, sep4⟩ := pre.sep
+  obtain ⟨sep1, sep2, sep3, sep4, sep5⟩ := pre.sep
   have env1lo : u.stackLo.toNat ≤ (m'.regs arch.spReg).toNat := by omega
   have hiU' : (u.m.regs arch.spReg).toNat ≤ u.stackTop.toNat := by omega
   have env1 : MoveEnv arch abi prog ({ u with m := m', entered := ent } : MachEv.State W)
@@ -334,7 +334,7 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
         by rw [slKept]; exact pre.limitLo, pre.bigLo⟩
       entered := ent'
       sep := by
-        refine ⟨?_, ?_, ?_, ?_⟩
+        refine ⟨?_, ?_, ?_, ?_, by rw [hlKept]; exact sep5⟩
         rotate_right
         · show _ ≤ (m2.regs arch.heapReg).toNat
           rw [keep2 _ heapP, regs' _ archOk.heap_sp]; exact sep4
