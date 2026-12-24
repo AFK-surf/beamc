@@ -13,7 +13,7 @@
 //! | T5 frame | `FrameEnter` `FrameExit` `GrowStack` | `Stutter` (the frame offset moves), `Gc` with the argument registers |
 //! | T6 cold stub | `Jcc L` to a save / runtime call / restore / `Jmp back` stub | one `Gc`: roots are the saved-and-restored registers and the safepoint's callee-saved `PhysReg` roots |
 //! | T7 direct call | `CallFunc f` | `Barrier(B_CALL_DIRECT, [f], args)`, caller-saved clobbers |
-//! | T8 BIF call | `call_bif_direct` thunk, `ApplyMfaPacked` + `CallInd`, `TailMfa` | `Barrier(B_CALL_BIF, [m, f], args)` (`TailMfa`: then `Return`) |
+//! | T8 BIF call | `call_bif_direct` thunk, `ApplyMfaPacked` + `CallInd`, `TailMfa` | `Barrier(B_CALL_BIF, [m, f], args)` (`TailMfa`: then `Return`); `[m, f, 1]` when the code checks a `call_bif_direct` for its exception itself (`own_check`) |
 //! | T9 runtime effect | `CallRt Send`, `CallRt Raise` | `Barrier(B_SEND, [], [pid, msg])`, `End Raise` |
 //! | T10 exits | `Ret` `TailJmpFunc` `Trap` | `Return` / `TailCall` / `Unreachable` |
 //! | T11 E2-PPROP | after T7 / T8 / T9-`Send`: `CmpRI cret, k; Jcc Eq L`, `L` exactly `MovRI cret, THE_NON_VALUE; FrameExit; Ret` | folded into the call's barrier (`exit = NONE`) |
@@ -2382,7 +2382,44 @@ fn call_bif_direct(p: &Prod, mf: &PhysMachFunction, atoms: &[String], ar: &mut A
     let cret = p.ri.cret as u32;
     let ws = call_clobbers(p, ar, &[cret]);
     let roots = call_roots(p, mf, ar, pos, s);
-    Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws))
+    let imm = bif_imm(m, f, own_check(p, mf, pos));
+    Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm, args, roots }, ws))
+}
+
+/// The immediates of a `B_CALL_BIF` barrier: the module and function atoms, then `1` when the
+/// call's exception is handled inside the function (`own`: the src row has an exception edge, the
+/// target its own check). Both sides build it here, so a paired call's exception goes the same way
+/// on both (U1-EXC-KEY).
+pub fn bif_imm(m: u32, f: u32, own: bool) -> Vec<u64> {
+    let mut imm = two(m as u64, f as u64);
+    if own {
+        imm.push(1);
+    }
+    imm
+}
+
+/// The code checks the `call_bif_direct` at `pos` for an exception itself: right after it
+/// `CmpRI cret, THE_NON_VALUE; Jcc Eq l`, `l` not the propagation block, so the check is not folded
+/// (T11) and the walk takes both its arms.
+#[allow(clippy::needless_bool)] // `!prop_block(..)` here is outside the Aeneas subset
+fn own_check(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool {
+    if own_check_at(&mf.ops, p.ri.cret, pos) {
+        if prop_block(p, mf, eq_target(&mf.ops[pos + 2])) {
+            false
+        } else {
+            true
+        }
+    } else {
+        false
+    }
+}
+
+/// Right after the call at `at`: `CmpRI cret, THE_NON_VALUE; Jcc Eq`, to any label.
+fn own_check_at(ops: &[MachOp], cret: u8, at: usize) -> bool {
+    if at + 2 >= ops.len() {
+        return false;
+    }
+    is_cmp_value(&ops[at + 1], cret, TERM_THE_NON_VALUE) && eq_target(&ops[at + 2]) != NONE
 }
 
 /// The direct-BIF key `key`'s `(module atom, function atom, arity)`: the module atom from the
@@ -2831,6 +2868,41 @@ fn returned_as_is(ops: &[MachOp], frame: u32, at: usize) -> bool {
     leaves_at(ops, frame, at + 1)
 }
 
+/// The function sees the exception of the call at `at`: the folded check follows (`check_follows`), or
+/// its own (`own_checked`).
+fn exc_checked(ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, frame: u32, k: u64, at: usize) -> bool {
+    check_follows(ops, labels, nblocks, cret, frame, k, at) || own_checked(ops, labels, cret, at)
+}
+
+/// The call at `at` is `call_bif_direct` with an exception check after it that the producer does not
+/// fold (`not_prop`). The barrier's key says so (`own_check`), and only a source row with an exception
+/// edge pairs with that key.
+fn own_checked(ops: &[MachOp], labels: &[usize], cret: u8, at: usize) -> bool {
+    if !is_bif_direct(&ops[at]) || !own_check_at(ops, cret, at) {
+        return false;
+    }
+    not_prop(ops, labels, cret, eq_target(&ops[at + 2]))
+}
+
+/// Label `l` is bound, and the first op after it that is no label is not `MovRI cret, THE_NON_VALUE`.
+/// So `prop_block` refuses it whatever its cuts and frame are: a check that is folded passes by
+/// `check_follows` only.
+#[allow(clippy::needless_bool)] // `!is_mov_value(..)` here is outside the Aeneas subset
+fn not_prop(ops: &[MachOp], labels: &[usize], cret: u8, l: u32) -> bool {
+    if l as usize >= labels.len() || labels[l as usize] >= ops.len() {
+        return false;
+    }
+    let m = past_labels(ops, 0, labels[l as usize] + 1);
+    if m >= ops.len() {
+        return false;
+    }
+    if is_mov_value(&ops[m], cret, TERM_THE_NON_VALUE) {
+        false
+    } else {
+        true
+    }
+}
+
 fn is_bif_direct(op: &MachOp) -> bool {
     match op {
         MachOp::CallFunc { func, .. } => *func == THUNK_CALL_BIF_DIRECT,
@@ -2866,7 +2938,8 @@ fn compared_next(ops: &[MachOp], cret: u8, k: u64, at: usize) -> bool {
     is_cmp_value(&ops[at + 1], cret, k)
 }
 
-/// The call at `at` (if `ops[at]` is one) cannot raise, or its exception leaves the function.
+/// The call at `at` (if `ops[at]` is one) cannot raise, or its exception leaves the function, or the
+/// function checks for it itself.
 fn call_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, frame: u32, at: usize) -> bool {
     match exc_value(&ops[at]) {
         None => true,
@@ -2880,7 +2953,7 @@ fn call_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], ops: &[MachOp], 
             } else if returned_as_is(ops, frame, at) {
                 true
             } else {
-                term_result(low, &ops[at]) && check_follows(ops, labels, nblocks, cret, frame, k, at)
+                term_result(low, &ops[at]) && exc_checked(ops, labels, nblocks, cret, frame, k, at)
             }
         }
     }
@@ -2904,10 +2977,12 @@ fn fn_calls_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], mf: &PhysMac
 /// 1. the folded check follows (`check_follows`), and the callee's result is one term; or
 /// 2. the callee is in `mach_nothrow`, and its result is one term or not compared with the exception
 ///    value (`compared_next`: the producer would fold the comparison away, and it could hold); or
-/// 3. the call is `call_bif_direct` and its answer is returned as it is (`returned_as_is`).
+/// 3. the call is `call_bif_direct` and its answer is returned as it is (`returned_as_is`); or
+/// 4. the call is `call_bif_direct` and a check that is not folded follows (`own_checked`).
 ///
-/// 1 and 3 say where the exception goes in a call with no handler; the source walk refuses a call with
-/// one (`CC_UNDEF`). A check merged into another block's tail, or by `exc_class`, is refused.
+/// 1 and 3 say where the exception goes in a call with no handler, 4 in one with a handler; the
+/// barrier's key keeps the two apart (`bif_imm`, U1-EXC-KEY). The source walk refuses every other call
+/// with a handler (`CC_END`, `CC_UNDEF`). A check merged into another block's tail, or by `exc_class`, is refused.
 // `prog`, not `mach`: the parameter would hide the module `mach` in the extracted Lean.
 pub fn calls_checked(low: &crate::lower_rt::LowProgram, prog: &PhysMachProgram, target: Target) -> usize {
     let nt = mach_nothrow(prog);
@@ -3107,6 +3182,70 @@ mod tests {
         assert_eq!(out.segs.len(), 1);
         assert_eq!(kinds(&out.segs[0]), alloc::vec![0, 6]);
         assert!(matches!(out.segs[0].ends[0].1, SegEnd::Return { .. }));
+    }
+
+    /// U1-EXC-KEY: after a `call_bif_direct`, a check that leads to the function's own code is in the
+    /// barrier's key. A folded check (the exception leaves the function) followed by a branch that is
+    /// never taken gives the same steps, so only the key keeps the two apart.
+    #[test]
+    fn a_bif_checked_by_its_own_function_has_another_key() {
+        let nv = TERM_THE_NON_VALUE;
+        let ri = reg_info(Target::LinuxX86_64);
+        let row = crate::abi_names::direct_bif::MFA_ROWS[0];
+        let atoms = [String::from(row.module), String::from(row.function)];
+        let id = crate::abi_names::direct_bif::lookup(row.module, row.function, row.arity as usize).unwrap() as u32;
+        let key = (id * crate::abi_names::direct_bif::MODULE_LIMIT) as u64;
+        let cmp = || MachOp::CmpRI { a: ri.cret, imm: nv as i32 };
+        let j = |label| MachOp::Jcc { cond: Cond::Eq, label };
+        let go = |between: Vec<MachOp>| {
+            let mut ops = alloc::vec![
+                MachOp::FrameEnter { frame: 16 },
+                MachOp::MovRI { dst: ri.args[1], imm: key },
+                MachOp::CallFunc { func: THUNK_CALL_BIF_DIRECT, safepoint: 0 },
+            ];
+            ops.extend(between);
+            ops.extend(alloc::vec![
+                MachOp::MovRI { dst: 0, imm: 139 },
+                MachOp::FrameExit { frame: 16 },
+                MachOp::Ret,
+                MachOp::Label(3),
+                MachOp::MovRI { dst: 0, imm: 155 },
+                MachOp::FrameExit { frame: 16 },
+                MachOp::Ret,
+                MachOp::Label(5),
+                MachOp::Label(6),
+                MachOp::MovRI { dst: 0, imm: nv },
+                MachOp::MovRI { dst: 1, imm: 0 },
+                MachOp::FrameExit { frame: 16 },
+                MachOp::Ret,
+                MachOp::Label(9),
+                MachOp::MovRI { dst: 0, imm: nv },
+                MachOp::FrameExit { frame: 16 },
+                MachOp::Ret,
+            ]);
+            let mut m = mf(ops.clone(), 16, 1, Vec::new());
+            m.num_labels = 20;
+            let mut ar = Arena::new();
+            let out = produce(&mut ar, &m, Target::LinuxX86_64, 1, &[(0, 1)], &atoms).unwrap();
+            let imm = out.segs[0].steps.iter().find_map(|st| if let StepKind::Barrier { imm, .. } = &st.kind { Some(imm.clone()) } else { None }).unwrap();
+            (imm, kinds(&out.segs[0]), refused(alloc::vec![ops]))
+        };
+        let own = go(alloc::vec![cmp(), j(3)]);
+        assert_eq!((own.0.len(), own.0[2], own.2), (3, 1, None));
+        // Folded, then a branch on the same flags.
+        let forged = go(alloc::vec![cmp(), j(9), j(3)]);
+        assert_eq!((forged.0.len(), &forged.1, forged.2), (2, &own.1, None));
+        // The same with the comparison made again; the folded check alone.
+        assert_eq!(go(alloc::vec![cmp(), j(9), cmp(), j(3)]).0.len(), 2);
+        assert_eq!(go(alloc::vec![cmp(), j(9)]).0.len(), 2);
+        // Not folded, to code that begins as the propagation block does: refused (`not_prop`).
+        let near = go(alloc::vec![cmp(), j(5)]);
+        assert_eq!((near.0.len(), near.2), (3, Some(0)));
+        // Another word, no check: no key of its own, and the program is refused.
+        for between in [alloc::vec![MachOp::CmpRI { a: ri.cret, imm: 0 }, j(3)], Vec::new()] {
+            let x = go(between);
+            assert_eq!((x.0.len(), x.2), (2, Some(0)));
+        }
     }
 
     #[test]

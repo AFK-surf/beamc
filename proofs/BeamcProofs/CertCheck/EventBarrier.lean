@@ -59,7 +59,7 @@ variable {lits : certcheck_word.Lits}
 source values `vals` (none, or the barrier's `bar_res` entry), the results `res` on the grown arena
 `ar1` (a paired value or a new `Fresh` node), the term facts among the results, and the accepted
 `finish_barrier` on `ar1`; and the equations that compute them (`tgt_event`'s own: the step's result
-count, `tgt_event_loop0`'s pairing lookup, `tgt_event_loop1`, `term_subset`), so the parts are the
+count, `tgt_event_loop0`'s pairing lookup, `tgt_event_loop1`, `barrier_terms`), so the parts are the
 event's only decomposition and a premise over `BarParts` is a premise over those parts alone
 (review B P2-1 on `57aa7451`). -/
 def BarParts (ar : Arena) (seg : opt_verify.seg.Segment) (st : MState)
@@ -81,8 +81,8 @@ def BarParts (ar : Arena) (seg : opt_verify.seg.Segment) (st : MState)
     t0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = vals ∧
     certcheck_mach.path_check.tgt_event_loop1 ar nres (alloc.vec.Vec.new Std.U32) vals 0#usize =
       ok (ar1, res) ∧
-    certcheck_mach.path_check.term_subset ar1 (alloc.vec.Vec.deref res)
-      (alloc.vec.Vec.deref t0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1) = ok terms
+    certcheck_mach.path_check.barrier_terms ar1 (alloc.vec.Vec.deref t0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1) step
+      (alloc.vec.Vec.deref res) (alloc.vec.Vec.deref t0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1) = ok terms
 
 theorem barParts_of {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MState}
     {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor} {step : U32}
@@ -130,7 +130,7 @@ theorem barParts_of {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MS
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         exact ⟨e.2.1, e.2.2.1, e.2.2.2.2⟩
-    have tsub := TgtBarrier.termSubset_sub ht
+    have tsub := TgtBarrier.barrierTerms_sub ht
     exact ⟨vals, ar1, res, terms, by simpa using TgtBarrier.loop0_vals h0 (.inl rfl),
       TgtBarrier.loop1_spec h1 rfl, fun t ht' => tsub t (by
         first | exact ht' | simpa [alloc.vec.Vec.deref] using ht'), hf,

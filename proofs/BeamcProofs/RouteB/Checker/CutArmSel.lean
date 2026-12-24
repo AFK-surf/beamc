@@ -196,7 +196,7 @@ theorem select_arm {X : CutCtx World} {paths : List CPath} (hP : PathsOf X paths
     have hlt2 : i < t2.length := (List.getElem?_eq_some_iff.mp h2).1
     have hpre2 : ∀ j, j < i → choiceAt t2 j = π j := fun j hj => by
       rw [← hch j hj]; unfold choiceAt; rw [hsame j hj]
-    refine ⟨cpathOf X.cert.cut X.segs.val[ci] (X.cert.cut.paths.val[y]) ci t2,
+    refine ⟨cpathOf X.f X.cert.cut X.segs.val[ci] (X.cert.cut.paths.val[y]) ci t2,
       (hP _).mpr ⟨y, ci, hy, hs, t2, poy, r2, rfl⟩, ⟨rfl, hlt2, hpre2⟩, ?_⟩
     intro _ a tr r hcs u stp' cd' th' el' hu _ _
     have h := at_i r2 hlt2 hpre2 r hcs hu

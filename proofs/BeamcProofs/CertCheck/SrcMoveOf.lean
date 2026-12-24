@@ -99,7 +99,7 @@ def SrcCall (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
           certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
             ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
           ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
-            CallBack X (BeamcProofs.Sim.MachEv.heapView X.arch X.prog (T.st k'.1))
+            CallEnd X (BeamcProofs.Sim.MachEv.heapView X.arch X.prog (T.st k'.1))
               (Reads.ofState (seen X W ci (T.st k'.1) (restart ar2 st2 cur2)).m) st2 bar.results.val σ1 σ'
 
 /-- **A path's last step** (named premise, CUT-P-ENDS): the source's rest of the path, into the end cut's contract or
@@ -240,7 +240,7 @@ structure CallRuns (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entr
         certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
           ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
-          CallBack X (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
+          CallEnd X (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
             (Reads.ofState (seen X W ci σt' (restart ar2 st2 cur2)).m) st2 bar.results.val σ1 σ'
 
 /-- **At a paired call every accepted run of the step sees an event, and it is a `Barrier`.** -/
