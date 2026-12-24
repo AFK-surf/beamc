@@ -198,7 +198,9 @@ theorem pre_words (wk : WordsKept mf) {r : U8} (hr : p.ri.args.val[1]? = some r)
       rw [step_movRR hop' hst, keep.words]
       show Function.update m.regs d.val _ r.val = _
       rw [Function.update_of_ne hd]
-      exact hw (keep.has_words.symm.trans h)
+      obtain ⟨a1, ha1, -, same⟩ := keep.has_words
+      obtain rfl := Option.some.inj (hr.symm.trans ha1)
+      exact hw ((same fun e => hd (congrArg UScalar.val e.symm)).symm.trans h)
     | MovRI d imm =>
       obtain ⟨-, -, ⟨a1, ha1, h1, h2⟩, -, -, g, -⟩ := hso
       obtain rfl := Option.some.inj (hr.symm.trans ha1)

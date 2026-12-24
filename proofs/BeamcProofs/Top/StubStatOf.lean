@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.SegprodGcSiteDispatch
+import BeamcProofs.RouteB.Checker.GcStubRun
 import BeamcProofs.Top.CutProg
 
 /-!
@@ -12,9 +13,10 @@ import BeamcProofs.Top.CutProg
 * `frame`: the frame the producer reads is that of a `FrameEnter` (`FramedOf`), and the structural checks have every
   `FrameEnter` carry the function's frame size (`ProgStruct.frameOk`);
 * `regs`: the producer's register roles are x86-64's (`CallsOf.ri`).
+* `still`, `words`, `noLoop`, `roomRegs`: the producer's own checks of a stub (`stub_scan_op`, `stub_at`) and of the
+  inline heap check (`heap_check_regs`), true of every function and every producer state.
 
-Left: the four that are about the producer's scan and heap check alone (`still`, `words`, `noLoop`, `roomRegs`), which
-`segprod.rs` checks from `fix/lv-operand-checks` on, and `stubStat_of`.
+`stubStat_of` puts them together.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -23,7 +25,10 @@ namespace BeamcProofs.Top.StubStatOf
 
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.CutWalk
+open BeamcProofs.CertCheck.SegprodGcStub (heap_room_regs stub_at_back_ne)
 open BeamcProofs.CertCheck.StructProg (ProgStruct)
+open BeamcProofs.RouteB.Checker.GcStubRun (StubStat)
+open BeamcProofs.RouteB.Checker.StubStill (Still WordsKept)
 open BeamcProofs.Sim
 open BeamcProofs.Top.CutCtxOf
 open BeamcProofs.Top.CutProg
@@ -67,5 +72,37 @@ theorem regs_of (A : ProgData low mach' certs sigs E p t D W) {g : Nat} (hg : g 
   simp only [mach.reg_info, BeamcCore.Mach.mach.reg_info, Result.ok.injEq] at hri
   subst hri
   exact hregs
+
+/-- **A growth in a cold stub comes after nothing but labels** (`StubStat.still`). -/
+theorem still_of (mf : BeamcCore.Mach.mach.PhysMachFunction) : Still mf := by
+  intro p frame a b n h hop
+  obtain ⟨-, op, ho, hs⟩ := h
+  obtain rfl := Option.some.inj (ho.symm.trans hop)
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, h1, h2⟩ := hs
+  exact ⟨h1, h2⟩
+
+/-- **A register move into the second argument register clears the words read** (`StubStat.words`). -/
+theorem words_of (mf : BeamcCore.Mach.mach.PhysMachFunction) : WordsKept mf := by
+  intro p frame a b d s h hop hd
+  obtain ⟨-, op, ho, hs⟩ := h
+  obtain rfl := Option.some.inj (ho.symm.trans hop)
+  obtain ⟨-, -, keep, -⟩ := hs
+  obtain ⟨a1, ha1, clear, -⟩ := keep.has_words
+  exact clear (Option.some.inj (hd.symm.trans ha1))
+
+/-- **`StubStat` of every function of an accepted program** on x86-64. -/
+theorem stubStat_of (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
+    {rd : RunData} {g : Nat} (hg : g < mach'.functions.val.length) :
+    StubStat (wprog E p t mach'.functions.val.length D W rd) g where
+  mf := mfIn_of L A hg
+  fits := fits_of A hg
+  frame _ hf := Nat.le_of_eq (frame_of st L A hg hf)
+  regs := regs_of A hg
+  still := still_of _
+  words := words_of _
+  noLoop _ _ _ h := (stub_at_back_ne h).symm
+  roomRegs _ _ _ _ _ _ _ _ h hne h1 h2 :=
+    have r := heap_room_regs h hne h1 h2
+    ⟨r.1, r.2.1, r.2.2.1⟩
 
 end BeamcProofs.Top.StubStatOf
