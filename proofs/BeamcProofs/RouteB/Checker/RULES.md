@@ -250,7 +250,7 @@ Group W, the word domain (no values). The domain per word node is: known-zero bi
 | id | row | Lean | owner |
 |---|---|---|---|
 | `AX_LIT` | seed: a literal of Γ_e constrains its compare's operands (`SetCC` backward) | `row_lit_ok`; `AX_SEED`, the loop over Γ's literals: `row_seed_ok` (`RouteB/Derive/DeriveRowLit.lean`) | B3 (proved) |
-| `AX_W(op, fwd/bwd)` | forward / backward transfer for `op` ∈ {`And`, `Or`, `Xor`, `Add`, `Sub`, `Mul`, `Shift(Shl/Shr/Sar)`, `SetCC(cond)`, `Imm`} on the domain | `row_w_fwd_ok` (`RouteB/Derive/DeriveFwd.lean`), `row_w_bwd_ok` (`RouteB/Derive/DeriveBwd.lean`), over the extracted rows | B3 (proved) |
+| `AX_W(op, fwd/bwd)` | forward / backward transfer for `op` ∈ {`And`, `Or`, `Xor`, `Add`, `Sub`, `Shift(Shl/Shr/Sar)`} on the domain (`SetCC` is `AX_LIT`'s, an `Imm` is exact in `dom_of`, `Mul` has no rule) | `row_w_fwd_ok` (`RouteB/Derive/DeriveFwd.lean`), `row_w_bwd_ok` (`RouteB/Derive/DeriveBwd.lean`), over the extracted rows | B3 (proved) |
 | `AX_WDOM` | the domain's reduction (known bits ↔ intervals ↔ excluded points tighten each other) and its decision of `x = k`, `x <ₛ k`, `x <ᵤ k`, `x & m = v`, `⊥` | the reduction and the domain's reads: `meet_ok`, `constrain_ok`, `words_eq_ok`, `words_ne_ok` (`RouteB/Derive/DeriveDom.lean`, `DeriveLit.lean`, `DeriveReads.lean`) | B3 (proved) |
 
 Group R, representation (bridging; `w = wexpand(v, e)`, both operands of the Term lane where a row says "Term"):
