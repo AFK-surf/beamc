@@ -837,7 +837,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         obtain ⟨trs, t1, t2⟩ := BifRaise.raised_same bifRow md naX buX (stack.2.2.2.2.keep pk.handlers pk.stack) flX
           (by rw [vlen]; exact adm) ahX modX sameX reprX stepX
         rw [e4, e5] at t2
-        exact ⟨e, trs, ho.symm, t1.trans (congrArg eraseInternalEvents hev), t2⟩
+        exact ⟨e, trs, ho.symm, t1, t2⟩
   -- the builtin returned
   have ret : ∀ i, k.1 ≤ i → i < k'.1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → AtResolver P (R.T.st i) →
       (R.T.st (i + 1)).m.regs P.arch.retReg ≠ 0 := fun i h1 h2 h3 h4 h5 => raised ⟨i, h1, h2, h3, h4, h5⟩
