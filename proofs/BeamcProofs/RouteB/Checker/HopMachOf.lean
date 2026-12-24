@@ -145,8 +145,8 @@ walk reads the machine through `seen` and leaves SP and `ctx` to `PinInv`, and n
 register. -/
 theorem view_of {X : CutCtx World} {W : SegCalls} {ci : Usize} {σ σ' : MachEv.State World}
     {s : opt_verify.seg.Segment} {choices : Slice U32} {y y' : WState} (hi : Iter s choices y y')
-    (hy' : y'.2.2.2.2 = true) {stp : SymStep} (hstp : s.steps.val[y.2.2.1.step.val]? = some stp) {Q : WEnv → Prop}
-    {Zn : BeamcProofs.CertCheck.Region.Zones} {hv : HeapView} {cm : Nat → Nat → Option Memory} {ma : Nat → Option Memory}
+    (hy' : y'.2.2.2.2 = true) {stp : SymStep} (hstp : s.steps.val[y.2.2.1.step.val]? = some stp)
+    {Q : BeamcProofs.SsaSym.W.WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zones} {hv : HeapView} {cm : Nat → Nat → Option Memory} {ma : Nat → Option Memory}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {npin : Nat → Option (BitVec 64)}
     {lits : certcheck_word.Lits} {spR ctxR : Nat} (arch : X.arch = MachEv.Arch.x86)
     (real : X.mabi = BeamcProofs.Sim.F0.AbiWitness.abiReal) (hsp : spR = X.arch.spReg) (hctx : ctxR = X.arch.ctxReg)
@@ -159,18 +159,14 @@ theorem view_of {X : CutCtx World} {W : SegCalls} {ci : Usize} {σ σ' : MachEv.
         (Reads.ofState (seen X W ci σ' y').m) (alloc.vec.Vec.deref stp.writes).val spR ctxR)
     (swf : SegWF (wArena y.1) (alloc.vec.Vec.deref stp.writes))
     (cmp : BeamcProofs.CertCheck.TermCmpSubst.CmpAt cm (Reads.ofState (seen X W ci σ y).m) y.2.1)
-    (hH : BeamcProofs.CertCheck.HeapRegFrom.HeapRegFrom y.1 y.2.1) (hr : y.2.1.heap_reg.val = X.arch.heapReg)
+    (hH : BeamcProofs.CertCheck.YoungBelowHeap0.HeapRegFrom y.1 y.2.1) (hr : y.2.1.heap_reg.val = X.arch.heapReg)
     (proc : σ'.proc = σ.proc) (hE : ∀ E, Q E → E.ctx = σ.proc.ctxAddr)
     (z : BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σ Zn) (sep : MachEv.Separated X.arch X.mabi σ)
     (os : MachEv.OffSeparated X.mabi X.prog σ) :
     (MachEv.heapView X.arch X.prog σ).Le (MachEv.heapView X.arch X.prog σ') := by
   have reg : ∀ τ z, (seen X W ci τ z).m.regs X.arch.heapReg = τ.m.regs X.arch.heapReg := by
     intro τ z
-    unfold seen
-    split
-    · rw [arch]
-      rfl
-    · rfl
+    exact seen_reg (by rw [arch]; decide)
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have hn : y.2.1.heap_reg ≠ ssa_sym.sym.NONE := by
     intro h
@@ -188,7 +184,7 @@ theorem view_of {X : CutCtx World} {W : SegCalls} {ci : Usize} {σ σ' : MachEv.
   refine BeamcProofs.CertCheck.ViewGrow.heapView_le_step (Reads.ofState (seen X W ci σ y).m)
     (BeamcProofs.CertCheck.FrameCoh.pinned (Reads.ofState (seen X W ci σ y).m) (Reads.ofState (seen X W ci σ' y').m)
       spR ctxR) hw c fa nnv
-    (fun E ρ φ co q => (eff E ρ φ co q).pinned nw) swf (fun _ => cmp) hH hn hr (seen_mem X W ci σ y) (seen_mem X W ci σ' y')
+    (fun E ρ φ co q => (eff E ρ φ co q).pinned nw) swf (fun _ => cmp) hH hn hr seen_mem seen_mem
     (reg σ y) ?_ proc hE z sep os
   show (if X.arch.heapReg = spR ∨ X.arch.heapReg = ctxR then _ else (seen X W ci σ' y').m.regs X.arch.heapReg) = _
   rw [if_neg (by rw [hsp, hctx, arch]; decide)]
