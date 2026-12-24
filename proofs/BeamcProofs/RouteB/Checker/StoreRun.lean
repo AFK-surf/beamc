@@ -368,7 +368,7 @@ theorem afterExit_prop {s : MachEv.State World} (h : OnProp P s) {f : U32}
     have hs := hsteps j h
     generalize pcs[j + 1] = q at hs ⊢
     cases hs with
-    | cmp h1 _ _ => rw [hop] at h1; cases h1
+    | cmp h1 _ _ => rfl
     | jcc h1 _ _ => rw [hop] at h1; cases h1
     | label h1 => rfl
     | jmp h1 _ _ => rw [hop] at h1; cases h1
