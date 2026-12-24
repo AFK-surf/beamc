@@ -7,6 +7,7 @@ import BeamcProofs.RouteB.Checker.EmptyWire
 import BeamcProofs.RouteB.Checker.FollowStub
 import BeamcProofs.RouteB.Checker.HeapStepRun
 import BeamcProofs.RouteB.Checker.RunGuard
+import BeamcProofs.RouteB.E2.CallRun
 
 /-!
 # The heap register's move at the next step of a followed run (`RunsOwe.moves`, HEAP-BUMP-8, MACRO-FACTS; LV)
@@ -299,7 +300,7 @@ end Between
 /-! ## The step at `n` -/
 
 /-- A `MovRI`'s step keeps every register but its destination. -/
-theorem movRI_keep {ops : List beamc_core.mach.MachOp} {m m' : MState} {d : U8} {imm : I32}
+theorem movRI_keep {ops : List beamc_core.mach.MachOp} {m m' : MState} {d : U8} {imm : U64}
     (hop : ops[m.pc]? = some (.MovRI d imm)) (h : MachStep ops m m') {r : Nat} (hr : r ≠ d.val) :
     m'.regs r = m.regs r := by
   cases h <;> simp_all [MState.set, MState.adv]
