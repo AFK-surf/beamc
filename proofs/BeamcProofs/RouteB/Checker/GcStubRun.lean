@@ -1,0 +1,645 @@
+import BeamcProofs.RouteB.Checker.GcRun
+import BeamcProofs.RouteB.Checker.StubRun
+import BeamcProofs.RouteB.Checker.StubStill
+
+/-!
+# GC-TGT on the run: a branch to a cold stub (LV; x86-64)
+
+At a `Gc` step of an accepted path whose call is a `Jcc` to a cold stub the macro step ends at the stub's `back`
+(`branch_at`), and one of two things happened (`branch_cases`): only the pc moved, or the stub ran once (`taken_run`:
+`GcStubSite.Taken`). So `GcStubSite`'s sites are the run's:
+
+* `gcTgt_stub`: `StayTgt.gc`, the entry words after the step those at the callee-saved registers' homes;
+* `pc_stub`: `StayTgt.pc` and the frames;
+* `entry_stub`: the pending callers' half of the entry words (`EntryCsr`) goes with them.
+
+The room a `GcAlloc` stub promises (`HeapPrem`) is a premise (`prem`). `StubStat`: what these ask of a function beyond
+`FnStat` and `MoveStat`.
+-/
+
+namespace BeamcProofs.RouteB.Checker.GcStubRun
+
+open Aeneas Aeneas.Std Result ControlFlow
+open BeamcCore.CertCheck
+open BeamcProofs.CertCheck.BarStepOnce (SegFwd)
+open BeamcProofs.CertCheck.CallMove (restart)
+open BeamcProofs.CertCheck.CsrSiteMach (HomesAt RegHome)
+open BeamcProofs.CertCheck.CutChecked (RunAt)
+open BeamcProofs.CertCheck.CutWalk
+open BeamcProofs.CertCheck.OpenTgt (BackAtPc)
+open BeamcProofs.CertCheck.SegprodGcStub (GoesOnAt)
+open BeamcProofs.CertCheck.SegprodGcStubMach (FrameIs)
+open BeamcProofs.CertCheck.SegprodTrace
+open BeamcProofs.CertCheck.Walk (Facts)
+open BeamcProofs.RouteB.Checker.AbsorbedOf
+open BeamcProofs.RouteB.Checker.BranchHopOf
+open BeamcProofs.RouteB.Checker.Callee (homeCsr)
+open BeamcProofs.RouteB.Checker.CalleeRun (AtCall SiteOk)
+open BeamcProofs.RouteB.Checker.CutWhole
+open BeamcProofs.RouteB.Checker.CutWholeRuns
+open BeamcProofs.RouteB.Checker.EmptyWire (trajOf)
+open BeamcProofs.RouteB.Checker.EntryCsrOf (entryCsr_congr)
+open BeamcProofs.RouteB.Checker.FollowRun
+open BeamcProofs.RouteB.Checker.GcRun
+open BeamcProofs.RouteB.Checker.GcStubSite
+open BeamcProofs.RouteB.Checker.GcTgtRun
+open BeamcProofs.RouteB.Checker.HeapMovesRun (MoveStat)
+open BeamcProofs.RouteB.Checker.MacroBounds
+open BeamcProofs.RouteB.Checker.MidState (movePc)
+open BeamcProofs.RouteB.Checker.OpenTgtOf
+open BeamcProofs.RouteB.Checker.RunFrames
+open BeamcProofs.RouteB.Checker.RunGuard (CodeStatic)
+open BeamcProofs.RouteB.Checker.StoreRun (RunHere)
+open BeamcProofs.RouteB.Checker.StubLoop (InRest JmpBound nextF_of_check_segment scan_not_back rest_cut)
+open BeamcProofs.RouteB.Checker.StubStill
+open BeamcProofs.RouteB.Checker.Walk (WState Iter)
+open BeamcProofs.RouteB.Checker.WholeStep
+open BeamcProofs.Sim.F0.AbiWitness (abiReal)
+open BeamcProofs.SsaSym (Sigs)
+open BeamcProofs.SsaSym.W (Reads)
+open BeamcProofs.Top (Traj InLen)
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim
+open BeamcProofs.Sim.MachEv (Arch)
+
+variable {World : Type} {P : WProg World} {mabi : MachEv.Abi}
+
+/-- **What the cold stubs of a function ask of it**, checked per function. -/
+structure StubStat (P : WProg World) (g : Nat) : Prop where
+  /-- Every jump's label is bound (`JMP-BOUND`). -/
+  bound : JmpBound (P.W g).mf.ops.val
+  /-- The certificate's function is the program's. -/
+  mf : BeamcProofs.Sim.F0.CertBridge.MfIn P.arch.csrs P.prog g (P.W g).mf
+  fits : mach_verify.segprod.frame_fits (P.W g).mf = ok true
+  frame : ∀ f, (P.W g).p0.frame = some f → f.val ≤ (P.W g).mf.frame_size.val
+  regs : mach_verify.segprod.regs_of beamc_core.mach.X86_REGS = ok (P.W g).p0.ri
+  /-- A growth in a cold stub comes after nothing but labels. -/
+  still : Still (P.W g).mf
+
+/-! ## The walk does not reach `back` inside the stub's scan -/
+
+/-- **The scan of a cold stub the walk's step is at passes no `Label back`** (`Taken.notBack`). -/
+theorem notBack_walk {W : SegCalls} {ci : Usize} {s : opt_verify.seg.Segment} {y y' : WState} {a : SymStep}
+    {c : Call W.mf W.sigs W.atoms} (S : StepTo W ci s y y' a c)
+    (I : Inv W.mf W.sigs W.atoms W.p0 s.steps.val W.arF (W.C ci)) (ne : NoErr (W.C ci)) (sf : SegFwd s)
+    (chk : opt_verify.seg.check_segment W.arF s = ok true) (bound : JmpBound W.mf.ops.val) (below : LabelsBelow W.mf)
+    (uniq : BeamcProofs.Sim.F0.LabelsUnique W.mf.ops.val) {cond : beamc_core.mach.Cond} {l sp rm : U32}
+    (ho : c.op = .Jcc cond l) {ro ke : alloc.vec.Vec opt_verify.seg.Loc} {sb : mach_verify.segprod.Stub}
+    (B : StubStep W ci y y' c l sp rm ro ke sb) (frame : I64) (scE : mach_verify.segprod.StubScan)
+    (hE : W.mf.ops.val[scE.i.val]? = some (.Jmp sb.back)) (hbE : scE.back = opt_verify.seg.NONE) (pc : Nat)
+    (h : InRest c.pB W.mf frame scE pc) : W.mf.ops.val[pc]? ≠ some (.Label sb.back) := by
+  intro hB
+  obtain ⟨lp, rp⟩ := (I.ok _ _ S.call).pb
+  rcases B.next with ⟨⟨q, hr⟩, last⟩ | ⟨-, -, e, he, hne⟩
+  · obtain ⟨hq, hnp⟩ := call_stub_back c ho B.stub hr
+    have hpc : pc = q.val := by
+      have hl := labelPosOK_of_lp lp below sb.back (fun e => hnp (UScalar.eq_of_val_eq (hq.trans e))) ⟨pc, hB⟩
+      rw [← hq] at hl
+      exact uniq _ _ _ hB hl
+    obtain ⟨c', hc', ncc, fo, -⟩ := S.follows sf I last
+    rcases fo with e | ⟨ex, he, ab, -⟩
+    · exact ncc e.symm
+    · unfold Call.exit at he
+      rw [hr] at he
+      cases Option.some.inj he
+      rw [hpc] at h hB
+      exact scan_not_back I ne (nextF_of_check_segment chk) rp
+        (BeamcProofs.CertCheck.SegprodGcSiteDispatch.labelsAgree_of lp below uniq)
+        (BeamcProofs.CertCheck.SegprodGcSiteDispatch.noLabelNone_of below) bound h hB hE hbE hc' ab
+  · have h0 := rest_cut h hB hE
+    rw [he] at h0
+    exact hne (Result.ok_injective h0)
+
+/-! ## The macro step at the branch -/
+
+/-- **The macro step at a branch to the cold stub `sb`**: the `Jcc` runs at `i`, and the run is at the stub's `back` for
+the first time after it at `k'`. -/
+structure AtBranch (P : WProg World) (st : Nat → MachEv.State World) (g k i k' pos : Nat) (cond : beamc_core.mach.Cond)
+    (l : U32) (sb : mach_verify.segprod.Stub) : Prop where
+  ge : k ≤ i
+  lt : i < k'
+  moved : st i = movePc (st k) pos
+  func : (st k).func = g
+  op : (P.W g).mf.ops.val[pos]? = some (.Jcc cond l)
+  stub : AtStub P (st i) sb
+  back : AtBack P (st k') sb
+  first : ∀ m, i < m → m < k' → ¬ AtBack P (st m) sb
+
+/-- The event's step is at the producer's position: the ops from the boundary to its call are absorbed. -/
+theorem absorb_event {W : SegCalls} {X : CutCtx World} {pin : EntryPin} {ci : Usize} {s : opt_verify.seg.Segment}
+    {σt : MachEv.State World} {y y' : WState} {a : SymStep} {c : Call W.mf W.sigs W.atoms}
+    (ht : TgtPc X W pin ci σt y) (S : StepTo W ci s y y' a c)
+    (I : Inv W.mf W.sigs W.atoms W.p0 s.steps.val W.arF (W.C ci)) {cond : beamc_core.mach.Cond} {l : U32}
+    (hj : c.op = .Jcc cond l) {sp rm : U32} {ro ke : alloc.vec.Vec opt_verify.seg.Loc}
+    (hk : a.kind = .Gc sp ro ke rm) : ∃ d, Absorb W.mf W.sigs W.atoms W.p0 (σt.m.pc, d) c.entry := by
+  obtain ⟨-, _, c0, d, -, -, hc0, hpos, -⟩ := id ht
+  rw [S.call] at hc0
+  cases hc0
+  rcases hpos with ⟨h, -⟩ | ⟨⟨-, _, _, _, _, -, h, -⟩, -⟩ | ⟨⟨hr, -, b1, hb1, hk1⟩, -⟩
+  · exact ⟨d, h⟩
+  · cases hj.symm.trans h
+  · exfalso
+    rcases AheadStay.kind_cases S I with ⟨_, _, h1, -⟩ | ⟨b, -, hb, h2⟩
+    · cases hr.symm.trans h1
+    · rw [hb1] at hb
+      cases hb
+      rw [hk1, hk] at h2
+      cases h2
+
+section Run
+variable {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P mabi}
+
+theorem branch_at (S : ProgStat P mabi row sigs) (r : RunStat R) {g : Nat} (hg : g < P.nfun) {k k' : Nat × Nat}
+    {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') (he : k.2 = R.E k.1)
+    (run : BranchRun P R.T.st k.1) (out : ¬ InStub P R.T.st k'.1) {pin : EntryPin} {ci : Usize} {y y' : WState}
+    (hs : ci.val < (P.X g).segs.val.length) (ht : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y) {a : SymStep}
+    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (sT : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y y' a c)
+    {cond : beamc_core.mach.Cond} {l : U32} (hj : c.op = .Jcc cond l) {sp rm : U32}
+    {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.kind = .Gc sp ro ke rm) {sb : mach_verify.segprod.Stub}
+    (hst : mach_verify.segprod.stub_at c.pB (P.W g).mf l = ok (some sb)) :
+    ∃ i, AtBranch P R.T.st g k.1 i k'.1 c.pos.val cond l sb ∧ InLen R.T.len k'.1 := by
+  have F := S.fn g hg
+  have I := F.table.inv ci hs
+  have hf : (R.T.st k.1).func = g := ht.1.trans (S.shared g hg).2.2.2.2.2
+  have hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb) :=
+    (stub_at_congr (I.ok _ _ sT.call).pb.2 l).symm.trans hst
+  obtain ⟨d, ha⟩ := absorb_event ht sT I hj hk
+  have hin : InLen R.T.len k'.1 := (WTrace.hop_in hop).2
+  obtain ⟨hlt, hB, nB⟩ : k.1 < k'.1 ∧ MacroBounds.B P R.T.st k'.1 ∧
+      ∀ j, k.1 < j → j < k'.1 → ¬ MacroBounds.B P R.T.st j := by
+    rcases id hop with ⟨h, -⟩ | ⟨-, -, hlt, hB, nB, -⟩
+    · exact absurd he (Nat.ne_of_lt h)
+    · rw [r.B] at hB nB
+      exact ⟨hlt, hB, nB⟩
+  obtain ⟨i, hki, hik, hsi, -, -⟩ := to_call (τ := trajOf R) r.frames r.pc S.thunk F.table
+    (cutLabels_of (S.facts g hg) F.entry) hlt hin hB run hf ha (fun l' h => by rw [hj] at h; cases h)
+    (fun f h => by rw [hj] at h; cases h)
+  have hsi : R.T.st i = movePc (R.T.st k.1) c.pos.val := hsi
+  have hik : i < k'.1 := hik
+  have hfi : (R.T.st i).func = g := by rw [hsi]; exact hf
+  have opc : (P.W g).mf.ops.val[c.pos.val]? = some (.Jcc cond l) := by
+    rw [← hj]
+    exact c.atOp
+  have hopi : P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some (.Jcc cond l) := by
+    rw [hfi, hsi]
+    show P.prog.opAt g c.pos.val = _
+    simp [MachEv.Prog.opAt, F.table.code, opc]
+  have hat : AtStub P (R.T.st i) sb := ⟨cond, l, hopi, by rw [hfi]; exact hst0⟩
+  have first : ∀ m, i < m → m < k'.1 → ¬ AtBack P (R.T.st m) sb := by
+    intro m
+    induction m using Nat.strongRecOn with
+    | _ m ih =>
+      intro h1 h2 hb
+      exact nB m (by have : k.1 ≤ i := hki; omega) h2
+        (.inr (.inl ⟨i, sb, h1, hat, hb, fun m' a b => ih m' b a (by omega)⟩))
+  refine ⟨i, ⟨hki, hik, hsi, hf, opc, hat, ?_, first⟩, hin⟩
+  by_contra nb
+  refine out ⟨i, sb, hik, hat, fun m h1 h2 => ?_⟩
+  rcases Nat.lt_or_eq_of_le h2 with h | rfl
+  · exact first m h1 h
+  · exact nb
+
+theorem condition_movePc {σ : MachEv.State World} {q : Nat} (c : beamc_core.mach.Cond) :
+    (movePc σ q).m.condition c = σ.m.condition c := by
+  cases c <;> rfl
+
+/-- What an `AtBack` at `g` is in the function's ops. -/
+theorem atBack_label (T : TableOf P g) {s : MachEv.State World} (hf : s.func = g) {sb : mach_verify.segprod.Stub} :
+    AtBack P s sb ↔ (P.W g).mf.ops.val[s.m.pc]? = some (.Label sb.back) := by
+  unfold AtBack opOf
+  rw [hf]
+  simp [MachEv.Prog.opAt, T.code]
+
+/-- **The branch not taken only moves the pc** to the stub's `back` (`goes`: `Label back` or `Jmp back` follows it), and
+so does the branch taken where the stub's label is its `back`; otherwise the run is at the stub's label at `i + 1`,
+before `k'`. -/
+theorem branch_cases (T : TableOf P g) {k i k' pos : Nat} {cond : beamc_core.mach.Cond} {l : U32}
+    {sb : mach_verify.segprod.Stub} (A : AtBranch P R.T.st g k i k' pos cond l sb) (hin : InLen R.T.len k')
+    (goes : GoesOnAt (P.W g).mf.ops.val pos sb.back) :
+    ((∃ q, R.T.st k' = movePc (R.T.st k) q) ∧ ((R.T.st k).m.condition cond = some false ∨ l = sb.back)) ∨
+      ((R.T.st k).m.condition cond = some true ∧ l ≠ sb.back ∧ i + 1 < k' ∧
+        ∃ pl, (P.W g).mf.ops.val[pl]? = some (.Label l) ∧ R.T.st (i + 1) = movePc (R.T.st k) pl) := by
+  have hfi : (R.T.st i).func = g := by rw [A.moved]; exact A.func
+  have hfn : P.prog.funcs[(R.T.st i).func]? = some (P.W g).mf.ops.val := by rw [hfi]; exact T.code
+  have hopi : P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some (.Jcc cond l) := by
+    rw [hfi, A.moved]
+    show P.prog.opAt g pos = _
+    simp [MachEv.Prog.opAt, T.code, A.op]
+  have h1 := A.lt
+  have step : MachEvStep P.arch mabi P.prog P.tbl P.runtime (R.T.st i) (R.T.ev i) (R.T.st (i + 1)) :=
+    R.T.step i (hin.le (by omega))
+  obtain ⟨b, hcd⟩ := step_jccDefined hfn hopi step
+  have hcd0 : (R.T.st k).m.condition cond = some b := by
+    rw [A.moved, condition_movePc] at hcd
+    exact hcd
+  cases b with
+  | false =>
+    refine .inl ⟨?_, .inl hcd0⟩
+    obtain ⟨-, e⟩ := BeamcProofs.RouteB.E2.step_jccNot hopi hcd step
+    have e1 : R.T.st (i + 1) = movePc (R.T.st k) (pos + 1) := by rw [e, A.moved]; rfl
+    have f1 : (R.T.st (i + 1)).func = g := by rw [e1]; exact A.func
+    rcases goes with hl | hj
+    · -- the next op is the label
+      have hb : AtBack P (R.T.st (i + 1)) sb := (atBack_label T f1).mpr (by rw [e1]; exact hl)
+      have : k' = i + 1 := by
+        by_contra hne
+        exact A.first (i + 1) (by omega) (by omega) hb
+      exact ⟨_, by rw [this]; exact e1⟩
+    · -- the next op jumps to it
+      have ne : k' ≠ i + 1 := by
+        intro h
+        have hb := (atBack_label T (h ▸ f1)).mp A.back
+        rw [h, e1] at hb
+        cases (show (P.W g).mf.ops.val[pos + 1]? = _ from hb).symm.trans hj
+      have step2 : MachEvStep P.arch mabi P.prog P.tbl P.runtime (R.T.st (i + 1)) (R.T.ev (i + 1))
+          (R.T.st (i + 1 + 1)) := R.T.step (i + 1) (hin.le (by omega))
+      have hop2 : P.prog.opAt (R.T.st (i + 1)).func (R.T.st (i + 1)).m.pc = some (.Jmp sb.back) := by
+        rw [f1, e1]
+        show P.prog.opAt g (pos + 1) = _
+        simp [MachEv.Prog.opAt, T.code, hj]
+      obtain ⟨-, q, hq, e2⟩ := BeamcProofs.CertCheck.SegprodAbsorbStep.step_jmp (by rw [f1]; exact T.code) step2 hop2
+      have e3 : R.T.st (i + 1 + 1) = movePc (R.T.st k) q := by rw [e2, e1]; rfl
+      have hb : AtBack P (R.T.st (i + 1 + 1)) sb :=
+        (atBack_label T (by rw [e3]; exact A.func)).mpr (by rw [e3]; exact hq)
+      have : k' = i + 1 + 1 := by
+        by_contra hne
+        exact A.first (i + 1 + 1) (by omega) (by omega) hb
+      exact ⟨q, by rw [this]; exact e3⟩
+  | true =>
+    obtain ⟨pl, hpl, e⟩ := step_jccTaken hfn hopi hcd step
+    have e1 : R.T.st (i + 1) = movePc (R.T.st k) pl := by rw [e, A.moved]; rfl
+    have f1 : (R.T.st (i + 1)).func = g := by rw [e1]; exact A.func
+    by_cases hlb : l = sb.back
+    · have hb : AtBack P (R.T.st (i + 1)) sb := (atBack_label T f1).mpr (by rw [e1, ← hlb]; exact hpl)
+      have : k' = i + 1 := by
+        by_contra hne
+        exact A.first (i + 1) (by omega) (by omega) hb
+      exact .inl ⟨⟨pl, by rw [this]; exact e1⟩, .inr hlb⟩
+    · refine .inr ⟨hcd0, hlb, ?_, pl, hpl, e1⟩
+      by_contra hge
+      have h : k' = i + 1 := by omega
+      have hb := (atBack_label T (h ▸ f1)).mp A.back
+      rw [h, e1] at hb
+      have hb' : (P.W g).mf.ops.val[pl]? = some (.Label sb.back) := hb
+      rw [show (P.W g).mf.ops.val[pl]? = some (.Label l) from hpl] at hb'
+      cases Option.some.inj hb'
+      exact hlb rfl
+
+/-- **The run stays in the branch's function inside the stub.** -/
+theorem inside_func (S : ProgStat P mabi row sigs) (hg : g < P.nfun) {k i k' pos : Nat}
+    {cond : beamc_core.mach.Cond} {l : U32} {sb : mach_verify.segprod.Stub}
+    (A : AtBranch P R.T.st g k i k' pos cond l sb) (hin : InLen R.T.len k')
+    (goes : GoesOnAt (P.W g).mf.ops.val pos sb.back) {m : Nat} (h1 : i < m) (h2 : m < k') :
+    (R.T.st m).func = g := by
+  have T := (S.fn g hg).table
+  obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
+  have hfi : (R.T.st i).func = g := by rw [A.moved]; exact A.func
+  have pci : (R.T.st i).m.pc = pos := by rw [A.moved]; rfl
+  have hst : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb) := by
+    obtain ⟨c', l', ho, h⟩ := A.stub
+    rw [hfi] at h
+    have e : P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some (.Jcc cond l) := by
+      rw [hfi, pci]
+      simp [MachEv.Prog.opAt, T.code, A.op]
+    cases (show P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = _ from ho).symm.trans e
+    exact h
+  have hla := BeamcProofs.CertCheck.SegprodGcSiteDispatch.labelsAgree_of (S.lp g hg) T.below T.uniq
+  have hno := BeamcProofs.CertCheck.SegprodGcSiteDispatch.noLabelNone_of T.below
+  have hs : BeamcProofs.CertCheck.SegprodGcStubRun.Steps P.arch mabi P.prog
+      (MachEv.abiTable P.arch thunkOf unpack exportOf) P.runtime (fun j => R.T.st (i + j)) (m - i) := by
+    intro j hj
+    have h : MachEvStep P.arch mabi P.prog P.tbl P.runtime (R.T.st (i + j)) (R.T.ev (i + j)) (R.T.st (i + j + 1)) :=
+      R.T.step (i + j) (hin.le (by omega))
+    rw [htbl] at h
+    exact ⟨_, h⟩
+  have key := (BeamcProofs.CertCheck.SegprodGcStubRun.stub_inside hla hno hst T.code (st := fun j => R.T.st (i + j))
+    (J := m - i) (c := cond) hfi (by show (P.W g).mf.ops.val[(R.T.st i).m.pc]? = _; rw [pci]; exact A.op)
+    (by show GoesOnAt _ (R.T.st i).m.pc _; rw [pci]; exact goes) hs (by omega)
+    (fun j a b => A.first (i + j) (by omega) (by omega))).1
+  have e1 : i + (m - i) = m := by omega
+  simpa only [e1] using key
+
+/-! ## The stub taken -/
+
+/-- **A save through SP has the frame up, inside the process stack**, apart from the young generation. -/
+theorem room_of {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core.mach.Cond → Bool}
+    (cs : CodeStatic P.prog P.tbl dep fl) (H : StubStat P g)
+    (frame : P.prog.frameSize g = (P.W g).mf.frame_size.val) {p : mach_verify.segprod.Prod}
+    (rp : Rest (P.W g).p0 p) (T : TableOf P g) {s : MachEv.State World} (hf : s.func = g) (here : RunHere P dep s)
+    {fr : I64} (hfr : FrameIs p fr) {src : U8} {off : I32}
+    (ho : (P.W g).mf.ops.val[s.m.pc]? = some (.Store src p.ri.sp off)) :
+    (s.m.regs p.ri.sp.val).toNat + fr.val ≤ 2 ^ 64 ∧
+      ((s.m.regs p.ri.sp.val).toNat + fr.val ≤ s.proc.youngLo.toNat ∨
+        (s.m.regs Arch.x86.heapReg).toNat ≤ (s.m.regs p.ri.sp.val).toNat) := by
+  have hsp : p.ri.sp.val = 4 := by
+    rw [rp.ri]
+    exact (BeamcProofs.CertCheck.SegprodGcSite.ri_x86 H.regs).2.1
+  have hop : P.prog.opAt s.func s.m.pc = some (.Store src p.ri.sp off) := by
+    rw [hf]
+    simp [MachEv.Prog.opAt, T.code, ho]
+  have up := (cs.spStore _ _ _ _ _ hop hsp).1
+  have slot := entrySlot_up (prog := P.prog) up
+  have top := here.frames.chain.top
+  have win := here.probe.window cs.probe
+  have hle : fr.val ≤ (P.prog.frameSize s.func : Int) := by
+    rw [StubStays.frameIs_val hfr, hf, frame]
+    unfold StubStays.frameOf
+    rw [rp.frame]
+    split
+    · exact Int.natCast_nonneg _
+    · rename_i f h
+      exact_mod_cast H.frame f h
+  obtain ⟨s1, s2, -⟩ := here.heap.sep
+  have ht := s.stackTop.isLt
+  have e4 : s.m.regs Arch.x86.spReg = s.m.regs 4 := rfl
+  rw [hsp]
+  rw [slot, e4] at top win
+  refine ⟨by omega, ?_⟩
+  rcases s2 with h | h
+  · exact .inl (by omega)
+  · exact .inr (by omega)
+
+variable (S : ProgStat P mabi row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86) {g : Nat} (hg : g < P.nfun)
+  (G : MoveStat P g) (H : StubStat P g) (frame : P.prog.frameSize g = (P.W g).mf.frame_size.val)
+
+include S r x86 hg G H frame in
+/-- **The run through a taken cold stub** (`GcStubSite.Taken`). `here`: the run's frames at each position of the macro
+step. -/
+theorem taken_run (real : mabi = abiReal) {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core.mach.Cond → Bool}
+    (cs : CodeStatic P.prog P.tbl dep fl) {ci : Usize} (hs : ci.val < (P.X g).segs.val.length) {y y' : WState}
+    {a : SymStep} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    (sT : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y y' a c) {cond : beamc_core.mach.Cond} {l sp rm : U32}
+    (ho : c.op = .Jcc cond l) {ro ke : alloc.vec.Vec opt_verify.seg.Loc} {sb : mach_verify.segprod.Stub}
+    (B : StubStep (P.W g) ci y y' c l sp rm ro ke sb) {k i k' : Nat}
+    (A : AtBranch P R.T.st g k i k' c.pos.val cond l sb) (hin : InLen R.T.len k') (fk' : (R.T.st k').func = g)
+    (here : ∀ m, k ≤ m → m ≤ k' → RunHere P dep (R.T.st m)) (nl : l ≠ sb.back) (lt : i + 1 < k') {pl : Nat}
+    (hpl : (P.W g).mf.ops.val[pl]? = some (.Label l)) (at' : R.T.st (i + 1) = movePc (R.T.st k) pl)
+    {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (htbl : P.tbl = MachEv.abiTable Arch.x86 thunkOf unpack exportOf) :
+    Taken (P.X g) (P.W g) (R.T.st k) (R.T.st k') c.pB l sb thunkOf unpack exportOf P.runtime
+      (fun j => R.T.st (i + 1 + j)) (k' - (i + 1)) pl := by
+  have F := S.fn g hg
+  have T := F.table
+  have I := T.inv ci hs
+  obtain ⟨eA, eP, -, -, -, eF⟩ := S.shared g hg
+  obtain ⟨lp, rp⟩ := (I.ok _ _ sT.call).pb
+  have ek : i + 1 + (k' - (i + 1)) = k' := by omega
+  have ki := A.ge
+  have fn : ∀ j, j < k' - (i + 1) → (R.T.st (i + 1 + j)).func = g := fun j hj =>
+    inside_func S hg A hin B.goes (by omega) (by omega)
+  exact
+    { ops := by rw [eP, eF]; exact T.code
+      start := at'
+      label := hpl
+      steps := by
+        intro j hj
+        have h : MachEvStep P.arch mabi P.prog P.tbl P.runtime (R.T.st (i + 1 + j)) (R.T.ev (i + 1 + j))
+            (R.T.st (i + 1 + j + 1)) := R.T.step (i + 1 + j) (hin.le (by omega))
+        rw [htbl, x86] at h
+        rw [F.mabi, eP]
+        exact ⟨_, h⟩
+      last := by show R.T.st (i + 1 + (k' - (i + 1))) = _; rw [ek]
+      back := by
+        show (P.W g).mf.ops.val[(R.T.st (i + 1 + (k' - (i + 1)))).m.pc]? = _
+        rw [ek]
+        exact (atBack_label T fk').mp A.back
+      first := fun j h0 hj h => A.first (i + 1 + j) (by omega) (by omega) ((atBack_label T (fn j hj)).mpr h)
+      ne := nl
+      notBack := notBack_walk sT I (T.noErr ci hs) (F.fwd ci hs) (G.chk ci hs) H.bound T.below T.uniq ho B
+      regs := by rw [rp.ri]; exact H.regs
+      lp := lp
+      below := T.below
+      uniq := T.uniq
+      room := by
+        rintro fr hfr j hj ⟨src, off, h⟩
+        exact room_of cs H frame rp T (fn j hj) (here _ (by omega) (by omega)) hfr h
+      sepAt := by
+        intro j hj
+        have h := (here (i + 1 + j) (by omega) (by omega)).heap.sep
+        rw [F.mabi, real]
+        exact h }
+
+/-! ## `GcTgt` -/
+
+variable {k0 i c : Nat} {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') {eC : Nat → BitVec 64} {pin : EntryPin}
+  {π' : Nat → Nat} {σs : State World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
+  {tr : List (Nat × Nat)} (hr : RunAt (P.X g) c π' i pi ci ar0 w0 tr)
+  (hpc : pi.val < (P.X g).cert.cut.paths.val.length) (hs : ci.val < (P.X g).segs.val.length) {y : WState}
+  {psT ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits} (hT : TgtAt (P.X g) pi ci ar0 w0 i y psT lits)
+  (hb : InvBody (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs (R.T.st k.1) pi ci ar0 w0 y psT)
+  {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor}
+  {j : U32} (hi : Iter (P.X g).segs.val[ci.val] (alloc.vec.Vec.deref (P.X g).cert.cut.paths.val[pi.val].g_arms) y
+    (ar, st, cur, .Gc j, false))
+  (hte : certcheck_mach.path_check.tgt_event ar (P.X g).segs.val[ci.val] st psT cur (.Gc j) =
+    ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) (fa2 : Facts ar2)
+  {a : SymStep} {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+  (sT : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y (restart ar2 st2 cur2) a cl) {sp rm : U32}
+  {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.kind = .Gc sp ro ke rm)
+  {cond : beamc_core.mach.Cond} {l : U32} (ho : cl.op = .Jcc cond l) {sb : mach_verify.segprod.Stub}
+  (B : StubStep (P.W g) ci y (restart ar2 st2 cur2) cl l sp rm ro ke sb)
+
+include S r x86 hg G H frame hop hr hpc hs hT hb hi hte fa2 sT hk ho B in
+/-- **`StayTgt.gc` at a branch to a cold stub**, taken or not. `out`, `fk'`: where the macro step ends
+(`ExitFacts.next`). `prem`: the room a `GcAlloc` stub promises. -/
+theorem gcTgt_stub (R0 : Reads) (real : mabi = abiReal) {dep : Nat → Nat → Bool}
+    {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) (epo : EpochOpens R)
+    (ha : R.ATrav k0 (i + 1) k') (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1)
+    (out : ¬ InStub P R.T.st k'.1) (fk' : (R.T.st k'.1).func = g)
+    (here : ∀ m, k.1 ≤ m → m ≤ k'.1 → RunHere P dep (R.T.st m))
+    (prem : ∀ sep osep, Prem (P.X g) (R.T.st k'.1) rm ar st ro ke ps' y (Reads.ofState (R.T.st k.1).m)
+      (sp != ssa_sym.sym.NONE) (zonesAfter (P.X g) (R.T.st k'.1) sep osep)) :
+    GcTgt (ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
+        (P.pw g k0 pi ar0 w0) y psT)
+      (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin (P.W g) ci (P.cm g k0 pi ar0 w0) (P.ma g k0 pi ar0 w0)
+      (R.T.st k.1) (R.T.st k'.1) y (restart ar2 st2 cur2) psT ps' := by
+  have Q := gcAt_run S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk R0 epo ha
+  have F := S.fn g hg
+  obtain ⟨eA, eP, -, -, -, eF⟩ := S.shared g hg
+  obtain ⟨_, _, _, -, -, -, -, -, -, tpc⟩ := id hb
+  have hfk : (R.T.st k.1).func = (P.X g).func := tpc.1
+  obtain ⟨m, A, hin⟩ := branch_at S r hg hop he run out hs tpc sT ho hk B.stub
+  obtain ⟨_, _, _, Sc⟩ := scanned_of B.stub
+  have framed := B.framed Q.noNone Sc.small
+  have nf : ∀ vn npin, ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
+      (P.pw g k0 pi ar0 w0) y psT vn npin → BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 y.2.1 vn :=
+    fun _ _ vo => vo.2.2.2.2
+  refine gcTgt_of S hg G hr hpc hs hT hb hi hte fa2 sT hk R0 Q.memOpen B.slots8 ?_
+  rcases branch_cases F.table A hin B.goes with ⟨⟨q, moved⟩, -⟩ | ⟨-, nl, lt, pl, hpl, at'⟩
+  · exact site_id Q ho B framed moved eC nf prem
+  obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
+  rw [x86] at htbl
+  have T := taken_run S r x86 hg G H frame real cs hs sT ho B A hin fk' here nl lt hpl at' htbl
+  cases hc : sb.collects
+  · obtain ⟨hn, K, q, q', tr', -, -, -, sat, moved⟩ := grown T hfk B.stub H.still hc
+    rw [← Q.x86] at sat
+    exact site_grow Q ho B framed hn ((F.args ci _ cl sT.call).trans (by rw [x86])) (by rw [Q.x86]; rfl) sat moved rfl
+      rfl rfl (by
+        have h := fun j => MachEv.abiTable_noBuffer_except (W := World) (P.X g).arch thunkOf unpack exportOf .grow
+          (movePc (R.T.st k.1) q).m j nofun nofun nofun
+        rw [← Q.x86]
+        exact MachEv.AbiRow.not_touchesBuf (fun j => (h j).1) (by rw [(h 0).2]; exact Nat.zero_le _)) eC nf prem
+  · have fc := S.call.fc
+    rw [x86] at fc
+    have h0 := here k.1 (Nat.le_refl _) (Nat.le_of_lt (Nat.lt_of_le_of_lt A.ge A.lt))
+    refine site_collect Q ho B framed hc T (by rw [eP, eF, ← x86]; exact H.mf) H.fits (fun fr hfr => ?_)
+      (by rw [eP]; exact fc) (by rw [eP]; exact RunSites.chainUp_of_run cs.run h0.frames h0.up) ?_ eC nf prem
+    · rw [StubStays.frameIs_val hfr]
+      unfold StubStays.frameOf
+      rw [((F.table.inv ci hs).ok _ _ sT.call).pb.2.frame]
+      split
+      · exact Int.natCast_nonneg _
+      · rename_i f h
+        exact_mod_cast H.frame f h
+    · have win := h0.probe.window cs.probe
+      unfold entrySlot at win
+      split at win <;> omega
+
+/-! ## Where the walk goes on -/
+
+include S r hg G H frame hop hs hb sT x86 hk ho B in
+/-- **`StayTgt.pc` at a branch to a cold stub**, taken or not. -/
+theorem pc_stub (real : mabi = abiReal) {dep : Nat → Nat → Bool}
+    {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) (he : k.2 = R.E k.1)
+    (run : BranchRun P R.T.st k.1) (out : ¬ InStub P R.T.st k'.1) (fk' : (R.T.st k'.1).func = g)
+    (here : ∀ m, k.1 ≤ m → m ≤ k'.1 → RunHere P dep (R.T.st m)) :
+    TgtPc (P.X g) (P.W g) pin ci (R.T.st k'.1) (restart ar2 st2 cur2) := by
+  have F := S.fn g hg
+  have T := F.table
+  have I := T.inv ci hs
+  obtain ⟨eA, -, -, -, -, eF⟩ := S.shared g hg
+  obtain ⟨_, _, _, -, -, -, -, -, -, tpc⟩ := id hb
+  obtain ⟨m, A, hin⟩ := branch_at S r hg hop he run out hs tpc sT ho hk B.stub
+  have back : ∃ p, BackAtPc (P.X g) (R.T.st k.1) (R.T.st k'.1) cl.sp p := by
+    rcases branch_cases T A hin B.goes with ⟨⟨q, moved⟩, -⟩ | ⟨-, nl, lt, pl, hpl, at'⟩
+    · rw [moved]
+      exact ⟨q, rfl, rfl, rfl, rfl, id, fun _ e => .inl e⟩
+    · obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
+      rw [x86] at htbl
+      exact ⟨_, taken_back (taken_run S r x86 hg G H frame real cs hs sT ho B A hin fk' here nl lt hpl at' htbl) tpc.1
+        (eA.trans x86) B.stub cl.sp⟩
+  obtain ⟨p, back⟩ := back
+  have rp := (I.ok _ _ sT.call).pb.2
+  have spR : cl.pB.ri.sp.val = (P.X g).arch.spReg := by rw [rp.ri, eA]; exact F.ri.1
+  have ctxR : cl.pB.ri.ctx.val = (P.X g).arch.ctxReg := by rw [rp.ri, eA]; exact F.ri.2
+  have hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb) :=
+    (stub_at_congr rp l).symm.trans B.stub
+  obtain ⟨sb', hst', h⟩ := EventTgt.jcc_event sT I (F.fwd ci hs) ho
+  rcases h with ⟨q, hr'⟩ | ⟨hc', a', ha', hk'⟩
+  · exact tgtPc_stubGoto T eF tpc hs sT (F.fwd ci hs) spR ctxR ho hst0 hr' back A.back
+  · exact StubEdge.tgtPc_stubEdge (S.facts g hg) tpc sT.call spR ctxR ho hst0 hs sT.at_ (by rw [hk]; nofun) hc' ha'
+      hk' back A.back
+
+end Run
+
+/-! ## The pending callers' half of the entry words -/
+
+section Entry
+variable {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
+
+/-- **Up to a position inside a taken stub the pending callers are kept**: each step stays (`StubStays`). -/
+theorem callers_inside (r : RunStat R) {g k i k' pos pl : Nat} {cond : beamc_core.mach.Cond} {l : U32}
+    {sb : mach_verify.segprod.Stub} (A : AtBranch P R.T.st g k i k' pos cond l sb) (hin : InLen R.T.len k')
+    (stays : AheadStay.StubStays R k) (at' : R.T.st (i + 1) = movePc (R.T.st k) pl) :
+    ∀ n, i + 1 + n ≤ k' → AheadStay.KeepsCallers P abiReal (R.T.st k) (R.T.st (i + 1 + n))
+  | 0, _ => fun c _ h => by
+    show CalleeRun.Kept P.arch abiReal P.prog c (R.T.st (i + 1))
+    rw [at']
+    exact AheadStay.kept_move h
+  | n + 1, h => fun c sc hk =>
+    r.keep (i + 1 + n) (hin.le (by omega))
+      (stays i sb A.ge ⟨_, A.moved⟩ (i + 1 + n) ⟨by omega, A.stub, fun m a b => A.first m a (by omega)⟩
+        (hin.le (by omega))) c sc (callers_inside r A hin stays at' n (by omega) c sc hk)
+
+variable (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86) {g : Nat} (hg : g < P.nfun)
+  (G : MoveStat P g) (H : StubStat P g) (frame : P.prog.frameSize g = (P.W g).mf.frame_size.val)
+
+include S r x86 hg G H frame in
+/-- **`EntryCsr` across a branch to a cold stub** (`ExitFacts.runs`): the entry words are those at the homes, before the
+step the walk's (`homes`) and after it the run's own. `reg`: before the frame is entered, where a stub grows the stack,
+every home is the register. -/
+theorem entry_stub {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core.mach.Cond → Bool}
+    (cs : CodeStatic P.prog P.tbl dep fl) {ci : Usize} (hs : ci.val < (P.X g).segs.val.length) {y y' : WState}
+    {a : SymStep} {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    (sT : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y y' a cl) {cond : beamc_core.mach.Cond} {l sp rm : U32}
+    (ho : cl.op = .Jcc cond l) {ro ke : alloc.vec.Vec opt_verify.seg.Loc} {sb : mach_verify.segprod.Stub}
+    (B : StubStep (P.W g) ci y y' cl l sp rm ro ke sb) {k i k' : Nat}
+    (A : AtBranch P R.T.st g k i k' cl.pos.val cond l sb) (hin : InLen R.T.len k') (fk' : (R.T.st k').func = g)
+    (here : ∀ m, k ≤ m → m ≤ k' → RunHere P dep (R.T.st m)) (stays : AheadStay.StubStays R k) {eC : Nat → BitVec 64}
+    (homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k) r = eC r)
+    (reg : sb.sp = opt_verify.seg.NONE → ∀ r ∈ Arch.x86.csrs, RegHome Arch.x86 P.prog (R.T.st k) r)
+    {ks : List (Kont World)} {σs : State World} (stack : CalleeRun.StackK P abiReal R row
+      (SiteOk P.arch abiReal P.prog) (AtCall P.arch P.prog) ks σs (R.T.st k))
+    (ent : EntryCsr P abiReal eC ks (R.T.st k)) :
+    EntryCsr P abiReal (homeCsr P.arch P.prog (R.T.st k')) ks (R.T.st k') := by
+  have F := S.fn g hg
+  obtain ⟨eA, eP, -, -, -, eF⟩ := S.shared g hg
+  have hfk : (R.T.st k).func = (P.X g).func := A.func.trans eF.symm
+  rcases branch_cases F.table A hin B.goes with ⟨⟨q, moved⟩, -⟩ | ⟨-, nl, lt, pl, hpl, at'⟩
+  · rw [moved]
+    refine entryCsr_congr (fun r hr => homes r hr) ?_ ent
+    exact viewLe_refl _
+  obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
+  rw [x86] at htbl
+  have T := taken_run S r x86 hg G H frame rfl cs hs sT ho B A hin fk' here nl lt hpl at' htbl
+  have ki := A.ge
+  cases hc : sb.collects
+  · obtain ⟨hn, K, q, q', tr', hK, eK, hcal, sat, moved⟩ := grown T hfk B.stub H.still hc
+    rw [← htbl, eP] at hcal
+    rw [← htbl, eP, F.mabi, ← x86] at sat
+    rw [eF] at hcal
+    have h1 : RunHere P dep (movePc (R.T.st k) q) := by
+      rw [← eK]
+      exact here _ (by omega) (by omega)
+    have e := entry_inline S x86 cs rfl h1 (by
+      show P.tbl.calleeAt P.prog (R.T.st k).func q = _
+      rw [A.func]
+      exact hcal) (by rw [htbl]; rfl) sat homes (fun _ => reg hn) stack ent
+    rw [moved]
+    refine entryCsr_congr (fun _ _ => rfl) ?_ e
+    exact viewLe_refl _
+  · obtain ⟨frame0, i0, scE, K, sa, b, cop, mF, Sc, Ps⟩ := passed T hfk B.stub
+    obtain ⟨rr, split, -⟩ := B.roots
+    have hom := pass_homes T hfk Sc Ps B.stub split B.slotsOk H.fits (by rw [eP, eF, ← x86]; exact H.mf)
+    obtain ⟨cal, tr', hcal, hq, -, sat⟩ := call_row T hfk Ps
+    have hK := Ps.lt
+    rw [← htbl, eP] at hcal
+    rw [← htbl, eP, F.mabi, ← x86] at sat
+    have v0 := Ps.viewPre
+    have v1 := Ps.viewPost
+    rw [T.start, eP, ← x86] at v0
+    rw [T.last, eP, ← x86] at v1
+    rw [eP, ← x86] at hom
+    have next : (P.tbl.row cal).resumes = .next := by rw [htbl]; rcases hq with rfl | rfl | rfl <;> rfl
+    have col : (P.tbl.row cal).collects = true := by
+      rcases Ps.split.callAt with ⟨sym, e, hs', -⟩ | ⟨-, e⟩
+      · have ec : cal = .rt sym := by
+          have h := Ps.split.op
+          rw [← Ps.atCall, e] at h
+          have fK := (at_call T hfk Ps).2
+          rw [fK, eF] at hcal
+          have h' : P.prog.opAt g (R.T.st (i + 1 + K)).m.pc = some (.CallRt sym scE.sp) := by
+            simp only [MachEv.Prog.opAt, F.table.code, Option.bind_eq_bind, Option.bind_some]
+            exact h
+          simp only [MachEv.AbiTable.calleeAt, h', Option.some.injEq] at hcal
+          exact hcal.symm
+        rw [ec, htbl]
+        rcases hs' with rfl | rfl <;> rfl
+      · -- a collecting stub has a row
+        exact absurd (Sc.sp.symm.trans e) (B.row hc).1
+    have e0 : EntryCsr P abiReal eC ks (R.T.st (i + 1 + K)) := by
+      refine entryCsr_congr (fun _ _ => rfl) ?_ ent
+      have v0' : MachEv.heapView P.arch P.prog (R.T.st (i + 1 + K)) = MachEv.heapView P.arch P.prog (R.T.st k) := v0
+      rw [v0']
+      exact viewLe_refl _
+    have e1 := entry_row_at S x86 cs (here (i + 1 + K) (by omega) (by omega)) hcal next sat
+      (fun r hr => ((hom r hr).1.trans (homes r hr))) (fun h => by rw [col] at h; cases h)
+      (fun kt hkt => ⟨(top_of_stack stack kt hkt).1, callers_inside r A hin stays at' K (by omega) _
+        (top_of_stack stack kt hkt).1 (top_of_stack stack kt hkt).2⟩) e0
+    refine entryCsr_congr (fun r hr => (hom r hr).2) ?_ e1
+    rw [v1]
+    exact viewLe_refl _
+
+end Entry
+
+end BeamcProofs.RouteB.Checker.GcStubRun

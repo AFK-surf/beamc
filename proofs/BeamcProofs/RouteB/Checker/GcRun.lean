@@ -462,9 +462,9 @@ theorem top_of_stack {ks : List (Kont World)} {σs : State World} {t0 : MachEv.S
     ∀ kt ∈ ks.head?, SiteOk P.arch abiReal P.prog kt.call ∧ Kept P.arch abiReal P.prog kt.call t0 := by
   intro kt hkt
   cases ks with
-  | nil => cases hkt
+  | nil => simp at hkt
   | cons k1 ks =>
-    cases hkt
+    obtain rfl : k1 = kt := by simpa using hkt
     have kc : CalleeRun.KeptChain P.arch abiReal P.prog (SiteOk P.arch abiReal P.prog) (AtCall P.arch P.prog)
       (k1.call :: ks.map Kont.call) t0 := stack.2
     cases kc with
