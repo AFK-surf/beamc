@@ -33,7 +33,7 @@ import BeamcProofs.Top.NativeOpFactsX86Cert
 import BeamcProofs.Top.ImageFuns
 import BeamcProofs.Top.EntriesRun
 import BeamcProofs.Top.DecodeProj
-import BeamcProofs.Top.LiftHopF0Wired
+import BeamcProofs.Top.LiftHopGeneral
 import BeamcProofs.Top.CertifiedX86Only
 import BeamcProofs.Top.FunIndexTop
 import BeamcProofs.Top.FunIndexTable
@@ -863,27 +863,26 @@ theorem liftProject_all : Stmt.liftProject := by
   intro World isa model prod raw target witness st img bm _ run lifted input linked full
   exact LiftProjectExt.liftProject_ext linked full
 
-/-- **`LIFT-HOP` for every certified run** (narrow build): `liftHop_f0_wired` at the run's own
-`RealLift` (`realLiftOfRun`, whose beam program is the run's), narrow from the run's
-`CompileSpec`. -/
+/-- **`LIFT-HOP` for every certified run** (narrow build): `LiftHopGeneral.liftHop_of_shape` at the
+run's own `RealLift` (`realLiftOfRun`, whose beam program is the run's). `check_narrow` gives its
+`ProgramShape`, and the lift links and has a full form (`ext_of_run`). -/
 theorem liftHop_all : Stmt.liftHop := by
   intro W prod raw target witness st img bm _ run runtime link lifted linked linkNames inFragment
     plan rawMods nms prep projected atoms bifTable call process s start entry sboot
   have run' := run
   obtain ⟨_, _, _, spec, _, _⟩ := run'
-  obtain ⟨input, -, lifted', linked', proj, hop⟩ := LiftHopGeneric.liftHop_f0_wired spec runtime
-    (realLiftOfRun run link linkNames inFragment plan rawMods nms prep projected) rfl atoms bifTable
-  rw [realLiftOfRun_funTable] at linked'
+  have narrow : BeamcCore.Lift.ssa.program.check_narrow st.beam st.core true = ok (.Ok ()) := by
+    have h := spec.narrow
+    rw [(CertMode.certified (mode := bm))] at h
+    exact h
+  obtain ⟨input, lifted', full, linked', -, proj⟩ := ext_of_run run (linkExternal link)
   obtain rfl : lifted' = lifted := Option.some.inj (linked'.symm.trans linked)
-  have hargs : call.args.all (CallRep.accepts .term) = true := by
-    cases h : call.args.all (CallRep.accepts .term) with
-    | true => rfl
-    | false => simp [ExportedCall.entry, h] at entry
-  obtain ⟨s', entry', safe⟩ := hop call process start sboot hargs
-  rw [proj] at entry
-  obtain rfl : s' = s := Option.some.inj (entry'.symm.trans entry)
-  rw [proj]
-  exact safe
+  rw [proj] at entry ⊢
+  have table := realLiftOfRun_funTable run link linkNames inFragment plan rawMods nms prep projected
+  exact LiftHopGeneral.liftHop_of_shape runtime
+    (realLiftOfRun run link linkNames inFragment plan rawMods nms prep projected)
+    (LiftFamilySites.programShape_of_narrow narrow spec.liftedCertified) atoms bifTable
+    (by rw [table]; exact linked) (by rw [table]; exact full) sboot entry
 
 /-- `LIFT-LINK` (D, C3). -/
 theorem liftLinks_general (G : GeneralObligations) {bm : Std.U64} [CertMode bm] (run : CertifiedRun prod raw target witness st img bm) :
