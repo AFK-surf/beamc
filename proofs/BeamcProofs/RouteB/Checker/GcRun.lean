@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.CsrHomesOk
 import BeamcProofs.CertCheck.CsrHomesWalk
+import BeamcProofs.CertCheck.MovedCrossOf
 import BeamcProofs.RouteB.Checker.GcTgtRun
 import BeamcProofs.RouteB.Checker.HeapMovesRun
 import BeamcProofs.RouteB.Checker.KeptStep
@@ -327,8 +328,8 @@ theorem inline_row (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (st' : St
     fun m => noBuf S cal m (by rcases hq with rfl | rfl | rfl <;> nofun) nres
       (by rcases hq with rfl | rfl | rfl <;> nofun), h6, op⟩
 
-include S hg G hr hpc hs hT hb hi hte fa2 sT hk in
-/-- **`StayTgt.gc` from the collection's site**, the entry words after the step those at the homes. -/
+include S r hg G hop hr hpc hs hT hb hi hte fa2 sT hk in
+/-- **`StayTgt.gc` and `.mv` from the collection's site**, the entry words after the step those at the homes. -/
 theorem gcTgt_of (R0 : Reads)
     (memOpen : P.ma g k0 pi ar0 w0 st2.epoch.val = some (R.T.st k'.1).m.mem)
     (s8 : BeamcProofs.CertCheck.WalkGcStep.Slots8 (alloc.vec.Vec.deref ro))
@@ -338,7 +339,9 @@ theorem gcTgt_of (R0 : Reads)
     GcTgt (ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
         (P.pw g k0 pi ar0 w0) y psT)
       (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin (P.W g) ci (P.cm g k0 pi ar0 w0) (P.ma g k0 pi ar0 w0)
-      (R.T.st k.1) (R.T.st k'.1) y (restart ar2 st2 cur2) psT ps' := by
+      (R.T.st k.1) (R.T.st k'.1) y (restart ar2 st2 cur2) psT ps' ∧
+    MovedCross (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
+      (R.T.st k.1) (R.T.st k'.1) pi ci ar0 w0 y (restart ar2 st2 cur2) psT ps' := by
   obtain ⟨eA, eP, -⟩ := S.shared g hg
   have e2 := (gc_event_same R0 hte).2.1
   have pre := (S.fn g hg).grow i pi ci ar0 w0 y psT lits hr.2.1 hT
@@ -346,18 +349,24 @@ theorem gcTgt_of (R0 : Reads)
     hte fa2 sT.at_ hk pre (G.chk ci hs) s8 (by rw [← e2]; exact memOpen) site
   have e : homeCsr P.arch P.prog (R.T.st k'.1) = homeCsr (P.X g).arch (P.X g).prog (R.T.st k'.1) := by rw [eA, eP]
   rw [e]
-  exact h
+  have F := S.fn g hg
+  obtain ⟨_, _, _, -, -, -, -, ⟨-, alive⟩, -⟩ := id hb
+  exact ⟨h, movedCross_gc CutStepGlue.gcGrows hr.2.1 hr.2.2.1 hr.2.2.2.1 hT hpc hs alive hi hte fa2 sT.at_ hk F.call.lk
+    F.call.lf F.edge.heap F.edge.ret (by rw [eA]; exact (r.mem k.1 (WTrace.hop_in hop).1).al8)
+    (by rw [eP]; exact (r.mem k'.1 (WTrace.hop_in hop).2).omem) memOpen site⟩
 
 include S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk in
-/-- **`StayTgt.gc` at an inline collection point**: the entry words after the step are those at the homes. `mf`: the
-certificate's function is the program's. -/
+/-- **`StayTgt.gc` and `.mv` at an inline collection point**: the entry words after the step are those at the
+homes. `mf`: the certificate's function is the program's. -/
 theorem gcTgt_inline (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k') (he : k.2 = R.E k.1)
     (run : BranchRun P R.T.st k.1) (st' : StayOp cl.op)
     (mf : BeamcProofs.Sim.F0.CertBridge.MfIn P.arch.csrs P.prog g (P.W g).mf) :
     GcTgt (ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
         (P.pw g k0 pi ar0 w0) y psT)
       (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin (P.W g) ci (P.cm g k0 pi ar0 w0) (P.ma g k0 pi ar0 w0)
-      (R.T.st k.1) (R.T.st k'.1) y (restart ar2 st2 cur2) psT ps' := by
+      (R.T.st k.1) (R.T.st k'.1) y (restart ar2 st2 cur2) psT ps' ∧
+    MovedCross (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
+      (R.T.st k.1) (R.T.st k'.1) pi ci ar0 w0 y (restart ar2 st2 cur2) psT ps' := by
   have H := gcAt_run S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk R0 epo ha
   have F := S.fn g hg
   obtain ⟨eA, eP, -, -, -, eF⟩ := S.shared g hg
@@ -381,7 +390,7 @@ theorem gcTgt_inline (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) 
     rcases op with ⟨sym, q, ho, hs', -⟩ | ⟨n, ho, -⟩
     · exact (H.callRt ho hs').2.2.2.2.2.1
     · exact (H.grow ho).2.2.2.2.1
-  exact gcTgt_of S hg G hr hpc hs hT hb hi hte fa2 sT hk R0 H.memOpen s8 site
+  exact gcTgt_of S r hg G hop hr hpc hs hT hb hi hte fa2 sT hk R0 H.memOpen s8 site
 
 include S r hg hop hs hb sT x86 hk in
 /-- **`StayTgt.pc` and `.ctxAddr` at an inline collection point.** -/

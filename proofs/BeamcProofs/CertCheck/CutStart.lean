@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.CutContract
 import BeamcProofs.CertCheck.PathRank
+import BeamcProofs.CertCheck.BootRun
 
 /-! # `path_valid` with the walk preamble exposed (LV, CUT-SWITCH)
 
@@ -54,7 +55,9 @@ def startP (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool) (lits : certc
     epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
     heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, room := 0#i64, bar_res := br,
     decided := alloc.vec.Vec.new (Std.U32 × Bool), term_res := tr,
-    gc_epochs := alloc.vec.Vec.new Std.U32, alive := al }
+    gc_epochs := alloc.vec.Vec.new Std.U32, alive := al,
+    moved := alloc.vec.Vec.new (Std.U32 × Std.U32 × Std.U32), past := alloc.vec.Vec.new certcheck_mach.Past,
+    seed := alloc.vec.Vec.new (Std.U32 × Std.U32) }
 
 /-- **The walk's initial alive table** (WORD-ALIVE, #1818): `path` computes the start contract's
 leaves (`start_alive`, after `csr_home_nodes`) and the walk starts with them as epoch 0's entry. -/
@@ -96,6 +99,82 @@ theorem AliveRun.epoch_le {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.
   subst hx
   simp
 
+/-- `reg_get` keeps the moved names and the closed epochs. -/
+theorem reg_get_moved {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState} {r x : Std.U32}
+    (h : certcheck_mach.reg_get ar st r = ok (x, ar', st')) : st'.moved = st.moved ∧ st'.past = st.past := by
+  have ins : ∀ (i : Std.Usize), (do
+        let (x, ar1) ← ssa_sym.sym.Arena.impl.fresh ar
+        let v ← certcheck_word.insert_pair st.regs i (r, x)
+        ok (x, ar1, { st with regs := v })) = ok (x, ar', st') → st'.moved = st.moved ∧ st'.past = st.past := by
+    intro i h
+    obtain ⟨⟨x1, a1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    rw [← e.2.2]
+    exact ⟨rfl, rfl⟩
+  unfold certcheck_mach.reg_get at h
+  obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  split at h
+  · obtain ⟨⟨k, v⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    change (if k = r then _ else _) = _ at h
+    split at h
+    · have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      rw [← e.2.2]
+      exact ⟨rfl, rfl⟩
+    · exact ins _ h
+  · exact ins _ h
+
+/-- A closed epoch's clone is the epoch. -/
+theorem past_clone (p : certcheck_mach.Past) : certcheck_mach.Past.Insts.CoreCloneClone.clone p = ok p := by
+  unfold certcheck_mach.Past.Insts.CoreCloneClone.clone
+  rw [BeamcProofs.CertCheck.BootRun.vec_clone_id (fun _ => rfl)]
+  cases p
+  simp only [Aeneas.Std.lift, core.clone.impls.CloneU32.clone, core.clone.impls.CloneI64.clone, Aeneas.Std.bind_ok]
+
+/-- **What `path` hands the src walk of the collections' names**: the target walk's last state's, which reading the
+heap register keeps. -/
+theorem handed_moved {hreg : Std.U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st4 st5 st6 : certcheck_mach.MState}
+    {heap heap0 : Std.U32} {room : Std.I64} {mv : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)}
+    {pst : alloc.vec.Vec certcheck_mach.Past}
+    (h1 : (if hreg = ssa_sym.sym.NONE then Result.ok (ar, st, ssa_sym.sym.NONE)
+      else do
+        let (i8, ar8, st5) ← certcheck_mach.reg_get ar st hreg
+        Result.ok (ar8, st5, i8)) = Result.ok (ar', st4, heap))
+    (h2 : (if hreg = ssa_sym.sym.NONE then Result.ok (st4, ssa_sym.sym.NONE)
+      else do
+        let i7 ← if st4.room <= 0#i64 then Result.ok ssa_sym.sym.NONE else Result.ok st4.heap0
+        Result.ok (st4, i7)) = Result.ok (st5, heap0))
+    (h3 : (if heap0 = ssa_sym.sym.NONE then Result.ok (st5, 0#i64) else Result.ok (st5, st5.room)) =
+      Result.ok (st6, room))
+    (hm : alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U32 × Std.U32)) st6.moved = ok mv)
+    (hp : alloc.vec.CloneVec.clone certcheck_mach.Past.Insts.CoreCloneClone st6.past = ok pst) :
+    mv = st.moved ∧ pst = st.past := by
+  have e1 : st4.moved = st.moved ∧ st4.past = st.past := by
+    split at h1
+    · have e := Result.ok_injective h1
+      simp only [Prod.mk.injEq] at e
+      rw [← e.2.1]
+      exact ⟨rfl, rfl⟩
+    · obtain ⟨⟨i, a, s⟩, hg, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      have e := Result.ok_injective h1
+      simp only [Prod.mk.injEq] at e
+      rw [← e.2.1]
+      exact reg_get_moved hg
+  have e2 : st5 = st4 := by
+    split at h2
+    · exact (congrArg Prod.fst (Result.ok_injective h2)).symm
+    · obtain ⟨i7, -, h2⟩ := (bind_eq_ok _ _ _).mp h2
+      exact (congrArg Prod.fst (Result.ok_injective h2)).symm
+  have e3 : st6 = st5 := by
+    split at h3 <;> exact (congrArg Prod.fst (Result.ok_injective h3)).symm
+  rw [BeamcProofs.CertCheck.BootRun.vec_clone_id (fun _ => rfl)] at hm
+  rw [BeamcProofs.CertCheck.BootRun.vec_clone_id past_clone] at hp
+  rw [← Result.ok_injective hm, ← Result.ok_injective hp, e3, e2]
+  exact e1
+
 theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert} {pi ci : Std.Usize}
     {bifs : Slice (Std.U32 × Std.U32 × Std.Usize)} {abi : certcheck_mach.path_check.Abi}
@@ -136,7 +215,8 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
       alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U8 × Std.U32)) st3.mem = ok mem ∧
       certcheck_mach.path_check.src_walk ar7 f cert ci cert.paths.val[pi.val]
         cert.cut.paths.val[pi.val]
-        { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room } w2 =
+        { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room,
+                  moved := st3.moved, past := st3.past } w2 =
         ok (fo, ar8, ps1, w3) ∧
       ((∃ t, fo = .Exit t) ∨ (∃ c r, fo = .Raise c r) ∨ fo = .Bad opt_verify.VALID ∨
        ∃ t a, fo = .Edge t a ∧ cert.cut.paths.val[pi.val].«end» = .Block t ∧
@@ -199,9 +279,12 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   have hi5' := Result.ok_injective hi5
   subst hi5'
   pb h as v16 with hv16
-  pb h as ⟨ar7, stH, hpv⟩
-  pb h as ⟨stH2, hp0⟩
-  pb h as ⟨stH3, rm⟩
+  pb h as ⟨ar7, stH, hpv⟩ with hh1
+  pb h as ⟨stH2, hp0⟩ with hh2
+  pb h as ⟨stH3, rm⟩ with hh3
+  pb h as mv with hmv
+  pb h as pst with hpst
+  obtain ⟨rfl, rfl⟩ := handed_moved hh1 hh2 hh3 hmv hpst
   pb h as ⟨fo, ar8, ps1, work3⟩ with hsrc
   have hstart : StartRun f cert abi bifs ci.val ar work work1 ar40 { st2 with epoch_regs := v11 }
       v13 v15 l1 :=

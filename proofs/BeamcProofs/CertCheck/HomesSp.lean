@@ -249,11 +249,11 @@ theorem homesInv_gc {R : Reads} {lits : certcheck_word.Lits} {ar : Arena} {st : 
     (out : BeamcProofs.CertCheck.ApplyGcSpec.GcOut R lits ar st roots kept room en saved ar1 st1
       ar2 st2 arF stF)
     (h : HomesInv ar0 (ar, st)) : HomesInv ar0 (ar1, st1) ∧ HomesInv ar0 (arF, stF) := by
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, -, ch, -, -, -, g12, -, -, -, -, -, -, -, fin⟩ :=
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, ch, -, -, -, g12, -, -, -, -, -, -, -, fin⟩ :=
     out
   have h1 := homesInv_step ch.1 h
   refine ⟨h1, ?_⟩
-  have h2 : HomesInv ar0 (ar2, BeamcProofs.CertCheck.ApplyGcSpec.gcState st1 v carry ep er T G Z) :=
+  have h2 : HomesInv ar0 (ar2, BeamcProofs.CertCheck.ApplyGcSpec.gcState st1 v carry ep er T G Z Mv Pa) :=
     ⟨fun r x hm => h1.1 r x hm, grows_trans' h1.2 ⟨g12.1, g12.2.1⟩⟩
   rcases fin with ⟨rfl, rfl⟩ | ⟨-, -, i6, st4, hg, -, rfl⟩
   · exact h2

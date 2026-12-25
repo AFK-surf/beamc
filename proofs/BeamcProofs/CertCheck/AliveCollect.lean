@@ -501,7 +501,7 @@ theorem aliveVal_gc {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {a
   peel_bind hnw as s1 with hs1
   have hs0 : s1.val = [] := by
     rw [← Result.ok_injective hs1]; first | rfl | simp [Std.Array.empty]
-  obtain ⟨sv, carry, v, ep', er, T, G, Z, -, -, est2, -, -, -, -, hcar, g12, hlen, hreg, -, -, -,
+  obtain ⟨sv, carry, v, ep', er, T, G, Z, Mv, Pa, -, -, est2, -, -, -, -, hcar, g12, hlen, hreg, -, -, -,
     -, -, hF⟩ := out
   -- the state after: the collected one, its registers plus at most a new `Fresh`
   have key : FreshGrow ar2 arE ∧ stE.mem = carry ∧ stE.unboxed = st1.unboxed ∧
@@ -562,7 +562,7 @@ theorem barrier_table {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MS
   obtain rfl := Result.ok_injective (hss.symm.trans hss0)
   peel_bind h as nres with hn
   obtain rfl := Result.ok_injective (hn.symm.trans hn0)
-  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vals'⟩ with h0
+  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vmv, vps, vsd, vals'⟩ with h0
   obtain rfl := Result.ok_injective (h0.symm.trans h00)
   simp only at hv0
   subst hv0
@@ -633,7 +633,7 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
     ∀ u, AliveVal ar2 ps1 st2.epoch u → BarLive R roots (alloc.vec.Vec.deref res) arB st2 E ρ u := by
   obtain ⟨nw, prev, hp, hnw, hal⟩ := barrier_table h hcol bp
   obtain ⟨-, -, hst2, -, wi, ⟨v1, -, est'⟩, wlen, wall, -⟩ := run
-  obtain ⟨vv, T, G, Z, hstA, -, ch, -, -, hcar0, g12, hlen, hreg, -⟩ := out
+  obtain ⟨vv, T, G, Z, Mv, Pa, hstA, -, ch, -, -, hcar0, g12, hlen, hreg, -⟩ := out
   have hcar := hcar0 rfl
   obtain ⟨ie, ve, -, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
   obtain ⟨fg2, est3, -, -, -, hregs⟩ := wi

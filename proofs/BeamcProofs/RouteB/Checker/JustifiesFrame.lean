@@ -1068,23 +1068,30 @@ theorem gtw_row {ar : Arena} {lits : certcheck_word.Lits} {alive : Slice U32}
 theorem gtw_wl0 {ar : Arena} {lits : certcheck_word.Lits} {alive : Slice U32} {epoch : U32}
     {work : U64} {memo : alloc.vec.Vec (U32 × U32)} {stack : alloc.vec.Vec U32} {len : Usize}
     {bad : Bool} {visits : Usize} :
-    GTW ar (certcheck_word.wexpand_loop0 ar lits alive epoch work memo stack len bad visits)
+    GTW ar (certcheck_word.wexpand_from_loop0 ar lits alive epoch work memo stack len bad visits)
       (fun x => x.1) := by
   have jw0 := @gtw_row
-  unfold certcheck_word.wexpand_loop0
+  unfold certcheck_word.wexpand_from_loop0
   refine gtw_loop
     (ga := fun (x : Arena × U64 × alloc.vec.Vec (U32 × U32) × alloc.vec.Vec U32 × Usize × Bool × Usize) => x.1)
     (gb := fun (y : Arena × U64 × alloc.vec.Vec (U32 × U32) × Bool) => y.1) _ ?_
     (ar, work, memo, stack, len, bad, visits)
   rintro ⟨a1, w1, m1, s1, l1, b1, v1⟩
   dsimp only
-  unfold certcheck_word.wexpand_loop0.body
+  unfold certcheck_word.wexpand_from_loop0.body
+  wcrawl
+
+theorem gtw_wexpand_from {ar : Arena} {lits : certcheck_word.Lits} {alive : Slice U32}
+    {seed : Slice (U32 × U32)} {n ep : U32} {work : U64} :
+    GTW ar (certcheck_word.wexpand_from ar lits alive seed n ep work) (fun x => x.2.1) := by
+  have jw0 := @gtw_wl0
+  unfold certcheck_word.wexpand_from
   wcrawl
 
 theorem gtw_wexpand {ar : Arena} {lits : certcheck_word.Lits} {alive : Slice U32} {n ep : U32}
     {work : U64} :
     GTW ar (certcheck_word.wexpand ar lits alive n ep work) (fun x => x.2.1) := by
-  have jw0 := @gtw_wl0
+  have jw0 := @gtw_wexpand_from
   unfold certcheck_word.wexpand
   wcrawl
 
