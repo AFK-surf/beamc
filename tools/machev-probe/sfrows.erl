@@ -208,7 +208,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -322,6 +322,51 @@ throw_tail(T) -> erlang:throw(T).
 atom_to_list_tail(A) -> erlang:atom_to_list(A).
 eqx_tail(X, Y) -> X =:= Y.
 nex_tail(X, Y) -> X =/= Y.
+%% the builtins that yield part-way (`suspends: true`): `++`/2, lists:member/2, lists:reverse/2, lists:keyfind/3, length/1
+%% and integer_to_list/1, each in a tail position and with few reductions left, so that the call is switched out; alone,
+%% then while another process sends messages and asks for collections; at last a process that calls length/1 without end
+%% is killed (check.py `yielding_missing` asks for all of it)
+bif_direct_rows8() ->
+    L = mk(3000, []), M = mk(3000, id(improper)), R = mk(3000, [{id(k), 7}]),
+    Fs = [fun() -> length(append_tail(L, id([x]))) end, fun() -> append_tail(M, id([])) end,
+          fun() -> member_tail(id(3000), L) end, fun() -> member_tail(id(none), L) end, fun() -> member_tail(id(none), M) end,
+          fun() -> hd(reverse_tail(L, id([x]))) end, fun() -> reverse_tail(M, id([])) end,
+          fun() -> keyfind_tail(id(k), 1, R) end, fun() -> keyfind_tail(id(none), 1, L) end, fun() -> keyfind_tail(id(none), 1, M) end,
+          fun() -> length_tail(L) end, fun() -> length_tail(M) end,
+          fun() -> length(integer_to_list_tail(id(1 bsl 20000))) end, fun() -> length(integer_to_list_tail(id(-(1 bsl 20000)))) end],
+    Alone = [few_reductions(F) || F <- Fs],
+    Me = self(),
+    {S, Mon} = spawn_monitor(fun() -> bother(Me, 50) end),
+    Bothered = [few_reductions(F) || F <- Fs],
+    receive {'DOWN', Mon, process, S, normal} -> ok end,
+    N = bothered(0),
+    {V, VMon} = spawn_monitor(fun() -> Me ! {sf_length, self()}, length_loop(L) end),
+    receive {sf_length, V} -> ok end,
+    exit(V, kill),
+    Why = receive {'DOWN', VMon, process, V, E} -> E end,
+    {bif_direct_rows8, Alone, Bothered =:= Alone, N, Why}.
+%% a slice is 4,000 reductions; 100 are about 1,600 elements
+few_reductions(F) ->
+    erlang:yield(),
+    erlang:bump_reductions(id(3900)),
+    try F() catch error:R -> R end.
+bother(_, 0) -> ok;
+bother(P, N) ->
+    P ! {sf_bother, N, [N]},
+    async = erlang:garbage_collect(P, [{async, N}]),
+    erlang:yield(),
+    bother(P, N - 1).
+bothered(N) ->
+    receive {sf_bother, _, _} -> bothered(N + 1) after 0 -> N end.
+length_loop(L) ->
+    _ = id(length(L)),
+    length_loop(L).
+append_tail(A, B) -> A ++ B.
+member_tail(X, L) -> lists:member(X, L).
+reverse_tail(L, T) -> lists:reverse(L, T).
+keyfind_tail(K, N, L) -> lists:keyfind(K, N, L).
+length_tail(L) -> length(L).
+integer_to_list_tail(I) -> integer_to_list(I).
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
 id(X) -> X.
