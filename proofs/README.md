@@ -301,8 +301,8 @@ Reservations, each with its row:
    process then dies at the next call that checks it or at the top-level return
    (`exit_reason_at_exit`), which `MachEv` reads as a kill (`MachEv.Killed`, route (a)); so does the
    native landing (`ReturnLanding.killed`), and `EventFinal` gives a run so marked no result. A
-   certified x86-64 run from a world without a fetched exit does not end so (`landing_alive_x86`;
-   AArch64 and a CUT build are not covered, `SCOPE-LANDING-PENDING`).
+   certified x86-64 run from a world without a fetched exit does not end so (`landing_alive_x86`,
+   and `landing_alive_x86_cut` for a CUT build; AArch64 is not covered, `SCOPE-LANDING-PENDING`).
    `envEndAt … .killed` holds only at a relocated call to a thunk whose row `mayExit` while such a
    signal has reached the process, or at the return landing while the process holds one it has
    fetched (`MarksRuntime` Q5 `EnvEndScope`). Necessary conditions only: the
