@@ -345,8 +345,9 @@ structure Setting {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt
 /-! ### The parts as named statements
 
 `FoldedHopAll` states the folding part over every real lifter output; `CoverageAll` (`Top/LiftFamilySites.lean`)
-states the coverage part, on a program that meets `ProgramShape`. The narrow closed route assembles
-the hop through `liftHop_f0_closed` (`Top/LiftHopF0Closed.lean`). -/
+states the coverage part, on a program that meets `ProgramShape`. The headline's
+`General.liftHop_all` takes the hop from both, `liftHop_of_shape` (`Top/LiftHopGeneral.lean`). The older
+narrow route, `liftHop_f0_closed` (`Top/LiftHopF0Closed.lean`), is no longer on the headline's path. -/
 
 /-- G7: closure-tail folding refines any source resumably from every safe state. -/
 def FoldedHopAll : Prop :=
