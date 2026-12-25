@@ -358,11 +358,18 @@ private def supportedBif (modName funName : String) (arity : Nat) : Bool :=
   | "is_tuple", 1 | "is_list", 1 | "is_map", 1 | "is_binary", 1 | "is_bitstring", 1 => true
   | "is_function", 1 | "is_pid", 1 | "is_reference", 1 => true
   | "throw", 1 | "error", 1 | "exit", 1 | "self", 0 | "make_ref", 0 => true
+  | "send_after", 3 => true
   | _, _ => false
 
 structure FuzzWorld where
   pending : List (Bool × FullVal) := []
-  /-- The last fetch brought nothing: a timed wait ends at once. -/
+  /-- What `erlang:send_after/3` sends to this process, with the times asked for, earliest first. Only a wait brings
+  it: a poll that finds nothing, then, unless the wait's own timeout is shorter than that time, a second poll with
+  the earliest message. Time passes nowhere else, so a program's timeouts have to be far from its messages' times. A
+  look starts the next wait: a clauseless `receive after` right after a timed-out wait, with no look between, is not
+  modelled. -/
+  later : List (Int × FullVal) := []
+  /-- The last fetch brought nothing: a timed wait ends at once, unless a message of `later` comes before. -/
   idle : Bool := false
   nextRef : Nat := 1
   /-- OTP's answers to this module's pure BIF calls, in call order (`SF_BIF_ANSWERS`). The
@@ -376,6 +383,16 @@ structure FuzzWorld where
   /-- The program's modules and their exports (atom ids), for `erlang:get_module_info`, which
   the runtime answers from the loaded program (F0's builtins, `Spec/F0Builtins.lean`). -/
   modules : List (Nat × List (Nat × Nat)) := []
+
+/-- A wait's poll: what was sent before, or, after a poll that found nothing, the next message of `later`. -/
+def FuzzWorld.fetch (world : FuzzWorld) : Fetched × FuzzWorld :=
+  match world.pending, world.idle, world.later with
+  | [], true, (_, msg) :: rest => ({ messages := [(false, msg)] }, { world with later := rest, idle := false })
+  | pending, _, _ => ({ messages := pending }, { world with pending := [], idle := pending.isEmpty })
+
+/-- The poll that left `world` found nothing, and no message of `later` comes within `ms`. -/
+def FuzzWorld.expired (world : FuzzWorld) (ms : Nat) : Bool :=
+  world.idle && !world.later.any fun (time, _) => decide (time ≤ (ms : Int))
 
 private def selfPid : EntityId := ⟨0, 0, 1, 0⟩
 
@@ -607,6 +624,12 @@ private def evalBif (names : List String) (world : FuzzWorld) (req : BifRequest)
     | "make_ref", [] =>
       let r : EntityId := ⟨0, 0, world.nextRef, 0⟩
       (.returned (.ref r), { world with nextRef := world.nextRef + 1 })
+    | "send_after", [.int time, .pid dest, msg] =>
+      if 0 ≤ time && dest == selfPid then
+        let (before, after) := world.later.span (·.1 ≤ time)
+        (.returned (.ref ⟨0, 0, world.nextRef, 0⟩),
+          { world with nextRef := world.nextRef + 1, later := before ++ (time, msg) :: after })
+      else (.raised badargExc, world)
     | _, _ => (.raised ⟨.error, .atom atomUndef, .nil⟩, world)
 
 private def bitsToBytesPad (bits : List Bool) : List UInt8 :=
@@ -624,7 +647,7 @@ private def bitsToBytesPad (bits : List Bool) : List UInt8 :=
 private def worldBif (modName funName : String) : Bool :=
   modName == "erlang" && (funName == "self" || funName == "make_ref" || funName == "node" || funName == "put" ||
     funName == "get" || funName == "erase" || funName == "process_info" || funName == "send" ||
-    funName == "get_module_info")
+    funName == "get_module_info" || funName == "send_after")
 
 /-- Pure BIFs take OTP's answer when one is recorded; otherwise `evalBif` answers
 speculatively and the request is reported for OTP to answer in the next round. A
@@ -821,7 +844,8 @@ private def uniqueOpcodes (m : BeamModule) : String :=
   ",".intercalate ((ops.toArray.qsort (· < ·)).toList.map toString)
 
 /-- `TracedStep.run` that also returns the last state before the result and stops after a
-step whose oracle answer was a halted speculation. -/
+step whose oracle answer was a halted speculation. A suspended wait that a message of `later` will end is polled
+again, as the scheduler does. -/
 private def runKeep (step : State FuzzWorld → TracedStep (State FuzzWorld)) :
     Nat → State FuzzWorld → Trace × Option (Final ⊕ State FuzzWorld) × State FuzzWorld
   | 0, s => ([], some (.inr s), s)
@@ -829,7 +853,11 @@ private def runKeep (step : State FuzzWorld → TracedStep (State FuzzWorld)) :
     match step s with
     | .stuck => ([], none, s)
     | .done tr final => (tr, some (.inl final), s)
-    | .blocked tr suspended => (tr, some (.inr suspended), suspended)
+    | .blocked tr suspended =>
+      if suspended.process.world.later.isEmpty then (tr, some (.inr suspended), suspended)
+      else
+        let (rest, result, last) := runKeep step fuel suspended
+        (tr ++ rest, result, last)
     | .next tr s' =>
       if s'.process.world.halted then (tr, some (.inr s'), s')
       else
@@ -975,8 +1003,8 @@ private def runLine (recorded : List (String × String)) (line : String) : Strin
               (.returned msg, { world with pending := world.pending ++ [(false, msg)] })
             else (.returned msg, world)
           | _ => (.raised badargExc, world)
-        fetch := fun world _ => ({ messages := world.pending }, { world with pending := [], idle := world.pending.isEmpty })
-        expired := fun world _ _ => world.idle
+        fetch := fun world _ => world.fetch
+        expired := fun world _ ms => world.expired ms
         look := fun world _ => some (world.pending, { world with pending := [], idle := false })
       }
       -- `SourceBoot` looks the entry up in `source.tables.exports`.

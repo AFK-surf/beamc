@@ -143,8 +143,14 @@ another module (local and remote field access, update). A program may hold sever
 records (ids from 101000) and receive shapes (ids from 102000: no clause / hit / miss with
 `after 0`, `after 5`, a variable timeout, `infinity`; selective, guarded, nested, in a loop),
 each with 0, 1 or 3 messages sent to self first, the mailbox drained and reported afterwards.
-A timeout racing a message from another process needs the multi-process world and is not
-covered. Shape programs follow (ids from 103000), added where the mutation test below found
+Twelve more (ids from 106000) get their messages by `erlang:send_after/3` only while they wait: with and without
+a timeout, taken, not taken or refused by a guard, behind older messages, in another order than they
+came, with a receive marker, and after a wait that timed out. In the runner only a wait's fetch
+brings these messages, after a poll that found nothing, so the program goes through a suspended
+poll and through `Runtime.wait`'s `arrived`. A timeout racing a message (either order possible, with
+different results; a timeout that comes with messages, `timedOut` of a list that is not empty) and
+a priority message that comes during the wait are not covered.
+Shape programs follow (ids from 103000), added where the mutation test below found
 the generators blind: type tests on edge values (`{}`, `[]`, `<<>>`, `<<1:1>>`, `#{}`, `-0.0`,
 `''`, a fun; written as guards of an exported helper called through `?MODULE:`, so that erlc
 emits test instructions and not BIF calls), `case` and `=` on 3- and 4-tuples, map updates of
