@@ -10573,8 +10573,9 @@ mod path_check {
                 let placeholder = ar.imm(0);
                 Segment {
                     steps: alloc::vec![
-                        // The returned register is a safepoint root (the send may collect).
-                        st(StepKind::Barrier { op, imm: Vec::new(), args: alloc::vec![pa, pb], roots: alloc::vec![Loc::Reg(ret_reg)] }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }], 1),
+                        // The returned register is a safepoint root (the send may collect), unless the
+                        // barrier writes it (ROOTS-UNWRITTEN).
+                        st(StepKind::Barrier { op, imm: Vec::new(), args: alloc::vec![pa, pb], roots: if ret_reg == 0 { Vec::new() } else { alloc::vec![Loc::Reg(ret_reg)] } }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }], 1),
                         st(StepKind::End, Vec::new(), NONE),
                     ],
                     ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
