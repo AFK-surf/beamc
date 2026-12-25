@@ -2572,9 +2572,12 @@ fn requeue(pr: ProcRef) {
 }
 
 /// Runs the system tasks the process has taken from its signals (`garbage_collect/2`), unless it is inside a trap, a dirty
-/// call or a NIF: they stay for when it next runs, or waits. Whether there were any to run; one may have ended the process.
+/// call or a NIF: they stay for when it next runs, or waits. A call that waits for another process's answer is no such
+/// trap: that process may be waiting for this one's (two that collect each other). The collection itself is then left for
+/// after the answer, a task in the queue again. Whether there were any to run; one may have ended the process.
 fn run_system_tasks(p: &mut Process) -> bool {
-    if p.system_tasks.is_empty() || p.pending_exit.is_some() || p.trap.is_some() || p.dirty.is_some() || p.nif_call.is_some() {
+    let trapped = p.trap.as_ref().is_some_and(|trap| !crate::process_request::waits_for_answer(trap));
+    if p.system_tasks.is_empty() || p.pending_exit.is_some() || trapped || p.dirty.is_some() || p.nif_call.is_some() {
         return false;
     }
     for task in std::mem::take(&mut p.system_tasks) {
@@ -5819,6 +5822,41 @@ mod tests {
             finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
         }
         finalize(asker, OwnedTerm::immediate(Eterm::NORMAL));
+    }
+
+    /// Two processes that each wait in `garbage_collect(Other)`: each does the other's task while it waits.
+    #[test]
+    fn two_processes_that_collect_each_other_both_get_an_answer() {
+        let pair = [(); 2].map(|()| make_process(Entry::Compiled(0), &SpawnOpts::default(), None).0);
+        let collect = |i: usize| crate::process_request::garbage_collect(unsafe { pair[i].proc_mut() }, &[Eterm::from_pid(pair[1 - i].sh.id), Eterm::NIL]);
+        for i in [0, 1] {
+            assert!(matches!(collect(i), Err(e) if e.class == crate::bif::EXC_WAIT));
+        }
+        for pr in &pair {
+            let p = unsafe { pr.proc_mut() };
+            fetch_signals(p);
+            assert!(p.trap.is_some() && p.system_tasks.len() == 1);
+            // Answered at once; the collection is still owed, once however often it is put off.
+            for _ in 0..3 {
+                assert!(run_system_tasks(p));
+                assert_eq!((p.system_tasks.len(), p.heap.gc_count), (1, 0));
+            }
+        }
+        for i in [0, 1] {
+            assert!(matches!(collect(i), Ok(answer) if answer == Eterm::TRUE));
+        }
+        for pr in &pair {
+            // The call has returned: the collection is done before the process sleeps.
+            let p = unsafe { pr.proc_mut() };
+            p.started = true;
+            p.ctx.x_regs[0] = Eterm::NIL.0;
+            p.yield_reason = Y_HIBERNATE;
+            after_switch_out(pr.clone(), false, 0);
+            assert!(p.system_tasks.is_empty() && p.heap.gc_count > 0);
+        }
+        for pr in pair {
+            finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
+        }
     }
 
     /// `receive` takes the signals itself, a `LiteralSweep` among them, before it waits: the process gives back what it
