@@ -14,8 +14,8 @@ Six families are proved for continuing sites (G4) and stops (G5): `arith`, `bina
 * `EntryAgreeAll`: a booted call's target reaches, silently, a state that agrees with the source's entry (G2b);
 * `WaitsAll`: the pairs in which a `receive` waits (G6).
 
-`receive` and `WaitsAll` are proved above this file: `LiftReceiveCoverage.coverageAll_of_open` fills them in and
-lists what is still open.
+`receive` and `WaitsAll` are proved above this file: `LiftReceiveCoverage.coverageAll_of_open` fills them in,
+and `LiftCoverageFamilies.coverage_all` the rest, so `CoverageAll` has no premise left.
 
 A pair that waits need not agree (`StatesAgree`). The source waits at the start of its `wait_timeout`; the target
 waits at its `recvWait`, after the instructions that read and check the timeout, and no placement of the
