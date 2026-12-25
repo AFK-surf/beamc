@@ -1,28 +1,19 @@
 import BeamcProofs.RouteB.Checker.CallContract
 
 /-!
-# The callee contract by function-level induction (P1)
+# What a callee's run keeps of its caller (P1)
 
-`CalleeOk … row s` (`Checker/CallContract.lean`, T7) is the premise of `callFunc_back` (L1's
-`E2/Glue.lean`, branch `feat/l1-e2-glue`, not on main): from a call edge out of `s`, every run inside
-the callee (`Within` the caller's depth) that ends back at the op after the call is a `CallBack` of
-`row` keeping the stack-limit bound. It holds at every call site
-whose caller is in its walk (`Pre s`: the caller's frame entered, its walk's facts; the callee meets
-`Pre` at its own call sites, `FrameInv.pre`). It is discharged here **by induction on the length of
-the run**:
+The machine half of the callee contract `CalleeOk` (`Checker/CallContract.lean`), from a call edge out of a
+state `s` (`CallSite`) to the op after the call:
 
-* `CalleeOkN n` is `CalleeOk` for runs of at most `n` edges after the call edge;
-* `calleeOkN_zero` (proved): the call edge pushed a frame, so no run of `0` edges is back;
-* `funFrame_of_frameInv` (proved): the runs are well bracketed (`exit_inner`: a run inside a deeper
-  call leaves it only by popping that call's frame, back at the op after it, or by a restart row),
-  so a callee's run is its own frame's edges and its inner calls, each strictly shorter (a restart
-  row in the callee empties the frames: the run cannot go on `Within`, and op `0` is not back). A
-  **frame invariant** `FrameInv` (the open part, one function at a time: the callee's checked walk,
-  `check_mach`'s paths and LV `CutWalk`) established by the call edge, kept by the callee's own
-  edges and by its inner calls' `CallBack`s, and giving `CallBack ∧ StackLim` at the return edge
-  (C1: every CSR holds its entry leaf `Csr(r)`, whose word is the relocated entry value `csrAt`; C2:
-  stack writes only below the entry SP), therefore gives the step `FunFrame`;
-* `calleeOk_of_funFrame` (proved): `FunFrame` gives `CalleeOk` for every call, any run length.
+* `SoFar s t`: what the callee's state `t` has kept of its caller at `s`: `ctx`, the caller's live stack, the roots of
+  every caller level, the process parts, the caller's non-root CSRs and the stack bound;
+* `stack_callBack`, `csr_callBack`: an inner call's `CallBack` keeps the stack and the CSRs, from the frame geometry
+  `CallGeo` at the inner call site;
+* `exit_callBack`: the return edge gives the call's `CallBack` and `StackLim`, from `SoFar` and `ExitGeo`.
+
+`CallGeo` and `ExitGeo` are proved in `Checker/CalleeFrame.lean`. The induction over a run's calls is the whole
+program's walk: it carries these facts from one boundary to the next (`Checker/CalleeRun.lean`).
 -/
 
 namespace BeamcProofs.RouteB.Checker.Callee
@@ -33,13 +24,6 @@ open BeamcProofs.RouteB.Checker.CallContract
 
 variable {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
   {tbl : MachEv.AbiTable W} {runtime : Runtime W}
-
-/-- `CalleeOk` for runs of at most `n` edges after the call edge. -/
-def CalleeOkN (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (tbl : MachEv.AbiTable W)
-    (runtime : Runtime W) (row : AbiRow) (n : Nat) (s : State W) : Prop :=
-  ∀ (m : Nat) (tr : Trace) s₁ s', m ≤ n → MachEvStep arch abi prog tbl runtime s [] s₁ →
-    Within arch abi prog tbl runtime s.frames.length m s₁ tr s' → BackAt s s' →
-    CallBack arch abi prog row s s' ∧ StackLim abi s s'
 
 /-- A call site of a compiled function: `CallFunc f` with no thunk, or `CallInd`. -/
 def CallSite (prog : MachEv.Prog) (tbl : MachEv.AbiTable W) (s : State W) : Prop :=
@@ -92,189 +76,10 @@ theorem frames_step {s : State W} {tr : Trace} {s' : State W}
   | xret _ _ _ hfr _ _ post => exact .inr (.inr (.inl ⟨_, hfr, rfl, post.2.2.2.1⟩))
   | _ => exact .inl rfl
 
-/-- **Only a call site pushes a frame.** -/
-theorem callSite_of_push {s : State W} {tr : Trace} {s' : State W} {fr : MachFrame}
-    (e : MachEvStep arch abi prog tbl runtime s tr s') (h : s'.frames = fr :: s.frames) :
-    CallSite prog tbl s := by
-  have len := congrArg List.length h
-  simp only [List.length_cons] at len
-  cases e with
-  | callFunc _ hop hth => exact .inl ⟨_, _, hop, hth⟩
-  | callInd _ hop hf => exact .inr ⟨_, _, hop, by simp [hf]⟩
-  | rtCall _ _ _ hrow =>
-    exfalso
-    unfold RowSat at hrow
-    obtain ⟨hres, -⟩ := hrow
-    split at hres
-    · rw [hres.2.2.1] at len; omega
-    · rw [hres.2.2.1] at len; omega
-    · rw [hres.2.1] at len; simp at len
-  | ret _ _ hfr =>
-    exfalso; have l2 := congrArg List.length hfr; simp only [List.length_cons] at l2 len; omega
-  | xret _ _ _ hfr =>
-    exfalso; have l2 := congrArg List.length hfr; simp only [List.length_cons] at l2 len; omega
-  | _ => exfalso; simp at len
-
 /-- **Leaving a deeper call** (well-bracketed runs): a run inside depth `d` from a state whose frames
 end in `base` (`d' + 1` frames) to a state of at most `d'` frames first reaches `d'` frames or fewer
 at a state `u` that popped `base`'s top frame (at its return op) or that a restart row emptied. -/
-theorem exit_inner {d d' : Nat} {base : List MachFrame} (hb : base.length = d' + 1) :
-    ∀ {m : Nat} {a : State W} {tr : Trace} {b : State W},
-      Within arch abi prog tbl runtime d m a tr b → (∃ Y, a.frames = Y ++ base) →
-      b.frames.length ≤ d' →
-      ∃ k j u tra trb, m = k + j ∧ tr = tra ++ trb ∧
-        Within arch abi prog tbl runtime d' k a tra u ∧
-        Within arch abi prog tbl runtime d j u trb b ∧
-        ((u.frames = base.tail ∧ ∃ fr, base.head? = some fr ∧ u.func = fr.func ∧
-            u.m.pc = fr.retOp) ∨ (u.frames = [] ∧ u.m.pc = 0)) := by
-  intro m a tr b w
-  induction w with
-  | refl a =>
-    rintro ⟨Y, hY⟩ hle
-    rw [hY, List.length_append] at hle
-    omega
-  | @step n a tr a₂ tr' b hd e rest ih =>
-    rintro ⟨Y, hY⟩ hle
-    have deep : d' < a.frames.length := by rw [hY, List.length_append]; omega
-    -- `a₂` still inside: continue.
-    have go : (∃ Y', a₂.frames = Y' ++ base) → ∃ k j u tra trb, n + 1 = k + j ∧
-        tr ++ tr' = tra ++ trb ∧ Within arch abi prog tbl runtime d' k a tra u ∧
-        Within arch abi prog tbl runtime d j u trb b ∧
-        ((u.frames = base.tail ∧ ∃ fr, base.head? = some fr ∧ u.func = fr.func ∧
-            u.m.pc = fr.retOp) ∨ (u.frames = [] ∧ u.m.pc = 0)) := by
-      intro h2
-      obtain ⟨k, j, u, tra, trb, hm, htr, w1, w2, hu⟩ := ih h2 hle
-      exact ⟨k + 1, j, u, tr ++ tra, trb, by omega, by rw [htr, List.append_assoc],
-        .step deep e w1, w2, hu⟩
-    -- `a₂` the exit state.
-    have stop : ((a₂.frames = base.tail ∧ ∃ fr, base.head? = some fr ∧ a₂.func = fr.func ∧
-        a₂.m.pc = fr.retOp) ∨ (a₂.frames = [] ∧ a₂.m.pc = 0)) → ∃ k j u tra trb, n + 1 = k + j ∧
-        tr ++ tr' = tra ++ trb ∧ Within arch abi prog tbl runtime d' k a tra u ∧
-        Within arch abi prog tbl runtime d j u trb b ∧
-        ((u.frames = base.tail ∧ ∃ fr, base.head? = some fr ∧ u.func = fr.func ∧
-            u.m.pc = fr.retOp) ∨ (u.frames = [] ∧ u.m.pc = 0)) := fun hu =>
-      ⟨1, n, a₂, tr, tr', by omega, rfl, by simpa using Within.step deep e (.refl a₂), rest, hu⟩
-    rcases frames_step e with h | ⟨fr, h⟩ | ⟨fr, h, hf, hpc⟩ | h
-    · exact go ⟨Y, h.trans hY⟩
-    · exact go ⟨fr :: Y, by rw [h, hY]; rfl⟩
-    · rw [hY] at h
-      cases Y with
-      | nil =>
-        exact stop (.inl ⟨by simp only [List.nil_append] at h; rw [h]; rfl,
-          fr, by simp only [List.nil_append] at h; rw [h]; rfl, hf, hpc⟩)
-      | cons y Y' =>
-        simp only [List.cons_append, List.cons.injEq] at h
-        exact go ⟨Y', h.2.symm⟩
-    · exact stop (.inr ⟨h.1, h.2.1⟩)
-
-/-- **A run leaving depth `d` splits at its first state of at most `d` frames** (Fable P2-2: the
-consumer's `Run` to `Within`): the part before it is `Within d`. With `exit_inner`, that state popped
-the call's frame (back at the op after it) or a restart row emptied the frames. -/
-theorem run_split {d : Nat} :
-    ∀ {a : State W} {tr : Trace} {b : State W}, Run arch abi prog tbl runtime a tr b →
-      d < a.frames.length → b.frames.length ≤ d →
-      ∃ k u tra trb, tr = tra ++ trb ∧ Within arch abi prog tbl runtime d k a tra u ∧
-        u.frames.length ≤ d ∧ Run arch abi prog tbl runtime u trb b := by
-  intro a tr b r
-  induction r with
-  | refl a => intro h1 h2; omega
-  | @step a tr a₂ tr' b e rest ih =>
-    intro h1 h2
-    by_cases h : d < a₂.frames.length
-    · obtain ⟨k, u, tra, trb, htr, w, hu, r'⟩ := ih h h2
-      exact ⟨k + 1, u, tr ++ tra, trb, by rw [htr, List.append_assoc], .step h1 e w, hu, r'⟩
-    · exact ⟨1, a₂, tr, tr', rfl, by simpa using Within.step h1 e (.refl a₂), by omega, rest⟩
-
-/-- **The base case**: no run of `0` edges after a call is back at the caller. -/
-theorem calleeOkN_zero {row : AbiRow} {s : State W} (site : CallSite prog tbl s) :
-    CalleeOkN arch abi prog tbl runtime row 0 s := by
-  intro m tr s₁ s' hm e run back
-  obtain rfl : m = 0 := Nat.le_zero.mp hm
-  cases run
-  obtain ⟨-, sp, h⟩ := callSite_step site e
-  have h2 := back.2.1
-  rw [h] at h2
-  have := congrArg List.length h2
-  simp at this
-
-/-- **The per-function step**: runs of at most `n` edges after every call (whose caller meets
-`Pre`) keeping the contract ⇒ runs of at most `n + 1` edges after every such call keep it. -/
-def FunFrame (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (tbl : MachEv.AbiTable W)
-    (runtime : Runtime W) (row : AbiRow) (Pre : State W → Prop) : Prop :=
-  ∀ n, (∀ s, CallSite prog tbl s → Pre s → CalleeOkN arch abi prog tbl runtime row n s) →
-    ∀ s, CallSite prog tbl s → Pre s → CalleeOkN arch abi prog tbl runtime row (n + 1) s
-
-/-- **The callee's frame invariant** `Inv s t`: `t` is a state of the callee called at `s` (whose
-caller meets `Pre`) in its own frame. The call edge establishes it; at an inner call site the callee
-meets `Pre` itself; an edge of the callee's own (not a call) keeps it, is the return edge, which
-gives the `CallBack` and the stack bound (C1/C2 at the exit), or is a restart row
-(frames emptied at op `0`: no return); an inner call, back at the op after it with its `CallBack`
-and stack bound, keeps it. -/
-structure FrameInv (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
-    (tbl : MachEv.AbiTable W) (runtime : Runtime W) (row : AbiRow) (Pre : State W → Prop)
-    (Inv : State W → State W → Prop) : Prop where
-  depth : ∀ {s t}, Inv s t → t.frames.length = s.frames.length + 1
-  entry : ∀ {s s₁}, CallSite prog tbl s → Pre s → MachEvStep arch abi prog tbl runtime s [] s₁ →
-    Inv s s₁
-  pre : ∀ {s t}, Inv s t → CallSite prog tbl t → Pre t
-  own : ∀ {s t tr t'}, Inv s t → ¬ CallSite prog tbl t → MachEvStep arch abi prog tbl runtime t tr t' →
-    Inv s t' ∨ (BackAt s t' ∧ CallBack arch abi prog row s t' ∧ StackLim abi s t') ∨
-      (t'.frames = [] ∧ t'.m.pc = 0)
-  call : ∀ {s t t₁ tr t'}, Inv s t → CallSite prog tbl t →
-    MachEvStep arch abi prog tbl runtime t [] t₁ → Run arch abi prog tbl runtime t₁ tr t' →
-    BackAt t t' → CallBack arch abi prog row t t' → StackLim abi t t' →
-    Inv s t'
-
-/-- **The frame invariant gives the per-function step** (proved: the runs are well bracketed). -/
-theorem funFrame_of_frameInv {row : AbiRow} {Pre : State W → Prop} {Inv : State W → State W → Prop}
-    (fi : FrameInv arch abi prog tbl runtime row Pre Inv) :
-    FunFrame arch abi prog tbl runtime row Pre := by
-  intro n IH s site0 pre0 m tr s₁ s' hm e w back
-  have key : ∀ m t tr s', Inv s t → Within arch abi prog tbl runtime s.frames.length m t tr s' →
-      BackAt s s' → m ≤ n + 1 →
-      CallBack arch abi prog row s s' ∧ StackLim abi s s' := by
-    intro m
-    induction m using Nat.strong_induction_on with
-    | _ m ihm =>
-      intro t tr s' inv w back hm
-      cases w with
-      | refl =>
-        have h1 := fi.depth inv
-        rw [back.2.1] at h1
-        omega
-      | @step k _ tr₀ t₂ tr' _ hd e w =>
-        by_cases site : CallSite prog tbl t
-        · obtain ⟨rfl, sp, hfr⟩ := callSite_step site e
-          have hb : (⟨t.func, t.m.pc + 1, sp⟩ :: t.frames : List MachFrame).length =
-              s.frames.length + 1 + 1 := by simp [fi.depth inv]
-          have hle : s'.frames.length ≤ s.frames.length + 1 := by rw [back.2.1]; omega
-          obtain ⟨k₁, j, u, tra, trb, hk, -, w1, w2, hu⟩ :=
-            exit_inner hb w ⟨[], by rw [hfr]; rfl⟩ hle
-          rcases hu with ⟨hu, fr, hfr', hf, hpc⟩ | ⟨hu, hpc⟩
-          · simp only [List.tail_cons, List.head?_cons, Option.some.injEq] at hu hfr'
-            subst hfr'
-            have bk : BackAt t u := ⟨hf, hu, hpc⟩
-            have d1 : t.frames.length = s.frames.length + 1 := fi.depth inv
-            obtain ⟨cb, sl⟩ := IH t site (fi.pre inv site) k₁ tra t₂ u (by omega) e
-              (by rw [d1]; exact w1) bk
-            exact ihm j (by omega) u trb s' (fi.call inv site e w1.run bk cb sl) w2 back
-              (by omega)
-          · cases w2 with
-            | refl => have := back.2.2; omega
-            | step hd2 _ _ => rw [hu] at hd2; simp at hd2
-        · rcases fi.own inv site e with inv2 | ⟨bk, cb, sl⟩ | ⟨hf0, hpc0⟩
-          · exact ihm k (by omega) t₂ tr' s' inv2 w back (by omega)
-          · cases w with
-            | refl => exact ⟨cb, sl⟩
-            | step hd2 _ _ => rw [bk.2.1] at hd2; omega
-          · -- a restart row: no edge goes on `Within`, and op `0` is not back
-            cases w with
-            | refl => have := back.2.2; omega
-            | step hd2 _ _ => rw [hf0] at hd2; simp at hd2
-  exact key m s₁ tr s' (fi.entry site0 pre0 e) w back (by omega)
-
-
-/-! ## The frame invariant of a compiled callee (statement, P1 12-15 22:00) -/
+/-! ## What the callee has kept of its caller -/
 
 /-- The roots row of level `i` of `s`'s activations (`0`: the current one at the op after its
 call; `j + 1`: the caller frame `s.frames[j]` at its return op). -/
@@ -393,23 +198,6 @@ theorem wordsKeep_trans {h₁ h₂ h₃ : HeapView} {a b c : List (BitVec 64)}
   obtain ⟨w', hb, hr'⟩ := k₁.2 i w v ha hr
   exact k₂.2 i w' v hb hr'
 
-/-- **An inner call keeps what the callee has kept so far**, the location-free part: `ctx` and
-the process parts (the caller's levels and its stack and CSRs need the frame geometry,
-`soFar_callBack`). -/
-theorem soFar_callBack_ctx {row : AbiRow} {s t t' : State W} (hc : row.collects = true)
-    (sf : SoFar arch abi prog s t) (cb : CallBack arch abi prog row t t') :
-    t'.m.regs arch.ctxReg = s.m.regs arch.ctxReg ∧ t'.proc.ctxAddr = s.proc.ctxAddr ∧
-    (WordsKeep (heapView arch prog s) (heapView arch prog t') s.proc.mailbox t'.proc.mailbox ∧
-    WordsKeep (heapView arch prog s) (heapView arch prog t') (s.proc.dict.map Prod.fst) (t'.proc.dict.map Prod.fst) ∧
-    WordsKeep (heapView arch prog s) (heapView arch prog t') (s.proc.dict.map Prod.snd) (t'.proc.dict.map Prod.snd) ∧
-    WordsKeep (heapView arch prog s) (heapView arch prog t') s.proc.peers t'.proc.peers) := by
-  have hh := cb.heap
-  simp only [hc, ite_true] at hh
-  obtain ⟨⟨-, mb, d1, d2, pe, -⟩, -⟩ := hh
-  exact ⟨cb.ctx.trans sf.ctx, cb.ctxAddr.trans sf.ctxAddr, ⟨wordsKeep_trans sf.procs.1 mb,
-    wordsKeep_trans sf.procs.2.1 d1, wordsKeep_trans sf.procs.2.2.1 d2, wordsKeep_trans sf.procs.2.2.2 pe⟩⟩
-
-
 /-- **The activation's frame is up, or it saves no CSR.** A frameless function never emits
 `FrameEnter` (`segprod` refuses `FrameEnter 0`), so at its first call `entered` is still `false`
 (`MachEv.CallSiteOk`: `entered ∨ frameSize = 0`); its save area is empty (the certificate: no saved
@@ -459,37 +247,6 @@ theorem lvlLoc_mem_machRoots {s t : State W} {sp : BitVec 64} {k liveX : Nat}
   rw [hloc]
   simp only [machRoots, List.mem_append, List.mem_flatMap, List.mem_map]
   exact .inl (.inl (.inr ⟨(fr, i), List.mem_zipIdx_iff_getElem?.mpr hfi, x, hrow, rfl⟩))
-
-/-- **An inner call keeps what the callee has kept so far** (the caller's stack and non-root CSRs
-across the inner call are premises here, from the frame geometry: `stack_callBack`, `csr_callBack`). -/
-theorem soFar_callBack {row : AbiRow} {s t t' : State W} {sp : BitVec 64} (hc : row.collects = true)
-    (hfr : t.frames = ⟨s.func, s.m.pc + 1, sp⟩ :: s.frames) (ten : FrameUp arch prog t)
-    (sf : SoFar arch abi prog s t) (cb : CallBack arch abi prog row t t') (sl : StackLim abi t t')
-    (stack : ∀ a, InStack arch s a → a % 8 = 0 →
-      t'.m.mem.read64 (BitVec.ofNat 64 a) = s.m.mem.read64 (BitVec.ofNat 64 a) ∨
-      Loc.slot (BitVec.ofNat 64 a) ∈ machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true))
-    (csr : ∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true) →
-      homeCsr arch prog t' r = s.m.regs r) :
-    SoFar arch abi prog s t' := by
-  obtain ⟨c1, c2, c5⟩ := soFar_callBack_ctx hc sf cb
-  have hh := cb.heap
-  simp only [hc, ite_true] at hh
-  have rel := hh.1.1
-  have same := lvlLoc_congr (arch := arch) (prog := prog) cb.frames cb.func cb.sp
-    (ten.imp_left fun h => (cb.entered h).trans h.symm)
-  refine ⟨c1, c2, stack, fun i x v hi hx hv => ?_, c5, csr, stackLim_trans sf.slim sl,
-    sf.move.trans sf.roots ?_⟩
-  swap
-  · obtain ⟨g, g3, gw⟩ := cb.move hc
-    refine ⟨g, g3, fun i x hi hx hv => ?_⟩
-    show t'.read (lvlLoc arch prog t' 1 i x) = _
-    rw [same]
-    exact gw _ (lvlLoc_mem_machRoots hfr hi hx) hv
-  have h1 := sf.roots i x v hi hx hv
-  have h2 := rel _ (lvlLoc_mem_machRoots (abi := abi) (k := t.m.pc + 1) (liveX := row.liveX t.m)
-    (written := row.ctxWrites) hfr hi hx) v h1
-  rw [same]
-  exact h2
 
 /-- **The frames younger than caller frame `j + 1`, seen from the callee**: those younger than frame `j` seen from the
 caller, then the callee's own when it is up. -/
@@ -714,18 +471,6 @@ theorem homeCsr_eq {u : State W} (en : FrameUp arch prog u) (r : Nat) :
   · have n := saveSlot_nil (arch := arch) (prog := prog) en
     cases h : u.entered <;> simp [frameLoc, youngerFrames, h, n, State.read]
 
-/-- **`entered` does not matter to a callee that saves no CSR.** -/
-theorem soFar_entered {s t : State W} (b : Bool) (h : prog.saved arch t.func = [])
-    (sf : SoFar arch abi prog s t) : SoFar arch abi prog s { t with entered := b } := by
-  refine ⟨sf.ctx, sf.ctxAddr, sf.stack, fun i x v hi hx hv => ?_, sf.procs, fun r hr hn => ?_, sf.slim,
-    sf.move.congr fun i x _ _ => ?_⟩
-  · rw [lvlLoc_congr (u := t) (u' := { t with entered := b }) rfl rfl rfl (.inr h)]
-    exact sf.roots i x v hi hx hv
-  · rw [← sf.csr r hr hn, homeCsr_eq (u := { t with entered := b }) (.inr h), homeCsr_eq (.inr h)]
-  · show State.read { t with entered := b } (lvlLoc arch prog { t with entered := b } 1 i x) = _
-    rw [lvlLoc_congr (u := t) (u' := { t with entered := b }) rfl rfl rfl (.inr h)]
-    cases lvlLoc arch prog t 1 i x <;> rfl
-
 /-- **The caller's non-root CSRs across an inner call** (proved from the frame geometry): the callee
 keeps a CSR root only once it saved it, its save slots lie in its live stack, and the save slot of
 a CSR that is no root of the caller is no root at the inner call. -/
@@ -835,31 +580,6 @@ theorem ret_facts {t : State W} {tr : Trace} {t' : State W} {fr : MachFrame} {re
     have l2 := congrArg List.length hfr
     simp only [List.length_cons] at l1 l2
     omega
-
-/-- The callee's state as `machRoots` should see its frame: as it is while the frame is up, else
-with the frame down (`entered := false`: past `FrameExit`, whose SP is back at the entry SP, or a
-frameless callee), so that every root and CSR of the caller is read in its register, not in a
-save slot (D's P1 on #1734). -/
-def frameView (up : Bool) (t : State W) : State W := if up then t else { t with entered := false }
-
-/-- With the frame up, or no saved CSR, the callee is seen as it is. -/
-theorem soFar_frameView {s t : State W} {up : Bool} (h : up = true ∨ prog.saved arch t.func = []) :
-    SoFar arch abi prog s (frameView up t) ↔ SoFar arch abi prog s t := by
-  cases up with
-  | true => exact Iff.rfl
-  | false =>
-    have h0 : prog.saved arch t.func = [] := h.resolve_left Bool.false_ne_true
-    exact ⟨fun sf => soFar_entered (t := { t with entered := false }) t.entered h0 sf,
-      soFar_entered false h0⟩
-
-/-- **The callee's invariant** at caller `s`: `t` runs in the frame the call pushed (returning to
-the op after the call, SP at the call's SP less the return address), has kept its caller so far as
-seen through its frame phase `Up s t` (the frame up: between `FrameEnter` and `FrameExit`; from the
-walk), and is a state of its function's checked walk `WalkAt` (LV `CutInv.Inv`; open). -/
-def CalleeInv (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
-    (Up : State W → State W → Bool) (WalkAt : State W → State W → Prop) (s t : State W) : Prop :=
-  t.frames = ⟨s.func, s.m.pc + 1, s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush⟩ :: s.frames ∧
-  SoFar arch abi prog s (frameView (Up s t) t) ∧ WalkAt s t
 
 /-- **The frame geometry at the return edge** (proved on both architectures: `CalleeFrame.exit_geo`; from the
 architecture's register roles and `FrameCert.regs`): the registers the caller's roots, its CSRs, `ctx` and the
@@ -1023,94 +743,5 @@ structure CallGeo (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (
   saveNotRoot : ∀ r b, saveSlot arch prog t.func (t.m.regs arch.spReg) r = some b →
     Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true) →
     Loc.slot b ∉ machRoots arch abi prog t (t.m.pc + 1) (row.liveX t.m) row.ctxWrites
-
-/-- **The per-function obligations** (open; owners in #1734's description), for calls whose caller
-meets `Pre` (the caller's walk at the call site: its frame entered, its arguments represented, the
-machine separated; `preEn` takes the first):
-* `entry` (LV StartOb at the entry cut + `CallPost`): the call edge starts the callee's walk and
-  has kept everything (the edge writes only the return address below SP);
-* `pre` (LV `CutWalk`): the callee's walk at its own call sites meets `Pre`;
-* `own` (LV `CutWalk` step, V2 / P3 `cohAtP_applyGc_pin` with `GcMachPin`, C2): a callee edge that is no call and
-  does not move the frames keeps the walk and what is kept so far;
-* `call` (P1 rule 6 at the callee's own call sites; `CallGeo` above): an inner call's `CallBack`
-  and stack bound keep them;
-* `exit` (C1 `ExitGeo`, rule 11 `exit_ok`): the return edge out of a walk state (back at the op
-  after the call) has the frame down and the exit geometry.
-A restart row in the callee needs no obligation: it empties the frames, so the callee's run ends
-there without returning (`funFrame_of_frameInv`). -/
-structure CalleeObligations (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
-    (tbl : MachEv.AbiTable W) (runtime : Runtime W) (row : AbiRow) (Pre : State W → Prop)
-    (Up : State W → State W → Bool) (WalkAt : State W → State W → Prop) : Prop where
-  entry : ∀ {s s₁}, CallSite prog tbl s → Pre s → MachEvStep arch abi prog tbl runtime s [] s₁ →
-    CalleeInv arch abi prog Up WalkAt s s₁
-  pre : ∀ {s t}, CalleeInv arch abi prog Up WalkAt s t → Pre s → CallSite prog tbl t → Pre t
-  own : ∀ {s t tr t'}, CalleeInv arch abi prog Up WalkAt s t → Pre s → ¬ CallSite prog tbl t →
-    MachEvStep arch abi prog tbl runtime t tr t' → t'.frames = t.frames →
-    CalleeInv arch abi prog Up WalkAt s t'
-  call : ∀ {s t t₁ tr t'}, CalleeInv arch abi prog Up WalkAt s t → Pre s → CallSite prog tbl t →
-    MachEvStep arch abi prog tbl runtime t [] t₁ → Run arch abi prog tbl runtime t₁ tr t' →
-    BackAt t t' → CallBack arch abi prog row t t' → StackLim abi t t' →
-    -- the walk (P1 rule 6) and the frame geometry at the call site
-    WalkAt s t' ∧ CallGeo arch abi prog row s t ∧ (Up s t = true ∨ prog.saved arch t.func = []) ∧
-      Up s t' = Up s t
-  exit : ∀ {s t tr t'}, CalleeInv arch abi prog Up WalkAt s t → Pre s →
-    MachEvStep arch abi prog tbl runtime t tr t' → t'.frames = s.frames → t'.m.pc = s.m.pc + 1 →
-    Up s t = false ∧ ExitGeo arch prog s t
-
-/-- **The obligations give the frame invariant** (proved), with the caller's `Pre` carried along. -/
-theorem frameInv_of_obligations {row : AbiRow} {Pre : State W → Prop}
-    {Up : State W → State W → Bool} {WalkAt : State W → State W → Prop}
-    (hc : row.collects = true) (aw : row.ctxWrites = fun _ => true)
-    (noW : ∀ m, row.writtenSlots m = []) (lx0 : ∀ m, row.liveX m = 0)
-    (rs : arch.spReg ≠ arch.retReg) (preEn : ∀ s, Pre s → FrameUp arch prog s)
-    (ob : CalleeObligations arch abi prog tbl runtime row Pre Up WalkAt) :
-    FrameInv arch abi prog tbl runtime row Pre
-      (fun s t => Pre s ∧ CalleeInv arch abi prog Up WalkAt s t) where
-  depth := fun inv => by rw [inv.2.1]; rfl
-  entry := fun site pre e => ⟨pre, ob.entry site pre e⟩
-  pre := fun inv site => ob.pre inv.2 inv.1 site
-  call := fun {s t t₁ tr t'} inv site e run bk cb sl => by
-    obtain ⟨pre, inv⟩ := inv
-    obtain ⟨wk, g, up, up'⟩ := ob.call inv pre site e run bk cb sl
-    have sft : SoFar arch abi prog s t := by exact (soFar_frameView up).mp inv.2.1
-    have hsp : s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush + BitVec.ofNat 64 arch.raPush =
-        s.m.regs arch.spReg := BitVec.sub_add_cancel _ _
-    refine ⟨pre, bk.2.1.trans inv.1, ?_, wk⟩
-    rw [up']
-    refine (soFar_frameView (up.imp_right fun h => by rw [bk.1]; exact h)).mpr (soFar_callBack hc inv.1 g.ten sft cb sl
-      (stack_callBack (fun f _ h => by simp [aw] at h) noW inv.1 (preEn s pre) hsp g.inT g.own g.save
-        sft.stack cb)
-      fun r hr hn => (csr_callBack hc noW inv.1 (preEn s pre) hsp g.ten g.ownCsr g.saveIn g.saveNotRoot cb r hr
-        hn).trans (sft.csr r hr hn))
-  own := fun {s t tr t'} inv site e => by
-    obtain ⟨pre, inv⟩ := inv
-    rcases frames_step e with h | ⟨fr, h⟩ | ⟨fr, h, hf, hpc⟩ | h
-    · exact .inl ⟨pre, ob.own inv pre site e h⟩
-    · exact (site (callSite_of_push e h)).elim
-    · rw [inv.1] at h
-      simp only [List.cons.injEq] at h
-      obtain ⟨rfl, hrest⟩ := h
-      obtain ⟨down, g⟩ := ob.exit inv pre e hrest.symm hpc
-      have sfd := inv.2.1
-      rw [down] at sfd
-      obtain ⟨cb, sl⟩ := exit_callBack hc aw lx0 inv.1 (preEn s pre)
-        (u := { t with entered := false }) rfl rfl rfl rfl rfl (by simpa [frameView] using sfd) e
-        hrest.symm (by have : t'.m.pc = s.m.pc + 1 := hpc; omega) rs g
-      exact .inr (.inl ⟨⟨hf, hrest.symm, hpc⟩, cb, sl⟩)
-    · exact .inr (.inr ⟨h.1, h.2.1⟩)
-
-/-- **The callee contract for every call whose caller meets `Pre`** (proved from the per-function
-step). -/
-theorem calleeOk_of_funFrame {row : AbiRow} {Pre : State W → Prop}
-    (ff : FunFrame arch abi prog tbl runtime row Pre)
-    {s : State W} (site : CallSite prog tbl s) (pre : Pre s) :
-    CalleeOk arch abi prog tbl runtime row s := by
-  have all : ∀ n s, CallSite prog tbl s → Pre s → CalleeOkN arch abi prog tbl runtime row n s := by
-    intro n
-    induction n with
-    | zero => exact fun s site _ => calleeOkN_zero site
-    | succ n ih => exact ff n ih
-  intro n tr s₁ s' e run back
-  exact all n s site pre n tr s₁ s' le_rfl e run back
 
 end BeamcProofs.RouteB.Checker.Callee
