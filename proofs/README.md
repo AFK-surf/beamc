@@ -285,7 +285,7 @@ Reservations, each with its row:
    without `trap_exit` exits with `system_limit` too, a supervisor sees its child exit abnormally,
    and the ETS tables, registered names and ports the process owns go with it; each other process's
    own theorem still holds, what is lost is the correspondence at the level of the whole system. `GrowStack` is a
-   certified runtime callee (`certifiedRtName_five`).
+   certified runtime callee (`certifiedRtName_six`).
 
    *Killed by an exit signal (ENV-END v4, R-RT-FETCH).* An exit signal reaches a process only through
    the runtime's fetch (`Runtime.fetch`), and only when OTP would kill on it (no `trap_exit` and a

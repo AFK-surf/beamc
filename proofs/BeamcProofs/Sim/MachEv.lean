@@ -1906,7 +1906,7 @@ R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-BifCmp. Every other callee has no ent
 | `CallRt RecvWait` | rtRecv | yes | yes | yes (RT-RECVWAIT, blocking thunk, polls; `exit_helper`) | -/
 def entryOf : Callee → Option RtEntry
   | .rt .Yield => some ⟨.rt .Yield, .rtYield, 0, true, [], true, true, true⟩
-  | .rt .GcAlloc => some ⟨.rt .GcAlloc, .rtGcAlloc, 0, true, [], false, true, false⟩
+  | .rt .GcAlloc => some ⟨.rt .GcAlloc, .rtGcAlloc, 0, true, [], false, true, true⟩
   | .rt .Raise => some ⟨.rt .Raise, .rtRaise, 0, false, excFields, false, false, true⟩
   | .thunk .bifDirect =>
     some ⟨.thunk .bifDirect, .oracleValue, fpWorld, true, excFields, false, true, true⟩

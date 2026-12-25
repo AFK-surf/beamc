@@ -198,7 +198,7 @@ theorem calls {g k : Nat} {f n : U32} (h : prog.opAt g k = some (.CallFunc f n))
   exact m.1
 
 theorem rtCalls {g k : Nat} {s : beamc_core.mach.RtSym} {sp : U32} (h : prog.opAt g k = some (.CallRt s sp)) :
-    s = .Yield ∨ s = .Raise ∨ s = .GrowStack := by
+    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack := by
   have m := op_mem h
   simp [gOps, fOps] at m
   rcases m with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> simp
