@@ -21,7 +21,7 @@ on the run: two accepted runs with the same choices are at the same step of the 
 at a macro step (`macro_of_event`): the first step of a call the walk splits (`LeadCall`) is a `Float`.
 
 Named premises: the static facts per function (`MoveStat`, `StubStat`, `BifStat`, `SegStat`), `RunHere` along the run
-(`StoreRun.hereAll`), `StubStays` (T6, G7), `low` (E2-ROOM: `Separated.limitRoom`) and `HopRun` (`HopLimit.hopRun_of`).
+(`StoreRun.hereAll`), `StubStays` (T6, G7) and `HopRun` (`HopLimit.hopRun_of`).
 -/
 
 namespace BeamcProofs.RouteB.Checker.StayRunsOf
@@ -289,8 +289,7 @@ include S r x86 hg hop G H frame cs here stays hr hpc hs hT hb hi hte fa2 sT in
 /-- **A `Gc` step**: `StayTgt.gc` and `.pc`, and `EntryCsr`, the entry words after it those at the homes. -/
 theorem gc_run {sp rm : U32} {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.kind = .Gc sp ro ke rm) (R0 : Reads)
     (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k') (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1)
-    (out : ¬ InStub P R.T.st k'.1) (fk' : (R.T.st k'.1).func = g)
-    (low : (RunRoom.hlim (R.T.st k.1)).toNat + 2 ^ 31 ≤ 2 ^ 64) :
+    (out : ¬ InStub P R.T.st k'.1) (fk' : (R.T.st k'.1).func = g) :
     GcTgt (ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
         (P.pw g k0 pi ar0 w0) y psT)
       (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin (P.W g) ci (P.cm g k0 pi ar0 w0) (P.ma g k0 pi ar0 w0)
@@ -437,10 +436,10 @@ variable (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.
     (R.T.st k.1)) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hk : P.kind g p i = .plain)
   (hl : i + 1 < p.shape.len) (arm : OnArm (P.X g) eC pin c π i p (R.T.st k.1))
   (here : ∀ m, m ≤ k'.1 → (R.T.st m).outcome = .running → RunHere P dep (R.T.st m)) (stays : StubStays R k.1)
-  (low : (RunRoom.hlim (R.T.st k.1)).toNat + 2 ^ 31 ≤ 2 ^ 64) {ks : List (Kont World)} {σa : State World}
+  {ks : List (Kont World)} {σa : State World}
   (stack : StackR P abiReal R row ks σa (R.T.st k.1))
 
-include S r x86 hg G H B frame cs R0 epo init hop trav ep hI hp hx hk hl arm here stays low stack
+include S r x86 hg G H B frame cs R0 epo init hop trav ep hI hp hx hk hl arm here stays stack
 
 set_option maxHeartbeats 1000000 in
 /-- **One accepted run's event**: its target half and `EntryCsr`, for the entry words `eC'` the step's kind says. -/
@@ -543,7 +542,7 @@ theorem event_run {eC' : Nat → BitVec 64}
     rcases hk0 with ⟨sp, ro, ke, rm, h⟩ | ⟨imm, args, ro, h⟩
     · rw [h1 ⟨pi, ci, ar0, w0, tr, hr, hs, y, psT, lits, a, sp, ro, ke, rm, hT, hy, ha, h⟩]
       obtain ⟨gc, pc, ent⟩ := gc_run S r x86 hg hop G H frame cs here' stays hr hpc hs hT hb hi hte fa2 sT h R0 epo
-        ha' he run next.1 next.2.1 low
+        ha' he run next.1 next.2.1
       exact ⟨gc, pc, ent stack.2.1⟩
     · rw [h2 (not_collects T hr hs hT hy ha fun _ _ _ _ e => by cases h.symm.trans e)]
       obtain ⟨gc, pc, ent⟩ := bif_run S r x86 hg hop G B frame cs here' hr hpc hs hT hb hi hte fa2 sT h R0 epo init
@@ -594,7 +593,7 @@ theorem runs_of (SS : SegStat P g) (hopRun : HopRun R g k k') :
     · exact ⟨_, fun _ => rfl, fun n => absurd h n⟩
     · exact ⟨_, fun n => absurd n h, fun _ => rfl⟩
   have event := fun {pi ci ar0 w0 tr} => event_run S r x86 hg G H B frame cs R0 epo init hop trav ep hI hp hx hk hl arm
-    here stays low stack h1 h2 (pi := pi) (ci := ci) (ar0 := ar0) (w0 := w0) (tr := tr)
+    here stays stack h1 h2 (pi := pi) (ci := ci) (ar0 := ar0) (w0 := w0) (tr := tr)
   -- a silent step keeps the entry words
   have silent : ∀ {pi ci ar0 w0 tr}, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < (P.X g).cert.cut.paths.val.length) (hs : ci.val < (P.X g).segs.val.length) {y psT lits y'},

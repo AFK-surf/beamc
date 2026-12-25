@@ -169,7 +169,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
       fun hk hl he => PlainLand.next_run S1 rs hg trav hop ep hI hp hx hk hl he⟩
     exact StayRunsOf.runs_of S1 rs x86 hg (G1 g hg) (H1 g hg) (B1 g hg) (frame g hg) cs R0 (epochOpens_self R0 τ) init0
       hop trav ep hI hp hx hk hl arm (fun m hm r => here1 m (InLen.le hin' hm) r) stays
-      (here k.1 hin run).heap.sep.limitRoom stack (SS1 g hg) (hopRun_of b so.mem S0.shared hg hop (func hg hI ⟨p, hp, hx⟩))
+      stack (SS1 g hg) (hopRun_of b so.mem S0.shared hg hop (func hg hI ⟨p, hp, hx⟩))
   refine ⟨keep, slots, ?_, ?_⟩
   · intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hop p hp hx arm
     obtain ⟨hin, hin'⟩ := WTrace.hop_in hop
