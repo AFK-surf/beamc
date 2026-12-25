@@ -128,7 +128,6 @@ error fails it outright (exit 1), not as a clause:
 | `lo`, `spLo`, `spHi`, `limitLo` | against the process's reservation `[stackLo, stackTop)` = `[stack_lo + CTX_X_EXTRA_COUNT·8, stack_hi)`, read from the `Process` (`stack_exact`); without a layout, against the mapping that holds SP |
 | `noExit` | the `Process`'s `pending_exit` discriminant is `NO_PENDING_EXIT` (0) at the entry |
 | `limitHi` | `ctx.stack_limit ≤ rsp` |
-| `noWrap` | `heap_limit + 8·2^24 < 2^64` |
 | `sep` (young heap) | `[heap_top, heap_limit)` apart from the stack (reservation, or mapping without a layout) and from `ProcessCtx`; `heap_limit + 2^31 ≤ 2^64` |
 | `entered_args`, `args` (shape) | arity (from the symbol table; a name with several arities is unresolved and listed) ≤ `maxEntryArgs` = 255; `x0..x(n-1)` are words whose primary tag is not 00 |
 | `youngHp`, `sep` (young block) | the young block's start (`Process.heap.young`, layout) ≤ r13; `[young start, heap_limit)` apart from the stack reservation and `ProcessCtx` |

@@ -92,7 +92,6 @@ theorem BootEnteredCore.withGhost {arch : Arch} {abi : Abi} {literals : ConstAre
   youngHp := core.youngHp
   hpAlign := core.hpAlign
   fresh := core.fresh
-  noWrap := core.noWrap
   offMem := core.offMem
   literalsMem := core.literalsMem
   offSep := core.offSep
