@@ -32,6 +32,8 @@
 #   - its declarations still depend only on the three axioms above (step 3; no native_decide).
 # Entries:
 #   - the `InFragment` witness on the decoded `f0.beam` (E1, scoreboard PREMISE_EVIDENCE "fragment").
+#   - `RouteB/Checker/HopMachWitness.lean` (HOP-OF-MACH, lead 2026-12-25): `cut_abi`, `check_mach` and its two paths,
+#     `check_segment` and `produce`, evaluated on the machine code of `max(a, b)` on x86-64.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
