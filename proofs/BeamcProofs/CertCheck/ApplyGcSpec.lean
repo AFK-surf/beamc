@@ -61,7 +61,7 @@ theorem closed_epoch_spec {st : MState} {c : certcheck_mach.Past}
     split at hhp
     · obtain ⟨⟨a, b⟩, hb, hhp⟩ := (bind_eq_ok _ _ _).mp hhp
       obtain ⟨hl, he⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb
-      try dsimp only at hhp
+      change (if a = st.heap_reg then ok b else ok ssa_sym.sym.NONE) = ok hp at hhp
       split at hhp
       · rename_i ha
         have e := Result.ok_injective hhp

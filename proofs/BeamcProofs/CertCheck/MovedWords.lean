@@ -331,6 +331,7 @@ theorem moved_name_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : 
   have term := moves_term G hb fr0 hx
   obtain ⟨⟨k0, ar1, w1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
+  try change (if _ then _ else _) = _ at h
   split at h
   · cases Result.ok_injective h
     exact view_name_sound G hi le hl ql h1 ne fr term hx
@@ -457,6 +458,7 @@ theorem moved_words_sound (G : Epochs f V a ps ep Ev rv hv Mv) {ar a1 : Arena} {
   · cases Result.ok_injective h; exact ⟨seedOK_nil, seedOK_nil⟩
   obtain ⟨⟨b, nodes⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
+  try change (if _ then _ else _) = _ at h
   split at h
   swap
   · cases Result.ok_injective h; exact ⟨seedOK_nil, seedOK_nil⟩
@@ -511,6 +513,7 @@ theorem view_is_sound (G : Epochs f V a ps ep Ev rv hv Mv) {seed : Slice (U32 ×
   obtain ⟨alive, ha, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨w, ar1, w1⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
+  try change (if _ then _ else _) = _ at h
   split at h
   · rename_i e
     cases Result.ok_injective h
@@ -539,6 +542,7 @@ theorem moved_is_sound (G : Epochs f V a ps ep Ev rv hv Mv) : MovedIsSound V (rv
   obtain ⟨⟨m, ar1, w1⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨b1, ar2, w2⟩, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at hv1 h
+  try change (if _ then _ else _) = _ at h
   have fr2 : Fr ar2 a := by
     split at h
     · cases Result.ok_injective h; exact fr
