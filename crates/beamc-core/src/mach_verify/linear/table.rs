@@ -48,8 +48,11 @@ pub struct Admitted {
     pub footprint: u8,
     /// The builtin may collect (it allocates, or may).
     pub collects: bool,
-    /// The builtin may switch the process out (trap / wait). An admitted row must say false
-    /// (v2.1 §4.2; e.g. `erlang:length/1` traps, SF's probe, and is not admitted).
+    /// The builtin may give up the processor part-way and go on later (a trap: `EXC_TRAP`, reason
+    /// `Y_YIELD`). An admitted row that says true depends on its arguments alone (`footprint` 0):
+    /// what other processes do meanwhile changes neither its answer nor its world, so the call is one
+    /// step and the signals the scheduler takes meanwhile are the row's own (`Runtime.Fetches`). An
+    /// exit among them ends the process in the call. No admitted builtin waits (`EXC_WAIT`).
     pub suspends: bool,
     /// The builtin may leave a pending exit.
     pub may_exit: bool,
@@ -61,7 +64,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 35;
+pub const ADMITTED_COUNT: usize = 41;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -176,6 +179,25 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "=/=", arity: 2, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The builtins that yield part-way through a long list or a large integer: arguments alone, no
+    // world. A copy of the left list in front of the right operand (`b_append`).
+    Admitted { module: "erlang", function: "++", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // Whether an element is exactly equal (`b_member`).
+    Admitted { module: "lists", function: "member", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The list turned round in front of a tail (`b_reverse2`).
+    Admitted { module: "lists", function: "reverse", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The first tuple with an equal element at the position (`b_keyfind`).
+    Admitted { module: "lists", function: "keyfind", arity: 3, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The number of elements (`b_length`).
+    Admitted { module: "erlang", function: "length", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The decimal digits; of a large integer in steps (`b_integer_to_list`, `bignum::to_list`).
+    Admitted { module: "erlang", function: "integer_to_list", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
 ];
 
 /// Does row `e` name `module:function/arity`?

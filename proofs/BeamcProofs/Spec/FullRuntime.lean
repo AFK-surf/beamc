@@ -558,8 +558,9 @@ BIF request of an admitted MFA answers the same whether or not the inbound queue
 (any `pid`: `bifStep` has no caller pid) was drained before it. The machine fetches at rows the
 source does not (Yield), so the two sides call the BIF on worlds a drain apart; the trace then
 agrees too (`bifStep_trace_of_outcome`). Nothing is said of the worlds after the call: its only
-consumer, `tail_mfa_top` (`Sim/F0/TailMfa.lean`), needs only the answer (the F0 BIF rows fetch
-nowhere in beamrt, `ABI_ROWSAT.md` S1, so the order of fetch and effect is moot). Not sufficient
+consumer, `tail_mfa_top` (`Sim/F0/TailMfa.lean`), needs only the answer (no admitted builtin
+fetches; the scheduler does while one that yields part-way is out, and such a one has no effect on the world,
+`footprint = 0`: either way the order of fetch and effect is moot, `ABI_ROWSAT.md` S1). Not sufficient
 for a BIF call that returns into compiled code: re-establishing `MachRel.ahead` across it needs
 the after-worlds to commute with the pending drains as well (see `ahead`'s limits). False for BIFs that read
 their own queue (`process_info(self(), messages)`, `process_request.rs:371`), which are outside
@@ -610,7 +611,9 @@ structure Runtime.ArrivalsOk (runtime : Runtime World) (admitted : Nat → Nat �
   /-- **An admitted BIF moves no fetched exit** (`SCOPE-LANDING-PENDING`, `TCB-ORACLE`), whether it
   returns or raises: no row of `ADMITTED` (`mach_verify/linear/table.rs`) writes `pending_exit`, sets
   a heap limit, or fetches signals and then returns. False for `process_flag/2` and the other
-  setters of `max_heap_size`, and for BIFs that suspend: they are outside the admission set. -/
+  setters of `max_heap_size`, and for a BIF that itself fetches signals before it returns: they are
+  outside the admission set. A row with `suspends = true` fetches nothing itself; what the scheduler
+  fetches while it is out is the row's own `Runtime.Fetches`. -/
   bifKeepsExit : ∀ w callerMod modAtom funAtom args, admitted modAtom funAtom args.length →
     runtime.fetchedExit (runtime.bifStep w callerMod modAtom funAtom args).2.1 =
       runtime.fetchedExit w
