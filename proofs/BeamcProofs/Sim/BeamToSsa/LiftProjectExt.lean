@@ -31,8 +31,77 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Opt.FullPassSound.Gvn (instructionCount fold_blockPc)
 open private primitiveBlock moduleCode extendedProgram function_width from
   BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+open private directCall from BeamcProofs.Opt.Extracted.CoreToFullSsa
 
 /-! ## Rows -/
+
+/-- **What the step of a row asks of the linked program** beyond the row itself (`next` is the row
+after it): a protected call returns to its caller, and a wait is followed by the jump it resumes
+along. Only a lifted `caughtCall` row is a protected call. -/
+def RowRuns (block : LiftSsaExt.Block) (next : Option LiftSsaExt.Block) : Prop :=
+  match block with
+  | .reference (.ext (.caughtCall _ _)) => False
+  | .caughtCall call _ => call.protectable = true
+  | .recvWait _ _ | .recvWaitForever => ∃ resume, LiftVertical.resumeOf next = some resume
+  | _ => True
+
+theorem runs_primitiveBlock (f : ssa.SsaFunction) (base : Nat) (op : LiftSsaExt.Primitive)
+    (args : List FullSsa.Operand) (writes : List Nat) (raw : Option ssa.BlockId)
+    (lowered : Option Nat) (next : Option LiftSsaExt.Block) :
+    RowRuns (primitiveBlock f base op args writes raw lowered) next := by
+  unfold primitiveBlock
+  cases raw.bind (CoreToFullSsa.exceptionTarget f base) with
+  | some handler => trivial
+  | none => cases op <;> trivial
+
+/-- The call under an exception edge returns to its caller. -/
+theorem protectable_of_callEdge {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {i ordinary : ssa.SsaInstr} {edge : ssa.BlockId} {link : CoreToFullSsa.Link} {call : FullSsa.Term}
+    (split_ : CoreToFullSsa.callEdge i = some (ordinary, edge))
+    (row : CoreToFullSsa.instr f base entry ordinary link = some (.control call)) :
+    call.protectable = true := by
+  cases i <;> simp only [CoreToFullSsa.callEdge, reduceCtorEq] at split_
+  case CallDirect dst id args exc =>
+    cases exc <;> simp only [reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at split_
+    obtain ⟨rfl, rfl⟩ := split_
+    simp only [CoreToFullSsa.instr, Option.map_eq_some_iff] at row
+    obtain ⟨term, direct, same⟩ := row
+    cases same
+    unfold directCall at direct
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at direct
+    obtain ⟨⟨callee, pc⟩, _, direct⟩ := direct
+    dsimp only at direct
+    repeat' split at direct
+    all_goals first
+      | (cases direct; done)
+      | (cases direct; rfl)
+      | (simp only [Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at direct
+         obtain ⟨_, _, rfl⟩ := direct
+         rfl)
+  case CallBif dst m n args exc =>
+    cases exc <;> simp only [reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at split_
+    obtain ⟨rfl, rfl⟩ := split_
+    cases row
+    rfl
+  case CallApply dst m n args exc =>
+    cases exc <;> simp only [reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at split_
+    obtain ⟨rfl, rfl⟩ := split_
+    cases row
+    rfl
+  case CallFun dst fn args exc =>
+    cases exc <;> simp only [reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at split_
+    obtain ⟨rfl, rfl⟩ := split_
+    cases row
+    rfl
+  case Prim dst op args exc =>
+    cases op <;> try (simp only [reduceCtorEq] at split_; done)
+    cases exc <;> simp only [reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at split_
+    obtain ⟨rfl, rfl⟩ := split_
+    simp only [CoreToFullSsa.instr] at row
+    split at row
+    · cases row
+      rfl
+    · cases row
 
 /-- A lift primitive row projects to `programExt`'s primitive row. -/
 theorem rowOf_primitiveBlock (f : ssa.SsaFunction) (base : Nat) (op : LiftSsaExt.Primitive)
@@ -199,6 +268,120 @@ theorem rowOf_instr {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base :
                     rw [rowOf_primitiveBlock, CoreToFullSsa.toExt_boxResult,
                       CoreToFullSsa.toExt_ofExt]))
 
+/-- **An instruction row runs**, given the resume edge of a wait in the next row. -/
+theorem runs_instr {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {i : ssa.SsaInstr} {link : CoreToFullSsa.Link}
+    {resume : Option FullSsa.Edge} {lifted : LiftSsaExt.Block} {full : FullSsa.Block}
+    {next : Option LiftSsaExt.Block}
+    (liftRun : LiftSsaExt.instr names f base entry i link = some lifted)
+    (fullRun : CoreToFullSsa.instrExt names f base entry i link resume = some full)
+    (resumes : ∀ r, resume = some r → LiftVertical.resumeOf next = some r) :
+    RowRuns lifted next := by
+  unfold LiftSsaExt.instr at liftRun
+  unfold CoreToFullSsa.instrExt at fullRun
+  cases call : CoreToFullSsa.callEdge i with
+  | some pair =>
+    obtain ⟨ordinary, edge⟩ := pair
+    rw [call] at liftRun
+    dsimp only at liftRun
+    cases target : CoreToFullSsa.exceptionTarget f base edge with
+    | some handler =>
+      rw [target] at liftRun
+      dsimp only at liftRun
+      cases row : CoreToFullSsa.instr f base entry ordinary link with
+      | none => simp [row] at liftRun
+      | some x =>
+        cases x <;> simp [row] at liftRun
+        subst_vars
+        exact protectable_of_callEdge call row
+    | none =>
+      rw [target] at liftRun
+      dsimp only at liftRun
+      obtain ⟨b, run, rfl⟩ := Option.map_eq_some_iff.mp liftRun
+      unfold CoreToFullSsa.bifFailure at run
+      repeat' split at run
+      all_goals first
+        | (cases run; done)
+        | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+            Option.some.injEq] at run
+           obtain ⟨_, _, rfl⟩ := run
+           trivial)
+  | none =>
+    rw [call] at liftRun fullRun
+    dsimp only at liftRun fullRun
+    cases row : CoreToFullSsa.instr f base entry i link with
+    | some x =>
+      rw [row] at liftRun
+      cases x with
+      | prim body =>
+        cases liftRun
+        exact runs_primitiveBlock _ _ _ _ _ _ _ _
+      | control c =>
+        cases liftRun
+        trivial
+      | ext b => exact absurd row CoreToFullSsa.instr_not_ext
+    | none =>
+      rw [row] at liftRun fullRun
+      dsimp only at liftRun fullRun
+      cases i
+      all_goals try (simp at liftRun; done)
+      case MakeCons dst head tail =>
+        cases liftRun
+        trivial
+      case RecvPeek msg flag =>
+        dsimp only at liftRun
+        split at liftRun
+        · cases liftRun
+          trivial
+        · cases liftRun
+      case RecvWait d t =>
+        cases d <;> cases t <;> try (simp at liftRun; done)
+        · cases liftRun
+          obtain ⟨r, hr, _⟩ := Option.map_eq_some_iff.mp fullRun
+          exact ⟨r, resumes r hr⟩
+        · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+            Option.some.injEq] at liftRun fullRun
+          obtain ⟨_, _, rfl⟩ := liftRun
+          obtain ⟨_, _, r, hr, _⟩ := fullRun
+          exact ⟨r, resumes r hr⟩
+      case Prim dsts op args fail =>
+        clear fullRun
+        dsimp only at liftRun
+        revert liftRun
+        generalize args.val = xs
+        intro liftRun
+        split at liftRun
+        all_goals first
+          | (simp at liftRun; done)
+          | (cases liftRun
+             trivial)
+          | (by_cases empty : dsts.val.isEmpty = true <;>
+               simp [empty] at liftRun <;> subst_vars <;> trivial)
+          | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+               Option.some.injEq] at liftRun
+             first
+               | (obtain ⟨_, _, rfl⟩ := liftRun
+                  trivial)
+               | (obtain ⟨_, _, _, _, _, _, rfl⟩ := liftRun
+                  exact runs_primitiveBlock _ _ _ _ _ _ _ _))
+
+/-- **A terminator row runs.** -/
+theorem runs_termBlock {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {control : ssa.SsaTerm} {link : CoreToFullSsa.Link} {next : Option LiftSsaExt.Block}
+    {lifted : LiftSsaExt.Block}
+    (liftRun : LiftSsaExt.termBlock f base entry control link = some lifted) :
+    RowRuns lifted next := by
+  unfold LiftSsaExt.termBlock at liftRun
+  cases control
+  case Switch value kind cases target args =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at liftRun
+    obtain ⟨_, _, _, _, rfl⟩ := liftRun
+    trivial
+  all_goals
+    obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp liftRun
+    trivial
+
 /-- **A terminator row projects to `termBlockExt`'s row** at its program point. -/
 theorem rowOf_termBlock {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {control : ssa.SsaTerm} {link : CoreToFullSsa.Link} {pc : Nat} {next : Option LiftSsaExt.Block}
@@ -226,11 +409,11 @@ theorem rowOf_termBlock {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Val
 /-! ## Functions and modules -/
 
 /-- `L` projects to `E` when its rows start at program point `start` (`LiftVertical.rowOf`
-at each row, given the row after it). -/
+at each row, given the row after it), and each of its rows runs (`RowRuns`). -/
 def Agrees (L : Array LiftSsaExt.Block) (E : Array FullSsa.Block) (start : Nat) : Prop :=
   L.size = E.size ∧ ∀ offset block, L[offset]? = some block → ∀ next,
     (offset + 1 < L.size → next = L[offset + 1]?) →
-    some (LiftVertical.rowOf block (start + offset) next) = E[offset]?
+    some (LiftVertical.rowOf block (start + offset) next) = E[offset]? ∧ RowRuns block next
 
 theorem Agrees.empty (start : Nat) : Agrees #[] #[] start :=
   ⟨rfl, fun offset block read => by simp at read⟩
@@ -314,24 +497,26 @@ theorem function_rows {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base
       have here := at_ index (by omega) (by omega) (Nat.le_refl _)
       rw [Nat.sub_self, Nat.add_zero, List.getElem?_append_left (by omega), lbAt, read] at here
       obtain rfl := Option.some.inj here
-      congr 1
-      refine rowOf_instr liftRow translated fun r resumed => ?_
-      unfold CoreToFullSsa.resumeAt at resumed
-      split at resumed
-      · rename_i last
-        have after := at_ (index + 1) (by omega) (by omega) (by omega)
-        rw [show index + 1 - index = 1 by omega, List.getElem?_append_right (by omega),
-          show index + 1 - body.length = 0 by omega, List.getElem?_cons_zero] at after
-        have more : offset + 1 < L.size := (Array.getElem?_eq_some_iff.mp after).1
-        rw [nexts more, after]
-        exact resumeOf_termBlock termRun resumed
-      · cases resumed
+      have resumes : ∀ r, CoreToFullSsa.resumeAt f base entry'.params.val b index = some r →
+          LiftVertical.resumeOf next = some r := by
+        intro r resumed
+        unfold CoreToFullSsa.resumeAt at resumed
+        split at resumed
+        · rename_i last
+          have after := at_ (index + 1) (by omega) (by omega) (by omega)
+          rw [show index + 1 - index = 1 by omega, List.getElem?_append_right (by omega),
+            show index + 1 - body.length = 0 by omega, List.getElem?_cons_zero] at after
+          have more : offset + 1 < L.size := (Array.getElem?_eq_some_iff.mp after).1
+          rw [nexts more, after]
+          exact resumeOf_termBlock termRun resumed
+        · cases resumed
+      exact ⟨congrArg some (rowOf_instr liftRow translated resumes),
+        runs_instr liftRow translated resumes⟩
     · have here := at_ index (by omega) (by omega) (Nat.le_refl _)
       rw [Nat.sub_self, Nat.add_zero, List.getElem?_append_right (by omega),
         show index - body.length = 0 by omega, List.getElem?_cons_zero, read] at here
       obtain rfl := Option.some.inj here
-      congr 1
-      exact rowOf_termBlock termRun translated
+      exact ⟨congrArg some (rowOf_termBlock termRun translated), runs_termBlock termRun⟩
 
 /-- The functions of a module, placed one after another from `start`, project row for row. -/
 theorem fold_agrees {names : CoreToFullSsa.ExtCtx} {link : CoreToFullSsa.Link} :
@@ -414,7 +599,7 @@ theorem project_of_agrees {L : Array LiftSsaExt.Block} {E : Array FullSsa.Block}
       · exact outside
     rw [Option.map_none, Array.getElem?_eq_none (agrees.1 ▸ outside)]
   | some block =>
-    have row := agrees.2 pc block read L[pc + 1]? fun _ => rfl
+    have row := (agrees.2 pc block read L[pc + 1]? fun _ => rfl).1
     rw [Nat.zero_add] at row
     rw [Option.map_some, ← row]
     rfl
@@ -480,5 +665,66 @@ theorem liftProject_ext {core : ssa.SsaProgram} {external : Exports}
     congr 1
     funext m
     exact lookup_agrees m hr hc
+
+/-! ## The rows of a linked program run -/
+
+/-- Every row of the program runs (`RowRuns`). -/
+def Runs (program : LiftSsaExt.Program) : Prop :=
+  ∀ m pc block, program.fetch ⟨m, pc⟩ = some block → RowRuns block (program.fetch ⟨m, pc + 1⟩)
+
+private theorem lookup_runs {core : ssa.SsaProgram}
+    {funIndex : Option CoreToFullSsa.FunIndexTable} (m : Nat) :
+    ∀ {mods : List Nat} {rows : List (Nat × Array LiftSsaExt.Block)}
+      {code : List (Nat × Array FullSsa.Block)},
+      List.Forall₂ (fun m r => moduleCode core m funIndex = some r) mods rows →
+      List.Forall₂ (fun m c =>
+        CoreToFullSsa.moduleCodeExt core (CoreToFullSsa.programLink core funIndex) m = some c)
+        mods code →
+      ∀ pc block, ((rows.lookup m).getD #[])[pc]? = some block →
+        RowRuns block ((rows.lookup m).getD #[])[pc + 1]?
+  | [], rows, code, hr, hc => by
+    cases hr
+    intro pc block read
+    simp at read
+  | m0 :: rest, rows, code, hr, hc => by
+    cases rows with
+    | nil => cases hr
+    | cons r0 rrest =>
+      cases code with
+      | nil => cases hc
+      | cons c0 crest =>
+        obtain ⟨hr0, hrest⟩ := List.forall₂_cons.mp hr
+        obtain ⟨hc0, hcrest⟩ := List.forall₂_cons.mp hc
+        obtain ⟨-, -, agrees⟩ := module_agrees hr0 hc0
+        obtain ⟨a, L⟩ := r0
+        dsimp only at agrees
+        simp only [List.lookup]
+        cases m == a with
+        | true => exact fun pc block read => (agrees.2 pc block read _ fun _ => rfl).2
+        | false => exact lookup_runs m hrest hcrest
+
+/-- **The rows of an extended linked program run**, for any program both translations accept. -/
+theorem runs_of_link {core : ssa.SsaProgram} {external : Exports}
+    {funIndex : Option CoreToFullSsa.FunIndexTable}
+    {tables : FullSsa.Program} {blocks : Nat → Array LiftSsaExt.Block} {input : FullSsa.Program}
+    (linked : LiftSsaExt.program core external funIndex = some (.extended tables blocks))
+    (full : CoreToFullSsa.programExt core external funIndex = some input) :
+    Runs (.extended tables blocks) := by
+  unfold LiftSsaExt.program at linked
+  cases standard : CoreToFullSsa.program core external funIndex with
+  | some std =>
+    rw [standard] at linked
+    cases linked
+  | none =>
+    rw [standard] at linked
+    unfold extendedProgram at linked
+    unfold CoreToFullSsa.programExt at full
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at linked full
+    obtain ⟨rows, rowsRun, same⟩ := linked
+    obtain ⟨code, codeRun, -⟩ := full
+    cases same
+    exact fun m => lookup_runs m (List.mapM_eq_some_iff_forall₂.mp rowsRun)
+      (List.mapM_eq_some_iff_forall₂.mp codeRun)
 
 end BeamcProofs.Sim.BeamToSsa.LiftProjectExt
