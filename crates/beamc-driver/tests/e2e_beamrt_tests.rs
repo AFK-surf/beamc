@@ -1037,6 +1037,16 @@ fn e2e_native_record_identity_and_reference_forms() {
     );
 }
 
+/// A native record literal carries its own `is_exported` flag, whatever its module declares.
+/// `erlc` does not write such literals, so `e2e_nrec_lit_terms.escript` does. Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_native_record_literals_keep_their_own_exported_flag() {
+    let beams = ["e2e_nrec_a.beam", "e2e_nrec_lit_terms.beam", "e2e_nrec_lit.beam"].map(e2e_fixture);
+    let exe = build_exe("e2e_nrec_lit", &beams, "e2e_nrec_lit", true);
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_nrec_lit.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
 #[test]
 fn e2e_system_logger_receives_emulator_process_errors() {
     let beam = e2e_fixture("system_logger_flag.beam");
