@@ -13,6 +13,7 @@ import BeamcProofs.Top.CutWholeBootOf
 import BeamcProofs.Top.FunctionIds
 import BeamcProofs.Top.GuardRunsCutX86
 import BeamcProofs.Top.KeysOf
+import BeamcProofs.Top.LitKindsCut
 import BeamcProofs.Top.MoveStatOf
 import BeamcProofs.Top.SegStatOf
 import BeamcProofs.Top.StubStatOf
@@ -33,8 +34,9 @@ Proved here from the run: the static facts of every function (`ProgStat`, `MoveS
 what every run from a boot state owes (`StubRun.runsOwe_of`, `StepsOwed.steps_owed`).
 
 Premises of the runtime and the loader (fields of `NativeModel.LoadsImage`): `loads`, `bifTable`, `interned`,
-`arrivals`. R-RT-FETCH-COMMUTE (TCB-ORACLE), a law of the runtime stated at a process's pid, is not asked of every
-process a boot state can have: `followedProg_of`'s `FollowedProg` is of the processes it holds at (`Pr`).
+`arrivals`. `litSees` and `litPtr` are the run's own literal facts (`litSeesOfRun_of_cut`, `litPtrOfRun_of_cut`).
+R-RT-FETCH-COMMUTE (TCB-ORACLE), a law of the runtime stated at a process's pid, is not asked of every process
+a boot state can have: `followedProg_of`'s `FollowedProg` is of the processes it holds at (`Pr`).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -270,7 +272,8 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
     (built : programExt (lowOf st) (linkExternal link) (some st.funIndex) = some lowered)
     (pos : 0 < st.mach.functions.val.length) {runtime : Runtime World} (loads : link.names = obj.atoms)
     (bifTable : OtpBifTableN link link.names) (interned : RuntimeAtomsAgree link.names runtime)
-    (arrivals : runtime.ArrivalsOk (MachEv.linkF0Adm link.names)) :
+    (arrivals : runtime.ArrivalsOk (MachEv.linkF0Adm link.names))
+    (litSees : LitSeesOfRun st addrOf literals) (litPtr : LitPtrOfRun st addrOf) :
     ∃ P row sigs, FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
       addrOf) runtime lowered (certCut st.low (lowOf st))
       (fun process => runtime.F0FetchCommute process.pid link.names) P row sigs ∧
@@ -308,13 +311,14 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
     CutRetTypes.wprog_ret (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals
       (directBifKey obj) addrOf).prog) cs cert CertMode.lowerRt A (n := st.mach.functions.val.length) hg
   have owes : ∀ g, g < st.mach.functions.val.length → FnOwes (instEnv (instX86 st (Image.ofProgram final) out w steps
-      bootRet literals (directBifKey obj) addrOf) runtime lowered st) (lowOf st) (some st.funIndex) g (D g) :=
+      bootRet literals (directBifKey obj) addrOf) runtime lowered st addrOf) (lowOf st) (some st.funIndex) g (D g) :=
     fun g hg =>
       { ver := ver g hg
         fits := fits g hg
         ret := ret g hg
-        link := linkOk_inst (fun _ => rfl) (A.acc g hg)
-        lits := litFacts_inst
+        link := linkOk_inst (fun _ => rfl) (fun g _ _ ha => litAddr_syms ha g) (A.acc g hg)
+        lits := litFacts_inst rfl litSees litPtr
+        takes := takes_inst (litKinds_of_cut h) litSees (A.acc g hg)
         stat := fun Es typed lits src => CutStatics.statics_of built rfl ids (row_of A hp_lowOf hg) (ver g hg)
           (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src }
   have exports := exports_lowOf cs built ((RuntimeAtomsAgree.names interned).trans lowNames.symm)
@@ -335,7 +339,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
   have F : FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
       runtime lowered (certCut st.low (lowOf st)) (fun process => runtime.F0FetchCommute process.pid link.names)
       (wprog (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
-          runtime lowered st) (lowOf st) (some st.funIndex) st.mach.functions.val.length D W
+          runtime lowered st addrOf) (lowOf st) (some st.funIndex) st.mach.functions.val.length D W
         (runData (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).prog))
       calleeRow (BeamcProofs.SsaSym.sigsOf (lowOf st)) :=
     { arch := rfl

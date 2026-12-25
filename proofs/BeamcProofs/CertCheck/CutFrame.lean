@@ -73,15 +73,16 @@ def CutFrame (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (c : Nat) (σt :
   ∃ d : I64, CutOff X W c d ∧ σt.m.regs X.arch.ctxReg = pin.ctx ∧ σt.m.regs X.arch.spReg = pin.sp + d.bv ∧
     EnterInv W.mf.frame_size.val σt d.val ∧ Unent (X.prog.saved X.arch X.func) σt d.val
 
-/-- **The heap at a cut**: the pinned heap view reads the program's literals, and the words outside the young generation
-are in the machine's memory. -/
+/-- **The heap at a cut**: the pinned heap view reads the program's literals, as its constant area, and the words
+outside the young generation are in the machine's memory. -/
 def CutHeap (prog : MachEv.Prog) (view : HeapView) (σt : MachEv.State World) : Prop :=
-  (∀ x w, prog.literals x = some w → view.stable x = some w) ∧ MachEv.OffInMem prog σt
+  view.Sees prog.literals ∧ MachEv.OffInMem prog σt
 
 /-- A machine whose regions are apart reads every literal in its own heap view. -/
 theorem heapView_literal {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog} {s : MachEv.State World}
     (sep : MachEv.Separated arch abi s) (off : MachEv.OffSeparated abi prog s) {x : Nat} {w : UInt64}
-    (h : prog.literals x = some w) : (MachEv.heapView arch prog s).stable x = some w := by
+    (h : prog.literals x = some w) : (MachEv.heapView arch prog s).stable x = some w ∧
+      ((MachEv.heapView arch prog s).consts x).isSome := by
   have hl : (prog.literals x).isSome = true := by rw [h]; rfl
   have hoff : s.proc.off x = none := by
     cases e : s.proc.off x with
@@ -91,6 +92,7 @@ theorem heapView_literal {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.
       omega
   obtain ⟨-, hy, -⟩ := off x (by rw [hoff]; exact hl)
   have hr := sep.1
+  refine ⟨?_, hl⟩
   show (if s.proc.youngLo.toNat ≤ x ∧ x + 8 ≤ (s.m.regs arch.heapReg).toNat then Memory.words s.m.mem x
     else (s.proc.off x).orElse fun _ => prog.literals x) = some w
   rw [if_neg (by omega), hoff]

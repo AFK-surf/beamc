@@ -101,7 +101,7 @@ theorem cutEnvV_gc {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {pin :
     {σt' : BeamcProofs.Sim.MachEv.State World} {view' : BeamcProofs.Sim.HeapView}
     (vle : view'.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'))
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma stE.epoch.val = some σt'.m.mem)
-    (sees : ∀ x w, X.prog.literals x = some w → view'.stable x = some w)
+    (sees : view'.Sees X.prog.literals)
     (known : ViewFacts X.f Zn' npin' arE stE view') :
     CutEnvV X csrW pin ma Zn' npin' (arE, stE, cur2, ev, b) ps1
       { E with view := view', epoch := st2.epoch.val, csr := fun k => some (csrW k),
@@ -141,7 +141,7 @@ theorem cutEnvV_barrier {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {
     {σt' : BeamcProofs.Sim.MachEv.State World} {view' : BeamcProofs.Sim.HeapView}
     (vle : view'.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'))
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma st2.epoch.val = some σt'.m.mem)
-    (sees : ∀ x w, X.prog.literals x = some w → view'.stable x = some w)
+    (sees : view'.Sees X.prog.literals)
     (known : ViewFacts X.f Zn' npin' ar2 st2 view') :
     CutEnvV X csrW pin ma Zn' npin' (ar2, st2, cur2, ev, b) ps1
       { E with view := view', epoch := st2.epoch.val, csr := fun k => some (csrW k),
