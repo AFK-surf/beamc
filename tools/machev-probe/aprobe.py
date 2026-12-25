@@ -1,7 +1,8 @@
 """gdb -q -batch -x aprobe.py --args <exe built with --keep-symbols>   (env APROBE_OUT, APROBE_LAYOUT, APROBE_SM)
-The runtime thunks compiled code calls, on AArch64: one JSON line per call with what C1 to C5, C8, C10, C18, C21, C22
-and C33 to C35 read (acheck.py), at the thunk's first instruction and where the call returns. probe.py is x86-64's; the frames
-of the stack (frames.py) and the terms' values (termfp.py) are read by one code on both.
+The runtime thunks compiled code calls, on AArch64: one JSON line per call with what C1 to C5, C8, C10, C16 to C18,
+C21, C22, C25, C26 and C33 to C36 read (acheck.py), at the thunk's first instruction and where the call returns. probe.py is x86-64's; the frames
+of the stack (frames.py), the terms' values (termfp.py), a fun's cell and descriptor (funcells.py) and what the process
+holds elsewhere (procroots.py) are read by one code on both.
 
 At a thunk's first instruction nothing has moved yet: SP is the process's, x28 its ProcessCtx, x30 where the
 call returns, x1 and on the arguments (`compiled_thunks!`, asm_ctx.rs). A return has the same SP (a call
@@ -12,7 +13,7 @@ address (`Process.id` tells). ApplyMfaPacked and ApplyFun jump on to the thunk o
 x30 as they were: the same call, not another."""
 import collections, gdb, hashlib, json, os, re, struct, subprocess, sys, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import cmpval, frames, mqstate, termfp  # noqa: E402  (no gdb)
+import cmpval, frames, funcells, mqstate, procroots, termfp  # noqa: E402  (no gdb)
 from acheck import live_x, thunks  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -29,6 +30,7 @@ LIMIT = int(os.environ.get("APROBE_LIMIT", "200000"))
 NODES, MESSAGES = 20000, 1 << 20
 RECV = {"rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"}
 GOES_ON = {"thunk.applyMfaPacked", "rt.ApplyFun"}
+ONLY = COLLECTING if os.environ.get("APROBE_COLLECTING") == "1" else None  # these thunks alone (a boot calls the others often)
 inf = None
 pending, waiting, returns, restores, symbols = {}, collections.Counter(), {}, {}, {}
 n, ended, errors, collections_of = [0], collections.Counter(), [], collections.Counter()
@@ -90,6 +92,20 @@ def snap(callee, ctx, sp, names):
     return s
 
 
+def resolving(e, s, by):
+    """C16, C17, C25 and C26: what a call that makes or resolves a fun is given (at the call) and gives (at its return)."""
+    c, ctx, x, pre = e["callee"], e["ctx"], s["x"], e["pre"]
+    top, gc = x["x%d" % ROWS["arch"]["heapReg"]], collections_of[ctx]
+    if c in funcells.FUN_ROWS:
+        if s is pre:
+            s["fun_in"] = funcells.fun_in(c, [x["x1"], x["x2"], x["x3"]], ctx, s["ctx"], top, gc)
+        else:
+            s["fun_out"] = funcells.fun_out(c, pre["fun_in"], x["x0"], ctx, s["ctx"], top, gc)
+    arity = pre["x"]["x1"] >> 32 & 0xFFFF
+    if c == "thunk.applyMfaPacked" and arity > ROWS["abi"]["xRegs"]:
+        s["xx"] = funcells.xx_state(ctx, arity, s["ctx"], by[1])
+
+
 def ctx_terms(e, s, word):
     """C5: the fields of ctx that a collection may move, as terms: the exception's and the live x registers."""
     live = ["x%d" % i for i in range(min(live_x(e, ROW[e["callee"]]), ROWS["abi"]["xRegs"]))]
@@ -104,12 +120,17 @@ def terms_of(s):
     return word, (lambda k: s["x"]["x%d" % CSRS[k]], word, lambda w: termfp.fingerprint(w, word, seen))
 
 
+def lists_of(ctx, by):
+    return procroots.read(ctx, LAYOUT, rd, rd64, NON_VALUE, by[2])
+
+
 def before(e, s, sp):
-    """What the clauses on a collection read before the call: C5's terms, C18's stack, C3's roots, C21's and C10's."""
+    """What the clauses on a collection read before the call: C5's terms, C18's stack, C3's roots, C21's, C10's and C36's."""
     ctx, (word, by) = e["ctx"], terms_of(s)
     walk = frames.walk_frame_chain(e["ra"], lambda off: word(sp + off), frames.PUSH, max(frames.FRAME_CAP + 1, frames.C18_DEPTH))
-    s.update(c5=ctx_terms(e, s, word), c5_heap=frames.heap_bounds(ctx), c18=frames.c18_enter(e["id"], sp, ctx, walk))
+    s.update(c5=ctx_terms(e, s, word), c5_heap=frames.heap_bounds(ctx), c36=lists_of(ctx, by), c18=frames.c18_enter(e["id"], sp, ctx, walk))
     s.update(frames.roots_enter(walk, sp, *by))
+    resolving(e, s, by)
     if walk["frames"] is not None:
         model = {k for r, _, _ in walk["frames"] for (kind, _, k) in r[2] if kind == 0}
         e["roots"] = {"model": sorted(model), "real": sorted({k for k, _ in frames._csr_reg_roots_from_frames(walk["frames"])}),
@@ -120,7 +141,8 @@ def before(e, s, sp):
 def after(e, s, sp):
     pre, (word, by) = e["pre"], terms_of(s)
     s.update(c5=ctx_terms(e, s, word), c5_heap=frames.heap_bounds(e["ctx"]), c18=frames.c18_leave(e["id"], sp),
-             c5_collected=collections_of[e["ctx"]] > e["collections"])
+             c36=procroots.stale(pre["c36"], lists_of(e["ctx"], by)), c5_collected=collections_of[e["ctx"]] > e["collections"])
+    resolving(e, s, by)
     if sp != pre["sp"]:
         return  # C1's to judge: the roots are not at these places from here
     s.update(frames.roots_leave(pre, sp, *by))
@@ -222,6 +244,8 @@ frames.rd, frames.rd64, frames.LAYOUT, frames.PUSH, frames.HEAP_TOP = rd, rd64, 
 frames.SM = {r[0]: r for r in json.load(open(os.environ["APROBE_SM"]))["rows"]}
 termfp.rd, termfp.rd64, termfp.DEC_LIMIT = rd, rd64, int(os.environ.get("APROBE_DECODE_LIMIT", "20000"))
 frames.CODE_START = int(gdb.parse_and_eval("(unsigned long)&beamc_code_start")) & MASK
+funcells.rd, funcells.rd64, funcells.where, funcells.LAYOUT, funcells.CTXOFF, funcells.DEC_LIMIT = rd, rd64, where, LAYOUT, CTXOFF, termfp.DEC_LIMIT
+OUT.write(json.dumps({"code_start": frames.CODE_START}) + "\n")
 symbol = {p[2]: int(p[0], 16) for p in (l.split() for l in subprocess.run(
     ["nm", gdb.current_progspace().filename], capture_output=True, text=True, check=True).stdout.splitlines()) if len(p) == 3}
 collectors = [a for name, a in symbol.items() if re.search(r"6beamrt2gc13collect_inner", name)]
@@ -231,7 +255,8 @@ for a in collectors:
     Collection("*%d" % (a - symbol["beamc_code_start"] + frames.CODE_START), internal=True)
 for symbol, callee in thunks().items():
     # the first instruction: a breakpoint by name may land after it. A symbol that is not there ends the script
-    Entry("*" + symbol, internal=True).callee = callee
+    if ONLY is None or callee in ONLY:
+        Entry("*" + symbol, internal=True).callee = callee
 while inf.is_valid() and inf.pid and inf.threads():
     try:
         gdb.execute("continue")

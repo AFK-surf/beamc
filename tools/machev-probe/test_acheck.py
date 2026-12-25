@@ -1,17 +1,17 @@
-"""Negative control of C1 to C5, C8, C10, C18, C21, C22 and C33 to C35 on AArch64 (aprobe.py, acheck.py): a real run is never red, so the
+"""Negative control of C1 to C5, C8, C10, C16 to C18, C21, C22, C25, C26 and C33 to C36 on AArch64 (aprobe.py, acheck.py): a real run is never red, so the
 right and wrong calls of test_c33_check.py, test_c34_check.py and test_c35_check.py are written as aprobe.py
 writes them and must be judged the same; a call of every row of rows-a64.json is changed in each place a clause of it
 reads; and a record that is no measurement must end acheck.py with 2.
 No gdb: `python3 tools/machev-probe/test_acheck.py` (linkrest-a64.sh runs it first)."""
-import collections, json, os, subprocess, sys, tempfile
+import collections, copy, json, os, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import acheck, check, test_c33_check as c33, test_c34_check as c34, test_c35_check as c35  # noqa: E402
+import acheck, check, test_c33_check as c33, test_c34_check as c34, test_c35_check as c35, test_fun_check as c16  # noqa: E402
 
 SP = c33.SP
 END = {"end": 1, "ended": {}, "exit": 0, "errors": 0, "first": []}
-ATOMS = c35.ATOMS + ["infinity", "apply", "m", "f"]
+ATOMS = c35.ATOMS + ["infinity", "apply", "m", "f", "undef"]
 HEAP = [[[0x9000, 0xA000], [0xB000, 0xC000]], [[0xD000, 0xE000], None]]  # young and old, before and after
 ADMITTED = {"erlang:exit/1": False}
 OFF, REGS = acheck.ROWS["abi"]["ctxOff"], ["x%d" % i for i in range(31)]
@@ -33,8 +33,10 @@ def collecting(callee, changed=0, bad=()):
     c5 = lambda: {f: {"word": 0x1000 + 2 * OFF[f], "fp": "f"} for f in check.C5_EXC}
     roots = lambda *w: {"c21": [{"depth": 0, "off": 8, "word": w[0], "fp": "a"}, {"depth": 1, "off": 72, "word": 0x1F, "fp": "i"}],
                         "c21r": [{"csr": 0, "word": w[1], "fp": "b"}], "c10": [{"csr": 1, "off": 48, "depth": 1, "raoff": 56, "word": w[2], "fp": "c"}]}
-    pre = end({}, **roots(0x9001, 0x9101, 0xB002), c21_other=0, c21_truncated=False, c5=c5(), c5_heap=HEAP[0], c18={"base": SP, "len": 64, "truncated": False, "chain": True, "root_slots": 1})
-    post = end({}, **roots(0xD001, 0xD101, 0xD202), c5=c5(), c5_heap=HEAP[1], c5_collected=True, c18={"changed_roots": changed, "bad": list(bad), "bad_count": len(bad)})
+    lists = lambda w: {k: {"ord 0": [w, "t"]} for k in check.procroots.LISTS}
+    lists = lambda w, f=lists: dict(f(w), roots={})
+    pre = end({}, c36=lists(0x9201), **roots(0x9001, 0x9101, 0xB002), c21_other=0, c21_truncated=False, c5=c5(), c5_heap=HEAP[0], c18={"base": SP, "len": 64, "truncated": False, "chain": True, "root_slots": 1})
+    post = end({}, c36=lists(0xD301), **roots(0xD001, 0xD101, 0xD202), c5=c5(), c5_heap=HEAP[1], c5_collected=True, c18={"changed_roots": changed, "bad": list(bad), "bad_count": len(bad)})
     if callee in ("rt.ApplyFun", "rt.ApplyMfa"):
         pre["x"].update(x2=1, x3=1)  # of one argument, x0, which the row writes: no live x register to read
     return dict(record(callee, pre, post), roots={"model": [0], "real": [0], "complete": True})
@@ -158,6 +160,48 @@ def of_roots():
         yield callee + " 16 arguments, the overflow registers changed", extra(call(callee, regs=regs(16)), "post", buf="g"), [buf]
 
 
+def of_funs():
+    """(what, call, the clauses that must be red): test_fun_check.py's calls, right and with one place altered."""
+    def call(e):
+        given, n = e["pre"]["fun_in"], {"x1": 1, "x2": 1, "x3": 1}
+        out = collecting(e["callee"])
+        out["pre"].update(fun_in=given, x=dict(out["pre"]["x"], **n))
+        out["post"].update(fun_out=e["post"]["fun_out"])
+        return out
+    for e in c16.evs:
+        yield e["name"], call(e), []
+    for name, which, alter, clause in c16.MUTATIONS:
+        if "arity past xMax" in clause:
+            continue  # that one is C17's only
+        e = copy.deepcopy(c16.by(which, c16.evs))
+        alter(e)
+        yield name, call(e), [clause]
+
+
+def of_packed():
+    """(what, call, the clauses that must be red): C25 and C26 on a packed call of m:f with 17 arguments."""
+    key = ATOMS.index("m") | ATOMS.index("f") << 16
+    def call(n=17, entered="beamx.m.f", x0=0x401000, change=lambda a, b: None):
+        side = lambda w: {"arity": n, "x_extra": c33.LO, "words": [w] + [7] * 239, "fp": ["t"], "x": [["int", i] for i in range(n)]}
+        e = collecting("thunk.applyMfaPacked")
+        e["pre"].update(xx=side(0x9041))
+        e["post"].update(xx=side(0xD041), entered=entered)
+        e["pre"]["x"]["x1"], e["post"]["x"]["x0"] = key | n << 32, x0
+        change(e["pre"]["xx"], e["post"]["xx"])
+        return live(e)
+    def put(k, i, v):
+        return lambda a, b: b[k].__setitem__(i, v)
+    yield "17 arguments, the last of them moved", call(), []
+    yield "17, x3 another term", call(change=put("x", 3, ["nil"])), ["C25 applyMfa export args"]
+    yield "17, x16 another term", call(change=put("x", 16, ["nil"])), ["C25 applyMfa export args"]
+    yield "17, a word past the roots", call(change=put("words", 1, 8)), ["C25 x_extra past the roots"]
+    yield "17, the root another term", call(change=put("fp", 0, "u")), ["C25 x_extra root (term)"]
+    yield "17, the buffer elsewhere", call(change=lambda a, b: b.update(x_extra=8)), ["C25 x_extra pin"]
+    yield "17, another function's entry", call(entered="beamx.m.g"), ["C26 applyMfaPacked export entry"]
+    yield "17, its own at another address", call(x0=0x401040), ["C26 applyMfaPacked export entry address"]
+    yield "18, no such export, an entry", call(n=18), ["C26 applyMfaPacked exportOf none"]
+
+
 def of_c33(s):
     stk = s.get("stk") or [None, None]
     return end({"x0": 0}, s["regs"]["rsp"], stk[:2], switches=(s.get("rt") or {}).get("context_switches", 5))
@@ -220,13 +264,27 @@ def main():
 
     for name, e, want in of_rows():
         stats, fails = judged(e, by=("C1", "C2", "C3", "C4", "C5", "C18"))
-        expect("rows: " + name, fails == want and not [w for w in acheck.unmeasured(stats, [e, END], ()) if "C35" not in w], (fails, dict(stats)))
+        expect("rows: " + name, fails == want and not [w for w in acheck.unmeasured(stats, [e, END], ()) if "C35" not in w and "C26" not in w], (fails, dict(stats)))
 
     for name, e, want in of_roots():
         stats, fails = judged(e, by=("C1", "C2", "C3", "C4", "C5", "C8", "C10", "C18", "C21", "C22"))
-        expect("roots: " + name, sorted(set(fails)) == sorted(want) and not [w for w in acheck.unmeasured(stats, [e, END], ()) if "C35" not in w], (fails, dict(stats)))
+        expect("roots: " + name, sorted(set(fails)) == sorted(want) and not [w for w in acheck.unmeasured(stats, [e, END], ()) if "C35" not in w and "C26" not in w], (fails, dict(stats)))
+
+    start = {"code_start": c16.CODE_START}
+    table = [[*k, *v] for k, v in ((((code - c16.CODE_START), n), row) for (code, n), row in c16.FUNTAB["rows"].items())]
+    for name, e, want in of_funs():
+        fails = [f[0] for f in acheck.judge([start, e], c16.atoms, c35.DBIF, ADMITTED, c16.EXPORT_ROWS, table)[1] if f[0].split()[0] in ("C16", "C17")]
+        expect("funs: " + name, fails == want if not want else want[0] in fails, fails)
+    exports = [[ATOMS.index("m"), ATOMS.index("f"), 17, 0x1000]]
+    for name, e, want in of_packed():
+        stats, fails = acheck.judge([{"code_start": 0x400000}, e], ATOMS, c35.DBIF, ADMITTED, exports, table)
+        fails = [f[0] for f in fails if f[0].split()[0] in ("C25", "C26")]
+        expect("packed: " + name, fails == want and stats[(e["callee"], "c25")] == 1 and stats[(e["callee"], "c26-packed")] == 1, (fails, dict(stats)))
 
     good = collecting("rt.Yield")
+    rooted = copy.deepcopy(good)
+    for s, w in ((rooted["pre"], 0x9201), (rooted["post"], 0xD301)):
+        s["c36"]["roots"] = {"0": [w, "t"]}
     restore = {"event": 1, "csr": 0, "reg": 0xD001, "slot": 0xD001, "fp_before": "a", "fp_reg": "a", "word_pre": 0x9001, "word_post": 0xD001}
     restored = lambda **new: [good, {"c10restore": dict(restore, **new)}, END]
     no_term = dict(good, pre=dict(good["pre"], c21=[dict(c, fp=None) for c in good["pre"]["c21"]]))
@@ -236,7 +294,7 @@ def main():
     half_walked = dict(good, pre=dict(good["pre"], c18=dict(good["pre"]["c18"], chain=False)))
     no_queue = record("rt.RecvNext", end({}, mq=None), end({"x0": 0}, mq=None))
     for name, records, options, want in (
-            ("a sound record", [good, END], (), 0), ("a moved bound", [good, moved, END], (), 3),
+            ("a sound record", [good, END], (), 0), ("a term in the runtime's root stack", [good, rooted, END], (), 2), ("a moved bound", [good, moved, END], (), 3),
             ("a record cut short", [good], (), 2), ("a red one cut short", [moved], (), 3), ("nothing", [], (), 2),
             ("no call", [END], (), 2), ("no call returned", [dict(good, post=None), END], (), 2),
             ("an error in the probe", [good, dict(END, errors=1)], (), 2), ("the program failed", [good, dict(END, exit=1)], (), 2),

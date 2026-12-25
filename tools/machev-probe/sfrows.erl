@@ -1,6 +1,6 @@
 -module(sfrows).
 -export([main/0, loop/2, id/1, bifcmp_rows/0, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
-         xextra_rows/0, mfa_rows/0, arg_rows/0, ref_port_rows/0, entity_rows/0, ref_gc/1, kind_rows/0, kind_gc/7, stack_exit_rows/0, deep/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
+         xextra_rows/0, mfa_rows/0, arg_rows/0, ref_port_rows/0, entity_rows/0, ref_gc/1, kind_rows/0, kind_gc/7, proc_rows/1, proc_gc/2, both/2, stack_exit_rows/0, deep/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
 -compile(nowarn_deprecated_catch).
 -record #kinds{held, at}.
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
@@ -34,6 +34,8 @@ main() ->
     EX = exit_rows(),
     RP = ref_port_rows(),
     KR = kind_rows(),
+    PR = proc_rows(id(5)),
+    LX = live_x_rows(id(5)),
     EN = entity_rows(),
     MR = mfa_rows(),
     BC = bifcmp_rows(),
@@ -41,7 +43,7 @@ main() ->
     AR = arg_rows(),
     SX = stack_exit_rows(),
     etf_tags(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, KR, EN, MR, BC, BD, AR, SX, WF}),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, KR, PR, LX, EN, MR, BC, BD, AR, SX, WF}),
     %% ROW-UNPROBED-NIF-ERROR-1: erlang:nif_error/1 (admitted, #1910) under the probe, through
     %% erlang:apply/3 (ApplyMfaPacked's builtin branch) with Reason an atom, a 200,000-element list
     %% and {Fun, Pid}; try without the stacktrace (its error_info map has no FullRepr)
@@ -358,6 +360,61 @@ kind_gc(M, S, F, P, R, O, X) ->
     T = {M, S, F, P, R, O, X, make_ref()},
     erlang:garbage_collect(),
     {M, S, F, P, R, O, X, T}.
+%% C36 (procroots.py): what a process holds outside its stack, across a minor and a full collection: the keys and values of
+%% its dictionary, the messages it has received and not taken, and the pids of another node that it is linked to and
+%% monitors. There is no such node: either ends as soon as the process takes the signal that says so, and most builtins take
+%% the signals first (`monitor/2` would end the link), so that each has a process of its own.
+proc_rows(N) ->
+    Me = self(),
+    [begin
+         {Pid, Ref} = spawn_monitor(fun() -> Me ! {sf_proc_rows, F()} end),
+         receive {sf_proc_rows, Held} -> receive {'DOWN', Ref, process, Pid, normal} -> Held end end
+     end || F <- [fun() -> proc_linked(N) end, fun() -> proc_held(N) end]].
+other_pid(N) -> binary_to_term(id(<<131, 88, 119, 10, "other@host", N:32, 0:32, 7:32>>)).
+proc_linked(N) ->
+    process_flag(trap_exit, true),
+    P = other_pid(N),
+    link(P),
+    Len = ?MODULE:proc_gc(N, []),
+    {Len, receive {'EXIT', P, E} -> E end}.
+proc_held(N) ->
+    put({key, N}, [N, <<"value">>]),
+    put(sf_key, {N, [N]}),
+    self() ! {first, [N]},
+    self() ! [second, {N}],
+    receive never -> ok after 0 -> ok end,
+    M = other_pid(N),
+    Mon = monitor(process, M),
+    Len = ?MODULE:proc_gc(N, []),
+    erlang:garbage_collect(),
+    Got = [receive {first, A} -> A end, receive [second, B] -> B end],
+    End = receive {'DOWN', Mon, process, M, D} -> D end,
+    {Len, get({key, N}), get(sf_key), Got, End}.
+%% a list longer than the young heap
+proc_gc(N, Acc) when N > 3000 -> length(Acc);
+proc_gc(N, Acc) -> ?MODULE:proc_gc(N + 1, [{N} | Acc]).
+%% C5, C8, C21, C17, C26: a dynamic call whose arguments are young terms, each of the three thunks that resolve one, just after
+%% the process took a message larger than its heap: the resolver collects first, with the arguments in x registers.
+live_x_rows(N) ->
+    Me = self(),
+    Long = seq(3000),
+    [begin
+         P = spawn(fun() -> Me ! {sf_live_x, live_x(Call, {id(N), [id(N)]}, [id(N), N])} end),
+         P ! {sf_long, Long},
+         receive {sf_live_x, R} -> R end
+     end || Call <- [mfa, export, packed]].
+live_x(mfa, A, B) ->
+    M = id(?MODULE),
+    receive {sf_long, _} -> ok end,
+    M:both(A, B);
+live_x(export, A, B) ->
+    F = id(fun ?MODULE:both/2),
+    receive {sf_long, _} -> ok end,
+    F(A, B);
+live_x(packed, A, _) ->  %% a builtin with no direct entry; the row writes x0, so the term is in x1
+    receive {sf_long, _} -> ok end,
+    persistent_term:put(sf_live_x, A).
+both(A, B) -> {A, B}.
 ref_gc(R) ->
     T = {R, list_to_port(id("#Port<0.1>"))},
     erlang:garbage_collect(),

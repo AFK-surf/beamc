@@ -37,7 +37,7 @@ def main():
         kept = next(f for f in ("stackLimit", "excClass") if f in OFF and f not in row["ctxWrites"])
         cases = [({}, []), ({"reg": "rip"}, ["C1 resume"]), ({"reg": "rsp"}, ["C1 resume"]), ({"reg": "r15"}, ["C2 ctxReg"]),
                  ({"field": kept}, ["C5 ctxFrame"]), ({"field": row["ctxWrites"][0]}, []),
-                 ({"reg": "rbx"}, [] if row["collects"] else ["C3 csrs"])]
+                 ({"reg": "rbx"}, ["C3 csr-moved (collects; needs --stackmap)" if row["collects"] else "C3 csrs"])]
         for kw, want in cases:
             got, rc, _ = red(event(c, **kw)); n += 1
             if got != want or ("C2 ctxReg" in want or "C5 ctxFrame" in want) and rc != 4:

@@ -17,7 +17,7 @@ HEAP_TOP = None  # rows.json `ctxOff.heapTop`
 # the StackMap: {return address from CODE_START: [it, frame size, [[location kind, root kind, slot], ..]]} (sm-dump)
 SM = None
 CODE_START = None
-FRAME_CAP = 4096  # frames C21 walks (the collector walks the whole chain); a longer chain is reported truncated (C10 walks 64)
+FRAME_CAP = 1 << 24  # frames whose roots C21 and C10 read: every one, as the collector; a longer chain is a probe error
 
 
 def _csr_caller_roots_from_frames(frames):
@@ -152,8 +152,8 @@ def stack_root_slots(ra, stk_at, base):
 # return it reads the same bytes again; a changed 8-byte word at another address is red. The
 # other clauses of `RtWritable` (ctx words the row writes, memory outside the process stack and
 # ctx) need nothing here: C5 is the ctx frame rule, the rest is unconstrained.
-C18_MAX = int(os.environ.get("PROBE_C18_MAX", str(1 << 20)))
-C18_DEPTH = int(os.environ.get("PROBE_C18_DEPTH", "4096"))
+C18_MAX = int(os.environ.get("PROBE_C18_MAX", str(1 << 28)))
+C18_DEPTH = int(os.environ.get("PROBE_C18_DEPTH", str(FRAME_CAP)))
 # Negative control (MACHEV_PROBE_C18_DROP_ROOT=1): leave the first root slot a call's thunk
 # writes out of the allowed set, so that write must turn C18 red (the clause can fail on a real run).
 C18_DROP = os.environ.get("MACHEV_PROBE_C18_DROP_ROOT") == "1"
@@ -251,7 +251,7 @@ def roots_enter(walk, sp0, csr, fallback, term):
     slots = [(d, sp + sl) for d, (r, sp, _mask) in enumerate(upto) for (lk, rk, sl) in r[2] if lk == 1 and rk == 0]
     regs = _csr_reg_roots_from_frames(upto)
     other = sum(1 for r, _sp, _mask in upto for (lk, rk, _sl) in r[2] if lk == 1 and rk > 0) + sum(1 for _k, rk in regs if rk != 0)
-    saved = _csr_caller_roots_from_frames(frames[:64])
+    saved = _csr_caller_roots_from_frames(upto)
     word = bulk_word_reader([sp0 + off for _d, off in slots] + [sp0 + s[1] for s in saved], fallback)
     entry = lambda w, **more: {**more, "word": w, "fp": term(w)}
     out = {}

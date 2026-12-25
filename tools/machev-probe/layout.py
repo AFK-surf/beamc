@@ -152,8 +152,50 @@ try:
     # C34: the scan state beside them (cursors and peeked lane u32, the lengths a word)
     for k in ("cur_prio", "cur_ord", "peeked", "peeked_next", "prio_len"):
         extra["mbox_" + k] = mq + field(MQ, k).bitpos // 8
+    # C36 (procroots.py): the dictionary's slots, the links, the monitors, the runtime's root stack
+    o, T = path(P, ["dict", "slots"])
+    slot = field(T, "data_ptr").type.target()
+    extra["dict_slots_ptr"], extra["dict_slots_len"] = (o + field(T, k).bitpos // 8 for k in ("data_ptr", "length"))
+    entry = gdb.lookup_type("beamrt::process::MonEntry")
+    for name, at, T in (("dict_slot", None, slot), ("link", ["links"], gdb.lookup_type("beamrt::process::Link")),
+                        ("monitor", ["monitors", "entries"], entry), ("root", ["roots"], None)):
+        if T is not None:
+            extra[name + "_bytes"] = T.sizeof
+        if at is not None:
+            o, V = path(P, at)
+            V = V.strip_typedefs()
+            extra[name + "s_ptr"], extra[name + "s_len"] = o + vec_ptr_off(V), o + vec_len_off(V)
+    for k in ("key", "value"):
+        extra["dict_slot_" + k] = field(slot, k).bitpos // 8
+    extra["link_peer"] = field(gdb.lookup_type("beamrt::process::Link"), "peer").bitpos // 8
+    for kind, term in (("Out", "target"), ("In", "watcher")):
+        v = field(entry, kind)
+        for k, name in (("ref", "ref_id"), ("term", term)):
+            extra["monitor_%s_%s" % (kind.lower(), k)] = (v.bitpos + field(v.type, name).bitpos) // 8
 except Exception as e:
     extra["c28_error"] = str(e)
+# Which byte of a `MonEntry` tells its two kinds apart, and by which value, is the compiler's choice (a niche): gdb, which
+# reads it from the debug info, is asked what each small tag stands for, on a stack of the program at its first instruction.
+def monitor_tag():
+    entry = gdb.lookup_type("beamrt::process::MonEntry")
+    gdb.execute("starti", to_string=True)
+    gdb.execute("set language rust")
+    sp, seen = (int(gdb.parse_and_eval("$sp")) & (1 << 64) - 1) - 4096 & ~63, {}
+    for at in range(entry.sizeof):
+        for tag in range(4):
+            b = bytearray(entry.sizeof)
+            b[at] = tag
+            gdb.selected_inferior().write_memory(sp, bytes(b))
+            shown = str(gdb.Value(sp).cast(entry.pointer()).dereference())
+            kind = [k for k in ("Out", "In") if "MonEntry::%s{" % k in shown.replace(" ", "")]
+            seen.setdefault(at, {})[str(tag)] = kind[0].lower() if len(kind) == 1 else None
+    gdb.execute("kill")
+    tells = {at: k for at, k in seen.items() if len(set(k.values()) - {None}) == 2}
+    if len(tells) != 1:
+        raise SystemExit("layout: the tag of MonEntry was not found: %s; %s" % (seen, shown))
+    (at, kinds), = tells.items()
+    return at, {k: v for k, v in kinds.items() if v}
+extra["monitor_tag"], extra["monitor_kinds"] = monitor_tag()
 out.update(extra)
 json.dump(out, open(os.environ.get("LAYOUT_OUT", "layout.json"), "w"))
 print("LAYOUT+", extra)

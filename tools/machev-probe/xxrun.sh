@@ -39,7 +39,7 @@ python3 "$here/exporttab.py" "$out/sfxx.exe" "$out/globals.json" "$out/atoms.bin
 python3 "$here/sm-extract.py" "$out/sfxx.exe" "$out/sm.bin" > /dev/null
 python3 "$here/funtab-extract.py" "$out/sfxx.exe" "$out/funtab.json"
 "$target/release/sm-dump" "$out/sm.bin" > "$out/sm.json"
-(cd "$out" && PROBE_OUT="$out/events.jsonl" PROBE_ERR="$out/probe.err" PROBE_SM="$out/sm.json" PROBE_LAYOUT="$out/layout.json" PROBE_GLOBALS="$out/globals.json" PROBE_STACK=4096 \
+(cd "$out" && PROBE_OUT="$out/events.jsonl" PROBE_ERR="$out/probe.err" PROBE_SM="$out/sm.json" PROBE_LAYOUT="$out/layout.json" PROBE_GLOBALS="$out/globals.json" PROBE_STACK=4096 PROBE_DECODE_LIMIT=${PROBE_DECODE_LIMIT:-450000} \
   timeout 7200 gdb -q -batch -x "$here/probe.py" --args "$out/sfxx.exe" > "$out/gdb.log" 2>&1)
 if [ -s "$out/probe.err" ]; then cat "$out/probe.err"; exit 2; fi
 status=0

@@ -33,4 +33,8 @@ for pre, post in ((PRE, {"undecided": "returned on another SP"}), ({"undecided":
 # an incomplete frame chain or a truncated copy is counted (the result is a lower bound)
 st, f = run(dict(PRE, chain=False, truncated=True), {"changed_roots": 0, "bad": [], "bad_count": 0})
 assert st[("rt.Yield", "c18-chain-incomplete")] == 1 and st[("rt.Yield", "c18-truncated")] == 1, st
+# and where the run has to read every frame, no measurement
+assert check.walk_cut(st) == ["c18-truncated in 1 calls", "c18-chain-incomplete in 1 calls"] and not check.walk_cut(collections.Counter({("rt.Yield", "c18-calls"): 1}))
+assert check.walk_cut(run({"undecided": "stack unreadable"}, None)[0]) == ["c18-undecided in 1 calls"]
+assert check.walk_cut(collections.Counter({("rt.Yield", "c21-undecided"): 2, ("rt.GcAlloc", "c10-undecided"): 1})) == ["c10-undecided: 1 roots", "c21-undecided: 2 roots"]
 print("test_c18_check: ok")

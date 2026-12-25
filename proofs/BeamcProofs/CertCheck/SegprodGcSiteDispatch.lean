@@ -444,7 +444,7 @@ The stub's scan up to its `Jmp back` (`scan0 i0 →* scE`, from the op after the
 producer's frame, `FrameIs`) is exposed for the machine's run, which `SegprodGcStubTrack.stub_runs` cuts at
 the call from any trajectory through the stub; for any run
 of the machine through the stub in lock step with it (`PreRun` / the call / `PostRun`) whose call
-`s → s'` satisfies a collecting row, the step is a `GcSite` from the stub's label (`m0`) to its
+`s → s'` satisfies a collecting row, the step is a `GcSite` from the op after the stub's label (`m0`, at `i0`) to its
 `Jmp back` (`mF`), in any well-formed checker arena extending the call's. Producer premises:
 x86-64's register roles (`hri`: `regs_of (reg_info target)` with `target = LinuxX86_64`, which `produce` alone accepts, `ERR_TARGET`), the label table
 (`hlp`: `Inv.lp`), `frame_fits` (`frame_fits_of_produce`), the walk's offset (`hoff`: `OffOK`,

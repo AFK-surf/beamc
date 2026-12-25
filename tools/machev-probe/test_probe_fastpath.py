@@ -5,7 +5,7 @@ Covers:
   pages, and byte accounting.
 - `bulk_word_reader` including spans above the 64 MiB bulk cap.
 - `walk_frame_chain`, `_csr_reg_roots_from_frames`, `_csr_caller_roots_from_frames`, `c18_enter`
-  and `c18_leave`, explicitly checking the `C18_DEPTH == FRAME_CAP + 1` (4097) boundary.
+  and `c18_leave`, explicitly checking the `C18_DEPTH == FRAME_CAP + 1` boundary.
 - `Entry._stop` early tail-jump dedup calling `purge_restores(rsp, r15)` before returning.
 """
 import hashlib
@@ -593,7 +593,7 @@ class ProbeFastpathTest(unittest.TestCase):
                 self.assertEqual(g["c18_leave"](1, rsp + 8), _ref_c18_leave(rd, g["C18_DROP"], pre, s2))
 
     def test_c18_depth_frame_cap_plus_one_boundary(self):
-        # Explicit regression test for C18_DEPTH == FRAME_CAP + 1 (both 65 and production 4097).
+        # Explicit regression test for C18_DEPTH == FRAME_CAP + 1 (caps set by the test, 64 and 4096).
         mem, rd, rd64, _wr, w64, alloc_heap = _make_mem()
         g = _load_probe(rd, rd64)
         for cap, dep in ((64, 65), (4096, 4097)):
