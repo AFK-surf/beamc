@@ -101,7 +101,7 @@ theorem prepared_analysis {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.Lif
   have bounds := LiftBoundsFields.analysis_bounds handlerRun
   have starts : lifted.start.bstart = pruned.bstart :=
     (congrArg (fun x => x.2.2.1) startTables).trans (congrArg (fun x => x.1) bounds)
-  obtain ⟨handlersShape, analysed⟩ :=
+  obtain ⟨handlersShape, analysed, _⟩ :=
     LiftHandlerAnalysis.analysis_facts fresh (by rw [← starts]; exact width) handlerRun
   have splitEffs : split.effs.val = [] := by
     unfold FnLift.split_blocks at splitRun
