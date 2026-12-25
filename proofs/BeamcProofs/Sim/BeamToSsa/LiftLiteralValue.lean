@@ -21,7 +21,9 @@ Node kinds, side by side (`Frontend.etfValue` / `CoreToFullSsa.literalNode`):
 * `Tuple`, `Cons`, `Map`: children rebased by `start`; a map's bindings, read in ETF order on both
   sides, become the canonical list `FullVal.canonPairs` on both sides;
 * `Export`: both sides resolve the module and function atom nodes directly;
-* `NativeRecord`: excluded (`RecordFreeLiterals`; `SPEC_MISMATCH LIT-NATIVE-RECORD-VIS`).
+* `NativeRecord`: both sides read the literal's own flags byte (1 exported, 0 private; any other
+  value is refused) and resolve the module, name and field atom nodes directly; the values are
+  children rebased by `start`.
 -/
 import BeamcProofs.Sim.BeamToSsa.LiftLiteralArena
 import BeamcProofs.Sim.BeamToSsa.LiftLeafEncodings
@@ -303,8 +305,13 @@ private theorem clone_bytes {v w : alloc.vec.Vec U8}
 
 /-! ### `convert_node` -/
 
-/-- What `convert_node` makes of a decoded node against the base `base` (`convert_node_spec`).
-A native record is left unconstrained: the value theorem excludes it. -/
+/-- Positionwise, `out[i]` is the table id of the atom node `keys[i]`. -/
+def NamedFields (term : EtfTerm) (atoms : BeamcCore.Lift.ssa.atoms.AtomTable) (keys out : List U32) : Prop :=
+  out.length = keys.length ∧
+    ∀ (i : Nat) (c : U32), keys[i]? = some c → ∃ d : U32, out[i]? = some d ∧
+      ∃ text, term.nodes.val[c.val]? = some (.Atom text) ∧ atoms.names.val[d.val]? = some text
+
+/-- What `convert_node` makes of a decoded node against the base `base` (`convert_node_spec`). -/
 inductive ConvertedNode (atoms : BeamcCore.Lift.ssa.atoms.AtomTable) (term : EtfTerm) (base : U32) :
     EtfNode → ssa.LitNode → Prop
   | int {v : I64} {node : ssa.LitNode} : int_node v = ok node → ConvertedNode atoms term base (.Int v) node
@@ -327,8 +334,190 @@ inductive ConvertedNode (atoms : BeamcCore.Lift.ssa.atoms.AtomTable) (term : Etf
       term.nodes.val[m.val]? = some (.Atom mText) → atoms.names.val[m'.val]? = some mText →
       term.nodes.val[f.val]? = some (.Atom fText) → atoms.names.val[f'.val]? = some fText →
       ConvertedNode atoms term base (.Export m f arity) (.ExternalFun m' f' arity)
-  | record {flags : U8} {m n : U32} {keys values : alloc.vec.Vec U32} {node : ssa.LitNode} :
-      ConvertedNode atoms term base (.NativeRecord flags m n keys values) node
+  | record {flags : U8} {m n m' n' : U32} {keys values fa vs : alloc.vec.Vec U32} {exported : Bool}
+      {mText nText : String} :
+      term.nodes.val[m.val]? = some (.Atom mText) → atoms.names.val[m'.val]? = some mText →
+      term.nodes.val[n.val]? = some (.Atom nText) → atoms.names.val[n'.val]? = some nText →
+      exported = decide (flags.val = 1) → NamedFields term atoms keys.val fa.val →
+      (keys.val.length = values.val.length → Shifted base values.val vs.val) →
+      ConvertedNode atoms term base (.NativeRecord flags m n keys values) (.NativeRecord m' n' exported fa vs)
+
+/-- The first `k` entries are filled, entry `i` satisfying `P i`. -/
+private def Filled (P : Nat → U32 → Prop) (xs : List U32) (k : Nat) : Prop :=
+  xs.length = k ∧ ∀ i < k, ∃ e : U32, xs[i]? = some e ∧ P i e
+
+private theorem Filled.push {P : Nat → U32 → Prop} {previous next : List U32} {d : U32} {k m : Nat}
+    (held : Filled P previous k) (contents : next = previous ++ [d]) (new : P k d) (count : m = k + 1) :
+    Filled P next m := by
+  subst contents count
+  have width := held.1
+  refine ⟨by simp [width], fun i hi => ?_⟩
+  by_cases old : i < k
+  · obtain ⟨e, found, holds⟩ := held.2 i old
+    exact ⟨e, by rw [List.getElem?_append_left (by omega)]; exact found, holds⟩
+  · have same : i = k := by omega
+    subst same
+    exact ⟨d, by rw [List.getElem?_append_right (by omega), width, Nat.sub_self]; rfl, new⟩
+
+private theorem Filled.all {P : Nat → U32 → Prop} {xs source : List U32} {k : Nat}
+    (held : Filled P xs k) (full : k = source.length) :
+    xs.length = source.length ∧
+      ∀ (i : Nat) (c : U32), source[i]? = some c → ∃ d : U32, xs[i]? = some d ∧ P i d :=
+  ⟨held.1.trans full, fun i _ at_ => held.2 i (full ▸ (List.getElem?_eq_some_iff.mp at_).1)⟩
+
+/-- `convert_node`'s record arm after the distinct-names check: the names are the table ids of their
+atom nodes, the visibility is the literal's flags byte, the values are rebased. -/
+private theorem converted_record {term : EtfTerm} {atoms : BeamcCore.Lift.ssa.atoms.AtomTable}
+    {base m n : U32} {flags : U8} {keys values : alloc.vec.Vec U32} {out : ssa.LitNode}
+    (run : convert_node_loop2 term.nodes term.root atoms base flags m n keys values
+      (alloc.vec.Vec.with_capacity U32 keys.len) (alloc.vec.Vec.with_capacity U32 values.len)
+      0#usize = ok (.Ok out)) :
+    ConvertedNode atoms term base (.NativeRecord flags m n keys values) out := by
+  unfold convert_node_loop2 at run
+  let Named (i : Nat) (d : U32) : Prop := ∀ c : U32, keys.val[i]? = some c →
+    ∃ text, term.nodes.val[c.val]? = some (.Atom text) ∧ atoms.names.val[d.val]? = some text
+  let Moved (i : Nat) (d : U32) : Prop := ∀ c : U32, values.val[i]? = some c → d.val = base.val + c.val
+  let Post (answer : core.result.Result ssa.LitNode CompileError) :=
+    ∀ node, answer = .Ok node → ConvertedNode atoms term base (.NativeRecord flags m n keys values) node
+  refine (loop_success _ (fun (cursor : alloc.vec.Vec U32 × alloc.vec.Vec U32 × Usize) =>
+      cursor.2.2.val ≤ keys.val.length ∧ Filled Named cursor.1.val cursor.2.2.val ∧
+        Filled Moved cursor.2.1.val cursor.2.2.val) Post ?_ ?_ _ _ ?_ run) out rfl
+  · rintro ⟨fa, vs, k⟩ next ⟨within, heldF, heldV⟩ step
+    change Filled Named fa.val k.val at heldF
+    change Filled Moved vs.val k.val at heldV
+    simp only [convert_node_loop2.body] at step
+    split at step
+    · obtain ⟨c, readK, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨status, named, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases status with
+      | Err err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+      | Ok id =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+        obtain ⟨fa', pushF, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨c', readV, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨d, addV, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨vs', pushV, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨k', advanced, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+        obtain ⟨insideK, rfl⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok readK
+        obtain ⟨insideV, rfl⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok readV
+        obtain ⟨text, textAt, nameAt⟩ := etf_atom_id_text named
+        have sumV := UScalar.add_equiv base values.val[k.val]
+        rw [addV] at sumV
+        have counted := BeamcProofs.Ssa.add1_ok _ _ advanced
+        have newF : Named k.val id := by
+          intro c at_
+          rw [List.getElem?_eq_getElem insideK] at at_
+          obtain rfl := Option.some.inj at_
+          exact ⟨text, textAt, nameAt⟩
+        have newV : Moved k.val d := by
+          intro c at_
+          rw [List.getElem?_eq_getElem insideV] at at_
+          obtain rfl := Option.some.inj at_
+          exact sumV.2.1
+        exact ⟨by change k'.val ≤ _; omega, heldF.push (push_ok _ _ _ pushF) newF counted,
+          heldV.push (push_ok _ _ _ pushV) newV counted⟩
+    · split at step
+      · obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases status with
+        | Err err =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+        | Ok value =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+          obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          cases status <;>
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+      · obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases status with
+        | Err err =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+        | Ok value =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+          obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          cases status <;>
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+      · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+  · rintro ⟨fa, vs, k⟩ answer ⟨within, heldF, heldV⟩ step node success
+    change k.val ≤ keys.val.length at within
+    change Filled Named fa.val k.val at heldF
+    change Filled Moved vs.val k.val at heldV
+    simp only [convert_node_loop2.body] at step
+    split at step
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases status with
+      | Err err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+        cases step.trans success
+      | Ok value =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+    · rename_i stop
+      change ¬ k.val < keys.val.length at stop
+      have full : k.val = keys.val.length := by omega
+      have fields : NamedFields term atoms keys.val fa.val :=
+        ⟨(heldF.all full).1, fun i c at_ =>
+          ((heldF.all full).2 i c at_).imp fun _ found => ⟨found.1, found.2 c at_⟩⟩
+      have moved : keys.val.length = values.val.length → Shifted base values.val vs.val := fun lens =>
+        ⟨(heldV.all (full.trans lens)).1, fun i c at_ =>
+          ((heldV.all (full.trans lens)).2 i c at_).imp fun _ found => ⟨found.1, found.2 c at_⟩⟩
+      split at step
+      · obtain ⟨status, first, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases status with
+        | Err err =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+          cases step.trans success
+        | Ok m' =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+          obtain ⟨status, second, step⟩ := (bind_eq_ok _ _ _).mp step
+          cases status with
+          | Err err =>
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+            cases step.trans success
+          | Ok n' =>
+            simp only [bind_ok] at step
+            obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+            obtain rfl := (core.result.Result.Ok.inj success).symm
+            obtain ⟨mText, mAt, mNamed⟩ := etf_atom_id_text first
+            obtain ⟨nText, nAt, nNamed⟩ := etf_atom_id_text second
+            exact .record mAt mNamed nAt nNamed (by decide) fields moved
+      · obtain ⟨status, first, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases status with
+        | Err err =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+          cases step.trans success
+        | Ok m' =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+          obtain ⟨status, second, step⟩ := (bind_eq_ok _ _ _).mp step
+          cases status with
+          | Err err =>
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+            cases step.trans success
+          | Ok n' =>
+            simp only [bind_ok] at step
+            obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+            obtain rfl := (core.result.Result.Ok.inj success).symm
+            obtain ⟨mText, mAt, mNamed⟩ := etf_atom_id_text first
+            obtain ⟨nText, nAt, nNamed⟩ := etf_atom_id_text second
+            exact .record mAt mNamed nAt nNamed (by decide) fields moved
+      · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+        cases success
+  · exact ⟨by simp, ⟨by simp [alloc.vec.Vec.with_capacity], fun i hi => by simp at hi⟩,
+      ⟨by simp [alloc.vec.Vec.with_capacity], fun i hi => by simp at hi⟩⟩
 
 theorem convert_node_spec {term : EtfTerm} {k : Usize} {atoms : BeamcCore.Lift.ssa.atoms.AtomTable}
     {base : U32} {node : ssa.LitNode}
@@ -403,7 +592,13 @@ theorem convert_node_spec {term : EtfTerm} {k : Usize} {atoms : BeamcCore.Lift.s
         obtain ⟨mText, mAt, mNamed⟩ := etf_atom_id_text first
         obtain ⟨fText, fAt, fNamed⟩ := etf_atom_id_text second
         exact .exported mAt mNamed fAt fNamed
-  | NativeRecord flags m n keys values => exact .record
+  | NativeRecord flags m n keys values =>
+    -- A literal with a repeated field name is an error (`record_keys_distinct`).
+    obtain ⟨distinct, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    split at run
+    · exact converted_record run
+    · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
 
 /-! ### The value of a placed term -/
 
@@ -442,32 +637,27 @@ private theorem mapM_related {α β γ : Type} {f : α → Option γ} {g : β �
       exact obind_intro (each 0 a b rfl rfl x fx)
         (obind_intro (ih (by simpa using len) (fun i a' b' sa ob => each (i + 1) a' b' sa ob) rest') rfl)
 
-private theorem leaf_int_spec {records : List ssa.SsaRecordDef} {pre : Array (Option FullVal)}
+private theorem leaf_int_spec {pre : Array (Option FullVal)}
     {node : ssa.LitNode} {n : Int}
     (leaf : BeamcProofs.Sim.BeamToSsa.LiftLeafEncodings.LeafInt node n) :
-    BeamcProofs.Opt.Extracted.CoreToFullSsa.literalNodeSpec records pre node = some (.int n) := by
+    BeamcProofs.Opt.Extracted.CoreToFullSsa.literalNodeSpec pre node = some (.int n) := by
   cases leaf <;> rfl
 
-/-- No node of the arena is a native record. -/
+/-- No node of the arena is a native record: what the narrow check's fail-closed scan gives
+(`record_free`). Only `etfValue_total` reads it; `placed_value` covers native records. -/
 def RecordFree (term : EtfTerm) : Prop :=
   ∀ node ∈ term.nodes.val, ∀ (flags : U8) (m n : U32) (keys values : alloc.vec.Vec U32),
     node ≠ .NativeRecord flags m n keys values
 
-/-- Every decoded literal chunk of the program is free of native records: the premise the
-narrow check's fail-closed scan discharges (E1, `check_narrow`). -/
-def RecordFreeLiterals (prog : BeamcCore.Lift.beam.BeamProgram) : Prop :=
-  ∀ m ∈ prog.modules.val, ∀ bytes ∈ m.literals.val, ∀ term : EtfTerm,
-    beam.etf.decode_etf (alloc.vec.Vec.deref bytes) = ok (.Ok term) → RecordFree term
-
 /-- **A placed term has its reference value.** `term`'s node `k` sits converted at `start + k` in
 `p`'s literal pool (against the base `start`, which fits `u32`), the linked names are the lifter's
-duplicate-free atom names, and the arena is post-ordered without native records. Then wherever the
-reference value of node `k` is defined, at any fuel, the program link's literal `start + k` is it. -/
+duplicate-free atom names, and the arena is post-ordered. Then wherever the reference value of node
+`k` is defined, at any fuel, the program link's literal `start + k` is it. -/
 theorem placed_value {p : ssa.SsaProgram} {link : Frontend.Linkage}
     {atoms : BeamcCore.Lift.ssa.atoms.AtomTable}
     (names : link.names = atoms.names.val) (nodup : atoms.names.val.Nodup)
     {term : EtfTerm} {start : Nat} {base : U32} (baseVal : base.val = start)
-    (ordered : DecodedChildrenOrdered term) (recordFree : RecordFree term)
+    (ordered : DecodedChildrenOrdered term)
     (placed : ∀ k : Usize, k.val < term.nodes.val.length → ∃ node,
       convert_node term k atoms base = ok (.Ok node) ∧ p.literals.val[start + k.val]? = some node) :
     ∀ (fuel k : Nat) (v : FullVal), Frontend.etfValue link term fuel k = some v →
@@ -595,8 +785,49 @@ theorem placed_value {p : ssa.SsaProgram} {link : Frontend.Linkage}
       obtain rfl := atomValue fuel f fText f' fv fAt fNamed fRun
       obtain rfl := (Option.some.inj rest).symm
       rfl
-    | record =>
-      exact (recordFree _ (List.mem_of_getElem? atK) _ _ _ _ _ rfl).elim
+    | @record flags m n m' n' keys values fa vs exported mText nText mAt mNamed nAt nNamed visible named
+        shifted =>
+      change (if keys.length ≠ values.length || flags.val > 1 then none else _) = some v at run
+      split at run
+      · cases run
+      · rename_i accepted
+        have lengths : keys.val.length = values.val.length := by
+          by_contra differ
+          apply accepted
+          rw [Bool.or_eq_true]
+          exact Or.inl (decide_eq_true differ)
+        obtain ⟨mv, mRun, rest⟩ := obind_some run
+        obtain ⟨nv, nRun, rest⟩ := obind_some rest
+        obtain rfl := atomValue fuel m mText m' mv mAt mNamed mRun
+        obtain rfl := atomValue fuel n nText n' nv nAt nNamed nRun
+        obtain ⟨fields, mapped, rest⟩ := obind_some rest
+        obtain rfl := (Option.some.inj rest).symm
+        have moved := shifted lengths
+        have outLengths : fa.val.length = vs.val.length := by
+          rw [named.1, moved.1, lengths]
+        unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.literalNodeSpec
+        simp only [outLengths, ne_eq, not_true_eq_false, ite_false]
+        refine obind_intro (mapM_related (g := _) (out := fa.val.zip vs.val)
+          (by simp [named.1, moved.1]) ?_ mapped)
+          (by subst visible; by_cases one : flags.val = 1 <;> simp [one])
+        intro i pair pair' atPair atPair' x reference
+        obtain ⟨key, value⟩ := pair
+        obtain ⟨key', value'⟩ := pair'
+        rw [List.getElem?_zip_eq_some] at atPair atPair'
+        obtain ⟨atKey, atValue⟩ := atPair
+        obtain ⟨atKey', atValue'⟩ := atPair'
+        obtain ⟨k2, atK2, text, textAt, nameAt⟩ := named.2 i key atKey
+        obtain ⟨v2, atV2, vShift⟩ := moved.2 i value atValue
+        rw [atKey'] at atK2
+        rw [atValue'] at atV2
+        obtain rfl := Option.some.inj atK2
+        obtain rfl := Option.some.inj atV2
+        obtain ⟨a, aRun, rest⟩ := obind_some reference
+        obtain rfl := atomValue fuel key text key' a textAt nameAt aRun
+        obtain ⟨b, bRun, rest⟩ := obind_some rest
+        obtain rfl := (Option.some.inj rest).symm
+        exact obind_intro
+          (child value value' b (by simp [decodedChildren, List.mem_of_getElem? atValue]) vShift bRun) rfl
 
 /-! ### The reference literal table -/
 

@@ -173,7 +173,7 @@ theorem inRange (p : PlacedAt runtime core real lifted folded entry s t op instr
 
 theorem linked (p : PlacedAt runtime core real lifted folded entry s t op instruction) :
     LiftReadPrefix.ImmediatesLinked core p.site.context p.site.lifted.input p.site.lifted.emitted :=
-  placed_immediates p.setting p.shape.recordFree p.site
+  placed_immediates p.setting p.site
 
 theorem inModule (p : PlacedAt runtime core real lifted folded entry s t op instruction) :
     p.site.lifted.input.m ∈ real.beam.modules.val :=

@@ -780,7 +780,7 @@ theorem production_gvn_literal_table {core optimized : ssa.SsaProgram} {fi : Std
     {removed : Std.U32} (actual : opt.gvn.gvn core fi = ok (removed, optimized)) :
     literalTable optimized = literalTable core := by
   obtain ⟨_, _, _, rfl⟩ := production_gvn_preserves_function actual
-  exact Extracted.CoreToFullSsa.literalTable_congr rfl rfl
+  exact Extracted.CoreToFullSsa.literalTable_congr rfl
 
 /-- A translated duplicate literal can be replayed from the cached representative.
 The key and the original program's arena determine exactly the same value. -/

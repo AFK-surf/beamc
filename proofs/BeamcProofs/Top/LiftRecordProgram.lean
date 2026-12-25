@@ -192,7 +192,7 @@ theorem record_family_outcomes : RecordOutcomes := by
     obtain ⟨stop, stopAt, within⟩ :=
       placementInsideAll runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
     have below := registersBelow runtime core real lifted folded s t ins setting site stop stopAt within found
-    have linked := LiftCleanEntry.placed_immediates setting fits.recordFree site
+    have linked := LiftCleanEntry.placed_immediates setting site
     obtain ⟨-, xNarrow, -⟩ := LiftCleanEntry.placed_layout setting fits.toPlainBytecode site
     have codeFits : F0CodeFits real := fits.codeFits
     have covered := placement_atoms_covered setting site

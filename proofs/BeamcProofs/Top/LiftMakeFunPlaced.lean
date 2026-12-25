@@ -9,8 +9,7 @@ import BeamcProofs.Top.NarrowLiterals
 `make_fun3` translates under the run's FunT index table to the closure of its FunT entry
 (`LiftMakeFunLink.makeFun_linked`, its premises from the narrow check as in
 `LiftMakeFunRows.callsMade_of_narrow`); `READ-IMM-LINK`: the placement's atoms
-(`LiftAtomSite.constAtoms`) and literals (`LiftLiteralSite.placement_literals`, record-free by the
-narrow check's literal scan). -/
+(`LiftAtomSite.constAtoms`) and literals (`LiftLiteralSite.placement_literals`). -/
 
 namespace BeamcProofs.Top.LiftHopGeneric
 
@@ -127,10 +126,8 @@ theorem makeFunLinkedF0 : LiftF0Sites.MakeFunLinkedF0 := by
 
 /-- **`READ-IMM-LINK` on the narrow build.** -/
 theorem immediatesF0 : LiftF0Sites.ImmediatesF0 := by
-  intro World runtime core _ real lifted folded s t setting tailBif site
+  intro World runtime core _ real lifted folded s t setting _ site
   exact ⟨LiftAtomSite.constAtoms runtime core real lifted folded s.frame t.frame setting site,
-    fun i id v mapped resolved => LiftLiteralSite.placement_literals setting site
-      (fun m hm bytes hb term dec => NarrowLiterals.recordFreeLiterals_of_narrow tailBif.narrow m hm bytes hb term dec)
-      mapped resolved⟩
+    fun i id v mapped resolved => LiftLiteralSite.placement_literals setting site mapped resolved⟩
 
 end BeamcProofs.Top.LiftHopGeneric
