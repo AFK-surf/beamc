@@ -56,7 +56,7 @@ ACCEPTS = ["bif_table", "inflate", "cert.macho.tables", "library_ints", "library
            "cert.x86.match_ctx", "cert.a64.match_ctx", "cert.x86.strict", "cert.a64.strict", "cert.x86.cut", "cert.x86.verify",
            *(f"{i}.{s}" for i in ISAS for s in ("select", "tables", "literals"))]
 REFUSES = ["cert.x86.odd_register", "cert.x86.plain_verify", "cert.ssa_lift", "cert.ssa_verify", "cert.ssa_wf", "cert.ssa_narrow", "cert.ssa_lower", "cert.ssa_made.x86.select", "cert.ssa_made.x86.strict", "cert.ssa_changed.x86.select", "cert.ssa_changed.x86.strict",
-           "fragment", "cert.narrow", "cert.wf", "cert.x86.strict", "cert.a64.strict", "cert.x86.cut", "cert.x86.verify",
+           "fragment", "cert.narrow", "cert.wf", "cert.x86.strict", "cert.a64.strict", "cert.x86.cut", "cert.x86.cut_csr_base", "cert.x86.verify",
            "cert.x86.mutant_strict", "cert.x86.mutant_verify", "cert.x86.mutant_image_verify",
            *(f"cert.odd_select.{what}" for what in ODD_SELECTS),
            *(f"{i}.{s}_changed" for i in ISAS for s in ("tables", "literals"))]
@@ -69,7 +69,7 @@ def kind(name):
 
 def outcome(name, v):
     """`Ok`, `Err` or `Panic`; the cut check answers `Ok((function, code))`, and accepts with code 0."""
-    if name == "cert.x86.cut" and isinstance(v, dict) and v["Ok"][1]:
+    if name in ("cert.x86.cut", "cert.x86.cut_csr_base") and isinstance(v, dict) and v["Ok"][1]:
         return "Err"
     return next(iter(v)) if isinstance(v, dict) else v
 

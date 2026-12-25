@@ -1,6 +1,6 @@
 # Extracted functions no program of scripts/stage-programs*.txt executes; written by scripts/stage-cover.py, which says
 # what the columns are. Constants and derived impls are not listed.
-# Measured on the git trees: crates/beamc-core 6e18df20c9587db0b84e1bae3104fb9374ac53a7, proofs/BeamcCore 306f8c59f7dd02e68816d26aea0430527450738a
+# Measured on the git trees: crates/beamc-core 1bf225da83614ade56b7228f42871b7942dadd0a, proofs/BeamcCore 0d41cc83d22d75a06a5aa9fa069e1042c50ef359
 slice	state	scope	function
 Attach	orch-diff	certified	beamc_core::module_reflection::link_reflection
 CertCheck	not executed	cut	<beamc_core::certcheck_word::Lits>::has

@@ -117,6 +117,9 @@ def back (broken : Bool) (c : Case) (route : String) (cert : Bool) (low : BeamcC
       if let some certs ← input (α := alloc.vec.Vec BeamcCore.Opt.certfmt.Cert) c s!"{route}.{isa}.cut_certs" then
         let _ ← total s!"{route}.{isa}.cut"
           (BeamcCore.CertCheck.certcheck_mach.path_check.check_program_cut low target m certs.deref)
+        if let some changed ← input (α := BeamcCore.Mach.mach.PhysMachProgram) c s!"{route}.{isa}.odd_csr_base" then
+          let _ ← total s!"{route}.{isa}.cut_csr_base"
+            (BeamcCore.CertCheck.certcheck_mach.path_check.check_program_cut low target changed certs.deref)
     for what in ["float", "setcc", "register"] do
       if let some changed ← input (α := BeamcCore.Mach.mach.PhysMachProgram) c s!"{route}.{isa}.odd_{what}" then
         let _ ← stage (·.message) s!"{route}.{isa}.odd_{what}"
