@@ -269,9 +269,9 @@ theorem WorldStoreApplyFree.fetches {names : Nat → String} {runtime : Runtime 
     (∀ m ∈ msgs, m.2.ApplyFree names) ∧ (∀ e, exit = some e → e.ApplyFree names) ∧ ok w' := by
   induction hf with
   | done w => exact ⟨fun _ hm => (by cases hm), fun _ he => (by cases he), hw⟩
-  | @fetch w w₁ w' f msgs exit hstep _ ih =>
+  | @fetch w w₁ w' f msgs exit hstep _ _ ih =>
     obtain ⟨hm, he, hw₁⟩ := h.fetch w pid hw
-    rw [hstep] at hm he hw₁
+    rw [hstep.1] at hm he hw₁
     obtain ⟨im, ie, iw⟩ := ih hw₁
     refine ⟨fun m hin => ?_, fun e hx => ?_, iw⟩
     · rcases List.mem_append.mp hin with hin | hin
@@ -367,6 +367,34 @@ theorem af_list_cons {args : List FullVal} (ha : ∀ a ∈ args, a.ApplyFree nam
   | nil => exact .nil
   | cons a rest ih =>
     exact .cons (ha a (List.mem_cons_self ..)) (ih fun x hx => ha x (List.mem_cons_of_mem _ hx))
+
+theorem lookIn_applyFree {runtime : Runtime World} (hw : WorldStoreApplyFree names runtime ok)
+    {process : Process World} (h : process.mailbox.ApplyFree names ∧ ok process.world) :
+    (runtime.lookIn process).mailbox.ApplyFree names ∧ ok (runtime.lookIn process).world := by
+  unfold Runtime.lookIn
+  split
+  · exact h
+  · rename_i msgs w hl
+    have hlook := hw.look _ _ msgs w h.2 hl
+    exact ⟨mailbox_enqueueAll msgs h.1 hlook.1, hlook.2⟩
+
+/-- A poll's messages are its fetch's, and it leaves the world of that fetch or the one it began in. -/
+theorem wait_applyFree {runtime : Runtime World} (hw : WorldStoreApplyFree names runtime ok)
+    (world : World) (pid : EntityId) (duration : Option Nat) (hok : ok world) :
+    (∀ msgs, (runtime.wait world pid duration).1 = .arrived msgs → ∀ m ∈ msgs, m.2.ApplyFree names) ∧
+      (∀ msgs, (runtime.wait world pid duration).1 = .timedOut msgs →
+        ∀ m ∈ msgs, m.2.ApplyFree names) ∧
+      ok (runtime.wait world pid duration).2 := by
+  have hf := hw.fetch world pid hok
+  refine ⟨fun msgs h => ?_, fun msgs h => ?_, ?_⟩
+  · rw [Runtime.wait_arrived (Prod.ext h rfl)]; exact hf.1
+  · rw [Runtime.wait_timedOut (Prod.ext h rfl)]; exact hf.1
+  · simp only [Runtime.wait]
+    split
+    · exact hok
+    · split
+      · exact hf.2.2
+      · split <;> exact hf.2.2
 
 theorem mailbox_af_reset' {mb : Mailbox} (h : mb.ApplyFree names) : mb.reset.ApplyFree names :=
   ⟨h.1, fun _ hm => by cases hm⟩
@@ -614,15 +642,17 @@ theorem waitTimeout_applyFree {runtime : Runtime World} (hw : WorldStoreApplyFre
     by_cases h0 : duration = some 0
     · rw [if_pos h0]; exact ⟨h.1, h.2.1, mailbox_af_reset' h.2.2.1, h.2.2.2⟩
     · rw [if_neg h0]
-      have hwait := hw.wait s.process.world s.process.pid duration h.2.2.2
+      have hwait := wait_applyFree hw s.process.world s.process.pid duration h.2.2.2
       split
       · rename_i msgs heq
         refine step_prepend (jump_applyFree ?_ runtime resume) _
-        exact ⟨h.1, h.2.1, mailbox_enqueueAll msgs h.2.2.1 (hwait.1 msgs heq), hwait.2⟩
-      · split
-        · exact ⟨h.1, h.2.1, mailbox_af_reset' h.2.2.1, hwait.2⟩
-        · exact ⟨h.1, h.2.1, h.2.2.1, hwait.2⟩
-      · exact ⟨h.1, h.2.1, h.2.2.1, hwait.2⟩
+        exact ⟨h.1, h.2.1, mailbox_enqueueAll msgs h.2.2.1 (hwait.1 msgs heq), hwait.2.2⟩
+      · rename_i msgs heq
+        split
+        · exact ⟨h.1, h.2.1, mailbox_af_reset' (mailbox_enqueueAll msgs h.2.2.1 (hwait.2.1 msgs heq)),
+            hwait.2.2⟩
+        · exact ⟨h.1, h.2.1, h.2.2.1, hwait.2.2⟩
+      · exact ⟨h.1, h.2.1, h.2.2.1, hwait.2.2⟩
 
 /-! ## The program's static operands -/
 
@@ -756,13 +786,14 @@ private theorem mapPutMany_world (exact : Bool) (process : Process World) (hok :
 
 open private evalIndependent arithmetic fixnumCheckedOutcome divRem floatArith mapPutMany mapGetMany
   bsGetFloatAt consume consumeDecoded from BeamcProofs.Spec.FullPrim in
-/-- Only `send` and the three builtin calls touch the world. -/
+/-- Only `send`, the three builtin calls and the two looks at the mailbox (`Runtime.lookIn`) touch the world. -/
 theorem prim_world (runtime : Runtime World) (caller : Nat) (process : Process World) (op : Prim)
     (args : List FullVal) (hok : ok process.world)
     (hbif : ∀ m f, (op = .callBif m f ∨ op = .callSizeBif m f ∧ oversized process args = false ∨
         op = .callTotalBif m f ∧ ∃ value, (runtime.bifCall process caller m f args).1 = .returned value) →
       ok (runtime.bifCall process caller m f args).2.1)
-    (hsend : ∀ d ∈ args, ∀ m ∈ args, ok (runtime.send process.world process.pid d m).2) :
+    (hsend : ∀ d ∈ args, ∀ m ∈ args, ok (runtime.send process.world process.pid d m).2)
+    (hlook : ok (runtime.lookIn process).world) :
     PrimWorld ok (Prim.eval runtime caller process op args) := by
   unfold Prim.eval
   split
@@ -794,6 +825,7 @@ theorem prim_world (runtime : Runtime World) (caller : Nat) (process : Process W
     split
     all_goals first
       | exact hok
+      | exact hlook
       | trivial
       | (have hs := hsend _ (List.mem_cons_self ..) _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
          generalize runtime.send _ _ _ _ = r at hs ⊢
@@ -812,6 +844,7 @@ theorem prim_world (runtime : Runtime World) (caller : Nat) (process : Process W
           | skip
          repeat' first
            | exact hok
+           | exact hlook
            | trivial
            | split
            | dsimp only
@@ -841,9 +874,11 @@ theorem prim_ok {runtime : Runtime World} (hw : WorldStoreApplyFree names runtim
       cases o <;> exact id
   exact primOk_of
     (Prim.eval_applyFree runtime caller process op args hop ha hmb.1 (fun m f h => (hb m f h).1)
-      (fun d m e w hd hm h => (hw.send _ _ d m hmb.2 hd hm).1 e (by rw [h])))
+      (fun d m e w hd hm h => (hw.send _ _ d m hmb.2 hd hm).1 e (by rw [h]))
+      (lookIn_applyFree hw hmb).1)
     (prim_world runtime caller process op args hmb.2 (fun m f h => (hb m f h).2)
-      (fun d hd m hm => (hw.send _ _ d m hmb.2 (ha d hd) (ha m hm)).2))
+      (fun d hd m hm => (hw.send _ _ d m hmb.2 (ha d hd) (ha m hm)).2)
+      (lookIn_applyFree hw hmb).2)
 
 theorem extPrim_ok {runtime : Runtime World} (hw : WorldStoreApplyFree names runtime ok) (caller : Nat) {process : Process World} :
     ∀ {op : ExtPrim} {args : List FullVal}, ExtPrim.ApplyFreeOp names op →
@@ -1237,15 +1272,16 @@ theorem execExt_ok {runtime : Runtime World} (hw : WorldStoreApplyFree names run
       · rw [he]; exact hb.2.2 c hc
   | recvPeek message flag =>
     apply stepOk_of
-    refine ⟨⟨regs_write ?_ (.bool _), h.1.2⟩, h.2.1, ⟨h.2.2.1.1, ?_⟩, h.2.2.2⟩
+    have hl := lookIn_applyFree hw h.2.2
+    refine ⟨⟨regs_write ?_ (.bool _), h.1.2⟩, h.2.1, ⟨hl.1.1, ?_⟩, hl.2⟩
     · intro q w hq
       simp only at hq
       split at hq
       · obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.mp hq
-        exact peek_applyFree h.2.2.1 hm
+        exact peek_applyFree hl.1 hm
       · exact h.1.1 q w hq
     · intro m hm
-      exact peek_applyFree h.2.2.1 hm
+      exact peek_applyFree hl.1 hm
   | recvWait d timedOut resume =>
     simp only [execExt]
     split

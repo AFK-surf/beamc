@@ -473,8 +473,14 @@ def known_classes(root):
                 fail("%s: the last column must name the discrepancy class: %r" % (f, line[:80]))
             key = label + cols[-1]
             counts[key] = counts.get(key, 0) + 1
+    # No case left closes the classes, but only where the lists are those of a run that compared something
+    # (scripts/refsem-check.sh fails when they are not what it finds): an emptied or cut file is no such list.
     if not counts:
-        fail("%s has no case: SPEC-OTP would read as closed" % KNOWN_TSV)
+        for name, header in (("known.tsv", r"# id\t"), ("known_module.tsv", r"#SF executed=[1-9]"),
+                             ("known_module_v1.tsv", r"#SF v1=[1-9]\d* executed=[1-9]")):
+            f = os.path.join(os.path.dirname(path), name)
+            if not os.path.exists(f) or not re.search("^" + header, open(f).read(), re.M):
+                fail("%s has no case and no header of a run: SPEC-OTP would read as closed" % f)
     landed = {key.split(": ", 1)[-1] for key in counts}
     for cls, _ in SPEC_OTP_PENDING:
         if cls in landed:
@@ -1083,7 +1089,7 @@ def main(obligations_file):
         ("SPEC-UNMODELED: spec gaps that make a step stuck, not yet split into undefined / unmodeled (%d textual .malformed occurrences)"
          % sum(n for _, n in malformed), 1, "mechanical count, one row"),
         ("IMAGE-DATA: compiler data sections outside Image", 1, "non-mechanical"),
-        ("RT-RECVWAIT: native wait agrees with runtime.wait (moved out of TCB-ORACLE)", 1, "non-mechanical"),
+        ("RT-RECVWAIT: native wait agrees with Runtime.wait, one fetch read with runtime.expired (moved out of TCB-ORACLE)", 1, "non-mechanical"),
         ("BOOT-CLOSURE: processes started with a closure value (spawn/1, spawn/3 with a fun)", 1,
          "non-mechanical"),
         ("META removable by extraction", len(META_REMOVABLE), "non-mechanical"),

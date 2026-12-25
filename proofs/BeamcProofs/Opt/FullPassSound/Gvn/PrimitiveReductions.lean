@@ -56,6 +56,7 @@ private theorem independent_keeps_reductions (runtime : Runtime World)
     repeat' first
       | exact True.intro
       | rfl
+      | exact runtime.lookIn_reds process
       | split
       | dsimp only; split
       | unfoldPrimitive consumeDecoded

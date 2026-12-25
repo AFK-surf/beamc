@@ -35,7 +35,6 @@ private def runtime : Runtime Unit where
   sliceReds := 1
   invokeBif := fun w _ => (.returned .nil, w)
   send := fun w _ _ m => (.returned m, w)
-  wait := fun w _ _ => (.blocked, w)
 
 private def process : Process Unit := ⟨⟨0, 0, 1, 0⟩, 0, #[], {}, ()⟩
 private def value : FullVal := .int 27
@@ -183,7 +182,8 @@ theorem production_loop_yields :
     rw [show atoms.val = echoAtoms from atomNames]
     exact ⟨.inl rfl, .inl rfl⟩
   have compatible : LiftRename.EncodingCompatible (LiftRename.forward names) runtime id :=
-    LiftRename.RuntimeCompatible.of_constant_waiting _ _ (fun _ _ => rfl) (fun _ _ _ => rfl)
+    LiftRename.RuntimeCompatible.of_constant_waiting _ _ (fun _ _ => rfl) (fun _ _ => rfl)
+      (fun _ _ _ => rfl)
   have validCall : call.ValidFor (LiftVertical.project (target atoms)) := by
     intro arg member
     obtain rfl := List.mem_singleton.mp member

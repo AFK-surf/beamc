@@ -109,9 +109,8 @@ structure WorldStoreApplyFree (names : Nat → String) (runtime : Runtime World)
   send : ∀ world pid d m, ok world → d.ApplyFree names → m.ApplyFree names →
     (∀ e, (runtime.send world pid d m).1 = .raised e → e.ApplyFree names) ∧
       ok (runtime.send world pid d m).2
-  wait : ∀ world pid dur, ok world →
-    (∀ msgs, (runtime.wait world pid dur).1 = .arrived msgs → ∀ m ∈ msgs, m.2.ApplyFree names) ∧
-      ok (runtime.wait world pid dur).2
+  look : ∀ world pid msgs next, ok world → runtime.look world pid = some (msgs, next) →
+    (∀ m ∈ msgs, m.2.ApplyFree names) ∧ ok next
   fetch : ∀ world pid, ok world →
     (∀ m ∈ (runtime.fetch world pid).1.messages, m.2.ApplyFree names) ∧
     (∀ e, (runtime.fetch world pid).1.exit = some e → e.ApplyFree names) ∧

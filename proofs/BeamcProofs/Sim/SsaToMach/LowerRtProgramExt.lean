@@ -212,7 +212,7 @@ def unitRuntime : Runtime Unit :=
     markerSlots := 8
     invokeBif := fun w _ => (.returned (.int 0), w)
     send := fun w _ _ _ => (.returned (.int 0), w)
-    wait := fun w _ _ => (.timedOut, w) }
+    expired := fun _ _ _ => true }
 
 /-- What the certified build keeps of each function's header: its id and parameter types. -/
 theorem certified_ids {f : ssa.SsaFunction} {all : U32} {mode : U64}
