@@ -119,12 +119,13 @@ theorem src_sync_facts_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
     have hsyn : Sync2 psS0' psE := walk_cursors chE nb
     have g : Fr arS0' arE := walk_fr (rowFr _ _) (termFr _ _) chE nb
     rw [har, hps]
+    have nov : arS0'.overflow = false := by
+      cases hov : arS0'.overflow
+      · rfl
+      · have := g.1 hov
+        rw [finE.1] at this; cases this
     exact ⟨finE, BeamcProofs.SsaSym.Ext.ext_prefix (g.2 finE.1 (by have := finE.2.1; omega)), hsyn.log,
-      hsyn.2 h0, by
-        cases hov : arS0'.overflow
-        · rfl
-        · have := g.1 hov
-          rw [finE.1] at this; cases this⟩
+      hsyn.2 h0, nov, hsyn.1⟩
   · exfalso
     have hp := src_walk_empty_ps hwalk he
     subst hp

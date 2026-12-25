@@ -266,7 +266,7 @@ theorem before {Zn : BeamcProofs.CertCheck.Region.Zones}
           subst this
           rcases h with rfl | rfl <;> decide
         · cases he
-        · rcases mem_regs (ep := 0#u32) he with rfl | rfl <;> decide
+        · rcases mem_regs (ep := 0#u32) (ps := vec []) he with rfl | rfl <;> decide
         · cases he
         · exact absurd none_eq h
       intro y hy
