@@ -402,7 +402,8 @@ theorem rt_absurd {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
       ⟨kind, ws, hr⟩ | ⟨-, ho⟩
     · rw [hr] at eq
       exact grow_refused eq
-    · exact absurd hop (ho.ne_growStack n)
+    · rw [hop] at ho
+      cases ho.callRt
 
 end Checker
 
@@ -522,7 +523,8 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
   · have e := c.eq
     rw [hr, hcop] at e
     exact grow_refused e
-  · exact absurd hcop (ho.ne_growStack k)
+  · rw [hcop] at ho
+    cases ho.callRt
 
 end Guard
 
