@@ -12,6 +12,7 @@ import BeamcProofs.Top.CutStatics
 import BeamcProofs.Top.CutWholeBootOf
 import BeamcProofs.Top.FunctionIds
 import BeamcProofs.Top.GuardRunsCutX86
+import BeamcProofs.Top.KeysOf
 import BeamcProofs.Top.MoveStatOf
 import BeamcProofs.Top.SegStatOf
 import BeamcProofs.Top.StubStatOf
@@ -28,7 +29,7 @@ At a finished encoding no step calls a runtime entry other than the safepoints (
 encoder admits no such row, so `StepsOwed`'s premise `StepOpen` holds of every step.
 
 Proved here from the run: the static facts of every function (`ProgStat`, `MoveStat`, `StubStat`, `BifStat`, `SegStat`,
-`CallersStat`), the resolver's and the builtins' keys (`keys_of`, `bifKeys_of`), the propagation codes, and what every
+`CallersStat`), the resolver's and the builtins' keys (`KeysOf.keys_of`, P4; `bifKeys_of`), the propagation codes, and what every
 run from a boot state owes (`StubRun.runsOwe_of`, `StepsOwed.steps_owed`).
 
 Premises of the runtime and the loader (fields of `NativeModel.LoadsImage`): `loads`, `bifTable`, `interned`,
@@ -157,18 +158,6 @@ theorem bifKeys_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E 
     show E.prog.bifOfKey k'.val = _
     rw [keyed, ← ea]
     exact e
-
-/-- **`Keys` of an accepted program** (the packed resolver's). -/
-theorem keys_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
-    {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
-    (sem : (E.tbl.row (.thunk .applyMfaPacked)).sem = .applyMfa (.packed unpack) exportOf)
-    (fields : ∀ w, unpack w = some (w.toNat % 65536, w.toNat / 65536 % 65536, w.toNat / 4294967296 % 65536))
-    (atoms : ∀ n s, (alloc.vec.Vec.deref low.atom_table).val[n]? = some s → E.prog.atomName n = s) :
-    Keys (wprog E p t mach'.functions.val.length D W rd) unpack exportOf where
-  sem := sem
-  unpack := fields
-  atoms g hg i s hs := atoms i s (by rw [← A.atoms g hg]; exact hs)
-  uniq f h := packed_uniq ((CutPropCode.thunkOf_eq rd L f.val).symm.trans h)
 
 end Keys
 
@@ -331,9 +320,10 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
     addrOf).prog
   have BK := bifKeys_of (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals
     (directBifKey obj) addrOf).prog) L A (inst.bifOfKey.trans (congrArg directBifKeyOf eqs.1))
-  have K := keys_of (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals
-    (directBifKey obj) addrOf).prog) L A (packedSem_inst _ runtime lowered st) unpackMfa_fields
-    fun _ _ hs => atomName_inst cs cert inst.atomName hs
+  have K := KeysOf.keys_of (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals
+    (directBifKey obj) addrOf).prog)
+    (exportOf := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).exportOf)
+    A rfl fun _ _ hs => atomName_inst cs cert inst.atomName (by rw [BeamcProofs.Ssa.deref_val]; exact hs)
   have rt := CutRtOps.rt_op_of_linked L enc.target enc.layout
   have F : FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
       runtime lowered (certCut st.low (lowOf st)) (fun process => runtime.F0FetchCommute process.pid link.names)

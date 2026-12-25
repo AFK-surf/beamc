@@ -17,7 +17,7 @@ import BeamcProofs.Top.NativeXRetFactsX86
 * `instEnv`, `linkedX86_inst`: the environment, and `LinkedX86` of it;
 * `hp_lowOf`, `wfTyped_lowOf`, `exports_lowOf`: `progStat_of`'s facts of the source program;
 * `ver_of_accepts`, `fits_of_accepts`, `linkOk_inst`, `litFacts_inst`: the fields of `FnOwes` of the same names;
-* `packedSem_inst`, `unpackMfa_fields`, `atomName_inst`: the fields `sem`, `unpack` and `atoms` of `ResolverKey.Keys`.
+* `atomName_inst`: the field `atoms` of `ResolverKey.Keys`.
 
 The environment gives no literal an address: the cut route refuses every literal `LeaSym` (reason 73,
 `CUT_LITERAL_LEA`).
@@ -248,16 +248,7 @@ theorem litFacts_inst {g : Nat} {d : CutFnData} :
 
 end
 
-/-! ## The resolver's row and names (`ResolverKey.Keys`) -/
-
-/-- `Keys.sem`: the packed resolver's row reads the instance's own decoding and exports. -/
-theorem packedSem_inst (i : MachEvInst) (runtime : Runtime World) (lowered : FullSsa.Program) (st : Stages) :
-    ((instEnv i runtime lowered st).tbl.row (.thunk .applyMfaPacked)).sem = .applyMfa (.packed i.unpack) i.exportOf :=
-  rfl
-
-/-- `Keys.unpack`, at `instX86`'s decoding. -/
-theorem unpackMfa_fields (w : BitVec 64) :
-    unpackMfa w = some (w.toNat % 65536, w.toNat / 65536 % 65536, w.toNat / 4294967296 % 65536) := rfl
+/-! ## The resolver's names (`ResolverKey.Keys`) -/
 
 /-- `Keys.atoms`: the producer reads the lowered program's atom table, whose names are the selected program's. -/
 theorem atomName_inst {mode : U64} {raw : List (Slice Std.U8)} {target : Target}
