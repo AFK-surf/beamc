@@ -2950,12 +2950,18 @@ fn is_frame_exit(op: &MachOp) -> bool {
 }
 
 // One-op tests, each its own function: Aeneas joins no `let` over a `match` with calls or `&&` in it.
+fn is_packed_call(op: &MachOp) -> bool {
+    match op {
+        MachOp::CallFunc { func, .. } => *func == NativeThunk::ApplyMfaPacked.func_id(),
+        _ => false,
+    }
+}
+
 /// A resolver's call: the packed thunk's, or `ApplyMfa` with the name in registers.
 fn is_resolver_call(op: &MachOp) -> bool {
     match op {
-        MachOp::CallFunc { func, .. } => *func == NativeThunk::ApplyMfaPacked.func_id(),
         MachOp::CallRt { sym, .. } => *sym == RtSym::ApplyMfa,
-        _ => false,
+        _ => is_packed_call(op),
     }
 }
 
@@ -2990,10 +2996,13 @@ fn resolver_head(ops: &[MachOp], cret: u8, k: usize) -> bool {
 }
 
 /// Reason 105 at op `k`: an indirect call or jump goes through `cret` at the end of a
-/// resolver's call, `resolver_head; CallInd cret` or `resolver_head; FrameExit; TailJmpInd cret`.
+/// resolver's call, `resolver_head; CallInd cret` (the packed resolver only) or
+/// `resolver_head; FrameExit; TailJmpInd cret`.
 fn ind_jump_ok(ops: &[MachOp], cret: u8, k: usize) -> bool {
     match &ops[k] {
-        MachOp::CallInd { reg, .. } => *reg == cret && k >= 3 && resolver_head(ops, cret, k - 3),
+        MachOp::CallInd { reg, .. } => {
+            *reg == cret && k >= 3 && is_packed_call(&ops[k - 3]) && resolver_head(ops, cret, k - 3)
+        }
         MachOp::TailJmpInd { reg } => {
             *reg == cret && k >= 4 && is_frame_exit(&ops[k - 1]) && resolver_head(ops, cret, k - 4)
         }
@@ -4435,13 +4444,16 @@ mod struct_tests {
         assert_eq!(resolver(test0(0), Cond::Eq, alloc::vec![ind(0)]), Ok(()));
         assert_eq!(resolver(test0(0), Cond::Eq, alloc::vec![exit.clone(), tail.clone()]), Ok(()));
         assert_eq!(resolver(test0(0), Cond::Eq, alloc::vec![exit.clone(), MachOp::TailJmpInd { reg: 1 }]), Err(105));
-        // The resolver that takes the name in registers, and a runtime call that is none.
-        let by = |sym| {
-            let call = MachOp::CallRt { sym, safepoint: 0 };
-            checked(&probe, alloc::vec![call, test0(0), MachOp::Jcc { cond: Cond::Eq, label: 2 }, exit.clone(), tail.clone(), MachOp::Label(2), MachOp::Trap], 8)
+        // The resolver that takes the name in registers, tail calls only, and a runtime call that is none.
+        let by = |sym, last: alloc::vec::Vec<MachOp>| {
+            let mut body = alloc::vec![MachOp::CallRt { sym, safepoint: 0 }, test0(0), MachOp::Jcc { cond: Cond::Eq, label: 2 }];
+            body.extend(last);
+            body.extend([MachOp::Trap, MachOp::Label(2), MachOp::Trap]);
+            checked(&probe, body, 8)
         };
-        assert_eq!(by(crate::mach::RtSym::ApplyMfa), Ok(()));
-        assert_eq!(by(crate::mach::RtSym::ApplyFun), Err(105));
+        assert_eq!(by(crate::mach::RtSym::ApplyMfa, alloc::vec![exit.clone(), tail.clone()]), Ok(()));
+        assert_eq!(by(crate::mach::RtSym::ApplyMfa, alloc::vec![ind(0)]), Err(105));
+        assert_eq!(by(crate::mach::RtSym::ApplyFun, alloc::vec![exit.clone(), tail.clone()]), Err(105));
         assert_eq!(resolver(test0(0), Cond::Eq, alloc::vec![ind(1)]), Err(105));
         assert_eq!(resolver(test0(1), Cond::Eq, alloc::vec![ind(0)]), Err(105));
         assert_eq!(resolver(test0(0), Cond::Ne, alloc::vec![ind(0)]), Err(105));
