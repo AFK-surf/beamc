@@ -9,7 +9,7 @@ from the boot state `s0` ends in a state satisfying `g` (`X86Ahead` with `g := G
 `X86HeapAhead` with `g := HeapRegOk`). On the cut hop they come from the checker's relation: the
 certificate's obligations simulate every machine step from a related state into a related state
 (`certSimM_of_obligations`), so every state a path from a related boot state reaches is related
-and reachable from `s0`; a `g` that holds at every such state (`hg`, the `GuardOb` shape) then holds
+and reachable from `s0`; a `g` that holds at every such state (`hg`, the `RelGuardOb` shape) then holds
 ahead (`guardAhead_of_relI`).
 
 `HeapOb` is that shape for the heap register's bound (`CUT-HEAP-BUMP`), stated over an arbitrary
@@ -26,8 +26,8 @@ open BeamcProofs.RouteB.Checker
 variable {World : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
   {tbl : MachEv.AbiTable World} {runtime : Runtime World} {code : FullSsa.Program}
 
-/-- **`g` at the related states reachable from a boot state** (the shape of
-`CutCompose.GuardOb`, for any per-state predicate `g`). -/
+/-- **`g` at the related states reachable from a boot state**, for any per-state
+predicate `g`. -/
 def RelGuardOb (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
     (tbl : MachEv.AbiTable World) (runtime : Runtime World) (code : FullSsa.Program)
     (C : Checked (machSem arch abi prog tbl runtime code)) (g : MachEv.State World → Prop) : Prop :=
