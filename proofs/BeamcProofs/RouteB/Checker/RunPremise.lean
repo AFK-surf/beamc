@@ -1,6 +1,7 @@
 import BeamcProofs.RouteB.Checker.EpochFacts
 import BeamcProofs.RouteB.E2.TermCmpCode
 import BeamcProofs.Sim.ReprRules.TermCmp
+import BeamcProofs.SsaSym.SrcDecided
 
 /-!
 # What `Ok` owes the src decisions (DECIDE-SOUND; B3)
@@ -42,14 +43,11 @@ def TermCmpRun (names : List String) (ps : certcheck_mach.path_check.P) (floor e
     ∀ va vb, FullRepr E.view (ρ a.val) va → FullRepr E.view (ρ b.val) vb →
       BeamcProofs.Sim.ReprRules.BifCmpResult names (decide (x ≠ 0)) va vb (ρ i)
 
-/-- **The recorded src decisions are true**: each is a machine-word node (about which the value
-layer says nothing) or a src condition with that value. The src run has executed every one of
-them, so the value exists; this is not conditional on it. -/
+/-- **The recorded src decisions are true** (`Decides`): each is a src condition with that value. The
+src run has executed every one of them, so the value exists; this is not conditional on it. -/
 def DecidedTrue (V : BeamcProofs.SsaSym.Env) (T : BeamcCore.Opt.ssa_sym.sym.Arena)
     (ps : certcheck_mach.path_check.P) : Prop :=
   ∀ p ∈ ps.decided.val,
-    (∃ w, (BeamcProofs.SsaSym.Ext.absArena T)[p.1.val]? = some (.word w)) ∨
-    BeamcProofs.SsaSym.denoteFails (BeamcProofs.SsaSym.Ext.absArena T) V p.1.val = some p.2 ∨
-    BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena T) V p.1.val = some (.bool p.2)
+    BeamcProofs.SsaSym.Ext.Decides (BeamcProofs.SsaSym.Ext.absArena T) V p
 
 end BeamcProofs.RouteB.Cut.Word
