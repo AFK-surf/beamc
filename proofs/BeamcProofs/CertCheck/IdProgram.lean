@@ -147,12 +147,10 @@ def abi : certcheck_mach.path_check.Abi where
 theorem struct_ok_32 (h : System.Platform.numBits = 32) :
     mach_verify.cert.check_func_struct low 0#usize .LinuxX86_64 mf = ok (.Ok ()) := by
   conv_lhs => cbv
-  rfl
 
 theorem struct_ok_64 (h : System.Platform.numBits = 64) :
     mach_verify.cert.check_func_struct low 0#usize .LinuxX86_64 mf = ok (.Ok ()) := by
   conv_lhs => cbv
-  rfl
 
 theorem struct_ok :
     mach_verify.cert.check_func_struct low 0#usize .LinuxX86_64 mf = ok (.Ok ()) :=
