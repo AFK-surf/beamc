@@ -1701,7 +1701,7 @@ fn term_result_op(op: u16) -> bool {
         || op == OP_BOX_BOOL
 }
 
-fn loc_in(ls: &[Loc], l: &Loc) -> bool {
+pub(crate) fn loc_in(ls: &[Loc], l: &Loc) -> bool {
     let mut found = false;
     let mut i = 0;
     while i < ls.len() {
@@ -10841,6 +10841,22 @@ mod path_check {
             };
             assert!(check_segment(&ar, &bar(alloc::vec![Loc::Reg(3)])));
             assert!(!check_segment(&ar, &bar(alloc::vec![Loc::Reg(NONE)])));
+        }
+
+        /// ROOTS-UNWRITTEN: `check_segment` refuses a barrier that writes one of its roots.
+        #[test]
+        fn segment_refuses_a_written_root() {
+            use crate::opt_verify::seg::check_segment;
+            let ar = Arena::new();
+            let bar = |root: u32, written: u32| Segment {
+                steps: alloc::vec![
+                    st(StepKind::Barrier { op: 0, imm: Vec::new(), args: Vec::new(), roots: alloc::vec![Loc::Reg(root)] }, alloc::vec![Write { loc: Loc::Flags, val: NONE }, Write { loc: Loc::Reg(written), val: NONE }], 1),
+                    st(StepKind::End, Vec::new(), NONE),
+                ],
+                ends: alloc::vec![(1, SegEnd::Unreachable)],
+            };
+            assert!(check_segment(&ar, &bar(3, 0)));
+            assert!(!check_segment(&ar, &bar(3, 3)));
         }
 
         /// The src walk starts at the start cut's src block: a certificate whose src path starts

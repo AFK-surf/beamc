@@ -378,7 +378,9 @@ fn step_tree_ok(ar: &Arena, st: &SymStep) -> bool {
     if ok {
         ok = match &st.kind {
             StepKind::Branch { cond, .. } => mach_tree_ok(ar, *cond),
-            StepKind::Barrier { args, roots, .. } => all_trees(ar, args) && roots_ok(ar, roots),
+            StepKind::Barrier { args, roots, .. } => {
+                all_trees(ar, args) && roots_ok(ar, roots) && roots_unwritten(roots, &st.writes)
+            }
             StepKind::Gc { roots, kept, .. } => roots_ok(ar, roots) && roots_ok(ar, kept),
             _ => true,
         };
@@ -419,6 +421,22 @@ fn roots_ok(ar: &Arena, locs: &[Loc]) -> bool {
     let mut i = 0;
     while i < locs.len() && g {
         g = loc_tree_ok(ar, &locs[i]) && reg_named(&locs[i]);
+        i += 1;
+    }
+    g
+}
+
+/// ROOTS-UNWRITTEN: no write of a barrier step is at one of its roots, so the name a collection
+/// gives a root register's word (`certcheck_mach::record_moved`) is still in the register after
+/// the barrier. (The producer's roots are callee-saved registers and frame slots, which a call
+/// does not write.)
+fn roots_unwritten(roots: &[Loc], ws: &[Write]) -> bool {
+    let mut g = true;
+    let mut i = 0;
+    while i < ws.len() {
+        if crate::certcheck_mach::loc_in(roots, &ws[i].loc) {
+            g = false;
+        }
         i += 1;
     }
     g
