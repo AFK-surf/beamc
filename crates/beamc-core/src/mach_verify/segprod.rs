@@ -2047,7 +2047,11 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let rets = ret_regs(p, nr)?;
             let ws = call_clobbers(p, ar, &rets);
             let roots = call_roots(p, mf, ar, pos, s);
-            Ok(Op::Step(StepKind::Barrier { op: B_CALL_DIRECT, imm: one(*func as u64), args, roots }, ws))
+            let mut imm = one(*func as u64);
+            if own_check(p, mf, pos) {
+                imm.push(1);
+            }
+            Ok(Op::Step(StepKind::Barrier { op: B_CALL_DIRECT, imm, args, roots }, ws))
         }
         // T4.
         MachOp::Jmp { label } => {
@@ -2307,7 +2311,31 @@ fn prim_query_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, 
             let roots = call_roots(p, mf, ar, pos, s);
             Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: key, args, roots }, ws))
         }
+        PrimResult::XRegs(nr) => {
+            // The results are x registers, read back by the loads that follow the folded check.
+            if !check_folds(p, mf, pos, 0) {
+                return Err(ERR_CALLRT);
+            }
+            let args = xreg_words(ar, n)?;
+            let mut ws = call_clobbers(p, ar, &[]);
+            let placeholder = ar.imm(0);
+            let c = ar.intern(Node::Ctx);
+            let mut i = 0;
+            while i < nr {
+                let k = ar.imm((CTX_OFF_X_REGS + 8 * i as i32) as u32 as u64);
+                let a = ar.add(c, k, false);
+                ws.push(Write { loc: Loc::Mem { addr: a, width: 8 }, val: placeholder });
+                i += 1;
+            }
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: key, args, roots }, ws))
+        }
     }
+}
+
+/// Right after the call at `pos`: `CmpRI cret, k; Jcc Eq` to the propagation block.
+fn check_folds(p: &Prod, mf: &PhysMachFunction, pos: usize, k: u64) -> bool {
+    pos + 2 < mf.ops.len() && is_cmp_value(&mf.ops[pos + 1], p.ri.cret, k) && eq_target(&mf.ops[pos + 2]) != NONE && prop_block(p, mf, eq_target(&mf.ops[pos + 2]))
 }
 
 /// The opcode and pairing key (`encode::prim_key`: opcode, then payload) of the primitive whose

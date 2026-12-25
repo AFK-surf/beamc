@@ -456,7 +456,7 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
                     if barrier_key(ins).is_some() {
                         p.barrier_rows.push(row);
                     }
-                    if matches!(ins, SsaInstr::CallBif { exc: Some(_), .. }) {
+                    if matches!(ins, SsaInstr::CallBif { exc: Some(_), .. } | SsaInstr::CallDirect { exc: Some(_), .. }) {
                         // Whether the call raised (checker `exc_decide`): the literal of its own
                         // exception check, and no DERIVE row.
                         p.decisions.push(vec![W_LIT_SAME]);
