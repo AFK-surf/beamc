@@ -247,9 +247,9 @@ structure Runtime (World : Type) where
   The looks are `loop_rec` and `recv_marker_reserve`; every other mailbox operation commutes with
   an arrival (`Mailbox.enqueue_advance` and the lemmas after it). Its law (`Drains`) speaks only of fetches the runtime makes: stated for every world it
   would also claim that a fetch from a world just looked at brings nothing. Limit: with a BIF or
-  a send between a fetch and the look, the law relates only the worlds before that call. For a BIF
-  call that returns, `Runtime.FetchCommute` relates the worlds after it, `look` and `expired`
-  included; for a send, nothing does. -/
+  a send between a fetch and the look, the law relates only the worlds before that call. For an
+  admitted BIF, whether it returns or raises, `Runtime.FetchCommute` relates the worlds after it,
+  `look` and `expired` included; for a send, nothing does. -/
   look : World → EntityId → Option (List (Bool × FullVal) × World) := fun _ _ => none
   /-- R-RT-FETCH (`TCB-ORACLE`), ENV-END v4 with `ENV-END-FETCH-LAW` (lead 12-20 02:13, (B)): an exit
   signal OTP kills on that has reached the process whose world `w` is and that this process has
