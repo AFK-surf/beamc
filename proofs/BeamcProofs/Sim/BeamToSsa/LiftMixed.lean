@@ -5816,6 +5816,16 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
           (ready.advance.withRegs (ready.frame.regs.write slot value)).frame) →
       runtime.isApply m f values.length = false →
       ContinuingSite runtime source program core s t
+  /-- **A step of a `receive` that waits or looks** (`loop_rec` 23, `wait` 25, `wait_timeout` 26). The target runs
+  rows with no common primitive (`recvPeek` and its branch, `recvWait`); the step is matched as
+  `Top/LiftReceiveLook.lean` and `Top/LiftReceiveWait.lean` prove. -/
+  | received {i : FullBeam.Instr} :
+      ((∃ dst pc, i = .exec .loopRec [] [dst] (some pc)) ∨ (∃ pc, i = .wait pc) ∨ ∃ pc arg, i = .waitTimeout pc arg) →
+      source.fetch s.frame.point = some (.reference i) →
+      (∀ trace s', LiftGuard.sourceStep runtime source s = .next trace s' →
+        ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
+          EmissionSpan (LiftSsaExt.step runtime program) t raw t' ∧ StatesAgree core program s' t') →
+      ContinuingSite runtime source program core s t
 
 /-- Plain immediate faults can pass through any matched saved stack.
 Source and target modes are immaterial because dispatch has failed. -/
@@ -6157,6 +6167,9 @@ theorem ContinuingSite.simulate_span {runtime : Runtime World} {source : LiftGua
     rw [ran] at step
     cases step
     exact ⟨_, next, observed, .emitted span, agrees, trivial⟩
+  | received _ _ simulated =>
+    obtain ⟨raw, finish, observed, span, agrees⟩ := simulated _ _ step
+    exact ⟨raw, finish, observed, .emitted span, agrees, trivial⟩
 
 theorem ContinuingSite.simulate {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t s' : State World} {trace : Trace} {width : Option Nat}

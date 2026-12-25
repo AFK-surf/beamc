@@ -206,5 +206,7 @@ theorem ContinuingSite.exec_stop {World : Type} {runtime : Runtime World} {sourc
   | bifImportCaught _ _ _ _ _ _ _ _ handlers =>
     rw [clear] at handlers
     cases handlers
+  | received kind at_ =>
+    exact (other at_ (by rcases kind with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> simp)).elim
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
