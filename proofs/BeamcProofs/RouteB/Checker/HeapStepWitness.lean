@@ -211,7 +211,7 @@ theorem region (x : U32) : RegionFacts Zn E ρ (st 64#i64 x) := by
 def regsAt (w : BitVec 64) (r : Nat) : BitVec 64 := if r = 13 then w else sG.m.regs r
 
 /-- Before the step: `sG` after the epoch's first bump. -/
-def s : MachEv.State Unit := { sG with m := { sG.m with regs := regsAt (young0 + 16#64) } }
+def s : MachEv.State Bool := { sG with m := { sG.m with regs := regsAt (young0 + 16#64) } }
 
 /-- After it. -/
 def m' : BeamcProofs.Sim.MState := { s.m with pc := s.m.pc + 1, regs := regsAt (young0 + 32#64) }

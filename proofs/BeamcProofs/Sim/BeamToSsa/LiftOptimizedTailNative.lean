@@ -93,7 +93,7 @@ private theorem returnEdge (runtime : Runtime Unit) : Edge runtime (state 4) [] 
     ⟨callerEntry ++ tailTransfer ++ check, [], rfl, rfl⟩, by with_unfolding_all rfl, .ret⟩
 
 private theorem terminal : EventFinal abi ⟨calleeChecked.ret, ()⟩ [.evReturn value] (.returned value) :=
-  .returned ⟨by with_unfolding_all rfl, rfl, rfl⟩
+  .returned ⟨by with_unfolding_all rfl, rfl, rfl⟩ id
 
 private theorem groupPath (runtime : Runtime Unit) (i : Nat) (inside : i < 4) :
     EventPath (Edge runtime) (state i) [] (state (i + 1)) := by
