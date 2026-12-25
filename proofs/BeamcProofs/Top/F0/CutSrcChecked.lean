@@ -1,4 +1,4 @@
-import BeamcProofs.CertCheck.Eval
+import BeamcProofs.CertCheck.EvalSparse
 import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.TypedWf
 import BeamcProofs.Sim.F0.WitnessStF0
@@ -20,11 +20,13 @@ open BeamcProofs.Sim.F0.WitnessStF0 (fnA fnB fnC blkA0 blkA1 blkB0 blkB1 blkC0 b
 open BeamcProofs.SsaSym (WfTyped sigsOf)
 open BeamcProofs.Top BeamcProofs.Top.General
 open BeamcProofs.Top.F0.RunData (stF0)
-open scoped BeamcProofs.CertCheck.Eval
+open scoped BeamcProofs.CertCheck.Eval BeamcProofs.CertCheck.EvalSparse
 
 set_option maxRecDepth 1048576
 set_option maxHeartbeats 3000000
 set_option cbv.maxSteps 200000000
+
+attribute [local cbv_eval] BeamcProofs.CertCheck.EvalSparse.from_sl
 
 theorem low_functions : (lowOf stF0).functions.val = [fnA, fnB, fnC] :=
   BeamcProofs.Sim.F0.WitnessStF0.functions_eq

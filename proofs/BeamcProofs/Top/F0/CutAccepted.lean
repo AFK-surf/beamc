@@ -81,7 +81,7 @@ theorem resolves_module_info (m f : Str) (a : U32) :
   · rfl
 
 attribute [local cbv_opaque] BeamcCore.CertCheck.ssa.bifs.resolves_to_bif
-attribute [local cbv_eval] resolves_module_info
+attribute [local cbv_eval] resolves_module_info BeamcProofs.CertCheck.EvalSparse.from_sl
 
 /-- The check of function `fi`. -/
 def checkF0 (fi : Usize) : Result U8 :=
