@@ -418,6 +418,11 @@ theorem stop_args {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {ar ar'
     obtain ⟨hb, -, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
+    -- CMP-OPERANDS: both operands are terms
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    swap
+    · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
     obtain ⟨⟨b, ar1, st1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', _, false)) at h
     split at h
