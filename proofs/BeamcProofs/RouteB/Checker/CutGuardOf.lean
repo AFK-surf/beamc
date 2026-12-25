@@ -8,8 +8,8 @@ section
 /-!
 # The guard a CUT run can meet (K2, CUT-P-GUARD)
 
-`CutCompose.GuardOb` asks `MachEv.Guard` of every related state reachable from any `s0`. Three
-things are wrong with it for the cut route:
+`MachEv.Guard` at every related state reachable from any `s0` is not what the cut route can ask. Three
+things are wrong with it:
 
 * it is weaker than what the first hop reads (`GuardLC`: `LandingVal`, `ChainHere`, `PreHere`,
   `InMem` besides);
@@ -32,7 +32,7 @@ open BeamcProofs.RouteB.Checker
 
 variable {World : Type}
 
-/-- At a `CallInd` the narrow guard fails: `CutCompose.GuardOb` has no proof for a function with a
+/-- At a `CallInd` the narrow guard fails, so it has no proof for a function with a
 T8 call. -/
 theorem not_guard_of_callInd {arch : Arch} {abi : MachEv.Abi} {prog : Prog} {tbl : AbiTable World}
     {s : MachEv.State World} {r : Aeneas.Std.U8} {n : Aeneas.Std.U32} (run : s.outcome = .running)

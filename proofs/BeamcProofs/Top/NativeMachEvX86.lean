@@ -123,7 +123,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
       MachBoot i st call process s0 →
       X86HeapAhead i.abi i.prog (i.tbl World) model.runtime s0) :
     PrefixX86.NativeMachEvConclX86In code relocs dataAddr qtext.length model .LinuxX86_64
-      st img obj bootRet literals
+      st img obj bootRet literals i
       (fun i => GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) := by
   have quiet : CodeQuietX86 code model.abi := fun s hs => hq s (Nat.lt_of_lt_of_le hs hcode)
   have harch : i.arch = Arch.x86 := inst.arch
@@ -134,7 +134,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
   let outer := x86FirstHopNative (code := code) (relocs := relocs) (abi := model.abi)
     (runtime := model.runtime) (reds := x86RedsBackend code) (costs := obj.redsSites)
     (ret := bootRet.toNat) quiet (fun _ => rfl) rfl D P F hthunk leaSym land noSite
-  refine ⟨_, inst, landingRet, lits, progOf, litSees, outer, ?_, ?_, ?_⟩
+  refine ⟨inst, landingRet, lits, progOf, litSees, outer, ?_, ?_, ?_⟩
   · -- boot
     intro call process native booted lowered point hlow hentry hsafe
     have isBooted : ∃ native, model.boot obj call process native := ⟨native, booted⟩

@@ -1,9 +1,7 @@
 import BeamcProofs.RouteB.Checker.CallContract
 
 /-!
-# The callee contract by function-level induction (P1; `CutPremises.callee`)
-
-`CutPremises.callee` is a field on LV's composition branch, not on main.
+# The callee contract by function-level induction (P1)
 
 `CalleeOk … row s` (`Checker/CallContract.lean`, T7) is the premise of `callFunc_back` (L1's
 `E2/Glue.lean`, branch `feat/l1-e2-glue`, not on main): from a call edge out of `s`, every run inside
