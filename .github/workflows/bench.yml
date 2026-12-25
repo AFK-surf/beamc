@@ -11,12 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {mode: main, sha: 719dd324769c0f6944f9831da04e7e1479b8567b}
-          - {mode: exc, sha: 80d1d0613e2b252f9ab97344f71c8e65170c96cf}
-          - {mode: gate0, sha: f21e31209ff49f8d4ac5809c8d662c9630942efc}
-          - {mode: gate1, sha: 87c1076e7079c21244f8997f349a25cc3dbff9fb}
-          - {mode: stack0, sha: 23fa647fe44b7d38f2d1f5445e06d8282a3759a4}
-          - {mode: stack1, sha: 0bca75812d0bf576b2c00b63cffa37ca5656e210}
+          - {mode: sg0, sha: 34698c89a4267425d4549573953c8912490b2d00}
+          - {mode: sg1, sha: 7686cbe7d2bab0b853949e5f4d728c707f248ab8}
     env:
       V1B_MODE: ${{ matrix.mode }}
     steps:
