@@ -39,13 +39,20 @@ open BeamcProofs.Sim
 
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
 
-/-- **A `CallFunc` whose step is an `End` is a tail resolver's**, and that step the third it pushed. -/
+/-- **A `CallFunc` or `CallRt ApplyMfa` whose step is an `End` is a tail resolver's**, and that step the third it pushed. -/
 theorem tailRes_end {W : SegCalls} {ci : Usize} {steps : List SymStep}
     (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : NoErr (W.C ci)) {j : Nat} {a : SymStep}
-    (ha : steps[j]? = some a) (hE : a.kind = .End) {c : Call W.mf W.sigs W.atoms} (hc : W.C ci j = some c) {f n : U32}
-    (hop : c.op = .CallFunc f n) : TailRes W c ∧ j = c.pB.steps.val.length + 2 := by
+    (ha : steps[j]? = some a) (hE : a.kind = .End) {c : Call W.mf W.sigs W.atoms} (hc : W.C ci j = some c)
+    (hop : (∃ f n, c.op = .CallFunc f n) ∨ ∃ n, c.op = .CallRt .ApplyMfa n) : TailRes W c ∧ j = c.pB.steps.val.length + 2 := by
   have tl : TailRes W c := by
-    rcases EventTgt.rt_answer hc ne (.inr (.inr ⟨f, n, hop⟩)) with ⟨kind, ws, hr⟩ | ⟨hr, f', n', htt, hop'⟩
+    rcases hop with ⟨f, n, hop⟩ | ⟨n, hop⟩
+    swap
+    · rcases EventTgt.rt_answer hc ne (.inl ⟨_, n, hop, nofun⟩) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
+      · have e := c.eq
+        rw [hop] at e
+        exact absurd hr (apply_mfa_tail_nst (one_op_applyMfa e).1 _ _)
+      · exact EventTgt.tailRes_of hr ho
+    rcases EventTgt.rt_answer hc ne (.inr (.inr ⟨f, n, hop⟩)) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
     · exfalso
       have e := c.eq
       rw [hop] at e
@@ -65,7 +72,7 @@ theorem tailRes_end {W : SegCalls} {ci : Usize} {steps : List SymStep}
         have := (List.getElem?_eq_some_iff.mp hb).1
         rw [same] at this
         omega
-    · exact EventTgt.tailRes_of hr htt hop'
+    · exact EventTgt.tailRes_of hr ho
   refine ⟨tl, ?_⟩
   obtain ⟨-, -, -, a0, ha0, hj⟩ := tail_steps I hc (tailCall_of_tailRes tl)
   rw [ha] at ha0

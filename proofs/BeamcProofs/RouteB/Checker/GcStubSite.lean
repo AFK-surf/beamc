@@ -301,8 +301,7 @@ theorem sp_jcc {cond : beamc_core.mach.Cond} {l : U32} (ho : cl.op = .Jcc cond l
       BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val σt cl.sp.val ∧
       BeamcProofs.RouteB.E2.Unent (X.prog.saved Arch.x86 X.func) σt cl.sp.val := by
   have nT : ¬ TailRes W cl := by
-    rintro ⟨-, _, _, _, _, -, h, -⟩
-    cases ho.symm.trans h
+    exact fun t => t.2.1.ne_jcc _ _ ho
   have nE : ¬ EdgeStep W cl y.2.2.1.step.val := by
     rintro ⟨hr, -, b, hb, hbk⟩
     obtain ⟨c1, hc1, o, -⟩ := H.inv.get _ _ H.step.at_

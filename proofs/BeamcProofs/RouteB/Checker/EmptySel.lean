@@ -44,8 +44,9 @@ section Producer
 variable {W : SegCalls} {ci : Usize} {steps : List SymStep} {c : Call W.mf W.sigs W.atoms}
 
 theorem lead_notTail (h : LeadCall c) : ¬ TailRes W c := by
-  rintro ⟨-, _, _, _, _, -, hop, -⟩
-  rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> (rw [hop] at h; cases h)
+  rintro ⟨-, ho, -⟩
+  rcases ho with ⟨_, _, -, hop⟩ | ⟨_, hop⟩ <;>
+    rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> (rw [hop] at h; cases h)
 
 /-- Its first step is no `End Edge`. -/
 theorem lead_notEdge (h : LeadCall c) : ¬ EdgeStep W c c.pB.steps.val.length := by

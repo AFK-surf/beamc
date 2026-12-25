@@ -150,7 +150,7 @@ theorem jump_end (ne : NoErr (W.C ci)) {n : Nat} {a : SymStep} (ha : steps[n]? =
     (h : (∃ l, c.op = .Jmp l) ∨ (∃ g, c.op = .TailJmpFunc g) ∨ ∃ r, c.op = .TailJmpInd r) : a.kind = .End := by
   have e := c.eq
   have np : ¬ PairOp c.op := by
-    rintro (⟨_, _, h1⟩ | ⟨_, h1⟩ | ⟨_, h1⟩ | ⟨_, h1⟩ | ⟨_, _, h1⟩) <;>
+    rintro (⟨_, _, h1⟩ | ⟨_, h1⟩ | ⟨_, h1⟩ | ⟨_, h1⟩ | ⟨_, h1⟩ | ⟨_, _, h1⟩) <;>
       rcases h with ⟨_, h2⟩ | ⟨_, h2⟩ | ⟨_, h2⟩ <;> cases h1.symm.trans h2
   have nst : ∀ k ws, c.r ≠ .Ok (.Step k ws) := by
     intro k ws hr

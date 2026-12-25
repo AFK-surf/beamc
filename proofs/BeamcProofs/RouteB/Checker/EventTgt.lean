@@ -72,7 +72,7 @@ theorem rt_answer {j : Nat} (hc : W.C ci j = some c) (ne : NoErr (W.C ci))
     (ops : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
       ∃ f n, c.op = .CallFunc f n) :
     (∃ kind ws, c.r = .Ok (.Step kind ws)) ∨
-      c.r = .Ok .Done ∧ ∃ f n, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f ∧ c.op = .CallFunc f n := by
+      c.r = .Ok .Done ∧ BeamcProofs.RouteB.E2.ResOp c.op := by
   cases hr : c.r with
   | Err e =>
     exfalso
@@ -94,11 +94,13 @@ theorem rt_answer {j : Nat} (hc : W.C ci j = some c) (ne : NoErr (W.C ci))
       rw [hr] at e
       rcases ops with ⟨sym, k, hop, hs⟩ | ⟨n, hop⟩ | ⟨f, n, hop⟩
       · rw [hop] at e
-        exact absurd rfl (one_op_nd_CallRt hs e)
+        by_cases ha : sym = .ApplyMfa
+        · exact .inr ⟨rfl, .inr ⟨k, by rw [hop, ha]⟩⟩
+        · exact absurd rfl (one_op_nd_CallRt hs ha e)
       · rw [hop] at e
         obtain ⟨⟨_, h⟩, -⟩ := BeamcProofs.RouteB.E2.one_op_growStack_pair e
         cases h
-      · refine .inr ⟨rfl, f, n, ?_, hop⟩
+      · refine .inr ⟨rfl, .inl ⟨f, n, ?_, hop⟩⟩
         rw [hop] at e
         by_cases direct : f.val < 4294967040
         · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ :=
@@ -133,20 +135,16 @@ theorem rt_step (ne : NoErr (W.C ci))
     (ops : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
       ∃ f n, c.op = .CallFunc f n) :
     (∃ kind ws, c.r = .Ok (.Step kind ws)) ∨
-      c.r = .Ok .Done ∧ ∃ f n, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f ∧ c.op = .CallFunc f n :=
+      c.r = .Ok .Done ∧ BeamcProofs.RouteB.E2.ResOp c.op :=
   rt_answer S.call ne ops
 
 omit S I in
 /-- **A resolver's call that ended the walk is a tail call's** (`TailRes`), with the ops it read. -/
-theorem tailRes_of (hr : c.r = .Ok .Done) {f n : U32} (htt : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f)
-    (hop : c.op = .CallFunc f n) : TailRes W c := by
+theorem tailRes_of (hr : c.r = .Ok .Done) (ho : BeamcProofs.RouteB.E2.ResOp c.op) : TailRes W c := by
   have e := c.eq
-  rw [hr, hop] at e
-  obtain ⟨_, _, _, _, _, -, -, -, -, ht, -⟩ := BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail htt e
-  have ht1 : mach_verify.segprod.tail_mfa_at c.pB W.mf c.pos = ok true :=
-    ((MacroPred.tail_mfa_at_congr (p := c.pB) ⟨rfl, rfl, rfl, rfl⟩ _ _).symm.trans ht)
-  obtain ⟨l, m, o1, o2, o3, o4⟩ := tail_ops ht1
-  exact ⟨hr, f, n, l, m, htt, hop, o1, o2, o3, o4⟩
+  rw [hr] at e
+  obtain ⟨l, m, o1, o2, o3, o4⟩ := tail_ops (BeamcProofs.RouteB.E2.one_op_tailRes ho e).1
+  exact ⟨hr, ho, l, m, o1, o2, o3, o4⟩
 
 open BeamcProofs.CertCheck.JccSteps in
 omit S I in

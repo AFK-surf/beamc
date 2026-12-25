@@ -86,7 +86,7 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
     intro op imm args roots h
     rw [hk] at h
     cases h
-  rcases rt_step S I ne ops with ⟨kind, ws, hr⟩ | ⟨hr, f, n, htt, hop⟩
+  rcases rt_step S I ne ops with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
   · have e := c.eq
     rw [hr] at e
     -- the step is the one handed back, unless the call is the packed resolver's
@@ -125,6 +125,7 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
         cases ho
         exact absurd hl (nb _ _ _ _)
       | GrowStack => exact row (one_op_callRt_growStack e)
+      | ApplyMfa => exact absurd rfl (apply_mfa_tail_nst (one_op_applyMfa e).1 _ _)
       | _ => exact row (BeamcProofs.RouteB.E2.one_op_callRt_row (by exact trivial) e).1
     · exact .inr (.inr (.inl h))
     · exfalso
@@ -144,9 +145,7 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
       · exact nb _ _ _ _ (last fun f' n' t h ht e => hp (by rw [hop] at h; cases h; rw [e]; exact ht))
   · -- a tail call's resolver pushes a barrier, a `Float` and an `End`
     exfalso
-    have ht : TailRes W c := EventTgt.tailRes_of hr htt hop
-    obtain ⟨-, f', n', _, _, htt', hop', -⟩ := ht
-    obtain ⟨-, -, -, a', ha', h⟩ := tail_steps I S.call ⟨hr, f', n', htt', hop'⟩
+    obtain ⟨-, -, -, a', ha', h⟩ := tail_steps I S.call (c := c) ⟨hr, ho⟩
     rw [S.at_] at ha'
     cases ha'
     rcases h with ⟨-, _, _, _, h⟩ | ⟨-, h⟩ | ⟨-, h⟩ <;> cases hk.symm.trans h

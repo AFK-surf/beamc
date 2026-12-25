@@ -258,7 +258,7 @@ theorem onlyRet_applyMfa {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hf h
   exact ⟨r0, hr0, hrs ▸ BarRetReg.callClobbers_onlyRets hcc⟩
 
-/-- **The tail packed resolver's barrier step** gives a value to the first return register only (`tail_barrier`, P4). -/
+/-- **A tail resolver's barrier step** gives a value to the first return register only (`tail_barrier`, P4). -/
 theorem onlyRet_tailMfa {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (Std.U32 × Std.U32)}
     {atoms : Slice String} {p0 : mach_verify.segprod.Prod} {steps : List opt_verify.seg.SymStep}
     {arF : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -268,7 +268,7 @@ theorem onlyRet_tailMfa {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slic
     (ht : BeamcProofs.CertCheck.SegprodTrace.TailCall c) :
     ∃ a r0, steps[c.pB.steps.val.length]? = some a ∧ c.pB.ri.rets.val[0]? = some r0 ∧
       BarRetReg.OnlyRets [UScalar.cast .U32 r0] a.writes.val := by
-  obtain ⟨a, _, _, _, _, _, _, r0, _, _, ha, -, -, -, hr0, hws⟩ :=
+  obtain ⟨a, _, _, _, _, r0, _, _, ha, -, -, hr0, hws⟩ :=
     BeamcProofs.CertCheck.SegprodTrace.tail_barrier I hc ht
   exact ⟨a, r0, ha, hr0, BarRetReg.callClobbers_onlyRets hws⟩
 

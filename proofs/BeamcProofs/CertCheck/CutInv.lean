@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.CutStart
 import BeamcProofs.CertCheck.SrcTrace
 import BeamcProofs.CertCheck.SegprodLinkWalk
+import BeamcProofs.CertCheck.TailEntry
 import BeamcProofs.RouteB.E2.Unentered
 import BeamcProofs.CertCheck.PendPin
 import BeamcProofs.CertCheck.FactDefs
@@ -203,11 +204,10 @@ def EndOp : beamc_core.mach.MachOp → Prop
   | _ => False
 
 /-- **A tail resolver call** (`segprod.rs` `TailMfa`, `tail_mfa_at`): `CallFunc` on the packed
-resolver thunk followed by `CmpRI cret, 0; Jcc Eq prop; FrameExit; TailJmpInd cret`; the call
+resolver thunk, or `CallRt ApplyMfa`, followed by `CmpRI cret, 0; Jcc Eq prop; FrameExit; TailJmpInd cret`; the call
 pushes its `Barrier`, the `FrameExit`'s `Float` and `End Return`, and returns `Done`. -/
 def TailRes (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms) : Prop :=
-  c.r = .Ok .Done ∧ ∃ (func k : Std.U32) (l n : Std.U32),
-    mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func ∧ c.op = .CallFunc func k ∧
+  c.r = .Ok .Done ∧ BeamcProofs.RouteB.E2.ResOp c.op ∧ ∃ (l n : Std.U32),
     W.mf.ops.val[c.pos.val + 1]? = some (.CmpRI c.pB.ri.cret 0#i32) ∧
     W.mf.ops.val[c.pos.val + 2]? = some (.Jcc .Eq l) ∧
     W.mf.ops.val[c.pos.val + 3]? = some (.FrameExit n) ∧

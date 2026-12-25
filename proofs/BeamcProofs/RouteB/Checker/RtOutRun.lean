@@ -137,11 +137,10 @@ theorem thunk_of_call (S : ProgStat P mabi row sigs) (hg : g < P.nfun) (G : Move
     rw [hk] at hk'
     cases hk'
     exact hb rfl
-  rcases EventTgt.rt_answer A.call ne (.inr (.inr ⟨f, n, hcop⟩)) with ⟨kind, ws, hr⟩ | ⟨-, f', n', hf, hop'⟩
+  rcases EventTgt.rt_answer A.call ne (.inr (.inr ⟨f, n, hcop⟩)) with ⟨kind, ws, hr⟩ | ⟨-, ho⟩
   swap
-  · rw [hcop] at hop'
-    cases hop'
-    exact .inr hf
+  · rw [hcop] at ho
+    exact .inr ho.callFunc
   have e := cl.eq
   rw [hr, hcop] at e
   obtain ⟨t1, ht1⟩ : ∃ t, mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok t := by

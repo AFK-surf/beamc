@@ -601,7 +601,10 @@ theorem bar_not_gc (I : Inv mf sigs atoms p0 steps ar C) {j : Nat} {a : SymStep}
     {sym : beamc_core.mach.RtSym} {n : U32} (hop : c.op = .CallRt sym n) : sym ≠ .Yield ∧ sym ≠ .GcAlloc := by
   have e := c.eq
   rw [hop] at e
-  have ne : New NotBar c.pB c.pA := callRt_newBar e
+  by_cases nm : sym = .ApplyMfa
+  · rw [nm]
+    exact ⟨nofun, nofun⟩
+  have ne : New NotBar c.pB c.pA := callRt_newBar nm e
   have gc : ¬ SegprodGcInline.GcSym sym := by
     intro hs
     obtain ⟨c1, hc1, o, -⟩ := I.get j a ha

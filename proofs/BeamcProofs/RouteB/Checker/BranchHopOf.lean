@@ -840,9 +840,7 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
   have hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none :=
     (stub_at_congr ok'.pb.2 l).symm.trans hst
   have nT : ¬ TailRes (P.W g) c := by
-    rintro ⟨-, _, _, _, _, -, h, -⟩
-    rw [hop] at h
-    cases h
+    exact fun t => t.2.1.ne_jcc _ _ hop
   have ha0 : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry := by
     rcases hpos with ⟨h, -⟩ | h | h
     · exact h

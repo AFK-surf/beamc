@@ -68,10 +68,9 @@ theorem funcOp_at (hpc : TgtPc X W pin ci σt y) (hc : W.C ci y.2.2.1.step.val =
     seen X W ci σt y = σt ∧ σt.m.regs cl.pB.ri.ctx.val = pin.ctx ∧
       σt.m.regs cl.pB.ri.sp.val = pin.sp + cl.sp.bv := by
   have nt : ¬ TailRes W cl := by
-    rintro ⟨-, _, _, _, _, hf, h, -⟩
+    rintro ⟨-, h, -⟩
     rw [hop] at h
-    cases h
-    exact np hf
+    exact np h.callFunc
   obtain ⟨-, -, c1, d, -, -, hc1, pos, hctx, hsp, -⟩ := hpc
   rw [hc] at hc1
   cases hc1

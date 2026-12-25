@@ -6,7 +6,7 @@ import BeamcProofs.CertCheck.TailFirst
 /-!
 # The values at a tail resolver's exit (CUT-P-ENDS; LV)
 
-A call of the packed resolver the producer reads as a tail call (`TailRes`) ends its segment with a `Return` of the
+A resolver's call the producer reads as a tail call (`TailRes`) ends its segment with a `Return` of the
 return register, read with the frame popped (`xret_end_at`); the machine is at the call's `TailJmpInd` (`xret_at`). The
 walk reads the resolver's result in that register, where the machine still has it in `x_regs[0]` (`CutInv.seen`). So the
 values the source returns there are the ones `x_regs[0]`'s word represents (`xret_vals`, by `RetVals.exit_vals`), and
@@ -47,9 +47,7 @@ theorem xret_at (hT : TgtPc X W pin ci σt y) (hc : W.C ci y.2.2.1.step.val = so
   · omega
   · obtain rfl : d = 0#i64 := IScalar.eq_of_val_eq (by simpa using h2)
     exact ⟨h1, hctx, hsp⟩
-  · obtain ⟨-, _, _, _, _, -, ho, -⟩ := tl
-    rw [ho] at hj
-    cases hj
+  · exact absurd hj (tl.2.1.ne_jcc _ _)
 
 /-- **At a tail resolver's `End` the walk ends in the `Return` of the return register**, read at offset 0. -/
 theorem xret_end_at {arms : Slice U32} {arE : BeamcCore.Opt.ssa_sym.sym.Arena} {stE : certcheck_mach.MState}
@@ -69,12 +67,11 @@ theorem xret_end_at {arms : Slice U32} {arE : BeamcCore.Opt.ssa_sym.sym.Arena} {
   subst hy
   unfold BeamcProofs.RouteB.Checker.Walk.Iter at hi
   obtain ⟨-, -, ⟨a, ha, -⟩, e0, hend, hres⟩ := BeamcProofs.CertCheck.CutEndLabel.body_end hi rfl
-  obtain ⟨hdone, func, k, hf, hop⟩ := tailCall_of_tailRes tl
+  obtain ⟨hdone, hop⟩ := tailCall_of_tailRes tl
   have heq := cl.eq
-  rw [hdone, hop] at heq
-  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, _, _, _, _, _, vs, r8, nd, v, _, _, e1, _, _, _, ar4, -, -, hr0, -,
-    -, -, hnd, hint, hvs, -, -, hev, -, -, -, -, hends, -⟩ :=
-    BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail hf heq
+  rw [hdone] at heq
+  obtain ⟨-, -, -, -, _, _, _, _, _, _, vs, r8, nd, v, _, _, e1, _, _, _, ar4, -, hr0, -, -, -, hnd, hint, hvs, -, -, hev,
+    -, -, -, -, hends⟩ := BeamcProofs.RouteB.E2.one_op_tailRes hop heq
   rw [hr] at hr0
   cases hr0
   have hij : e1 = cury.step := UScalar.eq_of_val_eq (hev.trans last.symm)

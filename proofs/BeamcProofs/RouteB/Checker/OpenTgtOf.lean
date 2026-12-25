@@ -285,6 +285,7 @@ theorem lastOf_callee {W : SegCalls} {ci : Usize} {s : opt_verify.seg.Segment} {
     | Send => exact eq (BeamcProofs.RouteB.E2.one_op_send e).1
     | BifCmp => exact eq (BeamcProofs.RouteB.E2.one_op_bifCmp e).1
     | GrowStack => exact row (one_op_callRt_growStack e)
+    | ApplyMfa => exact absurd rfl (apply_mfa_tail_nst (one_op_applyMfa e).1 _ _)
     | _ => exact row (BeamcProofs.RouteB.E2.one_op_callRt_row (by exact trivial) e).1
   · rw [hop] at e
     exact rt (BeamcProofs.RouteB.E2.one_op_growStack_pair e).2

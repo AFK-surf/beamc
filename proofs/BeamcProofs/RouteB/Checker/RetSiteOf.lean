@@ -318,13 +318,15 @@ theorem hands_barrier {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sig
       · exact h
     · exact .inr (.inr ⟨f, n, h⟩)
   obtain ⟨kind, ws, hr⟩ : ∃ kind ws, c.r = .Ok (.Step kind ws) := by
-    rcases EventTgt.rt_answer hc ne ops' with h | ⟨-, f, n, hf, hop⟩
+    rcases EventTgt.rt_answer hc ne ops' with h | ⟨-, ho⟩
     · exact h
     · exfalso
-      rcases ops with ⟨_, _, h, -⟩ | ⟨_, _, h, nf⟩
-      · cases hop.symm.trans h
-      · cases hop.symm.trans h
-        exact nf hf
+      rcases ops with ⟨sym, _, h, hs⟩ | ⟨_, _, h, nf⟩ <;> rw [h] at ho
+      · obtain rfl := ho.callRt
+        rcases hs with h | h
+        · cases h
+        · exact h
+      · exact nf ho.callFunc
   have e := c.eq
   rw [hr] at e
   suffices h : c.pA = c.pB ∧ ∃ op imm args roots ws', (.Step kind ws : mach_verify.segprod.Op) =
