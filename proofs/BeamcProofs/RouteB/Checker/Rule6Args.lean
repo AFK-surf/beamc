@@ -191,6 +191,11 @@ theorem arg_ok_run {f : BeamcCore.Opt.ssa.SsaFunction} {ar ar1 : BeamcCore.Opt.s
     · exact .inr (mv h)
   · exact .inr (mv h)
 
+/-- A word's meaning in a view holds in every larger one. -/
+theorem laneRepr_le {h h' : HeapView} (le : h.Le h') {t : BeamcCore.Opt.ssa.ValType} {w : BitVec 64}
+    {v : BeamcProofs.Spec.FullVal} (r : LaneRepr h t w v) : LaneRepr h' t w v := by
+  cases t <;> first | exact BeamcProofs.Sim.FullRepr.mono le r | exact r
+
 /-- **One accepted argument**: its operand's src node, and the word represents what the node denotes. -/
 theorem arg_ok_sound {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     {ar ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
@@ -220,7 +225,7 @@ theorem arg_ok_sound {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym
         obtain ⟨now, h2, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         exact ⟨al, now, h1, h2⟩
     obtain ⟨n, hd, hw⟩ := arg_word_sound hal hls run ne fin nov bd env dom
-    exact ⟨n, hd, fun snd le _ x hx => (hw (snd _ _ hal hls).1 (snd _ _ hal hls).2 x hx).mono le⟩
+    exact ⟨n, hd, fun snd le _ x hx => laneRepr_le le (hw (snd _ _ hal hls).1 (snd _ _ hal hls).2 x hx)⟩
   · obtain ⟨novA, preA⟩ := fr_down (f1.trans fin) nov bd
     have bdA : (absArena aV).length < NONE := Nat.lt_of_le_of_lt preA.length_le bd
     obtain ⟨novW, preW⟩ := fr_down (gt_src_val _ hv) novA bdA
@@ -249,7 +254,7 @@ theorem ArgRun.mono {f ps vs args ep ar a b j} (h : ArgRun f ps vs args ep ar a 
 theorem ArgRun.src {f ps vs args ep ar a j} (h : ArgRun f ps vs args ep ar a j) (hj : j < vs.length) :
     ∃ (a0 aV : BeamcCore.Opt.ssa_sym.sym.Arena) (v : Std.U32), Fr ar a0 ∧
       certcheck_mach.path_check.src_val a0 f ps vs[j] = ok (v, aV) ∧ v ≠ ssa_sym.sym.NONE ∧ Fr aV a := by
-  obtain ⟨-, _, a0, a1, w0, w1, f0, run, f1⟩ := h
+  obtain ⟨_, _, a0, a1, w0, w1, f0, run, f1⟩ := h
   rcases arg_ok_run run with ⟨run, ne⟩ | ⟨aW, aV, v, wW, g0, hv, vne, g1, -⟩
   · unfold certcheck_mach.path_check.arg_word at run
     obtain ⟨⟨vn, arA⟩, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
