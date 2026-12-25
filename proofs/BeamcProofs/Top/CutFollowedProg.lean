@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.StepsOwed
 import BeamcProofs.RouteB.Checker.StubRun
+import BeamcProofs.RouteB.E2.BifKey
 import BeamcProofs.Top.AtomNamesOf
 import BeamcProofs.Top.BifLinkOf
 import BeamcProofs.Top.CutCallers
@@ -146,9 +147,10 @@ theorem reserved_bif_uniq {n : Nat} (h : reservedThunk n = some .bifDirect) : n 
   · cases h
   split at h <;> cases h
 
-/-- **`BifKeys` of an accepted program** (BIF-KEY): `bif` is the machine's key table, at the lowered program's atoms. -/
+/-- **`BifKeys` of an accepted program** (BIF-KEY); `keyed`: the machine's key table is at the lowered
+program's atoms. -/
 theorem bifKeys_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
-    (bif : E.prog.bifOfKey = directBifKeyOf low.atom_table.val) :
+    (keyed : E.prog.bifOfKey = directBifKeyOf low.atom_table.val) :
     BifKeys (wprog E p t mach'.functions.val.length D W rd) where
   uniq f h := by
     have h' := (CutPropCode.thunkOf_eq rd L f.val).symm.trans h
@@ -168,7 +170,7 @@ theorem bifKeys_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E 
     have ea : (W g).atoms.val = low.atom_table.val := by rw [A.atoms g hg, BeamcProofs.Ssa.deref_val]
     rw [ek] at e
     show E.prog.bifOfKey k'.val = _
-    rw [bif, ← ea]
+    rw [keyed, ← ea]
     exact e
 
 /-- **`Keys` of an accepted program** (the packed resolver's). -/
@@ -196,7 +198,8 @@ variable {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach
 
 /-- **`FollowedProg.owes`** of an accepted program over any environment with the x86-64 instance's code. -/
 theorem owes_of
-    (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs = ok (k, opt_verify.VALID))
+    (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
+      ok (k, BeamcCore.CertCheck.opt_verify.VALID))
     (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W) (U : CutCallers.UlensOk E.prog rd.ulens)
     (S : ∀ cm ma pw, ProgStat (withProph (wprog E p t mach'.functions.val.length D W rd) cm ma pw) abiReal row ssigs)
     (cmp : BeamcProofs.RouteB.E2.TermCmp.AtomNames E.names.names E.prog)
