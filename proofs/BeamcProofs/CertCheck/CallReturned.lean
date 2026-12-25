@@ -278,7 +278,12 @@ theorem callBack_enters {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MSta
     (pc : σ1.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1) {m q : Nat} {vs : List FullVal}
     (ent : SrcEnters X σ1 m q vs) : CallBack X hv' R' st2 res σ1 σ1 := by
-  refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_, fun _ _ _ _ pc' => ⟨safe, pc', .inr ⟨m, q, vs, ent⟩⟩⟩
+  refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_,
+    fun b' k' sb' ins hb' hins pc' => by
+      have hlt := (List.getElem?_eq_some_iff.mp hins).1
+      obtain ⟨rfl, h⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_of_lt hlt) (pc.symm.trans pc')
+      omega,
+    fun _ _ _ _ pc' => ⟨safe, pc', .inr ⟨m, q, vs, ent⟩⟩⟩
   exfalso
   have hlt := (List.getElem?_eq_some_iff.mp hins).1
   obtain ⟨rfl, h⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_of_lt hlt) (pc.symm.trans pc')
