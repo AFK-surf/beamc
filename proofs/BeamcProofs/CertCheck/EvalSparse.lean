@@ -67,6 +67,58 @@ theorem pad_eq {α : Type} (l : List α) (n : Nat) (x : α) : pad l n x = l.resi
     · rfl
   · rfl
 
+/-! ## List operations on literal lists
+
+`cbv`'s equations walk a literal list, one rewriting step per entry, at every read, write and measure of it. These
+procedures give the result in one step, proved by `rfl`. -/
+
+section
+open Lean Meta Lean.Meta.Tactic.Cbv
+
+/-- The literal list of the entries `xs`; `nil` and `cons` as in the list they come from. -/
+private def mkList (u : Level) (α : Expr) (xs : _root_.Array Expr) : Expr :=
+  xs.foldr (fun x t => mkApp3 (mkConst ``List.cons [u]) α x t) (mkApp (mkConst ``List.nil [u]) α)
+
+scoped cbv_simproc cbv_eval literalLength (List.length _) := fun e => do
+  let_expr List.length _ l := e | return .rfl
+  let some xs := getListLitElems l | return .rfl
+  let r ← Sym.share (mkNatLit xs.size)
+  return .step r (← Sym.mkEqRefl r)
+
+scoped cbv_simproc cbv_eval literalGet (lget _ _) := fun e => do
+  let_expr lget α l i := e | return .rfl
+  let some xs := getListLitElems l | return .rfl
+  let some i := Sym.getNatValue? i | return .rfl
+  let some x := xs[i]? | return .rfl
+  let r ← Sym.share (mkApp2 (mkConst ``Result.ok [Level.zero]) α x)
+  return .step r (← Sym.mkEqRefl r)
+
+scoped cbv_simproc cbv_eval literalSet (lset _ _ _) := fun e => do
+  let_expr lset α l i x := e | return .rfl
+  let some xs := getListLitElems l | return .rfl
+  let some i := Sym.getNatValue? i | return .rfl
+  let r ← Sym.share (mkList Level.zero α (xs.setIfInBounds i x))
+  return .step r (← Sym.mkEqRefl r)
+
+scoped cbv_simproc cbv_eval literalConcat (List.concat _ _) := fun e => do
+  let_expr List.concat α l x := e | return .rfl
+  let some xs := getListLitElems l | return .rfl
+  let r ← Sym.share (mkList e.getAppFn.constLevels!.head! α (xs.push x))
+  return .step r (← Sym.mkEqRefl r)
+
+scoped cbv_simproc cbv_eval literalLook (look _ _ _) := fun e => do
+  let_expr look _ d kvs i := e | return .rfl
+  let some kvs := getListLitElems kvs | return .rfl
+  let some i := Sym.getNatValue? i | return .rfl
+  let mut r := d
+  for kv in kvs do
+    let_expr Prod.mk _ _ k x := kv | return .rfl
+    let some k := Sym.getNatValue? k | return .rfl
+    if k = i then r := x; break
+  return .step r (← Sym.mkEqRefl r)
+
+end
+
 -- `Slice.from` stays folded: unfolding it converts its list to a `ListN`, which matches on `sparse`.
 attribute [scoped cbv_opaque] sparse Slice.from Slice.index_usize Slice.set alloc.vec.Vec.resize
 attribute [scoped cbv_eval] Slice.from_val
