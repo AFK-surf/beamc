@@ -660,7 +660,7 @@ theorem srcStart_zero {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Op
     heap, st5, heap0, st0, st6, room, al, -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
   have a := WalkRun.srcStep hw
-  have b := (WalkRun.keep hw).2.2
+  have b := (WalkRun.keep hw).2.2.1
   have c := WalkRun.nextBar hw
   refine ⟨?_, ?_, ?_⟩
   · show ps.step.val = 0
