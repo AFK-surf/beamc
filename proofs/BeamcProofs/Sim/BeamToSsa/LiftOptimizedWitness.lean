@@ -14,7 +14,6 @@ private def runtime : Runtime Unit where
   allAtom := 6
   invokeBif := fun w _ => (.returned .nil, w)
   send := fun w _ _ value => (.returned value, w)
-  wait := fun w _ _ => (.blocked, w)
 
 private def abi : EventABI X86St Unit where
   definingModule := fun _ => 0

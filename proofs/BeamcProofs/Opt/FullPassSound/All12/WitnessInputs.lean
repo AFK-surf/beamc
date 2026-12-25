@@ -24,7 +24,7 @@ def identityRuntime : Runtime Unit :=
     markerSlots := 8
     invokeBif := fun w _ => (.returned (.int 0), w)
     send := fun w _ _ _ => (.returned (.int 0), w)
-    wait := fun w _ _ => (.timedOut, w) }
+    expired := fun _ _ _ => true }
 
 def identityProcess : Process Unit :=
   { pid := ⟨0, 0, 0, 0⟩
@@ -64,7 +64,6 @@ def arithConstRuntime : Runtime Unit where
   allAtom := 0
   invokeBif := fun world _ => (.raised ⟨.error, .atom atomUndef, .nil⟩, world)
   send := fun world _ _ msg => (.returned msg, world)
-  wait := fun world _ _ => (.blocked, world)
 
 def arithProcess : Process Unit := ⟨⟨0, 0, 1, 0⟩, 10, #[], {}, ()⟩
 

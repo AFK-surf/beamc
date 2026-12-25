@@ -43,6 +43,12 @@ while [ $# -gt 0 ]; do
 done
 out=${REFSEM_OUT:-$root/target/refsem}
 mkdir -p "$out"
+# what the logs are results of (the tree need not be a git checkout, e.g. a station mirror)
+if [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ]; then
+  echo "refsem-check: commit $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}'), $(git status --porcelain | wc -l | tr -d ' ') files changed since"
+else
+  echo "refsem-check: no git checkout at $root, commit and tree unknown"
+fi
 budget=${REFSEM_BUDGET:-1200}
 build_budget=${REFSEM_BUILD_BUDGET:-3600}
 start=$SECONDS

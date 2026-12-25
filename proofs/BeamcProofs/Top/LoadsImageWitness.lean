@@ -530,7 +530,6 @@ def runtimeF0 : Runtime Unit where
   novalueAtom := 40
   invokeBif w _ := (.returned .nil, w)
   send w _ _ _ := (.returned .nil, w)
-  wait w _ _ := (.blocked, w)
   atomNames := objF0.atoms
 
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (BifFirstN ApplyNameN BootFirstN BifFirstExactN) in

@@ -78,7 +78,6 @@ private def runtime : Runtime Unit := {
   sliceReds := 1
   invokeBif := fun _ _ => (.returned .nil, ())
   send := fun _ _ _ message => (.returned message, ())
-  wait := fun _ _ _ => (.blocked, ())
 }
 
 set_option maxRecDepth 4000 in

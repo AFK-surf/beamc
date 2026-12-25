@@ -518,7 +518,7 @@ def waitExpires (runtime : Runtime World) (s : State World) (value : FullVal) : 
   | some (some ticks) =>
     if ticks = 0 then true
     else match (runtime.wait s.process.world s.process.pid (some ticks)).1 with
-      | .timedOut => true
+      | .timedOut _ => true
       | _ => false
   | _ => false
 
@@ -577,12 +577,13 @@ def execExt (runtime : Runtime World) (p : Program) (s : State World) : ExtBlock
     | none => .stuck
     | some value => execEdge runtime s (selectDestination kind value cases fallback)
   | .recvPeek message flag =>
-    let peeked := s.process.mailbox.peek
+    let process := runtime.lookIn s.process
+    let peeked := process.mailbox.peek
     -- An empty mailbox writes no value: the runtime returns THE_NON_VALUE.
     let regs : RegFile := fun slot =>
       if message = slot then peeked.map (·.value) else s.frame.regs slot
     .next [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
-      process := { s.process with mailbox := { s.process.mailbox with peeked } } }
+      process := { process with mailbox := { process.mailbox with peeked } } }
   | .recvWait duration timedOut resume =>
     match duration.read s.frame.regs with
     | some value => execWait runtime s value (some timedOut) resume

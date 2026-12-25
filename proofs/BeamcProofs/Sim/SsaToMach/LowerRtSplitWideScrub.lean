@@ -991,9 +991,9 @@ theorem execExt_state (runtime : Runtime World) {P : FullSsa.Program}
   | recvPeek m fl =>
     obtain ⟨hm, hfl, adv⟩ := ok
     simp only [execExt, step]
-    have pk : (fun slot => if m = slot then s.process.mailbox.peek.map (·.value)
+    have pk : (fun slot => if m = slot then (runtime.lookIn s.process).mailbox.peek.map (·.value)
         else (state In F s).frame.regs slot : RegFile) =
-        regs In F s.frame.point (fun slot => if m = slot then s.process.mailbox.peek.map (·.value)
+        regs In F s.frame.point (fun slot => if m = slot then (runtime.lookIn s.process).mailbox.peek.map (·.value)
           else s.frame.regs slot) := by
       funext k
       simp only [state, frame, regs]

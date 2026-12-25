@@ -107,7 +107,6 @@ private def fixtureRuntime : Runtime (Fin 4) := {
   send := fun world _ destination message =>
     if color destination = requested world then (.raised badarg, phaseNext world)
     else (.returned message, world)
-  wait := fun world _ _ => (.blocked, world)
 }
 
 private def fakeHandler (pc : Nat) : Handler := ⟨0, pc, .tryHandler⟩
