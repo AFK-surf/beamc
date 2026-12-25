@@ -2606,6 +2606,27 @@ mod tests {
         delete_table(&tab, caller)
     }
 
+    /// A literal inserted as an object is shared by every process: `update_counter` rewrites the
+    /// table's own root tuple, not the literal.
+    #[test]
+    fn update_counter_leaves_an_inserted_literal_alone() {
+        let key = crate::atom::atom("lit_row").0;
+        let area = Box::leak(Box::new(crate::heap::HeapFrag::new()));
+        let literal = crate::heap::make_tuple(area, &[Eterm(key), Eterm::small(5)]);
+        // The header is the word before the elements.
+        crate::heap::register_literal_area(literal.tuple_elems().as_ptr() as usize - 8, 24);
+        let literal = literal.0;
+        for ty in [TableType::Set, TableType::OrderedSet] {
+            let owner = heap::local_pid(77_001);
+            let tab = new_table(crate::atom::atom("lit_tab").0, TableOpts { ty, ..Default::default() }, owner).unwrap();
+            tab.insert(owner, &[literal]).unwrap();
+            let mut out = Heap::new();
+            assert_eq!(tab.update_counter(owner, key, heap::small(1), None, &mut out), Ok(heap::small(6)));
+            assert_eq!(heap::tuple_elems(literal).unwrap()[1], heap::small(5));
+            delete_table(&tab, owner).unwrap();
+        }
+    }
+
     #[test]
     fn table_refs_survive_cache_eviction_and_deletion() -> Result<(), EtsError> {
         let caller = Eterm::from_pid(TEST_OWNER_PID).0;
