@@ -66,6 +66,7 @@ macro "nz_leaf" : tactic => `(tactic| (
        simp [mach_verify.segprod.ERR_SEGMENT_SIZE, mach_verify.segprod.ERR_ARGS_BEYOND_X,
          mach_verify.segprod.ERR_RETS_IN_CTX, mach_verify.segprod.ERR_DIRECT_BIF_KEY,
          mach_verify.segprod.ERR_DIRECT_BIF_ID, mach_verify.segprod.ERR_DIRECT_BIF_ATOM,
+         mach_verify.segprod.ERR_DIRECT_BIF_ADMIT,
          mach_verify.segprod.ERR_GC_ROOTS, mach_verify.segprod.ERR_CALLRT,
          mach_verify.segprod.ERR_BIFCMP_EXACT, mach_verify.segprod.ERR_PACKED_MFA,
          mach_verify.segprod.ERR_PACKED_MFA_TAIL, mach_verify.segprod.ERR_PACKED_MFA_NONTAIL,

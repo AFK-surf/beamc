@@ -234,6 +234,7 @@ theorem direct_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
       (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
         ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∧
       P.prog.bifOfKey (P.arch.arg σt.m 1).toNat = some (m.val, fn.val, nr.val) ∧
+      F0Builtin (P.prog.atomName m.val) (P.prog.atomName fn.val) nr.val ∧
       ArgsRepr (heapView P.arch P.prog σt) ((List.range nr.val).map fun j => P.arch.arg σt.m (2 + j)) vs := by
   have F := S.fn g hg
   have hs := H.hs
@@ -262,6 +263,19 @@ theorem direct_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
         (F.args ci _ cl H.call) hres nn H.facts.1 (gr.1.trans pre)
         (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh
         ⟨rc.trans e1.symm, by rw [rs, e2]⟩)
+  -- the site's builtin is admitted by name: the producer's check
+  have adm : F0Builtin (P.prog.atomName m.val) (P.prog.atomName fn.val) nr.val := by
+    obtain ⟨a1', k', m1, f1, n1, h1', h2', h3', hadm⟩ := BeamcProofs.RouteB.E2.call_bif_direct_admitted h1
+    obtain rfl : a1' = a1 := Option.some.inj (h1'.symm.trans h2)
+    obtain rfl : k' = k := Option.some.inj (Result.ok_injective (h2'.symm.trans h3))
+    have e := Result.ok_injective (h3'.symm.trans h4)
+    simp only [core.result.Result.Ok.injEq, Prod.mk.injEq] at e
+    obtain ⟨em, ef, en⟩ := e
+    rw [em, ef, en] at hadm
+    have h := BeamcProofs.RouteB.E2.AdmittedF0.f0Builtin_of_check (BK.atoms _ hg)
+      (BeamcProofs.RouteB.E2.admitted_builtin_ok hadm)
+    rwa [show (UScalar.cast .U32 nr : U32).val = nr.val from
+      UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)] at h
   have e := him.symm.trans (hii.trans himm)
   simp only [List.cons_append, List.nil_append, List.cons.injEq] at e
   have em : m' = m := cast64_inj e.1
@@ -280,7 +294,7 @@ theorem direct_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
     rwa [deref_val] at h
   refine ⟨a, imm0, xs, ro, σ1, tr1, m, fn, nr, vs, own, ha, ⟨hk, ⟨cl.pB, _, ar1, arc, cl.arA, rfl, hcc, hcr, gA⟩,
     noNone, UScalar.cast .U32 cl.pB.ri.cret, ?_, BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc⟩, run, stop,
-    md, safe, hown, bifRow, named, resTy (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, ?_, repr⟩
+    md, safe, hown, bifRow, named, resTy (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, ?_, adm, repr⟩
   · refine (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).trans ?_
     rw [(I.lp _ _ H.call).2.ri]
     exact S.prod.cret g
@@ -531,7 +545,8 @@ end Here
 
 /-- **The stack relation after a direct builtin call the source went on from**, by a value or by an exception edge, the
 source from `σs` silently at its row `σ1` and,
-the call made, at `σ'`. `t`: the machine at the call's op. -/
+the call made, at `σ'`. `t`: the machine at the call's op;
+`adm`: the site's builtin is admitted by name (`direct_pair`). -/
 theorem stack_after {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
     (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
     {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) {names : List String}
@@ -543,6 +558,7 @@ theorem stack_after {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : W
     {σs σ1 σ' : State World} (stack : StackR P abiReal R row ks σs t0) (pk : ProcKeep σs σ1)
     (sstack : σ'.stack = σ1.stack) (shand : σ1.frame.handlers = [] → σ'.frame.handlers = []) {m fn nr : Nat}
     {vs : List FullVal} (called : Called P.runtime σ1 σ' m fn vs)
+    (adm : F0Builtin (P.prog.atomName m) (P.prog.atomName fn) nr)
     (hmod : P.prog.modAtom t.func = σ1.currentModule)
     (key : P.prog.bifOfKey (P.arch.arg t.m 1).toNat = some (m, fn, nr))
     (same : ArgsRepr (heapView P.arch P.prog t) ((List.range nr).map fun j => P.arch.arg t.m (2 + j)) vs) :
@@ -568,7 +584,7 @@ theorem stack_after {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : W
       (commutes := fun m f a => F0Builtin (names.getD m "") (names.getD f "") a)
       (by rw [ahead.pid, own]; exact BL.commute) ahead1 sat (by rw [sem]; rfl) (fun _ => here.extra) np1 fun w₁ hh => ?_
     rw [sem] at hh
-    obtain ⟨m', f', a', us, outcome, key', -, adm, repr, step, -⟩ := hh
+    obtain ⟨m', f', a', us, outcome, key', -, -, repr, step, -⟩ := hh
     rw [key] at key'
     cases key'
     exact effect_of_call pk called
@@ -656,7 +672,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
   obtain ⟨a, immB, xs, ro, σ1', tr1', m, fn, nr, vs, oc, ha, BS, run', stop', md, safe, hown, bifRow, -, -, key,
-    same⟩ :=
+    adm, same⟩ :=
     direct_pair R0 S hg G BK H hcop hf np key1
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
   rw [eσ] at md safe bifRow
@@ -672,7 +688,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, h, -⟩ := h
     rw [sem] at h
     exact ⟨w₁, h⟩
-  obtain ⟨m', f', a', us, outcome, key', -, adm, repr, hstep, ans⟩ := holds
+  obtain ⟨m', f', a', us, outcome, key', -, -, repr, hstep, ans⟩ := holds
   have e := key.symm.trans key'
   simp only [Option.some.injEq, Prod.mk.injEq] at e
   obtain ⟨e1, e2, e3⟩ := e
@@ -731,7 +747,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
     refine ⟨land, ?_⟩
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
-    obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, oc2, ha, BS, -, -, -, -, hown2, -, resN, resTy, -, -⟩ :=
+    obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, oc2, ha, BS, -, -, -, -, hown2, -, resN, resTy, -, -, -⟩ :=
       direct_pair R0 S hg G BK H hcop hf np key1
     have eo : oc2 = oc := Result.ok_injective (hown2.symm.trans hown)
     have T := barTgt_run R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H hcop np named ha BS
@@ -750,7 +766,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       (fun h => by rw [coll] at h; cases h) stack.2.1 ent
   have after : ∀ σ', σ'.stack = σ1.stack → (σ1.frame.handlers = [] → σ'.frame.handlers = []) →
       Called P.runtime σ1 σ' m.val fn.val vs → StackR P abiReal R row ks σ' (R.T.st k'.1) := fun σ' h1 h2 h3 =>
-    stack_after S x86 cs BL (own k.1 hin) rfl hereS hereE hcal' next sem sat stack pk h1 h2 h3 hmod key same
+    stack_after S x86 cs BL (own k.1 hin) rfl hereS hereE hcal' next sem sat stack pk h1 h2 h3 adm hmod key same
   cases outcome with
   | raised e =>
     have nv : (R.T.st k'.1).m.regs P.arch.retReg = MachEv.theNonValue := ans.1
