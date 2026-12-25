@@ -166,7 +166,7 @@ theorem owes_f0 (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (low
       link := linkOk_inst instanceOf_f0.modAtom
         (fun _ n _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun) (A.acc g hg)
       lits :=
-        { index := fun _ h => litAddr_lt h
+        { index := fun _ h => litAddr_lt (st := stF0) (dataAddr := fun _ => none) h
           repr := fun n _ _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun
           ptr := fun n _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun }
       takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit_f0 (A.acc g hg).mf n)
