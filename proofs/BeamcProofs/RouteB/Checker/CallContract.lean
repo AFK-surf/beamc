@@ -4,10 +4,8 @@ import BeamcProofs.Sim.MachEv
 # The call contract (T7): a call back at the next op
 
 `CallBack` is what any call (a runtime row that resumes at the next op, or a compiled callee's run)
-does, seen from the caller back at the op after the call; `CalleeOk` is a compiled callee's
-contract, over runs `Within` the caller's depth (a restart row inside the callee ends the caller's
-walk instead). Moved out of L1's `E2/Glue.lean` so that the callee induction (`Checker/Callee.lean`)
-stands on `Sim.MachEv` alone (P1 12-15).
+does, seen from the caller back at the op after the call. That a compiled callee's run does it is proved on the whole
+program's run (`Checker/CalleeRun.lean`), from the frame facts of `Checker/Callee.lean`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.CallContract
@@ -17,7 +15,6 @@ open BeamcProofs.Spec (Runtime Trace)
 
 variable {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
   {tbl : MachEv.AbiTable W}
-
 
 /-- Runs of the machine: the trace is the concatenation of the edges'. -/
 inductive Run (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (tbl : MachEv.AbiTable W)
@@ -34,7 +31,7 @@ slots, unchanged, or (collecting) a relocated root; a collecting call keeps only
 non-root CSRs, a non-collecting one every CSR, the young generation's start and every
 representation (`ReprKept`). `move`: a collecting call moves equal words of the roots to equal words, as one
 function (`RelocFn`). This is `RowSat`'s frame, for any row (`rowSat_callBack`, given `XExtraSep`); a
-compiled callee's run gives it through its contract (`CalleeOk`, T7) with the summary row of a
+compiled callee's run gives it (`Callee.exit_callBack`) with the summary row of a
 compiled callee, which writes every `ctx` word: after a compiled call no `ctx` word is assumed kept
 except through `StackLim`. The outcome (returned /
 raised) is the row's own (`bifDirect_result`). -/
@@ -89,23 +86,6 @@ theorem rowSat_callBack {runtime : Runtime W} {sig} {row : AbiRow} {s s' : State
 def BackAt (s s' : State W) : Prop :=
   s'.func = s.func ∧ s'.frames = s.frames ∧ s'.m.pc = s.m.pc + 1
 
-/-- **Runs inside a callee** of `n` edges above depth `d`: every state but the last has more than
-`d` frames. A callee's run from the call edge to its return is one, with `d` the caller's depth:
-it neither returns earlier nor leaves through a restart row (`frames = []`), which ends the caller's
-walk instead (P1 12-15 17:30). -/
-inductive Within (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (tbl : MachEv.AbiTable W)
-    (runtime : Runtime W) (d : Nat) : Nat → State W → Trace → State W → Prop where
-  | refl (s) : Within arch abi prog tbl runtime d 0 s [] s
-  | step {n s tr s' tr' s''} : d < s.frames.length → MachEvStep arch abi prog tbl runtime s tr s' →
-      Within arch abi prog tbl runtime d n s' tr' s'' →
-      Within arch abi prog tbl runtime d (n + 1) s (tr ++ tr') s''
-
-theorem Within.run {d n : Nat} {s : State W} {tr : Trace} {s' : State W}
-    (h : Within arch abi prog tbl runtime d n s tr s') : Run arch abi prog tbl runtime s tr s' := by
-  induction h with
-  | refl s => exact .refl s
-  | step _ e _ ih => exact .step e ih
-
 /-- **The stack limit across a call** (Fable's P1-2 on #1734): a callee may lower `stack_limit`
 (`GrowStack`, `.grow`: by at least its frame, never into the guard), so it is a written `ctx` word
 of the callee's summary row; what the caller needs back is the R-STACK bound, explicitly: given the
@@ -115,19 +95,5 @@ def StackLim (abi : MachEv.Abi) (s s' : State W) : Prop :=
   s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s .stackLimit).toNat →
     s'.stackLo = s.stackLo ∧ s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s' .stackLimit).toNat ∧
     (ctxWord abi s' .stackLimit).toNat ≤ (ctxWord abi s .stackLimit).toNat
-
-/-- **The callee's contract** (P1 12-14 14:40, discharged by the function-level induction,
-`Checker/Callee.lean`, for every call site whose caller is in its walk, `Pre`): from the state after
-the call edge, every run inside the callee that ends back at the op after the call is a `CallBack` as
-a collecting row (`row` names the frame the callee keeps: every `ctx` word written — a callee raises,
-grows its stack and calls `OSBODY` rows —, no written slots, its roots relocated), keeps the
-stack-limit bound (`StackLim`). It says nothing of the return register: an SSA function may return a
-raw `I64` / `F64` / `Bool` word, which represents no term and may equal `theNonValue`'s, or no value
-(LV 12-22). What the callee returns, or that it raised, is its own simulation's. -/
-def CalleeOk (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (tbl : MachEv.AbiTable W)
-    (runtime : Runtime W) (row : AbiRow) (s : State W) : Prop :=
-  ∀ (n : Nat) (tr : Trace) s₁ s', MachEvStep arch abi prog tbl runtime s [] s₁ →
-    Within arch abi prog tbl runtime s.frames.length n s₁ tr s' → BackAt s s' →
-    CallBack arch abi prog row s s' ∧ StackLim abi s s'
 
 end BeamcProofs.RouteB.Checker.CallContract
