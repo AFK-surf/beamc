@@ -85,11 +85,11 @@ theorem bifLink_inst {mode : U64} {raw : List (Slice Std.U8)} {wit : BeamcCore.O
     (h : certcheck_mach.path_check.check_program_cut st.low .LinuxX86_64 st.mach certs = ok (k, opt_verify.VALID))
     (A : ProgData st.low st.mach certs sigs
       (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
-        runtime lowered st) p t D W)
+        runtime lowered st addrOf) p t D W)
     (U : UlensOk (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).prog
       rd.ulens) :
     BifLink (wprog (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
-      runtime lowered st) p t st.mach.functions.val.length D W rd) link.names pid := by
+      runtime lowered st addrOf) p t st.mach.functions.val.length D W rd) link.names pid := by
   have inst := instX86_vals (st := st) (img := Image.ofProgram final) (out := out) (w := w) (addrs := steps)
     (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj) (dataAddr := addrOf)
     (by funext k; unfold directBifKey; rw [atomsOf_layout enc.layout enc.agrees enc.atoms rfl])
