@@ -37,7 +37,9 @@ def applyFreeBasis : List (String × String × Nat) :=
     ("erlang", "whereis", 1), ("erlang", "get", 1), ("erlang", "node", 0), ("erlang", "nodes", 0),
     ("erlang", "node", 1), ("erlang", "band", 2), ("erlang", "bor", 2), ("erlang", "bxor", 2),
     ("erlang", "error", 1), ("erlang", "error", 2), ("erlang", "error", 3), ("erlang", "throw", 1),
-    ("erlang", "atom_to_list", 1), ("erlang", "=:=", 2), ("erlang", "=/=", 2)]
+    ("erlang", "atom_to_list", 1), ("erlang", "=:=", 2), ("erlang", "=/=", 2),
+    ("erlang", "++", 2), ("lists", "member", 2), ("lists", "reverse", 2), ("lists", "keyfind", 3),
+    ("erlang", "length", 1), ("erlang", "integer_to_list", 1)]
 
 /-- Every admitted builtin has an R-RT-BIF-APPLYFREE basis. -/
 theorem f0Builtins_sub_applyFreeBasis : ∀ b ∈ f0Builtins, b ∈ applyFreeBasis := by decide
@@ -106,7 +108,9 @@ raises an atom (`badarg`, `badarith`, `system_limit`). `erlang:error/1,2,3` and 
 `error/2,3` also build the stack trace: the frames of the calls (atoms, integers and file names), with
 their second argument in the top one and, for `error/3`, `{error_info, Map}` with a map out of the third.
 `erlang:atom_to_list/1` returns a list of integers or raises `badarg`; `erlang:'=:='/2` and
-`erlang:'=/='/2` return a boolean.
+`erlang:'=/='/2` return a boolean. `erlang:'++'/2` and `lists:reverse/2` return a list of the elements of their
+first argument in front of the second, `lists:keyfind/3` an element of its list or `false`; `lists:member/2` returns a
+boolean, `erlang:length/1` an integer, `erlang:integer_to_list/1` a list of integers; or they raise `badarg`.
 A raise's reason is an atom or a tuple of atoms and the arguments. Tested: machev-probe C9
 on every admitted builtin's returned value and raised exception reason (no export fun naming
 `erlang:apply/2,3`, no code-0 fun); the stack-trace half rests on reading the code
