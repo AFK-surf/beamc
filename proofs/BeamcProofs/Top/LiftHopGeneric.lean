@@ -124,7 +124,7 @@ family of the source instruction (`instrFamily`, a total classification), one ob
 
 Each owner proves `FamilySites fam` (`Top/LiftFamilySites`) over every program of `ProgramShape`: the only
 premises are `Setting` (the program is a real lifter output inside the fragment, linked), that shape (its
-fields say what each clause is; it refuses no opcode), the runtime's BIF table (`OtpBifTableN`, TCB row
+fields say what each clause is; it refuses no opcode), the runtime's BIF table (`BifFirstExactN`, TCB row
 `R-RT-BIFTABLE`), a booted entry, its safety and the facts of the step itself. The usual proof: case on the
 instruction; use `Setting` and the per-row lemmas of `LiftLinkedSites` (`LinkedLift.jump_site`,
 `.arithmetic_site`, `.frame_site`,

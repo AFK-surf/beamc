@@ -374,7 +374,7 @@ theorem arithmetic_opcode (gc : Bool) : OpcodeRuns .arith (if gc then 125 else 1
       exact ⟨none, LiftB0BifCaught.bif_caught_site p.setting p.shape.codeFits p.site p.uncaught p.stopAt p.within
         p.found namedOp dstNames split p.linked (fun arg member => p.inRange (inArgs arg member)) dstRange aliasFree
         fetched sources srcsRead runs width mfa partialCall (p.next single)
-        (call_builtin p.setting p.bifs modName funName)
+        (call_builtin p.setting (LiftVisibleExports.otpBifTableN_of_exact p.bifs) modName funName)
         (Runtime.isApply_false_of_names p.setting.atoms.names (fun ⟨_, app, _⟩ =>
           (arithmeticName_ne kind).2 (Option.some.inj (funName.symm.trans app))))
         handlers invoked⟩

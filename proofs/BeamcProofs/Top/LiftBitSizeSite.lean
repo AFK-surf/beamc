@@ -274,7 +274,8 @@ theorem size_opcode (gc : Bool) (totals : TotalSizeReturns gc) :
     runs_as_call fetched hx notStuck
   have mfa : ∀ mg fg, FnLift.bif_mfa p.site.state p.site.lifted.input (.Unsigned index) p.site.bytecode =
       ok (.Ok (mg, fg)) → mg.val = m ∧ fg.val = n := fun _ _ run => mfa_import p.setting p.site run imported
-  have builtin : lifted.tables.exports m n [x].length = .builtin := call_builtin p.setting p.bifs modName funName
+  have builtin : lifted.tables.exports m n [x].length = .builtin := call_builtin p.setting
+    (LiftVisibleExports.otpBifTableN_of_exact p.bifs) modName funName
   have notApply : runtime.isApply m n [x].length = false :=
     Runtime.isApply_false_of_names p.setting.atoms.names (fun ⟨_, app, _⟩ =>
       sizeName_ne size (Option.some.inj (funName.symm.trans app)))

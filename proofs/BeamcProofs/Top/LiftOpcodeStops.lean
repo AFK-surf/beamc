@@ -34,7 +34,7 @@ def FamilyStops (fam : Family) : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry linkedEntry : State World),
     Setting runtime core real lifted folded → ProgramShape real.beam →
-    LiftVisibleExports.OtpBifTableN real.link real.link.names → CleanEntry entry → ExportedEntry folded entry →
+    LiftVisibleExports.BifFirstExactN real.link real.link.names → CleanEntry entry → ExportedEntry folded entry →
     SafeFrom (LiftGuard.sourceStep runtime folded) entry →
     StatesAgree core lifted entry linkedEntry →
     ∀ (s t : State World) (instruction : LiftGuard.SourceInstruction),
@@ -265,7 +265,7 @@ theorem stops_of_families (families : ∀ fam, FamilyStops fam) {World : Type}
     {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {entry linkedEntry e l : State World}
     (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
-    (bifs : LiftVisibleExports.OtpBifTableN real.link real.link.names) (clean : CleanEntry entry)
+    (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names) (clean : CleanEntry entry)
     (exported : ExportedEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
     (entryAgree : StatesAgree core lifted entry linkedEntry)
     (sourceFrom : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry e)
