@@ -11,7 +11,7 @@ production build's images (`run.sh`). x86-64 only.
 
 ## Reading
 
-Run 51770554487 (2026-12-25), on main `424f34670`. Calls are the ones compiled code makes.
+Run 51777054817 (2026-12-25), on main `d4d0fd288`. Calls are the ones compiled code makes.
 
 | entry | strict | `--cut-switch` | program |
 |---|---|---|---|
@@ -22,9 +22,12 @@ Run 51770554487 (2026-12-25), on main `424f34670`. Calls are the ones compiled c
 | `Raise` | refused | 1, 1 | `cutheap` (the same, with a list as the argument) |
 | `CallBifDirect` | 1, 1 | 1, 1 | `cutbif` (`erlang:monotonic_time/1`) |
 | `CallBifDirect` | refused | 1, 1 | `cutret` (the same, returning to a frame) |
+| `CallBifDirect` | refused | 1, 1 | `cutexit` (`erlang:exit/1`, raising to a frame) |
 | `ApplyMfaPacked` | 1, 1 | 1, 1 | `cutpacked` (`erlang:display/1`) |
 | `ApplyMfaPacked` | refused | 1, 1 | `cutret` (the same, returning to a frame) |
 | `ApplyMfaPacked` | refused | 64, 64 | `cutheap` (`erlang:get_module_info/2`, returning to a frame) |
+| `ApplyMfaPacked` | refused | 70, 70 | `cutdeep` (the same, with six lists live in the frames) |
+| `ApplyMfaPacked` | refused | 1, 1 | `cutbad` (the same builtin, raising `badarg` to a frame) |
 | `ApplyMfaPacked` | refused | 1, 0 | `cutrows` (`erlang:halt/2`) |
 
 0 failed clauses. What is judged at a return: C1, C2, C4, C5 (SP, ctx, saved registers), C20, C22, C24, C27, C31, C33, and A1
@@ -32,13 +35,18 @@ Run 51770554487 (2026-12-25), on main `424f34670`. Calls are the ones compiled c
 `GrowStack` and `Raise` C28 (the heap is as it was); at the builtin thunks C35 and, for the result, C9 and C11.
 
 **A builtin that returns into compiled code** is what `--cut-switch` adds. Both builds admit a builtin only as a function's last
-call (`CERTIFIED_OPCODES` has `call_ext_only`, not `call_ext` or `call_ext_last`), so in `cutret` and `cutheap` a small function
-ends in it and is called from a frame, which holds a value in every call but `cutheap`'s first. No builtin raises there: `Raise` is only a clause that does not match.
+call (`CERTIFIED_OPCODES` has `call_ext_only`, not `call_ext` or `call_ext_last`), so in `cutret`, `cutheap` and `cutdeep` a
+small function ends in it and is called from a frame, which holds a value in every call but the first of the last two.
+
+**A builtin that raises** returns to compiled code too, with the exception in ctx: `cutexit` by the direct thunk (class exit) and
+`cutbad` by the packed one (class error). The clauses are the same, C9 on the reason in place of the result. The frame there has
+no handler, so the code leaves it. **A raise into a handler of the calling function is not measured**: no build takes one
+(`cuttry`; `CERTIFIED_OPCODES` has no `try`), though the cut checker has rules for its exception edge.
 
 **What had something to compare**
-- A collection ran in 3 of `cutheap`'s 64 `ApplyMfaPacked` calls and in no other call. C21 compared 12 roots across it, 3 in
-  stack slots and 9 in saved registers; 2 of them, both in registers, had moved. No collection rewrote a stack slot (C18), and
-  no saved register was read back from a younger frame's save slot (C10 compared 0).
+- A collection ran in 3 of `cutdeep`'s 70 `ApplyMfaPacked` calls, in 3 of `cutheap`'s 64, and in no other call. In `cutdeep` it
+  rewrote 12 stack words, root slots only (C18); C21 compared 21 roots across it, 12 in stack slots and 9 in registers, 8 of them
+  moved; of the caller's registers in a younger frame's save slot 6 had moved, and the 3 read back from one were right (C10).
 - C28 compared 120 heap words at each `GrowStack` and `Raise` of `cutheap`; in `cutrows` and `cutraise` the heap is empty.
 - Nothing for C31 (no off-heap binary) and C36 (no message, dictionary entry, link or monitor) in any call.
 - `halt/2`, which ends `cutrows`, does not return, so nothing is judged on that call.
