@@ -217,7 +217,28 @@ theorem src_walk_of_path {X : CutCtx World} {pi ci : Std.Usize}
     kcrawl
 
 /-- **An accepted path's src walk**: from its start it returns `fo`, unless `fo` is a failure it consumed every
-barrier and every pair, and the arena it ends in, which the end checks only grow, is in bounds (`EndFacts`). -/
+barrier and every pair, and the arena it ends in, which the end checks only grow, is in bounds (`EndFacts`) and has
+register read leaves at role registers only. -/
+theorem src_walk_of_acceptedL {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) :
+    ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+      (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64)
+      (fo : certcheck_mach.path_check.SrcOut) (arE : BeamcCore.Opt.ssa_sym.sym.Arena)
+      (psE : certcheck_mach.path_check.P) (wE : Std.U64),
+      SrcStart X pi ci ar0 w0 arS0 psS0 wS0 ∧
+      certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
+        X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) ∧
+      (∀ e, fo = .Bad e → e = opt_verify.VALID) ∧
+      ((∀ e, fo ≠ .Bad e) → psE.next_bar = alloc.vec.Vec.len psE.bars ∧
+        psE.next_pair = alloc.vec.Vec.len (X.cert.paths.val[pi.val]).pairs) ∧
+      EndFacts X.f X.linked arE ∧ BeamcProofs.CertCheck.RegsIn.LeavesIn
+        (fun r => ∃ q ∈ (alloc.vec.Vec.deref X.abi.reg_roles).val, q.val = r) arE := by
+  obtain ⟨a, w, h, hE, -, -, hL⟩ := hA
+  obtain ⟨hpc, hpx, arS0, psS0, wS0, fo, arE, psE, wE, h1, h2, h3, h4, g⟩ := src_walk_of_path h
+  exact ⟨hpc, hpx, arS0, psS0, wS0, fo, arE, psE, wE, h1, h2, h3, h4, PathGrows.endFacts_down g hE,
+    hL.of_prefix (PathGrows.prefix_down g hE)⟩
+
+/-- `src_walk_of_acceptedL` without the end arena's leaves. -/
 theorem src_walk_of_acceptedE {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) :
     ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
@@ -231,9 +252,8 @@ theorem src_walk_of_acceptedE {X : CutCtx World} {pi ci : Std.Usize}
       ((∀ e, fo ≠ .Bad e) → psE.next_bar = alloc.vec.Vec.len psE.bars ∧
         psE.next_pair = alloc.vec.Vec.len (X.cert.paths.val[pi.val]).pairs) ∧
       EndFacts X.f X.linked arE := by
-  obtain ⟨a, w, h, hE, -⟩ := hA
-  obtain ⟨hpc, hpx, arS0, psS0, wS0, fo, arE, psE, wE, h1, h2, h3, h4, g⟩ := src_walk_of_path h
-  exact ⟨hpc, hpx, arS0, psS0, wS0, fo, arE, psE, wE, h1, h2, h3, h4, PathGrows.endFacts_down g hE⟩
+  obtain ⟨hpc, hpx, arS0, psS0, wS0, fo, arE, psE, wE, h1, h2, h3, h4, h5, -⟩ := src_walk_of_acceptedL hA
+  exact ⟨hpc, hpx, arS0, psS0, wS0, fo, arE, psE, wE, h1, h2, h3, h4, h5⟩
 
 /-- `src_walk_of_acceptedE` without the end arena's facts. -/
 theorem src_walk_of_accepted {X : CutCtx World} {pi ci : Std.Usize}

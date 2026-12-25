@@ -254,10 +254,11 @@ theorem falls_of_pos (hP : ProducerOf P) (tbl : ∀ g, g < P.nfun → TableOf P 
     rw [hf] at hst
     cases noStub_of_prop (hsh.elim (fun h => resolver_prop h hj) fun h => tail_prop h hj) hst
 
-/-- **Inside a cold stub the run is at no branch, no call of a function, no frame exit and no end.** -/
+/-- **Inside a cold stub the run is at no branch, no call of a function, no frame exit and no end**, and its runtime call
+is a yield, an allocation or a stack growth. -/
 def StubLike (op : beamc_core.mach.MachOp) : Prop :=
   (∀ c l, op ≠ .Jcc c l) ∧ (∀ f n, op ≠ .CallFunc f n) ∧ (∀ r n, op ≠ .CallInd r n) ∧ (∀ n, op ≠ .FrameExit n) ∧
-    ¬ EndOp op
+    ¬ EndOp op ∧ ∀ s n, op = .CallRt s n → s = .Yield ∨ s = .GcAlloc
 
 /-- A position after a stub's `Jcc` and before a position inside the stub is inside it. -/
 theorem inStub_sub {st : Nat → MachEv.State World} {i j m : Nat} {sb : mach_verify.segprod.Stub}
@@ -306,7 +307,7 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
   · rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hlt) with h1 | rfl
     · obtain ⟨op', ho', hs⟩ := ops i (by omega) (inStub_sub h h1 (by omega))
       cases Option.some.inj (ho.symm.trans ho')
-      exact hs.2.2.2.2 he
+      exact hs.2.2.2.2.1 he
     · cases Option.some.inj (ho.symm.trans hop)
       exact he
 

@@ -37,6 +37,7 @@ open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeRuns
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroWindow
+open BeamcProofs.RouteB.Checker.MidState (movePc)
 open BeamcProofs.RouteB.Checker.OpenTgtOf
 open BeamcProofs.RouteB.Checker.ResolverTgt
 open BeamcProofs.RouteB.Checker.Walk (WState)
@@ -328,6 +329,8 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
         AtBack P (τ.st k') sb ∧ ∃ p, BackAtPc (P.X g) (τ.st k) (τ.st k') c.sp p) :
     TgtPc (P.X g) (P.W g) pin ci (τ.st k') y' := by
   have I := T.inv ci hs
+  have ret' : ∀ i, k ≤ i → i < k' → τ.st i = movePc (τ.st k) c.pos.val → AtResolver P (τ.st i) →
+      (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0 := fun i a b e => ret i a b (by rw [e]; rfl)
   have rt : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
       (∃ f n, c.op = .CallFunc f n) → TgtPc (P.X g) (P.W g) pin ci (τ.st k') y' := by
     intro ops
@@ -339,9 +342,10 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
         rw [hop] at e
         obtain ⟨op, imm, args, roots, rfl⟩ := callFunc_bar e kind ws hr
         exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR (uniq f hf) hop
-          hr ret
+          hr ret'
       · exact tgtPc_row h0 hz RO.thunk T Sh CL hg hlt hin hB nB R hs ht S sf spR ctxR hr hcal nres (next cal hcal)
-    · exact tgtPc_tailResolver h0 hz hP T Sh hg RO.thunk CL hlt hin hB nB R hs ht S spR ctxR (tailRes_of hr htt hop) ret
+    · exact tgtPc_tailResolver h0 hz hP T Sh hg RO.thunk CL hlt hin hB nB R hs ht S spR ctxR (tailRes_of hr htt hop)
+        ret'
   rcases event_op I S.at_ (not_notEv S.plain) S.call with h | h | h | ⟨cond, l, ho⟩
   · exact rt (.inl h)
   · exact rt (.inr (.inl h))

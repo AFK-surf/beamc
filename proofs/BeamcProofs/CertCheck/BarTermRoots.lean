@@ -1,0 +1,106 @@
+import BeamcProofs.CertCheck.GcMachBarrier
+import BeamcProofs.CertCheck.GcTgtWalk
+
+/-!
+# TERM-ROOTS at a collecting barrier (V2)
+
+`gc_boundary` keeps a root register's node, or carries a root slot's word, only for a term value (`TermVal`), and a term
+value's meaning is of the `Term` lane (`GcTgtWalk.termVal_lane`). So what a collecting barrier's boundary keeps holds
+`Term` values (`TermLane`), as `GcTgtWalk.termLane_of_out` has it at a `Gc` step.
+
+* `termLane_of_boundary`: over one boundary, from the lanes of its term values;
+* `termLane_barrier`: at the walk's own value map (`ValOf`);
+* `termRoots_of_lane`: the form `GcMachBarrier.gcMach_of_barrier` asks for (`termRoots`).
+-/
+
+open Aeneas Aeneas.Std Result ControlFlow
+
+namespace BeamcProofs.CertCheck.BarTermRoots
+
+open BeamcCore.CertCheck
+open BeamcProofs.CertCheck.AddSound (prefix_getElem?)
+open BeamcProofs.CertCheck.ApplyGc (TermVal)
+open BeamcProofs.CertCheck.ApplyGcSpec (BoundaryOut)
+open BeamcProofs.CertCheck.Coh (wArena_prefix)
+open BeamcProofs.CertCheck.CutWalk
+open BeamcProofs.CertCheck.Extend (NoNewVal)
+open BeamcProofs.CertCheck.GcTgtWalk (Arena termVal_lane termVal_back)
+open BeamcProofs.CertCheck.HeapZoneOf (TermLane)
+open BeamcProofs.RouteB.Checker.MachInv
+open BeamcProofs.RouteB.Checker.Walk (WState)
+open BeamcProofs.SsaSym.W
+open BeamcProofs.Spec FullMachine
+
+variable {World : Type}
+
+/-- **`TermLane` of what the boundary keeps**, when every term value has a `Term` meaning. -/
+theorem termLane_of_boundary {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar2 : Arena}
+    {st st1 stA : certcheck_mach.MState} {roots saved : Slice opt_verify.seg.Loc} {en : Bool}
+    {carry : alloc.vec.Vec (U32 × U8 × U32)} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
+    (out : BoundaryOut R lits ar st roots saved en carry true ar1 st1 ar2 stA) (no2 : ar2.overflow = false)
+    (term : ∀ x, TermVal ar2 st1.terms.val x → ∀ t v, vn x.val = some (t, v) → t = .Term) :
+    TermLane ar2 roots stA.regs.val carry.val vn := by
+  obtain ⟨v, T, G, Z, rfl, -, -, -, -, hcar, g12, hlen, hreg, -⟩ := out
+  have no1 := BeamcProofs.CertCheck.WalkGcStep.no_back g12.2.1 no2
+  have nov : ∀ {i : Nat} {w : WNode} {G : Prop}, (wArena ar2)[i]? = some w → isValueNode w = false →
+      ((wArena ar2)[i]?.any isValueNode) = true → G := by
+    intro i w G hw h0 hv
+    rw [hw, Option.any_some, h0] at hv
+    cases hv
+  refine ⟨fun e he hr hv t x hx => ?_, fun e he hv t x hx => ?_⟩
+  · obtain ⟨e0, -, -, ⟨-, hk⟩ | hf⟩ := BeamcProofs.CertCheck.WalkGcStep.regOK_of_mem hlen hreg he
+    · rcases hk with ⟨k, hk, -⟩ | ⟨-, _, -, -, ht⟩ | ⟨-, c, hc, -⟩ | ⟨-, hn, -⟩
+      · exact nov hk rfl hv
+      · exact term _ ht t x hx
+      · exact nov hc rfl hv
+      · exact absurd (Result.ok_injective (hn.symm.trans hr)) (by decide)
+    · obtain ⟨-, k, hk⟩ := hf no2
+      exact nov (BeamcProofs.CertCheck.Rebuild.w_plain hk rfl) rfl hv
+  · rcases hcar rfl e he with ⟨-, -, -, ad, -, -, w, -, -, ht⟩ | ⟨-, -, r, -, -, hn⟩
+    · exact term _ (ht.mono g12.1) t x hx
+    · exact nov (prefix_getElem? (wArena_prefix g12.1) (hn no1)) rfl hv
+
+/-- **TERM-ROOTS at a collecting barrier of an accepted path**: the boundary starts at `(ar, st)`, which names the terms
+of the walk's state `y`, over an arena that grew from `y`'s by no value node. -/
+theorem termLane_barrier (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : State World}
+    {hv : BeamcProofs.Sim.HeapView} {pi ci : Usize} {ar0 : Arena} {w0 : U64} {i : Nat} {y : WState}
+    {psT : certcheck_mach.path_check.P} {litsT : certcheck_word.Lits} (hA : Accepted X pi ci ar0 w0)
+    (ht : TgtAt X pi ci ar0 w0 i y psT litsT) (hy : y.2.2.2.2 = true)
+    {pw : BeamcProofs.CertCheck.PendPin.Rets} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
+    {npin : Nat → Option (BitVec 64)} (vo : ValOf X c σs hv pi ci ar0 w0 pw y psT vn npin)
+    {Zn : BeamcProofs.CertCheck.Region.Zones} {view : BeamcProofs.Sim.HeapView}
+    (known : ViewFacts X.f Zn npin y.1 y.2.1 view) {ar ar1 ar2 : Arena} {st st1 stA : certcheck_mach.MState}
+    (hterms : st.terms = y.2.1.terms) (pre : y.1.nodes.val <+: ar.nodes.val) {R : Reads} {lits : certcheck_word.Lits}
+    {roots saved : Slice opt_verify.seg.Loc} {en : Bool} {carry : alloc.vec.Vec (U32 × U8 × U32)}
+    (out : BoundaryOut R lits ar st roots saved en carry true ar1 st1 ar2 stA)
+    (nnv : NoNewVal (wArena y.1) (wArena ar2)) (no2 : ar2.overflow = false) :
+    TermLane ar2 roots stA.regs.val carry.val vn := by
+  obtain ⟨arS, Es, preS, typed, envT, link⟩ := BranchFactsOf.vals_linked R gcG hA ht hy vo.1
+  have leaf : ∀ b ∈ y.2.1.terms.val, (∃ u, y.1.nodes.val[b.val]? = some (.Val u) ∧
+      X.f.val_types.val[u.val]? = some .Term) ∨ ∃ k, y.1.nodes.val[b.val]? = some (.Fresh k) := by
+    intro b hm
+    rcases known.2 b hm with h | ⟨h, -⟩
+    · exact .inl h
+    · exact .inr h
+  have grow : y.1.nodes.val <+: ar2.nodes.val ∧ st1.terms = y.2.1.terms := by
+    obtain ⟨_, _, _, _, -, -, ch, -, -, -, g12, -⟩ := out
+    exact ⟨pre.trans (ch.1.1.1.trans g12.1), ch.1.2.2.2.2.2.2.2.1.trans hterms⟩
+  exact termLane_of_boundary out no2 fun x hx t v hvn =>
+    termVal_lane envT typed link vo.2.2.2.1 preS leaf
+      (termVal_back nnv grow.1 List.prefix_rfl (grow.2 ▸ hx)) hvn
+
+/-- **`gcMach_of_barrier`'s `termRoots`** from `TermLane` at the pinned value map. -/
+theorem termRoots_of_lane {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {arB arA : Arena}
+    {stB stA : certcheck_mach.MState} {roots : Slice opt_verify.seg.Loc} {c : alloc.vec.Vec (U32 × U8 × U32)}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {P : WEnv → Prop}
+    (lane : ∀ E, P E → E.valNode = vn → TermLane arA roots stA.regs.val c.val vn) :
+    ∀ E ρ φ, BeamcProofs.CertCheck.Coh.Coh Zn R arB stB E ρ φ → P E → E.valNode = vn →
+      (∀ e ∈ stA.regs.val, certcheck_mach.loc_in roots (.Reg e.1) = ok true →
+        ((wArena arA)[e.2.val]?.any isValueNode) = true → ∀ t v, E.valNode e.2.val = some (t, v) → t = .Term) ∧
+      (∀ e ∈ c.val, ((wArena arA)[e.2.2.val]?.any isValueNode) = true →
+        ∀ t v, E.valNode e.2.2.val = some (t, v) → t = .Term) := by
+  intro E _ _ _ hP evn
+  rw [evn]
+  exact lane E hP evn
+
+end BeamcProofs.CertCheck.BarTermRoots

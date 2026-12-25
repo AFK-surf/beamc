@@ -2,6 +2,8 @@ import BeamcProofs.CertCheck.CheckMachAll
 import BeamcProofs.CertCheck.ListedCuts
 import BeamcProofs.CertCheck.LocsSorted
 import BeamcProofs.RouteB.Checker.WholeStep
+import BeamcProofs.RouteB.E2.CsrSlotsExtracted
+import BeamcProofs.Top.CutBootOf
 import BeamcProofs.Top.CutNoTrap
 
 /-!
@@ -15,12 +17,13 @@ import BeamcProofs.Top.CutNoTrap
 * `fwd`, `EdgeStat.params`, `mean`, `typed`: `check_mach_listed`'s first loop (`ListedCuts`; its `locs_named` is
   CUT-CONTRACT-NAMES) and `entry_ok`;
 * `sorted`: that loop too (`LocsSorted`);
+* `slots`: `cut_abi`'s save slots are the mask's (`cut_abi_slots`);
 * `good`: `check_mach`'s last check, `tgt_cover`;
 * `room`: the arena only grows along `check_mach`, whose last arena did not overflow;
 * `EdgeStat.wf`, `sig`, `callee`: each function of the lowered program well typed (`WfTyped`).
 
 Named premises, each with its row in `RULES.md`: `stat` / `link` / `lits` as in `CutNoTrap.fnFacts_of`;
-`tie` (CUT-NRETS: the program header's check, `CutProg.progStat_of` gives it); `sendT` (SEND-TYPE);
+`tie` (CUT-NRETS: the program header's check, `CutProg.progStat_of` gives it);
 `callees` (the other functions' entries, `ProgStat`'s supplier).
 -/
 
@@ -115,6 +118,28 @@ theorem cut_abi_x86_heap {names : Slice String} {fs : U32} {np : Usize} {mask : 
   subst hri
   rw [beamc_core.mach.X86_REGS]
   rfl
+
+/-- **`cut_abi`'s save slots** are the mask's (CHECKMACH-CSR-SLOTS). -/
+theorem cut_abi_slots {target : BeamcCore.Opt.Target} {names : Slice String} {fs : U32} {np : Usize} {mask : U8}
+    {abi : certcheck_mach.path_check.Abi}
+    (h : certcheck_mach.path_check.cut_abi target names fs np mask = ok abi) :
+    abi.csr_slots.val.map (fun q => (q.1.val, q.2.val)) =
+      BeamcProofs.RouteB.E2.CsrSlots.slotsSpec MachEv.Arch.x86.csrs mask.val := by
+  unfold certcheck_mach.path_check.cut_abi at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨v1, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain rfl := (Result.ok_injective h).symm
+  obtain ⟨v, hv, e⟩ := BeamcProofs.RouteB.E2.CsrSlots.csr_slots_of_eq_slotsSpec mask
+  rw [h1] at hv
+  cases Result.ok_injective hv
+  exact e
 
 /-! ## The contracts -/
 
@@ -250,6 +275,20 @@ theorem contractNames_of (hd : d.Accepts low target mach' certs sigs g) (E : Cut
     exact (Option.some.inj hk).symm
   exact locs_named_spec hnm x (by rw [hk']; exact hx)
 
+/-- No contract of an accepted function names the unused index `NONE` as a value. -/
+theorem named_ne_none (hd : d.Accepts low target mach' certs sigs g) (E : CutEnv World)
+    (p : BeamcCore.Opt.ssa.SsaProgram) (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) :
+    ∀ c (hc : c < (cutCtxOf E p t g d).cert.contracts.val.length), ∀ v,
+      BeamcProofs.CertCheck.StartCoh.Named ((cutCtxOf E p t g d).cert.contracts.val[c]).mach_locs.val v →
+        v ≠ ssa_sym.sym.NONE.val := by
+  rintro c hc v ⟨l, lane, u, hin, rfl⟩
+  rcases contractNames_of hd E p t c hc _ hin with ⟨_, _, h, -, hne⟩ | ⟨_, h⟩
+  · injection h with _ h
+    injection h with h
+    subst h
+    exact fun e => hne (UScalar.eq_of_val_eq e)
+  · cases h
+
 /-- **`EdgeStat` of an accepted function** on x86-64, of a lowered program whose functions are well typed. -/
 theorem edgeStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutEnv World)
     (p : BeamcCore.Opt.ssa.SsaProgram) (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
@@ -321,12 +360,10 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
     (hW : CallsOf (P.X g) .LinuxX86_64 (P.W g)) (harF : (P.W g).arF = d.arP)
     (hdom : ∀ ci n c, (P.W g).C ci n = some c → ci.val < d.segs.val.length)
     (ops : P.prog.funcs[g]? = some (P.W g).mf.ops.val) (below : LabelsBelow (P.W g).mf)
-    (uniq : BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val) (link : (P.X g).LinkOk) (lits : (P.X g).LitFacts)
+    (uniq : BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val)
+    (mask : P.prog.savedCsrMask g = d.mf.saved_csr_mask.val) (link : (P.X g).LinkOk) (lits : (P.X g).LitFacts)
     (stat : ∀ Es : Env, EnvTyped (P.X g).f Es → Es.literal = (P.X g).link.literal →
       (P.X g).SrcNames Es → Statics (P.X g) Es)
-    (sendT : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) dst dest msg reds, (P.X g).f.blocks.val[b]? = some sb →
-      BeamcCore.Opt.ssa.SsaInstr.Send dst dest msg reds ∈ sb.instrs.val →
-      (valType (P.X g).f msg).map valTypeCode = (valType (P.X g).f dst).map valTypeCode)
     (callees : Callees P BeamcProofs.Sim.F0.AbiWitness.abiReal (sigsOf p) g)
     (tie : ∀ (f np nr : U32) rs, (P.W g).sigs.val[f.val]? = some (np, nr) → (sigsOf p).rets f = some rs →
       nr.val = rs.length) :
@@ -359,7 +396,7 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
       revert stat
       rw [hX]
       exact fun stat => edgeStat_of hd E p t harch wf ids row stat
-    call := ⟨link, lits, fwd, stat, sendT⟩
+    call := ⟨link, lits, fwd, stat⟩
     callees := callees
     room := by rw [harF]; exact room_of hd
     args := fun ci n cl hc => by rw [hB ci n cl hc, hP]; exact hargs
@@ -374,6 +411,13 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
       intro c ct h
       obtain ⟨hc, rfl⟩ := List.getElem?_eq_some_iff.mp h
       exact BeamcProofs.CertCheck.LocsSorted.checkMach_locsSorted hd.listed c hc
+    window := by
+      rw [hX, hP]
+      obtain ⟨h1, h2⟩ := BeamcProofs.Top.CutBootOf.cut_abi_stack_x86 hd.abi
+      exact ⟨h1, le_of_eq h2⟩
+    slots := by
+      rw [hX, hP, mask]
+      exact cut_abi_slots hd.abi
     cuts := by
       obtain ⟨-, h, -⟩ := checkMachListed_meta hd.listed
       rw [hX]
