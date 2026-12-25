@@ -114,34 +114,35 @@ theorem linked_recv_update {core : ssa.SsaProgram} {external : Exports}
 
 /-- The receive peek records the selected mailbox entry, writes the
 presence flag, and leaves the queue and both scan cursors in place. -/
-def recvPeekState (state : State World) (message flag : Nat) : State World :=
-  let peeked := state.process.mailbox.peek
+def recvPeekState (runtime : Runtime World) (state : State World) (message flag : Nat) : State World :=
+  let peeked := (runtime.lookIn state.process).mailbox.peek
   let regs : RegFile := fun slot =>
     if message = slot then peeked.map (·.value) else state.frame.regs slot
   { state.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
-    process := { state.process with mailbox := { state.process.mailbox with peeked } } }
+    process := { runtime.lookIn state.process with
+      mailbox := { (runtime.lookIn state.process).mailbox with peeked } } }
 
 theorem recv_peek_step (runtime : Runtime World) (p : Program) (state : State World)
     {message flag : Nat}
     (fetched : p.fetch state.frame.point = some (.recvPeek message flag)) :
-    step runtime p state = .next [] (recvPeekState state message flag) := by
+    step runtime p state = .next [] (recvPeekState runtime state message flag) := by
   rw [step_of_fetch runtime p state fetched]
   rfl
 
-theorem recv_peek_slots (state : State World) {message flag : Nat} (distinct : message ≠ flag) :
-    (recvPeekState state message flag).frame.regs flag = some (.bool state.process.mailbox.peek.isSome) ∧
-    (recvPeekState state message flag).frame.regs message = state.process.mailbox.peek.map (·.value) := by
+theorem recv_peek_slots (runtime : Runtime World) (state : State World) {message flag : Nat} (distinct : message ≠ flag) :
+    (recvPeekState runtime state message flag).frame.regs flag = some (.bool (runtime.lookIn state.process).mailbox.peek.isSome) ∧
+    (recvPeekState runtime state message flag).frame.regs message = (runtime.lookIn state.process).mailbox.peek.map (·.value) := by
   simp [recvPeekState, State.withRegs, RegFile.write, Ne.symm distinct]
 
 theorem recv_peek_branch (runtime : Runtime World) (p : Program) (state : State World)
     {message flag : Nat} {yes no : FullSsa.Edge} (distinct : message ≠ flag)
     (branch : p.fetch state.advance.frame.point =
       some (.reference (.control (.condBr (.param (flag + 1)) yes no)))) :
-    step runtime p (recvPeekState state message flag) =
-      FullSsa.execEdge runtime (recvPeekState state message flag)
-        (if state.process.mailbox.peek.isSome then yes else no) := by
-  rw [step_of_fetch runtime p (recvPeekState state message flag) branch]
-  simp only [exec, FullSsa.exec, FullSsa.execTerm, FullSsa.Operand.read, (recv_peek_slots state distinct).1]
+    step runtime p (recvPeekState runtime state message flag) =
+      FullSsa.execEdge runtime (recvPeekState runtime state message flag)
+        (if (runtime.lookIn state.process).mailbox.peek.isSome then yes else no) := by
+  rw [step_of_fetch runtime p (recvPeekState runtime state message flag) branch]
+  simp only [exec, FullSsa.exec, FullSsa.execTerm, FullSsa.Operand.read, (recv_peek_slots runtime state distinct).1]
 
 theorem recv_skip_step (runtime : Runtime World) (p : Program) (state : State World)
     (fetched : p.fetch state.frame.point = some (.reference (.prim ⟨.recvNext, [], [], none⟩))) :
@@ -182,11 +183,15 @@ theorem recv_wait_idle (runtime : Runtime World) (p : Program) (state : State Wo
     (waiting : runtime.wait state.process.world state.process.pid (some ticks) = (outcome, world)) :
     (outcome = .blocked → step runtime p state =
       .blocked [.evYield] { state with process := { state.process with world } }) ∧
-    (outcome = .timedOut → step runtime p state =
+    (∀ messages, outcome = .timedOut messages → step runtime p state =
       .next [.evYield] { state.atPc timeout with
-        process := { state.process with world, mailbox := state.process.mailbox.reset } }) := by
-  constructor <;> intro idle <;> subst outcome
+        process := { state.process with world, mailbox := (messages.foldl
+          (fun mb (priority, msg) => mb.enqueue priority msg) state.process.mailbox).reset } }) := by
+  constructor
+  on_goal 2 => intro messages
   all_goals
+    intro idle
+    subst outcome
     rw [step_of_fetch runtime p state fetched]
     simp [exec, execWait, read, waitExpires, waitTimeout, valid, empty, positive, waiting,
       State.atPc, State.advance]
@@ -265,7 +270,7 @@ chosen scan path. A blocked wait never supplies a terminal run. -/
 theorem recv_peek_terminal_run (runtime : Runtime World) (p : Program) (state : State World)
     {message flag fuel : Nat} {events : Trace} {final : Final}
     (fetched : p.fetch state.frame.point = some (.recvPeek message flag))
-    (ran : TracedStep.run (step runtime p) fuel (recvPeekState state message flag) =
+    (ran : TracedStep.run (step runtime p) fuel (recvPeekState runtime state message flag) =
       (events, some (.inl final))) :
     TracedStep.run (step runtime p) (fuel + 1) state = (events, some (.inl final)) := by
   simp only [TracedStep.run, recv_peek_step runtime p state fetched, ran, List.nil_append]
@@ -333,7 +338,7 @@ theorem SelectedLiftRefinement.canonicalExtended_receive {World : Type} {isa : L
     {message flag liftFuel : Nat} {liftEvents nativeEvents : Trace} {expected actual : Final}
     (fetched : lifted.fetch start.frame.point = some (.recvPeek message flag))
     (ran : TracedStep.run (LiftSsaExt.step runtime lifted) liftFuel
-      (LiftSsaExt.recvPeekState start message flag) = (liftEvents, some (.inl expected)))
+      (LiftSsaExt.recvPeekState runtime start message flag) = (liftEvents, some (.inl expected)))
     (completed : SelectedTermination selected.group selected.stops native nativeEvents actual) :
     actual = expected ∧
       ∃ fuel events, TracedStep.run (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw))

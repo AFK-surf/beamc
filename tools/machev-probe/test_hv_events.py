@@ -45,7 +45,12 @@ def main():
     # the only clause of a conjunct: its `.event` assertion goes, and the verdict is left over
     peek = "tr = [] ∧ s'.proc.pendingExit = pend"
     got = unjudged(peek, "s'.proc.pendingExit = pend")
-    assert got == ["RowSem.recvPeek.3.event"], got
+    assert got == ["RowSem.recvPeek.4.event"], got
+    # a clause that speaks of the world through a relation of the runtime (`Drains`, `expired`)
+    for old, new in (("runtime.Drains s.proc.pid w₀ f w₁ ∧", ""),
+                     ("∃ ms, duration = some ms ∧ runtime.expired w₁ s.proc.pid ms = true ∧", "∃ ms, duration = some ms ∧")):
+        got = unjudged(old, new)
+        assert got == ["RowSem.recvWait.2.event"], "%s: %s" % (old, got)
     # an oracle's equation that sets the event and the world (`resolveMfa`'s builtin arm)
     oracle = "runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, tr) ∧\n      match outcome with\n      | .returned v => s'.m.regs arch.retReg = prog.xret"
     got = unjudged(oracle, oracle.replace("(outcome, w₁, tr)", "(outcome, w₁, tr')"))

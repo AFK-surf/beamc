@@ -30,6 +30,12 @@ because beamrt decides at the fetch: `process_flag(trap_exit, true)` turns a que
 message for the side that has not fetched it yet; `unlink/1`, `demonitor/1,2` and `unalias/1` likewise.
 **None of these may be admitted for a call that returns into compiled code under this clause.**
 
+**Of `Runtime.look` and `Runtime.expired` too**: a `Fetches` step says that the next look finds the
+messages of the fetch first (`Runtime.Drains`) and that no wait has timed out in the world it leaves.
+So the clause also says that the call leaves the next look in step on both sides, and that it does
+not make a wait time out. Both hold of a call that keeps the rule: it takes nothing from the queue or
+the mailbox, and only a wait's own poll answers "timed out".
+
 **What a fetch and a `World` are here:**
 * **a signal another process sends is the fetch's, never the call's**: a world has every such signal
   from the start, the ones sent later or during the call too, in the batches beamrt's drains take in
@@ -50,6 +56,7 @@ message for the side that has not fetched it yet; `unlink/1`, `demonitor/1,2` an
   admitted sends one), nor asked for its `process_info/1,2` or `process_display/2`, whose answer or
   printed stack tells how far the process has got: its memory, reductions, place in the code, last
   calls, and whether it has a priority alias yet (`alias/1` makes one). None of the three is admitted;
+  admitting any of them needs this clause revisited;
 * nobody names a reference beamrt has not given out yet (`list_to_ref/1` and `binary_to_term` are not
   admitted): a signal for the alias an `alias/1` call makes is sent after that call, so its batch
   cannot be fetched before the call and is never in `msgs` (an admitted BIF drains nowhere inside);
@@ -129,8 +136,8 @@ def Runtime.commuteWitness : Runtime (Bool × Nat) where
   allAtom := 0
   invokeBif w _ := (.returned .nil, (w.1, w.2 + 1))
   send w _ _ _ := (.returned .nil, w)
-  wait w _ _ := (.blocked, w)
   fetch w _ := if w.1 then ({ messages := [(false, .nil)] }, (false, w.2)) else ({}, w)
+  look w _ := some (if w.1 then [(false, .nil)] else [], (false, w.2))
 
 theorem Runtime.commuteWitness_fetchCommute {pid : EntityId} {commutes : Nat → Nat → Nat → Prop} :
     Runtime.commuteWitness.FetchCommute pid commutes := by
@@ -146,10 +153,11 @@ theorem Runtime.commuteWitness_fetchCommute {pid : EntityId} {commutes : Nat →
   generalize (none : Option FullVal) = exit at h ⊢
   induction h with
   | done => exact .done _
-  | @fetch w w₁ w' f msgs exit hf _ ih =>
-    refine .fetch ?_ ih
+  | @fetch w w₁ w' f msgs exit hf _ _ ih =>
+    refine .fetch ?_ (fun _ => rfl) ih
     obtain ⟨waits, n⟩ := w
-    cases waits <;> (cases hf; rfl)
+    replace hf := hf.1
+    cases waits <;> (cases hf; exact ⟨rfl, rfl⟩)
 
 /-- In it a fetch brings a message, and a BIF call the oracle answers changes the world. -/
 theorem Runtime.commuteWitness_moves (pid : EntityId) (request : BifRequest) :

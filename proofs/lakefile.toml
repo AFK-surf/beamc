@@ -47,3 +47,8 @@ root = "SpecFuzz.Main"
 [[lean_exe]]
 name = "stage_runner"
 root = "DiffFuzzMain.StageRunner"
+
+# The inline-BIF check (`scripts/specfuzz/bifcheck.sh`), a target so that a change of the specification compiles it.
+[[lean_exe]]
+name = "bif_check"
+root = "SpecFuzz.BifCheck"

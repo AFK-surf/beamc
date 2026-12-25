@@ -24,14 +24,15 @@ theorem instrExt_recvPeek {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
       some (.ext (.recvPeek (slot entry msg) (slot entry flag))) := by
   simp [instrExt, callEdge, instr, term, bool]
 
-/-- A peek writes the current message, if any, and whether there is one. -/
+/-- A peek takes in what the runtime has fetched, then writes the current message, if any, and whether there is one. -/
 theorem exec_recvPeek (runtime : Runtime World) (p : Program) (s : State World) (message flag : Nat) :
     exec runtime p s (.ext (.recvPeek message flag)) =
-      let peeked := s.process.mailbox.peek
+      let process := runtime.lookIn s.process
+      let peeked := process.mailbox.peek
       let regs : RegFile := fun slot =>
         if message = slot then peeked.map (·.value) else s.frame.regs slot
       .next [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
-        process := { s.process with mailbox := { s.process.mailbox with peeked } } } := rfl
+        process := { process with mailbox := { process.mailbox with peeked } } } := rfl
 
 /-! ## Wait -/
 

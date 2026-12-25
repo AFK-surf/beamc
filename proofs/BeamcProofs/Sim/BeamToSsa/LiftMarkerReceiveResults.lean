@@ -23,10 +23,12 @@ def runtime : Runtime Scenario where
   allAtom := Receive.runtime.allAtom
   invokeBif := fun world _ => (.returned .nil, world)
   send := fun world _ _ value => (.returned value, world)
-  wait := fun world _ _ => (match world with
-    | .blocked => .blocked
-    | .timedOut => .timedOut
-    | .arrived first => .arrived [(false, first), (false, .int 7)], world)
+  fetch := fun world _ => (match world with
+    | .arrived first => { messages := [(false, first), (false, .int 7)] }
+    | _ => {}, world)
+  expired := fun world _ _ => match world with
+    | .timedOut => true
+    | _ => false
 
 def old : Message := ⟨0, false, .int 7⟩
 def initialMailbox : Mailbox := ({} : Mailbox).enqueue false old.value

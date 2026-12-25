@@ -15,7 +15,6 @@ def runtime : Runtime Unit where
   allAtom := 28
   invokeBif := fun world _ => (.returned .nil, world)
   send := fun world _ _ value => (.returned value, world)
-  wait := fun world _ _ => (.blocked, world)
 
 def receiver : EntityId := ⟨0, 0, 1, 0⟩
 
