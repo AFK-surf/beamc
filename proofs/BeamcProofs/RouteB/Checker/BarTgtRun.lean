@@ -384,7 +384,8 @@ structure BarStep (P : WProg World) (g : Nat) (ci : Usize) (j : Nat)
 /-- **The target's half at the return of a `CallFunc`** (`CallTgt`: BAR-TGT), at one accepted run of the call's step,
 with the prophecy of the returned word: of a compiled function (`callTgt_run`), of the direct builtin thunk
 (`RtOutRun`) or of the packed resolver (`RtOutResolver`). `pc`: the walk's position there; `σv`: the machine as the walk
-reads it, back from the call (`cb`); `hv`: the returned word is a term's; `resTy`: the barrier's paired results are
+reads it, back from the call (`cb`); `hv`: the returned word is a term's, or `THE_NON_VALUE` where the path names the
+results (a builtin's call that raised); `resTy`: the barrier's paired results are
 terms. -/
 theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r : RunStat R)
     (x86 : P.arch = Arch.x86) {g : Nat} (hg : g < P.nfun) (G : MoveStat P g) (B : BifStat P g)
@@ -404,8 +405,9 @@ theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     (cb : CallContract.CallBack P.arch mabi P.prog rowC (movePc (R.T.st k.1) cl.pos.val) σv)
     (seenV : Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr) (restart ar2 st2 cur2)).m = Reads.ofState σv.m)
     (hvw : MachEv.heapView P.arch P.prog (R.T.st kr) = MachEv.heapView P.arch P.prog σv)
-    (hca : (R.T.st kr).proc.ctxAddr = σv.proc.ctxAddr) {v : FullVal}
-    (hv : LaneRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) .Term (σv.m.regs P.arch.retReg) v)
+    (hca : (R.T.st kr).proc.ctxAddr = σv.proc.ctxAddr)
+    (hv : (∃ v, LaneRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) .Term (σv.m.regs P.arch.retReg) v) ∨
+      (σv.m.regs P.arch.retReg = MachEv.theNonValue ∧ ResNamed ar psT ps' step))
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
       ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) :
     CallTgt (P.X g) eC (homeCsr P.arch P.prog σv) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
@@ -500,13 +502,13 @@ theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
   refine ⟨⟨hca.trans cb.ctxAddr, pc, ?_⟩, RR, HH, pw1, pw2, pw3⟩
   refine barTgt_walk gcG hA ct hlt H.tgt H.hpc hs H.body H.iter H.event H.facts2 uq2 sia2 hstp hka pre (G.chk ci hs)
     (fun ad w h => s8 ad w (by rwa [deref_val] at h)) (by rw [eP]; exact M.omem) ?_ memOpen
-    (congrFun (congrFun pw1 ar0) w0) pw3 pw2 onlyR (fun q hq => ⟨v, ?_⟩) resTy mach
+    (congrFun (congrFun pw1 ar0) w0) pw3 pw2 onlyR (fun q hq => ?_) resTy mach
   · rw [eA, eP]
     intro x w h
     exact BeamcProofs.CertCheck.CutFrame.heapView_literal M.sep M.osep h
   · have e := List.mem_singleton.mp hq
     rw [pw3, seenV, eA, eP, e]
-    show LaneRepr _ .Term (σv.m.regs cret.val) v
+    show (∃ v, LaneRepr _ .Term (σv.m.regs cret.val) v) ∨ (σv.m.regs cret.val = _ ∧ _)
     rw [hcret]
     exact hv
 
@@ -527,8 +529,9 @@ theorem barTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (
     {xs : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (BS : BarStep P g ci y.2.2.1.step.val cl a op0 imm0 xs ro) {kr : Nat} (hk : k.1 ≤ kr) (hin : InLen R.T.len kr)
     (trav : R.ATrav k0 (i + 1) (kr, 0)) {rowC : MachEv.AbiRow} (coll : rowC.collects = true)
-    (cb : CallContract.CallBack P.arch mabi P.prog rowC (movePc (R.T.st k.1) cl.pos.val) (R.T.st kr)) {v : FullVal}
-    (hv : LaneRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) .Term ((R.T.st kr).m.regs P.arch.retReg) v)
+    (cb : CallContract.CallBack P.arch mabi P.prog rowC (movePc (R.T.st k.1) cl.pos.val) (R.T.st kr))
+    (hv : (∃ v, LaneRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) .Term ((R.T.st kr).m.regs P.arch.retReg) v) ∨
+      ((R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue ∧ ResNamed ar psT ps' step))
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
       ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) :
     CallTgt (P.X g) eC (homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
@@ -640,7 +643,7 @@ theorem callTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     omega
   exact barTgt_run R0 gcG S r x86 hg G B hmf frame epo pwo H.toBarHere H.isCall (packed_ne H.direct) named ha
     ⟨hk, ⟨cl.pB, _, arc, arc2, cl.arA, rfl, hcc, hcr, gA⟩, noNone, cret, hcret, onlyR a ha⟩
-    (by have := ret.2.1; omega) hin trav.1 S.ret.row.collects cb hv resTy
+    (by have := ret.2.1; omega) hin trav.1 S.ret.row.collects cb (.inl ⟨v, hv⟩) resTy
 
 /-- **`StepFacts.resume`**: what the walk after a call of a compiled function holds at the return, at every accepted run
 of the call's step. -/

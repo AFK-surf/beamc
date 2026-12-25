@@ -362,8 +362,8 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
       unfold Iter at hi
       exact (BeamcProofs.CertCheck.CutEndLabel.body_barrier hi rfl).1
     rw [hseen]
-    refine callBack_callDirect (ret := (R.T.st kr).m.regs P.arch.retReg) hb pc hins one' tys hw hframe
-      (by rw [e4, e5]; exact safe) (by rw [e1, e2]; exact repr) ?_
+    refine .inl (callBack_callDirect (ret := (R.T.st kr).m.regs P.arch.retReg) hb pc hins one' tys hw hframe
+      (by rw [e4, e5]; exact safe) (by rw [e1, e2]; exact repr) ?_)
     refine call_held R0 gcG hr.2.2.1 ht hpc hs (S.fwd _ hs) hi hte fa2 ba (pendFree_stop R0 hi coh.1 pf)
       (cret := cret) (fun stp h => onlyR stp (by rwa [hst] at h)) ?_ hbar
     rw [hcr]

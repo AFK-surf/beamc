@@ -18,8 +18,9 @@ defines them from the run's states and the producer's calls (`WProg.W`), as chec
   that `Label`, or to a `Jmp` to it (`segprod.rs` `falls_to`, G7's #2076), which is no absorbed op
   where the `Label` is a cut. Either way the next boundary is the `Label`;
 * **propagation code** (`InProp`): entered by an unwinding jump (the folded check's `Jcc` taken, or the `Jmp` after
-  `CallRt Raise`) or by a builtin's call that raised (`BifRaised`: the code may have no check, `[Label;] [FrameExit;]
-  Ret` handing the non-value on; CALL-PROP-CHECK), every op is one step of the unwinding relation. A walk can run into
+  `CallRt Raise`) or by a builtin's call that raised (`BifRaised`: the code does not take the exception itself, and may
+  have no check, `[Label;] [FrameExit;] Ret` handing the non-value on; CALL-PROP-CHECK), every op is
+  one step of the unwinding relation. A walk can run into
   the same code by another jump; then its ops are steps of that walk, so what counts is how the run got there.
 
 * **the call through an `ApplyMfa` resolver** (`InWindow`, E2-APPLYMFA-RESTATE): the resolver runs the
@@ -37,7 +38,8 @@ defines them from the run's states and the producer's calls (`WProg.W`), as chec
   the callee's entry, is a boundary.
 
 `Cut` holds at a state at a cut point of its function, and `B` after a producer call, at a cut point,
-where a stub jumps back, where a resolver's call is done, and in propagation code. Proved here: `Cut ⊆ B` (`cut_sub`), and both hold at
+where a stub jumps back, where a resolver's call is done, and in propagation code. Proved here: `Cut ⊆ B`
+(`cut_sub`), and both hold at
 position 0 of a run that starts at a cut contract (`cut_zero`). What is owed of them is stated in
 `RouteB/Checker/MacroFacts.lean`.
 -/
@@ -108,15 +110,28 @@ def AtResolver (P : WProg World) (s : MachEv.State World) : Prop :=
     (BeamcCore.CertCheck.mach_verify.segprod.resolver_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∨
       BeamcCore.CertCheck.mach_verify.segprod.tail_mfa_at (P.W s.func).p0 (P.W s.func).mf q = ok true)
 
-/-- **The builtin called at `i` raised**: its call, not through the packed resolver, handed back the non-value. -/
+/-- **The code checks the call at `pc` for an exception itself** (U1), as the producer reads it (`segprod.rs`
+`own_check`): the next two ops compare the returned word with the non-value and branch on it (`own_check_at`), and the
+branch does not lead to a propagation block (`prop_block`), so the check is not folded and the source takes the call's
+exception edge inside the function. `OwnCheck.lean`: the producer's flag at the call says exactly this. -/
+def LocalCheck (P : WProg World) (g pc : Nat) : Prop :=
+  ∃ (q : Usize) (l : U32), q.val = pc ∧
+    BeamcCore.CertCheck.mach_verify.segprod.own_check_at (alloc.vec.Vec.deref (P.W g).mf.ops) (P.W g).p0.ri.cret q =
+      ok true ∧
+    (P.W g).mf.ops.val[pc + 2]? = some (.Jcc .Eq l) ∧
+    BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ ok true
+
+/-- **The builtin called at `i` raised, and the exception leaves the frame**: its call, not through the packed resolver,
+handed back the non-value, and the code does not check for it itself (`LocalCheck`). -/
 def BifRaised (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Prop :=
   ∃ c, P.tbl.calleeAt P.prog (st i).func (st i).m.pc = some c ∧ c ≠ .thunk .applyMfaPacked ∧
-    (P.tbl.row c).sem = .bifDirect ∧ (st (i + 1)).m.regs P.arch.retReg = MachEv.theNonValue
+    (P.tbl.row c).sem = .bifDirect ∧ (st (i + 1)).m.regs P.arch.retReg = MachEv.theNonValue ∧
+    ¬ LocalCheck P (st i).func (st i).m.pc
 
 /-- A builtin that returned a value did not raise. -/
 theorem not_bifRaised {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {h : HeapView} {v : FullVal}
     (hv : FullRepr h ((st (i + 1)).m.regs P.arch.retReg) v) : ¬ BifRaised P st i := by
-  rintro ⟨-, -, -, -, e⟩
+  rintro ⟨-, -, -, -, e, -⟩
   rw [e] at hv
   exact FullRepr.not_theNonValue hv
 

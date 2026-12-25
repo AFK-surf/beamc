@@ -427,6 +427,8 @@ theorem barTerms_at {f : BeamcCore.Opt.ssa.SsaFunction} {ar ar1 ar2 : BeamcCore.
   obtain ⟨-, l1, tsub, -, i, ss, nres, t0, -, -, -, h0, -, -, hts⟩ := bp
   intro t ht
   refine ⟨tsub t ht, ?_⟩
+  rcases BeamcProofs.CertCheck.TgtBarrier.barrierTerms_cases hts with hts | hts
+  · rw [BeamcProofs.Ssa.deref_val, hts] at ht; cases ht
   rcases termSubset_shape hts t (by simpa [BeamcProofs.Ssa.deref_val] using ht) with hn | hm
   · rcases resNodes t (tsub t ht) with h | ⟨k, hk⟩
     · exact .inl h

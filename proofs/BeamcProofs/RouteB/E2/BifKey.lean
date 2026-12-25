@@ -583,7 +583,8 @@ theorem direct_bif_fun_ok {atoms : Slice String} {key m f : Std.U32} {n : Std.U8
 
 /-! ## At the call -/
 
-/-- **BIF-KEY**: `call_bif_direct` accepted the call at `pos` with the barrier `B_CALL_BIF [m, f] args`. After a
+/-- **BIF-KEY**: `call_bif_direct` accepted the call at `pos` with the barrier `B_CALL_BIF imm args`, `imm` the atoms
+`m`, `f` and U1's exception mark (`bif_imm_val`). After a
 straight-line run into the call from the op that loads the key, the machine's row reads `(m, f, |args|)` for the
 key in argument 1 (`RowSem.bifDirect`). -/
 theorem bifDirect_key {t : BeamcCore.Opt.Target} {arch : Arch} {prog : Prog} {p : mach_verify.segprod.Prod}
@@ -596,16 +597,17 @@ theorem bifDirect_key {t : BeamcCore.Opt.Target} {arch : Arch} {prog : Prog} {p 
     ∃ (m f : Std.U32) (j : Nat) (imm : alloc.vec.Vec Std.U64) (xs : alloc.vec.Vec Std.U32)
       (roots : alloc.vec.Vec opt_verify.seg.Loc) (ws : alloc.vec.Vec opt_verify.seg.Write),
       o = .Step (.Barrier mach_verify.segprod.B_CALL_BIF imm xs roots) ws ∧
-      imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] ∧ j < pos.val ∧ Straight mf.ops.val j pos.val ∧
+      (∃ own : Bool, imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] ++ (if own then [1#u64] else [])) ∧
+      j < pos.val ∧ Straight mf.ops.val j pos.val ∧
       ∀ st, LineRun mf.ops.val st j pos.val →
         prog.bifOfKey (arch.arg (st pos.val) 1).toNat = some (m.val, f.val, xs.val.length) := by
-  obtain ⟨a1, k, ha1, hk, m, f, n, hfun, -, xs, ar1, hlen, -, ws, ar2, roots, imm, -, -, himm, ho⟩ :=
+  obtain ⟨a1, k, ha1, hk, m, f, n, hfun, -, xs, ar1, hlen, -, ws, ar2, roots, imm, -, -, ⟨own, -, himm⟩, ho⟩ :=
     call_bif_direct_ok h
   obtain ⟨a2, k2, ha2, hk2, lt⟩ := call_bif_direct_key h
   rw [Option.some.inj (ha2.symm.trans ha1)] at hk2
   rw [Option.some.inj (Result.ok_injective (hk2.symm.trans hk))] at lt
   obtain ⟨j, hj, hs, v⟩ := const_before_value_straight hk
-  refine ⟨m, f, j, imm, xs, roots, ws, ho, himm, hj, hs, fun st run => ?_⟩
+  refine ⟨m, f, j, imm, xs, roots, ws, ho, ⟨own, bif_imm_val himm⟩, hj, hs, fun st run => ?_⟩
   have harg : (arch.arg (st pos.val) 1).toNat = k.val := by
     rw [(arg_of_ri (st pos.val) ri args ha1).trans (v st run)]; rfl
   have e : (UScalar.cast .U32 k : Std.U32).val = k.val :=
