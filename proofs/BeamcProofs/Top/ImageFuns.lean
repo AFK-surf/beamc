@@ -357,7 +357,7 @@ open BeamcProofs.Top.LiftFunIndex (funIndexOf)
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (programLink)
 
 set_option maxHeartbeats 1600000 in
-/-- **A FunT entry's closure entry and function** on the narrow build (`closure_entry_of_narrow`,
+/-- **A FunT entry's closure entry and function** on the narrow build (`closure_entry_of_tabled`,
 with the function `fe`'s label names and its parameter count, `fe.arity`). -/
 theorem closure_entry_params {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     {plan : BeamcCore.Lift.ssa.program.LiftPlan}

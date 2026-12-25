@@ -49,18 +49,42 @@ def Origin (op : Nat) : Prim → Prop
   | .callSizeBif .. => op = 10 ∨ op = 124
   | .callBif .. => op ∈ [10, 11, 124, 125, 152, 185]
   | .callTotalBif .. => op = 9
+  | .gcSafepoint .. => op = 13 ∨ op = 16
+  | .nilFill .. => op = 172
+  | .makeFun .. => op = 171
   | .putMapAssoc => op = 154
   | .putMapExact => op = 155
   | .hasMapFields => op = 156 ∨ op = 157
   | .getMapElements => op = 158
+  | .reRaise => op = 108
+  | .buildStacktrace => op = 160
+  | .rawRaise => op = 161
   | .discard | .intDiv .. | .intRem .. | .isFloat .. | .boxI64 | .unboxI64 | .floatUnbox | .checkedI64 ..
   | .wrapI64 .. | .cmpI64Lt | .cmpI64Eq | .cmpI64LtTerm | .cmpI64EqTerm | .fixnumChecked ..
   | .bsEnsureAtLeast .. | .bsTestTail .. => False
   | _ => True
 
+/-- The opcodes whose lowering is a `jump`: `jump` itself and the bytecodes the reference machine steps over. -/
+def jumpOpcodes : List Nat := [1, 3, 12, 18, 61, 149, 153, 183, 184]
+
 /-- `Origin` of a reference instruction. -/
 def InstrOrigin (op : Nat) : FullBeam.Instr → Prop
   | .exec p _ _ _ => Origin op p
+  | .jump _ => op ∈ jumpOpcodes
+  | .redsCheck _ => False
+  | .ret _ => op = 19
+  | .callLocal .. => op = 4 ∨ op = 5 ∨ op = 6
+  | .callExt .. => op = 7 ∨ op = 8 ∨ op = 78
+  | .callFun .. => op = 75 ∨ op = 178
+  | .apply .. => op = 112 ∨ op = 113
+  | .nifStart .. => op = 179
+  | .raise .. => op = 2
+  | .catchEnter .. => op = 62
+  | .catchEnd _ => op = 63
+  | .tryEnter .. => op = 104
+  | .tryEnd _ => op = 105
+  | .tryCase _ => op = 106
+  | .tryCaseEnd _ => op = 107
   | _ => True
 
 /-- Every instruction a lowering yields has its `Origin`. -/
@@ -96,7 +120,8 @@ local macro "origin_leaf" : tactic => `(tactic|
     | exact rfl
     | (simp only [InstrOrigin, Origin]; done)
     | (simp only [InstrOrigin, Origin]; omega)
-    | (simp only [InstrOrigin, Origin]; decide))
+    | (simp only [InstrOrigin, Origin]; decide)
+    | (show _ ∈ jumpOpcodes; decide))
 
 /-- One step through a lowering. -/
 local macro "trace" : tactic => `(tactic|
@@ -104,6 +129,15 @@ local macro "trace" : tactic => `(tactic|
     | exact traced_none
     | (refine traced_pure ?_; origin_leaf; done)
     | (refine traced_some ?_; origin_leaf; done)
+    | (refine traced_bind fun _ => ?_)
+    | split
+    | (dsimp only))
+
+/-- `trace` for a lowering whose only instruction has the origin `origin`. -/
+local macro "walk_to " origin:term : tactic => `(tactic|
+  repeat' first
+    | exact traced_none
+    | exact traced_pure $origin
     | (refine traced_bind fun _ => ?_)
     | split
     | (dsimp only))
@@ -152,17 +186,17 @@ theorem traced_lowerBif0 (ctx : Frontend.Context) (i : U64) (dst : beam.BeamArg)
   unfold Frontend.lowerBif0
   trace
 
-theorem traced_callExt (op : Nat) (ctx : Frontend.Context) (a i : U64) (mode : CallMode) :
-    Traced op (callExt ctx a i mode) := by
+theorem traced_callExt (op : Nat) (ctx : Frontend.Context) (a i : U64) (mode : CallMode)
+    (listed : op = 7 ∨ op = 8 ∨ op = 78) : Traced op (callExt ctx a i mode) := by
   unfold callExt
-  trace
+  walk_to listed
 
-theorem traced_callLocal (op : Nat) (ctx : Frontend.Context) (a : U64) (t : beam.BeamArg) (mode : CallMode) :
-    Traced op (callLocal ctx a t mode) := by
+theorem traced_callLocal (op : Nat) (ctx : Frontend.Context) (a : U64) (t : beam.BeamArg) (mode : CallMode)
+    (listed : op = 4 ∨ op = 5 ∨ op = 6) : Traced op (callLocal ctx a t mode) := by
   unfold callLocal
-  trace
+  walk_to listed
 
-theorem traced_lowerNifStart (op : Nat) (ctx : Frontend.Context) (pc : Nat) : Traced op (lowerNifStart ctx pc) := by
+theorem traced_lowerNifStart (ctx : Frontend.Context) (pc : Nat) : Traced 179 (lowerNifStart ctx pc) := by
   unfold lowerNifStart
   trace
 
@@ -260,9 +294,9 @@ theorem traced_lowerSingle (ctx : Frontend.Context) (pc op : Nat) (args : List b
       | exact traced_none
       | exact traced_lowerBif _ _ _ _ _ _ (by simp) (by simp) (by decide)
       | exact traced_lowerBif0 _ _ _
-      | exact traced_callExt _ _ _ _ _
-      | exact traced_callLocal _ _ _ _ _
-      | exact traced_lowerNifStart _ _ _
+      | exact traced_callExt _ _ _ _ _ (by decide)
+      | exact traced_callLocal _ _ _ _ _ (by decide)
+      | exact traced_lowerNifStart _ _
       | exact traced_orElse (traced_lowerComparison _ _ _) (traced_orElse (traced_lowerBits _ _ _)
           (traced_orElse (traced_lowerStructured _ _ _) (traced_orElse (traced_lowerFloat _ _ _)
             (traced_orElse (traced_lowerBitsExtra _ _ _) (traced_orElse (traced_lowerRecords _ _ _)

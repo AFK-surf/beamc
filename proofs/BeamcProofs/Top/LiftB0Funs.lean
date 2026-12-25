@@ -2,6 +2,7 @@ import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftB0Frame
 import BeamcProofs.Top.LiftPrimDispatchSites
 import BeamcProofs.Top.LiftB0Tuple
+import BeamcProofs.Top.LiftDstNames
 import BeamcProofs.Sim.BeamToSsa.LiftF0Emit
 
 /-! # funs/apply widening: the production dispatch of the dynamic-call opcodes (G4-try, item A)
@@ -438,9 +439,10 @@ theorem make_fun3_site {runtime : Runtime World} {folded : LiftGuard.SourceProgr
     (agree : StatesAgree core program s t)
     (moves : LiftGuard.sourceStep runtime folded s = .next events s')
     {ins : beam.BeamInstr} {entryIdx : U64} {items : alloc.vec.Vec beam.BeamArg} {dst : Register}
+    {dstOperand : beam.BeamArg} (names : LiftDstNames.Names dstOperand dst)
     {srcs : List FullBeam.Src} {funRef : FunRef} {stop : Usize}
     (code : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode.val = 171)
-    (operands : ins.args.val = [.Unsigned entryIdx, dst.operand, .List items])
+    (operands : ins.args.val = [.Unsigned entryIdx, dstOperand, .List items])
     (decoded : items.val.mapM site.context.src = some srcs)
     (fetched : folded.fetch s.frame.point = some (.reference (.exec (.makeFun funRef) srcs [dst.beamSlot] none)))
     (inRange : ∀ a ∈ items.val, ArgInRange site.state a)
@@ -469,7 +471,7 @@ theorem make_fun3_site {runtime : Runtime World} {folded : LiftGuard.SourceProgr
     (entryAt.symm.trans (LiftB0Tuple.index_usize_of_getElem _ 0#usize _ (by rw [LiftB0Tuple.deref_val]; simp [operands])))
   have listEq : listArg = .List items := Result.ok_injective
     (listAt.symm.trans (LiftB0Tuple.index_usize_of_getElem _ 2#usize _ (by rw [LiftB0Tuple.deref_val]; simp [operands])))
-  have dstEq : dstArg = dst.operand := Result.ok_injective
+  have dstEq : dstArg = dstOperand := Result.ok_injective
     (dstAt.symm.trans (LiftB0Tuple.index_usize_of_getElem _ 1#usize _ (by rw [LiftB0Tuple.deref_val]; simp [operands])))
   subst entryEq listEq dstEq
   have iEq : i = entryIdx := by
@@ -501,6 +503,7 @@ theorem make_fun3_site {runtime : Runtime World} {folded : LiftGuard.SourceProgr
   have aLay : allocated.lay = readState.lay := by rw [allocatedShape]
   have emittedRegs : emitted.regs = site.state.regs := eRegs.trans (aRegs.trans sameRegs)
   have emittedLay : emitted.lay = site.state.lay := eLay.trans (aLay.trans sameLay)
+  rw [names.write] at write
   have dstRangeE : dst.inRange emitted := by
     cases dst <;> simpa only [LiftFrame.Register.inRange, emittedLay] using dstRange
   have sizedE : RegistersSized emitted := by

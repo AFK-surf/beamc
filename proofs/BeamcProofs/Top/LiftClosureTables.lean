@@ -18,7 +18,7 @@ facts `LiftLocalClosureEntry.calleeEntry_local` reads:
   the FunT entry of that index (`projectSource_fun`). The lifted table is the reference
   translation's under the run's FunT index table, in both branches of `LiftSsaExt.program`
   (`lifted_tables`), and the FunT entry has its closure there (`LiftMakeFunLink.closureEntry_linked`,
-  premises from the narrow check as in `makeFun_instr_of_narrow`).
+  premises from the narrow check as in `makeFunLinkedF0`).
 * **export classes** (`classes`): a name the link exports is exported as a function by both tables
   (`importResolvesExport_real`); otherwise the lifted table is `linkExternal`, a builtin iff the
   link registers one, and so is the source's: a source function export would be a core export row
@@ -309,17 +309,19 @@ private theorem real_plan_prog {core : BeamcCore.Opt.ssa.SsaProgram} (real : Rea
   exact planProg
 
 set_option maxHeartbeats 1600000 in
-/-- **The closure entry of a FunT entry on the narrow build**: a FunT entry `fe` of module `k`
-whose label names a lifted function has, in the lifted closure table under the plan's FunT index
-table, an entry with the source's signature (`LiftMakeFunLink.closureEntry_linked`, its premises
-from the narrow check as in `makeFun_instr_of_narrow`). -/
-theorem closure_entry_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
+/-- **The closure entry of a FunT entry**: a FunT entry `fe` of module `k` whose label names a lifted function has, in
+the lifted closure table under the plan's FunT index table, an entry with the source's signature
+(`LiftMakeFunLink.closureEntry_linked`). It needs the tables' shape (`tabled`), the module count and the function
+extents (`ranges`). -/
+theorem closure_entry_of_tabled {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
     (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
       beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ()))
+    (tabled : ∀ i (hi : i < beam.modules.val.length), DecodeProj.Untabled beam.modules.val i hi)
+    (few : beam.modules.val.length ≤ 2 ^ 32 - 1)
+    (ranges : ∀ m ∈ beam.modules.val, LiftFuncRows.FunctionRanges m)
     {k : Nat} {m : beamc_core.beam.BeamModule} {mc : BeamcCore.Opt.ssa.program.ModCtx}
     (atModule : beam.modules.val[k]? = some m) (atMc : plan.ctx.mods.val[k]? = some mc)
     {fe : beamc_core.beam.FunEntry} (entry : fe ∈ m.funs.val)
@@ -328,7 +330,6 @@ theorem closure_entry_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core :
     ∃ e, (programLink core (some (funIndexOf plan))).funs mc.mod_atom.val fe.index.val = some e ∧
       e.signature = ⟨fe.arity.val - fe.num_free.val, fe.num_free.val⟩ := by
   have mMem := List.mem_of_getElem? atModule
-  obtain ⟨_, _, few, ranges⟩ := Narrow.check_narrow_ok narrow
   obtain ⟨bytes, dm, decodedRun, rfl⟩ := decoded _ mMem
   obtain ⟨indicesDistinct, labelsDistinct⟩ := DecodeProj.funs_unique_of_decoded decodedRun
   have valid := Frontend.decode_module_validated decodedRun
@@ -344,7 +345,7 @@ theorem closure_entry_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core :
   have hk := (List.getElem?_eq_some_iff.mp atModule).1
   obtain ⟨callee', g, calleeAt, _, row, same, module, boxed, params⟩ :=
     LiftFunTEntry.funT_entry_function lifts prepares (LiftFunctionCount.lift_program_ids_nodup lifts)
-      atModule atMc (by omega) defsD (ranges _ mMem).1 insAt fop arg2 next labelOfStrip
+      atModule atMc (by omega) defsD (ranges _ mMem) insAt fop arg2 next labelOfStrip
       (by rw [wv]; exact fe.arity.hBounds)
   rw [lv, labelAt] at calleeAt
   obtain rfl := Option.some.inj calleeAt
@@ -359,17 +360,44 @@ theorem closure_entry_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core :
       mc'.mod_atom.val ≠ mc.mod_atom.val := by
     intro j lt m' mc' atJ sameAtom
     rw [List.getElem?_zip_eq_some, planProg] at atJ
-    have := mod_atoms_distinct lifts prepares narrow atJ.1 atModule atJ.2 atMc sameAtom
+    have := mod_atoms_distinct_of_tabled lifts prepares tabled atJ.1 atModule atJ.2 atMc sameAtom
     omega
   exact LiftMakeFunLink.closureEntry_linked atK first labelsDistinct indicesDistinct
     (label_func_injective lifts prepares atMc) entry labelAt real row same (congrArg UScalar.val module)
     boxed (by rw [params, wv]) freeFits
 
+/-- What the two closure tables and the two export tables of a real lift say about each other (`ClosureTablesF0`,
+without its premises). -/
+def ClosureTables {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) : Prop :=
+  (∀ m index e, folded.tables.funs m index = some e →
+    ∃ e', lifted.tables.funs m index = some e' ∧ e'.signature = e.signature) ∧
+  (∀ m index e, lifted.tables.funs m index = some e →
+    (programLink core real.funTable).funs m index = some e) ∧
+  (∀ m f a, LiftB0Resolve.classify lifted.tables.exports m f a =
+    LiftB0Resolve.classify folded.tables.exports m f a) ∧
+  (∀ (m index spc arity free : Nat), folded.tables.funs m index = some ⟨spc, ⟨arity, free⟩⟩ →
+    ∀ (k : Nat) (mod : beamc_core.beam.BeamModule) (ctx : Frontend.Context),
+    real.beam.modules.val[k]? = some mod →
+    Frontend.moduleContext real.link mod (moduleLiterals real.link real.beam.modules.val k) = some ctx →
+    ctx.modAtom = m → ∃ fe ∈ mod.funs.val, fe.index.val = index ∧ ctx.pc fe.label.val = some spc ∧
+      arity = fe.arity.val - fe.num_free.val ∧ free = fe.num_free.val) ∧
+  (∀ (k : Nat) (mod : beamc_core.beam.BeamModule), real.beam.modules.val[k]? = some mod →
+    Frontend.TablesInBounds mod) ∧
+  (∀ m index e', lifted.tables.funs m index = some e' →
+    ∃ e, folded.tables.funs m index = some e ∧ e.signature = e'.signature)
+
 set_option maxHeartbeats 1600000 in
-/-- **`ClosureTablesF0`** (`CALL-RESOLVES` tables on the narrow build). -/
-theorem closureTablesF0 : LiftF0Sites.ClosureTablesF0 := by
-  intro World runtime core _inst real lifted folded setting allowed tailBif
-  have narrow := tailBif.narrow
+/-- **The closure and export tables of a real lift** (`CALL-RESOLVES` tables), from the tables' shape, the module
+count, the function extents and that no exported name is a builtin. -/
+theorem closureTables_of_tabled {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+    [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded)
+    (tabled : ∀ i (hi : i < real.beam.modules.val.length), DecodeProj.Untabled real.beam.modules.val i hi)
+    (few : real.beam.modules.val.length ≤ 2 ^ 32 - 1)
+    (ranges : ∀ m ∈ real.beam.modules.val, LiftFuncRows.FunctionRanges m)
+    (notBuiltin : ∀ m n a id, (programLink (funIndex := none) core).exportId m n a = some id →
+      real.link.builtin m n a = false) : ClosureTables real lifted folded := by
   have planProg := real_plan_prog real
   obtain ⟨liftedFuns, liftedExports⟩ := lifted_tables setting.links
   -- the folded tables are the canonical tables over the raw ones
@@ -414,8 +442,8 @@ theorem closureTablesF0 : LiftF0Sites.ClosureTablesF0 := by
     have tables := projectSource_tables srcProjected
     obtain rfl : fe = row := by
       exact List.inj_on_of_nodup_map tables.funIdsUnique feMem rowMem (feIndex.trans rowIndex.symm)
-    obtain ⟨e', at', sig'⟩ := closure_entry_of_narrow real.lifts real.prepares real.decoded narrow modAt mcAt
-      feMem labelAt realC (tables.funs fe feMem).2.2
+    obtain ⟨e', at', sig'⟩ := closure_entry_of_tabled real.lifts real.prepares real.decoded tabled few ranges
+      modAt mcAt feMem labelAt realC (tables.funs fe feMem).2.2
     refine ⟨e', ?_, sig'.trans sig.symm⟩
     rw [liftedFuns, ← feIndex]
     exact at'
@@ -428,7 +456,8 @@ theorem closureTablesF0 : LiftF0Sites.ClosureTablesF0 := by
     cases hid : (programLink (funIndex := none) core).exportId m f a with
     | some id =>
       obtain ⟨sp, tp, -, -, src, tgt⟩ :=
-        importResolvesExport_real (fun _ _ real' => LiftFunctionCount.lift_program_ids_nodup real'.lifts) setting tailBif.exportsNotBuiltin hid
+        importResolvesExport_real (fun _ _ real' => LiftFunctionCount.lift_program_ids_nodup real'.lifts) setting
+          notBuiltin hid
       simp [LiftB0Resolve.classify, src, tgt]
     | none =>
       simp only [LiftB0Resolve.classify]
@@ -486,7 +515,7 @@ theorem closureTablesF0 : LiftF0Sites.ClosureTablesF0 := by
     have atomK : mcK.mod_atom.val = mc.mod_atom.val := by
       rw [← context_atom ctxRun namedK, ctxAtom]
     obtain rfl : k = k' := by
-      exact mod_atoms_distinct real.lifts real.prepares narrow modAt modAt' mcKAt mcAt atomK
+      exact mod_atoms_distinct_of_tabled real.lifts real.prepares tabled modAt modAt' mcKAt mcAt atomK
     rw [modAt] at modAt'
     obtain rfl := Option.some.inj modAt'
     rw [srcProjected] at srcKProjected
@@ -555,12 +584,20 @@ theorem closureTablesF0 : LiftF0Sites.ClosureTablesF0 := by
         refine List.mem_filterMap.mpr ⟨fe, feMem, ?_⟩
         simp only [Option.bind_eq_bind, labelAt, Option.bind_some, realC, ↓reduceIte]
     -- the lifted signature is the FunT's, as the forward direction reads it
-    obtain ⟨e'', at'', sig''⟩ := closure_entry_of_narrow real.lifts real.prepares real.decoded narrow modAt mcAt
-      feMem labelAt realC (tables.funs fe feMem).2.2
+    obtain ⟨e'', at'', sig''⟩ := closure_entry_of_tabled real.lifts real.prepares real.decoded tabled few ranges
+      modAt mcAt feMem labelAt realC (tables.funs fe feMem).2.2
     rw [← feIndex, ← mcAtom] at found
     obtain rfl := Option.some.inj (at''.symm.trans found)
     refine ⟨e, ?_, sig.trans sig''.symm⟩
     rw [foldedFuns, ← mcAtom, ← feIndex, rawNames, kept, rawFuns]
     exact srcFound
+
+/-- **`ClosureTablesF0`** (`CALL-RESOLVES` tables on the narrow build). -/
+theorem closureTablesF0 : LiftF0Sites.ClosureTablesF0 := by
+  intro World runtime core _inst real lifted folded setting allowed tailBif
+  obtain ⟨_, _, few, ranges⟩ := Narrow.check_narrow_ok tailBif.narrow
+  obtain ⟨_, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' tailBif.narrow
+  exact closureTables_of_tabled setting (DecodeProj.first_untabled_module_ok ht tge) few
+    (fun m member => (ranges m member).1) tailBif.exportsNotBuiltin
 
 end BeamcProofs.Top.LiftHopGeneric
