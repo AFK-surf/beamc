@@ -232,33 +232,27 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
 
 /-! ## The word a tail resolver's call jumps by -/
 
-/-- **At the `TailJmpInd` of a tail resolver's call the return register holds `beamc_xret`**: the run was at the
-resolver four steps before, it returned, and the check and the `FrameExit` keep the register. `xr`: `ResolverOk.xret`. -/
-theorem xret_tail (hP : ProducerOf P) (A : UnwArch P.arch P.prog) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = [])
+/-- **At the `TailJmpInd` of a tail resolver's call the return register holds the resolver's answer**: the run was at the
+resolver four steps before, it returned, and the check and the `FrameExit` keep the register. -/
+theorem word_tail (hP : ProducerOf P) (A : UnwArch P.arch P.prog) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = [])
     (hz : s0.m.pc = 0) {k : Nat} (hin : InLen τ.len k) (run : (τ.st k).outcome = .running)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
-    (xr : ∀ i, InLen τ.len (i + 1) → Resolved P τ.st i → (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret)
     {g : Nat} (T : TableOf P g) (hf : (τ.st k).func = g) {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
     (ok' : CallOk (P.W g).p0 cl) (tl : TailRes (P.W g) cl) (hp : (τ.st k).m.pc = cl.pos.val + 4) :
-    (τ.st k).m.regs cl.pB.ri.cret.val = P.prog.xret := by
+    ∃ j, k = j + 4 ∧ (τ.st j).func = g ∧ (τ.st j).m.pc = cl.pos.val ∧ Resolved P τ.st j ∧
+      (τ.st k).m.regs cl.pB.ri.cret.val = (τ.st (j + 1)).m.regs P.arch.retReg := by
   have at_ : ∀ j, P.prog.opAt g j = (P.W g).mf.ops.val[j]? := by
     intro j
     simp [MachEv.Prog.opAt, T.code]
-  obtain ⟨hr, func, k1, l, n, hth, hop, o1, o2, o3, o4⟩ := tl
-  have e := cl.eq
-  rw [hr, hop] at e
-  obtain ⟨_, _, _, _, _, -, -, -, -, ht, -⟩ := BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail hth e
-  have ht1 : mach_verify.segprod.tail_mfa_at cl.pB (P.W g).mf cl.pos = ok true := by
-    refine Eq.trans ?_ ht
-    exact (tail_mfa_at_congr (p := cl.pB) ⟨rfl, rfl, rfl, rfl⟩ _ _).symm
+  have ht1 := tailRes_mfa tl
+  obtain ⟨-, ho, l, n, o1, o2, o3, o4⟩ := tl
   have ht0 : mach_verify.segprod.tail_mfa_at (P.W g).p0 (P.W g).mf cl.pos = ok true :=
     (tail_mfa_at_congr ok'.pb.2 _ _).symm.trans ht1
   have hcr : cl.pB.ri.cret.val = P.arch.retReg := by
     rw [ok'.pb.2.ri]
     exact hP.cret g
-  have hcall : P.prog.opAt g cl.pos.val = some (.CallFunc func k1) := by rw [at_, cl.atOp, hop]
-  have hcal : P.tbl.calleeAt P.prog g cl.pos.val = some (.thunk .applyMfaPacked) := by
-    simp [MachEv.AbiTable.calleeAt, hcall, thunk func hth]
+  obtain ⟨cal, hcal, hcr'⟩ := ResolverOp.callee_of_resOp thunk ho
+    (show P.prog.opAt g cl.pos.val = some cl.op by rw [at_, cl.atOp])
   rw [← at_] at o1 o2 o3 o4
   -- back over the `FrameExit`, then to the resolver
   obtain ⟨i, rfl, f3, p3⟩ := pred_at (p := cl.pos.val + 3) h0 hz hin run hf hp
@@ -270,8 +264,7 @@ theorem xret_tail (hP : ProducerOf P) (A : UnwArch P.arch P.prog) {τ : Traj (ed
     rw [hcr] at ne
     simpa using ne
   have rs : Resolved P τ.st j :=
-    ⟨⟨⟨_, by rw [f0, p0]; exact hcal, .inl rfl⟩, cl.pos, p0, .inr (by rw [f0]; exact ht0)⟩, ne'⟩
-  have hx := xr j (hin.le (by omega)) rs
+    ⟨⟨⟨_, by rw [f0, p0]; exact hcal, hcr'⟩, cl.pos, p0, .inr (by rw [f0]; exact ht0)⟩, ne'⟩
   -- the compare and the `Jcc` keep the registers
   obtain ⟨-, f1, p1, -⟩ := resolver_at hP (hin.le (show j + 1 ≤ j + 3 + 1 by omega)) rs (Nat.lt_succ_self j) (by omega)
   have f1 : (τ.st (j + 1)).func = g := f1.trans f0
@@ -288,16 +281,37 @@ theorem xret_tail (hP : ProducerOf P) (A : UnwArch P.arch P.prog) {τ : Traj (ed
     simpa using ne'
   obtain ⟨-, e3⟩ := BeamcProofs.RouteB.E2.step_jccNot (by rw [f2, p2]; exact o2) hcond
     (τ.step (j + 2) (hin.le (by omega)))
-  have hx3 : (τ.st (j + 3)).m.regs P.arch.retReg = P.prog.xret := by
+  have hx3 : (τ.st (j + 3)).m.regs P.arch.retReg = (τ.st (j + 1)).m.regs P.arch.retReg := by
     rw [e3]
     simp only [MState.adv]
     rw [e2]
     simp only [MState.adv, MState.setFlags]
-    exact hx
   -- so does the `FrameExit`
   obtain ⟨-, -, -, keep⟩ := BeamcProofs.CertCheck.SegprodLand.mev_frameExit_pins (τ.step (j + 3) hin)
     (by rw [f3, p3]; exact o3)
+  refine ⟨j, rfl, f0, p0, rs, ?_⟩
   rw [hcr]
   exact (keep _ A.retSp (A.retSaved _) A.retLr).trans hx3
+
+/-- **At the `TailJmpInd` of a packed resolver's tail call the return register holds `beamc_xret`.** `xr`:
+`ResolverOk.xret`. -/
+theorem xret_tail (hP : ProducerOf P) (A : UnwArch P.arch P.prog) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = [])
+    (hz : s0.m.pc = 0) {k : Nat} (hin : InLen τ.len k) (run : (τ.st k).outcome = .running)
+    (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
+    (xr : ∀ i, InLen τ.len (i + 1) → Resolved P τ.st i → AtPacked P (τ.st i) →
+      (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret)
+    {g : Nat} (T : TableOf P g) (hf : (τ.st k).func = g) {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    (ok' : CallOk (P.W g).p0 cl) (tl : TailRes (P.W g) cl) {f n : U32} (hop : cl.op = .CallFunc f n)
+    (hp : (τ.st k).m.pc = cl.pos.val + 4) :
+    (τ.st k).m.regs cl.pB.ri.cret.val = P.prog.xret := by
+  obtain ⟨j, rfl, f0, p0, rs, e⟩ := word_tail hP A h0 hz hin run thunk T hf ok' tl hp
+  rw [e]
+  refine xr j (hin.le (by omega)) rs ?_
+  have ho := tl.2.1
+  rw [hop] at ho
+  have hcall : P.prog.opAt (τ.st j).func (τ.st j).m.pc = some (.CallFunc f n) := by
+    rw [f0, p0, ← hop]
+    simp [MachEv.Prog.opAt, T.code, cl.atOp]
+  simp [AtPacked, MachEv.AbiTable.calleeAt, hcall, thunk f ho.callFunc]
 
 end BeamcProofs.RouteB.Checker.RunBounds

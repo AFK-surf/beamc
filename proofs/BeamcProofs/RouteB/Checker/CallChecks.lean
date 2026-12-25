@@ -31,7 +31,7 @@ open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Checker.AbsorbedOf (TableOf ResolverOk)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeRuns (edgeW)
-open BeamcProofs.RouteB.Checker.MacroBounds (Resolved)
+open BeamcProofs.RouteB.Checker.MacroBounds (Resolved AtPacked)
 open BeamcProofs.RouteB.Checker.MacroPred (edge_running resolver_back)
 open BeamcProofs.RouteB.Checker.MacroWindow (ProducerOf resolver_ops)
 open BeamcProofs.RouteB.Checker.ResolverTgt (over_check)
@@ -180,7 +180,7 @@ theorem callInd_none (hP : ProducerOf P) {s0 : MachEv.State World} {τ : Traj (e
   rw [f0] at f1
   obtain ⟨-, h3⟩ := over_check hP T f1 p1 o1 o2 ne'
   obtain ⟨-, -, e3, -⟩ := h3 (hin.le (Nat.le_succ _))
-  rw [e3, hP.cret, RO.xret i (by omega) rs]
+  rw [e3, hP.cret, RO.xret i (by omega) rs (by unfold AtPacked; rw [f0, p0]; exact hcal)]
   exact RO.noEntry
 
 /-- **`stackOk_run` from the producer's facts**: `site`, a call without a check is to a function of `NT`; `ind`, every

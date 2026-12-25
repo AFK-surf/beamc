@@ -172,7 +172,8 @@ structure RunStat (R : WRun P mabi) : Prop where
   stub : ∀ m, InLen R.T.len m → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧ StubLike op
   mem : ∀ m, InLen R.T.len m → MemHere P.arch mabi P.prog (R.T.st m)
   /-- A packed resolver that returned gave `beamc_xret` (`ResolverOk.xret`). -/
-  xret : ∀ i, InLen R.T.len (i + 1) → Resolved P R.T.st i → (R.T.st (i + 1)).m.regs P.arch.retReg = P.prog.xret
+  xret : ∀ i, InLen R.T.len (i + 1) → Resolved P R.T.st i → AtPacked P (R.T.st i) →
+    (R.T.st (i + 1)).m.regs P.arch.retReg = P.prog.xret
   /-- A step that stays keeps the pending callers. -/
   keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
     KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))
@@ -215,10 +216,10 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
 theorem RunStat.tailXret {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
     {g : Nat} (hg : g < P.nfun) {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k')
     (hf : (R.T.st k.1).func = g) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (ok' : CallOk (P.W g).p0 cl)
-    (tl : TailRes (P.W g) cl) (hp : (R.T.st k.1).m.pc = cl.pos.val + 4) :
+    (tl : TailRes (P.W g) cl) {f n : U32} (hop' : cl.op = .CallFunc f n) (hp : (R.T.st k.1).m.pc = cl.pos.val + 4) :
     (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret :=
   RunBounds.xret_tail (τ := EmptyWire.trajOf R) S.prod S.arch r.frames r.pc (WTrace.hop_in hop).1
-    (RunBounds.hop_running hop) S.thunk r.xret (S.fn g hg).table hf ok' tl hp
+    (RunBounds.hop_running hop) S.thunk r.xret (S.fn g hg).table hf ok' tl hop' hp
 
 /-- **What a plain step and a return ask of one step** `k → k'` of the run, whether or not the source waits at a tail
 BIF: position `(c, π, i)` of function `g`'s traversal from `k0`, on the listed path `p`. -/

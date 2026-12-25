@@ -108,6 +108,10 @@ def AtResolver (P : WProg World) (s : MachEv.State World) : Prop :=
     (BeamcCore.CertCheck.mach_verify.segprod.resolver_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∨
       BeamcCore.CertCheck.mach_verify.segprod.tail_mfa_at (P.W s.func).p0 (P.W s.func).mf q = ok true)
 
+/-- **The state calls the packed resolver**, whose target is a builtin the producer admitted. -/
+def AtPacked (P : WProg World) (s : MachEv.State World) : Prop :=
+  P.tbl.calleeAt P.prog s.func s.m.pc = some (.thunk .applyMfaPacked)
+
 /-- **The builtin called at `i` raised**: its call, not a resolver's, handed back the non-value. -/
 def BifRaised (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Prop :=
   ∃ c, P.tbl.calleeAt P.prog (st i).func (st i).m.pc = some c ∧ ¬ ResolverCallee c ∧

@@ -171,7 +171,7 @@ theorem atXret_of {g : Nat} (T : TableOf P g) {ﾏフ : MachEv.State World} (hf : ﾏ
       ﾏフ.m.regs cl.pB.ri.cret.val = P.prog.xret)
     (ok' : CallOk (P.W g).p0 cl) (tl : TailRes (P.W g) cl) (hpc : ﾏフ.m.pc = cl.pos.val + 4) : XretMach.AtXret P ﾏフ cl.pB.ri.cret := by
   have hx := xr ok' tl hpc
-  obtain 筺ｨ-, _, _, _, n, -, -, -, -, h3, h4筺ｩ := tl
+  obtain 筺ｨ-, -, _, n, -, -, h3, h4筺ｩ := tl
   have o3 : P.prog.opAt ﾏフ.func (cl.pos.val + 3) = some (.FrameExit n) := by
     simp only [MachEv.Prog.opAt, hf, T.code]
     exact h3

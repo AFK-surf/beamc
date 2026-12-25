@@ -332,7 +332,7 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
   have rt : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
       (∃ f n, c.op = .CallFunc f n) → TgtPc (P.X g) (P.W g) pin ci (τ.st k') y' := by
     intro ops
-    rcases rt_step S I (T.noErr ci hs) ops with ⟨kind, ws, hr⟩ | ⟨hr, f, n, htt, hop⟩
+    rcases rt_step S I (T.noErr ci hs) ops with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
     · obtain ⟨cal, hcal, hth⟩ := callee_of T ops nc
       by_cases nres : cal = .thunk .applyMfaPacked
       · obtain ⟨f, n, hop, hf⟩ := hth _ nres
@@ -341,8 +341,21 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
         obtain ⟨op, imm, args, roots, rfl⟩ := callFunc_bar e kind ws hr
         exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR (uniq f hf) hop
           hr ret'
-      · exact tgtPc_row h0 hz RO.thunk T Sh CL hg hlt hin hB nB R hs ht S sf spR ctxR hr hcal nres (next cal hcal)
-    · exact tgtPc_tailResolver h0 hz hP T Sh hg RO.thunk CL hlt hin hB nB R hs ht S spR ctxR (tailRes_of hr htt hop)
+      · refine tgtPc_row h0 hz RO.thunk T Sh CL hg hlt hin hB nB R hs ht S sf spR ctxR hr hcal (fun h => ?_)
+          (next cal hcal)
+        rcases h with h | rfl
+        · exact nres h
+        -- `CallRt ApplyMfa` hands no step back
+        obtain ⟨op, hop, ho⟩ := ResolverOp.resOp_of_callee uniq hcal (.inr rfl)
+        have hopc : P.prog.opAt g c.pos.val = some c.op := by simp [MachEv.Prog.opAt, T.code, c.atOp]
+        cases hopc.symm.trans hop
+        rcases ho with ⟨f, n, hf, h⟩ | ⟨n, h⟩
+        · rw [h] at hop
+          simp [MachEv.AbiTable.calleeAt, hop, RO.thunk f hf] at hcal
+        · have e := c.eq
+          rw [h, hr] at e
+          exact apply_mfa_tail_nst (one_op_applyMfa e).1 _ _ rfl
+    · exact tgtPc_tailResolver h0 hz hP T Sh hg RO.thunk CL hlt hin hB nB R hs ht S spR ctxR (tailRes_of hr ho)
         ret'
   rcases event_op I S.at_ (not_notEv S.plain) S.call with h | h | h | ⟨cond, l, ho⟩
   · exact rt (.inl h)

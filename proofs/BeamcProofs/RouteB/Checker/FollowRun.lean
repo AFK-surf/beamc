@@ -93,14 +93,15 @@ structure RunOwes (row : MachEv.AbiRow) (τ : Traj (edgeW P mabi) s0) : Prop whe
   abs : ∀ g, g < P.nfun → ∀ i, InLen τ.len (i + 1) → ¬ MacroBounds.B P τ.st (i + 1) → AbsorbedAt P τ.st g i
   stub : ∀ m, InLen τ.len m → InStub P τ.st m → ∃ op, opOf P (τ.st m) = some op ∧ StubLike op
   mem : ∀ m, InLen τ.len m → MemHere P.arch mabi P.prog (τ.st m)
-  xret : ∀ i, InLen τ.len (i + 1) → Resolved P τ.st i → (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret
+  xret : ∀ i, InLen τ.len (i + 1) → Resolved P τ.st i → AtPacked P (τ.st i) →
+    (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret
 
 /-- **The run's definitions** are `MacroBounds`' and `EmptySteps`'. -/
 theorem runStat_self (R0 : Reads) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen τ.len (i + 1) → ¬ MacroBounds.B P τ.st (i + 1) → AbsorbedAt P τ.st g i)
     (stub : ∀ m, InLen τ.len m → InStub P τ.st m → ∃ op, opOf P (τ.st m) = some op ∧ StubLike op)
     (mem : ∀ m, InLen τ.len m → MemHere P.arch mabi P.prog (τ.st m))
-    (xret : ∀ i, InLen τ.len (i + 1) → Resolved P τ.st i →
+    (xret : ∀ i, InLen τ.len (i + 1) → Resolved P τ.st i → AtPacked P (τ.st i) →
       (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret)
     (keep : ∀ m, InLen τ.len (m + 1) → StaysAt P (τ.st m) (τ.st (m + 1)) →
       KeepsCallers P mabi (τ.st m) (τ.st (m + 1)))

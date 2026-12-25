@@ -134,15 +134,15 @@ theorem key_at {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : N
     exact v mm lr
   exact ⟨m.val, fn.val, n.val, by rw [ha, K.unpack, mfaDecode_vals h3], f0Builtin_of_check (K.atoms _ hg) h4⟩
 
-/-- **A resolver that returned gave back `beamc_xret`.** -/
+/-- **A packed resolver that returned gave back `beamc_xret`.** -/
 theorem xret_at {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (K : Keys P unpack exportOf) {τ : Traj (edgeW P mabi) s0} {i : Nat} (hin : InLen τ.len (i + 1))
-    (hr : Resolved P τ.st i)
+    (hr : Resolved P τ.st i) (hpk : AtPacked P (τ.st i))
     (key : ∃ m f n, unpack (P.arch.arg (τ.st i).m 1) = some (m, f, n) ∧
       F0Builtin (P.prog.atomName m) (P.prog.atomName f) n) :
     (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret := by
   obtain ⟨m, f, n, hu, hb⟩ := key
-  obtain ⟨-, sat⟩ := BeamcProofs.Sim.F0.step_call' hr.1.1 (τ.step i hin)
+  obtain ⟨-, sat⟩ := BeamcProofs.Sim.F0.step_call' hpk (τ.step i hin)
   rcases BeamcProofs.RouteB.E2.applyMfa_builtin_ret sat K.sem hu hb with ⟨h, -⟩ | ⟨h, -⟩
   · exact h
   · exact absurd h hr.2
@@ -197,8 +197,8 @@ theorem xret_owed {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf 
       cl.pB.ri.args.val.map (·.val) = P.arch.cArgs)
     (τ : Traj (edgeW P mabi) s0) (n : Nat) (hn : InLen τ.len (n + 1))
     (H : SoFar σ0 (upto τ n (hn.le (Nat.le_succ n)))) (F : FollowedTo σ0 (upto τ n (hn.le (Nat.le_succ n))) n)
-    (hr : Resolved P τ.st n) : (τ.st (n + 1)).m.regs P.arch.retReg = P.prog.xret :=
-  xret_at K hn hr (key_followed (τ := upto τ n (hn.le (Nat.le_succ n))) K hP init T args (inLen_upto n)
-    (running_of_step (τ := τ) hn) H F hr.1.1)
+    (hr : Resolved P τ.st n) (hpk : AtPacked P (τ.st n)) : (τ.st (n + 1)).m.regs P.arch.retReg = P.prog.xret :=
+  xret_at K hn hr hpk (key_followed (τ := upto τ n (hn.le (Nat.le_succ n))) K hP init T args (inLen_upto n)
+    (running_of_step (τ := τ) hn) H F hpk)
 
 end BeamcProofs.RouteB.Checker.ResolverKey
