@@ -447,9 +447,8 @@ theorem kept_call (CL : CutLabels P g) {pin : EntryPin} {ci : Usize} {y : WState
     rw [T.code]
     exact c.atOp
   obtain ⟨cal, hcal, qc⟩ := stay_callee q hopc
-  have nres : cal ≠ .thunk .applyMfaPacked := by
-    rintro rfl
-    rcases qc with h | h | h | h | h | h <;> cases h
+  have nres : ¬ CutWhole.ResolverCallee cal := by
+    rintro (rfl | rfl) <;> rcases qc with h | h | h | h | h | h <;> cases h
   obtain ⟨i, -, hk', hev, hin, hsi, -⟩ := call_step hRB h0 hz thunk T Sh CL hg hop he run ht hc hcal nres
   refine kept_one htbl hk' hev hin hsi (.inr ⟨cal, ?_, qc⟩) ahead np keep
   rw [hsi]

@@ -345,7 +345,7 @@ theorem b_check {st : Nat → MachEv.State World} {k : Nat} {r : U8} {imm : I32}
       · exact nj sb h
     · cases hop.symm.trans h
   · obtain rfl | rfl | h : i = k + 1 ∨ i = k ∨ k = i + 1 := by omega
-    · have hc := hr.1.1
+    · obtain ⟨c, hc, -⟩ := hr.1.1
       have hop' : P.prog.opAt (st (k + 1)).func (st (k + 1)).m.pc = some (.CmpRI r imm) := hop
       simp [MachEv.AbiTable.calleeAt, hop'] at hc
     · exact na hr.1
@@ -357,11 +357,11 @@ theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k 
     (fold : ¬ StepAt P (R.T.st k).func ((R.T.st k).m.pc + 2))
     (hL : L ∈ P.ulens) (hu : unwW P mabi L 0 σs (R.T.st (k + 1))) : R.UnwPos L 0 (k + 1) := by
   have hr' := hr
-  obtain ⟨hcal, q, hq, hshape⟩ := hr'
+  obtain ⟨⟨c, hcal, hcr⟩, q, hq, hshape⟩ := hr'
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (R.T.step k hin)
   unfold MachEv.RowSat at hrow
   obtain ⟨hres, -⟩ := hrow
-  rw [hW.next] at hres
+  rw [hW.next c hcr] at hres
   obtain ⟨hpc, hfn, -⟩ := hres
   obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(R.T.st k).func]? = some ops := by
     cases hf : P.prog.funcs[(R.T.st k).func]? with

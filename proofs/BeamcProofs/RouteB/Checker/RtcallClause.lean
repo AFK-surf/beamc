@@ -261,7 +261,7 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
     {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1)
     {pin : EntryPin} {ci : Usize} {y : WState} {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
     (A : RtAt P g pin (R.T.st k.1) ci y cl) {cal : MachEv.Callee}
-    (hcal : P.tbl.calleeAt P.prog g cl.pos.val = some cal) (nres : cal ≠ .thunk .applyMfaPacked)
+    (hcal : P.tbl.calleeAt P.prog g cl.pos.val = some cal) (nres : ¬ CutWhole.ResolverCallee cal)
     (next : (P.tbl.row cal).resumes = .next)
     (nb : ∀ i, k'.1 = i + 1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → ¬ BifRaised P R.T.st i)
     (nr : ∀ sp, cl.op ≠ .CallRt .Raise sp) (nf : ¬ AtFail P (R.T.st k'.1)) :
@@ -286,9 +286,10 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
     rw [hfi, hsi]
     exact hopc
   have nresi : ¬ AtResolver P (R.T.st i) := fun h => by
-    have h1 := h.1
+    obtain ⟨c1, h1, hr⟩ := h.1
     rw [hci] at h1
-    exact nres (Option.some.inj h1)
+    cases h1
+    exact nres hr
   have nb := nb i rfl hsi
   have ncmp : ∀ r imm, opOf P (R.T.st i) ≠ some (.CmpRI r imm) := by
     intro r imm h
@@ -359,7 +360,7 @@ structure PropAfter (P : WProg World) (s : MachEv.State World) (ops : List beamc
 /-- **A builtin's call at `s` that raised**, with the events `ev`; the source at its row `σ1` raises for the same
 request. -/
 structure BifSite (P : WProg World) (s : MachEv.State World) (ev : Trace) (σ1 : State World) : Prop where
-  row : ∃ cal, P.tbl.calleeAt P.prog s.func s.m.pc = some cal ∧ cal ≠ .thunk .applyMfaPacked ∧
+  row : ∃ cal, P.tbl.calleeAt P.prog s.func s.m.pc = some cal ∧ ¬ CutWhole.ResolverCallee cal ∧
     (P.tbl.row cal).resumes = .next ∧ (P.tbl.row cal).sem = .bifDirect
   prop : ∃ ops pcs, PropAfter P s ops pcs ∧ (∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l)) ∧
     ∀ a imm, ops[s.m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue

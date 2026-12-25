@@ -473,9 +473,8 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
       · omega
       · have := wt t
         omega
-    · have q := (mid i0 h (by omega)).quiet
-      rw [rs0.1.1] at q
-      cases q
+    · obtain ⟨_, hc', -⟩ := rs0.1.1
+      cases hc'.symm.trans (mid i0 h (by omega)).quiet
   · rcases Nat.lt_or_ge i0 k with h | h
     · refine R.prop (.inl ⟨i0, h, hu, fun m a b => .inl ?_⟩)
       rcases hall m a (by omega) with h1 | ⟨-, h1⟩
@@ -492,15 +491,15 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
         · have q := (mid i0 h1 (by omega)).quiet
           rw [hc] at q
           cases q
-        · rw [rs.1.1] at hc
-          exact ne (Option.some.inj hc).symm
+        · obtain ⟨_, hc', hr'⟩ := rs.1.1
+          cases hc'.symm.trans hc
+          exact ne hr'
   · -- the check of a resolver that raised
     rcases Nat.lt_trichotomy i0 i with h | rfl | h
     · exact out ⟨i0, h, by omega, rs0⟩
     · exact rs.2 z
-    · have q := (mid i0 h (by omega)).quiet
-      rw [rs0.1] at q
-      cases q
+    · obtain ⟨_, hc', -⟩ := rs0.1
+      cases hc'.symm.trans (mid i0 h (by omega)).quiet
   · rcases hi with ⟨-, -, h⟩ | h
     · exact h ⟨i, hij, hj, rs, wt⟩
     · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hij) with h' | rfl
@@ -562,13 +561,14 @@ include h0 hz hP T Sh hg
 omit h0 hz in
 /-- **From a resolver that returned to its compare**: the row's step. -/
 theorem to_cmp {i : Nat} (hin : InLen τ.len (i + 1)) {σ : MachEv.State World} {q : Nat} (hsi : τ.st i = movePc σ q)
-    (hcal : P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some (.thunk .applyMfaPacked)) (d : I64) :
+    {cal : MachEv.Callee}
+    (hcal : P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some cal) (hcr : CutWhole.ResolverCallee cal) (d : I64) :
     BackAtPc (P.X g) σ (τ.st (i + 1)) d (q + 1) := by
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (τ.step i hin)
   obtain ⟨e1, e2, -, e4, -⟩ := Sh g hg
   rw [hsi] at hrow
   exact back_row (X := P.X g) (sig := P.tbl.signals) (abi := mabi) (tr := τ.ev i) d
-    (by rw [e1, e2, e4]; exact hrow) hP.next
+    (by rw [e1, e2, e4]; exact hrow) (hP.next _ hcr)
 
 omit h0 hz Sh hg in
 /-- **The compare and the untaken `Jcc`** after a resolver that returned: the pc alone moves, and the flags. -/
@@ -653,10 +653,10 @@ theorem at_check (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok
   have hcal : P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some (.thunk .applyMfaPacked) := by
     have h : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.CallFunc f n) := hopi
     simp [MachEv.AbiTable.calleeAt, h, thunk _ htt]
-  have atR : AtResolver P (τ.st i) := ⟨hcal, c.pos, hpi, by rw [hfi]; exact shape⟩
+  have atR : AtResolver P (τ.st i) := ⟨⟨_, hcal, .inl rfl⟩, c.pos, hpi, by rw [hfi]; exact shape⟩
   have ne := ret i hki hik hsi atR
   have rs : Resolved P τ.st i := ⟨atR, ne⟩
-  have b1 := to_cmp hP T Sh hg (hin.le hik) hsi hcal c.sp
+  have b1 := to_cmp hP T Sh hg (hin.le hik) hsi hcal (.inl rfl) c.sp
   have f1 : (τ.st (i + 1)).func = g := b1.func.trans hf
   have p1 := b1.pc
   obtain ⟨s2, s3⟩ := over_check hP T f1 p1 (by rw [at_]; exact o1) (by rw [at_]; exact o2) ne

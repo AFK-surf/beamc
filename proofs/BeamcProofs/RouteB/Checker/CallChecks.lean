@@ -169,12 +169,12 @@ theorem callInd_none (hP : ProducerOf P) {s0 : MachEv.State World} {τ : Traj (e
     rw [hP.cret] at ne
     simpa using ne
   have rs : Resolved P τ.st i :=
-    ⟨⟨by rw [f0, p0]; exact hcal, q, p0, .inl (by rw [f0]; exact hres)⟩, ne'⟩
+    ⟨⟨⟨_, by rw [f0, p0]; exact hcal, .inl rfl⟩, q, p0, .inl (by rw [f0]; exact hres)⟩, ne'⟩
   -- its row's step, the compare and the untaken `Jcc`
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' (by rw [f0, p0]; exact hcal) (τ.step i (hin.le (by omega)))
   unfold MachEv.RowSat at hrow
   obtain ⟨hresu, -⟩ := hrow
-  rw [hP.next] at hresu
+  rw [hP.next _ (.inl rfl)] at hresu
   obtain ⟨p1, f1, -⟩ := hresu
   rw [p0] at p1
   rw [f0] at f1

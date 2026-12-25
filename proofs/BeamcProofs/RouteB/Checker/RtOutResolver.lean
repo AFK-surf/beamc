@@ -344,15 +344,15 @@ theorem land_of {st : Nat → MachEv.State World} {k i j : Nat} (br : BranchRun 
             cases h3
           · rw [hop] at h3
             cases h3
-          · rw [atR.1] at hc
-            exact ne (Option.some.inj hc).symm
+          · obtain ⟨_, hc', hr'⟩ := atR.1
+            cases hc'.symm.trans hc
+            exact ne hr'
         · rcases hu with hu | ⟨_, hc, -⟩
           · exact (mid i0 h hi0).noUnwind hu
           · rw [quiet i0 h hi0] at hc
             cases hc
-      · have q := quiet i0 (by omega) hi0
-        rw [rs0.1] at q
-        cases q
+      · obtain ⟨_, hc', -⟩ := rs0.1
+        cases hc'.symm.trans (quiet i0 (by omega) hi0)
     obtain ⟨m, rfl⟩ : ∃ m, j = m + 1 := ⟨j - 1, by omega⟩
     exact raising_land np last (noRaise_of (quiet m (by omega) (by omega))) nf
   · rintro ⟨i0, h1, h2, rs, wt⟩
@@ -360,9 +360,8 @@ theorem land_of {st : Nat → MachEv.State World} {k i j : Nat} (br : BranchRun 
     · omega
     · have := wt (win (by omega))
       omega
-    · have q := quiet i0 h h1
-      rw [rs.1.1] at q
-      cases q
+    · obtain ⟨_, hc', -⟩ := rs.1.1
+      cases hc'.symm.trans (quiet i0 h h1)
 
 end Span
 
@@ -448,7 +447,7 @@ theorem went (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = A
     have p3 := K.pc3
     -- the row's end
     have hcal := K.res.1.1
-    have next := S.prod.next
+    have next := S.prod.next _ (.inl rfl)
     have sat := (BeamcProofs.Sim.F0.step_call' hcal (R.T.step i (hin.le (by omega)))).2
     have hereI := here i (hin.le (by omega)) (by rw [K.here]; exact run)
     have run1 := (CallContract.rowSat_callBack sat next hereI.extra).running
@@ -738,7 +737,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   have hin : InLen R.T.len k.1 := hin'.le (Nat.le_of_lt hlt)
   have br := r.branch S hg trav hop hI ⟨p, hp, hx⟩
   -- the row
-  have next := S.prod.next
+  have next := S.prod.next _ (.inl rfl)
   have coll : (P.tbl.row (.thunk .applyMfaPacked)).collects = true := by
     obtain ⟨thunkOf, unpack', exportOf', htbl⟩ := S.tbl
     rw [htbl]

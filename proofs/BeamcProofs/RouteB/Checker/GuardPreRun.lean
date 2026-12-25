@@ -709,7 +709,7 @@ theorem guardPre_of {cert : MachRel.Cert} (b : Boot P abiReal cert s0 σ0) (S : 
     obtain ⟨cl, a1, k, m, fn, a, hfn, hcop, hp, hri, h2, h3, h4, vs, hv⟩ :=
       resolver_vals S.call F SF arch body hop hf
     have ha := arg1_at init hin run hfn F.code hp hcop hri
-      (fun cal h => by rw [hc] at h; cases h; rw [S.prod.next]; exact fun e => by cases e) h2 h3
+      (fun cal h => by rw [hc] at h; cases h; rw [S.prod.next _ (.inl rfl)]; exact fun e => by cases e) h2 h3
     obtain ⟨m', f', a', hu, hb⟩ := key_followed K S.prod init (fun g hg => (S.fn g hg).table)
       (fun g hg => (S.fn g hg).args) hin run so H hc
     have e : unpack (P.arch.arg (τ.st n).m 1) = some (m.val, fn.val, a.val) := by

@@ -123,7 +123,7 @@ theorem key_at {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : N
     (fun cal h => by
       rw [hp, hc] at h
       cases h
-      rw [hP.next]
+      rw [hP.next _ (.inl rfl)]
       exact fun e => by cases e)
   have ha : P.arch.arg (τ.st i).m 1 = k.bv := by
     have e : P.arch.cArgs[1]? = some a1.val := by

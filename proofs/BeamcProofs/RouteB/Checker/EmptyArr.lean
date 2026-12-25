@@ -121,7 +121,7 @@ positions of the walk (`InWindow`), and the one past it is a boundary (`AfterWin
 theorem lead_window {len : Option Nat} {k i : Nat} (hki : k ≤ i) (abs : ∀ m, k ≤ m → m < i → ¬ LeadOp P (st m))
     (hr : Resolved P st i) : lead P st len k = 0 := by
   have hl : ¬ LeadOp P (st i) := by
-    have hc := hr.1.1
+    obtain ⟨c, hc, -⟩ := hr.1.1
     rintro (⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, _, e, -⟩) <;>
       (unfold opOf at e; simp [MachEv.AbiTable.calleeAt, e] at hc)
   refine if_neg ?_

@@ -87,7 +87,7 @@ theorem raise_lands {e : Exception} {l sf : U32}
 omit hW cl in
 /-- **`StepW`'s `.rtcall` when the builtin raised**, at the call. The op after it is the check (`hc0`: against the
 non-value) or what hands the non-value on; `hj0`: no lone `Jcc`. -/
-theorem bif_lands (nres : c ≠ .thunk .applyMfaPacked) (hj0 : ∀ l, ops[(R.T.st i).m.pc + 1]? ≠ some (.Jcc .Eq l))
+theorem bif_lands (nres : ¬ CutWhole.ResolverCallee c) (hj0 : ∀ l, ops[(R.T.st i).m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ a imm, ops[(R.T.st i).m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue)
     (hsem : (P.tbl.row c).sem = .bifDirect) (hz : mabi.excClassOf 0 = none)
     (hraised : ∀ (modAtom funAtom arity : Nat) (vals : List FullVal) (outcome : BifOutcome) (w₁ : World),

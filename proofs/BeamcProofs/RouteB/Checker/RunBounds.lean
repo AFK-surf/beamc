@@ -81,16 +81,20 @@ theorem trav_noStub (hP : ProducerOf P) {R : WRun P mabi} (hRB : R.B = B P R.T.s
 
 /-- A resolver is at a call. -/
 theorem res_call {s : MachEv.State World} (h : AtResolver P s) {op : beamc_core.mach.MachOp}
-    (ho : opOf P s = some op) : ∃ f n, op = .CallFunc f n := by
-  have hcal := h.1
+    (ho : opOf P s = some op) : (∃ f n, op = .CallFunc f n) ∨ ∃ n, op = .CallRt .ApplyMfa n := by
+  obtain ⟨c, hcal, hr⟩ := h.1
   have ho : P.prog.opAt s.func s.m.pc = some op := ho
   unfold MachEv.AbiTable.calleeAt at hcal
   rw [ho] at hcal
   split at hcal
+  · rename_i sym n e
+    cases hcal
+    rcases hr with h | h <;> cases h
+    exact .inr ⟨n, Option.some.inj e⟩
   · cases hcal
-  · cases hcal
+    rcases hr with h | h <;> cases h
   · rename_i f n e
-    exact ⟨f, n, Option.some.inj e⟩
+    exact .inl ⟨f, n, Option.some.inj e⟩
   · cases hcal
 
 /-- **No resolver is among the ops of one that returned.** -/
@@ -98,8 +102,7 @@ theorem no_nested (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} 
     (hr : Resolved P τ.st i) (h1 : i < j) (h2 : j < i + 4) : ¬ AtResolver P (τ.st j) := by
   intro h
   obtain ⟨-, -, -, op, ho, h4⟩ := resolver_at hP hin hr h1 h2
-  obtain ⟨f, n, rfl⟩ := res_call h ho
-  simp at h4
+  rcases res_call h ho with ⟨f, n, rfl⟩ | ⟨n, rfl⟩ <;> simp at h4
 
 /-- **Three ops after a tail call's resolver that returned** is its `FrameExit`. -/
 theorem tail_exit (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat} (hin : InLen τ.len (j + 3))
@@ -122,11 +125,11 @@ theorem tail_exit (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat} (h
 theorem raised_unwind (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat} (hin : InLen τ.len (j + 2))
     (hr : AtResolver P (τ.st j)) (z : (τ.st (j + 1)).m.regs P.arch.retReg = 0)
     (fold : ¬ CutUnwind.StepAt P (τ.st j).func ((τ.st j).m.pc + 2)) : UnwindJump P (τ.st (j + 2)) := by
-  obtain ⟨hcal, q, hq, hshape⟩ := hr
+  obtain ⟨⟨c, hcal, hcr⟩, q, hq, hshape⟩ := hr
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (τ.step j (hin.le (Nat.le_succ _)))
   unfold MachEv.RowSat at hrow
   obtain ⟨hres, -⟩ := hrow
-  rw [hP.next] at hres
+  rw [hP.next c hcr] at hres
   obtain ⟨hpc, hfn, -⟩ := hres
   obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st j).func]? = some ops := by
     cases hf : P.prog.funcs[(τ.st j).func]? with
@@ -177,7 +180,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
   rintro ⟨j, h1, h2, hr⟩
   have code : P.prog.funcs[(τ.st j).func]? ≠ none := by
     intro h
-    have := hr.1
+    obtain ⟨_, this, -⟩ := hr.1
     simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, h] at this
   by_cases z : (τ.st (j + 1)).m.regs P.arch.retReg = 0
   · -- it raised: the position is in the code, or just past the jump into it
@@ -225,8 +228,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
       · obtain ⟨-, -, -, op1, ho1, h5⟩ := resolver_at hP (hin.le (Nat.le_succ i)) rs h (by omega)
         cases Option.some.inj (ho1.symm.trans ho')
         rcases h5 with ⟨-, _, _, rfl⟩ | ⟨-, _, rfl⟩ | ⟨-, ⟨_, _, rfl⟩ | ⟨_, rfl⟩⟩ <;> exact he
-      · obtain ⟨_, _, rfl⟩ := res_call hr ho'
-        exact he
+      · rcases res_call hr ho' with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> exact he
 
 /-! ## The word a tail resolver's call jumps by -/
 
@@ -268,7 +270,7 @@ theorem xret_tail (hP : ProducerOf P) (A : UnwArch P.arch P.prog) {τ : Traj (ed
     rw [hcr] at ne
     simpa using ne
   have rs : Resolved P τ.st j :=
-    ⟨⟨by rw [f0, p0]; exact hcal, cl.pos, p0, .inr (by rw [f0]; exact ht0)⟩, ne'⟩
+    ⟨⟨⟨_, by rw [f0, p0]; exact hcal, .inl rfl⟩, cl.pos, p0, .inr (by rw [f0]; exact ht0)⟩, ne'⟩
   have hx := xr j (hin.le (by omega)) rs
   -- the compare and the `Jcc` keep the registers
   obtain ⟨-, f1, p1, -⟩ := resolver_at hP (hin.le (show j + 1 ≤ j + 3 + 1 by omega)) rs (Nat.lt_succ_self j) (by omega)
