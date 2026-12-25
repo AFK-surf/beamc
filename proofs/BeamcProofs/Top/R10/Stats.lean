@@ -241,7 +241,6 @@ theorem raise_call {World : Type} {certs : Slice certfmt.Cert} {sigs : Slice (U3
     | Raise cl rs => exact ⟨cl, rs, rfl⟩
     | _ => simp at he
   obtain ⟨a, ha, hE⟩ : ∃ a, s.steps.val[v.val]? = some a ∧ a.kind = opt_verify.seg.StepKind.End := by
-    unfold BeamcProofs.CertCheck.EvalSparse.lget at hk
     cases hl : s.steps.val[v.val]? with
     | none => simp [hl] at hk
     | some a =>

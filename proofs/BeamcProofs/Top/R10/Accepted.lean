@@ -55,6 +55,38 @@ scoped cbv_simproc cbv_eval literalNegSucc (Int.negSucc _) := fun e => do
 
 end
 
+/-! ## Scalars with a short proof of their bound
+
+A scalar's value holds a proof that it is in range, which under `cbv` carries the evaluation the scalar came from. On a
+32-bit host a cast between `u32` and `usize` keeps that proof, so an index into a table holds the table it was made
+from, and evaluation slows as it goes. `shortBound` gives each scalar below `2^32` a proof made of its value alone. -/
+
+/-- A power of two that a scalar type of any host holds. -/
+def low : UScalarTy → Nat
+  | .U8 => 256
+  | .U16 => 65536
+  | _ => 4294967296
+
+theorem low_lt (ty : UScalarTy) (n : Nat) (h : Nat.blt n (low ty) = true) : n < 2 ^ ty.numBits := by
+  have h1 : n < low ty := by simpa using h
+  refine Nat.lt_of_lt_of_le h1 ?_
+  cases ty <;> simp only [low, UScalarTy.numBits] <;> try decide
+  rcases System.Platform.numBits_eq with h | h <;> rw [h] <;> decide
+
+open Lean Meta Lean.Meta.Tactic.Cbv in
+scoped cbv_simproc cbv_eval shortBound (UScalar.mk _) := fun e => do
+  let_expr UScalar.mk ty b := e | return .rfl
+  let_expr BitVec.ofFin w f := b | return .rfl
+  let_expr Fin.mk m n p := f | return .rfl
+  if p.isAppOf ``low_lt then return .rfl
+  let some k := Sym.getNatValue? n | return .rfl
+  let bound := if ty.isConstOf ``UScalarTy.U8 then 256 else if ty.isConstOf ``UScalarTy.U16 then 65536 else 4294967296
+  if k ≥ bound then return .rfl
+  let h := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)
+  let r ← Sym.share (mkApp2 (mkConst ``UScalar.mk) ty
+    (mkApp2 (mkConst ``BitVec.ofFin) w (mkApp3 (mkConst ``Fin.mk) m n (mkApp3 (mkConst ``low_lt) ty n h))))
+  return .step r (← Sym.mkEqRefl r)
+
 /-! ## The builtins the sample calls -/
 
 /-- The name `erlang:atom_to_list/1`, on the bytes. -/
@@ -203,11 +235,11 @@ def raiseEnds (s : opt_verify.seg.Segment) : Bool :=
     (match x.2 with
       | .Raise _ _ => true
       | _ => false) &&
-    (match BeamcProofs.CertCheck.EvalSparse.lget s.steps.val x.1.val with
-      | .ok a => (match a.kind with
+    (match s.steps.val[x.1.val]? with
+      | some a => (match a.kind with
         | .End => true
         | _ => false)
-      | _ => false)
+      | none => false)
 
 /-- Whether the producer's segments of `g` have a raise. -/
 def raisesG (sigs : Slice (U32 × U32)) : Result Bool := do
