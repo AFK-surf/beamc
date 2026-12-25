@@ -8,7 +8,7 @@ import BeamcProofs.RouteB.Checker.CutGuardOf
 # The x86-64 native hop on the CUT build (`CUT-NATIVE`, LV; rebased and wired by P2)
 
 The CUT build (`cutMode`) does not run the strict linear checker, so the native hop's inputs that the
-certified build reads off it come from elsewhere (`nativeMachEv_x86_sel` takes them as interfaces).
+certified build reads off it come from elsewhere (`nativeMachEv_x86_enc` takes them as interfaces).
 
 Proved here from the run's own check (`CompileSpec.cutChecked`, `check_program_cut`):
 
@@ -133,7 +133,7 @@ theorem aheadX86_of_guardRuns {World : Type} {obj : Image}
 
 /-- **The x86-64 native hop from a CUT run** (`CUT-NATIVE`), given the selected program's structural
 facts (proved at every CUT run), the guard and the heap register's bound along its runs (named premises,
-see the module doc). -/
+see the module doc). It hands out its instance, `instX86` at the validated encoding. -/
 theorem nativeMachEv_x86_cut {World : Type} {obj : Image}
     {model : NativeModel (X86StOf obj.text obj.relocs) World} {prod : Production}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages}
@@ -154,10 +154,13 @@ theorem nativeMachEv_x86_cut {World : Type} {obj : Image}
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch
         (objRows Arch.x86 obj))
     (arr : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names)) :
-    NativeMachEvConclAt (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
-      st img obj bootRet literals
-      (fun i => GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) :=
-  nativeMachEv_x86_sel certified_cutMode run (selFactsX86_of_cut run sel) (litKinds_of_cutRun run)
+    ∃ (final out : encode.CompiledProgram) (w : encode.EncodeWitness), ∃ sites steps rets,
+      EncodedRunX86 World obj st bootRet literals model.link.dataAddr final out w sites steps rets ∧
+      NativeMachEvConclFor (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model
+        .LinuxX86_64 st img obj bootRet literals
+        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr)
+        (fun i => GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) :=
+  nativeMachEv_x86_enc certified_cutMode run (selFactsX86_of_cut run sel) (litKinds_of_cutRun run)
     (aheadX86_of_guardRuns guard) heapAhead booted agrees boots marks thunks
     (litSeesOfRun_of_cut run model.link.dataAddr literals) arr
 

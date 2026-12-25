@@ -132,6 +132,53 @@ def NativeMachEvConclAt {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend
         (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu ∨
           ∃ e, model.abi.envEndAt t.cpu t.world e)
 
+/-- `NativeMachEvConclAt` with its instance named: what `NativeMachEvConclAt` says of some instance, said of
+`i`. The x86-64 hop proves it at the instance of the validated encoding (`nativeMachEv_x86_enc`), which the CUT build's
+second hop is asked at (`SelHopX86`). -/
+def NativeMachEvConclFor {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
+    (model : NativeModel isa.St World) (target : BeamcCore.Opt.Target) (st : Stages)
+    (img obj : Image) (bootRet : BitVec 64) (literals : ConstArea)
+    (i : MachEvInst) (G : MachEvInst → MachEv.State World → Prop) : Prop :=
+  InstanceOf target st img i ∧ i.prog.entryRet = bootRet ∧
+    i.prog.literals = literals ∧
+    -- the instance is a program the object describes (`ProgOfImage`: its return points' rows are
+    -- the object's, what the second hop's collector walk `GuardLC` reads)
+    ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) ∧
+    -- what a literal's `LeaSym` loads represents the literal (LIT-VALUE-FROM-VERIFY (1), read by
+    -- the second hop's `ConstLiteral` rows)
+    LitSees st i.prog ∧
+  ∃ outer : NativeHopAt isa reds model obj i (G i),
+    -- boot
+    (∀ call process native, model.boot obj call process native →
+      ∀ (lowered : FullSsa.Program) point,
+        Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+          (linkExternal model.link) (some st.funIndex) = some lowered →
+        call.entry lowered = some point →
+        SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
+      ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0) ∧
+    -- local progress
+    (∀ {t m owed}, outer.related t m owed →
+      G i m →
+      -- no `fault` ahead (F0's `NoFaultAhead`)
+      (∀ k tr m', RelSeg (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) m k tr m' →
+        m'.outcome ≠ .fault) →
+      ((∃ trace m', MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime m trace m') ∨
+        (∃ last final, Ends i.arch i.abi i.prog (i.tbl World) m last final) ∨
+        -- the middle terminals (F0's `MidStop`)
+        Halts i.arch i.abi i.prog (i.tbl World) m ∨
+        (∃ trace, StackExit i.arch i.abi i.prog (i.tbl World) m trace) ∨
+        (∃ trace, MachEv.Killed i.arch i.abi i.prog (i.tbl World) m trace)) →
+      (∃ events t', NativeEdge isa reds model obj t events t') ∨
+        (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu ∨
+          ∃ e, model.abi.envEndAt t.cpu t.world e)
+
+theorem NativeMachEvConclFor.at {World : Type} {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
+    {model : NativeModel isa.St World} {target : BeamcCore.Opt.Target} {st : Stages}
+    {img obj : Image} {bootRet : BitVec 64} {literals : ConstArea} {i : MachEvInst}
+    {G : MachEvInst → MachEv.State World → Prop}
+    (h : NativeMachEvConclFor isa reds model target st img obj bootRet literals i G) :
+    NativeMachEvConclAt isa reds model target st img obj bootRet literals G := ⟨i, h⟩
+
 /-- The conclusion under a guard gives it under a stronger one: the instance, the relation and the
 boot clause are the same. -/
 theorem NativeMachEvConclAt.mono {World : Type} {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
