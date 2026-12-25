@@ -2,7 +2,8 @@
 """cutrt.sh's tables: what the certified images call of `abi_names/native_thunk.rs`, and what refuses the rest.
 
 usage: cutrt.py image <build> <program> <rows> <dir> <native_thunk.rs>      a line per entry; exit 1 when a call of one of
-                                                                            `rows` was not probed, or one was not judged
+                                                                            `rows` was not probed, or one was not judged,
+                                                                            or a fun was not decided
        cutrt.py summary <cutrt.tsv> <census strict> <census cut> <native_thunk.rs>   a line per entry; exit 1 when one is
                                                                             neither called nor refused by either build
 """
@@ -32,6 +33,27 @@ def callees():
     return {**syms, **{sym: callee for callee, sym in NC_BARRIERS.values()}}
 
 
+# check.py's counts of what C16 / C17 could not decide of a fun, by the words in their names (check.py puts some of the names
+# together, `repr_note`), not by its table OBSERVED, which can lose one: none of them fails a clause
+NOT_DECIDED = re.compile("undecided|incomplete|not-covered|beyond-max-args|listed-undef")
+
+
+def funs_not_decided(check, calls, returns):
+    """What check.txt leaves open of the funs the image made or applied: a count whose name NOT_DECIDED finds, a return of MakeFun that
+    C16 did not compare with the image's row and with the arity of its function, or a call of MakeFun that did not return
+    (it always does, but where the runtime ends the instance: certified::gate_local_fun)."""
+    out = []
+    for clause, callee in (("C16", "rt.MakeFun"), ("C17", "rt.ApplyFun")):
+        line = re.search(r"^- %s %s: (.*)$" % (clause, re.escape(callee)), check, re.M)
+        n = {k: int(v) for k, v in (kv.rsplit(" ", 1) for kv in line.group(1).split(", "))} if line else {}
+        out += ["%s %s %d" % (callee, k, n[k]) for k in sorted(n) if n[k] and NOT_DECIDED.search(k)]
+        if callee == "rt.MakeFun":
+            out += ["%s: %d calls, %d returns" % (callee, calls[callee], returns[callee])] if calls[callee] != returns[callee] else []
+            out += ["%s: %d returns, %s %d" % (callee, returns[callee], k, n.get(k, 0))
+                    for k in ("c16-checked", "funidx-checked", "funidx-arity-checked") if n.get(k, 0) != returns[callee]]
+    return out
+
+
 def image(build, program, rows, d, src):
     names = {l.split()[-1] for l in subprocess.run(["nm", os.path.join(d, "symfile")], capture_output=True, text=True, check=True).stdout.splitlines()}
     calls, returns = collections.Counter(), collections.Counter()
@@ -41,7 +63,8 @@ def image(build, program, rows, d, src):
         if "callee" in e and not e["site"].startswith("beamrt_"):
             calls[e["callee"]] += 1
             returns[e["callee"]] += e["post"] is not None
-    failed = {c: n for c, n in re.findall(r"^- (\S+)\s+events\s+\d+.*?hard-failures (\d+)", open(os.path.join(d, "check.txt")).read(), re.M)}
+    check = open(os.path.join(d, "check.txt")).read()
+    failed = {c: n for c, n in re.findall(r"^- (\S+)\s+events\s+\d+.*?hard-failures (\d+)", check, re.M)}
     row = callees()
     for name, sym in entries(src):
         c = row.get(sym)
@@ -53,7 +76,10 @@ def image(build, program, rows, d, src):
     missing = [r for r in rows.split(",") if not calls[r]]
     if missing:
         print("cutrt: %s is there for %s, which it did not call" % (program, ", ".join(missing)), file=sys.stderr)
-    return 1 if missing or unjudged else 0
+    undecided = funs_not_decided(check, calls, returns)
+    if undecided:
+        print("cutrt: %s: not decided: %s" % (program, "; ".join(undecided)), file=sys.stderr)
+    return 1 if missing or unjudged or undecided else 0
 
 
 def census(path):

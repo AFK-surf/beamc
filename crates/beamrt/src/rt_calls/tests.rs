@@ -826,7 +826,6 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("exports.rs", "READY XRET", FIXED),
     ("fatal.rs", "ENTERED MARK OVERDUE TRYING", Inside("how far a fail-stop has come: the instance is ending")),
     ("fatal.rs", "FATAL", Inside("Wasm only")),
-    ("fatal.rs", "AT_LEAST GLOBAL", Inside("tests only")),
     ("gc.rs", "CODE_GEN", WORD),
     ("gc.rs", "CODE", InWorld("gc.rs:CODE_GEN")),
     ("gc.rs", "CODE_SNAPSHOT STACK_MAP_CACHE", CACHE),
@@ -929,7 +928,7 @@ fn source_lines() -> Vec<(String, String)> {
             let mut in_tests = false;
             let mut cfg_test = false;
             for line in text.lines().filter(|line| !line.trim_start().starts_with("//")) {
-                in_tests = in_tests && line != "}" || cfg_test && line.starts_with("mod ") && line.ends_with('{');
+                in_tests = in_tests && line != "}" || cfg_test && (line.starts_with("mod ") || line.starts_with("pub(crate) mod ")) && line.ends_with('{');
                 cfg_test = line.starts_with("#[cfg(") && line.contains("test");
                 if !in_tests {
                     found.push((file.clone(), line.to_owned()));
@@ -962,10 +961,48 @@ fn statics_in_the_sources() -> Vec<(String, String)> {
     found
 }
 
+/// Where the runtime describes a local fun (a `FunEntry`) or writes the cell of one, and who calls that. A descriptor
+/// is made in two places, and a certified instance ends in the first for a fun the image has no row for, in the second (the
+/// decoder) for one its program has not written out in this run (`certified::gate_local_fun`); each cell gets the descriptor of one of the two. What is left copies cells.
+const FUNS: &[(&str, &str, usize)] = &[
+    ("exports.rs", "FunEntry {", 1),
+    ("program.rs", "FunEntry {", 1),
+    ("exports.rs", "gate_local_fun(", 1),
+    ("program.rs", "gate_local_fun(", 1),
+    ("exports.rs", " fun_entry(", 1),
+    ("nif/heap.rs", "resolve_fun_entry(", 1),
+    // (split, as `scripts/check-beamrt-ssot.sh` reads this file for a header written by hand)
+    ("heap.rs", concat!("header(", "abi", "::HDR_FUN"), 1),
+    ("heap.rs", " alloc_fun(", 2),
+    ("exports.rs", "make_fun_from_x(", 1),
+    ("nif/heap.rs", "heap::make_fun(", 1),
+    // `beamrt_make_fun_thunk`'s fast path, x86-64 and AArch64: the descriptor is `PUB_FUN_CACHE`'s, which `fun_entry` fills
+    ("asm_ctx.rs", "{hdr_fun}", 2),
+];
+
+/// META-LOAD, `ValidEntryValue.localFun`: another place that builds a local fun has to be listed, and so be judged.
+#[test]
+fn local_funs_are_built_only_where_listed() {
+    let mut found = std::collections::BTreeMap::new();
+    for (file, line) in source_lines() {
+        if file == "certified.rs" || ["fn ", "struct ", "impl ", "-> &"].iter().any(|def| line.contains(def)) {
+            continue;
+        }
+        for way in FUNS.iter().map(|&(_, way, _)| way).collect::<std::collections::BTreeSet<_>>() {
+            let n = line.matches(way).count();
+            if n > 0 {
+                *found.entry((file.clone(), way)).or_insert(0) += n;
+            }
+        }
+    }
+    let listed = FUNS.iter().map(|&(file, way, n)| ((file.to_owned(), way), n)).collect();
+    assert_eq!(found, listed);
+}
+
 /// Where the runtime ends the whole instance by itself, how often a file does it so, and when: META-RT's list of what
 /// `abi.failStopAt` marks. A panic is one more way (`fatal::panicked`, the hook of every program).
 const ENDS: &[(&str, &str, usize, &str)] = &[
-    ("fatal.rs", "libc::_exit(", 5, "no memory, no unmapping, a stack mapped too low; a call a certified image does not admit; its line waits over a second"),
+    ("fatal.rs", "libc::_exit(", 5, "no memory, no unmapping, a stack mapped too low; a call, or a local fun, a certified image does not admit; its line waits over a second"),
     ("fatal.rs", "std::process::abort(", 3, "a collection that left too little room; a panic; its line waits over a second"),
     ("bif.rs", "std::process::exit(", 2, "erlang:halt/2"),
     ("bif.rs", "std::process::abort(", 1, "erlang:halt/2 with abort"),

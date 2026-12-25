@@ -761,6 +761,12 @@ pub(crate) fn modules() -> Vec<u32> {
 /// A program of one module, for a test: its attributes are `[{vsn, [1]}]`.
 #[cfg(test)]
 pub(crate) fn install_module(module: u32) {
+    install_module_with_funs(module, &[]);
+}
+
+/// [`install_module`], with rows in its table of local funs. The code starts at address 0.
+#[cfg(test)]
+pub(crate) fn install_module_with_funs(module: u32, local_funs: &'static [LocalFunEntry]) {
     const ATTRIBUTES: &[u8] = &[131, 108, 0, 0, 0, 1, 104, 2, 119, 3, b'v', b's', b'n', 107, 0, 1, 1, 106];
     let entry = ModuleReflectionEntry {
         mod_atom: module,
@@ -772,7 +778,7 @@ pub(crate) fn install_module(module: u32) {
     let reflection = ReflectionTable {
         entries: Vec::leak(vec![entry]),
         data: ReflectionData::Flat(ATTRIBUTES),
-        local_funs: &[],
+        local_funs,
     };
     // SAFETY: numbers, all of which may be 0; nothing here reads what they would point to.
     let desc = unsafe { std::mem::zeroed() };
@@ -937,7 +943,8 @@ pub fn fun_entry_uniq16(fe: &FunEntry) -> [u8; 16] {
 /// Resolves ETF `NEW_FUN_EXT` metadata to a valid `&'static FunEntry`:
 /// - Returns the exact local compiled `FunEntry` if one was registered with matching metadata.
 /// - Otherwise interns a safe remote descriptor (`code = 0`, never an invalid pointer) so
-///   `HDR_FUN` always satisfies the canonical runtime invariant `[0] = *const FunEntry`.
+///   `HDR_FUN` always satisfies the canonical runtime invariant `[0] = *const FunEntry`. In a
+///   certified image the instance ends instead (`certified::gate_local_fun`).
 pub fn resolve_fun_entry(
     module: Eterm,
     arity: u32,
@@ -960,6 +967,8 @@ pub fn resolve_fun_entry(
     if let Some(&fe) = reg.by_key.get(&key) {
         return fe;
     }
+    // Ends a certified instance: its program has written out no fun with this metadata in this run.
+    crate::certified::gate_local_fun(module, crate::atom!("-remote_fun-"), arity);
     let fe: &'static FunEntry = Box::leak(Box::new(FunEntry {
         code: abi_slot::pack(0),
         module: module.0,

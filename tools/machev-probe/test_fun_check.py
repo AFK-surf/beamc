@@ -1,7 +1,7 @@
 """C16 / C17 negative control (U-RT-FUN-ROWS): `check.fun_check` on recorded MakeFun / ApplyFun
 events (`fun-fixture.jsonl`, the fields the clauses read) passes them, and turns its clause red on
 each altered copy. No gdb: `python3 tools/machev-probe/test_fun_check.py` (run.sh runs it first)."""
-import collections, copy, json, os, sys
+import collections, copy, json, os, re, sys
 
 if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)
@@ -20,13 +20,15 @@ EXC_ERROR = head["excError"]
 
 # The image's local fun table (funtab-extract.py) for the recorded run: one row per recorded
 # descriptor, at code start 0 (so the key is the absolute x-entry), with the descriptor's module,
-# name and index. The clause compares the run against it; the alterations below change the table.
+# name and index, and the arity of the recorded x-entry symbol (its parameters less num_free). The clause compares the run against it; the alterations below change the table.
 FUNTAB = {"code_start": 0, "rows": {}}
 for e in evs:
     for side, k in (("post", "fun_out"), ("pre", "fun_in")):
         fe = ((e[side].get(k) or {}).get("fun") or {}).get("entry")
         if fe and fe["code"]:
-            FUNTAB["rows"][(fe["code"], fe["num_free"])] = (fe["module"] >> 6, fe["name"] >> 6, fe["index"])
+            FUNTAB["rows"][(fe["code"], fe["num_free"])] = (
+                fe["module"] >> 6, fe["name"] >> 6, fe["index"],
+                int(re.match(r"beamx__.+__(\d+)__f\d+ ", fe["code_sym"]).group(1)) - fe["num_free"])
 
 
 # The image's export rows for the recorded run (check.export_map): one per export event answered with a
@@ -147,8 +149,9 @@ if "C17 applyFun fun FullRepr" not in f:
 # the image side (`Image.funIndexOf`): the run's index against another row +20, or no row
 key3 = next(k for k in FUNTAB["rows"] if k[1] == 3)
 TABLE_ALTERATIONS = [
-    ("image row other index", lambda t: t.__setitem__(key3, t[key3][:2] + (t[key3][2] + 1,)), ["C16 funIndexAt image", "C17 funIndexAt image"]),
-    ("image row other name", lambda t: t.__setitem__(key3, (t[key3][0], t[key3][1] + 1, t[key3][2])), ["C16 funIndexAt image", "C17 funIndexAt image"]),
+    ("image row other index", lambda t: t.__setitem__(key3, t[key3][:2] + (t[key3][2] + 1, t[key3][3])), ["C16 funIndexAt image", "C17 funIndexAt image"]),
+    ("image row other name", lambda t: t.__setitem__(key3, (t[key3][0], t[key3][1] + 1) + t[key3][2:]), ["C16 funIndexAt image", "C17 funIndexAt image"]),
+    ("image function of another arity", lambda t: t.__setitem__(key3, t[key3][:3] + (t[key3][3] + 1,)), ["C16 funIndexAt image", "C17 funIndexAt image"]),
     ("no image row", lambda t: t.pop(key3), ["C16 funIndexAt image", "C17 funIndexAt image"]),
 ]
 for name, alter, clauses in TABLE_ALTERATIONS:
@@ -164,6 +167,19 @@ fo(by("makefun3", events))["fun"]["entry"]["index"] += 1
 _, f = run(events)
 if "C16 funIndexAt image" not in f:
     errors.append("descriptor other index: C16 funIndexAt image not red (got %r)" % f)
+# the runtime gives the closure the arity the call gives it, and that is not the image's function's: every other
+# clause of C16 holds of it
+events = copy.deepcopy(evs)
+wrong = by("makefun3", events)
+fi(wrong)["a2"] += 1
+fo(wrong)["fun"]["entry"]["arity"] += 1
+_, f = run([wrong])
+if f != ["C16 funIndexAt image"]:
+    errors.append("arity not the image's function's: C16 funIndexAt image alone not red (got %r)" % f)
+# a row whose arity no symbol gives: undecided
+st, f = run(copy.deepcopy(evs), {"code_start": 0, "rows": {k: v[:3] + (None,) for k, v in FUNTAB["rows"].items()}})
+if f or not st[("rt.MakeFun", "funidx-undecided")] or st[("rt.MakeFun", "funidx-arity-checked")]:
+    errors.append("no arity in the row not counted undecided: %r %r" % (dict(st), f))
 # no table: counted undecided, not passed
 st, _ = run(copy.deepcopy(evs), None)
 if not st[("rt.MakeFun", "funidx-undecided")] or st[("rt.MakeFun", "funidx-checked")]:
@@ -244,6 +260,6 @@ for name, rax, reason in (("system_limit returning an entry", 0x1234, ["atom", 9
 for e in errors:
     print("FAIL", e)
 if __name__ == "__main__":
-    print("test_fun_check: %d alterations, %s" % (len(MUTATIONS) + len(TABLE_ALTERATIONS) + len(EXPORT_ALTERATIONS) + len(COUNTED) + 8, "ok" if not errors else "%d failed" % len(errors)))
+    print("test_fun_check: %d alterations, %s" % (len(MUTATIONS) + len(TABLE_ALTERATIONS) + len(EXPORT_ALTERATIONS) + len(COUNTED) + 10, "ok" if not errors else "%d failed" % len(errors)))
 if errors or __name__ == "__main__":
     sys.exit(1 if errors else 0)

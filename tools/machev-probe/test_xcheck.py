@@ -108,6 +108,17 @@ def main():
             got = xcheck({}, opts=["--expect-starts", "--funtab", f.name], **fields)
             if got != want:
                 print("FAIL %s: exit %d, not %d" % (name, got, want)); bad += 1
+    # a closure among the arguments against the image's row: module, name, index and the function's arity
+    good = {"code": 0x40, "module": (7 << 6) | 0x0B, "name": (8 << 6) | 0x0B, "num_free": 1, "index": 3, "arity": 2}
+    row = [0x40, 1, 7, 8, 3, 2]
+    for name, change, rows, want in (("a closure of the image", {}, [row], 0), ("a closure of another arity", {"arity": 3}, [row], 3),
+                                     ("a closure without a row", {"code": 0x48}, [row], 3), ("a closure whose arity no symbol gives", {}, [row[:5] + [None]], 3)):
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+            f.write(json.dumps({"rows": rows}))
+            f.flush()
+            got = xcheck({}, opts=["--expect-starts", "--funtab", f.name], closures=[dict(good, code=0x1000 + dict(good, **change)["code"], **{k: v for k, v in change.items() if k != "code"})], code_start=0x1000)
+        if got != want:
+            print("FAIL %s: exit %d, not %d" % (name, got, want)); bad += 1
     # the calls of the boot promise: one entry for each arity, all as `entered` has them
     call = lambda n: {"entry": "beamx.m.a%d" % n, "arity": n, "x": [0x1F] * n, "caller": "beamrt_process_trampoline", "mbox_len": 0,
                       "sp": 0, "region": [0, 0], "stack_limit": 0, "heap": [0, 0], "checks": dict.fromkeys(HEAP + ("noExit", "stack_exact"), True)}
