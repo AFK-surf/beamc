@@ -10,8 +10,8 @@ import BeamcProofs.CertCheck.PendFreeIter
 `CutCompose.StepOb` and `CutChecked.StepOb` are the same statement. `stepGlue_cut` gives
 `CutCompose.StepOb` for `cutChecked` from `stepOb_cut`, whose named premises are `GcGrows`,
 `StepHop` and `StepSrc`. `GcGrows` is proved here (`gcGrows`, from V2's `applyGc_grow` and
-`gcBoundary_grow`); `StepHop` and `StepSrc` are the rows CUT-P-STEP-HOP / CUT-P-STEP-SRC
-(`proofs/scoreboard/CUT_COMPOSE_PREMISES.jsonl`), and nothing else is assumed for the step.
+`gcBoundary_grow`); `StepHop` and `StepSrc` were the rows CUT-P-STEP-HOP / CUT-P-STEP-SRC
+(closed, #2359), and nothing else is assumed for the step.
 -/
 
 namespace BeamcProofs.RouteB.Checker.CutStepGlue

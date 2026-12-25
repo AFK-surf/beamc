@@ -1045,7 +1045,7 @@ def main(obligations_file):
          % (len(open_deliver), " ".join(sorted(proved_deliver)) or "-"),
          sum(weight(f[1]) for f in open_deliver),
          "fields mechanical, weights from WEIGHTS; the proved set is marked by hand (lead 12-18 10:21) and checked to be [D] fields"),
-        ("SCOPE-CUTSWITCH: what the CUT headline still lacks (composeCut_of premises, #1663 CutPremises open fields)",
+        ("SCOPE-CUTSWITCH: what the CUT headline still lacks (premises of Stmt.endToEndCut's proof)",
          len(CUT_COMPOSE_PREMISES), "non-mechanical"),
         ("BACKEND-COMPOSE: premises not statable on main", len(COMPOSE_PREMISES), "non-mechanical"),
         ("ENCODE: EffectOp ops x ISA without a block lemma (%s)" % ", ".join(
