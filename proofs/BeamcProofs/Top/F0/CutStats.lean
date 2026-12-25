@@ -196,7 +196,7 @@ theorem fetchLocal_unit (runtime : Runtime Unit) (admitted : Nat → Nat → Nat
 /-- `R-RT-FETCH-COMMUTE` of such a runtime, at every process. -/
 theorem fetchCommute_unit (runtime : Runtime Unit) (pid : EntityId) (names : List String) :
     runtime.F0FetchCommute pid names := by
-  intro w w' msgs callerMod modAtom funAtom args v _ h _
+  intro w w' msgs callerMod modAtom funAtom args _ h
   exact h
 
 /-- Whether an op is no call of a runtime entry the certified encoding refuses. -/
