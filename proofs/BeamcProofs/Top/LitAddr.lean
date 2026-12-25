@@ -112,4 +112,15 @@ theorem litAddr_repr {st : Stages} {dataAddr : String → Option (BitVec 64)} {l
   | none => rw [e] at val; cases val
   | some o => rw [e] at val; simp at val; rw [val]
 
+/-- **LIT-NONIMM of a run**: the linked address of every literal the code names, its kinds covered, is a list or
+boxed pointer. `LitSees.litAt_of_spec` gives it with `LitSeesOfRun`. -/
+def LitPtrOfRun (st : Stages) (dataAddr : String → Option (BitVec 64)) : Prop :=
+  ∀ (n : Std.U32) (a : BitVec 64), LeaLit st n →
+    dataAddr (Sim.symRefName st.mach (.Literal n)) = some a → a &&& 3#64 ≠ 3#64
+
+/-- **A literal's address is no immediate** (`CutCtx.LitFacts.ptr`). -/
+theorem litAddr_ptr {st : Stages} {dataAddr : String → Option (BitVec 64)} (run : LitPtrOfRun st dataAddr)
+    {n : Std.U32} {a : BitVec 64} (h : litAddr st dataAddr n.val = some a) : a &&& 3#64 ≠ 3#64 :=
+  run n a (litAddr_some h).1 (litAddr_some h).2
+
 end BeamcProofs.Top.General

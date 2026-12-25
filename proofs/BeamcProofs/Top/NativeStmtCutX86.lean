@@ -1,7 +1,9 @@
 import BeamcProofs.Top.NativeStmtX86
 import BeamcProofs.Top.CutStmt
 import BeamcProofs.Top.CutNparams
-import BeamcProofs.Top.NoLiteralLeaCut
+import BeamcProofs.Top.LitKindsCut
+import BeamcProofs.Top.LitAddr
+import BeamcProofs.Top.LitSees
 import BeamcProofs.RouteB.Checker.CutGuardOf
 
 /-!
@@ -13,8 +15,10 @@ certified build reads off it come from elsewhere (`nativeMachEv_x86_sel` takes t
 Proved here from the run's own check (`CompileSpec.cutChecked`, `check_program_cut`):
 
 * `SelFactsX86.nparams`: at most 256 parameters (`CutNparams.nparams_le_max_of_compileSpec`);
-* `LitKindsX86` and `LitSeesOfRun`: an accepted program has no literal `LeaSym`
-  (`NoLiteralLeaCut.noLiteralLea_of_cut`), so both hold with nothing to show.
+* `LitKindsX86`: an accepted program has no literal `LeaSym` (`litKinds_of_cut`, `CUT_LITERAL_LEA`), so it holds
+  with nothing to show; it is the only fact here that rests on that refusal;
+* `LitSeesOfRun` and `LitPtrOfRun`: from the run's own literal checks and the loader's clauses, whatever literals the
+  code names (`LitSees.litAt_of_spec`).
 
 The three premises:
 
@@ -43,42 +47,47 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.BootEntered
 open BeamcProofs.Top
 
-/-- **No literal address in a CUT run's selected program** (`noLiteralLea_of_cut` at
-`CompileSpec.cutChecked`). -/
-theorem noLiteralLea_of_cutSpec {mode : Std.U64} {raw : List (Slice Std.U8)}
-    {target : BeamcCore.Opt.Target} {witness : BeamcCore.Opt.witness.ProgramWitness}
-    {extra : Slice BeamcCore.Opt.ssa.FuncId} {st : Stages}
-    (cs : CompileSpec mode raw target witness extra st) (cert : certified mode = true)
-    (cut : cutSwitch mode = true) :
-    ∀ (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction), st.mach.functions.val[g]? = some f →
-      ∀ (k : Nat) d l, f.ops.val[k]? ≠ some (.LeaSym d (.Literal l)) := by
-  obtain ⟨fi, code, h, hv⟩ := cs.cutChecked cert cut
+/-- `LitKindsX86` of a CUT run (`litKinds_of_cut` at `CompileSpec.cutChecked`). -/
+theorem litKinds_of_cutRun {prod : Production} {raw : List (Slice Std.U8)}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
+    (run : CertifiedRunCut prod raw .LinuxX86_64 witness st img) : LitKindsX86 st := by
+  obtain ⟨_, -, fi, code, h, hv⟩ := run.cutChecked
   have e : code = BeamcCore.CertCheck.opt_verify.VALID := by
     have e1 : code = BeamcCore.Orch.opt_verify.VALID := by simpa using hv
     rw [e1]
     first
     | rfl
     | (unfold BeamcCore.Orch.opt_verify.VALID BeamcCore.CertCheck.opt_verify.VALID <;> rfl)
-  exact NoLiteralLeaCut.noLiteralLea_of_cut h e
+  subst e
+  exact litKinds_of_cut h
 
-/-- `LitKindsX86` of a CUT run: it has no literal `LeaSym` (`litKinds_of_cut`, `Top/LitKindsCut.lean`, says it of an
-accepted `check_program_cut`). -/
-theorem litKinds_of_cutRun {prod : Production} {raw : List (Slice Std.U8)}
-    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
-    (run : CertifiedRunCut prod raw .LinuxX86_64 witness st img) : LitKindsX86 st := by
-  obtain ⟨_, _, _, cs, -, -⟩ := run
-  intro g mf hmf k d lit hop
-  exact absurd hop (noLiteralLea_of_cutSpec cs certified_cutMode cutSwitch_cutMode g mf hmf k d lit)
+section
+variable {World : Type} {obj : Image} {model : NativeModel (X86StOf obj.text obj.relocs) World} {prod : Production}
+  {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
+  {literals : ConstArea}
 
-/-- `LitSeesOfRun` of a CUT run: it has no literal `LeaSym`. -/
-theorem litSeesOfRun_of_cut {prod : Production} {raw : List (Slice Std.U8)}
-    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
-    (run : CertifiedRunCut prod raw .LinuxX86_64 witness st img)
-    (dataAddr : String → Option (BitVec 64)) (literals : ConstArea) :
-    LitSeesOfRun st dataAddr literals := by
-  obtain ⟨_, _, _, cs, -, -⟩ := run
-  intro g mf hmf k d lit hop
-  exact absurd hop (noLiteralLea_of_cutSpec cs certified_cutMode cutSwitch_cutMode g mf hmf k d lit)
+/-- **`LitSeesOfRun` of a CUT run** (`LitSees.litSees_of_spec` at `cutMode`). -/
+theorem litSeesOfRun_of_cut (run : CertifiedRunCut prod raw .LinuxX86_64 witness st img) (agrees : DriverAgrees obj img)
+    (linkData : model.LinkData obj)
+    (loaded : ∀ v, obj.litProg = some v → LitValue.LitAreaLoaded model.link v literals) :
+    LitSeesOfRun st model.link.dataAddr literals := by
+  obtain ⟨_, _, _, cs, -, finished⟩ := run
+  exact LitSees.litSees_of_spec certified_cutMode cs finished agrees linkData loaded
+
+/-- **`LitPtrOfRun` of a CUT run** (`LitSees.litAt_of_spec` at `cutMode`). -/
+theorem litPtrOfRun_of_cut (run : CertifiedRunCut prod raw .LinuxX86_64 witness st img) (agrees : DriverAgrees obj img)
+    (linkData : model.LinkData obj)
+    (loaded : ∀ v, obj.litProg = some v → LitValue.LitAreaLoaded model.link v literals) :
+    LitPtrOfRun st model.link.dataAddr := by
+  obtain ⟨_, _, _, cs, -, finished⟩ := run
+  rintro n a ⟨⟨g, f, k, d, hf, hop⟩, kinds⟩ ha
+  obtain ⟨a', ha', ptr, -⟩ :=
+    LitSees.litAt_of_spec certified_cutMode cs finished agrees linkData loaded g f hf k d n hop kinds
+  rw [ha] at ha'
+  cases ha'
+  exact ptr
+
+end
 
 /-- **The selected program's facts of a CUT run**: the parameter count from `check_program_cut`, the
 rest `SelStructX86`, which every CUT run gives (`selStructX86_of_run`, `Top/SelStructCut.lean`). -/
@@ -144,12 +153,13 @@ theorem nativeMachEv_x86_cut {World : Type} {obj : Image}
       ThunkReturnX86 obj.text obj.relocs model.link.dataAddr model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch
         (objRows Arch.x86 obj))
+    (litRun : LitSeesOfRun st model.link.dataAddr literals)
     (arr : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names)) :
     NativeMachEvConclAt (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals
       (fun i => GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) :=
   nativeMachEv_x86_sel certified_cutMode run (selFactsX86_of_cut run sel) (litKinds_of_cutRun run)
     (aheadX86_of_guardRuns guard) heapAhead agrees boots marks thunks
-    (litSeesOfRun_of_cut run model.link.dataAddr literals) arr
+    litRun arr
 
 end BeamcProofs.Top.General

@@ -62,7 +62,8 @@ theorem composeCut_of
     nativeMachEv_x86_cut run (selStructX86_of_run run)
       (hguard World prod raw witness st img obj model funs bootRet literals run env agrees coherent)
       (hheap World prod raw witness st img obj model funs bootRet literals run env agrees coherent)
-      agrees env.booting env.marks env.thunkReturn env.arrivals
+      agrees env.booting env.marks env.thunkReturn
+      (litSeesOfRun_of_cut run agrees env.linkData env.litLoaded) env.arrivals
   exact backendSim_of_hops i outer
     (fun call process native booted point entry safe =>
       boot call process native booted parts.lowered point parts.lowLinks entry safe)
