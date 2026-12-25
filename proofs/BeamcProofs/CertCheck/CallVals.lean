@@ -490,6 +490,8 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   obtain ⟨-, p3, logZ, curZ⟩ := src_sync_facts hA hs
     (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 h2) hnb0 (by omega)
   have heldZ := src_sync_held hA hs (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 h2) hnb0 (by omega)
+  have nov0 := (src_sync_facts_of hA hs (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 h2) hnb0
+    (fun _ _ => by omega)).2.2.2.2.1
   have hbz : z.2.1.bars.val[z.2.1.next_bar.val]? =
       some { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
@@ -610,7 +612,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   rw [hkus] at runs
   obtain ⟨l1, l2, key2⟩ := args_of_runs runs nova bd env2 dom envT fF.2.2.1 tys
     (fun alv ls ha hls => snd alv ls (rec3 alv ha) ((hrec psz logZ).1 ls hls)) vle
-    (mvs psz (recAt_barrier R gcG ht hy hs hpc hsg hi hte heldZ)) reads
+    (mvs psz (recAt_barrier R gcG ht hy hs hpc hsg hi hte coh1.1 nov0 heldZ)) reads
   have l2 : vs.length ≤ args.val.length := l2
   -- the machine's argument locations
   obtain ⟨hlx, wruns⟩ := argWords_runs haw

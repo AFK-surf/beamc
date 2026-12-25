@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.EndWords
+import BeamcProofs.CertCheck.MovedRec
 
 /-!
 # One valuation of the src walk's arena at a stop (CUT-P-CALLEE, SAME-REQUEST; LV)
@@ -16,7 +17,8 @@ namespace BeamcProofs.CertCheck.CutWalk
 
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.Walk (Facts CohAtP)
-open BeamcProofs.RouteB.Checker.MachInv (wArena FlagState)
+open BeamcProofs.CertCheck.MovedRec
+open BeamcProofs.RouteB.Checker.MachInv (wArena FlagState RegHolds)
 open BeamcProofs.RouteB.Cut.Word
 open BeamcProofs.RouteB.Cut.Wexpand (SrcFreshNone)
 open BeamcProofs.SsaSym (Env EnvTyped valLane)
@@ -41,19 +43,19 @@ theorem endFacts_sync {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Op
     (end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk)
 
 /-- **What a src walk's record `q` says of the epochs up to a barrier's**, the barrier being taken in state `st`: the
-names and closed epochs before it are the walk's own, what it says of the barrier's epoch is the state's. -/
+names are the walk's own, and what it says of the barrier's epoch is the state's. The snapshot of that epoch, if the
+barrier collects, has the state's writes, and its allocation words or none. -/
 structure RecAt (psT : certcheck_mach.path_check.P) (st : certcheck_mach.MState) (q : certcheck_mach.path_check.P) :
     Prop where
   moved : ∀ m ∈ q.moved.val, m.1.val ≤ st.epoch.val → m ∈ st.moved.val
-  past : ∀ p ∈ q.past.val, p.epoch.val < st.epoch.val → p ∈ st.past.val
-  closed : ∀ p ∈ q.past.val, p.epoch = st.epoch →
-    p.mem.val = st.mem.val ∧ p.heap0 = st.heap0 ∧ p.room = st.room
+  closed : ∀ p ∈ q.past.val, p.epoch = st.epoch → p.mem.val = st.mem.val ∧
+    (p.heap0 = ssa_sym.sym.NONE ∨ (p.heap0 = st.heap0 ∧ p.room = st.room ∧ st.heap_reg ≠ ssa_sym.sym.NONE ∧
+      (p.heap = ssa_sym.sym.NONE ∨ ∀ h, RegHolds st st.heap_reg.val h → h = p.heap.val)))
   later : st.epoch.val < q.epoch.val
   seed : q.seed.val = []
-  lits : ∀ ep : Std.U32, ep.val ≤ st.epoch.val → ∀ ls, certcheck_mach.path_check.lits_at q ep = ok ls →
-    ∃ ls', certcheck_mach.path_check.lits_at psT ep = ok ls' ∧ ls.v.val = ls'.v.val
-  alive : ∀ ep : Std.U32, ep.val ≤ st.epoch.val → ∀ alv, certcheck_mach.path_check.alive_at q ep = ok alv →
-    certcheck_mach.path_check.alive_at psT ep = ok alv
+  lits : ∀ ls, certcheck_mach.path_check.lits_at q st.epoch = ok ls → ls.v.val = psT.lits.v.val
+  alive : ∀ alv, certcheck_mach.path_check.alive_at q st.epoch = ok alv →
+    certcheck_mach.path_check.alive_at psT st.epoch = ok alv
 
 /-- **A src walk's record at a barrier.** -/
 theorem recAt_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize}
@@ -70,9 +72,70 @@ theorem recAt_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
       (ar, st, cur, .Barrier step op imm args, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    (ba : BeamcProofs.CertCheck.SubstState.Below (ar, st)) (nov : arS0.overflow = false)
     {q : certcheck_mach.path_check.P} (hq : BeamcProofs.SsaSym.Ext.Held q = BeamcProofs.SsaSym.Ext.Held psS0) :
     RecAt psT st q := by
-  sorry -- WIP(MOVED-OK)
+  obtain ⟨hep, he2, -, -, -, hrec⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
+  have hlits := hrec q (congrArg Prod.fst hq)
+  have hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)) (y, psT)
+      ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
+    (Relation.ReflTransGen.single (.iter hi)).tail (.event hte)
+  obtain ⟨upy, -, ⟨stE, lat, mE, pE, eE⟩, -, ovf⟩ := srcStart_rec R gcG ht hy hs hpc hsg hz (.inl rfl)
+  simp only at lat ovf
+  have hqe : q.epoch = psS0.epoch := congrArg (fun x => x.2.1) hq
+  have hqm : q.moved = psS0.moved := congrArg (fun x => x.2.2.2.2.2.2.1) hq
+  have hqp : q.past = psS0.past := congrArg (fun x => x.2.2.2.2.2.2.2.1) hq
+  have hqs : q.seed = psS0.seed := congrArg (fun x => x.2.2.2.2.2.2.2.2) hq
+  -- the record at the barrier is the last stop's
+  have k0 : BeamcProofs.CertCheck.TagsWalk.RecEq y.2.1 st := by
+    rcases iter_rec R hi (.inr fun k hk => by cases hk) with ⟨k, -⟩ | ⟨-, e⟩
+    · exact k
+    · simp only at e; omega
+  have ups : UpTo st := (later_of_eq k0 hep.symm.le).2 upy
+  have evr := event_rec' R hte
+  have l1 : Later st st2 := by
+    rcases evr with k | ⟨c, -⟩
+    · exact (later_of_eq k (by omega)).1
+    · exact (later_of_collected c he2).1
+  obtain ⟨le2, ⟨nm, em, fm⟩, -⟩ := l1.trans lat
+  obtain ⟨le3, -, np, ep, fp⟩ := lat
+  refine ⟨fun m hm hle => ?_, fun p hp he => ?_, ?_, by rw [hqs]; exact srcStart_seed hs, hlits.1, hlits.2.2⟩
+  · rw [hqm, mE, em] at hm
+    rcases List.mem_append.mp hm with hm | hm
+    · exact hm
+    · have := fm m hm; omega
+  · rw [hqp, pE, ep] at hp
+    have hp : p ∈ st2.past.val := by
+      rcases List.mem_append.mp hp with hp | hp
+      · exact hp
+      · have := fp p hp; rw [he] at this; omega
+    rcases evr with k | ⟨⟨ar1, st1, regs, roots, hst, g1, bl, ⟨c, ⟨-, c2, c3, c4⟩, ec⟩, -⟩, -⟩
+    · rw [k.2] at hp
+      have := ups.2 p hp; rw [he] at this; omega
+    · have k1 := (BeamcProofs.CertCheck.TagsWalk.step_facts hst).2
+      simp only at k1
+      rw [ec, k1.2] at hp
+      obtain rfl : p = c := by
+        rcases List.mem_append.mp hp with hp | hp
+        · have := ups.2 p hp; rw [he] at this; omega
+        · exact List.mem_singleton.mp hp
+      have srt : BeamcProofs.CertCheck.RegFile.Sorted st1.regs.val := by
+        refine (bl (fun _ => ba) ?_).1
+        cases ho : ar1.overflow with
+        | false => rfl
+        | true => exact absurd (nov.symm.trans (ovf (g1.2 ho))) Bool.false_ne_true
+      have rs := hst.2.2.2.2.2
+      have hr1 : st1.heap_reg = st.heap_reg := rs.2.2.2.2.2.2.2.2.2.2.2.1
+      have sa := BeamcProofs.CertCheck.YoungBelowHeap0.sameAlloc_of_step (a := (ar, st)) (b := (ar1, st1)) hst
+      refine ⟨by rw [c2]; exact congrArg (·.val) hst.2.2.2.1, ?_⟩
+      rcases c4 with ⟨h0, -⟩ | ⟨h0, hr, hn, -⟩
+      · exact .inl h0
+      · refine .inr ⟨h0.trans sa.1, hr.trans sa.2.1, by rw [← hr1]; exact hn, ?_⟩
+        refine c3.imp id fun h h' hh => ?_
+        exact BeamcProofs.CertCheck.YoungBelowHeap0.regHolds_unique srt
+          (hst.2.1 _ _ (by rw [hr1]; exact hh)) h
+  · rw [hqe, eE]; omega
 
 /-- **The src walk's arena, valued at a stop of the target walk.** `coh` is the walk's coherence at the stop `(ar, st)`
 and `a` a later arena of the src walk (`endFacts_sync`): there are words `ρ` for `a`'s nodes, those of `ar`'s being
