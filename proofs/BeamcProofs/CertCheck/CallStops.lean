@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.CallAt
+import BeamcProofs.CertCheck.SrcOff
 
 /-!
 # The source at a call that has not returned (CUT-P-CALLEE; LV)
@@ -80,6 +81,7 @@ theorem run_stops (R0 : Reads) (gcG : GcGrows) (S : CallStat X) {π' : Nat → N
     ∃ σ1 tr1, ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧ eraseInternalEvents tr1 = [] ∧
       AtBarrier X.f X.base σ1 ∧ ProcKeep σs σ1 ∧ (AtTail X σ1 ↔ LeftAt X c pi ci ar0 w0 ps'.bars.val.length) := by
   obtain ⟨Zn, vn, npin, coh, -, -, -, ⟨-, al⟩, src, -⟩ := id hb
+  replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R0 ht hpc hsg hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
   have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) hte
   have faR : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2
   obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte

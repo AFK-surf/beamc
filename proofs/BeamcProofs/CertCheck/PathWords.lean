@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.EndWords
 import BeamcProofs.CertCheck.InArenaWalk
+import BeamcProofs.CertCheck.SrcOff
 
 /-!
 # The words of an accepted path's end, at the walk invariant (CUT-P-ENDS; LV)
@@ -167,6 +168,7 @@ theorem path_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi c
       EndCoh (AtEntry pin) (Reads.ofState (seen X W ci σt y).m) arS0 st4 ρ ∧
       ExitMatch Es arF ρ (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) ts e := by
   obtain ⟨Zn, vn, npin, coh, zin, -, -, ⟨-, al⟩, src, -⟩ := hb
+  replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
   obtain ⟨Es, arT, σ1, tr, t, envT, hlit, hnames, link, vin, st1, er1, pk1, frT, finE, hstep, safe, sound, ety⟩ :=
     src_exit R gcG hA ht hpc hsg hi coh al src nl fa lk lf BeamcProofs.CertCheck.BootShape.termLane stat hs hpx hwalk
   have g : Fr arE arF := PathGrows.gt_exit_ok _ hex

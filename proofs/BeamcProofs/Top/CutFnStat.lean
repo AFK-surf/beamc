@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.CheckMachAll
 import BeamcProofs.CertCheck.ListedCuts
 import BeamcProofs.CertCheck.LocsSorted
+import BeamcProofs.CertCheck.RaisedOff
 import BeamcProofs.RouteB.Checker.WholeStep
 import BeamcProofs.RouteB.E2.CsrSlotsExtracted
 import BeamcProofs.Top.CutBootOf
@@ -364,6 +365,7 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
     (mask : P.prog.savedCsrMask g = d.mf.saved_csr_mask.val) (link : (P.X g).LinkOk) (lits : (P.X g).LitFacts)
     (stat : ∀ Es : Env, EnvTyped (P.X g).f Es → Es.literal = (P.X g).link.literal →
       (P.X g).SrcNames Es → Statics (P.X g) Es)
+    (small : d.lf.ssa.blocks.val.length < 2 ^ 32)
     (callees : Callees P BeamcProofs.Sim.F0.AbiWitness.abiReal (sigsOf p) g)
     (tie : ∀ (f np nr : U32) rs, (P.W g).sigs.val[f.val]? = some (np, nr) → (sigsOf p).rets f = some rs →
       nr.val = rs.length) :
@@ -396,7 +398,7 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
       revert stat
       rw [hX]
       exact fun stat => edgeStat_of hd E p t harch wf ids row stat
-    call := ⟨link, lits, fwd, stat⟩
+    call := ⟨link, lits, fwd, stat, by rw [hX]; exact small, raisedOff _⟩
     callees := callees
     room := by rw [harF]; exact room_of hd
     args := fun ci n cl hc => by rw [hB ci n cl hc, hP]; exact hargs

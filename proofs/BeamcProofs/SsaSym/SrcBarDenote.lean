@@ -62,6 +62,15 @@ theorem bar_row_dests {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins :
     rw [recipe_raising_nokey hrc] at hkey
     have := Result.ok_injective hkey
     cases this
+  case effectExit d x =>
+    -- a `CallBif` with an exception edge (U1)
+    obtain ⟨m, fn, xs, rfl⟩ := recipe_effectExit hrc
+    refine ⟨?_, by simp [verifierDestinations], RR.1, fun d' n h => by simp [baseRecipe] at h⟩
+    have e2 := congrArg InstrSym.defs RR.2
+    simp only [absInstrSym] at e2
+    have e3 := congrArg (List.map Prod.fst) e2
+    simp only [List.map_map] at e3
+    simpa [Function.comp_def, verifierDestinations] using e3
   all_goals (exfalso; rcases hk with hk | hk <;> simp_all [absInstrSym, absKind, InstrSym.other])
 
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in

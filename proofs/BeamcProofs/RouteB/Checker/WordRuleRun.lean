@@ -119,7 +119,7 @@ theorem RuleSound.toRun {Side : SideT} {r : Std.U16} {Y : RunPremise} (h : RuleS
     RuleSoundRun Side r Y :=
   RuleSoundIf.toRun (X := fun _ _ _ => True) h.toIf fun _ _ _ _ _ _ _ => trivial
 
-/-- **Every word rule under `RunFacts`**, from the nine handled codes' soundness. -/
+/-- **Every word rule under `RunFacts`**, from the nine handled codes' soundness (and `W_LIT_SAME`'s, which needs none). -/
 theorem word_rule_sound_ofRun {Side : SideT}
     (s1 : RuleSound Side certcheck_word.W_TERM_ADD) (s6 : RuleSound Side certcheck_word.W_I64_CMP)
     (s11 : RuleSoundRun Side certcheck_word.W_EXACT_EQ_IMM RunFacts) (s18 : RuleSound Side certcheck_word.W_UNBOX)
@@ -131,7 +131,7 @@ theorem word_rule_sound_ofRun {Side : SideT}
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   by_cases hr : r ∈ handled
   · simp only [handled, List.mem_cons, List.not_mem_nil, or_false] at hr
-    rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · rw [← c1]; exact s1.toRun
     · rw [← c6]; exact s6.toRun
     · rw [← c11]; exact s11
@@ -141,6 +141,7 @@ theorem word_rule_sound_ofRun {Side : SideT}
     · rw [← c26]; exact s26
     · rw [← c27]; exact s27.toRun fun _ _ _ _ _ _ h => h.view
     · rw [← c28]; exact s28
+    · rw [← W_LIT_SAME_eq]; exact rule_sound_W_LIT_SAME.toRun
   · intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h
     exact (word_rule_unhandled hr h).elim
 
