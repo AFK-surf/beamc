@@ -2412,20 +2412,10 @@ impl Scheduler {
             finalize(pr, r);
             return None;
         }
-        if p.pending_exit.is_none()
-            && p.trap.is_none()
-            && p.dirty.is_none()
-            && p.nif_call.is_none()
-            && !p.system_tasks.is_empty()
-        {
-            for task in std::mem::take(&mut p.system_tasks) {
-                task.run(Some(p));
-            }
-            if !needs_unwind {
-                if let Some(reason) = p.pending_exit.take() {
-                    finalize(pr, reason);
-                    return None;
-                }
+        if run_system_tasks(p) && !needs_unwind {
+            if let Some(reason) = p.pending_exit.take() {
+                finalize(pr, reason);
+                return None;
             }
         }
         if !p.suspended_by.is_empty() && p.pending_exit.is_none() {
@@ -2581,6 +2571,18 @@ fn requeue(pr: ProcRef) {
     enqueue(pr);
 }
 
+/// Runs the system tasks the process has taken from its signals (`garbage_collect/2`), unless it is inside a trap, a dirty
+/// call or a NIF: they stay for when it next runs, or waits. Whether there were any to run; one may have ended the process.
+fn run_system_tasks(p: &mut Process) -> bool {
+    if p.system_tasks.is_empty() || p.pending_exit.is_some() || p.trap.is_some() || p.dirty.is_some() || p.nif_call.is_some() {
+        return false;
+    }
+    for task in std::mem::take(&mut p.system_tasks) {
+        task.run(Some(p));
+    }
+    true
+}
+
 /// Handles a process that just switched out (normal or dirty scheduler).
 fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
     let p = unsafe { pr.proc_mut() };
@@ -2604,6 +2606,9 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
             if p.literal_sweep_requested && p.pending_exit.is_none() {
                 crate::gc::sweep_at_suspend(p);
             }
+            // Nor would anything bring it back for a system task that `receive` took, or that came while a call was
+            // suspended which has returned since: whoever asked for it would wait for the answer for ever.
+            run_system_tasks(p);
             let timer = p.recv_timer;
             let exiting = p.pending_exit.is_some();
             #[cfg(not(target_arch = "wasm32"))]
@@ -2628,6 +2633,7 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
         }
         Y_HIBERNATE => {
             reset_hibernating_process(p);
+            run_system_tasks(p);
             let runnable = !p.mbox.is_empty() || p.pending_exit.is_some();
             park_process(pr, runnable, None);
         }
@@ -5774,6 +5780,45 @@ mod tests {
             assert_eq!(unsafe { pr.proc_mut() }.heap.gc_count, 1);
             finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
         }
+    }
+
+    /// A system task that `receive` takes, or that is left over from a suspended call that has returned, is done before the
+    /// process waits (or hibernates): no signal is left that would wake it for the task.
+    #[test]
+    fn a_process_that_waits_does_the_system_tasks_it_has_taken() {
+        let (asker, _) = make_process(Entry::Compiled(0), &SpawnOpts::default(), None);
+        let answered = || {
+            let p = unsafe { asker.proc_mut() };
+            let before = p.mbox.len();
+            fetch_signals(p);
+            p.mbox.len() - before
+        };
+        for reason in [Y_WAIT, Y_HIBERNATE] {
+            let (pr, _) = make_process(Entry::Compiled(0), &SpawnOpts::default(), None);
+            let p = unsafe { asker.proc_mut() };
+            let option = heap::make_tuple(p, &[crate::atom::atom("async"), Eterm::small(1)]);
+            let options = heap::make_list(p, &[option]);
+            assert!(crate::process_request::garbage_collect(p, &[Eterm::from_pid(pr.sh.id), options]).is_ok());
+
+            let p = unsafe { pr.proc_mut() };
+            p.started = true;
+            p.ctx.x_regs[0] = Eterm::NIL.0;
+            assert_eq!(recv_wait_body(p, -1, false), BLOCK);
+            assert!(p.system_tasks.len() == 1 && pr.sh.inbound.is_empty());
+
+            // Inside a suspended call the task stays: nothing may be collected there.
+            p.trap = Some(crate::process::Trap { bif: 0, state: Box::new(()) });
+            after_switch_out(pr.clone(), false, 0);
+            assert_eq!((p.system_tasks.len(), answered()), (1, 0));
+            p.trap = None;
+
+            p.yield_reason = reason;
+            after_switch_out(pr.clone(), false, 0);
+            assert_eq!(pr.sh.state.load(Ordering::SeqCst), ST_WAITING);
+            assert_eq!((p.system_tasks.len(), answered()), (0, 1), "yield reason {reason}");
+            finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
+        }
+        finalize(asker, OwnedTerm::immediate(Eterm::NORMAL));
     }
 
     /// `receive` takes the signals itself, a `LiteralSweep` among them, before it waits: the process gives back what it
