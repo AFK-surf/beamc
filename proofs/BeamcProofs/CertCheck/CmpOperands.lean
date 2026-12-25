@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.BifCmpEff
 import BeamcProofs.CertCheck.BranchFactsOf
 import BeamcProofs.CertCheck.SameArgs
+import BeamcProofs.CertCheck.SrcOff
 
 /-!
 # The operands of a runtime comparison are terms (TERMCMP-OPERAND-WORDS; P1)
@@ -245,12 +246,17 @@ theorem known_repr (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
 
 /-- **The machine's arguments 1 and 2 at an accepted `B_BIFCMP` step represent values** in the machine's heap view.
 `hr`, `hok`: the iteration resolved the barrier's arguments and accepted the operands; `hreg`: the producer read the two
-nodes from the registers `r`; `hrc`, `hrs`: the context and stack registers hold the walk's entry words. -/
+nodes from the registers `r`; `hrc`, `hrs`: the context and stack registers hold the walk's entry words; `hi`: the walk
+stops there with a `Gc` event, so the path has its source (`srcPart_of_stop`). -/
 theorem operands_repr (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : State World}
     {σt : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {w0 : Std.U64} {i : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
-    (hy : y.2.2.2.2 = true) {entryCsr : Nat → BitVec 64} {pin : EntryPin}
+    (hy : y.2.2.2.2 = true) (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor}
+    {k : Std.U32} (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .Gc k, false))
+    {entryCsr : Nat → BitVec 64} {pin : EntryPin}
     {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm} {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls}
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT) (hseen : seen X W ci σt y = σt)
@@ -265,6 +271,7 @@ theorem operands_repr (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
       mach_verify.segprod.reg p a (r j) sp = ok (xs.val[j], b) ∧ Grows b arF) :
     ∀ j, j < 2 → ∃ v, FullRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (σt.m.regs (r j).val) v := by
   obtain ⟨Zn, vn, npin, co, -, ⟨-, vnl, -⟩, -, -, src, -⟩ := hb
+  replace src := srcPart_of_stop R0 ht hpc hsg hi (.inr (.inl ⟨_, rfl⟩)) src
   rw [hseen] at co
   have ss := BeamcProofs.CertCheck.CovIter.sstep_resolveAll (Reads.ofState σt.m) hr
   have pre : y.1.nodes.val <+: A0.nodes.val := ss.1.1.1
