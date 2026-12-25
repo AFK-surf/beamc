@@ -71,7 +71,7 @@ theorem gcOut_final {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar2 arF : B
     (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF) :
     ar.nodes.val <+: ar1.nodes.val ∧ ar1.nodes.val <+: arF.nodes.val ∧ stF.epoch = st2.epoch ∧
       stF.unboxed = st1.unboxed := by
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, -, ch, -, -, -, g12, -, -, -, -, -, -, -, fin⟩ := out
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, ch, -, -, -, g12, -, -, -, -, -, -, -, fin⟩ := out
   refine ⟨ch.1.1.1, ?_⟩
   rcases fin with ⟨rfl, rfl⟩ | ⟨-, -, i6, st4, hg, -, rfl⟩
   · exact ⟨g12.1, rfl, rfl⟩

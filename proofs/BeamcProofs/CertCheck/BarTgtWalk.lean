@@ -99,7 +99,7 @@ theorem barrier_base {R : Reads} {lits : certcheck_word.Lits} {s : opt_verify.se
   obtain ⟨-, -, hst2, hvt, wi, ⟨v1, -, rfl⟩, -⟩ := run
   obtain ⟨ie, ve, -, -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
   obtain ⟨fg, est3, -⟩ := wi
-  obtain ⟨vv, T, G, Z, rfl, -, ch, -, -, -, g12, -, -, -, -, -, base⟩ := out
+  obtain ⟨vv, T, G, Z, Mv, Pa, rfl, -, ch, -, -, -, g12, -, -, -, -, -, base⟩ := out
   have hu := congrArg certcheck_mach.MState.unboxed est3
   have hm := congrArg certcheck_mach.MState.mem est3
   have ht := congrArg certcheck_mach.MState.terms est3
@@ -120,7 +120,7 @@ theorem bar_lits_kept {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : ce
   peel_bind h as i
   peel_bind h as ss
   peel_bind h as nres
-  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, v10a, vals⟩
+  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, v10a, vmv, vps, vsd, vals⟩
   change (Std.bind _ _) = _ at h
   peel_bind h as ⟨ar1, res⟩
   change (Std.bind _ _) = _ at h
@@ -160,7 +160,7 @@ theorem addrNoVal_barrier {R : Reads} {lits : certcheck_word.Lits} {ar arA arB :
     {c : alloc.vec.Vec (U32 × U8 × U32)} (out : BoundaryOut R lits ar st roots sv en c true arB stB arA stA)
     (homes : ∀ r a, (r, a) ∈ stB.csr_homes.val → SpTerm (wArena arB) a.val) :
     ∀ e ∈ c.val, ∀ y w, Reaches (wArena arB) e.1.val y → (wArena arB)[y]? = some w → isValueNode w = false := by
-  obtain ⟨v, T, G, Z, -, -, -, -, -, hcar, -⟩ := out
+  obtain ⟨v, T, G, Z, Mv, Pa, -, -, -, -, -, hcar, -⟩ := out
   intro e he
   rcases hcar rfl e he with ⟨⟨-, hsp⟩, -⟩ | ⟨-, -, r, hr, hne, -⟩
   · exact BeamcProofs.CertCheck.HomesSp.spTerm_noVal hsp
@@ -383,7 +383,7 @@ theorem barSite_of {X : CutCtx World} {eC eC' : Nat → BitVec 64} {pin : EntryP
     rw [hvn] at hx
     exact unb i w hw hu x hx
   have nfB : NodeFacts arB stB vn :=
-    nf.keep (.of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts stepB)) preB
+    nf.keep (.of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts stepB).1) preB
   have hz := BeamcProofs.CertCheck.HeapZoneOf.heapZone_of_boundary (Zn' := Zn') (R' := R')
     (hv' := heapView X.arch X.prog σt') (st' := st2) (g := g) out
     (fun t ht => by
@@ -400,7 +400,8 @@ theorem barSite_of {X : CutCtx World} {eC eC' : Nat → BitVec 64} {pin : EntryP
   refine ⟨g, heapView X.arch X.prog σt', BeamcProofs.Sim.HeapView.Le.refl _,
     AliveOpen.cutEnvV_barrier hE hte hcol bp run out no2 s8 slotTree hc nt valsVal resHeld hep preY
       g2 al (BeamcProofs.Sim.HeapView.Le.refl _) off memOpen sees (known E hE),
-    gi, reg, slot, fun w v h hr => BeamcProofs.CertCheck.SegprodGcSite.FullRepr.imm h hr,
+    gi, fun r hr => ⟨(reg r hr).1, (gr r hr).2⟩,
+    fun ad w hm => ⟨(slot ad w hm).1, (gs arB stB E ρ φ preB faB hc hE ad w hm).2⟩, fun w v h hr => BeamcProofs.CertCheck.SegprodGcSite.FullRepr.imm h hr,
     BeamcProofs.CertCheck.BarZone.zone_of_heapZone run out nf.tagsIn (fun t ht => newT t (dt ht))
       (fun t ht hn => resV t (dm ht) hn.1) hz, ?_⟩
   rintro e he ⟨t, ht, rfl⟩ k hk
@@ -475,7 +476,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
   obtain ⟨arS, Es, preS, -, envT, link⟩ := BranchFactsOf.vals_linked R gcG hA ht hr vo.1
   have lane : BeamcProofs.CertCheck.VnLane.VnLane vn := vo.2.2.2.1
   have nf : NodeFacts ar st vn :=
-    vo.2.2.2.2.keep (.of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1)) preY
+    vo.2.2.2.2.keep (.of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).1) preY
   obtain ⟨EsP, pv0⟩ := pendVal_of_src R gcG hA ht hr vo.1 rv0
   have pv : PendVal (pwOf X RR H ci pi ar0 w0) ar psT vn EsP := pv0.of_push preY rfl (fun _ h => h)
   have hub : certcheck_mach.path_check.unboxed_lanes X.f = ok y.2.1.unboxed := by
@@ -691,7 +692,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
     have known : ∀ E, CutEnvV X eC pin ma Zn npin y psT E →
         ViewFacts X.f Zn' (barPin ps' npin (fzOf ar ar1 st2 R') st2 R') ar2 st2 (heapView X.arch X.prog σt') :=
       fun E hE => BeamcProofs.CertCheck.BarOpen.viewFacts_barrier
-        (hE.2.known.keep preY hterms (fun _ => rfl) (.of_eq (TagsWalk.step_facts ss.1))) pre1 run out
+        (hE.2.known.keep preY hterms (fun _ => rfl) (.of_eq (TagsWalk.step_facts ss.1).1)) pre1 run out
         (BeamcProofs.CertCheck.BarTerms.barTerms_at bp
           (fun t htm => (BeamcProofs.CertCheck.BarTerms.termRes_at R gcG ht (.inl hr) t htm).mono preY) resNodes)
         (fun a x h => (M.heap a x h).2) retT

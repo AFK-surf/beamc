@@ -530,7 +530,7 @@ theorem heapZone_of_out {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.L
     (sizeV : ∀ e ∈ st1.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
       ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1) :
     SegprodGcSite.HeapZone Zn' ar1 st1 st2 E ρ g := by
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ, -, -, -⟩ := out
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ, -, -, -⟩ := out
   exact heapZone_of_held (fun b hb _ _ => termHeld_core hcar g12 hlen hreg hT s8 slotTree no2 sm2 wf2 hc cv lane b hb)
     gImm gReg gSlot zone (fun e he => tagV e (hG e he).1) (fun e he => sizeV e (hZ e he).1)
 
@@ -566,7 +566,7 @@ theorem heapZone_of_boundary {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_w
     (sizeV : ∀ e ∈ st1.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
       ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1) :
     SegprodGcSite.HeapZone Zn' ar1 st1 st' E ρ g := by
-  obtain ⟨v, T, G, Z, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ, -⟩ := out
+  obtain ⟨v, T, G, Z, Mv, Pa, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ, -⟩ := out
   exact heapZone_of_held
     (fun b hb sn hval => termHeld_core (hcar rfl) g12 hlen hreg hT s8 slotTree no2 sm2 wf2 hc cv lane b
       ((newT b hb).resolve_right (fun h => h hval sn)))

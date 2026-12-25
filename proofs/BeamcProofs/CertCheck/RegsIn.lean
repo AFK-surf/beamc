@@ -759,12 +759,15 @@ theorem ks_gcBoundary (P : Nat → Prop) (R : Reads) {ar ar2 : Arena} {st st2 : 
   obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ar1, st1, ok1, carry⟩, h0, h⟩ :=
     (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
-  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, i4, i5, i6, v7, i7, carry1⟩, h1, h⟩ :=
-    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
+  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, i4, i5, i6, v7, i7, mvd, pst, carry1⟩, h1, h⟩ :=
+    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
+  obtain ⟨cl, hcl, h⟩ := (bind_eq_ok (α := certcheck_mach.Past) _ _ _).mp h
+  obtain ⟨old, hold, h⟩ := (bind_eq_ok (α := alloc.vec.Vec (U32 × U32)) _ _ _).mp h
   obtain ⟨⟨ar3, v8⟩, h2, h⟩ := (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32)) _ _ _).mp h
-  obtain ⟨stF, hf, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
+  obtain ⟨stM, hf, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
+  obtain ⟨stF, hrm, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
   have k0 := ks_gcLoop0 P R h0
-  obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ :=
+  obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ :=
     BeamcProofs.CertCheck.ApplyGcMem.loop1_spec R h1
   obtain ⟨fg, hlen, hreg⟩ := BeamcProofs.CertCheck.ApplyGc.loop2_spec h2
   unfold certcheck_mach.gc_filter_facts at hf
@@ -772,13 +775,14 @@ theorem ks_gcBoundary (P : Nat → Prop) (R : Reads) {ar ar2 : Arena} {st st2 : 
   obtain ⟨T, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
   obtain ⟨Z, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
   okc hf
-  have e2 : ar2 = ar3 ∧ st2 = { st1 with regs := v8, terms := T, tags := G, sizes := Z } := by
+  obtain ⟨Mv, Pa, rfl⟩ := BeamcProofs.CertCheck.ApplyGcMem.record_moved_eq hrm
+  have e2 : ar2 = ar3 ∧ st2 = { st1 with regs := v8, terms := T, tags := G, sizes := Z, moved := Mv, past := Pa } := by
     split at h <;>
     · have e := Result.ok_injective h
       simp only [Prod.mk.injEq] at e
       exact ⟨e.2.1.symm, e.2.2.symm⟩
   obtain ⟨rfl, rfl⟩ := e2
-  have keys : ∀ q y, RegHolds { st1 with regs := v8, terms := T, tags := G, sizes := Z } q y →
+  have keys : ∀ q y, RegHolds { st1 with regs := v8, terms := T, tags := G, sizes := Z, moved := Mv, past := Pa } q y →
       ∃ y', RegHolds st1 q y' := by
     intro q y hq
     obtain ⟨e, he, h1, -⟩ := hq
