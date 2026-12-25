@@ -121,6 +121,32 @@ theorem const_before_value_straight {mf : BeamcCore.Mach.mach.PhysMachFunction} 
   rw [hd'] at nw run ⊢
   exact (lineRun_keeps d (run.mono (Nat.le_succ j)) nw).trans s
 
+theorem machStep_movRR {ops : List beamc_core.mach.MachOp} {m m' : MState} {d s : Std.U8}
+    (h : MachStep ops m m') (hop : ops[m.pc]? = some (.MovRR d s)) :
+    m'.regs d.val = m.regs s.val := by
+  cases h <;> simp_all [MState.set, MState.adv]
+
+/-- **What `count_before` found is the register's value at `pos`**, on every straight-line run into
+`pos` from the `MovRI` it found: the copy before `pos`, if it read one, moves that value. -/
+theorem count_before_value_straight {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std.Usize} {r : Std.U8}
+    {k : Std.U64} (h : mach_verify.segprod.count_before mf pos r = ok (some k)) :
+    ∃ j, j < pos.val ∧ Straight mf.ops.val j pos.val ∧
+      ∀ st, LineRun mf.ops.val st j pos.val → (st pos.val).regs r.val = k.bv := by
+  rcases count_before_some h with h | ⟨q, s, hq, hop, h⟩
+  · exact const_before_value_straight h
+  obtain ⟨j, hj, hs, v⟩ := const_before_value_straight h
+  refine ⟨j, by omega, fun i a b => ?_, fun st run => ?_⟩
+  · rcases Nat.lt_or_ge i q.val with c | c
+    · exact hs i a c
+    · have e : i = q.val := by omega
+      rw [e]
+      exact ⟨_, hop, trivial⟩
+  · have r1 := v st ⟨fun i a b => run.pc i a (by omega), fun i a b => run.step i a (by omega)⟩
+    have s1 := machStep_movRR (run.step q.val hj.le (by omega))
+      (by rw [run.pc q.val hj.le (by omega)]; exact hop)
+    rw [hq] at s1
+    exact s1.trans r1
+
 /-- `const_before_value_straight` without the ops in between. -/
 theorem const_before_value {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std.Usize} {r : Std.U8}
     {k : Std.U64} (h : mach_verify.segprod.const_before mf pos r = ok (some k)) :
@@ -194,7 +220,7 @@ theorem t14_makeFun_call {W : Type} {safepoint} {t : BeamcCore.Opt.Target} {arch
     hx, ws, roots, imm, himm, ho⟩ := t14_makeFun h
   obtain ⟨j1, hj1, s1, v1⟩ := xentry_before_value hf
   obtain ⟨j2, hj2, s2, v2⟩ := const_before_value_straight hk
-  obtain ⟨j3, hj3, s3, v3⟩ := const_before_value_straight hn
+  obtain ⟨j3, hj3, s3, v3⟩ := count_before_value_straight hn
   have hs : Straight mf.ops.val (min j1 (min j2 j3)) pos.val := by
     rcases min_choice j1 (min j2 j3) with e | e
     · rw [e]; exact s1
