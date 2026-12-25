@@ -2,6 +2,7 @@ import BeamcProofs.Top.CutFollowedProg
 import BeamcProofs.Top.F0.BootEntry
 import BeamcProofs.Top.F0.ComposeHop
 import BeamcProofs.Top.F0.CutSrcChecked
+import BeamcProofs.Top.KeysOf
 
 /-!
 # The static facts of a CUT build's whole program hold together on the F0 sample (R10, x86-64)
@@ -44,10 +45,10 @@ open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 open BeamcProofs.Sim.F0.AbiWitness (abiReal)
 open BeamcProofs.Sim.F0.WitnessStF0 (fnA fnB fnC)
 open BeamcProofs.Spec FullMachine
-open BeamcProofs.SsaSym (Env EnvTyped sigsOf)
+open BeamcProofs.SsaSym (sigsOf)
 open BeamcProofs.Top BeamcProofs.Top.General
 open BeamcProofs.Top.CutCtxOf BeamcProofs.Top.CutProg BeamcProofs.Top.CutInst
-open BeamcProofs.Top.CutFollowedProg (runData calleeRow calleeRow_ok bifKeys_of keys_of)
+open BeamcProofs.Top.CutFollowedProg (runData calleeRow calleeRow_ok bifKeys_of)
 open BeamcProofs.Top.F0.ComposeHop (idsF0)
 open BeamcProofs.Top.F0.ComposeWitness (iF0 instanceOf_f0 loweredLive loweredLive_eq funcs_len3)
 open BeamcProofs.Top.F0.CutSrcChecked
@@ -89,10 +90,17 @@ theorem atomNames_f0 : BeamcProofs.RouteB.E2.TermCmp.AtomNames (ExtCtx.ofProgram
   rw [instanceOf_f0.atomName, List.getD_eq_getElem?_getD, hk]
   rfl
 
-theorem atomName_f0 (n : Nat) (s : String) (hs : (alloc.vec.Vec.deref stF0.low.atom_table).val[n]? = some s) :
+theorem atomName_f0 (n : Nat) (s : String) (hs : stF0.low.atom_table.val[n]? = some s) :
     iF0.prog.atomName n = s := by
-  rw [BeamcProofs.Ssa.deref_val, atoms_low] at hs
+  rw [atoms_low] at hs
   rw [instanceOf_f0.atomName, List.getD_eq_getElem?_getD, hs, Option.getD_some]
+
+/-- The sample's table is the instance's, on x86-64. -/
+theorem tbl_f0 (runtime : Runtime World) :
+    (envF0 runtime).tbl = MachEv.abiTable MachEv.Arch.x86 reservedThunk unpackMfa iF0.exportOf := by
+  have arch : iF0.arch = MachEv.Arch.x86 := instanceOf_f0.arch
+  show MachEv.abiTable iF0.arch iF0.thunkOf iF0.unpack iF0.exportOf = _
+  rw [arch, instanceOf_f0.thunkOf, instanceOf_f0.unpack]
 
 /-! ## The source program -/
 
@@ -122,11 +130,8 @@ section
 variable {certs : Slice certfmt.Cert} {sigs : Slice (U32 × U32)} {runtime : Runtime World} {D : Nat → CutFnData}
   {W : Nat → SegCalls}
 
-/-- `FnOwes` of each function. `dec`: DECIDE-SOUND (c), of any function (F-A's `justifiesFails_ok`). -/
-theorem owes_f0
-    (dec : ∀ (S : Nat → Prop) (f : ssa.SsaFunction) (Es : Env), (∀ n, Es.fresh n = none) →
-      BeamcProofs.SsaSym.Ext.JustifiesFails Es (BeamcProofs.RouteB.Cut.Word.Ok S f Es))
-    (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (lowOf stF0) none D W) (g : Nat)
+/-- `FnOwes` of each function. -/
+theorem owes_f0 (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (lowOf stF0) none D W) (g : Nat)
     (hg : g < stF0.mach.functions.val.length) : FnOwes (envF0 runtime) (lowOf stF0) none g (D g) := by
   have row := row_of A hp_lowOf hg
   exact
@@ -138,7 +143,7 @@ theorem owes_f0
       link := linkOk_inst instanceOf_f0.modAtom (A.acc g hg)
       lits := litFacts_inst
       stat := fun Es typed lits src => CutStatics.statics_of loweredLive_eq rfl idsF0 row (ver_f0 row)
-        (CutStatics.rows_of_accepts (A.acc g hg)) (arms_f0 row) typed lits src (dec _ _ Es src.2) }
+        (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src }
 
 /-- **The static facts of a CUT build's whole program**, as `StepsOwed.steps_owed` and `StubRun.runsOwe_of` ask them. -/
 structure Stats (P : WProg World) (row : MachEv.AbiRow) (ssigs : BeamcProofs.SsaSym.Sigs)
@@ -160,8 +165,6 @@ structure Stats (P : WProg World) (row : MachEv.AbiRow) (ssigs : BeamcProofs.Ssa
 /-- **They hold together** on the accepted sample, whatever data the checker's acceptance gives. -/
 theorem stats_of_data {k : Usize}
     (h : certcheck_mach.path_check.check_program_cut stF0.low .LinuxX86_64 stF0.mach certs = ok (k, opt_verify.VALID))
-    (dec : ∀ (S : Nat → Prop) (f : ssa.SsaFunction) (Es : Env), (∀ n, Es.fresh n = none) →
-      BeamcProofs.SsaSym.Ext.JustifiesFails Es (BeamcProofs.RouteB.Cut.Word.Ok S f Es))
     (names : runtime.atomNames = stF0.mach.atom_table.val)
     (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (lowOf stF0) none D W) :
     Stats (progF0 runtime D W) calleeRow (sigsOf (lowOf stF0)) iF0.exportOf := by
@@ -169,9 +172,9 @@ theorem stats_of_data {k : Usize}
   have st := progStruct_of_cut h
   have U := CutCallers.ulensOf_ok iF0.prog
   exact
-    { prog := progStat_of h L A hp_lowOf idsF0 wf_f0 (owes_f0 dec A) (exports_f0 names) calleeRow_ok
+    { prog := progStat_of h L A hp_lowOf idsF0 wf_f0 (owes_f0 A) (exports_f0 names) calleeRow_ok
       callers := CutCallers.callersStat_of h L A U
-      keys := keys_of L A (packedSem_inst iF0 runtime loweredLive stF0) unpackMfa_fields atomName_f0
+      keys := KeysOf.keys_of A (tbl_f0 runtime) atomName_f0
       bifKeys := bifKeys_of L A (instanceOf_f0.bifOfKey.trans (congrArg directBifKeyOf atoms_low.symm))
       raise := fun g hg ci j c hC n hop => CutCallers.raiseCode_of h L A U hg hC hop
       move := fun g hg => MoveStatOf.moveStat_of L A hg
@@ -183,9 +186,7 @@ end
 
 /-- **R10 of the CUT build's static facts**: an accepted sample has a whole program with all of them. -/
 theorem stats_f0 {certs : Slice certfmt.Cert} {k : Usize}
-    (h : certcheck_mach.path_check.check_program_cut stF0.low .LinuxX86_64 stF0.mach certs = ok (k, opt_verify.VALID))
-    (dec : ∀ (S : Nat → Prop) (f : ssa.SsaFunction) (Es : Env), (∀ n, Es.fresh n = none) →
-      BeamcProofs.SsaSym.Ext.JustifiesFails Es (BeamcProofs.RouteB.Cut.Word.Ok S f Es)) :
+    (h : certcheck_mach.path_check.check_program_cut stF0.low .LinuxX86_64 stF0.mach certs = ok (k, opt_verify.VALID)) :
     ∃ (P : WProg Unit) (exportOf : Nat → Nat → Nat → Option (BitVec 64)),
       P.prog.funcs = stF0.mach.functions.val.map (·.ops.val) ∧ P.nfun = 3 ∧
         Stats P calleeRow (sigsOf (lowOf stF0)) exportOf := by
@@ -193,6 +194,6 @@ theorem stats_f0 {certs : Slice certfmt.Cert} {k : Usize}
   obtain ⟨sigs, D, W, -, A⟩ := exists_data h (linked_f0 ThunkReturnLive.runtimeLive) (lowOf stF0) none
     (by rw [funcs_len3]; decide)
   exact ⟨progF0 ThunkReturnLive.runtimeLive D W, _, instanceOf_f0.funcs, funcs_len3,
-    stats_of_data h dec names A⟩
+    stats_of_data h names A⟩
 
 end BeamcProofs.Top.F0.CutStats
