@@ -10,7 +10,8 @@ import BeamcProofs.Top.R10.SrcChecked
 
 * `f` calls the compiled `g`, and `g` is in no set of functions that raise nothing (`raises_g`): so `CallersStat.calls`
   gives that call's exception check and its propagation code (`call_checked`), not the other branch;
-* `g` raises (its missing clause), allocates a tuple and calls the collector for room;
+* `g` raises (its missing clause), and the producer's table has a call there (`raise_call`); it allocates a tuple and
+  calls the collector for room;
 * `b` calls a builtin directly.
 
 The linked program is the model's (`linkR`): its code, frames, roots and names are the selected program's; the addresses
@@ -27,6 +28,7 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa (programExt programLink programLink
 open BeamcProofs.RouteB.Checker
 open BeamcProofs.RouteB.Checker.CallChecks (NtSet)
 open BeamcProofs.RouteB.Checker.CutWhole
+open BeamcProofs.RouteB.Checker.EndKind (kind_of_entry op_raise)
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.SsaSym (sigsOf)
@@ -35,7 +37,7 @@ open BeamcProofs.Top.CutCtxOf BeamcProofs.Top.CutProg BeamcProofs.Top.CutInst
 open BeamcProofs.Top.CutFollowedProg (runData calleeRow calleeRow_ok bifKeys_of)
 open BeamcProofs.Top.F0.CutStats (Stats)
 open BeamcProofs.Top.LoadsImageWitness (noLiterals)
-open BeamcProofs.Top.R10.Accepted (accepted_r10)
+open BeamcProofs.Top.R10.Accepted (accepted_r10 raiseEnds raisesG raise_made)
 open BeamcProofs.Top.R10.Sample
 open BeamcProofs.Top.R10.SrcChecked
 
@@ -208,13 +210,75 @@ theorem stats_of_data {k : Usize}
 
 end
 
-/-- **R10 on the second sample.** -/
+/-- **The producer has a call at `g`'s raise**: a step of its table, whose op is the `CallRt Raise`. So the facts of
+`Stats.raise` are of a call there is. -/
+theorem raise_call {World : Type} {certs : Slice certfmt.Cert} {sigs : Slice (U32 × U32)} {E : CutEnv World}
+    {p : ssa.SsaProgram} {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {D : Nat → CutFnData}
+    {W : Nat → SegCalls} (A : ProgData lowR machR certs sigs E p t D W) :
+    ∃ (ci : Usize) (j : Nat) (c : BeamcProofs.CertCheck.SegprodTrace.Call (W 1).mf (W 1).sigs (W 1).atoms) (n : U32),
+      (W 1).C ci j = some c ∧ c.op = .CallRt .Raise n := by
+  have hg : 1 < machR.functions.val.length := by decide
+  have hd := A.acc 1 hg
+  have hc := A.calls 1 hg
+  obtain ⟨ar, out, h1, h2, h3, -⟩ := hd.segs
+  have lf : (D 1).lf = low1 :=
+    Option.some.inj (hd.lf.symm.trans (show lowR.functions.val[1]? = some low1 from rfl))
+  have mf : (D 1).mf = mach1 :=
+    Option.some.inj (hd.mf.symm.trans (show machR.functions.val[1]? = some mach1 from rfl))
+  rw [lf, mf] at h2
+  have r := raise_made sigs
+  unfold raisesG at r
+  rw [h1, bind_ok, h2, bind_ok] at r
+  have r' : out.segs.val.any raiseEnds = true := Result.ok_injective r
+  obtain ⟨s, hs, hr⟩ := List.any_eq_true.mp r'
+  obtain ⟨i, hi, hsi⟩ := List.mem_iff_getElem.mp hs
+  unfold raiseEnds at hr
+  obtain ⟨⟨v, e⟩, hm, hx⟩ := List.any_eq_true.mp hr
+  rw [Bool.and_eq_true] at hx
+  obtain ⟨he, hk⟩ := hx
+  obtain ⟨cl, rs, rfl⟩ : ∃ cl rs, e = opt_verify.seg.SegEnd.Raise cl rs := by
+    cases e with
+    | Raise cl rs => exact ⟨cl, rs, rfl⟩
+    | _ => simp at he
+  obtain ⟨a, ha, hE⟩ : ∃ a, s.steps.val[v.val]? = some a ∧ a.kind = opt_verify.seg.StepKind.End := by
+    unfold BeamcProofs.CertCheck.EvalSparse.lget at hk
+    cases hl : s.steps.val[v.val]? with
+    | none => simp [hl] at hk
+    | some a =>
+      refine ⟨a, rfl, ?_⟩
+      cases hkd : a.kind with
+      | End => rfl
+      | _ => simp [hl, hkd] at hk
+  obtain ⟨ci, hci⟩ : ∃ ci : Usize, ci.val = i := ⟨⟨BitVec.ofNat _ i⟩, by
+      simp only [UScalar.val]; rw [BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (by have := out.segs.property; scalar_tac)⟩
+  have hv : (cutCtxOf E p t 1 (D 1)).segs.val = out.segs.val := by
+    show (D 1).segs.val = _
+    rw [h3]
+    exact CutCallProp.deref_val _
+  have hlt : ci.val < (cutCtxOf E p t 1 (D 1)).segs.val.length := by
+    rw [hv, hci]
+    exact hi
+  have hss : (cutCtxOf E p t 1 (D 1)).segs.val[ci.val] = s := by
+    apply Option.some.inj
+    rw [← List.getElem?_eq_getElem hlt, hv, hci, List.getElem?_eq_getElem hi, hsi]
+  have I := hc.inv ci hlt
+  have en := hc.ends ci hlt
+  rw [hss] at I en
+  obtain ⟨c, hC, -, -⟩ := I.get v.val a ha
+  have kind := kind_of_entry en.sorted ha hE hm rfl
+  obtain ⟨n, hop⟩ := op_raise I en ha hE hC kind
+  exact ⟨ci, v.val, c, n, hC, hop⟩
+
+/-- **R10 on the second sample**: the facts hold together, and the producer has a call at `g`'s raise. -/
 theorem together_r10 :
     ∃ (P : WProg Unit) (exportOf : Nat → Nat → Nat → Option (BitVec 64)),
       P.prog.funcs = machR.functions.val.map (·.ops.val) ∧ P.nfun = 5 ∧
-        P.tbl.thunkOf = reservedThunk ∧ Stats P calleeRow (sigsOf progR) exportOf := by
+        P.tbl.thunkOf = reservedThunk ∧ Stats P calleeRow (sigsOf progR) exportOf ∧
+        ∃ (ci : Usize) (j : Nat) (c : BeamcProofs.CertCheck.SegprodTrace.Call (P.W 1).mf (P.W 1).sigs (P.W 1).atoms)
+          (n : U32), (P.W 1).C ci j = some c ∧ c.op = .CallRt .Raise n := by
   obtain ⟨sigs, D, W, -, A⟩ := exists_data accepted_r10 linked_r10 progR none (by rw [funcs_len]; decide)
-  exact ⟨wholeR D W, _, rfl, funcs_len, rfl, stats_of_data accepted_r10 A⟩
+  exact ⟨wholeR D W, _, rfl, funcs_len, rfl, stats_of_data accepted_r10 A, raise_call A⟩
 
 /-! ## What the sample exercises -/
 

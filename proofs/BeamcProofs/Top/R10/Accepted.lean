@@ -195,6 +195,35 @@ theorem loop_r10 : loopR 0#usize = ok (5#usize, opt_verify.VALID) := by
     loop_step (by decide) next4 (System.Platform.numBits_eq.elim fn4_32 fn4_64),
     loop_end]
 
+/-! ## A raise among the producer's segments -/
+
+/-- An entry of the segment ends one of its steps in a raise. -/
+def raiseEnds (s : opt_verify.seg.Segment) : Bool :=
+  s.ends.val.any fun x =>
+    (match x.2 with
+      | .Raise _ _ => true
+      | _ => false) &&
+    (match BeamcProofs.CertCheck.EvalSparse.lget s.steps.val x.1.val with
+      | .ok a => (match a.kind with
+        | .End => true
+        | _ => false)
+      | _ => false)
+
+/-- Whether the producer's segments of `g` have a raise. -/
+def raisesG (sigs : Slice (U32 × U32)) : Result Bool := do
+  let ar ← ssa_sym.sym.Arena.new
+  let (r, _) ← mach_verify.segprod.produce ar mach1 .LinuxX86_64 (alloc.vec.Vec.len low1.ssa.blocks) sigs
+    (alloc.vec.Vec.deref lowR.atom_table)
+  match r with
+  | .Ok out => ok (out.segs.val.any raiseEnds)
+  | .Err _ => ok false
+
+/-- **The producer's segments of `g` have a raise**, whatever the signatures: `g` calls no function. -/
+theorem raise_made (sigs : Slice (U32 × U32)) : raisesG sigs = ok true := by
+  rcases System.Platform.numBits_eq with h | h
+  all_goals (conv_lhs => cbv)
+  all_goals rfl
+
 /-! ## The whole check -/
 
 /-- **The checker accepts the compiled sample.** -/
