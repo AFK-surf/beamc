@@ -58,8 +58,13 @@ def c18_check(e, stats, add_fail):
 
 def evacuated(w, before, after):
     """The block ("young", "old") a collection evacuated that the word `w` points into, else None. `before`, `after`: the
-    heap's bounds at both ends (frames.py heap_bounds); an old block that is there after it was not collected."""
+    heap's bounds at both ends (frames.py heap_bounds); an old block that is there after it was not collected. Nor is a
+    word stale that points into a block the heap has now: a call that is switched out can be collected more than once, and
+    the second time the runtime may take the block the first one gave back (heap.rs BLOCK_POOL). One collection never
+    copies into the block it evacuates, so for a call with one this changes nothing."""
     (ylo, yhi), old = before
+    if after and any(b is not None and b[0] <= w < b[1] for b in after):
+        return None
     if ylo <= w < yhi:
         return "young"
     return "old" if old is not None and old != (after[1] if after else None) and old[0] <= w < old[1] else None
@@ -906,7 +911,7 @@ def admitted_builtins():
     p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/mach_verify/linear/table.rs")
     src = open(p).read() if os.path.exists(p) else ""
     # `Admitted { module, function, arity[, footprint, collects, suspends, ...] }`: the BIF row's
-    # `suspends` column (rt-row-family v2.1 §1); a row without one says false (admitted rows must)
+    # `suspends` column (rt-row-family v2.1 §1); a row without one says false
     rows = {}
     for m in re.finditer(r'(?<![A-Za-z])Admitted \{\s*module:\s*"([^"]+)",\s*function:\s*"([^"]+)",\s*arity:\s*(\d+)([^}]*)\}', src):
         rows["%s:%s/%s" % m.groups()[:3]] = re.search(r"suspends: true", m.group(4)) is not None
@@ -929,6 +934,25 @@ def admitted_fetch_local():
         print("check.py: read %d ADMITTED rows for fetch_local from %s, admitted_builtins has %d" % (len(rows), p, len(admitted_builtins())))
         sys.exit(2)
     return rows
+
+def f1_check(suspends, fetches, switches):
+    """F1 for one call of an admitted `fetch_local` builtin: None, or what is wrong. The builtin itself fetches nothing.
+    While one that yields part-way (its row says `suspends: true`) is switched out, the scheduler fetches once before each
+    turn it gives the process (`scheduler.rs` `prepare_slice`): at most one fetch per context switch."""
+    allowed = switches if suspends else 0
+    if fetches > allowed:
+        return "%d fetch_signals inside the call%s" % (fetches, " and %d context switches" % switches if suspends else "")
+
+def yielding_missing(admitted, yielded, killed):
+    """What the run (sfrows) did not show of the admitted builtins that yield part-way, each a probe error.
+    `yielded`: `m:f/a` -> [calls switched out, calls with a fetch meanwhile]; `killed`: exits taken inside one."""
+    rows = [m for m, suspends in sorted(admitted.items()) if suspends]
+    out = ["%s never switched out in a call" % m for m in rows if not yielded.get(m, [0, 0])[0]]
+    if rows and not any(yielded.get(m, [0, 0])[1] for m in rows):
+        out.append("no signal fetch while one was switched out")
+    if rows and not killed:
+        out.append("no process ended by an exit signal while one was switched out")
+    return out
 
 def arg_rows(src=None):
     """The argument rows (`mach_verify::linear::table::ARG_ADMITTED`, K2 #1772: a builtin admitted
@@ -2234,6 +2258,7 @@ def main():
             funtab = {"code_start": meta["code_start"], "rows": {(r[0], r[1]): tuple(r[2:6]) for r in ft["rows"]}}
     dbif = direct_bifs()
     admitted = admitted_builtins()
+    yielded = {}  # the admitted builtins seen switched out in a call (`yielding_missing`)
     fetch_local = admitted_fetch_local()
     # argument rows (K2 #1772, `ARG_ADMITTED`): a call matching one is held to the clauses of an
     # admitted builtin (R-RT-ROW-DATA (3) / (4)): C11 (no context switch: the row family's
@@ -2551,9 +2576,9 @@ def main():
                         if not bad and any(k[0] == kind for k in d["kinds"]):
                             stats[(e["callee"], "c9-" + kind)] += 1
         # C11 (rt-row family §6) on a result row's builtin branch (bifDirect; applyMfa returned
-        # through xret or raised): the oracle rows do not suspend (`suspends: false` for
-        # CallBifDirect / ApplyMfaPacked): the process's context-switch count is the same at the
-        # return as at the entry. Everything else §6 reads (collects, mailbox, pending exit,
+        # through xret or raised): the process's context-switch count is the same at the return as at
+        # the entry, unless the builtin's row says `suspends: true` (the thunk rows CallBifDirect /
+        # ApplyMfaPacked say false). Everything else §6 reads (collects, mailbox, pending exit,
         # signals pushed, the process's own fields, world counters, ctx fields written, the
         # arguments' FullRepr) is per MFA, recorded in the rt-rows report (`--rt-rows`).
         r0, r1 = e["pre"].get("rt"), e["post"].get("rt")
@@ -2562,16 +2587,24 @@ def main():
         # F1 (R-RT-FETCH-LOCAL, TCB_UNTESTED U-RT-FETCH-LOCAL): an admitted builtin whose row says
         # fetch_local = true reads no inbound signal: no fetch_signals of the calling process runs
         # inside the call (probe.py counts them per process at every entry and return), so its
-        # answer cannot depend on an early drain of the queue; red: a fetch inside such a call
+        # answer cannot depend on an early drain of the queue; red: a fetch inside such a call, but
+        # those the scheduler makes while a builtin that yields part-way is out (`f1_check`)
         if builtin and fetch_local.get(mfa_of(e, row, a)[0]):
             mfa = mfa_of(e, row, a)[0]
-            if e["pre"].get("fetches") is None or e["post"].get("fetches") is None:
+            if e["pre"].get("fetches") is None or e["post"].get("fetches") is None or (
+                    admitted[mfa] and not (r0 and r1 and "context_switches" in r0)):
                 f1["(undecided)"] += 1
             else:
                 d = e["post"]["fetches"] - e["pre"]["fetches"]
+                n = r1["context_switches"] - r0["context_switches"] if admitted[mfa] else 0
                 f1[mfa] += 1
-                if d:
-                    fail("F1 fetch_local (admitted builtin fetched signals)", "%s: %d fetch_signals inside the call" % (mfa, d))
+                if n:
+                    seen = yielded.setdefault(mfa, [0, 0])
+                    seen[0] += 1
+                    seen[1] += d > 0
+                bad = f1_check(admitted[mfa], d, n)
+                if bad:
+                    fail("F1 fetch_local (admitted builtin fetched signals)", "%s: %s" % (mfa, bad))
         if builtin and arow is not None:
             # an argument-row call: C11, F1 and the arguments' FullRepr decided, else undecided
             # (run.sh: an undecided call or a row no call reached is a probe error)
@@ -2989,7 +3022,7 @@ def main():
     # `suspends: true`, read from table.rs; not checked while there is no RT_ENTRIES).
     # A dispatch thunk's call suspends when its row or the builtin behind it does
     # (call_suspends(t, b) = t.suspends || b.suspends, P1 12-15): an admitted builtin has the
-    # ADMITTED row (suspends: false), any other builtin (or one this check cannot name) has no row
+    # ADMITTED row's `suspends`, any other builtin (or one this check cannot name) has no row
     # and counts as suspending.
     c12b = {"suspends": 0, "other": 0, "not_compiled": 0}
     def builtin_of(c):
@@ -3011,7 +3044,7 @@ def main():
         elif c["last_entry"] in dispatch and admitted.get(builtin_of(c), True):
             # the builtin's row says suspends, or it has no row (or is not named): suspends
             c12b["suspends"] += 1
-            stats[("c12", "builtin-suspends")] += 1
+            stats[("c12", "admitted-suspends" if admitted.get(builtin_of(c)) else "builtin-suspends")] += 1
         else:
             c12b["other"] += 1
             fails[("c12", "C12b killed outside a suspending entry")].append(
@@ -3038,15 +3071,20 @@ def main():
     elif not c12_sets and not c12_between:
         print("- C12: no exit observed (fetch_signals breakpoints: %d)" % c12_meta.get("fetch", 0))
     if c12_sets or c12_between:
-        print("- C12 exits set in fetch_signals %d (callers %s); set elsewhere %d (stack-exit %d); killed compiled processes: last entry suspends %d (of them through a builtin without a row %d), other %d, not compiled %d%s" %
+        print("- C12 exits set in fetch_signals %d (callers %s); set elsewhere %d (stack-exit %d); killed compiled processes: last entry suspends %d (of them through an admitted builtin that yields part-way %d, a builtin without a row %d), other %d, not compiled %d%s" %
               (len(c12_sets), dict(collections.Counter(c.get("caller") for c in c12_sets)), len(c12_between), stats[("c12", "stack-exit")],
-               c12b["suspends"], stats[("c12", "builtin-suspends")], c12b["other"], c12b["not_compiled"], "" if susp is not None else " (C12b not checked: no RT_ENTRIES in table.rs)"))
+               c12b["suspends"], stats[("c12", "admitted-suspends")], stats[("c12", "builtin-suspends")], c12b["other"], c12b["not_compiled"], "" if susp is not None else " (C12b not checked: no RT_ENTRIES in table.rs)"))
+    print("- C11 admitted builtins that yield part-way (calls switched out, of them with a signal fetch meanwhile): %s; processes ended by an exit meanwhile: %d" %
+          (", ".join("%s %d (%d)" % (m, n, d) for m, (n, d) in sorted(yielded.items())) or "none", stats[("c12", "admitted-suspends")]))
+    if "--entity-rows" in sys.argv:
+        for l in yielding_missing(admitted, yielded, stats[("c12", "admitted-suspends")]):
+            print("C11 not observed: %s (probe error)" % l)
     # The per-row exit clause (R-RT-FETCH, Front C's NO-EXIT-SIGNAL lift, 12-18 12:58), A1: a call
     # of a certified runtime entry (Yield, Raise, ApplyMfaPacked, ...) entered with no pending exit
     # that returns to compiled code returns with no pending exit. Yield: the scheduler's
     # `prepare_slice` fetches the signals and finalizes a process with an exit pending. Raise
     # fetches nothing. ApplyMfaPacked: for the admitted builtins only (none of them fetches
-    # signals, R-RT-ROW-DATA's fetch_local reading; a trapping BIF returns BLOCK to the scheduler,
+    # signals, R-RT-ROW-DATA's fetch_local reading; one that yields part-way returns BLOCK to the scheduler,
     # whose `prepare_slice` fetches and finalizes); `collect_at_call` fetches nothing, so
     # `resolve_mfa_impl`'s pending check stops only an exit pending at the entry, outside A1.
     # Known counterexample, not admitted: erlang:suspend_process/2 fetches signals (`bif.rs`

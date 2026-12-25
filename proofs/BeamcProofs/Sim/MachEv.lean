@@ -1865,8 +1865,9 @@ def certifiedFootprint : Nat := fpWorld
 /-- One runtime entry. `rowOf` reads `kind`, `collects`, `ctxWrites` and `mayExit`; in R1
 `footprint` and `suspends` are annotations no semantics reads yet (they become the admission
 fields in R2). Two of them hold only for today's admitted rows: the dispatch thunks
-`CallBifDirect` / `ApplyMfaPacked` say `suspends = false` because every admitted F0 builtin
-returns without switching the process out (per BIF in R2, not on the thunk); `Yield` says
+`CallBifDirect` / `ApplyMfaPacked` say `suspends = false` of themselves: whether a call through
+them may switch the process out is the builtin's column (`table.rs` `Admitted.suspends`, `call_suspends`), true for
+those that yield part-way, whose fetches meanwhile are the row's `signals`; `Yield` says
 `suspends = true` and is admitted by its own clause (`RowSem.yield`, scope S1). -/
 structure RtEntry where
   key : Callee
