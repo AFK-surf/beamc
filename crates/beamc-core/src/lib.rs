@@ -916,8 +916,14 @@ mod certified_build_tests {
     /// (`rebuild_heap_checks`), and the later certified stages (recheck, selection, the strict
     /// linear checker, the certified encoding check) accept the rest. Each stage runs here as
     /// `compile_program_with` runs it after decoding.
+    /// The heap need is a number of words, or the alloc list `erlc` writes before a `make_fun3`.
     #[test]
     fn certified_build_compiles_test_heap() {
+        compiles_test_heap(beam::BeamArg::Unsigned(2));
+        compiles_test_heap(beam::BeamArg::AllocList(alloc::vec![(0, 0), (1, 0), (2, 1)]));
+    }
+
+    fn compiles_test_heap(need: beam::BeamArg) {
         let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
         let mut m = beam::decode_module(raw).expect("decodes");
         let _ = beam::take_reflection_chunks(&mut m);
@@ -928,7 +934,7 @@ mod certified_build_tests {
             k,
             beam::BeamInstr {
                 opcode: beam::opcodes::OP_TEST_HEAP,
-                args: alloc::vec![beam::BeamArg::Unsigned(2), beam::BeamArg::Unsigned(1)],
+                args: alloc::vec![need, beam::BeamArg::Unsigned(1)],
             },
         );
         let prog = beam::BeamProgram { modules: alloc::vec![m] };

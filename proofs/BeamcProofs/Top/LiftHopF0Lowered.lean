@@ -137,6 +137,24 @@ theorem lowered_test_heap {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.
     cases hn : Frontend.heapNeed heap <;> simp_all
   · simp at ref
 
+/-- `allocate_heap` lowers to the GC safepoint of its heap need, a number of words or an alloc list
+(`Frontend.lowerInstruction` 13). -/
+theorem lowered_allocate_heap {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
+    {is : List FullBeam.Instr} {n m : U64} {heap : beamc_core.beam.BeamArg} (op : ins.opcode.val = 13)
+    (args : ins.args.val = [.Unsigned n, heap, .Unsigned m])
+    (ref : Frontend.lowerInstruction ctx pc ins = some is) :
+    ∃ w, Frontend.heapNeed heap = some w ∧ is = [.exec (.gcSafepoint w) [] []] := by
+  have e : Frontend.lowerInstruction ctx pc ins = Option.map (· :: [])
+      (do let w ← Frontend.heapNeed heap; return FullBeam.Instr.exec (.gcSafepoint w) [] []) := by
+    simp only [Frontend.lowerInstruction, op, args]; rfl
+  rw [e] at ref
+  cases need : Frontend.heapNeed heap with
+  | none => simp [need] at ref
+  | some w =>
+    simp only [need, Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.map_some,
+      Option.some.injEq] at ref
+    exact ⟨w, rfl, ref.symm⟩
+
 /-- `make_fun3` lowers to one `makeFun` primitive (`Frontend.lowerInstruction` 171). -/
 theorem lowered_make_fun {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
     {is : List FullBeam.Instr} (op : ins.opcode.val = 171)
@@ -442,11 +460,8 @@ theorem lowers_deallocate : LowersOk LiftAdmit.specDeallocate := by
 
 theorem lowers_allocateHeap : LowersOk LiftAdmit.specAllocateHeap := by
   lowers_start LiftAdmit.mem_allocateHeap
-  obtain ⟨n, hp, k, h⟩ := _shape
-  have e : Frontend.lowerInstruction ctx pc ins = some [.exec (.gcSafepoint hp.val) [] []] := by
-    simp only [Frontend.lowerInstruction, op, h]; rfl
-  rw [e] at ref
-  obtain rfl := (Option.some.inj ref).symm
+  obtain ⟨_, _, _, h⟩ := _shape
+  obtain ⟨_, _, rfl⟩ := lowered_allocate_heap op h ref
   exact ⟨_, rfl, .exec _ _ _ _ (.gcSafepoint _) .noFail⟩
 
 theorem lowers_initYregs : LowersOk LiftAdmit.specInitYregs := by

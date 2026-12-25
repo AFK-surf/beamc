@@ -1295,13 +1295,15 @@ fn narrow_src_x(a: &BeamArg) -> bool {
 }
 
 /// A scalar operand of a narrow instruction: `u`, an atom, `[]`, an integer, a plain x or y
-/// register, a label or a module literal. No float register and no list, so `compute_layout` counts
+/// register, a label, a module literal or the alloc list of a heap need. No float register and no
+/// list of operands, so `compute_layout` counts
 /// only x and y registers. Narrower than `LiftF0Rows.F0Leaf`, which also has an x register with a
 /// type hint: only a select's subject may be one (`x_subject`). A label or a literal stands only where the opcode's
 /// operand kind spec has one: `validate_module` checks every operand against `OpInfo::spec`
 /// (`check_spec`); among the narrow opcodes only `label`, the call target of `call` /
-/// `call_last` / `call_only` and the target of `jump` take a label, and only the source of `move` a
-/// literal.
+/// `call_last` / `call_only` and the target of `jump` take a label, only the source of `move` a
+/// literal, and only the heap need of `test_heap` and `allocate_heap` (kind `M`) an alloc list,
+/// whose entries `heap_need_ok` bounds.
 fn narrow_arg(a: &BeamArg) -> bool {
     matches!(
         a,
@@ -1313,13 +1315,14 @@ fn narrow_arg(a: &BeamArg) -> bool {
             | BeamArg::YReg(_)
             | BeamArg::Label(_)
             | BeamArg::LiteralRef(_)
+            | BeamArg::AllocList(_)
     )
 }
 
-// Reminder of a HARD GATE (lead and Fable, 12-17): admitting `test_heap`'s alloc list here (F-A)
-// lets erlc's closures reach the linear check, which still refuses MakeFun; the gate itself is
-// at R-RT-MakeFun in `mach_verify/linear/table.rs`
-// (`closure_rows::check_linked_keys_unique`): read it before admitting MakeFun.
+// Reminder of a HARD GATE (lead and Fable, 12-17): `test_heap`'s alloc list is admitted, so erlc's
+// closures reach the linear check, which still refuses MakeFun; the gate itself is at
+// R-RT-MakeFun in `mach_verify/linear/table.rs` (`closure_rows::check_linked_keys_unique`): read
+// it before admitting MakeFun.
 fn narrow_args(args: &[BeamArg]) -> bool {
     let mut all = true;
     let mut k = 0;
@@ -1415,10 +1418,11 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
             && matches!(ins.args[0], BeamArg::Unsigned(_))
             && matches!(ins.args[1], BeamArg::Unsigned(_))
     } else if ins.opcode == 13 {
-        // `allocate_heap StackNeed HeapNeed Live`: a heap need in words, no alloc list.
+        // `allocate_heap StackNeed HeapNeed Live`: a heap need in words or as an alloc list
+        // (`LiftAdmit.allocateHeapShape`).
         ins.args.len() == 3
             && matches!(ins.args[0], BeamArg::Unsigned(_))
-            && matches!(ins.args[1], BeamArg::Unsigned(_))
+            && matches!(ins.args[1], BeamArg::Unsigned(_) | BeamArg::AllocList(_))
             && matches!(ins.args[2], BeamArg::Unsigned(_))
     } else if ins.opcode == 18 {
         // `deallocate N`.
@@ -3785,15 +3789,19 @@ mod frames_tests {
     use super::*;
     use crate::beam::BeamInstr;
 
-    /// The frames switch: `allocate` / `allocate_heap` / `deallocate` with unsigned counts, `move`
+    /// The frames switch: `allocate` / `allocate_heap` / `deallocate` with unsigned counts (a heap
+    /// need, here and in `test_heap`, also as an alloc list), `move`
     /// over plain X and Y registers, `init_yregs` of Y registers; `trim` / `swap` stay outside.
     #[test]
     fn frames_in_the_narrow_fragment() {
         let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
-        use BeamArg::{List, Unsigned, XReg, YReg};
+        use BeamArg::{AllocList, List, Unsigned, XReg, YReg};
         assert!(narrow_instr(&ins(12, alloc::vec![Unsigned(2), Unsigned(1)])));
         assert!(narrow_instr(&ins(13, alloc::vec![Unsigned(2), Unsigned(3), Unsigned(1)])));
-        assert!(!narrow_instr(&ins(13, alloc::vec![Unsigned(2), BeamArg::AllocList(alloc::vec![]), Unsigned(1)])));
+        assert!(narrow_instr(&ins(13, alloc::vec![Unsigned(2), AllocList(alloc::vec![(0, 3), (2, 1)]), Unsigned(1)])));
+        assert!(!narrow_instr(&ins(13, alloc::vec![AllocList(alloc::vec![(0, 3)]), Unsigned(3), Unsigned(1)])));
+        assert!(narrow_instr(&ins(16, alloc::vec![Unsigned(3), Unsigned(1)])));
+        assert!(narrow_instr(&ins(16, alloc::vec![AllocList(alloc::vec![(0, 3), (2, 1)]), Unsigned(1)])));
         assert!(narrow_instr(&ins(18, alloc::vec![Unsigned(2)])));
         assert!(narrow_instr(&ins(2, alloc::vec![BeamArg::Atom(0), BeamArg::Atom(1), Unsigned(255)])));
         assert!(!narrow_instr(&ins(2, alloc::vec![BeamArg::Atom(0), BeamArg::Atom(1), Unsigned(256)])));
