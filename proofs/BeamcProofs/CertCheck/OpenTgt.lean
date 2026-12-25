@@ -13,8 +13,8 @@ What `OpenPrem` asks of the machine where an event opens an epoch (a paired barr
 * `event_next`: the walk restarts at the event step's `next`.
 * `tgtPc_back`: `TgtPc` at the restart when the machine is back from the call (`BackAtPc`): in the same
   function, SP and `ctx` kept, at a point from which the next step's call is reached over absorbed ops.
-  `back_row` gives `BackAtPc` for a runtime row that resumes at the next op, `back_call` for any `CallBack`,
-  `back_callee` for a compiled callee's run by its contract (`CalleeOk`, a named premise). `back_follows` gives
+  `back_row` gives `BackAtPc` for a runtime row that resumes at the next op, `back_call` for any `CallBack`
+  (a compiled callee's run too). `back_follows` gives
   the absorbed run from the producer's link (`event_follows`); `framed_of_roots` that a call's frame is
   entered, or its function saves nothing (`segprod.rs` `call_roots`: a call without a safepoint too).
 * `tgtPc_backEdge`: back from a cold stub whose `back` is a cut, the walk still at the `Jcc`'s cut edge
@@ -357,18 +357,6 @@ theorem back_call {X : CutCtx World} {abi : Abi} {row : AbiRow} {σ σ' : BeamcP
     {q : Nat} {d : Std.I64} (h : CallBack X.arch abi X.prog row { σ with m := { σ.m with pc := q } } σ')
     (fr : d.val ≠ 0 ∨ X.prog.saved X.arch σ.func = []) : BackAtPc X σ σ' d (q + 1) :=
   ⟨h.func, h.pc, h.sp, h.ctx, h.entered, fun d0 _ => .inr (fr.resolve_left fun hd => hd d0)⟩
-
-/-- **A compiled callee's run** back at the next op, by its contract. -/
-theorem back_callee {X : CutCtx World} {abi : Abi} {row : AbiRow} {σ σ1 σ' : BeamcProofs.Sim.MachEv.State World}
-    {q n : Nat} {tr : Trace} {d : Std.I64}
-    (ok : BeamcProofs.RouteB.Checker.CallContract.CalleeOk X.arch abi X.prog X.tbl X.runtime row
-      { σ with m := { σ.m with pc := q } })
-    (enter : MachEvStep X.arch abi X.prog X.tbl X.runtime { σ with m := { σ.m with pc := q } } [] σ1)
-    (run : BeamcProofs.RouteB.Checker.CallContract.Within X.arch abi X.prog X.tbl X.runtime σ.frames.length n σ1
-      tr σ')
-    (back : BeamcProofs.RouteB.Checker.CallContract.BackAt { σ with m := { σ.m with pc := q } } σ')
-    (fr : d.val ≠ 0 ∨ X.prog.saved X.arch σ.func = []) : BackAtPc X σ σ' d (q + 1) :=
-  back_call (ok n tr σ1 σ' enter run back).1 fr
 
 /-- **From the producer's link**: the event step's call `c` leaves the walk at `e`, at its own offset (`hs`: any
 op but the frame ops), the machine is back there, and the next step is another call's. -/
