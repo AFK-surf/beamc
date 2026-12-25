@@ -274,7 +274,7 @@ def EpochWords (H : Hist) (S : Nat → Prop) (f : BeamcCore.Opt.ssa.SsaFunction)
   ∃ (Ew : WEnv) (ρ : Nat → BitVec 64),
     PathVal (wArena a) Ew ρ ∧ Ew.epoch = ep.val ∧ ValSem f V a Ew ∧ EnvSide S V Ew ∧ AliveLive a q ep Ew ∧
     (∀ now, certcheck_mach.path_check.lits_at q ep = ok now → ∀ p ∈ now.v.val,
-      LitTrue ρ p.1.val p.2 ∧ LiveSub Ew a p.1 ∧ p.1.val < a.nodes.val.length ∧ LitFlag (wArena a) ρ p.1.val) ∧
+      BeamcProofs.RouteB.Cut.Word.LitTrue ρ p.1.val p.2 ∧ LiveSub Ew a p.1 ∧ p.1.val < a.nodes.val.length ∧ LitFlag (wArena a) ρ p.1.val) ∧
     (Ew.view = H.lo ep.val ∧ (H.lo ep.val).Le (H.hi ep.val)) ∧
     ∀ w b, H.word ep.val w = some b → w < a.nodes.val.length ∧ ρ w = b
 
@@ -333,7 +333,7 @@ theorem EpochWords.extend {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
   · obtain ⟨l1, ls, lt, lf⟩ := lts now hn' p hp
     refine ⟨?_, LiveSub.pre pre kids bdN lt ls, Nat.lt_of_lt_of_le lt len,
       LitFlag.grow (wArena_pre pre) bdw kids' (fun x hx => extV_old (by rwa [hn] at hx)) (by rw [hn]; exact lt) lf⟩
-    unfold LitTrue; rw [hold _ lt]; exact l1
+    unfold BeamcProofs.RouteB.Cut.Word.LitTrue; rw [hold _ lt]; exact l1
 
 /-- **When the epoch closes**, from the walk's coherent valuation `(E, ρ)` at the state it closes in (a collection's
 base): the premises are `CutWalk.epochOk_close`'s, with that valuation given; `agree`: the words remembered are its. -/
@@ -404,7 +404,7 @@ theorem expands_sound {ep n : U32} {w : Nat} {x : FullVal} (h : EpochWords H S f
     cases ho : ar1.overflow with
     | false => rfl
     | true => exact absurd (nov.symm.trans (ovf ho)) Bool.false_ne_true
-  have side := wexpandSideAt_of pv small nov es lin src hep (fun p hp => (lts now hnow p hp).2.2.2)
+  have side := wexpandSideAt_of (lits := now) pv small nov es lin src hep (fun p hp => (lts now hnow p hp).2.2.2)
     (alloc.vec.Vec.deref alv)
   have live : LiveVals Ew a n := liveVals_of_alive small run ne
     ⟨pre, ovf⟩ fun u hu => (al alv halv u hu).1
