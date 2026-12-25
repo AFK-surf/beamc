@@ -341,7 +341,7 @@ theorem ra_apart (a : Nat) (ha : 0x10000000000 ≤ a) (hb : a + 8 ≤ 2 ^ 64) :
   · rw [ea]; omega
   · rw [e]; decide
 
-theorem tOf_live {m7 : MState} (F : CallFacts m7) : Live (tOf m7) := by
+theorem tOf_live {m7 : MState} (F : CallFacts m7) : Live objF0 (tOf m7) := by
   have r15 : (tOf m7).r 15 = ctx0 := by
     show Function.update m7.regs 4 (m7.regs 4 - 8) 15 = _
     rw [Function.update_of_ne (by decide), F.ctx]
@@ -456,13 +456,13 @@ theorem nested_hop_f0 :
       rw [F.pc] at hop'
       cases hop'
   have hl := tOf_live F
-  have hcall : liveCall (tOf m7) =
+  have hcall : liveCall objF0 (tOf m7) =
       some ⟨mfaMod ((tOf m7).r 6), mfaFun ((tOf m7).r 6), [hl.2.2.choose]⟩ := by
     unfold liveCall; rw [dif_pos hl]
   obtain ⟨hm, hf⟩ := gmi_names hl.2.1
   have edge := EventEdge.bif (I := x86LTSR objF0.text objF0.relocs dataAddr) (abi := abiLive)
     (runtime := runtimeLive) (reds := x86RedsBackend objF0.text) (costs := objF0.redsSites)
-    (world := ()) hcall (bifStep_gmi hm hf _ _ _) rfl
+    (world := ()) hcall (bifStep_gmi liveRt_f0 hm hf _ _ _) rfl
   obtain ⟨o38, ho38, hr38⟩ := liveState_live.1
   have hrel : RelocAtX86 objF0.relocs o38 (x86CalleeSym (.thunk .applyMfaPacked)) := by
     rw [calleeSym_apply]; exact hr38
@@ -474,7 +474,7 @@ theorem nested_hop_f0 :
   have hhi : (s7.m.regs Arch.x86.spReg).toNat ≤ s7.stackTop.toNat := by
     show (m7.regs 4).toNat ≤ (sp0 + 8).toNat
     rw [F.sp]; decide
-  obtain ⟨tr, s8, rs, er, hw8, -, hres8⟩ := (live_thunk iF0.prog (iF0.tbl Unit) hp (.thunk .applyMfaPacked)
+  obtain ⟨tr, s8, rs, er, hw8, -, hres8⟩ := (live_thunk liveObj_f0 liveRt_f0 iF0.prog (iF0.tbl Unit) hp (.thunk .applyMfaPacked)
     o38 hrel (tOf m7) s7 hpc running hc csok sep hctx hlo hhi
     (fun h => ⟨(chain h).1, (chain h).2.1⟩) (fun h => (chain h).2.2) inm enter).1 _ _ edge
   -- `apply_mfa_packed` resumes at the next op: the return's pc and registers.
@@ -491,7 +491,7 @@ theorem nested_hop_f0 :
   rw [unpackMfa_eq, F.key] at hun'
   simp only [Option.some.injEq, Prod.mk.injEq] at hun'
   obtain ⟨rfl, rfl, rfl⟩ := hun'
-  have hgmi : IsGmi gmiKey := liveState_live.2.1
+  have hgmi : IsGmi objF0 gmiKey := liveState_live.2.1
   obtain ⟨hm', hf'⟩ := gmi_names hgmi
   rw [hgmi.2.2] at hif
   -- #1773: the packed source's arity (1, `get_module_info/1`) is below `xMax`, so the row is the
@@ -509,7 +509,7 @@ theorem nested_hop_f0 :
     cases rest
     rw [FullRepr.functional r x0r]
   subst hvals
-  rw [bifStep_callerMod _ _ 0 _, bifStep_gmi hm' hf'] at hstep
+  rw [bifStep_callerMod _ _ 0 _, bifStep_gmi liveRt_f0 hm' hf'] at hstep
   simp only [Prod.mk.injEq] at hstep
   obtain ⟨hout, -, -⟩ := hstep
   rw [← hout] at hres
