@@ -90,9 +90,14 @@ theorem programExt_export_of_id {core : BeamcCore.Opt.ssa.SsaProgram} (real : Re
       (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId m n a := rfl
   simp [sameExport, hid, entry]
 
-/-- **`ENTRY-F0`**, from E1's label uniqueness and unique function ids. -/
-theorem entryF0_of (labels : LabelsUniqueF0) (unique : UniqueIds) : EntryF0 := by
-  intro core real _ tailBif input built World call process start boot terms
+/-- **G2a**: a booted export of the canonical source of a real lifter output has an entry in the
+full-form translation, from E1's label uniqueness and unique function ids. -/
+theorem entry_of_boot (labels : LabelsUniqueF0) (unique : UniqueIds)
+    {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) {input : FullSsa.Program}
+    (built : Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) real.funTable = some input)
+    {World : Type} {call : ExportedCall} {process : Process World} {start : State World}
+    (boot : SourceBoot real.canonical call process start)
+    (terms : call.args.all (CallRep.accepts .term) = true) : ∃ s, call.entry input = some s := by
   obtain ⟨spc, exported, -⟩ := boot
   letI : LiftMixed.ProgOf core := real.progOf
   change real.raw.tables.exports call.modAtom call.funAtom call.args.length = .function spc at exported
@@ -120,5 +125,9 @@ theorem entryF0_of (labels : LabelsUniqueF0) (unique : UniqueIds) : EntryF0 := b
   refine ⟨⟨call.modAtom, pc⟩, ?_⟩
   unfold ExportedCall.entry
   rw [if_pos terms, found]
+
+/-- **`ENTRY-F0`**: `entry_of_boot` on F0. -/
+theorem entryF0_of (labels : LabelsUniqueF0) (unique : UniqueIds) : EntryF0 :=
+  fun _ real _ _ _ built _ _ _ _ boot terms => entry_of_boot labels unique real built boot terms
 
 end BeamcProofs.Top.LiftHopGeneric
