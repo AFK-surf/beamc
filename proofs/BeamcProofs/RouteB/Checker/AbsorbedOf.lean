@@ -227,14 +227,14 @@ theorem indirect_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.f
     rw [hcr] at ne
     simpa using ne
   have rs : Resolved P τ.st j :=
-    ⟨⟨by rw [f0, p0]; exact hcal, ca.pB.resolver_pos, p0, .inl (by rw [f0]; exact hres0)⟩, ne'⟩
+    ⟨⟨⟨_, by rw [f0, p0]; exact hcal, .inl rfl⟩, ca.pB.resolver_pos, p0, .inl (by rw [f0]; exact hres0)⟩, ne'⟩
   have hx := xr j rfl rs
   -- the resolver returns to the compare
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' (by rw [f0, p0]; exact hcal)
     (τ.step j (hin.le (by omega)))
   unfold MachEv.RowSat at hrow
   obtain ⟨hresu, -⟩ := hrow
-  rw [hP.next] at hresu
+  rw [hP.next _ (.inl rfl)] at hresu
   obtain ⟨p1, f1, -⟩ := hresu
   rw [p0] at p1
   rw [f0] at f1
@@ -304,7 +304,8 @@ theorem tail_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frame
     exact (tail_mfa_at_congr (p := c.pB) ⟨rfl, rfl, rfl, rfl⟩ _ _).symm
   have ht0 : mach_verify.segprod.tail_mfa_at (P.W g).p0 (P.W g).mf c.pos = ok true :=
     (tail_mfa_at_congr ok'.pb.2 _ _).symm.trans ht1
-  exact after_tail hP h0 hz hin code hf (by rw [c.atOp, hop]) (thunk func hth) ht0
+  exact after_tail hP h0 hz hin code hf (c := .thunk .applyMfaPacked)
+    (by simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, code, c.atOp, hop, thunk func hth]) (.inl rfl) ht0
     (hpos.imp (fun h => h.2.1) fun h => h.2.1)
 
 variable {σ0 : State World}

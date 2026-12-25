@@ -743,12 +743,36 @@ theorem realized_oweL (P : WProg World) (σs : State World) (h : oweL P σs ≠ 
     exact (List.dropLast_prefix tr).filter _
   · exact absurd rfl h
 
-/-- **The stack relation while the source waits at a tail BIF**: `Stack`, at the process its next step leads to. The
-target has made the builtin's call, so its world is ahead of the source's; `Stack` compares it with the world after
-the step the source owes. At the end of the run (`.done`) no state comes after and the process is only said to exist. -/
-def StackL (P : WProg World) (Stack : List (Kont World) → State World → MachEv.State World → Prop)
+/-- **The callees that resolve a dynamic call**: the packed thunk (of a builtin's name) and `ApplyMfa` itself. Each
+answers `beamc_xret`, an exported function's x-entry, or `0` (`RunInd.Answer`). -/
+def ResolverCallee (c : MachEv.Callee) : Prop := c = .thunk .applyMfaPacked ∨ c = .rt .ApplyMfa
+
+/-- **The machine is past a tail resolver's failure check**: at its `FrameExit` or at the `TailJmpInd` after it. -/
+def AtTailExit (P : WProg World) (s : MachEv.State World) : Prop :=
+  ∃ q : Aeneas.Std.Usize,
+    BeamcCore.CertCheck.mach_verify.segprod.tail_mfa_at (P.W s.func).p0 (P.W s.func).mf q = Aeneas.Std.Result.ok true ∧
+    (∃ c, P.tbl.calleeAt P.prog s.func q.val = some c ∧ ResolverCallee c) ∧
+    (s.m.pc = q.val + 3 ∨ s.m.pc = q.val + 4)
+
+/-- **The machine is about to enter the function at `(m, pc)`** by its x-entry with the arguments `vs`, in the place of
+the running one: it is at a tail resolver's exit, the resolver's answer in the return register is that function's
+x-entry, and the x registers represent the arguments (`XEnter.xentered_contract` is the contract it enters with). -/
+def EnterW (P : WProg World) (mabi : MachEv.Abi) (σt : MachEv.State World) (m pc : Nat) (vs : List FullVal) : Prop :=
+  AtTailExit P σt ∧ ∃ h, h < P.nfun ∧ P.prog.funcAt (σt.m.regs P.arch.retReg) = some h ∧ m = (P.X h).m ∧
+    pc = (P.X h).base ∧ vs.length = (P.X h).f.param_types.val.length ∧
+    ∀ j (h1 : j < (P.X h).f.param_types.val.length) (h3 : j < vs.length),
+      LaneRepr (MachEv.heapView P.arch P.prog σt) (P.X h).f.param_types.val[j] (MachEv.xWord mabi σt j) vs[j]
+
+/-- **The stack relation while the source waits at its last row**: `Stack`, at the process its next step leads to. The
+target has made the row's call, so its world is ahead of the source's; `Stack` compares it with the world after
+the step the source owes. At the end of the run (`.done`) no state comes after and the process is only said to exist.
+Where that step enters an exported function, the machine is about to enter it too (`EnterW`). -/
+def StackL (P : WProg World) (mabi : MachEv.Abi)
+    (Stack : List (Kont World) → State World → MachEv.State World → Prop)
     (ks : List (Kont World)) (σs : State World) (σt : MachEv.State World) : Prop :=
-  ∃ pr, Stack ks { σs with process := pr } σt ∧ ∀ tr σ', low P.runtime P.code σs = .next tr σ' → σ'.process = pr
+  ∃ pr, Stack ks { σs with process := pr } σt ∧ (∀ tr σ', low P.runtime P.code σs = .next tr σ' → σ'.process = pr) ∧
+    ∀ evs m pc vs, low P.runtime P.code σs = .next evs (BeamcProofs.CertCheck.TailVals.entered P.runtime σs m pc vs) →
+      EnterW P mabi σt m pc vs
 
 /-- **The word that a location of the caller at its call holds at `t`**, in the activation with entry words `eC`: a
 stack word in place, a callee-saved register's as its entry word. -/
@@ -831,7 +855,7 @@ def WContract {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
         EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch (fun _ => 0)) ch.length k ∧
         Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
           (shiftCh ch (fun _ => 0)) ch.length σs (R.T.st k.1) ∧
-        Stacked P mabi R (StackL P Stack) eC ks σs k ∧
+        Stacked P mabi R (StackL P mabi Stack) eC ks σs k ∧
         LeftAll (P.X g) c (shiftCh ch (fun _ => 0)) ch.length
   | none => False
 
@@ -854,7 +878,7 @@ def WInv {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
   | some (.left g c ch _) => ∃ k0 eC pin ks, R.Trav g c k0 (ch.length + i) k ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch π) (ch.length + i) k ∧
       Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c (shiftCh ch π)
-        (ch.length + i) σs (R.T.st k.1) ∧ Stacked P mabi R (StackL P Stack) eC ks σs k ∧
+        (ch.length + i) σs (R.T.st k.1) ∧ Stacked P mabi R (StackL P mabi Stack) eC ks σs k ∧
       LeftAll (P.X g) c (shiftCh ch π) (ch.length + i)
   | none => False
 
@@ -1754,7 +1778,7 @@ def StepL (P : WProg World) (mabi : MachEv.Abi)
   ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → R.Trav g c k0 i k → EmptyPos (P.X g) (P.W g) R.Cut c π i k →
     Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs (R.T.st k.1) →
     LeftAll (P.X g) c π i →
-    Stacked P mabi R (StackL P Stack) eC ks σs k → (∃ p ∈ P.paths g, Extends p c π i) →
+    Stacked P mabi R (StackL P mabi Stack) eC ks σs k → (∃ p ∈ P.paths g, Extends p c π i) →
     (semW P mabi R).tgtStep k ev k' →
     ∃ p ∈ P.paths g, Extends p c π i ∧ P.kind g p (nextEnd P g p i) = .ret ∧
       (P.kind g p i = .plain → (semW P mabi R).erase ev = [] ∧ wdepthT R k' ≤ wdepthT R k ∧
@@ -1763,7 +1787,7 @@ def StepL (P : WProg World) (mabi : MachEv.Abi)
         LeftAll (P.X g) c (push π i (p.choice i)) (i + 1) ∧
         ∃ eC' pin', Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
             (push π i (p.choice i)) (i + 1) σs (R.T.st k'.1) ∧
-          Stacked P mabi R (StackL P Stack) eC' ks σs k') ∧
+          Stacked P mabi R (StackL P mabi Stack) eC' ks σs k') ∧
       (P.kind g p i = .ret → ∃ σs' evs,
         ((semW P mabi R).SrcPlus σs evs σs' ∨
           (σs' = σs ∧ evs = [] ∧ wdepthT R k' < wdepthT R k)) ∧
@@ -1905,7 +1929,7 @@ theorem left_inv_iff (P : WProg World) (mabi : MachEv.Abi)
         EmptyPos (P.X g) (P.W g) R.Cut p0.shape.startCut (splice p0 s π) (s + m) k ∧
         Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) p0.shape.startCut
           (splice p0 s π) (s + m) σs (R.T.st k.1) ∧
-        Stacked P mabi R (StackL P Stack) eC ks σs k ∧
+        Stacked P mabi R (StackL P mabi Stack) eC ks σs k ∧
         LeftAll (P.X g) p0.shape.startCut (splice p0 s π) (s + m) := by
   show WInv P R Stack _ π m σs k ↔ _
   simp only [WInv, dec_wc, shiftCh_splice, chOf_length]

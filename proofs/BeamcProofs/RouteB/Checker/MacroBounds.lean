@@ -103,14 +103,14 @@ def UnwindJump (P : WProg World) (s : MachEv.State World) : Prop :=
 `resolver_call_at`; `CmpRI`, `Jcc Eq`, `CallInd`) or the start of a tail call (`tail_mfa_at`;
 `CmpRI`, `Jcc Eq`, `FrameExit`, then `TailJmpInd`). -/
 def AtResolver (P : WProg World) (s : MachEv.State World) : Prop :=
-  P.tbl.calleeAt P.prog s.func s.m.pc = some (.thunk .applyMfaPacked) ∧
+  (∃ c, P.tbl.calleeAt P.prog s.func s.m.pc = some c ∧ ResolverCallee c) ∧
   ∃ q : Usize, s.m.pc = q.val ∧
     (BeamcCore.CertCheck.mach_verify.segprod.resolver_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∨
       BeamcCore.CertCheck.mach_verify.segprod.tail_mfa_at (P.W s.func).p0 (P.W s.func).mf q = ok true)
 
-/-- **The builtin called at `i` raised**: its call, not through the packed resolver, handed back the non-value. -/
+/-- **The builtin called at `i` raised**: its call, not a resolver's, handed back the non-value. -/
 def BifRaised (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Prop :=
-  ∃ c, P.tbl.calleeAt P.prog (st i).func (st i).m.pc = some c ∧ c ≠ .thunk .applyMfaPacked ∧
+  ∃ c, P.tbl.calleeAt P.prog (st i).func (st i).m.pc = some c ∧ ¬ ResolverCallee c ∧
     (P.tbl.row c).sem = .bifDirect ∧ (st (i + 1)).m.regs P.arch.retReg = MachEv.theNonValue
 
 /-- A builtin that returned a value did not raise. -/

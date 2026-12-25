@@ -81,7 +81,7 @@ structure StepsOwe (R : WRun P mabi) (row : MachEv.AbiRow) : Prop where
     EmptyPos (P.X g) (P.W g) R.Cut c π i k →
     BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
       (R.T.st k.1) →
-    LeftAll (P.X g) c π i → Stacked P mabi R (StackL P (StackR P mabi R row)) eC ks σs k →
+    LeftAll (P.X g) c π i → Stacked P mabi R (StackL P mabi (StackR P mabi R row)) eC ks σs k →
     R.T.hop R.B R.E k ev k' → ∀ p ∈ P.paths g, Extends p c π i → OnArm (P.X g) eC pin c π i p (R.T.st k.1) →
       ExitFacts R g c k0 π i p eC pin ks σs k k'
 

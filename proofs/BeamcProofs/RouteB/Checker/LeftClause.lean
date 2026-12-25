@@ -60,7 +60,7 @@ def LeftGoal (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
 /-- The outermost function's return: `LeftArm.left_stop` as the clause's exit. -/
 theorem goal_stop (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiRow} {k k' : Nat × Nat}
     {σs : State World} {v : FullVal} {w : BitVec 64} {ev : List (semM P mabi).Ev} (hev : ev = [])
-    (hs : StackL P (StackR P mabi R row) [] σs (R.T.st k.1)) (gone : SrcGone (P.X g) σs v)
+    (hs : StackL P mabi (StackR P mabi R row) [] σs (R.T.st k.1)) (gone : SrcGone (P.X g) σs v)
     (out : (R.T.st k'.1).outcome = .returned w) (fr : (R.T.st k'.1).frames = (R.T.st k.1).frames)
     (view : MachEv.heapView P.arch P.prog (R.T.st k'.1) = MachEv.heapView P.arch P.prog (R.T.st k.1))
     (hw : FullRepr (MachEv.heapView P.arch P.prog (R.T.st k.1)) w v) :
@@ -76,7 +76,7 @@ theorem goal_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Ab
     (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc) {k : Nat × Nat} {kr : Nat}
     (ret : R.Returns K.kc kr) (np : ¬ Raising P R.T.st kr) {eC : Nat → BitVec 64} {ks : List (Kont World)}
     {σs : State World} {v : FullVal} {w : BitVec 64} {ev : List (semM P mabi).Ev} (hev : ev = [])
-    (hs : Stacked P mabi R (StackL P (StackR P mabi R row)) eC (K :: ks) σs k) (pend : Pend P R ks kr)
+    (hs : Stacked P mabi R (StackL P mabi (StackR P mabi R row)) eC (K :: ks) σs k) (pend : Pend P R ks kr)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) σs) (gone : SrcGone (P.X g) σs v)
     (hv : FullRepr (MachEv.heapView P.arch P.prog (R.T.st k.1)) w v) (hf : (R.T.st k.1).func = g)
     (rt : (P.X g).f.ret_types.val = [.Term]) (m : RetInto P mabi row K (R.T.st k.1) (R.T.st kr) w) :
@@ -113,7 +113,7 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
     (hk : P.kind g p i = .ret) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0)
     (rt : (P.X g).f.ret_types.val = [.Term]) {ks : List (Kont World)}
-    (hs : Stacked P mabi R (StackL P (StackR P mabi R row)) eC ks σs k)
+    (hs : Stacked P mabi R (StackL P mabi (StackR P mabi R row)) eC ks σs k)
     (xr : (R.T.st k.1).func = g → ∀ cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms, CallOk (P.W g).p0 cl →
       TailRes (P.W g) cl → (R.T.st k.1).m.pc = cl.pos.val + 4 → (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret)
     (vsafe : RetSafe P R) :
