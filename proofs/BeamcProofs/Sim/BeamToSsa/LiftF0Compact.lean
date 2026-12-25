@@ -1,9 +1,9 @@
 import BeamcCore.Abi.Funs
 import BeamcProofs.Opt.Extracted.LiftLayout
 
-/-! Rows of the F0 shape survive `compact_and_mark_loops`. The only raising row is the
-function head's `func_info` block (`avoid`), raising class `error`; jumps may enter it (a clause
-that does not match falls to `function_clause`), so compaction keeps it when some retained block
+/-! Rows of the F0 shape survive `compact_and_mark_loops`. A raising row has class `error`; jumps
+may enter the function head's `func_info` block (a clause that does not match falls to
+`function_clause`), so compaction keeps it when some retained block
 jumps to it (`REFERENCE-F0-RAISE`). -/
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftF0Compact
@@ -20,10 +20,12 @@ variable {direct made : ssa.FuncId → Nat → Prop}
 
 /-- The primitives an F0 row may call (`Prim d op args none`): a whitelist, one line per
 `PrimOp`. `NifStart` is the `-nifs` stub's check (`lift_nif_start`, NIFSTART-ADMIT); `Cmp` is a
-comparison (`is_eq_exact`, 43), its `Branch` the block's terminator. -/
+comparison (`is_eq_exact`, 43) and the tests are `is_integer` … `is_boolean`, `test_arity` and
+`is_tagged_tuple`; their `Branch` is the block's terminator. -/
 def F0Prim : ssa.PrimOp → Prop
   | .NifStart => True
   | .Cmp _ => True
+  | .TypeTest _ | .TestArity _ | .IsTaggedTuple _ _ => True
   | _ => False
 
 /-- The rows the lifter emits for the F0 fragment. A non-tail direct call (`call`, 4) has one
@@ -31,25 +33,27 @@ result, no exception edge, and meets `direct` (callee, argument count) like a di
 A closure creation (`make_fun3`, 171) meets `made` (callee, capture count), and a non-tail
 closure call with no exception edge (`call_fun` / `call_fun2`, 75 / 178) is a row too; a caller that
 needs nothing of closure creations takes `fun _ _ => True`. A comparison (`is_eq_exact`, 43) is a row
-with no exception edge; its `Branch` is the block's terminator. -/
+with no exception edge; its `Branch` is the block's terminator. List cells and tuples are built
+(`put_list`, `put_tuple2`) and read (`get_list`, `get_hd`, `get_tl`, `get_tuple_element`). -/
 def F0Emit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .Line _ | .RedsCheck _
-  | .HeapCheck _ | .ConsHead _ _ => True
+  | .HeapCheck _ | .ConsHead _ _ | .ConsTail _ _ | .MakeCons _ _ _ | .MakeTuple _ _ _
+  | .TupleGet _ _ _ => True
   | .Prim _ op _ none => F0Prim op
   | .CallDirect dsts c args none => dsts.val.length = 1 ∧ direct c args.val.length
   | .MakeFun _ id free => made id free.val.length
   | .CallFun _ _ _ none => True
   | _ => False
 
-/-- The terminators the lifter emits for the F0 fragment. Only the block `avoid` (the
-function head's `func_info`) raises, with class `error`, and a direct tail call meets `direct`
+/-- The terminators the lifter emits for the F0 fragment. A raise (`func_info`, and the error
+opcodes in any block) has class `error`, and a direct tail call meets `direct`
 (callee, argument count); a caller that needs nothing of direct tail calls takes
 `fun _ _ => True`. -/
-def F0TermOk (direct : ssa.FuncId → Nat → Prop) (avoid here : Nat) : ssa.SsaTerm → Prop
+def F0TermOk (direct : ssa.FuncId → Nat → Prop) (_avoid _here : Nat) : ssa.SsaTerm → Prop
   | .TailCallDirect c args => direct c args.val.length
   | .Return _ | .Jump _ _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .TailCallFun _ _ | .Unreachable => True
   | .Branch _ _ _ _ _ | .Switch _ _ _ _ _ => True
-  | .Raise cls _ => here = avoid ∧ cls = beamc_core.abi.EXC_ERROR
+  | .Raise cls _ => cls = beamc_core.abi.EXC_ERROR
 
 /-- Every row of the lifter's output before compaction has the F0 shape. -/
 def RowsOk (direct made : ssa.FuncId → Nat → Prop) (avoid : Nat) (blocks : List ssa.SsaBlock) : Prop :=
@@ -101,7 +105,7 @@ private theorem remap_instrs_f0 {map : alloc.vec.Vec U32} {instrs result : alloc
       exact same
 
 /-- The terminators left after compaction: what `F0TermOk` allows, a raise of class `error`
-wherever compaction placed the `func_info` block. -/
+wherever compaction placed its block. -/
 def F0TermOut (direct : ssa.FuncId → Nat → Prop) : ssa.SsaTerm → Prop
   | .TailCallDirect c args => direct c args.val.length
   | .Return _ | .Jump _ _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .TailCallFun _ _ | .Unreachable => True
@@ -130,7 +134,7 @@ theorem remap_term_out {avoid here : Nat} {t moved : ssa.SsaTerm} {map : Slice U
   | Raise _ _ =>
     simp only [ssa.verify.remap_term] at run
     obtain rfl := Result.ok_injective run
-    exact allowed.2
+    exact allowed
   | Unreachable =>
     simp only [ssa.verify.remap_term] at run
     obtain rfl := Result.ok_injective run
