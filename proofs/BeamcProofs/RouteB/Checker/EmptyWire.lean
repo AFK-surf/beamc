@@ -195,9 +195,8 @@ theorem atBack_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m
   have ha0 : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) cl.entry := by
     rcases pos with ⟨h, -⟩ | h | h
     · exact h
-    · obtain ⟨⟨-, _, _, _, _, -, h, -⟩, -⟩ := h
-      rw [hop] at h
-      cases h
+    · obtain ⟨⟨-, h, -⟩, -⟩ := h
+      exact (h.ne_jcc _ _ hop).elim
     · exact (nE d h).elim
   obtain ⟨j, hkj, hjk, hsj⟩ := reach_op h0 hz thunk T CL hlt hin R (fun h => notB_of_passed R hlt h hB) hf0
     (fun l h => by rw [hop] at h; cases h) ha0

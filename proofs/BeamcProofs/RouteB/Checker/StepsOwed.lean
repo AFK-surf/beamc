@@ -22,15 +22,16 @@ import BeamcProofs.RouteB.E2.T14MakeFun
 and the static facts of the program; `StubRun.runsOwe_of` takes it as `steps`. By field:
 
 * `keep`: `StepsRun.keep_run`;
-* `ExitFacts`: `runs` is `StayRunsOf.runs_of`, `stub` is `StubStaysRun.stubStays_run`, `next` is `PlainLand.next_run`;
-* `StepFacts`: `regions`, `homes` are `StepsRun`'s, `site` is `StepSites.site_of_run`, `raise` is `StepsRun.raise_run`,
+* `ExitFacts`: `runs` is `StayRunsOf.runs_of`, `stub` is `StubStaysRun.stubStays_run`, `next` is `PlainLand.next_run`,
+  `regions` is `StepsRun.regions_run`;
+* `StepFacts`: `homes` is `StepsRun`'s, `site` is `StepSites.site_of_run`, `raise` is `StepsRun.raise_run`,
   `resume` is `BarTgtRun.resume_run`, `out` at a direct builtin call is `RtOutRun.out_direct`, at a
   packed resolver's `RtOutResolver.out_resolver`.
 
 Named premises: the static facts per function (`MoveStat`, `StubStat`, `BifStat`, `SegStat`); `prop`
 (RAISE-PROP-CODE: `CutPropCode.raise_code`); `CallersStat`, what the frames below a raise ask of the program
 (`CutCallers.callersStat_of`); `BifLink`, `BifKeys` and `Keys` (BIF-KEY); and `StepOpen`, `out` at a runtime entry's
-call (MAKEFUN-CALL-RUN).
+call (MAKEFUN-CALL-RUN, TAIL-APPLY-RUN).
 
 `RtOps`: of a program whose `CallRt`s are `Yield`, `Raise` and `GrowStack` (`Top/CutRtOps.lean`, a finished encoding's),
 there is no such call (`rt_absurd`): the producer ends a segment at a `Raise`, so its step is no barrier
@@ -146,7 +147,8 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
   have pids : ∀ m, InLen τ.len m → (τ.st m).proc.pid = σ0.process.pid := fun m hin =>
     (PidRun.run_pid τ m hin).trans b.ahead.pid.symm
   have BK1 : GuardPreRun.BifKeys (selfProg τ) := ⟨BK.uniq, BK.direct, BK.native, fun g hg => BK.key g hg⟩
-  have K1 : ResolverKey.Keys (selfProg τ) unpack exportOf := ⟨K.sem, K.unpack, fun g hg => K.atoms g hg, K.uniq⟩
+  have K1 : ResolverKey.Keys (selfProg τ) unpack exportOf := ⟨K.sem, K.unpack, fun g hg => K.atoms g hg, K.uniq,
+    K.terms, K.entries⟩
   have callers : ∀ m pc cal, InLen τ.len m → P.tbl.calleeAt P.prog (τ.st m).func pc = some cal →
       ¬ CallChecks.Quiet cal → ∀ fr ∈ (τ.st m).frames, ∃ L' ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L' fr ∧
         CutUnwind.RetSite P fr.func fr.retOp := fun m pc cal hin hc nq =>
@@ -178,7 +180,8 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     have run : (τ.st k.1).outcome = .running := stack.1.1
     have stays := StubStaysRun.stubStays_run S x86 cs H frame so here hin run
     refine ⟨fun hk hl => ?_, fun _ _ => stays,
-      fun hk hl he => PlainLand.next_run S1 rs hg trav hop ep hI hp hx hk hl he⟩
+      fun hk hl he => PlainLand.next_run S1 rs hg trav hop ep hI hp hx hk hl he,
+      fun f hf' fn pc r => regions_run rfl b S0 G cs x86 frame stub so hin' hf' fn pc r⟩
     exact StayRunsOf.runs_of S1 rs x86 hg (G1 g hg) (H1 g hg) (B1 g hg) (frame g hg) cs R0 (epochOpens_self R0 τ) init0
       hop trav ep hI hp hx hk hl arm (fun m hm r => here1 m (InLen.le hin' hm) r) stays
       stack (SS1 g hg) (hopRun_of b so.mem S0.shared hg hop (func hg hI ⟨p, hp, hx⟩))
@@ -191,7 +194,6 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     have O := rest g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hop p hp hx arm
     exact
       { exits g eC pin c π i σs k ev k' ks k0 σs hg trav ep hI stack hop p hp hx arm with
-        regions := fun _ f hf' fn pc r => regions_run rfl b S0 G cs x86 frame stub so hin' hf' fn pc r
         homes := fun hk => homes_run R0 S1 G1 x86 frame hg hI hp hx hk
         site := fun _ => StepSites.site_of_run (P := selfProg τ) x86 cs.run cs.step (S1.fn g hg).table hf
           (here k.1 hin run).frames
@@ -398,10 +400,11 @@ theorem rt_absurd {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
       rw [hk] at h2
       cases h2
   · rcases EventTgt.rt_answer A.call (T.noErr ci hs) (.inl ⟨.GrowStack, n, hop, by nofun⟩) with
-      ⟨kind, ws, hr⟩ | ⟨-, _, _, -, h⟩
+      ⟨kind, ws, hr⟩ | ⟨-, ho⟩
     · rw [hr] at eq
       exact grow_refused eq
-    · cases hop.symm.trans h
+    · rw [hop] at ho
+      cases ho.callRt
 
 end Checker
 
@@ -517,11 +520,12 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
   obtain ⟨_, _, _, -, -, -, -, -, -, tp⟩ := id hb
   obtain ⟨hs, c, hcall, hcop⟩ := current_grow tp (by rw [F.prog]; exact hop)
   rcases EventTgt.rt_answer hcall (SF.table.noErr ci hs) (.inl ⟨.GrowStack, k, hcop, by nofun⟩) with
-    ⟨kind, ws, hr⟩ | ⟨-, _, _, -, h⟩
+    ⟨kind, ws, hr⟩ | ⟨-, ho⟩
   · have e := c.eq
     rw [hr, hcop] at e
     exact grow_refused e
-  · cases hcop.symm.trans h
+  · rw [hcop] at ho
+    cases ho.callRt
 
 end Guard
 

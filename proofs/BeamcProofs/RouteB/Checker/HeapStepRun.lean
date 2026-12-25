@@ -244,9 +244,7 @@ theorem seen_data {X : CutCtx World} {W : SegCalls} {ci : Std.Usize} {σ : MachE
   refine if_neg fun ⟨c', hc', t, _⟩ => ?_
   rw [hc] at hc'
   obtain rfl := Option.some.inj hc'
-  obtain ⟨-, func, k, l, n, -, hcall, -⟩ := t
-  rw [hcall] at dat
-  exact dat.1
+  rcases t.2.1 with ⟨_, _, -, hcall⟩ | ⟨_, hcall⟩ <;> rw [hcall] at dat <;> exact dat.1
 
 /-! ## The heap register's move at one local step -/
 

@@ -49,7 +49,7 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
       mach_verify.linear.table.rt_row nt = ok (some r) ∧
       r.barrier ≠ 0#u32 ∧ r.suspends = false ∧ 0 < r.args.val ∧ r.args.val < p.ri.args.val.length ∧
       ∃ ra k, p.ri.args.val[r.args.val]? = some ra ∧
-        mach_verify.segprod.const_before mf pos ra = ok (some k) ∧ k.val ≤ 65535 ∧
+        mach_verify.segprod.count_before mf pos ra = ok (some k) ∧ k.val ≤ 65535 ∧
       ((r.result = .Fresh ∧ p' = p ∧
           ∃ r1 f, p.ri.args.val[1]? = some r1 ∧
             mach_verify.segprod.xentry_before mf pos r1 = ok (some f) ∧
@@ -346,7 +346,7 @@ variable {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFuncti
 /-- The runtime symbols without a rule of their own in `one_op`: their `CallRt` is
 `rt_row_call`. -/
 def RowSym : beamc_core.mach.RtSym → Prop
-  | .ApplyMfa | .RecvPeek | .RecvWait | .RecvRemove | .BifAdd | .BifSub | .BifMul | .BifDiv
+  | .RecvPeek | .RecvWait | .RecvRemove | .BifAdd | .BifSub | .BifMul | .BifDiv
   | .BifRem | .ApplyFun | .MakeFun | .Prim | .BsStartMatch | .BsMatch => True
   | _ => False
 

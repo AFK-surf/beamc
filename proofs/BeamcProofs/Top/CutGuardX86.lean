@@ -1,6 +1,8 @@
 import BeamcProofs.Top.CodeStaticCut
+import BeamcProofs.Top.CutNparams
 import BeamcProofs.Top.MachSimRunLC
 import BeamcProofs.Top.NativeAheadInstX86
+import BeamcProofs.Top.NativeInstX86Of
 import BeamcProofs.RouteB.Checker.RunGuard
 
 /-!
@@ -14,7 +16,8 @@ selection hop: `InstanceOf`) and at `instX86`, the one the native hop is proved 
   function entry and the flags: the fields of `InstanceOf`; at `instX86` the validated layout (`xret_facts`) and `x86ConstsOf`;
 * `RowsOf` from the object's stack map (`ProgOfImage`): no op calls `BifCmp`, whose call may have no
   row (`no_bifCmp_op_of_layout`), and the boot landing has none (`entryNoRow_of_layout`);
-* the runtime table's facts hold of the concrete table.
+* the runtime table's facts hold of the concrete table; an export's address is the x-entry of a function with at most
+  256 parameters (`xentries_inst`: the finished image's exports, and CUT-NPARAMS).
 
 What the walk owes (`WalkFacts`: GUARD-WALK, GUARD-PRE, GUARD-LINK) and the landing value
 (GUARD-LANDING) stay premises. `WalkFacts` is asked for every depth table with `CodeStatic`: the one
@@ -34,6 +37,7 @@ open BeamcProofs.RouteB.Checker.CutGuard (GuardRuns)
 open BeamcProofs.RouteB.Checker.CutGuardOf
 open BeamcProofs.RouteB.Checker.FrameChain (RowsOf)
 open BeamcProofs.RouteB.Checker.RunGuard
+open BeamcProofs.RouteB.Checker.RunFrames (XEntry)
 open BeamcProofs.RouteB.Checker.RunProbe (limFacts_abiTable)
 open BeamcProofs.Top.General
 
@@ -88,13 +92,14 @@ theorem guardRuns_of_static {mach : mach.PhysMachProgram} {final out : encode.Co
     (agrees : DriverAgrees obj (Image.ofProgram final)) (lt : obj.text.length < bootRet.toNat)
     (pio : ProgOfImage Arch.x86 obj literals bootRet P
       (abiTable (W := World) Arch.x86 reservedThunk unpackMfa exportOf))
+    (entries : ∀ m f a w, exportOf m f a = some w → XEntry P w)
     (entry : f < mach.functions.val.length) (init : MachEv.Init Arch.x86 abiReal P f s0)
     (walk : ∀ dep fl,
       CodeStatic P (abiTable (W := World) Arch.x86 reservedThunk unpackMfa exportOf) dep fl →
       ∀ t, ReachFromM Arch.x86 abiReal P
           (abiTable (W := World) Arch.x86 reservedThunk unpackMfa exportOf) runtime s0 t →
         t.outcome = .running →
-        WalkFacts P (abiTable (W := World) Arch.x86 reservedThunk unpackMfa exportOf) dep unpackMfa t)
+        WalkFacts P (abiTable (W := World) Arch.x86 reservedThunk unpackMfa exportOf) dep t)
     (landing : ∀ t, ReachFromM Arch.x86 abiReal P
         (abiTable (W := World) Arch.x86 reservedThunk unpackMfa exportOf) runtime s0 t →
       LandingVal Arch.x86 abiReal P t) :
@@ -104,7 +109,7 @@ theorem guardRuns_of_static {mach : mach.PhysMachProgram} {final out : encode.Co
   exact guardRuns_of_walk
     (rowsOf_of_progOfImage pio (noCmp_of_ops hfuncs (no_bifCmp_op_of_layout ht hv))
       (entryNoRow_of_layout (certified_layout_same _ _ _ _ hv) htext hsm agrees lt))
-    cs tblFacts_abiTable limFacts_abiTable packedRow_abiTable
+    cs tblFacts_abiTable limFacts_abiTable (resolverRows_abiTable entries)
     (by rw [hfuncs, List.length_map]; exact entry) init (walk dep fl cs) landing
 
 /-- **`CodeStatic` of every instance of a CUT build** on x86-64. -/
@@ -140,10 +145,11 @@ theorem guardRuns_of_instance {mode : Std.U64} {raw : List (Slice Std.U8)}
     (agrees : DriverAgrees obj (Image.ofProgram final)) (lt : obj.text.length < bootRet.toNat)
     (inst : InstanceOf .LinuxX86_64 st img i)
     (pio : ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World))
+    (entries : ∀ m f a w, i.exportOf m f a = some w → XEntry i.prog w)
     (boot : MachBoot i st call process s0)
     (walk : ∀ dep fl, CodeStatic i.prog (i.tbl World) dep fl →
       ∀ t, ReachFromM i.arch i.abi i.prog (i.tbl World) runtime s0 t → t.outcome = .running →
-        WalkFacts i.prog (i.tbl World) dep unpackMfa t)
+        WalkFacts i.prog (i.tbl World) dep t)
     (landing : ∀ t, ReachFromM i.arch i.abi i.prog (i.tbl World) runtime s0 t →
       LandingVal i.arch i.abi i.prog t) :
     GuardRuns i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj) runtime s0 := by
@@ -159,8 +165,34 @@ theorem guardRuns_of_instance {mode : Std.U64} {raw : List (Slice Std.U8)}
   obtain ⟨arch, abi, prog, thunkOf, unpack, exportOf⟩ := i
   dsimp only [archOf] at ea eb et eu
   subst ea eb et eu
-  exact guardRuns_of_static static hfuncs ht hv htext hsm agrees lt pio (machFuncOfExport_lt hf) init
+  exact guardRuns_of_static static hfuncs ht hv htext hsm agrees lt pio entries (machFuncOfExport_lt hf) init
     walk landing
+
+/-- **Every export's address at `instX86` is the x-entry of a function** of the program, with at most 256 parameters. -/
+theorem xentries_inst {mode : Std.U64} {raw : List (Slice Std.U8)}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} {obj : Image} {bootRet : BitVec 64} {literals : ConstArea}
+    {addrOf : String → Option (BitVec 64)} {final out : encode.CompiledProgram} {w : encode.EncodeWitness}
+    {sites : alloc.vec.Vec (Std.U32 × Std.U32)} {steps : alloc.vec.Vec (alloc.vec.Vec Std.U32)}
+    {rets : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool))}
+    (cs : CompileSpec mode raw .LinuxX86_64 witness extra st) (cert : certified mode = true)
+    (cut : cutSwitch mode = true)
+    (enc : EncodedRunX86 World obj st bootRet literals addrOf final out w sites steps rets) (m f a : Nat)
+    (v : BitVec 64)
+    (h : (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).exportOf m f a =
+      some v) :
+    XEntry (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).prog v := by
+  simp only [instX86, Option.map_eq_some_iff] at h
+  obtain ⟨e, he, rfl⟩ := h
+  obtain ⟨g, hg⟩ := enc.exports m f a e he
+  have lt := (x86FuncAt_some hg).1
+  refine ⟨g, hg, ?_, ?_⟩
+  · show g < (st.mach.functions.val.map (·.ops.val)).length
+    rw [List.length_map]
+    exact lt
+  · show ((st.mach.functions.val[g]?).map (·.nparams.val)).getD 0 ≤ 256
+    rw [List.getElem?_eq_getElem lt]
+    exact CutNparams.nparams_le_max_of_compileSpec cs cert cut g _ (List.getElem?_eq_getElem lt)
 
 /-- **`GuardRuns` at `instX86`** of a CUT build: the first hop's guard along the runs the native hop is
 proved on. -/
@@ -183,6 +215,9 @@ theorem guardRuns_instX86 {mode : Std.U64} {raw : List (Slice Std.U8)}
     (pio : ProgOfImage Arch.x86 obj literals bootRet
       (instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey dataAddr).prog
       ((instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey dataAddr).tbl World))
+    (entries : ∀ m f a v,
+      (instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey dataAddr).exportOf m f a = some v →
+        XEntry (instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey dataAddr).prog v)
     (boot : MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey dataAddr)
       st call process s0)
     (walk : ∀ dep fl,
@@ -195,7 +230,7 @@ theorem guardRuns_instX86 {mode : Std.U64} {raw : List (Slice Std.U8)}
           runtime s0 t → t.outcome = .running →
         WalkFacts (instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey dataAddr).prog
           ((instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey dataAddr).tbl World)
-          dep unpackMfa t)
+          dep t)
     (landing : ∀ t, ReachFromM Arch.x86 abiReal
         (instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey dataAddr).prog
         ((instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey dataAddr).tbl World)
@@ -208,7 +243,7 @@ theorem guardRuns_instX86 {mode : Std.U64} {raw : List (Slice Std.U8)}
       (objRows Arch.x86 obj) runtime s0 := by
   obtain ⟨fi, h⟩ := check_of_compileSpec cs cert cut
   obtain ⟨f, hf, init⟩ := boot.init
-  refine guardRuns_of_static ?_ rfl ht hv htext hsm agrees lt pio (machFuncOfExport_lt hf) init
+  refine guardRuns_of_static ?_ rfl ht hv htext hsm agrees lt pio entries (machFuncOfExport_lt hf) init
     walk landing
   exact CodeStaticCut.codeStatic_of_cut h rfl (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl)
     (XRetFactsX86.xret_facts (certified_layout_same _ _ _ _ hv) st.mach.functions.val.length).1

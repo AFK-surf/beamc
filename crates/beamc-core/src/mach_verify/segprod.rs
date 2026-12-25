@@ -14,6 +14,7 @@
 //! | T6 cold stub | `Jcc L` to a save / runtime call / restore / `Jmp back` stub | one `Gc`: roots are the saved-and-restored registers and the safepoint's callee-saved `PhysReg` roots |
 //! | T7 direct call | `CallFunc f` | `Barrier(B_CALL_DIRECT, [f], args)`, caller-saved clobbers |
 //! | T8 BIF call | `call_bif_direct` thunk, `ApplyMfaPacked` + `CallInd`, `TailMfa` | `Barrier(B_CALL_BIF, [m, f], args)` (`TailMfa`: then `Return`); `[m, f, 1]` when the code checks a `call_bif_direct` for its exception itself (`own_check`) |
+//! | T8 dynamic tail apply | `CallRt ApplyMfa` in the `TailMfa` shape | `Barrier(B_TAIL_APPLY, [], [m, f, args])`, then `Return` |
 //! | T9 runtime effect | `CallRt Send`, `CallRt Raise` | `Barrier(B_SEND, [], [pid, msg])`, `End Raise` |
 //! | T10 exits | `Ret` `TailJmpFunc` `Trap` | `Return` / `TailCall` / `Unreachable` |
 //! | T11 E2-PPROP | after T7 / T8 / T9-`Send`: `CmpRI cret, k; Jcc Eq L`, `L` exactly `MovRI cret, THE_NON_VALUE; FrameExit; Ret` | folded into the call's barrier (`exit = NONE`) |
@@ -49,6 +50,8 @@ use crate::Target;
 pub const B_CALL_DIRECT: u32 = 1;
 pub const B_CALL_BIF: u32 = 2;
 pub const B_SEND: u32 = 4;
+/// A dynamic tail apply, `m:f(args)` with `m`, `f` words (`TailCallApply`); no immediate.
+pub const B_TAIL_APPLY: u32 = 8;
 /// `CallRt BifCmp` (`beamrt_bif_cmp`): a runtime call on the scheduler's OS stack that may write
 /// the process context (`MachEv.osBodyRow`) but does not collect: a target-only epoch boundary
 /// carrying the comparison's result (BIFCMP-FLOAT-NOT-BARRIER, P1 12-16 11:39). Paired with no
@@ -1097,6 +1100,33 @@ fn const_before(mf: &PhysMachFunction, pos: usize, r: u8) -> Option<u64> {
     out
 }
 
+/// The source of the register copy into `r` that `op` is, if it is one.
+fn copy_src(op: &MachOp, r: u8) -> Option<u8> {
+    match op {
+        MachOp::MovRR { dst, src } => {
+            if *dst == r {
+                Some(*src)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The constant count in `r` at the call `ops[pos]`: `const_before`, read through a register copy right
+/// before the call. The peephole writes an immediate that another register already holds as a copy
+/// (`MovRI rdx, 1; MovRR rcx, rdx; CallRt MakeFun`); `closure_rows::make_fun_site` reads the same copy.
+fn count_before(mf: &PhysMachFunction, pos: usize, r: u8) -> Option<u64> {
+    if pos == 0 {
+        return None;
+    }
+    match copy_src(&mf.ops[pos - 1], r) {
+        Some(src) => const_before(mf, pos - 1, src),
+        None => const_before(mf, pos, r),
+    }
+}
+
 /// The code at label `l` is exactly the propagation block (T11): `MovRI cret, THE_NON_VALUE`,
 /// `FrameExit { frame }` with the function's own frame (none in a frameless function), `Ret`;
 /// non-cut labels between them are not instructions.
@@ -2138,6 +2168,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         }
         // T14: a runtime entry whose row in the runtime-entry table (`RT_ENTRIES`) is a producer
         // pattern (`CallRt sym ⇒ Barrier{row}`).
+        MachOp::CallRt { sym: RtSym::ApplyMfa, .. } => apply_mfa_tail(p, mf, ar, pos, s, first, prev),
         MachOp::CallRt { sym, .. } => rt_row_call(p, mf, sigs, ar, pos, s, *sym),
         _ => Err(ERR_OP),
     }
@@ -2149,6 +2180,51 @@ fn own_frame_exit(mf: &PhysMachFunction, at: usize, sp: i64) -> bool {
         MachOp::FrameExit { frame } => frame == mf.frame_size && sp == -(mf.frame_size as i64),
         _ => false,
     }
+}
+
+/// `CallRt ApplyMfa` at `pos` with the resolver's tail shape (`tail_mfa_at`): `ctx, m, f, n` in the
+/// argument registers, the call's arguments in the X registers. One `B_TAIL_APPLY` barrier at the
+/// resolver, then the exit's reloads and the return of its result, as `TailMfa`. The resolver answers
+/// `beamc_xret` after running a builtin, whose value the jump returns; or an export's x-entry, which
+/// the jump enters in this function's place: there the source's row is the tail call itself, made at
+/// the `End`. A count of 2 or 3 is refused: only `erlang:apply/2,3` has a dynamic target of its own,
+/// a step the machine model does not have.
+fn apply_mfa_tail(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, first: &mut u32, prev: &mut u32) -> Result<Op, u16> {
+    let n = match count_before(mf, pos, p.ri.args[3]) {
+        Some(k) => k,
+        None => return Err(ERR_CALLRT),
+    };
+    if n == 2 || n == 3 || n > CTX_X_REG_COUNT as u64 {
+        return Err(ERR_CALLRT);
+    }
+    if !tail_mfa_at(p, mf, pos) {
+        return Err(ERR_CALLRT);
+    }
+    if !own_frame_exit(mf, pos + 3, s) {
+        return Err(ERR_FRAME);
+    }
+    let mut args: Vec<u32> = Vec::new();
+    args.push(reg(p, ar, p.ri.args[1], s));
+    args.push(reg(p, ar, p.ri.args[2], s));
+    let xs = xreg_words(ar, n as u32)?;
+    let mut i = 0;
+    while i < xs.len() {
+        args.push(xs[i]);
+        i += 1;
+    }
+    let r0 = p.ri.rets[0] as u32;
+    let ws = call_clobbers(p, ar, &[r0]);
+    let roots = call_roots(p, mf, ar, pos, s);
+    let b = push_step(p, StepKind::Barrier { op: B_TAIL_APPLY, imm: Vec::new(), args, roots }, ws)?;
+    link(p, first, *prev, b);
+    let ws = frame_exit_writes(mf, ar, s, mf.frame_size as i64);
+    let x = push_step(p, StepKind::Float, ws)?;
+    link(p, first, b, x);
+    *prev = x;
+    let v = ar.intern(in_reg(r0));
+    let e = push_end(p, SegEnd::Return { vals: one(v) })?;
+    link(p, first, x, e);
+    Ok(Op::Done)
 }
 
 /// `m:f/n` (atom indices) is a builtin of the admitted table (`f0_builtin`).
@@ -2231,11 +2307,9 @@ fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], ar: &mu
         return Err(ERR_CALLRT);
     }
     match row.result {
-        // A `Resolver` row (`ApplyMfa`, `ApplyFun`): refused for now. Its resolver runs the call
-        // itself on a builtin / NIF (`resolve_mfa_impl`), like the packed one, but the target is
-        // not a constant (dynamic `ApplyMfa`), and `ApplyFun` waits on R-RT-ApplyFun's admission
-        // (#1907) and writes captures into the x registers: each its own
-        // design (E2-APPLYMFA-RESTATE, Fable 12-18 01:31).
+        // A `Resolver` row (`ApplyFun`; `ApplyMfa` is `apply_mfa_tail`'s): refused for now. It waits on
+        // R-RT-ApplyFun's admission (#1907) and writes captures into the x registers: its own design
+        // (E2-APPLYMFA-RESTATE, Fable 12-18 01:31).
         RtResult::Resolver => Err(ERR_CALLRT),
         RtResult::Fresh => {
             // Arguments `ctx, x-entry, k, n`: the callee, an immediate, the x-register count.
@@ -2243,7 +2317,7 @@ fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], ar: &mu
                 Some(f) => f,
                 None => return Err(ERR_CALLRT),
             };
-            let n = match const_before(mf, pos, p.ri.args[na]) {
+            let n = match count_before(mf, pos, p.ri.args[na]) {
                 Some(k) if k <= 0xFFFF => k as u32,
                 _ => return Err(ERR_CALLRT),
             };
@@ -2278,7 +2352,7 @@ fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], ar: &mu
                 Some(r) => r,
                 None => return Err(ERR_CALLRT),
             };
-            let n = match const_before(mf, pos, p.ri.args[na]) {
+            let n = match count_before(mf, pos, p.ri.args[na]) {
                 Some(k) if k <= 0xFFFF => k as u32,
                 _ => return Err(ERR_CALLRT),
             };
@@ -4287,6 +4361,25 @@ mod tests {
         let mut two_free = body(2);
         two_free[2] = MachOp::MovRI { dst: ri.args[3], imm: 2 };
         assert!(matches!(run3(&dyn_fn(two_free)), Err(ERR_CALLRT)));
+        // The count equals the arity and is a copy of its register, as the peephole writes it.
+        let copy = MachOp::MovRR { dst: ri.args[3], src: ri.args[2] };
+        let run2 = |m: &PhysMachFunction| {
+            let mut ar = Arena::new();
+            produce(&mut ar, m, Target::LinuxX86_64, 1, &[(2, 1)], &mfa_atoms())
+        };
+        let mut copied = body(1);
+        copied[2] = copy.clone();
+        assert_eq!(barrier_ops(&run2(&dyn_fn(copied.clone())).unwrap().segs[0]), alloc::vec![BAR_MAKE_FUN]);
+        // The copied count is checked like an immediate one: 3 parameters less 1 free is not arity 1.
+        assert!(matches!(run3(&dyn_fn(copied.clone())), Err(ERR_CALLRT)));
+        // The copied register must hold a constant at the copy.
+        let mut changed = copied.clone();
+        changed.insert(2, MachOp::Shift { op: crate::mach::ShiftOp::Shl, dst: ri.args[2], amt: 1 });
+        assert!(matches!(run2(&dyn_fn(changed)), Err(ERR_CALLRT)));
+        // Only a copy right before the call is read.
+        let mut early = copied.clone();
+        early.insert(3, MachOp::CmpRI { a: ri.args[2], imm: 0 });
+        assert!(matches!(run2(&dyn_fn(early)), Err(ERR_CALLRT)));
         // A non-constant arity (no `MovRI` into `args[2]`).
         let no_k = alloc::vec![
             MachOp::LeaSym { dst: ri.args[1], sym: SymRef::XEntry(0) },
@@ -4340,7 +4433,60 @@ mod tests {
         assert!(matches!(run_atoms(&dyn_fn(packed)), Err(ERR_PACKED_MFA)));
     }
 
-    /// A `Resolver` row (`ApplyFun`, `ApplyMfa`) is refused for now (E2-APPLYMFA-RESTATE).
+    /// `ApplyMfa` in the tail shape: one `B_TAIL_APPLY` barrier on `m`, `f` and the X registers, the
+    /// exit's reload, the return. Two or three arguments, an unknown count, another shape or another
+    /// frame: refused.
+    #[test]
+    fn a_dynamic_tail_apply_is_one_barrier_and_the_return() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let tail = |count: MachOp, exit: u32, last: MachOp| {
+            let ops = alloc::vec![
+                MachOp::FrameEnter { frame: 32 },
+                count,
+                MachOp::CallRt { sym: RtSym::ApplyMfa, safepoint: 0 },
+                MachOp::CmpRI { a: ri.cret, imm: 0 },
+                MachOp::Jcc { cond: Cond::Eq, label: 1 },
+                MachOp::FrameExit { frame: exit },
+                last,
+                MachOp::Label(1),
+                MachOp::MovRI { dst: ri.cret, imm: TERM_THE_NON_VALUE },
+                MachOp::FrameExit { frame: 32 },
+                MachOp::Ret,
+            ];
+            let mut m = mf(ops, 32, 1, alloc::vec![MachSafepoint { line: 0, roots: Vec::new() }]);
+            m.saved_csr_mask = 0b011;
+            m
+        };
+        let jump = MachOp::TailJmpInd { reg: ri.cret };
+        let n = |imm| MachOp::MovRI { dst: ri.args[3], imm };
+        for k in [0u64, 1, 4, CTX_X_REG_COUNT as u64] {
+            let mut ar = Arena::new();
+            let out = produce(&mut ar, &tail(n(k), 32, jump.clone()), Target::LinuxX86_64, 1, &[], &[]).unwrap();
+            let seg = &out.segs[0];
+            let ks = kinds(seg);
+            assert_eq!(&ks[ks.len() - 3..], &[2, 0, 6]);
+            assert!(matches!(seg.ends[0].1, SegEnd::Return { .. }));
+            match &seg.steps[ks.len() - 3].kind {
+                StepKind::Barrier { op, imm, args, .. } => {
+                    assert_eq!((*op, imm.len(), args.len()), (B_TAIL_APPLY, 0, 2 + k as usize));
+                    assert_eq!(args[0], ar.intern(in_reg(ri.args[1] as u32)));
+                    assert_eq!(args[1], ar.intern(in_reg(ri.args[2] as u32)));
+                }
+                _ => panic!("no barrier"),
+            }
+        }
+        for k in [2u64, 3, CTX_X_REG_COUNT as u64 + 1] {
+            assert!(matches!(run(&tail(n(k), 32, jump.clone())), Err(ERR_CALLRT)), "{}", k);
+        }
+        let unknown = MachOp::Load { dst: ri.args[3], base: ri.sp, off: 0 };
+        assert!(matches!(run(&tail(unknown, 32, jump.clone())), Err(ERR_CALLRT)));
+        assert!(matches!(run(&tail(n(1), 32, MachOp::TailJmpInd { reg: 1 })), Err(ERR_CALLRT)));
+        assert!(matches!(run(&tail(n(1), 32, MachOp::Ret)), Err(ERR_CALLRT)));
+        assert!(matches!(run(&tail(n(1), 16, jump)), Err(ERR_FRAME)));
+    }
+
+    /// A `Resolver` row out of the tail shape (`ApplyFun`, a non-tail `ApplyMfa`) is refused for now
+    /// (E2-APPLYMFA-RESTATE).
     #[test]
     fn resolver_rows_are_refused() {
         let ri = reg_info(Target::LinuxX86_64);

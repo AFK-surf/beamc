@@ -227,11 +227,19 @@ theorem b_call_direct_ne : mach_verify.segprod.B_CALL_DIRECT ≠ mach_verify.seg
 theorem b_send_ne : mach_verify.segprod.B_SEND ≠ mach_verify.segprod.B_BIFCMP := by
   unfold mach_verify.segprod.B_SEND mach_verify.segprod.B_BIFCMP; decide
 
+theorem b_call_apply_ne : mach_verify.segprod.B_TAIL_APPLY ≠ mach_verify.segprod.B_BIFCMP := by
+  unfold mach_verify.segprod.B_TAIL_APPLY mach_verify.segprod.B_BIFCMP; decide
+
 set_option hygiene false in
 macro "nb_tac" : tactic => `(tactic| (
   intro _ _ _ _ hk
   cases hk
-  all_goals first | exact b_call_bif_ne | exact b_call_direct_ne | exact b_send_ne))
+  all_goals
+    first
+      | exact b_call_bif_ne
+      | exact b_call_direct_ne
+      | exact b_send_ne
+      | exact b_call_apply_ne))
 
 set_option hygiene false in
 macro "extb_step" : tactic => `(tactic| (
@@ -245,6 +253,7 @@ macro "extb_step" : tactic => `(tactic| (
     | refine (ExtB.of_len (Ext.resolved _ _) rfl).trans ((push_step_extB hx (by nb_tac)).trans ?_)
     | refine (ExtB.of_len (Ext.resolvedPos _ _ _) rfl).trans ((push_step_extB hx (by nb_tac)).trans ?_)
     | refine (rt_row_call_extB hx).trans ?_
+    | refine (apply_mfa_tail_extB hx).trans ?_
     | refine (call_ind_extB hx).trans ?_
     | skip))
 
@@ -289,6 +298,15 @@ theorem one_op_extB_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.M
       ok (r, p', ar', sp', onPath', first', prev', sub')) : ExtB p p' := by
   unfold mach_verify.segprod.one_op at h
   simp only at h
+  extb_auto
+
+set_option maxHeartbeats 3000000 in
+/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) pushes no `B_BIFCMP` barrier. -/
+theorem apply_mfa_tail_extB {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok (r, p', ar', first', prev')) : ExtB p p' := by
+  unfold mach_verify.segprod.apply_mfa_tail at h
   extb_auto
 
 set_option maxHeartbeats 3000000 in
@@ -485,6 +503,7 @@ theorem step_bifcmp_op {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
     case Raise =>
       obtain ⟨ho, -⟩ := BeamcProofs.RouteB.E2.one_op_raise h
       cases ho
+    case ApplyMfa => exact absurd rfl (apply_mfa_tail_nst (one_op_applyMfa h).1 _ _)
     case BifCmp => exact ⟨k, rfl⟩
     case Send =>
       obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, ho⟩ :=
