@@ -742,7 +742,8 @@ only: the source has no such end, and the theorem says nothing after it. A kill 
 `prefixes`: every observable event the native code emitted up to the kill appears, in order, in
 a prefix of a source run's trace. So for a run that starts with a fetched exit
 (`Runtime.fetchedExit`) nothing is said of the result it returns with; a certified x86-64 run that
-starts without one lands unmarked, with a result: `landing_alive_x86`, not a CUT build); and an
+starts without one lands unmarked, with a result: `landing_alive_x86`, and `landing_alive_x86_cut`
+for a CUT build); and an
 infinite native execution
 is matched by an infinite source run with the same language-level events, or by a source run that
 blocks after emitting exactly those events (`DivergeMatch`). So a native run cannot go silent
