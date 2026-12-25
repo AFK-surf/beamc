@@ -158,7 +158,7 @@ structure Stats (P : WProg World) (row : MachEv.AbiRow) (ssigs : BeamcProofs.Ssa
         P.prog.funcs[g]? = some ops ∧ PropCode P.arch P.prog g ops pcs ∧ pcs[0]? = some (c.pos.val + 1) ∧
         ops[c.pos.val + 1]? = some (.Jmp l)
   move : ∀ g, g < P.nfun → MoveStat P g
-  bif : ∀ g, g < P.nfun → BifStat P g
+  bifs : ∀ g, g < P.nfun → BifStat P g
   stub : ∀ g, g < P.nfun → StubStat P g
   seg : ∀ g, g < P.nfun → SegStat P g
 
@@ -173,14 +173,16 @@ theorem stats_of_data {k : Usize}
   have st := progStruct_of_cut h
   have U := CutCallers.ulensOf_ok iF0.prog
   exact
-    { prog := progStat_of h L A hp_lowOf idsF0 wf_f0 (owes_f0 A) (exports_f0 names) calleeRow_ok
-      callers := CutCallers.callersStat_of h L A U
-      keys := KeysOf.keys_of A (tbl_f0 runtime) atomName_f0
-      bifKeys := bifKeys_of L A (instanceOf_f0.bifOfKey.trans (congrArg directBifKeyOf atoms_low.symm))
-      raise := fun g hg ci j c hC n hop => CutCallers.raiseCode_of h L A U hg hC hop
-      move := fun g hg => MoveStatOf.moveStat_of L A hg
-      bif := fun g hg => MoveStatOf.bifStat_of A hg atomNames_f0
-      stub := fun g hg => StubStatOf.stubStat_of st L A hg
+    { prog := progStat_of (rd := runData iF0.prog) h L A hp_lowOf idsF0 wf_f0 (owes_f0 A)
+        (exports_f0 names) calleeRow_ok
+      callers := CutCallers.callersStat_of (rd := runData iF0.prog) h L A U
+      keys := KeysOf.keys_of (rd := runData iF0.prog) A (tbl_f0 runtime) atomName_f0
+      bifKeys := bifKeys_of (rd := runData iF0.prog) L A
+        (instanceOf_f0.bifOfKey.trans (congrArg directBifKeyOf atoms_low.symm))
+      raise := fun g hg ci j c hC n hop => CutCallers.raiseCode_of (rd := runData iF0.prog) h L A U hg hC hop
+      move := fun g hg => MoveStatOf.moveStat_of (rd := runData iF0.prog) L A hg
+      bifs := fun g hg => MoveStatOf.bifStat_of (rd := runData iF0.prog) A hg atomNames_f0
+      stub := fun g hg => StubStatOf.stubStat_of (rd := runData iF0.prog) st L A hg
       seg := fun g hg => SegStatOf.segStat_of st L A hg }
 
 end
