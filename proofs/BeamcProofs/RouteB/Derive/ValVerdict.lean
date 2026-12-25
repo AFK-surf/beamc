@@ -40,12 +40,10 @@ def ValTrue (V : BeamcProofs.SsaSym.Env) (T : BeamcCore.Opt.ssa_sym.sym.Arena) (
   (∀ v, denote (absArena T) V n = some v → v = .bool b) ∧
     ∀ c, denoteFails (absArena T) V n = some c → c = b
 
-/-- A src decision the run made: a machine-word node, or a condition with that value
-(`Cut.Word.DecidedTrue`). -/
+/-- A src decision the run made: a condition with that value (`Cut.Word.DecidedTrue`). -/
 def ValIs (V : BeamcProofs.SsaSym.Env) (T : BeamcCore.Opt.ssa_sym.sym.Arena) (n : Nat) (b : Bool) :
     Prop :=
-  (∃ w, (absArena T)[n]? = some (.word w)) ∨ denoteFails (absArena T) V n = some b ∨
-    denote (absArena T) V n = some (.bool b)
+  denoteFails (absArena T) V n = some b ∨ denote (absArena T) V n = some (.bool b)
 
 theorem denote_fails_absurd {A : BeamcProofs.SsaSym.Arena} {n : Nat} {c : Bool} {v : FullVal}
     (hf : denoteFails A V n = some c) (hv : denote A V n = some v) : False := by
@@ -58,10 +56,7 @@ theorem denote_fails_absurd {A : BeamcProofs.SsaSym.Arena} {n : Nat} {c : Bool} 
       | (rw [denote.eq_def, hn] at hv; simp at hv)
 
 theorem ValIs.true {n : Nat} {b : Bool} (h : ValIs V T n b) : ValTrue V T n b := by
-  rcases h with ⟨w, hw⟩ | hf | hd
-  · constructor
-    · intro v hv; rw [denote.eq_def, hw] at hv; simp at hv
-    · intro c hc; unfold denoteFails at hc; rw [hw] at hc; simp at hc
+  rcases h with hf | hd
   · exact ⟨fun v hv => (denote_fails_absurd hf hv).elim, fun c hc => Option.some.inj (hc.symm.trans hf)⟩
   · exact ⟨fun v hv => Option.some.inj (hv.symm.trans hd), fun c hc => (denote_fails_absurd hc hd).elim⟩
 
@@ -72,8 +67,7 @@ theorem ValTrue.of_op {n o a b : Nat} {h : Bool} (hA : (absArena T)[n]? = some (
 /-- On an `Op` node a decision of the run is its value. -/
 theorem ValIs.of_op {n o a b : Nat} {h : Bool} (hA : (absArena T)[n]? = some (.op o a b))
     (hd : ValIs V T n h) : denote (absArena T) V n = some (.bool h) := by
-  rcases hd with ⟨w, hw⟩ | hf | hd
-  · rw [hA] at hw; cases hw
+  rcases hd with hf | hd
   · unfold denoteFails at hf; rw [hA] at hf; simp at hf
   · exact hd
 

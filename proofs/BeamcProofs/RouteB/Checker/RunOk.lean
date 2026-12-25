@@ -28,7 +28,7 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Checker.MachInv (wArena ofExtractedLeaf PathVal)
 open BeamcProofs.SsaSym.W (WEnv)
-open BeamcProofs.SsaSym.Ext (absArena NewDec Decides)
+open BeamcProofs.SsaSym.Ext (absArena NewDec)
 
 /-- Every child of a node (machine or value side, `kidsW`) other than `NONE` is an earlier node
 (topological order; P2/B3 12-15 06:54): the walk only interns nodes over ids it already has. -/
@@ -79,20 +79,12 @@ def Ok (S : Nat → Prop) (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.S
 /-- True decisions stay true when the arena grows. -/
 theorem DecidedTrue.prefix {V : BeamcProofs.SsaSym.Env} {a a' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {q : certcheck_mach.path_check.P} (pre : absArena a <+: absArena a') (h : DecidedTrue V a q) :
-    DecidedTrue V a' q := by
-  intro p hp
-  rcases h p hp with ⟨w, hw⟩ | hd
-  · left
-    obtain ⟨t, ht⟩ := pre
-    exact ⟨w, by rw [← ht, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hw).1]; exact hw⟩
-  · right
-    have hd' : Decides (absArena a) V p := hd
-    exact hd'.prefix pre
+    DecidedTrue V a' q := fun p hp => (h p hp).prefix pre
 
 /-- The decisions a step added are true (`NewDec`), so all are. -/
 theorem DecidedTrue.dec {V : BeamcProofs.SsaSym.Env} {a : BeamcCore.Opt.ssa_sym.sym.Arena}
     {q q' : certcheck_mach.path_check.P} (hd : NewDec (absArena a) V q q') (h : DecidedTrue V a q) :
-    DecidedTrue V a q' := fun p hp => (hd p hp).elim (h p) .inr
+    DecidedTrue V a q' := fun p hp => (hd p hp).elim (h p) id
 
 /-! ## An old node in a larger arena -/
 
