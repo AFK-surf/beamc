@@ -164,7 +164,8 @@ theorem cmp_vals (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).ar
     ∀ j, j < 2 → ∃ v, FullRepr (heapView P.arch P.prog s) (P.arch.arg s.m (1 + j)) v := by
   obtain ⟨-, eC, pin, c0, cm, ma, pw, σs, pi, ci, ar0, w0, y, psT, lits, tr, i, hb, hA, ct, -, ht, hr, -⟩ := h
   obtain ⟨_, _, _, -, -, -, -, -, -, tp⟩ := id hb
-  obtain ⟨hs, c, I, hc, hcop, hseen, rc, rs⟩ := current_rt tp (by nofun) (by rw [F.prog]; exact hop)
+  obtain ⟨hs, c, I, hc, hcop, hseen, rc, rs⟩ :=
+    current_rt (sym := .BifCmp) (k := k) tp (by nofun) (by rw [F.prog]; exact hop)
   have hlt := I.lt hc
   have cap := I.cap
   have ha := List.getElem?_eq_getElem hlt
