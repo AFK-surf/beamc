@@ -366,7 +366,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     have sa : SameAlloc st st4 := sameAlloc_of_step (a := (ar, st)) (b := (arS0, st4)) hs
     exact allocAbove_keep hA sa.1 sa.2.1
   have hr4 : st4.heap_reg = X.abi.heap_reg := by
-    rw [← hhr]; exact rs.2.2.2.2.2.2.2.2.2.2.2
+    rw [← hhr]; exact rs.2.2.2.2.2.2.2.2.2.2.2.1
   rw [e0] at h0
   have hold' : RegHolds st4 st4.heap_reg.val psS0.heap.val := by rw [hr4]; exact hold
   have hn' : st4.heap_reg ≠ ssa_sym.sym.NONE := by rw [hr4]; exact hn

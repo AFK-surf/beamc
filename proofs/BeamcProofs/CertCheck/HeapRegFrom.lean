@@ -170,7 +170,7 @@ theorem heapRegFrom_step {a b : Arena × MState} (hs : Step a b) (srt : Sorted b
   have rs : RegionSame a.2 b.2 := hs.2.2.2.2.2
   have e0 : b.2.heap0 = a.2.heap0 := rs.2.2.2.2.2.1
   have er : b.2.room = a.2.room := rs.2.2.2.2.2.2.1
-  have eh : b.2.heap_reg = a.2.heap_reg := rs.2.2.2.2.2.2.2.2.2.2.2
+  have eh : b.2.heap_reg = a.2.heap_reg := rs.2.2.2.2.2.2.2.2.2.2.2.1
   obtain ⟨r0, r1, hh⟩ := h
   refine ⟨by rw [er]; exact r0, by rw [er]; exact r1, fun h0 hr hreg => ?_⟩
   rw [e0] at h0 ⊢; rw [er] at hr ⊢; rw [eh] at hreg ⊢
@@ -303,7 +303,7 @@ theorem heapCheck_of_rises {st st2 : MState} {ar2 : Arena} {w : SegWrite} {v : S
     (rs : RegionSame st st2) (h : certcheck_mach.heap_reg_rises ar2 st2 v w = ok true) :
     HeapCheck st st2 ar2 w v := by
   intro rr hl hn he
-  have eh : st2.heap_reg = st.heap_reg := rs.2.2.2.2.2.2.2.2.2.2.2
+  have eh : st2.heap_reg = st.heap_reg := rs.2.2.2.2.2.2.2.2.2.2.2.1
   have e0 : st2.heap0 = st.heap0 := rs.2.2.2.2.2.1
   have er : st2.room = st.room := rs.2.2.2.2.2.2.1
   unfold certcheck_mach.heap_reg_rises at h
@@ -542,7 +542,7 @@ theorem applyWrites_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) {ar ar' : Arena
   obtain ⟨-, ⟨-, rs⟩, srt2, -, hreg2, -⟩ := loop1_spec b1.1 hlv hla h1
   have e0 : st'.heap0 = st1.heap0 := rs.2.2.2.2.2.1
   have er : st'.room = st1.room := rs.2.2.2.2.2.2.1
-  have eh : st'.heap_reg = st1.heap_reg := rs.2.2.2.2.2.2.2.2.2.2.2
+  have eh : st'.heap_reg = st1.heap_reg := rs.2.2.2.2.2.2.2.2.2.2.2.1
   have rs0 : RegionSame st st1 := s01.1.2.2.2.2.2
   obtain ⟨r0, r1, hh⟩ := hH1
   refine ⟨by rw [er]; exact r0, by rw [er]; exact r1, fun h0' hr hreg => ?_⟩
@@ -552,11 +552,11 @@ theorem applyWrites_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) {ar ar' : Arena
   rcases hreg2 _ _ hx with ⟨k, hk, ⟨-, hkw, rk, hrk, hrv, -⟩, hxv⟩ | ⟨-, hx1⟩
   · have hxk : x = vals.val[k] := UScalar.eq_of_val_eq hxv
     have hrk' : rk = st.heap_reg := by
-      have : st1.heap_reg = st.heap_reg := rs0.2.2.2.2.2.2.2.2.2.2.2
+      have : st1.heap_reg = st.heap_reg := rs0.2.2.2.2.2.2.2.2.2.2.2.1
       exact UScalar.eq_of_val_eq (by rw [hrv, this])
     have e0' : st1.heap0 = st.heap0 := rs0.2.2.2.2.2.1
     have er' : st1.room = st.room := rs0.2.2.2.2.2.2.1
-    have eh' : st1.heap_reg = st.heap_reg := rs0.2.2.2.2.2.2.2.2.2.2.2
+    have eh' : st1.heap_reg = st.heap_reg := rs0.2.2.2.2.2.2.2.2.2.2.2.1
     obtain ⟨-, -, kv, hb, k0, k1, cur, kc, hcur, hbc, h8⟩ :=
       hchk k hk hkw rk hrk (by rw [← eh']; exact hreg) hrk'
     refine .inr ⟨kv, by rw [hxk, e0']; exact hb, k0, by rw [er']; exact k1, ?_⟩
@@ -618,12 +618,12 @@ theorem applyGc_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) {ar arF : Arena} {s
   obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, hst2, -, ch, -, -, -, -,
     -, -, -, -, -, -, -, hfin⟩ :=
     BeamcProofs.CertCheck.ApplyGcSpec.apply_gc_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h
-  have eh1 : st1.heap_reg = st.heap_reg := ch.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  have eh1 : st1.heap_reg = st.heap_reg := ch.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   subst hst2
   rcases hfin with ⟨rfl, rfl⟩ | ⟨-, -, i6, st4, hg, hold, rfl⟩
   · exact ⟨heapRegFrom_empty rfl rfl, eh1⟩
   · have e4 : st4.heap_reg = st1.heap_reg :=
-      (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+      (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
     refine ⟨heapRegFrom_open srt (by rw [e4]; exact hold), ?_⟩
     show st4.heap_reg = _
     rw [e4, eh1]
@@ -683,7 +683,7 @@ theorem finishBarrier_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads)
                   (lits := ⟨alloc.vec.Vec.new _⟩) R hbg with
                 ⟨-, -, rfl⟩ | ⟨-, -, arA, stA, -, v, T, G, Z, Mv, Pa, rfl, -, ch, -⟩
               · rfl
-              · exact ch.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+              · exact ch.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
             · obtain ⟨b1, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
               split at hbg <;>
               (have e := Result.ok_injective hbg
@@ -776,7 +776,7 @@ theorem applyWrites_heapReg (R : BeamcProofs.SsaSym.W.Reads) {ar ar' : Arena} {s
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq] at e
   obtain ⟨-, -, rfl⟩ := e
-  have e1 : st1.heap_reg = st.heap_reg := (loop0_sstep R h0).1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  have e1 : st1.heap_reg = st.heap_reg := (loop0_sstep R h0).1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   exact (loop1_heapReg h1).trans e1
 
 set_option maxHeartbeats 3000000 in
@@ -802,7 +802,7 @@ theorem iter_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Se
       HeapRegFrom ar' st' ∧ st'.heap_reg = st.heap_reg := by
     intro a t hs ea et
     subst ea et
-    exact ⟨heapRegFrom_step hs srt' hH, hs.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
+    exact ⟨heapRegFrom_step hs srt' hH, hs.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1⟩
   by_cases hgc : ∃ k ro ke rm, stp.kind = .Gc k ro ke rm
   · obtain ⟨k, ro, ke, rm, hk⟩ := hgc
     exact applyGc_heapRegFrom R
@@ -824,7 +824,7 @@ theorem iter_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Se
   have viaWrites : ∀ {ws : Slice SegWrite}, certcheck_mach.apply_writes ar st ws = ok (true, ar', st') →
       HeapRegFrom ar' st' ∧ st'.heap_reg = st.heap_reg := fun hw =>
     ⟨applyWrites_heapRegFrom R ba no' fa.1 hw hH,
-      (applyWrites_regionSame R ba no' hw).2.2.2.2.2.2.2.2.2.2.2⟩
+      (applyWrites_regionSame R ba no' hw).2.2.2.2.2.2.2.2.2.2.2.1⟩
   split at h
   case h_1 hk =>
     -- Float
@@ -860,8 +860,8 @@ theorem iter_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Se
             BeamcProofs.CertCheck.ApplyWrites.below_of ba s1 (noOf (fun ho => (BeamcProofs.CertCheck.Walk.applyWrites_grows R hw).2 ho))
           have hH1 : HeapRegFrom ar1 st1 := heapRegFrom_step s1.1 b1.1 hH
           exact ⟨applyWrites_heapRegFrom R b1 no' fa.1 hw hH1,
-            ((applyWrites_regionSame R b1 no' hw).2.2.2.2.2.2.2.2.2.2.2).trans
-              (s1.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2)⟩
+            ((applyWrites_regionSame R b1 no' hw).2.2.2.2.2.2.2.2.2.2.2.1).trans
+              (s1.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1)⟩
         · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     · obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
@@ -915,7 +915,7 @@ theorem iter_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Se
         rw [nh]
         show st1.heap_reg = _
         rw [applyWrites_heapReg R hw]
-        exact s0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+        exact s0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -955,7 +955,7 @@ theorem iter_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Se
     subst e21
     have s1 := (substS R hs).1.1
     have hH1 : HeapRegFrom ar' st1 := heapRegFrom_step s1 srt' hH
-    exact ⟨hH1, s1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
+    exact ⟨hH1, s1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1⟩
   case h_6 hk =>
     -- Join
     obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h

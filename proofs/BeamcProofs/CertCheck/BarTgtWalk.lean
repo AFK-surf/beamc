@@ -379,7 +379,7 @@ theorem barSite_of {X : CutCtx World} {eC eC' : Nat → BitVec 64} {pin : EntryP
     rw [hvn] at hx
     exact unb i w hw hu x hx
   have nfB : NodeFacts arB stB vn :=
-    nf.keep (.of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts stepB)) preB
+    nf.keep (.of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts stepB).1) preB
   have hz := BeamcProofs.CertCheck.HeapZoneOf.heapZone_of_boundary (Zn' := Zn') (R' := R')
     (hv' := heapView X.arch X.prog σt') (st' := st2) (g := g) out
     (fun t ht => by
@@ -471,7 +471,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
   obtain ⟨arS, Es, preS, -, envT, link⟩ := BranchFactsOf.vals_linked R gcG hA ht hr vo.1
   have lane : BeamcProofs.CertCheck.VnLane.VnLane vn := vo.2.2.2.1
   have nf : NodeFacts ar st vn :=
-    vo.2.2.2.2.keep (.of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1)) preY
+    vo.2.2.2.2.keep (.of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).1) preY
   obtain ⟨EsP, pv0⟩ := pendVal_of_src R gcG hA ht hr vo.1 rv0
   have pv : PendVal (pwOf X RR H ci pi ar0 w0) ar psT vn EsP := pv0.of_push preY rfl (fun _ h => h)
   have hub : certcheck_mach.path_check.unboxed_lanes X.f = ok y.2.1.unboxed := by
@@ -633,7 +633,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
     have known : ∀ E, CutEnvV X eC pin ma Zn npin y psT E →
         ViewFacts X.f Zn' (barPin ps' npin (fzOf ar ar1 st2 R') st2 R') ar2 st2 (heapView X.arch X.prog σt') :=
       fun E hE => BeamcProofs.CertCheck.BarOpen.viewFacts_barrier
-        (hE.2.known.keep preY hterms (fun _ => rfl) (.of_eq (TagsWalk.step_facts ss.1))) pre1 run out
+        (hE.2.known.keep preY hterms (fun _ => rfl) (.of_eq (TagsWalk.step_facts ss.1).1)) pre1 run out
         (BeamcProofs.CertCheck.BarTerms.barTerms_at bp
           (fun t htm => (BeamcProofs.CertCheck.BarTerms.termRes_at R gcG ht (.inl hr) t htm).mono preY) resNodes)
         (fun a x h => (M.heap a x h).2) retT

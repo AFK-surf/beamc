@@ -425,7 +425,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     (fun E ρ φ hc hp => (arm stp ch hstp hch Zn E ρ φ hc hp.1).1 cond th el hk)
     (facts cond ar1 st1 hs ar hbf fa Zn vn npin hzi (valOf_of hsrc hpp vnl nf))
   -- the state before the facts are recorded, and what the epoch's memory holds
-  have kept1 : FactsKept sy st1 := .of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1)
+  have kept1 : FactsKept sy st1 := .of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).1
   have hep1 : st1.epoch = sy.epoch := ss.1.2.2.2.2.1
   have last : ∀ ρ : Nat → BitVec 64, LitsTrue ρ l → LitTrue ρ cc.val (decide (ch.val = 0)) := fun ρ h =>
     h (cc, decide (ch.val = 0)) (by rw [hlv]; simp)
