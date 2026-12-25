@@ -388,7 +388,7 @@ theorem cohAtP_newEpochCarry {P : WEnv → Prop} (hP : FrameStable P) (R R' : Re
     have hcF : Coh Zn R ar { st with flags := ssa_sym.sym.NONE } E ρ φ :=
       ⟨hc.pv, hc.fv, ⟨hc.hm.regs, fun hne => absurd none_val hne, hc.hm.mem, hc.hm.facts⟩,
         hc.noOvf, hc.small, hc.mem8,
-        hc.region.extend rfl rfl rb (fun _ _ => rfl) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+        hc.region.extend rfl rfl rb (fun _ _ => rfl) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
     rw [kept E ρ φ hc hp e he]
     exact carried_holds hcF ⟨k, hk, hke, apart⟩
   have mem8 : ∀ e ∈ carry.val, e.2.1 = 8#u8 := by

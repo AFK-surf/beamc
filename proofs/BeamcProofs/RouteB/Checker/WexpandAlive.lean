@@ -17,44 +17,6 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.RouteB.Cut.Word (VKid LiveVals)
 open BeamcProofs.SsaSym.W (WEnv)
 
-/-- **`alive_leaf` returns a leaf only if it is alive.** -/
-theorem alive_leaf_mem {alive : Slice U32} {n r : U32}
-    (h : certcheck_word.alive_leaf alive n = ok r) (hr : r ≠ ssa_sym.sym.NONE) : n ∈ alive.val := by
-  unfold certcheck_word.alive_leaf at h
-  obtain ⟨found, hf, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  case isFalse => ok_inj h; exact absurd h.symm hr
-  rename_i ft
-  unfold certcheck_word.alive_leaf_loop at hf
-  refine BeamcProofs.Opt.Escape.loop_success _
-    (fun (st : Bool × Usize) => st.1 = true → n ∈ alive.val) (fun (r : Bool) => r = true → n ∈ alive.val)
-    ?_ ?_ _ _ (by intro e; cases e) hf ft
-  · rintro ⟨found, i⟩ ⟨found', i'⟩ inv hb
-    unfold certcheck_word.alive_leaf_loop.body at hb
-    dsimp only at hb inv ⊢
-    split at hb
-    · split at hb
-      · ok_inj hb
-      · obtain ⟨y, hy, hb⟩ := (bind_eq_ok _ _ _).mp hb
-        obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hy
-        obtain ⟨i3, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-        ok_inj hb
-        obtain ⟨rfl, rfl⟩ := hb
-        intro ht
-        have he := of_decide_eq_true ht
-        rw [← he]; exact List.getElem_mem hlt
-    · ok_inj hb
-  · rintro ⟨found, i⟩ r inv hb
-    unfold certcheck_word.alive_leaf_loop.body at hb
-    dsimp only at hb inv ⊢
-    split at hb
-    · split at hb
-      · ok_inj hb; subst hb; exact inv
-      · obtain ⟨y, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-        obtain ⟨i3, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-        ok_inj hb
-    · ok_inj hb; subst hb; exact inv
-
 /-- Every `Val` leaf reachable from `x` in `T` is in `alive` (once the arena has grown into `T`): the
 walk's per-entry invariant. -/
 def LeavesAlive (T : Arena) (alive : Slice U32) (ar : Arena) (x _r : U32) : Prop :=

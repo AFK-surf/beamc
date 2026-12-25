@@ -111,7 +111,7 @@ theorem zone_of_heapZone {Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Lit
       (barW (wArena arB) E g ρ R' results st' b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
       Zn'.heap (barW (wArena arB) E g ρ R' results st' b.val + k.bv).toNat w.val := by
   obtain ⟨-, -, hst2, hvt, wi, ⟨v1, -, est'⟩, -⟩ := run
-  obtain ⟨vv, T, G, Z, hstA, -, ch, -, -, -, g12, -, -, hG, hT, -⟩ := out
+  obtain ⟨vv, T, G, Z, Mv, Pa, hstA, -, ch, -, -, -, g12, -, -, hG, hT, -⟩ := out
   obtain ⟨ie, ve, -, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
   obtain ⟨-, est3, -⟩ := wi
   have pB : ar.nodes.val <+: arB.nodes.val := ch.1.1.1
