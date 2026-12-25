@@ -1266,6 +1266,16 @@ def Program.tailBuiltinReturns (p : Program) (runtime : Runtime World) (s : Stat
     | _, _ => false
   | _ => false
 
+/-- Whether the loaded NIF a `nif_start` query calls returns a value. The call is the tail `apply` of
+the stub (`FullMachine.nifCall`), so it is resolved as `Program.tailBuiltinReturns` resolves one,
+against the tables of that call (`nifExports`). It reads the operands as `FullSsa.execNifStart` does. -/
+def nifReturns (runtime : Runtime World) (s : State World) (modOp funOp : FullSsa.Operand)
+    (args : List FullSsa.Operand) : Bool :=
+  match modOp.read s.frame.regs, funOp.read s.frame.regs, args.mapM (FullSsa.Operand.read s.frame.regs) with
+  | some (.atom m), some (.atom f), some values =>
+    builtinReturns runtime nifExports (s.charge runtime 1).2 m f values
+  | _, _, _ => false
+
 /-- A synchronous tail BIF return pops the saved caller. Remove the call-site handler from the
 frame restored by that return. `returns` is the call's resolution
 (`Program.tailBuiltinReturns`); the original step runs with its complete handler stack. -/
@@ -1340,6 +1350,10 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
     p.finishTailCall s (p.tailBuiltinReturns runtime s term) (FullSsa.execTerm runtime p.tables s term)
   | .reference (.control (term@(.callClosure _ _ .tail))) =>
     p.finishTailCall s (p.tailBuiltinReturns runtime s term) (FullSsa.execTerm runtime p.tables s term)
+  -- A loaded NIF returns to the stub's caller as a tail builtin does. With no NIF loaded the stack is
+  -- kept, which `finishTailCall` leaves alone.
+  | .reference (.ext (block@(.nifStart modOp funOp _ args _ _))) =>
+    p.finishTailCall s (nifReturns runtime s modOp funOp args) (FullSsa.exec runtime p.tables s (.ext block))
   | .reference block => FullSsa.exec runtime p.tables s block
   | .primitive op args writes failure =>
     execPrimitive runtime s op args writes fun next exc =>
@@ -1437,7 +1451,10 @@ private theorem exec_reference (runtime : Runtime World) (p : FullSsa.Program) (
     (block : FullSsa.Block) : exec runtime (.reference p) s (.reference block) = FullSsa.exec runtime p s block := by
   cases block with
   | prim => rfl
-  | ext => rfl
+  | ext body =>
+    cases body with
+    | nifStart => exact Program.finishTailCall_reference p s _ _
+    | _ => rfl
   | control term =>
     cases term with
     | callImport m f args mode | callApply m f args mode =>

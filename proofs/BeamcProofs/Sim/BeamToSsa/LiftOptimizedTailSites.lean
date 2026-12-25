@@ -150,7 +150,7 @@ theorem call_site (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) 
       targetPc := by cases f <;> with_unfolding_all rfl
       registers := call_registers f plan mc value
       registerWidth := ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩
-      handlers := ⟨.nil, rfl, rfl⟩
+      handlers := ⟨.nil, rfl, rfl, rfl⟩
       contextOrigin := fun _ h => nomatch h }
   exact ⟨placement, 2#usize, LiftOptimizedEcho.Fixture.fixture.code.val[2], rfl, rfl,
     by cases f <;> with_unfolding_all rfl, by rw [module]; cases f <;> rfl, rfl⟩
