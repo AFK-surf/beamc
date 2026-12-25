@@ -185,7 +185,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
   have inner := nativeMachEvConcl_x86_of (dataAddr := model.link.dataAddr) (funs := funs) (code := (Image.ofProgram final).text)
     (relocs := (Image.ofProgram final).relocs) (qtext := obj.text)
     (instX86_instanceOf (instX86Layout_of_finish hfin hv hfun xretNotEntry xretNe frameFits bifKeys))
-    rfl rfl progOf litSees boots (codeQuietX86_of marks.quiet marks.envEndScope (by rw [hpad]; exact hlen)) hcode D P F (ThunkReturnX86.of_prefix hextra hlen th)
+    rfl rfl progOf litSees boots (codeQuietX86_of marks.quiet marks.envEndScope marks.landing.outside (by rw [hpad]; exact hlen)) hcode D P F (ThunkReturnX86.of_prefix hextra hlen th)
     leaSym (returnLandingX86_shorter (returnLandingX86_of marks.landing rfl) hcode)
     noSite exports limit16 ahead heapAhead
   rw [hpad] at inner

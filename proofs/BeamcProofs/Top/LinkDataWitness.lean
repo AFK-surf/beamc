@@ -541,7 +541,9 @@ theorem coherent_f0lit (lam : LamTable)
   ⟨fun _ _ _ _ _ _ _ h => h.elim, fun _ _ _ _ _ _ h => h.elim, fun _ _ _ _ _ h _ => h.elim⟩
 
 theorem returnLanding_f0lit (lam : LamTable) :
-    ReturnLanding x86View (abiF0L lam) Arch.x86 abiReal (litsOf lam) objF0L.text.length bootRetBV.toNat where
+    ReturnLanding x86View (abiF0L lam) runtimeF0L Arch.x86 abiReal (litsOf lam) objF0L.text.length
+      bootRetBV.toNat where
+  killed _ _ _ := ⟨fun h => h.elim, fun h => by simp [runtimeF0L, runtimeF0] at h⟩
   outside := by rw [bootRetBV_toNat]; exact Nat.le_of_lt text_below_landingL
   notThunk off h := by
     rw [bootRetBV_toNat] at h
@@ -556,7 +558,8 @@ theorem returnLanding_f0lit (lam : LamTable) :
     unfold externPc bootRetNat at h
     omega
   done := by
-    intro s hpc
+    intro s _ hpc
+    refine or_assoc.mp (.inl ?_)
     rw [bootRetBV_toNat] at hpc
     change s.pc = bootRetNat at hpc
     by_cases hnv : s.r Arch.x86.retReg = theNonValue
@@ -712,7 +715,7 @@ theorem loadsImage_rows (rows : List ((Nat × Nat × Nat) × Nat)) :
     loads := rfl
     bifTable := linkF0L_bifTable
     thunkReturn := thunkReturn_f0lit rows _
-    arrivals := Runtime.OneProcess.arrivalsOk ⟨fun _ _ => rfl, fun _ => rfl⟩
+    arrivals := Runtime.OneProcess.arrivalsOk ⟨fun _ _ => rfl, fun _ => rfl, fun _ => rfl⟩
     linkData := linkData_f0lit rows _ rfl
     litLoaded := litsF0L_loaded rows _
     lambdas := rfl }

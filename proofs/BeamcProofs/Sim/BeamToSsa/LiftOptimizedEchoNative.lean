@@ -61,7 +61,7 @@ theorem echoReturn (runtime : Runtime Unit) : EchoEdge runtime echoReady [] echo
   with_unfolding_all rfl
 
 theorem echoTerminal : EventFinal echoAbi echoFinal [.evReturn (.int 27)] (.returned (.int 27)) :=
-  .returned ⟨by with_unfolding_all rfl, rfl, rfl⟩
+  .returned ⟨by with_unfolding_all rfl, rfl, rfl⟩ id
 
 def echoLayout : SsaToMach.FullTrace.Placement where
   place _ slot := .gpr slot

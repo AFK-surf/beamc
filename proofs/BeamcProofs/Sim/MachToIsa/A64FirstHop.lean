@@ -76,7 +76,8 @@ structure ReturnLandingA64 (code : List Std.U8) (abi : EventABI A64St W) (mabi :
   noBif : ∀ s : A64St, s.pc = ret → abi.bifAt s = none
   noGc : ∀ s : A64St, s.pc = ret → ∀ words t, ¬ abi.gcAt s words t
   noOther : ∀ s : A64St, s.pc = ret → ∀ event world next t, ¬ abi.otherEvent s event world next t
-  done : ∀ s : A64St, s.pc = ret → (∃ value, abi.returnAt s value) ∨ (∃ e, abi.exitAt s e)
+  done : ∀ (s : A64St) (world : W), s.pc = ret → (∃ value, abi.returnAt s value) ∨ (∃ e, abi.exitAt s e) ∨
+    abi.envEndAt s world .killed
   nonValue : ∀ (s : A64St) value, abi.returnAt s value → s.x 0 ≠ theNonValue
   repr : ∀ (ms : State W) (s : A64St) value, abi.returnAt s value → GhostSubA64 prog ms s →
     s.mem = ms.m.mem → s.x 28 = ms.proc.ctxAddr → ms.outcome = .returned (s.x 0) →
@@ -270,7 +271,7 @@ theorem returned_exitA64 (land : ReturnLandingA64 code abi mabi prog ret)
     A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms t := by
   obtain ⟨cpu, world⟩ := t
   simp only at atRet rx mem ctx
-  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl (.inr (.inl ?_))⟩
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl (.inr ?_)⟩
   · exfalso
     have stepped : EventEdge (a64LTSR code relocs) abi runtime reds costs ⟨cpu, world⟩ out v :=
       stepped
@@ -301,9 +302,12 @@ theorem returned_exitA64 (land : ReturnLandingA64 code abi mabi prog ret)
       obtain rfl := land.repr ms cpu value at_ (ghostSubA64_of off mem) mem ctx (by rw [rx]; exact returned) v' (by rw [rx]; exact r')
       exact ⟨0, [], ms, [.evReturn v'], .nil ms,
         BeamcProofs.Top.EndsUpTo.exact (MachEv.Ends.returned returned pending r'), rfl⟩
-  · rcases land.done cpu atRet with ⟨value, returns⟩ | ⟨e, exits⟩
-    · exact ⟨_, _, EventFinal.returned (s := ⟨cpu, world⟩) returns⟩
-    · exact ⟨_, _, EventFinal.exited (s := ⟨cpu, world⟩) exits⟩
+  · by_cases killed : abi.envEndAt cpu world .killed
+    · exact .inr (.inr ⟨_, killed⟩)
+    · rcases land.done cpu world atRet with ⟨value, returns⟩ | ⟨e, exits⟩ | dead
+      · exact .inl ⟨_, _, EventFinal.returned (s := ⟨cpu, world⟩) returns killed⟩
+      · exact .inl ⟨_, _, EventFinal.exited (s := ⟨cpu, world⟩) exits killed⟩
+      · exact absurd dead killed
 
 theorem CodeAt.lt_length {code : List Std.U8} {pc : Nat} {w : BitVec 32} {ws : List (BitVec 32)}
     (h : CodeAt code pc (w :: ws)) : pc < code.length := by

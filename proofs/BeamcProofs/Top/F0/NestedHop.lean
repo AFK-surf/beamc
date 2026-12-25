@@ -34,7 +34,7 @@ open BeamcProofs.Top.F0.ComposeWitness
 open BeamcProofs.Top.F0.ComposeHop
 open BeamcProofs.Top.F0.MirrorF0
 open BeamcProofs.Top.LoadsImageWitness (bootRetBV noLiterals)
-open BeamcProofs.Sim.F0.Witness (sp0 ctx0 young0 lim0 proc0 xe0)
+open BeamcProofs.Sim.F0.Witness (sp0 ctx0 young0 lim0 xe0)
 open BeamcProofs.Sim.F0 (apart_of_sep)
 open BeamcProofs.Sim.F0.AbiWitness (abiReal)
 open BeamcProofs.Top.ThunkReturnLive
@@ -59,7 +59,7 @@ def regsG (r : Nat) : BitVec 64 :=
   else if r = 14 then 2 else 0
 
 /-- The `MachEv` boot state of `module_info/0` with reductions left and heap room. -/
-def sG : MachEv.State Unit where
+def sG : MachEv.State Bool where
   m := { pc := 0, regs := regsG, flags := none, mem := memG, env := progR.consts 1 }
   func := 1
   frames := []
@@ -67,7 +67,7 @@ def sG : MachEv.State Unit where
   stackTop := sp0 + 8
   stackLo := 0x100000000
   entered := false
-  proc := proc0
+  proc := procB
 
 theorem readG_hl : memG.read64 (ctx0 + BitVec.ofNat 64 8) = limG :=
   Memory.read64_write64_same _ _ _
@@ -98,7 +98,7 @@ theorem ctx_below (f : CtxField) (hf : CtxReal abiReal f) :
   exact Nat.mod_eq_of_lt (by omega)
 
 /-- `Separated` from the two words it reads: the heap top and `heap_limit`. -/
-theorem sep_of (s : MachEv.State Unit) (proc : s.proc = proc0) (top : s.stackTop = sp0 + 8)
+theorem sep_of (s : MachEv.State Bool) (proc : s.proc = procB) (top : s.stackTop = sp0 + 8)
     (lo : s.stackLo = 0x100000000) (h13 : s.m.regs 13 = young0)
     (hl : s.m.mem.read64 (ctx0 + BitVec.ofNat 64 8) = limG) :
     Separated Arch.x86 abiReal s := by
@@ -135,8 +135,8 @@ theorem readG_xe : memG.read64 (ctx0 + BitVec.ofNat 64 232) = xe0 := by
 (as `Witness.xsep0`). -/
 theorem xsepG : XExtraSep abiReal progR sG := by
   refine ⟨?_, .inl (by decide), ?_, fun _ _ h => by
-    simp [sG, proc0, show ∀ a, progR.literals a = none from fun _ => rfl] at h,
-    fun _ _ h => by simp [sG, proc0] at h⟩
+    simp [sG, procB, show ∀ a, progR.literals a = none from fun _ => rfl] at h,
+    fun _ _ h => by simp [sG, procB] at h⟩
   · show (memG.read64 (ctx0 + BitVec.ofNat 64 232)).toNat + 8 * (256 - 16) =
       (0x100000000 : BitVec 64).toNat
     rw [readG_xe]; decide
@@ -157,10 +157,10 @@ theorem xsepG : XExtraSep abiReal progR sG := by
 
 theorem offG : OffInMem progR sG ∧ OffSeparated abiReal progR sG :=
   have hl : ∀ a, progR.literals a = none := fun _ => rfl
-  ⟨fun _ _ h => by simp [sG, proc0, hl] at h, fun _ h => by simp [sG, proc0, hl] at h⟩
+  ⟨fun _ _ h => by simp [sG, procB, hl] at h, fun _ h => by simp [sG, procB, hl] at h⟩
 
 theorem binsG : BinsInMem sG ∧ BinsSeparated abiReal sG :=
-  ⟨fun _ _ h => by simp [sG, proc0] at h, fun _ _ h => by simp [sG, proc0] at h⟩
+  ⟨fun _ _ h => by simp [sG, procB] at h, fun _ _ h => by simp [sG, procB] at h⟩
 
 /-- **`MachEv.Init`** of `module_info/0` at `sG`. -/
 theorem initG : Init Arch.x86 abiReal progR 1 sG := by
@@ -182,14 +182,6 @@ theorem bootG : BeamcProofs.Sim.F0.BootOk iF0.arch iF0.abi iF0.prog runtimeLive 
   ahead := ⟨[], .done _, by
     show List.Forall₂ _ [] ((processMI.mailbox.messages).map (·.value) ++ [])
     exact List.Forall₂.nil⟩
-
-/-- `runtimeLive`'s world is `Unit`, so a BIF answers the same before and after any fetch
-(`FETCH-LOCAL`, hence `ArrivalsOk` on the F0 admission set). -/
-theorem arrivalsOk_live : runtimeLive.ArrivalsOk iF0.prog.f0Adm where
-  exitFetched w pid _ h := (runtimeLive_reached_by_fetch w pid).symm.trans h
-  fetchLocal := by
-    intro _ w w' _ _ _ _ _ _ _
-    cases w; cases w'; rfl
 
 theorem hfcG : (certOf mirrorF0 (lowOf stF0)).funcs sG.func = some fcR :=
   certOf_at mirrorF0 (lowOf stF0) hg1
@@ -219,8 +211,8 @@ structure CallFacts (m7 : MState) : Prop where
 /-- From `sG` to op 7 of function 1 (`CallFunc` to the `apply_mfa_packed` thunk): `FrameEnter 8`,
 the reductions `Sub` (one left), the `Jcc Le` not taken, `Label 6`, `MovRI 0 f0`, the store of
 `x_regs[0]`, `MovRI 6 key`. -/
-theorem path_to_apply (runtime : Runtime Unit) : ∃ m7 : MState,
-    RelSeg (MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime) sG 7 []
+theorem path_to_apply (runtime : Runtime Bool) : ∃ m7 : MState,
+    RelSeg (MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtime) sG 7 []
       { sG with m := m7, entered := true } ∧ CallFacts m7 := by
   obtain ⟨m1, post⟩ := Sim.F0.frameEnterTotal_x86 (BeamcProofs.Sim.F0.WitnessStF0.frameFitsS (er := bootRetBV) (lits := noLiterals)) 1 sG.m
     (by decide)
@@ -232,12 +224,12 @@ theorem path_to_apply (runtime : Runtime Unit) : ∃ m7 : MState,
     rw [BeamcProofs.Sim.F0.read64_outside_range (m := memG) (lo := sp0 - BitVec.ofNat 64 8)
       (len := 8) post.2.2.2.2.1 (by decide) (by decide) (by right; decide)]
     exact readG_hl
-  let s1 : MachEv.State Unit := { sG with m := m1, entered := true }
-  have st1 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime sG [] s1 :=
+  let s1 : MachEv.State Bool := { sG with m := m1, entered := true }
+  have st1 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtime sG [] s1 :=
     .frameEnter rfl opR (by decide) (by decide) post
   let m2 := (m1.alu .Sub 14 (m1.regs 14) ((1#i32 : Std.I32).bv.signExtend 64)).adv
   have r14 : m1.regs 14 = 2 := by rw [reg1 14 (by decide)]; rfl
-  have st2 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime s1 [] { s1 with m := m2 } :=
+  have st2 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtime s1 [] { s1 with m := m2 } :=
     .localOp rfl opsR (.aluRI (op := .Sub) (d := 14#u8) (imm := 1#i32) (by rw [pc1]; rfl)
       (by unfold IsGpr; decide)) (HeapLimitKept.of_mem rfl)
   have pc2 : m2.pc = 2 := by simp [m2, MState.adv, pc1]
@@ -246,19 +238,19 @@ theorem path_to_apply (runtime : Runtime Unit) : ∃ m7 : MState,
       r14]
     decide
   let m3 := m2.adv
-  have st3 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime { s1 with m := m2 } []
+  have st3 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtime { s1 with m := m2 } []
       { s1 with m := m3 } :=
     .localOp rfl opsR (.jccNot (c := .Le) (l := 5#u32) (by rw [pc2]; rfl) cond)
       (HeapLimitKept.of_mem rfl)
   let m4 := m3.adv
   have pc3 : m3.pc = 3 := by simp [m3, MState.adv, pc2]
-  have st4 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime { s1 with m := m3 } []
+  have st4 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtime { s1 with m := m3 } []
       { s1 with m := m4 } :=
     .localOp rfl opsR (.label (l := 6#u32) (by rw [pc3]; rfl))
       (HeapLimitKept.of_mem rfl)
   have pc4 : m4.pc = 4 := by simp [m4, MState.adv, pc3]
   let m5 := (m4.set 0 (1995#u64 : Std.U64).bv).adv
-  have st5 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime { s1 with m := m4 } []
+  have st5 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtime { s1 with m := m4 } []
       { s1 with m := m5 } :=
     .localOp rfl opsR (.movRI (d := 0#u8) (imm := 1995#u64)
       (by rw [pc4]; rfl) (by unfold IsGpr; decide))
@@ -273,7 +265,7 @@ theorem path_to_apply (runtime : Runtime Unit) : ∃ m7 : MState,
   let m6 := (m5.store64 0 15 104#i32).adv
   have addr6 : m5.addr 15 104#i32 = ctx0 + BitVec.ofNat 64 104 := by
     unfold MState.addr; rw [r15_5]; rfl
-  have st6 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime { s1 with m := m5 } []
+  have st6 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtime { s1 with m := m5 } []
       { s1 with m := m6 } := by
     refine .localOp rfl opsR (.store (r := 0#u8) (b := 15#u8) (off := 104#i32)
       (by rw [pc5]; rfl) (by unfold IsGpr; decide)
@@ -284,7 +276,7 @@ theorem path_to_apply (runtime : Runtime Unit) : ∃ m7 : MState,
     rw [addr6]
     exact Sim.F0.read64_write64_apart _ _ _ _ (apart_of_sep (by decide) (by decide) (by decide))
   let m7 := (m6.set 6 (4297195545#u64 : Std.U64).bv).adv
-  have st7 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime { s1 with m := m6 } []
+  have st7 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtime { s1 with m := m6 } []
       { s1 with m := m7 } :=
     .localOp rfl opsR (.movRI (d := 6#u8) (imm := 4297195545#u64)
       (by rw [show m6.pc = 6 by simp [m6, MState.adv, MState.store64, pc5]]; rfl)
@@ -310,7 +302,7 @@ theorem path_to_apply (runtime : Runtime Unit) : ∃ m7 : MState,
   · rw [mem7, Memory.read64_write64_same, f0_eq]
 
 /-- Op 7 of function 1 calls the `apply_mfa_packed` thunk. -/
-theorem callee7 : (iF0.tbl Unit).calleeAt iF0.prog 1 7 = some (.thunk .applyMfaPacked) := rfl
+theorem callee7 : (iF0.tbl Bool).calleeAt iF0.prog 1 7 = some (.thunk .applyMfaPacked) := rfl
 
 end path
 
@@ -386,57 +378,57 @@ theorem isApply_live (m f n : Nat) : runtimeLive.isApply m f n = false := by
 `x_regs[0]` represents `[{ok, <<"x">>}]`, a binary inside a tuple inside a list. -/
 theorem nested_hop_f0 :
     ∃ hop : RankedSimulationRel
-        (MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtimeLive)
-        (MachEv.Ends iF0.arch iF0.abi iF0.prog (iF0.tbl Unit))
+        (MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtimeLive)
+        (MachEv.Ends iF0.arch iF0.abi iF0.prog (iF0.tbl Bool))
         (stepEdge (resumeStep (FullSsa.step runtimeLive loweredLive)))
         (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtimeLive loweredLive)))),
       hop.related sG (State.initial ⟨31, 4⟩ processMI []) [] ∧
       (∀ {m s owed}, hop.related m s owed →
-        GuardLC iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) (objRows iF0.arch objF0) m) ∧
+        GuardLC iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) (objRows iF0.arch objF0) m) ∧
       ∃ m s owed, hop.related m s owed ∧
-        (iF0.tbl Unit).calleeAt iF0.prog m.func m.m.pc = some (.thunk .applyMfaPacked) ∧
+        (iF0.tbl Bool).calleeAt iF0.prog m.func m.m.pc = some (.thunk .applyMfaPacked) ∧
         -- the native call: the thunk entry `t` entered from `m`, its `get_module_info/1` edge, and
         -- the MachEv successor `m'` THUNK-RETURN names for that edge (`X86RtReturn`)
         ∃ t out v tr m' s' owed',
           X86RtEnter iF0.prog (x86Scratch (.thunk .applyMfaPacked)) m t ∧
           EventEdge (x86LTSR objF0.text objF0.relocs dataAddr) abiLive runtimeLive
             (x86RedsBackend objF0.text) objF0.redsSites ⟨t, m.proc.world⟩ out v ∧
-          RowSat Arch.x86 abiReal iF0.prog runtimeLive (iF0.tbl Unit).signals
-            ((iF0.tbl Unit).row (.thunk .applyMfaPacked)) m tr m' ∧
+          RowSat Arch.x86 abiReal iF0.prog runtimeLive (iF0.tbl Bool).signals
+            ((iF0.tbl Bool).row (.thunk .applyMfaPacked)) m tr m' ∧
           eraseInternalEvents out = eraseInternalEvents tr ∧ v.world = m'.proc.world ∧
           v.cpu.pc = opAddrOf iF0.prog m'.func m'.m.pc ∧ RegsRelX86 m'.m v.cpu ∧
-          MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtimeLive m tr m' ∧
+          MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtimeLive m tr m' ∧
           hop.related m' s' owed' ∧
           FullRepr (heapView iF0.arch iF0.prog m') (ctxWord iF0.abi m' (.xReg 0))
             F0.NestedResult.gmiResult := by
   have safe : SafeFrom (FullSsa.step runtimeLive loweredLive)
       (State.initial ⟨fcR.modAtom, fcR.base⟩ processMI []) := by
     rw [fcR_point]; exact safeLive runtimeLive
-  have h := machSim_live_glc (W := Unit) (runtime := runtimeLive) instanceOf_f0
-    (by rw [tbl_eq]; exact progOfImage_r Unit) rfl entryNoRowF0 ⟨_, loweredLive_eq⟩
+  have h := machSim_live_glc (W := Bool) (runtime := runtimeLive) instanceOf_f0
+    (by rw [tbl_eq]; exact progOfImage_r Bool) rfl entryNoRowF0 ⟨_, loweredLive_eq⟩
     (fun m f n _ => isApply_live m f n) (fun m f n _ _ => isApply_live m f n)
-    inFrameF0 (safepointOf_machStackRoots instanceOf_f0) _ (checkedF0 Unit) sG 1 fcR processMI []
+    inFrameF0 (safepointOf_machStackRoots instanceOf_f0) _ (checkedF0 Bool) sG 1 fcR processMI []
     initG hfcG bootG arrivalsOk_live safe
   rw [fcR_point] at h
   obtain ⟨hop, h0, hg, -⟩ := h
   obtain ⟨m7, path, F⟩ := path_to_apply runtimeLive
   obtain ⟨_, _, x7, owed7, -, rel7, -⟩ := hop.replay path h0
-  let s7 : MachEv.State Unit := { sG with m := m7, entered := true }
-  have hc : (iF0.tbl Unit).calleeAt iF0.prog s7.func s7.m.pc = some (.thunk .applyMfaPacked) := by
-    show (iF0.tbl Unit).calleeAt iF0.prog 1 m7.pc = _
+  let s7 : MachEv.State Bool := { sG with m := m7, entered := true }
+  have hc : (iF0.tbl Bool).calleeAt iF0.prog s7.func s7.m.pc = some (.thunk .applyMfaPacked) := by
+    show (iF0.tbl Bool).calleeAt iF0.prog 1 m7.pc = _
     rw [F.pc]; exact callee7
   have running : s7.outcome = .running := rfl
   obtain ⟨⟨guard, -⟩, chainHere, -, inm, -⟩ := hg rel7
   have csok := guard.1 _ hc
-  have hp : ProgOfImage Arch.x86 objF0 noLiterals bootRetBV iF0.prog (iF0.tbl Unit) := by
-    rw [tbl_eq]; exact progOfImage_r Unit
+  have hp : ProgOfImage Arch.x86 objF0 noLiterals bootRetBV iF0.prog (iF0.tbl Bool) := by
+    rw [tbl_eq]; exact progOfImage_r Bool
   have sep : Separated Arch.x86 abiReal s7 := sep_of s7 rfl rfl rfl F.heap F.limit
   have ops7 : iF0.prog.funcs[s7.func]? = some Sim.F0.WitnessStF0.opsB := opsR
   have nl : nextNonLabel Sim.F0.WitnessStF0.opsB s7.m.pc = 7 := by
     show nextNonLabel _ m7.pc = 7
     rw [F.pc]
     exact nextNonLabel_of_not_label (op := .CallFunc 4294967292#u32 1#u32) rfl (fun _ h => by cases h)
-  have chain : ((iF0.tbl Unit).row (.thunk .applyMfaPacked)).collects = true →
+  have chain : ((iF0.tbl Bool).row (.thunk .applyMfaPacked)).collects = true →
       GcChain Arch.x86 iF0.prog (objRows Arch.x86 objF0) s7.m.pc s7 ∧
         RootsInStack Arch.x86 iF0.prog s7 ∧ CurRootsInStack Arch.x86 iF0.prog s7.m.pc s7 := by
     intro hcol
@@ -462,7 +454,7 @@ theorem nested_hop_f0 :
   obtain ⟨hm, hf⟩ := gmi_names hl.2.1
   have edge := EventEdge.bif (I := x86LTSR objF0.text objF0.relocs dataAddr) (abi := abiLive)
     (runtime := runtimeLive) (reds := x86RedsBackend objF0.text) (costs := objF0.redsSites)
-    (world := ()) hcall (bifStep_gmi hm hf _ _ _) rfl
+    (world := false) hcall (bifStep_gmi hm hf _ _ _) rfl
   obtain ⟨o38, ho38, hr38⟩ := liveState_live.1
   have hrel : RelocAtX86 objF0.relocs o38 (x86CalleeSym (.thunk .applyMfaPacked)) := by
     rw [calleeSym_apply]; exact hr38
@@ -474,12 +466,12 @@ theorem nested_hop_f0 :
   have hhi : (s7.m.regs Arch.x86.spReg).toNat ≤ s7.stackTop.toNat := by
     show (m7.regs 4).toNat ≤ (sp0 + 8).toNat
     rw [F.sp]; decide
-  obtain ⟨tr, s8, rs, er, hw8, -, hres8⟩ := (live_thunk iF0.prog (iF0.tbl Unit) hp (.thunk .applyMfaPacked)
+  obtain ⟨tr, s8, rs, er, hw8, -, hres8⟩ := (live_thunk iF0.prog (iF0.tbl Bool) hp (.thunk .applyMfaPacked)
     o38 hrel (tOf m7) s7 hpc running hc csok sep hctx hlo hhi
     (fun h => ⟨(chain h).1, (chain h).2.1⟩) (fun h => (chain h).2.2) inm enter).1 _ _ edge
   -- `apply_mfa_packed` resumes at the next op: the return's pc and registers.
   obtain ⟨hpc8, hregs8⟩ := hres8
-  have step8 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtimeLive s7 tr s8 :=
+  have step8 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtimeLive s7 tr s8 :=
     .rtCall running hc csok rs
   obtain ⟨_, _, x8, owed8, -, rel8, -⟩ := hop.replay (.cons step8 (.nil _)) rel7
   refine ⟨hop, h0, hg, s7, x7, owed7, rel7, hc, tOf m7, _, _, tr, s8, x8, owed8, enter, edge, rs, er,

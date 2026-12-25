@@ -40,7 +40,7 @@ open BeamcProofs.Top BeamcProofs.Top.General
 open BeamcProofs.Top.CutCtxOf BeamcProofs.Top.CutProg BeamcProofs.Top.CutInst
 open BeamcProofs.Top.CutFollowedProg (runData calleeRow calleeRow_ok bifKeys_of)
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (programExt_exports_of_none)
-open BeamcProofs.Top.F0.CutStats (Stats fetchLocal_unit fetchCommute_unit rtAdmitted rt_of_all)
+open BeamcProofs.Top.F0.CutStats (Stats fetchLocal_of_same fetchCommute_of_still rtAdmitted rt_of_all)
 open BeamcProofs.Top.LoadsImageWitness (noLiterals)
 open BeamcProofs.Top.R10.Accepted (accepted_r10 raiseEnds raisesG raise_made)
 open BeamcProofs.Top.R10.Sample
@@ -87,10 +87,22 @@ def codeR : FullSsa.Program := (programExt progR importsR none).get code_isSome
 theorem codeR_eq : programExt progR importsR none = some codeR := (Option.some_get code_isSome).symm
 
 /-- A runtime with the sample's atom table. -/
-def runtimeR : Runtime Unit := { ThunkReturnLive.runtimeLive with atomNames := atoms.val }
+def runtimeR : Runtime Bool := { ThunkReturnLive.runtimeLive with atomNames := atoms.val }
+
+/-- Its builtins answer the same in both worlds. -/
+theorem runtimeR_same (w w' : Bool) (callerMod modAtom funAtom : Nat) (args : List FullVal) :
+    (runtimeR.bifStep w' callerMod modAtom funAtom args).1 = (runtimeR.bifStep w callerMod modAtom funAtom args).1 := by
+  unfold Runtime.bifStep
+  cases pureOutcome runtimeR.atomNames modAtom funAtom args <;> rfl
+
+/-- Its builtins leave the world as it was. -/
+theorem runtimeR_still (w : Bool) (callerMod modAtom funAtom : Nat) (args : List FullVal) :
+    (runtimeR.bifStep w callerMod modAtom funAtom args).2.1 = w := by
+  unfold Runtime.bifStep
+  cases pureOutcome runtimeR.atomNames modAtom funAtom args <;> rfl
 
 /-- The sample's environment. -/
-noncomputable def envR : CutEnv Unit where
+noncomputable def envR : CutEnv Bool where
   runtime := runtimeR
   code := codeR
   names := ExtCtx.ofProgram progR
@@ -100,7 +112,7 @@ noncomputable def envR : CutEnv Unit where
   litAddr := fun _ => none
 
 /-- The sample's whole program of the checker's data. -/
-noncomputable def wholeR (D : Nat → CutFnData) (W : Nat → SegCalls) : WProg Unit :=
+noncomputable def wholeR (D : Nat → CutFnData) (W : Nat → SegCalls) : WProg Bool :=
   wprog envR progR none machR.functions.val.length D W (runData linkR)
 
 theorem linked_r10 : LinkedX86 envR machR where
@@ -230,7 +242,7 @@ theorem stats_of_data {k : Usize}
   have L := linked_r10
   have st := progStruct_of_cut h
   have U := CutCallers.ulensOf_ok linkR
-  obtain ⟨dep, fl, code⟩ := CodeStaticCut.codeStatic_of_cut (World := Unit) (unpack := unpackMfa)
+  obtain ⟨dep, fl, code⟩ := CodeStaticCut.codeStatic_of_cut (World := Bool) (unpack := unpackMfa)
     (exportOf := exportR) h L.funcs L.frame L.mask L.roots L.xret L.flags
   exact
     { x86 := rfl
@@ -242,8 +254,8 @@ theorem stats_of_data {k : Usize}
       keys := KeysOf.keys_of (rd := runData linkR) A rfl atomName_r10
       bifKeys := bifKeys_of (rd := runData linkR) L A rfl atomName_r10
       bifLink := fun pid => BifLinkOf.bifLink_of (rd := runData linkR) h L A U (fun _ => rfl) builtins_r10
-        (f0ApplyFree_of_table (table := atoms.val) (fun _ => rfl) rfl) (fetchLocal_unit _ _)
-        (fetchCommute_unit _ pid _) xret_ne
+        (f0ApplyFree_of_table (table := atoms.val) (fun _ => rfl) rfl) (fetchLocal_of_same runtimeR_same _)
+        (fetchCommute_of_still runtimeR_still pid _) xret_ne
       raise := fun g hg ci j c hC n hop => CutCallers.raiseCode_of (rd := runData linkR) h L A U hg hC hop
       frame := fun g hg => (StubStatOf.mfIn_of L A hg).frame
       regs := fun g hg => StubStays.regsAre_x86 (StubStatOf.regs_of A hg)
@@ -258,13 +270,13 @@ theorem owes_of_data {k : Usize}
     (h : certcheck_mach.path_check.check_program_cut lowR .LinuxX86_64 machR certs =
       ok (k, BeamcCore.CertCheck.opt_verify.VALID))
     (A : ProgData lowR machR certs sigs envR progR none D W) (cert : MachRel.Cert)
-    (s0 : MachEv.State Unit) (σ0 : FullMachine.State Unit)
+    (s0 : MachEv.State Bool) (σ0 : FullMachine.State Bool)
     (b : FollowRun.Boot (wholeR D W) abiReal cert s0 σ0) :
     FollowStub.RunsOwe (wholeR D W) abiReal calleeRow σ0 s0 := by
   have S := stats_of_data h A
   exact CutFollowedProg.owes_of (rd := runData linkR) h linked_r10 A (CutCallers.ulensOf_ok linkR) S.prog
     atomNames_r10 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.rt s0 σ0 b
-    (fetchCommute_unit runtimeR σ0.process.pid atoms.val)
+    (fetchCommute_of_still runtimeR_still σ0.process.pid atoms.val)
 
 end
 
@@ -330,7 +342,7 @@ theorem raise_call {World : Type} {certs : Slice certfmt.Cert} {sigs : Slice (U3
 /-! ## What the sample exercises -/
 
 section
-variable {P : WProg Unit} (code : P.prog.funcs = machR.functions.val.map (·.ops.val))
+variable {P : WProg Bool} (code : P.prog.funcs = machR.functions.val.map (·.ops.val))
 include code
 
 theorem opAt_eq (g pc : Nat) : P.prog.opAt g pc = linkR.opAt g pc := by
@@ -367,7 +379,7 @@ end
 /-- **R10 on the second sample**: the facts hold together, `CutFollowedProg.owes_of` applies, the producer has a call
 at `g`'s raise, and `f`'s call of `g` has its check, on a propagation code. -/
 theorem together_r10 :
-    ∃ (P : WProg Unit) (exportOf : Nat → Nat → Nat → Option (BitVec 64)),
+    ∃ (P : WProg Bool) (exportOf : Nat → Nat → Nat → Option (BitVec 64)),
       P.prog.funcs = machR.functions.val.map (·.ops.val) ∧ P.nfun = 5 ∧
         P.tbl.thunkOf = reservedThunk ∧ Stats P calleeRow (sigsOf progR) exportOf atoms.val ∧
         (∀ cert s0 σ0, FollowRun.Boot P abiReal cert s0 σ0 → FollowStub.RunsOwe P abiReal calleeRow σ0 s0) ∧

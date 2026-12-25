@@ -130,7 +130,9 @@ def NativeMachEvConclAt {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend
         (∃ trace, MachEv.Killed i.arch i.abi i.prog (i.tbl World) m trace)) →
       (∃ events t', NativeEdge isa reds model obj t events t') ∨
         (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu ∨
-          ∃ e, model.abi.envEndAt t.cpu t.world e)
+          ∃ e, model.abi.envEndAt t.cpu t.world e) ∧
+    -- the worlds agree: a related native state is in the machine state's world
+    (∀ {t m owed}, outer.related t m owed → t.world = m.proc.world)
 
 /-- `NativeMachEvConclAt` with its instance named: what `NativeMachEvConclAt` says of some instance, said of
 `i`. The x86-64 hop proves it at the instance of the validated encoding (`nativeMachEv_x86_enc`), which the CUT build's
@@ -170,7 +172,9 @@ def NativeMachEvConclFor {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacken
         (∃ trace, MachEv.Killed i.arch i.abi i.prog (i.tbl World) m trace)) →
       (∃ events t', NativeEdge isa reds model obj t events t') ∨
         (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu ∨
-          ∃ e, model.abi.envEndAt t.cpu t.world e)
+          ∃ e, model.abi.envEndAt t.cpu t.world e) ∧
+    -- the worlds agree: a related native state is in the machine state's world
+    (∀ {t m owed}, outer.related t m owed → t.world = m.proc.world)
 
 theorem NativeMachEvConclFor.at {World : Type} {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     {model : NativeModel isa.St World} {target : BeamcCore.Opt.Target} {st : Stages}
@@ -188,9 +192,9 @@ theorem NativeMachEvConclAt.mono {World : Type} {isa : Spec.Mach.LTS} {reds : Re
     (h : NativeMachEvConclAt isa reds model target st img obj bootRet literals G)
     (weaker : ∀ i m, G' i m → G i m) :
     NativeMachEvConclAt isa reds model target st img obj bootRet literals G' := by
-  obtain ⟨i, inst, ret, lits, progOf, sees, outer, boot, progress⟩ := h
+  obtain ⟨i, inst, ret, lits, progOf, sees, outer, boot, progress, worlds⟩ := h
   exact ⟨i, inst, ret, lits, progOf, sees, rankedSim_guardMono outer (fun h => weaker i _ h), boot,
-    fun rel g => progress rel (weaker i _ g)⟩
+    fun rel g => progress rel (weaker i _ g), fun rel => worlds rel⟩
 
 /-- **The headline's conclusion**: the guard is `GuardLC` over the object's stack-map rows. -/
 def NativeMachEvConcl {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
