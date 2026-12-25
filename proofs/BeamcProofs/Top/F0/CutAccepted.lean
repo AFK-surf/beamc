@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.EvalSparse
+import BeamcProofs.Sim.BeamToSsa.LiftBifSearch
 import BeamcProofs.Top.F0.CutCerts
 
 /-!
@@ -16,6 +17,7 @@ open Aeneas Aeneas.Std Result ControlFlow BeamcCore.CertCheck
 open scoped BeamcProofs.CertCheck.Eval BeamcProofs.CertCheck.EvalSparse
 open BeamcProofs.Top.F0.CutCerts (certsF0)
 open BeamcProofs.Top.F0.RunData (stF0 vec)
+open BeamcProofs.Sim.BeamToSsa.LiftBifSearch (len_ok resolves_of_search)
 
 set_option maxRecDepth 1048576
 set_option maxHeartbeats 3000000
@@ -42,6 +44,44 @@ theorem calls_f0 : certcheck_mach.path_check.cut_calls stF0.low .LinuxX86_64 stF
   rcases System.Platform.numBits_eq with h | h
   all_goals (conv_lhs => cbv)
   all_goals rfl
+
+/-! ### The builtin the sample tail-calls -/
+
+/-- The names `erlang:get_module_info/1,2`, on the bytes. -/
+def isModuleInfo (m f : List U8) (a : U32) : Bool :=
+  m.map (·.val) == [101, 114, 108, 97, 110, 103] &&
+  f.map (·.val) == [103, 101, 116, 95, 109, 111, 100, 117, 108, 101, 95, 105, 110, 102, 111] &&
+  (a.val == 1 || a.val == 2)
+
+theorem bytes_ext {l l' : List U8} (h : l.map (·.val) = l'.map (·.val)) : l = l' :=
+  List.map_injective_iff.mpr (fun _ _ e => UScalar.eq_of_val_eq e) h
+
+/-- `resolves_to_bif` on those names, without evaluating the builtin table under `cbv`; the kernel searches it
+once per arity. -/
+theorem resolves_module_info (m f : Str) (a : U32) :
+    BeamcCore.CertCheck.ssa.bifs.resolves_to_bif m f a =
+      if isModuleInfo m.val f.val a = true then ok true
+      else BeamcCore.Lift.ssa.bifs.resolves_to_bif m f a := by
+  show BeamcCore.Lift.ssa.bifs.resolves_to_bif m f a = _
+  split
+  · rename_i h
+    simp only [isModuleInfo, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨hm, hf⟩, ha⟩ := h
+    have em : m = Slice.from [101#u8, 114#u8, 108#u8, 97#u8, 110#u8, 103#u8] (len_ok _ (by decide)) :=
+      Slice.ext _ _ (by rw [Slice.from_val]; exact bytes_ext (hm.trans (by decide)))
+    have ef : f = Slice.from [103#u8, 101#u8, 116#u8, 95#u8, 109#u8, 111#u8, 100#u8, 117#u8, 108#u8, 101#u8, 95#u8,
+        105#u8, 110#u8, 102#u8, 111#u8] (len_ok _ (by decide)) :=
+      Slice.ext _ _ (by rw [Slice.from_val]; exact bytes_ext (hf.trans (by decide)))
+    rw [em, ef]
+    rcases ha with ha | ha
+    · rw [show a = 1#u32 from UScalar.eq_of_val_eq (ha.trans (by decide))]
+      exact resolves_of_search (by decide +kernel)
+    · rw [show a = 2#u32 from UScalar.eq_of_val_eq (ha.trans (by decide))]
+      exact resolves_of_search (by decide +kernel)
+  · rfl
+
+attribute [local cbv_opaque] BeamcCore.CertCheck.ssa.bifs.resolves_to_bif
+attribute [local cbv_eval] resolves_module_info
 
 /-- The check of function `fi`. -/
 def checkF0 (fi : Usize) : Result U8 :=
@@ -133,13 +173,13 @@ theorem accepted_f0 : certcheck_mach.path_check.check_program_cut stF0.low .Linu
   have loop := loop_f0
   unfold loopF0 at loop
   unfold certcheck_mach.path_check.check_program_cut
-  simp only [same, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, sigs_f0, bind_tc_eq, bind_ok, three, header_f0,
-    valid_eq, calls_f0]
-  rw [valid_eq] at loop
-  first
-  | simp only [loop, bind_ok, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, calls_f0]
-  | (erw [loop]; simp only [bind_ok, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, calls_f0])
-  | (erw [loop]; rfl)
-  | (trace_state; fail "accepted_f0: the last step")
+  have zero : ¬ ((0#u8 : U8) != 0#u8) = true := by simp
+  rw [valid_eq] at loop ⊢
+  simp only [same, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, sigs_f0, bind_ok, header_f0, calls_f0]
+  refine (ite_eq_right three).trans ?_
+  refine (ite_eq_right zero).trans ?_
+  rw [loop]
+  refine (bind_ok _ _).trans ?_
+  exact ite_eq_right zero
 
 end BeamcProofs.Top.F0.CutAccepted
