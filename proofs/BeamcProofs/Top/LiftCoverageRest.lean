@@ -74,7 +74,7 @@ def EntryAgreeAll : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram),
     Setting runtime core real lifted folded → ProgramShape real.beam →
-    LiftVisibleExports.OtpBifTableN real.link real.link.names →
+    LiftVisibleExports.BifFirstExactN real.link real.link.names →
     ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) real.funTable = some input →
     ∀ call (process : Process World) start s,
       SourceBoot real.canonical call process start → call.entry input = some s →
@@ -117,7 +117,7 @@ def WaitsAll : Prop :=
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (entry linkedEntry : State World),
     Setting runtime core real lifted folded → ProgramShape real.beam →
-    LiftVisibleExports.OtpBifTableN real.link real.link.names → CleanEntry entry → ExportedEntry folded entry →
+    LiftVisibleExports.BifFirstExactN real.link real.link.names → CleanEntry entry → ExportedEntry folded entry →
     SafeFrom (LiftGuard.sourceStep runtime folded) entry →
     LiftMixed.StatesAgree core lifted entry linkedEntry →
     ∃ waiting, WaitsCovered runtime core folded lifted entry linkedEntry waiting
