@@ -181,7 +181,7 @@ theorem ProgStruct.acc (h : ProgStruct low mach) {g : Nat} (hg : g < mach.functi
   obtain ⟨_, _, hc⟩ := h g hg
   exact structAcc_of_ok hc
 
-/-- The record of function `g`, with its cut-only checks (102 to 115). -/
+/-- The record of function `g`, with its cut-only checks (102 to 116). -/
 theorem ProgStruct.shape (h : ProgStruct low mach) {g : Nat} (hg : g < mach.functions.val.length) :
     ∃ x : RFx, StructAcc .LinuxX86_64 mach.functions.val[g] x ∧
       BeamcCore.CertCheck.mach_verify.cert.cut_shape_why .LinuxX86_64 (alloc.vec.Vec.len low.functions) x =
