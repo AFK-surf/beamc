@@ -115,6 +115,10 @@ pub const ERR_ENTRY_LABEL: u16 = 28;
 /// A `Label` id at or above `num_labels` or bound twice, or a label count that reaches `NONE`
 /// (`produce`'s labels checks).
 pub const ERR_LABELS: u16 = 29;
+/// A direct BIF call to a target that is not an admitted builtin (`f0_builtin`), as the packed
+/// resolver's (`ERR_PACKED_MFA_NONTAIL`): the runtime gate stops the instance there, or, at an
+/// argument row, runs a call FETCH-COMMUTE is not claimed of (R-RT-BIF-GATE); refused.
+pub const ERR_DIRECT_BIF_ADMIT: u16 = 30;
 
 /// A short name of refusal `c` (census tables).
 pub fn err_name(c: u16) -> &'static str {
@@ -146,6 +150,7 @@ pub fn err_name(c: u16) -> &'static str {
         ERR_REG_ROLE => "write-outside-reg-roles",
         ERR_ENTRY_LABEL => "entry-label-not-a-cut",
         ERR_LABELS => "labels",
+        ERR_DIRECT_BIF_ADMIT => "direct-bif-not-admitted",
         _ => "op",
     }
 }
@@ -2372,7 +2377,8 @@ fn float_un(p: &Prod, ar: &mut Arena, code: u32, dst: u8, src: u8, s: i64) -> Re
     Ok(Op::Step(StepKind::Float, one(reg_write(p, dst, r)?)))
 }
 
-/// `call_direct` (T8): key in `args[1]` (a constant), operands from `args[2]`, result in `cret`.
+/// `call_direct` (T8): key in `args[1]` (a constant) of an admitted builtin, operands from `args[2]`,
+/// result in `cret`.
 fn call_bif_direct(p: &Prod, mf: &PhysMachFunction, atoms: &[String], ar: &mut Arena, pos: usize, s: i64) -> Result<Op, u16> {
     let key = match const_before(mf, pos, p.ri.args[1]) {
         Some(k) => {
@@ -2385,6 +2391,9 @@ fn call_bif_direct(p: &Prod, mf: &PhysMachFunction, atoms: &[String], ar: &mut A
         None => return Err(ERR_DIRECT_BIF_KEY),
     };
     let (m, f, n) = direct_bif_fun(atoms, key)?;
+    if !admitted_builtin(atoms, m, f, n as u32) {
+        return Err(ERR_DIRECT_BIF_ADMIT);
+    }
     if 2 + n as usize > p.ri.args.len() {
         return Err(ERR_ARGS_BEYOND_X);
     }
@@ -3206,9 +3215,8 @@ mod tests {
     fn a_bif_checked_by_its_own_function_has_another_key() {
         let nv = TERM_THE_NON_VALUE;
         let ri = reg_info(Target::LinuxX86_64);
-        let row = crate::abi_names::direct_bif::MFA_ROWS[0];
-        let atoms = [String::from(row.module), String::from(row.function)];
-        let id = crate::abi_names::direct_bif::lookup(row.module, row.function, row.arity as usize).unwrap() as u32;
+        let atoms = [String::from("erlang"), String::from("monotonic_time")];
+        let id = crate::abi_names::direct_bif::lookup("erlang", "monotonic_time", 1).unwrap() as u32;
         let key = (id * crate::abi_names::direct_bif::MODULE_LIMIT) as u64;
         let cmp = || MachOp::CmpRI { a: ri.cret, imm: nv as i32 };
         let j = |label| MachOp::Jcc { cond: Cond::Eq, label };
@@ -4804,28 +4812,39 @@ mod tests {
         assert!(matches!(run(&with(alloc::vec![MachOp::Label(0), MachOp::Ret], NONE)), Err(ERR_LABELS)));
     }
 
+    /// `erlang:Function/Arity`'s direct call with key `high << 32 | key`, its module and function the two atoms.
+    fn direct_call(function: &str, arity: u8, high: u64) -> Result<SegOut, u16> {
+        let rows = &crate::abi_names::direct_bif::MFA_ROWS;
+        let id = rows.iter().position(|r| r.module == "erlang" && r.function == function && r.arity == arity).unwrap();
+        let key = (id as u64) * crate::abi_names::direct_bif::MODULE_LIMIT as u64;
+        let m = mf(
+            alloc::vec![
+                MachOp::FrameEnter { frame: 16 },
+                MachOp::MovRI { dst: 6, imm: high << 32 | key },
+                call(THUNK_CALL_BIF_DIRECT),
+                MachOp::FrameExit { frame: 16 },
+                MachOp::Ret,
+            ],
+            16,
+            1,
+            Vec::new(),
+        );
+        let atoms = [String::from("erlang"), String::from(function)];
+        produce(&mut Arena::new(), &m, Target::LinuxX86_64, 1, &[(0, 1)], &atoms)
+    }
+
     #[test]
     fn direct_bif_key_wider_than_u32_refused() {
-        let row = crate::abi_names::direct_bif::MFA_ROWS[0];
-        let atoms = [String::from(row.module), String::from(row.function)];
-        let run = |key: u64| {
-            let m = mf(
-                alloc::vec![
-                    MachOp::FrameEnter { frame: 16 },
-                    MachOp::MovRI { dst: 6, imm: key },
-                    MachOp::CallFunc { func: THUNK_CALL_BIF_DIRECT, safepoint: 0 },
-                    MachOp::FrameExit { frame: 16 },
-                    MachOp::Ret,
-                ],
-                16,
-                1,
-                Vec::new(),
-            );
-            produce(&mut Arena::new(), &m, Target::LinuxX86_64, 1, &[(0, 1)], &atoms)
-        };
-        // Module atom 0, entry 0 of the table: the same low 32 bits with a high bit set are refused.
-        assert!(run(0).is_ok());
-        assert!(matches!(run(1 << 32), Err(ERR_DIRECT_BIF_KEY)));
-        assert!(matches!(run(u64::MAX << 32), Err(ERR_DIRECT_BIF_KEY)));
+        // The same low 32 bits with a high bit set are refused.
+        assert!(direct_call("monotonic_time", 1, 0).is_ok());
+        assert!(matches!(direct_call("monotonic_time", 1, 1), Err(ERR_DIRECT_BIF_KEY)));
+        assert!(matches!(direct_call("monotonic_time", 1, u32::MAX as u64), Err(ERR_DIRECT_BIF_KEY)));
+    }
+
+    /// The direct table is wider than `ADMITTED`: a call of a name outside it is refused, a pure one too.
+    #[test]
+    fn direct_bif_not_admitted_refused() {
+        assert!(matches!(direct_call("process_flag", 2, 0), Err(ERR_DIRECT_BIF_ADMIT)));
+        assert!(matches!(direct_call("length", 1, 0), Err(ERR_DIRECT_BIF_ADMIT)));
     }
 }
