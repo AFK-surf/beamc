@@ -4,9 +4,10 @@ import BeamcProofs.Top.MachEvInst
 /-!
 # CUT-STRUCT-UNCHECKED: the cut-only reasons that read one op at a time (V1b)
 
-What `cut_shape_why` (reasons 102 to 115 of `check_func_struct`) accepting says of each op of the
+What `cut_shape_why` (reasons 102 to 116 of `check_func_struct`) accepting says of each op of the
 function: the StackMap rows of the calls that may collect (103), jumps to a bound label (106), callees in
-range (107), supported ops (108), load sizes (109), the last op (111) and the frame's size (113). The checks that read
+range (107), supported ops (108), load sizes (109), the last op (111), the frame's size (113),
+no jump table (116). The checks that read
 several ops are elsewhere: the resolver's shape (105), the flags (110), the stack check (114).
 -/
 
@@ -120,7 +121,7 @@ theorem scan_ops {ops : alloc.vec.Vec mach.MachOp} {f : mach.MachOp → Result B
     (hop : ops.val[q]? = some op) : f op = ok true :=
   scan_slice hb h q op (by rw [BeamcProofs.Ssa.deref_val]; exact hop)
 
-/-! ## `cut_shape_why`: all of 102 to 115 -/
+/-! ## `cut_shape_why`: all of 102 to 116 -/
 
 /-- The cut-only checks of `check_func_struct` on its record. -/
 structure ShapeAcc (target : Target) (nfuncs : Usize) (x : RFx) : Prop where
@@ -152,6 +153,8 @@ structure ShapeAcc (target : Target) (nfuncs : Usize) (x : RFx) : Prop where
   probe : BeamcCore.CertCheck.mach_verify.cert.stack_checked x = ok true
   /-- 115 -/
   regRoots : BeamcCore.CertCheck.mach_verify.cert.reg_roots_saved x.mf = ok true
+  /-- 116 -/
+  tables : alloc.vec.Vec.is_empty x.mf.jump_tables = ok true
 
 /-- A test whose failure answers a nonzero code passed. -/
 theorem why_step {x : Result Bool} {k : Result U16} {c : U16}
@@ -186,10 +189,20 @@ theorem shapeAcc_of_why {target : Target} {nfuncs : Usize} {x : RFx}
   rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨hw, h⟩
   · exact absurd (congrArg UScalar.val (Result.ok_injective h)) (by decide)
   obtain ⟨h114, h⟩ := why_step h (by decide)
-  obtain ⟨h115, -⟩ := why_step h (by decide)
-  refine ⟨h102, h103, h105, h106, h107, h108, h109, h110, h111, h112, ?_, h114, h115⟩
+  obtain ⟨h115, h⟩ := why_step h (by decide)
+  obtain ⟨h116, -⟩ := why_step h (by decide)
+  refine ⟨h102, h103, h105, h106, h107, h108, h109, h110, h111, h112, ?_, h114, h115, h116⟩
   have : ¬ i.val < x.frame.val := hw
   omega
+
+/-! ## 116 -/
+
+/-- 116: no jump table. -/
+theorem ShapeAcc.no_tables {target : Target} {nfuncs : Usize} {x : RFx} (a : ShapeAcc target nfuncs x) :
+    x.mf.jump_tables.val = [] := by
+  have h := a.tables
+  simp [alloc.vec.Vec.is_empty] at h
+  exact List.eq_nil_of_length_eq_zero (by simpa using h)
 
 /-! ## 107, 108, 109, 111 -/
 

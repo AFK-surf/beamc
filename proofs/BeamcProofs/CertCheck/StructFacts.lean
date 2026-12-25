@@ -98,7 +98,7 @@ theorem classes_ok_cut_true {x : RFx}
   · rw [hbt] at hb; exact hb
   · simp at h
 
-/-- **`check_func_struct` accepting** gives `StructAcc`, and the cut-only checks (102 to 115) of the same
+/-- **`check_func_struct` accepting** gives `StructAcc`, and the cut-only checks (102 to 116) of the same
 record. -/
 theorem structShape_of_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
     {target : Target} {mf : BeamcCore.Mach.mach.PhysMachFunction}

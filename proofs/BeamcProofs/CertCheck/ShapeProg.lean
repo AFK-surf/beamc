@@ -66,6 +66,23 @@ theorem ProgStruct.recOf (h : ProgStruct low mach) (hin : ProgIn mach P) {g : Na
   obtain ⟨x, a, w⟩ := h.shape hg
   exact ⟨x, rec_of hin hg a w hf⟩
 
+/-- 116 (MACHEV-JUMP-TABLE): no function has a jump table, the cut route's `check_program_strict_noTables`. -/
+theorem ProgStruct.noTables (h : ProgStruct low mach) :
+    ∀ g (hg : g < mach.functions.val.length), mach.functions.val[g].jump_tables.val = [] := by
+  intro g hg
+  obtain ⟨x, a, w⟩ := h.shape hg
+  rw [← a.hmf]
+  exact (shapeAcc_of_why w).no_tables
+
+/-- 116: so no op of a program with the selected functions' tables dispatches through one: `ProgOk.noDense` on the
+cut route. -/
+theorem ProgStruct.noDense (h : ProgStruct low mach)
+    (dense : ∀ g d, P.denseTables g d = BeamcProofs.Top.machDenseTables mach.functions.val g d) :
+    ∀ f pc, P.denseAt f pc = none :=
+  Prog.denseAt_none_of fun g d => by
+    rw [dense]
+    exact BeamcProofs.Top.machDenseTables_none h.noTables g d
+
 /-- 111: no function is empty. -/
 theorem ProgStruct.nonempty (h : ProgStruct low mach) (hin : ProgIn mach P) :
     ∀ (g : Nat) (ops : List beamc_core.mach.MachOp), P.funcs[g]? = some ops → 0 < ops.length := by
