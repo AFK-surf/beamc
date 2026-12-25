@@ -120,7 +120,7 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
       tr (by simp) hA hT hlen (fun j hj => absurd hj (Nat.not_lt_zero _)) y psT lits ht fa vu hy
   obtain ⟨arS0, psS0, wS0, hs⟩ := srcStart_of hA (xmaxW_heap runtime arch prog tbl)
   rcases hsrc arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, hsync, -, -, -, henv, hty, -, -, hlink, -⟩ |
-    ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpos, -⟩
+    ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpos, -⟩
   swap
   · -- at the start no barrier has passed
     exfalso

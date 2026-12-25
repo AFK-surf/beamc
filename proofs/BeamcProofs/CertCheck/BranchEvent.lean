@@ -319,7 +319,7 @@ theorem valOf_of {X : CutCtx World} {c : Nat} {σs : State World} {hv : BeamcPro
   refine ⟨src, pp, ?_, vnl, nf⟩
   rintro ⟨arS0, psS0, wS0, hs⟩ x hx
   rcases src arS0 psS0 wS0 hs with ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, pv, -⟩ |
-    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, pv, -⟩
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, pv, -⟩
   · obtain ⟨k, -, -, h⟩ := pv x hx
     exact ⟨k, h⟩
   · obtain ⟨k, -, -, h⟩ := pv x hx
