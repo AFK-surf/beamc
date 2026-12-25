@@ -91,6 +91,9 @@ def outWrite (cells : List (Nat × Std.U32)) (i : Std.Usize) :
   rw [alloc.vec.Vec.len_val, show (1024#usize : Std.Usize).val = 1024 by scalar_tac]
   exact tabOf_length cells
 
+theorem resize_nil {α : Type} (m : Nat) (x : α) : ([] : List α).resize m x = List.replicate m x := by
+  simp [List.resize]
+
 /-- A resize of the empty vector to 1024 slots. -/
 theorem resize_new (n : Std.Usize) (hn : n.val = 1024) :
     alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n ssa_sym.sym.NONE = ok (tabOf []) := by
@@ -104,15 +107,15 @@ theorem resize_new (n : Std.Usize) (hn : n.val = 1024) :
   rw [tabOf_val, show look [] = Function.const Nat ssa_sym.sym.NONE from funext fun _ => rfl, List.map_const,
     List.length_range]
   simp only [alloc.vec.Vec.from_val, hval, hn]
-  change ([] : List Std.U32).resize 1024 ssa_sym.sym.NONE = List.replicate 1024 ssa_sym.sym.NONE
-  simp [List.resize]
+  exact resize_nil 1024 ssa_sym.sym.NONE
 
 /-- **`Arena.new`** is the empty arena over the folded table. -/
 @[scoped cbv_eval] theorem new_eq : ssa_sym.sym.Arena.new =
     ok { nodes := alloc.vec.Vec.new _, table := tabOf [], fresh := 0#u32, overflow := false } := by
   unfold ssa_sym.sym.Arena.new
   rw [resize_new 1024#usize (by scalar_tac)]
-  rfl
+  change Std.bind (ok _) _ = _
+  rw [bind_ok]
 
 attribute [scoped cbv_opaque] tabOf outRead outWrite ssa_sym.sym.Arena.new
 
