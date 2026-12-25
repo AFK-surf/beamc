@@ -48,8 +48,9 @@ one() { # exit as this script's
   (cd "$d/wd" && ORC_OUT="$d/orc.jsonl" timeout 1500 gdb -q -batch -x "$here/orc.py" --args "$d/p.exe" > "$d/gdb.log" 2>&1)
   grep -q '^ORC EXIT' "$d/gdb.log" || { tail -20 "$d/gdb.log"; echo "#CALLTYPES $1: the probe did not reach the program's end"; return 2; }
   # calls that do not return: halt/2 ends the program; sfrows:self_exit_victim/1 is killed by its own
-  # exit signal inside erlang:apply/3. Any other call without a return is not judged (exit 2).
-  local noret=erlang:halt/2; [ "$1" = sfrows ] && noret+=,erlang:apply/3
+  # exit signal inside erlang:apply/3, and the process of sfrows:length_loop/1 while erlang:length/1 yields. Any other call
+  # without a return is not judged (exit 2).
+  local noret=erlang:halt/2; [ "$1" = sfrows ] && noret+=,erlang:apply/3,erlang:length/1
   python3 "$here/ana.py" "$d/orc.jsonl" "$d/p.exe" "$root" "$d/modules.txt" "$d/ana" "$noret" > "$d/ana.txt" || { tail -5 "$d/ana.txt"; return 2; }
   grep '^#ORC' "$d/ana.txt"
   escript "$here/r1.escript" --check "$d/ana/r1-cases.txt"

@@ -40,10 +40,15 @@ Scope clauses used below (not gaps of a row, recorded once):
     BIF bodies (`b_display` writes stdout directly, `bif.rs:2996`; `b_halt`, `b_load_nif`,
     `b_get_module_info`, `bif.rs:2951-3330`; the Fable seat read the same bodies). The boot entry
     fetches once (`call_xentry`, `exports.rs:1021`), which `BootOk.ahead` carries.
+    **Since the eighth builtin batch (12-25)** the scheduler also fetches while one of the six builtins that yield
+    part-way (`Admitted.suspends`: `++/2`, `lists:member/2`, `lists:reverse/2`, `lists:keyfind/3`, `length/1`,
+    `integer_to_list/1`) is switched out in a bifDirect / applyMfaPacked call: `prepare_slice` again, once before each
+    turn; the builtin's own code fetches nothing.
   * **Clause 1, arrivals come after the row's own effect** (`signals runtime w₁ …`,
     `MachEv.lean:929`). On Yield the fetch is after the suspend's effect, as the clause orders it;
     on Raise, GrowStack, bifDirect and applyMfaPacked there are zero fetches (`Fetches.done`), so
-    the order is moot. No row needs FETCH-LOCAL to reorder a fetch around its BIF, so FETCH-LOCAL
+    the order is moot; so it is for a builtin that yields part-way, which changes nothing in the world
+    (`footprint = 0`) and whose answer depends on its arguments alone: its fetches count as made after it. No row needs FETCH-LOCAL to reorder a fetch around its BIF, so FETCH-LOCAL
     states only the answer (`Runtime.FetchLocal`), not the worlds after.
   * **Clause 2, old words stay a prefix, new ones follow in arrival order** (`Rows.Arrived`). On
     Yield, `handle_signal` (`scheduler.rs:3892`) appends each kept message to the mailbox in drain
@@ -80,7 +85,8 @@ Scope clauses used below (not gaps of a row, recorded once):
 | `thunk bifDirect` — osBody(collects, mayExit, writes exc*, liveX 0), `.bifDirect` | returned `v` | yes | yes | result in `retReg`; GC `collect_at_call` relocates stack roots and exc (`gc.rs:1352`); exc not written on success | — |
 | | raised `e` with a **stale** exception in `exc_reason`/`exc_trace` (any earlier caught exception: catch clears only `exc_class`, `prim.rs:1584-1607`) | **no (P0#3)** | yes | `record_exception` overwrites reason/trace (`exports.rs:58-76`), `attach_bif_stacktrace` may rewrite trace (`:1240-1323`); before: `machRoots` always held exc (`MachEv.lean` `machRoots`), `Relocated` demanded the old values | fixed: exc ∈ `row.ctxWrites` ⇒ not a root of this row; `ExcOf` pins the new values |
 | | raised `e`, no stale exception | yes | yes | old exc words NIL (immediates) | — |
-| | trapping BIF (`EXC_TRAP` / `EXC_WAIT` / `EXC_HIBERNATE`: thunk loops) | **no** (no branch) | **no** | `exports.rs:1196-1222` (`bif_failure_with`) | out of the admitted BIF set: only non-trapping BIFs are admitted (F0 builtins; BIF-oracle step 1 = pure BIFs, lead 21:27). Runtime gate fail-stops others |
+| | BIF that yields part-way (`EXC_TRAP`, `Y_YIELD`) and whose answer depends on its arguments alone | **no** (no branch) | yes (S1) | one `bifStep`, `signals` = the scheduler's fetches meanwhile; no collection until it has answered (`gc.rs` `mapped_stack`, `collect_at_suspend`), then `collects`; the switch frame is below the caller's SP (`bif_fast.rs` `suspend_direct`) | admitted since the seventh batch, with `suspends: true` and `footprint: 0` (`rt_entries_invariants`); an exit fetched meanwhile: S2 |
+| | any other trapping BIF (`EXC_TRAP` / `EXC_WAIT` / `EXC_HIBERNATE`: thunk loops) | **no** (no branch) | **no** | `exports.rs:1196-1222` (`bif_failure_with`) | out of the admitted BIF set. Runtime gate fail-stops others |
 | | exit while in the BIF | S2 | S2 | `mayExit` | — |
 | | `erlang:load_nif/2` (N-CLOSED batch), built-in library bound: `ok`, or `{error, {reload, _}}` on a second load | — | yes (S1) | `b_load_nif` `bif.rs:2951-2970` returns both as values (`Ok(..)`), `nif.rs:735/753` `Reload`; installs into the NIF table (`Runtime.nifLoaded`, world), no signal. Its other effects (`nif.rs:754-837`): the library's built-in `load` callback (inside beamrt, N-CLOSED), the resource-type table, `NIF_GEN += 1`, the cleared call cache: beamrt-internal state compiled code observes only through `nifLoaded` and the `NifStart` lookup, so no further world component. Every installed function is a `gated_nif` stub in a certified image (no NIF function admitted yet) | — |
 | | `erlang:load_nif/2`, library not built in / function not admitted | — | S2 | certified gate `nif::load_certified` / `gated_nif` + `check_gated` → `fatal::gated` `_exit(78)` (#1594 E3): a `Halts` end, not a `RowSat` successor | — |

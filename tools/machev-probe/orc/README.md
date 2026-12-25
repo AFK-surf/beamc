@@ -45,8 +45,8 @@ operand checks on those types, so a value outside them is a stuck source run (cl
   `test_calltypes.py` (run first) is the negative control.
 - Also exit 2: a dispatch that returned neither a builtin's answer nor a function entry of the image
   (a wrong `beamc_xret` would otherwise hide every packed result), and a call whose return was not
-  seen, except the ones `calltypes.sh` names (`halt/2`; in sfrows the `erlang:apply/3` its process
-  is killed in).
+  seen, except the ones `calltypes.sh` names (`halt/2`; in sfrows the `erlang:apply/3` and the
+  `erlang:length/1` a process of its own is killed in).
 - Counted, not judged: a call that raised; a call that resolved to a function of the image; a function
   `beam_call_types` gives no return type (`any`: erlc drops no check on it), listed by name.
 
