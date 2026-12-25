@@ -143,7 +143,7 @@ theorem termLane_of_out {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar2 arF
     (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF) (no2 : ar2.overflow = false)
     (term : ∀ x, TermVal ar2 st1.terms.val x → ∀ t v, vn x.val = some (t, v) → t = .Term) :
     TermLane ar2 roots st2.regs.val st2.mem.val vn := by
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, -, -, -, -, hcar, g12, hlen, hreg, -⟩ := out
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, -, -, -, hcar, g12, hlen, hreg, -⟩ := out
   have no1 := BeamcProofs.CertCheck.WalkGcStep.no_back g12.2.1 no2
   -- a node that is no value node
   have nov : ∀ {i : Nat} {w : WNode} {G : Prop}, (wArena ar2)[i]? = some w → isValueNode w = false →
@@ -170,7 +170,7 @@ theorem gcOut_mid {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar2 arF : Are
     (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF) :
     ar.nodes.val <+: ar1.nodes.val ∧ ar1.nodes.val <+: ar2.nodes.val ∧ ar2.nodes.val <+: arF.nodes.val ∧
       (ar2.overflow = true → arF.overflow = true) ∧ st1.terms = st.terms ∧ st1.unboxed = st.unboxed := by
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, -, -, ch, -, hub, -, g12, -, -, -, -, -, -, -, fin⟩ := out
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, -, -, ch, -, hub, -, g12, -, -, -, -, -, -, -, fin⟩ := out
   refine ⟨ch.1.1.1, g12.1, ?_, ?_, ch.1.2.2.2.2.2.2.2.1, hub⟩
   · rcases fin with ⟨e, -⟩ | ⟨-, -, i6, st4, hg, -, -⟩
     · rw [e]
@@ -277,12 +277,89 @@ theorem gcRoots_ok {arC : Arena} {s : opt_verify.seg.Segment}
   · rw [if_neg hn] at h
     exact absurd (Result.ok_injective h) hn
 
-/-- `step_tree_ok` checks a barrier's roots. -/
-theorem step_tree_roots {ar : Arena} {st : opt_verify.seg.SymStep}
+/-- **`roots_unwritten`**: no write is at a root. -/
+theorem rootsUnwritten_loc {roots : Slice opt_verify.seg.Loc} {ws : Slice opt_verify.seg.Write}
+    (h : opt_verify.seg.roots_unwritten roots ws = ok true) :
+    ∀ w ∈ ws.val, certcheck_mach.loc_in roots w.loc = ok false := by
+  unfold opt_verify.seg.roots_unwritten opt_verify.seg.roots_unwritten_loop at h
+  have post := BeamcProofs.Opt.Escape.loop_success
+    (fun (x : Bool × Usize) => opt_verify.seg.roots_unwritten_loop.body roots ws x.1 x.2)
+    (fun x => x.1 = true → ∀ j (_ : j < x.2.val) (hj' : j < ws.val.length),
+      certcheck_mach.loc_in roots ws.val[j].loc = ok false)
+    (fun y => y = true → ∀ j (hj : j < ws.val.length), certcheck_mach.loc_in roots ws.val[j].loc = ok false)
+    (by
+      rintro ⟨g, i⟩ ⟨g', i'⟩ I step
+      dsimp only at I ⊢
+      unfold opt_verify.seg.roots_unwritten_loop.body at step
+      dsimp only at step
+      split at step
+      · cases g with
+        | false =>
+          rw [if_neg (by decide)] at step
+          have e := Result.ok_injective step
+          simp at e
+        | true =>
+        rw [if_pos rfl] at step
+        obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨i2, hi2, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := Result.ok_injective step
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
+        have ei := BeamcProofs.Ssa.add1_ok _ _ hi2
+        obtain ⟨hil, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hw
+        intro hg1t j hj hj'
+        cases b with
+        | true => simp at hg1t
+        | false =>
+          rw [ei] at hj
+          rcases Nat.lt_or_ge j i.val with hj2 | hj2
+          · exact I rfl j hj2 hj'
+          · have : j = i.val := by omega
+            subst this
+            exact hb
+      · have e := Result.ok_injective step
+        simp at e)
+    (by
+      rintro ⟨g, i⟩ y I step
+      dsimp only at I ⊢
+      unfold opt_verify.seg.roots_unwritten_loop.body at step
+      dsimp only at step
+      split at step
+      · cases g with
+        | false =>
+          intro hy
+          rw [if_neg (by decide)] at step
+          have e := Result.ok_injective step
+          simp only [ControlFlow.done.injEq] at e
+          rw [← e] at hy
+          cases hy
+        | true =>
+          rw [if_pos rfl] at step
+          obtain ⟨w, -, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨b, -, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨i2, -, step⟩ := (bind_eq_ok _ _ _).mp step
+          have e := Result.ok_injective step
+          simp at e
+      · rename_i hge
+        have e := Result.ok_injective step
+        simp only [ControlFlow.done.injEq] at e
+        subst e
+        intro hy j hj
+        have : ¬ i.val < ws.val.length := by simpa [Slice.len] using hge
+        exact I hy j (by omega) hj)
+  have hall := post _ _ (fun _ j hj => by simp at hj) h rfl
+  intro w hm
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hm
+  exact hall j hj
+
+/-- `step_tree_ok` checks a barrier's roots, and that it writes none of them (ROOTS-UNWRITTEN). -/
+theorem step_tree_bar {ar : Arena} {st : opt_verify.seg.SymStep}
     (h : opt_verify.seg.step_tree_ok ar st = ok true) {op : U32} {imm : alloc.vec.Vec U64}
     {args : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
     (hk : st.kind = .Barrier op imm args roots) :
-    opt_verify.seg.roots_ok ar (alloc.vec.Vec.deref roots) = ok true := by
+    opt_verify.seg.roots_ok ar (alloc.vec.Vec.deref roots) = ok true ∧
+      ∀ w ∈ st.writes.val, certcheck_mach.loc_in (alloc.vec.Vec.deref roots) w.loc = ok false := by
   unfold opt_verify.seg.step_tree_ok at h
   obtain ⟨ok1, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨ok2, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -290,10 +367,23 @@ theorem step_tree_roots {ar : Arena} {st : opt_verify.seg.SymStep}
   · rw [if_pos hn, hk] at h
     obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
     cases b with
-    | true => exact h
+    | true =>
+      rw [if_pos rfl] at h
+      obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases b1 with
+      | true =>
+        rw [if_pos rfl] at h
+        exact ⟨hb1, fun w hw => rootsUnwritten_loc h w (by rw [BeamcProofs.Ssa.deref_val]; exact hw)⟩
+      | false => simp at h
     | false => simp at h
   · rw [if_neg hn] at h
     exact absurd (Result.ok_injective h) hn
+
+theorem step_tree_roots {ar : Arena} {st : opt_verify.seg.SymStep}
+    (h : opt_verify.seg.step_tree_ok ar st = ok true) {op : U32} {imm : alloc.vec.Vec U64}
+    {args : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    (hk : st.kind = .Barrier op imm args roots) :
+    opt_verify.seg.roots_ok ar (alloc.vec.Vec.deref roots) = ok true := (step_tree_bar h hk).1
 
 /-- **Root slots `roots_ok` accepted are at machine trees**, in every arena over the one it accepted them in. -/
 theorem rootsOk_tree {arC A : Arena} (wfA : Arena.WF (wArena A)) (pre : arC.nodes.val <+: A.nodes.val)
@@ -331,6 +421,69 @@ theorem barRoots_tree {arC A : Arena} (wfA : Arena.WF (wArena A)) (pre : arC.nod
   rootsOk_tree wfA pre (step_tree_roots (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps chk j stp hs).2 hk)
 
 /-! ## The step -/
+
+set_option maxHeartbeats 3000000 in
+/-- **What the checker knows of a collection's roots**, at a valuation of the walk: a register or slot kept as a root is
+of the `Term` lane, and a value node marked unboxed at the base is not. -/
+theorem gcOut_lanes (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : State World}
+    {hv : BeamcProofs.Sim.HeapView} {pi ci : Usize} {ar0 : Arena} {w0 : U64} {tr : List (Nat × Nat)}
+    (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X pi ci tr) {i : Nat} (hlt : i + 1 < tr.length) {y : WState}
+    {psT : certcheck_mach.path_check.P} {lits lits' : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
+    {ar ar2 : Arena} {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor}
+    {ps' : certcheck_mach.path_check.P} {k}
+    (hi : Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .Gc k, false))
+    (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Gc k) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) (fa : Facts ar)
+    {entryCsr : Nat → BitVec 64} {pin : EntryPin} {pr : BeamcProofs.CertCheck.PendPin.Rets}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {Zn : BeamcProofs.CertCheck.Region.Zones}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {npin : Nat → Option (BitVec 64)}
+    (vo : ValOf X c σs hv pi ci ar0 w0 pr y psT vn npin)
+    (coh : BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV X entryCsr pin ma Zn npin y psT) Zn R hv cm ma vn npin psT.lits (y.1, y.2.1))
+    {roots kept saved : Slice opt_verify.seg.Loc} {room : U32} {en : Bool} {ar1 ar3 : Arena}
+    {st1 st3 : certcheck_mach.MState}
+    (out : GcOut R lits' y.1 y.2.1 roots kept room en saved ar1 st1 ar3 st3 ar st) :
+    TermLane ar3 roots st3.regs.val st3.mem.val vn ∧
+      ∀ i w, (wArena ar1)[i]? = some w → BeamcProofs.CertCheck.Collect.unbVal (ubS st1) w = true →
+        ∀ v, vn i ≠ some (.Term, v) := by
+  have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+  have nnv := (BeamcProofs.CertCheck.NoNewValue.event_noNew R hA ct hlt ht hpc hsg hi hte).1
+  have hub : certcheck_mach.path_check.unboxed_lanes X.f = ok y.2.1.unboxed := by
+    unfold TgtAt at ht
+    obtain ⟨_, _, _, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, hsr, _, _, _, _, hw⟩ := ht
+    rw [BeamcProofs.CertCheck.RegsIn.unboxed_run R hw (.inl hr)]
+    exact BeamcProofs.CertCheck.StartUnboxed.startRun_unboxed hsr
+  obtain ⟨arS, Es, preS, typed, envT, link⟩ := BranchFactsOf.vals_linked R gcG hA ht hr vo.1
+  have lane : VnLane vn := vo.2.2.2.1
+  have leaf : ∀ b ∈ y.2.1.terms.val, (∃ u, y.1.nodes.val[b.val]? = some (.Val u) ∧
+      X.f.val_types.val[u.val]? = some .Term) ∨ ∃ k, y.1.nodes.val[b.val]? = some (.Fresh k) := by
+    obtain ⟨-, -, -, -, E, _, _, -, -, -, -, -, -, -, -, -, -, -, hP⟩ := coh
+    intro b hm
+    have kn : ViewFacts X.f Zn npin y.1 y.2.1 E.view := hP.2.known
+    rcases kn.2 b hm with h | ⟨h, -⟩
+    · exact .inl h
+    · exact .inr h
+  obtain ⟨p01, p12, p23, ov, hterms, hunb⟩ := gcOut_mid out
+  have tl : TermLane ar3 roots st3.regs.val st3.mem.val vn :=
+    termLane_of_out out (BeamcProofs.CertCheck.WalkGcStep.no_back ov fa.2.2.1) fun x hx t v hv =>
+      termVal_lane envT typed link lane preS leaf (termVal_back nnv (p01.trans p12) p23 (hterms ▸ hx)) hv
+  have ub : ∀ i w, (wArena ar1)[i]? = some w → BeamcProofs.CertCheck.Collect.unbVal (ubS st1) w = true →
+      ∀ v, vn i ≠ some (.Term, v) := by
+    intro j w hw hu v
+    have hwF := prefix_getElem? (wArena_prefix (p12.trans p23)) hw
+    have hl : j < (wArena y.1).length := by
+      by_contra hge
+      have h0 := nnv j w (Nat.le_of_not_lt hge) hwF
+      rw [unbVal_value hu] at h0
+      cases h0
+    have hw0 : (wArena y.1)[j]? = some w := by
+      rw [← BeamcProofs.CertCheck.Extend.old_at (wArena_prefix p01) hl]
+      exact hw
+    refine BeamcProofs.CertCheck.UnboxedLane.unbLane_vn hub link lane envT preS hw0 ?_ v
+    rw [← hunb]
+    exact hu
+  exact ⟨tl, ub⟩
 
 set_option maxHeartbeats 3000000 in
 /-- **`GcTgt` at a collection step of an accepted path, from the machine's site** (GC-TGT, the checker's half). -/
@@ -390,22 +543,7 @@ theorem gcTgt_walk (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' : Nat 
   have sia := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R gcG hz (.inr fun _ h => by cases h) fa).1
   obtain ⟨arH, hom⟩ := BeamcProofs.CertCheck.StartGrows.homesInv_tgtAt' R gcG ht (.inl hr)
   obtain ⟨rv, -⟩ := BeamcProofs.CertCheck.PendBarrier.res_at gcG R ht hr fy.2.2.1
-  have hub : certcheck_mach.path_check.unboxed_lanes X.f = ok y.2.1.unboxed := by
-    unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, hsr, _, _, _, _, hw⟩ := ht
-    rw [BeamcProofs.CertCheck.RegsIn.unboxed_run R hw (.inl hr)]
-    exact BeamcProofs.CertCheck.StartUnboxed.startRun_unboxed hsr
   intro Zn vn npin vo coh hzi
-  obtain ⟨arS, Es, preS, typed, envT, link⟩ := BranchFactsOf.vals_linked R gcG hA ht hr vo.1
-  have lane : VnLane vn := vo.2.2.2.1
-  have leaf : ∀ b ∈ y.2.1.terms.val, (∃ u, y.1.nodes.val[b.val]? = some (.Val u) ∧
-      X.f.val_types.val[u.val]? = some .Term) ∨ ∃ k, y.1.nodes.val[b.val]? = some (.Fresh k) := by
-    obtain ⟨-, -, -, -, E, _, _, -, -, -, -, -, -, -, -, -, -, -, hP⟩ := coh
-    intro b hm
-    have kn : ViewFacts X.f Zn npin y.1 y.2.1 E.view := hP.2.known
-    rcases kn.2 b hm with h | ⟨h, -⟩
-    · exact .inl h
-    · exact .inr h
   refine gcTgt_of_site (Vo := fun vn' npin' => vn' = vn ∧ npin' = npin) hi hte hstp hk fa nnv sia hom fy.2.2.1 coh0.1 pf
     (fun x hx => by
       obtain ⟨e, he, -, v, hv, rfl⟩ := hx
@@ -415,25 +553,7 @@ theorem gcTgt_walk (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' : Nat 
   rw [e.1, e.2]
   obtain ⟨Zn', hz', m⟩ := mach Zn2 vn npin vo hz2
   refine ⟨Zn', hz', fun saved ar1 st1 ar3 st3 out => ?_⟩
-  obtain ⟨p01, p12, p23, ov, hterms, hunb⟩ := gcOut_mid out
-  have tl : TermLane ar3 (alloc.vec.Vec.deref ro) st3.regs.val st3.mem.val vn :=
-    termLane_of_out out (BeamcProofs.CertCheck.WalkGcStep.no_back ov fa.2.2.1) fun x hx t v hv =>
-      termVal_lane envT typed link lane preS leaf (termVal_back nnv (p01.trans p12) p23 (hterms ▸ hx)) hv
-  have ub : ∀ i w, (wArena ar1)[i]? = some w → BeamcProofs.CertCheck.Collect.unbVal (ubS st1) w = true →
-      ∀ v, vn i ≠ some (.Term, v) := by
-    intro j w hw hu v
-    have hwF := prefix_getElem? (wArena_prefix (p12.trans p23)) hw
-    have hl : j < (wArena y.1).length := by
-      by_contra hge
-      have h0 := nnv j w (Nat.le_of_not_lt hge) hwF
-      rw [unbVal_value hu] at h0
-      cases h0
-    have hw0 : (wArena y.1)[j]? = some w := by
-      rw [← BeamcProofs.CertCheck.Extend.old_at (wArena_prefix p01) hl]
-      exact hw
-    refine BeamcProofs.CertCheck.UnboxedLane.unbLane_vn hub link lane envT preS hw0 ?_ v
-    rw [← hunb]
-    exact hu
+  obtain ⟨tl, ub⟩ := gcOut_lanes R gcG hA ct hlt ht hpc hsg hi hte fa vo coh out
   exact ⟨tl, ub, m _ _ _ _ _ out tl ub⟩
 
 end BeamcProofs.CertCheck.GcTgtWalk

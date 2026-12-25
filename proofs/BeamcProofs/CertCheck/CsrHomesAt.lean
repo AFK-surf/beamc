@@ -214,11 +214,11 @@ theorem homesTab_gc {R : Reads} {lits : certcheck_word.Lits} {ar : XA} {st : Coh
     (out : BeamcProofs.CertCheck.ApplyGcSpec.GcOut R lits ar st roots kept room en saved ar1 st1
       ar2 st2 arF stF)
     (h : HomesTab slots (ar, st)) : HomesTab slots (ar1, st1) ∧ HomesTab slots (arF, stF) := by
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, -, ch, -, -, -, g12, -, -, -, -, -, -, -, fin⟩ :=
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, ch, -, -, -, g12, -, -, -, -, -, -, -, fin⟩ :=
     out
   have h1 := homesTab_step ch.1 h
   refine ⟨h1, ?_⟩
-  have h2 : HomesTab slots (ar2, BeamcProofs.CertCheck.ApplyGcSpec.gcState st1 v carry ep er T G Z) :=
+  have h2 : HomesTab slots (ar2, BeamcProofs.CertCheck.ApplyGcSpec.gcState st1 v carry ep er T G Z Mv Pa) :=
     h1.keep rfl ⟨g12.1, g12.2.1⟩
   rcases fin with ⟨rfl, rfl⟩ | ⟨-, -, i6, st4, hg, -, rfl⟩
   · exact h2

@@ -87,7 +87,7 @@ theorem branchFactsAt_of (gcG : GcGrows) {X : CutCtx World} {entryCsr : Nat → 
   have pre : y.1.nodes.val <+: ar1.nodes.val := ss.1.1.1
   have ht1 : st1.terms = y.2.1.terms := ss.1.2.2.2.2.2.2.2.1
   have hep1 : st1.epoch = y.2.1.epoch := ss.1.2.2.2.2.1
-  have kept1 : FactsKept y.2.1 st1 := .of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1)
+  have kept1 : FactsKept y.2.1 st1 := .of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).1
   have kn : ViewFacts X.f Zn npin y.1 y.2.1 E.view := hE.2.known
   obtain ⟨m, hm, hw⟩ := hE.2.view
   rw [hE.2.epoch, ← hep1] at hm

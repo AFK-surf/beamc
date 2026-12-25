@@ -377,10 +377,16 @@ pub fn alive_leaf(alive: &[u32], n: u32) -> u32 {
 /// or `NONE` (fail-closed). `alive`: the `Val` / `Fresh` leaves alive in `epoch` (WORD-ALIVE);
 /// a leaf outside it has no word. Charges one unit of `work` per node visited.
 pub fn wexpand(ar: &mut Arena, lits: &Lits, alive: &[u32], n: u32, epoch: u32, work: &mut u64) -> u32 {
+    wexpand_from(ar, lits, alive, &[], n, epoch, work)
+}
+
+/// `wexpand` where the value nodes of `seed` (`(node, word)`, sorted by node) already have a
+/// word in `epoch`: the names a collection gave them (`certcheck_mach`'s `moved_words`).
+pub fn wexpand_from(ar: &mut Arena, lits: &Lits, alive: &[u32], seed: &[(u32, u32)], n: u32, epoch: u32, work: &mut u64) -> u32 {
     if n == NONE {
         return NONE;
     }
-    let mut memo: Vec<(u32, u32)> = Vec::new();
+    let mut memo: Vec<(u32, u32)> = seed.to_vec();
     let mut stack: Vec<u32> = Vec::new();
     stack.push(n);
     let mut len = 1usize;

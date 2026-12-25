@@ -30,7 +30,7 @@ open BeamcProofs.Sim.MachEv (ArgsRepr)
 open BeamcProofs.SsaSym (valLane)
 open BeamcProofs.SsaSym.W
 open BeamcProofs.RouteB.Cut.Word (WexpandSound)
-open BeamcProofs.RouteB.Checker.Rule6Args (BarArgsDenote)
+open BeamcProofs.RouteB.Checker.Rule6Args (BarArgsDenote MovedIsSound)
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot operand)
 
 /-- The values a list of operands reads, one by one. -/
@@ -54,14 +54,15 @@ theorem reads_at {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} :
 
 /-- **`same`, from an accepted pair.** `words`: the barrier's argument nodes hold the row's argument words. -/
 theorem same_of_args {V : BeamcProofs.SsaSym.Env} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {ls : certcheck_word.Lits} {alive : Slice Std.U32} {ep : Std.U32} {entry : List BeamcCore.Opt.ssa.ValId}
-    {regs : RegFile} {us : List BeamcCore.Opt.ssa.ValId} {args : List Std.U32}
-    (den : BarArgsDenote V ar ls alive ep entry regs us args) {Ew : WEnv} {ρ : Nat → BitVec 64}
+    {ps : certcheck_mach.path_check.P} {ls : certcheck_word.Lits} {alive : Slice Std.U32} {ep : Std.U32}
+    {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {us : List BeamcCore.Opt.ssa.ValId} {args : List Std.U32}
+    (den : BarArgsDenote V ar ps ls alive ep entry regs us args) {Ew : WEnv} {ρ : Nat → BitVec 64}
     (sound : WexpandSound V Ew ρ ar ls alive ep) (live : ∀ u ∈ alive.val, Ew.live u.val)
+    {hv : HeapView} (le : Ew.view.Le hv) (ms : MovedIsSound V ρ ar ps ep hv)
     {vs : List FullVal} (reads : (us.map (operand entry)).mapM (Operand.read regs) = some vs)
     (lanes : ∀ v ∈ vs, valLane v = .Term) {argWord : Nat → BitVec 64}
     (words : ∀ j (hj : j < args.length), ρ args[j].val = argWord j) :
-    ArgsRepr Ew.view ((List.range args.length).map argWord) vs := by
+    ArgsRepr hv ((List.range args.length).map argWord) vs := by
   obtain ⟨hlen, hall⟩ := den
   obtain ⟨hvl, hr⟩ := reads_at reads
   unfold ArgsRepr
@@ -70,9 +71,9 @@ theorem same_of_args {V : BeamcProofs.SsaSym.Env} {ar : BeamcCore.Opt.ssa_sym.sy
   have ha : i < args.length := by simpa using h1
   have hu : i < us.length := by omega
   obtain ⟨-, -, hw⟩ := hall i hu ha
-  have h := hw Ew ρ sound live vs[i] (hr i hu h2)
+  have h := hw Ew ρ hv sound live le ms vs[i] (hr i hu h2)
   rw [lanes _ (List.getElem_mem h2), words i ha] at h
-  change FullRepr Ew.view (argWord i) vs[i] at h
+  change FullRepr hv (argWord i) vs[i] at h
   simpa using h
 
 /-! ## `lanes`, and the destination's type
@@ -127,13 +128,13 @@ theorem lanes_of_types {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaS
     exact (BeamcProofs.SsaSym.denote_laneValue envT tA n _ _ hln den).1
 
 section
-open BeamcProofs.RouteB.Checker.Rule6Args (ArgRun bar_args_ok_runs fr_down gt_arg_word)
-open BeamcProofs.RouteB.Checker.ArenaFrame (Fr gt_wexpand)
+open BeamcProofs.RouteB.Checker.Rule6Args (ArgRun bar_args_ok_runs fr_down)
+open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
 open BeamcProofs.SsaSym (NONE TypedOps denote laneOf valType valTypeCode denote_prefix)
 open BeamcProofs.SsaSym.Ext (absArena EnvDenote DefDominates DstSafe src_val_sound src_val_lane envDenote_prefix laneOf_prefix
   const_recipe)
 
-/-- **An accepted pair's operand runs**, one `arg_word` per operand. -/
+/-- **An accepted pair's operand runs**, one `arg_ok` per operand. -/
 theorem pair_barrier_runs {f : BeamcCore.Opt.ssa.SsaFunction} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : certcheck_mach.path_check.P}
     {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
@@ -197,25 +198,17 @@ theorem argRun_node {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.
     (dom : DefDominates f us[j] pos) :
     ∃ i, denote (absArena a) V i = regs (slot entry us[j]) ∧
       (laneOf f (absArena a) i).map valTypeCode = (valType f us[j]).map valTypeCode := by
-  obtain ⟨_, _, a0, a1, w0, w1, f0, h, ne, f1⟩ := run
-  obtain ⟨nov0, pre0⟩ := fr_down ((gt_arg_word _ h).trans f1) nov bd
+  obtain ⟨a0, arA, vn, f0, hv, vne, f1⟩ := run.src hj
+  obtain ⟨nov0, pre0⟩ := fr_down ((BeamcProofs.RouteB.Checker.Rule6Args.gt_src_val _ hv).trans f1) nov bd
   have bd0 : (absArena a0).length < NONE := Nat.lt_of_le_of_lt pre0.length_le bd
   have env0 := envDenote_prefix env (fr_down f0 nov0 bd0).2
-  unfold certcheck_mach.path_check.arg_word at h
-  obtain ⟨⟨vn, arA⟩, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  simp only [uncurry_apply_pair] at h
-  split at h
-  · exact absurd (Prod.mk.inj (Result.ok_injective h)).1.symm ne
-  · rename_i vne
-    obtain ⟨al, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain ⟨now, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain ⟨novA, preA⟩ := fr_down ((gt_wexpand _ h).trans f1) nov bd
-    have bdA : (absArena arA).length < NONE := Nat.lt_of_le_of_lt preA.length_le bd
-    have vne' : vn.val ≠ NONE := fun e => vne (UScalar.eq_of_val_eq (by rw [e, BeamcProofs.SsaSym.Ext.none_val]))
-    obtain ⟨-, inA, den⟩ := src_val_sound hv novA bdA env0 dom vne'
-    obtain ⟨-, lane⟩ := src_val_lane hv novA bdA (fun w i hw hn => (env0.1 w i hw hn).1) env0.2.2.2.1
-      (fun ins' d n hr => dsafe ins' [] d _ (.inl (const_recipe hr []))) vne'
-    exact ⟨vn.val, by rw [denote_prefix V preA vn.val inA, den], by rw [laneOf_prefix preA inA]; exact lane⟩
+  obtain ⟨novA, preA⟩ := fr_down f1 nov bd
+  have bdA : (absArena arA).length < NONE := Nat.lt_of_le_of_lt preA.length_le bd
+  have vne' : vn.val ≠ NONE := fun e => vne (UScalar.eq_of_val_eq (by rw [e, BeamcProofs.SsaSym.Ext.none_val]))
+  obtain ⟨-, inA, den⟩ := src_val_sound hv novA bdA env0 dom vne'
+  obtain ⟨-, lane⟩ := src_val_lane hv novA bdA (fun w i hw hn => (env0.1 w i hw hn).1) env0.2.2.2.1
+    (fun ins' d n hr => dsafe ins' [] d _ (.inl (const_recipe hr []))) vne'
+  exact ⟨vn.val, by rw [denote_prefix V preA vn.val inA, den], by rw [laneOf_prefix preA inA]; exact lane⟩
 
 end
 
@@ -240,15 +233,16 @@ theorem same_of_pair {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym
     (hal : certcheck_mach.path_check.alive_at ps bar.epoch = ok alive)
     (hls : certcheck_mach.path_check.lits_at ps bar.epoch = ok ls) {Ew : WEnv} {ρ : Nat → BitVec 64}
     (sound : WexpandSound V Ew ρ ar' ls (alloc.vec.Vec.deref alive) bar.epoch)
-    (live : ∀ u ∈ (alloc.vec.Vec.deref alive).val, Ew.live u.val) {vs : List FullVal}
+    (live : ∀ u ∈ (alloc.vec.Vec.deref alive).val, Ew.live u.val) {hv : BeamcProofs.Sim.HeapView}
+    (le : Ew.view.Le hv) (ms : MovedIsSound V ρ ar' ps bar.epoch hv) {vs : List FullVal}
     (reads : (key.2.2.val.map (operand entry)).mapM (Operand.read regs) = some vs) {argWord : Nat → BitVec 64}
     (words : ∀ j (hj : j < bar.args.val.length), ρ bar.args.val[j].val = argWord j) :
-    ArgsRepr Ew.view ((List.range bar.args.val.length).map argWord) vs := by
+    ArgsRepr hv ((List.range bar.args.val.length).map argWord) vs := by
   obtain ⟨-, -, -, -, bar1, hb1, -, -, -, hden⟩ := pair_barrier_args h nov bd env dom
   obtain rfl := Option.some.inj (hb1.symm.trans hbar)
   obtain ⟨bar2, hb2, runs⟩ := pair_barrier_runs h
   obtain rfl := Option.some.inj (hb2.symm.trans hbar)
-  refine same_of_args (hden alive ls hal hls) sound live reads (lanes_of_types envT ty (fun u hu x hx => ?_) reads) words
+  refine same_of_args (hden alive ls hal hls) sound live le ms reads (lanes_of_types envT ty (fun u hu x hx => ?_) reads) words
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hu
   obtain ⟨i, den, lane⟩ := argRun_node (runs j hj) nov bd env (BeamcProofs.SsaSym.Ext.dstSafe f) hj (dom _ hu)
   exact ⟨_, i, tyA, den.trans hx, lane⟩
