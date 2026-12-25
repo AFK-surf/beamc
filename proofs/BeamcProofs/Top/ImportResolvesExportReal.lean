@@ -131,11 +131,14 @@ theorem exportId_not_shadowed_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {
     simpa using this
   · cases selected
 
-/-- **`EXPORTS-NOT-BUILTIN` of a real narrow output** (`exportsNotBuiltin_narrow`, stated over
-`RealLift`): with the runtime's builtins exactly the BIF-first table, a name the link exports is
-no builtin. -/
-theorem exportsNotBuiltin_real {core : ssa.SsaProgram} (real : RealLift core) (unique : UniqueIds)
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ()))
+/-- **`EXPORTS-NOT-BUILTIN` of a real output** whose modules export no unshadowed override name (`overrides`): with
+the runtime's builtins exactly the BIF-first table, a name the link exports is no builtin. -/
+theorem exportsNotBuiltin_of_overrides {core : ssa.SsaProgram} (real : RealLift core)
+    (overrides : ∀ m ∈ real.beam.modules.val, ∀ e ∈ m.exports.val, ∀ (mn fn : String) (s1 s3 : Str),
+      m.atoms.val[0]? = some mn → m.atoms.val[e.fun_atom.val]? = some fn →
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref mn = ok s1 →
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref fn = ok s3 →
+      BeamcCore.Lift.ssa.program.override_unshadowed s1 s3 e.arity = ok false)
     (exact : LiftVisibleExports.BifFirstExactN real.link real.link.names) :
     ∀ m n a id, (programLink (funIndex := none) core).exportId m n a = some id → real.link.builtin m n a = false := by
   intro m n a id hid
@@ -176,10 +179,19 @@ theorem exportsNotBuiltin_real {core : ssa.SsaProgram} (real : RealLift core) (u
         (LiftExportShadowed.export_shadowed_of_resolves resolves)
     · -- an OTP boot export-first name stays exported, and the linkage reads it as no builtin
       rcases LiftExportShadowed.override_shadowed_of_unshadowed_false
-          (NarrowFacts.noOverrideExport_of_check narrow mod (List.mem_of_getElem? modAt)
+          (overrides mod (List.mem_of_getElem? modAt)
             e eMem sm sf dm df mLocal fLocal dmRun dfRun) override with shadowed | boot
       · exact shadowed
       · exact (notBoot ⟨dm, df, e.arity, ⟨sm, sf, uaEq, smAt, sfAt, dmRun, dfRun⟩, boot⟩).elim
+
+/-- **`EXPORTS-NOT-BUILTIN` of a real narrow output** (`exportsNotBuiltin_narrow`, stated over
+`RealLift`): with the runtime's builtins exactly the BIF-first table, a name the link exports is
+no builtin. -/
+theorem exportsNotBuiltin_real {core : ssa.SsaProgram} (real : RealLift core) (unique : UniqueIds)
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ()))
+    (exact : LiftVisibleExports.BifFirstExactN real.link real.link.names) :
+    ∀ m n a id, (programLink (funIndex := none) core).exportId m n a = some id → real.link.builtin m n a = false :=
+  exportsNotBuiltin_of_overrides real (NarrowFacts.noOverrideExport_of_check narrow) exact
 
 /-- **`ImportResolvesExport` of a real lifter output.** A name `m:f/n` the link exports as
 `callee` is resolved by both export tables to that function, given that exported names are no
