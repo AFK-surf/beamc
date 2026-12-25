@@ -1192,7 +1192,8 @@ fn builtins_answer_through_the_thunks() {
         type Case<'a> = (&'a str, &'a str, Vec<Eterm>, Result<&'a str, (u64, &'a str)>);
         p.dict.put(Eterm::OK, Eterm::small(4));
         let far = crate::term::make_ext_pid(p, crate::atom!("far@host"), 1, 0, 1);
-        let cases: [Case; 42] = [
+        let two = heap::make_list(p, &[Eterm::small(1), object]);
+        let cases: [Case; 54] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1236,12 +1237,27 @@ fn builtins_answer_through_the_thunks() {
             // (Two terms on the heap: equal words and immediates are decided before the builtin runs.)
             ("erlang", "=:=", vec![object, same], Ok("true")),
             ("erlang", "=/=", vec![object, same], Ok("false")),
+            // (Too short to yield: `YIELDING` has the long ones.)
+            ("erlang", "++", vec![two, Eterm::OK], Ok("[1,{ok,1}|ok]")),
+            ("erlang", "++", vec![improper, Eterm::NIL], Err((error, "badarg"))),
+            ("lists", "member", vec![same, two], Ok("true")),
+            ("lists", "member", vec![same, improper], Err((error, "badarg"))),
+            ("lists", "reverse", vec![two, Eterm::OK], Ok("[{ok,1},1|ok]")),
+            ("lists", "reverse", vec![improper, Eterm::NIL], Err((error, "badarg"))),
+            ("lists", "keyfind", vec![Eterm::small(1), Eterm::small(2), two], Ok("{ok,1}")),
+            ("lists", "keyfind", vec![Eterm::small(1), Eterm::small(0), two], Err((error, "badarg"))),
+            ("erlang", "length", vec![two], Ok("2")),
+            ("erlang", "length", vec![improper], Err((error, "badarg"))),
+            ("erlang", "integer_to_list", vec![Eterm::small(-12)], Ok("\"-12\"")),
+            ("erlang", "integer_to_list", vec![Eterm::OK], Err((error, "badarg"))),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
             assert!(cases.iter().any(|(m, f, args, _)| (*m, *f, args.len()) == key), "{key:?} has no case");
         }
-        // Once unseen: they make the atoms of their own words on first use (`observe_naming`).
+        // Once unseen: they make the atoms of their own words on first use (`observe_naming`); the thunk makes the one of an
+        // exception's error_info in `lists`.
+        crate::atom::atom("erl_stdlib_errors");
         for (module, name, args, _) in &cases {
             let index = bif::lookup(crate::atom::atom(module), crate::atom::atom(name), args.len()).unwrap();
             let _ = bif::call(p, index, args);
@@ -2231,6 +2247,20 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "atom_to_list", |_| vec![Eterm::small(1)]),
     ("erlang", "=:=", |p| [1, 1].map(|i| heap::make_tuple(p, &[Eterm::OK, Eterm::small(i)])).to_vec()),
     ("erlang", "=/=", |p| [1, 2].map(|i| heap::make_tuple(p, &[Eterm::OK, Eterm::small(i)])).to_vec()),
+    // (Those that may yield, on arguments too short for it: a yield takes the signals that wait, as it says it does.
+    // `signals_that_come_while_a_builtin_yields_change_nothing_in_its_answer`.)
+    ("erlang", "++", |p| vec![few(p, Eterm::NIL), Eterm::OK]),
+    ("erlang", "++", |p| vec![few(p, Eterm::OK), Eterm::NIL]),
+    ("lists", "member", |p| vec![heap::make_tuple(p, &[Eterm::OK, Eterm::small(3)]), few(p, Eterm::NIL)]),
+    ("lists", "member", |p| vec![Eterm::OK, few(p, Eterm::OK)]),
+    ("lists", "reverse", |p| vec![few(p, Eterm::NIL), Eterm::OK]),
+    ("lists", "reverse", |p| vec![few(p, Eterm::OK), Eterm::NIL]),
+    ("lists", "keyfind", |p| vec![Eterm::small(3), Eterm::small(2), few(p, Eterm::NIL)]),
+    ("lists", "keyfind", |p| vec![Eterm::OK, Eterm::small(2), few(p, Eterm::OK)]),
+    ("erlang", "length", |p| vec![few(p, Eterm::NIL)]),
+    ("erlang", "length", |p| vec![few(p, Eterm::OK)]),
+    ("erlang", "integer_to_list", |p| vec![heap::make_bignum(p, true, &[1, 2, 3])]),
+    ("erlang", "integer_to_list", |_| vec![Eterm::OK]),
     ("erlang", "monotonic_time", |_| vec![crate::atom!("second")]),
     ("erlang", "monotonic_time", |_| vec![Eterm::OK]),
     ("erlang", "monotonic_time", |_| vec![Eterm::small(0)]),
@@ -2393,6 +2423,14 @@ const NEVER_RAISE: &[(&str, &str, &str)] =
     &[("erlang", "display", "1"), ("persistent_term", "put", "2"), ("persistent_term", "get", "2"),
       ("erlang", "get", "1"), ("erlang", "node", "0"), ("erlang", "nodes", "0"),
       ("erlang", "=:=", "2"), ("erlang", "=/=", "2")];
+
+/// `[{ok, 1}, {ok, 2}, {ok, 3} | tail]`.
+fn few(p: &mut Process, tail: Eterm) -> Eterm {
+    (1..=3).rev().fold(tail, |list, i| {
+        let row = heap::make_tuple(p, &[Eterm::OK, Eterm::small(i)]);
+        heap::make_cons(p, row, list)
+    })
+}
 
 /// A module the program has, with attributes and an MD5 sum.
 fn a_module() -> Eterm {
@@ -2818,4 +2856,267 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
     println!("came during a call, of each kind: {kinds:?}");
     let never: Vec<_> = (0..KINDS).filter(|&kind| kinds[kind] == 0).collect();
     assert!(never.is_empty(), "never came during a call: the kinds {never:?} of `nth_signal`; of each kind: {kinds:?}");
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Builtins that yield part-way (`Admitted::suspends`)
+// ---------------------------------------------------------------------------------------------------
+
+/// Elements of the long lists: four slices' worth.
+const LONG: i64 = 4 * 16 * abi::CONTEXT_REDS;
+
+/// `[1, 2, .., LONG | tail]`.
+fn long(p: &mut Process, tail: Eterm) -> Eterm {
+    (1..=LONG).rev().fold(tail, |list, i| heap::make_cons(p, Eterm::small(i), list))
+}
+
+/// Every admitted builtin that may yield, by arguments that make it yield more than twice: where it returns, and, but for
+/// `integer_to_list/1`, which raises at once or never, where it raises after that.
+const YIELDING: &[(&str, &str, Arguments)] = &[
+    ("erlang", "++", |p| vec![long(p, Eterm::NIL), Eterm::OK]),
+    ("erlang", "++", |p| vec![long(p, Eterm::NIL), Eterm::NIL]),
+    ("erlang", "++", |p| vec![long(p, Eterm::OK), Eterm::OK]),
+    ("lists", "member", |p| vec![Eterm::small(LONG), long(p, Eterm::NIL)]),
+    ("lists", "member", |p| vec![Eterm::OK, long(p, Eterm::NIL)]),
+    ("lists", "member", |p| vec![Eterm::OK, long(p, Eterm::OK)]),
+    ("lists", "reverse", |p| vec![long(p, Eterm::NIL), Eterm::OK]),
+    ("lists", "reverse", |p| vec![long(p, Eterm::OK), Eterm::OK]),
+    ("lists", "keyfind", |p| {
+        let row = heap::make_tuple(p, &[Eterm::OK, Eterm::small(7)]);
+        let last = heap::make_cons(p, row, Eterm::NIL);
+        vec![Eterm::small(7), Eterm::small(2), long(p, last)]
+    }),
+    ("lists", "keyfind", |p| vec![Eterm::small(7), Eterm::small(1), long(p, Eterm::NIL)]),
+    ("lists", "keyfind", |p| vec![Eterm::small(7), Eterm::small(1), long(p, Eterm::OK)]),
+    ("erlang", "length", |p| vec![long(p, Eterm::NIL)]),
+    ("erlang", "length", |p| vec![long(p, Eterm::OK)]),
+    ("erlang", "integer_to_list", |p| vec![heap::make_bignum(p, false, &[u64::MAX; 1000])]),
+    ("erlang", "integer_to_list", |p| vec![heap::make_bignum(p, true, &[7; 1000])]),
+];
+
+/// The two thunks compiled code calls a builtin through.
+#[derive(Debug, Clone, Copy)]
+enum Through {
+    Direct,
+    Packed,
+}
+
+/// Calls `module:name(args)`, which returns its answer or the exception it raised, as text.
+fn call_through(p: &mut Process, through: Through, (module, name): (&str, &str), args: &[Eterm]) -> String {
+    let answer = match through {
+        Through::Direct => {
+            let word = |i: usize| args.get(i).map_or(0, |arg| arg.0);
+            let key = direct_key(module, name, args.len()).unwrap();
+            Eterm(call(p, beamrt_call_bif_direct as *const (), [key, word(0), word(1), word(2)]))
+        }
+        Through::Packed => {
+            for (i, arg) in args.iter().enumerate() {
+                p.set_x(i, *arg);
+            }
+            let id = |name| crate::atom::atom(name).atom_id() as u64;
+            let key = id(module) | id(name) << 16 | (args.len() as u64) << 32;
+            match call(p, beamrt_apply_mfa_packed_thunk as *const (), [key, 0, 0]) {
+                0 => Eterm::THE_NON_VALUE,
+                entry => {
+                    assert_eq!(entry, exports::xret_addr() as u64);
+                    p.x(0)
+                }
+            }
+        }
+    };
+    let exception = raised(p);
+    if answer == Eterm::THE_NON_VALUE {
+        assert_ne!(exception.0, abi::EXC_NONE);
+        return format!("{exception:?}");
+    }
+    assert_eq!(exception.0, abi::EXC_NONE);
+    show(answer)
+}
+
+/// The builtin yields at its first look at the budget, and then as often as its arguments make it.
+fn out_of_reductions(p: &mut Process) {
+    p.ctx.reds_left = 1;
+}
+
+/// Room in the young heap for the arguments of one case and its answer; or, without `room`, none for the answer: a collection is
+/// wanted then as soon as the arguments are there.
+fn arguments(p: &mut Process, args: Arguments, room: bool) -> Vec<Eterm> {
+    call(p, beamrt_gc_alloc_thunk as *const (), [6 * LONG as u64, 0, 0]);
+    let args = args(p);
+    if !room {
+        p.ctx.set_heap_limit(p.ctx.heap_top());
+    }
+    assert_eq!(p.gc_wanted(), !room);
+    args
+}
+
+/// Every row that may yield is in [`YIELDING`], and no other.
+fn yielding_rows_are_covered() {
+    let mut rows: Vec<_> = beamc_core::mach_verify::linear::table::ADMITTED.iter().filter(|row| row.suspends).map(|row| (row.module, row.function)).collect();
+    let mut cases: Vec<_> = YIELDING.iter().map(|case| (case.0, case.1)).collect();
+    rows.sort();
+    cases.sort();
+    cases.dedup();
+    assert_eq!(cases, rows);
+}
+
+/// `bifDirect` and `applyMfa` of a builtin that yields part-way, with nothing to interfere: its answer, or its exception, is that of
+/// a call that did not yield; it has no event but its own and the yields; the world is as it was, and its caller's stack and
+/// callee-saved registers (`call`). So it is where a collection is wanted meanwhile: none runs before the builtin has answered.
+#[test]
+fn a_builtin_that_yields_part_way_does_nothing_else() {
+    in_a_process_alone("rt_calls::tests::a_builtin_that_yields_part_way_does_nothing_else", |p| {
+        yielding_rows_are_covered();
+        bif::link_all_bif_families();
+        crate::atom::atom("erl_stdlib_errors"); // named in the error_info of an exception in `lists`
+        furnish(p);
+        for (case, (module, name, args)) in YIELDING.iter().enumerate() {
+            for (through, room) in [(Through::Direct, true), (Through::Direct, false), (Through::Packed, true), (Through::Packed, false)] {
+                let args = arguments(p, *args, room);
+                let given: Vec<_> = args.iter().map(|arg| show(*arg)).collect();
+                let index = bif::lookup(crate::atom::atom(module), crate::atom::atom(name), args.len()).unwrap();
+                let top = p.ctx.heap_top();
+                p.ctx.reds_left = i64::MAX / 2;
+                let expected = match bif::call(p, index, &args) {
+                    Ok(answer) => show(answer),
+                    Err(e) => {
+                        assert!(!e.is_trap());
+                        format!("{:?}", (e.class, show(e.reason)))
+                    }
+                };
+                assert!(p.trap.is_none());
+                if room {
+                    // The answer above is gone, its room free again.
+                    p.ctx.set_heap_top(top);
+                }
+                let young = p.heap.young.start();
+                out_of_reductions(p);
+                let (answer, seen) = observe_naming(p, |p| call_through(p, through, (module, name), &args));
+                let what = format!("case {case}, {module}:{name}, {through:?}, room {room}");
+                assert!(answer == expected, "{what}: {:.200} and not {:.200}", answer, expected);
+                assert_eq!(seen.changed, [""; 0], "{what}");
+                let yields = seen.events.iter().filter(|event| **event == Event::SwitchedOut(Y_YIELD)).count();
+                let own = Event::Builtin(format!("{module}:{name}/{}", args.len()));
+                let runs = seen.events.iter().filter(|event| **event == own).count();
+                assert!(yields > 2 && runs == yields + 1 && seen.events.len() == yields + runs, "{what}: {:?}", seen.events);
+                // Nothing moved: the arguments, held here where no collection looks, are what they were.
+                assert_eq!(p.heap.young.start(), young, "{what}: a collection ran in the call");
+                assert!(args.iter().map(|arg| show(*arg)).eq(given), "{what}");
+                println!("{what}: {yields} yields, answer {:.40}", answer);
+            }
+        }
+    });
+}
+
+/// Signals of every kind that end nothing ([`nth_signal`]) wait when a builtin that yields part-way is called, and another process sends
+/// as many again, one each time this one gives up the processor, and asks for a collection of it. The scheduler takes them at the
+/// yields (`Runtime.Fetches`): the answer is that of a call that did not yield, the messages are there in the order in which they were
+/// sent, and all else the signals say is done as if they had been taken before the call. The collection waits for the answer.
+#[test]
+fn signals_that_come_while_a_builtin_yields_change_nothing_in_its_answer() {
+    in_a_process_alone("rt_calls::tests::signals_that_come_while_a_builtin_yields_change_nothing_in_its_answer", |p| {
+        yielding_rows_are_covered();
+        bif::link_all_bif_families();
+        let other = furnish(p);
+        p.trap_exit = true;
+        scheduler::alias(p, true, false);
+        let alias = p.aliases[0].0;
+        let me = scheduler::lookup(p.id).unwrap();
+        let send = move |me: &crate::process::ProcRef, i: usize| scheduler::push_signal(me, nth_signal(i % KINDS, i as u64, other, alias, Eterm::OK), false);
+        // What the process is told by them, without a call.
+        let told = |p: &mut Process, monitors: usize| {
+            let state = [show(p.links.last().unwrap().peer), format!("{} links, {} monitors more", p.links.len(), p.monitors.len() - monitors)];
+            let messages: Vec<_> = p.mbox.terms().map(show).collect();
+            clear_mailbox(p);
+            (messages, state)
+        };
+        let all = |p: &mut Process| {
+            (0..2 * KINDS).for_each(|i| send(&me, i));
+            scheduler::fetch_signals(p);
+        };
+        // (Twice: the links made by the first round are there in the second.)
+        all(p);
+        told(p, 0);
+        let monitors = p.monitors.len();
+        all(p);
+        let expected = told(p, monitors);
+        assert!(expected.0.len() > 10, "{expected:?}");
+        for (case, (module, name, args)) in YIELDING.iter().enumerate() {
+            for through in [Through::Direct, Through::Packed] {
+                let args = arguments(p, *args, true);
+                let what = format!("case {case}, {module}:{name}, {through:?}");
+                let index = bif::lookup(crate::atom::atom(module), crate::atom::atom(name), args.len()).unwrap();
+                let top = p.ctx.heap_top();
+                p.ctx.reds_left = i64::MAX / 2;
+                let quietly = match bif::call(p, index, &args) {
+                    Ok(answer) => show(answer),
+                    Err(e) => format!("{:?}", (e.class, show(e.reason))),
+                };
+                p.ctx.set_heap_top(top);
+                while !p.system_tasks.is_empty() {
+                    yield_slice(p);
+                }
+                let monitors = p.monitors.len();
+                (0..KINDS).for_each(|i| send(&me, i));
+                let pid = p.pid();
+                let sender = scheduler::spawn_rust(
+                    move |by| {
+                        let me = scheduler::lookup(pid.pid_id()).unwrap();
+                        let id = heap::make_tuple(by.process(), &[crate::atom!("async"), Eterm::small(1)]);
+                        let options = heap::make_list(by.process(), &[id]);
+                        crate::process_request::garbage_collect(by.process(), &[pid, options]).unwrap();
+                        for i in KINDS..2 * KINDS {
+                            send(&me, i);
+                            by.yield_now();
+                        }
+                    },
+                    SpawnOpts::default(),
+                    None,
+                );
+                let young = p.heap.young.start();
+                out_of_reductions(p);
+                let answer = call_through(p, through, (module, name), &args);
+                assert!(answer == quietly, "{what}: {:.200} and not {:.200}", answer, quietly);
+                assert_eq!(p.heap.young.start(), young, "{what}: a collection ran in the call");
+                // Taken at the yields: those that waited, and some sent meanwhile; the task they brought has not run.
+                let (taken, tasks) = (p.mbox.len(), p.system_tasks.len());
+                assert!(taken * 2 > expected.0.len(), "{what}: {taken} messages at the return");
+                assert!(tasks > 0, "{what}: no collection was asked for in the call");
+                while scheduler::lookup(sender.pid_id()).is_some() {
+                    yield_slice(p);
+                }
+                scheduler::fetch_signals(p);
+                assert_eq!(told(p, monitors), expected, "{what}");
+                println!("{what}: {taken} messages of {} and {tasks} tasks came in the call", expected.0.len());
+            }
+        }
+    });
+}
+
+/// The exit clause of `RowSat.17` for a builtin that yields part-way: an exit signal, there when the call is made or sent while the
+/// builtin has given up the processor, ends the process inside the call (`Killed`); the caller never has the answer.
+#[test]
+fn an_exit_that_comes_while_a_builtin_yields_ends_the_process_there() {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    fn body(p: &mut Process) {
+        bif::link_all_bif_families();
+        let i = NEXT.fetch_add(1, Ordering::SeqCst);
+        let (module, name, args) = YIELDING[i / 4];
+        let through = [Through::Direct, Through::Packed][i % 2];
+        let args = arguments(p, args, true);
+        let me = scheduler::lookup(p.id).unwrap();
+        if i % 4 < 2 {
+            scheduler::push_signal(&me, killing(Eterm::from_pid(990_003)), false);
+        } else {
+            // Its first turn comes when this process gives up the processor.
+            scheduler::spawn_rust(move |by| scheduler::push_signal(&me, killing(by.pid()), false), SpawnOpts::default(), None);
+        }
+        out_of_reductions(p);
+        let answer = call_through(p, through, (module, name), &args);
+        println!("{module}:{name}, {through:?}: returned {:.80}", answer);
+    }
+    yielding_rows_are_covered();
+    let names: Vec<_> = (0..4 * YIELDING.len()).map(|i| format!("case {}, way {}", i / 4, i % 4)).collect();
+    let cases: Vec<(&str, Body)> = names.iter().map(|name| (name.as_str(), body as Body)).collect();
+    in_processes_that_are_killed("rt_calls::tests::an_exit_that_comes_while_a_builtin_yields_ends_the_process_there", &cases);
 }

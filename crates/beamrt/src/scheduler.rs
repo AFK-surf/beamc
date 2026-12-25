@@ -7906,6 +7906,10 @@ mod tests {
                 ("error", 2) => vec![Eterm::small(7), Eterm::NIL],
                 ("error", 3) => vec![Eterm::small(7), Eterm::NIL, Eterm::NIL],
                 ("=:=" | "=/=", 2) => vec![Eterm::small(7), Eterm::small(8)],
+                ("++" | "reverse", 2) => vec![Eterm::NIL, Eterm::small(8)],
+                ("keyfind", 3) => vec![Eterm::small(7), Eterm::small(1), Eterm::NIL],
+                ("length", 1) => vec![Eterm::NIL],
+                ("integer_to_list", 1) => vec![crate::atom::atom("not_an_integer")],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
             };
             let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)

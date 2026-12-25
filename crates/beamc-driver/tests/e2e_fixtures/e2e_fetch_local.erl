@@ -85,6 +85,25 @@ main() ->
         {atom_to_list_1_badarg, fun() -> erlang:atom_to_list(id("no atom")) end},
         {eqx_2, fun() -> {erlang:'=:='(large(40, #{}), large(40, #{})), erlang:'=:='(id([1, {2.0}]), id([1, {2}]))} end},
         {nex_2, fun() -> {erlang:'=/='(large(40, #{}), large(40, #{})), erlang:'=/='(id([1, {2.0}]), id([1, {2}]))} end},
+        %% (`..._long`: the call yields part-way, so that the scheduler drains the queue inside the first call)
+        {append_2, fun() -> id([1, {a}]) ++ id(x) end},
+        {append_2_badarg, fun() -> id([1 | 2]) ++ id([]) end},
+        {append_2_long, fun() -> longs(id(a)) ++ id([b]) end},
+        {list_member_2, fun() -> {lists:member(id({a}), id([1, {a}])), lists:member(id(1.0), id([1, {a}]))} end},
+        {list_member_2_badarg, fun() -> lists:member(id(a), id([1 | 2])) end},
+        {list_member_2_long, fun() -> lists:member(id(last), longs(id(last))) end},
+        {reverse_2, fun() -> lists:reverse(id([1, {a}]), id(x)) end},
+        {reverse_2_badarg, fun() -> lists:reverse(id([1 | 2]), id([])) end},
+        {reverse_2_long, fun() -> lists:reverse(longs(id(a)), id([b])) end},
+        {keyfind_3, fun() -> lists:keyfind(id(2.0), 2, id([x, {a}, {a, 2}])) end},
+        {keyfind_3_badarg, fun() -> lists:keyfind(id(a), id(0), id([{a}])) end},
+        {keyfind_3_long, fun() -> lists:keyfind(id(a), 1, longs(id({a, 7}))) end},
+        {length_1, fun() -> length(id([1, {a}])) end},
+        {length_1_badarg, fun() -> length(id([1 | 2])) end},
+        {length_1_long, fun() -> length(longs(id(a))) end},
+        {integer_to_list_1, fun() -> {integer_to_list(id(-12)), integer_to_list(id(1 bsl 70))} end},
+        {integer_to_list_1_badarg, fun() -> integer_to_list(id(a)) end},
+        {integer_to_list_1_long, fun() -> integer_to_list(id(-(1 bsl 100000))) end},
         {pt_put_2_map_key, fun() -> persistent_term:put(large(40, #{}), id(#{a => [1]})) end},
         %% argument rows (`ARG_ADMITTED`, K2 #1772): process_flag/2 of trap_exit and of
         %% message_queue_data (the latter moves the queue off the heap with signals still on the
@@ -109,6 +128,11 @@ run([{Name, F} | T], N) ->
     Drained = call(F),
     erlang:display({Name, Undrained =:= Drained}),
     run(T, N + 1).
+
+%% 200,000 integers and `Last`
+longs(Last) -> longs(200000, [Last]).
+longs(0, L) -> L;
+longs(N, L) -> longs(N - 1, [N | L]).
 
 large(0, M) -> M;
 large(N, M) -> large(N - 1, M#{N => N}).

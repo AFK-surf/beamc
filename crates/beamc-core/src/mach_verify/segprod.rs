@@ -4891,6 +4891,8 @@ mod tests {
     #[test]
     fn direct_bif_not_admitted_refused() {
         assert!(matches!(direct_call("process_flag", 2, 0), Err(ERR_DIRECT_BIF_ADMIT)));
-        assert!(matches!(direct_call("length", 1, 0), Err(ERR_DIRECT_BIF_ADMIT)));
+        assert!(matches!(direct_call("list_to_tuple", 1, 0), Err(ERR_DIRECT_BIF_ADMIT)));
+        // One that may yield part-way is admitted like any other.
+        assert!(direct_call("length", 1, 0).is_ok());
     }
 }
