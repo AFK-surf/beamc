@@ -47726,6 +47726,12 @@ def certcheck_mach.path_check.pair_barrier
                     { ps with next_bar := i5, next_pair := i6 }, work1)
                 else ok (none, ar1, ps, work1)
 
+/-- [beamc_core::certcheck_mach::path_check::B_TAIL_APPLY]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def certcheck_mach.path_check.B_TAIL_APPLY : Std.U32 := 8#u32
+
 /-- [beamc_core::certcheck_mach::path_check::src_tail_apply]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.src_tail_apply
@@ -47742,7 +47748,7 @@ def certcheck_mach.path_check.src_tail_apply
     let v ← certcheck_mach.path_check.apply_operands m «fun» args
     let (paired, ar1, ps1, work1) ←
       certcheck_mach.path_check.pair_barrier ar f px ps
-        (certcheck_mach.path_check.B_CALL_APPLY, alloc.vec.Vec.new Std.U64, v)
+        (certcheck_mach.path_check.B_TAIL_APPLY, alloc.vec.Vec.new Std.U64, v)
         work
     if ar1.overflow
     then
@@ -68316,11 +68322,11 @@ def mach_verify.segprod.frame_exit_writes
   let ws ← alloc.vec.Vec.push (alloc.vec.Vec.new opt_verify.seg.Write) w
   mach_verify.segprod.frame_exit_writes_loop ar s f saved n ws 0#i64
 
-/-- [beamc_core::mach_verify::segprod::B_CALL_APPLY]
+/-- [beamc_core::mach_verify::segprod::B_TAIL_APPLY]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def mach_verify.segprod.B_CALL_APPLY : Std.U32 := 3#u32
+def mach_verify.segprod.B_TAIL_APPLY : Std.U32 := 8#u32
 
 /-- [beamc_core::mach_verify::segprod::apply_mfa_tail]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -68421,7 +68427,7 @@ def mach_verify.segprod.apply_mfa_tail
                 let (r1, p1) ←
                   mach_verify.segprod.push_step p
                     (opt_verify.seg.StepKind.Barrier
-                    mach_verify.segprod.B_CALL_APPLY (alloc.vec.Vec.new
+                    mach_verify.segprod.B_TAIL_APPLY (alloc.vec.Vec.new
                     Std.U64) args2 roots) ws
                 let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
                 match cf1 with

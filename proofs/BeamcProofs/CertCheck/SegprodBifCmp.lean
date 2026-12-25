@@ -227,8 +227,8 @@ theorem b_call_direct_ne : mach_verify.segprod.B_CALL_DIRECT ≠ mach_verify.seg
 theorem b_send_ne : mach_verify.segprod.B_SEND ≠ mach_verify.segprod.B_BIFCMP := by
   unfold mach_verify.segprod.B_SEND mach_verify.segprod.B_BIFCMP; decide
 
-theorem b_call_apply_ne : mach_verify.segprod.B_CALL_APPLY ≠ mach_verify.segprod.B_BIFCMP := by
-  unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_BIFCMP; decide
+theorem b_call_apply_ne : mach_verify.segprod.B_TAIL_APPLY ≠ mach_verify.segprod.B_BIFCMP := by
+  unfold mach_verify.segprod.B_TAIL_APPLY mach_verify.segprod.B_BIFCMP; decide
 
 set_option hygiene false in
 macro "nb_tac" : tactic => `(tactic| (

@@ -14,7 +14,7 @@
 //! | T6 cold stub | `Jcc L` to a save / runtime call / restore / `Jmp back` stub | one `Gc`: roots are the saved-and-restored registers and the safepoint's callee-saved `PhysReg` roots |
 //! | T7 direct call | `CallFunc f` | `Barrier(B_CALL_DIRECT, [f], args)`, caller-saved clobbers |
 //! | T8 BIF call | `call_bif_direct` thunk, `ApplyMfaPacked` + `CallInd`, `TailMfa` | `Barrier(B_CALL_BIF, [m, f], args)` (`TailMfa`: then `Return`) |
-//! | T8 dynamic tail apply | `CallRt ApplyMfa` in the `TailMfa` shape | `Barrier(B_CALL_APPLY, [], [m, f, args])`, then `Return` |
+//! | T8 dynamic tail apply | `CallRt ApplyMfa` in the `TailMfa` shape | `Barrier(B_TAIL_APPLY, [], [m, f, args])`, then `Return` |
 //! | T9 runtime effect | `CallRt Send`, `CallRt Raise` | `Barrier(B_SEND, [], [pid, msg])`, `End Raise` |
 //! | T10 exits | `Ret` `TailJmpFunc` `Trap` | `Return` / `TailCall` / `Unreachable` |
 //! | T11 E2-PPROP | after T7 / T8 / T9-`Send`: `CmpRI cret, k; Jcc Eq L`, `L` exactly `MovRI cret, THE_NON_VALUE; FrameExit; Ret` | folded into the call's barrier (`exit = NONE`) |
@@ -49,9 +49,9 @@ use crate::Target;
 /// Barrier ops (`certcheck_mach::barrier_key`).
 pub const B_CALL_DIRECT: u32 = 1;
 pub const B_CALL_BIF: u32 = 2;
-/// A dynamic apply, `m:f(args)` with `m`, `f` words (`TailCallApply`); no immediate.
-pub const B_CALL_APPLY: u32 = 3;
 pub const B_SEND: u32 = 4;
+/// A dynamic tail apply, `m:f(args)` with `m`, `f` words (`TailCallApply`); no immediate.
+pub const B_TAIL_APPLY: u32 = 8;
 /// `CallRt BifCmp` (`beamrt_bif_cmp`): a runtime call on the scheduler's OS stack that may write
 /// the process context (`MachEv.osBodyRow`) but does not collect: a target-only epoch boundary
 /// carrying the comparison's result (BIFCMP-FLOAT-NOT-BARRIER, P1 12-16 11:39). Paired with no
@@ -2183,7 +2183,7 @@ fn own_frame_exit(mf: &PhysMachFunction, at: usize, sp: i64) -> bool {
 }
 
 /// `CallRt ApplyMfa` at `pos` with the resolver's tail shape (`tail_mfa_at`): `ctx, m, f, n` in the
-/// argument registers, the call's arguments in the X registers. One `B_CALL_APPLY` barrier at the
+/// argument registers, the call's arguments in the X registers. One `B_TAIL_APPLY` barrier at the
 /// resolver, then the exit's reloads and the return of its result, as `TailMfa`. The resolver answers
 /// `beamc_xret` after running a builtin, whose value the jump returns; or an export's x-entry, which
 /// the jump enters in this function's place: there the source's row is the tail call itself, made at
@@ -2215,7 +2215,7 @@ fn apply_mfa_tail(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usiz
     let r0 = p.ri.rets[0] as u32;
     let ws = call_clobbers(p, ar, &[r0]);
     let roots = call_roots(p, mf, ar, pos, s);
-    let b = push_step(p, StepKind::Barrier { op: B_CALL_APPLY, imm: Vec::new(), args, roots }, ws)?;
+    let b = push_step(p, StepKind::Barrier { op: B_TAIL_APPLY, imm: Vec::new(), args, roots }, ws)?;
     link(p, first, *prev, b);
     let ws = frame_exit_writes(mf, ar, s, mf.frame_size as i64);
     let x = push_step(p, StepKind::Float, ws)?;
@@ -4294,7 +4294,7 @@ mod tests {
         assert!(matches!(run_atoms(&dyn_fn(packed)), Err(ERR_PACKED_MFA)));
     }
 
-    /// `ApplyMfa` in the tail shape: one `B_CALL_APPLY` barrier on `m`, `f` and the X registers, the
+    /// `ApplyMfa` in the tail shape: one `B_TAIL_APPLY` barrier on `m`, `f` and the X registers, the
     /// exit's reload, the return. Two or three arguments, an unknown count, another shape or another
     /// frame: refused.
     #[test]
@@ -4329,7 +4329,7 @@ mod tests {
             assert!(matches!(seg.ends[0].1, SegEnd::Return { .. }));
             match &seg.steps[ks.len() - 3].kind {
                 StepKind::Barrier { op, imm, args, .. } => {
-                    assert_eq!((*op, imm.len(), args.len()), (B_CALL_APPLY, 0, 2 + k as usize));
+                    assert_eq!((*op, imm.len(), args.len()), (B_TAIL_APPLY, 0, 2 + k as usize));
                     assert_eq!(args[0], ar.intern(in_reg(ri.args[1] as u32)));
                     assert_eq!(args[1], ar.intern(in_reg(ri.args[2] as u32)));
                 }

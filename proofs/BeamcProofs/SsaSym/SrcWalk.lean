@@ -5152,7 +5152,7 @@ theorem srcGoto_not_raise {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {b
       have e' := Result.ok_injective h
       simp at e'
 
-/-- **What `src_tail_apply` answers**: it fails, or, at its one arm, the barrier `(B_CALL_APPLY, [], m :: fn :: args)`
+/-- **What `src_tail_apply` answers**: it fails, or, at its one arm, the barrier `(B_TAIL_APPLY, [], m :: fn :: args)`
 is paired with one result symbol `r`, and the exit returns it. -/
 theorem src_tail_apply_out {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {arm : U32} {w w' : U64}
@@ -5161,7 +5161,7 @@ theorem src_tail_apply_out {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     (∃ e, o = .Bad e) ∨ (arm = 0#u32 ∧ ∃ (ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym)
       (us : alloc.vec.Vec ssa.ValId) (res : alloc.vec.Vec U32) (r : U32), o = .Exit ts ∧
       BeamcCore.CertCheck.certcheck_mach.path_check.apply_operands m fn args = ok us ∧
-      BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar f px ps (BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_APPLY, alloc.vec.Vec.new U64, us) w =
+      BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar f px ps (BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_APPLY, alloc.vec.Vec.new U64, us) w =
         ok (some res, ar', ps', w') ∧ res.val = [r] ∧ absTermSym ts = .ret [r.val]) := by
   have bad : ∀ {c : U8} {a : ssa_sym.sym.Arena} {q : BeamcCore.CertCheck.certcheck_mach.path_check.P} {d : U64},
       ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Bad c, a, q, d) = ok (o, ar', ps', w') → ∃ e, o = .Bad e := fun e => by
@@ -5423,7 +5423,7 @@ theorem src_term_apply {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       (ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym) (us : alloc.vec.Vec ssa.ValId) (res : alloc.vec.Vec U32) (r : U32),
       BeamcCore.CertCheck.certcheck_mach.path_check.syms ar f ps uses.deref = ok (ops, ar1) ∧ o = .Exit ts ∧
       BeamcCore.CertCheck.certcheck_mach.path_check.apply_operands m fn args.deref = ok us ∧
-      BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar1 f px ps (BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_APPLY, alloc.vec.Vec.new U64, us) w =
+      BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar1 f px ps (BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_APPLY, alloc.vec.Vec.new U64, us) w =
         ok (some res, ar', ps', w') ∧ res.val = [r] ∧ absTermSym ts = .ret [r.val] := by
   have bad : ∀ {c : U8} {a : ssa_sym.sym.Arena} {q : BeamcCore.CertCheck.certcheck_mach.path_check.P} {d : U64},
       ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Bad c, a, q, d) ≠ ok (o, ar', ps', w') := fun e => by
@@ -5459,7 +5459,7 @@ theorem src_term_left {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     ∃ ar1 op imm args, ∃ (res : alloc.vec.Vec U32) (r : U32),
       BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar1 f px ps (op, imm, args) w = ok (some res, ar', ps', w') ∧
       res.val = [r] ∧ absTermSym ts = .ret [r.val] ∧
-      (op = BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_BIF ∨ op = BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_APPLY) := by
+      (op = BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_BIF ∨ op = BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_APPLY) := by
   rcases hl with ⟨m, fn, a, hl⟩ | ⟨m, fn, a, hl⟩
   · obtain ⟨ar1, imm, res, r, h1, h2, h3, -⟩ := src_term_bif h hb hl
     exact ⟨ar1, _, imm, a, res, r, h1, h2, h3, .inl rfl⟩

@@ -91,8 +91,8 @@ theorem send_ne_direct : mach_verify.segprod.B_SEND ≠ mach_verify.segprod.B_CA
 theorem bifcmp_ne_direct : mach_verify.segprod.B_BIFCMP ≠ mach_verify.segprod.B_CALL_DIRECT := by
   unfold mach_verify.segprod.B_BIFCMP mach_verify.segprod.B_CALL_DIRECT; decide
 
-theorem apply_ne_direct : mach_verify.segprod.B_CALL_APPLY ≠ mach_verify.segprod.B_CALL_DIRECT := by
-  unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_CALL_DIRECT; decide
+theorem apply_ne_direct : mach_verify.segprod.B_TAIL_APPLY ≠ mach_verify.segprod.B_CALL_DIRECT := by
+  unfold mach_verify.segprod.B_TAIL_APPLY mach_verify.segprod.B_CALL_DIRECT; decide
 
 set_option hygiene false in
 macro "ba_step" : tactic => `(tactic| (

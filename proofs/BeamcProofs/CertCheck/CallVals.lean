@@ -514,8 +514,8 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     rcases hopT with e | e <;> rw [e] at h
     · exact absurd (show mach_verify.segprod.B_CALL_DIRECT = certcheck_mach.path_check.B_CALL_BIF from h) (by
         unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF; decide)
-    · exact absurd (show mach_verify.segprod.B_CALL_DIRECT = certcheck_mach.path_check.B_CALL_APPLY from h) (by
-        unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_APPLY; decide)
+    · exact absurd (show mach_verify.segprod.B_CALL_DIRECT = certcheck_mach.path_check.B_TAIL_APPLY from h) (by
+        unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_TAIL_APPLY; decide)
   have r' : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z' :=
     ⟨h2.going, h2.blk, h2.hbu, h2.hsb, h2.harm, h2.rows.tail hstep, hl⟩
   have fF := endFacts_sync hA hs (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 r')

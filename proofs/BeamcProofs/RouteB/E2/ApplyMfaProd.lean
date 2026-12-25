@@ -586,7 +586,7 @@ theorem apply_mfa_tail_loop_val {args xs out : alloc.vec.Vec Std.U32}
 /-- **What an accepted `apply_mfa_tail` did** (`CallRt ApplyMfa`; `CmpRI cret, 0; Jcc Eq; FrameExit; TailJmpInd cret`):
 the argument count `k` (`count_before`) is neither 2 nor 3 and at most the x registers' count, the call's shape is a
 tail resolver's, and the `FrameExit` leaves the function's own frame. It pushed three steps, linked in a row from
-`prev`: the `B_CALL_APPLY` barrier on `[m, f]` and the first `k` x registers, the frame exit's reloads, and the `End`
+`prev`: the `B_TAIL_APPLY` barrier on `[m, f]` and the first `k` x registers, the frame exit's reloads, and the `End`
 that returns `rets[0]`. -/
 theorem apply_mfa_tail_ok
     (h : mach_verify.segprod.apply_mfa_tail p mf ar pos sp first prev = ok (.Ok .Done, p', ar', first', prev')) :
@@ -613,7 +613,7 @@ theorem apply_mfa_tail_ok
         e.val = p.steps.val.length + 2 ∧
         p'.steps.val.length = p.steps.val.length + 3 ∧
         p'.steps.val[p.steps.val.length]? = some
-          { SegprodTrace.fresh (.Barrier mach_verify.segprod.B_CALL_APPLY (alloc.vec.Vec.new Std.U64) args roots) ws
+          { SegprodTrace.fresh (.Barrier mach_verify.segprod.B_TAIL_APPLY (alloc.vec.Vec.new Std.U64) args roots) ws
             with next := x } ∧
         p'.steps.val[p.steps.val.length + 1]? = some
           { SegprodTrace.fresh .Float wx with next := e } ∧
@@ -777,7 +777,7 @@ end ResOp
 
 /-- The barrier a tail resolver's call pushes. -/
 def tailBar : beamc_core.mach.MachOp → Std.U32
-  | .CallRt _ _ => mach_verify.segprod.B_CALL_APPLY
+  | .CallRt _ _ => mach_verify.segprod.B_TAIL_APPLY
   | _ => mach_verify.segprod.B_CALL_BIF
 
 /-- **What a tail resolver's call did, whichever of the two it is** (`one_op_applyMfaPacked_tail`, `apply_mfa_tail_ok`):

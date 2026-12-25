@@ -555,8 +555,8 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         rw [hbz] at hb1
         cases hb1
         rw [hopE] at h
-        exact absurd (show mach_verify.segprod.B_CALL_BIF = certcheck_mach.path_check.B_CALL_APPLY from h) (by
-          unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_CALL_APPLY; decide)
+        exact absurd (show mach_verify.segprod.B_CALL_BIF = certcheck_mach.path_check.B_TAIL_APPLY from h) (by
+          unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_TAIL_APPLY; decide)
     have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
       intro he
       have := h2.blk
