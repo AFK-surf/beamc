@@ -610,8 +610,8 @@ theorem arg1_at {f0 : Nat} (init : MachEv.Init P.arch mabi P.prog f0 s0) {τ : T
     hcop args np h1 h2
 
 /-- **The program's native thunks** (named premises; of the program): the two builtin thunks have the producer's ids,
-every thunk id is a reserved one, and the machine reads the key of a direct call the producer accepted as the builtin
-the producer read it as (BIF-KEY, V5: `E2.direct_bif_fun_ok`). -/
+every thunk id is a reserved one, the machine reads the key of a direct call the producer accepted as the builtin
+the producer read it as (BIF-KEY, V5: `E2.direct_bif_fun_ok`), and the producer's atoms have the program's names. -/
 structure BifKeys (P : WProg World) : Prop where
   uniq : ∀ f : U32, P.tbl.thunkOf f.val = some .bifDirect → mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok f
   direct : ∀ f : U32, mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok f → P.tbl.thunkOf f.val = some .bifDirect
@@ -623,6 +623,7 @@ structure BifKeys (P : WProg World) : Prop where
       mach_verify.segprod.const_before (P.W g).mf pos a1 = ok (some k) →
       mach_verify.segprod.direct_bif_fun (P.W g).atoms (UScalar.cast .U32 k) = ok (.Ok (m, f, n)) →
       P.prog.bifOfKey k.val = some (m.val, f.val, n.val)
+  atoms : ∀ g, g < P.nfun → ∀ i s, (P.W g).atoms.val[i]? = some s → P.prog.atomName i = s
 
 /-- **GUARD-PRE at the runtime symbols whose row asks something of the calling state** (named premise): `BifCmp`
 (TERMCMP-OPERAND-WORDS), and the symbols not admitted yet. -/

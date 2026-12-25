@@ -532,6 +532,52 @@ theorem direct_bif_fun_atoms {atoms : Slice String} {key : Std.U32} {r : Std.U32
   have : (Slice.len atoms).val = atoms.val.length := by simp [Slice.len]
   omega
 
+/-- **A direct call the producer accepts is of an admitted builtin** (`admitted_builtin`, `ERR_DIRECT_BIF_ADMIT`).
+`const_before` and `direct_bif_fun` are functions, so `(m, f, n)` is `call_bif_direct_ok`'s. -/
+theorem call_bif_direct_admitted {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {atoms : Slice String} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize}
+    {s : Std.I64} {o : mach_verify.segprod.Op}
+    (h : mach_verify.segprod.call_bif_direct p mf atoms ar pos s = ok (.Ok o, ar')) :
+    ∃ a1 k m f n, p.ri.args.val[1]? = some a1 ∧ mach_verify.segprod.const_before mf pos a1 = ok (some k) ∧
+      mach_verify.segprod.direct_bif_fun atoms (UScalar.cast .U32 k) = ok (.Ok (m, f, n)) ∧
+      mach_verify.segprod.admitted_builtin atoms m f (UScalar.cast .U32 n) = ok true := by
+  unfold mach_verify.segprod.call_bif_direct at h
+  obtain ⟨a1, ha1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ok1, hk, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases ok1 with
+  | none =>
+    have e := Result.ok_injective h
+    simp at e
+  | some k =>
+  try dsimp only at h
+  obtain ⟨top, htop, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · have e := Result.ok_injective h
+    simp at e
+  obtain ⟨key, hkey, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases branch_cases hcf with ⟨⟨m, f, n⟩, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+  swap
+  · try dsimp only at h
+    obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨c', rfl⟩ := residual_err hr1
+    have e := Result.ok_injective h
+    simp at e
+  try dsimp only at h
+  obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · have e := Result.ok_injective h
+    simp at e
+  rename_i hadm
+  have ekey : UScalar.cast .U32 k = key := by
+    first | exact Result.ok_injective hkey | (simp only [lift] at hkey; exact Result.ok_injective hkey)
+  have en : UScalar.cast .U32 n = n1 := by
+    first | exact Result.ok_injective hn1 | (simp only [lift] at hn1; exact Result.ok_injective hn1)
+  exact ⟨a1, k, m, f, n, vidx_some ha1, hk, by rw [ekey]; exact hr, by rw [en, hb, hadm]⟩
+
 /-- **T8 `call_bif_direct`**: the key is the constant loaded into `ri.args[1]` before the call
 (`const_before`), `direct_bif_fun` maps it to `(m, f, n)`, and the step is one
 `Barrier B_CALL_BIF [m, f] args` with `args` the `n` nodes read from argument registers
@@ -573,6 +619,12 @@ theorem call_bif_direct_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
     have e := Result.ok_injective h
     simp at e
   try dsimp only at h
+  obtain ⟨n1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · have e := Result.ok_injective h
+    simp at e
   obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
