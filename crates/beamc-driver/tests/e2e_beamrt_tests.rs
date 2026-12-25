@@ -1754,7 +1754,7 @@ fn e2e_user_io_ignores_exit_signals_other_than_kill() {
 /// before and after the call, mailbox 3 after the drain).
 #[test]
 fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
-    const COVERED: [&str; 35] = [
+    const COVERED: [&str; 41] = [
         "erlang:get_module_info/1",
         "erlang:get_module_info/2",
         "erlang:display/1",
@@ -1790,6 +1790,12 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
         "erlang:atom_to_list/1",
         "erlang:=:=/2",
         "erlang:=/=/2",
+        "erlang:++/2",
+        "lists:member/2",
+        "lists:reverse/2",
+        "lists:keyfind/3",
+        "erlang:length/1",
+        "erlang:integer_to_list/1",
     ];
     use beamc_core::mach_verify::linear::table::ADMITTED;
     use std::collections::BTreeSet;
@@ -1882,6 +1888,24 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
             "{atom_to_list_1_badarg,true}",
             "{eqx_2,true}",
             "{nex_2,true}",
+            "{append_2,true}",
+            "{append_2_badarg,true}",
+            "{append_2_long,true}",
+            "{list_member_2,true}",
+            "{list_member_2_badarg,true}",
+            "{list_member_2_long,true}",
+            "{reverse_2,true}",
+            "{reverse_2_badarg,true}",
+            "{reverse_2_long,true}",
+            "{keyfind_3,true}",
+            "{keyfind_3_badarg,true}",
+            "{keyfind_3_long,true}",
+            "{length_1,true}",
+            "{length_1_badarg,true}",
+            "{length_1_long,true}",
+            "{integer_to_list_1,true}",
+            "{integer_to_list_1_badarg,true}",
+            "{integer_to_list_1_long,true}",
             "{pt_put_2_map_key,true}",
             "{process_flag_2_trap_exit,true}",
             "{process_flag_2_message_queue_data,true}",
