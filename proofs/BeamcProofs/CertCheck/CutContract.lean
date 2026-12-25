@@ -170,7 +170,7 @@ structure CutCtx (World : Type) where
 
 /-- **The linked program's facts the cut walk does not check** (`CUTCTX-LINK`, owner V5): the
 compiled function's defining module is the cut's module. The BIF-key half is a fact of the barrier
-step, row BIF-KEY (V5, CUT-P-STEP-SRC). -/
+step, row BIF-KEY (LV, CUT-P-STEP-SRC). -/
 structure CutCtx.LinkOk (X : CutCtx World) : Prop where
   modm : X.prog.modAtom X.func = X.m
   /-- **BOOT-LITERAL's link half** (owner LV, given by the composition, `Top/CutCtxOf`): the literal
