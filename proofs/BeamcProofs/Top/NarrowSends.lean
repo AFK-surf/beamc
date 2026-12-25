@@ -50,8 +50,11 @@ theorem kept_callBif_not_send {pr : ssa.SsaProgram} {vt : Slice ssa.ValType} {d 
     unfold ssa.program.caught_send
     simp only [lift, bind_ok, ↓reduceIte, lt1, lt2, i1, i2, e1, e2]
   unfold Kept ssa.program.refused_instr at h
-  simp only [core.option.Option.is_some, sent, bind_ok, ↓reduceIte] at h
-  cases Result.ok_injective h
+  obtain ⟨refused, run, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have run' : ssa.program.caught_send pr m fn true = ok refused := by
+    first | exact run | simpa [core.option.Option.is_some] using run
+  obtain rfl : true = refused := Result.ok_injective (sent.symm.trans run')
+  simp at h
 
 /-- **`RECV-SEND-CAUGHT` in the narrow certified build.** -/
 theorem sendsUncaught_of_narrow {prog : beam.BeamProgram} {core : ssa.SsaProgram}
