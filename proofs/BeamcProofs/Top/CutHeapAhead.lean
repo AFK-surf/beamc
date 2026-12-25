@@ -49,8 +49,6 @@ structure FollowedProg (i : MachEvInst) (runtime : Runtime World) (lowered : Ful
   ulensNe : ∃ L, L ∈ P.ulens
   bootX : BootX P i.abi cert
   funcs : ∀ g fc, cert.funcs g = some fc → g < P.nfun
-  /-- Every function returns one term. -/
-  ret : ∀ g, g < P.nfun → (P.X g).f.ret_types.val = [.Term]
   owes : ∀ s0 σ0, Boot P i.abi cert s0 σ0 → Pr σ0.process → RunsOwe P i.abi row σ0 s0
 
 /-- **`X86HeapAhead` at a boot split point** of an instance the followed program is about. `wired` is what
@@ -64,12 +62,9 @@ theorem x86HeapAhead_of_followed {i : MachEvInst} {runtime : Runtime World} {low
       BootOk i.arch i.abi i.prog runtime s0 fc process call.args ∧ point = ⟨fc.modAtom, fc.base⟩)
     (safe : SafeFrom (FullSsa.step runtime lowered) (State.initial point process call.args)) :
     X86HeapAhead i.abi i.prog (i.tbl World) runtime s0 := by
-  have ret : (P.X s0.func).f.ret_types.val = [.Term] := by
-    obtain ⟨_, fc, -, hfc, -⟩ := wired
-    exact F.ret _ (F.funcs _ fc hfc)
   have b : Boot P i.abi cert s0 (State.initial point process call.args) :=
     CutFollowBoot.boot_of_machBoot F.arch F.prog mb (by rw [F.runtime]; exact wired)
-      (by rw [F.runtime, F.code]; exact safe) ret
+      (by rw [F.runtime, F.code]; exact safe)
   have h := BeamcProofs.RouteB.Checker.HeapAheadRun.x86HeapAhead_run (BeamcProofs.SsaSym.W.Reads.ofState s0.m)
     F.stat F.ulens F.ulensNe F.bootX F.funcs b (F.owes _ _ b pr) (F.arch.trans x86)
   rw [F.prog, F.tbl, F.runtime] at h
