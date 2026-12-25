@@ -7,9 +7,6 @@ premises, all proved above this file (`LiftCoverageFamilies.coverage_all` fills 
 
 * `FamilySites` and `FamilyStops` of the `openFamilies`: `jump`, `call`, `frame` and `try`;
 * `EntryAgreeAll`.
-
-A program with a `receive ... after` is not covered: it has no linked form (`LiftReceiveSites.no_timeout_row`), so the
-theorem says nothing about it.
 -/
 
 namespace BeamcProofs.Top.LiftReceiveCoverage

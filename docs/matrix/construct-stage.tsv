@@ -453,7 +453,7 @@ PrimOp::RecvTimeout	rust	lift	unchecked	no lift fragment check in the certified 
 PrimOp::RecvTimeout	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
 PrimOp::RecvTimeout	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
 PrimOp::RecvTimeout	lean	ssasym	none	instrSym mirror has no Prim case
-PrimOp::RecvTimeout	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::RecvTimeout	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
 PrimOp::RecvTimeout	lean	selection	none	no F0 row (RowCert / TailRowCert)
 PrimOp::RecvMarkerReserve	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
 PrimOp::RecvMarkerReserve	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
