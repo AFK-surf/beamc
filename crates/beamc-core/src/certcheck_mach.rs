@@ -4912,6 +4912,19 @@ mod path_check {
         found
     }
 
+    /// The operands of a dynamic apply: the module, the function, the arguments.
+    fn apply_operands(m: ValId, fun: ValId, args: &[ValId]) -> Vec<ValId> {
+        let mut a = Vec::new();
+        a.push(m);
+        a.push(fun);
+        let mut i = 0;
+        while i < args.len() {
+            a.push(args[i]);
+            i += 1;
+        }
+        a
+    }
+
     /// The pairing key of an SSA effect row: `(op, imm, operands)`; `None` for rows that are not
     /// barriers on this side (the checker then rejects them as uncovered).
     pub fn barrier_key(ins: &SsaInstr) -> Option<(u32, Vec<u64>, Vec<ValId>)> {
@@ -8174,6 +8187,32 @@ mod path_check {
         eq
     }
 
+    /// A dynamic tail apply: one barrier `(B_CALL_APPLY, [], [m, f, args])`, paired like a `CallApply` row,
+    /// then a return of its result, as a `TailCallBif`. Where the name is an export the callee takes the
+    /// function's place, and the return is its own.
+    fn src_tail_apply(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, m: ValId, fun: ValId, args: &[ValId], arm: u32, work: &mut u64) -> SrcOut {
+        if arm != 0 {
+            return SrcOut::Bad(CC_FORMAT);
+        }
+        let key = (B_CALL_APPLY, Vec::new(), apply_operands(m, fun, args));
+        let paired = pair_barrier(ar, f, px, ps, &key, work);
+        if ar.overflow {
+            return SrcOut::Bad(REJECT_SIZE);
+        }
+        match paired {
+            Some(res) => {
+                if res.len() == 1 {
+                    let mut vs = Vec::new();
+                    vs.push(res[0]);
+                    SrcOut::Exit(TermSym::Return(vs))
+                } else {
+                    SrcOut::Bad(CC_SYNC)
+                }
+            }
+            None => SrcOut::Bad(CC_SYNC),
+        }
+    }
+
     fn src_term(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, arm: u32, work: &mut u64) -> SrcOut {
         let t = &f.blocks[b].term;
         let mut uses: Vec<ValId> = Vec::new();
@@ -8218,6 +8257,9 @@ mod path_check {
                 }
                 None => SrcOut::Bad(CC_SYNC),
             };
+        }
+        if let SsaTerm::TailCallApply { mod_val, fun_val, args } = t {
+            return src_tail_apply(ar, f, px, ps, *mod_val, *fun_val, args, arm, work);
         }
         let ts = term_sym(t, &ops);
         match &ts {
