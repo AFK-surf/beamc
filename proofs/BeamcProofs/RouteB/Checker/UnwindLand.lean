@@ -109,28 +109,17 @@ variable (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf (P.W g).
     (below : ∀ g ops, P.prog.funcs[g]? = some ops → LabelsBelow (P.W g).mf)
 include lp below
 
-/-- **A packed resolver whose builtin raised** (RAISE-RESOLVER), at the resolver's call. `fold`: the producer goes over
+/-- **A resolver that raised** (RAISE-RESOLVER), at the resolver's call. `fold`: the producer goes over
 the check; `hload`: the block loads the non-value. -/
-theorem resolver_lands {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
-    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {r : U8} {imm : I32} (hr : AtResolver P (R.T.st i))
+theorem resolver_lands {r : U8} {imm : I32} (hr : AtResolver P (R.T.st i))
     (hcmp : ops[(R.T.st i).m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0)
     (hload : Loads ops pcs 0) (fold : ¬ StepAt P (R.T.st i).func ((R.T.st i).m.pc + 2))
-    (hsem : (P.tbl.row c).sem = .applyMfa (.packed unpack) exportOf) (hz : mabi.excClassOf 0 = none)
-    (hb : ∀ modAtom funAtom arity, unpack (P.arch.arg (R.T.st i).m 1) = some (modAtom, funAtom, arity) →
-      arity < mabi.xMax ∧ F0Builtin (P.prog.atomName modAtom) (P.prog.atomName funAtom) arity)
-    (hraised : ∀ (modAtom funAtom arity : Nat) (vals : List FullVal) (outcome : BifOutcome) (w₁ : World),
-      unpack (P.arch.arg (R.T.st i).m 1) = some (modAtom, funAtom, arity) →
-      MachEv.ArgsRepr (MachEv.heapView P.arch P.prog (R.T.st i))
-        ((List.range arity).map (fun j => MachEv.xWord mabi (R.T.st i) j)) vals →
-      P.runtime.bifStep (R.T.st i).proc.world (P.prog.modAtom (R.T.st i).func) modAtom funAtom vals =
-        (outcome, w₁, R.T.ev i) →
-      ∃ e trs, outcome = .raised e ∧ eraseInternalEvents trs = eraseInternalEvents (R.T.ev i : Trace) ∧
-        stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e)) (e' : Nat) :
+    (hz : mabi.excClassOf 0 = none) (hraised : RowRaises P mabi (P.tbl.row c) σs (R.T.st i)) (e' : Nat) :
     eraseInternalEvents (R.T.ev i : Trace) = eraseInternalEvents (preOf P σs) ∧
       (wholeChecked P mabi R Stack).Contract (wc (.unwind pcs.length)) σs (i + 1, e') := by
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hc (R.T.step i hin)
   obtain ⟨hz0, e, trs, he, hs, hu⟩ := unwW_entry_applyMfa hops hpc h0 (fun l' h => by rw [hcmp] at h; cases h)
-    (fun a imm' h => by rw [hcmp] at h; cases h; exact himm) hload hpend hfr hsem hres hk hz hrow hb hraised
+    (fun a imm' h => by rw [hcmp] at h; cases h; exact himm) hload hpend hfr hres hk hz hrow hraised
   exact ⟨by rw [preOf_of hs]; exact he.symm, contract_unwind hP hL hu
     (unwPos_resolver hP hA hRB hE hW cl lp below hin hr hz0 fold hL hu)⟩
 

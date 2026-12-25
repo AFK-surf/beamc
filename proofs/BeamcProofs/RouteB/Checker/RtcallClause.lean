@@ -371,23 +371,14 @@ structure BifSite (P : WProg World) (s : MachEv.State World) (ev : Trace) (σ1 :
     ∃ e trs, outcome = .raised e ∧ eraseInternalEvents trs = eraseInternalEvents ev ∧
       stepEnds (low P.runtime P.code) σ1 (trs ++ [.evExit e]) (.exited e)
 
-/-- **A packed resolver at `s` whose builtin raised** (RAISE-RESOLVER): the check after it is folded, and the block
+/-- **A resolver at `s` that raised** (RAISE-RESOLVER): the check after it is folded, and the block
 loads the non-value. -/
 structure ResolverSite (P : WProg World) (mabi : MachEv.Abi) (s : MachEv.State World) (σ1 : State World) : Prop where
   at_ : AtResolver P s
   prop : ∃ ops pcs, PropAfter P s ops pcs ∧ Loads ops pcs 0 ∧
     ∃ r imm, ops[s.m.pc + 1]? = some (.CmpRI r imm) ∧ imm.bv.signExtend 64 = 0
   fold : ¬ StepAt P s.func (s.m.pc + 2)
-  raised : ∃ unpack exportOf, (P.tbl.row (.thunk .applyMfaPacked)).sem = .applyMfa (.packed unpack) exportOf ∧
-    (∀ modAtom funAtom arity, unpack (P.arch.arg s.m 1) = some (modAtom, funAtom, arity) →
-      arity < mabi.xMax ∧ F0Builtin (P.prog.atomName modAtom) (P.prog.atomName funAtom) arity) ∧
-    ∀ (modAtom funAtom arity : Nat) (vals : List FullVal) (outcome : BifOutcome) (w₁ : World) (evs : Trace),
-      unpack (P.arch.arg s.m 1) = some (modAtom, funAtom, arity) →
-      MachEv.ArgsRepr (MachEv.heapView P.arch P.prog s)
-        ((List.range arity).map (fun j => MachEv.xWord mabi s j)) vals →
-      P.runtime.bifStep s.proc.world (P.prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, evs) →
-      ∃ e trs, outcome = .raised e ∧ eraseInternalEvents trs = eraseInternalEvents evs ∧
-        stepEnds (low P.runtime P.code) σ1 (trs ++ [.evExit e]) (.exited e)
+  raised : ∀ cal, P.tbl.calleeAt P.prog s.func s.m.pc = some cal → CutUnwindEntry.RowRaises P mabi (P.tbl.row cal) σ1 s
 
 /-- **What a runtime call did**, the machine at the call in `s`, the source at its row in `σ1`. -/
 inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
@@ -487,12 +478,11 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     exact .inr (.inl (RaiseArm.raiseTo_of run er (UnwindArm.bif_arm (Stack := Stack) hP hA hRB hE CL h0 hz thunk Sh T
       hg hop he (br he) A.pos A.call hcal' nres rfl pa.len pa.code pa.block pa.first pa.quiet pa.callers keep next hj0
       hc0 hsem hz0 site.raised)))
-  · -- a packed resolver's builtin raised
+  · -- a resolver raised
     obtain ⟨ops, pcs, pa, hload, r, imm, hcmp, himm⟩ := site.prop
-    obtain ⟨unpack, exportOf, hsem, hb, hraised⟩ := site.raised
     obtain ⟨d, a⟩ := A.absorb T
     exact .inr (.inl (RaiseArm.raiseTo_of run er (UnwindArm.resolver_arm (Stack := Stack) hP hA hRB hE hW CL h0 hz thunk
       T hg hop he (br he) hfg a rfl site.at_ pa.len pa.code pa.block pa.first pa.quiet pa.callers keep lp below hcmp
-      himm hload site.fold hsem hz0 hb hraised)))
+      himm hload site.fold hz0 site.raised)))
 
 end BeamcProofs.RouteB.Checker.RtcallClause

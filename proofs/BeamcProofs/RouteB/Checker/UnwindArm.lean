@@ -6,7 +6,7 @@ import BeamcProofs.RouteB.Checker.UnwindLand
 
 * `raise_arm`: `StepW`'s `.raise` clause, at a hop from the boundary whose walk is at the `CallRt Raise`;
 * `bif_arm`: the raising case of its `.rtcall` clause, at a builtin's call;
-* `resolver_arm`: the same at a packed resolver whose builtin raised (RAISE-RESOLVER), a call's or a tail call's.
+* `resolver_arm`: the same at a resolver that raised (RAISE-RESOLVER), a call's or a tail call's.
 
 `RowStep.op_step` gives the machine step the hop ends with, `UnwindLand` the contract after it. The premises speak
 of `s`, the machine at the call: the boundary's state with the pc at the call's op; and of `σs`, the source at the row
@@ -116,7 +116,7 @@ theorem bif_arm (hj0 : ∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l))
 
 end Arm
 
-/-- **`StepW`'s `.rtcall` clause at a packed resolver whose builtin raised** (RAISE-RESOLVER): just after the resolver
+/-- **`StepW`'s `.rtcall` clause at a resolver that raised** (RAISE-RESOLVER): just after the resolver
 is a boundary by `InProp`. `a`: the walk comes to the call over absorbed ops (`TgtPc`); `fold`: the producer goes over
 the check; `hload`: the propagation block loads the non-value. -/
 theorem resolver_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB : R.B = B P R.T.st)
@@ -135,27 +135,16 @@ theorem resolver_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hR
     (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
     (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf (P.W g).p0.label_pos)
     (below : ∀ g ops, P.prog.funcs[g]? = some ops → LabelsBelow (P.W g).mf)
-    {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {r : U8}
-    {imm : I32} (hcmp : ops[s.m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0)
-    (hload : Loads ops pcs 0) (fold : ¬ StepAt P s.func (s.m.pc + 2))
-    (hsem : (P.tbl.row (.thunk .applyMfaPacked)).sem = .applyMfa (.packed unpack) exportOf)
-    (hz0 : mabi.excClassOf 0 = none)
-    (hb : ∀ modAtom funAtom arity, unpack (P.arch.arg s.m 1) = some (modAtom, funAtom, arity) →
-      arity < mabi.xMax ∧ F0Builtin (P.prog.atomName modAtom) (P.prog.atomName funAtom) arity)
-    (hraised : ∀ (modAtom funAtom arity : Nat) (vals : List FullVal) (outcome : BifOutcome) (w₁ : World)
-      (evs : Trace),
-      unpack (P.arch.arg s.m 1) = some (modAtom, funAtom, arity) →
-      MachEv.ArgsRepr (MachEv.heapView P.arch P.prog s)
-        ((List.range arity).map (fun j => MachEv.xWord mabi s j)) vals →
-      P.runtime.bifStep s.proc.world (P.prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, evs) →
-      ∃ e trs, outcome = .raised e ∧ eraseInternalEvents trs = eraseInternalEvents evs ∧
-        stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e)) :
+    {r : U8} {imm : I32} (hcmp : ops[s.m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0)
+    (hload : Loads ops pcs 0) (fold : ¬ StepAt P s.func (s.m.pc + 2)) (hz0 : mabi.excClassOf 0 = none)
+    (hraised : ∀ cal, P.tbl.calleeAt P.prog s.func s.m.pc = some cal → RowRaises P mabi (P.tbl.row cal) σs s) :
     eraseInternalEvents (ev : Trace) = eraseInternalEvents (preOf P σs) ∧ wdepthT R k' ≤ wdepthT R k ∧
       ∃ L, (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs k' := by
-  have hcal : P.tbl.calleeAt P.prog g c.pos.val = some (.thunk .applyMfaPacked) := by
-    have h := hr.1
+  obtain ⟨cal, hcs, hcr⟩ := hr.1
+  have hcal : P.tbl.calleeAt P.prog g c.pos.val = some cal := by
+    have h := hcs
     rw [hs] at h
-    have h' : P.tbl.calleeAt P.prog (R.T.st k.1).func c.pos.val = some (.thunk .applyMfaPacked) := h
+    have h' : P.tbl.calleeAt P.prog (R.T.st k.1).func c.pos.val = some cal := h
     rwa [hf] at h'
   have hopc : P.prog.opAt g c.pos.val = some c.op := by
     unfold MachEv.Prog.opAt
@@ -166,13 +155,12 @@ theorem resolver_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hR
       fun i _ hin hsi _ _ _ => by
       obtain rfl : s = R.T.st i := hs.trans hsi.symm
       obtain ⟨h1, -⟩ := unwW_entry_applyMfa (σs := σs) hops hpc h0 (fun l' h => by rw [hcmp] at h; cases h)
-        (fun a imm' h => by rw [hcmp] at h; cases h; exact himm) hload hpend hfr hsem hW.next hk hz0
-        (BeamcProofs.Sim.F0.step_call' hr.1 (R.T.step i hin)).2 hb
-        (fun m f n vs o w h1 h2 h3 => hraised m f n vs o w _ h1 h2 h3)
+        (fun a imm' h => by rw [hcmp] at h; cases h; exact himm) hload hpend hfr (hW.next cal hcr) hk hz0
+        (BeamcProofs.Sim.F0.step_call' hcs (R.T.step i hin)).2 (hraised cal hcs)
       exact .inr (.inr (.inr (.inl (.inr ⟨i, by omega, by omega, hr, h1⟩))))
   obtain rfl : s = R.T.st i := hs.trans hsi.symm
-  obtain ⟨h1, h2⟩ := resolver_lands (Stack := Stack) hP hA hRB hE hW cl hin hr.1 hL hops hpc h0 hpend hfr hk hW.next lp
-    below hr hcmp himm hload fold hsem hz0 hb (fun m f n vs o w h1 h2 h3 => hraised m f n vs o w _ h1 h2 h3) 0
-  exact ⟨h1, depth_row rfl hsi hrun (BeamcProofs.Sim.F0.step_call' hr.1 (R.T.step i hin)).2 hW.next, _, h2⟩
+  obtain ⟨h1, h2⟩ := resolver_lands (Stack := Stack) hP hA hRB hE hW cl hin hcs hL hops hpc h0 hpend hfr hk (hW.next cal hcr)
+    lp below hr hcmp himm hload fold hz0 (hraised cal hcs) 0
+  exact ⟨h1, depth_row rfl hsi hrun (BeamcProofs.Sim.F0.step_call' hcs (R.T.step i hin)).2 (hW.next cal hcr), _, h2⟩
 
 end BeamcProofs.RouteB.Checker.UnwindArm
