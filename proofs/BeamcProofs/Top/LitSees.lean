@@ -144,10 +144,10 @@ theorem litWordRepr_of_agrees {prog : mach.PhysMachProgram} {out final : encode.
       link.dataAddr S = some (link.dataBase q.1 + BitVec.ofNat 64 q.2))
     {area : Mem} (loaded : ∀ v, obj.litProg = some v → LitAreaLoaded link v area)
     (sees : h.Sees area)
-    (kinds : LitKindsCovered p n.val) (mk : MapKeysDistinct p)
+    (hlen : n.val < p.literals.val.length) (kinds : LitKindsCovered p n.val) (mk : MapKeysDistinct p)
     (named : ObjLits.nameLit nm = .ok (some n) ∧ "beamc_lit_".isPrefixOf nm = true)
     (referenced : ∃ r ∈ out.relocs.val, r.symbol = nm) :
-    ∃ a, link.dataAddr nm = some a ∧ LitWordRepr h p n.val a := by
+    ∃ a, link.dataAddr nm = some a ∧ LitWordRepr h p n.val a ∧ a &&& 3#64 ≠ 3#64 := by
   obtain ⟨areas, hdec, pl, pure, hpure, -, allb, -, -, -, ⟨refs, hrefs, hdef⟩, harea⟩ :=
     Lits.check_spec checked
   obtain ⟨di, hdi, -⟩ := LitAreas.decode_areas_of_decode hdec
@@ -164,7 +164,7 @@ theorem litWordRepr_of_agrees {prog : mach.PhysMachProgram} {out final : encode.
     refine litWordRepr_of_view lits checked (v := final)
       ⟨di, hdecF di hdi, fun di' hdi' => by
         rw [hdi] at hdi'; cases Result.ok_injective hdi'; exact ⟨rfl, rfl⟩⟩
-      (first_named defined) ?_ ?_ hds linked (loaded final hv) sees kinds mk named
+      (first_named defined) ?_ ?_ hds linked (loaded final hv) sees hlen kinds mk named
     · intro s hs hsn pure' hpure'
       rw [hpure] at hpure'
       cases Result.ok_injective hpure'
@@ -202,7 +202,7 @@ theorem litWordRepr_of_agrees {prog : mach.PhysMachProgram} {out final : encode.
         rw [hdi] at hdi''; cases Result.ok_injective hdi''
         exact ⟨ero, est⟩⟩
       (first_named defined) ?_ (LitAreas.area_symbols_storage (LitAreas.objlits_area_symbols hc))
-      hds linked (loaded vo hvo) sees kinds mk named
+      hds linked (loaded vo hvo) sees hlen kinds mk named
     intro s hs' hsn pure' hpure'
     rw [hpure] at hpure'
     cases Result.ok_injective hpure'
@@ -212,9 +212,10 @@ theorem litWordRepr_of_agrees {prog : mach.PhysMachProgram} {out final : encode.
 
 /-! ## `litSees_of_run` -/
 
-/-- **`litSees_of_run` in any certified build mode** (the strict checker's or Route B's, CUT-SWITCH:
-nothing here reads which one accepted the selection). -/
-theorem litSees_of_spec {mode : Std.U64} (hmode : certified mode = true) {prod : Production} {raw : List (Slice Std.U8)}
+/-- **The literal addresses of a run in any certified build mode** (the strict checker's or Route B's,
+CUT-SWITCH: nothing here reads which one accepted the selection): a literal `LeaSym` of covered kinds names a
+linked address, a list or boxed pointer (LIT-NONIMM), that represents the literal's value. -/
+theorem litAt_of_spec {mode : Std.U64} (hmode : certified mode = true) {prod : Production} {raw : List (Slice Std.U8)}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img obj : Image}
     {St World : Type} {model : NativeModel St World} {literals : ConstArea}
     {extra : Slice BeamcCore.Opt.ssa.FuncId} {eR e1 : prod.Ends}
@@ -227,7 +228,7 @@ theorem litSees_of_spec {mode : Std.U64} (hmode : certified mode = true) {prod :
     ∀ (k : Nat) (d : Std.U8) (n : Std.U32), f.ops.val[k]? = some (.LeaSym d (.Literal n)) →
       LitKindsCovered (loweredProgram st.optimized st.low) n.val →
       ∃ a, model.link.dataAddr (symRefName st.mach (.Literal n)) = some a ∧
-        ∀ h : HeapView, h.Sees literals →
+        a &&& 3#64 ≠ 3#64 ∧ ∀ h : HeapView, h.Sees literals →
           LitWordRepr h (loweredProgram st.optimized st.low) n.val a := by
   intro g f hf k d n hop kinds
   obtain ⟨final, hfin, rfl, -⟩ := finished
@@ -265,16 +266,37 @@ theorem litSees_of_spec {mode : Std.U64} (hmode : certified mode = true) {prod :
   obtain ⟨r, hr, hrs⟩ := EncInX86.leaLit_reloc ht hv hf hop
   rw [hnm] at hrs ⊢
   have one : ∀ h : HeapView, h.Sees literals →
-      ∃ a, model.link.dataAddr nm = some a ∧ LitWordRepr h (loweredProgram st.optimized st.low) n.val a :=
+      ∃ a, model.link.dataAddr nm = some a ∧ LitWordRepr h (loweredProgram st.optimized st.low) n.val a ∧
+        a &&& 3#64 ≠ 3#64 :=
     fun h sees => litWordRepr_of_agrees lits checked hsym hrel hbss hdecF hlit linkData loaded sees
-      kinds mk named ⟨r, hr, hrs⟩
-  obtain ⟨a, ha, -⟩ := one ⟨literals, fun _ => none, literals⟩
+      (by rw [← lits]; exact hlen) kinds mk named ⟨r, hr, hrs⟩
+  obtain ⟨a, ha, -, ptr⟩ := one ⟨literals, fun _ => none, literals⟩
     (fun _ _ hx => ⟨hx, Option.isSome_iff_exists.mpr ⟨_, hx⟩⟩)
-  refine ⟨a, ha, fun h sees => ?_⟩
-  obtain ⟨a', ha', hrep⟩ := one h sees
+  refine ⟨a, ha, ptr, fun h sees => ?_⟩
+  obtain ⟨a', ha', hrep, -⟩ := one h sees
   rw [ha] at ha'
   cases ha'
   exact hrep
+
+/-- **`litSees_of_run` in any certified build mode** (`litAt_of_spec` without the pointer tag). -/
+theorem litSees_of_spec {mode : Std.U64} (hmode : certified mode = true) {prod : Production} {raw : List (Slice Std.U8)}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img obj : Image}
+    {St World : Type} {model : NativeModel St World} {literals : ConstArea}
+    {extra : Slice BeamcCore.Opt.ssa.FuncId} {eR e1 : prod.Ends}
+    (spec : CompileSpec mode raw .LinuxX86_64 witness extra st)
+    (finished : prod.Finished mode eR st.beam st.mach .LinuxX86_64 img e1)
+    (agrees : DriverAgrees obj img)
+    (linkData : model.LinkData obj)
+    (loaded : ∀ v, obj.litProg = some v → LitAreaLoaded model.link v literals) :
+    ∀ (g : Nat) (f : mach.PhysMachFunction), st.mach.functions.val[g]? = some f →
+    ∀ (k : Nat) (d : Std.U8) (n : Std.U32), f.ops.val[k]? = some (.LeaSym d (.Literal n)) →
+      LitKindsCovered (loweredProgram st.optimized st.low) n.val →
+      ∃ a, model.link.dataAddr (symRefName st.mach (.Literal n)) = some a ∧
+        ∀ h : HeapView, h.Sees literals →
+          LitWordRepr h (loweredProgram st.optimized st.low) n.val a := by
+  intro g f hf k d n hop kinds
+  obtain ⟨a, ha, -, repr⟩ := litAt_of_spec hmode spec finished agrees linkData loaded g f hf k d n hop kinds
+  exact ⟨a, ha, repr⟩
 
 /-- **`litSees_of_run`**: on every certified linux-x86_64 run whose loaded object agrees with the
 image (`DriverAgrees`) and is linked as `LoadsImage.linkData` says, every literal `LeaSym` of the

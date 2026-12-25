@@ -914,4 +914,33 @@ theorem ObjOK.word0 {lits : List ssa.LitNode} {ro : List Std.U64} {st : List enc
   | ExternalFun _ _ _ => exact k.elim
   | NativeRecord _ _ _ _ _ => exact k.elim
 
+/-- **LIT-NONIMM of a covered object**: in an aligned area its address is a list or boxed pointer, never an
+immediate (`lits.rs` `object` checks the primary tag of the symbol's offset). -/
+theorem ObjOK.ptr {lits : List ssa.LitNode} {ro : List Std.U64} {st : List encode.verify.lits.Word}
+    {pl : Nat → Option encode.verify.lits.Place} {q : encode.verify.lits.Place} {node : ssa.LitNode}
+    (h : ObjOK lits ro st pl q node)
+    (k : match node with
+      | .ExternalFun .. | .NativeRecord .. => False
+      | _ => True) {A : Bool → Nat} (al : A q.readonly % 8 = 0) :
+    BitVec.ofNat 64 (addrOf A q) &&& 3#64 ≠ 3#64 := by
+  have tag : q.offset.val % 8 = 1 ∨ q.offset.val % 8 = 2 := by
+    cases node with
+    | Cons _ _ => exact .inl h.1
+    | FloatBits _ => exact .inr h.1
+    | BigInt _ _ => exact .inr h.1
+    | Binary _ _ => exact .inr h.1
+    | Tuple _ => exact .inr h.1
+    | Map _ _ => exact .inr h.1
+    | Small _ => exact h.elim
+    | Atom _ => exact h.elim
+    | Nil => exact h.elim
+    | ExternalFun _ _ _ => exact k.elim
+    | NativeRecord _ _ _ _ _ => exact k.elim
+  intro e
+  have e := congrArg BitVec.toNat e
+  rw [BitVec.toNat_and, BitVec.toNat_ofNat, show (3#64).toNat = 2 ^ 2 - 1 from rfl,
+    Nat.and_two_pow_sub_one_eq_mod] at e
+  unfold addrOf at e
+  omega
+
 end BeamcProofs.Top.LitValue
