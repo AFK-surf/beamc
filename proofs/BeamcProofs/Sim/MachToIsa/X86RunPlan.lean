@@ -56,14 +56,15 @@ theorem trap_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.p
 /-- **`Ret` of the entry activation**: the return address is `entryRet` (`Guard`'s `RetKept`). -/
 theorem retTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} (running : ms.outcome = .running)
-    (pending : ms.proc.pendingExit = none) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
-    (ra : raOf Arch.x86 ms.m = prog.entryRet) (hop : prog.opAt ms.func ms.m.pc = some .Ret)
+    (pending : ms.proc.pendingExit = none) (hw : t.world = ms.proc.world)
+    (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (ra : raOf Arch.x86 ms.m = prog.entryRet)
+    (hop : prog.opAt ms.func ms.m.pc = some .Ret)
     (frames : ms.frames = []) (landing : prog.entryRet.toNat = ret)
     (hb : X86BytesAt code t.cpu.pc retBytes) (notExtern : ¬ X86ExternAt code relocs t.cpu.pc)
     (noReloc : X86NoRelocAt code relocs t.cpu.pc) (noSite : costs t.cpu.pc = none) :
     ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
-  exact ⟨0, t, .zero t, retTop_exit quiet pcOf running pending rel hop frames landing
+  exact ⟨0, t, .zero t, retTop_exit quiet pcOf running pending hw rel hop frames landing
     ra hb notExtern noReloc noSite⟩
 
 /-- **One `sub rsp, n` / `add rsp, n`** at a quiet point: one native step to a block start of `ms'`,
@@ -263,6 +264,7 @@ in `rax`. One `MachEv` edge; the first two instructions are the lane, the `ret` 
 theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} {r : Std.U8} {bs : List Std.U8}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : t.world = ms.proc.world)
     (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
     (top : TopRet mabi dep prog ms)
     (slot : ∀ b : BitVec 64, ms.m.regs 4 =
@@ -347,7 +349,7 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     (Block := X86Block code relocs costs mabi prog ret dep start)
     (.succ qp₀ step₀ (.succ qp₁ step₁ (.zero _))) qp₂ step₂ (k := 1) (by omega)
     (RelSeg.cons edge (.nil _)) rfl world
-    ⟨rfl, Or.inr (Or.inl ⟨ctxWord mabi ms (.xReg 0), rfl, pending, ?_, ?_, ?_, ?_⟩)⟩
+    ⟨rfl, Or.inr (Or.inl ⟨ctxWord mabi ms (.xReg 0), rfl, pending, ?_, ?_, ?_, ?_, hw⟩)⟩
   · show (x₂.mem.read64 (x₂.r 4)).toNat = ret
     rw [mem₂, sp₂, hsp, hb', landing]
   · show (x₂.ret.r 0) = _
@@ -474,6 +476,7 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
     {t : EventState X86St W} {ms : State W} {ops : List mach.MachOp} {frame : Std.U32}
     {d : BitVec 32} {stub : Nat}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : t.world = ms.proc.world)
     (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
     (top : TopRet mabi dep prog ms)
     (slot : ∀ b : BitVec 64, ms.m.regs 4 =
@@ -591,7 +594,7 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
     (Block := X86Block code relocs costs mabi prog ret dep start)
     (.succ qp₀ step₀ (.succ qp₁ step₁ (.succ qp₂ step₂ (.zero _)))) qp₃ step₃ (k := 3) (by omega)
     (RelSeg.cons edge₁ (RelSeg.cons edge₂ (RelSeg.cons edge₃ (.nil _)))) rfl world
-    ⟨rfl, Or.inr (Or.inl ⟨m₂.regs Arch.x86.retReg, rfl, pending, ?_, ?_, ?_, ?_⟩)⟩
+    ⟨rfl, Or.inr (Or.inl ⟨m₂.regs Arch.x86.retReg, rfl, pending, ?_, ?_, ?_, ?_, hw⟩)⟩
   · show (x₃.mem.read64 (x₃.r 4)).toNat = ret
     rw [mem₃, sp₃, hb', landing]
   · show (x₃.ret.r 0) = _

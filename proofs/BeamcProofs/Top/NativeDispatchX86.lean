@@ -436,7 +436,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     obtain ⟨xload, xret, xzone, xoff⟩ := F.xretStub
     have flat := D.tailInd _ _ _ hop
     rw [← rel.match_.1] at hb zone
-    refine xretTop_plan quiet pcOf running pending frames rel top (fun b h => ?_) hop hr16 hx flat
+    refine xretTop_plan quiet pcOf running pending hw frames rel top (fun b h => ?_) hop hr16 hx flat
       F.landing hb hd zone xload xret xzone xoff
     rw [flat] at h
     simp only [Bool.false_eq_true, ↓reduceIte] at h
@@ -463,7 +463,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
   | retTop _ hop frames ra =>
     obtain ⟨hb, notExtern, noReloc, noSite⟩ := F.retAt _ _ hop
     rw [← rel.match_.1] at hb notExtern noReloc noSite
-    exact retTop_plan quiet pcOf running pending rel ra hop frames F.landing hb notExtern noReloc
+    exact retTop_plan quiet pcOf running pending hw rel ra hop frames F.landing hb notExtern noReloc
       noSite
   | frameNop _ hop h0 =>
     rcases hop with hop | hop

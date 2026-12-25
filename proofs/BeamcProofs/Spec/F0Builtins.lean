@@ -41,6 +41,20 @@ sources). The checked values are the builtin columns of `ADMITTED`
   the exit status (OPEN `HALT-EXIT-STATUS`). It sends no signal, links, monitors, spawns,
   registers or hibernates.
 
+An entry must also keep the exit signal its caller has fetched
+(`Runtime.ArrivalsOk.bifKeepsExit`, `SCOPE-LANDING-PENDING`): its code writes no `pending_exit`,
+sets no heap limit (`max_heap_size`; what a collection over one writes is not in
+`Runtime.fetchedExit`), and does not fetch signals and then return. Checked for all 20 entries: the
+two of the fifth batch where they are listed below, the other 18 at `main` `63289423c` (Front C and
+Fable 12-25, #2379), native build: the entry function of each, all non-test
+code that sets `Process.pending_exit` (`kill_with`, `stack_exhausted`, `Proc::exit`,
+`MaxHeap::allow_collection`) and the callers of `fetch_signals`; no entry function calls one. Not
+followed to the end: the `load` callbacks of the built-in NIF libraries (`load_nif/2`), the inside
+of the tables (`ets:insert/2`) and resource destructors. Whoever adds an entry does this check for
+it and says so in its batch. The law is asked per module, function and arity, for every argument: an
+entry admitted by its arguments (#2102, `process_flag/2`) needs it restated over the arguments first,
+or shown for the ones admitted.
+
 Closed-world loading (N-CLOSED batch; the three runtime-reconfiguring BIFs `hello`'s OTP boot calls,
 measured runs: `load_nif` ×8 (`prim_tty:load/0` ×2, `zlib:on_load/0`, `erl_tracer:on_load/0`, …,
 P1 / RC rt-rows), `finish_loading([])` ×1, `system_flag(system_logger, Pid)` ×1). Each is a world effect the oracle answers (an `evBif`);

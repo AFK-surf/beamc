@@ -51,6 +51,9 @@ theorem runtimeArrive_not_oneProcess : ¬ runtimeArrive.OneProcess := fun one =>
 theorem runtimeArrive_arrivalsOk {admitted : Nat → Nat → Nat → Prop} :
     runtimeArrive.ArrivalsOk admitted where
   exitFetched _ _ _ h := by cases h
+  exitKept _ _ := rfl
+  bifKeepsExit _ _ _ _ _ _ := rfl
+  sendKeepsExit _ _ _ _ := rfl
   fetchLocal := by
     intro pid w w' msgs callerMod modAtom funAtom args _ _
     unfold Runtime.bifStep

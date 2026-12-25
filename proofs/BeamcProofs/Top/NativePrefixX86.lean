@@ -224,7 +224,8 @@ def NativeMachEvConclX86In {World : Type} (code : List Std.U8) (relocs : List Re
         (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu ∨
           ∃ e, model.abi.envEndAt t.cpu t.world e) ∧
     (∀ {t m owed}, outer.related t m owed → G i m →
-      Good code lim obj.redsSites t)
+      Good code lim obj.redsSites t) ∧
+    (∀ {t m owed}, outer.related t m owed → t.world = m.proc.world)
 
 /-- **`nativeMachEvConcl_prefix`**: the engine's conclusion on the image's text and relocations,
 with its `Good` closure, is the conclusion on the object's text `code ++ pad` and relocations
@@ -238,7 +239,7 @@ theorem nativeMachEvConcl_prefix {World : Type} {code pad : List Std.U8}
       literals i G) :
     NativeMachEvConclFor (x86LTSR (code ++ pad) (relocs ++ extra) dataAddr) (x86RedsBackend (code ++ pad))
       model target st img obj bootRet literals i G := by
-  obtain ⟨hinst, hret, hlit, hpo, hsees, outer, hboot, hprog, good⟩ := h
+  obtain ⟨hinst, hret, hlit, hpo, hsees, outer, hboot, hprog, good, worlds⟩ := h
   have edges : ∀ {t : EventState X86St World}, Good code (code ++ pad).length obj.redsSites t →
       ∀ {o t'}, NativeEdge (x86LTSR (code ++ pad) (relocs ++ extra) dataAddr) (x86RedsBackend (code ++ pad))
         model obj t o t' ↔ NativeEdge (x86LTSR code relocs dataAddr) (x86RedsBackend code) model obj t o t' :=
@@ -247,7 +248,7 @@ theorem nativeMachEvConcl_prefix {World : Type} {code pad : List Std.U8}
       model obj i (G i) :=
     { outer with
       continuing := fun {_ _ _} r g {_ _} e => outer.continuing r g ((edges (good r g)).mp e) }
-  refine ⟨hinst, hret, hlit, hpo, hsees, outer', hboot, ?_⟩
+  refine ⟨hinst, hret, hlit, hpo, hsees, outer', hboot, ?_, fun rel => worlds rel⟩
   intro t m owed r g nofault progress
   rcases hprog r g nofault progress with ⟨events, t', e⟩ | fin | stop
   · exact Or.inl ⟨events, t', (edges (good r g)).mpr e⟩

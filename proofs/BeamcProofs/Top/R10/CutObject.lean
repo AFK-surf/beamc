@@ -183,7 +183,8 @@ theorem runtimeR10_agrees : RuntimeAtomsAgree objR10.atoms runtimeR10 where
   names := rfl
 
 /-- Nothing arrives in the model's world. -/
-theorem oneProcess_r10 : runtimeR10.OneProcess := ⟨fun _ _ => rfl, fun _ => rfl⟩
+theorem oneProcess_r10 : runtimeR10.OneProcess :=
+  ⟨fun _ _ => rfl, fun _ => rfl, fun _ => rfl⟩
 
 /-! ## The model -/
 
@@ -221,7 +222,9 @@ theorem codeQuiet_r10 : CodeQuiet x86View abiR10 objR10.text.length := by
 
 /-- The landing: `modelF0`'s (the return and exit relations are the same), quiet there. -/
 theorem returnLanding_r10 :
-    ReturnLanding x86View abiR10 Arch.x86 abiReal noLiterals objR10.text.length bootRetBV.toNat where
+    ReturnLanding x86View abiR10 runtimeR10 Arch.x86 abiReal noLiterals objR10.text.length
+      bootRetBV.toNat where
+  killed := returnLanding_f0.killed
   outside := by rw [bootRetBV_toNat]; exact Nat.le_of_lt text_below_landingR
   notThunk := returnLanding_f0.notThunk
   quiet s hpc := by

@@ -220,8 +220,8 @@ theorem a64FirstHopNative_boot
     (a64RunningPlan quiet pcOf D P F hthunk growPlan leaSym) quiet land landOk pcOf noSite
     F.trapNoSite
   rcases hlane with rfl | ⟨k, u, qrun, qu, last⟩
-  · exact ⟨⟨cpu, world⟩, ⟨blk, ahead⟩, fun g => cov.plan ⟨blk, ahead⟩ g⟩
-  · refine ⟨⟨y, world⟩, ⟨blk, ahead⟩, fun g => ?_⟩
+  · exact ⟨⟨⟨cpu, world⟩, ⟨blk, ahead⟩, fun g => cov.plan ⟨blk, ahead⟩ g⟩, trivial⟩
+  · refine ⟨⟨⟨y, world⟩, ⟨blk, ahead⟩, fun g => ?_⟩, trivial⟩
     obtain ⟨n, v, lane, exit⟩ := cov.plan ⟨blk, ahead⟩ g
     exact ⟨k + 1 + n, v, lane_append_quiet_gen qu last lane qrun, exit⟩
 

@@ -96,10 +96,35 @@ inductive EventEdge (I : LTS) (abi : EventABI I.St World) (runtime : Runtime Wor
       abi.otherEvent s event world next t →
       EventEdge I abi runtime reds costs ⟨s, world⟩ [event] ⟨t, next⟩
 
+/-- **A native edge that emits nothing keeps the world**: only a runtime call that is an event moves
+it. -/
+theorem EventEdge.world_of_silent {World : Type} {I : LTS} {abi : EventABI I.St World}
+    {runtime : Runtime World} {reds : RedsBackend I.St} {costs : Nat → Option Nat}
+    {s t : EventState I.St World} (h : EventEdge I abi runtime reds costs s [] t) :
+    t.world = s.world := by
+  generalize hx : ([] : Trace) = out at h
+  cases h with
+  | instruction _ _ => rfl
+  | reduction _ _ => rfl
+  | @«bif» s t world next call outcome trace _ step _ =>
+    subst hx
+    simp only [Runtime.bifStep] at step
+    split at step
+    · simp only [Prod.mk.injEq] at step
+      exact step.2.1.symm
+    · simp only [Prod.mk.injEq] at step
+      exact absurd step.2.2 (by simp)
+  | gc _ => cases hx
+  | observable _ _ => cases hx
+
+/-- A native end: the return or the exit the ABI marks, in a world where the process is not killed
+there. At the boot landing beamrt takes a fetched exit signal over the returned value
+(`exit_reason_at_exit`): that process ends by `envEndAt .killed`, which no source run has to match
+(`SCOPE-LANDING-PENDING`); `NativeRefines.progress` covers it. -/
 inductive EventFinal (abi : EventABI S World) : EventState S World → Trace → Final → Prop where
-  | exited {s exception} : abi.exitAt s.cpu exception →
+  | exited {s exception} : abi.exitAt s.cpu exception → ¬ abi.envEndAt s.cpu s.world .killed →
       EventFinal abi s [.evExit exception] (.exited exception)
-  | returned {s value} : abi.returnAt s.cpu value →
+  | returned {s value} : abi.returnAt s.cpu value → ¬ abi.envEndAt s.cpu s.world .killed →
       EventFinal abi s [.evReturn value] (.returned value)
 
 /-- A decoded native path can emit several runtime observations over one

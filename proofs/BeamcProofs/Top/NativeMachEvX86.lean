@@ -134,7 +134,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
   let outer := x86FirstHopNative (code := code) (relocs := relocs) (abi := model.abi)
     (runtime := model.runtime) (reds := x86RedsBackend code) (costs := obj.redsSites)
     (ret := bootRet.toNat) quiet (fun _ => rfl) rfl D P F hthunk leaSym land noSite
-  refine ⟨inst, landingRet, lits, progOf, litSees, outer, ?_, ?_, ?_⟩
+  refine ⟨inst, landingRet, lits, progOf, litSees, outer, ?_, ?_, ?_, ?_⟩
   · -- boot
     intro call process native booted lowered point hlow hentry hsafe
     have isBooted : ∃ native, model.boot obj call process native := ⟨native, booted⟩
@@ -173,4 +173,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
         (x86RunningPlan quiet (fun _ => rfl) rfl D P F hthunk (x86Restart D) leaSym)
         quiet land (fun c => ⟨c.2.2.1.1.1, c.2.2.1.2.1.1⟩) (fun _ => rfl) noSite F.trapNoSite) (fun _ => rfl) hq
         rel guarded)
+  · -- the worlds agree
+    intro t m owed rel
+    exact x86FirstHopNative_world quiet (fun _ => rfl) rfl D P F hthunk leaSym land noSite rel
 end BeamcProofs.Top.General

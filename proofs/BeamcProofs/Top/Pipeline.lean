@@ -730,15 +730,20 @@ def DivergeMatch {S : Type} (step : S → TracedStep S) (start : S) (events : Na
 `eraseInternalEvents` drops (scheduler yields, GC safepoint checks and the call-path markers of
 dynamic calls, `evApply` / `evFunCall`: only world interactions and results are observed), a prefix
 of what some source execution from `start` emits; a native exit
-or return is reached by a source run with the same result and the same events; the native
+or return not marked killed (`EventFinal`) is reached by a source run with the same result and the
+same events; the native
 machine never gets stuck (every reachable state steps, ends, or is a fail-stop state of the
 runtime, `EventABI.failStopAt`, where the whole instance ends after the events emitted so far,
 or an end of this process caused by the environment or a resource, `EventABI.envEndAt` (ENV-END):
 a stack exhaustion at a grow call (`system_limit`) or an exit signal the runtime fetched for this
-process, at a runtime call that may exit; the instance runs on. Both are covered by `prefixes`
+process, at a runtime call that may exit or at the return landing (the process returns while it
+holds one, `ReturnLanding.killed`); the instance runs on. Both are covered by `prefixes`
 only: the source has no such end, and the theorem says nothing after it. A kill does not change
 `prefixes`: every observable event the native code emitted up to the kill appears, in order, in
-a prefix of a source run's trace); and an infinite native execution
+a prefix of a source run's trace. So for a run that starts with a fetched exit
+(`Runtime.fetchedExit`) nothing is said of the result it returns with; a certified x86-64 run that
+starts without one lands unmarked, with a result: `landing_alive_x86`, not a CUT build); and an
+infinite native execution
 is matched by an infinite source run with the same language-level events, or by a source run that
 blocks after emitting exactly those events (`DivergeMatch`). So a native run cannot go silent
 while the source would emit more or terminate.

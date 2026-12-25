@@ -589,7 +589,9 @@ theorem coherent_f0 (boot : Image → BeamcProofs.Opt.FullPassSound.ExportedCall
 /-! ## The return landing -/
 
 theorem returnLanding_f0 :
-    ReturnLanding x86View abiF0 Arch.x86 abiReal noLiterals objF0.text.length bootRetBV.toNat where
+    ReturnLanding x86View abiF0 runtimeF0 Arch.x86 abiReal noLiterals objF0.text.length
+      bootRetBV.toNat where
+  killed _ _ _ := ⟨fun h => h.elim, fun h => by simp [runtimeF0] at h⟩
   outside := by rw [bootRetBV_toNat]; exact Nat.le_of_lt text_below_landing
   notThunk off h := by
     rw [bootRetBV_toNat] at h
@@ -604,7 +606,8 @@ theorem returnLanding_f0 :
     unfold externPc bootRetNat at h
     omega
   done := by
-    intro s hpc
+    intro s _ hpc
+    refine or_assoc.mp (.inl ?_)
     rw [bootRetBV_toNat] at hpc
     change s.pc = bootRetNat at hpc
     by_cases hnv : s.r Arch.x86.retReg = theNonValue
@@ -648,6 +651,52 @@ theorem returnLanding_f0 :
   repr ms _ _ h g w hw hr v' r := h.2.2 ms g w hw hr v' r
   exitSound ms _ _ h g hw hp := ⟨h.2.1, h.2.2 ms g hw hp⟩
 
+/-- The state without its world: the landing laws read nothing of the world. -/
+def forget {World : Type} (ms : MachEv.State World) : MachEv.State Unit where
+  m := ms.m
+  func := ms.func
+  frames := ms.frames
+  outcome := ms.outcome
+  stackTop := ms.stackTop
+  stackLo := ms.stackLo
+  entered := ms.entered
+  proc :=
+    { ctxAddr := ms.proc.ctxAddr, youngLo := ms.proc.youngLo, off := ms.proc.off,
+      bins := ms.proc.bins, excTrace := ms.proc.excTrace, mbox := ms.proc.mbox,
+      dict := ms.proc.dict, peers := ms.proc.peers, pendingExit := ms.proc.pendingExit,
+      liveX := ms.proc.liveX, world := (), pid := ms.proc.pid }
+
+theorem ghostSub_forget {World : Type} {ms : MachEv.State World} {s : X86St}
+    (g : GhostSub x86View Arch.x86 abiReal noLiterals ms s) :
+    GhostSub x86View Arch.x86 abiReal noLiterals (forget ms) s :=
+  ⟨g.mem, g.ctx, g.stable, g.bins⟩
+
+/-- `abiF0`'s landing under any runtime and world: an ABI with the same return and exit relations,
+quiet at the landing, that marks the process killed there exactly when it holds a fetched exit. -/
+theorem returnLanding_ofF0 {World : Type} {abi : EventABI X86St World} {runtime : Runtime World}
+    (exits : abi.exitAt = landingExit) (returns : abi.returnAt = landingReturn)
+    (quiet : ∀ s, s.pc = bootRetNat → abi.bifAt s = none ∧ (∀ words t, ¬ abi.gcAt s words t) ∧
+      (∀ event world next t, ¬ abi.otherEvent s event world next t) ∧ ¬ abi.failStopAt s)
+    (killed : ∀ s w, s.pc = bootRetNat →
+      (abi.envEndAt s w .killed ↔ (runtime.fetchedExit w).isSome)) :
+    ReturnLanding x86View abi runtime Arch.x86 abiReal noLiterals objF0.text.length
+      bootRetBV.toNat where
+  outside := returnLanding_f0.outside
+  notThunk := returnLanding_f0.notThunk
+  quiet s hpc := quiet s (by rw [bootRetBV_toNat] at hpc; exact hpc)
+  done s _ hpc := by
+    rw [exits, returns]
+    rcases returnLanding_f0.done s () hpc with h | h | h
+    · exact .inl h
+    · exact .inr (.inl h)
+    · exact h.elim
+  killed s w hpc := killed s w (by rw [bootRetBV_toNat] at hpc; exact hpc)
+  nonValue s v h := returnLanding_f0.nonValue s v (by rw [returns] at h; exact h)
+  repr ms s v h g :=
+    returnLanding_f0.repr (forget ms) s v (by rw [returns] at h; exact h) (ghostSub_forget g)
+  exitSound ms s e h g :=
+    returnLanding_f0.exitSound (forget ms) s e (by rw [exits] at h; exact h) (ghostSub_forget g)
+
 /-! ## The boot -/
 
 theorem bootState_ret (entry : Nat) (ws hs : List (BitVec 64)) :
@@ -662,13 +711,14 @@ out by `BootArgsHeap.ArgFits`). -/
 def noFuns : FunSignatures := fun _ _ => none
 
 /-- The state beamrt enters the x-entry `entry` with (G1), its return word `bootRetBV`. -/
-def enteredF0 (entry : Nat) (args : List FullVal) (process : Process Unit) (s : X86St) : Prop :=
+def enteredF0 {World : Type} (entry : Nat) (args : List FullVal) (process : Process World)
+    (s : X86St) : Prop :=
   s.pc = entry ∧ x86BootRet s = bootRetBV ∧ (∀ v ∈ args, ValidEntryValue noFuns v) ∧
     BootEnteredX86 abiReal noLiterals args process s ∧ args.length ≤ maxEntryArgs ∧
     process.mailbox.peeked = none
 
 open BootArgsHeap in
-def exportBootF0 : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
+def exportBootF0 {World : Type} : ExportBoot X86St World X86St.pc x86BootRet noFuns bootRetBV
     (fun _ args process s => BootEnteredX86 abiReal noLiterals args process s) where
   entered := enteredF0
   entered_pc h := h.1
@@ -768,7 +818,7 @@ theorem loadsImage_f0_x86 :
       loads := rfl
       bifTable := linkF0_bifTable
       thunkReturn := thunkReturn_f0
-      arrivals := Runtime.OneProcess.arrivalsOk ⟨fun _ _ => rfl, fun _ => rfl⟩
+      arrivals := Runtime.OneProcess.arrivalsOk ⟨fun _ _ => rfl, fun _ => rfl, fun _ => rfl⟩
       linkData := NativeModel.LinkData.of_eq fun _ => rfl
       litLoaded := fun _ h => by cases h
       lambdas := lambdaCode_f0.symm }⟩

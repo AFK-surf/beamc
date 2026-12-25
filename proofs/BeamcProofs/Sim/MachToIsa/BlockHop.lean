@@ -51,6 +51,11 @@ structure BlockCover (edge : T → Trace → T → Prop) (ends : T → Trace →
   plan : ∀ {t m owed}, Block t m owed → guard m →
     ∃ n u, Lane edge ends n t u ∧ BlockExit edge ends halt midEdge midEnds stuck Block m owed u
   realize : ∀ {t m owed}, Block t m owed → guard m → owed ≠ [] → Realized midEdge midEnds m owed
+  /-- A fact about the related pair that holds at the block starts and that a quiet target edge
+  keeps, so it holds of the lane states too (x86-64: the native world is the middle state's). -/
+  Keeps : T → M → Prop := fun _ _ => True
+  keepsStart : ∀ {t m owed}, Block t m owed → Keeps t m := by exact fun _ => trivial
+  keepsQuiet : ∀ {t m v}, Keeps t m → edge t [] v → Keeps v m := by exact fun _ _ => trivial
 
 /-- **Prefixing middle steps to an exit**: an exit of `m'` with nothing owed is an exit of `m`
 when silent middle steps (runtime events at most) lead from `m` to `m'`. A block with no native
@@ -103,7 +108,7 @@ def OnLane (t : T) (m : M) (owed : Trace) : Prop :=
 /-- Related: under the guard, on the lane of a block of `m`, with what is owed realized. Only
 block starts are related to a fresh middle state; lane states stay related to it. -/
 def Related (t : T) (m : M) (owed : Trace) : Prop :=
-  ∃ t0, cover.Block t0 m owed ∧ (guard m → cover.OnLane t m owed)
+  (∃ t0, cover.Block t0 m owed ∧ (guard m → cover.OnLane t m owed)) ∧ cover.Keeps t m
 
 open Classical in
 /-- The fewest forced steps to an exit (0 off the lane). -/
@@ -145,25 +150,26 @@ noncomputable def sim : RankedSimulationRel edge ends midEdge midEnds guard wher
   rank := cover.rankOf
   continuing := by
     intro t m owed related guarded output t' stepped
-    obtain ⟨t0, block, onLane⟩ := related
+    obtain ⟨⟨t0, block, onLane⟩, keeps⟩ := related
     obtain ⟨u, lane, exit⟩ := cover.rankOf_spec (onLane guarded)
     generalize hr : cover.rankOf t m owed = r at lane
     cases lane with
     | zero =>
       obtain ⟨k, trace, m', owed', pos, path, block', events⟩ := exit.step stepped
-      refine ⟨k, trace, m', owed', path, ⟨t', block', fun guarded' => ?_⟩, events, fun zero => by omega⟩
+      refine ⟨k, trace, m', owed', path, ⟨⟨t', block', fun guarded' => ?_⟩, cover.keepsStart block'⟩, events, fun zero => by omega⟩
       obtain ⟨n, u', lane', exit'⟩ := cover.plan block' guarded'
       exact ⟨n, u', lane', exit'⟩
     | succ _ silent forced _ =>
       have quiet := silent output t' stepped
       have lane' := forced output t' stepped
       subst quiet
-      refine ⟨0, [], m, owed, .nil m, ⟨t0, block, fun _ => ⟨_, u, lane', exit⟩⟩, by simp, fun _ => ?_⟩
+      refine ⟨0, [], m, owed, .nil m, 
+        ⟨⟨t0, block, fun _ => ⟨_, u, lane', exit⟩⟩, cover.keepsQuiet keeps stepped⟩, by simp, fun _ => ?_⟩
       have := cover.rankOf_le lane' exit
       omega
   finished := by
     intro t m owed related guarded output final ended
-    obtain ⟨t0, block, onLane⟩ := related
+    obtain ⟨⟨t0, block, onLane⟩, -⟩ := related
     obtain ⟨u, lane, exit⟩ := cover.rankOf_spec (onLane guarded)
     generalize cover.rankOf t m owed = r at lane
     cases lane with
@@ -171,13 +177,18 @@ noncomputable def sim : RankedSimulationRel edge ends midEdge midEnds guard wher
     | succ noEnd _ _ _ => exact absurd ended (noEnd output final)
   realize := by
     intro t m owed related guarded nonempty
-    obtain ⟨t0, block, _⟩ := related
+    obtain ⟨⟨t0, block, _⟩, -⟩ := related
     exact cover.realize block guarded nonempty
 
 /-- A block start is related to its middle state. -/
 theorem related_of_block {t : T} {m : M} {owed : Trace} (block : cover.Block t m owed) :
     cover.sim.related t m owed :=
-  ⟨t, block, fun guarded => cover.plan block guarded⟩
+  ⟨⟨t, block, fun guarded => cover.plan block guarded⟩, cover.keepsStart block⟩
+
+/-- What the cover keeps holds of every related pair. -/
+theorem keeps_of_related {t : T} {m : M} {owed : Trace} (related : cover.sim.related t m owed) :
+    cover.Keeps t m :=
+  (show cover.Related t m owed from related).2
 
 /-- **Local progress of the blocks**: a native state related to a guarded middle state steps,
 ends or is a fail-stop, unless the middle state silently reaches a `stuck` one. On the lane it
@@ -186,7 +197,7 @@ theorem live {t : T} {m : M} {owed : Trace} (related : cover.sim.related t m owe
     (guarded : guard m) :
     ((∃ out v, edge t out v) ∨ (∃ out final, ends t out final) ∨ halt t) ∨
       ∃ k pre m', RelSeg midEdge m k pre m' ∧ stuck t m' := by
-  obtain ⟨t0, _, onLane⟩ : cover.Related t m owed := related
+  obtain ⟨⟨t0, _, onLane⟩, -⟩ : cover.Related t m owed := related
   obtain ⟨n, u, lane, exit⟩ := onLane guarded
   cases lane with
   | zero => exact exit.live

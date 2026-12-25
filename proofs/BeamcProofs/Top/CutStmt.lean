@@ -42,7 +42,10 @@ saved-register clauses) under the same `ThunkReturnAllX86` / `LoadsImage` premis
 1. `CUT-RT-EVIDENCE` (SF): the trusted runtime rows those premises use have their evidence on a CUT
    image (machev-probe / xprobe runs on a `--cut-switch` build);
 2. `CUT-WITNESS` (LV): a CUT build has a non-vacuity witness (a real `--cut-switch` object satisfying
-   the premises).
+   the premises);
+3. `SCOPE-LANDING-PENDING` (3) (V5): the CUT versions of `certified_noPeek` and `landing_alive_x86`
+   (`Top/LandingAlive.lean`), before the conjunct or with it: until then the CUT headline does not say
+   that a run started without a fetched exit has a result at the landing.
 With `Stmt.endToEndCut` as a conjunct, `FetchCommuteAtBoot` enters the pinned headline, and the `TCB-ORACLE` row, which says
 it is not in it, changes in the same PR.
 The premises of `Stmt.endToEndCut` are those of `Stmt.endToEnd`'s x86-64 conjunct, with
