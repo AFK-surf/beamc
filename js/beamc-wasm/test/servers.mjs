@@ -160,6 +160,10 @@ export async function startServers({ tls: withTls = true } = {}) {
   };
   return {
     ...ports,
+    // Refuses connections. Not a free port that was bound and released: a server started later,
+    // here or in a suite that runs at the same time, can be given that one. No server that asks
+    // for any free port is given port 1, and nothing listens on it.
+    closed: 1,
     ca,
     async stop() {
       for (const set of Object.values(open)) for (const socket of set) socket.destroy();

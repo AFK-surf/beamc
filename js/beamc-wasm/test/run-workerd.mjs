@@ -32,9 +32,8 @@ try {
   copyFileSync(wasmPath, join(scratch, 'suite.wasm'));
   peers = await startServers();
   writeFileSync(join(scratch, 'ca.pem'), peers.ca);
-  const closed = await freePort();
   const net = JSON.stringify({
-    host: '127.0.0.1', tcp: peers.tcp, tls: peers.tls, starttls: peers.starttls, http: peers.http, closed,
+    host: '127.0.0.1', tcp: peers.tcp, tls: peers.tls, starttls: peers.starttls, http: peers.http, closed: peers.closed,
     stall: peers.stall,
   });
   // workerd binds the port itself: another process (the harness runs runtimes side by side)

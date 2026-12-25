@@ -1,7 +1,6 @@
 // Runs test/suite.mjs on Node or Bun with the adapter the package's `platform` export
 // selects for the running runtime.
 // node|bun test/run-node.mjs SUITE.wasm [--only NAME]... [--skip NAME]...
-import { createServer } from 'node:net';
 import { nodeTcp, platformAdapter, platformWs, loadWasm } from '@beamc/wasm/platform';
 import { startServers } from './servers.mjs';
 import vectors from './vectors.json' with { type: 'json' };
@@ -15,13 +14,6 @@ const runtime = typeof Bun !== 'undefined' ? `bun ${Bun.version}` : `node ${proc
 const expected = typeof Bun !== 'undefined' ? 'bun' : 'node';
 if (adapter.name !== expected) throw new Error(`@beamc/wasm/platform chose ${adapter.name} on ${runtime}`);
 
-// A port nothing listens on, for the refused-connection case.
-const closed = await new Promise(resolve => {
-  const server = createServer().listen(0, '127.0.0.1', () => {
-    const { port } = server.address();
-    server.close(() => resolve(port));
-  });
-});
 const peers = await startServers();
 const socketHandles = () => process.getActiveResourcesInfo?.().filter(kind => /TCP|TLS|Pipe/.test(kind)).length;
 const report = await runSuite({
@@ -31,7 +23,7 @@ const report = await runSuite({
   platform: {
     name: runtime,
     compilesAtRuntime: true,
-    servers: { host: '127.0.0.1', ...peers, closed },
+    servers: { host: '127.0.0.1', ...peers },
     tcp: nodeTcp({ tls: { ca: peers.ca } }),
     ws: platformWs,
     alpn: true,
