@@ -170,7 +170,7 @@ def scanBody (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : MState) (addr : Std.U3
 theorem scan_step {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : MState}
     {addr : Std.U32} {width : Std.U8} (x x' : Std.Usize × Std.U32 × Bool)
     (inv : ScanInv ar st st.mem.val addr width x)
-    (step : certcheck_mach.mem_read_loop.body ar st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts addr width x.1 x.2.1 x.2.2 = ok (cont x')) :
+    (step : certcheck_mach.mem_read_loop.body ar st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts st.moved st.past addr width x.1 x.2.1 x.2.2 = ok (cont x')) :
     ScanInv ar st st.mem.val addr width x' := by
   obtain ⟨i, out, dn⟩ := x
   obtain ⟨hle, hdone, hnot⟩ := inv
@@ -274,12 +274,12 @@ with every later write disjoint; run off the front, every write is disjoint. -/
 theorem mem_read_loop_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : MState}
     {addr : Std.U32} {width : Std.U8} {out : Std.U32} {dn : Bool}
     (h : certcheck_mach.mem_read_loop ar st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo
-      st.stack_hi st.terms st.unboxed st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts addr width
+      st.stack_hi st.terms st.unboxed st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts st.moved st.past addr width
       (alloc.vec.Vec.len st.mem) ssa_sym.sym.NONE false = ok (out, dn)) :
     ScanPost ar st st.mem.val addr width out dn := by
   have post := BeamcProofs.Opt.Escape.loop_success
     (fun (x : Std.Usize × Std.U32 × Bool) =>
-      certcheck_mach.mem_read_loop.body ar st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts addr width x.1 x.2.1 x.2.2)
+      certcheck_mach.mem_read_loop.body ar st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts st.moved st.past addr width x.1 x.2.1 x.2.2)
     (ScanInv ar st st.mem.val addr width)
     (fun (y : Std.U32 × Bool) => ScanPost ar st st.mem.val addr width y.1 y.2)
     (fun x x' inv step => scan_step x x' inv step)

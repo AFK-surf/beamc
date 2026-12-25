@@ -116,6 +116,8 @@ def stOf (room : I64) : Coh.MState where
   room := room
   csr_homes := vec []
   mem_facts := 0#usize
+  moved := vec []
+  past := vec []
 
 def st : Coh.MState := stOf 64#i64
 

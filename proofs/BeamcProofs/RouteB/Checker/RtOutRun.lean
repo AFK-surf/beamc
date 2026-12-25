@@ -220,6 +220,7 @@ theorem direct_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
     {f n : U32} (hop : cl.op = .CallFunc f n) (hf : mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok f)
     (np : mach_verify.segprod.THUNK_APPLY_MFA_PACKED ≠ ok f)
+    (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0)
     (key1 : ∀ (a1 : U8) (k : U64), cl.pB.ri.args.val[1]? = some a1 →
       mach_verify.segprod.const_before (P.W g).mf cl.pos a1 = ok (some k) → P.arch.arg σt.m 1 = k.bv) :
     ∃ (a : SymStep) (imm0 : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (ro : alloc.vec.Vec opt_verify.seg.Loc)
@@ -258,7 +259,7 @@ theorem direct_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
     exact ⟨h, trivial⟩
   obtain ⟨σ1, tr1, m', fn', vs, own', run, -, -, md, stop, safe, him, bifRow, named, resTy, repr⟩ :=
     bif_pair R0 CutStepGlue.gcGrows H.path.2.1 H.tgt H.hpc hs H.iter H.event hopE H.body seenA H.facts H.noNew
-      F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf hres nn (argWord := fun j => P.arch.arg σt.m (2 + j))
+      F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn (argWord := fun j => P.arch.arg σt.m (2 + j))
       (fun coh e1 e2 => BeamcProofs.CertCheck.SameArgs.bifDirect_words (by rw [deref_val]; exact bargs)
         (F.args ci _ cl H.call) hres nn H.facts.1 (gr.1.trans pre)
         (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh
@@ -660,6 +661,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
   have cb := CallContract.rowSat_callBack sat next hereS.extra
   have hereE : RunHere P dep (R.T.st k'.1) := here k'.1 hin' cb.running
   -- both sides at the call
+  have al8 := (r.mem k.1 hin).al8
   have key1 : ∀ (a1 : U8) (kk : U64), cl.pB.ri.args.val[1]? = some a1 →
       mach_verify.segprod.const_before (P.W g).mf cl.pos a1 = ok (some kk) →
       P.arch.arg (R.T.st k.1).m 1 = kk.bv := by
@@ -673,7 +675,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     bar_here S hg hp hx hl hk hI A ra
   obtain ⟨a, immB, xs, ro, σ1', tr1', m, fn, nr, vs, oc, ha, BS, run', stop', md, safe, hown, bifRow, -, -, key,
     adm, same⟩ :=
-    direct_pair R0 S hg G BK H hcop hf np key1
+    direct_pair R0 S hg G BK H hcop hf np al8 key1
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
   rw [eσ] at md safe bifRow
   have key : P.prog.bifOfKey (P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m 1).toNat = some (m.val, fn.val, nr.val) :=
@@ -748,7 +750,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     refine ⟨land, ?_⟩
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
     obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, oc2, ha, BS, -, -, -, -, hown2, -, resN, resTy, -, -, -⟩ :=
-      direct_pair R0 S hg G BK H hcop hf np key1
+      direct_pair R0 S hg G BK H hcop hf np al8 key1
     have eo : oc2 = oc := Result.ok_injective (hown2.symm.trans hown)
     have T := barTgt_run R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H hcop np named ha BS
       (Nat.le_of_lt hlt) hin' trav' coll cb (hv.imp id fun h => ⟨h.1, resN (eo.trans h.2)⟩) resTy

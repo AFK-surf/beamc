@@ -86,7 +86,7 @@ variable {P : WProg World} {mabi : MachEv.Abi} {sigs : Sigs} {g : Nat} {s : Mach
 /-- **At a `MakeFun` call the first x registers represent values**, as many as the barrier has operands, where the
 walk's invariant holds: the walk's current call `cl`, and the values the paired source row reads. -/
 theorem makeFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi sigs g)
-    (arch : (P.X g).arch = P.arch) (h : AtBody P g s) {k0 : U32}
+    (arch : (P.X g).arch = P.arch) (h : AtBody P g s) (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0) {k0 : U32}
     (hop : P.prog.opAt s.func s.m.pc = some (.CallRt .MakeFun k0)) :
     ∃ (ci : Usize) (m : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (o : mach_verify.segprod.Op),
       s.func = g ∧ (P.W g).C ci m = some cl ∧ cl.op = .CallRt .MakeFun k0 ∧ s.m.pc = cl.pos.val ∧ cl.r = .Ok o ∧
@@ -121,7 +121,8 @@ theorem makeFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi s
   obtain ⟨σ1, tr1, -, -, -, md, -, safe, arms⟩ :=
     bar_pair (Reads.ofState s.m) CutStepGlue.gcGrows hA ht hpc hs hi hte
       (fun e => key_ne_makeFun.2.2.2.1 (e.symm.trans (hopE.trans six))) hb hseen fa nnv
-      S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf hres nn (argWord := fun j => xWord mabi s j)
+      S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) hres nn
+      (argWord := fun j => xWord mabi s j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words A.xr A.hoff hxw hres nn fa.1
         (gr.1.trans grown) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr S.room) fa.2.2.2.1 coh (e1.trans hctx))
   rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, -, fin⟩ | ⟨e, -⟩
@@ -202,7 +203,8 @@ theorem rtPre_makeFun {P : WProg World} {s0 : MachEv.State World} {σ0 : State W
   have F := S.facts g body.1
   -- the captures
   obtain ⟨ci, m, cl, o, hf, hC, hcop, hp, hr, vals⟩ :=
-    makeFun_vals S.call F (S.fn g body.1) (S.shared g body.1).1 body hop
+    makeFun_vals S.call F (S.fn g body.1) (S.shared g body.1).1 body
+      (memHere_run b n hin (so.mem n hin)).al8 hop
   obtain ⟨f, n1, target, M⟩ := MF g body.1 ci m cl hC k o hcop hr
   obtain ⟨vs, hv⟩ := vals M
   -- the registers

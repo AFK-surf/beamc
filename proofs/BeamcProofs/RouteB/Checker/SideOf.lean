@@ -133,7 +133,7 @@ theorem elems_get {h : HeapView} :
 
 section Rows
 
-variable {T : Arena} {E : WEnv} {V : BeamcProofs.SsaSym.Env} {ρ : Nat → BitVec 64}
+variable {T : Arena} {E : WEnv} {V : BeamcProofs.SsaSym.Env} {ρ : Nat → BitVec 64} {L : Nat → Prop}
 
 /-- The word part of a load row: `imm d`, `Arena::add a d`, `Load(addr, epoch)`. In every later
 arena the result is that `Load` and its address word is `ρ a + d`. -/
@@ -194,11 +194,11 @@ theorem tupleGet_good (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length
     (hn : ar.nodes.val[top.val]? = some (.Op o a0 b0)) (ho : o.val = 7)
     (hb : ar.nodes.val[b0.val]? = some (.Int i)) (hk : k.val = 8 * i.val.toNat + 6)
     (hi0 : 0 ≤ i.val)
-    (ga : Good T E V ρ ar a0 a)
+    (ga : Good T E V ρ L ar a0 a)
     (hd : ssa_sym.sym.Arena.imm ar k = ok (d, ar1))
     (hadd : ssa_sym.sym.Arena.add ar1 a d false = ok (addr, ar2))
     (hl : ssa_sym.sym.Arena.intern ar2 (.Load addr epoch) = ok (r, ar')) :
-    Grows ar ar' ∧ Good T E V ρ ar' top r := by
+    Grows ar ar' ∧ Good T E V ρ L ar' top r := by
   obtain ⟨g, wd⟩ := load_row_word hp small hovT hd hadd hl
   refine ⟨g, fun hg hlv v hv => ?_⟩
   obtain ⟨hT, hadr⟩ := wd hg
@@ -254,11 +254,11 @@ theorem cons_good (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
     {ar ar1 ar2 ar' : Arena} {top a0 b0 a d addr r : U32} {o : U16} {k : U64}
     (hn : ar.nodes.val[top.val]? = some (.Op o a0 b0))
     (ho : (o.val = 8 ∧ k.val = 18446744073709551615) ∨ (o.val = 9 ∧ k.val = 7))
-    (ga : Good T E V ρ ar a0 a)
+    (ga : Good T E V ρ L ar a0 a)
     (hd : ssa_sym.sym.Arena.imm ar k = ok (d, ar1))
     (hadd : ssa_sym.sym.Arena.add ar1 a d false = ok (addr, ar2))
     (hl : ssa_sym.sym.Arena.intern ar2 (.Load addr epoch) = ok (r, ar')) :
-    Grows ar ar' ∧ Good T E V ρ ar' top r := by
+    Grows ar ar' ∧ Good T E V ρ L ar' top r := by
   obtain ⟨g, wd⟩ := load_row_word hp small hovT hd hadd hl
   refine ⟨g, fun hg hlv v hv => ?_⟩
   obtain ⟨hT, hadr⟩ := wd hg
@@ -316,7 +316,7 @@ current epoch's entry memory (`ViewMem E`, `E.epoch = epoch`). No other premise:
 `LiveVals` is the load node's. -/
 theorem rowSem_loadOp (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 4294967295)
     (hovT : T.overflow = false) (vm : ViewMem E) {lits : certcheck_word.Lits} {alive : Slice U32} {epoch : U32}
-    (hep : E.epoch = epoch.val) : @RowSem T E V ρ lits alive epoch IsLoadOp := by
+    (hep : E.epoch = epoch.val) : @RowSem T E V ρ L lits alive epoch IsLoadOp := by
   intro ar memo top r ar' n hn hP h hr hm hkd
   cases n <;> (try simp only [IsLoadOp] at hP) <;> (try exact hP.elim)
   rename_i o a0 b0
@@ -384,7 +384,7 @@ theorem rowSem_loadOp (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length
 /-- **LITC**: the `LitC` row. -/
 theorem rowSem_litC {S : Nat → Prop} (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
     (es : EnvSide S V E) (lin : LitsIn S T) {lits : certcheck_word.Lits} {alive : Slice U32}
-    {epoch : U32} : @RowSem T E V ρ lits alive epoch IsLitC := by
+    {epoch : U32} : @RowSem T E V ρ L lits alive epoch IsLitC := by
   intro ar memo top r ar' n hn hP h _ _ _
   cases n <;> simp only [IsLitC] at hP
   rename_i k
@@ -665,6 +665,26 @@ theorem wexpandSideAt_of {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
     WexpandSideAt f V E ρ T lits alive ep :=
   wexpandSideAt_of_run hp src (rowSem_litC hp hovT es lin)
     (rowSem_loadOp hp small hovT es.view hep) (noOvfSem_of hp hovT hf)
+
+/-- **An accepted `wexpand_from`** gives a word representing the node's value, in any arena with a path valuation: the
+seed's words do for their nodes, and the alive value nodes are live. -/
+theorem wexpand_from_at {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
+    (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 4294967295)
+    (hovT : T.overflow = false) (vs : BeamcProofs.RouteB.Cut.Word.ValSem f V T E) (es : EnvSide S V E)
+    (lin : LitsIn S T) (src : SrcFreshNone V) {ep : U32} (hep : E.epoch = ep.val) {lits : certcheck_word.Lits}
+    (ht : LitsTrue ρ lits) (hf : ∀ p ∈ lits.v.val, LitFlag (wArena T) ρ p.1.val) {alive : Slice U32}
+    {seed : Slice (U32 × U32)}
+    (hseed : ∀ p ∈ seed.val, ∀ v, BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena T) V p.1.val = some v →
+      LaneRepr E.view (BeamcProofs.SsaSym.valLane v) (ρ p.2.val) v)
+    (al : ∀ y ∈ alive.val, ∀ k, T.nodes.val[y.val]? = some (.Val k) → E.live y.val)
+    {ar0 ar1 : Arena} {n wn : U32} {work work1 : U64}
+    (h : certcheck_word.wexpand_from ar0 lits alive seed n ep work = ok (wn, ar1, work1))
+    (hwn : wn ≠ ssa_sym.sym.NONE) (pre : ar1.nodes.val <+: T.nodes.val) (nov1 : ar1.overflow = false) {v : FullVal}
+    (hv : BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena T) V n.val = some v) :
+    LaneRepr E.view (BeamcProofs.SsaSym.valLane v) (ρ wn.val) v :=
+  wexpand_from_sound hp small hovT vs ht (rowSem_litC hp hovT es lin) (rowSem_fresh_of_run hp src)
+    (rowSem_loadOp hp small hovT es.view hep) (noOvfSem_of hp hovT hf) hseed al h hwn
+    ⟨pre, fun h => absurd (nov1.symm.trans h) Bool.false_ne_true⟩ hv
 
 end Rows
 
