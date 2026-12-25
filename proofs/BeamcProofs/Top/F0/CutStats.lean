@@ -19,7 +19,7 @@ source functions' checks are evaluated (`CutSrcChecked`).
 What the sample does not exercise. It has a tail call of the packed resolver and a cold stub for the yield, but no call
 between compiled functions, no raise, no direct builtin call and no heap allocation: there `CallersStat.calls`,
 `raise`, `BifKeys.key` and `StubStat.roomRegs` hold of no op. It has no `MakeFun`: on a finished image no op is one
-(`CutRtOps.rt_absurd`).
+(`RtOps.rt_absurd`).
 -/
 
 open Aeneas Aeneas.Std Result
