@@ -6,7 +6,7 @@
 # A certified build (CERTIFIED-CLOSED-INPUTS) refuses --keep-symbols, --emit obj and the probes'
 # dump variables, and links only with the clang and ld.lld baked into beamc; nothing of that is
 # loosened here. Instead beamc is built twice from the same tree with the same baked runtime and
-# clang SHA-256: `beamc-cert` with the real ld.lld, `beamc-twin` with twin-ld.lld (this script
+# clang SHA-256: `beamc-cert` with the real ld.lld, `beamc-twin` with twin-ld.lld (twinbuild.sh
 # writes it) baked as its ld.lld. The wrapper execs the same ld.lld:
 #   twin image   the certified link's arguments plus -Map (the probe runs this image);
 #   symbol file  the same arguments without --strip-all, another output path (for gdb's symbol
@@ -34,29 +34,7 @@ out=${MACHEV_PROBE_OUT:-$target/machev-probe}/twin
 prog=${1:-hello88}
 rm -rf "$out" && mkdir -p "$out/cap" "$out/wd"
 die() { echo "twin: $*"; exit 2; }
-clang=$(command -v clang) || die "no clang"
-lld=$(command -v ld.lld) || die "no ld.lld"
-sha() { sha256sum "$(readlink -f "$1")" | cut -d' ' -f1; }
-cat > "$out/twin-ld.lld" <<EOF
-#!/bin/sh
-# twin.sh's ld.lld (a certified link runs it with an empty environment: paths are fixed here)
-printf '%s\n' "\$@" > "$out/cap/lld-argv.txt"
-for a in "\$@"; do case "\$a" in */program.o) cp "\$a" "$out/cap/program.o";; esac; done
-"$lld" "\$@" "-Map=$out/cap/twin.map" || exit \$?
-prev=; for a in "\$@"; do shift; [ "\$prev" = -o ] && a="$out/cap/symfile"; prev=\$a; [ "\$a" = --strip-all ] || set -- "\$@" "\$a"; done
-exec "$lld" "\$@"
-EOF
-chmod +x "$out/twin-ld.lld"
-(cd "$root" && cargo build --profile runtime -q -p beamrt-static) || die "runtime build failed"
-rt=$target/runtime/libbeamrt.a
-build() { # baked ld.lld, copy to
-  (cd "$root" && BEAMC_CERTIFIED_RUNTIME_SHA256=$(sha "$rt") BEAMC_CERTIFIED_CLANG=$clang \
-    BEAMC_CERTIFIED_CLANG_SHA256=$(sha "$clang") BEAMC_CERTIFIED_LLD=$1 BEAMC_CERTIFIED_LLD_SHA256=$(sha "$1") \
-    cargo build --release -q -p beamc-driver --bin beamc) || die "beamc build failed"
-  cp "$target/release/beamc" "$2"
-}
-build "$lld" "$out/beamc-cert"
-build "$out/twin-ld.lld" "$out/beamc-twin"
+. "$here/twinbuild.sh"
 (cd "$root" && cargo build --release -q -p beamc-bench --bin obj-lit-areas) || die "obj-lit-areas build failed"
 
 # (erl may print warnings, e.g. a missing libsctp, on stdout: take the marked line)
