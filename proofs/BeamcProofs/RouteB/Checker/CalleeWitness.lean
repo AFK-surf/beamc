@@ -572,7 +572,7 @@ theorem pre_s0 (w : W) : Pre (s0 w) := by
     show mem0.read64 (CTX + BitVec.ofNat 64 8) = HLIM
     exact read_mem0_hlim
   refine ⟨?_, .inl (by show TOP.toNat ≤ YOUNG.toNat; decide), fun f hf => ?_,
-    by show YOUNG.toNat ≤ (regs0 13).toNat; decide⟩
+    by show YOUNG.toNat ≤ (regs0 13).toNat; decide, by rw [hl]; decide⟩
   · rw [hl]; show (regs0 13).toNat ≤ HLIM.toNat; decide
   · have hb := ctxOff_le f hf
     show (CTX + BitVec.ofNat 64 (abiReal.ctxOff f)).toNat + 8 ≤ 2 ^ 64 ∧
