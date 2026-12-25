@@ -1102,6 +1102,33 @@ fn const_before(mf: &PhysMachFunction, pos: usize, r: u8) -> Option<u64> {
     out
 }
 
+/// The source of the register copy into `r` that `op` is, if it is one.
+fn copy_src(op: &MachOp, r: u8) -> Option<u8> {
+    match op {
+        MachOp::MovRR { dst, src } => {
+            if *dst == r {
+                Some(*src)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The constant count in `r` at the call `ops[pos]`: `const_before`, read through a register copy right
+/// before the call. The peephole writes an immediate that another register already holds as a copy
+/// (`MovRI rdx, 1; MovRR rcx, rdx; CallRt MakeFun`); `closure_rows::make_fun_site` reads the same copy.
+fn count_before(mf: &PhysMachFunction, pos: usize, r: u8) -> Option<u64> {
+    if pos == 0 {
+        return None;
+    }
+    match copy_src(&mf.ops[pos - 1], r) {
+        Some(src) => const_before(mf, pos - 1, src),
+        None => const_before(mf, pos, r),
+    }
+}
+
 /// The code at label `l` is exactly the propagation block (T11): `MovRI cret, THE_NON_VALUE`,
 /// `FrameExit { frame }` with the function's own frame (none in a frameless function), `Ret`;
 /// non-cut labels between them are not instructions.
@@ -2248,7 +2275,7 @@ fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], ar: &mu
                 Some(f) => f,
                 None => return Err(ERR_CALLRT),
             };
-            let n = match const_before(mf, pos, p.ri.args[na]) {
+            let n = match count_before(mf, pos, p.ri.args[na]) {
                 Some(k) if k <= 0xFFFF => k as u32,
                 _ => return Err(ERR_CALLRT),
             };
@@ -2283,7 +2310,7 @@ fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], ar: &mu
                 Some(r) => r,
                 None => return Err(ERR_CALLRT),
             };
-            let n = match const_before(mf, pos, p.ri.args[na]) {
+            let n = match count_before(mf, pos, p.ri.args[na]) {
                 Some(k) if k <= 0xFFFF => k as u32,
                 _ => return Err(ERR_CALLRT),
             };
@@ -4295,6 +4322,25 @@ mod tests {
         let mut two_free = body(2);
         two_free[2] = MachOp::MovRI { dst: ri.args[3], imm: 2 };
         assert!(matches!(run3(&dyn_fn(two_free)), Err(ERR_CALLRT)));
+        // The count equals the arity and is a copy of its register, as the peephole writes it.
+        let copy = MachOp::MovRR { dst: ri.args[3], src: ri.args[2] };
+        let run2 = |m: &PhysMachFunction| {
+            let mut ar = Arena::new();
+            produce(&mut ar, m, Target::LinuxX86_64, 1, &[(2, 1)], &mfa_atoms())
+        };
+        let mut copied = body(1);
+        copied[2] = copy.clone();
+        assert_eq!(barrier_ops(&run2(&dyn_fn(copied.clone())).unwrap().segs[0]), alloc::vec![BAR_MAKE_FUN]);
+        // The copied count is checked like an immediate one: 3 parameters less 1 free is not arity 1.
+        assert!(matches!(run3(&dyn_fn(copied.clone())), Err(ERR_CALLRT)));
+        // The copied register must hold a constant at the copy.
+        let mut changed = copied.clone();
+        changed.insert(2, MachOp::Shift { op: crate::mach::ShiftOp::Shl, dst: ri.args[2], amt: 1 });
+        assert!(matches!(run2(&dyn_fn(changed)), Err(ERR_CALLRT)));
+        // Only a copy right before the call is read.
+        let mut early = copied.clone();
+        early.insert(3, MachOp::CmpRI { a: ri.args[2], imm: 0 });
+        assert!(matches!(run2(&dyn_fn(early)), Err(ERR_CALLRT)));
         // A non-constant arity (no `MovRI` into `args[2]`).
         let no_k = alloc::vec![
             MachOp::LeaSym { dst: ri.args[1], sym: SymRef::XEntry(0) },

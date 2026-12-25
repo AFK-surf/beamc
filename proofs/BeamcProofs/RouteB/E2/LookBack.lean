@@ -162,6 +162,42 @@ theorem const_before_sound {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : St
         · exact hnw q hq hq2
   · exact ⟨by simp, fun _ => ⟨rfl, fun q h1 h2 => by simp at h1; omega⟩, fun h => by simp at h⟩
 
+/-! ## `count_before` -/
+
+theorem copy_src_some {op : beamc_core.mach.MachOp} {r s : Std.U8}
+    (h : mach_verify.segprod.copy_src op r = ok (some s)) : op = .MovRR r s := by
+  cases op <;> simp [mach_verify.segprod.copy_src] at h ⊢
+  split at h <;> simp_all
+
+/-- What `count_before` found is `const_before`'s constant, or the op right before `pos` copies a
+register to `r` whose constant before the copy it is. -/
+theorem count_before_some {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std.Usize}
+    {r : Std.U8} {k : Std.U64}
+    (h : mach_verify.segprod.count_before mf pos r = ok (some k)) :
+    mach_verify.segprod.const_before mf pos r = ok (some k) ∨
+      ∃ (q : Std.Usize) (s : Std.U8), q.val + 1 = pos.val ∧
+        mf.ops.val[q.val]? = some (.MovRR r s) ∧
+        mach_verify.segprod.const_before mf q s = ok (some k) := by
+  unfold mach_verify.segprod.count_before at h
+  split at h
+  · simp at h
+  rename_i hpos
+  have hpos' : 0 < pos.val := by scalar_tac
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none => exact Or.inl h
+  | some s =>
+    try dsimp only at h
+    have v := usub_val hi
+    refine Or.inr ⟨i, s, by omega, by rw [← copy_src_some ho]; exact vidx_some hmo, ?_⟩
+    first
+      | exact h
+      | (obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+         have v1 := usub_val hi1
+         rwa [UScalar.eq_of_val_eq (show i1.val = i.val by omega)] at h)
+
 /-! ## `xentry_before` -/
 
 /-- One iteration of `xentry_before`'s loop that continues: it read op `i - 1`; a `LeaSym r, XEntry f`
