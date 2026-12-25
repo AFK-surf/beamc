@@ -92,11 +92,9 @@ theorem loop_step {fi fi' : Usize} (lt : fi.val < 3) (next : fi + 1#usize = ok f
     show fi.val < _
     rw [len_f0]; exact lt
   unfold checkF0 at h
-  conv_lhs => unfold loopF0 certcheck_mach.path_check.check_program_cut_loop1
-  rw [loop.eq_1]
-  simp only [certcheck_mach.path_check.check_program_cut_loop1.body, hlt, ↓reduceIte, h, valid_eq, next, bind_tc_eq,
-    bind_ok]
-  rfl
+  unfold loopF0 certcheck_mach.path_check.check_program_cut_loop1
+  conv_lhs => rw [loop.eq_1]
+  simp only [certcheck_mach.path_check.check_program_cut_loop1.body, hlt, ↓reduceIte, h, valid_eq, next, bind_ok]
 
 theorem loop_end : loopF0 3#usize = ok (3#usize, opt_verify.VALID) := by
   have hge : ¬ (3#usize : Usize) < alloc.vec.Vec.len stF0.mach.functions := by
@@ -138,6 +136,10 @@ theorem accepted_f0 : certcheck_mach.path_check.check_program_cut stF0.low .Linu
   simp only [same, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, sigs_f0, bind_tc_eq, bind_ok, three, header_f0,
     valid_eq, calls_f0]
   rw [valid_eq] at loop
-  simp only [loop, bind_ok, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, calls_f0]
+  first
+  | simp only [loop, bind_ok, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, calls_f0]
+  | (erw [loop]; simp only [bind_ok, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, calls_f0])
+  | (erw [loop]; rfl)
+  | (trace_state; fail "accepted_f0: the last step")
 
 end BeamcProofs.Top.F0.CutAccepted

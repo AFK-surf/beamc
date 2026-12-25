@@ -67,7 +67,9 @@ theorem pad_eq {α : Type} (l : List α) (n : Nat) (x : α) : pad l n x = l.resi
     · rfl
   · rfl
 
-attribute [scoped cbv_opaque] sparse Slice.index_usize Slice.set alloc.vec.Vec.resize
+-- `Slice.from` stays folded: unfolding it converts its list to a `ListN`, which matches on `sparse`.
+attribute [scoped cbv_opaque] sparse Slice.from Slice.index_usize Slice.set alloc.vec.Vec.resize
+attribute [scoped cbv_eval] Slice.from_val
 
 @[scoped cbv_eval] theorem evalIndex {α : Type} (v : Slice α) (i : Usize) :
     Slice.index_usize v i = lget v.val i.val := rfl
