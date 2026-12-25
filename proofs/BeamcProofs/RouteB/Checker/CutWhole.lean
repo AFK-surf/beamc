@@ -2565,8 +2565,8 @@ def SrcBack (k : Kont World) (rest : List Continuation) (vs : List FullVal) (σs
   ∃ regs, k.cont.frame.regs.writeMany (k.cont.workerDsts.getD [k.cont.dst]) vs = some regs ∧
     σs'.frame = { k.cont.frame with regs } ∧ σs'.stack = rest
 
-/-- The machine back at the op after `k`'s call, as the compiled callee's contract
-(`CallContract.CalleeOk`) leaves it: `BackAt`, the summary row's `CallBack` and `StackLim`. -/
+/-- The machine back at the op after `k`'s call, as the compiled callee's return
+(`Callee.exit_callBack`) leaves it: `BackAt`, the summary row's `CallBack` and `StackLim`. -/
 def TgtBack (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (k : Kont World)
     (σt' : MachEv.State World) : Prop :=
   CallContract.BackAt k.call σt' ∧ CallContract.CallBack P.arch mabi P.prog row k.call σt' ∧
@@ -2600,8 +2600,8 @@ the run's traversal from `k0`, which name the machine's memory and result word t
 the callee may have collected, and they are the entry words at the call too (the checker's `csr_homes_ok`). The call
 is no tail BIF (`LeftNone`: a pushed continuation is a source call that comes back). The exceptional
 return (a raised outcome: the caller's exception arm, or, for a caller without a handler, a source
-that unwinds past it while the target returns frame by frame) is EXC-UNWIND-MULTI, open: it is the
-second disjunct `CalleeOk` already allows and is not covered here yet. -/
+that unwinds past it while the target returns frame by frame) is EXC-UNWIND-MULTI, and is not
+covered here. -/
 def ResumeOk (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv.AbiRow) (k : Kont World) : Prop :=
   WCut.resume k.g k.c k.ch ∈ resumes P ∧ LeftNone (P.X k.g) k.c (shiftCh k.ch (fun _ => 0)) k.ch.length ∧
   (∀ r ∈ P.arch.csrs, Callee.homeCsr P.arch P.prog k.call r = k.entryCsr r) ∧
