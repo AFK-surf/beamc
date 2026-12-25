@@ -40766,6 +40766,47 @@ def opt_verify.seg.step_tree_ok_loop
       w1)
     (ok1, w)
 
+/-- [beamc_core::opt_verify::seg::roots_unwritten]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+@[rust_loop_body]
+def opt_verify.seg.roots_unwritten_loop.body
+  (roots : Slice opt_verify.seg.Loc) (ws : Slice opt_verify.seg.Write)
+  (g : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len ws
+  if i < i1
+  then
+    let w ← Slice.index_usize ws i
+    let b ← certcheck_mach.loc_in roots w.loc
+    let g1 ← if b
+               then ok false
+               else ok g
+    let i2 ← i + 1#usize
+    ok (cont (g1, i2))
+  else ok (done g)
+
+/-- [beamc_core::opt_verify::seg::roots_unwritten]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+@[rust_loop]
+def opt_verify.seg.roots_unwritten_loop
+  (roots : Slice opt_verify.seg.Loc) (ws : Slice opt_verify.seg.Write)
+  (g : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (g1, i1) => opt_verify.seg.roots_unwritten_loop.body roots ws g1 i1)
+    (g, i)
+
+/-- [beamc_core::opt_verify::seg::roots_unwritten]:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+@[reducible]
+def opt_verify.seg.roots_unwritten
+  (roots : Slice opt_verify.seg.Loc) (ws : Slice opt_verify.seg.Write) :
+  Result Bool
+  := do
+  opt_verify.seg.roots_unwritten_loop roots ws true 0#usize
+
 /-- [beamc_core::opt_verify::seg::step_tree_ok]:
     Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
 def opt_verify.seg.step_tree_ok
@@ -40783,8 +40824,14 @@ def opt_verify.seg.step_tree_ok
       let s := alloc.vec.Vec.deref args
       let b ← opt_verify.seg.all_trees ar s
       if b
-      then let s1 := alloc.vec.Vec.deref roots
-           opt_verify.seg.roots_ok ar s1
+      then
+        let s1 := alloc.vec.Vec.deref roots
+        let b1 ← opt_verify.seg.roots_ok ar s1
+        if b1
+        then
+          let s2 := alloc.vec.Vec.deref st.writes
+          opt_verify.seg.roots_unwritten s1 s2
+        else ok false
       else ok false
     | opt_verify.seg.StepKind.Gc _ roots kept _ =>
       let s := alloc.vec.Vec.deref roots

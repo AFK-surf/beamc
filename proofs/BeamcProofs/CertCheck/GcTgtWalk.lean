@@ -277,12 +277,79 @@ theorem gcRoots_ok {arC : Arena} {s : opt_verify.seg.Segment}
   · rw [if_neg hn] at h
     exact absurd (Result.ok_injective h) hn
 
-/-- `step_tree_ok` checks a barrier's roots. -/
-theorem step_tree_roots {ar : Arena} {st : opt_verify.seg.SymStep}
+/-- **`roots_unwritten`**: no write is at a root. -/
+theorem rootsUnwritten_loc {roots : Slice opt_verify.seg.Loc} {ws : Slice opt_verify.seg.Write}
+    (h : opt_verify.seg.roots_unwritten roots ws = ok true) :
+    ∀ w ∈ ws.val, certcheck_mach.loc_in roots w.loc = ok false := by
+  unfold opt_verify.seg.roots_unwritten opt_verify.seg.roots_unwritten_loop at h
+  have post := BeamcProofs.Opt.Escape.loop_success
+    (fun (x : Bool × Usize) => opt_verify.seg.roots_unwritten_loop.body roots ws x.1 x.2)
+    (fun x => x.1 = true → ∀ j (_ : j < x.2.val) (hj' : j < ws.val.length),
+      certcheck_mach.loc_in roots ws.val[j].loc = ok false)
+    (fun y => y = true → ∀ j (hj : j < ws.val.length), certcheck_mach.loc_in roots ws.val[j].loc = ok false)
+    (by
+      rintro ⟨g, i⟩ ⟨g', i'⟩ I step
+      dsimp only at I ⊢
+      unfold opt_verify.seg.roots_unwritten_loop.body at step
+      dsimp only at step
+      split at step
+      · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨g1, hg1, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨i2, hi2, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := Result.ok_injective step
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
+        have ei := BeamcProofs.Ssa.add1_ok _ _ hi2
+        obtain ⟨hil, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hw
+        intro hg1t j hj hj'
+        cases b with
+        | true =>
+          rw [if_pos rfl] at hg1
+          rw [← Result.ok_injective hg1] at hg1t
+          cases hg1t
+        | false =>
+          rw [if_neg (by decide)] at hg1
+          have hg : g = true := (Result.ok_injective hg1).trans hg1t
+          rw [ei] at hj
+          rcases Nat.lt_or_ge j i.val with hj2 | hj2
+          · exact I hg j hj2 hj'
+          · have : j = i.val := by omega
+            subst this
+            exact hb
+      · have e := Result.ok_injective step
+        simp at e)
+    (by
+      rintro ⟨g, i⟩ y I step
+      dsimp only at I ⊢
+      unfold opt_verify.seg.roots_unwritten_loop.body at step
+      dsimp only at step
+      split at step
+      · obtain ⟨w, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨b, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨g1, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨i2, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := Result.ok_injective step
+        simp at e
+      · rename_i hge
+        have e := Result.ok_injective step
+        simp only [ControlFlow.done.injEq] at e
+        subst e
+        intro hy j hj
+        have : ¬ i.val < ws.val.length := by simpa [Slice.len] using hge
+        exact I hy j (by omega) hj)
+  have hall := post _ _ (fun _ j hj => by simp at hj) h rfl
+  intro w hm
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hm
+  exact hall j hj
+
+/-- `step_tree_ok` checks a barrier's roots, and that it writes none of them (ROOTS-UNWRITTEN). -/
+theorem step_tree_bar {ar : Arena} {st : opt_verify.seg.SymStep}
     (h : opt_verify.seg.step_tree_ok ar st = ok true) {op : U32} {imm : alloc.vec.Vec U64}
     {args : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
     (hk : st.kind = .Barrier op imm args roots) :
-    opt_verify.seg.roots_ok ar (alloc.vec.Vec.deref roots) = ok true := by
+    opt_verify.seg.roots_ok ar (alloc.vec.Vec.deref roots) = ok true ∧
+      ∀ w ∈ st.writes.val, certcheck_mach.loc_in (alloc.vec.Vec.deref roots) w.loc = ok false := by
   unfold opt_verify.seg.step_tree_ok at h
   obtain ⟨ok1, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨ok2, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -290,10 +357,23 @@ theorem step_tree_roots {ar : Arena} {st : opt_verify.seg.SymStep}
   · rw [if_pos hn, hk] at h
     obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
     cases b with
-    | true => exact h
+    | true =>
+      rw [if_pos rfl] at h
+      obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases b1 with
+      | true =>
+        rw [if_pos rfl] at h
+        exact ⟨hb1, fun w hw => rootsUnwritten_loc h w (by rw [BeamcProofs.Ssa.deref_val]; exact hw)⟩
+      | false => simp at h
     | false => simp at h
   · rw [if_neg hn] at h
     exact absurd (Result.ok_injective h) hn
+
+theorem step_tree_roots {ar : Arena} {st : opt_verify.seg.SymStep}
+    (h : opt_verify.seg.step_tree_ok ar st = ok true) {op : U32} {imm : alloc.vec.Vec U64}
+    {args : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    (hk : st.kind = .Barrier op imm args roots) :
+    opt_verify.seg.roots_ok ar (alloc.vec.Vec.deref roots) = ok true := (step_tree_bar h hk).1
 
 /-- **Root slots `roots_ok` accepted are at machine trees**, in every arena over the one it accepted them in. -/
 theorem rootsOk_tree {arC A : Arena} (wfA : Arena.WF (wArena A)) (pre : arC.nodes.val <+: A.nodes.val)
