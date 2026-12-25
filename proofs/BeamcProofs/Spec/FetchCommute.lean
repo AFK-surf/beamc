@@ -87,7 +87,7 @@ def Runtime.FetchCommute (runtime : Runtime World) (pid : EntityId) (commutes : 
 certified gate admits by their arguments (#1772's rows, #2102's `F0BifCall`): `process_flag(trap_exit,
 true)` is one and breaks the rule, so the clause would be false of them. They need no clause here: the
 CUT route takes a BIF call that returns into compiled code only for an `F0Builtin`
-(`f0_builtin` in `segprod.rs`). To admit such a row on that route, `commutes` has to read the arguments too. -/
+(`f0_builtin` in `segprod.rs`, at a direct call and at the packed resolver). To admit such a row on that route, `commutes` has to read the arguments too. -/
 def Runtime.F0FetchCommute (runtime : Runtime World) (pid : EntityId) (names : List String) : Prop :=
   runtime.FetchCommute pid fun m f a => F0Builtin (names.getD m "") (names.getD f "") a
 
