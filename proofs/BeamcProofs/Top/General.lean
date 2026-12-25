@@ -755,8 +755,9 @@ theorem realLift_all : Stmt.realLift := by
 
 /-- `REFERENCE-F0` at a certified run, under the run's FunT index table and any external table
 (`REFERENCE-F0-RAISE`): every function of the lifter's output is F0 rows `programExt` accepts
-(`RefFunctionNif`: the reference rows, the `-nifs` stub's query rows and the unboxed comparison rows of
-`is_eq_exact`). The argument reads only the run's beam program, plan and lift, never the linkage;
+(`RefFunctionNif`: the reference rows, the `-nifs` stub's query rows, the unboxed comparison rows of
+`is_eq_exact`, the list-cell rows `ConsRow` and the type and shape test rows `TestRow`). The argument
+reads only the run's beam program, plan and lift, never the linkage;
 the narrow check gives its inputs (`NarrowFacts`, `directTailsLinked_of_lift`,
 `directCallsLinked_of_lift`, `makeFunsLinked_of_lift`, `literalsLinked_of_narrow`). The single source
 the lowered chain, the composition layer and the lift-hop engine take the run's translation from
@@ -822,8 +823,8 @@ theorem ext_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Tar
       LiftVertical.Representable lifted ∧ LiftVertical.project lifted = input :=
   LiftF0ExtLink.f0_ext_link_nif (refFunctions_of_run run)
 
-/-- Where no `func_info` raise survives compaction, no primitive row is kept (no `-nifs` query row and no
-comparison row) and no switch is lifted (the reference translation has none of them), the conclusion is
+/-- Where no `func_info` raise survives compaction, no primitive row is kept (no `-nifs` query, comparison
+or test row), no list cell is built and no switch is lifted (the reference translation has none of them), the conclusion is
 `main`'s: the reference translation is defined and `programExt` is it
 (`programExt_eq_program_of_noRaise`). -/
 theorem reference_of_run_noRaise {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
@@ -832,12 +833,15 @@ theorem reference_of_run_noRaise {prod : Production} {raw : List (Slice Std.U8)}
     (noRaise : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ cls reason, b.term ≠ .Raise cls reason)
     (noQuery : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
       BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∉ b.instrs.val)
+    (noCons : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d head tail,
+      BeamcCore.Opt.ssa.SsaInstr.MakeCons d head tail ∉ b.instrs.val)
     (noSwitch : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ v k cases d args,
       b.term ≠ .Switch v k cases d args) :
     ∃ std, CoreToFullSsa.program st.core external (some st.funIndex) = some std ∧
       CoreToFullSsa.programExt st.core external (some st.funIndex) = some std :=
   CoreToFullSsa.programExt_eq_program_of_noRaise external
-    (fun f member => (refFunctions_of_run run f member).ext (noQuery f member) (noSwitch f member)) noRaise
+    (fun f member => (refFunctions_of_run run f member).ext (noQuery f member) (noCons f member)
+      (noSwitch f member)) noRaise
 
 /-- **`LIFT-LINK` for every certified run** (narrow build): the lifter's linked program exists
 under the run's FunT index table (`ext_of_run`), under any linkage. -/

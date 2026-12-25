@@ -19,7 +19,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink
 open Aeneas Aeneas.Std BeamcCore.Opt Spec FullMachine
 open BeamcProofs.Opt.Extracted
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (RefInstr RefTerm RefTermExt RefFunctionExt RefInstrNif
-  RefFunctionNif NifStartQuery CmpRow RefTermNif SwitchTerm)
+  RefFunctionNif NifStartQuery CmpRow ConsRow TestOp TestRow RefTermNif SwitchTerm)
 open private block moduleCode extendedProgram from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 open CoreToFullSsa.Internal (placeFunctions moduleLayout)
 
@@ -87,6 +87,56 @@ def Lo (l : LiftSsaExt.Block) (r : FullSsa.Block) : Prop := ∀ pc, LiftVertical
 
 theorem lo_reference (r : FullSsa.Block) : Lo (R r) r := fun _ => rfl
 
+/-- **A list cell row** (`MakeCons`): both sides install the extended `makeCons` primitive. -/
+theorem cons_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {resume : Option FullSsa.Edge}
+    {i : ssa.SsaInstr} (cons : ConsRow i) :
+    ∃ r l, CoreToFullSsa.instrExt names f base entry i link resume = some r ∧
+      LiftSsaExt.instr names f base entry i link = some l ∧ Lo l r := by
+  cases i with
+  | MakeCons dst head tail => exact ⟨_, _, CoreToFullSsa.instrExt_makeCons, rfl, fun _ => rfl⟩
+  | _ => simp only [ConsRow] at cons
+
+open private continuation from BeamcProofs.Opt.Extracted.CoreToFullSsa in
+open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt in
+/-- **A test row** (`TestRow`): a type test, `TestArity` or `IsTaggedTuple` into one `Bool`. The
+reference `isFloat`, the extended guards and the `Prim.typeTest` rows each lower to the same row. -/
+theorem test_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {resume : Option FullSsa.Edge}
+    {i : ssa.SsaInstr} (row : TestRow f i) :
+    ∃ r l, CoreToFullSsa.instrExt names f base entry i link resume = some r ∧
+      LiftSsaExt.instr names f base entry i link = some l ∧ Lo l r := by
+  cases i with
+  | Prim dsts op args fail =>
+    cases fail <;> simp only [TestRow] at row
+    obtain ⟨test, raw⟩ := row
+    obtain ⟨d, one, typed⟩ : ∃ d, dsts.val = [d] ∧ f.val_types.val[d.val]? = some .Bool := by
+      generalize dsts.val = ds at raw ⊢
+      match ds, raw with
+      | [], raw => simp [CoreToFullSsa.boolRep] at raw
+      | _ :: _ :: _, raw => simp [CoreToFullSsa.boolRep] at raw
+      | [d], raw =>
+        refine ⟨d, rfl, ?_⟩
+        simp only [CoreToFullSsa.boolRep] at raw
+        split at raw <;> simp_all
+    cases op <;> simp only [TestOp] at test
+    case TypeTest t =>
+      cases t <;>
+        simp [CoreToFullSsa.instrExt, CoreToFullSsa.callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim,
+          CoreToFullSsa.primitiveWithOperands, CoreToFullSsa.primExt, CoreToFullSsa.testPrim,
+          CoreToFullSsa.primitiveBlock, CoreToFullSsa.boolRep, CoreToFullSsa.boxedFor,
+          CoreToFullSsa.rawFailure, continuation, LiftSsaExt.instr, LiftSsaExt.callEdge,
+          LiftSsaExt.primitiveWithOperands, LiftSsaExt.prim, primitiveBlock, one, typed, Lo,
+          LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt]
+    all_goals
+      simp [CoreToFullSsa.instrExt, CoreToFullSsa.callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim,
+        CoreToFullSsa.primitiveWithOperands, CoreToFullSsa.primExt, CoreToFullSsa.testPrim,
+        CoreToFullSsa.primitiveBlock, CoreToFullSsa.boolRep, CoreToFullSsa.boxedFor,
+        continuation, LiftSsaExt.instr, LiftSsaExt.callEdge,
+        LiftSsaExt.primitiveWithOperands, LiftSsaExt.prim, primitiveBlock, one, typed, Lo,
+        LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt]
+  | _ => simp only [TestRow] at row
+
 theorem forall₂_append {α β : Type} {P : α → β → Prop} :
     ∀ {a : List α} {b : List β} {c : List α} {d : List β},
       List.Forall₂ P a b → List.Forall₂ P c d → List.Forall₂ P (a ++ c) (b ++ d)
@@ -111,7 +161,7 @@ theorem instr_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : 
     (noHandler : ∀ e, CoreToFullSsa.handlerAt f e = none) {i : ssa.SsaInstr} (ok : RefInstrNif link f i) :
     ∃ r l, CoreToFullSsa.instrExt names f base entry i link resume = some r ∧
       LiftSsaExt.instr names f base entry i link = some l ∧ Lo l r := by
-  rcases ok with ref | query | cmp
+  rcases ok with ref | query | cmp | cons | test
   · obtain ⟨r, run⟩ := Option.isSome_iff_exists.mp
       (CoreToFullSsa.instr_isSome (base := base) (entry := entry) ref)
     exact ⟨r, R r, CoreToFullSsa.instrExt_of_instr noHandler run,
@@ -123,6 +173,8 @@ theorem instr_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : 
       cases op <;> cases fail <;> simp only [CmpRow] at cmp
       exact cmp_pair cmp
     | _ => simp only [CmpRow] at cmp
+  · exact cons_pair cons
+  · exact test_pair test
 
 /-- A block body of rows `RefInstrNif` accepts: `bodyExt`'s rows, and lift rows lowering to them. -/
 theorem body_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
