@@ -85,7 +85,8 @@ theorem composeCut_of
       (hguard World prod raw witness st img obj model funs bootRet literals run env agrees coherent law)
       (hheap World prod raw witness st img obj model funs bootRet literals run env agrees coherent law)
       (fun call _ native b => ⟨call, native, b⟩)
-      agrees env.booting env.marks env.thunkReturn env.arrivals
+      agrees env.booting env.marks env.thunkReturn
+      (litSeesOfRun_of_cut run agrees env.linkData env.litLoaded) env.arrivals
   exact backendSim_of_hops _ outer
     (fun call process native booted point entry safe =>
       boot call process native booted parts.lowered point parts.lowLinks entry safe)
