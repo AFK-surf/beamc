@@ -125,6 +125,7 @@ areas loaded that address represents its value.
 * `loaded` is the trusted clause on the constant area `area`, of the written object `v.data`
   (on the headline `prog.literals`). `sees` is `LIT-AREA-VISIBLE`: `heapView_sees_literals` gives it
   for `heapView` from `Separated` and `OffSeparated`.
+* the address is also a list or boxed pointer (`ObjOK.ptr`, LIT-NONIMM), from the same object check.
 * `used` and `referenced` are what the ConstLiteral row materialising `n` has at its `LeaSym`: some
   function's op is `LeaSym _ (Literal n)`, and core's output carries a relocation to the name the
   encoder gives `n` (`symRefName`; `VerifyLocalEnvX86` gives it from `verify_encoded`). From them the
@@ -158,9 +159,9 @@ theorem litWordRepr_of_view {prog : BeamcCore.Mach.mach.PhysMachProgram}
       link.dataAddr S = some (link.dataBase q.1 + BitVec.ofNat 64 q.2))
     {area : Mem} (loaded : LitAreaLoaded link v area)
     (sees : h.Sees area)
-    (kinds : LitKindsCovered p n.val) (mk : MapKeysDistinct p)
+    (hlen : n.val < p.literals.val.length) (kinds : LitKindsCovered p n.val) (mk : MapKeysDistinct p)
     (named : EncodeVerify.ObjLits.nameLit nm = .ok (some n) ∧ "beamc_lit_".isPrefixOf nm = true) :
-    ∃ a, link.dataAddr nm = some a ∧ LitWordRepr h p n.val a := by
+    ∃ a, link.dataAddr nm = some a ∧ LitWordRepr h p n.val a ∧ a &&& 3#64 ≠ 3#64 := by
   -- the checker on the image
   obtain ⟨areas, hdec, pl, pure, hpure, objs, allb, -, -, -⟩ := EncodeVerify.Lits.check_spec checked
   obtain ⟨di, hdi, hdia⟩ := EncodeVerify.LitAreas.decode_areas_of_decode hdec
@@ -241,21 +242,19 @@ theorem litWordRepr_of_view {prog : BeamcCore.Mach.mach.PhysMachProgram}
       by_contra hpy
       have hpy' : y.name = nm := (by simpa using hpy : _ ∧ _).1
       exact before j hj y hy hpy'
-  refine ⟨_, linked nm _ dnm, fun val hv => ?_⟩
   -- the node of `n` and its first word: the address is inside its area
-  have hlen : n.val < p.literals.val.length := by
-    have := (Array.getElem?_eq_some_iff.mp hv).1
-    rwa [CoreToFullSsa.literalTable_size] at this
   obtain ⟨node, hnode⟩ : ∃ node, p.literals.val[n.val]? = some node :=
     ⟨_, List.getElem?_eq_getElem hlen⟩
+  have kk := kinds n.val node (.refl _) hnode
   obtain ⟨x0, hx0⟩ := ObjOK.word0 (objs' n.val q node hq hnode) (by
-    have kk := kinds n.val node (.refl _) hnode
     revert kk hnode; cases node <;> intro _ kk <;> first | trivial | exact kk.elim)
-  obtain ⟨-, -, -, hb0, -⟩ := L.word hx0
-  have FR := repr_of_objOK L objs' mk n.val val q hv kinds hq
+  obtain ⟨-, -, al, hb0, -⟩ := L.word hx0
   suffices e : link.dataBase (Image.secIdx s.section) + BitVec.ofNat 64 s.offset.val =
       BitVec.ofNat 64 (addrOf A q) by
-    simp only at e ⊢; rw [e]; exact FR
+    refine ⟨_, (linked nm _ dnm).trans (congrArg some e), fun val hv => ?_, ?_⟩
+    · exact repr_of_objOK L objs' mk n.val val q hv kinds hq
+    · exact (objs' n.val q node hq hnode).ptr (by
+        revert kk hnode; cases node <;> intro _ kk <;> first | trivial | exact kk.elim) al
   rcases hbnd with ⟨tro, tge, qro, qoff⟩ | ⟨tbss, qro, qoff⟩
   · -- read-only area: `s` is `beamc_pure_literals`' offset plus `q`'s
     obtain ⟨-, aro, -, aoff⟩ | ⟨tb, -, -⟩ := hpt'
