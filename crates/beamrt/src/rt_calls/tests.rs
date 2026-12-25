@@ -2424,12 +2424,22 @@ fn while_another_sends<R>(
 /// One case in one order, in a process of the operating system of its own: what came of it, item by item.
 fn commute_body(p: &mut Process) {
     let order = std::env::var(ORDER).unwrap();
-    let (case, fetch_first, trap) = (order[2..].parse::<usize>().unwrap(), order.starts_with('f'), &order[1..2] == "t");
+    let (case, fetch_first, trap) = (order[3..].parse::<usize>().unwrap(), order.starts_with('f'), &order[1..2] == "t");
+    let over = &order[2..3] == "o";
     let (module, name, args) = COMMUTE[case];
     bif::link_all_bif_families();
     let other = furnish(p);
     let opts = crate::ets::TableOpts { named_table: true, ..Default::default() };
     crate::ets::new_table(crate::atom!("commute_table").0, opts, p.pid().0).unwrap();
+    // The process is in a wait whose time runs, or has run out, and has a marker.
+    clear_mailbox(p);
+    let time = if over { 1 } else { 600_000 };
+    assert_eq!(scheduler::recv_wait_body(p, time, true), BLOCK);
+    let timer = p.recv_timer.unwrap();
+    while over && p.shared().timed_out.load(Ordering::SeqCst) != timer {
+        yield_slice(p);
+    }
+    p.mbox.marker_reserve();
     all_signals(p, other, trap);
     let args = args(p);
     for (i, arg) in args.iter().enumerate() {
@@ -2440,6 +2450,14 @@ fn commute_body(p: &mut Process) {
     }
     let m = crate::atom::atom(if module.starts_with("control") { "erlang" } else { module });
     let f = crate::atom::atom(name);
+    let receive = |p: &Process| -> Vec<_> {
+        let of_a_receive = ["recv_timer", "timer_wheel", "mailbox", "mailbox_scan", "wait_generation"];
+        let all = own_half(p).into_iter().chain(shared_half(p.shared())).chain(scheduler::world(p.id));
+        let state: Vec<_> = all.filter(|(item, _)| of_a_receive.contains(item)).collect();
+        assert_eq!(state.len(), of_a_receive.len());
+        state
+    };
+    let before = receive(p);
     // Nothing but the call itself: what is sent while its answer is made into text does not count.
     let (status, queued, meanwhile) = while_another_sends(p, case + usize::from(trap) * KINDS / 2, other, |p| {
         if module == "a library" {
@@ -2447,6 +2465,9 @@ fn commute_body(p: &mut Process) {
         }
         call(p, beamrt_apply_mfa_thunk as *const (), [m.0, f.0, args.len() as u64])
     });
+    if !module.starts_with("control") {
+        assert_eq!(receive(p), before, "{module}:{name}: the call moves the receive");
+    }
     let answer = if module == "a library" {
         assert_eq!(status, 1, "{name}");
         "loaded".to_owned()
@@ -2479,9 +2500,15 @@ fn commute_body(p: &mut Process) {
     println!("commute: borrows from persistent_term = {} {borrowed}", p.literal_borrower);
     for (item, value) in World::now(p).0 {
         // (The numbers of this run's pipes, and the order itself.)
-        if !["descriptors", "environment"].contains(&item) {
+        if item == "recv_timer" {
+            // (A request to suspend stops the clock: what is left differs from run to run.)
+            println!("commute: recv_timer = {:?} {}", p.recv_timer, p.paused_recv_ms.is_some());
+        } else if !["descriptors", "environment"].contains(&item) {
             println!("commute: {item} = {}", value.replace('\n', " "));
         }
+    }
+    if !module.starts_with("control") {
+        assert_eq!(scheduler::recv_wait_body(p, time, true), if over { 0 } else { BLOCK }, "{module}:{name}: the wait");
     }
 }
 
@@ -2491,6 +2518,10 @@ fn commute_body(p: &mut Process) {
 /// builtin raises, too: every admitted one that can has such a case, and the exception is the same. In both orders another thread
 /// sends the process signals of every kind while the builtin runs: they stay in the queue and come after those that waited. A table that admits a builtin for certain arguments only has to
 /// be walked here as well: `process_flag(trap_exit, true)`, a control, is one that must not be in it.
+///
+/// Every case runs in a wait whose time runs and in one whose time is over: the call, whether it returns or raises,
+/// moves neither the timer nor the mailbox and its scan, and the wait then answers as it would have without the call.
+/// (Where the signals are taken first, one of them, a request to suspend, has stopped the timer before the call.)
 #[test]
 fn an_admitted_builtin_and_the_signals_that_wait_commute() {
     const TEST: &str = "rt_calls::tests::an_admitted_builtin_and_the_signals_that_wait_commute";
@@ -2502,10 +2533,10 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
     let mut raise = std::collections::BTreeSet::new();
     // How often a signal of each kind came during a call.
     let kinds = std::cell::RefCell::new([0; KINDS]);
-    let run = |first: &str, trap: &str, case: usize| -> Vec<String> {
+    let run = |first: &str, trap: &str, timer: &str, case: usize| -> Vec<String> {
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
-            .envs([("BEAMRT_RT_CALLS_CHILD", "1"), ("BEAMRT_SCHEDULERS", "1"), (ORDER, &format!("{first}{trap}{case}"))])
+            .envs([("BEAMRT_RT_CALLS_CHILD", "1"), ("BEAMRT_SCHEDULERS", "1"), (ORDER, &format!("{first}{trap}{timer}{case}"))])
             .output()
             .unwrap();
         let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -2516,16 +2547,18 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
         }
         text.lines().filter_map(|line| line.split_once("commute: ").map(|(_, item)| item.to_owned())).collect()
     };
-    let cases = COMMUTE.iter().enumerate().flat_map(|(case, row)| ["t", "n"].map(|trap| (case, row, trap)));
-    for (case, (module, name, _), trap) in cases {
+    let cases = COMMUTE.iter().enumerate().flat_map(|(case, row)| {
+        [("t", "r"), ("t", "o"), ("n", "r"), ("n", "o")].map(|(trap, timer)| (case, row, trap, timer))
+    });
+    for (case, (module, name, _), trap, timer) in cases {
         if module.ends_with("on") && trap == "n" || module.ends_with("off") && trap == "t" {
             continue; // the flag stays as it is
         }
-        let (called, fetched) = (run("c", trap, case), run("f", trap, case));
+        let (called, fetched) = (run("c", trap, timer, case), run("f", trap, timer, case));
         assert!(called.len() > 60 && called.len() == fetched.len(), "{}", called.len());
         let differ: Vec<_> = called.iter().zip(&fetched).filter(|(a, b)| a != b).collect();
         let item = |k: &str| called.iter().find_map(|line| line.strip_prefix(&format!("{k} = "))).unwrap();
-        println!("{module}:{name} (trap_exit {trap}): answer {}; own queue +{}; mailbox {}", item("answer"), item("put into its own queue"), item("mailbox"));
+        println!("{module}:{name} (trap_exit {trap}, timer {timer}): answer {}; own queue +{}; mailbox {}", item("answer"), item("put into its own queue"), item("mailbox"));
         match *module {
             "control: answer" => assert!(differ.iter().any(|(a, _)| a.starts_with("answer = ")), "{differ:#?}"),
             _ if module.starts_with("control: messages") => assert!(differ.iter().any(|(a, _)| a.starts_with("mailbox = ")), "{differ:#?}"),
@@ -2554,7 +2587,7 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
     let mut again = (0..COMMUTE.len()).cycle().take(10 * COMMUTE.len());
     while kinds.borrow().contains(&0) {
         let Some(case) = again.next() else { break };
-        run("c", "t", case);
+        run("c", "t", "r", case);
     }
     let kinds = kinds.into_inner();
     println!("came during a call, of each kind: {kinds:?}");
