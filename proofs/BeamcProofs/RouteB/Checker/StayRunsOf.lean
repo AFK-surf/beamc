@@ -354,7 +354,7 @@ theorem gc_run {sp rm : U32} {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.
     have chk : ∀ m, k.1 ≤ m → m < k'.1 → RunRoom.CheckInv P.prog (R.T.st m) := fun m _ h =>
       GcStubRun.chk_of r x86 cs hin (fun m hm => (here m (Nat.le_of_lt hm)).frames) m h
     refine ⟨GcStubRun.gcTgt_stub S r x86 hg G H frame hop hr hpc hs hT hb hi hte fa2 sT hk ho Bs R0 rfl cs epo ha he run
-        out fk' here' chk low,
+        out fk' here' chk,
       GcStubRun.pc_stub S r x86 hg G H frame hop hs hb sT hk ho Bs rfl cs he run out fk' here', fun stack ent => ?_⟩
     obtain ⟨m, A, -⟩ := GcStubRun.branch_at S r hg hop he run out hs tpc sT ho hk Bs.stub
     obtain ⟨_, _, _, Sc⟩ := StubStill.scanned_of Bs.stub
