@@ -109,7 +109,8 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     obtain ⟨-, h4, h5⟩ := h3 a w hz
     exact ⟨h1.trans h4, lt_of_le_of_lt h5 (BitVec.isLt _)⟩
   have linkF := (ValLinkV.grow preE vin link).1
-  obtain ⟨E, ρ, ev, ec, spc⟩ := end_val er hepS hmem hlog (hF.trans (src_walk_held hwalk nb)) coh4 fa0 pre0 fF
+  obtain ⟨E, ρ, ev, ec, spc⟩ := end_val er hepS hmem hlog (hF.trans (src_walk_held hwalk nb))
+    (srcStart_seed hs) coh4 fa0 pre0 fF
     BeamcProofs.CertCheck.BootShape.termLane side aliveLt (fun E h k => congrFun h.1.1.1 k) envT hnames.2
     (fun j t v hj h => linkF j t v (lt_of_lt_of_le hj pre0.length_le) h) hH hA hhr
     (fun hn => by rw [hreg' hn]; exact al8)
@@ -177,6 +178,6 @@ theorem path_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi c
     rfl g fF envT hlit hnames link vin hreg hret al8
   exact ⟨npin, Es, arT, σ1, tr, t, st4, E, ρ, envT, st1, er1, pk1, hstep, safe, frT, finE, g.2 fF.1.2.2.1 bdF, sound,
     ety, er, ev, ec, exit_ok_sound BeamcProofs.RouteB.Cut.Wexpand.wexpandSoundThm hex fF.1.2.2.1 bdF ev.pv ev.hep
-      ev.vsem ev.lt ev.vle ev.asound ev.ws⟩
+      ev.vsem ev.lt ev.vle ev.asound ev.moved ev.ws⟩
 
 end BeamcProofs.CertCheck.CutWalk

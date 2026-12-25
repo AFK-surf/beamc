@@ -100,6 +100,16 @@ def VKid (T : BeamcCore.Opt.ssa_sym.sym.Arena) (x c : Nat) : Prop :=
   ∃ o a b, (T.nodes.val[x]? = some (.Op o a b) ∨ T.nodes.val[x]? = some (.Fails o a b)) ∧
     (c = a.val ∨ c = b.val)
 
+/-- Every `Val` leaf reachable from `x` through value operands satisfies `L`. -/
+def LiveBy (L : Nat → Prop) (T : BeamcCore.Opt.ssa_sym.sym.Arena) (x : Std.U32) : Prop :=
+  ∀ z, Relation.ReflTransGen (VKid T) x.val z → ∀ k, T.nodes.val[z]? = some (.Val k) → L z
+
+theorem LiveBy.op2 {L : Nat → Prop} {T : BeamcCore.Opt.ssa_sym.sym.Arena} {x a b : Std.U32}
+    {o : Std.U16} (h : LiveBy L T x) (hx : T.nodes.val[x.val]? = some (.Op o a b)) :
+    LiveBy L T a ∧ LiveBy L T b :=
+  ⟨fun z hz k hk => h z (.head ⟨o, a, b, .inl hx, .inl rfl⟩ hz) k hk,
+   fun z hz k hk => h z (.head ⟨o, a, b, .inl hx, .inr rfl⟩ hz) k hk⟩
+
 /-- **The value leaves of `x` are live** (P1 12-15 04:27, replaces the false `AddLive`): every
 `Val` leaf reachable from `x` through value operands is live. `wexpand`'s soundness takes it for
 the expanded node, so word-level cancellation in `Arena::add` (`x - x` is `Imm 0`) does not matter;

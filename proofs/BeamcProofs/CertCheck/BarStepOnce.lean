@@ -109,7 +109,7 @@ theorem tgtEvent_bars {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_veri
     peel_bind h
     peel_bind h
     peel_bind h
-    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vals⟩ with h0
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vmv, vps, vsd, vals⟩ with h0
     obtain ⟨hb3, -⟩ := BeamcProofs.CertCheck.EventBarrier.loop0_ps h0
     dsimp only at hb3
     change (Std.bind _ _) = _ at h

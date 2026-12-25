@@ -190,7 +190,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
   replace gSlot := fun ad w hm => And.intro (gSlot ad w hm).1
     fun v h => (gSlot ad w hm).2 v (BeamcProofs.Sim.FullRepr.mono vw h)
   obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, hl2w, srtA, -⟩ := run
-  obtain ⟨vv, T, G, Z, hstA, hl2, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
+  obtain ⟨vv, T, G, Z, Mv, Pa, hstA, ⟨hl2, -⟩, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
   have hcar := hcar0 rfl
   obtain ⟨ie, ve, hie, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
   obtain ⟨fg2, est3, -, -, -, hregs⟩ := wi

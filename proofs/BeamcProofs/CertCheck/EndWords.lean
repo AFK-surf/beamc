@@ -38,6 +38,7 @@ open BeamcProofs.RouteB.Checker.ExitWords (AllocWordSound WSide)
 open BeamcProofs.SsaSym (Env EnvTyped valLane denote)
 open BeamcProofs.SsaSym.W
 open BeamcProofs.SsaSym.Ext (absArena Log Held)
+open BeamcProofs.RouteB.Checker.Rule6Args (MovedIsSound)
 
 variable {World : Type}
 
@@ -241,6 +242,8 @@ structure EndVal (X : CutCtx World) (Es : Env) (hv : BeamcProofs.Sim.HeapView) (
   pins : ∀ x w, npin x = some w → ρ x = w
   mem : ∃ M, ma psE.epoch.val = some M ∧ RT.mem = applyWrites ρ M psE.mem.val
   asound : AllocWordSound Es E psE ρ arF hv
+  /-- A word the record says a collection gave a value represents it. -/
+  moved : MovedIsSound Es ρ arF psE psE.epoch hv
   sorted : BeamcProofs.CertCheck.RegFile.Sorted st4.regs.val
   /-- An 8-byte read of the walk's memory is the machine's word at the address. -/
   mread : ∀ {ar2 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena} {a x : Std.U32},
@@ -271,6 +274,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     {st st4 : certcheck_mach.MState} {psT psS0 psE : certcheck_mach.path_check.P}
     (er : EndRead X.abi.heap_reg ar st arS0 st4 psS0) (hepS : psS0.epoch = st.epoch)
     (hmem : psS0.mem.val = st.mem.val) (hlog : Log psS0 = Log psT) (held : Held psE = Held psS0)
+    (seed0 : psS0.seed.val = [])
     {entryCsr : Nat → BitVec 64} {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zones}
     {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
@@ -294,7 +298,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
   have hs := er.step.1
   have hl : Log psE = Log psT := (congrArg Prod.fst held).trans hlog
   simp only [Held, Prod.mk.injEq] at held
-  obtain ⟨-, hepE, hmemE, hheap, hheap0, hroom⟩ := held
+  obtain ⟨-, hepE, hmemE, hheap, hheap0, hroom, -, -, hseed⟩ := held
   simp only [Log, Prod.mk.injEq] at hl
   have e4 : st4.epoch = st.epoch := hs.2.2.2.2.1
   have m4 : st4.mem = st.mem := hs.2.2.2.1
@@ -333,9 +337,11 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     rw [lts]; exact fun p hp => (one p hp).2.2.2
   obtain ⟨M, hM, hMr⟩ := hc.hm.mem
   have hMe : ma psE.epoch.val = some M := by rw [ep, ← e4, ← ema]; exact hM
+  have moved : MovedIsSound Es ρ' arF psE psE.epoch hv := by
+    sorry -- WIP(MOVED-OK)
   have hMr' : RT.mem = applyWrites ρ' M psE.mem.val := hMr.trans (memw M).symm
   refine ⟨E', ρ', ⟨pv', hepE', vs, ltE, vle', ws, regs, fun k => csr' _ _ (csrE E hP k),
-    fun x w h => ?_, ⟨M, hMe, hMr'⟩, ?_, srt.1, ?_⟩, ⟨Zn, E, ρ, φ, hP, hc, old⟩,
+    fun x w h => ?_, ⟨M, hMe, hMr'⟩, ?_, moved, srt.1, ?_⟩, ⟨Zn, E, ρ, φ, hP, hc, old⟩,
     fun sp ctx h => ?_⟩
   · obtain ⟨h1, h2⟩ := pn x w h
     rw [old x h1]; exact h2
@@ -372,17 +378,22 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     rw [hheap0, e0]
     exact old _ (rb.1 rpos)
   have hreg : (RT.reg X.abi.heap_reg.val) = ρ psS0.heap.val := hc.hm.regs _ _ hold
-  have C : BeamcProofs.RouteB.Checker.AllocWord.Ctx WexpandSideAt X.f Es E' ρ' arF psE hv M := {
-    wsound := BeamcProofs.RouteB.Cut.Wexpand.wexpandSoundThm
+  have C : BeamcProofs.RouteB.Checker.AllocWord.Ctx X.f Es E' ρ' arF psE hv M := {
     nov := fF.1.2.2.1
     bd := by
       simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
       have := fF.2.1; omega
     pv := pv'
-    hep := hepE'
+    small := fF.1.2.2.2.1
     vsem := vs
-    lt := ltE
-    ws := ws
+    wfrom := fun alv ha a a1 u w k k1 h ne p nov x dx => by
+      have ha' := ha
+      rw [ale, ep] at ha'
+      refine BeamcProofs.RouteB.Cut.Wexpand.wexpand_from_at pv' fF.1.2.2.2.1 fF.1.2.2.1 vs es' fF.2.2.2.2 src hepE'
+        ltE (by rw [lts]; exact fun p hp => (one p hp).2.2.2) (fun p hp => ?_)
+        (fun y hy _ _ => (al' alv ha' y (by simpa using hy)).1) h ne p nov dx
+      rw [BeamcProofs.Ssa.deref_val, hseed, seed0] at hp
+      cases hp
     vle := vle'
     mem8 := fun x hx => hc.mem8 x (by rw [← mp]; exact hx)
     hroom := by

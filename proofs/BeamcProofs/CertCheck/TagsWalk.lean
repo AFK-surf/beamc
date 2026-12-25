@@ -184,7 +184,7 @@ theorem applyGc_facts (R : BeamcProofs.SsaSym.W.Reads) {ar arF : Arena} {st stF 
     {roots kept : Slice opt_verify.seg.Loc} {room : U32} {en : Bool}
     (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF)) :
     FactsKept st stF := by
-  obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, -, -, hst2, -, ch, -, -, -, -,
+  obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, hst2, -, ch, -, -, -, -,
     -, -, hG, -, hZ, -, -, hfin⟩ :=
     BeamcProofs.CertCheck.ApplyGcSpec.apply_gc_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h
   have eh1 : FactsEq st st1 := step_facts (a := (ar, st)) (b := (ar1, st1)) ch.1
@@ -270,7 +270,7 @@ theorem barrierGcStep_facts (R : BeamcProofs.SsaSym.W.Reads) {ar ar1 : Arena} {s
       obtain ⟨sv, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
       rcases BeamcProofs.CertCheck.ApplyGcSpec.gc_boundary_spec
           (lits := ⟨alloc.vec.Vec.new _⟩) R hbg with
-        ⟨-, -, rfl⟩ | ⟨cy, okb, arA, stA, -, v, T, G, Z, rfl, -, ch, -, -, -, -, -, -, hG, -, hZ, -⟩
+        ⟨-, -, rfl⟩ | ⟨cy, okb, arA, stA, -, v, T, G, Z, Mv, Pa, rfl, -, ch, -, -, -, -, -, -, hG, -, hZ, -⟩
       · exact .of_eq ⟨rfl, rfl⟩
       · have eh := step_facts (a := (ar, st)) (b := (arA, stA)) ch.1
         exact ⟨fun e he => by rw [← eh.1]; exact (hG e he).1, fun e he => by rw [← eh.2]; exact (hZ e he).1⟩
@@ -554,7 +554,7 @@ theorem tgt_event_facts (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
     peel_bind h as i
     peel_bind h as ss
     peel_bind h as nres
-    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vals⟩
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vmv, vps, vsd, vals⟩
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩ with hl
     change (Std.bind _ _) = _ at h

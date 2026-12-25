@@ -224,7 +224,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     fun v h => (gReg r hr).2 v (BeamcProofs.Sim.FullRepr.mono vw h)
   replace gSlot := fun ad w hm => And.intro (gSlot ad w hm).1
     fun v h => (gSlot ad w hm).2 v (BeamcProofs.Sim.FullRepr.mono vw h)
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, hl2, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ,
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, ⟨hl2, -⟩, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ,
     her, hep, -⟩ := out
   obtain ⟨wf2, fu2, no2, sm2, -⟩ := fa
   have pre : ar1.nodes.val <+: ar2.nodes.val := g12.1

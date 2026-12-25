@@ -157,7 +157,7 @@ theorem gcOut_sorted {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar2 arF : 
     {st st1 st2 stF : certcheck_mach.MState} {roots kept saved : Slice opt_verify.seg.Loc} {room : U32} {en : Bool}
     (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF) (h : Sorted st1.regs.val) :
     Sorted stF.regs.val := by
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, e2, -, -, -, -, -, -, hlen, hreg, -, -, -, -, -, fin⟩ := out
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, e2, -, -, -, -, -, -, hlen, hreg, -, -, -, -, -, fin⟩ := out
   have hv : Sorted v.val := by
     refine List.pairwise_iff_getElem.mpr fun i j hi hj hij => ?_
     rw [(hreg i (hlen ▸ hi) hi).1, (hreg j (hlen ▸ hj) hj).1]

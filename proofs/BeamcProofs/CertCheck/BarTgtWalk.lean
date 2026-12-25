@@ -95,7 +95,7 @@ theorem barrier_base {R : Reads} {lits : certcheck_word.Lits} {s : opt_verify.se
   obtain ⟨-, -, hst2, hvt, wi, ⟨v1, -, rfl⟩, -⟩ := run
   obtain ⟨ie, ve, -, -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
   obtain ⟨fg, est3, -⟩ := wi
-  obtain ⟨vv, T, G, Z, rfl, -, ch, -, -, -, g12, -, -, -, -, -, base⟩ := out
+  obtain ⟨vv, T, G, Z, Mv, Pa, rfl, -, ch, -, -, -, g12, -, -, -, -, -, base⟩ := out
   have hu := congrArg certcheck_mach.MState.unboxed est3
   have hm := congrArg certcheck_mach.MState.mem est3
   have ht := congrArg certcheck_mach.MState.terms est3
@@ -116,7 +116,7 @@ theorem bar_lits_kept {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : ce
   peel_bind h as i
   peel_bind h as ss
   peel_bind h as nres
-  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, v10a, vals⟩
+  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, v10a, vmv, vps, vsd, vals⟩
   change (Std.bind _ _) = _ at h
   peel_bind h as ⟨ar1, res⟩
   change (Std.bind _ _) = _ at h
@@ -156,7 +156,7 @@ theorem addrNoVal_barrier {R : Reads} {lits : certcheck_word.Lits} {ar arA arB :
     {c : alloc.vec.Vec (U32 × U8 × U32)} (out : BoundaryOut R lits ar st roots sv en c true arB stB arA stA)
     (homes : ∀ r a, (r, a) ∈ stB.csr_homes.val → SpTerm (wArena arB) a.val) :
     ∀ e ∈ c.val, ∀ y w, Reaches (wArena arB) e.1.val y → (wArena arB)[y]? = some w → isValueNode w = false := by
-  obtain ⟨v, T, G, Z, -, -, -, -, -, hcar, -⟩ := out
+  obtain ⟨v, T, G, Z, Mv, Pa, -, -, -, -, -, hcar, -⟩ := out
   intro e he
   rcases hcar rfl e he with ⟨⟨-, hsp⟩, -⟩ | ⟨-, -, r, hr, hne, -⟩
   · exact BeamcProofs.CertCheck.HomesSp.spTerm_noVal hsp

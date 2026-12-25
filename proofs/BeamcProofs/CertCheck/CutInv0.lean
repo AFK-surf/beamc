@@ -253,7 +253,8 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   have henvr := CutWalk.StartRun.env_eq hsr
   have hnone : ∀ i ∈ env.val, i = ssa_sym.sym.NONE := resize_none henvr
   refine .inl ⟨cutBlock X ci.val, 0, arS0,
-    { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room },
+    { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room,
+      moved := st3.moved, past := st3.past },
     BeamcProofs.CertCheck.PendFreeStart.retEnv (pw pi ar0 w0) (startP env rd lits bf br tr al') ar4 Es,
     ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_,
     BeamcProofs.CertCheck.PendFreeStart.retEnv_typed (pwT pi ar0 w0) htyped, hlit, hnames, ?_, ?_, ?_, hreach,
@@ -266,7 +267,8 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   · simp only
     rw [knp]
     rfl
-  · have e0 := henv { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room }
+  · have e0 := henv { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room,
+      moved := st3.moved, past := st3.past }
       (by simp only; exact kenv) (by simp only; exact krd)
     have hq : ∀ i ∈ ps.env.val, i = ssa_sym.sym.NONE := by
       rw [kenv]

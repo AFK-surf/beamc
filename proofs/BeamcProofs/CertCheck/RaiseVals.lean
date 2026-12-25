@@ -289,7 +289,7 @@ theorem raise_vals (R : Reads) (gcG : GcGrows) {e : opt_verify.seg.SegEnd} (hA :
   obtain ⟨c', r', ar2, s, s', w, w', e1, himm, -, -, hwe⟩ := raise_ok_run hra
   cases e1
   obtain ⟨c'', r'', -, e2, -, rep⟩ := raise_ok_sound BeamcProofs.RouteB.Cut.Wexpand.wexpandSoundThm hra fF.1.2.2.1 bdF
-    ev.pv ev.hep ev.vsem ev.lt ev.vle ev.asound ev.ws
+    ev.pv ev.hep ev.vsem ev.lt ev.vle ev.asound ev.moved ev.ws
   cases e2
   have g2 : Fr ar2 arF := PathGrows.gt_words_equal _ hwe
   have o2 : ar2.overflow = false := by

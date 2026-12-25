@@ -72,6 +72,8 @@ def st (room : I64) (x : U32) : certcheck_mach.MState where
   room := room
   csr_homes := vec []
   mem_facts := 0#usize
+  moved := vec []
+  past := vec []
 
 /-- The step's write: `r13 := r13 + 16`. -/
 def ws : Slice SegWrite := Slice.from [⟨.Reg 13#u32, 4#u32⟩] (by scalar_tac)

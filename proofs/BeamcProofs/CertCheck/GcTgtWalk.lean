@@ -143,7 +143,7 @@ theorem termLane_of_out {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar2 arF
     (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF) (no2 : ar2.overflow = false)
     (term : ∀ x, TermVal ar2 st1.terms.val x → ∀ t v, vn x.val = some (t, v) → t = .Term) :
     TermLane ar2 roots st2.regs.val st2.mem.val vn := by
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, -, -, -, -, hcar, g12, hlen, hreg, -⟩ := out
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, -, -, -, hcar, g12, hlen, hreg, -⟩ := out
   have no1 := BeamcProofs.CertCheck.WalkGcStep.no_back g12.2.1 no2
   -- a node that is no value node
   have nov : ∀ {i : Nat} {w : WNode} {G : Prop}, (wArena ar2)[i]? = some w → isValueNode w = false →
@@ -170,7 +170,7 @@ theorem gcOut_mid {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar2 arF : Are
     (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF) :
     ar.nodes.val <+: ar1.nodes.val ∧ ar1.nodes.val <+: ar2.nodes.val ∧ ar2.nodes.val <+: arF.nodes.val ∧
       (ar2.overflow = true → arF.overflow = true) ∧ st1.terms = st.terms ∧ st1.unboxed = st.unboxed := by
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, -, -, ch, -, hub, -, g12, -, -, -, -, -, -, -, fin⟩ := out
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, -, -, ch, -, hub, -, g12, -, -, -, -, -, -, -, fin⟩ := out
   refine ⟨ch.1.1.1, g12.1, ?_, ?_, ch.1.2.2.2.2.2.2.2.1, hub⟩
   · rcases fin with ⟨e, -⟩ | ⟨-, -, i6, st4, hg, -, -⟩
     · rw [e]

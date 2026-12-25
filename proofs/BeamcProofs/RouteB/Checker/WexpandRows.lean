@@ -20,20 +20,59 @@ open BeamcProofs.SsaSym.W BeamcProofs.Sim BeamcProofs.Spec
 open BeamcProofs.RouteB.Checker.MachInv (wArena ofExtractedLeaf decodeLeaf PathVal)
 open BeamcProofs.Ssa (bind_eq_ok)
 
+/-- **`alive_leaf` returns a leaf only if it is alive.** -/
+theorem alive_leaf_mem {alive : Slice U32} {n r : U32}
+    (h : certcheck_word.alive_leaf alive n = ok r) (hr : r ≠ ssa_sym.sym.NONE) : n ∈ alive.val := by
+  unfold certcheck_word.alive_leaf at h
+  obtain ⟨found, hf, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  case isFalse => ok_inj h; exact absurd h.symm hr
+  rename_i ft
+  unfold certcheck_word.alive_leaf_loop at hf
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : Bool × Usize) => st.1 = true → n ∈ alive.val) (fun (r : Bool) => r = true → n ∈ alive.val)
+    ?_ ?_ _ _ (by intro e; cases e) hf ft
+  · rintro ⟨found, i⟩ ⟨found', i'⟩ inv hb
+    unfold certcheck_word.alive_leaf_loop.body at hb
+    dsimp only at hb inv ⊢
+    split at hb
+    · split at hb
+      · ok_inj hb
+      · obtain ⟨y, hy, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hy
+        obtain ⟨i3, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        ok_inj hb
+        obtain ⟨rfl, rfl⟩ := hb
+        intro ht
+        have he := of_decide_eq_true ht
+        rw [← he]; exact List.getElem_mem hlt
+    · ok_inj hb
+  · rintro ⟨found, i⟩ r inv hb
+    unfold certcheck_word.alive_leaf_loop.body at hb
+    dsimp only at hb inv ⊢
+    split at hb
+    · split at hb
+      · ok_inj hb; subst hb; exact inv
+      · obtain ⟨y, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨i3, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        ok_inj hb
+    · ok_inj hb; subst hb; exact inv
+
 section Rows
 
-variable (T : Arena) (E : WEnv) (V : BeamcProofs.SsaSym.Env) (ρ : Nat → BitVec 64)
+variable (T : Arena) (E : WEnv) (V : BeamcProofs.SsaSym.Env) (ρ : Nat → BitVec 64) (L : Nat → Prop)
 
 /-- The per-entry invariant of the walk: the result's word represents the expanded node's value
-(once the arena has grown into `T`). -/
+(once the arena has grown into `T`), if the node's `Val` leaves satisfy `L`: `E.live` for `wexpand`'s own
+soundness; nothing at all for a walk whose memo starts at a seed, whose nodes' leaves nobody read. -/
 def Good (ar : Arena) (x r : U32) : Prop :=
-  Grows ar T → BeamcProofs.RouteB.Cut.Word.LiveVals E T x → ∀ v, BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena T) V x.val = some v →
+  Grows ar T → BeamcProofs.RouteB.Cut.Word.LiveBy L T x → ∀ v, BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena T) V x.val = some v →
     LaneRepr E.view (BeamcProofs.SsaSym.valLane v) (ρ r.val) v
 
-variable {T E V ρ}
+variable {T E V ρ L}
 
-theorem good_mono {ar ar' : Arena} {x r : U32} (h : Grows ar ar') (g : Good T E V ρ ar x r) :
-    Good T E V ρ ar' x r :=
+theorem good_mono {ar ar' : Arena} {x r : U32} (h : Grows ar ar') (g : Good T E V ρ L ar x r) :
+    Good T E V ρ L ar' x r :=
   fun h' => g (h.trans h')
 
 theorem prefix_get {α} {l l' : List α} (p : l <+: l') {i : Nat} {x : α} (h : l[i]? = some x) :
@@ -52,12 +91,13 @@ theorem ofExtractedLeaf_val (k : U32) : ofExtractedLeaf (.Val k) = .Val k := rfl
 give the representation. -/
 theorem row_val {f : BeamcCore.Opt.ssa.SsaFunction} (hp : PathVal (wArena T) E ρ)
     (vs : BeamcProofs.RouteB.Cut.Word.ValSem f V T E)
-    {ar : Arena} {top : U32} {k : U32} (hn : ar.nodes.val[top.val]? = some (.Val k)) :
-    Good T E V ρ ar top top := by
+    {ar : Arena} {top : U32} {k : U32} (hn : ar.nodes.val[top.val]? = some (.Val k))
+    (vl : T.nodes.val[top.val]? = some (.Val k) → L top.val → E.live top.val) :
+    Good T E V ρ L ar top top := by
   intro hg hl v hv
   have hT : T.nodes.val[top.val]? = some (.Val k) := prefix_get hg.1 hn
   have hw : (wArena T)[top.val]? = some (.Val k) := by rw [wArena_get, hT]; rfl
-  obtain ⟨t, v', hvn, hr⟩ := hp.value top.val (hl _ .refl k hT) (by rw [hw]; rfl)
+  obtain ⟨t, v', hvn, hr⟩ := hp.value top.val (vl hT (hl _ .refl k hT)) (by rw [hw]; rfl)
   obtain ⟨ht, -, hden⟩ := vs.sem _ _ _ hvn
   have hden := hden (by rintro ⟨o, a, b, e⟩; rw [hT] at e; cases e)
   rw [hv] at hden
@@ -153,14 +193,14 @@ theorem row_i64arith (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length 
     (hn : ar.nodes.val[top.val]? = some (.Op o a0 b0))
     (ho : (o.val = 3 ∧ neg = false) ∨ (o.val = 19 ∧ neg = false) ∨ (o.val = 4 ∧ neg = true) ∨
       (o.val = 20 ∧ neg = true))
-    (ga : Good T E V ρ ar a0 a) (gb : Good T E V ρ ar b0 b)
+    (ga : Good T E V ρ L ar a0 a) (gb : Good T E V ρ L ar b0 b)
     (h : ssa_sym.sym.Arena.add ar a b neg = ok (r, ar')) :
-    Good T E V ρ ar' top r := by
+    Good T E V ρ L ar' top r := by
   obtain ⟨pre, ovs, sound⟩ := BeamcProofs.CertCheck.AddSound.add_sound (ρ := ρ) h
   intro hg hl v hv
   have g0 : Grows ar T := Grows.trans ⟨pre, ovs⟩ hg
   have hT := node_in_T hn g0
-  have lab := BeamcProofs.RouteB.Cut.Word.LiveVals.op2 hl hT
+  have lab := BeamcProofs.RouteB.Cut.Word.LiveBy.op2 hl hT
   have h14 : o.val ≠ 14 := by omega
   obtain ⟨va, hva, hcase⟩ := BeamcProofs.RouteB.Cut.Word.denote_op_some (absArena_op' hT h14) hv
   rcases hcase with ⟨-, he⟩ | ⟨-, vb, hvb, he⟩
@@ -198,9 +238,9 @@ theorem row_i64cmp (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
     {ar ar' : Arena} {top a0 b0 a b r : U32} {o : U16} {i : U8} {c : beamc_core.mach.Cond}
     (hn : ar.nodes.val[top.val]? = some (.Op o a0 b0))
     (hoc : (o.val = 5 ∧ c = .Eq ∧ i.val = 0) ∨ (o.val = 6 ∧ c = .Lt ∧ i.val = 2))
-    (ga : Good T E V ρ ar a0 a) (gb : Good T E V ρ ar b0 b)
+    (ga : Good T E V ρ L ar a0 a) (gb : Good T E V ρ L ar b0 b)
     (h : ssa_sym.sym.Arena.intern ar (.SetCC i a b) = ok (r, ar')) :
-    Good T E V ρ ar' top r := by
+    Good T E V ρ L ar' top r := by
   obtain ⟨pre, gr, ovs⟩ := BeamcProofs.CertCheck.ArenaOk.intern_ok h
   intro hg hl v hv
   have g0 : Grows ar T := Grows.trans ⟨pre, ovs⟩ hg
@@ -226,7 +266,7 @@ theorem row_i64cmp (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
       · exact BeamcProofs.RouteB.Cut.Word.evalOp_eqI64 V.names va vb v he
       · exact BeamcProofs.RouteB.Cut.Word.evalOp_ltI64 V.names va vb v he
     obtain ⟨x, y, rfl, rfl, hs⟩ := hsem
-    obtain ⟨la, lb⟩ := BeamcProofs.RouteB.Cut.Word.LiveVals.op2 hl hT
+    obtain ⟨la, lb⟩ := BeamcProofs.RouteB.Cut.Word.LiveBy.op2 hl hT
     have ra := ga g0 la _ hva
     have rb := gb g0 lb _ hvb
     simp only [BeamcProofs.SsaSym.valLane, LaneRepr, FullVal.i64.injEq] at ra rb
@@ -248,7 +288,7 @@ theorem row_imm (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
     (hval : Grows ar T → ∀ v, BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena T) V top.val = some v →
       LaneRepr E.view (BeamcProofs.SsaSym.valLane v) (BitVec.ofNat 64 k.val) v)
     (h : ssa_sym.sym.Arena.imm ar k = ok (r, ar')) :
-    Grows ar ar' ∧ Good T E V ρ ar' top r := by
+    Grows ar ar' ∧ Good T E V ρ L ar' top r := by
   unfold ssa_sym.sym.Arena.imm at h
   obtain ⟨pre, gr, ovs⟩ := BeamcProofs.CertCheck.ArenaOk.intern_ok h
   refine ⟨⟨pre, ovs⟩, fun hg _ v hv => ?_⟩
@@ -893,16 +933,16 @@ theorem ev18_some {names : List String} {va vb v : FullVal}
 theorem row_unbox (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
     {ar ar1 ar' : Arena} {lits : certcheck_word.Lits} {top a0 b0 a r : U32} {o : U16}
     (hn : ar.nodes.val[top.val]? = some (.Op o a0 b0)) (ho : o.val = 18)
-    (ga : Good T E V ρ ar a0 a)
+    (ga : Good T E V ρ L ar a0 a)
     (hs : certcheck_word.is_small ar lits a = ok (true, ar1))
     (hsh : ssa_sym.sym.Arena.shift ar1 .Sar a 4#u8 = ok (r, ar')) :
-    Grows ar ar' ∧ Good T E V ρ ar' top r := by
+    Grows ar ar' ∧ Good T E V ρ L ar' top r := by
   obtain ⟨g1, -⟩ := is_small_sound hp hovT hs
   obtain ⟨g2, hsh'⟩ := shift4_sound hp hovT (.inl rfl) hsh
   refine ⟨g1.trans g2, fun hg hl v hv => ?_⟩
   have g0 : Grows ar T := (g1.trans g2).trans hg
   have hT := node_in_T hn g0
-  have hla := (BeamcProofs.RouteB.Cut.Word.LiveVals.op2 hl hT).1
+  have hla := (BeamcProofs.RouteB.Cut.Word.LiveBy.op2 hl hT).1
   obtain ⟨va, hva, hcase⟩ :=
     BeamcProofs.RouteB.Cut.Word.denote_op_some (absArena_op' hT (by omega)) hv
   rcases hcase with ⟨-, he⟩ | ⟨-, vb, -, he⟩
@@ -1069,9 +1109,9 @@ theorem ev17_some {names : List String} {va vb v : FullVal}
 keeps `a`'s word, the result represents the boxed integer. -/
 theorem box_good {ar ar' : Arena} {top a0 b0 a r : U32} {o : U16}
     (hn : ar.nodes.val[top.val]? = some (.Op o a0 b0)) (ho : o.val = 17)
-    (ga : Good T E V ρ ar a0 a) (gr : Grows ar ar')
+    (ga : Good T E V ρ L ar a0 a) (gr : Grows ar ar')
     (hw : Grows ar' T → ρ r.val = (ρ a.val <<< 4 ||| 15#64) ∧ (ρ a.val <<< 4).sshiftRight 4 = ρ a.val) :
-    Good T E V ρ ar' top r := by
+    Good T E V ρ L ar' top r := by
   intro hg hl v hv
   have g0 : Grows ar T := gr.trans hg
   have hT := node_in_T hn g0
@@ -1080,7 +1120,7 @@ theorem box_good {ar ar' : Arena} {top a0 b0 a r : U32} {o : U16}
   rcases hcase with ⟨-, he⟩ | ⟨-, vb, -, he⟩
   · rw [ho] at he
     obtain ⟨x, rfl, rfl⟩ := ev17 he
-    have ra := ga g0 (BeamcProofs.RouteB.Cut.Word.LiveVals.op2 hl hT).1 _ hva
+    have ra := ga g0 (BeamcProofs.RouteB.Cut.Word.LiveBy.op2 hl hT).1 _ hva
     simp only [BeamcProofs.SsaSym.valLane, LaneRepr, FullVal.i64.injEq] at ra
     obtain ⟨hr, keep⟩ := hw hg
     obtain ⟨fx, hsw⟩ := BeamcProofs.Sim.ReprRules.rule_box_small keep
@@ -1108,7 +1148,7 @@ theorem keep_of_range {x : BitVec 64} (lo : -(2 ^ 59) ≤ x.toInt) (hi : x.toInt
 
 /-- `NONE` names no node of a small arena, so it has no value: anything is `Good` for it. -/
 theorem good_none (small : T.nodes.val.length ≤ 4294967295) {ar : Arena} {x : U32} :
-    Good T E V ρ ar ssa_sym.sym.NONE x := by
+    Good T E V ρ L ar ssa_sym.sym.NONE x := by
   intro _ _ v hv
   rw [BeamcProofs.SsaSym.denote.eq_def] at hv
   have : (BeamcProofs.SsaSym.Ext.absArena T)[(ssa_sym.sym.NONE : U32).val]? = none := by
@@ -1121,11 +1161,11 @@ theorem good_none (small : T.nodes.val.length ≤ 4294967295) {ar : Arena} {x : 
 child is memoized), and it is not `NONE` when its node is not. -/
 theorem operand_good (small : T.nodes.val.length ≤ 4294967295) {ar : Arena}
     {memo : Slice (U32 × U32)} {top a0 a : U32} {kids : Array U32 2#usize} {k : Nat}
-    (hmemo : ∀ p ∈ memo.val, Good T E V ρ ar p.1 p.2) (hkd : KidsDone ar memo top)
+    (hmemo : ∀ p ∈ memo.val, Good T E V ρ L ar p.1 p.2) (hkd : KidsDone ar memo top)
     (hkids : certcheck_word.kids ar top = ok kids) (hk : k < kids.val.length)
     (hka : kids.val[k] = a0)
     (ha : (if a0 = ssa_sym.sym.NONE then ok ssa_sym.sym.NONE else certcheck_word.memo_get memo a0 : Result U32) = ok a) :
-    Good T E V ρ ar a0 a ∧ (a0 ≠ ssa_sym.sym.NONE → a ≠ ssa_sym.sym.NONE) := by
+    Good T E V ρ L ar a0 a ∧ (a0 ≠ ssa_sym.sym.NONE → a ≠ ssa_sym.sym.NONE) := by
   by_cases h0 : a0 = ssa_sym.sym.NONE
   · subst h0; exact ⟨good_none small, fun h => absurd rfl h⟩
   · rw [if_neg h0] at ha
@@ -1177,13 +1217,13 @@ theorem row_box_of (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length �
     (hovT : T.overflow = false)
     {ar ar1 ar3 ar4 ar' : Arena} {top a0 b0 a shl f r : U32} {o : U16}
     (hn : ar.nodes.val[top.val]? = some (.Op o a0 b0)) (ho : o.val = 17)
-    (ga : Good T E V ρ ar a0 a)
+    (ga : Good T E V ρ L ar a0 a)
     (h1 : ssa_sym.sym.Arena.shift ar .Shl a 4#u8 = ok (shl, ar1))
     (g13 : Grows ar1 ar3)
     (hf : ssa_sym.sym.Arena.imm ar3 15#u64 = ok (f, ar4))
     (hal : ssa_sym.sym.Arena.alu ar4 .Or shl f = ok (r, ar'))
     (hkeep : Grows ar' T → (ρ a.val <<< 4).sshiftRight 4 = ρ a.val) :
-    Grows ar ar' ∧ Good T E V ρ ar' top r := by
+    Grows ar ar' ∧ Good T E V ρ L ar' top r := by
   obtain ⟨g01, hs⟩ := shift4_sound hp hovT (.inr rfl) h1
   obtain ⟨g34, hf15⟩ := imm_val hp hovT hf
   obtain ⟨g4', hal'⟩ := BeamcProofs.CertCheck.AddSound.alu_sound (ρ := ρ) hal
@@ -1288,7 +1328,7 @@ theorem row_term (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 
     {ar ar1 ar2 ar3 ar4 ar5 ar' : Arena} {top a0 b0 a b f b15 r : U32} {o : U16} {neg : Bool}
     (hn : ar.nodes.val[top.val]? = some (.Op o a0 b0))
     (ho : (o.val = 1 ∧ neg = false) ∨ (o.val = 2 ∧ neg = true))
-    (ga : Good T E V ρ ar a0 a) (gb : Good T E V ρ ar b0 b)
+    (ga : Good T E V ρ L ar a0 a) (gb : Good T E V ρ L ar b0 b)
     (na : a0 ≠ ssa_sym.sym.NONE → a ≠ ssa_sym.sym.NONE)
     (nb : b0 ≠ ssa_sym.sym.NONE → b ≠ ssa_sym.sym.NONE)
     (hf : ssa_sym.sym.Arena.imm ar 15#u64 = ok (f, ar1))
@@ -1299,7 +1339,7 @@ theorem row_term (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 
     (hov : Grows ar5 T → (if neg then (ρ a.val).ssubOverflow (ρ b15.val)
       else (ρ a.val).saddOverflow (ρ b15.val)) = false)
     (hadd : ssa_sym.sym.Arena.add ar5 a b15 neg = ok (r, ar')) :
-    Grows ar ar' ∧ Good T E V ρ ar' top r := by
+    Grows ar ar' ∧ Good T E V ρ L ar' top r := by
   obtain ⟨g01, hf15⟩ := imm_val hp hovT hf
   obtain ⟨p12, o12, s15⟩ := BeamcProofs.CertCheck.AddSound.add_sound (ρ := ρ) h15
   obtain ⟨g23, sa⟩ := is_small_sound hp hovT hsa
@@ -1312,7 +1352,7 @@ theorem row_term (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 
   refine ⟨g, fun hg hl v hv => ?_⟩
   have g0 : Grows ar T := g.trans hg
   have hT := node_in_T hn g0
-  have l12 := BeamcProofs.RouteB.Cut.Word.LiveVals.op2 hl hT
+  have l12 := BeamcProofs.RouteB.Cut.Word.LiveBy.op2 hl hT
   have sv := BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal hp small
   have hTa := absArena_op' hT (by omega)
   obtain ⟨va, hva, hcase⟩ := BeamcProofs.RouteB.Cut.Word.denote_op_some hTa hv
@@ -1501,19 +1541,19 @@ theorem kids_of_op {ar : Arena} {top a0 b0 : U32} {o : U16}
 
 theorem opnd_a (small : T.nodes.val.length ≤ 4294967295) {ar : Arena}
     {memo : Slice (U32 × U32)} {top a0 b0 a : U32} {o : U16}
-    (hmemo : ∀ p ∈ memo.val, Good T E V ρ ar p.1 p.2) (hkd : KidsDone ar memo top)
+    (hmemo : ∀ p ∈ memo.val, Good T E V ρ L ar p.1 p.2) (hkd : KidsDone ar memo top)
     (hn1 : ssa_sym.sym.Arena.get ar top = ok (.Op o a0 b0))
     (ha : (if a0 = ssa_sym.sym.NONE then ok ssa_sym.sym.NONE else certcheck_word.memo_get memo a0 : Result U32) = ok a) :
-    Good T E V ρ ar a0 a ∧ (a0 ≠ ssa_sym.sym.NONE → a ≠ ssa_sym.sym.NONE) :=
+    Good T E V ρ L ar a0 a ∧ (a0 ≠ ssa_sym.sym.NONE → a ≠ ssa_sym.sym.NONE) :=
   operand_good small hmemo hkd (kids_of_op hn1) (k := 0) (by show 0 < 2; decide) rfl ha
 
 theorem opnd_b (small : T.nodes.val.length ≤ 4294967295) {ar : Arena}
     {memo : Slice (U32 × U32)} {top a0 b0 b : U32} {o : U16}
-    (hmemo : ∀ p ∈ memo.val, Good T E V ρ ar p.1 p.2) (hkd : KidsDone ar memo top)
+    (hmemo : ∀ p ∈ memo.val, Good T E V ρ L ar p.1 p.2) (hkd : KidsDone ar memo top)
     (hn1 : ssa_sym.sym.Arena.get ar top = ok (.Op o a0 b0)) (hnt : ¬ o = ssa_sym.ssa.OP_TUPLE_GET)
     (hb : (if b0 = ssa_sym.sym.NONE then ok ssa_sym.sym.NONE else
       if o = ssa_sym.ssa.OP_TUPLE_GET then ok ssa_sym.sym.NONE else certcheck_word.memo_get memo b0 : Result U32) = ok b) :
-    Good T E V ρ ar b0 b ∧ (b0 ≠ ssa_sym.sym.NONE → b ≠ ssa_sym.sym.NONE) := by
+    Good T E V ρ L ar b0 b ∧ (b0 ≠ ssa_sym.sym.NONE → b ≠ ssa_sym.sym.NONE) := by
   have hk := kids_of_op hn1
   rw [if_neg hnt] at hk
   refine operand_good small hmemo hkd hk (k := 1) (by show 1 < 2; decide) rfl ?_
@@ -1531,7 +1571,7 @@ def RowSem (lits : certcheck_word.Lits) (alive : Slice U32) (epoch : U32)
     (P : BeamcCore.Opt.ssa_sym.sym.Node → Prop) : Prop :=
   ∀ ar (memo : Slice (U32 × U32)) top r ar' n, ar.nodes.val[top.val]? = some n → P n →
     certcheck_word.row ar lits alive memo top epoch = ok (r, ar') → r ≠ ssa_sym.sym.NONE →
-    (∀ p ∈ memo.val, Good T E V ρ ar p.1 p.2) → KidsDone ar memo top → Good T E V ρ ar' top r
+    (∀ p ∈ memo.val, Good T E V ρ L ar p.1 p.2) → KidsDone ar memo top → Good T E V ρ L ar' top r
 
 /-- The flag literal `no_ovf` reads: the word add / sub of the operands does not overflow. -/
 def NoOvfSem (lits : certcheck_word.Lits) : Prop :=
@@ -1560,10 +1600,10 @@ theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
     (vs : BeamcProofs.RouteB.Cut.Word.ValSem f' V T E)
     {lits : certcheck_word.Lits} {alive : Slice U32} {epoch : U32}
     (hlits : BeamcProofs.RouteB.Cut.Word.LitsTrue ρ lits)
-    (litc : @RowSem T E V ρ lits alive epoch IsLitC) (fresh : @RowSem T E V ρ lits alive epoch IsFresh)
-    (load : @RowSem T E V ρ lits alive epoch IsLoadOp) (novf : @NoOvfSem T E ρ lits)
-    :
-    RowSound lits alive epoch (Good T E V ρ) := by
+    (litc : @RowSem T E V ρ L lits alive epoch IsLitC) (fresh : @RowSem T E V ρ L lits alive epoch IsFresh)
+    (load : @RowSem T E V ρ L lits alive epoch IsLoadOp) (novf : @NoOvfSem T E ρ lits)
+    (vl : ∀ (y k : U32), T.nodes.val[y.val]? = some (.Val k) → L y.val → y ∈ alive.val → E.live y.val) :
+    RowSound lits alive epoch (Good T E V ρ L) := by
   intro ar memo top r ar' h
   have hrow := h
   unfold certcheck_word.row at h
@@ -1576,8 +1616,9 @@ theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
     obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
     ok_inj h; obtain ⟨rfl, rfl⟩ := h
     refine ⟨Grows.refl _, fun hr _ _ => ?_⟩
+    have al := alive_leaf_mem hi hr
     rcases alive_leaf_cases hi with rfl | rfl
-    · exact row_val hp vs hn
+    · exact row_val hp vs hn fun hT l => vl _ _ hT l al
     · exact absurd rfl hr
   case Fresh k =>
     dsimp only at h
@@ -1642,8 +1683,8 @@ theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
     have arith : ∀ (neg : Bool) (k : Nat), ((k = 3 ∧ neg = false) ∨ (k = 19 ∧ neg = false) ∨
         (k = 4 ∧ neg = true) ∨ (k = 20 ∧ neg = true)) → o.val = k →
         ssa_sym.sym.Arena.add ar a b neg = ok (r, ar') →
-        Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ ar p.1 p.2) →
-          KidsDone ar memo top → Good T E V ρ ar' top r) := by
+        Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ L ar p.1 p.2) →
+          KidsDone ar memo top → Good T E V ρ L ar' top r) := by
       intro neg k hk ok h
       have hnt : ¬ o = ssa_sym.ssa.OP_TUPLE_GET := fun e => by
         rw [(op_iff c7).1 e] at ok
@@ -1681,8 +1722,8 @@ theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
                 else ok (ssa_sym.sym.NONE, ar5)
             else ok (ssa_sym.sym.NONE, ar4)
           else ok (ssa_sym.sym.NONE, ar3) : Result (U32 × Arena)) = ok (r, ar') →
-        Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ ar p.1 p.2) →
-          KidsDone ar memo top → Good T E V ρ ar' top r) := by
+        Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ L ar p.1 p.2) →
+          KidsDone ar memo top → Good T E V ρ L ar' top r) := by
       intro neg ho h
       have hnt : ¬ o = ssa_sym.ssa.OP_TUPLE_GET := fun e => by
         rw [(op_iff c7).1 e] at ho
@@ -1751,8 +1792,8 @@ theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           let i ← ssa_sym.sym.cond_code c
           ssa_sym.sym.Arena.intern ar (BeamcCore.Opt.ssa_sym.sym.Node.SetCC i a b)
           : Result (U32 × Arena)) = ok (r, ar') →
-        Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ ar p.1 p.2) →
-          KidsDone ar memo top → Good T E V ρ ar' top r) := by
+        Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ L ar p.1 p.2) →
+          KidsDone ar memo top → Good T E V ρ L ar' top r) := by
       intro c k i0 hk ok h
       have hnt : ¬ o = ssa_sym.ssa.OP_TUPLE_GET := fun e => by
         rw [(op_iff c7).1 e] at ok
@@ -1778,8 +1819,8 @@ theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
     rw [if_neg (fun e => t6 ((op_iff c6).1 e))] at h
     -- loads
     have loadG : ∀ k, (k = 7 ∨ k = 8 ∨ k = 9) → o.val = k → Grows ar ar' →
-        Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ ar p.1 p.2) →
-          KidsDone ar memo top → Good T E V ρ ar' top r) :=
+        Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ L ar p.1 p.2) →
+          KidsDone ar memo top → Good T E V ρ L ar' top r) :=
       fun k hk ok g => ⟨g, fun hr hm hkd => load _ _ _ _ _ _ hn (by show o.val = 7 ∨ o.val = 8 ∨ o.val = 9; omega) hrow hr hm hkd⟩
     by_cases t7 : o.val = 7
     · rw [if_pos ((op_iff c7).2 t7)] at h
@@ -1807,8 +1848,8 @@ theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           let (addr, ar2) ← ssa_sym.sym.Arena.add ar1 a dd false
           ssa_sym.sym.Arena.intern ar2 (BeamcCore.Opt.ssa_sym.sym.Node.Load addr epoch)
           : Result (U32 × Arena)) = ok (r, ar') →
-        Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ ar p.1 p.2) →
-          KidsDone ar memo top → Good T E V ρ ar' top r) := by
+        Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ L ar p.1 p.2) →
+          KidsDone ar memo top → Good T E V ρ L ar' top r) := by
       intro k dd hk ok h
       refine loadG k (by omega) ok ?_
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1854,8 +1895,8 @@ theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           ssa_sym.sym.Arena.imm ar3 15#u64 = ok (f, ar4) →
           ssa_sym.sym.Arena.alu ar4 .Or shl f = ok (r, ar') →
           (Grows ar' T → (ρ a.val <<< 4).sshiftRight 4 = ρ a.val) →
-          Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ ar p.1 p.2) →
-            KidsDone ar memo top → Good T E V ρ ar' top r) := by
+          Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ L ar p.1 p.2) →
+            KidsDone ar memo top → Good T E V ρ L ar' top r) := by
         intro ar3 ar4 f g23 hf hal hk
         have hal' := (BeamcProofs.CertCheck.AddSound.alu_sound (ρ := ρ) hal).1
         have g4 : Grows ar4 ar' := hal'
@@ -1914,15 +1955,39 @@ theorem wexpand_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length
     (vs : BeamcProofs.RouteB.Cut.Word.ValSem f' V T E)
     {lits : certcheck_word.Lits} {alive : Slice U32} {ep : U32}
     (hlits : BeamcProofs.RouteB.Cut.Word.LitsTrue ρ lits)
-    (litc : @RowSem T E V ρ lits alive ep IsLitC) (fresh : @RowSem T E V ρ lits alive ep IsFresh)
-    (load : @RowSem T E V ρ lits alive ep IsLoadOp) (novf : @NoOvfSem T E ρ lits)
+    (litc : @RowSem T E V ρ E.live lits alive ep IsLitC) (fresh : @RowSem T E V ρ E.live lits alive ep IsFresh)
+    (load : @RowSem T E V ρ E.live lits alive ep IsLoadOp) (novf : @NoOvfSem T E ρ lits)
     :
     BeamcProofs.RouteB.Cut.Word.WexpandSound V E ρ T lits alive ep := by
   intro ar0 n work wn ar1 work1 h hwn pre ov1 hl v hv
-  have hs := (wexpand_sound_of (lits := lits) (alive := alive) (epoch := ep) (Good := Good T E V ρ)
+  have hs := (wexpand_sound_of (lits := lits) (alive := alive) (epoch := ep) (Good := Good T E V ρ E.live)
     (fun _ _ _ _ g x => good_mono g x)
-    (row_sound hp small hovT vs hlits litc fresh load novf) h).2 hwn
+    (row_sound hp small hovT vs hlits litc fresh load novf fun _ _ _ l _ => l) h).2 hwn
   exact hs ⟨pre, fun e => by rw [ov1] at e; cases e⟩ hl v hv
+
+/-- **A walk whose memo starts at a seed** (`wexpand_from`): if every seeded name's word represents its node's value
+(`hseed`) and the alive nodes are live, an accepted expansion's word represents the node's value. It asks nothing of the
+node's leaves: those below a seeded node were not read. -/
+theorem wexpand_from_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 4294967295)
+    (hovT : T.overflow = false) {f' : BeamcCore.Opt.ssa.SsaFunction}
+    (vs : BeamcProofs.RouteB.Cut.Word.ValSem f' V T E)
+    {lits : certcheck_word.Lits} {alive : Slice U32} {ep : U32} {seed : Slice (U32 × U32)}
+    (hlits : BeamcProofs.RouteB.Cut.Word.LitsTrue ρ lits)
+    (litc : @RowSem T E V ρ (fun _ => True) lits alive ep IsLitC)
+    (fresh : @RowSem T E V ρ (fun _ => True) lits alive ep IsFresh)
+    (load : @RowSem T E V ρ (fun _ => True) lits alive ep IsLoadOp) (novf : @NoOvfSem T E ρ lits)
+    (hseed : ∀ p ∈ seed.val, ∀ v, BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena T) V p.1.val = some v →
+      LaneRepr E.view (BeamcProofs.SsaSym.valLane v) (ρ p.2.val) v)
+    (al : ∀ y ∈ alive.val, ∀ k, T.nodes.val[y.val]? = some (.Val k) → E.live y.val)
+    {ar0 ar1 : Arena} {n wn : U32} {work work1 : U64}
+    (h : certcheck_word.wexpand_from ar0 lits alive seed n ep work = ok (wn, ar1, work1))
+    (hwn : wn ≠ ssa_sym.sym.NONE) (g : Grows ar1 T) {v : FullVal}
+    (hv : BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena T) V n.val = some v) :
+    LaneRepr E.view (BeamcProofs.SsaSym.valLane v) (ρ wn.val) v :=
+  (wexpand_from_of (lits := lits) (alive := alive) (epoch := ep) (Good := Good T E V ρ fun _ => True)
+    (fun _ _ _ _ g x => good_mono g x)
+    (row_sound hp small hovT vs hlits litc fresh load novf fun y k hT _ ha => al y ha k hT)
+    (fun p hp _ _ v hv => hseed p hp v hv) h).2 hwn g (fun _ _ _ _ => trivial) v hv
 
 end Rows
 
@@ -2205,6 +2270,13 @@ theorem row_grows {ar ar' : Arena} {lits : certcheck_word.Lits} {alive : Slice U
     rw [if_neg e13] at h
     exact none_grows (Grows.refl _) h
 
+/-- `wexpand_from` only appends to the arena and keeps `overflow` set. -/
+theorem wexpand_from_grows {ar0 ar1 : Arena} {lits : certcheck_word.Lits} {alive : Slice U32}
+    {seed : Slice (U32 × U32)} {n ep wn : U32} {work work1 : U64}
+    (h : certcheck_word.wexpand_from ar0 lits alive seed n ep work = ok (wn, ar1, work1)) : Grows ar0 ar1 :=
+  (wexpand_from_of (lits := lits) (alive := alive) (epoch := ep) (Good := fun _ _ _ => True)
+    (fun _ _ _ _ _ _ => trivial) (fun _ _ _ _ _ h => ⟨row_grows h, fun _ _ _ => trivial⟩) (fun _ _ => trivial) h).1
+
 /-- **`WexpandFrameThm`**: `wexpand` only appends to the arena and keeps `overflow` set. -/
 theorem wexpandFrameThm : BeamcProofs.RouteB.Cut.Word.WexpandFrameThm := by
   intro ar0 lits alive n ep work wn ar1 work1 h
@@ -2238,8 +2310,8 @@ node (P1 12-15 04:27), which a rule obtains from its literals' `LiveSub` and `va
 (V1b) through `vlkLive`. -/
 def WexpandSideAt (_f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env) (E : WEnv)
     (ρ : Nat → BitVec 64) (T : Arena) (lits : certcheck_word.Lits) (alive : Slice U32) (ep : U32) : Prop :=
-  @RowSem T E V ρ lits alive ep IsLitC ∧ @RowSem T E V ρ lits alive ep IsFresh ∧
-    @RowSem T E V ρ lits alive ep IsLoadOp ∧ @NoOvfSem T E ρ lits
+  @RowSem T E V ρ E.live lits alive ep IsLitC ∧ @RowSem T E V ρ E.live lits alive ep IsFresh ∧
+    @RowSem T E V ρ E.live lits alive ep IsLoadOp ∧ @NoOvfSem T E ρ lits
 
 /-- **`wexpand` is sound for every run, under that run's side facts and `ArenaWF`** (no liveness
 premise: `LiveVals` is an argument of `WexpandSound` itself). Closes WEXPAND-ADD-LIVE. -/

@@ -481,7 +481,7 @@ theorem prem_of {X : CutCtx World} {σt' : MachEv.State World} {rm : U32} {ar : 
     (sep : MachEv.Separated Arch.x86 X.mabi σt') (osep : MachEv.OffSeparated X.mabi X.prog σt') :
     Prem X σt' rm ar st ro ke ps' y R en (zonesAfter X σt' sep osep) := by
   intro saved ar1 st1 ar3 st3 out _ hrm i6 st4 hg
-  obtain ⟨_, carry, v, ep, er, T, G, Z, -, -, -, -, ch, -, -, -, -, -, -, -, -, -, -, -, fin⟩ := out
+  obtain ⟨_, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, -, -, ch, -, -, -, -, -, -, -, -, -, -, -, fin⟩ := out
   have hrg : st1.heap_reg = y.2.1.heap_reg := BeamcProofs.CertCheck.ApplyGcMem.Step.heapReg ch.1
   rcases fin with ⟨ea, es⟩ | ⟨-, -, i6', st4', hg', hold, e⟩
   · subst ea es

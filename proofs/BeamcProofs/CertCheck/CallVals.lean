@@ -34,7 +34,7 @@ open BeamcProofs.CertCheck.Walk (Facts InArena)
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
 open BeamcProofs.RouteB.Checker.MachInv (wArena)
 open BeamcProofs.RouteB.Checker.RetSiteOf (packed_ok hands_barrier)
-open BeamcProofs.RouteB.Checker.Rule6Args (ArgRun fr_down gt_arg_word arg_word_sound imm_eq_of_ne_false)
+open BeamcProofs.RouteB.Checker.Rule6Args (ArgRun MovedIsSound fr_down gt_arg_ok arg_ok_sound imm_eq_of_ne_false)
 open BeamcProofs.RouteB.Cut.Word (WexpandSound)
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Sim (LaneRepr)
@@ -372,10 +372,11 @@ theorem args_of_runs {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {ps : certche
     (snd : ∀ alv ls, certcheck_mach.path_check.alive_at ps ep = ok alv →
       certcheck_mach.path_check.lits_at ps ep = ok ls →
       WexpandSound V Ew ρ a ls (alloc.vec.Vec.deref alv) ep ∧ ∀ u ∈ (alloc.vec.Vec.deref alv).val, Ew.live u.val)
+    {hv : BeamcProofs.Sim.HeapView} (le : Ew.view.Le hv) (ms : MovedIsSound V ρ a ps ep hv)
     {vs : List FullVal} (reads : (us.map (operand entry)).mapM (Operand.read regs) = some vs) :
     vs.length = ts.length ∧ vs.length ≤ args.length ∧
       ∀ j (h1 : j < ts.length) (h2 : j < args.length) (h3 : j < vs.length),
-        LaneRepr Ew.view ts[j] (ρ args[j].val) vs[j] := by
+        LaneRepr hv ts[j] (ρ args[j].val) vs[j] := by
   obtain ⟨hl, hr⟩ := SameArgs.reads_at reads
   have ht := tys.length_eq
   have hle : us.length ≤ args.length := by
@@ -386,24 +387,12 @@ theorem args_of_runs {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {ps : certche
   have hj : j < us.length := by omega
   have hd := dom _ (List.getElem_mem hj)
   have hx := hr j hj h3
-  obtain ⟨_, _, a0, a1, w0, w1, f0, run, ne, f1⟩ := id (runs j hj)
-  obtain ⟨nov0, pre0⟩ := fr_down ((gt_arg_word _ run).trans f1) nov bd
+  obtain ⟨_, _, a0, a1, w0, w1, f0, run, f1⟩ := id (runs j hj)
+  obtain ⟨nov0, pre0⟩ := fr_down ((gt_arg_ok _ run).trans f1) nov bd
   have bd0 : (absArena a0).length < BeamcProofs.SsaSym.NONE := Nat.lt_of_le_of_lt pre0.length_le bd
   have env0 := envDenote_prefix env (fr_down f0 nov0 bd0).2
-  obtain ⟨alv, ls, hal, hls⟩ : ∃ alv ls, certcheck_mach.path_check.alive_at ps ep = ok alv ∧
-      certcheck_mach.path_check.lits_at ps ep = ok ls := by
-    have h := run
-    unfold certcheck_mach.path_check.arg_word at h
-    obtain ⟨⟨vn, arA⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp only [uncurry_apply_pair] at h
-    split at h
-    · exact absurd (Prod.mk.inj (Result.ok_injective h)).1.symm ne
-    · obtain ⟨al, h1, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨now, h2, -⟩ := (bind_eq_ok _ _ _).mp h
-      exact ⟨al, now, h1, h2⟩
-  obtain ⟨ws, live⟩ := snd alv ls hal hls
-  obtain ⟨n, -, hw⟩ := arg_word_sound hal hls run ne f1 nov bd env0 hd
-  have r := hw ws live _ hx
+  obtain ⟨n, -, hw⟩ := arg_ok_sound run f1 nov bd env0 hd
+  have r := hw snd le ms _ hx
   obtain ⟨i, den, lane⟩ := SameArgs.argRun_node (runs j hj) nov bd env (BeamcProofs.SsaSym.Ext.dstSafe f) hj hd
   have hty : valType f us[j] = some ts[j] := (List.forall₂_iff_get.mp tys).2 j hj h1
   rw [hty] at lane
@@ -500,6 +489,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   -- the record at the row
   obtain ⟨-, p3, logZ, curZ⟩ := src_sync_facts hA hs
     (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 h2) hnb0 (by omega)
+  have heldZ := src_sync_held hA hs (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 h2) hnb0 (by omega)
   have hbz : z.2.1.bars.val[z.2.1.next_bar.val]? =
       some { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
@@ -610,7 +600,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     cases hb
     exact own r hr u hu
   -- the words
-  obtain ⟨E, Ew, ρ0, ρ, φ, hP, cohE, old, vle, snd⟩ := bar_val coh1 fa preA fF
+  obtain ⟨E, Ew, ρ0, ρ, φ, hP, cohE, old, vle, snd, mvs⟩ := bar_val coh1 fa preA fF
     BeamcProofs.CertCheck.BootShape.termLane side aliveLt envT hnames.2
     (fun j t v hj h => (ValLinkV.grow preS vin link).1 j t v (lt_of_lt_of_le hj preA.length_le) h)
   obtain ⟨-, rec2, rec3⟩ := id (hrec psz logZ)
@@ -619,7 +609,8 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   cases hb2
   rw [hkus] at runs
   obtain ⟨l1, l2, key2⟩ := args_of_runs runs nova bd env2 dom envT fF.2.2.1 tys
-    (fun alv ls ha hls => snd alv ls (rec3 alv ha) ((hrec psz logZ).1 ls hls)) reads
+    (fun alv ls ha hls => snd alv ls (rec3 alv ha) ((hrec psz logZ).1 ls hls)) vle
+    (mvs psz (recAt_barrier R gcG ht hy hs hpc hsg hi hte heldZ)) reads
   have l2 : vs.length ≤ args.val.length := l2
   -- the machine's argument locations
   obtain ⟨hlx, wruns⟩ := argWords_runs haw
@@ -636,7 +627,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   have xregs := locs_xreg wruns hres nn rf fa.1 preW noW fa.2.2.2.1 cohE
   refine ⟨l1, by omega, fun j h1 h3 => ?_⟩
   have h2 : j < args.val.length := by omega
-  have k2 := BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vle (key2 j h1 h2 h3)
+  have k2 := key2 j h1 h2 h3
   rw [old _ (resolveAll_lt R hres ia fa.2.2.1 fa.1 j h2 (nn j h2))] at k2
   unfold argAt
   split

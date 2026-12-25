@@ -128,7 +128,8 @@ def SrcStart (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     (if heap0 = ssa_sym.sym.NONE then Result.ok (st5, 0#i64) else Result.ok (st5, st5.room)) =
       Result.ok (st6, (room : Std.I64)) ∧
     arS0 = ar6 ∧
-    psS0 = { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room }
+    psS0 = { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room,
+      moved := st3.moved, past := st3.past }
 
 /-- **The src walk of path `pi` at a row boundary**: after `src_walk`'s start `(arS0, psS0, wS0)`
 (the run's, from `path`), blocks `0 … bi-1` and rows `0 … k-1` of block `bi`, in state

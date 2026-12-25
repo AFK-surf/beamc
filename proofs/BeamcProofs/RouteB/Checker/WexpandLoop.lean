@@ -78,10 +78,10 @@ def KidsInv (memo : alloc.vec.Vec (U32 × U32)) (kids : Array U32 2#usize)
 
 theorem kids_step {memo : alloc.vec.Vec (U32 × U32)} {kids : Array U32 2#usize}
     (x x' : alloc.vec.Vec U32 × Usize × Bool × Usize) (inv : KidsInv memo kids x)
-    (step : certcheck_word.wexpand_loop0_loop0.body memo kids x.1 x.2.1 x.2.2.1 x.2.2.2 =
+    (step : certcheck_word.wexpand_from_loop0_loop0.body memo kids x.1 x.2.1 x.2.2.1 x.2.2.2 =
       ok (cont x')) : KidsInv memo kids x' := by
   obtain ⟨s, l, p, k⟩ := x
-  unfold certcheck_word.wexpand_loop0_loop0.body at step
+  unfold certcheck_word.wexpand_from_loop0_loop0.body at step
   try dsimp only at step
   split at step
   · obtain ⟨c, hc, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -128,7 +128,7 @@ theorem kids_step {memo : alloc.vec.Vec (U32 × U32)} {kids : Array U32 2#usize}
 non-`NONE` child was found in the memo. -/
 theorem kids_done {memo : alloc.vec.Vec (U32 × U32)} {stack : alloc.vec.Vec U32} {len : Usize}
     {kids : Array U32 2#usize} {stack' : alloc.vec.Vec U32} {len' : Usize}
-    (h : certcheck_word.wexpand_loop0_loop0 memo stack len kids false 0#usize =
+    (h : certcheck_word.wexpand_from_loop0_loop0 memo stack len kids false 0#usize =
       ok (stack', len', false)) :
     ∀ k (hk : k < kids.val.length), kids.val[k] ≠ ssa_sym.sym.NONE →
       ∃ v, certcheck_word.memo_get (alloc.vec.Vec.deref memo) kids.val[k] = ok v ∧
@@ -136,7 +136,7 @@ theorem kids_done {memo : alloc.vec.Vec (U32 × U32)} {stack : alloc.vec.Vec U32
   have hlen : kids.val.length = 2 := by simpa using kids.property
   have post := BeamcProofs.Opt.Escape.loop_success
     (fun (x : alloc.vec.Vec U32 × Usize × Bool × Usize) =>
-      certcheck_word.wexpand_loop0_loop0.body memo kids x.1 x.2.1 x.2.2.1 x.2.2.2)
+      certcheck_word.wexpand_from_loop0_loop0.body memo kids x.1 x.2.1 x.2.2.1 x.2.2.2)
     (KidsInv memo kids)
     (fun (y : alloc.vec.Vec U32 × Usize × Bool) => y.2.2 = false →
       ∀ j (hj : j < kids.val.length), kids.val[j] ≠ ssa_sym.sym.NONE →
@@ -145,7 +145,7 @@ theorem kids_done {memo : alloc.vec.Vec (U32 × U32)} {stack : alloc.vec.Vec U32
     (fun x x' inv step => kids_step x x' inv step)
     (by
       rintro ⟨s, l, p, k⟩ ⟨s', l', p'⟩ inv step
-      unfold certcheck_word.wexpand_loop0_loop0.body at step
+      unfold certcheck_word.wexpand_from_loop0_loop0.body at step
       try dsimp only at step
       split at step
       · obtain ⟨c, -, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -161,8 +161,27 @@ theorem kids_done {memo : alloc.vec.Vec (U32 × U32)} {stack : alloc.vec.Vec U32
           have : ¬ (k.val < 2) := by simpa [UScalar.lt_equiv] using hk
           omega
         exact inv hp j hj (by omega) hne)
-  unfold certcheck_word.wexpand_loop0_loop0 at h
+  unfold certcheck_word.wexpand_from_loop0_loop0 at h
   exact post _ _ (by intro _ j _ hj; simp at hj) h rfl
+
+/-- A copied slice has the slice's elements. -/
+theorem to_vec_val {α} {s : Slice α} {v : alloc.vec.Vec α}
+    (h : alloc.slice.Slice.to_vec (BuiltinClone α) s = ok v) : v.val = s.val := by
+  have sp := alloc.slice.Slice.to_vec_spec (BuiltinClone α) s (fun _ _ => rfl)
+  rw [h] at sp
+  have e := (Aeneas.Std.WP.spec_ok _).mp sp
+  rw [← e]
+
+/-- **`wexpand` is `wexpand_from` with nothing seeded.** -/
+theorem wexpand_eq {ar ar' : Arena} {lits : certcheck_word.Lits} {alive : Slice U32} {n ep r : U32} {work work' : U64}
+    (h : certcheck_word.wexpand ar lits alive n ep work = ok (r, ar', work')) :
+    ∃ s : Slice (U32 × U32), s.val = [] ∧
+      certcheck_word.wexpand_from ar lits alive s n ep work = ok (r, ar', work') := by
+  unfold certcheck_word.wexpand at h
+  obtain ⟨s, hs, h⟩ := (bind_eq_ok _ _ _).mp h
+  simp only [lift] at hs
+  have e := Result.ok_injective hs
+  exact ⟨s, by rw [← e]; rfl, h⟩
 
 /-! ## The outer loop, over an abstract per-entry invariant -/
 
@@ -201,12 +220,12 @@ theorem outer_step (mono : ∀ ar ar' x r, Grows ar ar' → Good ar x r → Good
     (reb : RowSound lits alive epoch Good) (start : Arena)
     (x x' : Arena × U64 × alloc.vec.Vec (U32 × U32) × alloc.vec.Vec U32 × Usize × Bool × Usize)
     (inv : OuterInv Good start x)
-    (step : certcheck_word.wexpand_loop0.body lits alive epoch x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1
+    (step : certcheck_word.wexpand_from_loop0.body lits alive epoch x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1
       x.2.2.2.2.2.1 x.2.2.2.2.2.2 = ok (cont x')) :
     OuterInv Good start x' := by
   obtain ⟨ar, work, memo, stack, len, bad, visits⟩ := x
   obtain ⟨hstep, hgood⟩ := inv
-  unfold certcheck_word.wexpand_loop0.body at step
+  unfold certcheck_word.wexpand_from_loop0.body at step
   try dsimp only at step
   split at step
   · split at step
@@ -252,23 +271,26 @@ theorem outer_step (mono : ∀ ar ar' x r, Grows ar ar' → Good ar x r → Good
                 exact done k hk hne
   · okc step
 
-/-- **`wexpand` is sound for any per-entry invariant `row` maintains**: an accepted expansion's
-result is `Good` for the node in the final arena, which grew from the first. -/
-theorem wexpand_sound_of (mono : ∀ ar ar' x r, Grows ar ar' → Good ar x r → Good ar' x r)
+/-- **`wexpand_from` is sound for any per-entry invariant `row` maintains and its seed satisfies**: an accepted
+expansion's result is `Good` for the node in the final arena, which grew from the first. -/
+theorem wexpand_from_of (mono : ∀ ar ar' x r, Grows ar ar' → Good ar x r → Good ar' x r)
     (reb : RowSound lits alive epoch Good)
-    {ar : Arena} {n r : U32} {work work' : U64} {ar' : Arena}
-    (h : certcheck_word.wexpand ar lits alive n epoch work = ok (r, ar', work')) :
+    {ar : Arena} {seed : Slice (U32 × U32)} (hseed : ∀ p ∈ seed.val, Good ar p.1 p.2) {n r : U32}
+    {work work' : U64} {ar' : Arena}
+    (h : certcheck_word.wexpand_from ar lits alive seed n epoch work = ok (r, ar', work')) :
     Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → Good ar' n r) := by
-  unfold certcheck_word.wexpand at h
+  unfold certcheck_word.wexpand_from at h
   split at h
   · okc h; exact ⟨Grows.refl _, fun hr => absurd rfl hr⟩
-  · obtain ⟨stack, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  · obtain ⟨m0, hm0, h⟩ := (bind_eq_ok (α := alloc.vec.Vec (U32 × U32)) _ _ _).mp h
+    have m0v : m0.val = seed.val := to_vec_val hm0
+    obtain ⟨stack, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar1, work1, memo, bad⟩, hloop, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
     have post := BeamcProofs.Opt.Escape.loop_success
       (fun (x : Arena × U64 × alloc.vec.Vec (U32 × U32) × alloc.vec.Vec U32 × Usize × Bool ×
           Usize) =>
-        certcheck_word.wexpand_loop0.body lits alive epoch x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1
+        certcheck_word.wexpand_from_loop0.body lits alive epoch x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1
           x.2.2.2.2.2.1 x.2.2.2.2.2.2)
       (OuterInv Good ar)
       (fun (y : Arena × U64 × alloc.vec.Vec (U32 × U32) × Bool) =>
@@ -276,7 +298,7 @@ theorem wexpand_sound_of (mono : ∀ ar ar' x r, Grows ar ar' → Good ar x r �
       (fun x x' inv step => outer_step mono reb ar x x' inv step)
       (by
         rintro ⟨ar0, work0, memo0, stack0, len0, bad0, visits0⟩ y inv step
-        unfold certcheck_word.wexpand_loop0.body at step
+        unfold certcheck_word.wexpand_from_loop0.body at step
         try dsimp only at step
         split at step
         · split at step
@@ -308,8 +330,8 @@ theorem wexpand_sound_of (mono : ∀ ar ar' x r, Grows ar ar' → Good ar x r �
                     obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
                     okc step
         · okc step; exact inv)
-    unfold certcheck_word.wexpand_loop0 at hloop
-    obtain ⟨hmove, hgood⟩ := post _ _ ⟨Grows.refl _, by simp⟩ hloop
+    unfold certcheck_word.wexpand_from_loop0 at hloop
+    obtain ⟨hmove, hgood⟩ := post _ _ ⟨Grows.refl _, fun p hp => hseed p (by rw [← m0v]; exact hp)⟩ hloop
     cases bad
     case true => okc h; exact ⟨hmove, fun hr => absurd rfl hr⟩
     case false =>
@@ -321,6 +343,15 @@ theorem wexpand_sound_of (mono : ∀ ar ar' x r, Grows ar ar' → Good ar x r �
       · obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
         okc h
         exact ⟨hmove, fun hr => hgood _ (by simpa using memo_get_mem hi hr)⟩
+
+/-- **`wexpand` is sound for any per-entry invariant `row` maintains** (`wexpand_from` with nothing seeded). -/
+theorem wexpand_sound_of (mono : ∀ ar ar' x r, Grows ar ar' → Good ar x r → Good ar' x r)
+    (reb : RowSound lits alive epoch Good)
+    {ar : Arena} {n r : U32} {work work' : U64} {ar' : Arena}
+    (h : certcheck_word.wexpand ar lits alive n epoch work = ok (r, ar', work')) :
+    Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → Good ar' n r) := by
+  obtain ⟨s, es, h⟩ := wexpand_eq h
+  exact wexpand_from_of mono reb (by rw [es]; simp) h
 
 end Outer
 

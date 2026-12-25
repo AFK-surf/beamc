@@ -60,7 +60,7 @@ theorem named_boundary {ar ar1 ar2 : Arena} {st st1 st2 : MState} {roots saved :
     (out : BoundaryOut R lits ar st roots saved en carry true ar1 st1 ar2 st2) {L : Nat → Prop}
     (ba : Below (ar, st)) {arH : Arena} (hom : HomesInv arH (ar, st)) (c : Cov L ar st) :
     Named L ar2 st2.regs.val carry.val st2.tags.val st2.terms.val := by
-  obtain ⟨v, T, G, Z, rfl, -, ch, -, -, hcar0, g12, hlen, hreg, hG, hT, -, cov⟩ := out
+  obtain ⟨v, T, G, Z, Mv, Pa, rfl, -, ch, -, -, hcar0, g12, hlen, hreg, hG, hT, -, cov⟩ := out
   have hcar := hcar0 rfl
   have c1 := (cov L (fun _ => ba) c).2
   have homes := fun no => BeamcProofs.CertCheck.HomesSp.homesSp_of_inv
@@ -145,7 +145,7 @@ theorem barrierGc_grows (R : Reads) {ar ar1 : Arena} {st st1 : MState} {kind : o
     {ws : Slice SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)}
     (h : certcheck_mach.barrier_gc_step ar st kind ws = ok (some c, ar1, st1)) : Grows ar ar1 := by
   rcases barrierGc_cases R h with ⟨_, _, _, _, out⟩ | ⟨-, rfl, -⟩
-  · obtain ⟨v, T, G, Z, -, -, ch, -, -, -, g12, -⟩ := out
+  · obtain ⟨v, T, G, Z, Mv, Pa, -, -, ch, -, -, -, g12, -⟩ := out
     exact grows_trans ch.1.1 ⟨g12.1, g12.2.1⟩
   · exact BeamcProofs.CertCheck.AddSound.grows_refl _
 

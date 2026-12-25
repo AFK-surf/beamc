@@ -615,7 +615,7 @@ theorem applyGc_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) {ar arF : Arena} {s
     {roots kept : Slice opt_verify.seg.Loc} {room : U32} {en : Bool}
     (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF))
     (srt : Sorted stF.regs.val) : HeapRegFrom arF stF ∧ stF.heap_reg = st.heap_reg := by
-  obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, -, -, hst2, -, ch, -, -, -, -,
+  obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, hst2, -, ch, -, -, -, -,
     -, -, -, -, -, -, -, hfin⟩ :=
     BeamcProofs.CertCheck.ApplyGcSpec.apply_gc_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h
   have eh1 : st1.heap_reg = st.heap_reg := ch.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
@@ -681,7 +681,7 @@ theorem finishBarrier_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads)
               obtain ⟨sv, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
               rcases BeamcProofs.CertCheck.ApplyGcSpec.gc_boundary_spec
                   (lits := ⟨alloc.vec.Vec.new _⟩) R hbg with
-                ⟨-, -, rfl⟩ | ⟨-, -, arA, stA, -, v, T, G, Z, rfl, -, ch, -⟩
+                ⟨-, -, rfl⟩ | ⟨-, -, arA, stA, -, v, T, G, Z, Mv, Pa, rfl, -, ch, -⟩
               · rfl
               · exact ch.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
             · obtain ⟨b1, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
