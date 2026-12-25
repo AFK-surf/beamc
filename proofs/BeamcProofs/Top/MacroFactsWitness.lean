@@ -14,7 +14,9 @@ itself (`programCut_ok`).
 * `progStat`: `ProgStat` at every prophecy, from `CutProg.progStat_of`;
 * `boot`: a boot state of `f(5)`, with a message waiting in the world (`Runtime.arrivalWitness`, which is not
   `OneProcess`);
-* `macroFacts_premises`: both, and `RunsOwe` (so `StepsOwe` of every run so far), for one program and one state.
+* `runs`: the run from there takes both steps and returns `5`;
+* `macroFacts_premises`: `ProgStat`, `Boot` and `RunsOwe` (so `StepsOwe` of every run so far) for one program and one
+  state, and with them `MacroFacts` of every run from it (`StubRun.macroFacts_run`).
 
 Not covered: the program has no frame, no call, no safepoint, no literal and no export, so what is asked of those
 (`BifLink`'s calls, `FnOwes.lits`, the exports of `progStat_of`) holds vacuously here. A run that raises is
@@ -396,13 +398,38 @@ theorem boot (D : Nat → CutFnData) (W : Nat → SegCalls) : Boot (P D W) abiRe
     show YOUNG.toNat % 8 = 0
     decide
 
+/-- The run of `f(5)` is not empty: two steps, to the return of `5`. -/
+theorem runs : ∃ s1 s2 : MachEv.State Bool,
+    MachEvStep Arch.x86 abiReal prog env.tbl Runtime.arrivalWitness s0 [] s1 ∧
+      MachEvStep Arch.x86 abiReal prog env.tbl Runtime.arrivalWitness s1 [] s2 ∧ s2.outcome = .returned 95 := by
+  have code : prog.funcs[0]? = some BeamcProofs.CertCheck.IdProgram.ops := by rw [prog_funcs]; rfl
+  refine ⟨_, _, .localOp rfl code (.movRR (d := 0#u8) (s := 7#u8) rfl (by unfold IsGpr; decide)
+    (by unfold IsGpr; decide)) rfl, .retTop rfl ?_ rfl read_ra, rfl⟩
+  show (prog.funcs[0]? >>= fun ops => ops[1]?) = _
+  rw [code]
+  rfl
+
 /-- **MACRO-FACTS' premises hold together**: one accepted program with `ProgStat`, a boot state of it, and `RunsOwe`
-of every run from there. -/
+of every run from there; so `StubRun.macroFacts_run` gives `MacroFacts` of each. -/
 theorem macroFacts_premises : ∃ (sigs : Slice (U32 × U32)) (D : Nat → CutFnData) (W : Nat → SegCalls),
     ProgData low machProg certs sigs env src none D W ∧
-      (∀ cm ma pw, ProgStat (withProph (P D W) cm ma pw) abiReal calleeRow (sigsOf src)) ∧
-      Boot (P D W) abiReal (certCut low src) s0 σ0 ∧ RunsOwe (P D W) abiReal calleeRow σ0 s0 := by
+      ∃ (S : ∀ cm ma pw, ProgStat (withProph (P D W) cm ma pw) abiReal calleeRow (sigsOf src))
+        (X : CutWholeBoot.BootX (P D W) abiReal (certCut low src))
+        (N : ∀ g fc, (certCut low src).funcs g = some fc → g < (P D W).nfun)
+        (b : Boot (P D W) abiReal (certCut low src) s0 σ0) (O : RunsOwe (P D W) abiReal calleeRow σ0 s0),
+        ∀ τ, MacroFacts.MacroFacts (FollowStub.follow_all (BeamcProofs.SsaSym.W.Reads.ofState s0.m) S
+          (CutCallers.ulensOf_pos prog) (CutCallers.ulensOf_ne prog) X N b O τ) := by
   obtain ⟨sigs, D, W, -, A⟩ := exists_data accepted linked src none pos
-  exact ⟨sigs, D, W, A, progStat A, boot D W, runsOwe A s0 σ0 (boot D W)⟩
+  have X : CutWholeBoot.BootX (P D W) abiReal (certCut low src) :=
+    CutWholeBootOf.bootX_cutCtxOf (P D W) _ src none (fun _ _ => rfl) A.acc linked.arch rfl rfl rfl rfl
+      (fun g hg => (owes A g hg).ver) (fun g hg => (owes A g hg).fits)
+  have N : ∀ g fc, (certCut low src).funcs g = some fc → g < (P D W).nfun := fun g fc h => by
+    have lt := CutWholeBootOf.certCut_lt h
+    rw [lowFns] at lt
+    show g < machProg.functions.val.length
+    rw [machFns]
+    exact lt
+  exact ⟨sigs, D, W, A, progStat A, X, N, boot D W, runsOwe A s0 σ0 (boot D W),
+    fun τ => StubRun.macroFacts_run _ _ _ _ _ _ _ _ τ⟩
 
 end BeamcProofs.Top.MacroFactsWitness
