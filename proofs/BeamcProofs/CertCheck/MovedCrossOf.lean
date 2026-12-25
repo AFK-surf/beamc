@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.BarTgtWalk
 import BeamcProofs.CertCheck.BarVal
+import BeamcProofs.CertCheck.PathWords
 import BeamcProofs.RouteB.Checker.ViewMem
 
 /-!
@@ -530,7 +531,7 @@ theorem barrier_end {R : Reads} {lits : certcheck_word.Lits} {s : opt_verify.seg
     omega
   refine ⟨(congrArg (fun x : U32 => x.val) he).trans hie', vv.val,
     fun j hj hj' => ⟨(hreg j hj hj').1, fun nw => ?_⟩, ?_⟩
-  · have h0 := loop2_kept (r := vv.val[j].1.val) (x := vv.val[j].2.val) srtA hl2
+  · have h0 := loop2_kept (r := vv.val[j].1.val) (x := vv.val[j].2.val) (by exact srtA) hl2
       ⟨vv.val[j], List.getElem_mem hj', rfl, rfl⟩ fun w hw q hq => by
         obtain ⟨n, hn, rfl⟩ := List.getElem_of_mem hw
         have hn' : n < stp.writes.val.length := by rw [← hlen]; exact hn
@@ -649,6 +650,6 @@ theorem movedCross_bar (gcG : GcGrows) {X : CutCtx World} {eC eC' csr1 : Nat →
     refine hold fun w hw q hq e => ?_
     have h0 := unw w hw
     rw [hq, ← UScalar.eq_of_val_eq e, er, root] at h0
-    cases h0
+    cases Result.ok_injective h0
 
 end BeamcProofs.CertCheck.CutWalk
