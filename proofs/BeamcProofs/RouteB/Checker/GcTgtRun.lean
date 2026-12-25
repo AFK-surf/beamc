@@ -286,7 +286,7 @@ theorem GcAt.base {R : Reads} {lits : certcheck_word.Lits} {saved : Slice opt_ve
         MachTree (wArena ar1) ad.val ∧ isFlagsLeaf ((wArena ar1)[ad.val]?) = false := by
   obtain ⟨p01, -, p23, ov, -, -⟩ := gcOut_mid out
   have out' := out
-  obtain ⟨_, _, _, _, _, _, _, _, ⟨-, hbel⟩, -, -, -, ch, -, -, -, g12, -⟩ := out'
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, ⟨-, hbel⟩, -, -, -, ch, -, -, -, g12, -⟩ := out'
   have fa3 : Facts ar3 := facts_back' (a := (ar3, st3)) (b := (ar, st)) ⟨p23, ov⟩ H.facts
   have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (ar3, st3)) ⟨g12.1, g12.2.1⟩ fa3
   obtain ⟨L, cv⟩ := H.cov
@@ -570,7 +570,7 @@ theorem site_callRt (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 
   obtain ⟨fa1, fa3, srt, tab, tagV, sizeV, tree⟩ := H.base out (nf vn npin vo)
   obtain ⟨p01, -⟩ := gcOut_mid out
   have hsv := out
-  obtain ⟨sv, _, _, _, _, _, _, _, ⟨hsv, -⟩, esv, -⟩ := hsv
+  obtain ⟨sv, _, _, _, _, _, _, _, _, _, ⟨hsv, -⟩, esv, -⟩ := hsv
   subst esv
   have pinSp : ∀ E ρ φ, Coh Zn (Reads.ofState (movePc σt cl.pos.val).m) ar1 st1 E ρ φ →
       CutEnvV X eC pin ma Zn npin y psT E →
@@ -641,7 +641,7 @@ theorem site_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
     ⟨⟨homeCsr Arch.x86 X.prog σt', ?_⟩, fun _ h => absurd h (lt_irrefl _)⟩⟩
   obtain ⟨fa1, fa3, -, tab, tagV, sizeV, -⟩ := H.base out (nf vn npin vo)
   have hsv := out
-  obtain ⟨sv, _, _, _, _, _, _, _, ⟨hsv, -⟩, esv, -⟩ := hsv
+  obtain ⟨sv, _, _, _, _, _, _, _, _, _, ⟨hsv, -⟩, esv, -⟩ := hsv
   subst esv
   have savedOk : ∀ r : U32, certcheck_mach.loc_in (alloc.vec.Vec.deref sv) (.Reg r) = ok true →
       SavedOk Arch.x86 r.val := by
