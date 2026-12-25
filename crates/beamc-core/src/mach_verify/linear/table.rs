@@ -269,9 +269,9 @@ pub(crate) struct RtEntry {
     /// A pending exit may leave through `exit_helper` on return.
     pub(crate) may_exit: bool,
     /// The certified build may call it (`encode::verify::certified_rt_symbol`). A row can exist
-    /// in the model before it is admitted: `GcAlloc` (`GCALLOC-NOT-INSTANTIATED`). `CallBifDirect` is
-    /// admitted with `cert::tail_bif_direct_row` and its Lean row lemma (`Sim/F0/TailBifDirect.lean`);
-    /// `GrowStack` since `STACK-EXIT` closed.
+    /// in the model before it is admitted: `MakeFun`, `BifCmp`. `GcAlloc` is called on the cut route
+    /// only (no strict template has it). `CallBifDirect` is admitted with `cert::tail_bif_direct_row`
+    /// and its Lean row lemma (`Sim/F0/TailBifDirect.lean`); `GrowStack` since `STACK-EXIT` closed.
     pub(crate) admitted: bool,
     /// `fetchLocal` (as `Admitted::fetch_local`); only builtin rows must say true, so `Yield` says false.
     pub(crate) fetch_local: bool,
@@ -336,7 +336,7 @@ pub(crate) const RT_ENTRIES: [RtEntry; 16] = [
         ctx_writes: 0, suspends: true, may_exit: true, admitted: true, fetch_local: false,
         args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::GcAlloc, kind: RtKind::RtGcAlloc, footprint: 0, collects: true,
-        ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        ctx_writes: 0, suspends: false, may_exit: true, admitted: true, fetch_local: true,
         args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::Raise, kind: RtKind::RtRaise, footprint: 0, collects: false,
         ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: true, fetch_local: true,

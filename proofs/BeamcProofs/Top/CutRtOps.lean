@@ -7,12 +7,12 @@ import BeamcProofs.Top.ThunkReturnLive
 # The runtime entries a finished encoding calls (MAKEFUN-CALL-RUN's guard; LV, x86-64)
 
 The certified encoder refuses an object that relocates against a runtime thunk whose row is not admitted, so every
-`CallRt` of the program is `Yield`, `Raise` or `GrowStack` (`rt_op_of_layout`). What this gives on a followed run is
-`RouteB/Checker/StepsOwed.lean`'s `RtOps`: no runtime entry is called at a `.rtcall` step (`RtOps.rt_absurd`), and the
-guard asks nothing of a `CallRt` row (`RtOps.rtPre_of`).
+`CallRt` of the program is `Yield`, `GcAlloc`, `Raise` or `GrowStack` (`rt_op_of_layout`). What this gives on a followed
+run is `RouteB/Checker/StepsOwed.lean`'s `RtOps`: no runtime entry is called at a `.rtcall` step (`RtOps.rt_absurd`;
+`Yield` and `GcAlloc` are the walk's collection points, not `.rtcall` steps), and the guard asks nothing of a `CallRt` row (`RtOps.rtPre_of`).
 
 This holds of every image the certified build finishes today. A row admitted later changes
-`certifiedRtName_five` and so breaks `rt_op_of_layout`: the step at its call is owed then. For `MakeFun` that step is
+`certifiedRtName_six` and so breaks `rt_op_of_layout`: the step at its call is owed then. For `MakeFun` that step is
 proved (`RouteB/Checker/RtOutMakeFun.lean` `out_makeFun`) and its wiring is owed (MAKEFUN-CALL-RUN).
 -/
 
@@ -73,24 +73,25 @@ theorem symbol_text {g : Std.U32} {v : Str} {s : String}
   simp only [bind_ok, alloc.string.String.Insts.CoreConvertFromShared0Str.from]
   rw [strText_of_bytes hv]
 
-/-- The symbols of `Raise`, `CallBifDirect` and `GrowStack`. -/
+/-- The symbols of `Raise`, `GcAlloc`, `CallBifDirect` and `GrowStack`. -/
 def raiseSym : String := "beamrt_raise_thunk"
+@[inherit_doc raiseSym] def gcAllocSym : String := "beamrt_gc_alloc_thunk"
 @[inherit_doc raiseSym] def bifSym : String := "beamrt_call_bif_direct"
 @[inherit_doc raiseSym] def growSym : String := "beamrt_grow_stack_thunk"
 
 set_option maxRecDepth 20000 in
 set_option maxHeartbeats 3000000 in
-/-- The five certified thunks' symbols. -/
-theorem five_symbol {nt : abi_names.native_thunk.NativeThunk} {g : Std.U32} {s : String}
-    (h0 : nt ∈ [abi_names.native_thunk.NativeThunk.Yield, abi_names.native_thunk.NativeThunk.Raise,
-      abi_names.native_thunk.NativeThunk.CallBifDirect, abi_names.native_thunk.NativeThunk.ApplyMfaPacked,
-      abi_names.native_thunk.NativeThunk.GrowStack])
+/-- The six certified thunks' symbols. -/
+theorem six_symbol {nt : abi_names.native_thunk.NativeThunk} {g : Std.U32} {s : String}
+    (h0 : nt ∈ [abi_names.native_thunk.NativeThunk.Yield, abi_names.native_thunk.NativeThunk.GcAlloc,
+      abi_names.native_thunk.NativeThunk.Raise, abi_names.native_thunk.NativeThunk.CallBifDirect,
+      abi_names.native_thunk.NativeThunk.ApplyMfaPacked, abi_names.native_thunk.NativeThunk.GrowStack])
     (h1 : abi_names.native_thunk.NativeThunk.func_id nt = ok g)
     (h2 : abi_names.native_thunk.thunk_symbol g = ok (some s)) :
-    (nt = .Yield ∧ s = yieldSym) ∨ (nt = .Raise ∧ s = raiseSym) ∨ (nt = .CallBifDirect ∧ s = bifSym) ∨
-      (nt = .ApplyMfaPacked ∧ s = applySym) ∨ (nt = .GrowStack ∧ s = growSym) := by
+    (nt = .Yield ∧ s = yieldSym) ∨ (nt = .GcAlloc ∧ s = gcAllocSym) ∨ (nt = .Raise ∧ s = raiseSym) ∨
+      (nt = .CallBifDirect ∧ s = bifSym) ∨ (nt = .ApplyMfaPacked ∧ s = applySym) ∨ (nt = .GrowStack ∧ s = growSym) := by
   simp only [List.mem_cons, List.not_mem_nil, or_false] at h0
-  rcases h0 with rfl | rfl | rfl | rfl | rfl <;>
+  rcases h0 with rfl | rfl | rfl | rfl | rfl | rfl <;>
     (unfold abi_names.native_thunk.NativeThunk.func_id at h1
      rw [thunk_first_func_id] at h1
      simp (config := { decide := true }) [abi_names.native_thunk.NativeThunk.read_discriminant,
@@ -103,7 +104,7 @@ theorem five_symbol {nt : abi_names.native_thunk.NativeThunk} {g : Std.U32} {s :
        UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds, Result.ofOption,
        alloc.string.String.Insts.CoreConvertFromShared0Str.from, strText_toStr] at h2
      subst h2
-     simp [yieldSym, raiseSym, bifSym, applySym, growSym])
+     simp [yieldSym, gcAllocSym, raiseSym, bifSym, applySym, growSym])
 
 set_option maxRecDepth 20000 in
 set_option maxHeartbeats 3000000 in
@@ -151,6 +152,28 @@ theorem nt_of_bifSym (nt : abi_names.native_thunk.NativeThunk) {g : Std.U32}
 
 set_option maxRecDepth 20000 in
 set_option maxHeartbeats 3000000 in
+/-- Only `GcAlloc`'s id names `gcAllocSym`. -/
+theorem nt_of_gcAllocSym (nt : abi_names.native_thunk.NativeThunk) {g : Std.U32}
+    (h1 : abi_names.native_thunk.NativeThunk.func_id nt = ok g)
+    (h2 : abi_names.native_thunk.thunk_symbol g = ok (some gcAllocSym)) : nt = .GcAlloc := by
+  cases nt <;>
+  first
+  | rfl
+  | (exfalso
+     unfold abi_names.native_thunk.NativeThunk.func_id at h1
+     rw [thunk_first_func_id] at h1
+     simp (config := { decide := true }) [abi_names.native_thunk.NativeThunk.read_discriminant,
+       rt_u32_add, UScalar.add, UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds,
+       Result.ofOption, lift, IScalar.hcast_val_eq] at h1
+     subst h1
+     unfold abi_names.native_thunk.thunk_symbol abi_names.native_thunk.NativeThunk.func_symbol at h2
+     rw [thunk_first_func_id] at h2
+     simp (config := { decide := true }) [rt_u32_add, rt_u32_sub, UScalar.add, UScalar.sub,
+       UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds, Result.ofOption,
+       alloc.string.String.Insts.CoreConvertFromShared0Str.from, gcAllocSym, strText_toStr] at h2)
+
+set_option maxRecDepth 20000 in
+set_option maxHeartbeats 3000000 in
 /-- Only `GrowStack`'s id names `growSym`. -/
 theorem nt_of_growSym (nt : abi_names.native_thunk.NativeThunk) {g : Std.U32}
     (h1 : abi_names.native_thunk.NativeThunk.func_id nt = ok g)
@@ -173,13 +196,14 @@ theorem nt_of_growSym (nt : abi_names.native_thunk.NativeThunk) {g : Std.U32}
 
 /-! ## The program's `CallRt`s -/
 
-/-- **Every `CallRt` of a program whose x86-64 encoding the certified validator accepts is `Yield`, `Raise` or
-`GrowStack`**: the runtime entries whose rows are admitted. -/
+/-- **Every `CallRt` of a program whose x86-64 encoding the certified validator accepts is `Yield`, `GcAlloc`,
+`Raise` or `GrowStack`**: the runtime entries whose rows are admitted. -/
 theorem rt_op_of_layout {prog : mach.PhysMachProgram} {out : encode.CompiledProgram} {w : encode.EncodeWitness}
     {sites steps rets} (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (hv : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok (sites, steps, rets))) {g k : Nat}
     (hg : g < prog.functions.val.length) {s : beamc_core.mach.RtSym} {sp : Std.U32}
-    (hop : (BeamcProofs.Sim.fnOps prog g)[k]? = some (.CallRt s sp)) : s = .Yield ∨ s = .Raise ∨ s = .GrowStack := by
+    (hop : (BeamcProofs.Sim.fnOps prog g)[k]? = some (.CallRt s sp)) :
+    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack := by
   obtain ⟨g', S, call, sym, -, ⟨r, hr, -, hrs, -, -⟩, -⟩ := EncInX86.layout_rtCall_certified ht hv g hg k s sp hop
   unfold encode.thunk_calls.runtime_call encode.thunk_calls.thunk_call at call
   obtain ⟨nt, hnt, call⟩ := (bind_eq_ok _ _ _).mp call
@@ -202,16 +226,17 @@ theorem rt_op_of_layout {prog : mach.PhysMachProgram} {out : encode.CompiledProg
   have nmVal : nm.val = beamc_core.utf8Bytes S0 := by
     show (Slice.from _ hlen).val = _
     rw [Slice.from_val, hrs]
-  have same : ∃ nt' ∈ [abi_names.native_thunk.NativeThunk.Yield, abi_names.native_thunk.NativeThunk.Raise,
-      abi_names.native_thunk.NativeThunk.CallBifDirect, abi_names.native_thunk.NativeThunk.ApplyMfaPacked,
-      abi_names.native_thunk.NativeThunk.GrowStack], nt = nt' := by
+  have same : ∃ nt' ∈ [abi_names.native_thunk.NativeThunk.Yield, abi_names.native_thunk.NativeThunk.GcAlloc,
+      abi_names.native_thunk.NativeThunk.Raise, abi_names.native_thunk.NativeThunk.CallBifDirect,
+      abi_names.native_thunk.NativeThunk.ApplyMfaPacked, abi_names.native_thunk.NativeThunk.GrowStack], nt = nt' := by
     rcases verify_certified_relocs prog out w _ hv r (List.mem_append_left _ hr) nm hnm with ⟨d, hd, n, hn, hnv⟩ | cert
     · exact (verify_certified_noThunkNames prog out w _ hv d hd n hn id _ fs (by rw [toStr_val, hnv, nmVal])).elim
-    obtain ⟨nt', hm, id', v, hid', hv', hval⟩ := certifiedRtName_five cert
+    obtain ⟨nt', hm, id', v, hid', hv', hval⟩ := certifiedRtName_six cert
     refine ⟨nt', hm, ?_⟩
-    rcases five_symbol hm hid' (symbol_text hv' (hval.trans nmVal)) with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
-      ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    rcases six_symbol hm hid' (symbol_text hv' (hval.trans nmVal)) with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
+      ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · exact nt_of_yieldSym nt hid sym
+    · exact nt_of_gcAllocSym nt hid sym
     · exact nt_of_raiseSym nt hid sym
     · exact nt_of_bifSym nt hid sym
     · exact nt_of_applySym nt hid sym
@@ -225,7 +250,8 @@ theorem rt_op_of_linked {E : CutEnv World} {mach' : mach.PhysMachProgram} (L : C
     {out : encode.CompiledProgram} {w : encode.EncodeWitness} {sites steps rets}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (hv : encode.verify.verify_encoded_layout_certified mach' out w = ok (.Ok (sites, steps, rets))) :
-    ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) → s = .Yield ∨ s = .Raise ∨ s = .GrowStack := by
+    ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) →
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack := by
   intro g pc s sp hop
   have hop' : (E.prog.funcs[g]?).bind (·[pc]?) = some (.CallRt s sp) := hop
   rw [L.funcs] at hop'

@@ -26,7 +26,7 @@ it; no theorem here says so.
 
 Against the F0 sample it has a call of a compiled function that may raise (`f` calls `g`), a raise (`g`'s missing
 clause), a direct builtin call (`monotonic_time/1` in `b`) and a stack growth (`f`'s frame). It allocates nothing: the
-certified encoding refuses a call of the collector (`GcAlloc`) today.
+certified build's instruction allowlist has no op that allocates yet (`NARROW`).
 -/
 
 namespace BeamcProofs.Top.R10.Sample

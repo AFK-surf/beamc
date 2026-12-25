@@ -14,8 +14,8 @@ import BeamcProofs.Top.R10.SrcChecked
 * `f`'s frame grows the stack (`has_grow`), and `b` calls a builtin directly (`has_bif`). Of these two only the op is
   shown, not the producer's call at it.
 
-What it does not have is a heap allocation, so `StubStat.roomRegs` still holds of no op: the certified encoding refuses
-a call of the collector, and `Stats.rt` is false of a program with one.
+What it does not have is a heap allocation, so `StubStat.roomRegs` still holds of no op: the certified build's
+instruction allowlist has no op that allocates yet (`NARROW`).
 
 The linked program is the model's (`linkR`): its code, frames, roots and names are the selected program's; the addresses
 of its functions are chosen here, no object is read. As at F0 the whole program is taken without a function-value table.
