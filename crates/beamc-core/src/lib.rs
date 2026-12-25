@@ -609,7 +609,7 @@ mod certified_build_tests {
             kind: encode::RelocKind::X86PcRel32,
             addend: -4,
         };
-        for unmodeled in ["beamrt_bif_cmp_thunk", "beamrt_yield", "memcpy"] {
+        for unmodeled in ["beamrt_make_fun_thunk", "beamrt_yield", "memcpy"] {
             let mut text = out.clone();
             text.relocs.push(extra(unmodeled));
             assert!(!encode::verify::runtime_relocs_modeled(&text), "{unmodeled} in .text");
@@ -617,7 +617,7 @@ mod certified_build_tests {
             relro.relro_relocs.push(extra(unmodeled));
             assert!(!encode::verify::runtime_relocs_modeled(&relro), "{unmodeled} in relro");
         }
-        for modeled in ["beamrt_yield_thunk", "beamrt_gc_alloc_thunk", "beamrt_raise_thunk", "beamrt_call_bif_direct", "beamrt_apply_mfa_packed_thunk", "beamrt_grow_stack_thunk"] {
+        for modeled in ["beamrt_yield_thunk", "beamrt_gc_alloc_thunk", "beamrt_raise_thunk", "beamrt_call_bif_direct", "beamrt_apply_mfa_packed_thunk", "beamrt_grow_stack_thunk", "beamrt_bif_cmp_thunk"] {
             let mut text = out.clone();
             text.relocs.push(extra(modeled));
             assert!(encode::verify::runtime_relocs_modeled(&text), "{modeled}");
