@@ -5,10 +5,10 @@ import BeamcProofs.CertCheck.ApplyGcSpec
 import BeamcProofs.CertCheck.PendFreeIter
 
 /-!
-# `CutPremises.step` for the cut hop's `Checked` instance (LV)
+# The step obligation of the cut hop's `Checked` instance (LV)
 
 `CutCompose.StepOb` and `CutChecked.StepOb` are the same statement. `stepGlue_cut` gives
-`CutPremises.step` for `cutChecked` from `stepOb_cut`, whose named premises are `GcGrows`,
+`CutCompose.StepOb` for `cutChecked` from `stepOb_cut`, whose named premises are `GcGrows`,
 `StepHop` and `StepSrc`. `GcGrows` is proved here (`gcGrows`, from V2's `applyGc_grow` and
 `gcBoundary_grow`); `StepHop` and `StepSrc` are the rows CUT-P-STEP-HOP / CUT-P-STEP-SRC
 (`proofs/scoreboard/CUT_COMPOSE_PREMISES.jsonl`), and nothing else is assumed for the step.
@@ -58,12 +58,6 @@ open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
-
-/-! `CutPremises` / `CutSound` are stated on `machSem` (one `Checked` over all `MachEv` states);
-`cutChecked` is on the fixed-trace `semOfTrace X mabi T B E` (lead ruling 12-19 14:09), so they are
-not assembled here. The bridge from the per-trace instances to `CutSound` (prefix `T_k` supplies
-`guard`, the whole `T` replays through `certSimM_of_obligations`) is V5 / LV's `ComposeCut`; it
-uses `stepGlue_cut` and `exitFinal_cut` below. -/
 
 /-- **Rule 10, an exit is final on the tgt side** (`exit_final`): every `MachEv` edge leaves a
 running state, so an exit relation that only relates stopped target states (returned, raised,
