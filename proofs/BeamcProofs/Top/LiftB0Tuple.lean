@@ -121,8 +121,6 @@ variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTabl
 
 variable {World : Type}
 
-open private caughtPayload from BeamcProofs.Sim.BeamToSsa.LiftMixed
-
 /-- `new_val` appends the requested type (no width premise). -/
 theorem new_val_types {state after : FnLift} {ty : ssa.ValType} {id : ssa.ValId}
     (run : FnLift.new_val state ty = ok (id, after)) :
@@ -139,10 +137,8 @@ pending exception (the operand prefix keeps both). -/
 theorem handlers_retarget {ctx : Frontend.Context} {state : FnLift} {s t u : Frame}
     (agree : FrameHandlersAgree ctx state s t) (handlers : u.handlers = t.handlers)
     (caught : u.caught = t.caught) : FrameHandlersAgree ctx state s u := by
-  obtain ⟨rows, empty, payload⟩ := agree
-  refine ⟨rows, handlers.trans empty, ?_⟩
-  rw [payload]
-  simp only [caughtPayload, caught]
+  obtain ⟨rows, empty, sourceFree, targetFree⟩ := agree
+  exact ⟨rows, handlers.trans empty, sourceFree, caught.trans targetFree⟩
 
 /-- `list_of` of a list operand is its items. -/
 theorem list_of_list (items : alloc.vec.Vec beam.BeamArg) :

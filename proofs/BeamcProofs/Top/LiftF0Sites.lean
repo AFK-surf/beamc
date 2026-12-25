@@ -260,7 +260,7 @@ def CallArityBelow : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
     (ins : beam.BeamInstr) (n i : U64) (stop : Usize),
-    Setting runtime core real lifted folded → F0Only real →
+    Setting runtime core real lifted folded →
     (site : FramePlacement core s t) →
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins → ins.opcode.val = 78 →
     ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ 255 →
@@ -372,7 +372,7 @@ def XArgsBelow : Prop :=
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
     (site : FramePlacement core s t) (n : U64) (ids : alloc.vec.Vec ssa.ValId) (ins : beam.BeamInstr)
     (stop : Usize) (ix : U32),
-    Setting runtime core real lifted folded → F0Only real →
+    Setting runtime core real lifted folded →
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
     site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
     BeamcCore.Lift.ssa.lift.implicit_x ins = ok ix → n.val ≤ ix.val → ix.val ≤ n.val + 1 →
@@ -387,7 +387,7 @@ def LocalCalleeEntryF0 : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
     (site : FramePlacement core s t) (lab : U32) (callee : ssa.FuncId) (n : U64) (spc : Nat),
-    Setting runtime core real lifted folded → F0Only real → F0CodeFits real →
+    Setting runtime core real lifted folded → F0CodeFits real →
     FnLift.local_callee site.state site.lifted.input lab site.bytecode = ok (.Ok callee) →
     LiftHopGeneric.LocalCallDecoded site.context n lab spc → n.val ≤ 255 →
     ∃ (g : ssa.SsaFunction) (tpc : Nat),
@@ -1050,7 +1050,7 @@ theorem call_ext_f0 (inputs : F0Inputs)
   have width : values.length = n.val := by
     rw [mapM_some_length sourceRead]
     simp
-  have arity := inputs.arity runtime core real lifted folded s.frame t.frame ins n i stop setting allowed site found
+  have arity := inputs.arity runtime core real lifted folded s.frame t.frame ins n i stop setting site found
     opcode operands byte stopAt within
   have sameModule : s.currentModule = t.currentModule :=
     site.sourceMod.trans (site.functionMod.trans (congrArg Point.modAtom site.targetPc).symm)
@@ -1183,14 +1183,15 @@ theorem local_tail_closes {state after : FnLift} {input : LiftInput} {index bloc
   refine ⟨callee, ids, resolved, collected, closed, ?_⟩
   rw [outAt, outRow row rowAt]
 
-/-- **The F0 site of a local tail call (`call_last` 5 / `call_only` 6).** The source enters the
+/-- **The site of a local tail call (`call_last` 5 / `call_only` 6), in any program.** The source enters the
 function its label names (`callLocal` of the decoded entry PC); the lifter closed the placed row
 with a direct tail call to the function `local_callee` resolves, linked as `callDirect` of its
 entry (same module); entering it is a callee entry (`LOCAL-ENTRY-F0`). -/
-theorem local_tail_f0 (inputs : F0Inputs)
+theorem local_tail_f0 (inside : PlacementInsideF0) (uniqueIds : UniqueIds) (fits : PlacementFits)
+    (localEntry : LocalCalleeEntryF0) (xArgs : XArgsBelow)
     {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
-    {events : Trace} (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    {events : Trace} (setting : Setting runtime core real lifted folded)
     (codeFits : F0CodeFits real) (site : FramePlacement core s.frame t.frame)
     {ins : beam.BeamInstr} {n : U64} {lab : U32} {spc : Nat}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
@@ -1205,7 +1206,7 @@ theorem local_tail_f0 (inputs : F0Inputs)
     rcases opcode with h | h
     · exact .inl (UScalar.eq_of_val_eq (by simpa using h))
     · exact .inr (UScalar.eq_of_val_eq (by simpa using h))
-  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t setting site ins found
+  obtain ⟨stop, stopAt, within⟩ := inside runtime core real lifted folded s t setting site ins found
     (by rcases opcode16 with h | h <;> rw [h] <;> with_unfolding_all decide)
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   have arg0 : ins.args.val[0]? = some (.Unsigned n) := by
@@ -1215,14 +1216,14 @@ theorem local_tail_f0 (inputs : F0Inputs)
   obtain ⟨callee, ids, resolved, collected, finished, closedAt⟩ :=
     local_tail_closes found opcode16 arg0 arg1 dispatch site.active site.prefixAt
   have projected := setting.links
-  have unique := inputs.uniqueIds core real
-  have fitsRows := inputs.fits runtime core real lifted folded s.frame t.frame setting site
+  have unique := uniqueIds core real
+  have fitsRows := fits runtime core real lifted folded s.frame t.frame setting site
   obtain ⟨tail, lowered, targetAt⟩ :=
     closed_target site projected unique fitsRows stopAt within dispatch finished closedAt (fun _ => rfl)
   simp only [LiftSsaExt.termBlock, LiftSsaExt.term, Option.map_eq_some_iff] at lowered
   obtain ⟨ft, lowerTerm, rfl⟩ := lowered
-  obtain ⟨g, tpc, calleeAt, gMod, boxed, _, entered⟩ := inputs.localEntry runtime core real lifted folded
-    s.frame t.frame site lab callee n spc setting allowed codeFits resolved decoded byte
+  obtain ⟨g, tpc, calleeAt, gMod, boxed, _, entered⟩ := localEntry runtime core real lifted folded
+    s.frame t.frame site lab callee n spc setting codeFits resolved decoded byte
   obtain ⟨values, sourceRead⟩ : ∃ values,
       ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values := by
     have continues := step
@@ -1233,7 +1234,7 @@ theorem local_tail_f0 (inputs : F0Inputs)
   have width : values.length = n.val := by
     rw [mapM_some_length sourceRead]
     simp
-  have arity := inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids ins stop _ setting allowed
+  have arity := xArgs runtime core real lifted folded s.frame t.frame site n ids ins stop _ setting
     found stopAt within
     (ImplicitX.implicit_x_first (by rcases opcode16 with h | h <;> simp [h]) arg0)
     (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega)

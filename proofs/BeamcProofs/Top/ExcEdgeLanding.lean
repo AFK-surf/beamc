@@ -818,39 +818,28 @@ theorem callEdge_edge {ins ordinary : ssa.SsaInstr} {edge : ssa.BlockId}
 /-- **`ExcEdgeOp`**: the instruction the placed row carries at `k` is the one an opcode emitted
 whose edge is `exc_edge`'s under the site's handler stack (`call`, `call_ext`, `call_fun`, `apply`,
 `bif` / `gc_bif` with fail label 0): the edge came from an `exc_edge` run on a state grown from the
-site's with its cursor, handler stack and label table, which the rest of the dispatch grows into a
+site's with its cursor, registers, handler stack and label table, which the rest of the dispatch grows into a
 live cursor, and that edge is the `j`-th emitted instruction's, `k` being `j` past the row header. -/
 def ExcEdgeOp {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame}
     (site : LiftMixed.FramePlacement core s t) (k : Nat) : Prop :=
   ∃ (state exc after : FnLift) (index blk idx : Usize) (raw : U32) (j : Nat) (ins0 : ssa.SsaInstr),
     FnLift.exc_edge state site.lifted.input index = ok (.Ok (some raw), exc) ∧
-    LiftEmissionGrowth.Grows site.state state ∧ state.hstack = site.state.hstack ∧
+    LiftEmissionGrowth.Grows site.state state ∧ state.regs = site.state.regs ∧ state.hstack = site.state.hstack ∧
     state.label_block = site.state.label_block ∧ state.cur = some site.current ∧
     LiftEmissionGrowth.Grows exc after ∧ site.lifted.emitsIn blk idx after ∧
     site.original.instrs.val[j]? = some ins0 ∧ ssa.verify.instr_edge ins0 = ok (some raw) ∧
     k = j + (site.row.instrs.val.length - site.original.instrs.val.length)
 
-/-- **EXC-EDGE-LANDING, row form, any edge-carrying row.** At a placed site whose row carries at `k` an
-instruction with an exception edge (a call or a primitive) that came from `exc_edge` (`ExcEdgeOp`), the edge names a handler of the kind of
-the source frame's active handler. -/
-theorem exc_edge_row_landing_of_edge {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
-    [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
-    (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
+/-- The edge of the row's instruction at `k` is the dense number of the edge its emitted form names. -/
+theorem exc_edge_op_rank {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
     {s t : Frame} (site : LiftMixed.FramePlacement core s t)
-    {k : Nat} (op : ExcEdgeOp site k) {ins : ssa.SsaInstr} {edge : ssa.BlockId}
+    {k j : Nat} {ins ins0 : ssa.SsaInstr} {edge : ssa.BlockId} {raw dense : U32}
     (insAt : site.row.instrs.val[k]? = some ins) (insEdge : ssa.verify.instr_edge ins = ok (some edge))
-    {handler : Handler} {outer : List Handler} (active : s.handlers = handler :: outer)
-    (uncaught : s.caught = none) :
-    ∃ target, LiftSsaExt.exceptionTarget site.fn site.base edge = some target ∧ handler.kind = target.kind := by
-  obtain ⟨state, exc, after, index, blk, idx, raw, j, ins0, run, grownState, hstack, labels, cur, grown,
-    emission, ins0At, ins0Edge, kEq⟩ := op
-  -- `raw` is reached from the site's row
-  obtain ⟨ts, tsRun, cap⟩ := site.term_cap
-  have rawReached : LiftReachability.Reachable site.lifted.emitted.blocks raw.val :=
-    .edge site.reachable (LiftMixed.instr_successor site.originalAt tsRun cap ins0At ins0Edge)
-  obtain ⟨dense, target, rank, found, kind, rawRow, rawAt⟩ :=
-    exc_edge_landing setting codeFits site run grownState hstack labels cur grown emission rawReached
-      active uncaught
+    (ins0At : site.original.instrs.val[j]? = some ins0) (ins0Edge : ssa.verify.instr_edge ins0 = ok (some raw))
+    (kEq : k = j + (site.row.instrs.val.length - site.original.instrs.val.length))
+    (rawReached : LiftReachability.Reachable site.lifted.emitted.blocks raw.val)
+    {rawRow : ssa.SsaBlock} (rawAt : site.lifted.emitted.blocks.val[raw.val]? = some rawRow)
+    (rank : dense.val = LiftNumbering.reachableRank site.visited.val raw.val) : edge = dense := by
   -- the row's instruction at `k` is the remapped `ins0`, whose edge is `raw`'s dense number
   obtain ⟨ids, cdense, moved, final, header, _, crank, finalAt, finalInstrs, _, _, mw, same, others⟩ :=
     site.compacted_row site.originalAt site.reachable
@@ -874,8 +863,30 @@ theorem exc_edge_row_landing_of_edge {World : Type} {runtime : Runtime World} {c
   obtain ⟨d, _, _, _, idsRaw, dRank, _⟩ := others raw.val rawRow rawAt rawReached
   rw [BeamcProofs.Ssa.deref_val, idsRaw] at idsAt
   have e2 : d = new := Option.some.inj idsAt
-  have : edge = dense := UScalar.eq_of_val_eq (by rw [e1, ← e2, dRank, rank])
-  subst this
+  exact UScalar.eq_of_val_eq (by rw [e1, ← e2, dRank, rank])
+
+/-- **EXC-EDGE-LANDING, row form, any edge-carrying row.** At a placed site whose row carries at `k` an
+instruction with an exception edge (a call or a primitive) that came from `exc_edge` (`ExcEdgeOp`), the edge names a handler of the kind of
+the source frame's active handler. -/
+theorem exc_edge_row_landing_of_edge {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+    [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
+    {s t : Frame} (site : LiftMixed.FramePlacement core s t)
+    {k : Nat} (op : ExcEdgeOp site k) {ins : ssa.SsaInstr} {edge : ssa.BlockId}
+    (insAt : site.row.instrs.val[k]? = some ins) (insEdge : ssa.verify.instr_edge ins = ok (some edge))
+    {handler : Handler} {outer : List Handler} (active : s.handlers = handler :: outer)
+    (uncaught : s.caught = none) :
+    ∃ target, LiftSsaExt.exceptionTarget site.fn site.base edge = some target ∧ handler.kind = target.kind := by
+  obtain ⟨state, exc, after, index, blk, idx, raw, j, ins0, run, grownState, _, hstack, labels, cur, grown,
+    emission, ins0At, ins0Edge, kEq⟩ := op
+  -- `raw` is reached from the site's row
+  obtain ⟨ts, tsRun, cap⟩ := site.term_cap
+  have rawReached : LiftReachability.Reachable site.lifted.emitted.blocks raw.val :=
+    .edge site.reachable (LiftMixed.instr_successor site.originalAt tsRun cap ins0At ins0Edge)
+  obtain ⟨dense, target, rank, found, kind, rawRow, rawAt⟩ :=
+    exc_edge_landing setting codeFits site run grownState hstack labels cur grown emission rawReached
+      active uncaught
+  obtain rfl := exc_edge_op_rank site insAt insEdge ins0At ins0Edge kEq rawReached rawAt rank
   exact ⟨target, found, kind⟩
 
 /-- **EXC-EDGE-LANDING, row form.** At a placed site whose row carries at `k` an instruction with

@@ -736,7 +736,7 @@ theorem update_record_site
       rw [outcome] at evalT
       simp only [reprocess] at evalT
       exact .raises (LiftBranchTrace.RaiseSource.primitive fetched srcsRead' outcome')
-        (LiftBranchTrace.RaiseTarget.saved setup sourceClear site.handlers.2.1
+        (LiftMixed.RaiseTarget.saved setup sourceClear site.handlers.2.1
           (LiftBranchTrace.RaiseInstruction.primitive targetAtPc (.reference _ _ _ _) readF'
             (by simpa [LiftSsaExt.Primitive.eval] using evalT)))
   | some old =>
@@ -762,9 +762,11 @@ theorem update_record_site
       rw [← Nat.add_sub_cancel' grown]; exact primAt
     have excOp : ExcEdgeOp site (site.offset + (rowF.instrs.val.length - site.prefixRow.instrs.val.length)) :=
       ⟨st2, edged, after, site.bytecode, site.block, next, old, rowF.instrs.val.length, _, excRun,
-        growsRead, hstackR, labelsR, readyActive, growsTail, emission, primAtJ, rfl, by rw [site.offsetEq]; omega⟩
-    obtain ⟨target, caught, kindEq⟩ := exc_edge_row_landing_of_edge setting codeFits site excOp keptPrim
-      (edge := new) rfl sourceHandler uncaught
+        growsRead, regsR, hstackR, labelsR, readyActive, growsTail, emission, primAtJ, rfl,
+        by rw [site.offsetEq]; omega⟩
+    obtain ⟨target, caught, -, meet⟩ := exc_edge_row_meets setting codeFits site excOp keptPrim (edge := new) rfl
+      sourceHandler (tgt := ready.frame)
+      (by have moved := congrArg Point.modAtom done.point; exact moved) done.startRegisters
     have rowEq := lower_update_record_caught
       (fun old same => LiftSsaExt.reference_no_handler (same ▸ projected) site.lifted.installed located caught) lowered caught
     rw [writes, sizeVal, keysF] at rowEq
@@ -791,8 +793,8 @@ theorem update_record_site
       rw [outcome] at evalT
       simp only [reprocess] at evalT
       exact .raises (LiftBranchTrace.RaiseSource.primitive fetched srcsRead' outcome')
-        (LiftBranchTrace.RaiseTarget.current setup sourceHandler site.handlers.2.1
+        (LiftMixed.RaiseTarget.current setup sourceHandler site.handlers.2.1
           (LiftBranchTrace.RaiseInstruction.caught caughtAt readF'
-            (by simpa [LiftSsaExt.Primitive.eval] using evalT)) kindEq)
+            (by simpa [LiftSsaExt.Primitive.eval] using evalT)) meet)
 
 end BeamcProofs.Top.LiftRecordSites

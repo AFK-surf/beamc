@@ -58,7 +58,7 @@ theorem local_callee_of_row {state : FnLift} {input : LiftInput} {lab : U32} {in
 /-- The label rows of a placement's module name functions of that module. -/
 theorem placement_local_labels {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
     [ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
-    (setting : Setting runtime core real lifted folded) (allowed : F0Only real) {s t : Frame}
+    (setting : Setting runtime core real lifted folded) {s t : Frame}
     (site : FramePlacement core s t) :
     LocalLabels core site.lifted.input.mc.label_func.val site.fn.mod_atom.val := by
   obtain ⟨plan, info0, prep, _, _, atMc, -⟩ := site.lifted.origin _ setting.prog
@@ -69,31 +69,29 @@ theorem placement_local_labels {World : Type} {runtime : Runtime World} {core : 
     injection e with e
     exact e.symm
   subst planEq
-  obtain ⟨_, _, _, ctxAtom, -⟩ := placement_module_source setting allowed site
+  obtain ⟨-, -, ctxAtom, -⟩ := placement_module_pieces setting site
   have fnMod : site.fn.mod_atom.val = site.lifted.input.mc.mod_atom.val := site.functionMod.symm.trans ctxAtom
   rw [fnMod]
   exact LiftReachableFrames.LocalLabels.of_program real.lifts real.prepares
     (LiftFunctionCount.lift_program_ids_nodup real.lifts) atMc info0.module.hBounds
 
-/-- **`LOCAL-CALL-F0`.** -/
-theorem localCallSiteF0_of (inside : LiftF0Sites.PlacementInsideF0) (inBlock : LiftF0Sites.InBlockF0)
-    (unique : UniqueIds) (fits : PlacementFits) (wide : LayoutWide) (types : EntryTypesF0)
-    (localEntry : LiftF0Sites.LocalCalleeEntryF0) (xArgs : LiftF0Sites.XArgsBelow) :
-    LiftF0Sites.LocalCallSiteF0 := by
-  intro World runtime core _ real lifted folded entry s t s' events site ins n lab spc setting allowed
-    codeFits noHandlers uncaught empty reached found opcode operands decoded byte lowered fetched step
-  have opcode16 : ins.opcode = 4#u16 := UScalar.eq_of_val_eq (by simpa using opcode)
-  obtain ⟨clear, -⟩ := f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
-  have caught := f0_uncaught setting allowed noHandlers uncaught empty reached
-  obtain ⟨stop, stopAt, within⟩ := inside runtime core real lifted folded s t setting site ins found
-    (by rw [opcode16]; with_unfolding_all decide)
+/-- The lifter's run on a placed `call`: the emitted row, and room for its number and its result. -/
+theorem local_call_emission {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+    [ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (fits : PlacementFits) (types : EntryTypesF0) (setting : Setting runtime core real lifted folded) {s t : Frame}
+    (site : FramePlacement core s t) {ins : beamc_core.beam.BeamInstr} {n : U64} {lab : U32} {stop : Usize}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode16 : ins.opcode = 4#u16)
+    (operands : ins.args.val = [.Unsigned n, .Label lab])
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop) :
+    ∃ skip after, FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after) ∧
+      Nonempty (LocalCallRun site.state after site.lifted.input n lab) ∧ site.state.blocks.val.length < 2 ^ 32 ∧
+      site.state.val_types.val.length + 1 < 2 ^ 32 := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   obtain ⟨-, ⟨run⟩⟩ := local_call_run found opcode16 operands dispatch
-  -- the rows and values fit
   have retained := site.lifted.emitsIn_retained site.emission
   have rowsFit : site.state.blocks.val.length < 2 ^ 32 := by
     have bound : BeamcCore.Opt.ssa.verify.NONE.val < 2 ^ 32 := by scalar_tac
-    have fitsRows := fits runtime core real lifted folded s.frame t.frame setting site
+    have fitsRows := fits runtime core real lifted folded s t setting site
     by_contra large
     have last : site.lifted.emitted.blocks.val.length < site.state.blocks.val.length := by omega
     obtain ⟨_, beyond, _⟩ := retained.1 _ _ (List.getElem?_eq_getElem last)
@@ -106,24 +104,41 @@ theorem localCallSiteF0_of (inside : LiftF0Sites.PlacementInsideF0) (inBlock : L
     have hmax : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
     rw [hmax] at total
     omega
-  -- the source operation
-  obtain ⟨is, ref, image⟩ := f0_lowered_reference (by simp [LiftAdmit.opcodes_eq, opcode])
-    (by simp [LiftAdmit.dataOpcodes, opcode]) lowered
-  obtain rfl : is = [.callLocal spc ((List.range n.val).map FullBeam.Src.reg) (.keep 0)] := by
-    cases is with
-    | nil => simp at image
-    | cons a rest =>
-      simp only [List.map_cons, List.cons.injEq] at image
-      obtain ⟨head, tail⟩ := image
-      injection head with head
-      subst head
-      cases rest with
-      | nil => rfl
-      | cons _ _ => simp at tail
+  exact ⟨skip, after, dispatch, ⟨run⟩, rowsFit, valuesFit⟩
+
+/-- **The site of a placed `call`, in any program**, given that a protected row's edge names a handler of the kind of
+the source's active one (`landing`). -/
+theorem local_call_site (inside : LiftF0Sites.PlacementInsideF0) (unique : UniqueIds) (fits : PlacementFits)
+    (wide : LayoutWide) (types : EntryTypesF0)
+    (localEntry : LiftF0Sites.LocalCalleeEntryF0) (xArgs : LiftF0Sites.XArgsBelow)
+    {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
+    {events : Trace} (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
+    (site : FramePlacement core s.frame t.frame) {ins : beamc_core.beam.BeamInstr} {n : U64} {lab : U32} {spc : Nat}
+    (caught : s.frame.caught = none)
+    (landing : ∀ handler outer dsts id args edge target, s.frame.handlers = handler :: outer →
+      site.row.instrs.val[site.offset]? = some (.CallDirect dsts id args (some edge)) →
+      LiftSsaExt.exceptionTarget site.fn site.base edge = some target →
+      HandlersMeet core lifted handler outer target.handler s.frame t.frame)
+    (resumePc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode.val = 4)
+    (operands : ins.args.val = [.Unsigned n, .Label lab]) (decoded : LocalCallDecoded site.context n lab spc)
+    (byte : n.val ≤ 255)
+    (ref : Frontend.lowerInstruction site.context s.frame.point.pc ins =
+      some [.callLocal spc ((List.range n.val).map FullBeam.Src.reg) (.keep 0)])
+    (fetched : folded.fetch s.frame.point =
+      some (.reference (.callLocal spc ((List.range n.val).map FullBeam.Src.reg) (.keep 0))))
+    (step : LiftGuard.sourceStep runtime folded s = .next events s') :
+    ∃ width, ContinuingSite runtime folded lifted core s t width := by
+  have opcode16 : ins.opcode = 4#u16 := UScalar.eq_of_val_eq (by simpa using opcode)
+  obtain ⟨stop, stopAt, within⟩ := inside runtime core real lifted folded s t setting site ins found
+    (by rw [opcode16]; with_unfolding_all decide)
+  obtain ⟨skip, after, dispatch, ⟨run⟩, rowsFit, valuesFit⟩ :=
+    local_call_emission fits types setting site found opcode16 operands stopAt within
   -- the X bank
   have wideX := wide runtime core real lifted folded s.frame t.frame setting site
   have xRun := x_args_of_collected (input := site.lifted.input) (index := site.bytecode) run.collected
-  have xBelow := xArgs runtime core real lifted folded s.frame t.frame site n run.args ins stop _ setting allowed
+  have xBelow := xArgs runtime core real lifted folded s.frame t.frame site n run.args ins stop _ setting
     found stopAt within (ImplicitX.implicit_x_first (n := n) (.inl opcode16) (by simp [operands]))
     (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega)
     (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega) xRun byte
@@ -133,7 +148,7 @@ theorem localCallSiteF0_of (inside : LiftF0Sites.PlacementInsideF0) (inBlock : L
       projected := setting.links
       boxed := BoxedFunctions.of_program real.lifts
       uniqueFunctionIds := unique core real
-      labels := placement_local_labels setting allowed site
+      labels := placement_local_labels setting site
       fits := fits runtime core real lifted folded s.frame t.frame setting site
       valuesFit := valuesFit
       ins := ins
@@ -145,13 +160,13 @@ theorem localCallSiteF0_of (inside : LiftF0Sites.PlacementInsideF0) (inBlock : L
       shape := operands
       decoded := ref
       sourceAt := fetched
-      resumePc := inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
+      resumePc := resumePc
       stop := stop
       stopAt := stopAt
       within := within
       xBank := ⟨by omega, xBelow⟩
       uncaught := caught
-      landing := fun handler outer _ _ _ _ _ active => by rw [clear] at active; cases active }
+      landing := landing }
   obtain ⟨call, id, callee, labelAt, linked, placed⟩ := cursor.placed step
   -- the callee entries
   obtain ⟨args', operands', sourceAt', _, sourceRead, _⟩ := placed.rows
@@ -164,7 +179,7 @@ theorem localCallSiteF0_of (inside : LiftF0Sites.PlacementInsideF0) (inBlock : L
       obtain rfl := Option.some.inj (labelAt.symm.trans run.labelAt)
       exact run.named)
   obtain ⟨g, tpc, calleeAt, gMod, boxed, params, entered⟩ := localEntry runtime core real lifted folded
-    s.frame t.frame site lab id n spc setting allowed codeFits resolved decoded byte
+    s.frame t.frame site lab id n spc setting codeFits resolved decoded byte
   rw [calleeAt] at linked
   obtain ⟨-, targetPc⟩ := Prod.mk.inj (Option.some.inj linked)
   have width : call.arguments.length = n.val := by
@@ -180,5 +195,32 @@ theorem localCallSiteF0_of (inside : LiftF0Sites.PlacementInsideF0) (inBlock : L
     rw [sMod, tMod, ← sourcePc, ← targetPc]
     exact entered call.arguments width
   exact ⟨none, placed.continuing site entry' (.inr rfl)⟩
+
+/-- **`LOCAL-CALL-F0`.** No handler is open on F0 code. -/
+theorem localCallSiteF0_of (inside : LiftF0Sites.PlacementInsideF0) (inBlock : LiftF0Sites.InBlockF0)
+    (unique : UniqueIds) (fits : PlacementFits) (wide : LayoutWide) (types : EntryTypesF0)
+    (localEntry : LiftF0Sites.LocalCalleeEntryF0) (xArgs : LiftF0Sites.XArgsBelow) :
+    LiftF0Sites.LocalCallSiteF0 := by
+  intro World runtime core _ real lifted folded entry s t s' events site ins n lab spc setting allowed
+    codeFits noHandlers uncaught empty reached found opcode operands decoded byte lowered fetched step
+  obtain ⟨clear, -⟩ := f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
+  have caught := f0_uncaught setting allowed noHandlers uncaught empty reached
+  obtain ⟨is, ref, image⟩ := f0_lowered_reference (by simp [LiftAdmit.opcodes_eq, opcode])
+    (by simp [LiftAdmit.dataOpcodes, opcode]) lowered
+  obtain rfl : is = [.callLocal spc ((List.range n.val).map FullBeam.Src.reg) (.keep 0)] := by
+    cases is with
+    | nil => simp at image
+    | cons a rest =>
+      simp only [List.map_cons, List.cons.injEq] at image
+      obtain ⟨head, tail⟩ := image
+      injection head with head
+      subst head
+      cases rest with
+      | nil => rfl
+      | cons _ _ => simp at tail
+  exact local_call_site inside unique fits wide types localEntry xArgs setting codeFits site caught
+    (fun handler outer _ _ _ _ _ active => by rw [clear] at active; cases active)
+    (inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered) found opcode operands decoded
+    byte ref fetched step
 
 end BeamcProofs.Top.LiftHopGeneric

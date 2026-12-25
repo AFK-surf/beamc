@@ -301,9 +301,13 @@ theorem nifStart_step {runtime : Runtime World} {program : LiftSsaExt.Program} {
     (readA : arityOp.read s.frame.regs = some arityVal)
     (unloaded : nifLoadedAt runtime s.process.world modVal funVal arityVal = false) :
     LiftSsaExt.step runtime program s = .next [] (s.advance.withRegs (s.frame.regs.write dst (.bool false))) := by
+  have ran : FullSsa.exec runtime program.tables s (.ext (.nifStart modOp funOp arityOp args [dst] false)) =
+      .next [] (s.advance.withRegs (s.frame.regs.write dst (.bool false))) := by
+    simp [FullSsa.exec, FullSsa.execExt, FullSsa.execNifStart, readM, readF, readA, unloaded,
+      FullSsa.bindResults, FullSsa.nifFalse]
   rw [LiftSsaExt.step_of_fetch runtime program s atCode]
-  simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execExt, FullSsa.execNifStart, readM, readF, readA, unloaded,
-    FullSsa.bindResults, FullSsa.nifFalse]
+  simp only [LiftSsaExt.exec, ran]
+  exact LiftSsaExt.Program.finishTailCall_keeps_stack program s _ _ _ rfl
 
 /-- **The unloaded run of the query rows.** From the first constant row, the three moves, the query
 and the `Branch` on its result run silently, through the `no` edge. -/

@@ -44,6 +44,18 @@ theorem RegistersAgree.transport {a b : FnLift} {entry : List ssa.ValId} {source
     by rw [regs, lay]; exact dxs, by rw [regs, lay]; exact dys,
     by rw [regs, lay]; exact fs, by rw [regs, lay]; exact dfs⟩
 
+/-- `RegistersAgree` with a target register file that keeps every mapped SSA name's slot. -/
+theorem RegistersAgree.retarget {state : FnLift} {entry : List ssa.ValId} {source target target' : RegFile}
+    (agree : RegistersAgree state entry source target)
+    (kept : ∀ (j : Nat) (id : ssa.ValId), state.regs.val[j]? = some (some id) →
+      target' (CoreToFullSsa.slot entry id) = target (CoreToFullSsa.slot entry id)) :
+    RegistersAgree state entry source target' :=
+  ⟨fun i hi id bound => (agree.x_agree i hi id bound).trans (kept _ id bound).symm,
+    fun i hi id bound => (agree.y_agree i hi id bound).trans (kept _ id bound).symm,
+    agree.x_defined, agree.y_defined,
+    fun i hi id bound => (agree.f_agree i hi id bound).trans (kept _ id bound).symm,
+    agree.f_defined⟩
+
 /-- Mapped ⇒ defined (X bank): a mapped X register holds a value, and the
 target slot of its SSA name holds the same value. -/
 theorem RegistersAgree.mapped_defined_x {state : FnLift} {entry : List ssa.ValId}
@@ -584,12 +596,12 @@ theorem handler_end_dispatch_fields {state after : FnLift} {input : LiftInput}
   handler_stack_dispatch_fields atIndex (Or.inr opcode) run
 
 /-- The checked dispatch for OP_TRY_CASE reads its Y operand, applies the
-static pop, emits the three-result exception read and replaces the X names. -/
+static pop, allocates three values, emits the exception read and replaces the X names. -/
 theorem try_case_dispatch_fields {state after : FnLift} {input : LiftInput}
-    {index block : Usize} {ins : beam.BeamInstr} {y : U32}
+    {index block skip : Usize} {ins : beam.BeamInstr} {a : beam.BeamArg} {y : U32}
     (atIndex : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 106#u16)
-    (operand : ins.args.val[0]? = some (.YReg y))
-    (run : FnLift.lift_instr state input index block = ok (.Ok 0#usize, after)) :
+    (operand : ins.args.val[0]? = some a) (isY : a = .YReg y ∨ ∃ ty, a = .TypedReg y true ty)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
     ∃ (slot : U32) (popped allocated emitted clobbered : FnLift)
       (cls reason stacktrace : ssa.ValId) (readException : ssa.SsaInstr),
       slot.val = state.lay.nx.val + y.val ∧
@@ -601,7 +613,10 @@ theorem try_case_dispatch_fields {state after : FnLift} {input : LiftInput}
       FnLift.emit allocated readException = ok emitted ∧
       FnLift.clobber_x emitted = ok clobbered ∧
       after = { clobbered with regs := ((clobbered.regs.set 0#usize (some cls)).set
-        1#usize (some reason)).set 2#usize (some stacktrace) } := by
+        1#usize (some reason)).set 2#usize (some stacktrace) } ∧ skip = 0#usize ∧
+      ∃ first second, FnLift.new_val popped .Term = ok (cls, first) ∧
+        FnLift.new_val first .Term = ok (reason, second) ∧
+        FnLift.new_val second .Term = ok (stacktrace, allocated) := by
   have read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr)
       input.m.code index = ok ins := by
     simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, atIndex]
@@ -626,11 +641,16 @@ theorem try_case_dispatch_fields {state after : FnLift} {input : LiftInput}
     cases value
     change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _ at run
     rw [bind_ok] at run
-    obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2
+    obtain ⟨skipEq, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    have skipZero : skip = 0#usize := by cases skipEq; rfl
     change FnLift.lift_exception state input (alloc.vec.Vec.deref ins.args) 106#u16 index = _ at dispatch
-    have atOperand : Slice.index_usize (alloc.vec.Vec.deref ins.args) 0#usize = ok (.YReg y) := by
+    have atOperand : Slice.index_usize (alloc.vec.Vec.deref ins.args) 0#usize = ok a := by
       simp [Slice.index_usize, BeamcProofs.Ssa.deref_val, operand]
-    simp only [FnLift.lift_exception, atOperand, bind_ok, FnLift.rid] at dispatch
+    have resolved : FnLift.rid state a = (do
+        let i ← state.lay.nx + y
+        ok (some i)) := by
+      rcases isY with rfl | ⟨_, rfl⟩ <;> simp [FnLift.rid]
+    simp only [FnLift.lift_exception, atOperand, bind_ok, resolved] at dispatch
     obtain ⟨optionSlot, address, dispatch⟩ := (bind_eq_ok _ _ _).mp dispatch
     obtain ⟨slot, added, address⟩ := (bind_eq_ok _ _ _).mp address
     cases (Result.ok_injective address)
@@ -669,7 +689,8 @@ theorem try_case_dispatch_fields {state after : FnLift} {input : LiftInput}
       have sameBlocks := congrArg FnLift.blocks poppedFields.1
       have sameCurrent := congrArg FnLift.cur poppedFields.1
       exact ⟨slot, popped, allocated, emitted, clobbered, cls, reason, stacktrace, readException,
-        add_value added, stack, sameBlocks, sameCurrent, allocation, build, emit, clear, shape⟩
+        add_value added, stack, sameBlocks, sameCurrent, allocation, build, emit, clear, shape,
+        skipZero, first, second, classRun, reasonRun, traceRun⟩
 
 /-- Nonzeroing allocate and deallocate apply exactly the Y-bank reset.
 They do not emit any CoreSSA code, so their reference steps stutter on SSA. -/
