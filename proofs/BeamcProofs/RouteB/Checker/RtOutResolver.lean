@@ -327,7 +327,7 @@ theorem land_of {st : Nat → MachEv.State World} {k i j : Nat} (br : BranchRun 
     · obtain ⟨_, _, h1, -⟩ := hat
       rw [hop] at h1
       cases h1
-      exact ho.ne_growStack _ rfl
+      exact ho.ne_jcc _ _ rfl
     · exact (mid i0 h' hi0).noStub sb hat
   · have np : ¬ InProp P st j := by
       rintro (⟨i0, hi0, hu, hall⟩ | ⟨i0, hi0, hi2, rs0, -⟩)
@@ -340,10 +340,10 @@ theorem land_of {st : Nat → MachEv.State World} {k i j : Nat} (br : BranchRun 
               exact h3
             rcases ho with ⟨_, _, -, rfl⟩ | ⟨_, rfl⟩
             · exact (propOp_notCall p hop').2.2 _ _ rfl
-            · exact (propOp_notCall p hop').2.1 _ _ rfl
+            · exact (propOp_notCall p hop').1 _ _ rfl
           · rw [hop] at h3
             cases h3
-            exact ho.ne_jcc _ _ rfl
+            rcases ho with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> cases h
         · rcases hu with (⟨_, h3, -⟩ | ⟨_, _, _, h3, -⟩) | ⟨_, hc, ne, -⟩
           · rw [hop] at h3
             cases h3
@@ -835,9 +835,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     | returned v => exact absurd (ans.1.symm.trans hz) BL.xret0
     | raised e =>
       refine .resolver ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR,
-        fun cal h => by
-          obtain rfl : cal = .thunk .applyMfaPacked := Option.some.inj (h.symm.trans hcalS)
-          exact CutUnwindEntry.rowRaises_packed K.sem ?_ ?_⟩
+        fun cal h => ?_⟩
       · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := BL.res g cl.pos.val f n hopP hth
         refine ⟨ops, pcs, ⟨h1, ?_, ?_, h4, stack.1.2, ?_⟩, h5, h6⟩
         · show P.prog.funcs[(R.T.st k.1).func]? = some ops
@@ -847,34 +845,36 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           rw [fk]
           exact h3
         · exact callers k.1 cl.pos.val (.thunk .applyMfaPacked) hin (by rw [fk]; exact hcal) (fun h => h)
-      · intro m' f' a' hkey
-        have e := key.symm.trans hkey
-        simp only [Option.some.injEq, Prod.mk.injEq] at e
-        obtain ⟨e1, e2, e3⟩ := e
-        subst e1 e2 e3
-        exact ⟨small, adm⟩
-      · intro m' f' a' vals outcome w₂ evs hkey hrepr hst
-        have e := key.symm.trans hkey
-        simp only [Option.some.injEq, Prod.mk.injEq] at e
-        obtain ⟨e1, e2, e3⟩ := e
-        subst e1 e2 e3
-        rw [argsRepr_functional hrepr repr] at hst
-        have ho := hstep.symm.trans hst
-        simp only [Prod.mk.injEq] at ho
-        obtain ⟨ho, -, hev⟩ := ho
-        have reprX : ArgsRepr (heapView (P.X g).arch (P.X g).prog (movePc (R.T.st k.1) cl.pos.val))
-            ((List.range nr.val).map fun j => xWord abiReal (movePc (R.T.st k.1) cl.pos.val) j) us := by
-          rw [eA, eP]
-          exact repr
-        have stepX : (P.X g).runtime.bifStep (movePc (R.T.st k.1) cl.pos.val).proc.world
-            ((P.X g).prog.modAtom (movePc (R.T.st k.1) cl.pos.val).func) m.val fn.val us =
-              (.raised e, w₁, R.T.ev i) := by
-          rw [e4, eP]
-          exact hstep
-        obtain ⟨trs, t1, t2⟩ := BifRaise.raised_same bifRow md naX buX (stack.2.2.2.2.keep pk.handlers pk.stack) flX
-          (by rw [vlen]; exact adm) ahX modX sameX reprX stepX
-        rw [e4, e5] at t2
-        exact ⟨e, trs, ho.symm, t1, t2⟩
+      · obtain rfl : cal = .thunk .applyMfaPacked := Option.some.inj (h.symm.trans hcalS)
+        refine CutUnwindEntry.rowRaises_packed K.sem ?_ ?_
+        · intro m' f' a' hkey
+          have e := key.symm.trans hkey
+          simp only [Option.some.injEq, Prod.mk.injEq] at e
+          obtain ⟨e1, e2, e3⟩ := e
+          subst e1 e2 e3
+          exact ⟨small, adm⟩
+        · intro m' f' a' vals outcome w₂ evs hkey hrepr hst
+          have e := key.symm.trans hkey
+          simp only [Option.some.injEq, Prod.mk.injEq] at e
+          obtain ⟨e1, e2, e3⟩ := e
+          subst e1 e2 e3
+          rw [argsRepr_functional hrepr repr] at hst
+          have ho := hstep.symm.trans hst
+          simp only [Prod.mk.injEq] at ho
+          obtain ⟨ho, -, hev⟩ := ho
+          have reprX : ArgsRepr (heapView (P.X g).arch (P.X g).prog (movePc (R.T.st k.1) cl.pos.val))
+              ((List.range nr.val).map fun j => xWord abiReal (movePc (R.T.st k.1) cl.pos.val) j) us := by
+            rw [eA, eP]
+            exact repr
+          have stepX : (P.X g).runtime.bifStep (movePc (R.T.st k.1) cl.pos.val).proc.world
+              ((P.X g).prog.modAtom (movePc (R.T.st k.1) cl.pos.val).func) m.val fn.val us =
+                (.raised e, w₁, R.T.ev i) := by
+            rw [e4, eP]
+            exact hstep
+          obtain ⟨trs, t1, t2⟩ := BifRaise.raised_same bifRow md naX buX (stack.2.2.2.2.keep pk.handlers pk.stack) flX
+            (by rw [vlen]; exact adm) ahX modX sameX reprX stepX
+          rw [e4, e5] at t2
+          exact ⟨e, trs, ho.symm, t1, t2⟩
   -- the builtin returned
   have ret : ∀ i, k.1 ≤ i → i < k'.1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → AtResolver P (R.T.st i) →
       (R.T.st (i + 1)).m.regs P.arch.retReg ≠ 0 := fun i h1 h2 h3 h4 h5 => raised ⟨i, h1, h2, h3, h4, h5⟩
