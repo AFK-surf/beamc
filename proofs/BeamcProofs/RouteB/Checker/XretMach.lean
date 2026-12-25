@@ -39,11 +39,13 @@ open BeamcProofs.Sim
 
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
 
-/-- **A `CallFunc` or `CallRt ApplyMfa` whose step is an `End` is a tail resolver's**, and that step the third it pushed. -/
+/-- **A `CallFunc` or `CallRt ApplyMfa` whose step is an `End` is a tail resolver's**, and that step the third it
+pushed. -/
 theorem tailRes_end {W : SegCalls} {ci : Usize} {steps : List SymStep}
     (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : NoErr (W.C ci)) {j : Nat} {a : SymStep}
     (ha : steps[j]? = some a) (hE : a.kind = .End) {c : Call W.mf W.sigs W.atoms} (hc : W.C ci j = some c)
-    (hop : (∃ f n, c.op = .CallFunc f n) ∨ ∃ n, c.op = .CallRt .ApplyMfa n) : TailRes W c ∧ j = c.pB.steps.val.length + 2 := by
+    (hop : (∃ f n, c.op = .CallFunc f n) ∨ ∃ n, c.op = .CallRt .ApplyMfa n) :
+    TailRes W c ∧ j = c.pB.steps.val.length + 2 := by
   have tl : TailRes W c := by
     rcases hop with ⟨f, n, hop⟩ | ⟨n, hop⟩
     swap

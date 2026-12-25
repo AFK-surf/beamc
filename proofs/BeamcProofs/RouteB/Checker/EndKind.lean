@@ -105,7 +105,8 @@ theorem end_entry {ci : Usize}
     fun cond l h => np (kind_edge I en ha hE hc (.inr (.inr ⟨cond, l, h⟩)))
   exact ⟨e, kind_of_entry en.sorted ha hE hm hv, he⟩
 
-/-- **At a `.ret` step the op is a `Ret`, a call the producer reads as a tail resolver's (`CallFunc`, `CallRt ApplyMfa`),
+/-- **At a `.ret` step the op is a `Ret`, a call the producer reads as a tail resolver's (`CallFunc`, `CallRt
+ApplyMfa`),
 or a `Trap`.** -/
 theorem op_ret {ci : Usize}
     (I : BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 s.steps.val W.arF (W.C ci))

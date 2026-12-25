@@ -178,7 +178,8 @@ variable {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFun
 /-- **T14-MAKEFUN, the producer half**: a successful `one_op` on `CallRt MakeFun` read the callee `f`
 off `LeaSym args[1], XEntry(f)` (`xentry_before`), the free-variable count `n` off `args[3]`
 (`count_before`) and the user arity `k` off `args[2]` (`const_before`), checked `k = np − n` against
-the callee's parameter count `np` (`sigs[f]`), and emitted `Barrier{BAR_MAKE_FUN, [f], xreg_words n, roots}`, the producer
+the callee's parameter count `np` (`sigs[f]`), and emitted `Barrier{BAR_MAKE_FUN, [f], xreg_words n, roots}`, the
+producer
 state unchanged. `MakeFun`'s row (three arguments, `BAR_MAKE_FUN`) is `rt_row_makeFun_row`. -/
 theorem t14_makeFun {safepoint}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .MakeFun safepoint) pos sp start on_path

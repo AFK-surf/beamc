@@ -14,7 +14,8 @@ back in the caller, or the run ends (`LeftArm.left_return`, `left_stop`). Where 
 owed step enters it, and so does the machine's `TailJmpInd` (`EnterArm.enter_left`); where it ran a builtin, it answered
 `beamc_xret` (`TailW`) and returns as the packed one.
 
-Named premises: `RetClause.ret_clause`'s; `enter`, `XA`, `keep`, `slots`, `hrg`, `heap`, `sep` of `enter_left`; and `rt` of `left_return` (a function that ends in a tail BIF returns one
+Named premises: `RetClause.ret_clause`'s; `enter`, `XA`, `keep`, `slots`, `hrg`, `heap`, `sep` of `enter_left`; and `rt`
+of `left_return` (a function that ends in a tail BIF returns one
 `Term`, `CutRetTypes.wprog_ret`).
 -/
 
@@ -174,7 +175,8 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       have src := RetArm.low_next Sh hg src
       rw [e4] at src
       obtain ⟨σs', evs', h1, h2⟩ := enter_left Sh hRB hC hU hP TA XA A.nr enter one keep slots noEntry hop he (br he)
-        (by rw [hfn]; exact hg) opk cret nd (args _ _ _ H.call) hs ((ctx_at H.pos H.call ri).trans ctx) safe src hcsr sep
+        (by rw [hfn]; exact hg) opk cret nd (args _ _ _ H.call) hs ((ctx_at H.pos H.call ri).trans ctx) safe src hcsr
+        sep
         hrg heap
       exact ⟨σs', evs', .inl h1, .inr h2⟩
     have hx : (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret := by

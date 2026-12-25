@@ -406,7 +406,8 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
   refine ⟨K.quiet, Nat.le_of_eq ?_, n1, n2,
     inv_stay reads0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 lk lf (fn g hg).paths hp hx hsrc hI runs
       (opens k' (.hop trav.1 hop n1.1 n1.2.1)),
-    ⟨⟨K.outcome.trans run, K.alive⟩, CalleeRun.stackK_keep sk rfl K.frames K.callers, K.ahead, by rw [hfn]; exact rc⟩, hfn⟩
+    ⟨⟨K.outcome.trans run, K.alive⟩, CalleeRun.stackK_keep sk rfl K.frames K.callers, K.ahead, by rw [hfn]; exact rc⟩,
+      hfn⟩
   unfold wdepthT wdepth
   rw [K.frames, K.outcome]
 
@@ -455,7 +456,8 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
           Stacked P mabi R (StackR P mabi R row) eC' ks σs' k'
        else (R.Cut k' ∧ ¬ R.U k'.1) ∧ ∃ eC' pin', CutStart P g eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
           Stacked P mabi R (StackR P mabi R row) eC' ks σs' k') := by
-  obtain ⟨q, hd, n1, n2, hI', st', -⟩ := stay_next fn hRB hC hU hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf hop stubB
+  obtain ⟨q, hd, n1, n2, hI', st', -⟩ := stay_next fn hRB hC hU hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf hop
+    stubB
     trav ep hI pre hp hx hl hsrc arm runs opens stub mac stack keep
   refine ⟨σs, [], q.symm, ?_, ?_⟩
   · rw [if_neg (by rw [hsrc]; exact Bool.false_ne_true)]

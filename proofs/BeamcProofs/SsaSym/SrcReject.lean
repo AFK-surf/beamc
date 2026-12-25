@@ -143,7 +143,8 @@ theorem res_self_tail {β : Type} {f : ssa.SsaFunction} {ts : BeamcCore.CertChec
 
 /-- A dynamic tail apply does not fail with `VALID`. -/
 theorem src_tail_apply_nv {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.Opt.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {m fn : ssa.ValId} {args : Slice ssa.ValId} {arm : U32}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {m fn : ssa.ValId}
+    {args : Slice ssa.ValId} {arm : U32}
     {w : U64} :
     Res (BeamcCore.CertCheck.certcheck_mach.path_check.src_tail_apply ar f px ps m fn args arm w)
       (fun x => x.1 ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID) := by

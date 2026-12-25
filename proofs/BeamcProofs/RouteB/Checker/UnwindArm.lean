@@ -159,7 +159,8 @@ theorem resolver_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hR
         (BeamcProofs.Sim.F0.step_call' hcs (R.T.step i hin)).2 (hraised cal hcs)
       exact .inr (.inr (.inr (.inl (.inr ⟨i, by omega, by omega, hr, h1⟩))))
   obtain rfl : s = R.T.st i := hs.trans hsi.symm
-  obtain ⟨h1, h2⟩ := resolver_lands (Stack := Stack) hP hA hRB hE hW cl hin hcs hL hops hpc h0 hpend hfr hk (hW.next cal hcr)
+  obtain ⟨h1, h2⟩ := resolver_lands (Stack := Stack) hP hA hRB hE hW cl hin hcs hL hops hpc h0 hpend hfr hk
+    (hW.next cal hcr)
     lp below hr hcmp himm hload fold hz0 (hraised cal hcs) 0
   exact ⟨h1, depth_row rfl hsi hrun (BeamcProofs.Sim.F0.step_call' hcs (R.T.step i hin)).2 (hW.next cal hcr), _, h2⟩
 

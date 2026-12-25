@@ -158,7 +158,8 @@ theorem callInd_window {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g)
     rw [hcr] at ne
     simpa using ne
   refine ⟨j, by omega, by omega,
-    ⟨⟨⟨_, by rw [f0, p0]; exact hcal, .inl rfl⟩, ca.pB.resolver_pos, p0, .inl (by rw [f0]; exact hres0)⟩, ne'⟩, fun ht => ?_⟩
+    ⟨⟨⟨_, by rw [f0, p0]; exact hcal, .inl rfl⟩, ca.pB.resolver_pos, p0, .inl (by rw [f0]; exact hres0)⟩, ne'⟩, fun ht
+      => ?_⟩
   -- a tail call's fourth op is a `FrameExit`
   exfalso
   obtain ⟨q', hq', ht⟩ := ht

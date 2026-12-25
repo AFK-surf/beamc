@@ -435,7 +435,8 @@ theorem callees_of (len : low.functions.val.length = mach'.functions.val.length)
       rfl
   export_ := exports
 
-/-- **Every function of an accepted program may be entered by its x-entry**: its stub loads the function's parameters. -/
+/-- **Every function of an accepted program may be entered by its x-entry**: its stub loads the function's parameters.
+-/
 theorem enterable_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
       ok (k, opt_verify.VALID)) (L : LinkedX86 E mach')
     (A : ProgData low mach' certs sigs E p t D W) (hp : p.functions.val = low.functions.val.map (·.ssa))

@@ -79,7 +79,8 @@ theorem tail_next {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf 
   obtain ⟨hr, hop⟩ := ht
   have heq := c.eq
   rw [hr] at heq
-  obtain ⟨-, -, -, -, _, _, _, _, _, _, _, _, _, _, _, x, _, _, _, _, _, -, -, -, -, -, -, -, -, -, hx, -, hlen, s0, -⟩ :=
+  obtain ⟨-, -, -, -, _, _, _, _, _, _, _, _, _, _, _, x, _, _, _, _, _, -, -, -, -, -, -, -, -, -, hx, -, hlen, s0,
+    -⟩ :=
     BeamcProofs.RouteB.E2.one_op_tailRes hop heq
   have h := (I.stay _ a c ha hc (Or.inl (by omega)) (.inr hr) hne).2 (fun _ _ h => by rw [hr] at h; cases h) _ s0
   rw [h]
@@ -94,11 +95,13 @@ theorem tail_barrier {steps : List SymStep} {ar : XA} {C : Nat → Option (Call 
     ∃ a q imm args roots r0 ar1 ar2, steps[c.pB.steps.val.length]? = some a ∧
       a.kind = .Barrier (BeamcProofs.RouteB.E2.tailBar c.op) imm args roots ∧
       Rest c.pB q ∧ c.pB.ri.rets.val[0]? = some r0 ∧
-      mach_verify.segprod.call_clobbers q ar1 (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 r0])) = ok (a.writes, ar2) := by
+      mach_verify.segprod.call_clobbers q ar1 (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 r0])) = ok
+        (a.writes, ar2) := by
   obtain ⟨hr, hop⟩ := ht
   have heq := c.eq
   rw [hr] at heq
-  obtain ⟨-, -, -, -, q, imm, args, roots, ws, _, _, r0, _, _, _, _, _, ar1, ar2, _, _, rest, hr0, hws, -, -, -, -, -, -,
+  obtain ⟨-, -, -, -, q, imm, args, roots, ws, _, _, r0, _, _, _, _, _, ar1, ar2, _, _, rest, hr0, hws, -, -, -, -, -,
+    -,
     -, -, -, s0, -⟩ := BeamcProofs.RouteB.E2.one_op_tailRes hop heq
   have hlt := I.lt hc
   have ha : steps[c.pB.steps.val.length]? = some steps[c.pB.steps.val.length] :=

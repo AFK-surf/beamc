@@ -232,7 +232,8 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
 
 /-! ## The word a tail resolver's call jumps by -/
 
-/-- **At the `TailJmpInd` of a tail resolver's call the return register holds the resolver's answer**: the run was at the
+/-- **At the `TailJmpInd` of a tail resolver's call the return register holds the resolver's answer**: the run was at
+the
 resolver four steps before, it returned, and the check and the `FrameExit` keep the register. -/
 theorem word_tail (hP : ProducerOf P) (A : UnwArch P.arch P.prog) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = [])
     (hz : s0.m.pc = 0) {k : Nat} (hin : InLen τ.len k) (run : (τ.st k).outcome = .running)

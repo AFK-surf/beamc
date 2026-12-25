@@ -380,7 +380,8 @@ set_option maxHeartbeats 3000000 in
 theorem apply_mfa_tail_nDir {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32}
     {r : core.result.Result mach_verify.segprod.Op U16}
-    (h : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok (r, p', ar', first', prev')) : New NotDir p p' := by
+    (h : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok (r, p', ar', first', prev')) :
+    New NotDir p p' := by
   unfold mach_verify.segprod.apply_mfa_tail at h
   ba_auto
 

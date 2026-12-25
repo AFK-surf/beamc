@@ -817,7 +817,8 @@ theorem one_op_tailRes {op : beamc_core.mach.MachOp} (ho : ResOp op)
   · obtain ⟨a1, k, m, f, n, -, -, -, -, ht, -, hfe, hsp, e, args, imm, roots, ws, wx, vs, r8, nd, v, b, x, e', ar1, ar2,
       ar3, ar4, -, -, hr8, hcc, hcr, hfw, hnd, hi, hvs, c1, c2, c3, c4, c5, c6, c7, c8, -⟩ :=
       one_op_applyMfaPacked_tail hf h
-    refine ⟨?_, hfe, hsp, e, { p with resolved := some (m, f, n), resolver_pos := pos }, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    refine ⟨?_, hfe, hsp, e, { p with resolved := some (m, f, n), resolver_pos := pos }, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _,
       ⟨?_, ?_, ?_, ?_⟩, hr8, hcc, hcr, hfw,
       hnd, hi, hvs, c1, c2, c3, c4, c5, c6, c7, c8⟩
     · have pb : ∀ l, mach_verify.segprod.prop_block { p with resolved := some (m, f, n), resolver_pos := pos } mf l =
@@ -827,7 +828,8 @@ theorem one_op_tailRes {op : beamc_core.mach.MachOp} (ho : ResOp op)
       exact ht
     all_goals rfl
   · obtain ⟨h, e, -, -⟩ := SegprodTrace.one_op_applyMfa h
-    obtain ⟨_, _, _, _, -, -, -, -, -, -, -, ht, hfe, hsp, _, _, _, args, roots, ws, wx, vs, r8, nd, v, b, x, e', _, _, ar1,
+    obtain ⟨_, _, _, _, -, -, -, -, -, -, -, ht, hfe, hsp, _, _, _, args, roots, ws, wx, vs, r8, nd, v, b, x, e', _, _,
+      ar1,
       ar2, ar3, ar4, -, -, -, -, hr8, hcc, hcr, hfw, hnd, hi, hvs, c1, c2, c3, c4, c5, c6, c7, c8, -⟩ :=
       apply_mfa_tail_ok h
     exact ⟨ht, hfe, hsp, e, p, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, .refl p, hr8, hcc, hcr, hfw,

@@ -239,7 +239,8 @@ theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk) (UA : CutUnwin
       cases hret
   have hsrc := src_plain F tro segs hp hl hk
   obtain ⟨pr, st, hpr, tw⟩ := stack
-  obtain ⟨q, hd, n1, n2, hI', st', hfn⟩ := PlainStay.stay_next fn hRB hC hU hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf
+  obtain ⟨q, hd, n1, n2, hI', st', hfn⟩ := PlainStay.stay_next fn hRB hC hU hE h0 hz thunk htbl abs hP Sh hg T E0 no lk
+    lf sf
     hop stubB trav ep hI pre hp hx hl hsrc arm runs opens stub mac st keep
   exact ⟨hret, q, hd, n1, n2, leftAll_stay F.paths hp hx hsrc la, eC', pin, hI', ⟨pr, st', hpr,
       EnterStay.tailW_next hRB hC hP UA all entry hop (fun he => (mac he).1.stub) hfn n1.1 n1.2.1 st'.1.1 tw⟩, ent,

@@ -565,7 +565,8 @@ omit h0 hz in
 /-- **From a resolver that returned to its compare**: the row's step. -/
 theorem to_cmp {i : Nat} (hin : InLen τ.len (i + 1)) {σ : MachEv.State World} {q : Nat} (hsi : τ.st i = movePc σ q)
     {cal : MachEv.Callee}
-    (hcal : P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some cal) (hcr : CutWhole.ResolverCallee cal) (d : I64) :
+    (hcal : P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some cal) (hcr : CutWhole.ResolverCallee cal)
+    (d : I64) :
     BackAtPc (P.X g) σ (τ.st (i + 1)) d (q + 1) := by
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (τ.step i hin)
   obtain ⟨e1, e2, -, e4, -⟩ := Sh g hg

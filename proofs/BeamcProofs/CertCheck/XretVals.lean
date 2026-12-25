@@ -70,7 +70,8 @@ theorem xret_end_at {arms : Slice U32} {arE : BeamcCore.Opt.ssa_sym.sym.Arena} {
   obtain ⟨hdone, hop⟩ := tailCall_of_tailRes tl
   have heq := cl.eq
   rw [hdone] at heq
-  obtain ⟨-, -, -, -, _, _, _, _, _, _, vs, r8, nd, v, _, _, e1, _, _, _, ar4, -, hr0, -, -, -, hnd, hint, hvs, -, -, hev,
+  obtain ⟨-, -, -, -, _, _, _, _, _, _, vs, r8, nd, v, _, _, e1, _, _, _, ar4, -, hr0, -, -, -, hnd, hint, hvs, -, -,
+    hev,
     -, -, -, -, hends⟩ := BeamcProofs.RouteB.E2.one_op_tailRes hop heq
   rw [hr] at hr0
   cases hr0

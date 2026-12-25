@@ -371,14 +371,16 @@ theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
         cases hret
     obtain ⟨_, runs, ent⟩ := A.runs hk hl
     exact (LeftArm.plain_left R0 CutStepGlue.gcGrows S.trace S.arch S.all
-      (fun f h => ⟨(S.enter f h).cut.lt, (S.enter f h).cut.pc0⟩) S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk htbl r.abs
+      (fun f h => ⟨(S.enter f h).cut.lt, (S.enter f h).cut.pc0⟩) S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk htbl
+      r.abs
       S.prod S.shared hg G.table G.entry G.room F.link F.lits G.fwd hop stubB trav ep hI (G.grow i) hp hx hk
       (fun _ => arm) runs (fun _ h => r.opens h _ _) (A.stub hk hl) (fun he => ⟨br he, A.next hk hl he⟩) G.segs la hs.1
       (ent hs.2.1) hs.2.2 r.keep).2
   · exact LeftClause.left_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
       S.trace S.ret S.prod S.arch S.tail S.xabi
       (fun g hg => ⟨(S.fn g hg).table, (S.fn g hg).segs, (S.fn g hg).fwd⟩) hg
-      (cutLabels_of F G.entry) F.link F.lits G.edge G.room G.rets G.args G.ri S.enter r.keep r.slots G.mabi S.xret hop stubB trav ep hI la (G.grow i)
+      (cutLabels_of F G.entry) F.link F.lits G.edge G.room G.rets G.args G.ri S.enter r.keep r.slots G.mabi S.xret hop
+      stubB trav ep hI la (G.grow i)
       br hp hx hk M.al8 S.rets hs (r.tailXret S hg hop)
       (RaisingRun.retSafe_of S.prod S.thunk r.frames) (RaisingRun.pinCtx_here F hI hpx) M.sep A.regions
       ⟨M'.sep, M'.osep, M'.omem⟩

@@ -383,7 +383,8 @@ def AliveNode (ps : certcheck_mach.path_check.P) (ep : Nat) (r : Std.U32) : Prop
 
 /-- **The src side after a barrier paired with a `TailCallBif`** (SRC-TAIL-LEFT): the walk is at its exit `Return r`
 (the accepted src walk's own end: `src_walk`'s answer and arena), every barrier pair consumed, and the source waits at
-that `TailCallBif`, whose step returns `r`'s value `v` (`SrcGone`), or at a `TailCallApply` whose step enters an exported function
+that `TailCallBif`, whose step returns `r`'s value `v` (`SrcGone`), or at a `TailCallApply` whose step enters an
+exported function
 (`SrcEnters`); the target still has its frame exit and return to
 run. A tail call's result has no SSA value, so `r` is a `Fresh` node, without a meaning in `Es` (`SrcFreshNone`); that
 its word represents `v` is `rv` (`LeftWord`), known while `r` is alive: a barrier that does not collect keeps it, and

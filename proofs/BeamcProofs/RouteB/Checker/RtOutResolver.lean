@@ -312,7 +312,8 @@ theorem noFail_ind {g q0 : Nat} (T : TableOf P g) {s : MachEv.State World} (hf :
 code: `i` the resolver, `j` the step's end, past its check. -/
 theorem land_of {st : Nat → MachEv.State World} {k i j : Nat} (br : BranchRun P st k) (hki : k ≤ i) (hij : i + 3 ≤ j)
     (out : ¬ InRes P st i) (pass : ∀ m, k ≤ m → m < i → Passed P st m) (atR : AtResolver P (st i))
-    {op : beamc_core.mach.MachOp} (hop : opOf P (st i) = some op) (ho : BeamcProofs.RouteB.E2.ResOp op) (mid : ∀ m, i < m → m < j → Mid P (st m))
+    {op : beamc_core.mach.MachOp} (hop : opOf P (st i) = some op) (ho : BeamcProofs.RouteB.E2.ResOp op)
+    (mid : ∀ m, i < m → m < j → Mid P (st m))
     (last : ∀ r im, opOf P (st (j - 1)) ≠ some (.CmpRI r im)) (win : j = i + 3 → AtTailResolver P (st i))
     (nf : ¬ AtFail P (st j)) : ¬ InStub P st j ∧ ¬ Raising P st j ∧ ¬ InWindow P st j := by
   have quiet : ∀ m, i < m → m < j → P.tbl.calleeAt P.prog (st m).func (st m).m.pc = none :=
@@ -419,7 +420,8 @@ theorem check_run (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < P.nfun) 
   exact ⟨m, h1, h2, h3, by rw [h4, p1]⟩
 
 /-- **`Went` at a tail call's resolver**, packed or of terms. -/
-theorem went_tail (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86) {g : Nat} (hg : g < P.nfun)
+theorem went_tail (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86) {g : Nat}
+    (hg : g < P.nfun)
     {k k' : Nat} (hlt : k < k') (hin : InLen R.T.len k') (hB : MacroBounds.B P R.T.st k')
     (nB : ∀ j, k < j → j < k' → ¬ MacroBounds.B P R.T.st j) (br : BranchRun P R.T.st k) {pin : EntryPin} {ci : Usize}
     {y : WState} {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (A : RtAt P g pin (R.T.st k) ci y cl)
@@ -1005,7 +1007,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         rfl
       · refine ⟨tgtPc_resolver (τ := trajOf R) r.frames r.pc S.prod F.table S.shared hg
           (by rw [x86]; exact BeamcProofs.Sim.F0.archOk_x86) (by rw [x86]; decide) S.ret.rh
-          (len := k'.1) ⟨S.thunk, S.xret, fun i h rs pk => r.xret i (hin'.le h) rs pk⟩ CL hlt (Nat.le_refl _) hin' hB nB br hs
+          (len := k'.1) ⟨S.thunk, S.xret, fun i h rs pk => r.xret i (hin'.le h) rs pk⟩ CL hlt (Nat.le_refl _) hin' hB nB
+          br hs
           tpc sT (F.fwd ci hs) spR ctxR hf hcop hr ret, ?_⟩
         rw [seen_step F.table hs (F.fwd ci hs) sT hcop hf hr]
         exact reads_asBack hw

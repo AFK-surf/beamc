@@ -81,7 +81,8 @@ theorem src_rtcall {g : Nat} (F : FnFacts P g) (tr : P.TraceOk) (segs : SegsOk P
 
 /-- **Where the source is when a runtime call has returned** with the events `ev`, the machine at `σt'`: past the
 call's row, or still at it, a tail call's, its step owed. -/
-def Answered (P : WProg World) (mabi : MachEv.Abi) (X : CutCtx World) (Stack : List (Kont World) → State World → MachEv.State World → Prop)
+def Answered (P : WProg World) (mabi : MachEv.Abi) (X : CutCtx World)
+    (Stack : List (Kont World) → State World → MachEv.State World → Prop)
     (ks : List (Kont World)) (σt' : MachEv.State World) (ev : Trace) (σ1 σ' : State World) : Prop :=
   (¬ AtTail X σ1 ∧ (∃ e, FullSsa.step X.runtime X.code σ1 = .next e σ' ∧
       eraseInternalEvents e = eraseInternalEvents ev) ∧ Stack ks σ' σt') ∨

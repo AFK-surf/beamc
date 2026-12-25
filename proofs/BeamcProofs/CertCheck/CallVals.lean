@@ -506,7 +506,8 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   swap
   · -- a tail BIF's pair is a BIF's, a dynamic tail apply's an apply's
     exfalso
-    obtain ⟨_, _, _, _, _, _, hp, -, -, hopT⟩ := BeamcProofs.SsaSym.Ext.src_term_left hst (by rw [h2.hbu]; exact h2.hsb) hterm
+    obtain ⟨_, _, _, _, _, _, hp, -, -, hopT⟩ := BeamcProofs.SsaSym.Ext.src_term_left hst (by rw [h2.hbu]; exact h2.hsb)
+      hterm
     obtain ⟨bar, hb1, h, -⟩ := pair_barrier_op hp
     rw [hbz] at hb1
     cases hb1
