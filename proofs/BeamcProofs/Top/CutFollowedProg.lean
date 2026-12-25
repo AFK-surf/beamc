@@ -14,6 +14,7 @@ import BeamcProofs.Top.FunctionIds
 import BeamcProofs.Top.GuardRunsCutX86
 import BeamcProofs.Top.KeysOf
 import BeamcProofs.Top.LitKindsCut
+import BeamcProofs.Top.LitTables
 import BeamcProofs.Top.MoveStatOf
 import BeamcProofs.Top.SegStatOf
 import BeamcProofs.Top.StubStatOf
@@ -313,7 +314,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         ret := ret g hg
         link := linkOk_inst (fun _ => rfl) (fun g _ _ ha => litAddr_syms ha g) (A.acc g hg)
         lits := litFacts_inst rfl litSees litPtr
-        takes := takes_inst (litKinds_of_cut h) litSees (A.acc g hg)
+        takes := takes_inst (litKinds_of_cut h (LitTables.lower_literals cs.lowered)) litSees (A.acc g hg)
         stat := fun Es typed lits src => CutStatics.statics_of built rfl ids (row_of A hp_lowOf hg) (ver g hg)
           (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src }
   have exports := exports_lowOf cs built ((RuntimeAtomsAgree.names interned).trans lowNames.symm)
