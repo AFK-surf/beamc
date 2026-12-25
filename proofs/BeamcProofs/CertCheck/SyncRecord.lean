@@ -142,12 +142,13 @@ theorem src_sync_facts_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
             (.inr ⟨sb, bu, fr, ⟨rfl, hbk, hbu, hsb, ⟨arm, harm, hfr⟩, chR, rfl⟩⟩)⟩
     have okS := arOK_down frE finE
     have hsyn := pB.1.trans pS.1
+    have nov : arS0'.overflow = false := by
+      cases hov : arS0'.overflow
+      · rfl
+      · have := (pB.2.trans pS.2).1 hov
+        rw [okS.1] at this; cases this
     exact ⟨okS, BeamcProofs.SsaSym.Ext.ext_prefix ((pB.2.trans pS.2).2 okS.1 (by have := okS.2.1; omega)),
-      hsyn.log, hsyn.2 h0, by
-        cases hov : arS0'.overflow
-        · rfl
-        · have := (pB.2.trans pS.2).1 hov
-          rw [okS.1] at this; cases this, hsyn.1⟩
+      hsyn.log, hsyn.2 h0, nov, hsyn.1⟩
 
 /-- A src walk without blocks only grows the arena. -/
 theorem src_walk_empty_fr {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
