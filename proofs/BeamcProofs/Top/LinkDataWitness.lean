@@ -407,7 +407,6 @@ theorem bootEnteredL (lam : LamTable) {World : Type} (args : List FullVal) (ws :
         rw [yb, top]; omega
       hpAlign := by rw [top]; unfold youngBase; omega
       fresh := fun a ha => ⟨rfl, litsF0L_none_of_lt ?_⟩
-      noWrap := by rw [heapLimit, top]; unfold youngBase; omega
       offMem := fun _ _ h => by cases h
       literalsMem := fun a x h => ?_
       offSep := fun a h => ?_

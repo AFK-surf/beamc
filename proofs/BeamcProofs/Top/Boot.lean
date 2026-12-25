@@ -64,7 +64,7 @@ def maxEntryArgs : Nat := 255
 def ImmediateValue (v : FullVal) : Prop := ∃ w : BitVec 64, ∀ h : HeapView, FullRepr h w v
 
 /-- The most heap words the arguments of a covered boot take together: `2^44` words, `2^47`
-bytes, the x86-64 user address space `BootEnteredCore.noWrap` already cites (AArch64's is `2^48`:
+bytes, the x86-64 user address space `BootEnteredCore.sep` already cites (AArch64's is `2^48`:
 the same `2^44` words is a conservative choice there).
 The bound only makes the arguments fit a finite memory: it is the model's existence promise
 (`ExportBoot.nonempty`), not a limit of beamrt, and a covered call may still not reach the entry

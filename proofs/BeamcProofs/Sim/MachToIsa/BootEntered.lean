@@ -21,7 +21,9 @@ x-entry offsets `encode/mod.rs:989-995`). They are the ISA form of `ExportBoot.e
   `stack_limit ≤ sp`: see `limitHi` below (`call_xentry`, #1215);
 * `sep`: the young heap, the stack reservation and the `ProcessCtx` are distinct allocations
   (heap blocks, `alloc_stack`, the boxed `Process`); `heap_top ≤ heap_limit` (`ProcHeap`);
-  `heap_limit + 2^31 ≤ 2^64` (`Separated.limitRoom`: a user-space address, as in `noWrap` below);
+  `heap_limit + 2^31 ≤ 2^64` (`Separated.limitRoom`): `heap_limit ≤ young.end()` is a user-space
+  address, below `2^47` on x86-64 (Linux, OpenBSD) and `2^48` on AArch64 (Linux, macOS, OpenBSD)
+  (platform, trusted);
 * the three ways beamrt calls a compiled export with `beamrt_call_xentry`, with `args` and `noExit`
   per path:
   - **spawn** (`spawn(Fun)` / `spawn(M, F, Args)`, `exports.rs:2161-2165`): `spawn_compiled(apply_entry,
@@ -58,11 +60,7 @@ x-entry offsets `encode/mod.rs:989-995`). They are the ISA form of `ExportBoot.e
     is an old-generation, overflow or message-fragment word (`proc.off`: separate `Block`s,
     `heap.rs:3-5`) or a constant-area word (`literals`: the image's rodata and the literal storage
     registered at load, `program.rs:414-415`, not process memory). These are the places compiled
-    code stores to, so `OffInMem` survives its stores (`store_outside_off`, E4c);
-  - `noWrap`: `heap_limit + 8 * 2^24 < 2^64` (the largest inline allocation, `lower_rt.rs:77`,
-    E4c `maxInlineAllocBytes`): `heap_limit ≤ young.end()` is a user-space address, below `2^47`
-    on x86-64 (Linux, OpenBSD) and `2^48` on AArch64 (Linux, macOS, OpenBSD) (platform, trusted).
-    Redundant since `sep` bounds `heap_limit` by `2^64 - 2^31`; to be dropped in its own change.
+    code stores to, so `OffInMem` survives its stores (`store_outside_off`, E4c).
 * `offMem`, `literalsMem` (`MemHoldsOff` at the entry): the ghost `proc.off` and the constant area
   `literals` are views of machine memory, not copies: the old generation, `ProcHeap.overflow` and the
   message fragments are heap `Block`s the process's terms point into (`heap.rs:3-5`), and the
@@ -194,8 +192,6 @@ structure BootEnteredCore (arch : Arch) (abi : Abi) (literals : ConstArea) (ctxV
       (∃ f, CtxReal abi f ∧ (proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat ≤ a ∧
         a < (proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8) →
     proc.off a = none ∧ literals a = none
-  noWrap : (ctxWord abi (bootView heapV mem proc stackLo stackTop) .heapLimit).toNat + 8 * 2 ^ 24 <
-    2 ^ 64
   offMem : ∀ a x, proc.off a = some x → Memory.words mem a = some x
   literalsMem : ∀ a x, literals a = some x → Memory.words mem a = some x
   offSep : ∀ a, ((proc.off a).orElse fun _ => literals a).isSome →

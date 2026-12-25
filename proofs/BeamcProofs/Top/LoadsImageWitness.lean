@@ -375,7 +375,6 @@ theorem bootEntered {World : Type} (args : List FullVal) (ws : List (BitVec 64))
         rw [yb, top]; omega
       hpAlign := by rw [top]; unfold youngBase; omega
       fresh := fun _ _ => ⟨rfl, rfl⟩
-      noWrap := by rw [heapLimit, top]; unfold youngBase; omega
       offMem := fun _ _ h => by cases h
       literalsMem := fun _ _ h => by cases h
       offSep := fun _ h => by simp [bootProc, noLiterals, ConstArea.empty] at h
