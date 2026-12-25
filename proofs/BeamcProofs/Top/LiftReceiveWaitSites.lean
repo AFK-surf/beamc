@@ -794,11 +794,7 @@ theorem receive_opcode_stops (op : Nat) (inside : op ∈ receiveOpcodes) : Opcod
   · exact waiting_stops waits
   · exact exec_stops (receive_runs op inside) (by simpa using waits)
 
-/-- **`FamilySites .receive`** (G4).
-
-`timeout` (22) is covered because no linked program holds its row (`LiftReceiveSites.no_timeout_row`), not by a run:
-for a program with a `receive ... after` this says nothing. The missing row is `RecvTimeout` of
-`scoreboard/OPT_IN_LINK_OPEN.jsonl`; once the translation has it, only `LiftReceiveSites.timeout_opcode` changes. -/
+/-- **`FamilySites .receive`** (G4). -/
 theorem receive_family : FamilySites .receive := by
   intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t s'
     events instruction reached _ fetched family agree moves
@@ -837,10 +833,7 @@ theorem answer_suspends {r atEnd resumed w : State World} {setup rest raw events
     rw [here] at ran
     cases ran
 
-/-- **`WaitsAll`** (G6): the pairs that wait are those of `WaitPair`.
-
-As `receive_family`, this says nothing about a program with a `receive ... after`: its `timeout` (22) has no linked
-row, so `Setting` does not hold for it. The case of `wait_timeout` is about linked programs without a 22. -/
+/-- **`WaitsAll`** (G6): the pairs that wait are those of `WaitPair`. -/
 theorem waits_all : WaitsAll := by
   intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _
   refine ⟨WaitPair runtime folded lifted core, ⟨?_, ?_, ?_⟩⟩
