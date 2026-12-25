@@ -56,6 +56,33 @@ theorem termValue_of {ar : Arena} {st : MState} {x : U32}
   cases n <;> (try simp at h) <;>
     exact ⟨_, BeamcProofs.CertCheck.Rebuild.w_plain hn rfl, rfl⟩
 
+/-- **The node of a term value**, as `is_term_value` reads it: the leaf of a value in the state's `terms`, a term
+constant, or an operation whose result is a term. -/
+def TermVal (ar : Arena) (terms : List U32) (x : U32) : Prop :=
+  ∃ n, ar.nodes.val[x.val]? = some n ∧ match n with
+    | .Val _ => x ∈ terms
+    | .Int _ | .AtomC _ | .NilC | .FloatC _ | .LitC _ => True
+    | .Op op _ _ => certcheck_mach.term_result_op op = ok true
+    | _ => False
+
+theorem TermVal.mono {ar ar' : Arena} {terms : List U32} {x : U32} (pre : ar.nodes.val <+: ar'.nodes.val)
+    (h : TermVal ar terms x) : TermVal ar' terms x := by
+  obtain ⟨n, hn, h⟩ := h
+  exact ⟨n, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hn, h⟩
+
+theorem termVal_of {ar : Arena} {st : MState} {x : U32}
+    (h : certcheck_mach.is_term_value ar st x = ok true) : TermVal ar st.terms.val x := by
+  unfold certcheck_mach.is_term_value at h
+  obtain ⟨n, hg, h⟩ := (bind_eq_ok _ _ _).mp h
+  refine ⟨n, BeamcProofs.CertCheck.ArenaFacts.get_ok hg, ?_⟩
+  cases n
+  case Val u =>
+    show x ∈ st.terms.val
+    rw [← BeamcProofs.Ssa.deref_val]
+    exact BeamcProofs.CertCheck.Region.contains_mem h
+  case Op op a b => exact h
+  all_goals first | exact True.intro | (simp at h)
+
 /-- A `csr_leaf` other than `NONE` is an entry-word leaf `Csr(k)`. -/
 theorem csrLeaf_ne {ar : Arena} {v c : U32} (h : certcheck_mach.csr_leaf ar v = ok c)
     (hne : c ≠ ssa_sym.sym.NONE) :
@@ -194,7 +221,7 @@ def Keep (ar : Arena) (ep : Nat) (st : MState) (en : Bool) (roots saved : Slice 
   (∃ k, (wArena ar)[e.2.val]? = some (.Csr k) ∧ e.1 = UScalar.cast .U32 k ∧ HomeNone st e.1 en ∧
     certcheck_mach.loc_in saved (.Reg e.1) = ok true) ∨
   (certcheck_mach.loc_in roots (.Reg e.1) = ok true ∧
-    ∃ w, (wArena ar)[e.2.val]? = some w ∧ isValueNode w = true) ∨
+    ∃ w, (wArena ar)[e.2.val]? = some w ∧ isValueNode w = true ∧ TermVal ar st.terms.val e.2) ∨
   (certcheck_mach.loc_in roots (.Reg e.1) = ok true ∧
     ∃ c, (wArena ar)[e.2.val]? = some (.Imm c) ∧ c &&& abi.TAG_PRIMARY_MASK = abi.TAG_PRIMARY_IMMED) ∨
   (certcheck_mach.loc_in saved (.Reg e.1) = ok true ∧ certcheck_mach.loc_in roots (.Reg e.1) = ok false ∧
@@ -204,21 +231,21 @@ theorem Keep.mono {ar ar' : Arena} {ep : Nat} {st : MState} {en : Bool} {roots s
     {e : U32 × U32} (pre : ar.nodes.val <+: ar'.nodes.val) (h : Keep ar ep st en roots saved e) :
     Keep ar' ep st en roots saved e := by
   have preW := BeamcProofs.CertCheck.Coh.wArena_prefix pre
-  rcases h with ⟨k, hk, h1, h2⟩ | ⟨hl, w, hw, hv⟩ | ⟨hl, c, hc, hi⟩ | ⟨hl, hn, hs⟩
+  rcases h with ⟨k, hk, h1, h2⟩ | ⟨hl, w, hw, hv, ht⟩ | ⟨hl, c, hc, hi⟩ | ⟨hl, hn, hs⟩
   · exact .inl ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hk, h1, h2⟩
-  · exact .inr (.inl ⟨hl, w, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, hv⟩)
+  · exact .inr (.inl ⟨hl, w, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, hv, ht.mono pre⟩)
   · exact .inr (.inr (.inl ⟨hl, c, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hc, hi⟩))
   · exact .inr (.inr (.inr ⟨hl, hn, Stable.up preW hs⟩))
 
-/-- `Keep` reads only the state's `csr_homes` and `unboxed`. -/
+/-- `Keep` reads only the state's `csr_homes`, `unboxed` and `terms`. -/
 theorem Keep.congr {ar : Arena} {ep : Nat} {st st' : MState} {en : Bool} {roots saved : Slice Loc}
     {e : U32 × U32} (hh : st.csr_homes = st'.csr_homes) (hu : st.unboxed = st'.unboxed)
-    (h : Keep ar ep st en roots saved e) : Keep ar ep st' en roots saved e := by
+    (ht : st.terms = st'.terms) (h : Keep ar ep st en roots saved e) : Keep ar ep st' en roots saved e := by
   rcases h with ⟨k, hk, h1, h2, h3⟩ | h | h | ⟨hl, hn, hs⟩
   · refine .inl ⟨k, hk, h1, ?_, h3⟩
     unfold HomeNone at h2 ⊢
     rw [← csr_home_slot_congr hh]; exact h2
-  · exact .inr (.inl h)
+  · rw [ht] at h; exact .inr (.inl h)
   · exact .inr (.inr (.inl h))
   · refine .inr (.inr (.inr ⟨hl, hn, ?_⟩))
     unfold ubS; rw [← hu]; exact hs
@@ -274,7 +301,8 @@ theorem regKeeps_spec {ar ar1 : Arena} {st : MState} {roots saved : Slice Loc} {
       obtain ⟨b3, hb3, hb2⟩ := (bind_eq_ok _ _ _).mp hb2
       split at hb2
       · rename_i h3; subst h3
-        exact .inr (.inl ⟨hb1, termValue_of hb3⟩)
+        obtain ⟨w, hw, hv⟩ := termValue_of hb3
+        exact .inr (.inl ⟨hb1, w, hw, hv, termVal_of hb3⟩)
       · exact .inr (.inr (.inl ⟨hb1, isImm_node hb2⟩))
     · rename_i hbf
       have hbf' : b1 = false := by simpa using hbf
@@ -388,7 +416,7 @@ theorem loop2_step {roots saved : Slice Loc} {ar1 : Arena} {st1 : MState} {en : 
       rw [hr1'] at hjl'
       rcases Nat.lt_succ_iff_lt_or_eq.mp hjl' with hj2 | rfl
       · exact (hall j hj hj').2 hj2
-      · have kk := Keep.congr (st' := st1) rfl rfl (keep hkt)
+      · have kk := Keep.congr (st' := st1) rfl rfl rfl (keep hkt)
         rw [hixe, e0] at kk
         rw [e0]
         exact ⟨rfl, .inl ⟨rfl, kk⟩⟩

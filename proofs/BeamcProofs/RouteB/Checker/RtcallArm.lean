@@ -105,15 +105,15 @@ theorem rtcall_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat}
     (trav : R.Trav g c k0 i k) (hop : R.T.hop R.B R.E k ev k')
     (nx : (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k')
-    (running : (R.T.st k.1).outcome = .running) {eC : Nat → BitVec 64} {pin : EntryPin} {ks : List (Kont World)}
+    (running : (R.T.st k.1).outcome = .running) {eC eC' : Nat → BitVec 64} {pin : EntryPin} {ks : List (Kont World)}
     {σs : State World}
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
       (R.T.st k.1))
-    (runs : CallRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
+    (runs : CallRuns (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
       (R.T.st k.1) (R.T.st k'.1) (Answered (P.X g) Stack ks (R.T.st k'.1) ev))
     (opens : ∀ k', R.ATrav k0 (i + 1) k' →
       SlotOpens (P.X g) c (P.cm g k0) (push π i (p.choice i)) i (R.T.st k'.1))
-    (ent : EntryCsr P mabi eC ks) (pend : Pend P R ks k'.1) :
+    (ent : EntryCsr P mabi eC' ks (R.T.st k'.1)) (pend : Pend P R ks k'.1) :
     (∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
       (wholeChecked P mabi R Stack).Contract (wc (.resume g c (chOf p (i + 1)))) σs' k') ∨
     ∃ b σs' evs, ((b = true ∧ (semW P mabi R).SrcPlus σs evs σs') ∨

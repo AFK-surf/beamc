@@ -38,18 +38,18 @@ theorem inv_call (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCt
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
     {p : CPath} (hp : p ∈ paths) {c : Nat} {π : Nat → Nat} {i : Nat} (hext : Extends p c π i)
-    (hlt : i + 1 < p.shape.len) (hsrc : p.shape.src i = true) {entryCsr : Nat → BitVec 64} {pin : EntryPin}
+    (hlt : i + 1 < p.shape.len) (hsrc : p.shape.src i = true) {entryCsr entryCsr' : Nat → BitVec 64} {pin : EntryPin}
     {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {Q : State World → State World → Prop}
     (hI : Inv X entryCsr pin cm ma pw W c π i σs σt)
-    (runs : CallRuns X entryCsr pin c cm ma pw W (push π i (p.choice i)) i σs σt σt' Q)
+    (runs : CallRuns X entryCsr entryCsr' pin c cm ma pw W (push π i (p.choice i)) i σs σt σt' Q)
     (opens : SlotOpens X c cm (push π i (p.choice i)) i σt') :
     ∃ σ1 tr1 σ', ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧ eraseInternalEvents tr1 = [] ∧
       ProcKeep σs σ1 ∧ Q σ1 σ' ∧ (AtTail X σ1 → LeftAll X c (push π i (p.choice i)) (i + 1)) ∧
       (¬ AtTail X σ1 → LeftNone X c (push π i (p.choice i)) (i + 1)) ∧
-      Inv X entryCsr pin cm ma pw W c (push π i (p.choice i)) (i + 1) σ' σt' := by
+      Inv X entryCsr' pin cm ma pw W c (push π i (p.choice i)) (i + 1) σ' σt' := by
   obtain ⟨σ1, tr1, σ', run, er1, pk, hQ, evt⟩ := call_at R0 gcG S hP acc hp hext hlt hsrc hI runs
   have no : ∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',

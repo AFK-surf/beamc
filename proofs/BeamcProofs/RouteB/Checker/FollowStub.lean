@@ -92,26 +92,39 @@ theorem MemOwe.run (M : MemOwe P mabi s0) (τ : Traj (edgeW P mabi) s0) {n : Nat
     exact M.writes _ _ _ p (running_of_step hin) os bs xs
   moves := fun j hj => M.moves (upto τ (j + 1) (hn.le hj)) j rfl
 
+/-- **The run `τ` is followed up to position `n`**, by the whole-program instance on it, and it is known where it is. -/
+def FollowedTo (σ0 : State World) (τ : Traj (edgeW P mabi) s0) (n : Nat) : Prop :=
+  ∃ F : Followed P mabi σ0 τ, MacroFacts.FollowedAt F ∧ BoundaryOwes F n ∧ ∀ j, j ≤ n → RunPos.Pos P τ.st j
+
 /-- **What is known of the run `τ` at its positions**: what its steps write, how they move the heap register, what its
-resolvers gave, and the ops of the cold stubs it is in. With it `τ` is followed (`followSo`); `soFar_run` proves it one
-step at a time, so nothing of it is a premise. -/
-structure SoFar (τ : Traj (edgeW P mabi) s0) : Prop where
+resolvers gave, the ops of the cold stubs it is in, and that the run up to each position it steps from is followed. With
+it `τ` is followed (`followSo`); `soFar_run` proves it one step at a time, so nothing of it is a premise. -/
+structure SoFar (σ0 : State World) (τ : Traj (edgeW P mabi) s0) : Prop where
   mem : ∀ n, InLen τ.len n → MemRun τ n
   /-- `ResolverOk.xret`. -/
   xret : ∀ i, InLen τ.len (i + 1) → Resolved P τ.st i → (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret
   stub : StubOps τ
+  before : ∀ n (hn : InLen τ.len (n + 1)), FollowedTo σ0 (upto τ n (hn.le (Nat.le_succ n))) n
 
-theorem SoFar.le {τ : Traj (edgeW P mabi) s0} {m n : Nat} {hn : InLen τ.len n} (H : SoFar (upto τ n hn)) (h : m ≤ n) :
-    SoFar (upto τ m (hn.le h)) where
+theorem SoFar.le {σ0 : State World} {τ : Traj (edgeW P mabi) s0} {m n : Nat} {hn : InLen τ.len n}
+    (H : SoFar σ0 (upto τ n hn)) (h : m ≤ n) :
+    SoFar σ0 (upto τ m (hn.le h)) where
   mem := fun k hk =>
     have M := H.mem k ((inLen_upto n).le ((hk m rfl).trans h))
     ⟨M.writes, M.moves⟩
   xret := fun i hi => H.xret i ((inLen_upto n).le ((hi m rfl).trans h))
   stub := fun k hk => H.stub k ((inLen_upto n).le ((hk m rfl).trans h))
+  before := fun k hk => H.before k ((inLen_upto n).le ((hk m rfl).trans h))
 
-/-- **The run `τ` is followed up to position `n`**, by the whole-program instance on it, and it is known where it is. -/
-def FollowedTo (σ0 : State World) (τ : Traj (edgeW P mabi) s0) (n : Nat) : Prop :=
-  ∃ F : Followed P mabi σ0 τ, MacroFacts.FollowedAt F ∧ BoundaryOwes F n ∧ ∀ j, j ≤ n → RunPos.Pos P τ.st j
+/-- What is known of a run is known of the run up to any of its positions. -/
+theorem SoFar.cut {σ0 : State World} {τ : Traj (edgeW P mabi) s0} (H : SoFar σ0 τ) {m : Nat} (hm : InLen τ.len m) :
+    SoFar σ0 (upto τ m hm) where
+  mem := fun k hk =>
+    have M := H.mem k (hm.le (hk m rfl))
+    ⟨M.writes, M.moves⟩
+  xret := fun i hi => H.xret i (hm.le (hi m rfl))
+  stub := fun k hk => H.stub k (hm.le (hk m rfl))
+  before := fun k hk => H.before k (hm.le (hk m rfl))
 
 /-- **What every run from the boot state owes** (named premises). `writes`, `moves` and `xret` are asked of the next
 step only, of a run that is followed up to it. -/
@@ -119,21 +132,21 @@ structure RunsOwe (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (�
     (s0 : MachEv.State World) : Prop where
   /-- The preamble's reads (START-NODES); of the program, not of a run. -/
   start : ∀ g, g < P.nfun → ∀ c : Nat, BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c
-  steps : ∀ τ : Traj (edgeW P mabi) s0, SoFar τ → StepsOwe (selfRun τ) row
+  steps : ∀ τ : Traj (edgeW P mabi) s0, SoFar σ0 τ → StepsOwe (selfRun τ) row
   /-- A step from the running state a run is at, whose regions are apart, writes only what may be written. -/
   writes : ∀ (τ : Traj (edgeW P mabi) s0) n (hn : InLen τ.len n), (τ.st n).outcome = .running →
-    SoFar (upto τ n hn) → FollowedTo σ0 (upto τ n hn) n → MachEv.OffSeparated mabi P.prog (τ.st n) →
+    SoFar σ0 (upto τ n hn) → FollowedTo σ0 (upto τ n hn) n → MachEv.OffSeparated mabi P.prog (τ.st n) →
     MachEv.BinsSeparated mabi (τ.st n) → MachEv.XExtraSep mabi P.prog (τ.st n) →
     MachEv.StepWritesKeep P.arch mabi P.prog (τ.st n)
   /-- HEAP-BUMP-8: the next step, unless a runtime row, keeps the heap register or moves it to an aligned word of the
   young generation, given `HeapHere` at every state before it. -/
-  moves : ∀ (τ : Traj (edgeW P mabi) s0) n (hn : InLen τ.len (n + 1)), SoFar (upto τ n (hn.le (Nat.le_succ n))) →
+  moves : ∀ (τ : Traj (edgeW P mabi) s0) n (hn : InLen τ.len (n + 1)), SoFar σ0 (upto τ n (hn.le (Nat.le_succ n))) →
     FollowedTo σ0 (upto τ n (hn.le (Nat.le_succ n))) n →
     (∀ k, k ≤ n → HeapRun.HeapHere P.arch mabi (τ.st k)) →
     (¬ ∃ c, MachEv.RowSat P.arch mabi P.prog P.runtime P.tbl.signals (P.tbl.row c) (τ.st n) (τ.ev n) (τ.st (n + 1))) →
     HeapRun.HeapMoves P.arch mabi (τ.st n) (τ.st (n + 1))
   /-- `ResolverOk.xret`, at the next step. -/
-  xret : ∀ (τ : Traj (edgeW P mabi) s0) n (hn : InLen τ.len (n + 1)), SoFar (upto τ n (hn.le (Nat.le_succ n))) →
+  xret : ∀ (τ : Traj (edgeW P mabi) s0) n (hn : InLen τ.len (n + 1)), SoFar σ0 (upto τ n (hn.le (Nat.le_succ n))) →
     FollowedTo σ0 (upto τ n (hn.le (Nat.le_succ n))) n → Resolved P τ.st n →
     (τ.st (n + 1)).m.regs P.arch.retReg = P.prog.xret
   /-- T6: a position inside the stub of the branch at `i`, which is in no stub, is at one of the stub's ops. -/
@@ -209,19 +222,20 @@ theorem limit_run {τ : Traj (edgeW P mabi) s0} (m : Nat) (hin : InLen τ.len (m
   · exact MachEv.heapLimit_keep proc keep
 
 include S b O in
-theorem runOwes_of (τ : Traj (edgeW P mabi) s0) (H : SoFar τ) : RunOwes row τ where
+theorem runOwes_of (τ : Traj (edgeW P mabi) s0) (H : SoFar σ0 τ) : RunOwes row τ where
   start := O.start
   steps := O.steps τ H
   abs := abs_run S b τ
   stub := H.stub
   mem := fun m hin => memHere_run b m hin (H.mem m hin)
+  xret := H.xret
 
 /-- The run followed, what is known of it given. -/
-noncomputable def followSo (τ : Traj (edgeW P mabi) s0) (H : SoFar τ) : Followed P mabi σ0 τ :=
+noncomputable def followSo (τ : Traj (edgeW P mabi) s0) (H : SoFar σ0 τ) : Followed P mabi σ0 τ :=
   follow_of R0 S ulens hne hX hcert b τ (runOwes_of S b O τ H)
 
 /-- **What a followed run owes at its boundaries** (`BoundaryOwes`), what is known of it given. -/
-theorem owesSo (τ : Traj (edgeW P mabi) s0) (H : SoFar τ) {n : Nat} (hin : InLen τ.len n) :
+theorem owesSo (τ : Traj (edgeW P mabi) s0) (H : SoFar σ0 τ) {n : Nat} (hin : InLen τ.len n) :
     BoundaryOwes (followSo R0 S ulens hne hX hcert b O τ H) n := by
   have S0 : ProgStat P mabi row sigs := S P.cm P.ma P.pw
   obtain ⟨_, _, _, _, init, -⟩ := b.boot
@@ -231,7 +245,7 @@ theorem owesSo (τ : Traj (edgeW P mabi) s0) (H : SoFar τ) {n : Nat} (hin : InL
 
 include R0 S ulens hne hX hcert b O in
 /-- **Where the run is**, what is known of it given, at every position up to a running one. -/
-theorem posSo (τ : Traj (edgeW P mabi) s0) (H : SoFar τ) {n : Nat} (hin : InLen τ.len n)
+theorem posSo (τ : Traj (edgeW P mabi) s0) (H : SoFar σ0 τ) {n : Nat} (hin : InLen τ.len n)
     (run : (τ.st n).outcome = .running) : ∀ j, j ≤ n → RunPos.Pos P τ.st j := by
   have S0 : ProgStat P mabi row sigs := S P.cm P.ma P.pw
   exact pos_followed (followSo R0 S ulens hne hX hcert b O τ H)
@@ -241,7 +255,7 @@ theorem posSo (τ : Traj (edgeW P mabi) s0) (H : SoFar τ) {n : Nat} (hin : InLe
 
 include R0 S ulens hne hX hcert b O in
 /-- At a branch to a cold stub, what is known of the run up to it given. -/
-theorem fallsSo (τ : Traj (edgeW P mabi) s0) (H : SoFar τ) {i : Nat} (hin : InLen τ.len i)
+theorem fallsSo (τ : Traj (edgeW P mabi) s0) (H : SoFar σ0 τ) {i : Nat} (hin : InLen τ.len i)
     (run : (τ.st i).outcome = .running) {sb : mach_verify.segprod.Stub} (hat : AtStub P (τ.st i) sb) :
     GoesOnAt (P.W (τ.st i).func).mf.ops.val (τ.st i).m.pc sb.back := by
   have S0 : ProgStat P mabi row sigs := S P.cm P.ma P.pw
@@ -251,7 +265,7 @@ theorem fallsSo (τ : Traj (edgeW P mabi) s0) (H : SoFar τ) {i : Nat} (hin : In
 
 include R0 S ulens hne hX hcert b O in
 /-- A run of which it is known what its steps did is followed up to each running position. -/
-theorem followedTo_of (τ : Traj (edgeW P mabi) s0) (H : SoFar τ) {n : Nat} (hin : InLen τ.len n)
+theorem followedTo_of (τ : Traj (edgeW P mabi) s0) (H : SoFar σ0 τ) {n : Nat} (hin : InLen τ.len n)
     (run : (τ.st n).outcome = .running) : FollowedTo σ0 τ n :=
   ⟨followSo R0 S ulens hne hX hcert b O τ H, followedAt_of R0 S ulens hne hX hcert b τ (runOwes_of S b O τ H),
     owesSo R0 S ulens hne hX hcert b O τ H hin, posSo R0 S ulens hne hX hcert b O τ H hin run⟩
@@ -259,12 +273,13 @@ theorem followedTo_of (τ : Traj (edgeW P mabi) s0) (H : SoFar τ) {n : Nat} (hi
 include R0 S ulens hne hX hcert b O in
 /-- **What is known of a run up to each position**, one step at a time: the run up to `n` is followed, and each premise
 is asked of the step from there. At a position inside a cold stub the stub's branch is on the run before it. -/
-theorem soFar_run (τ : Traj (edgeW P mabi) s0) : ∀ n (hin : InLen τ.len n), SoFar (upto τ n hin) := by
+theorem soFar_run (τ : Traj (edgeW P mabi) s0) : ∀ n (hin : InLen τ.len n), SoFar σ0 (upto τ n hin) := by
   intro n
   induction n with
   | zero =>
     intro hin
-    refine ⟨fun m hm => ⟨fun j hj => ?_, fun j hj => ?_⟩, fun i hi => ?_, fun m hm hs => ?_⟩
+    refine ⟨fun m hm => ⟨fun j hj => ?_, fun j hj => ?_⟩, fun i hi => ?_, fun m hm hs => ?_,
+      fun k hk => absurd (hk 0 rfl) (Nat.not_succ_le_zero k)⟩
     · exact absurd (Nat.lt_of_lt_of_le hj (hm 0 rfl)) (Nat.not_lt_zero j)
     · exact absurd (Nat.lt_of_lt_of_le hj (hm 0 rfl)) (Nat.not_lt_zero j)
     · exact absurd (hi 0 rfl) (Nat.not_succ_le_zero i)
@@ -274,12 +289,13 @@ theorem soFar_run (τ : Traj (edgeW P mabi) s0) : ∀ n (hin : InLen τ.len n), 
   | succ n ih =>
     intro hin
     have hn : InLen τ.len n := hin.le (Nat.le_succ n)
-    have H : SoFar (upto τ n hn) := ih hn
+    have H : SoFar σ0 (upto τ n hn) := ih hn
     have run : (τ.st n).outcome = .running := running_of_step (τ := τ) hin
     have F : FollowedTo σ0 (upto τ n hn) n :=
       followedTo_of R0 S ulens hne hX hcert b O (upto τ n hn) H (inLen_upto n) run
     have M := H.mem n (inLen_upto n)
-    refine ⟨fun m hm => ⟨fun j hj => ?_, fun j hj => ?_⟩, fun i hi hr => ?_, fun m hm hs => ?_⟩
+    refine ⟨fun m hm => ⟨fun j hj => ?_, fun j hj => ?_⟩, fun i hi hr => ?_, fun m hm hs => ?_,
+      fun k hk => ?_⟩
     · rcases Nat.lt_succ_iff_lt_or_eq.mp (Nat.lt_of_lt_of_le hj (hm (n + 1) rfl)) with h | h
       · exact M.writes j h
       · subst h
@@ -297,22 +313,27 @@ theorem soFar_run (τ : Traj (edgeW P mabi) s0) : ∀ n (hin : InLen τ.len n), 
       · subst h
         obtain ⟨i, sb, h⟩ := hs
         have hle : i ≤ n := Nat.le_of_lt_succ h.1
-        have Hi : SoFar (upto τ i (hn.le hle)) := H.le hle
+        have Hi : SoFar σ0 (upto τ i (hn.le hle)) := H.le hle
         have runi : (τ.st i).outcome = .running := running_of_step (τ := τ) (hin.le h.1)
         have falls := fallsSo R0 S ulens hne hX hcert b O (upto τ i (hn.le hle)) Hi (inLen_upto i) runi (sb := sb) h.2.1
         exact O.inside τ i (n + 1) sb hin h
           (branch_out (τ := upto τ i (hn.le hle)) (inLen_upto i) Hi.stub h.2.1) falls
+    · rcases Nat.lt_succ_iff_lt_or_eq.mp (hk (n + 1) rfl) with h | h
+      · exact H.before k ((inLen_upto n).le h)
+      · subst h
+        exact F
 
 /-! ## Every run -/
 
 include R0 S ulens hne hX hcert b O in
 /-- **What is known of every run from a boot state.** -/
-theorem soFar_all (τ : Traj (edgeW P mabi) s0) : SoFar τ where
+theorem soFar_all (τ : Traj (edgeW P mabi) s0) : SoFar σ0 τ where
   mem := fun n hin =>
     have M := (soFar_run R0 S ulens hne hX hcert b O τ n hin).mem n (inLen_upto n)
     ⟨M.writes, M.moves⟩
   xret := fun i hi => (soFar_run R0 S ulens hne hX hcert b O τ (i + 1) hi).xret i (inLen_upto (i + 1))
   stub := fun m hm => (soFar_run R0 S ulens hne hX hcert b O τ m hm).stub m (inLen_upto m)
+  before := fun n hn => (soFar_run R0 S ulens hne hX hcert b O τ (n + 1) hn).before n (inLen_upto (n + 1))
 
 include R0 S ulens hne hX hcert b O in
 /-- **`MemOwe` of every run from a boot state**, for what reads it of a reachable state (`HeapAheadRun`). -/

@@ -30,7 +30,7 @@ variable {World : Type}
 
 /-- **What one accepted path's event is given** (`invBody_event`'s premises): the static facts of the path's
 walks, and the premises of the event that happened. -/
-structure EventPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
+structure EventPrem (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
     (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls)
@@ -43,20 +43,21 @@ structure EventPrem (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Ent
     (cur2 : certcheck_mach.Cursor) : Prop where
   nobad : ∀ k, ev ≠ .Bad k
   nofail : ∀ a b d, ev ≠ .Fails a b d
-  br : ∀ a cc t, ev = .Branch a cc t → BranchPrem X entryCsr pin c (cm pi ar0 w0) (ma pi ar0 w0) (pw pi ar0 w0) W pi
+  br : ∀ a cc t, ev = .Branch a cc t → entryCsr' = entryCsr ∧ BranchPrem X entryCsr pin c (cm pi ar0 w0)
+      (ma pi ar0 w0) (pw pi ar0 w0) W pi
       ci ar0 w0
     σs σs' σt σt' s choices y (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) psT cc t
   op : (∀ a cc t, ev ≠ .Branch a cc t) → OpenPrem X W pin ci σt σt'
     (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps'
   gc : ∀ k, ev = .Gc k → σs' = σs ∧ GcTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
-    X entryCsr pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' y
+    X entryCsr entryCsr' pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' y
     (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) psT ps'
   bar : ∀ step o imm args, ev = .Barrier step o imm args →
     BeamcProofs.CertCheck.Walk.InArena (ar2, st2) ∧
     BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar) ∧
     BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2) ∧
     BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
-      X entryCsr pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y
+      X entryCsr entryCsr' pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ar st cur step psT ps' ∧
     ∀ Zn vn npin fz, CohAtP (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn npin y psT) Zn
         (Reads.ofState (seen X W ci σt y).m)
@@ -101,7 +102,7 @@ def SrcMove (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
           certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev' =
             ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
           Facts ar2 →
-          EventPrem X entryCsr pin c (cm k0) (ma k0) (pw k0) W σs σs' (T.st k.1) (T.st k'.1) pi ci ar0 w0
+          EventPrem X entryCsr entryCsr pin c (cm k0) (ma k0) (pw k0) W σs σs' (T.st k.1) (T.st k'.1) pi ci ar0 w0
             X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ar st cur
             ev' ar2 st2 cur2)) ∧
       (¬ i + 1 < p.shape.len →

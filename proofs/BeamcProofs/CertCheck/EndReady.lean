@@ -100,7 +100,7 @@ def EndSt (X : CutCtx World) (arE : BeamcCore.Opt.ssa_sym.sym.Arena) (stE : cert
       Result.ok (st6, (room : Std.I64))
 
 /-- **An exit's callee-saved registers**: the check that each holds its entry leaf (`csr_exit_ok`), at the target
-walk's last state. For the callee's contract at its return (`CalleeKept`'s `csrBack`). -/
+walk's last state. For the callee's contract at its return (`RetMach.ret_into`'s `back`). -/
 def ExitCsr (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
     (e : opt_verify.seg.SegEnd) (ts : ssa_sym.ssa.TermSym) : Prop :=
   ∃ arT stT ar6 st6 arC ar7 st7, TgtEndAt X pi ci ar0 w0 e arT stT ∧ EndSt X arT stT ar6 st6 ∧ Fr ar6 arC ∧

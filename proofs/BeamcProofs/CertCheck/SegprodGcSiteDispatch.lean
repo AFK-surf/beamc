@@ -171,7 +171,7 @@ theorem offOK_start {mf : BeamcCore.Mach.mach.PhysMachFunction} {p0 : mach_verif
   rcases hd with rfl | rfl
   · exact .inl rfl
   · cases hs : core.option.Option.is_some p0.frame
-    · rw [hfr.2 hs]; exact .inl rfl
+    · rw [hfr.2.1 hs]; exact .inl rfl
     · have e := hfr.1 hs
       right
       have hf : (UScalar.hcast .I64 mf.frame_size).val = mf.frame_size.val := by

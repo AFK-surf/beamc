@@ -283,6 +283,7 @@ theorem linkedX86_inst {obj : Image} {st : Stages} {bootRet : BitVec 64} {litera
   roots := fun _ _ => rfl
   xret := (XRetFactsX86.xret_facts (certified_layout_same _ _ _ _ enc.layout) st.mach.functions.val.length).1
   tbl := ⟨_, _, rfl⟩
+  flags := fun _ => ⟨rfl, rfl⟩
 
 /-! ## The run's facts -/
 

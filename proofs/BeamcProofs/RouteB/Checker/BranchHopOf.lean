@@ -4,6 +4,7 @@ import BeamcProofs.CertCheck.SegprodBranch
 import BeamcProofs.CertCheck.SegprodLand
 import BeamcProofs.RouteB.Checker.AbsorbedOf
 import BeamcProofs.RouteB.Checker.EdgeAtPc
+import BeamcProofs.RouteB.Checker.Raising
 import BeamcProofs.RouteB.Checker.RunPos
 
 /-!
@@ -477,6 +478,17 @@ theorem cutLabels_of {g : Nat} (F : FnFacts P g) (E0 : EntryLabel P g) : CutLabe
   · obtain ⟨l, hop, hc⟩ := F.cutAt e he h0
     exact ⟨fun _ => ⟨l, hop⟩, fun l' hl => by rw [hop] at hl; cases hl; exact hc⟩
 
+/-- **At a cut point no check fails**: it is a function's first op or a `Label`. -/
+theorem nofail_cut {s : MachEv.State World} (code : P.prog.funcs[s.func]? = some (P.W s.func).mf.ops.val)
+    (CL : CutLabels P s.func) (h : AtCut P s) : ¬ AtFail P s := by
+  rintro ⟨-, q, _, imm, -, hq, ho, -⟩
+  obtain ⟨-, e, he, hpc⟩ := h
+  obtain ⟨l, hl⟩ := (CL e he).1 (by omega)
+  have ho : P.prog.opAt s.func s.m.pc = some (.CmpRI (P.W s.func).p0.ri.cret imm) := ho
+  simp only [MachEv.Prog.opAt, code, Option.bind_eq_bind, Option.bind_some] at ho
+  rw [hpc, hl] at ho
+  cases ho
+
 theorem not_atCut_of {g : Nat} (CL : CutLabels P g) {s : MachEv.State World} (hf : s.func = g)
     (af : AfterGoto (P.W g).mf.ops.val s.m.pc)
     (nl : ∀ l, (P.W g).mf.ops.val[s.m.pc]? = some (.Label l) → ¬ IsCut (P.W g).p0 l) : ¬ AtCut P s := by
@@ -498,6 +510,7 @@ structure Passed (P : WProg World) (st : Nat → MachEv.State World) (m : Nat) :
   np : ¬ Produced P (st m)
   call : P.tbl.calleeAt P.prog (st m).func (st m).m.pc = none
   cut : ¬ AtCut P (st (m + 1))
+  ncmp : ∀ r imm, opOf P (st m) ≠ some (.CmpRI r imm)
 
 /-- **What BRANCH-HOP asks of the boundary `k` a branch's macro step starts at** (named premises). -/
 structure BranchRun (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop where
@@ -510,6 +523,16 @@ structure BranchRun (P : WProg World) (st : Nat → MachEv.State World) (k : Nat
   prop : ¬ InProp P st k
   /-- nor at the jump into it: the call before it did not raise. -/
   unw : ¬ UnwindJump P (st k)
+
+/-- An op the producer goes over outside a resolver's call is no `CmpRI`. -/
+theorem ncmp_of {g : Nat} (code : P.prog.funcs[g]? = some (P.W g).mf.ops.val) {s : MachEv.State World} (hf : s.func = g)
+    {ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hp : s.m.pc = ca.pos.val)
+    (nr : ¬ ((∃ reg n, ca.op = .CallInd reg n) ∨ ∃ reg imm, ca.op = .CmpRI reg imm)) :
+    ∀ r imm, opOf P s ≠ some (.CmpRI r imm) := by
+  intro r imm h
+  have h1 : opOf P s = some ca.op := call_opAt ca (by rw [hf]; exact code) hp
+  rw [h1] at h
+  exact nr (.inr ⟨r, imm, Option.some.inj h⟩)
 
 /-- An op the producer goes over is no `FrameExit`. -/
 theorem goto_notExit {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
@@ -699,7 +722,7 @@ theorem run_absorbed (CL : CutLabels P g) {n k0 : Nat} (hin : InLen τ.len n)
       rcases Nat.lt_or_ge m k with h | h
       · exact hist m h1 h
       · obtain rfl : m = k := by omega
-        exact ⟨hgo, hnu hgo, not_produced_of_goto T hf hp hr np ok' nr, hnc, cut⟩
+        exact ⟨hgo, hnu hgo, not_produced_of_goto T hf hp hr np ok' nr, hnc, cut, ncmp_of T.code hf hp nr⟩
     rcases ih hy (k + 1) (by omega) hlt hist' (not_inRes_succ out hnc) (not_unwind_of hf1 af) hf1 hp1 with
       ⟨i, h1, h2, h3, h4, h5, h6, h7⟩ | h
     · refine .inl ⟨i, by omega, h2, hsp.symm.trans h3, by rw [h4, e1]; rfl, h5, h6, ?_⟩
