@@ -15,7 +15,8 @@
 # Lean: the headline is stated at `certifiedMode` (`CERTIFIED_BUILD`) and `cutSwitch_certifiedMode`
 # proves the bit is 0 there.
 #
-# `check-cut-switch-unset.sh --self-test` checks that each rule refuses its own violation.
+# `check-cut-switch-unset.sh --self-test` checks that each rule refuses its own violation, and that an
+# unchanged copy is accepted.
 set -euo pipefail
 
 # The non-comment lines that hold the word $1, as `file:line`, outside crates/*/tests/.
@@ -86,10 +87,19 @@ self_test() {
   dir=$(mktemp -d)
   # shellcheck disable=SC2064
   trap "rm -rf -- '$dir'" EXIT
-  refuses() { # file, sed program, what
+  copy() {
     rm -rf -- "$dir/t"
     mkdir "$dir/t"
     cp -R crates tools "$dir/t/"
+  }
+  # Otherwise a copy that fails for another reason would pass every case below.
+  copy
+  if ! (cd "$dir/t" && check); then
+    echo "self-test: refused: an unchanged copy" >&2
+    return 1
+  fi
+  refuses() { # file, sed program, what
+    copy
     sed -i.bak "$2" "$dir/t/$1"
     if cmp -s "$dir/t/$1" "$1"; then
       echo "self-test: the change for '$3' changed nothing" >&2
@@ -112,6 +122,6 @@ cd "$(dirname "$0")/.."
 check
 if [ "${1:-}" = --self-test ]; then
   self_test
-  echo "OK: each rule refuses its violation."
+  echo "OK: each rule refuses its violation, and an unchanged copy is accepted."
 fi
 echo "OK: only --certified --cut-switch builds with CUT_SWITCH."
