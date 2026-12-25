@@ -16,8 +16,8 @@ At a `Gc` step of an accepted path whose call is a `Jcc` to a cold stub the macr
 
 The room a `GcAlloc` stub promises (`HeapPrem`, E2-ROOM) is there on both ways (`room_stub`): not taken, the inline heap
 check has compared it (`RunRoom.room_below`; `chk_of`: along the run); taken, the runtime made it
-(`StubStill.alloc_room`). `low`: the heap limit is `2 ^ 31` below the top of the address space, so the check's `Lea`
-does not wrap (OPEN: the machine model bounds the limit from below alone).
+(`StubStill.alloc_room`). The check's `Lea` does not wrap: the heap limit is `2 ^ 31` below the top of the address
+space (`Separated.limitRoom`).
 
 `StubStat`: what these ask of a function beyond `FnStat` and `MoveStat`.
 -/
@@ -507,8 +507,7 @@ theorem room_stub (real : mabi = abiReal) {dep : Nat → Nat → Bool} {fl : Nat
     (B : StubStep (P.W g) ci y y' c l sp rm ro ke sb) {k i k' : Nat}
     (A : AtBranch P R.T.st g k i k' c.pos.val cond l sb) (hin : InLen R.T.len k') (fk' : (R.T.st k').func = g)
     (here : ∀ m, k ≤ m → m ≤ k' → RunHere P dep (R.T.st m))
-    (chk : ∀ m, k ≤ m → m < k' → RunRoom.CheckInv P.prog (R.T.st m))
-    (low : (RunRoom.hlim (R.T.st k)).toNat + 2 ^ 31 ≤ 2 ^ 64) (hrm : 0 < rm.val) :
+    (chk : ∀ m, k ≤ m → m < k' → RunRoom.CheckInv P.prog (R.T.st m)) (hrm : 0 < rm.val) :
     ((R.T.st k').m.regs Arch.x86.heapReg).toNat + rm.val ≤
       (MachEv.ctxWord (P.X g).mabi (R.T.st k') .heapLimit).toNat := by
   have F := S.fn g hg
@@ -549,7 +548,7 @@ theorem room_stub (real : mabi = abiReal) {dep : Nat → Nat → Bool} {fl : Nat
     have e1 : (R.T.st i).m.regs = (R.T.st k).m.regs := by rw [A.moved]; rfl
     have e2 : RunRoom.hlim (R.T.st i) = RunRoom.hlim (R.T.st k) := by rw [A.moved]; rfl
     have h := RunRoom.room_below (chk i A.ge A.lt) C (by rw [A.moved]; show c.pos.val = _; omega)
-      (here i A.ge (Nat.le_of_lt A.lt)).heap.sep.1 (by rw [e2]; exact low) hoff
+      (here i A.ge (Nat.le_of_lt A.lt)).heap.sep.1 (here i A.ge (Nat.le_of_lt A.lt)).heap.sep.limitRoom hoff
       (by rw [A.moved, condition_movePc]; exact nt)
     rw [e1, e2] at h
     have em : ∀ s : MachEv.State World, MachEv.ctxWord mabi s .heapLimit = MachEv.ctxWord abiReal s .heapLimit :=
@@ -639,14 +638,13 @@ variable {k0 i c : Nat} {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : 
 
 include S r x86 hg G H frame hop hr hpc hs hT hb hi hte fa2 sT hk ho B in
 /-- **`StayTgt.gc` at a branch to a cold stub**, taken or not. `out`, `fk'`: where the macro step ends
-(`ExitFacts.next`). `chk`: `chk_of`; `low`: the module head. -/
+(`ExitFacts.next`). `chk`: `chk_of`. -/
 theorem gcTgt_stub (R0 : Reads) (real : mabi = abiReal) {dep : Nat → Nat → Bool}
     {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) (epo : EpochOpens R)
     (ha : R.ATrav k0 (i + 1) k') (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1)
     (out : ¬ InStub P R.T.st k'.1) (fk' : (R.T.st k'.1).func = g)
     (here : ∀ m, k.1 ≤ m → m ≤ k'.1 → RunHere P dep (R.T.st m))
-    (chk : ∀ m, k.1 ≤ m → m < k'.1 → RunRoom.CheckInv P.prog (R.T.st m))
-    (low : (RunRoom.hlim (R.T.st k.1)).toNat + 2 ^ 31 ≤ 2 ^ 64) :
+    (chk : ∀ m, k.1 ≤ m → m < k'.1 → RunRoom.CheckInv P.prog (R.T.st m)) :
     GcTgt (ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
         (P.pw g k0 pi ar0 w0) y psT)
       (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin (P.W g) ci (P.cm g k0 pi ar0 w0) (P.ma g k0 pi ar0 w0)
@@ -668,7 +666,7 @@ theorem gcTgt_stub (R0 : Reads) (real : mabi = abiReal) {dep : Nat → Nat → B
       (EmptyWire.facts_at hr.2.1 hr.2.2.1 (Nat.lt_of_succ_lt hr.2.2.2.1) hT hy).1).2.2, G.hreg, x86]
   have prem : ∀ sep osep, Prem (P.X g) (R.T.st k'.1) rm ar st ro ke ps' y (Reads.ofState (R.T.st k.1).m)
       (sp != ssa_sym.sym.NONE) (zonesAfter (P.X g) (R.T.st k'.1) sep osep) :=
-    prem_of hname (room_stub S r x86 hg G H frame real cs hs sT ho B A hin fk' here chk low)
+    prem_of hname (room_stub S r x86 hg G H frame real cs hs sT ho B A hin fk' here chk)
   refine gcTgt_of S hg G hr hpc hs hT hb hi hte fa2 sT hk R0 Q.memOpen B.slots8 ?_
   rcases branch_cases F.table A hin B.goes with ⟨⟨q, moved⟩, -⟩ | ⟨-, nl, lt, pl, hpl, at'⟩
   · exact site_id Q ho B framed moved eC nf prem
