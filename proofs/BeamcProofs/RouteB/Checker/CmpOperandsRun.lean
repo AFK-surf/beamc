@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.CmpOperands
+import BeamcProofs.CertCheck.EventZones
 import BeamcProofs.CertCheck.PairedStep
 import BeamcProofs.RouteB.Checker.GuardPreRun
 
@@ -95,7 +96,7 @@ variable {pi : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
   {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits} {tr : List (Nat × Nat)} {i : Nat}
 
 /-- **At a `B_BIFCMP` step the walk of an accepted path accepts the comparison**: it resolves the barrier's arguments
-into `A0`, and the operand check passes. -/
+into `A0`, the operand check passes, and the walk stops there with a `Gc` event. -/
 theorem cmp_next (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X pi ci tr)
     (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hr : y.2.2.2.2 = true) (hsg : ci.val < X.segs.val.length)
     (small : y.2.2.1.step.val ≠ opt_verify.seg.NONE.val) {a : SymStep}
@@ -104,7 +105,11 @@ theorem cmp_next (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X p
     (hk : a.kind = .Barrier mach_verify.segprod.B_BIFCMP imm xs ro) :
     ∃ out A0 S0, certcheck_mach.resolve_all y.1 y.2.1 (alloc.vec.Vec.deref xs) = ok (out, A0, S0) ∧
       certcheck_mach.cmp_operands_ok A0 S0 (alloc.vec.Vec.deref out) = ok true ∧ Facts A0 ∧
-      BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena A0) := by
+      BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena A0) ∧
+      ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+        (st : certcheck_mach.MState) (cur : certcheck_mach.Cursor) (k : U32),
+        Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+          (ar, st, cur, .Gc k, false) := by
   obtain ⟨hpc, hsg', r⟩ := id ct
   obtain ⟨ch, hn⟩ := (step_of_trace ht ct hr).resolve_right small
   have hlt : i + 1 < tr.length := armRun_next r i _ ch a hn ha ⟨_, _, _, _, hk⟩
@@ -115,25 +120,28 @@ theorem cmp_next (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X p
       ∃ out A0 S0 S, certcheck_mach.resolve_all y.1 y.2.1 (alloc.vec.Vec.deref xs) = ok (out, A0, S0) ∧
         certcheck_mach.cmp_operands_ok A0 S0 (alloc.vec.Vec.deref out) = ok true ∧
         certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref a.writes) = ok (true, z.1, S) ∧
-        z.2.2.2.2 = false := by
+        z.2.2.2.2 = false ∧ ∃ k, z.2.2.2.1 = .Gc k := by
     intro z hi nb
     obtain ⟨ary, sty, cury, evy, ry⟩ := y
     obtain ⟨arz, stz, curz, evz, rz⟩ := z
     simp only at hr ha nb ⊢
     subst hr
     unfold Iter at hi
-    exact BeamcProofs.CertCheck.BifCmpEff.bifcmp_inv_ops hi ha hk nb
+    obtain ⟨out, A0, S0, S, h1, h2, h3, h4⟩ := BeamcProofs.CertCheck.BifCmpEff.bifcmp_inv_ops hi ha hk nb
+    obtain ⟨_, _, _, _, -, -, -, -, h5⟩ := BeamcProofs.CertCheck.EventZones.bifcmp_shape _ _ a hi ha hk nb
+    exact ⟨out, A0, S0, S, h1, h2, h3, h4, _, h5⟩
   rcases WalkRun.succ_inv h0 w' with
       ⟨z, hz, hit⟩ | ⟨z, ar, st, cur, ev, q, hz, hit, ar2, st2, cur2, hte, rfl⟩
   · obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w hz hr
       (BeamcProofs.RouteB.Checker.Walk.iter_running hit)
-    obtain ⟨_, _, _, _, -, -, -, hf⟩ := inv hit (fun e => by rw [hr'] at e; cases e)
+    obtain ⟨_, _, _, _, -, -, -, hf, -⟩ := inv hit (fun e => by rw [hr'] at e; cases e)
     rw [hr'] at hf
     cases hf
   · obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w hz hr
       (BeamcProofs.RouteB.Checker.Walk.iter_running hit)
-    obtain ⟨out, A0, S0, S, hres, hok, hw, -⟩ := inv hit
+    obtain ⟨out, A0, S0, S, hres, hok, hw, -, k, hk'⟩ := inv hit
       (fun _ => nobad_of_event ct ht hpc hsg hit hte)
+    obtain rfl : ev = .Gc k := hk'
     have gEv : BeamcProofs.CertCheck.Walk.Grow (ar, st) (ar2, st2) :=
       tgt_event_grow (barGrows CutStepGlue.gcGrows) hte
     have fz : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa'
@@ -142,7 +150,8 @@ theorem cmp_next (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X p
     have ss := BeamcProofs.CertCheck.CovIter.sstep_resolveAll R0 hres
     have nn := (BeamcProofs.CertCheck.NoNewValue.event_noNew R0 hA ct hlt ht hpc hsg hit hte).1
     exact ⟨out, A0, S0, hres, hok, fa,
-      (nn.split (BeamcProofs.CertCheck.Coh.wArena_prefix ss.1.1.1) (BeamcProofs.CertCheck.Coh.wArena_prefix gw.1)).1⟩
+      (nn.split (BeamcProofs.CertCheck.Coh.wArena_prefix ss.1.1.1) (BeamcProofs.CertCheck.Coh.wArena_prefix gw.1)).1,
+      hpc, ar, st, cur, k, hit⟩
 
 end Walk
 
@@ -167,12 +176,13 @@ theorem cmp_vals (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).ar
   rw [hro, hcop] at e
   obtain ⟨v, args, ro, ws, rfl, hp, regs⟩ := BeamcProofs.CertCheck.CmpOperands.bifcmp_args e
   obtain ⟨hk, gF, -⟩ := kind_of_step I hc ha hro (by rw [hp])
-  obtain ⟨out, A0, S0, hres, hok, fa, nnv⟩ := cmp_next (Reads.ofState s.m) hA ct ht hr hs (by omega) ha hk
+  obtain ⟨out, A0, S0, hres, hok, fa, nnv, hpc, _, _, _, _, hi⟩ :=
+    cmp_next (Reads.ofState s.m) hA ct ht hr hs (by omega) ha hk
   have hri := S.args ci _ c hc
   intro j hj
   obtain ⟨_, r, _, _, hrj, -⟩ := regs j hj
-  have key := BeamcProofs.CertCheck.CmpOperands.operands_repr (Reads.ofState s.m) CutStepGlue.gcGrows hA ht hr hb hseen
-    hres hok fa nnv S.room (S.grow i pi ci ar0 w0 y psT lits hA ht) rc rs
+  have key := BeamcProofs.CertCheck.CmpOperands.operands_repr (Reads.ofState s.m) CutStepGlue.gcGrows hA ht hr hpc hs
+    hi hb hseen hres hok fa nnv S.room (S.grow i pi ci ar0 w0 y psT lits hA ht) rc rs
     (r := fun j => (c.pB.ri.args.val[1 + j]?).getD 0#u8)
     (fun j hj => by
       obtain ⟨hl, r, a, b, h1, h2, h3⟩ := regs j hj
