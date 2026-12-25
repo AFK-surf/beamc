@@ -225,10 +225,10 @@ theorem readR_ra : memR.read64 sp0 = bootRetBV := by
   exact Memory.read64_write64_same _ _ _
 
 theorem sepR : Separated Arch.x86 F0.AbiWitness.abiReal sR := by
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, by show young0.toNat ≤ (regsR 13).toNat; decide, ?_⟩
   rotate_right
-  · show young0.toNat ≤ (regsR 13).toNat
-    decide
+  · show (memR.read64 (ctx0 + BitVec.ofNat 64 8)).toNat + 2 ^ 31 ≤ 2 ^ 64
+    rw [readR_hl]; decide
   · show (regsR 13).toNat ≤ (memR.read64 (ctx0 + BitVec.ofNat 64 8)).toNat
     rw [readR_hl]; decide
   · left; decide

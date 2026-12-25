@@ -160,8 +160,6 @@ structure SrcStatics (Ls : Nat → Prop) (runtime : Runtime World) (code : Progr
   envT : EnvTyped f E
   literals : E.literal = link.literal
   hnames : E.names = names.names
-  arms : ∀ (b : Nat) (blk : BeamcCore.Opt.ssa.SsaBlock), f.blocks.val[b]? = some blk →
-    ∃ arms, BeamcCore.Opt.opt.ir.term_arms blk.term (alloc.vec.Vec.new _) = ok arms
   just : JustifiesFails E (Ok Ls f E)
 
 /-- The arena did not overflow, has room, and it and its prefixes are well formed, with linked literals only. -/
@@ -341,7 +339,7 @@ theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx
         Ok.lits (q := ps1) bl bq ok1, safeFrom_resSteps (ResVia.step q1 st1 run1).steps hs.safe⟩, pk1⟩
     · obtain ⟨s1, tr1, st1, er1, md1, pc1, env1, wf1, rc1, ok1, pk1⟩ := src_switch_sound runtime code names
         (S.rows _ lt) hb hsw h bind' ⟨hs.md, hs.pc⟩ hs.env nov bd S.uniq S.pterm hs.reach
-        (S.arms _ _ hb) S.envT S.dsafe S.struct jframe_forall' justOk_forall' S.just fu hs.ok hs.safe
+        S.envT S.dsafe S.struct jframe_forall' justOk_forall' S.just fu hs.ok hs.safe
       have nb : ∀ m' fn a, blk.term ≠ .TailCallBif m' fn a := by
         intro _ _ _ e; rw [hsw] at e; cases e
       exact ⟨s1, tr1, ⟨_, _, [], quiet_term hb ⟨hs.md, hs.pc⟩ nb, st1, .refl _, (List.append_nil _).symm⟩, er1,

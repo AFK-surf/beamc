@@ -1,7 +1,7 @@
 """gdb -q -batch -x probe.py --args <exe built with --keep-symbols>   (env PROBE_OUT, PROBE_ERR)
 External probe: breakpoints at the entries of the five MachEv rows and at each return address;
 one JSON line per call with the registers, ProcessCtx words and stack top before and after."""
-import collections, gdb, json, os, re, struct, traceback, sys
+import collections, gdb, hashlib, json, os, re, struct, traceback, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import keycanon  # noqa: E402  (map keys as values, `ks.Nodup`; no gdb, unit-tested)
 import cmpval  # noqa: E402  (C29: BifCmp operands as values, compareTerm / exactEq; no gdb, unit-tested)
@@ -52,6 +52,7 @@ RECV_ROWS = {"rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"}
 # rows.json does not carry: C28 / C20 / C22 / C24 only (nc_rows.py, one list with check.py)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nc_rows import NC_BARRIERS as _NCB  # noqa: E402
+import frames as FRAMES  # noqa: E402
 SYMS.update({sym: callee for callee, sym in _NCB.values()})
 NC_STAR = {callee for callee, _ in _NCB.values()}
 REGS_BY_NO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi", 8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
@@ -476,590 +477,17 @@ def yield_reason(ctx):
     return rd64(ctx + LAYOUT["yield_reason"])
 COLLECTING = {k for k, v in _ROWS["rows"].items() if v["collects"]} | {"rt.GcAlloc", "rt.RecvWait"}
 
-# C10 (R-GC-CSR): the value of a term, independent of where it lives: immediates by word,
-# binaries by bit size and bytes, cells and other boxes by their contents (iterative, bounded by
-# DEC_LIMIT nodes; None when truncated or unreadable). Compared before and after a collection.
-import hashlib
+import termfp  # noqa: E402
+from termfp import fingerprint, term_reader  # noqa: E402
+termfp.rd, termfp.rd64, termfp.DEC_LIMIT = rd, rd64, DEC_LIMIT
 
-_IMM_FP_CACHE = {}
-_IMM_BYTES_CACHE = {}
-_FP_CACHE_CAP = 65536
-_FP_MISS = object()
-_BULK_CHUNK = 1 << 20
-# Byte-verified cross-stop cache for large terms (only entries >= 512 nodes, <= 8 MiB each,
-# <= 16 MiB / 64 entries total). Every hit verifies every touched byte against live inferior memory.
-_FP_SPAN_CACHE = {}
-_FP_SPAN_BYTES = [0]
-_FP_SPAN_MAX_ENTRIES = 64
-_FP_SPAN_MAX_ENTRY_BYTES = 8 << 20
-_FP_SPAN_MAX_TOTAL_BYTES = 16 << 20
-_FP_SPAN_MIN_NODES = 512
-
-def term_reader():
-    """Read nearby heap words together, only for one traversal while the inferior is stopped."""
-    pages = {}
-    u64 = struct.unpack_from
-
-    def word(addr):
-        base = addr & ~4095
-        if base not in pages:
-            pages[base] = rd(base, 4096)
-        page = pages[base]
-        # A block may straddle an unreadable region even when the word is readable.
-        if page is None or addr - base > 4096 - 8:
-            return rd64(addr)
-        return u64("<Q", page, addr - base)[0]
-
-    word.pages = pages
-    word.stop_spans = {}
-    return word
-
-def _fp_coalesce_pages(touched):
-    bases = sorted(touched)
-    spans = []
-    total = 0
-    i = 0
-    nb = len(bases)
-    while i < nb:
-        lo = bases[i]
-        parts = [touched[lo]]
-        end = lo + 4096
-        i += 1
-        while i < nb and bases[i] == end:
-            parts.append(touched[bases[i]])
-            end += 4096
-            i += 1
-        blob = parts[0] if len(parts) == 1 else b"".join(parts)
-        total += len(blob)
-        if total > _FP_SPAN_MAX_ENTRY_BYTES:
-            return None, total
-        spans.append((lo, blob))
-    return spans, total
-
-def _fp_span_store(w0, res, touched, raws):
-    spans, total = _fp_coalesce_pages(touched)
-    if spans is None:
-        return
-    # Keep only raw reads not already covered by a verified 4 KiB page.
-    extra = []
-    for a, raw in raws:
-        pb = a & ~4095
-        if pb in touched and a + len(raw) <= pb + 4096:
-            continue
-        total += len(raw)
-        if total > _FP_SPAN_MAX_ENTRY_BYTES:
-            return
-        extra.append((a, raw))
-    old = _FP_SPAN_CACHE.pop(w0, None)
-    if old is not None:
-        _FP_SPAN_BYTES[0] -= old[3]
-    while _FP_SPAN_CACHE and (
-        len(_FP_SPAN_CACHE) >= _FP_SPAN_MAX_ENTRIES
-        or _FP_SPAN_BYTES[0] + total > _FP_SPAN_MAX_TOTAL_BYTES
-    ):
-        ev = _FP_SPAN_CACHE.pop(next(iter(_FP_SPAN_CACHE)))
-        _FP_SPAN_BYTES[0] -= ev[3]
-    _FP_SPAN_CACHE[w0] = (res, spans, extra, total)
-    _FP_SPAN_BYTES[0] += total
-
-def _fp_span_verify(w0, stop_spans=None):
-    ent = _FP_SPAN_CACHE.get(w0)
-    if ent is None:
-        return None
-    res, spans, extra, _total = ent
-    for lo, saved in spans:
-        n = len(saved)
-        if stop_spans is not None:
-            key = (lo, n)
-            cur = stop_spans.get(key)
-            if cur is None:
-                cur = rd(lo, n)
-                stop_spans[key] = cur if cur is not None else False
-            elif cur is False:
-                cur = None
-        else:
-            cur = rd(lo, n)
-        if cur != saved:
-            _FP_SPAN_CACHE.pop(w0, None)
-            _FP_SPAN_BYTES[0] -= ent[3]
-            return None
-    for a, saved in extra:
-        if rd(a, len(saved)) != saved:
-            _FP_SPAN_CACHE.pop(w0, None)
-            _FP_SPAN_BYTES[0] -= ent[3]
-            return None
-    # Refresh insertion order (LRU).
-    _FP_SPAN_CACHE[w0] = _FP_SPAN_CACHE.pop(w0)
-    return res
-
-def bulk_word_reader(addrs, fallback_word):
-    """Read 8-byte words across `addrs` via 1 MiB span reads while the inferior is stopped."""
-    if not addrs:
-        return fallback_word
-    lo = min(addrs)
-    hi = max(addrs) + 8
-    if hi - lo <= 4096 or hi - lo > (64 << 20):
-        return fallback_word
-    chunks = []
-    pos = lo
-    while pos < hi:
-        n = min(_BULK_CHUNK, hi - pos)
-        chunks.append((pos, pos + n, rd(pos, n)))
-        pos += n
-    u64 = struct.unpack_from
-    if len(chunks) == 1:
-        c_lo, c_hi, buf = chunks[0]
-        if buf is None:
-            return fallback_word
-        def word1(addr):
-            if c_lo <= addr and addr + 8 <= c_hi:
-                return u64("<Q", buf, addr - c_lo)[0]
-            return fallback_word(addr)
-        return word1
-    n_chunks = len(chunks)
-    def wordN(addr):
-        idx = (addr - lo) // _BULK_CHUNK
-        if 0 <= idx < n_chunks:
-            c_lo, c_hi, buf = chunks[idx]
-            if buf is not None and c_lo <= addr and addr + 8 <= c_hi:
-                return u64("<Q", buf, addr - c_lo)[0]
-        return fallback_word(addr)
-    return wordN
-
-def fingerprint(w, word=None, fp_cache=None):
-    t0 = w & 3
-    if t0 == 3 or t0 == 0:
-        cached = _IMM_FP_CACHE.get(w)
-        if cached is not None:
-            return cached
-        ib = _IMM_BYTES_CACHE.get(w)
-        if ib is None:
-            ib = b"I%x;" % w
-            if len(_IMM_BYTES_CACHE) < _FP_CACHE_CAP:
-                _IMM_BYTES_CACHE[w] = ib
-        res = hashlib.sha256(ib).hexdigest()[:16]
-        if len(_IMM_FP_CACHE) < _FP_CACHE_CAP:
-            _IMM_FP_CACHE[w] = res
-        return res
-    if fp_cache is not None:
-        cached = fp_cache.get(w)
-        if cached is not None:
-            return None if cached is _FP_MISS else cached
-    w0 = w
-    if word is None:
-        word = term_reader()
-    pages = getattr(word, "pages", None)
-    stop_spans = getattr(word, "stop_spans", None)
-    if pages is not None:
-        hit = _fp_span_verify(w0, stop_spans)
-        if hit is not None:
-            if fp_cache is not None and len(fp_cache) < _FP_CACHE_CAP:
-                fp_cache[w0] = hit
-            return hit
-    h, work, n, opaque, ref = hashlib.sha256(), [w], 0, [False], [False]
-    buf = []
-    append = buf.append
-    update = h.update
-    pop = work.pop
-    w_append = work.append
-    imm_bytes = _IMM_BYTES_CACHE
-    u64 = struct.unpack_from
-    track = pages is not None
-    touched = {} if track else None
-    raws = [] if track else None
-    cacheable = track
-    last_pb = -1
-    last_pg = None
-    def rword(addr):
-        nonlocal last_pb, last_pg, cacheable
-        if track:
-            apb = addr & ~4095
-            aoff = addr - apb
-            if aoff <= 4088:
-                if apb != last_pb:
-                    pg = pages.get(apb)
-                    if pg is None and apb not in pages:
-                        pg = rd(apb, 4096)
-                        pages[apb] = pg
-                    last_pb = apb
-                    last_pg = pg
-                    if pg is None:
-                        cacheable = False
-                    elif cacheable:
-                        touched[apb] = pg
-                if last_pg is not None:
-                    return u64("<Q", last_pg, aoff)[0]
-            cacheable = False
-        return word(addr)
-    def fail():
-        if fp_cache is not None and len(fp_cache) < _FP_CACHE_CAP:
-            fp_cache[w0] = _FP_MISS
-        return None
-    while work:
-        w = pop()
-        n += 1
-        if n > DEC_LIMIT:
-            return fail()
-        t = w & 3
-        if t == 1:
-            p = w - 1
-            while True:
-                if track:
-                    pb = p & ~4095
-                    off = p - pb
-                    if off <= 4080:
-                        if pb != last_pb:
-                            pg = pages.get(pb)
-                            if pg is None and pb not in pages:
-                                pg = rd(pb, 4096)
-                                pages[pb] = pg
-                            last_pb = pb
-                            last_pg = pg
-                            if pg is None:
-                                cacheable = False
-                            elif cacheable:
-                                touched[pb] = pg
-                        if last_pg is not None:
-                            hd, tl = u64("<QQ", last_pg, off)
-                        else:
-                            hd, tl = word(p), word(p + 8)
-                            cacheable = False
-                    else:
-                        hd, tl = word(p), word(p + 8)
-                        cacheable = False
-                else:
-                    hd, tl = word(p), word(p + 8)
-                if hd is None or tl is None:
-                    return fail()
-                append(b"C")
-                ht = hd & 3
-                if ht == 3 or ht == 0:
-                    ib = imm_bytes.get(hd)
-                    if ib is None:
-                        ib = b"I%x;" % hd
-                        if len(imm_bytes) < _FP_CACHE_CAP:
-                            imm_bytes[hd] = ib
-                    append(ib)
-                    n += 1
-                    if n > DEC_LIMIT:
-                        return fail()
-                    if len(buf) >= 4096:
-                        update(b"".join(buf)); buf.clear()
-                    if (tl & 3) == 1:
-                        n += 1
-                        if n > DEC_LIMIT:
-                            return fail()
-                        p = tl - 1
-                        continue
-                    w_append(tl)
-                    break
-                w_append(tl)
-                w_append(hd)
-                if len(buf) >= 4096:
-                    update(b"".join(buf)); buf.clear()
-                break
-            continue
-        if t == 3 or t == 0:
-            ib = imm_bytes.get(w)
-            if ib is None:
-                ib = b"I%x;" % w
-                if len(imm_bytes) < _FP_CACHE_CAP:
-                    imm_bytes[w] = ib
-            append(ib)
-            if len(buf) >= 4096:
-                update(b"".join(buf)); buf.clear()
-            continue
-        p = w - t
-        if track:
-            pb = p & ~4095
-            off = p - pb
-            if off <= 4088:
-                if pb != last_pb:
-                    pg = pages.get(pb)
-                    if pg is None and pb not in pages:
-                        pg = rd(pb, 4096)
-                        pages[pb] = pg
-                    last_pb = pb
-                    last_pg = pg
-                    if pg is None:
-                        cacheable = False
-                    elif cacheable:
-                        touched[pb] = pg
-                hw = u64("<Q", last_pg, off)[0] if last_pg is not None else word(p)
-                if last_pg is None:
-                    cacheable = False
-            else:
-                hw = word(p)
-                cacheable = False
-        else:
-            hw = word(p)
-        if hw is None:
-            return fail()
-        sub, ar = hw & 0x3F, hw >> 6
-        if sub == 0x00:
-            # Every queued term and each tuple element costs at least one node.
-            # Beyond the limit the traversal can only return None.
-            if n + len(work) + ar > DEC_LIMIT:
-                return fail()
-            append(b"T%d" % ar)
-            es = [rword(p + 8 + 8 * i) for i in range(ar)]
-            if any(e is None for e in es):
-                return fail()
-            work += reversed(es)
-        elif sub == 0x24:  # heap binary: bit size, then the data words
-            bits = rword(p + 8)
-            if bits is None:
-                return fail()
-            data = rd(p + 16, (bits + 7) // 8) if bits else b""
-            if data is None:
-                return fail()
-            if cacheable and bits:
-                raws.append((p + 16, data))
-            append(b"B%d:" % bits + data)
-        elif sub == 0x20:  # refc binary: byte size, RcBinary address (payload not read: same object)
-            sz, rc = rword(p + 8), rword(p + 16)
-            append(b"R%d:%x" % (sz or 0, rc or 0))
-        elif sub == 0x28:  # sub-binary: size, offset, original
-            sz, off, orig = rword(p + 8), rword(p + 16), rword(p + 24)
-            if orig is None:
-                return fail()
-            append(b"S%d:%d" % (sz or 0, off or 0)); w_append(orig)
-        elif sub == 0x10 and ar == 2:
-            # a local reference in the runtime's two-word layout `[hdr(HDR_REF, 2)][id][owner]`
-            # (`heap.rs` `make_ref`): raw words, no pointers (U-RT-REF-PORT, the collection half);
-            # marked `r` so check.py can count the refs a collection moved and compared strongly
-            ws = rd(p, 24)
-            if ws is None:
-                return fail()
-            if cacheable:
-                raws.append((p, ws))
-            append(b"F" + ws); ref[0] = True
-        elif sub in (0x18, 0x08, 0x0C):  # float, bignum: raw words, no pointers
-            ws = rd(p, 8 * (1 + min(ar, 64)))
-            if ws is None:
-                return fail()
-            if cacheable:
-                raws.append((p, ws))
-            append(b"X" + ws)
-        else:
-            # maps, funs, exports, other refs, resources, records, external ids: their payload holds
-            # pointers whose layout this decoder does not know, so only the kind and size are
-            # compared (marked: such a term is checked weakly)
-            append(b"O%x:%d" % (sub, ar)); opaque[0] = True
-        if len(buf) >= 4096:
-            update(b"".join(buf)); buf.clear()
-    if buf:
-        update(b"".join(buf))
-    res = h.hexdigest()[:16] + ("r" if ref[0] else "") + ("~" if opaque[0] else "")
-    if fp_cache is not None and len(fp_cache) < _FP_CACHE_CAP:
-        fp_cache[w0] = res
-    if cacheable and n >= _FP_SPAN_MIN_NODES and touched:
-        _fp_span_store(w0, res, touched, raws)
-    return res
-
-# The StackMap (sm.json from sm-dump, PROBE_SM) and the CSR save layout (rows.json `arch.csrs`;
-# the save slot of CSR index k in a frame of size F saving n CSRs is body SP + F - 8 * (n - i),
-# i = k's rank among the saved ones, MachEv `Arch.x86.csrSaveSlotOffset`).
-SM = None
-if os.environ.get("PROBE_SM"):
-    _smj = json.load(open(os.environ["PROBE_SM"]))
-    SM = {r[0]: r for r in _smj["rows"]}
+# The StackMap (sm.json from sm-dump, PROBE_SM) and the frames read by it: frames.py, set up once the program is loaded
+FRAMES.SM = {r[0]: r for r in json.load(open(os.environ["PROBE_SM"]))["rows"]} if os.environ.get("PROBE_SM") else None
+FRAMES.rd, FRAMES.rd64, FRAMES.PUSH, FRAMES.HEAP_TOP = rd, rd64, _ROWS["arch"]["raPush"], CTXOFF["heapTop"]
 CODE_START = None
 
-FRAME_CAP = 4096  # frames C21 walks (the collector walks the whole chain); a longer chain is reported truncated (C10 walks 64)
-
-def _csr_caller_roots_from_frames(frames):
-    out = []
-    latest = [None] * 8
-    for j, (r, bsp, mask) in enumerate(frames):
-        if j >= 1:
-            for (lk, rk, k) in r[2]:
-                if lk == 0 and 0 <= k < 8:
-                    hit = latest[k]
-                    if hit is not None:
-                        out.append((k, hit[0][k], j, hit[1]))
-        if mask:
-            saved = [b for b in range(8) if mask >> b & 1]
-            n_saved = len(saved)
-            ra_off = bsp + r[1]
-            offs = {}
-            for i, b in enumerate(saved):
-                offs[b] = ra_off - 8 * (n_saved - i)
-            entry = (offs, ra_off)
-            for b in saved:
-                latest[b] = entry
-    return out
-
-def _csr_reg_roots_from_frames(frames):
-    out = set()
-    saved_mask = 0
-    for r, _bsp, mask in frames:
-        for (lk, rk, k) in r[2]:
-            if lk == 0 and not (saved_mask >> k & 1):
-                out.add((k, rk))
-        saved_mask |= mask
-    return sorted(out)
-
-def walk_frame_chain(ra, stk_at, base, limit):
-    """Walk compiled frames once with SM while stopped; covers C21, C10 and C18 boundaries."""
-    if SM is None or CODE_START is None:
-        return {"frames": None, "c21_truncated": False, "c18_stop": "no stack map", "c18_complete": False}
-    frames, pc, sp = [], ra - CODE_START, base
-    c21_truncated = False
-    c18_stop = None
-    c18_complete = False
-    c18_decided = False
-    for depth in range(limit):
-        if depth == C18_DEPTH and not c18_decided:
-            c18_stop = "deeper than %d frames (stopped at SP%+d)" % (C18_DEPTH, sp - 8)
-            c18_complete = False
-            c18_decided = True
-        r = SM.get(pc)
-        if r is None:
-            if not c18_decided:
-                c18_stop = None
-                c18_complete = True
-                c18_decided = True
-            break
-        if depth == FRAME_CAP:
-            c21_truncated = True
-            if C18_DEPTH <= FRAME_CAP:
-                break
-        mask = next((sl for (lk, rk, sl) in r[2] if lk == 2), 0)
-        frames.append((r, sp, mask))
-        nra = stk_at(sp + r[1])
-        if nra is None:
-            if not c18_decided:
-                c18_stop = "return address unreadable at SP%+d" % (sp + r[1] - 8)
-                c18_complete = False
-                c18_decided = True
-            break
-        pc, sp = nra - CODE_START, sp + r[1] + 8
-    else:
-        if not c18_decided:
-            c18_stop = "deeper than %d frames (stopped at SP%+d)" % (C18_DEPTH, sp - 8)
-            c18_complete = False
-    return {"frames": frames, "c21_truncated": c21_truncated, "c18_stop": c18_stop, "c18_complete": c18_complete}
-
-def csr_caller_roots(ra, stk_at, base, depth=64, info=None):
-    """Caller-frame CSR roots that a younger frame saved, at a call whose return address is `ra`
-    (`stk_at(off)` reads the stack word at SP + off, SP the call's SP after the push): a list of
-    (csr index, slot address, frame depth). The current activation's body SP is SP + 8."""
-    if SM is None or CODE_START is None:
-        return []
-    frames, pc, sp = [], ra - CODE_START, base
-    complete = False
-    for _ in range(depth):
-        r = SM.get(pc)
-        if r is None:
-            complete = True  # out of compiled code: the chain ends here
-            break
-        mask = next((sl for (lk, rk, sl) in r[2] if lk == 2), 0)
-        frames.append((r, sp, mask))
-        nra = stk_at(sp + r[1])
-        if nra is None:
-            break
-        pc, sp = nra - CODE_START, sp + r[1] + 8
-    if info is not None:
-        info["complete"] = complete
-    return _csr_caller_roots_from_frames(frames)
-
-# C18 (RT-COLLECT-DIFF, RT-COLLECT-CONTRACT (I), `RtWritable`): a collecting thunk writes the
-# process stack only below the call's SP (its pushed return address, the suspend switch frame) or
-# at a root location `machRoots` lists. At the entry the probe copies the process stack from the
-# call's SP (the entry RSP + 8) up to `Process.stack_hi` and lists the root slots: each frame's
-# StackMap `StackSlot` roots (on that frame's SP: the call's SP, then caller SP + frame + 8) and
-# the save slots of caller CSR roots a younger frame saved (`frameLoc`, `csr_caller_roots`). At the
-# return it reads the same bytes again; a changed 8-byte word at another address is red. The
-# other clauses of `RtWritable` (ctx words the row writes, memory outside the process stack and
-# ctx) need nothing here: C5 is the ctx frame rule, the rest is unconstrained.
-C18_MAX = int(os.environ.get("PROBE_C18_MAX", str(1 << 20)))
-C18_DEPTH = int(os.environ.get("PROBE_C18_DEPTH", "4096"))
-# Negative control (MACHEV_PROBE_C18_DROP_ROOT=1): leave the first root slot a call's thunk
-# writes out of the allowed set, so that write must turn C18 red (the clause can fail on a real run).
-C18_DROP = os.environ.get("MACHEV_PROBE_C18_DROP_ROOT") == "1"
-c18_pre = {}
-
-def stack_root_slots(ra, stk_at, base):
-    """(slot offsets from the entry RSP, chain complete) of the StackMap `StackSlot` roots of the
-    frame at a call returning to `ra` and of every caller frame, walked as `csr_caller_roots`."""
-    if SM is None or CODE_START is None:
-        return None, "no stack map"
-    out, pc, sp = set(), ra - CODE_START, base
-    for _ in range(C18_DEPTH):
-        r = SM.get(pc)
-        if r is None:
-            return out, None  # out of compiled code: the chain ends here (boot frame)
-        for (lk, rk, sl) in r[2]:
-            if lk == 1:
-                out.add(sp + sl)
-        nra = stk_at(sp + r[1])
-        if nra is None:
-            return out, "return address unreadable at SP%+d" % (sp + r[1] - 8)
-        pc, sp = nra - CODE_START, sp + r[1] + 8
-    return out, "deeper than %d frames (stopped at SP%+d)" % (C18_DEPTH, sp - 8)
-
-def c18_enter(eid, s, ra, walk):
-    rsp, ctx = s["regs"]["rsp"], s["regs"]["r15"]
-    if LAYOUT is None or "stack_hi" not in LAYOUT:
-        return {"undecided": "no Process layout"}
-    lo, hi = rd64(ctx + LAYOUT["stack_lo"]), rd64(ctx + LAYOUT["stack_hi"])
-    base = rsp + 8
-    if lo is None or hi is None or not (lo <= base <= hi):
-        return {"undecided": "call SP outside [stack_lo, stack_hi)"}
-    n = min(hi - base, C18_MAX)
-    raw = rd(base, n) if n else b""
-    if raw is None:
-        return {"undecided": "stack unreadable"}
-    frames = walk["frames"]
-    if frames is None:
-        return {"undecided": walk["c18_stop"]}
-    c18_frames = frames[:C18_DEPTH]
-    roots = {sp + sl for r, sp, _mask in c18_frames for (lk, _rk, sl) in r[2] if lk == 1}
-    stop = walk["c18_stop"]
-    allowed = roots | {off for (_k, off, _j, _ra) in _csr_caller_roots_from_frames(c18_frames)}
-    if stop is None and not walk["c18_complete"]:
-        stop = "CSR save-slot walk incomplete"
-    c18_pre[eid] = (base, raw, allowed)
-    out = {"base": base, "len": n, "truncated": n < hi - base, "chain": stop is None, "root_slots": len(allowed)}
-    if stop is not None:
-        out["chain_stop"] = stop
-    return out
-
-def c18_leave(eid, s):
-    pre = c18_pre.pop(eid, None)
-    if pre is None:
-        return None
-    base, raw, allowed = pre
-    if s["regs"]["rsp"] != base:
-        return {"undecided": "returned on another SP"}
-    now = rd(base, len(raw))
-    if now is None:
-        return {"undecided": "stack unreadable after"}
-    n8 = len(raw) - len(raw) % 8
-    if raw == now or (n8 != len(raw) and raw[:n8] == now[:n8]):
-        return {"changed_roots": 0, "bad": [], "bad_count": 0}
-    bad, at_roots = [], 0
-    for c in range(0, n8, 4096):
-        end = min(c + 4096, n8)
-        if raw[c:end] == now[c:end]:
-            continue
-        for o in range(c, end, 8):
-            if raw[o:o + 8] != now[o:o + 8]:
-                # offsets are from the entry RSP, as the root slots are
-                if o + 8 in allowed and not (C18_DROP and at_roots == 0 and not bad):
-                    at_roots += 1
-                else:
-                    bad.append([o + 8, raw[o:o + 8].hex(), now[o:o + 8].hex()])
-    return {"changed_roots": at_roots, "bad": bad[:16], "bad_count": len(bad)}
-
-
-# C10, the restore: once the younger frame that saved the caller's CSR returns (its FrameExit
-# reloaded the register from the save slot), the register holds the slot's current word, which
-# stands for the same term as before the collection. One-shot breakpoints at that frame's return
-# address, matched by the SP the return lands on.
+# C10, the restore: frames.py says what is armed; one-shot breakpoints at the frames' return addresses
 CSR_REGS = [REGS_BY_NO[r] for r in _ROWS["arch"]["csrs"]]
-restores = {}
 restore_bps = {}
 
 class Restore(gdb.Breakpoint):
@@ -1071,37 +499,11 @@ class Restore(gdb.Breakpoint):
             fr = gdb.selected_frame()
             rsp = int(fr.read_register("rsp")) & MASK
             ctx = int(fr.read_register("r15")) & MASK
-            for key in [k for k in restores if k[0] == self.addr and k[1] == rsp and k[3] == ctx]:
-                csr, slot, fp, eid, w_pre, w_post = restores.pop(key)
-                reg = int(fr.read_register(CSR_REGS[csr])) & MASK
-                OUT.write(json.dumps({"c10restore": {"event": eid, "csr": csr, "reg": reg,
-                    "slot": rd64(slot), "fp_before": fp, "fp_reg": fingerprint(reg),
-                    "word_pre": w_pre, "word_post": w_post}}) + "\n")
+            for r in FRAMES.restored(self.addr, rsp, ctx, lambda k: int(fr.read_register(CSR_REGS[k])) & MASK, fingerprint):
+                OUT.write(json.dumps({"c10restore": r}) + "\n")
         except Exception:
             ERR.write('restore %x\n' % self.addr + traceback.format_exc()); ERR.flush()
         return False
-
-def purge_restores(rsp, ctx):
-    """Drop armed restores whose frame is already gone (an exception unwound it, or it left by
-    another path): their landing SP is at or below the SP of a call made now."""
-    for key in [k for k in restores if k[1] <= rsp and k[3] == ctx]:
-        restores.pop(key)
-        abandoned[0] += 1
-
-abandoned = [0]
-
-def arm_restore(eid, sp0, c, ctx, post_word):
-    ra_addr = sp0 + c["raoff"]
-    ra = rd64(ra_addr)
-    if ra is None:
-        return
-    key = (ra, (ra_addr + 8) & MASK, c["csr"], ctx)
-    if key in restores:
-        return
-    restores[key] = (c["csr"], sp0 + c["off"], c["fp"], eid, c["word"], post_word)
-    if ra not in restore_bps:
-        restore_bps[ra] = Restore(ra)
-
 
 # C10 stale roots: the collector must update a root it moved. Which region a collection evacuated
 # is read from the process (`from_ctx`: the ctx pointer is the `Process`), its young block
@@ -1127,20 +529,9 @@ class GcCount(gdb.Breakpoint):
         return False
 
 LAYOUT = json.load(open(os.environ["PROBE_LAYOUT"])) if os.environ.get("PROBE_LAYOUT") else None
+FRAMES.LAYOUT = LAYOUT
 
-def heap_bounds(ctx):
-    """((young lo, heap top), (old lo, old hi) or None), from the Process at `ctx` with the offsets
-    layout.py read from the runtime's debug info; None without them."""
-    if LAYOUT is None:
-        return None
-    try:
-        yptr = rd64(ctx + LAYOUT["young_ptr"])
-        htop = rd64(ctx + CTXOFF["heapTop"])
-        tag, optr, owords = (rd64(ctx + LAYOUT[k]) for k in ("old_tag", "old_ptr", "old_words"))
-        old = (optr, optr + 8 * owords) if tag != 0 and optr else None
-        return ((yptr, htop), old)
-    except Exception:
-        return None
+heap_bounds = FRAMES.heap_bounds
 
 # C28 (R-RT-NC-VIEW, `RowSat`'s non-collecting branch, `HeapView.Le`): across a call of a row that
 # does not collect, every word the heap view reads before the call reads the same after it, and
@@ -1639,35 +1030,15 @@ class Ret(gdb.Breakpoint):
                     s["c5"] = c5
                     s["c5_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get("c5_gc", 0)
                     s["c5_heap"] = heap_bounds(s["regs"]["r15"])
-                if pre.get("c21r"):
-                    s["c21r"] = [{"word": s["regs"][CSR_REGS[c["csr"]]], "fp": fingerprint(s["regs"][CSR_REGS[c["csr"]]], fp_word, fp_cache)} for c in pre["c21r"]]
-                pre_c21 = pre.get("c21") or []
-                pre_c10 = pre.get("c10") or []
-                slot_word = None
-                sp_pre = s["regs"]["rsp"] - 8
-                if pre_c21 or pre_c10:
-                    slot_addrs = [sp_pre + c["off"] for c in pre_c21] + [sp_pre + c["off"] for c in pre_c10]
-                    slot_word = bulk_word_reader(slot_addrs, fp_word)
-                if pre.get("c21") or pre.get("c21r"):
-                    s["c21_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get("c21_gc", 0)
-                    s["c21_heap"] = heap_bounds(s["regs"]["r15"])
-                    # the same slots after the call (SP is 8 higher after the return)
-                    c21_out = []
-                    for c in pre_c21:
-                        w = slot_word(sp_pre + c["off"])
-                        c21_out.append({"word": w, "fp": fingerprint(w, fp_word, fp_cache)})
-                    s["c21"] = c21_out
-                if pre.get("c10"):
-                    s["c10_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get("c10_gc", 0)
-                    s["c10_heap"] = heap_bounds(s["regs"]["r15"])
-                    # the same slots after the collection (SP is 8 higher after the return)
-                    c10_out = []
-                    for c in pre_c10:
-                        w = slot_word(sp_pre + c["off"])
-                        c10_out.append({"word": w, "fp": fingerprint(w, fp_word, fp_cache)})
-                    s["c10"] = c10_out
-                    for c, cq in zip(pre_c10, s["c10"]):
-                        arm_restore(eid, sp_pre, c, s["regs"]["r15"], cq["word"])
+                sp_pre = s["regs"]["rsp"] - 8  # SP is 8 higher after the return
+                s.update(FRAMES.roots_leave(pre, sp_pre, lambda k: s["regs"][CSR_REGS[k]], fp_word, lambda w: fingerprint(w, fp_word, fp_cache)))
+                for c21 in [k for k in ("c21", "c10") if k in s]:
+                    s[c21 + "_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get(c21 + "_gc", 0)
+                    s[c21 + "_heap"] = heap_bounds(s["regs"]["r15"])
+                for c, cq in zip(pre.get("c10") or [], s.get("c10") or []):
+                    ra = FRAMES.arm_restore(eid, sp_pre, c, s["regs"]["r15"], cq["word"])
+                    if ra is not None and ra not in restore_bps:
+                        restore_bps[ra] = Restore(ra)
                 if sym in SPEC_ROWS:
                     rax = s["regs"]["rax"]
                     if rax == 0x13 and s["ctx"]:
@@ -1732,8 +1103,8 @@ class Ret(gdb.Breakpoint):
                         cand[f] = struct.unpack_from("<Q", ctx, o)[0]
                     s["decoded"] = {k: decode(v, (eid, k)) for k, v in cand.items()}
                     s["rax_sym"] = where(s["regs"]["rax"])
-                if eid in c18_pre:
-                    s["c18"] = c18_leave(eid, s)
+                if eid in FRAMES.c18_pre:
+                    s["c18"] = FRAMES.c18_leave(eid, s["regs"]["rsp"])
                 if sym in NC_ROWS and pre.get("c28") is not None:
                     s["c28"] = nc_view(s["regs"]["r15"], s["regs"]["r13"])
                     s["c28_rehash"] = nc_rehash(pre["c28"])
@@ -1822,7 +1193,7 @@ class Entry(gdb.Breakpoint):
             ra = struct.unpack("<Q", raw)[0]
             r15 = int(fr.read_register("r15")) & MASK
             if any(p[2] == r15 and p[3] == rsp + 8 for p in pending.get(ra, [])):
-                purge_restores(rsp, r15)
+                FRAMES.purge_restores(rsp, r15)
                 return False
         s = snap(fr)
         rsp = s["regs"]["rsp"]
@@ -1917,7 +1288,7 @@ class Entry(gdb.Breakpoint):
         if self.callee == "rt.Raise":
             # beamrt_raise_thunk(ctx, class, reason): the reason, for C32
             s["reason"] = decode(s["regs"]["rdx"], (eid, "reason"))
-        purge_restores(rsp, s["regs"]["r15"])
+        FRAMES.purge_restores(rsp, s["regs"]["r15"])
         s["xextra"] = xextra_state(s["regs"]["r15"])
         walk = None
         if self.callee in COLLECTING:
@@ -1932,58 +1303,17 @@ class Entry(gdb.Breakpoint):
                 s["c5_heap"] = heap_bounds(s["regs"]["r15"])
                 s["c5_gc"] = gc_hits.get(s["regs"]["r15"], 0)
             sp0 = rsp
-            walk = walk_frame_chain(ra, lambda o: fp_word(sp0 + o), 8, max(FRAME_CAP + 1, C18_DEPTH))
-            frames = walk["frames"]
-            c21_specs = []
-            c21_other = 0
-            c21_truncated = walk["c21_truncated"]
-            regs_kr = []
-            roots = []
-            if frames is not None:
-                c21_frames = frames[:FRAME_CAP]
-                for d, (r, sp_f, _mask) in enumerate(c21_frames):
-                    for (lk, rk, sl) in r[2]:
-                        if lk == 1:
-                            if rk == 0:
-                                c21_specs.append((d, sp_f + sl))
-                            elif rk > 0:
-                                c21_other += 1
-                regs_kr = _csr_reg_roots_from_frames(c21_frames)
-                roots = _csr_caller_roots_from_frames(frames[:64])
-            slot_addrs = [sp0 + off for (_d, off) in c21_specs] + [sp0 + off for (_k, off, _j, _ro) in roots]
-            slot_word = bulk_word_reader(slot_addrs, fp_word) if slot_addrs else fp_word
-            if c21_specs or c21_other or c21_truncated:
+            walk = FRAMES.walk_frame_chain(ra, lambda o: fp_word(sp0 + o), 8, max(FRAMES.FRAME_CAP + 1, FRAMES.C18_DEPTH))
+            s.update(FRAMES.roots_enter(walk, sp0, lambda k: s["regs"][CSR_REGS[k]], fp_word, lambda w: fingerprint(w, fp_word, fp_cache)))
+            for c21 in [k for k, has in (("c21", "c21" in s or "c21r" in s), ("c10", "c10" in s)) if has]:
                 # tagged-term slots are compared as terms; raw heap pointers and match bases counted
-                s["c21_heap"] = heap_bounds(s["regs"]["r15"])
-                s["c21_gc"] = gc_hits.get(s["regs"]["r15"], 0)
-                c21_out = []
-                for (d, off) in c21_specs:
-                    w = slot_word(sp0 + off)
-                    c21_out.append({"depth": d, "off": off, "word": w, "fp": fingerprint(w, fp_word, fp_cache)})
-                s["c21"] = c21_out
-                s["c21_other"] = c21_other
-                s["c21_truncated"] = c21_truncated
-            regs_k = [k for (k, rk) in regs_kr if rk == 0]
-            if any(rk != 0 for (_, rk) in regs_kr):
-                s["c21_other"] = s.get("c21_other", 0) + sum(1 for (_, rk) in regs_kr if rk != 0)
-            if regs_k:
-                s.setdefault("c21_heap", heap_bounds(s["regs"]["r15"]))
-                s.setdefault("c21_gc", gc_hits.get(s["regs"]["r15"], 0))
-                s["c21r"] = [{"csr": k, "word": s["regs"][CSR_REGS[k]], "fp": fingerprint(s["regs"][CSR_REGS[k]], fp_word, fp_cache)} for k in regs_k]
-            if roots:
-                s["c10_heap"] = heap_bounds(s["regs"]["r15"])
-                s["c10_gc"] = gc_hits.get(s["regs"]["r15"], 0)
-                c10_out = []
-                for (k, off, j, ra_off) in roots:
-                    w = slot_word(sp0 + off)
-                    c10_out.append({"csr": k, "off": off, "depth": j, "word": w, "raoff": ra_off,
-                                    "fp": fingerprint(w, fp_word, fp_cache)})
-                s["c10"] = c10_out
+                s[c21 + "_heap"] = heap_bounds(s["regs"]["r15"])
+                s[c21 + "_gc"] = gc_hits.get(s["regs"]["r15"], 0)
         if any(p[2] == s["regs"]["r15"] and p[3] == rsp + 8 for p in pending.get(ra, [])):
             counter[0] -= 1
             return False  # same call reached a second entry symbol (thunk -> helper tail jump)
         if self.callee in COLLECTING and self.callee not in SPEC_ROWS:
-            s["c18"] = c18_enter(eid, s, ra, walk=walk)
+            s["c18"] = FRAMES.c18_enter(eid, rsp, s["regs"]["r15"], walk)
         if self.callee in NC_ROWS:
             s["c28"] = nc_view(s["regs"]["r15"], s["regs"]["r13"]) if C28_ON else None
             s["c28_gc"] = gc_hits.get(s["regs"]["r15"], 0)
@@ -2099,7 +1429,7 @@ gdb.execute("handle SIGUSR1 SIGUSR2 SIGPIPE SIGALRM SIGSEGV SIGBUS nostop noprin
 gdb.execute("starti")
 inf = gdb.selected_inferior()
 code_start = int(gdb.parse_and_eval("(unsigned long)&beamc_code_start"))
-CODE_START = code_start
+CODE_START = FRAMES.CODE_START = code_start
 try:
     EXE_MAP = exe_mapping()
 except Exception as e:
@@ -2197,7 +1527,7 @@ while True:
 # return breakpoints hit with nothing to pair (the prologue continuation of a grow call)
 OUT.write(json.dumps({"meta_ret_misses": {where(a): n for a, n in ret_misses.most_common(8)}}) + "\n")
 # unmatched entries (no return seen: exit, restart, or process never resumed)
-OUT.write(json.dumps({"c10abandoned": abandoned[0] + len(restores)}) + "\n")
+OUT.write(json.dumps({"c10abandoned": FRAMES.abandoned[0] + len(FRAMES.restores)}) + "\n")
 for ra, lst in pending.items():
     for (eid, sym, r15, rsp, pre) in lst:
         OUT.write(json.dumps({"id": eid, "callee": sym, "ra": ra, "site": where(ra), "pre": pre, "post": None}) + "\n")

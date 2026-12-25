@@ -59,7 +59,7 @@ theorem region_at {arch : BeamcProofs.Sim.MachEv.Arch} {abi : BeamcProofs.Sim.Ma
     (osep : BeamcProofs.Sim.MachEv.OffSeparated abi prog σ) (hsp : E'.spEntry = E.spEntry) (hctx : E'.ctx = E.ctx)
     (lo : st'.stack_lo = st.stack_lo) (hi : st'.stack_hi = st.stack_hi) (room : st'.room = 0#i64)
     (tags : st'.tags.val = []) : ∃ Zn', Region.RegionFacts Zn' E' ρ' st' ∧ ZonesAt arch abi prog σ Zn' := by
-  obtain ⟨zin', es, ec⟩ := ZonesIn.zonesIn_collect zin sep osep sep.2.2.2 sep.1 rfl rfl rfl
+  obtain ⟨zin', es, ec⟩ := ZonesIn.zonesIn_collect zin sep osep sep.2.2.2.1 sep.1 rfl rfl rfl
   refine ⟨_, ⟨?_, ?_, ?_, ?_⟩, zin', fun a x h => ZonesIn.heapView_heapZ (abi := abi) (le_refl _) h⟩
   · rintro k w hw ⟨guard, nl, hg, hn, hk, hs⟩
     rw [lo] at hn

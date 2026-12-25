@@ -205,13 +205,14 @@ theorem barMach_call {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin
       ∀ r : U32, certcheck_mach.loc_in (alloc.vec.Vec.deref sv) (.Reg r) = ok true → SavedOk Arch.x86 r.val) :
     ∃ Zn', BarMach X σt σt' (Reads.ofState σt.m) (Reads.ofState σv.m) (homeCsr X.arch X.prog σv)
       (CutEnvV X eC pin ma Zn npin y psT) (alloc.vec.Vec.deref ro) stp ar st st2 Zn Zn' := by
-  obtain ⟨z1, z2, z3⟩ := zonesIn_collect (top' := (σt'.m.regs X.arch.heapReg).toNat) zi sep osep sep.2.2.2 sep.1 lo top
+  obtain ⟨z1, z2, z3⟩ := zonesIn_collect (top' := (σt'.m.regs X.arch.heapReg).toNat) zi sep osep sep.2.2.2.1
+    sep.1 lo top
     (hca.trans cb.ctxAddr)
   have cb' : CallContract.CallBack Arch.x86 X.mabi X.prog row (movePc σt q) σv := by
     rw [← x86]
     exact cb
   refine ⟨_, z1, z2, z3,
-    BeamcProofs.CertCheck.HeapZoneOf.zone_heapView sep osep sep.2.2.2 sep.1 (Nat.le_refl _), ?_, ?_⟩
+    BeamcProofs.CertCheck.HeapZoneOf.zone_heapView sep osep sep.2.2.2.1 sep.1 (Nat.le_refl _), ?_, ?_⟩
   · intro ws sv arB stB hun hw pre fa tab held
     have hm := homesAt_up (X := X) (eC := eC) (pin := pin) (ma := ma) (Zn := Zn) (npin := npin) (y := y) (psT := psT)
       (s := movePc σt q) (P := X.prog) fa tab slots fit up

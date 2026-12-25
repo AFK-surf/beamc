@@ -103,14 +103,32 @@ theorem term_subst_arms {term term' : ssa.SsaTerm} {table : Slice ssa.ValId}
 
 theorem armTargets_subst {term term' : ssa.SsaTerm} {table : Slice ssa.ValId}
     (rewrite : opt.ir.term_subst_uses term table = ok term') : armTargets term' = armTargets term := by
-  have same := term_subst_arms rewrite (alloc.vec.Vec.new _)
-  by_cases found : ∃ arms, opt.ir.term_arms term (alloc.vec.Vec.new _) = ok arms
-  · obtain ⟨arms, run⟩ := found
-    rw [MergeBlocksPreds.armTargets_eq (same.trans run), MergeBlocksPreds.armTargets_eq run]
-  · have found' : ¬ ∃ arms, opt.ir.term_arms term' (alloc.vec.Vec.new _) = ok arms :=
-      fun ⟨arms, run⟩ => found ⟨arms, same.symm.trans run⟩
-    unfold armTargets
-    simp [found, found']
+  have same : BeamcProofs.Ssa.termTargets term' = BeamcProofs.Ssa.termTargets term := by
+    cases term
+    case Switch val kind cases defBb defArgs =>
+      simp only [opt.ir.term_subst_uses, lift, bind_ok] at rewrite
+      obtain ⟨_, _, rewrite⟩ := (bind_eq_ok _ _ _).mp rewrite
+      obtain ⟨cases', scanned, rewrite⟩ := (bind_eq_ok _ _ _).mp rewrite
+      obtain ⟨_, _, rewrite⟩ := (bind_eq_ok _ _ _).mp rewrite
+      cases Result.ok_injective rewrite
+      obtain ⟨lengths, targets⟩ := SubstReads.term_subst_cases_preserves scanned
+      have kept : cases'.val.map (·.target) = cases.val.map (·.target) := by
+        refine List.ext_getElem (by simp [lengths]) fun j h h' => ?_
+        have inside : j < cases.val.length := by simpa using h'
+        have inside' : j < cases'.val.length := by simpa using h
+        rw [List.getElem_map, List.getElem_map]
+        exact (targets j (Nat.zero_le _) inside _ _ (List.getElem?_eq_getElem inside)
+          (List.getElem?_eq_getElem inside')).1
+      simp only [BeamcProofs.Ssa.termTargets, kept]
+    all_goals simp only [opt.ir.term_subst_uses, lift, alloc.vec.Vec.deref_mut, bind_ok, bind_eq_ok] at rewrite
+    all_goals
+      repeat' first
+        | obtain ⟨_, changed, rewrite⟩ := rewrite
+        | change Std.bind (opt.ir.r_all _ table) _ = _ at rewrite
+          rw [bind_eq_ok] at rewrite
+      cases Result.ok_injective rewrite
+    all_goals rfl
+  rw [armTargets, armTargets, same]
 
 end Shape
 

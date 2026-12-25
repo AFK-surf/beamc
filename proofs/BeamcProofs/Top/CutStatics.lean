@@ -13,8 +13,7 @@ and the source valuation (`SrcSilent.SrcStatics`). Here they are read off the ce
   functions with a `Switch` have them too;
 * `dsafe`: `SsaSym.dstSafe`; `envT`, `literals`, `hnames`: the valuation's own hypotheses.
 
-Named premises: `arms` (each terminator's arms enumerate: a `Switch` of fewer than `2^32 - 4` cases) and `just`
-(DECIDE-SOUND (c)).
+Named premise: `just` (DECIDE-SOUND (c)).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -100,8 +99,6 @@ theorem statics_of {World : Type} {E : CutEnv World} {p : ssa.SsaProgram}
     (built : programExt p external t = some E.code) (names : E.names = ExtCtx.ofProgram p)
     (ids : Opt.FullPassSound.Gvn.FunctionIds p) (row : p.functions.val[g]? = some d.lf.ssa)
     (ver : VerifiedFacts d.lf.ssa) (rows : RowsFit d.lf.ssa.blocks.val)
-    (arms : ∀ (b : Nat) (blk : ssa.SsaBlock), d.lf.ssa.blocks.val[b]? = some blk →
-      ∃ arms, opt.ir.term_arms blk.term (alloc.vec.Vec.new _) = ok arms)
     {Es : Env} (typed : EnvTyped (cutCtxOf E p t g d).f Es)
     (literals : Es.literal = (cutCtxOf E p t g d).link.literal) (src : (cutCtxOf E p t g d).SrcNames Es)
     (just : BeamcProofs.SsaSym.Ext.JustifiesFails Es
@@ -120,7 +117,6 @@ theorem statics_of {World : Type} {E : CutEnv World} {p : ssa.SsaProgram}
   envT := typed
   literals := literals
   hnames := src.1
-  arms := arms
   just := just
 
 end BeamcProofs.Top.CutStatics

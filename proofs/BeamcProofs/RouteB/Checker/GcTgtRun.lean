@@ -563,8 +563,8 @@ theorem site_callRt (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 
     exact mfIn
   intro Zn vn npin vo hz
   obtain ⟨hz', zst, zct⟩ := zonesIn_collect_row (Zn := Zn) sat (hz.congr rfl rfl rfl rfl rfl) sep H.osep
-    sep.2.2.2 sep.1
-  have zone := BeamcProofs.CertCheck.HeapZoneOf.zone_heapView sep H.osep sep.2.2.2 sep.1 (Nat.le_refl _)
+    sep.2.2.2.1 sep.1
+  have zone := BeamcProofs.CertCheck.HeapZoneOf.zone_heapView sep H.osep sep.2.2.2.1 sep.1 (Nat.le_refl _)
   refine ⟨_, hz', fun saved ar1 st1 ar3 st3 out tl ub =>
     ⟨⟨homeCsr Arch.x86 X.prog σt', ?_⟩, fun _ h => absurd h (lt_irrefl _)⟩⟩
   obtain ⟨fa1, fa3, srt, tab, tagV, sizeV, tree⟩ := H.base out (nf vn npin vo)
@@ -635,8 +635,8 @@ theorem site_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
     exact ⟨h.1.2.1, h.1.2.2.2.1, h.1.2.2.2.2⟩
   intro Zn vn npin vo hz
   obtain ⟨hz', zst, zct⟩ := zonesIn_collect_row (Zn := Zn) sat (hz.congr rfl rfl rfl rfl rfl) sep H.osep
-    sep.2.2.2 sep.1
-  have zone := BeamcProofs.CertCheck.HeapZoneOf.zone_heapView sep H.osep sep.2.2.2 sep.1 (Nat.le_refl _)
+    sep.2.2.2.1 sep.1
+  have zone := BeamcProofs.CertCheck.HeapZoneOf.zone_heapView sep H.osep sep.2.2.2.1 sep.1 (Nat.le_refl _)
   refine ⟨_, hz', fun saved ar1 st1 ar3 st3 out tl ub =>
     ⟨⟨homeCsr Arch.x86 X.prog σt', ?_⟩, fun _ h => absurd h (lt_irrefl _)⟩⟩
   obtain ⟨fa1, fa3, -, tab, tagV, sizeV, -⟩ := H.base out (nf vn npin vo)

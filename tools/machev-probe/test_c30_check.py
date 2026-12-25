@@ -48,6 +48,13 @@ def main():
         st, fl = run(**kw)
         if bool(fl) != red or bool(st[("rt.Test", "c30-undecided")]) != und:
             print("FAIL %s: failures %r, undecided %d" % (name, fl, st[("rt.Test", "c30-undecided")])); bad += 1
+    # C20 (`Separated.limitRoom`): heap_limit + 2^31 <= 2^64, green at the bound and red one word above
+    for hl, red in ((0x11000, False), (2 ** 64 - 2 ** 31, False), (2 ** 64 - 2 ** 31 + 8, True)):
+        reg = dict(REG, young=[hl - 0x1000, hl - 0x800], young_limit=hl)
+        fl = []
+        check.sep_check({"callee": "rt.Test", "post": {"regions": reg}}, collections.Counter(), lambda cl, msg: fl.append((cl, msg)))
+        if bool(fl) != red:
+            print("FAIL C20 heap_limit %#x: failures %r" % (hl, fl)); bad += 1
     if bad:
         sys.exit(1)
     print("test_c30_check: %d cases, every overlap and wrap red, missing reads undecided" % len(CASES))

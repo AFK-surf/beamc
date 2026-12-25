@@ -1981,13 +1981,12 @@ structure ScanMove (p : mach_verify.segprod.Prod) (dst : Std.U8) (sc sc' : mach_
 
 /-- **What one accepted op of the stub scan is** (`segprod.rs` `stub_scan_op`), `sc → sc'`: before the
 runtime call (`called = false`) a non-cut `Label`, a move into an argument register (`MovRI` into
-the second one records the words a `GcAlloc` asks for, `MovRR` into it forgets them, `ScanMove`; either sets
-`moved`), or a save
-`Store r, [sp + off]` with the slot 8-aligned and inside the frame, no argument move before it
+the second one records the words a `GcAlloc` asks for, `MovRR` into it forgets them, `ScanMove`; either
+sets `moved`), or a save `Store r, [sp + off]` with the slot 8-aligned and inside the frame, no argument move before it
 (`moved = false`) and `r` none of `sp`, `ctx`, `heap`, `reds` and the x86 callee-saved registers
 (`is_x86_csr`); the call itself, `CallRt Yield | GcAlloc` (its safepoint) or `GrowStack`
-(`NONE`), with no move and no save before it; after it a non-cut `Label`, a restore `Load r, [sp + off]`,
-or `Jmp`: into another stub's
+(`NONE`, with no save and no argument move before it); after it a non-cut `Label`, a restore
+`Load r, [sp + off]`, or `Jmp`: into another stub's
 shared restore tail once (no restore yet, a non-cut label with a position: the scan goes on after
 that label) or back to `label` (`back`). Every other op is refused. -/
 def ScanOp (p : mach_verify.segprod.Prod) (frame : Std.I64) (op : beamc_core.mach.MachOp)

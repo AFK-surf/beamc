@@ -80,7 +80,7 @@ def EntryRegions (X : CutCtx World) (s0 : BeamcProofs.Sim.MachEv.State World) (s
 
 /-- **`EntryRegions` on the real ABI** from P3's `BootRegion.entry_regionFacts_heapReg` (the
 machine's own zones, heap top at the heap register; BOOT-HEAP-TOP): the boot state's `Init`, whose
-`Separated` has `youngLo ≤ heapReg` as its last part, and the checker ABI's stack window (`hlo0` / `hhi`: ENTRY-STACK-WINDOW, the `cut_abi` call site; `hra`: `raPush ≤ 8`). -/
+`Separated` has `youngLo ≤ heapReg` as its fourth part, and the checker ABI's stack window (`hlo0` / `hhi`: ENTRY-STACK-WINDOW, the `cut_abi` call site; `hra`: `raPush ≤ 8`). -/
 theorem entryRegions_real {X : CutCtx World} {f : Nat} {s0 : BeamcProofs.Sim.MachEv.State World}
     (init : BeamcProofs.Sim.MachEv.Init X.arch BeamcProofs.Sim.F0.AbiWitness.abiReal X.prog f s0)
     (hlo0 : 0 ≤ X.abi.stack_lo.val) (hhi : X.abi.stack_hi.val ≤ X.arch.raPush)
@@ -89,7 +89,7 @@ theorem entryRegions_real {X : CutCtx World} {f : Nat} {s0 : BeamcProofs.Sim.Mac
   intro E ρ st hsp hctx hroom htags hlo hhi'
   have hyh : s0.proc.youngLo.toNat ≤ (s0.m.regs X.arch.heapReg).toNat := by
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, sep⟩ := init.entry
-    exact sep.2.2.2
+    exact sep.2.2.2.1
   rw [hm]
   exact BeamcProofs.CertCheck.ZonesIn.entry_regionFacts_zonesIn init hyh
     init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.1 (le_refl _) hsp hctx
@@ -111,7 +111,7 @@ theorem entryRegions_at {X : CutCtx World} {s0 : BeamcProofs.Sim.MachEv.State Wo
   intro E ρ st hsp hctx hroom htags hlo hhi'
   rw [hm]
   refine ⟨BeamcProofs.CertCheck.ZonesOf.zonesOf X.arch BeamcProofs.Sim.F0.AbiWitness.abiReal X.prog s0 sep osep
-      (s0.m.regs X.arch.heapReg).toNat sep.2.2.2 sep.1,
+      (s0.m.regs X.arch.heapReg).toNat sep.2.2.2.1 sep.1,
     BeamcProofs.CertCheck.BootRegion.entry_regionFacts_at hsptop hguard hlimsp sep ?_ ?_ hsp hctx hroom htags
       (by rw [hlo]; exact hlo0) (by rw [hhi']; exact hhi) hra,
     ⟨BeamcProofs.CertCheck.ZonesIn.zonesIn_zonesOf, fun _ _ h =>
