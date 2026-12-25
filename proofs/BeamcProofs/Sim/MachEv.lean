@@ -1265,7 +1265,10 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
     -- nothing; `Runtime.Fetches`), each kept message on its lane, then the peek over the grown
     -- queue. Nothing to peek with an exit pending goes to `exit_helper` (the `Killed` end): no
     -- successor here.
-    ∃ msgs exit ws, runtime.Fetches s.proc.pid s.proc.world msgs exit w₁ ∧
+    -- The look is a request of its own (`Runtime.look`): from the world the fetches leave it finds
+    -- no further arrival and leaves `w₁`.
+    ∃ msgs exit ws wE, runtime.Fetches s.proc.pid s.proc.world msgs exit wE ∧
+      runtime.look wE s.proc.pid = some ([], w₁) ∧
       List.Forall₂ (fun w (m : Bool × FullVal) => FullRepr (heapView arch prog s') w m.2) ws
         msgs ∧
       let mbA := s.proc.mbox.arrive ws (msgs.map (·.1))
@@ -1294,42 +1297,40 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
         (∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv ∧
           (FullMachine.timeoutValue runtime tv = some duration ∨ FullMachine.timeoutValue runtime tv = none)) ∨
         (¬ ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv) ∧ duration = none) ∧
-    -- `recv_wait_body` starts with `fetch_signals` (`Runtime.Fetches`, each kept message on its
-    -- lane); an exit pending after it goes to `exit_helper` (the `Killed` end): no successor
-    -- here. A poll back at the call site (`.blocked`, or arrivals ignored) re-enters this row from
-    -- the fetch.
-    ∃ msgs exit wF ws, runtime.Fetches s.proc.pid s.proc.world msgs exit wF ∧
+    -- First the fetches made outside the poll (the scheduler's at the start of the slice that
+    -- resumes the process, `prepare_slice`), then the poll's own one: `recv_wait_body` calls
+    -- `fetch_signals` exactly once, and `Runtime.expired` is read in the world it leaves. An exit
+    -- pending after it goes to `exit_helper` (the `Killed` end): no successor here. A poll back at
+    -- the call site re-enters this row from the fetches.
+    ∃ msgs w₀ f ws, runtime.Fetches s.proc.pid s.proc.world msgs none w₀ ∧
+      runtime.Drains s.proc.pid w₀ f w₁ ∧
       List.Forall₂ (fun w (m : Bool × FullVal) => FullRepr (heapView arch prog s') w m.2) ws
-        msgs ∧
-      (s.proc.pendingExit.orElse fun _ => exit) = none ∧
+        (msgs ++ f.messages) ∧
+      (s.proc.pendingExit.orElse fun _ => f.exit) = none ∧
       s'.proc.pendingExit = s.proc.pendingExit ∧
-    let mbF := s.proc.mbox.arrive ws (msgs.map (·.1))
+    let mbF := s.proc.mbox.arrive ws ((msgs ++ f.messages).map (·.1))
     -- `ignore_msgs` (argument 2, a clauseless `receive after T`): messages, old or new, do not
     -- end the wait (`scheduler::recv_wait_body`).
     let listens := arch.arg s.m 2 = 0
+    let quiet := ∀ ms, runtime.expired w₁ s.proc.pid ms = false
     -- A timeout of 0 ends the wait whatever the fetch brought (OTP 29.1.2 `msg_instrs.tab`, as in
     -- `Spec.waitTimeout`); what came stays in the mailbox for the next receive.
     if duration = some 0 then
-      s'.m.pc = s.m.pc + 1 ∧
-      tr = [] ∧ w₁ = wF ∧ s'.proc.mbox = mbF.reset ∧
-        s'.m.regs arch.retReg = 1
+      s'.m.pc = s.m.pc + 1 ∧ quiet ∧
+      tr = [] ∧ s'.proc.mbox = mbF.reset ∧ s'.m.regs arch.retReg = 1
     else if listens ∧ mbF.peek.isSome then
-      s'.m.pc = s.m.pc + 1 ∧
-      tr = [] ∧ w₁ = wF ∧ s'.proc.mbox = mbF ∧ s'.m.regs arch.retReg = 0
+      s'.m.pc = s.m.pc + 1 ∧ quiet ∧
+      tr = [] ∧ s'.proc.mbox = mbF ∧ s'.m.regs arch.retReg = 0
     else
-      ∃ outcome, runtime.wait wF s.proc.pid duration = (outcome, w₁) ∧
       tr = [.evYield] ∧
-      match outcome with
-      | .timedOut => s'.m.pc = s.m.pc + 1 ∧ duration.isSome ∧ s'.proc.mbox = mbF.reset ∧
-          s'.m.regs arch.retReg = 1
-      -- Woken or still blocked: back at the call site (`Resume.poll`) with the poll's arguments
-      -- and the mailbox after the fetch (the other registers, the reductions among them, as after
-      -- any call); the scheduler resumes the process there and the row polls again, from the fetch
-      -- (`Spec.waitTimeout`'s `.blocked [.evYield] next`, re-stepped by `resumeStep`). A wake
-      -- brings no message itself: `fetch` is the runtime's only door (`blocking_thunk!` re-runs
-      -- `recv_wait_body` from `fetch_signals`), so `.arrived`'s messages are not enqueued here.
-      | .arrived _ | .blocked => s'.m.pc = s.m.pc ∧ (∀ i, arch.arg s'.m i = arch.arg s.m i) ∧
-          s'.proc.mbox = mbF
+      ((∃ ms, duration = some ms ∧ runtime.expired w₁ s.proc.pid ms = true ∧
+          s'.m.pc = s.m.pc + 1 ∧ s'.proc.mbox = mbF.reset ∧ s'.m.regs arch.retReg = 1) ∨
+      -- Suspended: back at the call site (`Resume.poll`) with the poll's arguments and the
+      -- mailbox after the fetch (the other registers, the reductions among them, as after any
+      -- call); the scheduler resumes the process there and the row polls again
+      -- (`Runtime.wait`'s `.blocked`, re-stepped by `resumeStep`).
+        (quiet ∧ s'.m.pc = s.m.pc ∧ (∀ i, arch.arg s'.m i = arch.arg s.m i) ∧
+          s'.proc.mbox = mbF))
   | .send, s, tr, w₁, s' =>
     ∃ dest msg outcome,
       FullRepr (heapView arch prog s) (arch.arg s.m 1) dest ∧
@@ -2147,44 +2148,30 @@ theorem Init.entry {arch : Arch} {abi : Abi} {prog : Prog} {f : Nat} {s : State 
   obtain ⟨a, b, c, d, e, g, h, i, j, k, l, m, n, o, p, sep, -, -, -, -⟩ := init
   exact ⟨a, b, c, d, e, g, h, i, j, k, l, m, n, o, p, sep⟩
 
-/-- **A blocked poll satisfies the receive-wait row** (a timeout the source accepts): with no
-pending exit, no arrival fetched, no unexamined message (or messages ignored), a timeout other
-than `0` and a `Runtime.wait` that blocks,
-the row's poll edge exists, back at the call site with the scheduler event and the world moved on,
-the arguments and the mailbox as they were: the machine counterpart of `Spec.waitTimeout`'s
-`.blocked [.evYield] next`, which `resumeStep` re-steps. -/
+/-- **A blocked poll satisfies the receive-wait row** (a timeout the source accepts, or none:
+argument 1 is `THE_NON_VALUE`, `timeout_ms` `-1`): with no pending exit, a poll whose fetch brings
+nothing, no unexamined message (or messages ignored), a timeout other than `0` and no answer
+"timed out", the row's poll edge exists, back at the call site with the scheduler event and the world
+moved on, the arguments and the mailbox as they were: the machine counterpart of
+`Spec.waitTimeout`'s `.blocked [.evYield] next`, which `resumeStep` re-steps. -/
 theorem recvWait_blocked (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
-    {s : State W} {tv : FullVal} {duration : Option Nat} {w₁ : W}
-    (timeout : FullRepr (heapView arch prog s) (arch.arg s.m 1) tv)
-    (decoded : FullMachine.timeoutValue runtime tv = some duration)
+    {s : State W} {duration : Option Nat} {w₁ : W}
+    (timeout : arch.arg s.m 1 = theNonValue ∧ duration = none ∨
+      ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv ∧
+        FullMachine.timeoutValue runtime tv = some duration)
     (quiet : ¬ (arch.arg s.m 2 = 0 ∧ s.proc.mbox.peek.isSome = true)) (positive : duration ≠ some 0)
     (noExit : s.proc.pendingExit = none)
-    (blocks : runtime.wait s.proc.world s.proc.pid duration = (.blocked, w₁)) :
+    (fetched : runtime.Drains s.proc.pid s.proc.world {} w₁)
+    (waits : ∀ ms, runtime.expired w₁ s.proc.pid ms = false) :
     RowSem.holds arch abi prog runtime .recvWait s [.evYield] w₁
       { s with m := { s.m with flags := none, mulOverflow := none, xflags := none } } := by
-  refine ⟨duration, .inr (.inl ⟨tv, timeout, .inl decoded⟩), [], none, s.proc.world, [], .done _,
+  refine ⟨duration, ?_, [], s.proc.world, {}, [], .done _, fetched,
     List.Forall₂.nil, by rw [noExit]; rfl, rfl, ?_⟩
-  simp only [MailboxW.arrive_nil, quiet, if_false, positive, ite_false]
-  first
-    | exact ⟨.blocked, blocks, rfl, rfl, fun _ => rfl, rfl⟩
-    | (refine ⟨.blocked, blocks, ?_⟩; simp [Arch.arg])
-
-/-- **A `receive` without `after` blocks too** (argument 1 `THE_NON_VALUE`, `timeout_ms` `-1`):
-with no unexamined message and a `Runtime.wait` with no deadline that blocks, the poll edge exists. -/
-theorem recvWait_blocked_forever (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
-    {s : State W} {w₁ : W}
-    (noTimeout : arch.arg s.m 1 = theNonValue)
-    (quiet : ¬ (arch.arg s.m 2 = 0 ∧ s.proc.mbox.peek.isSome = true))
-    (noExit : s.proc.pendingExit = none)
-    (blocks : runtime.wait s.proc.world s.proc.pid none = (.blocked, w₁)) :
-    RowSem.holds arch abi prog runtime .recvWait s [.evYield] w₁
-      { s with m := { s.m with flags := none, mulOverflow := none, xflags := none } } := by
-  refine ⟨none, .inl ⟨noTimeout, rfl⟩, [], none, s.proc.world, [], .done _,
-    List.Forall₂.nil, by rw [noExit]; rfl, rfl, ?_⟩
-  simp only [MailboxW.arrive_nil, quiet, if_false, ite_false, reduceCtorEq]
-  first
-    | exact ⟨.blocked, blocks, rfl, rfl, fun _ => rfl, rfl⟩
-    | (refine ⟨.blocked, blocks, ?_⟩; simp [Arch.arg])
+  · rcases timeout with h | ⟨tv, h, ht⟩
+    · exact .inl h
+    · exact .inr (.inl ⟨tv, h, .inl ht⟩)
+  · simp only [List.append_nil, List.map_nil, MailboxW.arrive_nil, quiet, if_false, positive]
+    exact ⟨trivial, .inr ⟨waits, trivial, fun _ => by simp [Arch.arg], trivial⟩⟩
 
 end MachEv
 

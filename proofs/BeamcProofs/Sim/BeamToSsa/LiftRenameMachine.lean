@@ -131,7 +131,7 @@ private theorem return_call_renamed (rename : Rename) (s : State World) (mode : 
 
 def waitOutcome (rename : Rename) : WaitOutcome → WaitOutcome
   | .arrived messages => .arrived (messages.map fun (priority, term) => (priority, value rename term))
-  | .timedOut => .timedOut
+  | .timedOut messages => .timedOut (messages.map fun (priority, term) => (priority, value rename term))
   | .blocked => .blocked
 
 /-- Runtime interactions preserve the selected correspondence between worlds.
@@ -167,9 +167,13 @@ abbrev EncodingCompatible (rename : Rename) (runtime : Runtime World)
 
 theorem RuntimeCompatible.of_constant_waiting (rename : Rename) (runtime : Runtime World)
     (invoke : ∀ world req, runtime.invokeBif world req = (.returned .nil, world))
-    (wait : ∀ world pid duration, runtime.wait world pid duration = (.blocked, world))
+    (fetch : ∀ world pid, runtime.fetch world pid = ({}, world))
+    (expired : ∀ world pid ms, runtime.expired world pid ms = false)
     (unnamed : runtime.atomNames = [] := by rfl) :
     RuntimeCompatible rename runtime := by
+  have wait : ∀ world pid duration, runtime.wait world pid duration = (.blocked, world) := by
+    intro world pid duration
+    cases duration <;> simp [Runtime.wait, fetch, expired]
   constructor
   · intro raw canonical related caller m f args
     simp only [invoke, bifOutcome]
@@ -719,8 +723,10 @@ theorem wait_renamed {rename : Rename} {runtime : Runtime World}
         | .arrived messages =>
           let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg) u.process.mailbox
           (jump runtime { next with process := { next.process with mailbox } } resume).prepend [.evYield]
-        | .timedOut => if duration.isSome then .next [.evYield] {
-            next.advance with process := { next.process with mailbox := next.process.mailbox.reset } } else .blocked [.evYield] next
+        | .timedOut messages => if duration.isSome then
+            let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg) next.process.mailbox
+            .next [.evYield] { next.advance with process := { next.process with mailbox := mailbox.reset } }
+          else .blocked [.evYield] next
         | .blocked => .blocked [.evYield] next
       change resolve (stateWith rename worldMap s) (runtime.wait (worldMap s.process.world) s.process.pid duration) =
         outcomeWith rename worldMap (resolve s (runtime.wait s.process.world s.process.pid duration))
@@ -747,11 +753,14 @@ theorem wait_renamed {rename : Rename} {runtime : Runtime World}
           rfl
         rw [next]
         exact congrArg (TracedStep.prepend [.evYield]) (jump_renamed rename runtime nextSource resume)
-      | timedOut =>
+      | timedOut messages =>
         simp only [resolve, waitOutcome]
         by_cases finite : duration.isSome = true
         · simp only [ite_eq_left finite]
-          rfl
+          have inbox := mailbox_arrivals rename s.process.mailbox messages
+          exact congrArg (fun box : Mailbox => TracedStep.next [.evYield]
+            { (stateWith rename worldMap s).advance with process :=
+              { processWith rename worldMap s.process with world := worldMap world, mailbox := box.reset } }) inbox
         · simp only [ite_eq_right finite]
           rfl
       | blocked => rfl

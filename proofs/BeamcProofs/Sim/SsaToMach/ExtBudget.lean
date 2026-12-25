@@ -255,7 +255,9 @@ theorem execExt_budget (runtime : Runtime World) (p : FullSsa.Program) (s : Stat
     split
     · rfl
     · exact edge_budget runtime s budget _
-  | recvPeek message flag => rfl
+  | recvPeek message flag =>
+    simp only [execExt, withBudget, Runtime.lookIn_setReds]
+    rfl
   | recvWait duration timedOut resume =>
     simp only [execExt, withBudget]
     split

@@ -615,12 +615,13 @@ def waitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (time
           s.process.mailbox
         let next := { next with process := { next.process with mailbox } }
         (jump runtime next resume).prepend [.evYield]
-      | .timedOut =>
+      | .timedOut messages =>
         if duration.isSome then
+          let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg)
+            next.process.mailbox
           .next [.evYield] { next.advance with process := { next.process with
-            mailbox := next.process.mailbox.reset } }
-        -- beamrt never answers an infinite wait with a timeout (scheduler.rs recv_wait_body arms
-        -- no timer for it); the process stays blocked (SAFEFROM-ORACLE-STUCK, lead's ruling 12-17).
+            mailbox := mailbox.reset } }
+        -- Unreachable by definition: `Runtime.wait` reads `expired` only for a finite duration.
         else .blocked [.evYield] next
       | .blocked => .blocked [.evYield] next
 

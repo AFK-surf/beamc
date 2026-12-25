@@ -544,7 +544,7 @@ private theorem execExt_heap_mono (runtime : Runtime World) (p : Program) {s s' 
   | recvPeek message flag =>
     simp only [execExt, TracedStep.next.injEq] at h
     obtain ⟨_, rfl⟩ := h
-    exact Nat.le_refl _
+    exact Nat.le_of_eq (congrArg Array.size (Runtime.lookIn_heap runtime s.process).symm)
   | recvWait duration timedOut resume =>
     simp only [execExt] at h
     split at h
