@@ -32,8 +32,9 @@ and proves it from two stage interfaces, `CutObligations`:
   `front` does not widen the front end: `check_narrow` reads only `certified mode`, and the lifter's
   output is the certified build's (`LiftExportShadowed.lift_program_mode_certified`).
 
-`front` is proved (`openCut_all`, `Top/CutFront.lean`); `compose` is not yet, and `Stmt.endToEnd` (the pinned headline) does not mention this file.
-`SCOPE-CUTSWITCH` closes when `CutObligations` is proved (`endToEndCut_all`), V1b's `CUT-STRUCT-UNCHECKED`
+Both are proved (`openCut_all`, `Top/CutFront.lean`; `composeCut_all`, `Top/CutSelHop.lean`), and so is
+`Stmt.endToEndCut` (`endToEndCut_all`, `Top/CutSelHop.lean`). `Stmt.endToEnd` (the pinned headline) does not mention this file.
+`CutObligations` is proved. `SCOPE-CUTSWITCH` closes when V1b's `CUT-STRUCT-UNCHECKED`
 is closed (`check_function_cut` refuses on failure, no structural premise left), `Stmt.endToEnd` takes
 `Stmt.endToEndCut` as a conjunct (new pin, statement review, closure diff), and, since a CUT image
 reaches rows the strict route never does (framed calls, collecting rows, `ProgOfImage`'s stack-map and
@@ -170,7 +171,7 @@ def Stmt.openCut : Prop :=
     Nonempty (OpenObligations (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block
       cutMode st witness img obj)
 
-/-- **The stage interfaces of the CUT build.** Not proved yet (`SCOPE-CUTSWITCH`). -/
+/-- **The stage interfaces of the CUT build.** Both proved: `openCut_all`, `composeCut_all`. -/
 structure CutObligations : Prop where
   /-- `CUT-FRONT` (V5): `Stmt.openCut`. -/
   front : Stmt.openCut
@@ -248,8 +249,8 @@ theorem endToEndCut_x86 {obj : Image} (model : NativeModel (X86StOf obj.text obj
       env.coherent inFragment env.interned names obligations
   exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩
 
-/-- **The CUT headline from its stage interfaces.** `endToEndCut_all` is reserved: it is
-`endToEndCut_of_obligations` of a proved `CutObligations`. -/
+/-- **The CUT headline from its stage interfaces.** `endToEndCut_all`
+(`Top/CutSelHop.lean`) is this at `openCut_all` and `composeCut_all`. -/
 theorem endToEndCut_of_obligations (C : CutObligations) : Stmt.endToEndCut :=
   fun _ _ model prod _ _ _ _ fixed env law ran =>
     ⟨fun _ process _ covered found => by
