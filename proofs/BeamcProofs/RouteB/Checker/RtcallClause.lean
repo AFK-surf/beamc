@@ -19,9 +19,9 @@ At a `.rtcall` step the walk is at the barrier of a producer's `CallFunc` or `Ca
 `landed_next`: a call that resumes at the next op and did not raise lands outside every cold stub, resolver's window and
 propagation code, in the same frame.
 
-Named premise `out` (`RtOut`): which of the three it was, from the call's row at the machine's call (`RtAt`), with that
-case's own: `Landed` and `CallRuns` (BAR-TGT, `BifReturn.callBif_both` / `tailBif_both`); `BifSite` (the row, the
-propagation block after it, the callers' return points, the source's raise of the same request); `ResolverSite`.
+Named premise `out` (`RtOut`): which of the three it was, from the call's row at the machine's call (`RtAt`) on an
+accepted run of the step, with that case's own: `Landed` and `CallRuns` (BAR-TGT, `BifReturn.callBif_both` /
+`tailBif_both`); `BifSite` (the row, the propagation block after it, the callers' return points, the source's raise of the same request); `ResolverSite`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.RtcallClause
@@ -107,6 +107,7 @@ theorem rt_here {g c k0 i : Nat} (F : FnFacts P g) (T : TableOf P g) (tr : P.Tra
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
     {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hl : i + 1 < p.shape.len) (hk : P.kind g p i = .rtcall) :
     ∃ pi ci ar0 w0 t y cl, InvPath (P.X g) c π i pi ci ar0 w0 t ∧ (∃ ch, t[i]? = some (y.2.2.1.step.val, ch)) ∧
+      BeamcProofs.CertCheck.CutChecked.RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t ∧
       RtAt P g pin σt ci y cl := by
   have hsrc := src_rtcall F tr segs hp (by omega) hk
   obtain ⟨xp, c', hxp, hsg, t, hpo, harm, hpe⟩ := (F.paths p).mp hp
@@ -119,6 +120,13 @@ theorem rt_here {g c k0 i : Nat} (F : FnFacts P g) (T : TableOf P g) (tr : P.Tra
   have ct : PathTrace (P.X g) pi ci t := ⟨hxp, hsg, harm⟩
   have ip : InvPath (P.X g) c π i pi ci ar0 w0 t :=
     ⟨cst.symm.trans hc0, hA, ct, by omega, fun j hj => by rw [← chp]; exact hch j hj⟩
+  have ra : BeamcProofs.CertCheck.CutChecked.RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t := by
+    refine ⟨cst.symm.trans hc0, hA, ct, by omega, fun j hj => ?_⟩
+    rw [← chp]
+    unfold push
+    split
+    · next h => rw [h]
+    · exact hch j (by omega)
   have e : p.shape.src i = BeamcProofs.CertCheck.CutShape.srcAt (P.X g).segs.val[ci.val] t
       (CutPathsOf.movesOf (P.X g).cert.cut.paths.val[pi.val]) i := by rw [hpe]; rfl
   obtain ⟨y, psT, lits, ar, st, cur, step, op, imm, args, ar2, st2, cur2, ps', ht, hy, fa, vu, hi, hte, fa2⟩ :=
@@ -143,7 +151,7 @@ theorem rt_here {g c k0 i : Nat} (F : FnFacts P g) (T : TableOf P g) (tr : P.Tra
     exact h.symm
   obtain ⟨a, b, imm1, args1, roots, ha, hka, hne⟩ := rt_kind hk1
   obtain ⟨cl, hc, -⟩ := I.get _ a ha
-  refine ⟨pi, ci, ar0, w0, t, y, cl, ip, ⟨ch, hn⟩, hpos, hc, ⟨hsg, a, b, imm1, args1, roots, ha, hka, hne⟩, ?_⟩
+  refine ⟨pi, ci, ar0, w0, t, y, cl, ip, ⟨ch, hn⟩, ra, hpos, hc, ⟨hsg, a, b, imm1, args1, roots, ha, hka, hne⟩, ?_⟩
   rcases bar_from I ha hka hc (fun cond l h => EmptyArrive.jcc_notBarrier (W := P.W g) I h ha hc _ _ _ _ hka) with
     h | ⟨s, n, h⟩
   · exact .inl h
@@ -230,7 +238,7 @@ structure Landed (R : WRun P mabi) (g : Nat) (k k' : Nat × Nat) : Prop where
   stub : ¬ InStub P R.T.st k'.1
   func : (R.T.st k'.1).func = g
   frames : (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length
-  prop : ¬ InProp P R.T.st k'.1
+  prop : ¬ Raising P R.T.st k'.1
   window : ¬ InWindow P R.T.st k'.1
 
 /-- No op of a propagation code calls the runtime. -/
@@ -255,7 +263,8 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
     (A : RtAt P g pin (R.T.st k.1) ci y cl) {cal : MachEv.Callee}
     (hcal : P.tbl.calleeAt P.prog g cl.pos.val = some cal) (nres : cal ≠ .thunk .applyMfaPacked)
     (next : (P.tbl.row cal).resumes = .next)
-    (nb : ∀ i, k'.1 = i + 1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → ¬ BifRaised P R.T.st i) :
+    (nb : ∀ i, k'.1 = i + 1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → ¬ BifRaised P R.T.st i)
+    (nr : ∀ sp, cl.op ≠ .CallRt .Raise sp) (nf : ¬ AtFail P (R.T.st k'.1)) :
     Landed R g k k' := by
   have hf : (R.T.st k.1).func = g := A.pos.1.trans (Sh g hg).2.2.2.2.2
   obtain ⟨i, hki, rfl, -, hin, hsi, out, nst, -⟩ :=
@@ -281,7 +290,12 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
     rw [hci] at h1
     exact nres (Option.some.inj h1)
   have nb := nb i rfl hsi
-  refine ⟨?_, hfn.trans hfi, ?_, ?_, ?_⟩
+  have ncmp : ∀ r imm, opOf P (R.T.st i) ≠ some (.CmpRI r imm) := by
+    intro r imm h
+    rw [hopi] at h
+    rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> (rw [e] at h; cases h)
+  refine ⟨?_, hfn.trans hfi, ?_, raising_land ?_ ncmp
+    (fun sp h => nr sp (Option.some.inj (hopi.symm.trans h))) nf, ?_⟩
   · rintro ⟨i0, sb, hi0, hat, nobk⟩
     have hi0 : i0 < i + 1 := hi0
     rcases Nat.lt_or_ge i0 i with h | h
@@ -379,9 +393,10 @@ inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) (g c k0 : Nat) (π' : Nat → Nat) (i : Nat)
     (eC : Nat → BitVec 64) (pin : EntryPin) (ks : List (Kont World)) (σs σ1 : State World) (k : Nat × Nat)
     (ev : Trace) (k' : Nat × Nat) (s : MachEv.State World) : Prop
-  | returned (land : Landed R g k k')
-      (runs : CallRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) π' i σs (R.T.st k.1) (R.T.st k'.1)
-        (Answered (P.X g) Stack ks (R.T.st k'.1) ev))
+  | returned (land : Landed R g k k') (eC' : Nat → BitVec 64)
+      (runs : CallRuns (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) π' i σs (R.T.st k.1)
+        (R.T.st k'.1) (Answered (P.X g) Stack ks (R.T.st k'.1) ev))
+      (ent : EntryCsr P mabi eC ks (R.T.st k.1) → EntryCsr P mabi eC' ks (R.T.st k'.1))
   | bif (site : BifSite P s ev σ1)
   | resolver (site : ResolverSite P mabi s σ1)
 
@@ -390,7 +405,7 @@ inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
 /-- **`StepW`'s `.rtcall` clause.** -/
 theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFacts P g) (hP : P.unw = unwW P mabi)
     (hA : UnwArch P.arch P.prog) (hW : ProducerOf P) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st)
+    (hU : R.U = Raising P R.T.st)
     (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
@@ -408,11 +423,11 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     (pre : ∀ pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
       (P.W g).arF.nodes.val <+: y.1.nodes.val)
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) (running : (R.T.st k.1).outcome = .running)
-    (bnd : ∀ (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (R.T.st k.1) d y →
-      (R.T.st k.1).m.pc = cl.pos.val + 3 → B P R.T.st (k.1 + 1))
     {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hk : P.kind g p i = .rtcall) {ks : List (Kont World)}
-    (ent : EntryCsr P mabi eC ks) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1)
-    (out : ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl →
+    (ent : EntryCsr P mabi eC ks (R.T.st k.1)) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1)
+    (out : ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl → k.2 = R.E k.1 →
+      (∃ pi ar0 w0 t ch, BeamcProofs.CertCheck.CutChecked.RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t ∧
+        t[i]? = some (y.2.2.1.step.val, ch)) →
       ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 →
       eraseInternalEvents tr1 = [] → AtBarrier (P.X g).f (P.X g).base σ1 → ProcKeep σs σ1 →
       RtOut P mabi R Stack g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k' (movePc (R.T.st k.1) cl.pos.val))
@@ -431,7 +446,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     by_contra h
     exact (lastNoCall_of tr g p hp).2 (by rw [show p.shape.len - 1 = i by omega]; exact hk)
   have hsrc := src_rtcall F tr segs hp (by omega) hk
-  obtain ⟨pi, ci, ar0, w0, t, y, cl, ip, ⟨ch, hn⟩, A⟩ := rt_here F T tr segs hI hp hx hl hk
+  obtain ⟨pi, ci, ar0, w0, t, y, cl, ip, ⟨ch, hn⟩, ra, A⟩ := rt_here F T tr segs hI hp hx hl hk
   obtain ⟨nl, nj, nc⟩ := A.plain
   have he : k.2 = R.E k.1 :=
     StepArm.macro_at fn hRB hC hE abs hg (CL g hg) stubB (fun ci h => CS.fwd ci.val h) trav hop hI ep
@@ -439,14 +454,14 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
   obtain ⟨-, -, -, e4, e5, e6⟩ := Sh g hg
   have hfg : (R.T.st k.1).func = g := A.pos.1.trans e6
   obtain ⟨σ1, tr1, run, er, stop, pk, -⟩ := call_stops R0 gcG CS F.paths F.acc hp hx hl hsrc hI
-  have O := out ci y cl σ1 tr1 A run er stop pk
+  have O := out ci y cl σ1 tr1 A he ⟨pi, ar0, w0, t, ch, ra, hn⟩ run er stop pk
   rw [e4, e5] at run
-  rcases O with ⟨land, runs⟩ | site | site
+  rcases O with ⟨land, eC', runs, ent'⟩ | site | site
   · -- the call returned
     have nx := (EmptyWire.plain_next fn hRB hC hU hE h0 hz thunk abs hg T (CL g hg) no
       (fun ci h => CS.fwd ci.val h) stubB trav ep hI pre hop hp hx
       (fun _ => onArm_barrier F hp hx hsrc fun ci hs => (T.inv ci hs).cap) fun _ =>
-      ⟨br he, land.stub, land.func, land.frames, land.prop, land.window, fun ci cl d y h _ fl => by
+      ⟨br he, land.stub, land.func, land.frames, land.prop, land.window, fun ci cl d y h ok _ fl => by
         obtain ⟨k, e⟩ := k
         obtain ⟨k', e'⟩ := k'
         rcases hop with ⟨h, -⟩ | ⟨-, -, hlt, -, nB, hlen, -⟩
@@ -456,8 +471,9 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
           have := hlen (k' - 1) (by show k' - 1 < k'; omega) n h
           omega
         rw [hRB] at nB
-        exact TailCut.tail_notCut (τ := EmptyWire.trajOf R) F hlt hin nB hfg h fl (bnd cl d y h)⟩).2 hl
-    rcases rtcall_arm R0 gcG Sh hg F T tr segs CS CS.lk CS.lf hp hx hl hk trav hop nx running hI runs opens ent
+        exact TailCut.tail_notCut (τ := EmptyWire.trajOf R) F hlt hin nB hfg h fl fun _ =>
+          tail_of (τ := EmptyWire.trajOf R) hW h0 hz (hin.le hlt) thunk T.code hfg ok h⟩).2 hl
+    rcases rtcall_arm R0 gcG Sh hg F T tr segs CS CS.lk CS.lf hp hx hl hk trav hop nx running hI runs opens (ent' ent)
       (pend_hop nr hRB hop nx.1.2.1.ge pend) with h | h
     · exact .inl h
     · exact .inr (.inr h)

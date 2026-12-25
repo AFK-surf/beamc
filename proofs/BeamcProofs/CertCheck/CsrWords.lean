@@ -7,7 +7,7 @@ At a `Return` or a `TailCall` the checker reads each callee-saved register and a
 entry leaf (`csr_exit_ok`). `csr_held` reads that off the loop: the state already held the leaf (a register the state
 does not name reads a new `Fresh` node, which is no leaf). `exit_csrs`: in the end checks' valuation the machine's
 registers are the activation's entry words. The consumer is the callee's contract at its return
-(`RetMach.ret_into`'s `csrBack`).
+(`RetMach.ret_into`'s `back`).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow

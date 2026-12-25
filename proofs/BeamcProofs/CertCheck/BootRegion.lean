@@ -216,14 +216,15 @@ theorem toNat_add_int {x : BitVec 64} {k : I64} (h0 : 0 ≤ (x.toNat : Int) + k.
     push_cast [Nat.cast_sub (show 2 ^ 64 ≤ x.toNat + k.bv.toNat by omega)]
     omega
 
-/-- **`boot_run`'s `hrg`, general**: at a function's entry state (`EntryInit`, the real `ctx`
-layout) the entry start state's known regions lie in any zones `Zn` whose stack zone holds the
-process stack's non-empty ranges and whose `ctx` zone holds every real `ctx` word. The caller
-chooses `Zn` (`entry_regionFacts_zonesOf`: the machine's `zonesOf`, which the walk keeps until a
-collection and whose heap zone later tag facts can use). -/
-theorem entry_regionFacts {arch : BeamcProofs.Sim.MachEv.Arch} {prog : BeamcProofs.Sim.MachEv.Prog}
-    {fn : Nat} {s : BeamcProofs.Sim.MachEv.State World}
-    (init : BeamcProofs.Sim.MachEv.EntryInit arch abiReal prog fn s)
+/-- **The entry's regions where a function is entered**, the real `ctx` layout: with SP below the stack's top and at
+or above `stack_limit`, itself the guard above `stackLo`, the entry start state's known regions lie in any zones `Zn`
+whose stack zone holds the process stack's non-empty ranges and whose `ctx` zone holds every real `ctx` word. No other
+frame is read, so it holds at a call as at the boot (`entry_regionFacts`). -/
+theorem entry_regionFacts_at {arch : BeamcProofs.Sim.MachEv.Arch} {s : BeamcProofs.Sim.MachEv.State World}
+    (hsptop : (s.m.regs arch.spReg).toNat + arch.raPush ≤ s.stackTop.toNat)
+    (hguard : s.stackLo.toNat + abiReal.stackGuard + 16 ≤ (BeamcProofs.Sim.MachEv.ctxWord abiReal s .stackLimit).toNat)
+    (hlimsp : (BeamcProofs.Sim.MachEv.ctxWord abiReal s .stackLimit).toNat ≤ (s.m.regs arch.spReg).toNat)
+    (sep : BeamcProofs.Sim.MachEv.Separated arch abiReal s)
     {Zn : Region.Zones}
     (hst : ∀ a w, 0 < w → s.stackLo.toNat ≤ a → a + w ≤ s.stackTop.toNat → Zn.stack a w)
     (hcx : ∀ f, CtxReal abiReal f →
@@ -233,7 +234,6 @@ theorem entry_regionFacts {arch : BeamcProofs.Sim.MachEv.Arch} {prog : BeamcProo
     (hroom : st.room = 0#i64) (htags : st.tags.val = [])
     (hlo0 : 0 ≤ st.stack_lo.val) (hhi : st.stack_hi.val ≤ arch.raPush) (hra : arch.raPush ≤ 8) :
     Region.RegionFacts Zn E ρ st := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, hlo31, hlosp, hsptop, -, hguard, hlimsp, sep⟩ := init
   have hg : abiReal.stackGuard = 18544 := rfl
   refine ⟨?_, ?_, ?_, ?_⟩
   · rintro k w hw ⟨guard, nl, hgd, hn, hk, hs⟩
@@ -309,6 +309,24 @@ theorem entry_regionFacts {arch : BeamcProofs.Sim.MachEv.Arch} {prog : BeamcProo
     exact absurd hr (by decide)
   · rintro b k w hw ht
     exact absurd ht (not_termWord htags)
+
+/-- **`boot_run`'s `hrg`, general**: at a function's entry state (`EntryInit`). The caller chooses `Zn`
+(`entry_regionFacts_zonesOf`: the machine's `zonesOf`, which the walk keeps until a collection and whose heap zone
+later tag facts can use). -/
+theorem entry_regionFacts {arch : BeamcProofs.Sim.MachEv.Arch} {prog : BeamcProofs.Sim.MachEv.Prog}
+    {fn : Nat} {s : BeamcProofs.Sim.MachEv.State World}
+    (init : BeamcProofs.Sim.MachEv.EntryInit arch abiReal prog fn s)
+    {Zn : Region.Zones}
+    (hst : ∀ a w, 0 < w → s.stackLo.toNat ≤ a → a + w ≤ s.stackTop.toNat → Zn.stack a w)
+    (hcx : ∀ f, CtxReal abiReal f →
+      Zn.ctx (s.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)).toNat 8)
+    {E : BeamcProofs.SsaSym.W.WEnv} {ρ : Nat → BitVec 64} {st : certcheck_mach.MState}
+    (hsp : E.spEntry = s.m.regs arch.spReg) (hctx : E.ctx = s.proc.ctxAddr)
+    (hroom : st.room = 0#i64) (htags : st.tags.val = [])
+    (hlo0 : 0 ≤ st.stack_lo.val) (hhi : st.stack_hi.val ≤ arch.raPush) (hra : arch.raPush ≤ 8) :
+    Region.RegionFacts Zn E ρ st := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hsptop, -, hguard, hlimsp, sep⟩ := init
+  exact entry_regionFacts_at hsptop hguard hlimsp sep hst hcx hsp hctx hroom htags hlo0 hhi hra
 
 /-- **`hrg` at the machine's zones**: `entry_regionFacts` with `Zn := zonesOf …` at heap top `top`
 (`youngLo ≤ top ≤ heap_limit`, e.g. the boot heap register), from the boot state (`Init`, which

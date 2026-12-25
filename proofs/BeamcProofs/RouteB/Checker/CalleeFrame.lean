@@ -203,6 +203,80 @@ theorem younger_in {s : State W} (g : ChainUp arch prog s) {j : Nat} {gb : Nat �
       omega
     · simp at h
 
+/-- The body SPs of the current activation and of its callers are 8-aligned. -/
+theorem younger_al (lay : SaveLayout arch) (c : FrameCert arch prog) {s : State W} (g : ChainUp arch prog s) {j : Nat}
+    {gb : Nat × BitVec 64} (h : gb ∈ youngerFrames arch s j) : gb.2.toNat % 8 = 0 := by
+  have ht := s.stackTop.isLt
+  simp only [youngerFrames, List.mem_append, List.mem_map, List.mem_reverse] at h
+  rcases h with ⟨fr, hfr, rfl⟩ | h
+  · have hm := List.mem_of_mem_take hfr
+    obtain ⟨-, h2⟩ := chain_mem g.2 fr hm
+    simp only
+    rw [toNat_add_ofNat (by omega)]
+    exact chain_mem8 lay c (by have := g.1; have := c.frame8 s.func; omega) g.2 fr hm
+  · split at h
+    · simp only [List.mem_singleton] at h
+      subst h
+      exact g.1
+    · simp at h
+
+/-- **Where a level's root in memory is**: in the live stack, below an 8-aligned address of it (its frame's end, or, for
+a saved register, its save slot's). -/
+theorem slotRoot_in (lay : SaveLayout arch) (c : FrameCert arch prog) {s : State W} (g : ChainUp arch prog s) {i : Nat}
+    {x : FLoc} {b : BitVec 64} (hi : i ≤ s.frames.length) (hx : x ∈ rowAt prog s i)
+    (hl : lvlLoc arch prog s 0 i x = .slot b) :
+    ∃ hi', (s.m.regs arch.spReg).toNat ≤ b.toNat ∧ b.toNat + 8 ≤ hi' ∧ hi' % 8 = 0 ∧ hi' ≤ s.stackTop.toNat := by
+  have htz := s.stackTop.isLt
+  have ra8 := lay.ra8
+  cases i with
+  | zero =>
+    cases x with
+    | reg r => simp [lvlLoc, FLoc.at] at hl
+    | slot off =>
+      have hb : s.m.regs arch.spReg + BitVec.ofNat 64 off = b := by simpa [lvlLoc, FLoc.at] using hl
+      subst hb
+      have le := chain_le g.2
+      have f8 := c.frame8 s.func
+      have al := g.1
+      cases hrs : prog.stackRoots s.func (s.m.pc + 1) with
+      | none => simp [rowAt, hrs] at hx
+      | some rs =>
+        have sz := c.slots _ _ rs hrs _ (by simpa [rowAt, hrs] using hx) off rfl
+        refine ⟨(s.m.regs arch.spReg).toNat + prog.frameSize s.func, ?_, ?_, by omega, by omega⟩ <;>
+          rw [toNat_add_ofNat (by omega)] <;> omega
+  | succ j =>
+    obtain ⟨fr, hj⟩ : ∃ fr, s.frames[j]? = some fr := ⟨_, List.getElem?_eq_getElem (by omega)⟩
+    have hl' : frameLoc arch prog s j (fr.sp + BitVec.ofNat 64 arch.raPush) x = .slot b := by
+      simpa [lvlLoc, hj] using hl
+    cases x with
+    | slot off =>
+      have hb : fr.sp + BitVec.ofNat 64 arch.raPush + BitVec.ofNat 64 off = b := by simpa [frameLoc] using hl'
+      subst hb
+      have hx' : FLoc.slot off ∈ (prog.stackRoots fr.func fr.retOp).getD [] := by simpa [rowAt, hj] using hx
+      obtain ⟨m1, m2⟩ := chain_mem g.2 fr (List.mem_of_getElem? hj)
+      have al := chain_mem8 lay c (by have := g.1; have := c.frame8 s.func; omega) g.2 fr (List.mem_of_getElem? hj)
+      have f8 := c.frame8 fr.func
+      cases hrs : prog.stackRoots fr.func fr.retOp with
+      | none => rw [hrs] at hx'; simp at hx'
+      | some rs =>
+        have hm : FLoc.slot off ∈ rs := by rw [hrs] at hx'; simpa using hx'
+        have sz := c.slots _ _ rs hrs _ hm off rfl
+        refine ⟨fr.sp.toNat + arch.raPush + prog.frameSize fr.func, ?_, ?_, by omega, m2⟩ <;>
+          rw [toNat_add_ofNat (by rw [toNat_add_ofNat (by omega)]; omega), toNat_add_ofNat (by omega)] <;> omega
+    | reg r =>
+      simp only [frameLoc] at hl'
+      split at hl'
+      · rename_i b' hb
+        simp only [Loc.slot.injEq] at hl'
+        subst hl'
+        obtain ⟨gb, hgb, hs⟩ := List.exists_of_findSome?_eq_some hb
+        obtain ⟨h3, h4⟩ := younger_in g hgb
+        have h5 := younger_al lay c g hgb
+        obtain ⟨o, rfl, -, ho, ho8⟩ := saveSlot_in lay c hs
+        have e := toNat_add_ofNat (a := gb.2) (n := o) (by omega)
+        exact ⟨(gb.2 + BitVec.ofNat 64 o).toNat + 8, by omega, le_rfl, by omega, by omega⟩
+      · cases hl'
+
 /-- **The current row's slots lie in the live stack.** -/
 theorem curRoots_of (c : FrameCert arch prog) {s : State W} (g : ChainUp arch prog s) :
     CurRootsInStack arch prog s.m.pc s := by
@@ -483,30 +557,33 @@ theorem spUp_exit {s t : State W} {tr : Trace} {t' : State W}
     simp only [List.length_cons] at l1 l2
     omega
 
+/-- **A register root of a level is a callee-saved register** (`FrameCert.regs`). -/
+theorem regRoot_csr (c : FrameCert arch prog) {s : State W} {i r : Nat} (h : FLoc.reg r ∈ rowAt prog s i) :
+    r ∈ arch.csrs := by
+  have row : ∀ g p, FLoc.reg r ∈ (prog.stackRoots g p).getD [] → r ∈ arch.csrs := by
+    intro g p hr
+    cases hrs : prog.stackRoots g p with
+    | none => rw [hrs] at hr; simp at hr
+    | some rs =>
+      rw [hrs] at hr
+      exact (BeamcProofs.Sim.F0.savedCsrs_sublist _ _).subset (c.regs _ _ rs hrs r (by simpa using hr))
+  cases i with
+  | zero => exact row _ _ h
+  | succ j =>
+    cases hj : s.frames[j]? with
+    | none => simp [rowAt, hj] at h
+    | some fr => exact row fr.func fr.retOp (by simpa [rowAt, hj] using h)
+
 /-- **`ExitGeo`**: the registers the caller's roots, its CSRs, `ctx` and the heap top live in
 survive a return edge. -/
 theorem exitGeo_of (c : FrameCert arch prog) (k : RetKeeps arch) (s t : State W) :
     ExitGeo arch prog s t where
   kept := fun r h => by
-    have row : ∀ g p, FLoc.reg r ∈ (prog.stackRoots g p).getD [] → r ∈ arch.csrs := by
-      intro g p hr
-      cases hrs : prog.stackRoots g p with
-      | none => rw [hrs] at hr; simp at hr
-      | some rs =>
-        rw [hrs] at hr
-        exact (BeamcProofs.Sim.F0.savedCsrs_sublist _ _).subset
-          (c.regs _ _ rs hrs r (by simpa using hr))
     rcases h with h | h | h | ⟨i, h⟩
     · exact k r (.inl h)
     · exact k r (.inr (.inl h))
     · exact k r (.inr (.inr h))
-    · refine k r (.inl ?_)
-      cases i with
-      | zero => exact row _ _ h
-      | succ j =>
-        cases hj : s.frames[j]? with
-        | none => simp [rowAt, hj] at h
-        | some fr => exact row fr.func fr.retOp (by simpa [rowAt, hj] using h)
+    · exact k r (.inl (regRoot_csr c h))
 
 /-! ## The two obligations' geometry -/
 

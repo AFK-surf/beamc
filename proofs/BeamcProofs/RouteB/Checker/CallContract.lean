@@ -32,7 +32,8 @@ and frames with SP and `ctx` kept; every `ctx` word the row does not write is ke
 row may relocate the exception words and x registers); every stack word is in the row's written
 slots, unchanged, or (collecting) a relocated root; a collecting call keeps only `Relocated` and the
 non-root CSRs, a non-collecting one every CSR, the young generation's start and every
-representation (`ReprKept`). This is `RowSat`'s frame, for any row (`rowSat_callBack`, given `XExtraSep`); a
+representation (`ReprKept`). `move`: a collecting call moves equal words of the roots to equal words, as one
+function (`RelocFn`). This is `RowSat`'s frame, for any row (`rowSat_callBack`, given `XExtraSep`); a
 compiled callee's run gives it through its contract (`CalleeOk`, T7) with the summary row of a
 compiled callee, which writes every `ctx` word: after a compiled call no `ctx` word is assumed kept
 except through `StackLim`. The outcome (returned /
@@ -60,6 +61,7 @@ structure CallBack (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) 
     else
       (∀ r ∈ arch.csrs, s'.m.regs r = s.m.regs r) ∧ s'.proc.youngLo = s.proc.youngLo ∧
       ReprKept arch prog s s'
+  move : row.collects = true → RelocFn arch abi prog (s.m.pc + 1) (row.liveX s.m) s s' row.ctxWrites
 
 /-- **A runtime row that resumes at the next op is a `CallBack`.** -/
 theorem rowSat_callBack {runtime : Runtime W} {sig} {row : AbiRow} {s s' : State W} {tr : Trace}
@@ -70,7 +72,11 @@ theorem rowSat_callBack {runtime : Runtime W} {sig} {row : AbiRow} {s s' : State
   obtain ⟨hres, hrun, -, -, -, -, -, -, hca, hctx, -, hctxw, hstack, hheap, -⟩ := h
   rw [next] at hres
   obtain ⟨pc, func, frames, hent, sp⟩ := hres
-  refine ⟨pc, func, frames, hrun, sp, hctx, hca, fun h => hent.trans h, hctxw, fun a ha h8 => hstack next a ha h8, ?_⟩
+  refine ⟨pc, func, frames, hrun, sp, hctx, hca, fun h => hent.trans h, hctxw, fun a ha h8 => hstack next a ha h8, ?_,
+    fun hc => ?_⟩
+  swap
+  · simp only [hc, if_true] at hheap
+    exact hheap.2.1 fun _ => xs
   cases hc : row.collects
   · simp only [hc] at hheap ⊢
     exact ⟨hheap.1, hheap.2.1, hheap.2.2.1 fun _ => xs⟩

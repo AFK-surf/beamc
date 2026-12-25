@@ -10,11 +10,11 @@ resolver's call or propagation code), and its prophecies are one run's, so that 
 given from it. On the whole program the callee's steps are steps of the same run: what the callee
 has kept of its caller is carried in the stack relation, from one boundary to the next.
 
-* `Kept s t`: `t` runs in the frame the call at `s` pushed and has kept `s` so far (`KeptSoFar`, seen
-  with the callee's frame up or down: `upOf`, its SP away from the entry SP or not). It is
-  `Callee.SoFar` without the CSRs: the checker asks that a CSR holds its entry word at the
-  function's exits (`exit_ok`), not that its home does at every boundary, so at the return the walk
-  gives them (`KeptSoFar.withCsr`);
+* `Kept s t`: `t` runs in the frame the call at `s` pushed and has kept `s` so far. It is `Callee.SoFar` without the
+  CSRs, the ones that are roots of the caller's levels included: the checker asks that a CSR holds its entry word at
+  the function's exits (`exit_ok`), not that its home does at every boundary (after a restore the register is right and
+  its save slot stale), so what the CSRs hold is kept of the activation's entry words (`CutWhole.EntryCsr`), and at the
+  return the walk gives the registers back at them. Nothing of `Kept` depends on whether the callee's frame is up;
 * `KeptChain`: each pending call against the state of the frame above it (the next call, or the
   running state), with what was known at the moment of the call and is needed again at its return:
   `Site s` of the calling state, `At s' s` of its position in the frame called at `s'` (P1's
@@ -26,14 +26,15 @@ boundary of the run where the walk's invariant holds:
 * `entry` (LV): the call edge gives `Kept`;
 * `own` (LV): a walk step in the frame keeps `Kept` for the top pending call;
 * `exit` (P1, `exit_geo` / `exit_callBack`): the return edge gives the call's `CallBack`;
-* `call` (P1, `call_geo` / `soFar_callBack`): that `CallBack` keeps what the caller had kept of its
-  own caller.
+* `call` (P1, `call_geo` / `kept_call`): that `CallBack` keeps what the caller had kept of its
+  own caller, and gives the caller's entry words after it (`EntryBack`).
 -/
 
 namespace BeamcProofs.RouteB.Checker.CalleeRun
 
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
+open BeamcProofs.Sim.MachEv (InStack)
 open BeamcProofs.RouteB.Checker.CallContract
 open BeamcProofs.RouteB.Checker.Callee
 open BeamcProofs.RouteB.Checker.CutWhole
@@ -44,18 +45,35 @@ variable {World : Type}
 def frameOf (arch : MachEv.Arch) (s : MachEv.State World) : MachFrame :=
   ⟨s.func, s.m.pc + 1, s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush⟩
 
-/-- The frame of the callee called at `s` is up at `t`: its SP is not the entry SP. -/
-def upOf (arch : MachEv.Arch) (s t : MachEv.State World) : Bool :=
-  decide (t.m.regs arch.spReg ≠ s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush)
-
 /-- **`t` runs in the frame of the call at `s` and has kept its caller so far**, on the same stack (`lims`: every edge
 keeps the stack's bounds, `CalleeFrame.stack_step`; without them `s`'s live stack, up to `s.stackTop`, could be any
-range). -/
+range). `roots`: the roots of the caller's levels that are in the stack; those in a callee-saved register are
+`CutWhole.EntryHalf.root`'s. -/
 structure Kept (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
     (s t : MachEv.State World) : Prop where
   frames : t.frames = frameOf arch s :: s.frames
-  soFar : KeptSoFar arch abi prog s (frameView (upOf arch s t) t)
+  ctx : t.m.regs arch.ctxReg = s.m.regs arch.ctxReg
+  ctxAddr : t.proc.ctxAddr = s.proc.ctxAddr
+  stack : ∀ a, InStack arch s a → a % 8 = 0 →
+    t.m.mem.read64 (BitVec.ofNat 64 a) = s.m.mem.read64 (BitVec.ofNat 64 a) ∨
+    MachEv.Loc.slot (BitVec.ofNat 64 a) ∈ MachEv.machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true)
+  roots : ∀ i x v b, i ≤ s.frames.length → x ∈ rowAt prog s i → lvlLoc arch prog s 0 i x = .slot b →
+    FullRepr (MachEv.heapView arch prog s) (s.m.mem.read64 b) v →
+    FullRepr (MachEv.heapView arch prog t) (t.m.mem.read64 b) v
+  procs : MachEv.WordsKeep (MachEv.heapView arch prog s) (MachEv.heapView arch prog t) s.proc.mailbox t.proc.mailbox ∧
+    MachEv.WordsKeep (MachEv.heapView arch prog s) (MachEv.heapView arch prog t) (s.proc.dict.map Prod.fst)
+      (t.proc.dict.map Prod.fst) ∧
+    MachEv.WordsKeep (MachEv.heapView arch prog s) (MachEv.heapView arch prog t) (s.proc.dict.map Prod.snd)
+      (t.proc.dict.map Prod.snd) ∧
+    MachEv.WordsKeep (MachEv.heapView arch prog s) (MachEv.heapView arch prog t) s.proc.peers t.proc.peers
+  slim : StackLim abi s t
   lims : t.stackTop = s.stackTop ∧ t.stackLo = s.stackLo
+
+/-- **The entry words across what brought `t` to `t'`** in the activation called at `s`: where the words at the CSRs'
+homes were the entry words at `t`, they are at `t'` (`CalleeKept.entry_back`). -/
+def EntryBack (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (s t t' : MachEv.State World) : Prop :=
+  ∀ eC, EntryHalf arch abi prog eC s t → (∀ r ∈ arch.csrs, homeCsr arch prog t r = eC r) →
+    EntryHalf arch abi prog (homeCsr arch prog t') s t'
 
 /-- **Every pending call is kept by the frame above it**, innermost first. -/
 inductive KeptChain (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
@@ -124,8 +142,9 @@ theorem stackK_pop {k : Kont World} (h : StackK P mabi R row Site At (k :: ks) �
     (call : ∀ s, Kept P.arch mabi P.prog s k.call → Site s → At s k.call → Site k.call →
       CallBack P.arch mabi P.prog row k.call σt' →
       StackLim mabi k.call σt' → σt'.stackTop = k.call.stackTop ∧ σt'.stackLo = k.call.stackLo →
-        Kept P.arch mabi P.prog s σt') :
-    TgtBack P mabi row k σt' ∧ ResumeOk P mabi R row k ∧ StackK P mabi R row Site At ks σs' σt' := by
+        Kept P.arch mabi P.prog s σt' ∧ EntryBack P.arch mabi P.prog s k.call σt') :
+    TgtBack P mabi row k σt' ∧ ResumeOk P mabi R row k ∧ StackK P mabi R row Site At ks σs' σt' ∧
+      (EntryCsr P mabi k.entryCsr ks k.call → EntryCsr P mabi (homeCsr P.arch P.prog σt') ks σt') := by
   obtain ⟨h1, h2⟩ := h
   cases h2 with
   | cons top site at_ rest =>
@@ -134,7 +153,7 @@ theorem stackK_pop {k : Kont World} (h : StackK P mabi R row Site At (k :: ks) �
     rw [top.frames, hs] at h1
     cases h1 with
     | cons _ _ hf _ resume below =>
-      refine ⟨⟨⟨cb.func, cb.frames, cb.pc⟩, cb, sl⟩, resume, ?_, ?_⟩
+      refine ⟨⟨⟨cb.func, cb.frames, cb.pc⟩, cb, sl⟩, resume, ⟨?_, ?_⟩, ?_⟩
       · unfold StackW
         rw [cb.frames]
         exact below
@@ -144,6 +163,13 @@ theorem stackK_pop {k : Kont World} (h : StackK P mabi R row Site At (k :: ks) �
           cases rest with
           | cons top' site' at' rest' =>
             exact .cons (call _ top' site' (at_ _ (by simp)) site cb sl
-              ⟨lims.1.trans top.lims.1, lims.2.trans top.lims.2⟩) site' at' rest'
+              ⟨lims.1.trans top.lims.1, lims.2.trans top.lims.2⟩).1 site' at' rest'
+      · cases ks with
+        | nil => exact fun _ => trivial
+        | cons k' ks =>
+          cases rest with
+          | cons top' site' at' rest' =>
+            exact fun ent => ⟨(call _ top' site' (at_ _ (by simp)) site cb sl
+              ⟨lims.1.trans top.lims.1, lims.2.trans top.lims.2⟩).2 _ ent.1 resume.2.2.1, ent.2⟩
 
 end BeamcProofs.RouteB.Checker.CalleeRun
