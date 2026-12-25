@@ -20,8 +20,8 @@ itself (`programCut_ok`).
   state, and with them `MacroFacts` of every run from it (`StubRun.macroFacts_run`).
 
 Not covered: the program has no frame, no call, no safepoint, no literal, no export and no atom, so what is asked of
-those (`BifLink`'s calls, `FnOwes.lits`, the exports of `progStat_of`, the atom names `bifKeys_of`, `keys_of` and
-`AtomNames` read) holds vacuously here. A run that raises is `CUT-WITNESS`'s.
+those (`BifLink`'s calls, `FnOwes.lits` and `takes`, the exports of `progStat_of`, the atom names `bifKeys_of`,
+`keys_of` and `AtomNames` read) holds vacuously here. A run that raises is `CUT-WITNESS`'s.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -206,6 +206,9 @@ theorem fn_of (A : ProgData low machProg certs sigs env src none D W) {g : Nat}
     (hg : g < machProg.functions.val.length) : (D g).lf.ssa = fn :=
   (src_row (row_of A hp hg)).2
 
+/-- No op takes a literal's address. -/
+theorem noLit : ∀ f ∈ machProg.functions.val, ∀ op ∈ f.ops.val, LitLeaves.litLea op = false := by decide +kernel
+
 theorem owes (A : ProgData low machProg certs sigs env src none D W) (g : Nat)
     (hg : g < machProg.functions.val.length) : FnOwes env src none g (D g) := by
   have ver : BeamcProofs.Opt.Preserve.VerifiedFacts (D g).lf.ssa := by
@@ -228,6 +231,7 @@ theorem owes (A : ProgData low machProg certs sigs env src none D W) (g : Nat)
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h
           ptr := fun _ _ h => by cases h }
+      takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit (A.acc g hg).mf n)
       stat := fun Es typed lits src' => CutStatics.statics_of lowered_ok rfl ids (row_of A hp hg) ver
         (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src' }
 
