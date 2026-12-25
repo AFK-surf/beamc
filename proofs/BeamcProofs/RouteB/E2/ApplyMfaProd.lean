@@ -792,7 +792,7 @@ theorem one_op_tailRes {op : beamc_core.mach.MachOp} (ho : ResOp op)
       sp.val = -(mf.frame_size.val : Int) ∧ sp' = sp ∧
       ∃ (q : mach_verify.segprod.Prod) (imm : alloc.vec.Vec Std.U64) (args : alloc.vec.Vec Std.U32)
         (roots : alloc.vec.Vec opt_verify.seg.Loc) (ws wx : alloc.vec.Vec opt_verify.seg.Write)
-        (vs : alloc.vec.Vec Std.U32) (r8 : Std.U8) (nd : ssa_sym.sym.Node) (v b x e : Std.U32)
+        (vs : alloc.vec.Vec Std.U32) (r8 : Std.U8) (nd : BeamcCore.Opt.ssa_sym.sym.Node) (v b x e : Std.U32)
         (ar1 ar2 ar3 ar4 : BeamcCore.Opt.ssa_sym.sym.Arena),
         SegprodTrace.Rest p q ∧
         p.ri.rets.val[0]? = some r8 ∧
