@@ -2950,9 +2950,11 @@ fn is_frame_exit(op: &MachOp) -> bool {
 }
 
 // One-op tests, each its own function: Aeneas joins no `let` over a `match` with calls or `&&` in it.
-fn is_packed_call(op: &MachOp) -> bool {
+/// A resolver's call: the packed thunk's, or `ApplyMfa` with the name in registers.
+fn is_resolver_call(op: &MachOp) -> bool {
     match op {
         MachOp::CallFunc { func, .. } => *func == NativeThunk::ApplyMfaPacked.func_id(),
+        MachOp::CallRt { sym, .. } => *sym == RtSym::ApplyMfa,
         _ => false,
     }
 }
@@ -2978,16 +2980,16 @@ fn is_jcc_eq(op: &MachOp) -> bool {
     }
 }
 
-/// Ops `k`, `k + 1`, `k + 2` are the packed-MFA resolver's call, the test of its answer in `cret` and
-/// the branch on a raise: `CallFunc ApplyMfaPacked; CmpRI cret, 0; Jcc Eq _`.
+/// Ops `k`, `k + 1`, `k + 2` are an MFA resolver's call (`is_resolver_call`), the test of its answer in
+/// `cret` and the branch on a raise: `resolver; CmpRI cret, 0; Jcc Eq _`.
 fn resolver_head(ops: &[MachOp], cret: u8, k: usize) -> bool {
     if k + 2 >= ops.len() {
         return false;
     }
-    is_packed_call(&ops[k]) && is_cmp_zero(&ops[k + 1], cret) && is_jcc_eq(&ops[k + 2])
+    is_resolver_call(&ops[k]) && is_cmp_zero(&ops[k + 1], cret) && is_jcc_eq(&ops[k + 2])
 }
 
-/// Reason 105 at op `k`: an indirect call or jump goes through `cret` at the end of a packed
+/// Reason 105 at op `k`: an indirect call or jump goes through `cret` at the end of a
 /// resolver's call, `resolver_head; CallInd cret` or `resolver_head; FrameExit; TailJmpInd cret`.
 fn ind_jump_ok(ops: &[MachOp], cret: u8, k: usize) -> bool {
     match &ops[k] {
@@ -2999,7 +3001,7 @@ fn ind_jump_ok(ops: &[MachOp], cret: u8, k: usize) -> bool {
     }
 }
 
-/// Reason 105: every indirect jump ends a packed resolver's call (`segprod`'s `resolver_call_at` /
+/// Reason 105: every indirect jump ends a resolver's call (`segprod`'s `resolver_call_at` /
 /// `tail_mfa_at`, the only shapes it takes), so it goes where the resolver's answer says and none is a
 /// jump-table dispatch.
 fn ind_jumps_ok(fx: &Fx) -> bool {
@@ -4433,6 +4435,13 @@ mod struct_tests {
         assert_eq!(resolver(test0(0), Cond::Eq, alloc::vec![ind(0)]), Ok(()));
         assert_eq!(resolver(test0(0), Cond::Eq, alloc::vec![exit.clone(), tail.clone()]), Ok(()));
         assert_eq!(resolver(test0(0), Cond::Eq, alloc::vec![exit.clone(), MachOp::TailJmpInd { reg: 1 }]), Err(105));
+        // The resolver that takes the name in registers, and a runtime call that is none.
+        let by = |sym| {
+            let call = MachOp::CallRt { sym, safepoint: 0 };
+            checked(&probe, alloc::vec![call, test0(0), MachOp::Jcc { cond: Cond::Eq, label: 2 }, exit.clone(), tail.clone(), MachOp::Label(2), MachOp::Trap], 8)
+        };
+        assert_eq!(by(crate::mach::RtSym::ApplyMfa), Ok(()));
+        assert_eq!(by(crate::mach::RtSym::ApplyFun), Err(105));
         assert_eq!(resolver(test0(0), Cond::Eq, alloc::vec![ind(1)]), Err(105));
         assert_eq!(resolver(test0(1), Cond::Eq, alloc::vec![ind(0)]), Err(105));
         assert_eq!(resolver(test0(0), Cond::Ne, alloc::vec![ind(0)]), Err(105));
