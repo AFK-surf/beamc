@@ -18,7 +18,7 @@ reaches, on both sides of the stack check, and the returned state; `on_step` fol
 `guardRuns_witness` is `GuardRuns` for that boot state.
 
 Not exercised: the program has no indirect jump and no `Store`, so `IndStatic`, `CodeStatic.spStore`,
-`WalkFacts.store` and `WalkFacts.builtin` hold vacuously here. That real code meets them is what V1b's
+`ResolverRows.entries` (it exports nothing) and `WalkFacts.store` hold vacuously here. That real code meets them is what V1b's
 `struct_tests` (accepted functions) show for the checker.
 -/
 
@@ -672,10 +672,9 @@ theorem on_reach {w : W} {t : MachEv.State W}
   exact go seg ⟨.front rfl (.inl (Nat.zero_le _)) rfl, .inl rfl⟩
 
 /-- **The walk's facts** at every running state of the run. -/
-theorem walkFacts (t : MachEv.State W) : WalkFacts prog tbl dep (fun _ => none) t where
+theorem walkFacts (t : MachEv.State W) : WalkFacts prog tbl dep t where
   store _ _ r b off hop := by
     opx hop
-  builtin f n _ ht := by cases ht
   pre c hc := by
     unfold AbiTable.calleeAt at hc
     split at hc
@@ -703,7 +702,7 @@ theorem landing {t : MachEv.State W} (h : On t) : LandingVal Arch.x86 abiReal pr
 theorem guardRuns_witness (w : W) :
     GuardRuns Arch.x86 abiReal prog tbl rows runtime (s0 w) :=
   guardRuns_of_walk (unpack := fun _ => none) (exportOf := fun _ _ _ => none) rowsOf codeStatic
-    tblFacts_abiTable limFacts_abiTable packedRow_abiTable (by decide) (init w)
+    tblFacts_abiTable limFacts_abiTable (resolverRows_abiTable nofun) (by decide) (init w)
     (fun t _ _ => walkFacts t) (fun _ reach => landing (on_reach reach))
 
 end BeamcProofs.RouteB.Checker.RunWitness

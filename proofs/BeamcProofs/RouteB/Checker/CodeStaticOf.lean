@@ -207,7 +207,7 @@ theorem resolver_of {thunkOf : Nat → Option ThunkKind} (ht : thunkOf = reserve
     Resolver P (abiTable (W := World) Arch.x86 thunkOf unpack exportOf) g j where
   call := by
     obtain ⟨f, n, e, hv⟩ := r.call
-    refine ⟨f, n, by rw [opAt_of hf]; exact e, ?_⟩
+    refine ⟨_, by rw [opAt_of hf]; exact e, .inl ⟨f, n, rfl, ?_⟩⟩
     show thunkOf f.val = _
     rw [ht, hv]
     unfold reservedThunk

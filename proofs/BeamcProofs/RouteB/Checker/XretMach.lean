@@ -13,8 +13,8 @@ returns `x_regs[0]`. As `RetMach` for a `Ret`:
 * `xret_hop`: the macro step there is the jump alone (an op that ends the activation is followed by a boundary);
 * `xret_into`, `xret_out`: what the jump leaves; `xret_caller`, `xret_last`: the clause over these.
 
-Named premises: `hx`, the register holds `beamc_xret` (K2's `IndXret`, `RunStep`); `noEntry`, `beamc_xret` is no
-function entry (`StepStatic.xret`); and `RetMach`'s `back`.
+Named premises: `hx`, the register holds `beamc_xret` (`ResolverKey.xret_at`: the packed resolver ran a builtin);
+`noEntry`, `beamc_xret` is no function entry (`StepStatic.xret`); and `RetMach`'s `back`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.XretMach

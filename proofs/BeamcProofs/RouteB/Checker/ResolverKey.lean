@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.EventTgt
 import BeamcProofs.RouteB.Checker.FollowStub
+import BeamcProofs.RouteB.Checker.RunInd
 import BeamcProofs.RouteB.E2.AdmittedF0
 import BeamcProofs.RouteB.E2.ApplyMfaRun
 import BeamcProofs.RouteB.E2.CallRun
@@ -49,13 +50,20 @@ def Admitted (atoms : Slice String) (m f n : U32) : Prop :=
     mach_verify.linear.table.f0_builtin dm df (UScalar.cast .Usize n) = ok true
 
 /-- **The resolver's row and names** (of the program): the row reads the key's three 16-bit fields (`Top`'s
-`unpackMfa`), the producer's atoms have the program's names, and the packed thunk's id is the resolver's only. -/
+`unpackMfa`), the producer's atoms have the program's names, and the packed thunk's id is the resolver's only; the
+resolver of terms (`CallRt ApplyMfa`) reads the same export table, whose addresses are x-entries. -/
 structure Keys (P : WProg World) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop where
   sem : (P.tbl.row (.thunk .applyMfaPacked)).sem = .applyMfa (.packed unpack) exportOf
   unpack : ∀ w, unpack w = some (w.toNat % 65536, w.toNat / 65536 % 65536, w.toNat / 4294967296 % 65536)
   atoms : ∀ g, g < P.nfun → ∀ i s, (P.W g).atoms.val[i]? = some s → P.prog.atomName i = s
   uniq : ∀ f : U32, P.tbl.thunkOf f.val = some .applyMfaPacked → mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f
+  terms : (P.tbl.row (.rt .ApplyMfa)).sem = .applyMfa .terms exportOf
+  entries : ∀ m f a w, exportOf m f a = some w → RunFrames.XEntry P.prog w
+
+/-- What `RunInd` asks of the resolvers' rows. -/
+theorem Keys.rows {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (K : Keys P unpack exportOf) : RunInd.ResolverRows P.prog P.tbl unpack exportOf := ⟨K.sem, K.terms, K.entries⟩
 
 /-- **What the producer read at a resolver**: argument 1's register, the constant it found there, its decoding, and
 that the target is admitted. -/
