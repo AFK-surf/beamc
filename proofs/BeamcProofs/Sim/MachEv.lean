@@ -1906,7 +1906,7 @@ R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-BifCmp. Every other callee has no ent
 | `CallRt RecvPeek` | rtRecv | no | no | yes (R-RT-MAILBOX, `loop_rec`; `exit_helper`) |
 | `CallFunc RecvNext` | rtRecv | no | no | no (R-RT-MAILBOX, `loop_rec_end`) |
 | `CallRt RecvRemove` | rtRecv | no | no | no (R-RT-MAILBOX, `remove_message`) |
-| `CallRt RecvWait` | rtRecv | yes | yes | yes (RT-RECVWAIT, blocking thunk, polls; `exit_helper`) | -/
+| `CallRt RecvWait` | rtRecv | yes | yes | yes (`recvWait_poll`, blocking thunk, polls; `exit_helper`) | -/
 def entryOf : Callee → Option RtEntry
   | .rt .Yield => some ⟨.rt .Yield, .rtYield, 0, true, [], true, true, true⟩
   | .rt .GcAlloc => some ⟨.rt .GcAlloc, .rtGcAlloc, 0, true, [], false, true, true⟩
@@ -1930,7 +1930,7 @@ def entryOf : Callee → Option RtEntry
   -- `sel_dyn_tail`); not admitted.
   | .rt .ApplyMfa => some ⟨.rt .ApplyMfa, .resolver, fpWorld, true, excFields, false, true, false⟩
   | .rt .BifCmp => some ⟨.rt .BifCmp, .specSign, 0, false, [], false, false, false⟩
-  -- The send and receive rows (Front C #1704; R-RT-SEND, R-RT-MAILBOX / RT-RECVWAIT): not admitted.
+  -- The send and receive rows (Front C #1704; R-RT-SEND, R-RT-MAILBOX): not admitted (CUT-UNADMITTED-ROWS).
   | .rt .Send => some ⟨.rt .Send, .rtSend, fpWorld ||| fpMailbox, false, excFields, false, false, false⟩
   | .rt .RecvPeek => some ⟨.rt .RecvPeek, .rtRecv, fpMailbox, false, [], false, true, false⟩
   | .thunk .recvNext => some ⟨.thunk .recvNext, .rtRecv, fpMailbox, false, [], false, false, false⟩
