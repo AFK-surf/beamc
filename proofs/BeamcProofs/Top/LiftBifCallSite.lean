@@ -397,7 +397,8 @@ theorem import_builtin (imports : BifImports real.beam)
       (by rw [p.opcode, import_pos isBif]; exact importAt) eAt modAt funAt
   have contextNames : p.site.context.link.names = real.link.names := p.linkNames.trans real.linkNames.symm
   rw [contextNames] at modName funName
-  have builtin := LiftBifTable.exports_builtin p.setting p.bifs modName funName modBytes funBytes resolves notApply
+  have builtin := LiftBifTable.exports_builtin p.setting
+    (LiftVisibleExports.otpBifTableN_of_exact p.bifs) modName funName modBytes funBytes resolves notApply
   rw [kIs] at builtin
   exact ⟨builtin, notApply⟩
 
@@ -573,7 +574,8 @@ theorem bif0_opcode : OpcodeRuns .bif 9 := by
   have row : LiftBifSearch.rowFound ("erlang", callee, 0) = true := by
     rcases called with rfl | rfl <;> decide +kernel
   obtain ⟨-, -, notApply, _, _, arity, modBytes, funBytes, arityIs, isBif⟩ := LiftBifSearch.rowFound_spec row
-  have builtin := LiftBifTable.exports_builtin p.setting p.bifs modName funName modBytes funBytes isBif notApply
+  have builtin := LiftBifTable.exports_builtin p.setting
+    (LiftVisibleExports.otpBifTableN_of_exact p.bifs) modName funName modBytes funBytes isBif notApply
   rw [arityIs] at builtin
   exact LiftB0BifCaught.bif0_site p.setting p.site p.stopAt p.within p.found (UScalar.eq_of_val_eq opcode) dstNames
     (by rw [args]; rfl) (by rw [args]; rfl) dstRange aliasFree fetched
