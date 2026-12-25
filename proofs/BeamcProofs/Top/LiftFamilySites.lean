@@ -1,5 +1,6 @@
 import BeamcProofs.Top.LiftRecordProgram
 import BeamcProofs.Top.NarrowBifImports
+import BeamcProofs.Top.NarrowSends
 
 /-! # Site totality by opcode family (G4)
 
@@ -10,12 +11,13 @@ The entry is a booted call's (`CleanEntry`, `ExportedEntry`). An entry pair that
 exception unrelated to the program agrees without a placement (`PendingLanding`), so the claim fails there.
 
 `ProgramShape` is what the sites proved so far need of the program: its size, its literals, its tables, its
-labels, its BIF imports, the operands of `bs_match`, the keys of selects, the function extents and the exported
-names. Another family may need more of
+labels, its BIF imports, the operands of `bs_match`, the keys of selects, the function extents, the exported
+names and that no `send` is under a handler. Another family may need more of
 what `check_narrow` checks without looking at an opcode (distinct atoms, refused functions, ...); it is added here
 when that family's proof needs it.
 `check_narrow` gives it (`programShape_of_narrow`), but it refuses no opcode itself: a family is not true just
-because the certified build refuses its instructions today.
+because the certified build refuses its instructions today. `sends` is about an instruction in one place only, a
+`send` (20) under a handler, where the family's claim is false (`NarrowSends`); a `send` elsewhere is claimed.
 
 The runtime registers exactly the names the lifter reads BIF first (`BifFirstExactN`, TCB row `R-RT-BIFTABLE`; the
 headline has it from `LoadsImage`). Both directions are needed. If such a name is no builtin, a BIF call inside a
@@ -33,8 +35,8 @@ open BeamcProofs.Top.LiftHopGeneric
 open BeamcProofs.Top.LiftCleanEntry (CleanEntry ExportedEntry PlainBytecode plain_of_narrow resumed_extend)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
 
-/-- The size, literals, tables, labels, BIF imports, `bs_match` operands, select keys, function extents and exports of
-an accepted program. -/
+/-- The size, literals, tables, labels, BIF imports, `bs_match` operands, select keys, function extents, exports and
+sends of an accepted program. -/
 structure ProgramShape (prog : BeamcCore.Lift.beam.BeamProgram) : Prop extends PlainBytecode prog where
   tabled : RecordTable.Tabled prog
   /-- The import of a BIF instruction is a BIF, and not `erlang:apply` (`BIF-IMPORT`). -/
@@ -55,9 +57,16 @@ structure ProgramShape (prog : BeamcCore.Lift.beam.BeamProgram) : Prop extends P
     alloc.string.String.Insts.CoreOpsDerefDerefStr.deref mn = ok s1 →
     alloc.string.String.Insts.CoreOpsDerefDerefStr.deref fn = ok s3 →
     BeamcCore.Lift.ssa.program.override_unshadowed s1 s3 e.arity = ok false
+  /-- The lifted program calls no `erlang:'!'/2` with an exception edge (`RECV-SEND-CAUGHT`). The lifter emits that
+  call for a `send` under a handler; its event is not the source's. -/
+  sends : ∀ core, BeamcCore.Lift.ssa.program.lift_program_mode prog BeamcCore.Lift.build_mode.CERTIFIED_BUILD =
+    ok (.Ok core) → NarrowSends.SendsUncaught core
 
+/-- `check_narrow` gives the shape of an accepted program, `core` being its lift (`lifts`). -/
 theorem programShape_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) : ProgramShape prog where
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ()))
+    (lifts : BeamcCore.Lift.ssa.program.lift_program_mode prog BeamcCore.Lift.build_mode.CERTIFIED_BUILD =
+      ok (.Ok core)) : ProgramShape prog where
   toPlainBytecode := plain_of_narrow narrow
   tabled := RecordTable.tabled_of_narrow narrow
   bifImports := NarrowBifImports.bifImports_of_narrow narrow
@@ -67,6 +76,15 @@ theorem programShape_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : 
   ranges := fun m member => ((Narrow.check_narrow_ok narrow).2.2.2 m member).1
   selectKeys := NarrowLiterals.switchKeysOk_of_narrow narrow
   overrides := NarrowFacts.noOverrideExport_of_check narrow
+  sends := fun other same => by
+    rw [lifts] at same
+    cases Result.ok_injective same
+    exact NarrowSends.sendsUncaught_of_narrow narrow
+
+/-- The lift of an accepted program calls no `erlang:'!'/2` with an exception edge. -/
+theorem sendsUncaught_of_shape {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
+    (shape : ProgramShape real.beam) : NarrowSends.SendsUncaught core :=
+  shape.sends core real.lifts
 
 /-- **A name the program exports is no builtin**, on a runtime with exactly the BIF-first names. -/
 theorem exportsNotBuiltin_of_shape {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
